@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { createBusinessDayWatch, listenForBusinessDay } from './businessDayWatch.ts'
+import { createBusinessDayWatch, listenForBusinessDay, readShowsDay, type ShiftDayRead } from './businessDayWatch.ts'
 import ArrowRightLeft from 'lucide-react/dist/esm/icons/arrow-right-left.js'
 import RotateCw from 'lucide-react/dist/esm/icons/rotate-cw.js'
 import Modal from '../shared/Modal'
@@ -93,7 +93,7 @@ const sharedShiftFailures = new Set<string>()
 const shiftSubscribers = new Set<(key: string, next: ShiftState | null) => void>()
 // De-dupes the mount fetch: both components mount together on POS open, and
 // without this they would each ask the Worker for the same row.
-const shiftInflight = new Map<string, Promise<void>>()
+const shiftInflight = new Map<string, Promise<ShiftDayRead>>()
 const shiftScopes = new Map<string, ActorReadScope>()
 export const SHIFT_BRANCH_CHANGED_EVENT = 'business-os:pos-branch-changed'
 export const SHIFT_STATE_CHANGED_EVENT = 'business-os:shift-state-changed'
@@ -139,21 +139,25 @@ export function useSharedShift(branchId: number | null, userId: unknown, scopeMo
     return () => { shiftSubscribers.delete(subscriber) }
   }, [key])
 
-  const refresh = useCallback(() => {
+  const refresh = useCallback((): Promise<ShiftDayRead> => {
     const scope = shiftScopes.get(key)
-    if (!scope || !isActorReadScopeCurrent(scope)) return Promise.resolve()
+    if (!scope || !isActorReadScopeCurrent(scope)) return Promise.resolve({ ok: false, businessDate: null })
     setLoading(true)
     if (!shiftInflight.has(key)) {
       const request = fetchCurrentShift(branchId)
-        .then((next) => { if (!isActorReadScopeCurrent(scope)) return; sharedShiftFailures.delete(key); publishShift(key, next) })
+        .then((next): ShiftDayRead => {
+          if (!isActorReadScopeCurrent(scope)) return { ok: false, businessDate: null }
+          sharedShiftFailures.delete(key); publishShift(key, next)
+          return { ok: true, businessDate: next?.shift?.business_date ?? null }
+        })
         // Leave the shared state null. A read failure must NOT be treated as
         // "registered" -- that would silently skip the prompt for the whole
         // day. Null shows nothing yet and the next open re-asks.
-        .catch(() => { if (!isActorReadScopeCurrent(scope)) return; sharedShiftFailures.add(key); publishShift(key, null) })
+        .catch((): ShiftDayRead => { if (isActorReadScopeCurrent(scope)) { sharedShiftFailures.add(key); publishShift(key, null) } return { ok: false, businessDate: null } })
         .finally(() => { shiftInflight.delete(key) })
       shiftInflight.set(key, request)
     }
-    return shiftInflight.get(key) as Promise<void>
+    return shiftInflight.get(key) as Promise<ShiftDayRead>
   }, [branchId, key])
 
   useEffect(() => { void refresh() }, [refresh])
@@ -562,7 +566,7 @@ export default function ShiftGate({ children, branchId = null, branchName = null
   const refreshRef = useRef(refresh)
   refreshRef.current = refresh
   const dayWatchRef = useRef<ReturnType<typeof createBusinessDayWatch> | null>(null)
-  if (!dayWatchRef.current) dayWatchRef.current = createBusinessDayWatch(() => Date.now(), () => { void refreshRef.current() })
+  if (!dayWatchRef.current) dayWatchRef.current = createBusinessDayWatch(() => Date.now(), (day) => refreshRef.current().then((read) => readShowsDay(read, day)))
   useEffect(() => {
     if (!active || !dayWatchRef.current) return
     return listenForBusinessDay(dayWatchRef.current, {
