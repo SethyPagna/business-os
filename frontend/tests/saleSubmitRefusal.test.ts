@@ -168,7 +168,9 @@ for (const [language, pack] of [['en', EN], ['km', KM]] as const) {
 
 await runCase('the POS releases the frozen checkout when the Worker refuses cash for want of a shift, so the tender can change', () => {
   const pos = fs.readFileSync(path.join(FRONTEND, 'src', 'components', 'pos', 'POS.tsx'), 'utf8')
-  assert.match(pos, /shift_required_for_cash/)
+  const release = fs.readFileSync(path.join(FRONTEND, 'src', 'components', 'pos', 'cashShiftRefusalRelease.ts'), 'utf8')
+  assert.match(release, /code === 'shift_required_for_cash'\) return 'shift'/)
+  assert.match(pos, /saleRefusalReleaseKind\(/)
   assert.match(pos, /SHIFT_STATE_CHANGED_EVENT/)
 })
 
