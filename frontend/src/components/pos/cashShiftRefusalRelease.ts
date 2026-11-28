@@ -23,7 +23,8 @@ export async function cashShiftRefusalOutcome(recover: (requestId: string) => Pr
  * Refusals of POST /api/sales that the Worker answers BEFORE it writes anything and that a retry of the same frozen body would repeat forever, so the
  * cashier must fix the order instead of resending it. Each is a 4xx with its own code; the receipt check still has to prove nothing was committed.
  *  - delivery_contact_missing (409): the delivery person was deleted; pick another.
- *  - customer_state_conflict (409): the customer changed since the sale was priced; review the customer.
+ *  - customer_state_conflict (409): a race inside the Worker's batch (the customer was deleted or became anonymous between the request's read and its write; the batch
+ *    rolled back). A plain resend would re-read the customer and pass, but would save the sale without that customer, so it is released: the cashier must review the customer.
  *  - insufficient_payment_for_status (400): not fully paid for Completed; record it as Not Paid or take the rest.
  *  - sale_payment_rows_mismatch (400): the payment rows do not add up; re-enter the payment.
  *  - riel_cash_not_hundreds (400): riel cash must be whole 100-riel notes.
