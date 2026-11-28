@@ -35,6 +35,16 @@ function evaluate(source: string, names: string[], context: Record<string, unkno
   return new Function(...Object.keys(context), code)(...Object.values(context))
 }
 
+/** The catch of handleCheckout's fresh send (the first press): the real code, the one that holds `submittedRequestId`. */
+function firstPressCatchBlock(): string {
+  const ast = ts.createSourceFile('owned.tsx', posSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+  let block = ''
+  const visit = (node: ts.Node) => { if (ts.isCatchClause(node) && node.block.getText(ast).includes('const releaseKind = submittedRequestId ?')) block = node.block.getText(ast); ts.forEachChild(node, visit) }
+  visit(ast)
+  assert.ok(block, 'the first-press catch is in handleCheckout')
+  return block
+}
+
 type Order = { id: string; checkoutRequestId: string; checkoutPayload?: Record<string, unknown>; checkoutReviewRequestId?: string }
 type Refusal = Error & { status?: number; code?: string }
 
@@ -70,7 +80,9 @@ async function scenario(refusal: Refusal, options: { receipt?: boolean; lookupFa
   }
   const source = `${extract(posSource, 'releaseCashShiftRefusal')}\n${extract(posSource, 'handleCheckout')}`
   const { handleCheckout } = evaluate(source, ['handleCheckout'], shared)
-  return { handleCheckout, ref, notes, events, get orders() { return orders }, get dispatched() { return dispatched }, get recorded() { return recorded } }
+  const firstPressSource = `${extract(posSource, 'releaseCashShiftRefusal')}\nasync function firstPress(e, submittedRequestId) ${firstPressCatchBlock()}`
+  const { firstPress } = evaluate(firstPressSource, ['firstPress'], { ...shared, checkoutScope: {}, finishRecorded: (result: unknown) => { recorded = [result] }, posCopy: (en: string) => en })
+  return { handleCheckout, firstPress, firstPressError: refusal, ref, notes, events, get orders() { return orders }, get dispatched() { return dispatched }, get recorded() { return recorded } }
 }
 const refusal = (status: number | undefined, code: string | undefined, message = 'refused'): Refusal => Object.assign(new Error(message), { status, code })
 const released = (run: Awaited<ReturnType<typeof scenario>>) => run.orders[0].checkoutRequestId === '' && run.orders[0].checkoutPayload === undefined && !run.ref.current.has('order-1')
@@ -114,6 +126,25 @@ for (const error of [refusal(undefined, undefined, 'Failed to fetch'), refusal(u
   assert.equal(released(run), false, `a timeout and a network loss stay frozen: ${error.status} ${error.code}`)
 }
 console.log('PASS unknown outcomes and unknown codes stay frozen')
+
+console.log('--- the FIRST press (the order was frozen a moment ago and the send is refused) releases too')
+{
+  const run = await scenario(refusal(409, 'delivery_contact_missing'))
+  await run.firstPress(run.firstPressError, 'frozen-1')
+  assert.equal(released(run), true, 'a definitive refusal on the first press releases the order')
+  assert.deepEqual(run.notes, ['refused'], 'and the cashier is told why')
+  assert.deepEqual(run.events, [], 'without re-reading the shift')
+  const server = await scenario(refusal(503, 'delivery_contact_missing'))
+  await server.firstPress(server.firstPressError, 'frozen-1')
+  assert.equal(released(server), false, 'a 5xx on the first press stays frozen')
+  const noSend = await scenario(refusal(409, 'delivery_contact_missing'))
+  await noSend.firstPress(noSend.firstPressError, null)
+  assert.equal(released(noSend), false, 'a failure before anything was frozen has nothing to release')
+  const committed = await scenario(refusal(409, 'delivery_contact_missing'), { receipt: true })
+  await committed.firstPress(committed.firstPressError, 'frozen-1')
+  assert.deepEqual(committed.recorded, [{ id: 7 }], 'a receipt found on the first press is shown, never released')
+  console.log('PASS the first-press catch releases a definitive refusal through the real handler code')
+}
 
 console.log('--- the receipt proof comes first')
 {
