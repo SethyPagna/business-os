@@ -174,6 +174,20 @@ await runCase('the POS releases the frozen checkout when the Worker refuses cash
   assert.match(pos, /SHIFT_STATE_CHANGED_EVENT/)
 })
 
+// posfix S3: the two released refusals that showed the Worker's English to a Khmer cashier.
+for (const [language, pack] of [['en', EN], ['km', KM]] as const) {
+  await runCase(`${language}: customer_state_conflict and insufficient_payment_for_status are restated from the pack`, () => {
+    assert.ok(!helper.loadError, String(helper.loadError))
+    const t = translator(pack)
+    const customer = helper.saleSubmitRefusalText(apiError('The selected customer changed.', 409, 'customer_state_conflict'), t)
+    assert.equal(customer, pack.customer_state_conflict)
+    const unpaid = helper.saleSubmitRefusalText(apiError('This sale is not fully paid.', 400, 'insufficient_payment_for_status'), t)
+    assert.equal(unpaid, pack.sale_settlement_full_required)
+    assert.ok(customer && unpaid && customer !== unpaid)
+    if (language === 'km') for (const text of [customer, unpaid]) assert.match(String(text), /[ក-៿]/, 'km is Khmer')
+  })
+}
+
 if (failures.length) {
   console.error(`\n${failures.length} check(s) failed.`)
   process.exit(1)

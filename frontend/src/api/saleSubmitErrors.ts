@@ -18,8 +18,10 @@
 //  * delivery_contact_missing - the delivery person picked for the sale was deleted before it was saved (409): nothing was recorded; pick another.
 //  * shift_required_for_cash - cash needs an open shift today (owner R40, 26 + 27 Nov 2026): the sale, later payment or refund moved cash with no
 //    open shift; nothing was recorded. The text names who can reopen a closed shift: its opener or an administrator.
-// sale_created_at_too_old is the one code with a different key: a queued sale older than the Worker's window (B1-R) is refused and kept on
-// the device for the owner (server_sale_kept_on_device).
+//  * customer_state_conflict - the customer changed (deleted, or made anonymous) between the sale's read and its write (409): nothing was recorded; review the customer.
+// Two codes use a different key: sale_created_at_too_old, a queued sale older than the Worker's window (B1-R) refused and kept on the device for the
+// owner (server_sale_kept_on_device); and insufficient_payment_for_status, a sale not fully paid for Completed (400, nothing recorded), which says
+// the same as the Sales page's sale_settlement_full_required.
 const SALE_SUBMIT_REFUSAL_OWN_KEY: readonly string[] = [
   'receipt_number_conflict',
   'sale_discount_exceeds_price',
@@ -28,6 +30,7 @@ const SALE_SUBMIT_REFUSAL_OWN_KEY: readonly string[] = [
   'riel_cash_not_hundreds',
   'sale_payment_rows_mismatch',
   'delivery_contact_missing',
+  'customer_state_conflict',
 ]
 
 /**
@@ -39,7 +42,7 @@ export function saleSubmitRefusalText(error: unknown, t: (key: string) => string
   const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : null
   if (code === 'shift_required_for_cash') return cashShiftRefusalText(error as CashShiftRefusalFields, t, options)
   // includes() is false for anything that is not one of the listed strings, so a missing or non-string code needs no separate check.
-  const key = code === 'sale_created_at_too_old' ? 'server_sale_kept_on_device' : SALE_SUBMIT_REFUSAL_OWN_KEY.includes(code as string) ? code as string : null
+  const key = code === 'sale_created_at_too_old' ? 'server_sale_kept_on_device' : code === 'insufficient_payment_for_status' ? 'sale_settlement_full_required' : SALE_SUBMIT_REFUSAL_OWN_KEY.includes(code as string) ? code as string : null
   const text = key ? t(key) : null
   return typeof text === 'string' && text.trim() ? text : null
 }
