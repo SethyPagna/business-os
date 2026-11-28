@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { createBusinessDayWatch, listenForBusinessDay } from './businessDayWatch.ts'
 import ArrowRightLeft from 'lucide-react/dist/esm/icons/arrow-right-left.js'
 import RotateCw from 'lucide-react/dist/esm/icons/rotate-cw.js'
 import Modal from '../shared/Modal'
@@ -555,7 +556,20 @@ export default function ShiftGate({ children, branchId = null, branchName = null
   // existing active-branch value into this prop, null retains the route's
   // legacy unscoped behavior without inventing a branch from unrelated state.
   const { t, notify, fmtUSD, fmtKHR, user, settings } = useApp() as ShiftGateContext
-  const { state, publish } = useSharedShift(branchId, user?.id, settings?.shift_scope_mode)
+  const { state, publish, refresh } = useSharedShift(branchId, user?.id, settings?.shift_scope_mode)
+  // A till left open overnight re-reads /current once when the Cambodia day changes (and on showing POS, focus or the tab turning visible), so the
+  // opening-cash prompt comes back each morning. No timer polls: one timeout to the next midnight, re-armed.
+  const refreshRef = useRef(refresh)
+  refreshRef.current = refresh
+  const dayWatchRef = useRef<ReturnType<typeof createBusinessDayWatch> | null>(null)
+  if (!dayWatchRef.current) dayWatchRef.current = createBusinessDayWatch(() => Date.now(), () => { void refreshRef.current() })
+  useEffect(() => {
+    if (!active || !dayWatchRef.current) return
+    return listenForBusinessDay(dayWatchRef.current, {
+      now: () => Date.now(), win: window, doc: document,
+      setTimer: (callback, ms) => window.setTimeout(callback, ms), clearTimer: (handle) => window.clearTimeout(handle as number),
+    })
+  }, [active])
   const savingGate = useSavingGate()
   const [busy, setBusy] = useState(false)
   const [floatUsd, setFloatUsd] = useState('')
