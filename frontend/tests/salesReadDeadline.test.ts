@@ -13,7 +13,7 @@ function createReadableStorage(): Storage {
 }
 import fs from 'node:fs'
 import { apiFetch, cacheClearAll, cacheGet, cacheSet, route, setSyncServerUrl } from '../src/api/http.ts'
-import { getSales } from '../src/api/salesTransport.ts'
+import { getSales, getSalesStats } from '../src/api/salesTransport.ts'
 import { withLoaderTimeout } from '../src/utils/loaders.ts'
 
 type TestCallback = () => void | Promise<void>
@@ -271,6 +271,76 @@ await runTest('a page deadline aborts an already-started local fallback before i
     assert.equal(cacheGet(channel), null)
   } finally {
     controller.abort()
+    globalThis.fetch = originalFetch
+    cacheClearAll()
+    setSyncServerUrl('')
+  }
+})
+
+// posfollow F1: the Sales totals read (/api/sales/stats) showed its red box after about 40 s because the timed-out read was sent a second time.
+// Attempt counts through the real getSalesStats and the real route(): a timeout is one attempt there; a plain connection failure is still retried there
+// (the retry exists for a dropped connection), and any other read keeps retrying a timeout.
+function hangingFetch(counter: { calls: number }): typeof fetch {
+  return ((input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/health')) return Promise.resolve(new Response('{"status":"ok"}', { status: 200, headers: { 'Content-Type': 'application/json' } }))
+    counter.calls += 1
+    return new Promise<Response>((_resolve, reject) => {
+      const rejectAbort = () => reject(new DOMException('Aborted', 'AbortError'))
+      if (init?.signal?.aborted) rejectAbort()
+      else init?.signal?.addEventListener('abort', rejectAbort, { once: true })
+    })
+  }) as typeof fetch
+}
+
+await runTest('the Sales totals read does not retry a timeout', async () => {
+  resetReadState()
+  const originalFetch = globalThis.fetch
+  const counter = { calls: 0 }
+  globalThis.fetch = hangingFetch(counter)
+  try {
+    await assert.rejects(
+      () => getSalesStats({ startDate: '2026-11-29', endDate: '2026-11-29' }, { timeoutMs: 20 }),
+      (error: unknown) => error instanceof Error && /timed out after/i.test(error.message),
+    )
+    assert.equal(counter.calls, 1, 'one attempt, so the red box comes after one timeout, not two')
+  } finally {
+    globalThis.fetch = originalFetch
+    cacheClearAll()
+    setSyncServerUrl('')
+  }
+})
+
+await runTest('the Sales totals read still retries a dropped connection once', async () => {
+  resetReadState()
+  const originalFetch = globalThis.fetch
+  let calls = 0
+  globalThis.fetch = ((input: RequestInfo | URL) => {
+    if (String(input).endsWith('/health')) return Promise.resolve(new Response('{"status":"ok"}', { status: 200, headers: { 'Content-Type': 'application/json' } }))
+    calls += 1
+    return Promise.reject(new TypeError('Failed to fetch'))
+  }) as typeof fetch
+  try {
+    await assert.rejects(() => getSalesStats({ startDate: '2026-11-29', endDate: '2026-11-29' }, { timeoutMs: 20 }))
+    assert.equal(calls, 2, 'a connection failure keeps its one retry')
+  } finally {
+    globalThis.fetch = originalFetch
+    cacheClearAll()
+    setSyncServerUrl('')
+  }
+})
+
+await runTest('another read still retries a timeout', async () => {
+  resetReadState()
+  const originalFetch = globalThis.fetch
+  const counter = { calls: 0 }
+  globalThis.fetch = hangingFetch(counter)
+  try {
+    await assert.rejects(
+      () => route('products:get:retry-control', () => apiFetch('GET', '/api/products?limit=20', undefined, 20), null, { raceLocalFallback: false }),
+      (error: unknown) => error instanceof Error && /timed out after/i.test(error.message),
+    )
+    assert.equal(counter.calls, 2, 'the ordinary read retry is unchanged')
+  } finally {
     globalThis.fetch = originalFetch
     cacheClearAll()
     setSyncServerUrl('')

@@ -442,7 +442,8 @@ export async function getSalesStats(params: QueryParams = {}, options: SalesRead
       { signal: options.signal },
     )),
     null,
-    { signal: options.signal, raceLocalFallback: false, staleWhileRevalidate: false },
+    // A timed-out totals read already used its whole window: a second one would show the red box only after twice the wait. A dropped connection still retries.
+    { signal: options.signal, raceLocalFallback: false, staleWhileRevalidate: false, retryTimedOutRead: false },
   )
   assertActorReadScope(scope)
   if (options.signal?.aborted) {
