@@ -19,6 +19,7 @@
 //  * shift_required_for_cash - cash needs an open shift today (owner R40, 26 + 27 Nov 2026): the sale, later payment or refund moved cash with no
 //    open shift; nothing was recorded. The text names who can reopen a closed shift: its opener or an administrator.
 //  * customer_state_conflict - the customer changed (deleted, or made anonymous) between the sale's read and its write (409): nothing was recorded; review the customer.
+//  * insufficient_stock_for_item - an item in the cart is short of stock (409, before anything was written; the Worker keeps its English naming the product): change the cart.
 // Two codes use a different key: sale_created_at_too_old, a queued sale older than the Worker's window (B1-R) refused and kept on the device for the
 // owner (server_sale_kept_on_device); and insufficient_payment_for_status, a sale not fully paid for Completed (400, nothing recorded), which says
 // the same as the Sales page's sale_settlement_full_required.
@@ -31,6 +32,7 @@ const SALE_SUBMIT_REFUSAL_OWN_KEY: readonly string[] = [
   'sale_payment_rows_mismatch',
   'delivery_contact_missing',
   'customer_state_conflict',
+  'insufficient_stock_for_item',
 ]
 
 /**

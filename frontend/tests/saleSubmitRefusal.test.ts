@@ -188,6 +188,25 @@ for (const [language, pack] of [['en', EN], ['km', KM]] as const) {
   })
 }
 
+// posfollow F24: a plain stock shortage on sale create carries its own code, so a frozen order that hits it is released and the cashier reads it in their language.
+await runCase('the Worker answers every plain stock shortage with insufficient_stock_for_item and keeps its English', () => {
+  const sales = fs.readFileSync(path.join(WORKER, 'src', 'routes', 'sales.ts'), 'utf8')
+  assert.match(sales, /Insufficient stock for \$\{name\}: requested \$\{item\.quantity\}, available \$\{available\}`, code: 'insufficient_stock_for_item' \}, 409\)/)
+  assert.equal((sales.match(/code: 'insufficient_stock_for_item' \}, 409\)/g) || []).length, 6)
+})
+
+for (const [language, pack] of [['en', EN], ['km', KM]] as const) {
+  await runCase(`${language}: insufficient_stock_for_item is restated from the pack and is not the retryable stock text`, () => {
+    assert.ok(!helper.loadError, String(helper.loadError))
+    const t = translator(pack)
+    const text = helper.saleSubmitRefusalText(apiError('Insufficient stock for Powder: requested 5, available 2', 409, 'insufficient_stock_for_item'), t)
+    assert.equal(text, pack.insufficient_stock_for_item)
+    assert.ok(text && text !== pack.sale_stock_changed, 'it asks for a cart change, not a retry')
+    if (language === 'km') assert.match(String(text), /[ក-៿]/, 'km is Khmer')
+    assert.equal(helper.saleSubmitRefusalText(apiError('Insufficient stock: another sale took the last units while this one was being recorded. Refresh and try again.', 409, 'stock_conflict'), t), null)
+  })
+}
+
 if (failures.length) {
   console.error(`\n${failures.length} check(s) failed.`)
   process.exit(1)

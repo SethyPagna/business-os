@@ -5123,6 +5123,7 @@
   "received_dates_load_failed": "Could not verify received dates. A stock source will be required.",
   "received_date_not_recorded": "Received date not recorded",
   "customer_state_conflict": "The selected customer changed before the sale was saved. Review the customer and try again.",
+  "insufficient_stock_for_item": "Not enough stock for an item in the cart. Change the cart.",
   "sale_settlement_failed": "Unable to record this payment. Review the sale and try again.",
   "sort_by_total": "Total",
   "sales_strip_expenses_whole_days": "Expenses · whole days",

@@ -102,9 +102,26 @@ console.log('--- a repeated definitive refusal releases the order')
   console.log('PASS delivery_contact_missing releases once and the next press is fresh')
 }
 
+console.log('--- a stock shortage on a frozen order releases it (F24)')
+{
+  const run = await scenario(refusal(409, 'insufficient_stock_for_item', 'Insufficient stock for Powder: requested 5, available 2'))
+  await run.handleCheckout()
+  assert.equal(run.dispatched, 1, 'the frozen retry was sent once and refused')
+  assert.equal(released(run), true, 'insufficient_stock_for_item releases the order')
+  const first = await scenario(refusal(409, 'insufficient_stock_for_item'))
+  await first.firstPress(first.firstPressError, 'frozen-1')
+  assert.equal(released(first), true, 'and on the first press')
+  const retryable = await scenario(refusal(409, 'stock_conflict'))
+  await retryable.handleCheckout()
+  assert.equal(released(retryable), false, 'stock_conflict (another sale took the last units) stays frozen')
+  assert.equal(saleRefusalReleaseKind(refusal(409, 'insufficient_stock_for_item')), 'definitive')
+  assert.equal(saleRefusalReleaseKind(refusal(500, 'insufficient_stock_for_item')), 'none')
+  console.log('PASS insufficient_stock_for_item releases a frozen order; stock_conflict does not')
+}
+
 console.log('--- every listed code releases, nothing else does')
 for (const code of DEFINITIVE_SALE_REFUSAL_CODES) {
-  const run = await scenario(refusal(code === 'delivery_contact_missing' || code === 'customer_state_conflict' ? 409 : 400, code))
+  const run = await scenario(refusal(code === 'delivery_contact_missing' || code === 'customer_state_conflict' || code === 'insufficient_stock_for_item' ? 409 : 400, code))
   await run.handleCheckout()
   assert.equal(released(run), true, `${code} releases`)
 }
@@ -169,7 +186,7 @@ console.log('--- the shift refusal still re-reads the shift')
 console.log('--- the list and the source')
 {
   assert.deepEqual([...DEFINITIVE_SALE_REFUSAL_CODES].sort(), [
-    'customer_state_conflict', 'delivery_contact_missing', 'insufficient_payment_for_status', 'riel_cash_not_hundreds',
+    'customer_state_conflict', 'delivery_contact_missing', 'insufficient_payment_for_status', 'insufficient_stock_for_item', 'riel_cash_not_hundreds',
     'sale_discount_exceeds_price', 'sale_discount_exceeds_subtotal', 'sale_payment_rows_mismatch',
   ], 'a retryable refusal is not in the definitive list')
   assert.equal(saleRefusalReleaseKind(refusal(409, 'shift_required_for_cash')), 'shift')
