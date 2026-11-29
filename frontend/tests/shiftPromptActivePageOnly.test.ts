@@ -84,7 +84,8 @@ await runTest('no active prop keeps the prompt (the gate is only ever hidden by 
 await runTest('POS hands its page activity to the gate', () => {
   assert.match(posSource, /<ShiftGate[^>]*\bactive=\{isActive\}/, 'POS passes active={isActive}')
   assert.match(gateSource, /\{children\}\s*\{active \? \(\s*<>\s*\{retired && \(\s*<Modal/, 'the retired notice sits inside the active gate')
-  assert.match(gateSource, /\{needsRegistration && \(\s*<Modal[\s\S]*<\/>\s*\) : null\}/, 'and so does the registration prompt')
+  assert.match(gateSource, /\{needsRegistration && !mustCloseRow && \(\s*<Modal[\s\S]*<\/>\s*\) : null\}/, 'and so does the registration prompt')
+  assert.match(gateSource, /\{mustCloseRow && \(\s*<Modal[\s\S]*\{needsRegistration && !mustCloseRow && \(/, "and the opener's must-close modal, ahead of it")
 })
 
 await runTest('the till is never usable unregistered: the prompt is the only gate, and the scanner and sale button are off while POS is hidden', () => {

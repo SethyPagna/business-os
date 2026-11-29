@@ -225,6 +225,8 @@ export type Shift = {
   closing_note: string | null
   /** GET /current only: this open earlier-day shift can be closed late (a reason and a day-bounded time). */
   late_close?: boolean
+  /** GET /current only: the caller opened this earlier-day shift, so it must close it before it can sell (owner A96/A97). */
+  must_close?: boolean
   closed_by_user_id: number | null
   closed_by_user_name: string | null
   revision: number

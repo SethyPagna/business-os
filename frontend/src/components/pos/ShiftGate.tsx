@@ -70,6 +70,9 @@ type ShiftGateContext = {
   fmtKHR: (value: unknown) => string
   user?: NonNullable<PermissionUser> & { id?: string | number | null }
   settings?: { shift_scope_mode?: unknown }
+  // The way out of the opener's blocking modal: the Dashboard, and signing out.
+  navigateTo?: (pageId: string) => void
+  logout?: () => Promise<unknown>
 }
 
 /**
@@ -313,6 +316,8 @@ type CarryOverCloseForm = {
   pending: boolean
   reason: string | null
   submit: () => Promise<void>
+  /** The last refusal of the close, in the operator's words; null once a new attempt starts. */
+  failure: string | null
   /** The cash count is not asked while a later segment (today's shift) is open: the Worker refuses it. */
   countHidden: boolean
 }
@@ -376,6 +381,7 @@ function useCarryOverClose(shift: Shift | null, closeBefore: string | null | und
     { reason: '', time: LATE_CLOSE_DEFAULT_TIME, countedUsd: '', countedKhr: '', additionalUsd: '', additionalKhr: '', note: '' })
   const [busy, setBusy] = useState(false)
   const [pending, setPending] = useState(false)
+  const [failure, setFailure] = useState<string | null>(null)
   const shiftId = shift?.id
   const businessDate = shift?.business_date ?? ''
   const ownOpenedAt = shift?.opened_at
@@ -391,6 +397,7 @@ function useCarryOverClose(shift: Shift | null, closeBefore: string | null | und
     const text = (key: string) => (body?.[key] == null ? '' : String(body[key]))
     const savedMs = Date.parse(String(body?.closed_at ?? ''))
     setPending(body != null)
+    setFailure(null)
     // Seeded ONCE per row: the end of the shift's own day, unless the frozen request chose another time.
     setDraft({
       reason: text('reason'),
@@ -414,6 +421,7 @@ function useCarryOverClose(shift: Shift | null, closeBefore: string | null | und
     if (savingGate.blocked) return notify(savingGate.reason, 'error')
     const counts = shiftClosingCounts(countHidden ? '' : draft.countedUsd, countHidden ? '' : draft.countedKhr)
     setBusy(true)
+    setFailure(null)
     try {
       // Owner A74: any time on the shift's own day. The default (23:59) sends none and the Worker stamps 23:59:59.
       const result = await closeShiftById(shift.id, {
@@ -447,14 +455,16 @@ function useCarryOverClose(shift: Shift | null, closeBefore: string | null | und
       // verbatim -- it is the one that says which time to retype.
       setPending((e as { outcome?: string })?.outcome === 'unknown')
       if ((e as { outcome?: string })?.outcome === 'unknown') return // shared banner owns the unresolved warning
-      notify(shiftCloseTimeRefusalText(e, t) ?? (e instanceof Error ? e.message : t('shift_end_failed')), 'error')
+      const refusal = shiftCloseTimeRefusalText(e, t) ?? (e instanceof Error ? e.message : t('shift_end_failed'))
+      setFailure(refusal)
+      notify(refusal, 'error')
     } finally {
       setBusy(false)
     }
   }
 
   return {
-    draft, busy, pending, submit, day: shift?.business_date ?? '',
+    draft, busy, pending, submit, failure, day: shift?.business_date ?? '',
     set: (patch) => setDraft((current) => ({ ...current, ...patch })),
     dirty: draft.reason.trim() !== '' || draft.countedUsd.trim() !== '' || draft.countedKhr.trim() !== ''
       || draft.additionalUsd.trim() !== '' || draft.additionalKhr.trim() !== '' || draft.note.trim() !== '',
@@ -483,12 +493,12 @@ function useCarryOverClose(shift: Shift | null, closeBefore: string | null | und
  * precede. Without it the prefilled time is a number the cashier cannot check,
  * and a 409 naming "the next shift segment" names a segment they never saw.
  */
-function CarryOverIntro({ shift, closeBefore }: { shift: Shift; closeBefore?: string | null }) {
+function CarryOverIntro({ shift, closeBefore, mustClose = false }: { shift: Shift; closeBefore?: string | null; mustClose?: boolean }) {
   const { t, fmtUSD, fmtKHR } = useApp() as ShiftGateContext
   return (
     <>
       <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">
-        {t('shift_previous_open_hint')}
+        {mustClose ? t('shift_must_close_hint') : t('shift_previous_open_hint')}
       </p>
       <ShiftHeaderRow shift={shift} />
       <ShiftFactStrip facts={[
@@ -506,7 +516,7 @@ function CarryOverIntro({ shift, closeBefore }: { shift: Shift; closeBefore?: st
  * are frozen while the write is in flight or unacknowledged, so what is on
  * screen is always the body that will be sent.
  */
-function CarryOverCloseFields({ form, secondary }: { form: CarryOverCloseForm; secondary?: React.ReactNode }) {
+function CarryOverCloseFields({ form, secondary, mustClose = false }: { form: CarryOverCloseForm; secondary?: React.ReactNode; mustClose?: boolean }) {
   const { t } = useApp() as ShiftGateContext
   const savingGate = useSavingGate()
   const frozen = form.busy || form.pending
@@ -534,8 +544,13 @@ function CarryOverCloseFields({ form, secondary }: { form: CarryOverCloseForm; s
       />
       <NoteFold note={form.draft.note} onChange={(value) => form.set({ note: value })} disabled={frozen} />
 
-      {/* Close writes; the secondary (the prompt's step switch) only moves
-          that same modal to the register step and never closes it. When the
+      {/* The opener's blocking modal has no toast to rely on: a refusal stays on screen, with who can still close it. */}
+      {mustClose && form.failure ? (
+        <p role="alert" className="text-xs leading-relaxed text-red-700 dark:text-red-300">{form.failure} {t('shift_must_close_ask_admin')}</p>
+      ) : null}
+
+      {/* Close writes; the secondary (the opener's way out of POS) only leaves
+          the screen and never closes the shift. When the
           close cannot proceed the row says why; an unacknowledged one says
           Retry, and the frozen request is what it replays. */}
       <ShiftSubmitRow
@@ -559,7 +574,7 @@ export default function ShiftGate({ children, branchId = null, branchName = null
   // Branch identity is supplied by the till. Until the POS owner wires that
   // existing active-branch value into this prop, null retains the route's
   // legacy unscoped behavior without inventing a branch from unrelated state.
-  const { t, notify, fmtUSD, fmtKHR, user, settings } = useApp() as ShiftGateContext
+  const { t, notify, fmtUSD, fmtKHR, user, settings, navigateTo, logout } = useApp() as ShiftGateContext
   const { state, publish, refresh } = useSharedShift(branchId, user?.id, settings?.shift_scope_mode)
   // A till left open overnight re-reads /current when the Cambodia day changes (and on showing POS, focus or the tab turning visible), so the
   // opening-cash prompt comes back each morning. The day counts as read only after a read that worked and shows the new day; a failed read is tried
@@ -580,38 +595,40 @@ export default function ShiftGate({ children, branchId = null, branchName = null
   const [floatUsd, setFloatUsd] = useState('')
   const [floatKhr, setFloatKhr] = useState('')
   const [note, setNote] = useState('')
-  const [registerStep, setRegisterStep] = useState<'carry_over' | 'open'>('open')
 
   // Registration is optional per currency. Blank means uncounted/unknown;
   // explicit 0 is a measured zero. Invalid non-blank values still block.
   const startBlocker = shiftCountIssue(floatUsd, floatKhr, { blankMeansUncounted: true })
 
   /**
-   * A shift LEFT OPEN on an earlier business day, answered only by
-   * GET /current. `undefined` is "the server did not say" (an older Worker,
-   * or a write response, which never carries the field) and must render
-   * nothing -- never "there is none".
+   * A shift LEFT OPEN on an earlier business day by THIS account, answered by GET /current as `must_close` (owner, 29 Nov 2026: whoever
+   * opened it closes it first; every other account is not affected). `undefined` is "the server did not say" (an older Worker, or a write
+   * response, which never carries the field) and blocks nothing.
    *
-   * It is offered as the FIRST step of the same non-dismissible modal because
-   * the two are one decision for the cashier: the earlier drawer has to be
-   * closed with the time it actually ended BEFORE today's float is registered,
-   * and until this lane the modal simply covered the POS screen that would
-   * have shown it. The step is offered whether or not this account can close
-   * the row: a shop-wide shift owned by someone else still has to be SEEN,
-   * with the reason, or the till silently opens a second shift on top of it.
+   * It is a modal of its own, not a step of the opening prompt: it shows when today's shift is missing AND when someone else already
+   * opened today's shared shift, it has only the late-close form (no "open today's shift instead"), it cannot be dismissed, and it comes
+   * back on every read until the row is closed -- after a close /current is re-read and the next own stale row (oldest first) is asked,
+   * then the ordinary opening prompt. The way out of POS (Dashboard, sign out) stays in it, so nobody is trapped.
+   *
+   * A stale tab learns of it from the 409 `close_previous_shift_first` of POST /open, which names the row.
    */
-  const carryOver = state?.previous_open_shift ?? null
-  const carryOverClosable = carryOver?.capabilities.can_close === true
-  useEffect(() => {
-    setRegisterStep(carryOver ? 'carry_over' : 'open')
-  }, [carryOver?.id])
+  const [refusedOpen, setRefusedOpen] = useState<{ row: Shift; closeBefore: string | null } | null>(null)
+  const [closedHere, setClosedHere] = useState<number[]>([])
+  useEffect(() => { setRefusedOpen(null) }, [state])
+  const offered = state?.previous_open_shift ?? null
+  const mustClose: { row: Shift; closeBefore: string | null } | null = offered?.must_close === true
+    ? { row: offered, closeBefore: state?.previous_open_close_before ?? null }
+    : refusedOpen
+  const mustCloseRow = mustClose && !closedHere.includes(mustClose.row.id) ? mustClose.row : null
 
   // ONE carry-over close form, the same one the POS header panel renders,
   // handed the bound the WORKER computed rather than a guess made here.
-  // Today's shift usually does not exist while this prompt is up, but a
-  // second stale day does, and that -- not the clock -- is what the close
-  // has to precede.
-  const carryForm = useCarryOverClose(carryOver, state?.previous_open_close_before, () => setRegisterStep('open'))
+  const carryForm = useCarryOverClose(mustCloseRow, mustClose?.closeBefore, () => {
+    if (mustCloseRow) setClosedHere((ids) => [...ids, mustCloseRow.id])
+    // Re-read /current at once (the same read the shift-state event asks for; one read when both fire): only the Worker knows whether another own
+    // stale row follows, and whether today still has to be registered.
+    void refresh()
+  })
 
   const submitOpen = async () => {
     if (busy) return
@@ -643,6 +660,12 @@ export default function ShiftGate({ children, branchId = null, branchName = null
         ? `${t('shift_already_registered')}${openedAt}`
         : `${t('shift_registered')}${openedAt}`)
     } catch (e) {
+      // This tab did not know its own earlier day was still open: the Worker names the row, and its close form is shown here.
+      const refused = e as { code?: string; previous_open_shift?: Shift | null; previous_open_close_before?: string | null }
+      if (refused?.code === 'close_previous_shift_first' && refused.previous_open_shift) {
+        setRefusedOpen({ row: { ...refused.previous_open_shift, must_close: true }, closeBefore: refused.previous_open_close_before ?? null })
+        return
+      }
       notify(e instanceof Error ? e.message : t('shift_register_failed'), 'error')
     } finally {
       setBusy(false)
@@ -694,42 +717,40 @@ export default function ShiftGate({ children, branchId = null, branchName = null
           </div>
         </Modal>
       )}
-      {needsRegistration && (
+      {mustCloseRow && (
         <Modal
-          title={registerStep === 'carry_over' ? t('shift_previous_open_title') : t('shift_register_title')}
+          title={t('shift_must_close_title').replace('{date}', fmtDateOnly(mustCloseRow.business_date))}
+          size="sm"
+          onClose={() => { /* intentionally not dismissible: the opener closes its own earlier shift first */ }}
+          closeAffordance="omitted"
+          unsavedChanges={{ dirty: carryForm.dirty }}
+        >
+          <div className="space-y-3">
+            <CarryOverIntro shift={mustCloseRow} closeBefore={mustClose?.closeBefore} mustClose />
+            <CarryOverCloseFields
+              form={carryForm} mustClose
+              secondary={(
+                <>
+                  <button type="button" disabled={carryForm.busy} onClick={() => navigateTo?.('dashboard')} className={DENSE_STEP_BUTTON}>
+                    {t('shift_must_close_leave')}
+                  </button>
+                  <button type="button" disabled={carryForm.busy} onClick={() => { void logout?.() }} className={DENSE_STEP_BUTTON}>
+                    {t('logout')}
+                  </button>
+                </>
+              )}
+            />
+          </div>
+        </Modal>
+      )}
+      {needsRegistration && !mustCloseRow && (
+        <Modal
+          title={t('shift_register_title')}
           size="sm"
           onClose={() => { /* intentionally not dismissible -- see the file comment */ }}
           closeAffordance="omitted"
-          unsavedChanges={{ dirty: registerStep === 'carry_over'
-            ? carryForm.dirty
-            : floatUsd.trim() !== '' || floatKhr.trim() !== '' || note.trim() !== '' }}
+          unsavedChanges={{ dirty: floatUsd.trim() !== '' || floatKhr.trim() !== '' || note.trim() !== '' }}
         >
-          {registerStep === 'carry_over' && carryOver ? (
-          <div className="space-y-3">
-            <CarryOverIntro shift={carryOver} closeBefore={state?.previous_open_close_before} />
-
-            {carryOverClosable ? (
-              <CarryOverCloseFields
-                form={carryForm}
-                secondary={(
-                  <button type="button" disabled={carryForm.busy} onClick={() => setRegisterStep('open')} className={DENSE_STEP_BUTTON}>
-                    {t('shift_open_today_instead')}
-                  </button>
-                )}
-              />
-            ) : (
-              // Shop-wide row owned by someone else: the fact strip above
-              // still names it, the reason says who can close it, and there is
-              // no button that would only fail at the server.
-              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-                <span role="status" className="mr-auto min-w-0 text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">{t('shift_previous_open_locked')}</span>
-                <button type="button" onClick={() => setRegisterStep('open')} className={DENSE_STEP_BUTTON}>
-                  {t('shift_open_today_instead')}
-                </button>
-              </div>
-            )}
-          </div>
-          ) : (
           <div className="space-y-3">
             <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">
               {t('shift_register_hint')}
@@ -767,7 +788,6 @@ export default function ShiftGate({ children, branchId = null, branchName = null
               secondary={savingGate.blocked ? <CheckConnectionButton /> : undefined}
             />
           </div>
-          )}
         </Modal>
       )}
       </>

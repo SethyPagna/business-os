@@ -653,6 +653,12 @@ function createApiError(status: number, parsed: LooseRecord | null, text: string
     error.who = parsed.who
     error.opener_name = parsed.opener_name ?? null
   }
+  // POST /api/shifts/open's 409 close_previous_shift_first names the earlier-day shift its opener must close first (with the close bound), so a
+  // stale POS tab can show that shift's close form (components/pos/ShiftGate.tsx).
+  if (parsed?.code === 'close_previous_shift_first') {
+    error.previous_open_shift = parsed.previous_open_shift && typeof parsed.previous_open_shift === 'object' ? parsed.previous_open_shift : null
+    error.previous_open_close_before = typeof parsed.previous_open_close_before === 'string' ? parsed.previous_open_close_before : null
+  }
   // POST /api/returns/bulk's 409 return_cancel_replacement_choice_required lists, per cancelled exchange return, the replacement lines still
   // with the customer, so the cancel dialog can ask about exactly those (components/returns/helpers/returnReplacementCancel.ts).
   error.replacements = Array.isArray(parsed?.replacements) ? parsed.replacements : null

@@ -168,7 +168,7 @@ const registrationStart = gate.indexOf('{needsRegistration &&')
 const registrationModal = gate.slice(registrationStart, gate.indexOf('</Modal>', registrationStart))
 ok(/const needsRegistration = state\?\.needs_registration === true/.test(gate),
   'the register step is still driven by the server\'s needs_registration')
-ok(/\{needsRegistration && \(\s*<Modal/.test(registrationModal), 'needs_registration still renders the register modal')
+ok(/\{needsRegistration && !mustCloseRow && \(\s*<Modal/.test(registrationModal), 'needs_registration still renders the register modal (once the opener has closed its own earlier shift)')
 ok(/onClose=\{\(\) => \{ \/\* intentionally not dismissible/.test(registrationModal), 'the register modal still cannot be dismissed')
 ok(/closeAffordance="omitted"/.test(registrationModal),
   'the mandatory register modal explicitly omits the inaccessible no-op Close affordance')

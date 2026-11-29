@@ -45,7 +45,7 @@ const ok = (cond: unknown, label: string) => {
 // collapsed this slice to empty (failing an unrelated check) the moment a
 // comment mentioned the component by name.
 const registerBlock = gate.slice(
-  gate.indexOf('needsRegistration && ('),
+  gate.indexOf('needsRegistration && !mustCloseRow && ('),
   gate.indexOf('export function EndShiftButton'),
 )
 ok(registerBlock.length > 200, 'the registration overlay was located in the source')

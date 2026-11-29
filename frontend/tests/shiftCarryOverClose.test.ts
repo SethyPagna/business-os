@@ -88,7 +88,7 @@ const carryFields = (g: string) => between(g, 'function CarryOverCloseFields', '
 const openSubmit = (g: string) => between(g, 'const submitOpen', 'const needsRegistration')
 const closeSubmit = (g: string) => between(g, 'const submitClose', 'const dismiss')
 const liveCloseCall = (g: string) => between(closeSubmit(g), 'await closeShift(', 'setPending(false)')
-const carryOverStep = (g: string) => between(g, "registerStep === 'carry_over' && carryOver", "t('shift_register_hint')")
+const carryOverStep = (g: string) => between(g, '{mustCloseRow && (', '{needsRegistration && !mustCloseRow && (')
 const carryOverPanel = (g: string) => between(g, '{open && carryTarget && (', '{open && !carryTarget && (')
 const endBody = (g: string) => g.slice(g.indexOf('export function EndShiftButton'))
 
@@ -136,32 +136,27 @@ const pins: Pin[] = [
   },
   {
     label: 'both POS consumers read it as `state?.previous_open_shift ?? null`, so "not stated" renders nothing',
-    holds: ({ gate: g }) => (g.match(/const carryOver = state\?\.previous_open_shift \?\? null/g) || []).length >= 2,
-    mutate: (source) => editGate(source, 'const carryOver = state?.previous_open_shift ?? null', 'const carryOver = state?.previous_open_shift as Shift'),
+    holds: ({ gate: g }) => /const offered = state\?\.previous_open_shift \?\? null/.test(g) && /const carryOver = state\?\.previous_open_shift \?\? null/.test(g),
+    mutate: (source) => editGate(source, 'const offered = state?.previous_open_shift ?? null', 'const offered = state?.previous_open_shift as Shift'),
   },
 
-  // ---- 2. one modal, two steps -------------------------------------------
+  // ---- 2. the opener's own modal (owner, 29 Nov 2026), no step of the registration prompt -------------------
   {
-    label: 'the carry-over step is rendered INSIDE the non-dismissible registration modal',
-    holds: ({ gate: g }) => {
-      const step = g.indexOf("registerStep === 'carry_over' && carryOver")
-      const prompt = g.indexOf('needsRegistration && (')
-      const endButton = g.indexOf('export function EndShiftButton')
-      return prompt > 0 && step > prompt && step < endButton
-    },
-    mutate: (source) => editGate(source, "{registerStep === 'carry_over' && carryOver ? (", '{false ? ('),
-  },
-  {
-    label: 'both carry-over states offer the step switch, and none of them closes the modal',
+    label: 'the opener\'s carry-over is a modal of its own, NOT dismissible, ahead of the registration modal -- no step of it',
     holds: ({ gate: g }) => {
       const step = carryOverStep(g)
-      return (step.match(/setRegisterStep\('open'\)/g) || []).length >= 2 && !/onClose=/.test(step)
+      return /closeAffordance="omitted"/.test(step) && /<CarryOverCloseFields/.test(step) && !/registerStep/.test(g)
+        && g.indexOf('{mustCloseRow && (') > 0 && g.indexOf('{mustCloseRow && (') < g.indexOf('{needsRegistration && !mustCloseRow && (')
     },
-    // The LOCKED branch's switch (the one without `disabled=`): remove it and
-    // a cashier who cannot close the earlier shift can never register today's.
-    mutate: (source) => editGate(source,
-      `<button type="button" onClick={() => setRegisterStep('open')} className={DENSE_STEP_BUTTON}>`,
-      `<button type="button" className={DENSE_STEP_BUTTON}>`),
+    mutate: (source) => editRegion(source, carryOverStep, 'closeAffordance="omitted"', 'closeAffordance="visible"'),
+  },
+  {
+    label: 'only an account whose own row carries must_close is blocked; it keeps a way out of POS and never skips the close',
+    holds: ({ gate: g }) => {
+      const step = carryOverStep(g)
+      return /offered\?\.must_close === true/.test(g) && /navigateTo\?\.\('dashboard'\)/.test(step) && /logout\?\.\(\)/.test(step) && !/instead/i.test(step)
+    },
+    mutate: (source) => editGate(source, "navigateTo?.('dashboard')", 'undefined'),
   },
 
   // ---- 3. ONE form, not one per entry point ------------------------------
@@ -244,7 +239,8 @@ const pins: Pin[] = [
   },
   {
     label: 'and BOTH entry points hand it the bound the WORKER computed, never today\'s opening',
-    holds: ({ gate: g }) => (g.match(/useCarryOverClose\([A-Za-z]+, state\?\.previous_open_close_before,/g) || []).length === 2
+    holds: ({ gate: g }) => /useCarryOverClose\(mustCloseRow, mustClose\?\.closeBefore,/.test(g) && /closeBefore: state\?\.previous_open_close_before \?\? null/.test(g)
+      && /useCarryOverClose\(carryTarget, state\?\.previous_open_close_before,/.test(g)
       && !/useCarryOverClose\([A-Za-z]+, state\?\.shift\?\.opened_at,/.test(g),
     mutate: (source) => editGate(source, 'useCarryOverClose(carryTarget, state?.previous_open_close_before,', 'useCarryOverClose(carryTarget, state?.shift?.opened_at,'),
   },
@@ -254,7 +250,7 @@ const pins: Pin[] = [
       const intro = between(g, 'function CarryOverIntro', 'function CarryOverCloseFields')
       return /closeBefore/.test(intro)
         && /t\('shift_previous_open_close_before'\), value: fmtDateTime24\(closeBefore\)/.test(intro)
-        && (g.match(/<CarryOverIntro shift=\{[A-Za-z]+\} closeBefore=\{state\?\.previous_open_close_before\} \/>/g) || []).length === 2
+        && (g.match(/<CarryOverIntro shift=\{[A-Za-z]+\} closeBefore=\{(?:state\?\.previous_open_close_before|mustClose\?\.closeBefore)\}/g) || []).length === 2
     },
     mutate: (source) => editGate(source,
       "!!closeBefore && { label: t('shift_previous_open_close_before'), value: fmtDateTime24(closeBefore) },", ''),
@@ -303,9 +299,9 @@ const pins: Pin[] = [
   },
   {
     label: "a real failure still reaches the cashier verbatim -- it is the Worker's sentence that names the time",
-    holds: ({ gate: g }) => /notify\(shiftCloseTimeRefusalText\(e, t\) \?\? \(e instanceof Error \? e\.message : t\('shift_end_failed'\)\), 'error'\)/.test(carryHook(g)),
+    holds: ({ gate: g }) => /const refusal = shiftCloseTimeRefusalText\(e, t\) \?\? \(e instanceof Error \? e\.message : t\('shift_end_failed'\)\)\s+setFailure\(refusal\)\s+notify\(refusal, 'error'\)/.test(carryHook(g)),
     mutate: (source) => editRegion(source, carryHook,
-      "notify(shiftCloseTimeRefusalText(e, t) ?? (e instanceof Error ? e.message : t('shift_end_failed')), 'error')", "notify(t('shift_end_failed'), 'error')"),
+      "const refusal = shiftCloseTimeRefusalText(e, t) ?? (e instanceof Error ? e.message : t('shift_end_failed'))", "const refusal = t('shift_end_failed')"),
   },
 
   // ---- 7. the already-registered case ------------------------------------
@@ -364,10 +360,10 @@ const pins: Pin[] = [
     mutate: (source) => editRegion(source, carryHook, 'window.dispatchEvent(new Event(SHIFT_STATE_CHANGED_EVENT))', '/* no refresh */'),
   },
   {
-    label: 'which returns the prompt to the register step, and closes the header panel',
-    holds: ({ gate: g }) => /useCarryOverClose\(carryOver, state\?\.previous_open_close_before, \(\) => setRegisterStep\('open'\)\)/.test(g)
+    label: 'which hides the closed row, asks the Worker what follows (the next own stale row, else the opening prompt), and closes the header panel',
+    holds: ({ gate: g }) => /setClosedHere\(\(ids\) => \[\.\.\.ids, mustCloseRow\.id\]\)[\s\S]{0,400}?void refresh\(\)/.test(g)
       && /useCarryOverClose\(carryTarget, state\?\.previous_open_close_before, \(\) => \{ setCarryTarget\(null\); setOpen\(false\) \}\)/.test(g),
-    mutate: (source) => editGate(source, "() => setRegisterStep('open'))", '() => {})'),
+    mutate: (source) => editGate(source, 'setClosedHere((ids) => [...ids, mustCloseRow.id])', ''),
   },
 ]
 
@@ -385,8 +381,8 @@ for (const pin of pins) {
 }
 
 // ---- 9. both packs, six keys, real Khmer ---------------------------------
-for (const key of ['shift_previous_open_title', 'shift_previous_open_hint', 'shift_previous_open_locked',
-  'shift_open_today_instead', 'shift_previous_open_close_before', 'shift_opened_by']) {
+for (const key of ['shift_previous_open_title', 'shift_previous_open_hint', 'shift_must_close_title', 'shift_must_close_ask_admin',
+  'shift_must_close_leave', 'shift_previous_open_close_before', 'shift_opened_by']) {
   assert.ok(typeof en[key] === 'string' && en[key].trim().length > 0, `en.json is missing ${key}`)
   assert.ok(typeof km[key] === 'string' && km[key].trim().length > 0, `km.json is missing ${key}`)
   assert.notEqual(km[key], en[key], `km.json falls back to the English string for ${key}`)
@@ -412,10 +408,9 @@ assert.equal(typeof (dayLabels as Record<string, unknown>).lateCloseDayLabel, 'u
 assert.ok(gate.includes('fmtDateOnly(day)'), 'the POS time label names the day through fmtDateOnly')
 assert.ok(gate.includes('time={form.draft.time} day={form.day}'), "the POS form passes the shift's day to the time label")
 assert.ok(read('src/components/shifts/ShiftHistoryModal.tsx').includes("day={selected?.business_date ?? ''}"), "the Shifts popup late form passes the shift's day too")
-assert.equal(en.shift_previous_open_locked, 'Only the cashier who opened it, an administrator, or someone allowed can close it.')
-assert.equal(en.shift_late_close_not_permitted, en.shift_previous_open_locked, "the same sentence as the Worker's 403")
-assert.equal(km.shift_late_close_not_permitted, km.shift_previous_open_locked, 'the same meaning in Khmer')
-checks += 9
+assert.equal(en.shift_late_close_not_permitted, 'Only the cashier who opened it, an administrator, or someone allowed can close it.', "the Worker's 403 sentence")
+assert.match(km.shift_late_close_not_permitted, /[ក-៿]/, 'the same meaning in Khmer')
+checks += 8
 
 // ---- 10. EXECUTED: the two rules a spelling check cannot prove ------------
 //
