@@ -561,8 +561,9 @@ export default function ShiftGate({ children, branchId = null, branchName = null
   // legacy unscoped behavior without inventing a branch from unrelated state.
   const { t, notify, fmtUSD, fmtKHR, user, settings } = useApp() as ShiftGateContext
   const { state, publish, refresh } = useSharedShift(branchId, user?.id, settings?.shift_scope_mode)
-  // A till left open overnight re-reads /current once when the Cambodia day changes (and on showing POS, focus or the tab turning visible), so the
-  // opening-cash prompt comes back each morning. No timer polls: one timeout to the next midnight, re-armed.
+  // A till left open overnight re-reads /current when the Cambodia day changes (and on showing POS, focus or the tab turning visible), so the
+  // opening-cash prompt comes back each morning. The day counts as read only after a read that worked and shows the new day; a failed read is tried
+  // again every 5 minutes, at most 3 retries a day. Otherwise no timer polls: one timeout to the next midnight, re-armed.
   const refreshRef = useRef(refresh)
   refreshRef.current = refresh
   const dayWatchRef = useRef<ReturnType<typeof createBusinessDayWatch> | null>(null)

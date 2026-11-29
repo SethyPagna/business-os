@@ -182,8 +182,12 @@ for (const [language, pack] of [['en', EN], ['km', KM]] as const) {
     const customer = helper.saleSubmitRefusalText(apiError('The selected customer changed.', 409, 'customer_state_conflict'), t)
     assert.equal(customer, pack.customer_state_conflict)
     const unpaid = helper.saleSubmitRefusalText(apiError('This sale is not fully paid.', 400, 'insufficient_payment_for_status'), t)
-    assert.equal(unpaid, pack.sale_settlement_full_required)
+    // posfollow F28: the POS text says the way out (take the rest, or Not Paid) and does not say "completing", which is wrong for Awaiting Delivery.
+    assert.equal(unpaid, pack.insufficient_payment_for_status)
+    assert.notEqual(unpaid, pack.sale_settlement_full_required, 'the Sales page keeps its own sentence')
     assert.ok(customer && unpaid && customer !== unpaid)
+    if (language === 'en') assert.ok(/Not Paid/.test(String(unpaid)) && !/complet/i.test(String(unpaid)), String(unpaid))
+    if (language === 'km') assert.ok(String(unpaid).includes(String(pack.status_awaiting_payment).replace(/^\S+\s/, '')), 'km names Not Paid the way the status label does')
     if (language === 'km') for (const text of [customer, unpaid]) assert.match(String(text), /[ក-៿]/, 'km is Khmer')
   })
 }

@@ -20,9 +20,10 @@
 //    open shift; nothing was recorded. The text names who can reopen a closed shift: its opener or an administrator.
 //  * customer_state_conflict - the customer changed (deleted, or made anonymous) between the sale's read and its write (409): nothing was recorded; review the customer.
 //  * insufficient_stock_for_item - an item in the cart is short of stock (409, before anything was written; the Worker keeps its English naming the product): change the cart.
-// Two codes use a different key: sale_created_at_too_old, a queued sale older than the Worker's window (B1-R) refused and kept on the device for the
-// owner (server_sale_kept_on_device); and insufficient_payment_for_status, a sale not fully paid for Completed (400, nothing recorded), which says
-// the same as the Sales page's sale_settlement_full_required.
+// One code uses a different key: sale_created_at_too_old, a queued sale older than the Worker's window (B1-R) refused and kept on the device for the
+// owner (server_sale_kept_on_device).
+//  * insufficient_payment_for_status - a sale not fully paid for its status (Completed or Awaiting Delivery; 400, nothing recorded): take the rest, or record it as Not Paid.
+//    It has its own text because the Sales page's sale_settlement_full_required says "completing".
 const SALE_SUBMIT_REFUSAL_OWN_KEY: readonly string[] = [
   'receipt_number_conflict',
   'sale_discount_exceeds_price',
@@ -33,6 +34,7 @@ const SALE_SUBMIT_REFUSAL_OWN_KEY: readonly string[] = [
   'delivery_contact_missing',
   'customer_state_conflict',
   'insufficient_stock_for_item',
+  'insufficient_payment_for_status',
 ]
 
 /**
@@ -44,7 +46,7 @@ export function saleSubmitRefusalText(error: unknown, t: (key: string) => string
   const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : null
   if (code === 'shift_required_for_cash') return cashShiftRefusalText(error as CashShiftRefusalFields, t, options)
   // includes() is false for anything that is not one of the listed strings, so a missing or non-string code needs no separate check.
-  const key = code === 'sale_created_at_too_old' ? 'server_sale_kept_on_device' : code === 'insufficient_payment_for_status' ? 'sale_settlement_full_required' : SALE_SUBMIT_REFUSAL_OWN_KEY.includes(code as string) ? code as string : null
+  const key = code === 'sale_created_at_too_old' ? 'server_sale_kept_on_device' : SALE_SUBMIT_REFUSAL_OWN_KEY.includes(code as string) ? code as string : null
   const text = key ? t(key) : null
   return typeof text === 'string' && text.trim() ? text : null
 }
