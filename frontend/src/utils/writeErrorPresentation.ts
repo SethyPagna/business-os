@@ -1,4 +1,5 @@
 export type WriteErrorDetail = {
+  channel?: unknown
   code?: unknown
   outcome?: unknown
   reason?: unknown
@@ -27,8 +28,15 @@ const REJECTION_DETAILS: ReadonlyMap<string, RejectionDetail> = new Map<string, 
 // Sales form and the Returns toast). The global bar's generic text would only repeat them, so it stays away for these codes.
 const SCREEN_PRESENTED_REFUSALS: ReadonlySet<string> = new Set(['shift_required_for_cash'])
 
+// The definitive refusals the POS restates in its own toast (the same list as components/pos/cashShiftRefusalRelease.ts, pinned equal by
+// tests/writeBannerOwnRefusal.test.ts). Only the POS sale create ('sales:create') shows them; the Sales edit, add-items, status and bulk writes
+// can answer the same codes without restating them, so they keep the bar.
+const POS_SALE_CREATE_CHANNEL = 'sales:create'
+const POS_SALE_CREATE_REFUSALS: ReadonlySet<string> = new Set(['delivery_contact_missing', 'customer_state_conflict', 'insufficient_payment_for_status', 'sale_payment_rows_mismatch', 'riel_cash_not_hundreds', 'sale_discount_exceeds_price', 'sale_discount_exceeds_subtotal', 'insufficient_stock_for_item'])
+
 export function writeRefusalHasOwnMessage(error: WriteErrorDetail | null | undefined): boolean {
-  return typeof error?.code === 'string' && SCREEN_PRESENTED_REFUSALS.has(error.code)
+  if (typeof error?.code !== 'string') return false
+  return SCREEN_PRESENTED_REFUSALS.has(error.code) || (error.channel === POS_SALE_CREATE_CHANNEL && POS_SALE_CREATE_REFUSALS.has(error.code))
 }
 
 function copy(t: WriteErrorTranslator, key: string, fallback: string): string {

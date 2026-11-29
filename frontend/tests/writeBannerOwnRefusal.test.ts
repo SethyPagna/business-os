@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { writeRefusalHasOwnMessage } from '../src/utils/writeErrorPresentation.ts'
+import { DEFINITIVE_SALE_REFUSAL_CODES } from '../src/components/pos/cashShiftRefusalRelease.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const read = (rel: string) => readFileSync(path.join(here, '..', rel), 'utf8').replace(/\r\n/g, '\n')
@@ -30,6 +31,26 @@ runTest('every other rejected write still shows the bar', () => {
   assert.equal(writeRefusalHasOwnMessage(null), false)
   assert.equal(writeRefusalHasOwnMessage(undefined), false)
   assert.equal(writeRefusalHasOwnMessage({}), false)
+})
+// posfollow F25: a definitive POS refusal shows the clear toast; the red "Write rejected" bar beside it said nothing more. Only the POS sale create
+// (channel sales:create, the one caller of POST /api/sales that shows the text itself) skips the bar; the same code from the Sales edit, add-items,
+// status or bulk writes keeps it, because those screens do not all restate it.
+runTest('a listed POS refusal on the POS sale create has its own message', () => {
+  for (const code of DEFINITIVE_SALE_REFUSAL_CODES) assert.equal(writeRefusalHasOwnMessage({ code, channel: 'sales:create' }), true, code)
+})
+runTest('the same codes from any other write keep the bar, and so do unlisted POS refusals', () => {
+  for (const channel of ['sales:addItems', 'sales:amend', 'sales:updateStatus', 'sales:bulkStatus', 'sales:bulkUpdate', 'returns:create', 'products:update', '', null, undefined]) {
+    for (const code of DEFINITIVE_SALE_REFUSAL_CODES) assert.equal(writeRefusalHasOwnMessage({ code, channel }), false, `${code} on ${String(channel)}`)
+  }
+  for (const code of ['sale_pricing_quote_conflict', 'idempotency_conflict', 'stock_conflict', 'sale_stock_changed', 'receipt_number_conflict', 'money_precision_review_needed', 'request_timeout', 'write_outcome_unknown']) {
+    assert.equal(writeRefusalHasOwnMessage({ code, channel: 'sales:create' }), false, code)
+  }
+  assert.equal(writeRefusalHasOwnMessage({ code: 'insufficient_stock_for_item' }), false, 'no channel, no skip')
+})
+runTest("the bar's list of POS refusals cannot drift from the release list", () => {
+  const presentation = read('src/utils/writeErrorPresentation.ts')
+  const quoted = [...(presentation.match(/POS_SALE_CREATE_REFUSALS[^\]]*\]/)?.[0] ?? '').matchAll(/'([a-z_]+)'/g)].map((match) => match[1])
+  assert.deepEqual([...quoted].sort(), [...DEFINITIVE_SALE_REFUSAL_CODES].sort())
 })
 runTest("the bar's listener skips a refused cash write only", () => {
   const app = read('src/App.tsx')
