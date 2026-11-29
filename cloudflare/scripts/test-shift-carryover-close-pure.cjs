@@ -203,8 +203,9 @@ assert.match(readPreviousOpenSource, /NOT EXISTS \(SELECT 1 FROM shift_sessions 
 // one order the POS cannot drain. Every other case in this file has only ONE
 // open earlier-day candidate, so ASC and DESC agree there; see section (j)
 // and the DESC discriminator below for the pin that distinguishes them.
-assert.ok(readPreviousOpenSource.includes('ORDER BY business_date ASC, opened_at ASC, id ASC LIMIT 1'),
-  'readPreviousOpen orders by business_date ASC (the OLDEST earlier open day first), tie-broken by opened_at/id ASC')
+// Owner, 29 Nov 2026: the caller's OWN rows lead (the row that blocks them is the one offered), then the oldest.
+assert.ok(readPreviousOpenSource.includes('ORDER BY (user_id = @userId) DESC, business_date ASC, opened_at ASC, id ASC LIMIT 1'),
+  'readPreviousOpen offers the caller\'s own rows first, then business_date ASC (the OLDEST earlier open day first), tie-broken by opened_at/id ASC')
 // The same continuation guard the list read uses -- copied, not invented.
 assert.ok(source.includes('AND NOT EXISTS (SELECT 1 FROM shift_sessions later WHERE later.parent_shift_id = shift_sessions.id)'),
   'the list read carries the same continuation guard')
@@ -221,7 +222,9 @@ assert.equal(keyOccurrences, 1, `previous_open_shift is attached in exactly one 
 // rule intervalError applies. There is exactly one query, and both callers use
 // it.
 const currentHandlerSource = source.slice(source.indexOf("app.get('/current'"), source.indexOf("app.get('/',"))
-assert.ok(currentHandlerSource.includes('previous_open_close_before'), 'GET /current answers the close bound')
+// The two keys are built in ONE helper (carryOverBody) that /current and the refused open both call, so they cannot drift.
+assert.match(currentHandlerSource, /\.\.\.carryOverBody\(user, offered, closeBefore, exempt\)/, 'GET /current answers the close bound through carryOverBody')
+assert.ok(source.includes('previous_open_close_before: offered ?'), 'carryOverBody answers the close bound')
 assert.match(currentHandlerSource, /await readAdjacentShift\(db, carryOver, carryOver\.opened_at, 'next'\)/,
   "the bound is computed through readAdjacentShift(..., 'next')")
 assert.ok(!currentHandlerSource.includes('db.prepare('),
@@ -267,13 +270,13 @@ for (const [name, clause] of Object.entries(CLAUSES)) {
 function withoutClause(sqlite, clause, params) {
   return sqlite.prepare(CARRY_SQL.replace(clause, '')).get({ branchId: null, userId: null, scopeMode: null, ...params })
 }
-const ORDER_CLAUSE = 'ORDER BY business_date ASC, opened_at ASC, id ASC'
+const ORDER_CLAUSE = 'ORDER BY (user_id = @userId) DESC, business_date ASC, opened_at ASC, id ASC'
 assert.ok(CARRY_SQL.includes(ORDER_CLAUSE), `the filled SQL still contains the order clause verbatim: ${ORDER_CLAUSE}`)
 /** The real query with ASC swapped for DESC on every ordering column, run on
  * the same database. Every "null"/"one candidate" pin above and below would
  * stay green under this swap; this is the instrument that would not. */
 function withDescendingOrder(sqlite, params) {
-  const flipped = CARRY_SQL.replace(ORDER_CLAUSE, 'ORDER BY business_date DESC, opened_at DESC, id DESC')
+  const flipped = CARRY_SQL.replace(ORDER_CLAUSE, 'ORDER BY (user_id = @userId) DESC, business_date DESC, opened_at DESC, id DESC')
   assert.notEqual(flipped, CARRY_SQL, 'the DESC swap actually changed the SQL under test')
   return sqlite.prepare(flipped).get({ branchId: null, userId: null, scopeMode: null, ...params })
 }
@@ -378,8 +381,12 @@ async function main() {
   const trapDb = database()
   const trap = harness(trapDb)
   const trapCarry = openYesterday(trapDb)
-  const trapOpen = await trap.json('POST', '/open', { branch_id: 1, opening_float_usd: 5, opening_float_khr: 5000 })
-  assert.equal(trapOpen.status, 201)
+  // Today's registration predates the opener-must-close rule (owner, 29 Nov 2026): the route now refuses it while the cashier's own
+  // earlier day is open, so the row is placed as it stood on a database that already held both.
+  const refusedOpen = await trap.json('POST', '/open', { branch_id: 1, opening_float_usd: 5, opening_float_khr: 5000 })
+  assert.equal(refusedOpen.status, 409, 'the opener of the earlier day cannot register today')
+  const trapOpenRow = openOnDate(trapDb, days(trapDb).today, { shift_code: 'S-TRAP-TODAY', opened_at: new Date(Date.now() - 60_000).toISOString(), opening_float_usd: 5, opening_float_khr: 5000 })
+  const trapOpen = { body: { shift: trapOpenRow } }
   const trapCurrent = await trap.json('GET', '/current?branch_id=1')
   assert.equal(trapCurrent.body.previous_open_shift.id, trapCarry.id,
     'an open carry-over is still offered while today is registered')
@@ -486,8 +493,11 @@ async function main() {
   })
   // Same day, same account, a DIFFERENT till that is genuinely open.
   const liveRow = openYesterday(cancelDb, { shift_code: 'S-OTHER-BRANCH', branch_id: 2, branch_name: 'Second' })
-  assert.equal((await cancelled.json('GET', '/current?branch_id=1')).body.previous_open_shift, null,
-    'a cancelled previous-day row is not a shift to close')
+  // Owner, 29 Nov 2026: the opener's own open row is offered from ANY branch, so the till on branch 1 now sees the live branch-2 row,
+  // and still never the cancelled branch-1 row.
+  const tillOne = (await cancelled.json('GET', '/current?branch_id=1')).body.previous_open_shift
+  assert.equal(tillOne?.id, liveRow.id, 'the opener\'s live row on the other branch is the one offered at branch 1')
+  assert.notEqual(tillOne?.id, cancelledRow.id, 'a cancelled previous-day row is not a shift to close')
   assert.equal((await cancelled.json('GET', '/current?branch_id=2')).body.previous_open_shift.id, liveRow.id,
     'positive control: the open till on the other branch IS offered')
   assert.equal(withoutClause(cancelDb, CLAUSES.state, PER_ACCOUNT_7)?.id, cancelledRow.id,
@@ -542,8 +552,11 @@ async function main() {
   // values: the segment after the oldest stale day is the NEWER STALE DAY,
   // not today's opening. Today's opening is what the client used to guess,
   // and this is the shape in which that guess is always refused.
-  const orderToday = await order.json('POST', '/open', { branch_id: 1, opening_float_usd: 10, opening_float_khr: 10000 })
-  assert.equal(orderToday.status, 201, `today registers alongside two stale days: ${JSON.stringify(orderToday.body)}`)
+  // Today's registration is placed directly: the route refuses it while the cashier's own earlier days are open (owner, 29 Nov 2026).
+  const orderTodayRefused = await order.json('POST', '/open', { branch_id: 1, opening_float_usd: 10, opening_float_khr: 10000 })
+  assert.equal(orderTodayRefused.status, 409, `the opener of two stale days cannot register today: ${JSON.stringify(orderTodayRefused.body)}`)
+  assert.equal(orderTodayRefused.body.previous_open_shift.id, olderDay.id, 'and the refusal names the OLDEST open day')
+  const orderToday = { body: { shift: openOnDate(orderDb, days(orderDb).today, { shift_code: 'S-ORDER-TODAY', opened_at: new Date(Date.now() - 60_000).toISOString(), opening_float_usd: 10, opening_float_khr: 10000 }) } }
   const todayOpenedAt = orderToday.body.shift.opened_at
   assert.notEqual(todayOpenedAt, newerDay.opened_at, 'the two candidate bounds are genuinely different values')
 

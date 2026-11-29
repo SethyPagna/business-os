@@ -204,6 +204,18 @@ const AMENDMENT_COUNT_SQL = `(SELECT COUNT(*) FROM shift_session_amendments amen
  */
 const BRANCH_ACTIVE_SQL = `CASE WHEN shift_sessions.branch_id IS NULL OR EXISTS (SELECT 1 FROM branches active_branch
     WHERE active_branch.id = shift_sessions.branch_id AND active_branch.is_active = 1) THEN 1 ELSE 0 END`
+/**
+ * An earlier day's shift its opener never closed (open, not cancelled, the last segment of its lineage), on any branch. The opener
+ * is blocked from registering today until it is closed (owner, 29 Nov 2026: close it first; others not affected). One text for the
+ * open INSERT and the continuation INSERT, so the two cannot disagree with GET /current's own-row arm (readPreviousOpen).
+ */
+function ownOpenEarlierDaySql(userParam: string, scopeParam: string, openedAtParam: string): string {
+  return `SELECT 1 FROM shift_sessions stale WHERE +stale.scope_mode = ${scopeParam}
+      AND stale.user_id = ${userParam}
+      AND stale.business_date < date(${openedAtParam},'${BUSINESS_TZ_FORWARD}')
+      AND stale.closed_at IS NULL AND stale.cancelled_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM shift_sessions later WHERE later.parent_shift_id = stale.id)`
+}
 /** Aborts the open batch (SQLite reports the bad JSON path verbatim) unless
  * the branch is still active at commit. A NULL branch is a single-branch till. */
 const OPEN_BRANCH_ACTIVE_GUARD_SQL = `SELECT CASE WHEN @branchId IS NULL OR EXISTS (SELECT 1 FROM branches
@@ -771,10 +783,10 @@ async function readCurrent(db: D1Compat, policy: ShiftPolicy, userId: number, br
  * with the close bound the Worker itself will enforce (see the handler), so
  * the client never has to guess a closing time that comes back 409.
  *
- * N7: the caller's OWN stale row on a RETIRED branch is offered too, from
- * whichever branch the till now runs. The POS can no longer select that
- * branch (/current refuses an inactive one), so without this the only way to
- * end the drawer would be an administrator finding it in Reports.
+ * The caller's OWN stale row is offered from whichever branch the till now runs, active or retired (N7, and the owner's rule of
+ * 29 Nov 2026: whoever opened an earlier day's shift closes it before registering today, on any branch). The POS can no longer
+ * select a retired branch (/current refuses an inactive one), so without this the only way to end that drawer would be an
+ * administrator finding it in Reports. The caller's own rows come first, then the oldest, so the blocking row is the one offered.
  */
 async function readPreviousOpen(db: D1Compat, policy: ShiftPolicy, userId: number, branchId: number | null) {
   // `+scope_mode` (here and in readStaleDrawersToAlert) keeps the planner on the open-shift / business_date indexes: without it migration 0306's (scope_mode, user_id, ...) index
@@ -786,9 +798,36 @@ async function readPreviousOpen(db: D1Compat, policy: ShiftPolicy, userId: numbe
       AND closed_at IS NULL AND cancelled_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM shift_sessions later WHERE later.parent_shift_id = shift_sessions.id)
       AND ((((branch_id IS @branchId OR (@branchId IS NOT NULL AND branch_id IS NULL))) ${accountClause})
-        OR (user_id = @userId AND branch_id IS NOT NULL AND (${BRANCH_ACTIVE_SQL}) = 0))
-    ORDER BY business_date ASC, opened_at ASC, id ASC LIMIT 1`)
+        OR user_id = @userId)
+    ORDER BY (user_id = @userId) DESC, business_date ASC, opened_at ASC, id ASC LIMIT 1`)
     .get<ShiftDbRow>({ scopeMode: policy.scope_mode, userId, branchId })
+}
+/**
+ * What /current offers for the earlier-day row, and what a refused open hands back, from one place. `must_close` is the opener's
+ * obligation (owner A96/A97): the account that opened it must close it before it can register today, whatever the branch. Any other
+ * account is offered the row (when it may close it) and is not blocked by it. An exempt administrator is never gated by a shift.
+ */
+function carryOverBody(user: SessionUser, offered: ShiftDbRow | null | undefined, closeBefore: { opened_at: string } | null | undefined, exempt: boolean) {
+  return {
+    previous_open_shift: offered ? { ...responseShift(user, offered), late_close: true, must_close: offered.user_id === user.id && !exempt } : null,
+    previous_open_close_before: offered ? closeBefore?.opened_at ?? null : null,
+  }
+}
+function ddmmyyyy(businessDate: string): string {
+  const [year, month, day] = businessDate.split('-')
+  return `${day}/${month}/${year}`
+}
+/**
+ * The 409 for an opener who still holds an earlier day's open shift: names the row (with its close bound) so a stale tab can show
+ * the close form. Read only on this refusal, so the ordinary open pays no extra call. Null when the row is gone by now (closed in
+ * another tab): the caller answers the generic "changed, reload" instead.
+ */
+async function closePreviousShiftFirstRefusal(db: D1Compat, user: SessionUser, policy: ShiftPolicy, branchId: number | null) {
+  const own = await readPreviousOpen(db, policy, user.id, branchId)
+  if (!own || own.user_id !== user.id) return null
+  const closeBefore = await readAdjacentShift(db, own, own.opened_at, 'next')
+  return { error: `Close your shift from ${ddmmyyyy(own.business_date)} first.`, code: 'close_previous_shift_first',
+    ...carryOverBody(user, own, closeBefore, false) }
 }
 /**
  * The earlier-day drawers this registration leaves behind for the first time. A drawer that another registration
@@ -901,6 +940,8 @@ async function writeContinuation(db: D1Compat, user: SessionUser, parent: ShiftD
   timeReview?: ShiftTimeReview[]
   afterCancellation: boolean; auditAction: 'shift.reopen' | 'shift.open_after_cancel'
   request?: ReturnType<typeof mutationRequest>
+  /** A registration (not a reopen): writes no row while this account still holds an earlier day's open shift. */
+  ownStaleGuard?: { userId: number; scopeMode: ShiftScopeMode }
 }): Promise<{ changed: boolean; shift?: ShiftDbRow; conflict: boolean }> {
   const nowIso = new Date().toISOString(); const actorName = displayName(user)
   const openedAt = input.openedAt ?? nowIso
@@ -911,7 +952,8 @@ async function writeContinuation(db: D1Compat, user: SessionUser, parent: ShiftD
     actorId: user.id, actorName, openedAt, floatUsd: input.floatUsd, floatKhr: input.floatKhr,
     storedFloatUsd: input.floatUsd ?? 0, storedFloatKhr: input.floatKhr ?? 0,
     floatUsdRegistered: input.floatUsd == null ? 0 : 1, floatKhrRegistered: input.floatKhr == null ? 0 : 1,
-    note: input.note, deviceName: input.deviceName, afterCancellation: input.afterCancellation ? 1 : 0 }
+    note: input.note, deviceName: input.deviceName, afterCancellation: input.afterCancellation ? 1 : 0,
+    guardUserId: input.ownStaleGuard?.userId ?? null, guardScopeMode: input.ownStaleGuard?.scopeMode ?? null }
   const parentStored = storedShift(parent)
   const childSnapshot = { shift_code: child.shiftCode, scope_mode: parent.scope_mode, user_id: parent.user_id,
     user_name: parent.user_name, branch_id: parent.branch_id, branch_name: parent.branch_name,
@@ -934,7 +976,8 @@ async function writeContinuation(db: D1Compat, user: SessionUser, parent: ShiftD
           AND ((@afterCancellation=1 AND cancelled_at IS NOT NULL)
             OR (@afterCancellation=0 AND cancelled_at IS NULL AND closed_at IS NOT NULL))
           AND business_date=date(@openedAt,'${BUSINESS_TZ_FORWARD}')
-          AND NOT EXISTS (SELECT 1 FROM shift_sessions child WHERE child.parent_shift_id=parent.id)`, params: child },
+          AND NOT EXISTS (SELECT 1 FROM shift_sessions child WHERE child.parent_shift_id=parent.id)
+          AND (@guardUserId IS NULL OR NOT EXISTS (${ownOpenEarlierDaySql('@guardUserId', '@guardScopeMode', '@openedAt')}))`, params: child },
       { sql: `INSERT INTO shift_session_amendments (shift_session_id,actor_user_id,actor_name,reason,before_json,after_json,created_at)
         SELECT id,@actorId,@actorName,@reason,@beforeJson,@afterJson,@createdAt FROM shift_sessions
         WHERE changes()=1 AND shift_code=@shiftCode`,
@@ -1169,8 +1212,7 @@ app.get('/current', async (c) => {
   const offered = carryOver && !(retired && body.shift && carryOver.id === body.shift.id) ? carryOver : null
   return c.json({ ...body, shift: presented,
     ...(retired ? { needs_registration: false, code: 'branch_inactive', branch_inactive: retired } : { branch_inactive: null }),
-    previous_open_shift: offered ? { ...responseShift(user, offered), late_close: true } : null,
-    previous_open_close_before: offered ? closeBefore?.opened_at ?? null : null })
+    ...carryOverBody(user, offered, closeBefore, exempt) })
 })
 
 app.get('/', async (c) => {
@@ -1384,10 +1426,12 @@ app.post('/open', async (c) => {
     const inheritedReason = `Replacement after cancellation: ${existing.cancel_reason || 'Cancelled by administrator'}`.slice(0, 500)
     const replacement = await writeContinuation(db, user, existing, { reason: inheritedReason, floatUsd, floatKhr,
       note: optionalText(body.opening_note), deviceName: c.req.header('X-Device-Name') || null,
-      afterCancellation: true, auditAction: 'shift.open_after_cancel' })
+      afterCancellation: true, auditAction: 'shift.open_after_cancel', ownStaleGuard: { userId: user.id, scopeMode: policy.scope_mode } })
     if (!replacement.changed || !replacement.shift) {
       const raced = await readCurrent(db, policy, user.id, branchId)
       if (raced && !raced.cancelled_at) return c.json({ ...currentResponse(user, raced, policy, false), already_registered: true }, 200)
+      const blocked = await closePreviousShiftFirstRefusal(db, user, policy, branchId)
+      if (blocked) return c.json(blocked, 409)
       return c.json({ error: 'Cancelled shift replacement changed concurrently. Reload and try again.' }, 409)
     }
     announceShiftReport(c, replacement.shift, 'open')
@@ -1400,13 +1444,17 @@ app.post('/open', async (c) => {
     floatUsd, floatKhr, storedFloatUsd: floatUsd ?? 0, storedFloatKhr: floatKhr ?? 0,
     floatUsdRegistered: floatUsd == null ? 0 : 1, floatKhrRegistered: floatKhr == null ? 0 : 1,
     note: optionalText(body.opening_note), deviceName: c.req.header('X-Device-Name') || null }
+  let blockedByEarlierDay = false
   try {
     const results = await db.batch([
+      // The opener of an earlier day's still-open shift registers nothing today (owner A96/A97): the clause makes the INSERT write no row,
+      // so the refusal below costs no write, no audit row and no extra call on the ordinary open.
       { sql: `INSERT INTO shift_sessions (shift_code, scope_mode, user_id, user_name, branch_id,
       branch_name, business_date, opened_at, opening_float_usd, opening_float_khr,
       opening_float_usd_registered, opening_float_khr_registered, opening_note, opened_device_name)
-      VALUES (@shiftCode,@scopeMode,@userId,@userName,@branchId,@branchName,date(@openedAt,'${BUSINESS_TZ_FORWARD}'),
-      @openedAt,@storedFloatUsd,@storedFloatKhr,@floatUsdRegistered,@floatKhrRegistered,@note,@deviceName)`, params: row },
+      SELECT @shiftCode,@scopeMode,@userId,@userName,@branchId,@branchName,date(@openedAt,'${BUSINESS_TZ_FORWARD}'),
+      @openedAt,@storedFloatUsd,@storedFloatKhr,@floatUsdRegistered,@floatKhrRegistered,@note,@deviceName
+      WHERE @userId IS NOT NULL AND NOT EXISTS (${ownOpenEarlierDaySql('@userId', '@scopeMode', '@openedAt')})`, params: row },
       { sql: openAuditSql(), params: { actorId: user.id, actorName: row.userName, shiftCode: row.shiftCode,
         details: JSON.stringify({ shift_code: row.shiftCode, scope_mode: row.scopeMode, branch_id: row.branchId,
           opening_float_usd: row.floatUsd, opening_float_khr: row.floatKhr,
@@ -1422,13 +1470,17 @@ app.post('/open', async (c) => {
       ...(landing?.redirected ? [branchRedirectGuard(landing)] : []),
       { sql: OPEN_BRANCH_ACTIVE_GUARD_SQL, params: { branchId: row.branchId } },
     ])
-    if (!(batchChanges(results[0]) > 0)) throw new Error('Shift open did not write a row.')
+    blockedByEarlierDay = !(batchChanges(results[0]) > 0)
   } catch (error) {
     if (landing?.redirected && isBranchRedirectGuardError(error)) return c.json(await branchRedirectGuardRefusal(db, landing.addressedBranchId, () => branchRedirectTarget(c)), 409)
     if (isOpenBranchInactiveError(error)) return c.json({ error: 'Branch not found or inactive.', code: 'shift_branch_inactive' }, 400)
     const raced = await readCurrent(db, policy, user.id, branchId)
     if (raced) return c.json({ ...currentResponse(user, raced, policy, false), already_registered: true }, 200)
     throw error
+  }
+  if (blockedByEarlierDay) {
+    const blocked = await closePreviousShiftFirstRefusal(db, user, policy, branchId)
+    return blocked ? c.json(blocked, 409) : c.json({ error: 'Shift registration changed concurrently. Reload and try again.' }, 409)
   }
   const shift = await readCurrent(db, policy, user.id, branchId)
   if (!shift) return c.json({ error: 'Shift registration could not be read back.' }, 500)

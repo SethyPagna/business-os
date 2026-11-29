@@ -141,7 +141,7 @@ function controlSource() {
   swap("  // No branch-activity check: closing is allowed on a retired branch (N7).\n",
     "  if (shift.branch_id != null && !(await resolveBranch(db, shift.branch_id))) return c.json({ error: 'Shift not found.' }, 404)\n",
     'close 404')
-  swap('\n        OR (user_id = @userId AND branch_id IS NOT NULL AND (${BRANCH_ACTIVE_SQL}) = 0))', ')', 'carry-over arm')
+  swap('\n        OR user_id = @userId)\n    ORDER BY (user_id = @userId) DESC, business_date ASC', ')\n    ORDER BY business_date ASC', 'carry-over arm (the caller\'s own stale row on any branch, which now covers the retired one)')
   swap("  if (requestedBranchId != null && !branchState) return c.json({ error: 'Branch not found.' }, 400)\n",
     "  if (requestedBranchId != null && !(await resolveBranch(db, requestedBranchId))) return c.json({ error: 'Branch not found or inactive.' }, 400)\n",
     '/current refusal')
@@ -211,8 +211,15 @@ async function main() {
     assert.ok(['branch_redirect_required', 'branch_retired_no_successor'].includes(refused.body.code), JSON.stringify(refused.body))
     assert.match(refused.body.error, /disabled|inactive/i)
     assert.equal(fx.db.prepare("SELECT COUNT(*) n FROM shift_sessions WHERE branch_id=1 AND business_date=date('now','+7 hours')").get().n, 0, 'and writes nothing')
+    // Owner, 29 Nov 2026: the cashier still holds yesterday's open drawer on the retired branch (their own), so they close it first.
+    const blocked = await call('POST', '/open', { branch_id: 2, opening_float_usd: 5, opening_float_khr: 0 })
+    assert.equal(blocked.status, 409, 'the opener of the retired branch\'s open drawer registers nothing until it is closed')
+    assert.equal(blocked.body.code, 'close_previous_shift_first')
+    assert.equal(blocked.body.previous_open_shift.id, fx.openId, 'and the refusal names that drawer')
+    const closed = await call('POST', `/${fx.openId}/close`, { expected_revision: 0, closing_counted_usd: 9, reason: 'Forgot to close' })
+    assert.equal(closed.status, 200)
     const opened = await call('POST', '/open', { branch_id: 2, opening_float_usd: 5, opening_float_khr: 0 })
-    assert.equal(opened.status, 201, 'the active branch opens')
+    assert.equal(opened.status, 201, 'the active branch opens once it is closed')
     assert.equal(opened.body.shift.branch_active, true)
   })
 
@@ -277,6 +284,9 @@ async function main() {
 
   await check('open racing a retirement: the branch must still be active at commit, or nothing is written', async () => {
     const fx = database()
+    // The cashier's own stale drawer would refuse this open for another reason (owner, 29 Nov 2026): close it so only the race is under test.
+    const closeOwnStale = (db, id) => db.prepare("UPDATE shift_sessions SET closed_at=datetime('now','-1 day') WHERE id=?").run(id)
+    closeOwnStale(fx.db, fx.openId)
     const call = route(fx.db, ROUTE_SOURCE, () => CASHIER)
     const rows = () => fx.db.prepare('SELECT COUNT(*) n FROM shift_sessions WHERE branch_id=2').get().n
     const before = rows()
@@ -289,6 +299,7 @@ async function main() {
     const unguarded = ROUTE_SOURCE.replace("      { sql: OPEN_BRANCH_ACTIVE_GUARD_SQL, params: { branchId: row.branchId } },\n", '')
     assert.notEqual(unguarded, ROUTE_SOURCE, 'control anchor present: open guard')
     const fx2 = database()
+    closeOwnStale(fx2.db, fx2.openId)
     fx2.db.beforeBatch = () => fx2.db.prepare('UPDATE branches SET is_active=0 WHERE id=2').run()
     const opened = await route(fx2.db, unguarded, () => CASHIER)('POST', '/open', { branch_id: 2, opening_float_usd: 5, opening_float_khr: 0 })
     assert.equal(opened.status, 201, 'control: the unguarded open commits on a retired branch')
