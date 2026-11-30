@@ -4058,6 +4058,7 @@ export default function POS() {
                       onChange={e => changeCustomerSearch(e.target.value)}
                       onFocus={() => setShowCustomerDrop(true)} />
                     {active.customerSearch && <button className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-red-500" onClick={clearCustomer}>{t('clear')||'Clear'}</button>}
+                    {/* dvh follows the browser bars, not the on-screen keyboard, unless index.html sets interactive-widget; it does not, so this cap does not shrink when the keyboard opens. */}
                     {showCustomerDrop && customerSuggestions.length > 0 && (
                       <div className="absolute top-full left-0 right-0 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-lg shadow-lg z-20 max-h-[min(15rem,40dvh)] overflow-y-auto overscroll-contain mt-0.5">
                         {customerSuggestions.length >= POS_CUSTOMER_PAGE_SIZE && (

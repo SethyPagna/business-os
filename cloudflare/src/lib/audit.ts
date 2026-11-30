@@ -392,8 +392,11 @@ export async function audit(
   }
 }
 
-// A refused restore or reset is recorded once per account and route per window, whatever number of times it is retried: a refusal
-// needs no permission to provoke, so an unthrottled row per request would let any signed-in account spend the D1 write allowance.
+// A refusal is recorded once per account and route per window, whatever number of times it is retried: a refusal needs no permission to
+// provoke, so an unthrottled row per request would let any signed-in account spend the D1 write allowance. Windowed (through this helper
+// only): the restore-permission refusals of routes/system.ts and the Drive restore-stage route in routes/compat.ts, the two exact restore
+// routes of routes/backups.ts (any other path under /api/backups is refused with no row), and every step-up refusal of
+// lib/destructiveStepUp.ts (permission, missing password, wrong password, 429). Not windowed: permitted work, which writes its own row.
 export const REFUSAL_AUDIT_WINDOW_MINUTES = 10
 export async function auditRefusalOnce(env: Env, userId: number | null, userName: string | null, route: string, reason: string): Promise<void> {
   try {
