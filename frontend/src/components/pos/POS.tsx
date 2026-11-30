@@ -137,9 +137,8 @@ const POS_CATEGORY_OPTIONS_TIMEOUT_MS = 8000
 const POS_MEMBERSHIP_LOOKUP_TIMEOUT_MS = 12000
 const POS_CUSTOMER_CREATE_TIMEOUT_MS = 12000
 const POS_DELIVERY_CREATE_TIMEOUT_MS = 12000
-// One short page per customer typeahead read, well above the number of
-// suggestions the dropdown shows (LAYOUT.AUTOCOMPLETE_MAX_RESULTS) so the
-// local narrowing below always has more than it can display.
+// One short page per customer typeahead read. The dropdown lists the whole page
+// in a scrolling box; a full page asks the person to type more.
 const POS_CUSTOMER_PAGE_SIZE = 50
 // Long enough that a full name typed at speed is one request, short enough
 // that the list feels live.
@@ -581,7 +580,7 @@ export function authoritativePosCustomerSuggestions(customers: CustomerRecord[],
   // reordered-name and formatted-phone matches. Query ownership still matters:
   // a completed page for A must disappear as soon as the input becomes B.
   if (!inputQuery.trim() || resultsQuery.trim() !== inputQuery.trim()) return []
-  return customers.slice(0, LAYOUT.AUTOCOMPLETE_MAX_RESULTS)
+  return customers.slice(0, POS_CUSTOMER_PAGE_SIZE)
 }
 
 async function searchPosCustomers(search: string): Promise<CustomerRecord[]> {
@@ -4060,13 +4059,16 @@ export default function POS() {
                       onFocus={() => setShowCustomerDrop(true)} />
                     {active.customerSearch && <button className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-red-500" onClick={clearCustomer}>{t('clear')||'Clear'}</button>}
                     {showCustomerDrop && customerSuggestions.length > 0 && (
-                      <div className="absolute top-full left-0 right-0 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-lg shadow-lg z-20 max-h-32 overflow-auto mt-0.5">
+                      <div className="absolute top-full left-0 right-0 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-lg shadow-lg z-20 max-h-60 overflow-auto mt-0.5">
                         {customerSuggestions.map(c => (
                           <button key={c.id} className="w-full text-left px-3 py-2 hover:bg-blue-50 dark:hover:bg-blue-900/20 text-xs" onClick={() => { void selectCustomer(c) }}>
                             <span className="font-medium text-gray-900 dark:text-white">{c.name}</span>
                             {c.phone && <span className="text-gray-400 ml-2">{c.phone}</span>}
                           </button>
                         ))}
+                        {customerSuggestions.length >= POS_CUSTOMER_PAGE_SIZE && (
+                          <div className="px-3 py-1.5 text-[11px] text-gray-400">{t('pos_customer_list_capped').replace('{count}', String(POS_CUSTOMER_PAGE_SIZE))}</div>
+                        )}
                       </div>
                     )}
                   </div>

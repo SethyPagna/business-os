@@ -5212,6 +5212,7 @@
   "search_audit_placeholder": "Search user, record, action or change…",
   "search_comma_tip": "Comma separates groups (AND/OR set in Filters) · space = AND within a group",
   "search_customer": "Search by name or phone...",
+  "pos_customer_list_capped": "Showing the first {count}. Type more to narrow the list.",
   "search_customers_placeholder": "Search by name, phone, email, company, or membership #",
   "search_delivery_contacts_label": "Search delivery contacts…",
   "search_delivery_contacts_placeholder": "Search delivery contacts…",
