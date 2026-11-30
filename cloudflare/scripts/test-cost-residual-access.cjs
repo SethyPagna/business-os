@@ -19,6 +19,16 @@ const env = { DB: { prepare(sql) {
 } } }
 const root = path.resolve(__dirname, '../src')
 let user, opens = 0
+const dbStatements = []
+const tripwireStatement = sql => { const hit = params => { dbStatements.push({ sql: String(sql), params }); throw new Error('D1 tripwire') }; return { run: hit, get: hit, all: hit } }
+const tripwireDb = { prepare: tripwireStatement, batch() { dbStatements.push({ sql: '<batch>' }); throw new Error('D1 tripwire') } }
+const assertRefusalAuditOnly = (label, expected) => {
+  assert.equal(dbStatements.length, expected, `${label}: statements run`)
+  if (expected) {
+    assert.match(dbStatements[0].sql, /^\s*INSERT INTO audit_logs\b/, `${label}: the one statement is the audit INSERT`)
+    assert.equal(dbStatements[0].params.action, 'step_up_refused', `${label}: it is the refusal row`)
+  }
+}
 const modules = new Map()
 function load(file) {
   if (modules.has(file)) return modules.get(file).exports
@@ -26,7 +36,7 @@ function load(file) {
   const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText
   new Function('require', 'module', 'exports', code)(name => {
     if (name === '../lib/auth') return { requireAuth: async (c, next) => { c.set('user', user); return next() } }
-    if (name === '../lib/db' || name === './db') return { ...load(path.join(root, 'lib/db.ts')), getDb: () => { opens++; throw new Error('D1 tripwire') } }
+    if (name === '../lib/db' || name === './db') return { ...load(path.join(root, 'lib/db.ts')), getDb: () => { opens++; return tripwireDb } }
     if (name.startsWith('.')) return load(path.resolve(path.dirname(file), name + '.ts'))
     return require(name)
   }, mod, mod.exports)
@@ -57,7 +67,7 @@ app.onError((e, c) => c.json({ error: e.message }, e.message === 'D1 tripwire' ?
 app.route('/imports', load(path.join(root, 'routes/importJobs.ts')).default)
 app.route('/backups', load(path.join(root, 'routes/backups.ts')).default)
 app.route('/returns', load(path.join(root, 'routes/returns.ts')).default)
-async function post(url, body) { return app.request(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, env) }
+async function post(url, body) { dbStatements.length = 0; return app.request(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, env) }
 async function main() {
   user = actor({ returns: true, product_cost_edit: true })
   opens = 0
@@ -90,7 +100,7 @@ async function main() {
       controlPrepares = 0
       denyControlAccess = !permitted
       const response = await post('/backups', { type })
-      if (!permitted) { assert.equal(response.status, 403); assert.equal((await response.json()).code, 'admin_required'); assert.equal(opens, type === 'import-folder' ? 1 : 0) /* a refused restore leaves one audit write (R13) */ }
+      if (!permitted) { assert.equal(response.status, 403); assert.equal((await response.json()).code, 'admin_required'); assert.equal(opens, type === 'import-folder' ? 1 : 0) /* a refused restore leaves one audit write (R13) */; assertRefusalAuditOnly(`backups ${type}`, type === 'import-folder' ? 1 : 0) }
       else assert.notEqual(response.status, 403, `${type} explicit grant/admin permitted`)
       assert.equal(controlPrepares, permitted ? 1 : 0)
     }
@@ -115,11 +125,13 @@ async function main() {
     const denied = await post('/backups', { type: grant.backup === false ? 'export-folder' : 'import-folder', sourceDir: 'fixture', dryRun: true })
     assert.equal(denied.status, 403)
     assert.equal(opens, grant.backup === false ? 0 : 1, 'a refused restore leaves one audit write and reads nothing (R13)')
+    assertRefusalAuditOnly(`backups ${grant.backup === false ? 'export' : 'restore'} refusal`, grant.backup === false ? 0 : 1)
     assert.equal(controlPrepares, 0)
   }
   user = actor({ backup_restore: false })
   assert.equal((await post('/backups/maintenance/clear', { force: true })).status, 403)
   assert.equal(controlPrepares, 0)
+  assertRefusalAuditOnly('maintenance clear refusal', 1)
   denyControlAccess = false
   user = actor({ all: true })
   const cutover = JSON.stringify({ mode: 'branch-cutover', operationId: crypto.randomUUID(), token: crypto.randomUUID(), actorId: 1,

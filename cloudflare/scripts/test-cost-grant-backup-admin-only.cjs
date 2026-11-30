@@ -11,13 +11,16 @@ const { Hono } = require('hono')
 const root = path.resolve(__dirname, '../src')
 const modules = new Map()
 let user, dbOpens = 0
+const dbStatements = []
+const tripwireStatement = sql => { const hit = params => { dbStatements.push({ sql: String(sql), params }); throw new Error('D1 tripwire') }; return { run: hit, get: hit, all: hit } }
+const tripwireDb = { prepare: tripwireStatement, batch() { dbStatements.push({ sql: '<batch>' }); throw new Error('D1 tripwire') } }
 function load(file) {
   if (modules.has(file)) return modules.get(file).exports
   const mod = { exports: {} }; modules.set(file, mod)
   const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText
   new Function('require', 'module', 'exports', code)(name => {
     if (name === '../lib/auth') return { ...load(path.join(root, 'lib/auth.ts')), requireAuth: async (c, next) => { c.set('user', user); return next() } }
-    if (name === '../lib/db' || name === './db') return { ...load(path.join(root, 'lib/db.ts')), getDb: () => { dbOpens++; throw new Error('D1 tripwire') } }
+    if (name === '../lib/db' || name === './db') return { ...load(path.join(root, 'lib/db.ts')), getDb: () => { dbOpens++; return tripwireDb } }
     if (name.startsWith('.')) return load(path.resolve(path.dirname(file), name.endsWith('.ts') ? name : name + '.ts'))
     return require(name)
   }, mod, mod.exports)
@@ -37,7 +40,7 @@ app.onError((error, c) => error.message === 'D1 tripwire' ? c.json({ reached: tr
 app.route('/api/backups', load(path.join(root, 'routes/backups.ts')).default)
 app.route('/api', load(path.join(root, 'routes/compat.ts')).default)
 async function call(url, who, body) {
-  user = who; dbOpens = 0
+  user = who; dbOpens = 0; dbStatements.length = 0
   return app.request(`http://test${url}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) }, {})
 }
 
@@ -64,6 +67,12 @@ async function main() {
       // A refused restore leaves exactly one audit write (R13, 27 Oct 2026) and reads nothing: the tripwire counts that one open.
       const refusedRestore = /^(restore|Drive restore)/.test(label)
       assert.equal(dbOpens, refusedRestore ? 1 : 0, `${label}: ${name} is refused before any database read${refusedRestore ? ' (one audit write only)' : ''}`)
+      assert.equal(dbStatements.length, refusedRestore ? 1 : 0, `${label}: ${name} runs no statement beyond the refusal audit`)
+      if (refusedRestore) {
+        assert.match(dbStatements[0].sql, /^\s*INSERT INTO audit_logs\b/, `${label}: the one statement is the audit INSERT`)
+        assert.equal(dbStatements[0].params.action, 'step_up_refused', `${label}: it is the refusal row`)
+        assert.equal(dbStatements[0].params.entity, 'system')
+      }
     }
     for (const [who, name] of [[admin, 'administrator'], [adminFalse, 'administrator with the cost grants stored false']]) {
       const res = await call(url, who, body)
