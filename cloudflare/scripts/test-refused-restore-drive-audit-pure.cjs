@@ -10,6 +10,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const ts = require('typescript')
+const { Hono } = require('hono')
 const { openDb } = require('./harness/d1compat.cjs')
 const { loadAll } = require('./harness/load_migrations.cjs')
 
@@ -138,10 +139,10 @@ async function main() {
     assert.equal(rows.length, 1)
     assert.equal(rows[0].action, 'step_up_refused')
     assert.equal(rows[0].entity, 'system')
-    assert.equal(rows[0].entity_id, '/')
+    assert.equal(rows[0].entity_id, '/api/backups')
     assert.equal(rows[0].user_id, USERS.exportOnly.id)
     assert.equal(rows[0].user_name, 'export-only')
-    assert.deepEqual(JSON.parse(rows[0].details), { route: '/', reason: 'restore_admin_required' })
+    assert.deepEqual(JSON.parse(rows[0].details), { route: '/api/backups', reason: 'restore_admin_required' })
     assert.ok(rows[0].created_at, 'the row carries its time')
   })
 
@@ -160,7 +161,7 @@ async function main() {
     assert.deepEqual(res.body, { error: 'You do not have permission to perform this action' })
     const rows = auditRows()
     assert.equal(rows.length, 1)
-    assert.equal(rows[0].entity_id, '/maintenance/clear')
+    assert.equal(rows[0].entity_id, '/api/backups/maintenance/clear')
     assert.equal(reasonOf(rows[0]), 'restore_permission_required')
   })
 
@@ -296,7 +297,7 @@ async function main() {
     assert.deepEqual(clear.body, { error: 'You do not have permission to perform this action' })
     const rows = refusedRows()
     assert.equal(rows.length, 2)
-    assert.deepEqual(rows.map((row) => row.entity_id).sort(), ['/', '/maintenance/clear'])
+    assert.deepEqual(rows.map((row) => row.entity_id).sort(), ['/api/backups', '/api/backups/maintenance/clear'])
     for (const row of rows) {
       assert.equal(row.user_id, USERS.noBackup.id)
       assert.equal(row.user_name, 'no-backup')
@@ -340,7 +341,7 @@ async function main() {
     await call(system, 'POST', '/reset-section', { mode: 'sales' }, USERS.noBackup)
     await call(system, 'POST', '/reset-section', { mode: 'sales' }, USERS.noBackup)
     const keys = refusedRows().map((row) => `${row.user_id}${row.entity_id}`).sort()
-    assert.deepEqual(keys, [`${USERS.noBackup.id}/`, `${USERS.noBackup.id}/maintenance/clear`, `${USERS.noBackup.id}/reset-data`, `${USERS.noBackup.id}/reset-section`, `${USERS.noBackupToo.id}/`].sort())
+    assert.deepEqual(keys, [`${USERS.noBackup.id}/api/backups`, `${USERS.noBackup.id}/api/backups/maintenance/clear`, `${USERS.noBackup.id}/reset-data`, `${USERS.noBackup.id}/reset-section`, `${USERS.noBackupToo.id}/api/backups`].sort())
   })
 
   await check('F2: the window is 10 minutes: still one row at 9 minutes, a new row after 11', async () => {
@@ -377,6 +378,56 @@ async function main() {
     clearAudit()
     for (let i = 0; i < 3; i += 1) assert.equal((await call(compat, 'POST', '/system/drive-sync/disconnect', {}, USERS.driveOnly)).status, 200)
     assert.equal(auditRows().filter((row) => row.action === 'drive_disconnect').length, 3)
+  })
+
+  const prod = new Hono()
+  prod.route('/api/backups', backups)
+
+  await check('N1: 20 posts to sub-paths of /api/backups that are not a route leave NO row, and every answer is the same 403', async () => {
+    clearAudit()
+    const answers = new Set()
+    for (let i = 0; i < 20; i += 1) {
+      for (const p of [`/api/backups/r${i}`, `/api/backups/m${i}/maintenance/clear`, `/api/backups/maintenance/clear/x${i}`, `/api/backups/${i}/`]) {
+        const res = await call(prod, 'POST', p, { type: 'import-folder' }, USERS.noBackup)
+        assert.equal(res.status, 403, p)
+        answers.add(res.text)
+      }
+    }
+    assert.deepEqual([...answers], [JSON.stringify({ error: 'You do not have permission to perform this action' })])
+    assert.equal(refusedRows().length, 0, 'a path that is not one of the two restore routes writes nothing')
+    for (const p of ['/api/backups/', '/API/BACKUPS', '/api/Backups/maintenance/clear']) {
+      await call(prod, 'POST', p, { type: 'import-folder' }, USERS.noBackup)
+    }
+    assert.equal(refusedRows().length, 0, 'a trailing slash or another case is not the route and writes nothing')
+  })
+
+  await check('N1: 20 posts to each of the two exact restore routes leave one row each, keyed on the fixed route name', async () => {
+    clearAudit()
+    for (let i = 0; i < 20; i += 1) {
+      const restore = await call(prod, 'POST', `/api/backups?n=${i}`, { type: 'import-folder', n: i }, USERS.noBackup)
+      assert.equal(restore.status, 403)
+      assert.deepEqual(restore.body, { error: 'You do not have permission to perform this action' })
+      const clear = await call(prod, 'POST', `/api/backups/maintenance/clear?n=${i}`, { force: true }, USERS.noBackup)
+      assert.equal(clear.status, 403)
+      assert.deepEqual(clear.body, { error: 'You do not have permission to perform this action' })
+    }
+    const rows = refusedRows()
+    assert.deepEqual(rows.map((row) => row.entity_id).sort(), ['/api/backups', '/api/backups/maintenance/clear'])
+    for (const row of rows) assert.equal(reasonOf(row), 'restore_permission_required')
+  })
+
+  await check('N3: the no-backup gate decides the restore type from a body it reads once within the small limit, never from a clone', async () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', 'backups.ts'), 'utf8')
+    assert.ok(!/\.clone\s*\(/.test(src), 'backups.ts must not clone the request')
+    assert.ok(/admitRequestBody\(c, SMALL_BODY_BYTES\)/.test(src), 'the body is admitted within the small body limit before it is parsed')
+    clearAudit()
+    const huge = await call(prod, 'POST', '/api/backups', { type: 'import-folder', pad: 'x'.repeat(70 * 1024) }, USERS.noBackup)
+    assert.equal(huge.status, 403)
+    assert.deepEqual(huge.body, { error: 'You do not have permission to perform this action' })
+    assert.equal(refusedRows().length, 0, 'a body above the small limit is not parsed, so it is not classified and writes nothing')
+    const small = await call(prod, 'POST', '/api/backups', { type: 'import-folder' }, USERS.noBackup)
+    assert.equal(small.status, 403)
+    assert.equal(refusedRows().length, 1)
   })
 
   if (failures.length) throw new Error(`${failures.length} check(s) failed`)

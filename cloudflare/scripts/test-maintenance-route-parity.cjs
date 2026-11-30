@@ -10,7 +10,8 @@ async function main() {
     auth: `export const requireAuth=async(c,next)=>{c.set('user',{id:1,username:'admin'});return next()}`,
     // K10b: the restore row is written with auditOrThrow; env.auditDown makes that write fail.
     audit: `export const audit=async(env,...args)=>{env.events.push({kind:'audit',args})};
-      export const auditOrThrow=async(env,...args)=>{if(env.auditDown)throw new Error('audit store unavailable');env.events.push({kind:'audit',args})}`,
+      export const auditOrThrow=async(env,...args)=>{if(env.auditDown)throw new Error('audit store unavailable');env.events.push({kind:'audit',args})};
+      export const auditRefusalOnce=async()=>{}`,
     permissions: `export const hasPermission=()=>true;export const isAdminControlUser=()=>true`,
     destructiveStepUp: `export const denyUnlessDefaultAdmin=async()=>null;export const denyUnlessCurrentPassword=async()=>null`,
     acquisitionCostAccess: `export const canViewAcquisitionCosts=()=>true;export const canEditAcquisitionCosts=()=>true`,

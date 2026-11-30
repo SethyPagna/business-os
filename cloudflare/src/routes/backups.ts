@@ -19,6 +19,7 @@ import {
 import { beginMaintenance, endMaintenance, getMaintenance, updateMaintenance, maintenanceStatus, MaintenanceAdmissionConflictError } from '../lib/maintenance'
 import { invalidateCachesAfterMaintenance } from '../lib/cache'
 import { rotateDataEpoch } from '../lib/dataEpoch'
+import { admitRequestBody, SMALL_BODY_BYTES } from '../lib/requestBodyGuard'
 
 const app = new Hono<{ Bindings: Env; Variables: { user: SessionUser } }>()
 
@@ -35,21 +36,37 @@ app.use('*', requireAuth)
 // ops person who just needs to download backups) silently also granted
 // full database restore/wipe power (sensitivity: critical in the Roles
 // UI) -- confirmed and fixed this session, not a hypothetical.
-app.use('*', async (c, next) => {
-  const user = c.get('user')
-  if (!hasPermission(user, 'backup')) {
-    if (await isRestoreAttempt(c)) await auditRefusedRestore(c, 'restore_permission_required')
-    return c.json({ error: 'You do not have permission to perform this action' }, 403)
-  }
-  return next()
-})
+const NO_BACKUP_PERMISSION_ANSWER = { error: 'You do not have permission to perform this action' }
 
-async function isRestoreAttempt(c: any): Promise<boolean> {
-  if (c.req.method !== 'POST') return false
-  if (c.req.path.endsWith('/maintenance/clear')) return true
-  const body = (await c.req.raw.clone().json().catch(() => ({}))) as { type?: unknown } | null
+// A refusal needs no permission to provoke, so only the two real restore routes leave a row for an account with no `backup` permission, keyed
+// on a fixed route name (never the requested path, which that account chooses). The routes are matched by the router itself, so the case and
+// trailing-slash rules are the router's. Every other path under /api/backups is refused 403 below without a row.
+const RESTORE_ROUTE = '/api/backups'
+const MAINTENANCE_CLEAR_ROUTE = '/api/backups/maintenance/clear'
+
+// The restore type is read once from the body, admitted within the small-body limit first (a larger body is not parsed and is not recorded).
+// Never a clone of the request: this account's body is not admitted anywhere else (index.ts leaves it to this gate).
+async function bodyNamesRestore(c: any): Promise<boolean> {
+  if (await admitRequestBody(c, SMALL_BODY_BYTES)) return false
+  const body = (await c.req.json().catch(() => ({}))) as { type?: unknown } | null
   return String(body?.type || '').trim() === 'import-folder'
 }
+
+function refuseWithoutBackupPermission(namesRestore: (c: any) => Promise<boolean>) {
+  return async (c: any, next: () => Promise<void>) => {
+    if (hasPermission(c.get('user'), 'backup')) return next()
+    if (await namesRestore(c)) await auditRefusedRestore(c, 'restore_permission_required')
+    return c.json(NO_BACKUP_PERMISSION_ANSWER, 403)
+  }
+}
+
+app.post('/', refuseWithoutBackupPermission(bodyNamesRestore))
+app.post('/maintenance/clear', refuseWithoutBackupPermission(async () => true))
+
+app.use('*', async (c, next) => {
+  if (!hasPermission(c.get('user'), 'backup')) return c.json(NO_BACKUP_PERMISSION_ANSWER, 403)
+  return next()
+})
 
 function completedJob(message: string, result: Record<string, unknown>) {
   const id = crypto.randomUUID()
@@ -95,7 +112,8 @@ app.get('/maintenance', async (c) => {
 
 async function auditRefusedRestore(c: any, reason: string) {
   const user = c.get('user')
-  await auditRefusalOnce(c.env, Number(user?.id) || null, user?.username || null, c.req.path, reason)
+  const route = c.req.path.endsWith('/maintenance/clear') ? MAINTENANCE_CLEAR_ROUTE : RESTORE_ROUTE
+  await auditRefusalOnce(c.env, Number(user?.id) || null, user?.username || null, route, reason)
 }
 
 app.post('/maintenance/clear', async (c) => {

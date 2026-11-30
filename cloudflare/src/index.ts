@@ -530,7 +530,8 @@ app.use('/api/*', async (c, next) => {
 })
 
 // Preserve the existing unauthenticated/backup-permission responses without
-// consuming their bodies. These are control envelopes, never backup contents.
+// consuming their bodies here (routes/backups.ts alone reads the restore type of POST /api/backups, within the same small limit, to record a
+// refused restore). These are control envelopes, never backup contents.
 // Body-dependent permission checks still run in the original handlers.
 app.use('/api/*', async (c, next) => {
   if (smallBodyAccess(c.req.method, c.req.path) !== 'staff') return next()
