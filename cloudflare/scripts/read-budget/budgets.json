@@ -2,7 +2,7 @@
   "version": 1,
   "base": "05ef61b73",
   "rule": "MEASURED at the base x 1.10, rounded up; +8 rows under 80 rows. Ratchet only: a raise needs \"raised\": { field, from, reason } (an array when several fields rose).",
-  "programme": {"rows_ceiling":100000,"by":"2026-12-20","moved":{"from":"2026-11-30","on":"2026-11-30","reason":"MISSED: on 30 Nov 15 shapes still read over 100,000 rows (products filters and stock-in sessions, inventory search/bootstrap/summary/stats, inventory-checks products pages). Production runs the Paid plan to the end of December, so live cost is unchanged; the lead moved the date to 20 Dec and planned a Free-fit reads lane to bring every shape under the ceiling before Paid ends. Not a raise of the ceiling."}},
+  "programme": {"rows_ceiling":100000,"by":"2026-12-20","moved":{"from":"2026-11-30","on":"2026-11-30","reason":"MISSED: on 30 Nov 64 of 361 shapes still read over 100,000 rows (the same 64 on the live commit 32695d6ec; among them products filters and stock-in sessions, inventory search/bootstrap/summary/stats, inventory-checks products pages up to about 240 million under ANALYZE). The 6.0.3148 commit message said 15 by mistake (it counted only the first lines of the failure list). Production runs the Paid plan to the end of December, so live cost is unchanged; the lead moved the date to 20 Dec and planned a Free-fit reads lane to bring every shape under the ceiling before Paid ends. Not a raise of the ceiling."}},
   "passes": {
     "free": {"tier":"free","switches":{"report_atomic":"on","report_atomic_long":"on","expense_reads":"on","dash_overview_5m":"on"}},
     "live": {"tier":"paid","seedTier":"free","switches":{"ic_simple":"on"},"cold_calls_max":45,"known_failures":[
