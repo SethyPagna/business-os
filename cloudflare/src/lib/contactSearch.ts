@@ -23,7 +23,8 @@
 import { tokenizeSearchWords, expandAliasCandidatesForFts } from './searchMatch'
 import { CONTACT_OPTION_LIMIT } from './contactOptions'
 import { formatMembershipNumber, MEMBERSHIP_PREFIX } from './membershipNumber'
-import { contactPhoneContainsClause, fullContactPhoneClause, nationalDigitForms, phoneProbeOf, typedPhoneDigitForms } from './phoneSearchGuard'
+import { contactPhoneContainsClause, derivedNationalForms, fullContactPhoneClause, nationalDigitForms, phoneProbeOf, typedPhoneDigitForms } from './phoneSearchGuard'
+import { toAsciiDigits } from './phoneMask'
 
 const CUSTOMER_DIGITS_FTS = 'customers_phone_digits_fts'
 
@@ -88,7 +89,7 @@ function buildTextOrPhoneMatchClause(
   const forms = typedPhoneDigitForms(rawSearch)
   if (forms) {
     if (table === 'customers') {
-      const digits = customerDigitsIndexClause(forms, `${paramPrefix}_run`)
+      const digits = customerDigitsIndexClause(forms, `${paramPrefix}_run`, true, derivedNationalForms(toAsciiDigits(String(rawSearch ?? '')).replace(/\D/g, '')))
       return open ? { sql: `(${open.sql} OR ${digits.sql})`, params: { ...open.params, ...digits.params } } : digits
     }
     const contains = contactPhoneContainsClause(forms, `${paramPrefix}_run`, CONTACT_OPTION_LIMIT)
@@ -100,18 +101,20 @@ function buildTextOrPhoneMatchClause(
   const exact = probe.kind === 'full' ? fullContactPhoneClause(probe, `${paramPrefix}_digits`, CONTACT_OPTION_LIMIT) : null
   if (!exact || probe.kind !== 'full' || probe.plain || !open) {
     if (open || !exact || probe.kind !== 'full') return open
-    return table === 'customers' ? customerWholeNumberClause(probe.forms, exact, `${paramPrefix}_whole`) : { sql: exact.sql, params: exact.params, scansRows: true }
+    return table === 'customers' ? customerWholeNumberClause(probe.forms, exact, `${paramPrefix}_whole`, derivedNationalForms(probe.digits)) : { sql: exact.sql, params: exact.params, scansRows: true }
   }
   if (table === 'customers') {
-    const whole = customerWholeNumberClause(probe.forms, exact, `${paramPrefix}_whole`)
+    const whole = customerWholeNumberClause(probe.forms, exact, `${paramPrefix}_whole`, derivedNationalForms(probe.digits))
     return { sql: `(${open.sql} OR ${whole.sql})`, params: { ...open.params, ...whole.params } }
   }
   return { sql: `(${open.sql} OR ${exact.sql})`, params: { ...open.params, ...exact.params }, scansRows: true }
 }
 
 // A fragment is read in the phone digits only; the cached canonical key (phone_normalized) is matched whole, as it always was.
-function customerDigitsIndexClause(forms: readonly string[], param: string, withKey = true): ContactMatchClause {
-  const runs = `{digits} : (${forms.map((form) => `"${form}"`).join(' OR ')})`
+// `wholeOnly` are the forms derived from the typed number (the no-0 shape): in the digits they match only a whole stored number (the column is
+// "primary option option" with a space after the primary), never a run inside a longer one, so a number that merely ends in them is not read.
+function customerDigitsIndexClause(forms: readonly string[], param: string, withKey = true, wholeOnly: readonly string[] = []): ContactMatchClause {
+  const runs = `{digits} : (${[...forms.filter((form) => !wholeOnly.includes(form)).map((form) => `"${form}"`), ...wholeOnly.flatMap((form) => [`^"${form} "`, `" ${form}"`])].join(' OR ')})`
   const keys = `{key} : (${forms.map((form) => `"=${form}="`).join(' OR ')})`
   return {
     sql: `id IN (SELECT rowid FROM ${CUSTOMER_DIGITS_FTS} WHERE ${CUSTOMER_DIGITS_FTS} MATCH @${param})`,
@@ -121,8 +124,8 @@ function customerDigitsIndexClause(forms: readonly string[], param: string, with
 
 // A whole number typed with separators the digit scan above does not accept (012,345,678): the index narrows to the customers whose digits
 // hold it, and the exact comparison (the digits ARE the number, not merely hold it) runs only on those.
-function customerWholeNumberClause(forms: readonly string[], exact: { sql: string; params: Record<string, string> }, param: string): ContactMatchClause {
-  const narrowed = customerDigitsIndexClause([...new Set([...forms, ...forms.filter((form) => form.startsWith('855')).map((form) => `00${form}`)])], param, false)
+function customerWholeNumberClause(forms: readonly string[], exact: { sql: string; params: Record<string, string> }, param: string, wholeOnly: readonly string[] = []): ContactMatchClause {
+  const narrowed = customerDigitsIndexClause([...new Set([...forms, ...forms.filter((form) => form.startsWith('855')).map((form) => `00${form}`)])], param, false, wholeOnly)
   return { sql: `(${narrowed.sql} AND ${exact.sql})`, params: { ...narrowed.params, ...exact.params } }
 }
 
