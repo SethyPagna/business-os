@@ -83,9 +83,15 @@ app.get('/maintenance', async (c) => {
   return c.json({ maintenance: maintenanceStatus(maintenance) })
 })
 
+async function auditRefusedRestore(c: any, reason: string) {
+  const user = c.get('user')
+  await audit(c.env, Number(user?.id) || null, user?.username || null, 'step_up_refused', 'system', c.req.path, { route: c.req.path, reason })
+}
+
 app.post('/maintenance/clear', async (c) => {
   const user = c.get('user')
   if (!hasPermission(user, 'backup_restore')) {
+    await auditRefusedRestore(c, 'restore_permission_required')
     return c.json({ error: 'You do not have permission to perform this action' }, 403)
   }
   const body = (await c.req.json<{ force?: boolean; currentPassword?: unknown }>().catch(() => ({}))) as { force?: boolean; currentPassword?: unknown }
@@ -126,8 +132,12 @@ app.post('/', async (c) => {
   if (type === 'export-folder' || type === 'export-cloudflare' || !type) {
     if (!isAdminControlUser(user)) return c.json({ error: 'Only an administrator can export an unredacted database backup.', code: 'admin_required' }, 403)
   } else if (type === 'import-folder') {
-    if (!isAdminControlUser(user)) return c.json({ error: 'Only an administrator can restore a database backup.', code: 'admin_required' }, 403)
+    if (!isAdminControlUser(user)) {
+      await auditRefusedRestore(c, 'restore_admin_required')
+      return c.json({ error: 'Only an administrator can restore a database backup.', code: 'admin_required' }, 403)
+    }
     if (!hasPermission(user, 'backup_restore')) {
+      await auditRefusedRestore(c, 'restore_permission_required')
       return c.json({ error: 'You do not have permission to perform this action' }, 403)
     }
   } else {

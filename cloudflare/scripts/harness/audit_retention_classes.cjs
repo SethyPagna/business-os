@@ -264,6 +264,8 @@ const ROWS = [
   ['backup', 'restore', KEPT],
   ['backup', 'update', PURGED],
   ['backup', 'maintenance_release_failed', PURGED],
+  ['backup', 'drive_connect', PURGED],
+  ['backup', 'drive_disconnect', PURGED],
   ['audit_log', 'audit_log_retention_auto_delete', PURGED],
   ['audit_log', 'audit_log_retention_delete', PURGED],
   ['ai_provider_config', 'create', PURGED],
@@ -304,6 +306,7 @@ const OWNER_PRUNED = [
   ['pending_action', 'resubmit', '{"section":"products"}'],
   ['customer', 'create'], ['customer', 'update'], ['customer', 'award_points'], ['supplier', 'update'],
   ['brand', 'rename'], ['branch', 'update'], ['promotion', 'update'], ['backup', 'create'], ['file', 'upload'],
+  ['backup', 'drive_connect'], ['backup', 'drive_disconnect'],
   ['product', 'delete'], ['product', 'wire_images'],
 ]
 

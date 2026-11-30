@@ -211,7 +211,7 @@ async function main() {
       try {
         assert.strictEqual((await req('POST', '/finalize-migration', { step })).status, 403)
         assert.deepStrictEqual(passwordChecks, [])
-        noEffects(before)
+        noEffects(before, ['restore_permission_required'])
       } finally { FAKE_USER.permissions = original }
     })
   }
