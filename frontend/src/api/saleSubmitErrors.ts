@@ -19,7 +19,7 @@
 //  * shift_required_for_cash - cash needs an open shift today (owner R40, 26 + 27 Nov 2026): the sale, later payment or refund moved cash with no
 //    open shift; nothing was recorded. The text names who can reopen a closed shift: its opener or an administrator.
 //  * customer_state_conflict - the customer changed (deleted, or made anonymous) between the sale's read and its write (409): nothing was recorded; review the customer.
-//  * insufficient_stock_for_item - an item in the cart is short of stock (409, before anything was written; the Worker keeps its English naming the product): change the cart.
+//  * insufficient_stock_for_item - an item is short of stock (409, before anything was written). The text names the product and what is left from the Worker's params, on every screen.
 // One code uses a different key: sale_created_at_too_old, a queued sale older than the Worker's window (B1-R) refused and kept on the device for the
 // owner (server_sale_kept_on_device).
 //  * insufficient_payment_for_status - a sale not fully paid for its status (Completed or Awaiting Delivery; 400, nothing recorded): take the rest, or record it as Not Paid.
@@ -46,8 +46,20 @@ export function saleSubmitRefusalText(error: unknown, t: (key: string) => string
   const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : null
   if (code === 'shift_required_for_cash') return cashShiftRefusalText(error as CashShiftRefusalFields, t, options)
   // includes() is false for anything that is not one of the listed strings, so a missing or non-string code needs no separate check.
+  if (code === 'insufficient_stock_for_item') return insufficientStockText(error, t)
   const key = code === 'sale_created_at_too_old' ? 'server_sale_kept_on_device' : SALE_SUBMIT_REFUSAL_OWN_KEY.includes(code as string) ? code as string : null
   const text = key ? t(key) : null
+  return typeof text === 'string' && text.trim() ? text : null
+}
+
+/** Names the product and what is left when the Worker's params carry both; otherwise the sentence with no placeholders, so "{product}" is never shown. */
+function insufficientStockText(error: unknown, t: (key: string) => string | undefined): string | null {
+  const params = (error as { params?: unknown }).params
+  const fields = params && typeof params === 'object' && !Array.isArray(params) ? params as { product?: unknown; available?: unknown } : {}
+  const product = typeof fields.product === 'string' ? fields.product.trim() : ''
+  const available = typeof fields.available === 'number' && Number.isFinite(fields.available) ? String(fields.available) : ''
+  const filled = product && available ? t('insufficient_stock_for_item') : null
+  const text = typeof filled === 'string' && filled.trim() ? filled.replace(/\{(product|available)\}/g, (_, name: string) => (name === 'product' ? product : available)) : t('insufficient_stock_for_item_generic')
   return typeof text === 'string' && text.trim() ? text : null
 }
 

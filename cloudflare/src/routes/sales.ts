@@ -840,7 +840,7 @@ app.post('/', async (c) => {
     const available = stockByBranch.get(item.branch_id as number)?.get(item.product_id) || 0
     if (item.quantity > available) {
       const name = productMap.get(item.product_id)?.name || `product #${item.product_id}`
-      return c.json({ error: `Insufficient stock for ${name}: requested ${item.quantity}, available ${available}`, code: 'insufficient_stock_for_item' }, 409)
+      return c.json({ error: `Insufficient stock for ${name}: requested ${item.quantity}, available ${available}`, code: 'insufficient_stock_for_item', params: { product: name, requested: item.quantity, available } }, 409)
     }
   }
 
@@ -2635,7 +2635,7 @@ app.patch('/:id/status', async (c) => {
     const available = stockByPair.get(`${deduction.product_id}:${deduction.branch_id}`) || 0
     if (deduction.quantity > available) {
       const name = items.find((item) => item.product_id === deduction.product_id)?.product_name || `product #${deduction.product_id}`
-      return c.json({ error: `Insufficient stock for ${name}: requested ${deduction.quantity}, available ${available}`, code: 'insufficient_stock_for_item' }, 409)
+      return c.json({ error: `Insufficient stock for ${name}: requested ${deduction.quantity}, available ${available}`, code: 'insufficient_stock_for_item', params: { product: name, requested: deduction.quantity, available } }, 409)
     }
   }
 
@@ -3815,7 +3815,7 @@ app.post('/:id/items', async (c) => {
         const have = available.get(entry.product_id) || 0
         if (entry.quantity > have) {
           const name = productMap.get(entry.product_id)?.name || `product #${entry.product_id}`
-          return c.json({ error: `Insufficient stock for ${name}: requested ${entry.quantity}, available ${have}`, code: 'insufficient_stock_for_item' }, 409)
+          return c.json({ error: `Insufficient stock for ${name}: requested ${entry.quantity}, available ${have}`, code: 'insufficient_stock_for_item', params: { product: name, requested: entry.quantity, available: have } }, 409)
         }
       }
     }
@@ -5124,7 +5124,7 @@ app.post('/:id/amendments', async (c) => {
           const have = await db.prepare('SELECT quantity FROM branch_stock WHERE branch_id = ? AND product_id = ?')
             .get<{ quantity: number }>([line.branch_id, line.product_id])
           if (quantityDelta > (Number(have?.quantity) || 0)) {
-            return c.json({ error: `Insufficient stock for ${line.product_name || 'this product'}: requested ${quantityDelta}, available ${Number(have?.quantity) || 0}`, code: 'insufficient_stock_for_item' }, 409)
+            return c.json({ error: `Insufficient stock for ${line.product_name || 'this product'}: requested ${quantityDelta}, available ${Number(have?.quantity) || 0}`, code: 'insufficient_stock_for_item', params: { product: line.product_name || 'this product', requested: quantityDelta, available: Number(have?.quantity) || 0 } }, 409)
           }
         }
         quantityPlan = planLineQuantityIncrease({
@@ -5184,7 +5184,7 @@ app.post('/:id/amendments', async (c) => {
       const have = await db.prepare('SELECT quantity FROM branch_stock WHERE branch_id = ? AND product_id = ?')
         .get<{ quantity: number }>([line.branch_id, line.product_id])
       if (requested > (Number(have?.quantity) || 0)) {
-        return c.json({ error: `Insufficient stock for ${line.product_name || 'this product'}: requested ${requested}, available ${Number(have?.quantity) || 0}`, code: 'insufficient_stock_for_item' }, 409)
+        return c.json({ error: `Insufficient stock for ${line.product_name || 'this product'}: requested ${requested}, available ${Number(have?.quantity) || 0}`, code: 'insufficient_stock_for_item', params: { product: line.product_name || 'this product', requested, available: Number(have?.quantity) || 0 } }, 409)
       }
     }
     const plan = planLineQuantityIncrease({
@@ -5309,7 +5309,7 @@ app.post('/:id/amendments', async (c) => {
       const have = await db.prepare('SELECT quantity FROM branch_stock WHERE branch_id = ? AND product_id = ?')
         .get<{ quantity: number }>([stockBranchId, productId])
       if (quantity > (Number(have?.quantity) || 0)) {
-        return c.json({ error: `Insufficient stock for ${product.name}: requested ${quantity}, available ${Number(have?.quantity) || 0}`, code: 'insufficient_stock_for_item' }, 409)
+        return c.json({ error: `Insufficient stock for ${product.name}: requested ${quantity}, available ${Number(have?.quantity) || 0}`, code: 'insufficient_stock_for_item', params: { product: product.name, requested: quantity, available: Number(have?.quantity) || 0 } }, 409)
       }
     }
 

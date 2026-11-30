@@ -24,8 +24,16 @@ check('sales.ts still has the six plain shortage refusals this pin covers', () =
 
 check('every plain shortage refusal is a 409 carrying the shared code and keeps its English message', () => {
   for (const { line, number } of shortLines) {
-    assert.match(line, /return c\.json\(\{ error: `Insufficient stock for [^`]*: requested \$\{[^}]+\}, available \$\{[^`]*\}`, code: '([a-z_]+)' \}, 409\)/, `line ${number}: ${line.trim()}`)
+    assert.match(line, /return c\.json\(\{ error: `Insufficient stock for [^`]*: requested \$\{[^}]+\}, available \$\{[^`]*\}`, code: '([a-z_]+)', params: \{[^}]*\} \}, 409\)/, `line ${number}: ${line.trim()}`)
     assert.ok(line.includes(`code: '${CODE}'`), `line ${number} uses ${CODE}`)
+  }
+})
+
+check('every plain shortage refusal also sends params { product, requested, available } built from the same three values as its English', () => {
+  for (const { line, number } of shortLines) {
+    const match = line.match(/error: `Insufficient stock for \$\{([^}]+)\}: requested \$\{([^}]+)\}, available \$\{([^}]+)\}`, code: '[a-z_]+', params: \{ product: ([^,]+), requested(?:: ([^,]+))?, available(?:: ([^}]+?))? \} \}, 409\)/)
+    assert.ok(match, `line ${number}: ${line.trim()}`)
+    assert.deepEqual([match[4], match[5] ?? 'requested', match[6] ?? 'available'].map((part) => part.trim()),[match[1], match[2], match[3]].map((part) => part.trim()), `line ${number}: params use the message's own values`)
   }
 })
 

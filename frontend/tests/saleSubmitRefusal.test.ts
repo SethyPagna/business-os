@@ -195,17 +195,44 @@ for (const [language, pack] of [['en', EN], ['km', KM]] as const) {
 // posfollow F24: a plain stock shortage on sale create carries its own code, so a frozen order that hits it is released and the cashier reads it in their language.
 await runCase('the Worker answers every plain stock shortage with insufficient_stock_for_item and keeps its English', () => {
   const sales = fs.readFileSync(path.join(WORKER, 'src', 'routes', 'sales.ts'), 'utf8')
-  assert.match(sales, /Insufficient stock for \$\{name\}: requested \$\{item\.quantity\}, available \$\{available\}`, code: 'insufficient_stock_for_item' \}, 409\)/)
-  assert.equal((sales.match(/code: 'insufficient_stock_for_item' \}, 409\)/g) || []).length, 6)
+  assert.match(sales, /Insufficient stock for \$\{name\}: requested \$\{item\.quantity\}, available \$\{available\}`, code: 'insufficient_stock_for_item', params: \{ product: name, requested: item\.quantity, available \} \}, 409\)/)
+  assert.equal((sales.match(/code: 'insufficient_stock_for_item', params: \{[^}]*\} \}, 409\)/g) || []).length, 6)
 })
+
+for (const [language, pack] of [['en', EN], ['km', KM]] as const) {
+  await runCase(`${language}: the short-stock text names the product and what is left, on every screen, and never says cart`, () => {
+    assert.ok(!helper.loadError, String(helper.loadError))
+    const t = translator(pack)
+    const params = { product: 'Powder', requested: 5, available: 2 }
+    const text = String(helper.saleSubmitRefusalText(Object.assign(apiError('Insufficient stock for Powder: requested 5, available 2', 409, 'insufficient_stock_for_item'), { params }), t))
+    assert.ok(text.includes('Powder') && text.includes('2') && !/[{}]/.test(text), text)
+    assert.equal(text, String(pack.insufficient_stock_for_item).replace('{product}', 'Powder').replace('{available}', '2'))
+    const zero = String(helper.saleSubmitRefusalText(Object.assign(apiError('x', 409, 'insufficient_stock_for_item'), { params: { product: 'Powder', requested: 1, available: 0 } }), t))
+    assert.ok(zero.includes('Powder') && zero.includes('0'), zero)
+    const fromResult = String(helper.saleSubmitRefusalText({ code: 'insufficient_stock_for_item', params }, t))
+    assert.equal(fromResult, text, 'a result object carrying params reads the same')
+    for (const bad of [undefined, null, {}, [], 'x', { product: 'Powder' }, { product: '', available: 2 }, { product: 'Powder', available: 'many' }, { product: 7, available: 2 }, { product: 'Powder', available: Number.NaN }, { product: 'Powder', available: Infinity }]) {
+      const fallback = String(helper.saleSubmitRefusalText(Object.assign(apiError('x', 409, 'insufficient_stock_for_item'), { params: bad }), t))
+      assert.equal(fallback, pack.insufficient_stock_for_item_generic, `params ${JSON.stringify(bad)} falls back`)
+      assert.ok(!/[{}]/.test(fallback))
+    }
+    assert.equal(helper.saleSubmitRefusalText(apiError('x', 409, 'insufficient_stock_for_item'), t), pack.insufficient_stock_for_item_generic, 'no params at all')
+    for (const key of ['insufficient_stock_for_item', 'insufficient_stock_for_item_generic']) {
+      assert.ok(typeof pack[key] === 'string' && String(pack[key]).trim(), key)
+      assert.ok(!/cart|កន្ត្រក/i.test(String(pack[key])), `${key} names no cart`)
+    }
+    assert.ok(String(pack.insufficient_stock_for_item).includes('{product}') && String(pack.insufficient_stock_for_item).includes('{available}'))
+    if (language === 'km') for (const key of ['insufficient_stock_for_item', 'insufficient_stock_for_item_generic']) assert.match(String(pack[key]), /[ក-៿]/, 'km is Khmer')
+  })
+}
 
 for (const [language, pack] of [['en', EN], ['km', KM]] as const) {
   await runCase(`${language}: insufficient_stock_for_item is restated from the pack and is not the retryable stock text`, () => {
     assert.ok(!helper.loadError, String(helper.loadError))
     const t = translator(pack)
     const text = helper.saleSubmitRefusalText(apiError('Insufficient stock for Powder: requested 5, available 2', 409, 'insufficient_stock_for_item'), t)
-    assert.equal(text, pack.insufficient_stock_for_item)
-    assert.ok(text && text !== pack.sale_stock_changed, 'it asks for a cart change, not a retry')
+    assert.equal(text, pack.insufficient_stock_for_item_generic)
+    assert.ok(text && text !== pack.sale_stock_changed, 'it is not the retry text')
     if (language === 'km') assert.match(String(text), /[ក-៿]/, 'km is Khmer')
     assert.equal(helper.saleSubmitRefusalText(apiError('Insufficient stock: another sale took the last units while this one was being recorded. Refresh and try again.', 409, 'stock_conflict'), t), null)
   })
