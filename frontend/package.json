@@ -2,6 +2,7 @@
   "name": "business-os-frontend",
   "version": "6.0.0",
   "private": true,
+  "license": "UNLICENSED",
   "type": "module",
   "engines": {
     "node": ">=24"
