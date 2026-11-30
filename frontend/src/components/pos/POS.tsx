@@ -4059,16 +4059,16 @@ export default function POS() {
                       onFocus={() => setShowCustomerDrop(true)} />
                     {active.customerSearch && <button className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-red-500" onClick={clearCustomer}>{t('clear')||'Clear'}</button>}
                     {showCustomerDrop && customerSuggestions.length > 0 && (
-                      <div className="absolute top-full left-0 right-0 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-lg shadow-lg z-20 max-h-60 overflow-auto mt-0.5">
+                      <div className="absolute top-full left-0 right-0 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-lg shadow-lg z-20 max-h-[min(15rem,40dvh)] overflow-y-auto overscroll-contain mt-0.5">
+                        {customerSuggestions.length >= POS_CUSTOMER_PAGE_SIZE && (
+                          <div className="sticky top-0 border-b border-gray-100 bg-white px-3 py-1.5 text-[11px] text-gray-500 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400">{t('pos_customer_list_capped').replace('{count}', String(POS_CUSTOMER_PAGE_SIZE))}</div>
+                        )}
                         {customerSuggestions.map(c => (
                           <button key={c.id} className="w-full text-left px-3 py-2 hover:bg-blue-50 dark:hover:bg-blue-900/20 text-xs" onClick={() => { void selectCustomer(c) }}>
                             <span className="font-medium text-gray-900 dark:text-white">{c.name}</span>
                             {c.phone && <span className="text-gray-400 ml-2">{c.phone}</span>}
                           </button>
                         ))}
-                        {customerSuggestions.length >= POS_CUSTOMER_PAGE_SIZE && (
-                          <div className="px-3 py-1.5 text-[11px] text-gray-400">{t('pos_customer_list_capped').replace('{count}', String(POS_CUSTOMER_PAGE_SIZE))}</div>
-                        )}
                       </div>
                     )}
                   </div>

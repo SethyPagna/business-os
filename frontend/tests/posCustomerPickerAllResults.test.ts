@@ -20,10 +20,14 @@ assert.doesNotMatch(block, /AUTOCOMPLETE_MAX_RESULTS/, 'the customer picker is n
 assert.match(block, /customers\.slice\(0, POS_CUSTOMER_PAGE_SIZE\)/, 'the picker lists everything the server sent, bounded by the page size')
 
 const dropdown = pos.slice(pos.indexOf('{showCustomerDrop && customerSuggestions.length > 0'), pos.indexOf('{active.customer.name && ('))
-assert.match(dropdown, /max-h-60 overflow-auto/, 'the list is a short scrolling box, not a clipped one')
-assert.doesNotMatch(dropdown, /max-h-32/, 'the old two-row-high box is gone')
+assert.match(dropdown, /max-h-\[min\(15rem,40dvh\)\] overflow-y-auto overscroll-contain/, 'the list is a short scrolling box bounded by the visible viewport (on-screen keyboard), not a clipped one')
+assert.doesNotMatch(dropdown, /max-h-60|max-h-32/, 'neither the old fixed 15rem box nor the two-row-high box is back')
 assert.match(dropdown, /customerSuggestions\.length >= POS_CUSTOMER_PAGE_SIZE/, 'a full page tells the person to narrow the search')
 assert.match(dropdown, /t\('pos_customer_list_capped'\)/, 'the hint is a language-pack text')
+const hintAt = dropdown.indexOf("t('pos_customer_list_capped')")
+assert.ok(hintAt > 0 && hintAt < dropdown.indexOf('customerSuggestions.map'), 'the capped hint is ABOVE the rows, so it is seen without scrolling 50 rows')
+assert.equal(dropdown.split("t('pos_customer_list_capped')").length - 1, 1, 'the hint is shown once')
+assert.match(dropdown.slice(dropdown.lastIndexOf('<div', hintAt), hintAt), /sticky top-0/, 'and it stays at the top of the box while the rows scroll')
 
 for (const [label, pack] of [['en', en], ['km', km]] as const) {
   const text = pack.pos_customer_list_capped
