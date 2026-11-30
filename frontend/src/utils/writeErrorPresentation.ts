@@ -25,8 +25,9 @@ const REJECTION_DETAILS: ReadonlyMap<string, RejectionDetail> = new Map<string, 
 ])
 
 // Refusals the screen that sent the write already explains in the user's language (owner R40: cash needs an open shift, shown by the POS, the
-// Sales form and the Returns toast). The global bar's generic text would only repeat them, so it stays away for these codes.
-const SCREEN_PRESENTED_REFUSALS: ReadonlySet<string> = new Set(['shift_required_for_cash'])
+// Sales form and the Returns toast; a stale tab's 409 close_previous_shift_first from POST /api/shifts/open, shown by ShiftGate's must-close modal or
+// CashShiftNote's message). The global bar's generic text would only repeat them, so it stays away for these codes.
+const SCREEN_PRESENTED_REFUSALS: ReadonlySet<string> = new Set(['shift_required_for_cash', 'close_previous_shift_first'])
 
 // The definitive refusals the POS restates in its own toast (the same list as components/pos/cashShiftRefusalRelease.ts, pinned equal by
 // tests/writeBannerOwnRefusal.test.ts). Only the POS sale create ('sales:create') shows them; the Sales edit, add-items, status and bulk writes

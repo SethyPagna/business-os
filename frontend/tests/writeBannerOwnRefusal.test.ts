@@ -24,6 +24,21 @@ function runTest(name: string, fn: () => void) {
 runTest('a shift refusal has its own message', () => {
   assert.equal(writeRefusalHasOwnMessage({ code: 'shift_required_for_cash' }), true)
 })
+runTest('a stale tab refused by POST /api/shifts/open (409 close_previous_shift_first) is shown by the screen, not the bar', () => {
+  assert.equal(writeRefusalHasOwnMessage({ code: 'close_previous_shift_first', channel: 'shifts:open' }), true)
+  assert.equal(writeRefusalHasOwnMessage({ code: 'close_previous_shift_first' }), true)
+  const worker = read('../cloudflare/src/routes/shifts.ts')
+  assert.equal((worker.match(/'close_previous_shift_first'/g) ?? []).length, 1, 'only one Worker refusal sends this code')
+  assert.match(read('src/api/shiftTransport.ts'), /'shifts:open',\n\s+\(\) => apiFetch\('POST', '\/api\/shifts\/open'/, 'and only the openShift write reaches that route')
+  assert.match(read('src/components/pos/ShiftGate.tsx'), /refused\?\.code === 'close_previous_shift_first' && refused\.previous_open_shift\) \{\n\s+setRefusedOpen/, 'ShiftGate shows the close form for it')
+  assert.match(read('src/components/shifts/CashShiftNote.tsx'), /await openShift\([\s\S]*?catch \(error\) \{\n\s+notify\(error instanceof Error \? error\.message/, 'the other openShift caller shows the refusal as a message')
+})
+runTest('an unrelated shift refusal keeps the bar', () => {
+  for (const code of ['shift_overlaps_next_segment', 'shift_already_closed', 'close_previous_shift', 'close_previous_shift_first_x', 'shift_revision_conflict']) {
+    assert.equal(writeRefusalHasOwnMessage({ code, channel: 'shifts:open' }), false, code)
+    assert.equal(writeRefusalHasOwnMessage({ code }), false, code)
+  }
+})
 runTest('every other rejected write still shows the bar', () => {
   for (const code of ['invalid_portal_language', 'portal_translation_private_key', 'client_request_id_required', 'sale_pricing_quote_conflict', 'idempotency_conflict', 'request_timeout', 'shift_required', 'shift_required_for_cash_x', '', null, undefined, 42]) {
     assert.equal(writeRefusalHasOwnMessage({ code }), false, String(code))
