@@ -103,6 +103,7 @@ const USERS = {
   noBackup: { id: 916, username: 'no-backup', permissions: { sales: true } },
   noBackupToo: { id: 917, username: 'no-backup-too', permissions: { sales: true } },
   policy: { id: 918, username: 'policy', permissions: { sales_policy: true } },
+  policyToo: { id: 919, username: 'policy-too', permissions: { sales_policy: true } },
 }
 for (const u of Object.values(USERS)) {
   raw.prepare(`INSERT INTO users (id, username, name, password, permissions, is_active) VALUES (@id, @username, @username, 'x', @permissions, 1)`)
@@ -480,6 +481,38 @@ async function main() {
     } finally {
       delete overrides['./currentPasswordGuard']
     }
+  })
+
+  await check('N4: the window keys on account + route + reason: a second reason on the same route has its own row, repeats of either add none', async () => {
+    const guard = { ok: false, rateLimited: false }
+    overrides['./currentPasswordGuard'] = {
+      CURRENT_PASSWORD_RATE_LIMITED_ERROR: 'Too many attempts.',
+      verifyCurrentPassword: async () => guard,
+    }
+    try {
+      clearAudit()
+      const post = (user, password) => call(settings, 'POST', '/payment-methods/replace', { ...REPLACE, currentPassword: password }, user)
+      for (let i = 0; i < 20; i += 1) assert.equal((await post(USERS.policy, '')).body.code, 'current_password_required')
+      assert.deepEqual(refusedRows().map(reasonOf), ['current_password_required'], 'same reason 20 times: one row')
+      for (let i = 0; i < 20; i += 1) assert.equal((await post(USERS.policy, 'guess')).body.code, 'incorrect_password')
+      assert.deepEqual(refusedRows().map(reasonOf), ['current_password_required', 'incorrect_password'], 'a second reason on the same route: its own row, the first row did not hide it')
+      for (let i = 0; i < 5; i += 1) {
+        await post(USERS.policy, '')
+        await post(USERS.policy, 'guess')
+      }
+      assert.equal(refusedRows().length, 2, 'repeats of both reasons add no row')
+      await post(USERS.policyToo, '')
+      assert.equal(refusedRows().length, 3, 'a different account has its own row for the same route and reason')
+      assert.deepEqual(refusedRows().map((row) => row.user_id), [USERS.policy.id, USERS.policy.id, USERS.policyToo.id])
+      for (const row of refusedRows()) assert.ok(!/guess/.test(row.details), 'no password in a row')
+    } finally {
+      delete overrides['./currentPasswordGuard']
+    }
+  })
+
+  await check('N4: the once-guard compares the details too, so a refusal with other details is not hidden by an earlier one', async () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'audit.ts'), 'utf8')
+    assert.ok(/prior\.details IS @details/.test(src), 'the guard reads prior.details IS @details')
   })
 
   await check('N2: the step-up refusal is still ONE D1 call, the dedupe read, never a second statement', async () => {

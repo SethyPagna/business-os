@@ -39,7 +39,7 @@ app.use('*', requireAuth)
 const NO_BACKUP_PERMISSION_ANSWER = { error: 'You do not have permission to perform this action' }
 
 // A refusal needs no permission to provoke, so only the two real restore routes leave a row for an account with no `backup` permission, keyed
-// on a fixed route name (never the requested path, which that account chooses). The routes are matched by the router itself, so the case and
+// on a fixed route name (never the requested path, which that account chooses), once per account, route and reason per window. The routes are matched by the router itself, so the case and
 // trailing-slash rules are the router's. Every other path under /api/backups is refused 403 below without a row.
 const RESTORE_ROUTE = '/api/backups'
 const MAINTENANCE_CLEAR_ROUTE = '/api/backups/maintenance/clear'

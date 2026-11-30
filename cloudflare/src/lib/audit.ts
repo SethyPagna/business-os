@@ -392,8 +392,10 @@ export async function audit(
   }
 }
 
-// A refusal is recorded once per account and route per window, whatever number of times it is retried: a refusal needs no permission to
-// provoke, so an unthrottled row per request would let any signed-in account spend the D1 write allowance. Windowed (through this helper
+// A refusal is recorded once per account, route and reason per window, whatever number of times it is retried: a refusal needs no permission to
+// provoke, so an unthrottled row per request would let any signed-in account spend the D1 write allowance. The route is a matched static path
+// or a fixed name and the reason a server constant, so the rows per window are bounded by the reason codes a route can give; the reason is in
+// the key so a free refusal (an empty password) never hides a later incorrect_password attempt on the same route. Windowed (through this helper
 // only): the restore-permission refusals of routes/system.ts and the Drive restore-stage route in routes/compat.ts, the two exact restore
 // routes of routes/backups.ts (any other path under /api/backups is refused with no row), and every step-up refusal of
 // lib/destructiveStepUp.ts (permission, missing password, wrong password, 429). Not windowed: permitted work, which writes its own row.
@@ -447,14 +449,15 @@ export function buildAuditStatement(
   // constant written in code; the values travel as parameters.
   const idSql = options.entityIdSubquery ? options.entityIdSubquery.sql : options.entityIdFromLastInsert ? 'last_insert_rowid()' : '@entity_id'
   const ownDevice = requestDeviceIsActor(userId)
-  // Same account + action + entity + entity id inside the window: no row. The check is part of the one INSERT, read through
+  // Same account + action + entity + entity id + details inside the window: no row (for a refusal: once per account, route and reason).
+  // The details are part of the key so one cheap refusal cannot hide a later, different one on the same route. The check is part of the one INSERT, read through
   // idx_audit_logs_user_created (user_id, created_at), so a refusal stays one D1 call.
   const windowMinutes = options.skipIfSameWithinMinutes === undefined ? 0 : Math.max(1, Math.floor(Number(options.skipIfSameWithinMinutes)) || 1)
   const onceGuard = windowMinutes && !options.entityIdFromLastInsert && !options.entityIdSubquery ? `
       WHERE NOT EXISTS (
         SELECT 1 FROM audit_logs prior
         WHERE prior.user_id IS @user_id AND prior.created_at > datetime('now', '-${windowMinutes} minutes')
-          AND prior.action = @action AND prior.entity = @entity AND prior.entity_id IS @entity_id
+          AND prior.action = @action AND prior.entity = @entity AND prior.entity_id IS @entity_id AND prior.details IS @details
       )` : ''
   return {
     sql: `
