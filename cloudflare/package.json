@@ -2,6 +2,7 @@
   "name": "business-os-cloudflare",
   "version": "0.1.0",
   "private": true,
+  "license": "UNLICENSED",
   "description": "Business OS on Cloudflare Workers + D1 + R2 + Queues (Docker-free runtime)",
   "engines": {
     "node": ">=22"

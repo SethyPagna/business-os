@@ -61,7 +61,9 @@ async function main() {
     for (const [who, name] of [[holder, 'view+edit cost grants'], [viewOnly, 'view grant'], [editOnly, 'edit grant'], [noGrant, 'no grant']]) {
       const res = await call(url, who, body)
       assert.equal(res.status, 403, `${label}: a non-admin with ${name} is refused even holding the backup keys (got ${res.status})`)
-      assert.equal(dbOpens, 0, `${label}: ${name} is refused before any database read`)
+      // A refused restore leaves exactly one audit write (R13, 27 Oct 2026) and reads nothing: the tripwire counts that one open.
+      const refusedRestore = /^(restore|Drive restore)/.test(label)
+      assert.equal(dbOpens, refusedRestore ? 1 : 0, `${label}: ${name} is refused before any database read${refusedRestore ? ' (one audit write only)' : ''}`)
     }
     for (const [who, name] of [[admin, 'administrator'], [adminFalse, 'administrator with the cost grants stored false']]) {
       const res = await call(url, who, body)

@@ -5211,6 +5211,7 @@
   "search_audit_placeholder": "ស្វែងរកអ្នកប្រើ ធាតុ សកម្មភាព ឬការផ្លាស់ប្តូរ…",
   "search_comma_tip": "ក្បៀសបំបែកក្រុម (កំណត់ AND/OR ក្នុងតម្រង) · ដកឃ្លាបំបែក AND",
   "search_customer": "ស្វែងរកតាមឈ្មោះ ឬ ទូរស័ព្ទ...",
+  "pos_customer_list_capped": "បង្ហាញ {count} ដំបូង។ វាយបន្ថែមដើម្បីរកឱ្យតូចជាងនេះ។",
   "search_customers_placeholder": "ស្វែងរកតាមឈ្មោះ លេខទូរស័ព្ទ អ៊ីមែល ក្រុមហ៊ុន ឬលេខសមាជិក",
   "search_delivery_contacts_label": "ស្វែងរកទំនាក់ទំនងដឹកជញ្ជូន…",
   "search_delivery_contacts_placeholder": "ស្វែងរកទំនាក់ទំនងដឹកជញ្ជូន…",

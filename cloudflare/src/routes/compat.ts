@@ -975,20 +975,27 @@ app.get('/system/drive-sync/oauth/callback', async (c) => {
   // The signed state carries the id of the user who passed the oauth/start
   // gate; it is recorded as the authoriser and re-checked before each push.
   const result = await completeDriveOauth(c.env, code, stateResult.payload?.codeVerifier || '', Number(stateResult.payload?.userId || 0))
+  if (result.success) await audit(c.env, Number(stateResult.payload?.userId) || null, null, 'drive_connect', 'backup', 'google-drive', { via: 'oauth-callback' })
   const status = result.success ? 'connected' : 'error'
   const message = result.success ? 'Google Drive connected. You can close this window.' : (result.error || 'Failed to connect Google Drive.')
   return c.html(driveOauthCallbackHtml({ targetUrl: stateTargetUrl, message, status }), result.success ? 200 : 400)
 })
+async function auditDriveDisconnect(c: any, via: string) {
+  const user = c.get('user')
+  await audit(c.env, Number(user?.id) || null, actorSnapshot(user), 'drive_disconnect', 'backup', 'google-drive', { via })
+}
 app.post('/system/drive-sync/disconnect', requireAuth, async (c) => {
   const denied = denyUnless(c, 'drive_credentials')
   if (denied) return denied
   await disconnectDrive(c.env)
+  await auditDriveDisconnect(c, 'disconnect')
   return c.json(await driveSyncStatus(c.env))
 })
 app.post('/system/drive-sync/forget-credentials', requireAuth, async (c) => {
   const denied = denyUnless(c, 'drive_credentials')
   if (denied) return denied
   await disconnectDrive(c.env)
+  await auditDriveDisconnect(c, 'forget-credentials')
   return c.json(await driveSyncStatus(c.env))
 })
 app.post('/system/drive-sync/jobs', requireAuth, async (c) => {
@@ -1006,10 +1013,18 @@ app.post('/system/drive-sync/jobs', requireAuth, async (c) => {
 // Recovery is deliberately two-step. This endpoint only stages and validates
 // a Drive manifest in R2; it never calls the destructive D1 restore. The
 // returned backupKey can then be reviewed through the existing backup flow.
+async function auditRefusedRestoreStage(c: any, reason: string) {
+  const user = c.get('user')
+  await audit(c.env, Number(user?.id) || null, actorSnapshot(user), 'step_up_refused', 'system', c.req.path, { route: c.req.path, reason })
+}
 app.post('/system/drive-sync/restore-stage/jobs', requireAuth, async (c) => {
   const user = c.get('user')
-  if (!isAdminControlUser(user)) return c.json({ error: 'Only an administrator can prepare a database restore.', code: 'admin_required' }, 403)
+  if (!isAdminControlUser(user)) {
+    await auditRefusedRestoreStage(c, 'restore_admin_required')
+    return c.json({ error: 'Only an administrator can prepare a database restore.', code: 'admin_required' }, 403)
+  }
   if (!hasPermission(user, 'backup_restore')) {
+    await auditRefusedRestoreStage(c, 'restore_permission_required')
     return c.json({ error: 'You do not have permission to perform this action' }, 403)
   }
   try {

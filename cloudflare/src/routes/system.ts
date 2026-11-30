@@ -166,9 +166,12 @@ app.post('/client-error', async (c) => {
 // these on 'backup' let an export-only account wipe the database -- and
 // factory-reset hands back the reseeded admin password, so that account
 // also got full takeover (Part-77 CRITICAL, auth audit).
-function denyUnlessRestorePermission(c: any) {
+async function denyUnlessRestorePermission(c: any) {
   const user = c.get('user')
-  if (!hasPermission(user, 'backup_restore')) return c.json({ error: 'You do not have permission to perform this action' }, 403)
+  if (!hasPermission(user, 'backup_restore')) {
+    await audit(c.env, Number(user?.id) || null, actorSnapshot(user), 'step_up_refused', 'system', c.req.path, { route: c.req.path, reason: 'restore_permission_required' })
+    return c.json({ error: 'You do not have permission to perform this action' }, 403)
+  }
   return null
 }
 
@@ -280,7 +283,7 @@ type ResetDataBody = {
 }
 
 app.post('/reset-data', async (c) => {
-  const denied = denyUnlessRestorePermission(c)
+  const denied = await denyUnlessRestorePermission(c)
   if (denied) return denied
   const defaultAdminDenied = await denyUnlessDefaultAdmin(c)
   if (defaultAdminDenied) return defaultAdminDenied
@@ -735,7 +738,7 @@ const SECTION_CONFIG: Record<ResettableSection, { tables: string[]; label: strin
 type ResetSectionBody = { section?: string; confirm?: string; acknowledged?: boolean; currentPassword?: unknown }
 
 app.post('/reset-section', async (c) => {
-  const denied = denyUnlessRestorePermission(c)
+  const denied = await denyUnlessRestorePermission(c)
   if (denied) return denied
   if (await rateLimited(c, 'reset_section', 10, 600)) {
     return c.json({ error: 'Too many reset attempts. Wait a few minutes and try again.' }, 429)
@@ -849,7 +852,7 @@ type MigrationFinalizeStep = typeof MIGRATION_FINALIZE_STEPS[number]
 
 app.get('/shared-general-customer-repair/preview', async (c) => {
   c.header('Cache-Control', 'no-store')
-  const denied = denyUnlessRestorePermission(c)
+  const denied = await denyUnlessRestorePermission(c)
   if (denied) return denied
   if (await rateLimited(c, 'general_customer_repair_preview', 10, 600)) {
     return c.json({ success: false, error: 'Too many previews. Wait a few minutes and try again.' }, 429)
@@ -878,7 +881,7 @@ app.get('/shared-general-customer-repair/preview', async (c) => {
 // that already-anonymous shared identity, with its own manifest and receipt.
 app.get('/shared-general-customer-membership-repair/preview', async (c) => {
   c.header('Cache-Control', 'no-store')
-  const denied = denyUnlessRestorePermission(c)
+  const denied = await denyUnlessRestorePermission(c)
   if (denied) return denied
   if (await rateLimited(c, 'general_customer_membership_repair_preview', 10, 600)) {
     return c.json({ success: false, error: 'Too many previews. Wait a few minutes and try again.' }, 429)
@@ -896,7 +899,7 @@ app.get('/shared-general-customer-membership-repair/preview', async (c) => {
 
 app.post('/shared-general-customer-membership-repair/apply', async (c) => {
   c.header('Cache-Control', 'no-store')
-  const denied = denyUnlessRestorePermission(c)
+  const denied = await denyUnlessRestorePermission(c)
   if (denied) return denied
   const crossOrigin = denyCrossOriginMaintenanceRequest(c, true)
   if (crossOrigin) return crossOrigin
@@ -944,7 +947,7 @@ app.post('/shared-general-customer-membership-repair/apply', async (c) => {
 
 app.get('/sale-not-paid-stock-recovery-20260909/preview', async (c) => {
   c.header('Cache-Control', 'no-store')
-  const denied = denyUnlessRestorePermission(c)
+  const denied = await denyUnlessRestorePermission(c)
   if (denied) return denied
   if (await rateLimited(c, 'sale_not_paid_stock_recovery_preview', 10, 600)) {
     return c.json({ success: false, error: 'Too many Not Paid stock correction previews. Wait a few minutes and try again.' }, 429)
@@ -969,7 +972,7 @@ app.get('/sale-not-paid-stock-recovery-20260909/preview', async (c) => {
 
 app.post('/sale-not-paid-stock-recovery-20260909/apply', async (c) => {
   c.header('Cache-Control', 'no-store')
-  const denied = denyUnlessRestorePermission(c)
+  const denied = await denyUnlessRestorePermission(c)
   if (denied) return denied
   const crossOrigin = denyCrossOriginMaintenanceRequest(c, true)
   if (crossOrigin) return crossOrigin
@@ -1065,7 +1068,7 @@ app.post('/sale-not-paid-stock-recovery-20260909/apply', async (c) => {
 
 app.get('/legacy-subtotal-repair/preview', async (c) => {
   c.header('Cache-Control', 'no-store')
-  const denied = denyUnlessRestorePermission(c)
+  const denied = await denyUnlessRestorePermission(c)
   if (denied) return denied
   if (await rateLimited(c, 'subtotal_repair_preview', 10, 600)) {
     return c.json({ success: false, error: 'Too many previews. Wait a few minutes and try again.' }, 429)
@@ -1083,7 +1086,7 @@ app.get('/legacy-subtotal-repair/preview', async (c) => {
 })
 
 app.post('/finalize-migration', async (c) => {
-  const denied = denyUnlessRestorePermission(c)
+  const denied = await denyUnlessRestorePermission(c)
   if (denied) return denied
   const crossOrigin = denyCrossOriginMaintenanceRequest(c, false)
   if (crossOrigin) return crossOrigin
@@ -1311,7 +1314,7 @@ export const FACTORY_RESET_CONFIRM_PHRASE = 'FACTORY RESET'
 
 app.post('/factory-reset', async (c) => {
   const user = c.get('user')
-  const denied = denyUnlessRestorePermission(c)
+  const denied = await denyUnlessRestorePermission(c)
   if (denied) return denied
   const defaultAdminDenied = await denyUnlessDefaultAdmin(c)
   if (defaultAdminDenied) return defaultAdminDenied
@@ -1425,7 +1428,7 @@ app.post('/factory-reset', async (c) => {
 // orphans, so this endpoint is a one-time-ish repair, not a schedule.
 // ---------------------------------------------------------------------------
 app.post('/import-retention/orphans', async (c) => {
-  const denied = denyUnlessRestorePermission(c)
+  const denied = await denyUnlessRestorePermission(c)
   if (denied) return denied
   const user = c.get('user')
   const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>

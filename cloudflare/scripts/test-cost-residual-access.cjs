@@ -90,7 +90,7 @@ async function main() {
       controlPrepares = 0
       denyControlAccess = !permitted
       const response = await post('/backups', { type })
-      if (!permitted) { assert.equal(response.status, 403); assert.equal((await response.json()).code, 'admin_required'); assert.equal(opens, 0) }
+      if (!permitted) { assert.equal(response.status, 403); assert.equal((await response.json()).code, 'admin_required'); assert.equal(opens, type === 'import-folder' ? 1 : 0) /* a refused restore leaves one audit write (R13) */ }
       else assert.notEqual(response.status, 403, `${type} explicit grant/admin permitted`)
       assert.equal(controlPrepares, permitted ? 1 : 0)
     }
@@ -114,7 +114,7 @@ async function main() {
     denyControlAccess = true
     const denied = await post('/backups', { type: grant.backup === false ? 'export-folder' : 'import-folder', sourceDir: 'fixture', dryRun: true })
     assert.equal(denied.status, 403)
-    assert.equal(opens, 0)
+    assert.equal(opens, grant.backup === false ? 0 : 1, 'a refused restore leaves one audit write and reads nothing (R13)')
     assert.equal(controlPrepares, 0)
   }
   user = actor({ backup_restore: false })

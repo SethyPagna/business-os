@@ -23,7 +23,7 @@
 import { tokenizeSearchWords, expandAliasCandidatesForFts } from './searchMatch'
 import { CONTACT_OPTION_LIMIT } from './contactOptions'
 import { formatMembershipNumber, MEMBERSHIP_PREFIX } from './membershipNumber'
-import { contactPhoneContainsClause, fullContactPhoneClause, phoneProbeOf, typedPhoneDigitForms } from './phoneSearchGuard'
+import { contactPhoneContainsClause, fullContactPhoneClause, nationalDigitForms, phoneProbeOf, typedPhoneDigitForms } from './phoneSearchGuard'
 
 const CUSTOMER_DIGITS_FTS = 'customers_phone_digits_fts'
 
@@ -94,7 +94,9 @@ function buildTextOrPhoneMatchClause(
     const contains = contactPhoneContainsClause(forms, `${paramPrefix}_run`, CONTACT_OPTION_LIMIT)
     return open ? { sql: `(${open.sql} OR ${contains.sql})`, params: { ...open.params, ...contains.params }, scansRows: true } : { ...contains, scansRows: true }
   }
-  const probe = phoneProbeOf(rawSearch)
+  const typedProbe = phoneProbeOf(rawSearch)
+  // A whole number is also stored without its leading 0 or country code ("12 345 678"), so that digit string is one more form of it.
+  const probe = typedProbe.kind === 'full' ? { ...typedProbe, forms: [...new Set([...typedProbe.forms, ...nationalDigitForms(typedProbe.digits)])] } : typedProbe
   const exact = probe.kind === 'full' ? fullContactPhoneClause(probe, `${paramPrefix}_digits`, CONTACT_OPTION_LIMIT) : null
   if (!exact || probe.kind !== 'full' || probe.plain || !open) {
     if (open || !exact || probe.kind !== 'full') return open

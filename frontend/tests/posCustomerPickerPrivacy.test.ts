@@ -21,7 +21,7 @@ assert.doesNotMatch(oldCalls, /getCustomers\(/, 'POS customer identity reads mus
 
 const suggestionBlock = pos.slice(pos.indexOf('export function authoritativePosCustomerSuggestions'), pos.indexOf('async function searchPosCustomers'))
 assert.match(suggestionBlock, /resultsQuery\.trim\(\) !== inputQuery\.trim\(\)/, 'suggestions retain explicit ownership by the query that produced them')
-assert.match(suggestionBlock, /return customers\.slice\(0, LAYOUT\.AUTOCOMPLETE_MAX_RESULTS\)/, 'the bounded authoritative picker response is preserved in server order')
+assert.match(suggestionBlock, /return customers\.slice\(0, POS_CUSTOMER_PAGE_SIZE\)/, 'the bounded authoritative picker response is preserved in server order')
 assert.doesNotMatch(suggestionBlock, /\.filter\([^)]*(?:name|phone)|\.includes\(/, 'POS must not raw-substring-filter the authoritative sales_picker response')
 const authoritativeResponse = [
   { id: 11, name: 'Sok Dara', phone: '012 345 678' },

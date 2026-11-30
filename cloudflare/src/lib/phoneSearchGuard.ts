@@ -304,7 +304,18 @@ export function contactPhoneContainsClause(forms: readonly string[], paramPrefix
   return { sql: `(${primary.join(' OR ')} OR ${optionExists})`, params }
 }
 
-/** The digit strings a typed number may be stored as (as typed, local 0-form, 855-form), or null when the text is not a bare number of 3 to 15 digits. */
+/**
+ * A typed number without its leading 0 or country code ("12345678" for 012 345 678 and for +855 12 345 678), the shape a phone saved as
+ * "12 345 678" holds. The digits index finds a run anywhere in a stored number, so this one run also finds the 0-form and the +855 form.
+ * Only a number of at least five digits after the 0 or the code gets one, so a short fragment is not widened.
+ */
+export function nationalDigitForms(digits: string): string[] {
+  const abroad = /^(?:00)?855(\d{5,})$/.exec(digits)
+  if (abroad) return [`0${abroad[1]}`, abroad[1]]
+  return /^0\d{5,}$/.test(digits) ? [digits.slice(1)] : []
+}
+
+/** The digit strings a typed number may be stored as (as typed, local 0-form, 855-form, no-0 form), or null when the text is not a bare number of 3 to 15 digits. */
 export function typedPhoneDigitForms(rawSearch: unknown): string[] | null {
   const raw = toAsciiDigits(String(rawSearch ?? '')).trim()
   if (!/^[+\d\s().-]+$/.test(raw)) return null
@@ -313,6 +324,7 @@ export function typedPhoneDigitForms(rawSearch: unknown): string[] | null {
   const canonical = phoneDigitsOf(digits)
   const forms = new Set<string>([digits, canonical])
   if (/^0\d{8,9}$/.test(canonical)) forms.add(`855${canonical.slice(1)}`)
+  for (const form of nationalDigitForms(digits)) forms.add(form)
   return [...forms]
 }
 
