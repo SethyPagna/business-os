@@ -327,8 +327,7 @@ const mutants: Array<{ name: string; scenario: keyof typeof scenarios; edit: (co
   { name: 'the must-close modal made dismissible', scenario: 'noDismiss', edit: (code) => code.replace('closeAffordance="omitted"', 'closeAffordance="visible"') },
   { name: 'the 409 from /open ignored', scenario: 'staleTab', edit: (code) => code.replace("refused?.code === 'close_previous_shift_first'", 'false') },
   { name: 'no way out of POS', scenario: 'wayOut', edit: (code) => code.replace('navigateTo?.(leavePage)', 'undefined') },
-  { name: 'Leave POS always sent to the Dashboard', scenario: 'leaveByAccess', edit: (code) => code.replace('navigateTo?.(leavePage)', "navigateTo?.('dashboard')") },
-  { name: 'Leave POS offered with no page to go to', scenario: 'leaveByAccess', edit: (code) => code.replace('{leavePage ? (', '{true ? (') },
+  { name: 'Leave POS always offered and always sent to the Dashboard', scenario: 'leaveByAccess', edit: (code) => code.replace(/const leavePage = resolveLeavePosPage\([^\n]*\)/, "const leavePage = 'dashboard'") },
   { name: 'a refusal only toasted, not shown in the modal', scenario: 'inlineRefusal', edit: (code) => code.replace('{mustClose && form.failure ? (', '{false ? (') },
   { name: 'no re-read after the close', scenario: 'nextStaleAfterClose', edit: (code) => code.replace(/(setClosedHere\(\(ids\) => \[\.\.\.ids, mustCloseRow\.id\]\)[\s\S]*?)void refresh\(\)/, '$1undefined') },
 ]
