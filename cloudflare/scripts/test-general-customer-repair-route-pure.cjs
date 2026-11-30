@@ -118,7 +118,7 @@ const systemRoute = withStepUp(loadReal, 'routes/system.ts', {
   '../lib/db': dbKernel,
   '../lib/actorSnapshot': actorSnapshot,
   '../lib/contactDeleteGuard': loadReal('lib/contactDeleteGuard.ts'),
-  '../lib/audit': { audit: async (_env, _id, _name, action) => { if (action !== 'step_up_refused') throw new Error('General repair route must not call the generic audit helper') } },
+  '../lib/audit': { audit: async (_env, _id, _name, action) => { if (action !== 'step_up_refused') throw new Error('General repair route must not call the generic audit helper') }, auditRefusalOnce: async () => {} },
   '../lib/dataIntegrity': { runDataIntegrityCheck: async () => ({}) },
   '../lib/errorReporting': { reportError: async () => false },
   '../lib/rateLimit': { checkRateLimit: async () => ({ allowed: true, retryAfterSeconds: 0 }), getClientIp: () => '127.0.0.1' },

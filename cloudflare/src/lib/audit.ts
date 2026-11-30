@@ -392,6 +392,18 @@ export async function audit(
   }
 }
 
+// A refused restore or reset is recorded once per account and route per window, whatever number of times it is retried: a refusal
+// needs no permission to provoke, so an unthrottled row per request would let any signed-in account spend the D1 write allowance.
+export const REFUSAL_AUDIT_WINDOW_MINUTES = 10
+export async function auditRefusalOnce(env: Env, userId: number | null, userName: string | null, route: string, reason: string): Promise<void> {
+  try {
+    const statement = buildAuditStatement(userId, userName, 'step_up_refused', 'system', route, { route, reason }, undefined, { skipIfSameWithinMinutes: REFUSAL_AUDIT_WINDOW_MINUTES })
+    await getDb(env).prepare(statement.sql).run(statement.params)
+  } catch (_) {
+    // Like audit(): a record that cannot be written never changes the refusal the caller sends.
+  }
+}
+
 // The same row as audit(), for an operation that must not report success
 // without its record (K10b: a database restore, which cannot ride in one
 // batch with the change it records). A failure is the caller's to handle.
@@ -422,7 +434,7 @@ export function buildAuditStatement(
   entityId: string | number | null,
   details: unknown = null,
   change?: AuditFieldChange | null,
-  options: { entityIdFromLastInsert?: boolean; entityIdSubquery?: { sql: string; params: Record<string, unknown> } } = {},
+  options: { entityIdFromLastInsert?: boolean; entityIdSubquery?: { sql: string; params: Record<string, unknown> }; skipIfSameWithinMinutes?: number } = {},
 ): { sql: string; params: Record<string, unknown> } {
   const detailsStr = details != null
     ? (typeof details === 'object' ? JSON.stringify(details) : String(details))
@@ -432,6 +444,15 @@ export function buildAuditStatement(
   // constant written in code; the values travel as parameters.
   const idSql = options.entityIdSubquery ? options.entityIdSubquery.sql : options.entityIdFromLastInsert ? 'last_insert_rowid()' : '@entity_id'
   const ownDevice = requestDeviceIsActor(userId)
+  // Same account + action + entity + entity id inside the window: no row. The check is part of the one INSERT, read through
+  // idx_audit_logs_user_created (user_id, created_at), so a refusal stays one D1 call.
+  const windowMinutes = options.skipIfSameWithinMinutes === undefined ? 0 : Math.max(1, Math.floor(Number(options.skipIfSameWithinMinutes)) || 1)
+  const onceGuard = windowMinutes && !options.entityIdFromLastInsert && !options.entityIdSubquery ? `
+      WHERE NOT EXISTS (
+        SELECT 1 FROM audit_logs prior
+        WHERE prior.user_id IS @user_id AND prior.created_at > datetime('now', '-${windowMinutes} minutes')
+          AND prior.action = @action AND prior.entity = @entity AND prior.entity_id IS @entity_id
+      )` : ''
   return {
     sql: `
       INSERT INTO audit_logs (user_id, user_name, action, entity, entity_id, details, table_name, record_id, old_value, new_value, device_name, device_tz)
@@ -449,7 +470,7 @@ export function buildAuditStatement(
         WHERE user_id = @user_id AND revoked_at IS NULL
         ORDER BY last_seen_at DESC, id DESC
         LIMIT 1
-      ) AS s ON 1 = 1`}
+      ) AS s ON 1 = 1`}${onceGuard}
     `,
     params: {
       user_id: userId,

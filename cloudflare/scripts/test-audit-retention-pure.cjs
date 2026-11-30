@@ -115,7 +115,7 @@ const CUTOFF = '2026-09-01 00:00:00'
 const compatSource = fs.readFileSync(path.join(srcRoot, 'routes', 'compat.ts'), 'utf8')
 assert.match(auditSource, /prepare\(buildAuditLogRetentionDeleteSql\(\)\)/,
   'scheduled retention must use the shared deletion SQL')
-assert.match(compatSource, /import \{ audit, buildAuditLogRetentionDeleteSql \} from '\.\.\/lib\/audit'/,
+assert.match(compatSource, /import \{ audit, auditRefusalOnce, buildAuditLogRetentionDeleteSql \} from '\.\.\/lib\/audit'/,
   'manual retention must import the same policy')
 assert.match(compatSource, /prepare\(buildAuditLogRetentionDeleteSql\(\)\)/,
   'manual retention must use the same deletion SQL')

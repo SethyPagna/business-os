@@ -5,7 +5,7 @@ import { requireAuth } from '../lib/auth'
 import { RESET_UNUSED_DELIVERY_CONTACTS_SQL } from '../lib/contactDeleteGuard'
 import { hasPermission } from '../lib/permissions'
 import { getDb } from '../lib/db'
-import { audit } from '../lib/audit'
+import { audit, auditRefusalOnce } from '../lib/audit'
 import { runDataIntegrityCheck } from '../lib/dataIntegrity'
 import { productStockGuardError } from '../lib/productStockGuard'
 import { listObjects, deleteObject, deleteObjectsBulk } from '../lib/r2'
@@ -169,7 +169,7 @@ app.post('/client-error', async (c) => {
 async function denyUnlessRestorePermission(c: any) {
   const user = c.get('user')
   if (!hasPermission(user, 'backup_restore')) {
-    await audit(c.env, Number(user?.id) || null, actorSnapshot(user), 'step_up_refused', 'system', c.req.path, { route: c.req.path, reason: 'restore_permission_required' })
+    await auditRefusalOnce(c.env, Number(user?.id) || null, actorSnapshot(user), c.req.path, 'restore_permission_required')
     return c.json({ error: 'You do not have permission to perform this action' }, 403)
   }
   return null

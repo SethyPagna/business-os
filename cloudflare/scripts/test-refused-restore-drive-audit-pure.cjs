@@ -27,13 +27,16 @@ async function check(name, fn) {
 }
 
 const raw = openDb(loadAll())
+const dbCalls = []
+let lastRunParams = null
 const db = {
   prepare(sql) {
+    dbCalls.push(sql)
     const stmt = raw.prepare(sql)
     return {
       get: async (p) => stmt.get(p),
       all: async (p) => stmt.all(p),
-      run: async (p) => { const info = stmt.run(p); return { changes: info.meta?.changes ?? 0, lastInsertRowid: Number(info.meta?.last_row_id ?? 0) } },
+      run: async (p) => { lastRunParams = p; const info = stmt.run(p); return { changes: info.meta?.changes ?? 0, lastInsertRowid: Number(info.meta?.last_row_id ?? 0) } },
     }
   },
   batch: (items) => raw.batch(items),
@@ -96,6 +99,8 @@ const USERS = {
   adminNoRestore: { id: 913, username: 'admin-no-restore', role_code: 'admin', permissions: { backup: true } },
   admin: { id: 914, username: 'owner', role_code: 'admin', permissions: { all: true } },
   driveOnly: { id: 915, username: 'drive-only', permissions: { drive_credentials: true } },
+  noBackup: { id: 916, username: 'no-backup', permissions: { sales: true } },
+  noBackupToo: { id: 917, username: 'no-backup-too', permissions: { sales: true } },
 }
 for (const u of Object.values(USERS)) {
   raw.prepare(`INSERT INTO users (id, username, name, password, permissions, is_active) VALUES (@id, @username, @username, 'x', @permissions, 1)`)
@@ -271,6 +276,107 @@ async function main() {
       globalThis.fetch = realFetch
     }
     assert.equal(auditRows().length, 0)
+  })
+
+  const ageAuditRows = (minutes) => raw.prepare(`UPDATE audit_logs SET created_at = datetime('now', '-${minutes} minutes')`).run()
+  const REFUSAL_PATHS = [
+    ['backups restore', backups, '/', { type: 'import-folder' }],
+    ['backups maintenance clear', backups, '/maintenance/clear', { force: true }],
+    ['system reset-data', system, '/reset-data', { mode: 'sales' }],
+    ['Drive restore-stage', compat, '/system/drive-sync/restore-stage/jobs', {}],
+  ]
+
+  await check('F1: an account with no backup permission is refused 403 as before, and its restore and maintenance-clear attempts leave one row each', async () => {
+    clearAudit()
+    const restore = await call(backups, 'POST', '/', { type: 'import-folder' }, USERS.noBackup)
+    assert.equal(restore.status, 403)
+    assert.deepEqual(restore.body, { error: 'You do not have permission to perform this action' })
+    const clear = await call(backups, 'POST', '/maintenance/clear', { force: true }, USERS.noBackup)
+    assert.equal(clear.status, 403)
+    assert.deepEqual(clear.body, { error: 'You do not have permission to perform this action' })
+    const rows = refusedRows()
+    assert.equal(rows.length, 2)
+    assert.deepEqual(rows.map((row) => row.entity_id).sort(), ['/', '/maintenance/clear'])
+    for (const row of rows) {
+      assert.equal(row.user_id, USERS.noBackup.id)
+      assert.equal(row.user_name, 'no-backup')
+      assert.equal(row.entity, 'system')
+      assert.equal(reasonOf(row), 'restore_permission_required')
+    }
+  })
+
+  await check('F1: only the restore and reset routes record it; an export attempt, a list and a bad type from the same account write nothing', async () => {
+    clearAudit()
+    for (const body of [{ type: 'export-folder' }, { type: 'export-cloudflare' }, {}, { type: 'nonsense' }]) {
+      assert.equal((await call(backups, 'POST', '/', body, USERS.noBackup)).status, 403)
+    }
+    assert.equal((await call(backups, 'GET', '/', undefined, USERS.noBackup)).status, 403)
+    assert.equal((await call(backups, 'GET', '/maintenance', undefined, USERS.noBackup)).status, 403)
+    assert.equal((await call(backups, 'POST', '/', undefined, USERS.noBackup)).status, 403)
+    assert.equal(auditRows().length, 0)
+  })
+
+  await check('F2: 20 refused attempts in a row by one account on one route leave one row, and every answer is still the same 403', async () => {
+    for (const [label, app, route, body] of REFUSAL_PATHS) {
+      clearAudit()
+      const answers = new Set()
+      for (let i = 0; i < 20; i += 1) {
+        const res = await call(app, 'POST', route, body, label === 'Drive restore-stage' ? USERS.exportOnly : USERS.noBackup)
+        assert.equal(res.status, 403, label)
+        answers.add(res.text)
+      }
+      assert.equal(answers.size, 1, `${label}: the answer does not change between the first and the twentieth`)
+      assert.equal(refusedRows().length, 1, `${label}: 20 refusals, one row`)
+    }
+  })
+
+  await check('F2: a different route or a different account has its own row inside the same window', async () => {
+    clearAudit()
+    await call(backups, 'POST', '/', { type: 'import-folder' }, USERS.noBackup)
+    await call(backups, 'POST', '/', { type: 'import-folder' }, USERS.noBackup)
+    await call(backups, 'POST', '/maintenance/clear', { force: true }, USERS.noBackup)
+    await call(backups, 'POST', '/', { type: 'import-folder' }, USERS.noBackupToo)
+    await call(system, 'POST', '/reset-data', { mode: 'sales' }, USERS.noBackup)
+    await call(system, 'POST', '/reset-section', { mode: 'sales' }, USERS.noBackup)
+    await call(system, 'POST', '/reset-section', { mode: 'sales' }, USERS.noBackup)
+    const keys = refusedRows().map((row) => `${row.user_id}${row.entity_id}`).sort()
+    assert.deepEqual(keys, [`${USERS.noBackup.id}/`, `${USERS.noBackup.id}/maintenance/clear`, `${USERS.noBackup.id}/reset-data`, `${USERS.noBackup.id}/reset-section`, `${USERS.noBackupToo.id}/`].sort())
+  })
+
+  await check('F2: the window is 10 minutes: still one row at 9 minutes, a new row after 11', async () => {
+    clearAudit()
+    await call(backups, 'POST', '/', { type: 'import-folder' }, USERS.noBackup)
+    ageAuditRows(9)
+    await call(backups, 'POST', '/', { type: 'import-folder' }, USERS.noBackup)
+    assert.equal(refusedRows().length, 1, 'inside the window')
+    ageAuditRows(11)
+    await call(backups, 'POST', '/', { type: 'import-folder' }, USERS.noBackup)
+    assert.equal(refusedRows().length, 2, 'after the window')
+    await call(backups, 'POST', '/', { type: 'import-folder' }, USERS.noBackup)
+    assert.equal(refusedRows().length, 2, 'and the new row opens a new window')
+  })
+
+  await check('F2: a refused attempt is still exactly ONE D1 call whether or not the row is written, and the dedupe reads by index, never a table scan', async () => {
+    clearAudit()
+    dbCalls.length = 0
+    await call(backups, 'POST', '/', { type: 'import-folder' }, USERS.noBackup)
+    assert.equal(dbCalls.length, 1, 'first refusal: one call (the INSERT)')
+    const insertSql = dbCalls[0]
+    const params = lastRunParams
+    dbCalls.length = 0
+    await call(backups, 'POST', '/', { type: 'import-folder' }, USERS.noBackup)
+    assert.equal(dbCalls.length, 1, 'suppressed refusal: still one call')
+    assert.equal(refusedRows().length, 1)
+    assert.match(insertSql, /^\s*INSERT INTO audit_logs[\s\S]*WHERE NOT EXISTS \(/)
+    const plan = raw.prepare(`EXPLAIN QUERY PLAN ${insertSql}`).all(params).map((row) => String(row.detail))
+    assert.ok(plan.some((line) => /SEARCH (prior|audit_logs) USING (COVERING )?INDEX idx_audit_logs_user_created \(user_id=\? AND created_at>\?\)/.test(line)), `the dedupe read uses an audit_logs index: ${plan.join(' | ')}`)
+    assert.ok(!plan.some((line) => /SCAN (prior|audit_logs)/.test(line)), `no scan of audit_logs: ${plan.join(' | ')}`)
+  })
+
+  await check('F2: a permitted caller (and Drive connect and disconnect, which need a grant and do real work) are not deduped', async () => {
+    clearAudit()
+    for (let i = 0; i < 3; i += 1) assert.equal((await call(compat, 'POST', '/system/drive-sync/disconnect', {}, USERS.driveOnly)).status, 200)
+    assert.equal(auditRows().filter((row) => row.action === 'drive_disconnect').length, 3)
   })
 
   if (failures.length) throw new Error(`${failures.length} check(s) failed`)

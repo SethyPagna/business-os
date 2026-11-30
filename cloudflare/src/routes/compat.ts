@@ -11,7 +11,7 @@ import { canAuthorizeDriveSync } from '../lib/driveSyncAuthority'
 import { hasPermission, hasAnyPermission, isAdminControlUser, getActionTier, type PermissionUser } from '../lib/permissions'
 import { getPlanLimits, resolvePlanTier } from '../lib/planTier'
 import { readAllQuotas } from '../lib/quotaGuard'
-import { audit, buildAuditLogRetentionDeleteSql } from '../lib/audit'
+import { audit, auditRefusalOnce, buildAuditLogRetentionDeleteSql } from '../lib/audit'
 import { decodeAuditCursor } from '../lib/auditLogQuery'
 import { canSeeFullPhones } from '../lib/phoneAccess'
 import { searchableColumnSql } from '../lib/phoneSearchGuard'
@@ -1015,7 +1015,7 @@ app.post('/system/drive-sync/jobs', requireAuth, async (c) => {
 // returned backupKey can then be reviewed through the existing backup flow.
 async function auditRefusedRestoreStage(c: any, reason: string) {
   const user = c.get('user')
-  await audit(c.env, Number(user?.id) || null, actorSnapshot(user), 'step_up_refused', 'system', c.req.path, { route: c.req.path, reason })
+  await auditRefusalOnce(c.env, Number(user?.id) || null, actorSnapshot(user), c.req.path, reason)
 }
 app.post('/system/drive-sync/restore-stage/jobs', requireAuth, async (c) => {
   const user = c.get('user')

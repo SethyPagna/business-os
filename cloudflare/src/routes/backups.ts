@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import type { Env } from '../index'
 import { requireAuth, type SessionUser } from '../lib/auth'
-import { audit, auditOrThrow } from '../lib/audit'
+import { audit, auditOrThrow, auditRefusalOnce } from '../lib/audit'
 import { hasPermission, isAdminControlUser } from '../lib/permissions'
 import { getPlanLimits } from '../lib/planTier'
 import { denyUnlessCurrentPassword, denyUnlessDefaultAdmin } from '../lib/destructiveStepUp'
@@ -37,9 +37,19 @@ app.use('*', requireAuth)
 // UI) -- confirmed and fixed this session, not a hypothetical.
 app.use('*', async (c, next) => {
   const user = c.get('user')
-  if (!hasPermission(user, 'backup')) return c.json({ error: 'You do not have permission to perform this action' }, 403)
+  if (!hasPermission(user, 'backup')) {
+    if (await isRestoreAttempt(c)) await auditRefusedRestore(c, 'restore_permission_required')
+    return c.json({ error: 'You do not have permission to perform this action' }, 403)
+  }
   return next()
 })
+
+async function isRestoreAttempt(c: any): Promise<boolean> {
+  if (c.req.method !== 'POST') return false
+  if (c.req.path.endsWith('/maintenance/clear')) return true
+  const body = (await c.req.raw.clone().json().catch(() => ({}))) as { type?: unknown } | null
+  return String(body?.type || '').trim() === 'import-folder'
+}
 
 function completedJob(message: string, result: Record<string, unknown>) {
   const id = crypto.randomUUID()
@@ -85,7 +95,7 @@ app.get('/maintenance', async (c) => {
 
 async function auditRefusedRestore(c: any, reason: string) {
   const user = c.get('user')
-  await audit(c.env, Number(user?.id) || null, user?.username || null, 'step_up_refused', 'system', c.req.path, { route: c.req.path, reason })
+  await auditRefusalOnce(c.env, Number(user?.id) || null, user?.username || null, c.req.path, reason)
 }
 
 app.post('/maintenance/clear', async (c) => {

@@ -110,7 +110,7 @@ const systemRoute = loadReal('routes/system.ts', {
       return next()
     },
   },
-  '../lib/audit': { audit: async () => {} },
+  '../lib/audit': { audit: async () => {}, auditRefusalOnce: async () => {} },
   '../lib/permissions': permissions,
   '../lib/dataIntegrity': { runDataIntegrityCheck: async () => ({}) },
   '../lib/errorReporting': { reportError: async () => false },

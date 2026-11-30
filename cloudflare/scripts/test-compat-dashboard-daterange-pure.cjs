@@ -306,7 +306,7 @@ const NEW_TODAY = `date(created_at, '+7 hours') = date('now', '+7 hours') AND cr
       ? auditSrc.slice(retentionStart, retentionEnd + 2)
       : ''
     check('compat.ts uses the shared audit retention policy',
-      /import \{ audit, buildAuditLogRetentionDeleteSql \} from '\.\.\/lib\/audit'/.test(src)
+      /import \{ audit, auditRefusalOnce, buildAuditLogRetentionDeleteSql \} from '\.\.\/lib\/audit'/.test(src)
       && /prepare\(buildAuditLogRetentionDeleteSql\(\)\)/.test(src))
     check('the audit_logs retention delete is sargable -- no date() around created_at',
       /DELETE FROM audit_logs/.test(retention) && !/date\(created_at\)/.test(retention)

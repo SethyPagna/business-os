@@ -170,7 +170,7 @@ async function main() {
       return { all: async () => Object.entries(values).map(([key, value]) => ({ key, value })) }
     } }) },
   }).default
-  const refusalAudit = { audit: async (_env, _id, _name, action) => { if (action !== 'step_up_refused') throw new Error(`Unexpected audit write: ${action}`) } }
+  const refusalAudit = { audit: async (_env, _id, _name, action) => { if (action !== 'step_up_refused') throw new Error(`Unexpected audit write: ${action}`) }, auditRefusalOnce: async () => {} }
   const backups = load('routes/backups.ts', { '../lib/auth': auth, '../lib/permissions': permissions, '../lib/audit': refusalAudit })
   const devices = load('routes/devices.ts', { '../lib/auth': auth, '../lib/permissions': permissions })
   const authRoutes = new Hono()
