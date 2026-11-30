@@ -5,6 +5,7 @@ import { openShift, reopenShift, shiftOpeningCounts, type ShiftState } from '../
 import { useSavingGate } from '../../utils/useSavingGate.ts'
 import { parsePaymentMethodKinds } from '../../utils/paymentMethodKind.ts'
 import type { CashDirection, CashTenderRow } from '../../utils/cashShiftRule.ts'
+import { shiftMustCloseText } from '../../api/saleSubmitErrors.ts'
 import { SHIFT_STATE_CHANGED_EVENT, useSharedShift } from '../pos/ShiftGate'
 import { cashShiftNoteText, posCashShiftGate, type PosCashShiftGate } from '../pos/posCashShiftGate.ts'
 import ShiftCountPair, { ShiftSubmitRow, shiftCountBlockerKey } from './ShiftCountFields.tsx'
@@ -51,11 +52,13 @@ export default function CashShiftNote({ gate, state, branchId, branchName = null
   if (gate.kind !== 'block') return null
   const canOpen = !hasPermission || hasPermission('pos') || hasPermission('sales')
   const block: Gate = gate
-  const showOpen = block.action === 'open' && canOpenHere
+  const earlierOpen = state?.previous_open_shift?.must_close === true && block.action === 'open' ? state.previous_open_shift : null
+  const mustCloseText = earlierOpen ? shiftMustCloseText(earlierOpen.business_date, t) : null
+  const showOpen = block.action === 'open' && canOpenHere && !earlierOpen
   const showReopen = block.action === 'reopen' && !!state?.shift
   return (
     <div data-cash-shift-note={block.shiftState} role="status" className={`flex flex-wrap items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs leading-relaxed text-amber-900 dark:border-amber-700/60 dark:bg-amber-900/20 dark:text-amber-200 ${className}`}>
-      <span className="min-w-0 flex-1">{cashShiftNoteText(block, direction, t, { canOpen })}</span>
+      <span className="min-w-0 flex-1">{mustCloseText ?? cashShiftNoteText(block, direction, t, { canOpen })}</span>
       {showOpen ? <button type="button" className="btn-secondary min-h-0 h-8 px-3 py-0 text-xs" onClick={() => setForm('open')}>{t('shift_start')}</button> : null}
       {showReopen ? <button type="button" className="btn-secondary min-h-0 h-8 px-3 py-0 text-xs" onClick={() => setForm('reopen')}>{t('shift_action_reopen')}</button> : null}
       {form === 'open' ? <OpenForm branchId={branchId} branchName={branchName} onDone={() => setForm(null)} /> : null}
@@ -82,7 +85,9 @@ function OpenForm({ branchId, branchName, onDone }: { branchId: number | null; b
       notify(t('shift_registered'))
       onDone()
     } catch (error) {
-      notify(error instanceof Error ? error.message : t('shift_register_failed'), 'error')
+      const refused = error as { code?: unknown; previous_open_shift?: { business_date?: unknown } | null }
+      const mustClose = refused?.code === 'close_previous_shift_first' ? shiftMustCloseText(refused.previous_open_shift?.business_date, t) : null
+      notify(mustClose ?? (error instanceof Error ? error.message : t('shift_register_failed')), 'error')
     } finally { setBusy(false) }
   }
   return (

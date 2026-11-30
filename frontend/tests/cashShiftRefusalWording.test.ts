@@ -15,7 +15,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { cashShiftRefusalText } from '../src/api/saleSubmitErrors.ts'
+import { cashShiftRefusalText, shiftMustCloseText } from '../src/api/saleSubmitErrors.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const read = (rel: string) => readFileSync(path.join(here, '..', rel), 'utf8').replace(/\r\n/g, '\n')
@@ -96,6 +96,22 @@ runTest('the Returns toast and the note ask the permission the Worker asks', () 
   const note = read('src/components/shifts/CashShiftNote.tsx')
   assert.match(note, /const canOpen = !hasPermission \|\| hasPermission\('pos'\) \|\| hasPermission\('sales'\)/)
   assert.match(note, /cashShiftNoteText\(block, direction, t, \{ canOpen \}\)/)
+})
+
+runTest('an opener who must close an earlier shift first reads the translated sentence with its date, in both languages', () => {
+  assert.equal(shiftMustCloseText('2026-11-28', tr(packs.en)), 'Close your shift from 28/11/2026 first')
+  const km = shiftMustCloseText('2026-11-28', tr(packs.km)) ?? ''
+  assert.match(km, /[ក-៿]/)
+  assert.ok(km.includes('28/11/2026') && !km.includes('{'), km)
+  assert.equal(shiftMustCloseText(undefined, tr(packs.en)), null, 'no day, no sentence: the caller keeps its own message')
+  assert.equal(shiftMustCloseText('2026-11-28', () => undefined), null)
+})
+runTest('the note hides Start shift for an opener who must close first, and its open refusal is never the English error', () => {
+  const note = read('src/components/shifts/CashShiftNote.tsx')
+  assert.match(note, /previous_open_shift\?\.must_close === true && block\.action === 'open'/)
+  assert.match(note, /const showOpen = block\.action === 'open' && canOpenHere && !earlierOpen/)
+  assert.match(note, /\{mustCloseText \?\? cashShiftNoteText\(block, direction, t, \{ canOpen \}\)\}/)
+  assert.match(note, /refused\?\.code === 'close_previous_shift_first' \? shiftMustCloseText\(refused\.previous_open_shift\?\.business_date, t\) : null/)
 })
 
 if (failed) { console.error(`${failed} test(s) failed`); process.exit(1) }

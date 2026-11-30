@@ -31,7 +31,7 @@ runTest('a stale tab refused by POST /api/shifts/open (409 close_previous_shift_
   assert.equal((worker.match(/'close_previous_shift_first'/g) ?? []).length, 1, 'only one Worker refusal sends this code')
   assert.match(read('src/api/shiftTransport.ts'), /'shifts:open',\n\s+\(\) => apiFetch\('POST', '\/api\/shifts\/open'/, 'and only the openShift write reaches that route')
   assert.match(read('src/components/pos/ShiftGate.tsx'), /refused\?\.code === 'close_previous_shift_first' && refused\.previous_open_shift\) \{\n\s+setRefusedOpen/, 'ShiftGate shows the close form for it')
-  assert.match(read('src/components/shifts/CashShiftNote.tsx'), /await openShift\([\s\S]*?catch \(error\) \{\n\s+notify\(error instanceof Error \? error\.message/, 'the other openShift caller shows the refusal as a message')
+  assert.match(read('src/components/shifts/CashShiftNote.tsx'), /await openShift\([\s\S]*?catch \(error\) \{[\s\S]*?close_previous_shift_first[\s\S]*?shiftMustCloseText[\s\S]*?notify\(mustClose \?\? \(error instanceof Error \? error\.message/, 'the other openShift caller shows the refusal as the translated close-first sentence')
 })
 runTest('an unrelated shift refusal keeps the bar', () => {
   for (const code of ['shift_overlaps_next_segment', 'shift_already_closed', 'close_previous_shift', 'close_previous_shift_first_x', 'shift_revision_conflict']) {

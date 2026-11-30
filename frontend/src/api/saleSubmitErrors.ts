@@ -63,7 +63,15 @@ function insufficientStockText(error: unknown, t: (key: string) => string | unde
   return typeof text === 'string' && text.trim() ? text : null
 }
 
-type CashShiftRefusalFields = { shift_state?: unknown; direction?: unknown; who?: unknown; opener_name?: unknown }
+/** The pack sentence for an opener who still holds an earlier day's open shift ("Close your shift from 28/11/2026 first"), or null when the day is unknown. */
+export function shiftMustCloseText(businessDate: unknown, t: (key: string) => string | undefined): string | null {
+  const day = String(businessDate ?? '').match(/^(\d{4})-(\d{2})-(\d{2})/)
+  const title = t('shift_must_close_title')
+  if (!day || typeof title !== 'string' || !title.trim()) return null
+  return title.replaceAll('{date}', `${day[3]}/${day[2]}/${day[1]}`)
+}
+
+type CashShiftRefusalFields ={ shift_state?: unknown; direction?: unknown; who?: unknown; opener_name?: unknown }
 
 /** `canOpen` is false for an account with no shift access (a returns-only role): it is told who to ask, never to open a shift itself. */
 export type CashShiftRefusalOptions = { canOpen?: boolean }
