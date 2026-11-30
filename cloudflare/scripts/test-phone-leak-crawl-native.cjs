@@ -322,6 +322,16 @@ async function main() {
         for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) compareLeaves(a[key], b[key], `${path}.${key}`, bad)
       } else if (a !== b && (String(a).includes('#') || String(b).includes('#'))) bad.push(`${path}: holder=${String(a).slice(0, 90)} | other=${String(b).slice(0, 90)}`)
     }
+    // Since 6.0.3145 a refused GET of a restore-permission route leaves a step_up_refused audit row, and the crawl itself provokes those refusals one account
+    // after another, so the audit list each account reads is a different moment of the same log. The comparison reads the audit list without those rows; the
+    // ZERO-numbers checks above read every row, every kind, for every account without the grant.
+    const withoutProvokedRefusals = (text) => {
+      try {
+        const body = JSON.parse(text)
+        if (!body || !Array.isArray(body.items) || !body.items.some((row) => row && row.action === 'step_up_refused')) return text
+        return JSON.stringify({ ...body, items: body.items.filter((row) => !(row && row.action === 'step_up_refused')) })
+      } catch { return text }
+    }
     if (!only && !live) {
       for (const [holder, other] of [['cashier_granted', 'cashier'], ['person_granted', 'cashier'], ['manager_granted', 'manager'], ['manager_granted', 'person_revoked']]) {
         await check(`${holder} (grant) and ${other} (none) differ ONLY in the numbers: the holder keeps today's output`, async (t) => {
@@ -331,7 +341,7 @@ async function main() {
             if (notCompared.has(mine.route)) continue
             const theirs = results[other].find((r) => r.route === mine.route)
             if (!theirs || mine.status !== 200 || theirs.status !== 200 || !mine.json) continue
-            const a = tokenize(mine.text, 'full'), b = tokenize(theirs.text, 'masked')
+            const a = tokenize(withoutProvokedRefusals(mine.text), 'full'), b = tokenize(withoutProvokedRefusals(theirs.text), 'masked')
             try {
               const before = bad.length
               compareLeaves(JSON.parse(a), JSON.parse(b), mine.route, bad)

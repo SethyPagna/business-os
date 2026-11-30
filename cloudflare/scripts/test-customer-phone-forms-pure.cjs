@@ -131,4 +131,31 @@ check('the clause reads the digits index, not the table', () => {
   assert.ok(!clause.scansRows, 'no row-by-row comparison')
 })
 
+// The no-0 form is DERIVED from what was typed, so it must find a stored number whole (primary or Contact Option) and must not read or return a longer
+// number that merely ends in it: on the read-budget seed (phones 0000000123, 0000001230 ...) it read and returned eleven customers for one typed number.
+raw.prepare('INSERT INTO customers (id, name, phone, phone_normalized, address) VALUES (7, \'Option without zero\', \'011 000 000\', \'011000000\', @address)')
+  .run({ address: '[{"label":"Work","phone":"12 345 678"},{"label":"Home","phone":"098 111 222"}]' })
+raw.prepare('INSERT INTO customers (id, name, phone, phone_normalized) VALUES (8, \'Longer number ending in it\', \'112345678\', \'112345678\')').run()
+
+for (const [label, build] of builders) {
+  for (const typed of ['012 345 678', '012345678', '+855 12 345 678', '855 12 345 678']) {
+    check(`${label}: typed ${JSON.stringify(typed)} finds a Contact Option stored without its 0 and not a longer number ending in the same digits`, () => {
+      assert.deepEqual(find(build, typed), [1, 2, 3, 7])
+    })
+  }
+  check(`${label}: a typed fragment without the 0 still finds the longer number that holds it`, () => {
+    assert.deepEqual(find(build, '12345678'), [1, 2, 3, 7, 8])
+    assert.deepEqual(find(build, '345 678'), [1, 2, 3, 7, 8])
+  })
+  check(`${label}: a whole number typed with commas keeps the same split`, () => {
+    assert.deepEqual(find(build, '012,345,678'), [1, 2, 3, 7])
+  })
+}
+
+check('the derived no-0 form is matched as a whole stored number in the digits and exactly in the key', () => {
+  const clause = buildContactMatchClause('customers', '012345678', 'search')
+  const param = Object.values(clause.params).find((value) => String(value).startsWith('{digits}'))
+  assert.equal(param, '{digits} : ("012345678" OR "85512345678" OR ^"12345678 " OR " 12345678") OR {key} : ("=012345678=" OR "=85512345678=" OR "=12345678=")')
+})
+
 console.log(`test-customer-phone-forms-pure.cjs: ${passed} checks passed`)

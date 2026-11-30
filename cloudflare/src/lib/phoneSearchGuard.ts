@@ -328,6 +328,18 @@ export function typedPhoneDigitForms(rawSearch: unknown): string[] | null {
   return [...forms]
 }
 
+/**
+ * The forms of a typed number that are only DERIVED from it (the no-0 shape "12345678", never what was typed): the digits index must find them as a whole
+ * stored number, not as a run inside a longer one, or every longer number that merely ends in them is read and returned too. Only a whole local
+ * number (0 and 8 or 9 digits) has such forms: a typed fragment (012 345) keeps finding every stored shape that holds it.
+ */
+export function derivedNationalForms(digits: string): string[] {
+  const canonical = phoneDigitsOf(digits)
+  if (!/^0\d{8,9}$/.test(canonical)) return []
+  const typed = new Set([digits, canonical])
+  return nationalDigitForms(digits).filter((form) => !typed.has(form))
+}
+
 const SALES_REPORT_TEXT_KEYS = ['receipt_number', 'cashier', 'branch', 'payment_method'] as const
 const SALES_REPORT_CUSTOMER_KEYS = ['customer', 'customer_phone'] as const
 
