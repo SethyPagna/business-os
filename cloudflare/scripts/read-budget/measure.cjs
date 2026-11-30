@@ -15,6 +15,7 @@ const { registeredRoutes, matchRoute } = require('./routes.cjs')
 const { roundUp, BUDGETS_FILE, FREE_CALL_LIMIT } = require('./budgets.cjs')
 const { measureGet, prepareWorld, codeOf, switchFence } = require('./runner.cjs')
 const { getHistoryShapes } = require('./ic-history.cjs')
+const { carryProgramme } = require('./programme.cjs')
 
 const FINGERPRINTS = path.join(__dirname, 'fingerprints')
 const CACHE = path.join(os.tmpdir(), 'read-budget-measure.jsonl')
@@ -233,7 +234,7 @@ async function main() {
     entries.push(...JSON.parse(fs.readFileSync(BUDGETS_FILE, 'utf8')).shapes.filter((e) => kept.has(e.id)))
   }
   const file = { version: 1, base: '05ef61b73', rule: 'MEASURED at the base x 1.10, rounded up; +8 rows under 80 rows. Ratchet only: a raise needs "raised": { from, reason }.',
-    programme: { rows_ceiling: 100000, by: '2026-11-30' }, passes: PASSES, reasons: EXEMPTION_REASONS, exemptions, shapes: entries }
+    programme: carryProgramme(fs.existsSync(BUDGETS_FILE) ? JSON.parse(fs.readFileSync(BUDGETS_FILE, 'utf8')) : null), passes: PASSES, reasons: EXEMPTION_REASONS, exemptions, shapes: entries }
   fs.writeFileSync(BUDGETS_FILE, serialize(file))
   fs.rmSync(FINGERPRINTS, { recursive: true, force: true })
   fs.mkdirSync(FINGERPRINTS)
