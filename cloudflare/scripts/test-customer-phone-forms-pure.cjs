@@ -104,6 +104,9 @@ for (const [label, build] of builders) {
 for (const [label, build] of builders) {
   check(`${label}: a whole number typed with commas or slashes finds every stored shape`, () => {
     for (const typed of ['012,345,678', '012/345/678', '+855,12,345,678']) assert.deepEqual(find(build, typed), SAME_NUMBER, typed)
+    // Known limit, kept on purpose: the extra whole-number forms apply only to a typed number that starts with 0 or +855. A number typed
+    // with commas or slashes and WITHOUT its leading 0 does not find a customer stored as 012345678 (customer 2 here, absent from the result). The 6.0.3149
+    // commit message said "every form"; that was wrong for this one input. test-phone-search-guard-pure.cjs pins the exact comparison.
     assert.deepEqual(find(build, '12,345,678'), [1, 3], 'a number typed without its 0 and with punctuation finds the numbers whose words it holds, as before, and no 0-form')
     assert.deepEqual(find(build, '012,345,679'), [5])
     assert.deepEqual(find(build, '012,345,000'), [])
