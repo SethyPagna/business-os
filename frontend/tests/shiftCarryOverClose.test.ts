@@ -154,9 +154,9 @@ const pins: Pin[] = [
     label: 'only an account whose own row carries must_close is blocked; it keeps a way out of POS and never skips the close',
     holds: ({ gate: g }) => {
       const step = carryOverStep(g)
-      return /offered\?\.must_close === true/.test(g) && /navigateTo\?\.\('dashboard'\)/.test(step) && /logout\?\.\(\)/.test(step) && !/instead/i.test(step)
+      return /offered\?\.must_close === true/.test(g) && /navigateTo\?\.\(leavePage\)/.test(step) && /logout\?\.\(\)/.test(step) && !/instead/i.test(step)
     },
-    mutate: (source) => editGate(source, "navigateTo?.('dashboard')", 'undefined'),
+    mutate: (source) => editGate(source, 'navigateTo?.(leavePage)', 'undefined'),
   },
 
   // ---- 3. ONE form, not one per entry point ------------------------------
