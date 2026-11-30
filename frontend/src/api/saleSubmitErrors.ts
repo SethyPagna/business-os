@@ -59,7 +59,7 @@ function insufficientStockText(error: unknown, t: (key: string) => string | unde
   const product = typeof fields.product === 'string' ? fields.product.trim() : ''
   const available = typeof fields.available === 'number' && Number.isFinite(fields.available) ? String(fields.available) : ''
   const filled = product && available ? t('insufficient_stock_for_item') : null
-  const text = typeof filled === 'string' && filled.trim() ? filled.replace(/\{(product|available)\}/g, (_, name: string) => (name === 'product' ? product : available)) : t('insufficient_stock_for_item_generic')
+  const text = typeof filled === 'string' && filled.trim() ? filled.replaceAll('{product}', product).replaceAll('{available}', available) : t('insufficient_stock_for_item_generic')
   return typeof text === 'string' && text.trim() ? text : null
 }
 
