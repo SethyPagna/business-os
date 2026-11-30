@@ -81,6 +81,8 @@ async function main() {
     for (const [index, key] of ['r1', 'r2'].entries()) await addPerson(key, 61 + index, employeeRole, '{"pos":true,"sales":true}')
     await addPerson('s2a', 71, employeeRole, '{"pos":true,"sales":true}')
     await addPerson('s2b', 72, employeeRole, '{"pos":true,"sales":true}')
+    await addPerson('f3a', 73, employeeRole, '{"pos":true,"sales":true}')
+    await addPerson('f3b', 74, employeeRole, '{"pos":true,"sales":true}')
     await db.prepare("INSERT INTO branches(id,name,role,is_default,is_active) VALUES(1,'Shop','shop',1,1)").run()
     await db.prepare("INSERT INTO settings(key,value) VALUES('pos_payment_methods','[\"Cash\",\"ABA\"]') ON CONFLICT(key) DO UPDATE SET value=excluded.value").run()
     const setting = (key, value) => db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(key, value).run()
@@ -373,7 +375,7 @@ async function main() {
     })
 
     // ---- S2: an earlier day's drawer left open behind today's shift ---------------------------------------
-    await check('S2: the cashier closes the stale drawer only with a reason and a time on its own day (translated code, nothing written otherwise); the administrator is told once, with no amount', async () => {
+    await check('S2: the opener is refused today until the stale drawer is closed; it closes only with a reason and a time on its own day (translated code, nothing written otherwise); once closed the opener is no longer refused', async () => {
       await setting('telegram_language', 'both')
       const staleOpened = new Date(Date.now() - 26 * 60 * MIN).toISOString()
       await db.prepare(`INSERT INTO shift_sessions(shift_code,scope_mode,user_id,user_name,branch_id,branch_name,business_date,opened_at,opening_float_usd,opening_float_khr,
@@ -385,18 +387,21 @@ async function main() {
       assert.equal(before.json.previous_open_shift.id, stale)
       assert.equal(before.json.previous_open_close_before, null, 'nothing follows the stale drawer yet: closing now is possible')
       const mark = telegramSent.length
+      // Owner A96/A97 (29 Nov): the opener of an earlier day's open drawer registers nothing today until it is closed.
       const registered = await call('s2a', 'POST', '/open', { branch_id: 1, opening_float_usd: 20, opening_float_khr: 0 })
-      assert.equal(registered.status, 201, registered.text)
-      await waitFor('the administrator alert', () => telegramSent.slice(mark).some((message) => message.text.includes('S-STALE-S2')))
-      const alert = telegramSent.slice(mark).map((message) => message.text).find((text) => text.includes('S-STALE-S2') && /Close it in the POS with a reason/.test(text))
-      assert.ok(alert, 'the alert says the earlier shift is closed in the POS with a reason')
-      assert.ok(alert.includes('សូមបិទវានៅក្នុង POS ជាមួយមូលហេតុ'), 'in Khmer too')
-      assert.equal(/[$៛]/.test(alert), false, 'and carries no amount')
-      assert.equal((await call('s2a', 'POST', '/open', { branch_id: 1, opening_float_usd: 20, opening_float_khr: 0 })).status, 200, 'a second open call is only the existing registration')
+      refused('the opener registers while the earlier drawer is open', registered, 'close_previous_shift_first')
+      assert.equal(registered.json.previous_open_shift.id, stale, 'the refusal names the drawer to close')
+      assert.equal((await first('SELECT COUNT(*) AS n FROM shift_sessions WHERE user_id=?', people.s2a.id)).n, 1, 'no shift row was written')
+      assert.equal((await first("SELECT COUNT(*) AS n FROM audit_logs WHERE action='shift.open' AND user_id=?", people.s2a.id)).n, 0, 'no audit row was written')
       await new Promise((done) => setTimeout(done, 400))
-      assert.equal(telegramSent.slice(mark).filter((message) => message.text.includes('S-STALE-S2') && /Close it in the POS with a reason/.test(message.text)).length, 1, 'said once')
+      assert.equal(telegramSent.length, mark, 'and nothing was announced')
 
-      await db.prepare("UPDATE shift_sessions SET opened_at=? WHERE user_id=? AND shift_code != 'S-STALE-S2'").bind(new Date(Date.now() - 30 * MIN).toISOString(), people.s2a.id).run()
+      // A today's drawer registered BEFORE the rule is still on the books; it makes the close bound and the refusals below real.
+      const legacyOpened = new Date(Date.now() - 30 * MIN).toISOString()
+      await db.prepare(`INSERT INTO shift_sessions(shift_code,scope_mode,user_id,user_name,branch_id,branch_name,business_date,opened_at,opening_float_usd,opening_float_khr,
+          opening_float_usd_registered,opening_float_khr_registered)
+        VALUES('S-LEGACY-S2','per_account',?,?,1,'Shop',date(?, '+7 hours'),?,20,0,1,1)`)
+        .bind(people.s2a.id, 'cashier_s2a', new Date().toISOString(), legacyOpened).run()
       const after = await call('s2a', 'GET', '/current?branch_id=1')
       const closeBefore = after.json.previous_open_close_before
       assert.ok(closeBefore, 'now today\'s shift follows the stale drawer and the server states the bound')
@@ -416,6 +421,11 @@ async function main() {
       const closed = await call('s2a', 'POST', `/${stale}/close`, { expected_revision: 0, reason: 'Forgot to close' })
       assert.equal(closed.status, 200, closed.text)
       assert.ok((await rowOf(stale)).closed_at.endsWith('T16:59:59.000Z'), 'closed at 23:59:59 on its own day')
+      const accepted = await call('s2a', 'POST', '/open', { branch_id: 1, opening_float_usd: 20, opening_float_khr: 0 })
+      assert.equal(accepted.status, 200, `once the earlier drawer is closed the opener is no longer refused: ${accepted.text}`)
+      assert.equal(accepted.json.already_registered, true, 'the drawer registered before the rule stands as today\'s registration')
+      await new Promise((done) => setTimeout(done, 400))
+      assert.equal(telegramSent.filter((message) => message.text.includes('S-STALE-S2') && /Close it in the POS with a reason/.test(message.text)).length, 0, 'an opener who closes first leaves nothing behind to announce (the announcement is F3)')
     })
 
     // ---- F3: said once per stale drawer, not once per registration ------------------------------------------
@@ -424,21 +434,29 @@ async function main() {
       const staleOpened = new Date(Date.now() - 50 * 60 * MIN).toISOString()
       await db.prepare(`INSERT INTO shift_sessions(shift_code,scope_mode,user_id,user_name,branch_id,branch_name,business_date,opened_at,opening_float_usd,opening_float_khr,
           opening_float_usd_registered,opening_float_khr_registered)
-        VALUES('S-STALE-F3','per_account',?,?,1,'Shop',date(?, '+7 hours'),?,50,0,1,1)`)
+        VALUES('S-STALE-F3','shop_wide',?,?,1,'Shop',date(?, '+7 hours'),?,50,0,1,1)`)
         .bind(people.s2b.id, 'cashier_s2b', staleOpened, staleOpened).run()
+      // A drawer the opener left open is announced by a COLLEAGUE's registration (the opener's own is refused, A96/A97), so the shop shares one shift.
+      await setting('shift_scope_mode', 'shop_wide')
       const announced = () => telegramSent.filter((message) => message.text.includes('S-STALE-F3') && /Close it in the POS with a reason/.test(message.text)).length
-      const firstRegistration = await call('s2b', 'POST', '/open', { branch_id: 1, opening_float_usd: 20, opening_float_khr: 0 })
+      refused('the opener registers while its own drawer is open', await call('s2b', 'POST', '/open', { branch_id: 1, opening_float_usd: 20, opening_float_khr: 0 }), 'close_previous_shift_first')
+      assert.equal((await first('SELECT COUNT(*) AS n FROM shift_sessions WHERE user_id=?', people.s2b.id)).n, 1, 'the refusal wrote no shift row')
+      const firstRegistration = await call('f3a', 'POST', '/open', { branch_id: 1, opening_float_usd: 20, opening_float_khr: 0 })
       assert.equal(firstRegistration.status, 201, firstRegistration.text)
       await waitFor('the first announcement', () => announced() === 1)
+      const alert = telegramSent.map((message) => message.text).find((text) => text.includes('S-STALE-F3') && /Close it in the POS with a reason/.test(text))
+      assert.ok(alert.includes('សូមបិទវានៅក្នុង POS ជាមួយមូលហេតុ'), 'in Khmer too')
+      assert.equal(/[$៛]/.test(alert), false, 'and carries no amount')
       // The day passes: that registration becomes yesterday's, already finished, and the cashier registers again today.
       const dayOne = new Date(Date.now() - 25 * 60 * MIN).toISOString()
       await db.prepare("UPDATE shift_sessions SET opened_at=?, closed_at=?, business_date=date(?, '+7 hours') WHERE id=?")
         .bind(dayOne, new Date(Date.parse(dayOne) + 10 * MIN).toISOString(), dayOne, firstRegistration.json.shift.id).run()
-      const secondRegistration = await call('s2b', 'POST', '/open', { branch_id: 1, opening_float_usd: 20, opening_float_khr: 0 })
+      const secondRegistration = await call('f3b', 'POST', '/open', { branch_id: 1, opening_float_usd: 20, opening_float_khr: 0 })
       assert.equal(secondRegistration.status, 201, secondRegistration.text)
       assert.notEqual(secondRegistration.json.shift.id, firstRegistration.json.shift.id)
       await new Promise((done) => setTimeout(done, 600))
       assert.equal(announced(), 1, 'still one announcement: the drawer was already announced at the first registration')
+      await setting('shift_scope_mode', 'per_account')
     })
 
     // (later rounds of this file append their scenarios here)
