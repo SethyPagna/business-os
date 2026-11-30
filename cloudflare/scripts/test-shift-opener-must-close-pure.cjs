@@ -175,6 +175,18 @@ async function scenarioOtherNotBlocked(routeText) {
   const opened = await app.json('POST', '/open', OPEN_BODY)
   assert.equal(opened.status, 201, JSON.stringify(opened.body))
 }
+async function scenarioOwnTodayOtherBranch(routeText) {
+  for (const wide of [false, true]) {
+    const sqlite = database(); const app = harness(sqlite, routeText)
+    if (wide) shopWide(sqlite)
+    const today = openToday(sqlite, { branch_id: 2, branch_name: 'Second', scope_mode: wide ? 'shop_wide' : 'per_account' })
+    const current = await app.json('GET', '/current?branch_id=1')
+    assert.notEqual(current.body.previous_open_shift?.must_close, true, `${wide ? 'shop_wide' : 'per_account'}: the own row still open TODAY elsewhere is not must_close`)
+    assert.notEqual(current.body.previous_open_shift?.id, today.id, 'and is not offered as an earlier day')
+    const opened = await app.json('POST', '/open', OPEN_BODY)
+    assert.equal(opened.status, 201, `${wide ? 'shop_wide' : 'per_account'}: today's own open row on another branch does not block /open: ${JSON.stringify(opened.body)}`)
+  }
+}
 
 async function main() {
   await check('opener, per_account: /current marks the row must_close; /open is refused 409 close_previous_shift_first with the row and nothing written', async () => {
@@ -244,6 +256,10 @@ async function main() {
     assert.equal(adminView.body.previous_open_shift.id, adminRow.id)
     assert.equal(adminView.body.previous_open_shift.must_close, false, 'an administrator is not blocked by a cashier\'s row')
     assert.equal((await admin.json('POST', '/open', OPEN_BODY)).status, 201)
+  })
+
+  await check('the caller\'s own shift still open TODAY on another branch does not block /open and is not must_close', async () => {
+    await scenarioOwnTodayOtherBranch()
   })
 
   await check('cancelled, continued and closed earlier rows do not block /open and are not must_close', async () => {
@@ -366,7 +382,7 @@ async function main() {
   })
 
   await check('MUTANTS: each removed guard turns a scenario red', async () => {
-    await scenarioOpenerBlocked(); await scenarioOtherNotBlocked()
+    await scenarioOpenerBlocked(); await scenarioOtherNotBlocked(); await scenarioOwnTodayOtherBranch()
     const mutate = (anchor, replacement, label) => {
       assert.ok(ROUTE_SOURCE.includes(anchor), `mutant anchor present: ${label}`)
       return ROUTE_SOURCE.replace(anchor, replacement)
@@ -375,6 +391,7 @@ async function main() {
       ['/open check removed', mutate("AND NOT EXISTS (${ownOpenEarlierDaySql('@userId', '@scopeMode', '@openedAt')})`, params: row }", 'AND 1 = 1`, params: row }', '/open guard'), scenarioOpenerBlocked],
       ['opener check removed from /current (must_close never set)', mutate('must_close: offered.user_id === user.id && !exempt', 'must_close: false', 'must_close flag'), scenarioOpenerBlocked],
       ['non-opener blocked at /open (guard ignores the caller)', mutate('AND stale.user_id = ${userParam}', 'AND stale.user_id IS NOT NULL', '/open caller'), scenarioOtherNotBlocked],
+      ['guard counts today as earlier (< became <=)', mutate("AND stale.business_date < date(${openedAtParam}", "AND stale.business_date <= date(${openedAtParam}", 'earlier-day comparison'), scenarioOwnTodayOtherBranch],
       ['non-opener marked must_close', mutate('must_close: offered.user_id === user.id && !exempt', 'must_close: true', 'must_close flag'), scenarioOtherNotBlocked],
     ]
     for (const [name, text, scenario] of mutants) {
