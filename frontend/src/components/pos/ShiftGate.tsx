@@ -5,6 +5,8 @@ import RotateCw from 'lucide-react/dist/esm/icons/rotate-cw.js'
 import Modal from '../shared/Modal'
 import { actorReadStorageKey, captureActorReadScope, isActorReadScopeCurrent, type ActorReadScope } from '../../api/actorReadScope.ts'
 import { useApp } from '../../AppContext'
+import { resolveLeavePosPage } from '../../app/landingPage.ts'
+import { NAV_ITEMS } from '../shared/navigationConfig.ts'
 import { isAdminControlUser, type PermissionUser } from '../../utils/permissions.ts'
 import { useSavingGate } from '../../utils/useSavingGate.ts'
 import { CheckConnectionButton } from '../shared/SavingBlockedNote.tsx'
@@ -70,8 +72,9 @@ type ShiftGateContext = {
   fmtKHR: (value: unknown) => string
   user?: NonNullable<PermissionUser> & { id?: string | number | null }
   settings?: { shift_scope_mode?: unknown }
-  // The way out of the opener's blocking modal: the Dashboard, and signing out.
+  // The way out of the opener's blocking modal: the first page the account can open, and signing out.
   navigateTo?: (pageId: string) => void
+  canAccessPage?: (pageId: string) => boolean
   logout?: () => Promise<unknown>
 }
 
@@ -574,7 +577,8 @@ export default function ShiftGate({ children, branchId = null, branchName = null
   // Branch identity is supplied by the till. Until the POS owner wires that
   // existing active-branch value into this prop, null retains the route's
   // legacy unscoped behavior without inventing a branch from unrelated state.
-  const { t, notify, fmtUSD, fmtKHR, user, settings, navigateTo, logout } = useApp() as ShiftGateContext
+  const { t, notify, fmtUSD, fmtKHR, user, settings, navigateTo, canAccessPage, logout } = useApp() as ShiftGateContext
+  const leavePage = resolveLeavePosPage(NAV_ITEMS.map((item) => item.id), canAccessPage ?? (() => true))
   const { state, publish, refresh } = useSharedShift(branchId, user?.id, settings?.shift_scope_mode)
   // A till left open overnight re-reads /current when the Cambodia day changes (and on showing POS, focus or the tab turning visible), so the
   // opening-cash prompt comes back each morning. The day counts as read only after a read that worked and shows the new day; a failed read is tried
@@ -731,9 +735,11 @@ export default function ShiftGate({ children, branchId = null, branchName = null
               form={carryForm} mustClose
               secondary={(
                 <>
-                  <button type="button" disabled={carryForm.busy} onClick={() => navigateTo?.('dashboard')} className={DENSE_STEP_BUTTON}>
-                    {t('shift_must_close_leave')}
-                  </button>
+                  {leavePage ? (
+                    <button type="button" disabled={carryForm.busy} onClick={() => navigateTo?.(leavePage)} className={DENSE_STEP_BUTTON}>
+                      {t('shift_must_close_leave')}
+                    </button>
+                  ) : null}
                   <button type="button" disabled={carryForm.busy} onClick={() => { void logout?.() }} className={DENSE_STEP_BUTTON}>
                     {t('logout')}
                   </button>

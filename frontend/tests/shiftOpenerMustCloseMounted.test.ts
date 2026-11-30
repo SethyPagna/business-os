@@ -48,6 +48,8 @@ async function mountGate(options: {
   states: unknown[]
   language?: 'en' | 'km'
   openThrows?: Error
+  /** The pages the account may open (the real navigateTo refuses the others). Default: every page. */
+  openablePages?: readonly string[]
   close?: CloseOutcome
   /** The harness to mount in: the default one, or one that loads ShiftGate.tsx with a rule broken (the mutants below). */
   surface?: Awaited<ReturnType<typeof createHarness>>
@@ -58,6 +60,7 @@ async function mountGate(options: {
   const signOuts: number[] = []
   const notices: string[] = []
   let reads = 0
+  const canAccessPage = (pageId: string) => options.openablePages == null || options.openablePages.includes(pageId)
   const language = options.language ?? 'en'
   const pack = language === 'km' ? km : en
   const page = await (options.surface ?? harness).mount({
@@ -66,8 +69,8 @@ async function mountGate(options: {
     app: {
       page: 'pos', language, t: (key: string) => pack[key] ?? key, user: EMPLOYEE, settings: {}, notify: (message: unknown) => { notices.push(String(message)) },
       fmtUSD: (value: unknown) => `${Number(value || 0).toFixed(2)}`, fmtKHR: (value: unknown) => `${Number(value || 0)}៛`,
-      navigateTo: (pageId: string) => { navigations.push(pageId) }, logout: async () => { signOuts.push(1) },
-      hasPermission: () => true, can: () => true, canAccessPage: () => true, getPermissions: () => ({}),
+      navigateTo: (pageId: string) => { if (canAccessPage(pageId)) navigations.push(pageId) }, logout: async () => { signOuts.push(1) },
+      hasPermission: () => true, can: () => true, canAccessPage, getPermissions: () => ({}),
     },
     doubles: {
       'api/shiftTransport.ts': {
@@ -187,6 +190,30 @@ await runTest('no trap: the modal keeps Leave POS (to the Dashboard) and Sign ou
   }
 })
 
+await runTest('Leave POS goes to the first page the account can open, never POS; with none to go to, it is not offered (Sign out stays)', async () => {
+  const cases: Array<{ name: string; openablePages: string[]; expected: string | null }> = [
+    { name: 'with Dashboard', openablePages: ['dashboard', 'sales', 'pos'], expected: 'dashboard' },
+    { name: 'without Dashboard, with Sales', openablePages: ['sales', 'pos'], expected: 'sales' },
+    { name: 'with only POS', openablePages: ['pos'], expected: null },
+  ]
+  for (const one of cases) {
+    const gate = await mountGate({ states: [missingToday(stale(51, '2026-10-13', { mustClose: true }))], openablePages: one.openablePages })
+    try {
+      await gate.page.waitFor(() => gate.page.text().includes(gate.title('13/10/2026')), `the must-close modal ${one.name}`)
+      const leave = gate.buttonByText(en.shift_must_close_leave)
+      if (one.expected == null) assert.equal(leave, undefined, `${one.name}: no Leave POS`)
+      else {
+        assert.ok(leave, `${one.name}: Leave POS`)
+        await gate.page.click(leave as MemoryNode)
+        assert.deepEqual(gate.navigations, [one.expected], one.name)
+      }
+      assert.ok(gate.buttonByText(en.logout), `${one.name}: Sign out stays`)
+    } finally {
+      await gate.page.unmount()
+    }
+  }
+})
+
 await runTest('a refused close is shown in the modal with "Ask an administrator to close it."', async () => {
   const refuse = Object.assign(new Error('Closing time overlaps the next shift segment.'), { code: 'shift_overlaps_next_segment', status: 409 })
   const gate = await mountGate({ states: [missingToday(stale(51, '2026-10-13', { mustClose: true }))], close: { refuse } })
@@ -261,6 +288,19 @@ const scenarios: Record<string, (surface: Awaited<ReturnType<typeof createHarnes
       assert.deepEqual(gate.navigations, ['dashboard'])
     } finally { await gate.page.unmount() }
   },
+  leaveByAccess: async (surface) => {
+    const salesOnly = await mountGate({ states: [missingToday(OPENER)], openablePages: ['sales', 'pos'], surface })
+    try {
+      await settled(salesOnly)
+      await salesOnly.page.click(salesOnly.buttonByText(en.shift_must_close_leave) as MemoryNode)
+      assert.deepEqual(salesOnly.navigations, ['sales'], 'an account without Dashboard leaves to Sales')
+    } finally { await salesOnly.page.unmount() }
+    const posOnly = await mountGate({ states: [missingToday(OPENER)], openablePages: ['pos'], surface })
+    try {
+      await settled(posOnly)
+      assert.equal(posOnly.buttonByText(en.shift_must_close_leave), undefined, 'no Leave POS when there is nowhere else to go')
+    } finally { await posOnly.page.unmount() }
+  },
   inlineRefusal: async (surface) => {
     const refuse = Object.assign(new Error('refused'), { code: 'shift_overlaps_next_segment', status: 409 })
     const gate = await mountGate({ states: [missingToday(OPENER)], close: { refuse }, surface })
@@ -286,7 +326,9 @@ const mutants: Array<{ name: string; scenario: keyof typeof scenarios; edit: (co
   { name: 'a non-opener blocked (any offered row blocks)', scenario: 'notBlocked', edit: (code) => code.replace('offered?.must_close === true', 'offered != null') },
   { name: 'the must-close modal made dismissible', scenario: 'noDismiss', edit: (code) => code.replace('closeAffordance="omitted"', 'closeAffordance="visible"') },
   { name: 'the 409 from /open ignored', scenario: 'staleTab', edit: (code) => code.replace("refused?.code === 'close_previous_shift_first'", 'false') },
-  { name: 'no way out of POS', scenario: 'wayOut', edit: (code) => code.replace("navigateTo?.('dashboard')", 'undefined') },
+  { name: 'no way out of POS', scenario: 'wayOut', edit: (code) => code.replace('navigateTo?.(leavePage)', 'undefined') },
+  { name: 'Leave POS always sent to the Dashboard', scenario: 'leaveByAccess', edit: (code) => code.replace('navigateTo?.(leavePage)', "navigateTo?.('dashboard')") },
+  { name: 'Leave POS offered with no page to go to', scenario: 'leaveByAccess', edit: (code) => code.replace('{leavePage ? (', '{true ? (') },
   { name: 'a refusal only toasted, not shown in the modal', scenario: 'inlineRefusal', edit: (code) => code.replace('{mustClose && form.failure ? (', '{false ? (') },
   { name: 'no re-read after the close', scenario: 'nextStaleAfterClose', edit: (code) => code.replace(/(setClosedHere\(\(ids\) => \[\.\.\.ids, mustCloseRow\.id\]\)[\s\S]*?)void refresh\(\)/, '$1undefined') },
 ]

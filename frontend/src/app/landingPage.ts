@@ -23,6 +23,11 @@ export function resolveRootLanding({ settingValue, viewOnlyDashboard, navIds, ca
   return navIds.find((id) => id !== 'dashboard' && canAccessPage(id)) ?? 'dashboard'
 }
 
+// Where "Leave POS" goes: the first page in sidebar order the account can open, never POS itself. null when it can open no other page.
+export function resolveLeavePosPage(navIds: readonly string[], canAccessPage: (pageId: string) => boolean): string | null {
+  return navIds.find((id) => id !== 'pos' && canAccessPage(id)) ?? null
+}
+
 export interface RootLandingStateInput extends RootLandingInput {
   // the landing was already applied for this sign-in
   settled: boolean
