@@ -153,7 +153,7 @@ const systemRoute = withStepUp(loadReal, 'routes/system.ts', {
     './passwordHash': loadRealPasswordHash(),
     './rateLimit': { checkRateLimit: async () => ({ allowed: true, retryAfterSeconds: 0, slot: 'test' }), releaseRateLimitSlot: async () => {} },
   }),
-  '../lib/audit': { audit: async () => {} },
+  '../lib/audit': { audit: async () => {}, auditRefusalOnce: async () => {} },
   '../lib/permissions': permissions,
   '../lib/dataIntegrity': { runDataIntegrityCheck: async () => ({}) },
   // Error reporting is fire-and-forget and irrelevant to reset logic --

@@ -102,6 +102,7 @@ const USERS = {
   driveOnly: { id: 915, username: 'drive-only', permissions: { drive_credentials: true } },
   noBackup: { id: 916, username: 'no-backup', permissions: { sales: true } },
   noBackupToo: { id: 917, username: 'no-backup-too', permissions: { sales: true } },
+  policy: { id: 918, username: 'policy', permissions: { sales_policy: true } },
 }
 for (const u of Object.values(USERS)) {
   raw.prepare(`INSERT INTO users (id, username, name, password, permissions, is_active) VALUES (@id, @username, @username, 'x', @permissions, 1)`)
@@ -428,6 +429,72 @@ async function main() {
     const small = await call(prod, 'POST', '/api/backups', { type: 'import-folder' }, USERS.noBackup)
     assert.equal(small.status, 403)
     assert.equal(refusedRows().length, 1)
+  })
+
+  const settings = load('routes/settings.ts').default
+  const REPLACE = { scope: 'linked', from: 'Cash', to: 'ABA', currentPassword: '' }
+
+  await check('N2: 20 repair-integrity posts by an account without the restore permission leave one row, a different account its own, answers unchanged', async () => {
+    clearAudit()
+    const answers = new Set()
+    for (let i = 0; i < 20; i += 1) {
+      const res = await call(system, 'POST', '/repair-integrity', {}, USERS.noBackup)
+      assert.equal(res.status, 403)
+      assert.equal(res.body.code, 'repair_integrity_restore_permission_required')
+      answers.add(res.text)
+    }
+    assert.equal(answers.size, 1)
+    assert.equal(refusedRows().length, 1)
+    assert.equal(reasonOf(refusedRows()[0]), 'repair_integrity_restore_permission_required')
+    await call(system, 'POST', '/repair-integrity', {}, USERS.noBackupToo)
+    await call(system, 'POST', '/repair-integrity', {}, USERS.noBackupToo)
+    assert.deepEqual(refusedRows().map((row) => row.user_id).sort(), [USERS.noBackup.id, USERS.noBackupToo.id])
+  })
+
+  await check('N2: 20 linked payment-method replaces with no password by a sales_policy account leave one row, a missing password still answers 403 current_password_required', async () => {
+    clearAudit()
+    for (let i = 0; i < 20; i += 1) {
+      const res = await call(settings, 'POST', '/payment-methods/replace', REPLACE, USERS.policy)
+      assert.equal(res.status, 403)
+      assert.equal(res.body.code, 'current_password_required')
+    }
+    assert.equal(refusedRows().length, 1)
+    assert.equal(reasonOf(refusedRows()[0]), 'current_password_required')
+    assert.equal(refusedRows()[0].entity_id, '/payment-methods/replace')
+  })
+
+  await check('N2: a rate-limited current-password check (429) is recorded once per window too, and answers 429 every time', async () => {
+    overrides['./currentPasswordGuard'] = {
+      CURRENT_PASSWORD_RATE_LIMITED_ERROR: 'Too many attempts.',
+      verifyCurrentPassword: async () => ({ ok: false, rateLimited: true, retryAfterSeconds: 30 }),
+    }
+    try {
+      clearAudit()
+      for (let i = 0; i < 20; i += 1) {
+        const res = await call(system, 'POST', '/repair-integrity', { currentPassword: 'guess' }, USERS.restoreNotAdmin)
+        assert.equal(res.status, 429)
+        assert.equal(res.body.code, 'current_password_rate_limited')
+      }
+      assert.equal(refusedRows().length, 1)
+      assert.equal(reasonOf(refusedRows()[0]), 'current_password_rate_limited')
+    } finally {
+      delete overrides['./currentPasswordGuard']
+    }
+  })
+
+  await check('N2: the step-up refusal is still ONE D1 call, the dedupe read, never a second statement', async () => {
+    clearAudit()
+    dbCalls.length = 0
+    await call(system, 'POST', '/repair-integrity', {}, USERS.noBackup)
+    await call(system, 'POST', '/repair-integrity', {}, USERS.noBackup)
+    assert.equal(dbCalls.filter((sql) => /audit_logs/.test(sql)).length, 2, 'one statement per refusal, written or not')
+    assert.equal(refusedRows().length, 1)
+  })
+
+  await check('N2: the refusal helper writes through auditRefusalOnce and never through the un-windowed audit()', async () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'destructiveStepUp.ts'), 'utf8')
+    assert.ok(/auditRefusalOnce\(/.test(src))
+    assert.ok(!/\baudit\(c\.env/.test(src), 'no un-windowed audit() call is left in destructiveStepUp.ts')
   })
 
   if (failures.length) throw new Error(`${failures.length} check(s) failed`)

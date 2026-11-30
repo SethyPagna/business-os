@@ -1,5 +1,5 @@
 import { getDb } from './db'
-import { audit } from './audit'
+import { auditRefusalOnce } from './audit'
 import { actorSnapshot } from './actorSnapshot'
 
 // The two checks a route that wipes, rolls back or releases data asks for after
@@ -43,7 +43,9 @@ export async function denyUnlessRepairPermission(c: any, allowed: boolean) {
 
 async function refuse(c: any, status: number, code: string, error: string, extra: Record<string, unknown> = {}) {
   const user = c.get('user')
-  await audit(c.env, Number(user?.id) || null, actorSnapshot(user), 'step_up_refused', 'system', c.req.path, { route: c.req.path, reason: code })
+  // Recorded once per account and route per window (auditRefusalOnce): a missing password, a permission refusal and a 429 are all provoked at
+  // no cost, so a row per request would let any caller of these routes spend the D1 write allowance. Every route here is a static path.
+  await auditRefusalOnce(c.env, Number(user?.id) || null, actorSnapshot(user), c.req.path, code)
   return c.json({ success: false, error, code, ...extra }, status)
 }
 

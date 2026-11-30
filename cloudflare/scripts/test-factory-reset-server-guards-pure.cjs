@@ -82,7 +82,7 @@ const app = withStepUp(loadReal, 'routes/system.ts', {
   '../lib/db': { getDb: () => db },
   '../lib/auth': { requireAuth: async (c, next) => { c.set('user', actor); return next() } },
   '../lib/contactDeleteGuard': loadReal('lib/contactDeleteGuard.ts'),
-  '../lib/audit': { audit: async (...args) => { log.push(`audit:${args[3]}`) } },
+  '../lib/audit': { audit: async (...args) => { log.push(`audit:${args[3]}`) }, auditRefusalOnce: async () => { log.push('audit:step_up_refused') } },
   '../lib/permissions': permissions,
   '../lib/dataIntegrity': { runDataIntegrityCheck: async () => ({}) },
   '../lib/errorReporting': { reportError: async () => false },
