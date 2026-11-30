@@ -243,8 +243,8 @@ async function main() {
       t.eq('status', response.status, 400)
     })
 
-    const finalizeState = async () => {
-      const tables = ['products', 'branch_stock', 'product_batches', 'branch_batch_stock', 'inventory_movements', 'audit_logs', 'action_history', 'undo_snapshots', 'system_flags']
+    const finalizeState = async (withAudit = true) => {
+      const tables = ['products', 'branch_stock', 'product_batches', 'branch_batch_stock', 'inventory_movements', ...(withAudit ? ['audit_logs'] : []), 'action_history', 'undo_snapshots', 'system_flags']
       const rows = await world.db.batch(tables.map(table => world.db.prepare(`SELECT * FROM ${table} ORDER BY rowid`)))
       const assets = await world.mf.getR2Bucket('ASSETS')
       return { rows: rows.map(result => result.results), objects: await assets.list() }
@@ -261,10 +261,22 @@ async function main() {
       })
       await check(`finalize-migration ${step}: restore permission and authentication still precede refusal`, async t => {
         await clearRequestLimits()
-        const before = await finalizeState()
+        // The R13 refusal row (6.0.3145) is the one audit write a refused account may leave: one row per account + route + reason per window.
+        // `nobody` is refused here for the first time on this route in the park_lots pass (one row, restore_permission_required) and again in the
+        // zero_stock pass (same account + route + reason, so none). The unauthenticated call never reaches the route and leaves no row. Every other
+        // table, the backup objects and the flags must be unchanged; the audit table must hold exactly those rows.
+        const before = await finalizeState(false)
+        const refusalRows = async () => (await world.query("SELECT user_name, entity_id, details FROM audit_logs WHERE action = 'step_up_refused' AND entity_id = ? AND user_name = 'nobody' ORDER BY id", FINALIZE))
+          .map((row) => [row.user_name, row.entity_id, JSON.parse(row.details).reason])
+        const auditBefore = (await world.first('SELECT COUNT(*) AS n FROM audit_logs')).n
+        const rowsBefore = (await refusalRows()).length
         t.eq('permission denied', (await world.api('POST', FINALIZE, { step, currentPassword: adminPassword }, { as: 'nobody' })).status, 403)
         t.eq('unauthenticated', (await world.mf.dispatchFetch(`http://localhost${FINALIZE}`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({step,currentPassword:adminPassword}) })).status, 401)
-        t.eq('no business/history or backup effect', await finalizeState(), before)
+        t.eq('no business/history or backup effect', await finalizeState(false), before)
+        const added = step === 'park_lots' ? 1 : 0
+        t.eq(`the refusal rows of nobody on this route: ${added} new (a repeat of the same account + route + reason adds none)`, (await refusalRows()).length - rowsBefore, added)
+        t.eq('no other audit row was written', (await world.first('SELECT COUNT(*) AS n FROM audit_logs')).n - auditBefore, added)
+        t.eq('the row names the actor, the route and the reason', (await refusalRows())[0], ['nobody', FINALIZE, 'restore_permission_required'])
       })
     }
 

@@ -86,10 +86,13 @@ async function main() {
 
     await check('every refused step-up is on the audit trail with actor, route and reason, and never the password', async (t) => {
       const rows = await world.query("SELECT user_name, entity_id, details FROM audit_logs WHERE action = 'step_up_refused' ORDER BY id")
-      t.eq('four refusals were recorded', rows.length, 4)
-      t.eq('the route', rows.map((row) => row.entity_id), ['/api/backups', '/api/backups', '/api/backups', '/api/backups'])
-      t.eq('the reasons', rows.map((row) => JSON.parse(row.details).reason), ['restore_builtin_admin_only', 'current_password_required', 'incorrect_password', 'current_password_required'])
-      t.eq('the actor', rows.map((row) => row.user_name), ['operator', 'admin', 'admin', 'admin'])
+      // One row per account + route + reason in the window. Eight refused calls above leave five rows: the rows are the R13 rows of `nobody` (no
+      // backup permission: restore_permission_required) and `restorer` (restore_admin_required; its dry run repeats the same reason, so no row), plus
+      // the step-up rows of `operator` and `admin` (the admin's missing-password and not-text refusals share one reason, so one row).
+      t.eq('five refusals were recorded, the repeats of an account + reason added none', rows.length, 5)
+      t.eq('the route', rows.map((row) => row.entity_id), ['/api/backups', '/api/backups', '/api/backups', '/api/backups', '/api/backups'])
+      t.eq('the reasons', rows.map((row) => JSON.parse(row.details).reason), ['restore_permission_required', 'restore_builtin_admin_only', 'restore_admin_required', 'current_password_required', 'incorrect_password'])
+      t.eq('the actor', rows.map((row) => row.user_name), ['nobody', 'operator', 'restorer', 'admin', 'admin'])
       t.ok('no password anywhere in the rows', !rows.some((row) => /not-the-password/.test(JSON.stringify(row)) || row.details.includes(adminPassword)), rows)
     })
 
@@ -117,14 +120,17 @@ async function main() {
       const wrong = await clearHold({ force: true, currentPassword: 'not-the-password' })
       t.eq('wrong password: status', wrong.status, 403)
       t.eq('wrong password: code', wrong.json && wrong.json.code, 'incorrect_password')
+      const refusedCount = async () => (await world.first("SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'step_up_refused'")).n
+      const afterTwoReasons = await refusedCount()
       const array = await clearHold({ force: true, currentPassword: ['x'] })
       t.eq('a password that is not text: code', array.json && array.json.code, 'current_password_required')
+      t.eq('a repeat of the same account + route + reason adds no row', await refusedCount(), afterTwoReasons)
       t.eq('the hold is still on after three refusals', await maintenanceHeld(), true)
       const notForced = await clearHold({ currentPassword: adminPassword })
       t.eq('without force the answer is still the plain 400 and the hold stays', [notForced.status, await maintenanceHeld()], [400, true])
       const rows = await world.query("SELECT entity_id, details FROM audit_logs WHERE action = 'step_up_refused' ORDER BY id")
-      t.eq('three refusals were recorded for the clear', rows.slice(before).map((row) => [row.entity_id, JSON.parse(row.details).reason]),
-        [['/api/backups/maintenance/clear', 'current_password_required'], ['/api/backups/maintenance/clear', 'incorrect_password'], ['/api/backups/maintenance/clear', 'current_password_required']])
+      t.eq('three refusals, two reasons: each reason is recorded once for the clear', rows.slice(before).map((row) => [row.entity_id, JSON.parse(row.details).reason]),
+        [['/api/backups/maintenance/clear', 'current_password_required'], ['/api/backups/maintenance/clear', 'incorrect_password']])
       const cleared = await clearHold({ force: true, currentPassword: adminPassword })
       t.eq('the right password clears it: status', cleared.status, 200)
       t.eq('the right password clears it: answer', cleared.json, { cleared: true, wasSet: true })

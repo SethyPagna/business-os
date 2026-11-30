@@ -107,6 +107,11 @@ async function main() {
       t.eq('reasons', rows.map((row) => JSON.parse(row.details).reason), ['current_password_required', 'incorrect_password'])
       t.eq('routes', rows.map((row) => row.entity_id), [RETENTION, RETENTION])
       t.eq('actor', rows.map((row) => row.user_name), ['admin', 'admin'])
+      const repeatMissing = await put({ days: 90 })
+      const repeatWrong = await put({ days: 90, currentPassword: 'not-the-password' })
+      t.eq('the repeats are still refused', [repeatMissing.status, repeatWrong.status], [403, 403])
+      const again = await world.query("SELECT details FROM audit_logs WHERE action = 'step_up_refused' ORDER BY id")
+      t.eq('a repeat of the same account + route + reason adds no row', again.map((row) => JSON.parse(row.details).reason), ['current_password_required', 'incorrect_password'])
     })
 
     const oldRows = () => world.first("SELECT COUNT(*) AS n FROM audit_logs WHERE entity_id = 'retention-old-row'").then((row) => row.n)

@@ -46,19 +46,23 @@ async function main() {
     })
 
     await check('a missing, wrong or non-text password is refused and nothing is repaired', async (t) => {
+      const seen = new Set()
       for (const [label, body, code] of [
         ['no body', undefined, 'current_password_required'],
         ['empty body', {}, 'current_password_required'],
         ['wrong password', { currentPassword: 'not-the-password' }, 'incorrect_password'],
         ['password that is not text', { currentPassword: ['x'] }, 'current_password_required'],
       ]) {
+        const rowsBefore = (await refusals()).length
         const response = await repair(body)
         t.eq(`${label}: status`, response.status, 403)
         t.eq(`${label}: code`, response.json && response.json.code, code)
+        t.eq(`${label}: a reason not yet recorded in the window adds one row, a repeat of an account + route + reason adds none`, (await refusals()).length - rowsBefore, seen.has(code) ? 0 : 1)
+        seen.add(code)
       }
       t.eq('the cache is untouched', await cached(), 7)
       t.eq('no repair row was written', await repairRows(), 0)
-      t.eq('each refusal was recorded with its reason', await refusals(), ['current_password_required', 'current_password_required', 'incorrect_password', 'current_password_required'])
+      t.eq('four refusals, two reasons: each reason is recorded once in the window (the repeats of current_password_required add no row)', await refusals(), ['current_password_required', 'incorrect_password'])
       const rows = JSON.stringify(await world.query("SELECT details FROM audit_logs WHERE action = 'step_up_refused'"))
       t.ok('no password in the rows', !rows.includes('not-the-password') && !rows.includes(adminPassword), rows)
     })

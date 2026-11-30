@@ -59,8 +59,11 @@ async function main() {
     await check('the refusals are on the audit trail with the route and the reason, never the password', async (t) => {
       const rows = await world.query("SELECT entity_id, details FROM audit_logs WHERE action = 'step_up_refused' ORDER BY id")
       const mine = rows.filter((row) => row.entity_id === REPLACE)
-      t.ok('refusals recorded', mine.length >= 2, rows)
-      t.ok('reasons', mine.slice(0, 2).map((row) => JSON.parse(row.details).reason).join() === 'current_password_required,incorrect_password', mine)
+      t.eq('seven refusals above (missing, wrong, five not-text or empty) leave one row per reason: the repeats add none', mine.map((row) => JSON.parse(row.details).reason), ['current_password_required', 'incorrect_password'])
+      const repeatMissing = await post({ from: 'Wing', to: 'Wing Bank', scope: 'linked' })
+      const repeatWrong = await post({ from: 'Wing', to: 'Wing Bank', scope: 'linked', currentPassword: 'not-the-password' })
+      t.eq('the repeats are still refused', [repeatMissing.status, repeatWrong.status], [403, 403])
+      t.eq('a repeat of the same account + route + reason adds no row', (await world.query("SELECT id FROM audit_logs WHERE action = 'step_up_refused' AND entity_id = ?", REPLACE)).length, 2)
       t.ok('no password in the trail', !JSON.stringify(rows).includes(adminPassword) && !JSON.stringify(rows).includes('not-the-password'), rows)
     })
 
