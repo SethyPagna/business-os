@@ -471,6 +471,7 @@ async function run() {
         getMaintenance: async () => ({ mode: 'restore', revision: 'r' }), maintenanceStatus: (state) => state,
       },
       '../lib/cache': cache,
+      '../lib/requestBodyGuard': loadReal('lib/requestBodyGuard.ts'),
       '../lib/dataEpoch': { rotateDataEpoch: async () => 'e'.repeat(32) }, // a restore rotates the data epoch (test-cache-restore-epoch-native owns that)
     }).default
     const restoreEnv = { ...env, DB: { prepare: () => ({ first: async () => ({ n: 0 }) }) } }

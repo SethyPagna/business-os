@@ -133,7 +133,7 @@ await runTest('backup export and restore keep local busy state and are permissio
   // double-click resubmitting mid-request, and every action requires the
   // `backup` permission (previously only requireAuth, i.e. any staff
   // account) before it can run at all.
-  assert.match(backupsRoute, /hasPermission\(user, 'backup'\)/)
+  assert.match(backupsRoute, /app\.use\('\*', async \(c, next\) => \{\s*if \(!hasPermission\(c\.get\('user'\), 'backup'\)\) return c\.json\([A-Za-z_]+, 403\)\s*return next\(\)/)
   assert.match(backupsRoute, /status: 'completed'/)
 })
 

@@ -77,6 +77,7 @@ function backups(user = { id: 7, username: 'owner', grants: ['backup', 'backup_r
     '../lib/planTier': { getPlanLimits: () => ({ scheduledBackupAfterHourLocal: 21, scheduledBackupKeep: 7 }) }, // only GET / reads it (the schedule block)
     '../lib/destructiveStepUp': { denyUnlessDefaultAdmin: async () => { backupCalls.push('step-up-admin'); return null }, denyUnlessCurrentPassword: async () => { backupCalls.push('step-up-password'); return null } },
     '../lib/backup': backup, '../lib/maintenance': maintenance, '../lib/cache': { bumpVersions: async () => {} },
+    '../lib/requestBodyGuard': load(read('src/lib/requestBodyGuard.ts')),
     '../lib/dataEpoch': { rotateDataEpoch: async () => 'e'.repeat(32) }, // 6.0.1048: a restore rotates the data epoch (its own tests: test-cache-restore-epoch-native)
   }).default
 }
