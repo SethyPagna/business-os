@@ -2450,14 +2450,9 @@ app.get('/suppliers/:id/purchases', async (c) => {
     SELECT pb.id, pb.batch_number, pb.lot_code, pb.received_at, pb.received_quantity,
            pb.unit_cost_usd, pb.received_cost_usd, pb.payment_status, pb.credit_due_date, pb.is_active,
            p.id AS product_id, p.name AS product_name,
-           ${lotRemainingSql('pb', 'bbs.remaining_quantity')} AS remaining_quantity
+           ${lotRemainingSql('pb', '(SELECT SUM(bbs.quantity) FROM branch_batch_stock bbs WHERE bbs.batch_id = pb.id)')} AS remaining_quantity
     FROM product_batches pb
     JOIN products p ON p.id = pb.variant_product_id
-    LEFT JOIN (
-      SELECT batch_id, SUM(quantity) AS remaining_quantity
-      FROM branch_batch_stock
-      GROUP BY batch_id
-    ) bbs ON bbs.batch_id = pb.id
     WHERE ${purchasesWhere}
     ORDER BY pb.received_at DESC, pb.id DESC
     LIMIT @limit OFFSET @offset
