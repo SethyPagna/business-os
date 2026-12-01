@@ -58,9 +58,9 @@ async function verify(api, label, { throwOnFirst = true } = {}) {
       const statements = await record(api, db, query)
       const summary = statements.find(statement => statement.sql.includes('AS total_variants'))
       assert.ok(summary, 'the summary statement is sent on page 1')
-      assert.equal(explainsPinned(plan(db, summary.sql, summary.params), scoped, `${label} summary ${JSON.stringify(query)} ${mode}`), summaryLookups, 'one search of the items in the summary (obs)')
       const page = statements.find(statement => statement.sql.includes('LIMIT 501') && statement.sql.includes('__page AS MATERIALIZED'))
-      assert.equal(explainsPinned(plan(db, page.sql, page.params), scoped, `${label} page ${JSON.stringify(query)} ${mode}`), pageLookups, 'two searches of the items in the page rows (latest, open_check)')
+      assert.equal(page, summary, 'the page statement carries the summary (f29b4)')
+      assert.equal(explainsPinned(plan(db, page.sql, page.params), scoped, `${label} page+summary ${JSON.stringify(query)} ${mode}`), summaryLookups + pageLookups, 'one search of the items in the summary (obs) and the page rows lookups (latest, open_check)')
     }
     for (const [state] of FILTERS) for (const branchId of [undefined, '1']) {
       const query = { checkState: state, summary: '0', ...(branchId ? { branchId } : {}) }

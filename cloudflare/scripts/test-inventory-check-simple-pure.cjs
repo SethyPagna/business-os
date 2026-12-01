@@ -92,7 +92,9 @@ const simpleRead = async (db, query = {}, user = admin, check = {}, extra = {}) 
   const before = db.prepare('SELECT total_changes() AS n').get().n
   const result = await api.readInventoryCheckProductsSimple(proxy, user, query, { lowStock, check: { organizationId: 1, viewerId: user.id, canSeeStaffIdentity: staff(user), ...check }, ...extra })
   assert.equal(db.prepare('SELECT total_changes() AS n').get().n, before, 'the read performs no writes')
-  assert.equal(proxy.calls, 1, 'one snapshot batch')
+  // The page statement carries the summary on its rows; only a list with no row on the asked page (no match, or past the end) asks for the summary, and for the family count, again.
+  if (result.items.length) assert.equal(proxy.calls, 1, 'one snapshot batch')
+  else assert.ok(proxy.calls <= 3, 'an empty page reads the summary and the count in at most two more batches')
   return { result, proxy }
 }
 const oldRead = async (db, query = {}, user = admin) => api.readInventoryCheckProducts(adapter(db), user, query, { lowStock })
@@ -236,7 +238,8 @@ async function main() {
     const step = await simpleRead(db, { branchId: '1', pageSize: '10', page: '2', summary: '0' })
     assert.ok(first.result.summary && first.result.facets)
     assert.equal(Object.hasOwn(step.result, 'summary'), false); assert.equal(Object.hasOwn(step.result, 'facets'), false)
-    assert.equal(first.proxy.statements - step.proxy.statements, 1)
+    assert.equal(first.proxy.statements, step.proxy.statements, 'the summary rides on the page statement (f29b4)')
+    assert.ok(first.proxy.sql.some(sql => sql.includes('__summary AS')) && !step.proxy.sql.some(sql => sql.includes('__summary')), 'only the first page carries the summary')
     assert.equal(step.result.total, first.result.total); assert.equal(step.result.totalPages, first.result.totalPages); assert.equal(step.result.page, 2)
     assert.ok(first.result.totalPages >= 3 && step.result.items.length > 0)
     const summaryStatements = step.proxy.sql.filter(sql => sql.includes('open_check') && sql.includes('obs AS'))

@@ -101,7 +101,8 @@ async function main() {
     M4: ['inventoryCheckGrouping.ts', ["i.state IN ('done','issue')", "i.state IN ('done','issue','unstarted')"]],
     M5: ['inventoryCheckGrouping.ts', ["export const BUSINESS_DAY_SHIFT = '+7 hours'", "export const BUSINESS_DAY_SHIFT = '+0 hours'"]],
     M6: ['inventoryCheckGrouping.ts', ["rankingOrder: '(family_num_sort IS NULL) ASC,family_num_sort DESC", "rankingOrder: '(family_num_sort IS NULL) DESC,family_num_sort DESC"]],
-    M7: ['familyPagination.ts', ['FROM families)` : `SELECT family_root_id, ROW_NUMBER()', 'FROM families) WHERE family_rank > @__familyOffset AND family_rank <= @__familyOffsetEnd` : `SELECT family_root_id, ROW_NUMBER()']],
+    // The list reads its page on the seek path (f29b4): the grouped page cut loses its offset, so every page repeats page 1.
+    M7: ['familyPagination.ts', ['      ORDER BY __family_rank ASC\n      LIMIT @__familyPageSize OFFSET @__familyOffset` : undefined', '      ORDER BY __family_rank ASC\n      LIMIT @__familyPageSize` : undefined']],
     M8: ['inventoryCheckProducts.ts', ['checkable: true, matches_filters: true, ...by ? { group_key: row.group_key } : {} })', "checkable: true, matches_filters: true, ...by ? { group_key: row.check_at ? 'd:' + dayOfRow(row.check_at) : 'never' } : {} })"]],
     M9: ['familyPagination.ts', ['FROM (SELECT *, ROW_NUMBER() OVER (ORDER BY ${familyOrderSql}, family_root_id ASC) AS family_rank FROM families)` : `SELECT', 'FROM (SELECT *, ROW_NUMBER() OVER (ORDER BY ${familyOrderSql}) AS family_rank FROM families)` : `SELECT']],
     M10: ['inventoryCheckGrouping.ts', ["rankingOrder: '(family_num_sort IS NULL) ASC,family_num_sort DESC,family_name ASC'", "rankingOrder: 'family_name ASC,(family_num_sort IS NULL) ASC,family_num_sort DESC'"]],
@@ -115,8 +116,7 @@ async function main() {
       if (only && !only.includes(id)) continue
       const edits = { [file]: [pair] }
       // M9 drops the family-key tie-break from the ranking AND from the page order (the ranking alone is hidden by GROUP BY's own key order).
-      const wrapperTail = String.fromCharCode(10) + '      const result = await schemaBatch(db, [statements[0], { ...statements[1], sql: wrappedPageSql }, { sql: branchesSql'
-      if (id === 'M9') edits['inventoryCheckProducts.ts'] = [['__page.__family_root_id ASC,${IC_PAGE_INTRA_ORDER_SQL}`' + wrapperTail, '${IC_PAGE_INTRA_ORDER_SQL}`' + wrapperTail]]
+      if (id === 'M9') edits['inventoryCheckProducts.ts'] = [["'family_num_sort')},__page.__family_root_id ASC,${IC_PAGE_INTRA_ORDER_SQL}`,", "'family_num_sort')},${IC_PAGE_INTRA_ORDER_SQL}`,"]]
       if (id === 'M8') edits[file] = [[...pair], ["const invalid = (parameter: string)", "const dayOfRow = (at: unknown) => String(at).slice(0, 10)\nconst invalid = (parameter: string)"]]
       const api = await bundleMutated(files[file], edits)
       let failure = null

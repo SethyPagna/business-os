@@ -205,6 +205,11 @@ export interface FamilyPaginationOptions {
   candidateSql?: string
   // products_parent_seek: the seek page's child lookups are written as index seeks (see pageCandidatesSql). Same rows either way; absent, the statement text is the one it always was.
   parentSeek?: boolean
+  // seekPage only: lets the caller put the statement's own CTEs (the cohort among them) in scope of what it selects. `withSql` is the statement up to and including `page_rows`, `selectSql` the page select; the caller returns the whole statement. Absent, the text is the one it always was.
+  // seekPage only: the name of a CTE (from rankCteSql) with one row per ranked product and the columns `family_key`, `parent_name`, `name`, `created_at` (the family key and the parent's name as the cohort already computed them). `matched` then reads that CTE as `p`
+  // instead of products joined to their parents, and the page rows are taken from it by candidate id: the catalogue is not walked again to rebuild what the cohort holds. selectColumns is then `p.*` over that CTE. Absent, the text is the one it always was.
+  cohortRows?: string
+  seekWrap?: (parts: { withSql: string; selectSql: string }) => string
   // Opt-in family grouping: `keySql` is an expression over the `families` columns (family_num_sort, family_sort_value, ...) naming the group a family belongs to. When set, the same statement that
   // ranks the families also returns, for each page family, its group key and the group's whole-scope totals (families, member rows) and first/last rank, computed by window functions over every family
   // BEFORE the page filter, so a total never depends on the page. The result gains `groups` and every item a `group_key`. Omitted: every statement is the text it always was.
@@ -245,7 +250,7 @@ function narrowRead<T extends { candidateSql?: string; familyMemberBaseWhereSql?
   return opts
 }
 
-function buildCtes(opts: Pick<FamilyPaginationOptions, 'selectColumns' | 'joinSql' | 'whereSql' | 'matchRankSql' | 'rankCteSql' | 'matchTierSql' | 'familyMemberBaseWhereSql' | 'promotedRankSql' | 'familySortValueSql' | 'familyNumericSortSql' | 'candidateSql' | 'familyGroupSql'> & { inlineFamilies?: boolean; drivenByListParam?: string; narrow?: boolean }) {
+function buildCtes(opts: Pick<FamilyPaginationOptions, 'selectColumns' | 'joinSql' | 'whereSql' | 'matchRankSql' | 'rankCteSql' | 'matchTierSql' | 'familyMemberBaseWhereSql' | 'promotedRankSql' | 'familySortValueSql' | 'familyNumericSortSql' | 'candidateSql' | 'familyGroupSql' | 'cohortRows'> & { inlineFamilies?: boolean; drivenByListParam?: string; narrow?: boolean }) {
   // A grouped read with a per-row sort expression computes it once per row: the page statement reads `matched` twice and would otherwise evaluate the expression for each read.
   const matchRankSelect = opts.matchRankSql ? `, (${opts.matchRankSql}) AS __match_rank` : ''
   // __fts_rank is productSearchQuery's FTS_RANK_CTE_NAME (not imported: keeps
@@ -307,13 +312,13 @@ function buildCtes(opts: Pick<FamilyPaginationOptions, 'selectColumns' | 'joinSq
     WITH ${opts.rankCteSql ? `${opts.rankCteSql},` : ''}
     matched AS ${(rankJoin && !opts.narrow) || (opts.familyGroupSql && opts.familyNumericSortSql) ? 'MATERIALIZED ' : ''}(
       SELECT ${opts.narrow ? '' : `${opts.selectColumns},
-             `}${FAMILY_ROOT_KEY_SQL} AS __family_root_id,
-             lower(trim(COALESCE(parent.name, p.name))) AS __family_name,
+             `}${opts.cohortRows ? 'p.family_key' : FAMILY_ROOT_KEY_SQL} AS __family_root_id,
+             ${opts.cohortRows ? 'lower(trim(COALESCE(p.parent_name, p.name)))' : 'lower(trim(COALESCE(parent.name, p.name)))'} AS __family_name,
              p.created_at AS __created_at${matchRankSelect}${matchTierSelect}${promotedSelect}${sortValueSelect}${numericSortSelect}${memberSelect}
       ${opts.drivenByListParam
         ? `FROM json_each(@${opts.drivenByListParam}) __rank_j CROSS JOIN products p ON p.id = CAST(__rank_j.value AS INTEGER)`
-        : 'FROM products p'}
-      LEFT JOIN products parent ON parent.id = p.parent_id
+        : opts.cohortRows ? `FROM ${opts.cohortRows} p` : 'FROM products p'}
+      ${opts.cohortRows ? '' : 'LEFT JOIN products parent ON parent.id = p.parent_id'}
       ${opts.joinSql}
       ${rankJoin}
       ${opts.whereSql}
@@ -376,8 +381,7 @@ function buildSeekPageSql(opts: FamilyPaginationOptions, familyOrderSql: string,
       )
       ORDER BY __family_rank ASC
       LIMIT @__familyPageSize OFFSET @__familyOffset` : undefined
-  return `
-    ${ctes},
+  const withSql = `${ctes},
     page_families AS MATERIALIZED (
       ${groupedFamilies ?? `SELECT *, COUNT(*) OVER () AS family_total
       FROM families
@@ -387,7 +391,13 @@ function buildSeekPageSql(opts: FamilyPaginationOptions, familyOrderSql: string,
     page_candidates AS MATERIALIZED (
       ${pageCandidatesSql(opts.parentSeek === true)}
     ),
-    page_rows AS (
+    page_rows AS (${opts.cohortRows ? `
+      SELECT ${selectColumns},
+             p.family_key AS __family_root_id
+      FROM ${opts.cohortRows} p
+      ${rowsJoins}
+      WHERE p.id IN (SELECT id FROM page_candidates) AND (${rowsWhere})
+    )` : `
       SELECT ${selectColumns},
              ${FAMILY_ROOT_KEY_SQL} AS __family_root_id
       FROM page_candidates pc
@@ -395,11 +405,15 @@ function buildSeekPageSql(opts: FamilyPaginationOptions, familyOrderSql: string,
       LEFT JOIN products parent ON parent.id = p.parent_id
       ${rowsJoins}
       WHERE (${rowsWhere})
-    )
-    SELECT page_rows.*, page_families.family_total AS __family_total${opts.familyGroupSql ? GROUP_COLUMNS.map((column) => `, page_families.${column}`).join('') : ''}
+    )`}`
+  const selectSql = `SELECT page_rows.*, page_families.family_total AS __family_total${opts.familyGroupSql ? GROUP_COLUMNS.map((column) => `, page_families.${column}`).join('') : ''}
     FROM page_rows
     JOIN page_families ON page_families.family_root_id = page_rows.__family_root_id
-    ORDER BY ${familyOrderSql}, page_families.family_root_id ASC, ${intraFamilyOrderSql}
+    ORDER BY ${familyOrderSql}, page_families.family_root_id ASC, ${intraFamilyOrderSql}`
+  if (opts.seekWrap) return opts.seekWrap({ withSql, selectSql })
+  return `
+    ${withSql}
+    ${selectSql}
   `
 }
 

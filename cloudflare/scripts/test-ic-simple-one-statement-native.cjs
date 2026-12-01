@@ -1,0 +1,152 @@
+'use strict'
+// The ic_simple Inventory Check list builds its cohort ONCE per request, in one statement that carries the family ranking, the page rows and the summary (lane f29b4).
+// REFERENCE is the shipped-before source (scripts/harness/ic-simple-before.ts.txt: three statements, the cohort rebuilt in the count, the page and the summary).
+// Both read the same random worlds (node:sqlite, every migration replayed) plus the cases the world does not draw: a count TASK (never puts a product in check), an
+// inactive child that still holds stock, two blank-named families that tie on the family name, a header with children. The WHOLE response must be deep-equal:
+// items, total, totalPages, summary, facets, grouping, branches. Page 1, page 2, the last page and a page past the end (the one that has no row to carry the summary).
+// Mutants are planted in the NEW source; each must make the comparison fail.
+//
+// Run: node scripts/test-ic-simple-one-statement-native.cjs
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const { build } = require('esbuild')
+const { bundle, bundleMutated, buildWorld, adapter } = require('./harness/ic-grouped-world.cjs')
+
+const lowStock = { enabled: true, mode: 'product', threshold: 10 }
+const FIELDS = { inventory_check_show_stock: true, inventory_check_show_barcode: true, inventory_check_show_brand: true, inventory_check_show_category: true, inventory_check_show_received: true }
+const admin = { id: 1, role_code: 'admin', role_permissions: { all: true } }
+const counter = { id: 2, role_code: 'staff', role_permissions: JSON.stringify({ inventory_checks: true, ...FIELDS }) }
+const noStock = { id: 3, role_code: 'staff', role_permissions: JSON.stringify({ inventory_checks: true, inventory_check_show_brand: true }) }
+
+const bundleReference = async () => {
+  const lib = path.join(__dirname, '../src/lib')
+  const before = fs.readFileSync(path.join(__dirname, 'harness/ic-simple-before.ts.txt'), 'utf8')
+  const plugin = { name: 'before', setup(b) { b.onLoad({ filter: /inventoryCheckProducts\.ts$/ }, () => ({ contents: before, loader: 'ts', resolveDir: lib })) } }
+  const code = (await build({ entryPoints: [path.join(lib, 'inventoryCheckProducts.ts')], bundle: true, platform: 'node', format: 'cjs', write: false, target: 'es2022', external: ['cloudflare:*'], plugins: [plugin], logLevel: 'error' })).outputFiles[0].text
+  const loaded = { exports: {} }
+  new Function('require', 'module', 'exports', code)(require, loaded, loaded.exports)
+  return loaded.exports
+}
+
+function extend(db) {
+  db.exec("INSERT INTO system_flags(key,value) SELECT 'stock_transaction_permit',value FROM system_flags WHERE key='stock_schema_epoch'")
+  // Rows from before the 0242 invariant: an inactive product that still holds stock is read as stock-visible. The world is a throwaway copy, so the guards come off.
+  for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE '%_0242'").all()) db.exec(`DROP TRIGGER ${name}`)
+  const header = db.prepare('SELECT id FROM products WHERE is_group=1 ORDER BY id LIMIT 1').get().id
+  db.prepare('INSERT INTO products(id,name,stock_quantity,parent_id,is_group,brand,brands,category,categories,unit,is_active) VALUES(?,?,?,?,0,?,?,?,?,?,0)').run(900, 'Child inactive with stock', 5, header, 'B', 'B', 'Skin', 'Skin', 'pcs')
+  db.prepare('INSERT INTO branch_stock(product_id,branch_id,quantity) VALUES(900,1,5)').run()
+  db.prepare("INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,revision,scope_json,started_at,updated_at) VALUES('task1',1,1,1,'Task',?,0,?,'2026-10-19T01:00:00.000Z','2026-10-20T01:00:00.000Z')").run('open', '{"membership":"task"}')
+  for (const product of [100, 101, 102, 103]) db.prepare("INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,updated_by) VALUES('task1',?,1,'{}',5,'{}','unstarted',2)").run(product)
+  db.exec("DELETE FROM system_flags WHERE key='stock_transaction_permit'")
+}
+
+const SHAPES = []
+for (const [user, org] of [[admin, 1], [counter, 2], [noStock, 1]]) {
+  for (const branch of user === admin ? [null, 1, 2] : [null, 1]) {
+    const base = branch === null ? {} : { branchId: String(branch) }
+    const queries = [{}, { sortDirection: 'desc' }, { query: 'serum' }, { checkState: 'issue' }, { checkState: 'not_checked' }, { checkState: 'in_check' }, { checkState: 'ok' },
+      { groupBy: 'checked' }, { groupBy: 'category' }, { groupBy: 'checked', checkState: 'issue' }, { groupBy: 'category', query: 'serum' }, { category: 'Skin' }]
+    // The stock sort and the stock filters rank over the stock ledger; the reader only reads the cohort the same way.
+    if (user !== noStock) queries.push({ sortBy: 'stock', sortDirection: 'desc' }, { sortBy: 'stock', sortDirection: 'asc' }, { stockState: 'low_stock' }, { stockState: 'in_stock', checkState: 'ok' }, { stockState: 'out_of_stock' }, { groupBy: 'checked', stockState: 'low_stock' })
+    for (const query of queries) SHAPES.push({ user, org, query: { ...base, ...query, pageSize: '3' } })
+  }
+}
+const SEEDS = [1, 2, 3]
+const ADMIN_SHAPES = SHAPES.filter(shape => shape.user === admin && shape.query.branchId === '1')
+const worlds = new Map()
+const world = seed => { if (!worlds.has(seed)) { const w = buildWorld(seed); extend(w.db); worlds.set(seed, w) } return worlds.get(seed) }
+const read = (api, db, shape, page, summary) => api.readInventoryCheckProductsSimple(adapter(db), shape.user, { ...shape.query, page: String(page), ...summary === false ? { summary: '0' } : {} },
+  { lowStock, check: { organizationId: shape.org, viewerId: shape.user.id, canSeeStaffIdentity: () => true } })
+const settle = promise => promise.then(value => ({ value }), error => ({ error: { status: error.status, code: error.code, message: String(error.message) } }))
+
+async function firstDifference(api, reference, seeds, shapes = SHAPES) {
+  let compared = 0
+  for (const seed of seeds) {
+    const { db } = world(seed)
+    for (const shape of shapes) {
+      const first = await settle(read(reference, db, shape, 1))
+      const last = Math.max(1, first.value ? first.value.totalPages : 1)
+      for (const [page, summary] of [[1, true], [2, true], [last, true], [last + 1, true], [2, false], [last, false]]) {
+        const [want2, got2] = [page === 1 && summary ? first : await settle(read(reference, db, shape, page, summary)), await settle(read(api, db, shape, page, summary))]
+        try { assert.deepEqual(got2, want2) } catch (error) { return `seed ${seed} page ${page} summary ${summary} ${JSON.stringify({ org: shape.org, user: shape.user.id, ...shape.query })}\n${String(error.message).split('\n').slice(0, 24).join('\n')}` }
+        compared++
+      }
+    }
+  }
+  return compared
+}
+
+async function main() {
+  let passed = 0
+  const check = async (name, run) => { await run(); passed++; console.log(`PASS ${name}`) }
+  const real = bundle('inventoryCheckProducts.ts')
+  const reference = await bundleReference()
+
+  await check('the new reader builds the cohort once in one page statement; the reference builds it three times', async () => {
+    const { db } = world(1)
+    const sqlOf = async api => { const b = adapter(db); await api.readInventoryCheckProductsSimple(b, admin, { branchId: '1' }, { lowStock, check: { organizationId: 1, viewerId: 1, canSeeStaffIdentity: () => true } }); return b }
+    const [oldCall, newCall] = [await sqlOf(reference), await sqlOf(real)]
+    const cohorts = call => call.sql.join('\n').split('cohort AS MATERIALIZED').length - 1
+    assert.equal(cohorts(oldCall), 3, 'the reference builds the cohort in the count, the page and the summary')
+    assert.equal(cohorts(newCall), 1, 'the new reader builds it once')
+    assert.equal(newCall.calls, 1, 'one round trip')
+  })
+
+  await check('new equals old on every world, user, branch, filter, grouping and page', async () => {
+    const result = await firstDifference(real, reference, SEEDS)
+    assert.equal(typeof result, 'number', `first difference: ${result}`)
+    assert.ok(result > 1000, `${result} comparisons`)
+    console.log(`  ${result} full responses compared`)
+  })
+
+  await check('the matrix sees real data: ties, headers, tasks, inactive stock child, grouping, every status, a past-the-end page', async () => {
+    const seen = { in_check: 0, ok: 0, issue: 0, not_checked: 0 }, statuses = new Set(), names = new Set(), groups = new Set()
+    let empty = 0, header = false, inactiveChild = false, blanks = 0
+    for (const seed of SEEDS) {
+      const { db } = world(seed)
+      for (const query of [{}, { groupBy: 'checked' }, { groupBy: 'category' }]) {
+        const r = await read(real, db, { user: admin, org: 1, query: { branchId: '1', pageSize: '100', ...query } }, 1)
+        if (query.groupBy) for (const g of r.grouping.groups) groups.add(g.key.slice(0, 2))
+        if (!query.groupBy) for (const k of Object.keys(seen)) seen[k] += r.summary[k]
+        for (const item of r.items) { if (item.checkable) statuses.add(item.check_status); if (!item.checkable) header = true; if (item.id === 900) inactiveChild = true; if (!String(item.name).trim()) blanks++; names.add(String(item.name).trim().toLowerCase()) }
+      }
+      if ((await read(real, db, { user: admin, org: 1, query: { branchId: '1', pageSize: '3' } }, 99)).items.length === 0) empty++
+    }
+    for (const [k, n] of Object.entries(seen)) assert.ok(n > 0, `${k} is never counted`)
+    assert.deepEqual([...statuses].sort(), ['in_check', 'issue', 'not_checked', 'ok'])
+    assert.ok(header && inactiveChild && blanks >= SEEDS.length * 3, `header ${header} inactive child ${inactiveChild} blank rows ${blanks}`)
+    assert.ok(groups.size >= 3, [...groups].join())
+    assert.equal(empty, SEEDS.length)
+  })
+
+  const MUTANTS = {
+    // The final order of the page rows: without the family key two blank-named families (ids 998-1000, keys id:1000 < id:998) fall back to the row order.
+    M1: ['inventoryCheckProducts.ts', "'family_num_sort')},__page.__family_root_id ASC,${IC_PAGE_INTRA_ORDER_SQL}`,", "'family_num_sort')},${IC_PAGE_INTRA_ORDER_SQL}`,"],
+    // The ranking tie-break reversed: which of the blank-named families a page holds.
+    M2: ['familyPagination.ts', "ORDER BY ${familyOrderSql}, family_root_id ASC\n      LIMIT @__familyPageSize OFFSET @__familyOffset`}", "ORDER BY ${familyOrderSql}, family_root_id DESC\n      LIMIT @__familyPageSize OFFSET @__familyOffset`}"],
+    // The summary's check facts ignore the chosen branch.
+    M3: ['inventoryCheckProducts.ts', 'AND ${checkScopeSql(plan.branchId !== undefined)}),', 'AND ${checkScopeSql(false)}),'],
+    // The grouped page rows come back in the plain name order.
+    M4: ['inventoryCheckProducts.ts', "ORDER BY ${grouped ? grouped.rankingOrder : familyOrder('family_name', 'family_num_sort')}", "ORDER BY ${familyOrder('family_name', 'family_num_sort')}"],
+    // The summary reads the page rows' cohort only: the page's own family count instead of the whole cohort.
+    M5: ['inventoryCheckProducts.ts', 'const summaryColumns = `(SELECT COUNT(*) FROM cohort) AS total_variants', 'const summaryColumns = `(SELECT COUNT(*) FROM page_rows) AS total_variants'],
+    // The page rows join the summary row only when the list is past page 1: page 1 loses its summary and falls back to the empty-page statement path, which still equals; so plant a wrong fallback instead.
+    M6: ['inventoryCheckProducts.ts', "if (wantFacets && !summarized) summary =", "if (wantFacets && !summarized) summary = {} as Record<string, unknown>; if (false) summary ="],
+    // A task counts as a count in progress.
+    M7: ["inventoryCheckProducts.ts", "`json_extract(${alias}.scope_json, '$.membership') IS NOT 'task'`", "`1`"],
+    // The family candidates of a page: children of a header are not read.
+    M8: ['familyPagination.ts', 'CROSS JOIN products c INDEXED BY idx_products_parent_pg ON c.parent_id = r.id', 'CROSS JOIN products c INDEXED BY idx_products_parent_pg ON c.parent_id = r.id AND 0'],
+  }
+  await check('mutants M1-M8 are each caught', async () => {
+    const survived = []
+    for (const [id, [file, from, to]] of Object.entries(MUTANTS)) {
+      const api = await bundleMutated('inventoryCheckProducts.ts', { [file]: [[from, to]] })
+      const result = await firstDifference(api, reference, [2], ADMIN_SHAPES)
+      if (typeof result === 'number') survived.push(id)
+    }
+    assert.deepEqual(survived, [], `mutants that survived: ${survived.join(', ')}`)
+  })
+  console.log(`${passed} passed`)
+}
+main().catch(error => { console.error(error); process.exit(1) })

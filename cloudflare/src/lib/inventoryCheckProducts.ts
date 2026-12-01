@@ -422,7 +422,7 @@ export async function readInventoryCheckProductsSimple(db: Pick<D1Compat, 'batch
   // groupBy (validated: never with a sort): the grouping defines the order, and the paginator returns each page family's group with the group's whole-scope totals.
   const by = isInventoryCheckGrouping(plan.query.groupBy) ? plan.query.groupBy : undefined
   if (by && inSession) invalid('groupBy')
-  const grouped = by ? groupingPlan(by, plan.branchId !== undefined) : undefined
+  const grouped = by ? groupingPlan(by, plan.branchId !== undefined, 'p') : undefined
   const familyOrder = (name: string, number: string) => byStock ? `(${number} IS NULL) ASC,${number} ${direction},${name} ASC` : `${name} ${direction}`
   const rankWithStock = plan.stockFiltered || byStock
   const wantFacets = plan.query.summary !== '0'
@@ -435,47 +435,62 @@ export async function readInventoryCheckProductsSimple(db: Pick<D1Compat, 'batch
   const facets = (field: 'brand' | 'category') => access.fields[field] ? `(SELECT json_group_array(value) FROM (SELECT DISTINCT trim(choice.value) AS value
     FROM cohort c,json_each(replace(json_array(COALESCE(c.${field},'')||'||'||COALESCE(c.${field === 'brand' ? 'brands' : 'categories'},'')),'||','","')) choice
     WHERE trim(choice.value)<>'' ORDER BY value COLLATE NOCASE,value LIMIT 201))` : "'[]'"
-  const summarySql = `WITH ${plan.ctes(plan.stockFiltered)}${wantCounts ? `,
+  const summaryCtes = `
     obs AS MATERIALIZED (SELECT i.product_id,i.state,i.updated_at,i.session_id,s.status AS session_status,${NOT_A_TASK_SQL('s')} AS not_task FROM (SELECT DISTINCT id FROM cohort) c CROSS JOIN ${CHECK_ITEMS_SQL}
       WHERE i.product_id=c.id AND ${checkScopeSql(plan.branchId !== undefined)}),
     open_check AS (SELECT DISTINCT product_id FROM obs WHERE state='unstarted' AND session_status='open' AND not_task),
     latest AS (SELECT product_id,state FROM (SELECT product_id,state,ROW_NUMBER() OVER (PARTITION BY product_id ORDER BY updated_at DESC,session_id DESC) AS rn
-      FROM obs WHERE state IN ('done','issue')) WHERE rn=1)` : ''}
-    SELECT (SELECT COUNT(*) FROM cohort) AS total_variants,
+      FROM obs WHERE state IN ('done','issue')) WHERE rn=1)`
+  const summaryColumns = `(SELECT COUNT(*) FROM cohort) AS total_variants,
     ${wantCounts ? `(SELECT COUNT(*) FROM open_check) AS in_check,
     (SELECT COUNT(*) FROM latest WHERE state='done' AND product_id NOT IN (SELECT product_id FROM open_check)) AS ok,
     (SELECT COUNT(*) FROM latest WHERE state='issue' AND product_id NOT IN (SELECT product_id FROM open_check)) AS issue,` : ''}
     ${facets('brand')} AS brand_facets,${facets('category')} AS category_facets`
+  // Only for a page past the end or an empty list: the page statement carries the summary on its rows, and with no row there is nothing to carry it.
+  const summarySql = `WITH ${plan.ctes(plan.stockFiltered)}${wantCounts ? `,${summaryCtes}` : ''}
+    SELECT ${summaryColumns}`
+  // The same summary as one row of a CTE of the page statement: it reads the page statement's own cohort, so the cohort is built once per request. Its CTEs are nested, so their names do not meet the page's.
+  const SUMMARY_PREFIX = '__sum_'
+  const summaryNames = ['total_variants', ...wantCounts ? ['in_check', 'ok', 'issue'] : [], 'brand_facets', 'category_facets']
   const branchesSql = `SELECT (SELECT json_group_array(json_object('id',id,'name',name)) FROM branches WHERE is_active=1) AS branches,
     (SELECT COUNT(*) FROM branches WHERE id=@branchId AND is_active=1) AS selected_branch_exists`
-  let branchRow: Record<string, unknown> = {}, summary: Record<string, unknown> = {}
+  let branchRow: Record<string, unknown> = {}, summary: Record<string, unknown> = {}, summarized = false
   const paged = await paginateProductFamilies<Record<string, unknown>>({
-    db: { batch: async statements => {
-      const pageSql = `${statements[1].sql}\nLIMIT 501`
-      const wrappedPageSql = `WITH __page AS MATERIALIZED (${pageSql})${pageStock ? `, stock AS (${pageStock.rowsSql})` : plainSessionStock ? `, stock AS (${PLAIN_SESSION_STOCK_SQL})` : ''}${inSession ? '' : `, ${pageCheckCtes(plan.branchId !== undefined)}`}
-        SELECT __page.*${pageStock ? `,${stockColumnsSql('stock', PAGE_STOCK_PREFIX)}` : plainSessionStock ? ',stock.ordinary+stock.held AS __quantity,stock.held AS recorded_damaged_quantity' : ''}${showNextExpiry ? `,${NEXT_EXPIRY_SQL} AS next_expiry_date` : ''}${access.fields.received ? ',(SELECT MAX(received_at) FROM product_batches rb WHERE rb.variant_product_id=__page.id) AS latest_received_at' : ''}${inSession ? '' : `,${PAGE_CHECK_COLUMNS}`}
-        FROM __page${pageStock || plainSessionStock ? ' LEFT JOIN stock ON stock.product_id=__page.id' : ''}${inSession ? '' : ' LEFT JOIN latest ON latest.product_id=__page.id'}
-        WINDOW family AS (PARTITION BY __page.__family_root_id)
-        ORDER BY ${grouped ? grouped.pageOrder('MIN(__page.__family_name) OVER family', by === 'checked' ? 'MAX(__page.__family_num) OVER family' : 'MIN(__page.__family_sort) OVER family') : familyOrder('MIN(__page.__family_name) OVER family', 'MAX(__page.__family_num) OVER family')},__page.__family_root_id ASC,${IC_PAGE_INTRA_ORDER_SQL}`
-      const result = await schemaBatch(db, [statements[0], { ...statements[1], sql: wrappedPageSql }, { sql: branchesSql, params: { branchId: plan.branchId ?? null } },
-        ...wantFacets ? [{ sql: summarySql, params: plan.params }] : []])
-      branchRow = (result[2].results?.[0] || {}) as Record<string, unknown>
-      summary = (result[3]?.results?.[0] || {}) as Record<string, unknown>
-      if (pageStock) for (const row of (result[1].results || []) as Array<Record<string, unknown>>) {
-        for (const key of Object.keys(row)) if (key.startsWith(PAGE_STOCK_PREFIX)) { row[key.slice(PAGE_STOCK_PREFIX.length)] = row[key]; delete row[key] }
-      }
-      return result.slice(0, 2)
-    } } as D1Compat,
+    db: { prepare: (sql: string) => ({
+      all: async (params?: BindParams) => {
+        const [pageResult, branchResult] = await schemaBatch(db, [{ sql, params }, { sql: branchesSql, params: { branchId: plan.branchId ?? null } }])
+        branchRow = (branchResult.results?.[0] || {}) as Record<string, unknown>
+        const rows = (pageResult.results || []) as Array<Record<string, unknown>>
+        if (wantFacets && rows.length) { summarized = true; for (const name of summaryNames) summary[name] = rows[0][SUMMARY_PREFIX + name] }
+        for (const row of rows) for (const key of Object.keys(row)) {
+          if (key.startsWith(SUMMARY_PREFIX)) delete row[key]
+          else if (pageStock && key.startsWith(PAGE_STOCK_PREFIX)) { row[key.slice(PAGE_STOCK_PREFIX.length)] = row[key]; delete row[key] }
+        }
+        return rows
+      },
+      get: async (params?: BindParams) => (await schemaBatch(db, [{ sql, params }]))[0].results?.[0],
+    }) } as unknown as D1Compat,
+    // The cohort, the ranking and the summary are one statement: the page rows and their summary are read from the cohort the ranking built, in the family order the ranking gave.
+    seekPage: true, parentSeek: true,
+    seekWrap: ({ withSql, selectSql }) => `${withSql},
+        __page AS MATERIALIZED (${selectSql}
+        LIMIT 501)${pageStock ? `, stock AS (${pageStock.rowsSql})` : plainSessionStock ? `, stock AS (${PLAIN_SESSION_STOCK_SQL})` : ''}${inSession ? '' : `, ${pageCheckCtes(plan.branchId !== undefined)}`}${wantFacets ? `,
+        __summary AS MATERIALIZED (${wantCounts ? `WITH${summaryCtes}\n` : ''}SELECT ${summaryColumns})` : ''}
+        SELECT __page.*${pageStock ? `,${stockColumnsSql('stock', PAGE_STOCK_PREFIX)}` : plainSessionStock ? ',stock.ordinary+stock.held AS __quantity,stock.held AS recorded_damaged_quantity' : ''}${showNextExpiry ? `,${NEXT_EXPIRY_SQL} AS next_expiry_date` : ''}${access.fields.received ? ',(SELECT MAX(received_at) FROM product_batches rb WHERE rb.variant_product_id=__page.id) AS latest_received_at' : ''}${inSession ? '' : `,${PAGE_CHECK_COLUMNS}`}${wantFacets ? `,${summaryNames.map(name => `__summary.${name} AS ${SUMMARY_PREFIX}${name}`).join(',')}` : ''}
+        FROM __page JOIN page_families ON page_families.family_root_id=__page.__family_root_id${pageStock || plainSessionStock ? ' LEFT JOIN stock ON stock.product_id=__page.id' : ''}${inSession ? '' : ' LEFT JOIN latest ON latest.product_id=__page.id'}${wantFacets ? ' CROSS JOIN __summary' : ''}
+        ORDER BY ${grouped ? grouped.rankingOrder : familyOrder('family_name', 'family_num_sort')},__page.__family_root_id ASC,${IC_PAGE_INTRA_ORDER_SQL}`,
     // Ranking by name needs no stock: rank stock-free and read stock for the page rows only. A stock sort or stock filter ranks over every row's stock.
     rankCteSql: rankWithStock ? `${plan.ctes(true)}, product_metrics AS ${grouped?.materialized ? 'MATERIALIZED ' : ''}(${grouped ? grouped.productMetricsSql : 'SELECT * FROM cohort'}),
       family_metrics AS (SELECT c.family_key,CASE WHEN COUNT(c.__quantity)=COUNT(*) THEN SUM(c.__quantity) END AS stock_quantity FROM cohort c GROUP BY c.family_key)`
       : `${plan.ctes(false)}, product_metrics AS ${grouped?.materialized ? 'MATERIALIZED ' : ''}(${grouped ? grouped.productMetricsSql : 'SELECT * FROM cohort'}), family_metrics AS (SELECT DISTINCT family_key FROM cohort)`,
-    selectColumns: 'c.*', joinSql: 'JOIN product_metrics c ON c.id=p.id JOIN family_metrics f ON f.family_key=c.family_key', whereSql: 'WHERE 1=1',
+    // `p` is the cohort row itself (cohortRows): the ranking and the page rows read the cohort the statement already built, not the catalogue again.
+    cohortRows: 'cohort', selectColumns: 'p.*', joinSql: byStock ? 'JOIN family_metrics f ON f.family_key=p.family_key' : '', whereSql: 'WHERE 1=1',
     params: plan.params, page: plan.page, pageSize: plan.pageSize,
     familyOrderSql: grouped ? grouped.rankingOrder : familyOrder('family_name', 'family_num_sort'),
     familyNumericSortSql: grouped ? grouped.familyNumericSortSql : byStock ? 'f.stock_quantity' : undefined, intraFamilyOrderSql: IC_INTRA_FAMILY_ORDER_SQL,
     ...(grouped ? { familySortValueSql: grouped.familySortValueSql, familyGroupSql: grouped.familyGroupSql } : {}),
   })
+  if (wantFacets && !summarized) summary = ((await schemaBatch(db, [{ sql: summarySql, params: plan.params }]))[0].results?.[0] || {}) as Record<string, unknown>
   if (plan.branchId && Number(branchRow.selected_branch_exists) !== 1) invalid('branchId')
   if (paged.items.length > 500) throw new InventoryCheckProductsLimitError()
   const items: Array<Record<string, unknown>> = [], diagnostics: Array<Record<string, unknown>> = []

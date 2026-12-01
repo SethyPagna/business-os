@@ -74,7 +74,7 @@ async function main() {
     const sqlOf = async api => { const seen = []; const a = adapter(db); const batch = a.batch.bind(a); a.batch = statements => { seen.push(...statements.map(s => s.sql)); return batch(statements) }
       await api.readInventoryCheckProductsSimple(a, admin, { branchId: '1' }, { lowStock, check: { organizationId: 1, viewerId: 1, canSeeStaffIdentity: () => true } }); return seen.join('\n') }
     const [oldSql, newSql] = [await sqlOf(reference), await sqlOf(real)]
-    assert.ok(oldSql.includes('i.product_id IN (SELECT id FROM cohort)') && !oldSql.includes('INDEXED BY'), 'reference keeps the set form without the pin')
+    assert.ok(oldSql.includes('i.product_id IN (SELECT id FROM cohort)') && !oldSql.includes('INDEXED BY inventory_check_items_product_latest'), 'reference keeps the set form without the pin')
     assert.ok(newSql.includes('INDEXED BY inventory_check_items_product_latest') && newSql.includes('CROSS JOIN') && !newSql.includes('@branchId IS NULL OR i.branch_id'), 'new text is pinned with one branch text')
     assert.ok(oldSql.includes('(?1 IS NULL OR i.branch_id=?1)') || oldSql.includes('@branchId IS NULL OR i.branch_id=@branchId'), 'reference keeps the OR text')
   })
