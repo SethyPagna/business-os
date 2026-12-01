@@ -5,24 +5,8 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "e7fc997dccb2",
-   "SELECT version FROM cache_versions WHERE namespace = ?1"
-  ],
-  [
-   "e7fc997dccb2",
-   "SELECT version FROM cache_versions WHERE namespace = ?1"
-  ],
-  [
-   "e7fc997dccb2",
-   "SELECT version FROM cache_versions WHERE namespace = ?1"
-  ],
-  [
-   "e7fc997dccb2",
-   "SELECT version FROM cache_versions WHERE namespace = ?1"
-  ],
-  [
-   "e7fc997dccb2",
-   "SELECT version FROM cache_versions WHERE namespace = ?1"
+   "9d58aa10b960",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
   ],
   [
    "3cfa4241a8ef",
@@ -33,7 +17,7 @@
    "SELECT si.*, CASE WHEN trim(COALESCE(CASE WHEN si.branch_id IS ss.branch_id THEN ss.branch_name END,''),char(9"
   ],
   [
-   "9159d359c519",
+   "0b9813cc3ae7",
    "SELECT s.id AS sale_id, (SELECT COUNT(*) FROM sale_amendments sa WHERE sa.sale_id = s.id AND NOT ( sa.group_id"
   ],
   [
@@ -47,24 +31,8 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "e7fc997dccb2",
-   "SELECT version FROM cache_versions WHERE namespace = ?1"
-  ],
-  [
-   "e7fc997dccb2",
-   "SELECT version FROM cache_versions WHERE namespace = ?1"
-  ],
-  [
-   "e7fc997dccb2",
-   "SELECT version FROM cache_versions WHERE namespace = ?1"
-  ],
-  [
-   "e7fc997dccb2",
-   "SELECT version FROM cache_versions WHERE namespace = ?1"
-  ],
-  [
-   "e7fc997dccb2",
-   "SELECT version FROM cache_versions WHERE namespace = ?1"
+   "9d58aa10b960",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
   ],
   [
    "3cfa4241a8ef",
@@ -75,7 +43,7 @@
    "SELECT si.*, CASE WHEN trim(COALESCE(CASE WHEN si.branch_id IS ss.branch_id THEN ss.branch_name END,''),char(9"
   ],
   [
-   "9159d359c519",
+   "0b9813cc3ae7",
    "SELECT s.id AS sale_id, (SELECT COUNT(*) FROM sale_amendments sa WHERE sa.sale_id = s.id AND NOT ( sa.group_id"
   ],
   [
@@ -89,24 +57,8 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "e7fc997dccb2",
-   "SELECT version FROM cache_versions WHERE namespace = ?1"
-  ],
-  [
-   "e7fc997dccb2",
-   "SELECT version FROM cache_versions WHERE namespace = ?1"
-  ],
-  [
-   "e7fc997dccb2",
-   "SELECT version FROM cache_versions WHERE namespace = ?1"
-  ],
-  [
-   "e7fc997dccb2",
-   "SELECT version FROM cache_versions WHERE namespace = ?1"
-  ],
-  [
-   "e7fc997dccb2",
-   "SELECT version FROM cache_versions WHERE namespace = ?1"
+   "9d58aa10b960",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
   ],
   [
    "be3d747f51a3",
@@ -117,7 +69,7 @@
    "SELECT si.*, CASE WHEN trim(COALESCE(CASE WHEN si.branch_id IS ss.branch_id THEN ss.branch_name END,''),char(9"
   ],
   [
-   "9159d359c519",
+   "0b9813cc3ae7",
    "SELECT s.id AS sale_id, (SELECT COUNT(*) FROM sale_amendments sa WHERE sa.sale_id = s.id AND NOT ( sa.group_id"
   ],
   [
@@ -131,24 +83,8 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "e7fc997dccb2",
-   "SELECT version FROM cache_versions WHERE namespace = ?1"
-  ],
-  [
-   "e7fc997dccb2",
-   "SELECT version FROM cache_versions WHERE namespace = ?1"
-  ],
-  [
-   "e7fc997dccb2",
-   "SELECT version FROM cache_versions WHERE namespace = ?1"
-  ],
-  [
-   "e7fc997dccb2",
-   "SELECT version FROM cache_versions WHERE namespace = ?1"
-  ],
-  [
-   "e7fc997dccb2",
-   "SELECT version FROM cache_versions WHERE namespace = ?1"
+   "9d58aa10b960",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
   ],
   [
    "bc711be04e31",
@@ -159,7 +95,7 @@
    "SELECT si.*, CASE WHEN trim(COALESCE(CASE WHEN si.branch_id IS ss.branch_id THEN ss.branch_name END,''),char(9"
   ],
   [
-   "9159d359c519",
+   "0b9813cc3ae7",
    "SELECT s.id AS sale_id, (SELECT COUNT(*) FROM sale_amendments sa WHERE sa.sale_id = s.id AND NOT ( sa.group_id"
   ],
   [

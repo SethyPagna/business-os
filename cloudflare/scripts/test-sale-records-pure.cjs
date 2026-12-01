@@ -854,6 +854,8 @@ function setup(withCostKind) {
       history_id INTEGER, generation INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE return_bulk_members (operation_id TEXT NOT NULL, return_id INTEGER NOT NULL, sale_id INTEGER,
       PRIMARY KEY(operation_id, return_id));
+    CREATE INDEX idx_sale_bulk_members_sale ON sale_bulk_members (sale_id, operation_id);
+    CREATE INDEX idx_return_bulk_members_sale ON return_bulk_members (sale_id, operation_id);
     CREATE TABLE returns (id INTEGER PRIMARY KEY AUTOINCREMENT, return_number TEXT, sale_id INTEGER,
       cashier_name TEXT, status TEXT DEFAULT 'completed', return_scope TEXT DEFAULT 'customer',
       total_refund_usd REAL DEFAULT 0, created_at TEXT DEFAULT CURRENT_TIMESTAMP,

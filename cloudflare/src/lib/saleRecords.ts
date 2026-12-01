@@ -1836,8 +1836,8 @@ export function buildSaleRecordsCountSql(placeholders: string): string {
                 THEN 'sale_bulk_status' ELSE 'sale_bulk_update' END
             AND sre.source_id=sbo.id AND sre.generation BETWEEN 0 AND MAX(0,COALESCE(sbo.generation,0))
         )))
-        FROM sale_bulk_members sbm
-        JOIN sale_bulk_operations sbo ON sbo.id=sbm.operation_id
+        FROM sale_bulk_members sbm INDEXED BY idx_sale_bulk_members_sale
+        CROSS JOIN sale_bulk_operations sbo ON sbo.id=sbm.operation_id
         WHERE sbm.sale_id = s.id),0)
       + (SELECT COUNT(*) FROM returns
         WHERE sale_id = s.id
@@ -1877,9 +1877,9 @@ export function buildSaleRecordsCountSql(placeholders: string): string {
           WHERE sre.sale_id=s.id AND sre.source_kind='return_bulk'
             AND sre.source_id=ro.id AND sre.generation BETWEEN 0 AND MAX(0,COALESCE(ro.generation,0))
         )))
-        FROM return_bulk_members m
-        JOIN return_bulk_operations ro ON ro.id = m.operation_id
-        JOIN action_history rh ON rh.id = ro.history_id
+        FROM return_bulk_members m INDEXED BY idx_return_bulk_members_sale
+        CROSS JOIN return_bulk_operations ro ON ro.id = m.operation_id
+        CROSS JOIN action_history rh ON rh.id = ro.history_id
         WHERE m.sale_id = s.id
           AND json_valid(ro.request_json)
           AND json_extract(ro.request_json, '$.field') = 'status'
