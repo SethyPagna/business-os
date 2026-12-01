@@ -2376,8 +2376,6 @@ app.get('/stock-ledger', async (c) => {
   const page = Math.max(1, Number(query.page) || 1)
   // Read switch ledger_keyset: the list pages by cursor (lib/stockLedgerKeyset.ts) and its page cap is the plan's stockLedgerExportPageRows.
   const keyset = await readSwitch(c.env, 'ledger_keyset')
-  // Read switch ledger_summary_lean: the total and the In/Out summary are one scan of the movements, not a scan joined to products and batches per row, and a view chip's count is read from it.
-  const lean = await readSwitch(c.env, 'ledger_summary_lean')
   // 1000-cap (was 100): the Stock Changes CSV export walks pages of this
   // endpoint for a chosen date range -- 10x fewer round trips per export,
   // still bounded. Interactive views keep asking for 25-100.
@@ -2399,44 +2397,13 @@ app.get('/stock-ledger', async (c) => {
   if (keyset) {
     const cursor = query.cursor ? decodeStockLedgerCursor(query.cursor) : null
     if (query.cursor && !cursor) return c.json({ code: 'invalid_cursor', error: 'The cursor is not valid. Start again from the first page.' }, 400)
-    return c.json(await readStockLedgerKeyset(db, ledger, { page, pageSize, cursor, totals: query.totals === '1', lean, view: ['all', 'in', 'out'].includes(String(query.view || '')) ? String(query.view) : 'all' }))
+    return c.json(await readStockLedgerKeyset(db, ledger, { page, pageSize, cursor, totals: query.totals === '1', view:['all', 'in', 'out'].includes(String(query.view || '')) ? String(query.view) : 'all' }))
   }
   const viewName = ['all', 'in', 'out'].includes(String(query.view || '')) ? String(query.view) : 'all'
-  if (lean) {
-    const rowsLean = await db.prepare(ledger.rowsSql).all<Record<string, unknown>>({ ...ledger.params, limit: pageSize, offset: (page - 1) * pageSize })
-    const totals = ledgerLeanTotals(await db.prepare(ledger.leanSummarySql).get<Record<string, number>>(ledger.params), viewName)
-    return c.json({ items: attachBeforeQty(rowsLean || []), total: totals.total, page, pageSize, totalPages: Math.max(1, Math.ceil(totals.total / pageSize)), view: viewName, summary: totals.summary })
-  }
-  const countRow = await db.prepare(ledger.countSql).get<{ total: number }>(ledger.params)
-  const total = Number(countRow?.total || 0)
-  const rows = await db.prepare(ledger.rowsSql).all<Record<string, unknown>>({
-    ...ledger.params,
-    limit: pageSize,
-    offset: (page - 1) * pageSize,
-  })
-  // Part 553: In vs Out record counts + magnitude totals for the current
-  // date/search/branch/supplier scope, computed over the base filters
-  // (ignoring the view chip) so the split is always visible inline. This is
-  // what replaced the old "Adjustments" bucket and the Stats expander.
-  const summaryRow = await db.prepare(ledger.summarySql).get<{
-    in_count: number; out_count: number; in_qty: number; out_qty: number; total: number
-  }>(ledger.params)
-
-  return c.json({
-    items: attachBeforeQty(rows || []),
-    total,
-    page,
-    pageSize,
-    totalPages: Math.max(1, Math.ceil(total / pageSize)),
-    view: ['all', 'in', 'out'].includes(String(query.view || '')) ? String(query.view) : 'all',
-    summary: {
-      inCount: Number(summaryRow?.in_count || 0),
-      outCount: Number(summaryRow?.out_count || 0),
-      inQty: Number(summaryRow?.in_qty || 0),
-      outQty: Number(summaryRow?.out_qty || 0),
-      total: Number(summaryRow?.total || 0),
-    },
-  })
+  // Part 553: the In vs Out counts and totals come over the base filters (the view chip ignored); one scan of the movements alone answers them and the view's count.
+  const rows = await db.prepare(ledger.rowsSql).all<Record<string, unknown>>({ ...ledger.params, limit: pageSize, offset: (page - 1) * pageSize })
+  const totals = ledgerLeanTotals(await db.prepare(ledger.leanSummarySql).get<Record<string, number>>(ledger.params), viewName)
+  return c.json({ items: attachBeforeQty(rows || []), total: totals.total, page, pageSize, totalPages: Math.max(1, Math.ceil(totals.total / pageSize)), view: viewName, summary: totals.summary })
 })
 
 // U-records: ONE Stock Changes row's before -> after, branch pair and total

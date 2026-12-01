@@ -83,7 +83,7 @@ export type StockLedgerQuery = {
   countSql: string
   rowsSql: string
   summarySql: string
-  // The same summary for the read switch `ledger_summary_lean`: it joins products / batches only when a base filter reads them (search, supplier), and it also
+  // The summary the route reads (countSql / summarySql above are the reference statements the tests compare it with): it joins products / batches only when a base filter reads them (search, supplier), and it also
   // counts the rows that have a movement type, so the In/Out view's count comes out of it (ledgerLeanTotals) instead of a second scan.
   leanSummarySql: string
   // The row statement with extra clauses and the cursor-paged forms (see planStockLedgerKeyset); rowsSql is rowsSqlWith('', 'offset', false).

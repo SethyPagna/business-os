@@ -191,15 +191,18 @@ async function main() {
     assert.deepEqual(second.items, offsetPage(filters, 2, 10))
   })
 
-  await check('page 1 spends one statement on the count and the summary when there is no In/Out view (the summary already counts the same rows), and both when there is', async () => {
-    for (const [filters, spared] of [[{}, true], [{ branchId: 1 }, true], [{ view: 'in' }, false], [{ view: 'out', branchId: 2 }, false]]) {
+  await check('page 1 spends one statement on the count and the summary, the lean one over the movements alone (no separate COUNT, no joined summary), with the same total and summary as the old statements', async () => {
+    for (const filters of [{}, { branchId: 1 }, { view: 'in' }, { view: 'out', branchId: 2 }]) {
       const prepared = []
       const spy = { prepare: (sql) => { prepared.push(sql); return asyncDb.prepare(sql) } }
       const query = kernel.buildStockLedgerQuery(filters)
       const body = await keyset.readStockLedgerKeyset(spy, query, { page: 1, pageSize: 10, cursor: null, totals: false, view: filters.view || 'all' })
-      assert.equal(prepared.includes(query.countSql), !spared, JSON.stringify(filters) + (spared ? ': no separate count' : ': the count runs'))
-      assert.equal(prepared.includes(query.summarySql), true)
-      assert.equal(body.total, offsetTotals(filters).total, JSON.stringify(filters) + ': the same total either way')
+      assert.equal(prepared.includes(query.countSql), false, JSON.stringify(filters) + ': no separate count')
+      assert.equal(prepared.includes(query.summarySql), false, JSON.stringify(filters) + ': not the joined summary')
+      assert.equal(prepared.includes(query.leanSummarySql), true)
+      const expected = offsetTotals(filters)
+      assert.equal(body.total, expected.total, JSON.stringify(filters) + ': the same total as the old COUNT')
+      assert.deepEqual(body.summary, expected.summary, JSON.stringify(filters) + ': the same summary as the old statement')
     }
   })
 
