@@ -45,7 +45,7 @@ check('the shared expression carries no unresolved placeholder',
 const contacts = src(path.join('routes', 'contacts.ts'))
 const products = src(path.join('routes', 'products.ts'))
 check("Contacts' supplier purchases uses the shared expression",
-  /\$\{lotRemainingSql\('pb', 'bbs\.remaining_quantity'\)\} AS remaining_quantity/.test(contacts))
+  /\$\{lotRemainingSql\('pb', '\(SELECT SUM\(bbs\.quantity\) FROM branch_batch_stock bbs WHERE bbs\.batch_id = pb\.id\)'\)\} AS remaining_quantity/.test(contacts))
 check('both product lot surfaces use it too (2 sites)',
   (products.match(/\$\{lotRemainingSql\('pb', 'bbs\.qty'\)\} AS total_qty/g) || []).length === 2)
 check('no surface silently coalesces a missing lot ledger to 0 again',

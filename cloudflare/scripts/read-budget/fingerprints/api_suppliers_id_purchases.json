@@ -13,7 +13,7 @@
    "SELECT COUNT(*) AS batches, COUNT(DISTINCT pb.variant_product_id) AS products, COALESCE(SUM(CASE WHEN pb.recei"
   ],
   [
-   "b6be0b53a7ab",
+   "5dbfc6fa2c58",
    "SELECT pb.id, pb.batch_number, pb.lot_code, pb.received_at, pb.received_quantity, pb.unit_cost_usd, pb.receive"
   ]
  ]
