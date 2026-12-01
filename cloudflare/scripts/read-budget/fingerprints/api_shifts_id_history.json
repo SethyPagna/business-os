@@ -29,19 +29,19 @@
    "SELECT figures_json FROM shift_close_figures WHERE shift_session_id = ?1"
   ],
   [
-   "f3761077da46",
+   "4f9b95dae864",
    "SELECT m.id AS id, m.created_at AS created_at, m.quantity AS quantity, m.unit_cost_usd AS unit_cost_usd, m.tot"
   ],
   [
-   "981617994552",
+   "0b867e71f68f",
    "SELECT COALESCE(NULLIF(TRIM(label), ''), fee_type, 'Expense') AS label, COALESCE(SUM(amount_usd), 0) AS usd, C"
   ],
   [
-   "67163d6054df",
-   "SELECT COALESCE(SUM(amount_usd), 0) AS usd, COALESCE(SUM(amount_khr), 0) AS khr FROM fees WHERE datetime(fees."
+   "633ada71bce6",
+   "SELECT COALESCE(SUM(amount_usd), 0) AS usd, COALESCE(SUM(amount_khr), 0) AS khr FROM fees WHERE fees.created_a"
   ],
   [
-   "0c21bb96ceab",
+   "0d9a7488daaf",
    "SELECT COALESCE(SUM(CASE WHEN EXISTS ( SELECT 1 FROM fees WHERE fees.sale_id = sales.id AND COALESCE(fees.fee_"
   ],
   [
@@ -49,51 +49,43 @@
    "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
   ],
   [
-   "91cd6d4ab1de",
+   "2c2dcb47a598",
    "SELECT payment_method, payment_details, amount_paid_usd, amount_paid_khr, change_usd, change_khr, change_is_ac"
   ],
   [
-   "981617994552",
-   "SELECT COALESCE(NULLIF(TRIM(label), ''), fee_type, 'Expense') AS label, COALESCE(SUM(amount_usd), 0) AS usd, C"
-  ],
-  [
-   "54fc16395159",
+   "c1e655d64902",
    "SELECT COALESCE(SUM((CASE WHEN returns.refund_currency = 'KHR' THEN 0 ELSE (COALESCE(returns.total_refund_usd,"
-  ],
-  [
-   "0c21bb96ceab",
-   "SELECT COALESCE(SUM(CASE WHEN EXISTS ( SELECT 1 FROM fees WHERE fees.sale_id = sales.id AND COALESCE(fees.fee_"
   ],
   [
    "bff0d24ecb60",
    "SELECT json_extract(after_json, '$.time_review') AS review FROM shift_session_amendments WHERE shift_session_i"
   ],
   [
-   "1f1cd1776d1c",
-   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
+   "c13c2aea5ed6",
+   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name,s.cashier_id,s.cashier"
   ],
   [
    "0e326a1225fb",
    "SELECT e.id, e.sale_id, e.direction, e.drawer_effect, e.payment_method, e.payment_details, e.amount_paid_usd, "
   ],
   [
-   "bdc06bf81ffa",
-   "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
+   "3621d71f1aab",
+   "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name,s.cashier_id,s.cashier_name,s.customer_id,s.c"
   ],
   [
-   "14f01c41ce19",
+   "cfe8fcb21c6f",
    "SELECT MIN(si.id) AS lo, MAX(si.id) AS hi FROM sale_items si WHERE si.sale_id IN (SELECT s.id FROM sales s WHE"
   ],
   [
-   "aac2edf10f30",
-   "SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity, si.total_usd,si.cost_price_usd,si.product_d"
+   "27003acda7ba",
+   "SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,si.product_di"
   ],
   [
-   "98c8df696d56",
+   "7ac512116327",
    "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
   ],
   [
-   "23d873282557",
+   "a221013759ff",
    "SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,ri."
   ],
   [
@@ -101,27 +93,27 @@
    "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
   ],
   [
-   "1f1cd1776d1c",
-   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
+   "c13c2aea5ed6",
+   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name,s.cashier_id,s.cashier"
   ],
   [
-   "bdc06bf81ffa",
-   "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
+   "3621d71f1aab",
+   "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name,s.cashier_id,s.cashier_name,s.customer_id,s.c"
   ],
   [
-   "14f01c41ce19",
+   "cfe8fcb21c6f",
    "SELECT MIN(si.id) AS lo, MAX(si.id) AS hi FROM sale_items si WHERE si.sale_id IN (SELECT s.id FROM sales s WHE"
   ],
   [
-   "aac2edf10f30",
-   "SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity, si.total_usd,si.cost_price_usd,si.product_d"
+   "27003acda7ba",
+   "SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,si.product_di"
   ],
   [
-   "98c8df696d56",
+   "7ac512116327",
    "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
   ],
   [
-   "23d873282557",
+   "a221013759ff",
    "SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,ri."
   ],
   [
