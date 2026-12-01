@@ -29,11 +29,11 @@
    "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name,s.cashier_id,s.cashier_name,s.customer_id,s.c"
   ],
   [
-   "1abaf455da13",
-   "SELECT MIN(si.id) AS lo, MAX(si.id) AS hi FROM sale_items si WHERE si.sale_id IN (SELECT s.id FROM sales s WHE"
+   "b9c5b6387f84",
+   "SELECT MIN(si.id) AS lo, MAX(si.id) AS hi FROM sales s INDEXED BY idx_sales_customer_created CROSS JOIN sale_i"
   ],
   [
-   "bf0f60824f37",
+   "5285e4fbce5c",
    "SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,si.product_di"
   ],
   [
@@ -57,11 +57,11 @@
    "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name,s.cashier_id,s.cashier_name,s.customer_id,s.c"
   ],
   [
-   "1abaf455da13",
-   "SELECT MIN(si.id) AS lo, MAX(si.id) AS hi FROM sale_items si WHERE si.sale_id IN (SELECT s.id FROM sales s WHE"
+   "b9c5b6387f84",
+   "SELECT MIN(si.id) AS lo, MAX(si.id) AS hi FROM sales s INDEXED BY idx_sales_customer_created CROSS JOIN sale_i"
   ],
   [
-   "bf0f60824f37",
+   "5285e4fbce5c",
    "SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,si.product_di"
   ],
   [

@@ -94,6 +94,7 @@ db.exec('ALTER TABLE sales ADD COLUMN delivery_actual_cost_khr REAL')
 // kernel's collectedExpr reads it to tell a settlement apart from a tender,
 // so the column has to be here for the real SQL to resolve.
 db.exec('ALTER TABLE sales ADD COLUMN source_return_id INTEGER')
+db.exec('CREATE INDEX idx_sales_customer_created ON sales (customer_id, created_at DESC); CREATE INDEX idx_sale_items_sale_id_pg ON sale_items (sale_id, id)')
 
 // getDb-compatible shim: named @params -> better-sqlite3 named binding.
 const dbShim = {

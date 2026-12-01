@@ -35,6 +35,8 @@ function makeKernelWorld({ patches = [] } = {}) {
       total_refund_usd REAL,money_precision_version INTEGER NOT NULL DEFAULT 0,calculated_refund_usd REAL,rounding_adjustment_usd REAL NOT NULL DEFAULT 0);
     CREATE TABLE return_items(id INTEGER PRIMARY KEY,return_id INTEGER,cost_price_usd REAL,quantity REAL,stock_action TEXT,return_to_stock INTEGER,
       sale_item_id INTEGER,total_usd REAL,refund_snapshot_json TEXT);
+    CREATE INDEX idx_sales_customer_created ON sales(customer_id,created_at DESC);
+    CREATE INDEX idx_sale_items_sale_id_pg ON sale_items(sale_id,id);
   `)
   let statements = 0
   const fixtureParams = (params = {}) => {

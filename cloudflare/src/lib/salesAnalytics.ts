@@ -1366,6 +1366,41 @@ function reportFilterHasDateWindow(f: SalesFilters): boolean {
   return Boolean(f.startDate || f.endDate || shiftWindowBound(f.createdFrom) || shiftWindowBound(f.createdTo))
 }
 
+const REPORT_ITEM_PLAIN_FROM = 'FROM sale_items si NOT INDEXED CROSS JOIN sales s ON s.id=si.sale_id'
+const REPORT_CUSTOMER_SCOPE_SUFFIX = ' AND (s.customer_id = @reportScope_customerId)'
+
+// The customer report's scope is a plain customer_id column predicate (getCustomerSalesTotals), so its lines
+// can be found from the customer's own sales instead of walking every line in the date window.
+function readReportSaleItemsCustomer(
+  primary: { sql: string; params: Record<string, unknown> },
+  itemSelectSql: string,
+): { customerId: unknown } | null {
+  const customerId = primary.params.reportScope_customerId
+  if (customerId === undefined || !primary.sql.endsWith(REPORT_CUSTOMER_SCOPE_SUFFIX)) return null
+  if (!itemSelectSql.includes(REPORT_ITEM_PLAIN_FROM)) return null
+  return { customerId }
+}
+
+async function readReportCustomerSaleItems(
+  db: ReturnType<typeof getDb>,
+  f: SalesFilters,
+  primary: { sql: string; params: Record<string, unknown> },
+  rowBudget: { count: number },
+  itemSelectSql: string,
+  customer: { customerId: unknown },
+): Promise<ReportScalarRow[]> {
+  const fromCustomer = 'FROM sales s INDEXED BY idx_sales_customer_created CROSS JOIN sale_items si INDEXED BY idx_sale_items_sale_id_pg ON si.sale_id=s.id'
+  const bandWhere = whereActiveSales('s', f)
+  const band = await db.prepare(`SELECT MIN(si.id) AS lo, MAX(si.id) AS hi ${fromCustomer}
+    WHERE s.customer_id = @reportScope_customerId AND ${bandWhere.sql}`)
+    .get<{ lo: number | null; hi: number | null }>({ ...bandWhere.params, reportScope_customerId: customer.customerId })
+  const lo = Number(band?.lo), hi = Number(band?.hi)
+  if (band?.lo == null || band?.hi == null) return []
+  if (!Number.isSafeInteger(lo) || !Number.isSafeInteger(hi) || lo < 1 || hi < lo) throw new ReportMoneyPrecisionError('unsupported_row')
+  return reportKeysetRows(db, `${itemSelectSql.replace(REPORT_ITEM_PLAIN_FROM, fromCustomer)} AND si.id <= @reportItemIdMax`, 'si.id',
+    { ...primary.params, reportItemIdMax: hi }, rowBudget, undefined, lo - 1)
+}
+
 async function readReportSaleItems(
   db: ReturnType<typeof getDb>,
   f: SalesFilters,
@@ -1373,6 +1408,8 @@ async function readReportSaleItems(
   rowBudget: { count: number },
   itemSelectSql: string,
 ): Promise<ReportScalarRow[]> {
+  const customer = readReportSaleItemsCustomer(primary, itemSelectSql)
+  if (customer) return readReportCustomerSaleItems(db, f, primary, rowBudget, itemSelectSql, customer)
   if (!reportFilterHasDateWindow(f)) return reportKeysetRows(db, itemSelectSql, 'si.id', primary.params, rowBudget)
   // The band only has to CONTAIN the matching items (the walk below still filters by primary.sql), so it is read
   // from the report filter alone. Including a caller's scope subquery here nested it inside an expression that is

@@ -375,7 +375,7 @@ export async function f(n: string) { const m = await import('./fxDynamic'); retu
   })
 
   // The aggregate of every kernel version, the one in force included, held here as literals: the pin file alone could be edited and re-pinned in one go. Each version bump appends one line here.
-  const PINNED = { 1: 'e0fc6748b9692bad96e1', 2: '79ef55bb36a7d1f69a8a', 3: 'cca31e5c5ff7babd1346', 4: '2399ccc3a193ea8cf9c9', 5: '8624d772d0f89952f034', 6: 'cda86a72797044a9dd46', 7: '8618a56c3a1817692182', 8: '0924ce2f785e8a5fe0cf' }
+  const PINNED = { 1: 'e0fc6748b9692bad96e1', 2: '79ef55bb36a7d1f69a8a', 3: 'cca31e5c5ff7babd1346', 4: '2399ccc3a193ea8cf9c9', 5: '8624d772d0f89952f034', 6: 'cda86a72797044a9dd46', 7: '8618a56c3a1817692182', 8: '0924ce2f785e8a5fe0cf', 9: 'efe255bc3ef41f90d786' }
   /** Everything wrong with a pin: a gap or no history, a history that does not end at the version in force, an entry or the pinned aggregate that differs from the literal map. */
   const historyProblems = (pin, version, pinned) => {
     const gap = F.historyGap(pin.history)

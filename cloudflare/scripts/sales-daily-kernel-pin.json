@@ -1,6 +1,6 @@
 {
- "version": 8,
- "aggregate": "0924ce2f785e8a5fe0cf",
+ "version": 9,
+ "aggregate": "efe255bc3ef41f90d786",
  "history": [
   {
    "version": 1,
@@ -33,6 +33,10 @@
   {
    "version": 8,
    "aggregate": "0924ce2f785e8a5fe0cf"
+  },
+  {
+   "version": 9,
+   "aggregate": "efe255bc3ef41f90d786"
   }
  ],
  "files": {
@@ -505,7 +509,11 @@
     "function assertReportReadable": "cd201c0fe58cbbc92f41",
     "function reportKeysetRows": "b67ca58044fb01f0fc31",
     "function reportFilterHasDateWindow": "e7861ca96a258505e4e7",
-    "function readReportSaleItems": "d38f7a8846db494d7e0d",
+    "const REPORT_ITEM_PLAIN_FROM": "9a7bddeede75864132d8",
+    "const REPORT_CUSTOMER_SCOPE_SUFFIX": "a3a35ae718e149a3c308",
+    "function readReportSaleItemsCustomer": "fa2aa86e99119d66d9a8",
+    "function readReportCustomerSaleItems": "2fe3abaf1a64b010dfc6",
+    "function readReportSaleItems": "8471355148c7ebc8ff82",
     "function reportRowsEqual": "40c69f340ff3f6555536",
     "function reportSnapshotScalars": "8d8e94c2cc15b3b7d2e8",
     "const REPORT_TOTALS_SALE_FIELDS": "13fdd0edaee9293460a9",
