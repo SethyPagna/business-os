@@ -352,7 +352,7 @@ check('Worker list endpoints count the same filtered/grouped scope they page', (
   for (const route of ['stock-in-invoices', 'stock-in-invoice-lines', 'ap-invoices', 'ar-invoices']) {
     assert.match(contacts, new RegExp(`app\\.get\\('/(?:suppliers|customers)/reports/${route}'[\\s\\S]*?LIMIT @limit OFFSET @offset`), `${route} must be bounded`)
   }
-  assert.match(contacts, /stock-in-invoices'[\s\S]*?COUNT\(\*\) AS total FROM \([\s\S]*?GROUP BY t\.supplier_key, t\.received_day/, 'stock-in invoice totals count groups, not raw lines')
+  assert.match(contacts, /stock-in-invoices'[\s\S]*?SELECT 'c', NULL[\s\S]*?COUNT\(\*\)[\s\S]*?FROM \(SELECT 1 FROM k \$\{where\} GROUP BY k\.supplier_key, k\.received_day\)/, 'stock-in invoice totals count groups, not raw lines')
   assert.match(contacts, /pageSize = clampInt\(query\.page_size, 20, 1, 100\)/, 'stock-in group page size must honor the shared 20\/50\/100 choices')
   assert.match(contacts, /ap-invoices'[\s\S]*?FROM supplier_invoices si \$\{where\}/, 'AP total must use the filtered where clause')
   assert.match(contacts, /ar-invoices'[\s\S]*?FROM customer_receivables cr \$\{where\}/, 'AR total must use the filtered where clause')

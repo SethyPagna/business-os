@@ -103,7 +103,7 @@ function getEntries(ctx) {
     ['customers/membership/:n', '/api/customers/membership/1'], ['customers/gender-restoration/status', '/api/customers/gender-restoration/status'],
     ['customers/reports/ar-invoices', `/api/customers/reports/ar-invoices?${R(Y, T)}`], ['customers/link-conflicts', '/api/customers/link-conflicts'], ['customers/points-summary', '/api/customers/points-summary?customerId=1'],
     ['suppliers list', '/api/suppliers?page=1&pageSize=50'], ['suppliers/duplicates', '/api/suppliers/duplicates'], ['suppliers/:id/purchases', '/api/suppliers/1/purchases'],
-    ['suppliers/reports/stock-in-invoices', `/api/suppliers/reports/stock-in-invoices?${R(Y, T)}`], ['suppliers/reports/stock-in-invoice-lines', `/api/suppliers/reports/stock-in-invoice-lines?${R(Y, T)}`],
+    ['suppliers/reports/stock-in-invoices', `/api/suppliers/reports/stock-in-invoices?from=${Y}&to=${T}`], ['suppliers/reports/stock-in-invoices all-time', '/api/suppliers/reports/stock-in-invoices'],['suppliers/reports/stock-in-invoice-lines', `/api/suppliers/reports/stock-in-invoice-lines?${R(Y, T)}`],
     ['suppliers/reports/ap-invoices', `/api/suppliers/reports/ap-invoices?${R(Y, T)}`],
     ['delivery-contacts list', '/api/delivery-contacts?page=1&pageSize=50'], ['delivery-contacts/duplicates', '/api/delivery-contacts/duplicates'],
     // dashboard / reports / notifications
