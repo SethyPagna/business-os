@@ -366,6 +366,19 @@ export type PlanLimits = {
   salesDailyKernelQueriesPerDay: number
   salesDailyQueryReserve: number
 
+  // lib/catalogCardStore.ts (read switch `catalog_cards`, migration 0334): the public catalogue ranking store. A recompute visit rewrites at most catalogCardRecomputeFamiliesPerRun
+  // families in ONE batch (a family is either fully the old version or fully the new). The first fill and every refill walk the families in chunks of catalogCardFillFamiliesPerBatch
+  // (one batch each, the cursor moves in the same batch) after clearing the old rows catalogCardClearRowsPerBatch at a time; a visit stops when it has written
+  // catalogCardFillWritesPerVisit rows, or the day's tally (Cloudflare's write allowance resets at 00:00 UTC) reaches catalogCardFillWritesPerDay, or it has used all D1 calls but
+  // catalogCardQueryReserve of d1QueriesPerInvocation (Free 45 of 50). A claim not committed within catalogCardClaimStaleSeconds is opened again.
+  catalogCardRecomputeFamiliesPerRun: number
+  catalogCardFillFamiliesPerBatch: number
+  catalogCardClearRowsPerBatch: number
+  catalogCardFillWritesPerVisit: number
+  catalogCardFillWritesPerDay: number
+  catalogCardQueryReserve: number
+  catalogCardClaimStaleSeconds: number
+
   // lib/buildShare.ts: how a request that finds costly shared work already being done by another request waits for it instead of doing
   // it again (storefront builds, the Dashboard overview, the core-data check, the stock-session column probe). The first request sets a
   // "building since <time>" marker (a plain value); the others poll for its FINISHED result with their own timer and never await
@@ -609,6 +622,13 @@ const PAID_LIMITS: PlanLimits = deepFreeze({
   salesDailyRowCompareCpuMsPerSourceRow: 0.03,
   salesDailyKernelQueriesPerDay: 15,
   salesDailyQueryReserve: 6,
+  catalogCardRecomputeFamiliesPerRun: 2000,
+  catalogCardFillFamiliesPerBatch: 500,
+  catalogCardClearRowsPerBatch: 5000,
+  catalogCardFillWritesPerVisit: 80000,
+  catalogCardFillWritesPerDay: 200000,
+  catalogCardQueryReserve: 5,
+  catalogCardClaimStaleSeconds: 300,
   buildSharePollMs: 50,
   buildShareWaitMs: 1000,
   buildShareStaleMs: 3000,
@@ -698,6 +718,13 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   salesDailyRowCompareCpuMsPerSourceRow: 0.03,
   salesDailyKernelQueriesPerDay: 15,
   salesDailyQueryReserve: 6,
+  catalogCardRecomputeFamiliesPerRun: 200,
+  catalogCardFillFamiliesPerBatch: 100,
+  catalogCardClearRowsPerBatch: 500,
+  catalogCardFillWritesPerVisit: 8000,
+  catalogCardFillWritesPerDay: 20000,
+  catalogCardQueryReserve: 5,
+  catalogCardClaimStaleSeconds: 300,
   buildSharePollMs: 100,
   buildShareWaitMs: 2000,
   buildShareStaleMs: 5000,
