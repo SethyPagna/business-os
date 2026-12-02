@@ -290,5 +290,495 @@
    "88d815527646",
    "SELECT matched_sale.id FROM sales matched_sale LEFT JOIN customers c ON c.id=matched_sale.customer_id WHERE 1="
   ]
+ ],
+ "sales-stats-stored-1d": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "9d58aa10b960",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
+  ],
+  [
+   "e0c4e788f89b",
+   "SELECT key, value FROM system_flags WHERE key IN ('data_epoch', 'sales_daily_coverage', 'sales_daily_quarantin"
+  ],
+  [
+   "26c5dddb66b0",
+   "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
+  ],
+  [
+   "0113b1f718bf",
+   "B| SELECT CASE WHEN n>100000 THEN json_extract('[1]','$[report_flags_rows]') WHEN (((2+v+MAX(n-1,0)+256)+CASE "
+  ],
+  [
+   "f0c0fd0f3d59",
+   "B| SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "71104499f0e9",
+   "B| SELECT key,typeof(value) AS storage_type,CAST(value AS BLOB) AS raw_bytes, length(CAST(value AS BLOB)) AS b"
+  ],
+  [
+   "922d5c934c0b",
+   "B| SELECT CASE WHEN (SELECT COUNT(*) FROM system_flags WHERE key IN ('maintenance','maintenance_mode'))=0 AND "
+  ],
+  [
+   "34d8b53e3214",
+   "B| SELECT CASE WHEN SUM(CASE WHEN kind IN ('sales','voidSales') THEN n ELSE 0 END)>100000 THEN json_extract('["
+  ],
+  [
+   "6afd0ea5619b",
+   "B| SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name,s.cashier_id,s.cash"
+  ],
+  [
+   "48069e96d06f",
+   "B| SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name,s.cashier_id,s.cashier_name,s.customer_id,"
+  ],
+  [
+   "35e41593f022",
+   "B| SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,si.product"
+  ],
+  [
+   "6e9c4a1994a0",
+   "B| SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.m"
+  ],
+  [
+   "aa0865e79414",
+   "B| SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,"
+  ],
+  [
+   "b9d2f952af7c",
+   "B| SELECT CASE WHEN n>100000 THEN json_extract('[1]','$[report_flags_rows]') WHEN (2+v+MAX(n-1,0)+256)>3333970"
+  ],
+  [
+   "f0c0fd0f3d59",
+   "B| SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "4d9b360903cb",
+   "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
+  ]
+ ],
+ "sales-stats-stored-7d": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "9d58aa10b960",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
+  ],
+  [
+   "e0c4e788f89b",
+   "SELECT key, value FROM system_flags WHERE key IN ('data_epoch', 'sales_daily_coverage', 'sales_daily_quarantin"
+  ],
+  [
+   "26c5dddb66b0",
+   "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
+  ],
+  [
+   "0113b1f718bf",
+   "B| SELECT CASE WHEN n>100000 THEN json_extract('[1]','$[report_flags_rows]') WHEN (((2+v+MAX(n-1,0)+256)+CASE "
+  ],
+  [
+   "f0c0fd0f3d59",
+   "B| SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "71104499f0e9",
+   "B| SELECT key,typeof(value) AS storage_type,CAST(value AS BLOB) AS raw_bytes, length(CAST(value AS BLOB)) AS b"
+  ],
+  [
+   "922d5c934c0b",
+   "B| SELECT CASE WHEN (SELECT COUNT(*) FROM system_flags WHERE key IN ('maintenance','maintenance_mode'))=0 AND "
+  ],
+  [
+   "34d8b53e3214",
+   "B| SELECT CASE WHEN SUM(CASE WHEN kind IN ('sales','voidSales') THEN n ELSE 0 END)>100000 THEN json_extract('["
+  ],
+  [
+   "6afd0ea5619b",
+   "B| SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name,s.cashier_id,s.cash"
+  ],
+  [
+   "48069e96d06f",
+   "B| SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name,s.cashier_id,s.cashier_name,s.customer_id,"
+  ],
+  [
+   "35e41593f022",
+   "B| SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,si.product"
+  ],
+  [
+   "6e9c4a1994a0",
+   "B| SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.m"
+  ],
+  [
+   "aa0865e79414",
+   "B| SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,"
+  ],
+  [
+   "b9d2f952af7c",
+   "B| SELECT CASE WHEN n>100000 THEN json_extract('[1]','$[report_flags_rows]') WHEN (2+v+MAX(n-1,0)+256)>3333970"
+  ],
+  [
+   "f0c0fd0f3d59",
+   "B| SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "4d9b360903cb",
+   "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
+  ]
+ ],
+ "sales-stats-stored-30d": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "9d58aa10b960",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
+  ],
+  [
+   "e0c4e788f89b",
+   "SELECT key, value FROM system_flags WHERE key IN ('data_epoch', 'sales_daily_coverage', 'sales_daily_quarantin"
+  ],
+  [
+   "26c5dddb66b0",
+   "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
+  ],
+  [
+   "0113b1f718bf",
+   "B| SELECT CASE WHEN n>100000 THEN json_extract('[1]','$[report_flags_rows]') WHEN (((2+v+MAX(n-1,0)+256)+CASE "
+  ],
+  [
+   "f0c0fd0f3d59",
+   "B| SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "71104499f0e9",
+   "B| SELECT key,typeof(value) AS storage_type,CAST(value AS BLOB) AS raw_bytes, length(CAST(value AS BLOB)) AS b"
+  ],
+  [
+   "922d5c934c0b",
+   "B| SELECT CASE WHEN (SELECT COUNT(*) FROM system_flags WHERE key IN ('maintenance','maintenance_mode'))=0 AND "
+  ],
+  [
+   "34d8b53e3214",
+   "B| SELECT CASE WHEN SUM(CASE WHEN kind IN ('sales','voidSales') THEN n ELSE 0 END)>100000 THEN json_extract('["
+  ],
+  [
+   "6afd0ea5619b",
+   "B| SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name,s.cashier_id,s.cash"
+  ],
+  [
+   "48069e96d06f",
+   "B| SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name,s.cashier_id,s.cashier_name,s.customer_id,"
+  ],
+  [
+   "35e41593f022",
+   "B| SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,si.product"
+  ],
+  [
+   "6e9c4a1994a0",
+   "B| SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.m"
+  ],
+  [
+   "aa0865e79414",
+   "B| SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,"
+  ],
+  [
+   "b9d2f952af7c",
+   "B| SELECT CASE WHEN n>100000 THEN json_extract('[1]','$[report_flags_rows]') WHEN (2+v+MAX(n-1,0)+256)>3333970"
+  ],
+  [
+   "f0c0fd0f3d59",
+   "B| SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "4d9b360903cb",
+   "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
+  ]
+ ],
+ "sales-stats-stored-90d": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "9d58aa10b960",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
+  ],
+  [
+   "e0c4e788f89b",
+   "SELECT key, value FROM system_flags WHERE key IN ('data_epoch', 'sales_daily_coverage', 'sales_daily_quarantin"
+  ],
+  [
+   "26c5dddb66b0",
+   "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
+  ],
+  [
+   "0113b1f718bf",
+   "B| SELECT CASE WHEN n>100000 THEN json_extract('[1]','$[report_flags_rows]') WHEN (((2+v+MAX(n-1,0)+256)+CASE "
+  ],
+  [
+   "f0c0fd0f3d59",
+   "B| SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "71104499f0e9",
+   "B| SELECT key,typeof(value) AS storage_type,CAST(value AS BLOB) AS raw_bytes, length(CAST(value AS BLOB)) AS b"
+  ],
+  [
+   "922d5c934c0b",
+   "B| SELECT CASE WHEN (SELECT COUNT(*) FROM system_flags WHERE key IN ('maintenance','maintenance_mode'))=0 AND "
+  ],
+  [
+   "34d8b53e3214",
+   "B| SELECT CASE WHEN SUM(CASE WHEN kind IN ('sales','voidSales') THEN n ELSE 0 END)>100000 THEN json_extract('["
+  ],
+  [
+   "6afd0ea5619b",
+   "B| SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name,s.cashier_id,s.cash"
+  ],
+  [
+   "48069e96d06f",
+   "B| SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name,s.cashier_id,s.cashier_name,s.customer_id,"
+  ],
+  [
+   "35e41593f022",
+   "B| SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,si.product"
+  ],
+  [
+   "6e9c4a1994a0",
+   "B| SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.m"
+  ],
+  [
+   "aa0865e79414",
+   "B| SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,"
+  ],
+  [
+   "b9d2f952af7c",
+   "B| SELECT CASE WHEN n>100000 THEN json_extract('[1]','$[report_flags_rows]') WHEN (2+v+MAX(n-1,0)+256)>3333970"
+  ],
+  [
+   "f0c0fd0f3d59",
+   "B| SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "4d9b360903cb",
+   "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
+  ]
+ ],
+ "sales-stats-stored-365d": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "9d58aa10b960",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
+  ],
+  [
+   "e0c4e788f89b",
+   "SELECT key, value FROM system_flags WHERE key IN ('data_epoch', 'sales_daily_coverage', 'sales_daily_quarantin"
+  ],
+  [
+   "26c5dddb66b0",
+   "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
+  ],
+  [
+   "0113b1f718bf",
+   "B| SELECT CASE WHEN n>100000 THEN json_extract('[1]','$[report_flags_rows]') WHEN (((2+v+MAX(n-1,0)+256)+CASE "
+  ],
+  [
+   "f0c0fd0f3d59",
+   "B| SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "71104499f0e9",
+   "B| SELECT key,typeof(value) AS storage_type,CAST(value AS BLOB) AS raw_bytes, length(CAST(value AS BLOB)) AS b"
+  ],
+  [
+   "922d5c934c0b",
+   "B| SELECT CASE WHEN (SELECT COUNT(*) FROM system_flags WHERE key IN ('maintenance','maintenance_mode'))=0 AND "
+  ],
+  [
+   "34d8b53e3214",
+   "B| SELECT CASE WHEN SUM(CASE WHEN kind IN ('sales','voidSales') THEN n ELSE 0 END)>100000 THEN json_extract('["
+  ],
+  [
+   "6afd0ea5619b",
+   "B| SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name,s.cashier_id,s.cash"
+  ],
+  [
+   "48069e96d06f",
+   "B| SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name,s.cashier_id,s.cashier_name,s.customer_id,"
+  ],
+  [
+   "35e41593f022",
+   "B| SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,si.product"
+  ],
+  [
+   "6e9c4a1994a0",
+   "B| SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.m"
+  ],
+  [
+   "aa0865e79414",
+   "B| SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,"
+  ],
+  [
+   "b9d2f952af7c",
+   "B| SELECT CASE WHEN n>100000 THEN json_extract('[1]','$[report_flags_rows]') WHEN (2+v+MAX(n-1,0)+256)>3333970"
+  ],
+  [
+   "f0c0fd0f3d59",
+   "B| SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "4d9b360903cb",
+   "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
+  ]
+ ],
+ "sales-stats-stored-2-dirty-days-7d": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "9d58aa10b960",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
+  ],
+  [
+   "e0c4e788f89b",
+   "SELECT key, value FROM system_flags WHERE key IN ('data_epoch', 'sales_daily_coverage', 'sales_daily_quarantin"
+  ],
+  [
+   "26c5dddb66b0",
+   "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
+  ],
+  [
+   "0113b1f718bf",
+   "B| SELECT CASE WHEN n>100000 THEN json_extract('[1]','$[report_flags_rows]') WHEN (((2+v+MAX(n-1,0)+256)+CASE "
+  ],
+  [
+   "f0c0fd0f3d59",
+   "B| SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "71104499f0e9",
+   "B| SELECT key,typeof(value) AS storage_type,CAST(value AS BLOB) AS raw_bytes, length(CAST(value AS BLOB)) AS b"
+  ],
+  [
+   "922d5c934c0b",
+   "B| SELECT CASE WHEN (SELECT COUNT(*) FROM system_flags WHERE key IN ('maintenance','maintenance_mode'))=0 AND "
+  ],
+  [
+   "ea302630e63a",
+   "B| SELECT CASE WHEN SUM(CASE WHEN kind IN ('sales','voidSales') THEN n ELSE 0 END)>100000 THEN json_extract('["
+  ],
+  [
+   "6afd0ea5619b",
+   "B| SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name,s.cashier_id,s.cash"
+  ],
+  [
+   "48069e96d06f",
+   "B| SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name,s.cashier_id,s.cashier_name,s.customer_id,"
+  ],
+  [
+   "35e41593f022",
+   "B| SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,si.product"
+  ],
+  [
+   "6e9c4a1994a0",
+   "B| SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.m"
+  ],
+  [
+   "aa0865e79414",
+   "B| SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,"
+  ],
+  [
+   "672168075497",
+   "B| SELECT CASE WHEN n>100000 THEN json_extract('[1]','$[report_flags_rows]') WHEN (2+v+MAX(n-1,0)+256)>3312748"
+  ],
+  [
+   "f0c0fd0f3d59",
+   "B| SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "4d9b360903cb",
+   "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
+  ]
+ ],
+ "sales-stats-stored-2-dirty-days-365d": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "9d58aa10b960",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
+  ],
+  [
+   "e0c4e788f89b",
+   "SELECT key, value FROM system_flags WHERE key IN ('data_epoch', 'sales_daily_coverage', 'sales_daily_quarantin"
+  ],
+  [
+   "26c5dddb66b0",
+   "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
+  ],
+  [
+   "0113b1f718bf",
+   "B| SELECT CASE WHEN n>100000 THEN json_extract('[1]','$[report_flags_rows]') WHEN (((2+v+MAX(n-1,0)+256)+CASE "
+  ],
+  [
+   "f0c0fd0f3d59",
+   "B| SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "71104499f0e9",
+   "B| SELECT key,typeof(value) AS storage_type,CAST(value AS BLOB) AS raw_bytes, length(CAST(value AS BLOB)) AS b"
+  ],
+  [
+   "922d5c934c0b",
+   "B| SELECT CASE WHEN (SELECT COUNT(*) FROM system_flags WHERE key IN ('maintenance','maintenance_mode'))=0 AND "
+  ],
+  [
+   "ea302630e63a",
+   "B| SELECT CASE WHEN SUM(CASE WHEN kind IN ('sales','voidSales') THEN n ELSE 0 END)>100000 THEN json_extract('["
+  ],
+  [
+   "6afd0ea5619b",
+   "B| SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name,s.cashier_id,s.cash"
+  ],
+  [
+   "48069e96d06f",
+   "B| SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name,s.cashier_id,s.cashier_name,s.customer_id,"
+  ],
+  [
+   "35e41593f022",
+   "B| SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,si.product"
+  ],
+  [
+   "6e9c4a1994a0",
+   "B| SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.m"
+  ],
+  [
+   "aa0865e79414",
+   "B| SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,"
+  ],
+  [
+   "672168075497",
+   "B| SELECT CASE WHEN n>100000 THEN json_extract('[1]','$[report_flags_rows]') WHEN (2+v+MAX(n-1,0)+256)>3312748"
+  ],
+  [
+   "f0c0fd0f3d59",
+   "B| SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "4d9b360903cb",
+   "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
+  ]
  ]
 }

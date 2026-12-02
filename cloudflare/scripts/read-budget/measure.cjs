@@ -133,22 +133,24 @@ async function main() {
   const getShapeList = getShapes(require('./seed.cjs').seedContext()).filter((s) => !ONLY || ONLY.test(s.id))
   const writeShapeList = writeShapes(require('./seed.cjs').seedContext()).filter((s) => s.variant === 'base' && (!ONLY || ONLY.test(s.id)))
 
-  if (getShapeList.some((s) => !done.has(`get:${s.id}`))) {
+  for (const salesDays of [false, true]) {
+    const group = getShapeList.filter((s) => !done.has(`get:${s.id}`) && Boolean(s.salesDays) === salesDays)
+    if (!group.length) continue
     const world = await bootWorld({ tier: PASSES.free.tier, switches: PASSES.free.switches })
     try {
-      await prepareWorld(world)
-      for (const shape of getShapeList.filter((s) => !done.has(`get:${s.id}`))) {
+      await prepareWorld(world, { salesDays })
+      for (const shape of group) {
         const m = await measureGet(world, shape, { cold: true, statements: true, fingerprints: true })
         remember('get', shape.id, { url: m.url, cold: { status: m.cold.status, calls: m.cold.calls }, warm: slim(m.warm), pins: pinsOf(m.statements) })
         process.stdout.write(`${shape.id}: cold ${m.cold.calls} calls, warm-miss ${m.warm.rowsRead} rows\n`)
       }
     } finally { await world.dispose() }
   }
-  if (getShapeList.some((s) => switchSensitive(routes, s) && !done.has(`fpold:${s.id}`))) {
+  if (getShapeList.some((s) => !s.salesDays && switchSensitive(routes, s) && !done.has(`fpold:${s.id}`))) {
     const world = await bootWorld({ tier: 'free' })
     try {
       await prepareWorld(world)
-      for (const shape of getShapeList.filter((s) => switchSensitive(routes, s) && !done.has(`fpold:${s.id}`))) {
+      for (const shape of getShapeList.filter((s) => !s.salesDays && switchSensitive(routes, s) && !done.has(`fpold:${s.id}`))) {
         const m = await measureGet(world, shape, { cold: false, fingerprints: true })
         remember('fpold', shape.id, slim(m.warm).fingerprints)
         process.stdout.write(`${shape.id}: old-path fingerprints (${m.warm.fingerprints.length} statements)
@@ -166,14 +168,16 @@ async function main() {
       }
     } finally { await world.dispose() }
   }
-  if (getShapeList.some((s) => !done.has(`analyze:${s.id}`))) {
+  for (const salesDays of [false, true]) {
+    const group = getShapeList.filter((s) => !done.has(`analyze:${s.id}`) && Boolean(s.salesDays) === salesDays)
+    if (!group.length) continue
     const world = await bootWorld({ tier: PASSES.free.tier, switches: PASSES.free.switches })
     try {
-      await prepareWorld(world)
+      await prepareWorld(world, { salesDays })
       await world.analyze()
       await world.restart(); await world.login()
       const fence = switchFence()
-      for (const shape of getShapeList.filter((s) => !done.has(`analyze:${s.id}`))) {
+      for (const shape of group) {
         await fence(world, shape)
         const m = await measureGet(world, shape, { cold: false })
         remember('analyze', shape.id, { rowsRead: m.warm.rowsRead })
