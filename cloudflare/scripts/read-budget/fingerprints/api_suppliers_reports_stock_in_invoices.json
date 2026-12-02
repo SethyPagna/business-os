@@ -5,7 +5,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "637417529905",
+   "722c19568e51",
    "WITH g AS MATERIALIZED ( SELECT pb.received_at AS received_at, pb.supplier_id AS supplier_id, pb.supplier_name"
   ],
   [
@@ -23,7 +23,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "48747514350c",
+   "46585282fe04",
    "WITH g AS MATERIALIZED ( SELECT pb.received_at AS received_at, pb.supplier_id AS supplier_id, pb.supplier_name"
   ],
   [

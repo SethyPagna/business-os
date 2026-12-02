@@ -157,6 +157,13 @@ function fixtureRows(db, extra) {
   lot(5, 'Gamma', '2026-11-02 00:00:00', 3, 3, 'paid', 1, 'Main Shop')
   lot(5, 'Gamma', '2026-11-12 23:59:59', 3, 3, 'credit', 1, 'Main Shop')
   lot(5, 'Gamma', '2026-11-13 00:00:00', 3, 3, 'paid', 1, 'Main Shop')
+  lot(2, 'Beta Trading', '', 3, 3, 'paid', 1, 'Main Shop')
+  lot(null, 'Beta Trading', '', 2, 2, 'paid', 2, 'Second Store')
+  lot(2, 'Beta Trading', ' ', 3, 3, 'paid', 1, 'Main Shop')
+  lot(2, 'Beta Trading', '   ', 1, 1, 'credit', 1, 'Main Shop')
+  lot(2, 'Beta Trading', '2026-11-20', 1, 0.1, 'paid', 1, 'Main Shop')
+  lot(2, 'Beta Trading', '2026-11-20', 1, 0.2, 'paid', 1, 'Main Shop')
+  lot(2, 'Beta Trading', '2026-11-20', 1, 15.21, 'paid', 1, 'Main Shop')
   for (let i = 0; i < extra; i += 1) lot(1 + (i % 40), `Supplier ${1 + (i % 40)}`, `2026-0${1 + (i % 9)}-1${i % 9}`, 5, 5, 'paid', 1 + (i % 2), i % 2 ? 'Second Store' : 'Main Shop')
 }
 
@@ -169,6 +176,11 @@ const QUERIES = [
   { name: 'empty window', query: { from: '2030-01-01', to: '2030-01-02' } },
   { name: 'short month bounds', query: { from: '2026-1', to: '2026-11' } },
   { name: 'short to only', query: { to: '2026-11' } },
+  { name: 'to only past every lot', query: { to: '2099-12-31' } },
+  { name: 'to only, one supplier', query: { supplier: 'id:2', to: '2026-11-30' } },
+  { name: 'from only', query: { from: '2000-01-01' } },
+  { name: 'from only, one supplier', query: { supplier: 'id:5', from: '2000-01-01' } },
+  { name: 'to only, branch 2', query: { branch_id: '2', to: '2026-11-30' } },
   { name: 'branch 1', query: { branch_id: '1' } },
   { name: 'branch 2 window', query: { branch_id: '2', from: '2026-11-01', to: '2026-11-30' } },
   { name: 'supplier acme', query: { supplier: 'id:1' } },
@@ -209,6 +221,31 @@ check('page, count, totals, invoices_without_branch and meta.suppliers equal the
   assert.deepEqual(edge.invoices.map(r => r.received_day).sort(), ['2026-11-02', '2026-11-12'], 'one second outside the window on each edge is excluded')
 })
 
+check('a lot with an empty or blank received_at is in the no-date group only when no bound is set, as before', () => {
+  const db = chain()
+  fixture(db, 0)
+  const sql = build()
+  const days = (query) => newReport(db, sql, query, 1, 100).invoices.map(r => r.received_day)
+  assert.ok(days({}).includes(''), 'no bound: the no-date group is listed')
+  assert.ok(days({}).includes(' '), 'no bound: a blank-padded day is its own group')
+  assert.equal(days({ to: '2026-11-30' }).includes(''), false, 'to only: an empty day is out of the window')
+  assert.equal(days({ from: '2000-01-01' }).includes(''), false, 'from only: an empty day is out of the window')
+  assert.ok(days({ to: '2026-11-30' }).includes(' '), 'to only: a blank-padded day still sorts into the window, as the old statement did')
+  assert.equal(newReport(db, sql, { to: '2026-11-30' }, 1, 100).totals.line_count, oldReport(db, { to: '2026-11-30' }, 1, 100).totals.line_count)
+})
+
+check('a cost sum with a float tail leaves the route rounded to cents', () => {
+  const db = chain()
+  fixture(db, 0)
+  const sql = build()
+  const row = newReport(db, sql, { supplier: 'id:2', from: '2026-11-20', to: '2026-11-20' }, 1, 10).invoices[0]
+  assert.equal(row.line_count, 3)
+  assert.notEqual(row.cost_usd, 15.51, 'the raw group sum carries a float tail (0.1 + 0.2 + 15.21)')
+  assert.equal(Math.round(row.cost_usd * 100) / 100, 15.51)
+  const roundings = source.slice(source.indexOf("app.get('/suppliers/reports/stock-in-invoices'"), source.indexOf("app.get('/suppliers/reports/stock-in-invoice-lines'"))
+  assert.ok(/cost_usd: round2\(row\.cost_usd\)/.test(roundings) && /cost_usd: round2\(totalsRow\?\.cost_usd\)/.test(roundings), 'both cost figures leaving the route pass through round2')
+})
+
 check('the same on a larger fixture with ANALYZE', () => {
   const db = chain()
   fixture(db, 1500)
@@ -244,12 +281,14 @@ check('mutants are caught: dropped day recheck, changed key rule, dropped lot ru
   const caught = (replace, how) => {
     let hit = 0
     const mutant = build((text) => { if (text.includes(replace[0])) hit += 1; return text.split(replace[0]).join(replace[1]) })
-    assert.ok(hit > 0, `mutant anchor present: ${how}`)
     let detected = false
     try { compareAll(db, mutant) } catch { detected = true }
+    assert.ok(hit > 0, `mutant anchor present: ${how}`)
     assert.ok(detected, `mutant not caught: ${how}`)
   }
   caught(["AND substr(pb.received_at, 1, 10) <= @to", ''], 'day recheck on the end day dropped')
+  caught(["pb.received_at <> '' AND pb.received_at <= @to", 'pb.received_at <= @to'], 'empty-day guard on the end day dropped')
+  caught(['ORDER BY kind ASC, received_day DESC', 'ORDER BY kind ASC, received_day ASC'], 'outer page order changed')
   caught(["'name:' || lower(trim(g.supplier_name))", "'name:' || trim(g.supplier_name)"], 'key rule changed')
   caught(['pb.received_quantity > 0 OR COALESCE(pb.received_cost_usd, 0) > 0', 'pb.received_quantity > 0'], 'lot rule changed')
   caught(["WHERE ids.x NOT IN (SELECT id FROM suppliers) AND", 'WHERE 0 AND'], 'dangling supplier ids dropped')

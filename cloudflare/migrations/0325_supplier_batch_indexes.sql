@@ -8,7 +8,8 @@
 -- PRE:  product_batches has supplier_id, supplier_name and received_at; neither index exists.
 -- POST: both indexes exist. No table, trigger or row changes.
 -- Cost: one entry per lot with a supplier id, one per name-only lot (about 37,000 x 25 bytes, and a few hundred x 20 bytes). A lot insert, or an update of supplier_id, supplier_name or received_at, writes one more index row.
--- Rollback-safe: the previous Worker never names these indexes and runs unchanged on the new schema.
+-- Rollback-safe: the Workers before 6.0.3174 never name these indexes and run unchanged on the new schema. Workers from 6.0.3174 on name them with INDEXED BY
+-- (the purchases read, the invoice report and its supplier options), so roll the Worker back first, then drop the indexes; dropping them while such a Worker is live makes those reads fail with "no such index".
 -- RECOVERY: schema only. Full undo: DROP INDEX IF EXISTS idx_product_batches_supplier_received; DROP INDEX IF EXISTS idx_product_batches_supplier_name_key;
 
 CREATE INDEX IF NOT EXISTS idx_product_batches_supplier_received ON product_batches (supplier_id, received_at);

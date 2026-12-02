@@ -2622,9 +2622,9 @@ function stockInGroupCtes(query: Record<string, string | undefined>, opts: { wit
   else if (Number.isFinite(branchId) && branchId > 0) { lotConditions.push('pb.received_branch_id = @branchId'); params.branchId = branchId }
   const from = String(query.from || '').slice(0, 10)
   const to = String(query.to || '').slice(0, 10)
-  // Raw bounds on received_at let the index narrow the window. A start day is exact on the raw value; the end day keeps the derived day test as its recheck.
+  // Raw bounds on received_at let the index narrow the window. A start day is exact on the raw value; the end day keeps the derived day test as its recheck, and a lot with no day ('') stays out of any dated window.
   if (from) { lotConditions.push("pb.received_at >= @from"); params.from = from }
-  if (to) { lotConditions.push("pb.received_at <= @to || char(1114111) AND substr(pb.received_at, 1, 10) <= @to"); params.to = to }
+  if (to) { lotConditions.push("pb.received_at <> '' AND pb.received_at <= @to || char(1114111) AND substr(pb.received_at, 1, 10) <= @to"); params.to = to }
   const conditions: string[] = []
   const supplierKey = String(query.supplier || '').trim()
   if (supplierKey && supplierKey !== 'all') { conditions.push('k.supplier_key = @supplierKey'); params.supplierKey = supplierKey }
@@ -2699,6 +2699,7 @@ app.get('/suppliers/reports/stock-in-invoices', async (c) => {
     UNION ALL
     SELECT 't', NULL, NULL, NULL, COALESCE(SUM(k.line_count), 0), SUM(k.units_received), NULL, SUM(k.cost_usd), SUM(k.lines_without_cost), SUM(k.credit_lines), NULL, NULL
     FROM k ${where}
+    ORDER BY kind ASC, received_day DESC, supplier_name COLLATE NOCASE ASC, supplier_key ASC
   `).all<GroupRow>({ ...params, limit: pageSize, offset: (page - 1) * pageSize })
   const invoices = reportRows.filter((row) => row.kind === 'p')
   const countRow = { total: reportRows.find((row) => row.kind === 'c')?.line_count }
