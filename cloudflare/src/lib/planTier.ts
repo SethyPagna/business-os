@@ -539,6 +539,10 @@ export type PlanLimits = {
   governorFlushMaxCalls: number
   // How long an isolate trusts the zone it last learned before one extra read may refresh it.
   governorZoneRefreshSeconds: number
+  // A report, list or movement history whose date range is missing or longer than this many days is a "long range": it pauses at the red stage.
+  governorLongRangeDays: number
+  // Whether the governor in `on` mode may refuse requests and pause background jobs. Paid has no daily wall, so it only reports.
+  governorEnforces: boolean
 
   // ---- Storefront AI assistant (G38 P0) ----------------------------------
 
@@ -650,6 +654,8 @@ const PAID_LIMITS: PlanLimits = deepFreeze({
   governorFlushRows: 20_000,
   governorFlushSeconds: 60,
   governorFlushMaxCalls: 900,
+  governorEnforces: false,
+  governorLongRangeDays: 31,
   governorZoneRefreshSeconds: 30,
   portalAiDailyMax: 300,
   portalAiVisitorDailyMax: 30,
@@ -744,6 +750,8 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   governorFlushRows: 20_000,
   governorFlushSeconds: 60,
   governorFlushMaxCalls: 45,
+  governorEnforces: true,
+  governorLongRangeDays: 31,
   governorZoneRefreshSeconds: 30,
   portalAiDailyMax: 100,
   portalAiVisitorDailyMax: 10,

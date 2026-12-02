@@ -22,7 +22,7 @@ export const GOVERNOR_USAGE_SQL = 'SELECT resource, used FROM quota_usage WHERE 
 
 type D1Result = { results?: unknown[]; meta?: { rows_read?: number; rows_written?: number } }
 type D1Like = { prepare(sql: string): { bind(...values: unknown[]): { all(): Promise<D1Result> } } }
-type FlushEnv = { DB: D1Like }
+export type FlushEnv = { DB: D1Like }
 
 /**
  * The two things the counter asks of the read-switch store. fresh(): the store's memo is fresh, so a read answers from it with no D1 call. read(): the
