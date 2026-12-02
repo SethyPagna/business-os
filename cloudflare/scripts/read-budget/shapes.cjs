@@ -9,6 +9,11 @@ const slug = (label) => label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
 // The ids a till sends as rankIds: n distinct product ids of the seed (1000..8999), spread like a search's hits, with the tier digits the core assigns.
 const rankedQuery = (n) => `rankIds=${Array.from({ length: n }, (_, i) => 1000 + (i * 29) % 8000).join(',')}&rankTiers=${Array.from({ length: n }, (_, i) => i % 4).join('')}`
 
+// The largest search the API accepts (lib/searchMatch.ts SEARCH_MAX_GROUPS x SEARCH_MAX_WORDS: 3 comma groups of 12 words), with long words and with two-letter words.
+const searchOf = (groups) => encodeURIComponent(groups.map((words) => words.join(' ')).join(','))
+const LARGEST_SEARCH_LONG = searchOf([['product', 'serum', 'mega', 'cream', 'lotion', 'oil', 'gel', 'mask', 'toner', 'wash', 'balm', 'mist'], ['brand', 'care', 'skin', 'hair', 'body', 'face', 'lip', 'eye', 'nail', 'sun', 'night', 'day'], ['pack', 'set', 'mini', 'travel', 'gift', 'kit', 'duo', 'trio', 'refill', 'tube', 'jar', 'pump']])
+const LARGEST_SEARCH_SHORT = searchOf([['ab', 'cd', 'ef', 'gh', 'ij', 'kl', 'mn', 'op', 'qr', 'st', 'uv', 'wx'], ['pr', 'se', 'me', 'cr', 'lo', 'oi', 'ge', 'ma', 'to', 'wa', 'ba', 'mi'], ['br', 'ca', 'sk', 'ha', 'bo', 'fa', 'li', 'ey', 'na', 'su', 'ni', 'da']])
+
 function getEntries(ctx) {
   const PID = PRODUCT_SALE_PRODUCT
   const T = ctx.today, M = ctx.month, W = ctx.week, Y = ctx.year
@@ -34,6 +39,8 @@ function getEntries(ctx) {
     ['products/search default lots', `/api/products/search?${P}&searchMode=smart&sort=created_desc&include=branch_stock,images,batches,tagged_lots,lots`],
     ['products/search Products text "serum"', `/api/products/search?${P}&query=serum&searchMode=smart&sort=created_desc&include=branch_stock,images,batches,tagged_lots`],
     ['products/search Products text "product 12"', `/api/products/search?${P}&query=product%2012&searchMode=smart&sort=created_desc&include=branch_stock,images,batches,tagged_lots`],
+    ['products/search Products text brand word with over 200 hits', `/api/products/search?${P}&query=brand1%20serum&searchMode=smart&sort=created_desc&include=branch_stock,images,batches,tagged_lots`],
+    ['products/search Products text largest accepted (3 groups of 12 words)', `/api/products/search?${P}&query=${LARGEST_SEARCH_LONG}&searchMode=smart&sort=created_desc&include=branch_stock,images,batches,tagged_lots`],
     ['products/search Products barcode', `/api/products/search?${P}&query=8850000001234&searchMode=smart&include=branch_stock,images,batches,tagged_lots`],
     ['products/search Products category filter', `/api/products/search?${P}&category=Category%203&sort=created_desc&include=branch_stock,images,batches,tagged_lots`],
     ['products/search Products brand filter', `/api/products/search?${P}&brand=Brand%207&sort=created_desc&include=branch_stock,images,batches,tagged_lots`],
@@ -190,6 +197,11 @@ function getEntries(ctx) {
     ['portal/catalog/products/search q three words past end', '/api/portal/catalog/products/search?q=product%20serum%201000&page=10000&pageSize=24', { anon: true }],
     ['portal/catalog/products/search q four words', '/api/portal/catalog/products/search?q=product%20serum%201000%20mega&page=1&pageSize=24', { anon: true }],
     ['portal/catalog/products/search q four words past end', '/api/portal/catalog/products/search?q=product%20serum%201000%20mega&page=10000&pageSize=24', { anon: true }],
+    ['portal/catalog/products/search q brand word with over 200 hits', '/api/portal/catalog/products/search?q=brand1%20serum&page=1&pageSize=24', { anon: true }],
+    ['portal/catalog/products/search q largest accepted (3 groups of 12 words)', `/api/portal/catalog/products/search?q=${LARGEST_SEARCH_LONG}&page=1&pageSize=24`, { anon: true }],
+    ['portal/catalog/products/search q largest accepted (3 groups of 12 two-letter words)', `/api/portal/catalog/products/search?q=${LARGEST_SEARCH_SHORT}&page=1&pageSize=24`, { anon: true }],
+    ['portal/catalog/products/search q one word every product matches', '/api/portal/catalog/products/search?q=product&page=1&pageSize=24', { anon: true }],
+    ['portal/catalog/products/search q two words every product matches', '/api/portal/catalog/products/search?q=product%20brand&page=1&pageSize=24', { anon: true }],
     ['portal/ai/status', '/api/portal/ai/status', { anon: true }], ['portal/auth/me', '/api/portal/auth/me', { anon: true }], ['portal/account/cart', '/api/portal/account/cart', { anon: true }],
     ['portal/account/wishlist', '/api/portal/account/wishlist', { anon: true }], ['portal/membership/:n', '/api/portal/membership/1', { anon: true }],
     ['portal/submissions/review', '/api/portal/submissions/review'], ['portal/submissions/:id/screenshot/:i', '/api/portal/submissions/1/screenshot/0'],

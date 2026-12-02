@@ -537,7 +537,7 @@
    "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
   ],
   [
-   "7c92994271f5",
+   "75a11ee0a802",
    "WITH __fts_rank AS MATERIALIZED (SELECT rowid AS id, bm25(products_fts, 10, 10, 10, 4, 3, 1, 1, 1) AS bm25_ran"
   ],
   [
@@ -579,7 +579,7 @@
    "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
   ],
   [
-   "7c92994271f5",
+   "75a11ee0a802",
    "WITH __fts_rank AS MATERIALIZED (SELECT rowid AS id, bm25(products_fts, 10, 10, 10, 4, 3, 1, 1, 1) AS bm25_ran"
   ],
   [
@@ -605,7 +605,7 @@
    "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
   ],
   [
-   "7c904431a48b",
+   "a6e443666895",
    "WITH __fts_rank AS MATERIALIZED (SELECT rowid AS id, bm25(products_fts, 10, 10, 10, 4, 3, 1, 1, 1) AS bm25_ran"
   ],
   [
@@ -647,7 +647,7 @@
    "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
   ],
   [
-   "7c904431a48b",
+   "a6e443666895",
    "WITH __fts_rank AS MATERIALIZED (SELECT rowid AS id, bm25(products_fts, 10, 10, 10, 4, 3, 1, 1, 1) AS bm25_ran"
   ],
   [
@@ -673,7 +673,7 @@
    "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
   ],
   [
-   "53a1a6d233c3",
+   "18f45e93e983",
    "WITH __fts_rank AS MATERIALIZED (SELECT rowid AS id, bm25(products_fts, 10, 10, 10, 4, 3, 1, 1, 1) AS bm25_ran"
   ],
   [
@@ -715,7 +715,7 @@
    "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
   ],
   [
-   "53a1a6d233c3",
+   "18f45e93e983",
    "WITH __fts_rank AS MATERIALIZED (SELECT rowid AS id, bm25(products_fts, 10, 10, 10, 4, 3, 1, 1, 1) AS bm25_ran"
   ],
   [
@@ -741,7 +741,7 @@
    "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
   ],
   [
-   "9a2faecac33b",
+   "00db583857de",
    "WITH __fts_rank AS MATERIALIZED (SELECT rowid AS id, bm25(products_fts, 10, 10, 10, 4, 3, 1, 1, 1) AS bm25_ran"
   ],
   [
@@ -783,12 +783,194 @@
    "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
   ],
   [
-   "9a2faecac33b",
+   "00db583857de",
    "WITH __fts_rank AS MATERIALIZED (SELECT rowid AS id, bm25(products_fts, 10, 10, 10, 4, 3, 1, 1, 1) AS bm25_ran"
   ],
   [
    "c97898ef36aa",
    "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
+  ]
+ ],
+ "portal-catalog-products-search-q-brand-word-with-over-200-hits": [
+  [
+   "28332fef2ecf",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+  ],
+  [
+   "a0cb073da1b8",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_show_out_o"
+  ],
+  [
+   "710869c2f44a",
+   "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "75a11ee0a802",
+   "WITH __fts_rank AS MATERIALIZED (SELECT rowid AS id, bm25(products_fts, 10, 10, 10, 4, 3, 1, 1, 1) AS bm25_ran"
+  ],
+  [
+   "c97898ef36aa",
+   "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
+  ],
+  [
+   "56e3ae0c5f86",
+   "SELECT id, stock_quantity, low_stock_threshold, out_of_stock_threshold FROM products WHERE id IN (1001, 1121, "
+  ],
+  [
+   "e0cd16900bea",
+   "SELECT id FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
+  ],
+  [
+   "3bb2eac81cd9",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_stock_thre"
+  ],
+  [
+   "0602d810fed7",
+   "SELECT product_id, branch_id, COALESCE(quantity, 0) AS quantity FROM branch_stock WHERE product_id IN (?1, ?2,"
+  ]
+ ],
+ "portal-catalog-products-search-q-largest-accepted-3-groups-of-12-words": [
+  [
+   "28332fef2ecf",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+  ],
+  [
+   "a0cb073da1b8",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_show_out_o"
+  ],
+  [
+   "710869c2f44a",
+   "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "67e532f0942c",
+   "WITH __fts_rank AS MATERIALIZED (SELECT rowid AS id, bm25(products_fts, 10, 10, 10, 4, 3, 1, 1, 1) AS bm25_ran"
+  ],
+  [
+   "c97898ef36aa",
+   "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
+  ]
+ ],
+ "portal-catalog-products-search-q-largest-accepted-3-groups-of-12-two-letter-words": [
+  [
+   "28332fef2ecf",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+  ],
+  [
+   "a0cb073da1b8",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_show_out_o"
+  ],
+  [
+   "710869c2f44a",
+   "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "8c1d50351658",
+   "WITH __fts_rank AS MATERIALIZED (SELECT rowid AS id, bm25(products_fts, 10, 10, 10, 4, 3, 1, 1, 1) AS bm25_ran"
+  ],
+  [
+   "c97898ef36aa",
+   "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
+  ]
+ ],
+ "portal-catalog-products-search-q-one-word-every-product-matches": [
+  [
+   "28332fef2ecf",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+  ],
+  [
+   "a0cb073da1b8",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_show_out_o"
+  ],
+  [
+   "710869c2f44a",
+   "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "3eb9527469b6",
+   "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
+  ],
+  [
+   "63962a04e32e",
+   "SELECT upper(substr(trim(p.brand), 1, 1)) AS value, COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p.id "
+  ],
+  [
+   "c97898ef36aa",
+   "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
+  ],
+  [
+   "d04b65cf1e04",
+   "SELECT id, stock_quantity, low_stock_threshold, out_of_stock_threshold FROM products WHERE id IN (1000, 1001, "
+  ],
+  [
+   "e0cd16900bea",
+   "SELECT id FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
+  ],
+  [
+   "3bb2eac81cd9",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_stock_thre"
+  ],
+  [
+   "f85be0d82056",
+   "SELECT product_id, branch_id, COALESCE(quantity, 0) AS quantity FROM branch_stock WHERE product_id IN (?1, ?2,"
+  ]
+ ],
+ "portal-catalog-products-search-q-two-words-every-product-matches": [
+  [
+   "28332fef2ecf",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+  ],
+  [
+   "a0cb073da1b8",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_show_out_o"
+  ],
+  [
+   "710869c2f44a",
+   "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "75a11ee0a802",
+   "WITH __fts_rank AS MATERIALIZED (SELECT rowid AS id, bm25(products_fts, 10, 10, 10, 4, 3, 1, 1, 1) AS bm25_ran"
+  ],
+  [
+   "c97898ef36aa",
+   "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
+  ],
+  [
+   "d04b65cf1e04",
+   "SELECT id, stock_quantity, low_stock_threshold, out_of_stock_threshold FROM products WHERE id IN (1000, 1001, "
+  ],
+  [
+   "e0cd16900bea",
+   "SELECT id FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
+  ],
+  [
+   "3bb2eac81cd9",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_stock_thre"
+  ],
+  [
+   "f85be0d82056",
+   "SELECT product_id, branch_id, COALESCE(quantity, 0) AS quantity FROM branch_stock WHERE product_id IN (?1, ?2,"
   ]
  ]
 }
