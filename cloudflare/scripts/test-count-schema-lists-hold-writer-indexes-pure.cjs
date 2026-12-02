@@ -80,6 +80,10 @@ check('every index a count writer names in INDEXED BY is created by one migratio
   assert.deepEqual(required.filter(file => /^03(18|19)_/.test(file)), ['0318_inventory_check_task_index.sql', '0319_inventory_check_open_task_index.sql'])
 })
 
+check('the two done/issue indexes of the list reader are created by exactly one migration, 0332 (a reader names them once T3-1 lands)', () => {
+  for (const index of ['inventory_check_items_done_pb', 'inventory_check_items_done_p']) assert.deepEqual(createdBy(index), ['0332_inventory_check_items_done_indexes.sql'], index)
+})
+
 check('the scan finds the lists (the six that broke in round 3 among them) and every list about the count tables holds all of the required migrations', () => {
   const holding = lists.filter(({ files }) => files.some(file => required.includes(file)))
   const names = new Set(holding.map(({ file }) => file))
