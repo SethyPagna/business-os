@@ -497,15 +497,16 @@ export async function readInventoryCheckProductsSimple(db: Pick<D1Compat, 'batch
         FROM __page JOIN page_families ON page_families.family_root_id=__page.__family_root_id${pageStock || plainSessionStock ? ' LEFT JOIN stock ON stock.product_id=__page.id' : ''}${inSession ? '' : ' LEFT JOIN latest ON latest.product_id=__page.id'}${wantFacets ? ' CROSS JOIN __summary' : ''}
         ORDER BY ${grouped ? grouped.rankingOrder : familyOrder('family_name', 'family_num_sort')},__page.__family_root_id ASC,${IC_PAGE_INTRA_ORDER_SQL}`,
     // Ranking by name needs no stock: rank stock-free. A stock sort or stock filter ranks over every row's plain branch stock. The verified stock is read for the page rows only.
-    rankCteSql: rankWithStock ? `${plan.ctes(true)}, product_metrics AS ${grouped?.materialized ? 'MATERIALIZED ' : ''}(${grouped ? grouped.productMetricsSql : 'SELECT * FROM cohort'}),
-      family_metrics AS (SELECT c.family_key,CASE WHEN COUNT(c.__quantity)=COUNT(*) THEN SUM(c.__quantity) END AS stock_quantity FROM cohort c GROUP BY c.family_key)${wantFacets ? `, ${aggCtes}` : ''}`
+    rankCteSql: rankWithStock ? `${plan.ctes(true)}, product_metrics AS ${grouped?.materialized ? 'MATERIALIZED ' : ''}(${grouped ? grouped.productMetricsSql : 'SELECT * FROM cohort'})${wantFacets ? `, ${aggCtes}` : ''}`
       : `${plan.ctes(false)}, product_metrics AS ${grouped?.materialized ? 'MATERIALIZED ' : ''}(${grouped ? grouped.productMetricsSql : 'SELECT * FROM cohort'}), family_metrics AS (SELECT DISTINCT family_key FROM cohort)${wantFacets ? `, ${aggCtes}` : ''}`,
     familyTotalSql: wantFacets ? '(SELECT families FROM __agg)' : undefined,
     // `p` is the cohort row itself (cohortRows): the ranking and the page rows read the cohort the statement already built, not the catalogue again.
-    cohortRows: 'cohort', cohortRowsFromIds: grouped ? undefined : plan.rowsFromIds, rankByFirstAppearance: rankWithStock || grouped ? undefined : direction === 'DESC' ? 'DESC' : 'ASC', selectColumns: 'p.*', joinSql: byStock ? 'JOIN family_metrics f ON f.family_key=p.family_key' : '', whereSql: 'WHERE 1=1',
+    cohortRows: 'cohort', cohortRowsFromIds: grouped ? undefined : plan.rowsFromIds, rankByFirstAppearance: byStock || grouped ? undefined : direction === 'DESC' ? 'DESC' : 'ASC', selectColumns: 'p.*', joinSql: '', whereSql: 'WHERE 1=1',
+    // A stock sort ranks the families by the sum of their rows' plain stock in one pass over the cohort (a family with a row of no figure sorts last: that arm cannot fire for the plain figure, which is never NULL).
+    familyAggregateSql: byStock ? 'SELECT p.family_key AS family_root_id,MIN(lower(trim(COALESCE(p.parent_name,p.name)))) AS family_name,CASE WHEN COUNT(p.__quantity)=COUNT(*) THEN SUM(p.__quantity) END AS family_num_sort FROM cohort p GROUP BY p.family_key' : undefined,
     params: plan.params, page: plan.page, pageSize: plan.pageSize,
     familyOrderSql: grouped ? grouped.rankingOrder : familyOrder('family_name', 'family_num_sort'),
-    familyNumericSortSql: grouped ? grouped.familyNumericSortSql : byStock ? 'f.stock_quantity' : undefined, intraFamilyOrderSql: IC_INTRA_FAMILY_ORDER_SQL,
+    familyNumericSortSql: grouped ? grouped.familyNumericSortSql : undefined, intraFamilyOrderSql: IC_INTRA_FAMILY_ORDER_SQL,
     ...(grouped ? { familySortValueSql: grouped.familySortValueSql, familyGroupSql: grouped.familyGroupSql } : {}),
   })
   if (wantFacets && !summarized) summary = ((await schemaBatch(db, [{ sql: summarySql, params: plan.params }]))[0].results?.[0] || {}) as Record<string, unknown>

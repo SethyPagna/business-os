@@ -217,6 +217,9 @@ export interface FamilyPaginationOptions {
   rankByFirstAppearance?: 'ASC' | 'DESC'
   // With rankByFirstAppearance: a scalar expression for the family total when the statement already counted the families (page 1's summary pass) instead of a second distinct count over the cohort rows.
   familyTotalSql?: string
+  // With cohortRows, seekPage only, no grouping: `families` is this one SELECT over the cohort (columns family_root_id, family_name and the ones familyOrderSql reads, e.g. family_num_sort), read once with a single GROUP BY:
+  // no `matched`, no second grouping over a per-row join, and no window over every family (the page is cut by ORDER BY + LIMIT; the total is familyTotalSql or a count of `families`). Same families, order and total.
+  familyAggregateSql?: string
   seekWrap?: (parts: { withSql: string; selectSql: string }) => string
   // Opt-in family grouping: `keySql` is an expression over the `families` columns (family_num_sort, family_sort_value, ...) naming the group a family belongs to. When set, the same statement that
   // ranks the families also returns, for each page family, its group key and the group's whole-scope totals (families, member rows) and first/last rank, computed by window functions over every family
@@ -258,7 +261,7 @@ function narrowRead<T extends { candidateSql?: string; familyMemberBaseWhereSql?
   return opts
 }
 
-function buildCtes(opts: Pick<FamilyPaginationOptions, 'selectColumns' | 'joinSql' | 'whereSql' | 'matchRankSql' | 'rankCteSql' | 'matchTierSql' | 'familyMemberBaseWhereSql' | 'promotedRankSql' | 'familySortValueSql' | 'familyNumericSortSql' | 'candidateSql' | 'familyGroupSql' | 'cohortRows'> & { inlineFamilies?: boolean; drivenByListParam?: string; narrow?: boolean }) {
+function buildCtes(opts: Pick<FamilyPaginationOptions, 'selectColumns' | 'joinSql' | 'whereSql' | 'matchRankSql' | 'rankCteSql' | 'matchTierSql' | 'familyMemberBaseWhereSql' | 'promotedRankSql' | 'familySortValueSql' | 'familyNumericSortSql' | 'candidateSql' | 'familyGroupSql' | 'cohortRows' | 'familyAggregateSql'> & { inlineFamilies?: boolean; drivenByListParam?: string; narrow?: boolean }) {
   // A grouped read with a per-row sort expression computes it once per row: the page statement reads `matched` twice and would otherwise evaluate the expression for each read.
   const matchRankSelect = opts.matchRankSql ? `, (${opts.matchRankSql}) AS __match_rank` : ''
   // __fts_rank is productSearchQuery's FTS_RANK_CTE_NAME (not imported: keeps
@@ -316,6 +319,10 @@ function buildCtes(opts: Pick<FamilyPaginationOptions, 'selectColumns' | 'joinSq
     )
   `
   }
+  if (opts.familyAggregateSql) return `
+    WITH ${opts.rankCteSql ? `${opts.rankCteSql},` : ''}
+    families AS MATERIALIZED (${opts.familyAggregateSql})
+  `
   return `
     WITH ${opts.rankCteSql ? `${opts.rankCteSql},` : ''}
     matched AS ${(rankJoin && !opts.narrow) || (opts.familyGroupSql && opts.familyNumericSortSql) ? 'MATERIALIZED ' : ''}(
@@ -398,7 +405,7 @@ function buildSeekPageSql(opts: FamilyPaginationOptions, familyOrderSql: string,
         SELECT p.family_key, lower(trim(COALESCE(p.parent_name, p.name))) AS fn FROM ${opts.cohortRows} p ORDER BY fn ${firstAppearance}, family_key ASC LIMIT 2147483647))
       LIMIT @__familyPageSize OFFSET @__familyOffset
     ),` : `page_families AS MATERIALIZED (
-      ${groupedFamilies ?? `SELECT *, COUNT(*) OVER () AS family_total
+      ${groupedFamilies ?? `${opts.familyAggregateSql ? `SELECT *, ${opts.familyTotalSql ?? '(SELECT COUNT(*) FROM families)'} AS family_total` : 'SELECT *, COUNT(*) OVER () AS family_total'}
       FROM families
       ORDER BY ${familyOrderSql}, family_root_id ASC
       LIMIT @__familyPageSize OFFSET @__familyOffset`}
@@ -464,6 +471,7 @@ export async function paginateProductFamilies<T = Record<string, unknown>>(
   options: FamilyPaginationOptions,
 ): Promise<FamilyPaginationResult<T>> {
   const opts = narrowRead(options, options.seekPage === true)
+  if (opts.familyAggregateSql && (!opts.seekPage || !opts.cohortRows || opts.familyGroupSql || opts.candidateSql)) throw new Error('familyAggregateSql needs seekPage and cohortRows, and no familyGroupSql or candidateSql')
   const { db, params, page, pageSize, familyOrderSql, intraFamilyOrderSql, familyMemberBaseWhereSql } = opts
   const ctes = buildCtes(opts)
   // The COUNT only needs the families, not their ordering keys. SQLite does
