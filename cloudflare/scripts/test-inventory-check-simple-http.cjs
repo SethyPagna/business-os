@@ -256,7 +256,7 @@ async function main() {
     reset(); setSwitch(ON)
     const first = await products('branchId=1&pageSize=10'), step = await products('branchId=1&pageSize=10&page=2&summary=0')
     const text = read => read.queries.join('\n')
-    assert.ok(text(first).includes('__st AS MATERIALIZED') && !text(step).includes('__st AS MATERIALIZED') && !text(step).includes('__agg AS'))
+    for (const cte of ['__agg AS MATERIALIZED', '__opn AS MATERIALIZED']) assert.ok(text(first).includes(cte) && !text(step).includes(cte.slice(0, 8)), `${cte}: the check counts and facets are read by page 1 and by no page step`)
     for (const word of ['sale_items', 'FROM sales', 'customers', 'buyers', 'ledger AS']) { assert.equal(text(first).includes(word), false, word); assert.equal(text(step).includes(word), false, word) }
     assert.equal(step.body.total, first.body.total)
     setSwitch(undefined)

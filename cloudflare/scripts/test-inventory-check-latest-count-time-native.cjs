@@ -8,7 +8,7 @@
 //   2. a property test: random interleavings of submissions, open-session observations, approvals (in any order) and Sets over 2 products on 3 days, every read compared after every step with an
 //      oracle that keeps its own ledger of counts and their times (it never reads updated_at to decide which count is the latest);
 //   3. the 0316 backfill: an item an earlier Worker's flip already rewrote is restored to its count time and counter;
-//   4. the plans of the three "latest" reads (index 0285, no sort, no scan).
+//   4. the plans of the three "latest" reads (index 0332, no sort, no scan).
 // Each scenario is replayed against the planted old flip and must fail there.
 // Run: node scripts/test-inventory-check-latest-count-time-native.cjs
 const assert = require('node:assert/strict')
@@ -221,7 +221,7 @@ async function backfill(k) {
   db.close()
 }
 
-/** The plans of the three reads: the product's items by index 0285 in count-time order, no scan of the table and no sort. */
+/** The plans of the three reads: the product's finished items by index 0332 in count-time order, no scan of the table and no sort. */
 async function plans(k) {
   const f = k.world()
   const explain = (sql, params) => f.raw.prepare('EXPLAIN QUERY PLAN ' + sql).all(params).map(row => row.detail)
@@ -231,11 +231,15 @@ async function plans(k) {
     set: explain(k.closes.LATEST, { organization: null, branch: 1, product: 1 }),
   }
   if (process.env.SHOW_PLANS) for (const [name, plan] of Object.entries(shown)) console.log(name + ':\n  ' + plan.join('\n  '))
+  // Migration 0332 added the partial indexes of the done/issue items (product, branch, updated_at, session_id): the statements' own `state IN ('done','issue')` implies their condition, so the planner takes
+  // inventory_check_items_done_pb instead of the 0285 index. It reads only the finished items, in the statements' order with the session id tie-break, so nothing is sorted at all.
+  const DONE_PB = { overlay: /SEARCH x USING COVERING INDEX inventory_check_items_done_pb \(product_id=\? AND branch_id=\?\)/, set: /SEARCH i USING INDEX inventory_check_items_done_pb \(product_id=\? AND branch_id=\?\)/ }
   for (const name of ['overlay', 'set']) {
     const text = shown[name].join('\n')
-    assert.match(text, /inventory_check_items_product_latest \(product_id=\? AND branch_id=\?\)/, `${name}: the product's items by index 0285`)
+    assert.match(text, DONE_PB[name], `${name}: the product's finished items by index 0332`)
+    assert.doesNotMatch(text, /inventory_check_items_product_latest/, `${name}: not the 0285 index, which holds the unfinished items too and sorts the tie-break`)
     assert.doesNotMatch(text, /SCAN (?!wanted)/, `${name}: no scan (the only driver is the json_each of the ids)`)
-    assert.doesNotMatch(text.replace('USE TEMP B-TREE FOR LAST TERM OF ORDER BY', ''), /TEMP B-TREE/, `${name}: the time order is the index's; only the session id tie-break is sorted`)
+    assert.doesNotMatch(text, /TEMP B-TREE/, `${name}: the index order is the statement's order, no sort`)
   }
   // The list reads the branch's checked items by the items-state index from the sessions of the organization (as before: one statement, bounded by inventoryCheckFilterMaxIds). The flip no longer
   // touching updated_at changes no plan: the day and the order read the same column.
@@ -254,7 +258,7 @@ const CAUGHT = ['review', 'counter', 'property']
 async function main() {
   for (const { title, run } of Object.values(SCENARIOS)) await check(title, () => run(kit()))
   await check('0316 restores the count time and counter of an item the earlier flip rewrote, and touches nothing else', () => backfill(kit()))
-  await check('the three "latest" reads stay index-backed: index 0285, no sort, no scan', () => plans(kit()))
+  await check('the three "latest" reads stay index-backed: index 0332, no sort, no scan', () => plans(kit()))
   for (const name of CAUGHT) {
     const mutated = kit(OLD_FLIP) // built outside the try: an edit that no longer matches the source is an error, never a catch
     let caught = false

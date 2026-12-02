@@ -1180,7 +1180,7 @@ async function main() {
     ['the task read-back ignores the request hash', edit('lib/inventoryCheckTasks.ts', "AND e.request_hash=@hash AND e.action='close' AND e.created_at=@now`\n", "AND e.action='close' AND e.created_at=@now`\n"), ['readBackHash']],
     ['the pickup read-back ignores the request hash', edit('lib/inventoryCheckTasks.ts', 'AND e.request_id<@pkTo AND e.request_hash=@hash AND', 'AND e.request_id<@pkTo AND'), ['readBackHash']],
     ['the Set answer ignores the request hash', edit('lib/stockSetClosesIssue.ts', 'AND e.request_hash=@hash AND e.action', 'AND e.action'), ['readBackHash']],
-    ['a task puts products in check on the older list (the filter and the summary)', edit('lib/inventoryCheckProducts.ts', "AND s.status='open' AND ${NOT_A_TASK_SQL('s')} THEN 1", "AND s.status='open' THEN 1"), ['olderListUnaffected']],
+    ['a task puts products in check on the older list (the filter and the summary)', edit('lib/inventoryCheckProducts.ts', "WHERE s.status='open' AND ${NOT_A_TASK_SQL('s')} AND s.organization_id IS @checkOrg", "WHERE s.status='open' AND s.organization_id IS @checkOrg"), ['olderListUnaffected']],
     ['a task puts products in check on the older list (the page rows)', edit('lib/inventoryCheckProducts.ts', "WHERE i.product_id=pg.id AND i.state='unstarted' AND s.status='open' AND ${NOT_A_TASK_SQL('s')} AND", "WHERE i.product_id=pg.id AND i.state='unstarted' AND s.status='open' AND"), ['olderListUnaffected']],
   ]
   for (const [name, edits, targets] of MUTANTS) {
