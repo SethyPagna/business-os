@@ -137,7 +137,60 @@ async function sameAnswerAndEnd(mutate) {
       assert.equal(parts.filter((p) => p === 'stockSum').length, Math.ceil(PRODUCTS / products), `${label}: one stockSum request per products chunk`)
       assert.equal(answers[answers.length - 1].next, null)
       assert.ok(answers.slice(0, -1).every((a) => a.next && typeof a.next.part === 'string'))
+      assert.ok(answers.slice(0, -1).every((a) => a.complete === false), `${label}: every answer with a next step says complete: false`)
+      assert.equal(answers[answers.length - 1].complete, true, `${label}: only the final answer says complete: true`)
+      assert.equal(answers.filter((a) => a.complete).length, 1)
     }
+  }
+}
+
+const GAP_SALES = [4, 5, 6, 11, 12, 13, 16]
+const GAP_PRODUCTS = [4, 5, 8]
+const gapFixture = (raw) => {
+  dirtyFixture(raw)
+  raw.exec(`DELETE FROM sale_items WHERE sale_id IN (${GAP_SALES.join(',')})`)
+  raw.exec(`DELETE FROM sales WHERE id IN (${GAP_SALES.join(',')})`)
+  breakStock(raw, () => {
+    raw.exec(`DELETE FROM branch_stock WHERE product_id IN (${GAP_PRODUCTS.join(',')})`)
+    raw.exec(`UPDATE products SET stock_quantity = 0 WHERE id IN (${GAP_PRODUCTS.join(",")})`)
+    raw.exec(`DELETE FROM products WHERE id IN (${GAP_PRODUCTS.join(',')})`)
+  })
+}
+
+// Ids with holes: chunks hold N existing rows, not N ids, and the union still equals the old answer.
+async function gaps(mutate) {
+  const salesLeft = SALES - GAP_SALES.length
+  const productsLeft = PRODUCTS - GAP_PRODUCTS.length
+  const d1 = build({ dirty: gapFixture })
+  const lib = await libFor(d1, mutate)
+  const old = await lib.runDataIntegrityCheck({}, false)
+  assert.equal(old.healthy, false, 'gaps: the old single request still finds the dirty rows')
+  assert.ok(old.errors.some((line) => /Sale 20:/.test(line)) && old.errors.some((line) => /Product 10:/.test(line)), 'gaps: rows past the holes are still read')
+  for (const [sales, products] of [[1, 1], [2, 2], [3, 2], [4, 3], [salesLeft, productsLeft], [100000, 100000]]) {
+    const answers = await walk(lib, d1, { salesPerRequest: sales, productsPerRequest: products })
+    assert.deepEqual(withoutTime(lib.assembleIntegrityWalk(answers)), withoutTime(old), `gaps: walk with ${sales} sales and ${products} products per request equals the single request`)
+    const count = (part) => answers.filter((a) => a.part === part).length
+    assert.equal(count('returnState'), Math.ceil(salesLeft / sales), `gaps: ${sales} sales per request is ${Math.ceil(salesLeft / sales)} requests over ${salesLeft} rows`)
+    assert.equal(count('stockSum'), Math.ceil(productsLeft / products), `gaps: ${products} products per request is ${Math.ceil(productsLeft / products)} requests over ${productsLeft} rows`)
+  }
+}
+
+// N rows with chunk size N: the last chunk ends on the last row, rowsRemain says no, so there is no empty extra request and no wrong next.
+async function boundary(mutate) {
+  const d1 = build({ dirty: dirtyFixture })
+  const lib = await libFor(d1, mutate)
+  const old = await lib.runDataIntegrityCheck({}, false)
+  for (const [sales, products, requests] of [[SALES, PRODUCTS, 3], [SALES / 2, PRODUCTS / 2, 5], [SALES / 4, PRODUCTS / 5, 10]]) {
+    const answers = await walk(lib, d1, { salesPerRequest: sales, productsPerRequest: products })
+    assert.equal(answers.length, requests, `boundary: ${sales}/${products} per request is exactly ${requests} requests, none empty`)
+    assert.deepEqual(withoutTime(lib.assembleIntegrityWalk(answers)), withoutTime(old))
+    const lastSales = answers.filter((a) => a.part === 'returnState').pop()
+    assert.deepEqual(lastSales.next, { part: 'stockSum', after: 0 }, 'boundary: the last sales request hands over to stockSum')
+    const lastProducts = answers[answers.length - 1]
+    assert.equal(lastProducts.part, 'stockSum')
+    assert.equal(lastProducts.next, null)
+    assert.equal(lastProducts.complete, true)
+    assert.equal(lastProducts.after, PRODUCTS - products, 'boundary: the final request starts at the last full chunk, not past the end')
   }
 }
 
@@ -204,12 +257,18 @@ async function main() {
   await step('same answer as the single request, every chunk size, clean and dirty; the walk reaches the end', () => sameAnswerAndEnd(null))
   await step('one bad row only in the last chunk of each walked part flips the verdict', () => lastChunkOnly(null))
   await step('plans: partial indexes for the counts, id ranges for the walks, branch seek for the negatives (both passes)', () => plans(null))
+  await step('ids with gaps: chunks straddle holes and the union equals the single request', () => gaps(null))
+  await step('walk ending exactly on a chunk boundary: no empty extra request', () => boundary(null))
   await step('request parameters', () => parameters(null))
 
   const mutants = [
     ['an off-by-one chunk bound (products id < hi) skips the last product of every chunk', (s) => s.replace('WHERE p.id > @after AND p.id <= @hi', 'WHERE p.id > @after AND p.id < @hi'), (m) => sameAnswerAndEnd(m)],
     ['a walk that stops after the first chunk never reaches a last-chunk row', (s) => s.replace("(await rowsRemain(db, 'sales', hi)) ? { part: 'returnState', after: hi } : { part: 'stockSum', after: 0 }", "{ part: 'stockSum', after: 0 }"), (m) => lastChunkOnly(m)],
     ['a negatives statement that ignores branch 2 misses its row', (s) => s.replace('WHERE branch_id IN (SELECT id FROM branches) AND quantity < 0', 'WHERE branch_id IN (SELECT id FROM branches WHERE id < 2) AND quantity < 0'), (m) => sameAnswerAndEnd(m)],
+    ['a chunk end by id arithmetic instead of by existing rows turns gap chunks into empty requests', (s) => s.replace('SELECT MAX(id) AS hi FROM (SELECT id FROM ${table} WHERE id > @after ORDER BY id LIMIT @size)', 'SELECT @after + @size AS hi'), (m) => gaps(m)],
+    ['a rowsRemain that counts the boundary row adds an empty extra request', (s) => s.replace('WHERE id > @hi LIMIT 1', 'WHERE id >= @hi LIMIT 1'), (m) => boundary(m)],
+    ['a returnState answer that says complete: true while a next step exists', (s) => s.replace('complete: next === null, errors: finding.errors, repairs: finding.repairs, saleStatus', 'complete: true, errors: finding.errors, repairs: finding.repairs, saleStatus'), (m) => sameAnswerAndEnd(m)],
+    ['a final answer that says complete: false', (s) => s.replace('complete: next === null, errors: finding.errors, repairs: finding.repairs, stock: finding', 'complete: false, errors: finding.errors, repairs: finding.repairs, stock: finding'), (m) => sameAnswerAndEnd(m)],
     ['a cursor parser that accepts a negative or fractional cursor', (s) => s.replace('/^\\d{1,15}$/', '/^-?[\\d.]{1,15}$/'), (m) => parameters(m)],
   ]
   for (const [name, mutate, check] of mutants) {

@@ -236,6 +236,7 @@ export type IntegrityPartResult = {
   part: IntegrityPart
   after: number
   next: IntegrityCursor | null
+  complete: boolean
   errors: string[]
   repairs: number
   stock?: Finding
@@ -335,14 +336,14 @@ export async function runIntegrityPart(env: Env, cursor: IntegrityCursor, sizes:
   if (cursor.part === 'counts') {
     const stock = await checkNegativeBranchStock(env)
     const costPrices = await checkCostPrices(env, false)
-    return { ...base, next: { part: 'returnState', after: 0 }, errors: [...stock.errors, ...costPrices.errors], repairs: stock.repairs + costPrices.repairs, stock, costPrices, timestamp: new Date().toISOString() }
+    return { ...base, next: { part: 'returnState', after: 0 }, complete: false, errors: [...stock.errors, ...costPrices.errors], repairs: stock.repairs + costPrices.repairs, stock, costPrices, timestamp: new Date().toISOString() }
   }
   if (cursor.part === 'returnState') {
     const { finding, next } = await walkReturnState(env, cursor.after, sizes.salesPerRequest)
-    return { ...base, next, errors: finding.errors, repairs: finding.repairs, saleStatus: finding, timestamp: new Date().toISOString() }
+    return { ...base, next, complete: next === null, errors: finding.errors, repairs: finding.repairs, saleStatus: finding, timestamp: new Date().toISOString() }
   }
   const { finding, next } = await walkStockSum(env, cursor.after, sizes.productsPerRequest)
-  return { ...base, next, errors: finding.errors, repairs: finding.repairs, stock: finding, timestamp: new Date().toISOString() }
+  return { ...base, next, complete: next === null, errors: finding.errors, repairs: finding.repairs, stock: finding, timestamp: new Date().toISOString() }
 }
 
 // The answers of one complete walk, in the order they were read, folded into the answer runDataIntegrityCheck(env, false) gives for the same data.
