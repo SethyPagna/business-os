@@ -162,6 +162,30 @@ async function finish(db, limits, start) {
     assert.equal(next.stopped, 'day_writes', 'a new day starts a new tally and stops at it again')
     assert.ok(next.chunks > 0)
     assert.equal(readState(w.raw).writes.day, new Date(T0 + DAY).toISOString().slice(0, 10))
+    // the day's tally is one number per UTC day: a restart, a mode change, an out-level change or a new epoch on the same day starts no fresh allowance
+    const w3 = F.openWorld('portal', 'hide')
+    const dayCap = 6
+    const spend = tiny({ catalogCardFillFamiliesPerBatch: 5, catalogCardClearRowsPerBatch: 20, catalogCardFillWritesPerVisit: 1e9, catalogCardFillWritesPerDay: dayCap })
+    let sameDay = 0
+    const visitOf = async (offset, options) => { const v = await S.runCatalogCardFill(w3.db, spend, T0 + offset, options); sameDay += v.written; return v }
+    await visitOf(0, { restart: true })
+    const spentTally = readState(w3.raw).writes.n
+    assert.ok(spentTally >= dayCap, 'the first visit spent the day')
+    const afterSpent = sameDay
+    const dayState = readState(w3.raw).writes
+    const refusals = []
+    refusals.push(await visitOf(1000, {}))
+    refusals.push(await visitOf(2000, { restart: true }))
+    F.setMode(w3.raw, 'show'); refusals.push(await visitOf(3000, {}))
+    F.setMode(w3.raw, 'hide'); refusals.push(await visitOf(4000, {}))
+    F.setMode(w3.raw, 'hide_level3'); refusals.push(await visitOf(5000, {}))
+    F.setEpoch(w3.raw, 'epoch-restored'); refusals.push(await visitOf(6000, {}))
+    for (const v of refusals) assert.deepEqual([v.chunks, v.written, v.stopped], [0, 0, 'day_writes'], 'a restart, mode or epoch change on a spent day makes no progress')
+    assert.equal(sameDay, afterSpent, 'no row was written after the day was spent')
+    assert.deepEqual(readState(w3.raw).writes, dayState, 'the tally was carried through every refill of the day')
+    const tomorrow = await S.runCatalogCardFill(w3.db, spend, T0 + DAY, {})
+    assert.ok(tomorrow.chunks > 0 && tomorrow.written > 0, 'the next UTC day starts a fresh tally and makes progress')
+    assert.equal(readState(w3.raw).writes.day, new Date(T0 + DAY).toISOString().slice(0, 10))
     const calls = F.limitsOf(T, 'free', { catalogCardFillFamiliesPerBatch: 3, catalogCardFillWritesPerVisit: 1e9, catalogCardFillWritesPerDay: 1e9 })
     const w2 = F.openWorld('portal', 'hide')
     const visit = await S.runCatalogCardFill(w2.db, calls, T0, { restart: true })

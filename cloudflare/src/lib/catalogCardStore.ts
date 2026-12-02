@@ -289,14 +289,11 @@ export async function runCatalogCardFill(db: CatalogCardDb, limits: CatalogCardL
 
   const base = { epoch, kernel: CATALOG_CARDS_KERNEL, listed: listedOf(mode), outLevel: mode.outLevel } as const
   let stored: CatalogCardCursor = { phase: 'clear', after: null }
-  let dayWrites = 0
-  if (same && !options.restart && state.cursor) {
-    stored = state.cursor
-    dayWrites = state.writes?.day === today ? state.writes.n : 0
-  }
+  const dayWrites = state?.writes?.day === today ? state.writes.n : 0
+  if (same && !options.restart && state.cursor) stored = state.cursor
   let cursor = stored
   if (!(same && !options.restart && state.cursor)) {
-    const begun: CatalogCardState = { ...base, status: 'building', at: nowIso, cursor: stored }
+    const begun: CatalogCardState = { ...base, status: 'building', at: nowIso, cursor: stored, writes: { day: today, n: dayWrites } }
     const start = await db.batch([startStatement(begun, previous, nowIso), outLevelStatement(mode, begun, nowIso), { sql: STORE_LEFT_SQL }])
     out.calls += 1
     if (changesOf(start[0]) < 1) return { ...out, stopped: 'superseded' }
