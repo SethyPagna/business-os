@@ -255,6 +255,41 @@ async function main() {
     assert.ok(isSqlError(busy) && busy.code === 'busy' && busy.retryable === true, '429 was refused before it ran: retryable even for a write')
   })
 
+  await check('fetch is called as a plain function (workerd throws "Illegal invocation" when it is called as a method of another object)', async () => {
+    const seen = []
+    const strictFetch = function plainOnly(url, init) {
+      if (this !== undefined && this !== globalThis) throw new TypeError('Illegal invocation')
+      seen.push(init.method)
+      return Promise.resolve(allOk(3))
+    }
+    const driver = driverOn(strictFetch)
+    const [one, two] = await driver.independent([select(), select()])
+    assert.ok(!isSqlError(one) && !isSqlError(two))
+    await driver.atomic([select()]).then(() => assert.fail('the 3-step answer cannot satisfy a 5-step atomic batch'), () => {})
+    assert.deepEqual(seen, ['POST', 'POST'], 'both modes reached the injected fetch')
+    const method = { fetch: strictFetch }
+    await assert.rejects(Promise.resolve().then(() => method.fetch('x', { method: 'POST' })), /Illegal invocation/, 'control: the fetch used here does throw when called as a method')
+  })
+
+  await check('timeout: every request carries a signal (default 10 s, overridable); a request that ran out of time is outcome_unknown for a write and retryable for a read; a bad value is refused', async () => {
+    assert.equal(lib.LIBSQL_DEFAULT_TIMEOUT_MS, 10000)
+    const signals = []
+    const quick = scripted((body, call) => { signals.push(call.init.signal); return allOk(2) })
+    await driverOn(quick.fetch).independent([select()])
+    assert.ok(signals[0] instanceof AbortSignal && !signals[0].aborted, 'the default timeout is armed')
+    const hang = (url, init) => new Promise((resolve, reject) => {
+      const keepAlive = setInterval(() => {}, 50)
+      init.signal.addEventListener('abort', () => { clearInterval(keepAlive); reject(init.signal.reason) })
+    })
+    const slow = driverOn(hang, { timeoutMs: 15 })
+    const [read, write] = await slow.independent([select(), insert()])
+    assert.ok(isSqlError(read) && read.code === 'network' && read.retryable === true)
+    assert.ok(isSqlError(write) && write.code === 'outcome_unknown' && write.retryable === false)
+    await assert.rejects(slow.atomic([insert()]), (error) => isSqlError(error) && error.code === 'outcome_unknown')
+    await assert.rejects(slow.atomic([select()]), (error) => isSqlError(error) && error.code === 'network' && error.retryable === true)
+    for (const bad of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) assert.throws(() => driverOn(hang, { timeoutMs: bad }), /timeoutMs/)
+  })
+
   await check('which statements count as writes: WITH ... INSERT, PRAGMA and unknown text are writes; SELECT, EXPLAIN and a read-only WITH are reads', async () => {
     const cases = [
       ['SELECT 1', 'read'], ['  select * from t', 'read'], ['EXPLAIN QUERY PLAN SELECT 1', 'read'], ['WITH a AS (SELECT 1) SELECT * FROM a', 'read'],

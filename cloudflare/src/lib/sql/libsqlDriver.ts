@@ -25,8 +25,12 @@ export interface LibsqlConfig {
   fetch: typeof fetch
   /** Only names `servedBy`. */
   location?: string
+  /** How long one request may take before it is given up as dropped. Default `LIBSQL_DEFAULT_TIMEOUT_MS`; a request that ran out of time is `outcome_unknown` for a write and a retryable `network` error for a read. */
   timeoutMs?: number
 }
+
+/** Ten seconds: far above a Singapore round trip plus the largest chunked write the app sends, and well under the Worker's own request budget, so a hung connection is cut off instead of holding the request. */
+export const LIBSQL_DEFAULT_TIMEOUT_MS = 10_000
 
 // This driver never retries: `retryable` and `code` tell lib/db.ts what it may repeat, as with the D1 driver.
 const QUOTA_BODY = /\bblocked\b|quota|exceeded .*(?:rows|reads|writes|storage)/i
@@ -71,7 +75,9 @@ const sameFailure = (error: SqlError): Failure => ({ forWrite: error, forRead: e
 type Sent = { ok: HranaPipelineResponse } | { failed: Failure }
 
 export function createLibsqlDriver(config: LibsqlConfig): SqlDriver {
-  const { authToken, location = 'unknown' } = config
+  const { authToken, location = 'unknown', timeoutMs = LIBSQL_DEFAULT_TIMEOUT_MS } = config
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error('libsql timeoutMs must be a positive number of milliseconds')
+  const doFetch = config.fetch
   const base = config.url.replace(/^libsql:\/\//i, 'https://').replace(/\/+$/, '')
   if (!/^https?:\/\//i.test(base)) throw new Error('libsql url must start with libsql://, https:// or http://')
   const secrets = [authToken, config.url, base, base.replace(/^https?:\/\//i, '')].filter((secret) => secret.length > 0)
@@ -111,11 +117,11 @@ export function createLibsqlDriver(config: LibsqlConfig): SqlDriver {
     const body = pipelineBody(requests)
     let response: Response
     try {
-      response = await config.fetch(endpoint, {
+      response = await doFetch(endpoint, {
         method: 'POST',
         headers: { authorization: `Bearer ${authToken}`, 'content-type': 'application/json' },
         body: JSON.stringify(body),
-        signal: config.timeoutMs === undefined ? undefined : AbortSignal.timeout(config.timeoutMs),
+        signal: AbortSignal.timeout(timeoutMs),
       })
     } catch (error) {
       return { failed: dropped(error instanceof Error ? error.name : 'fetch failed') }
