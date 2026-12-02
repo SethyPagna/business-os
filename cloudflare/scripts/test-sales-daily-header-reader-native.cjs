@@ -11,7 +11,8 @@
 // and the both-day live. The reader's precision label never reaches the six figures (two equivalent mutants are asserted to stay equal); a canonical-only window losing a sum is red.
 // The header's sale_count / cancelled_count are also tied to a plain SQL count of the sales of every window.
 // Mutants (a scratch copy of the reader, never the tree): a remainder dropped; today read from the store; the readable rule removed; a fallback that still returns stored
-// figures; the gate ignored; the live-days cap ignored; the switch ignored. Each must be red.
+// figures; the gate ignored; the live-days cap ignored; the switch ignored; the all-live rule dropped; the live days not read (a stored-only answer). Today / a dirty day read from the store
+// AND computed live (counted twice) are the 'today read from the store' and 'readable rule removed' mutants. Each must be red.
 // Run (from cloudflare/): node scripts/test-sales-daily-header-reader-native.cjs
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -153,10 +154,11 @@ const readers = {
   'readable rule removed': mutant('readable rule removed', [[READABLE, '']]),
   'fallback returns stored figures': mutant('fallback returns figures', [['const fallback = (reason: string, liveDays = 0): null => { note(env, \'fallback\', reason, liveDays); return null }', "const fallback = (reason: string, liveDays = 0): null => { note(env, 'fallback', reason, liveDays); return { revenue_usd: 0, pending_revenue_usd: 0, revenue_without_not_paid_usd: 0, not_paid_owed_usd: 0, sale_count: 0, cancelled_count: 0 } as never }"]]),
   'gate ignored': mutant('gate ignored', [["if (!(await salesDailyRowReadsOpen(db))) return fallback('gate')", '']]),
+  'all-live rule dropped': mutant('all-live dropped', [["if (from === today && to === today) return fallback('all-live', 1)", ''], ["if (days.length === dayCount(from, to)) return fallback('all-live', days.length)", '']]),
+  'live days not read': mutant('live days not read', [['for (const run of runs) buckets.push(', 'for (const run of []) buckets.push(']]),
   'live-days cap ignored': mutant('cap ignored', [["if (liveDays.size > limits.salesDailyLiveDirtyDaysMax) return fallback('live-days', liveDays.size)", '']]),
   'current-precision window loses its recognized sum': mutant('v1 window loses recognized', [["const money = Object.fromEntries(REPORT_EXACT_KEYS.map((key, index) => [key, sums[index].text()]))", "const onlyCurrent = count(total[`a${(MONEY_COLUMNS as readonly string[]).indexOf('legacy_n')}`]) === 0\n  const money = Object.fromEntries(REPORT_EXACT_KEYS.map((key, index) => [key, onlyCurrent && key === 'recognizedNet' ? '0' : sums[index].text()]))"]]),
-  'precision mode ignores a live legacy day': mutant('mode ignores live legacy', [["stored.legacy + folded.legacy === 0 ? 'canonical_v1'", "stored.legacy === 0 ? 'canonical_v1'"]]),
-  'precision mode never canonical': mutant('mode never canonical', [["stored.legacy + folded.legacy === 0 ? 'canonical_v1' : 'exact_recorded'", "'exact_recorded'"]]),
+  'precision mode never canonical': mutant('mode never canonical', [["stored.legacy === 0 ? 'canonical_v1' : 'exact_recorded'", "'exact_recorded'"]]),
   'switch ignored': mutant('switch ignored', [['if (!(await readSwitch(env, SALES_DAILY_SWITCH))) return null', '']]),
 }
 
@@ -194,11 +196,14 @@ function expected(win, st) {
   const live = new Set(st.unreadable.filter(inside))
   if (inside(TODAY)) live.add(TODAY)
   if (live.size > st.limit) return `fallback/live-days/${live.size}`
-  if (st.refused.some(inside)) return `fallback/refused-day/${live.size}`
+  if (win.from === TODAY && win.to === TODAY) return 'fallback/all-live/1'
+  const span = Math.round((Date.parse(`${win.to}T00:00:00Z`) - Date.parse(`${win.from}T00:00:00Z`)) / 86_400_000) + 1
+  if (live.size === span) return `fallback/all-live/${live.size}`
+  if (st.refused.some(inside)) return 'fallback/error/0'
   return `stored/ok/${live.size}`
 }
 
-const tally = { cases: 0, stored: 0, fallback: 0, none: 0 }
+const tally = { cases: 0, stored: 0, fallback: 0, none: 0, allLive: 0 }
 async function matrix(label, st) {
   const failures = Object.fromEntries(Object.keys(readers).map((name) => [name, []]))
   for (const win of WINDOWS) for (const withClock of [true, false]) {
@@ -212,7 +217,7 @@ async function matrix(label, st) {
       else if (got.how !== want) failures[name].push(`${where}: answered ${got.how}, expected ${want}`)
       if (name === 'real') {
         tally.cases += 1
-        if (got.how.startsWith('stored')) tally.stored += 1; else if (got.how === 'none') tally.none += 1; else tally.fallback += 1
+        if (got.how.startsWith('stored')) tally.stored += 1; else if (got.how === 'none') tally.none += 1; else if (got.how.startsWith('fallback/all-live')) tally.allLive += 1; else tally.fallback += 1
       }
     }
   }
@@ -359,7 +364,7 @@ const futureCount = (sql, params) => raw.prepare(sql).get(params).n
   await state('restored', {})
 
   // precision_mode reaches only the report's diagnostic, never one of the header's six figures: these two mutants are equivalent here, and the test says so instead of pretending
-  for (const name of ['precision mode ignores a live legacy day', 'precision mode never canonical']) {
+  for (const name of ['precision mode never canonical']) {
     assert.deepEqual(allFailures[name], [], `${name}: the header's figures do not depend on the precision mode label`)
     console.log(`SAME mutant "${name}": 0 cases differ (the header does not carry the precision mode)`)
   }
@@ -368,9 +373,9 @@ const futureCount = (sql, params) => raw.prepare(sql).get(params).n
     assert.ok(list.length > 0, `MUTANT NOT CAUGHT: ${name}`)
     console.log(`RED  mutant "${name}": ${list.length} cases red, first: ${list[0].slice(0, 150)}`)
   }
-  assert.ok(tally.stored >= 200 && tally.fallback >= 20 && tally.none >= 20, `positive controls: stored ${tally.stored}, fallback ${tally.fallback}, none ${tally.none}`)
+  assert.ok(tally.stored >= 200 && tally.fallback >= 20 && tally.none >= 20 && tally.allLive >= 10, `positive controls: stored ${tally.stored}, fallback ${tally.fallback}, all-live ${tally.allLive}, none ${tally.none}`)
   const precisionDays = raw.prepare("SELECT SUM(legacy > 0 AND current = 0) legacyOnly, SUM(current > 0 AND legacy = 0) currentOnly, SUM(legacy > 0 AND current > 0) both FROM (SELECT SUM(money_precision_version = 0) legacy, SUM(money_precision_version = 1) current FROM sales GROUP BY date(created_at, '+7 hours'))").get()
   assert.ok(precisionDays.legacyOnly > 0 && precisionDays.currentOnly > 0 && precisionDays.both > 0, 'the fixture holds days of each kind')
   console.log(`days by precision: ${precisionDays.legacyOnly} legacy only, ${precisionDays.currentOnly} current only, ${precisionDays.both} both`)
-  console.log(`${passed} checks passed; ${tally.cases} request x state cases compared with 0 differences: ${tally.stored} answered from stored rows, ${tally.fallback} fell back, ${tally.none} are shapes the reader never takes (no dates)`)
+  console.log(`${passed} checks passed; ${tally.cases} request x state cases compared with 0 differences: ${tally.stored} answered from stored rows, ${tally.fallback} fell back, ${tally.allLive} fell back as all-live, ${tally.none} are shapes the reader never takes (no dates)`)
 })().catch((error) => { console.error(error); process.exit(1) })

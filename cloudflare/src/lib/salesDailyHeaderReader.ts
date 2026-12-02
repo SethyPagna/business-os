@@ -4,17 +4,17 @@ import { businessToday } from './businessDateWindow'
 import { getDb } from './db'
 import { getPlanLimits } from './planTier'
 import { readSwitch } from './readSwitches'
-import { REPORT_EXACT_KEYS, type SalesHeaderTotals } from './salesAnalytics'
+import { REPORT_EXACT_KEYS, readSalesHeaderExactBucket, type ReportExactBucket, type SalesHeaderTotals } from './salesAnalytics'
 import { getSalesDailyKernel } from './salesDailyKernel'
 import { COUNT_KEYS, foldStoredDays, storedTotals, type FoldedWindow } from './salesDailyPayload'
 import { SALES_DAILY_ROW_COLUMNS } from './salesDailyRows'
 import { salesDailyRowReadsOpen, salesDayRowsReadable } from './salesDailyRowStore'
-import { SALES_DAILY_KERNEL_VERSION, SALES_DAILY_SWITCH, SalesDailyExactSum, isSalesDailyDate, sumFractionTexts, type SalesDailyPayload } from './salesDailyTotals'
+import { SALES_DAILY_KERNEL_VERSION, SALES_DAILY_SWITCH, SalesDailyExactSum, exactToText, isSalesDailyDate, sumFractionTexts } from './salesDailyTotals'
 
 // The Sales screen's header strip (GET /api/sales/stats) read from the stored days (migration 0333) instead of the raw sales. It answers ONLY when it is certain and returns null otherwise,
 // and the route then runs today's reader for the whole request (no figure of a failed attempt is ever used). Certain means: the switch `sales_daily` is on, the window is two plain dates
 // (no list filter, no clock range other than the screen's whole day 00:00-23:59), the global gate is open, the kernel is the current version, at most salesDailyLiveDirtyDaysMax days of the window must be computed live (today,
-// every past day that is dirty, claimed, refused, of an old kernel or epoch), every live day is computed by the kernel without a refusal, no stored day moved while the request ran,
+// every past day that is dirty, claimed, refused, of an old kernel or epoch), the window is not ALL live (then today's reader answers: 'all-live'), the live days are read by the header's own exact money bucket (readSalesHeaderExactBucket, never the kernel payload), no stored day moved while the request ran,
 // and no sum left what a 64-bit integer holds. Today is never read from the store.
 //
 // Exactness: the stored money is q = floor(value x 10^4) plus an exact remainder rn/rd. SQL adds the q of every readable day (as TEXT, so a sum past 2^53 is not rounded by the driver) and the
@@ -82,11 +82,12 @@ function storedSums(rows: Row[]): { money: Record<string, string>; counts: Recor
 }
 
 const dayAfter = (day: string): string => new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)
-function runsOf(days: string[]): number {
-  let runs = 0
-  days.forEach((day, index) => { if (index === 0 || dayAfter(days[index - 1]) !== day) runs += 1 })
+function runsOf(days: string[]): string[][] {
+  const runs: string[][] = []
+  days.forEach((day, index) => { if (index === 0 || dayAfter(days[index - 1]) !== day) runs.push([day]); else runs[runs.length - 1].push(day) })
   return runs
 }
+const dayCount = (from: string, to: string): number => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1
 
 export type HeaderWindow = { startDate?: string | null; endDate?: string | null; startTime?: string | null; endTime?: string | null }
 
@@ -113,6 +114,7 @@ export async function readStoredSalesHeaderTotals(env: Env, window: HeaderWindow
     if (!kernel || kernel.version !== SALES_DAILY_KERNEL_VERSION) return fallback('kernel')
     const limits = getPlanLimits(env)
     const today = businessToday(nowMs)
+    if (from === today && to === today) return fallback('all-live', 1)
     const statement = salesHeaderStoredStatement(from, to, today)
     const first = await db.prepare(statement.sql).all<Row>(statement.params)
     const liveDays = new Set<string>()
@@ -120,27 +122,21 @@ export async function readStoredSalesHeaderTotals(env: Env, window: HeaderWindow
     for (const row of first) if (row.k === 'd' && (Number(row.a3) !== 1 || live(String(row.a0), today)) && String(row.a0) >= from && String(row.a0) <= to) liveDays.add(String(row.a0))
     if (liveDays.size > limits.salesDailyLiveDirtyDaysMax) return fallback('live-days', liveDays.size)
     const days = [...liveDays].sort()
-    if (3 + runsOf(days) * limits.salesDailyKernelQueriesPerDay > limits.d1QueriesPerInvocation) return fallback('calls', days.length)
+    if (days.length === dayCount(from, to)) return fallback('all-live', days.length)
+    const runs = runsOf(days)
+    if (3 + runs.length * limits.salesDailyKernelQueriesPerDay > limits.d1QueriesPerInvocation) return fallback('calls', days.length)
     const stored = storedSums(first)
-    const payloads: Array<readonly [string, SalesDailyPayload]> = []
-    if (days.length) {
-      const computed = await kernel.computeDays(env, days)
-      for (const day of days) {
-        const result = computed.get(day)
-        if (!result || result.refusal) return fallback(result ? 'refused-day' : 'kernel-incomplete', days.length)
-        payloads.push([day, result.payload])
-      }
-    }
+    const buckets: ReportExactBucket[] = []
+    for (const run of runs) buckets.push(await readSalesHeaderExactBucket(env, { startDate: run[0], endDate: run[run.length - 1] }))
     const check = salesHeaderDaysStatement(from, to)
     const second = await db.prepare(check.sql).all<Row>(check.params)
     if (dayRowsOf(second) !== dayRowsOf(first)) return fallback('moved', days.length)
-    const folded = foldStoredDays(payloads)
     const merged: FoldedWindow = {
-      ...folded,
-      money: Object.fromEntries(REPORT_EXACT_KEYS.map((key) => [key, sumFractionTexts([stored.money[key], folded.money[key]])])),
-      counts: Object.fromEntries(COUNT_KEYS.map((key) => [key, stored.counts[key] + folded.counts[key]])),
-      rows: stored.rows + folded.rows, legacy: stored.legacy + folded.legacy, psc: stored.psc + folded.psc,
-      precision_mode: stored.legacy + folded.legacy === 0 ? 'canonical_v1' : 'exact_recorded',
+      ...foldStoredDays([]),
+      money: Object.fromEntries(REPORT_EXACT_KEYS.map((key) => [key, sumFractionTexts([stored.money[key], ...buckets.map((bucket) => exactToText(bucket.money[key]))])])),
+      counts: Object.fromEntries(COUNT_KEYS.map((key) => [key, stored.counts[key] + buckets.reduce((sum, bucket) => sum + bucket[key], 0)])),
+      rows: stored.rows, legacy: stored.legacy, psc: stored.psc,
+      precision_mode: stored.legacy === 0 ? 'canonical_v1' : 'exact_recorded',
     }
     const totals = storedTotals(merged)
     note(env, 'stored', 'ok', days.length)
