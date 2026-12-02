@@ -135,6 +135,27 @@ check('a key no pattern reads back still regroups by its exact key (a plan, the 
   assert.equal(kernel.stockInSessionPageQuery([]), null)
 })
 
+const bound = (sql) => (sql.match(/@\w+/g) || []).length
+for (const size of [20, 50, 100]) {
+  check(`a page of ${size} keys, legacy keys with a colon in the supplier among them, binds at most 100 parameters (D1's limit; each @name occurrence is one)`, () => {
+    const keys = []
+    for (let n = 0; n < size; n += 1) keys.push(n % 3 === 0 ? `legacy:2026-09-28 08:00:00 +0700:7:1:foo:bar co${n}` : n % 3 === 1 ? `legacy::7:1:other${n}` : `session:${1000 + n}`)
+    const plan = kernel.stockInSessionPageQuery(keys)
+    assert.ok(plan)
+    assert.ok(bound(plan.groupedSql) <= 100, `${bound(plan.groupedSql)} bound at ${size} keys`)
+    assert.deepEqual(Object.keys(plan.params).sort(), ['dates', 'keys', 'refs'])
+    db.prepare(plan.groupedSql).bind(plan.params).all()
+    console.log(`     ${size} keys: ${bound(plan.groupedSql)} bound parameters`)
+  })
+}
+
+check('the grouped read by a page of keys seeks the receipt index and the key list is read once per use, not scanned per line', () => {
+  const plan = kernel.stockInSessionPageQuery(['session:10', 'session:20', 'legacy::7:1:x'])
+  const detail = db.prepare(`EXPLAIN QUERY PLAN ${plan.groupedSql}`).bind(plan.params).all().map((r) => r.detail).join(' | ')
+  assert.match(detail, /SEARCH m USING (COVERING )?INDEX idx_inventory_movements_receipt_key|SEARCH m USING INDEX idx_inventory_movements_(created|reference)/, detail)
+  assert.doesNotMatch(detail, /SCAN m(?! USING)/, detail)
+})
+
 check('the key read names the receipt index and reads receipt lines only: the plan has no scan of the movements table by anything else', () => {
   const plan = db.prepare(`EXPLAIN QUERY PLAN ${kernel.stockInSessionKeyPageSql()}`).all().map((r) => r.detail).join(' | ')
   assert.match(plan, /SCAN m USING (COVERING )?INDEX idx_inventory_movements_receipt_key/, plan)
