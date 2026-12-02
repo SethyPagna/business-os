@@ -31,7 +31,7 @@ import { buildInClause, chunkForBinding, selectInChunks } from '../lib/sqlBindin
 import { readStockLedgerKeyset } from '../lib/stockLedgerKeyset'
 import { attachBeforeQty, buildStockLedgerQuery, decodeStockLedgerCursor, ledgerLeanTotals, loadMovementStockBalances, movementBalanceFields, type MovementStockBalance, type StockLedgerView } from '../lib/stockLedgerQuery'
 import { laterOpenSets, type LaterOpenSet } from '../lib/stockRevertEffect'
-import { buildStockInSessionListQuery, parseStockInSessionKey, stockInSessionLineParams, stockInSessionLinesSql, STOCK_RECEIPT_TYPE_SQL } from '../lib/stockInSessionsQuery'
+import { buildStockInSessionListQuery, parseStockInSessionKey, stockInSessionKeyCountSql, stockInSessionKeyPageSql, stockInSessionLineParams, stockInSessionLinesSql, stockInSessionPageQuery, STOCK_RECEIPT_TYPE_SQL } from '../lib/stockInSessionsQuery'
 import { getProductSalesBreakdown, productLedgerGroups } from '../lib/productSalesLedger'
 import { businessToday, localRangeClockError, localDateExpr, localMonthExpr } from '../lib/businessDateWindow'
 import { isPublicImageFormat, UNSUPPORTED_IMAGE_MESSAGE, validateUploadedBuffer, type DetectedUploadFormat } from '../lib/uploadSecurity'
@@ -2253,15 +2253,34 @@ app.get('/stock-in-sessions', async (c) => {
   // reads. A window count keeps the page and its total in one bounded query.
   // The rare stale/out-of-range page is the only case that needs a fallback
   // count because OFFSET can legitimately return no row from which to read it.
-  const sessions = await db.prepare(`
-    SELECT grouped.*, COUNT(*) OVER () AS total
-    FROM (${groupedSql}) grouped
-    ORDER BY created_at DESC, session_key DESC
-    LIMIT @limit OFFSET @offset
-  `).all<Record<string, unknown>>({ ...params, limit: pageSize, offset: (page - 1) * pageSize })
+  const paging = { limit: pageSize, offset: (page - 1) * pageSize }
+  const searching = Boolean(String(c.req.query('search') || '').trim())
+  let sessions: Record<string, unknown>[] | null = null
+  if (!searching) {
+    // No search: the page's keys and the total come from a narrow read, and only those sessions are grouped with their full lines.
+    const keys = await db.prepare(stockInSessionKeyPageSql()).all<{ session_key: string; total: number }>(paging)
+    const plan = keys.length ? stockInSessionPageQuery(keys.map((key) => key.session_key)) : null
+    if (plan) {
+      const grouped = await db.prepare(plan.groupedSql).all<Record<string, unknown>>(plan.params)
+      const byKey = new Map(grouped.map((row) => [String(row.session_key), row]))
+      if (byKey.size === keys.length && keys.every((key) => byKey.has(key.session_key))) {
+        sessions = keys.map((key) => ({ ...byKey.get(key.session_key), total: key.total }))
+      }
+    } else if (!keys.length) {
+      sessions = []
+    }
+  }
+  if (!sessions) {
+    sessions = await db.prepare(`
+      SELECT grouped.*, COUNT(*) OVER () AS total
+      FROM (${groupedSql}) grouped
+      ORDER BY created_at DESC, session_key DESC
+      LIMIT @limit OFFSET @offset
+    `).all<Record<string, unknown>>({ ...params, ...paging })
+  }
   const countRow = sessions.length || page <= 1
     ? null
-    : await db.prepare(`SELECT COUNT(*) AS total FROM (${groupedSql}) grouped`).get<{ total: number }>(params)
+    : await db.prepare(searching ? `SELECT COUNT(*) AS total FROM (${groupedSql}) grouped` : stockInSessionKeyCountSql()).get<{ total: number }>(searching ? params : {})
   const total = sessions.length ? Number(sessions[0]?.total) || 0 : Number(countRow?.total) || 0
   return c.json({ sessions, total, page, pageSize, totalPages: Math.max(1, Math.ceil(total / pageSize)) })
 })
