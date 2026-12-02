@@ -379,7 +379,7 @@ const GROUPS_SQL = (where) => `
     assert.ok(contactsSource.includes(`app.get('/suppliers/reports/stock-in-invoice-lines'`), 'the lines endpoint exists under /suppliers/*')
     assert.ok(/GROUP BY k\.supplier_key, k\.received_day/.test(contactsSource), 'the route groups by supplier + received day')
     assert.ok(/invoices_without_branch/.test(contactsSource), 'the branch filter reports what it cannot see')
-    assert.ok(/received_day <> '' AND t\.received_day >=/.test(contactsSource.replace(/t\.received_day <> ''/g, "received_day <> ''")) || /received_day <> ''/.test(contactsSource), 'date bounds exclude the no-date group')
+    assert.ok(contactsSource.includes('lotConditions.push("pb.received_at >= @from")') && contactsSource.includes("pb.received_at <> '' AND pb.received_at <= @to"), 'date bounds exclude the no-date group')
     const receiveSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'productBatches.ts'), 'utf8')
     // The fill-if-NULL clause sits in the ELSE of a CASE since P3-L1 (a lot
     // whose receipts were all reverted adopts the new receipt's branch); the

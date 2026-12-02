@@ -2412,7 +2412,7 @@ app.get('/suppliers/:id/purchases', async (c) => {
   // P3-10: the Start->End range the purchases float sends. `received_at` holds
   // the operator's recorded receive DATE, not a UTC timestamp, so it is bounded
   // by plain day-string comparison exactly the way the stock-in invoice report
-  // does it (stockInReportFilters below) -- localDateAtOrAfter() would shift a
+  // does it (stockInGroupCtes below) -- localDateAtOrAfter() would shift a
   // bare date by the business timezone and drop the edge day. A bound also
   // requires a recorded date, so a filtered window never silently counts lots
   // that have no receive date at all; with no range set the endpoint still
@@ -2544,30 +2544,6 @@ const STOCK_IN_REPORT_SOURCE = `
   )
   AND (pb.received_quantity IS NULL OR pb.received_quantity > 0 OR COALESCE(pb.received_cost_usd, 0) > 0)
 `
-
-// Builds the WHERE clause + params both endpoints share. A date bound also
-// requires a recorded date -- a range filter that quietly matched no-date
-// rows would misreport; those rows stay reachable with no date filter set
-// (their group shows as "no date recorded").
-function stockInReportFilters(query: Record<string, string | undefined>): { where: string; params: Record<string, unknown> } {
-  const conditions: string[] = []
-  const params: Record<string, unknown> = {}
-  const branchId = Number(query.branch_id)
-  if (Number.isFinite(branchId) && branchId > 0) {
-    conditions.push('t.received_branch_id = @branchId')
-    params.branchId = branchId
-  }
-  const supplierKey = String(query.supplier || '').trim()
-  if (supplierKey && supplierKey !== 'all') {
-    conditions.push('t.supplier_key = @supplierKey')
-    params.supplierKey = supplierKey
-  }
-  const from = String(query.from || '').slice(0, 10)
-  const to = String(query.to || '').slice(0, 10)
-  if (from) { conditions.push("t.received_day <> '' AND t.received_day >= @from"); params.from = from }
-  if (to) { conditions.push("t.received_day <> '' AND t.received_day <= @to"); params.to = to }
-  return { where: conditions.length ? `WHERE ${conditions.join(' AND ')}` : '', params }
-}
 
 // The invoice-group read aggregates the window's lots ONCE (by day, raw supplier columns and branch) and resolves the supplier
 // per group, not per lot: page, count and totals then read a few hundred groups instead of rebuilding STOCK_IN_REPORT_SOURCE
