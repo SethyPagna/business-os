@@ -665,7 +665,7 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   salesDailyRecomputeDaysPerRun: 3,
   salesDailyReconcileRecentDays: 7,
   salesDailyReconcileOlderDaysPerRun: 10,
-  salesDailyLiveDirtyDaysMax: 31,
+  salesDailyLiveDirtyDaysMax: 6,
   salesDailyReconcileMinIntervalSeconds: 20 * 60 * 60,
   salesDailyAlertListedDays: 3,
   salesDailyRebuildMaxDays: 1000,

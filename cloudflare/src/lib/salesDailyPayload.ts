@@ -25,10 +25,11 @@ import { SALES_DAILY_PAYLOAD_VERSION, SalesDailyExactSum, exactToText, isCanonic
 //            without a cost), sc (distinct sales), n0 = [lowest line id, its name], nl = [highest sale id with a name, that name]
 // psc sits in the branch (not beside `branches`) because a payload accepts no other top-level key and a branch-filtered window needs the branch's own count.
 
-const COUNT_KEYS = ['tx', 'pendingTx', 'deliveryActualCount', 'deliverySaleCount', 'cancelledTx', 'unvaluedTx', 'missingCostLines', 'knownCostLines'] as const
-type CountKey = typeof COUNT_KEYS[number]
+export const COUNT_KEYS = ['tx', 'pendingTx', 'deliveryActualCount', 'deliverySaleCount', 'cancelledTx', 'unvaluedTx', 'missingCostLines', 'knownCostLines'] as const
+export type CountKey = typeof COUNT_KEYS[number]
 const DIMENSIONS = [['pay', 'payment_method'], ['br', 'branch'], ['hr', 'hour'], ['cu', 'customer']] as const
-type Dimension = typeof DIMENSIONS[number][0]
+export type Dimension = typeof DIMENSIONS[number][0]
+export const STORED_DIMENSIONS: readonly Dimension[] = DIMENSIONS.map(([key]) => key)
 
 /** Business date (UTC+7) of a stored created_at, the JS mirror of the trigger's COALESCE(date(created_at,'+7 hours'),''): NULL or unreadable -> '', never a throw. */
 export function salesDailyBusinessDay(createdAt: unknown): string {
