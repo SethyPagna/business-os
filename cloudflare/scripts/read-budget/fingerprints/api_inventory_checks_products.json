@@ -581,7 +581,7 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "ae8398b83673",
+   "b3bdf9c085a7",
    "B| WITH __open AS MATERIALIZED (SELECT DISTINCT i.product_id FROM inventory_check_sessions s INDEXED BY invent"
   ],
   [
@@ -649,7 +649,7 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "62ebf69e67f8",
+   "38d517ceaa42",
    "B| WITH __open AS MATERIALIZED (SELECT DISTINCT i.product_id FROM inventory_check_sessions s INDEXED BY invent"
   ],
   [
@@ -683,7 +683,7 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "966a78d040f7",
+   "3e104d0cc5bf",
    "B| WITH __open AS MATERIALIZED (SELECT DISTINCT i.product_id FROM inventory_check_sessions s INDEXED BY invent"
   ],
   [
@@ -917,6 +917,142 @@
   [
    "2899beee0eee",
    "B| WITH chk_items AS MATERIALIZED (SELECT i.product_id,i.state,i.updated_at,i.session_id, CASE WHEN i.state='u"
+  ],
+  [
+   "97b980db705a",
+   "B| SELECT (SELECT json_group_array(json_object('id',id,'name',name)) FROM branches WHERE is_active=1) AS branc"
+  ],
+  [
+   "3d0de332b3d9",
+   "SELECT u.id,u.username,u.name,u.organization_id,u.role_id,u.permissions,u.is_active, r.code AS role_code,r.per"
+  ]
+ ],
+ "inventory-checks-products-ic-simple-past-the-end-name": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "3d0de332b3d9",
+   "SELECT u.id,u.username,u.name,u.organization_id,u.role_id,u.permissions,u.is_active, r.code AS role_code,r.per"
+  ],
+  [
+   "603e70996cd2",
+   "SELECT key, value FROM settings WHERE key IN (?,?,?)"
+  ],
+  [
+   "d5316e2ce4ea",
+   "B| SELECT flags.*,CASE WHEN ?1=1 AND flags.epoch_present=1 AND flags.epoch IS ?2 AND flags.maintenance_present"
+  ],
+  [
+   "77653a3cb555",
+   "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
+  ],
+  [
+   "b3bdf9c085a7",
+   "B| WITH __open AS MATERIALIZED (SELECT DISTINCT i.product_id FROM inventory_check_sessions s INDEXED BY invent"
+  ],
+  [
+   "97b980db705a",
+   "B| SELECT (SELECT json_group_array(json_object('id',id,'name',name)) FROM branches WHERE is_active=1) AS branc"
+  ],
+  [
+   "3d0de332b3d9",
+   "SELECT u.id,u.username,u.name,u.organization_id,u.role_id,u.permissions,u.is_active, r.code AS role_code,r.per"
+  ]
+ ],
+ "inventory-checks-products-ic-simple-past-the-end-stock-sort": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "3d0de332b3d9",
+   "SELECT u.id,u.username,u.name,u.organization_id,u.role_id,u.permissions,u.is_active, r.code AS role_code,r.per"
+  ],
+  [
+   "603e70996cd2",
+   "SELECT key, value FROM settings WHERE key IN (?,?,?)"
+  ],
+  [
+   "d5316e2ce4ea",
+   "B| SELECT flags.*,CASE WHEN ?1=1 AND flags.epoch_present=1 AND flags.epoch IS ?2 AND flags.maintenance_present"
+  ],
+  [
+   "77653a3cb555",
+   "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
+  ],
+  [
+   "3e104d0cc5bf",
+   "B| WITH __open AS MATERIALIZED (SELECT DISTINCT i.product_id FROM inventory_check_sessions s INDEXED BY invent"
+  ],
+  [
+   "97b980db705a",
+   "B| SELECT (SELECT json_group_array(json_object('id',id,'name',name)) FROM branches WHERE is_active=1) AS branc"
+  ],
+  [
+   "3d0de332b3d9",
+   "SELECT u.id,u.username,u.name,u.organization_id,u.role_id,u.permissions,u.is_active, r.code AS role_code,r.per"
+  ]
+ ],
+ "inventory-checks-products-ic-simple-past-the-end-search": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "3d0de332b3d9",
+   "SELECT u.id,u.username,u.name,u.organization_id,u.role_id,u.permissions,u.is_active, r.code AS role_code,r.per"
+  ],
+  [
+   "603e70996cd2",
+   "SELECT key, value FROM settings WHERE key IN (?,?,?)"
+  ],
+  [
+   "d5316e2ce4ea",
+   "B| SELECT flags.*,CASE WHEN ?1=1 AND flags.epoch_present=1 AND flags.epoch IS ?2 AND flags.maintenance_present"
+  ],
+  [
+   "77653a3cb555",
+   "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
+  ],
+  [
+   "38d517ceaa42",
+   "B| WITH __open AS MATERIALIZED (SELECT DISTINCT i.product_id FROM inventory_check_sessions s INDEXED BY invent"
+  ],
+  [
+   "97b980db705a",
+   "B| SELECT (SELECT json_group_array(json_object('id',id,'name',name)) FROM branches WHERE is_active=1) AS branc"
+  ],
+  [
+   "3d0de332b3d9",
+   "SELECT u.id,u.username,u.name,u.organization_id,u.role_id,u.permissions,u.is_active, r.code AS role_code,r.per"
+  ]
+ ],
+ "inventory-checks-products-ic-simple-last-page-name-with-summary": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "3d0de332b3d9",
+   "SELECT u.id,u.username,u.name,u.organization_id,u.role_id,u.permissions,u.is_active, r.code AS role_code,r.per"
+  ],
+  [
+   "603e70996cd2",
+   "SELECT key, value FROM settings WHERE key IN (?,?,?)"
+  ],
+  [
+   "d5316e2ce4ea",
+   "B| SELECT flags.*,CASE WHEN ?1=1 AND flags.epoch_present=1 AND flags.epoch IS ?2 AND flags.maintenance_present"
+  ],
+  [
+   "77653a3cb555",
+   "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
+  ],
+  [
+   "b3bdf9c085a7",
+   "B| WITH __open AS MATERIALIZED (SELECT DISTINCT i.product_id FROM inventory_check_sessions s INDEXED BY invent"
   ],
   [
    "97b980db705a",

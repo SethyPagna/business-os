@@ -537,9 +537,10 @@ export async function paginateProductFamilies<T = Record<string, unknown>>(
     const rail = typeof railJson === 'string'
       ? (JSON.parse(railJson) as Array<{ value: string; count: number }>).sort((a, b) => (a.value.codePointAt(0) ?? 0) - (b.value.codePointAt(0) ?? 0))
       : undefined
-    if (Number(rows[0]?.__past_end) === 1) rows = []
-    // An empty first page means no family at all; any later empty page only says the page is past the end.
-    if (!rows.length && page > 1 && total === 0) {
+    const answeredPastEnd = Number(rows[0]?.__past_end) === 1
+    if (answeredPastEnd) rows = []
+    // An empty first page means no family at all; any later empty page only says the page is past the end. A statement that answered the past-end page itself carries the total (also 0).
+    if (!rows.length && page > 1 && total === 0 && !answeredPastEnd) {
       const counted = await db.prepare(`${countCtes} SELECT COUNT(*) AS count FROM families`).get<{ count?: number }>(params)
       total = Number(counted?.count) || 0
     }
