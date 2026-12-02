@@ -6,6 +6,8 @@
 //   B: 400,000 units plus 200,000 held in branch 1 plus a held lot of no branch (unallocated_damaged: verified NULL in every branch); X: 500,000 units, nothing wrong.
 //        B ranks first only because its held units count (600,000 against X's 500,000).
 //   C: 3 units (low) with lots above them (verified NULL); C2: same name, 100,000 units (not low): a sibling that must not show on a low-stock page.
+// A, B, X and the C pair each get a name no other product has: a family ranks by the SUM of its rows, so a seed twin sharing a name would add its units to the family
+// (the seed names repeat, and B's family once took C's and C2's 100,003 units, which hid the held-units mutant).
 // Before the writes the same requests give the ordinary answers (the positive control: the fixture is what moves them).
 //
 // Run: node scripts/test-inventory-check-stock-plain-rank-native.cjs
@@ -40,7 +42,8 @@ async function main() {
     assert.equal(withLot.length + others.length, 5, 'the world has the products the fixture needs')
     const [A, C] = withLot, [B, X, C2] = others
     const aUrl = `${BASE}&stockState=out_of_stock&query=${encodeURIComponent(A.barcode)}`
-    const cUrl = name => `${BASE}&stockState=low_stock&query=${encodeURIComponent(name)}`
+    const CNAME = 'pin c'
+    const cUrl = `${BASE}&stockState=low_stock&query=${encodeURIComponent(CNAME)}`
     const desc = `${BASE}&sortBy=stock&sortDirection=desc&page=1&pageSize=20`, asc = `${BASE}&sortBy=stock&sortDirection=asc&page=1&pageSize=20`
 
     const before = { out: await get(aUrl), desc: await get(desc), asc: await get(asc) }
@@ -53,11 +56,11 @@ async function main() {
     const UPSERT = 'INSERT INTO branch_stock(product_id,branch_id,quantity) VALUES(?,1,?) ON CONFLICT(product_id,branch_id) DO UPDATE SET quantity=excluded.quantity'
     await world.db.batch([run(permit),
       run("UPDATE products SET name='!!! pin a' WHERE id=?", A.id), run('UPDATE branch_stock SET quantity=0 WHERE product_id=? AND branch_id=1', A.id),
-      run(UPSERT, B.id, 400000),
+      run("UPDATE products SET name='pin b' WHERE id=?", B.id), run(UPSERT, B.id, 400000),
       run("INSERT INTO damaged_stock_lots(product_id,branch_id,quantity,quantity_remaining,reason) VALUES(?,NULL,1,1,'pin'),(?,1,200000,200000,'pin')", B.id, B.id),
-      run(UPSERT, X.id, 500000),
+      run("UPDATE products SET name='pin x' WHERE id=?", X.id), run(UPSERT, X.id, 500000),
       run('UPDATE branch_stock SET quantity=3 WHERE product_id=? AND branch_id=1', C.id), run('UPDATE products SET low_stock_threshold=5 WHERE id=?', C.id),
-      run('UPDATE products SET name=? WHERE id=?', C.name, C2.id), run(UPSERT, C2.id, 100000),
+      run('UPDATE products SET name=? WHERE id IN (?,?)', CNAME, C.id, C2.id), run(UPSERT, C2.id, 100000),
       run("DELETE FROM system_flags WHERE key='stock_transaction_permit'")])
 
     const plain = async id => (await world.all('SELECT COALESCE((SELECT SUM(quantity) FROM branch_stock WHERE product_id=?1 AND branch_id=1),0)+COALESCE((SELECT SUM(quantity_remaining) FROM damaged_stock_lots WHERE product_id=?1 AND branch_id=1),0) AS n', id))[0].n
@@ -79,7 +82,7 @@ async function main() {
     const family = item => String(item.name).trim().toLowerCase()
     assert.ok(beforeX.length > 0 && beforeX.every(item => family(item) === family(rows(high)[0])), '2: held units count: only B and its family rows (400,000 + 200,000) come before X (500,000)')
 
-    const low = await get(cUrl(C.name))
+    const low = await get(cUrl)
     const ids = rows(low).map(item => item.id)
     assert.ok(ids.includes(C.id), '3: low stock includes C, which has no verified figure')
     assert.ok(!ids.includes(C2.id), '3: and not its sibling that is not low (the page rows re-test the stock condition)')
