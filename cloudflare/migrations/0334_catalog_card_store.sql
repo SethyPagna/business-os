@@ -24,8 +24,12 @@
 -- idx_ccf_promo give the four orders of the families; idx_ccs_brand, idx_ccs_category and idx_ccs_initial serve the filters and the rail; idx_ccd_claim (claim, family_key) is what the
 -- recompute claims and reads its keys by, so claiming N families costs about N index entries however long the dirty table is.
 --
--- PRE:  none of the five tables, eight indexes or five triggers exists.
--- POST: the five tables, eight indexes and five triggers exist, empty. No existing table, trigger or row changes.
+-- The count triggers follow INSERT, DELETE and the UPDATE of the group columns of a family only. Two guards keep every other statement from corrupting them silently: an UPDATE that
+-- names a key column of a segment (family_key, brand_norm, category_norm, name_key, initial) or the family_key of a family aborts. INSERT OR REPLACE cannot be guarded here (SQLite
+-- runs no delete trigger for a replaced row while recursive_triggers is off, D1's default): no statement of the code uses it, pinned by test-migration-0334-catalog-card-store-pure.cjs.
+--
+-- PRE:  none of the five tables, eight indexes or seven triggers exists.
+-- POST: the five tables, eight indexes and seven triggers exist, empty. No existing table, trigger or row changes.
 -- RECOVERY: DROP TABLE catalog_card_dirty, catalog_card_rail, catalog_card_groups, catalog_card_segments, catalog_card_families (their indexes and triggers go with them). Workers
 --       before this change never name them; the new Worker writes them only behind the read switch catalog_cards, so switch it off first, then drop the tables.
 CREATE TABLE IF NOT EXISTS catalog_card_families (
@@ -105,4 +109,12 @@ WHEN OLD.brand_norm <> '' AND NOT EXISTS (SELECT 1 FROM catalog_card_segments s 
 BEGIN
   UPDATE catalog_card_rail SET keys = keys - 1 WHERE initial = OLD.initial;
   DELETE FROM catalog_card_rail WHERE initial = OLD.initial AND keys <= 0;
+END;
+CREATE TRIGGER IF NOT EXISTS catalog_card_segments_key_immutable BEFORE UPDATE OF family_key, brand_norm, category_norm, name_key, initial ON catalog_card_segments
+BEGIN
+  SELECT RAISE(ABORT, 'catalog_card_segments key columns are immutable');
+END;
+CREATE TRIGGER IF NOT EXISTS catalog_card_families_key_immutable BEFORE UPDATE OF family_key ON catalog_card_families
+BEGIN
+  SELECT RAISE(ABORT, 'catalog_card_families.family_key is immutable');
 END;

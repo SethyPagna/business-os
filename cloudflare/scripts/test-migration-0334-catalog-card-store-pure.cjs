@@ -1,10 +1,10 @@
 'use strict'
-// Pins migration 0334 (the public catalogue ranking store: five tables, eight indexes, five count triggers) on the REAL migration chain:
+// Pins migration 0334 (the public catalogue ranking store: five tables, eight indexes, five count triggers and two key-immutability guards) on the REAL migration chain:
 //   - the file is LF-only (trigger bodies included), numbered 0334 once, keeps rowid on every table, runs no ANALYZE, changes no data, carries PRE / POST / RECOVERY notes;
 //   - it adds exactly the named objects and touches nothing else; running it twice changes nothing (IF NOT EXISTS);
 //   - the columns are exactly the ranking columns: no private field (cost, supplier, notes, barcode, contact data) can be in the store;
 //   - the indexes lead with the columns the readers and the recompute seek by, the claim index is the plan of the claim statement;
-//   - the count triggers keep catalog_card_groups and catalog_card_rail equal to a GROUP BY of the rows through insert, move, delete (down to zero rows);
+//   - the count triggers keep catalog_card_groups and catalog_card_rail equal to a GROUP BY of the rows through insert, move, delete (down to zero rows); the key columns of a stored row cannot be updated, and no statement of src replaces a row;
 //   - the unique keys and the integer CHECKs refuse what the writer must never write;
 //   - the tables are derived data: none is in BACKUP_TABLES.
 // Mutation hook: MIGRATION_0334_SOURCE points at another copy of the file.
@@ -31,7 +31,7 @@ const INDEXES = { idx_ccf_brand: ['catalog_card_families', 0, ['brand_sort', 'fa
   idx_ccf_name: ['catalog_card_families', 0, ['family_name', 'family_key']], idx_ccf_promo: ['catalog_card_families', 0, ['brand_sort', 'family_name', 'family_key']],
   idx_ccs_brand: ['catalog_card_segments', 0, ['brand_norm', 'family_key']], idx_ccs_category: ['catalog_card_segments', 0, ['category_norm', 'family_key']],
   idx_ccs_initial: ['catalog_card_segments', 0, ['initial', 'name_key']], idx_ccd_claim: ['catalog_card_dirty', 0, ['claim', 'family_key']] }
-const TRIGGERS = ['catalog_card_groups_family_insert', 'catalog_card_groups_family_delete', 'catalog_card_groups_family_move', 'catalog_card_rail_segment_insert', 'catalog_card_rail_segment_delete']
+const TRIGGERS = ['catalog_card_groups_family_insert', 'catalog_card_groups_family_delete', 'catalog_card_groups_family_move', 'catalog_card_rail_segment_insert', 'catalog_card_rail_segment_delete', 'catalog_card_segments_key_immutable', 'catalog_card_families_key_immutable']
 const objects = (db) => db.prepare("SELECT type,name FROM sqlite_master ORDER BY type, name").all().map((r) => `${r.type}:${r.name}`)
 let passed = 0
 const check = (name, run) => { run(); passed += 1; console.log(`PASS ${name}`) }
@@ -47,16 +47,16 @@ check('the file is LF-only, numbered 0334 once, keeps rowid, runs no ANALYZE, ch
   assert.deepEqual(fs.readdirSync(directory).filter((f) => f.startsWith('0334_')), [migration])
 })
 
-check('it adds exactly five tables, eight indexes and five triggers (named) and nothing else; the chain before it holds none of them; running it twice changes nothing', () => {
+check('it adds exactly five tables, eight indexes and seven triggers (named) and nothing else; the chain before it holds none of them; running it twice changes nothing', () => {
   const before = chain(false), after = chain(true)
   const b = new Set(objects(before))
   const added = objects(after).filter((o) => !b.has(o) && !o.startsWith('index:sqlite_autoindex'))
   assert.deepEqual([...added].sort(), [...Object.keys(TABLES).map((t) => `table:${t}`), ...Object.keys(INDEXES).map((i) => `index:${i}`), ...TRIGGERS.map((t) => `trigger:${t}`)].sort())
   assert.equal(code.filter((s) => s.startsWith('CREATE TABLE')).length, 5)
   assert.equal(code.filter((s) => /^CREATE (UNIQUE )?INDEX /.test(s)).length, 8)
-  assert.equal(code.filter((s) => s.startsWith('CREATE TRIGGER')).length, 5)
+  assert.equal(code.filter((s) => s.startsWith('CREATE TRIGGER')).length, 7)
   const rows = (db) => db.prepare('SELECT COUNT(*) n FROM sqlite_master').get().n
-  assert.equal(rows(after) - rows(before), 23, 'sqlite_master rows added (18 named objects and 5 unique-key autoindexes): the schema scan of the write shapes pays one row each')
+  assert.equal(rows(after) - rows(before), 25, 'sqlite_master rows added (20 named objects and 5 unique-key autoindexes): the schema scan of the write shapes pays one row each')
   const snapshot = JSON.stringify(after.prepare('SELECT type, name, sql FROM sqlite_master ORDER BY type, name').all())
   after.exec(sql)
   assert.equal(JSON.stringify(after.prepare('SELECT type, name, sql FROM sqlite_master ORDER BY type, name').all()), snapshot)
@@ -162,6 +162,31 @@ check('the unique keys refuse a duplicate and the integer CHECKs refuse a text a
   db.prepare("UPDATE catalog_card_families SET family_name = NULL, price_max = 12.5 WHERE family_key = 'a'").run()
   const row = db.prepare("SELECT family_name, typeof(price_max) t, price_max FROM catalog_card_families WHERE family_key = 'a'").get()
   assert.deepEqual([row.family_name, row.t, row.price_max], [null, 'real', 12.5], 'no affinity: NULL stays NULL and a real stays a real')
+})
+
+check('the key columns of a stored row are immutable (the count tables follow inserts and deletes only): an UPDATE naming one aborts, an UPDATE of a value column and the store\'s own statements pass', () => {
+  const db = chain(true)
+  family(db, 'a', 'a', '0b', '0x'); segment(db, 'k', 'alpha', 'n')
+  for (const column of ['family_key', 'brand_norm', 'category_norm', 'name_key', 'initial']) {
+    assert.throws(() => db.prepare(`UPDATE catalog_card_segments SET ${column} = ${column}`).run(), /immutable/, `segments.${column}`)
+  }
+  assert.throws(() => db.prepare("UPDATE catalog_card_families SET family_key = family_key").run(), /immutable/, 'families.family_key')
+  db.prepare("UPDATE catalog_card_segments SET price_max = 2, rows_n = 2, promo = 1, family_name = 'x'").run()
+  db.prepare("INSERT INTO catalog_card_segments (family_key, brand_norm, category_norm, name_key, initial, family_name, price_max, rows_n) VALUES ('k', 'alpha', 'c', 'n', 'A', 'y', 1, 1) ON CONFLICT (family_key, brand_norm, category_norm, name_key) DO UPDATE SET family_name = excluded.family_name, price_max = excluded.price_max, rows_n = excluded.rows_n, promo = excluded.promo").run()
+  db.prepare("INSERT INTO catalog_card_families (family_key, family_name, brand_sort, category_sort, price_max, segments) VALUES ('a', 'a', '0c', '0x', 1, 1) ON CONFLICT (family_key) DO UPDATE SET brand_sort = excluded.brand_sort, category_sort = excluded.category_sort, segments = excluded.segments").run()
+  assert.deepEqual(groups(db), ['brand/0c=1', 'category/0x=1'], 'the upsert the store uses moves the group count')
+  assert.deepEqual(rail(db), ['A=1'])
+})
+
+check('INSERT OR REPLACE would corrupt the count tables (recursive triggers are off, so the replaced row\'s delete trigger never runs): no statement of src names a catalog_card table with it', () => {
+  const db = chain(true)
+  family(db, 'a', 'a', '0b', '0x')
+  db.exec("INSERT OR REPLACE INTO catalog_card_families (family_key, family_name, brand_sort, category_sort, price_max, segments) VALUES ('a', 'a', '0c', '0x', 1, 1)")
+  assert.deepEqual(groups(db), ['brand/0b=1', 'brand/0c=1', 'category/0x=2'], 'the hazard: the old brand group stays counted and the category group counts the family twice')
+  const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : e.name.endsWith('.ts') ? [path.join(dir, e.name)] : []))
+  const users = walk(path.join(__dirname, '..', 'src')).filter((file) => fs.readFileSync(file, 'utf8').includes('catalog_card_'))
+  assert.ok(users.length >= 1, 'the sweep finds the store module')
+  for (const file of users) assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /(OR\s+REPLACE|REPLACE\s+INTO)\s+(INTO\s+)?catalog_card_/i, `${path.basename(file)} must not replace rows of a catalog_card table`)
 })
 
 check('the tables are derived data: none is a BACKUP_TABLES entry (a restore rotates the epoch and the fill rebuilds them)', () => {
