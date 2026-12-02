@@ -121,7 +121,7 @@ async function scenarios(w, report) {
   const dayCounts = (d) => Object.fromEntries(Object.entries(TABLES).map(([k, t]) => [k, raw.prepare(`SELECT COUNT(*) n FROM ${t} WHERE business_date = ?`).get([d]).n]))
   const total = (d) => Object.values(dayCounts(d)).reduce((a, b) => a + b, 0)
   const epoch = () => raw.prepare("SELECT value FROM system_flags WHERE key = 'data_epoch'").get().value
-  const readable = () => raw.prepare(`SELECT business_date FROM sales_daily_totals WHERE ${S.salesDayRowsReadable('business_date')} ORDER BY business_date`).all({}).map((r) => r.business_date)
+  const readable = () => raw.prepare(`SELECT business_date FROM sales_daily_totals WHERE ${S.salesDayRowsReadableAnyDay('business_date')} ORDER BY business_date`).all({}).map((r) => r.business_date)
   const rowDays = () => [...new Set(Object.values(TABLES).flatMap((t) => raw.prepare(`SELECT DISTINCT business_date d FROM ${t}`).all().map((r) => r.d)))].sort()
   const recomputeUntilClean = async (hooks = {}) => { for (let i = 0; i < 40 && pastDirty().length; i += 1) await cron.runSalesDailyRecompute(env, dep(hooks)) }
   const storedDays = (from, to) => raw.prepare("SELECT business_date, payload FROM sales_daily_totals WHERE state = 0 AND (refusal IS NULL OR refusal = '') AND business_date >= ? AND business_date <= ? ORDER BY business_date").all([from, to]).map((r) => [r.business_date, T.decodeSalesDailyPayload(r.payload)])
@@ -325,7 +325,7 @@ async function scenarios(w, report) {
   // R: the one reader rule. For each untrusted state of ONE day, the helper's statement returns no row of that day from any of the five tables, and still returns every other day.
   const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b)
   const daysOf = () => Object.fromEntries(Object.entries(TABLES).map(([k, t]) => [k, raw.prepare(`SELECT DISTINCT business_date d FROM ${t} ORDER BY d`).all().map((r) => r.d)]))
-  const readableRows = () => Object.fromEntries(Object.entries(TABLES).map(([k, t]) => [k, raw.prepare(`SELECT DISTINCT business_date d FROM ${t} WHERE ${S.salesDayRowsReadable('business_date')} ORDER BY d`).all({}).map((r) => r.d)]))
+  const readableRows = () => Object.fromEntries(Object.entries(TABLES).map(([k, t]) => [k, raw.prepare(`SELECT DISTINCT business_date d FROM ${t} WHERE ${S.salesDayRowsReadableAnyDay('business_date')} ORDER BY d`).all({}).map((r) => r.d)]))
   const savedRow = (d) => ({ ...rowOf(d) })
   const restoreRow = (row) => {
     raw.prepare('DELETE FROM sales_daily_totals WHERE business_date = ?').run([row.business_date])

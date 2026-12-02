@@ -13,6 +13,10 @@ function getEntries(ctx) {
   const PID = PRODUCT_SALE_PRODUCT
   const T = ctx.today, M = ctx.month, W = ctx.week, Y = ctx.year
   const R = (s, e) => `startDate=${s}&endDate=${e}`
+  const D90 = new Date(Date.parse(T + 'T00:00:00Z') - 89 * 86400e3).toISOString().slice(0, 10)
+  // The header strip as the Sales screen sends it (whole-day clock), read from the stored sales days: sales_daily on, in a world where the real recompute stored every past day.
+  const H = (s) => `/api/sales/stats?${R(s, T)}&startTime=00:00&endTime=23:59`
+  const stored = { switches: ['sales_daily'], salesDays: true }
   const P = 'page=1&pageSize=50'
   return [
     // auth / bootstrap
@@ -88,7 +92,11 @@ function getEntries(ctx) {
     ['sales list search all-time', '/api/sales?page=1&limit=20&search=Customer%2012'], ['sales list receipt search', '/api/sales?page=1&limit=20&search=R0100005'],
     ['sales/stats today', `/api/sales/stats?${R(T, T)}`], ['sales/stats 30d', `/api/sales/stats?${R(M, T)}`], ['sales/stats all-time', '/api/sales/stats'], ['sales/stats search', '/api/sales/stats?search=Customer%2012'],
     ['sales/stats-strip today', `/api/sales/stats-strip?${R(T, T)}`], ['sales/stats-strip 30d', `/api/sales/stats-strip?${R(M, T)}`],
-    ['sales/daily-report', `/api/sales/daily-report?date=${T}`], ['sales/day-report', `/api/sales/day-report?date=${T}`], ['sales/delivery-contact-report', `/api/sales/delivery-contact-report?${R(M, T)}`],
+    ['sales/stats stored 1d', H(T), stored], ['sales/stats stored 7d', H(W), stored], ['sales/stats stored 30d', H(M), stored], ['sales/stats stored 90d', H(D90), stored],
+    ['sales/stats stored 365d', H(Y), stored],
+    ['sales/stats whole-day 1d', H(T)], ['sales/stats whole-day 7d', H(W)], ['sales/stats whole-day 30d', H(M)], ['sales/stats whole-day 90d', H(D90)], ['sales/stats whole-day 365d', H(Y)],
+    ['sales/stats stored 2 dirty days 7d', H(W), { ...stored, dirtyDays: 2 }], ['sales/stats stored 2 dirty days 365d', H(Y), { ...stored, dirtyDays: 2 }],
+    ['sales/daily-report', `/api/sales/daily-report?${R(M, T)}`], ['sales/day-report', `/api/sales/day-report?date=${T}`], ['sales/delivery-contact-report', `/api/sales/delivery-contact-report?${R(M, T)}`],
     ['sales/customer-report', `/api/sales/customer-report?customerId=1&${R(Y, T)}`], ['sales/export 30d', `/api/sales/export?${R(M, T)}`],
     ['sales/money-precision-capability', '/api/sales/money-precision-capability'], ['sales/create-receipt', '/api/sales/create-receipt?requestId=none'], ['sales/delivery-options', '/api/sales/delivery-options'],
     ['sales/:id/amendments', '/api/sales/100000/amendments'], ['sales/:id/records (sale detail records)', '/api/sales/100000/records'],
@@ -261,8 +269,12 @@ function getShapes(ctx) {
     let id = slug(label)
     if (seen.has(id)) id += '-' + [...seen].filter((x) => x.startsWith(id)).length
     seen.add(id)
-    return { id, kind: 'get', method: 'GET', label, url, anon: Boolean(opt.anon), longRange: LONG_RANGE.test(label), ...(opt.switches ? { switches: opt.switches } : {}), ...(opt.without ? { without: opt.without } : {}) }
+    return { id, kind: 'get', method: 'GET', label, url, anon: Boolean(opt.anon), longRange: LONG_RANGE.test(label), ...(opt.switches ? { switches: opt.switches } : {}), ...(opt.without ? { without: opt.without } : {}), ...(opt.salesDays ? { salesDays: true } : {}), ...(opt.dirtyDays ? { dirtyDays: opt.dirtyDays } : {}) }
   })
 }
 
-module.exports = { getShapes, slug }
+// Which worlds a pass needs (the plain one, and the one with stored sales days when a wanted shape asks): ids and flags never depend on a date.
+const NO_DATES = new Proxy({}, { get: () => new Date(0).toISOString().slice(0, 10) })
+const worldGroups = (wanted) => [false, true].filter((salesDays) => getShapes(NO_DATES).some((s) => wanted(s) && Boolean(s.salesDays) === salesDays))
+
+module.exports = { getShapes, slug, worldGroups }

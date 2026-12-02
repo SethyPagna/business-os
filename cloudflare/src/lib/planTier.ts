@@ -330,6 +330,9 @@ export type PlanLimits = {
   salesDailyReconcileOlderDaysPerRun: number
   /** The most dirty days a stored-totals reader reads live beside the clean ones before the request takes the raw path. */
   salesDailyLiveDirtyDaysMax: number
+  /** GET /api/sales/daily-report: the days it answers when the request names no start, and the most days one request may span (more is refused, never cut). */
+  dailyReportDefaultDays: number
+  dailyReportMaxDays: number
   salesDailyReconcileMinIntervalSeconds: number
   salesDailyAlertListedDays: number
   salesDailyRebuildMaxDays: number
@@ -588,6 +591,8 @@ const PAID_LIMITS: PlanLimits = deepFreeze({
   salesDailyReconcileRecentDays: 7,
   salesDailyReconcileOlderDaysPerRun: 30,
   salesDailyLiveDirtyDaysMax: 92,
+  dailyReportDefaultDays: 31,
+  dailyReportMaxDays: 1000,
   salesDailyReconcileMinIntervalSeconds: 20 * 60 * 60,
   salesDailyAlertListedDays: 3,
   salesDailyRebuildMaxDays: 4000,
@@ -675,6 +680,8 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   salesDailyReconcileRecentDays: 7,
   salesDailyReconcileOlderDaysPerRun: 10,
   salesDailyLiveDirtyDaysMax: 6,
+  dailyReportDefaultDays: 31,
+  dailyReportMaxDays: 366,
   salesDailyReconcileMinIntervalSeconds: 20 * 60 * 60,
   salesDailyAlertListedDays: 3,
   salesDailyRebuildMaxDays: 1000,

@@ -25,6 +25,7 @@ const DEADLINE_MS = Number(process.env.READ_BUDGET_DEADLINE_MS) || 20000
 
 const WRAPPER = `
 import worker, { SyncUploadSession, BroadcastHub } from './src/index';
+import { runSalesDailyRecompute } from './src/lib/salesDailyCron';
 export { SyncUploadSession, BroadcastHub };
 let current = null;
 let last = null;
@@ -118,6 +119,12 @@ export default { ...worker, async fetch(request, env, ctx) {
   patchCache();
   const url = new URL(request.url);
   if (url.pathname === '/__budget/last') return Response.json(last);
+  // The opt-in world step of the shapes that read stored sales days: the real recompute, run until it reports nothing more to do (the caller turns the switch sales_daily on first).
+  if (url.pathname === '/__budget/sales-daily-fill') {
+    let rounds = 0, result = {};
+    do { result = await runSalesDailyRecompute(env); rounds++ } while ((result.more || result.recovered) && !result.skipped && rounds < 4000);
+    return Response.json({ rounds, result });
+  }
   const w = wrapEnv(env);
   forceMiss = request.headers.get('x-budget-miss') === '1';
   const pinned = Number(request.headers.get('x-budget-clock'));
