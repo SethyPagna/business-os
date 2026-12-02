@@ -65,34 +65,6 @@
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ]
  ],
- "products-stock-ledger-all-time-page-1-ledger-summary-lean-on": [
-  [
-   "88c34ec15c17",
-   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
-  ],
-  [
-   "2ad6eb521552",
-   "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m ORDER BY m.created_at DESC, m.id DESC "
-  ],
-  [
-   "f61fba33d6bd",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
-  ]
- ],
- "products-stock-ledger-all-time-page-1-ledger-keyset-and-ledger-summary-lean-on": [
-  [
-   "88c34ec15c17",
-   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
-  ],
-  [
-   "193515a8e895",
-   "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m ORDER BY m.created_at DESC, m.id DESC "
-  ],
-  [
-   "f61fba33d6bd",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
-  ]
- ],
  "products-stock-ledger-all-time-in-view-page-1-ledger-keyset-on": [
   [
    "88c34ec15c17",
@@ -104,34 +76,6 @@
   ],
   [
    "f61fba33d6bd",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
-  ]
- ],
- "products-stock-ledger-all-time-in-view-page-1-ledger-keyset-and-ledger-summary-lean-on": [
-  [
-   "88c34ec15c17",
-   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
-  ],
-  [
-   "f6f8305567e4",
-   "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE m.movement_type NOT IN ('remove'"
-  ],
-  [
-   "f61fba33d6bd",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
-  ]
- ],
- "products-stock-ledger-month-window-page-1-ledger-summary-lean-on": [
-  [
-   "88c34ec15c17",
-   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
-  ],
-  [
-   "e6cfcc9713e5",
-   "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE date(m.created_at, '+7 hours') >"
-  ],
-  [
-   "eb362bf44afb",
    "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
   ]
  ],
