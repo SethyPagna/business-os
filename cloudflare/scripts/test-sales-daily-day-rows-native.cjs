@@ -46,9 +46,9 @@ function makeWorld(mutate) {
   const env = { DB: dbShim, Business_OS_Analytics: { points: [], writeDataPoint(p) { this.points.push(p) } } }
   const T = loader.src('lib/salesDailyTotals.ts'), P = loader.src('lib/salesDailyPayload.ts'), A = loader.src('lib/salesAnalytics.ts'), R = loader.src('lib/salesDailyRows.ts')
   if (mutate) {
-    const before = fs.readFileSync(STORE_FILE, 'utf8')
+    const before = fs.readFileSync(STORE_FILE, 'utf8').replace(/\r\n/g, '\n')
     const after = mutate(before)
-    assert.notEqual(after, before, 'the mutation must change the source')
+    assert.notEqual(after, before, `the mutation must change the source (a CRLF checkout reads as LF here); it did not apply: ${String(mutate).replace(/\s+/g, ' ').slice(0, 200)}`)
     const { outputText } = ts.transpileModule(after, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }, fileName: STORE_FILE })
     const mod = { exports: {} }
     const map = { './salesDailyPayload': P, './salesDailyRows': R, './salesDailyTotals': T }

@@ -25,6 +25,7 @@
 --   product_merge_map_0174.loser_id -- the merged product is deleted by 0174; the map keeps its id as provenance
 --   product_merge_pairs_0174.loser_id -- the seed pair names a product 0174 goes on to delete; kept for provenance/idempotence
 --   portal_accounts.created_contact_id -- provenance: the customer the old sign-up created; a merge can delete it
+--   sales_day_product.product_id -- 0333 derived stored sales day: it copies sale_items.product_id (audited on its own) and the cron rewrites a dirty day, so a merged or removed product leaves its old id here only until the day is recomputed
 --   cost_4dp_repair_0313.row_id -- 0313 rounding ledger: row_id names a product, lot or cost entry by the table in its entity column; a ledger entry outlives its row and is read only by hand
 --
 -- Every statement is a SELECT. There are no writes and no PRAGMA here.

@@ -600,6 +600,10 @@ export function productNameSnapshotStatements(productId: number, productName: st
 //   stock_crossing_alerts (0272) -- an alert log: which product crossed its low / out-of-stock threshold, when, and what
 //     became of the Telegram message. Its claim keys embed the product id, so repointing a row would rewrite
 //     history (and could collide with the keeper's own keys); the keeper alerts afresh under its own id.
+//   sales_day_product.product_id (0333) -- DERIVED, not a link: the stored sales day, rebuilt from sale_items by the
+//     recompute cron. The fold's UPDATE sale_items SET product_id fires the 0120 revision trigger per sale and the
+//     0308 mark trigger dirties each sale's day, and a dirty day's rows are never read until the cron rewrites them
+//     under the keeper's id. Pinned in scripts/test-merge-identity-fk-pure.cjs and test-sales-daily-live-reads-pure.cjs.
 //   sale_amendments.product_id -- a SNAPSHOT, not a link. 0115:73 says so in
 //     the schema itself ("product_id/product_name are snapshotted here and not
 //     looked up"), so the amendment must keep naming the row the amendment was

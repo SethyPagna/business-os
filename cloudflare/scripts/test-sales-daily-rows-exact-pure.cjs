@@ -123,9 +123,9 @@ function allProblems(mod, days) {
   return problems
 }
 function loadMutant(edit) {
-  const before = fs.readFileSync(ROWS_FILE, 'utf8')
+  const before = fs.readFileSync(ROWS_FILE, 'utf8').replace(/\r\n/g, '\n')
   const after = edit(before)
-  assert.notEqual(after, before, 'the mutation must change the source')
+  assert.notEqual(after, before, `the mutation must change the source (a CRLF checkout reads as LF here); it did not apply: ${String(edit).replace(/\s+/g, ' ').slice(0, 200)}`)
   const { outputText } = ts.transpileModule(after, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }, fileName: ROWS_FILE })
   const mod = { exports: {} }
   const map = { './salesAnalytics': A, './salesDailyPayload': P, './salesDailyTotals': T }
