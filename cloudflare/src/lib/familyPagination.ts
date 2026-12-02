@@ -401,9 +401,10 @@ function buildSeekPageSql(opts: FamilyPaginationOptions, familyOrderSql: string,
   const firstAppearance = opts.rankByFirstAppearance && opts.cohortRows && opts.cohortRowsFromIds && !groupedFamilies ? opts.rankByFirstAppearance : undefined
   const familiesTable = firstAppearance ? 'page_keys' : 'page_families'
   const rankingSql = firstAppearance ? `page_keys AS MATERIALIZED (
-      SELECT family_key AS family_root_id FROM (SELECT DISTINCT family_key FROM (
-        SELECT p.family_key, lower(trim(COALESCE(p.parent_name, p.name))) AS fn FROM ${opts.cohortRows} p ORDER BY fn ${firstAppearance}, family_key ASC LIMIT 2147483647))
-      LIMIT @__familyPageSize OFFSET @__familyOffset
+      SELECT family_key AS family_root_id FROM (SELECT DISTINCT fn, family_key FROM (
+        SELECT p.family_key, lower(trim(COALESCE(p.parent_name, p.name))) AS fn FROM ${opts.cohortRows} p)
+        ORDER BY fn ${firstAppearance}, family_key ASC
+        LIMIT @__familyPageSize OFFSET @__familyOffset)
     ),` : `page_families AS MATERIALIZED (
       ${groupedFamilies ?? `${opts.familyAggregateSql ? `SELECT *, ${opts.familyTotalSql ?? '(SELECT COUNT(*) FROM families)'} AS family_total` : 'SELECT *, COUNT(*) OVER () AS family_total'}
       FROM families

@@ -97,6 +97,19 @@ for (const [user, org] of [[admin, 1], [counter, 2], [noStock, 1]]) {
     for (const query of queries) SHAPES.push({ user, org, query: { ...base, ...query, pageSize: '3' } })
   }
 }
+// In-session requests (review F4): a count task, an open count with a finished line and an unfinished line of another product, a closed count with an unfinished line, a closed count whose item branch differs, a session of another organization, an unknown session, a tie.
+const SESSION_IDS = ['task1', 'open1', 'open1b', 'old1', 'new1', 'new2', 'tie1a', 'wrongbr', 'foreign1', 'nosuchsession']
+const SESSION_SHAPES = []
+for (const [user, org] of [[admin, 1], [counter, 2], [noStock, 1]]) {
+  for (const branch of user === admin ? [null, 1, 2] : [null, 1]) {
+    const base = branch === null ? {} : { branchId: String(branch) }
+    for (const sessionId of SESSION_IDS) {
+      const queries = [{}, { sortDirection: 'desc' }, { query: 'serum' }, { checkState: 'in_check' }, { checkState: 'ok' }, { checkState: 'issue' }, { checkState: 'not_checked' }, { groupBy: 'category' }, { category: 'Skin' }]
+      if (user !== noStock) queries.push({ sortBy: 'stock', sortDirection: 'desc' }, { stockState: 'low_stock' })
+      for (const query of queries) SESSION_SHAPES.push({ user, org, sessionId, query: { ...base, ...query, pageSize: '3' } })
+    }
+  }
+}
 const SEEDS = [1, 2, 3]
 const ADMIN_SHAPES = SHAPES.filter(shape => shape.user === admin && shape.query.branchId === '1')
 // The owner's rule (2 Dec 2026): the stock sort and the stock filters rank by the plain branch stock shown on the row. With a branch chosen the verified figure equals it in these worlds, so the reference answers the same.
@@ -122,7 +135,7 @@ const withoutVerified = response => {
   return { value: { ...rest, items: rest.items.map(item => Object.fromEntries(Object.entries(item).filter(([key]) => !VERIFIED_ITEM_KEYS.includes(key)))) } }
 }
 const read = (api, db, shape, page, summary) => api.readInventoryCheckProductsSimple(adapter(db), shape.user, { ...shape.query, page: String(page), ...summary === false ? { summary: '0' } : {} },
-  { lowStock, check: { organizationId: shape.org, viewerId: shape.user.id, canSeeStaffIdentity: () => true } })
+  { lowStock, check: { organizationId: shape.org, viewerId: shape.user.id, canSeeStaffIdentity: () => true, ...shape.sessionId ? { sessionId: shape.sessionId } : {} } })
 const settle = promise => promise.then(value => ({ value }), error => ({ error: { status: error.status, code: error.code, message: String(error.message) } }))
 
 async function firstDifference(api, reference, seeds, shapes = SHAPES) {
@@ -130,11 +143,13 @@ async function firstDifference(api, reference, seeds, shapes = SHAPES) {
   for (const seed of seeds) {
     const { db } = world(seed)
     for (const shape of shapes) {
-      const first = await settle(read(reference, db, shape, 1))
+      // The owner's plain-stock rule also moves an in-session list that ranks by stock with no branch: it is read against the twin (see byPlainStock).
+      const referenceDb = shape.sessionId && byPlainStock(shape) ? twin(seed).db : db
+      const first = await settle(read(reference, referenceDb, shape, 1))
       const last = Math.max(1, first.value ? first.value.totalPages : 1)
       for (const [page, summary] of [[1, true], [2, true], [last, true], [last + 1, true], [2, false], [last, false]]) {
-        const [want2, got2] = [page === 1 && summary ? first : await settle(read(reference, db, shape, page, summary)), await settle(read(api, db, shape, page, summary))]
-        try { assert.deepEqual(got2, want2) } catch (error) { return `seed ${seed} page ${page} summary ${summary} ${JSON.stringify({ org: shape.org, user: shape.user.id, ...shape.query })}\n${String(error.message).split('\n').slice(0, 24).join('\n')}` }
+        const [want2, got2] = [page === 1 && summary ? first : await settle(read(reference, referenceDb, shape, page, summary)), await settle(read(api, db, shape, page, summary))]
+        try { assert.deepEqual(got2, want2) } catch (error) { return `seed ${seed} page ${page} summary ${summary} ${JSON.stringify({ org: shape.org, user: shape.user.id, session: shape.sessionId, ...shape.query })}\n${String(error.message).split('\n').slice(0, 24).join('\n')}` }
         compared++
       }
     }
@@ -200,6 +215,19 @@ async function main() {
     console.log(`  ${result} full responses compared`)
   })
 
+  await check('in-session requests: new equals old for every session kind, filter, branch and page', async () => {
+    const result = await firstDifference(real, reference, SEEDS, SESSION_SHAPES)
+    assert.equal(typeof result, 'number', `first difference: ${result}`)
+    assert.ok(result > 1000, `${result} comparisons`)
+    const counts = new Map()
+    for (const sessionId of SESSION_IDS) {
+      const r = await settle(read(real, world(1).db, { user: admin, org: 1, sessionId, query: { branchId: '1', pageSize: '100' } }, 1))
+      counts.set(sessionId, r.value ? r.value.items.length : `error ${r.error.code}`)
+    }
+    assert.ok(counts.get('task1') > 0 && counts.get('open1') > 0 && counts.get('old1') > 0, [...counts].join(' '))
+    console.log(`  ${result} in-session responses compared; rows per session (branch 1): ${[...counts].map(([k, v]) => `${k}=${v}`).join(' ')}`)
+  })
+
   await check('no branch chosen: the stock sort and filters rank by the plain stock; rows keep the verified figure the reference shows', async () => {
     const result = await ruleDifference(real, reference, SEEDS)
     assert.equal(typeof result, 'object', `first difference: ${result}`)
@@ -231,7 +259,7 @@ async function main() {
     // The final order of the page rows: without the family key two blank-named families (ids 998-1000, keys id:1000 < id:998) fall back to the row order.
     M1: ['inventoryCheckProducts.ts', "'family_num_sort')},__page.__family_root_id ASC,${IC_PAGE_INTRA_ORDER_SQL}`,", "'family_num_sort')},${IC_PAGE_INTRA_ORDER_SQL}`,"],
     // The ranking key loses its case/padding fold: name twins that differ only in case or padding would rank apart.
-    M2: ['familyPagination.ts', 'SELECT p.family_key, lower(trim(COALESCE(p.parent_name, p.name))) AS fn FROM ${opts.cohortRows} p ORDER BY fn', 'SELECT p.family_key, COALESCE(p.parent_name, p.name) AS fn FROM ${opts.cohortRows} p ORDER BY fn'],
+    M2: ['familyPagination.ts', 'SELECT p.family_key, lower(trim(COALESCE(p.parent_name, p.name))) AS fn FROM ${opts.cohortRows} p)\n        ORDER BY', 'SELECT p.family_key, COALESCE(p.parent_name, p.name) AS fn FROM ${opts.cohortRows} p)\n        ORDER BY'],
     // The summary's check facts ignore the chosen branch.
     M3: ['inventoryCheckProducts.ts', "'INDEXED BY inventory_check_items_done_pb', ' AND i.branch_id=@branchId')", "'INDEXED BY inventory_check_items_done_pb', '')"],
     // The grouped page rows come back in the plain name order.
@@ -270,18 +298,25 @@ async function main() {
     // The page rows are re-read by id: the filters and the leaf test must be applied again there (a family member that fails the filter, or a header, would otherwise show).
     M15: ['inventoryCheckProducts.ts', "[...conditions, ...stockConditions], counts) : undefined", "['1=1'], counts) : undefined"],
     M16: ['inventoryCheckProducts.ts', "'NOT EXISTS (SELECT 1 FROM products child INDEXED BY idx_products_parent_pg WHERE child.parent_id=p.id AND child.id<>p.id)', '', stockConditions.length > 0)", "'1', '', stockConditions.length > 0)"],    // First-appearance ranking: the key tie-break reversed, the direction ignored, and a family total that counts rows instead of families.
-    M17: ['familyPagination.ts', 'ORDER BY fn ${firstAppearance}, family_key ASC LIMIT 2147483647', 'ORDER BY fn ${firstAppearance}, family_key DESC LIMIT 2147483647'],
-    M18: ['familyPagination.ts', 'ORDER BY fn ${firstAppearance}, family_key ASC LIMIT 2147483647', 'ORDER BY fn ASC, family_key ASC LIMIT 2147483647'],
+    M17: ['familyPagination.ts', 'ORDER BY fn ${firstAppearance}, family_key ASC\n        LIMIT', 'ORDER BY fn ${firstAppearance}, family_key DESC\n        LIMIT'],
+    M18: ['familyPagination.ts', 'ORDER BY fn ${firstAppearance}, family_key ASC\n        LIMIT', 'ORDER BY fn ASC, family_key ASC\n        LIMIT'],
+    // F2: the page cut names its own order; without it the cut follows the grouping's order (by family key), not the ranking.
+    M28: ['familyPagination.ts', 'ORDER BY fn ${firstAppearance}, family_key ASC\n        LIMIT', 'ORDER BY family_key ASC\n        LIMIT'],
     M19: ['familyPagination.ts', '`(SELECT COUNT(DISTINCT family_key) FROM ${opts.cohortRows})`} AS family_total', '`(SELECT COUNT(*) FROM ${opts.cohortRows})`} AS family_total'],
     // The page families are cut from the ranking one family late.
-    M20: ['familyPagination.ts', "LIMIT @__familyPageSize OFFSET @__familyOffset\n    ),` : `page_families AS MATERIALIZED (", "LIMIT @__familyPageSize OFFSET @__familyOffset + 1\n    ),` : `page_families AS MATERIALIZED ("],
+    M20: ['familyPagination.ts', "LIMIT @__familyPageSize OFFSET @__familyOffset)\n    ),` : `page_families AS MATERIALIZED (", "LIMIT @__familyPageSize OFFSET @__familyOffset + 1)\n    ),` : `page_families AS MATERIALIZED ("],
   }
-  await check('mutants M1-M27 and T1-T3 are each caught', async () => {
+  await check('mutants M1-M28, S1-S2 and T1-T3 are each caught', async () => {
     const survived = []
     for (const [id, [file, from, to]] of Object.entries(MUTANTS)) {
       const api = await bundleMutated('inventoryCheckProducts.ts', { [file]: [[from, to]] })
       const result = await firstDifference(api, reference, [2], ADMIN_SHAPES)
       if (typeof result === 'number') survived.push(id)
+    }
+    const inSession = { S1: ['inventoryCheckProducts.ts', 'AND it.state=@checkItemState)', 'AND it.state<>@checkItemState)'], S2: ['inventoryCheckProducts.ts', "conditions.push('p.id IN (SELECT product_id FROM inventory_check_items WHERE session_id=@checkSession)')", "conditions.push('1=1')"] }
+    for (const [id, [file, from, to]] of Object.entries(inSession)) {
+      const api = await bundleMutated('inventoryCheckProducts.ts', { [file]: [[from, to]] })
+      if (typeof await firstDifference(api, reference, [2], SESSION_SHAPES.filter(shape => shape.user === admin && shape.query.branchId === '1')) === 'number') survived.push(id)
     }
     assert.deepEqual(survived, [], `mutants that survived: ${survived.join(', ')}`)
   })
