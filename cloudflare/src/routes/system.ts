@@ -1469,7 +1469,9 @@ app.get('/verify-integrity', async (c) => {
     const result = await runIntegrityPart(c.env, cursor, { salesPerRequest: limits.integritySalesPerRequest, productsPerRequest: limits.integrityProductsPerRequest })
     return c.json({ ...result, success: true })
   } catch (error) {
-    return c.json({ success: false, error: `Integrity check failed: ${(error as Error).message}` }, 500)
+    const errorId = crypto.randomUUID()
+    console.error('[worker] verify-integrity failed', errorId, error)
+    return c.json({ success: false, errorId, error: `The integrity check could not finish. Reference: ${errorId}` }, 500)
   }
 })
 
