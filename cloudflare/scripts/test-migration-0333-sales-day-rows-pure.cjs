@@ -1,7 +1,8 @@
 'use strict'
 // Pins migration 0333 (the five sales_day_* tables) on the REAL migration chain:
 //   - the file is LF-only, numbered 0333 once, keeps rowid on every table, runs no ANALYZE, changes no data, and carries PRE / POST / RECOVERY notes;
-//   - it adds exactly five tables and six indexes and touches nothing else (schema before and after, apart from them, is identical);
+//   - it adds exactly five tables and five indexes and touches nothing else (schema before and after, apart from them, is identical);
+//   - every integer column refuses a text or a fraction by a CHECK of the database itself (not STRICT tables); the reconcile's compound read stays within D1's 5 terms;
 //   - every table's columns are exactly lib/salesDailyRows.ts SALES_DAILY_ROW_COLUMNS in order (plus id), so the commit's insert shape fits; types as the rows carry them;
 //   - the unique keys refuse a duplicate day row, and the production insert shape (one JSON parameter, json_extract) writes a built day into the real tables;
 //   - the tables are derived data: none is in BACKUP_TABLES.
@@ -28,7 +29,7 @@ const R = loader.src('lib/salesDailyRows.ts')
 const P = loader.src('lib/salesDailyPayload.ts')
 
 const TABLES = { money: 'sales_day_money', group: 'sales_day_group', product: 'sales_day_product', rem: 'sales_day_remainder', dayrow: 'sales_day_row' }
-const INDEXES = { sd_money_day: ['sales_day_money', 1, ['business_date', 'branch_key']], sd_group_day: ['sales_day_group', 1, ['dim', 'business_date', 'branch_key', 'gkey']], sd_product_day: ['sales_day_product', 1, ['business_date', 'branch_key', 'pkey']], sd_rem_day: ['sales_day_remainder', 0, ['business_date']], sd_dayrow_day: ['sales_day_row', 1, ['branch_key', 'business_date']], sd_dayrow_date: ['sales_day_row', 0, ['business_date']] }
+const INDEXES = { sd_money_day: ['sales_day_money', 1, ['business_date', 'branch_key']], sd_group_day: ['sales_day_group', 1, ['dim', 'business_date', 'branch_key', 'gkey']], sd_product_day: ['sales_day_product', 1, ['business_date', 'branch_key', 'pkey']], sd_rem_day: ['sales_day_remainder', 0, ['business_date']], sd_dayrow_day: ['sales_day_row', 1, ['business_date', 'branch_key']] }
 const objects = (db) => db.prepare("SELECT type,name FROM sqlite_master WHERE name NOT LIKE 'sqlite_autoindex%' ORDER BY name").all().map((r) => `${r.type}:${r.name}`)
 let passed = 0
 const check = (name, run) => { run(); passed += 1; console.log(`PASS ${name}`) }
@@ -43,13 +44,13 @@ check('the file is LF-only, numbered 0333 once, keeps rowid, runs no ANALYZE, ch
   assert.deepEqual(fs.readdirSync(directory).filter((f) => f.startsWith('0333_')), [migration])
 })
 
-check('it adds exactly the five tables and the six named indexes and nothing else; the chain before it holds none of them', () => {
+check('it adds exactly the five tables and the five named indexes and nothing else; the chain before it holds none of them', () => {
   const before = chain(false), after = chain(true)
   const b = new Set(objects(before))
   const added = objects(after).filter((o) => !b.has(o))
   assert.deepEqual([...added].sort(), [...Object.values(TABLES).map((t) => `table:${t}`), ...Object.keys(INDEXES).map((i) => `index:${i}`)].sort())
   assert.equal(code.filter((s) => s.startsWith('CREATE TABLE')).length, 5)
-  assert.equal(code.filter((s) => /^CREATE (UNIQUE )?INDEX /.test(s)).length, 6)
+  assert.equal(code.filter((s) => /^CREATE (UNIQUE )?INDEX /.test(s)).length, 5)
 })
 
 check('every table has id INTEGER PRIMARY KEY (rowid) and exactly the columns the row builder emits, in order, with the types the rows carry', () => {
@@ -103,6 +104,36 @@ check('the tables are derived data: none is a BACKUP_TABLES entry (a restore rot
   const backup = fs.readFileSync(path.join(SRC, 'lib/backup.ts'), 'utf8')
   const list = backup.slice(backup.indexOf('export const BACKUP_TABLES'))
   for (const table of Object.values(TABLES)) assert.equal(list.includes(`'${table}'`), false, table)
+})
+
+check('every integer column refuses a text and a fraction by its own CHECK, and the valid row of every kind is accepted', () => {
+  const rows = R.salesDailyRowsFromPayload('2026-11-01', day)
+  let refused = 0
+  const db = chain(true)
+  for (const [kind, table] of Object.entries(TABLES)) {
+    const columns = R.SALES_DAILY_ROW_COLUMNS[kind]
+    const types = Object.fromEntries(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => [c.name, c.type]))
+    const insert = (values) => db.prepare(`INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`).run(...values)
+    insert(rows[kind][0])
+    db.exec(`DELETE FROM ${table}`)
+    columns.forEach((name, index) => {
+      if (types[name] !== 'INTEGER') return
+      for (const bad of ['abc', 1.5]) {
+        const values = rows[kind][0].slice(); values[index] = bad
+        assert.throws(() => insert(values), new RegExp(`CHECK constraint failed: .*\\b${name}\\b`), `${table}.${name} must refuse ${bad}`)
+        refused += 1
+      }
+    })
+  }
+  assert.equal(refused, 2 * (44 + 11 + 9 + 4 + 2), 'every integer column was probed with a text and a fraction')
+})
+
+check('the reconcile compound read has at most 5 terms (D1 refuses more) and a sixth term would be caught', () => {
+  const store = loader.src('lib/salesDailyRowStore.ts')
+  const terms = (statement) => statement.split(' UNION ALL ').length
+  assert.equal(terms(store.salesDailyStoredRowsStatement('2026-11-01').sql), Object.keys(store.SALES_DAY_ROW_TABLES).length)
+  assert.ok(terms(store.salesDailyStoredRowsStatement('2026-11-01').sql) <= 5)
+  assert.equal(terms(['a', 'b', 'c', 'd', 'e', 'f'].join(' UNION ALL ')) <= 5, false, 'positive control: six terms exceed the cap')
 })
 
 console.log(`${passed} migration 0333 checks passed`)

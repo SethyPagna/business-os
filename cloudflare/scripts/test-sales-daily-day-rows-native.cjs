@@ -7,8 +7,10 @@
 //   F  a rotated epoch: no stale row is readable, a commit under the old epoch writes none, recover leaves nothing readable;
 //   G  a kernel refusal, a value past 2^53 and a payload over the size: the day's rows are deleted and none written;
 //   H  the rebuild route, the clear-range verify state and a failed day mark days dirty and leave no readable stale row;
-//   K  every statement binds one JSON parameter (at most 100 values) and reads/deletes by an index.
-// Mutants: M1 rows written outside the guard, M2 rows inserted without deleting the day's old rows, M3 the reconcile skipping the row comparison.
+//   K  every statement binds one JSON parameter (at most 100 values), reads/deletes by an index, and every index is read by some statement;
+//   A also measures the rows a commit writes as D1 bills them (table rows x (1 + indexes)) at production density, and pins a ceiling.
+// Mutants (each must turn the scenario meant for it red, not just any): M1 rows written outside the guard (C), M2 rows inserted without deleting the day's old rows (B),
+// M3 the reconcile skipping the row comparison (D, E1, E2), M4 a delete that cannot use its index (K).
 // Run (from cloudflare/): node scripts/test-sales-daily-day-rows-native.cjs      (native: through Records/Recovery/tools/native-lock.sh)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -96,9 +98,12 @@ function buildFixture(w) {
 }
 
 const KINDS = ['money', 'group', 'product', 'rem', 'dayrow']
+const BILLED_CEILING = { firstWrite: 180, recompute: 360 } // measured 166 and 332 at 19 sales, 46 lines (the reviewer estimated 169 and 338 with the second day-row index)
 async function scenarios(w, report) {
   const problems = []
-  const ok = (condition, message) => { if (!condition) problems.push(message) }
+  let current = ''
+  const note = (message) => problems.push(`[${current}] ${message}`)
+  const ok = (condition, message) => { if (!condition) note(message) }
   const { raw, env, T, P, A, R, S, cron, kernel } = w
   const f = buildFixture(w)
   const TABLES = S.SALES_DAY_ROW_TABLES
@@ -115,17 +120,17 @@ async function scenarios(w, report) {
   const recomputeUntilClean = async (hooks = {}) => { for (let i = 0; i < 40 && pastDirty().length; i += 1) await cron.runSalesDailyRecompute(env, dep(hooks)) }
   const storedDays = (from, to) => raw.prepare("SELECT business_date, payload FROM sales_daily_totals WHERE state = 0 AND (refusal IS NULL OR refusal = '') AND business_date >= ? AND business_date <= ? ORDER BY business_date").all([from, to]).map((r) => [r.business_date, T.decodeSalesDailyPayload(r.payload)])
   const resetQuarantine = () => raw.exec("DELETE FROM system_flags WHERE key IN ('sales_daily_quarantine', 'sales_daily_alert_mismatch', 'sales_daily_verify')")
-  const catching = async (name, run) => { try { await run() } catch (error) { problems.push(`${name}: threw ${String(error.message).slice(0, 160)}`) } }
+  const catching = async (name, run) => { current = name; try { await run() } catch (error) { note(`threw ${String(error.message).slice(0, 160)}`) } }
   const WINDOWS = [['one day', '2026-11-10', '2026-11-10'], ['7 days', '2026-11-07', '2026-11-13'], ['all time', '', '9999-12-31']]
   async function parity(label) {
     for (const [name, from, to] of WINDOWS) for (const branch of [null, 1, 2]) {
       const days = storedDays(from, to)
       const found = oracle.problemsOf(raw.db, days, branch, { from, to })
-      if (found.length) problems.push(`${label} ${name} branch ${branch ?? 'all'}: ${found.length} SQL-vs-fold differences, e.g. ${found[0].slice(0, 140)}`)
+      if (found.length) note(`${label} ${name} branch ${branch ?? 'all'}: ${found.length} SQL-vs-fold differences, e.g. ${found[0].slice(0, 140)}`)
       const filter = from === '' ? {} : { startDate: from, endDate: to }
       const fold = P.foldStoredDays(days, { branchId: branch ?? undefined, anonymousCustomerIds: f.anonymousIds() })
       const existing = await A.getSalesTotalsWithoutLosses(env, branch ? { ...filter, branchId: branch } : filter)
-      if (JSON.stringify(plain(P.storedTotals(fold))) !== JSON.stringify(plain(existing))) problems.push(`${label} ${name} branch ${branch ?? 'all'}: the fold differs from the existing report`)
+      if (JSON.stringify(plain(P.storedTotals(fold))) !== JSON.stringify(plain(existing))) note(`${label} ${name} branch ${branch ?? 'all'}: the fold differs from the existing report`)
     }
   }
   const sameRowsAsPayload = () => {
@@ -133,13 +138,33 @@ async function scenarios(w, report) {
       const rows = R.salesDailyRowsFromPayload(d, payload)
       const stored = raw.prepare(S.salesDailyStoredRowsStatement(d).sql).all({ day: d })
       const differ = S.salesDailyStoredRowsDiffer(stored, d, payload)
-      if (differ.length) problems.push(`${d}: stored rows differ from the payload's rows in ${differ.join(',')}`)
-      if (KINDS.some((k) => rows[k].length !== dayCounts(d)[k])) problems.push(`${d}: row counts differ`)
+      if (differ.length) note(`${d}: stored rows differ from the payload's rows in ${differ.join(',')}`)
+      if (KINDS.some((k) => rows[k].length !== dayCounts(d)[k])) note(`${d}: row counts differ`)
     }
+  }
+
+  // D1 bills meta.rows_written as the rows a statement wrote PLUS one per index entry; node:sqlite reports table rows only, so the bill is the table rows x (1 + the table's indexes).
+  const indexesOf = (table) => raw.db.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND name NOT LIKE 'sqlite_autoindex%'").get(table).n
+  async function billedCommit(d) {
+    raw.prepare('UPDATE sales_daily_totals SET state = 1 WHERE business_date = ?').run([d])
+    const claim = T.claimStatement([d]); const taken = raw.prepare(claim.sql).all(claim.params)
+    const computed = (await kernel.computeDays(env, [d])).get(d)
+    const statements = S.salesDailyCommitStatements({ day: d, claimGen: taken[0].claim_gen, computed, epoch: epoch(), kernel: T.SALES_DAILY_KERNEL_VERSION, nowIso: new Date(NOW).toISOString() }, 1_000_000)
+    const results = await raw.batch(statements.map((s) => ({ sql: s.sql, params: s.params })))
+    const perTable = {}
+    statements.forEach((s, i) => { const table = /^(?:INSERT INTO|DELETE FROM|UPDATE)\s+(\w+)/.exec(s.sql)[1]; perTable[table] = (perTable[table] ?? 0) + results[i].meta.changes * (table.startsWith('sales_day_') ? 1 + indexesOf(table) : 1) })
+    const rowStore = Object.entries(perTable).filter(([t]) => t.startsWith('sales_day_')).reduce((a, [, n]) => a + n, 0)
+    return { rowStore, totals: perTable.sales_daily_totals ?? 0, perTable }
   }
 
   await catching('A', async () => {
     ok(f.anonymousIds().length === 1, 'fixture: an anonymous customer')
+    if (report) {
+      report.billedFirstWrite = await billedCommit('2026-11-06')
+      report.billedRecompute = await billedCommit('2026-11-06')
+      ok(report.billedFirstWrite.rowStore >= 100 && report.billedFirstWrite.rowStore <= BILLED_CEILING.firstWrite, `A: billed rows of a first write ${report.billedFirstWrite.rowStore} within ${BILLED_CEILING.firstWrite}`)
+      ok(report.billedRecompute.rowStore > report.billedFirstWrite.rowStore && report.billedRecompute.rowStore <= BILLED_CEILING.recompute, `A: billed rows of a recompute ${report.billedRecompute.rowStore} within ${BILLED_CEILING.recompute}`)
+    }
     await recomputeUntilClean()
     ok(rowDays().join() === ['', '2026-11-06', '2026-11-08', '2026-11-09', '2026-11-10', '2026-11-11', '2026-11-12', '2026-11-13'].join(), `rows exist for every stored day: ${rowDays()}`)
     ok(readable().length === 8 && !readable().includes('2026-11-14'), 'every stored day is readable, today is not')
@@ -279,10 +304,16 @@ async function scenarios(w, report) {
       ok(Object.keys(s.params).filter((k) => typeof s.params[k] === 'string' && s.params[k].startsWith('[')).length <= 1, 'K: at most one JSON array parameter per statement')
     }
     const plans = [...statements.slice(1, 6), S.salesDailyStoredRowsStatement('2026-11-06')]
-    for (const s of plans) {
+    const used = new Map()
+    plans.forEach((s, i) => {
       const detail = raw.prepare(`EXPLAIN QUERY PLAN ${s.sql}`).all(s.params).map((r) => r.detail).join(' | ')
       ok(!/SCAN sales_day_/.test(detail), `K: no table scan: ${detail.slice(0, 200)}`)
-    }
+      for (const m of detail.matchAll(/USING (?:COVERING )?INDEX (\w+)/g)) used.set(m[1], [...(used.get(m[1]) ?? []), i < 5 ? `delete ${i}` : 'reconcile read'])
+    })
+    const indexes = raw.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name LIKE 'sales_day_%' AND name NOT LIKE 'sqlite_autoindex%' ORDER BY name").all().map((r) => r.name)
+    for (const name of indexes) ok(used.has(name), `K: index ${name} is read by no statement of the store`)
+    ok(indexes.length === 5 && indexes.join() === 'sd_dayrow_day,sd_group_day,sd_money_day,sd_product_day,sd_rem_day', `K: the five indexes ${indexes}`)
+    if (report) report.indexReads = Object.fromEntries([...used].map(([k, v]) => [k, [...new Set(v)]]))
   })
   return problems
 }
@@ -294,14 +325,17 @@ async function scenarios(w, report) {
   console.log('PASS the real row store: every scenario (A-K) is green')
   console.log(`MEASURE ${JSON.stringify(report)}`)
   const MUTANTS = [
-    ['M1 rows written outside the guard', (t) => t.replace("const GUARD = 'EXISTS", "const GUARD = '1 OR EXISTS")],
-    ['M2 rows inserted without deleting the day old rows', (t) => t.replace('...deleteStatements(claim), ', '')],
-    ['M3 the reconcile skips the row comparison', (t) => t.replace('  return differing\n', '  return []\n')],
+    ['M1 rows written outside the guard', (t) => t.replace("const GUARD = 'EXISTS", "const GUARD = '1 OR EXISTS"), ['C']],
+    ['M2 rows inserted without deleting the day old rows', (t) => t.replace('...deleteStatements(claim), ', ''), ['B']],
+    ['M3 the reconcile skips the row comparison', (t) => t.replace('  return differing\n', '  return []\n'), ['D', 'E1', 'E2']],
+    ['M4 a delete that cannot use its index', (t) => t.replace('DELETE FROM sales_day_row WHERE business_date', 'DELETE FROM sales_day_row WHERE +business_date'), ['K']],
   ]
-  for (const [name, edit] of MUTANTS) {
+  const redScenarios = (found) => [...new Set(found.map((p) => /^\[(\w+)\]/.exec(p)[1]))]
+  for (const [name, edit, meant] of MUTANTS) {
     const found = await scenarios(makeWorld(edit), null)
-    assert.ok(found.length > 0, `${name} must turn the scenarios red`)
-    console.log(`PASS ${name}: ${found.length} problems, e.g. ${found[0].slice(0, 110)}`)
+    const red = redScenarios(found)
+    for (const id of meant) assert.ok(red.includes(id), `${name} must turn scenario ${id} red; red: ${red.join(',') || 'none'}`)
+    console.log(`PASS ${name}: meant ${meant.join('+')} red; red scenarios ${red.join(',')}; e.g. ${found[0].slice(0, 100)}`)
   }
   console.log('4 groups passed')
 })().catch((error) => { console.error(error); process.exit(1) })

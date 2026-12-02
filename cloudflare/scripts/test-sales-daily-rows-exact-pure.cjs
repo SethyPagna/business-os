@@ -46,7 +46,6 @@ function valueText(next) {
   for (let n = 1 + Math.floor(next() * 5); n > 0; n -= 1) sum.add(one())
   return sum.text()
 }
-const LABELS = ['Cash', 'ABA', 'Sok', 'Dara\tTab', 'Mony', 'ក្រុមហ៊ុន', '']
 const NAMES = ['Soap', 'Cream', 'Oil', 'Mask', 'Loose gift', 'ឈ្មោះ', '']
 function makeDays(seed, dayCount) {
   const next = rng(seed)

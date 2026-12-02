@@ -15,46 +15,83 @@
 -- or kernel has rows that a reader must not use (lib/salesDailyRowStore.ts names the rule), and the recompute of a day replaces its rows with its payload.
 --
 -- The tables keep their rowid (no WITHOUT ROWID): backups and the d1 table census rely on it. LF-only. Derived data: not in backups (see test-backup-tables-completeness-pure.cjs).
--- Cost: about 100 to 200 rows per recomputed day at the production density (19 sales, 46 lines), rewritten only when the day is recomputed (delete, then insert).
+-- Every integer column carries CHECK (typeof(col) = 'integer'), so the database itself refuses a text or a fraction in it (the tables are not STRICT: the export tooling is unproven with STRICT).
+-- Cost at the production density (19 sales, 46 lines), rewritten only when the day is recomputed (delete, then insert), as D1 bills it (an index entry is a row written):
+-- about 170 rows on a first write and about twice that on a recompute.
 --
--- sd_dayrow_date lets a day's rows be read and replaced by date alone (3 rows a day); the readers' own key is sd_dayrow_day (branch, date).
+-- Five indexes, each read by a statement of lib/salesDailyRowStore.ts (the day's delete and the reconcile's read): sd_money_day, sd_group_day, sd_product_day, sd_rem_day,
+-- sd_dayrow_day. The day row's key leads with business_date so a day is read and replaced by date alone and no second index is needed.
 --
--- PRE:  none of the five tables or six indexes exists (CREATE TABLE aborts otherwise).
--- POST: the five tables and six indexes exist, empty. No existing table, trigger or row changes.
+-- PRE:  none of the five tables or five indexes exists (CREATE TABLE aborts otherwise).
+-- POST: the five tables and five indexes exist, empty. No existing table, trigger or row changes.
 -- RECOVERY: DROP TABLE sales_day_row, sales_day_remainder, sales_day_product, sales_day_group, sales_day_money (their indexes go with them). Workers before this change never
 --       name them; the new Worker writes them in the recompute commit, so roll the Worker back first, then drop the tables.
 CREATE TABLE sales_day_money (
   id INTEGER PRIMARY KEY,
   business_date TEXT NOT NULL,
-  branch_key INTEGER NOT NULL,
-  m0 INTEGER NOT NULL, m1 INTEGER NOT NULL, m2 INTEGER NOT NULL, m3 INTEGER NOT NULL, m4 INTEGER NOT NULL, m5 INTEGER NOT NULL, m6 INTEGER NOT NULL, m7 INTEGER NOT NULL,
-  m8 INTEGER NOT NULL, m9 INTEGER NOT NULL, m10 INTEGER NOT NULL, m11 INTEGER NOT NULL, m12 INTEGER NOT NULL, m13 INTEGER NOT NULL, m14 INTEGER NOT NULL, m15 INTEGER NOT NULL,
-  m16 INTEGER NOT NULL, m17 INTEGER NOT NULL, m18 INTEGER NOT NULL, m19 INTEGER NOT NULL, m20 INTEGER NOT NULL, m21 INTEGER NOT NULL, m22 INTEGER NOT NULL, m23 INTEGER NOT NULL,
-  m24 INTEGER NOT NULL, m25 INTEGER NOT NULL, m26 INTEGER NOT NULL, m27 INTEGER NOT NULL, m28 INTEGER NOT NULL, m29 INTEGER NOT NULL, m30 INTEGER NOT NULL,
-  c0 INTEGER NOT NULL, c1 INTEGER NOT NULL, c2 INTEGER NOT NULL, c3 INTEGER NOT NULL, c4 INTEGER NOT NULL, c5 INTEGER NOT NULL, c6 INTEGER NOT NULL, c7 INTEGER NOT NULL,
-  rows_n INTEGER NOT NULL,
-  legacy_n INTEGER NOT NULL,
-  psc INTEGER NOT NULL,
-  x INTEGER NOT NULL
+  branch_key INTEGER NOT NULL CHECK (typeof(branch_key) = 'integer'),
+  m0 INTEGER NOT NULL CHECK (typeof(m0) = 'integer'),
+  m1 INTEGER NOT NULL CHECK (typeof(m1) = 'integer'),
+  m2 INTEGER NOT NULL CHECK (typeof(m2) = 'integer'),
+  m3 INTEGER NOT NULL CHECK (typeof(m3) = 'integer'),
+  m4 INTEGER NOT NULL CHECK (typeof(m4) = 'integer'),
+  m5 INTEGER NOT NULL CHECK (typeof(m5) = 'integer'),
+  m6 INTEGER NOT NULL CHECK (typeof(m6) = 'integer'),
+  m7 INTEGER NOT NULL CHECK (typeof(m7) = 'integer'),
+  m8 INTEGER NOT NULL CHECK (typeof(m8) = 'integer'),
+  m9 INTEGER NOT NULL CHECK (typeof(m9) = 'integer'),
+  m10 INTEGER NOT NULL CHECK (typeof(m10) = 'integer'),
+  m11 INTEGER NOT NULL CHECK (typeof(m11) = 'integer'),
+  m12 INTEGER NOT NULL CHECK (typeof(m12) = 'integer'),
+  m13 INTEGER NOT NULL CHECK (typeof(m13) = 'integer'),
+  m14 INTEGER NOT NULL CHECK (typeof(m14) = 'integer'),
+  m15 INTEGER NOT NULL CHECK (typeof(m15) = 'integer'),
+  m16 INTEGER NOT NULL CHECK (typeof(m16) = 'integer'),
+  m17 INTEGER NOT NULL CHECK (typeof(m17) = 'integer'),
+  m18 INTEGER NOT NULL CHECK (typeof(m18) = 'integer'),
+  m19 INTEGER NOT NULL CHECK (typeof(m19) = 'integer'),
+  m20 INTEGER NOT NULL CHECK (typeof(m20) = 'integer'),
+  m21 INTEGER NOT NULL CHECK (typeof(m21) = 'integer'),
+  m22 INTEGER NOT NULL CHECK (typeof(m22) = 'integer'),
+  m23 INTEGER NOT NULL CHECK (typeof(m23) = 'integer'),
+  m24 INTEGER NOT NULL CHECK (typeof(m24) = 'integer'),
+  m25 INTEGER NOT NULL CHECK (typeof(m25) = 'integer'),
+  m26 INTEGER NOT NULL CHECK (typeof(m26) = 'integer'),
+  m27 INTEGER NOT NULL CHECK (typeof(m27) = 'integer'),
+  m28 INTEGER NOT NULL CHECK (typeof(m28) = 'integer'),
+  m29 INTEGER NOT NULL CHECK (typeof(m29) = 'integer'),
+  m30 INTEGER NOT NULL CHECK (typeof(m30) = 'integer'),
+  c0 INTEGER NOT NULL CHECK (typeof(c0) = 'integer'),
+  c1 INTEGER NOT NULL CHECK (typeof(c1) = 'integer'),
+  c2 INTEGER NOT NULL CHECK (typeof(c2) = 'integer'),
+  c3 INTEGER NOT NULL CHECK (typeof(c3) = 'integer'),
+  c4 INTEGER NOT NULL CHECK (typeof(c4) = 'integer'),
+  c5 INTEGER NOT NULL CHECK (typeof(c5) = 'integer'),
+  c6 INTEGER NOT NULL CHECK (typeof(c6) = 'integer'),
+  c7 INTEGER NOT NULL CHECK (typeof(c7) = 'integer'),
+  rows_n INTEGER NOT NULL CHECK (typeof(rows_n) = 'integer'),
+  legacy_n INTEGER NOT NULL CHECK (typeof(legacy_n) = 'integer'),
+  psc INTEGER NOT NULL CHECK (typeof(psc) = 'integer'),
+  x INTEGER NOT NULL CHECK (typeof(x) = 'integer')
 );
 
 CREATE UNIQUE INDEX sd_money_day ON sales_day_money (business_date, branch_key);
 
 CREATE TABLE sales_day_group (
   id INTEGER PRIMARY KEY,
-  dim INTEGER NOT NULL,
+  dim INTEGER NOT NULL CHECK (typeof(dim) = 'integer'),
   business_date TEXT NOT NULL,
-  branch_key INTEGER NOT NULL,
+  branch_key INTEGER NOT NULL CHECK (typeof(branch_key) = 'integer'),
   gkey TEXT NOT NULL,
-  t INTEGER NOT NULL,
-  r INTEGER NOT NULL,
-  g INTEGER NOT NULL,
-  sd INTEGER NOT NULL,
-  md INTEGER NOT NULL,
-  rf INTEGER NOT NULL,
-  x INTEGER NOT NULL,
-  rk INTEGER NOT NULL,
-  ent INTEGER
+  t INTEGER NOT NULL CHECK (typeof(t) = 'integer'),
+  r INTEGER NOT NULL CHECK (typeof(r) = 'integer'),
+  g INTEGER NOT NULL CHECK (typeof(g) = 'integer'),
+  sd INTEGER NOT NULL CHECK (typeof(sd) = 'integer'),
+  md INTEGER NOT NULL CHECK (typeof(md) = 'integer'),
+  rf INTEGER NOT NULL CHECK (typeof(rf) = 'integer'),
+  x INTEGER NOT NULL CHECK (typeof(x) = 'integer'),
+  rk INTEGER NOT NULL CHECK (typeof(rk) = 'integer'),
+  ent INTEGER CHECK (ent IS NULL OR typeof(ent) = 'integer')
 );
 
 CREATE UNIQUE INDEX sd_group_day ON sales_day_group (dim, business_date, branch_key, gkey);
@@ -62,16 +99,16 @@ CREATE UNIQUE INDEX sd_group_day ON sales_day_group (dim, business_date, branch_
 CREATE TABLE sales_day_product (
   id INTEGER PRIMARY KEY,
   business_date TEXT NOT NULL,
-  branch_key INTEGER NOT NULL,
+  branch_key INTEGER NOT NULL CHECK (typeof(branch_key) = 'integer'),
   pkey TEXT NOT NULL,
-  product_id INTEGER,
-  q INTEGER NOT NULL,
-  u INTEGER NOT NULL,
-  ls INTEGER NOT NULL,
-  c INTEGER NOT NULL,
-  m INTEGER NOT NULL,
-  sc INTEGER NOT NULL,
-  x INTEGER NOT NULL,
+  product_id INTEGER CHECK (product_id IS NULL OR typeof(product_id) = 'integer'),
+  q INTEGER NOT NULL CHECK (typeof(q) = 'integer'),
+  u INTEGER NOT NULL CHECK (typeof(u) = 'integer'),
+  ls INTEGER NOT NULL CHECK (typeof(ls) = 'integer'),
+  c INTEGER NOT NULL CHECK (typeof(c) = 'integer'),
+  m INTEGER NOT NULL CHECK (typeof(m) = 'integer'),
+  sc INTEGER NOT NULL CHECK (typeof(sc) = 'integer'),
+  x INTEGER NOT NULL CHECK (typeof(x) = 'integer'),
   n0k TEXT NOT NULL,
   nlk TEXT
 );
@@ -81,12 +118,12 @@ CREATE UNIQUE INDEX sd_product_day ON sales_day_product (business_date, branch_k
 CREATE TABLE sales_day_remainder (
   id INTEGER PRIMARY KEY,
   business_date TEXT NOT NULL,
-  branch_key INTEGER NOT NULL,
-  sect INTEGER NOT NULL,
+  branch_key INTEGER NOT NULL CHECK (typeof(branch_key) = 'integer'),
+  sect INTEGER NOT NULL CHECK (typeof(sect) = 'integer'),
   skey TEXT NOT NULL,
   field TEXT NOT NULL,
-  rd INTEGER,
-  rn INTEGER,
+  rd INTEGER CHECK (rd IS NULL OR typeof(rd) = 'integer'),
+  rn INTEGER CHECK (rn IS NULL OR typeof(rn) = 'integer'),
   rx TEXT
 );
 
@@ -95,7 +132,7 @@ CREATE INDEX sd_rem_day ON sales_day_remainder (business_date);
 CREATE TABLE sales_day_row (
   id INTEGER PRIMARY KEY,
   business_date TEXT NOT NULL,
-  branch_key INTEGER NOT NULL,
+  branch_key INTEGER NOT NULL CHECK (typeof(branch_key) = 'integer'),
   count REAL,
   tx_count REAL,
   revenue_usd REAL,
@@ -111,9 +148,7 @@ CREATE TABLE sales_day_row (
   cancelled_tx_count REAL,
   cost_missing_snapshot_lines REAL,
   cost_known_lines REAL,
-  cost_complete INTEGER
+  cost_complete INTEGER CHECK (cost_complete IS NULL OR typeof(cost_complete) = 'integer')
 );
 
-CREATE UNIQUE INDEX sd_dayrow_day ON sales_day_row (branch_key, business_date);
-
-CREATE INDEX sd_dayrow_date ON sales_day_row (business_date);
+CREATE UNIQUE INDEX sd_dayrow_day ON sales_day_row (business_date, branch_key);
