@@ -84,6 +84,9 @@ function verify(sql) {
   assert.equal(/WITHOUT\s+ROWID/i.test(code.join(';')), false)
   assert.equal(/\bANALYZE\b|PRAGMA\s+optimize/i.test(code.join(';')), false, 'no ANALYZE / PRAGMA optimize on production')
   assert.match(sql, /^-- PRE:/m); assert.match(sql, /^-- POST:/m); assert.match(sql, /^-- RECOVERY:/m)
+  assert.match(sql, /^-- Deploy order: apply this migration BEFORE the Worker ships/m, 'the header states the deploy order')
+  assert.match(sql, /^-- RECOVERY:.*Roll the Worker back FIRST/m, 'the recovery note rolls the Worker back before dropping')
+  assert.equal(/Rollback-safe|runs without them/.test(sql), false, 'the header does not claim the new Worker runs without the indexes')
   assert.deepEqual(code, EXPECTED_STATEMENTS, 'exactly the three indexes, spelled as the statements of routes/portal.ts need them (the second column of the first two is what makes them covering)')
   for (const [i, name] of INDEXES.entries()) assert.match(code[i], new RegExp(`^CREATE INDEX IF NOT EXISTS ${name} ON products \\(`), `statement ${i + 1} creates ${name}`)
 
