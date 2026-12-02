@@ -988,17 +988,17 @@ async function buildPortalMeta(env: Env, showOutOfStockProducts: boolean, rule: 
   const [categories, brands, branches] = await Promise.all([
     db.prepare(`
       SELECT MIN(trim(p.category)) AS name
-      FROM products p
+      FROM products p INDEXED BY idx_products_portal_categories
       WHERE ${visibleFilter} AND trim(COALESCE(p.category, '')) <> ''
       GROUP BY lower(trim(p.category))
-      ORDER BY lower(name) ASC
+      ORDER BY lower(trim(p.category)) ASC
     `).all<{ name: string }>(),
     db.prepare(`
       SELECT MIN(trim(p.brand)) AS name
-      FROM products p
+      FROM products p INDEXED BY idx_products_portal_brands
       WHERE ${visibleFilter} AND trim(COALESCE(p.brand, '')) <> ''
       GROUP BY lower(trim(p.brand))
-      ORDER BY lower(name) ASC
+      ORDER BY lower(trim(p.brand)) ASC
     `).all<{ name: string }>(),
     // Branch id+name is deliberately public: these are the shop's store
     // locations, and they power the storefront's "available at branch"
@@ -1053,6 +1053,9 @@ async function buildPortalCatalog(env: Env, showOutOfStockProducts: boolean, sho
     intraFamilyOrderSql: 'lower(name) ASC, id ASC',
     promotedRankSql: snapshotPromotedRankSql,
     familySortValueSql: PORTAL_BRAND_SORT_KEY_SQL,
+    // One ranking pass (the family total rides on it) and a keyed fetch of the page's rows, not a COUNT plus two walks of the catalogue.
+    seekPage: true,
+    parentSeek: true,
   })
   const items = snapshot.items
   const total = snapshot.total
@@ -1102,7 +1105,7 @@ async function buildPortalCatalog(env: Env, showOutOfStockProducts: boolean, sho
     Promise.resolve(db.prepare(`
       SELECT upper(substr(trim(p.brand), 1, 1)) AS value,
              COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p.id AS TEXT))) AS count
-      FROM products p
+      FROM products p INDEXED BY idx_products_portal_letters
       WHERE ${visibleFilter} AND trim(COALESCE(p.brand, '')) <> ''
       GROUP BY value
       ORDER BY value ASC
