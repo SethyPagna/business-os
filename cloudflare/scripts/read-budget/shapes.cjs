@@ -108,7 +108,6 @@ function getEntries(ctx) {
     ['sales/stats stored 2 dirty days 7d', H(W), { ...stored, dirtyDays: 2 }], ['sales/stats stored 2 dirty days 365d', H(Y), { ...stored, dirtyDays: 2 }],
     ['sales/daily-report', `/api/sales/daily-report?${R(M, T)}`], ['sales/day-report', `/api/sales/day-report?date=${T}`], ['sales/delivery-contact-report', `/api/sales/delivery-contact-report?${R(M, T)}`],
     ['sales/daily-report at the Free maximum', `/api/sales/daily-report?${R(new Date(Date.parse(T + 'T00:00:00Z') - (FREE_DAILY_REPORT_DAYS - 1) * 86400e3).toISOString().slice(0, 10), T)}`],
-    ['sales/daily-report one day over the Free maximum', `/api/sales/daily-report?${R(new Date(Date.parse(T + 'T00:00:00Z') - FREE_DAILY_REPORT_DAYS * 86400e3).toISOString().slice(0, 10), T)}`],
     ['sales/customer-report', `/api/sales/customer-report?customerId=1&${R(Y, T)}`], ['sales/export 30d', `/api/sales/export?${R(M, T)}`],
     ['sales/money-precision-capability', '/api/sales/money-precision-capability'], ['sales/create-receipt', '/api/sales/create-receipt?requestId=none'], ['sales/delivery-options', '/api/sales/delivery-options'],
     ['sales/:id/amendments', '/api/sales/100000/amendments'], ['sales/:id/records (sale detail records)', '/api/sales/100000/records'],

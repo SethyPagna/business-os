@@ -109,7 +109,7 @@ check('MUTANT: the Free maximum read from the Paid limits is red', () => {
   assert.throws(() => table(real, 'free from paid', planTable(mutated)), /Free: the Free maximum comes from the plan table|the Free maximum comes from the plan table/)
 })
 
-check('the read-budget shapes sit exactly at the Free maximum and one day over it (a busier shop or a raised number turns them red)', () => {
+check('the read-budget shape sits exactly at the Free maximum (a busier shop or a raised number turns it red; one day over is refused: the range table above, the live pass is Paid and cannot hold a Free refusal)', () => {
   const { getShapes } = require('./read-budget/shapes.cjs')
   const { seedContext } = require('./read-budget/seed.cjs')
   const budgets = JSON.parse(fs.readFileSync(path.join(__dirname, 'read-budget', 'budgets.json'), 'utf8'))
@@ -120,11 +120,9 @@ check('the read-budget shapes sit exactly at the Free maximum and one day over i
     return Math.round((Date.parse(`${query.get('endDate')}T00:00:00Z`) - Date.parse(`${query.get('startDate')}T00:00:00Z`)) / 86400e3) + 1
   }
   assert.equal(spanOf('sales-daily-report-at-the-free-maximum'), FREE.dailyReportMaxDays, 'the shape spans exactly the Free maximum')
-  assert.equal(spanOf('sales-daily-report-one-day-over-the-free-maximum'), FREE.dailyReportMaxDays + 1, 'the refusal shape spans one day more')
   const at = budgets.shapes.find((s) => s.id === 'sales-daily-report-at-the-free-maximum')
-  const over = budgets.shapes.find((s) => s.id === 'sales-daily-report-one-day-over-the-free-maximum')
-  assert.equal(at.status, 200, 'the maximum answers 200')
-  assert.equal(over.status, 400, 'one day over answers 400')
+  assert.equal(at.status, 200, 'the maximum answers 200 on the Free world')
+  assert.notEqual(spanOf('sales-daily-report-at-the-free-maximum'), PAID.dailyReportMaxDays, 'positive control: the span is not the Paid maximum')
   assert.ok(Math.max(at.rows_max, at.rows_max_analyze) <= 90_000 && at.cold_calls_max <= 45, `the maximum is pinned within 90,000 rows and 45 calls: ${at.rows_max}/${at.rows_max_analyze} rows, ${at.cold_calls_max} calls`)
 })
 

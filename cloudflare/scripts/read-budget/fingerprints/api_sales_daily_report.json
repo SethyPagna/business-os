@@ -178,11 +178,5 @@
    "51360b2bda23",
    "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
   ]
- ],
- "sales-daily-report-one-day-over-the-free-maximum": [
-  [
-   "88c34ec15c17",
-   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
-  ]
  ]
 }
