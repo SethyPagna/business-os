@@ -325,8 +325,11 @@ async function main() {
     assert.equal((products.match(/seekPage: seekPageRead/g) || []).length, 1, 'only the product search opts in')
     assert.ok(/catalogProductSql\('products', false\)\} ORDER BY id/.test(products), 'search-index pins the primary-key range')
     assert.equal((products.match(/candidateSql: candidateRead\?\.idsSql/g) || []).length, 1, 'only the product search hands the ranking a candidate list')
-    for (const rel of ['src/routes/inventory.ts', 'src/routes/branches.ts', 'src/routes/portal.ts', 'src/lib/inventoryCheckProducts.ts'])
+    for (const rel of ['src/routes/inventory.ts', 'src/routes/branches.ts', 'src/lib/inventoryCheckProducts.ts'])
       assert.ok(!/seekPage|candidateSql/.test(read(rel)), `${rel} keeps the default pagination statements`)
+    const portal = read('src/routes/portal.ts')
+    assert.equal((portal.match(/candidateSql: candidateRead\.idsSql/g) || []).length, 1, 'the public catalogue hands the ranking a candidate list for a typed search only')
+    assert.equal((portal.match(/seekPage: true/g) || []).length, 2, 'the public catalogue seeks its page rows by key in the typed search and on the first page only')
     console.log('PASS source guards')
   } finally { await world.dispose() }
 }
