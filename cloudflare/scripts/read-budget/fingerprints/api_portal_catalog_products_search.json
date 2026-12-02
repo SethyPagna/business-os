@@ -5,7 +5,7 @@
    "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
   ],
   [
-   "13512951eeab",
+   "a0cb073da1b8",
    "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_show_out_o"
   ],
   [
@@ -17,15 +17,11 @@
    "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
   ],
   [
-   "d64dada4b73f",
-   "B| WITH __fts_rank AS MATERIALIZED (SELECT rowid AS id, bm25(products_fts, 10, 10, 10, 4, 3, 1, 1, 1) AS bm25_"
+   "379a8dd7b43f",
+   "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
   ],
   [
-   "a595fb37e07d",
-   "B| WITH __fts_rank AS MATERIALIZED (SELECT rowid AS id, bm25(products_fts, 10, 10, 10, 4, 3, 1, 1, 1) AS bm25_"
-  ],
-  [
-   "641f579e021b",
+   "324dad641de1",
    "SELECT upper(substr(trim(p.brand), 1, 1)) AS value, COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p.id "
   ],
   [
@@ -41,8 +37,8 @@
    "SELECT id FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
   ],
   [
-   "ddbf2e8ca970",
-   "SELECT key, value FROM settings WHERE key IN ('customer_portal_stock_threshold_mode', 'customer_portal_low_sto"
+   "3bb2eac81cd9",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_stock_thre"
   ],
   [
    "f85be0d82056",
