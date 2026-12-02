@@ -2450,16 +2450,11 @@ app.get('/suppliers/:id/purchases', async (c) => {
     SELECT pb.id, pb.batch_number, pb.lot_code, pb.received_at, pb.received_quantity,
            pb.unit_cost_usd, pb.received_cost_usd, pb.payment_status, pb.credit_due_date, pb.is_active,
            p.id AS product_id, p.name AS product_name,
-           ${lotRemainingSql('pb', 'bbs.remaining_quantity')} AS remaining_quantity
+           ${lotRemainingSql('pb', '(SELECT SUM(bbs.quantity) FROM branch_batch_stock bbs WHERE bbs.batch_id = pb.id)')} AS remaining_quantity
     FROM product_batches pb
     JOIN products p ON p.id = pb.variant_product_id
-    LEFT JOIN (
-      SELECT batch_id, SUM(quantity) AS remaining_quantity
-      FROM branch_batch_stock
-      GROUP BY batch_id
-    ) bbs ON bbs.batch_id = pb.id
     WHERE ${purchasesWhere}
-    ORDER BY pb.received_at DESC, pb.id DESC
+    ORDER BY +pb.received_at DESC, pb.id DESC
     LIMIT @limit OFFSET @offset
   `).all<{
     id: number; batch_number: number | null; lot_code: string | null; received_at: string | null
@@ -2574,6 +2569,97 @@ function stockInReportFilters(query: Record<string, string | undefined>): { wher
   return { where: conditions.length ? `WHERE ${conditions.join(' AND ')}` : '', params }
 }
 
+// The invoice-group read aggregates the window's lots ONCE (by day, raw supplier columns and branch) and resolves the supplier
+// per group, not per lot: page, count and totals then read a few hundred groups instead of rebuilding STOCK_IN_REPORT_SOURCE
+// for every statement. The lot filter, the day test and the key and display rules below repeat STOCK_IN_REPORT_SOURCE exactly.
+const STOCK_IN_LOT_FILTER = `
+  NOT (
+    pb.batch_key LIKE 'import:%'
+    AND pb.received_quantity IS NULL
+    AND pb.supplier_id IS NULL
+    AND trim(COALESCE(pb.supplier_name, '')) = ''
+    AND pb.unit_cost_usd IS NULL
+    AND pb.received_branch_id IS NULL
+  )
+  AND (pb.received_quantity IS NULL OR pb.received_quantity > 0 OR COALESCE(pb.received_cost_usd, 0) > 0)`
+
+const STOCK_IN_SUPPLIER_OPTIONS_SQL = `
+  WITH RECURSIVE ids(x) AS (
+    SELECT MIN(supplier_id) FROM product_batches
+    UNION ALL
+    SELECT (SELECT MIN(supplier_id) FROM product_batches WHERE supplier_id > ids.x) FROM ids WHERE x IS NOT NULL
+  ),
+  nm AS MATERIALIZED (
+    SELECT lower(trim(name)) AS name_key, MIN(id) AS supplier_id FROM suppliers WHERE trim(name) <> '' GROUP BY 1
+  ),
+  names AS MATERIALIZED (
+    SELECT lower(trim(pb.supplier_name)) AS name_key, MAX(pb.supplier_name) AS raw_name
+    FROM product_batches pb INDEXED BY idx_product_batches_supplier_name_key
+    WHERE pb.supplier_id IS NULL AND pb.supplier_name IS NOT NULL AND trim(pb.supplier_name) <> '' AND ${STOCK_IN_LOT_FILTER}
+    GROUP BY 1
+  ),
+  pairs AS (
+    SELECT 'id:' || s.id AS key, s.name AS name FROM suppliers s
+    WHERE EXISTS (SELECT 1 FROM product_batches pb INDEXED BY idx_product_batches_supplier_received WHERE pb.supplier_id = s.id AND ${STOCK_IN_LOT_FILTER})
+    UNION ALL
+    SELECT 'id:' || s.id, s.name FROM names JOIN nm ON nm.name_key = names.name_key JOIN suppliers s ON s.id = nm.supplier_id
+    UNION ALL
+    SELECT 'name:' || names.name_key, names.raw_name FROM names WHERE NOT EXISTS (SELECT 1 FROM nm WHERE nm.name_key = names.name_key)
+    UNION ALL
+    SELECT 'name:' || lower(trim(pb.supplier_name)), MAX(pb.supplier_name)
+    FROM ids JOIN product_batches pb INDEXED BY idx_product_batches_supplier_received ON pb.supplier_id = ids.x
+    WHERE ids.x NOT IN (SELECT id FROM suppliers) AND trim(COALESCE(pb.supplier_name, '')) <> '' AND ${STOCK_IN_LOT_FILTER}
+    GROUP BY 1
+  )
+  SELECT key, MAX(name) AS name FROM pairs GROUP BY key ORDER BY name COLLATE NOCASE ASC, key ASC
+`
+
+function stockInGroupCtes(query: Record<string, string | undefined>, opts: { withoutBranchOnly?: boolean } = {}): { ctes: string; where: string; params: Record<string, unknown> } {
+  const lotConditions = [STOCK_IN_LOT_FILTER]
+  const params: Record<string, unknown> = {}
+  const branchId = Number(query.branch_id)
+  if (opts.withoutBranchOnly) lotConditions.push('pb.received_branch_id IS NULL')
+  else if (Number.isFinite(branchId) && branchId > 0) { lotConditions.push('pb.received_branch_id = @branchId'); params.branchId = branchId }
+  const from = String(query.from || '').slice(0, 10)
+  const to = String(query.to || '').slice(0, 10)
+  // Raw bounds on received_at let the index narrow the window. A start day is exact on the raw value; the end day keeps the derived day test as its recheck, and a lot with no day ('') stays out of any dated window.
+  if (from) { lotConditions.push("pb.received_at >= @from"); params.from = from }
+  if (to) { lotConditions.push("pb.received_at <> '' AND pb.received_at <= @to || char(1114111) AND substr(pb.received_at, 1, 10) <= @to"); params.to = to }
+  const conditions: string[] = []
+  const supplierKey = String(query.supplier || '').trim()
+  if (supplierKey && supplierKey !== 'all') { conditions.push('k.supplier_key = @supplierKey'); params.supplierKey = supplierKey }
+  const ctes = `
+    g AS MATERIALIZED (
+      SELECT pb.received_at AS received_at, pb.supplier_id AS supplier_id, pb.supplier_name AS supplier_name,
+             pb.received_branch_id AS received_branch_id, pb.received_branch_name AS received_branch_name,
+             COUNT(*) AS line_count,
+             SUM(CASE WHEN pb.received_quantity IS NOT NULL THEN pb.received_quantity ELSE 0 END) AS units_received,
+             SUM(CASE WHEN pb.received_quantity IS NULL THEN 1 ELSE 0 END) AS lines_without_qty,
+             SUM(COALESCE(pb.received_cost_usd, 0)) AS cost_usd,
+             SUM(CASE WHEN pb.received_cost_usd IS NULL THEN 1 ELSE 0 END) AS lines_without_cost,
+             SUM(CASE WHEN pb.payment_status = 'credit' THEN 1 ELSE 0 END) AS credit_lines
+      FROM product_batches pb INDEXED BY idx_product_batches_invoice_groups
+      WHERE ${lotConditions.join(' AND ')}
+      GROUP BY pb.received_at, pb.supplier_id, pb.supplier_name, pb.received_branch_id, pb.received_branch_name
+    ),
+    nm AS MATERIALIZED (
+      SELECT lower(trim(name)) AS name_key, MIN(id) AS supplier_id FROM suppliers WHERE trim(name) <> '' GROUP BY 1
+    ),
+    k AS MATERIALIZED (
+      SELECT g.*, COALESCE(substr(g.received_at, 1, 10), '') AS received_day,
+             CASE
+               WHEN s.id IS NOT NULL THEN 'id:' || s.id
+               WHEN trim(COALESCE(g.supplier_name, '')) <> '' THEN 'name:' || lower(trim(g.supplier_name))
+               ELSE 'none'
+             END AS supplier_key,
+             COALESCE(s.name, g.supplier_name) AS supplier_display
+      FROM g
+      LEFT JOIN nm ON nm.name_key = lower(trim(g.supplier_name))
+      LEFT JOIN suppliers s ON s.id = COALESCE(g.supplier_id, nm.supplier_id)
+    )`
+  return { ctes, where: conditions.length ? `WHERE ${conditions.join(' AND ')}` : '', params }
+}
+
 app.get('/suppliers/reports/stock-in-invoices', async (c) => {
   const db = getDb(c.env)
   const query = c.req.query()
@@ -2582,67 +2668,52 @@ app.get('/suppliers/reports/stock-in-invoices', async (c) => {
   // client could request 50, calculate two pages, but receive only 25 rows
   // while the API still reported the same filtered total.
   const pageSize = clampInt(query.page_size, 20, 1, 100)
-  const { where, params } = stockInReportFilters(query)
+  const { ctes, where, params } = stockInGroupCtes(query)
 
   type GroupRow = {
-    supplier_key: string; supplier_name: string | null; received_day: string
+    kind: string; supplier_key: string; supplier_name: string | null; received_day: string
     line_count: number; units_received: number; lines_without_qty: number
     cost_usd: number; lines_without_cost: number; credit_lines: number
     branch_ids: string | null; branch_labels: string | null
   }
-  const invoices = await db.prepare(`
-    SELECT t.supplier_key, MAX(t.supplier_display) AS supplier_name, t.received_day,
-           COUNT(*) AS line_count,
-           SUM(CASE WHEN t.received_quantity IS NOT NULL THEN t.received_quantity ELSE 0 END) AS units_received,
-           SUM(CASE WHEN t.received_quantity IS NULL THEN 1 ELSE 0 END) AS lines_without_qty,
-           SUM(COALESCE(t.received_cost_usd, 0)) AS cost_usd,
-           SUM(CASE WHEN t.received_cost_usd IS NULL THEN 1 ELSE 0 END) AS lines_without_cost,
-           SUM(CASE WHEN t.payment_status = 'credit' THEN 1 ELSE 0 END) AS credit_lines,
-           GROUP_CONCAT(DISTINCT t.received_branch_id) AS branch_ids,
-           -- [[id, name]] as the lots recorded it: a lot received at Shop keeps saying Shop
-           -- after that branch is retired (its live directory name is only the fallback).
-           json_group_array(DISTINCT CASE WHEN t.received_branch_id IS NOT NULL THEN json_array(t.received_branch_id,
-             ${branchHistoryNameSql('t.received_branch_name', '(SELECT name FROM branches WHERE id = t.received_branch_id)')}) END) AS branch_labels
-    FROM (${STOCK_IN_REPORT_SOURCE}) t
-    ${where}
-    GROUP BY t.supplier_key, t.received_day
-    ORDER BY t.received_day DESC, supplier_name COLLATE NOCASE ASC
-    LIMIT @limit OFFSET @offset
+  // One statement, one pass over the window's lots: the page ('p'), the group count ('c') and the totals ('t') read the same group set.
+  const reportRows = await db.prepare(`
+    WITH ${ctes}
+    SELECT * FROM (
+      SELECT 'p' AS kind, k.supplier_key AS supplier_key, MAX(k.supplier_display) AS supplier_name, k.received_day AS received_day,
+             SUM(k.line_count) AS line_count, SUM(k.units_received) AS units_received, SUM(k.lines_without_qty) AS lines_without_qty,
+             SUM(k.cost_usd) AS cost_usd, SUM(k.lines_without_cost) AS lines_without_cost, SUM(k.credit_lines) AS credit_lines,
+             GROUP_CONCAT(DISTINCT k.received_branch_id) AS branch_ids,
+             -- [[id, name]] as the lots recorded it: a lot received at Shop keeps saying Shop
+             -- after that branch is retired (its live directory name is only the fallback).
+             json_group_array(DISTINCT CASE WHEN k.received_branch_id IS NOT NULL THEN json_array(k.received_branch_id,
+               ${branchHistoryNameSql('k.received_branch_name', '(SELECT name FROM branches WHERE id = k.received_branch_id)')}) END) AS branch_labels
+      FROM k ${where}
+      GROUP BY k.supplier_key, k.received_day
+      ORDER BY k.received_day DESC, supplier_name COLLATE NOCASE ASC, k.supplier_key ASC
+      LIMIT @limit OFFSET @offset
+    )
+    UNION ALL
+    SELECT 'c', NULL, NULL, NULL, COUNT(*), NULL, NULL, NULL, NULL, NULL, NULL, NULL
+    FROM (SELECT 1 FROM k ${where} GROUP BY k.supplier_key, k.received_day)
+    UNION ALL
+    SELECT 't', NULL, NULL, NULL, COALESCE(SUM(k.line_count), 0), SUM(k.units_received), NULL, SUM(k.cost_usd), SUM(k.lines_without_cost), SUM(k.credit_lines), NULL, NULL
+    FROM k ${where}
+    ORDER BY kind ASC, received_day DESC, supplier_name COLLATE NOCASE ASC, supplier_key ASC
   `).all<GroupRow>({ ...params, limit: pageSize, offset: (page - 1) * pageSize })
-
-  type TotalsRow = {
-    line_count: number; units_received: number; cost_usd: number
-    lines_without_cost: number; credit_lines: number
-  }
-  const [countRow, totalsRow] = await Promise.all([
-    db.prepare(`
-      SELECT COUNT(*) AS total FROM (
-        SELECT 1 FROM (${STOCK_IN_REPORT_SOURCE}) t ${where} GROUP BY t.supplier_key, t.received_day
-      )
-    `).get<{ total: number }>(params),
-    db.prepare(`
-      SELECT COUNT(*) AS line_count,
-             SUM(CASE WHEN t.received_quantity IS NOT NULL THEN t.received_quantity ELSE 0 END) AS units_received,
-             SUM(COALESCE(t.received_cost_usd, 0)) AS cost_usd,
-             SUM(CASE WHEN t.received_cost_usd IS NULL THEN 1 ELSE 0 END) AS lines_without_cost,
-             SUM(CASE WHEN t.payment_status = 'credit' THEN 1 ELSE 0 END) AS credit_lines
-      FROM (${STOCK_IN_REPORT_SOURCE}) t ${where}
-    `).get<TotalsRow>(params),
-  ])
+  const invoices = reportRows.filter((row) => row.kind === 'p')
+  const countRow = { total: reportRows.find((row) => row.kind === 'c')?.line_count }
+  const totalsRow = reportRows.find((row) => row.kind === 't')
 
   // When a branch filter is on, say how many invoice groups it CANNOT see
   // because their lots never had a branch recorded (pre-0070 rows, and
   // catalog-import batches) -- hidden-and-counted, never silently dropped.
   let invoicesWithoutBranch = 0
   if (params.branchId != null) {
-    const noBranchQuery = { ...query, branch_id: undefined }
-    const { where: baseWhere, params: baseParams } = stockInReportFilters(noBranchQuery)
+    const { ctes: baseCtes, where: baseWhere, params: baseParams } = stockInGroupCtes(query, { withoutBranchOnly: true })
     const row = await db.prepare(`
-      SELECT COUNT(*) AS total FROM (
-        SELECT 1 FROM (${STOCK_IN_REPORT_SOURCE}) t
-        ${baseWhere ? `${baseWhere} AND` : 'WHERE'} t.received_branch_id IS NULL
-        GROUP BY t.supplier_key, t.received_day
-      )
+      WITH ${baseCtes}
+      SELECT COUNT(*) AS total FROM (SELECT 1 FROM k ${baseWhere} GROUP BY k.supplier_key, k.received_day)
     `).get<{ total: number }>(baseParams)
     invoicesWithoutBranch = Number(row?.total) || 0
   }
@@ -2651,18 +2722,14 @@ app.get('/suppliers/reports/stock-in-invoices', async (c) => {
     // Retired branches stay in the filter, flagged is_active = 0: old lots name them, and a filter that dropped
     // them could not reach those invoices (the branches table is a handful of rows, no scan).
     db.prepare('SELECT id, name, is_active FROM branches ORDER BY is_active DESC, id ASC').all<{ id: number; name: string | null; is_active: number | null }>(),
-    db.prepare(`
-      SELECT t.supplier_key AS key, MAX(t.supplier_display) AS name
-      FROM (${STOCK_IN_REPORT_SOURCE}) t
-      WHERE t.supplier_key <> 'none'
-      GROUP BY t.supplier_key
-      ORDER BY name COLLATE NOCASE ASC
-    `).all<{ key: string; name: string | null }>(),
+    // Every supplier key any lot resolves to, all history: driven from suppliers (one seek into the supplier index each), the
+    // name-only lots through their partial index, and the supplier ids lots name that no supplier row has (a loose index scan).
+    db.prepare(STOCK_IN_SUPPLIER_OPTIONS_SQL).all<{ key: string; name: string | null }>(),
   ])
 
   const round2 = (value: unknown): number => Math.round((Number(value) || 0) * 100) / 100
   return c.json({
-    invoices: invoices.map(({ branch_labels, ...row }) => ({ ...row, cost_usd: round2(row.cost_usd), branch_labels: parseBranchLabels(branch_labels) })),
+    invoices: invoices.map(({ branch_labels, kind: _kind, ...row }) => ({ ...row, cost_usd: round2(row.cost_usd), branch_labels: parseBranchLabels(branch_labels) })),
     totals: {
       invoices: Number(countRow?.total) || 0,
       lines: Number(totalsRow?.line_count) || 0,

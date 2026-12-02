@@ -377,7 +377,7 @@ const GROUPS_SQL = (where) => `
   {
     assert.ok(contactsSource.includes(`app.get('/suppliers/reports/stock-in-invoices'`), 'the groups endpoint exists under /suppliers/* (requireSupplierAccess gates it)')
     assert.ok(contactsSource.includes(`app.get('/suppliers/reports/stock-in-invoice-lines'`), 'the lines endpoint exists under /suppliers/*')
-    assert.ok(/GROUP BY t\.supplier_key, t\.received_day/.test(contactsSource), 'the route groups by supplier + received day')
+    assert.ok(/GROUP BY k\.supplier_key, k\.received_day/.test(contactsSource), 'the route groups by supplier + received day')
     assert.ok(/invoices_without_branch/.test(contactsSource), 'the branch filter reports what it cannot see')
     assert.ok(/received_day <> '' AND t\.received_day >=/.test(contactsSource.replace(/t\.received_day <> ''/g, "received_day <> ''")) || /received_day <> ''/.test(contactsSource), 'date bounds exclude the no-date group')
     const receiveSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'productBatches.ts'), 'utf8')
