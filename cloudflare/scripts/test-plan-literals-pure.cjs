@@ -283,10 +283,7 @@ const ALLOWED_HITS = [
 // no reader and no entry fails.
 const NO_READER_YET = [
   { field: 'stockActionAddConcurrency', row: 14, why: 'importEngine.ts keeps its own STOCK_ACTION_ADD_CONCURRENCY (row 13); changing this field does nothing' },
-  { field: 'governorFlushRows', row: 14, why: 'the governor counting slice (lib/readBudget.ts flush) is its first reader; slice 1 adds only the zones' },
-  { field: 'governorFlushSeconds', row: 14, why: 'the governor counting slice (lib/readBudget.ts flush) is its first reader; slice 1 adds only the zones' },
-  { field: 'governorFlushMaxCalls', row: 14, why: 'the governor counting slice (lib/readBudget.ts flush) is its first reader; slice 1 adds only the zones' },
-  { field: 'governorZoneRefreshSeconds', row: 14, why: 'the governor counting slice (lib/readBudget.ts zone refresh) is its first reader; slice 1 adds only the zones' },
+  { field: 'governorZoneRefreshSeconds', row: 14, why: 'the governor admission slice (the isolate zone refresh read) is its first reader; the counting slice has no refresh read yet' },
   { field: 'd1MaxDatabaseBytes', row: 14, why: 'reported platform fact; no reader in any tree' },
   { field: 'salesDailyLiveDirtyDaysMax', row: 14, why: 'the stored-totals reader (F29 R1) is its first reader; the kernel slice only adds the limit' },
 ]
