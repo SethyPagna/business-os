@@ -335,7 +335,9 @@ async function main() {
       assert.ok(!/function (searchCandidateRead|portalCandidateRead)\(/.test(text) && /import \{[^}]*\bsearchCandidateRead\b[^}]*\} from '..\/lib\/productSearchQuery'/.test(text), `${rel} imports the shared helper and keeps no copy`)
     assert.equal((products.match(/\bsearchCandidateRead\(/g) || []).length, 1, 'the product search reads its candidates through the helper once')
     assert.equal((portal.match(/\bsearchCandidateRead\(/g) || []).length, 2, 'the public catalogue reads its candidates through the helper for the page and for the letter rail')
-    assert.equal((portal.match(/seekPage: true/g) || []).length, 2, 'the public catalogue seeks its page rows by key in the typed search and on the first page only')
+    assert.equal((portal.match(/seekPage: true/g) || []).length, 2, 'the public catalogue seeks its page rows by key in the search route (typed or browse, every page) and in the bootstrap first page')
+    assert.equal((portal.match(/parentSeek: true/g) || []).length, 2, 'both public page reads spell the child lookups as index seeks')
+    assert.ok(!/candidateRead \? \{[^}]*seekPage/.test(portal), 'the search route seeks its page without a typed term too: seekPage is not tied to the candidate list')
     console.log('PASS source guards')
   } finally { await world.dispose() }
 }

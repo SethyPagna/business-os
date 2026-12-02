@@ -79,7 +79,7 @@ function openPortalWorld() {
       '../lib/db': { getDb: () => dbForRoute },
       '../lib/sqlBinding': loadReal('lib/sqlBinding.ts'),
       '../lib/lowStockSettings': loadReal('lib/lowStockSettings.ts', { './db': { getDb: () => dbForRoute } }),
-      '../lib/familyPagination': baseDeps.familyPagination,
+      '../lib/familyPagination': patches.some((p) => p.file === 'lib/familyPagination.ts') ? loadReal('lib/familyPagination.ts', {}, patches) : baseDeps.familyPagination,
       '../lib/searchMatch': searchMatch,
       '../lib/productSearchQuery': baseDeps.productSearchQuery,
       '../lib/promotionRulesSql': baseDeps.promotionRulesSql,
