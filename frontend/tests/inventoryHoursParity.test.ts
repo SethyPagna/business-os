@@ -4,7 +4,7 @@ import test from 'node:test'
 import { buildInventoryProductsSearchParams } from '../src/components/inventory/inventoryProductsQuery.ts'
 
 test('Inventory sends exact Cambodia endpoint timestamps and changes requests when only hours change', () => {
-  const base = { branchFilter: 'all', query: '', searchMode: 'and', page: 1, pageSize: 20 }
+  const base = { branchFilter: 'all', query: '', searchMode: 'and', page: 1, pageSize: 20, salesFigures: true }
   const range = { startDate: '2026-09-05', endDate: '2026-09-06', startTime: '09:00', endTime: '11:00' }
   const query = buildInventoryProductsSearchParams({ ...base, range })
   assert.equal((query as Record<string, unknown>).createdFrom, '2026-09-05 02:00:00')
@@ -16,8 +16,8 @@ test('Inventory sends exact Cambodia endpoint timestamps and changes requests wh
 test('Inventory loaders, cache scopes and stats export retain hours with continuous picker semantics', () => {
   const source = fs.readFileSync(new URL('../src/components/inventory/Inventory.tsx', import.meta.url), 'utf8')
   assert.equal((source.match(/continuousRangeParams\(range\)|continuousRangeParams\(stripRange\)/g) || []).length, 3)
-  assert.match(source, /productsScope = JSON\.stringify\(\[[^\]]*stripRange\.startTime[^\]]*stripRange\.endTime/)
-  assert.match(source, /setProductsPage\(1\)\s*\}, \[[^\]]*stripRange\.endTime[^\]]*stripRange\.startTime/)
+  assert.match(source, /productsScope = JSON\.stringify\(\[[^\]]*salesRange\.startTime[^\]]*salesRange\.endTime/)
+  assert.match(source, /setProductsPage\(1\)\s*\}, \[[^\]]*salesRange\.endTime[^\]]*salesRange\.startTime/)
   assert.match(source, /<StatsRangeRow[^>]*showTime[^>]*continuous/s)
   assert.match(source, /setStatsExportRange\(\{ \.\.\.stripRange \}\)/)
   assert.match(source, /initial=\{statsExportRange\}[\s\S]{0,300}showTime[\s\S]{0,40}continuous/)

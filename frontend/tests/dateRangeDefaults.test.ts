@@ -458,7 +458,7 @@ for (const range of [preset('today'), preset('all')]) {
     assert.equal(evaluated.createdTo, bounded ? '2026-09-11 17:00:00' : undefined)
   }
   const inventoryParams = requestArgs(read('inventory/Inventory.tsx'), 'buildInventoryProductsSearchParams')[0]
-  checkWire(buildInventoryProductsSearchParams(evaluate(inventoryParams, { ...common, stripRange: range })))
+  checkWire(buildInventoryProductsSearchParams(evaluate(inventoryParams, { ...common, stripRange: range, salesRange: range, salesFigures: true })))
   for (const [file, endpoint, start, end] of [['returns/Returns.tsx', 'getReturnsReport', 'startDate', 'endDate'], ['fees/FeesPage.tsx', 'getFeesReport', 'from', 'to']] as const) {
     const evaluated = evaluate(requestArgs(read(file), endpoint)[0], { ...common, feeRangeParams, returnRangeParams, returnsDateRange: range, stripRange: range })
     checkWire(evaluated, start, end)
