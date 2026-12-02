@@ -91,6 +91,7 @@ function setupDatabase() {
       id INTEGER PRIMARY KEY, sale_id INTEGER, product_id INTEGER, branch_id INTEGER,
       quantity REAL, total_usd REAL, total_khr REAL, cost_price_usd REAL, cost_price_khr REAL
     );
+    CREATE INDEX idx_sale_items_product_branch_sale_pg ON sale_items (product_id, branch_id, sale_id);
     CREATE TABLE returns (
       id INTEGER PRIMARY KEY, sale_id INTEGER, branch_id INTEGER, status TEXT,
       return_scope TEXT, created_at TEXT
@@ -180,7 +181,7 @@ async function main() {
   const metricQueries = trace.filter((entry) => entry.kind === 'all')
   assert.equal(metricQueries.length, 1, 'the whole returned page is enriched by one aggregate query, not N+1')
   assert.deepEqual(JSON.parse(metricQueries[0].params.productIdsJson), [1, 2])
-  assert.match(metricQueries[0].sql, /JOIN requested_ids ids ON ids\.product_id = si\.product_id/)
+  assert.match(metricQueries[0].sql, /requested_ids ids CROSS JOIN sale_items si INDEXED BY idx_sale_items_product_branch_sale_pg ON si\.product_id = ids\.product_id/)
   assert.match(metricQueries[0].sql, /JOIN products p ON p\.id = ids\.product_id/)
   assert.match(metricQueries[0].sql, /si\.branch_id = @branchId/)
   assert.match(metricQueries[0].sql, /date\(s\.created_at, '\+7 hours'\)/)

@@ -13,7 +13,7 @@
    "B| WITH matched AS ( SELECT p.id, p.name, p.sku, p.barcode, p.category, p.brand, p.unit, p.description, p.sell"
   ],
   [
-   "580dc2c5bfe4",
+   "def0b4a653a4",
    "B| WITH matched AS ( SELECT p.id, p.name, p.sku, p.barcode, p.category, p.brand, p.unit, p.description, p.sell"
   ],
   [
@@ -37,7 +37,7 @@
    "SELECT pb.variant_product_id AS product_id, COUNT(DISTINCT pb.id) AS batch_count FROM product_batches pb JOIN "
   ],
   [
-   "414200600ffa",
+   "0cea8015a7a7",
    "WITH requested_ids(product_id) AS ( SELECT DISTINCT CAST(value AS INTEGER) FROM json_each(?1) ), ledger AS ( S"
   ],
   [

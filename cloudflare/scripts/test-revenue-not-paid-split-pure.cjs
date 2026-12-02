@@ -43,6 +43,7 @@ function seed(world) {
     ALTER TABLE sale_items ADD COLUMN total_khr REAL DEFAULT 0;
     ALTER TABLE sale_items ADD COLUMN cost_price_khr REAL;
     ALTER TABLE sale_items ADD COLUMN branch_id INTEGER DEFAULT 1;
+    CREATE INDEX idx_sale_items_product_branch_sale_pg ON sale_items (product_id, branch_id, sale_id);
     ALTER TABLE returns ADD COLUMN owed_reduction_usd REAL;
     ALTER TABLE returns ADD COLUMN refund_currency TEXT;
     ALTER TABLE returns ADD COLUMN branch_id INTEGER DEFAULT 1;

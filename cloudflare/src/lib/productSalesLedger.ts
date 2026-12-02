@@ -189,7 +189,13 @@ function refundBasisLineExpr(lineCol: string, subtotalCol: string, netSql: strin
  */
 export function buildProductSalesLedgerSql(options: ProductSalesLedgerOptions = {}): string {
   const { requestedIds = false, branchScoped = false, saleClauses = [], groupExpr } = options
-  const soldIdsJoin = requestedIds ? 'JOIN requested_ids ids ON ids.product_id = si.product_id' : ''
+  // With requested ids the sold side starts from the ids and seeks their lines
+  // through the product index, so its cost follows the requested products and
+  // not every sale line; without ids the whole-catalogue form is unchanged.
+  const soldFrom = requestedIds
+    ? 'requested_ids ids CROSS JOIN sale_items si INDEXED BY idx_sale_items_product_branch_sale_pg ON si.product_id = ids.product_id'
+    : 'sale_items si'
+  const soldExtraJoin = ''
   const returnIdsJoin = requestedIds ? 'JOIN requested_ids ids ON ids.product_id = ri.product_id' : ''
   // The sale-side predicate, shared verbatim by both halves apart from the
   // branch clause (which only the sale LINE can carry).
@@ -224,8 +230,8 @@ export function buildProductSalesLedgerSql(options: ProductSalesLedgerOptions = 
              SUM(si.cost_price_usd * si.quantity) AS cogs_usd,
              SUM(si.cost_price_khr * si.quantity) AS cogs_khr,
              SUM(CASE WHEN si.cost_price_usd IS NULL THEN 1 ELSE 0 END) AS cogs_unknown_lines
-      FROM sale_items si
-      ${soldIdsJoin}
+      FROM ${soldFrom}
+      ${soldExtraJoin}
       JOIN sales s ON s.id = si.sale_id
       WHERE ${scope}
       GROUP BY si.sale_id, si.product_id${byBranch ? ', si.branch_id' : ''}${grouped && groupExpr ? ', grp' : ''}`

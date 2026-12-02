@@ -163,6 +163,7 @@ function setupDatabase() {
       id INTEGER PRIMARY KEY, sale_id INTEGER, product_id INTEGER, branch_id INTEGER,
       quantity REAL, total_usd REAL, total_khr REAL, cost_price_usd REAL, cost_price_khr REAL
     );
+    CREATE INDEX idx_sale_items_product_branch_sale_pg ON sale_items (product_id, branch_id, sale_id);
     CREATE TABLE returns (
       id INTEGER PRIMARY KEY, sale_id INTEGER, branch_id INTEGER, status TEXT,
       return_scope TEXT, created_at TEXT
