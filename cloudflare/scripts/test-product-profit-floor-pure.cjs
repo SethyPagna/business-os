@@ -163,6 +163,7 @@ function setupDatabase() {
       id INTEGER PRIMARY KEY, sale_id INTEGER, product_id INTEGER, branch_id INTEGER,
       quantity REAL, total_usd REAL, total_khr REAL, cost_price_usd REAL, cost_price_khr REAL
     );
+    CREATE INDEX idx_sale_items_product_branch_sale_pg ON sale_items (product_id, branch_id, sale_id);
     CREATE TABLE returns (
       id INTEGER PRIMARY KEY, sale_id INTEGER, branch_id INTEGER, status TEXT,
       return_scope TEXT, created_at TEXT
@@ -404,8 +405,8 @@ async function main() {
   // silently. Run each shape against the same fixture and read the columns the
   // routes read, including the gross_* columns only /stats consumes.
   const shapes = [
-    ['GET /summary, branch-scoped', { branchScoped: true }, { branchId: 1 }],
-    ['GET /summary, unfiltered', {}, {}],
+    ['GET /stats financial join, branch-scoped', { branchScoped: true }, { branchId: 1 }],
+    ['GET /stats financial join, unfiltered', {}, {}],
   ]
   for (const [label, options, params] of shapes) {
     const sql = productSalesLedger.buildProductSalesLedgerSql(options)
@@ -491,8 +492,8 @@ async function main() {
 
   // ---- one implementation, not five ---------------------------------------
   const inventorySource = fs.readFileSync(path.join(srcRoot, 'routes/inventory.ts'), 'utf8')
-  assert.equal((inventorySource.match(/buildProductSalesLedgerSql\(/g) || []).length, 4,
-    'all four inventory product financial surfaces go through the one ledger builder')
+  assert.equal((inventorySource.match(/buildProductSalesLedgerSql\(/g) || []).length, 2,
+    'the stats financial join and the page metrics are the two surfaces that go through the one ledger builder')
   assert.doesNotMatch(inventorySource, /return_to_stock = 1/,
     'the restock test is lib/returnsStock.ts\'s rule (RESTOCKED_RETURN_LINE), never a hand-written boolean')
   assert.doesNotMatch(inventorySource, /localDateAtOrAfter\('r\.created_at'\)/,

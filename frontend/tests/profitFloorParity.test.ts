@@ -95,8 +95,8 @@ assert.notEqual(listProfit(-100, -15), paneProfit(-100, -15),
 // ---- F14: the Worker guarantee the agreement rests on ----------------------
 assert.match(workerLedger, /export function buildProductSalesLedgerSql/,
   'the per-product sales ledger is one implementation the routes share')
-assert.equal((workerRoute.match(/buildProductSalesLedgerSql\(/g) || []).length, 4,
-  'all four Inventory product financial surfaces go through it -- the list, both /products paths and /stats')
+assert.equal((workerRoute.match(/buildProductSalesLedgerSql\(/g) || []).length, 2,
+  'the page metrics and /stats are the two Inventory financial surfaces that go through it')
 assert.doesNotMatch(workerRoute, /localDateAtOrAfter\('r\.created_at'\)/,
   'a refund is scoped by the SALE it reverses, never by the return\'s own date -- that is what subtracted a refund from a window that never recognised the sale')
 assert.doesNotMatch(workerRoute, /return_to_stock = 1/,

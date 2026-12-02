@@ -791,8 +791,8 @@ app.get('/bootstrap', async (c) => {
 // silently empty/broken (`rows.filter(p => p.display_quantity > 0)` on a
 // single stats object filters everything out). Ported from
 // backend/src/routes/inventory.ts's GET /summary: active products with
-// branch-scoped (or store-wide, when no branchId given) stock value and
-// sales-minus-returns revenue/COGS/discount figures. D1/SQLite equivalent
+// branch-scoped (or store-wide, when no branchId given) stock value. The sales
+// figures were dropped: no reader (the picker reads stock and cost fields only). D1/SQLite equivalent
 // of the Postgres original -- same join logic, json_group_array/json_object
 // instead of json_agg/json_build_object for the branch_stock breakdown in
 // the no-branchId case.
@@ -807,22 +807,12 @@ app.get('/summary', async (c) => {
         ${stockValueSql('usd', 'COALESCE(bs.quantity, 0)')} AS stock_value_usd,
         ${stockValueSql('khr', 'COALESCE(bs.quantity, 0)')} AS stock_value_khr,
         ${stockValueUnknownSql('COALESCE(bs.quantity, 0)')} AS stock_value_unknown,
-        COALESCE(fin.qty_sold, 0) AS qty_sold,
-        COALESCE(fin.store_discount_usd, 0) AS store_discount_usd,
-        COALESCE(fin.store_discount_khr, 0) AS store_discount_khr,
-        COALESCE(fin.membership_discount_usd, 0) AS membership_discount_usd,
-        COALESCE(fin.membership_discount_khr, 0) AS membership_discount_khr,
-        COALESCE(fin.revenue_usd, 0) AS revenue_usd,
-        COALESCE(fin.revenue_khr, 0) AS revenue_khr,
-        COALESCE(fin.cogs_usd, 0) AS cogs_usd,
-        COALESCE(fin.cogs_khr, 0) AS cogs_khr,
         COALESCE(bsj.branch_stock_json, '[]') AS branch_stock_json
       FROM products p
       LEFT JOIN branch_stock bs ON bs.product_id = p.id AND bs.branch_id = @branchId
       -- Pre-aggregated once, not a per-row correlated subquery (this used to
       -- run once per product -- 10,271 times on the unfiltered path -- to
-      -- build one product's branch_stock array; same shape as the financial
-      -- join right below, which already aggregates before joining).
+      -- build one product's branch_stock array).
       LEFT JOIN (
         SELECT bs2.product_id,
                json_group_array(json_object('branch_id', bs2.branch_id, 'branch_name', b2.name, 'quantity', bs2.quantity, 'branch_role', b2.role, 'branch_active', b2.is_active)) AS branch_stock_json
@@ -830,8 +820,6 @@ app.get('/summary', async (c) => {
         JOIN branches b2 ON b2.id = bs2.branch_id
         GROUP BY bs2.product_id
       ) bsj ON bsj.product_id = p.id
-      -- One financial join, one implementation (lib/productSalesLedger.ts).
-      LEFT JOIN (${buildProductSalesLedgerSql({ branchScoped: true })}) fin ON fin.product_id = p.id
       WHERE (p.is_active = 1 OR ${productHasStockSql('p')})
       ORDER BY lower(p.name) ASC
     `).all<Record<string, unknown>>({ branchId })
@@ -854,15 +842,6 @@ app.get('/summary', async (c) => {
       ${stockValueSql('usd', 'COALESCE(p.stock_quantity, 0)')} AS stock_value_usd,
       ${stockValueSql('khr', 'COALESCE(p.stock_quantity, 0)')} AS stock_value_khr,
       ${stockValueUnknownSql('COALESCE(p.stock_quantity, 0)')} AS stock_value_unknown,
-      COALESCE(fin.qty_sold, 0) AS qty_sold,
-      COALESCE(fin.store_discount_usd, 0) AS store_discount_usd,
-      COALESCE(fin.store_discount_khr, 0) AS store_discount_khr,
-      COALESCE(fin.membership_discount_usd, 0) AS membership_discount_usd,
-      COALESCE(fin.membership_discount_khr, 0) AS membership_discount_khr,
-      COALESCE(fin.revenue_usd, 0) AS revenue_usd,
-      COALESCE(fin.revenue_khr, 0) AS revenue_khr,
-      COALESCE(fin.cogs_usd, 0) AS cogs_usd,
-      COALESCE(fin.cogs_khr, 0) AS cogs_khr,
       COALESCE(bsj.branch_stock_json, '[]') AS branch_stock_json
     FROM products p
     -- Pre-aggregated once, not a per-row correlated subquery -- see the
@@ -874,8 +853,6 @@ app.get('/summary', async (c) => {
       JOIN branches b2 ON b2.id = bs2.branch_id
       GROUP BY bs2.product_id
     ) bsj ON bsj.product_id = p.id
-    -- One financial join, one implementation (lib/productSalesLedger.ts).
-    LEFT JOIN (${buildProductSalesLedgerSql()}) fin ON fin.product_id = p.id
     WHERE (p.is_active = 1 OR ${productHasStockSql('p')})
     ORDER BY lower(p.name) ASC
   `).all<Record<string, unknown>>({})

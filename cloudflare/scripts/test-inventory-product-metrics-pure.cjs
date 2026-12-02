@@ -91,6 +91,7 @@ function setupDatabase() {
       id INTEGER PRIMARY KEY, sale_id INTEGER, product_id INTEGER, branch_id INTEGER,
       quantity REAL, total_usd REAL, total_khr REAL, cost_price_usd REAL, cost_price_khr REAL
     );
+    CREATE INDEX idx_sale_items_product_branch_sale_pg ON sale_items (product_id, branch_id, sale_id);
     CREATE TABLE returns (
       id INTEGER PRIMARY KEY, sale_id INTEGER, branch_id INTEGER, status TEXT,
       return_scope TEXT, created_at TEXT
@@ -180,7 +181,7 @@ async function main() {
   const metricQueries = trace.filter((entry) => entry.kind === 'all')
   assert.equal(metricQueries.length, 1, 'the whole returned page is enriched by one aggregate query, not N+1')
   assert.deepEqual(JSON.parse(metricQueries[0].params.productIdsJson), [1, 2])
-  assert.match(metricQueries[0].sql, /JOIN requested_ids ids ON ids\.product_id = si\.product_id/)
+  assert.match(metricQueries[0].sql, /requested_ids ids CROSS JOIN sale_items si INDEXED BY idx_sale_items_product_branch_sale_pg ON si\.product_id = ids\.product_id/)
   assert.match(metricQueries[0].sql, /JOIN products p ON p\.id = ids\.product_id/)
   assert.match(metricQueries[0].sql, /si\.branch_id = @branchId/)
   assert.match(metricQueries[0].sql, /date\(s\.created_at, '\+7 hours'\)/)
@@ -205,8 +206,16 @@ async function main() {
   const inventorySource = fs.readFileSync(path.join(srcRoot, 'routes/inventory.ts'), 'utf8')
   assert.doesNotMatch(inventorySource, /NOT IN \('awaiting_payment', 'cancelled'\)/,
     'inventory row and sibling summary calculations must not exclude awaiting-payment sales')
-  assert.equal((inventorySource.match(/buildProductSalesLedgerSql\(/g) || []).length, 4,
-    'all four inventory product revenue/COGS surfaces share ONE ledger, which is where the canonical recognition predicate lives')
+  assert.equal((inventorySource.match(/buildProductSalesLedgerSql\(/g) || []).length, 2,
+    'the page metrics and the stats financial join share ONE ledger, which is where the canonical recognition predicate lives')
+
+  const summaryStart = inventorySource.indexOf("app.get('/summary'")
+  const summarySource = inventorySource.slice(summaryStart, inventorySource.indexOf('// Sales-minus-returns financial join'))
+  assert.ok(summaryStart > 0 && summarySource.length > 500, 'the summary handler was found')
+  assert.doesNotMatch(summarySource, /buildProductSalesLedgerSql|\bfin\b/,
+    'GET /summary is the Supplier Return picker (stock, branch_stock and cost fields): it carries no all-time sales ledger')
+  assert.match(summarySource, /display_quantity/, 'the picker still reads display_quantity')
+  assert.match(summarySource, /branch_stock_json/, 'the picker still gets branch_stock')
 
   const secondPage = await familyPagination.paginateProductFamilies({
     db, selectColumns: 'p.id, p.name', joinSql: '', whereSql: 'WHERE p.is_active = 1', params: {},
