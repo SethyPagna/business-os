@@ -96,19 +96,22 @@ async function main() {
   })
 
   const MUTANTS = {
-    N1: ["s.organization_id IS @checkOrg AND i.branch_id=s.branch_id${branchScoped", 'i.branch_id=s.branch_id${branchScoped'],
-    N2: ["AND i.branch_id=s.branch_id${branchScoped", "${branchScoped"],
-    N3: ["${branchScoped ? ' AND i.branch_id=@branchId' : ''}", "${''}"],
-    N4: ['WHERE ${checkScopeSql(branchScoped)}),', 'WHERE ${checkScopeSql(false)}),'],
-    N5: ["ORDER BY (state IN ('done','issue')) DESC,updated_at DESC,session_id DESC) AS rn", "ORDER BY (state IN ('done','issue')) DESC,updated_at ASC,session_id DESC) AS rn"],
-    N6: ["CASE WHEN i.state='unstarted' AND s.status='open'", "CASE WHEN i.state='unstarted'"],
+    N1: ["`s.organization_id IS @checkOrg AND i.branch_id=s.branch_id${branchScoped", '`i.branch_id=s.branch_id${branchScoped'],
+    N2: ["@checkOrg AND i.branch_id=s.branch_id${branchScoped ? ' AND i.branch_id=@branchId' : ''}`", "@checkOrg${branchScoped ? ' AND i.branch_id=@branchId' : ''}`"],
+    N3: ["${branchScoped ? ' AND i.branch_id=@branchId' : ''}`", "${''}`"],
+    N12: ["${NOT_A_TASK_SQL('s')} AND s.organization_id IS @checkOrg AND i.branch_id=s.branch_id${branchScoped", "${NOT_A_TASK_SQL('s')} AND i.branch_id=s.branch_id${branchScoped"],
+    N13: ["@checkOrg AND i.branch_id=s.branch_id${branchScoped ? ' AND i.branch_id=@branchId' : ''}), `", "@checkOrg${branchScoped ? ' AND i.branch_id=@branchId' : ''}), `"],
+    N14: ["${branchScoped ? ' AND i.branch_id=@branchId' : ''}), `", "${''}), `"],
+    N4: ["? latestSeekSql(alias, 'INDEXED BY inventory_check_items_done_pb', ' AND i.branch_id=@branchId')", "? latestSeekSql(alias, 'INDEXED BY inventory_check_items_done_p', '')"],
+    N5: ["ORDER BY i.updated_at DESC,i.session_id DESC LIMIT 1)", "ORDER BY i.updated_at ASC,i.session_id DESC LIMIT 1)"],
+    N6: ["WHERE s.status='open' AND ${NOT_A_TASK_SQL('s')} AND s.organization_id IS @checkOrg AND i.branch_id=s.branch_id${branchScoped", "WHERE ${NOT_A_TASK_SQL('s')} AND s.organization_id IS @checkOrg AND i.branch_id=s.branch_id${branchScoped"],
     N7: ["WHERE i.product_id=pg.id AND i.state='unstarted' AND s.status='open'", "WHERE i.product_id=pg.id AND i.state='unstarted'"],
     N8: ["WHERE i.product_id=pg.id AND i.state IN ('done','issue')", "WHERE i.product_id=pg.id AND i.state IN ('done','issue','unstarted')"],
-    N9: ['chkCtesSql(branchId !== undefined)', 'chkCtesSql(false)'],
-    N10: ['updated_at DESC,session_id DESC) AS rn', 'updated_at DESC,session_id ASC) AS rn'],
-    N11: ["FROM chk k WHERE k.st IS NOT NULL AND", "FROM chk k WHERE k.st IS NOT NULL AND k.product_id % 5 <> 0 AND"],
+    N9: ['OPEN_CHECK_CTE_SQL(branchId !== undefined)', 'OPEN_CHECK_CTE_SQL(false)'],
+    N10: ['ORDER BY i.updated_at DESC,i.session_id DESC LIMIT 1)', 'ORDER BY i.updated_at DESC,i.session_id ASC LIMIT 1)'],
+    N11: ["SUM(substr(__lk,1,1)='d') AS lkd", "SUM(substr(__lk,1,1)='d' AND substr(__lk,2,1)<>'2') AS lkd"],
   }
-  await check('mutants N1-N11 are each caught', async () => {
+  await check('mutants N1-N14 are each caught', async () => {
     const survived = []
     for (const [id, pair] of Object.entries(MUTANTS)) {
       const api = await bundleMutated('inventoryCheckProducts.ts', { 'inventoryCheckProducts.ts': [pair] })
