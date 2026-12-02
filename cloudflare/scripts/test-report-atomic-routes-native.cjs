@@ -43,7 +43,7 @@ function urls(ctx) {
   // The full report family (readSalesReportSnapshot): the daily report (an undated series), the grouped reports (a plain dated window), overview and periods
   // take the one atomic batch; the day report (courier fees), the customer report (a scope) and a dated daily report keep the two passes. Both must answer alike.
   list.push({ id: 'reports/overview 30d', url: `/api/reports/overview?${R(M, T)}`, roles: ['admin'] }, { id: 'reports/periods 30d', url: `/api/reports/periods?${R(M, T)}&granularity=day`, roles: ['admin'] },
-    { id: 'daily-report all-time', url: `/api/sales/daily-report?date=${T}`, roles: ['admin'], owned: true }, { id: 'daily-report 30d', url: `/api/sales/daily-report?${R(M, T)}`, roles: ['admin'] },
+    { id: 'daily-report all-time', url: `/api/sales/daily-report?${R(Y, T)}`, roles: ['admin'], owned: true }, { id: 'daily-report 30d', url: `/api/sales/daily-report?${R(M, T)}`, roles: ['admin'] },
     { id: 'grouped product 365d', url: `/api/reports/grouped?${R(Y, T)}&by=product`, roles: ['admin', 'employee'], owned: true }, { id: 'grouped product 30d', url: `/api/reports/grouped?${R(M, T)}&by=product`, roles: ['admin', 'employee'] },
     { id: 'grouped product b1', url: `/api/reports/grouped?${R(M, T)}&by=product&branchId=1`, roles: ['admin'] }, { id: 'grouped customer 30d', url: `/api/reports/grouped?${R(M, T)}&by=customer`, roles: ['admin'] },
     { id: 'grouped payment_method 7d', url: `/api/reports/grouped?${R(W, T)}&by=payment_method`, roles: ['admin'] }, { id: 'grouped cashier 30d', url: `/api/reports/grouped?${R(M, T)}&by=cashier`, roles: ['admin'] },

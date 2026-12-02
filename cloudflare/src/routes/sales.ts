@@ -169,6 +169,8 @@ import { planNativeSaleChange, NativeSaleChangeValidationError } from '../lib/na
 import { normalizeClientReceiptNumber, uniqueBusinessDateTimeNumber } from '../lib/receiptNumber'
 import { resolveClientCreatedAt } from '../lib/clientTimestamp'
 import { localRangeClockError, isLocalRangeClock, businessToday, localDateAtOrAfter, localDateAtOrBefore, localDateRangeClause, localTimeRangeClause } from '../lib/businessDateWindow'
+import { getPlanLimits } from '../lib/planTier'
+import { resolveDailyReportRange } from '../lib/dailyReportRange'
 import { continuousReadWindowSql, parseContinuousReadWindow } from '../lib/continuousReadWindow'
 import { formatSaleStatusTelegramLines, formatSaleTelegramLines, sendTelegramEvent } from '../lib/telegram'
 import { recordStockCrossings, type StockSaleLine } from '../lib/stockCrossingAlert'
@@ -6724,9 +6726,14 @@ app.get('/daily-report', async (c) => {
   if ((startDate && !validDate(startDate)) || (endDate && !validDate(endDate))) {
     return c.json({ error: 'startDate/endDate must use YYYY-MM-DD' }, 400)
   }
+  const range = resolveDailyReportRange(startDate, endDate, businessToday(), getPlanLimits(c.env))
+  if (!range.ok) {
+    if (range.reason === 'invalid_date') return c.json({ error: 'startDate/endDate must use YYYY-MM-DD' }, 400)
+    return c.json({ code: 'daily_report_range_too_long', error: 'The range is longer than this plan allows. Choose fewer days.', days: range.days, maxDays: range.maxDays }, 400)
+  }
   const days = await getSalesPeriodSeries(c.env, {
-    startDate: startDate || null,
-    endDate: endDate || null,
+    startDate: range.startDate,
+    endDate: range.endDate,
     branchId: query.branchId || null,
     status: query.status || null,
     paymentMethod: query.paymentMethod || null,
@@ -6734,7 +6741,7 @@ app.get('/daily-report', async (c) => {
     endTime: query.endTime || null,
     tzOffsetMinutes: Number(query.tzOffsetMinutes) || 0,
   }, 'day')
-  return c.json({ startDate, endDate, days:days.map(row=>gateSalesReportMoney(row as unknown as Record<string,unknown>,...reportMoneyAccess(c.get('user')))) })
+  return c.json({ startDate: range.startDate, endDate: range.endDate, days:days.map(row=>gateSalesReportMoney(row as unknown as Record<string,unknown>,...reportMoneyAccess(c.get('user')))) })
 })
 
 // GET /api/sales/day-report?date&branchId -- the click-a-day drill: the

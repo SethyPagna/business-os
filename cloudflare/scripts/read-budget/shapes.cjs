@@ -96,7 +96,7 @@ function getEntries(ctx) {
     ['sales/stats stored 365d', H(Y), stored],
     ['sales/stats whole-day 1d', H(T)], ['sales/stats whole-day 7d', H(W)], ['sales/stats whole-day 30d', H(M)], ['sales/stats whole-day 90d', H(D90)], ['sales/stats whole-day 365d', H(Y)],
     ['sales/stats stored 2 dirty days 7d', H(W), { ...stored, dirtyDays: 2 }], ['sales/stats stored 2 dirty days 365d', H(Y), { ...stored, dirtyDays: 2 }],
-    ['sales/daily-report', `/api/sales/daily-report?date=${T}`], ['sales/day-report', `/api/sales/day-report?date=${T}`], ['sales/delivery-contact-report', `/api/sales/delivery-contact-report?${R(M, T)}`],
+    ['sales/daily-report', `/api/sales/daily-report?${R(M, T)}`], ['sales/day-report', `/api/sales/day-report?date=${T}`], ['sales/delivery-contact-report', `/api/sales/delivery-contact-report?${R(M, T)}`],
     ['sales/customer-report', `/api/sales/customer-report?customerId=1&${R(Y, T)}`], ['sales/export 30d', `/api/sales/export?${R(M, T)}`],
     ['sales/money-precision-capability', '/api/sales/money-precision-capability'], ['sales/create-receipt', '/api/sales/create-receipt?requestId=none'], ['sales/delivery-options', '/api/sales/delivery-options'],
     ['sales/:id/amendments', '/api/sales/100000/amendments'], ['sales/:id/records (sale detail records)', '/api/sales/100000/records'],
