@@ -152,6 +152,10 @@ function getEntries(ctx) {
     ['system/legacy-deleted-sales', '/api/system/legacy-deleted-sales'], ['system/integration-doctor', '/api/system/integration-doctor'], ['system/data-path', '/api/system/data-path'],
     ['system/scale-migration/status', '/api/system/scale-migration/status'], ['system/drive-sync/status', '/api/system/drive-sync/status'], ['system/jobs', '/api/system/jobs'], ['system/jobs/:id', '/api/system/jobs/1'],
     ['system/debug/log', '/api/system/debug/log'], ['system/verify-integrity', '/api/system/verify-integrity'],
+    // The rest of the integrity walk on the seeded world at the Free chunk sizes (7,000 sales, 7,000 products): each answer's `next` names the following request. The cursors are the 7,000th and 14,000th sale id and the 7,000th product id.
+    ['system/verify-integrity sales chunk 1', '/api/system/verify-integrity?part=returnState&after=0'], ['system/verify-integrity sales chunk 2', '/api/system/verify-integrity?part=returnState&after=106999'],
+    ['system/verify-integrity sales chunk 3', '/api/system/verify-integrity?part=returnState&after=113999'], ['system/verify-integrity products chunk 1', '/api/system/verify-integrity?part=stockSum&after=0'],
+    ['system/verify-integrity products chunk 2', '/api/system/verify-integrity?part=stockSum&after=7999'],
     ['system/shared-general-customer-repair/preview', '/api/system/shared-general-customer-repair/preview'], ['system/shared-general-customer-membership-repair/preview', '/api/system/shared-general-customer-membership-repair/preview'],
     ['system/sale-not-paid-stock-recovery-20260909/preview', '/api/system/sale-not-paid-stock-recovery-20260909/preview'], ['system/legacy-subtotal-repair/preview', '/api/system/legacy-subtotal-repair/preview'],
     // portal / public catalog (anonymous)

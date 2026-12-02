@@ -243,6 +243,11 @@ export type PlanLimits = {
   // returning a partial integrity report, because a catalog-integrity
   // answer that silently skipped rows is worse than no answer.
   catalogIntegrityMaxProducts: number
+  // routes/system.ts GET /verify-integrity walks the return-state check over sales and the stock-total check over products in id ranges, one range per
+  // request (lib/dataIntegrity.ts). Each range is one request of about 4 rows read per sale and about 4 per product, so Free sizes keep a request well
+  // under its 100,000-row ceiling and Paid sizes keep the whole check near one request.
+  integritySalesPerRequest: number
+  integrityProductsPerRequest: number
   // Most open earlier-day shifts the "forgotten shifts" list returns (GET /api/shifts?forgotten=1).
   forgottenShiftListMax: number
 
@@ -557,6 +562,8 @@ const PAID_LIMITS: PlanLimits = deepFreeze({
   importRetentionMaxJobsPerTier: 20,
   ephemeralDeleteBatch: 5000,
   catalogIntegrityMaxProducts: 50_000,
+  integritySalesPerRequest: 20000,
+  integrityProductsPerRequest: 30000,
   forgottenShiftListMax: 200,
   stockInLinesPerRequest: 24,
   stockInLinesPerRequestByCalls: 24,
@@ -639,6 +646,8 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   importRetentionMaxJobsPerTier: 5,
   ephemeralDeleteBatch: 1000,
   catalogIntegrityMaxProducts: 2000,
+  integritySalesPerRequest: 7000,
+  integrityProductsPerRequest: 7000,
   forgottenShiftListMax: 50,
   stockInLinesPerRequest: 1,
   stockInLinesPerRequestByCalls: 2,

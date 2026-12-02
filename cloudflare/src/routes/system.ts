@@ -6,7 +6,7 @@ import { RESET_UNUSED_DELIVERY_CONTACTS_SQL } from '../lib/contactDeleteGuard'
 import { hasPermission } from '../lib/permissions'
 import { getDb } from '../lib/db'
 import { audit, auditRefusalOnce } from '../lib/audit'
-import { runDataIntegrityCheck } from '../lib/dataIntegrity'
+import { parseIntegrityCursor, runDataIntegrityCheck, runIntegrityPart } from '../lib/dataIntegrity'
 import { productStockGuardError } from '../lib/productStockGuard'
 import { listObjects, deleteObject, deleteObjectsBulk } from '../lib/r2'
 import { variantKeysForUploadKeys } from '../lib/imageVariantStore'
@@ -1463,7 +1463,10 @@ app.get('/verify-integrity', async (c) => {
     return c.json({ error: 'You do not have permission to perform this action' }, 403)
   }
   try {
-    const result = await runDataIntegrityCheck(c.env, false)
+    const cursor = parseIntegrityCursor(c.req.query('part'), c.req.query('after'))
+    if (!cursor) return c.json({ success: false, error: 'part must be counts, returnState or stockSum, and after a whole number (counts takes no after)' }, 400)
+    const limits = getPlanLimits(c.env)
+    const result = await runIntegrityPart(c.env, cursor, { salesPerRequest: limits.integritySalesPerRequest, productsPerRequest: limits.integrityProductsPerRequest })
     return c.json({ ...result, success: true })
   } catch (error) {
     return c.json({ success: false, error: `Integrity check failed: ${(error as Error).message}` }, 500)
