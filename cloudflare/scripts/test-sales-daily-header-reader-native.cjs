@@ -6,6 +6,9 @@
 // reader that always falls back cannot pass, and one that answers when it must not cannot pass either.
 // States: all days clean; today has sales; today + 2 dirty past days; today stored but stale (readable row, new sale: today is never read from the store); Free plan with
 // more dirty days than salesDailyLiveDirtyDaysMax (and exactly the maximum); a day the kernel refuses; the global gate closed three ways; an older epoch; an older kernel version.
+// The world mixes both money precisions: legacy days (money_precision_version 0), September days of current-precision sales only (a partial return paid in riel, a return on a Not Paid
+// sale, a full return, a void, a riel cash sale, both discounts, tax with a rounding adjustment), a day with both (25 October) and today with both; two states make a current-precision day
+// and the both-day live. The reader's precision label never reaches the six figures (two equivalent mutants are asserted to stay equal); a canonical-only window losing a sum is red.
 // The header's sale_count / cancelled_count are also tied to a plain SQL count of the sales of every window.
 // Mutants (a scratch copy of the reader, never the tree): a remainder dropped; today read from the store; the readable rule removed; a fallback that still returns stored
 // figures; the gate ignored; the live-days cap ignored; the switch ignored. Each must be red.
@@ -89,6 +92,33 @@ returnOf(S_.returnedRiel, { total_refund_usd: 5, refund_currency: 'KHR', owed_re
 returnOf(S_.refundedUsd, { total_refund_usd: 11.25, refund_currency: 'USD', owed_reduction_usd: 0, created_at: day('2026-11-12', '10:00:00') }, oil, 1)
 returnOf(S_.notPaid, { total_refund_usd: 6, refund_currency: 'USD', owed_reduction_usd: 6, created_at: day('2026-11-10', '10:00:00') }, cream, 1)
 returnOf(S_.returned, { total_refund_usd: 11.25, refund_currency: 'USD', owed_reduction_usd: 0, created_at: day('2026-11-12', '12:00:00') }, oil, 1)
+// ---- current-precision sales (money_precision_version 1, what the shop writes today): September holds only these, 25 October holds one of each precision ------------------
+const ENT = loader.src('lib/customerReturnEntitlement.ts')
+const round2 = (n) => Math.round(n * 100) / 100
+const v1 = (calc, extra = {}) => { const total = round2(calc); return { money_precision_version: 1, calculated_total_usd: calc, rounding_adjustment_usd: Number((total - calc).toFixed(4)), total_usd: total, amount_paid_usd: total, ...extra } }
+function v1Return(saleId, { qty, before, sold, net, currency, owed = 0, at }, productId) {
+  const after = before + qty
+  const calculated = Number((ENT.prorateCustomerReturnMoney4(net, after, sold) - ENT.prorateCustomerReturnMoney4(net, before, sold)).toFixed(4))
+  const total = round2(calculated)
+  const item = raw.prepare('SELECT id FROM sale_items WHERE sale_id = ? ORDER BY id LIMIT 1').get([saleId])
+  const id = insert('returns', { sale_id: saleId, status: 'completed', return_scope: 'customer', branch_id: 1, money_precision_version: 1, calculated_refund_usd: calculated, rounding_adjustment_usd: Number((total - calculated).toFixed(4)), total_refund_usd: total, refund_currency: currency, owed_reduction_usd: owed, created_at: at })
+  const snapshot = { version: 1, sale_id: saleId, sale_item_id: item.id, line_key: `line-${item.id}`, pool_key: `pool-${item.id}`, source_sale_revision: 1, source_pricing_snapshot_digest: 'a'.repeat(64),
+    sold_quantity: sold, return_quantity: qty, returned_quantity_before: before, returned_quantity_after: after,
+    receipt_allocation: { discount_usd: 0, membership_discount_usd: 0, tax_usd: 0, net_entitlement_usd: net }, net_entitlement_usd: net,
+    calculated_refund_before_usd: ENT.prorateCustomerReturnMoney4(net, before, sold), calculated_refund_after_usd: ENT.prorateCustomerReturnMoney4(net, after, sold),
+    calculated_refund_usd: calculated, calculated_refund_khr: Number((calculated * 4000).toFixed(4)), exchange_rate: 4000, sale_product_entitlement_usd: net, sale_product_payout_cap_usd: round2(net) }
+  insert('return_items', { return_id: id, sale_item_id: item.id, product_id: productId, quantity: qty, cost_price_usd: 1, stock_action: 'restock', return_to_stock: 1, total_usd: calculated, refund_snapshot_json: JSON.stringify(snapshot) })
+}
+S_.v1Adj = sale(v1(8.6234, { created_at: day('2026-09-10'), customer_id: sok, customer_name: 'Sok', sale_status: 'partial_return', subtotal_usd: 10, discount_usd: 1, membership_discount_usd: 0.5, tax_usd: 0.1234 }), [line(soap, 'Soap', 4, 2.5)])
+S_.v1NotPaid = sale(v1(12, { created_at: day('2026-09-10', '04:00:00'), customer_id: sok, customer_name: 'Sok', sale_status: 'awaiting_payment', amount_paid_usd: 2 }), [line(cream, 'Cream', 2, 6)])
+S_.v1Riel = sale(v1(10, { created_at: day('2026-09-11', '02:00:00'), branch_id: 2, branch_name: 'LC Shop', payment_method: 'Cash KHR', amount_paid_usd: 0, amount_paid_khr: 41000, exchange_rate: 4100 }), [line(oil, 'Oil', 1, 10)])
+S_.v1Void = sale(v1(6, { created_at: day('2026-09-11', '05:00:00'), sale_status: 'cancelled', amount_paid_usd: 0 }), [line(cream, 'Cream', 1, 6)])
+S_.v1Full = sale(v1(22.5, { created_at: day('2026-09-11', '06:00:00'), customer_id: dara, customer_name: 'Dara', sale_status: 'returned', payment_method: 'Card' }), [line(oil, 'Oil', 2, 11.25)])
+S_.bothLegacy = sale({ created_at: day('2026-10-25'), customer_id: chan, customer_name: 'Chan', subtotal_usd: 10.8333, total_usd: 10.8333, amount_paid_usd: 10.8333 }, [line(soap, 'Soap', 3, 2.5), { product: soap, name: 'Soap', qty: 0.3333, total: 3.3333, cost: 1.1111 }])
+S_.bothV1 = sale(v1(6, { created_at: day('2026-10-25', '08:00:00'), customer_id: sok, customer_name: 'Sok' }), [line(cream, 'Cream', 1, 6)])
+v1Return(S_.v1Adj, { qty: 2, before: 0, sold: 4, net: 8.6234, currency: 'KHR', at: day('2026-09-12', '03:00:00') }, soap)
+v1Return(S_.v1NotPaid, { qty: 1, before: 0, sold: 2, net: 12, currency: 'USD', owed: 6, at: day('2026-09-12', '04:00:00') }, cream)
+v1Return(S_.v1Full, { qty: 2, before: 0, sold: 2, net: 22.5, currency: 'USD', at: day('2026-09-11', '09:00:00') }, oil)
 exec('UPDATE sales_daily_totals SET state = 1')
 exec(`UPDATE system_flags SET value = json_set(value, '$.kernel', ${T.SALES_DAILY_KERNEL_VERSION}) WHERE key = 'sales_daily_coverage'`)
 
@@ -124,6 +154,9 @@ const readers = {
   'fallback returns stored figures': mutant('fallback returns figures', [['const fallback = (reason: string, liveDays = 0): null => { note(env, \'fallback\', reason, liveDays); return null }', "const fallback = (reason: string, liveDays = 0): null => { note(env, 'fallback', reason, liveDays); return { revenue_usd: 0, pending_revenue_usd: 0, revenue_without_not_paid_usd: 0, not_paid_owed_usd: 0, sale_count: 0, cancelled_count: 0 } as never }"]]),
   'gate ignored': mutant('gate ignored', [["if (!(await salesDailyRowReadsOpen(db))) return fallback('gate')", '']]),
   'live-days cap ignored': mutant('cap ignored', [["if (liveDays.size > limits.salesDailyLiveDirtyDaysMax) return fallback('live-days', liveDays.size)", '']]),
+  'current-precision window loses its recognized sum': mutant('v1 window loses recognized', [["const money = Object.fromEntries(REPORT_EXACT_KEYS.map((key, index) => [key, sums[index].text()]))", "const onlyCurrent = count(total[`a${(MONEY_COLUMNS as readonly string[]).indexOf('legacy_n')}`]) === 0\n  const money = Object.fromEntries(REPORT_EXACT_KEYS.map((key, index) => [key, onlyCurrent && key === 'recognizedNet' ? '0' : sums[index].text()]))"]]),
+  'precision mode ignores a live legacy day': mutant('mode ignores live legacy', [["stored.legacy + folded.legacy === 0 ? 'canonical_v1'", "stored.legacy === 0 ? 'canonical_v1'"]]),
+  'precision mode never canonical': mutant('mode never canonical', [["stored.legacy + folded.legacy === 0 ? 'canonical_v1' : 'exact_recorded'", "'exact_recorded'"]]),
   'switch ignored': mutant('switch ignored', [['if (!(await readSwitch(env, SALES_DAILY_SWITCH))) return null', '']]),
 }
 
@@ -134,6 +167,8 @@ const WINDOWS = [
   ['this quarter', '2026-10-01', TODAY], ['last quarter', '2026-07-01', '2026-09-30'], ['last 6 months', '2026-05-15', TODAY], ['this year', '2026-01-01', TODAY],
   ['this half-year', '2026-07-01', TODAY], ['last half-year', '2026-01-01', '2026-06-30'], ['last year', '2025-01-01', '2025-12-31'],
   ['custom mid-month', '2026-11-09', '2026-11-11'], ['custom across months', '2026-10-20', '2026-11-10'], ['custom into the future', '2026-11-12', '2026-11-30'], ['custom rounding edge', '2026-11-04', '2026-11-05'],
+  ['custom current precision only', '2026-09-09', '2026-09-12'], ['custom one current-precision day', '2026-09-10', '2026-09-10'], ['custom one day of both precisions', '2026-10-25', '2026-10-25'],
+  ['custom current-precision days and the both day', '2026-09-09', '2026-10-26'],
 ].map(([name, from, to]) => ({ name, from, to }))
 const request = (win, withClock) => ({ startDate: win.from || null, endDate: win.to || null, startTime: withClock && win.from ? '00:00' : null, endTime: withClock && win.from ? '23:59' : null })
 const prime = (mode) => switches.primeReadSwitches(env, switches.parseReadSwitches(JSON.stringify({ epoch: 1, switches: { sales_daily: mode } })))
@@ -202,6 +237,14 @@ const futureCount = (sql, params) => raw.prepare(sql).get(params).n
   const edge = await answer(request(WINDOWS.find((w) => w.name === 'custom rounding edge'), true), REAL, 'on')
   assert.equal(edge.how, 'stored/ok/0')
   assert.equal(edge.value.revenue_usd, 0.01, 'the rounding edge is real: 0.0049 in the stored sums and 0.0001 in two days\' remainders')
+  // the current-precision days are real: the oracle answers (no refusal) with figures on windows that hold only them
+  for (const name of ['custom current precision only', 'custom one current-precision day', 'last quarter']) {
+    const got = await answer(request(WINDOWS.find((w) => w.name === name), true), REAL, 'on')
+    assert.equal(got.error, undefined, `${name}: today's reader does not refuse the current-precision days`)
+    assert.equal(got.how, 'stored/ok/0', name)
+  }
+  const v1only = await answer(request(WINDOWS.find((w) => w.name === 'custom current precision only'), true), REAL, 'on')
+  assert.ok(v1only.value.revenue_usd > 0 && v1only.value.sale_count === 4 && v1only.value.cancelled_count === 1, 'the September days carry money, 4 counted sales and 1 void')
   // point b: the header's counts are the kernel's tx / cancelledTx and a plain count of the sales (every status, a sale with no line)
   const countsOf = (win) => raw.prepare(`SELECT SUM(CASE WHEN COALESCE(NULLIF(sale_status,''),'completed') <> 'cancelled' THEN 1 ELSE 0 END) sale_count, SUM(CASE WHEN COALESCE(NULLIF(sale_status,''),'completed') = 'cancelled' THEN 1 ELSE 0 END) cancelled_count FROM sales WHERE date(created_at, '+7 hours') BETWEEN ? AND ?`).get([win.from, win.to])
   for (const win of WINDOWS.filter((w) => w.from)) {
@@ -241,6 +284,7 @@ const futureCount = (sql, params) => raw.prepare(sql).get(params).n
     sale({ created_at: day(TODAY, '03:00:00'), sale_status: 'awaiting_payment', amount_paid_usd: 1, customer_id: dara, customer_name: 'Dara' }, [line(cream, 'Cream', 2, 6)]),
     sale({ created_at: day(TODAY, '04:00:00'), sale_status: 'cancelled' }, [line(oil, 'Oil', 1, 11.25)]),
     sale({ created_at: day(TODAY, '05:00:00'), payment_method: 'Cash KHR', amount_paid_usd: 0, amount_paid_khr: 41000, exchange_rate: 4100 }, [line(oil, 'Oil', 1, 10)]),
+    sale(v1(9.5, { created_at: day(TODAY, '07:00:00'), customer_id: sok, customer_name: 'Sok', subtotal_usd: 10, discount_usd: 0.5 }), [line(soap, 'Soap', 4, 2.5)]),
   ]
   returnOf(todays[0], { total_refund_usd: 2.5, refund_currency: 'KHR', owed_reduction_usd: 0, created_at: day(TODAY, '06:00:00') }, soap, 1)
   await state('today has sales', {})
@@ -253,6 +297,15 @@ const futureCount = (sql, params) => raw.prepare(sql).get(params).n
   await state('today + 2 dirty past days', { unreadable: ['2026-11-08', '2026-11-13'] })
   await cronUntilClean()
   await state('the 2 days stored again', {})
+
+  exec('UPDATE sales SET amount_paid_usd = 3 WHERE id = ?', S_.v1NotPaid)
+  assert.deepEqual(pastDirty(), ['2026-09-10'], 'a current-precision day is dirty')
+  await state('a current-precision day is dirty (read live) while the rest is stored', { unreadable: ['2026-09-10'] })
+  await cronUntilClean()
+  exec('UPDATE sales SET amount_paid_usd = amount_paid_usd - 0.01 WHERE id = ?', S_.bothLegacy)
+  assert.deepEqual(pastDirty(), ['2026-10-25'], 'the day of both precisions is dirty')
+  await state('the day of both precisions is dirty: its legacy sale is read live beside stored current-precision days', { unreadable: ['2026-10-25'] })
+  await cronUntilClean()
 
   for (let i = 0; i < 10; i += 1) await cron.runSalesDailyRecompute(env, dep(NOW + 86_400_000))
   assert.equal(rowOf(TODAY).state, 0, 'today was stored by a visit of the next day')
@@ -305,11 +358,19 @@ const futureCount = (sql, params) => raw.prepare(sql).get(params).n
   exec("UPDATE sales_daily_totals SET kernel_version = kernel_version + 1 WHERE business_date <> ''")
   await state('restored', {})
 
-  const alive = Object.entries(allFailures).filter(([name]) => name !== 'real')
+  // precision_mode reaches only the report's diagnostic, never one of the header's six figures: these two mutants are equivalent here, and the test says so instead of pretending
+  for (const name of ['precision mode ignores a live legacy day', 'precision mode never canonical']) {
+    assert.deepEqual(allFailures[name], [], `${name}: the header's figures do not depend on the precision mode label`)
+    console.log(`SAME mutant "${name}": 0 cases differ (the header does not carry the precision mode)`)
+  }
+  const alive = Object.entries(allFailures).filter(([name]) => name !== 'real' && !name.startsWith('precision mode'))
   for (const [name, list] of alive) {
     assert.ok(list.length > 0, `MUTANT NOT CAUGHT: ${name}`)
     console.log(`RED  mutant "${name}": ${list.length} cases red, first: ${list[0].slice(0, 150)}`)
   }
   assert.ok(tally.stored >= 200 && tally.fallback >= 20 && tally.none >= 20, `positive controls: stored ${tally.stored}, fallback ${tally.fallback}, none ${tally.none}`)
+  const precisionDays = raw.prepare("SELECT SUM(legacy > 0 AND current = 0) legacyOnly, SUM(current > 0 AND legacy = 0) currentOnly, SUM(legacy > 0 AND current > 0) both FROM (SELECT SUM(money_precision_version = 0) legacy, SUM(money_precision_version = 1) current FROM sales GROUP BY date(created_at, '+7 hours'))").get()
+  assert.ok(precisionDays.legacyOnly > 0 && precisionDays.currentOnly > 0 && precisionDays.both > 0, 'the fixture holds days of each kind')
+  console.log(`days by precision: ${precisionDays.legacyOnly} legacy only, ${precisionDays.currentOnly} current only, ${precisionDays.both} both`)
   console.log(`${passed} checks passed; ${tally.cases} request x state cases compared with 0 differences: ${tally.stored} answered from stored rows, ${tally.fallback} fell back, ${tally.none} are shapes the reader never takes (no dates)`)
 })().catch((error) => { console.error(error); process.exit(1) })
