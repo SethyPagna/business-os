@@ -7,9 +7,9 @@
 -- Pre and post: neither index exists before; both exist after. No table, trigger or row changes.
 -- Cost: one index entry per bulk-action member row (about 50 bytes), written with the member row (bulk actions only). Production holds tens of members, so the size is a few KB.
 -- Append-only, LF-only, rowid kept, generic (no client data).
--- Rollback-safe: the previous Worker never names either index and runs unchanged on the new schema.
+-- Rollback order: roll the Worker back FIRST (a Worker from 6.0.3178 on names both indexes with INDEXED BY, so the sales list fails without them), then drop the indexes. An older Worker never names them and runs unchanged on the new schema.
 -- Pinned by scripts/test-sale-records-bulk-members-index-native.cjs (the plans and the counts).
--- RECOVERY: schema only, nothing to restore. Full undo: DROP INDEX IF EXISTS idx_sale_bulk_members_sale; DROP INDEX IF EXISTS idx_return_bulk_members_sale;
+-- RECOVERY: schema only, nothing to restore. Full undo, only after the Worker is rolled back: DROP INDEX IF EXISTS idx_sale_bulk_members_sale; DROP INDEX IF EXISTS idx_return_bulk_members_sale;
 --   Not recorded in d1_migrations (a partial apply): rerun migrations apply, the statements are IF NOT EXISTS.
 
 CREATE INDEX IF NOT EXISTS idx_sale_bulk_members_sale ON sale_bulk_members (sale_id, operation_id);

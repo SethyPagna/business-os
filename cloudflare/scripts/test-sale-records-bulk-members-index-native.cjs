@@ -30,9 +30,8 @@ const { buildSaleRecordsCountSql } = mod.exports
 const newSql = buildSaleRecordsCountSql('?')
 assert.match(newSql, /sale_bulk_members sbm INDEXED BY idx_sale_bulk_members_sale\s+CROSS JOIN sale_bulk_operations sbo/)
 assert.match(newSql, /return_bulk_members m INDEXED BY idx_return_bulk_members_sale\s+CROSS JOIN return_bulk_operations ro[^\n]*\s+CROSS JOIN action_history rh/)
-const oldSql = newSql
-  .replace(' INDEXED BY idx_sale_bulk_members_sale', '').replace(' INDEXED BY idx_return_bulk_members_sale', '')
-  .replace(/CROSS JOIN (sale_bulk_operations|return_bulk_operations|action_history)/g, 'JOIN $1')
+// The old statement is the real one from 32cbe34c0, frozen in a harness file, not derived from the new text.
+const oldSql = require('./harness/sale_records_count_sql_base.cjs')('?')
 assert.notEqual(oldSql, newSql)
 
 function build({ extraHistory, extraMembers }) {
@@ -49,7 +48,7 @@ function build({ extraHistory, extraMembers }) {
   const returnMember = sql.prepare('INSERT INTO return_bulk_members (operation_id, return_id, sale_id, stock_fingerprint, revision) VALUES (?, ?, ?, ?, 1)')
   const retRow = sql.prepare("INSERT INTO returns (id, sale_id, return_number, status, return_scope, total_refund_usd, created_at) VALUES (?, ?, ?, 'completed', 'customer', 1, '2026-07-01 05:00:00')")
   let historyId = 1
-  // sale 1: sale bulk member only; sale 2: both; sale 3: return bulk member only; sale 4: another sale's operation only; sales 5-12: none.
+  // sale 1: sale bulk member only; sale 2: both; sale 3: return bulk member only; sale 4: another sale's operation only; sales 5 and 6: several memberships of one kind (below); the rest: none.
   history.run(historyId, 'op-1'); insertOp.run('op-1', 'r1', historyId, 1); historyId += 1
   insertMember.run('op-1', 1); insertMember.run('op-1', 2)
   retRow.run(21, 2, 'RT21'); retRow.run(23, 3, 'RT23')
@@ -57,6 +56,14 @@ function build({ extraHistory, extraMembers }) {
   returnMember.run('rop-1', 21, 2, '[]'); returnMember.run('rop-1', 23, 3, '[]')
   history.run(historyId, 'op-2'); insertOp.run('op-2', 'r2', historyId, 0); historyId += 1
   insertMember.run('op-2', 40)
+  // sale 5: a member of TWO sale bulk operations; sale 6: two returns, each in its own return bulk operation.
+  for (const op of ['op-3', 'op-4']) { history.run(historyId, op); insertOp.run(op, `r-${op}`, historyId, 3); historyId += 1; insertMember.run(op, 5) }
+  retRow.run(31, 6, 'RT31'); retRow.run(32, 6, 'RT32')
+  for (const [op, returnId] of [['rop-2', 31], ['rop-3', 32]]) {
+    history.run(historyId, op)
+    returnOp.run(op, `r-${op}`, JSON.stringify({ items: [{ id: returnId, changed: true, before: 'a', after: 'b' }] }), historyId, 2); historyId += 1
+    returnMember.run(op, returnId, 6, '[]')
+  }
   for (let n = 0; n < extraHistory; n += 1) { history.run(historyId, `noise-${n}`); historyId += 1 }
   for (let n = 0; n < extraMembers; n += 1) {
     const id = `noise-op-${n}`
@@ -90,6 +97,7 @@ for (const analyze of [false, true]) {
     const plain = byId.get(12)
     assert.deepEqual([1, 2, 3].map((id) => byId.get(id) - plain), [2, 6, 4], 'sale bulk member, both kinds, return bulk member: what each adds over a sale with none (the old statement gives the same)')
     assert.equal(byId.get(4), plain, "another sale's bulk member must not count")
+    assert.ok(byId.get(5) > plain && byId.get(6) > plain, 'a sale in two sale bulk operations and a sale with two returns in two return bulk operations each add to the count')
   })
   check(`${label}: the plan seeks both member indexes, no member scan, no automatic index`, () => {
     const text = plan(sql, newSql)
