@@ -142,7 +142,7 @@ check('the key read names the receipt index and reads receipt lines only: the pl
 })
 
 check('GET /stock-in-sessions runs the page through readStockInSessionsPage and keeps the whole-history statement only for a page that does not read back', () => {
-  const source = fs.readFileSync(path.join(root, 'src', 'routes', 'products.ts'), 'utf8')
+  const source = fs.readFileSync(path.join(root, 'src', 'routes', 'products.ts'), 'utf8').replace(/\r\n/g, '\n')
   assert.equal(source.split('readStockInSessionsPage(db, paging)').length - 1, 1)
   assert.doesNotMatch(source, /stockInSessionKeyPageSql|stockInSessionPageQuery/)
   assert.match(source, /if \(!searching\) sessions = await readStockInSessionsPage\(db, paging\)\n  if \(!sessions\) \{\n    sessions = await db\.prepare\(`\n      SELECT grouped\.\*, COUNT\(\*\) OVER \(\) AS total/)
