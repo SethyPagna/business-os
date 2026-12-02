@@ -82,5 +82,69 @@
    "0cea8015a7a7",
    "WITH requested_ids(product_id) AS ( SELECT DISTINCT CAST(value AS INTEGER) FROM json_each(?1) ), ledger AS ( S"
   ]
+ ],
+ "inventory-products-search-default-inventory-seek-on": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "603e70996cd2",
+   "SELECT key, value FROM settings WHERE key IN (?,?,?)"
+  ],
+  [
+   "d3da0419ecc5",
+   "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
+  ],
+  [
+   "603e70996cd2",
+   "SELECT key, value FROM settings WHERE key IN (?,?,?)"
+  ],
+  [
+   "b2d95fd57b70",
+   "WITH pop AS MATERIALIZED ( SELECT trim(p.brand) AS b, trim(p.category) AS c, substr(trim(p.name), 1, 1) AS i, "
+  ],
+  [
+   "41e0c4fa2292",
+   "SELECT pb.variant_product_id AS product_id, COUNT(DISTINCT pb.id) AS batch_count FROM product_batches pb JOIN "
+  ],
+  [
+   "0cea8015a7a7",
+   "WITH requested_ids(product_id) AS ( SELECT DISTINCT CAST(value AS INTEGER) FROM json_each(?1) ), ledger AS ( S"
+  ]
+ ],
+ "inventory-products-search-text-inventory-seek-on": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "603e70996cd2",
+   "SELECT key, value FROM settings WHERE key IN (?,?,?)"
+  ],
+  [
+   "a0a7c72a1592",
+   "B| WITH __fts_rank AS MATERIALIZED (SELECT rowid AS id, bm25(products_fts, 10, 10, 10, 4, 3, 1, 1, 1) AS bm25_"
+  ],
+  [
+   "f700a493b923",
+   "B| WITH __fts_rank AS MATERIALIZED (SELECT rowid AS id, bm25(products_fts, 10, 10, 10, 4, 3, 1, 1, 1) AS bm25_"
+  ],
+  [
+   "603e70996cd2",
+   "SELECT key, value FROM settings WHERE key IN (?,?,?)"
+  ],
+  [
+   "b2d95fd57b70",
+   "WITH pop AS MATERIALIZED ( SELECT trim(p.brand) AS b, trim(p.category) AS c, substr(trim(p.name), 1, 1) AS i, "
+  ],
+  [
+   "7fc3f09cba50",
+   "SELECT pb.variant_product_id AS product_id, COUNT(DISTINCT pb.id) AS batch_count FROM product_batches pb JOIN "
+  ],
+  [
+   "0cea8015a7a7",
+   "WITH requested_ids(product_id) AS ( SELECT DISTINCT CAST(value AS INTEGER) FROM json_each(?1) ), ledger AS ( S"
+  ]
  ]
 }

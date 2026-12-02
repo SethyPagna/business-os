@@ -257,6 +257,11 @@ function getEntries(ctx) {
     ['products/search rankIds 1500 ids POS page 16 (products_typed_order_js ON)', `/api/products/search?page=16&pageSize=30&searchMode=smart&sort=created_desc&include=branch_stock,images,batches,tagged_lots&${rankedQuery(1500)}`, { switches: ['products_typed_order_js'] }],
     // Slice C S3: a cold dashboard open whose stock overview is COMPUTED in the request (dash_overview_5m taken out of the pass: no cached overview to hit), so the statement that reads the stock is in the fingerprint.
     ['dashboard/startup today (stock overview computed, dash_overview_5m off)', `/api/dashboard/startup?${R(T, T)}&granularity=day`, { without: ['dash_overview_5m'] }],
+    // F29 i1b: the Inventory list and bootstrap with inventory_seek ON (the seek page and one materialized facet scan). The OFF shapes are inventory/products/search default, text and inventory/bootstrap above.
+    ['inventory/products/search default (inventory_seek ON)', `/api/inventory/products/search?${P}&sort=name_asc&include=branch_stock`, { switches: ['inventory_seek'] }],
+    ['inventory/products/search text (inventory_seek ON)', `/api/inventory/products/search?${P}&query=balm`, { switches: ['inventory_seek'] }],
+    ['inventory/bootstrap (inventory_seek ON)', '/api/inventory/bootstrap', { switches: ['inventory_seek'] }],
+    ['branches/:id/stock (inventory_seek ON)', '/api/branches/1/stock?page=1&pageSize=50', { switches: ['inventory_seek'] }],
   ]
 }
 
