@@ -87,9 +87,17 @@ const KEY_LIST = 'SELECT family_root_id FROM cc_keys'
 const BRAND_SORT = "CASE WHEN s.brand_norm = '' THEN '1' ELSE '0' END || s.brand_norm"
 const CATEGORY_SORT = "CASE WHEN s.category_norm = '' THEN '1' ELSE '0' END || s.category_norm"
 
-/** Where the keys of a recompute come from: an explicit list (one JSON parameter) or the dirty marks a claim took. */
-export const CATALOG_CARD_KEYS_FROM_JSON = 'SELECT value AS family_root_id FROM json_each(@keys)'
-export const CATALOG_CARD_KEYS_FROM_CLAIM = 'SELECT family_key AS family_root_id FROM catalog_card_dirty INDEXED BY idx_ccd_claim WHERE claim = @claim'
+// A recompute applies only while the state row still says the data epoch, kernel, listed mode and out level the recompute read its mode under, and the store is current or filling.
+// The gate sits in the key source, in the batch that writes: a recompute that read an older state has no keys, writes nothing and leaves its marks.
+export interface CatalogCardRead { epoch: string; mode: CatalogCardMode }
+export const catalogCardReadParams = (read: CatalogCardRead): Record<string, unknown> => ({ rEpoch: read.epoch, rListed: listedOf(read.mode), rOutLevel: read.mode.outLevel })
+export const CATALOG_CARD_READ_GATE = `EXISTS (SELECT 1 FROM system_flags g WHERE g.key = '${CATALOG_CARDS_STATE_KEY}' AND json_extract(g.value, '$.epoch') = @rEpoch
+  AND json_extract(g.value, '$.kernel') = ${CATALOG_CARDS_KERNEL} AND json_extract(g.value, '$.listed') = @rListed AND json_extract(g.value, '$.outLevel') IS @rOutLevel
+  AND json_extract(g.value, '$.status') IN ('current', 'building'))`
+
+/** Where the keys of a recompute come from: an explicit list (one JSON parameter) or the dirty marks a claim took; both behind the state gate. */
+export const CATALOG_CARD_KEYS_FROM_JSON = `SELECT value AS family_root_id FROM json_each(@keys) WHERE ${CATALOG_CARD_READ_GATE}`
+export const CATALOG_CARD_KEYS_FROM_CLAIM = `SELECT family_key AS family_root_id FROM catalog_card_dirty INDEXED BY idx_ccd_claim WHERE claim = @claim AND ${CATALOG_CARD_READ_GATE}`
 
 /**
  * The statements that bring the store's rows of the families named by `keySource` to exactly what products says now: delete the segments that no longer exist, write the segments
@@ -147,36 +155,48 @@ const writtenOf = (results: readonly CatalogCardResult[]): number => results.red
 const readOf = (results: readonly CatalogCardResult[]): number => results.reduce((sum, r) => sum + Number(r.meta?.rows_read ?? 0), 0)
 const changesOf = (result: CatalogCardResult | undefined): number => Number(result?.meta?.changes ?? 0)
 
-export interface CatalogCardRecompute { families: number; written: number; read: number; rest: string[] }
+const READ_GATE_PROBE: CatalogCardStatement = { sql: `SELECT ${CATALOG_CARD_READ_GATE} AS ok`, params: {} }
+const gateOpen = (result: CatalogCardResult | undefined): boolean => Number((result?.results as Array<{ ok: number }> | undefined)?.[0]?.ok ?? 0) === 1
 
-/** Recompute an explicit list of family keys (at most catalogCardRecomputeFamiliesPerRun in one batch); `rest` is what did not fit. One D1 call. */
-export async function recomputeCatalogCardKeys(db: CatalogCardDb, keys: readonly string[], mode: CatalogCardMode, limits: CatalogCardLimits, extra: CatalogCardStatement[] = []): Promise<CatalogCardRecompute> {
-  const take = [...new Set(keys)].slice(0, limits.catalogCardRecomputeFamiliesPerRun)
-  const rest = [...new Set(keys)].slice(limits.catalogCardRecomputeFamiliesPerRun)
-  if (!take.length) return { families: 0, written: 0, read: 0, rest }
-  const results = await db.batch([...catalogCardDeriveStatements(CATALOG_CARD_KEYS_FROM_JSON, mode, { keys: JSON.stringify(take) }), ...extra])
-  return { families: take.length, written: writtenOf(results), read: readOf(results), rest }
-}
-
-export interface CatalogCardClaimed { claimed: number; written: number; read: number; calls: number }
+/** `refused`: the state row no longer said the state the recompute read, so it wrote nothing and left its marks. */
+export interface CatalogCardRecompute { families: number; written: number; read: number; rest: string[]; refused: boolean }
 
 /**
- * Claim up to catalogCardRecomputeFamiliesPerRun marked families, then recompute them and delete their marks in one batch. Claims older than catalogCardClaimStaleSeconds are opened
+ * Recompute an explicit list of family keys (at most catalogCardRecomputeFamiliesPerRun in one batch) under the state `read` (the data epoch and the mode the caller read); `rest` is what
+ * did not fit. `extra` statements run in the same batch, ungated. One D1 call.
+ */
+export async function recomputeCatalogCardKeys(db: CatalogCardDb, keys: readonly string[], read: CatalogCardRead, limits: CatalogCardLimits, extra: CatalogCardStatement[] = []): Promise<CatalogCardRecompute> {
+  const take = [...new Set(keys)].slice(0, limits.catalogCardRecomputeFamiliesPerRun)
+  const rest = [...new Set(keys)].slice(limits.catalogCardRecomputeFamiliesPerRun)
+  if (!take.length) return { families: 0, written: 0, read: 0, rest, refused: false }
+  const statements = catalogCardDeriveStatements(CATALOG_CARD_KEYS_FROM_JSON, read.mode, { keys: JSON.stringify(take), ...catalogCardReadParams(read) })
+  const results = await db.batch([...statements, ...extra, { ...READ_GATE_PROBE, params: catalogCardReadParams(read) }])
+  const refused = !gateOpen(results[results.length - 1])
+  return { families: refused ? 0 : take.length, written: writtenOf(results), read: readOf(results), rest, refused }
+}
+
+export interface CatalogCardClaimed { claimed: number; written: number; read: number; calls: number; refused: boolean }
+
+/**
+ * Claim up to catalogCardRecomputeFamiliesPerRun marked families, then recompute them under the state `read` and delete their marks in one batch (a refused recompute deletes none: the
+ * claims are opened again after catalogCardClaimStaleSeconds). Claims older than catalogCardClaimStaleSeconds are opened
  * again first (a visit that died between its claim and its commit). A mark made during the claim re-opens its row (claim 0) and stays. Two D1 calls, one when nothing is marked.
  */
-export async function recomputeCatalogCardMarks(db: CatalogCardDb, mode: CatalogCardMode, limits: CatalogCardLimits, nowMs: number): Promise<CatalogCardClaimed> {
+export async function recomputeCatalogCardMarks(db: CatalogCardDb, read: CatalogCardRead, limits: CatalogCardLimits, nowMs: number): Promise<CatalogCardClaimed> {
   const claim = nowMs
   const taken = await db.batch([
     { sql: 'UPDATE catalog_card_dirty SET claim = 0 WHERE claim > 0 AND claim < @staleBefore', params: { staleBefore: nowMs - limits.catalogCardClaimStaleSeconds * 1000 } },
     { sql: `UPDATE catalog_card_dirty SET claim = @claim WHERE id IN (SELECT id FROM catalog_card_dirty WHERE claim = 0 ORDER BY family_key LIMIT @limit)`, params: { claim, limit: limits.catalogCardRecomputeFamiliesPerRun } },
   ])
   const claimed = changesOf(taken[1])
-  if (claimed < 1) return { claimed: 0, written: 0, read: 0, calls: 1 }
+  if (claimed < 1) return { claimed: 0, written: 0, read: 0, calls: 1, refused: false }
+  const params = { claim, ...catalogCardReadParams(read) }
   const results = await db.batch([
-    ...catalogCardDeriveStatements(CATALOG_CARD_KEYS_FROM_CLAIM, mode, { claim }),
-    { sql: 'DELETE FROM catalog_card_dirty INDEXED BY idx_ccd_claim WHERE claim = @claim', params: { claim } },
+    ...catalogCardDeriveStatements(CATALOG_CARD_KEYS_FROM_CLAIM, read.mode, params),
+    { sql: `DELETE FROM catalog_card_dirty INDEXED BY idx_ccd_claim WHERE claim = @claim AND ${CATALOG_CARD_READ_GATE}`, params },
+    { ...READ_GATE_PROBE, params: catalogCardReadParams(read) },
   ])
-  return { claimed, written: writtenOf(results), read: readOf(results), calls: 2 }
+  return { claimed, written: writtenOf(results), read: readOf(results), calls: 2, refused: !gateOpen(results[results.length - 1]) }
 }
 
 const FLAGS_SQL = `SELECT key, value FROM system_flags WHERE key IN ('${CATALOG_CARDS_STATE_KEY}', '${DATA_EPOCH_FLAG}')`

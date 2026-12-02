@@ -11,6 +11,7 @@ const F = require('./harness/catalog-card-fixtures.cjs')
 const { S, T } = F.loadStore(process.env.CATALOG_CARD_STORE_SOURCE)
 const T0 = Date.UTC(2026, 11, 2, 3, 0, 0)
 const dumpText = (raw) => JSON.stringify(Object.entries(O.dumpStore(raw)).map(([name, rows]) => [name, rows.map((r) => JSON.stringify(Object.keys(r).sort().map((k) => [k, r[k]]))).sort()]))
+const readOf = (w) => ({ epoch: w.raw.prepare("SELECT value FROM system_flags WHERE key = 'data_epoch'").get().value, mode: w.mode })
 const withIds = (raw) => JSON.stringify(['catalog_card_families', 'catalog_card_segments'].map((t) => raw.prepare(`SELECT * FROM ${t} ORDER BY id`).all()))
 
 // The family keys an edit can touch: the key, before and after, of every changed row and of every child of one.
@@ -65,13 +66,13 @@ async function runEdits(kind, modeName) {
     const after = O.readProducts(w.raw)
     const keys = affectedKeys(before, after)
     assert.ok(keys.length > 0, `${name}: the edit touched a family`)
-    const result = await S.recomputeCatalogCardKeys(w.db, keys, w.mode, limits)
+    const result = await S.recomputeCatalogCardKeys(w.db, keys, readOf(w), limits)
     assert.equal(result.rest.length, 0)
     const d = F.storeDiff(w.raw, w.mode)
     assert.equal(d.total, 0, `${kind}/${modeName} after ${name}: ${JSON.stringify(d.report)}`)
     assert.equal(F.countDiff(w.raw), 0, `${kind}/${modeName} after ${name}: counts equal GROUP BY`)
     const ids = withIds(w.raw)
-    const again = await S.recomputeCatalogCardKeys(w.db, keys, w.mode, limits)
+    const again = await S.recomputeCatalogCardKeys(w.db, keys, readOf(w), limits)
     assert.equal(again.written, 0, `${name}: a second pass writes 0`)
     assert.equal(withIds(w.raw), ids, `${name}: a second pass replaces no row`)
     step += 1
@@ -123,37 +124,68 @@ function portalEdits(raw) {
     for (const key of keys) mark(key)
     let calls = 0
     for (; dirty().length > 0 && calls < 10; calls += 1) {
-      const r = await S.recomputeCatalogCardMarks(w.db, w.mode, limits, T0 + 1000 * calls)
+      const r = await S.recomputeCatalogCardMarks(w.db, readOf(w), limits, T0 + 1000 * calls)
       assert.ok(r.claimed <= limits.catalogCardRecomputeFamiliesPerRun, 'a run claims at most the per-run limit')
     }
     assert.ok(calls >= 2, `${keys.length} marks needed ${calls} runs of at most ${limits.catalogCardRecomputeFamiliesPerRun}`)
     assert.equal(F.storeDiff(w.raw, w.mode).total, 0)
-    assert.equal((await S.recomputeCatalogCardMarks(w.db, w.mode, limits, T0 + 99000)).calls, 1, 'nothing marked: one call')
+    assert.equal((await S.recomputeCatalogCardMarks(w.db, readOf(w), limits, T0 + 99000)).calls, 1, 'nothing marked: one call')
 
     mark('serum', T0 + 1000 * 3 - 10000)
-    const kept = await S.recomputeCatalogCardMarks(w.db, w.mode, limits, T0 + 3000)
+    const kept = await S.recomputeCatalogCardMarks(w.db, readOf(w), limits, T0 + 3000)
     assert.equal(kept.claimed, 0, 'a fresh claim of another visit is left alone')
     assert.deepEqual(dirty().map((r) => r.family_key), ['serum'])
-    const stale = await S.recomputeCatalogCardMarks(w.db, w.mode, limits, T0 + 3000 + limits.catalogCardClaimStaleSeconds * 1000 + 1)
+    const stale = await S.recomputeCatalogCardMarks(w.db, readOf(w), limits, T0 + 3000 + limits.catalogCardClaimStaleSeconds * 1000 + 1)
     assert.equal(stale.claimed, 1, 'a stale claim is opened again and recomputed')
     assert.deepEqual(dirty(), [])
 
     mark('glow cream')
     let seen = 0
     const hooked = { prepare: (sql) => w.db.prepare(sql), batch: async (statements) => { const out = await w.db.batch(statements); seen += 1; if (seen === 1) mark('glow cream', 1); return out } }
-    const mid = await S.recomputeCatalogCardMarks(hooked, w.mode, limits, T0 + 500000)
+    const mid = await S.recomputeCatalogCardMarks(hooked, readOf(w), limits, T0 + 500000)
     assert.equal(mid.claimed, 1)
     assert.deepEqual(dirty(), [{ family_key: 'glow cream', claim: 0 }], 'a mark made during the claim stays open')
-    await S.recomputeCatalogCardMarks(w.db, w.mode, limits, T0 + 600000)
+    await S.recomputeCatalogCardMarks(w.db, readOf(w), limits, T0 + 600000)
     assert.deepEqual(dirty(), [])
     assert.equal(F.storeDiff(w.raw, w.mode).total, 0)
 
     const many = Array.from({ length: 7 }, (_, i) => `k${i}`)
-    const listed = await S.recomputeCatalogCardKeys(w.db, many, w.mode, limits)
+    const listed = await S.recomputeCatalogCardKeys(w.db, many, readOf(w), limits)
     assert.equal(listed.families, limits.catalogCardRecomputeFamiliesPerRun)
     assert.equal(listed.rest.length, many.length - limits.catalogCardRecomputeFamiliesPerRun)
     assert.equal(F.storeDiff(w.raw, w.mode).total, 0, 'keys of no family change nothing')
     proof.push(`marks: ${keys.length} marks in ${calls} runs of at most ${limits.catalogCardRecomputeFamiliesPerRun}; fresh claim kept, stale claim recomputed, mid-claim mark kept; 0 differences`)
+  }
+
+  // a recompute that read an older state commits after the store was refilled for the new one: it writes nothing, on both paths
+  {
+    const limits = F.limitsOf(T, 'free')
+    const w = F.openWorld('edge', 'show')
+    await F.fillToEnd(S, w.db, limits, T0, {})
+    const staleRead = readOf(w)
+    const hide = F.setMode(w.raw, 'hide')
+    await F.fillToEnd(S, w.db, limits, T0 + 1000, { restart: false })
+    assert.equal(F.storeDiff(w.raw, hide).total, 0, 'the refill for hide mode finished')
+    const settled = dumpText(w.raw)
+    const direct = await S.recomputeCatalogCardKeys(w.db, ['lumi parent', 'glow cream', 'id:14'], staleRead, limits)
+    assert.deepEqual([direct.refused, direct.written, direct.families], [true, 0, 0], 'a recompute that read show mode is refused')
+    assert.equal(dumpText(w.raw), settled, 'the direct path changed no row')
+    assert.equal(F.storeDiff(w.raw, hide).total, 0)
+    const oldEpoch = await S.recomputeCatalogCardKeys(w.db, ['glow cream'], { epoch: 'epoch-before', mode: hide }, limits)
+    assert.deepEqual([oldEpoch.refused, oldEpoch.written], [true, 0], 'a recompute that read an older data epoch is refused')
+    const level = await S.recomputeCatalogCardKeys(w.db, ['glow cream'], { epoch: readOf(w).epoch, mode: { hide: true, outLevel: 3 } }, limits)
+    assert.deepEqual([level.refused, level.written], [true, 0], 'a recompute that read another out level is refused')
+    w.raw.exec("INSERT INTO catalog_card_dirty (family_key) VALUES ('rose parent'), ('header title')")
+    const marks = await S.recomputeCatalogCardMarks(w.db, staleRead, limits, T0 + 9000)
+    assert.deepEqual([marks.refused, marks.written], [true, 0], 'the marks path is refused too')
+    assert.equal(dumpText(w.raw), settled, 'the marks path changed no row')
+    assert.equal(w.raw.prepare('SELECT COUNT(*) n FROM catalog_card_dirty').get().n, 2, 'a refused recompute leaves its marks')
+    const later = T0 + 9000 + (limits.catalogCardClaimStaleSeconds + 1) * 1000
+    const right = await S.recomputeCatalogCardMarks(w.db, { epoch: staleRead.epoch, mode: hide }, limits, later)
+    assert.deepEqual([right.refused, right.claimed], [false, 2], 'the right state recomputes the reopened claims')
+    assert.equal(w.raw.prepare('SELECT COUNT(*) n FROM catalog_card_dirty').get().n, 0)
+    assert.equal(F.storeDiff(w.raw, hide).total, 0)
+    proof.push('stale read: a recompute under an older mode, epoch or out level writes 0 rows and keeps its marks on both paths; the store stays equal to the oracle')
   }
 
   for (const line of proof) console.log(line)

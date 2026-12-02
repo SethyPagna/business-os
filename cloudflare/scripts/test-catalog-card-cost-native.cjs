@@ -24,6 +24,8 @@ const D1_CALL_CEILING = 50
 const D1_PARAM_CEILING = 100
 const DAY = 86400000
 const T0 = Date.UTC(2026, 11, 3, 3, 0, 0)
+const COST_EPOCH = 'epoch-cost'
+const readOf = (mode) => ({ epoch: COST_EPOCH, mode })
 
 // Measured on real D1 (6.0.3310). Rows written are pinned exactly; rows read may move by 2 percent (at least 2 rows) before the test turns red.
 const FILL_PINS = {
@@ -93,7 +95,7 @@ function meter(binding) {
 async function setMode(world, name) {
   await world.db.prepare("DELETE FROM settings WHERE key LIKE 'customer_portal_%'").run()
   for (const [key, value] of F.MODES[name].settings) await world.db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').bind(key, value).run()
-  await world.db.prepare("INSERT OR REPLACE INTO system_flags (key, value) VALUES ('data_epoch', 'epoch-cost')").run()
+  await world.db.prepare("INSERT OR REPLACE INTO system_flags (key, value) VALUES ('data_epoch', ?1)").bind(COST_EPOCH).run()
 }
 
 async function clearStore(world) {
@@ -188,14 +190,15 @@ async function planPart(world, label) {
   const statements = [
     { name: 'stale reopen', sql: 'UPDATE catalog_card_dirty SET claim = 0 WHERE claim > 0 AND claim < @staleBefore', params: { staleBefore: 1 }, expect: /idx_ccd_claim/ },
     { name: 'claim', sql: 'UPDATE catalog_card_dirty SET claim = @claim WHERE id IN (SELECT id FROM catalog_card_dirty WHERE claim = 0 ORDER BY family_key LIMIT @limit)', params: { claim: 5, limit: 10 }, expect: /idx_ccd_claim/ },
-    { name: 'delete marks', sql: 'DELETE FROM catalog_card_dirty INDEXED BY idx_ccd_claim WHERE claim = @claim', params: { claim: 5 }, expect: /idx_ccd_claim/ },
+    { name: 'delete marks', sql: `DELETE FROM catalog_card_dirty INDEXED BY idx_ccd_claim WHERE claim = @claim AND ${S.CATALOG_CARD_READ_GATE}`, inSource: 'DELETE FROM catalog_card_dirty INDEXED BY idx_ccd_claim WHERE claim = @claim AND ${CATALOG_CARD_READ_GATE}',
+      params: { claim: 5, ...S.catalogCardReadParams(readOf(hide)) }, expect: /idx_ccd_claim/ },
   ]
   for (const [kind, source, params] of [['claim', S.CATALOG_CARD_KEYS_FROM_CLAIM, { claim: 5 }], ['keys', S.CATALOG_CARD_KEYS_FROM_JSON, { keys: JSON.stringify(['a', 'b']) }]]) {
     for (const [modeName, mode] of [['show', F.MODES.show.mode], ['hide', hide]]) {
-      S.catalogCardDeriveStatements(source, mode, params).forEach((s, i) => statements.push({ name: `derive ${kind} ${modeName} #${i + 1}`, sql: s.sql, params: s.params, expect: null }))
+      S.catalogCardDeriveStatements(source, mode, { ...params, ...S.catalogCardReadParams(readOf(mode)) }).forEach((s, i) => statements.push({ name: `derive ${kind} ${modeName} #${i + 1}`, sql: s.sql, params: s.params, expect: null }))
     }
   }
-  for (const s of statements.filter((x) => !x.name.startsWith('derive'))) assert.ok(STORE_SOURCE.includes(s.sql), `${s.name}: the statement planned here is not the one in the store source`)
+  for (const s of statements.filter((x) => !x.name.startsWith('derive'))) assert.ok(STORE_SOURCE.includes(s.inSource || s.sql), `${s.name}: the statement planned here is not the one in the store source`)
   for (const s of statements) {
     const plan = await planOf(db, s.sql, s.params)
     console.log(`PLAN ${label} | ${s.name}\n  ${plan.join('\n  ')}`)
@@ -206,14 +209,14 @@ async function planPart(world, label) {
 }
 
 const sample = (rows, n) => (rows.length <= n ? rows.slice() : Array.from({ length: n }, (_, i) => rows[Math.floor((i * rows.length) / n)]))
-const recompute = async (db, m, keys, mode, limits) => { m.reset(); const r = await S.recomputeCatalogCardKeys(db, keys, mode, limits); return { ...r, rr: m.read, rw: m.written, calls: m.calls, bound: m.maxBound } }
+const recompute = async (db, m, keys, mode, limits) => { m.reset(); const r = await S.recomputeCatalogCardKeys(db, keys, readOf(mode), limits); return { ...r, rr: m.read, rw: m.written, calls: m.calls, bound: m.maxBound } }
 
 async function marksLoop(world, db, m, keys, mode, limits, label) {
   await world.db.prepare("INSERT INTO catalog_card_dirty (family_key) SELECT value FROM json_each(?1)").bind(JSON.stringify(keys)).run()
   const total = { visits: 0, calls: 0, read: 0, written: 0, maxCalls: 0, claimed: 0 }
   for (let i = 1; i < 100; i += 1) {
     m.reset()
-    const r = await S.recomputeCatalogCardMarks(db, mode, limits, T0 + i * 1000)
+    const r = await S.recomputeCatalogCardMarks(db, readOf(mode), limits, T0 + i * 1000)
     if (r.claimed === 0) break
     total.visits += 1; total.claimed += r.claimed; total.calls += m.calls; total.read += m.read; total.written += m.written; total.maxCalls = Math.max(total.maxCalls, m.calls)
     assert.ok(m.calls <= D1_CALL_CEILING && m.maxBound <= D1_PARAM_CEILING, `${label}: calls ${m.calls} bound ${m.maxBound}`)
@@ -311,8 +314,8 @@ async function cpuPart() {
   const median = (values) => values.slice().sort((x, y) => x - y)[Math.floor(values.length / 2)]
   const time = async (fn) => { const out = []; for (let i = 0; i < 20; i += 1) { const t = process.hrtime.bigint(); await fn(); out.push(Number(process.hrtime.bigint() - t) / 1e6) } return median(out) }
   const keys = (n) => Array.from({ length: n }, (_, i) => `family key number ${i}`)
-  const chunk = await time(() => db.batch(S.catalogCardDeriveStatements(S.CATALOG_CARD_KEYS_FROM_JSON, F.MODES.show.mode, { keys: JSON.stringify(keys(free.catalogCardFillFamiliesPerBatch)) })))
-  const recomputeVisit = await time(() => S.recomputeCatalogCardKeys(db, keys(free.catalogCardRecomputeFamiliesPerRun), F.MODES.show.mode, free))
+  const chunk = await time(() => db.batch(S.catalogCardDeriveStatements(S.CATALOG_CARD_KEYS_FROM_JSON, F.MODES.show.mode, { keys: JSON.stringify(keys(free.catalogCardFillFamiliesPerBatch)), ...S.catalogCardReadParams(readOf(F.MODES.show.mode)) })))
+  const recomputeVisit = await time(() => S.recomputeCatalogCardKeys(db, keys(free.catalogCardRecomputeFamiliesPerRun), readOf(F.MODES.show.mode), free))
   console.log(`CPU (node, not the Worker) median of 20: one fill chunk of ${free.catalogCardFillFamiliesPerBatch} families ${chunk.toFixed(3)} ms; one recompute visit of ${free.catalogCardRecomputeFamiliesPerRun} families ${recomputeVisit.toFixed(3)} ms`)
   assert.ok(chunk < 3 && recomputeVisit < 3, 'building and translating one batch must stay well under the 10 ms of a Free request')
 }
