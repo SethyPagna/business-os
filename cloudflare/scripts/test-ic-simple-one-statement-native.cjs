@@ -148,8 +148,8 @@ async function main() {
   const MUTANTS = {
     // The final order of the page rows: without the family key two blank-named families (ids 998-1000, keys id:1000 < id:998) fall back to the row order.
     M1: ['inventoryCheckProducts.ts', "'family_num_sort')},__page.__family_root_id ASC,${IC_PAGE_INTRA_ORDER_SQL}`,", "'family_num_sort')},${IC_PAGE_INTRA_ORDER_SQL}`,"],
-    // The ranking tie-break reversed: which of the blank-named families a page holds.
-    M2: ['familyPagination.ts', "ORDER BY ${familyOrderSql}, family_root_id ASC\n      LIMIT @__familyPageSize OFFSET @__familyOffset`}", "ORDER BY ${familyOrderSql}, family_root_id DESC\n      LIMIT @__familyPageSize OFFSET @__familyOffset`}"],
+    // The ranking key loses its case/padding fold: name twins that differ only in case or padding would rank apart.
+    M2: ['familyPagination.ts', 'SELECT p.family_key, lower(trim(COALESCE(p.parent_name, p.name))) AS fn FROM ${opts.cohortRows} p ORDER BY fn', 'SELECT p.family_key, COALESCE(p.parent_name, p.name) AS fn FROM ${opts.cohortRows} p ORDER BY fn'],
     // The summary's check facts ignore the chosen branch.
     M3: ['inventoryCheckProducts.ts', 'AND ${checkScopeSql(plan.branchId !== undefined)}),', 'AND ${checkScopeSql(false)}),'],
     // The grouped page rows come back in the plain name order.
@@ -169,8 +169,16 @@ async function main() {
     M12: ['inventoryCheckProducts.ts', "COALESCE(c.${field === 'brand' ? 'brands' : 'categories'},'')),'||','\",\"')) choice\n    WHERE trim(choice.value)<>'' ORDER BY value COLLATE NOCASE,value LIMIT 201))` : \"'[]'\"\n  const summaryCtes", "'')),'||','\",\"')) choice\n    WHERE trim(choice.value)<>'' ORDER BY value COLLATE NOCASE,value LIMIT 201))` : \"'[]'\"\n  const summaryCtes"],
     // A parent is a row of the list: the leaf test (anti-join on the materialized parents) is dropped.
     M14: ['inventoryCheckProducts.ts', "const leafOnly = simple ? '__kid.parent_id IS NULL'", "const leafOnly = simple ? '1'"],
+    // The page rows are re-read by id: the filters and the leaf test must be applied again there (a family member that fails the filter, or a header, would otherwise show).
+    M15: ['inventoryCheckProducts.ts', "child.id<>p.id)', '', false)}) p WHERE ${conditions.join(' AND ')}`", "child.id<>p.id)', '', false)}) p WHERE 1=1`"],
+    M16: ['inventoryCheckProducts.ts', "'NOT EXISTS (SELECT 1 FROM products child INDEXED BY idx_products_parent_pg WHERE child.parent_id=p.id AND child.id<>p.id)', '', false)", "'1', '', false)"],    // First-appearance ranking: the key tie-break reversed, the direction ignored, and a family total that counts rows instead of families.
+    M17: ['familyPagination.ts', 'ORDER BY fn ${firstAppearance}, family_key ASC LIMIT 2147483647', 'ORDER BY fn ${firstAppearance}, family_key DESC LIMIT 2147483647'],
+    M18: ['familyPagination.ts', 'ORDER BY fn ${firstAppearance}, family_key ASC LIMIT 2147483647', 'ORDER BY fn ASC, family_key ASC LIMIT 2147483647'],
+    M19: ['familyPagination.ts', '(SELECT COUNT(DISTINCT family_key) FROM ${opts.cohortRows}) AS family_total', '(SELECT COUNT(*) FROM ${opts.cohortRows}) AS family_total'],
+    // The page families are cut from the ranking one family late.
+    M20: ['familyPagination.ts', "LIMIT @__familyPageSize OFFSET @__familyOffset\n    ),` : `page_families AS MATERIALIZED (", "LIMIT @__familyPageSize OFFSET @__familyOffset + 1\n    ),` : `page_families AS MATERIALIZED ("],
   }
-  await check('mutants M1-M14 are each caught', async () => {
+  await check('mutants M1-M20 are each caught', async () => {
     const survived = []
     for (const [id, [file, from, to]] of Object.entries(MUTANTS)) {
       const api = await bundleMutated('inventoryCheckProducts.ts', { [file]: [[from, to]] })

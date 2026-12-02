@@ -209,6 +209,12 @@ export interface FamilyPaginationOptions {
   // seekPage only: the name of a CTE (from rankCteSql) with one row per ranked product and the columns `family_key`, `parent_name`, `name`, `created_at` (the family key and the parent's name as the cohort already computed them). `matched` then reads that CTE as `p`
   // instead of products joined to their parents, and the page rows are taken from it by candidate id: the catalogue is not walked again to rebuild what the cohort holds. selectColumns is then `p.*` over that CTE. Absent, the text is the one it always was.
   cohortRows?: string
+  // With cohortRows, seekPage only: `(candidateTable) => SQL` for the cohort rows (the columns cohortRows has) of the ids in that table, read by id. The page rows then come from it instead of from `cohortRows WHERE id IN (...)`,
+  // for which SQLite builds an index over the whole cohort to serve a few rows (and re-scans the catalogue per candidate under ANALYZE). Absent, the text is the one it always was.
+  cohortRowsFromIds?: (candidateTable: string) => string
+  // With cohortRows and cohortRowsFromIds, seekPage, a name-ordered ranking and no grouping: the families are ranked by first appearance in the cohort rows sorted by (name, key) instead of GROUP BY + a window over every family
+  // (2N + 3F rows become N + the page). The direction is the name order's. Same families, order and total as the grouped ranking.
+  rankByFirstAppearance?: 'ASC' | 'DESC'
   seekWrap?: (parts: { withSql: string; selectSql: string }) => string
   // Opt-in family grouping: `keySql` is an expression over the `families` columns (family_num_sort, family_sort_value, ...) naming the group a family belongs to. When set, the same statement that
   // ranks the families also returns, for each page family, its group key and the group's whole-scope totals (families, member rows) and first/last rank, computed by window functions over every family
@@ -381,17 +387,38 @@ function buildSeekPageSql(opts: FamilyPaginationOptions, familyOrderSql: string,
       )
       ORDER BY __family_rank ASC
       LIMIT @__familyPageSize OFFSET @__familyOffset` : undefined
-  const withSql = `${ctes},
-    page_families AS MATERIALIZED (
+  // First appearance: the cohort rows sorted by (family name, family key), the first row of each key is that key's place in the ranking (a family's name is the same on every row: the name key is lower(trim(name))),
+  // and the page is cut from the sorted rows without grouping or windowing every family. The family total is one distinct count. The page's family names and total are then read from the page rows.
+  const firstAppearance = opts.rankByFirstAppearance && opts.cohortRows && opts.cohortRowsFromIds && !groupedFamilies ? opts.rankByFirstAppearance : undefined
+  const familiesTable = firstAppearance ? 'page_keys' : 'page_families'
+  const rankingSql = firstAppearance ? `page_keys AS MATERIALIZED (
+      SELECT family_key AS family_root_id FROM (SELECT DISTINCT family_key FROM (
+        SELECT p.family_key, lower(trim(COALESCE(p.parent_name, p.name))) AS fn FROM ${opts.cohortRows} p ORDER BY fn ${firstAppearance}, family_key ASC LIMIT 2147483647))
+      LIMIT @__familyPageSize OFFSET @__familyOffset
+    ),` : `page_families AS MATERIALIZED (
       ${groupedFamilies ?? `SELECT *, COUNT(*) OVER () AS family_total
       FROM families
       ORDER BY ${familyOrderSql}, family_root_id ASC
       LIMIT @__familyPageSize OFFSET @__familyOffset`}
-    ),
+    ),`
+  const pageFamiliesSql = firstAppearance ? `,
+    page_families AS MATERIALIZED (
+      SELECT __family_root_id AS family_root_id, MIN(lower(trim(COALESCE(parent_name, name)))) AS family_name,
+             (SELECT COUNT(DISTINCT family_key) FROM ${opts.cohortRows}) AS family_total
+      FROM page_rows GROUP BY __family_root_id
+    )` : ''
+  const withSql = `${ctes},
+    ${rankingSql}
     page_candidates AS MATERIALIZED (
-      ${pageCandidatesSql(opts.parentSeek === true)}
+      ${pageCandidatesSql(opts.parentSeek === true, familiesTable)}
     ),
-    page_rows AS (${opts.cohortRows ? `
+    page_rows AS ${opts.cohortRows && opts.cohortRowsFromIds ? 'MATERIALIZED ' : ''}(${opts.cohortRows && opts.cohortRowsFromIds ? `
+      SELECT ${selectColumns},
+             p.family_key AS __family_root_id
+      FROM (${opts.cohortRowsFromIds('page_candidates')}) p
+      ${rowsJoins}
+      WHERE p.family_key IN (SELECT family_root_id FROM ${familiesTable}) AND (${rowsWhere})
+    )` : opts.cohortRows ? `
       SELECT ${selectColumns},
              p.family_key AS __family_root_id
       FROM ${opts.cohortRows} p
@@ -405,7 +432,7 @@ function buildSeekPageSql(opts: FamilyPaginationOptions, familyOrderSql: string,
       LEFT JOIN products parent ON parent.id = p.parent_id
       ${rowsJoins}
       WHERE (${rowsWhere})
-    )`}`
+    )`}${pageFamiliesSql}`
   const selectSql = `SELECT page_rows.*, page_families.family_total AS __family_total${opts.familyGroupSql ? GROUP_COLUMNS.map((column) => `, page_families.${column}`).join('') : ''}
     FROM page_rows
     JOIN page_families ON page_families.family_root_id = page_rows.__family_root_id
