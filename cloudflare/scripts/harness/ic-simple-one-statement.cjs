@@ -6,12 +6,14 @@
 // items, total, totalPages, summary, facets, grouping, branches. Page 1, page 2, the last page and a page past the end (the one that has no row to carry the summary).
 // Mutants are planted in the NEW source; each must make the comparison fail.
 //
-// Run: node scripts/test-ic-simple-one-statement-native.cjs
+// The whole proof takes far longer than the gate allows one file, so it runs as PARTS (scripts/test-ic-simple-one-statement-<part>-native.cjs, each a few minutes alone).
+// Every comparison and every mutant is a UNIT below; PARTS names the units each part runs, and test-ic-simple-one-statement-parts-pure.cjs proves each unit is in exactly one part.
+// Run: node scripts/test-ic-simple-one-statement-<part>-native.cjs
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const { build } = require('esbuild')
-const { bundle, bundleMutated, buildWorld, adapter } = require('./harness/ic-grouped-world.cjs')
+const { bundle, bundleMutated, buildWorld, adapter } = require('./ic-grouped-world.cjs')
 
 const lowStock = { enabled: true, mode: 'product', threshold: 10 }
 const FIELDS = { inventory_check_show_stock: true, inventory_check_show_barcode: true, inventory_check_show_brand: true, inventory_check_show_category: true, inventory_check_show_received: true }
@@ -20,8 +22,8 @@ const counter = { id: 2, role_code: 'staff', role_permissions: JSON.stringify({ 
 const noStock = { id: 3, role_code: 'staff', role_permissions: JSON.stringify({ inventory_checks: true, inventory_check_show_brand: true }) }
 
 const bundleReference = async () => {
-  const lib = path.join(__dirname, '../src/lib')
-  const before = fs.readFileSync(path.join(__dirname, 'harness/ic-simple-before.ts.txt'), 'utf8')
+  const lib = path.join(__dirname, '../../src/lib')
+  const before = fs.readFileSync(path.join(__dirname, 'ic-simple-before.ts.txt'), 'utf8')
   const plugin = { name: 'before', setup(b) { b.onLoad({ filter: /inventoryCheckProducts\.ts$/ }, () => ({ contents: before, loader: 'ts', resolveDir: lib })) } }
   const code = (await build({ entryPoints: [path.join(lib, 'inventoryCheckProducts.ts')], bundle: true, platform: 'node', format: 'cjs', write: false, target: 'es2022', external: ['cloudflare:*'], plugins: [plugin], logLevel: 'error' })).outputFiles[0].text
   const loaded = { exports: {} }
@@ -198,13 +200,26 @@ async function ruleDifference(api, reference, seeds) {
   return { compared, moved: [...moved].sort((a, b) => a - b) }
 }
 
-async function main() {
-  let passed = 0
-  const check = async (name, run) => { await run(); passed++; console.log(`PASS ${name}`) }
-  const real = bundle('inventoryCheckProducts.ts')
-  const reference = await bundleReference()
+const CHECK_NAMES = {
+  cohortOnce: 'the new reader builds the cohort once in one page statement; the reference builds it three times',
+  emptyPages: 'an empty page (past the end, or an empty list) is one round trip and two statements, like a valid page; the reference needs more',
+  matrix: 'new equals old on every world, user, branch, filter, grouping and page',
+  sole: 'one active branch and no branch chosen: every list equals the reference',
+  inSession: 'in-session requests: new equals old for every session kind, filter, branch and page',
+  plainRule: 'no branch chosen: the stock sort and filters rank by the plain stock; rows keep the verified figure the reference shows',
+  realData: 'the matrix sees real data: ties, headers, tasks, inactive stock child, grouping, every status, a past-the-end page',
+  mutants: 'mutants M1-M28, S1-S2 and T1-T3 are each caught',
+  sentinel: 'mutants P1-P5 (the sentinel) are each caught',
+  grouped: 'mutants G1-G8 (the grouped lists) are each caught',
+}
+const WHO = { admin, counter, 'no-stock': noStock }
+const MATRIX_BRANCHES = { admin: ['all', '1', '2'], counter: ['all', '1'], 'no-stock': ['all', '1'] }
+const UNITS = {}
+// A unit is the smallest piece a part can run: a check, one world and one user of a matrix check, or one mutant. A mutant unit returns true when the comparison caught it.
+const unit = (id, check, run, mutant = false, responses = 0) => { UNITS[id] = { check, run, mutant, responses } }
 
-  await check('the new reader builds the cohort once in one page statement; the reference builds it three times', async () => {
+function defineUnits() {
+  unit('cohort-once', CHECK_NAMES.cohortOnce, async ({ real, reference }) => {
     const { db } = world(1)
     const sqlOf = async api => { const b = adapter(db); await api.readInventoryCheckProductsSimple(b, admin, { branchId: '1' }, { lowStock, check: { organizationId: 1, viewerId: 1, canSeeStaffIdentity: () => true } }); return b }
     const [oldCall, newCall] = [await sqlOf(reference), await sqlOf(real)]
@@ -214,7 +229,7 @@ async function main() {
     assert.equal(newCall.calls, 1, 'one round trip')
   })
 
-  const emptyPages = async (reader) => {
+  const emptyPages = async (reader, reference) => {
     const { db } = world(1)
     const kinds = [{}, { sortBy: 'stock', sortDirection: 'desc' }, { stockState: 'low_stock' }, { checkState: 'issue' }, { checkState: 'not_checked' }, { query: 'serum' }, { groupBy: 'checked' }, { groupBy: 'category' }]
     let slower = 0
@@ -233,14 +248,18 @@ async function main() {
     }
     assert.ok(slower > 20, `the reference needed more statements for ${slower} empty pages (positive control)`)
   }
-  await check('an empty page (past the end, or an empty list) is one round trip and two statements, like a valid page; the reference needs more', () => emptyPages(real))
+  unit('empty-pages', CHECK_NAMES.emptyPages, ({ real, reference }) => emptyPages(real, reference))
 
-  await check('new equals old on every world, user, branch, filter, grouping and page', async () => {
-    const result = await firstDifference(real, reference, SEEDS, SHAPES.filter(shape => !byPlainStock(shape)))
-    assert.equal(typeof result, 'number', `first difference: ${result}`)
-    assert.ok(result > 1000, `${result} comparisons`)
-    console.log(`  ${result} full responses compared`)
-  })
+  // Cut along the worlds, the users and the branch chosen: every shape of the old loop is still read on every seed, each response six times (pages 1, 2, last, past the end, and two without the summary).
+  for (const seed of SEEDS) for (const [who, user] of Object.entries(WHO)) for (const branch of MATRIX_BRANCHES[who]) {
+    const shapes = SHAPES.filter(shape => shape.user === user && (shape.query.branchId || 'all') === branch && !byPlainStock(shape))
+    unit(`matrix-${seed}-${who}-${branch}`, CHECK_NAMES.matrix, async ({ real, reference }) => {
+      const result = await firstDifference(real, reference, [seed], shapes)
+      assert.equal(typeof result, 'number', `first difference: ${result}`)
+      console.log(`  ${result} full responses compared`)
+      return result
+    }, false, shapes.length * 6)
+  }
 
   // With exactly one branch active and none chosen, the "Last checked" group follows that branch while the status and the summary counts still use every branch.
   const soleWorlds = new Map()
@@ -252,36 +271,45 @@ async function main() {
     w.db.exec("DELETE FROM system_flags WHERE key='stock_transaction_permit'")
     soleWorlds.set(seed, w) } return soleWorlds.get(seed) }
   const SOLE_SHAPES = SHAPES.filter(shape => shape.user === admin && !shape.query.branchId && !byPlainStock(shape))
-  await check('one active branch and no branch chosen: every list equals the reference', async () => {
-    const result = await firstDifference(real, reference, SEEDS, SOLE_SHAPES, soleWorld)
-    assert.equal(typeof result, 'number', `first difference: ${result}`)
-    assert.ok(result > 300, `${result} comparisons`)
-    const { db } = soleWorld(1)
-    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM branches WHERE is_active=1').get().n, 1)
-    console.log(`  ${result} responses compared on a one-branch world`)
-  })
+  for (const seed of SEEDS) {
+    unit(`sole-${seed}`, CHECK_NAMES.sole, async ({ real, reference }) => {
+      const result = await firstDifference(real, reference, [seed], SOLE_SHAPES, soleWorld)
+      assert.equal(typeof result, 'number', `first difference: ${result}`)
+      const { db } = soleWorld(seed)
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM branches WHERE is_active=1').get().n, 1)
+      console.log(`  ${result} responses compared on a one-branch world`)
+      return result
+    }, false, SOLE_SHAPES.length * 6)
+  }
 
-  await check('in-session requests: new equals old for every session kind, filter, branch and page', async () => {
-    const result = await firstDifference(real, reference, SEEDS, SESSION_SHAPES)
-    assert.equal(typeof result, 'number', `first difference: ${result}`)
-    assert.ok(result > 1000, `${result} comparisons`)
+  for (const seed of SEEDS) for (const [who, user] of Object.entries(WHO)) {
+    const shapes = SESSION_SHAPES.filter(shape => shape.user === user)
+    unit(`in-session-${seed}-${who}`, CHECK_NAMES.inSession, async ({ real, reference }) => {
+      const result = await firstDifference(real, reference, [seed], shapes)
+      assert.equal(typeof result, 'number', `first difference: ${result}`)
+      console.log(`  ${result} in-session responses compared`)
+      return result
+    }, false, shapes.length * 6)
+  }
+  unit('in-session-rows', CHECK_NAMES.inSession, async ({ real }) => {
     const counts = new Map()
     for (const sessionId of SESSION_IDS) {
       const r = await settle(read(real, world(1).db, { user: admin, org: 1, sessionId, query: { branchId: '1', pageSize: '100' } }, 1))
       counts.set(sessionId, r.value ? r.value.items.length : `error ${r.error.code}`)
     }
     assert.ok(counts.get('task1') > 0 && counts.get('open1') > 0 && counts.get('old1') > 0, [...counts].join(' '))
-    console.log(`  ${result} in-session responses compared; rows per session (branch 1): ${[...counts].map(([k, v]) => `${k}=${v}`).join(' ')}`)
+    console.log(`  rows per session (branch 1): ${[...counts].map(([k, v]) => `${k}=${v}`).join(' ')}`)
   })
 
-  await check('no branch chosen: the stock sort and filters rank by the plain stock; rows keep the verified figure the reference shows', async () => {
+  unit('plain-rule', CHECK_NAMES.plainRule, async ({ real, reference }) => {
     const result = await ruleDifference(real, reference, SEEDS)
     assert.equal(typeof result, 'object', `first difference: ${result}`)
     assert.ok(result.compared > 100 && result.moved.length > 10, `${result.compared} comparisons, ${result.moved.length} products with no verified figure`)
     console.log(`  ${result.compared} full responses compared; products with no verified figure (moved by the rule): ${result.moved.join(',')}`)
-  })
+    return result.compared
+  }, false, SHAPES.filter(byPlainStock).length * SEEDS.length * 6)
 
-  await check('the matrix sees real data: ties, headers, tasks, inactive stock child, grouping, every status, a past-the-end page', async () => {
+  unit('real-data', CHECK_NAMES.realData, async ({ real }) => {
     const seen = { in_check: 0, ok: 0, issue: 0, not_checked: 0 }, statuses = new Set(), names = new Set(), groups = new Set()
     let empty = 0, header = false, inactiveChild = false, blanks = 0
     for (const seed of SEEDS) {
@@ -352,20 +380,20 @@ async function main() {
     // The page families are cut from the ranking one family late.
     M20: ['familyPagination.ts', "LIMIT @__familyPageSize OFFSET @__familyOffset)\n    ),` : `page_families AS MATERIALIZED (", "LIMIT @__familyPageSize OFFSET @__familyOffset + 1)\n    ),` : `page_families AS MATERIALIZED ("],
   }
-  await check('mutants M1-M28, S1-S2 and T1-T3 are each caught', async () => {
-    const survived = []
-    for (const [id, [file, from, to]] of Object.entries(MUTANTS)) {
+  for (const [id, [file, from, to]] of Object.entries(MUTANTS)) {
+    unit(id, CHECK_NAMES.mutants, async ({ reference }) => {
       const api = await bundleMutated('inventoryCheckProducts.ts', { [file]: [[from, to]] })
       const result = await firstDifference(api, reference, [2], ADMIN_SHAPES)
-      if (typeof result === 'number') survived.push(id)
-    }
-    const inSession = { S1: ['inventoryCheckProducts.ts', 'AND it.state=@checkItemState)', 'AND it.state<>@checkItemState)'], S2: ['inventoryCheckProducts.ts', "conditions.push('p.id IN (SELECT product_id FROM inventory_check_items WHERE session_id=@checkSession)')", "conditions.push('1=1')"] }
-    for (const [id, [file, from, to]] of Object.entries(inSession)) {
+      return typeof result !== 'number'
+    }, true)
+  }
+  const inSession = { S1: ['inventoryCheckProducts.ts', 'AND it.state=@checkItemState)', 'AND it.state<>@checkItemState)'], S2: ['inventoryCheckProducts.ts', "conditions.push('p.id IN (SELECT product_id FROM inventory_check_items WHERE session_id=@checkSession)')", "conditions.push('1=1')"] }
+  for (const [id, [file, from, to]] of Object.entries(inSession)) {
+    unit(id, CHECK_NAMES.mutants, async ({ reference }) => {
       const api = await bundleMutated('inventoryCheckProducts.ts', { [file]: [[from, to]] })
-      if (typeof await firstDifference(api, reference, [2], SESSION_SHAPES.filter(shape => shape.user === admin && shape.query.branchId === '1')) === 'number') survived.push(id)
-    }
-    assert.deepEqual(survived, [], `mutants that survived: ${survived.join(', ')}`)
-  })
+      return typeof await firstDifference(api, reference, [2], SESSION_SHAPES.filter(shape => shape.user === admin && shape.query.branchId === '1')) !== 'number'
+    }, true)
+  }
   const SENTINEL_MUTANTS = {
     // The sentinel's family total is read from the page (empty: 0) instead of the cohort.
     P1: ['inventoryCheckProducts.ts', 'THEN ${sentinelTotalSql} END AS __sentinel_total', 'THEN COALESCE(__page.__family_total,0) END AS __sentinel_total'],
@@ -378,16 +406,14 @@ async function main() {
     // The total of an empty page after page 1 is counted again: the count statement runs.
     P5: ['familyPagination.ts', '&& total === 0 && !answeredPastEnd)', '&& total === 0)'],
   }
-  await check('mutants P1-P5 (the sentinel) are each caught', async () => {
-    const survived = []
-    for (const [id, [file, from, to]] of Object.entries(SENTINEL_MUTANTS)) {
+  for (const [id, [file, from, to]] of Object.entries(SENTINEL_MUTANTS)) {
+    unit(id, CHECK_NAMES.sentinel, async ({ reference }) => {
       const api = await bundleMutated('inventoryCheckProducts.ts', { [file]: [[from, to]] })
       let caught = false
-      try { caught = typeof await firstDifference(api, reference, [2], ADMIN_SHAPES) !== 'number'; if (!caught) await emptyPages(api) } catch { caught = true }
-      if (!caught) survived.push(id)
-    }
-    assert.deepEqual(survived, [], `mutants that survived: ${survived.join(', ')}`)
-  })
+      try { caught = typeof await firstDifference(api, reference, [2], ADMIN_SHAPES) !== 'number'; if (!caught) await emptyPages(api, reference) } catch { caught = true }
+      return caught
+    }, true)
+  }
   const GROUPED_MUTANTS = {
     // A group's totals are counted from the rows of the page instead of every family of the scope.
     G1: ['familyPagination.ts', 'if (!groups.has(key)) groups.set(key, { key, families: Number(row.__group_families),', 'groups.set(key, { key, families: (groups.get(key)?.families ?? 0) + 1,'],
@@ -407,18 +433,60 @@ async function main() {
     // The sole branch's item is read without the branch (the index seek loses its branch term).
     G8: ['inventoryCheckProducts.ts', "` AND i.branch_id=${SOLE_ACTIVE_BRANCH_SQL}`)} END`", "'')} END`"],
   }
-  await check('mutants G1-G8 (the grouped lists) are each caught', async () => {
+  for (const [id, [file, from, to]] of Object.entries(GROUPED_MUTANTS)) {
+    unit(id, CHECK_NAMES.grouped, async ({ reference }) => {
+      const api = await bundleMutated('inventoryCheckProducts.ts', { [file]: [[from, to]] })
+      return typeof await firstDifference(api, reference, [2], ADMIN_SHAPES.filter(shape => shape.query.groupBy)) !== 'number'
+    }, true)
+  }
+  for (const [id, [file, from, to]] of Object.entries(SOLE_MUTANTS)) {
+    unit(id, CHECK_NAMES.grouped, async ({ reference }) => {
+      const api = await bundleMutated('inventoryCheckProducts.ts', { [file]: [[from, to]] })
+      return typeof await firstDifference(api, reference, SEEDS, SOLE_SHAPES.filter(shape => shape.query.groupBy), soleWorld) !== 'number'
+    }, true)
+  }
+}
+defineUnits()
+
+const sessionUnits = seed => Object.keys(WHO).map(who => `in-session-${seed}-${who}`)
+const PARTS = {
+  basics: ['cohort-once', 'empty-pages', 'real-data', 'in-session-rows', 'sole-1', 'sole-2', 'sole-3'],
+  ...Object.fromEntries(SEEDS.flatMap(seed => [
+    [`matrix-${seed}-a`, [`matrix-${seed}-admin-all`, `matrix-${seed}-admin-2`]],
+    [`matrix-${seed}-b`, [`matrix-${seed}-admin-1`, `matrix-${seed}-no-stock-all`, `matrix-${seed}-no-stock-1`]],
+    [`matrix-${seed}-c`, [`matrix-${seed}-counter-all`, `matrix-${seed}-counter-1`]],
+  ])),
+  'in-session-1': [...sessionUnits(1), ...sessionUnits(2)],
+  'in-session-2': sessionUnits(3),
+  'plain-rule': ['plain-rule'],
+  'mutants-1': ['M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M11', 'M12', 'M13', 'M14', 'M15', 'M16', 'M17', 'M18', 'M19', 'M20'],
+  'mutants-2': ['M21', 'M22', 'M23', 'M25', 'M26', 'M27', 'M28', 'S1', 'S2', 'T1', 'T2', 'T3'],
+  'mutants-3': ['P1', 'P2', 'P3', 'P4', 'P5', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8'],
+}
+
+const UNIT_COUNT = {}
+for (const { check } of Object.values(UNITS)) UNIT_COUNT[check] = (UNIT_COUNT[check] || 0) + 1
+
+async function runPart(name) {
+  assert.ok(Object.hasOwn(PARTS, name), `unknown part ${name}`)
+  const partStarted = Date.now()
+  const ctx = { real: bundle('inventoryCheckProducts.ts'), reference: await bundleReference() }
+  let passed = 0, compared = 0
+  for (const checkName of new Set(PARTS[name].map(id => UNITS[id].check))) {
+    const ids = PARTS[name].filter(id => UNITS[id].check === checkName)
     const survived = []
-    for (const [id, [file, from, to]] of Object.entries(GROUPED_MUTANTS)) {
-      const api = await bundleMutated('inventoryCheckProducts.ts', { [file]: [[from, to]] })
-      if (typeof await firstDifference(api, reference, [2], ADMIN_SHAPES.filter(shape => shape.query.groupBy)) === 'number') survived.push(id)
-    }
-    for (const [id, [file, from, to]] of Object.entries(SOLE_MUTANTS)) {
-      const api = await bundleMutated('inventoryCheckProducts.ts', { [file]: [[from, to]] })
-      if (typeof await firstDifference(api, reference, SEEDS, SOLE_SHAPES.filter(shape => shape.query.groupBy), soleWorld) === 'number') survived.push(id)
+    for (const id of ids) {
+      const started = Date.now()
+      const result = await UNITS[id].run(ctx)
+      if (UNITS[id].mutant) { if (!result) survived.push(id) } else if (typeof result === 'number') { assert.equal(result, UNITS[id].responses, `${id}: responses compared`); compared += result }
+      console.log(`  ${id}: ${Math.round((Date.now() - started) / 1000)} s`)
     }
     assert.deepEqual(survived, [], `mutants that survived: ${survived.join(', ')}`)
-  })
-  console.log(`${passed} passed`)
+    passed++
+    console.log(`PASS ${checkName}${ids.length < UNIT_COUNT[checkName] ? ` [${ids.join(' ')}]` : ''}`)
+  }
+  console.log(`${passed} passed; ${compared} responses compared; ${Math.round((Date.now() - partStarted) / 1000)} s`)
 }
-main().catch(error => { console.error(error); process.exit(1) })
+const main = name => runPart(name).catch(error => { console.error(error); process.exit(1) })
+
+module.exports = { main, PARTS, UNITS, CHECK_NAMES }
