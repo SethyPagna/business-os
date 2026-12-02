@@ -52,6 +52,11 @@ const okClose = { type: 'ok', response: { type: 'close' } }
 const pipeline = (...results) => json(200, { baton: null, base_url: null, results: [okExecute(), ...results, okClose] })
 const everyRequest = (body, result) => json(200, { baton: null, base_url: null, results: body.requests.map((request) => (request.type === 'close' ? okClose : result)) })
 const batchAnswer = (stepResults, stepErrors) => ({ type: 'ok', response: { type: 'batch', result: { step_results: stepResults, step_errors: stepErrors } } })
+/** Every request is [batch, close]: the whole answer is the batch's step lists. */
+const batchPipeline = (stepResults, stepErrors) => json(200, { baton: null, base_url: null, results: [batchAnswer(stepResults, stepErrors), okClose] })
+const allOk = (steps, result = statementResult()) => batchPipeline(Array.from({ length: steps }, () => result), Array(steps).fill(null))
+/** Step 0 (the pragma) answers ok; each later step answers the given error. */
+const failing = (errors) => batchPipeline([statementResult(), ...errors.map(() => null)], [null, ...errors])
 
 /** A fetch that records each request and answers with handler(body, call). */
 function scripted(handler) {
@@ -126,10 +131,10 @@ async function main() {
   })
 
   await check('edge rules: booleans bind as 0/1, a safe bigint as an integer; an unsafe bigint, undefined and NaN are refused before any request', async () => {
-    const { fetch, calls } = scripted(() => pipeline(okExecute(), okExecute(), okExecute(), okExecute()))
+    const { fetch, calls } = scripted(() => allOk(3))
     const driver = driverOn(fetch)
     await driver.independent([{ sql: 'INSERT INTO t VALUES (?, ?, ?)', args: [true, false, 123n] }, select('SELECT ?', [Number.MAX_SAFE_INTEGER])])
-    const args = calls[0].body.requests[1].stmt.args
+    const args = calls[0].body.requests[0].batch.steps[1].stmt.args
     assert.deepEqual(args, [{ type: 'integer', value: '1' }, { type: 'integer', value: '0' }, { type: 'integer', value: '123' }])
     const before = calls.length
     const refused = await driver.independent([{ sql: 'SELECT ?', args: [undefined] }, { sql: 'SELECT ?', args: [2n ** 60n] }, { sql: 'SELECT ?', args: [Number.NaN] }, { sql: 'SELECT ?', args: [{}] }])
@@ -140,8 +145,8 @@ async function main() {
     assert.throws(() => toSqlValue(undefined), (error) => isSqlError(error) && error.code === 'type')
   })
 
-  await check('request shape: PRAGMA foreign_keys=ON first, close last, null baton, bearer token; empty input sends nothing', async () => {
-    const { fetch, calls } = scripted(() => pipeline(okExecute(), okExecute()))
+  await check('request shape: one batch whose step 0 is PRAGMA foreign_keys=ON and gates the rest, close last, null baton, bearer token; empty input sends nothing', async () => {
+    const { fetch, calls } = scripted(() => allOk(3))
     const driver = driverOn(fetch)
     assert.deepEqual(await driver.independent([]), [])
     assert.deepEqual(await driver.atomic([]), [])
@@ -152,23 +157,35 @@ async function main() {
     assert.equal(call.init.method, 'POST')
     assert.equal(call.init.headers.authorization, `Bearer ${MARKER_TOKEN}`)
     assert.equal(call.body.baton, null)
-    assert.deepEqual(call.body.requests.map((request) => request.type), ['execute', 'execute', 'execute', 'close'])
-    assert.equal(call.body.requests[0].stmt.sql, 'PRAGMA foreign_keys=ON')
-    assert.deepEqual(call.body.requests.slice(1, 3).map((request) => request.stmt.sql), ['SELECT 1', 'SELECT 2'])
-    assert.ok(call.body.requests.slice(0, 3).every((request) => request.stmt.want_rows === true))
+    assert.deepEqual(call.body.requests.map((request) => request.type), ['batch', 'close'])
+    const steps = call.body.requests[0].batch.steps
+    assert.deepEqual(steps.map((step) => step.stmt.sql), ['PRAGMA foreign_keys=ON', 'SELECT 1', 'SELECT 2'])
+    assert.deepEqual(steps.map((step) => step.condition), [undefined, { type: 'ok', step: 0 }, { type: 'ok', step: 0 }], 'each statement waits only for the pragma, never for a sibling')
+    assert.ok(steps.every((step) => step.stmt.want_rows === true))
   })
 
-  await check('atomic is one batch: BEGIN IMMEDIATE, each step conditioned on the one before, COMMIT on the last, ROLLBACK on not(COMMIT ok)', async () => {
-    const { fetch, calls } = scripted(() => pipeline({ type: 'ok', response: { type: 'batch', result: { step_results: [statementResult(), statementResult(), statementResult(), statementResult(), statementResult()], step_errors: [null, null, null, null, null] } } }))
+  await check('atomic is one batch: pragma, BEGIN IMMEDIATE, each step conditioned on the one before, COMMIT on the last, ROLLBACK when BEGIN ran and COMMIT did not', async () => {
+    const { fetch, calls } = scripted(() => allOk(6))
     const driver = driverOn(fetch)
     const out = await driver.atomic([insert(['a']), insert(['b'])])
     assert.equal(out.length, 2)
     assert.equal(calls.length, 1, 'one round trip')
-    assert.deepEqual(calls[0].body.requests.map((request) => request.type), ['execute', 'batch', 'close'])
-    const steps = calls[0].body.requests[1].batch.steps
-    assert.deepEqual(steps.map((step) => step.stmt.sql), ['BEGIN IMMEDIATE', 'INSERT INTO t(v) VALUES (?)', 'INSERT INTO t(v) VALUES (?)', 'COMMIT', 'ROLLBACK'])
-    assert.deepEqual(steps.map((step) => step.condition), [undefined, { type: 'ok', step: 0 }, { type: 'ok', step: 1 }, { type: 'ok', step: 2 }, { type: 'not', cond: { type: 'ok', step: 3 } }])
-    assert.deepEqual(steps[1].stmt.args, [{ type: 'text', value: 'a' }])
+    assert.deepEqual(calls[0].body.requests.map((request) => request.type), ['batch', 'close'])
+    const steps = calls[0].body.requests[0].batch.steps
+    assert.deepEqual(steps.map((step) => step.stmt.sql), ['PRAGMA foreign_keys=ON', 'BEGIN IMMEDIATE', 'INSERT INTO t(v) VALUES (?)', 'INSERT INTO t(v) VALUES (?)', 'COMMIT', 'ROLLBACK'])
+    assert.deepEqual(steps.map((step) => step.condition), [undefined, { type: 'ok', step: 0 }, { type: 'ok', step: 1 }, { type: 'ok', step: 2 }, { type: 'ok', step: 3 }, { type: 'and', conds: [{ type: 'ok', step: 1 }, { type: 'not', cond: { type: 'ok', step: 4 } }] }])
+    assert.deepEqual(steps[2].stmt.args, [{ type: 'text', value: 'a' }])
+  })
+
+  await check('a refused pragma: atomic and independent fail with the server text, no step index, and nothing else was asked to run', async () => {
+    const refused = { message: 'SQLite error: not authorized', code: 'SQLITE_ERROR' }
+    const answer = (steps) => batchPipeline([null, ...Array(steps - 1).fill(null)], [refused, ...Array(steps - 1).fill(null)])
+    const driver = driverOn(scripted((body) => answer(body.requests[0].batch.steps.length)).fetch)
+    const out = await driver.independent([insert(), select()])
+    assert.ok(out.every((one) => isSqlError(one) && one.raw === refused.message && one.retryable === false))
+    await assert.rejects(driver.atomic([insert(), insert()]), (error) => isSqlError(error) && error.raw === refused.message && error.stepIndex === undefined && error.retryable === false)
+    const skippedPragma = driverOn(scripted((body) => batchPipeline(Array(body.requests[0].batch.steps.length).fill(null), Array(body.requests[0].batch.steps.length).fill(null))).fetch)
+    await assert.rejects(skippedPragma.atomic([insert()]), (error) => isSqlError(error) && error.code === 'unknown' && !/may or may not/.test(error.raw))
   })
 
   await check('decoding: duplicate columns (last wins), integers above 2^53 rounded as D1 does, blobs as Uint8Array, meta fields', async () => {
@@ -181,7 +198,7 @@ async function main() {
       rows_written: 3,
       query_duration_ms: 1.5,
     }
-    const { fetch } = scripted(() => pipeline(okExecute(result)))
+    const { fetch } = scripted(() => batchPipeline([statementResult(), result], [null, null]))
     const [one] = await driverOn(fetch, { location: 'sin' }).independent([select()])
     assert.deepEqual(Object.keys(one.rows[0]), ['x', 'big', 'raw', 'f', 'nothing', 't'])
     assert.equal(one.rows[0].x, 3)
@@ -191,7 +208,7 @@ async function main() {
     assert.deepEqual([one.rows[0].f, one.rows[0].nothing, one.rows[0].t], [1.5, null, 'ខ្មែរ'])
     assert.deepEqual(one.meta, { rowsRead: 11, rowsWritten: 3, durationMs: 1.5, changes: 4, changesCountTriggers: false, lastRowId: 9000, servedBy: 'libsql:sin' })
     const bare = { cols: [], rows: [], affected_row_count: 0 }
-    const [empty] = await driverOn(scripted(() => pipeline(okExecute(bare))).fetch).independent([select()])
+    const [empty] = await driverOn(scripted(() => batchPipeline([statementResult(), bare], [null, null])).fetch).independent([select()])
     assert.deepEqual(empty.meta, { rowsRead: null, rowsWritten: null, durationMs: null, changes: 0, changesCountTriggers: false, lastRowId: null, servedBy: 'libsql:test' })
   })
 
@@ -253,18 +270,19 @@ async function main() {
   })
 
   await check('guards: a RAISE text and a json_extract path guard carry guardCode; a RAISE that mentions a quota is still a guard; ordinary failures are not', async () => {
-    const { fetch } = scripted(() => pipeline(
-      errorResult('SQLite error: contract_guard_code', 'SQLITE_CONSTRAINT_TRIGGER'),
-      errorResult("SQLite error: bad JSON path: '$[contract_json_guard]'", 'SQLITE_ERROR'),
-      errorResult('SQLite error: stock_quota_exceeded', 'SQLITE_CONSTRAINT_TRIGGER'),
-      errorResult('SQLite error: UNIQUE constraint failed: c_items.code', 'SQLITE_CONSTRAINT_UNIQUE'),
-      errorResult('SQLite error: FOREIGN KEY constraint failed', 'SQLITE_CONSTRAINT_FOREIGNKEY'),
-      errorResult('SQLite error: not_a_trigger_code', 'SQLITE_CONSTRAINT'),
-      errorResult('SQLite error: near "SELEC": syntax error', 'SQLITE_ERROR'),
-      errorResult('SQLite error: no such table: c_missing', 'SQLITE_ERROR'),
-      errorResult('SQLite error: database is locked', 'SQLITE_BUSY'),
-      errorResult('SQLite error: too many SQL variables', 'SQLITE_ERROR'),
-    ))
+    const failures = [
+      ['SQLite error: contract_guard_code', 'SQLITE_CONSTRAINT_TRIGGER'],
+      ["SQLite error: bad JSON path: '$[contract_json_guard]'", 'SQLITE_ERROR'],
+      ['SQLite error: stock_quota_exceeded', 'SQLITE_CONSTRAINT_TRIGGER'],
+      ['SQLite error: UNIQUE constraint failed: c_items.code', 'SQLITE_CONSTRAINT_UNIQUE'],
+      ['SQLite error: FOREIGN KEY constraint failed', 'SQLITE_CONSTRAINT_FOREIGNKEY'],
+      ['SQLite error: not_a_trigger_code', 'SQLITE_CONSTRAINT'],
+      ['SQLite error: near "SELEC": syntax error', 'SQLITE_ERROR'],
+      ['SQLite error: no such table: c_missing', 'SQLITE_ERROR'],
+      ['SQLite error: database is locked', 'SQLITE_BUSY'],
+      ['SQLite error: too many SQL variables', 'SQLITE_ERROR'],
+    ].map(([message, code]) => ({ message, code }))
+    const { fetch } = scripted(() => failing(failures))
     const out = await driverOn(fetch).independent(Array.from({ length: 10 }, () => select()))
     assert.deepEqual(out.map((one) => one.code), ['guard', 'guard', 'guard', 'constraint', 'constraint', 'guard', 'syntax_schema', 'syntax_schema', 'busy', 'too_large'])
     assert.deepEqual(out.map((one) => one.guardCode), ['contract_guard_code', 'contract_json_guard', 'stock_quota_exceeded', undefined, undefined, 'not_a_trigger_code', undefined, undefined, undefined, undefined])
@@ -275,14 +293,14 @@ async function main() {
   await check('atomic failures: the failing statement index is named; a failed BEGIN or COMMIT names none; trailing rollback errors are ignored', async () => {
     const ok = statementResult()
     const failAt = (step, message, code) => {
-      const results = [ok, ok, ok, ok, ok, ok]
-      const errors = [null, null, null, null, null, null]
-      for (let i = step; i < 5; i += 1) results[i] = null
+      const results = [ok, ok, ok, ok, ok, ok, ok]
+      const errors = [null, null, null, null, null, null, null]
+      for (let i = step; i < 6; i += 1) results[i] = null
       errors[step] = { message, code }
-      return pipeline(batchAnswer(results, errors))
+      return batchPipeline(results, errors)
     }
     const unique = ['SQLite error: UNIQUE constraint failed: c_items.code', 'SQLITE_CONSTRAINT_UNIQUE']
-    for (const [step, expected] of [[1, 0], [2, 1], [3, 2], [4, undefined], [0, undefined]]) {
+    for (const [step, expected] of [[2, 0], [3, 1], [4, 2], [5, undefined], [1, undefined], [0, undefined]]) {
       const driver = driverOn(scripted(() => failAt(step, ...unique)).fetch)
       await assert.rejects(driver.atomic([insert(), insert(), insert()]), (error) => {
         assert.ok(isSqlError(error))
@@ -292,12 +310,16 @@ async function main() {
         return true
       })
     }
-    const rolledBack = pipeline(batchAnswer([ok, null, null, null, null, null], [null, { message: 'SQLite error: bad', code: 'SQLITE_ERROR' }, null, null, null, { message: 'SQLite error: cannot rollback - no transaction is active', code: 'SQLITE_ERROR' }]))
+    const rolledBack = batchPipeline([ok, ok, null, null, null, null, null], [null, null, { message: 'SQLite error: bad', code: 'SQLITE_ERROR' }, null, null, null, { message: 'SQLite error: cannot rollback - no transaction is active', code: 'SQLITE_ERROR' }])
     await assert.rejects(driverOn(scripted(() => rolledBack).fetch).atomic([insert(), insert(), insert()]), (error) => error.stepIndex === 0 && error.raw === 'SQLite error: bad')
-    const guard = driverOn(scripted(() => failAt(2, 'SQLite error: contract_guard_code', 'SQLITE_CONSTRAINT_TRIGGER')).fetch)
+    const guard = driverOn(scripted(() => failAt(3, 'SQLite error: contract_guard_code', 'SQLITE_CONSTRAINT_TRIGGER')).fetch)
     await assert.rejects(guard.atomic([insert(), insert(), insert()]), (error) => error.code === 'guard' && error.guardCode === 'contract_guard_code' && error.stepIndex === 1)
-    const short = pipeline(batchAnswer([ok], [null]))
+    const short = batchPipeline([ok], [null])
     await assert.rejects(driverOn(scripted(() => short).fetch).atomic([insert()]), (error) => error.code === 'outcome_unknown')
+    const noCommit = batchPipeline([ok, ok, ok, null, ok], [null, null, null, null, null])
+    await assert.rejects(driverOn(scripted(() => noCommit).fetch).atomic([insert()]), (error) => error.code === 'unknown' && error.retryable === false && /rolled back/.test(error.raw))
+    const noCommitNoRollback = batchPipeline([ok, ok, ok, null, null], [null, null, null, null, null])
+    await assert.rejects(driverOn(scripted(() => noCommitNoRollback).fetch).atomic([insert()]), (error) => error.code === 'outcome_unknown')
   })
 
   await check('the token and the database URL never appear in an error, a thrown object, a log line or the driver object', async () => {
@@ -309,7 +331,10 @@ async function main() {
       'HTTP 500 echoing the header': () => new Response(echoes, { status: 500 }),
       'a pipeline error echoing the header': (body) => everyRequest(body, errorResult(echoes, 'SQLITE_ERROR')),
       'a guard text echoing the token': (body) => everyRequest(body, errorResult(`SQLite error: ${MARKER_TOKEN}`, 'SQLITE_CONSTRAINT_TRIGGER')),
-      'a batch error echoing the header': () => pipeline(batchAnswer([statementResult(), null, null, null], [null, { message: echoes, code: 'SQLITE_ERROR' }, null, null])),
+      'a batch error echoing the header': (body) => {
+        const steps = body.requests[0].batch.steps.length
+        return batchPipeline([statementResult(), ...Array(steps - 1).fill(null)], [null, { message: echoes, code: 'SQLITE_ERROR' }, ...Array(steps - 2).fill(null)])
+      },
       'a stream that is not JSON': () => new Response(echoes, { status: 200 }),
     }
     const logged = []

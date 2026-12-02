@@ -46,8 +46,9 @@ function hranaError(error) {
   return { message: String(error && error.message ? error.message : error), code: null }
 }
 
-/** options: token, ignoreConditions (the positive control: every step runs whatever its condition says). */
-function createFakeHranaServer({ token = 'fake-hrana-token', ignoreConditions = false } = {}) {
+/** options: token, ignoreConditions (the positive control: every step runs whatever its condition says), failPragma (the server
+ * refuses PRAGMA foreign_keys with an error answer), skipCommit (a broken server answers a COMMIT step as skipped without running it). */
+function createFakeHranaServer({ token = 'fake-hrana-token', ignoreConditions = false, failPragma = false, skipCommit = false } = {}) {
   const db = new DatabaseSync(':memory:')
   const streams = new Map()
   const faults = []
@@ -69,6 +70,7 @@ function createFakeHranaServer({ token = 'fake-hrana-token', ignoreConditions = 
 
   function execute(stmt) {
     const started = performance.now()
+    if (failPragma && /^\s*PRAGMA\s+foreign_keys/i.test(stmt.sql)) throw Object.assign(new Error('not authorized'), { errcode: 23 })
     const statement = db.prepare(stmt.sql)
     const args = (stmt.args || []).map(toBinding)
     statement.setReadBigInts(true)
@@ -116,6 +118,11 @@ function createFakeHranaServer({ token = 'fake-hrana-token', ignoreConditions = 
     const errors = []
     steps.forEach((step, index) => {
       if (!ignoreConditions && !holds(step.condition, results, errors, index)) {
+        results.push(null)
+        errors.push(null)
+        return
+      }
+      if (skipCommit && step.stmt.sql === 'COMMIT') {
         results.push(null)
         errors.push(null)
         return

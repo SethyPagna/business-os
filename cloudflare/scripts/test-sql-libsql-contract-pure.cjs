@@ -53,6 +53,30 @@ async function droppedWriteCheck(driver, backend) {
   assert.deepEqual(await backend.raw("SELECT v FROM c_plain WHERE v = 'dropped-once'"), [{ v: 'dropped-once' }], 'it was applied exactly once')
 }
 
+const plainInsert = (v) => ({ sql: 'INSERT INTO c_plain(v) VALUES (?)', args: [v] })
+const plainSchema = ['CREATE TABLE c_plain(id INTEGER PRIMARY KEY AUTOINCREMENT, v TEXT)']
+
+/** F1: while the server refuses the foreign-key pragma nothing may be written, by atomic or by independent, and the caller must be told so truthfully. */
+async function preludeFailureCheck(backend) {
+  const out = await backend.driver.independent([plainInsert('prelude-i1'), plainInsert('prelude-i2')])
+  for (const one of out) assert.ok(isSqlError(one) && one.code !== 'outcome_unknown' && one.retryable === false, 'a definite failure, not retryable')
+  await assert.rejects(backend.driver.atomic([plainInsert('prelude-a1'), plainInsert('prelude-a2')]), (error) => isSqlError(error) && error.code !== 'outcome_unknown' && error.retryable === false && error.stepIndex === undefined)
+  assert.deepEqual(await backend.raw("SELECT v FROM c_plain WHERE v LIKE 'prelude-%'"), [], 'nothing was written')
+}
+
+/** F5: a server that answers the COMMIT step as skipped did not commit; the caller must not be told it did. */
+async function skippedCommitCheck(backend) {
+  await assert.rejects(backend.driver.atomic([plainInsert('skipped-commit')]), (error) => isSqlError(error) && error.code === 'unknown' && error.retryable === false)
+  assert.deepEqual(await backend.raw("SELECT v FROM c_plain WHERE v = 'skipped-commit'"), [], 'the batch was rolled back')
+}
+
+/** The wrong implementation F1 describes: the batch steps no longer wait for the pragma. */
+const ungated = (fetch) => (url, init) => {
+  const body = JSON.parse(init.body)
+  for (const request of body.requests) if (request.type === 'batch') for (const batchStep of request.batch.steps) if (batchStep.condition && batchStep.condition.type === 'ok' && batchStep.condition.step === 0) delete batchStep.condition
+  return fetch(url, { ...init, body: JSON.stringify(body) })
+}
+
 async function main() {
   const backend = libsqlBackend()
   const { passed } = await runContract(backend, { log: (line) => checkNames.push(line.replace(/^PASS [^:]*: /, '')) })
@@ -60,14 +84,14 @@ async function main() {
   assert.equal(backend.server.openStreams(), 0, 'every stream was closed')
   assert.equal(backend.server.db.isTransaction, false, 'no transaction is left open')
   assert.ok(backend.server.stats.authorizations.length > 20 && backend.server.stats.authorizations.every((value) => value === `Bearer ${TOKEN}`))
-  assert.ok(backend.server.stats.bodies.every((body) => body.baton === null && body.requests[0].stmt.sql === 'PRAGMA foreign_keys=ON' && body.requests.at(-1).type === 'close'))
+  assert.ok(backend.server.stats.bodies.every((body) => body.baton === null && body.requests.length === 2 && body.requests[0].type === 'batch' && body.requests[0].batch.steps[0].stmt.sql === 'PRAGMA foreign_keys=ON' && body.requests[0].batch.steps[0].condition === undefined && body.requests.at(-1).type === 'close'))
   console.log(`PASS the contract passed ${passed} checks; streams closed, no open transaction, token sent on every request`)
 
   await red('a fake that ignores batch conditions', /atomic: statement 0 failing/, { server: { ignoreConditions: true } })
   await red('a driver that omits PRAGMA foreign_keys=ON', /foreign key/, {
     wrapFetch: (fetch) => (url, init) => {
       const body = JSON.parse(init.body)
-      body.requests = body.requests.map((request) => (request.type === 'execute' && request.stmt.sql === 'PRAGMA foreign_keys=ON' ? exec('SELECT 1') : request))
+      for (const request of body.requests) if (request.type === 'batch') request.batch.steps[0].stmt.sql = 'SELECT 1'
       return fetch(url, { ...init, body: JSON.stringify(body) })
     },
   })
@@ -118,6 +142,22 @@ async function main() {
   await assert.rejects(droppedWriteCheck(retrying, dropped), (error) => error.name === 'AssertionError')
   await dropped.close()
   console.log('PASS a dropped write is outcome_unknown, sent once and applied once; a driver that retries it is refused')
+
+  const refusedPragma = libsqlBackend({ server: { failPragma: true } })
+  await refusedPragma.setup(plainSchema)
+  await preludeFailureCheck(refusedPragma)
+  await refusedPragma.close()
+  const ignoresPragma = libsqlBackend({ server: { failPragma: true }, wrapFetch: ungated })
+  await ignoresPragma.setup(plainSchema)
+  await assert.rejects(preludeFailureCheck(ignoresPragma), (error) => error.name === 'AssertionError' && /nothing was written/.test(error.message))
+  await ignoresPragma.close()
+  console.log('PASS a refused foreign-key pragma writes nothing in atomic and independent and fails truthfully; a driver whose steps do not wait for it is refused')
+
+  const skipped = libsqlBackend({ server: { skipCommit: true } })
+  await skipped.setup(plainSchema)
+  await skippedCommitCheck(skipped)
+  await skipped.close()
+  console.log('PASS a skipped COMMIT step is a failure with nothing saved, not a success')
 
   const server = createFakeHranaServer()
   server.db.exec("CREATE TABLE p(id INTEGER PRIMARY KEY); CREATE TABLE ch(id INTEGER PRIMARY KEY, pid INTEGER REFERENCES p(id)); CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT); CREATE TABLE lg(note TEXT); CREATE TRIGGER t_ai AFTER INSERT ON t BEGIN INSERT INTO lg VALUES (new.v); END")

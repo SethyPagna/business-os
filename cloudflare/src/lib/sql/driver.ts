@@ -32,6 +32,16 @@ export interface SqlDriver {
   atomic(stmts: Stmt[]): Promise<StmtResult[]>
 }
 
+const READ_SQL = /^\s*(?:select|explain)\b/i
+const WITH_SQL = /^\s*with\b/i
+const WRITE_WORD = /\b(?:insert|update|delete|replace)\b/i
+
+/** Errs only toward "write" (a leading comment, PRAGMA, VALUES or a WITH that mentions replace( all count), so a write is never mistaken for a read. */
+export function isWriteSql(sql: string): boolean {
+  if (READ_SQL.test(sql)) return false
+  return !(WITH_SQL.test(sql) && !WRITE_WORD.test(sql))
+}
+
 const refuse = (raw: string): never => {
   throw new SqlError({ code: 'type', retryable: false, raw })
 }

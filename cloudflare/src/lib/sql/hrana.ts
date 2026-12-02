@@ -147,24 +147,34 @@ function hranaStmt(sql: string, args: readonly SqlValue[]): HranaStmt {
   return { sql, args: args.map(encodeValue), want_rows: true }
 }
 
-export function executeRequest(sql: string, args: readonly SqlValue[]): HranaRequest {
-  return { type: 'execute', stmt: hranaStmt(sql, args) }
-}
-
 const FOREIGN_KEYS_ON = 'PRAGMA foreign_keys=ON'
 
-export function foreignKeysRequest(): HranaRequest {
-  return executeRequest(FOREIGN_KEYS_ON, [])
+type EncodedStmt = { sql: string; args: readonly SqlValue[] }
+
+const step = (sql: string, args: readonly SqlValue[], condition?: HranaCond): HranaBatchStep => (condition ? { stmt: hranaStmt(sql, args), condition } : { stmt: hranaStmt(sql, args) })
+
+/** Step 0 of every batch is PRAGMA foreign_keys=ON and every later step runs only if it succeeded: a refused pragma leaves the whole batch unrun. */
+const pragmaFirst = (): HranaBatchStep => step(FOREIGN_KEYS_ON, [])
+const pragmaDone: HranaCond = { type: 'ok', step: 0 }
+
+/** Where the first caller statement sits in the step list of each batch kind. */
+export const INDEPENDENT_FIRST_STATEMENT = 1
+export const ATOMIC_FIRST_STATEMENT = 2
+
+/** No transaction: step 0 is the pragma, step i is statement i-1, each conditioned only on the pragma, so one failure leaves the others alone. */
+export function independentBatchRequest(stmts: ReadonlyArray<EncodedStmt>): HranaRequest {
+  return { type: 'batch', batch: { steps: [pragmaFirst(), ...stmts.map((one) => step(one.sql, one.args, pragmaDone))] } }
 }
 
-/** BEGIN IMMEDIATE, each statement conditioned on the step before it, COMMIT conditioned on the last, ROLLBACK when COMMIT did not succeed. Step 0 is BEGIN, step i is statement i-1, step n+1 is COMMIT, step n+2 is ROLLBACK. */
-export function atomicBatchRequest(stmts: ReadonlyArray<{ sql: string; args: readonly SqlValue[] }>): HranaRequest {
+/** Step 0 pragma, step 1 BEGIN IMMEDIATE, step i+2 is statement i, each conditioned on the step before it, COMMIT on the last, and ROLLBACK when BEGIN ran and COMMIT did not succeed. */
+export function atomicBatchRequest(stmts: ReadonlyArray<EncodedStmt>): HranaRequest {
   const count = stmts.length
-  const step = (sql: string, args: readonly SqlValue[], condition?: HranaCond): HranaBatchStep => (condition ? { stmt: hranaStmt(sql, args), condition } : { stmt: hranaStmt(sql, args) })
-  const steps: HranaBatchStep[] = [step('BEGIN IMMEDIATE', [])]
-  stmts.forEach((one, index) => steps.push(step(one.sql, one.args, { type: 'ok', step: index })))
-  steps.push(step('COMMIT', [], { type: 'ok', step: count }))
-  steps.push(step('ROLLBACK', [], { type: 'not', cond: { type: 'ok', step: count + 1 } }))
+  const begin = 1
+  const commit = count + 2
+  const steps: HranaBatchStep[] = [pragmaFirst(), step('BEGIN IMMEDIATE', [], pragmaDone)]
+  stmts.forEach((one, index) => steps.push(step(one.sql, one.args, { type: 'ok', step: begin + index })))
+  steps.push(step('COMMIT', [], { type: 'ok', step: commit - 1 }))
+  steps.push(step('ROLLBACK', [], { type: 'and', conds: [{ type: 'ok', step: begin }, { type: 'not', cond: { type: 'ok', step: commit } }] }))
   return { type: 'batch', batch: { steps } }
 }
 

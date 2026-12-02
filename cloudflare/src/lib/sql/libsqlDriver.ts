@@ -1,6 +1,9 @@
-import { type SqlDriver, type Stmt, type StmtMeta, type StmtResult, toSqlValue } from './driver'
+import { type SqlDriver, type SqlValue, type StmtMeta, type StmtResult, isWriteSql, toSqlValue } from './driver'
 import { SqlError, type SqlErrorCode, guardCodeOf } from './errors'
 import {
+  ATOMIC_FIRST_STATEMENT,
+  INDEPENDENT_FIRST_STATEMENT,
+  type HranaBatchResult,
   type HranaError,
   type HranaPipelineResponse,
   type HranaPipelineResult,
@@ -8,8 +11,7 @@ import {
   type HranaStmtResult,
   atomicBatchRequest,
   decodeRows,
-  executeRequest,
-  foreignKeysRequest,
+  independentBatchRequest,
   parsePipelineResponse,
   pipelineBody,
 } from './hrana'
@@ -27,19 +29,11 @@ export interface LibsqlConfig {
 }
 
 // This driver never retries: `retryable` and `code` tell lib/db.ts what it may repeat, as with the D1 driver.
-const READ_SQL = /^\s*(?:select|explain)\b/i
-const WITH_SQL = /^\s*with\b/i
-const WRITE_WORD = /\b(?:insert|update|delete|replace)\b/i
 const QUOTA_BODY = /\bblocked\b|quota|exceeded .*(?:rows|reads|writes|storage)/i
 const TOO_LARGE = /too many SQL variables|variable number must be between|Expression tree is too large|statement too long|string or blob too big|too large/i
 const SYNTAX_SCHEMA = /no such (?:table|column|function)|syntax error|ambiguous column|incomplete input|bad JSON path/i
 const TYPE = /datatype mismatch/i
 const ENGINE_PREFIX = /^\s*SQLite (?:error|failure):\s*/i
-
-function isWrite(sql: string): boolean {
-  if (READ_SQL.test(sql)) return false
-  return !(WITH_SQL.test(sql) && !WRITE_WORD.test(sql))
-}
 
 function raisedText(message: string): string {
   return message.replace(ENGINE_PREFIX, '').replace(/^[`'"]+|[`'"]+$/g, '').trim()
@@ -152,48 +146,56 @@ export function createLibsqlDriver(config: LibsqlConfig): SqlDriver {
 
   const toResult = (result: HranaStmtResult): StmtResult => ({ rows: decodeRows(result), meta: meta(result) })
 
-  const executeOf = (result: HranaPipelineResult): HranaStmtResult | SqlError => {
-    if (result.type === 'error') return fromHrana(result.error)
-    return result.response.type === 'execute' ? result.response.result : new SqlError({ code: 'unknown', retryable: false, raw: 'libsql: an execute request got another kind of answer' })
+  const batchOf = (answer: HranaPipelineResult): HranaBatchResult | SqlError => {
+    if (answer.type === 'error') return fromHrana(answer.error)
+    return answer.response.type === 'batch' ? answer.response.result : new SqlError({ code: 'unknown', retryable: false, raw: 'libsql: a batch request got another kind of answer' })
   }
 
-  const encode = (one: Stmt): HranaRequest => executeRequest(one.sql, one.args.map(toSqlValue))
+  /** The foreign-key pragma is step 0 and gates every other step, so a refusal means nothing ran: a definite failure. */
+  const pragmaFailure = (batch: HranaBatchResult): SqlError | null => {
+    if (batch.step_errors[0]) return fromHrana(batch.step_errors[0])
+    return batch.step_results[0] === null ? new SqlError({ code: 'unknown', retryable: false, raw: 'libsql: the foreign key step did not run, so no statement ran' }) : null
+  }
+
+  const refusal = (error: unknown): SqlError => (error instanceof SqlError ? error : new SqlError({ code: 'type', retryable: false, raw: scrub(String(error)) }))
 
   return {
     kind: 'libsql',
     async independent(stmts) {
       const out: Array<StmtResult | SqlError> = new Array(stmts.length)
       const sendable: number[] = []
-      const requests: HranaRequest[] = [foreignKeysRequest()]
+      const encoded: Array<{ sql: string; args: SqlValue[] }> = []
       stmts.forEach((one, index) => {
         try {
-          requests.push(encode(one))
+          encoded.push({ sql: one.sql, args: one.args.map(toSqlValue) })
           sendable.push(index)
         } catch (error) {
-          out[index] = error instanceof SqlError ? error : new SqlError({ code: 'type', retryable: false, raw: scrub(String(error)) })
+          out[index] = refusal(error)
         }
       })
       if (sendable.length === 0) return out
-      const sent = await send(requests)
-      if ('failed' in sent) {
-        for (const index of sendable) out[index] = isWrite(stmts[index].sql) ? sent.failed.forWrite : sent.failed.forRead
+      const failAll = (failure: (index: number) => SqlError) => {
+        for (const index of sendable) out[index] = failure(index)
         return out
       }
-      const prelude = executeOf(sent.ok.results[0])
+      const sent = await send([independentBatchRequest(encoded)])
+      if ('failed' in sent) return failAll((index) => (isWriteSql(stmts[index].sql) ? sent.failed.forWrite : sent.failed.forRead))
+      const answer = batchOf(sent.ok.results[0])
+      if (answer instanceof SqlError) return failAll(() => answer)
+      if (answer.step_results.length !== sendable.length + INDEPENDENT_FIRST_STATEMENT) return failAll((index) => undecodable(isWriteSql(stmts[index].sql)))
+      const prelude = pragmaFailure(answer)
+      if (prelude) return failAll(() => prelude)
       sendable.forEach((index, position) => {
-        if (prelude instanceof SqlError) {
-          out[index] = prelude
-          return
-        }
-        const one = executeOf(sent.ok.results[position + 1])
-        if (one instanceof SqlError) {
-          out[index] = one
+        const slot = INDEPENDENT_FIRST_STATEMENT + position
+        const failure = answer.step_errors[slot]
+        if (failure) {
+          out[index] = fromHrana(failure)
           return
         }
         try {
-          out[index] = toResult(one)
+          out[index] = toResult(answer.step_results[slot] as HranaStmtResult)
         } catch {
-          out[index] = undecodable(isWrite(stmts[index].sql))
+          out[index] = undecodable(isWriteSql(stmts[index].sql))
         }
       })
       return out
@@ -205,26 +207,30 @@ export function createLibsqlDriver(config: LibsqlConfig): SqlDriver {
         try {
           return { sql: one.sql, args: one.args.map(toSqlValue) }
         } catch (error) {
-          throw (error instanceof SqlError ? error : new SqlError({ code: 'type', retryable: false, raw: scrub(String(error)) })).atStep(index)
+          throw refusal(error).atStep(index)
         }
       })
-      const writes = stmts.some((one) => isWrite(one.sql))
-      const sent = await send([foreignKeysRequest(), atomicBatchRequest(encoded)])
+      const writes = stmts.some((one) => isWriteSql(one.sql))
+      const sent = await send([atomicBatchRequest(encoded)])
       if ('failed' in sent) throw writes ? sent.failed.forWrite : sent.failed.forRead
-      const prelude = executeOf(sent.ok.results[0])
-      if (prelude instanceof SqlError) throw prelude
-      const batchAnswer = sent.ok.results[1]
-      if (batchAnswer.type === 'error') throw fromHrana(batchAnswer.error)
-      if (batchAnswer.response.type !== 'batch') throw new SqlError({ code: 'unknown', retryable: false, raw: 'libsql: a batch request got another kind of answer' })
-      const { step_results: stepResults, step_errors: stepErrors } = batchAnswer.response.result
+      const answer = batchOf(sent.ok.results[0])
+      if (answer instanceof SqlError) throw answer
+      const { step_results: stepResults, step_errors: stepErrors } = answer
       const count = stmts.length
-      if (stepResults.length !== count + 3) throw undecodable(writes)
-      for (let step = 0; step <= count + 1; step += 1) {
-        const failure = stepErrors[step]
-        if (failure) throw fromHrana(failure, step >= 1 && step <= count ? step - 1 : undefined)
+      const commit = ATOMIC_FIRST_STATEMENT + count
+      if (stepResults.length !== count + 4) throw undecodable(writes)
+      const prelude = pragmaFailure(answer)
+      if (prelude) throw prelude
+      for (let slot = 1; slot <= commit; slot += 1) {
+        const failure = stepErrors[slot]
+        if (failure) throw fromHrana(failure, slot >= ATOMIC_FIRST_STATEMENT && slot < commit ? slot - ATOMIC_FIRST_STATEMENT : undefined)
+      }
+      if (stepResults[commit] === null) {
+        const rolledBack = stepResults[commit + 1] !== null && stepErrors[commit + 1] === null
+        throw rolledBack ? new SqlError({ code: 'unknown', retryable: false, raw: 'libsql: the server skipped the commit step; the batch was rolled back and nothing was saved' }) : undecodable(writes)
       }
       try {
-        return stepResults.slice(1, count + 1).map((result) => toResult(result as HranaStmtResult))
+        return stepResults.slice(ATOMIC_FIRST_STATEMENT, commit).map((result) => toResult(result as HranaStmtResult))
       } catch {
         throw undecodable(writes)
       }
