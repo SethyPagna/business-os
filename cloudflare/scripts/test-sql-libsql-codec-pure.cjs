@@ -1,0 +1,350 @@
+// The Hrana v3 codec and the libSQL driver's own decisions, with a scripted fetch (no server, no network).
+// Why: the driver must send what the spec says, read back what D1 would have returned, and never let the auth token reach any
+// error text, log line or thrown object. The contract run against a fake server is test-sql-libsql-contract-pure.cjs.
+//
+// Checks, and the wrong implementation each rejects:
+//  1. Encoding property test: integers (including 2^53, 2^60, int64 edges), floats, NULL, Khmer text, blobs (past the base64
+//     chunk size) round-trip; a number at or above 2^63 goes as a float, not as an invalid integer string; booleans bind as 0/1,
+//     a bigint beyond 2^53 and `undefined` are refused before any request is sent.
+//  2. Request shape: every pipeline is [PRAGMA foreign_keys=ON, ..., close] with a null baton; `atomic` is one batch whose steps
+//     are BEGIN IMMEDIATE, each statement conditioned on the step before, COMMIT on the last, ROLLBACK on not(COMMIT ok).
+//  3. Decoding: duplicate column names (last wins), integers above 2^53 read back rounded as on D1, blobs as Uint8Array, meta.
+//  4. Error mapping: BLOCKED and quota answers are quota_blocked and never retried; a request sent and then dropped is
+//     outcome_unknown for a write and a retryable network error for a read, with exactly one request sent; a guard RAISE and a
+//     json_extract guard carry guardCode (a RAISE text that merely mentions a quota stays a guard); step indexes from a batch.
+//  5. The token (and the database URL) never appear in any surfaced string, in any scenario below; a leaky control proves the
+//     search can find a planted marker.
+// Mutation hook: SQL_DRIVER_DIR points the loader at another copy of src/lib/sql.
+// Run: node scripts/test-sql-libsql-codec-pure.cjs
+const assert = require('node:assert/strict')
+const { loadLibsql } = require('./harness/sql_libsql_load.cjs')
+
+const lib = loadLibsql()
+const { createLibsqlDriver, encodeValue, decodeValue, bytesToBase64, base64ToBytes, isSqlError, toSqlValue } = lib
+
+const MARKER_TOKEN = 'MARKER-TOKEN-7f3a9c41d2'
+const MARKER_URL = 'libsql://marker-db-marker-org.turso.io'
+const MARKER_HOST = 'marker-db-marker-org.turso.io'
+
+let checks = 0
+const check = async (name, fn) => {
+  await fn()
+  checks += 1
+  console.log(`PASS ${name}`)
+}
+
+function rng(seed) {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+const json = (status, body) => new Response(JSON.stringify(body), { status })
+const statementResult = (rows = [], names = ['n'], extra = {}) => ({ cols: names.map((name) => ({ name })), rows, affected_row_count: 0, last_insert_rowid: null, rows_read: 1, rows_written: 0, query_duration_ms: 0.25, ...extra })
+const okExecute = (result = statementResult()) => ({ type: 'ok', response: { type: 'execute', result } })
+const errorResult = (message, code = null) => ({ type: 'error', error: { message, code } })
+const okClose = { type: 'ok', response: { type: 'close' } }
+const pipeline = (...results) => json(200, { baton: null, base_url: null, results: [okExecute(), ...results, okClose] })
+const everyRequest = (body, result) => json(200, { baton: null, base_url: null, results: body.requests.map((request) => (request.type === 'close' ? okClose : result)) })
+const batchAnswer = (stepResults, stepErrors) => ({ type: 'ok', response: { type: 'batch', result: { step_results: stepResults, step_errors: stepErrors } } })
+
+/** A fetch that records each request and answers with handler(body, call). */
+function scripted(handler) {
+  const calls = []
+  const fetchImpl = async (url, init) => {
+    const call = { url, init, body: JSON.parse(init.body) }
+    calls.push(call)
+    return handler(call.body, call)
+  }
+  return { fetch: fetchImpl, calls }
+}
+
+const driverOn = (fetchImpl, extra = {}) => createLibsqlDriver({ url: MARKER_URL, authToken: MARKER_TOKEN, fetch: fetchImpl, location: 'test', ...extra })
+const select = (sql = 'SELECT 1 AS n', args = []) => ({ sql, args })
+const insert = (args = ['x']) => ({ sql: 'INSERT INTO t(v) VALUES (?)', args })
+
+/** Every string a surfaced error offers: own properties, message, stack and the cause chain. */
+function surfaced(error, seen = new Set()) {
+  if (error === null || typeof error !== 'object' || seen.has(error)) return typeof error === 'string' ? [error] : []
+  seen.add(error)
+  const out = [String(error.stack ?? ''), String(error.message ?? '')]
+  for (const key of Object.getOwnPropertyNames(error)) {
+    const value = error[key]
+    out.push(key, typeof value === 'object' ? JSON.stringify(value, Object.getOwnPropertyNames(value ?? {})) ?? '' : String(value))
+    if (key === 'cause') out.push(...surfaced(value, seen))
+  }
+  return out
+}
+const leaks = (error) => surfaced(error).some((text) => text.includes(MARKER_TOKEN) || text.includes(MARKER_HOST))
+
+async function main() {
+  await check('encoding: integers, int64 edges, floats, NULL, Khmer text and blobs round-trip through the wire shape', async () => {
+    const edges = [0, 1, -1, 2 ** 31, -(2 ** 31), 2 ** 53 - 1, 2 ** 53, -(2 ** 53), 2 ** 60, 2 ** 63 - 1024, -(2 ** 63)]
+    for (const value of edges) {
+      const wire = encodeValue(value)
+      assert.equal(wire.type, 'integer', `${value} is an integer`)
+      assert.equal(wire.value, BigInt(value).toString(), 'the decimal string is exact')
+      assert.equal(decodeValue(JSON.parse(JSON.stringify(wire))), value)
+    }
+    assert.deepEqual(encodeValue(2 ** 63), { type: 'float', value: 2 ** 63 }, '2^63 does not fit int64: float')
+    assert.deepEqual(encodeValue(1e21), { type: 'float', value: 1e21 })
+    assert.deepEqual(encodeValue(-0), { type: 'integer', value: '0' })
+    for (const value of [0.1, -2.5, 1e300, 5e-324, Number.MAX_VALUE, 1.5e-7]) {
+      const wire = encodeValue(value)
+      assert.equal(wire.type, 'float')
+      assert.equal(decodeValue(JSON.parse(JSON.stringify(wire))), value)
+    }
+    const next = rng(20261202)
+    for (let i = 0; i < 4000; i += 1) {
+      const magnitude = 2 ** Math.floor(next() * 70)
+      const value = (next() < 0.5 ? -1 : 1) * Math.floor(next() * magnitude)
+      const fractional = (next() < 0.4 ? value + next() : value) + 0
+      const wire = encodeValue(fractional)
+      assert.equal(wire.type, Number.isInteger(fractional) && Math.abs(fractional) < 2 ** 63 ? 'integer' : 'float', String(fractional))
+      assert.equal(decodeValue(JSON.parse(JSON.stringify(wire))), fractional, String(fractional))
+    }
+    assert.deepEqual(encodeValue(null), { type: 'null' })
+    assert.equal(decodeValue({ type: 'null' }), null)
+    for (const text of ['សួស្តី ពិភពលោក', '', "it's \"quoted\"", 'line\nbreak', '🙂 mixed ខ្មែរ English', '\u0000nul']) {
+      assert.equal(decodeValue(JSON.parse(JSON.stringify(encodeValue(text)))), text)
+    }
+    const bytes = rng(7)
+    for (const length of [0, 1, 2, 3, 255, 0x6000 - 1, 0x6000, 0x6000 + 1, 70000]) {
+      const blob = Uint8Array.from({ length }, () => Math.floor(bytes() * 256))
+      const wire = encodeValue(blob)
+      assert.equal(wire.type, 'blob')
+      assert.deepEqual([...decodeValue(JSON.parse(JSON.stringify(wire)))], [...blob])
+      assert.deepEqual([...base64ToBytes(bytesToBase64(blob).replace(/=+$/, ''))], [...blob], 'unpadded base64 (what the spec sends) decodes too')
+    }
+    assert.throws(() => encodeValue(Number.NaN), /SQL_TYPE_ERROR/)
+    assert.throws(() => encodeValue(undefined), /SQL_TYPE_ERROR/)
+  })
+
+  await check('edge rules: booleans bind as 0/1, a safe bigint as an integer; an unsafe bigint, undefined and NaN are refused before any request', async () => {
+    const { fetch, calls } = scripted(() => pipeline(okExecute(), okExecute(), okExecute(), okExecute()))
+    const driver = driverOn(fetch)
+    await driver.independent([{ sql: 'INSERT INTO t VALUES (?, ?, ?)', args: [true, false, 123n] }, select('SELECT ?', [Number.MAX_SAFE_INTEGER])])
+    const args = calls[0].body.requests[1].stmt.args
+    assert.deepEqual(args, [{ type: 'integer', value: '1' }, { type: 'integer', value: '0' }, { type: 'integer', value: '123' }])
+    const before = calls.length
+    const refused = await driver.independent([{ sql: 'SELECT ?', args: [undefined] }, { sql: 'SELECT ?', args: [2n ** 60n] }, { sql: 'SELECT ?', args: [Number.NaN] }, { sql: 'SELECT ?', args: [{}] }])
+    assert.equal(calls.length, before, 'nothing refused reaches the wire')
+    assert.ok(refused.every((one) => isSqlError(one) && one.code === 'type' && one.retryable === false))
+    await assert.rejects(driver.atomic([select(), { sql: 'SELECT ?', args: [undefined] }]), (error) => isSqlError(error) && error.code === 'type' && error.stepIndex === 1)
+    assert.equal(calls.length, before, 'a refused atomic sends nothing')
+    assert.throws(() => toSqlValue(undefined), (error) => isSqlError(error) && error.code === 'type')
+  })
+
+  await check('request shape: PRAGMA foreign_keys=ON first, close last, null baton, bearer token; empty input sends nothing', async () => {
+    const { fetch, calls } = scripted(() => pipeline(okExecute(), okExecute()))
+    const driver = driverOn(fetch)
+    assert.deepEqual(await driver.independent([]), [])
+    assert.deepEqual(await driver.atomic([]), [])
+    assert.equal(calls.length, 0)
+    await driver.independent([select('SELECT 1'), select('SELECT 2')])
+    const [call] = calls
+    assert.equal(call.url, 'https://marker-db-marker-org.turso.io/v3/pipeline', 'libsql:// becomes https://, path /v3/pipeline')
+    assert.equal(call.init.method, 'POST')
+    assert.equal(call.init.headers.authorization, `Bearer ${MARKER_TOKEN}`)
+    assert.equal(call.body.baton, null)
+    assert.deepEqual(call.body.requests.map((request) => request.type), ['execute', 'execute', 'execute', 'close'])
+    assert.equal(call.body.requests[0].stmt.sql, 'PRAGMA foreign_keys=ON')
+    assert.deepEqual(call.body.requests.slice(1, 3).map((request) => request.stmt.sql), ['SELECT 1', 'SELECT 2'])
+    assert.ok(call.body.requests.slice(0, 3).every((request) => request.stmt.want_rows === true))
+  })
+
+  await check('atomic is one batch: BEGIN IMMEDIATE, each step conditioned on the one before, COMMIT on the last, ROLLBACK on not(COMMIT ok)', async () => {
+    const { fetch, calls } = scripted(() => pipeline({ type: 'ok', response: { type: 'batch', result: { step_results: [statementResult(), statementResult(), statementResult(), statementResult(), statementResult()], step_errors: [null, null, null, null, null] } } }))
+    const driver = driverOn(fetch)
+    const out = await driver.atomic([insert(['a']), insert(['b'])])
+    assert.equal(out.length, 2)
+    assert.equal(calls.length, 1, 'one round trip')
+    assert.deepEqual(calls[0].body.requests.map((request) => request.type), ['execute', 'batch', 'close'])
+    const steps = calls[0].body.requests[1].batch.steps
+    assert.deepEqual(steps.map((step) => step.stmt.sql), ['BEGIN IMMEDIATE', 'INSERT INTO t(v) VALUES (?)', 'INSERT INTO t(v) VALUES (?)', 'COMMIT', 'ROLLBACK'])
+    assert.deepEqual(steps.map((step) => step.condition), [undefined, { type: 'ok', step: 0 }, { type: 'ok', step: 1 }, { type: 'ok', step: 2 }, { type: 'not', cond: { type: 'ok', step: 3 } }])
+    assert.deepEqual(steps[1].stmt.args, [{ type: 'text', value: 'a' }])
+  })
+
+  await check('decoding: duplicate columns (last wins), integers above 2^53 rounded as D1 does, blobs as Uint8Array, meta fields', async () => {
+    const result = {
+      cols: [{ name: 'x' }, { name: 'x' }, { name: 'big' }, { name: 'raw' }, { name: 'f' }, { name: 'nothing' }, { name: 't' }],
+      rows: [[{ type: 'integer', value: '1' }, { type: 'integer', value: '3' }, { type: 'integer', value: '9007199254740993' }, { type: 'blob', base64: 'AAH/' }, { type: 'float', value: 1.5 }, { type: 'null' }, { type: 'text', value: 'ខ្មែរ' }]],
+      affected_row_count: 4,
+      last_insert_rowid: '9000',
+      rows_read: 11,
+      rows_written: 3,
+      query_duration_ms: 1.5,
+    }
+    const { fetch } = scripted(() => pipeline(okExecute(result)))
+    const [one] = await driverOn(fetch, { location: 'sin' }).independent([select()])
+    assert.deepEqual(Object.keys(one.rows[0]), ['x', 'big', 'raw', 'f', 'nothing', 't'])
+    assert.equal(one.rows[0].x, 3)
+    assert.equal(one.rows[0].big, 9007199254740992, 'D1 reads 9007199254740993 back as 9007199254740992 too')
+    assert.ok(one.rows[0].raw instanceof Uint8Array)
+    assert.deepEqual([...one.rows[0].raw], [0, 1, 255])
+    assert.deepEqual([one.rows[0].f, one.rows[0].nothing, one.rows[0].t], [1.5, null, 'ខ្មែរ'])
+    assert.deepEqual(one.meta, { rowsRead: 11, rowsWritten: 3, durationMs: 1.5, changes: 4, changesCountTriggers: false, lastRowId: 9000, servedBy: 'libsql:sin' })
+    const bare = { cols: [], rows: [], affected_row_count: 0 }
+    const [empty] = await driverOn(scripted(() => pipeline(okExecute(bare))).fetch).independent([select()])
+    assert.deepEqual(empty.meta, { rowsRead: null, rowsWritten: null, durationMs: null, changes: 0, changesCountTriggers: false, lastRowId: null, servedBy: 'libsql:test' })
+  })
+
+  await check('quota: BLOCKED answers (pipeline error or HTTP 403) are quota_blocked and never retried', async () => {
+    for (const handler of [
+      (body) => everyRequest(body, errorResult('Blocked: the database exceeded its monthly row reads quota', 'BLOCKED')),
+      (body) => everyRequest(body, errorResult('the database cannot be used right now', 'BLOCKED')),
+      () => json(403, { error: 'Blocked: monthly reads quota exceeded' }),
+      () => json(400, { error: 'database blocked' }),
+    ]) {
+      const { fetch, calls } = scripted(handler)
+      const driver = driverOn(fetch)
+      const [read, write] = await driver.independent([select(), insert()])
+      for (const one of [read, write]) {
+        assert.ok(isSqlError(one))
+        assert.equal(one.code, 'quota_blocked')
+        assert.equal(one.retryable, false)
+      }
+      await assert.rejects(driver.atomic([insert()]), (error) => isSqlError(error) && error.code === 'quota_blocked' && error.retryable === false)
+      assert.equal(calls.length, 2, 'one request per call, no retry')
+    }
+  })
+
+  await check('dropped request: a write is outcome_unknown, a read is a retryable network error, and the driver sends exactly one request', async () => {
+    const drops = {
+      'fetch rejects': () => { throw new TypeError('fetch failed') },
+      'HTTP 502': () => new Response('Bad Gateway', { status: 502 }),
+      'HTTP 504': () => new Response('', { status: 504 }),
+      'not JSON': () => new Response('<html>', { status: 200 }),
+      'wrong shape': () => json(200, { nothing: true }),
+    }
+    for (const [name, handler] of Object.entries(drops)) {
+      const { fetch, calls } = scripted(handler)
+      const driver = driverOn(fetch)
+      const [read, write] = await driver.independent([select(), insert()])
+      assert.ok(isSqlError(read) && read.code === 'network' && read.retryable === true, `${name}: read`)
+      assert.ok(isSqlError(write) && write.code === 'outcome_unknown' && write.retryable === false, `${name}: write`)
+      await assert.rejects(driver.atomic([select(), insert()]), (error) => isSqlError(error) && error.code === 'outcome_unknown' && error.retryable === false, `${name}: atomic write`)
+      await assert.rejects(driver.atomic([select()]), (error) => isSqlError(error) && error.code === 'network' && error.retryable === true, `${name}: atomic read`)
+      assert.equal(calls.length, 3, `${name}: three calls, three requests, no retry`)
+    }
+    const { fetch } = scripted(() => new Response('', { status: 429 }))
+    const [busy] = await driverOn(fetch).independent([insert()])
+    assert.ok(isSqlError(busy) && busy.code === 'busy' && busy.retryable === true, '429 was refused before it ran: retryable even for a write')
+  })
+
+  await check('which statements count as writes: WITH ... INSERT, PRAGMA and unknown text are writes; SELECT, EXPLAIN and a read-only WITH are reads', async () => {
+    const cases = [
+      ['SELECT 1', 'read'], ['  select * from t', 'read'], ['EXPLAIN QUERY PLAN SELECT 1', 'read'], ['WITH a AS (SELECT 1) SELECT * FROM a', 'read'],
+      ['INSERT INTO t VALUES (1)', 'write'], ['WITH a AS (SELECT 1) INSERT INTO t SELECT * FROM a', 'write'], ['PRAGMA foreign_keys=OFF', 'write'],
+      ['UPDATE t SET v = 1', 'write'], ['DELETE FROM t', 'write'], ['-- note\nINSERT INTO t VALUES (1)', 'write'], ['VACUUM', 'write'],
+    ]
+    const { fetch } = scripted(() => { throw new TypeError('fetch failed') })
+    const driver = driverOn(fetch)
+    for (const [sql, kind] of cases) {
+      const [one] = await driver.independent([select(sql)])
+      assert.equal(one.code, kind === 'read' ? 'network' : 'outcome_unknown', sql)
+    }
+  })
+
+  await check('guards: a RAISE text and a json_extract path guard carry guardCode; a RAISE that mentions a quota is still a guard; ordinary failures are not', async () => {
+    const { fetch } = scripted(() => pipeline(
+      errorResult('SQLite error: contract_guard_code', 'SQLITE_CONSTRAINT_TRIGGER'),
+      errorResult("SQLite error: bad JSON path: '$[contract_json_guard]'", 'SQLITE_ERROR'),
+      errorResult('SQLite error: stock_quota_exceeded', 'SQLITE_CONSTRAINT_TRIGGER'),
+      errorResult('SQLite error: UNIQUE constraint failed: c_items.code', 'SQLITE_CONSTRAINT_UNIQUE'),
+      errorResult('SQLite error: FOREIGN KEY constraint failed', 'SQLITE_CONSTRAINT_FOREIGNKEY'),
+      errorResult('SQLite error: not_a_trigger_code', 'SQLITE_CONSTRAINT'),
+      errorResult('SQLite error: near "SELEC": syntax error', 'SQLITE_ERROR'),
+      errorResult('SQLite error: no such table: c_missing', 'SQLITE_ERROR'),
+      errorResult('SQLite error: database is locked', 'SQLITE_BUSY'),
+      errorResult('SQLite error: too many SQL variables', 'SQLITE_ERROR'),
+    ))
+    const out = await driverOn(fetch).independent(Array.from({ length: 10 }, () => select()))
+    assert.deepEqual(out.map((one) => one.code), ['guard', 'guard', 'guard', 'constraint', 'constraint', 'guard', 'syntax_schema', 'syntax_schema', 'busy', 'too_large'])
+    assert.deepEqual(out.map((one) => one.guardCode), ['contract_guard_code', 'contract_json_guard', 'stock_quota_exceeded', undefined, undefined, 'not_a_trigger_code', undefined, undefined, undefined, undefined])
+    assert.deepEqual(out.map((one) => one.retryable), [false, false, false, false, false, false, false, false, true, false])
+    assert.match(out[0].raw, /contract_guard_code/)
+  })
+
+  await check('atomic failures: the failing statement index is named; a failed BEGIN or COMMIT names none; trailing rollback errors are ignored', async () => {
+    const ok = statementResult()
+    const failAt = (step, message, code) => {
+      const results = [ok, ok, ok, ok, ok, ok]
+      const errors = [null, null, null, null, null, null]
+      for (let i = step; i < 5; i += 1) results[i] = null
+      errors[step] = { message, code }
+      return pipeline(batchAnswer(results, errors))
+    }
+    const unique = ['SQLite error: UNIQUE constraint failed: c_items.code', 'SQLITE_CONSTRAINT_UNIQUE']
+    for (const [step, expected] of [[1, 0], [2, 1], [3, 2], [4, undefined], [0, undefined]]) {
+      const driver = driverOn(scripted(() => failAt(step, ...unique)).fetch)
+      await assert.rejects(driver.atomic([insert(), insert(), insert()]), (error) => {
+        assert.ok(isSqlError(error))
+        assert.equal(error.code, 'constraint')
+        assert.equal(error.retryable, false)
+        assert.equal(error.stepIndex, expected, `failing step ${step}`)
+        return true
+      })
+    }
+    const rolledBack = pipeline(batchAnswer([ok, null, null, null, null, null], [null, { message: 'SQLite error: bad', code: 'SQLITE_ERROR' }, null, null, null, { message: 'SQLite error: cannot rollback - no transaction is active', code: 'SQLITE_ERROR' }]))
+    await assert.rejects(driverOn(scripted(() => rolledBack).fetch).atomic([insert(), insert(), insert()]), (error) => error.stepIndex === 0 && error.raw === 'SQLite error: bad')
+    const guard = driverOn(scripted(() => failAt(2, 'SQLite error: contract_guard_code', 'SQLITE_CONSTRAINT_TRIGGER')).fetch)
+    await assert.rejects(guard.atomic([insert(), insert(), insert()]), (error) => error.code === 'guard' && error.guardCode === 'contract_guard_code' && error.stepIndex === 1)
+    const short = pipeline(batchAnswer([ok], [null]))
+    await assert.rejects(driverOn(scripted(() => short).fetch).atomic([insert()]), (error) => error.code === 'outcome_unknown')
+  })
+
+  await check('the token and the database URL never appear in an error, a thrown object, a log line or the driver object', async () => {
+    const echoes = `Bearer ${MARKER_TOKEN} was refused by ${MARKER_URL} (${MARKER_HOST})`
+    const scenarios = {
+      'fetch rejects echoing the request': () => { throw new Error(`failed to fetch ${MARKER_URL}/v3/pipeline with authorization: Bearer ${MARKER_TOKEN}`) },
+      'HTTP 401 echoing the header': () => new Response(`invalid token ${MARKER_TOKEN} for ${MARKER_HOST}`, { status: 401 }),
+      'HTTP 403 blocked echoing the header': () => new Response(`Blocked: ${echoes} quota`, { status: 403 }),
+      'HTTP 500 echoing the header': () => new Response(echoes, { status: 500 }),
+      'a pipeline error echoing the header': (body) => everyRequest(body, errorResult(echoes, 'SQLITE_ERROR')),
+      'a guard text echoing the token': (body) => everyRequest(body, errorResult(`SQLite error: ${MARKER_TOKEN}`, 'SQLITE_CONSTRAINT_TRIGGER')),
+      'a batch error echoing the header': () => pipeline(batchAnswer([statementResult(), null, null, null], [null, { message: echoes, code: 'SQLITE_ERROR' }, null, null])),
+      'a stream that is not JSON': () => new Response(echoes, { status: 200 }),
+    }
+    const logged = []
+    const real = { log: console.log, info: console.info, warn: console.warn, error: console.error, debug: console.debug }
+    for (const key of Object.keys(real)) console[key] = (...args) => logged.push(args.map(String).join(' '))
+    const errors = []
+    try {
+      for (const handler of Object.values(scenarios)) {
+        const driver = driverOn(scripted(handler).fetch)
+        errors.push(...(await driver.independent([select(), insert()])).filter(isSqlError))
+        for (const work of [() => driver.atomic([insert(), insert()]), () => driver.atomic([select()])]) errors.push(await work().then(() => null, (error) => error))
+      }
+    } finally {
+      Object.assign(console, real)
+    }
+    assert.ok(errors.length >= 8 * 4)
+    const found = errors.filter((error) => error === null || !isSqlError(error) || leaks(error))
+    assert.deepEqual(found.map(String), [], 'no surfaced error carries the token or the host')
+    assert.deepEqual(logged.filter((line) => line.includes(MARKER_TOKEN) || line.includes(MARKER_HOST)), [])
+    assert.equal(logged.length, 0, 'the driver writes no log lines at all')
+    const driver = driverOn(scripted(() => pipeline()).fetch)
+    assert.ok(!JSON.stringify(driver).includes(MARKER_TOKEN))
+    assert.ok(!Object.getOwnPropertyNames(driver).some((key) => String(driver[key]).includes(MARKER_TOKEN)))
+    assert.ok(errors.some((error) => /\[redacted\]/.test(error.raw)), 'the echoes are replaced, not dropped silently')
+    assert.throws(() => createLibsqlDriver({ url: `ftp://${MARKER_HOST}`, authToken: MARKER_TOKEN, fetch: async () => json(200, {}) }), (error) => !leaks(error) && /must start with/.test(error.message))
+  })
+
+  await check('control: the leak search finds a planted marker in a message, a property and a cause', async () => {
+    assert.ok(leaks(new Error(`x ${MARKER_TOKEN}`)))
+    assert.ok(leaks(Object.assign(new Error('x'), { raw: `y ${MARKER_HOST}` })))
+    assert.ok(leaks(new Error('x', { cause: new Error(MARKER_TOKEN) })))
+    assert.ok(!leaks(new Error('clean')))
+  })
+
+  console.log(`\n${checks} checks passed`)
+}
+
+main().catch((error) => { console.error(error); process.exitCode = 1 })
