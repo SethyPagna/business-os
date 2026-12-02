@@ -59,7 +59,7 @@ function observationWhere(filter: NonNullable<InventoryCheckProductsOptions['obs
 export type InventoryCheckSimpleScope = { organizationId: number | null; sessionId?: string }
 
 // A product's check facts in one branch scope. Items of other organizations and items whose branch differs from their session's are never read.
-// Two texts instead of `@branchId IS NULL OR ...`, and the join pinned (the CROSS JOIN fixes the order: a product's items by the 0285 index, then the session by key; INDEXED BY fixes the index).
+// Two texts instead of `@branchId IS NULL OR ...`, and the join pinned (the CROSS JOIN fixes the order: a product's items by the 0285 index, then the session by key; the index hint fixes the index).
 // Production keeps no statistics, so a free planner may start from inventory_check_sessions and probe the items once per session for every product: sessions x products rows. See lastCheckedSql.
 // With no branch named and one branch active, the groupBy=checked group follows that branch (lastCheckedSql) while the same row's status, check_at and the summary counts still use every branch.
 // The screen discards this answer and reopens on the sole branch; this reader goes with the count-list redesign.
@@ -69,27 +69,31 @@ const CHECK_ITEMS_SQL = 'inventory_check_items i INDEXED BY inventory_check_item
 const CHECK_ITEM_STATE = { in_check: 'unstarted', ok: 'done', issue: 'issue' } as const
 // A count task's items are `unstarted` too, but a task is work handed out, not a count in progress: it never puts a product in check. ONE condition for every reader of the open checks (the filter, the page rows, the summary).
 const NOT_A_TASK_SQL = (alias: string) => `json_extract(${alias}.scope_json, '$.membership') IS NOT 'task'`
-// The status filter and the summary read the check facts once, from the items side: one row per product that has an item in scope (st = open, done, issue or NULL for any other state).
-// Cost is the items in scope, never one probe per product. open = an unstarted item of an open non-task session; else the latest done/issue item (updated_at, then session id) decides.
-const chkCtesSql = (branchScoped: boolean) => `chk_items AS MATERIALIZED (SELECT i.product_id,i.state,i.updated_at,i.session_id,
-      CASE WHEN i.state='unstarted' AND s.status='open' AND ${NOT_A_TASK_SQL('s')} THEN 1 ELSE 0 END AS open_item
-    FROM inventory_check_sessions s CROSS JOIN inventory_check_items i INDEXED BY inventory_check_items_state ON i.session_id=s.id
-    WHERE ${checkScopeSql(branchScoped)}),
-  chk AS MATERIALIZED (SELECT product_id,CASE WHEN open_any=1 THEN 'open' WHEN state IN ('done','issue') THEN state END AS st
-    FROM (SELECT product_id,state,MAX(open_item) OVER (PARTITION BY product_id) AS open_any,
-        ROW_NUMBER() OVER (PARTITION BY product_id ORDER BY (state IN ('done','issue')) DESC,updated_at DESC,session_id DESC) AS rn
-      FROM chk_items) WHERE rn=1), `
+// The status filter and the summary read the check facts from two small sets, never from every item of the organization:
+//   __open = the products with an unstarted item in an open non-task session (bounded by the open sessions' lines);
+//   __lk   = per cohort row, the product's newest done/issue item in scope, packed as 'd'|'i' + updated_at, by ONE seek of a partial index (done_pb with a branch, done_p without): 0 rows for an unchecked product, 2 to 4 for a checked one.
+// A product is in check when it is in __open; otherwise the newest done/issue item decides (updated_at, then session id). The session test is a list read once per statement, so a cohort row never probes the sessions table.
+const OPEN_CHECK_CTE_SQL = (branchScoped: boolean) => `__open AS MATERIALIZED (SELECT DISTINCT i.product_id FROM inventory_check_sessions s INDEXED BY inventory_check_sessions_open_task CROSS JOIN inventory_check_items i INDEXED BY inventory_check_items_state ON i.session_id=s.id AND i.state='unstarted'
+      WHERE s.status='open' AND ${NOT_A_TASK_SQL('s')} AND s.organization_id IS @checkOrg AND i.branch_id=s.branch_id${branchScoped ? ' AND i.branch_id=@branchId' : ''}), `
+const latestSeekSql = (alias: string, hint: string, branchTerm: string) => `(SELECT substr(i.state,1,1)||COALESCE(i.updated_at,'') FROM inventory_check_items i ${hint}
+      WHERE i.product_id=${alias}.id${branchTerm} AND i.state IN ('done','issue') AND (i.session_id,i.branch_id) IN (SELECT id,branch_id FROM inventory_check_sessions WHERE organization_id IS @checkOrg)
+      ORDER BY i.updated_at DESC,i.session_id DESC LIMIT 1)`
+const LATEST_PACKED_SQL = (alias: string, branchScoped: boolean) => branchScoped
+  ? latestSeekSql(alias, 'INDEXED BY inventory_check_items_done_pb', ' AND i.branch_id=@branchId')
+  : latestSeekSql(alias, 'INDEXED BY inventory_check_items_done_p', '')
+const NOT_IN_OPEN_SQL = 'p.id NOT IN (SELECT product_id FROM __open)'
 
-function checkStateCondition(state: string, simple: InventoryCheckSimpleScope, params: Record<string, unknown>): string {
+/** The condition of the checkState filter: `inner` runs on the cohort row, `outer` on its packed latest item (`__lk`), so the seek runs once per row. */
+function checkStateCondition(state: string, simple: InventoryCheckSimpleScope, params: Record<string, unknown>): { inner?: string; outer?: string } {
   if (simple.sessionId) {
     if (!Object.hasOwn(CHECK_ITEM_STATE, state)) invalid('checkState')
     params.checkItemState = CHECK_ITEM_STATE[state as keyof typeof CHECK_ITEM_STATE]
-    return 'EXISTS (SELECT 1 FROM inventory_check_items it WHERE it.session_id=@checkSession AND it.product_id=p.id AND it.state=@checkItemState)'
+    return { inner: 'EXISTS (SELECT 1 FROM inventory_check_items it WHERE it.session_id=@checkSession AND it.product_id=p.id AND it.state=@checkItemState)' }
   }
-  if (state === 'in_check') return "p.id IN (SELECT product_id FROM chk WHERE st='open')"
-  if (state === 'ok') return "p.id IN (SELECT product_id FROM chk WHERE st='done')"
-  if (state === 'issue') return "p.id IN (SELECT product_id FROM chk WHERE st='issue')"
-  if (state === 'not_checked') return 'p.id NOT IN (SELECT product_id FROM chk WHERE st IS NOT NULL AND product_id IS NOT NULL)'
+  if (state === 'in_check') return { inner: 'p.id IN (SELECT product_id FROM __open)' }
+  if (state === 'ok') return { outer: `substr(p.__lk,1,1)='d' AND ${NOT_IN_OPEN_SQL}` }
+  if (state === 'issue') return { outer: `substr(p.__lk,1,1)='i' AND ${NOT_IN_OPEN_SQL}` }
+  if (state === 'not_checked') return { outer: `p.__lk IS NULL AND ${NOT_IN_OPEN_SQL}` }
   return invalid('checkState')
 }
 
@@ -102,6 +106,7 @@ function population(rawQuery: Record<string, unknown>, access: InventoryCheckAcc
   const stock = buildInventoryCheckStockQuery({ branchId, productIds })
   const params: Record<string, unknown> = { ...stock.params, branchId: branchId ?? null }
   const conditions = ['1=1']
+  const outerConditions: string[] = []
   if (observationFilter) {
     const where = observationWhere(observationFilter, params)
     if (observationFilter.sessionId || observationFilter.state || observationFilter.reason) conditions.push(`EXISTS (
@@ -113,7 +118,11 @@ function population(rawQuery: Record<string, unknown>, access: InventoryCheckAcc
     if (simple.organizationId !== null && (!Number.isSafeInteger(simple.organizationId) || simple.organizationId <= 0)) invalid('organizationId')
     params.checkOrg = simple.organizationId
     if (simple.sessionId) { params.checkSession = simple.sessionId; conditions.push('p.id IN (SELECT product_id FROM inventory_check_items WHERE session_id=@checkSession)') }
-    if (query.checkState) conditions.push(checkStateCondition(query.checkState, simple, params))
+    if (query.checkState) {
+      const condition = checkStateCondition(query.checkState, simple, params)
+      if (condition.inner) conditions.push(condition.inner)
+      if (condition.outer) outerConditions.push(condition.outer)
+    }
   }
   const saleClauses: string[] = []
   let receivedFrom = query.startDate || '', receivedTo = query.endDate || ''
@@ -203,12 +212,17 @@ function population(rawQuery: Record<string, unknown>, access: InventoryCheckAcc
     WHERE ${stockVisibleProductSql('p')} AND ${leaf}
       AND (@branchId IS NULL OR EXISTS (SELECT 1 FROM branches allowed WHERE allowed.id=@branchId AND allowed.is_active=1))
   `
-  const chkCtes = simple && !simple.sessionId ? chkCtesSql(branchId !== undefined) : ''
-  const ctes = (withStock: boolean) => `${chkCtes}${kidsCte}${withStock && !simple ? `stock AS (${stock.rowsSql}), ` : ''}base AS (${baseSelect('products p', leafOnly, `${kidsJoin}${withStock && !simple ? ' LEFT JOIN stock ON stock.product_id=p.id' : ''}`, withStock)}), cohort AS MATERIALIZED (SELECT * FROM base p WHERE ${[...conditions, ...withStock ? stockConditions : []].join(' AND ')}),
+  const checkFacts = simple !== undefined && !simple.sessionId
+  // `counts` = the summary's check counts are wanted: the cohort then carries __lk for every row, and __open is built. A checkState filter on __lk wraps the select with LIMIT -1 so the seek runs once per row (a plain WHERE would be flattened into a second seek).
+  const cohortSelect = (from: string, rowConditions: string[], counts: boolean) => {
+    const select = `SELECT ${checkFacts && (outerConditions.length > 0 || counts) ? `p.*,${LATEST_PACKED_SQL('p', branchId !== undefined)} AS __lk` : '*'} FROM ${from} p WHERE ${rowConditions.join(' AND ')}`
+    return outerConditions.length > 0 ? `SELECT * FROM (${select} LIMIT -1) p WHERE ${outerConditions.join(' AND ')}` : select
+  }
+  const ctes = (withStock: boolean, counts = false) => `${checkFacts && (counts || query.checkState) ? OPEN_CHECK_CTE_SQL(branchId !== undefined) : ''}${kidsCte}${withStock && !simple ? `stock AS (${stock.rowsSql}), ` : ''}base AS (${baseSelect('products p', leafOnly, `${kidsJoin}${withStock && !simple ? ' LEFT JOIN stock ON stock.product_id=p.id' : ''}`, withStock)}), cohort AS MATERIALIZED (${cohortSelect('base', [...conditions, ...withStock ? stockConditions : []], counts)}),
     requested_ids(product_id) AS (SELECT id FROM cohort)`
   // The cohort rows of a few ids (the page's candidates): one primary-key seek per id and the leaf test per id, so no index is built over the whole cohort for them.
   // They carry the plain stock (and so the stock condition is re-tested per candidate) only when the request filters by stock.
-  const rowsFromIds = simple ? (idTable: string, idColumn = 'id') => `SELECT * FROM (${baseSelect(`${idTable} __d CROSS JOIN products p ON p.id=__d.${idColumn}`, 'NOT EXISTS (SELECT 1 FROM products child INDEXED BY idx_products_parent_pg WHERE child.parent_id=p.id AND child.id<>p.id)', '', stockConditions.length > 0)}) p WHERE ${[...conditions, ...stockConditions].join(' AND ')}` : undefined
+  const rowsFromIds = simple ? (idTable: string, idColumn = 'id', counts = false) => cohortSelect(`(${baseSelect(`${idTable} __d CROSS JOIN products p ON p.id=__d.${idColumn}`, 'NOT EXISTS (SELECT 1 FROM products child INDEXED BY idx_products_parent_pg WHERE child.parent_id=p.id AND child.id<>p.id)', '', stockConditions.length > 0)})`, [...conditions, ...stockConditions], counts) : undefined
   return { query, page, pageSize, branchId, params, ctes, saleClauses, rowsFromIds, stockFiltered: stockConditions.length > 0 }
 }
 // Earliest expiry among the product's dated lots that still hold stock in the branch scope (every branch when none).
@@ -453,18 +467,17 @@ export async function readInventoryCheckProductsSimple(db: Pick<D1Compat, 'batch
     FROM __fv c,json_each(replace(json_array(COALESCE(c.${field},'')||'||'||COALESCE(c.${field === 'brand' ? 'brands' : 'categories'},'')),'||','","')) choice
     WHERE trim(choice.value)<>'' ORDER BY value COLLATE NOCASE,value LIMIT 201))` : "'[]'"
   // The summary reads the cohort once: __agg counts the rows and the families and collects the distinct brand/category tuples (the facets are read from those, not from every row);
-  // __st counts the check states over the products that have an item (chk), each re-tested against the cohort conditions by primary key, so the cohort is never joined to chk.
-  // A stock filter puts the stock ledger into the cohort, so there the chk products are looked up in the cohort itself.
+  // The check counts come from the same pass: __agg sums the cohort rows by the state of their packed newest finished item (__lk), and __opn re-tests the products in __open against the cohort conditions by primary key (bounded by the open lines).
+  // A product in check is in_check, not ok or issue, so the open products with a finished item are taken off those two sums.
   const fvFields = [...access.fields.brand ? ['brand', 'brands'] : [], ...access.fields.category ? ['category', 'categories'] : []]
-  const aggCtes = `__agg AS MATERIALIZED (SELECT COUNT(*) AS total_variants,COUNT(DISTINCT family_key) AS families,json_group_array(DISTINCT json_array(${fvFields.join(',')})) AS fv FROM cohort),
+  const aggCtes = `__agg AS MATERIALIZED (SELECT COUNT(*) AS total_variants,COUNT(DISTINCT family_key) AS families,json_group_array(DISTINCT json_array(${fvFields.join(',')})) AS fv${wantCounts ? ",SUM(substr(__lk,1,1)='d') AS lkd,SUM(substr(__lk,1,1)='i') AS lki" : ''} FROM cohort),
     __fv AS (SELECT ${['brand', 'brands', 'category', 'categories'].map(name => fvFields.includes(name) ? `json_extract(value,'$[${fvFields.indexOf(name)}]') AS ${name}` : `NULL AS ${name}`).join(',')} FROM __agg,json_each(__agg.fv))${wantCounts ? `,
-    __st AS MATERIALIZED (SELECT k.st,COUNT(*) AS n FROM chk k WHERE k.st IS NOT NULL AND k.product_id IN (${plan.stockFiltered ? 'SELECT id FROM cohort' : `SELECT p.id FROM (${plan.rowsFromIds!('chk', 'product_id')}) p`}) GROUP BY k.st)` : ''}`
-  const checkCount = (state: string) => `COALESCE((SELECT n FROM __st WHERE st='${state}'),0)`
+    __opn AS MATERIALIZED (${plan.rowsFromIds!('__open', 'product_id', true)})` : ''}`
   const summaryColumns = `total_variants,
-    ${wantCounts ? `${checkCount('open')} AS in_check,${checkCount('done')} AS ok,${checkCount('issue')} AS issue,` : ''}
+    ${wantCounts ? `(SELECT COUNT(*) FROM __opn) AS in_check,COALESCE(lkd,0)-(SELECT COUNT(*) FROM __opn WHERE substr(__lk,1,1)='d') AS ok,COALESCE(lki,0)-(SELECT COUNT(*) FROM __opn WHERE substr(__lk,1,1)='i') AS issue,` : ''}
     ${facets('brand')} AS brand_facets,${facets('category')} AS category_facets FROM __agg`
   // Only for a page past the end or an empty list: the page statement carries the summary on its rows, and with no row there is nothing to carry it.
-  const summarySql = `WITH ${plan.ctes(plan.stockFiltered)},${aggCtes}
+  const summarySql = `WITH ${plan.ctes(plan.stockFiltered, wantCounts)},${aggCtes}
     SELECT ${summaryColumns}`
   // The same summary as one row of a CTE of the page statement: it reads the page statement's own cohort, so the cohort is built once per request. Its CTEs are nested, so their names do not meet the page's.
   const SUMMARY_PREFIX = '__sum_'
@@ -480,7 +493,7 @@ export async function readInventoryCheckProductsSimple(db: Pick<D1Compat, 'batch
         const rows = (pageResult.results || []) as Array<Record<string, unknown>>
         if (wantFacets && rows.length) { summarized = true; for (const name of summaryNames) summary[name] = rows[0][SUMMARY_PREFIX + name] }
         for (const row of rows) for (const key of Object.keys(row)) {
-          if (key.startsWith(SUMMARY_PREFIX)) delete row[key]
+          if (key.startsWith(SUMMARY_PREFIX) || key === '__lk') delete row[key]
           else if (pageStock && key.startsWith(PAGE_STOCK_PREFIX)) { row[key.slice(PAGE_STOCK_PREFIX.length)] = row[key]; delete row[key] }
         }
         return rows
@@ -497,8 +510,8 @@ export async function readInventoryCheckProductsSimple(db: Pick<D1Compat, 'batch
         FROM __page JOIN page_families ON page_families.family_root_id=__page.__family_root_id${pageStock || plainSessionStock ? ' LEFT JOIN stock ON stock.product_id=__page.id' : ''}${inSession ? '' : ' LEFT JOIN latest ON latest.product_id=__page.id'}${wantFacets ? ' CROSS JOIN __summary' : ''}
         ORDER BY ${grouped ? grouped.rankingOrder : familyOrder('family_name', 'family_num_sort')},__page.__family_root_id ASC,${IC_PAGE_INTRA_ORDER_SQL}`,
     // Ranking by name needs no stock: rank stock-free. A stock sort or stock filter ranks over every row's plain branch stock. The verified stock is read for the page rows only.
-    rankCteSql: rankWithStock ? `${plan.ctes(true)}, product_metrics AS ${grouped?.materialized ? 'MATERIALIZED ' : ''}(${grouped ? grouped.productMetricsSql : 'SELECT * FROM cohort'})${wantFacets ? `, ${aggCtes}` : ''}`
-      : `${plan.ctes(false)}, product_metrics AS ${grouped?.materialized ? 'MATERIALIZED ' : ''}(${grouped ? grouped.productMetricsSql : 'SELECT * FROM cohort'}), family_metrics AS (SELECT DISTINCT family_key FROM cohort)${wantFacets ? `, ${aggCtes}` : ''}`,
+    rankCteSql: rankWithStock ? `${plan.ctes(true, wantCounts)}, product_metrics AS ${grouped?.materialized ? 'MATERIALIZED ' : ''}(${grouped ? grouped.productMetricsSql : 'SELECT * FROM cohort'})${wantFacets ? `, ${aggCtes}` : ''}`
+      : `${plan.ctes(false, wantCounts)}, product_metrics AS ${grouped?.materialized ? 'MATERIALIZED ' : ''}(${grouped ? grouped.productMetricsSql : 'SELECT * FROM cohort'}), family_metrics AS (SELECT DISTINCT family_key FROM cohort)${wantFacets ? `, ${aggCtes}` : ''}`,
     familyTotalSql: wantFacets ? '(SELECT families FROM __agg)' : undefined,
     // `p` is the cohort row itself (cohortRows): the ranking and the page rows read the cohort the statement already built, not the catalogue again.
     cohortRows: 'cohort', cohortRowsFromIds: grouped ? undefined : plan.rowsFromIds, rankByFirstAppearance: byStock || grouped ? undefined : direction === 'DESC' ? 'DESC' : 'ASC', selectColumns: 'p.*', joinSql: '', whereSql: 'WHERE 1=1',

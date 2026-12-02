@@ -66,6 +66,23 @@ function extend(db) {
       addItem.run('old1', 924, 1, 'unstarted', null, null, null)
     } else addItem.run('new2', 925, 2, 'done', 4, null, '2026-11-21T01:00:00.000Z')
   }
+  // T3-1 cases. Tie: two finished items of one product with the SAME updated_at in two sessions; the higher session id decides (done), not the state or the insert order.
+  for (const product of [930, 931, 932, 933, 934]) plain(product, `Latest rule ${product}`)
+  addSession.run('tie1a', 1, 'Tie a', 'closed', '2026-11-22T01:00:00.000Z'); addSession.run('tie1b', 1, 'Tie b', 'closed', '2026-11-22T01:00:00.000Z')
+  addItem.run('tie1b', 930, 1, 'done', 4, null, '2026-11-22T01:00:00.000Z'); addItem.run('tie1a', 930, 1, 'issue', 1, 'short', '2026-11-22T01:00:00.000Z')
+  // Scope: a newer finished item in a session of ANOTHER organization, and a newer one whose item branch differs from its session's branch, are never read (the old finished item of the real session decides).
+  addSession.run('wrongbr', 2, 'Wrong branch', 'closed', '2026-11-27T01:00:00.000Z')
+  db.prepare("INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,revision,scope_json,started_at,updated_at,closed_at) VALUES('foreign1',2,1,1,'Foreign','closed',0,'{}','2026-10-19T01:00:00.000Z','2026-10-20T01:00:00.000Z','2026-11-26T01:00:00.000Z')").run()
+  addItem.run('old1', 931, 1, 'done', 4, null, '2026-10-21T01:00:00.000Z'); addItem.run('foreign1', 931, 1, 'issue', 1, 'short', '2026-11-25T01:00:00.000Z'); addItem.run('wrongbr', 931, 1, 'issue', 1, 'short', '2026-11-26T01:00:00.000Z')
+  // A finished item with no date is finished and shows no date; any dated finished item of the product outranks it.
+  addItem.run('new1', 932, 1, 'done', 4, null, null)
+  addItem.run('old1', 933, 1, 'issue', 1, 'short', '2026-10-21T01:00:00.000Z'); addItem.run('new1', 933, 1, 'done', 4, null, null)
+  // In check with no finished item at all (not_checked must skip it), and open in two sessions of one branch (listed and counted once).
+  plain(935, 'Latest rule 935')
+  addSession.run('open1b', 1, 'Open b', 'open', null)
+  addItem.run('open1', 935, 1, 'unstarted', null, null, null); addItem.run('open1b', 935, 1, 'unstarted', null, null, null); addItem.run('open1b', 921, 1, 'unstarted', null, null, null)
+  // The newest item is in the other branch: a request with a branch and one with none disagree.
+  addItem.run('old1', 934, 1, 'done', 4, null, '2026-10-21T01:00:00.000Z'); addItem.run('new2', 934, 2, 'issue', 1, 'short', '2026-11-21T01:00:00.000Z')
   db.exec("DELETE FROM system_flags WHERE key='stock_transaction_permit'")
 }
 
@@ -216,7 +233,7 @@ async function main() {
     // The ranking key loses its case/padding fold: name twins that differ only in case or padding would rank apart.
     M2: ['familyPagination.ts', 'SELECT p.family_key, lower(trim(COALESCE(p.parent_name, p.name))) AS fn FROM ${opts.cohortRows} p ORDER BY fn', 'SELECT p.family_key, COALESCE(p.parent_name, p.name) AS fn FROM ${opts.cohortRows} p ORDER BY fn'],
     // The summary's check facts ignore the chosen branch.
-    M3: ['inventoryCheckProducts.ts', 'WHERE ${checkScopeSql(branchScoped)}),', 'WHERE ${checkScopeSql(false)}),'],
+    M3: ['inventoryCheckProducts.ts', "'INDEXED BY inventory_check_items_done_pb', ' AND i.branch_id=@branchId')", "'INDEXED BY inventory_check_items_done_pb', '')"],
     // The grouped page rows come back in the plain name order.
     M4: ['inventoryCheckProducts.ts', "ORDER BY ${grouped ? grouped.rankingOrder : familyOrder('family_name', 'family_num_sort')}", "ORDER BY ${familyOrder('family_name', 'family_num_sort')}"],
     // The summary reads the page rows' cohort only: the page's own family count instead of the whole cohort.
@@ -228,26 +245,30 @@ async function main() {
     // The family candidates of a page: children of a header are not read.
     M8: ['familyPagination.ts', 'CROSS JOIN products c INDEXED BY idx_products_parent_pg ON c.parent_id = r.id', 'CROSS JOIN products c INDEXED BY idx_products_parent_pg ON c.parent_id = r.id AND 0'],
     // An open count must win over a finished one: the summary's ok and issue counts forget to skip the products in check, and the page row shows the latest state before the open count.
-    M11: ['inventoryCheckProducts.ts', "CASE WHEN open_any=1 THEN 'open' WHEN state IN ('done','issue') THEN state END AS st", "CASE WHEN state IN ('done','issue') THEN state WHEN open_any=1 THEN 'open' END AS st"],
+    M11: ['inventoryCheckProducts.ts', "COALESCE(lkd,0)-(SELECT COUNT(*) FROM __opn WHERE substr(__lk,1,1)='d') AS ok", "COALESCE(lkd,0) AS ok"],
     // A finished item of an open count is treated as in progress; the status counts and the filter then move it from ok to in_check.
-    M21: ['inventoryCheckProducts.ts', "CASE WHEN i.state='unstarted' AND s.status='open'", "CASE WHEN i.state IN ('unstarted','done') AND s.status='open'"],
-    // An unstarted item of a closed count counts as in progress.
-    M22: ['inventoryCheckProducts.ts', "CASE WHEN i.state='unstarted' AND s.status='open'", "CASE WHEN i.state='unstarted'"],
-    // A product with three items is counted three times in the status counts: the one-row-per-product cut is dropped.
-    M23: ['inventoryCheckProducts.ts', 'FROM chk_items) WHERE rn=1), `', 'FROM chk_items) WHERE rn>=1), `'],
-    // The not-checked filter forgets the products that only have an unfinished item (st is NULL): it keeps no product with an item at all.
-    M25: ['inventoryCheckProducts.ts', "return 'p.id NOT IN (SELECT product_id FROM chk WHERE st IS NOT NULL AND product_id IS NOT NULL)'", "return 'p.id NOT IN (SELECT product_id FROM chk)'"],
+    M21: ['inventoryCheckProducts.ts', "ON i.session_id=s.id AND i.state='unstarted'", "ON i.session_id=s.id AND i.state IN ('unstarted','done')"],
+    // An unstarted item of a closed count counts as in progress (the open-session partial index cannot serve it: the statement fails, which is also a difference).
+    M22: ['inventoryCheckProducts.ts', "WHERE s.status='open' AND ${NOT_A_TASK_SQL('s')} AND s.organization_id", "WHERE ${NOT_A_TASK_SQL('s')} AND s.organization_id"],
+    // A product with open items in two sessions is listed twice in the open list: the DISTINCT is dropped.
+    M23: ['inventoryCheckProducts.ts', '__open AS MATERIALIZED (SELECT DISTINCT i.product_id', '__open AS MATERIALIZED (SELECT i.product_id'],
+    // The not-checked filter forgets the products in an open check.
+    M25: ['inventoryCheckProducts.ts', "{ outer: `p.__lk IS NULL AND ${NOT_IN_OPEN_SQL}` }", "{ outer: 'p.__lk IS NULL' }"],
+    // T3-1: the seek without its state predicate (the partial index cannot serve it), the session test dropped, the seek order reversed.
+    T1: ['inventoryCheckProducts.ts', "AND i.state IN ('done','issue') AND (i.session_id", "AND (i.session_id"],
+    T2: ['inventoryCheckProducts.ts', " AND (i.session_id,i.branch_id) IN (SELECT id,branch_id FROM inventory_check_sessions WHERE organization_id IS @checkOrg)\n      ORDER BY i.updated_at DESC,i.session_id DESC LIMIT 1)`", "\n      ORDER BY i.updated_at DESC,i.session_id DESC LIMIT 1)`"],
+    T3: ['inventoryCheckProducts.ts', "ORDER BY i.updated_at DESC,i.session_id DESC LIMIT 1)`", "ORDER BY i.updated_at ASC,i.session_id ASC LIMIT 1)`"],
     // The family total of page 1 reads the row count, not the family count.
     M26: ['inventoryCheckProducts.ts', "familyTotalSql: wantFacets ? '(SELECT families FROM __agg)' : undefined", "familyTotalSql: wantFacets ? '(SELECT total_variants FROM __agg)' : undefined"],
-    // The check counts are taken over the whole chk list instead of the cohort's products.
-    M27: ['inventoryCheckProducts.ts', "`SELECT p.id FROM (${plan.rowsFromIds!('chk', 'product_id')}) p`", "'SELECT id FROM products'"],
+    // The in-check count is taken over the whole open list instead of the cohort's open products.
+    M27: ['inventoryCheckProducts.ts', "(SELECT COUNT(*) FROM __opn) AS in_check", "(SELECT COUNT(*) FROM __open) AS in_check"],
     M13: ['inventoryCheckProducts.ts', "CASE WHEN __page.id IN (SELECT product_id FROM open_check) THEN 'in_check' WHEN latest.state='issue' THEN 'issue'\n    WHEN latest.state='done' THEN 'ok' ELSE", "CASE WHEN latest.state='issue' THEN 'issue'\n    WHEN latest.state='done' THEN 'ok' WHEN __page.id IN (SELECT product_id FROM open_check) THEN 'in_check' ELSE"],
     // The facets read the first brand and category only, not the extra values of brands and categories.
     M12: ['inventoryCheckProducts.ts', "COALESCE(c.${field === 'brand' ? 'brands' : 'categories'},'')),'||','\",\"')) choice\n    WHERE trim(choice.value)<>'' ORDER BY value COLLATE NOCASE,value LIMIT 201))` : \"'[]'\"\n  // The summary reads", "'')),'||','\",\"')) choice\n    WHERE trim(choice.value)<>'' ORDER BY value COLLATE NOCASE,value LIMIT 201))` : \"'[]'\"\n  // The summary reads"],
     // A parent is a row of the list: the leaf test (anti-join on the materialized parents) is dropped.
     M14: ['inventoryCheckProducts.ts', "const leafOnly = simple ? '__kid.parent_id IS NULL'", "const leafOnly = simple ? '1'"],
     // The page rows are re-read by id: the filters and the leaf test must be applied again there (a family member that fails the filter, or a header, would otherwise show).
-    M15: ['inventoryCheckProducts.ts', "child.id<>p.id)', '', stockConditions.length > 0)}) p WHERE ${[...conditions, ...stockConditions].join(' AND ')}`", "child.id<>p.id)', '', stockConditions.length > 0)}) p WHERE 1=1`"],
+    M15: ['inventoryCheckProducts.ts', "[...conditions, ...stockConditions], counts) : undefined", "['1=1'], counts) : undefined"],
     M16: ['inventoryCheckProducts.ts', "'NOT EXISTS (SELECT 1 FROM products child INDEXED BY idx_products_parent_pg WHERE child.parent_id=p.id AND child.id<>p.id)', '', stockConditions.length > 0)", "'1', '', stockConditions.length > 0)"],    // First-appearance ranking: the key tie-break reversed, the direction ignored, and a family total that counts rows instead of families.
     M17: ['familyPagination.ts', 'ORDER BY fn ${firstAppearance}, family_key ASC LIMIT 2147483647', 'ORDER BY fn ${firstAppearance}, family_key DESC LIMIT 2147483647'],
     M18: ['familyPagination.ts', 'ORDER BY fn ${firstAppearance}, family_key ASC LIMIT 2147483647', 'ORDER BY fn ASC, family_key ASC LIMIT 2147483647'],
@@ -255,7 +276,7 @@ async function main() {
     // The page families are cut from the ranking one family late.
     M20: ['familyPagination.ts', "LIMIT @__familyPageSize OFFSET @__familyOffset\n    ),` : `page_families AS MATERIALIZED (", "LIMIT @__familyPageSize OFFSET @__familyOffset + 1\n    ),` : `page_families AS MATERIALIZED ("],
   }
-  await check('mutants M1-M27 are each caught', async () => {
+  await check('mutants M1-M27 and T1-T3 are each caught', async () => {
     const survived = []
     for (const [id, [file, from, to]] of Object.entries(MUTANTS)) {
       const api = await bundleMutated('inventoryCheckProducts.ts', { [file]: [[from, to]] })
