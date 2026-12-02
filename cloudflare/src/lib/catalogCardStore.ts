@@ -207,6 +207,30 @@ export function catalogCardStateIsCurrent(state: CatalogCardState | null, epoch:
   return catalogCardStateMatches(state, epoch, mode) && state.status === 'current'
 }
 
+/**
+ * THE HARD BOUND of a fill. The caps catalogCardFillWritesPerVisit and catalogCardFillWritesPerDay are checked BEFORE each chunk, so a visit or a day can pass its cap by the
+ * last chunk it started: no visit writes more than cap + one chunk, and no day more than cap + one chunk + the state rows of its visits (those are not in the tally). Any figure the
+ * owner is told must be this bound, never the bare cap.
+ * One chunk is a clear batch (2 x catalogCardClearRowsPerBatch rows deleted) or a fill chunk (catalogCardFillFamiliesPerBatch families and their segments). A derived row costs at
+ * most CATALOG_CARD_ROW_WRITES_MAX billed rows: a family is its row, its unique index, 4 indexes and 2 group-count upserts of 2 rows each (10); a segment is its row, its unique
+ * index, 3 indexes and a rail upsert of 2 rows (7). A batch adds at most CATALOG_CARD_BATCH_STATE_WRITES for the state row.
+ * The rows of a fill chunk are its families plus its segments, and a segment is at least one product, so the largest chunk is NOT bounded by a constant: it grows with the products of
+ * the families a chunk holds (a family with very many products). The bound below takes that number from the data (`rowsInLargestFillChunk`); the durable form is to cut chunks by
+ * product count, not by family count (proposed to the lead, not built).
+ */
+export const CATALOG_CARD_ROW_WRITES_MAX = 10
+export const CATALOG_CARD_BATCH_STATE_WRITES = 4
+export const CATALOG_CARD_VISIT_STATE_WRITES = 12
+
+export function catalogCardChunkWritesMax(limits: Pick<CatalogCardLimits, 'catalogCardClearRowsPerBatch'>, rowsInLargestFillChunk: number): number {
+  return CATALOG_CARD_ROW_WRITES_MAX * Math.max(rowsInLargestFillChunk, 2 * limits.catalogCardClearRowsPerBatch) + CATALOG_CARD_BATCH_STATE_WRITES
+}
+
+export function catalogCardFillHardBounds(limits: Pick<CatalogCardLimits, 'catalogCardClearRowsPerBatch' | 'catalogCardFillWritesPerVisit' | 'catalogCardFillWritesPerDay'>, rowsInLargestFillChunk: number): { chunk: number; visit: number; day: (visitsThatDay: number) => number } {
+  const chunk = catalogCardChunkWritesMax(limits, rowsInLargestFillChunk)
+  return { chunk, visit: limits.catalogCardFillWritesPerVisit + chunk + CATALOG_CARD_VISIT_STATE_WRITES, day: (visitsThatDay) => limits.catalogCardFillWritesPerDay + chunk + CATALOG_CARD_VISIT_STATE_WRITES * visitsThatDay }
+}
+
 export interface CatalogCardFillVisit {
   status: CatalogCardStatus | 'no_epoch'
   families: number
