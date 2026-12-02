@@ -211,11 +211,12 @@ const wholeText = (options) => buildProductSalesLedgerSql(options)
 assert.doesNotMatch(wholeText({}), /INDEXED BY|requested_ids/, 'the whole-catalogue form takes no ids and no pinned index')
 assert.doesNotMatch(wholeText({ branchScoped: true }), /INDEXED BY|requested_ids/)
 const PINNED_WHOLE_CATALOGUE = {
-  plain: 'a84118a89ac05dd60ee90768216796c13eeda1638c4df82039370d816d48e3bd',
-  branchScoped: 'ff1a8418269951c556c5add73886a2eab3a0cc50e4dd284f012a96efbfacee72',
+  plain: '9837ba40eb140f45b8ea87ea75a70ee0482053b988c9ad6d69bda3fea9284f7e',
+  branchScoped: '171cc5a7f86cb5f91430ef58455b6df90f5188b207b89def0c41fc6c2cbe5aa8',
 }
-assert.equal(sha(wholeText({})), PINNED_WHOLE_CATALOGUE.plain, 'whole-catalogue ledger text is unchanged')
-assert.equal(sha(wholeText({ branchScoped: true })), PINNED_WHOLE_CATALOGUE.branchScoped, 'whole-catalogue branch-scoped ledger text is unchanged')
+const collapsed = (text) => text.replace(/\s+/g, ' ').trim()
+assert.equal(sha(collapsed(wholeText({}))), PINNED_WHOLE_CATALOGUE.plain, 'whole-catalogue ledger text is unchanged (whitespace aside, as the read-budget fingerprints see it)')
+assert.equal(sha(collapsed(wholeText({ branchScoped: true }))), PINNED_WHOLE_CATALOGUE.branchScoped, 'whole-catalogue branch-scoped ledger text is unchanged (whitespace aside)')
 
 if (process.env.LEDGER_MUTANTS !== '0') {
   const mutants = {
