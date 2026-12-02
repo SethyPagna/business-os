@@ -5,8 +5,8 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "7f475e6fa17b",
-   "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
+   "e6cfcc9713e5",
+   "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE date(m.created_at, '+7 hours') >"
   ],
   [
    "eb362bf44afb",
@@ -19,8 +19,8 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "edab2c73a334",
-   "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
+   "2ad6eb521552",
+   "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m ORDER BY m.created_at DESC, m.id DESC "
   ],
   [
    "f61fba33d6bd",
@@ -33,8 +33,8 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "e991508e5e25",
-   "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
+   "193515a8e895",
+   "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m ORDER BY m.created_at DESC, m.id DESC "
   ],
   [
    "f61fba33d6bd",
@@ -47,8 +47,8 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "edab2c73a334",
-   "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
+   "2ad6eb521552",
+   "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m ORDER BY m.created_at DESC, m.id DESC "
   ],
   [
    "f61fba33d6bd",
@@ -71,8 +71,8 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "edab2c73a334",
-   "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
+   "2ad6eb521552",
+   "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m ORDER BY m.created_at DESC, m.id DESC "
   ],
   [
    "f61fba33d6bd",
@@ -85,8 +85,8 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "e991508e5e25",
-   "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
+   "193515a8e895",
+   "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m ORDER BY m.created_at DESC, m.id DESC "
   ],
   [
    "f61fba33d6bd",
@@ -99,8 +99,8 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "224f9db9fa18",
-   "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
+   "f6f8305567e4",
+   "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE m.movement_type NOT IN ('remove'"
   ],
   [
    "f61fba33d6bd",
@@ -113,8 +113,8 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "224f9db9fa18",
-   "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
+   "f6f8305567e4",
+   "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE m.movement_type NOT IN ('remove'"
   ],
   [
    "f61fba33d6bd",
@@ -127,11 +127,25 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "7f475e6fa17b",
-   "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
+   "e6cfcc9713e5",
+   "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE date(m.created_at, '+7 hours') >"
   ],
   [
    "eb362bf44afb",
+   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+  ]
+ ],
+ "products-stock-ledger-all-time-deepest-page-1341-ledger-keyset-off": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "2ad6eb521552",
+   "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m ORDER BY m.created_at DESC, m.id DESC "
+  ],
+  [
+   "f61fba33d6bd",
    "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
   ]
  ]
