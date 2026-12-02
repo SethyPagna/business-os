@@ -12,9 +12,9 @@
 //
 // The trap is that the limit counts BOUND PARAMETERS, not list entries:
 //
-//   - lib/db.ts's translate() rewrites every `@name` occurrence to its own
-//     positional `?`, so a name reused twice in one statement costs two
-//     parameters, not one.
+//   - lib/db.ts's translate() binds one value per DISTINCT `@name` (a reused
+//     name becomes the same numbered `?N`), so a named statement costs its
+//     distinct names; a positional array costs its length.
 //   - Any other placeholder in the same statement (a branch id, a job id,
 //     a status) eats into the same budget as the `IN` list.
 //
@@ -29,7 +29,7 @@ export const D1_MAX_BOUND_PARAMS = 100
  * statement's other bound parameters stays inside D1's limit.
  *
  * `reservedParams` is the number of parameter *slots* the rest of the
- * statement binds -- count a repeated `@name` once per occurrence.
+ * statement binds -- count each distinct `@name` once, each `?` once.
  * `paramsPerItem` is how many slots each list entry costs (1 for a plain
  * `IN (...)`, more for something like `VALUES (?, ?)` tuples).
  *

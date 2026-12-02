@@ -32,6 +32,15 @@ function extractParamNames(sql) {
 }
 
 const D1_MAX_BOUND_PARAMS = 100
+// lib/db.ts's translate() tokenizer, kept identical (test-harness-bound-params-pure.cjs compares the two): it skips strings, quoted identifiers and comments, and binds each DISTINCT @name once.
+const NAMED_PARAM_TOKENS = /'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|--[^\r\n]*|\/\*[\s\S]*?\*\/|@(\w+)|(\?\d*)/g
+
+function boundParamCount(sql, params) {
+  if (Array.isArray(params)) return params.length
+  const names = new Set()
+  for (const token of String(sql).matchAll(NAMED_PARAM_TOKENS)) if (token[1] !== undefined) names.add(token[1])
+  return names.size
+}
 
 class Stmt {
   constructor(db, sql) {
@@ -67,8 +76,8 @@ class Stmt {
   // separate arguments, not as an array, hence the spread below.
   _args(params) {
     const p = params ?? this._params ?? {}
-    // D1 refuses a statement with more than 100 bound parameters, and lib/db.ts's translate() turns every @name occurrence into its own `?`.
-    const bound = Array.isArray(p) ? p.length : (this.sql.replace(/'(?:[^']|'')*'/g, "''").match(/@\w+/g) || []).length
+    // D1 refuses a statement that binds more than 100 values.
+    const bound = boundParamCount(this.sql, p)
     if (bound > D1_MAX_BOUND_PARAMS) throw new Error(`too many SQL variables: ${bound} bound, D1 allows ${D1_MAX_BOUND_PARAMS}`)
     return Array.isArray(p) ? p : [this._filter(p)]
   }
@@ -174,4 +183,4 @@ function openDb(migrationSqls) {
   return new D1Compat(raw)
 }
 
-module.exports = { openDb, D1Compat }
+module.exports = { openDb, D1Compat, boundParamCount, NAMED_PARAM_TOKENS, D1_MAX_BOUND_PARAMS }
