@@ -1377,7 +1377,7 @@ function readReportSaleItemsCustomer(
 ): { customerId: unknown } | null {
   const customerId = primary.params.reportScope_customerId
   if (customerId === undefined || !primary.sql.endsWith(REPORT_CUSTOMER_SCOPE_SUFFIX)) return null
-  if (!itemSelectSql.includes(REPORT_ITEM_PLAIN_FROM)) return null
+  if (!itemSelectSql.includes(REPORT_ITEM_PLAIN_FROM) || !itemSelectSql.startsWith('SELECT ')) return null
   return { customerId }
 }
 
@@ -1387,18 +1387,40 @@ async function readReportCustomerSaleItems(
   primary: { sql: string; params: Record<string, unknown> },
   rowBudget: { count: number },
   itemSelectSql: string,
-  customer: { customerId: unknown },
 ): Promise<ReportScalarRow[]> {
   const fromCustomer = 'FROM sales s INDEXED BY idx_sales_customer_created CROSS JOIN sale_items si INDEXED BY idx_sale_items_sale_id_pg ON si.sale_id=s.id'
-  const bandWhere = whereActiveSales('s', f)
-  const band = await db.prepare(`SELECT MIN(si.id) AS lo, MAX(si.id) AS hi ${fromCustomer}
-    WHERE s.customer_id = @reportScope_customerId AND ${bandWhere.sql}`)
-    .get<{ lo: number | null; hi: number | null }>({ ...bandWhere.params, reportScope_customerId: customer.customerId })
-  const lo = Number(band?.lo), hi = Number(band?.hi)
-  if (band?.lo == null || band?.hi == null) return []
-  if (!Number.isSafeInteger(lo) || !Number.isSafeInteger(hi) || lo < 1 || hi < lo) throw new ReportMoneyPrecisionError('unsupported_row')
-  return reportKeysetRows(db, `${itemSelectSql.replace(REPORT_ITEM_PLAIN_FROM, fromCustomer)} AND si.id <= @reportItemIdMax`, 'si.id',
-    { ...primary.params, reportItemIdMax: hi }, rowBudget, undefined, lo - 1)
+  const select = itemSelectSql.replace(REPORT_ITEM_PLAIN_FROM, fromCustomer)
+    .replace(/^SELECT /, 'SELECT s.created_at AS report_cursor_at,si.sale_id AS report_cursor_sale,')
+  // With a cursor, the window's own upper bounds on created_at are made non-sargable (+col): two upper bounds on one index column leave the planner to
+  // seek from the window's, which would re-read every earlier page. The cursor stays the only upper bound; the same predicates still filter.
+  const cursorSelect = select.replace(/\bs\.created_at (<=?) /g, '+s.created_at $1 ')
+  const output: ReportScalarRow[] = []
+  // Each page keys on the index order itself (the sale's created_at DESC then id, then the line id), so it reads only its own rows.
+  // A NULL created_at sorts last in that index and cannot be compared, so those sales are a second pass keyed on (sale id, line id);
+  // every date or shift window compares created_at, which a NULL never satisfies, so a windowed read has no second pass.
+  for (const dated of reportFilterHasDateWindow(f) ? [true] : [true, false]) {
+    let cursor: { at: unknown; sale: number; item: number } | null = null
+    for (;;) {
+      let keyset: string
+      if (dated) keyset = cursor ? ' AND s.created_at <= @reportCursorAt AND (s.created_at < @reportCursorAt OR s.id > @reportCursorSale OR (s.id = @reportCursorSale AND si.id > @reportCursorItem))' : ' AND s.created_at IS NOT NULL'
+      else keyset = cursor ? ' AND s.created_at IS NULL AND (s.id > @reportCursorSale OR (s.id = @reportCursorSale AND si.id > @reportCursorItem))' : ' AND s.created_at IS NULL'
+      const order = dated ? 's.created_at DESC,s.id,si.id' : 's.id,si.id'
+      const params: Record<string, unknown> = { ...primary.params, reportPageSize: REPORT_MONEY_PAGE_SIZE }
+      if (cursor) { params.reportCursorSale = cursor.sale; params.reportCursorItem = cursor.item; if (dated) params.reportCursorAt = cursor.at }
+      const rows = (await db.prepare(`${cursor && dated ? cursorSelect : select}${keyset} ORDER BY ${order} LIMIT @reportPageSize`).all<ReportScalarRow>(params)) ?? []
+      rowBudget.count += rows.length
+      if (rows.length > REPORT_MONEY_PAGE_SIZE || rowBudget.count > REPORT_MONEY_MAX_ROWS) throw new ReportMoneyPrecisionError('too_many_rows')
+      for (const row of rows) {
+        const { report_cursor_at: at, report_cursor_sale: sale, ...item } = row as ReportScalarRow & { report_cursor_at: unknown; report_cursor_sale: unknown }
+        if (!Number.isSafeInteger(Number(item.id)) || !Number.isSafeInteger(Number(sale))) throw new ReportMoneyPrecisionError('unsupported_row')
+        cursor = { at, sale: Number(sale), item: Number(item.id) }
+        output.push(item as ReportScalarRow)
+      }
+      if (rows.length < REPORT_MONEY_PAGE_SIZE) break
+    }
+  }
+  // Callers fold the lines by sale and keep their order inside a sale, so the id order of the old walk is restored here.
+  return output.sort((left, right) => Number(left.id) - Number(right.id))
 }
 
 async function readReportSaleItems(
@@ -1409,7 +1431,7 @@ async function readReportSaleItems(
   itemSelectSql: string,
 ): Promise<ReportScalarRow[]> {
   const customer = readReportSaleItemsCustomer(primary, itemSelectSql)
-  if (customer) return readReportCustomerSaleItems(db, f, primary, rowBudget, itemSelectSql, customer)
+  if (customer) return readReportCustomerSaleItems(db, f, primary, rowBudget, itemSelectSql)
   if (!reportFilterHasDateWindow(f)) return reportKeysetRows(db, itemSelectSql, 'si.id', primary.params, rowBudget)
   // The band only has to CONTAIN the matching items (the walk below still filters by primary.sql), so it is read
   // from the report filter alone. Including a caller's scope subquery here nested it inside an expression that is

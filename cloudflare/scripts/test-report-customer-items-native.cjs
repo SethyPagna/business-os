@@ -22,11 +22,13 @@ const { loadAll } = require('./harness/load_migrations.cjs')
 
 const root = path.join(__dirname, '..')
 const cache = new Map()
-function load(relative, overrides = {}) {
+// edit: a source rewrite for a mutant; an edited module is built fresh and never cached.
+function load(relative, overrides = {}, edit = null) {
   const file = path.resolve(root, relative)
-  if (cache.has(file)) return cache.get(file).exports
-  const mod = { exports: {} }; cache.set(file, mod)
-  const source = transformSync(fs.readFileSync(file, 'utf8'), { loader: 'ts', format: 'cjs', target: 'es2022' }).code
+  if (!edit && cache.has(file)) return cache.get(file).exports
+  const mod = { exports: {} }; if (!edit) cache.set(file, mod)
+  const text = fs.readFileSync(file, 'utf8')
+  const source = transformSync(edit ? edit(text) : text, { loader: 'ts', format: 'cjs', target: 'es2022' }).code
   new Function('require', 'module', 'exports', source)((id) => {
     if (id in overrides) return overrides[id]
     if (id.startsWith('.')) return load(path.relative(root, path.resolve(path.dirname(file), id)) + '.ts', overrides)
@@ -63,16 +65,19 @@ for (const id of [91, 92, 93, 94, 95, 96, 97]) insertItem.run(id, 300, `Edge${id
 insertItem.run(2, 999, 'Late amendment', 1, 3)
 
 const captured = []
-const db = { prepare(query) { const stmt = sql.prepare(query); return {
-  all(params = {}) { captured.push(query); return stmt.all(params) },
-  get(params = {}) { captured.push(query); return stmt.get(params) },
+const capturedParams = []
+let active = sql
+const db = { prepare(query) { const stmt = active.prepare(query); return {
+  all(params = {}) { captured.push(query); capturedParams.push(params); return stmt.all(params) },
+  get(params = {}) { captured.push(query); capturedParams.push(params); return stmt.get(params) },
 } } }
-const lib = load('src/lib/salesAnalytics.ts', {
+const makeLib = (edit = null) => load('src/lib/salesAnalytics.ts', {
   './db': { getDb: () => db },
   './removalLosses': load('src/lib/removalLosses.ts'),
   './businessDateWindow': load('src/lib/businessDateWindow.ts'),
   './reportMoneyPrecision': load('src/lib/reportMoneyPrecision.ts', { './moneyPrecision': load('src/lib/moneyPrecision.ts') }),
-})
+}, edit)
+const lib = makeLib()
 
 const customerScope = (customerId) => (alias) => ({
   sql: `${alias}.customer_id = @reportScope_customerId`, params: { reportScope_customerId: customerId },
@@ -81,7 +86,7 @@ const customerScope = (customerId) => (alias) => ({
 // The old statement, verbatim shape: every line in the window walked from sale_items, customer filtered after the join.
 function oldItems(f, customerId) {
   const primary = lib.whereActiveSales('s', f)
-  return sql.prepare(`SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,si.product_discount_usd,si.manual_discount_usd
+  return active.prepare(`SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,si.product_discount_usd,si.manual_discount_usd
     FROM sale_items si NOT INDEXED CROSS JOIN sales s ON s.id=si.sale_id WHERE (${primary.sql}) AND (s.customer_id = @reportScope_customerId) ORDER BY si.id`)
     .all({ ...primary.params, reportScope_customerId: customerId })
 }
@@ -137,15 +142,15 @@ async function check(name, fn) {
     const f = { startDate: '2026-07-01', endDate: '2026-07-30' }
     await lib.readSalesReportSnapshot({}, f, false, customerScope(1))
     const walks = captured.filter((q) => /FROM sales s INDEXED BY idx_sales_customer_created CROSS JOIN sale_items si INDEXED BY idx_sale_items_sale_id_pg/.test(q))
-    assert.ok(walks.some((q) => /MIN\(si\.id\)/.test(q)), 'the band must read from the customer sales')
-    assert.ok(walks.some((q) => /si\.id <= @reportItemIdMax/.test(q)), 'the walk must read from the customer sales')
+    assert.ok(walks.some((q) => /report_cursor_at/.test(q) && /ORDER BY s\.created_at DESC,s\.id,si\.id LIMIT/.test(q)), 'the walk must read from the customer sales in index order')
+    assert.ok(!walks.some((q) => /MIN\(si\.id\)/.test(q)), 'no whole-customer bounds read any more')
     assert.ok(!captured.some((q) => /sale_items si NOT INDEXED/.test(q) && /reportItemIdMax/.test(q)), 'the old walk must not run for a customer scope')
     const primary = lib.whereActiveSales('s', f)
     const params = { ...primary.params, reportScope_customerId: 1, reportAfterId: 0, reportItemIdMax: 9999, reportPageSize: 2000 }
-    const newPlan = sql.prepare(`EXPLAIN QUERY PLAN SELECT si.id FROM sales s INDEXED BY idx_sales_customer_created CROSS JOIN sale_items si INDEXED BY idx_sale_items_sale_id_pg ON si.sale_id=s.id
-      WHERE (${primary.sql}) AND (s.customer_id = @reportScope_customerId) AND si.id <= @reportItemIdMax AND si.id > @reportAfterId ORDER BY si.id LIMIT @reportPageSize`).all(params).map((r) => r.detail).join(' | ')
+    const pageIndex = captured.findIndex((q) => /report_cursor_at/.test(q))
+    const newPlan = sql.prepare(`EXPLAIN QUERY PLAN ${captured[pageIndex]}`).all(capturedParams[pageIndex]).map((r) => r.detail).join(' | ')
     assert.match(newPlan, /SEARCH s USING INDEX idx_sales_customer_created/)
-    assert.doesNotMatch(newPlan, /SCAN si/)
+    assert.doesNotMatch(newPlan, /SCAN si|TEMP B-TREE/)
     const oldPlan = sql.prepare(`EXPLAIN QUERY PLAN SELECT si.id FROM sale_items si NOT INDEXED CROSS JOIN sales s ON s.id=si.sale_id
       WHERE (${primary.sql}) AND (s.customer_id = @reportScope_customerId) AND si.id <= @reportItemIdMax AND si.id > @reportAfterId ORDER BY si.id LIMIT @reportPageSize`).all(params).map((r) => r.detail).join(' | ')
     assert.match(oldPlan, /SCAN si|SEARCH si USING INTEGER PRIMARY KEY/)
@@ -161,6 +166,183 @@ async function check(name, fn) {
     assert.ok(captured.some((q) => /sale_items si NOT INDEXED/.test(q)), 'the plain walk must run')
     assert.ok(!captured.some((q) => /idx_sales_customer_created/.test(q)), 'the customer path must not run')
   })
+
+  // ---- A busy shop: a customer with several pages of lines, interleaved by line id with three others. ----
+  const CUSTOMERS = { A: 11, B: 12, C: 13, D: 14 }
+  function bigFixtureSql() {
+    const tokens = [...Array(1500).fill('A'), ...Array(1000).fill('D'), ...Array(700).fill('B'), ...Array(400).fill('C'), ...Array(200).fill('W')]
+    let seed = 12345
+    for (let n = tokens.length - 1; n > 0; n -= 1) {
+      seed = (seed * 1103515245 + 12345) % 2147483648
+      const m = seed % (n + 1); [tokens[n], tokens[m]] = [tokens[m], tokens[n]]
+    }
+    const sales = [], items = [], count = { A: 0, B: 0, C: 0, D: 0, W: 0 }
+    let lineId = 0
+    const addSale = (id, token, createdAt, status, lines) => {
+      sales.push(`(${id},'BR${id}',${createdAt ? `'${createdAt}'` : 'NULL'},'${status}',1,${CUSTOMERS[token] ?? 'NULL'},10,10,1,'Cashier','Cash')`)
+      for (let k = 0; k < lines; k += 1) { lineId += 1; items.push(`(${lineId},${id},${100 + k},'P${k}',${1 + k},${1 + k},0.5)`) }
+    }
+    tokens.forEach((token, index) => {
+      const id = index + 1
+      count[token] += 1
+      const k = count[token]
+      const lines = token === 'A' ? (k % 3 === 0 ? 4 : 3) : token === 'D' ? (k % 2 ? 3 : 4) : token === 'W' ? 2 : 3
+      const status = (token === 'A' && k % 50 === 0) || (token === 'B' && k % 11 === 0) ? 'cancelled' : 'completed'
+      // 56 distinct times for 3,800 sales: long runs of sales share one created_at, so a page edge falls inside a tie.
+      addSale(id, token, `2026-07-${String(1 + ((id * 7) % 28)).padStart(2, '0')} 0${(id * 5) % 2}:00:00`, status, lines)
+    })
+    for (let n = 1; n <= 3; n += 1) addSale(3800 + n, 'A', null, 'completed', 3)
+    for (let k = 1; k <= 20; k += 1) { lineId += 1; items.push(`(${lineId},${k * 7},999,'Late ${k}',1,1,0.5)`) }
+    const chunks = (table, columns, rows) => {
+      const out = []
+      for (let n = 0; n < rows.length; n += 50) out.push(`INSERT INTO ${table} (${columns}) VALUES ${rows.slice(n, n + 50).join(',')}`)
+      return out
+    }
+    return [
+      ...chunks('sales', 'id,receipt_number,created_at,sale_status,branch_id,customer_id,subtotal_usd,total_usd,cashier_id,cashier_name,payment_method', sales),
+      ...chunks('sale_items', 'id,sale_id,product_id,product_name,quantity,total_usd,cost_price_usd', items),
+    ]
+  }
+  const bigSql = bigFixtureSql()
+  const big = new Database(':memory:')
+  big.pragma('foreign_keys = OFF')
+  for (const migration of loadAll()) big.exec(migration)
+  for (const statement of bigSql) big.exec(statement)
+
+  // The statements of 6.0.3175, frozen: one bounds read over every line of the customer, then 2,000-row pages re-reading all of the customer's sales.
+  function headWalk(f, customerId) {
+    const from = 'FROM sales s INDEXED BY idx_sales_customer_created CROSS JOIN sale_items si INDEXED BY idx_sale_items_sale_id_pg ON si.sale_id=s.id'
+    const where = lib.whereActiveSales('s', f)
+    const log = []
+    const run = (query, params) => { log.push({ sql: query, params }); return big.prepare(query).all(params) }
+    const band = run(`SELECT MIN(si.id) AS lo, MAX(si.id) AS hi ${from} WHERE s.customer_id = @reportScope_customerId AND ${where.sql}`, { ...where.params, reportScope_customerId: customerId })[0]
+    const rows = []
+    if (band.lo != null) {
+      let after = band.lo - 1
+      for (;;) {
+        const page = run(`SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,si.product_discount_usd,si.manual_discount_usd
+          ${from} WHERE (${where.sql}) AND (s.customer_id = @reportScope_customerId) AND si.id <= @reportItemIdMax AND si.id > @reportAfterId ORDER BY si.id LIMIT @reportPageSize`,
+        { ...where.params, reportScope_customerId: customerId, reportItemIdMax: band.hi, reportAfterId: after, reportPageSize: 2000 })
+        rows.push(...page)
+        if (page.length < 2000) break
+        after = page[page.length - 1].id
+      }
+    }
+    return { rows, log }
+  }
+
+  const bigCases = [
+    ['A all time', 'A', {}], ['B all time', 'B', {}], ['C all time', 'C', {}], ['D all time', 'D', {}],
+    ['A one-sided window', 'A', { startDate: '2026-07-05' }], ['A cancelled', 'A', { status: 'cancelled' }],
+    ['A 30 days', 'A', { startDate: '2026-07-01', endDate: '2026-07-30' }],
+  ]
+  async function readBig(library, token, f) {
+    active = big
+    captured.length = 0; capturedParams.length = 0
+    try { return (await library.readSalesReportSnapshot({}, f, false, customerScope(CUSTOMERS[token]))).items } finally { active = sql }
+  }
+  async function mismatches(library) {
+    const bad = []
+    for (const [label, token, f] of bigCases) {
+      const got = await readBig(library, token, f)
+      active = big
+      const want = oldItems(f, CUSTOMERS[token])
+      active = sql
+      if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(label)
+    }
+    return bad
+  }
+
+  await check('a customer of several pages: same rows, same order as the old walk, for every case', async () => {
+    assert.deepEqual(await mismatches(lib), [])
+    active = big
+    assert.ok(oldItems({}, CUSTOMERS.A).length > 4000, 'customer A must span at least three 2,000-row pages')
+    assert.ok(oldItems({}, CUSTOMERS.D).length > 2000 && oldItems({}, CUSTOMERS.D).length < 4000, 'customer D must span exactly two pages')
+    assert.ok(oldItems({}, CUSTOMERS.C).length < 2000, 'customer C must fit one page')
+    const times = big.prepare('SELECT COUNT(DISTINCT created_at) AS d, COUNT(*) AS n FROM sales WHERE customer_id = ? AND created_at IS NOT NULL').get(CUSTOMERS.A)
+    assert.ok(times.d < times.n / 10, 'customer A sales must share created_at values')
+    assert.ok(big.prepare('SELECT COUNT(*) AS n FROM sales WHERE customer_id = ? AND created_at IS NULL').get(CUSTOMERS.A).n === 3, 'NULL created_at sales are part of the fixture')
+    active = sql
+    await readBig(lib, 'A', {})
+    assert.equal(captured.filter((q) => /report_cursor_at/.test(q)).length, 8, 'A: per read, three pages of lines in the dated pass then the NULL pass; two reads (group and legacy)')
+  })
+
+  await check('later pages seek the customer index past the cursor and never sort', async () => {
+    await readBig(lib, 'A', { startDate: '2026-07-01', endDate: '2026-07-30' }) // a window: its own upper bound must not win over the cursor
+    const pages = captured.map((q, n) => [q, capturedParams[n]]).filter(([q]) => /report_cursor_at/.test(q))
+    const later = pages.find(([q]) => /@reportCursorAt/.test(q))
+    assert.ok(later, 'a second page must have run')
+    const plan = big.prepare(`EXPLAIN QUERY PLAN ${later[0]}`).all(later[1]).map((r) => r.detail).join(' | ')
+    assert.match(plan, /SEARCH s USING INDEX idx_sales_customer_created \(customer_id=\? AND created_at[<>]/)
+    assert.doesNotMatch(plan, /TEMP B-TREE|SCAN/)
+  })
+
+  // Rows read as D1 counts them: every statement the walk ran is replayed on a local D1 holding the same rows.
+  const { openWorld } = require('./harness/read-cost-world.cjs')
+  const literal = (value) => (value === null || value === undefined ? 'NULL' : typeof value === 'number' ? String(value) : `'${String(value).replace(/'/g, "''")}'`)
+  const inline = (query, params) => query.replace(/@(\w+)/g, (_, name) => literal(params[name]))
+  let world = null
+  async function rowsRead(entries) {
+    let total = 0
+    for (const entry of entries) {
+      const { rows } = await world.probeSql(inline(entry.sql, entry.params))
+      total += rows
+    }
+    return total
+  }
+  const itemStatements = () => captured.map((q, n) => ({ sql: q, params: capturedParams[n] })).filter((e) => /idx_sales_customer_created/.test(e.sql))
+  const cost = {}
+  const salesOf = (token) => big.prepare('SELECT COUNT(*) AS n FROM sales WHERE customer_id = ?').get(CUSTOMERS[token]).n
+  async function measureAll(mode) {
+    for (const [label, token, f] of bigCases) {
+      await readBig(lib, token, f)
+      const fresh = itemStatements()
+      const head = headWalk(f, CUSTOMERS[token])
+      const lines = head.rows.length
+      cost[`${mode} ${label}`] = { token, lines, sales: salesOf(token), pages: Math.max(1, Math.ceil(lines / 2000)), fresh: await rowsRead(fresh), head: await rowsRead(head.log) }
+    }
+  }
+  let measureError = null
+  try {
+    world = await openWorld(bigSql)
+    await measureAll('plain')
+    await world.db.prepare('ANALYZE').run()
+    await measureAll('analyze')
+  } catch (error) { measureError = error }
+  if (world) await world.dispose()
+  console.log(JSON.stringify(cost))
+
+  // Linear in the customer's lines: about 2 rows a line, 4 a sale and a re-seek at each page edge (the fixture's long created_at ties make that edge dear).
+  const LINEAR = (c) => 2 * c.lines + 4 * c.sales + 800 * (c.pages + 1)
+  for (const mode of ['plain', 'analyze']) {
+    await check(`rows read grow in a straight line with the customer's lines (${mode}), and the 6.0.3175 walk does not`, async () => {
+      assert.ok(!measureError, measureError && measureError.stack)
+      for (const [label] of bigCases) {
+        const c = cost[`${mode} ${label}`]
+        assert.ok(c.fresh <= LINEAR(c), `${label}: ${c.fresh} rows for ${c.lines} lines in ${c.sales} sales, limit ${LINEAR(c)}`)
+        if (c.pages === 1) assert.ok(c.fresh <= c.head, `${label}: one page must not cost more than before (${c.fresh} against ${c.head})`)
+        else assert.ok(c.fresh < c.head, `${label}: ${c.pages} pages must cost less than before (${c.fresh} against ${c.head})`)
+      }
+      const three = cost[`${mode} A all time`], one = cost[`${mode} C all time`]
+      assert.ok(three.head > LINEAR(three), `control: the old walk (${three.head}) must exceed the linear limit (${LINEAR(three)}) or the limit proves nothing`)
+      assert.ok(three.fresh / three.lines <= 1.15 * (one.fresh / one.lines), 'rows per line must not grow with the number of pages')
+    })
+  }
+
+  const edits = [
+    ['a row doubled at a page edge (line id >= cursor)', "AND si.id > @reportCursorItem))' : ' AND s.created_at IS NOT NULL", "AND si.id >= @reportCursorItem))' : ' AND s.created_at IS NOT NULL"],
+    ['a sale repeated at a page edge (sale id >= cursor)', "OR s.id > @reportCursorSale OR (s.id = @reportCursorSale AND si.id > @reportCursorItem))' : ' AND s.created_at IS NOT NULL", "OR s.id >= @reportCursorSale OR (s.id = @reportCursorSale AND si.id > @reportCursorItem))' : ' AND s.created_at IS NOT NULL"],
+    ['rows lost inside a created_at tie at a page edge', 's.created_at <= @reportCursorAt AND (s.created_at < @reportCursorAt', 's.created_at < @reportCursorAt AND (s.created_at < @reportCursorAt'],
+    ['rows repeated across a created_at tie (< becomes <=)', 'OR s.id > @reportCursorSale OR (s.id = @reportCursorSale AND si.id > @reportCursorItem))\' : \' AND s.created_at IS NOT NULL', 'OR s.created_at <= @reportCursorAt OR s.id > @reportCursorSale OR (s.id = @reportCursorSale AND si.id > @reportCursorItem))\' : \' AND s.created_at IS NOT NULL'],
+    ['the final sort by line id dropped', 'return output.sort((left, right) => Number(left.id) - Number(right.id))', 'return output'],
+    ['the NULL created_at pass dropped', 'reportFilterHasDateWindow(f) ? [true] : [true, false]', '[true]'],
+  ]
+  for (const [name, from, to] of edits) {
+    await check(`mutant: ${name} turns the comparison red`, async () => {
+      const mutated = makeLib((text) => { assert.equal(text.split(from).length, 2, 'the mutant anchor must occur exactly once'); return text.replace(from, () => to) })
+      assert.notDeepEqual(await mismatches(mutated), [])
+    })
+  }
 
   console.log(`${passed} passed, ${failures.length} failed`)
   process.exit(failures.length ? 1 : 0)
