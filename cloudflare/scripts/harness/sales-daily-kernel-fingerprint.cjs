@@ -23,8 +23,9 @@ const ts = require('typescript')
 
 const ROOT = path.join(__dirname, '..', '..')
 const ENTRY = 'src/lib/salesAnalytics.ts'
-// The kernel entry plus the two modules that decide what a stored day KEEPS: a stored key (payload) or a stored row (rows) cannot change without a version bump.
-const ENTRIES = [ENTRY, 'src/lib/salesDailyPayload.ts', 'src/lib/salesDailyRows.ts']
+// The kernel entry plus the modules that decide what a stored day KEEPS: a stored key (payload), a stored row (rows), the read window and refusals of a day (kernel) and the
+// commit-level refusal of an oversized day (row store) cannot change without a version bump.
+const ENTRIES = [ENTRY, 'src/lib/salesDailyPayload.ts', 'src/lib/salesDailyRows.ts', 'src/lib/salesDailyKernel.ts', 'src/lib/salesDailyRowStore.ts']
 const EXCLUDED_FILES = new Set(['src/lib/db.ts'])
 const PIN_FILE = path.join(__dirname, '..', 'sales-daily-kernel-pin.json')
 const VERSION_FILE = 'src/lib/salesDailyTotals.ts'

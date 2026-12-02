@@ -154,6 +154,16 @@ function reference(snapshot) {
 const sortGroups = (groups) => [...groups].sort((a, b) => a.key.localeCompare(b.key))
 const plain = (value) => JSON.parse(JSON.stringify(value))
 
+const GROUP_BY = { pay: 'payment_method', br: 'branch', hr: 'hour', cu: 'customer' }
+/** The label of a stored group is resolved from its rank sale through the kernel's own reportGroupIdentity: no label is stored. */
+function withResolvedLabels(snapshot, dimension, groups) {
+  const sales = new Map(snapshot.sales.map((s) => [Number(s.id), s])), voided = new Map(snapshot.voidSales.map((s) => [Number(s.id), s]))
+  return groups.map((group) => {
+    const row = group.rank ? (group.rank.voided ? voided : sales).get(group.rank.saleId) : null
+    return { ...group, label: row ? A.reportGroupIdentity(dimension === 'cu' ? { ...row, customer_is_anonymous: 0 } : row, GROUP_BY[dimension]).label : '' }
+  })
+}
+
 /** Everything that must agree between a fold and the kernel's answer for the same snapshot; throws (assert) on the first difference. */
 function assertFoldMatches(P_, fold, snapshot, label) {
   const ref = reference(snapshot)
@@ -162,13 +172,14 @@ function assertFoldMatches(P_, fold, snapshot, label) {
   assert.equal(fold.rows, ref.rows, `${label}: rows`)
   assert.equal(fold.psc, ref.psc, `${label}: sales with lines`)
   assert.equal(fold.precision_mode, ref.precision_mode, `${label}: precision mode`)
-  const own = (dimension, groups) => (dimension === 'cu' ? groups : groups.map(({ g, sd, md, rf, ...rest }) => rest))
-  for (const dimension of ['pay', 'br', 'hr', 'cu']) assert.deepEqual(own(dimension, sortGroups(fold[dimension])), own(dimension, ref[dimension]), `${label}: ${dimension}`)
+  const own = (dimension, groups) => groups.map(({ rank, ...kept }) => kept).map(({ g, sd, md, rf, ...rest }) => (dimension === 'cu' ? { ...rest, g, sd, md, rf } : rest))
+  const labelled = { ...fold, ...Object.fromEntries(['pay', 'br', 'hr', 'cu'].map((dimension) => [dimension, withResolvedLabels(snapshot, dimension, fold[dimension])])) }
+  for (const dimension of ['pay', 'br', 'hr', 'cu']) assert.deepEqual(own(dimension, sortGroups(labelled[dimension])), own(dimension, ref[dimension]), `${label}: ${dimension}`)
   assert.deepEqual(plain(fold.products), plain(ref.products), `${label}: products`)
   assert.deepEqual(plain(P_.storedTotals(fold)), plain(A.salesTotalsFromSnapshot(snapshot)), `${label}: finished totals`)
   assert.deepEqual(A.reportMoneyDiagnostic(P_.storedTotals(fold)), A.reportMoneyDiagnostic(A.salesTotalsFromSnapshot(snapshot)), `${label}: totals diagnostic`)
   for (const granularity of ['day', 'week', 'month']) assert.deepEqual(plain(P_.storedPeriodRows(fold, granularity)), plain(A.salesPeriodRowsFromSnapshot(snapshot, granularity)), `${label}: ${granularity} rows`)
-  const cards = P_.storedDashboardGroups(fold, 20)
+  const cards = P_.storedDashboardGroups(labelled, 20)
   const splits = A.dashboardSplitsFromSnapshot(snapshot), rankings = A.dashboardRankingsFromSnapshot(snapshot, 20)
   assert.deepEqual(plain(cards), plain({ ...splits, ...rankings }), `${label}: dashboard cards`)
 }
@@ -346,6 +357,90 @@ check('5d. mutant: a sale counted in two days turns the additivity red', () => {
 check('5e. mutant: the label of a group taken from the highest LIVE sale even when a voided one exists turns the fold red', () => {
   const mutant = loadMutant({ from: 'fold.v ?? fold.s ??', to: 'fold.s ?? fold.v ??' })
   assert.equal(isCaught(mutant, SNAPSHOTS), true)
+})
+
+// ---- 6. ids only: no label is stored, and every stored group can still be labelled from its rank sale ---------------------------------------------------------
+const R = loader.src('lib/salesDailyRows.ts')
+const ROWS_FILE = path.join(SRC, 'lib/salesDailyRows.ts')
+function loadRowsMutant(from, to) {
+  const original = fs.readFileSync(ROWS_FILE, 'utf8').replace(/\r\n/g, '\n')
+  assert.equal(original.split(from).length - 1, 1, `the rows mutant anchor occurs once: ${from.slice(0, 60)}`)
+  const { outputText } = ts.transpileModule(original.replace(from, () => to), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true }, fileName: ROWS_FILE })
+  const mod = { exports: {} }
+  new Function('exports', 'require', 'module', outputText)(mod.exports, (id) => loader.src(`lib/${path.basename(id)}.ts`), mod)
+  return mod.exports
+}
+const identityOf = (dimension, row) => A.reportGroupIdentity(dimension === 'cu' ? { ...row, customer_is_anonymous: 0 } : row, GROUP_BY[dimension])
+/** What the pre-13 payload stored per (day, branch, dimension, key): the label and entity of the highest voided sale, else of the highest live sale. */
+function oldStoredLabels(snapshot) {
+  const held = new Map()
+  for (const [list, slot] of [[snapshot.sales, 's'], [snapshot.voidSales, 'v']]) {
+    for (const sale of list) for (const dimension of Object.keys(GROUP_BY)) {
+      const identity = identityOf(dimension, sale)
+      const key = [P.salesDailyBusinessDay(sale.created_at), String(Number(sale.branch_id) || 0), dimension, identity.key].join('\t')
+      const entry = held.get(key) || {}
+      if (!entry[slot] || entry[slot].id < Number(sale.id)) entry[slot] = { id: Number(sale.id), label: identity.label, entity: identity.entity_id }
+      held.set(key, entry)
+    }
+  }
+  return new Map([...held].map(([key, entry]) => [key, entry.v ?? entry.s]))
+}
+/** Problems of resolving every stored group row's label and entity from its rank sale; empty = every one equals the old stored label. */
+function resolutionProblems(Rows, snapshot) {
+  const problems = []
+  const old = oldStoredLabels(snapshot)
+  const sales = new Map(snapshot.sales.map((s) => [Number(s.id), s])), voided = new Map(snapshot.voidSales.map((s) => [Number(s.id), s]))
+  let groups = 0, voidedGroups = 0
+  for (const [day, payload] of P.dayPayloadsFromSnapshot(snapshot)) {
+    for (const row of Rows.salesDailyRowsFromPayload(day, payload).group) {
+      const [dim, , branch, gkey, , , , , , , , rk, ent] = row
+      const dimension = P.STORED_DIMENSIONS[dim]
+      const isVoided = rk >= 2 ** 40
+      groups += 1; if (isVoided) voidedGroups += 1
+      const sale = (isVoided ? voided : sales).get(isVoided ? rk - 2 ** 40 : rk)
+      const want = old.get([day, String(branch), dimension, gkey].join('\t'))
+      if (!sale || !want) { problems.push(`${day} ${dimension} ${gkey}: rank ${rk} names no sale`); continue }
+      const label = identityOf(dimension, sale).label
+      if (label !== want.label || ent !== want.entity) problems.push(`${day} ${dimension} ${gkey}: resolved ${JSON.stringify([label, ent])} vs old ${JSON.stringify([want.label, want.entity])}`)
+    }
+  }
+  if (Rows === R) assert.ok(groups > 20 && voidedGroups > 0, 'control: the fixture has group rows of live and of voided rank sales')
+  return problems
+}
+check('6a. the label of every stored group row, resolved from its rank sale through reportGroupIdentity, equals the label the old payload stored (voided rule included)', () => {
+  for (const snapshot of SNAPSHOTS) assert.deepEqual(resolutionProblems(R, snapshot), [])
+})
+check('6b. mutants: a rank without the voided offset, and a rank that ignores the voided sale, turn the resolution red', () => {
+  const noOffset = loadRowsMutant('SALES_DAILY_VOID_RANK_OFFSET + group.v[0]', 'group.v[0]')
+  const liveOnly = loadRowsMutant('group.v ? SALES_DAILY_VOID_RANK_OFFSET + group.v[0] : group.s ? group.s[0] : 0', 'group.s ? group.s[0] : 0')
+  for (const [name, mutant] of [['noOffset', noOffset], ['liveOnly', liveOnly]]) assert.ok(SNAPSHOTS.some((snapshot) => resolutionProblems(mutant, snapshot).length > 0), `${name} must be caught`)
+})
+
+const MARKERS = { customer: 'ZZ-Customer-Marker', cashier: 'ZZ-Cashier-Marker', phone: '0990-ZZ-Phone-Marker', branch: 'ZZ-Branch-Marker' }
+const planted = (snapshot) => {
+  const set = (s) => ({ ...s, customer_name: s.customer_id == null ? s.customer_name : MARKERS.customer, customer_phone: MARKERS.phone, cashier_name: MARKERS.cashier, branch_name: s.branch_id == null ? '' : MARKERS.branch })
+  return { ...snapshot, sales: snapshot.sales.map(set), voidSales: snapshot.voidSales.map(set) }
+}
+/** The markers found in the text of every stored payload and of every row of the five tables (case-insensitive). */
+function markersIn(Payload, Rows, snapshot) {
+  const found = new Set()
+  for (const [day, payload] of Payload.dayPayloadsFromSnapshot(snapshot)) {
+    const text = [JSON.stringify(payload), JSON.stringify(Rows.salesDailyRowsFromPayload(day, payload))].join('\n').toLowerCase()
+    for (const [name, marker] of Object.entries(MARKERS)) if (text.includes(marker.toLowerCase())) found.add(name)
+  }
+  return [...found].sort()
+}
+check('6c. no customer name, cashier name, phone or branch name is stored in any payload or any row of the five tables (cashier is not a stored dimension, so no legacy name: key exists)', () => {
+  assert.ok(!P.STORED_DIMENSIONS.includes('cashier'), 'cashier is not a stored dimension')
+  for (const snapshot of SNAPSHOTS.slice(0, 3)) {
+    const marked = planted(snapshot)
+    for (const marker of Object.values(MARKERS)) assert.ok(JSON.stringify(marked).includes(marker), `control: ${marker} is in the fixture`)
+    assert.deepEqual(markersIn(P, R, marked), [])
+  }
+})
+check('6d. mutant: a label stored in the slot again is found by the same search (positive control)', () => {
+  const mutant = loadMutant({ from: 'group[slot] = [Number(sale.id), identity.entity_id]', to: 'group[slot] = [Number(sale.id), identity.entity_id, identity.label]' })
+  assert.ok(markersIn(mutant, R, planted(SNAPSHOTS[0])).includes('customer'))
 })
 
 console.log(`${passed} checks passed`)

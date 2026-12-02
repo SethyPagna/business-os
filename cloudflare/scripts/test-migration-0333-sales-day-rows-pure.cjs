@@ -59,7 +59,7 @@ check('every table has id INTEGER PRIMARY KEY (rowid) and exactly the columns th
     assert.deepEqual(info.map((c) => c.name), ['id', ...R.SALES_DAILY_ROW_COLUMNS[kind]], table)
     assert.equal(info[0].pk, 1)
     assert.equal(info[0].type, 'INTEGER')
-    const text = ['business_date', 'gkey', 'pkey', 'skey', 'field', 'rx', 'lkey', 'n0k', 'nlk']
+    const text = ['business_date', 'gkey', 'pkey', 'skey', 'field', 'rx', 'n0k', 'nlk']
     for (const c of info.slice(1)) {
       const want = text.includes(c.name) ? 'TEXT' : kind === 'dayrow' && !['branch_key', 'cost_complete'].includes(c.name) ? 'REAL' : 'INTEGER'
       assert.equal(c.type, want, `${table}.${c.name}`)
@@ -82,7 +82,7 @@ const A = loader.src('lib/salesAnalytics.ts')
 const money = Object.fromEntries(A.REPORT_EXACT_KEYS.map((key) => [key, key === 'gross' ? '5/3' : '0']))
 const counts = Object.fromEntries(P.COUNT_KEYS.map((key) => [key, 0]))
 const full = { t: 1, r: '5/3', g: '0', sd: '0', md: '0', rf: '0' }
-const day = { v: 1, branches: { 1: { bucket: { money, counts: { ...counts, tx: 2 } }, rows: 2, legacy: 0, psc: 1, pay: { Cash: { ...full, s: [9, 'Cash', null] } }, br: {}, hr: {}, cu: {}, pr: { 'id:7': { id: 7, n0: [3, 'Soap'], nl: [9, 'Soap'], u: 2, m: 0, sc: 1, q: '2', ls: '5/3', c: '1' } } } } }
+const day = { v: 1, branches: { 1: { bucket: { money, counts: { ...counts, tx: 2 } }, rows: 2, legacy: 0, psc: 1, pay: { Cash: { ...full, s: [9, null] } }, br: {}, hr: {}, cu: {}, pr: { 'id:7': { id: 7, n0: [3, 'Soap'], nl: [9, 'Soap'], u: 2, m: 0, sc: 1, q: '2', ls: '5/3', c: '1' } } } } }
 
 check('the production insert shape writes a built day into the real tables, and the unique keys refuse a second copy of a day row', () => {
   const db = chain(true)

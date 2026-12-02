@@ -13,6 +13,8 @@ export const SALES_DAILY_REMAINDER_RD_MAX = 2_147_483_647n
 export const SALES_DAILY_Q_OVERFLOW = 'sales_daily_q_overflow'
 /** branch_key of the day row that sums every branch (a sale header with no branch is branch_key 0). */
 export const SALES_DAILY_ALL_BRANCHES = -1
+/** A group's rank (rk) is its highest voided sale id plus this, so a voided sale outranks every live one. */
+export const SALES_DAILY_VOID_RANK_OFFSET = 2 ** 40
 
 /** remainder sections: 0 money, 1..4 the group dimensions in STORED_DIMENSIONS order, 5 products. */
 export const SALES_DAILY_REMAINDER_SECTION = Object.freeze({ money: 0, product: 5 } as const)
@@ -23,7 +25,7 @@ export const SALES_DAILY_PERIOD_FIELDS = ['count', 'tx_count', 'revenue_usd', 'g
 /** The columns of each row kind in insert order (the migration's columns, minus the rowid). */
 export const SALES_DAILY_ROW_COLUMNS = Object.freeze({
   money: ['business_date', 'branch_key', ...REPORT_EXACT_KEYS.map((_, i) => `m${i}`), ...COUNT_KEYS.map((_, i) => `c${i}`), 'rows_n', 'legacy_n', 'psc', 'x'],
-  group: ['dim', 'business_date', 'branch_key', 'gkey', 't', ...GROUP_FIELDS, 'x', 'lkey'],
+  group: ['dim', 'business_date', 'branch_key', 'gkey', 't', ...GROUP_FIELDS, 'x', 'rk', 'ent'],
   product: ['business_date', 'branch_key', 'pkey', 'product_id', 'q', 'u', 'ls', 'c', 'm', 'sc', 'x', 'n0k', 'nlk'],
   rem: ['business_date', 'branch_key', 'sect', 'skey', 'field', 'rd', 'rn', 'rx'],
   dayrow: ['business_date', 'branch_key', ...SALES_DAILY_PERIOD_FIELDS],
@@ -55,7 +57,7 @@ export function splitSalesDailyFraction(text: string): SalesDailySplit {
 const pad = (value: number, width: number): string => String(value).padStart(width, '0')
 const intOf = (value: unknown): number => (typeof value === 'number' && Number.isSafeInteger(value) ? value : 0)
 
-type RawGroup = { t?: number; s?: [number, string, number | null]; v?: [number, string, number | null] } & Partial<Record<typeof GROUP_FIELDS[number], string>>
+type RawGroup = { t?: number; s?: [number, number | null]; v?: [number, number | null] } & Partial<Record<typeof GROUP_FIELDS[number], string>>
 type RawProduct = { id: number | null; n0: [number, string]; nl: [number, string]; u: number; m: number; sc: number } & Record<typeof PRODUCT_FIELDS[number], string>
 type RawBranch = {
   bucket: { money: Record<string, string>; counts: Record<string, number> }; rows: number; legacy: number; psc: number
@@ -65,7 +67,9 @@ type RawBranch = {
 /**
  * The rows of one stored day's payload: a money row per branch, a row per group (payment, branch, hour, customer) and per product, a remainder row for every value that is
  * not whole at 4 places, and the finished period row of the day per branch and for all branches. Throws sales_daily_q_overflow when a value does not fit.
- * A group's label rides in lkey = zero-padded rank, entity, label: rank is the highest voided sale id (offset 2^40) when the group has a voided sale, else the highest live id, so MAX(lkey) is the label the fold picks.
+ * A group stores no label, only its rank sale (rk) and entity id (ent). rk is the highest voided sale id offset by 2^40 when the group has a voided sale, else the highest live sale id
+ * (0 and a NULL entity when it has none); MAX(rk) over days is the slot the fold picks (the voided one first, then the highest id) and its row's ent is that slot's entity. A reader
+ * resolves the label from the sale rk names, through reportGroupIdentity.
  */
 export function salesDailyRowsFromPayload(day: string, payload: SalesDailyPayload): SalesDailyDayRows {
   const out: SalesDailyDayRows = { money: [], group: [], product: [], rem: [], dayrow: [] }
@@ -91,9 +95,8 @@ export function salesDailyRowsFromPayload(day: string, payload: SalesDailyPayloa
           return Number(split.q)
         })
         const slot = group.v ?? group.s
-        const rank = group.v ? 2 ** 40 + group.v[0] : group.s ? group.s[0] : 0
-        const lkey = slot ? `${pad(rank, 15)}\t${slot[2] == null ? '' : slot[2]}\t${slot[1] ?? ''}` : ''
-        out.group.push([index, day, branch, gkey, intOf(group.t), ...values, gx, lkey])
+        const rank = group.v ? SALES_DAILY_VOID_RANK_OFFSET + group.v[0] : group.s ? group.s[0] : 0
+        out.group.push([index, day, branch, gkey, intOf(group.t), ...values, gx, rank, slot ? slot[1] : null])
       }
     })
     for (const [pkey, product] of Object.entries(b.pr ?? {})) {

@@ -10,6 +10,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const { openDb } = require('./harness/d1compat.cjs')
+const { snapshotLabelOf } = require('./harness/sales-daily-rows-oracle.cjs')
 const { createLoader, SRC } = require('./harness/sales-daily-load.cjs')
 
 const ROOT = path.join(__dirname, '..')
@@ -122,16 +123,17 @@ async function assertParity(label) {
   for (const win of WINDOWS) for (const branchId of [undefined, 1, 2]) {
     const f = branchId ? { ...win.f, branchId } : { ...win.f }
     const days = stored(win.from, win.to)
-    const fold = P.foldStoredDays(days, { branchId, anonymousCustomerIds: anonymousIds() })
-    const name = `${label}: ${win.name}${branchId ? ` branch ${branchId}` : ''}`
     const snapshot = await A.readSalesReportSnapshot(env, f)
+    const labelOf = snapshotLabelOf(A, snapshot)
+    const fold = P.foldStoredDays(days, { branchId, anonymousCustomerIds: anonymousIds(), labelOf })
+    const name = `${label}: ${win.name}${branchId ? ` branch ${branchId}` : ''}`
     assert.deepEqual(plain(P.storedTotals(fold)), plain(A.salesTotalsFromSnapshot(snapshot)), `${name}: totals`)
     assert.deepEqual(plain(P.storedTotals(fold)), plain(await A.getSalesTotalsWithoutLosses(env, f)), `${name}: totals (getSalesTotalsWithoutLosses)`)
     const cards = P.storedDashboardGroups(fold, 20)
     assert.deepEqual(plain(cards), plain({ ...A.dashboardSplitsFromSnapshot(snapshot), ...A.dashboardRankingsFromSnapshot(snapshot, 20) }), `${name}: dashboard cards`)
     const hasUnreadable = days.some(([d]) => d === '')
     const seriesFilter = hasUnreadable ? { ...f, startDate: '2000-01-01', endDate: '2099-12-31' } : f
-    const seriesFold = hasUnreadable ? P.foldStoredDays(days.filter(([d]) => d !== ''), { branchId, anonymousCustomerIds: anonymousIds() }) : fold
+    const seriesFold = hasUnreadable ? P.foldStoredDays(days.filter(([d]) => d !== ''), { branchId, anonymousCustomerIds: anonymousIds(), labelOf }) : fold
     for (const granularity of ['day', 'week', 'month']) {
       const existing = await A.getSalesTotalsAndPeriodSeries(env, seriesFilter, granularity, 20)
       assert.deepEqual(plain(P.storedPeriodRows(seriesFold, granularity)), plain(existing.periodSeries), `${name}: ${granularity} series`)

@@ -5,7 +5,7 @@
 -- in the same db.batch and under the same guard as the day's 0308 commit, and never by a request. Nothing existing is read for update; no reader uses them yet.
 --
 --   sales_day_money     one row per (day, branch): the 31 money keys as q = floor(value x 10^4), the eight counters, rows / legacy / psc, x = 1 when a money value has a remainder.
---   sales_day_group     one row per (dimension, day, branch, group key): sales count, the five sums as q, x, and lkey (zero-padded rank, entity, label: MAX(lkey) is the label).
+--   sales_day_group     one row per (dimension, day, branch, group key): sales count, the five sums as q, x, rk and ent (the rank sale id, a voided one offset by 2^40, and its entity id; no label is stored: MAX(rk) is the slot, its sale names the label).
 --   sales_day_product   one row per (day, branch, product key): quantity, line sales and cost as q, units, missing costs, sales, x, first line (n0k, MIN) and last name (nlk, MAX).
 --   sales_day_remainder the exact remainder in [0, 1) of every value that is not whole at 4 places: section 0 money, 1..4 groups, 5 products; rd / rn when rd fits 31 bits, else rx text.
 --   sales_day_row       the finished period row of a day per branch and for all branches (branch_key -1).
@@ -53,7 +53,8 @@ CREATE TABLE sales_day_group (
   md INTEGER NOT NULL,
   rf INTEGER NOT NULL,
   x INTEGER NOT NULL,
-  lkey TEXT NOT NULL
+  rk INTEGER NOT NULL,
+  ent INTEGER
 );
 
 CREATE UNIQUE INDEX sd_group_day ON sales_day_group (dim, business_date, branch_key, gkey);

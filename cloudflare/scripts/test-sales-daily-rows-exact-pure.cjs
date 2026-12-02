@@ -62,7 +62,7 @@ function makeDays(seed, dayCount) {
       const money = {}
       for (const key of A.REPORT_EXACT_KEYS) money[key] = valueText(next)
       const counts = Object.fromEntries(P.COUNT_KEYS.map((key) => [key, Math.floor(next() * 40)]))
-      const slot = (id) => [id, pick(LABELS), next() < 0.3 ? null : 1 + Math.floor(next() * 9)]
+      const slot = (id) => [id, next() < 0.3 ? null : 1 + Math.floor(next() * 9)]
       const groups = (keys, withCu) => Object.fromEntries(keys.map((key) => {
         const g = { t: 1 + Math.floor(next() * 12) }
         if (next() < 0.85) g.r = valueText(next)
@@ -90,7 +90,7 @@ function makeDays(seed, dayCount) {
 
 // ---- the database side: the production insert shape, one JSON parameter per table --------------------------------------------------------------------------
 const TABLES = { money: 'rm_money', group: 'rm_group', product: 'rm_product', rem: 'rm_rem', dayrow: 'rm_dayrow' }
-const columnType = (kind, name) => (name === 'business_date' || name === 'gkey' || name === 'pkey' || name === 'skey' || name === 'field' || name === 'rx' || name === 'lkey' || name === 'n0k' || name === 'nlk' ? 'TEXT'
+const columnType = (kind, name) => (name === 'business_date' || name === 'gkey' || name === 'pkey' || name === 'skey' || name === 'field' || name === 'rx' || name === 'n0k' || name === 'nlk' ? 'TEXT'
   : kind === 'dayrow' && name !== 'business_date' && name !== 'branch_key' && name !== 'cost_complete' ? 'REAL' : 'INTEGER')
 function openDb() {
   const db = new DatabaseSync(':memory:')
@@ -182,7 +182,7 @@ const MUTANTS = [
   ['M1 remainders dropped', (t) => t.replace('if (rem) out.rem.push(', 'if (false as boolean) out.rem.push(')],
   ['M2 floor toward zero for a negative value', (t) => t.replace('if (scaled % d !== 0n && scaled < 0n) q -= 1n', '')],
   ['M3 a product row keyed without its branch', (t) => t.replace('out.product.push([day, branch, pkey,', 'out.product.push([day, 0, pkey,')],
-  ['M4a a group label without the voided rule (rank has no offset)', (t) => t.replace('2 ** 40 + group.v[0]', 'group.v[0]')],
+  ['M4a a group label without the voided rule (rank has no offset)', (t) => t.replace('SALES_DAILY_VOID_RANK_OFFSET + group.v[0]', 'group.v[0]')],
   ['M4b a group label taken from the live sale before the voided one', (t) => t.replace('const slot = group.v ?? group.s', 'const slot = group.s ?? group.v')],
 ]
 for (const [name, edit] of MUTANTS) {

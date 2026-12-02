@@ -1,6 +1,6 @@
 {
- "version": 12,
- "aggregate": "cb5c36334a5f21d3f8ce",
+ "version": 13,
+ "aggregate": "cb9fe0de330b9c5cb0e9",
  "history": [
   {
    "version": 1,
@@ -49,6 +49,10 @@
   {
    "version": 12,
    "aggregate": "cb5c36334a5f21d3f8ce"
+  },
+  {
+   "version": 13,
+   "aggregate": "cb9fe0de330b9c5cb0e9"
   }
  ],
  "files": {
@@ -669,6 +673,24 @@
     "ExportDeclaration #280": "19aef09b15b02b2ac6ec"
    }
   },
+  "src/lib/salesDailyKernel.ts": {
+   "imports": "05c760cece21f21223ef",
+   "decls": {
+    "const OWN_REFUSAL": "76956d187ccb74a68bd6",
+    "const TRANSIENT": "1d84688a6a90bcd4511e",
+    "const DAY_MS": "936588bf0605f833d8ba",
+    "const EMPTY": "521ab5413e4fc03108c8",
+    "const UNSTORABLE": "4bca7c0c6ef96ebe00cf",
+    "function runsOf": "518822853e97050b81a2",
+    "function countD1Calls": "fc27fb01526b02d9e595",
+    "const rowsOf": "12ce5322bd91349eb7f0",
+    "function readRun": "ab5d5b389d5cf5a4e37e",
+    "function computeRun": "925c7f874322dfab123b",
+    "function computeDays": "c2988e4084dad42d2bb2",
+    "const KERNEL": "de0f3199ecab67916d39",
+    "function getSalesDailyKernel": "34c605a2247fa69d8a5d"
+   }
+  },
   "src/lib/salesDailyPayload.ts": {
    "imports": "bbf285b90ef62aa809aa",
    "decls": {
@@ -681,11 +703,11 @@
     "const isRawCustomer": "5bab8f5ac4327bb790cf",
     "const sumOf": "a587a37e0a4aa0f6d527",
     "const textOf": "07ba7e7983dbc4c5a0ab",
-    "function dayPayloadsFromSnapshot": "de9782b474d45fe8fd17",
+    "function dayPayloadsFromSnapshot": "b411b3d20e3469f13625",
     "class TextSum": "1550f4dad19c9ea5977d",
     "const intOf": "df14d1d8084728fad3ae",
-    "const slotOf": "c961ac911a325d421f43",
-    "function foldStoredDays": "7f7a8769b421dbad8f69",
+    "const slotOf": "516d0ca57e5f38ddd627",
+    "function foldStoredDays": "c75d433b77ab095defe6",
     "function bucketOf": "501c2b200d09d7fe5b78",
     "const snapshotOf": "592923d2b8a462bc9b67",
     "function storedTotals": "5cd44ba5997ef0624fba",
@@ -699,6 +721,28 @@
     "function storedProductSalesReport": "93e19cfe388fdb840f65"
    }
   },
+  "src/lib/salesDailyRowStore.ts": {
+   "imports": "9bf1cc101e8bcd5f64d6",
+   "decls": {
+    "const SALES_DAY_ROW_TABLES": "38c8a1328649e07da047",
+    "const KINDS": "bf6079f62b8bf0b99072",
+    "const SALES_DAY_COMMIT_STATEMENTS_MAX": "deabf08257e95ce20c16",
+    "const GUARD": "952328274de688376904",
+    "const GROUP_DIMENSIONS": "7b07c364276b40a12453",
+    "const SALES_DAY_ROWS_READABLE_SQL": "12d42eade262c9646089",
+    "function assertStorable": "d89633a18a368fc7e001",
+    "const deleteStatements": "65b527832f47499052fd",
+    "const INSERT_INTO": "2ef58026292676a91554",
+    "function insertStatement": "2405f527f084ae6cd457",
+    "function salesDailyCommitStatements": "2d87ed82dfb9fd9cf3a3",
+    "const WIDTH": "eda6d6da010413bab256",
+    "const columnOf": "b7f5d512dc76223da7cd",
+    "const dayFilter": "9e08d537a8821eb1de57",
+    "function salesDailyStoredRowsStatement": "da1de719f8c45068dfd4",
+    "const canonical": "a3de618fd61f4c62a5e7",
+    "function salesDailyStoredRowsDiffer": "2b83d27fa8891764ae39"
+   }
+  },
   "src/lib/salesDailyRows.ts": {
    "imports": "95b2cacd0f7fd5b4538c",
    "decls": {
@@ -706,23 +750,24 @@
     "const SALES_DAILY_REMAINDER_RD_MAX": "4735731eaad72f0c0e3e",
     "const SALES_DAILY_Q_OVERFLOW": "4144001001e82fc19f0d",
     "const SALES_DAILY_ALL_BRANCHES": "dff459c87d7b06c02681",
+    "const SALES_DAILY_VOID_RANK_OFFSET": "7eb36802a378dcd3649f",
     "const SALES_DAILY_REMAINDER_SECTION": "a68a7d3541bf6b9b5445",
     "const GROUP_FIELDS": "313d6ece40e472b3c53f",
     "const PRODUCT_FIELDS": "ad53a139b9b425d2f40b",
     "const SALES_DAILY_PERIOD_FIELDS": "e354b360b57f676b5c9a",
-    "const SALES_DAILY_ROW_COLUMNS": "72613a7689eefcf577b5",
+    "const SALES_DAILY_ROW_COLUMNS": "458c53d3e37e336b7214",
     "function gcd": "bd57617a51aea6733e7b",
     "function splitSalesDailyFraction": "de57c46423eb61076794",
     "const pad": "3410178ddd83acdd936a",
     "const intOf": "df14d1d8084728fad3ae",
-    "function salesDailyRowsFromPayload": "d7db0b57c0f9da94fe95"
+    "function salesDailyRowsFromPayload": "f68b8f54665a0bf39a15"
    }
   },
   "src/lib/salesDailyTotals.ts": {
    "imports": "ddbb1aad1044e3da0b79",
    "decls": {
     "const SALES_DAILY_SWITCH": "20bc7a43ec6fa430f24a",
-    "const SALES_DAILY_KERNEL_VERSION": "fff2efc6082c00c62a7a",
+    "const SALES_DAILY_KERNEL_VERSION": "1df2e8a7a71288e2e1c9",
     "const SALES_DAILY_PAYLOAD_VERSION": "054cea0f7338ae2977dc",
     "const SALES_DAILY_COVERAGE_KEY": "86f292c8431c54431371",
     "const SALES_DAILY_QUARANTINE_KEY": "f0c5320628edd96f8d89",
