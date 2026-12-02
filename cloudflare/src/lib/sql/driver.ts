@@ -1,0 +1,65 @@
+import { SqlError } from './errors'
+
+export type SqlValue = null | number | string | Uint8Array
+
+/** Positional only: `@name` to `?N` stays in D1Compat. */
+export interface Stmt {
+  sql: string
+  args: SqlValue[]
+}
+
+export interface StmtMeta {
+  rowsRead: number | null
+  rowsWritten: number | null
+  durationMs: number | null
+  /** D1 includes trigger-written rows (`changesCountTriggers: true`); SQLite and libSQL count the statement's own rows. Callers ask only "did the target row change". */
+  changes: number
+  changesCountTriggers: boolean
+  lastRowId: number | null
+  servedBy: string
+}
+
+export interface StmtResult<R = Record<string, unknown>> {
+  rows: R[]
+  meta: StmtMeta
+}
+
+export interface SqlDriver {
+  readonly kind: 'd1' | 'libsql'
+  /** Per-statement outcome, never atomic: a failing statement rejects only itself. */
+  independent(stmts: Stmt[]): Promise<Array<StmtResult | SqlError>>
+  /** All or nothing. Throws a SqlError whose `stepIndex` is the failing statement. */
+  atomic(stmts: Stmt[]): Promise<StmtResult[]>
+}
+
+const refuse = (raw: string): never => {
+  throw new SqlError({ code: 'type', retryable: false, raw })
+}
+
+/** The edge rule: booleans become 0/1, integral bigints become numbers, everything unrepresentable is refused instead of being stored as something else. */
+export function toSqlValue(value: unknown): SqlValue {
+  if (value === null) return null
+  switch (typeof value) {
+    case 'string':
+      return value
+    case 'number':
+      return Number.isFinite(value) ? value : refuse('SQL_TYPE_ERROR: a non-finite number cannot be bound')
+    case 'boolean':
+      return value ? 1 : 0
+    case 'bigint':
+      return value >= BigInt(Number.MIN_SAFE_INTEGER) && value <= BigInt(Number.MAX_SAFE_INTEGER)
+        ? Number(value)
+        : refuse('SQL_TYPE_ERROR: a bigint outside the safe integer range cannot be bound exactly')
+    case 'undefined':
+      return refuse('SQL_TYPE_ERROR: undefined cannot be bound')
+    default:
+      if (value instanceof Uint8Array) return value
+      if (value instanceof ArrayBuffer) return new Uint8Array(value)
+      if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+      return refuse(`SQL_TYPE_ERROR: a ${Object.prototype.toString.call(value)} cannot be bound`)
+  }
+}
+
+export function stmt(sql: string, args: readonly unknown[] = []): Stmt {
+  return { sql, args: args.map(toSqlValue) }
+}
