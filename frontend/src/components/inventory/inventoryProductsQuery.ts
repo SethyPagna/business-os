@@ -16,6 +16,7 @@
 // stays unscoped, which is also why /api/inventory/stats takes no dates.
 
 import { continuousRangeParams } from '../../utils/continuousRangeParams.ts'
+import { salesFiguresParam } from './config/inventoryTableColumns.ts'
 
 export type InventoryProductsSearchRange = {
   startDate?: string
@@ -34,6 +35,7 @@ export type InventoryProductsSearchParams = {
   endDate?: string
   createdFrom?: string
   createdTo?: string
+  salesFigures?: 1
 }
 
 export function buildInventoryProductsSearchParams({
@@ -43,6 +45,7 @@ export function buildInventoryProductsSearchParams({
   page,
   pageSize,
   range,
+  salesFigures,
 }: {
   branchFilter: string
   query: string
@@ -50,6 +53,8 @@ export function buildInventoryProductsSearchParams({
   page: number
   pageSize: number
   range: InventoryProductsSearchRange
+  /** True only while a sales-figure column is shown; the date window then matters, and only then. */
+  salesFigures: boolean
 }): InventoryProductsSearchParams {
   const branchId = Number.parseInt(branchFilter, 10)
   const params: InventoryProductsSearchParams = {
@@ -62,6 +67,8 @@ export function buildInventoryProductsSearchParams({
   // Each bound is sent on its own: a half-open range ("everything since the
   // 1st") is a real answer, and dropping it because the other end is blank
   // would silently widen the window back to all time.
-  Object.assign(params, continuousRangeParams(range))
+  // The window scopes only the sales figures (stock is "right now"), so without them it is not sent.
+  if (salesFigures) Object.assign(params, continuousRangeParams(range))
+  Object.assign(params, salesFiguresParam(salesFigures))
   return params
 }
