@@ -23,30 +23,43 @@ function load(rel, overrides = {}, sourcePath) {
 const metrics = load('lib/requestMetrics.ts')
 const planTier = load('lib/planTier.ts')
 const readBudget = load('lib/readBudget.ts')
-const counting = load('lib/readBudgetCount.ts', { './requestMetrics': metrics, './planTier': planTier, './readBudget': readBudget }, process.env.READ_BUDGET_COUNT_SOURCE)
+// The counter's default switch access is the real store; the tests hand it their own (a fake clock, a state they set), so the store is stubbed out of the load.
+const counting = load('lib/readBudgetCount.ts', { './requestMetrics': metrics, './planTier': planTier, './readBudget': readBudget, './readSwitches': { readSwitchState: async () => ({ state: 'off' }), switchHeaderValue: () => null } }, process.env.READ_BUDGET_COUNT_SOURCE)
+// A switch memo with a clock: `state` is what the stored row says, `memoMs` how long an isolate trusts what it read, `reads` the statements the counter paid for.
+function fakeSwitches(clock, state = 'shadow', memoMs = 15_000) {
+  const sw = { state, readAt: -Infinity, reads: 0, learned: null }
+  sw.fresh = () => clock() - sw.readAt < memoMs
+  sw.read = async () => { if (!sw.fresh()) { sw.reads += 1; sw.readAt = clock(); sw.learned = sw.state } return { state: sw.learned } }
+  sw.consult = () => { sw.readAt = clock(); sw.learned = sw.state }
+  sw.consult()
+  return sw
+}
+const shadowCounter = (clock = () => DAY1, extra = {}) => counting.createGovernorCounter({ now: clock, switches: fakeSwitches(clock), startMode: 'shadow', ...extra })
 const FREE_ENV = { PLAN_TIER: 'free' }
 const FREE = planTier.PLAN_LIMITS_BY_TIER.free
 
 function world() {
   const sqlite = new DatabaseSync(':memory:')
   sqlite.exec('CREATE TABLE quota_usage (resource TEXT NOT NULL, window_key TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0, updated_at TEXT, PRIMARY KEY (resource, window_key))')
-  sqlite.exec('CREATE TABLE system_flags (key TEXT PRIMARY KEY, value TEXT)')
   const fake = { calls: 0, failNext: 0, statements: [] }
   fake.DB = {
-    prepare(sql) { return { bind: (...values) => ({ sql, values }) } },
-    async batch(statements) {
-      fake.calls += 1
-      if (fake.failNext > 0) { fake.failNext -= 1; throw new Error('D1_ERROR: synthetic') }
-      return statements.map(({ sql, values }) => {
-        fake.statements.push(sql)
-        const results = sqlite.prepare(sql).all(...values)
-        return { results, meta: { rows_read: sql.startsWith('SELECT') ? 1 : 0, rows_written: sql.startsWith('INSERT') ? 2 : 0 } }
-      })
+    prepare(sql) {
+      return {
+        bind: (...values) => ({
+          async all() {
+            fake.calls += 1
+            if (fake.failNext > 0) { fake.failNext -= 1; throw new Error('D1_ERROR: synthetic') }
+            fake.statements.push(sql)
+            const results = sqlite.prepare(sql).all(...values)
+            if (sql.startsWith('SELECT')) await new Promise((resolve) => setImmediate(resolve))
+            return { results, meta: { rows_read: sql.startsWith('SELECT') ? results.length : 0, rows_written: sql.startsWith('INSERT') ? 2 : 0 } }
+          },
+        }),
+      }
     },
   }
   fake.used = (resource, day) => sqlite.prepare('SELECT used FROM quota_usage WHERE resource = ? AND window_key = ?').get(resource, day)?.used
   fake.rows = () => sqlite.prepare('SELECT resource, window_key, used FROM quota_usage ORDER BY 1, 2').all()
-  fake.setFlag = (value) => sqlite.prepare('INSERT OR REPLACE INTO system_flags (key, value) VALUES (?, ?)').run('governor_mode', value)
   return fake
 }
 
@@ -63,14 +76,14 @@ function check(name, fn) { tests.push({ name, fn }) }
 const DAY1 = Date.parse('2026-12-01T10:00:00Z')
 
 check('counts come from D1 meta rows, not from statement counts: 40 statements reading 1,000 rows count 1,000', () => {
-  const counter = counting.createGovernorCounter({ now: () => DAY1 })
+  const counter = shadowCounter()
   counter.onSealed(sealedRequest(1000, 7, 1, 40), FREE_ENV)
   assert.deepEqual(counter.pending(), { read: 1000, written: 7 })
 })
 
 check('one upsert flush adds exactly the pending rows to today and returns the new totals; a second flush adds, never replaces', async () => {
   const w = world()
-  const counter = counting.createGovernorCounter({ now: () => DAY1 })
+  const counter = shadowCounter()
   counter.note(25_000, 90)
   await counter.flush(w)
   assert.equal(w.used('d1_rows_read', '2026-12-01'), 25_000)
@@ -79,13 +92,13 @@ check('one upsert flush adds exactly the pending rows to today and returns the n
   assert.equal(w.statements.filter((sql) => sql.startsWith('INSERT')).length, 1, 'one upsert statement for both counters')
   counter.note(5, 1)
   await counter.flush(w)
-  assert.equal(w.used('d1_rows_read', '2026-12-01'), 25_000 + 5 + 1, 'the 5 counted rows plus the one row the first flush read for the mode')
+  assert.equal(w.used('d1_rows_read', '2026-12-01'), 25_000 + 5, 'the 5 counted rows; the flush is one statement and reads no mode row')
 })
 
 check('two isolates flushing at once lose nothing', async () => {
   const w = world()
-  const a = counting.createGovernorCounter({ now: () => DAY1 })
-  const b = counting.createGovernorCounter({ now: () => DAY1 })
+  const a = shadowCounter()
+  const b = shadowCounter()
   a.note(30_000, 10)
   b.note(7_000, 3)
   await Promise.all([a.flush(w), b.flush(w)])
@@ -96,7 +109,7 @@ check('two isolates flushing at once lose nothing', async () => {
 
 check('the flush is due by rows or by time, and never without room: 0 calls, 46 calls on Free, a flush already running', () => {
   let clock = DAY1
-  const counter = counting.createGovernorCounter({ now: () => clock })
+  const counter = shadowCounter(() => clock)
   counter.note(10, 1)
   assert.equal(counter.flushDue(FREE, 3), false, 'few rows, not yet 60 s')
   clock += FREE.governorFlushSeconds * 1000
@@ -104,14 +117,14 @@ check('the flush is due by rows or by time, and never without room: 0 calls, 46 
   assert.equal(counter.flushDue(FREE, 0), false, 'a request with no D1 call of its own adds none')
   assert.equal(counter.flushDue(FREE, FREE.governorFlushMaxCalls), true, 'the 45th call still leaves room')
   assert.equal(counter.flushDue(FREE, FREE.governorFlushMaxCalls + 1), false, 'the 46th does not')
-  const fresh = counting.createGovernorCounter({ now: () => DAY1 })
+  const fresh = shadowCounter()
   fresh.note(FREE.governorFlushRows, 0)
   assert.equal(fresh.flushDue(FREE, 2), true, 'by rows')
 })
 
 check('a request at the call ceiling skips the flush through the seal listener and its rows survive for the next request', async () => {
   const w = world()
-  const counter = counting.createGovernorCounter({ now: () => DAY1 })
+  const counter = shadowCounter()
   const queued = []
   counter.onSealed(sealedRequest(FREE.governorFlushRows + 5, 2, FREE.governorFlushMaxCalls + 1), { ...FREE_ENV, ...w }, (promise) => queued.push(promise))
   assert.equal(queued.length, 0)
@@ -125,7 +138,7 @@ check('a request at the call ceiling skips the flush through the seal listener a
 check('a failed flush is swallowed, keeps its delta, and the retry adds it once', async () => {
   const w = world()
   const logs = []
-  const counter = counting.createGovernorCounter({ now: () => DAY1, log: (message) => logs.push(message) })
+  const counter = shadowCounter(() => DAY1, { log: (message) => logs.push(message) })
   counter.note(500, 5)
   w.failNext = 1
   await counter.flush(w)
@@ -140,20 +153,20 @@ check('a failed flush is swallowed, keeps its delta, and the retry adds it once'
 check('the UTC rollover starts a new row and an isolate does not carry yesterday as today', async () => {
   const w = world()
   let clock = Date.parse('2026-12-01T23:59:59.999Z')
-  const counter = counting.createGovernorCounter({ now: () => clock })
+  const counter = shadowCounter(() => clock)
   counter.note(100, 1)
   await counter.flush(w)
-  assert.equal(counter.usage().read, 100 + 1, 'the 100 counted rows plus the mode row the flush read, still pending')
+  assert.equal(counter.usage().read, 100, 'the 100 counted rows; the flush itself read none')
   clock = Date.parse('2026-12-02T00:00:00.000Z')
   assert.equal(counter.usage(), null, 'a day-old memo is not today')
   counter.note(40, 1)
   await counter.flush(w)
   assert.equal(w.used('d1_rows_read', '2026-12-01'), 100)
-  assert.equal(w.used('d1_rows_read', '2026-12-02'), 40 + 1, 'the new day starts from its own counted rows (plus the previous flush cost)')
+  assert.equal(w.used('d1_rows_read', '2026-12-02'), 40, 'the new day starts from its own counted rows')
 })
 
 check('a runBackground job counts: its rows reach the pending count through the seal listener', async () => {
-  const counter = counting.createGovernorCounter({ now: () => DAY1 })
+  const counter = shadowCounter()
   const remove = metrics.addSealListener(counter.onSealed)
   try {
     const hook = globalThis[Symbol.for(metrics.REQUEST_METRICS_HOOK_KEY)]
@@ -162,37 +175,85 @@ check('a runBackground job counts: its rows reach the pending count through the 
   } finally { remove() }
 })
 
-check('the stored mode is read by the flush: unset, junk and unreadable are observe; off stops counting and flushing; enforce is enforce', async () => {
-  assert.equal(counting.parseGovernorMode(undefined), 'observe')
-  assert.equal(counting.parseGovernorMode('ON'), 'observe')
-  assert.equal(counting.parseGovernorMode('off'), 'off')
-  assert.equal(counting.parseGovernorMode('enforce'), 'enforce')
+check('switch off (also never learned): no count, no flush, no statement, no zone refresh, whatever the request metrics say', async () => {
   const w = world()
-  const counter = counting.createGovernorCounter({ now: () => DAY1 })
-  counter.note(10, 1)
-  await counter.flush(w)
-  assert.equal(counter.mode(), 'observe')
-  w.setFlag('off')
-  counter.note(10, 1)
-  await counter.flush(w)
-  assert.equal(counter.mode(), 'off')
-  const pendingOff = counter.pending()
-  counter.note(99, 9)
-  assert.deepEqual(counter.pending(), pendingOff, 'off counts nothing')
+  let clock = DAY1
+  const sw = fakeSwitches(() => clock, 'off')
+  const counter = counting.createGovernorCounter({ now: () => clock, switches: sw })
+  const queued = []
+  counter.onSealed(sealedRequest(FREE.governorFlushRows * 3, 50, 2), { ...FREE_ENV, ...w }, (promise) => queued.push(promise))
+  assert.deepEqual(counter.pending(), { read: 0, written: 0 }, 'off counts nothing')
   assert.equal(counter.flushDue(FREE, 2), false, 'off never flushes')
-  const callsOff = w.calls
-  await counter.flush(w)
-  w.setFlag('enforce')
-  counter.reset()
-  counter.note(5, 1)
-  await counter.flush(w)
-  assert.equal(counter.mode(), 'enforce')
-  assert.ok(w.calls > callsOff)
+  assert.equal(counter.refreshDue(FREE, 2), false, 'off never refreshes the zone memory')
+  clock += 10 * 60_000
+  assert.equal(await counter.followMode(FREE_ENV), 'off')
+  assert.equal(queued.length, 0)
+  assert.equal(w.calls, 0, 'zero statements')
+  assert.equal(sw.reads, 0, 'an off isolate never asks the switch store for a read of its own')
+  assert.deepEqual(w.rows(), [], 'zero quota_usage rows')
+  const never = counting.createGovernorCounter({ now: () => clock, switches: { fresh: () => false, read: async () => { throw new Error('must not be asked') } } })
+  assert.equal(await never.followMode(FREE_ENV), 'off')
+  never.note(99, 9)
+  assert.equal(never.mode(), 'off')
+  assert.deepEqual(never.pending(), { read: 0, written: 0 })
+})
+
+check('the mode follows a flip in both directions within the switch memo time: off -> shadow -> off -> on, fake clock, no statement of the counter\'s own', async () => {
+  let clock = DAY1
+  const sw = fakeSwitches(() => clock, 'off', 15_000)
+  const counter = counting.createGovernorCounter({ now: () => clock, switches: sw })
+  assert.equal(await counter.followMode(FREE_ENV), 'off')
+  sw.state = 'shadow'
+  clock += 14_000
+  assert.equal(await counter.followMode(FREE_ENV), 'off', 'inside the memo time the old answer stands')
+  sw.consult()
+  assert.equal(await counter.followMode(FREE_ENV), 'shadow', 'some other feature refreshed the memo: the flip arrives with it, and the read cost no statement')
+  assert.equal(sw.reads, 0)
+  counter.note(10, 1)
+  assert.deepEqual(counter.pending(), { read: 10, written: 1 })
+  sw.state = 'off'
+  clock += 16_000
+  assert.equal(await counter.followMode(FREE_ENV), 'off', 'an active isolate refreshes a stale memo through the store and follows the flip to off')
+  assert.equal(sw.reads, 1)
+  counter.note(99, 9)
+  assert.deepEqual(counter.pending(), { read: 10, written: 1 }, 'rows met while the switch reads off are not counted')
+  clock += 2 * FREE.governorFlushSeconds * 1000
+  assert.equal(counter.flushDue(FREE, 2), false, 'rows counted before the flip are not flushed once the switch reads off: off runs no statement')
+  sw.state = 'on'
+  sw.consult()
+  assert.equal(await counter.followMode(FREE_ENV), 'on')
+  counter.note(5, 0)
+  assert.deepEqual(counter.pending(), { read: 15, written: 1 })
+  const sticky = counting.createGovernorCounter({ now: () => clock, switches: fakeSwitches(() => clock, 'shadow', 15_000) })
+  assert.equal(await sticky.followMode(FREE_ENV), 'shadow')
+  clock += 60_000
+  sticky.note(1, 1)
+  assert.deepEqual(sticky.pending(), { read: 1, written: 1 }, 'between two follows a stale memo keeps the mode last learned')
+})
+
+check('zone memory: refreshed on a request that made a D1 call, at most once per refresh period, one statement, never beside a flush that landed meanwhile', async () => {
+  const w = world()
+  let clock = DAY1
+  const counter = shadowCounter(() => clock)
+  assert.equal(counter.refreshDue(FREE, 0), false, 'a request with no D1 call of its own adds none')
+  assert.equal(counter.refreshDue(FREE, FREE.governorFlushMaxCalls + 1), false, 'no room under the call ceiling')
+  assert.equal(counter.refreshDue(FREE, 2), true, 'nothing learned yet')
+  await counter.refreshUsage(w)
+  assert.equal(w.calls, 1)
+  assert.equal(counter.refreshDue(FREE, 2), false, 'fresh for the refresh period')
+  clock += FREE.governorZoneRefreshSeconds * 1000
+  assert.equal(counter.refreshDue(FREE, 2), true)
+  const racing = shadowCounter(() => clock)
+  racing.note(500, 5)
+  const pending = racing.refreshUsage(w)
+  await racing.flush(w)
+  await pending
+  assert.equal(racing.usage().read, 500, 'the refresh that began before the flush is dropped; the flush figure stands')
 })
 
 check('the governor reading of an isolate follows today\'s memo plus its pending rows', async () => {
   const w = world()
-  const counter = counting.createGovernorCounter({ now: () => DAY1 })
+  const counter = shadowCounter()
   assert.equal(counter.reading(FREE_ENV), null)
   counter.note(4_300_000, 10)
   await counter.flush(w)

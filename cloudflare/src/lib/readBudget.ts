@@ -3,7 +3,8 @@
 import type { PlanLimits } from './planTier'
 
 export type GovernorZone = 'green' | 'amber' | 'red' | 'black'
-export type GovernorMode = 'off' | 'observe' | 'enforce'
+/** The read switch `governor`: off does nothing, shadow observes (counts, never refuses), on enforces. */
+export type GovernorMode = 'off' | 'shadow' | 'on'
 
 export const GOVERNOR_ZONES: readonly GovernorZone[] = ['green', 'amber', 'red', 'black']
 
