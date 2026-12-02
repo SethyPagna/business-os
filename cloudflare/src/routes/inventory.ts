@@ -950,86 +950,20 @@ app.get('/summary', async (c) => {
   return c.json(items)
 })
 
-// Sales-minus-returns financial join, scoped to a branch when the caller
-// filtered by one (mirrors appendInventoryProductFilters's own branch
-// scoping so the two join consistently on the same @branchId param).
-//
-// The arithmetic itself is lib/productSalesLedger.ts's -- this used to be a
-// fourth hand-copied copy of it. The join is exposed as `fin`, which carries
-// BOTH readings of the same population: net-of-returns (revenue_usd/cogs_usd),
-// and gross-of-returns (gross_revenue_usd/gross_cogs_usd) for the stat cards,
-// which the owner keeps gross with refunds reported separately (Z10).
-function buildInventoryFinancialJoinSql(branchScoped: boolean): string {
-  return `
-    LEFT JOIN (${buildProductSalesLedgerSql({ branchScoped })}) fin ON fin.product_id = p.id
-  `
-}
-
-// GET /stats -- previously ignored every filter param the Inventory page
-// sends (branchId, search, brand, stockState, groupState, initial) and
-// always returned an unfiltered, differently-shaped totals row, so the
-// stat cards never matched what the filtered product table below them
-// was showing (and didn't even use the field names
-// frontend/src/components/inventory/Inventory.tsx actually reads --
-// total_products/in_stock/low_stock/out_of_stock/net_sold_qty/revenue_usd/
-// cogs_usd/store_discount_usd/membership_discount_usd, confirmed by
-// reading that component). Ported from backend/src/routes/inventory.ts's
-// GET /stats + getFilteredInventoryStats, reusing this file's own
-// appendInventoryProductFilters (same filter logic /products/search
-// already applies) plus the financial join above. Always runs the same
-// query now -- with no filters applied it's equivalent to the old
-// unfiltered totals, just under the field names the frontend expects.
+// GET /stats -- the stock counts and stock value of the filtered product set
+// (the same filters /products/search applies). It carries no sales figures:
+// the stats strip's money comes from the sales kernel and the returns report.
 app.get('/stats', async (c) => {
   const query = c.req.query() as InventoryFilterQuery
   const lowStock = await loadLowStockConfig(c.env)
   const { where, joins, params, stockExpr } = appendInventoryProductFilters(query, lowStock)
   const joinSql = joins.join('\n')
   const whereSql = `WHERE ${where.join(' AND ')}`
-  const branchScoped = Number.isFinite(Number(params.branchId))
-  const financialJoinSql = buildInventoryFinancialJoinSql(branchScoped)
   const db = getDb(c.env)
 
-  // total_products/in_stock/low_stock/out_of_stock are family-aware (see
-  // familyStockStats.ts) so they agree with the family-grouped pagination
-  // total shown on the product list below these stat cards -- previously
-  // this counted every variant row (and group-header placeholder rows)
-  // individually, which overcounted vs. the listing whenever grouped
-  // products existed. net_sold_qty/revenue/cogs/discounts stay summed
-  // per-row (unchanged) since those are real per-variant transaction
-  // totals, not a "how many products" count.
-  const [familyStats, financialRow] = await Promise.all([
-    getFamilyStockStats({ db, lowStock, joinSql, whereSql, params, qtyExpr: stockExpr }),
-    db.prepare(`
-      SELECT
-        COALESCE(SUM(COALESCE(fin.qty_sold, 0)), 0) AS net_sold_qty,
-        COALESCE(SUM(COALESCE(fin.store_discount_usd, 0)), 0) AS store_discount_usd,
-        COALESCE(SUM(COALESCE(fin.store_discount_khr, 0)), 0) AS store_discount_khr,
-        COALESCE(SUM(COALESCE(fin.membership_discount_usd, 0)), 0) AS membership_discount_usd,
-        COALESCE(SUM(COALESCE(fin.membership_discount_khr, 0)), 0) AS membership_discount_khr,
-        -- Z10 (user, Aug 29 -- "follow dashboard, keeps them separate"):
-        -- Revenue and COGS are GROSS here (before refunds / returned COGS),
-        -- exactly like the Dashboard's salesAnalytics kernel (revenue_usd =
-        -- gross_sales - discounts; cost_usd = SUM(cost*qty), neither adjusted
-        -- for returns). Refunds stay in the Returns card (returnStats), so the
-        -- Branch "Revenue" now agrees with the Dashboard's for the same set of
-        -- sales instead of being quietly net-of-refunds. net_sold_qty keeps
-        -- its return subtraction -- it is a units metric, not revenue.
-        --
-        -- gross_* comes off the SAME ledger as the net columns the product
-        -- list shows, so "gross" and "net" are two readings of one population
-        -- rather than two hand-copied joins that can drift apart.
-        COALESCE(SUM(COALESCE(fin.gross_revenue_usd, 0)), 0) AS revenue_usd,
-        COALESCE(SUM(COALESCE(fin.gross_revenue_khr, 0)), 0) AS revenue_khr,
-        COALESCE(SUM(COALESCE(fin.gross_cogs_usd, 0)), 0) AS cogs_usd,
-        COALESCE(SUM(COALESCE(fin.gross_cogs_khr, 0)), 0) AS cogs_khr,
-        COALESCE(SUM(COALESCE(fin.cogs_unknown_lines, 0)), 0) AS cogs_unknown_lines
-      FROM products p
-      ${joinSql}
-      ${financialJoinSql}
-      ${whereSql}
-    `).get<Record<string, number>>(params),
-  ])
-  const row = financialRow || {}
+  // Family-aware (see familyStockStats.ts) so the counts agree with the
+  // family-grouped pagination total of the product list below the stat cards.
+  const familyStats = await getFamilyStockStats({ db, lowStock, joinSql, whereSql, params, qtyExpr: stockExpr })
 
   return c.json({
     item: {
@@ -1043,16 +977,6 @@ app.get('/stats', async (c) => {
       stock_value_khr: familyStats.stock_value_khr,
       stock_value_unknown_products: familyStats.stock_value_unknown_products,
       stock_value_unknown_quantity: familyStats.stock_value_unknown_quantity,
-      net_sold_qty: Number(row.net_sold_qty || 0),
-      store_discount_usd: Number(row.store_discount_usd || 0),
-      store_discount_khr: Number(row.store_discount_khr || 0),
-      membership_discount_usd: Number(row.membership_discount_usd || 0),
-      membership_discount_khr: Number(row.membership_discount_khr || 0),
-      revenue_usd: Number(row.revenue_usd || 0),
-      revenue_khr: Number(row.revenue_khr || 0),
-      cogs_usd: Number(row.cogs_usd || 0),
-      cogs_khr: Number(row.cogs_khr || 0),
-      cogs_unknown_lines: Number(row.cogs_unknown_lines || 0),
       // Back-compat aliases for the unfiltered shape above, so existing
       // callers reading product_count/low_stock_count/out_of_stock_count
       // keep working whether or not a filter was applied.

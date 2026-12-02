@@ -492,8 +492,8 @@ async function main() {
 
   // ---- one implementation, not five ---------------------------------------
   const inventorySource = fs.readFileSync(path.join(srcRoot, 'routes/inventory.ts'), 'utf8')
-  assert.equal((inventorySource.match(/buildProductSalesLedgerSql\(/g) || []).length, 2,
-    'the stats financial join and the page metrics are the two surfaces that go through the one ledger builder')
+  assert.equal((inventorySource.match(/buildProductSalesLedgerSql\(/g) || []).length, 1,
+    'the page metrics are the one surface of the Inventory routes that goes through the ledger builder (GET /stats carries no sales figures)')
   assert.doesNotMatch(inventorySource, /return_to_stock = 1/,
     'the restock test is lib/returnsStock.ts\'s rule (RESTOCKED_RETURN_LINE), never a hand-written boolean')
   assert.doesNotMatch(inventorySource, /localDateAtOrAfter\('r\.created_at'\)/,

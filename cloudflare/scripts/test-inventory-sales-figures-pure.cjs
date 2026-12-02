@@ -51,6 +51,7 @@ const reader = (app) => ({ ...app.users.admin, role_code: 'employee', permission
 
 const SHAPES = ['', 'branchId=1', 'branchId=2', 'startDate=2026-09-05&endDate=2026-09-05', 'branchId=1&startDate=2026-09-05&endDate=2026-09-05', 'page=2&pageSize=2', 'pageSize=1',
   'query=serum', 'stockState=low', 'brand=Alpha', 'metadata=0', 'metadataOnly=1']
+const STATS_SHAPES = ['', 'branchId=1', 'branchId=2', 'startDate=2026-09-05&endDate=2026-09-05', 'branchId=1&startDate=2026-09-05&endDate=2026-09-05']
 const rowsOf = (route, json) => (route === 'bootstrap' ? [...json.products.items, ...json.items] : json.items)
 const without = (json, route) => {
   const copy = JSON.parse(JSON.stringify(json))
@@ -100,6 +101,7 @@ async function dumpAll(apps) {
           for (const param of ['salesFigures=1', '']) out[`${name}|${user}|${route}|${withParam(shape, param)}`] = await get(app, route, withParam(shape, param))
         }
       }
+      for (const shape of STATS_SHAPES) out[`${name}|${user}|stats|${shape}`] = await get(app, 'stats', shape)
       app.setUser(app.users.admin)
     }
   }
@@ -153,6 +155,30 @@ async function dumpAll(apps) {
     await app.get('/api/inventory/products/search?page=1&pageSize=20&salesFigures=1')
     check(`${name}: salesFigures=1 reads the ledger once`, app.since(mark).filter((sql) => /ledger AS \(/.test(sql)).length === 1)
   }
+
+  const STATS_KEYS = ['total_products', 'in_stock', 'healthy', 'low_stock', 'out_of_stock', 'stock_quantity', 'stock_value_usd', 'stock_value_khr',
+    'stock_value_unknown_products', 'stock_value_unknown_quantity', 'product_count', 'low_stock_count', 'out_of_stock_count']
+  const SCREEN_KEYS = ['total_products', 'in_stock', 'low_stock', 'out_of_stock', 'healthy', 'stock_value_usd']
+  const statsShapeKeys = async (app) => {
+    const bad = []
+    for (const shape of STATS_SHAPES) {
+      const item = (await get(app, 'stats', shape)).item
+      if (JSON.stringify(Object.keys(item).sort()) !== JSON.stringify([...STATS_KEYS].sort())) bad.push(`stats?${shape}`)
+      if (!SCREEN_KEYS.every((key) => Object.hasOwn(item, key))) bad.push(`stats?${shape} screen`)
+    }
+    return bad
+  }
+  for (const [name, app] of [['OFF', offApp], ['ON', onApp]]) {
+    check(`${name}: stats carries exactly the thirteen stock fields and no sales field (${STATS_SHAPES.length} shapes)`, (await statsShapeKeys(app)).length === 0)
+    const item = (await get(app, 'stats', '')).item
+    check(`${name}: stats counts are the hand-counted ones`, item.total_products === 4 && item.in_stock === 3 && item.out_of_stock === 1)
+    app.clearCaches()
+    const mark = app.mark()
+    await app.get('/api/inventory/stats')
+    check(`${name}: stats reads no sales table`, !app.since(mark).some((sql) => /sale_items|sales_ledger|ledger AS \(/.test(sql)))
+  }
+  const statsMutant = makeApp({ 'routes/inventory.ts': [['      in_stock: familyStats.in_stock,\n', '']] }, true)
+  check('mutant killed: the stats response loses a field the screen renders', (await statsShapeKeys(statsMutant)).length > 0)
 
   const MUTANTS = [
     ['the ledger runs and the keys are sent when the parameter is absent', { 'routes/inventory.ts': [['query.salesFigures === SALES_FIGURES_ON)', 'true)']] }],

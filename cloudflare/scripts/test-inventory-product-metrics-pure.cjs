@@ -241,11 +241,11 @@ async function main() {
   const inventorySource = fs.readFileSync(path.join(srcRoot, 'routes/inventory.ts'), 'utf8')
   assert.doesNotMatch(inventorySource, /NOT IN \('awaiting_payment', 'cancelled'\)/,
     'inventory row and sibling summary calculations must not exclude awaiting-payment sales')
-  assert.equal((inventorySource.match(/buildProductSalesLedgerSql\(/g) || []).length, 2,
-    'the page metrics and the stats financial join share ONE ledger, which is where the canonical recognition predicate lives')
+  assert.equal((inventorySource.match(/buildProductSalesLedgerSql\(/g) || []).length, 1,
+    'the page metrics are the only sales ledger of the Inventory routes (GET /stats carries none), which is where the canonical recognition predicate lives')
 
   const summaryStart = inventorySource.indexOf("app.get('/summary'")
-  const summarySource = inventorySource.slice(summaryStart, inventorySource.indexOf('// Sales-minus-returns financial join'))
+  const summarySource = inventorySource.slice(summaryStart, inventorySource.indexOf("app.get('/stats'"))
   assert.ok(summaryStart > 0 && summarySource.length > 500, 'the summary handler was found')
   assert.doesNotMatch(summarySource, /buildProductSalesLedgerSql|\bfin\b/,
     'GET /summary is the Supplier Return picker (stock, branch_stock and cost fields): it carries no all-time sales ledger')
