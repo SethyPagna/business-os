@@ -48,7 +48,7 @@ function extend(db) {
   // A product with an open count AND an older and a newer finished one, in both branches: the open count wins over the latest state, and the latest state is the newest done or issue item.
   const addSession = db.prepare("INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,revision,scope_json,started_at,updated_at,closed_at) VALUES(?,1,?,1,?,?,0,'{}','2026-10-19T01:00:00.000Z','2026-10-20T01:00:00.000Z',?)")
   const addItem = db.prepare("INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,reason,updated_by,updated_at) VALUES(?,?,?,'{}',4,'{}',?,?,?,2,?)")
-  for (const product of [920, 921, 922]) plain(product, `Open and done ${product}`)
+  for (const product of [920, 921, 922, 923, 924, 925]) plain(product, `Open and done ${product}`)
   for (const branch of [1, 2]) {
     addSession.run(`open${branch}`, branch, 'Open', 'open', null)
     addSession.run(`old${branch}`, branch, 'Old', 'closed', '2026-10-20T01:00:00.000Z')
@@ -61,7 +61,10 @@ function extend(db) {
       addItem.run('old1', 921, 1, 'done', 4, null, '2026-10-21T01:00:00.000Z')
       addItem.run('new1', 921, 1, 'issue', 1, 'short', '2026-11-21T01:00:00.000Z')
       addItem.run('new1', 922, 1, 'issue', 1, 'short', '2026-11-21T01:00:00.000Z')
-    }
+      // A finished item inside an open count is finished, not in progress; an unstarted item of a closed count is not in progress either.
+      addItem.run('open1', 923, 1, 'done', 4, null, '2026-11-21T01:00:00.000Z')
+      addItem.run('old1', 924, 1, 'unstarted', null, null, null)
+    } else addItem.run('new2', 925, 2, 'done', 4, null, '2026-11-21T01:00:00.000Z')
   }
   db.exec("DELETE FROM system_flags WHERE key='stock_transaction_permit'")
 }
@@ -151,11 +154,11 @@ async function main() {
     // The ranking key loses its case/padding fold: name twins that differ only in case or padding would rank apart.
     M2: ['familyPagination.ts', 'SELECT p.family_key, lower(trim(COALESCE(p.parent_name, p.name))) AS fn FROM ${opts.cohortRows} p ORDER BY fn', 'SELECT p.family_key, COALESCE(p.parent_name, p.name) AS fn FROM ${opts.cohortRows} p ORDER BY fn'],
     // The summary's check facts ignore the chosen branch.
-    M3: ['inventoryCheckProducts.ts', 'AND ${checkScopeSql(plan.branchId !== undefined)}),', 'AND ${checkScopeSql(false)}),'],
+    M3: ['inventoryCheckProducts.ts', 'WHERE ${checkScopeSql(branchScoped)}),', 'WHERE ${checkScopeSql(false)}),'],
     // The grouped page rows come back in the plain name order.
     M4: ['inventoryCheckProducts.ts', "ORDER BY ${grouped ? grouped.rankingOrder : familyOrder('family_name', 'family_num_sort')}", "ORDER BY ${familyOrder('family_name', 'family_num_sort')}"],
     // The summary reads the page rows' cohort only: the page's own family count instead of the whole cohort.
-    M5: ['inventoryCheckProducts.ts', 'const summaryColumns = `(SELECT COUNT(*) FROM cohort) AS total_variants', 'const summaryColumns = `(SELECT COUNT(*) FROM page_rows) AS total_variants'],
+    M5: ['inventoryCheckProducts.ts', 'const summaryColumns = `total_variants,', 'const summaryColumns = `(SELECT COUNT(*) FROM page_rows) AS total_variants,'],
     // The page rows join the summary row only when the list is past page 1: page 1 loses its summary and falls back to the empty-page statement path, which still equals; so plant a wrong fallback instead.
     M6: ['inventoryCheckProducts.ts', "if (wantFacets && !summarized) summary =", "if (wantFacets && !summarized) summary = {} as Record<string, unknown>; if (false) summary ="],
     // A task counts as a count in progress.
@@ -163,10 +166,22 @@ async function main() {
     // The family candidates of a page: children of a header are not read.
     M8: ['familyPagination.ts', 'CROSS JOIN products c INDEXED BY idx_products_parent_pg ON c.parent_id = r.id', 'CROSS JOIN products c INDEXED BY idx_products_parent_pg ON c.parent_id = r.id AND 0'],
     // An open count must win over a finished one: the summary's ok and issue counts forget to skip the products in check, and the page row shows the latest state before the open count.
-    M11: ['inventoryCheckProducts.ts', "(SELECT COUNT(*) FROM latest WHERE state='done' AND product_id NOT IN (SELECT product_id FROM open_check)) AS ok", "(SELECT COUNT(*) FROM latest WHERE state='done') AS ok"],
+    M11: ['inventoryCheckProducts.ts', "CASE WHEN open_any=1 THEN 'open' WHEN state IN ('done','issue') THEN state END AS st", "CASE WHEN state IN ('done','issue') THEN state WHEN open_any=1 THEN 'open' END AS st"],
+    // A finished item of an open count is treated as in progress; the status counts and the filter then move it from ok to in_check.
+    M21: ['inventoryCheckProducts.ts', "CASE WHEN i.state='unstarted' AND s.status='open'", "CASE WHEN i.state IN ('unstarted','done') AND s.status='open'"],
+    // An unstarted item of a closed count counts as in progress.
+    M22: ['inventoryCheckProducts.ts', "CASE WHEN i.state='unstarted' AND s.status='open'", "CASE WHEN i.state='unstarted'"],
+    // A product with three items is counted three times in the status counts: the one-row-per-product cut is dropped.
+    M23: ['inventoryCheckProducts.ts', 'FROM chk_items) WHERE rn=1), `', 'FROM chk_items) WHERE rn>=1), `'],
+    // The not-checked filter forgets the products that only have an unfinished item (st is NULL): it keeps no product with an item at all.
+    M25: ['inventoryCheckProducts.ts', "return 'p.id NOT IN (SELECT product_id FROM chk WHERE st IS NOT NULL AND product_id IS NOT NULL)'", "return 'p.id NOT IN (SELECT product_id FROM chk)'"],
+    // The family total of page 1 reads the row count, not the family count.
+    M26: ['inventoryCheckProducts.ts', "familyTotalSql: wantFacets ? '(SELECT families FROM __agg)' : undefined", "familyTotalSql: wantFacets ? '(SELECT total_variants FROM __agg)' : undefined"],
+    // The check counts are taken over the whole chk list instead of the cohort's products.
+    M27: ['inventoryCheckProducts.ts', "`SELECT p.id FROM (${plan.rowsFromIds!('chk', 'product_id')}) p`", "'SELECT id FROM products'"],
     M13: ['inventoryCheckProducts.ts', "CASE WHEN __page.id IN (SELECT product_id FROM open_check) THEN 'in_check' WHEN latest.state='issue' THEN 'issue'\n    WHEN latest.state='done' THEN 'ok' ELSE", "CASE WHEN latest.state='issue' THEN 'issue'\n    WHEN latest.state='done' THEN 'ok' WHEN __page.id IN (SELECT product_id FROM open_check) THEN 'in_check' ELSE"],
     // The facets read the first brand and category only, not the extra values of brands and categories.
-    M12: ['inventoryCheckProducts.ts', "COALESCE(c.${field === 'brand' ? 'brands' : 'categories'},'')),'||','\",\"')) choice\n    WHERE trim(choice.value)<>'' ORDER BY value COLLATE NOCASE,value LIMIT 201))` : \"'[]'\"\n  const summaryCtes", "'')),'||','\",\"')) choice\n    WHERE trim(choice.value)<>'' ORDER BY value COLLATE NOCASE,value LIMIT 201))` : \"'[]'\"\n  const summaryCtes"],
+    M12: ['inventoryCheckProducts.ts', "COALESCE(c.${field === 'brand' ? 'brands' : 'categories'},'')),'||','\",\"')) choice\n    WHERE trim(choice.value)<>'' ORDER BY value COLLATE NOCASE,value LIMIT 201))` : \"'[]'\"\n  // The summary reads", "'')),'||','\",\"')) choice\n    WHERE trim(choice.value)<>'' ORDER BY value COLLATE NOCASE,value LIMIT 201))` : \"'[]'\"\n  // The summary reads"],
     // A parent is a row of the list: the leaf test (anti-join on the materialized parents) is dropped.
     M14: ['inventoryCheckProducts.ts', "const leafOnly = simple ? '__kid.parent_id IS NULL'", "const leafOnly = simple ? '1'"],
     // The page rows are re-read by id: the filters and the leaf test must be applied again there (a family member that fails the filter, or a header, would otherwise show).
@@ -174,11 +189,11 @@ async function main() {
     M16: ['inventoryCheckProducts.ts', "'NOT EXISTS (SELECT 1 FROM products child INDEXED BY idx_products_parent_pg WHERE child.parent_id=p.id AND child.id<>p.id)', '', false)", "'1', '', false)"],    // First-appearance ranking: the key tie-break reversed, the direction ignored, and a family total that counts rows instead of families.
     M17: ['familyPagination.ts', 'ORDER BY fn ${firstAppearance}, family_key ASC LIMIT 2147483647', 'ORDER BY fn ${firstAppearance}, family_key DESC LIMIT 2147483647'],
     M18: ['familyPagination.ts', 'ORDER BY fn ${firstAppearance}, family_key ASC LIMIT 2147483647', 'ORDER BY fn ASC, family_key ASC LIMIT 2147483647'],
-    M19: ['familyPagination.ts', '(SELECT COUNT(DISTINCT family_key) FROM ${opts.cohortRows}) AS family_total', '(SELECT COUNT(*) FROM ${opts.cohortRows}) AS family_total'],
+    M19: ['familyPagination.ts', '`(SELECT COUNT(DISTINCT family_key) FROM ${opts.cohortRows})`} AS family_total', '`(SELECT COUNT(*) FROM ${opts.cohortRows})`} AS family_total'],
     // The page families are cut from the ranking one family late.
     M20: ['familyPagination.ts', "LIMIT @__familyPageSize OFFSET @__familyOffset\n    ),` : `page_families AS MATERIALIZED (", "LIMIT @__familyPageSize OFFSET @__familyOffset + 1\n    ),` : `page_families AS MATERIALIZED ("],
   }
-  await check('mutants M1-M20 are each caught', async () => {
+  await check('mutants M1-M27 are each caught', async () => {
     const survived = []
     for (const [id, [file, from, to]] of Object.entries(MUTANTS)) {
       const api = await bundleMutated('inventoryCheckProducts.ts', { [file]: [[from, to]] })

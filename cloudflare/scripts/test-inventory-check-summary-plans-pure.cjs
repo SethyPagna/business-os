@@ -29,46 +29,54 @@ async function record(api, db, query) {
 // Every plan line that touches the two IC tables, or an index of them.
 // Aliases i and s also name the stock tables in the stock ledger, so only a line naming an IC table or index, or a bare scan of i/s, counts.
 const icLines = lines => lines.filter(line => /inventory_check_(items|sessions)/.test(line) || (/^SCAN (i|s)( |$)/.test(line) && !/idx_(branch|damaged)/.test(line)))
-// The lookup rule: a product's items by the 0285 index (with the branch as an index term when scoped) and the session by its key; nothing reads sessions first or scans an IC table.
+// Two rules. The page rows' check facts (and the groupBy=checked lookup) read a product's items by the 0285 index (with the branch as an index term when scoped) and the session by its key.
+// The status filter and the summary read the items side once (chk): the organization's sessions, then each session's items by the session index; nothing scans the items table or walks the items by product.
+// Returns { page: the per-product item lookups, chk: the session walks }.
 function explainsPinned(lines, scoped, label) {
   const ic = icLines(lines)
-  const items = ic.filter(line => /^SEARCH i USING/.test(line)), sessions = ic.filter(line => /^SEARCH s USING/.test(line))
+  const items = ic.filter(line => /^SEARCH i USING/.test(line))
+  const byProduct = items.filter(line => line.includes('inventory_check_items_product_latest')), bySession = items.filter(line => /inventory_check_items_state \(session_id=\?\)/.test(line))
   assert.ok(items.length > 0, `${label}: no items search\n${lines.join('\n')}`)
-  for (const line of items) {
+  assert.equal(byProduct.length + bySession.length, items.length, `${label}: every items search is by the 0285 index or the session index\n${lines.join('\n')}`)
+  for (const line of byProduct) {
     assert.ok(line.includes(scoped ? 'inventory_check_items_product_latest (product_id=? AND branch_id=?)' : 'inventory_check_items_product_latest (product_id=?)'), `${label}: items must be searched by the 0285 index${scoped ? ' with the branch' : ''}: ${line}\n${lines.join('\n')}`)
   }
-  assert.equal(sessions.length, items.length, `${label}: one session lookup per items lookup\n${lines.join('\n')}`)
-  for (const line of sessions) assert.ok(/SEARCH s USING (INTEGER PRIMARY KEY|INDEX sqlite_autoindex_inventory_check_sessions_1) \((rowid|id)=\?\)/.test(line), `${label}: session by key: ${line}`)
-  assert.deepEqual(ic.filter(line => /^SCAN [is]\b/.test(line) || /sessions_recent|items_state|sqlite_autoindex_inventory_check_items/.test(line)), [], `${label}: no scan, no session-first walk, no session-keyed items index\n${lines.join('\n')}`)
-  return items.length
+  const byKey = ic.filter(line => /^SEARCH s USING (INTEGER PRIMARY KEY|INDEX sqlite_autoindex_inventory_check_sessions_1) \((rowid|id)=\?\)/.test(line))
+  assert.equal(byKey.length, byProduct.length, `${label}: one session lookup by key per items lookup by product\n${lines.join('\n')}`)
+  const walks = ic.filter(line => /^SCAN s( |$)/.test(line) || /^SEARCH s USING INDEX inventory_check_sessions_/.test(line))
+  assert.equal(walks.length, bySession.length, `${label}: the sessions are walked once per read of the items side\n${lines.join('\n')}`)
+  assert.deepEqual(ic.filter(line => /^SCAN i\b/.test(line) || /sqlite_autoindex_inventory_check_items/.test(line)), [], `${label}: no items scan and no primary-key items index\n${lines.join('\n')}`)
+  return { page: byProduct.length, chk: bySession.length }
 }
 
 const QUERIES = [
-  // [query, branch scoped, expected item searches in the summary, in the page statement (grouping by checked adds the grouping lookup, lastCheckedSql)]
-  [{ summary: '1' }, false, 1, 2], [{ branchId: '1' }, true, 1, 2], [{ branchId: '2', groupBy: 'checked' }, true, 1, 3], [{ query: 'a', stockState: 'low_stock' }, false, 1, 2],
+  // [query, branch scoped, expected per-product item lookups in the page statement (grouping by checked adds the grouping lookup, lastCheckedSql)]
+  [{ summary: '1' }, false, 2], [{ branchId: '1' }, true, 2], [{ branchId: '2', groupBy: 'checked' }, true, 3], [{ query: 'a', stockState: 'low_stock' }, false, 2],
 ]
-const FILTERS = [['in_check', 1], ['ok', 2], ['issue', 2], ['not_checked', 2]] // [state, subqueries per cohort statement]
+const FILTERS = ['in_check', 'ok', 'issue', 'not_checked']
 
 async function verify(api, label, { throwOnFirst = true } = {}) {
   for (const stats of [false, true]) {
     const { db } = buildWorld(4)
     if (stats) db.exec('ANALYZE') // scratch in-memory database only
     const mode = stats ? 'after ANALYZE' : 'with no statistics'
-    for (const [query, scoped, summaryLookups, pageLookups] of QUERIES) {
+    for (const [query, scoped, pageLookups] of QUERIES) {
       const statements = await record(api, db, query)
       const summary = statements.find(statement => statement.sql.includes('AS total_variants'))
       assert.ok(summary, 'the summary statement is sent on page 1')
       const page = statements.find(statement => statement.sql.includes('LIMIT 501') && statement.sql.includes('__page AS MATERIALIZED'))
       assert.equal(page, summary, 'the page statement carries the summary (f29b4)')
-      assert.equal(explainsPinned(plan(db, page.sql, page.params), scoped, `${label} page+summary ${JSON.stringify(query)} ${mode}`), summaryLookups + pageLookups, 'one search of the items in the summary (obs) and the page rows lookups (latest, open_check)')
+      const found = explainsPinned(plan(db, page.sql, page.params), scoped, `${label} page+summary ${JSON.stringify(query)} ${mode}`)
+      assert.deepEqual(found, { page: pageLookups, chk: 1 }, 'one read of the items side for the summary, and the page rows lookups (latest, open_check)')
     }
-    for (const [state] of FILTERS) for (const branchId of [undefined, '1']) {
+    for (const state of FILTERS) for (const branchId of [undefined, '1']) {
       const query = { checkState: state, summary: '0', ...(branchId ? { branchId } : {}) }
       for (const statement of await record(api, db, query)) {
         const lines = plan(db, statement.sql, statement.params)
         if (!icLines(lines).length) continue
-        // The filter's own subqueries (cohort / count / page statements) plus, on the page statement, the two page CTEs.
-        explainsPinned(lines, !!branchId, `${label} checkState=${state} ${branchId ? 'one branch' : 'all branches'} ${mode}`)
+        // The filter reads the items side once; on the page statement the two page CTEs add their per-product lookups.
+        const found = explainsPinned(lines, !!branchId, `${label} checkState=${state} ${branchId ? 'one branch' : 'all branches'} ${mode}`)
+        assert.equal(found.chk, 1, `${label} checkState=${state}: the items side is read once`)
       }
     }
   }
@@ -80,8 +88,8 @@ async function main() {
   })
 
   const MUTANTS = {
-    // The old summary: sessions first, one probe of the items per cohort product.
-    P1: ["FROM (SELECT DISTINCT id FROM cohort) c CROSS JOIN ${CHECK_ITEMS_SQL}\n      WHERE i.product_id=c.id AND", "FROM inventory_check_items i JOIN inventory_check_sessions s ON s.id=i.session_id\n      WHERE i.product_id IN (SELECT id FROM cohort) AND"],
+    // The items side read from the items table first: a scan of every item instead of the sessions' items.
+    P1: ["FROM inventory_check_sessions s CROSS JOIN inventory_check_items i INDEXED BY inventory_check_items_state ON i.session_id=s.id", "FROM inventory_check_items i INDEXED BY inventory_check_items_state CROSS JOIN inventory_check_sessions s ON s.id=i.session_id"],
     // The pin dropped: the planner is free again (ANALYZE flips it to the session-keyed index).
     P2: ["const CHECK_ITEMS_SQL = 'inventory_check_items i INDEXED BY inventory_check_items_product_latest CROSS JOIN", "const CHECK_ITEMS_SQL = 'inventory_check_items i JOIN"],
     // The page rows: the old IN form.

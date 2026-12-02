@@ -581,8 +581,8 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "671f2ff4d06b",
-   "B| WITH __kids AS MATERIALIZED (SELECT DISTINCT parent_id FROM (SELECT child.parent_id FROM products child WHE"
+   "60ec620e307b",
+   "B| WITH chk_items AS MATERIALIZED (SELECT i.product_id,i.state,i.updated_at,i.session_id, CASE WHEN i.state='u"
   ],
   [
    "97b980db705a",
@@ -615,8 +615,8 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "66541d2f8d22",
-   "B| WITH __kids AS MATERIALIZED (SELECT DISTINCT parent_id FROM (SELECT child.parent_id FROM products child WHE"
+   "b20c03dec755",
+   "B| WITH chk_items AS MATERIALIZED (SELECT i.product_id,i.state,i.updated_at,i.session_id, CASE WHEN i.state='u"
   ],
   [
    "97b980db705a",
@@ -649,8 +649,8 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "be7241a9a3cb",
-   "B| WITH __kids AS MATERIALIZED (SELECT DISTINCT parent_id FROM (SELECT child.parent_id FROM products child WHE"
+   "ec877c1855e5",
+   "B| WITH chk_items AS MATERIALIZED (SELECT i.product_id,i.state,i.updated_at,i.session_id, CASE WHEN i.state='u"
   ],
   [
    "97b980db705a",
@@ -751,8 +751,8 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "e40e17ca2971",
-   "B| WITH __kids AS MATERIALIZED (SELECT DISTINCT parent_id FROM (SELECT child.parent_id FROM products child WHE"
+   "6778e2dff1cf",
+   "B| WITH chk_items AS MATERIALIZED (SELECT i.product_id,i.state,i.updated_at,i.session_id, CASE WHEN i.state='u"
   ],
   [
    "97b980db705a",
@@ -767,8 +767,8 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "bc6781f62b64",
-   "B| WITH __kids AS MATERIALIZED (SELECT DISTINCT parent_id FROM (SELECT child.parent_id FROM products child WHE"
+   "1e33213e7ad1",
+   "B| WITH chk_items AS MATERIALIZED (SELECT i.product_id,i.state,i.updated_at,i.session_id, CASE WHEN i.state='u"
   ],
   [
    "3d0de332b3d9",
@@ -797,8 +797,8 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "92bf6c4b374f",
-   "B| WITH __kids AS MATERIALIZED (SELECT DISTINCT parent_id FROM (SELECT child.parent_id FROM products child WHE"
+   "de9762a737fb",
+   "B| WITH chk_items AS MATERIALIZED (SELECT i.product_id,i.state,i.updated_at,i.session_id, CASE WHEN i.state='u"
   ],
   [
    "97b980db705a",
@@ -915,8 +915,8 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "8a9f78c73ccd",
-   "B| WITH __kids AS MATERIALIZED (SELECT DISTINCT parent_id FROM (SELECT child.parent_id FROM products child WHE"
+   "2899beee0eee",
+   "B| WITH chk_items AS MATERIALIZED (SELECT i.product_id,i.state,i.updated_at,i.session_id, CASE WHEN i.state='u"
   ],
   [
    "97b980db705a",

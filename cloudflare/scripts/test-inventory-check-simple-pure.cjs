@@ -242,7 +242,7 @@ async function main() {
     assert.ok(first.proxy.sql.some(sql => sql.includes('__summary AS')) && !step.proxy.sql.some(sql => sql.includes('__summary')), 'only the first page carries the summary')
     assert.equal(step.result.total, first.result.total); assert.equal(step.result.totalPages, first.result.totalPages); assert.equal(step.result.page, 2)
     assert.ok(first.result.totalPages >= 3 && step.result.items.length > 0)
-    const summaryStatements = step.proxy.sql.filter(sql => sql.includes('open_check') && sql.includes('obs AS'))
+    const summaryStatements = step.proxy.sql.filter(sql => sql.includes('__st AS') || sql.includes('__agg AS'))
     assert.equal(summaryStatements.length, 0, 'no check-count statement on a page step')
     assert.ok(step.result.items.every(row => row.id === 110 || row.check_status), 'rows still carry their status on a page step')
   })

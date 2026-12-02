@@ -256,7 +256,7 @@ async function main() {
     reset(); setSwitch(ON)
     const first = await products('branchId=1&pageSize=10'), step = await products('branchId=1&pageSize=10&page=2&summary=0')
     const text = read => read.queries.join('\n')
-    assert.ok(text(first).includes('open_check') && !text(step).includes('obs AS MATERIALIZED'))
+    assert.ok(text(first).includes('__st AS MATERIALIZED') && !text(step).includes('__st AS MATERIALIZED') && !text(step).includes('__agg AS'))
     for (const word of ['sale_items', 'FROM sales', 'customers', 'buyers', 'ledger AS']) { assert.equal(text(first).includes(word), false, word); assert.equal(text(step).includes(word), false, word) }
     assert.equal(step.body.total, first.body.total)
     setSwitch(undefined)

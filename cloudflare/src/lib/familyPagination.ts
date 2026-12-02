@@ -215,6 +215,8 @@ export interface FamilyPaginationOptions {
   // With cohortRows and cohortRowsFromIds, seekPage, a name-ordered ranking and no grouping: the families are ranked by first appearance in the cohort rows sorted by (name, key) instead of GROUP BY + a window over every family
   // (2N + 3F rows become N + the page). The direction is the name order's. Same families, order and total as the grouped ranking.
   rankByFirstAppearance?: 'ASC' | 'DESC'
+  // With rankByFirstAppearance: a scalar expression for the family total when the statement already counted the families (page 1's summary pass) instead of a second distinct count over the cohort rows.
+  familyTotalSql?: string
   seekWrap?: (parts: { withSql: string; selectSql: string }) => string
   // Opt-in family grouping: `keySql` is an expression over the `families` columns (family_num_sort, family_sort_value, ...) naming the group a family belongs to. When set, the same statement that
   // ranks the families also returns, for each page family, its group key and the group's whole-scope totals (families, member rows) and first/last rank, computed by window functions over every family
@@ -404,7 +406,7 @@ function buildSeekPageSql(opts: FamilyPaginationOptions, familyOrderSql: string,
   const pageFamiliesSql = firstAppearance ? `,
     page_families AS MATERIALIZED (
       SELECT __family_root_id AS family_root_id, MIN(lower(trim(COALESCE(parent_name, name)))) AS family_name,
-             (SELECT COUNT(DISTINCT family_key) FROM ${opts.cohortRows}) AS family_total
+             ${opts.familyTotalSql ?? `(SELECT COUNT(DISTINCT family_key) FROM ${opts.cohortRows})`} AS family_total
       FROM page_rows GROUP BY __family_root_id
     )` : ''
   const withSql = `${ctes},

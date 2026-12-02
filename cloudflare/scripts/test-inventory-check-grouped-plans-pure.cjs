@@ -59,8 +59,8 @@ async function main() {
         // A checkState filter reads the same index in the cohort itself (an older copy of the rule), so the lookup counts below are asserted for queries without one.
         const pagePlan = plan(db, pages[0].sql, pages[0].params)
         const lookups = pagePlan.filter(line => /SEARCH i USING INDEX inventory_check_items_product_latest/.test(line))
-        // One grouping lookup per cohort row (a second textual one when no branch is named, see lastCheckedSql: the sole active branch's seek, and the all-branch seek that runs when there is not exactly one) plus the page rows' two CTEs (latest, open_check), which read the same index since lane ic-summary-reads; a CTE read twice would add another. The summary's one read of the items (obs) is in the same statement (f29b4).
-        if (!query.checkState) assert.equal(lookups.length, (query.branchId ? 3 : 4) + 1, `the page statement runs the grouping lookup once per cohort row and each page CTE once (a CTE read twice would run it again): ${pagePlan.join(NL)}`)
+        // One grouping lookup per cohort row (a second textual one when no branch is named, see lastCheckedSql: the sole active branch's seek, and the all-branch seek that runs when there is not exactly one) plus the page rows' two CTEs (latest, open_check), which read the same index since lane ic-summary-reads; a CTE read twice would add another. The summary reads the items side once by the session index (chk), which this count does not include.
+        if (!query.checkState) assert.equal(lookups.length, (query.branchId ? 3 : 4), `the page statement runs the grouping lookup once per cohort row and each page CTE once (a CTE read twice would run it again): ${pagePlan.join(NL)}`)
         for (const { sql, params } of statements) assert.deepEqual(icScans(plan(db, sql, params)), [], `no IC table is scanned: ${JSON.stringify(query)}`)
       }
     })
