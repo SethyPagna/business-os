@@ -683,8 +683,8 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "169983bc2d77",
-   "B| WITH __kids AS MATERIALIZED (SELECT DISTINCT parent_id FROM (SELECT child.parent_id FROM products child WHE"
+   "f14cbc488431",
+   "B| WITH chk_items AS MATERIALIZED (SELECT i.product_id,i.state,i.updated_at,i.session_id, CASE WHEN i.state='u"
   ],
   [
    "97b980db705a",
@@ -717,8 +717,8 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "d46ffc020a40",
-   "B| WITH __kids AS MATERIALIZED (SELECT DISTINCT parent_id FROM (SELECT child.parent_id FROM products child WHE"
+   "83a4667b77cd",
+   "B| WITH chk_items AS MATERIALIZED (SELECT i.product_id,i.state,i.updated_at,i.session_id, CASE WHEN i.state='u"
   ],
   [
    "97b980db705a",

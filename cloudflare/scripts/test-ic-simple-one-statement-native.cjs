@@ -82,8 +82,28 @@ for (const [user, org] of [[admin, 1], [counter, 2], [noStock, 1]]) {
 }
 const SEEDS = [1, 2, 3]
 const ADMIN_SHAPES = SHAPES.filter(shape => shape.user === admin && shape.query.branchId === '1')
-const worlds = new Map()
+// The owner's rule (2 Dec 2026): the stock sort and the stock filters rank by the plain branch stock shown on the row. With a branch chosen the verified figure equals it in these worlds, so the reference answers the same.
+// With no branch the verified figure is NULL wherever the product cache differs from the branches' units (the random worlds draw that for most products): those products moved, so their requests are read against the twin below.
+const byPlainStock = shape => !shape.query.branchId && (shape.query.sortBy === 'stock' || shape.query.stockState !== undefined)
+const worlds = new Map(), twins = new Map()
 const world = seed => { if (!worlds.has(seed)) { const w = buildWorld(seed); extend(w.db); worlds.set(seed, w) } return worlds.get(seed) }
+// The same world with every product cache set to its branches' units: the verified figure then equals the plain one, so the reference answers by the plain stock (the owner's rule), whatever it shows for the stock columns.
+const twin = seed => {
+  if (!twins.has(seed)) {
+    const w = buildWorld(seed); extend(w.db)
+    w.db.exec("INSERT INTO system_flags(key,value) SELECT 'stock_transaction_permit',value FROM system_flags WHERE key='stock_schema_epoch'")
+    w.db.exec('UPDATE products SET stock_quantity=COALESCE((SELECT SUM(quantity) FROM branch_stock s WHERE s.product_id=products.id),0)')
+    w.db.exec("DELETE FROM system_flags WHERE key='stock_transaction_permit'")
+    twins.set(seed, w)
+  }
+  return twins.get(seed)
+}
+const VERIFIED_ITEM_KEYS = ['quantity', 'display_quantity', 'damaged_quantity', 'stock_consistent', 'stock_diagnostics', 'recorded_ordinary_quantity', 'recorded_lot_quantity', 'recorded_damaged_quantity', 'recorded_cache_quantity']
+const withoutVerified = response => {
+  if (!response.value) return response
+  const { stockDiagnostics, ...rest } = response.value
+  return { value: { ...rest, items: rest.items.map(item => Object.fromEntries(Object.entries(item).filter(([key]) => !VERIFIED_ITEM_KEYS.includes(key)))) } }
+}
 const read = (api, db, shape, page, summary) => api.readInventoryCheckProductsSimple(adapter(db), shape.user, { ...shape.query, page: String(page), ...summary === false ? { summary: '0' } : {} },
   { lowStock, check: { organizationId: shape.org, viewerId: shape.user.id, canSeeStaffIdentity: () => true } })
 const settle = promise => promise.then(value => ({ value }), error => ({ error: { status: error.status, code: error.code, message: String(error.message) } }))
@@ -105,6 +125,41 @@ async function firstDifference(api, reference, seeds, shapes = SHAPES) {
   return compared
 }
 
+const pickVerified = item => Object.fromEntries(VERIFIED_ITEM_KEYS.map(key => [key, item[key]]))
+// Every product's stock columns as the reference shows them in the real world: the owner's rule moves where a product sits, never what its row shows.
+async function verifiedColumns(reference, seed, shape) {
+  const { db } = world(seed), seen = new Map()
+  for (let page = 1; page <= 30; page++) {
+    const read1 = await read(reference, db, { ...shape, query: { pageSize: '100', ...shape.query.branchId ? { branchId: shape.query.branchId } : {} } }, page)
+    if (!read1.items.length) break
+    for (const item of read1.items) if (item.checkable) seen.set(item.id, pickVerified(item))
+  }
+  return seen
+}
+// The no-branch stock requests: the order, rows, totals and summary equal the reference's answer on the twin (the plain stock is the figure), and every row shows the verified columns the reference shows for it in the real world.
+async function ruleDifference(api, reference, seeds) {
+  let compared = 0
+  const moved = new Set()
+  for (const seed of seeds) {
+    for (const shape of SHAPES.filter(byPlainStock)) {
+      const first = await settle(read(reference, twin(seed).db, shape, 1))
+      const last = Math.max(1, first.value ? first.value.totalPages : 1)
+      const columns = await verifiedColumns(reference, seed, shape)
+      for (const [page, summary] of [[1, true], [2, true], [last, true], [last + 1, true], [2, false], [last, false]]) {
+        const [want, got] = [await settle(read(reference, twin(seed).db, shape, page, summary)), await settle(read(api, world(seed).db, shape, page, summary))]
+        const label = `seed ${seed} page ${page} summary ${summary} ${JSON.stringify({ org: shape.org, user: shape.user.id, ...shape.query })}`
+        try { assert.deepEqual(withoutVerified(got), withoutVerified(want)) } catch (error) { return `${label}\n${String(error.message).split('\n').slice(0, 24).join('\n')}` }
+        for (const item of got.value ? got.value.items : []) if (item.checkable) {
+          try { assert.deepEqual(pickVerified(item), columns.get(item.id)) } catch (error) { return `${label} product ${item.id} shows another stock figure than the reference\n${String(error.message).split('\n').slice(0, 12).join('\n')}` }
+          if (item.quantity === null) moved.add(item.id)
+        }
+        compared++
+      }
+    }
+  }
+  return { compared, moved: [...moved].sort((a, b) => a - b) }
+}
+
 async function main() {
   let passed = 0
   const check = async (name, run) => { await run(); passed++; console.log(`PASS ${name}`) }
@@ -122,10 +177,17 @@ async function main() {
   })
 
   await check('new equals old on every world, user, branch, filter, grouping and page', async () => {
-    const result = await firstDifference(real, reference, SEEDS)
+    const result = await firstDifference(real, reference, SEEDS, SHAPES.filter(shape => !byPlainStock(shape)))
     assert.equal(typeof result, 'number', `first difference: ${result}`)
     assert.ok(result > 1000, `${result} comparisons`)
     console.log(`  ${result} full responses compared`)
+  })
+
+  await check('no branch chosen: the stock sort and filters rank by the plain stock; rows keep the verified figure the reference shows', async () => {
+    const result = await ruleDifference(real, reference, SEEDS)
+    assert.equal(typeof result, 'object', `first difference: ${result}`)
+    assert.ok(result.compared > 100 && result.moved.length > 10, `${result.compared} comparisons, ${result.moved.length} products with no verified figure`)
+    console.log(`  ${result.compared} full responses compared; products with no verified figure (moved by the rule): ${result.moved.join(',')}`)
   })
 
   await check('the matrix sees real data: ties, headers, tasks, inactive stock child, grouping, every status, a past-the-end page', async () => {
@@ -185,8 +247,8 @@ async function main() {
     // A parent is a row of the list: the leaf test (anti-join on the materialized parents) is dropped.
     M14: ['inventoryCheckProducts.ts', "const leafOnly = simple ? '__kid.parent_id IS NULL'", "const leafOnly = simple ? '1'"],
     // The page rows are re-read by id: the filters and the leaf test must be applied again there (a family member that fails the filter, or a header, would otherwise show).
-    M15: ['inventoryCheckProducts.ts', "child.id<>p.id)', '', false)}) p WHERE ${conditions.join(' AND ')}`", "child.id<>p.id)', '', false)}) p WHERE 1=1`"],
-    M16: ['inventoryCheckProducts.ts', "'NOT EXISTS (SELECT 1 FROM products child INDEXED BY idx_products_parent_pg WHERE child.parent_id=p.id AND child.id<>p.id)', '', false)", "'1', '', false)"],    // First-appearance ranking: the key tie-break reversed, the direction ignored, and a family total that counts rows instead of families.
+    M15: ['inventoryCheckProducts.ts', "child.id<>p.id)', '', stockConditions.length > 0)}) p WHERE ${[...conditions, ...stockConditions].join(' AND ')}`", "child.id<>p.id)', '', stockConditions.length > 0)}) p WHERE 1=1`"],
+    M16: ['inventoryCheckProducts.ts', "'NOT EXISTS (SELECT 1 FROM products child INDEXED BY idx_products_parent_pg WHERE child.parent_id=p.id AND child.id<>p.id)', '', stockConditions.length > 0)", "'1', '', stockConditions.length > 0)"],    // First-appearance ranking: the key tie-break reversed, the direction ignored, and a family total that counts rows instead of families.
     M17: ['familyPagination.ts', 'ORDER BY fn ${firstAppearance}, family_key ASC LIMIT 2147483647', 'ORDER BY fn ${firstAppearance}, family_key DESC LIMIT 2147483647'],
     M18: ['familyPagination.ts', 'ORDER BY fn ${firstAppearance}, family_key ASC LIMIT 2147483647', 'ORDER BY fn ASC, family_key ASC LIMIT 2147483647'],
     M19: ['familyPagination.ts', '`(SELECT COUNT(DISTINCT family_key) FROM ${opts.cohortRows})`} AS family_total', '`(SELECT COUNT(*) FROM ${opts.cohortRows})`} AS family_total'],

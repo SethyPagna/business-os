@@ -192,22 +192,23 @@ function population(rawQuery: Record<string, unknown>, access: InventoryCheckAcc
   const kidsCte = simple ? '__kids AS MATERIALIZED (SELECT DISTINCT parent_id FROM (SELECT child.parent_id FROM products child WHERE child.parent_id IS NOT NULL AND child.id<>child.parent_id)), ' : ''
   const kidsJoin = simple ? ' LEFT JOIN __kids __kid ON __kid.parent_id=p.id' : ''
   // Stock-free ranking keeps the stock columns as NULL so the caller can fill them for the page rows only.
-  // ic_simple builds the whole-catalogue ledger once (MATERIALIZED): a stock filter makes the LEFT JOIN an inner join, and after ANALYZE SQLite then flattened the ledger into
-  // the cohort and scanned ordinary_totals once per product (8,652 x 8,394 rows, three times a request). The legacy path keeps its text byte for byte.
+  // ic_simple ranks and filters by the plain branch stock shown on the row (two seeks per product, never the whole-catalogue ledger); the verified figure and its flag are read for the page rows only.
+  // The legacy path keeps the ledger join and its text byte for byte.
   const baseSelect = (from: string, leaf: string, joins: string, withStock: boolean) => `
     SELECT ${columns.join(',')}, ${FAMILY_ROOT_KEY_SQL} AS family_key, parent.name AS parent_name,
       COALESCE(p.out_of_stock_threshold,0) AS __out, ${lowStockThresholdSql(lowStock, 'p.low_stock_threshold')} AS __low,
-      ${stockColumnsSql(withStock ? 'stock' : null)},
+      ${stockColumnsSql(withStock && !simple ? 'stock' : null, '', withStock && simple ? plainStockSql(branchId !== undefined) : undefined)},
       CASE WHEN parent.id IS NOT NULL THEN json_object('id',parent.id,'name',parent.name,'image_path',parent.image_path,'unit',parent.unit,'is_group',1) END AS __header
     FROM ${from} LEFT JOIN products parent ON parent.id=p.parent_id${joins}
     WHERE ${stockVisibleProductSql('p')} AND ${leaf}
       AND (@branchId IS NULL OR EXISTS (SELECT 1 FROM branches allowed WHERE allowed.id=@branchId AND allowed.is_active=1))
   `
   const chkCtes = simple && !simple.sessionId ? chkCtesSql(branchId !== undefined) : ''
-  const ctes = (withStock: boolean) => `${chkCtes}${kidsCte}${withStock ? `stock AS ${simple ? 'MATERIALIZED ' : ''}(${stock.rowsSql}), ` : ''}base AS (${baseSelect('products p', leafOnly, `${kidsJoin}${withStock ? ' LEFT JOIN stock ON stock.product_id=p.id' : ''}`, withStock)}), cohort AS MATERIALIZED (SELECT * FROM base p WHERE ${[...conditions, ...withStock ? stockConditions : []].join(' AND ')}),
+  const ctes = (withStock: boolean) => `${chkCtes}${kidsCte}${withStock && !simple ? `stock AS (${stock.rowsSql}), ` : ''}base AS (${baseSelect('products p', leafOnly, `${kidsJoin}${withStock && !simple ? ' LEFT JOIN stock ON stock.product_id=p.id' : ''}`, withStock)}), cohort AS MATERIALIZED (SELECT * FROM base p WHERE ${[...conditions, ...withStock ? stockConditions : []].join(' AND ')}),
     requested_ids(product_id) AS (SELECT id FROM cohort)`
-  // The cohort rows of a few ids (the page's candidates), stock-free: one primary-key seek per id and the leaf test per id, so no index is built over the whole cohort for them.
-  const rowsFromIds = simple ? (idTable: string, idColumn = 'id') => `SELECT * FROM (${baseSelect(`${idTable} __d CROSS JOIN products p ON p.id=__d.${idColumn}`, 'NOT EXISTS (SELECT 1 FROM products child INDEXED BY idx_products_parent_pg WHERE child.parent_id=p.id AND child.id<>p.id)', '', false)}) p WHERE ${conditions.join(' AND ')}` : undefined
+  // The cohort rows of a few ids (the page's candidates): one primary-key seek per id and the leaf test per id, so no index is built over the whole cohort for them.
+  // They carry the plain stock (and so the stock condition is re-tested per candidate) only when the request filters by stock.
+  const rowsFromIds = simple ? (idTable: string, idColumn = 'id') => `SELECT * FROM (${baseSelect(`${idTable} __d CROSS JOIN products p ON p.id=__d.${idColumn}`, 'NOT EXISTS (SELECT 1 FROM products child INDEXED BY idx_products_parent_pg WHERE child.parent_id=p.id AND child.id<>p.id)', '', stockConditions.length > 0)}) p WHERE ${[...conditions, ...stockConditions].join(' AND ')}` : undefined
   return { query, page, pageSize, branchId, params, ctes, saleClauses, rowsFromIds, stockFiltered: stockConditions.length > 0 }
 }
 // Earliest expiry among the product's dated lots that still hold stock in the branch scope (every branch when none).
@@ -230,8 +231,11 @@ const PLAIN_SESSION_STOCK_SQL = `SELECT __page.id AS product_id,
     COALESCE((SELECT SUM(s.quantity) FROM branch_stock s WHERE s.product_id=__page.id AND (@branchId IS NULL OR s.branch_id=@branchId)),0) AS ordinary,
     COALESCE((SELECT SUM(d.quantity_remaining) FROM damaged_stock_lots d WHERE d.product_id=__page.id AND (@branchId IS NULL OR d.branch_id=@branchId)),0) AS held
   FROM __page`
-const stockColumnsSql = (source: string | null, prefix = '') => [['quantity', '__quantity'], ...STOCK_ROW_COLUMNS.map(column => [column, column]), ['consistent', 'stock_consistent']]
-  .map(([from, to]) => `${source ? `${source}.${from}` : 'NULL'} AS ${prefix}${to}`).join(',')
+// The plain branch stock of a product row: its units in the branch plus its held units there (every branch when none is chosen). Two texts, so the branch is a seek key, not a `@branchId IS NULL OR` test.
+const plainStockSql = (branchScoped: boolean) => `(COALESCE((SELECT SUM(s.quantity) FROM branch_stock s WHERE s.product_id=p.id${branchScoped ? ' AND s.branch_id=@branchId' : ''}),0)
+    +COALESCE((SELECT SUM(d.quantity_remaining) FROM damaged_stock_lots d WHERE d.product_id=p.id${branchScoped ? ' AND d.branch_id=@branchId' : ''}),0))`
+const stockColumnsSql = (source: string | null, prefix = '', quantitySql?: string) => [['quantity', '__quantity'], ...STOCK_ROW_COLUMNS.map(column => [column, column]), ['consistent', 'stock_consistent']]
+  .map(([from, to]) => `${from === 'quantity' && quantitySql ? quantitySql : source ? `${source}.${from}` : 'NULL'} AS ${prefix}${to}`).join(',')
 
 export function buildInventoryCheckProductMembershipQuery(rawQuery: Record<string, unknown>, productIds: readonly number[], access: InventoryCheckAccess, lowStock: LowStockConfig, simple?: InventoryCheckSimpleScope) {
   if (!Array.isArray(productIds) || productIds.length > 500 || productIds.some(id => !Number.isSafeInteger(id) || id <= 0)) invalid('productIds')
@@ -442,8 +446,8 @@ export async function readInventoryCheckProductsSimple(db: Pick<D1Compat, 'batch
   const wantCounts = wantFacets && !inSession
   // A session's rows show the stock Products shows: the branch's units plus its held units, read plainly for the page rows. The stock-verification ledger (every lot, the cache, the diagnostics) is not built for
   // them: the owner retired that check on 4 Nov ("no stock reread or system verification"). Drift stays the health pack's and Conflicts' job; the write-side guards are untouched.
-  const plainSessionStock = inSession && access.fields.stock && !rankWithStock
-  const pageStock = access.fields.stock && !rankWithStock && !inSession ? buildInventoryCheckStockQuery({ branchId: plan.branchId }, 'SELECT id FROM __page') : null
+  const plainSessionStock = inSession && access.fields.stock
+  const pageStock = access.fields.stock && !inSession ? buildInventoryCheckStockQuery({ branchId: plan.branchId }, 'SELECT id FROM __page') : null
   const showNextExpiry = access.fields.received && access.fields.stock
   const facets = (field: 'brand' | 'category') => access.fields[field] ? `(SELECT json_group_array(value) FROM (SELECT DISTINCT trim(choice.value) AS value
     FROM __fv c,json_each(replace(json_array(COALESCE(c.${field},'')||'||'||COALESCE(c.${field === 'brand' ? 'brands' : 'categories'},'')),'||','","')) choice
@@ -492,13 +496,13 @@ export async function readInventoryCheckProductsSimple(db: Pick<D1Compat, 'batch
         SELECT __page.*${pageStock ? `,${stockColumnsSql('stock', PAGE_STOCK_PREFIX)}` : plainSessionStock ? ',stock.ordinary+stock.held AS __quantity,stock.held AS recorded_damaged_quantity' : ''}${showNextExpiry ? `,${NEXT_EXPIRY_SQL} AS next_expiry_date` : ''}${access.fields.received ? ',(SELECT MAX(received_at) FROM product_batches rb WHERE rb.variant_product_id=__page.id) AS latest_received_at' : ''}${inSession ? '' : `,${PAGE_CHECK_COLUMNS}`}${wantFacets ? `,${summaryNames.map(name => `__summary.${name} AS ${SUMMARY_PREFIX}${name}`).join(',')}` : ''}
         FROM __page JOIN page_families ON page_families.family_root_id=__page.__family_root_id${pageStock || plainSessionStock ? ' LEFT JOIN stock ON stock.product_id=__page.id' : ''}${inSession ? '' : ' LEFT JOIN latest ON latest.product_id=__page.id'}${wantFacets ? ' CROSS JOIN __summary' : ''}
         ORDER BY ${grouped ? grouped.rankingOrder : familyOrder('family_name', 'family_num_sort')},__page.__family_root_id ASC,${IC_PAGE_INTRA_ORDER_SQL}`,
-    // Ranking by name needs no stock: rank stock-free and read stock for the page rows only. A stock sort or stock filter ranks over every row's stock.
+    // Ranking by name needs no stock: rank stock-free. A stock sort or stock filter ranks over every row's plain branch stock. The verified stock is read for the page rows only.
     rankCteSql: rankWithStock ? `${plan.ctes(true)}, product_metrics AS ${grouped?.materialized ? 'MATERIALIZED ' : ''}(${grouped ? grouped.productMetricsSql : 'SELECT * FROM cohort'}),
       family_metrics AS (SELECT c.family_key,CASE WHEN COUNT(c.__quantity)=COUNT(*) THEN SUM(c.__quantity) END AS stock_quantity FROM cohort c GROUP BY c.family_key)${wantFacets ? `, ${aggCtes}` : ''}`
       : `${plan.ctes(false)}, product_metrics AS ${grouped?.materialized ? 'MATERIALIZED ' : ''}(${grouped ? grouped.productMetricsSql : 'SELECT * FROM cohort'}), family_metrics AS (SELECT DISTINCT family_key FROM cohort)${wantFacets ? `, ${aggCtes}` : ''}`,
     familyTotalSql: wantFacets ? '(SELECT families FROM __agg)' : undefined,
     // `p` is the cohort row itself (cohortRows): the ranking and the page rows read the cohort the statement already built, not the catalogue again.
-    cohortRows: 'cohort', cohortRowsFromIds: rankWithStock || grouped ? undefined : plan.rowsFromIds, rankByFirstAppearance: rankWithStock || grouped ? undefined : direction === 'DESC' ? 'DESC' : 'ASC', selectColumns: 'p.*', joinSql: byStock ? 'JOIN family_metrics f ON f.family_key=p.family_key' : '', whereSql: 'WHERE 1=1',
+    cohortRows: 'cohort', cohortRowsFromIds: grouped ? undefined : plan.rowsFromIds, rankByFirstAppearance: rankWithStock || grouped ? undefined : direction === 'DESC' ? 'DESC' : 'ASC', selectColumns: 'p.*', joinSql: byStock ? 'JOIN family_metrics f ON f.family_key=p.family_key' : '', whereSql: 'WHERE 1=1',
     params: plan.params, page: plan.page, pageSize: plan.pageSize,
     familyOrderSql: grouped ? grouped.rankingOrder : familyOrder('family_name', 'family_num_sort'),
     familyNumericSortSql: grouped ? grouped.familyNumericSortSql : byStock ? 'f.stock_quantity' : undefined, intraFamilyOrderSql: IC_INTRA_FAMILY_ORDER_SQL,
