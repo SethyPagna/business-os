@@ -1,6 +1,6 @@
 {
  "version": 13,
- "aggregate": "cb9fe0de330b9c5cb0e9",
+ "aggregate": "deb7f9f67a239c459d42",
  "history": [
   {
    "version": 1,
@@ -52,7 +52,7 @@
   },
   {
    "version": 13,
-   "aggregate": "cb9fe0de330b9c5cb0e9"
+   "aggregate": "deb7f9f67a239c459d42"
   }
  ],
  "files": {
@@ -722,14 +722,17 @@
    }
   },
   "src/lib/salesDailyRowStore.ts": {
-   "imports": "9bf1cc101e8bcd5f64d6",
+   "imports": "d6a80a6c98e170abb98f",
    "decls": {
     "const SALES_DAY_ROW_TABLES": "38c8a1328649e07da047",
     "const KINDS": "bf6079f62b8bf0b99072",
     "const SALES_DAY_COMMIT_STATEMENTS_MAX": "deabf08257e95ce20c16",
     "const GUARD": "952328274de688376904",
     "const GROUP_DIMENSIONS": "7b07c364276b40a12453",
-    "const SALES_DAY_ROWS_READABLE_SQL": "12d42eade262c9646089",
+    "const READABLE_CLAUSES": "82e0d41f68019794ded0",
+    "const DATE_COLUMN": "f82d6974caa83d235a13",
+    "function salesDayRowsReadable": "752570c7b702755e846c",
+    "function salesDailyRowReadsOpen": "80473119a75f48f0f30c",
     "function assertStorable": "d89633a18a368fc7e001",
     "const deleteStatements": "65b527832f47499052fd",
     "const INSERT_INTO": "2ef58026292676a91554",

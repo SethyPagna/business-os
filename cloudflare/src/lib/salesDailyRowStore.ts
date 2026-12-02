@@ -1,6 +1,9 @@
 import { STORED_DIMENSIONS } from './salesDailyPayload'
 import { SALES_DAILY_Q_OVERFLOW, SALES_DAILY_ROW_COLUMNS, salesDailyRowsFromPayload, type SalesDailyDayRows, type SalesDailyRowValue } from './salesDailyRows'
-import { commitStatement, type SalesDailyCommit, type SalesDailyPayload, type SalesDailyStatement } from './salesDailyTotals'
+import {
+  SALES_DAILY_FLAGS_SQL, SALES_DAILY_KERNEL_VERSION, commitStatement, salesDailyFlagsFromRows, salesDailyStoredReadAllowed,
+  type SalesDailyCommit, type SalesDailyPayload, type SalesDailyStatement,
+} from './salesDailyTotals'
 
 // Where the stored day's ROWS (lib/salesDailyRows.ts) are written, read back and judged (migration 0333). Storage plumbing only: the rows are a pure function of the
 // day's payload, so this file holds no stored key and sits outside the kernel fingerprint closure.
@@ -12,7 +15,7 @@ import { commitStatement, type SalesDailyCommit, type SalesDailyPayload, type Sa
 // deleted and none written.
 //
 // What a day's rows are worth is decided by its totals row, never by the rows: a reader may use the rows of a day only while sales_daily_totals says state 0, no refusal, the
-// current kernel and the current epoch (SALES_DAY_ROWS_READABLE_SQL). A day that goes dirty, claimed, quarantined or of an old epoch keeps its rows unread until the next commit
+// current kernel and the current epoch (salesDayRowsReadable), and only after salesDailyRowReadsOpen. A day that goes dirty, claimed, quarantined or of an old epoch keeps its rows unread until the next commit
 // replaces them; recover, a rotated epoch, a kernel bump, the rebuild route, the clear-range route and a failed day mark days and never delete rows (a full-history delete would
 // write more rows than a Free day allows), so none of them can leave a readable stale row.
 export const SALES_DAY_ROW_TABLES = Object.freeze({ money: 'sales_day_money', group: 'sales_day_group', product: 'sales_day_product', rem: 'sales_day_remainder', dayrow: 'sales_day_row' } as const)
@@ -24,8 +27,28 @@ export const SALES_DAY_COMMIT_STATEMENTS_MAX = 1 + 2 * KINDS.length
 const GUARD = 'EXISTS (SELECT 1 FROM sales_daily_totals WHERE business_date = @day AND state = 0 AND claim_gen = @claimGen AND kernel_version = @kernel AND data_epoch = @epoch)'
 const GROUP_DIMENSIONS = `(${STORED_DIMENSIONS.map((_, index) => index).join(', ')})`
 
-/** The days whose rows a reader may use: clean, not refused, the current kernel and epoch. */
-export const SALES_DAY_ROWS_READABLE_SQL = "SELECT business_date FROM sales_daily_totals WHERE state = 0 AND (refusal IS NULL OR refusal = '') AND kernel_version = @kernel AND data_epoch = @epoch"
+const READABLE_CLAUSES = [
+  'state = 0',
+  "(refusal IS NULL OR refusal = '')",
+  `kernel_version = ${SALES_DAILY_KERNEL_VERSION}`,
+  "data_epoch = (SELECT value FROM system_flags WHERE key = 'data_epoch')",
+]
+const DATE_COLUMN = /^[a-z_]+(\.[a-z_]+)?$/
+
+/**
+ * The ONE condition every reader puts on the business_date column of a sales_day_* table (test-sales-daily-reader-rule-pure.cjs lints it): the row counts only beside a
+ * sales_daily_totals row that is clean, not refused, of the current kernel, and of the epoch system_flags holds when THIS statement runs (never a parameter: a rotation between two
+ * statements of one request cannot make an old row readable). The kernel is a code constant. Pair it with salesDailyRowReadsOpen, which the global gate needs.
+ */
+export function salesDayRowsReadable(dateColumn: string): string {
+  if (!DATE_COLUMN.test(dateColumn)) throw new RangeError('sales_day_readable_column')
+  return `${dateColumn} IN (SELECT business_date FROM sales_daily_totals WHERE ${READABLE_CLAUSES.join(' AND ')})`
+}
+
+/** A route calls this FIRST: false (a quarantine, a pending verify, a maintenance window, an uncovered epoch) means no stored day may be used, whatever the rows say. */
+export async function salesDailyRowReadsOpen(db: { prepare(sql: string): { all<T>(): Promise<T[]> } }): Promise<boolean> {
+  return salesDailyStoredReadAllowed(salesDailyFlagsFromRows(await db.prepare(SALES_DAILY_FLAGS_SQL).all<{ key: string; value: string }>()))
+}
 
 function assertStorable(rows: SalesDailyDayRows): void {
   for (const kind of KINDS) for (const row of rows[kind]) for (const value of row) {

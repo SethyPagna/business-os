@@ -9,8 +9,12 @@
 //   H  the rebuild route, the clear-range verify state and a failed day mark days dirty and leave no readable stale row;
 //   K  every statement binds one JSON parameter (at most 100 values), reads/deletes by an index, and every index is read by some statement;
 //   A also measures the rows a commit writes as D1 bills them (table rows x (1 + indexes)) at production density, and pins a ceiling.
+//   R  the one reader rule (salesDayRowsReadable, salesDailyRowReadsOpen): for each untrusted state (dirty, claimed, refused, failed with backoff, older kernel, older epoch, no totals row,
+//      quarantine, pending verify, maintenance) the helper's statement returns no row of that day from any of the five tables; an epoch rotated between two statements of one request
+//      cannot make an old row readable.
 // Mutants (each must turn the scenario meant for it red, not just any): M1 rows written outside the guard (C), M2 rows inserted without deleting the day's old rows (B),
-// M3 the reconcile skipping the row comparison (D, E1, E2), M4 a delete that cannot use its index (K).
+// M3 the reconcile skipping the row comparison (D, E1, E2), M4 a delete that cannot use its index (K), M5-M8 the reader rule missing one clause (Rdirty/Rclaimed/Rfailed, Rrefused,
+// Rkernel, Repoch/Rrotate), M9 the global gate always open (Rgate).
 // Run (from cloudflare/): node scripts/test-sales-daily-day-rows-native.cjs      (native: through Records/Recovery/tools/native-lock.sh)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -115,7 +119,7 @@ async function scenarios(w, report) {
   const dayCounts = (d) => Object.fromEntries(Object.entries(TABLES).map(([k, t]) => [k, raw.prepare(`SELECT COUNT(*) n FROM ${t} WHERE business_date = ?`).get([d]).n]))
   const total = (d) => Object.values(dayCounts(d)).reduce((a, b) => a + b, 0)
   const epoch = () => raw.prepare("SELECT value FROM system_flags WHERE key = 'data_epoch'").get().value
-  const readable = () => raw.prepare(S.SALES_DAY_ROWS_READABLE_SQL).all({ kernel: T.SALES_DAILY_KERNEL_VERSION, epoch: epoch() }).map((r) => r.business_date)
+  const readable = () => raw.prepare(`SELECT business_date FROM sales_daily_totals WHERE ${S.salesDayRowsReadable('business_date')} ORDER BY business_date`).all({}).map((r) => r.business_date)
   const rowDays = () => [...new Set(Object.values(TABLES).flatMap((t) => raw.prepare(`SELECT DISTINCT business_date d FROM ${t}`).all().map((r) => r.d)))].sort()
   const recomputeUntilClean = async (hooks = {}) => { for (let i = 0; i < 40 && pastDirty().length; i += 1) await cron.runSalesDailyRecompute(env, dep(hooks)) }
   const storedDays = (from, to) => raw.prepare("SELECT business_date, payload FROM sales_daily_totals WHERE state = 0 AND (refusal IS NULL OR refusal = '') AND business_date >= ? AND business_date <= ? ORDER BY business_date").all([from, to]).map((r) => [r.business_date, T.decodeSalesDailyPayload(r.payload)])
@@ -315,6 +319,63 @@ async function scenarios(w, report) {
     ok(indexes.length === 5 && indexes.join() === 'sd_dayrow_day,sd_group_day,sd_money_day,sd_product_day,sd_rem_day', `K: the five indexes ${indexes}`)
     if (report) report.indexReads = Object.fromEntries([...used].map(([k, v]) => [k, [...new Set(v)]]))
   })
+
+  // R: the one reader rule. For each untrusted state of ONE day, the helper's statement returns no row of that day from any of the five tables, and still returns every other day.
+  const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+  const daysOf = () => Object.fromEntries(Object.entries(TABLES).map(([k, t]) => [k, raw.prepare(`SELECT DISTINCT business_date d FROM ${t} ORDER BY d`).all().map((r) => r.d)]))
+  const readableRows = () => Object.fromEntries(Object.entries(TABLES).map(([k, t]) => [k, raw.prepare(`SELECT DISTINCT business_date d FROM ${t} WHERE ${S.salesDayRowsReadable('business_date')} ORDER BY d`).all({}).map((r) => r.d)]))
+  const savedRow = (d) => ({ ...rowOf(d) })
+  const restoreRow = (row) => {
+    raw.prepare('DELETE FROM sales_daily_totals WHERE business_date = ?').run([row.business_date])
+    const names = Object.keys(row)
+    raw.prepare(`INSERT INTO sales_daily_totals (${names.join(',')}) VALUES (${names.map(() => '?').join(',')})`).run(Object.values(row))
+  }
+  const RD = '2026-11-10'
+  const untrusted = (name, damage) => catching(name, async () => {
+    const row = savedRow(RD)
+    ok(sameJson(readableRows(), daysOf()) && readableRows().money.includes(RD), `baseline: every stored day's rows are readable (${JSON.stringify(readableRows().money)})`)
+    await damage(row)
+    const now = readableRows(), all = daysOf()
+    for (const k of KINDS) ok(sameJson(now[k], all[k].filter((d) => d !== RD)), `${k} rows of ${RD} are readable beside this totals row, or another day lost its rows (${JSON.stringify(now[k])})`)
+    restoreRow(row)
+    ok(sameJson(readableRows(), daysOf()), 'restored: every day readable again')
+  })
+  const setRow = (set) => () => raw.prepare(`UPDATE sales_daily_totals SET ${set} WHERE business_date = ?`).run([RD])
+  await untrusted('Rdirty', setRow('state = 1'))
+  await untrusted('Rclaimed', setRow('state = 2'))
+  await untrusted('Rrefused', setRow("refusal = 'too_many_rows'"))
+  await untrusted('Rkernel', setRow('kernel_version = kernel_version - 1'))
+  await untrusted('Repoch', setRow(`data_epoch = '${'cd'.repeat(16)}'`))
+  await untrusted('Rnototals', () => raw.prepare('DELETE FROM sales_daily_totals WHERE business_date = ?').run([RD]))
+  await untrusted('Rfailed', async () => {
+    setRow('state = 1')()
+    const poison = { version: kernel.version, computeDays: async (e, days) => { const out = await kernel.computeDays(e, days); const r = out.get(RD); if (r) out.set(RD, { ...r, payload: { v: 1, branches: { 1: { bucket: { money: { revenue: '2/4' }, counts: {} } } } } }); return out } }
+    const visit = await cron.runSalesDailyRecompute(env, dep({ kernel: poison }))
+    ok(Array.isArray(visit.failed) && visit.failed.includes(RD) && rowOf(RD).state === 1 && rowOf(RD).retry_after, `a failed day is dirty with a backoff ${JSON.stringify(visit)}`)
+    resetQuarantine()
+  })
+  await catching('Rrotate', async () => {
+    const before = readableRows(), original = epoch()
+    ok(sameJson(before, daysOf()) && before.money.length > 0, 'first statement of the request: every day readable')
+    raw.prepare("UPDATE system_flags SET value = ? WHERE key = 'data_epoch'").run(['ef'.repeat(16)])
+    const after = readableRows()
+    ok(KINDS.every((k) => after[k].length === 0), `an epoch rotated between two statements: the second statement reads no old row (${JSON.stringify(after.money)})`)
+    raw.prepare("UPDATE system_flags SET value = ? WHERE key = 'data_epoch'").run([original])
+    ok(sameJson(readableRows(), daysOf()), 'the epoch put back: readable again')
+  })
+  await catching('Rgate', async () => {
+    const open = () => S.salesDailyRowReadsOpen(env.DB)
+    ok(await open() === true, 'the gate is open with no flag')
+    raw.exec("INSERT INTO system_flags(key, value) SELECT 'stock_transaction_permit', value FROM system_flags WHERE key = 'stock_schema_epoch'")
+    for (const [name, key, value] of [['quarantine', 'sales_daily_quarantine', '{"days":["2026-11-10"]}'], ['pending verify', 'sales_daily_verify', '{"days":["2026-11-10"]}'], ['maintenance', 'maintenance', '{}']]) {
+      raw.prepare('INSERT INTO system_flags (key, value) VALUES (?, ?)').run([key, value])
+      ok(await open() === false, `${name}: the gate is closed`)
+      ok(readableRows().money.length > 0, `${name}: the row statement alone would still serve (the gate is what stops it)`)
+      raw.prepare('DELETE FROM system_flags WHERE key = ?').run([key])
+      ok(await open() === true, `${name}: the gate reopens when the flag goes`)
+    }
+    raw.exec("DELETE FROM system_flags WHERE key = 'stock_transaction_permit'")
+  })
   return problems
 }
 
@@ -329,6 +390,11 @@ async function scenarios(w, report) {
     ['M2 rows inserted without deleting the day old rows', (t) => t.replace('...deleteStatements(claim), ', ''), ['B']],
     ['M3 the reconcile skips the row comparison', (t) => t.replace('  return differing\n', '  return []\n'), ['D', 'E1', 'E2']],
     ['M4 a delete that cannot use its index', (t) => t.replace('DELETE FROM sales_day_row WHERE business_date', 'DELETE FROM sales_day_row WHERE +business_date'), ['K']],
+    ['M5 the reader rule without its state clause', (t) => t.replace("  'state = 0',\n", "  '1 = 1',\n"), ['Rdirty', 'Rclaimed', 'Rfailed']],
+    ['M6 the reader rule without its refusal clause', (t) => t.replace('  "(refusal IS NULL OR refusal = \'\')",\n', "  '1 = 1',\n"), ['Rrefused']],
+    ['M7 the reader rule without its kernel clause', (t) => t.replace('  `kernel_version = ${SALES_DAILY_KERNEL_VERSION}`,\n', "  '1 = 1',\n"), ['Rkernel']],
+    ['M8 the reader rule without its in-statement epoch', (t) => t.replace('  "data_epoch = (SELECT value FROM system_flags WHERE key = \'data_epoch\')",\n', "  '1 = 1',\n"), ['Repoch', 'Rrotate']],
+    ['M9 the global gate always open', (t) => t.replace('return salesDailyStoredReadAllowed(', 'return true || salesDailyStoredReadAllowed('), ['Rgate']],
   ]
   const redScenarios = (found) => [...new Set(found.map((p) => /^\[(\w+)\]/.exec(p)[1]))]
   for (const [name, edit, meant] of MUTANTS) {
