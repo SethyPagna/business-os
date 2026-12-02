@@ -245,13 +245,20 @@ type InventoryProductMetricRow = {
   stock_value_usd: number | null
   stock_value_khr: number | null
   stock_value_unknown: number
-  qty_sold: number
-  revenue_usd: number
-  revenue_khr: number
-  cogs_usd: number
-  cogs_khr: number
-  cogs_unknown_lines: number
+  qty_sold?: number
+  revenue_usd?: number
+  revenue_khr?: number
+  cogs_usd?: number
+  cogs_khr?: number
+  cogs_unknown_lines?: number
+  store_discount_usd?: number
+  store_discount_khr?: number
+  membership_discount_usd?: number
+  membership_discount_khr?: number
 }
+
+/** The one value of ?salesFigures= that asks for the sales-money columns; anything else is a default list. */
+const SALES_FIGURES_ON = '1'
 
 // One product's unit cost for valuing the stock it holds. purchase_price_* mirrors
 // cost_price_* but is DEFAULT 0, so a 0 there is an unfilled mirror and the catalog
@@ -275,6 +282,7 @@ export async function attachInventoryProductMetrics(
   db: D1Compat,
   items: Array<Record<string, unknown>>,
   query: InventoryFilterQuery,
+  withSalesFigures = false,
 ): Promise<void> {
   const continuousWindow = parseContinuousReadWindow(query)
   const productIds = [...new Set(items
@@ -289,14 +297,15 @@ export async function attachInventoryProductMetrics(
 
   const startDate = String(query.startDate || query.start_date || '').trim()
   const endDate = String(query.endDate || query.end_date || '').trim()
-  if (startDate) params.startDate = startDate
-  if (endDate) params.endDate = endDate
-
   const saleClauses = continuousWindow ? [continuousReadWindowSql('s.created_at')] : [
     startDate ? localDateAtOrAfter('s.created_at') : '',
     endDate ? localDateAtOrBefore('s.created_at') : '',
   ].filter(Boolean)
-  if (continuousWindow) Object.assign(params, continuousWindow)
+  if (withSalesFigures) {
+    if (startDate) params.startDate = startDate
+    if (endDate) params.endDate = endDate
+    if (continuousWindow) Object.assign(params, continuousWindow)
+  }
   const stockQuantitySql = branchScoped ? 'COALESCE(bs.quantity, 0)' : 'COALESCE(p.stock_quantity, 0)'
   const stockJoinSql = branchScoped
     ? 'LEFT JOIN branch_stock bs ON bs.product_id = ids.product_id AND bs.branch_id = @branchId'
@@ -310,41 +319,60 @@ export async function attachInventoryProductMetrics(
   // See that module's header for each defect, and for the per-(sale, product)
   // invariants that now make `revenue_usd >= 0` and `cogs_usd >= 0` true by
   // construction instead of by display floor.
-  const rows = await db.prepare(`
-    WITH requested_ids(product_id) AS (
-      SELECT DISTINCT CAST(value AS INTEGER)
-      FROM json_each(@productIdsJson)
-    ),
-    ledger AS (${buildProductSalesLedgerSql({ requestedIds: true, branchScoped, saleClauses })})
-    SELECT ids.product_id,
-           ${stockQuantitySql} AS display_quantity,
-           ${stockValueSql('usd', stockQuantitySql)} AS stock_value_usd,
-           ${stockValueSql('khr', stockQuantitySql)} AS stock_value_khr,
-           ${stockValueUnknownSql(stockQuantitySql)} AS stock_value_unknown,
+  // The ledger (about 1,500 rows a page) is read only when the request asked for the sales figures.
+  const ledgerCteSql = withSalesFigures
+    ? `,
+    ledger AS (${buildProductSalesLedgerSql({ requestedIds: true, branchScoped, saleClauses })})`
+    : ''
+  const ledgerSelectSql = withSalesFigures
+    ? `,
            COALESCE(ledger.qty_sold, 0) AS qty_sold,
            COALESCE(ledger.revenue_usd, 0) AS revenue_usd,
            COALESCE(ledger.revenue_khr, 0) AS revenue_khr,
            COALESCE(ledger.cogs_usd, 0) AS cogs_usd,
            COALESCE(ledger.cogs_khr, 0) AS cogs_khr,
-           COALESCE(ledger.cogs_unknown_lines, 0) AS cogs_unknown_lines
+           COALESCE(ledger.cogs_unknown_lines, 0) AS cogs_unknown_lines,
+           COALESCE(ledger.store_discount_usd, 0) AS store_discount_usd,
+           COALESCE(ledger.store_discount_khr, 0) AS store_discount_khr,
+           COALESCE(ledger.membership_discount_usd, 0) AS membership_discount_usd,
+           COALESCE(ledger.membership_discount_khr, 0) AS membership_discount_khr`
+    : ''
+  const ledgerJoinSql = withSalesFigures ? 'LEFT JOIN ledger ON ledger.product_id = ids.product_id' : ''
+  const rows = await db.prepare(`
+    WITH requested_ids(product_id) AS (
+      SELECT DISTINCT CAST(value AS INTEGER)
+      FROM json_each(@productIdsJson)
+    )${ledgerCteSql}
+    SELECT ids.product_id,
+           ${stockQuantitySql} AS display_quantity,
+           ${stockValueSql('usd', stockQuantitySql)} AS stock_value_usd,
+           ${stockValueSql('khr', stockQuantitySql)} AS stock_value_khr,
+           ${stockValueUnknownSql(stockQuantitySql)} AS stock_value_unknown${ledgerSelectSql}
     FROM requested_ids ids
     JOIN products p ON p.id = ids.product_id
     ${stockJoinSql}
-    LEFT JOIN ledger ON ledger.product_id = ids.product_id
+    ${ledgerJoinSql}
   `).all<InventoryProductMetricRow>(params)
 
   const metricsById = new Map((rows || []).map((row) => [Number(row.product_id), row]))
   for (const item of items) {
     const metric = metricsById.get(Number(item.id))
     if (!metric) throw new Error(`Inventory metrics missing for returned product ${String(item.id)}`)
-    const revenueUsd = num(metric.revenue_usd)
-    const cogsUsd = num(metric.cogs_usd)
     Object.assign(item, {
       display_quantity: num(metric.display_quantity),
       stock_value_usd: metric.stock_value_usd == null ? null : num(metric.stock_value_usd),
       stock_value_khr: metric.stock_value_khr == null ? null : num(metric.stock_value_khr),
       stock_value_unknown: Number(metric.stock_value_unknown) === 1,
+    })
+    if (!withSalesFigures) continue
+    const revenueUsd = num(metric.revenue_usd)
+    const cogsUsd = num(metric.cogs_usd)
+    Object.assign(item, {
       cogs_unknown_lines: num(metric.cogs_unknown_lines),
+      store_discount_usd: num(metric.store_discount_usd),
+      store_discount_khr: num(metric.store_discount_khr),
+      membership_discount_usd: num(metric.membership_discount_usd),
+      membership_discount_khr: num(metric.membership_discount_khr),
       qty_sold: num(metric.qty_sold),
       revenue_usd: revenueUsd,
       revenue_khr: num(metric.revenue_khr),
@@ -743,7 +771,7 @@ async function searchProductsPayload(env: Env, query: Record<string, string>, se
   if (items.length) {
     await Promise.all([
       attachBatchCounts(db, items),
-      attachInventoryProductMetrics(db, items, query),
+      attachInventoryProductMetrics(db, items, query, query.salesFigures === SALES_FIGURES_ON),
     ])
   }
 

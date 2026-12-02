@@ -301,7 +301,7 @@ async function main() {
   const items = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map((id) => ({ id }))
   await attachInventoryProductMetrics(db, items, {
     branchId: '1', startDate: '2026-09-05', endDate: '2026-09-05',
-  })
+  }, true)
   const byId = new Map(items.map((item) => [Number(item.id), item]))
   const at = (id) => {
     const row = byId.get(id)
@@ -390,7 +390,7 @@ async function main() {
       ['2026-09-05T02:00:00Z', '2026-09-05T03:00:00Z', [0, 0]],
     ]) {
       const scoped = [{ id: 9 }]
-      await attachInventoryProductMetrics(db, scoped, { branchId: '1', createdFrom, createdTo })
+      await attachInventoryProductMetrics(db, scoped, { branchId: '1', createdFrom, createdTo }, true)
       assert.deepEqual([Number(scoped[0].revenue_usd), Number(scoped[0].qty_sold)], expected,
         'actual metric SQL includes the start and excludes the end for either stored timestamp format')
     }
