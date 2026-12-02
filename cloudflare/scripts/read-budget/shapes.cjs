@@ -278,6 +278,13 @@ function getEntries(ctx) {
     ['inventory/products/search default (inventory_seek ON)', `/api/inventory/products/search?${P}&sort=name_asc&include=branch_stock`, { switches: ['inventory_seek'] }],
     ['inventory/products/search text (inventory_seek ON)', `/api/inventory/products/search?${P}&query=balm`, { switches: ['inventory_seek'] }],
     ['inventory/bootstrap (inventory_seek ON)', '/api/inventory/bootstrap', { switches: ['inventory_seek'] }],
+    // F29 m1w: the same three requests with the optional sales columns asked for (salesFigures=1): the page's ledger read comes back.
+    ['inventory/products/search default (sales figures on)', `/api/inventory/products/search?${P}&sort=name_asc&include=branch_stock&salesFigures=1`],
+    ['inventory/products/search text (sales figures on)', `/api/inventory/products/search?${P}&query=balm&salesFigures=1`],
+    ['inventory/bootstrap (sales figures on)', '/api/inventory/bootstrap?salesFigures=1'],
+    ['inventory/products/search default (inventory_seek ON, sales figures on)', `/api/inventory/products/search?${P}&sort=name_asc&include=branch_stock&salesFigures=1`, { switches: ['inventory_seek'] }],
+    ['inventory/products/search text (inventory_seek ON, sales figures on)', `/api/inventory/products/search?${P}&query=balm&salesFigures=1`, { switches: ['inventory_seek'] }],
+    ['inventory/bootstrap (inventory_seek ON, sales figures on)', '/api/inventory/bootstrap?salesFigures=1', { switches: ['inventory_seek'] }],
     ['branches/:id/stock (inventory_seek ON)', '/api/branches/1/stock?page=1&pageSize=50', { switches: ['inventory_seek'] }],
   ]
 }
