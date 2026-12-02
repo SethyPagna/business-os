@@ -29,7 +29,7 @@ function loadFresh(dir) {
     new Function('require', 'module', 'exports', js)((request) => (request.startsWith('./') ? load(request.slice(2)) : require(request)), mod, mod.exports)
     return mod.exports
   }
-  return { ...load('errors'), ...load('driver') }
+  return { ...load('errors'), ...load('driver'), ...load('d1Driver') }
 }
 
 module.exports = { loadSqlDriver, sqlDriverDir }

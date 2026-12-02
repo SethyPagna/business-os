@@ -195,7 +195,7 @@ async function main() {
   })
 
   await check('8. the cookie is set only by the sign-in endpoints, never by a helper any route can call', async () => {
-    const all = fs.readdirSync(path.join(SRC, 'routes')).concat(fs.readdirSync(path.join(SRC, 'lib')).map((f) => `../lib/${f}`))
+    const all = fs.readdirSync(path.join(SRC, 'routes')).concat(fs.readdirSync(path.join(SRC, 'lib')).filter((f) => f.endsWith('.ts')).map((f) => `../lib/${f}`))
     const users = all.filter((rel) => /pinDeviceCookie|pinDeviceAfterGate|resolveDeviceId|DEVICE_COOKIE_NAME/.test(read(rel.startsWith('../lib/') ? rel.slice(3) : `routes/${rel}`)))
     assert.deepEqual(users.sort(), ['../lib/deviceCookie.ts', 'auth.ts'].sort())
     const auth = read('routes/auth.ts')

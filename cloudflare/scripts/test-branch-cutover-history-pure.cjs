@@ -123,7 +123,7 @@ async function main() {
     const source = fs.readFileSync(path.join(root, 'src/lib/undoAppliers.ts'), 'utf8')
     const block = source.slice(source.indexOf('const APPLIERS: Record<string, UndoApplierDef> = {'), source.indexOf('// registered applier (the fall-through-to-client-replay case).'))
     const constants = {}
-    for (const file of fs.readdirSync(path.join(root, 'src/lib'))) {
+    for (const file of fs.readdirSync(path.join(root, 'src/lib')).filter(name => name.endsWith('.ts'))) {
       for (const m of fs.readFileSync(path.join(root, 'src/lib', file), 'utf8').matchAll(/export const ([A-Z_]+_KIND) = '([^']+)'/g)) constants[m[1]] = m[2]
     }
     const kinds = [...block.matchAll(/^  (?:'([^']+)'|\[([A-Z_]+)\]): /gm)].map(m => m[1] || constants[m[2]])
