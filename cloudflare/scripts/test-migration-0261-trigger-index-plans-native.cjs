@@ -296,7 +296,8 @@ async function rowsRead() {
       }
       for (let i = 0; i < stmts.length; i += 100) await db.batch(stmts.slice(i, i + 100).map((s) => db.prepare(s)))
     }
-    await apply(files(before0261))
+    // Today's Worker names these indexes with INDEXED BY on the sales list; they are index-only (no row, trigger or table change), so both worlds carry them.
+    await apply([...files(before0261), '0324_bulk_members_sale_index.sql'])
     const run = (sql, ...b) => db.prepare(sql).bind(...b).run()
     const PERMIT = "INSERT INTO system_flags(key,value) VALUES('stock_transaction_permit','legacy-separate-pool-v1')"
     await run("INSERT INTO branches(id,name,is_default,is_active) VALUES(1,'Shop',1,1),(2,'Warehouse',0,1)")
