@@ -1,0 +1,182 @@
+'use strict'
+// GET /api/portal/catalog/products/search ranks from the ids the typed text names (the candidate form: lib/productSearchQuery.ts ProductSearchCandidates, lib/familyPagination.ts seekPage) instead of testing
+// the search predicate on every active product. This test proves, on real SQLite with every migration applied and the REAL routes/portal.ts, that this is the SAME public answer:
+//   1. DIFFERENTIAL: for every query below, the whole JSON body (items, total, totalPages, initials, promotion rules, browse) of the candidate form deep-equals the body of the form this route ran before
+//      (the same route with the candidate read switched off), on a catalogue with a brand spelled with mixed case and padding, an inactive product, a family of several children, a parent-linked
+//      child, barcodes with leading zeros, a code-only hit, a trigram-only hit, Khmer names, out-of-stock rows and a promoted row;
+//   2. POSITIVE CONTROL: the candidate form really ran for the typed queries (its statements carry page_candidates and the candidate alias) and did not run for the browse and hybrid queries;
+//   3. MUTANTS: each deliberate breakage of the changed statements turns at least one comparison red.
+// Run (from cloudflare/): node scripts/test-portal-search-candidates-pure.cjs
+const assert = require('node:assert/strict')
+const { openPortalWorld } = require('./harness/portal-world.cjs')
+
+const world = openPortalWorld()
+const { raw } = world
+const khmer = (...codes) => String.fromCodePoint(...codes)
+const KH_SERUM = khmer(0x179f, 0x17c1, 0x179a, 0x17c9, 0x17bc, 0x1798)
+
+world.seedStockFixture(() => {
+  raw.exec("INSERT INTO branches (id, name, is_active, is_default) VALUES (1, 'Main', 1, 1), (2, 'Second', 1, 0)")
+  const insert = raw.prepare(`INSERT INTO products (id, name, sku, barcode, brand, category, unit, stock_quantity, low_stock_threshold, out_of_stock_threshold, is_active, name_normalized, parent_id,
+    selling_price_usd, discount_enabled, discount_type, discount_percent, created_at)
+    VALUES (@id, @name, @sku, @barcode, @brand, @category, 'pcs', @stock, 5, 0, @active, @norm, @parent, @price, @disc, @dtype, @dpct, @created)`)
+  const stockRow = raw.prepare('INSERT INTO branch_stock (product_id, branch_id, quantity) VALUES (?, ?, ?)')
+  let nextId = 1000
+  const add = (name, o = {}) => {
+    const id = o.id ?? nextId++
+    const stock = o.active === 0 ? 0 : o.stock ?? (id % 7 === 0 ? 0 : 20)
+    insert.run({ id, name, sku: o.sku ?? `SKU-${id}`, barcode: o.barcode === undefined ? `88000000${String(id).padStart(5, '0')}` : o.barcode, brand: o.brand ?? ['GlowCo', 'GlowCo ', 'Other'][id % 3],
+      category: o.category ?? (id % 2 ? 'Face' : 'Lip'), stock, active: o.active ?? 1, norm: world.searchMatch.normalizeSearchText(name), parent: o.parent ?? null,
+      price: 5 + (id % 11), disc: o.disc ?? (id % 13 === 0 ? 1 : 0), dtype: o.disc || id % 13 === 0 ? 'percent' : null, dpct: o.disc || id % 13 === 0 ? 15 : null, created: `2026-0${1 + (id % 9)}-1${id % 9} 03:00:00` })
+    stockRow.run(id, 1, stock)
+    stockRow.run(id, 2, o.active === 0 || id % 3 === 0 ? 0 : 4)
+    return id
+  }
+  const words = ['Glow', 'Rose', 'Matte', 'Serum', 'Cream', 'Robust']
+  for (let i = 0; i < 90; i += 1) add(`${words[i % words.length]} ${words[(i * 5 + 3) % words.length]} Item ${Math.floor(i / 2)}`)
+  add('Glow Serum Retired', { active: 0 })
+  add('Glow Serum Retired Twin', { active: 0, barcode: '0123456789012' })
+  add('Superglowx Balm')
+  add('Mega Serum', { barcode: '8850005000001' }); add('Mega Serum', { barcode: '8850005000002' }); add('Mega Serum', { barcode: '8850005000003' }); add('Mega Serum', { barcode: '8850005000004', stock: 0 })
+  const parent = add('Lumi Serum Parent'); add('Lumi Variant Different Name', { parent })
+  add('Zero Bar One', { barcode: '00123456789012' }); add('Zero Bar Two', { barcode: '123456789012' })
+  add('Plain Cleanser', { sku: 'XQ-ZEBRA-77', barcode: '4006381333931' })
+  add(`${KH_SERUM} Calm`, { brand: 'Khmer Brand' }); add(`${KH_SERUM} Calm`, { brand: 'Khmer Brand', barcode: '8850005100002' }); add(`Khmer ${KH_SERUM} Mist`)
+  add('Serum Exact', { brand: 'Zed Brand ' }); add('Serum', { brand: 'zed brand' }); add('Serum Prefix Lotion', { brand: 'ZED BRAND' })
+  add('Glow Alpha Beta Gamma Delta Epsilon Theta Serum'); add('Glow Zeta Serum Short')
+  add('Promoted Serum Booster', { disc: 1 })
+  raw.exec("UPDATE products SET name_key = lower(trim(name)) WHERE COALESCE(name_key, '') = ''")
+})
+const ACTIVE = raw.prepare('SELECT COUNT(*) AS n FROM products WHERE is_active = 1').get().n
+assert.ok(ACTIVE > 100, `fixture has ${ACTIVE} active products`)
+
+const OLD = [
+  { file: 'routes/portal.ts', from: 'const candidateRead = portalCandidateRead(filters, where)', to: 'const candidateRead = undefined' },
+  { file: 'routes/portal.ts', from: 'const initialsCandidates = portalCandidateRead(initialsFilters, initialsWhere)', to: 'const initialsCandidates = undefined' },
+]
+const MUTANTS = {
+  'a family keeps its non-matching rows (member rule = the search-free WHERE)': [{ file: 'routes/portal.ts', from: "familyMemberBaseWhereSql: where.join(' AND ')", to: "familyMemberBaseWhereSql: candidateRead.where.join(' AND ')" }],
+  'the ranking loses the bm25 rank': [{ file: 'routes/portal.ts', from: 'matchRankSql: candidateRead ? candidateRead.matchRankSql : filters.matchRankSql', to: 'matchRankSql: candidateRead ? "0" : filters.matchRankSql' }],
+  'the candidate ranking drops the stock and brand filters': [{ file: 'routes/portal.ts', from: "whereSql: candidateRead ? `WHERE ${candidateRead.where.join(' AND ')}` : whereSql", to: "whereSql: candidateRead ? 'WHERE p.is_active = 1' : whereSql" }],
+  'the facet rail drops the stock, brand and active filters': [{ file: 'routes/portal.ts', from: "(initialsCandidates ? initialsCandidates.where : initialsWhere).join(' AND ')", to: "(initialsCandidates ? ['1 = 1'] : initialsWhere).join(' AND ')" }],
+  'the facet rail forgets the search (every active product counted)': [{ file: 'routes/portal.ts', from: "(initialsCandidates ? initialsCandidates.where : initialsWhere).join(' AND ')", to: "(initialsCandidates ? initialsWhere.filter((term) => term.includes('is_active')) : initialsWhere).join(' AND ')" }],
+}
+
+const QUERIES = {
+  serum: '?q=serum&page=1&pageSize=24',
+  serum_p2_5: '?q=serum&page=2&pageSize=5',
+  serum_p3_5: '?q=serum&page=3&pageSize=5',
+  serum_last: '?q=serum&page=8&pageSize=5',
+  serum_past_end: '?q=serum&page=99&pageSize=5',
+  serum_name_desc: '?q=serum&page=1&pageSize=10&sort=name_desc',
+  serum_price_asc: '?q=serum&page=1&pageSize=10&sort=price_asc',
+  serum_view_brand: '?q=serum&page=1&pageSize=10&view=brand&sort=featured',
+  mega_family: '?q=mega&page=1&pageSize=20',
+  mega_serum_two_words: '?q=mega%20serum&page=1&pageSize=20',
+  mega_barcode_one_child: '?q=8850005000002&page=1&pageSize=20',
+  lumi_parent_family: '?q=parent&page=1&pageSize=20',
+  bar_bare: '?q=123456789012&page=1&pageSize=20',
+  bar_zeros: '?q=0000123456789012&page=1&pageSize=20',
+  bar_retired_twin: '?q=0123456789012&page=1&pageSize=20',
+  code_only: '?q=333931&page=1&pageSize=20',
+  trigram_only: '?q=lowx&page=1&pageSize=20',
+  glow_prefix_and_trigram: '?q=glow&page=1&pageSize=12',
+  glow_serum_two_words: '?q=glow%20serum&page=1&pageSize=20',
+  khmer: `?q=${encodeURIComponent(KH_SERUM)}&page=1&pageSize=20`,
+  khmer_brand: `?q=${encodeURIComponent(KH_SERUM)}&page=1&pageSize=20&brand=khmer%20brand`,
+  brand_mixed_case: '?q=serum&brand=zed%20brand&page=1&pageSize=20',
+  brand_list: '?q=serum&brand=glowco,other&page=1&pageSize=20',
+  category: '?q=serum&category=face&page=1&pageSize=20',
+  branch_one: '?q=serum&branchId=1&page=1&pageSize=20',
+  branch_two_in_stock: '?q=serum&branchId=2&stockState=in_stock&page=1&pageSize=20',
+  branches_both: '?q=serum&branchId=1,2&page=1&pageSize=20',
+  stock_out: '?q=serum&stockState=out_of_stock&page=1&pageSize=20',
+  stock_low: '?q=serum&stockState=low_stock&page=1&pageSize=20',
+  initial_z: '?q=serum&initial=Z&page=1&pageSize=20',
+  promo: '?q=serum&promo=promoted&page=1&pageSize=20',
+  product_id: '?q=serum&productId=1003&page=1&pageSize=20',
+  nothing: '?q=zzzqqqq&page=1&pageSize=20',
+  typo_fuzzy: '?q=serim&page=1&pageSize=20',
+  hybrid_word_and_code: '?q=lumi%2012&page=1&pageSize=20',
+  short_word: '?q=gl&page=1&pageSize=20',
+  browse: '?page=1&pageSize=20',
+  browse_brand: '?brand=glowco&page=1&pageSize=20',
+}
+const NO_CANDIDATE_FORM = new Set(['hybrid_word_and_code', 'mega_serum_two_words', 'glow_serum_two_words', 'short_word', 'browse', 'browse_brand'])
+
+const SETTINGS = { default: [], hide_out_of_stock: [['customer_portal_show_out_of_stock_products', '0']] }
+
+async function runAll(patches) {
+  const out = {}
+  for (const [settingName, rows] of Object.entries(SETTINGS)) {
+    raw.exec("DELETE FROM settings WHERE key LIKE 'customer_portal_%'")
+    for (const [key, value] of rows) raw.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(key, value)
+    for (const [name, qs] of Object.entries(QUERIES)) {
+      const log = []
+      const route = world.loadPortal({ patches, log })
+      const res = await world.get(route, `/catalog/products/search${qs}`)
+      out[`${settingName}/${name}`] = { status: res.status, body: res.body, candidateForm: log.some((sql) => sql.includes('page_candidates') && sql.includes('__cand')), railOnCandidates: log.some((sql) => sql.includes('GROUP BY value') && sql.includes('__cand')) }
+    }
+  }
+  raw.exec("DELETE FROM settings WHERE key LIKE 'customer_portal_%'")
+  return out
+}
+
+function differences(base, other) {
+  const bad = []
+  for (const key of Object.keys(base)) {
+    try { assert.deepStrictEqual(other[key].body, base[key].body); assert.equal(other[key].status, base[key].status) } catch { bad.push(key) }
+  }
+  return bad
+}
+
+async function main() {
+  const before = await runAll(OLD)
+  const after = await runAll([])
+
+  // sanity: the fixture exercises what the names say
+  const body = (set, key) => set[key].body
+  assert.ok(Object.values(before).every((r) => r.status === 200), 'every query answers 200')
+  assert.ok(Object.values(before).every((r) => !r.candidateForm && !r.railOnCandidates), 'the old form never runs the candidate statements')
+  for (const key of ['serum', 'mega_family', 'mega_serum_two_words', 'lumi_parent_family', 'bar_bare', 'bar_zeros', 'code_only', 'trigram_only', 'glow_prefix_and_trigram', 'khmer', 'brand_mixed_case', 'branch_one']) {
+    assert.ok(body(before, `default/${key}`).total > 0, `${key}: the fixture finds something (else the comparison proves nothing)`)
+  }
+  assert.ok(body(before, 'default/serum_p2_5').items.length > 0 && body(before, 'default/serum_last').items.length > 0 && body(before, 'default/serum_past_end').items.length === 0, 'paging reaches a middle page, a last page and past the end')
+  assert.ok(body(before, 'default/serum').initials.length > 2, 'the rail has several letters')
+  assert.equal(body(before, 'default/lumi_parent_family').items.some((r) => r.name === 'Lumi Variant Different Name'), false, 'the old form leaves a family\'s non-matching child out')
+  assert.equal(body(before, 'default/mega_barcode_one_child').items.length, 1, 'a barcode scan returns the one row that carries it, not the family')
+  assert.ok(body(before, 'hide_out_of_stock/serum').total < body(before, 'default/serum').total, 'the out-of-stock setting changes the result (the filters are exercised)')
+  assert.ok(body(before, 'default/brand_mixed_case').total > 0 && body(before, 'default/brand_mixed_case').total < body(before, 'default/serum').total, 'a brand spelled three ways filters as one')
+  assert.ok(body(before, 'default/typo_fuzzy').total > 0 && body(before, 'default/nothing').total === 0, 'the fuzzy fallback finds the typo; nothing finds nothing')
+
+  // 1. the differential
+  const bad = differences(before, after)
+  assert.deepEqual(bad, [], `the candidate form answers differently for: ${bad.join(', ')}`)
+
+  // 2. positive control: the candidate form ran where it should and nowhere else
+  for (const [settingName] of Object.entries(SETTINGS)) {
+    for (const name of Object.keys(QUERIES)) {
+      const r = after[`${settingName}/${name}`]
+      const typed = !NO_CANDIDATE_FORM.has(name) && name !== 'nothing' && name !== 'typo_fuzzy'
+      if (typed) assert.ok(r.candidateForm && r.railOnCandidates, `${settingName}/${name} runs the candidate form (page and rail)`)
+      if (NO_CANDIDATE_FORM.has(name)) assert.ok(!r.candidateForm && !r.railOnCandidates, `${settingName}/${name} keeps the form it always ran`)
+    }
+  }
+
+  // 3. mutants
+  const survivors = []
+  for (const [label, patches] of Object.entries(MUTANTS)) {
+    let red = false, note = ''
+    try {
+      const mutated = await runAll(patches)
+      const diff = differences(before, mutated)
+      red = diff.length > 0
+      note = `${diff.length} bodies differ`
+    } catch (error) { red = true; note = `throws: ${String(error && error.message).slice(0, 60)}` }
+    if (!red) survivors.push(label)
+    console.log(`${red ? 'RED  ' : 'GREEN'} mutant: ${label} (${note})`)
+  }
+  assert.deepEqual(survivors, [], `mutants that no comparison caught: ${survivors.join('; ')}`)
+  console.log(`portal search candidates: ${Object.keys(before).length} bodies equal, ${Object.keys(MUTANTS).length} mutants caught`)
+}
+main().catch((error) => { console.error(error && error.stack || error); process.exit(1) })
