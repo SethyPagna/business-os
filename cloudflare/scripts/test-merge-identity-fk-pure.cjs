@@ -199,7 +199,7 @@ const EXCLUDED = new Map([
   ['stock_crossing_alerts.product_id', 'provenance: alert log of which product crossed a threshold; its claim keys embed the id'],
   ['sales_day_product.product_id', 'DERIVED stored sales day (0333): the fold re-points sale_items, the 0308 triggers dirty every touched day, and a dirty day is rewritten by the cron under the keeper id before any read (pinned by the real-fold check below)'],
   ['product_cost_mirror_0269.product_id', 'provenance: repair ledger of migration 0269 (purchase_price twin before/after per product)'],
-  ['catalog_card_families.family_key', 'DERIVED public catalogue ranking store (0334): the key names a product group (name key, or id: + product id for a blank name) and is rewritten by the recompute of the families a product write touches and by the refill on a data epoch change; nothing reads the store as a link'],
+  ['catalog_card_families.family_key', 'DERIVED public catalogue ranking store (0334): the key names a product group (name key, or id: + product id for a blank name); product writers do not mark the store yet, so after a fold the keys are rewritten only by a recompute or a refill from products; nothing reads the store as a link'],
   ['catalog_card_segments.family_key', 'DERIVED public catalogue ranking store (0334): same rule as catalog_card_families.family_key'],
   ['catalog_card_dirty.family_key', 'DERIVED mark of a family to recompute (0334): consumed by the recompute, which derives the family from products under its current key'],
   // The ask said the merge moves EVERY linked record, stock_session_members
@@ -342,10 +342,15 @@ async function main() {
 
   await check('each exclusion is documented at the list itself, not only in this test', () => {
     const listStart = appliersSrc.indexOf('export const MERGE_REPARENT_TABLES')
-    const doc = appliersSrc.slice(Math.max(0, listStart - 5000), listStart)
+    const above = appliersSrc.slice(0, listStart).split(/\r?\n/)
+    if (above[above.length - 1] === '') above.pop()
+    let first = above.length
+    while (first > 0 && above[first - 1].startsWith('//')) first -= 1
+    const doc = above.slice(first)
+    assert.ok(doc.length > 40, `the comment block above the list is found whole (${doc.length} lines)`)
     for (const key of EXCLUDED.keys()) {
       const table = key.split('.')[0]
-      assert.ok(doc.includes(table), `${table} is excluded from the reparent walk with no reason recorded at the list`)
+      assert.ok(doc.some((line) => new RegExp(`^//\\s{3}(?=\\S).*\\b${table}\\b`).test(line)), `${table} is excluded from the reparent walk with no entry line recorded at the list`)
     }
   })
 
