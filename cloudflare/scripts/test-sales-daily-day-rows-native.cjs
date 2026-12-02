@@ -17,7 +17,7 @@
 // Rkernel, Repoch/Rrotate), M9 the global gate always open (Rgate), M10 the commit-level refusal never re-derived (Qoverflow, Qtoolarge).
 //   Q  a day stored with sales_daily_q_overflow or sales_daily_payload_too_large is the SAME again for the reconcile (no quarantine, no alert, six visits); a refusal that no longer applies is a mismatch.
 //   V  the D1 calls of the real kernel (measured maximum per day) and of Free recompute and reconcile visits, counted with a db.batch as one call.
-// Run (from cloudflare/): node scripts/test-sales-daily-day-rows-native.cjs      (native: through Records/Recovery/tools/native-lock.sh)
+// Run (from cloudflare/): node scripts/test-sales-daily-day-rows-native.cjs      (native: one at a time on a shared machine)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
