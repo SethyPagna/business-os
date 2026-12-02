@@ -325,8 +325,13 @@ async function main() {
     assert.equal((products.match(/seekPage: seekPageRead/g) || []).length, 1, 'only the product search opts in')
     assert.ok(/catalogProductSql\('products', false\)\} ORDER BY id/.test(products), 'search-index pins the primary-key range')
     assert.equal((products.match(/candidateSql: candidateRead\?\.idsSql/g) || []).length, 1, 'only the product search hands the ranking a candidate list')
-    for (const rel of ['src/routes/inventory.ts', 'src/routes/branches.ts'])
-      assert.ok(!/seekPage|candidateSql/.test(read(rel)), `${rel} keeps the default pagination statements`)
+    // inventory_seek (F29 i1b): the Inventory list and the branch stock list read the keyed page only with that switch ON, and hand the ranking no candidate list.
+    for (const rel of ['src/routes/inventory.ts', 'src/routes/branches.ts']) {
+      const source = read(rel)
+      assert.ok(!/candidateSql|seekPage: true/.test(source), `${rel} hands the ranking no candidate list and never opts in unconditionally`)
+      assert.equal((source.match(/seekPage: /g) || []).length, 1, `${rel} opts into the keyed page once`)
+      assert.ok(/readSwitch\(c\.env, 'inventory_seek'\)/.test(source) && /seekPage: seek/.test(source), `${rel} opts in only behind the read switch inventory_seek`)
+    }
     const inventoryCheck = read('src/lib/inventoryCheckProducts.ts')
     assert.equal((inventoryCheck.match(/seekPage: true/g) || []).length, 1, 'only the simple Inventory Check reader (switch ic_simple) opts into the keyed page read; the old reader keeps the default statements')
     assert.ok(!/candidateSql/.test(inventoryCheck), 'the Inventory Check lists hand the ranking no candidate list')

@@ -31,6 +31,7 @@ import { localDateAtOrAfter, localDateAtOrBefore } from '../lib/businessDateWind
 import { continuousReadWindowSql, parseContinuousReadWindow } from '../lib/continuousReadWindow'
 import { attachBatchCounts } from '../lib/productBatches'
 import { INTRA_FAMILY_NAME_BARCODE_SQL, paginateProductFamilies } from '../lib/familyPagination'
+import { readSwitch } from '../lib/readSwitches'
 import { buildProductSalesLedgerSql } from '../lib/productSalesLedger'
 import { getFamilyStockStats } from '../lib/familyStockStats'
 import { loadLowStockConfig, lowStockThresholdSql, type LowStockConfig } from '../lib/lowStockSettings'
@@ -507,7 +508,54 @@ function appendInventoryProductFilters(query: InventoryFilterQuery, lowStock: Lo
   return { where, joins, params, stockExpr, matchRankSql, rankCteSql, matchTierSql, titleOnly }
 }
 
-async function getInventoryProductMetadata(env: Env, query: InventoryFilterQuery) {
+type InventoryFilters = Pick<ReturnType<typeof appendInventoryProductFilters>, 'joins' | 'where' | 'params'>
+interface PopulationLists { brands: string[]; categories: string[] }
+interface InventoryFacets {
+  brands: Array<{ value: string }>
+  categories: Array<{ value: string }>
+  initials: Array<{ value: string; count: number }>
+  lists?: PopulationLists
+}
+
+// The brand, category and initial facets (and, when asked, the bootstrap's own distinct brand and category lists) of ONE population, from one scan of it: the distinct (brand, category, initial)
+// groups are counted once and every facet is folded from those few rows, instead of each facet scanning the population again. Same values, counts and order as the separate statements:
+// the grouped value keeps the first product id so the distinct lists still come out in the order the scan met their case variants.
+async function readPopulationFacets(db: ReturnType<typeof getDb>, filters: InventoryFilters, withLists: boolean): Promise<InventoryFacets> {
+  const lists = withLists ? `
+    UNION ALL SELECT 'list_brand', b, lower(b), NULL, MIN(first_id) FROM pop WHERE COALESCE(b, '') != '' GROUP BY b
+    UNION ALL SELECT 'list_category', c, lower(c), NULL, MIN(first_id) FROM pop WHERE COALESCE(c, '') != '' GROUP BY c` : ''
+  const rows = await db.prepare(`
+    WITH pop AS MATERIALIZED (
+      SELECT trim(p.brand) AS b, trim(p.category) AS c, substr(trim(p.name), 1, 1) AS i, COUNT(*) AS n, MIN(p.id) AS first_id
+      FROM products p
+      ${filters.joins.join(' ')}
+      WHERE ${filters.where.join(' AND ')}
+      GROUP BY b, c, i
+    )
+    SELECT 'brand' AS kind, MIN(b) AS value, lower(b) AS sort_key, NULL AS n, NULL AS first_id FROM pop WHERE COALESCE(b, '') != '' GROUP BY lower(b)
+    UNION ALL SELECT 'category', MIN(c), lower(c), NULL, NULL FROM pop WHERE COALESCE(c, '') != '' GROUP BY lower(c)
+    UNION ALL SELECT 'initial', i, i, SUM(n), NULL FROM pop WHERE COALESCE(i, '') != '' GROUP BY i${lists}
+    ORDER BY kind, sort_key, first_id
+  `).all<{ kind: string; value: string; n: number | null }>(filters.params)
+  const of = (kind: string) => rows.filter((row) => row.kind === kind)
+  return {
+    brands: of('brand').map((row) => ({ value: row.value })),
+    categories: of('category').map((row) => ({ value: row.value })),
+    initials: of('initial').map((row) => ({ value: row.value, count: Number(row.n) })),
+    lists: withLists ? { brands: of('list_brand').map((row) => row.value), categories: of('list_category').map((row) => row.value) } : undefined,
+  }
+}
+
+// The bootstrap's own distinct brand and category lists with the read switch OFF: two statements, each scanning the population.
+async function readDistinctLists(db: ReturnType<typeof getDb>): Promise<PopulationLists> {
+  const [brands, categories] = await Promise.all([
+    db.prepare(`SELECT DISTINCT trim(brand) AS value FROM products p WHERE (p.is_active = 1 OR ${productHasStockSql('p')}) AND trim(COALESCE(brand, '')) <> '' ORDER BY lower(trim(brand)) ASC`).all<{ value: string }>({}),
+    db.prepare(`SELECT DISTINCT trim(category) AS value FROM products p WHERE (p.is_active = 1 OR ${productHasStockSql('p')}) AND trim(COALESCE(category, '')) <> '' ORDER BY lower(trim(category)) ASC`).all<{ value: string }>({}),
+  ])
+  return { brands: (brands || []).map((row) => row.value), categories: (categories || []).map((row) => row.value) }
+}
+
+async function getInventoryProductMetadata(env: Env, query: InventoryFilterQuery, seek: boolean, sink?: { lists?: PopulationLists }) {
   const db = getDb(env)
   const lowStock = await loadLowStockConfig(env)
   // Metadata (brand list + initials bar) always reflects "all initials" --
@@ -540,7 +588,13 @@ async function getInventoryProductMetadata(env: Env, query: InventoryFilterQuery
   const sql = (f: ReturnType<typeof appendInventoryProductFilters>) => `WHERE ${f.where.join(' AND ')}`
   const joinSql = (f: ReturnType<typeof appendInventoryProductFilters>) => f.joins.join('\n')
 
-  const [brandRows, categoryRows, initialRows] = await Promise.all([
+  const readOf = (f: InventoryFilters) => JSON.stringify([f.joins, f.where, f.params])
+  const sameRead = seek && readOf(brandMetaFilters) === readOf(categoryMetaFilters) && readOf(brandMetaFilters) === readOf(initialMetaFilters)
+  // The population with no filter at all is also the one the bootstrap lists: they ride the same scan.
+  const barePopulation = sameRead && brandMetaFilters.joins.length === 0 && brandMetaFilters.where.length === 1 && Object.keys(brandMetaFilters.params).length === 0
+  const shared = sameRead ? await readPopulationFacets(db, brandMetaFilters, Boolean(sink) && barePopulation) : undefined
+  if (shared?.lists && sink) sink.lists = shared.lists
+  const [brandRows, categoryRows, initialRows] = shared ? [shared.brands, shared.categories, shared.initials] : await Promise.all([
     // GROUP BY a normalized (trimmed + case-folded) key rather than plain
     // DISTINCT -- SQLite's DISTINCT compares brand/category values byte-for-
     // byte, so imported data with inconsistent casing (e.g. "Ariana" vs
@@ -607,7 +661,7 @@ function inventoryProductRow(row: Record<string, unknown>): Record<string, unkno
   }
 }
 
-async function searchProductsPayload(env: Env, query: Record<string, string>) {
+async function searchProductsPayload(env: Env, query: Record<string, string>, seek: boolean, sink?: { lists?: PopulationLists }) {
   const page = clampInt(query.page, 1, 1, 100000)
   const pageSize = clampInt(query.pageSize, 20, 1, 100)
   const includeMetadata = String(query.metadata ?? '1') !== '0'
@@ -641,6 +695,8 @@ async function searchProductsPayload(env: Env, query: Record<string, string>) {
              WHERE bs2.product_id = p.id
            ), '[]') AS branch_stock_json`
 
+  const seekRead = seek && !matchRankSql && !rankCteSql && !matchTierSql
+
   // Grouped products (parent_id families) are treated as a single unit for
   // paging -- see paginateProductFamilies for why plain LIMIT/OFFSET over
   // raw rows is wrong here. When metadataOnly, still select minimally so
@@ -671,8 +727,13 @@ async function searchProductsPayload(env: Env, query: Record<string, string>) {
       matchRankSql: metadataOnly ? undefined : matchRankSql,
       rankCteSql: metadataOnly ? undefined : rankCteSql,
       matchTierSql: metadataOnly ? undefined : matchTierSql,
+      // One ranking pass and a keyed fetch of the page's rows (familyPagination seekPage), as the Products list reads. A typed search keeps the default statements: its relevance
+      // rank reads the full-text matches per candidate row, which the seek statement multiplies (4.5M rows measured).
+      // parentSeek spells the same candidate sets as index seeks: same rows, and without it ANALYZE statistics make the child lookup scan the whole parent_id index.
+      seekPage: seekRead,
+      parentSeek: seekRead,
     }),
-    includeMetadata ? getInventoryProductMetadata(env, query) : Promise.resolve({ filters: { brands: [], categories: [] }, initials: [] }),
+    includeMetadata ? getInventoryProductMetadata(env, query, seek, sink) : Promise.resolve({ filters: { brands: [], categories: [] }, initials: [] }),
   ])
 
   const pagedResult = paged
@@ -700,7 +761,7 @@ async function searchProductsPayload(env: Env, query: Record<string, string>) {
 app.get('/products/search', async (c) => {
   try {
     parseContinuousReadWindow(c.req.query())
-    return c.json(await searchProductsPayload(c.env, c.req.query()))
+    return c.json(await searchProductsPayload(c.env, c.req.query(), await readSwitch(c.env, 'inventory_seek')))
   } catch (error) {
     const stockGuard = productStockGuardError(error)
     if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
@@ -716,13 +777,15 @@ app.get('/bootstrap', async (c) => {
     if (error instanceof RangeError) return c.json({ error: error.message }, 400)
     throw error
   }
-  const payload = await searchProductsPayload(c.env, c.req.query())
+  const listSink: { lists?: PopulationLists } = {}
+  const seek = await readSwitch(c.env, 'inventory_seek')
+  const payload = await searchProductsPayload(c.env, c.req.query(), seek, listSink)
   const db = getDb(c.env)
   // Family-aware, same reasoning as /stats above -- this used to be a flat
   // COUNT(*)/SUM() over all active rows, which overcounted product_count
   // (and split its stock status) vs. the family-grouped `total` the
   // `payload` above already reports for the listing itself.
-  const [familyStats, movements, brands, categories, branchRows] = await Promise.all([
+  const [familyStats, movements, lists, branchRows] = await Promise.all([
     getFamilyStockStats({
       db,
       lowStock: await loadLowStockConfig(c.env),
@@ -739,10 +802,8 @@ app.get('/bootstrap', async (c) => {
       ${movementActorNameSql('inventory_movements')} AS ${RESOLVED_ACTOR_NAME_COLUMN},
       ${movementReferenceSelectSql('inventory_movements')}
       FROM inventory_movements ORDER BY created_at DESC, id DESC LIMIT 50`).all<Record<string, unknown>>({}),
-    db.prepare(`SELECT DISTINCT trim(brand) AS value FROM products p WHERE (p.is_active = 1 OR ${productHasStockSql('p')}) AND trim(COALESCE(brand, '')) <> '' ORDER BY lower(trim(brand)) ASC`).all<{ value: string }>({}),
-    // Previously missing -- same gap as getInventoryProductMetadata's own
-    // brands-only query, just this route's separate first-load copy of it.
-    db.prepare(`SELECT DISTINCT trim(category) AS value FROM products p WHERE (p.is_active = 1 OR ${productHasStockSql('p')}) AND trim(COALESCE(category, '')) <> '' ORDER BY lower(trim(category)) ASC`).all<{ value: string }>({}),
+    // The distinct brand and category lists (categories were missing here once, like branches below) come from the one scan the page's facets already made, or from their own when the page read none.
+    !seek ? readDistinctLists(db) : listSink.lists ? Promise.resolve(listSink.lists) : readPopulationFacets(db, { joins: [], where: [`(p.is_active = 1 OR ${productHasStockSql('p')})`], params: {} }, true).then((facets) => facets.lists as PopulationLists),
     // Previously missing -- Inventory.tsx's products-only load path reads
     // `bootstrapResult.branches` (its adjust modal's branch prefill, and
     // through that D4b's mandatory-batch section, hangs off it), but this
@@ -775,7 +836,7 @@ app.get('/bootstrap', async (c) => {
       items: (movements || []).map((row) => withResolvedActorName(withResolvedBranchName(row))),
       total: (movements || []).length, page: 1, pageSize: 50,
     },
-    filters: { brands: (brands || []).map((row) => row.value), categories: (categories || []).map((row) => row.value) },
+    filters: { brands: lists.brands, categories: lists.categories },
     branches: branchRows || [],
   })
 })
