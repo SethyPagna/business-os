@@ -64,7 +64,8 @@ import {
 } from '../lib/saleSettlementAction'
 import { assertSaleRecordBatchBounds, buildSaleRecordEventsInsert, SALE_STATUS_BATCH_MAX_STATEMENTS } from '../lib/saleRecordEvents'
 import { getCustomerSalesTotals, getDeliveryContactTotals, getSalesDayReport, getSalesPeriodSeries, saleStatusExpr, whereActiveSales } from '../lib/salesAnalytics'
-import { exportProductSplitFromSnapshot, exportStatusSplitFromSnapshot, readSalesReportSnapshot, readSalesHeaderTotals, salesListFilterReportScope, salesTotalsFromSnapshot, paymentMethodBreakdownFromSnapshot, removalLossesFor, withRemovalLosses } from '../lib/salesAnalytics'
+import { exportProductSplitFromSnapshot, exportStatusSplitFromSnapshot, readSalesReportSnapshot, readSalesHeaderTotals, salesListFilterReportScope, salesTotalsFromSnapshot, paymentMethodBreakdownFromSnapshot, removalLossesFor, withRemovalLosses, type SalesHeaderTotals } from '../lib/salesAnalytics'
+import { readStoredSalesHeaderTotals } from '../lib/salesDailyHeaderReader'
 import { ReportExactDecimal, ReportMoneyPrecisionError, REPORT_MONEY_MAX_ROWS, REPORT_MONEY_PAGE_SIZE } from '../lib/reportMoneyPrecision'
 import { allocateAcrossLots, decrementBatchStockStrictStatement, readFifoLotAvailabilityForCart, type FifoLotTake } from '../lib/productBatches'
 // S4-24b: adding lines to an EXISTING sale. The rules (which statuses accept
@@ -6502,8 +6503,7 @@ app.get('/stats', async (c) => {
     // narrow: a clause other than the window, a broad status test and the branch test (cashier, user, search, id, a rare status) holds the scope to a few sales (the cancelled group then probes it by rowid)
     const narrowScope = where.length - 1 - windowClauseCount - (statusClausePushed && statsStatusIsBroad(String(query.status)) ? 1 : 0) - (branchClausePushed ? 1 : 0) > 0
     const scope = where.length - 1 === windowClauseCount && !openEndedStart ? undefined : salesListFilterReportScope(where, params, narrowScope)
-    // Header-only reader: every number below is sale header + returns (no sale lines are read, and no cost or profit exists on the type).
-    const totals = await readSalesHeaderTotals(c.env, windowFilter, scope)
+    const headerBody = (totals: SalesHeaderTotals) => {
     const totalCount=totals.sale_count+totals.cancelled_count
     const listLimit = Math.max(1, Math.min(Number.parseInt(String(query.limit || '100'), 10) || 100, 200))
     return {
@@ -6516,6 +6516,13 @@ app.get('/stats', async (c) => {
       // This now means "more pages exist", not "the data was discarded".
       truncated_in_list: totalCount > listLimit,
     }
+    }
+    // Switch sales_daily ON and a plain dated window: the stored days (null = not certain, today's reader below answers the whole request).
+    const stored = await readStoredSalesHeaderTotals(c.env, windowFilter, scope !== undefined)
+    if (stored) return headerBody(stored)
+    // Header-only reader: every number below is sale header + returns (no sale lines are read, and no cost or profit exists on the type).
+    const totals = await readSalesHeaderTotals(c.env, windowFilter, scope)
+    return headerBody(totals)
     // The totals do not carry a phone, but WHICH sales match a typed number depends on the grant (lib/phoneSearchGuard.ts): the key does too
     // (the identity's scope, lib/cacheKey.ts).
   }, cacheIdentity(c, { scope: phoneCacheVariant(user) }))
