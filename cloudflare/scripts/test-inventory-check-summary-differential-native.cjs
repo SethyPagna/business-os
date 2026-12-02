@@ -24,9 +24,7 @@ const revert = [
     t("const CHECK_ITEMS_SQL = 'inventory_check_items i JOIN inventory_check_sessions s ON s.id=i.session_id'")],
   [t("const checkScopeSql = (branchScoped: boolean) => @BTs.organization_id IS @checkOrg AND i.branch_id=s.branch_id${branchScoped ? ' AND i.branch_id=@branchId' : ''}@BT"),
     t("const checkScopeSql = (_branchScoped: boolean) => @BTs.organization_id IS @checkOrg AND i.branch_id=s.branch_id AND (@branchId IS NULL OR i.branch_id=@branchId)@BT")],
-  // The three per-product subqueries read the product through the SET form in the old text.
-  [t("    obs AS MATERIALIZED (SELECT i.product_id,i.state,i.updated_at,i.session_id,s.status AS session_status,${NOT_A_TASK_SQL('s')} AS not_task FROM (SELECT DISTINCT id FROM cohort) c CROSS JOIN ${CHECK_ITEMS_SQL}\n      WHERE i.product_id=c.id AND ${checkScopeSql(plan.branchId !== undefined)}),"),
-    t("    obs AS MATERIALIZED (SELECT i.product_id,i.state,i.updated_at,i.session_id,s.status AS session_status,${NOT_A_TASK_SQL('s')} AS not_task FROM ${CHECK_ITEMS_SQL}\n      WHERE i.product_id IN (SELECT id FROM cohort) AND ${checkScopeSql(false)}),")],
+  // The two per-page subqueries read the product through the SET form in the old text (the summary reads the items side once, chk; the one-statement oracle pins it against the reader it replaced).
   [t("    FROM (SELECT DISTINCT id FROM __page) pg CROSS JOIN ${CHECK_ITEMS_SQL} LEFT JOIN users u ON u.id=i.updated_by\n    WHERE i.product_id=pg.id AND i.state IN ('done','issue') AND ${checkScopeSql(branchScoped)}) WHERE rn=1),"),
     t("    FROM ${CHECK_ITEMS_SQL} LEFT JOIN users u ON u.id=i.updated_by\n    WHERE i.state IN ('done','issue') AND i.product_id IN (SELECT id FROM __page) AND ${checkScopeSql(false)}) WHERE rn=1),")],
   [t("  open_check AS (SELECT DISTINCT i.product_id FROM (SELECT DISTINCT id FROM __page) pg CROSS JOIN ${CHECK_ITEMS_SQL}\n    WHERE i.product_id=pg.id AND i.state='unstarted' AND s.status='open' AND ${NOT_A_TASK_SQL('s')} AND ${checkScopeSql(branchScoped)})"),
@@ -74,7 +72,7 @@ async function main() {
     const sqlOf = async api => { const seen = []; const a = adapter(db); const batch = a.batch.bind(a); a.batch = statements => { seen.push(...statements.map(s => s.sql)); return batch(statements) }
       await api.readInventoryCheckProductsSimple(a, admin, { branchId: '1' }, { lowStock, check: { organizationId: 1, viewerId: 1, canSeeStaffIdentity: () => true } }); return seen.join('\n') }
     const [oldSql, newSql] = [await sqlOf(reference), await sqlOf(real)]
-    assert.ok(oldSql.includes('i.product_id IN (SELECT id FROM cohort)') && !oldSql.includes('INDEXED BY'), 'reference keeps the set form without the pin')
+    assert.ok(oldSql.includes('i.product_id IN (SELECT id FROM __page)') && !oldSql.includes('INDEXED BY inventory_check_items_product_latest'), 'reference keeps the set form without the pin')
     assert.ok(newSql.includes('INDEXED BY inventory_check_items_product_latest') && newSql.includes('CROSS JOIN') && !newSql.includes('@branchId IS NULL OR i.branch_id'), 'new text is pinned with one branch text')
     assert.ok(oldSql.includes('(?1 IS NULL OR i.branch_id=?1)') || oldSql.includes('@branchId IS NULL OR i.branch_id=@branchId'), 'reference keeps the OR text')
   })
@@ -98,19 +96,22 @@ async function main() {
   })
 
   const MUTANTS = {
-    N1: ["s.organization_id IS @checkOrg AND i.branch_id=s.branch_id${branchScoped", 'i.branch_id=s.branch_id${branchScoped'],
-    N2: ["AND i.branch_id=s.branch_id${branchScoped", "${branchScoped"],
-    N3: ["${branchScoped ? ' AND i.branch_id=@branchId' : ''}", "${''}"],
-    N4: ['AND ${checkScopeSql(plan.branchId !== undefined)}),', 'AND ${checkScopeSql(false)}),'],
-    N5: ["PARTITION BY product_id ORDER BY updated_at DESC,session_id DESC) AS rn", 'PARTITION BY product_id ORDER BY updated_at ASC,session_id DESC) AS rn'],
-    N6: ["WHERE state='unstarted' AND session_status='open' AND not_task)", "WHERE state='unstarted' AND not_task)"],
+    N1: ["`s.organization_id IS @checkOrg AND i.branch_id=s.branch_id${branchScoped", '`i.branch_id=s.branch_id${branchScoped'],
+    N2: ["@checkOrg AND i.branch_id=s.branch_id${branchScoped ? ' AND i.branch_id=@branchId' : ''}`", "@checkOrg${branchScoped ? ' AND i.branch_id=@branchId' : ''}`"],
+    N3: ["${branchScoped ? ' AND i.branch_id=@branchId' : ''}`", "${''}`"],
+    N12: ["${NOT_A_TASK_SQL('s')} AND s.organization_id IS @checkOrg AND i.branch_id=s.branch_id${branchScoped", "${NOT_A_TASK_SQL('s')} AND i.branch_id=s.branch_id${branchScoped"],
+    N13: ["@checkOrg AND i.branch_id=s.branch_id${branchScoped ? ' AND i.branch_id=@branchId' : ''}), `", "@checkOrg${branchScoped ? ' AND i.branch_id=@branchId' : ''}), `"],
+    N14: ["${branchScoped ? ' AND i.branch_id=@branchId' : ''}), `", "${''}), `"],
+    N4: ["? latestSeekSql(alias, 'INDEXED BY inventory_check_items_done_pb', ' AND i.branch_id=@branchId')", "? latestSeekSql(alias, 'INDEXED BY inventory_check_items_done_p', '')"],
+    N5: ["ORDER BY i.updated_at DESC,i.session_id DESC LIMIT 1)", "ORDER BY i.updated_at ASC,i.session_id DESC LIMIT 1)"],
+    N6: ["WHERE s.status='open' AND ${NOT_A_TASK_SQL('s')} AND s.organization_id IS @checkOrg AND i.branch_id=s.branch_id${branchScoped", "WHERE ${NOT_A_TASK_SQL('s')} AND s.organization_id IS @checkOrg AND i.branch_id=s.branch_id${branchScoped"],
     N7: ["WHERE i.product_id=pg.id AND i.state='unstarted' AND s.status='open'", "WHERE i.product_id=pg.id AND i.state='unstarted'"],
     N8: ["WHERE i.product_id=pg.id AND i.state IN ('done','issue')", "WHERE i.product_id=pg.id AND i.state IN ('done','issue','unstarted')"],
-    N9: ["const scoped = params.branchId !== null && params.branchId !== undefined", 'const scoped = false'],
-    N10: ["WHERE i.product_id=${id} AND i.state IN ('done','issue') AND ${checkScopeSql(branchScoped)} ORDER BY i.updated_at DESC,i.session_id DESC LIMIT 1", "WHERE i.product_id=${id} AND i.state IN ('done','issue') AND ${checkScopeSql(branchScoped)} ORDER BY i.updated_at DESC,i.session_id ASC LIMIT 1"],
-    N11: ["FROM (SELECT DISTINCT id FROM cohort) c CROSS JOIN", "FROM (SELECT DISTINCT id FROM cohort WHERE id % 5 <> 0) c CROSS JOIN"],
+    N9: ['OPEN_CHECK_CTE_SQL(branchId !== undefined)', 'OPEN_CHECK_CTE_SQL(false)'],
+    N10: ['ORDER BY i.updated_at DESC,i.session_id DESC LIMIT 1)', 'ORDER BY i.updated_at DESC,i.session_id ASC LIMIT 1)'],
+    N11: ["SUM(substr(__lk,1,1)='d') AS lkd", "SUM(substr(__lk,1,1)='d' AND substr(__lk,2,1)<>'2') AS lkd"],
   }
-  await check('mutants N1-N11 are each caught', async () => {
+  await check('mutants N1-N14 are each caught', async () => {
     const survived = []
     for (const [id, pair] of Object.entries(MUTANTS)) {
       const api = await bundleMutated('inventoryCheckProducts.ts', { 'inventoryCheckProducts.ts': [pair] })

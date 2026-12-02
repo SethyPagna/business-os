@@ -581,20 +581,12 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "a568150547bf",
-   "B| WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,p.is_grouped_cached,p.created_"
-  ],
-  [
-   "007f3011852e",
-   "B| WITH __page AS MATERIALIZED ( WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,"
+   "ae8398b83673",
+   "B| WITH __open AS MATERIALIZED (SELECT DISTINCT i.product_id FROM inventory_check_sessions s INDEXED BY invent"
   ],
   [
    "97b980db705a",
    "B| SELECT (SELECT json_group_array(json_object('id',id,'name',name)) FROM branches WHERE is_active=1) AS branc"
-  ],
-  [
-   "b7574e3bb50a",
-   "B| WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,p.is_grouped_cached,p.created_"
   ],
   [
    "3d0de332b3d9",
@@ -623,12 +615,8 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "a568150547bf",
-   "B| WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,p.is_grouped_cached,p.created_"
-  ],
-  [
-   "007f3011852e",
-   "B| WITH __page AS MATERIALIZED ( WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,"
+   "66541d2f8d22",
+   "B| WITH __kids AS MATERIALIZED (SELECT DISTINCT parent_id FROM (SELECT child.parent_id FROM products child WHE"
   ],
   [
    "97b980db705a",
@@ -661,20 +649,12 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "44b463049bb9",
-   "B| WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,p.is_grouped_cached,p.created_"
-  ],
-  [
-   "690956ef82c4",
-   "B| WITH __page AS MATERIALIZED ( WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,"
+   "62ebf69e67f8",
+   "B| WITH __open AS MATERIALIZED (SELECT DISTINCT i.product_id FROM inventory_check_sessions s INDEXED BY invent"
   ],
   [
    "97b980db705a",
    "B| SELECT (SELECT json_group_array(json_object('id',id,'name',name)) FROM branches WHERE is_active=1) AS branc"
-  ],
-  [
-   "4f2a73683c24",
-   "B| WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,p.is_grouped_cached,p.created_"
   ],
   [
    "3d0de332b3d9",
@@ -703,20 +683,12 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "330ae46728e9",
-   "B| WITH stock AS MATERIALIZED (WITH wanted AS (SELECT id,stock_quantity FROM products), ordinary AS ( SELECT s"
-  ],
-  [
-   "b4cbf3197766",
-   "B| WITH __page AS MATERIALIZED ( WITH stock AS MATERIALIZED (WITH wanted AS (SELECT id,stock_quantity FROM pro"
+   "966a78d040f7",
+   "B| WITH __open AS MATERIALIZED (SELECT DISTINCT i.product_id FROM inventory_check_sessions s INDEXED BY invent"
   ],
   [
    "97b980db705a",
    "B| SELECT (SELECT json_group_array(json_object('id',id,'name',name)) FROM branches WHERE is_active=1) AS branc"
-  ],
-  [
-   "b7574e3bb50a",
-   "B| WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,p.is_grouped_cached,p.created_"
   ],
   [
    "3d0de332b3d9",
@@ -745,20 +717,12 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "a57703a92ab1",
-   "B| WITH stock AS MATERIALIZED (WITH wanted AS (SELECT id,stock_quantity FROM products), ordinary AS ( SELECT s"
-  ],
-  [
-   "aae37998e285",
-   "B| WITH __page AS MATERIALIZED ( WITH stock AS MATERIALIZED (WITH wanted AS (SELECT id,stock_quantity FROM pro"
+   "fc80ca9ee985",
+   "B| WITH __open AS MATERIALIZED (SELECT DISTINCT i.product_id FROM inventory_check_sessions s INDEXED BY invent"
   ],
   [
    "97b980db705a",
    "B| SELECT (SELECT json_group_array(json_object('id',id,'name',name)) FROM branches WHERE is_active=1) AS branc"
-  ],
-  [
-   "21f81a7f8273",
-   "B| WITH stock AS MATERIALIZED (WITH wanted AS (SELECT id,stock_quantity FROM products), ordinary AS ( SELECT s"
   ],
   [
    "3d0de332b3d9",
@@ -787,20 +751,24 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "1efa2957a9f1",
-   "B| WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,p.is_grouped_cached,p.created_"
-  ],
-  [
-   "7d8458de4671",
-   "B| WITH __page AS MATERIALIZED ( WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,"
+   "a3f7583bd001",
+   "B| WITH __open AS MATERIALIZED (SELECT DISTINCT i.product_id FROM inventory_check_sessions s INDEXED BY invent"
   ],
   [
    "97b980db705a",
    "B| SELECT (SELECT json_group_array(json_object('id',id,'name',name)) FROM branches WHERE is_active=1) AS branc"
   ],
   [
-   "012710d8f1cd",
-   "B| WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,p.is_grouped_cached,p.created_"
+   "d5316e2ce4ea",
+   "B| SELECT flags.*,CASE WHEN ?1=1 AND flags.epoch_present=1 AND flags.epoch IS ?2 AND flags.maintenance_present"
+  ],
+  [
+   "77653a3cb555",
+   "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
+  ],
+  [
+   "cf05c5259f12",
+   "B| WITH __open AS MATERIALIZED (SELECT DISTINCT i.product_id FROM inventory_check_sessions s INDEXED BY invent"
   ],
   [
    "3d0de332b3d9",
@@ -829,20 +797,12 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "d9a2740352aa",
-   "B| WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,p.is_grouped_cached,p.created_"
-  ],
-  [
-   "586479ffcb8f",
-   "B| WITH __page AS MATERIALIZED ( WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,"
+   "c6f4879bbd3c",
+   "B| WITH __open AS MATERIALIZED (SELECT DISTINCT i.product_id FROM inventory_check_sessions s INDEXED BY invent"
   ],
   [
    "97b980db705a",
    "B| SELECT (SELECT json_group_array(json_object('id',id,'name',name)) FROM branches WHERE is_active=1) AS branc"
-  ],
-  [
-   "5fa1167eb6db",
-   "B| WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,p.is_grouped_cached,p.created_"
   ],
   [
    "3d0de332b3d9",
@@ -879,20 +839,12 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "2ac1522e80e3",
-   "B| WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,p.is_grouped_cached,p.created_"
-  ],
-  [
-   "60143694121b",
-   "B| WITH __page AS MATERIALIZED ( WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,"
+   "c584a7bc2b36",
+   "B| WITH __kids AS MATERIALIZED (SELECT DISTINCT parent_id FROM (SELECT child.parent_id FROM products child WHE"
   ],
   [
    "97b980db705a",
    "B| SELECT (SELECT json_group_array(json_object('id',id,'name',name)) FROM branches WHERE is_active=1) AS branc"
-  ],
-  [
-   "f141ee370c63",
-   "B| WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,p.is_grouped_cached,p.created_"
   ],
   [
    "3d0de332b3d9",
@@ -963,20 +915,12 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "a568150547bf",
-   "B| WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,p.is_grouped_cached,p.created_"
-  ],
-  [
-   "007f3011852e",
-   "B| WITH __page AS MATERIALIZED ( WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,"
+   "2899beee0eee",
+   "B| WITH chk_items AS MATERIALIZED (SELECT i.product_id,i.state,i.updated_at,i.session_id, CASE WHEN i.state='u"
   ],
   [
    "97b980db705a",
    "B| SELECT (SELECT json_group_array(json_object('id',id,'name',name)) FROM branches WHERE is_active=1) AS branc"
-  ],
-  [
-   "b7574e3bb50a",
-   "B| WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,p.is_grouped_cached,p.created_"
   ],
   [
    "3d0de332b3d9",
