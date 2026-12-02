@@ -6,9 +6,13 @@
 //      child, barcodes with leading zeros, a code-only hit, a trigram-only hit, Khmer names, out-of-stock rows and a promoted row;
 //   2. POSITIVE CONTROL: the candidate form really ran for the typed queries (its statements carry page_candidates and the candidate alias) and did not run for the browse and hybrid queries;
 //   3. MUTANTS: each deliberate breakage of the changed statements turns at least one comparison red.
-// Run (from cloudflare/): node scripts/test-portal-search-candidates-pure.cjs
+//
+// The whole proof takes 12-15 minutes on a laptop, so it runs as PARTS (scripts/test-portal-search-candidates-<part>-pure.cjs, each a few minutes; the gate runs each file once): one differential part
+// per portal setting (every query, old form against candidate form, with its sanity and positive-control checks) and four mutant parts (the MUTANTS split in four slices, each compared with the old form).
+// test-portal-search-candidates-parts-pure.cjs checks that the parts together hold every setting and every mutant exactly once. Each part's last line states its counts.
+// Run one part (from cloudflare/): node scripts/test-portal-search-candidates-default-pure.cjs
 const assert = require('node:assert/strict')
-const { openPortalWorld } = require('./harness/portal-world.cjs')
+const { openPortalWorld } = require('./portal-world.cjs')
 
 const world = openPortalWorld()
 const { raw } = world
@@ -141,7 +145,8 @@ const QUERIES = {
   page_size_1: '?q=serum&page=3&pageSize=1',
   upc_e_eight_digits: '?q=01234565&page=1&pageSize=20',
 }
-const NO_CANDIDATE_FORM = new Set(['browse', 'browse_brand'])
+const MIN_PAST_END_PER_SETTING = 8 // the one run of three settings asked for 24 past-end pages of a non-empty search
+const NO_CANDIDATE_FORM =new Set(['browse', 'browse_brand'])
 
 // Searches of two or more words (and a short word): no id source reproduces their predicate, so the route computes the matching ids once per statement (__search_cand) and the page ranking, the
 // page rows and the facet rail read that list. Each base is sent across the sorts, views, stock settings, filters and pages below (the last and the one past it are added from the old form's total).
@@ -205,16 +210,34 @@ function differences(base, other) {
   return bad
 }
 
-async function main() {
+async function addLastPageQueries() {
   const probeQueries = Object.fromEntries(Object.keys(MULTI_BASES).map((base) => [`multi_${base}_size5`, QUERIES[`multi_${base}_size5`]]))
   Object.assign(QUERIES, lastPageQueries(await runAll(OLD, probeQueries, { default: [] })))
-  const before = await runAll(OLD)
-  const after = await runAll([])
+}
+
+// One portal setting: every query answered by the old form and by the candidate form, deep-equal, with the checks that the fixture and the candidate form do what the names say.
+async function differentialPart(settingName) {
+  await addLastPageQueries()
+  const settings = { [settingName]: SETTINGS[settingName] }
+  const before = await runAll(OLD, QUERIES, settings)
+  const after = await runAll([], QUERIES, settings)
+  const body = (set, key) => set[key].body
 
   // sanity: the fixture exercises what the names say
-  const body = (set, key) => set[key].body
   assert.ok(Object.values(before).every((r) => r.status === 200), 'every query answers 200')
   assert.ok(Object.values(before).every((r) => !r.candidateForm && !r.railOnCandidates), 'the old form never runs the candidate statements')
+  if (settingName === 'default') defaultSanity(before)
+  else {
+    const unfiltered = await runAll(OLD, { serum: QUERIES.serum, stock_out: QUERIES.stock_out }, { default: [] })
+    if (settingName === 'hide_out_of_stock') assert.ok(body(before, 'hide_out_of_stock/serum').total < body(unfiltered, 'default/serum').total, 'the out-of-stock setting changes the result (the filters are exercised)')
+    if (settingName === 'stock_status_off') assert.ok(body(before, 'stock_status_off/stock_out').total !== body(unfiltered, 'default/stock_out').total, 'the stock-status switch changes what stockState does (the setting is exercised)')
+  }
+  checkDifferential(before, after, settingName)
+  return Object.keys(before).length
+}
+
+function defaultSanity(before) {
+  const body = (set, key) => set[key].body
   for (const key of ['serum', 'mega_family', 'mega_serum_two_words', 'lumi_parent_family', 'bar_bare', 'bar_zeros', 'code_only', 'trigram_only', 'glow_prefix_and_trigram', 'khmer', 'brand_mixed_case', 'branch_one',
     'comma_groups', 'comma_groups_three', 'comma_group_and_brand', 'view_category', 'view_category_price_desc', 'view_all_name_asc', 'sort_price_desc', 'sort_price_desc_p2', 'sort_name_asc_explicit', 'page_size_100', 'page_size_1', 'upc_e_eight_digits']) {
     assert.ok(body(before, `default/${key}`).total > 0, `${key}: the fixture finds something (else the comparison proves nothing)`)
@@ -223,30 +246,30 @@ async function main() {
   assert.ok(body(before, 'default/serum').initials.length > 2, 'the rail has several letters')
   assert.equal(body(before, 'default/lumi_parent_family').items.some((r) => r.name === 'Lumi Variant Different Name'), false, 'the old form leaves a family\'s non-matching child out')
   assert.equal(body(before, 'default/mega_barcode_one_child').items.length, 1, 'a barcode scan returns the one row that carries it, not the family')
-  assert.ok(body(before, 'hide_out_of_stock/serum').total < body(before, 'default/serum').total, 'the out-of-stock setting changes the result (the filters are exercised)')
   assert.ok(body(before, 'default/brand_mixed_case').total > 0 && body(before, 'default/brand_mixed_case').total < body(before, 'default/serum').total, 'a brand spelled three ways filters as one')
   assert.ok(body(before, 'default/comma_group_one_empty_hit').total === 0 && body(before, 'default/comma_groups').total > body(before, 'default/comma_groups_three').total, 'comma groups AND together: an empty group empties the answer, a third group narrows it')
   assert.ok(body(before, 'default/page_size_100').items.length > 24 && body(before, 'default/page_size_100').items.length <= 100, 'a 100-row page returns more than the default page')
   assert.notDeepEqual(body(before, 'default/sort_price_desc').items.map((r) => r.id), body(before, 'default/serum').items.slice(0, 10).map((r) => r.id), 'price_desc orders differently from the default sort')
   assert.deepEqual(body(before, 'default/upc_e_eight_digits').items.map((r) => r.name), ['Upc Lipstick Serum'], 'a UPC-E scan returns the one row stored as its UPC-A')
-  assert.ok(body(before, 'stock_status_off/stock_out').total !== body(before, 'default/stock_out').total, 'the stock-status switch changes what stockState does (the setting is exercised)')
   assert.ok(body(before, 'default/typo_fuzzy').total > 0&& body(before, 'default/nothing').total === 0, 'the fuzzy fallback finds the typo; nothing finds nothing')
+}
+
+function checkDifferential(before, after, settingName) {
+  const body = (set, key) => set[key].body
 
   // 1. the differential
   const bad = differences(before, after)
   assert.deepEqual(bad, [], `the candidate form answers differently for: ${bad.join(', ')}`)
 
   // 2. positive control: the candidate form ran where it should and nowhere else
-  for (const [settingName] of Object.entries(SETTINGS)) {
-    for (const name of Object.keys(QUERIES)) {
-      const r = after[`${settingName}/${name}`]
-      const typed = !NO_CANDIDATE_FORM.has(name) && name !== 'nothing' && name !== 'typo_fuzzy'
-      if (typed) assert.ok(r.candidateForm && r.railOnCandidates, `${settingName}/${name} runs the candidate form (page and rail)`)
-      if (NO_CANDIDATE_FORM.has(name)) assert.ok(!r.candidateForm && !r.railOnCandidates, `${settingName}/${name} keeps the form it always ran`)
-    }
+  for (const name of Object.keys(QUERIES)) {
+    const r = after[`${settingName}/${name}`]
+    const typed = !NO_CANDIDATE_FORM.has(name) && name !== 'nothing' && name !== 'typo_fuzzy'
+    if (typed) assert.ok(r.candidateForm && r.railOnCandidates, `${settingName}/${name} runs the candidate form (page and rail)`)
+    if (NO_CANDIDATE_FORM.has(name)) assert.ok(!r.candidateForm && !r.railOnCandidates, `${settingName}/${name} keeps the form it always ran`)
   }
 
-  const multiTotals = Object.fromEntries(Object.keys(MULTI_BASES).map((base) => [base, body(before, `default/multi_${base}_size5`).total]))
+  const multiTotals = Object.fromEntries(Object.keys(MULTI_BASES).map((base) => [base, body(before, `${settingName}/multi_${base}_size5`).total]))
   console.log('multi-word totals (families):', JSON.stringify(multiTotals))
   const multiKeys = Object.keys(after).filter((key) => key.includes('/multi_'))
   assert.ok(multiKeys.every((key) => after[key].sharedPage && !before[key].sharedPage), 'every multi-word request ran the shared list on the page and the old form never did')
@@ -255,19 +278,24 @@ async function main() {
   assert.ok(railOwnStatement.length > 0 && railOwnStatement.every((key) => after[key].body.items.length === 0 && /_initial_|_promo/.test(key)), `the rail only runs on its own for an empty page under a letter or promo filter: ${railOwnStatement.join(', ')}`)
   assert.ok(multiKeys.filter((key) => !/_initial_|_promo/.test(key)).every((key) => !after[key].sharedRail), 'no multi-word request without a letter or promo filter ran a separate rail statement')
   assert.ok(multiKeys.some((key) => /_initial_q/.test(key) && after[key].body.items.length === 0 && after[key].body.initials.length > 0), 'the fixture has an empty page under a letter whose rail is not empty (the rail must still be read)')
-  console.log('multi-word keys on the shared form:', Object.keys(after).filter((key) => key.startsWith('default/multi_') && after[key].sharedPage).length, 'of', Object.keys(after).filter((key) => key.startsWith('default/multi_')).length)
+  console.log('multi-word keys on the shared form:', multiKeys.filter((key) => after[key].sharedPage).length, 'of', multiKeys.length)
 
   const pastEndKeys = Object.keys(after).filter((key) => after[key].body.items.length === 0 && after[key].body.total > 0)
-  assert.ok(pastEndKeys.length >= 24, `the control saw ${pastEndKeys.length} past-end pages of a non-empty search`)
+  assert.ok(pastEndKeys.length >= MIN_PAST_END_PER_SETTING, `the control saw ${pastEndKeys.length} past-end pages of a non-empty search`)
   assert.deepEqual(pastEndViolations(after), [], 'every past-end page was answered by the ranking statement alone (no COUNT)')
   assert.ok(pastEndKeys.every((key) => before[key].counted), 'the old form ran the COUNT walk on every past-end page')
-  assert.ok(body(after, 'default/serum_max_page').items.length === 0 && body(after, 'default/serum_max_page').total === body(after, 'default/serum').total, 'the largest page number the route accepts answers like any past-end page')
+  if (settingName === 'default') assert.ok(body(after, 'default/serum_max_page').items.length === 0 && body(after, 'default/serum_max_page').total === body(after, 'default/serum').total, 'the largest page number the route accepts answers like any past-end page')
+}
 
-  // 3. mutants (the default setting, and for the multi-word matrix the first, a middle, the last and the past-the-end pages, a sort, a view, a stock filter and the rail letter)
-  const KEEP = ['_p1', '_p2', '_last', '_last_plus_one', '_past', '_name_desc', '_view_category', '_stock_out', '_initial_z', '_initial_q', '_promo']
+// 3. mutants (the default setting, and for the multi-word matrix the first, a middle, the last and the past-the-end pages, a sort, a view, a stock filter and the rail letter)
+async function mutantPart(labels) {
+  await addLastPageQueries()
+  const KEEP =['_p1', '_p2', '_last', '_last_plus_one', '_past', '_name_desc', '_view_category', '_stock_out', '_initial_z', '_initial_q', '_promo']
   const mutantQueries = Object.fromEntries(Object.entries(QUERIES).filter(([name]) => !name.startsWith('multi_') || KEEP.some((suffix) => name.endsWith(suffix))))
+  const before = await runAll(OLD, mutantQueries, { default: [] })
   const survivors = []
-  for (const [label, patches] of Object.entries(MUTANTS)) {
+  for (const label of labels) {
+    const patches = MUTANTS[label]
     let red = false, note = ''
     try {
       const mutated = await runAll(patches, mutantQueries, { default: [] })
@@ -279,6 +307,26 @@ async function main() {
     console.log(`${red ? 'RED  ' : 'GREEN'} mutant: ${label} (${note})`)
   }
   assert.deepEqual(survivors, [], `mutants that no comparison caught: ${survivors.join('; ')}`)
-  console.log(`portal search candidates: ${Object.keys(before).length} bodies equal, ${Object.keys(MUTANTS).length} mutants caught`)
+  return labels.length
 }
-main().catch((error) => { console.error(error && error.stack || error); process.exit(1) })
+
+const SETTING_PARTS = { default: 'default', 'hide-out-of-stock': 'hide_out_of_stock', 'stock-status-off': 'stock_status_off' }
+const MUTANT_PART_COUNT = 4
+const mutantSlice = (n) => Object.keys(MUTANTS).filter((_, index) => index % MUTANT_PART_COUNT === n - 1)
+const PARTS = [...Object.keys(SETTING_PARTS), ...Array.from({ length: MUTANT_PART_COUNT }, (_, index) => `mutants-${index + 1}`)]
+
+/** Runs one part and prints its counts as the last line: "portal search candidates part <name>: <bodies> bodies equal, <mutants> mutants caught". */
+async function runPart(name) {
+  assert.ok(PARTS.includes(name), `unknown part ${name}`)
+  const started = Date.now()
+  let bodies = 0, mutants = 0
+  if (SETTING_PARTS[name]) bodies = await differentialPart(SETTING_PARTS[name])
+  else mutants = await mutantPart(mutantSlice(Number(name.slice('mutants-'.length))))
+  console.log(`portal search candidates part ${name}: ${bodies} bodies equal, ${mutants} mutants caught (${Math.round((Date.now() - started) / 1000)} s)`)
+}
+
+function main(name) {
+  runPart(name).catch((error) => { console.error(error && error.stack || error); process.exit(1) })
+}
+
+module.exports = { main, PARTS, SETTING_PARTS, SETTINGS, MUTANTS, QUERIES, mutantSlice }
