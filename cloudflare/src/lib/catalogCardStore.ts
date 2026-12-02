@@ -89,7 +89,7 @@ const CATEGORY_SORT = "CASE WHEN s.category_norm = '' THEN '1' ELSE '0' END || s
 
 /** Where the keys of a recompute come from: an explicit list (one JSON parameter) or the dirty marks a claim took. */
 export const CATALOG_CARD_KEYS_FROM_JSON = 'SELECT value AS family_root_id FROM json_each(@keys)'
-export const CATALOG_CARD_KEYS_FROM_CLAIM = 'SELECT family_key AS family_root_id FROM catalog_card_dirty WHERE claim = @claim'
+export const CATALOG_CARD_KEYS_FROM_CLAIM = 'SELECT family_key AS family_root_id FROM catalog_card_dirty INDEXED BY idx_ccd_claim WHERE claim = @claim'
 
 /**
  * The statements that bring the store's rows of the families named by `keySource` to exactly what products says now: delete the segments that no longer exist, write the segments
@@ -101,8 +101,7 @@ export function catalogCardDeriveStatements(keySource: string, mode: CatalogCard
   const live = liveWith(keySource)
   const keys = KEYS_ONLY(keySource)
   return [
-    { sql: `${live} DELETE FROM catalog_card_segments WHERE family_key IN (${KEY_LIST}) AND NOT EXISTS (
-        SELECT 1 FROM cc_live l WHERE l.fk = catalog_card_segments.family_key AND l.bn = catalog_card_segments.brand_norm AND l.cn = catalog_card_segments.category_norm AND l.nk = catalog_card_segments.name_key AND l.sell = catalog_card_segments.sellable)`, params: bound },
+    { sql: `${live} DELETE FROM catalog_card_segments WHERE family_key IN (${KEY_LIST}) AND (family_key, brand_norm, category_norm, name_key, sellable) NOT IN (SELECT fk, bn, cn, nk, sell FROM cc_live)`, params: bound },
     { sql: `${live} INSERT INTO catalog_card_segments (family_key, brand_norm, category_norm, name_key, sellable, initial, family_name, price_max, rows_n, promo)
       SELECT fk, bn, cn, nk, sell, upper(substr(bn, 1, 1)), family_name, price_max, rows_n, promo FROM cc_live WHERE 1
       ON CONFLICT (family_key, brand_norm, category_norm, name_key, sellable) DO UPDATE SET family_name = excluded.family_name, price_max = excluded.price_max, rows_n = excluded.rows_n, promo = excluded.promo
@@ -175,7 +174,7 @@ export async function recomputeCatalogCardMarks(db: CatalogCardDb, mode: Catalog
   if (claimed < 1) return { claimed: 0, written: 0, read: 0, calls: 1 }
   const results = await db.batch([
     ...catalogCardDeriveStatements(CATALOG_CARD_KEYS_FROM_CLAIM, mode, { claim }),
-    { sql: 'DELETE FROM catalog_card_dirty WHERE claim = @claim', params: { claim } },
+    { sql: 'DELETE FROM catalog_card_dirty INDEXED BY idx_ccd_claim WHERE claim = @claim', params: { claim } },
   ])
   return { claimed, written: writtenOf(results), read: readOf(results), calls: 2 }
 }
