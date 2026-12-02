@@ -14,6 +14,7 @@ const { createLoader, SRC } = require('./harness/sales-daily-load.cjs')
 const STORE = 'src/lib/salesDailyRowStore.ts'
 const TABLE = /\bsales_day_(?:money|group|product|remainder|row)\b/
 const ANY_TABLE = /\bsales_day_/
+const HELPER_CALL = /\bsalesDayRowsReadable(?:AnyDay)?\(/
 let passed = 0
 const check = (name, run) => { run(); passed += 1; console.log(`PASS ${name}`) }
 
@@ -46,13 +47,13 @@ function lint(files) {
         else if (TABLE.test(node.text)) {
           let top = node
           while (top.parent && (ts.isTemplateExpression(top.parent) || ts.isTemplateSpan(top.parent) || ts.isParenthesizedExpression(top.parent) || (ts.isBinaryExpression(top.parent) && top.parent.operatorToken.kind === ts.SyntaxKind.PlusToken))) top = top.parent
-          if (!top.getText(sf).includes('salesDayRowsReadable(')) violations.push(`${file.path}: a sales_day_ table outside a statement built through salesDayRowsReadable`)
+          if (!HELPER_CALL.test(top.getText(sf))) violations.push(`${file.path}: a sales_day_ table outside a statement built through salesDayRowsReadable`)
         }
       }
       ts.forEachChild(node, visit)
     }
     visit(sf)
-    if (calls.has('salesDayRowsReadable') && !calls.has('salesDailyRowReadsOpen')) violations.push(`${file.path}: calls salesDayRowsReadable without salesDailyRowReadsOpen`)
+    if ((calls.has('salesDayRowsReadable') || calls.has('salesDayRowsReadableAnyDay')) && !calls.has('salesDailyRowReadsOpen')) violations.push(`${file.path}: calls salesDayRowsReadable without salesDailyRowReadsOpen`)
   }
   return violations
 }
@@ -71,6 +72,7 @@ const planted = {
   'a table in a concatenated statement': [{ path: 'src/lib/plantedConcat.ts', text: "export const q = 'SELECT * FROM sales_day_group WHERE ' + (1 + 1)\n" }, /outside a statement built through/],
   'a route naming a table even through the helper': [{ path: 'src/routes/plantedRoute.ts', text: good.text }, /a route names a sales_day_ table/],
   'the helper without the global gate': [{ path: 'src/lib/plantedNoGate.ts', text: "import { salesDayRowsReadable } from './salesDailyRowStore'\nexport const q = () => `SELECT * FROM sales_day_row WHERE ${salesDayRowsReadable('business_date')}`\n" }, /without salesDailyRowReadsOpen/],
+  'the all-history helper without the global gate': [{ path: 'src/lib/plantedAnyDayNoGate.ts', text: "import { salesDayRowsReadableAnyDay } from './salesDailyRowStore'\nexport const q = () => `SELECT * FROM sales_day_row WHERE ${salesDayRowsReadableAnyDay('business_date')}`\n" }, /without salesDailyRowReadsOpen/],
   'a commit statement outside the store': [{ path: 'src/lib/plantedCommit.ts', text: "import { commitStatement } from './salesDailyTotals'\nexport const s = (c: any) => commitStatement(c, 1)\n" }, /commitStatement\( outside the row store/],
 }
 
@@ -89,10 +91,18 @@ const T = loader.src('lib/salesDailyTotals.ts')
 
 check('the helper reads the epoch inside the statement (no parameter), embeds the current kernel, and every clause is there', () => {
   const sql = S.salesDayRowsReadable('t.business_date')
-  assert.equal(sql.includes('@'), false, 'no bound parameter at all')
-  assert.ok(sql.startsWith('t.business_date IN (SELECT business_date FROM sales_daily_totals WHERE '))
-  for (const clause of ['state = 0', "(refusal IS NULL OR refusal = '')", `kernel_version = ${T.SALES_DAILY_KERNEL_VERSION}`, "data_epoch = (SELECT value FROM system_flags WHERE key = 'data_epoch')"]) assert.ok(sql.includes(clause), clause)
-  for (const bad of ['business_date; DROP TABLE x', "a'b", 'a b', '', '1', 'a.b.c']) assert.throws(() => S.salesDayRowsReadable(bad), /sales_day_readable_column/, bad)
+  const anyDay = S.salesDayRowsReadableAnyDay('t.business_date')
+  assert.deepEqual(sql.match(/@\w+/g), ['@from', '@to'], 'the window form binds only the statement\'s own window, never the epoch')
+  assert.equal(anyDay.includes('@'), false, 'the all-history form binds nothing')
+  assert.ok(sql.startsWith('t.business_date IN (SELECT business_date FROM sales_daily_totals WHERE business_date BETWEEN @from AND @to AND '))
+  assert.ok(anyDay.startsWith('t.business_date IN (SELECT business_date FROM sales_daily_totals WHERE state = 0'))
+  const rule = (text) => text.slice(text.indexOf('state = 0'))
+  assert.equal(rule(sql), rule(anyDay), 'both forms carry the same rule, once')
+  for (const clause of ['state = 0', "(refusal IS NULL OR refusal = '')", `kernel_version = ${T.SALES_DAILY_KERNEL_VERSION}`, "data_epoch = (SELECT value FROM system_flags WHERE key = 'data_epoch')"]) assert.ok(sql.includes(clause) && anyDay.includes(clause), clause)
+  for (const bad of ['business_date; DROP TABLE x', "a'b", 'a b', '', '1', 'a.b.c']) {
+    assert.throws(() => S.salesDayRowsReadable(bad), /sales_day_readable_column/, bad)
+    assert.throws(() => S.salesDayRowsReadableAnyDay(bad), /sales_day_readable_column/, bad)
+  }
   assert.equal(typeof S.SALES_DAY_ROWS_READABLE_SQL, 'undefined', 'the old parameter-taking rule is gone')
 })
 

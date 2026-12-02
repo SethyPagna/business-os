@@ -40,9 +40,22 @@ const DATE_COLUMN = /^[a-z_]+(\.[a-z_]+)?$/
  * sales_daily_totals row that is clean, not refused, of the current kernel, and of the epoch system_flags holds when THIS statement runs (never a parameter: a rotation between two
  * statements of one request cannot make an old row readable). The kernel is a code constant. Pair it with salesDailyRowReadsOpen, which the global gate needs.
  */
-export function salesDayRowsReadable(dateColumn: string): string {
+function readableRule(dateColumn: string, window: string): string {
   if (!DATE_COLUMN.test(dateColumn)) throw new RangeError('sales_day_readable_column')
-  return `${dateColumn} IN (SELECT business_date FROM sales_daily_totals WHERE ${READABLE_CLAUSES.join(' AND ')})`
+  return `${dateColumn} IN (SELECT business_date FROM sales_daily_totals WHERE ${window}${READABLE_CLAUSES.join(' AND ')})`
+}
+
+/**
+ * The window form every reader of a dated window uses: the same rule, with the totals rows it looks at bounded to the statement's own @from and @to (the statement must bind both), so
+ * the cost of the check follows the requested days and not the days of history. The outer statement keeps its own bounds, so a row outside the window never reaches the check.
+ */
+export function salesDayRowsReadable(dateColumn: string): string {
+  return readableRule(dateColumn, 'business_date BETWEEN @from AND @to AND ')
+}
+
+/** The same rule over every day of history, for a statement with no window (a test or a one-off audit); a reader of a window must not use it. */
+export function salesDayRowsReadableAnyDay(dateColumn: string): string {
+  return readableRule(dateColumn, '')
 }
 
 /** A route calls this FIRST: false (a quarantine, a pending verify, a maintenance window, an uncovered epoch) means no stored day may be used, whatever the rows say. */
