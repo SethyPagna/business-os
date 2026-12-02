@@ -42,6 +42,8 @@ function boundParamCount(sql, params) {
   return names.size
 }
 
+const isNamedParams = (value) => value !== null && typeof value === 'object' && !ArrayBuffer.isView(value) && !(value instanceof ArrayBuffer)
+
 class Stmt {
   constructor(db, sql) {
     this.db = db
@@ -50,8 +52,11 @@ class Stmt {
     this._params = undefined
     this._paramNames = extractParamNames(this.sql)
   }
-  bind(params) {
-    this._params = params
+  // D1's bind(a, b, c) binds positionally; lib/db.ts's wrapper also takes one array or one @name object.
+  bind(...args) {
+    const [first] = args
+    const single = args.length === 1 && (Array.isArray(first) || isNamedParams(first))
+    this._params = single ? first : args.length === 0 || (args.length === 1 && first === undefined) ? undefined : args
     return this
   }
   _filter(params) {
