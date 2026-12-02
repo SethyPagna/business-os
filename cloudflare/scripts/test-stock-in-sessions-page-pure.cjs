@@ -31,7 +31,8 @@ seedStockFixture(db, () => db.exec(`
   INSERT INTO product_batches (id,variant_product_id,batch_key,lot_code,received_at,is_active,supplier_id,supplier_name,unit_cost_usd,received_cost_usd,updated_at) VALUES
     (1,1,'A','A','2026-09-01',1,1,'Bong Long',9,45,'2026-09-01 10:00:00'),
     (2,2,'B','B','2026-09-01',1,NULL,'  Acme Trading ',8,24,'2026-09-01 10:00:00'),
-    (3,3,'C','C','2026-09-01',1,NULL,'Other Co',4,12,'2026-09-01 10:00:00');
+    (3,3,'C','C','2026-09-01',1,NULL,'Other Co',4,12,'2026-09-01 10:00:00'),
+    (4,3,'D','D','2026-09-01',1,NULL,'Foo:Bar Co',4,12,'2026-09-01 10:00:00');
 `))
 let id = 1
 const add = (over) => {
@@ -68,6 +69,11 @@ const mixedMovement = add({ ref: mixedRef, at: '2026-09-26 08:00:01' })
 db.exec(`INSERT INTO stock_session_members (operation_id,line_id,command_kind,product_id,product_created,branch_id,batch_id,movement_id,quantity,unit_cost_usd) VALUES
   ('op-mixed','m1','create_receive',3,1,1,NULL,NULL,0,4), ('op-mixed','m2','receive',1,0,1,1,${mixedMovement},2,9)`)
 
+// legacy receipts whose created_at no key regex reads back: NULL, blank, a date with no seconds, a spaced offset, and a lot whose supplier name holds a colon
+add({ at: null, batch: 2 }); add({ at: null, batch: 2 }); add({ at: null, batch: 4, user: 8 })
+add({ at: '', batch: 2 }); add({ at: '', batch: 3, user: 8 })
+add({ at: '2026-09-27 08:00', batch: 3 }); add({ at: '2026-09-28 08:00:00 +0700', batch: 4 }); add({ at: '2026-09-28 08:00:00 +0700', batch: 4 })
+
 // the old list statement, exactly
 const plain = (rows) => JSON.parse(JSON.stringify(rows))
 const oldPage = (page, pageSize) => {
@@ -77,18 +83,15 @@ const oldPage = (page, pageSize) => {
 }
 const oldCount = () => db.prepare(`SELECT COUNT(*) AS total FROM (${kernel.buildStockInSessionListQuery('').groupedSql}) grouped`).get().total
 // the new list, as GET /stock-in-sessions runs it without a search
-const newPage = (page, pageSize) => {
-  const keys = db.prepare(kernel.stockInSessionKeyPageSql()).bind({ limit: pageSize, offset: (page - 1) * pageSize }).all()
-  if (!keys.length) return []
-  const plan = kernel.stockInSessionPageQuery(keys.map((k) => k.session_key))
-  assert.ok(plan, 'every key of this fixture reads back')
-  const grouped = new Map(db.prepare(plan.groupedSql).bind(plan.params).all().map((r) => [String(r.session_key), r]))
-  assert.equal(grouped.size, keys.length, 'one group per key')
-  return plain(keys.map((k) => ({ ...grouped.get(k.session_key), total: k.total })))
+const newPage = async (page, pageSize) => {
+  const sessions = await kernel.readStockInSessionsPage(db, { limit: pageSize, offset: (page - 1) * pageSize })
+  assert.ok(sessions, 'every page of this fixture reads back from its keys (no whole-history fallback)')
+  return plain(sessions)
 }
 
 const checks = []
-const check = (name, fn) => { try { fn(); checks.push(name); console.log('PASS', name) } catch (error) { console.log('FAIL', name, '\n  ', String(error.message).split('\n').join('\n   ')); process.exitCode = 1 } }
+const queue = []
+const check = (name, fn) => queue.push({ name, fn })
 
 check('the fixture holds the cases that break a wrong key or line set', () => {
   const all = oldPage(1, 1000)
@@ -104,10 +107,10 @@ check('the fixture holds the cases that break a wrong key or line set', () => {
 })
 
 for (const pageSize of [1, 3, 5, 7, 50]) {
-  check(`every page at size ${pageSize} equals the old statement (rows, columns, order, total), plus one page past the end`, () => {
+  check(`every page at size ${pageSize} equals the old statement (rows, columns, order, total), plus one page past the end`, async () => {
     const pages = Math.ceil(oldCount() / pageSize)
-    for (let page = 1; page <= pages; page += 1) assert.deepEqual(newPage(page, pageSize), oldPage(page, pageSize), `page ${page}`)
-    assert.deepEqual(newPage(pages + 1, pageSize), [])
+    for (let page = 1; page <= pages; page += 1) assert.deepEqual(await newPage(page, pageSize), oldPage(page, pageSize), `page ${page}`)
+    assert.deepEqual(await newPage(pages + 1, pageSize), [])
     assert.deepEqual(oldPage(pages + 1, pageSize), [])
   })
 }
@@ -116,9 +119,39 @@ check('the count past the end is the old count', () => {
   assert.equal(db.prepare(kernel.stockInSessionKeyCountSql()).get().total, oldCount())
 })
 
-check('a key that does not read back falls to the whole-history path (null plan)', () => {
-  assert.equal(kernel.stockInSessionPageQuery(['legacy::7:1:x']), null)
+check('the fixture holds legacy keys no date pattern reads (NULL, blank, no seconds, spaced offset, a colon in the supplier), and the last pages hold the NULL and blank ones', () => {
+  const keys = oldPage(1, 1000).map((r) => r.session_key)
+  const odd = keys.filter((k) => k.startsWith('legacy:') && !kernel.parseStockInSessionKey(k))
+  assert.ok(odd.length >= 5, `unparsed legacy keys: ${odd.join(' | ')}`)
+  assert.ok(keys.some((k) => k.startsWith('legacy::')), 'a NULL or blank date key')
+  assert.ok(keys.slice(-6).some((k) => k.startsWith('legacy::')), 'a blank-date key sits at the end of the list')
+  assert.ok(keys.some((k) => k.includes('foo:bar co')), 'a supplier name with a colon')
+})
+
+check('a key no pattern reads back still regroups by its exact key (a plan, the same rows as the old statement); only a key of neither kind or no key gives no plan', () => {
+  assert.ok(kernel.stockInSessionPageQuery(['legacy::7:1:x']))
+  assert.ok(kernel.stockInSessionPageQuery(['legacy:2026-09-28 08:00:00 +0700:7:1:foo:bar']))
+  assert.equal(kernel.stockInSessionPageQuery(['bogus']), null)
   assert.equal(kernel.stockInSessionPageQuery([]), null)
 })
 
-console.log(`\n${process.exitCode ? 'RED' : 'GREEN'} stock-in sessions page pure: ${checks.length} checks passed`)
+check('the key read names the receipt index and reads receipt lines only: the plan has no scan of the movements table by anything else', () => {
+  const plan = db.prepare(`EXPLAIN QUERY PLAN ${kernel.stockInSessionKeyPageSql()}`).all().map((r) => r.detail).join(' | ')
+  assert.match(plan, /SCAN m USING (COVERING )?INDEX idx_inventory_movements_receipt_key/, plan)
+  assert.doesNotMatch(plan, /SCAN m(?! USING)/, plan)
+})
+
+check('GET /stock-in-sessions runs the page through readStockInSessionsPage and keeps the whole-history statement only for a page that does not read back', () => {
+  const source = fs.readFileSync(path.join(root, 'src', 'routes', 'products.ts'), 'utf8')
+  assert.equal(source.split('readStockInSessionsPage(db, paging)').length - 1, 1)
+  assert.doesNotMatch(source, /stockInSessionKeyPageSql|stockInSessionPageQuery/)
+  assert.match(source, /if \(!searching\) sessions = await readStockInSessionsPage\(db, paging\)\n  if \(!sessions\) \{\n    sessions = await db\.prepare\(`\n      SELECT grouped\.\*, COUNT\(\*\) OVER \(\) AS total/)
+})
+
+const main = async () => {
+  for (const { name, fn } of queue) {
+    try { await fn(); checks.push(name); console.log('PASS', name) } catch (error) { console.log('FAIL', name, '\n  ', String(error.message).split('\n').join('\n   ')); process.exitCode = 1 }
+  }
+  console.log(`\n${process.exitCode ? 'RED' : 'GREEN'} stock-in sessions page pure: ${checks.length} checks passed`)
+}
+main()

@@ -22,7 +22,9 @@ export function branchHistoryNameSql(snapshot: string, fallback: string): string
 // -- do not give it display or sign semantics of its own.
 export const STOCK_RECEIPT_MOVEMENT_TYPES = ['add', 'stock_in'] as const
 
-export const STOCK_RECEIPT_TYPE_SQL = `m.movement_type IN (${STOCK_RECEIPT_MOVEMENT_TYPES.map((type) => `'${type}'`).join(', ')})`
+export const STOCK_IN_RECEIPT_KEY_INDEX = 'idx_inventory_movements_receipt_key'
+
+export const STOCK_RECEIPT_TYPE_SQL =`m.movement_type IN (${STOCK_RECEIPT_MOVEMENT_TYPES.map((type) => `'${type}'`).join(', ')})`
 
 // 1 when this row is reverted NOW: the last Revert in its chain sits at an odd
 // depth (reverted, or reverted again after its Revert was reverted). A row
@@ -345,11 +347,12 @@ function groupedSessionsSql(rows: string, having: string): string {
 // The list without a search, in two reads. The first is one page of session keys and the total, from the lines' key and date alone (no actor, edit, revert or
 // product lookups per line); the second groups ONLY the lines of those keys. Same rows, order and total as grouping the whole history and paging it.
 // This line source must hold exactly the lines sessionLineRowsSql holds, so the keys are the same keys. An unedited line has its own lot as its current lot (already joined as b), so the second lot is only looked up for an edited line.
-// NOT INDEXED: no index leads with the receipt type, and walking idx_inventory_movements_batch reads an index row and a table row for every sale movement; the table scan reads one.
+// INDEXED BY the partial index of receipt lines (migration 0331): it holds every column this read takes from the movement, so only receipt lines are read, from the index alone.
+// Its WHERE is the type list below, so the type test must stay textually STOCK_RECEIPT_TYPE_SQL.
 function sessionKeyRowsSql(): string {
   return `
     SELECT ${STOCK_IN_SESSION_KEY_SQL} AS session_key, m.created_at AS created_at
-    FROM inventory_movements m NOT INDEXED
+    FROM inventory_movements m INDEXED BY ${STOCK_IN_RECEIPT_KEY_INDEX}
     JOIN product_batches b ON b.id = m.batch_id
     LEFT JOIN ${STOCK_IN_EDIT_FOLD_SQL} e ON e.root_id = m.id
     LEFT JOIN inventory_movements li ON li.id = e.last_in_id
@@ -377,28 +380,43 @@ export function stockInSessionKeyCountSql(): string {
   return `SELECT COUNT(*) AS total FROM (SELECT k.session_key FROM (${sessionKeyRowsSql()}) k GROUP BY k.session_key)`
 }
 
-// The grouped rows of a page's keys, or null when a legacy key does not read back into the date it was built from (the caller then groups the whole history).
+// The created_at a legacy key may have been built from, without parsing it: every prefix after 'legacy:' that is followed by the user, branch and supplier parts.
+// An empty prefix is a blank or NULL date. The exact key test that follows keeps only the true one, so extra candidates only widen the narrowing, never the result.
+function legacyDateCandidates(key: string): string[] {
+  const rest = key.slice('legacy:'.length)
+  const candidates: string[] = []
+  for (let at = rest.indexOf(':'); at !== -1; at = rest.indexOf(':', at + 1)) {
+    if (/^[^:]*:[^:]*:/.test(rest.slice(at + 1))) candidates.push(rest.slice(0, at))
+  }
+  return candidates
+}
+
+// The grouped rows of a page's keys, or null when there is no key or one is neither a session nor a legacy key (the caller then groups the whole history).
 // The index-friendly predicates (reference id, created_at) only narrow the lines; the exact test is the key expression itself against the page's keys.
 export function stockInSessionPageQuery(keys: readonly string[]): { groupedSql: string; params: Record<string, unknown> } | null {
   const params: Record<string, unknown> = {}
   const refs: string[] = []
   const dates: string[] = []
   const names: string[] = []
+  let blankDate = false
   for (const [index, key] of keys.entries()) {
     params[`k${index}`] = key
     names.push(`@k${index}`)
     if (key.startsWith('session:')) {
       params[`r${index}`] = key.slice('session:'.length)
       refs.push(`@r${index}`)
-    } else {
+    } else if (key.startsWith('legacy:')) {
       const match = LEGACY_SESSION_KEY.exec(key)
-      if (!match) return null
-      params[`d${index}`] = match[1]
-      dates.push(`@d${index}`)
-    }
+      for (const [part, date] of (match ? [match[1]] : legacyDateCandidates(key)).entries()) {
+        params[`d${index}x${part}`] = date
+        dates.push(`@d${index}x${part}`)
+        if (date === '') blankDate = true
+      }
+    } else return null
   }
-  if (!names.length) return null
-  const narrow = [refs.length ? `m.reference_id IN (${refs.join(', ')})` : '', dates.length ? `m.created_at IN (${dates.join(', ')})` : ''].filter(Boolean).join(' OR ')
+  if (!names.length || (!refs.length && !dates.length)) return null
+  const datePredicate = dates.length ? `(m.created_at IN (${dates.join(', ')})${blankDate ? ' OR m.created_at IS NULL' : ''})` : ''
+  const narrow = [refs.length ? `m.reference_id IN (${refs.join(', ')})` : '', datePredicate].filter(Boolean).join(' OR ')
   const movement = `(${narrow}) AND ${STOCK_IN_SESSION_KEY_SQL} IN (${names.join(', ')})`
   const zero = refs.length ? `o.rowid IN (${refs.join(', ')}) AND 'session:' || CAST(o.rowid AS TEXT) IN (${names.join(', ')})` : '0 = 1'
   return { groupedSql: groupedSessionsSql(sessionLineRowsSql({ movement, zero }), ''), params }
@@ -445,4 +463,18 @@ export function stockInSessionLineParams(locator: StockInSessionLocator): Record
   return locator.kind === 'reference'
     ? { referenceId: locator.referenceId }
     : { createdAt: locator.createdAt, userId: locator.userId, branchId: locator.branchId, supplierKey: locator.supplierKey }
+}
+
+type SessionPageReader = { prepare(sql: string): { all<T = Record<string, unknown>>(params?: Record<string, unknown>): Promise<T[]> | T[] } }
+
+// The list page without a search, in two bounded reads (see sessionKeyRowsSql). Null when the page's groups do not read back as its keys (the caller then groups the whole history).
+export async function readStockInSessionsPage(db: SessionPageReader, paging: { limit: number; offset: number }): Promise<Record<string, unknown>[] | null> {
+  const keys = await db.prepare(stockInSessionKeyPageSql()).all<{ session_key: string; total: number }>(paging)
+  if (!keys.length) return []
+  const plan = stockInSessionPageQuery(keys.map((key) => key.session_key))
+  if (!plan) return null
+  const grouped = await db.prepare(plan.groupedSql).all<Record<string, unknown>>(plan.params)
+  const byKey = new Map(grouped.map((row) => [String(row.session_key), row]))
+  if (byKey.size !== keys.length || !keys.every((key) => byKey.has(key.session_key))) return null
+  return keys.map((key) => ({ ...byKey.get(key.session_key), total: key.total }))
 }
