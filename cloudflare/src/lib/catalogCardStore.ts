@@ -1,7 +1,7 @@
 import { FAMILY_ROOT_KEY_SQL, pageCandidatesSql } from './familyPagination'
 import type { PlanLimits } from './planTier'
 
-// The public catalogue ranking store (migration 0334): one row per name group ("family"), one per family x brand x category x rail key x listed flag ("segment"), and the count
+// The public catalogue ranking store (migration 0334): one row per name group ("family"), one per family x brand x category x rail key ("segment"), and the count
 // tables the triggers of the migration keep. It holds only what decides which families are on a page and in what order, and it is DERIVED: every row is a function of
 // products and of the storefront's stock rule, written only here, never by a request. No reader uses it yet (slice C1).
 //
@@ -10,8 +10,8 @@ import type { PlanLimits } from './planTier'
 // keys. A recompute is ONE db.batch (one transaction): a family is fully the old version or fully the new, whatever stops a visit. Rows are written only where a value changed.
 //
 // What the store lists follows the storefront's own rule (routes/portal.ts portalVisibleProductFilter): every active row in show mode, an active row above its out level in hide mode
-// (the website's out level in website-wide mode when filled in, else the row's own). A hide-mode row that is sold out keeps its segment with sellable = 0 and counts in no aggregate;
-// a family with no listed segment has no row. The state of the store is the system_flags row catalog_cards_state.
+// (the website's out level in website-wide mode when filled in, else the row's own). The store is built over the LISTED rows only: a hide-mode row that is sold out has no segment, so no
+// reader can ever list its brand, category or name; a family with no segment has no row. The state of the store is the system_flags row catalog_cards_state.
 export const CATALOG_CARDS_STATE_KEY = 'catalog_cards_state'
 export const CATALOG_CARDS_OUT_LEVEL_KEY = 'catalog_cards_out_level'
 export const CATALOG_CARDS_KERNEL = 1
@@ -31,6 +31,7 @@ export interface CatalogCardState {
   outLevel: number | null
   cursor?: CatalogCardCursor
   writes?: { day: string; n: number }
+  oversize?: string[]
 }
 export type CatalogCardLimits = Pick<PlanLimits, 'd1QueriesPerInvocation' | 'catalogCardRecomputeFamiliesPerRun' | 'catalogCardFillFamiliesPerBatch' | 'catalogCardClearRowsPerBatch' | 'catalogCardFillWritesPerVisit' | 'catalogCardFillWritesPerDay' | 'catalogCardQueryReserve' | 'catalogCardClaimStaleSeconds'>
 export interface CatalogCardStatement { sql: string; params: Record<string, unknown> }
@@ -64,7 +65,8 @@ const MULTI = (multi: string, primary: string): string => `(COALESCE(p.${multi},
 
 /**
  * The WITH clause that derives the live segments of the families named by `keySource` (a SELECT of one column, family_root_id): the rows of those families by the storefront's own
- * candidate seeks, grouped by segment. Columns of cc_live: fk, bn, cn, nk, sell, family_name, price_max, rows_n, promo. Binds @hide and @outLevel.
+ * candidate seeks, grouped by segment, LISTED rows only (every active row in show mode, an active row above its out level in hide mode). Columns of cc_live: fk, bn, cn, nk,
+ * family_name, price_max, rows_n, promo. Binds @hide and @outLevel.
  */
 function liveWith(keySource: string): string {
   const bn = "lower(trim(COALESCE(p.brand, '')))"
@@ -72,14 +74,13 @@ function liveWith(keySource: string): string {
   return `WITH cc_keys AS MATERIALIZED (${keySource}),
     cc_cand AS MATERIALIZED (${pageCandidatesSql(true, 'cc_keys')}),
     cc_live AS MATERIALIZED (
-      SELECT fk, bn, cn, nk, sell, MIN(fname) AS family_name, MAX(price) AS price_max, COUNT(*) AS rows_n, MAX(promo) AS promo FROM (
+      SELECT fk, bn, cn, nk, MIN(fname) AS family_name, MAX(price) AS price_max, COUNT(*) AS rows_n, MAX(promo) AS promo FROM (
         SELECT ${FAMILY_ROOT_KEY_SQL} AS fk, ${bn} AS bn, ${cn} AS cn, COALESCE(NULLIF(p.name_key, ''), CAST(p.id AS TEXT)) AS nk,
-               CASE WHEN @hide = 0 OR COALESCE(p.stock_quantity, 0) > COALESCE(@outLevel, COALESCE(p.out_of_stock_threshold, 0)) THEN 1 ELSE 0 END AS sell,
                lower(trim(COALESCE(parent.name, p.name))) AS fname, COALESCE(p.selling_price_usd, 0) AS price,
                CASE WHEN COALESCE(p.discount_enabled, 0) = 1 OR ${MULTI('brands', bn)} OR ${MULTI('categories', cn)} THEN 1 ELSE 0 END AS promo
         FROM cc_cand CROSS JOIN products p ON p.id = cc_cand.id LEFT JOIN products parent ON parent.id = p.parent_id
-        WHERE p.is_active = 1)
-      WHERE fk IN (SELECT family_root_id FROM cc_keys) GROUP BY fk, bn, cn, nk, sell)`
+        WHERE p.is_active = 1 AND (@hide = 0 OR COALESCE(p.stock_quantity, 0) > COALESCE(@outLevel, COALESCE(p.out_of_stock_threshold, 0))))
+      WHERE fk IN (SELECT family_root_id FROM cc_keys) GROUP BY fk, bn, cn, nk)`
 }
 
 const KEYS_ONLY = (keySource: string): string => `WITH cc_keys AS MATERIALIZED (${keySource})`
@@ -109,16 +110,16 @@ export function catalogCardDeriveStatements(keySource: string, mode: CatalogCard
   const live = liveWith(keySource)
   const keys = KEYS_ONLY(keySource)
   return [
-    { sql: `${live} DELETE FROM catalog_card_segments WHERE family_key IN (${KEY_LIST}) AND (family_key, brand_norm, category_norm, name_key, sellable) NOT IN (SELECT fk, bn, cn, nk, sell FROM cc_live)`, params: bound },
-    { sql: `${live} INSERT INTO catalog_card_segments (family_key, brand_norm, category_norm, name_key, sellable, initial, family_name, price_max, rows_n, promo)
-      SELECT fk, bn, cn, nk, sell, upper(substr(bn, 1, 1)), family_name, price_max, rows_n, promo FROM cc_live WHERE 1
-      ON CONFLICT (family_key, brand_norm, category_norm, name_key, sellable) DO UPDATE SET family_name = excluded.family_name, price_max = excluded.price_max, rows_n = excluded.rows_n, promo = excluded.promo
+    { sql: `${live} DELETE FROM catalog_card_segments WHERE family_key IN (${KEY_LIST}) AND (family_key, brand_norm, category_norm, name_key) NOT IN (SELECT fk, bn, cn, nk FROM cc_live)`, params: bound },
+    { sql: `${live} INSERT INTO catalog_card_segments (family_key, brand_norm, category_norm, name_key, initial, family_name, price_max, rows_n, promo)
+      SELECT fk, bn, cn, nk, upper(substr(bn, 1, 1)), family_name, price_max, rows_n, promo FROM cc_live WHERE 1
+      ON CONFLICT (family_key, brand_norm, category_norm, name_key) DO UPDATE SET family_name = excluded.family_name, price_max = excluded.price_max, rows_n = excluded.rows_n, promo = excluded.promo
       WHERE family_name IS NOT excluded.family_name OR price_max IS NOT excluded.price_max OR rows_n IS NOT excluded.rows_n OR promo IS NOT excluded.promo`, params: bound },
     { sql: `${keys} DELETE FROM catalog_card_families WHERE family_key IN (${KEY_LIST}) AND NOT EXISTS (
-        SELECT 1 FROM catalog_card_segments s WHERE s.family_key = catalog_card_families.family_key AND s.sellable = 1)`, params: bound },
+        SELECT 1 FROM catalog_card_segments s WHERE s.family_key = catalog_card_families.family_key)`, params: bound },
     { sql: `${keys} INSERT INTO catalog_card_families (family_key, family_name, brand_sort, category_sort, price_max, promo_candidate, segments)
       SELECT s.family_key, MIN(s.family_name), MIN(${BRAND_SORT}), MIN(${CATEGORY_SORT}), MAX(s.price_max), MAX(s.promo), COUNT(*)
-      FROM cc_keys CROSS JOIN catalog_card_segments s ON s.family_key = cc_keys.family_root_id WHERE s.sellable = 1 GROUP BY s.family_key
+      FROM cc_keys CROSS JOIN catalog_card_segments s ON s.family_key = cc_keys.family_root_id GROUP BY s.family_key
       ON CONFLICT (family_key) DO UPDATE SET family_name = excluded.family_name, brand_sort = excluded.brand_sort, category_sort = excluded.category_sort, price_max = excluded.price_max,
         promo_candidate = excluded.promo_candidate, segments = excluded.segments
       WHERE family_name IS NOT excluded.family_name OR brand_sort IS NOT excluded.brand_sort OR category_sort IS NOT excluded.category_sort OR price_max IS NOT excluded.price_max
@@ -201,8 +202,12 @@ export async function recomputeCatalogCardMarks(db: CatalogCardDb, read: Catalog
 
 const FLAGS_SQL = `SELECT key, value FROM system_flags WHERE key IN ('${CATALOG_CARDS_STATE_KEY}', '${DATA_EPOCH_FLAG}')`
 const SETTINGS_SQL = `SELECT key, value FROM settings WHERE key IN (${CATALOG_CARD_SETTING_KEYS.map((key) => `'${key}'`).join(', ')})`
-const NAME_KEYS_SQL = "SELECT name_key AS k FROM products WHERE name_key > @after AND name_key <> '' GROUP BY name_key ORDER BY name_key LIMIT @n"
-const BLANK_IDS_SQL = "SELECT id AS k FROM products WHERE (name_key IS NULL OR name_key = '') AND id > @after ORDER BY id LIMIT @n"
+// The next family keys in order with `n`: the rows that can become segments of the key (the rows of the name key and their children: the two index seeks of pageCandidatesSql).
+// A safe over-estimate: inactive rows and rows of another family are counted, and identical rows share one segment.
+export const NAME_KEYS_SQL = `SELECT g.k AS k, g.own + (SELECT COUNT(*) FROM products r CROSS JOIN products c INDEXED BY idx_products_parent_pg ON c.parent_id = r.id WHERE r.name_key = g.k) AS n
+  FROM (SELECT name_key AS k, COUNT(*) AS own FROM products WHERE name_key > @after AND name_key <> '' GROUP BY name_key ORDER BY name_key LIMIT @n) g ORDER BY g.k`
+export const BLANK_IDS_SQL = `SELECT p.id AS k, 1 + (SELECT COUNT(*) FROM products c INDEXED BY idx_products_parent_pg WHERE c.parent_id = p.id) AS n
+  FROM products p WHERE (p.name_key IS NULL OR p.name_key = '') AND p.id > @after ORDER BY p.id LIMIT @n`
 const STORE_LEFT_SQL = 'SELECT (SELECT COUNT(*) FROM (SELECT 1 FROM catalog_card_segments LIMIT 1)) + (SELECT COUNT(*) FROM (SELECT 1 FROM catalog_card_families LIMIT 1)) AS n'
 
 export function parseCatalogCardState(text: unknown): CatalogCardState | null {
@@ -228,27 +233,43 @@ export function catalogCardStateIsCurrent(state: CatalogCardState | null, epoch:
 }
 
 /**
- * THE HARD BOUND of a fill. The caps catalogCardFillWritesPerVisit and catalogCardFillWritesPerDay are checked BEFORE each chunk, so a visit or a day can pass its cap by the
- * last chunk it started: no visit writes more than cap + one chunk, and no day more than cap + one chunk + the state rows of its visits (those are not in the tally). Any figure the
- * owner is told must be this bound, never the bare cap.
- * One chunk is a clear batch (2 x catalogCardClearRowsPerBatch rows deleted) or a fill chunk (catalogCardFillFamiliesPerBatch families and their segments). A derived row costs at
- * most CATALOG_CARD_ROW_WRITES_MAX billed rows: a family is its row, its unique index, 4 indexes and 2 group-count upserts of 2 rows each (10); a segment is its row, its unique
- * index, 3 indexes and a rail upsert of 2 rows (7). A batch adds at most CATALOG_CARD_BATCH_STATE_WRITES for the state row.
- * The rows of a fill chunk are its families plus its segments, and a segment is at least one product, so the largest chunk is NOT bounded by a constant: it grows with the products of
- * the families a chunk holds (a family with very many products). The bound below takes that number from the data (`rowsInLargestFillChunk`); the durable form is to cut chunks by
- * product count, not by family count (proposed to the lead, not built).
+ * THE HARD BOUNDS of a fill: constants of the two caps, never data. Before every batch the fill adds the LARGEST write that batch can make to what the visit and the day have written,
+ * and stops if that would pass the cap; so with V = catalogCardFillWritesPerVisit and D = catalogCardFillWritesPerDay (billed rows, indexes and trigger rows included):
+ *   a visit writes at most V + CATALOG_CARD_VISIT_STATE_WRITES   (the start batch and the closing save write the state row outside the tally)
+ *   a day writes at most D + CATALOG_CARD_VISIT_STATE_WRITES x (the visits of that UTC day)
+ * The tally is the one number per UTC day in the state row. A batch is either
+ *   a clear batch: clearRows rows of each table, at most CATALOG_CARD_CLEAR_PAIR_WRITES_MAX per pair (a segment delete 8: row, unique index, 3 indexes, rail update and delete; a family
+ *   delete 12: row, unique index, 4 indexes, 2 group updates, 2 group deletes of 2 rows), clearRows = catalogCardClearRows(limits), a quarter of the smaller cap at most; or
+ *   a fill chunk: its families x CATALOG_CARD_FAMILY_WRITES_MAX (row, unique index, 4 indexes, 2 group upserts of 2) + the rows that can become its segments x
+ *   CATALOG_CARD_SEGMENT_WRITES_MAX (row, unique index, 3 indexes, a rail upsert of 2) + CATALOG_CARD_BATCH_STATE_WRITES. The chunk is cut by those rows (a safe over-estimate: the rows
+ *   of the name keys and their children), a quarter of the smaller cap at most. One family that alone needs more than the smaller cap is never written: it is listed in the state
+ *   (`oversize`) and the fill ends `quarantined`, never `current`.
  */
-export const CATALOG_CARD_ROW_WRITES_MAX = 10
+export const CATALOG_CARD_FAMILY_WRITES_MAX = 10
+export const CATALOG_CARD_SEGMENT_WRITES_MAX = 7
+export const CATALOG_CARD_CLEAR_PAIR_WRITES_MAX = 20
 export const CATALOG_CARD_BATCH_STATE_WRITES = 4
 export const CATALOG_CARD_VISIT_STATE_WRITES = 12
+export const CATALOG_CARD_CHUNK_SHARE = 4
+export const CATALOG_CARD_OVERSIZE_LISTED = 20
 
-export function catalogCardChunkWritesMax(limits: Pick<CatalogCardLimits, 'catalogCardClearRowsPerBatch'>, rowsInLargestFillChunk: number): number {
-  return CATALOG_CARD_ROW_WRITES_MAX * Math.max(rowsInLargestFillChunk, 2 * limits.catalogCardClearRowsPerBatch) + CATALOG_CARD_BATCH_STATE_WRITES
+const smallerCap = (limits: Pick<CatalogCardLimits, 'catalogCardFillWritesPerVisit' | 'catalogCardFillWritesPerDay'>): number => Math.min(limits.catalogCardFillWritesPerVisit, limits.catalogCardFillWritesPerDay)
+
+/** Rows of each table one clear batch deletes: the plan's size, cut so that a clear batch is at most a quarter of the smaller cap. */
+export function catalogCardClearRows(limits: Pick<CatalogCardLimits, 'catalogCardClearRowsPerBatch' | 'catalogCardFillWritesPerVisit' | 'catalogCardFillWritesPerDay'>): number {
+  return Math.max(1, Math.min(limits.catalogCardClearRowsPerBatch, Math.floor(smallerCap(limits) / CATALOG_CARD_CHUNK_SHARE / CATALOG_CARD_CLEAR_PAIR_WRITES_MAX)))
 }
 
-export function catalogCardFillHardBounds(limits: Pick<CatalogCardLimits, 'catalogCardClearRowsPerBatch' | 'catalogCardFillWritesPerVisit' | 'catalogCardFillWritesPerDay'>, rowsInLargestFillChunk: number): { chunk: number; visit: number; day: (visitsThatDay: number) => number } {
-  const chunk = catalogCardChunkWritesMax(limits, rowsInLargestFillChunk)
-  return { chunk, visit: limits.catalogCardFillWritesPerVisit + chunk + CATALOG_CARD_VISIT_STATE_WRITES, day: (visitsThatDay) => limits.catalogCardFillWritesPerDay + chunk + CATALOG_CARD_VISIT_STATE_WRITES * visitsThatDay }
+/** The largest write of a fill chunk of `families` families whose rows that can become segments number `candidateRows`. */
+export const catalogCardChunkWritesMax = (families: number, candidateRows: number): number => CATALOG_CARD_FAMILY_WRITES_MAX * families + CATALOG_CARD_SEGMENT_WRITES_MAX * candidateRows + CATALOG_CARD_BATCH_STATE_WRITES
+
+export function catalogCardFillBounds(limits: Pick<CatalogCardLimits, 'catalogCardClearRowsPerBatch' | 'catalogCardFillWritesPerVisit' | 'catalogCardFillWritesPerDay'>): { chunkBudget: number; clearBatch: number; visit: number; day: (visitsThatDay: number) => number } {
+  return {
+    chunkBudget: Math.floor(smallerCap(limits) / CATALOG_CARD_CHUNK_SHARE),
+    clearBatch: catalogCardClearRows(limits) * CATALOG_CARD_CLEAR_PAIR_WRITES_MAX,
+    visit: limits.catalogCardFillWritesPerVisit + CATALOG_CARD_VISIT_STATE_WRITES,
+    day: (visitsThatDay) => limits.catalogCardFillWritesPerDay + CATALOG_CARD_VISIT_STATE_WRITES * visitsThatDay,
+  }
 }
 
 export interface CatalogCardFillVisit {
@@ -259,15 +280,18 @@ export interface CatalogCardFillVisit {
   calls: number
   chunks: number
   stopped?: 'calls' | 'visit_writes' | 'day_writes' | 'superseded'
+  oversize?: string[]
 }
 
 /**
- * One visit of the first fill (and of every refill: an epoch, mode or out-level change, or `restart`). It clears the old rows (catalogCardClearRowsPerBatch at a time, none on a first
- * fill), then walks the family keys in chunks of catalogCardFillFamiliesPerBatch: the non-blank name keys in order, then the blank-named rows by id (their family key is 'id:' + id).
+ * One visit of the first fill (and of every refill: an epoch, mode or out-level change, or `restart`). It clears the old rows (catalogCardClearRows(limits) rows of each table at a
+ * time, none on a first fill), then walks the family keys in chunks of at most catalogCardFillFamiliesPerBatch families and at most a quarter of the smaller write cap (see the hard
+ * bounds above): the non-blank name keys in order, then the blank-named rows by id (their family key is 'id:' + id).
  * A chunk is ONE batch that recomputes its families and moves the cursor in the state row, behind the compare-and-set above: a visit that stops anywhere leaves every family fully old
- * or fully new and the next visit continues; two visits at once never apply a chunk twice, lose one or move the cursor back (the slower one ends `superseded`). A visit stops at its
- * budgets (catalogCardFillWritesPerVisit, the day's catalogCardFillWritesPerDay, the D1 calls under d1QueriesPerInvocation less catalogCardQueryReserve).
- * The state becomes `current` in the batch of the last chunk. Readers use the store only when it is current.
+ * or fully new and the next visit continues; two visits at once never apply a chunk twice, lose one or move the cursor back (the slower one ends `superseded`). A visit stops BEFORE a
+ * batch whose largest write would pass what is left of catalogCardFillWritesPerVisit or of the day's catalogCardFillWritesPerDay, and when the D1 calls reach d1QueriesPerInvocation
+ * less catalogCardQueryReserve.
+ * The state becomes `current` in the batch of the last chunk, `quarantined` when a family was too large to write. Readers use the store only when it is current.
  * `afterRead` is a test hook that runs once between the visit's first read and its first write.
  */
 export async function runCatalogCardFill(db: CatalogCardDb, limits: CatalogCardLimits, nowMs: number, options: { restart?: boolean; afterRead?: () => Promise<void> } = {}): Promise<CatalogCardFillVisit> {
@@ -301,14 +325,21 @@ export async function runCatalogCardFill(db: CatalogCardDb, limits: CatalogCardL
   }
 
   let visitWrites = 0
+  const oversize = same && !options.restart && state.cursor ? [...(state.oversize ?? [])] : []
   const gateOf = (): FillGate => ({ epoch, mode, cursor: stored })
-  const stateOf = (status: CatalogCardStatus, position: CatalogCardCursor): CatalogCardState => ({ ...base, status, at: nowIso, ...(status === 'building' ? { cursor: position } : {}), writes: { day: today, n: dayWrites + visitWrites } })
+  const stateOf = (status: CatalogCardStatus, position: CatalogCardCursor): CatalogCardState => ({ ...base, status, at: nowIso, ...(status === 'building' ? { cursor: position } : {}), writes: { day: today, n: dayWrites + visitWrites }, ...(oversize.length ? { oversize } : {}) })
+  const fits = (largest: number): 'visit_writes' | 'day_writes' | null => {
+    if (visitWrites + largest > limits.catalogCardFillWritesPerVisit) return 'visit_writes'
+    return dayWrites + visitWrites + largest > limits.catalogCardFillWritesPerDay ? 'day_writes' : null
+  }
+  const cap = smallerCap(limits)
+  const bounds = catalogCardFillBounds(limits)
   for (;;) {
     if (out.calls + 2 > callLimit) { out.stopped = 'calls'; break }
-    if (visitWrites >= limits.catalogCardFillWritesPerVisit) { out.stopped = 'visit_writes'; break }
-    if (dayWrites + visitWrites >= limits.catalogCardFillWritesPerDay) { out.stopped = 'day_writes'; break }
     if (cursor.phase === 'clear') {
-      const n = limits.catalogCardClearRowsPerBatch
+      const n = catalogCardClearRows(limits)
+      const blocked = fits(n * CATALOG_CARD_CLEAR_PAIR_WRITES_MAX)
+      if (blocked) { out.stopped = blocked; break }
       const gate = gateParams(gateOf())
       const cleared = await db.batch([
         { sql: `DELETE FROM catalog_card_segments WHERE id IN (SELECT id FROM catalog_card_segments ORDER BY id LIMIT @n) AND ${GATE_EXISTS}`, params: { n, ...gate } },
@@ -328,16 +359,30 @@ export async function runCatalogCardFill(db: CatalogCardDb, limits: CatalogCardL
     }
     const size = limits.catalogCardFillFamiliesPerBatch
     const names = cursor.phase === 'names'
-    const picked = (await db.prepare(names ? NAME_KEYS_SQL : BLANK_IDS_SQL).all<{ k: string | number }>({ after: cursor.after, n: size })).map((row) => row.k)
+    const fetched = await db.prepare(names ? NAME_KEYS_SQL : BLANK_IDS_SQL).all<{ k: string | number; n: number }>({ after: cursor.after, n: size })
     out.calls += 1
+    let taken = 0
+    let rows = 0
+    while (taken < fetched.length) {
+      const add = Number(fetched[taken].n)
+      if (taken > 0 && catalogCardChunkWritesMax(taken + 1, rows + add) > bounds.chunkBudget) break
+      taken += 1
+      rows += add
+    }
+    const picked = fetched.slice(0, taken).map((row) => row.k)
+    const tooLarge = taken === 1 && catalogCardChunkWritesMax(1, rows) > cap
     const last = picked.length ? picked[picked.length - 1] : cursor.after
-    const exhausted = picked.length < size
+    const exhausted = taken === fetched.length && fetched.length < size
     const next: CatalogCardCursor = exhausted && names ? { phase: 'blank', after: 0 } : { phase: cursor.phase, after: last }
     const finished = exhausted && !names
-    const keys = names ? picked.map(String) : picked.map((id) => `id:${id}`)
+    const keys = tooLarge ? [] : names ? picked.map(String) : picked.map((id) => `id:${id}`)
+    const blocked = fits(keys.length ? catalogCardChunkWritesMax(keys.length, rows) : CATALOG_CARD_BATCH_STATE_WRITES)
+    if (blocked) { out.stopped = blocked; break }
+    if (tooLarge && oversize.length < CATALOG_CARD_OVERSIZE_LISTED) oversize.push(names ? String(picked[0]) : `id:${picked[0]}`)
+    const finalStatus: CatalogCardStatus = oversize.length || tooLarge ? 'quarantined' : 'current'
     const gate = gateOf()
     const statements = keys.length ? catalogCardDeriveStatements(CATALOG_CARD_KEYS_FROM_GATED_JSON, mode, { keys: JSON.stringify(keys), ...gateParams(gate) }) : []
-    const results = await db.batch([...statements, casStatement(stateOf(finished ? 'current' : 'building', next), gate, nowIso)])
+    const results = await db.batch([...statements, casStatement(stateOf(finished ? finalStatus : 'building', next), gate, nowIso)])
     out.calls += 1
     out.chunks += 1
     const wrote = writtenOf(results)
@@ -348,8 +393,9 @@ export async function runCatalogCardFill(db: CatalogCardDb, limits: CatalogCardL
     out.families += keys.length
     stored = next
     cursor = next
-    if (finished) { out.status = 'current'; return out }
+    if (finished) { out.status = finalStatus; if (oversize.length) out.oversize = oversize; return out }
   }
+  if (oversize.length) out.oversize = oversize
   const saved = await db.batch([casStatement(stateOf('building', cursor), gateOf(), nowIso)])
   out.calls += 1
   if (changesOf(saved[0]) < 1) out.stopped = 'superseded'

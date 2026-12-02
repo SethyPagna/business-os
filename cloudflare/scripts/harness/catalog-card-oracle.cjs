@@ -37,8 +37,9 @@ function deriveOracle(products, mode) {
     const category = lowerA(trimSpaces(String(p.category ?? '')))
     const nameKey = p.name_key !== null && p.name_key !== '' ? String(p.name_key) : String(p.id)
     const listed = !mode.hide || (p.stock_quantity ?? 0) > (mode.outLevel !== null ? mode.outLevel : (p.out_of_stock_threshold ?? 0))
+    if (!listed) continue
     const name = parent !== null && parent.name !== null ? parent.name : p.name
-    const key = JSON.stringify([familyKeyOf(p, byId), brand, category, nameKey, listed ? 1 : 0])
+    const key = JSON.stringify([familyKeyOf(p, byId), brand, category, nameKey])
     if (!buckets.has(key)) buckets.set(key, { names: [], prices: [], promo: 0, rows: 0 })
     const bucket = buckets.get(key)
     bucket.names.push(name === null || name === undefined ? null : lowerA(trimSpaces(String(name))))
@@ -47,8 +48,8 @@ function deriveOracle(products, mode) {
     if (p.discount_enabled === 1 || multiValue(p.brands, brand) || multiValue(p.categories, category)) bucket.promo = 1
   }
   const segments = [...buckets.entries()].map(([key, b]) => {
-    const [family_key, brand_norm, category_norm, name_key, sellable] = JSON.parse(key)
-    return { family_key, brand_norm, category_norm, name_key, sellable, initial: upperA(Array.from(brand_norm)[0] ?? ''), family_name: minText(b.names), price_max: maxNumber(b.prices), rows_n: b.rows, promo: b.promo }
+    const [family_key, brand_norm, category_norm, name_key] = JSON.parse(key)
+    return { family_key, brand_norm, category_norm, name_key, initial: upperA(Array.from(brand_norm)[0] ?? ''), family_name: minText(b.names), price_max: maxNumber(b.prices), rows_n: b.rows, promo: b.promo }
   })
   return rollup(segments)
 }
@@ -56,7 +57,7 @@ function deriveOracle(products, mode) {
 /** The families, group counts and rail counts that a set of segments implies (what the store's own rows must always agree with). */
 function rollup(segments) {
   const byFamily = new Map()
-  for (const s of segments.filter((x) => x.sellable === 1)) {
+  for (const s of segments) {
     if (!byFamily.has(s.family_key)) byFamily.set(s.family_key, [])
     byFamily.get(s.family_key).push(s)
   }
@@ -70,7 +71,7 @@ function rollup(segments) {
   for (const f of families) for (const [view, sort] of [['brand', f.brand_sort], ['category', f.category_sort]]) groupCount.set(`${view}\u0000${sort}`, (groupCount.get(`${view}\u0000${sort}`) || 0) + 1)
   const groups = [...groupCount.entries()].map(([k, families]) => { const [view, group_sort] = k.split('\u0000'); return { view, group_sort, families } })
   const railKeys = new Map()
-  for (const s of segments.filter((x) => x.sellable === 1 && x.brand_norm !== '')) {
+  for (const s of segments.filter((x) => x.brand_norm !== '')) {
     if (!railKeys.has(s.initial)) railKeys.set(s.initial, new Set())
     railKeys.get(s.initial).add(s.name_key)
   }
@@ -79,7 +80,7 @@ function rollup(segments) {
 }
 
 const ORDER = {
-  families: ['family_key'], segments: ['family_key', 'brand_norm', 'category_norm', 'name_key', 'sellable'], groups: ['view', 'group_sort'], rail: ['initial'],
+  families: ['family_key'], segments: ['family_key', 'brand_norm', 'category_norm', 'name_key'], groups: ['view', 'group_sort'], rail: ['initial'],
 }
 const TABLE = { families: 'catalog_card_families', segments: 'catalog_card_segments', groups: 'catalog_card_groups', rail: 'catalog_card_rail' }
 const canon = (row) => JSON.stringify(Object.keys(row).sort().map((k) => [k, row[k]]))
@@ -114,7 +115,7 @@ function groupByCounts(raw) {
   for (const [view, column] of [['brand', 'brand_sort'], ['category', 'category_sort']]) {
     for (const r of raw.prepare(`SELECT ${column} AS group_sort, COUNT(*) AS families FROM catalog_card_families GROUP BY ${column}`).all()) groups.push({ view, group_sort: r.group_sort, families: r.families })
   }
-  const rail = raw.prepare(`SELECT initial, COUNT(DISTINCT name_key) AS keys FROM catalog_card_segments WHERE sellable = 1 AND brand_norm <> '' GROUP BY initial`).all().map((r) => ({ ...r }))
+  const rail = raw.prepare(`SELECT initial, COUNT(DISTINCT name_key) AS keys FROM catalog_card_segments WHERE brand_norm <> '' GROUP BY initial`).all().map((r) => ({ ...r }))
   return { groups, rail }
 }
 

@@ -4,7 +4,7 @@
 //   - it adds exactly the named objects and touches nothing else; running it twice changes nothing (IF NOT EXISTS);
 //   - the columns are exactly the ranking columns: no private field (cost, supplier, notes, barcode, contact data) can be in the store;
 //   - the indexes lead with the columns the readers and the recompute seek by, the claim index is the plan of the claim statement;
-//   - the count triggers keep catalog_card_groups and catalog_card_rail equal to a GROUP BY of the rows through insert, move, delete (down to zero rows) and a sold-out segment;
+//   - the count triggers keep catalog_card_groups and catalog_card_rail equal to a GROUP BY of the rows through insert, move, delete (down to zero rows);
 //   - the unique keys and the integer CHECKs refuse what the writer must never write;
 //   - the tables are derived data: none is in BACKUP_TABLES.
 // Mutation hook: MIGRATION_0334_SOURCE points at another copy of the file.
@@ -25,11 +25,11 @@ const chain = (withMigration) => {
   return db
 }
 const TABLES = { catalog_card_families: ['id', 'family_key', 'family_name', 'brand_sort', 'category_sort', 'price_max', 'promo_candidate', 'segments'],
-  catalog_card_segments: ['id', 'family_key', 'brand_norm', 'category_norm', 'name_key', 'sellable', 'initial', 'family_name', 'price_max', 'rows_n', 'promo'],
+  catalog_card_segments: ['id', 'family_key', 'brand_norm', 'category_norm', 'name_key', 'initial', 'family_name', 'price_max', 'rows_n', 'promo'],
   catalog_card_groups: ['id', 'view', 'group_sort', 'families'], catalog_card_rail: ['id', 'initial', 'keys'], catalog_card_dirty: ['id', 'family_key', 'claim'] }
 const INDEXES = { idx_ccf_brand: ['catalog_card_families', 0, ['brand_sort', 'family_name', 'family_key']], idx_ccf_category: ['catalog_card_families', 0, ['category_sort', 'family_name', 'family_key']],
   idx_ccf_name: ['catalog_card_families', 0, ['family_name', 'family_key']], idx_ccf_promo: ['catalog_card_families', 0, ['brand_sort', 'family_name', 'family_key']],
-  idx_ccs_brand: ['catalog_card_segments', 0, ['brand_norm', 'sellable', 'family_key']], idx_ccs_category: ['catalog_card_segments', 0, ['category_norm', 'sellable', 'family_key']],
+  idx_ccs_brand: ['catalog_card_segments', 0, ['brand_norm', 'family_key']], idx_ccs_category: ['catalog_card_segments', 0, ['category_norm', 'family_key']],
   idx_ccs_initial: ['catalog_card_segments', 0, ['initial', 'name_key']], idx_ccd_claim: ['catalog_card_dirty', 0, ['claim', 'family_key']] }
 const TRIGGERS = ['catalog_card_groups_family_insert', 'catalog_card_groups_family_delete', 'catalog_card_groups_family_move', 'catalog_card_rail_segment_insert', 'catalog_card_rail_segment_delete']
 const objects = (db) => db.prepare("SELECT type,name FROM sqlite_master ORDER BY type, name").all().map((r) => `${r.type}:${r.name}`)
@@ -101,7 +101,7 @@ check('the indexes are the named ones in the order the readers lead with; idx_cc
 })
 
 const family = (db, key, name, brandSort, categorySort) => db.prepare('INSERT INTO catalog_card_families (family_key, family_name, brand_sort, category_sort, price_max, segments) VALUES (?, ?, ?, ?, 1, 1)').run(key, name, brandSort, categorySort)
-const segment = (db, key, brand, name, sellable = 1) => db.prepare('INSERT INTO catalog_card_segments (family_key, brand_norm, category_norm, name_key, sellable, initial, family_name, price_max, rows_n) VALUES (?, ?, \'c\', ?, ?, upper(substr(?, 1, 1)), ?, 1, 1)').run(key, brand, name, sellable, brand, name)
+const segment = (db, key, brand, name, category = 'c') => db.prepare('INSERT INTO catalog_card_segments (family_key, brand_norm, category_norm, name_key, initial, family_name, price_max, rows_n) VALUES (?, ?, ?, ?, upper(substr(?, 1, 1)), ?, 1, 1)').run(key, brand, category, name, brand, name)
 const groups = (db) => db.prepare('SELECT view, group_sort, families FROM catalog_card_groups ORDER BY view, group_sort').all().map((r) => `${r.view}/${r.group_sort}=${r.families}`)
 const rail = (db) => db.prepare('SELECT initial, keys FROM catalog_card_rail ORDER BY initial').all().map((r) => `${r.initial}=${r.keys}`)
 
@@ -123,19 +123,19 @@ check('the group counts follow insert, move and delete of a family row, and a gr
   assert.deepEqual(groups(db), ['brand/0q=1', 'category/0r=1'])
 })
 
-check('the rail counts distinct (initial, name key) of listed segments with a brand: a second segment of a key adds nothing, a sold-out or brandless segment adds nothing, the last delete removes the row', () => {
+check('the rail counts distinct (initial, name key) of segments with a brand: a second segment of a key adds nothing, a brandless segment adds nothing, the last delete removes the row', () => {
   const db = chain(true)
   segment(db, 'k1', 'alpha', 'n1')
   assert.deepEqual(rail(db), ['A=1'])
   segment(db, 'k1', 'axe', 'n1')
   assert.deepEqual(rail(db), ['A=1'], 'a second brand under the same initial and key is the same rail key')
-  segment(db, 'k2', 'alpha', 'n2'); segment(db, 'k3', 'beta', 'n3', 0); segment(db, 'k4', '', 'n4')
-  assert.deepEqual(rail(db), ['A=2'], 'a sold-out segment and a brandless segment are not on the rail')
+  segment(db, 'k2', 'alpha', 'n2'); segment(db, 'k4', '', 'n4')
+  assert.deepEqual(rail(db), ['A=2'], 'a brandless segment is not on the rail')
   db.prepare("DELETE FROM catalog_card_segments WHERE brand_norm = 'axe'").run()
   assert.deepEqual(rail(db), ['A=2'], 'one of two segments of a key goes: the key stays')
   db.prepare("DELETE FROM catalog_card_segments WHERE name_key = 'n1'").run()
   assert.deepEqual(rail(db), ['A=1'])
-  db.prepare("DELETE FROM catalog_card_segments WHERE name_key IN ('n3', 'n4')").run()
+  db.prepare("DELETE FROM catalog_card_segments WHERE name_key = 'n4'").run()
   assert.deepEqual(rail(db), ['A=1'], 'deleting a segment that was never counted decrements nothing')
   db.prepare('DELETE FROM catalog_card_segments').run()
   assert.deepEqual(rail(db), [], 'the last key of an initial deletes its row')
@@ -144,14 +144,14 @@ check('the rail counts distinct (initial, name key) of listed segments with a br
   assert.deepEqual(rail(db), [], 'one statement deleting both segments of a key leaves no row behind')
 })
 
-check('the unique keys refuse a duplicate and the integer CHECKs refuse a text, a fraction and a sellable outside 0 and 1', () => {
+check('the unique keys refuse a duplicate and the integer CHECKs refuse a text and a fraction; the segment key has no sold-out flag', () => {
   const db = chain(true)
   family(db, 'a', 'a', '0b', '0x')
   assert.throws(() => family(db, 'a', 'a', '0b', '0x'), /UNIQUE/)
   segment(db, 'k', 'alpha', 'n')
   assert.throws(() => segment(db, 'k', 'alpha', 'n'), /UNIQUE/)
-  segment(db, 'k', 'alpha', 'n', 0)
-  assert.throws(() => segment(db, 'k', 'alpha', 'n', 2), /CHECK/)
+  segment(db, 'k', 'alpha', 'n', 'other')
+  assert.throws(() => db.prepare('INSERT INTO catalog_card_segments (family_key, brand_norm, category_norm, name_key, sellable, initial, family_name, rows_n) VALUES (?, ?, ?, ?, 1, ?, ?, 1)').run('k', 'alpha', 'c', 'n', 'A', 'n'), /no column named sellable/)
   assert.throws(() => db.prepare("UPDATE catalog_card_families SET segments = 'x'").run(), /CHECK/)
   assert.throws(() => db.prepare('UPDATE catalog_card_families SET segments = 1.5').run(), /CHECK/)
   assert.throws(() => db.prepare("INSERT INTO catalog_card_dirty (family_key, claim) VALUES ('d', 'x')").run(), /CHECK/)

@@ -2,12 +2,13 @@
 // What the public catalogue ranking store costs on a REAL D1 (workerd/Miniflare, the read-budget world: 8,652 products of which 8,306 are active), billed as D1 bills: meta.rows_read and
 // meta.rows_written of every call, indexes and the triggers' count rows included. The node SQLite shim under-reports writes and cannot be used for this.
 //   fill      the first fill in show and in hide mode on the Free limits, on the Free visit limits with a 30,000-row day, and on the Paid limits: rows written/read, D1 calls and bound parameters
-//             per visit and in total, visits and UTC days; a finished store is a one-call no-op visit;
-//   plans     EXPLAIN QUERY PLAN of the claim, the stale-claim reopen and every derive statement (marks and key list) without and with ANALYZE: no scan of products, idx_ccd_claim seeked;
+//             per visit and in total, visits and UTC days; a finished store is a one-call no-op visit; no batch, visit or UTC day passes the hard bounds of lib/catalogCardStore.ts;
+//   refill    a Free refill over a store full for the other mode: the clear phase on real D1 (every other part empties the store by hand), under the same bounds;
+//   plans    EXPLAIN QUERY PLAN of the claim, the stale-claim reopen and every derive statement (marks and key list) without and with ANALYZE: no scan of products, idx_ccd_claim seeked;
 //   recompute 1, 10 and 164 families unchanged (0 rows written) and changed, the marks path, 565 (largest brand) and 1,273 (largest category) families through the Free visits;
 //   events    a price edit, a name edit, a description edit (0), a product leaving stock in hide mode, an import of 100 products, as the recompute of the families they touch;
 //   cpu       the Worker-side CPU of one fill chunk and one recompute visit (statement building and the D1 wrapper's parameter translation; D1's own execution is not Worker CPU).
-// CATALOG_COST_PART = fill-show | fill-hide | plans | recompute | events | cpu (default: all); CATALOG_COST_PRINT=1 prints the figures without asserting the pins.
+// CATALOG_COST_PART = fill-show | fill-hide | refill | plans | recompute | events | cpu (default: all); CATALOG_COST_PRINT=1 prints the figures without asserting the pins.
 // CATALOG_CARD_STORE_SOURCE=<copy of lib/catalogCardStore.ts> runs a mutant (recompute that rewrites unchanged families: the recompute part must go red).
 // Run (from cloudflare/): node scripts/test-catalog-card-cost-native.cjs      (native: through Records/Recovery/tools/native-lock.sh)
 const assert = require('node:assert/strict')
@@ -27,36 +28,37 @@ const T0 = Date.UTC(2026, 11, 3, 3, 0, 0)
 const COST_EPOCH = 'epoch-cost'
 const readOf = (mode) => ({ epoch: COST_EPOCH, mode })
 
-// Measured on real D1 (6.0.3310). Rows written are pinned exactly; rows read may move by 2 percent (at least 2 rows) before the test turns red.
+// Measured on real D1 (6.0.3341). Rows written are pinned exactly; rows read may move by 2 percent (at least 2 rows) before the test turns red.
 const FILL_PINS = {
-  'free show': [13, 5, 91885, 237338, 158, 15, 8616, 1533, 21964, 21319, 6273, 8306, 7],
-  'free-30k show': [12, 3, 91884, 237329, 156, 15, 8616, 1533, 21972, 31233, 6273, 8306, 7],
-  'paid show': [2, 1, 91822, 236927, 32, 27, 84942, 7169, 219117, 91822, 6273, 8306, 7],
-  'free hide': [10, 4, 64658, 214527, 152, 20, 8733, 1265, 29290, 20464, 2870, 8306, 8],
-  'free-30k hide': [9, 3, 64657, 214517, 150, 19, 8733, 1265, 26948, 30187, 2870, 8306, 8],
-  'paid hide': [1, 1, 64597, 214125, 30, 30, 64597, 5513, 214125, 64597, 2870, 8306, 8],
+  'free show': [15, 5, 91887, 257645, 176, 14, 7176, 1533, 19878, 18498, 6273, 8306, 7],
+  'free-30k show': [16, 4, 91888, 258015, 179, 14, 7176, 1533, 19873, 28400, 6273, 8306, 7],
+  'paid show': [2, 1, 91822, 253899, 33, 24, 70784, 7169, 196049, 91822, 6273, 8306, 7],
+  'free hide': [7, 3, 41155, 209413, 152, 37, 6806, 1015, 48411, 18467, 2870, 3606, 8],
+  'free-30k hide': [7, 2, 41155, 209413, 152, 41, 6806, 1015, 55046, 28516, 2870, 3606, 8],
+  'paid hide': [1, 1, 41097, 206843, 30, 30, 41097, 4058, 206843, 41097, 2870, 3606, 8],
+  'free refill hide': [14, 6, 74650, 345845, 251, 29, 6869, 1015, 35349, 18812, 2870, 3606, 8],
 }
 const FILL_KEYS = ['visits', 'days', 'written', 'read', 'calls', 'maxCalls', 'maxWritten', 'maxCallWritten', 'maxRead', 'dayMax', 'families', 'segments', 'noopRead']
 const PINS = {
-  'recompute plain 1 unchanged read': 89, 'recompute plain 1 unchanged read per family x10': 890,
-  'recompute plain 10 unchanged read': 530, 'recompute plain 10 unchanged read per family x10': 530,
-  'recompute plain 164 unchanged read': 9016, 'recompute plain 164 unchanged read per family x10': 550,
-  'recompute analyze 1 unchanged read': 89, 'recompute analyze 1 unchanged read per family x10': 890,
-  'recompute analyze 10 unchanged read': 530, 'recompute analyze 10 unchanged read per family x10': 530,
-  'recompute analyze 164 unchanged read': 9016, 'recompute analyze 164 unchanged read per family x10': 550,
-  'recompute 1 price-changed read': 49, 'recompute 1 price-changed written': 5,
-  'recompute 10 price-changed read': 490, 'recompute 10 price-changed written': 50,
-  'recompute 164 price-changed read': 8036, 'recompute 164 price-changed written': 820,
-  "marks 1 written (the marks' own rows: claim and delete)": 3, 'marks 1 calls': 2, 'marks 1 read': 97, 'marks 1 visits': 1,
-  "marks 10 written (the marks' own rows: claim and delete)": 30, 'marks 10 calls': 2, 'marks 10 read': 592, 'marks 10 visits': 1,
-  "marks 164 written (the marks' own rows: claim and delete)": 492, 'marks 164 calls': 2, 'marks 164 read': 10002, 'marks 164 visits': 1,
-  'largest brand 565 written': 1695, 'largest brand 565 visits': 3, 'largest brand 565 max calls in a visit': 2, 'largest brand 565 read': 35121,
-  'largest category 1273 written': 3819, 'largest category 1273 visits': 7, 'largest category 1273 max calls in a visit': 2, 'largest category 1273 read': 78459,
-  'event price edit written': 5, 'event price edit read': 49,
-  'event name edit written': 18, 'event name edit read': 79,
-  'event description edit written': 0, 'event description edit read': 49,
-  'event import 100 written': 1300, 'event import 100 read': 3300, 'event import per product written x10': 130,
-  'event out of stock (hide) written': 10, 'event out of stock (hide) read': 63,
+  'recompute plain 1 unchanged read': 94, 'recompute plain 1 unchanged read per family x10': 940,
+  'recompute plain 10 unchanged read': 535, 'recompute plain 10 unchanged read per family x10': 535,
+  'recompute plain 164 unchanged read': 9021, 'recompute plain 164 unchanged read per family x10': 550,
+  'recompute analyze 1 unchanged read': 94, 'recompute analyze 1 unchanged read per family x10': 940,
+  'recompute analyze 10 unchanged read': 535, 'recompute analyze 10 unchanged read per family x10': 535,
+  'recompute analyze 164 unchanged read': 9021, 'recompute analyze 164 unchanged read per family x10': 550,
+  'recompute 1 price-changed read': 54, 'recompute 1 price-changed written': 5,
+  'recompute 10 price-changed read': 495, 'recompute 10 price-changed written': 50,
+  'recompute 164 price-changed read': 8041, 'recompute 164 price-changed written': 820,
+  "marks 1 written (the marks' own rows: claim and delete)": 3, 'marks 1 calls': 2, 'marks 1 read': 104, 'marks 1 visits': 1,
+  "marks 10 written (the marks' own rows: claim and delete)": 30, 'marks 10 calls': 2, 'marks 10 read': 608, 'marks 10 visits': 1,
+  "marks 164 written (the marks' own rows: claim and delete)": 492, 'marks 164 calls': 2, 'marks 164 read': 10172, 'marks 164 visits': 1,
+  'largest brand 565 written': 1695, 'largest brand 565 visits': 3, 'largest brand 565 max calls in a visit': 2, 'largest brand 565 read': 35704,
+  'largest category 1273 written': 3819, 'largest category 1273 visits': 7, 'largest category 1273 max calls in a visit': 2, 'largest category 1273 read': 79774,
+  'event price edit written': 5, 'event price edit read': 54,
+  'event name edit written': 18, 'event name edit read': 84,
+  'event description edit written': 0, 'event description edit read': 54,
+  'event import 100 written': 1300, 'event import 100 read': 3305, 'event import per product written x10': 130,
+  'event out of stock (hide) written': 5, 'event out of stock (hide) read': 62,
 }
 for (const [label, values] of Object.entries(FILL_PINS)) FILL_KEYS.forEach((key, i) => { PINS[`${label} ${key}`] = values[i] })
 function pin(label, actual) {
@@ -69,8 +71,8 @@ function pin(label, actual) {
 }
 
 function meter(binding) {
-  const m = { calls: 0, statements: 0, read: 0, written: 0, maxBound: 0, maxCall: 0 }
-  m.reset = () => { m.calls = 0; m.statements = 0; m.read = 0; m.written = 0; m.maxCall = 0 }
+  const m = { calls: 0, statements: 0, read: 0, written: 0, maxBound: 0, maxCall: 0, byLen: new Map() }
+  m.reset = () => { m.calls = 0; m.statements = 0; m.read = 0; m.written = 0; m.maxCall = 0; m.byLen = new Map() }
   const add = (meta) => { m.read += Number(meta?.rows_read ?? 0); m.written += Number(meta?.rows_written ?? 0) }
   const wrap = (inner) => new Proxy(inner, {
     get(target, key) {
@@ -84,7 +86,7 @@ function meter(binding) {
   const db = new Proxy(binding, {
     get(target, key) {
       if (key === 'prepare') return (sql) => wrap(target.prepare(sql))
-      if (key === 'batch') return async (items) => { m.calls += 1; m.statements += items.length; const out = await target.batch(items.map((item) => item.__inner || item)); out.forEach((r) => add(r.meta)); m.maxCall = Math.max(m.maxCall, out.reduce((sum, r) => sum + Number(r.meta?.rows_written ?? 0), 0)); return out }
+      if (key === 'batch') return async (items) => { m.calls += 1; m.statements += items.length; const out = await target.batch(items.map((item) => item.__inner || item)); out.forEach((r) => add(r.meta)); const wrote = out.reduce((sum, r) => sum + Number(r.meta?.rows_written ?? 0), 0); m.maxCall = Math.max(m.maxCall, wrote); m.byLen.set(items.length, Math.max(m.byLen.get(items.length) || 0, wrote)); return out }
       const value = target[key]
       return typeof value === 'function' ? value.bind(target) : value
     },
@@ -104,23 +106,13 @@ async function clearStore(world) {
   await world.db.prepare("DELETE FROM system_flags WHERE key IN ('catalog_cards_state', 'catalog_cards_out_level')").run()
 }
 
-async function largestFillChunkRows(world, size) {
-  const names = (await world.all("SELECT DISTINCT name_key AS k FROM products WHERE name_key <> '' ORDER BY name_key")).map((r) => r.k)
-  const blanks = (await world.all("SELECT id FROM products WHERE name_key IS NULL OR name_key = '' ORDER BY id")).map((r) => `id:${r.id}`)
-  let largest = 0
-  for (const keys of [names, blanks]) {
-    for (let i = 0; i < keys.length; i += size) {
-      const json = JSON.stringify(keys.slice(i, i + size))
-      const row = (await world.db.prepare('SELECT (SELECT COUNT(*) FROM catalog_card_families WHERE family_key IN (SELECT value FROM json_each(?1))) + (SELECT COUNT(*) FROM catalog_card_segments WHERE family_key IN (SELECT value FROM json_each(?1))) AS n').bind(json).all()).results[0]
-      largest = Math.max(largest, row.n)
-    }
-  }
-  return largest
-}
+// The batches of a fill by statement count: a fill chunk is the 4 derive statements and the state CAS; a clear batch is 2 deletes and the left-count read (the start batch has 3 as well).
+const FILL_CHUNK_STATEMENTS = 5
+const CLEAR_BATCH_STATEMENTS = 3
 
-async function fillAll(world, mode, limits, label) {
+async function fillAll(world, mode, limits, label, { keepStore = false } = {}) {
   await setMode(world, mode)
-  await clearStore(world)
+  if (!keepStore) await clearStore(world)
   const { db, m } = meter(world.db)
   const visits = []
   let now = T0
@@ -128,7 +120,7 @@ async function fillAll(world, mode, limits, label) {
     m.reset()
     const visit = await S.runCatalogCardFill(db, limits, now, { restart: i === 0 })
     assert.notEqual(visit.stopped, 'superseded', 'a lone fill was superseded')
-    visits.push({ calls: m.calls, read: m.read, written: m.written, maxCall: m.maxCall, bound: m.maxBound, families: visit.families, chunks: visit.chunks, stopped: visit.stopped, status: visit.status, day: new Date(now).toISOString().slice(0, 10) })
+    visits.push({ calls: m.calls, read: m.read, written: m.written, maxCall: m.maxCall, byLen: m.byLen, bound: m.maxBound, families: visit.families, chunks: visit.chunks, stopped: visit.stopped, status: visit.status, day: new Date(now).toISOString().slice(0, 10) })
     if (visit.status === 'current') break
     now += visit.stopped === 'day_writes' ? DAY : 60000
   }
@@ -141,10 +133,14 @@ async function fillAll(world, mode, limits, label) {
   for (const v of visits) perDay.set(v.day, (perDay.get(v.day) || 0) + v.written)
   out.dayMax = Math.max(...perDay.values())
   out.maxCallWritten = Math.max(...visits.map((v) => v.maxCall))
-  const rowsInChunk = await largestFillChunkRows(world, limits.catalogCardFillFamiliesPerBatch)
-  const bounds = S.catalogCardFillHardBounds(limits, rowsInChunk)
-  console.log(`HARD BOUND ${label}: largest fill chunk ${rowsInChunk} rows, one chunk at most ${bounds.chunk} written (measured ${out.maxCallWritten}), a visit at most ${bounds.visit} (cap ${limits.catalogCardFillWritesPerVisit}, measured ${out.maxWritten}), a day at most ${bounds.day(0)} + visits (cap ${limits.catalogCardFillWritesPerDay}, measured ${out.dayMax})`)
-  assert.ok(out.maxCallWritten <= bounds.chunk, `${label}: a batch wrote ${out.maxCallWritten}, more than the chunk bound ${bounds.chunk}`)
+  const bounds = S.catalogCardFillBounds(limits)
+  const byLen = new Map()
+  for (const v of visits) for (const [len, n] of v.byLen) byLen.set(len, Math.max(byLen.get(len) || 0, n))
+  const chunkWritten = byLen.get(FILL_CHUNK_STATEMENTS) || 0
+  const clearWritten = byLen.get(CLEAR_BATCH_STATEMENTS) || 0
+  console.log(`HARD BOUND ${label}: a fill chunk at most ${bounds.chunkBudget} written (measured ${chunkWritten}), a clear or start batch at most ${bounds.clearBatch} (measured ${clearWritten}), a visit at most ${bounds.visit} (cap ${limits.catalogCardFillWritesPerVisit}, measured ${out.maxWritten}), a day at most ${bounds.day(0)} + 12 per visit (cap ${limits.catalogCardFillWritesPerDay}, measured ${out.dayMax})`)
+  assert.ok(chunkWritten <= bounds.chunkBudget, `${label}: a fill chunk wrote ${chunkWritten}, more than ${bounds.chunkBudget}`)
+  assert.ok(clearWritten <= bounds.clearBatch, `${label}: a clear batch wrote ${clearWritten}, more than ${bounds.clearBatch}`)
   for (const v of visits) assert.ok(v.written <= bounds.visit, `${label}: a visit wrote ${v.written}, past the hard bound ${bounds.visit}`)
   for (const [day, n] of perDay) assert.ok(n <= bounds.day(visits.filter((v) => v.day === day).length), `${label}: day ${day} wrote ${n}, past the hard bound ${bounds.day(visits.filter((v) => v.day === day).length)}`)
   assert.ok(out.maxCalls <= D1_CALL_CEILING, `${label}: a visit used ${out.maxCalls} D1 calls`)
@@ -181,6 +177,16 @@ async function fillPart(world, mode) {
   console.log(`DAYS to fill ${mode}: free (20,000 a day) ${a.days}, free (30,000 a day) ${b.days}, paid ${c.days}; total rows written ${a.written}`)
 }
 
+// A Free refill over a store that is FULL for the other mode: the clear phase and the fill, measured on real D1 (every other part empties the store by hand first).
+async function refillPart(world) {
+  await fillOnce(world, 'show')
+  const full = (await world.all('SELECT COUNT(*) AS n FROM catalog_card_segments'))[0].n
+  const free = F.limitsOf(T, 'free')
+  const out = await fillAll(world, 'hide', free, 'free refill hide', { keepStore: true })
+  assert.ok(full > free.catalogCardFillWritesPerVisit / 20, 'the store was full, so the clear phase ran')
+  console.log(`REFILL show -> hide on the Free limits: ${out.written} rows written in ${out.visits} visits over ${out.days} days (the clear phase included)`)
+}
+
 const planOf = async (db, sql, params) => (await db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(params)).map((row) => row.detail)
 
 async function planPart(world, label) {
@@ -193,6 +199,10 @@ async function planPart(world, label) {
     { name: 'delete marks', sql: `DELETE FROM catalog_card_dirty INDEXED BY idx_ccd_claim WHERE claim = @claim AND ${S.CATALOG_CARD_READ_GATE}`, inSource: 'DELETE FROM catalog_card_dirty INDEXED BY idx_ccd_claim WHERE claim = @claim AND ${CATALOG_CARD_READ_GATE}',
       params: { claim: 5, ...S.catalogCardReadParams(readOf(hide)) }, expect: /idx_ccd_claim/ },
   ]
+  statements.push(
+    { name: 'pick name keys', sql: S.NAME_KEYS_SQL, inSource: 'NAME_KEYS_SQL', params: { after: '', n: 100 }, expect: /idx_products_parent_pg/ },
+    { name: 'pick blank ids', sql: S.BLANK_IDS_SQL, inSource: 'BLANK_IDS_SQL', params: { after: 0, n: 100 }, expect: /idx_products_parent_pg/ },
+  )
   for (const [kind, source, params] of [['claim', S.CATALOG_CARD_KEYS_FROM_CLAIM, { claim: 5 }], ['keys', S.CATALOG_CARD_KEYS_FROM_JSON, { keys: JSON.stringify(['a', 'b']) }]]) {
     for (const [modeName, mode] of [['show', F.MODES.show.mode], ['hide', hide]]) {
       S.catalogCardDeriveStatements(source, mode, { ...params, ...S.catalogCardReadParams(readOf(mode)) }).forEach((s, i) => statements.push({ name: `derive ${kind} ${modeName} #${i + 1}`, sql: s.sql, params: s.params, expect: null }))
@@ -321,11 +331,12 @@ async function cpuPart() {
 }
 
 async function main() {
-  const needsWorld = ['fill-show', 'fill-hide', 'plans', 'recompute', 'events'].some(wanted)
+  const needsWorld = ['fill-show', 'fill-hide', 'refill', 'plans', 'recompute', 'events'].some(wanted)
   const world = needsWorld ? await bootWorld({ tier: 'free' }) : null
   try {
     if (wanted('fill-show')) await fillPart(world, 'show')
     if (wanted('fill-hide')) await fillPart(world, 'hide')
+    if (wanted('refill')) await refillPart(world)
     if (wanted('plans')) {
       await fillOnce(world, 'show')
       await world.db.prepare('INSERT INTO catalog_card_dirty (family_key) SELECT family_key FROM catalog_card_families ORDER BY id LIMIT 300').run()

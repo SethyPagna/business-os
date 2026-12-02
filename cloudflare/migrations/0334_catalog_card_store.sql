@@ -5,10 +5,10 @@
 -- fill and the recompute of lib/catalogCardStore.ts, never by a request and never by a user write, and rebuilt from products at any time. No private field enters it.
 --
 --   catalog_card_families  one row per family that has at least one LISTED row: the family's name, brand and category sort keys, highest price, and whether a promotion rule could reach it.
---   catalog_card_segments  one row per family x brand x category x rail key x listed flag (sellable): every filter of the storefront is a predicate on a segment, so every aggregate
---                          stays exact under a filter. sellable = 1 when the row is listed under the mode the store was built for (every active row in show mode; an active row above
---                          its out level in hide mode); a hide-mode row that is sold out keeps its segment with sellable = 0 and counts in no aggregate. promo = 1 when a row of the
---                          segment has discount_enabled = 1 or a multi-value brands / categories that is not just its primary value.
+--   catalog_card_segments  one row per family x brand x category x rail key, over the LISTED rows only (every active row in show mode; an active row above its out level in hide
+--                          mode, so a sold-out row of hide mode has no segment and no reader can list its brand, category or name): every filter of the storefront is a predicate on a
+--                          segment, so every aggregate stays exact under a filter. promo = 1 when a row of the segment has discount_enabled = 1 or a multi-value brands / categories
+--                          that is not just its primary value.
 --   catalog_card_groups    exact family counts per group of the brand and category views, kept by the triggers below (never by the writer).
 --   catalog_card_rail      the unfiltered letter rail: distinct rail keys per initial, kept by the triggers below.
 --   catalog_card_dirty     families a writer touched since their last recompute (claim 0 = waiting, otherwise the claim generation); the mark triggers on products are a later migration.
@@ -48,16 +48,15 @@ CREATE TABLE IF NOT EXISTS catalog_card_segments (
   brand_norm TEXT NOT NULL,
   category_norm TEXT NOT NULL,
   name_key TEXT NOT NULL,
-  sellable INTEGER NOT NULL CHECK (typeof(sellable) = 'integer' AND sellable IN (0, 1)),
   initial TEXT NOT NULL,
   family_name,
   price_max,
   rows_n INTEGER NOT NULL CHECK (typeof(rows_n) = 'integer'),
   promo INTEGER NOT NULL DEFAULT 0 CHECK (typeof(promo) = 'integer'),
-  UNIQUE (family_key, brand_norm, category_norm, name_key, sellable)
+  UNIQUE (family_key, brand_norm, category_norm, name_key)
 );
-CREATE INDEX IF NOT EXISTS idx_ccs_brand ON catalog_card_segments(brand_norm, sellable, family_key);
-CREATE INDEX IF NOT EXISTS idx_ccs_category ON catalog_card_segments(category_norm, sellable, family_key);
+CREATE INDEX IF NOT EXISTS idx_ccs_brand ON catalog_card_segments(brand_norm, family_key);
+CREATE INDEX IF NOT EXISTS idx_ccs_category ON catalog_card_segments(category_norm, family_key);
 CREATE INDEX IF NOT EXISTS idx_ccs_initial ON catalog_card_segments(initial, name_key);
 CREATE TABLE IF NOT EXISTS catalog_card_groups (
   id INTEGER PRIMARY KEY,
@@ -97,12 +96,12 @@ BEGIN
   DELETE FROM catalog_card_groups WHERE view IN ('brand', 'category') AND group_sort IN (OLD.brand_sort, OLD.category_sort) AND families <= 0;
 END;
 CREATE TRIGGER IF NOT EXISTS catalog_card_rail_segment_insert AFTER INSERT ON catalog_card_segments
-WHEN NEW.sellable = 1 AND NEW.brand_norm <> '' AND NOT EXISTS (SELECT 1 FROM catalog_card_segments s WHERE s.initial = NEW.initial AND s.name_key = NEW.name_key AND s.sellable = 1 AND s.brand_norm <> '' AND s.id <> NEW.id)
+WHEN NEW.brand_norm <> '' AND NOT EXISTS (SELECT 1 FROM catalog_card_segments s WHERE s.initial = NEW.initial AND s.name_key = NEW.name_key AND s.brand_norm <> '' AND s.id <> NEW.id)
 BEGIN
   INSERT INTO catalog_card_rail(initial, keys) VALUES (NEW.initial, 1) ON CONFLICT(initial) DO UPDATE SET keys = keys + 1;
 END;
 CREATE TRIGGER IF NOT EXISTS catalog_card_rail_segment_delete AFTER DELETE ON catalog_card_segments
-WHEN OLD.sellable = 1 AND OLD.brand_norm <> '' AND NOT EXISTS (SELECT 1 FROM catalog_card_segments s WHERE s.initial = OLD.initial AND s.name_key = OLD.name_key AND s.sellable = 1 AND s.brand_norm <> '')
+WHEN OLD.brand_norm <> '' AND NOT EXISTS (SELECT 1 FROM catalog_card_segments s WHERE s.initial = OLD.initial AND s.name_key = OLD.name_key AND s.brand_norm <> '')
 BEGIN
   UPDATE catalog_card_rail SET keys = keys - 1 WHERE initial = OLD.initial;
   DELETE FROM catalog_card_rail WHERE initial = OLD.initial AND keys <= 0;
