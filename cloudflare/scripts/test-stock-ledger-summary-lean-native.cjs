@@ -1,5 +1,5 @@
 'use strict'
-// Read switch `ledger_summary_lean` (lane stock-changes-summary): the Stock Changes total, In/Out summary and a view chip's count read the movements alone when no
+// The lean Stock Changes totals (once the read switch `ledger_summary_lean`, now always on and inert: every switch state below must answer alike): the total, In/Out summary and a view chip's count read the movements alone when no
 // filter needs products or batches (measured on the production-sized seed: 3 reads per movement became 1), and the view's count comes out of that one summary.
 // The numbers must stay exactly the ones the old statements give. Real routes (GET /api/products/stock-ledger), every migration, an in-memory D1.
 //   - parity: for 23 filter sets x 3 views x ledger_keyset / ledger_summary_lean on and off, the answer equals the OFF answer (page 1 and page 2), and OFF equals the
@@ -62,16 +62,22 @@ for (const stamp of ['2026-10-03 16:59:59', '2026-10-03 17:00:00', '2026-10-04T1
 for (let k = 0; k < 5; k += 1) addMovement(null)
 for (let k = 0; k < 6; k += 1) addMovement(`2026-10-0${1 + k} 05:00:00`, { type: null }) // no movement type: the In summary counts them, the In view does not
 for (let k = 0; k < 3; k += 1) addMovement(null, { type: null })
+// movements whose product row and / or batch row is gone: the old joins are LEFT joins, so they still count in every total
+for (const [productId, batchId, type] of [[99999, 1, 'sale'], [1, 99999, 'add'], [99999, 99999, 'remove'], [99999, null, 'add']]) {
+  h.raw.db.exec(PERMIT_ON)
+  insertStmt.run(nextId++, productId, 'Gone Product', 1, 'Branch', type, 3, batchId, 'fixture', 'tester', '2026-10-06 03:00:00')
+  h.raw.db.exec(PERMIT_OFF)
+}
 
 const FILTERS = [
   '', 'startDate=2026-10-03&endDate=2026-10-08', 'startDate=2026-10-04', 'endDate=2026-10-04', 'startDate=2026-10-05&endDate=2026-10-05',
   'startDate=2026-10-02&endDate=2026-10-09&startTime=08:00&endTime=18:30', 'branchId=1', 'branchId=2&startDate=2026-10-02&endDate=2026-10-11', 'productId=2',
   'productId=3&branchId=1&startDate=2026-10-01&endDate=2026-10-12', 'search=Serum', 'search=8801000000028', 'search=%E1%9E%A0%E1%9F%A0%E1%9F%A1', 'search=Lean&startDate=2026-10-02&endDate=2026-10-05',
   'search=serum&branchId=2', 'supplierId=1', 'supplierId=2', 'supplierId=2&branchId=1&startDate=2026-10-01&endDate=2026-10-12', 'supplierId=1&search=Lean', 'movementId=5', 'movementId=99999',
-  'startDate=2030-01-01&endDate=2030-01-02', 'search=zzzznothing',
+  'startDate=2030-01-01&endDate=2030-01-02', 'search=zzzznothing', 'productId=99999', 'startDate=2026-10-06&endDate=2026-10-06&branchId=1', 'search=Gone',
 ]
 const JOINED = new Set(['search=Serum', 'search=8801000000028', 'search=%E1%9E%A0%E1%9F%A0%E1%9F%A1', 'search=Lean&startDate=2026-10-02&endDate=2026-10-05', 'search=serum&branchId=2', 'supplierId=1', 'supplierId=2',
-  'supplierId=2&branchId=1&startDate=2026-10-01&endDate=2026-10-12', 'supplierId=1&search=Lean', 'search=zzzznothing'])
+  'supplierId=2&branchId=1&startDate=2026-10-01&endDate=2026-10-12', 'supplierId=1&search=Lean', 'search=zzzznothing', 'search=Gone'])
 const STATES = [[null, 'unset'], [[], 'stored, none on'], [['ledger_summary_lean'], 'lean'], [['ledger_keyset'], 'keyset'], [['ledger_keyset', 'ledger_summary_lean'], 'keyset + lean']]
 const failures = []
 let passed = 0
@@ -182,23 +188,15 @@ async function main() {
   }
   const summaryOf = (seen) => seen.filter((s) => /SUM\(CASE WHEN m\.movement_type/.test(s))
   const countOf = (seen) => seen.filter((s) => /^\s*SELECT COUNT\(\*\) AS total\s+FROM inventory_movements m/.test(s))
-  await check('the switch changes the SQL that runs: ON uses the lean summary (no products / batches join) and no separate COUNT; OFF and a stored-off switch use the old statements', async () => {
+  await check('every switch state runs the lean summary (no products / batches join without a filter that reads them) and no separate COUNT', async () => {
     for (const tail of ['pageSize=7&page=1', 'pageSize=7&page=1&view=in&startDate=2026-10-02&endDate=2026-10-10', 'pageSize=7&page=1&view=out&branchId=1']) {
-      for (const [names, label] of [[['ledger_summary_lean'], 'lean'], [['ledger_keyset', 'ledger_summary_lean'], 'keyset + lean']]) {
+      for (const [names, label] of STATES) {
         const seen = await sqlRun(names, tail)
         const sums = summaryOf(seen)
         assert.equal(sums.length, 1, `${label} ${tail}: one summary statement`)
         assert.match(sums[0], /COUNT\(m\.movement_type\) AS typed/, `${label} ${tail}: the lean statement`)
         assert.doesNotMatch(sums[0], /LEFT JOIN/, `${label} ${tail}: no join`)
         assert.equal(countOf(seen).length, 0, `${label} ${tail}: no separate COUNT`)
-      }
-      for (const [names, label] of [[null, 'unset'], [[], 'stored off'], [['ledger_keyset'], 'keyset only']]) {
-        const seen = await sqlRun(names, tail)
-        const sums = summaryOf(seen)
-        assert.equal(sums.length, 1)
-        assert.doesNotMatch(sums[0], /typed/, `${label} ${tail}: the old statement`)
-        assert.match(sums[0], /LEFT JOIN products p/, `${label} ${tail}: the old summary joins`)
-        if (tail.includes('view=') && !(names && names.includes('ledger_keyset'))) assert.equal(countOf(seen).length, 1, `${label} ${tail}: the old COUNT runs`)
       }
     }
     // a search needs the joins: the lean statement keeps them

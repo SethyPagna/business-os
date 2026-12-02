@@ -31,7 +31,7 @@ import { buildInClause, chunkForBinding, selectInChunks } from '../lib/sqlBindin
 import { readStockLedgerKeyset } from '../lib/stockLedgerKeyset'
 import { attachBeforeQty, buildStockLedgerQuery, decodeStockLedgerCursor, ledgerLeanTotals, loadMovementStockBalances, movementBalanceFields, type MovementStockBalance, type StockLedgerView } from '../lib/stockLedgerQuery'
 import { laterOpenSets, type LaterOpenSet } from '../lib/stockRevertEffect'
-import { buildStockInSessionListQuery, parseStockInSessionKey, stockInSessionLineParams, stockInSessionLinesSql, STOCK_RECEIPT_TYPE_SQL } from '../lib/stockInSessionsQuery'
+import { buildStockInSessionListQuery, parseStockInSessionKey, stockInSessionKeyCountSql, stockInSessionKeyPageSql, stockInSessionLineParams, stockInSessionLinesSql, stockInSessionPageQuery, STOCK_RECEIPT_TYPE_SQL } from '../lib/stockInSessionsQuery'
 import { getProductSalesBreakdown, productLedgerGroups } from '../lib/productSalesLedger'
 import { businessToday, localRangeClockError, localDateExpr, localMonthExpr } from '../lib/businessDateWindow'
 import { isPublicImageFormat, UNSUPPORTED_IMAGE_MESSAGE, validateUploadedBuffer, type DetectedUploadFormat } from '../lib/uploadSecurity'
@@ -564,15 +564,25 @@ async function loadProductFilterFacets(env: Env, query: Record<string, string> =
   // dropdown rows that render identically but are different filter values
   // (reported as duplicate/near-duplicate options in the Brand filter).
   // MIN() over each normalized group picks one deterministic casing.
-  // The six facet reads are independent reads of one table, so they go out as ONE db.batch (one D1 call, not six): the same statements, rows and answers.
-  const facetValues = (field: 'brand' | 'category' | 'unit' | 'supplier' | 'tag_label', variant: ReturnType<typeof buildSearchFilters>) =>
-    ({ sql: `SELECT MIN(trim(p.${field})) AS value FROM products p ${joinSql(variant)} ${sql(variant)} AND trim(COALESCE(p.${field}, '')) <> '' GROUP BY lower(trim(p.${field})) ORDER BY lower(value) ASC`, params: variant.params })
-  const [brandsRead, categoriesRead, unitsRead, suppliersRead, tagsRead, initialsRead] = await db.batch([
-    facetValues('brand', variants.brands),
-    facetValues('category', variants.categories),
-    facetValues('unit', variants.units),
-    facetValues('supplier', variants.suppliers),
-    facetValues('tag_label', variants.tags),
+  // The five dropdown lists that share one WHERE (all five, when no filter is set) are ONE scan: the distinct trimmed values of each field, folded by lower(trim) in SQL
+  // exactly as the per-field GROUP BY did (MIN of each group, ordered by its lower-case). The initials are their own grouped read. One db.batch: one D1 call.
+  const facetFields = ['brand', 'category', 'unit', 'supplier', 'tag_label'] as const
+  const variantOf = { brand: variants.brands, category: variants.categories, unit: variants.units, supplier: variants.suppliers, tag_label: variants.tags }
+  const facetGroups = new Map<string, { variant: ReturnType<typeof buildSearchFilters>; fields: Array<typeof facetFields[number]> }>()
+  for (const field of facetFields) {
+    const variant = variantOf[field]
+    const key = JSON.stringify([joinSql(variant), sql(variant), variant.params])
+    const group = facetGroups.get(key)
+    if (group) group.fields.push(field)
+    else facetGroups.set(key, { variant, fields: [field] })
+  }
+  const groupList = [...facetGroups.values()]
+  const facetRead = (group: typeof groupList[number]) => {
+    const raw = group.fields.map((field) => `json_group_array(DISTINCT trim(p.${field})) FILTER (WHERE trim(COALESCE(p.${field}, '')) <> '') AS ${field}`).join(', ')
+    const folded = group.fields.map((field) => `(SELECT json_group_array(value) FROM (SELECT MIN(j.value) AS value FROM json_each(raw.${field}) j GROUP BY lower(j.value) ORDER BY lower(MIN(j.value)))) AS ${field}`).join(', ')
+    return { sql: `WITH raw AS (SELECT ${raw} FROM products p ${joinSql(group.variant)} ${sql(group.variant)}) SELECT ${folded} FROM raw`, params: group.variant.params }
+  }
+  const [initialsRead, ...facetReads] = await db.batch([
     { sql: `
       SELECT upper(substr(trim(p.name), 1, 1)) AS initial,
              COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p.id AS TEXT))) AS count
@@ -583,12 +593,18 @@ async function loadProductFilterFacets(env: Env, query: Record<string, string> =
       GROUP BY upper(substr(trim(p.name), 1, 1))
       ORDER BY initial ASC
     `, params: variants.initials.params },
+    ...groupList.map(facetRead),
   ])
-  const brands = (brandsRead?.results ?? []) as Array<{ value: string }>
-  const categories = (categoriesRead?.results ?? []) as Array<{ value: string }>
-  const units = (unitsRead?.results ?? []) as Array<{ value: string }>
-  const suppliers = (suppliersRead?.results ?? []) as Array<{ value: string }>
-  const tags = (tagsRead?.results ?? []) as Array<{ value: string }>
+  const lists: Record<string, Array<{ value: string }>> = {}
+  groupList.forEach((group, index) => {
+    const row = (facetReads[index]?.results?.[0] ?? {}) as Record<string, string | null>
+    for (const field of group.fields) lists[field] = (JSON.parse(row[field] || '[]') as string[]).map((value) => ({ value }))
+  })
+  const brands = lists.brand
+  const categories = lists.category
+  const units = lists.unit
+  const suppliers = lists.supplier
+  const tags = lists.tag_label
   const initials = (initialsRead?.results ?? []) as Array<{ initial: string; count: number }>
 
   const values = (rows: Array<{ value: string }> = []) => rows.map((row) => row.value).filter(Boolean)
@@ -2253,15 +2269,34 @@ app.get('/stock-in-sessions', async (c) => {
   // reads. A window count keeps the page and its total in one bounded query.
   // The rare stale/out-of-range page is the only case that needs a fallback
   // count because OFFSET can legitimately return no row from which to read it.
-  const sessions = await db.prepare(`
-    SELECT grouped.*, COUNT(*) OVER () AS total
-    FROM (${groupedSql}) grouped
-    ORDER BY created_at DESC, session_key DESC
-    LIMIT @limit OFFSET @offset
-  `).all<Record<string, unknown>>({ ...params, limit: pageSize, offset: (page - 1) * pageSize })
+  const paging = { limit: pageSize, offset: (page - 1) * pageSize }
+  const searching = Boolean(String(c.req.query('search') || '').trim())
+  let sessions: Record<string, unknown>[] | null = null
+  if (!searching) {
+    // No search: the page's keys and the total come from a narrow read, and only those sessions are grouped with their full lines.
+    const keys = await db.prepare(stockInSessionKeyPageSql()).all<{ session_key: string; total: number }>(paging)
+    const plan = keys.length ? stockInSessionPageQuery(keys.map((key) => key.session_key)) : null
+    if (plan) {
+      const grouped = await db.prepare(plan.groupedSql).all<Record<string, unknown>>(plan.params)
+      const byKey = new Map(grouped.map((row) => [String(row.session_key), row]))
+      if (byKey.size === keys.length && keys.every((key) => byKey.has(key.session_key))) {
+        sessions = keys.map((key) => ({ ...byKey.get(key.session_key), total: key.total }))
+      }
+    } else if (!keys.length) {
+      sessions = []
+    }
+  }
+  if (!sessions) {
+    sessions = await db.prepare(`
+      SELECT grouped.*, COUNT(*) OVER () AS total
+      FROM (${groupedSql}) grouped
+      ORDER BY created_at DESC, session_key DESC
+      LIMIT @limit OFFSET @offset
+    `).all<Record<string, unknown>>({ ...params, ...paging })
+  }
   const countRow = sessions.length || page <= 1
     ? null
-    : await db.prepare(`SELECT COUNT(*) AS total FROM (${groupedSql}) grouped`).get<{ total: number }>(params)
+    : await db.prepare(searching ? `SELECT COUNT(*) AS total FROM (${groupedSql}) grouped` : stockInSessionKeyCountSql()).get<{ total: number }>(searching ? params : {})
   const total = sessions.length ? Number(sessions[0]?.total) || 0 : Number(countRow?.total) || 0
   return c.json({ sessions, total, page, pageSize, totalPages: Math.max(1, Math.ceil(total / pageSize)) })
 })
@@ -2376,8 +2411,6 @@ app.get('/stock-ledger', async (c) => {
   const page = Math.max(1, Number(query.page) || 1)
   // Read switch ledger_keyset: the list pages by cursor (lib/stockLedgerKeyset.ts) and its page cap is the plan's stockLedgerExportPageRows.
   const keyset = await readSwitch(c.env, 'ledger_keyset')
-  // Read switch ledger_summary_lean: the total and the In/Out summary are one scan of the movements, not a scan joined to products and batches per row, and a view chip's count is read from it.
-  const lean = await readSwitch(c.env, 'ledger_summary_lean')
   // 1000-cap (was 100): the Stock Changes CSV export walks pages of this
   // endpoint for a chosen date range -- 10x fewer round trips per export,
   // still bounded. Interactive views keep asking for 25-100.
@@ -2399,44 +2432,13 @@ app.get('/stock-ledger', async (c) => {
   if (keyset) {
     const cursor = query.cursor ? decodeStockLedgerCursor(query.cursor) : null
     if (query.cursor && !cursor) return c.json({ code: 'invalid_cursor', error: 'The cursor is not valid. Start again from the first page.' }, 400)
-    return c.json(await readStockLedgerKeyset(db, ledger, { page, pageSize, cursor, totals: query.totals === '1', lean, view: ['all', 'in', 'out'].includes(String(query.view || '')) ? String(query.view) : 'all' }))
+    return c.json(await readStockLedgerKeyset(db, ledger, { page, pageSize, cursor, totals: query.totals === '1', view:['all', 'in', 'out'].includes(String(query.view || '')) ? String(query.view) : 'all' }))
   }
   const viewName = ['all', 'in', 'out'].includes(String(query.view || '')) ? String(query.view) : 'all'
-  if (lean) {
-    const rowsLean = await db.prepare(ledger.rowsSql).all<Record<string, unknown>>({ ...ledger.params, limit: pageSize, offset: (page - 1) * pageSize })
-    const totals = ledgerLeanTotals(await db.prepare(ledger.leanSummarySql).get<Record<string, number>>(ledger.params), viewName)
-    return c.json({ items: attachBeforeQty(rowsLean || []), total: totals.total, page, pageSize, totalPages: Math.max(1, Math.ceil(totals.total / pageSize)), view: viewName, summary: totals.summary })
-  }
-  const countRow = await db.prepare(ledger.countSql).get<{ total: number }>(ledger.params)
-  const total = Number(countRow?.total || 0)
-  const rows = await db.prepare(ledger.rowsSql).all<Record<string, unknown>>({
-    ...ledger.params,
-    limit: pageSize,
-    offset: (page - 1) * pageSize,
-  })
-  // Part 553: In vs Out record counts + magnitude totals for the current
-  // date/search/branch/supplier scope, computed over the base filters
-  // (ignoring the view chip) so the split is always visible inline. This is
-  // what replaced the old "Adjustments" bucket and the Stats expander.
-  const summaryRow = await db.prepare(ledger.summarySql).get<{
-    in_count: number; out_count: number; in_qty: number; out_qty: number; total: number
-  }>(ledger.params)
-
-  return c.json({
-    items: attachBeforeQty(rows || []),
-    total,
-    page,
-    pageSize,
-    totalPages: Math.max(1, Math.ceil(total / pageSize)),
-    view: ['all', 'in', 'out'].includes(String(query.view || '')) ? String(query.view) : 'all',
-    summary: {
-      inCount: Number(summaryRow?.in_count || 0),
-      outCount: Number(summaryRow?.out_count || 0),
-      inQty: Number(summaryRow?.in_qty || 0),
-      outQty: Number(summaryRow?.out_qty || 0),
-      total: Number(summaryRow?.total || 0),
-    },
-  })
+  // Part 553: the In vs Out counts and totals come over the base filters (the view chip ignored); one scan of the movements alone answers them and the view's count.
+  const rows = await db.prepare(ledger.rowsSql).all<Record<string, unknown>>({ ...ledger.params, limit: pageSize, offset: (page - 1) * pageSize })
+  const totals = ledgerLeanTotals(await db.prepare(ledger.leanSummarySql).get<Record<string, number>>(ledger.params), viewName)
+  return c.json({ items: attachBeforeQty(rows || []), total: totals.total, page, pageSize, totalPages: Math.max(1, Math.ceil(totals.total / pageSize)), view: viewName, summary: totals.summary })
 })
 
 // U-records: ONE Stock Changes row's before -> after, branch pair and total

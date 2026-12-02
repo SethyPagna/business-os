@@ -66,8 +66,9 @@ async function main() {
       assert.ok(offDeep.rr > DEEP_ROWS_MAX * 5, `control: OFF deep page read ${offDeep.rr} rows, over the ceiling`)
     })
 
-    check('page 1 with the switch ON reads less than with it OFF: with no In/Out view the summary count is the total, so the count is not run twice', () => {
-      assert.ok(onFirst.rr < offFirst.rr * 0.7, `ON page 1 read ${onFirst.rr} rows, OFF ${offFirst.rr}`)
+    check('page 1 reads the same with the switch ON or OFF: one lean summary scan of the movements (about 1 row per movement), not a joined count and a joined summary (3 rows each)', () => {
+      assert.ok(onFirst.rr <= offFirst.rr * 1.05 && offFirst.rr <= onFirst.rr * 1.05, `ON page 1 read ${onFirst.rr} rows, OFF ${offFirst.rr}`)
+      assert.ok(onFirst.rr < 40000, `ON page 1 read ${onFirst.rr} rows for 33,514 movements`)
     })
 
     // five pages running by cursor, against the offset list

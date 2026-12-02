@@ -5,8 +5,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "37bfb4aa5155",
-   "SELECT grouped.*, COUNT(*) OVER () AS total FROM ( SELECT s.session_key, MIN(s.created_at) AS created_at, MAX("
+   "895cf66a5d36",
+   "SELECT k.session_key AS session_key, COUNT(*) OVER () AS total FROM ( SELECT CASE WHEN m.reference_id IS NOT N"
+  ],
+  [
+   "386e43b729d7",
+   "SELECT s.session_key, MIN(s.created_at) AS created_at, MAX(s.received_at) AS received_at, MAX(s.branch_id) AS "
   ]
  ]
 }

@@ -19,8 +19,6 @@ export type StockLedgerKeysetArgs = {
   /** With a cursor: also count and summarise (a client refreshing after a write). Without one the totals are always sent. */
   totals: boolean
   view: string
-  /** Read switch `ledger_summary_lean`: the summary reads the movements alone when no filter needs the joins, and the view's count comes out of it. */
-  lean?: boolean
 }
 
 export async function readStockLedgerKeyset(db: D1Compat, ledger: StockLedgerQuery, args: StockLedgerKeysetArgs): Promise<Record<string, unknown>> {
@@ -44,35 +42,14 @@ export async function readStockLedgerKeyset(db: D1Compat, ledger: StockLedgerQue
   }))
   const body: Record<string, unknown> = { items }
   if (!cursor || args.totals) {
-    if (args.lean) {
-      const lean = ledgerLeanTotals(await db.prepare(ledger.leanSummarySql).get<Record<string, number>>(ledger.params), args.view)
-      body.total = lean.total
-      body.page = page
-      body.pageSize = pageSize
-      body.totalPages = Math.max(1, Math.ceil(lean.total / pageSize))
-      body.view = args.view
-      body.summary = lean.summary
-      body.next_cursor = next ? encodeStockLedgerCursor(next) : null
-      return body
-    }
-    // The two statements the offset list runs, over the same scope. With no In/Out view the count IS the summary's own total (same joins, same base filters),
-    // so one statement does both; with a view chip the count differs from the summary's and runs as it always did.
-    const summaryRow = await db.prepare(ledger.summarySql).get<{ in_count: number; out_count: number; in_qty: number; out_qty: number; total: number }>(ledger.params)
-    const total = ledger.whereSql === ledger.baseWhereSql
-      ? Number(summaryRow?.total || 0)
-      : Number((await db.prepare(ledger.countSql).get<{ total: number }>(ledger.params))?.total || 0)
-    body.total = total
+    // One scan of the movements alone gives the summary and the view's count (joins to products / batches only when a filter reads them).
+    const lean = ledgerLeanTotals(await db.prepare(ledger.leanSummarySql).get<Record<string, number>>(ledger.params), args.view)
+    body.total = lean.total
     body.page = page
     body.pageSize = pageSize
-    body.totalPages = Math.max(1, Math.ceil(total / pageSize))
+    body.totalPages = Math.max(1, Math.ceil(lean.total / pageSize))
     body.view = args.view
-    body.summary = {
-      inCount: Number(summaryRow?.in_count || 0),
-      outCount: Number(summaryRow?.out_count || 0),
-      inQty: Number(summaryRow?.in_qty || 0),
-      outQty: Number(summaryRow?.out_qty || 0),
-      total: Number(summaryRow?.total || 0),
-    }
+    body.summary = lean.summary
   } else {
     body.page = page
     body.pageSize = pageSize

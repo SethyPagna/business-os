@@ -314,8 +314,11 @@ export function buildStockInSessionListQuery(searchValue = '', readable: (column
   // The list reads every receipt line -- a reverted one kept as history, but
   // out of the session's units and cost -- plus every zero-quantity session
   // line, then groups by the one session key both carry.
-  const rows = sessionLineRowsSql({ movement: '1 = 1', zero: '1 = 1' })
-  return { groupedSql: `
+  return { groupedSql: groupedSessionsSql(sessionLineRowsSql({ movement: '1 = 1', zero: '1 = 1' }), having), params }
+}
+
+function groupedSessionsSql(rows: string, having: string): string {
+  return `
     SELECT s.session_key,
            MIN(s.created_at) AS created_at, MAX(s.received_at) AS received_at,
            MAX(s.branch_id) AS branch_id, MAX(s.branch_name) AS branch_name,
@@ -336,7 +339,69 @@ export function buildStockInSessionListQuery(searchValue = '', readable: (column
            MAX(s.payment_status) AS payment_status, MAX(s.credit_due_date) AS credit_due_date
     FROM (${rows}) s
     GROUP BY session_key
-    ${having}`, params }
+    ${having}`
+}
+
+// The list without a search, in two reads. The first is one page of session keys and the total, from the lines' key and date alone (no actor, edit, revert or
+// product lookups per line); the second groups ONLY the lines of those keys. Same rows, order and total as grouping the whole history and paging it.
+// This line source must hold exactly the lines sessionLineRowsSql holds, so the keys are the same keys. An unedited line has its own lot as its current lot (already joined as b), so the second lot is only looked up for an edited line.
+// NOT INDEXED: no index leads with the receipt type, and walking idx_inventory_movements_batch reads an index row and a table row for every sale movement; the table scan reads one.
+function sessionKeyRowsSql(): string {
+  return `
+    SELECT ${STOCK_IN_SESSION_KEY_SQL} AS session_key, m.created_at AS created_at
+    FROM inventory_movements m NOT INDEXED
+    JOIN product_batches b ON b.id = m.batch_id
+    LEFT JOIN ${STOCK_IN_EDIT_FOLD_SQL} e ON e.root_id = m.id
+    LEFT JOIN inventory_movements li ON li.id = e.last_in_id
+    WHERE ${STOCK_RECEIPT_TYPE_SQL}
+      AND (e.root_id IS NULL OR EXISTS (SELECT 1 FROM product_batches cb WHERE cb.id = COALESCE(li.batch_id, m.batch_id)))
+      AND (m.reference_id IS NULL OR (CAST(m.reference_id AS TEXT) NOT LIKE '${STOCK_IN_EDIT_REFERENCE_PREFIX}%'
+        AND CAST(m.reference_id AS TEXT) NOT LIKE 'revert:%'))
+    UNION ALL
+    SELECT 'session:' || CAST(o.rowid AS TEXT) AS session_key, o.created_at AS created_at
+    FROM stock_session_members sm
+    JOIN stock_session_operations o ON o.id = sm.operation_id
+    WHERE sm.movement_id IS NULL AND COALESCE(sm.quantity, 0) = 0`
+}
+
+export function stockInSessionKeyPageSql(): string {
+  return `
+    SELECT k.session_key AS session_key, COUNT(*) OVER () AS total
+    FROM (${sessionKeyRowsSql()}) k
+    GROUP BY k.session_key
+    ORDER BY MIN(k.created_at) DESC, k.session_key DESC
+    LIMIT @limit OFFSET @offset`
+}
+
+export function stockInSessionKeyCountSql(): string {
+  return `SELECT COUNT(*) AS total FROM (SELECT k.session_key FROM (${sessionKeyRowsSql()}) k GROUP BY k.session_key)`
+}
+
+// The grouped rows of a page's keys, or null when a legacy key does not read back into the date it was built from (the caller then groups the whole history).
+// The index-friendly predicates (reference id, created_at) only narrow the lines; the exact test is the key expression itself against the page's keys.
+export function stockInSessionPageQuery(keys: readonly string[]): { groupedSql: string; params: Record<string, unknown> } | null {
+  const params: Record<string, unknown> = {}
+  const refs: string[] = []
+  const dates: string[] = []
+  const names: string[] = []
+  for (const [index, key] of keys.entries()) {
+    params[`k${index}`] = key
+    names.push(`@k${index}`)
+    if (key.startsWith('session:')) {
+      params[`r${index}`] = key.slice('session:'.length)
+      refs.push(`@r${index}`)
+    } else {
+      const match = LEGACY_SESSION_KEY.exec(key)
+      if (!match) return null
+      params[`d${index}`] = match[1]
+      dates.push(`@d${index}`)
+    }
+  }
+  if (!names.length) return null
+  const narrow = [refs.length ? `m.reference_id IN (${refs.join(', ')})` : '', dates.length ? `m.created_at IN (${dates.join(', ')})` : ''].filter(Boolean).join(' OR ')
+  const movement = `(${narrow}) AND ${STOCK_IN_SESSION_KEY_SQL} IN (${names.join(', ')})`
+  const zero = refs.length ? `o.rowid IN (${refs.join(', ')}) AND 'session:' || CAST(o.rowid AS TEXT) IN (${names.join(', ')})` : '0 = 1'
+  return { groupedSql: groupedSessionsSql(sessionLineRowsSql({ movement, zero }), ''), params }
 }
 
 // Do not filter this query by the computed session expression. That former

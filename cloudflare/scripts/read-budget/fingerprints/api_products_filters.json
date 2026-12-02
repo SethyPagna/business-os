@@ -5,40 +5,24 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "28332fef2ecf",
-   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+   "1b6449cc3af3",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?)"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
   ],
   [
    "603e70996cd2",
    "SELECT key, value FROM settings WHERE key IN (?,?,?)"
   ],
   [
-   "cd20fda2155a",
-   "B| SELECT MIN(trim(p.brand)) AS value FROM products p WHERE p.is_active = 1 AND trim(COALESCE(p.brand, '')) <>"
-  ],
-  [
-   "56af9d012519",
-   "B| SELECT MIN(trim(p.category)) AS value FROM products p WHERE p.is_active = 1 AND trim(COALESCE(p.category, '"
-  ],
-  [
-   "c1148b2ca879",
-   "B| SELECT MIN(trim(p.unit)) AS value FROM products p WHERE p.is_active = 1 AND trim(COALESCE(p.unit, '')) <> '"
-  ],
-  [
-   "2e16ad5595a8",
-   "B| SELECT MIN(trim(p.supplier)) AS value FROM products p WHERE p.is_active = 1 AND trim(COALESCE(p.supplier, '"
-  ],
-  [
-   "d7ab6a8adcfe",
-   "B| SELECT MIN(trim(p.tag_label)) AS value FROM products p WHERE p.is_active = 1 AND trim(COALESCE(p.tag_label,"
-  ],
-  [
    "a2379a72ff68",
    "B| SELECT upper(substr(trim(p.name), 1, 1)) AS initial, COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p"
   ],
   [
-   "5ade221b0a2e",
-   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+   "e995d0a8271a",
+   "B| WITH raw AS (SELECT json_group_array(DISTINCT trim(p.brand)) FILTER (WHERE trim(COALESCE(p.brand, '')) <> '"
   ]
  ],
  "products-filters-pos-scoped": [
@@ -47,40 +31,24 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "28332fef2ecf",
-   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+   "1b6449cc3af3",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?)"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
   ],
   [
    "603e70996cd2",
    "SELECT key, value FROM settings WHERE key IN (?,?,?)"
   ],
   [
-   "cd20fda2155a",
-   "B| SELECT MIN(trim(p.brand)) AS value FROM products p WHERE p.is_active = 1 AND trim(COALESCE(p.brand, '')) <>"
-  ],
-  [
-   "56af9d012519",
-   "B| SELECT MIN(trim(p.category)) AS value FROM products p WHERE p.is_active = 1 AND trim(COALESCE(p.category, '"
-  ],
-  [
-   "c1148b2ca879",
-   "B| SELECT MIN(trim(p.unit)) AS value FROM products p WHERE p.is_active = 1 AND trim(COALESCE(p.unit, '')) <> '"
-  ],
-  [
-   "2e16ad5595a8",
-   "B| SELECT MIN(trim(p.supplier)) AS value FROM products p WHERE p.is_active = 1 AND trim(COALESCE(p.supplier, '"
-  ],
-  [
-   "d7ab6a8adcfe",
-   "B| SELECT MIN(trim(p.tag_label)) AS value FROM products p WHERE p.is_active = 1 AND trim(COALESCE(p.tag_label,"
-  ],
-  [
    "a2379a72ff68",
    "B| SELECT upper(substr(trim(p.name), 1, 1)) AS initial, COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p"
   ],
   [
-   "5ade221b0a2e",
-   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+   "e995d0a8271a",
+   "B| WITH raw AS (SELECT json_group_array(DISTINCT trim(p.brand)) FILTER (WHERE trim(COALESCE(p.brand, '')) <> '"
   ]
  ]
 }
