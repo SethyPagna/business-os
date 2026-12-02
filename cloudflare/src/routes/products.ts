@@ -564,15 +564,25 @@ async function loadProductFilterFacets(env: Env, query: Record<string, string> =
   // dropdown rows that render identically but are different filter values
   // (reported as duplicate/near-duplicate options in the Brand filter).
   // MIN() over each normalized group picks one deterministic casing.
-  // The six facet reads are independent reads of one table, so they go out as ONE db.batch (one D1 call, not six): the same statements, rows and answers.
-  const facetValues = (field: 'brand' | 'category' | 'unit' | 'supplier' | 'tag_label', variant: ReturnType<typeof buildSearchFilters>) =>
-    ({ sql: `SELECT MIN(trim(p.${field})) AS value FROM products p ${joinSql(variant)} ${sql(variant)} AND trim(COALESCE(p.${field}, '')) <> '' GROUP BY lower(trim(p.${field})) ORDER BY lower(value) ASC`, params: variant.params })
-  const [brandsRead, categoriesRead, unitsRead, suppliersRead, tagsRead, initialsRead] = await db.batch([
-    facetValues('brand', variants.brands),
-    facetValues('category', variants.categories),
-    facetValues('unit', variants.units),
-    facetValues('supplier', variants.suppliers),
-    facetValues('tag_label', variants.tags),
+  // The five dropdown lists that share one WHERE (all five, when no filter is set) are ONE scan: the distinct trimmed values of each field, folded by lower(trim) in SQL
+  // exactly as the per-field GROUP BY did (MIN of each group, ordered by its lower-case). The initials are their own grouped read. One db.batch: one D1 call.
+  const facetFields = ['brand', 'category', 'unit', 'supplier', 'tag_label'] as const
+  const variantOf = { brand: variants.brands, category: variants.categories, unit: variants.units, supplier: variants.suppliers, tag_label: variants.tags }
+  const facetGroups = new Map<string, { variant: ReturnType<typeof buildSearchFilters>; fields: Array<typeof facetFields[number]> }>()
+  for (const field of facetFields) {
+    const variant = variantOf[field]
+    const key = JSON.stringify([joinSql(variant), sql(variant), variant.params])
+    const group = facetGroups.get(key)
+    if (group) group.fields.push(field)
+    else facetGroups.set(key, { variant, fields: [field] })
+  }
+  const groupList = [...facetGroups.values()]
+  const facetRead = (group: typeof groupList[number]) => {
+    const raw = group.fields.map((field) => `json_group_array(DISTINCT trim(p.${field})) FILTER (WHERE trim(COALESCE(p.${field}, '')) <> '') AS ${field}`).join(', ')
+    const folded = group.fields.map((field) => `(SELECT json_group_array(value) FROM (SELECT MIN(j.value) AS value FROM json_each(raw.${field}) j GROUP BY lower(j.value) ORDER BY lower(MIN(j.value)))) AS ${field}`).join(', ')
+    return { sql: `WITH raw AS (SELECT ${raw} FROM products p ${joinSql(group.variant)} ${sql(group.variant)}) SELECT ${folded} FROM raw`, params: group.variant.params }
+  }
+  const [initialsRead, ...facetReads] = await db.batch([
     { sql: `
       SELECT upper(substr(trim(p.name), 1, 1)) AS initial,
              COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p.id AS TEXT))) AS count
@@ -583,12 +593,18 @@ async function loadProductFilterFacets(env: Env, query: Record<string, string> =
       GROUP BY upper(substr(trim(p.name), 1, 1))
       ORDER BY initial ASC
     `, params: variants.initials.params },
+    ...groupList.map(facetRead),
   ])
-  const brands = (brandsRead?.results ?? []) as Array<{ value: string }>
-  const categories = (categoriesRead?.results ?? []) as Array<{ value: string }>
-  const units = (unitsRead?.results ?? []) as Array<{ value: string }>
-  const suppliers = (suppliersRead?.results ?? []) as Array<{ value: string }>
-  const tags = (tagsRead?.results ?? []) as Array<{ value: string }>
+  const lists: Record<string, Array<{ value: string }>> = {}
+  groupList.forEach((group, index) => {
+    const row = (facetReads[index]?.results?.[0] ?? {}) as Record<string, string | null>
+    for (const field of group.fields) lists[field] = (JSON.parse(row[field] || '[]') as string[]).map((value) => ({ value }))
+  })
+  const brands = lists.brand
+  const categories = lists.category
+  const units = lists.unit
+  const suppliers = lists.supplier
+  const tags = lists.tag_label
   const initials = (initialsRead?.results ?? []) as Array<{ initial: string; count: number }>
 
   const values = (rows: Array<{ value: string }> = []) => rows.map((row) => row.value).filter(Boolean)
