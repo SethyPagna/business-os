@@ -9,7 +9,7 @@
    "SELECT k.session_key AS session_key, COUNT(*) OVER () AS total FROM ( SELECT CASE WHEN m.reference_id IS NOT N"
   ],
   [
-   "386e43b729d7",
+   "2c3e7154094a",
    "SELECT s.session_key, MIN(s.created_at) AS created_at, MAX(s.received_at) AS received_at, MAX(s.branch_id) AS "
   ]
  ]

@@ -31,6 +31,8 @@ function extractParamNames(sql) {
   return names
 }
 
+const D1_MAX_BOUND_PARAMS = 100
+
 class Stmt {
   constructor(db, sql) {
     this.db = db
@@ -65,6 +67,9 @@ class Stmt {
   // separate arguments, not as an array, hence the spread below.
   _args(params) {
     const p = params ?? this._params ?? {}
+    // D1 refuses a statement with more than 100 bound parameters, and lib/db.ts's translate() turns every @name occurrence into its own `?`.
+    const bound = Array.isArray(p) ? p.length : (this.sql.replace(/'(?:[^']|'')*'/g, "''").match(/@\w+/g) || []).length
+    if (bound > D1_MAX_BOUND_PARAMS) throw new Error(`too many SQL variables: ${bound} bound, D1 allows ${D1_MAX_BOUND_PARAMS}`)
     return Array.isArray(p) ? p : [this._filter(p)]
   }
   all(params) {

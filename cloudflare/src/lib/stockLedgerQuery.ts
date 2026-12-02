@@ -473,22 +473,36 @@ export function buildStockLedgerQuery(filters: StockLedgerFilters = {}): StockLe
   // ledger_keyset, lib/stockLedgerKeyset.ts): `paging` 'keyset' drops the OFFSET and the skip count -- the position is a cursor predicate in `clauses`, so the page
   // is the first @limit rows of the set that follows it -- and `cursorColumns` returns the page's own instant and UTC day (keyset_instant, keyset_day), so the
   // next cursor needs no second read.
+  // A clause set that names neither p. nor b. needs no join, so an offset page reads the movements alone (a LEFT JOIN on a primary key never changes the rows, but
+  // a COUNT through the joins reads 3 rows per movement). Its skip count is also read from the page's own first row: the rows before the page that are dated on the
+  // page's newest day (a one-day seek), which is exactly @offset minus the rows dated after that day -- no count of the whole history ahead of the page.
+  const MOVEMENT_ONLY_FROM = `
+    FROM inventory_movements m`
   const rowsSqlFor = (clauses: string[], paging: 'offset' | 'keyset', cursorColumns: boolean): string => {
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''
     const windowWhere = (extra: string) => `WHERE ${[...clauses, extra].join(' AND ')}`
+    const lean = paging === 'offset' && !/(?<![\w.])[pb]\.\w/.test(clauses.join(' '))
     const rawOffset = paging === 'keyset' ? '' : ' OFFSET @offset'
-    const pageOffset = paging === 'keyset' ? '' : ` OFFSET MAX(0, @offset - (
+    const pageOffset = paging === 'keyset' ? '' : lean ? ` OFFSET CASE WHEN (SELECT created_at FROM first_row) IS NULL
+      THEN MAX(0, @offset - (SELECT COUNT(*)${MOVEMENT_ONLY_FROM}
+        ${windowWhere(`m.created_at >= ''`)}))
+      ELSE (SELECT COUNT(*)${MOVEMENT_ONLY_FROM}
+        ${windowWhere(`m.created_at >= (SELECT created_at FROM first_row) AND m.created_at < (SELECT hi FROM day_window) || '~'
+          AND (m.created_at, m.id) > ((SELECT created_at FROM first_row), (SELECT id FROM first_row))`)}) END` : ` OFFSET MAX(0, @offset - (
         SELECT COUNT(*)${LEDGER_FROM}
         ${windowWhere(`m.created_at >= (SELECT CASE WHEN hi IS NULL THEN '' ELSE hi || '~' END FROM day_window)`)}
       ))`
     const cursorSelect = cursorColumns ? ', pg.instant AS keyset_instant, substr(m.created_at, 1, 10) AS keyset_day' : ''
     return `
     WITH raw_page AS (
-      SELECT m.created_at${LEDGER_FROM}
+      SELECT m.created_at${lean ? ', m.id' : ''}${lean ? MOVEMENT_ONLY_FROM : LEDGER_FROM}
       ${where}
       ORDER BY m.created_at DESC, m.id DESC
       LIMIT @limit${rawOffset}
-    ),
+    ),${lean ? `
+    first_row AS (
+      SELECT created_at, id FROM raw_page ORDER BY created_at DESC, id DESC LIMIT 1
+    ),` : ''}
     day_window AS (
       SELECT MIN(substr(created_at, 1, 10)) AS lo, MAX(substr(created_at, 1, 10)) AS hi,
              MAX(created_at IS NULL) AS has_null
@@ -557,8 +571,6 @@ export function buildStockLedgerQuery(filters: StockLedgerFilters = {}): StockLe
   // A LEFT JOIN on the other table's primary key never changes the rows, but SQLite still looks the row up for every movement (measured: 3 reads per movement,
   // 100,542 for 33,514 movements); when no base filter names p. or b. the joins are dead weight and the scan reads the movement alone.
   const joined = /(?<![\w.])[pb]\.\w/.test(baseWhereSql)
-  const MOVEMENT_ONLY_FROM = `
-    FROM inventory_movements m`
   const leanSummarySql = `
     SELECT
       SUM(CASE WHEN m.movement_type IN (${OUT_LIST}) THEN 0 ELSE 1 END) AS in_count,

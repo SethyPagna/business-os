@@ -352,7 +352,7 @@ function groupedSessionsSql(rows: string, having: string): string {
 function sessionKeyRowsSql(): string {
   return `
     SELECT ${STOCK_IN_SESSION_KEY_SQL} AS session_key, m.created_at AS created_at
-    FROM inventory_movements m INDEXED BY ${STOCK_IN_RECEIPT_KEY_INDEX}
+    FROM inventory_movements m INDEXED BY idx_inventory_movements_receipt_key
     JOIN product_batches b ON b.id = m.batch_id
     LEFT JOIN ${STOCK_IN_EDIT_FOLD_SQL} e ON e.root_id = m.id
     LEFT JOIN inventory_movements li ON li.id = e.last_in_id
@@ -394,31 +394,30 @@ function legacyDateCandidates(key: string): string[] {
 // The grouped rows of a page's keys, or null when there is no key or one is neither a session nor a legacy key (the caller then groups the whole history).
 // The index-friendly predicates (reference id, created_at) only narrow the lines; the exact test is the key expression itself against the page's keys.
 export function stockInSessionPageQuery(keys: readonly string[]): { groupedSql: string; params: Record<string, unknown> } | null {
-  const params: Record<string, unknown> = {}
   const refs: string[] = []
   const dates: string[] = []
-  const names: string[] = []
   let blankDate = false
-  for (const [index, key] of keys.entries()) {
-    params[`k${index}`] = key
-    names.push(`@k${index}`)
+  for (const key of keys) {
     if (key.startsWith('session:')) {
-      params[`r${index}`] = key.slice('session:'.length)
-      refs.push(`@r${index}`)
+      refs.push(key.slice('session:'.length))
     } else if (key.startsWith('legacy:')) {
       const match = LEGACY_SESSION_KEY.exec(key)
-      for (const [part, date] of (match ? [match[1]] : legacyDateCandidates(key)).entries()) {
-        params[`d${index}x${part}`] = date
-        dates.push(`@d${index}x${part}`)
+      for (const date of match ? [match[1]] : legacyDateCandidates(key)) {
+        dates.push(date)
         if (date === '') blankDate = true
       }
     } else return null
   }
-  if (!names.length || (!refs.length && !dates.length)) return null
-  const datePredicate = dates.length ? `(m.created_at IN (${dates.join(', ')})${blankDate ? ' OR m.created_at IS NULL' : ''})` : ''
-  const narrow = [refs.length ? `m.reference_id IN (${refs.join(', ')})` : '', datePredicate].filter(Boolean).join(' OR ')
-  const movement = `(${narrow}) AND ${STOCK_IN_SESSION_KEY_SQL} IN (${names.join(', ')})`
-  const zero = refs.length ? `o.rowid IN (${refs.join(', ')}) AND 'session:' || CAST(o.rowid AS TEXT) IN (${names.join(', ')})` : '0 = 1'
+  if (!keys.length || (!refs.length && !dates.length)) return null
+  // One JSON parameter per list, however long the page: D1 refuses a statement with more than 100 bound parameters, and every @name occurrence counts as one.
+  const list = (name: string) => `(SELECT value FROM json_each(@${name}))`
+  const datePredicate = dates.length ? `(m.created_at IN ${list('dates')}${blankDate ? ' OR m.created_at IS NULL' : ''})` : ''
+  const narrow = [refs.length ? `m.reference_id IN ${list('refs')}` : '', datePredicate].filter(Boolean).join(' OR ')
+  const movement = `(${narrow}) AND ${STOCK_IN_SESSION_KEY_SQL} IN ${list('keys')}`
+  const zero = refs.length ? `o.rowid IN ${list('refs')} AND 'session:' || CAST(o.rowid AS TEXT) IN ${list('keys')}` : '0 = 1'
+  const params: Record<string, unknown> = { keys: JSON.stringify(keys) }
+  if (refs.length) params.refs = JSON.stringify(refs)
+  if (dates.length) params.dates = JSON.stringify(dates)
   return { groupedSql: groupedSessionsSql(sessionLineRowsSql({ movement, zero }), ''), params }
 }
 

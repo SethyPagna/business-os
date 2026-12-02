@@ -209,6 +209,7 @@ function getEntries(ctx) {
     ['products/stock-ledger all time page 1 (ledger_keyset OFF)', `/api/products/stock-ledger?page=1&pageSize=25`],
     ['products/stock-ledger all time page 1 (ledger_keyset ON)', `/api/products/stock-ledger?page=1&pageSize=25`, { switches: ['ledger_keyset'] }],
     ['products/stock-ledger all time deep page 400 (ledger_keyset OFF)', `/api/products/stock-ledger?page=400&pageSize=25`],
+    ['products/stock-ledger all time deepest page 1341 (ledger_keyset OFF)', `/api/products/stock-ledger?page=1341&pageSize=25`],
     ['products/stock-ledger all time deep page 400 (ledger_keyset ON)', `/api/products/stock-ledger?page=400&pageSize=25&cursor={{ledgerCursor}}`, { switches: ['ledger_keyset'] }],
     // Lane stock-changes-summary (read switch ledger_summary_lean): the same first page when the total and the In/Out summary read the movements alone (no products / batches lookup per
     // movement) and an In view's count comes out of the summary instead of a second scan. Alone, with ledger_keyset, with an In view chip, and over the default 30-day window.
