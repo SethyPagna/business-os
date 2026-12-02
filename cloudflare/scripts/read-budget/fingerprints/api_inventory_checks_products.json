@@ -581,8 +581,8 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "f955f0202b6d",
-   "B| WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,p.is_grouped_cached,p.created_"
+   "571af4a4e7fe",
+   "B| WITH __kids AS MATERIALIZED (SELECT DISTINCT parent_id FROM (SELECT child.parent_id FROM products child WHE"
   ],
   [
    "97b980db705a",
@@ -615,8 +615,8 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "4ba56c04f190",
-   "B| WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,p.is_grouped_cached,p.created_"
+   "286bef77f4e6",
+   "B| WITH __kids AS MATERIALIZED (SELECT DISTINCT parent_id FROM (SELECT child.parent_id FROM products child WHE"
   ],
   [
    "97b980db705a",
@@ -649,8 +649,8 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "d557ed089e35",
-   "B| WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,p.is_grouped_cached,p.created_"
+   "41f00ebcc0da",
+   "B| WITH __kids AS MATERIALIZED (SELECT DISTINCT parent_id FROM (SELECT child.parent_id FROM products child WHE"
   ],
   [
    "97b980db705a",
@@ -683,8 +683,8 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "9eaecfdf085a",
-   "B| WITH stock AS MATERIALIZED (WITH wanted AS (SELECT id,stock_quantity FROM products), ordinary AS ( SELECT s"
+   "169983bc2d77",
+   "B| WITH __kids AS MATERIALIZED (SELECT DISTINCT parent_id FROM (SELECT child.parent_id FROM products child WHE"
   ],
   [
    "97b980db705a",
@@ -717,8 +717,8 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "c6841a90e53c",
-   "B| WITH stock AS MATERIALIZED (WITH wanted AS (SELECT id,stock_quantity FROM products), ordinary AS ( SELECT s"
+   "d46ffc020a40",
+   "B| WITH __kids AS MATERIALIZED (SELECT DISTINCT parent_id FROM (SELECT child.parent_id FROM products child WHE"
   ],
   [
    "97b980db705a",
@@ -751,8 +751,8 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "66d054eaac04",
-   "B| WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,p.is_grouped_cached,p.created_"
+   "146af3137503",
+   "B| WITH __kids AS MATERIALIZED (SELECT DISTINCT parent_id FROM (SELECT child.parent_id FROM products child WHE"
   ],
   [
    "97b980db705a",
@@ -767,8 +767,8 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "992d0a64e883",
-   "B| WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,p.is_grouped_cached,p.created_"
+   "bc6781f62b64",
+   "B| WITH __kids AS MATERIALIZED (SELECT DISTINCT parent_id FROM (SELECT child.parent_id FROM products child WHE"
   ],
   [
    "3d0de332b3d9",
@@ -797,8 +797,8 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "349221eaf20b",
-   "B| WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,p.is_grouped_cached,p.created_"
+   "9180ee71589e",
+   "B| WITH __kids AS MATERIALIZED (SELECT DISTINCT parent_id FROM (SELECT child.parent_id FROM products child WHE"
   ],
   [
    "97b980db705a",
@@ -839,20 +839,12 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "2ac1522e80e3",
-   "B| WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,p.is_grouped_cached,p.created_"
-  ],
-  [
-   "60143694121b",
-   "B| WITH __page AS MATERIALIZED ( WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,"
+   "ab5297fb8959",
+   "B| WITH __kids AS MATERIALIZED (SELECT DISTINCT parent_id FROM (SELECT child.parent_id FROM products child WHE"
   ],
   [
    "97b980db705a",
    "B| SELECT (SELECT json_group_array(json_object('id',id,'name',name)) FROM branches WHERE is_active=1) AS branc"
-  ],
-  [
-   "f141ee370c63",
-   "B| WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,p.is_grouped_cached,p.created_"
   ],
   [
    "3d0de332b3d9",
@@ -923,8 +915,8 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "21fe9a05b830",
-   "B| WITH base AS ( SELECT p.id,p.name,p.image_path,p.unit,p.parent_id,p.is_group,p.is_grouped_cached,p.created_"
+   "349ee3494a02",
+   "B| WITH __kids AS MATERIALIZED (SELECT DISTINCT parent_id FROM (SELECT child.parent_id FROM products child WHE"
   ],
   [
    "97b980db705a",

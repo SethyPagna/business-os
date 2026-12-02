@@ -5,10 +5,6 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "fbeb953773e0",
-   "WITH latest AS ( SELECT i.product_id AS product_id, i.state AS state, i.updated_at AS updated_at, ROW_NUMBER()"
-  ],
-  [
    "e7fc997dccb2",
    "SELECT version FROM cache_versions WHERE namespace = ?1"
   ],
@@ -21,7 +17,7 @@
    "SELECT key, value FROM settings WHERE key IN (?,?,?)"
   ],
   [
-   "78e4f83f41e3",
+   "a23faa6673cf",
    "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
   ],
   [
@@ -47,6 +43,22 @@
   [
    "bc169d40873a",
    "SELECT pb.variant_product_id AS product_id, pb.id AS id, pb.received_at AS received_at, pb.expiry_date AS expi"
+  ],
+  [
+   "71b62bd9a210",
+   "SELECT stamp AS token FROM inventory_population_token WHERE id = 1 AND NOT EXISTS (SELECT 1 FROM system_flags "
+  ],
+  [
+   "8588fcf58990",
+   "WITH latest AS ( SELECT i.product_id AS product_id, i.state AS state, i.updated_at AS updated_at, ROW_NUMBER()"
+  ],
+  [
+   "eff8c03de497",
+   "B| SELECT stamp AS token FROM inventory_population_token WHERE id = 1 AND NOT EXISTS (SELECT 1 FROM system_fla"
+  ],
+  [
+   "f47c1d8e417f",
+   "B| SELECT COUNT(*) AS n FROM products p WHERE p.is_active = 1 AND COALESCE(p.is_group, 0) = 0"
   ]
  ],
  "inventory-checks-list-wired-page-step": [
@@ -67,7 +79,7 @@
    "SELECT key, value FROM settings WHERE key IN (?,?,?)"
   ],
   [
-   "78e4f83f41e3",
+   "a23faa6673cf",
    "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
   ],
   [
@@ -101,7 +113,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "fbeb953773e0",
+   "8588fcf58990",
    "WITH latest AS ( SELECT i.product_id AS product_id, i.state AS state, i.updated_at AS updated_at, ROW_NUMBER()"
   ],
   [
@@ -117,8 +129,20 @@
    "SELECT key, value FROM settings WHERE key IN (?,?,?)"
   ],
   [
-   "8a7d205cec97",
+   "96fa6ef6d4b0",
    "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
+  ],
+  [
+   "71b62bd9a210",
+   "SELECT stamp AS token FROM inventory_population_token WHERE id = 1 AND NOT EXISTS (SELECT 1 FROM system_flags "
+  ],
+  [
+   "eff8c03de497",
+   "B| SELECT stamp AS token FROM inventory_population_token WHERE id = 1 AND NOT EXISTS (SELECT 1 FROM system_fla"
+  ],
+  [
+   "f47c1d8e417f",
+   "B| SELECT COUNT(*) AS n FROM products p WHERE p.is_active = 1 AND COALESCE(p.is_group, 0) = 0"
   ]
  ],
  "inventory-checks-list-wired-not-checked": [
@@ -127,7 +151,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "fbeb953773e0",
+   "8588fcf58990",
    "WITH latest AS ( SELECT i.product_id AS product_id, i.state AS state, i.updated_at AS updated_at, ROW_NUMBER()"
   ],
   [
@@ -143,7 +167,7 @@
    "SELECT key, value FROM settings WHERE key IN (?,?,?)"
   ],
   [
-   "6c5fd3e1ac3d",
+   "8c3b43c15c8f",
    "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
   ],
   [
@@ -169,16 +193,24 @@
   [
    "bc169d40873a",
    "SELECT pb.variant_product_id AS product_id, pb.id AS id, pb.received_at AS received_at, pb.expiry_date AS expi"
+  ],
+  [
+   "71b62bd9a210",
+   "SELECT stamp AS token FROM inventory_population_token WHERE id = 1 AND NOT EXISTS (SELECT 1 FROM system_flags "
+  ],
+  [
+   "eff8c03de497",
+   "B| SELECT stamp AS token FROM inventory_population_token WHERE id = 1 AND NOT EXISTS (SELECT 1 FROM system_fla"
+  ],
+  [
+   "f47c1d8e417f",
+   "B| SELECT COUNT(*) AS n FROM products p WHERE p.is_active = 1 AND COALESCE(p.is_group, 0) = 0"
   ]
  ],
  "inventory-checks-list-wired-low-stock": [
   [
    "88c34ec15c17",
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
-  ],
-  [
-   "fbeb953773e0",
-   "WITH latest AS ( SELECT i.product_id AS product_id, i.state AS state, i.updated_at AS updated_at, ROW_NUMBER()"
   ],
   [
    "1b6449cc3af3",
@@ -193,7 +225,7 @@
    "SELECT key, value FROM settings WHERE key IN (?,?,?)"
   ],
   [
-   "d63257d5fc54",
+   "751b9ca423d9",
    "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
   ],
   [
@@ -219,16 +251,28 @@
   [
    "bc169d40873a",
    "SELECT pb.variant_product_id AS product_id, pb.id AS id, pb.received_at AS received_at, pb.expiry_date AS expi"
+  ],
+  [
+   "71b62bd9a210",
+   "SELECT stamp AS token FROM inventory_population_token WHERE id = 1 AND NOT EXISTS (SELECT 1 FROM system_flags "
+  ],
+  [
+   "8588fcf58990",
+   "WITH latest AS ( SELECT i.product_id AS product_id, i.state AS state, i.updated_at AS updated_at, ROW_NUMBER()"
+  ],
+  [
+   "eff8c03de497",
+   "B| SELECT stamp AS token FROM inventory_population_token WHERE id = 1 AND NOT EXISTS (SELECT 1 FROM system_fla"
+  ],
+  [
+   "f47c1d8e417f",
+   "B| SELECT COUNT(*) AS n FROM products p WHERE p.is_active = 1 AND COALESCE(p.is_group, 0) = 0"
   ]
  ],
  "inventory-checks-list-wired-ranked-default": [
   [
    "88c34ec15c17",
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
-  ],
-  [
-   "fbeb953773e0",
-   "WITH latest AS ( SELECT i.product_id AS product_id, i.state AS state, i.updated_at AS updated_at, ROW_NUMBER()"
   ],
   [
    "1b6449cc3af3",
@@ -255,7 +299,7 @@
    "SELECT MIN(CASE WHEN datetime(starts_at) > datetime(?1) THEN datetime(starts_at) END) AS starts, MIN(CASE WHEN"
   ],
   [
-   "0dc6cd32dca2",
+   "25bb78cbcfce",
    "WITH page_families AS MATERIALIZED (SELECT value AS family_root_id, key AS family_pos FROM json_each(?1)), pag"
   ],
   [
@@ -281,6 +325,22 @@
   [
    "bc169d40873a",
    "SELECT pb.variant_product_id AS product_id, pb.id AS id, pb.received_at AS received_at, pb.expiry_date AS expi"
+  ],
+  [
+   "71b62bd9a210",
+   "SELECT stamp AS token FROM inventory_population_token WHERE id = 1 AND NOT EXISTS (SELECT 1 FROM system_flags "
+  ],
+  [
+   "8588fcf58990",
+   "WITH latest AS ( SELECT i.product_id AS product_id, i.state AS state, i.updated_at AS updated_at, ROW_NUMBER()"
+  ],
+  [
+   "eff8c03de497",
+   "B| SELECT stamp AS token FROM inventory_population_token WHERE id = 1 AND NOT EXISTS (SELECT 1 FROM system_fla"
+  ],
+  [
+   "f47c1d8e417f",
+   "B| SELECT COUNT(*) AS n FROM products p WHERE p.is_active = 1 AND COALESCE(p.is_group, 0) = 0"
   ]
  ],
  "inventory-checks-list-wired-ranked-not-checked": [
@@ -289,7 +349,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "fbeb953773e0",
+   "8588fcf58990",
    "WITH latest AS ( SELECT i.product_id AS product_id, i.state AS state, i.updated_at AS updated_at, ROW_NUMBER()"
   ],
   [
@@ -305,7 +365,7 @@
    "SELECT key, value FROM settings WHERE key IN (?,?,?)"
   ],
   [
-   "3126714bbb26",
+   "0b9f0ef586f3",
    "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
   ],
   [
@@ -317,7 +377,7 @@
    "SELECT MIN(CASE WHEN datetime(starts_at) > datetime(?1) THEN datetime(starts_at) END) AS starts, MIN(CASE WHEN"
   ],
   [
-   "8e5e71a244d6",
+   "f2b19df71b55",
    "WITH page_families AS MATERIALIZED (SELECT value AS family_root_id, key AS family_pos FROM json_each(?1)), pag"
   ],
   [
@@ -343,6 +403,18 @@
   [
    "bc169d40873a",
    "SELECT pb.variant_product_id AS product_id, pb.id AS id, pb.received_at AS received_at, pb.expiry_date AS expi"
+  ],
+  [
+   "71b62bd9a210",
+   "SELECT stamp AS token FROM inventory_population_token WHERE id = 1 AND NOT EXISTS (SELECT 1 FROM system_flags "
+  ],
+  [
+   "eff8c03de497",
+   "B| SELECT stamp AS token FROM inventory_population_token WHERE id = 1 AND NOT EXISTS (SELECT 1 FROM system_fla"
+  ],
+  [
+   "f47c1d8e417f",
+   "B| SELECT COUNT(*) AS n FROM products p WHERE p.is_active = 1 AND COALESCE(p.is_group, 0) = 0"
   ]
  ]
 }

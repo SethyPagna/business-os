@@ -167,8 +167,10 @@ async function main() {
     M13: ['inventoryCheckProducts.ts', "CASE WHEN __page.id IN (SELECT product_id FROM open_check) THEN 'in_check' WHEN latest.state='issue' THEN 'issue'\n    WHEN latest.state='done' THEN 'ok' ELSE", "CASE WHEN latest.state='issue' THEN 'issue'\n    WHEN latest.state='done' THEN 'ok' WHEN __page.id IN (SELECT product_id FROM open_check) THEN 'in_check' ELSE"],
     // The facets read the first brand and category only, not the extra values of brands and categories.
     M12: ['inventoryCheckProducts.ts', "COALESCE(c.${field === 'brand' ? 'brands' : 'categories'},'')),'||','\",\"')) choice\n    WHERE trim(choice.value)<>'' ORDER BY value COLLATE NOCASE,value LIMIT 201))` : \"'[]'\"\n  const summaryCtes", "'')),'||','\",\"')) choice\n    WHERE trim(choice.value)<>'' ORDER BY value COLLATE NOCASE,value LIMIT 201))` : \"'[]'\"\n  const summaryCtes"],
+    // A parent is a row of the list: the leaf test (anti-join on the materialized parents) is dropped.
+    M14: ['inventoryCheckProducts.ts', "const leafOnly = simple ? '__kid.parent_id IS NULL'", "const leafOnly = simple ? '1'"],
   }
-  await check('mutants M1-M13 are each caught', async () => {
+  await check('mutants M1-M14 are each caught', async () => {
     const survived = []
     for (const [id, [file, from, to]] of Object.entries(MUTANTS)) {
       const api = await bundleMutated('inventoryCheckProducts.ts', { [file]: [[from, to]] })

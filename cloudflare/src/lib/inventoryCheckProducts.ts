@@ -180,17 +180,20 @@ function population(rawQuery: Record<string, unknown>, access: InventoryCheckAcc
   if (access.fields.received && !simple) columns.push('(SELECT MAX(received_at) FROM product_batches rb WHERE rb.variant_product_id=p.id) AS latest_received_at')
   // A product with children is a header, not a row. The list path asks "is this id a parent of another product" once, as a set: after ANALYZE the per-row form
   // below made SQLite scan the whole parent index for every product (8,652 x 8,652 rows in the P0.1 world); the set form reads the index once.
-  const leafOnly = simple ? 'p.id NOT IN (SELECT child.parent_id FROM products child WHERE child.parent_id IS NOT NULL AND child.id<>child.parent_id)'
+  // ic_simple: the parents are one materialized distinct list and the leaf test an anti-join on it. NOT IN reads a row per product (and 460K rows under ANALYZE), NOT EXISTS 72M under ANALYZE.
+  const leafOnly = simple ? '__kid.parent_id IS NULL'
     : 'NOT EXISTS (SELECT 1 FROM products child WHERE child.parent_id=p.id AND child.id<>p.id)'
+  const kidsCte = simple ? '__kids AS MATERIALIZED (SELECT DISTINCT parent_id FROM (SELECT child.parent_id FROM products child WHERE child.parent_id IS NOT NULL AND child.id<>child.parent_id)), ' : ''
+  const kidsJoin = simple ? ' LEFT JOIN __kids __kid ON __kid.parent_id=p.id' : ''
   // Stock-free ranking keeps the stock columns as NULL so the caller can fill them for the page rows only.
   // ic_simple builds the whole-catalogue ledger once (MATERIALIZED): a stock filter makes the LEFT JOIN an inner join, and after ANALYZE SQLite then flattened the ledger into
   // the cohort and scanned ordinary_totals once per product (8,652 x 8,394 rows, three times a request). The legacy path keeps its text byte for byte.
-  const ctes = (withStock: boolean) => `${withStock ? `stock AS ${simple ? 'MATERIALIZED ' : ''}(${stock.rowsSql}), ` : ''}base AS (
+  const ctes = (withStock: boolean) => `${kidsCte}${withStock ? `stock AS ${simple ? 'MATERIALIZED ' : ''}(${stock.rowsSql}), ` : ''}base AS (
     SELECT ${columns.join(',')}, ${FAMILY_ROOT_KEY_SQL} AS family_key, parent.name AS parent_name,
       COALESCE(p.out_of_stock_threshold,0) AS __out, ${lowStockThresholdSql(lowStock, 'p.low_stock_threshold')} AS __low,
       ${stockColumnsSql(withStock ? 'stock' : null)},
       CASE WHEN parent.id IS NOT NULL THEN json_object('id',parent.id,'name',parent.name,'image_path',parent.image_path,'unit',parent.unit,'is_group',1) END AS __header
-    FROM products p LEFT JOIN products parent ON parent.id=p.parent_id${withStock ? ' LEFT JOIN stock ON stock.product_id=p.id' : ''}
+    FROM products p LEFT JOIN products parent ON parent.id=p.parent_id${kidsJoin}${withStock ? ' LEFT JOIN stock ON stock.product_id=p.id' : ''}
     WHERE ${stockVisibleProductSql('p')} AND ${leafOnly}
       AND (@branchId IS NULL OR EXISTS (SELECT 1 FROM branches allowed WHERE allowed.id=@branchId AND allowed.is_active=1))
   ), cohort AS MATERIALIZED (SELECT * FROM base p WHERE ${[...conditions, ...withStock ? stockConditions : []].join(' AND ')}),
