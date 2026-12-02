@@ -20,6 +20,8 @@ const compile = (text) => {
   new Function('exports', 'require', 'module', outputText)(mod.exports, require, mod)
   return mod.exports
 }
+const PLAN_FILE = path.join(SRC, 'lib', 'planTier.ts')
+const planSource = fs.readFileSync(PLAN_FILE, 'utf8').replace(/\r\n/g, '\n')
 const mutate = (name, from, to) => {
   assert.ok(source.includes(from), `${name}: the mutant anchor exists`)
   return compile(source.split(from).join(to))
@@ -32,8 +34,9 @@ const FREE = tier('free'), PAID = tier('paid')
 let passed = 0
 const check = (name, run) => { run(); passed += 1; console.log(`PASS ${name}`) }
 
-function table(impl, label) {
-  for (const [name, limits, max] of [['Free', FREE, 366], ['Paid', PAID, 1000]]) {
+const FREE_MAX = 62, PAID_MAX = 1000
+function table(impl, label, plans = [['Free', FREE, FREE_MAX], ['Paid', PAID, PAID_MAX]]) {
+  for (const [name, limits, max] of plans) {
     const at = (s, e) => impl.resolveDailyReportRange(s, e, TODAY, limits)
     assert.equal(limits.dailyReportMaxDays, max, `${label}: the ${name} maximum comes from the plan table`)
     assert.equal(limits.dailyReportDefaultDays, 31)
@@ -72,8 +75,57 @@ check('MUTANT: a silent clamp is red', () => {
 })
 
 check('MUTANT: the maximum not read from the plan is red on the other plan', () => {
-  const fixed = mutate('fixed max', 'limits.dailyReportMaxDays', '366')
-  assert.throws(() => table(fixed, 'fixed'), /Paid: exactly the maximum/)
+  const fixedFree = mutate('fixed max (Free\'s number)', 'limits.dailyReportMaxDays', String(FREE_MAX))
+  assert.throws(() => table(fixedFree, 'fixed'), /Paid: exactly the maximum/)
+  const fixedPaid = mutate('fixed max (Paid\'s number)', 'limits.dailyReportMaxDays', String(PAID_MAX))
+  assert.throws(() => table(fixedPaid, 'fixed'), /Free: one over the maximum is refused/)
+})
+
+check('MUTANT: an off-by-one at the boundary is red on both plans', () => {
+  const anchor = 'if (days > limits.dailyReportMaxDays)'
+  assert.throws(() => table(mutate('refuses the maximum', anchor, 'if (days >= limits.dailyReportMaxDays)'), 'refuses the maximum'), /Free: exactly the maximum/)
+  assert.throws(() => table(mutate('allows one over', anchor, 'if (days > limits.dailyReportMaxDays + 1)'), 'allows one over'), /Free: one over the maximum is refused/)
+})
+
+const planMutant = (from, to) => {
+  assert.ok(planSource.includes(from), 'the plan mutant anchor exists')
+  const { outputText } = ts.transpileModule(planSource.split(from).join(to), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }, fileName: PLAN_FILE })
+  const mod = { exports: {} }
+  new Function('exports', 'require', 'module', outputText)(mod.exports, require, mod)
+  mod.exports.__resetPlanTierCacheForTests()
+  return mod.exports
+}
+const planLimits = (planModule, name) => { planModule.__resetPlanTierCacheForTests(); return planModule.getPlanLimits({ PLAN_TIER: name }) }
+const planTable = (planModule) => [['Free', planLimits(planModule, 'free'), FREE_MAX], ['Paid', planLimits(planModule, 'paid'), PAID_MAX]]
+
+check('the Free maximum is the measured whole-month number and the Paid one is unchanged; the boundary answers on both plans', () => {
+  table(real, 'plan table', planTable(tiers))
+  assert.equal(FREE.dailyReportMaxDays, 62)
+  assert.equal(PAID.dailyReportMaxDays, 1000)
+})
+
+check('MUTANT: the Free maximum read from the Paid limits is red', () => {
+  const mutated = planMutant(`dailyReportMaxDays: ${FREE_MAX},`, 'dailyReportMaxDays: PAID_LIMITS.dailyReportMaxDays,')
+  assert.throws(() => table(real, 'free from paid', planTable(mutated)), /Free: the Free maximum comes from the plan table|the Free maximum comes from the plan table/)
+})
+
+check('the read-budget shapes sit exactly at the Free maximum and one day over it (a busier shop or a raised number turns them red)', () => {
+  const { getShapes } = require('./read-budget/shapes.cjs')
+  const { seedContext } = require('./read-budget/seed.cjs')
+  const budgets = JSON.parse(fs.readFileSync(path.join(__dirname, 'read-budget', 'budgets.json'), 'utf8'))
+  const spanOf = (id) => {
+    const shape = getShapes(seedContext()).find((s) => s.id === id)
+    assert.ok(shape, `${id} is a shape`)
+    const query = new URLSearchParams(shape.url.split('?')[1])
+    return Math.round((Date.parse(`${query.get('endDate')}T00:00:00Z`) - Date.parse(`${query.get('startDate')}T00:00:00Z`)) / 86400e3) + 1
+  }
+  assert.equal(spanOf('sales-daily-report-at-the-free-maximum'), FREE.dailyReportMaxDays, 'the shape spans exactly the Free maximum')
+  assert.equal(spanOf('sales-daily-report-one-day-over-the-free-maximum'), FREE.dailyReportMaxDays + 1, 'the refusal shape spans one day more')
+  const at = budgets.shapes.find((s) => s.id === 'sales-daily-report-at-the-free-maximum')
+  const over = budgets.shapes.find((s) => s.id === 'sales-daily-report-one-day-over-the-free-maximum')
+  assert.equal(at.status, 200, 'the maximum answers 200')
+  assert.equal(over.status, 400, 'one day over answers 400')
+  assert.ok(Math.max(at.rows_max, at.rows_max_analyze) <= 90_000 && at.cold_calls_max <= 45, `the maximum is pinned within 90,000 rows and 45 calls: ${at.rows_max}/${at.rows_max_analyze} rows, ${at.cold_calls_max} calls`)
 })
 
 check('MUTANT: the default span not read from the plan is red', () => {

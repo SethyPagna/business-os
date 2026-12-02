@@ -681,7 +681,7 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   salesDailyReconcileOlderDaysPerRun: 10,
   salesDailyLiveDirtyDaysMax: 6,
   dailyReportDefaultDays: 31,
-  dailyReportMaxDays: 366,
+  dailyReportMaxDays: 62, // two months: measured against 44 sales a day (read-budget world) it reads about 76,000 rows in 30 calls; 92 days would pass 113,000. More sales per day shrink it: shape sales-daily-report-at-the-free-maximum
   salesDailyReconcileMinIntervalSeconds: 20 * 60 * 60,
   salesDailyAlertListedDays: 3,
   salesDailyRebuildMaxDays: 1000,
