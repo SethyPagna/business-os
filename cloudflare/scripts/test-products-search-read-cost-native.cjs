@@ -329,7 +329,15 @@ async function main() {
       assert.ok(!/seekPage|candidateSql/.test(read(rel)), `${rel} keeps the default pagination statements`)
     const portal = read('src/routes/portal.ts')
     assert.equal((portal.match(/candidateSql: candidateRead\.idsSql/g) || []).length, 1, 'the public catalogue hands the ranking a candidate list for a typed search only')
-    assert.equal((portal.match(/seekPage: true/g) || []).length, 2, 'the public catalogue seeks its page rows by key in the typed search and on the first page only')
+    const helper = read('src/lib/productSearchQuery.ts')
+    assert.equal((helper.match(/export function searchCandidateRead\(/g) || []).length, 1, 'the candidate-read helper is defined once, next to the candidate list')
+    for (const [rel, text] of [['src/routes/products.ts', products], ['src/routes/portal.ts', portal]])
+      assert.ok(!/function (searchCandidateRead|portalCandidateRead)\(/.test(text) && /import \{[^}]*\bsearchCandidateRead\b[^}]*\} from '..\/lib\/productSearchQuery'/.test(text), `${rel} imports the shared helper and keeps no copy`)
+    assert.equal((products.match(/\bsearchCandidateRead\(/g) || []).length, 1, 'the product search reads its candidates through the helper once')
+    assert.equal((portal.match(/\bsearchCandidateRead\(/g) || []).length, 2, 'the public catalogue reads its candidates through the helper for the page and for the letter rail')
+    assert.equal((portal.match(/seekPage: true/g) || []).length, 2, 'the public catalogue seeks its page rows by key in the search route (typed or browse, every page) and in the bootstrap first page')
+    assert.equal((portal.match(/parentSeek: true/g) || []).length, 2, 'both public page reads spell the child lookups as index seeks')
+    assert.ok(!/candidateRead \? \{[^}]*seekPage/.test(portal), 'the search route seeks its page without a typed term too: seekPage is not tied to the candidate list')
     console.log('PASS source guards')
   } finally { await world.dispose() }
 }

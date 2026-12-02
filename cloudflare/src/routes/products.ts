@@ -122,7 +122,7 @@ import {
   compactSearchText,
   normalizeSearchText,
 } from '../lib/searchMatch'
-import { buildFamilyRelevanceOrderSql, buildProductSearchQuery, parseRankedIds } from '../lib/productSearchQuery'
+import { buildFamilyRelevanceOrderSql, buildProductSearchQuery, parseRankedIds, searchCandidateRead } from '../lib/productSearchQuery'
 import { omitUnchangedProductImageFields, productImageFieldsChanged, productImageFieldsChangedResolved, resolveProductImageFields, ProductImageAssetError } from '../lib/productImagePermission'
 import type { Env } from '../index'
 import type { ReviewAlertHook } from '../lib/reviewAlert'
@@ -1555,17 +1555,6 @@ function buildSearchFilters(query: Record<string, string>, lowStock: LowStockCon
   where.push(...checkTermsOf(options, hasSearchTerm))
 
   return { where, joins, params, stockExpr, matchRankSql, rankCteSql, matchTierSql, titleOnly, hasSearchTerm, familyMemberWhereSql, rankedIdDriver: searchQuery.rankedIdDriver, candidates: searchQuery.candidates, searchWhereClause }
-}
-
-// The candidate form of a search read, or undefined when the statement must keep the predicate form: the search has no candidate list, the WHERE does not carry the search term exactly
-// once (the term is replaced by 1 = 1, so anything else would change the match set), or the rank the list carries is not present exactly when the predicate form's is (the family order is
-// built from that fact).
-export function searchCandidateRead(filters: { candidates?: { idsSql: string; matchRankSql?: string }; searchWhereClause?: string; matchRankSql?: string }, where: readonly string[]): { idsSql: string; matchRankSql?: string; where: string[] } | undefined {
-  const { candidates, searchWhereClause } = filters
-  if (!candidates || !searchWhereClause) return undefined
-  if (where.filter((term) => term === searchWhereClause).length !== 1) return undefined
-  if (Boolean(candidates.matchRankSql) !== Boolean(filters.matchRankSql)) return undefined
-  return { idsSql: candidates.idsSql, matchRankSql: candidates.matchRankSql, where: where.map((term) => (term === searchWhereClause ? '1 = 1' : term)) }
 }
 
 function isProductSearchIndexUnavailable(error: unknown): boolean {

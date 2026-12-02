@@ -17,7 +17,7 @@
    "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
   ],
   [
-   "379a8dd7b43f",
+   "ba13427d9faf",
    "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
   ],
   [
@@ -43,6 +43,752 @@
   [
    "f85be0d82056",
    "SELECT product_id, branch_id, COALESCE(quantity, 0) AS quantity FROM branch_stock WHERE product_id IN (?1, ?2,"
+  ]
+ ],
+ "portal-catalog-products-search-browse-page-1": [
+  [
+   "28332fef2ecf",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+  ],
+  [
+   "a0cb073da1b8",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_show_out_o"
+  ],
+  [
+   "710869c2f44a",
+   "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "4b08a5cffce5",
+   "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
+  ],
+  [
+   "c16c2d486cff",
+   "SELECT upper(substr(trim(p.brand), 1, 1)) AS value, COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p.id "
+  ],
+  [
+   "c97898ef36aa",
+   "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
+  ],
+  [
+   "d04b65cf1e04",
+   "SELECT id, stock_quantity, low_stock_threshold, out_of_stock_threshold FROM products WHERE id IN (1000, 1001, "
+  ],
+  [
+   "e0cd16900bea",
+   "SELECT id FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
+  ],
+  [
+   "3bb2eac81cd9",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_stock_thre"
+  ],
+  [
+   "f85be0d82056",
+   "SELECT product_id, branch_id, COALESCE(quantity, 0) AS quantity FROM branch_stock WHERE product_id IN (?1, ?2,"
+  ]
+ ],
+ "portal-catalog-products-search-browse-page-2": [
+  [
+   "28332fef2ecf",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+  ],
+  [
+   "a0cb073da1b8",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_show_out_o"
+  ],
+  [
+   "710869c2f44a",
+   "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "4b08a5cffce5",
+   "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
+  ],
+  [
+   "c16c2d486cff",
+   "SELECT upper(substr(trim(p.brand), 1, 1)) AS value, COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p.id "
+  ],
+  [
+   "c97898ef36aa",
+   "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
+  ],
+  [
+   "e4302e8eabf7",
+   "SELECT id, stock_quantity, low_stock_threshold, out_of_stock_threshold FROM products WHERE id IN (1240, 1241, "
+  ],
+  [
+   "e0cd16900bea",
+   "SELECT id FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
+  ],
+  [
+   "3bb2eac81cd9",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_stock_thre"
+  ],
+  [
+   "f85be0d82056",
+   "SELECT product_id, branch_id, COALESCE(quantity, 0) AS quantity FROM branch_stock WHERE product_id IN (?1, ?2,"
+  ]
+ ],
+ "portal-catalog-products-search-browse-page-200": [
+  [
+   "28332fef2ecf",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+  ],
+  [
+   "a0cb073da1b8",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_show_out_o"
+  ],
+  [
+   "710869c2f44a",
+   "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "4b08a5cffce5",
+   "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
+  ],
+  [
+   "c16c2d486cff",
+   "SELECT upper(substr(trim(p.brand), 1, 1)) AS value, COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p.id "
+  ],
+  [
+   "c97898ef36aa",
+   "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
+  ],
+  [
+   "74662963c8f4",
+   "SELECT id, stock_quantity, low_stock_threshold, out_of_stock_threshold FROM products WHERE id IN (1589, 1709, "
+  ],
+  [
+   "e0cd16900bea",
+   "SELECT id FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
+  ],
+  [
+   "3bb2eac81cd9",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_stock_thre"
+  ],
+  [
+   "0602d810fed7",
+   "SELECT product_id, branch_id, COALESCE(quantity, 0) AS quantity FROM branch_stock WHERE product_id IN (?1, ?2,"
+  ]
+ ],
+ "portal-catalog-products-search-browse-brand-page-1": [
+  [
+   "28332fef2ecf",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+  ],
+  [
+   "a0cb073da1b8",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_show_out_o"
+  ],
+  [
+   "710869c2f44a",
+   "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "cb4b6bdad1de",
+   "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
+  ],
+  [
+   "a01bcc7f6c24",
+   "SELECT upper(substr(trim(p.brand), 1, 1)) AS value, COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p.id "
+  ],
+  [
+   "c97898ef36aa",
+   "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
+  ],
+  [
+   "43207ad23942",
+   "SELECT id, stock_quantity, low_stock_threshold, out_of_stock_threshold FROM products WHERE id IN (1127, 1187, "
+  ],
+  [
+   "e0cd16900bea",
+   "SELECT id FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
+  ],
+  [
+   "3bb2eac81cd9",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_stock_thre"
+  ],
+  [
+   "0602d810fed7",
+   "SELECT product_id, branch_id, COALESCE(quantity, 0) AS quantity FROM branch_stock WHERE product_id IN (?1, ?2,"
+  ]
+ ],
+ "portal-catalog-products-search-browse-brand-page-2": [
+  [
+   "28332fef2ecf",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+  ],
+  [
+   "a0cb073da1b8",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_show_out_o"
+  ],
+  [
+   "710869c2f44a",
+   "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "cb4b6bdad1de",
+   "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
+  ],
+  [
+   "a01bcc7f6c24",
+   "SELECT upper(substr(trim(p.brand), 1, 1)) AS value, COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p.id "
+  ],
+  [
+   "c97898ef36aa",
+   "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
+  ],
+  [
+   "d685a89fc728",
+   "SELECT id, stock_quantity, low_stock_threshold, out_of_stock_threshold FROM products WHERE id IN (1247, 1307, "
+  ],
+  [
+   "e0cd16900bea",
+   "SELECT id FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
+  ],
+  [
+   "3bb2eac81cd9",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_stock_thre"
+  ],
+  [
+   "0602d810fed7",
+   "SELECT product_id, branch_id, COALESCE(quantity, 0) AS quantity FROM branch_stock WHERE product_id IN (?1, ?2,"
+  ]
+ ],
+ "portal-catalog-products-search-browse-category-page-1": [
+  [
+   "28332fef2ecf",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+  ],
+  [
+   "a0cb073da1b8",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_show_out_o"
+  ],
+  [
+   "710869c2f44a",
+   "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "377a5c891ecd",
+   "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
+  ],
+  [
+   "581b64eee1e8",
+   "SELECT upper(substr(trim(p.brand), 1, 1)) AS value, COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p.id "
+  ],
+  [
+   "c97898ef36aa",
+   "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
+  ],
+  [
+   "30c887f72163",
+   "SELECT id, stock_quantity, low_stock_threshold, out_of_stock_threshold FROM products WHERE id IN (1123, 1183, "
+  ],
+  [
+   "e0cd16900bea",
+   "SELECT id FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
+  ],
+  [
+   "3bb2eac81cd9",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_stock_thre"
+  ],
+  [
+   "0602d810fed7",
+   "SELECT product_id, branch_id, COALESCE(quantity, 0) AS quantity FROM branch_stock WHERE product_id IN (?1, ?2,"
+  ]
+ ],
+ "portal-catalog-products-search-browse-category-page-5": [
+  [
+   "28332fef2ecf",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+  ],
+  [
+   "a0cb073da1b8",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_show_out_o"
+  ],
+  [
+   "710869c2f44a",
+   "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "377a5c891ecd",
+   "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
+  ],
+  [
+   "581b64eee1e8",
+   "SELECT upper(substr(trim(p.brand), 1, 1)) AS value, COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p.id "
+  ],
+  [
+   "c97898ef36aa",
+   "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
+  ],
+  [
+   "489ed2f73247",
+   "SELECT id, stock_quantity, low_stock_threshold, out_of_stock_threshold FROM products WHERE id IN (1063, 1663, "
+  ],
+  [
+   "e0cd16900bea",
+   "SELECT id FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
+  ],
+  [
+   "3bb2eac81cd9",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_stock_thre"
+  ],
+  [
+   "0602d810fed7",
+   "SELECT product_id, branch_id, COALESCE(quantity, 0) AS quantity FROM branch_stock WHERE product_id IN (?1, ?2,"
+  ]
+ ],
+ "portal-catalog-products-search-browse-letter-page-1": [
+  [
+   "28332fef2ecf",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+  ],
+  [
+   "a0cb073da1b8",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_show_out_o"
+  ],
+  [
+   "710869c2f44a",
+   "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "4295266b558f",
+   "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
+  ],
+  [
+   "c16c2d486cff",
+   "SELECT upper(substr(trim(p.brand), 1, 1)) AS value, COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p.id "
+  ],
+  [
+   "c97898ef36aa",
+   "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
+  ],
+  [
+   "d04b65cf1e04",
+   "SELECT id, stock_quantity, low_stock_threshold, out_of_stock_threshold FROM products WHERE id IN (1000, 1001, "
+  ],
+  [
+   "e0cd16900bea",
+   "SELECT id FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
+  ],
+  [
+   "3bb2eac81cd9",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_stock_thre"
+  ],
+  [
+   "f85be0d82056",
+   "SELECT product_id, branch_id, COALESCE(quantity, 0) AS quantity FROM branch_stock WHERE product_id IN (?1, ?2,"
+  ]
+ ],
+ "portal-catalog-products-search-browse-letter-page-2": [
+  [
+   "28332fef2ecf",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+  ],
+  [
+   "a0cb073da1b8",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_show_out_o"
+  ],
+  [
+   "710869c2f44a",
+   "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "4295266b558f",
+   "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
+  ],
+  [
+   "c16c2d486cff",
+   "SELECT upper(substr(trim(p.brand), 1, 1)) AS value, COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p.id "
+  ],
+  [
+   "c97898ef36aa",
+   "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
+  ],
+  [
+   "e4302e8eabf7",
+   "SELECT id, stock_quantity, low_stock_threshold, out_of_stock_threshold FROM products WHERE id IN (1240, 1241, "
+  ],
+  [
+   "e0cd16900bea",
+   "SELECT id FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
+  ],
+  [
+   "3bb2eac81cd9",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_stock_thre"
+  ],
+  [
+   "f85be0d82056",
+   "SELECT product_id, branch_id, COALESCE(quantity, 0) AS quantity FROM branch_stock WHERE product_id IN (?1, ?2,"
+  ]
+ ],
+ "portal-catalog-products-search-browse-past-end": [
+  [
+   "28332fef2ecf",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+  ],
+  [
+   "a0cb073da1b8",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_show_out_o"
+  ],
+  [
+   "710869c2f44a",
+   "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "4b08a5cffce5",
+   "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
+  ],
+  [
+   "c16c2d486cff",
+   "SELECT upper(substr(trim(p.brand), 1, 1)) AS value, COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p.id "
+  ],
+  [
+   "c97898ef36aa",
+   "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
+  ]
+ ],
+ "portal-catalog-products-search-q-serum-past-end": [
+  [
+   "28332fef2ecf",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+  ],
+  [
+   "a0cb073da1b8",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_show_out_o"
+  ],
+  [
+   "710869c2f44a",
+   "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "ba13427d9faf",
+   "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
+  ],
+  [
+   "324dad641de1",
+   "SELECT upper(substr(trim(p.brand), 1, 1)) AS value, COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p.id "
+  ],
+  [
+   "c97898ef36aa",
+   "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
+  ]
+ ],
+ "portal-catalog-products-search-q-two-words-few-hits": [
+  [
+   "28332fef2ecf",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+  ],
+  [
+   "a0cb073da1b8",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_show_out_o"
+  ],
+  [
+   "710869c2f44a",
+   "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "7c92994271f5",
+   "WITH __fts_rank AS MATERIALIZED (SELECT rowid AS id, bm25(products_fts, 10, 10, 10, 4, 3, 1, 1, 1) AS bm25_ran"
+  ],
+  [
+   "c97898ef36aa",
+   "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
+  ],
+  [
+   "73b5555750d8",
+   "SELECT id, stock_quantity, low_stock_threshold, out_of_stock_threshold FROM products WHERE id IN (1000, 2000, "
+  ],
+  [
+   "e0cd16900bea",
+   "SELECT id FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
+  ],
+  [
+   "3bb2eac81cd9",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_stock_thre"
+  ],
+  [
+   "0496bd6245f1",
+   "SELECT product_id, branch_id, COALESCE(quantity, 0) AS quantity FROM branch_stock WHERE product_id IN (?1, ?2,"
+  ]
+ ],
+ "portal-catalog-products-search-q-two-words-few-hits-past-end": [
+  [
+   "28332fef2ecf",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+  ],
+  [
+   "a0cb073da1b8",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_show_out_o"
+  ],
+  [
+   "710869c2f44a",
+   "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "7c92994271f5",
+   "WITH __fts_rank AS MATERIALIZED (SELECT rowid AS id, bm25(products_fts, 10, 10, 10, 4, 3, 1, 1, 1) AS bm25_ran"
+  ],
+  [
+   "c97898ef36aa",
+   "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
+  ]
+ ],
+ "portal-catalog-products-search-q-two-words-many-hits": [
+  [
+   "28332fef2ecf",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+  ],
+  [
+   "a0cb073da1b8",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_show_out_o"
+  ],
+  [
+   "710869c2f44a",
+   "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "7c904431a48b",
+   "WITH __fts_rank AS MATERIALIZED (SELECT rowid AS id, bm25(products_fts, 10, 10, 10, 4, 3, 1, 1, 1) AS bm25_ran"
+  ],
+  [
+   "c97898ef36aa",
+   "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
+  ],
+  [
+   "f1f37d4b70db",
+   "SELECT id, stock_quantity, low_stock_threshold, out_of_stock_threshold FROM products WHERE id IN (1012, 1016, "
+  ],
+  [
+   "e0cd16900bea",
+   "SELECT id FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
+  ],
+  [
+   "3bb2eac81cd9",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_stock_thre"
+  ],
+  [
+   "f85be0d82056",
+   "SELECT product_id, branch_id, COALESCE(quantity, 0) AS quantity FROM branch_stock WHERE product_id IN (?1, ?2,"
+  ]
+ ],
+ "portal-catalog-products-search-q-two-words-many-hits-past-end": [
+  [
+   "28332fef2ecf",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+  ],
+  [
+   "a0cb073da1b8",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_show_out_o"
+  ],
+  [
+   "710869c2f44a",
+   "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "7c904431a48b",
+   "WITH __fts_rank AS MATERIALIZED (SELECT rowid AS id, bm25(products_fts, 10, 10, 10, 4, 3, 1, 1, 1) AS bm25_ran"
+  ],
+  [
+   "c97898ef36aa",
+   "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
+  ]
+ ],
+ "portal-catalog-products-search-q-three-words": [
+  [
+   "28332fef2ecf",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+  ],
+  [
+   "a0cb073da1b8",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_show_out_o"
+  ],
+  [
+   "710869c2f44a",
+   "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "53a1a6d233c3",
+   "WITH __fts_rank AS MATERIALIZED (SELECT rowid AS id, bm25(products_fts, 10, 10, 10, 4, 3, 1, 1, 1) AS bm25_ran"
+  ],
+  [
+   "c97898ef36aa",
+   "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
+  ],
+  [
+   "73b5555750d8",
+   "SELECT id, stock_quantity, low_stock_threshold, out_of_stock_threshold FROM products WHERE id IN (1000, 2000, "
+  ],
+  [
+   "e0cd16900bea",
+   "SELECT id FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
+  ],
+  [
+   "3bb2eac81cd9",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_stock_thre"
+  ],
+  [
+   "0496bd6245f1",
+   "SELECT product_id, branch_id, COALESCE(quantity, 0) AS quantity FROM branch_stock WHERE product_id IN (?1, ?2,"
+  ]
+ ],
+ "portal-catalog-products-search-q-three-words-past-end": [
+  [
+   "28332fef2ecf",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+  ],
+  [
+   "a0cb073da1b8",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_show_out_o"
+  ],
+  [
+   "710869c2f44a",
+   "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "53a1a6d233c3",
+   "WITH __fts_rank AS MATERIALIZED (SELECT rowid AS id, bm25(products_fts, 10, 10, 10, 4, 3, 1, 1, 1) AS bm25_ran"
+  ],
+  [
+   "c97898ef36aa",
+   "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
+  ]
+ ],
+ "portal-catalog-products-search-q-four-words": [
+  [
+   "28332fef2ecf",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+  ],
+  [
+   "a0cb073da1b8",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_show_out_o"
+  ],
+  [
+   "710869c2f44a",
+   "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "9a2faecac33b",
+   "WITH __fts_rank AS MATERIALIZED (SELECT rowid AS id, bm25(products_fts, 10, 10, 10, 4, 3, 1, 1, 1) AS bm25_ran"
+  ],
+  [
+   "c97898ef36aa",
+   "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
+  ],
+  [
+   "033bffc86217",
+   "SELECT id, stock_quantity, low_stock_threshold, out_of_stock_threshold FROM products WHERE id IN (2000, 2001, "
+  ],
+  [
+   "e0cd16900bea",
+   "SELECT id FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
+  ],
+  [
+   "3bb2eac81cd9",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_stock_thre"
+  ],
+  [
+   "1670c85597b6",
+   "SELECT product_id, branch_id, COALESCE(quantity, 0) AS quantity FROM branch_stock WHERE product_id IN (?1, ?2,"
+  ]
+ ],
+ "portal-catalog-products-search-q-four-words-past-end": [
+  [
+   "28332fef2ecf",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+  ],
+  [
+   "a0cb073da1b8",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_show_out_o"
+  ],
+  [
+   "710869c2f44a",
+   "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "9a2faecac33b",
+   "WITH __fts_rank AS MATERIALIZED (SELECT rowid AS id, bm25(products_fts, 10, 10, 10, 4, 3, 1, 1, 1) AS bm25_ran"
+  ],
+  [
+   "c97898ef36aa",
+   "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
   ]
  ]
 }
