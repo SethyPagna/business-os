@@ -923,7 +923,7 @@ export function buildHybridMatchClause(
       // their own, and this function's whole purpose is letting each word
       // in a group resolve via whichever branch actually works for it.
       const brandClause = word.length >= 2
-        ? buildCompactColumnMatchClause(word, 'p.brand_compact', params, `${paramPrefix}_${groupIndex}_${wordIndex}_brand`, true, productVisibilitySql)
+        ? buildBrandCompactLeaf(word, params, `${paramPrefix}_${groupIndex}_${wordIndex}_brand`, productVisibilitySql)
         : undefined
       if (word.length < 3) return brandClause ? `(${ftsClause} OR ${brandClause})` : `(${ftsClause})`
       const triParam = `${paramPrefix}_${groupIndex}_${wordIndex}_tri`
@@ -1028,21 +1028,24 @@ export function buildHybridMatchClause(
 // substring check against a long free-text name/description field is
 // what produces the "Self"/"Shelf" false-positive risk noted above, and
 // this fix doesn't extend that risk anywhere it doesn't already exist.
-// Bounded via the same LIMIT pattern buildShortWordFallbackClause already
-// established (SQLite can stop scanning brand once it has enough
-// candidate ids, so a catalog-wide compact-brand scan stays cheap and
-// bounded regardless of table size) -- see that function's own comment
-// for the real D1 CPU-limit incident this pattern exists to prevent.
-function buildCompactColumnMatchClause(
+// Exact, not capped: the distinct brand_compact values are walked through
+// their index (one MIN() seek per brand), the typed word is matched against
+// those values only, and the products of the matching values are read back
+// through the same index. The cost is the number of brands plus the number
+// of products that match, never a scan of every product per word.
+const BRAND_COMPACT_INDEX = 'idx_products_brand_compact'
+
+function buildBrandCompactLeaf(
   word: string,
-  columnExpr: string,
   params: Record<string, unknown>,
   paramKey: string,
-  alreadyNormalized = false,
-  productVisibilitySql = 'p.is_active = 1',
+  productVisibilitySql: string,
 ): string {
-  const match = buildBoundSubstringClause(word, [compactHaystackSql(columnExpr, alreadyNormalized)], params, paramKey)
-  return `p.id IN (SELECT id FROM products p WHERE ${productVisibilitySql} AND ${match} LIMIT 200)`
+  const match = buildBoundSubstringClause(word, [compactHaystackSql('v', true)], params, paramKey)
+  const nextBrand = (condition: string) => `(SELECT MIN(brand_compact) FROM products INDEXED BY ${BRAND_COMPACT_INDEX} WHERE ${condition})`
+  return `p.id IN (WITH RECURSIVE brand_walk(v) AS (SELECT ${nextBrand('brand_compact IS NOT NULL')} UNION ALL SELECT ${nextBrand('brand_compact > brand_walk.v')} FROM brand_walk WHERE brand_walk.v IS NOT NULL), `
+    + `brand_hit AS MATERIALIZED (SELECT v FROM brand_walk WHERE v IS NOT NULL AND ${match}) `
+    + `SELECT p.id FROM brand_hit CROSS JOIN products p INDEXED BY ${BRAND_COMPACT_INDEX} ON p.brand_compact = brand_hit.v WHERE ${productVisibilitySql})`
 }
 
 // Standalone top-level clause for the common single-word case (buildHybrid
@@ -1064,7 +1067,7 @@ export function buildCompactBrandMatchClause(
     .map((words) => words.filter((word) => word.length >= 2))
     .filter((words) => words.length > 0)
     .map((words) => {
-      const wordClauses = words.map((word) => buildCompactColumnMatchClause(word, 'p.brand_compact', params, `${paramKeyBase}_${idx++}`, true, productVisibilitySql))
+      const wordClauses = words.map((word) => buildBrandCompactLeaf(word, params, `${paramKeyBase}_${idx++}`, productVisibilitySql))
       return wordClauses.length > 1 ? `(${wordClauses.join(' AND ')})` : wordClauses[0]
     })
   if (!groupExprs.length) return undefined
