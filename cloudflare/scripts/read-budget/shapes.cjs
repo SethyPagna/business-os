@@ -206,6 +206,11 @@ function getEntries(ctx) {
     ['inventory-checks/products ic_simple stock sort', `/api/inventory-checks/products?branchId=1&sortBy=stock&sortDirection=desc&page=1&pageSize=20`, { switches: ['ic_simple'] }],
     ['inventory-checks/products ic_simple low stock', `/api/inventory-checks/products?branchId=1&stockState=low_stock&page=1&pageSize=20`, { switches: ['ic_simple'] }],
     ['inventory-checks/products ic_simple issues', `/api/inventory-checks/products?branchId=1&checkState=issue&page=1&pageSize=20`, { switches: ['ic_simple'] }],
+    // A page past the end is the same single statement as a valid page (the sentinel row carries the total and the summary). The last page with the summary is its valid twin: page 1 stops after 20 families on the name index, a deep page cannot.
+    ['inventory-checks/products ic_simple last page name with summary', `/api/inventory-checks/products?branchId=1&sortBy=name&sortDirection=asc&page=314&pageSize=20`, { switches: ['ic_simple'] }],
+    ['inventory-checks/products ic_simple past the end name', `/api/inventory-checks/products?branchId=1&sortBy=name&sortDirection=asc&page=999&pageSize=20`, { switches: ['ic_simple'] }],
+    ['inventory-checks/products ic_simple past the end stock sort', `/api/inventory-checks/products?branchId=1&sortBy=stock&sortDirection=desc&page=999&pageSize=20`, { switches: ['ic_simple'] }],
+    ['inventory-checks/products ic_simple past the end search', `/api/inventory-checks/products?branchId=1&query=serum&page=999&pageSize=20`, { switches: ['ic_simple'] }],
     // INV-A S4a: the wired Inventory Check list and overlay (switch ic_wired, set around the request only). The rows are the Products list for the scope from the shared reader.
     ['inventory-checks/list wired default', `/api/inventory-checks/list?branchId=1&page=1&pageSize=50`, { switches: ['ic_wired'] }],
     ['inventory-checks/list wired page step', `/api/inventory-checks/list?branchId=1&page=2&pageSize=50&summary=0`, { switches: ['ic_wired'] }],

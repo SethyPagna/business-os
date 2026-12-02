@@ -231,7 +231,10 @@ export interface FamilyPaginationOptions {
   // Opt-in family grouping: `keySql` is an expression over the `families` columns (family_num_sort, family_sort_value, ...) naming the group a family belongs to. When set, the same statement that
   // ranks the families also returns, for each page family, its group key and the group's whole-scope totals (families, member rows) and first/last rank, computed by window functions over every family
   // BEFORE the page filter, so a total never depends on the page. The result gains `groups` and every item a `group_key`. Omitted: every statement is the text it always was.
-  familyGroupSql?: { keySql: string }
+  // With seekPage, `groupSortSql` (an aggregate over a group's families, e.g. MAX(family_num_sort)) and `groupOrderSql` (their order, over the group's `__group_sort`) switch the statement to the
+  // group-row form: `families` is read once to count the groups and once for the page cut, and a group's first/last rank is a running sum over the group rows (at most one per check date or category,
+  // never one per family). It needs the ranking to run the groups in order without interleaving (the key is a monotone bucket of the ranking value). Without them the totals come from window functions.
+  familyGroupSql?: { keySql: string; groupSortSql?: string; groupOrderSql?: string }
 }
 
 /** One group as the grouped statement reports it: whole-scope totals and the first and last family rank of the group. */
@@ -335,7 +338,7 @@ function buildCtes(opts: Pick<FamilyPaginationOptions, 'selectColumns' | 'joinSq
   `
   return `
     WITH ${opts.rankCteSql ? `${opts.rankCteSql},` : ''}
-    matched AS ${(rankJoin && !opts.narrow) || (opts.familyGroupSql && opts.familyNumericSortSql) ? 'MATERIALIZED ' : ''}(
+    matched AS ${(rankJoin && !opts.narrow) || (opts.familyGroupSql && opts.familyNumericSortSql && !opts.cohortRows) ? 'MATERIALIZED ' : ''}(
       SELECT ${opts.narrow ? '' : `${opts.selectColumns},
              `}${opts.cohortRows ? 'p.family_key' : FAMILY_ROOT_KEY_SQL} AS __family_root_id,
              ${opts.cohortRows ? 'lower(trim(COALESCE(p.parent_name, p.name)))' : 'lower(trim(COALESCE(parent.name, p.name)))'} AS __family_name,
@@ -394,14 +397,18 @@ function buildSeekPageSql(opts: FamilyPaginationOptions, familyOrderSql: string,
   if ((opts.pastEndTotal || opts.railSql) && (opts.cohortRows || opts.familyAggregateSql || opts.rankByFirstAppearance)) throw new Error('pastEndTotal and railSql are not built for a cohort-ranked read (cohortRows, familyAggregateSql, rankByFirstAppearance)')
   const rankJoin = matchRankSql?.includes('__fts_rank.') ? 'LEFT JOIN __fts_rank ON __fts_rank.id = p.id' : ''
   // `matched` and `families` exactly as the default statement builds them; family_members is replaced by page_rows.
-  const ctes = buildCtes({ ...opts, familyMemberBaseWhereSql: undefined, inlineFamilies: true, narrow: true })
+  const groupRows = opts.familyGroupSql?.groupSortSql && opts.familyGroupSql.groupOrderSql ? opts.familyGroupSql : undefined
+  const ctes = buildCtes({ ...opts, familyMemberBaseWhereSql: undefined, inlineFamilies: !groupRows, narrow: true })
   const rowsWhere = familyMemberBaseWhereSql
     ? familyMemberBaseWhereSql
     : whereSql.replace(/^\s*WHERE\s+/i, '') || '1 = 1'
   const rowsJoins = familyMemberBaseWhereSql ? joinSql : `${joinSql}
       ${rankJoin}`
   // Grouped: the family ranks first (a nested select), then the group windows run over every family, and only then the page is cut.
-  const groupedFamilies = opts.familyGroupSql ? `SELECT * FROM (
+  const groupedFamilies = groupRows ? `SELECT f.*, g.__group_key, g.__group_families, g.__group_products, g.__group_last - g.__group_families + 1 AS __group_first, g.__group_last,
+             (SELECT SUM(__group_families) FROM grp) AS family_total
+      FROM (SELECT * FROM families ORDER BY ${familyOrderSql}, family_root_id ASC LIMIT @__familyPageSize OFFSET @__familyOffset) f
+      JOIN grpr g ON g.__group_key = (${groupRows.keySql})` : opts.familyGroupSql ? `SELECT * FROM (
         SELECT *, ${groupWindowsSql(opts.familyGroupSql.keySql, '__family_rank')},
                COUNT(*) OVER () AS family_total
         FROM (SELECT *, ROW_NUMBER() OVER (ORDER BY ${familyOrderSql}, family_root_id ASC) AS __family_rank FROM families)
@@ -436,8 +443,11 @@ function buildSeekPageSql(opts: FamilyPaginationOptions, familyOrderSql: string,
              ${opts.familyTotalSql ?? `(SELECT COUNT(DISTINCT family_key) FROM ${opts.cohortRows})`} AS family_total
       FROM page_rows GROUP BY __family_root_id
     )` : ''
+  const groupRowsCtes = groupRows ? `
+    grp AS MATERIALIZED (SELECT (${groupRows.keySql}) AS __group_key, COUNT(*) AS __group_families, SUM(__members) AS __group_products, ${groupRows.groupSortSql} AS __group_sort FROM families GROUP BY 1),
+    grpr AS MATERIALIZED (SELECT *, SUM(__group_families) OVER (ORDER BY ${groupRows.groupOrderSql}, __group_key ROWS UNBOUNDED PRECEDING) AS __group_last FROM grp),` : ''
   const withSql = `${ctes},${pastEnd ? `
-    ranked_families AS MATERIALIZED (SELECT *, COUNT(*) OVER () AS family_total FROM families),` : ''}
+    ranked_families AS MATERIALIZED (SELECT *, COUNT(*) OVER () AS family_total FROM families),` : ''}${groupRowsCtes}
     ${rankingSql}
     page_candidates AS MATERIALIZED (
       ${pageCandidatesSql(opts.parentSeek === true, familiesTable)}
@@ -537,9 +547,10 @@ export async function paginateProductFamilies<T = Record<string, unknown>>(
     const rail = typeof railJson === 'string'
       ? (JSON.parse(railJson) as Array<{ value: string; count: number }>).sort((a, b) => (a.value.codePointAt(0) ?? 0) - (b.value.codePointAt(0) ?? 0))
       : undefined
-    if (Number(rows[0]?.__past_end) === 1) rows = []
-    // An empty first page means no family at all; any later empty page only says the page is past the end.
-    if (!rows.length && page > 1 && total === 0) {
+    const answeredPastEnd = Number(rows[0]?.__past_end) === 1
+    if (answeredPastEnd) rows = []
+    // An empty first page means no family at all; any later empty page only says the page is past the end. A statement that answered the past-end page itself carries the total (also 0).
+    if (!rows.length && page > 1 && total === 0 && !answeredPastEnd) {
       const counted = await db.prepare(`${countCtes} SELECT COUNT(*) AS count FROM families`).get<{ count?: number }>(params)
       total = Number(counted?.count) || 0
     }
