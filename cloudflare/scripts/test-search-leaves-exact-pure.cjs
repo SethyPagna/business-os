@@ -19,7 +19,7 @@ const { raw } = world
 const compact = (value) => world.searchMatch.compactSearchText(value)
 const KHMER = String.fromCodePoint(0x179f, 0x17c1, 0x179a, 0x17c9, 0x17bc, 0x1798)
 
-const LEAVES = ['brand', 'short']
+const LEAVES = ['brand', 'short', 'partial']
 const BRAND_FAMILIES = 650
 const SHORT_FAMILIES = 700
 const PARTIAL_FAMILIES = 650

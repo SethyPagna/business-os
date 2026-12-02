@@ -1101,8 +1101,9 @@ export function buildCompactBrandMatchClause(
 // search already works via the exact paths above and never needs to pay
 // this extra scan; only a genuinely long typed query reaches this at all,
 // which is the rare case, not the common one (see this file's own header
-// on keeping the common case cheap). Bounded via the same LIMIT 200
-// pattern as every other fallback above for the same reason.
+// on keeping the common case cheap). Exact, not capped: the scan runs once
+// per statement and used to end in LIMIT 200 with no ORDER BY, which
+// dropped matches silently.
 export function buildPartialWordMatchClause(
   groups: readonly string[][],
   mode: 'AND' | 'OR' | string,
@@ -1124,7 +1125,7 @@ export function buildPartialWordMatchClause(
       const match = buildBoundSubstringClause(word, normalizedCols, params, key)
       return `(CASE WHEN (${match}) THEN 1 ELSE 0 END)`
     })
-    return `p.id IN (SELECT id FROM products p WHERE ${productVisibilitySql} AND (${hitTerms.join(' + ')}) >= ${threshold} LIMIT 200)`
+    return `p.id IN (SELECT id FROM products p WHERE ${productVisibilitySql} AND (${hitTerms.join(' + ')}) >= ${threshold})`
   })
   const joiner = mode === 'OR' ? ' OR ' : ' AND '
   return groupExprs.length > 1 ? groupExprs.map((expr) => `(${expr})`).join(joiner) : groupExprs[0]
