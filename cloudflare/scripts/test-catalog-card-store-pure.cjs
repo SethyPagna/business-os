@@ -236,6 +236,48 @@ async function finish(db, limits, start) {
     await finish(w.db, limits, T0 + 3000)
     wholeDiff(w.raw, F.MODES.hide.mode, 'after the mode changed under a stale visit')
 
+    // only the website's out level changes (3 -> 5) under a stale visit that is in the clear phase: the cursor and the mode are the same, so only the out-level comparison refuses it
+    const level5 = { hide: true, outLevel: 5 }
+    const setLevel5 = (raw) => { F.setMode(raw, 'hide_level3'); raw.exec("UPDATE settings SET value = '5' WHERE key = 'customer_portal_out_of_stock_threshold'") }
+    const clearOnly = tiny({ catalogCardClearRowsPerBatch: 3, d1QueriesPerInvocation: 7, catalogCardQueryReserve: 1, catalogCardFillWritesPerVisit: 1e9 })
+    w = F.openWorld('edge', 'hide_level3')
+    await F.fillToEnd(S, w.db, limits, T0, {})
+    await S.runCatalogCardFill(w.db, clearOnly, T0 + 500, { restart: true })
+    assert.deepEqual(readState(w.raw).cursor, { phase: 'clear', after: null }, 'the store is being cleared')
+    assert.ok(w.raw.prepare('SELECT COUNT(*) n FROM catalog_card_segments').get().n > 10, 'rows are left to clear')
+    const levelStale = await S.runCatalogCardFill(w.db, clearOnly, T0 + 1000, { afterRead: async () => {
+      setLevel5(w.raw)
+      await S.runCatalogCardFill(w.db, clearOnly, T0 + 2000)
+      snap = { dump: dumpText(w.raw), state: stateText(w.raw) }
+    } })
+    assert.equal(readState(w.raw).outLevel, 5, 'the winner started the refill for level 5')
+    assert.deepEqual(readState(w.raw).cursor, { phase: 'clear', after: null }, 'the winner is still clearing: only the out level differs from the stale visit gate')
+    assert.equal(levelStale.stopped, 'superseded')
+    assert.equal(levelStale.written, 0, 'the stale visit of level 3 cleared nothing')
+    assert.equal(dumpText(w.raw), snap.dump)
+    assert.equal(stateText(w.raw), snap.state)
+    await finish(w.db, limits, T0 + 3000)
+    wholeDiff(w.raw, level5, 'after the website out level changed under a stale visit')
+
+    // a stale visit in the clear phase while the winner has already written families: its deletes find the gate shut and take none of the winner's rows
+    w = F.openWorld('edge', 'hide')
+    await F.fillToEnd(S, w.db, limits, T0, {})
+    await S.runCatalogCardFill(w.db, clearOnly, T0 + 500, { restart: true })
+    const clearStale = await S.runCatalogCardFill(w.db, clearOnly, T0 + 1000, { afterRead: async () => {
+      for (let i = 0; i < 400; i += 1) {
+        await S.runCatalogCardFill(w.db, limits, T0 + 2000 + i)
+        const cursor = readState(w.raw).cursor
+        if (cursor && cursor.phase === 'names' && cursor.after) break
+      }
+      assert.equal(readState(w.raw).cursor.phase, 'names', 'the winner has reached the names phase')
+      snap = { dump: dumpText(w.raw), state: stateText(w.raw) }
+    } })
+    assert.equal(clearStale.stopped, 'superseded')
+    assert.equal(clearStale.written, 0, 'the stale clear deleted nothing')
+    assert.equal(dumpText(w.raw), snap.dump, 'no row the winner wrote was deleted')
+    await finish(w.db, limits, T0 + 100000)
+    wholeDiff(w.raw, w.mode, 'after a stale clear met a winner in the names phase')
+
     // two visits that alternate chunk by chunk to the end
     w = F.openWorld('portal', 'hide')
     await S.runCatalogCardFill(w.db, limits, T0, { restart: true })
