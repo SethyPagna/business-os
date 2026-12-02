@@ -58,8 +58,8 @@ function explainsPinned(lines, scoped, label) {
 }
 
 const QUERIES = [
-  // [query, branch scoped, expected per-product item lookups in the page statement (grouping by checked adds the grouping lookup, lastCheckedSql)]
-  [{ summary: '1' }, false, 2], [{ branchId: '1' }, true, 2], [{ branchId: '2', groupBy: 'checked' }, true, 3], [{ query: 'a', stockState: 'low_stock' }, false, 2],
+  // [query, branch scoped, expected per-product item lookups in the page statement, expected per-row seeks (grouping by checked reads its family date from the same packed item: one more seek text, for the page rows)]
+  [{ summary: '1' }, false, 2, 2], [{ branchId: '1' }, true, 2, 2], [{ branchId: '2', groupBy: 'checked' }, true, 2, 3], [{ query: 'a', stockState: 'low_stock' }, false, 2, 2],
 ]
 const FILTERS = ['in_check', 'ok', 'issue', 'not_checked']
 const FILTER_SEEKS = 2
@@ -69,14 +69,14 @@ async function verify(api, label, { throwOnFirst = true } = {}) {
     const { db } = buildWorld(4)
     if (stats) db.exec('ANALYZE') // scratch in-memory database only
     const mode = stats ? 'after ANALYZE' : 'with no statistics'
-    for (const [query, scoped, pageLookups] of QUERIES) {
+    for (const [query, scoped, pageLookups, seeks] of QUERIES) {
       const statements = await record(api, db, query)
       const summary = statements.find(statement => statement.sql.includes('AS total_variants'))
       assert.ok(summary, 'the summary statement is sent on page 1')
       const page = statements.find(statement => statement.sql.includes('LIMIT 501') && statement.sql.includes('__page AS MATERIALIZED'))
       assert.equal(page, summary, 'the page statement carries the summary (f29b4)')
       const found = explainsPinned(plan(db, page.sql, page.params), scoped, `${label} page+summary ${JSON.stringify(query)} ${mode}`)
-      assert.deepEqual(found, { page: pageLookups, open: 1, seek: 2 }, 'the summary: one open list, one seek per cohort row and one per open product, and the page rows lookups (latest, open_check)')
+      assert.deepEqual(found, { page: pageLookups, open: 1, seek: seeks }, 'the summary: one open list, one seek per cohort row and one per open product, and the page rows lookups (latest, open_check)')
     }
     for (const state of FILTERS) for (const branchId of [undefined, '1']) {
       const query = { checkState: state, summary: '0', ...(branchId ? { branchId } : {}) }

@@ -87,12 +87,17 @@ function extend(db) {
 }
 
 const NOTHING = 'nosuchproductzz'
+// Every grouping the list offers x every filter the old reader accepts with it (a sort is refused beside groupBy); the stock filters need the stock grant.
+const GROUPINGS = ['checked', 'category']
+const GROUPED_FILTERS = [{}, { checkState: 'ok' }, { checkState: 'issue' }, { checkState: 'not_checked' }, { checkState: 'in_check' }, { category: 'Skin' }, { query: 'serum' }, { query: NOTHING }]
+const GROUPED_STOCK_FILTERS = [{ stockState: 'low_stock' }, { stockState: 'in_stock' }, { stockState: 'out_of_stock' }, { stockState: 'in_stock', checkState: 'ok' }, { stockState: 'low_stock', query: 'serum' }]
 const SHAPES = []
 for (const [user, org] of [[admin, 1], [counter, 2], [noStock, 1]]) {
   for (const branch of user === admin ? [null, 1, 2] : [null, 1]) {
     const base = branch === null ? {} : { branchId: String(branch) }
     const queries = [{}, { sortDirection: 'desc' }, { query: 'serum' }, { checkState: 'issue' }, { checkState: 'not_checked' }, { checkState: 'in_check' }, { checkState: 'ok' },
-      { groupBy: 'checked' }, { groupBy: 'category' }, { groupBy: 'checked', checkState: 'issue' }, { groupBy: 'category', query: 'serum' }, { category: 'Skin' }, { query: NOTHING }, { query: NOTHING, groupBy: 'checked' }, { checkState: 'issue', category: 'No such category' }]
+      { groupBy: 'checked' }, { groupBy: 'category' }, { groupBy: 'checked', checkState: 'issue' }, { groupBy: 'category', query: 'serum' }, { category: 'Skin' }, { query: NOTHING }, { query: NOTHING, groupBy: 'checked' }, { checkState: 'issue', category: 'No such category' }, ...GROUPINGS.flatMap(groupBy => GROUPED_FILTERS.map(filter => ({ groupBy, ...filter })))]
+    if (user !== noStock) queries.push(...GROUPINGS.flatMap(groupBy => GROUPED_STOCK_FILTERS.map(filter => ({ groupBy, ...filter }))))
     // The stock sort and the stock filters rank over the stock ledger; the reader only reads the cohort the same way.
     if (user !== noStock) queries.push({ sortBy: 'stock', sortDirection: 'desc' }, { sortBy: 'stock', sortDirection: 'asc' }, { stockState: 'low_stock' }, { stockState: 'in_stock', checkState: 'ok' }, { stockState: 'out_of_stock' }, { groupBy: 'checked', stockState: 'low_stock' }, { sortBy: 'stock', sortDirection: 'desc', query: NOTHING }, { stockState: 'low_stock', query: NOTHING })
     for (const query of queries) SHAPES.push({ user, org, query: { ...base, ...query, pageSize: '3' } })
@@ -139,10 +144,10 @@ const read = (api, db, shape, page, summary) => api.readInventoryCheckProductsSi
   { lowStock, check: { organizationId: shape.org, viewerId: shape.user.id, canSeeStaffIdentity: () => true, ...shape.sessionId ? { sessionId: shape.sessionId } : {} } })
 const settle = promise => promise.then(value => ({ value }), error => ({ error: { status: error.status, code: error.code, message: String(error.message) } }))
 
-async function firstDifference(api, reference, seeds, shapes = SHAPES) {
+async function firstDifference(api, reference, seeds, shapes = SHAPES, worldOf = world) {
   let compared = 0
   for (const seed of seeds) {
-    const { db } = world(seed)
+    const { db } = worldOf(seed)
     for (const shape of shapes) {
       // The owner's plain-stock rule also moves an in-session list that ranks by stock with no branch: it is read against the twin (see byPlainStock).
       const referenceDb = shape.sessionId && byPlainStock(shape) ? twin(seed).db : db
@@ -235,6 +240,25 @@ async function main() {
     assert.equal(typeof result, 'number', `first difference: ${result}`)
     assert.ok(result > 1000, `${result} comparisons`)
     console.log(`  ${result} full responses compared`)
+  })
+
+  // With exactly one branch active and none chosen, the "Last checked" group follows that branch while the status and the summary counts still use every branch.
+  const soleWorlds = new Map()
+  const soleWorld = seed => { if (!soleWorlds.has(seed)) { const w = buildWorld(seed); extend(w.db); w.db.exec('UPDATE branches SET is_active=0 WHERE id<>1')
+    // A header with no child is a row of the list that is not a product: a group counts its products without it (added here, not in the shared worlds, so the page boundaries of the others stay).
+    w.db.exec("INSERT INTO system_flags(key,value) SELECT 'stock_transaction_permit',value FROM system_flags WHERE key='stock_schema_epoch'")
+    w.db.prepare('INSERT INTO products(id,name,stock_quantity,parent_id,is_group,brand,brands,category,categories,unit,is_active) VALUES(901,?,4,NULL,1,?,?,?,?,?,1)').run('Childless header', 'B', 'B', 'Skin', 'Skin', 'pcs')
+    w.db.prepare('INSERT INTO branch_stock(product_id,branch_id,quantity) VALUES(901,1,4)').run()
+    w.db.exec("DELETE FROM system_flags WHERE key='stock_transaction_permit'")
+    soleWorlds.set(seed, w) } return soleWorlds.get(seed) }
+  const SOLE_SHAPES = SHAPES.filter(shape => shape.user === admin && !shape.query.branchId && !byPlainStock(shape))
+  await check('one active branch and no branch chosen: every list equals the reference', async () => {
+    const result = await firstDifference(real, reference, SEEDS, SOLE_SHAPES, soleWorld)
+    assert.equal(typeof result, 'number', `first difference: ${result}`)
+    assert.ok(result > 300, `${result} comparisons`)
+    const { db } = soleWorld(1)
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM branches WHERE is_active=1').get().n, 1)
+    console.log(`  ${result} responses compared on a one-branch world`)
   })
 
   await check('in-session requests: new equals old for every session kind, filter, branch and page', async () => {
@@ -361,6 +385,37 @@ async function main() {
       let caught = false
       try { caught = typeof await firstDifference(api, reference, [2], ADMIN_SHAPES) !== 'number'; if (!caught) await emptyPages(api) } catch { caught = true }
       if (!caught) survived.push(id)
+    }
+    assert.deepEqual(survived, [], `mutants that survived: ${survived.join(', ')}`)
+  })
+  const GROUPED_MUTANTS = {
+    // A group's totals are counted from the rows of the page instead of every family of the scope.
+    G1: ['familyPagination.ts', 'if (!groups.has(key)) groups.set(key, { key, families: Number(row.__group_families),', 'groups.set(key, { key, families: (groups.get(key)?.families ?? 0) + 1,'],
+    // The checked groups are ordered oldest first, the category groups last to first (by key, not in the family ranking).
+    G2: ['inventoryCheckGrouping.ts', "rankingOrder: '(family_num_sort IS NULL) ASC,family_num_sort DESC,family_name ASC'", "rankingOrder: '(family_num_sort IS NULL) ASC,family_num_sort ASC,family_name ASC'"],
+    G3: ['inventoryCheckGrouping.ts', "rankingOrder: '(family_sort_value IS NULL) ASC,family_sort_value ASC,family_name ASC'", "rankingOrder: '(family_sort_value IS NULL) ASC,family_sort_value DESC,family_name ASC'"],
+    // The family's date is its oldest finished item, not its newest.
+    G5: ['inventoryCheckProducts.ts', "ORDER BY i.updated_at DESC,i.session_id DESC LIMIT 1)`\nconst LATEST_PACKED_SQL", "ORDER BY i.updated_at ASC,i.session_id ASC LIMIT 1)`\nconst LATEST_PACKED_SQL"],
+    // The group totals count a family's rows, not the family once (the page rows carry the group columns of their family).
+    G6: ['familyPagination.ts', 'COUNT(*) AS __group_families, SUM(__members)', 'COUNT(*) + 1 AS __group_families, SUM(__members)'],
+  }
+  const SOLE_MUTANTS = {
+    // A header row (the world holds one with no child) counts as a product of its group.
+    G4: ['familyPagination.ts', '(CASE WHEN COALESCE(p.is_group, 0) = 1 THEN 0 ELSE 1 END) AS __member', '1 AS __member'],
+    // The date ignores the one active branch and reads every branch's newest item.
+    G7: ['inventoryCheckGrouping.ts', "CASE WHEN ${SOLE_ACTIVE_BRANCH_SQL} IS NOT NULL THEN NULLIF(substr(p.__lcs,2),'')", "CASE WHEN 0 THEN NULLIF(substr(p.__lcs,2),'')"],
+    // The sole branch's item is read without the branch (the index seek loses its branch term).
+    G8: ['inventoryCheckProducts.ts', "` AND i.branch_id=${SOLE_ACTIVE_BRANCH_SQL}`)} END`", "'')} END`"],
+  }
+  await check('mutants G1-G8 (the grouped lists) are each caught', async () => {
+    const survived = []
+    for (const [id, [file, from, to]] of Object.entries(GROUPED_MUTANTS)) {
+      const api = await bundleMutated('inventoryCheckProducts.ts', { [file]: [[from, to]] })
+      if (typeof await firstDifference(api, reference, [2], ADMIN_SHAPES.filter(shape => shape.query.groupBy)) === 'number') survived.push(id)
+    }
+    for (const [id, [file, from, to]] of Object.entries(SOLE_MUTANTS)) {
+      const api = await bundleMutated('inventoryCheckProducts.ts', { [file]: [[from, to]] })
+      if (typeof await firstDifference(api, reference, SEEDS, SOLE_SHAPES.filter(shape => shape.query.groupBy), soleWorld) === 'number') survived.push(id)
     }
     assert.deepEqual(survived, [], `mutants that survived: ${survived.join(', ')}`)
   })

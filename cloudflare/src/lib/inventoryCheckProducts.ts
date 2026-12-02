@@ -2,7 +2,7 @@ import type { BindParams, D1Compat } from './db'
 import { getInventoryCheckAccess, InventoryCheckQueryError, projectInventoryCheckProduct, validateInventoryCheckQuery, type InventoryCheckAccess } from './inventoryCheckAccess'
 import { buildInventoryCheckStockQuery, readInventoryCheckStock } from './inventoryCheckStock'
 import { FAMILY_ROOT_KEY_SQL, intraFamilyNameBarcodeSql, paginateProductFamilies } from './familyPagination'
-import { buildGroupingBlock, groupingPlan, isInventoryCheckGrouping } from './inventoryCheckGrouping'
+import { buildGroupingBlock, groupingPlan, isInventoryCheckGrouping, SOLE_ACTIVE_BRANCH_SQL } from './inventoryCheckGrouping'
 import { buildProductSalesLedgerSql } from './productSalesLedger'
 import { identifiedCustomerExpr, recognizedExpr } from './salesAnalytics'
 import { continuousReadWindowSql, parseContinuousReadWindow } from './continuousReadWindow'
@@ -81,7 +81,9 @@ const latestSeekSql = (alias: string, hint: string, branchTerm: string) => `(SEL
 const LATEST_PACKED_SQL = (alias: string, branchScoped: boolean) => branchScoped
   ? latestSeekSql(alias, 'INDEXED BY inventory_check_items_done_pb', ' AND i.branch_id=@branchId')
   : latestSeekSql(alias, 'INDEXED BY inventory_check_items_done_p', '')
-const NOT_IN_OPEN_SQL = 'p.id NOT IN (SELECT product_id FROM __open)'
+// The groupBy=checked date with no branch named and one branch active follows that branch (see lastCheckedSql): one more seek, taken only when the sole branch exists.
+const SOLE_BRANCH_PACKED_SQL = (alias: string) => `CASE WHEN ${SOLE_ACTIVE_BRANCH_SQL} IS NOT NULL THEN ${latestSeekSql(alias, 'INDEXED BY inventory_check_items_done_pb', ` AND i.branch_id=${SOLE_ACTIVE_BRANCH_SQL}`)} END`
+const NOT_IN_OPEN_SQL ='p.id NOT IN (SELECT product_id FROM __open)'
 
 /** The condition of the checkState filter: `inner` runs on the cohort row, `outer` on its packed latest item (`__lk`), so the seek runs once per row. */
 function checkStateCondition(state: string, simple: InventoryCheckSimpleScope, params: Record<string, unknown>): { inner?: string; outer?: string } {
@@ -215,7 +217,8 @@ function population(rawQuery: Record<string, unknown>, access: InventoryCheckAcc
   const checkFacts = simple !== undefined && !simple.sessionId
   // `counts` = the summary's check counts are wanted: the cohort then carries __lk for every row, and __open is built. A checkState filter on __lk wraps the select with LIMIT -1 so the seek runs once per row (a plain WHERE would be flattened into a second seek).
   const cohortSelect = (from: string, rowConditions: string[], counts: boolean) => {
-    const select = `SELECT ${checkFacts && (outerConditions.length > 0 || counts) ? `p.*,${LATEST_PACKED_SQL('p', branchId !== undefined)} AS __lk` : '*'} FROM ${from} p WHERE ${rowConditions.join(' AND ')}`
+    const lastChecked = checkFacts && query.groupBy === 'checked'
+    const select = `SELECT ${checkFacts && (outerConditions.length > 0 || counts || lastChecked) ? `p.*,${LATEST_PACKED_SQL('p', branchId !== undefined)} AS __lk${lastChecked && branchId === undefined ? `,${SOLE_BRANCH_PACKED_SQL('p')} AS __lcs` : ''}` : '*'} FROM ${from} p WHERE ${rowConditions.join(' AND ')}`
     return outerConditions.length > 0 ? `SELECT * FROM (${select} LIMIT -1) p WHERE ${outerConditions.join(' AND ')}` : select
   }
   const ctes = (withStock: boolean, counts = false) => `${checkFacts && (counts || query.checkState) ? OPEN_CHECK_CTE_SQL(branchId !== undefined) : ''}${kidsCte}${withStock && !simple ? `stock AS (${stock.rowsSql}), ` : ''}base AS (${baseSelect('products p', leafOnly, `${kidsJoin}${withStock && !simple ? ' LEFT JOIN stock ON stock.product_id=p.id' : ''}`, withStock)}), cohort AS MATERIALIZED (${cohortSelect('base', [...conditions, ...withStock ? stockConditions : []], counts)}),
@@ -453,7 +456,7 @@ export async function readInventoryCheckProductsSimple(db: Pick<D1Compat, 'batch
   // groupBy (validated: never with a sort): the grouping defines the order, and the paginator returns each page family's group with the group's whole-scope totals.
   const by = isInventoryCheckGrouping(plan.query.groupBy) ? plan.query.groupBy : undefined
   if (by && inSession) invalid('groupBy')
-  const grouped = by ? groupingPlan(by, plan.branchId !== undefined, 'p') : undefined
+  const grouped = by ? groupingPlan(by, plan.branchId !== undefined, 'p', true) : undefined
   const familyOrder = (name: string, number: string) => byStock ? `(${number} IS NULL) ASC,${number} ${direction},${name} ASC` : `${name} ${direction}`
   const rankWithStock = plan.stockFiltered || byStock
   const wantFacets = plan.query.summary !== '0'
@@ -493,7 +496,7 @@ export async function readInventoryCheckProductsSimple(db: Pick<D1Compat, 'batch
         if (wantFacets && rows.length) { for (const name of summaryNames) summary[name] = rows[0][SUMMARY_PREFIX + name] }
         if (rows.length && Number(rows[0].__sentinel) === 1) return [{ __family_total: rows[0].__sentinel_total, __past_end: 1 }]
         for (const row of rows) for (const key of Object.keys(row)) {
-          if (key.startsWith(SUMMARY_PREFIX) || key === '__lk' || key === '__sentinel' || key === '__sentinel_total') delete row[key]
+          if (key.startsWith(SUMMARY_PREFIX) || key === '__lk' || key === '__lcs' || key === '__sentinel' || key === '__sentinel_total') delete row[key]
           else if (pageStock && key.startsWith(PAGE_STOCK_PREFIX)) { row[key.slice(PAGE_STOCK_PREFIX.length)] = row[key]; delete row[key] }
         }
         return rows
@@ -514,7 +517,7 @@ export async function readInventoryCheckProductsSimple(db: Pick<D1Compat, 'batch
       : `${plan.ctes(false, wantCounts)}, product_metrics AS ${grouped?.materialized ? 'MATERIALIZED ' : ''}(${grouped ? grouped.productMetricsSql : 'SELECT * FROM cohort'}), family_metrics AS (SELECT DISTINCT family_key FROM cohort)${wantFacets ? `, ${aggCtes}` : ''}`,
     familyTotalSql: wantFacets ? '(SELECT families FROM __agg)' : undefined,
     // `p` is the cohort row itself (cohortRows): the ranking and the page rows read the cohort the statement already built, not the catalogue again.
-    cohortRows: 'cohort', cohortRowsFromIds: grouped ? undefined : plan.rowsFromIds, rankByFirstAppearance: byStock || grouped ? undefined : direction === 'DESC' ? 'DESC' : 'ASC', selectColumns: 'p.*', joinSql: '', whereSql: 'WHERE 1=1',
+    cohortRows: 'cohort', cohortRowsFromIds: plan.rowsFromIds,rankByFirstAppearance: byStock || grouped ? undefined : direction === 'DESC' ? 'DESC' : 'ASC', selectColumns: 'p.*', joinSql: '', whereSql: 'WHERE 1=1',
     // A stock sort ranks the families by the sum of their rows' plain stock in one pass over the cohort (a family with a row of no figure sorts last: that arm cannot fire for the plain figure, which is never NULL).
     familyAggregateSql: byStock ? 'SELECT p.family_key AS family_root_id,MIN(lower(trim(COALESCE(p.parent_name,p.name)))) AS family_name,CASE WHEN COUNT(p.__quantity)=COUNT(*) THEN SUM(p.__quantity) END AS family_num_sort FROM cohort p GROUP BY p.family_key' : undefined,
     params: plan.params, page: plan.page, pageSize: plan.pageSize,
