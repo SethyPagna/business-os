@@ -91,6 +91,9 @@ export interface ProductSearchQueryOptions {
   // order (see parseRankedIds). When present the typed text is not matched
   // again here; these ids become the match set and their order the rank.
   rankedIds?: RankedIds
+  // A search no id source reproduces (a word the hybrid, short-word or partial-word term reads) gets a candidate list that evaluates the predicate ONCE per statement (ProductSearchCandidates.cteSql) instead of the
+  // predicate form's one scan per use. Off, such a search has no candidate list and the statement text is the one it always was.
+  sharedCandidateList?: boolean
 }
 
 // ---- ranked ids (G37 phase 1) ------------------------------------------
@@ -232,22 +235,33 @@ export interface ProductSearchQuery {
 //                  that source (the other sources skip the ids the FTS term matches: skippingFtsIds), so it is probed once and its row carries its bm25 whatever the sign. The rows that
 //                  remain duplicated (two non-FTS sources naming one product) all carry r NULL, which ranks 0 in every one of them.
 //   matchRankSql   matchRankSql with the bm25 read from __cand.r instead of the rank CTE: exactly the CTE's LEFT JOIN value (the product's one FTS row, or 0 without one).
+//   cteSql         CTE definitions the idsSql reads, to be put first in the statement's WITH (a list too costly to rebuild per read: computed once, then read by name).
+//   memberWhereSql the term that stands for the search in the family-member read (the page rows): membership of the same list.
 export interface ProductSearchCandidates {
   idsSql: string
   matchRankSql?: string
+  cteSql?: string
+  memberWhereSql?: string
 }
 // The alias the candidate list is given in the statement (lib/familyPagination.ts spells the same name; scripts/test-products-search-candidates-pure.cjs pins both).
 export const PRODUCT_SEARCH_CANDIDATE_ALIAS = '__cand'
+const PRODUCT_SEARCH_SHARED_CANDIDATES = '__search_cand'
 
 // The candidate form of a search read, or undefined when the statement must keep the predicate form: the search has no candidate list, the WHERE does not carry the search term exactly
 // once (the term is replaced by 1 = 1, so anything else would change the match set), or the rank the list carries is not present exactly when the predicate form's is (the family order is
 // built from that fact). Shared by the admin product search and the public catalogue.
-export function searchCandidateRead(filters: { candidates?: ProductSearchCandidates; searchWhereClause?: string; matchRankSql?: string }, where: readonly string[]): { idsSql: string; matchRankSql?: string; where: string[] } | undefined {
+export function searchCandidateRead(filters: { candidates?: ProductSearchCandidates; searchWhereClause?: string; matchRankSql?: string }, where: readonly string[]): { idsSql: string; matchRankSql?: string; where: string[]; cteSql?: string; memberWhere: string[] } | undefined {
   const { candidates, searchWhereClause } = filters
   if (!candidates || !searchWhereClause) return undefined
   if (where.filter((term) => term === searchWhereClause).length !== 1) return undefined
   if (Boolean(candidates.matchRankSql) !== Boolean(filters.matchRankSql)) return undefined
-  return { idsSql: candidates.idsSql, matchRankSql: candidates.matchRankSql, where: where.map((term) => (term === searchWhereClause ? '1 = 1' : term)) }
+  return {
+    idsSql: candidates.idsSql,
+    matchRankSql: candidates.matchRankSql,
+    where: where.map((term) => (term === searchWhereClause ? '1 = 1' : term)),
+    cteSql: candidates.cteSql,
+    memberWhere: candidates.memberWhereSql ? where.map((term) => (term === searchWhereClause ? candidates.memberWhereSql as string : term)) : [...where],
+  }
 }
 
 // Relevance tier constants, exported so tests can assert the contract by
@@ -520,13 +534,24 @@ function buildProductSearchQueryFromGroups(
     candidateRankSql = candidateRankSql ? `(${barcodeRank} + ${candidateRankSql})` : barcodeRank
   }
 
+  const whereClause = matchClauses.length > 1 ? `(${matchClauses.join(' OR ')})` : matchClauses[0]
+  // The predicate itself, evaluated once over the catalogue: the same text and the same unordered LIMITs as the predicate form, so the same ids; the bm25 is the rank CTE's own.
+  const sharedCandidates: ProductSearchCandidates | undefined = unsourced && !titleOnly && options.sharedCandidateList
+    ? {
+      idsSql: `SELECT id, r FROM ${PRODUCT_SEARCH_SHARED_CANDIDATES}`,
+      matchRankSql: candidateRankSql,
+      cteSql: [rankCteSql, `${PRODUCT_SEARCH_SHARED_CANDIDATES} AS MATERIALIZED (SELECT p.id AS id, ${rankCteSql ? `${FTS_RANK_CTE_NAME}.bm25_rank` : 'NULL'} AS r FROM products p${rankCteSql ? ` LEFT JOIN ${FTS_RANK_CTE_NAME} ON ${FTS_RANK_CTE_NAME}.id = p.id` : ''} WHERE ${whereClause})`].filter(Boolean).join(',\n    '),
+      memberWhereSql: `p.id IN (SELECT id FROM ${PRODUCT_SEARCH_SHARED_CANDIDATES})`,
+    }
+    : undefined
+
   return {
     hasSearchTerm: true,
     titleOnly,
-    whereClause: matchClauses.length > 1 ? `(${matchClauses.join(' OR ')})` : matchClauses[0],
+    whereClause,
     matchRankSql,
     // A title-only search has no catch-all to avoid, and its two sources overlap on nearly every hit: the predicate form already reads each id once (measured: the candidate form read more).
-    candidates: unsourced || titleOnly ? undefined : { idsSql: unionAllCandidates(sources), matchRankSql: candidateRankSql },
+    candidates: unsourced || titleOnly ? sharedCandidates : { idsSql: unionAllCandidates(sources), matchRankSql: candidateRankSql },
     rankCteSql,
     matchTierSql: buildMatchTierSql(rawSearchText, params, {
       prefix, nameNormalizedColumn, nameColumn, barcodeColumn, includeBarcodeTier: !titleOnly,

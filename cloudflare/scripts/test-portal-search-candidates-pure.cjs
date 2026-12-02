@@ -47,7 +47,9 @@ world.seedStockFixture(() => {
   add('Promoted Serum Booster', { disc: 1 })
   add('Upc Lipstick Serum', { barcode: '012345000065' })
   add('Glow Rose Serum Duo'); add('Glow Rose Serum Duo', { brand: 'Zed Brand' }); add('Cream Serum Pair', { brand: 'GlowCo' })
+  for (let i = 0; i < 260; i += 1) add(`Bulk Pack ${i}${i % 3 === 0 ? ' Gleam' : ''}`, { brand: 'Brandx Co' })
   raw.exec("UPDATE products SET name_key = lower(trim(name)) WHERE COALESCE(name_key, '') = ''")
+  raw.exec("UPDATE products SET brand_compact = lower(replace(trim(brand), ' ', '')) WHERE brand_compact IS NULL")
 })
 const ACTIVE = raw.prepare('SELECT COUNT(*) AS n FROM products WHERE is_active = 1').get().n
 assert.ok(ACTIVE > 100, `fixture has ${ACTIVE} active products`)
@@ -58,7 +60,16 @@ const OLD = [
   { file: 'routes/portal.ts', from: 'pastEndTotal: true,', to: '' },
 ]
 const MUTANTS = {
-  'a family keeps its non-matching rows (member rule = the search-free WHERE)': [{ file: 'routes/portal.ts', from: "familyMemberBaseWhereSql: where.join(' AND ')", to: "familyMemberBaseWhereSql: candidateRead.where.join(' AND ')" }],
+  'a family keeps its non-matching rows (member rule = the search-free WHERE)': [{ file: 'routes/portal.ts', from: "familyMemberBaseWhereSql: candidateRead.memberWhere.join(' AND ')", to: "familyMemberBaseWhereSql: candidateRead.where.join(' AND ')" }],
+  'the shared list joins its words by OR (union) instead of AND': [{ file: 'lib/productSearchQuery.ts', from: 'WHERE ${whereClause})`]', to: 'WHERE ${whereClause.split(" AND ").join(" OR ")})`]' }],
+  'the shared list is every product (page and rail not restricted to the candidates)': [{ file: 'lib/productSearchQuery.ts', from: 'idsSql: `SELECT id, r FROM ${PRODUCT_SEARCH_SHARED_CANDIDATES}`', to: 'idsSql: `SELECT id, NULL AS r FROM products`' }],
+  'the page rows admit a family member the list does not name (member term = 1 = 1)': [{ file: 'lib/productSearchQuery.ts', from: 'memberWhereSql: `p.id IN (SELECT id FROM ${PRODUCT_SEARCH_SHARED_CANDIDATES})`', to: 'memberWhereSql: `1 = 1`' }],
+  'the brand leaf cap moved (200 -> 150)': [{ file: 'lib/searchMatch.ts', from: 'AND ${match} LIMIT 200)', to: 'AND ${match} LIMIT 150)' }],
+  'the brand leaf cap reordered (ORDER BY id DESC before the LIMIT)': [{ file: 'lib/searchMatch.ts', from: 'AND ${match} LIMIT 200)', to: 'AND ${match} ORDER BY p.id DESC LIMIT 200)' }],
+  'the rail inside the page statement counts one per letter': [{ file: 'lib/familyPagination.ts', from: "json_object('value', value, 'count', count)", to: "json_object('value', value, 'count', 1)" }],
+  'an empty page is taken to carry an empty rail even under a letter filter': [{ file: 'routes/portal.ts', from: "&& !postFilterClauses.length && where.join(' AND ') === initialsWhere.join(' AND ')", to: '' }],
+  'the rail in the page statement reads a list of its own (every product)': [{ file: 'routes/portal.ts', from: "FROM ${initialsCandidates ? `(${initialsCandidates.idsSql}) ${PRODUCT_SEARCH_CANDIDATE_ALIAS} CROSS JOIN", to: "FROM ${initialsCandidates ? `(SELECT id, NULL AS r FROM products) ${PRODUCT_SEARCH_CANDIDATE_ALIAS} CROSS JOIN" }],
+  'the bm25 rank taken from a different full-text query': [{ file: 'lib/productSearchQuery.ts', from: 'bm25_rank FROM products_fts WHERE products_fts MATCH @${prefix}ftsQuery)`', to: "bm25_rank FROM products_fts WHERE products_fts MATCH 'serum')`" }],
   'the ranking loses the bm25 rank': [{ file: 'routes/portal.ts', from: 'matchRankSql: candidateRead ? candidateRead.matchRankSql : filters.matchRankSql', to: 'matchRankSql: candidateRead ? "0" : filters.matchRankSql' }],
   'the candidate ranking drops the stock and brand filters': [{ file: 'routes/portal.ts', from: "whereSql: candidateRead ? `WHERE ${candidateRead.where.join(' AND ')}` : whereSql", to: "whereSql: candidateRead ? 'WHERE p.is_active = 1' : whereSql" }],
   'the past-end flag ignored (the first family leaks as a page row)': [{ file: 'lib/familyPagination.ts', from: 'if (Number(rows[0]?.__past_end) === 1) rows = []', to: '' }],
@@ -130,7 +141,35 @@ const QUERIES = {
   page_size_1: '?q=serum&page=3&pageSize=1',
   upc_e_eight_digits: '?q=01234565&page=1&pageSize=20',
 }
-const NO_CANDIDATE_FORM = new Set(['hybrid_word_and_code', 'mega_serum_two_words', 'glow_serum_two_words', 'short_word', 'browse', 'browse_brand'])
+const NO_CANDIDATE_FORM = new Set(['browse', 'browse_brand'])
+
+// Searches of two or more words (and a short word): no id source reproduces their predicate, so the route computes the matching ids once per statement (__search_cand) and the page ranking, the
+// page rows and the facet rail read that list. Each base is sent across the sorts, views, stock settings, filters and pages below (the last and the one past it are added from the old form's total).
+const MULTI_BASES = {
+  two: 'glow serum', three: 'glow rose item', three_exact: 'glow rose serum', four: 'glow rose item 1', four_exact: 'glow rose serum duo', comma: 'glow serum,rose duo', comma_words: 'serum,glow rose', khmer: `${KH_SERUM} calm`,
+  digits: 'item 12', barcode_among: 'serum 8850005000002', nothing: 'serum zzzqqqq', repeated: 'serum serum', brand_over_200: 'brandx gleam', brand_over_200_flipped: 'gleam brandx', short: 'gl ro',
+  brand_two_words: 'brandx pack', code_and_word: 'plain zebra',
+}
+const MULTI_SUFFIXES = {
+  p1: '&page=1&pageSize=24', p2: '&page=2&pageSize=5', p3: '&page=3&pageSize=5', past: '&page=99&pageSize=5', far: '&page=9999&pageSize=5',
+  name_desc: '&page=1&pageSize=10&sort=name_desc', price_asc: '&page=1&pageSize=10&sort=price_asc', price_desc: '&page=1&pageSize=10&sort=price_desc',
+  view_brand: '&view=brand&sort=featured&page=1&pageSize=10', view_category: '&view=category&page=1&pageSize=10', view_all: '&view=all&sort=name_asc&page=1&pageSize=10',
+  stock_out: '&stockState=out_of_stock&page=1&pageSize=10', branch_two: '&branchId=2&stockState=in_stock&page=1&pageSize=10', initial_z: '&initial=Z&page=1&pageSize=10', initial_q: '&initial=Q&page=1&pageSize=10', promo: '&promo=promoted&page=1&pageSize=10', brand_filter: '&brand=glowco&page=1&pageSize=10',
+}
+for (const [base, text] of Object.entries(MULTI_BASES)) {
+  for (const [suffix, qs] of Object.entries(MULTI_SUFFIXES)) QUERIES[`multi_${base}_${suffix}`] = `?q=${encodeURIComponent(text)}${qs}`
+  QUERIES[`multi_${base}_size5`] = `?q=${encodeURIComponent(text)}&page=1&pageSize=5`
+}
+const lastPageQueries = (probe) => {
+  const out = {}
+  for (const base of Object.keys(MULTI_BASES)) {
+    const pages = probe[`default/multi_${base}_size5`].body.totalPages || 1
+    const text = encodeURIComponent(MULTI_BASES[base])
+    out[`multi_${base}_last`] = `?q=${text}&page=${pages}&pageSize=5`
+    out[`multi_${base}_last_plus_one`] = `?q=${text}&page=${pages + 1}&pageSize=5`
+  }
+  return out
+}
 
 const SETTINGS = {
   default: [],
@@ -138,16 +177,16 @@ const SETTINGS = {
   stock_status_off: [['customer_portal_show_stock_status', '0']],
 }
 
-async function runAll(patches) {
+async function runAll(patches, queries = QUERIES, settings = SETTINGS) {
   const out = {}
-  for (const [settingName, rows] of Object.entries(SETTINGS)) {
+  for (const [settingName, rows] of Object.entries(settings)) {
     raw.exec("DELETE FROM settings WHERE key LIKE 'customer_portal_%'")
     for (const [key, value] of rows) raw.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(key, value)
-    for (const [name, qs] of Object.entries(QUERIES)) {
+    for (const [name, qs] of Object.entries(queries)) {
       const log = []
       const route = world.loadPortal({ patches, log })
       const res = await world.get(route, `/catalog/products/search${qs}`)
-      out[`${settingName}/${name}`] = { status: res.status, body: res.body, candidateForm: log.some((sql) => sql.includes('page_candidates') && sql.includes('__cand')), railOnCandidates: log.some((sql) => sql.includes('GROUP BY value') && sql.includes('__cand')), counted: log.some((sql) => sql.includes('SELECT COUNT(*) AS count FROM families')), sentinel: log.some((sql) => sql.includes('__past_end')) }
+      out[`${settingName}/${name}`] = { status: res.status, body: res.body, candidateForm: log.some((sql) => sql.includes('page_candidates') && sql.includes('__cand')), railOnCandidates: log.some((sql) => sql.includes('GROUP BY value') && sql.includes('__cand')), counted: log.some((sql) => sql.includes('SELECT COUNT(*) AS count FROM families')), sentinel: log.some((sql) => sql.includes('__past_end')), sharedPage: log.some((sql) => sql.includes('page_candidates') && sql.includes('__search_cand')), sharedRail: log.some((sql) => sql.includes('GROUP BY value') && sql.includes('__search_cand') && !sql.includes('page_candidates')), railInPage: log.some((sql) => sql.includes('page_rail')) }
     }
   }
   raw.exec("DELETE FROM settings WHERE key LIKE 'customer_portal_%'")
@@ -160,13 +199,15 @@ function pastEndViolations(set) {
 
 function differences(base, other) {
   const bad = []
-  for (const key of Object.keys(base)) {
+  for (const key of Object.keys(other)) {
     try { assert.deepStrictEqual(other[key].body, base[key].body); assert.equal(other[key].status, base[key].status) } catch { bad.push(key) }
   }
   return bad
 }
 
 async function main() {
+  const probeQueries = Object.fromEntries(Object.keys(MULTI_BASES).map((base) => [`multi_${base}_size5`, QUERIES[`multi_${base}_size5`]]))
+  Object.assign(QUERIES, lastPageQueries(await runAll(OLD, probeQueries, { default: [] })))
   const before = await runAll(OLD)
   const after = await runAll([])
 
@@ -205,18 +246,31 @@ async function main() {
     }
   }
 
+  const multiTotals = Object.fromEntries(Object.keys(MULTI_BASES).map((base) => [base, body(before, `default/multi_${base}_size5`).total]))
+  console.log('multi-word totals (families):', JSON.stringify(multiTotals))
+  const multiKeys = Object.keys(after).filter((key) => key.includes('/multi_'))
+  assert.ok(multiKeys.every((key) => after[key].sharedPage && !before[key].sharedPage), 'every multi-word request ran the shared list on the page and the old form never did')
+  assert.ok(multiKeys.every((key) => after[key].railInPage && !before[key].railInPage), 'the rail rode inside the page statement for every multi-word request')
+  const railOwnStatement = multiKeys.filter((key) => after[key].sharedRail)
+  assert.ok(railOwnStatement.length > 0 && railOwnStatement.every((key) => after[key].body.items.length === 0 && /_initial_|_promo/.test(key)), `the rail only runs on its own for an empty page under a letter or promo filter: ${railOwnStatement.join(', ')}`)
+  assert.ok(multiKeys.filter((key) => !/_initial_|_promo/.test(key)).every((key) => !after[key].sharedRail), 'no multi-word request without a letter or promo filter ran a separate rail statement')
+  assert.ok(multiKeys.some((key) => /_initial_q/.test(key) && after[key].body.items.length === 0 && after[key].body.initials.length > 0), 'the fixture has an empty page under a letter whose rail is not empty (the rail must still be read)')
+  console.log('multi-word keys on the shared form:', Object.keys(after).filter((key) => key.startsWith('default/multi_') && after[key].sharedPage).length, 'of', Object.keys(after).filter((key) => key.startsWith('default/multi_')).length)
+
   const pastEndKeys = Object.keys(after).filter((key) => after[key].body.items.length === 0 && after[key].body.total > 0)
   assert.ok(pastEndKeys.length >= 24, `the control saw ${pastEndKeys.length} past-end pages of a non-empty search`)
   assert.deepEqual(pastEndViolations(after), [], 'every past-end page was answered by the ranking statement alone (no COUNT)')
   assert.ok(pastEndKeys.every((key) => before[key].counted), 'the old form ran the COUNT walk on every past-end page')
   assert.ok(body(after, 'default/serum_max_page').items.length === 0 && body(after, 'default/serum_max_page').total === body(after, 'default/serum').total, 'the largest page number the route accepts answers like any past-end page')
 
-  // 3. mutants
+  // 3. mutants (the default setting, and for the multi-word matrix the first, a middle, the last and the past-the-end pages, a sort, a view, a stock filter and the rail letter)
+  const KEEP = ['_p1', '_p2', '_last', '_last_plus_one', '_past', '_name_desc', '_view_category', '_stock_out', '_initial_z', '_initial_q', '_promo']
+  const mutantQueries = Object.fromEntries(Object.entries(QUERIES).filter(([name]) => !name.startsWith('multi_') || KEEP.some((suffix) => name.endsWith(suffix))))
   const survivors = []
   for (const [label, patches] of Object.entries(MUTANTS)) {
     let red = false, note = ''
     try {
-      const mutated = await runAll(patches)
+      const mutated = await runAll(patches, mutantQueries, { default: [] })
       const diff = differences(before, mutated)
       red = diff.length > 0
       note = `${diff.length} bodies differ`

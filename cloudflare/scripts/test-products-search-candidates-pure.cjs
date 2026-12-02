@@ -309,7 +309,7 @@ const check = async (name, fn) => { await fn(); passed += 1; console.log(`PASS $
     ]
   }
   await check('ROUTE GLUE: searchCandidateRead replaces exactly one search term and refuses a missing term, a doubled term, a missing source and a rank that differs', async () => {
-    assert.deepEqual(glueCases(glueFor()), ['{"idsSql":"SELECT 1","matchRankSql":"r","where":["a","1 = 1","b"]}', 'undefined', 'undefined', 'undefined', 'undefined', 'undefined', 'undefined'])
+    assert.deepEqual(glueCases(glueFor()), ['{"idsSql":"SELECT 1","matchRankSql":"r","where":["a","1 = 1","b"],"memberWhere":["a","S","b"]}', 'undefined', 'undefined', 'undefined', 'undefined', 'undefined', 'undefined'])
   })
 
   // ---- mutants ----------------------------------------------------------------------------------------------------------------------------------------------------------

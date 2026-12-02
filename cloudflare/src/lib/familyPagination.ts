@@ -203,6 +203,11 @@ export interface FamilyPaginationOptions {
   // matchRankSql over __cand.r, and no rankCteSql. Honoured only where the page rows are fetched by key (seekPage, or the ranked scope) and the caller names the family members
   // (familyMemberBaseWhereSql), because the narrow ranking carries no row columns. Same families, order, rows and total as the predicate form.
   candidateSql?: string
+  // CTE definitions (comma-joined, no WITH) that candidateSql reads: a candidate list too costly to rebuild per use is computed once here (ProductSearchCandidates.cteSql).
+  candidateCteSql?: string
+  // With seekPage, candidateCteSql and no familyGroupSql: a SELECT of (value, count) rows that reads the same candidate CTEs (the storefront's letter rail). It runs inside the page statement and comes back as `rail` on
+  // the result, so the candidate list is built once for both instead of once per statement. The rail rows travel as one JSON column on every page row (the page's own rows are unchanged).
+  railSql?: string
   // products_parent_seek: the seek page's child lookups are written as index seeks (see pageCandidatesSql). Same rows either way; absent, the statement text is the one it always was.
   parentSeek?: boolean
   // With seekPage and no familyGroupSql: a page past the end is answered by the same statement as a valid page (it reads the first family as a sentinel that carries the total) instead of a second COUNT walk. Same body: no items, same total and totalPages. Off, the statement is the text it always was.
@@ -234,6 +239,8 @@ export interface FamilyPaginationResult<T> {
   totalPages: number
   // Only when familyGroupSql was passed: the groups present on this page, in page order.
   groups?: FamilyGroupTotals[]
+  // Only when railSql was passed and the page statement returned a row: the rail's (value, count) rows in value order. Absent for an empty page (the caller then knows no row carried it).
+  rail?: Array<{ value: string; count: number }>
 }
 
 // The alias the candidate list carries in the statement. lib/productSearchQuery.ts PRODUCT_SEARCH_CANDIDATE_ALIAS spells the same name (the rank expression reads `__cand.r`).
@@ -247,7 +254,7 @@ function narrowRead<T extends { candidateSql?: string; familyMemberBaseWhereSql?
   return opts
 }
 
-function buildCtes(opts: Pick<FamilyPaginationOptions, 'selectColumns' | 'joinSql' | 'whereSql' | 'matchRankSql' | 'rankCteSql' | 'matchTierSql' | 'familyMemberBaseWhereSql' | 'promotedRankSql' | 'familySortValueSql' | 'familyNumericSortSql' | 'candidateSql' | 'familyGroupSql'> & { inlineFamilies?: boolean; drivenByListParam?: string; narrow?: boolean }) {
+function buildCtes(opts: Pick<FamilyPaginationOptions, 'selectColumns' | 'joinSql' | 'whereSql' | 'matchRankSql' | 'rankCteSql' | 'matchTierSql' | 'familyMemberBaseWhereSql' | 'promotedRankSql' | 'familySortValueSql' | 'familyNumericSortSql' | 'candidateSql' | 'candidateCteSql' | 'familyGroupSql'> & { inlineFamilies?: boolean; drivenByListParam?: string; narrow?: boolean }) {
   // A grouped read with a per-row sort expression computes it once per row: the page statement reads `matched` twice and would otherwise evaluate the expression for each read.
   const matchRankSelect = opts.matchRankSql ? `, (${opts.matchRankSql}) AS __match_rank` : ''
   // __fts_rank is productSearchQuery's FTS_RANK_CTE_NAME (not imported: keeps
@@ -286,7 +293,8 @@ function buildCtes(opts: Pick<FamilyPaginationOptions, 'selectColumns' | 'joinSq
     : ''
   if (opts.candidateSql && !opts.drivenByListParam) {
     return `
-    WITH matched AS (
+    WITH ${opts.candidateCteSql ? `${opts.candidateCteSql},` : ''}
+    matched AS (
       SELECT ${FAMILY_ROOT_KEY_SQL} AS __family_root_id,
              lower(trim(COALESCE(parent.name, p.name))) AS __family_name,
              p.created_at AS __created_at${matchRankSelect}${matchTierSelect}${promotedSelect}${sortValueSelect}${numericSortSelect}${memberSelect}
@@ -378,6 +386,7 @@ function buildSeekPageSql(opts: FamilyPaginationOptions, familyOrderSql: string,
       )
       ORDER BY __family_rank ASC
       LIMIT @__familyPageSize OFFSET @__familyOffset` : undefined
+  const rail = Boolean(opts.railSql && opts.candidateCteSql && !opts.familyGroupSql)
   const pastEnd = opts.pastEndTotal === true && !opts.familyGroupSql
   const PAST_END_TEST = '@__familyOffset >= (SELECT family_total FROM ranked_families LIMIT 1)'
   const pastEndFamilies = pastEnd ? `SELECT *
@@ -404,8 +413,9 @@ function buildSeekPageSql(opts: FamilyPaginationOptions, familyOrderSql: string,
       LEFT JOIN products parent ON parent.id = p.parent_id
       ${rowsJoins}
       WHERE (${rowsWhere})
-    )
-    SELECT page_rows.*, page_families.family_total AS __family_total${pastEnd ? ', (@__familyOffset >= page_families.family_total) AS __past_end' : ''}${opts.familyGroupSql ? GROUP_COLUMNS.map((column) => `, page_families.${column}`).join('') : ''}
+    )${rail ? `,
+    page_rail AS MATERIALIZED (SELECT json_group_array(json_object('value', value, 'count', count)) AS j FROM (${opts.railSql}))` : ''}
+    SELECT page_rows.*, page_families.family_total AS __family_total${rail ? ', (SELECT j FROM page_rail) AS __rail' : ''}${pastEnd ? ', (@__familyOffset >= page_families.family_total) AS __past_end' : ''}${opts.familyGroupSql ? GROUP_COLUMNS.map((column) => `, page_families.${column}`).join('') : ''}
     FROM page_rows
     JOIN page_families ON page_families.family_root_id = page_rows.__family_root_id
     ORDER BY ${familyOrderSql}, page_families.family_root_id ASC, ${intraFamilyOrderSql}
@@ -469,6 +479,10 @@ export async function paginateProductFamilies<T = Record<string, unknown>>(
   if (opts.seekPage) {
     let rows = await db.prepare(buildSeekPageSql(opts, familyOrderSql, intraFamilyOrderSql)).all<Record<string, unknown>>(pageParams)
     let total = Number(rows[0]?.__family_total) || 0
+    const railJson = rows[0]?.__rail
+    const rail = typeof railJson === 'string'
+      ? (JSON.parse(railJson) as Array<{ value: string; count: number }>).sort((a, b) => (a.value.codePointAt(0) ?? 0) - (b.value.codePointAt(0) ?? 0))
+      : undefined
     if (Number(rows[0]?.__past_end) === 1) rows = []
     // An empty first page means no family at all; any later empty page only says the page is past the end.
     if (!rows.length && page > 1 && total === 0) {
@@ -485,13 +499,14 @@ export async function paginateProductFamilies<T = Record<string, unknown>>(
     }
     return {
       items: rows.map((row) => {
-        const { __family_root_id, __family_name, __created_at, __match_rank, __match_tier, __promoted, __family_sort, __family_num, __family_total, __past_end, ...rest } = row
+        const { __family_root_id, __family_name, __created_at, __match_rank, __match_tier, __promoted, __family_sort, __family_num, __family_total, __past_end, __rail, ...rest } = row
         return rest as unknown as T
       }),
       total,
       page,
       pageSize,
       totalPages: Math.max(1, Math.ceil(total / pageSize)),
+      ...(rail ? { rail } : {}),
     }
   }
   const [countResult, pageResult] = await db.batch([
