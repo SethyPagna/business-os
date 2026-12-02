@@ -38,6 +38,31 @@ function extend(db) {
   db.prepare('INSERT INTO branch_stock(product_id,branch_id,quantity) VALUES(900,1,5)').run()
   db.prepare("INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,revision,scope_json,started_at,updated_at) VALUES('task1',1,1,1,'Task',?,0,?,'2026-10-19T01:00:00.000Z','2026-10-20T01:00:00.000Z')").run('open', '{"membership":"task"}')
   for (const product of [100, 101, 102, 103]) db.prepare("INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,updated_by) VALUES('task1',?,1,'{}',5,'{}','unstarted',2)").run(product)
+  const addProduct = db.prepare('INSERT INTO products(id,name,stock_quantity,parent_id,is_group,brand,brands,category,categories,unit,is_active) VALUES(?,?,?,?,0,?,?,?,?,?,1)')
+  const addStock = db.prepare('INSERT INTO branch_stock(product_id,branch_id,quantity) VALUES(?,?,?)')
+  const plain = (id, name, parent = null, brand = 'B', brands = 'B', category = 'Skin', categories = 'Skin') => { addProduct.run(id, name, 4, parent, brand, brands, category, categories, 'pcs'); addStock.run(id, 1, 4); addStock.run(id, 2, 2) }
+  // Name twins that differ only in case and padding share one family; a plain (non-header) parent with children is not itself checkable; brands and categories that carry more than the first value.
+  plain(910, 'Twin Serum'); plain(911, 'twin serum '); plain(912, 'TWIN SERUM')
+  plain(913, 'Parent Cream'); plain(914, 'Parent Cream 50', 913); plain(915, 'Parent Cream 100', 913); plain(916, 'Parent Cream 200', 913)
+  plain(917, 'Many Brands', null, 'Solo', 'Solo||Duo', 'Skin', 'Skin||Hair')
+  // A product with an open count AND an older and a newer finished one, in both branches: the open count wins over the latest state, and the latest state is the newest done or issue item.
+  const addSession = db.prepare("INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,revision,scope_json,started_at,updated_at,closed_at) VALUES(?,1,?,1,?,?,0,'{}','2026-10-19T01:00:00.000Z','2026-10-20T01:00:00.000Z',?)")
+  const addItem = db.prepare("INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,reason,updated_by,updated_at) VALUES(?,?,?,'{}',4,'{}',?,?,?,2,?)")
+  for (const product of [920, 921, 922]) plain(product, `Open and done ${product}`)
+  for (const branch of [1, 2]) {
+    addSession.run(`open${branch}`, branch, 'Open', 'open', null)
+    addSession.run(`old${branch}`, branch, 'Old', 'closed', '2026-10-20T01:00:00.000Z')
+    addSession.run(`new${branch}`, branch, 'New', 'closed', '2026-11-20T01:00:00.000Z')
+    addItem.run(`open${branch}`, 920, branch, 'unstarted', null, null, null)
+    addItem.run(`old${branch}`, 920, branch, 'issue', 1, 'short', '2026-10-21T01:00:00.000Z')
+    addItem.run(`new${branch}`, 920, branch, 'done', 4, null, '2026-11-21T01:00:00.000Z')
+    if (branch === 1) {
+      addItem.run('open1', 921, 1, 'unstarted', null, null, null)
+      addItem.run('old1', 921, 1, 'done', 4, null, '2026-10-21T01:00:00.000Z')
+      addItem.run('new1', 921, 1, 'issue', 1, 'short', '2026-11-21T01:00:00.000Z')
+      addItem.run('new1', 922, 1, 'issue', 1, 'short', '2026-11-21T01:00:00.000Z')
+    }
+  }
   db.exec("DELETE FROM system_flags WHERE key='stock_transaction_permit'")
 }
 
@@ -137,8 +162,13 @@ async function main() {
     M7: ["inventoryCheckProducts.ts", "`json_extract(${alias}.scope_json, '$.membership') IS NOT 'task'`", "`1`"],
     // The family candidates of a page: children of a header are not read.
     M8: ['familyPagination.ts', 'CROSS JOIN products c INDEXED BY idx_products_parent_pg ON c.parent_id = r.id', 'CROSS JOIN products c INDEXED BY idx_products_parent_pg ON c.parent_id = r.id AND 0'],
+    // An open count must win over a finished one: the summary's ok and issue counts forget to skip the products in check, and the page row shows the latest state before the open count.
+    M11: ['inventoryCheckProducts.ts', "(SELECT COUNT(*) FROM latest WHERE state='done' AND product_id NOT IN (SELECT product_id FROM open_check)) AS ok", "(SELECT COUNT(*) FROM latest WHERE state='done') AS ok"],
+    M13: ['inventoryCheckProducts.ts', "CASE WHEN __page.id IN (SELECT product_id FROM open_check) THEN 'in_check' WHEN latest.state='issue' THEN 'issue'\n    WHEN latest.state='done' THEN 'ok' ELSE", "CASE WHEN latest.state='issue' THEN 'issue'\n    WHEN latest.state='done' THEN 'ok' WHEN __page.id IN (SELECT product_id FROM open_check) THEN 'in_check' ELSE"],
+    // The facets read the first brand and category only, not the extra values of brands and categories.
+    M12: ['inventoryCheckProducts.ts', "COALESCE(c.${field === 'brand' ? 'brands' : 'categories'},'')),'||','\",\"')) choice\n    WHERE trim(choice.value)<>'' ORDER BY value COLLATE NOCASE,value LIMIT 201))` : \"'[]'\"\n  const summaryCtes", "'')),'||','\",\"')) choice\n    WHERE trim(choice.value)<>'' ORDER BY value COLLATE NOCASE,value LIMIT 201))` : \"'[]'\"\n  const summaryCtes"],
   }
-  await check('mutants M1-M8 are each caught', async () => {
+  await check('mutants M1-M13 are each caught', async () => {
     const survived = []
     for (const [id, [file, from, to]] of Object.entries(MUTANTS)) {
       const api = await bundleMutated('inventoryCheckProducts.ts', { [file]: [[from, to]] })
