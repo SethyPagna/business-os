@@ -76,11 +76,7 @@ function insertStatement(kind: SalesDayRowKind, rows: SalesDailyRowValue[][], cl
   }
 }
 
-/**
- * The statements of one day's commit batch: the 0308 commit (unchanged), then the day's rows replaced under its guard. A value past 2^53 at 4 places is not stored: the day is
- * committed with the refusal sales_daily_q_overflow (a reader takes the raw path) and no rows. Throws what commitStatement throws (the caller isolates the day).
- */
-export function salesDailyCommitStatements(commit: SalesDailyCommit, maxPayloadBytes: number): SalesDailyStatement[] {
+function planCommit(commit: SalesDailyCommit, maxPayloadBytes: number): { main: SalesDailyStatement; rows: SalesDailyDayRows | null } {
   let main = commitStatement(commit, maxPayloadBytes)
   let rows: SalesDailyDayRows | null = null
   if (main.params.refusal === null) {
@@ -91,6 +87,21 @@ export function salesDailyCommitStatements(commit: SalesDailyCommit, maxPayloadB
       main = commitStatement({ ...commit, computed: { ...commit.computed, refusal: SALES_DAILY_Q_OVERFLOW } }, maxPayloadBytes)
     }
   }
+  return { main, rows }
+}
+
+/** The refusal a commit of this computed day would store (the kernel's, else a payload over the size, else a value past 2^53 at 4 places), or null: the reconcile judges a stored refusal by it. */
+export function salesDailyCommitRefusal(day: string, computed: SalesDailyCommit['computed'], maxPayloadBytes: number): string | null {
+  const refusal = planCommit({ day, claimGen: 0, computed, epoch: '', kernel: 0, nowIso: '' }, maxPayloadBytes).main.params.refusal
+  return typeof refusal === 'string' && refusal !== '' ? refusal : null
+}
+
+/**
+ * The statements of one day's commit batch: the 0308 commit (unchanged), then the day's rows replaced under its guard. A value past 2^53 at 4 places is not stored: the day is
+ * committed with the refusal sales_daily_q_overflow (a reader takes the raw path) and no rows. Throws what commitStatement throws (the caller isolates the day).
+ */
+export function salesDailyCommitStatements(commit: SalesDailyCommit, maxPayloadBytes: number): SalesDailyStatement[] {
+  const { main, rows } = planCommit(commit, maxPayloadBytes)
   if (rows) assertStorable(rows)
   const claim = { day: commit.day, claimGen: commit.claimGen, kernel: commit.kernel, epoch: commit.epoch }
   return [main, ...deleteStatements(claim), ...(rows ? KINDS.filter((kind) => rows[kind].length > 0).map((kind) => insertStatement(kind, rows[kind], claim)) : [])]

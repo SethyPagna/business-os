@@ -1,6 +1,6 @@
 {
  "version": 13,
- "aggregate": "deb7f9f67a239c459d42",
+ "aggregate": "8fe4f2b65b6793211611",
  "history": [
   {
    "version": 1,
@@ -52,7 +52,7 @@
   },
   {
    "version": 13,
-   "aggregate": "deb7f9f67a239c459d42"
+   "aggregate": "8fe4f2b65b6793211611"
   }
  ],
  "files": {
@@ -737,7 +737,9 @@
     "const deleteStatements": "65b527832f47499052fd",
     "const INSERT_INTO": "2ef58026292676a91554",
     "function insertStatement": "2405f527f084ae6cd457",
-    "function salesDailyCommitStatements": "2d87ed82dfb9fd9cf3a3",
+    "function planCommit": "06838022a9fc6f25c864",
+    "function salesDailyCommitRefusal": "da92c1d75e5f93fe6b4f",
+    "function salesDailyCommitStatements": "0cbf54df03b17dfc1987",
     "const WIDTH": "eda6d6da010413bab256",
     "const columnOf": "b7f5d512dc76223da7cd",
     "const dayFilter": "9e08d537a8821eb1de57",

@@ -13,16 +13,19 @@ const migrations = fs.readdirSync(path.join(ROOT, 'migrations')).filter((f) => f
 
 function createWorld() {
   let rawDb = null
+  // calls.d1 counts D1 calls as Cloudflare does (a db.batch is ONE, whatever it holds); batchHook may throw to make a batch fail before it runs
+  const calls = { d1: 0 }
+  const hooks = { batch: null }
   const dbShim = {
     prepare(sql) {
       const stmt = rawDb.prepare(sql)
       return {
-        get: async (p) => stmt.get(p),
-        all: async (p) => stmt.all(p) || [],
-        run: async (p) => { const r = stmt.run(p); return { changes: r.meta?.changes ?? 0, lastInsertRowid: Number(r.meta?.last_row_id ?? 0) } },
+        get: async (p) => { calls.d1 += 1; return stmt.get(p) },
+        all: async (p) => { calls.d1 += 1; return stmt.all(p) || [] },
+        run: async (p) => { calls.d1 += 1; const r = stmt.run(p); return { changes: r.meta?.changes ?? 0, lastInsertRowid: Number(r.meta?.last_row_id ?? 0) } },
       }
     },
-    batch: (items) => rawDb.batch(items),
+    batch: (items) => { calls.d1 += 1; if (hooks.batch) hooks.batch(items); return rawDb.batch(items) },
   }
   const overrides = new Map([[path.normalize(path.join(SRC, 'lib/db.ts')), { getDb: () => dbShim }]])
   const { src } = createLoader(overrides)
@@ -36,7 +39,7 @@ function createWorld() {
   const DAYS = ['2026-11-08', '2026-11-09', '2026-11-10', '2026-11-11', '2026-11-12', '2026-11-13', '2026-11-14']
   const saleSql = (receipt, createdAt) => `INSERT INTO sales(receipt_number,client_request_id,loyalty_accrual,total_usd,subtotal_usd,branch_id,created_at) VALUES('${receipt}','req-${receipt}',0,10,10,1,'${createdAt}')`
   const world = {
-    T, cron, tiers, ReportExactDecimal, NOW, DAYS, saleSql,
+    T, cron, tiers, ReportExactDecimal, NOW, DAYS, saleSql, calls, hooks,
     db: () => rawDb,
     fresh(days) {
       rawDb = openDb(migrations)

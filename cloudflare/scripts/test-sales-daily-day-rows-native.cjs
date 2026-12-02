@@ -14,7 +14,9 @@
 //      cannot make an old row readable.
 // Mutants (each must turn the scenario meant for it red, not just any): M1 rows written outside the guard (C), M2 rows inserted without deleting the day's old rows (B),
 // M3 the reconcile skipping the row comparison (D, E1, E2), M4 a delete that cannot use its index (K), M5-M8 the reader rule missing one clause (Rdirty/Rclaimed/Rfailed, Rrefused,
-// Rkernel, Repoch/Rrotate), M9 the global gate always open (Rgate).
+// Rkernel, Repoch/Rrotate), M9 the global gate always open (Rgate), M10 the commit-level refusal never re-derived (Qoverflow, Qtoolarge).
+//   Q  a day stored with sales_daily_q_overflow or sales_daily_payload_too_large is the SAME again for the reconcile (no quarantine, no alert, six visits); a refusal that no longer applies is a mismatch.
+//   V  the D1 calls of the real kernel (measured maximum per day) and of Free recompute and reconcile visits, counted with a db.batch as one call.
 // Run (from cloudflare/): node scripts/test-sales-daily-day-rows-native.cjs      (native: through Records/Recovery/tools/native-lock.sh)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -376,6 +378,70 @@ async function scenarios(w, report) {
     }
     raw.exec("DELETE FROM system_flags WHERE key = 'stock_transaction_permit'")
   })
+
+  // Q: a day stored with a commit-level refusal is judged by the same decision on the recomputed day: the reconcile finds it the SAME again (no quarantine, no alert, however many
+  // visits); a refusal that no longer applies to the recomputed day is a mismatch.
+  const hookKernel = (d, change, seen) => ({ version: kernel.version, computeDays: async (e, days) => { const out = await kernel.computeDays(e, days); if (days.includes(d)) seen.push(d); const r = out.get(d); if (r) out.set(d, change(r)); return out } })
+  const firstBranch = (payload) => payload.branches[Object.keys(payload.branches)[0]]
+  const overflow = (r) => { const payload = plain(r.payload); firstBranch(payload).bucket.money.gross = '1000000000000'; return { ...r, payload } }
+  const oversize = (r) => { const payload = plain(r.payload); const branch = firstBranch(payload); for (let i = 0; i < 600; i += 1) branch.pr[`id:${900000 + i}`] = { id: 900000 + i, n0: [1, 'x'.repeat(2000)], nl: [2, 'y'.repeat(2000)], u: 1, m: 0, sc: 1, q: '1', ls: '1', c: '0' }; return { ...r, payload } }
+  const refusedAgain = (name, d, change, expected) => catching(name, async () => {
+    raw.prepare('UPDATE sales_daily_totals SET state = 1 WHERE business_date = ?').run([d])
+    const seen = [], alerts = []
+    const hooked = hookKernel(d, change, seen)
+    await cron.runSalesDailyRecompute(env, dep({ kernel: hooked }))
+    ok(rowOf(d).refusal === expected && total(d) === 0, `the day is stored with ${expected} and no rows (${rowOf(d).refusal})`)
+    seen.length = 0
+    raw.exec("DELETE FROM system_flags WHERE key = 'sales_daily_reconcile_cursor'")
+    for (let visit = 0; visit < 6; visit += 1) {
+      const result = await cron.runSalesDailyReconcile(env, dep({ kernel: hooked, alert: async (_e, days, kind) => { alerts.push([kind, [...days]]); return true } }))
+      ok(result.mismatched.length === 0, `visit ${visit}: the same refusal again is not a mismatch ${JSON.stringify(result)}`)
+    }
+    ok(seen.length >= 1, 'the refused day was judged')
+    ok(alerts.length === 0 && raw.prepare("SELECT COUNT(*) n FROM system_flags WHERE key = 'sales_daily_quarantine'").get().n === 0, `no quarantine and no alert ${JSON.stringify(alerts)}`)
+    raw.exec("DELETE FROM system_flags WHERE key = 'sales_daily_reconcile_cursor'")
+    const fixed = await cron.runSalesDailyReconcile(env, dep({ alert: async (_e, days, kind) => { alerts.push([kind, [...days]]); return true } }))
+    ok(fixed.mismatched.includes(d) && alerts.length === 1, `the refusal no longer applies to the recomputed day: a mismatch and one alert ${JSON.stringify(fixed)}`)
+    resetQuarantine(); raw.exec("DELETE FROM system_flags WHERE key = 'sales_daily_reconcile_cursor'")
+    await recomputeUntilClean(); sameRowsAsPayload()
+  })
+  await refusedAgain('Qoverflow', '2026-11-12', overflow, 'sales_daily_q_overflow')
+  await refusedAgain('Qtoolarge', '2026-11-13', oversize, T.SALES_DAILY_PAYLOAD_TOO_LARGE)
+
+  // V: the D1 calls of the real kernel and of Free visits, counted as Cloudflare counts them (a db.batch is one call).
+  const setTier = (tier) => { if (tier) env.PLAN_TIER = tier; else delete env.PLAN_TIER; w.tiers.__resetPlanTierCacheForTests() }
+  await catching('V', async () => {
+    const pastDays = rowDays().filter((d) => d && d < '2026-11-14')
+    const kernelCalls = {}
+    for (const d of pastDays) { w.calls.d1 = 0; const out = await kernel.computeDays(env, [d]); kernelCalls[d] = { calls: w.calls.d1, reported: out.get(d)?.queries } }
+    const measured = Math.max(...Object.values(kernelCalls).map((c) => c.calls))
+    const FREE = w.tiers.PLAN_LIMITS_BY_TIER.free, PAID = w.tiers.PLAN_LIMITS_BY_TIER.paid
+    ok(Object.values(kernelCalls).every((c) => c.reported === c.calls), `the kernel reports the calls it makes ${JSON.stringify(kernelCalls)}`)
+    ok(measured <= FREE.salesDailyKernelQueriesPerDay && measured <= PAID.salesDailyKernelQueriesPerDay, `salesDailyKernelQueriesPerDay (${FREE.salesDailyKernelQueriesPerDay}, ${PAID.salesDailyKernelQueriesPerDay}) covers the measured maximum ${measured}`)
+    const visits = { kernelCallsPerDayMax: measured, kernelCalls, recompute: {}, reconcile: [] }
+    const FREE_CAP = FREE.d1QueriesPerInvocation
+    setTier('free')
+    for (const n of [1, 2, 3]) {
+      const dirty = pastDays.slice(-n)
+      raw.prepare(`UPDATE sales_daily_totals SET state = 1 WHERE business_date IN (${dirty.map(() => '?').join(',')})`).run(dirty)
+      w.calls.d1 = 0
+      const visit = await cron.runSalesDailyRecompute(env, dep())
+      visits.recompute[n] = { pending: visit.pending, claimed: visit.claimed, committed: visit.committed, stopped: visit.stopped ?? null, d1Calls: w.calls.d1 }
+      ok(w.calls.d1 < FREE_CAP, `a Free recompute visit with ${n} dirty day(s) makes ${w.calls.d1} D1 calls, under the invocation's ${FREE_CAP} (one more is the switch read)`)
+      ok(visit.committed === visit.claimed && visit.claimed === Math.min(n, FREE.salesDailyRecomputeDaysPerRun), `a Free visit with ${n} dirty day(s) commits ${Math.min(n, FREE.salesDailyRecomputeDaysPerRun)} (${JSON.stringify(visit)})`)
+      setTier(null); await recomputeUntilClean(); setTier('free')
+    }
+    raw.exec("DELETE FROM system_flags WHERE key = 'sales_daily_reconcile_cursor'")
+    for (let i = 0; i < 3; i += 1) {
+      w.calls.d1 = 0
+      const result = await cron.runSalesDailyReconcile(env, dep())
+      visits.reconcile.push({ compared: result.compared, matched: result.matched, stopped: result.stopped ?? null, incomplete: Boolean(result.incomplete), d1Calls: w.calls.d1 })
+      ok(w.calls.d1 < FREE_CAP, `a Free reconcile visit makes ${w.calls.d1} D1 calls, under ${FREE_CAP}`)
+      ok(result.mismatched.length === 0, `Free reconcile visit ${i}: no mismatch ${JSON.stringify(result)}`)
+    }
+    setTier(null)
+    if (report) report.visits = visits
+  })
   return problems
 }
 
@@ -395,6 +461,7 @@ async function scenarios(w, report) {
     ['M7 the reader rule without its kernel clause', (t) => t.replace('  `kernel_version = ${SALES_DAILY_KERNEL_VERSION}`,\n', "  '1 = 1',\n"), ['Rkernel']],
     ['M8 the reader rule without its in-statement epoch', (t) => t.replace('  "data_epoch = (SELECT value FROM system_flags WHERE key = \'data_epoch\')",\n', "  '1 = 1',\n"), ['Repoch', 'Rrotate']],
     ['M9 the global gate always open', (t) => t.replace('return salesDailyStoredReadAllowed(', 'return true || salesDailyStoredReadAllowed('), ['Rgate']],
+    ['M10 the commit-level refusal is never re-derived', (t) => t.replace("return typeof refusal === 'string' && refusal !== '' ? refusal : null", 'return null'), ['Qoverflow', 'Qtoolarge']],
   ]
   const redScenarios = (found) => [...new Set(found.map((p) => /^\[(\w+)\]/.exec(p)[1]))]
   for (const [name, edit, meant] of MUTANTS) {

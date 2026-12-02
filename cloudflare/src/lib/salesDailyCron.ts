@@ -5,7 +5,7 @@ import { getDb } from './db'
 import { getPlanLimits } from './planTier'
 import { readSwitchState } from './readSwitches'
 import { getSalesDailyKernel, type SalesDailyKernel } from './salesDailyKernel'
-import { SALES_DAY_COMMIT_STATEMENTS_MAX, salesDailyCommitStatements, salesDailyStoredRowsDiffer, salesDailyStoredRowsStatement } from './salesDailyRowStore'
+import { salesDailyCommitRefusal, salesDailyCommitStatements, salesDailyStoredRowsDiffer, salesDailyStoredRowsStatement } from './salesDailyRowStore'
 import {
   SALES_DAILY_FLAGS_SQL, SALES_DAILY_KERNEL_VERSION, SALES_DAILY_SWITCH, SalesDailyStepBudget, claimStatement, dayStatesStatement, encodeSalesDailyPayload,
   failedDayStatement, markAlertSentStatement, pendingDaysStatement, poisonAlertStatement, quarantineStatements, reconcileCursorStatement, reconcileOlderStatement, reconcileRecentStatement,
@@ -91,6 +91,9 @@ async function ready(env: Env, deps: SalesDailyCronDeps): Promise<Ready | { skip
   return { kernel, flags, today: businessToday(nowMs), nowIso: new Date(nowMs).toISOString() }
 }
 
+// D1 counts a db.batch() as ONE query however many statements it holds: a recompute day's own calls are its claim and its commit batch.
+const DAY_OWN_CALLS = 2
+
 const asBatch = (statements: readonly SalesDailyStatement[]) => statements.map((statement) => ({ sql: statement.sql, params: statement.params }))
 const changesOf = (result: unknown): number => Number((result as { meta?: { changes?: number } } | undefined)?.meta?.changes ?? 0)
 
@@ -118,7 +121,7 @@ export async function runSalesDailyRecompute(env: Env, deps: SalesDailyCronDeps 
   let stopped: SalesDailyStop | undefined
   for (const row of days) {
     if (claimed > 0) {
-      const verdict = budget.allowsAnotherDay(Number(row.source_rows) || 0, 1 + SALES_DAY_COMMIT_STATEMENTS_MAX)
+      const verdict = budget.allowsAnotherDay(Number(row.source_rows) || 0, DAY_OWN_CALLS)
       if (!verdict.ok) { stopped = verdict.reason; break }
     }
     const claim = claimStatement([row.business_date])
@@ -131,17 +134,17 @@ export async function runSalesDailyRecompute(env: Env, deps: SalesDailyCronDeps 
     budget.spendQueries(result?.queries ?? limits.salesDailyKernelQueriesPerDay)
     budget.spendDay(result?.sourceRows ?? 0)
     if (!result) continue
-    let commit: SalesDailyStatement[]
+    // ONE unstorable day, or one commit batch the database refuses, never jams the others: the day goes back to dirty (read raw) with a counter and a backoff, and the loop continues
+    let results: unknown[]
     try {
-      commit = salesDailyCommitStatements({ day: row.business_date, claimGen: taken[0].claim_gen, computed: result, epoch: flags.epoch as string, kernel: SALES_DAILY_KERNEL_VERSION, nowIso }, limits.salesDailyMaxPayloadBytes)
+      const commit = salesDailyCommitStatements({ day: row.business_date, claimGen: taken[0].claim_gen, computed: result, epoch: flags.epoch as string, kernel: SALES_DAILY_KERNEL_VERSION, nowIso }, limits.salesDailyMaxPayloadBytes)
+      budget.spendQueries(1)
+      results = await db.batch(asBatch(commit))
     } catch {
-      // ONE unstorable day never jams the others: it goes back to dirty (read raw) with a counter and a backoff, and the loop continues
       failed.push(row.business_date)
-      await isolateFailedDay(env, row.business_date, taken[0].claim_gen, 2, nowMs, nowIso, deps)
+      await isolateFailedDay(env, row.business_date, taken[0].claim_gen, 2, nowMs, nowIso, deps, budget)
       continue
     }
-    const results = await db.batch(asBatch(commit))
-    budget.spendQueries(commit.length)
     if (changesOf(results[0]) > 0) committed += 1
   }
   return { pending: days.length, claimed, committed, refused: claimed - committed, more: stopped !== undefined || days.length === limit, ...(stopped ? { stopped } : {}), ...(failed.length ? { failed } : {}) }
@@ -159,19 +162,19 @@ async function sendAlert(env: Env, days: readonly string[], kind: SalesDailyAler
 }
 
 /** Sends one alert and, only when it went out, records that it did. A send that fails leaves the alert unsent for the next reconcile visit. */
-async function sendAndRecord(env: Env, kind: SalesDailyAlertKind, days: readonly string[], nowIso: string, deps: SalesDailyCronDeps): Promise<boolean> {
+async function sendAndRecord(env: Env, kind: SalesDailyAlertKind, days: readonly string[], nowIso: string, deps: SalesDailyCronDeps, budget?: SalesDailyStepBudget): Promise<boolean> {
   const sent = await sendAlert(env, days, kind, deps)
-  if (sent) { const mark = markAlertSentStatement(kind, nowIso); await getDb(env).prepare(mark.sql).run(mark.params) }
+  if (sent) { const mark = markAlertSentStatement(kind, nowIso); await getDb(env).prepare(mark.sql).run(mark.params); budget?.spendQueries(1) }
   return sent
 }
 
 /** Every alert row that was never confirmed sent is retried, on EVERY reconcile visit, until it is sent (a third visit after a success sends nothing). */
-async function retryUnsentAlerts(env: Env, flags: SalesDailyFlags, nowIso: string, deps: SalesDailyCronDeps): Promise<boolean> {
+async function retryUnsentAlerts(env: Env, flags: SalesDailyFlags, nowIso: string, deps: SalesDailyCronDeps, budget: SalesDailyStepBudget): Promise<boolean> {
   const listed = getPlanLimits(env).salesDailyAlertListedDays
   let sent = false
   for (const kind of ['mismatch', 'poison'] as const) {
     const state = flags.alerts[kind]
-    if (state && !state.sent && await sendAndRecord(env, kind, state.days.slice(0, listed), nowIso, deps)) sent = true
+    if (state && !state.sent && await sendAndRecord(env, kind, state.days.slice(0, listed), nowIso, deps, budget)) sent = true
   }
   return sent
 }
@@ -180,16 +183,19 @@ async function retryUnsentAlerts(env: Env, flags: SalesDailyFlags, nowIso: strin
  * One day failed a storage rule (its payload is not storable): dirty again (read raw), counted, in backoff; the other days go on. Past the plan's threshold the owner
  * is alerted through the same path as a mismatch. Returns the failure count (0 when the row was no longer the one this run held).
  */
-async function isolateFailedDay(env: Env, day: string, claimGen: number, fromState: number, nowMs: number, nowIso: string, deps: SalesDailyCronDeps): Promise<number> {
+async function isolateFailedDay(env: Env, day: string, claimGen: number, fromState: number, nowMs: number, nowIso: string, deps: SalesDailyCronDeps, budget: SalesDailyStepBudget): Promise<number> {
   const limits = getPlanLimits(env)
   const db = getDb(env)
   const failed = failedDayStatement(day, claimGen, fromState, nowMs, limits.salesDailyFailBackoffSeconds, limits.salesDailyFailBackoffMaxSeconds)
   const rows = await db.prepare(failed.sql).all<{ fail_count: number }>(failed.params)
+  budget.spendQueries(1)
   const count = Number(rows[0]?.fail_count ?? 0)
   console.error(`[sales_daily] ${day} could not be stored (failure ${count}); it is read raw and retried after a backoff`)
   if (count >= limits.salesDailyPoisonAlertAfter) {
     const raise = poisonAlertStatement(day, nowIso)
-    if (Number((await db.prepare(raise.sql).run(raise.params)).changes) > 0) await sendAndRecord(env, 'poison', [day], nowIso, deps)
+    const raised = Number((await db.prepare(raise.sql).run(raise.params)).changes) > 0
+    budget.spendQueries(1)
+    if (raised) await sendAndRecord(env, 'poison', [day], nowIso, deps, budget)
   }
   return count
 }
@@ -201,15 +207,15 @@ export async function runSalesDailyReconcile(env: Env, deps: SalesDailyCronDeps 
   if ('skipped' in state) return { skipped: state.skipped }
   const { kernel, flags, today, nowIso } = state
   if (salesDailyNeedsRecover(flags)) return { skipped: 'recovering' }
+  const limits = getPlanLimits(env)
+  const budget = new SalesDailyStepBudget(limits, deps.clock)
+  budget.spendQueries(1) // the flags read
   // An alert that was never confirmed sent is retried on every visit, quarantined or not, until it is sent.
-  const retried = await retryUnsentAlerts(env, flags, nowIso, deps)
+  const retried = await retryUnsentAlerts(env, flags, nowIso, deps, budget)
   // Already quarantined: the check that found the problem stays the last word until an administrator rebuilds and clears it, and no second alert is raised.
   if (flags.quarantined) return { skipped: 'quarantined', ...(retried ? { alerted: true } : {}) }
   const db = getDb(env)
-  const limits = getPlanLimits(env)
   const nowMs = deps.nowMs ?? Date.now()
-  const budget = new SalesDailyStepBudget(limits, deps.clock)
-  budget.spendQueries(3) // the flags read and the two day lists
   type Item = { day: string; rows: number; kind: 'recent' | 'older' | 'verify' }
   let queue: Item[]
   let olderRowsCount = 0
@@ -234,6 +240,7 @@ export async function runSalesDailyReconcile(env: Env, deps: SalesDailyCronDeps 
       olderWanted > 0 ? db.prepare(older.sql).all<{ business_date: string; source_rows: number }>(older.params) : Promise.resolve([] as { business_date: string; source_rows: number }[]),
     ])
     olderRowsCount = olderRows.length
+    budget.spendQueries(olderWanted > 0 ? 2 : 1) // the recent day list and, when wanted, the older one
     queue = [
       ...recentRows.map((row) => ({ day: row.business_date, rows: Number(row.source_rows) || 0, kind: 'recent' as const })),
       ...olderRows.map((row) => ({ day: row.business_date, rows: Number(row.source_rows) || 0, kind: 'older' as const })),
@@ -272,8 +279,10 @@ export async function runSalesDailyReconcile(env: Env, deps: SalesDailyCronDeps 
     if (comparable) {
       try {
         const refused = Boolean(result.refusal || before.refusal)
+        // A stored commit-level refusal (a payload over the size, a value past 2^53) is judged by the same decision the commit makes on the recomputed day, not by the kernel's own refusal
+        const expectedRefusal = result.refusal ?? (before.refusal ? salesDailyCommitRefusal(item.day, result, limits.salesDailyMaxPayloadBytes) : null)
         const same = refused
-          ? (result.refusal ?? null) === (before.refusal ?? null)
+          ? expectedRefusal === (before.refusal ?? null)
           : encodeSalesDailyPayload(result.payload) === before.payload
         // The day's rows must be exactly the rows of its stored payload (none for a refused day): a missing, extra or changed row is a mismatch like a changed payload.
         if (same && storedRows) rowsDiffer = salesDailyStoredRowsDiffer(storedRows, item.day, refused ? null : result.payload)
@@ -281,7 +290,7 @@ export async function runSalesDailyReconcile(env: Env, deps: SalesDailyCronDeps 
       } catch {
         // the raw records now give a payload that cannot be stored: this day is isolated (dirty, counted, backoff, read raw), the other days are still judged
         failed.push(item.day)
-        await isolateFailedDay(env, item.day, before.claim_gen, 0, nowMs, nowIso, deps)
+        await isolateFailedDay(env, item.day, before.claim_gen, 0, nowMs, nowIso, deps, budget)
       }
     }
     if (judged === 'same') { matched += 1; verifyLeft.delete(item.day) }
@@ -318,7 +327,7 @@ export async function runSalesDailyReconcile(env: Env, deps: SalesDailyCronDeps 
     } else {
       const results = await db.batch(asBatch(quarantineStatements(mismatched, paths, nowIso)))
       // Only the call that raised the alert row (no quarantine existed) sends; a concurrent run that quarantined first owns the alert.
-      if (changesOf(results[0]) > 0 && await sendAndRecord(env, 'mismatch', mismatched.slice(0, limits.salesDailyAlertListedDays), nowIso, deps)) alerted = true
+      if (changesOf(results[0]) > 0 && await sendAndRecord(env, 'mismatch', mismatched.slice(0, limits.salesDailyAlertListedDays), nowIso, deps, budget)) alerted = true
     }
   }
   const complete = !mismatched.length && stopped === undefined && !epochMoved && !verifying
