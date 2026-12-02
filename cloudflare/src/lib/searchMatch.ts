@@ -1182,16 +1182,13 @@ export function buildPartialWordMatchClause(
 // letter) -- so the "cheap-looking" LIKE scan feeds thousands of rows into
 // the caller's already-expensive family-grouping/pagination query on top,
 // which is what actually exhausts the CPU budget.
-// Fix: cap the candidate set at the source with its own bounded, non-
-// correlated subquery (`LIMIT 500`) instead of inlining the raw LIKE
-// boolean directly into the outer WHERE. SQLite can stop scanning as soon
-// as it finds 500 matches (no ORDER BY forcing a full pass), so this
-// turns an unbounded worst-case scan into a bounded one. Zero behavior
-// change for the legitimate case this fallback exists for (a real
-// shade-code/unit fragment match has far fewer than 500 hits, so the
-// LIMIT never actually engages) -- only changes the pathological
-// "1-2 characters matches half the catalog" case, which is exactly the
-// one that crashed D1.
+// The scan runs once per statement, in its own non-correlated subquery, so
+// its cost is one pass over the products. That subquery used to end in
+// `LIMIT 500` with no ORDER BY: it stopped at an arbitrary 500 matches, so
+// a 1-2 character word that more products hold got a truncated list, total
+// and letter rail. It is exact now (no cap): the cost of the "1-2
+// characters matches half the catalog" case is measured by the read-budget
+// shapes, not hidden by dropping matches.
 export function buildShortWordFallbackClause(
   groups: readonly string[][],
   mode: 'AND' | 'OR' | string,
@@ -1214,7 +1211,7 @@ export function buildShortWordFallbackClause(
   // subquery's own 'p' is a fresh, non-correlated scope (a plain lookup,
   // not referencing the outer row), so it can safely reuse the same alias
   // name the way the FTS/trigram IN-subqueries above it already do.
-  return `p.id IN (SELECT id FROM products p WHERE ${productVisibilitySql} AND (${combined}) LIMIT 500)`
+  return `p.id IN (SELECT id FROM products p WHERE ${productVisibilitySql} AND (${combined}))`
 }
 
 export function buildLikeAliasClause(

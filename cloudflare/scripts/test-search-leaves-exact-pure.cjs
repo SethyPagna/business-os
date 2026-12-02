@@ -19,7 +19,7 @@ const { raw } = world
 const compact = (value) => world.searchMatch.compactSearchText(value)
 const KHMER = String.fromCodePoint(0x179f, 0x17c1, 0x179a, 0x17c9, 0x17bc, 0x1798)
 
-const LEAVES = ['brand']
+const LEAVES = ['brand', 'short']
 const BRAND_FAMILIES = 650
 const SHORT_FAMILIES = 700
 const PARTIAL_FAMILIES = 650
@@ -183,15 +183,22 @@ async function main() {
   const wrong = differences(oracle, fresh)
   assert.deepEqual(wrong, [], `the new leaves answer differently from the uncapped predicate for: ${wrong.join(', ')}`)
 
+  // The short-word and partial-word leaves have no other meaning than their text, so the body oracle above is the new source itself: pin their totals to hand-written SQL too.
+  const families = (where) => raw.prepare(`SELECT COUNT(DISTINCT name_key) AS n FROM products WHERE is_active = 1 AND ${where}`).get().n
+  if (LEAVES.includes('short')) assert.equal(fresh.short_one_p1.body.total, families("name_normalized LIKE '%ml%'"), 'a short word reports every family that holds it')
+  if (LEAVES.includes('partial')) assert.equal(fresh.partial_four_p1.body.total, families("((name_normalized LIKE '%alpha%') + (name_normalized LIKE '%beta%') + (name_normalized LIKE '%gamma%') + (name_normalized LIKE '%zzzq%')) >= 3"), 'a partial-word query reports every family that matches 3 of its 4 words')
+
   const changed = Object.keys(fresh).filter((key) => differences({ [key]: today[key] }, { [key]: fresh[key] }).length)
   const unchanged = Object.keys(fresh).length - changed.length
-  for (const key of changed) assert.ok(fresh[key].body.total > today[key].body.total, `${key}: a changed answer is one where today returned fewer families (${today[key].body.total} -> ${fresh[key].body.total})`)
+  const railSum = (body) => (body.initials || []).reduce((sum, row) => sum + Number(row.count), 0)
+  const returnedFewer = (older, newer) => newer.total >= older.total && railSum(newer) >= railSum(older) && (newer.total > older.total || railSum(newer) > railSum(older))
+  for (const key of changed) assert.ok(returnedFewer(today[key].body, fresh[key].body), `${key}: a changed answer is one where today returned fewer families or a smaller rail (${today[key].body.total}/${railSum(today[key].body)} -> ${fresh[key].body.total}/${railSum(fresh[key].body)})`)
   for (const leaf of LEAVES) {
     const own = Object.keys(QUERIES).filter((key) => LEAF_OF_BASE(key) === leaf && key.endsWith('_p1'))
     const capped = await runAll(TODAY_BY_LEAF[leaf], Object.fromEntries(own.map((key) => [key, QUERIES[key]])))
     const moved = own.filter((key) => differences({ [key]: capped[key] }, { [key]: fresh[key] }).length)
     assert.ok(moved.length > 0, `the ${leaf} cap really truncated some query (positive control)`)
-    for (const key of moved) assert.ok(fresh[key].body.total > capped[key].body.total, `${key}: today returned fewer`)
+    for (const key of moved) assert.ok(returnedFewer(capped[key].body, fresh[key].body), `${key}: today returned fewer`)
     console.log(`${leaf} leaf: ${moved.length} of ${own.length} first-page queries returned fewer families under the old cap`)
   }
   console.log(`queries: ${Object.keys(fresh).length}; equal to the uncapped oracle: ${Object.keys(fresh).length - wrong.length}; differ from today's body: ${changed.length} (every one: today returned fewer); same as today: ${unchanged}`)

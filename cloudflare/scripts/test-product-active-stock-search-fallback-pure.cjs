@@ -43,10 +43,10 @@ for (const [label, make] of [
 ]) {
   let params = {}; const clause = make(params, visible)
   assert.deepEqual(ids(clause, params), expected, `${label}: every ledger alone remains visible; empty inactive stays hidden`)
-  if (label === 'compact') assert.doesNotMatch(clause, /LIMIT/i, `${label}: no arbitrary cap`)
-  else assert.match(clause, new RegExp(`LIMIT ${label === 'short' ? 500 : 200}`))
+  if (label !== 'partial') assert.doesNotMatch(clause, /LIMIT/i, `${label}: no arbitrary cap`)
+  else assert.match(clause, /LIMIT 200/)
   params = {}; assert.deepEqual(ids(make(params, undefined), params), [5], `${label}: legacy default remains active-only`)
-  console.log(`PASS ${label} ledger-only visibility, negative legacy stock, zero exclusion, unchanged cap and default`)
+  console.log(`PASS ${label} ledger-only visibility, negative legacy stock, zero exclusion, no cap and default`)
 }
 for (const query of ['ml', 'bright serum blush absent', 'elf blush']) {
   const params = {}; const built = builder.buildProductSearchQuery(query, params, {})
