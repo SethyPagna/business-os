@@ -25,15 +25,15 @@ async function main() {
     w.calls.d1 = 0
     const visit = await cron.runSalesDailyRecompute(env, w.dep())
     w.hooks.batch = null; w.setTier(env, null)
-    assert.equal(visit.claimed, 2)
+    assert.equal(visit.claimed, FREE.salesDailyRecomputeDaysPerRun)
     assert.equal(w.calls.d1, 2 + 2 * visit.claimed)
-    assert.deepEqual([batches, statements], [2, 11], 'one commit batch per day, eleven statements each')
+    assert.deepEqual([batches, statements], [visit.claimed, 11], 'one commit batch per day, eleven statements each')
   })
 
-  await check('C2 Free allows its cap of 2 days a visit at the measured 15 kernel calls a day, at 1, 2 and 3 dirty days; a third day would not fit', async () => {
+  await check('C2 at the measured 15 kernel calls a day the 50 calls allow 2 days; Free takes its CPU-bound cap of 1 a visit, at 1, 2 and 3 dirty days; a third day would not fit the calls', async () => {
     assert.equal(FREE.salesDailyKernelQueriesPerDay, 15)
-    assert.equal(FREE.salesDailyRecomputeDaysPerRun, 2)
-    const budget = new T.SalesDailyStepBudget({ ...FREE })
+    assert.equal(FREE.salesDailyRecomputeDaysPerRun, 1)
+    const budget = new T.SalesDailyStepBudget({ ...FREE }, () => 0, 'recompute')
     budget.spendQueries(2)
     const day = () => { budget.spendQueries(1 + FREE.salesDailyKernelQueriesPerDay + 1); budget.spendDay(0) }
     assert.equal(budget.allowsAnotherDay(0, 2).ok, true, 'the first day')
@@ -47,7 +47,7 @@ async function main() {
       w.calls.d1 = 0
       const visit = await cron.runSalesDailyRecompute(env, w.dep())
       w.setTier(env, null)
-      assert.deepEqual([visit.claimed, visit.committed], [Math.min(dirty, 2), Math.min(dirty, 2)], `${dirty} dirty day(s)`)
+      assert.deepEqual([visit.claimed, visit.committed], [Math.min(dirty, FREE.salesDailyRecomputeDaysPerRun), Math.min(dirty, FREE.salesDailyRecomputeDaysPerRun)], `${dirty} dirty day(s)`)
       assert.ok(w.calls.d1 + visit.claimed * FREE.salesDailyKernelQueriesPerDay + 1 <= FREE.d1QueriesPerInvocation, `${dirty} dirty: ${w.calls.d1} calls here plus the kernel's 15 a day and a switch read fit 50`)
     }
   })

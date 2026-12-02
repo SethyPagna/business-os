@@ -32,7 +32,7 @@ async function main() {
   await check('B2 the pure budget: CPU estimate, wall clock and query count each stop a visit; the first day always runs', () => {
     let now = 0
     const limits = { ...FREE }
-    const budget = new T.SalesDailyStepBudget(limits, () => now)
+    const budget = new T.SalesDailyStepBudget(limits, () => now, 'recompute')
     assert.equal(budget.allowsAnotherDay(0, 2).ok, true)
     budget.spendDay(10)
     assert.equal(budget.allowsAnotherDay(10, 2).ok, true, 'a small second day fits')
@@ -57,9 +57,9 @@ async function main() {
   await check('B4 a CPU budget ends a Free recompute visit after the day that used it; the next visits finish the rest, one budget each', async () => {
     const env = w.fresh(w.manyDays(10))
     w.setTier(env, 'free')
-    const heavy = w.kernelOf({ sourceRows: 300 }) // 300 rows x 0.025 + 0.3 = 7.8 ms of estimate per day: over the 7 ms Free budget on its own
+    const heavy = w.kernelOf({ sourceRows: 300 }) // 300 rows: over the 7 ms Free budget on its own (the CPU stop itself is shown on Paid in B8: Free's cap of 1 day ends its visit first)
     const first = await cron.runSalesDailyRecompute(env, w.dep({ kernel: heavy }))
-    assert.deepEqual([first.claimed, first.committed, first.stopped, first.more], [1, 1, 'cpu', true], 'one heavy day, then the visit stops before a second')
+    assert.deepEqual([first.claimed, first.committed, first.stopped, first.more], [1, 1, undefined, true], 'one heavy day, then the visit ends before a second')
     let visits = 1
     while ((await cron.runSalesDailyRecompute(env, w.dep({ kernel: heavy }))).claimed > 0 && visits < 30) visits += 1
     assert.equal(w.rows().filter((r) => r.state === 0).length, 10, 'every past day is eventually committed')
@@ -79,11 +79,89 @@ async function main() {
     const wall = await cron.runSalesDailyRecompute(env, w.dep({ kernel: slow, clock: () => now }))
     assert.deepEqual([wall.claimed, wall.stopped], [1, 'wall'])
     const env2 = w.fresh(w.manyDays(8))
-    w.setTier(env2, 'free')
-    const chatty = w.kernelOf({ queries: 30 }) // a day that costs 30 statements: no second day fits the 50-query invocation
+    const chatty = w.kernelOf({ queries: PAID.d1QueriesPerInvocation - 10 }) // a day that costs nearly the whole invocation: no second day fits (Free's cap of 1 day ends its visit before the query budget could)
     const q = await cron.runSalesDailyRecompute(env2, w.dep({ kernel: chatty }))
     assert.deepEqual([q.claimed, q.stopped], [1, 'queries'])
-    w.setTier(env2, null)
+  })
+
+  // Production density is 19 sales and 46 lines = 65 source rows; 50 rows is a middle day (recompute fits twice on Free, reconcile once), 260 is 4 times production.
+  const visitDays = (limits, step, rows, dirty, capped) => {
+    const budget = new T.SalesDailyStepBudget(limits, () => 0, step)
+    budget.spendQueries(step === 'recompute' ? 2 : 3)
+    const cap = capped ? limits.salesDailyRecomputeDaysPerRun : Infinity
+    let done = 0
+    while (done < dirty && done < cap) {
+      if (done > 0 && !budget.allowsAnotherDay(rows, step === 'recompute' ? 2 : 4).ok) break
+      budget.spendQueries(step === 'recompute' ? 1 + limits.salesDailyKernelQueriesPerDay + 1 : 3 + limits.salesDailyKernelQueriesPerDay + 1)
+      budget.spendDay(rows)
+      done += 1
+    }
+    return done
+  }
+  const perVisit = (limits, step, rows, capped) => [1, 2, 3].map((dirty) => visitDays(limits, step, rows, dirty, capped))
+
+  await check('B7 days a visit at 1, 2 and 3 dirty days: the row build charges the recompute, the build and the comparison charge the reconcile, on Free and on Paid', () => {
+    assert.equal(FREE.salesDailyRecomputeDaysPerRun, 1, 'Free never fits two production-density days: 2 x (0.3 + 0.05 x 65) = 7.1 ms is over its 7 ms')
+    for (const [rows, label] of [[65, 'production density'], [260, '4 times production']]) {
+      assert.deepEqual(perVisit(FREE, 'recompute', rows, true), [1, 1, 1], `Free recompute at ${label}`)
+      assert.deepEqual(perVisit(FREE, 'recompute', rows, false), [1, 1, 1], `Free recompute by budget alone at ${label}`)
+      assert.deepEqual(perVisit(FREE, 'reconcile', rows, false), [1, 1, 1], `Free reconcile at ${label}`)
+      assert.deepEqual(perVisit(PAID, 'recompute', rows, true), [1, 2, 3], `Paid recompute at ${label}`)
+      assert.deepEqual(perVisit(PAID, 'reconcile', rows, false), [1, 2, 3], `Paid reconcile at ${label}`)
+    }
+    assert.deepEqual(perVisit(FREE, 'recompute', 50, false), [1, 2, 2], 'a 50-row day: the row build alone leaves room for two recompute days')
+    assert.deepEqual(perVisit(FREE, 'reconcile', 50, false), [1, 1, 1], 'the same 50-row day: the comparison makes the reconcile take one')
+    assert.deepEqual(perVisit(FREE, 'reconcile', 30, false), [1, 2, 2], 'a 30-row day fits twice in the reconcile')
+  })
+
+  await check('B8 the real cron applies the new terms: Free does one production-density day in each step, Paid stops at its CPU budget on very dense days', async () => {
+    const env = w.fresh(w.manyDays(5))
+    w.setTier(env, 'free')
+    const dense = await cron.runSalesDailyRecompute(env, w.dep({ kernel: w.kernelOf({ sourceRows: 65 }) }))
+    assert.deepEqual([dense.claimed, dense.committed], [1, 1], 'Free recompute at 65 rows')
+    w.setTier(env, null)
+    const reads = []
+    const middle = async (rows, tier) => {
+      const e = w.fresh(w.manyDays(6, '2026-10-01'))
+      for (let i = 0; i < 6; i += 1) await cron.runSalesDailyRecompute(e, w.dep())
+      w.setTier(e, tier)
+      reads.length = 0
+      await cron.runSalesDailyReconcile(e, alertDep({ kernel: w.kernelOf({ sourceRows: rows, beforeRead: (d) => reads.push(d[0]) }) }))
+      w.setTier(e, null)
+      return reads.length
+    }
+    assert.equal(await middle(50, 'free'), 1, 'Free reconcile judges one 50-row day a visit: build and comparison are charged')
+    assert.equal(await middle(30, 'free'), 2, 'and two 30-row days')
+    const tall = async (step) => {
+      const e = w.fresh(w.manyDays(40))
+      if (step === 'reconcile') for (let i = 0; i < 2; i += 1) await cron.runSalesDailyRecompute(e, w.dep())
+      reads.length = 0
+      const kernel = w.kernelOf({ sourceRows: 4000, beforeRead: (d) => reads.push(d[0]) })
+      if (step === 'recompute') await cron.runSalesDailyRecompute(e, w.dep({ kernel }))
+      else {
+        reads.length = 0
+        await cron.runSalesDailyReconcile(e, alertDep({ kernel }))
+      }
+      return reads.length
+    }
+    assert.equal(await tall('recompute'), 24, 'Paid recompute at 4000 rows: floor(5000 / (0.3 + 0.05 x 4000)) days')
+    assert.equal(await tall('reconcile'), 15, 'Paid reconcile at 4000 rows: floor(5000 / (0.3 + 0.08 x 4000)) days')
+  })
+
+  await check('B9 the first day of a visit is always attempted, however dense: a day that alone passes the budget runs, then the visit stops', async () => {
+    const env = w.fresh(w.manyDays(4))
+    w.setTier(env, 'free')
+    const huge = w.kernelOf({ sourceRows: 1_000_000 })
+    const re = await cron.runSalesDailyRecompute(env, w.dep({ kernel: huge }))
+    assert.deepEqual([re.claimed, re.committed, re.more], [1, 1, true])
+    w.setTier(env, null)
+    const e2 = w.fresh(w.manyDays(4, '2026-10-01'))
+    for (let i = 0; i < 4; i += 1) await cron.runSalesDailyRecompute(e2, w.dep())
+    w.setTier(e2, 'free')
+    const seen = []
+    const rc = await cron.runSalesDailyReconcile(e2, alertDep({ kernel: w.kernelOf({ sourceRows: 1_000_000, beforeRead: (d) => seen.push(d[0]) }) }))
+    w.setTier(e2, null)
+    assert.deepEqual([seen.length, rc.stopped, rc.incomplete], [1, 'cpu', true])
   })
 
   await check('B5 reconcile is resumable: a Free visit judges what its budget allows, the cursor says where it is, the next visit continues, no day is judged twice', async () => {

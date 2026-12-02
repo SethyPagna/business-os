@@ -320,7 +320,8 @@ export type PlanLimits = {
 
   // lib/salesDailyTotals.ts + lib/salesDailyCron.ts (read switch `sales_daily`): the stored daily sales totals. One recompute visit claims at most
   // salesDailyRecomputeDaysPerRun dirty past days, ONE DAY AT A TIME: a day costs its claim, its kernel reads (salesDailyKernelQueriesPerDay, measured 15) and ONE commit batch (D1 counts
-  // a db.batch as one query), so a visit makes 2 + 17 x days calls. Free's 50 calls less the reserve of 6 allow 2 days, so Free's cap is 2. The nightly reconcile re-derives the last salesDailyReconcileRecentDays days and a rotating slice of
+  // a db.batch as one query), so a visit makes 2 + 17 x days calls. Free's 50 calls less the reserve of 6 would allow 2 days, but Free's 7 ms CPU budget does not: a production-density day (19 sales, 46 lines =
+  // 65 source rows) is estimated at 3.55 ms to recompute and 5.5 ms to reconcile, so Free's cap is 1 (a day of 64 rows or fewer would fit twice, one of 65 does not). The nightly reconcile re-derives the last salesDailyReconcileRecentDays days and a rotating slice of
   // salesDailyReconcileOlderDaysPerRun older days from the raw records and compares; it runs at most once per salesDailyReconcileMinIntervalSeconds.
   // salesDailyAlertListedDays is how many differing days one owner alert names. salesDailyRebuildMaxDays bounds one POST /api/system/sales-daily/rebuild
   // range (each day it marks is a row written). Free keeps the slices small: its Worker has 10 ms of CPU and the kernel runs in the isolate.
@@ -341,6 +342,10 @@ export type PlanLimits = {
   // salesDailyStepCpuBudgetMs of the isolate's CPU (Free 7 of its 10 ms), salesDailyStepWallBudgetMs of wall time, and the D1 queries left under d1QueriesPerInvocation
   // after salesDailyQueryReserve. A day's estimate is salesDailyCpuMsPerDayFixed + salesDailyCpuMsPerSourceRow x the rows it read (twice the measured per-sale cost, one sale
   // per row, to leave room for the per-sale facts, the JSON and the encode that the floor does not time) and salesDailyKernelQueriesPerDay + the step's own statements.
+  // On top of that per source row: salesDailyRowBuildCpuMsPerSourceRow for building the day's stored rows from its payload (the recompute's commit and the reconcile's comparison both do it) and
+  // salesDailyRowCompareCpuMsPerSourceRow for comparing them with the stored rows (the reconcile only). Measured 2 Dec 2026 on laptop Node, median of 20, at 19 sales / 65 source rows: 0.75 to
+  // 1.2 ms to build, 0.9 to 1.5 ms to compare (about 0.012 to 0.018 and 0.014 to 0.022 ms per source row), roughly flat at 4 times the density because they follow the stored rows, not the sales;
+  // the constants are twice the quiet-machine figure, charged per source row, so a dense day is over-charged (fewer days a visit, never a killed visit).
   // The first day of a visit always runs (progress); a day too heavy for the plan on its own is the known limit, named in the report.
   // A shadow run (the stored path computed beside the raw one and compared) needs spare reads and CPU: Paid only, never on Free (owner: shadow on Paid before 30 Nov).
   salesDailyShadowAllowed: boolean
@@ -353,6 +358,8 @@ export type PlanLimits = {
   salesDailyStepWallBudgetMs: number
   salesDailyCpuMsPerSourceRow: number
   salesDailyCpuMsPerDayFixed: number
+  salesDailyRowBuildCpuMsPerSourceRow: number
+  salesDailyRowCompareCpuMsPerSourceRow: number
   salesDailyKernelQueriesPerDay: number
   salesDailyQueryReserve: number
 
@@ -593,6 +600,8 @@ const PAID_LIMITS: PlanLimits = deepFreeze({
   salesDailyStepWallBudgetMs: 60_000,
   salesDailyCpuMsPerSourceRow: 0.025,
   salesDailyCpuMsPerDayFixed: 0.3,
+  salesDailyRowBuildCpuMsPerSourceRow: 0.025,
+  salesDailyRowCompareCpuMsPerSourceRow: 0.03,
   salesDailyKernelQueriesPerDay: 15,
   salesDailyQueryReserve: 6,
   buildSharePollMs: 50,
@@ -662,7 +671,7 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   dashboardStockOverviewCacheSeconds: 300,
   dashboardOverviewMaxAgeSeconds: 300,
   readSwitchMemoSeconds: 15,
-  salesDailyRecomputeDaysPerRun: 2,
+  salesDailyRecomputeDaysPerRun: 1,
   salesDailyReconcileRecentDays: 7,
   salesDailyReconcileOlderDaysPerRun: 10,
   salesDailyLiveDirtyDaysMax: 6,
@@ -678,6 +687,8 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   salesDailyStepWallBudgetMs: 20_000,
   salesDailyCpuMsPerSourceRow: 0.025,
   salesDailyCpuMsPerDayFixed: 0.3,
+  salesDailyRowBuildCpuMsPerSourceRow: 0.025,
+  salesDailyRowCompareCpuMsPerSourceRow: 0.03,
   salesDailyKernelQueriesPerDay: 15,
   salesDailyQueryReserve: 6,
   buildSharePollMs: 100,

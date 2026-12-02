@@ -108,7 +108,7 @@ export async function runSalesDailyRecompute(env: Env, deps: SalesDailyCronDeps 
     await db.batch(asBatch(recoverStatements(flags.epoch as string, SALES_DAILY_KERNEL_VERSION, nowIso)))
     return { recovered: true, more: true }
   }
-  const budget = new SalesDailyStepBudget(limits, deps.clock)
+  const budget = new SalesDailyStepBudget(limits, deps.clock ?? Date.now, 'recompute')
   budget.spendQueries(2) // the flags read and the pending list
   const limit = limits.salesDailyRecomputeDaysPerRun
   const pending = pendingDaysStatement(today, limit, nowIso)
@@ -208,7 +208,7 @@ export async function runSalesDailyReconcile(env: Env, deps: SalesDailyCronDeps 
   const { kernel, flags, today, nowIso } = state
   if (salesDailyNeedsRecover(flags)) return { skipped: 'recovering' }
   const limits = getPlanLimits(env)
-  const budget = new SalesDailyStepBudget(limits, deps.clock)
+  const budget = new SalesDailyStepBudget(limits, deps.clock ?? Date.now, 'reconcile')
   budget.spendQueries(1) // the flags read
   // An alert that was never confirmed sent is retried on every visit, quarantined or not, until it is sent.
   const retried = await retryUnsentAlerts(env, flags, nowIso, deps, budget)
