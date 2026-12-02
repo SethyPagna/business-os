@@ -327,6 +327,8 @@ export type PlanLimits = {
   salesDailyRecomputeDaysPerRun: number
   salesDailyReconcileRecentDays: number
   salesDailyReconcileOlderDaysPerRun: number
+  /** The most dirty days a stored-totals reader reads live beside the clean ones before the request takes the raw path. */
+  salesDailyLiveDirtyDaysMax: number
   salesDailyReconcileMinIntervalSeconds: number
   salesDailyAlertListedDays: number
   salesDailyRebuildMaxDays: number
@@ -578,6 +580,7 @@ const PAID_LIMITS: PlanLimits = deepFreeze({
   salesDailyRecomputeDaysPerRun: 30,
   salesDailyReconcileRecentDays: 7,
   salesDailyReconcileOlderDaysPerRun: 30,
+  salesDailyLiveDirtyDaysMax: 92,
   salesDailyReconcileMinIntervalSeconds: 20 * 60 * 60,
   salesDailyAlertListedDays: 3,
   salesDailyRebuildMaxDays: 4000,
@@ -661,7 +664,8 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   readSwitchMemoSeconds: 15,
   salesDailyRecomputeDaysPerRun: 3,
   salesDailyReconcileRecentDays: 7,
-  salesDailyReconcileOlderDaysPerRun: 3,
+  salesDailyReconcileOlderDaysPerRun: 10,
+  salesDailyLiveDirtyDaysMax: 31,
   salesDailyReconcileMinIntervalSeconds: 20 * 60 * 60,
   salesDailyAlertListedDays: 3,
   salesDailyRebuildMaxDays: 1000,

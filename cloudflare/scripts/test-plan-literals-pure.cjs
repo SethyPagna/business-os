@@ -286,6 +286,7 @@ const NO_READER_YET = [
   { field: 'd1DailyRowsRead', row: 14, why: 'reported platform fact; the 70/85/95 governor (S1) is its first reader and is not built' },
   { field: 'd1DailyRowsWritten', row: 14, why: 'reported platform fact; the 70/85/95 governor (S1) is its first reader and is not built' },
   { field: 'd1MaxDatabaseBytes', row: 14, why: 'reported platform fact; no reader in any tree' },
+  { field: 'salesDailyLiveDirtyDaysMax', row: 14, why: 'the stored-totals reader (F29 R1) is its first reader; the kernel slice only adds the limit' },
 ]
 
 // ---- Checks ---------------------------------------------------------------

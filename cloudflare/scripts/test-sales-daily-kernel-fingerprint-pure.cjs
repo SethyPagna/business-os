@@ -10,7 +10,7 @@
 // CRON SIDE (C1-C5): the cron, its seam and the totals module hold no second copy of the kernel: they read no kernel table, copy no kernel SQL text and no
 // kernel statement, and reach salesAnalytics only through the seam (lib/salesDailyKernel.ts). The only way a payload is produced is kernel.computeDays, and
 // what the kernel returns is what is stored, byte for byte (D1, D2).
-// Kernel status at this commit: the seam is NOT wired (getSalesDailyKernel() is null); when it is, the same checks apply to the wired seam.
+// Kernel status: the seam is wired (getSalesDailyKernel() holds the real kernel, lib/salesDailyKernel.ts + lib/salesDailyPayload.ts); the cron-side checks below apply to the wired seam.
 //
 // Run (from cloudflare/): node scripts/test-sales-daily-kernel-fingerprint-pure.cjs
 // The walker (static imports, dynamic import(), re-exports) is unit-tested by K0, independent of the pin.

@@ -87,9 +87,9 @@ async function main() {
   })
 
   await check('B5 reconcile is resumable: a Free visit judges what its budget allows, the cursor says where it is, the next visit continues, no day is judged twice', async () => {
-    const days = w.manyDays(9, '2026-10-01')
+    const days = w.manyDays(20, '2026-09-01')
     const env = w.fresh(days)
-    for (let i = 0; i < 4; i += 1) await cron.runSalesDailyRecompute(env, w.dep())
+    for (let i = 0; i < 8; i += 1) await cron.runSalesDailyRecompute(env, w.dep())
     w.setTier(env, 'free')
     const judged = []
     const heavy = w.kernelOf({ sourceRows: 300, beforeRead: (d) => judged.push(d[0]) })

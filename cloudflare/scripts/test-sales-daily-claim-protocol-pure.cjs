@@ -217,13 +217,14 @@ async function main() {
   const dep = (over = {}) => ({ mode: 'on', nowMs: NOW, kernel: kernelOf(), ...over })
   const DAYS = ['2026-11-08', '2026-11-09', '2026-11-10', '2026-11-11', '2026-11-12', '2026-11-13', '2026-11-14']
 
-  await check('D1 OFF does nothing; shadow does nothing on Free; no kernel wired does nothing; a kernel of another version stores nothing', async () => {
+  await check('D1 OFF does nothing; shadow does nothing on Free; an unset kernel does nothing; a kernel of another version stores nothing', async () => {
     const env = fresh(DAYS)
     const before = JSON.stringify(rows())
     assert.deepEqual(await cron.runSalesDailyRecompute(env, dep({ mode: 'off' })), { skipped: 'switch-off' })
     assert.deepEqual(await cron.runSalesDailyReconcile(env, dep({ mode: 'off' })), { skipped: 'switch-off' })
     assert.deepEqual(await cron.runSalesDailyRecompute(env, dep({ kernel: null })), { skipped: 'kernel-not-wired' })
-    assert.deepEqual(await cron.runSalesDailyRecompute(env, { mode: 'on', nowMs: NOW }), { skipped: 'kernel-not-wired' }, 'phase A ships no kernel')
+    const wired = load(path.join(SRC, 'lib/salesDailyKernel.ts')).getSalesDailyKernel()
+    assert.equal(wired && wired.version, T.SALES_DAILY_KERNEL_VERSION, 'the seam holds the real kernel, at the version in force')
     assert.deepEqual(await cron.runSalesDailyRecompute(env, dep({ kernel: kernelOf({}, 99) })), { skipped: 'kernel-version' })
     env.PLAN_TIER = 'free'; tiers.__resetPlanTierCacheForTests()
     assert.deepEqual(await cron.runSalesDailyRecompute(env, dep({ mode: 'shadow' })), { skipped: 'switch-off' })
@@ -439,16 +440,16 @@ async function main() {
   })
 
   await check('E6 the older slice rotates through the whole history, then starts over; the last N days are always checked', async () => {
-    const many = Array.from({ length: 12 }, (_, i) => new Date(Date.parse('2026-10-01T00:00:00Z') + i * 86400000).toISOString().slice(0, 10))
+    const slice = tiers.PLAN_LIMITS_BY_TIER.free.salesDailyReconcileOlderDaysPerRun
+    const many = Array.from({ length: 4 * slice }, (_, i) => new Date(Date.parse('2026-08-01T00:00:00Z') + i * 86400000).toISOString().slice(0, 10))
     const env = fresh(many)
     env.PLAN_TIER = 'free'; tiers.__resetPlanTierCacheForTests()
-    const slice = tiers.PLAN_LIMITS_BY_TIER.free.salesDailyReconcileOlderDaysPerRun
     const recent = tiers.PLAN_LIMITS_BY_TIER.free.salesDailyReconcileRecentDays
-    for (let i = 0; i < 4; i += 1) await cron.runSalesDailyRecompute(env, dep())
+    for (let i = 0; i < many.length; i += 1) await cron.runSalesDailyRecompute(env, dep())
     const seen = []
     let night = []
     const spy = kernelOf({ beforeRead: (days) => { assert.equal(days.length, 1, 'the kernel is asked for ONE day at a time'); night.push(days[0]) } })
-    for (let i = 0; i < 5; i += 1) { night = []; await cron.runSalesDailyReconcile(env, alertDep({ kernel: spy })); seen.push(night) }
+    for (let i = 0; i < 5; i += 1) { night = []; let visit; let guard = 0; do { visit = await cron.runSalesDailyReconcile(env, alertDep({ kernel: spy })) } while (visit.incomplete && guard++ < 20); seen.push(night) } // a Free visit judges only what its CPU budget allows (about 3 days) and the cursor resumes: a night is the visits of one cycle
     assert.deepEqual(seen[0], many.slice(0, slice), 'the first night checks the oldest slice (all of it is older than the recent window)')
     assert.deepEqual(seen[1], many.slice(slice, 2 * slice))
     assert.deepEqual(seen[4], [], 'the fifth night finds nothing older than the cursor, checks nothing and wraps')
