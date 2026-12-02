@@ -48,6 +48,7 @@ function load(file) {
   return mod.exports
 }
 const T = load(path.join(SRC, 'lib/salesDailyTotals.ts'))
+overrides.set(path.normalize(path.join(SRC, 'lib/salesDailyRowStore.ts')), require('./harness/sales-daily-row-store-stub.cjs').rowStoreStub(T))
 const { ReportExactDecimal } = load(path.join(SRC, 'lib/reportMoneyPrecision.ts'))
 const cron = load(path.join(SRC, 'lib/salesDailyCron.ts'))
 const tiers = load(path.join(SRC, 'lib/planTier.ts'))

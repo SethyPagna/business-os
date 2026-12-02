@@ -6,6 +6,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { openDb } = require('./d1compat.cjs')
 const { createLoader, SRC } = require('./sales-daily-load.cjs')
+const { rowStoreStub } = require('./sales-daily-row-store-stub.cjs')
 
 const ROOT = path.join(__dirname, '..', '..')
 const migrations = fs.readdirSync(path.join(ROOT, 'migrations')).filter((f) => f.endsWith('.sql')).sort().map((f) => fs.readFileSync(path.join(ROOT, 'migrations', f), 'utf8').replace(/\r\n/g, '\n'))
@@ -23,8 +24,10 @@ function createWorld() {
     },
     batch: (items) => rawDb.batch(items),
   }
-  const { src } = createLoader(new Map([[path.normalize(path.join(SRC, 'lib/db.ts')), { getDb: () => dbShim }]]))
+  const overrides = new Map([[path.normalize(path.join(SRC, 'lib/db.ts')), { getDb: () => dbShim }]])
+  const { src } = createLoader(overrides)
   const T = src('lib/salesDailyTotals.ts')
+  overrides.set(path.normalize(path.join(SRC, 'lib/salesDailyRowStore.ts')), rowStoreStub(T))
   const cron = src('lib/salesDailyCron.ts')
   const tiers = src('lib/planTier.ts')
   const { ReportExactDecimal } = src('lib/reportMoneyPrecision.ts')

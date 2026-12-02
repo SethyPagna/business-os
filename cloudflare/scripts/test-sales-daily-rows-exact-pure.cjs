@@ -103,59 +103,8 @@ function insertRows(db, rows) {
     db.prepare(`INSERT INTO ${table}(${cols.join(',')}) SELECT ${cols.map((_, i) => `json_extract(value,'$[${i}]')`).join(',')} FROM json_each(?)`).run(JSON.stringify(rows[kind]))
   }
 }
-const S = 10000n
-const bigAll = (db, sql, ...params) => { const st = db.prepare(sql); st.setReadBigInts(true); return st.all(...params) }
-/** An exact text of "SUM(q) + remainder terms", over the remainder rows of one (section, key, field) in a filter. */
-function exactTextOf(q, remRows) {
-  const sum = new T.SalesDailyExactSum()
-  sum.addFraction(BigInt(q ?? 0n), S)
-  for (const r of remRows) {
-    if (r.rd != null) sum.addFraction(BigInt(r.rn), BigInt(r.rd) * S)
-    if (r.rx != null) { const [n, d] = String(r.rx).split('/'); sum.addFraction(BigInt(n), BigInt(d) * S) }
-  }
-  return sum.text()
-}
-const remOf = (db, where, params, section, key, field) => bigAll(db, `SELECT rd, SUM(rn) rn, group_concat(rx, ' ') rx FROM rm_rem WHERE ${where} AND sect = ? AND skey = ? AND field = ? GROUP BY rd`, ...params, section, key, field)
-  .flatMap((r) => (r.rx ? String(r.rx).split(' ').map((rx) => ({ rx })) : [{ rd: r.rd, rn: r.rn }]))
-
-/** Every disagreement between the SQL side and the kernel's text sums, for a window and an optional branch. Empty = exact. */
-function problemsOf(db, days, branch) {
-  const problems = []
-  const where = branch == null ? '1' : 'branch_key = ?'
-  const params = branch == null ? [] : [branch]
-  const fold = P.foldStoredDays(days, branch == null ? {} : { branchId: branch })
-  const note = (what, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) problems.push(`${branch ?? 'all'} ${what}: ${JSON.stringify(got)} vs ${JSON.stringify(want)}`) }
-  const m = bigAll(db, `SELECT ${A.REPORT_EXACT_KEYS.map((_, i) => `SUM(m${i}) m${i}`).join(', ')}, ${P.COUNT_KEYS.map((_, i) => `COALESCE(SUM(c${i}),0) c${i}`).join(', ')}, COALESCE(SUM(rows_n),0) rows_n, COALESCE(SUM(legacy_n),0) legacy_n, COALESCE(SUM(psc),0) psc FROM rm_money WHERE ${where}`, ...params)[0]
-  A.REPORT_EXACT_KEYS.forEach((key, i) => note(`money ${key}`, exactTextOf(m[`m${i}`], remOf(db, where, params, 0, String(i), 'm')), fold.money[key]))
-  P.COUNT_KEYS.forEach((key, i) => note(`count ${key}`, Number(m[`c${i}`]), fold.counts[key]))
-  note('rows/legacy/psc', [Number(m.rows_n), Number(m.legacy_n), Number(m.psc)], [fold.rows, fold.legacy, fold.psc])
-  P.STORED_DIMENSIONS.forEach((dim, index) => {
-    const got = bigAll(db, `SELECT gkey, SUM(t) t, SUM(r) r, SUM(g) g, SUM(sd) sd, SUM(md) md, SUM(rf) rf, MAX(lkey) lkey FROM rm_group WHERE dim = ? AND ${where} GROUP BY gkey`, index, ...params).map((g) => {
-      const [, entity, ...label] = String(g.lkey).split('\t')
-      const sums = Object.fromEntries(['r', 'g', 'sd', 'md', 'rf'].map((f) => [f, exactTextOf(g[f], remOf(db, where, params, index + 1, g.gkey, f))]))
-      return { key: g.gkey, label: g.lkey ? label.join('\t') : '', entity_id: entity ? Number(entity) : null, t: Number(g.t), ...sums }
-    }).sort((a, b) => a.key.localeCompare(b.key))
-    note(`group ${dim}`, got, fold[dim].map(({ key, label, entity_id, t, r, g, sd, md, rf }) => ({ key, label, entity_id, t, r, g, sd, md, rf })))
-  })
-  const products = bigAll(db, `SELECT pkey, MAX(product_id) product_id, SUM(q) q, SUM(ls) ls, SUM(c) c, SUM(u) u, SUM(m) m, SUM(sc) sc, MIN(n0k) n0k, MAX(nlk) nlk FROM rm_product WHERE ${where} GROUP BY pkey`, ...params).map((p) => {
-    const rem = (f) => remOf(db, where, params, 5, p.pkey, f)
-    const tab = (text) => { const at = String(text).indexOf('\t'); return [Number(String(text).slice(0, at)), String(text).slice(at + 1)] }
-    const n0 = tab(p.n0k)
-    return { key: p.pkey, id: p.product_id == null ? null : Number(p.product_id), first_line_id: n0[0], first_name: n0[1], name: p.nlk == null ? '' : tab(p.nlk)[1], q: exactTextOf(p.q, rem('q')), u: Number(p.u), ls: exactTextOf(p.ls, rem('ls')), c: exactTextOf(p.c, rem('c')), m: Number(p.m), sc: Number(p.sc) }
-  }).sort((a, b) => a.first_line_id - b.first_line_id)
-  note('products', products, fold.products)
-  for (const [day, payload] of days) {
-    const keys = [...Object.keys(payload.branches).map(Number), R.SALES_DAILY_ALL_BRANCHES].filter((k) => branch == null || k === branch)
-    for (const key of keys) {
-      const want = P.storedPeriodRows(P.foldStoredDays([[day, payload]], key === R.SALES_DAILY_ALL_BRANCHES ? {} : { branchId: key }), 'day')[0]
-      const row = db.prepare('SELECT * FROM rm_dayrow WHERE business_date = ? AND branch_key = ?').get(day, key)
-      if (!want) { if (row) problems.push(`${day}/${key}: a day row for a day with nothing`); continue }
-      if (!row) { problems.push(`${day}/${key}: day row missing`); continue }
-      for (const f of R.SALES_DAILY_PERIOD_FIELDS) { const w = f === 'cost_complete' ? (want[f] ? 1 : 0) : want[f]; if (row[f] !== w) problems.push(`${day}/${key}: day row ${f} ${row[f]} vs ${w}`) }
-    }
-  }
-  return problems
-}
+const { createRowsOracle, bigAll } = require('./harness/sales-daily-rows-oracle.cjs')
+const { problemsOf } = createRowsOracle({ A, P, T, R, tables: TABLES })
 
 const rowsOfDays = (mod, days) => {
   const all = { money: [], group: [], product: [], rem: [], dayrow: [] }

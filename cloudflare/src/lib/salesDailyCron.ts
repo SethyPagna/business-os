@@ -5,8 +5,9 @@ import { getDb } from './db'
 import { getPlanLimits } from './planTier'
 import { readSwitchState } from './readSwitches'
 import { getSalesDailyKernel, type SalesDailyKernel } from './salesDailyKernel'
+import { SALES_DAY_COMMIT_STATEMENTS_MAX, salesDailyCommitStatements, salesDailyStoredRowsDiffer, salesDailyStoredRowsStatement } from './salesDailyRowStore'
 import {
-  SALES_DAILY_FLAGS_SQL, SALES_DAILY_KERNEL_VERSION, SALES_DAILY_SWITCH, SalesDailyStepBudget, claimStatement, commitStatement, dayStatesStatement, encodeSalesDailyPayload,
+  SALES_DAILY_FLAGS_SQL, SALES_DAILY_KERNEL_VERSION, SALES_DAILY_SWITCH, SalesDailyStepBudget, claimStatement, dayStatesStatement, encodeSalesDailyPayload,
   failedDayStatement, markAlertSentStatement, pendingDaysStatement, poisonAlertStatement, quarantineStatements, reconcileCursorStatement, reconcileOlderStatement, reconcileRecentStatement,
   recoverStatements, salesDailyDifferingPaths, salesDailyFlagsFromRows, salesDailyNeedsRecover, verifyRemainingStatement,
   type SalesDailyAlertKind, type SalesDailyComputed, type SalesDailyFlags, type SalesDailyStatement, type SalesDailyStop, type StoredDayRow,
@@ -117,7 +118,7 @@ export async function runSalesDailyRecompute(env: Env, deps: SalesDailyCronDeps 
   let stopped: SalesDailyStop | undefined
   for (const row of days) {
     if (claimed > 0) {
-      const verdict = budget.allowsAnotherDay(Number(row.source_rows) || 0, 2)
+      const verdict = budget.allowsAnotherDay(Number(row.source_rows) || 0, 1 + SALES_DAY_COMMIT_STATEMENTS_MAX)
       if (!verdict.ok) { stopped = verdict.reason; break }
     }
     const claim = claimStatement([row.business_date])
@@ -130,17 +131,17 @@ export async function runSalesDailyRecompute(env: Env, deps: SalesDailyCronDeps 
     budget.spendQueries(result?.queries ?? limits.salesDailyKernelQueriesPerDay)
     budget.spendDay(result?.sourceRows ?? 0)
     if (!result) continue
-    let commit: SalesDailyStatement
+    let commit: SalesDailyStatement[]
     try {
-      commit = commitStatement({ day: row.business_date, claimGen: taken[0].claim_gen, computed: result, epoch: flags.epoch as string, kernel: SALES_DAILY_KERNEL_VERSION, nowIso }, limits.salesDailyMaxPayloadBytes)
+      commit = salesDailyCommitStatements({ day: row.business_date, claimGen: taken[0].claim_gen, computed: result, epoch: flags.epoch as string, kernel: SALES_DAILY_KERNEL_VERSION, nowIso }, limits.salesDailyMaxPayloadBytes)
     } catch {
       // ONE unstorable day never jams the others: it goes back to dirty (read raw) with a counter and a backoff, and the loop continues
       failed.push(row.business_date)
       await isolateFailedDay(env, row.business_date, taken[0].claim_gen, 2, nowMs, nowIso, deps)
       continue
     }
-    const results = await db.batch(asBatch([commit]))
-    budget.spendQueries(1)
+    const results = await db.batch(asBatch(commit))
+    budget.spendQueries(commit.length)
     if (changesOf(results[0]) > 0) committed += 1
   }
   return { pending: days.length, claimed, committed, refused: claimed - committed, more: stopped !== undefined || days.length === limit, ...(stopped ? { stopped } : {}), ...(failed.length ? { failed } : {}) }
@@ -247,28 +248,36 @@ export async function runSalesDailyReconcile(env: Env, deps: SalesDailyCronDeps 
   let stopped: SalesDailyStop | undefined
   for (const item of queue) {
     if (visited > 0) {
-      const verdict = budget.allowsAnotherDay(item.rows, 3)
+      const verdict = budget.allowsAnotherDay(item.rows, 4)
       if (!verdict.ok) { stopped = verdict.reason; break }
     }
     visited += 1
     const beforeStatement = dayStatesStatement([item.day], true)
     const before = (await db.prepare(beforeStatement.sql).all<StoredDayRow>(beforeStatement.params))[0]
+    // The day's stored rows are read between the two looks at its row, so the same "nothing moved" test covers them: a commit rewrites them only after a newer claim.
+    const rowsStatement = salesDailyStoredRowsStatement(item.day)
+    const storedRows = before && before.state === 0 && before.kernel_version === SALES_DAILY_KERNEL_VERSION && before.data_epoch === flags.epoch
+      ? await db.prepare(rowsStatement.sql).all<Record<string, unknown>>(rowsStatement.params) : null
     const computed = await kernel.computeDays(env, [item.day])
     const afterStatement = dayStatesStatement([item.day], false)
     const now = (await db.prepare(afterStatement.sql).all<StoredDayRow>(afterStatement.params))[0]
     const result = computed.get(item.day)
-    budget.spendQueries(2 + (result?.queries ?? limits.salesDailyKernelQueriesPerDay))
+    budget.spendQueries(2 + (storedRows ? 1 : 0) + (result?.queries ?? limits.salesDailyKernelQueriesPerDay))
     budget.spendDay(result?.sourceRows ?? 0)
     // Judged only when the stored row was a finished one for this epoch and kernel, and no write or newer claim touched it while the records were read.
     const comparable = before && before.state === 0 && before.kernel_version === SALES_DAILY_KERNEL_VERSION && before.data_epoch === flags.epoch
       && now && now.state === 0 && now.claim_gen === before.claim_gen && result
     let judged: 'same' | 'different' | 'unjudged' = 'unjudged'
+    let rowsDiffer: string[] = []
     if (comparable) {
       try {
-        const same = result.refusal || before.refusal
+        const refused = Boolean(result.refusal || before.refusal)
+        const same = refused
           ? (result.refusal ?? null) === (before.refusal ?? null)
           : encodeSalesDailyPayload(result.payload) === before.payload
-        judged = same ? 'same' : 'different'
+        // The day's rows must be exactly the rows of its stored payload (none for a refused day): a missing, extra or changed row is a mismatch like a changed payload.
+        if (same && storedRows) rowsDiffer = salesDailyStoredRowsDiffer(storedRows, item.day, refused ? null : result.payload)
+        judged = same && !rowsDiffer.length ? 'same' : 'different'
       } catch {
         // the raw records now give a payload that cannot be stored: this day is isolated (dirty, counted, backoff, read raw), the other days are still judged
         failed.push(item.day)
@@ -279,7 +288,8 @@ export async function runSalesDailyReconcile(env: Env, deps: SalesDailyCronDeps 
     else if (judged === 'unjudged') unjudged += 1
     else {
       mismatched.push(item.day)
-      if (!result?.refusal && !before.refusal) {
+      if (rowsDiffer.length) paths.push(...rowsDiffer.map((kind) => `rows.${kind}`))
+      else if (!result?.refusal && !before.refusal) {
         let stored: unknown = null
         try { stored = JSON.parse(String(before.payload)) } catch { stored = null }
         for (const path of stored === null ? ['payload'] : salesDailyDifferingPaths(stored, (result as SalesDailyComputed).payload, 3)) paths.push(path)
