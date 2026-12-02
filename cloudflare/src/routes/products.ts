@@ -31,7 +31,7 @@ import { buildInClause, chunkForBinding, selectInChunks } from '../lib/sqlBindin
 import { readStockLedgerKeyset } from '../lib/stockLedgerKeyset'
 import { attachBeforeQty, buildStockLedgerQuery, decodeStockLedgerCursor, ledgerLeanTotals, loadMovementStockBalances, movementBalanceFields, type MovementStockBalance, type StockLedgerView } from '../lib/stockLedgerQuery'
 import { laterOpenSets, type LaterOpenSet } from '../lib/stockRevertEffect'
-import { buildStockInSessionListQuery, parseStockInSessionKey, stockInSessionKeyCountSql, stockInSessionKeyPageSql, stockInSessionLineParams, stockInSessionLinesSql, stockInSessionPageQuery, STOCK_RECEIPT_TYPE_SQL } from '../lib/stockInSessionsQuery'
+import { buildStockInSessionListQuery, parseStockInSessionKey, readStockInSessionsPage, stockInSessionKeyCountSql, stockInSessionLineParams, stockInSessionLinesSql, STOCK_RECEIPT_TYPE_SQL } from '../lib/stockInSessionsQuery'
 import { getProductSalesBreakdown, productLedgerGroups } from '../lib/productSalesLedger'
 import { businessToday, localRangeClockError, localDateExpr, localMonthExpr } from '../lib/businessDateWindow'
 import { isPublicImageFormat, UNSUPPORTED_IMAGE_MESSAGE, validateUploadedBuffer, type DetectedUploadFormat } from '../lib/uploadSecurity'
@@ -242,6 +242,13 @@ app.use('*', async (c, next) => {
 // enough that a normal restock-in-progress product doesn't show up as a
 // deletion candidate the day after it happens to hit 0.
 const DEFAULT_ZERO_QTY_THRESHOLD_DAYS = 30
+
+// The rest of productHasStockSql() for a list that already holds only products whose stock_quantity cache is 0, grouped over `branch_stock bs`: no non-zero
+// branch row, no non-zero lot (the non-zero lot rows come from the partial index of migration 0330, so the lots are read once, not per product), no damaged lot.
+const ZERO_QUANTITY_NO_STOCK_HAVING_SQL = `COUNT(CASE WHEN bs.quantity <> 0 THEN 1 END) = 0
+  AND p.id NOT IN (SELECT pb.variant_product_id FROM product_batches pb WHERE pb.variant_product_id IS NOT NULL
+    AND pb.id IN (SELECT bbs.batch_id FROM branch_batch_stock bbs INDEXED BY idx_branch_batch_stock_nonzero WHERE bbs.quantity <> 0))
+  AND NOT EXISTS (SELECT 1 FROM damaged_stock_lots dl WHERE dl.product_id = p.id AND dl.quantity_remaining <> 0)`
 
 function clampInt(value: unknown, fallback: number, min: number, max: number): number {
   const n = Number.parseInt(String(value ?? ''), 10)
@@ -2272,20 +2279,8 @@ app.get('/stock-in-sessions', async (c) => {
   const paging = { limit: pageSize, offset: (page - 1) * pageSize }
   const searching = Boolean(String(c.req.query('search') || '').trim())
   let sessions: Record<string, unknown>[] | null = null
-  if (!searching) {
-    // No search: the page's keys and the total come from a narrow read, and only those sessions are grouped with their full lines.
-    const keys = await db.prepare(stockInSessionKeyPageSql()).all<{ session_key: string; total: number }>(paging)
-    const plan = keys.length ? stockInSessionPageQuery(keys.map((key) => key.session_key)) : null
-    if (plan) {
-      const grouped = await db.prepare(plan.groupedSql).all<Record<string, unknown>>(plan.params)
-      const byKey = new Map(grouped.map((row) => [String(row.session_key), row]))
-      if (byKey.size === keys.length && keys.every((key) => byKey.has(key.session_key))) {
-        sessions = keys.map((key) => ({ ...byKey.get(key.session_key), total: key.total }))
-      }
-    } else if (!keys.length) {
-      sessions = []
-    }
-  }
+  // No search: the page's keys and the total come from a narrow read, and only those sessions are grouped with their full lines.
+  if (!searching) sessions = await readStockInSessionsPage(db, paging)
   if (!sessions) {
     sessions = await db.prepare(`
       SELECT grouped.*, COUNT(*) OVER () AS total
@@ -10708,9 +10703,9 @@ app.get('/zero-quantity-candidates', async (c) => {
         (SELECT MAX(created_at) FROM inventory_movements im WHERE im.product_id = p.id) AS lastMovementAt
       FROM products p
       LEFT JOIN branch_stock bs ON bs.product_id = p.id
-      WHERE p.is_active = 1 AND COALESCE(p.is_group, 0) = 0
+      WHERE p.is_active = 1 AND COALESCE(p.is_group, 0) = 0 AND COALESCE(p.stock_quantity, 0) = 0
       GROUP BY p.id
-      HAVING NOT ${productHasStockSql()}
+      HAVING ${ZERO_QUANTITY_NO_STOCK_HAVING_SQL}
     `)
     .all<{
       id: number
