@@ -69,7 +69,7 @@ seedStockFixture(db, () => {
   lot(11, 1, 0, 11)                   // 11 zero lot: a candidate
   db.prepare('INSERT INTO branch_stock (product_id,branch_id,quantity) VALUES (12,1,0), (12,2,0)').run() // 12 two zero rows: a candidate with two
   db.prepare('INSERT INTO branch_stock (product_id,branch_id,quantity) VALUES (13,1,2)').run(); db.prepare('UPDATE branch_stock SET quantity = 0 WHERE product_id = 13').run() // 13 emptied: a candidate
-  lot(18, 1, 5); lot(19, 1, 5)        // a group and a cached product with lots stay out through their own tests (an inactive product cannot hold stock)
+  lot(18, 1, 5); lot(19, 1, 5)       // a group and a cached product with lots stay out through their own tests (an inactive product cannot hold stock)
   for (const [id, at] of [[2, '2026-02-01 10:00:00'], [3, '2026-03-01 10:00:00'], [3, '2026-04-01 10:00:00'], [12, '2026-05-01 10:00:00'], [14, '2026-06-01 10:00:00']]) {
     db.prepare("INSERT INTO inventory_movements (product_id,product_name,branch_id,branch_name,movement_type,quantity,created_at) VALUES (?, 'x', 1, 'Shop', 'add', 1, ?)").run([id, at])
   }
@@ -113,6 +113,29 @@ check('the Worker states the lot test once, through the index, and the migration
   assert.equal(source.split('INDEXED BY idx_branch_batch_stock_nonzero').length - 1, 1)
   const entry = db.prepare("SELECT sql FROM sqlite_master WHERE name='idx_branch_batch_stock_nonzero'").get()
   assert.match(entry.sql, /branch_batch_stock \(batch_id\) WHERE quantity <> 0/)
+})
+
+check('mutants: dropping the branch, lot or damaged-lot test of the HAVING fragment, or a lot test that never matches, changes the list (each source has a product only it keeps out)', () => {
+  const want = run(OLD_SQL).sort((a, b) => a.id - b.id)
+  const fragment = constant[1]
+  const clauses = fragment.split(/\r?\n {2}AND /)
+  assert.equal(clauses.length, 3, 'the fragment is the branch, lot and damaged-lot tests')
+  const run3 = (having) => run(route[1].replace('${ZERO_QUANTITY_NO_STOCK_HAVING_SQL}', having)).sort((a, b) => a.id - b.id)
+  assert.deepEqual(run3(fragment), want, 'control: the unmutated fragment equals productHasStockSql')
+  const kept = (drop) => clauses.filter((_, i) => i !== drop).join('\n AND ')
+  const mutants = {
+    'branch units not tested (stock in the other branch counts as none)': { drop: 0, victims: [4] },
+    'dated lot not tested (a non-zero lot counts as none)': { drop: 1, victims: [1, 7, 9] },
+    'damaged lot not tested (a held-aside lot counts as none)': { drop: 2, victims: [5] },
+  }
+  for (const [label, { drop, victims }] of Object.entries(mutants)) {
+    const got = run3(kept(drop))
+    assert.notDeepEqual(got, want, `${label}: the list must differ`)
+    for (const id of victims) assert.equal(got.some((r) => r.id === id), true, `${label}: product ${id} wrongly listed`)
+  }
+  const neverMatchingLotTest = fragment.replace('WHERE bbs.quantity <> 0', 'WHERE bbs.quantity <> 0 AND bbs.batch_id < 0')
+  assert.notEqual(neverMatchingLotTest, fragment, 'the lot test text is found')
+  assert.notDeepEqual(run3(neverMatchingLotTest), want, 'a lot test that never matches lists products with stock')
 })
 
 console.log(`${passed} zero-quantity candidate checks passed`)

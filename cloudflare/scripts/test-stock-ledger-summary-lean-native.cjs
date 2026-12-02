@@ -1,5 +1,5 @@
 'use strict'
-// The lean Stock Changes totals (once the read switch `ledger_summary_lean`, now always on and inert: every switch state below must answer alike): the total, In/Out summary and a view chip's count read the movements alone when no
+// The lean Stock Changes totals (once the read switch `ledger_summary_lean`, retired: production still stores it as off, and a stored name no build knows must stay inert, so every state below must answer alike): the total, In/Out summary and a view chip's count read the movements alone when no
 // filter needs products or batches (measured on the production-sized seed: 3 reads per movement became 1), and the view's count comes out of that one summary.
 // The numbers must stay exactly the ones the old statements give. Real routes (GET /api/products/stock-ledger), every migration, an in-memory D1.
 //   - parity: for 23 filter sets x 3 views x ledger_keyset / ledger_summary_lean on and off, the answer equals the OFF answer (page 1 and page 2), and OFF equals the
@@ -18,7 +18,8 @@ const h = createProductsRouteHarness()
 h.setUser({ id: 1, username: 'tester', name: 'Test User', role_code: 'admin', role_id: 1, permissions: '{}', organization_id: null, is_active: 1 })
 const { resetReadSwitchMemo } = h.load('lib/readSwitches.ts')
 const kernel = h.load('lib/stockLedgerQuery.ts')
-const PERMIT_ON = "INSERT OR REPLACE INTO system_flags(key,value) SELECT 'stock_transaction_permit',value FROM system_flags WHERE key='stock_schema_epoch';"
+const RETIRED = 'ledger_summary_lean'
+const PERMIT_ON ="INSERT OR REPLACE INTO system_flags(key,value) SELECT 'stock_transaction_permit',value FROM system_flags WHERE key='stock_schema_epoch';"
 const PERMIT_OFF = "DELETE FROM system_flags WHERE key='stock_transaction_permit';"
 const permit = (sql) => h.raw.db.exec(`${PERMIT_ON} ${sql}; ${PERMIT_OFF}`)
 const setSwitches = (names) => {
@@ -78,7 +79,7 @@ const FILTERS = [
 ]
 const JOINED = new Set(['search=Serum', 'search=8801000000028', 'search=%E1%9E%A0%E1%9F%A0%E1%9F%A1', 'search=Lean&startDate=2026-10-02&endDate=2026-10-05', 'search=serum&branchId=2', 'supplierId=1', 'supplierId=2',
   'supplierId=2&branchId=1&startDate=2026-10-01&endDate=2026-10-12', 'supplierId=1&search=Lean', 'search=zzzznothing', 'search=Gone'])
-const STATES = [[null, 'unset'], [[], 'stored, none on'], [['ledger_summary_lean'], 'lean'], [['ledger_keyset'], 'keyset'], [['ledger_keyset', 'ledger_summary_lean'], 'keyset + lean']]
+const STATES = [[null, 'unset'], [[], 'stored, none on'], [[RETIRED], 'lean'], [['ledger_keyset'], 'keyset'], [['ledger_keyset', RETIRED], 'keyset + lean']]
 const failures = []
 let passed = 0
 const check = async (name, fn) => { try { await fn(); passed += 1; console.log('PASS', name) } catch (error) { failures.push(name); console.log('FAIL', name, '\n    ', String(error.message).split('\n').join('\n     ')) } }
@@ -162,12 +163,12 @@ async function main() {
   ]
   const WATCH = ['view=all', 'view=in', 'view=out', 'view=all&branchId=1', 'view=in&startDate=2026-10-05&endDate=2026-10-07', 'view=all&search=Serum', 'view=out&search=7770000000001', 'view=all&supplierId=1', 'view=in&supplierId=2&search=Lean']
   const read = async (names) => { setSwitches(names); const out = []; for (const tail of WATCH) out.push(await get(`pageSize=5&page=1&${tail}`)); return out }
-  let previous = await read(['ledger_summary_lean'])
+  let previous = await read([RETIRED])
   for (const [name, sql] of WRITERS) {
     await check(`staleness after: ${name}`, async () => {
       permit(sql)
-      const lean = await read(['ledger_summary_lean'])
-      const leanKeyset = await read(['ledger_keyset', 'ledger_summary_lean'])
+      const lean = await read([RETIRED])
+      const leanKeyset = await read(['ledger_keyset', RETIRED])
       const off = await read(null)
       assert.deepEqual(lean, off, 'lean = OFF straight after the write')
       assert.deepEqual(leanKeyset.map(strip), off, 'lean + keyset = OFF')
@@ -200,16 +201,16 @@ async function main() {
       }
     }
     // a search needs the joins: the lean statement keeps them
-    const seen = await sqlRun(['ledger_summary_lean'], 'pageSize=7&page=1&search=Serum')
+    const seen = await sqlRun([RETIRED], 'pageSize=7&page=1&search=Serum')
     assert.match(summaryOf(seen)[0], /LEFT JOIN products p/)
     assert.match(summaryOf(seen)[0], /AS typed/)
   })
 
   await check('key order of the ON answers: the old order, and next_cursor last with ledger_keyset', async () => {
     const order = ['items', 'total', 'page', 'pageSize', 'totalPages', 'view', 'summary']
-    setSwitches(['ledger_summary_lean'])
+    setSwitches([RETIRED])
     assert.deepEqual(Object.keys(await get('pageSize=9&page=2&view=in')), order)
-    setSwitches(['ledger_keyset', 'ledger_summary_lean'])
+    setSwitches(['ledger_keyset', RETIRED])
     assert.deepEqual(Object.keys(await get('pageSize=9&page=1&view=in')), [...order, 'next_cursor'])
     setSwitches(['ledger_keyset'])
     assert.deepEqual(Object.keys(await get('pageSize=9&page=1&view=in')), [...order, 'next_cursor'])
@@ -219,7 +220,7 @@ async function main() {
     const tail = 'pageSize=9&page=2&view=in&branchId=1&startDate=2026-10-02&endDate=2026-10-10'
     setSwitches(null); const unset = JSON.stringify(await get(tail))
     setSwitches([]); const stored = JSON.stringify(await get(tail))
-    setSwitches(['ledger_summary_lean']); await get(tail); setSwitches(null); const removed = JSON.stringify(await get(tail))
+    setSwitches([RETIRED]); await get(tail); setSwitches(null); const removed = JSON.stringify(await get(tail))
     assert.equal(stored, unset); assert.equal(removed, unset)
     assert.deepEqual(Object.keys(JSON.parse(unset)), ['items', 'total', 'page', 'pageSize', 'totalPages', 'view', 'summary'])
   })
