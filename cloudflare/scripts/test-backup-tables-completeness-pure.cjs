@@ -50,6 +50,11 @@ const EXCLUDED = {
   sales_day_product: '0333: derived day rows (products), rebuilt by the recompute cron like sales_day_money',
   sales_day_remainder: '0333: derived day rows (exact remainders), rebuilt by the recompute cron like sales_day_money',
   sales_day_row: '0333: derived finished day rows, rebuilt by the recompute cron like sales_day_money',
+  catalog_card_families: '0334: derived ranking store of the public catalogue (one row per name group), rebuilt from products by the fill and the recompute; a restore rotates the data epoch, so no reader may use it until the fill has run again',
+  catalog_card_segments: '0334: derived ranking store (family x brand x category rows), rebuilt from products like catalog_card_families',
+  catalog_card_groups: '0334: derived family counts per brand and category group, kept by triggers on catalog_card_families and rebuilt with them',
+  catalog_card_rail: '0334: derived letter-rail counts, kept by triggers on catalog_card_segments and rebuilt with them',
+  catalog_card_dirty: '0334: marks of families to recompute; derived from product writes, and a restore rotates the data epoch and refills the whole store, so a stale mark is never needed',
   inventory_population_token: '0317: a cache token the products triggers keep (one row), derived from products and not business data; the triggers stand down in a restore, and rotateDataEpoch writes a fresh token when it ends, so a restored database never serves a count cached before it',
   stock_crossing_alerts: '0272: an alert log and once-per-crossing claim, deliberately not backed up (see its migration header)',
   // Telemetry and logs.

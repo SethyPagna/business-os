@@ -201,5 +201,10 @@ SELECT
     'sales_day_group', (SELECT COUNT(*) FROM sales_day_group),
     'sales_day_product', (SELECT COUNT(*) FROM sales_day_product),
     'sales_day_remainder', (SELECT COUNT(*) FROM sales_day_remainder),
-    'sales_day_row', (SELECT COUNT(*) FROM sales_day_row)
+    'sales_day_row', (SELECT COUNT(*) FROM sales_day_row),
+    'catalog_card_families', (SELECT COUNT(*) FROM catalog_card_families),
+    'catalog_card_segments', (SELECT COUNT(*) FROM catalog_card_segments),
+    'catalog_card_groups', (SELECT COUNT(*) FROM catalog_card_groups),
+    'catalog_card_rail', (SELECT COUNT(*) FROM catalog_card_rail),
+    'catalog_card_dirty', (SELECT COUNT(*) FROM catalog_card_dirty)
   ) AS rows_11;
