@@ -45,6 +45,11 @@ const EXCLUDED = {
   telegram_scheduled_sends: '0194: a send queue, deliberately not backed up (see its migration header)',
   telegram_shift_report_sends: '0305: the shift report send queue, deliberately not backed up (a restore must not replay old reports; see its migration header)',
   sales_daily_totals: '0308: derived cache of the sales tables (one row per business date), rebuilt by the recompute cron; a restore rotates the data epoch, which makes every stored day unservable until recomputed (see its migration header)',
+  sales_day_money: '0333: derived day rows of a stored sales day (see sales_day_row), rebuilt from sales_daily_totals.payload by the recompute cron; a restore rotates the data epoch, so no stored day is served until it is recomputed',
+  sales_day_group: '0333: derived day rows (groups), rebuilt by the recompute cron like sales_day_money',
+  sales_day_product: '0333: derived day rows (products), rebuilt by the recompute cron like sales_day_money',
+  sales_day_remainder: '0333: derived day rows (exact remainders), rebuilt by the recompute cron like sales_day_money',
+  sales_day_row: '0333: derived finished day rows, rebuilt by the recompute cron like sales_day_money',
   inventory_population_token: '0317: a cache token the products triggers keep (one row), derived from products and not business data; the triggers stand down in a restore, and rotateDataEpoch writes a fresh token when it ends, so a restored database never serves a count cached before it',
   stock_crossing_alerts: '0272: an alert log and once-per-crossing claim, deliberately not backed up (see its migration header)',
   // Telemetry and logs.

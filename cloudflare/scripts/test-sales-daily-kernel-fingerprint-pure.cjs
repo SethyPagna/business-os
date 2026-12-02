@@ -111,9 +111,9 @@ function cronProblems(overrides) {
   const problems = []
   const kernel = kernelFiles(overrides)
   const kernelLiterals = new Set()
-  for (const text of Object.values(kernel.texts)) for (const lit of literals(text)) if (lit.length >= 40 && /[A-Za-z]/.test(lit)) kernelLiterals.add(lit)
+  for (const [rel, text] of Object.entries(kernel.texts)) if (!CRON_SIDE.includes(rel)) for (const lit of literals(text)) if (lit.length >= 40 && /[A-Za-z]/.test(lit)) kernelLiterals.add(lit)
   const kernelStatements = new Map()
-  for (const [rel, { decls }] of Object.entries(kernel.files)) for (const [name, hash] of Object.entries(decls)) kernelStatements.set(`${name}`, { rel, hash })
+  for (const [rel, { decls }] of Object.entries(kernel.files)) if (!CRON_SIDE.includes(rel)) for (const [name, hash] of Object.entries(decls)) kernelStatements.set(`${name}`, { rel, hash })
   for (const rel of CRON_SIDE) {
     const text = overrides.has(rel) ? overrides.get(rel) : read(rel)
     // (1) tables named by any SQL literal
@@ -161,7 +161,8 @@ export async function f(n: string) { const m = await import('./fxDynamic'); retu
       ['src/lib/fxTypeOnly.ts', 'export type T = 1'],
       ['src/lib/fxTypeExport.ts', 'export type U = 1'],
     ])
-    const names = (opts) => Object.keys(F.fingerprint(fixture, opts).files).sort()
+    const only = { entries: [E] }
+    const names = (opts) => Object.keys(F.fingerprint(fixture, { ...only, ...opts }).files).sort()
     const want = ['src/lib/fxDeepDynamic.ts', 'src/lib/fxDeepReexport.ts', 'src/lib/fxDynamic.ts', 'src/lib/fxNamed.ts', 'src/lib/fxStar.ts', 'src/lib/fxStatic.ts', E].sort()
     assert.deepEqual(names(), want)
     assert.deepEqual(F.relativeImports(fixture.get(E), E).sort(), ['src/lib/fxDynamic', 'src/lib/fxNamed', 'src/lib/fxStar', 'src/lib/fxStatic'])
@@ -170,9 +171,9 @@ export async function f(n: string) { const m = await import('./fxDynamic'); retu
     assert.notDeepEqual(names({ reexports: false }), want, 'MUTANT: a walker that ignores re-exports')
     assert.ok(!names({ reexports: false }).includes('src/lib/fxStar.ts') && !names({ reexports: false }).includes('src/lib/fxNamed.ts'))
     // the real tree: the dynamic edge of salesAnalytics (the legacy/atomic switch) and what it imports are in the kernel
-    const walked = F.fingerprint(fixture)
+    const walked = F.fingerprint(fixture, only)
     assert.ok(walked.refusals.some((r) => /^src\/lib\/salesAnalytics\.ts:\d+: refused: dynamic import with a computed specifier/.test(r)), `a computed import() in the walk is a refusal, not a silent skip: ${walked.refusals.join('|')}`)
-    const hidden = F.fingerprint(new Map([[E, "export async function g() { return import('./sale' + 'X') }"], ['src/lib/saleX.ts', 'export const x = 1']]))
+    const hidden = F.fingerprint(new Map([[E, "export async function g() { return import('./sale' + 'X') }"], ['src/lib/saleX.ts', 'export const x = 1']]), only)
     assert.ok(hidden.refusals.length >= 1 && !('src/lib/saleX.ts' in hidden.files), 'MUTANT: a computed import of a new module is refused, never silently skipped')
     const real = Object.keys(F.fingerprint(new Map()).files)
     for (const f of ['src/lib/reportAtomicSwitch.ts', 'src/lib/analytics.ts', 'src/lib/planTier.ts', 'src/lib/readSwitches.ts']) assert.ok(real.includes(f), f)
@@ -185,6 +186,15 @@ export async function f(n: string) { const m = await import('./fxDynamic'); retu
     assert.ok(Object.keys(pin.files).includes('src/lib/salesAnalytics.ts') && Object.keys(pin.files).includes('src/lib/reportMoneyPrecision.ts'), 'the entry and the exact-decimal module are in the pin')
     assert.ok(!Object.keys(pin.files).includes('src/lib/db.ts'), 'db.ts is the documented exclusion')
     assert.ok(Object.keys(pin.files['src/lib/salesAnalytics.ts'].decls).length > 150, 'salesAnalytics is cut into its statements')
+  })
+
+  await check('K1b the closure holds the kernel seam and the row store (what a day reads, refuses and stores): one token in either is red; db.ts and the 0308 trigger SQL stay outside (the triggers are pinned by test-sales-daily-trigger-coverage-pure.cjs and the migration-0308 test)', () => {
+    const pin = F.readPin()
+    for (const file of ['src/lib/salesDailyKernel.ts', 'src/lib/salesDailyRowStore.ts']) assert.ok(Object.keys(pin.files).includes(file), `${file} is in the pin`)
+    const seam = liveProblems(withText('src/lib/salesDailyKernel.ts', (t) => t.replace("'sales_daily_day_mismatch'", "'sales_daily_day_mismatch_x'")))
+    assert.ok(seam.some((p) => /const OWN_REFUSAL CHANGED/.test(p)), seam.join('\n'))
+    const store = liveProblems(withText('src/lib/salesDailyRowStore.ts', (t) => t.replace('main.params.refusal === null', 'main.params.refusal !== null')))
+    assert.ok(store.some((p) => /function planCommit CHANGED/.test(p)), store.join('\n'))
   })
 
   await check('K2 MUTANT (SQL): one word of a kernel SQL expression changes -> red, naming the statement', () => {
@@ -375,7 +385,7 @@ export async function f(n: string) { const m = await import('./fxDynamic'); retu
   })
 
   // The aggregate of every kernel version, the one in force included, held here as literals: the pin file alone could be edited and re-pinned in one go. Each version bump appends one line here.
-  const PINNED = { 1: 'e0fc6748b9692bad96e1', 2: '79ef55bb36a7d1f69a8a', 3: 'cca31e5c5ff7babd1346', 4: '2399ccc3a193ea8cf9c9', 5: '8624d772d0f89952f034', 6: 'cda86a72797044a9dd46', 7: '8618a56c3a1817692182', 8: '0924ce2f785e8a5fe0cf', 9: 'efe255bc3ef41f90d786', 10: '60790f2fa7638c5e0eff', 11: '4ca2f66f794d4e907101' }
+  const PINNED = { 1: 'e0fc6748b9692bad96e1', 2: '79ef55bb36a7d1f69a8a', 3: 'cca31e5c5ff7babd1346', 4: '2399ccc3a193ea8cf9c9', 5: '8624d772d0f89952f034', 6: 'cda86a72797044a9dd46', 7: '8618a56c3a1817692182', 8: '0924ce2f785e8a5fe0cf', 9: 'efe255bc3ef41f90d786', 10: '60790f2fa7638c5e0eff', 11: '4ca2f66f794d4e907101', 12: 'cb5c36334a5f21d3f8ce', 13: 'a4e0e7acba7d9c55a106' }
   /** Everything wrong with a pin: a gap or no history, a history that does not end at the version in force, an entry or the pinned aggregate that differs from the literal map. */
   const historyProblems = (pin, version, pinned) => {
     const gap = F.historyGap(pin.history)

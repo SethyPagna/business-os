@@ -1,7 +1,7 @@
 'use strict'
 // Fingerprint of the LIVE money kernel that the stored daily totals must be computed by (design 7.6).
 //
-// The kernel is src/lib/salesAnalytics.ts and every module it reaches at run time (the relative closure over static imports, re-exports and string-literal dynamic import(), type-only left out; an import() whose argument is not a plain string literal, and any require(, in a closure file is a refusal), except
+// The kernel is src/lib/salesAnalytics.ts (with salesDailyPayload.ts and salesDailyRows.ts as further entries) and every module they reach at run time (the relative closure over static imports, re-exports and string-literal dynamic import(), type-only left out; an import() whose argument is not a plain string literal, and any require(, in a closure file is a refusal), except
 // db.ts (the connection seam, no money rule). Each file is cut into its top-level statements; interfaces and type aliases are erased at build time and
 // are skipped; every other statement (imports, functions, consts, classes) is hashed over its TOKENS: comments, whitespace and line endings do not
 // move a hash, any other change does, including a single character inside a SQL template. Token texts come from the TypeScript parser, so the hash does
@@ -23,6 +23,9 @@ const ts = require('typescript')
 
 const ROOT = path.join(__dirname, '..', '..')
 const ENTRY = 'src/lib/salesAnalytics.ts'
+// The kernel entry plus the modules that decide what a stored day KEEPS: a stored key (payload), a stored row (rows), the read window and refusals of a day (kernel) and the
+// commit-level refusal of an oversized day (row store) cannot change without a version bump.
+const ENTRIES = [ENTRY, 'src/lib/salesDailyPayload.ts', 'src/lib/salesDailyRows.ts', 'src/lib/salesDailyKernel.ts', 'src/lib/salesDailyRowStore.ts']
 const EXCLUDED_FILES = new Set(['src/lib/db.ts'])
 const PIN_FILE = path.join(__dirname, '..', 'sales-daily-kernel-pin.json')
 const VERSION_FILE = 'src/lib/salesDailyTotals.ts'
@@ -350,7 +353,7 @@ function relativeImports(text, fromFile, opts) {
 function fingerprint(overrides, walkOpts) {
   const files = {}
   const texts = {}
-  const queue = [ENTRY]
+  const queue = [...((walkOpts && walkOpts.entries) || ENTRIES)]
   const walkRefusals = []
   while (queue.length) {
     const rel = queue.shift()
@@ -449,4 +452,4 @@ if (require.main === module) {
   console.log(`pinned version ${version}, aggregate ${now.aggregate}, ${Object.keys(now.files).length} files`)
 }
 
-module.exports = { historyGap, fingerprint, diff, fileHashes, limitReads, switchReads, switchTakers, pinWrite, relativeImports, readPin, currentVersion, kernelVersionOf, ENTRY, VERSION_FILE, ROOT, PIN_FILE }
+module.exports = { historyGap, fingerprint, diff, fileHashes, limitReads, switchReads, switchTakers, pinWrite, relativeImports, readPin, currentVersion, kernelVersionOf, ENTRY, ENTRIES, VERSION_FILE, ROOT, PIN_FILE }

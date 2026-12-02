@@ -19,16 +19,17 @@ import { SALES_DAILY_PAYLOAD_VERSION, SalesDailyExactSum, exactToText, isCanonic
 //   bucket   { money: the 31 REPORT_EXACT_KEYS as exact fraction text, counts: the eight bucket counters }
 //   rows, legacy   snapshot rows the branch contributed, and how many of them are money-v0 (sales and returns)
 //   psc      sales that have at least one line (the by-product totals' sale_count; additive because a sale lives in one day and one branch)
-//   pay, br, hr, cu   per group key: t (sales), r (recognized net + adjustment - refund), s / v = [highest sale id, label, entity] of the live / voided sales; cu also
+//   pay, br, hr, cu   per group key: t (sales), r (recognized net + adjustment - refund), s / v = [highest sale id, entity id] of the live / voided sales (no label is stored: a reader resolves it from that sale); cu also
 //            g, sd, md, rf (gross, store discount, membership discount, refund). cu is keyed by the RAW customer id: folding anonymous customers into "general" is a read-time act
 //   pr       per product key: id, q (exact quantity), u (integer revenue units, the sale's own largest-remainder split), ls (exact line sales), c (exact cost), m (lines
 //            without a cost), sc (distinct sales), n0 = [lowest line id, its name], nl = [highest sale id with a name, that name]
 // psc sits in the branch (not beside `branches`) because a payload accepts no other top-level key and a branch-filtered window needs the branch's own count.
 
-const COUNT_KEYS = ['tx', 'pendingTx', 'deliveryActualCount', 'deliverySaleCount', 'cancelledTx', 'unvaluedTx', 'missingCostLines', 'knownCostLines'] as const
-type CountKey = typeof COUNT_KEYS[number]
+export const COUNT_KEYS = ['tx', 'pendingTx', 'deliveryActualCount', 'deliverySaleCount', 'cancelledTx', 'unvaluedTx', 'missingCostLines', 'knownCostLines'] as const
+export type CountKey = typeof COUNT_KEYS[number]
 const DIMENSIONS = [['pay', 'payment_method'], ['br', 'branch'], ['hr', 'hour'], ['cu', 'customer']] as const
-type Dimension = typeof DIMENSIONS[number][0]
+export type Dimension = typeof DIMENSIONS[number][0]
+export const STORED_DIMENSIONS: readonly Dimension[] = DIMENSIONS.map(([key]) => key)
 
 /** Business date (UTC+7) of a stored created_at, the JS mirror of the trigger's COALESCE(date(created_at,'+7 hours'),''): NULL or unreadable -> '', never a throw. */
 export function salesDailyBusinessDay(createdAt: unknown): string {
@@ -47,7 +48,7 @@ export const salesDailyUnreadableDayScope = (alias: string): { sql: string; para
 const branchKeyOf = (sale: ReportScalarRow): string => String(Number(sale.branch_id) || 0)
 const isRawCustomer = (sale: ReportScalarRow): ReportScalarRow => ({ ...sale, customer_is_anonymous: 0 })
 
-type Slot = [number, string, number | null]
+type Slot = [number, number | null]
 type StoredGroup = { t: number; r?: string; g?: string; sd?: string; md?: string; rf?: string; s?: Slot; v?: Slot }
 type StoredProduct = { id: number | null; n0: [number, string]; nl: [number, string]; q: string; u: number; ls: string; c: string; m: number; sc: number }
 type StoredBranch = {
@@ -111,7 +112,7 @@ export function dayPayloadsFromSnapshot(snapshot: SalesReportSnapshot, dayOf: (s
         const identity = reportGroupIdentity(isRawCustomer(sale), by)
         const group = groupOf(cell, dimension, identity.key)
         const held = group[slot]
-        if (!held || held[0] < Number(sale.id)) group[slot] = [Number(sale.id), identity.label, identity.entity_id]
+        if (!held || held[0] < Number(sale.id)) group[slot] = [Number(sale.id), identity.entity_id]
       }
     }
   }
@@ -197,7 +198,7 @@ export function dayPayloadsFromSnapshot(snapshot: SalesReportSnapshot, dayOf: (s
 
 // ---- the fold: stored days -> the additive state of a window ----------------------------------------------------------------------------------------------
 
-export type FoldedGroup = { key: string; label: string; entity_id: number | null; t: number; r: string; g: string; sd: string; md: string; rf: string }
+export type FoldedGroup = { key: string; label: string; rank: { saleId: number; voided: boolean } | null; entity_id: number | null; t: number; r: string; g: string; sd: string; md: string; rf: string }
 export type FoldedProduct = { key: string; id: number | null; first_line_id: number; first_name: string; name: string; q: string; u: number; ls: string; c: string; m: number; sc: number }
 export type FoldedDay = { day: string; money: Record<string, string>; counts: Record<string, number> }
 export type FoldedWindow = {
@@ -221,6 +222,8 @@ export type FoldOptions = {
   branchId?: number | string | null
   /** Customer ids that are anonymous NOW: their groups fold into 'general' (the live customers.is_anonymous join, applied at read time). */
   anonymousCustomerIds?: Iterable<number | string>
+  /** A group's label, resolved at read time from its rank sale (no label is stored): reportGroupIdentity(<that sale's row>, by).label. Absent: ''. */
+  labelOf?: (dimension: Dimension, rank: { saleId: number; voided: boolean }) => string
 }
 
 class TextSum {
@@ -234,7 +237,7 @@ class TextSum {
   text(): string { return this.sum.text() }
 }
 const intOf = (value: unknown): number => (typeof value === 'number' && Number.isSafeInteger(value) ? value : 0)
-const slotOf = (value: unknown): Slot | null => (Array.isArray(value) && typeof value[0] === 'number' ? [value[0], String(value[1] ?? ''), value[2] == null ? null : Number(value[2])] : null)
+const slotOf = (value: unknown): Slot | null => (Array.isArray(value) && typeof value[0] === 'number' ? [value[0], value[1] == null ? null : Number(value[1])] : null)
 
 type GroupFold = { key: string; t: number; sums: Record<'r' | 'g' | 'sd' | 'md' | 'rf', TextSum>; s: Slot | null; v: Slot | null }
 type ProductFold = { key: string; id: number | null; n0: [number, string]; nl: [number, string]; q: TextSum; ls: TextSum; c: TextSum; u: number; m: number; sc: number }
@@ -290,8 +293,9 @@ export function foldStoredDays(payloads: Iterable<readonly [string, SalesDailyPa
     if (kept) days.push({ day, money: Object.fromEntries(REPORT_EXACT_KEYS.map((key) => [key, dayMoney[key].text()])), counts: dayCounts })
   }
   const groupsOf = (dimension: Dimension): FoldedGroup[] => [...dims[dimension].values()].map((fold) => {
-    const meta = dimension === 'cu' && fold.key === 'general' ? [0, '', null] as Slot : (fold.v ?? fold.s ?? [0, '', null] as Slot)
-    return { key: fold.key, label: meta[1], entity_id: meta[2], t: fold.t, r: fold.sums.r.text(), g: fold.sums.g.text(), sd: fold.sums.sd.text(), md: fold.sums.md.text(), rf: fold.sums.rf.text() }
+    const meta = dimension === 'cu' && fold.key === 'general' ? [0, null] as Slot : (fold.v ?? fold.s ?? [0, null] as Slot)
+    const rank = meta[0] > 0 ? { saleId: meta[0], voided: meta === fold.v } : null
+    return { key: fold.key, label: rank && options.labelOf ? options.labelOf(dimension, rank) : '', rank, entity_id: meta[1], t: fold.t, r: fold.sums.r.text(), g: fold.sums.g.text(), sd: fold.sums.sd.text(), md: fold.sums.md.text(), rf: fold.sums.rf.text() }
   }).sort((a, b) => a.key.localeCompare(b.key))
   return {
     days, money: Object.fromEntries(REPORT_EXACT_KEYS.map((key) => [key, money[key].text()])), counts, rows, legacy, psc,

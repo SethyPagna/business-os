@@ -23,7 +23,7 @@ import { ReportExactDecimal } from './reportMoneyPrecision'
 //   under the epoch it was computed in.
 export const SALES_DAILY_SWITCH = 'sales_daily'
 /** Bump when ANY step of the kernel that feeds a stored day changes meaning (scripts/test-sales-daily-kernel-fingerprint-pure.cjs ties it to the code). */
-export const SALES_DAILY_KERNEL_VERSION = 11
+export const SALES_DAILY_KERNEL_VERSION = 13
 export const SALES_DAILY_PAYLOAD_VERSION = 1
 export const SALES_DAILY_COVERAGE_KEY = 'sales_daily_coverage'
 export const SALES_DAILY_QUARANTINE_KEY = 'sales_daily_quarantine'
@@ -386,10 +386,14 @@ export type SalesDailyBudgetLimits = {
   salesDailyStepWallBudgetMs: number
   salesDailyCpuMsPerSourceRow: number
   salesDailyCpuMsPerDayFixed: number
+  salesDailyRowBuildCpuMsPerSourceRow: number
+  salesDailyRowCompareCpuMsPerSourceRow: number
   salesDailyKernelQueriesPerDay: number
   salesDailyQueryReserve: number
 }
 export type SalesDailyStop = 'cpu' | 'wall' | 'queries'
+/** The recompute builds a day's rows to commit them; the reconcile builds them too and compares them with the stored ones. */
+export type SalesDailyStepKind = 'recompute' | 'reconcile'
 
 /**
  * What one visit of a cron step may still do. A Worker has no CPU clock (Date.now() only moves when I/O completes), so CPU is an ESTIMATE charged per day from
@@ -402,15 +406,19 @@ export class SalesDailyStepBudget {
   private cpuMs = 0
   private queries = 0
   private lastDayRows = 0
-  constructor(private readonly limits: SalesDailyBudgetLimits, private readonly clock: () => number = Date.now) { this.startedAt = clock() }
+  constructor(private readonly limits: SalesDailyBudgetLimits, private readonly clock: () => number, private readonly step: SalesDailyStepKind) { this.startedAt = clock() }
 
   spendQueries(count: number): void { this.queries += count }
   /** Charges one finished day: the rows it read are the CPU estimate's input and the next day's size guess. */
   spendDay(sourceRows: number): void {
-    this.cpuMs += this.limits.salesDailyCpuMsPerDayFixed + this.limits.salesDailyCpuMsPerSourceRow * Math.max(0, sourceRows)
+    this.cpuMs += this.estimateMs(sourceRows)
     this.lastDayRows = Math.max(0, sourceRows)
   }
-  estimateMs(rows: number): number { return this.limits.salesDailyCpuMsPerDayFixed + this.limits.salesDailyCpuMsPerSourceRow * Math.max(0, rows) }
+  estimateMs(rows: number): number {
+    const { limits } = this
+    const perRow = limits.salesDailyCpuMsPerSourceRow + limits.salesDailyRowBuildCpuMsPerSourceRow + (this.step === 'reconcile' ? limits.salesDailyRowCompareCpuMsPerSourceRow : 0)
+    return limits.salesDailyCpuMsPerDayFixed + perRow * Math.max(0, rows)
+  }
   /** `knownRows`: what the stored row says the next day read last time (0 when unknown); the larger of that and the previous day of this visit is the guess. */
   allowsAnotherDay(knownRows: number, ownStatements: number): { ok: true } | { ok: false; reason: SalesDailyStop } {
     if (this.cpuMs + this.estimateMs(Math.max(knownRows, this.lastDayRows)) > this.limits.salesDailyStepCpuBudgetMs) return { ok: false, reason: 'cpu' }
