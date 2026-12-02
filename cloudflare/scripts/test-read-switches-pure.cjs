@@ -473,6 +473,25 @@ async function main() {
     sw.resetReadSwitchMemo()
   })
 
+  await check('the governor contract (lib/readBudgetCount.ts switchMemoIsFresh): header() is non-null only while a read answers from the memo with no D1 attempt, and null once a read would cost one', async () => {
+    sw.resetReadSwitchMemo()
+    const env = fakeEnv(stored({ epoch: 1, switches: { governor: 'shadow:0.05' } }))
+    const store = newStore()
+    assert.equal(store.header(), null, 'nothing loaded: stale')
+    assert.equal((await store.read(env, 'governor')).state, 'shadow')
+    assert.equal(env.attempts, 1)
+    for (const step of [0, 7_000, 7_999]) {
+      clock += step
+      assert.notEqual(store.header(), null, 'fresh')
+      assert.equal((await store.read(env, 'governor')).state, 'shadow')
+      assert.equal(env.attempts, 1, 'a fresh memo costs no D1 attempt')
+    }
+    clock += 7_001
+    assert.equal(store.header(), null, 'stale')
+    await store.read(env, 'governor')
+    assert.equal(env.attempts, 2, 'a stale memo costs exactly one attempt')
+  })
+
   console.log(`${passed} checks passed`)
 }
 

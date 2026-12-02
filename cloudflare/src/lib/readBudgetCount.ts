@@ -25,15 +25,20 @@ type D1Like = { prepare(sql: string): { bind(...values: unknown[]): { all(): Pro
 type FlushEnv = { DB: D1Like }
 
 /**
- * The two things the counter asks of the read-switch store. fresh(): the store's memo is fresh (switchHeaderValue() is non-null exactly then), so a
- * read answers from it with no D1 call (readSwitches.ts load() returns the memo while it is fresh). read(): the store's own read, which costs its one
- * shared statement only when the memo is stale, and which only an already-active governor may ask for.
+ * The two things the counter asks of the read-switch store. fresh(): the store's memo is fresh, so a read answers from it with no D1 call. read(): the
+ * store's own read, which costs its one shared statement only when the memo is stale, and which only an already-active governor may ask for.
  */
 export type GovernorSwitches = {
   fresh(): boolean
   read(env: Env, name: string): Promise<{ state: string }>
 }
-const storeSwitches: GovernorSwitches = { fresh: () => switchHeaderValue() !== null, read: readSwitchState }
+/**
+ * No switch is read on every request (call_counting is lazy), so freshness is learned from the one signal the store gives without I/O: switchHeaderValue()
+ * is non-null only while the memo is fresh and readable, and a read of a fresh memo makes no D1 call (readSwitches.ts load()). test-read-switches-pure.cjs
+ * pins both halves; if the store stops behaving that way this answers "stale" and an isolate at off simply stays off.
+ */
+export const switchMemoIsFresh = (): boolean => switchHeaderValue() !== null
+const storeSwitches: GovernorSwitches = { fresh: switchMemoIsFresh, read: readSwitchState }
 
 type CounterOptions = { now?: () => number; log?: (message: string, error: unknown) => void; switches?: GovernorSwitches; startMode?: GovernorMode }
 
