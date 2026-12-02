@@ -18,7 +18,7 @@ const MIGRATION = '0325_supplier_batch_indexes.sql'
 const migrationSql = fs.readFileSync(path.join(dir, MIGRATION), 'utf8')
 assert.equal(migrationSql.includes('\r'), false, 'the migration is LF-only')
 assert.equal(/WITHOUT ROWID|ANALYZE/i.test(migrationSql.replace(/^--.*$/gm, '')), false)
-const files = fs.readdirSync(dir).filter(f => f.endsWith('.sql') && f <= MIGRATION).sort()
+const files = fs.readdirSync(dir).filter(f => f.endsWith('.sql')).sort()
 const chain = () => { const db = new DatabaseSync(':memory:'); for (const f of files) db.exec(fs.readFileSync(path.join(dir, f), 'utf8')); return db }
 
 const source = fs.readFileSync(path.join(__dirname, '../src/routes/contacts.ts'), 'utf8').replace(/\r\n/g, '\n')
@@ -153,20 +153,70 @@ check('totals and page equal the shipped statements: id match, name-only match, 
   assert.deepEqual(renamed.page.map(r => r.id).sort((a, b) => a - b), [7, 9], 'a renamed supplier keeps its id lot and gains the name-only lot of its new name, not the old one')
 })
 
-check('the plan seeks the supplier indexes and never scans product_batches, with and without ANALYZE', () => {
+// One supplier owns 90% of the lots: with statistics the planner prefers walking idx_product_batches_received_at in page order
+// over seeking the small suppliers' lots, unless the page order cannot use an index.
+function skewedFixture(db) {
+  seedStockFixture(db, () => {
+    fixtureRows(db, 0)
+    const insert = db.prepare(`INSERT INTO product_batches(variant_product_id, batch_key, lot_code, received_at, is_active, batch_number, supplier_id, supplier_name, received_quantity, received_cost_usd, unit_cost_usd, payment_status)
+      VALUES (?, ?, ?, ?, 1, ?, ?, ?, 5, 5, 1, 'paid')`)
+    for (let i = 0; i < 6000; i += 1) {
+      const big = i % 10 !== 0
+      insert.run(1 + (i % 6), `s${i}`, `S${i}`, `2026-0${1 + (i % 9)}-1${i % 9}`, 1000 + i, big ? 1 : 2, big ? 'Acme Supply' : 'Beta Trading')
+    }
+  })
+}
+const PLAN_SHAPES = [
+  { id: 1, name: 'acme supply', from: '2026-01-01', to: '2026-12-31' },
+  { id: 1, name: 'acme supply' },
+  { id: 4, name: '' },
+  { id: 2, name: 'beta trading', to: '2026-12-31' },
+  { id: 99, name: 'acme supply', to: '2026-12-31' },
+  { id: 7, name: 'supplier 7', from: '2026-03-01' },
+]
+
+check('the plan seeks the supplier indexes and never scans product_batches, with and without ANALYZE, on an even and on a skewed fixture', () => {
+  for (const [shape, build] of [['even', db => fixture(db, 3000)], ['skewed', skewedFixture]]) {
+    const db = chain()
+    build(db)
+    for (const stage of ['no ANALYZE', 'ANALYZE']) {
+      if (stage === 'ANALYZE') db.exec('ANALYZE')
+      for (const p of PLAN_SHAPES) {
+        const sql = newSql(rangeFor(p.from, p.to))
+        for (const [label, statement] of [['totals', sql.totals], ['page', sql.page]]) {
+          const lines = plan(db, statement, { ...p, limit: 50, offset: 0 })
+          const text = lines.join('\n')
+          const where = `${shape} ${stage} ${label} ${JSON.stringify(p)}`
+          assert.match(text, /idx_product_batches_supplier_received \(supplier_id=\?\)/, `${where}: id seek`)
+          assert.match(text, /idx_product_batches_supplier_name_key/, `${where}: name seek`)
+          assert.equal(lines.some(l => /SCAN pb|SCAN product_batches/.test(l)), false, `${where}: no scan of product_batches`)
+          assert.equal(/AUTOMATIC/.test(text), false, `${where}: no automatic index`)
+        }
+      }
+    }
+  }
+})
+
+check('the plan check can see the problem: the page order on the bare column scans the received_at index on the skewed, analyzed fixture', () => {
   const db = chain()
-  fixture(db, 3000)
+  skewedFixture(db)
+  db.exec('ANALYZE')
+  const bare = newSql(rangeFor()).page.replace(/ORDER BY \+pb\.received_at/, 'ORDER BY pb.received_at')
+  assert.notEqual(bare, newSql(rangeFor()).page, 'the page statement orders on +pb.received_at')
+  const lines = plan(db, bare, { id: 1, name: 'acme supply', limit: 50, offset: 0 })
+  assert.ok(lines.some(l => /SCAN pb USING INDEX idx_product_batches_received_at/.test(l)), `expected the received_at index scan, got ${lines.join(' | ')}`)
+})
+
+check('totals and page equal the shipped statements on the skewed fixture, with and without ANALYZE', () => {
+  const db = chain()
+  skewedFixture(db)
   for (const stage of ['no ANALYZE', 'ANALYZE']) {
     if (stage === 'ANALYZE') db.exec('ANALYZE')
-    const where = rangeFor('2026-01-01', '2026-12-31')
-    const sql = newSql(where)
-    for (const [label, statement] of [['totals', sql.totals], ['page', sql.page]]) {
-      const lines = plan(db, statement, { id: 1, name: 'acme supply', from: '2026-01-01', to: '2026-12-31', limit: 50, offset: 0 })
-      const text = lines.join('\n')
-      assert.match(text, /idx_product_batches_supplier_received \(supplier_id=\?\)/, `${stage} ${label}: id seek`)
-      assert.match(text, /idx_product_batches_supplier_name_key/, `${stage} ${label}: name seek`)
-      assert.equal(lines.some(l => /^SCAN pb|SCAN product_batches/.test(l)), false, `${stage} ${label}: no scan of product_batches`)
-      assert.equal(/AUTOMATIC/.test(text), false, `${stage} ${label}: no automatic index`)
+    for (const p of PLAN_SHAPES) {
+      for (const [limit, offset] of [[50, 0], [50, 100], [7, 5990]]) {
+        const where = rangeFor(p.from, p.to)
+        assert.deepEqual(run(db, newSql(where), { ...p, limit, offset }), run(db, oldSql(where), { ...p, limit, offset }), `${stage} ${JSON.stringify(p)} ${limit}/${offset}`)
+      }
     }
   }
 })

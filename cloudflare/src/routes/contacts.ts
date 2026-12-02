@@ -2454,7 +2454,7 @@ app.get('/suppliers/:id/purchases', async (c) => {
     FROM product_batches pb
     JOIN products p ON p.id = pb.variant_product_id
     WHERE ${purchasesWhere}
-    ORDER BY pb.received_at DESC, pb.id DESC
+    ORDER BY +pb.received_at DESC, pb.id DESC
     LIMIT @limit OFFSET @offset
   `).all<{
     id: number; batch_number: number | null; lot_code: string | null; received_at: string | null
