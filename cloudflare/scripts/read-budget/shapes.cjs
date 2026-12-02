@@ -11,7 +11,26 @@ const rankedQuery = (n) => `rankIds=${Array.from({ length: n }, (_, i) => 1000 +
 
 // The largest search the API accepts (lib/searchMatch.ts SEARCH_MAX_GROUPS x SEARCH_MAX_WORDS: 3 comma groups of 12 words), with long words and with two-letter words.
 const searchOf = (groups) => encodeURIComponent(groups.map((words) => words.join(' ')).join(','))
-const LARGEST_SEARCH_LONG = searchOf([['product', 'serum', 'mega', 'cream', 'lotion', 'oil', 'gel', 'mask', 'toner', 'wash', 'balm', 'mist'], ['brand', 'care', 'skin', 'hair', 'body', 'face', 'lip', 'eye', 'nail', 'sun', 'night', 'day'], ['pack', 'set', 'mini', 'travel', 'gift', 'kit', 'duo', 'trio', 'refill', 'tube', 'jar', 'pump']])
+// F29 l1: Stock Changes with a supplier filter or a search text, 25 a page, in the states of read switch ledger_filter_sets. In the seed supplier 45 holds 271 movements, all Out (11 pages), supplier 44 holds 299, all In
+// (12 pages); every product barcode starts '885' (so that search matches every movement), no barcode or movement name holds an 'a', and '0000001000' is the barcode of product 1000 alone.
+const LEDGER_FILTER_REQUESTS = [
+  ['supplier 45 all page 1', 'supplierId=45&page=1'], ['supplier 45 all page 6', 'supplierId=45&page=6'], ['supplier 45 all last page 11', 'supplierId=45&page=11'],
+  ['supplier 45 Out page 1', 'supplierId=45&view=out&page=1'], ['supplier 45 Out page 6', 'supplierId=45&view=out&page=6'], ['supplier 45 Out last page 11', 'supplierId=45&view=out&page=11'],
+  ['supplier 45 In page 1 no rows', 'supplierId=45&view=in&page=1'],
+  ['supplier 44 In page 1', 'supplierId=44&view=in&page=1'], ['supplier 44 In page 6', 'supplierId=44&view=in&page=6'], ['supplier 44 In last page 12', 'supplierId=44&view=in&page=12'],
+  ['search a (matches nothing) page 1', 'search=a&page=1'], ['search a In page 1', 'search=a&view=in&page=1'], ['search a Out page 1', 'search=a&view=out&page=1'],
+  ['search 885 (matches every movement) page 1', 'search=885&page=1'], ['search 885 last page 1341', 'search=885&page=1341'],
+  ['search 0000001000 (one product) page 1', 'search=0000001000&page=1'],
+]
+const ledgerFilterEntries = () => [
+  ...LEDGER_FILTER_REQUESTS.flatMap(([label, query]) => [
+    [`products/stock-ledger ${label} (ledger_filter_sets OFF)`, `/api/products/stock-ledger?pageSize=25&${query}`],
+    [`products/stock-ledger ${label} (ledger_filter_sets ON)`, `/api/products/stock-ledger?pageSize=25&${query}`, { switches: ['ledger_filter_sets'] }],
+  ]),
+  ['products/stock-ledger supplier 45 all page 1 (ledger_filter_sets and ledger_keyset ON)', `/api/products/stock-ledger?pageSize=25&supplierId=45&page=1`, { switches: ['ledger_filter_sets', 'ledger_keyset'] }],
+  ['products/stock-ledger search 885 page 1 (ledger_filter_sets and ledger_keyset ON)', `/api/products/stock-ledger?pageSize=25&search=885&page=1`, { switches: ['ledger_filter_sets', 'ledger_keyset'] }],
+]
+const LARGEST_SEARCH_LONG =searchOf([['product', 'serum', 'mega', 'cream', 'lotion', 'oil', 'gel', 'mask', 'toner', 'wash', 'balm', 'mist'], ['brand', 'care', 'skin', 'hair', 'body', 'face', 'lip', 'eye', 'nail', 'sun', 'night', 'day'], ['pack', 'set', 'mini', 'travel', 'gift', 'kit', 'duo', 'trio', 'refill', 'tube', 'jar', 'pump']])
 const LARGEST_SEARCH_SHORT = searchOf([['ab', 'cd', 'ef', 'gh', 'ij', 'kl', 'mn', 'op', 'qr', 'st', 'uv', 'wx'], ['pr', 'se', 'me', 'cr', 'lo', 'oi', 'ge', 'ma', 'to', 'wa', 'ba', 'mi'], ['br', 'ca', 'sk', 'ha', 'bo', 'fa', 'li', 'ey', 'na', 'su', 'ni', 'da']])
 
 function getEntries(ctx) {
@@ -254,6 +273,7 @@ function getEntries(ctx) {
     ['products/stock-ledger all time page 1 (ledger_keyset OFF)', `/api/products/stock-ledger?page=1&pageSize=25`],
     ['products/stock-ledger all time page 1 (ledger_keyset ON)', `/api/products/stock-ledger?page=1&pageSize=25`, { switches: ['ledger_keyset'] }],
     ['products/stock-ledger all time deep page 400 (ledger_keyset OFF)', `/api/products/stock-ledger?page=400&pageSize=25`],
+    ['products/stock-ledger all time middle page 670 (ledger_keyset OFF)', `/api/products/stock-ledger?page=670&pageSize=25`],
     ['products/stock-ledger all time deepest page 1341 (ledger_keyset OFF)', `/api/products/stock-ledger?page=1341&pageSize=25`],
     ['products/stock-ledger all time deep page 400 (ledger_keyset ON)', `/api/products/stock-ledger?page=400&pageSize=25&cursor={{ledgerCursor}}`, { switches: ['ledger_keyset'] }],
     // The In view chip: the count comes out of the summary instead of a second scan.
@@ -265,6 +285,7 @@ function getEntries(ctx) {
     ['products/stock-ledger all time Out view last page 1006 (ledger_keyset OFF)', `/api/products/stock-ledger?page=1006&pageSize=25&view=out`],
     ['products/stock-ledger all time branch 1 last page 1341 (ledger_keyset OFF)', `/api/products/stock-ledger?page=1341&pageSize=25&branchId=1`],
     ['products/stock-ledger all time branch 1 In view last page 336 (ledger_keyset OFF)', `/api/products/stock-ledger?page=336&pageSize=25&branchId=1&view=in`],
+    ...ledgerFilterEntries(),
     // Slice C S1: the till's typed search as the POS sends it (30 a page, rankIds best first). OFF is the statement every read runs today; ON (products_typed_order_js) orders the families in the Worker.
     // Page 16 of 1,500 ids is the deepest page the till reaches. The five shapes are the numbers the typed-order flip is judged on.
     ['products/search rankIds 300 ids POS page 1 (typed order OFF)', `/api/products/search?page=1&pageSize=30&searchMode=smart&sort=created_desc&include=branch_stock,images,batches,tagged_lots&${rankedQuery(300)}`],
