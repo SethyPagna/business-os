@@ -229,7 +229,15 @@ async function main() {
     await h.db.prepare('DELETE FROM system_flags WHERE key LIKE ?').bind(`loyalty_sale_earning:${loyalId}:%`).run()
     const flagsBefore = await earning()
     console.log(`NOTE the retired return relabel fired loyalty_sale_first_earning on a Not Paid sale: ${JSON.stringify(flagsFromReturn)} (lane S2a removes the relabel)`)
-    const verify = await h.call('GET', '/api/system/verify-integrity', undefined, 'verify integrity', { observe: true })
+    // The check is a walk of short requests (each answer names `next`); the return-tag findings are the union of the answers.
+    const verifyAnswers = []
+    let verifyStep = await h.call('GET', '/api/system/verify-integrity', undefined, 'verify integrity', { observe: true })
+    verifyAnswers.push(verifyStep)
+    while (verifyStep.status === 200 && verifyStep.body.next) {
+      verifyStep = await h.call('GET', `/api/system/verify-integrity?part=${verifyStep.body.next.part}&after=${verifyStep.body.next.after}`, undefined, 'verify integrity', { observe: true })
+      verifyAnswers.push(verifyStep)
+    }
+    const verify = { status: verifyStep.status, body: { details: { saleStatus: { errors: verifyAnswers.flatMap(answer => (answer.body.saleStatus && answer.body.saleStatus.errors) || []) } } } }
     const repair = await h.call('POST', '/api/system/repair-integrity', { currentPassword: 'al-money-fixture' }, 'repair integrity')
     const repaired = await h.one('SELECT sale_status,return_state,status_before_return,loyalty_accrual FROM sales WHERE id=?', loyalId)
     const flagsAfter = await earning()

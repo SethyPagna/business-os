@@ -5,16 +5,8 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "c9fa6a21fc25",
-   "SELECT product_id, branch_id, quantity FROM branch_stock WHERE quantity < 0"
-  ],
-  [
-   "40244389b60a",
-   "SELECT p.id, COALESCE(p.stock_quantity, 0) AS stock_quantity, COALESCE(SUM(CASE WHEN bs.quantity < 0 THEN 0 EL"
-  ],
-  [
-   "1faf1bbedc39",
-   "SELECT id, sale_status, stored, expected FROM ( SELECT s.id, s.sale_status, CASE s.sale_status WHEN 'returned'"
+   "9abc0d4b5199",
+   "SELECT product_id, branch_id, quantity FROM branch_stock INDEXED BY idx_branch_stock_branch_qty_product_pg WHE"
   ],
   [
    "5c0186055508",
@@ -23,6 +15,96 @@
   [
    "3c1403bf3774",
    "SELECT COUNT(*) AS n FROM inventory_movements WHERE unit_cost_usd IS NULL AND movement_type IN ('sale', 'retur"
+  ]
+ ],
+ "system-verify-integrity-sales-chunk-1": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "cd89cc8717aa",
+   "SELECT MAX(id) AS hi FROM (SELECT id FROM sales WHERE id > ?1 ORDER BY id LIMIT ?2)"
+  ],
+  [
+   "b7d454f61bca",
+   "SELECT id, sale_status, stored, expected FROM ( SELECT s.id, s.sale_status, CASE s.sale_status WHEN 'returned'"
+  ],
+  [
+   "6db22799f9b5",
+   "SELECT 1 AS found FROM sales WHERE id > ?1 LIMIT 1"
+  ]
+ ],
+ "system-verify-integrity-sales-chunk-2": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "cd89cc8717aa",
+   "SELECT MAX(id) AS hi FROM (SELECT id FROM sales WHERE id > ?1 ORDER BY id LIMIT ?2)"
+  ],
+  [
+   "b7d454f61bca",
+   "SELECT id, sale_status, stored, expected FROM ( SELECT s.id, s.sale_status, CASE s.sale_status WHEN 'returned'"
+  ],
+  [
+   "6db22799f9b5",
+   "SELECT 1 AS found FROM sales WHERE id > ?1 LIMIT 1"
+  ]
+ ],
+ "system-verify-integrity-sales-chunk-3": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "cd89cc8717aa",
+   "SELECT MAX(id) AS hi FROM (SELECT id FROM sales WHERE id > ?1 ORDER BY id LIMIT ?2)"
+  ],
+  [
+   "b7d454f61bca",
+   "SELECT id, sale_status, stored, expected FROM ( SELECT s.id, s.sale_status, CASE s.sale_status WHEN 'returned'"
+  ],
+  [
+   "6db22799f9b5",
+   "SELECT 1 AS found FROM sales WHERE id > ?1 LIMIT 1"
+  ]
+ ],
+ "system-verify-integrity-products-chunk-1": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "902dbf667628",
+   "SELECT MAX(id) AS hi FROM (SELECT id FROM products WHERE id > ?1 ORDER BY id LIMIT ?2)"
+  ],
+  [
+   "c1ade3e3124d",
+   "SELECT p.id, COALESCE(p.stock_quantity, 0) AS stock_quantity, COALESCE(SUM(CASE WHEN bs.quantity < 0 THEN 0 EL"
+  ],
+  [
+   "5ab091efc345",
+   "SELECT 1 AS found FROM products WHERE id > ?1 LIMIT 1"
+  ]
+ ],
+ "system-verify-integrity-products-chunk-2": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "902dbf667628",
+   "SELECT MAX(id) AS hi FROM (SELECT id FROM products WHERE id > ?1 ORDER BY id LIMIT ?2)"
+  ],
+  [
+   "c1ade3e3124d",
+   "SELECT p.id, COALESCE(p.stock_quantity, 0) AS stock_quantity, COALESCE(SUM(CASE WHEN bs.quantity < 0 THEN 0 EL"
+  ],
+  [
+   "5ab091efc345",
+   "SELECT 1 AS found FROM products WHERE id > ?1 LIMIT 1"
   ]
  ]
 }
