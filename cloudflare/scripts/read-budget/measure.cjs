@@ -72,7 +72,10 @@ const EXPECT_ROWS = {
 }
 
 // Why a ceiling is what it is, for the shapes that need a word (written into the entry as "note").
+const KNOWN_OVER_ALL_MATCH = 'KNOWN OVER the 90,000-row Free budget, tracked by the programme (counted among the shapes above the ceiling until its date): a storefront search that every product matches ranks every product through the candidate list, so the cost grows with the catalogue. Not a raise (new shape). The durable fix is the catalogue ranking store (catalog_cards, slice C7: family grouping and the letter rail over the hit list with the store family key).'
 const ENTRY_NOTES = {
+  'portal-catalog-products-search-q-one-word-every-product-matches': KNOWN_OVER_ALL_MATCH,
+  'portal-catalog-products-search-q-two-words-every-product-matches': KNOWN_OVER_ALL_MATCH,
   'sales-stats-today':
     "6.0.2074-6.0.2076 (lane/sales-stats-reads): the cancelled group seeks idx_sales_status_created_pg (s.sale_status='cancelled', paged on +s.id) instead of testing COALESCE(sale_status) over the window's sales, and the five cache versions come in one read (getVersionsWithFallback). Free pass, warm-miss: 375 -> 279 rows, 17 -> 13 calls.",
   'sales-stats-30d':
