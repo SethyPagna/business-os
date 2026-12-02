@@ -1,6 +1,6 @@
 {
- "version": 10,
- "aggregate": "60790f2fa7638c5e0eff",
+ "version": 11,
+ "aggregate": "4ca2f66f794d4e907101",
  "history": [
   {
    "version": 1,
@@ -41,6 +41,10 @@
   {
    "version": 10,
    "aggregate": "60790f2fa7638c5e0eff"
+  },
+  {
+   "version": 11,
+   "aggregate": "4ca2f66f794d4e907101"
   }
  ],
  "files": {
@@ -656,7 +660,9 @@
     "function getProductSalesReport": "ac100f665d79c3778563",
     "function getProductSalesRanking": "79c11db645263e7ee17f",
     "function getBusinessSummaryPeriodRows": "ce0975f83f918c98f574",
-    "function getBusinessSummaryDayRows": "5b8c3e6ab5eb3342a197"
+    "function getBusinessSummaryDayRows": "5b8c3e6ab5eb3342a197",
+    "ExportDeclaration #279": "4d271846e8df55814b4d",
+    "ExportDeclaration #280": "19aef09b15b02b2ac6ec"
    }
   },
   "src/lib/schemaProbe.ts": {

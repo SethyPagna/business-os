@@ -4381,3 +4381,10 @@ export async function getBusinessSummaryDayRows(env: Env, f: SalesFilters): Prom
   }).sort((a, b) => a.date.localeCompare(b.date))
 }
 
+// The kernel's per-sale facts and finishing steps that lib/salesDailyPayload.ts stores and re-finishes; exported unchanged, nothing here is new logic.
+export {
+  REPORT_EXACT_KEYS, aggregateReportSnapshot, allocateUnits, attachReportDiagnostic, exactReportTotals, groupedRowsFromSnapshot, num, periodKeyFor, productRanking, productRevenueGroups,
+  reportBucket, reportGroupIdentity, reportMoney, reportQuantity, reportSaleFacts, revenueFirst, salesPeriodRowsFromSnapshot, toUnits,
+}
+export type { ProductRevenueGroup, ReportExactBucket, ReportExactKey, ReportSaleFacts, ReportScalarRow }
+
