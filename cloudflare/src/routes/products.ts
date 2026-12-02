@@ -29,7 +29,7 @@ import { persistClientImageVariants } from '../lib/imageVariantStore'
 import { sanitizeMediaList } from '../lib/media'
 import { buildInClause, chunkForBinding, selectInChunks } from '../lib/sqlBinding'
 import { readStockLedgerKeyset } from '../lib/stockLedgerKeyset'
-import { attachBeforeQty, buildStockLedgerQuery, decodeStockLedgerCursor, ledgerLeanTotals, loadMovementStockBalances, movementBalanceFields, type MovementStockBalance, type StockLedgerView } from '../lib/stockLedgerQuery'
+import { attachBeforeQty, buildStockLedgerQuery, decodeStockLedgerCursor, ledgerLeanTotals, ledgerPageFromEnd, loadMovementStockBalances, movementBalanceFields, type MovementStockBalance, type StockLedgerView } from '../lib/stockLedgerQuery'
 import { laterOpenSets, type LaterOpenSet } from '../lib/stockRevertEffect'
 import { buildStockInSessionListQuery, parseStockInSessionKey, readStockInSessionsPage, stockInSessionKeyCountSql, stockInSessionLineParams, stockInSessionLinesSql, STOCK_RECEIPT_TYPE_SQL } from '../lib/stockInSessionsQuery'
 import { getProductSalesBreakdown, productLedgerGroups } from '../lib/productSalesLedger'
@@ -2431,8 +2431,13 @@ app.get('/stock-ledger', async (c) => {
   }
   const viewName = ['all', 'in', 'out'].includes(String(query.view || '')) ? String(query.view) : 'all'
   // Part 553: the In vs Out counts and totals come over the base filters (the view chip ignored); one scan of the movements alone answers them and the view's count.
-  const rows = await db.prepare(ledger.rowsSql).all<Record<string, unknown>>({ ...ledger.params, limit: pageSize, offset: (page - 1) * pageSize })
-  const totals = ledgerLeanTotals(await db.prepare(ledger.leanSummarySql).get<Record<string, number>>(ledger.params), viewName)
+  const readTotals = async () => ledgerLeanTotals(await db.prepare(ledger.leanSummarySql).get<Record<string, number>>(ledger.params), viewName)
+  const offset = (page - 1) * pageSize
+  // An In / Out page nearer the oldest end is counted from there (2 reads per entry passed), which needs the view's count first: same rows, same order.
+  const early = ledger.rowsSqlFromEnd === null ? null : await readTotals()
+  const fromEnd = early !== null && ledgerPageFromEnd(early.total, offset, pageSize)
+  const rows = await db.prepare(fromEnd ? ledger.rowsSqlFromEnd! : ledger.rowsSql).all<Record<string, unknown>>({ ...ledger.params, limit: pageSize, offset, ...(fromEnd ? { total: early!.total } : {}) })
+  const totals = early ?? await readTotals()
   return c.json({ items: attachBeforeQty(rows || []), total: totals.total, page, pageSize, totalPages: Math.max(1, Math.ceil(totals.total / pageSize)), view: viewName, summary: totals.summary })
 })
 
