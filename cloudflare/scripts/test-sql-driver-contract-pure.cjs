@@ -85,6 +85,18 @@ async function main() {
     }
   })
 
+  const rebuilt = (error, change) => new error.constructor({ code: error.code, retryable: error.retryable, raw: error.raw, guardCode: error.guardCode, stepIndex: error.stepIndex, legacyTextRetry: error.legacyTextRetry, ...change })
+  const changing = (change) => (real) => ({
+    ...real,
+    async independent(stmts) { return (await real.independent(stmts)).map((out) => (isSqlError(out) ? change(out) : out)) },
+    async atomic(stmts, options) { try { return await real.atomic(stmts, options) } catch (error) { throw change(error) } },
+  })
+  await red('a lost write marked retryable (outcome_unknown retryable)', changing((error) => (error.code === 'outcome_unknown' ? rebuilt(error, { retryable: true }) : error)))
+  await red('a lost read that is not retryable', changing((error) => (error.code === 'network' ? rebuilt(error, { retryable: false }) : error)))
+  await red('a lost write reported as network (the caller would repeat it)', changing((error) => (error.code === 'outcome_unknown' ? rebuilt(error, { code: 'network', retryable: true }) : error)))
+  await red('legacyTextRetry lost (the old text retry no longer preserved)', changing((error) => rebuilt(error, { legacyTextRetry: false })))
+  await red('a deterministic failure marked retryable', changing((error) => (error.code === 'constraint' ? rebuilt(error, { retryable: true }) : error)))
+
   console.log(`\n${passed} checks passed with foreign keys on, ${offRun.passed} off`)
 }
 

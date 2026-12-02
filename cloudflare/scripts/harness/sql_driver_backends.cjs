@@ -15,6 +15,8 @@ const D1_FACTS = {
   blobShape: 'array',
   aboveSafeIntegerReadsAs: 9007199254740992,
   duplicateColumns: { lastWins: true, description: 'the last column of that name wins' },
+  // What lib/db.ts isRetryableD1Error answers for the error text, per failure kind. The RAISE guard is TRUE: its text has no "constraint failed" and carries D1_ERROR (review F8).
+  legacyTextRetry: { unique: false, syntax: false, guard: true, jsonGuard: false, drop: true },
 }
 
 const EXTENDED = { 1811: 'SQLITE_CONSTRAINT_TRIGGER', 2067: 'SQLITE_CONSTRAINT_UNIQUE', 787: 'SQLITE_CONSTRAINT_FOREIGNKEY', 275: 'SQLITE_CONSTRAINT_CHECK', 1299: 'SQLITE_CONSTRAINT_NOTNULL', 1555: 'SQLITE_CONSTRAINT_PRIMARYKEY' }
@@ -42,7 +44,13 @@ function d1Double({ foreignKeys = true } = {}) {
   db.exec(`PRAGMA foreign_keys = ${foreignKeys ? 'ON' : 'OFF'}`)
   db.limits.exprDepth = 100
   const total = () => Number(db.prepare('SELECT total_changes() AS n').get().n)
+  let fault = null
   function execute(sql, args) {
+    if (fault !== null) {
+      const message = fault
+      fault = null
+      throw new Error(message)
+    }
     let statement
     try {
       statement = db.prepare(sql)
@@ -66,6 +74,8 @@ function d1Double({ foreignKeys = true } = {}) {
   })
   return {
     raw: db,
+    /** The next statement fails once with this text, as D1 words a lost connection. */
+    failNext(message) { fault = message },
     prepare,
     async batch(items) {
       db.exec('BEGIN IMMEDIATE')
@@ -89,6 +99,7 @@ function shimBackend({ foreignKeys = true } = {}) {
     kind: 'shim',
     foreignKeys,
     driver: createD1Driver(d1),
+    dropNext() { d1.failNext('D1_ERROR: Network connection lost') },
     async setup(sqls) { for (const sql of sqls) d1.raw.exec(sql) },
     async raw(sql, args = []) { return (await d1.prepare(sql, args).all()).results },
     facts: { ...D1_FACTS, canSendUndefined: true },
@@ -107,7 +118,7 @@ function workerScript(driverDir) {
     const decode = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? ('$blob' in v ? Uint8Array.from(atob(v.$blob), (c) => c.charCodeAt(0)) : '$bigint' in v ? BigInt(v.$bigint) : v) : v)
     const encode = (key, value) => (value instanceof Uint8Array ? { $blob: btoa(String.fromCharCode(...value)) } : value)
     const wire = (outcome) => (outcome instanceof Error
-      ? { error: { name: outcome.name, code: outcome.code, retryable: outcome.retryable, raw: outcome.raw ?? outcome.message, guardCode: outcome.guardCode, stepIndex: outcome.stepIndex } }
+      ? { error: { name: outcome.name, code: outcome.code, retryable: outcome.retryable, legacyTextRetry: outcome.legacyTextRetry, raw: outcome.raw ?? outcome.message, guardCode: outcome.guardCode, stepIndex: outcome.stepIndex } }
       : outcome)
     export default { async fetch(request, env) {
       const body = await request.json()
@@ -145,7 +156,7 @@ async function miniflareBackend() {
   const call = async (body) => (await mf.dispatchFetch('http://sql.local/', { method: 'POST', body: JSON.stringify(body, blobEncode) })).json()
   const revive = (value) => (value && typeof value === 'object' && !Array.isArray(value) && '$blob' in value ? new Uint8Array(Buffer.from(value.$blob, 'base64')) : value)
   const reviveResult = (result) => ({ ...result, rows: result.rows.map((row) => Object.fromEntries(Object.entries(row).map(([key, value]) => [key, revive(value)]))) })
-  const sqlError = (wire) => new mod.SqlError({ code: wire.code, retryable: wire.retryable, raw: wire.raw, guardCode: wire.guardCode, stepIndex: wire.stepIndex })
+  const sqlError = (wire) => new mod.SqlError({ code: wire.code, retryable: wire.retryable, raw: wire.raw, guardCode: wire.guardCode, stepIndex: wire.stepIndex, legacyTextRetry: wire.legacyTextRetry })
   const driver = {
     kind: 'd1',
     async independent(stmts) {

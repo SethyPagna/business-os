@@ -1,4 +1,4 @@
-import { type SqlDriver, type Stmt, type StmtMeta, type StmtResult, toSqlValue } from './driver'
+import { type SqlDriver, type Stmt, type StmtMeta, type StmtResult, isWriteSql, toSqlValue } from './driver'
 import { SqlError, type SqlErrorCode, guardCodeOf } from './errors'
 
 // The retry decision is lib/db.ts's isRetryableD1Error, reproduced without editing db.ts:
@@ -14,11 +14,13 @@ const SYNTAX_SCHEMA = /no such (?:table|column|function)|syntax error|ambiguous 
 const TYPE = /D1_TYPE_ERROR|datatype mismatch|SQL_TYPE_ERROR/i
 const NETWORK = /network|timeout|timed out|reset|ECONNRESET|fetch failed/i
 const BUSY = /busy|too many requests/i
+const INTERNAL = /internal error/i
 
 export function isRetryableMessage(message: string): boolean {
   return !DETERMINISTIC.test(message) && !QUEUE_OVERLOAD.test(message) && !QUOTA_EXCEEDED.test(message) && TRANSIENT.test(message)
 }
 
+/** `network` here means the answer was lost, not that the statement failed: for a write the caller cannot know whether it committed. */
 function codeOf(message: string, guardCode: string | undefined): SqlErrorCode {
   if (QUOTA_EXCEEDED.test(message)) return 'quota_blocked'
   if (QUEUE_OVERLOAD.test(message)) return 'overloaded'
@@ -30,14 +32,18 @@ function codeOf(message: string, guardCode: string | undefined): SqlErrorCode {
   if (SYNTAX_SCHEMA.test(message)) return 'syntax_schema'
   if (NETWORK.test(message)) return 'network'
   if (BUSY.test(message)) return 'busy'
+  if (INTERNAL.test(message)) return 'network'
   return 'unknown'
 }
 
-export function classifyD1Error(error: unknown, stepIndex?: number): SqlError {
+/** A lost answer (a network-shaped text, or "internal error") is `outcome_unknown` for a write and a retryable `network` error for a read. D1 never says whether a lost write committed, so a write is never marked retryable. `retryable` is true only for `busy` and `network`; `legacyTextRetry` keeps the old text decision of lib/db.ts. */
+export function classifyD1Error(error: unknown, stepIndex?: number, write = true): SqlError {
   if (error instanceof SqlError) return stepIndex === undefined || error.stepIndex !== undefined ? error : error.atStep(stepIndex)
   const raw = error instanceof Error ? error.message : String(error)
   const guardCode = guardCodeOf(raw)
-  return new SqlError({ code: codeOf(raw, guardCode), retryable: isRetryableMessage(raw), raw, guardCode, stepIndex, cause: error })
+  const found = codeOf(raw, guardCode)
+  const code = found === 'network' && write ? 'outcome_unknown' : found
+  return new SqlError({ code, retryable: code === 'busy' || code === 'network', raw, guardCode, stepIndex, cause: error, legacyTextRetry: isRetryableMessage(raw) })
 }
 
 interface D1Meta {
@@ -79,7 +85,7 @@ export function createD1Driver(d1: D1Database): SqlDriver {
         try {
           return normalize(await prepare(d1, one).all<Record<string, unknown>>())
         } catch (error) {
-          return classifyD1Error(error)
+          return classifyD1Error(error, undefined, isWriteSql(one.sql))
         }
       }))
     },
@@ -94,7 +100,7 @@ export function createD1Driver(d1: D1Database): SqlDriver {
       try {
         return (await d1.batch<Record<string, unknown>>(prepared)).map(normalize)
       } catch (error) {
-        throw classifyD1Error(error)
+        throw classifyD1Error(error, undefined, stmts.some((one) => isWriteSql(one.sql)))
       }
     },
   }

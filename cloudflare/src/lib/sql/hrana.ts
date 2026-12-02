@@ -166,12 +166,12 @@ export function independentBatchRequest(stmts: ReadonlyArray<EncodedStmt>): Hran
   return { type: 'batch', batch: { steps: [pragmaFirst(), ...stmts.map((one) => step(one.sql, one.args, pragmaDone))] } }
 }
 
-/** Step 0 pragma, step 1 BEGIN IMMEDIATE, step i+2 is statement i, each conditioned on the step before it, COMMIT on the last, and ROLLBACK when BEGIN ran and COMMIT did not succeed. */
-export function atomicBatchRequest(stmts: ReadonlyArray<EncodedStmt>): HranaRequest {
+/** Step 0 pragma, step 1 BEGIN IMMEDIATE (BEGIN DEFERRED when `readOnly`: no write lock), step i+2 is statement i, each conditioned on the step before it, COMMIT on the last, and ROLLBACK when BEGIN ran and COMMIT did not succeed. */
+export function atomicBatchRequest(stmts: ReadonlyArray<EncodedStmt>, readOnly = false): HranaRequest {
   const count = stmts.length
   const begin = 1
   const commit = count + 2
-  const steps: HranaBatchStep[] = [pragmaFirst(), step('BEGIN IMMEDIATE', [], pragmaDone)]
+  const steps: HranaBatchStep[] = [pragmaFirst(), step(readOnly ? 'BEGIN DEFERRED' : 'BEGIN IMMEDIATE', [], pragmaDone)]
   stmts.forEach((one, index) => steps.push(step(one.sql, one.args, { type: 'ok', step: begin + index })))
   steps.push(step('COMMIT', [], { type: 'ok', step: commit - 1 }))
   steps.push(step('ROLLBACK', [], { type: 'and', conds: [{ type: 'ok', step: begin }, { type: 'not', cond: { type: 'ok', step: commit } }] }))

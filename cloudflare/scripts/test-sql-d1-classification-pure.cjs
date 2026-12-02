@@ -58,17 +58,17 @@ const QUOTA_WRITE = "D1_ERROR: Your account has exceeded D1's free tier daily ro
 
 // [message, retry once?, code, guardCode]
 const CORPUS = [
-  ['D1_ERROR: Network connection lost', true, 'network'],
-  ['Network connection lost', true, 'network'],
-  ['fetch failed', true, 'network'],
-  ['read ECONNRESET', true, 'network'],
-  ['The operation timed out', true, 'network'],
-  ['D1 request timeout', true, 'network'],
-  ['connection reset by peer', true, 'network'],
+  ['D1_ERROR: Network connection lost', true, 'outcome_unknown'],
+  ['Network connection lost', true, 'outcome_unknown'],
+  ['fetch failed', true, 'outcome_unknown'],
+  ['read ECONNRESET', true, 'outcome_unknown'],
+  ['The operation timed out', true, 'outcome_unknown'],
+  ['D1 request timeout', true, 'outcome_unknown'],
+  ['connection reset by peer', true, 'outcome_unknown'],
   ['Too many requests', true, 'busy'],
   ['D1_ERROR: database is busy', true, 'busy'],
-  ['D1_ERROR: Internal error while starting up D1 DB storage caused object to be reset.', true, 'network'],
-  ['Internal error', true, 'unknown'],
+  ['D1_ERROR: Internal error while starting up D1 DB storage caused object to be reset.', true, 'outcome_unknown'],
+  ['Internal error', true, 'outcome_unknown'],
   [D1('something unexpected'), true, 'unknown'],
   [D1('Expression tree is too large (maximum depth 100)'), true, 'too_large'],
   [D1('stock_transaction_required', 'SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_TRIGGER)'), true, 'guard', 'stock_transaction_required'],
@@ -111,8 +111,13 @@ check('every corpus message: db.ts answer, expected answer and driver answer agr
     const label = JSON.stringify(message)
     assert.equal(legacyRetryable(new Error(message)), expectedRetry, `db.ts retry for ${label}`)
     const error = classifyD1Error(new Error(message))
-    assert.equal(error.retryable, expectedRetry, `driver retry for ${label}`)
+    assert.equal(error.legacyTextRetry, expectedRetry, `driver legacyTextRetry for ${label}`)
     assert.equal(error.code, expectedCode, `driver code for ${label}`)
+    assert.equal(error.retryable, expectedCode === 'busy', `a write is retryable only when it certainly did not commit: ${label}`)
+    const read = classifyD1Error(new Error(message), undefined, false)
+    assert.equal(read.code, expectedCode === 'outcome_unknown' ? 'network' : expectedCode, `driver read code for ${label}`)
+    assert.equal(read.retryable, read.code === 'busy' || read.code === 'network', `read retryable for ${label}`)
+    assert.equal(read.legacyTextRetry, expectedRetry, `read legacyTextRetry for ${label}`)
     assert.equal(error.guardCode, expectedGuard, `driver guardCode for ${label}`)
     assert.equal(error.raw, message)
     assert.equal(error.message, message)
@@ -146,23 +151,23 @@ function sweep(classify) {
 }
 
 check('the driver and db.ts agree on every generated message', () => {
-  const { different, size } = sweep((message) => classifyD1Error(new Error(message)).retryable)
+  const { different, size } = sweep((message) => classifyD1Error(new Error(message)).legacyTextRetry)
   assert.ok(size > 30000, `sweep size ${size}`)
   assert.deepEqual(different.slice(0, 5), [])
 })
 
-check('isRetryableMessage is the same decision as classifyD1Error().retryable', () => {
+check('isRetryableMessage is the same decision as classifyD1Error().legacyTextRetry', () => {
   const { different } = sweep((message) => isRetryableMessage(message))
   assert.deepEqual(different.slice(0, 5), [])
 })
 
 check('positive control: swapped and widened classifiers are caught by the same sweep', () => {
   const overloadOrQuota = /D1 DB is overloaded|Requests queued for too long|Your account has exceeded D1's|Exceeded maximum DB size/i
-  const swapped = sweep((message) => (overloadOrQuota.test(message) ? true : classifyD1Error(new Error(message)).retryable))
+  const swapped = sweep((message) => (overloadOrQuota.test(message) ? true : classifyD1Error(new Error(message)).legacyTextRetry))
   assert.ok(swapped.different.length > 100, `swapped differs on ${swapped.different.length}`)
-  const everyD1Error = sweep((message) => (/D1_ERROR/.test(message) ? true : classifyD1Error(new Error(message)).retryable))
+  const everyD1Error = sweep((message) => (/D1_ERROR/.test(message) ? true : classifyD1Error(new Error(message)).legacyTextRetry))
   assert.ok(everyD1Error.different.length > 100, `widened differs on ${everyD1Error.different.length}`)
-  const inverted = sweep((message) => !classifyD1Error(new Error(message)).retryable)
+  const inverted = sweep((message) => !classifyD1Error(new Error(message)).legacyTextRetry)
   assert.ok(inverted.different.length > 30000)
 })
 
@@ -189,13 +194,13 @@ check('the daily-limit page and the cutover job map onto codes a caller can bran
   assert.equal(classifyD1Error(new Error(QUOTA_READ)).code, 'quota_blocked')
   assert.equal(classifyD1Error(new Error(QUOTA_WRITE)).code, 'quota_blocked')
   for (const message of [CPU_7429, D1('D1 DB is overloaded'), 'Network connection lost', 'fetch failed', 'ECONNRESET', 'timed out', 'Internal error']) {
-    assert.ok(['cpu', 'overloaded', 'network', 'unknown'].includes(classifyD1Error(new Error(message)).code), message)
+    assert.ok(['cpu', 'overloaded', 'outcome_unknown', 'unknown'].includes(classifyD1Error(new Error(message)).code), message)
   }
 })
 
 check('non-Error throwables are classified from their text, as db.ts does', () => {
   for (const value of ['fetch failed', 'D1 DB is overloaded', { message: 'x' }, null, undefined, 42]) {
-    assert.equal(classifyD1Error(value).retryable, legacyRetryable(value), String(value))
+    assert.equal(classifyD1Error(value).legacyTextRetry, legacyRetryable(value), String(value))
     assert.equal(classifyD1Error(value).raw, String(value))
   }
 })

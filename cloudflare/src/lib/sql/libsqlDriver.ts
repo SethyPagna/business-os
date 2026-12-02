@@ -32,7 +32,9 @@ export interface LibsqlConfig {
 /** Ten seconds: far above a Singapore round trip plus the largest chunked write the app sends, and well under the Worker's own request budget, so a hung connection is cut off instead of holding the request. */
 export const LIBSQL_DEFAULT_TIMEOUT_MS = 10_000
 
-// This driver never retries: `retryable` and `code` tell lib/db.ts what it may repeat, as with the D1 driver.
+// This driver never retries: `retryable` (true only for `busy` and `network`: the statement certainly did not commit, or it is a read) and `code` tell the caller what it may repeat.
+// The text it writes itself stays neutral: it never contains a word the app's text checks act on (network, timeout, reset, busy, ...); the kind carries the meaning.
+// Text that comes from the server passes through (scrubbed), because the guard parsers need it. This driver never sets `legacyTextRetry`.
 const QUOTA_BODY = /\bblocked\b|quota|exceeded .*(?:rows|reads|writes|storage)/i
 const TOO_LARGE = /too many SQL variables|variable number must be between|Expression tree is too large|statement too long|string or blob too big|too large/i
 const SYNTAX_SCHEMA = /no such (?:table|column|function)|syntax error|ambiguous column|incomplete input|bad JSON path/i
@@ -107,7 +109,7 @@ export function createLibsqlDriver(config: LibsqlConfig): SqlDriver {
   const refused = (status: number, body: string): Failure => {
     const text = scrub(body).slice(0, 300)
     if (QUOTA_BODY.test(text)) return sameFailure(new SqlError({ code: 'quota_blocked', retryable: false, raw: `libsql: the database is blocked (HTTP ${status}) ${text}`.trim() }))
-    if (status === 429) return sameFailure(new SqlError({ code: 'busy', retryable: true, raw: 'libsql: too many requests (HTTP 429)' }))
+    if (status === 429) return sameFailure(new SqlError({ code: 'busy', retryable: true, raw: 'libsql: the database refused the request for now (HTTP 429)' }))
     if (status === 413) return sameFailure(new SqlError({ code: 'too_large', retryable: false, raw: 'libsql: the request is too large (HTTP 413)' }))
     if (status >= 500) return dropped(`HTTP ${status}`)
     return sameFailure(new SqlError({ code: 'unknown', retryable: false, raw: `libsql: the request was refused (HTTP ${status})` }))
@@ -124,7 +126,7 @@ export function createLibsqlDriver(config: LibsqlConfig): SqlDriver {
         signal: AbortSignal.timeout(timeoutMs),
       })
     } catch (error) {
-      return { failed: dropped(error instanceof Error ? error.name : 'fetch failed') }
+      return { failed: dropped(error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError') ? 'the wait limit passed' : 'the connection could not be completed') }
     }
     if (!response.ok) {
       const text = await response.text().then((value) => value, () => '')
@@ -207,7 +209,7 @@ export function createLibsqlDriver(config: LibsqlConfig): SqlDriver {
       return out
     },
 
-    async atomic(stmts) {
+    async atomic(stmts, options) {
       if (stmts.length === 0) return []
       const encoded = stmts.map((one, index) => {
         try {
@@ -217,7 +219,7 @@ export function createLibsqlDriver(config: LibsqlConfig): SqlDriver {
         }
       })
       const writes = stmts.some((one) => isWriteSql(one.sql))
-      const sent = await send([atomicBatchRequest(encoded)])
+      const sent = await send([atomicBatchRequest(encoded, options?.readOnly === true)])
       if ('failed' in sent) throw writes ? sent.failed.forWrite : sent.failed.forRead
       const answer = batchOf(sent.ok.results[0])
       if (answer instanceof SqlError) throw answer

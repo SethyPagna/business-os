@@ -4,11 +4,14 @@ export type SqlErrorCode =
 
 export interface SqlErrorInit {
   code: SqlErrorCode
+  /** One meaning on every driver: repeating the call cannot change the outcome, because the statement certainly did not commit (or it is a read) and the cause is transient. So it is true only for `busy` and `network`, never for `outcome_unknown`. */
   retryable: boolean
   raw: string
   guardCode?: string
   stepIndex?: number
   cause?: unknown
+  /** D1 only: what lib/db.ts `isRetryableD1Error` answers for the raw text today, kept apart from `retryable` so the old text-based retry survives the move. The libSQL driver never sets it. */
+  legacyTextRetry?: boolean
 }
 
 /** `message` is the raw driver text on purpose: the text parsers that exist today keep working until each moves to `code` / `guardCode`. */
@@ -18,6 +21,7 @@ export class SqlError extends Error {
   readonly raw: string
   readonly guardCode?: string
   readonly stepIndex?: number
+  readonly legacyTextRetry: boolean
 
   constructor(init: SqlErrorInit) {
     super(init.raw, init.cause === undefined ? undefined : { cause: init.cause })
@@ -27,10 +31,11 @@ export class SqlError extends Error {
     this.raw = init.raw
     this.guardCode = init.guardCode
     this.stepIndex = init.stepIndex
+    this.legacyTextRetry = init.legacyTextRetry === true
   }
 
   atStep(stepIndex: number): SqlError {
-    return new SqlError({ code: this.code, retryable: this.retryable, raw: this.raw, guardCode: this.guardCode, stepIndex, cause: this.cause })
+    return new SqlError({ code: this.code, retryable: this.retryable, raw: this.raw, guardCode: this.guardCode, stepIndex, cause: this.cause, legacyTextRetry: this.legacyTextRetry })
   }
 }
 

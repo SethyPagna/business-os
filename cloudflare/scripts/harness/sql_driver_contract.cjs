@@ -261,6 +261,53 @@ async function runContract(backend, { log = console.log } = {}) {
     })
   }
 
+  await check('retryable: false for every deterministic failure in both modes; legacyTextRetry is the backend fact (D1 only)', async () => {
+    const kinds = [
+      ['unique', insertItem('ok-a'), facts.legacyTextRetry.unique],
+      ['syntax', { sql: 'SELEC 1', args: [] }, facts.legacyTextRetry.syntax],
+      ['guard', { sql: 'INSERT INTO c_guarded(x) VALUES (?)', args: [99] }, facts.legacyTextRetry.guard],
+      ['json guard', { sql: "SELECT json_extract('[1]', '$[contract_json_guard]')", args: [] }, facts.legacyTextRetry.jsonGuard],
+    ]
+    for (const [name, one, legacy] of kinds) {
+      const [viaIndependent] = await driver.independent([one])
+      const viaAtomic = await driver.atomic([one]).then(() => null, (error) => error)
+      for (const error of [viaIndependent, viaAtomic]) {
+        assert.ok(isSqlError(error), `${name}: a SqlError`)
+        assert.equal(error.retryable, false, `${name}: a deterministic failure is never retryable`)
+        assert.equal(error.legacyTextRetry, legacy, `${name}: legacyTextRetry`)
+      }
+    }
+  })
+
+  await check('readOnly: a batch of reads gives the same rows with the option as without', async () => {
+    const reads = [{ sql: 'SELECT code FROM c_items WHERE code = ?', args: ['ok-a'] }, { sql: 'SELECT count(*) AS n FROM c_items', args: [] }]
+    const plain = await driver.atomic(reads)
+    const readOnly = await driver.atomic(reads, { readOnly: true })
+    assert.deepEqual(readOnly.map((one) => one.rows), plain.map((one) => one.rows))
+    assert.deepEqual(readOnly[0].rows, [{ code: 'ok-a' }])
+  })
+
+  if (backend.dropNext) {
+    await check('a lost answer: a write is outcome_unknown and never retryable, a read is a retryable network error, in both modes', async () => {
+      const write = { sql: 'INSERT INTO c_plain(v) VALUES (?)', args: ['lost-answer'] }
+      const read = { sql: 'SELECT count(*) AS n FROM c_plain', args: [] }
+      const expectLost = (error, code, retryable, label) => {
+        assert.ok(isSqlError(error), `${label}: a SqlError`)
+        assert.equal(error.code, code, `${label}: code`)
+        assert.equal(error.retryable, retryable, `${label}: retryable`)
+        assert.equal(error.legacyTextRetry, facts.legacyTextRetry.drop, `${label}: legacyTextRetry`)
+      }
+      backend.dropNext()
+      expectLost((await driver.independent([write]))[0], 'outcome_unknown', false, 'independent write')
+      backend.dropNext()
+      expectLost(await driver.atomic([write]).then(() => null, (error) => error), 'outcome_unknown', false, 'atomic write')
+      backend.dropNext()
+      expectLost((await driver.independent([read]))[0], 'network', true, 'independent read')
+      backend.dropNext()
+      expectLost(await driver.atomic([read], { readOnly: true }).then(() => null, (error) => error), 'network', true, 'readOnly atomic read')
+    })
+  }
+
   return { passed }
 }
 

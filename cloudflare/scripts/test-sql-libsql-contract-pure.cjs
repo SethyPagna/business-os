@@ -11,17 +11,22 @@
 //       a driver that omits PRAGMA foreign_keys=ON (the violating insert goes through);
 //       an atomic that is not atomic, an independent that is one atomic batch, lost guard codes, a wrong step index.
 //  3. A dropped write is outcome_unknown and is sent exactly once, applied once; a driver that retries it is caught.
+//  3b. One meaning of retryable (true only for busy and network, never for a write whose outcome is unknown) and the D1-only
+//      legacyTextRetry (never set here) are pinned in the contract suite; a driver that sets legacyTextRetry, and one that marks
+//      outcome_unknown retryable, are refused. A read-only atomic batch sends BEGIN DEFERRED and the default sends BEGIN
+//      IMMEDIATE (a driver that ignores the option is refused). Every error text the driver writes itself is searched for the
+//      words the app's text checks act on (a driver that puts the error name into the text is refused; positive control).
 //  4. The fake itself behaves as the spec says where the suite leans on it: batch conditions and skipped steps, batons, a
 //     per-stream foreign_keys default of OFF, per-statement results, meta fields, unpadded base64 blobs, auth and paths.
 // Mutation hook: SQL_DRIVER_DIR points the loaders at another copy of src/lib/sql.
 // Run: node scripts/test-sql-libsql-contract-pure.cjs
 const assert = require('node:assert/strict')
-const { libsqlBackend, TOKEN } = require('./harness/sql_libsql_backend.cjs')
+const { libsqlBackend, TOKEN, DB_URL } = require('./harness/sql_libsql_backend.cjs')
 const { runContract } = require('./harness/sql_driver_contract.cjs')
 const { createFakeHranaServer } = require('./harness/fake_hrana_server.cjs')
 const { loadLibsql } = require('./harness/sql_libsql_load.cjs')
 
-const { isSqlError } = loadLibsql()
+const { isSqlError, createLibsqlDriver } = loadLibsql()
 
 const checkNames = []
 
@@ -75,6 +80,74 @@ const ungated = (fetch) => (url, init) => {
   const body = JSON.parse(init.body)
   for (const request of body.requests) if (request.type === 'batch') for (const batchStep of request.batch.steps) if (batchStep.condition && batchStep.condition.type === 'ok' && batchStep.condition.step === 0) delete batchStep.condition
   return fetch(url, { ...init, body: JSON.stringify(body) })
+}
+
+/** The words lib/db.ts, branchCutoverParent.ts, importEngine.ts, stockTransaction.ts and bulkDeleteEngine.ts act on in an error text, plus the error names a thrown fetch carries. */
+const APP_TEXT_WORDS = /network|timeout|timed out|internal error|too many requests|busy|reset|ECONNRESET|fetch failed|D1_ERROR|CPU time limit|code: 7429|D1 DB is overloaded|Requests queued for too long|network connection lost|stock_schema_unavailable|bulk_delete_progress_changed|TimeoutError|TypeError/i
+
+const okStmt = { cols: [], rows: [], affected_row_count: 0 }
+const batchAnswer = (stepResults, stepErrors) => Response.json({ baton: null, base_url: null, results: [{ type: 'ok', response: { type: 'batch', result: { step_results: stepResults, step_errors: stepErrors } } }, { type: 'ok', response: { type: 'close' } }] })
+const crafted = (make) => (url, init) => Promise.resolve(make(JSON.parse(init.body).requests[0].batch.steps.length))
+const hang = (url, init) => new Promise((resolve, reject) => {
+  const keepAlive = setInterval(() => {}, 1000)
+  init.signal.addEventListener('abort', () => { clearInterval(keepAlive); reject(init.signal.reason) })
+})
+
+/** Every error text the driver can write itself, one write and one read through independent, atomic and readOnly atomic, against each fault. */
+async function authoredTexts(fetchImpl, options = {}) {
+  const driver = createLibsqlDriver({ url: DB_URL, authToken: TOKEN, fetch: fetchImpl, location: 'fake', ...options })
+  const read = { sql: 'SELECT 1 AS n', args: [] }
+  const outcomes = await driver.independent([plainInsert('neutral'), read])
+  outcomes.push(await driver.atomic([plainInsert('neutral')]).then(() => null, (error) => error))
+  outcomes.push(await driver.atomic([read], { readOnly: true }).then(() => null, (error) => error))
+  return outcomes.filter(isSqlError)
+}
+
+async function neutralTextCheck() {
+  const errors = []
+  const viaFake = async (fault, serverOptions = {}) => {
+    const server = createFakeHranaServer({ token: TOKEN, ...serverOptions })
+    server.db.exec(plainSchema[0])
+    for (let i = 0; i < 3; i += 1) server.next(fault)
+    errors.push(...await authoredTexts(server.fetch))
+    server.close()
+  }
+  for (const fault of [{ drop: 'before' }, { drop: 'after' }, { status: 500 }, { status: 503 }, { status: 429 }, { status: 413 }, { status: 404 }, { status: 400 }, { status: 403, body: 'blocked' }, { malformed: true }]) await viaFake(fault)
+  await viaFake(undefined, { skipCommit: true })
+  await viaFake(undefined, { failPragma: true })
+  errors.push(...await authoredTexts(crafted(() => Response.json({ nope: true }))))
+  errors.push(...await authoredTexts(crafted(() => batchAnswer([okStmt], [null]))))
+  errors.push(...await authoredTexts(crafted((steps) => batchAnswer(new Array(steps).fill(null), new Array(steps).fill(null)))))
+  errors.push(...await authoredTexts(crafted((steps) => batchAnswer(Array.from({ length: steps }, (_, i) => (i >= steps - 2 ? null : okStmt)), new Array(steps).fill(null)))))
+  errors.push(...await authoredTexts(crafted(() => Response.json({ baton: null, base_url: null, results: [{ type: 'ok', response: { type: 'close' } }, { type: 'ok', response: { type: 'close' } }] }))))
+  errors.push(...await authoredTexts(hang, { timeoutMs: 15 }))
+  errors.push(...await authoredTexts(() => Promise.reject('ECONNRESET timeout')))
+  errors.push(...await authoredTexts(() => Promise.reject(Object.assign(new Error('network timed out'), { name: 'TimeoutError' }))))
+  errors.push(...await authoredTexts(() => Promise.reject(new TypeError('fetch failed'))))
+  const refusing = createLibsqlDriver({ url: DB_URL, authToken: TOKEN, fetch: createFakeHranaServer({ token: TOKEN }).fetch })
+  for (const value of [undefined, Number.NaN, 2n ** 70n, Symbol('x'), {}]) errors.push(...(await refusing.independent([{ sql: 'SELECT ?', args: [value] }])).filter(isSqlError))
+  const texts = new Set(errors.map((error) => error.raw))
+  assert.ok(texts.size >= 14, `${texts.size} distinct driver texts were collected`)
+  for (const error of errors) {
+    assert.equal(error.legacyTextRetry, false, 'the libSQL driver never sets legacyTextRetry')
+    assert.equal(error.retryable, error.code === 'busy' || error.code === 'network', `retryable follows the kind: ${error.code}`)
+    assert.ok(!(error.code === 'quota_blocked' && error.retryable))
+    if (error.code === 'quota_blocked') continue
+    assert.ok(!APP_TEXT_WORDS.test(error.raw), `the driver wrote a word the app acts on: ${error.raw}`)
+  }
+  assert.ok(errors.some((error) => error.code === 'outcome_unknown') && errors.some((error) => error.code === 'network') && errors.some((error) => error.code === 'busy'))
+  assert.ok(APP_TEXT_WORDS.test('libsql: TimeoutError') && APP_TEXT_WORDS.test('libsql: too many requests (HTTP 429)') && APP_TEXT_WORDS.test('fetch failed'), 'positive control: the pattern list finds planted words')
+  return texts.size
+}
+
+/** The caller says a batch is read-only: BEGIN DEFERRED on the wire (no write lock); otherwise BEGIN IMMEDIATE. */
+async function readOnlyWireCheck(backend) {
+  const reads = [{ sql: 'SELECT 1 AS n', args: [] }]
+  await backend.driver.atomic(reads, { readOnly: true })
+  await backend.driver.atomic(reads)
+  await backend.driver.atomic(reads, { readOnly: false })
+  const begins = backend.server.stats.bodies.slice(-3).map((body) => body.requests[0].batch.steps[1].stmt.sql)
+  assert.deepEqual(begins, ['BEGIN DEFERRED', 'BEGIN IMMEDIATE', 'BEGIN IMMEDIATE'], 'readOnly picks the deferred BEGIN, the default stays IMMEDIATE')
 }
 
 async function main() {
@@ -158,6 +231,28 @@ async function main() {
   await skippedCommitCheck(skipped)
   await skipped.close()
   console.log('PASS a skipped COMMIT step is a failure with nothing saved, not a success')
+
+  const neutral = await neutralTextCheck()
+  console.log(`PASS ${neutral} distinct driver-written error texts contain no word the app's text checks act on; retryable follows the kind; legacyTextRetry is never set`)
+
+  const wire = libsqlBackend()
+  await readOnlyWireCheck(wire)
+  await wire.close()
+  const ignoring = libsqlBackend()
+  const realDriver = ignoring.driver
+  ignoring.driver = { ...realDriver, atomic: (stmts) => realDriver.atomic(stmts) }
+  await assert.rejects(readOnlyWireCheck(ignoring), (error) => error.name === 'AssertionError' && /readOnly picks the deferred BEGIN/.test(error.message))
+  await ignoring.close()
+  console.log('PASS readOnly sends BEGIN DEFERRED and the default BEGIN IMMEDIATE; a driver that ignores the option is refused')
+
+  const withFlag = (patch) => (real) => ({
+    ...real,
+    async independent(stmts) { return (await real.independent(stmts)).map((out) => (isSqlError(out) ? patch(out) : out)) },
+    async atomic(stmts, options) { try { return await real.atomic(stmts, options) } catch (error) { throw patch(error) } },
+  })
+  const rebuild = (error, change) => new error.constructor({ code: error.code, retryable: error.retryable, raw: error.raw, guardCode: error.guardCode, stepIndex: error.stepIndex, legacyTextRetry: error.legacyTextRetry, ...change })
+  await red('a driver that sets legacyTextRetry', /retryable: false for every deterministic/, { mutate: withFlag((error) => rebuild(error, { legacyTextRetry: true })) })
+  await red('a driver that marks outcome_unknown retryable', /a lost answer/, { mutate: withFlag((error) => (error.code === 'outcome_unknown' ? rebuild(error, { retryable: true }) : error)) })
 
   const server = createFakeHranaServer()
   server.db.exec("CREATE TABLE p(id INTEGER PRIMARY KEY); CREATE TABLE ch(id INTEGER PRIMARY KEY, pid INTEGER REFERENCES p(id)); CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT); CREATE TABLE lg(note TEXT); CREATE TRIGGER t_ai AFTER INSERT ON t BEGIN INSERT INTO lg VALUES (new.v); END")

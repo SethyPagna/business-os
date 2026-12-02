@@ -18,6 +18,8 @@ const LIBSQL_FACTS = {
   aboveSafeIntegerReadsAs: 9007199254740992,
   duplicateColumns: { lastWins: true, description: 'the last column of that name wins (the same rule as D1)' },
   canSendUndefined: true,
+  // The libSQL driver never sets the D1-only text-retry field.
+  legacyTextRetry: { unique: false, syntax: false, guard: false, jsonGuard: false, drop: false },
 }
 
 function libsqlBackend({ server: serverOptions = {}, wrapFetch = (fetch) => fetch, driverOptions = {} } = {}) {
@@ -31,6 +33,7 @@ function libsqlBackend({ server: serverOptions = {}, wrapFetch = (fetch) => fetc
     foreignKeys: true,
     driver,
     server,
+    dropNext() { server.next({ drop: 'after' }) },
     async setup(sqls) { for (const sql of sqls) server.db.exec(sql) },
     async raw(sql, args = []) {
       const statement = server.db.prepare(sql)
