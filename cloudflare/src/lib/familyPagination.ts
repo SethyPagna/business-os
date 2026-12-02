@@ -205,6 +205,8 @@ export interface FamilyPaginationOptions {
   candidateSql?: string
   // products_parent_seek: the seek page's child lookups are written as index seeks (see pageCandidatesSql). Same rows either way; absent, the statement text is the one it always was.
   parentSeek?: boolean
+  // With seekPage and no familyGroupSql: a page past the end is answered by the same statement as a valid page (it reads the first family as a sentinel that carries the total) instead of a second COUNT walk. Same body: no items, same total and totalPages. Off, the statement is the text it always was.
+  pastEndTotal?: boolean
   // Opt-in family grouping: `keySql` is an expression over the `families` columns (family_num_sort, family_sort_value, ...) naming the group a family belongs to. When set, the same statement that
   // ranks the families also returns, for each page family, its group key and the group's whole-scope totals (families, member rows) and first/last rank, computed by window functions over every family
   // BEFORE the page filter, so a total never depends on the page. The result gains `groups` and every item a `group_key`. Omitted: every statement is the text it always was.
@@ -376,10 +378,17 @@ function buildSeekPageSql(opts: FamilyPaginationOptions, familyOrderSql: string,
       )
       ORDER BY __family_rank ASC
       LIMIT @__familyPageSize OFFSET @__familyOffset` : undefined
+  const pastEnd = opts.pastEndTotal === true && !opts.familyGroupSql
+  const PAST_END_TEST = '@__familyOffset >= (SELECT family_total FROM ranked_families LIMIT 1)'
+  const pastEndFamilies = pastEnd ? `SELECT *
+      FROM ranked_families
+      ORDER BY ${familyOrderSql}, family_root_id ASC
+      LIMIT CASE WHEN ${PAST_END_TEST} THEN 1 ELSE @__familyPageSize END OFFSET CASE WHEN ${PAST_END_TEST} THEN 0 ELSE @__familyOffset END` : undefined
   return `
-    ${ctes},
+    ${ctes},${pastEnd ? `
+    ranked_families AS MATERIALIZED (SELECT *, COUNT(*) OVER () AS family_total FROM families),` : ''}
     page_families AS MATERIALIZED (
-      ${groupedFamilies ?? `SELECT *, COUNT(*) OVER () AS family_total
+      ${groupedFamilies ?? pastEndFamilies ?? `SELECT *, COUNT(*) OVER () AS family_total
       FROM families
       ORDER BY ${familyOrderSql}, family_root_id ASC
       LIMIT @__familyPageSize OFFSET @__familyOffset`}
@@ -396,7 +405,7 @@ function buildSeekPageSql(opts: FamilyPaginationOptions, familyOrderSql: string,
       ${rowsJoins}
       WHERE (${rowsWhere})
     )
-    SELECT page_rows.*, page_families.family_total AS __family_total${opts.familyGroupSql ? GROUP_COLUMNS.map((column) => `, page_families.${column}`).join('') : ''}
+    SELECT page_rows.*, page_families.family_total AS __family_total${pastEnd ? ', (@__familyOffset >= page_families.family_total) AS __past_end' : ''}${opts.familyGroupSql ? GROUP_COLUMNS.map((column) => `, page_families.${column}`).join('') : ''}
     FROM page_rows
     JOIN page_families ON page_families.family_root_id = page_rows.__family_root_id
     ORDER BY ${familyOrderSql}, page_families.family_root_id ASC, ${intraFamilyOrderSql}
@@ -458,10 +467,11 @@ export async function paginateProductFamilies<T = Record<string, unknown>>(
   // productMergeSnapshot.ts's runProductMergeReadBatch.
   const pageParams = { ...params, __familyOffset: offset, __familyOffsetEnd: offset + pageSize, __familyPageSize: pageSize }
   if (opts.seekPage) {
-    const rows = await db.prepare(buildSeekPageSql(opts, familyOrderSql, intraFamilyOrderSql)).all<Record<string, unknown>>(pageParams)
+    let rows = await db.prepare(buildSeekPageSql(opts, familyOrderSql, intraFamilyOrderSql)).all<Record<string, unknown>>(pageParams)
     let total = Number(rows[0]?.__family_total) || 0
+    if (Number(rows[0]?.__past_end) === 1) rows = []
     // An empty first page means no family at all; any later empty page only says the page is past the end.
-    if (!rows.length && page > 1) {
+    if (!rows.length && page > 1 && total === 0) {
       const counted = await db.prepare(`${countCtes} SELECT COUNT(*) AS count FROM families`).get<{ count?: number }>(params)
       total = Number(counted?.count) || 0
     }
@@ -475,7 +485,7 @@ export async function paginateProductFamilies<T = Record<string, unknown>>(
     }
     return {
       items: rows.map((row) => {
-        const { __family_root_id, __family_name, __created_at, __match_rank, __match_tier, __promoted, __family_sort, __family_num, __family_total, ...rest } = row
+        const { __family_root_id, __family_name, __created_at, __match_rank, __match_tier, __promoted, __family_sort, __family_num, __family_total, __past_end, ...rest } = row
         return rest as unknown as T
       }),
       total,

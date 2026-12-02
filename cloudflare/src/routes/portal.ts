@@ -3206,8 +3206,7 @@ async function runPortalProductSearch(env: Env, query: Record<string, string>): 
     // still the ones the full WHERE (search term included) admits, so a family's non-matching rows stay out as before.
     ...(candidateRead ? { candidateSql: candidateRead.idsSql, familyMemberBaseWhereSql: where.join(' AND ') } : {}),
     // Every page ranks once and fetches its rows by key (the COUNT and the second walk of the catalogue are gone); same answer.
-    seekPage: true, parentSeek: true,
-    // View + sort (see parsePortalBrowse). The default pair is byte-for-byte
+    seekPage: true, parentSeek: true, pastEndTotal: true,    // View + sort (see parsePortalBrowse). The default pair is byte-for-byte
     // the order this endpoint always had; an explicit sort drops the relevance
     // and promoted keys so it is a real sort rather than a tiebreak.
     familyOrderSql: buildFamilyRelevanceOrderSql(browseOrder.tail, {

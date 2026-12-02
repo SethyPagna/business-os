@@ -4,7 +4,8 @@
 //   1. DIFFERENTIAL: for every sort the storefront offers x (no filter, brand in three spellings, Khmer brand, Khmer category, category, letter, Khmer letter, stock states, branches, an empty result) x three stock-visibility
 //      settings x pages first / second / middle / last / last + 1 / far, the whole JSON body of the new form deep-equals the body the route produced before (the same route with seekPage off for a browse);
 //   2. POSITIVE CONTROL: the new form really ran for every page that has rows (its statements carry page_candidates and no COUNT statement), and the old form never did;
-//   3. MUTANTS: page rows fetched without the full public WHERE; the family total taken from the page instead of the ranking; the order's tie-break (family_root_id) reversed or dropped: each turns a comparison red.
+//   3. MUTANTS: page rows fetched without the full public WHERE; the family total taken from the page instead of the ranking; the order's tie-break (family_root_id) reversed or dropped; the past-end flag ignored, the past-end test never true,
+//      the option leaking to the portal snapshot: each turns a comparison red. A page past the end of a non-empty answer is served by the ranking statement alone (no COUNT walk), with the same body as before.
 // Run (from cloudflare/): node scripts/test-portal-browse-seek-pure.cjs
 const assert = require('node:assert/strict')
 const { openPortalWorld } = require('./harness/portal-world.cjs')
@@ -51,13 +52,18 @@ world.seedStockFixture(() => {
 const ACTIVE = raw.prepare('SELECT COUNT(*) AS n FROM products WHERE is_active = 1').get().n
 assert.ok(ACTIVE > 100, `fixture has ${ACTIVE} active products`)
 
-const OLD = [{ file: 'routes/portal.ts', from: 'seekPage: true, parentSeek: true,', to: 'seekPage: Boolean(candidateRead), parentSeek: Boolean(candidateRead),' }]
+const OLD = [{ file: 'routes/portal.ts', from: 'seekPage: true, parentSeek: true, pastEndTotal: true,', to: 'seekPage: Boolean(candidateRead), parentSeek: Boolean(candidateRead),' }]
+const PAST_END_FLAG_LINE = 'if (Number(rows[0]?.__past_end) === 1) rows = []'
+const PAST_END_TEST_SQL = "'@__familyOffset >= (SELECT family_total FROM ranked_families LIMIT 1)'"
 const MUTANTS = {
   'page rows fetched without the full public WHERE': [{ file: 'lib/familyPagination.ts', from: "\n    : whereSql.replace(/^\\s*WHERE\\s+/i, '') || '1 = 1'", to: "\n    : '1 = 1'" }],
   'the family total taken from the page instead of the ranking': [{ file: 'lib/familyPagination.ts', from: 'let total = Number(rows[0]?.__family_total) || 0', to: 'let total = rows.length' }],
+  'the past-end flag ignored (the first family leaks as a page row)': [{ file: 'lib/familyPagination.ts', from: PAST_END_FLAG_LINE, to: '' }],
+  'the past-end test never true (a past-end page falls back to the COUNT walk)': [{ file: 'lib/familyPagination.ts', from: PAST_END_TEST_SQL, to: "'0'" }],
+  'the option leaking to a caller that did not ask (the portal snapshot)': [{ file: 'lib/familyPagination.ts', from: 'const pastEnd = opts.pastEndTotal === true && !opts.familyGroupSql', to: 'const pastEnd = !opts.familyGroupSql' }],
   // Dropping the tie-break outright is not observable on SQLite: `families` is a GROUP BY, so it arrives in family_root_id order and the sorter keeps ties in arrival order (measured: 0 of 1,365 bodies differ).
   // The reversed tie-break is the mutant that can be seen, and it needs the blank-named and same-price families of the fixture, which tie on every other key.
-  'the order tie-break (family_root_id) reversed': [{ file: 'lib/familyPagination.ts', from: 'FROM families\n      ORDER BY ${familyOrderSql}, family_root_id ASC\n      LIMIT @__familyPageSize', to: 'FROM families\n      ORDER BY ${familyOrderSql}, family_root_id DESC\n      LIMIT @__familyPageSize' }],
+  'the order tie-break (family_root_id) reversed': [{ file: 'lib/familyPagination.ts', from: 'FROM ranked_families\n      ORDER BY ${familyOrderSql}, family_root_id ASC', to: 'FROM ranked_families\n      ORDER BY ${familyOrderSql}, family_root_id DESC' }],
 }
 
 const SORTS = ['featured', 'name_asc', 'name_desc', 'price_asc', 'price_desc']
@@ -110,8 +116,13 @@ async function runAll(patches, plan) {
       for (const page of entry.pages) {
         log.length = 0
         const res = await world.get(route, `/catalog/products/search?${qs}&page=${page}&pageSize=${PAGE_SIZE}`)
-        out[`${base}/p${page}`] = { status: res.status, body: res.body, seek: log.some((sql) => sql.includes('page_candidates')), counted: log.some((sql) => sql.includes('SELECT COUNT(*) AS count FROM families')) }
+        out[`${base}/p${page}`] = { status: res.status, body: res.body, seek: log.some((sql) => sql.includes('page_candidates')), counted: log.some((sql) => sql.includes('SELECT COUNT(*) AS count FROM families')), sentinel: log.some((sql) => sql.includes('__past_end')) }
       }
+    }
+    if (settingName === 'default') {
+      log.length = 0
+      const res = await world.get(route, '/bootstrap')
+      out['default/bootstrap'] = { status: res.status, body: { leaked: log.some((sql) => sql.includes('__past_end')), ranSnapshot: log.some((sql) => sql.includes('page_candidates')) } }
     }
   }
   raw.exec("DELETE FROM settings WHERE key LIKE 'customer_portal_%'")
@@ -126,6 +137,14 @@ function differences(base, other) {
   return bad
 }
 
+// A page past the end of a non-empty answer must be served by the one ranking statement (the sentinel), never by a second COUNT walk.
+function pastEndViolations(set) {
+  return Object.keys(set).filter((key) => {
+    const r = set[key]
+    return r.counted !== undefined && r.body.items.length === 0 && r.body.total > 0 && (r.counted || !r.sentinel)
+  })
+}
+
 async function main() {
   const { out: before, plan } = await runAll(OLD)
   const { out: after } = await runAll([], plan)
@@ -133,7 +152,7 @@ async function main() {
 
   assert.ok(Object.values(before).every((r) => r.status === 200), 'every request answers 200')
   assert.ok(Object.values(before).every((r) => !r.seek), 'the old form never runs the seek statement for a browse')
-  const keys = Object.keys(before)
+  const keys = Object.keys(before).filter((key) => key !== 'default/bootstrap')
   console.log(`portal browse seek: ${keys.length} requests per form`)
 
   // the fixture exercises what the names say
@@ -168,6 +187,12 @@ async function main() {
   assert.deepEqual(bad, [], `the seek form answers differently for: ${bad.slice(0, 12).join(', ')} (${bad.length})`)
 
   // 2. positive control
+  const pastEndKeys = keys.filter((key) => after[key].body.items.length === 0 && after[key].body.total > 0)
+  assert.ok(pastEndKeys.length >= COMBOS.length * 3 && pastEndKeys.every((key) => /\/p(\d+)$/.test(key)), `the control saw ${pastEndKeys.length} past-end pages`)
+  assert.deepEqual(pastEndViolations(after), [], 'every past-end page was answered by the ranking statement alone (no COUNT)')
+  assert.ok(pastEndKeys.every((key) => before[key].counted), 'the old form ran the COUNT walk on every past-end page (the control can tell the two apart)')
+  assert.equal(after['default/bootstrap'].body.ranSnapshot, true, 'the portal snapshot statement ran in the control')
+  assert.equal(after['default/bootstrap'].body.leaked, false, 'the option stays off for the portal snapshot')
   for (const key of keys) {
     const r = after[key]
     if (r.body.items.length > 0) assert.ok(r.seek && !r.counted, `${key}: the seek statement ran and no separate COUNT`)
@@ -181,8 +206,9 @@ async function main() {
     try {
       const { out: mutated } = await runAll(patches, plan)
       const diff = differences(before, mutated)
-      red = diff.length > 0
-      note = `${diff.length} bodies differ`
+      const slow = pastEndViolations(mutated)
+      red = diff.length > 0 || slow.length > 0
+      note = `${diff.length} bodies differ, ${slow.length} past-end pages not served by the ranking alone`
     } catch (error) { red = true; note = `throws: ${String(error && error.message).slice(0, 60)}` }
     if (!red) survivors.push(label)
     console.log(`${red ? 'RED  ' : 'GREEN'} mutant: ${label} (${note})`)

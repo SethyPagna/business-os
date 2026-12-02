@@ -55,11 +55,14 @@ assert.ok(ACTIVE > 100, `fixture has ${ACTIVE} active products`)
 const OLD = [
   { file: 'routes/portal.ts', from: 'const candidateRead = searchCandidateRead(filters, where)', to: 'const candidateRead = undefined' },
   { file: 'routes/portal.ts', from: 'const initialsCandidates = searchCandidateRead(initialsFilters, initialsWhere)', to: 'const initialsCandidates = undefined' },
+  { file: 'routes/portal.ts', from: 'pastEndTotal: true,', to: '' },
 ]
 const MUTANTS = {
   'a family keeps its non-matching rows (member rule = the search-free WHERE)': [{ file: 'routes/portal.ts', from: "familyMemberBaseWhereSql: where.join(' AND ')", to: "familyMemberBaseWhereSql: candidateRead.where.join(' AND ')" }],
   'the ranking loses the bm25 rank': [{ file: 'routes/portal.ts', from: 'matchRankSql: candidateRead ? candidateRead.matchRankSql : filters.matchRankSql', to: 'matchRankSql: candidateRead ? "0" : filters.matchRankSql' }],
   'the candidate ranking drops the stock and brand filters': [{ file: 'routes/portal.ts', from: "whereSql: candidateRead ? `WHERE ${candidateRead.where.join(' AND ')}` : whereSql", to: "whereSql: candidateRead ? 'WHERE p.is_active = 1' : whereSql" }],
+  'the past-end flag ignored (the first family leaks as a page row)': [{ file: 'lib/familyPagination.ts', from: 'if (Number(rows[0]?.__past_end) === 1) rows = []', to: '' }],
+  'the family total taken from the page instead of the ranking': [{ file: 'lib/familyPagination.ts', from: 'let total = Number(rows[0]?.__family_total) || 0', to: 'let total = rows.length' }],
   'the facet rail drops the stock, brand and active filters': [{ file: 'routes/portal.ts', from: "(initialsCandidates ? initialsCandidates.where : initialsWhere).join(' AND ')", to: "(initialsCandidates ? ['1 = 1'] : initialsWhere).join(' AND ')" }],
   'the facet rail forgets the search (every active product counted)': [{ file: 'routes/portal.ts', from: "(initialsCandidates ? initialsCandidates.where : initialsWhere).join(' AND ')", to: "(initialsCandidates ? initialsWhere.filter((term) => term.includes('is_active')) : initialsWhere).join(' AND ')" }],
 }
@@ -70,6 +73,15 @@ const QUERIES = {
   serum_p3_5: '?q=serum&page=3&pageSize=5',
   serum_last: '?q=serum&page=8&pageSize=5',
   serum_past_end: '?q=serum&page=99&pageSize=5',
+  serum_last_plus_one: '?q=serum&page=9&pageSize=5',
+  serum_far_page: '?q=serum&page=9999&pageSize=5',
+  serum_max_page: '?q=serum&page=10000&pageSize=100',
+  serum_past_end_name_desc: '?q=serum&page=99&pageSize=5&sort=name_desc',
+  serum_past_end_brand: '?q=serum&brand=zed%20brand&page=9&pageSize=1',
+  serum_past_end_stock_out: '?q=serum&stockState=out_of_stock&page=50&pageSize=5',
+  khmer_past_end: `?q=${encodeURIComponent(KH_SERUM)}&page=99&pageSize=5`,
+  glow_past_end: '?q=glow&page=500&pageSize=7',
+  nothing_page_3: '?q=zzzqqqq&page=3&pageSize=20',
   serum_name_desc: '?q=serum&page=1&pageSize=10&sort=name_desc',
   serum_price_asc: '?q=serum&page=1&pageSize=10&sort=price_asc',
   serum_view_brand: '?q=serum&page=1&pageSize=10&view=brand&sort=featured',
@@ -135,11 +147,15 @@ async function runAll(patches) {
       const log = []
       const route = world.loadPortal({ patches, log })
       const res = await world.get(route, `/catalog/products/search${qs}`)
-      out[`${settingName}/${name}`] = { status: res.status, body: res.body, candidateForm: log.some((sql) => sql.includes('page_candidates') && sql.includes('__cand')), railOnCandidates: log.some((sql) => sql.includes('GROUP BY value') && sql.includes('__cand')) }
+      out[`${settingName}/${name}`] = { status: res.status, body: res.body, candidateForm: log.some((sql) => sql.includes('page_candidates') && sql.includes('__cand')), railOnCandidates: log.some((sql) => sql.includes('GROUP BY value') && sql.includes('__cand')), counted: log.some((sql) => sql.includes('SELECT COUNT(*) AS count FROM families')), sentinel: log.some((sql) => sql.includes('__past_end')) }
     }
   }
   raw.exec("DELETE FROM settings WHERE key LIKE 'customer_portal_%'")
   return out
+}
+
+function pastEndViolations(set) {
+  return Object.keys(set).filter((key) => set[key].body.items.length === 0 && set[key].body.total > 0 && (set[key].counted || !set[key].sentinel))
 }
 
 function differences(base, other) {
@@ -188,6 +204,12 @@ async function main() {
       if (NO_CANDIDATE_FORM.has(name)) assert.ok(!r.candidateForm && !r.railOnCandidates, `${settingName}/${name} keeps the form it always ran`)
     }
   }
+
+  const pastEndKeys = Object.keys(after).filter((key) => after[key].body.items.length === 0 && after[key].body.total > 0)
+  assert.ok(pastEndKeys.length >= 24, `the control saw ${pastEndKeys.length} past-end pages of a non-empty search`)
+  assert.deepEqual(pastEndViolations(after), [], 'every past-end page was answered by the ranking statement alone (no COUNT)')
+  assert.ok(pastEndKeys.every((key) => before[key].counted), 'the old form ran the COUNT walk on every past-end page')
+  assert.ok(body(after, 'default/serum_max_page').items.length === 0 && body(after, 'default/serum_max_page').total === body(after, 'default/serum').total, 'the largest page number the route accepts answers like any past-end page')
 
   // 3. mutants
   const survivors = []

@@ -17,7 +17,7 @@
    "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
   ],
   [
-   "379a8dd7b43f",
+   "ba13427d9faf",
    "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
   ],
   [
@@ -63,7 +63,7 @@
    "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
   ],
   [
-   "810e1ee8f84d",
+   "4b08a5cffce5",
    "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
   ],
   [
@@ -109,7 +109,7 @@
    "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
   ],
   [
-   "810e1ee8f84d",
+   "4b08a5cffce5",
    "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
   ],
   [
@@ -155,7 +155,7 @@
    "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
   ],
   [
-   "810e1ee8f84d",
+   "4b08a5cffce5",
    "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
   ],
   [
@@ -201,7 +201,7 @@
    "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
   ],
   [
-   "cffe473a641d",
+   "cb4b6bdad1de",
    "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
   ],
   [
@@ -247,7 +247,7 @@
    "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
   ],
   [
-   "cffe473a641d",
+   "cb4b6bdad1de",
    "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
   ],
   [
@@ -293,7 +293,7 @@
    "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
   ],
   [
-   "0b8af832cc30",
+   "377a5c891ecd",
    "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
   ],
   [
@@ -339,7 +339,7 @@
    "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
   ],
   [
-   "0b8af832cc30",
+   "377a5c891ecd",
    "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
   ],
   [
@@ -385,7 +385,7 @@
    "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
   ],
   [
-   "70c52da0fff7",
+   "4295266b558f",
    "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
   ],
   [
@@ -431,7 +431,7 @@
    "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
   ],
   [
-   "70c52da0fff7",
+   "4295266b558f",
    "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
   ],
   [
@@ -457,6 +457,66 @@
   [
    "f85be0d82056",
    "SELECT product_id, branch_id, COALESCE(quantity, 0) AS quantity FROM branch_stock WHERE product_id IN (?1, ?2,"
+  ]
+ ],
+ "portal-catalog-products-search-browse-past-end": [
+  [
+   "28332fef2ecf",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+  ],
+  [
+   "a0cb073da1b8",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_show_out_o"
+  ],
+  [
+   "710869c2f44a",
+   "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "4b08a5cffce5",
+   "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
+  ],
+  [
+   "c16c2d486cff",
+   "SELECT upper(substr(trim(p.brand), 1, 1)) AS value, COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p.id "
+  ],
+  [
+   "c97898ef36aa",
+   "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
+  ]
+ ],
+ "portal-catalog-products-search-q-serum-past-end": [
+  [
+   "28332fef2ecf",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+  ],
+  [
+   "a0cb073da1b8",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_show_out_o"
+  ],
+  [
+   "710869c2f44a",
+   "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "ba13427d9faf",
+   "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
+  ],
+  [
+   "324dad641de1",
+   "SELECT upper(substr(trim(p.brand), 1, 1)) AS value, COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p.id "
+  ],
+  [
+   "c97898ef36aa",
+   "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
   ]
  ]
 }

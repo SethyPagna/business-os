@@ -172,6 +172,8 @@ function getEntries(ctx) {
     ['portal/catalog/products/search browse category page 5', '/api/portal/catalog/products/search?category=Category%203&page=5&pageSize=24', { anon: true }],
     ['portal/catalog/products/search browse letter page 1', '/api/portal/catalog/products/search?initial=B&page=1&pageSize=24', { anon: true }],
     ['portal/catalog/products/search browse letter page 2', '/api/portal/catalog/products/search?initial=B&page=2&pageSize=24', { anon: true }],
+    ['portal/catalog/products/search browse past end', '/api/portal/catalog/products/search?page=10000&pageSize=24', { anon: true }],
+    ['portal/catalog/products/search q serum past end', '/api/portal/catalog/products/search?q=serum&page=10000&pageSize=24', { anon: true }],
     ['portal/ai/status', '/api/portal/ai/status', { anon: true }], ['portal/auth/me', '/api/portal/auth/me', { anon: true }], ['portal/account/cart', '/api/portal/account/cart', { anon: true }],
     ['portal/account/wishlist', '/api/portal/account/wishlist', { anon: true }], ['portal/membership/:n', '/api/portal/membership/1', { anon: true }],
     ['portal/submissions/review', '/api/portal/submissions/review'], ['portal/submissions/:id/screenshot/:i', '/api/portal/submissions/1/screenshot/0'],
