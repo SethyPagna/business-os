@@ -1,0 +1,81 @@
+// The daily allowance governor: the Worker counts the D1 rows it reads and writes each UTC day (Cloudflare Free allows 5,000,000 read and 100,000
+// written, reset at 00:00 UTC = 07:00 Cambodia) and knows which stage the day is in. This part is pure: no I/O, so every number is testable.
+import type { PlanLimits } from './planTier'
+
+export type GovernorZone = 'green' | 'amber' | 'red' | 'black'
+export type GovernorMode = 'off' | 'observe' | 'enforce'
+
+export const GOVERNOR_ZONES: readonly GovernorZone[] = ['green', 'amber', 'red', 'black']
+
+export type GovernorThresholds = { amberPercent: number; redPercent: number; blackPercent: number }
+export type GovernorLimits = GovernorThresholds & { rowsRead: number; rowsWritten: number }
+
+export function governorLimitsOf(plan: PlanLimits): GovernorLimits {
+  return {
+    amberPercent: plan.governorAmberPercent,
+    redPercent: plan.governorRedPercent,
+    blackPercent: plan.governorBlackPercent,
+    rowsRead: plan.d1DailyRowsRead,
+    rowsWritten: plan.d1DailyRowsWritten,
+  }
+}
+
+/** The UTC date a day's count belongs to: the same key quotaGuard's windowKeyFor('day') gives, never local time. */
+export function governorDay(now: Date | number = Date.now()): string {
+  return new Date(now).toISOString().slice(0, 10)
+}
+
+/** The stage `used` rows of `limit` put the day in. Integer comparison, so 69.9 is green and 70 is amber exactly. */
+export function zoneOfUsage(used: number, limit: number, thresholds: GovernorThresholds): GovernorZone {
+  if (!(limit > 0) || !(used > 0)) return 'green'
+  const scaled = used * 100
+  if (scaled >= limit * thresholds.blackPercent) return 'black'
+  if (scaled >= limit * thresholds.redPercent) return 'red'
+  if (scaled >= limit * thresholds.amberPercent) return 'amber'
+  return 'green'
+}
+
+export function worseZone(a: GovernorZone, b: GovernorZone): GovernorZone {
+  return GOVERNOR_ZONES.indexOf(a) >= GOVERNOR_ZONES.indexOf(b) ? a : b
+}
+
+export type PollFigures = { acctUsed: number; selfAtPoll: number }
+
+/**
+ * est_used = max(self, acct_at_poll + (self - self_at_poll)). With no outside figure it is the Worker's own count. The outside poll lags, so the
+ * delta partly double-counts the lag window and the error stays on the safe side. A figure that is missing, negative or not finite is ignored.
+ */
+export function estimateUsed(self: number, poll?: PollFigures | null): number {
+  const own = Number.isFinite(self) && self > 0 ? self : 0
+  if (!poll || !Number.isFinite(poll.acctUsed) || !Number.isFinite(poll.selfAtPoll) || poll.acctUsed <= 0) return own
+  const sinceThen = Math.max(0, own - Math.max(0, poll.selfAtPoll))
+  return Math.max(own, poll.acctUsed + sinceThen)
+}
+
+export type GovernorUsage = { read: number; written: number }
+
+export type GovernorReading = {
+  zone: GovernorZone
+  readZone: GovernorZone
+  writtenZone: GovernorZone
+  readPercent: number
+  writtenPercent: number
+  /** True once either allowance is used up: D1 itself refuses until the reset. */
+  exhausted: boolean
+}
+
+const percentOf = (used: number, limit: number): number => (limit > 0 && used > 0 ? Math.round((used / limit) * 1000) / 10 : 0)
+
+/** Reads and writes each get the zones; the worse one wins. */
+export function readGovernor(usage: GovernorUsage, limits: GovernorLimits): GovernorReading {
+  const readZone = zoneOfUsage(usage.read, limits.rowsRead, limits)
+  const writtenZone = zoneOfUsage(usage.written, limits.rowsWritten, limits)
+  return {
+    zone: worseZone(readZone, writtenZone),
+    readZone,
+    writtenZone,
+    readPercent: percentOf(usage.read, limits.rowsRead),
+    writtenPercent: percentOf(usage.written, limits.rowsWritten),
+    exhausted: (limits.rowsRead > 0 && usage.read >= limits.rowsRead) || (limits.rowsWritten > 0 && usage.written >= limits.rowsWritten),
+  }
+}
