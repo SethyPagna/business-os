@@ -221,6 +221,13 @@ function getEntries(ctx) {
     ['products/stock-ledger all time deep page 400 (ledger_keyset ON)', `/api/products/stock-ledger?page=400&pageSize=25&cursor={{ledgerCursor}}`, { switches: ['ledger_keyset'] }],
     // The In view chip: the count comes out of the summary instead of a second scan.
     ['products/stock-ledger all time In view page 1 (ledger_keyset ON)', `/api/products/stock-ledger?page=1&pageSize=25&view=in`, { switches: ['ledger_keyset'] }],
+    // F29 b3e: the VALID deep pages of the filtered list by page number (seed: 33,514 movements, all in branch 1, 8,3xx of them In): the last In page (336), the middle one (168), the last Out page (1006),
+    // the last page of the branch alone (1341) and of the branch with In (336). The In / Out predicate and the branch clause are read from the movements alone.
+    ['products/stock-ledger all time In view last page 336 (ledger_keyset OFF)', `/api/products/stock-ledger?page=336&pageSize=25&view=in`],
+    ['products/stock-ledger all time In view mid page 168 (ledger_keyset OFF)', `/api/products/stock-ledger?page=168&pageSize=25&view=in`],
+    ['products/stock-ledger all time Out view last page 1006 (ledger_keyset OFF)', `/api/products/stock-ledger?page=1006&pageSize=25&view=out`],
+    ['products/stock-ledger all time branch 1 last page 1341 (ledger_keyset OFF)', `/api/products/stock-ledger?page=1341&pageSize=25&branchId=1`],
+    ['products/stock-ledger all time branch 1 In view last page 336 (ledger_keyset OFF)', `/api/products/stock-ledger?page=336&pageSize=25&branchId=1&view=in`],
     // Slice C S1: the till's typed search as the POS sends it (30 a page, rankIds best first). OFF is the statement every read runs today; ON (products_typed_order_js) orders the families in the Worker.
     // Page 16 of 1,500 ids is the deepest page the till reaches. The five shapes are the numbers the typed-order flip is judged on.
     ['products/search rankIds 300 ids POS page 1 (typed order OFF)', `/api/products/search?page=1&pageSize=30&searchMode=smart&sort=created_desc&include=branch_stock,images,batches,tagged_lots&${rankedQuery(300)}`],

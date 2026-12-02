@@ -409,7 +409,7 @@ export function stockInSessionPageQuery(keys: readonly string[]): { groupedSql: 
     } else return null
   }
   if (!keys.length || (!refs.length && !dates.length)) return null
-  // One JSON parameter per list, however long the page: D1 refuses a statement with more than 100 bound parameters, and every @name occurrence counts as one.
+  // One JSON parameter per list, however long the page: D1 refuses a statement with more than 100 bound parameters, and lib/db.ts translate() binds one value per DISTINCT @name (a reused name is the same parameter).
   const list = (name: string) => `(SELECT value FROM json_each(@${name}))`
   const datePredicate = dates.length ? `(m.created_at IN ${list('dates')}${blankDate ? ' OR m.created_at IS NULL' : ''})` : ''
   const narrow = [refs.length ? `m.reference_id IN ${list('refs')}` : '', datePredicate].filter(Boolean).join(' OR ')

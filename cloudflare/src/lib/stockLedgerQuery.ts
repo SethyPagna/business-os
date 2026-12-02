@@ -82,6 +82,8 @@ export type StockLedgerQuery = {
   params: Record<string, unknown>
   countSql: string
   rowsSql: string
+  // The In / Out view's row statement counted from the oldest end (see ledgerPageFromEnd); it binds @total as well. Null for the all view and for clause sets that join products or batches.
+  rowsSqlFromEnd: string | null
   summarySql: string
   // The summary the route reads (countSql / summarySql above are the reference statements the tests compare it with): it joins products / batches only when a base filter reads them (search, supplier), and it also
   // counts the rows that have a movement type, so the In/Out view's count comes out of it (ledgerLeanTotals) instead of a second scan.
@@ -478,7 +480,10 @@ export function buildStockLedgerQuery(filters: StockLedgerFilters = {}): StockLe
   // page's newest day (a one-day seek), which is exactly @offset minus the rows dated after that day -- no count of the whole history ahead of the page.
   const MOVEMENT_ONLY_FROM = `
     FROM inventory_movements m`
-  const rowsSqlFor = (clauses: string[], paging: 'offset' | 'keyset', cursorColumns: boolean): string => {
+  // An In / Out page costs 2 reads for every entry its walk passes (movement_type is checked on each; measured on every index), so a deep page walks from the nearer
+  // end: `fromEnd` reads the same positions counted from the oldest row, from @total (the view's own count, bound by the route) instead of the newest. The walk order is
+  // the exact mirror (created_at, id), NULLs first, so the page's rows and order are the ones the forward walk gives; the rest of the statement does not change.
+  const rowsSqlFor = (clauses: string[], paging: 'offset' | 'keyset', cursorColumns: boolean, fromEnd = false): string => {
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''
     const windowWhere = (extra: string) => `WHERE ${[...clauses, extra].join(' AND ')}`
     const lean = paging === 'offset' && !/(?<![\w.])[pb]\.\w/.test(clauses.join(' '))
@@ -496,9 +501,11 @@ export function buildStockLedgerQuery(filters: StockLedgerFilters = {}): StockLe
     return `
     WITH raw_page AS (
       SELECT m.created_at${lean ? ', m.id' : ''}${lean ? MOVEMENT_ONLY_FROM : LEDGER_FROM}
-      ${where}
+      ${where}${fromEnd ? `
+      ORDER BY m.created_at ASC, m.id ASC
+      LIMIT MIN(@limit, MAX(0, @total - @offset)) OFFSET MAX(0, @total - @offset - @limit)` : `
       ORDER BY m.created_at DESC, m.id DESC
-      LIMIT @limit${rawOffset}
+      LIMIT @limit${rawOffset}`}
     ),${lean ? `
     first_row AS (
       SELECT created_at, id FROM raw_page ORDER BY created_at DESC, id DESC LIMIT 1
@@ -551,6 +558,7 @@ export function buildStockLedgerQuery(filters: StockLedgerFilters = {}): StockLe
   `
   }
   const rowsSql = rowsSqlFor(whereClauses, 'offset', false)
+  const rowsSqlFromEnd = viewPredicate && !/(?<![\w.])[pb]\.\w/.test(whereClauses.join(' ')) ? rowsSqlFor(whereClauses, 'offset', false, true) : null
   const rowsSqlWith = (extra: string, paging: 'offset' | 'keyset', cursorColumns: boolean): string => rowsSqlFor(extra ? [...whereClauses, extra] : whereClauses, paging, cursorColumns)
 
   // Stats summary: one row carrying the In vs Out record counts and
@@ -582,7 +590,12 @@ export function buildStockLedgerQuery(filters: StockLedgerFilters = {}): StockLe
     ${baseWhereSql}
   `
 
-  return { whereSql, baseWhereSql, params, countSql, rowsSql, summarySql, leanSummarySql, rowsSqlWith }
+  return { whereSql, baseWhereSql, params, countSql, rowsSql, rowsSqlFromEnd, summarySql, leanSummarySql, rowsSqlWith }
+}
+
+// True when the page lies nearer the oldest row than the newest, so rowsSqlFromEnd (which also binds @total) reads fewer entries than rowsSql. A page past the end stays forward.
+export function ledgerPageFromEnd(total: number, offset: number, limit: number): boolean {
+  return offset < total && total - offset < offset + limit
 }
 
 export type LedgerLeanRow = { in_count?: number | null; out_count?: number | null; in_qty?: number | null; out_qty?: number | null; typed?: number | null; total?: number | null }

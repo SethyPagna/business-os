@@ -24,8 +24,8 @@ const { createWorld } = require('./harness/sales-daily-world.cjs')
 
 let passed = 0
 const check = async (name, run) => { await run(); passed += 1; console.log(`PASS ${name}`) }
-const read = (rel) => fs.readFileSync(path.join(F.ROOT, rel), 'utf8')
-const withText = (rel, edit) => { const before = read(rel); const after = edit(before); assert.notEqual(after, before, `the mutation of ${rel} must change the file`); return new Map([[rel, after]]) }
+const read = (rel) => fs.readFileSync(path.join(F.ROOT, rel), 'utf8').replace(/\r\n/g, '\n')
+const withText = (rel, edit) => { const before = read(rel); const after = edit(before); assert.notEqual(after, before, `the mutation of ${rel} must change the file (a CRLF checkout reads as LF here); it did not apply: ${String(edit).replace(/\s+/g, ' ').slice(0, 200)}`); return new Map([[rel, after]]) }
 
 // ---------- live side ----------
 /** Everything wrong with the kernel as given (overrides = mutated sources), as readable lines. Empty = the pin holds. */

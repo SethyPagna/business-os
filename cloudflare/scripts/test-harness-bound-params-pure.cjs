@@ -76,6 +76,19 @@ check('a positional array is counted by its length: 100 run, 101 are refused', (
   assert.throws(() => db.prepare(positionalSql(101)).get(positionalValues(101)), /too many SQL variables: 101 bound/)
 })
 
+check('D1 variadic bind(a, b, c): three values are bound in order, a single scalar is one value, an array or object argument is unchanged', () => {
+  assert.deepStrictEqual({ ...db.prepare('SELECT ? AS a, ? AS b, ? AS c').bind(1, 'two', 3).get() }, { a: 1, b: 'two', c: 3 })
+  assert.deepStrictEqual({ ...db.prepare('SELECT ? AS a').bind('only').get() }, { a: 'only' })
+  assert.deepStrictEqual({ ...db.prepare('SELECT ? AS a, ? AS b').bind([7, 8]).get() }, { a: 7, b: 8 })
+  assert.deepStrictEqual({ ...db.prepare('SELECT @x AS x, @y AS y').bind({ x: 5, y: 6, extra: 9 }).get() }, { x: 5, y: 6 })
+})
+
+check('a variadic bind is counted by its values: 100 run, 101 are refused', () => {
+  const sql = (count) => `SELECT sum(column1) AS total FROM (VALUES ${Array.from({ length: count }, () => '(?)').join(', ')})`
+  assert.strictEqual(db.prepare(sql(100)).bind(...positionalValues(100)).get().total, 4950)
+  assert.throws(() => db.prepare(sql(101)).bind(...positionalValues(101)).get(), /too many SQL variables: 101 bound, D1 allows 100/)
+})
+
 const batchChecks = async () => {
   const over = named(101)
   for (const [name, item] of [['positional', { sql: positionalSql(101), params: positionalValues(101) }], ['named', { sql: over.sql, params: over.params }]]) {

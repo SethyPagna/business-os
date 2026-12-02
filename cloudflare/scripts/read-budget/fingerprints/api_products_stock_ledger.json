@@ -92,5 +92,75 @@
    "f61fba33d6bd",
    "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
   ]
+ ],
+ "products-stock-ledger-all-time-in-view-last-page-336-ledger-keyset-off": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "f61fba33d6bd",
+   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+  ],
+  [
+   "9a0fe27a9d8b",
+   "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE m.movement_type NOT IN ('remove'"
+  ]
+ ],
+ "products-stock-ledger-all-time-in-view-mid-page-168-ledger-keyset-off": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "f61fba33d6bd",
+   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+  ],
+  [
+   "a8ab9b68556a",
+   "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE m.movement_type NOT IN ('remove'"
+  ]
+ ],
+ "products-stock-ledger-all-time-out-view-last-page-1006-ledger-keyset-off": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "f61fba33d6bd",
+   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+  ],
+  [
+   "3b33ab5b5c8b",
+   "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE m.movement_type IN ('remove', 's"
+  ]
+ ],
+ "products-stock-ledger-all-time-branch-1-last-page-1341-ledger-keyset-off": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "a6a25c992d6f",
+   "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE m.branch_id = ?1 ORDER BY m.crea"
+  ],
+  [
+   "d7d09564d78f",
+   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+  ]
+ ],
+ "products-stock-ledger-all-time-branch-1-in-view-last-page-336-ledger-keyset-off": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "d7d09564d78f",
+   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+  ],
+  [
+   "2f46f550042a",
+   "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE m.branch_id = ?1 AND m.movement_"
+  ]
  ]
 }

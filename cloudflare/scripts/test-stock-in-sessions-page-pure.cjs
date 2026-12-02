@@ -10,7 +10,7 @@ const { execSync } = require('node:child_process')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { openDb } = require('./harness/d1compat.cjs')
+const { openDb, boundParamCount } = require('./harness/d1compat.cjs')
 const { loadAll } = require('./harness/load_migrations.cjs')
 
 const root = path.join(__dirname, '..')
@@ -135,17 +135,17 @@ check('a key no pattern reads back still regroups by its exact key (a plan, the 
   assert.equal(kernel.stockInSessionPageQuery([]), null)
 })
 
-const bound = (sql) => (sql.match(/@\w+/g) || []).length
+const bound = (sql, params) => boundParamCount(sql, params)
 for (const size of [20, 50, 100]) {
-  check(`a page of ${size} keys, legacy keys with a colon in the supplier among them, binds at most 100 parameters (D1's limit; each @name occurrence is one)`, () => {
+  check(`a page of ${size} keys, legacy keys with a colon in the supplier among them, binds at most 100 parameters (D1's limit; one per distinct @name, as the Worker binds)`, () => {
     const keys = []
     for (let n = 0; n < size; n += 1) keys.push(n % 3 === 0 ? `legacy:2026-09-28 08:00:00 +0700:7:1:foo:bar co${n}` : n % 3 === 1 ? `legacy::7:1:other${n}` : `session:${1000 + n}`)
     const plan = kernel.stockInSessionPageQuery(keys)
     assert.ok(plan)
-    assert.ok(bound(plan.groupedSql) <= 100, `${bound(plan.groupedSql)} bound at ${size} keys`)
+    assert.ok(bound(plan.groupedSql, plan.params) <= 100, `${bound(plan.groupedSql, plan.params)} bound at ${size} keys`)
     assert.deepEqual(Object.keys(plan.params).sort(), ['dates', 'keys', 'refs'])
     db.prepare(plan.groupedSql).bind(plan.params).all()
-    console.log(`     ${size} keys: ${bound(plan.groupedSql)} bound parameters`)
+    console.log(`     ${size} keys: ${bound(plan.groupedSql, plan.params)} bound parameters`)
   })
 }
 
