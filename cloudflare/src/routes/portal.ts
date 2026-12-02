@@ -23,7 +23,7 @@ import { broadcast } from '../durable-objects/broadcastHub'
 import { generatePortalAiResponse, listPortalAiProviderDisclosures } from '../lib/portalAi'
 import { ADMIN_MAX_IMAGES_PER_PRODUCT } from '../lib/importImageMatch'
 import { limitSearchTermGroups, normalizeSearchText, SEARCH_MAX_GROUPS, SEARCH_MAX_WORDS, runFuzzyFallbackMatch, tokenizeSearchWords } from '../lib/searchMatch'
-import { buildFamilyRelevanceOrderSql, buildProductSearchQuery, PRODUCT_SEARCH_CANDIDATE_ALIAS } from '../lib/productSearchQuery'
+import { buildFamilyRelevanceOrderSql, buildProductSearchQuery, PRODUCT_SEARCH_CANDIDATE_ALIAS, searchCandidateRead } from '../lib/productSearchQuery'
 import { loadActivePromotionRules, productPromotedSql, singleRuleAppliesSql } from '../lib/promotionRulesSql'
 import { paginateProductFamilies } from '../lib/familyPagination'
 import { PORTAL_CONSENT_VERSION, signupPortalAccount, signinPortalAccount, renewPortalConsent, loadPortalMemberView } from '../lib/portalAccounts'
@@ -3057,17 +3057,6 @@ export function buildPortalProductFilters(query: Record<string, string>, allowSt
   return { where, joins, params, stockExpr, baseWhere, searchTerms, matchRankSql, rankCteSql, matchTierSql, candidates: searchQuery.candidates, searchWhereClause }
 }
 
-// The candidate form of a typed search (lib/productSearchQuery.ts ProductSearchCandidates): the ids the search names, found by seeks, instead of the search predicate tested on every active
-// product. Undefined (the predicate form is kept) when the search has no candidate list, when the WHERE does not carry the search term exactly once (the term is replaced by 1 = 1), or when the
-// list's rank is not present exactly when the predicate form's is.
-function portalCandidateRead(filters: { candidates?: { idsSql: string; matchRankSql?: string }; searchWhereClause?: string; matchRankSql?: string }, where: readonly string[]): { idsSql: string; matchRankSql?: string; where: string[] } | undefined {
-  const { candidates, searchWhereClause } = filters
-  if (!candidates || !searchWhereClause) return undefined
-  if (where.filter((term) => term === searchWhereClause).length !== 1) return undefined
-  if (Boolean(candidates.matchRankSql) !== Boolean(filters.matchRankSql)) return undefined
-  return { idsSql: candidates.idsSql, matchRankSql: candidates.matchRankSql, where: where.map((term) => (term === searchWhereClause ? '1 = 1' : term)) }
-}
-
 // The storefront's highest-traffic endpoint, and the one that scales with
 // visitors rather than with catalog size. Search results are high-cardinality
 // (every distinct query string is its own key), which is precisely the shape
@@ -3148,7 +3137,7 @@ async function runPortalProductSearch(env: Env, query: Record<string, string>): 
   const postFilterClauses = [initialClause, promoClause, productIdClause].filter((clause): clause is string => !!clause)
   where.push(...postFilterClauses)
   const whereSql = `WHERE ${where.join(' AND ')}`
-  const candidateRead = portalCandidateRead(filters, where)
+  const candidateRead = searchCandidateRead(filters, where)
 
   // Same field set as buildPortalCatalog's initial (unfiltered, page-1)
   // load above -- this endpoint is what every page/page-size/filter
@@ -3313,7 +3302,7 @@ async function runPortalProductSearch(env: Env, query: Record<string, string>): 
   // buildPortalCatalog's rail above.
   const initialsFilters = buildPortalProductFilters({ ...query, initial: 'all' }, allowStockStateFilter, showOutOfStockProducts, stockRule)
   const { where: initialsWhere, joins: initialsJoins, params: initialsParams } = initialsFilters
-  const initialsCandidates = portalCandidateRead(initialsFilters, initialsWhere)
+  const initialsCandidates = searchCandidateRead(initialsFilters, initialsWhere)
   // Counts name GROUPS, not rows -- a group renders as ONE card on the
   // storefront, so counting rows would promise more products under a letter
   // than the grid can possibly show. Matches buildPortalCatalog's rail above

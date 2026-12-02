@@ -239,6 +239,17 @@ export interface ProductSearchCandidates {
 // The alias the candidate list is given in the statement (lib/familyPagination.ts spells the same name; scripts/test-products-search-candidates-pure.cjs pins both).
 export const PRODUCT_SEARCH_CANDIDATE_ALIAS = '__cand'
 
+// The candidate form of a search read, or undefined when the statement must keep the predicate form: the search has no candidate list, the WHERE does not carry the search term exactly
+// once (the term is replaced by 1 = 1, so anything else would change the match set), or the rank the list carries is not present exactly when the predicate form's is (the family order is
+// built from that fact). Shared by the admin product search and the public catalogue.
+export function searchCandidateRead(filters: { candidates?: ProductSearchCandidates; searchWhereClause?: string; matchRankSql?: string }, where: readonly string[]): { idsSql: string; matchRankSql?: string; where: string[] } | undefined {
+  const { candidates, searchWhereClause } = filters
+  if (!candidates || !searchWhereClause) return undefined
+  if (where.filter((term) => term === searchWhereClause).length !== 1) return undefined
+  if (Boolean(candidates.matchRankSql) !== Boolean(filters.matchRankSql)) return undefined
+  return { idsSql: candidates.idsSql, matchRankSql: candidates.matchRankSql, where: where.map((term) => (term === searchWhereClause ? '1 = 1' : term)) }
+}
+
 // Relevance tier constants, exported so tests can assert the contract by
 // name instead of by magic number.
 export const MATCH_TIER_EXACT_BARCODE = 0

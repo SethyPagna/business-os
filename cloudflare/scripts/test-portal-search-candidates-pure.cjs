@@ -45,14 +45,16 @@ world.seedStockFixture(() => {
   add('Serum Exact', { brand: 'Zed Brand ' }); add('Serum', { brand: 'zed brand' }); add('Serum Prefix Lotion', { brand: 'ZED BRAND' })
   add('Glow Alpha Beta Gamma Delta Epsilon Theta Serum'); add('Glow Zeta Serum Short')
   add('Promoted Serum Booster', { disc: 1 })
+  add('Upc Lipstick Serum', { barcode: '012345000065' })
+  add('Glow Rose Serum Duo'); add('Glow Rose Serum Duo', { brand: 'Zed Brand' }); add('Cream Serum Pair', { brand: 'GlowCo' })
   raw.exec("UPDATE products SET name_key = lower(trim(name)) WHERE COALESCE(name_key, '') = ''")
 })
 const ACTIVE = raw.prepare('SELECT COUNT(*) AS n FROM products WHERE is_active = 1').get().n
 assert.ok(ACTIVE > 100, `fixture has ${ACTIVE} active products`)
 
 const OLD = [
-  { file: 'routes/portal.ts', from: 'const candidateRead = portalCandidateRead(filters, where)', to: 'const candidateRead = undefined' },
-  { file: 'routes/portal.ts', from: 'const initialsCandidates = portalCandidateRead(initialsFilters, initialsWhere)', to: 'const initialsCandidates = undefined' },
+  { file: 'routes/portal.ts', from: 'const candidateRead = searchCandidateRead(filters, where)', to: 'const candidateRead = undefined' },
+  { file: 'routes/portal.ts', from: 'const initialsCandidates = searchCandidateRead(initialsFilters, initialsWhere)', to: 'const initialsCandidates = undefined' },
 ]
 const MUTANTS = {
   'a family keeps its non-matching rows (member rule = the search-free WHERE)': [{ file: 'routes/portal.ts', from: "familyMemberBaseWhereSql: where.join(' AND ')", to: "familyMemberBaseWhereSql: candidateRead.where.join(' AND ')" }],
@@ -101,10 +103,28 @@ const QUERIES = {
   short_word: '?q=gl&page=1&pageSize=20',
   browse: '?page=1&pageSize=20',
   browse_brand: '?brand=glowco&page=1&pageSize=20',
+  comma_groups: '?q=serum,glow&page=1&pageSize=20',
+  comma_groups_three: '?q=serum,glow,rose&page=1&pageSize=20',
+  comma_group_and_brand: '?q=serum,cream&brand=glowco&page=1&pageSize=20',
+  comma_group_one_empty_hit: '?q=serum,zzzqqqq&page=1&pageSize=20',
+  view_category: '?q=serum&view=category&page=1&pageSize=10',
+  view_category_price_desc: '?q=glow&view=category&sort=price_desc&page=1&pageSize=10',
+  view_all_name_asc: '?q=serum&view=all&sort=name_asc&page=1&pageSize=10',
+  sort_price_desc: '?q=serum&sort=price_desc&page=1&pageSize=10',
+  sort_price_desc_p2: '?q=serum&sort=price_desc&page=2&pageSize=7',
+  sort_name_asc_explicit: '?q=serum&sort=name_asc&page=2&pageSize=7',
+  page_size_100: '?q=glow&page=1&pageSize=100',
+  page_size_100_p2: '?q=glow&page=2&pageSize=100',
+  page_size_1: '?q=serum&page=3&pageSize=1',
+  upc_e_eight_digits: '?q=01234565&page=1&pageSize=20',
 }
 const NO_CANDIDATE_FORM = new Set(['hybrid_word_and_code', 'mega_serum_two_words', 'glow_serum_two_words', 'short_word', 'browse', 'browse_brand'])
 
-const SETTINGS = { default: [], hide_out_of_stock: [['customer_portal_show_out_of_stock_products', '0']] }
+const SETTINGS = {
+  default: [],
+  hide_out_of_stock: [['customer_portal_show_out_of_stock_products', '0']],
+  stock_status_off: [['customer_portal_show_stock_status', '0']],
+}
 
 async function runAll(patches) {
   const out = {}
@@ -138,7 +158,8 @@ async function main() {
   const body = (set, key) => set[key].body
   assert.ok(Object.values(before).every((r) => r.status === 200), 'every query answers 200')
   assert.ok(Object.values(before).every((r) => !r.candidateForm && !r.railOnCandidates), 'the old form never runs the candidate statements')
-  for (const key of ['serum', 'mega_family', 'mega_serum_two_words', 'lumi_parent_family', 'bar_bare', 'bar_zeros', 'code_only', 'trigram_only', 'glow_prefix_and_trigram', 'khmer', 'brand_mixed_case', 'branch_one']) {
+  for (const key of ['serum', 'mega_family', 'mega_serum_two_words', 'lumi_parent_family', 'bar_bare', 'bar_zeros', 'code_only', 'trigram_only', 'glow_prefix_and_trigram', 'khmer', 'brand_mixed_case', 'branch_one',
+    'comma_groups', 'comma_groups_three', 'comma_group_and_brand', 'view_category', 'view_category_price_desc', 'view_all_name_asc', 'sort_price_desc', 'sort_price_desc_p2', 'sort_name_asc_explicit', 'page_size_100', 'page_size_1', 'upc_e_eight_digits']) {
     assert.ok(body(before, `default/${key}`).total > 0, `${key}: the fixture finds something (else the comparison proves nothing)`)
   }
   assert.ok(body(before, 'default/serum_p2_5').items.length > 0 && body(before, 'default/serum_last').items.length > 0 && body(before, 'default/serum_past_end').items.length === 0, 'paging reaches a middle page, a last page and past the end')
@@ -147,7 +168,12 @@ async function main() {
   assert.equal(body(before, 'default/mega_barcode_one_child').items.length, 1, 'a barcode scan returns the one row that carries it, not the family')
   assert.ok(body(before, 'hide_out_of_stock/serum').total < body(before, 'default/serum').total, 'the out-of-stock setting changes the result (the filters are exercised)')
   assert.ok(body(before, 'default/brand_mixed_case').total > 0 && body(before, 'default/brand_mixed_case').total < body(before, 'default/serum').total, 'a brand spelled three ways filters as one')
-  assert.ok(body(before, 'default/typo_fuzzy').total > 0 && body(before, 'default/nothing').total === 0, 'the fuzzy fallback finds the typo; nothing finds nothing')
+  assert.ok(body(before, 'default/comma_group_one_empty_hit').total === 0 && body(before, 'default/comma_groups').total > body(before, 'default/comma_groups_three').total, 'comma groups AND together: an empty group empties the answer, a third group narrows it')
+  assert.ok(body(before, 'default/page_size_100').items.length > 24 && body(before, 'default/page_size_100').items.length <= 100, 'a 100-row page returns more than the default page')
+  assert.notDeepEqual(body(before, 'default/sort_price_desc').items.map((r) => r.id), body(before, 'default/serum').items.slice(0, 10).map((r) => r.id), 'price_desc orders differently from the default sort')
+  assert.deepEqual(body(before, 'default/upc_e_eight_digits').items.map((r) => r.name), ['Upc Lipstick Serum'], 'a UPC-E scan returns the one row stored as its UPC-A')
+  assert.ok(body(before, 'stock_status_off/stock_out').total !== body(before, 'default/stock_out').total, 'the stock-status switch changes what stockState does (the setting is exercised)')
+  assert.ok(body(before, 'default/typo_fuzzy').total > 0&& body(before, 'default/nothing').total === 0, 'the fuzzy fallback finds the typo; nothing finds nothing')
 
   // 1. the differential
   const bad = differences(before, after)

@@ -288,7 +288,7 @@ const check = async (name, fn) => { await fn(); passed += 1; console.log(`PASS $
 
   // ---- the route glue ---------------------------------------------------------------------------------------------------------------------------------------------------
   const glueFor = (patches = []) => {
-    let text = sources('src/routes/products.ts')
+    let text = sources('src/lib/productSearchQuery.ts')
     const start = text.indexOf('export function searchCandidateRead'), end = text.indexOf('\n}\n', start) + 3
     assert.ok(start > 0 && end > start, 'searchCandidateRead found')
     let fn = text.slice(start, end).replace('export function', 'function')
