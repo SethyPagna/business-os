@@ -243,6 +243,13 @@ app.use('*', async (c, next) => {
 // deletion candidate the day after it happens to hit 0.
 const DEFAULT_ZERO_QTY_THRESHOLD_DAYS = 30
 
+// The rest of productHasStockSql() for a list that already holds only products whose stock_quantity cache is 0, grouped over `branch_stock bs`: no non-zero
+// branch row, no non-zero lot (the non-zero lot rows come from the partial index of migration 0330, so the lots are read once, not per product), no damaged lot.
+const ZERO_QUANTITY_NO_STOCK_HAVING_SQL = `COUNT(CASE WHEN bs.quantity <> 0 THEN 1 END) = 0
+  AND p.id NOT IN (SELECT pb.variant_product_id FROM product_batches pb WHERE pb.variant_product_id IS NOT NULL
+    AND pb.id IN (SELECT bbs.batch_id FROM branch_batch_stock bbs INDEXED BY idx_branch_batch_stock_nonzero WHERE bbs.quantity <> 0))
+  AND NOT EXISTS (SELECT 1 FROM damaged_stock_lots dl WHERE dl.product_id = p.id AND dl.quantity_remaining <> 0)`
+
 function clampInt(value: unknown, fallback: number, min: number, max: number): number {
   const n = Number.parseInt(String(value ?? ''), 10)
   if (!Number.isFinite(n)) return fallback
@@ -10696,9 +10703,9 @@ app.get('/zero-quantity-candidates', async (c) => {
         (SELECT MAX(created_at) FROM inventory_movements im WHERE im.product_id = p.id) AS lastMovementAt
       FROM products p
       LEFT JOIN branch_stock bs ON bs.product_id = p.id
-      WHERE p.is_active = 1 AND COALESCE(p.is_group, 0) = 0
+      WHERE p.is_active = 1 AND COALESCE(p.is_group, 0) = 0 AND COALESCE(p.stock_quantity, 0) = 0
       GROUP BY p.id
-      HAVING NOT ${productHasStockSql()}
+      HAVING ${ZERO_QUANTITY_NO_STOCK_HAVING_SQL}
     `)
     .all<{
       id: number
