@@ -181,6 +181,13 @@ const PAID = {
   salesDailyRowCompareCpuMsPerSourceRow: 0.03,
   salesDailyKernelQueriesPerDay: 15,
   salesDailyQueryReserve: 6,
+  catalogCardRecomputeFamiliesPerRun: 2000,
+  catalogCardFillFamiliesPerBatch: 500,
+  catalogCardClearRowsPerBatch: 5000,
+  catalogCardFillWritesPerVisit: 80000,
+  catalogCardFillWritesPerDay: 200000,
+  catalogCardQueryReserve: 5,
+  catalogCardClaimStaleSeconds: 300,
   buildSharePollMs: 50,
   buildShareWaitMs: 1000,
   buildShareStaleMs: 3000,
@@ -269,6 +276,13 @@ const FREE = {
   salesDailyRowCompareCpuMsPerSourceRow: 0.03,
   salesDailyKernelQueriesPerDay: 15,
   salesDailyQueryReserve: 6,
+  catalogCardRecomputeFamiliesPerRun: 200,
+  catalogCardFillFamiliesPerBatch: 100,
+  catalogCardClearRowsPerBatch: 500,
+  catalogCardFillWritesPerVisit: 8000,
+  catalogCardFillWritesPerDay: 20000,
+  catalogCardQueryReserve: 5,
+  catalogCardClaimStaleSeconds: 300,
   buildSharePollMs: 100,
   buildShareWaitMs: 2000,
   buildShareStaleMs: 5000,
@@ -342,7 +356,7 @@ const FREE_IS_LONGER_ALL = [...FREE_IS_LONGER, ...FREE_IS_LONGER_PAGE_SIZES]
 // only how many days a visit works through (recompute, older reconcile slice, rebuild range) and the CPU, wall and payload budgets are sized by the tier and differ;
 // the per-row CPU estimate, the fixed day cost, the queries a day costs and the reserve are facts of the code, the same on both tiers.
 // 20 Nov: the bell section lifetime is 245 s on both tiers (the follow-up read adds 25 s slack, up to 20 s jitter and an 8 s read) (owner 11 Nov: up to 5 minutes), and the three catalogue lifetimes that were literals keep today's single value on both.
-const SAME_ON_BOTH_TIERS = ['notificationSectionCacheSeconds', 'catalogVocabularyCacheSeconds', 'productListLegacyCacheSeconds', 'productSearchIndexCacheSeconds', 'expenseExportPageRows', 'dashboardOverviewMaxAgeSeconds', 'coreInvariantsReverifySeconds', 'sessionTouchIntervalSeconds', 'maxApprovedDevicesPerUser', 'scheduledBackupAfterHourLocal', 'scheduledBackupKeep', 'scheduledBackupMaxAttemptsPerDay', 'scheduledBackupCopyPollGapMinutes', 'scheduledBackupStaleHours', 'backupPoolGraceHours', 'driveStaleMirrorHours', 'salesDailyReconcileRecentDays', 'dailyReportDefaultDays', 'salesDailyReconcileMinIntervalSeconds', 'salesDailyAlertListedDays', 'salesDailyCpuMsPerSourceRow', 'salesDailyCpuMsPerDayFixed', 'salesDailyRowBuildCpuMsPerSourceRow', 'salesDailyRowCompareCpuMsPerSourceRow','salesDailyKernelQueriesPerDay', 'salesDailyQueryReserve', 'salesDailyFailBackoffSeconds', 'salesDailyFailBackoffMaxSeconds', 'salesDailyPoisonAlertAfter']
+const SAME_ON_BOTH_TIERS = ['notificationSectionCacheSeconds', 'catalogVocabularyCacheSeconds', 'productListLegacyCacheSeconds', 'productSearchIndexCacheSeconds', 'expenseExportPageRows', 'dashboardOverviewMaxAgeSeconds', 'coreInvariantsReverifySeconds', 'sessionTouchIntervalSeconds', 'maxApprovedDevicesPerUser', 'scheduledBackupAfterHourLocal', 'scheduledBackupKeep', 'scheduledBackupMaxAttemptsPerDay', 'scheduledBackupCopyPollGapMinutes', 'scheduledBackupStaleHours', 'backupPoolGraceHours', 'driveStaleMirrorHours', 'salesDailyReconcileRecentDays', 'dailyReportDefaultDays', 'salesDailyReconcileMinIntervalSeconds', 'salesDailyAlertListedDays', 'salesDailyCpuMsPerSourceRow', 'salesDailyCpuMsPerDayFixed', 'salesDailyRowBuildCpuMsPerSourceRow', 'salesDailyRowCompareCpuMsPerSourceRow','salesDailyKernelQueriesPerDay', 'salesDailyQueryReserve', 'catalogCardQueryReserve', 'catalogCardClaimStaleSeconds', 'salesDailyFailBackoffSeconds', 'salesDailyFailBackoffMaxSeconds', 'salesDailyPoisonAlertAfter']
 
 // ---- POSITIVE CONTROL -----------------------------------------------------
 //
