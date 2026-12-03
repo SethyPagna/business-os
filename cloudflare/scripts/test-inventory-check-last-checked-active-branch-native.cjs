@@ -128,7 +128,7 @@ const GROUP = 'lib/inventoryCheckGrouping.ts'
 const PLANTS = [
   ['M1 always the scoped path (the count test dropped: two or no active branches take one branch)', { [GROUP]: [['CASE WHEN COUNT(*) = 1 THEN MAX(id) END', 'MAX(id)']] }, ['L1', 'L2']],
   ['M3 the rule spelled COALESCE(is_active,1) = 1 (a NULL branch counts as active)', { [GROUP]: [["FROM branches WHERE is_active = 1)'", "FROM branches WHERE COALESCE(is_active,1) = 1)'"]] }, ['L1']],
-  ['M2 never the scoped path (production: every branch counts, so a disabled branch sets the date)', { [GROUP]: [['CASE WHEN ${sole} IS NOT NULL THEN', 'CASE WHEN 0 THEN']] }, ['L1', 'L2', 'L3']],
+  ['M2 never the scoped path (production: every branch counts, so a disabled branch sets the date)', { [GROUP]: [['CASE WHEN ${SOLE_ACTIVE_BRANCH_SQL} IS NOT NULL THEN ${newest(', 'CASE WHEN 0 THEN ${newest('], ["CASE WHEN ${SOLE_ACTIVE_BRANCH_SQL} IS NOT NULL THEN NULLIF(substr(p.__lcs,2),'')", "CASE WHEN 0 THEN NULLIF(substr(p.__lcs,2),'')"]] }, ['L1', 'L2', 'L3']],
 ]
 const SCENARIOS = { L1, L2, L3 }
 
