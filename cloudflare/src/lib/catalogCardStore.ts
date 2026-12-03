@@ -44,12 +44,12 @@ export interface CatalogCardDb {
 const SWITCH_ON_VALUES = ['1', 'true', 'yes', 'on']
 const lowerTrim = (value: unknown): string => String(value ?? '').trim().toLowerCase()
 
-/** The storefront's two choices that decide what is listed, read from the settings map exactly as routes/portal.ts does (portalShowsOutOfStock, resolvePortalStockRule). */
+/** The storefront's two choices that decide what is listed, read from the settings map exactly as routes/portal.ts does (portalShowsOutOfStock, resolvePortalStockRule). Show mode ignores the out level, so it is not part of that mode. */
 export function catalogCardModeFromSettings(settings: Record<string, unknown>): CatalogCardMode {
   const raw = settings.customer_portal_show_out_of_stock_products
   const show = raw === null || raw === undefined ? true : SWITCH_ON_VALUES.includes(lowerTrim(raw))
   let outLevel: number | null = null
-  if (String(settings.customer_portal_stock_threshold_mode || '') === 'global') {
+  if (!show && String(settings.customer_portal_stock_threshold_mode || '') === 'global') {
     const text = String(settings.customer_portal_out_of_stock_threshold ?? '').trim()
     const value = Number(text)
     if (text !== '' && Number.isFinite(value) && value >= 0) outLevel = value
@@ -169,14 +169,20 @@ export interface CatalogCardRecompute { families: number; written: number; read:
 
 /**
  * Recompute an explicit list of family keys (at most catalogCardRecomputeFamiliesPerRun in one batch) under the state `read` (the data epoch and the mode the caller read); `rest` is what
- * did not fit. `extra` statements run in the same batch, ungated. One D1 call.
+ * did not fit. `extra` builds statements that run in the same batch UNDER THE SAME GATE: each is given the gate's SQL text (CATALOG_CARD_READ_GATE) and must put it in its WHERE, so a refused
+ * recompute changes nothing at all (an extra without the gate is refused before anything runs). One D1 call.
  */
-export async function recomputeCatalogCardKeys(db: CatalogCardDb, keys: readonly string[], read: CatalogCardRead, limits: CatalogCardLimits, extra: CatalogCardStatement[] = []): Promise<CatalogCardRecompute> {
+export async function recomputeCatalogCardKeys(db: CatalogCardDb, keys: readonly string[], read: CatalogCardRead, limits: CatalogCardLimits, extra: Array<(gate: string) => CatalogCardStatement> = []): Promise<CatalogCardRecompute> {
   const take = [...new Set(keys)].slice(0, limits.catalogCardRecomputeFamiliesPerRun)
   const rest = [...new Set(keys)].slice(limits.catalogCardRecomputeFamiliesPerRun)
   if (!take.length) return { families: 0, written: 0, read: 0, rest, refused: false }
+  const gated = extra.map((build) => {
+    const statement = build(CATALOG_CARD_READ_GATE)
+    if (!statement.sql.includes(CATALOG_CARD_READ_GATE)) throw new Error('an extra statement of a recompute must carry the read gate it is given')
+    return { sql: statement.sql, params: { ...catalogCardReadParams(read), ...statement.params } }
+  })
   const statements = catalogCardDeriveStatements(CATALOG_CARD_KEYS_FROM_JSON, read.mode, { keys: JSON.stringify(take), ...catalogCardReadParams(read) })
-  const results = await db.batch([...statements, ...extra, { ...READ_GATE_PROBE, params: catalogCardReadParams(read) }])
+  const results = await db.batch([...statements, ...gated, { ...READ_GATE_PROBE, params: catalogCardReadParams(read) }])
   const refused = !gateOpen(results[results.length - 1])
   return { families: refused ? 0 : take.length, written: writtenOf(results), read: readOf(results), rest, refused }
 }

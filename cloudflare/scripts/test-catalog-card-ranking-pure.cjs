@@ -52,41 +52,75 @@ async function routeFamilies(world, route, query, byId) {
   return { keys, total, initials }
 }
 
+// Every page, total and letter rail of every view and sort, store against the route, for the world as it is now (the current settings are the route's own).
+async function compareWithRoute(w, mode, name) {
+  const byId = new Map(O.readProducts(w.raw).map((p) => [p.id, p]))
+  const route = w.world.loadPortal({})
+  const promotedKeys = promotedKeysOf(w.raw, mode)
+  let comparedPages = 0
+  let comparedFamilies = 0
+  for (const view of VIEWS) {
+    for (const sort of SORTS) {
+      const label = `${name}/${view}/${sort}`
+      const got = await routeFamilies(w.world, route, `view=${view}&sort=${sort}`, byId)
+      const stored = w.raw.prepare(`SELECT family_key FROM catalog_card_families ORDER BY ${orderSql(view, sort)}`).all().map((r) => r.family_key)
+      assert.equal(got.total, stored.length, `${label}: total`)
+      assert.equal(got.keys.flat().length, stored.length, `${label}: the route's pages hold every family once`)
+      let expected = stored
+      if (sort === 'featured') {
+        const candidates = new Set(w.raw.prepare('SELECT family_key FROM catalog_card_families WHERE promo_candidate = 1').all().map((r) => r.family_key))
+        for (const key of promotedKeys) assert.ok(candidates.has(key), `${label}: promoted family ${key} is a stored promotion candidate`)
+        expected = [...stored.filter((k) => promotedKeys.has(k)), ...stored.filter((k) => !promotedKeys.has(k))]
+      }
+      got.keys.forEach((pageKeys, i) => {
+        assert.deepEqual(pageKeys, expected.slice(i * PAGE, (i + 1) * PAGE), `${label}: page ${i + 1}`)
+        comparedPages += 1
+      })
+      comparedFamilies += stored.length
+      const rail = w.raw.prepare('SELECT initial AS value, keys AS count FROM catalog_card_rail ORDER BY initial').all().map((r) => ({ ...r }))
+      assert.deepEqual([...got.initials].sort((a, b) => (a.value < b.value ? -1 : 1)), rail, `${label}: letter rail`)
+    }
+  }
+  return `${name}: ${VIEWS.length * SORTS.length} view x sort rankings, ${comparedPages} pages, ${comparedFamilies} family positions, totals and letter rail: 0 differences`
+}
+
+const settingsOf = (raw) => Object.fromEntries(raw.prepare("SELECT key, value FROM settings WHERE key LIKE 'customer_portal_%'").all().map((r) => [r.key, r.value]))
+const setThreshold = (raw, mode, threshold) => {
+  raw.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('customer_portal_stock_threshold_mode', ?)").run(mode)
+  raw.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('customer_portal_out_of_stock_threshold', ?)").run(threshold)
+}
+
 ;(async () => {
   const proof = []
   for (const kind of ['portal', 'edge']) {
     for (const modeName of Object.keys(F.MODES)) {
       const w = F.openWorld(kind, modeName)
       await F.fillToEnd(S, w.db, F.limitsOf(T, 'free'), Date.UTC(2026, 11, 2), {})
-      const byId = new Map(O.readProducts(w.raw).map((p) => [p.id, p]))
-      const route = w.world.loadPortal({})
-      const promotedKeys = promotedKeysOf(w.raw, w.mode)
-      let comparedPages = 0
-      let comparedFamilies = 0
-      for (const view of VIEWS) {
-        for (const sort of SORTS) {
-          const label = `${kind}/${modeName}/${view}/${sort}`
-          const got = await routeFamilies(w.world, route, `view=${view}&sort=${sort}`, byId)
-          const stored = w.raw.prepare(`SELECT family_key FROM catalog_card_families ORDER BY ${orderSql(view, sort)}`).all().map((r) => r.family_key)
-          assert.equal(got.total, stored.length, `${label}: total`)
-          assert.equal(got.keys.flat().length, stored.length, `${label}: the route's pages hold every family once`)
-          let expected = stored
-          if (sort === 'featured') {
-            const promoted = promotedKeys
-            const candidates = new Set(w.raw.prepare('SELECT family_key FROM catalog_card_families WHERE promo_candidate = 1').all().map((r) => r.family_key))
-            for (const key of promoted) assert.ok(candidates.has(key), `${label}: promoted family ${key} is a stored promotion candidate`)
-            expected = [...stored.filter((k) => promoted.has(k)), ...stored.filter((k) => !promoted.has(k))]
-          }
-          got.keys.forEach((pageKeys, i) => {
-            assert.deepEqual(pageKeys, expected.slice(i * PAGE, (i + 1) * PAGE), `${label}: page ${i + 1}`)
-            comparedPages += 1
-          })
-          comparedFamilies += stored.length
-          const rail = w.raw.prepare('SELECT initial AS value, keys AS count FROM catalog_card_rail ORDER BY initial').all().map((r) => ({ ...r }))
-          assert.deepEqual([...got.initials].sort((a, b) => (a.value < b.value ? -1 : 1)), rail, `${label}: letter rail`)
-        }
+      proof.push(await compareWithRoute(w, w.mode, `${kind}/${modeName}`))
+    }
+  }
+
+  // a change of ONLY the website out level threshold: show mode ignores it (the store stays current, 0 rows written); the two hide modes that use it refill; every page equals the route either way
+  for (const kind of ['portal', 'edge']) {
+    for (const modeName of Object.keys(F.MODES)) {
+      const w = F.openWorld(kind, modeName)
+      const limits = F.limitsOf(T, 'free')
+      await F.fillToEnd(S, w.db, limits, Date.UTC(2026, 11, 2), {})
+      const hide = settingsOf(w.raw).customer_portal_show_out_of_stock_products !== undefined && S.catalogCardModeFromSettings(settingsOf(w.raw)).hide
+      const total = () => w.raw.prepare('SELECT total_changes() AS n').get().n
+      for (const [i, [mode, threshold]] of [['global', '3'], ['global', '5'], ['global', '0']].entries()) {
+        const previousLevel = S.catalogCardModeFromSettings(settingsOf(w.raw)).outLevel
+        setThreshold(w.raw, mode, threshold)
+        const mine = S.catalogCardModeFromSettings(settingsOf(w.raw))
+        assert.equal(mine.hide, hide)
+        assert.equal(mine.outLevel, hide ? Number(threshold) : null, `${kind}/${modeName}: the out level is part of the mode only where it is used`)
+        const before = total()
+        const visits = await F.fillToEnd(S, w.db, limits, Date.UTC(2026, 11, 3 + i), { restart: false })
+        const wrote = total() - before
+        if (hide && mine.outLevel !== previousLevel) assert.ok(wrote > 0, `${kind}/${modeName}: a new out level refills the store`)
+        else assert.deepEqual([wrote, visits.length, visits[0].written], [0, 1, 0], `${kind}/${modeName}: a change that leaves the mode as it was wrote ${wrote} rows`)
+        proof.push(await compareWithRoute(w, mine, `${kind}/${modeName}/threshold ${threshold}`))
       }
-      proof.push(`${kind}/${modeName}: ${VIEWS.length * SORTS.length} view x sort rankings, ${comparedPages} pages, ${comparedFamilies} family positions, totals and letter rail: 0 differences`)
     }
   }
 

@@ -180,7 +180,21 @@ function portalEdits(raw) {
     assert.deepEqual([marks.refused, marks.written], [true, 0], 'the marks path is refused too')
     assert.equal(dumpText(w.raw), settled, 'the marks path changed no row')
     assert.equal(w.raw.prepare('SELECT COUNT(*) n FROM catalog_card_dirty').get().n, 2, 'a refused recompute leaves its marks')
-    const later = T0 + 9000 + (limits.catalogCardClaimStaleSeconds + 1) * 1000
+    // extra statements run under the same gate: a refused recompute changes nothing at all, marks included; an accepted one applies them; an ungated one is refused before any write
+    const dropMarks = (gate) => ({ sql: `DELETE FROM catalog_card_dirty WHERE ${gate}`, params: {} })
+    const refusedExtra = await S.recomputeCatalogCardKeys(w.db, ['glow cream'], staleRead, limits, [dropMarks])
+    assert.deepEqual([refusedExtra.refused, refusedExtra.written], [true, 0])
+    assert.equal(dumpText(w.raw), settled, 'a refused recompute with an extra statement changed no row')
+    assert.equal(w.raw.prepare('SELECT COUNT(*) n FROM catalog_card_dirty').get().n, 2, 'a refused recompute left the marks its extra statement would delete')
+    await assert.rejects(() => S.recomputeCatalogCardKeys(w.db, ['glow cream'], { epoch: readOf(w).epoch, mode: hide }, limits, [() => ({ sql: 'DELETE FROM catalog_card_dirty', params: {} })]), /read gate/)
+    assert.equal(w.raw.prepare('SELECT COUNT(*) n FROM catalog_card_dirty').get().n, 2, 'an extra statement without the gate is refused before anything runs')
+    const acceptedExtra = await S.recomputeCatalogCardKeys(w.db, ['glow cream'], { epoch: readOf(w).epoch, mode: hide }, limits, [dropMarks])
+    assert.equal(acceptedExtra.refused, false)
+    assert.equal(w.raw.prepare('SELECT COUNT(*) n FROM catalog_card_dirty').get().n, 0, 'an accepted recompute applies its extra statement')
+    w.raw.exec("INSERT INTO catalog_card_dirty (family_key) VALUES ('rose parent'), ('header title')")
+    const marksAgain = await S.recomputeCatalogCardMarks(w.db, staleRead, limits, T0 + 9500)
+    assert.equal(marksAgain.refused, true)
+    const later = T0 + 9500 + (limits.catalogCardClaimStaleSeconds + 1) * 1000
     const right = await S.recomputeCatalogCardMarks(w.db, { epoch: staleRead.epoch, mode: hide }, limits, later)
     assert.deepEqual([right.refused, right.claimed], [false, 2], 'the right state recomputes the reopened claims')
     assert.equal(w.raw.prepare('SELECT COUNT(*) n FROM catalog_card_dirty').get().n, 0)
