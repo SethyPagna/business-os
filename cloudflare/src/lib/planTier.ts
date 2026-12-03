@@ -368,9 +368,10 @@ export type PlanLimits = {
 
   // lib/catalogCardStore.ts (read switch `catalog_cards`, migration 0334): the public catalogue ranking store. A recompute visit rewrites at most catalogCardRecomputeFamiliesPerRun
   // families in ONE batch (a family is either fully the old version or fully the new). The first fill and every refill walk the families in chunks of catalogCardFillFamiliesPerBatch
-  // (one batch each, the cursor moves in the same batch) after clearing the old rows catalogCardClearRowsPerBatch at a time; a visit stops when it has written
-  // catalogCardFillWritesPerVisit rows, or the day's tally (Cloudflare's write allowance resets at 00:00 UTC) reaches catalogCardFillWritesPerDay, or it has used all D1 calls but
-  // catalogCardQueryReserve of d1QueriesPerInvocation (Free 45 of 50). A claim not committed within catalogCardClaimStaleSeconds is opened again.
+  // (one batch each, the cursor moves in the same batch) after clearing the old rows (at most catalogCardClearRowsPerBatch of each table at a time, cut to a quarter of the smaller
+  // write cap: Free 100, Paid 1,000); a visit stops BEFORE a batch whose largest possible write would pass catalogCardFillWritesPerVisit, or the day's tally (written inside each
+  // batch; Cloudflare's write allowance resets at 00:00 UTC) would pass catalogCardFillWritesPerDay, or when it has used all D1 calls but catalogCardQueryReserve of
+  // d1QueriesPerInvocation (Free 45 of 50). The hard bounds are the CATALOG_CARD_* constants in catalogCardStore.ts. A claim not committed within catalogCardClaimStaleSeconds is opened again.
   catalogCardRecomputeFamiliesPerRun: number
   catalogCardFillFamiliesPerBatch: number
   catalogCardClearRowsPerBatch: number
