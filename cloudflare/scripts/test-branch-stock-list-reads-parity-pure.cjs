@@ -3,7 +3,9 @@
 // answer with the switch OFF (list, total, totalPages and every summary figure, byte for byte). OFF, the statements executed are the base commit's: pinned below as a hash per URL.
 // Fixture: branches with stock (1, 2) and without any stock row (3), a product stocked in two branches, zero quantities and quantities at the out threshold (a negative quantity is refused by the table), products with no row at a branch, inactive children
 // holding stock, a header with children, name ties (case twins), a blank-named root, a Khmer name, costs that make a float sum order-sensitive, a catalog cost unknown, a purchase cost differing from the catalog cost.
-// Mutants planted and killed: the switch ignored, the fold dropped, the fold counting zero rows, the fold pricing at the wrong cost, the page total taken from the page, the seek order tying the other way.
+// A header holds stock at branch 1 (the fold must count it like any row); typed text must run the same statements ON as OFF (the seek page costs far more rows with a search).
+// Mutants planted and killed: the switch ignored, the fold dropped, the fold counting zero rows, the fold pricing at the wrong cost, the page total taken from the page, the seek order tying the other way,
+// the fold skipping header rows, the seek page used with typed text.
 //
 // Run: node scripts/test-branch-stock-list-reads-parity-pure.cjs
 const assert = require('node:assert/strict')
@@ -37,7 +39,7 @@ function seed(raw, seedStockFixture) {
     insert(330, 'aloe gel', { cost: 0.9 }); stock(330, 1, 5)
     insert(331, 'ALOE GEL', { cost: 0.9, active: 0 }); stock(331, 1, 3)
     insert(332, 'Aloe Gel', { cost: 1.1 }); stock(332, 2, 6)
-    insert(340, 'Header Kit', { group: 1, cost: 0 })
+    insert(340, 'Header Kit', { group: 1, cost: 0.5 }); stock(340, 1, 4)
     insert(341, 'Header Kit Red', { parent: 340, cost: 0.1 }); stock(341, 1, 6); stock(341, 2, 2)
     insert(342, 'Header Kit Blue', { parent: 340, cost: 0.2, active: 0 }); stock(342, 1, 3)
     insert(343, 'Header Kit Gold', { parent: 340, cost: 0.3, active: 0 }); stock(343, 1, 0)
@@ -94,6 +96,18 @@ async function statementPins(app) {
   return out
 }
 
+const TYPED_URLS = [urlOf(1, 1, 7, '', 'aloe'), urlOf(2, 2, 3, 'zero', 'header'), urlOf(1, 1, 5, '', 'powder'), urlOf(2, 1, 20, '', KHMER)]
+async function statementsOf(app, urls) {
+  const lists = []
+  for (const url of urls) {
+    app.clearCaches()
+    const mark = app.mark()
+    await app.get(url)
+    lists.push(app.since(mark).filter((statement) => !/system_flags|AS positive_products|WITH matched AS/.test(statement)))
+  }
+  return lists
+}
+
 async function run(app, path) {
   app.clearCaches()
   const response = await app.get(path)
@@ -141,7 +155,15 @@ async function compareAll(candidate) {
   const offPins = await statementPins(oldApp)
   check('OFF: the statements of every pinned URL are the base commit\'s', PIN_URLS.every((url) => offPins[url] === BASE_PINS[url]))
 
+  const typedOff = await statementsOf(oldApp, TYPED_URLS)
+  check('typed text reads its page with the same statements with inventory_seek ON as with it OFF (the summary fold is the one statement the switch changes)', typedOff.every((list) => list.length > 0 && !list.some((sql) => /page_candidates AS MATERIALIZED/.test(sql))) && JSON.stringify(await statementsOf(newApp, TYPED_URLS)) === JSON.stringify(typedOff))
+  const COST_MUTANTS = [
+    ['REV6-B3 the seek page is used with typed text too', { 'routes/branches.ts': [['    seekPage: seek && !matchRankSql && !rankCteSql && !matchTierSql,', '    seekPage: seek,']] }],
+  ]
+  for (const [label, edits] of COST_MUTANTS) check(`mutant killed: ${label}`, JSON.stringify(await statementsOf(makeApp(edits, true), TYPED_URLS)) !== JSON.stringify(typedOff))
+
   const PARITY_MUTANTS = [
+    ['REV6-B1 the fold skips group header rows', { 'lib/familyStockStats.ts': [['      FROM matched\n    ) pos', '      FROM matched WHERE is_group = 0\n    ) pos']] }],
     ['the fold is dropped (the figures read zero)', { 'routes/branches.ts': [['(seek ? familyStats : positiveRow)', 'positiveRow']] }],
     ['the fold counts rows holding no stock', { 'lib/familyStockStats.ts': [['SUM(CASE WHEN qty > 0 THEN 1 ELSE 0 END) AS positive_products', 'SUM(CASE WHEN qty >= 0 THEN 1 ELSE 0 END) AS positive_products']] }],
     ['the fold prices at the catalog cost, not the purchase-or-catalog cost', { 'lib/familyStockStats.ts': [['THEN qty * positive_unit_cost END), 0) AS positive_value_usd', 'THEN qty * unit_cost_usd END), 0) AS positive_value_usd']] }],
