@@ -55,7 +55,7 @@ const ExportRangeDialog = lazyRetry(() => import('../shared/ExportRangeDialog'),
 
 import { buildMovementGroups, getMovementGroupPage, movementColorClass, movementColorClassForRecord, movementGroupHaystack, translateMovementType } from './movementGroups'
 import { buildStockHealthSegments } from './stockHealthSummary'
-import { buildInventoryProductsSearchParams } from './inventoryProductsQuery.ts'
+import { buildInventoryProductsSearchParams, buildInventorySalesFiguresScope } from './inventoryProductsQuery.ts'
 import { inventoryChooserColumns, inventoryColumnsFor, inventoryColumnsSurfaceKey, nextSalesFiguresState, salesFiguresWanted, visibleInventoryColumns } from './config/inventoryTableColumns.ts'
 import ColumnChooser from '../shared/ColumnChooser.tsx'
 import { useColumnPreferences } from '../shared/useColumnPreferences.ts'
@@ -732,6 +732,10 @@ export default function Inventory({ hostSection, onHostSectionChange, embedded =
   const salesFigures = salesFiguresRef.current.on
   // The date window only scopes the sales figures, so without them a window change is not a new read.
   const salesRange = salesFigures ? stripRange : ({ startDate: '', endDate: '', startTime: '', endTime: '' } as typeof stripRange)
+  // The details window of a row read without figures asks for that one product under the window the list would send with them.
+  const detailSalesScope = useMemo(() => {
+    try { return buildInventorySalesFiguresScope(branchFilter, stripRange) } catch { return null }
+  }, [branchFilter, stripRange.startDate, stripRange.endDate, stripRange.startTime, stripRange.endTime])
   const inventoryChooser = useMemo(() => inventoryChooserColumns(inventoryColumnDefs, (key) => t(key)), [inventoryColumnDefs, t])
   // The products page DOES carry the range: its Net sold / Revenue / COGS /
   // Profit columns are scoped by it server-side, so two different windows are
@@ -2687,6 +2691,7 @@ ${inventoryFeesFormulaText}`,
         <Suspense fallback={null}>
           <ProductDetailModal
             product={detailProduct}
+            salesScope={detailSalesScope}
             onClose={() => setDetailProduct(null)}
             onAdjust={canAdjustStock ? openAdjust : undefined}
             // with one active branch (or no shop/warehouse pair) there is nothing to transfer: no entry point

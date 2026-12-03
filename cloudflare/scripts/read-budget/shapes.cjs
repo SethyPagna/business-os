@@ -81,7 +81,7 @@ function getEntries(ctx) {
     ['inventory/products/search default', `/api/inventory/products/search?${P}&sort=name_asc&include=branch_stock`], ['inventory/products/search text', `/api/inventory/products/search?${P}&query=balm`],
     ['inventory/bootstrap', '/api/inventory/bootstrap'], ['inventory/summary', '/api/inventory/summary'], ['inventory/stats', '/api/inventory/stats'],
     ['inventory/movements default', `/api/inventory/movements?${P}`], ['inventory/movements 30d', `/api/inventory/movements?${P}&${R(M, T)}`], ['inventory/movements search', `/api/inventory/movements?${P}&search=product`],
-    ['inventory/movements/:id/balance', '/api/inventory/movements/1/balance'], ['inventory/reasons', '/api/inventory/reasons'], ['inventory/reasons/impact', '/api/inventory/reasons/impact?reason=seed'],
+    ['inventory/movements/:id/balance', '/api/inventory/movements/1/balance'], ['inventory/products/:id/sales-figures (details window)', `/api/inventory/products/${PID}/sales-figures`],['inventory/reasons', '/api/inventory/reasons'], ['inventory/reasons/impact', '/api/inventory/reasons/impact?reason=seed'],
     ['inventory/tagged-lots', '/api/inventory/tagged-lots'], ['inventory/rfid/status', '/api/inventory/rfid/status'], ['inventory/rfid/tags/search', '/api/inventory/rfid/tags/search?q=x'],
     ['inventory/rfid/sessions/:id/review', '/api/inventory/rfid/sessions/1/review'], ['transfers', `/api/transfers?${P}`],
     // inventory checks. A shape with { without: ['ic_simple'] } uses the OLD query words (a date window, customerRanking, state=): ic_simple, which production runs with, refuses them with 400

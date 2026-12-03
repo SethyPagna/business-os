@@ -43,7 +43,7 @@ try {
   }
   const reads: Array<[number, number]> = []
   let serve: (productId: number, branchId: number) => Promise<{ batches: Lot[] }> = async () => ({ batches: [] })
-  const doubles = { 'api/httpState.ts': { getSyncServerUrl: () => serverUrl }, 'api/batchesTransport.ts': { getProductBatches: async (productId: number, branchId: number) => { reads.push([Number(productId), Number(branchId)]); return serve(Number(productId), Number(branchId)) } } }
+  const doubles = { 'api/httpState.ts': { getSyncServerUrl: () => serverUrl }, 'api/batchesTransport.ts': { getProductBatches: async (productId: number, branchId: number) => { reads.push([Number(productId), Number(branchId)]); return serve(Number(productId), Number(branchId)) } }, 'api/inventoryTransport.ts': { getInventoryProductSalesFigures: async (productId: number) => ({ id: Number(productId), qty_sold: 0, revenue_usd: 0 }) } }
   // A product as the list reads serve it: a scalar batch_count and NO batches array.
   const listRow = (extra: Record<string, unknown> = {}) => ({
     id: 7, name: 'Synthetic serum', unit: 'pcs', stock_quantity: 12, batch_count: 3, selling_price_usd: 2,

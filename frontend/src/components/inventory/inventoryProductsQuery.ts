@@ -72,3 +72,16 @@ export function buildInventoryProductsSearchParams({
   Object.assign(params, salesFiguresParam(salesFigures))
   return params
 }
+
+export type InventorySalesFiguresScope = Pick<InventoryProductsSearchParams, 'branchId' | 'startDate' | 'endDate' | 'createdFrom' | 'createdTo'>
+
+/** The branch and date window the list sends with salesFigures=1: the details window asks for one product's figures under exactly that scope. Throws RangeError like the list does for an invalid window. */
+export function buildInventorySalesFiguresScope(branchFilter: string, range: InventoryProductsSearchRange): InventorySalesFiguresScope {
+  const { branchId, startDate, endDate, createdFrom, createdTo } = buildInventoryProductsSearchParams({ branchFilter, query: '', searchMode: '', page: 1, pageSize: 1, range, salesFigures: true })
+  return { branchId, startDate, endDate, createdFrom, createdTo }
+}
+
+/** True once the row carries its sales figures (the list was read with a sales column shown): the details window then uses them and reads nothing. */
+export function rowHasSalesFigures(row: { qty_sold?: unknown; revenue_usd?: unknown } | null | undefined): boolean {
+  return typeof row?.qty_sold === 'number' && Number.isFinite(row.qty_sold) && typeof row?.revenue_usd === 'number' && Number.isFinite(row.revenue_usd)
+}

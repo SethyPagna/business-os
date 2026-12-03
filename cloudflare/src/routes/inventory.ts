@@ -798,6 +798,27 @@ app.get('/products/search', async (c) => {
   }
 })
 
+const SALES_FIGURE_KEYS = ['qty_sold', 'revenue_usd', 'revenue_khr', 'cogs_usd', 'cogs_khr', 'cogs_unknown_lines', 'profit_usd',
+  'store_discount_usd', 'store_discount_khr', 'membership_discount_usd', 'membership_discount_khr'] as const
+
+// One product's sales figures, for the details window of a list that was read without them: the same ledger read as ?salesFigures=1, for this id, with the list's branch and date window.
+app.get('/products/:id/sales-figures', async (c) => {
+  const id = Number(c.req.param('id'))
+  if (!Number.isSafeInteger(id) || id <= 0) return c.json({ error: 'Invalid product id' }, 400)
+  const query = c.req.query()
+  try {
+    parseContinuousReadWindow(query)
+    const db = getDb(c.env)
+    if (!await db.prepare('SELECT id FROM products WHERE id = @id').get({ id })) return c.json({ error: 'Product not found' }, 404)
+    const row: Record<string, unknown> = { id }
+    await attachInventoryProductMetrics(db, [row], query, true)
+    return c.json({ id, ...Object.fromEntries(SALES_FIGURE_KEYS.map((key) => [key, row[key]])) })
+  } catch (error) {
+    if (error instanceof RangeError) return c.json({ error: error.message }, 400)
+    throw error
+  }
+})
+
 app.get('/bootstrap', async (c) => {
   try { parseContinuousReadWindow(c.req.query()) } catch (error) {
     const stockGuard = productStockGuardError(error)
