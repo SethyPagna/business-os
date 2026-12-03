@@ -398,7 +398,7 @@ async function finish(db, limits, start) {
 
     const free = F.limitsOf(T, 'free')
     const fb = S.catalogCardFillBounds(free)
-    assert.deepEqual([S.catalogCardClearRows(free), fb.clearBatch, fb.chunkBudget, fb.visit, fb.day(3)], [100, 2000, 2000, 8012, 20036], 'the Free bounds are constants of the two caps')
+    assert.deepEqual([S.catalogCardClearRows(free), fb.clearBatch, fb.chunkBudget, fb.visit, fb.day(3)], [100, 2004, 2000, 8012, 28036], 'the Free bounds are constants of the two caps')
     assert.equal(S.catalogCardChunkWritesMax(1, 1), S.CATALOG_CARD_FAMILY_WRITES_MAX + S.CATALOG_CARD_SEGMENT_WRITES_MAX + S.CATALOG_CARD_BATCH_STATE_WRITES)
 
     for (const modeName of ['show', 'hide']) {

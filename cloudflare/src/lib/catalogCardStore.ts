@@ -145,6 +145,11 @@ const startStatement = (state: CatalogCardState, previous: string | null, nowIso
 const casStatement = (state: CatalogCardState, gate: FillGate, nowIso: string): CatalogCardStatement => ({
   sql: `UPDATE system_flags SET value = @state, updated_at = @now WHERE key = '${CATALOG_CARDS_STATE_KEY}' AND ${gateCondition('value')}`, params: { state: stateJson(state), now: nowIso, ...gateParams(gate) },
 })
+// The day tally of a clear batch (a fill chunk carries its tally in its own state write): gated like the deletes, so a visit that lost the gate changes nothing.
+const tallyStatement = (day: string, n: number, gate: FillGate): CatalogCardStatement => ({
+  sql: `UPDATE system_flags SET value = json_set(value, '$.writes', json_object('day', @tDay, 'n', @tN)) WHERE key = '${CATALOG_CARDS_STATE_KEY}' AND ${gateCondition('value')}`,
+  params: { tDay: day, tN: n, ...gateParams(gate) },
+})
 // The out level the store was built for, mirrored for the later mark trigger: written only when the state row is the one this visit just wrote.
 const OWN_STATE = `EXISTS (SELECT 1 FROM system_flags g WHERE g.key = '${CATALOG_CARDS_STATE_KEY}' AND g.value = @state)`
 const outLevelStatement = (mode: CatalogCardMode, state: CatalogCardState, nowIso: string): CatalogCardStatement => (mode.outLevel === null
@@ -236,10 +241,14 @@ export function catalogCardStateIsCurrent(state: CatalogCardState | null, epoch:
  * THE HARD BOUNDS of a fill: constants of the two caps, never data. Before every batch the fill adds the LARGEST write that batch can make to what the visit and the day have written,
  * and stops if that would pass the cap; so with V = catalogCardFillWritesPerVisit and D = catalogCardFillWritesPerDay (billed rows, indexes and trigger rows included):
  *   a visit writes at most V + CATALOG_CARD_VISIT_STATE_WRITES   (the start batch and the closing save write the state row outside the tally)
- *   a day writes at most D + CATALOG_CARD_VISIT_STATE_WRITES x (the visits of that UTC day)
- * The tally is the one number per UTC day in the state row. A batch is either
+ *   a UTC day writes at most D + V + CATALOG_CARD_VISIT_STATE_WRITES x (the visits of that day)   (= catalogCardFillBounds(limits).day(visits); the V is one visit that began before midnight
+ *     and goes on writing after it: its batches are counted in the day it began)
+ * The tally is the one number per UTC day in the state row, written INSIDE the batch it counts as that batch's planned maximum (a crash after a batch cannot lose it; the tally can only be
+ * too high, never too low, and the next batch or the closing save puts it back to what was really written). A visit whose clock reads before the stored day keeps the stored (later) day
+ * and its tally. A batch is either
  *   a clear batch: clearRows rows of each table, at most CATALOG_CARD_CLEAR_PAIR_WRITES_MAX per pair (a segment delete 8: row, unique index, 3 indexes, rail update and delete; a family
- *   delete 12: row, unique index, 4 indexes, 2 group updates, 2 group deletes of 2 rows), clearRows = catalogCardClearRows(limits), a quarter of the smaller cap at most; or
+ *   delete 12: row, unique index, 4 indexes, 2 group updates, 2 group deletes of 2 rows) + the tally update CATALOG_CARD_BATCH_STATE_WRITES, clearRows = catalogCardClearRows(limits), a
+ *   quarter of the smaller cap at most; or
  *   a fill chunk: its families x CATALOG_CARD_FAMILY_WRITES_MAX (row, unique index, 4 indexes, 2 group upserts of 2) + the rows that can become its segments x
  *   CATALOG_CARD_SEGMENT_WRITES_MAX (row, unique index, 3 indexes, a rail upsert of 2) + CATALOG_CARD_BATCH_STATE_WRITES. The chunk is cut by those rows (a safe over-estimate: the rows
  *   of the name keys and their children), a quarter of the smaller cap at most. One family that alone needs more than the smaller cap is never written: it is listed in the state
@@ -260,15 +269,18 @@ export function catalogCardClearRows(limits: Pick<CatalogCardLimits, 'catalogCar
   return Math.max(1, Math.min(limits.catalogCardClearRowsPerBatch, Math.floor(smallerCap(limits) / CATALOG_CARD_CHUNK_SHARE / CATALOG_CARD_CLEAR_PAIR_WRITES_MAX)))
 }
 
+/** The largest write of a clear batch of `rows` rows of each table, with its tally update. */
+export const catalogCardClearWritesMax = (rows: number): number => rows * CATALOG_CARD_CLEAR_PAIR_WRITES_MAX + CATALOG_CARD_BATCH_STATE_WRITES
+
 /** The largest write of a fill chunk of `families` families whose rows that can become segments number `candidateRows`. */
 export const catalogCardChunkWritesMax = (families: number, candidateRows: number): number => CATALOG_CARD_FAMILY_WRITES_MAX * families + CATALOG_CARD_SEGMENT_WRITES_MAX * candidateRows + CATALOG_CARD_BATCH_STATE_WRITES
 
 export function catalogCardFillBounds(limits: Pick<CatalogCardLimits, 'catalogCardClearRowsPerBatch' | 'catalogCardFillWritesPerVisit' | 'catalogCardFillWritesPerDay'>): { chunkBudget: number; clearBatch: number; visit: number; day: (visitsThatDay: number) => number } {
   return {
     chunkBudget: Math.floor(smallerCap(limits) / CATALOG_CARD_CHUNK_SHARE),
-    clearBatch: catalogCardClearRows(limits) * CATALOG_CARD_CLEAR_PAIR_WRITES_MAX,
+    clearBatch: catalogCardClearWritesMax(catalogCardClearRows(limits)),
     visit: limits.catalogCardFillWritesPerVisit + CATALOG_CARD_VISIT_STATE_WRITES,
-    day: (visitsThatDay) => limits.catalogCardFillWritesPerDay + CATALOG_CARD_VISIT_STATE_WRITES * visitsThatDay,
+    day: (visitsThatDay) => limits.catalogCardFillWritesPerDay + limits.catalogCardFillWritesPerVisit + CATALOG_CARD_VISIT_STATE_WRITES * visitsThatDay,
   }
 }
 
@@ -313,11 +325,12 @@ export async function runCatalogCardFill(db: CatalogCardDb, limits: CatalogCardL
 
   const base = { epoch, kernel: CATALOG_CARDS_KERNEL, listed: listedOf(mode), outLevel: mode.outLevel } as const
   let stored: CatalogCardCursor = { phase: 'clear', after: null }
-  const dayWrites = state?.writes?.day === today ? state.writes.n : 0
+  const tallyDay = state?.writes?.day && state.writes.day > today ? state.writes.day : today
+  const dayWrites = state?.writes?.day === tallyDay ? state.writes.n : 0
   if (same && !options.restart && state.cursor) stored = state.cursor
   let cursor = stored
   if (!(same && !options.restart && state.cursor)) {
-    const begun: CatalogCardState = { ...base, status: 'building', at: nowIso, cursor: stored, writes: { day: today, n: dayWrites } }
+    const begun: CatalogCardState = { ...base, status: 'building', at: nowIso, cursor: stored, writes: { day: tallyDay, n: dayWrites } }
     const start = await db.batch([startStatement(begun, previous, nowIso), outLevelStatement(mode, begun, nowIso), { sql: STORE_LEFT_SQL }])
     out.calls += 1
     if (changesOf(start[0]) < 1) return { ...out, stopped: 'superseded' }
@@ -327,7 +340,7 @@ export async function runCatalogCardFill(db: CatalogCardDb, limits: CatalogCardL
   let visitWrites = 0
   const oversize = same && !options.restart && state.cursor ? [...(state.oversize ?? [])] : []
   const gateOf = (): FillGate => ({ epoch, mode, cursor: stored })
-  const stateOf = (status: CatalogCardStatus, position: CatalogCardCursor): CatalogCardState => ({ ...base, status, at: nowIso, ...(status === 'building' ? { cursor: position } : {}), writes: { day: today, n: dayWrites + visitWrites }, ...(oversize.length ? { oversize } : {}) })
+  const stateOf = (status: CatalogCardStatus, position: CatalogCardCursor, planned = 0): CatalogCardState => ({ ...base, status, at: nowIso, ...(status === 'building' ? { cursor: position } : {}), writes: { day: tallyDay, n: dayWrites + visitWrites + planned }, ...(oversize.length ? { oversize } : {}) })
   const fits = (largest: number): 'visit_writes' | 'day_writes' | null => {
     if (visitWrites + largest > limits.catalogCardFillWritesPerVisit) return 'visit_writes'
     return dayWrites + visitWrites + largest > limits.catalogCardFillWritesPerDay ? 'day_writes' : null
@@ -338,17 +351,19 @@ export async function runCatalogCardFill(db: CatalogCardDb, limits: CatalogCardL
     if (out.calls + 2 > callLimit) { out.stopped = 'calls'; break }
     if (cursor.phase === 'clear') {
       const n = catalogCardClearRows(limits)
-      const blocked = fits(n * CATALOG_CARD_CLEAR_PAIR_WRITES_MAX)
+      const planned = catalogCardClearWritesMax(n)
+      const blocked = fits(planned)
       if (blocked) { out.stopped = blocked; break }
       const gate = gateParams(gateOf())
       const cleared = await db.batch([
         { sql: `DELETE FROM catalog_card_segments WHERE id IN (SELECT id FROM catalog_card_segments ORDER BY id LIMIT @n) AND ${GATE_EXISTS}`, params: { n, ...gate } },
         { sql: `DELETE FROM catalog_card_families WHERE id IN (SELECT id FROM catalog_card_families ORDER BY id LIMIT @n) AND ${GATE_EXISTS}`, params: { n, ...gate } },
+        tallyStatement(tallyDay, dayWrites + visitWrites + planned, gateOf()),
         { sql: STORE_LEFT_SQL },
       ])
       out.calls += 1
       out.chunks += 1
-      const left = Number((cleared[2].results as Array<{ n: number }>)[0]?.n ?? 0)
+      const left = Number((cleared[3].results as Array<{ n: number }>)[0]?.n ?? 0)
       const removed = changesOf(cleared[0]) + changesOf(cleared[1])
       visitWrites += writtenOf(cleared)
       out.written += writtenOf(cleared)
@@ -376,13 +391,14 @@ export async function runCatalogCardFill(db: CatalogCardDb, limits: CatalogCardL
     const next: CatalogCardCursor = exhausted && names ? { phase: 'blank', after: 0 } : { phase: cursor.phase, after: last }
     const finished = exhausted && !names
     const keys = tooLarge ? [] : names ? picked.map(String) : picked.map((id) => `id:${id}`)
-    const blocked = fits(keys.length ? catalogCardChunkWritesMax(keys.length, rows) : CATALOG_CARD_BATCH_STATE_WRITES)
+    const planned = keys.length ? catalogCardChunkWritesMax(keys.length, rows) : CATALOG_CARD_BATCH_STATE_WRITES
+    const blocked = fits(planned)
     if (blocked) { out.stopped = blocked; break }
     if (tooLarge && oversize.length < CATALOG_CARD_OVERSIZE_LISTED) oversize.push(names ? String(picked[0]) : `id:${picked[0]}`)
     const finalStatus: CatalogCardStatus = oversize.length || tooLarge ? 'quarantined' : 'current'
     const gate = gateOf()
     const statements = keys.length ? catalogCardDeriveStatements(CATALOG_CARD_KEYS_FROM_GATED_JSON, mode, { keys: JSON.stringify(keys), ...gateParams(gate) }) : []
-    const results = await db.batch([...statements, casStatement(stateOf(finished ? finalStatus : 'building', next), gate, nowIso)])
+    const results = await db.batch([...statements, casStatement(stateOf(finished ? finalStatus : 'building', next, planned), gate, nowIso)])
     out.calls += 1
     out.chunks += 1
     const wrote = writtenOf(results)

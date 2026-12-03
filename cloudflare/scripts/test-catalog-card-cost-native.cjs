@@ -36,7 +36,7 @@ const FILL_PINS = {
   'free hide': [7, 3, 41155, 209413, 152, 37, 6806, 1015, 48411, 18467, 2870, 3606, 8],
   'free-30k hide': [7, 2, 41155, 209413, 152, 41, 6806, 1015, 55046, 28516, 2870, 3606, 8],
   'paid hide': [1, 1, 41097, 206843, 30, 30, 41097, 4058, 206843, 41097, 2870, 3606, 8],
-  'free refill hide': [14, 6, 74650, 345845, 251, 29, 6869, 1015, 35349, 18812, 2870, 3606, 8],
+  'free refill hide': [14, 6, 74734, 346013, 251, 29, 6869, 1015, 35349, 18812, 2870, 3606, 8],
 }
 const FILL_KEYS = ['visits', 'days', 'written', 'read', 'calls', 'maxCalls', 'maxWritten', 'maxCallWritten', 'maxRead', 'dayMax', 'families', 'segments', 'noopRead']
 const PINS = {
@@ -106,9 +106,10 @@ async function clearStore(world) {
   await world.db.prepare("DELETE FROM system_flags WHERE key IN ('catalog_cards_state', 'catalog_cards_out_level')").run()
 }
 
-// The batches of a fill by statement count: a fill chunk is the 4 derive statements and the state CAS; a clear batch is 2 deletes and the left-count read (the start batch has 3 as well).
+// The batches of a fill by statement count: a fill chunk is the 4 derive statements and the state CAS; a clear batch is 2 deletes, the tally update and the left-count read; the start batch has 3.
 const FILL_CHUNK_STATEMENTS = 5
-const CLEAR_BATCH_STATEMENTS = 3
+const CLEAR_BATCH_STATEMENTS = 4
+const START_BATCH_STATEMENTS = 3
 
 async function fillAll(world, mode, limits, label, { keepStore = false } = {}) {
   await setMode(world, mode)
@@ -138,11 +139,17 @@ async function fillAll(world, mode, limits, label, { keepStore = false } = {}) {
   for (const v of visits) for (const [len, n] of v.byLen) byLen.set(len, Math.max(byLen.get(len) || 0, n))
   const chunkWritten = byLen.get(FILL_CHUNK_STATEMENTS) || 0
   const clearWritten = byLen.get(CLEAR_BATCH_STATEMENTS) || 0
-  console.log(`HARD BOUND ${label}: a fill chunk at most ${bounds.chunkBudget} written (measured ${chunkWritten}), a clear or start batch at most ${bounds.clearBatch} (measured ${clearWritten}), a visit at most ${bounds.visit} (cap ${limits.catalogCardFillWritesPerVisit}, measured ${out.maxWritten}), a day at most ${bounds.day(0)} + 12 per visit (cap ${limits.catalogCardFillWritesPerDay}, measured ${out.dayMax})`)
+  const startWritten = byLen.get(START_BATCH_STATEMENTS) || 0
+  const visitsOn = (day) => visits.filter((v) => v.day === day).length
+  console.log(`HARD BOUND ${label}: a fill chunk at most ${bounds.chunkBudget} written (measured ${chunkWritten}), a clear batch at most ${bounds.clearBatch} (measured ${clearWritten}), a start batch at most ${S.CATALOG_CARD_VISIT_STATE_WRITES} (measured ${startWritten}), a visit at most ${bounds.visit} (cap ${limits.catalogCardFillWritesPerVisit}, measured ${out.maxWritten}), a day at most the cap ${limits.catalogCardFillWritesPerDay} + ${S.CATALOG_CARD_VISIT_STATE_WRITES} per visit of that day (+ one straddling visit: ${bounds.day(0)} in all; measured ${out.dayMax})`)
   assert.ok(chunkWritten <= bounds.chunkBudget, `${label}: a fill chunk wrote ${chunkWritten}, more than ${bounds.chunkBudget}`)
   assert.ok(clearWritten <= bounds.clearBatch, `${label}: a clear batch wrote ${clearWritten}, more than ${bounds.clearBatch}`)
+  assert.ok(startWritten <= S.CATALOG_CARD_VISIT_STATE_WRITES, `${label}: a start batch wrote ${startWritten}, more than ${S.CATALOG_CARD_VISIT_STATE_WRITES}`)
   for (const v of visits) assert.ok(v.written <= bounds.visit, `${label}: a visit wrote ${v.written}, past the hard bound ${bounds.visit}`)
-  for (const [day, n] of perDay) assert.ok(n <= bounds.day(visits.filter((v) => v.day === day).length), `${label}: day ${day} wrote ${n}, past the hard bound ${bounds.day(visits.filter((v) => v.day === day).length)}`)
+  for (const [day, n] of perDay) {
+    assert.ok(n <= bounds.day(visitsOn(day)), `${label}: day ${day} wrote ${n}, past the hard bound ${bounds.day(visitsOn(day))}`)
+    assert.ok(n <= limits.catalogCardFillWritesPerDay + S.CATALOG_CARD_VISIT_STATE_WRITES * visitsOn(day), `${label}: day ${day} wrote ${n}, past the day cap ${limits.catalogCardFillWritesPerDay} + ${S.CATALOG_CARD_VISIT_STATE_WRITES} per visit (no visit here straddles midnight)`)
+  }
   assert.ok(out.maxCalls <= D1_CALL_CEILING, `${label}: a visit used ${out.maxCalls} D1 calls`)
   assert.ok(out.maxBound <= D1_PARAM_CEILING, `${label}: a statement bound ${out.maxBound} parameters`)
   m.reset()
