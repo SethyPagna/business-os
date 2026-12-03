@@ -416,5 +416,71 @@
    "f47c1d8e417f",
    "B| SELECT COUNT(*) AS n FROM products p WHERE p.is_active = 1 AND COALESCE(p.is_group, 0) = 0"
   ]
+ ],
+ "inventory-checks-list-wired-text-one-letter": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "e7fc997dccb2",
+   "SELECT version FROM cache_versions WHERE namespace = ?1"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "603e70996cd2",
+   "SELECT key, value FROM settings WHERE key IN (?,?,?)"
+  ],
+  [
+   "3bbf039df805",
+   "WITH __fts_rank AS MATERIALIZED (SELECT rowid AS id, bm25(products_fts, 10, 10, 10, 4, 3, 1, 1, 1) AS bm25_ran"
+  ],
+  [
+   "afb8f50bbe0e",
+   "SELECT p.id, p.name, p.sku, p.barcode, p.category, p.brand, p.unit, p.description, p.selling_price_usd, p.sell"
+  ],
+  [
+   "07831119a65e",
+   "SELECT id, name, role, is_active FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
+  ],
+  [
+   "b2270a28394a",
+   "SELECT product_id, image_path FROM product_images WHERE product_id IN (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10"
+  ],
+  [
+   "13fc15cc880b",
+   "SELECT pb.variant_product_id AS product_id, COUNT(DISTINCT pb.id) AS batch_count FROM product_batches pb JOIN "
+  ],
+  [
+   "8add45cc624b",
+   "SELECT product_id, branch_id, COALESCE(quantity, 0) AS quantity FROM branch_stock WHERE product_id IN (?1, ?2,"
+  ],
+  [
+   "a8de1ecc3b96",
+   "SELECT d.product_id AS product_id, d.product_name AS product_name, d.branch_id AS branch_id, b.name AS branch_"
+  ],
+  [
+   "bc169d40873a",
+   "SELECT pb.variant_product_id AS product_id, pb.id AS id, pb.received_at AS received_at, pb.expiry_date AS expi"
+  ],
+  [
+   "71b62bd9a210",
+   "SELECT stamp AS token FROM inventory_population_token WHERE id = 1 AND NOT EXISTS (SELECT 1 FROM system_flags "
+  ],
+  [
+   "8588fcf58990",
+   "WITH latest AS ( SELECT i.product_id AS product_id, i.state AS state, i.updated_at AS updated_at, ROW_NUMBER()"
+  ],
+  [
+   "eff8c03de497",
+   "B| SELECT stamp AS token FROM inventory_population_token WHERE id = 1 AND NOT EXISTS (SELECT 1 FROM system_fla"
+  ],
+  [
+   "f47c1d8e417f",
+   "B| SELECT COUNT(*) AS n FROM products p WHERE p.is_active = 1 AND COALESCE(p.is_group, 0) = 0"
+  ]
  ]
 }
