@@ -17,6 +17,8 @@ const SAMPLE = [
   'auth-me', 'auth-bootstrap', 'runtime-version', 'settings', 'settings-meta', 'products-search-pos-page-name-asc-family-metadata-0', 'products-search-pos-text',
   'products-bootstrap-pos-first-load', 'categories', 'units', 'inventory-summary', 'inventory-checks-products-all-time-name-page-check-default', 'products-stock-ledger', 'sales-list-today',
   'sales-stats-today', 'returns-list', 'customers-list', 'dashboard-startup-today', 'notifications-summary-bell', 'fees-labels', 'shifts-current', 'branches', 'users', 'portal-config',
+  'products-stock-ledger-supplier-45-all-page-1-ledger-filter-sets-off', 'products-stock-ledger-search-a-matches-nothing-page-1-ledger-filter-sets-off',
+  'products-stock-ledger-search-885-matches-every-movement-page-1-ledger-filter-sets-off',
 ]
 // Their SQL list depends on which cache versions the run has already read (date and order), so only OFF versus ON is compared.
 const NOT_REPLAYABLE = new Set(['sales-list-today', 'sales-stats-today', 'dashboard-startup-today'])
