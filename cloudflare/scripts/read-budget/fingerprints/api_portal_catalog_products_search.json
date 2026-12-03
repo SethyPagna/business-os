@@ -972,5 +972,73 @@
    "f85be0d82056",
    "SELECT product_id, branch_id, COALESCE(quantity, 0) AS quantity FROM branch_stock WHERE product_id IN (?1, ?2,"
   ]
+ ],
+ "portal-catalog-products-search-q-one-letter": [
+  [
+   "28332fef2ecf",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+  ],
+  [
+   "a0cb073da1b8",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_show_out_o"
+  ],
+  [
+   "710869c2f44a",
+   "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "79c4e0e300ed",
+   "WITH __fts_rank AS MATERIALIZED (SELECT rowid AS id, bm25(products_fts, 10, 10, 10, 4, 3, 1, 1, 1) AS bm25_ran"
+  ],
+  [
+   "c97898ef36aa",
+   "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
+  ],
+  [
+   "d04b65cf1e04",
+   "SELECT id, stock_quantity, low_stock_threshold, out_of_stock_threshold FROM products WHERE id IN (1000, 1001, "
+  ],
+  [
+   "e0cd16900bea",
+   "SELECT id FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
+  ],
+  [
+   "3bb2eac81cd9",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_stock_thre"
+  ],
+  [
+   "f85be0d82056",
+   "SELECT product_id, branch_id, COALESCE(quantity, 0) AS quantity FROM branch_stock WHERE product_id IN (?1, ?2,"
+  ]
+ ],
+ "portal-catalog-products-search-q-two-letters": [
+  [
+   "28332fef2ecf",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?)"
+  ],
+  [
+   "a0cb073da1b8",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_show_out_o"
+  ],
+  [
+   "710869c2f44a",
+   "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "79c4e0e300ed",
+   "WITH __fts_rank AS MATERIALIZED (SELECT rowid AS id, bm25(products_fts, 10, 10, 10, 4, 3, 1, 1, 1) AS bm25_ran"
+  ],
+  [
+   "c97898ef36aa",
+   "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
+  ]
  ]
 }

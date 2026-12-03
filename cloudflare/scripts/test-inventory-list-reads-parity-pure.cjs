@@ -2,10 +2,11 @@
 // ON, the list is read by the seek-page statement and the facets by one materialized scan; it must answer exactly what the default statements answer with the switch OFF.
 // OFF, the statements executed are the base commit's: their texts are pinned below (a hash per URL of the statement list, recorded from the commit before the switch existed).
 // Fixture: families tying on the name (case twins), a header with children, an inactive child that still holds stock, an inactive child without stock, a blank-named root with a child,
-// a family that straddles a page boundary, brands and categories that differ only in case, a Khmer-named product.
+// a family that straddles a page boundary, brands and categories that differ only in case, a Khmer-named product, an inactive product with stock whose brand and category no active product has,
+// a name that starts with a space.
 // Mutants planted and killed: the switch ignored on either route (the ON statements run with the switch OFF), the page total taken from the page, a facet count taken from the page,
 // the seek order differing from the default order on a name tie, the page rows losing the filter, a brand folded on its text, a blank name counted as an initial, the distinct lists tying
-// on the value, an initial counting its groups.
+// on the value, an initial counting its groups, an initial taken from the untrimmed name, the bootstrap fallback lists reading active rows only.
 //
 // Run: node scripts/test-inventory-list-reads-parity-pure.cjs
 const assert = require('node:assert/strict')
@@ -53,6 +54,8 @@ function seed(raw, seedStockFixture) {
     insert(160, 'Zinc Salve', { stock: 0, active: 0 })
     insert(161, 'Zinc Salve', { stock: 7, active: 0 })
     insert(170, 'Khmer Soap', { stock: 2 })
+    insert(192, 'Yarrow Salve', { stock: 6, active: 0, brand: 'Omega', category: 'Opal' })
+    insert(193, ' Quince Gel', { stock: 3 })
     raw.prepare(`INSERT INTO products(id,name,sku,barcode,brand,category,stock_quantity,is_active,created_at,updated_at) VALUES(171,'${KHMER}','SKU171','885000171','Alpha','Face',3,1,'2026-09-05 08:00:00','2026-09-05 08:00:00')`).run()
     raw.prepare('INSERT INTO branch_stock(product_id,branch_id,quantity) VALUES(171,2,3)').run()
   })
@@ -74,7 +77,7 @@ function buildShapes(total) {
   SHAPES.push('page=1&pageSize=3&metadata=0', 'page=2&pageSize=3&metadataOnly=1', 'page=12&pageSize=3')
   for (const extra of ['query=powder', 'query=aloe', 'query=rose', 'query=88500000105', 'query=zzzz', `query=${encodeURIComponent(KHMER)}`, 'query=header', 'query=soap', 'brand=Alpha', 'brand=beta', 'category=Face', 'category=Lip,Hair', 'stockState=out',
     'stockState=low', 'stockState=in_stock', 'groupState=parent', 'groupState=variant', 'groupState=standalone', 'groupState=grouped', 'initial=A', 'initial=P', 'branchId=1', 'branchId=2', 'branchId=2&stockState=low',
-    'issueState=low_stock', 'issueState=out_of_stock']) {
+    'issueState=low_stock', 'issueState=out_of_stock', 'brand=Omega', 'category=Opal', 'initial=Q', 'query=quince']) {
     SHAPES.push(`page=1&pageSize=7&${extra}`, `page=2&pageSize=4&${extra}`)
   }
   SHAPES.push(`page=1&pageSize=1&query=${encodeURIComponent(KHMER)}`, `page=1&pageSize=100&query=${encodeURIComponent(KHMER)}`)
@@ -159,6 +162,8 @@ async function compareAll(candidate) {
     ['a blank name counts as an initial', { 'routes/inventory.ts': [["FROM pop WHERE COALESCE(i, '') != '' GROUP BY i", 'FROM pop GROUP BY i']] }],
     ['the distinct lists tie on the value, not on the first product', { 'routes/inventory.ts': [['ORDER BY kind, sort_key, first_id', 'ORDER BY kind, sort_key, value']] }],
     ['an initial counts its groups, not its products', { 'routes/inventory.ts': [["SELECT 'initial', i, i, SUM(n), NULL", "SELECT 'initial', i, i, COUNT(*), NULL"]] }],
+    ['REV6-I3 the initial is taken from the untrimmed name', { 'routes/inventory.ts': [['substr(trim(p.name), 1, 1) AS i', 'substr(p.name, 1, 1) AS i']] }],
+    ['REV6-I4 the bootstrap fallback lists read active rows only', { 'routes/inventory.ts': [["readPopulationFacets(db, { joins: [], where: [`(p.is_active = 1 OR ${productHasStockSql('p')})`], params: {} }, true)", "readPopulationFacets(db, { joins: [], where: ['p.is_active = 1'], params: {} }, true)"]] }],
   ]
   for (const [label, edits] of PARITY_MUTANTS) check(`mutant killed: ${label}`, (await compareAll(makeApp(edits, true))) !== null)
 
