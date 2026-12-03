@@ -81,10 +81,12 @@ function buildShapes(total) {
 }
 
 // The statement lists of the base commit (the switch did not exist), one hash per URL, flags reads left out (the base had none).
-const PIN_URLS = ['/api/inventory/products/search?page=1&pageSize=7&sort=name_asc', '/api/inventory/products/search?page=1&pageSize=7&query=powder', '/api/inventory/products/search?page=1&pageSize=3&metadata=0',
-  '/api/inventory/bootstrap?page=1&pageSize=5', '/api/inventory/bootstrap?page=2&pageSize=4&brand=Alpha']
+// Asked with salesFigures=1: without it the page metrics read no sales ledger (test-inventory-sales-figures-pure.cjs), so the base statement list is the figures one.
+const PIN_URLS = ['/api/inventory/products/search?page=1&pageSize=7&sort=name_asc&salesFigures=1', '/api/inventory/products/search?page=1&pageSize=7&query=powder&salesFigures=1', '/api/inventory/products/search?page=1&pageSize=3&metadata=0&salesFigures=1',
+  '/api/inventory/bootstrap?page=1&pageSize=5&salesFigures=1', '/api/inventory/bootstrap?page=2&pageSize=4&brand=Alpha&salesFigures=1']
 const BASE_PINS = {
-  [PIN_URLS[0]]: '596ecb8e6fe390fc', [PIN_URLS[1]]: '17c057919f75bc7a', [PIN_URLS[2]]: '9b1e3ab51eb5c34e', [PIN_URLS[3]]: '08f63922c1cc507b', [PIN_URLS[4]]: '43ebaa3ae031aa3c',
+  // re-recorded 3 Dec 2026 (f29m1w): the metrics statement now also selects the four discount figures the ledger already yields; every other statement text is the base commit's.
+  [PIN_URLS[0]]: '007d7b0a56a1a0ae', [PIN_URLS[1]]: '949956c47761bec7', [PIN_URLS[2]]: 'd5bd68797af1b5e8', [PIN_URLS[3]]: 'a8694b6f8d926b3d', [PIN_URLS[4]]: 'f8ec8e26995df8cb',
 }
 async function statementPins(app) {
   const out = {}
@@ -146,7 +148,7 @@ async function compareAll(candidate) {
   check('control: OFF runs the default statements', !oldApp.since(markOff).some((sql) => /page_candidates AS MATERIALIZED|WITH pop AS MATERIALIZED/.test(sql)) && oldApp.since(markOff).some((sql) => /SELECT DISTINCT trim\(brand\)/.test(sql)))
 
   const offPins = await statementPins(oldApp)
-  check('OFF: the statements of every pinned URL are the base commit\'s', PIN_URLS.every((url) => offPins[url] === BASE_PINS[url]))
+  check('OFF: the statements of every pinned URL are the base commit\'s',PIN_URLS.every((url) => offPins[url] === BASE_PINS[url]))
 
   const PARITY_MUTANTS = [
     ['the page total is taken from the page, not from the population', { 'routes/inventory.ts': [['    total: pagedResult.total,\n', '    total: items.length,\n']] }],

@@ -245,13 +245,20 @@ type InventoryProductMetricRow = {
   stock_value_usd: number | null
   stock_value_khr: number | null
   stock_value_unknown: number
-  qty_sold: number
-  revenue_usd: number
-  revenue_khr: number
-  cogs_usd: number
-  cogs_khr: number
-  cogs_unknown_lines: number
+  qty_sold?: number
+  revenue_usd?: number
+  revenue_khr?: number
+  cogs_usd?: number
+  cogs_khr?: number
+  cogs_unknown_lines?: number
+  store_discount_usd?: number
+  store_discount_khr?: number
+  membership_discount_usd?: number
+  membership_discount_khr?: number
 }
+
+/** The one value of ?salesFigures= that asks for the sales-money columns; anything else is a default list. */
+const SALES_FIGURES_ON = '1'
 
 // One product's unit cost for valuing the stock it holds. purchase_price_* mirrors
 // cost_price_* but is DEFAULT 0, so a 0 there is an unfilled mirror and the catalog
@@ -275,6 +282,7 @@ export async function attachInventoryProductMetrics(
   db: D1Compat,
   items: Array<Record<string, unknown>>,
   query: InventoryFilterQuery,
+  withSalesFigures = false,
 ): Promise<void> {
   const continuousWindow = parseContinuousReadWindow(query)
   const productIds = [...new Set(items
@@ -289,14 +297,15 @@ export async function attachInventoryProductMetrics(
 
   const startDate = String(query.startDate || query.start_date || '').trim()
   const endDate = String(query.endDate || query.end_date || '').trim()
-  if (startDate) params.startDate = startDate
-  if (endDate) params.endDate = endDate
-
   const saleClauses = continuousWindow ? [continuousReadWindowSql('s.created_at')] : [
     startDate ? localDateAtOrAfter('s.created_at') : '',
     endDate ? localDateAtOrBefore('s.created_at') : '',
   ].filter(Boolean)
-  if (continuousWindow) Object.assign(params, continuousWindow)
+  if (withSalesFigures) {
+    if (startDate) params.startDate = startDate
+    if (endDate) params.endDate = endDate
+    if (continuousWindow) Object.assign(params, continuousWindow)
+  }
   const stockQuantitySql = branchScoped ? 'COALESCE(bs.quantity, 0)' : 'COALESCE(p.stock_quantity, 0)'
   const stockJoinSql = branchScoped
     ? 'LEFT JOIN branch_stock bs ON bs.product_id = ids.product_id AND bs.branch_id = @branchId'
@@ -310,41 +319,60 @@ export async function attachInventoryProductMetrics(
   // See that module's header for each defect, and for the per-(sale, product)
   // invariants that now make `revenue_usd >= 0` and `cogs_usd >= 0` true by
   // construction instead of by display floor.
-  const rows = await db.prepare(`
-    WITH requested_ids(product_id) AS (
-      SELECT DISTINCT CAST(value AS INTEGER)
-      FROM json_each(@productIdsJson)
-    ),
-    ledger AS (${buildProductSalesLedgerSql({ requestedIds: true, branchScoped, saleClauses })})
-    SELECT ids.product_id,
-           ${stockQuantitySql} AS display_quantity,
-           ${stockValueSql('usd', stockQuantitySql)} AS stock_value_usd,
-           ${stockValueSql('khr', stockQuantitySql)} AS stock_value_khr,
-           ${stockValueUnknownSql(stockQuantitySql)} AS stock_value_unknown,
+  // The ledger (about 1,500 rows a page) is read only when the request asked for the sales figures.
+  const ledgerCteSql = withSalesFigures
+    ? `,
+    ledger AS (${buildProductSalesLedgerSql({ requestedIds: true, branchScoped, saleClauses })})`
+    : ''
+  const ledgerSelectSql = withSalesFigures
+    ? `,
            COALESCE(ledger.qty_sold, 0) AS qty_sold,
            COALESCE(ledger.revenue_usd, 0) AS revenue_usd,
            COALESCE(ledger.revenue_khr, 0) AS revenue_khr,
            COALESCE(ledger.cogs_usd, 0) AS cogs_usd,
            COALESCE(ledger.cogs_khr, 0) AS cogs_khr,
-           COALESCE(ledger.cogs_unknown_lines, 0) AS cogs_unknown_lines
+           COALESCE(ledger.cogs_unknown_lines, 0) AS cogs_unknown_lines,
+           COALESCE(ledger.store_discount_usd, 0) AS store_discount_usd,
+           COALESCE(ledger.store_discount_khr, 0) AS store_discount_khr,
+           COALESCE(ledger.membership_discount_usd, 0) AS membership_discount_usd,
+           COALESCE(ledger.membership_discount_khr, 0) AS membership_discount_khr`
+    : ''
+  const ledgerJoinSql = withSalesFigures ? 'LEFT JOIN ledger ON ledger.product_id = ids.product_id' : ''
+  const rows = await db.prepare(`
+    WITH requested_ids(product_id) AS (
+      SELECT DISTINCT CAST(value AS INTEGER)
+      FROM json_each(@productIdsJson)
+    )${ledgerCteSql}
+    SELECT ids.product_id,
+           ${stockQuantitySql} AS display_quantity,
+           ${stockValueSql('usd', stockQuantitySql)} AS stock_value_usd,
+           ${stockValueSql('khr', stockQuantitySql)} AS stock_value_khr,
+           ${stockValueUnknownSql(stockQuantitySql)} AS stock_value_unknown${ledgerSelectSql}
     FROM requested_ids ids
     JOIN products p ON p.id = ids.product_id
     ${stockJoinSql}
-    LEFT JOIN ledger ON ledger.product_id = ids.product_id
+    ${ledgerJoinSql}
   `).all<InventoryProductMetricRow>(params)
 
   const metricsById = new Map((rows || []).map((row) => [Number(row.product_id), row]))
   for (const item of items) {
     const metric = metricsById.get(Number(item.id))
     if (!metric) throw new Error(`Inventory metrics missing for returned product ${String(item.id)}`)
-    const revenueUsd = num(metric.revenue_usd)
-    const cogsUsd = num(metric.cogs_usd)
     Object.assign(item, {
       display_quantity: num(metric.display_quantity),
       stock_value_usd: metric.stock_value_usd == null ? null : num(metric.stock_value_usd),
       stock_value_khr: metric.stock_value_khr == null ? null : num(metric.stock_value_khr),
       stock_value_unknown: Number(metric.stock_value_unknown) === 1,
+    })
+    if (!withSalesFigures) continue
+    const revenueUsd = num(metric.revenue_usd)
+    const cogsUsd = num(metric.cogs_usd)
+    Object.assign(item, {
       cogs_unknown_lines: num(metric.cogs_unknown_lines),
+      store_discount_usd: num(metric.store_discount_usd),
+      store_discount_khr: num(metric.store_discount_khr),
+      membership_discount_usd: num(metric.membership_discount_usd),
+      membership_discount_khr: num(metric.membership_discount_khr),
       qty_sold: num(metric.qty_sold),
       revenue_usd: revenueUsd,
       revenue_khr: num(metric.revenue_khr),
@@ -743,7 +771,7 @@ async function searchProductsPayload(env: Env, query: Record<string, string>, se
   if (items.length) {
     await Promise.all([
       attachBatchCounts(db, items),
-      attachInventoryProductMetrics(db, items, query),
+      attachInventoryProductMetrics(db, items, query, query.salesFigures === SALES_FIGURES_ON),
     ])
   }
 
@@ -765,6 +793,27 @@ app.get('/products/search', async (c) => {
   } catch (error) {
     const stockGuard = productStockGuardError(error)
     if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
+    if (error instanceof RangeError) return c.json({ error: error.message }, 400)
+    throw error
+  }
+})
+
+const SALES_FIGURE_KEYS = ['qty_sold', 'revenue_usd', 'revenue_khr', 'cogs_usd', 'cogs_khr', 'cogs_unknown_lines', 'profit_usd',
+  'store_discount_usd', 'store_discount_khr', 'membership_discount_usd', 'membership_discount_khr'] as const
+
+// One product's sales figures, for the details window of a list that was read without them: the same ledger read as ?salesFigures=1, for this id, with the list's branch and date window.
+app.get('/products/:id/sales-figures', async (c) => {
+  const id = Number(c.req.param('id'))
+  if (!Number.isSafeInteger(id) || id <= 0) return c.json({ error: 'Invalid product id' }, 400)
+  const query = c.req.query()
+  try {
+    parseContinuousReadWindow(query)
+    const db = getDb(c.env)
+    if (!await db.prepare('SELECT id FROM products WHERE id = @id').get({ id })) return c.json({ error: 'Product not found' }, 404)
+    const row: Record<string, unknown> = { id }
+    await attachInventoryProductMetrics(db, [row], query, true)
+    return c.json({ id, ...Object.fromEntries(SALES_FIGURE_KEYS.map((key) => [key, row[key]])) })
+  } catch (error) {
     if (error instanceof RangeError) return c.json({ error: error.message }, 400)
     throw error
   }
@@ -922,86 +971,20 @@ app.get('/summary', async (c) => {
   return c.json(items)
 })
 
-// Sales-minus-returns financial join, scoped to a branch when the caller
-// filtered by one (mirrors appendInventoryProductFilters's own branch
-// scoping so the two join consistently on the same @branchId param).
-//
-// The arithmetic itself is lib/productSalesLedger.ts's -- this used to be a
-// fourth hand-copied copy of it. The join is exposed as `fin`, which carries
-// BOTH readings of the same population: net-of-returns (revenue_usd/cogs_usd),
-// and gross-of-returns (gross_revenue_usd/gross_cogs_usd) for the stat cards,
-// which the owner keeps gross with refunds reported separately (Z10).
-function buildInventoryFinancialJoinSql(branchScoped: boolean): string {
-  return `
-    LEFT JOIN (${buildProductSalesLedgerSql({ branchScoped })}) fin ON fin.product_id = p.id
-  `
-}
-
-// GET /stats -- previously ignored every filter param the Inventory page
-// sends (branchId, search, brand, stockState, groupState, initial) and
-// always returned an unfiltered, differently-shaped totals row, so the
-// stat cards never matched what the filtered product table below them
-// was showing (and didn't even use the field names
-// frontend/src/components/inventory/Inventory.tsx actually reads --
-// total_products/in_stock/low_stock/out_of_stock/net_sold_qty/revenue_usd/
-// cogs_usd/store_discount_usd/membership_discount_usd, confirmed by
-// reading that component). Ported from backend/src/routes/inventory.ts's
-// GET /stats + getFilteredInventoryStats, reusing this file's own
-// appendInventoryProductFilters (same filter logic /products/search
-// already applies) plus the financial join above. Always runs the same
-// query now -- with no filters applied it's equivalent to the old
-// unfiltered totals, just under the field names the frontend expects.
+// GET /stats -- the stock counts and stock value of the filtered product set
+// (the same filters /products/search applies). It carries no sales figures:
+// the stats strip's money comes from the sales kernel and the returns report.
 app.get('/stats', async (c) => {
   const query = c.req.query() as InventoryFilterQuery
   const lowStock = await loadLowStockConfig(c.env)
   const { where, joins, params, stockExpr } = appendInventoryProductFilters(query, lowStock)
   const joinSql = joins.join('\n')
   const whereSql = `WHERE ${where.join(' AND ')}`
-  const branchScoped = Number.isFinite(Number(params.branchId))
-  const financialJoinSql = buildInventoryFinancialJoinSql(branchScoped)
   const db = getDb(c.env)
 
-  // total_products/in_stock/low_stock/out_of_stock are family-aware (see
-  // familyStockStats.ts) so they agree with the family-grouped pagination
-  // total shown on the product list below these stat cards -- previously
-  // this counted every variant row (and group-header placeholder rows)
-  // individually, which overcounted vs. the listing whenever grouped
-  // products existed. net_sold_qty/revenue/cogs/discounts stay summed
-  // per-row (unchanged) since those are real per-variant transaction
-  // totals, not a "how many products" count.
-  const [familyStats, financialRow] = await Promise.all([
-    getFamilyStockStats({ db, lowStock, joinSql, whereSql, params, qtyExpr: stockExpr }),
-    db.prepare(`
-      SELECT
-        COALESCE(SUM(COALESCE(fin.qty_sold, 0)), 0) AS net_sold_qty,
-        COALESCE(SUM(COALESCE(fin.store_discount_usd, 0)), 0) AS store_discount_usd,
-        COALESCE(SUM(COALESCE(fin.store_discount_khr, 0)), 0) AS store_discount_khr,
-        COALESCE(SUM(COALESCE(fin.membership_discount_usd, 0)), 0) AS membership_discount_usd,
-        COALESCE(SUM(COALESCE(fin.membership_discount_khr, 0)), 0) AS membership_discount_khr,
-        -- Z10 (user, Aug 29 -- "follow dashboard, keeps them separate"):
-        -- Revenue and COGS are GROSS here (before refunds / returned COGS),
-        -- exactly like the Dashboard's salesAnalytics kernel (revenue_usd =
-        -- gross_sales - discounts; cost_usd = SUM(cost*qty), neither adjusted
-        -- for returns). Refunds stay in the Returns card (returnStats), so the
-        -- Branch "Revenue" now agrees with the Dashboard's for the same set of
-        -- sales instead of being quietly net-of-refunds. net_sold_qty keeps
-        -- its return subtraction -- it is a units metric, not revenue.
-        --
-        -- gross_* comes off the SAME ledger as the net columns the product
-        -- list shows, so "gross" and "net" are two readings of one population
-        -- rather than two hand-copied joins that can drift apart.
-        COALESCE(SUM(COALESCE(fin.gross_revenue_usd, 0)), 0) AS revenue_usd,
-        COALESCE(SUM(COALESCE(fin.gross_revenue_khr, 0)), 0) AS revenue_khr,
-        COALESCE(SUM(COALESCE(fin.gross_cogs_usd, 0)), 0) AS cogs_usd,
-        COALESCE(SUM(COALESCE(fin.gross_cogs_khr, 0)), 0) AS cogs_khr,
-        COALESCE(SUM(COALESCE(fin.cogs_unknown_lines, 0)), 0) AS cogs_unknown_lines
-      FROM products p
-      ${joinSql}
-      ${financialJoinSql}
-      ${whereSql}
-    `).get<Record<string, number>>(params),
-  ])
-  const row = financialRow || {}
+  // Family-aware (see familyStockStats.ts) so the counts agree with the
+  // family-grouped pagination total of the product list below the stat cards.
+  const familyStats = await getFamilyStockStats({ db, lowStock, joinSql, whereSql, params, qtyExpr: stockExpr })
 
   return c.json({
     item: {
@@ -1015,16 +998,6 @@ app.get('/stats', async (c) => {
       stock_value_khr: familyStats.stock_value_khr,
       stock_value_unknown_products: familyStats.stock_value_unknown_products,
       stock_value_unknown_quantity: familyStats.stock_value_unknown_quantity,
-      net_sold_qty: Number(row.net_sold_qty || 0),
-      store_discount_usd: Number(row.store_discount_usd || 0),
-      store_discount_khr: Number(row.store_discount_khr || 0),
-      membership_discount_usd: Number(row.membership_discount_usd || 0),
-      membership_discount_khr: Number(row.membership_discount_khr || 0),
-      revenue_usd: Number(row.revenue_usd || 0),
-      revenue_khr: Number(row.revenue_khr || 0),
-      cogs_usd: Number(row.cogs_usd || 0),
-      cogs_khr: Number(row.cogs_khr || 0),
-      cogs_unknown_lines: Number(row.cogs_unknown_lines || 0),
       // Back-compat aliases for the unfiltered shape above, so existing
       // callers reading product_count/low_stock_count/out_of_stock_count
       // keep working whether or not a filter was applied.

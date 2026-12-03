@@ -301,7 +301,7 @@ async function main() {
   const items = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map((id) => ({ id }))
   await attachInventoryProductMetrics(db, items, {
     branchId: '1', startDate: '2026-09-05', endDate: '2026-09-05',
-  })
+  }, true)
   const byId = new Map(items.map((item) => [Number(item.id), item]))
   const at = (id) => {
     const row = byId.get(id)
@@ -390,7 +390,7 @@ async function main() {
       ['2026-09-05T02:00:00Z', '2026-09-05T03:00:00Z', [0, 0]],
     ]) {
       const scoped = [{ id: 9 }]
-      await attachInventoryProductMetrics(db, scoped, { branchId: '1', createdFrom, createdTo })
+      await attachInventoryProductMetrics(db, scoped, { branchId: '1', createdFrom, createdTo }, true)
       assert.deepEqual([Number(scoped[0].revenue_usd), Number(scoped[0].qty_sold)], expected,
         'actual metric SQL includes the start and excludes the end for either stored timestamp format')
     }
@@ -492,8 +492,8 @@ async function main() {
 
   // ---- one implementation, not five ---------------------------------------
   const inventorySource = fs.readFileSync(path.join(srcRoot, 'routes/inventory.ts'), 'utf8')
-  assert.equal((inventorySource.match(/buildProductSalesLedgerSql\(/g) || []).length, 2,
-    'the stats financial join and the page metrics are the two surfaces that go through the one ledger builder')
+  assert.equal((inventorySource.match(/buildProductSalesLedgerSql\(/g) || []).length, 1,
+    'the page metrics are the one surface of the Inventory routes that goes through the ledger builder (GET /stats carries no sales figures)')
   assert.doesNotMatch(inventorySource, /return_to_stock = 1/,
     'the restock test is lib/returnsStock.ts\'s rule (RESTOCKED_RETURN_LINE), never a hand-written boolean')
   assert.doesNotMatch(inventorySource, /localDateAtOrAfter\('r\.created_at'\)/,

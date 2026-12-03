@@ -55,7 +55,10 @@ const ExportRangeDialog = lazyRetry(() => import('../shared/ExportRangeDialog'),
 
 import { buildMovementGroups, getMovementGroupPage, movementColorClass, movementColorClassForRecord, movementGroupHaystack, translateMovementType } from './movementGroups'
 import { buildStockHealthSegments } from './stockHealthSummary'
-import { buildInventoryProductsSearchParams } from './inventoryProductsQuery.ts'
+import { buildInventoryProductsSearchParams, buildInventorySalesFiguresScope } from './inventoryProductsQuery.ts'
+import { inventoryChooserColumns, inventoryColumnsFor, inventoryColumnsSurfaceKey, nextSalesFiguresState, salesFiguresWanted, visibleInventoryColumns } from './config/inventoryTableColumns.ts'
+import ColumnChooser from '../shared/ColumnChooser.tsx'
+import { useColumnPreferences } from '../shared/useColumnPreferences.ts'
 import StatsStrip, { statsPresetRange, type StatCardDef } from '../shared/StatsStrip.tsx'
 import StatsRangeRow from '../shared/StatsRangeRow.tsx'
 import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
@@ -716,10 +719,28 @@ export default function Inventory({ hostSection, onHostSectionChange, embedded =
   // value) is a "right now" fact and stays deliberately date-free -- so does
   // its scope key, and /api/inventory/stats takes no date params at all.
   const inventoryStatsScope = JSON.stringify([branchFilter, deferredSearch, searchMode, productSearchParamsKey])
+  // Sales figures (owner, 3 Dec 2026): the list asks for them only while a column that shows one is on.
+  // Once a page was read with them it keeps them until the page's own scope changes, so switching the
+  // last such column off costs no re-read and never swaps the rows under the table.
+  const inventoryColumnDefs = useMemo(() => inventoryColumnsFor({ canViewCosts }), [canViewCosts])
+  const columnPrefs = useColumnPreferences(inventoryColumnsSurfaceKey(user?.id), inventoryColumnDefs)
+  const inventoryColumns = useMemo(() => visibleInventoryColumns(inventoryColumnDefs, columnPrefs.isVisible), [inventoryColumnDefs, columnPrefs.isVisible])
+  const salesFiguresShown = salesFiguresWanted(inventoryColumns)
+  const salesFiguresRef = useRef({ base: '', on: false })
+  const salesFiguresBase = JSON.stringify([inventoryStatsScope, productsPage, productsPageSize, stripRange.startDate, stripRange.endDate, stripRange.startTime, stripRange.endTime])
+  salesFiguresRef.current = nextSalesFiguresState(salesFiguresRef.current, salesFiguresBase, salesFiguresShown)
+  const salesFigures = salesFiguresRef.current.on
+  // The date window only scopes the sales figures, so without them a window change is not a new read.
+  const salesRange = salesFigures ? stripRange : ({ startDate: '', endDate: '', startTime: '', endTime: '' } as typeof stripRange)
+  // The details window of a row read without figures asks for that one product under the window the list would send with them.
+  const detailSalesScope = useMemo(() => {
+    try { return buildInventorySalesFiguresScope(branchFilter, stripRange) } catch { return null }
+  }, [branchFilter, stripRange.startDate, stripRange.endDate, stripRange.startTime, stripRange.endTime])
+  const inventoryChooser = useMemo(() => inventoryChooserColumns(inventoryColumnDefs, (key) => t(key)), [inventoryColumnDefs, t])
   // The products page DOES carry the range: its Net sold / Revenue / COGS /
   // Profit columns are scoped by it server-side, so two different windows are
   // two different results and must not share one cached page (N10).
-  const productsScope = JSON.stringify([inventoryStatsScope, productsPage, productsPageSize, stripRange.startDate, stripRange.endDate, stripRange.startTime, stripRange.endTime])
+  const productsScope = JSON.stringify([inventoryStatsScope, productsPage, productsPageSize, salesFigures, salesRange.startDate, salesRange.endDate, salesRange.startTime, salesRange.endTime])
   const needsMovementData = inventorySection === 'movements' || (inventorySection === 'all' && tab === 'movements')
   const needsRfidData = inventorySection === 'rfid' || (inventorySection === 'all' && tab === 'rfid')
 
@@ -737,7 +758,8 @@ export default function Inventory({ hostSection, onHostSectionChange, embedded =
             searchMode,
             page: productsPage,
             pageSize: productsPageSize,
-            range: stripRange,
+            range: salesRange,
+            salesFigures,
           }),
           ...rankedSearchOverride(productSearchParamsKey),
         }),
@@ -766,11 +788,11 @@ export default function Inventory({ hostSection, onHostSectionChange, embedded =
     } finally {
       if (isTrackedRequestCurrent(productsRequestRef, requestId)) setProductsLoading(false)
     }
-  }, [branchFilter, deferredSearch, isActive, needsProductsData, productSearchParamsKey, productsPage, productsPageSize, productsScope, searchMode, stripRange.endDate, stripRange.startDate, stripRange.endTime, stripRange.startTime, tr])
+  }, [branchFilter, deferredSearch, isActive, needsProductsData, productSearchParamsKey, productsPage, productsPageSize, productsScope, salesFigures, salesRange.endDate, salesRange.startDate, salesRange.endTime, salesRange.startTime, searchMode, tr])
 
   useEffect(() => {
     setProductsPage(1)
-  }, [branchFilter, deferredSearch, searchMode, stripRange.endDate, stripRange.startDate, stripRange.endTime, stripRange.startTime])
+  }, [branchFilter, deferredSearch, searchMode, salesRange.endDate, salesRange.startDate, salesRange.endTime, salesRange.startTime])
 
   useEffect(() => {
     if (!isActive || !needsProductsData) {
@@ -2465,6 +2487,8 @@ ${inventoryFeesFormulaText}`,
               try { window.sessionStorage.setItem('bos:dashboard:products-focus', JSON.stringify({ search: product.name || product.barcode || product.sku || '' })) } catch { /* navigation still works without storage */ }
               navigateTo?.('products')
             }}
+            columns={inventoryColumns}
+            columnChooser={<ColumnChooser columns={inventoryChooser} isVisible={(key) => key === 'product' || columnPrefs.isVisible(key)} toggle={columnPrefs.toggle} reset={columnPrefs.reset} label={t('columns')} resetLabel={t('reset')} />}
             t={t}
           />
         </Suspense>
@@ -2667,6 +2691,7 @@ ${inventoryFeesFormulaText}`,
         <Suspense fallback={null}>
           <ProductDetailModal
             product={detailProduct}
+            salesScope={detailSalesScope}
             onClose={() => setDetailProduct(null)}
             onAdjust={canAdjustStock ? openAdjust : undefined}
             // with one active branch (or no shop/warehouse pair) there is nothing to transfer: no entry point

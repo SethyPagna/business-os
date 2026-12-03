@@ -164,21 +164,56 @@ async function main() {
     branchId: '1',
     startDate: '2026-09-05',
     endDate: '2026-09-05',
-  })
+  }, true)
+  const noDiscount = { store_discount_usd: 0, store_discount_khr: 0, membership_discount_usd: 0, membership_discount_khr: 0 }
   assert.deepEqual(firstPage.items[0], {
     id: 1, name: 'Serum', display_quantity: 5,
     stock_value_usd: 10, stock_value_khr: 40000,
     qty_sold: 6, revenue_usd: 60, revenue_khr: 240000,
     cogs_usd: 18, cogs_khr: 72000, profit_usd: 42, stock_value_unknown: false, cogs_unknown_lines: 0,
+    ...noDiscount,
   }, 'Branch A recognizes awaiting-payment revenue and cost, subtracts customer returns, and excludes cancelled/other-branch rows')
   assert.deepEqual(firstPage.items[1], {
     id: 2, name: 'Serum', display_quantity: 3,
     stock_value_usd: 12, stock_value_khr: 48000,
     qty_sold: 1, revenue_usd: 10, revenue_khr: 40000,
     cogs_usd: 4, cogs_khr: 16000, profit_usd: 6, stock_value_unknown: false, cogs_unknown_lines: 0,
+    ...noDiscount, store_discount_usd: 2, store_discount_khr: 8000,
   }, 'store discount is allocated from the sale snapshot and Branch B return does not leak into Branch A')
 
-  const metricQueries = trace.filter((entry) => entry.kind === 'all')
+  const firstPageTrace = trace.slice()
+  // The sales figures are computed only when asked (owner decision A104): the default page reads no ledger and carries none of the eleven keys.
+  const SALES_KEYS = ['qty_sold', 'revenue_usd', 'revenue_khr', 'cogs_usd', 'cogs_khr', 'cogs_unknown_lines', 'profit_usd',
+    'store_discount_usd', 'store_discount_khr', 'membership_discount_usd', 'membership_discount_khr']
+  const withFigures = [{ id: 1, name: 'Serum' }, { id: 2, name: 'Serum' }]
+  const withoutFigures = [{ id: 1, name: 'Serum' }, { id: 2, name: 'Serum' }]
+  const q = { branchId: '1', startDate: '2026-09-05', endDate: '2026-09-05' }
+  await attachInventoryProductMetrics(db, withFigures, q, true)
+  trace.length = 0
+  await attachInventoryProductMetrics(db, withoutFigures, q)
+  const defaultQueries = trace.filter((entry) => entry.kind === 'all')
+  assert.equal(defaultQueries.length, 1)
+  assert.doesNotMatch(defaultQueries[0].sql, /sale_items|returns|ledger/, 'the default page reads no sales ledger')
+  assert.deepEqual(Object.keys(defaultQueries[0].params).sort(), ['branchId', 'productIdsJson'], 'no date parameter is bound when the ledger is not read')
+  for (const [index, row] of withoutFigures.entries()) {
+    for (const key of SALES_KEYS) assert.equal(Object.hasOwn(row, key), false, `default row has no ${key}`)
+    const stripped = { ...withFigures[index] }
+    for (const key of SALES_KEYS) delete stripped[key]
+    assert.deepEqual(row, stripped, 'the default row is the figures row without exactly the sales keys')
+  }
+  assert.deepEqual(SALES_KEYS.filter((key) => Object.hasOwn(withFigures[0], key)), SALES_KEYS, 'every documented key is on a figures row')
+  for (const falsy of [false, undefined]) {
+    const row = [{ id: 1 }]
+    await attachInventoryProductMetrics(db, row, q, falsy)
+    assert.equal(Object.hasOwn(row[0], 'revenue_usd'), false)
+  }
+  const routeSource = fs.readFileSync(path.join(srcRoot, 'routes/inventory.ts'), 'utf8')
+  assert.match(routeSource, /const SALES_FIGURES_ON = '1'/)
+  assert.match(routeSource, /attachInventoryProductMetrics\(db, items, query, query\.salesFigures === SALES_FIGURES_ON\)/,
+    'only the literal 1 turns the figures on, and it is compared in code, never put into SQL')
+  assert.doesNotMatch(routeSource, /@salesFigures|\$\{[^}]*salesFigures[^}]*\}/)
+
+  const metricQueries = firstPageTrace.filter((entry) => entry.kind === 'all')
   assert.equal(metricQueries.length, 1, 'the whole returned page is enriched by one aggregate query, not N+1')
   assert.deepEqual(JSON.parse(metricQueries[0].params.productIdsJson), [1, 2])
   assert.match(metricQueries[0].sql, /requested_ids ids CROSS JOIN sale_items si INDEXED BY idx_sale_items_product_branch_sale_pg ON si\.product_id = ids\.product_id/)
@@ -192,7 +227,7 @@ async function main() {
   await attachInventoryProductMetrics(db, timed, {
     branchId: '1', startDate: '2026-09-05', endDate: '2026-09-05',
     createdFrom: '2026-09-05T02:00:00Z', createdTo: '2026-09-05 04:00:00',
-  })
+  }, true)
   assert.equal(timed[0].qty_sold, 4, 'continuous hours include the sale and its later refund on the sale basis, excluding early-morning sales')
   assert.equal(timed[0].revenue_usd, 40)
   assert.equal(timed[0].cogs_usd, 12)
@@ -206,11 +241,11 @@ async function main() {
   const inventorySource = fs.readFileSync(path.join(srcRoot, 'routes/inventory.ts'), 'utf8')
   assert.doesNotMatch(inventorySource, /NOT IN \('awaiting_payment', 'cancelled'\)/,
     'inventory row and sibling summary calculations must not exclude awaiting-payment sales')
-  assert.equal((inventorySource.match(/buildProductSalesLedgerSql\(/g) || []).length, 2,
-    'the page metrics and the stats financial join share ONE ledger, which is where the canonical recognition predicate lives')
+  assert.equal((inventorySource.match(/buildProductSalesLedgerSql\(/g) || []).length, 1,
+    'the page metrics are the only sales ledger of the Inventory routes (GET /stats carries none), which is where the canonical recognition predicate lives')
 
   const summaryStart = inventorySource.indexOf("app.get('/summary'")
-  const summarySource = inventorySource.slice(summaryStart, inventorySource.indexOf('// Sales-minus-returns financial join'))
+  const summarySource = inventorySource.slice(summaryStart, inventorySource.indexOf("app.get('/stats'"))
   assert.ok(summaryStart > 0 && summarySource.length > 500, 'the summary handler was found')
   assert.doesNotMatch(summarySource, /buildProductSalesLedgerSql|\bfin\b/,
     'GET /summary is the Supplier Return picker (stock, branch_stock and cost fields): it carries no all-time sales ledger')
@@ -228,12 +263,13 @@ async function main() {
   const branchB = [{ id: 1, name: 'Serum' }]
   await attachInventoryProductMetrics(db, branchB, {
     branchId: '2', startDate: '2026-09-05', endDate: '2026-09-05',
-  })
+  }, true)
   assert.deepEqual(branchB[0], {
     id: 1, name: 'Serum', display_quantity: 9,
     stock_value_usd: 18, stock_value_khr: 72000,
     qty_sold: 1, revenue_usd: 10, revenue_khr: 40000,
     cogs_usd: 3, cogs_khr: 12000, profit_usd: 7, stock_value_unknown: false, cogs_unknown_lines: 0,
+    ...noDiscount,
   }, 'Branch B receives only its own stock, sale, and return scope')
 
   // S5: a product whose cost is unknown holds units it cannot value. Its stock value is NULL (not 0) and flagged, so a

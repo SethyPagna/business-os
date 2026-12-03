@@ -84,7 +84,7 @@ function getEntries(ctx) {
     ['inventory/products/search default', `/api/inventory/products/search?${P}&sort=name_asc&include=branch_stock`], ['inventory/products/search text', `/api/inventory/products/search?${P}&query=balm`],
     ['inventory/bootstrap', '/api/inventory/bootstrap'], ['inventory/summary', '/api/inventory/summary'], ['inventory/stats', '/api/inventory/stats'],
     ['inventory/movements default', `/api/inventory/movements?${P}`], ['inventory/movements 30d', `/api/inventory/movements?${P}&${R(M, T)}`], ['inventory/movements search', `/api/inventory/movements?${P}&search=product`],
-    ['inventory/movements/:id/balance', '/api/inventory/movements/1/balance'], ['inventory/reasons', '/api/inventory/reasons'], ['inventory/reasons/impact', '/api/inventory/reasons/impact?reason=seed'],
+    ['inventory/movements/:id/balance', '/api/inventory/movements/1/balance'], ['inventory/products/:id/sales-figures (details window)', `/api/inventory/products/${PID}/sales-figures`],['inventory/reasons', '/api/inventory/reasons'], ['inventory/reasons/impact', '/api/inventory/reasons/impact?reason=seed'],
     ['inventory/tagged-lots', '/api/inventory/tagged-lots'], ['inventory/rfid/status', '/api/inventory/rfid/status'], ['inventory/rfid/tags/search', '/api/inventory/rfid/tags/search?q=x'],
     ['inventory/rfid/sessions/:id/review', '/api/inventory/rfid/sessions/1/review'], ['transfers', `/api/transfers?${P}`],
     // inventory checks. A shape with { without: ['ic_simple'] } uses the OLD query words (a date window, customerRanking, state=): ic_simple, which production runs with, refuses them with 400
@@ -282,6 +282,13 @@ function getEntries(ctx) {
     ['inventory/products/search default (inventory_seek ON)', `/api/inventory/products/search?${P}&sort=name_asc&include=branch_stock`, { switches: ['inventory_seek'] }],
     ['inventory/products/search text (inventory_seek ON)', `/api/inventory/products/search?${P}&query=balm`, { switches: ['inventory_seek'] }],
     ['inventory/bootstrap (inventory_seek ON)', '/api/inventory/bootstrap', { switches: ['inventory_seek'] }],
+    // F29 m1w: the same three requests with the optional sales columns asked for (salesFigures=1): the page's ledger read comes back.
+    ['inventory/products/search default (sales figures on)', `/api/inventory/products/search?${P}&sort=name_asc&include=branch_stock&salesFigures=1`],
+    ['inventory/products/search text (sales figures on)', `/api/inventory/products/search?${P}&query=balm&salesFigures=1`],
+    ['inventory/bootstrap (sales figures on)', '/api/inventory/bootstrap?salesFigures=1'],
+    ['inventory/products/search default (inventory_seek ON, sales figures on)', `/api/inventory/products/search?${P}&sort=name_asc&include=branch_stock&salesFigures=1`, { switches: ['inventory_seek'] }],
+    ['inventory/products/search text (inventory_seek ON, sales figures on)', `/api/inventory/products/search?${P}&query=balm&salesFigures=1`, { switches: ['inventory_seek'] }],
+    ['inventory/bootstrap (inventory_seek ON, sales figures on)', '/api/inventory/bootstrap?salesFigures=1', { switches: ['inventory_seek'] }],
     ['branches/:id/stock (inventory_seek ON)', '/api/branches/1/stock?page=1&pageSize=50', { switches: ['inventory_seek'] }],
   ]
 }
