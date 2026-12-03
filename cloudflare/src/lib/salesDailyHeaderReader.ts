@@ -1,6 +1,6 @@
 import type { Env } from '../index'
 import { recordAnalytics } from './analytics'
-import { businessToday } from './businessDateWindow'
+import { businessToday, localDateRangeClause } from './businessDateWindow'
 import { getDb } from './db'
 import { getPlanLimits } from './planTier'
 import { readSwitch } from './readSwitches'
@@ -9,6 +9,7 @@ import { getSalesDailyKernel } from './salesDailyKernel'
 import { COUNT_KEYS, foldStoredDays, storedTotals, type FoldedWindow } from './salesDailyPayload'
 import { SALES_DAILY_ROW_COLUMNS } from './salesDailyRows'
 import { salesDailyRowReadsOpen, salesDayRowsReadable } from './salesDailyRowStore'
+import { D1_MAX_BOUND_PARAMS } from './sqlBinding'
 import { SALES_DAILY_KERNEL_VERSION, SALES_DAILY_SWITCH, SalesDailyExactSum, exactToText, isSalesDailyDate, sumFractionTexts } from './salesDailyTotals'
 
 // The Sales screen's header strip (GET /api/sales/stats) read from the stored days (migration 0333) instead of the raw sales. It answers ONLY when it is certain and returns null otherwise,
@@ -31,9 +32,18 @@ const nulls = (used: number): string => Array.from({ length: W - used }, (_, ind
 const DAY_PART = `SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN ${salesDayRowsReadable('t.business_date')} THEN 1 ELSE 0 END AS a3,
   (SELECT value FROM system_flags WHERE key = 'data_epoch') AS a4, ${nulls(5)} FROM sales_daily_totals t WHERE t.business_date BETWEEN @from AND @to`
 
-/** The window's totals rows alone (state, generation, readable flag, epoch): the second look that proves no stored day moved while the live days were computed. */
-export function salesHeaderDaysStatement(from: string, to: string): { sql: string; params: Record<string, unknown> } {
-  return { sql: DAY_PART, params: { from, to } }
+const liveRunPart = (index: number): string => `SELECT 'f' AS k, ${index} AS a0, COUNT(*) AS a1, COALESCE(SUM(s.id), 0) AS a2, COALESCE(SUM(r.revision), 0) AS a3, ${nulls(4)}
+  FROM sales s LEFT JOIN sale_write_revisions r ON r.sale_id = s.id WHERE ${localDateRangeClause('s.created_at', `@liveFrom${index}`, `@liveTo${index}`)}`
+const liveRunParams = (liveRuns: string[][]): Record<string, unknown> => Object.fromEntries(liveRuns.flatMap((run, index) => [[`liveFrom${index}`, run[0]], [`liveTo${index}`, run[run.length - 1]]]))
+
+/** The window's totals rows (state, generation, readable flag, epoch) and any live runs' fingerprints: the second look that proves no stored day moved and no live sale was written while the live days were computed. */
+export function salesHeaderDaysStatement(from: string, to: string, liveRuns: string[][] = []): { sql: string; params: Record<string, unknown> } {
+  return { sql: [DAY_PART, ...liveRuns.map((_, index) => liveRunPart(index))].join(' UNION ALL '), params: { from, to, ...liveRunParams(liveRuns) } }
+}
+
+/** The live runs alone: for each run the number of its sales, their id sum and their write-revision sum. Two or more runs are separate snapshots; the same rows before and after the reads prove no write landed between them. */
+export function salesHeaderLiveStatement(liveRuns: string[][]): { sql: string; params: Record<string, unknown> } {
+  return { sql: liveRuns.map((_, index) => liveRunPart(index)).join(' UNION ALL '), params: liveRunParams(liveRuns) }
 }
 
 /** The days of the window with a totals row and, in the same snapshot, the sums of the readable past days (money, counters, remainders): ONE statement. */
@@ -47,6 +57,7 @@ export function salesHeaderStoredStatement(from: string, to: string, today: stri
 
 type Row = Record<string, unknown>
 const dayRowsOf = (rows: Row[]): string => JSON.stringify(rows.filter((row) => row.k === 'd').map((row) => [row.a0, row.a1, row.a2, row.a3, row.a4]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))))
+const liveRowsOf = (rows: Row[]): string => JSON.stringify(rows.filter((row) => row.k === 'f').map((row) => [row.a0, row.a1, row.a2, row.a3]).sort((a, b) => Number(a[0]) - Number(b[0])))
 const whole = (value: unknown): bigint => {
   if (typeof value !== 'string' || !/^-?\d+$/.test(value)) throw new RangeError('stored_sum_unreadable')
   return BigInt(value)
@@ -124,13 +135,16 @@ export async function readStoredSalesHeaderTotals(env: Env, window: HeaderWindow
     const days = [...liveDays].sort()
     if (days.length === dayCount(from, to)) return fallback('all-live', days.length)
     const runs = runsOf(days)
-    if (3 + runs.length * limits.salesDailyKernelQueriesPerDay > limits.d1QueriesPerInvocation) return fallback('calls', days.length)
+    const lookRuns = runs.length > 1 ? runs : []
+    if ((lookRuns.length ? 4 : 3) + runs.length * limits.salesDailyKernelQueriesPerDay > limits.d1QueriesPerInvocation || 2 + lookRuns.length * 2 > D1_MAX_BOUND_PARAMS) return fallback('calls', days.length)
     const stored = storedSums(first)
+    const look = lookRuns.length ? salesHeaderLiveStatement(lookRuns) : null
+    const liveBefore = look ? await db.prepare(look.sql).all<Row>(look.params) : []
     const buckets: ReportExactBucket[] = []
     for (const run of runs) buckets.push(await readSalesHeaderExactBucket(env, { startDate: run[0], endDate: run[run.length - 1] }))
-    const check = salesHeaderDaysStatement(from, to)
+    const check = salesHeaderDaysStatement(from, to, lookRuns)
     const second = await db.prepare(check.sql).all<Row>(check.params)
-    if (dayRowsOf(second) !== dayRowsOf(first)) return fallback('moved', days.length)
+    if (dayRowsOf(second) !== dayRowsOf(first) || liveRowsOf(second) !== liveRowsOf(liveBefore)) return fallback('moved', days.length)
     const merged: FoldedWindow = {
       ...foldStoredDays([]),
       money: Object.fromEntries(REPORT_EXACT_KEYS.map((key) => [key, sumFractionTexts([stored.money[key], ...buckets.map((bucket) => exactToText(bucket.money[key]))])])),

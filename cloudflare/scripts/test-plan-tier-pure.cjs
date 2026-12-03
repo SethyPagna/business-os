@@ -252,7 +252,7 @@ const FREE = {
   salesDailyReconcileOlderDaysPerRun: 10,
   salesDailyLiveDirtyDaysMax: 6,
   dailyReportDefaultDays: 31,
-  dailyReportMaxDays: 366,
+  dailyReportMaxDays: 62,
   salesDailyReconcileMinIntervalSeconds: 72000,
   salesDailyAlertListedDays: 3,
   salesDailyRebuildMaxDays: 1000,
