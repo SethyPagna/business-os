@@ -1234,7 +1234,8 @@ export default function Inventory({ hostSection, onHostSectionChange, embedded =
       } catch (_) {}
     }
     setDetailProduct({
-      id: productId || movement?.id,
+      // A movement with no product keeps id 0: the card reads lots and sales figures by this id, and the movement's own id names another product.
+      id: productId,
       name: movement?.product_name || t('product') || 'Product',
       stock_quantity: Number(movement?.quantity || 0),
       unit: movement?.unit || '',

@@ -176,6 +176,19 @@ try {
   assert.deepEqual(calls.map((call) => call.scope.endDate), ['2026-11-30', '2026-12-31'])
   await moved.unmount()
   console.log('PASS a different date window is a different read')
+
+  // 8. A card with no product id (a stock movement whose product is gone) reads nothing, and the card built from a movement never borrows the movement's own id.
+  calls.length = 0
+  const orphan = await mount(admin, listRow({ id: 0 }))
+  await orphan.settle()
+  assert.equal(calls.length, 0, 'no read without a product id')
+  assert.ok(!orphan.text().includes('Net Sold'), 'no figures block for a card with no product')
+  await orphan.unmount()
+  const inventorySource = fs.readFileSync(new URL('../src/components/inventory/Inventory.tsx', import.meta.url), 'utf8')
+  const fallback = inventorySource.slice(inventorySource.indexOf('const openMovementProductDetail'), inventorySource.indexOf('const transferErrorMessage'))
+  assert.match(fallback, /setDetailProduct\(\{\s*(?:\/\/[^\n]*\n\s*)*id: productId,/, 'the movement-built card carries the product id or 0')
+  assert.doesNotMatch(fallback, /id:[^\n]*movement\??\.id/, 'never the movement id as a product id')
+  console.log('PASS a card with no product id reads nothing, and a movement never lends its id')
 } finally {
   await harness.close()
 }
