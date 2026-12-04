@@ -217,6 +217,11 @@ export function readInventoryCheckOverlay<T>(params: { branchId: number | string
   return apiFetch('GET', appendQuery(`${base}/overlay`, buildQueryString({ branchId: params.branchId, ids: params.ids.join(','), ...(params.lots ? { lots: 1 } : {}), ...(params.summary === false ? { summary: 0 } : {}) })), undefined, undefined, { signal })
 }
 
+/** The optional sales columns: the figures of one page's products at one branch over `days`. Asked only while a sales column is shown; answers 404 from a Worker that predates it. */
+export function readInventoryCheckSalesFigures<T>(params: { branchId: number | string; days: number; ids: string }, signal?: AbortSignal): Promise<T> {
+  return apiFetch('GET', appendQuery(`${base}/sales-figures`, buildQueryString({ branchId: params.branchId, days: params.days, ids: params.ids })), undefined, undefined, { signal })
+}
+
 /** ic_lot_counts: ONE product's batches at ONE branch, read only when its count popover opens (never for a page of rows). Answers 404 while the switch is OFF. */
 export function readInventoryCheckLots(params: { productId: number | string; branchId: number | string }, signal?: AbortSignal): Promise<InventoryCheckLotsAnswer> {
   return apiFetch('GET', appendQuery(`${base}/lots`, buildQueryString({ productId: params.productId, branchId: params.branchId })), undefined, undefined, { signal })
