@@ -8337,6 +8337,7 @@
   "inventory_check_error_release_forbidden": "មានតែអ្នកដែលបានទទួលយកកិច្ចការនេះ ឬអ្នកដែលអាចចាត់កិច្ចការ ទើបអាចប្រគល់វិញបាន។",
   "inventory_check_error_session_final": "ការរាប់នេះបានបញ្ចប់ហើយ មិនអាចបើកឡើងវិញបានទេ។",
   "inventory_check_col_profit": "ចំណេញ",
+  "inventory_check_col_net_sold": "បានលក់សុទ្ធ",
   "inventory_check_sales_days_short": "{days}ថ្ងៃ",
   "inventory_check_sales_period_30": "៣០ ថ្ងៃចុងក្រោយ",
   "inventory_check_sales_period_90": "៩០ ថ្ងៃចុងក្រោយ",
