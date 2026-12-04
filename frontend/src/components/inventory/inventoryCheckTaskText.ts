@@ -16,6 +16,12 @@ export function filterScopeText(t: Translator, query: string, filters: Partial<I
 }
 
 /** The row's name: its title when it has one, else "dd/mm/yyyy · what it holds", built in the viewer's language (like a count session's name). */
+/** The short id a task is known by: T-12. Empty for a task the Worker has not numbered. */
+export function taskNumberText(task: { task_no?: number | null }): string {
+  const number = task.task_no
+  return typeof number === 'number' && Number.isSafeInteger(number) && number > 0 ? `T-${number}` : ''
+}
+
 export function taskName(t: Translator, task: Pick<InventoryCheckTask, 'title' | 'issued_at' | 'selection' | 'total'>): string {
   if (task.title && task.title.trim()) return task.title.trim()
   const selection = task.selection

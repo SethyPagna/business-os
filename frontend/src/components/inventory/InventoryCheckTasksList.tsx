@@ -9,7 +9,7 @@ import FilterMenu, { type FilterSection } from '../shared/FilterMenu.tsx'
 import InfoHint from '../shared/InfoHint.tsx'
 import SoleBranchLabel from '../shared/SoleBranchLabel.tsx'
 import { ProgressRing, SessionStatusChip } from './InventoryCheckSessionsList.tsx'
-import { pickerText, progressOrAllText, removedText, reopenedText, taskName } from './inventoryCheckTaskText.ts'
+import { pickerText, progressOrAllText, removedText, reopenedText, taskName, taskNumberText } from './inventoryCheckTaskText.ts'
 
 type Translator = (key: string) => string | null | undefined
 const label = (t: Translator, key: string, fallback: string) => { const value = t(key); return value && value !== key ? value : fallback }
@@ -92,6 +92,7 @@ export default function InventoryCheckTasksList({ board, t, canWork, busy, onOpe
         <div data-task-open className="flex min-h-10 w-full min-w-0 cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 py-2 text-left text-xs xl:flex-nowrap"
           onClick={() => onOpen(task)}>
           <SessionStatusChip status={task.status} t={t} />
+          {taskNumberText(task) ? <span data-task-no className="shrink-0 rounded-full bg-gray-100 px-1.5 text-[11px] font-semibold tabular-nums text-gray-700 dark:bg-zinc-800 dark:text-gray-200">{taskNumberText(task)}</span> : null}
           <button type="button" data-task-name title={name} className="flex min-h-11 min-w-0 flex-1 items-center border-0 bg-transparent p-0 text-left text-inherit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"><span className="block min-w-0 flex-1 truncate font-semibold leading-relaxed">{name}</span></button>
           <span className="ml-auto xl:order-last xl:ml-0 xl:flex xl:w-40 xl:shrink-0 xl:justify-end"><TaskActions task={task} t={t} busy={busy} canWork={canWork} onPickup={() => onPickup(task)} onRelease={() => onRelease(task)} onClose={() => onClose(task)} /></span>
           <div className="flex min-w-0 basis-full flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-relaxed text-gray-600 xl:contents xl:text-xs dark:text-gray-300">

@@ -86,6 +86,14 @@ export type InventoryCheckSession = {
 /** One count task of a branch's board (contract docs/contracts/inventory-check-tasks-20261119.md, section 3.1). `issued_by` is left out for a viewer who may not see staff identity. */
 export type InventoryCheckTask = {
   id: string
+  /** The running number the task is known by (shown as T-<n>); absent from a Worker that does not number tasks yet. */
+  task_no?: number
+  /** Waiting: every countable product is counted and an approver has not decided (the task is still open). Absent from an older Worker. */
+  approval_state?: 'waiting' | 'approved' | null
+  waiting_at?: string | null
+  approved_by?: string | null
+  approved_at?: string | null
+  can_approve?: boolean
   branch_id: number
   title: string
   status: 'open' | 'closed'
