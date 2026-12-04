@@ -117,7 +117,7 @@ function createInvApp({ mount, seed, users = USERS, sourceEdits = {} }) {
     await Promise.all(waits)
     let json = null
     try { json = JSON.parse(text) } catch { /* not JSON */ }
-    return { status: response.status, json, text }
+    return { status: response.status, json, text, headers: response.headers }
   }
 
   function setSwitch(name, value) {

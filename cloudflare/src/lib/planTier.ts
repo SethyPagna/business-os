@@ -447,6 +447,8 @@ export type PlanLimits = {
   // routes/inventoryChecks.ts GET /overlay: the most product ids ONE overlay request reads count entries, pending marks and last movements for (a window is
   // a page plus the prefetch pages after it). Above it the request is refused 400, so the statements stay bounded by a number the client was told.
   inventoryOverlayMaxRows: number
+  // routes/inventoryChecks.ts GET /sales-figures: the most product ids ONE request reads the optional sales columns for (a page of the list); above it the request is refused 400. The ledger read is one statement over a json id list.
+  inventoryCheckSalesFigureMaxIds: number
 
   // lib/inventoryCheckSessions.ts createInventoryCheckLotSubmission (INV-B S5; behind the read switch `ic_lot_counts`): the most received-date lines ONE count submission
   // carries across all its products (a branch-total line counts as one). Above it the submission is refused 400 `inventory_check_too_many_lines`. The number is sent to the page
@@ -640,6 +642,7 @@ const PAID_LIMITS: PlanLimits = deepFreeze({
   expenseReportFoldUnboundedWindows: true,
   productListLotsPerRow: 50,
   inventoryOverlayMaxRows: 300,
+  inventoryCheckSalesFigureMaxIds: 100,
   inventoryCheckLotLinesPerSubmission: 1_600,
   inventoryCheckProductsPerSubmission: 500,
   inventoryCheckLotLinesPerProduct: 100,
@@ -736,6 +739,7 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   expenseReportFoldUnboundedWindows: false,
   productListLotsPerRow: 20,
   inventoryOverlayMaxRows: 150,
+  inventoryCheckSalesFigureMaxIds: 100,
   inventoryCheckLotLinesPerSubmission: 400,
   inventoryCheckProductsPerSubmission: 40,
   inventoryCheckLotLinesPerProduct: 50,

@@ -235,6 +235,9 @@ function getEntries(ctx) {
     ['inventory-checks/list wired low stock', `/api/inventory-checks/list?branchId=1&stockState=low_stock&page=1&pageSize=50`, { switches: ['ic_wired'] }], ['inventory-checks/list wired text one letter', `/api/inventory-checks/list?branchId=1&query=m&page=1&pageSize=50`, { switches: ['ic_wired'] }],
     ['inventory-checks/overlay wired window of 150', `/api/inventory-checks/overlay?branchId=1&lots=1&ids=${Array.from({ length: 150 }, (_, n) => 1000 + n).join(',')}`, { switches: ['ic_wired'] }],
     ['inventory-checks/overlay wired window of 150 without lots', `/api/inventory-checks/overlay?branchId=1&ids=${Array.from({ length: 150 }, (_, n) => 1000 + n).join(',')}`, { switches: ['ic_wired'] }],
+    // The optional sales columns of the list: one ledger read for the products of the page on screen (lib/inventoryCheckSalesFigures.ts).
+    ['inventory-checks/sales-figures wired 20 ids 30 days', `/api/inventory-checks/sales-figures?branchId=1&days=30&ids=${Array.from({ length: 20 }, (_, n) => 1000 + n).join(',')}`, { switches: ['ic_wired'] }],
+    ['inventory-checks/sales-figures wired 100 ids 365 days', `/api/inventory-checks/sales-figures?branchId=1&days=365&ids=${Array.from({ length: 100 }, (_, n) => 1000 + n).join(',')}`, { switches: ['ic_wired'] }],
     // ic_lot_counts: the count popover reads ONE product's batches at ONE branch when it opens (lib/inventoryCheckLots.ts); never a page of them.
     ['inventory-checks/lots one product at a branch', `/api/inventory-checks/lots?productId=1000&branchId=1`, { switches: ['ic_lot_counts'] }],
     // INV-A S7: the shared ranked scope (switch catalog_ranked_scope, with ic_wired for the Inventory list). The harness runs every GET with the Cache API answering nothing, so these are the FIRST-read

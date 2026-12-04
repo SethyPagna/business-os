@@ -1,0 +1,30 @@
+{
+ "inventory-checks-sales-figures-wired-20-ids-30-days": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "56d37f474aa6",
+   "SELECT p.id FROM products p WHERE p.id IN (SELECT CAST(value AS INTEGER) FROM json_each(?1)) AND (+p.is_active"
+  ],
+  [
+   "8625ee1f291c",
+   "WITH requested_ids(product_id) AS ( SELECT DISTINCT CAST(value AS INTEGER) FROM json_each(?1) ), ledger AS ( S"
+  ]
+ ],
+ "inventory-checks-sales-figures-wired-100-ids-365-days": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "56d37f474aa6",
+   "SELECT p.id FROM products p WHERE p.id IN (SELECT CAST(value AS INTEGER) FROM json_each(?1)) AND (+p.is_active"
+  ],
+  [
+   "8625ee1f291c",
+   "WITH requested_ids(product_id) AS ( SELECT DISTINCT CAST(value AS INTEGER) FROM json_each(?1) ), ledger AS ( S"
+  ]
+ ]
+}
