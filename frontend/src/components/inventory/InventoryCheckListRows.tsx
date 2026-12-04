@@ -32,6 +32,7 @@ import StockQty from './StockQty.tsx'
 import { rowClickOpens } from './inventoryCheckRowClick.ts'
 import { dayLabel } from './inventoryCheckDays.ts'
 import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
+import { SALES_COLUMNS, type SalesColumnKey, type SalesDays } from './config/inventoryCheckSalesColumns.ts'
 
 /** What a person has entered on one row of the list but not yet submitted. `checked`: the count was filled from Now by the row's check button. */
 export type ListDraft = { selected: boolean; count: string; checked: boolean; note: string; /** Counts typed per received date (ic_lot_counts); the row's count is their sum. */ lots?: LotDraft; /** The stocked received dates the row listed when a date was last typed on it (so Submit can check, on any page, that none was left out). */ stocked?: readonly StockedDate[] }
@@ -60,14 +61,22 @@ export function listColumns(flags: ListFlags): ListField[] {
   return fields
 }
 
-const CELL_BOX: Record<ListField, string> = {
+const CELL_BOX: Record<ListField | SalesColumnKey, string> = {
   now: 'lg:order-2 lg:w-24', status: 'lg:order-3 lg:w-28', counted: 'lg:order-4 lg:w-16', count: 'lg:order-5 lg:w-20', last: 'lg:order-6 lg:w-40',
+  netSold: 'lg:order-[7] lg:w-20', revenue: 'lg:order-[8] lg:w-24', cogs: 'lg:order-[9] lg:w-24', profit: 'lg:order-[10] lg:w-24',
 }
-const WIDE_FIELDS: ReadonlySet<ListField> = new Set(['last'])
+
+/** The optional sales columns (the Columns control): the ones on, the period of their figures, and the text of one cell (a dash until loaded). */
+export type ListSales = { columns: readonly SalesColumnKey[]; days: SalesDays; /** The business days the figures cover, from the answer; named in the heading's tooltip. */ range?: { from: string; to: string } | null; text: (product: InventoryCheckProduct, key: SalesColumnKey) => string }
+const salesHeading = (key: SalesColumnKey, days: SalesDays, tr: (key: string, fallback: string) => string): string => {
+  const column = SALES_COLUMNS.find(candidate => candidate.key === key)
+  return `${tr(column?.label ?? key, column?.fallback ?? key)} · ${tr('inventory_check_sales_days_short', '{days}d').replace('{days}', String(days))}`
+}
+const WIDE_FIELDS: ReadonlySet<ListField | SalesColumnKey> = new Set<ListField | SalesColumnKey>(['last'])
 const NAME_BOX = 'lg:order-1 lg:min-w-0 lg:flex-1'
 /** Text read beside its figure on a phone; from 1024px the column header carries it and only screen readers keep it. */
 const BELOW_SHEET_ONLY = 'sr-only max-lg:not-sr-only'
-function cellClass(field: ListField, placeholder = false): string {
+function cellClass(field: ListField | SalesColumnKey, placeholder = false): string {
   const show = WIDE_FIELDS.has(field) ? (placeholder ? 'hidden lg:hidden xl:block' : 'lg:hidden xl:block') : placeholder ? 'hidden lg:block' : ''
   return `lg:shrink-0 ${field === 'count' ? 'lg:text-center' : 'lg:text-right'} lg:tabular-nums ${CELL_BOX[field]} ${show}`
 }
@@ -82,12 +91,13 @@ function fieldLabel(field: ListField, tr: (key: string, fallback: string) => str
 }
 
 /** The column titles of the list, pinned with the controls. Draws nothing below 1024px. */
-export function InventoryCheckListHeader({ t, className = '', ...flags }: ListFlags & { t: InventoryCheckTranslator; className?: string }) {
+export function InventoryCheckListHeader({ t, className = '', sales, ...flags }: ListFlags & { t: InventoryCheckTranslator; className?: string; sales?: Pick<ListSales, 'columns' | 'days' | 'range'> }) {
   const tr = makeTr(t)
   return <div aria-hidden="true" data-inventory-check-sheet-header className={`hidden min-w-0 items-end gap-x-2 border-b border-l-2 border-b-gray-200 border-l-transparent pb-1 pl-2 pr-1 text-[11px] font-semibold leading-relaxed text-gray-500 lg:flex dark:border-b-gray-700 ${className}`}>
     <span className="w-10 shrink-0" />
     <span className={`${NAME_BOX} text-left`}>{tr('product', 'Product')}</span>
     {listColumns(flags).map(field => <span key={field} className={cellClass(field)}>{fieldLabel(field, tr)}</span>)}
+    {sales?.columns.map(key => <span key={key} data-sales-heading={key} title={sales.range ? `${sales.range.from} – ${sales.range.to}` : undefined} className={cellClass(key)}>{salesHeading(key, sales.days, tr)}</span>)}
   </div>
 }
 
@@ -158,6 +168,8 @@ export type InventoryCheckListRowsProps = {
   onClear?: (product: InventoryCheckProduct) => void
   /** Full stock adjusters: a Set button beside a typed batch count that differs from stock. Resolves the batch's quantity afterwards (set, or the figure found when stock had moved), null when nothing changed. */
   onLotSet?: (product: InventoryCheckProduct, row: InventoryCheckLotRow, value: string) => Promise<number | null>
+  /** The optional sales columns that are on. Absent: none is drawn. */
+  sales?: ListSales
   /** Issue mode (picking products for a count task): countable rows get a tick before the image. The ids ticked are the page's own, so they survive paging. */
   picks?: ReadonlySet<number>
   onPick?: (product: InventoryCheckProduct) => void
@@ -189,7 +201,7 @@ function statusIconOf(kind: RowStatusKind): { Icon: typeof Check; tone: string }
   }
 }
 
-function ListRow({ product, draft, adornment, refusal, columns, countable, copy, scanHit, onAdvance, selecting, locked = false, canViewStock, canViewCounts, priceText, promotionRules, exchangeRate = 4100, costText, onOpenCost, t, onOpenProduct, picks, onPick, onCount, onNote, onCountEntered, lotCounts = false, loadLots, onLotCount, onLotSet, onMatches, onDiffers, onClear }: RowProps) {
+function ListRow({ product, draft, adornment, refusal, columns, sales, countable, copy, scanHit, onAdvance, selecting, locked = false, canViewStock, canViewCounts, priceText, promotionRules, exchangeRate = 4100, costText, onOpenCost, t, onOpenProduct, picks, onPick, onCount, onNote, onCountEntered, lotCounts = false, loadLots, onLotCount, onLotSet, onMatches, onDiffers, onClear }: RowProps) {
   const tr = makeTr(t)
   const id = String(product.id)
   const counting = selecting && countable
@@ -208,10 +220,10 @@ function ListRow({ product, draft, adornment, refusal, columns, countable, copy,
   const nowText = stockKnown ? String(product.quantity) : ''
   const countLabel = `${tr('inventory_check_count', 'Count')}: ${product.name}`
   const unknownStock = <span className="inline-flex items-center">—<InfoHint text={tr('inventory_check_stock_unknown_hint', 'Stock is not known for this product right now.')} label={tr('inventory_check_stock_unknown_hint', 'Stock is not known for this product right now.')} className="ml-0.5" triggerClassName="inline-flex h-4 w-4 items-center justify-center rounded-full text-slate-400" /></span>
-  const named = (field: ListField, text = fieldLabel(field, tr)) => <span className={BELOW_SHEET_ONLY}>{text}</span>
+  const named = (field: ListField | SalesColumnKey, text: string = fieldLabel(field as ListField, tr)) => <span className={BELOW_SHEET_ONLY}>{text}</span>
   const statusRef = useRef<HTMLButtonElement | null>(null)
 
-  const facts: Array<[ListField, ReactNode]> = []
+  const facts: Array<[ListField | SalesColumnKey, ReactNode]> = []
   if (wants('now')) {
     const unit = finiteQuantity(product.quantity) ? String(product.unit ?? '').trim() : ''
     facts.push(['now', <span>{named('now')} {finiteQuantity(product.quantity) ? <StockQty qty={product.quantity} product={product} className="font-semibold tabular-nums" /> : unknownStock}{unit ? <>{' '}<span className="text-gray-500 dark:text-gray-400">{unit}</span></> : null}{finiteQuantity(product.damaged_quantity) && product.damaged_quantity > 0 ? <>{' '}<span data-damaged className="inline-flex items-center rounded-full bg-amber-50 px-1.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-200" title={`${tr('inventory_check_held', 'Held')}: ${product.damaged_quantity}`}>{tr('inventory_check_held', 'Held')} {product.damaged_quantity}</span></> : null}</span>])
@@ -224,6 +236,11 @@ function ListRow({ product, draft, adornment, refusal, columns, countable, copy,
     const who = product.check_by ? `@${product.check_by}` : ''
     const when = product.check_at ? fmtDateTime24(product.check_at) : ''
     facts.push(['last', who || when ? <span title={[who, when].filter(Boolean).join(' · ')}><span className={BELOW_SHEET_ONLY}>{tr('inventory_check_last_checked', 'Last checked')} </span>{[who, when].filter(Boolean).join(' · ')}</span> : null])
+  }
+  // A family heading carries no figure: its members need not all be on this page, so any sum here could be short.
+  if (sales) for (const key of sales.columns) {
+    const heading = salesHeading(key, sales.days, tr)
+    facts.push([key, product.is_group ? null : <span data-sales-cell={key} title={sales.range ? `${sales.range.from} – ${sales.range.to}` : undefined}>{named(key, heading)} {sales.text(product, key)}</span>])
   }
 
   // The one status icon: what was recorded, or what the unsubmitted draft will be. With a date beside it (the day of the count session the status came from; the full date and time in the tooltip).

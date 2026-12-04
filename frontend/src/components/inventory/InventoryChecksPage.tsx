@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import ArrowLeft from 'lucide-react/dist/esm/icons/arrow-left.js'
 import ClipboardPlus from 'lucide-react/dist/esm/icons/clipboard-plus.js'
 import Eye from 'lucide-react/dist/esm/icons/eye.js'
@@ -25,6 +25,11 @@ import { isDraftAuthorityCurrent } from '../../utils/draftAuthority.ts'
 import { useFrozenDraftAuthority } from '../../utils/useFrozenDraftAuthority.ts'
 import { getDirtyWork, registerDirtyWork } from '../../utils/dirtyWork.ts'
 import { fmtDateOnly, fmtDateTime24 } from '../../utils/formatters.ts'
+import { useColumnPreferences } from '../shared/useColumnPreferences.ts'
+import { SALES_COLUMNS, salesChooserColumns, salesColumnsFor, salesColumnsSurfaceKey, shownSalesColumns, readSalesDays, writeSalesDays, type SalesColumn, type SalesDays } from './config/inventoryCheckSalesColumns.ts'
+import { salesCellText, salesIdsOf } from './inventoryCheckSalesFigures.ts'
+import { useInventorySalesFigures } from './useInventorySalesFigures.ts'
+import InventoryCheckSalesControls from './InventoryCheckSalesControls.tsx'
 import { isExactBarcodeHit } from '../../utils/scanExactHit.ts'
 import { foldNativeDigits } from '../../utils/searchMatch.ts'
 import { useSavedStockReasons } from '../../utils/useSavedStockReasons.ts'
@@ -32,7 +37,7 @@ import { useIsCompactViewport } from '../../utils/useViewport.ts'
 import type { InventoryCheckListStatus, InventoryCheckLotRow, InventoryCheckObservation, InventoryCheckPatch, InventoryCheckProduct } from '../../types/inventoryChecks.ts'
 import InventoryCheckControls, { countActiveFilters, type InventoryCheckFilters } from './InventoryCheckControls.tsx'
 import InventoryCheckRows, { InventoryCheckSheetHeader, type InventoryCheckFocusRequest } from './InventoryCheckRows.tsx'
-import InventoryCheckListRows, { InventoryCheckIssueBar, InventoryCheckListHeader, InventoryCheckSelectionBar, type ListDraft } from './InventoryCheckListRows.tsx'
+import InventoryCheckListRows, { InventoryCheckIssueBar, InventoryCheckListHeader, InventoryCheckSelectionBar, type ListDraft, type ListSales } from './InventoryCheckListRows.tsx'
 import InventoryCheckTasksList, { TaskActions, TasksHeader, TasksReadError } from './InventoryCheckTasksList.tsx'
 import { inventoryCheckTasksOff, useInventoryCheckTasks } from './useInventoryCheckTasks.ts'
 import { filterScopeText, openTasksLimitText, pickerText, progressOrAllText, taskRefusalSentence, taskReview, taskScopeOf } from './inventoryCheckTaskText.ts'
@@ -812,8 +817,16 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
 
   // ---- The list counts by itself: pick products, type a count in each row, Submit once ----
   const listMode = fresh && !sessionId && section !== 'sessions' && !taskBoard && !!data?.simple
+  // Optional sales columns (all off by default): the figures are asked for the products of this page only, and only while one is on.
+  const salesAllowed = useMemo(() => access.fields.sales ? salesColumnsFor({ canViewCosts: access.fields.cost }) : [], [access.fields.sales, access.fields.cost])
+  const salesPrefs = useColumnPreferences(salesColumnsSurfaceKey(user?.id), SALES_COLUMNS as SalesColumn[])
+  const [salesDays, setSalesDaysState] = useState<SalesDays>(() => readSalesDays(user?.id))
+  const setSalesDays = (days: SalesDays) => { setSalesDaysState(days); writeSalesDays(user?.id, days) }
+  const salesShown = listMode ? shownSalesColumns(salesAllowed, salesPrefs.isVisible) : []
+  const salesFigures = useInventorySalesFigures({ shown: salesShown, branchId: filters.branchId, days: salesDays, ids: salesIdsOf(listMode ? visibleProducts : []) })
+  const sales: ListSales | undefined = salesShown.length ? { columns: salesShown.map(column => column.key), days: salesDays, range: salesFigures.range, text: (product, key) => salesCellText(salesFigures.figureOf(product.id), key, priceText) } : undefined
   // Issue mode needs the wired list at one branch and the right to issue.
-  const issuingNow = issuing && listMode && access.canIssueTasks && !!branchId && data?.wired === true
+  const issuingNow =issuing && listMode && access.canIssueTasks && !!branchId && data?.wired === true
   const grouping = listMode ? data?.grouping : undefined
   // Counting a task is open to anyone the server lets count it (picked up or not); the plain list needs only the count grant. Issue mode hides the count controls (typed counts are kept).
   // Counts belong to one branch (they are kept per branch on this device), so none can be typed until a branch is chosen: a shop with one active branch has it chosen at open, a shop with several asks first.
@@ -1191,12 +1204,12 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   const listRowProps = { products: visibleProducts, drafts, selecting, rowRefusals, locked: busy || !!submitAttempt.current, ...(issuingNow ? { picks, onPick: togglePick } : {}), canViewStock: access.fields.stock, canViewCounts,
     ...(access.fields.price ? { priceText, promotionRules: data?.promotionRules, exchangeRate } : {}),
     // Cost only for a viewer canViewAcquisitionCosts allows (fields.cost); the Worker sends the cost keys to nobody else either.
-    ...(access.fields.cost ? { costText: priceText, onOpenCost: setCostFor } : {}), focusRequest, onCountEntered: onCommitted, t, onOpenProduct: setDetail, ...draftHandlers,
+    ...(access.fields.cost ? { costText: priceText, onOpenCost: setCostFor } : {}), focusRequest, onCountEntered: onCommitted, t, onOpenProduct: setDetail, ...draftHandlers, ...(sales ? { sales } : {}),
     ...(lotCountsOn && branchId ? { lotCounts: true, loadLots, onLotSet: directSetOn ? setLotFromRow : undefined } : {}) }
   const canCheckRows = fresh && canEdit && session?.status === 'open' && canWriteToServer && !lifecycleAttempt.current
   // One column header for the whole list, pinned with the controls: the rows below line up under it from 1024px.
   const sheetHeader = fresh && visibleProducts.length && section !== 'sessions' && !taskBoard
-    ? listMode ? <InventoryCheckListHeader selecting={selecting} canViewStock={access.fields.stock} canViewCounts={canViewCounts} t={t} />
+    ? listMode ? <InventoryCheckListHeader selecting={selecting} canViewStock={access.fields.stock} canViewCounts={canViewCounts} sales={sales} t={t} />
       : <InventoryCheckSheetHeader canCheck={canCheckRows} inSession={!!sessionId} canViewStock={access.fields.stock} canViewCounts={canViewCounts} t={t} /> : null
 
   // Fix stock and the Sales link (ic_fix_stock) sit in the product's detail: Fix stock for someone who may adjust stock, the link for someone who may read sales.
@@ -1434,6 +1447,8 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
                     inSession={!!sessionId} showStateFilter={statusFilter} limited={facetsLimited} wired={wiredNow} groupings={!sessionId && fresh ? data?.capabilities?.groupings : undefined}
                     branches={branches} brands={data?.facets?.brands ?? wiredFacets?.brands} categories={data?.facets?.categories ?? wiredFacets?.categories} t={t} />
                 </fieldset>
+                {listMode && filters.branchId && salesAllowed.length ? <InventoryCheckSalesControls columns={salesChooserColumns(salesAllowed, t)} isVisible={salesPrefs.isVisible} toggle={salesPrefs.toggle} reset={salesPrefs.reset}
+                  showing={salesShown.length > 0} days={salesDays} onDays={setSalesDays} failed={salesFigures.failed && !salesFigures.denied} onRetry={salesFigures.retry} t={tr} /> : null}
                 {contextBar}
               </div>
               {issuingNow ? <>

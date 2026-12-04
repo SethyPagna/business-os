@@ -8335,5 +8335,11 @@
   "inventory_check_error_issue_required": "អ្នកគ្មានសិទ្ធិចាត់កិច្ចការរាប់ទេ។",
   "inventory_check_error_tasks_required": "អ្នកគ្មានសិទ្ធិទទួលយក ឬរាប់កិច្ចការទេ។",
   "inventory_check_error_release_forbidden": "មានតែអ្នកដែលបានទទួលយកកិច្ចការនេះ ឬអ្នកដែលអាចចាត់កិច្ចការ ទើបអាចប្រគល់វិញបាន។",
-  "inventory_check_error_session_final": "ការរាប់នេះបានបញ្ចប់ហើយ មិនអាចបើកឡើងវិញបានទេ។"
+  "inventory_check_error_session_final": "ការរាប់នេះបានបញ្ចប់ហើយ មិនអាចបើកឡើងវិញបានទេ។",
+  "inventory_check_col_profit": "ចំណេញ",
+  "inventory_check_sales_days_short": "{days}ថ្ងៃ",
+  "inventory_check_sales_period_30": "៣០ ថ្ងៃចុងក្រោយ",
+  "inventory_check_sales_period_90": "៩០ ថ្ងៃចុងក្រោយ",
+  "inventory_check_sales_period_365": "៣៦៥ ថ្ងៃចុងក្រោយ",
+  "inventory_check_sales_failed": "មិនអាចផ្ទុកតួលេខលក់បានទេ។"
 }
