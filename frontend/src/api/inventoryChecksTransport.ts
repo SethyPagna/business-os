@@ -99,7 +99,7 @@ export type InventoryCheckTask = {
   status: 'open' | 'closed'
   revision: number
   issued_at: string
-  issued_by?: string
+  issued_by?: string | null
   closed_at: string | null
   total: number
   done: number
@@ -121,7 +121,9 @@ export type InventoryCheckTasksAnswer = {
   branchId: number
   version: string
   items: InventoryCheckTask[]
-  capabilities: { issue: boolean; work: boolean; maxProducts: number; maxOpenTasks: number }
+  /** Closed tasks come by page (newest closed first); absent from an older Worker, which sends its few latest. */
+  closed?: { page: number; pageSize: number; more: boolean }
+  capabilities: { issue: boolean; work: boolean; approve?: boolean; maxProducts: number; maxOpenTasks: number }
 }
 /** What an issue names: the ids the admin chose, or the list's own filters (resolved by the Worker). */
 export type InventoryCheckTaskScope = { productIds: number[] } | { filters: Record<string, string> }
@@ -295,8 +297,27 @@ export function changeInventoryCheckSession(scope: InventoryCheckWriteScope, act
 }
 
 /** The branch's count tasks: every open one, then the latest closed ones. 404 while the list switch is off (the page then shows no Tasks). */
-export function readInventoryCheckTasks(branchId: string | number, signal?: AbortSignal): Promise<InventoryCheckTasksAnswer> {
-  return apiFetch('GET', appendQuery(`${base}/tasks`, buildQueryString({ branchId })), undefined, undefined, { signal })
+export function readInventoryCheckTasks(branchId: string | number, signal?: AbortSignal, closedPage = 1): Promise<InventoryCheckTasksAnswer> {
+  return apiFetch('GET', appendQuery(`${base}/tasks`, buildQueryString({ branchId, ...(closedPage > 1 ? { closedPage } : {}) })), undefined, undefined, { signal })
+}
+
+/** One event of a task's history (details read). `reason` only on a reopen. */
+export type InventoryCheckTaskEvent = { at: string; code: 'issued' | 'picked_up' | 'handed_back' | 'reopened' | 'waiting_for_approval' | 'approved' | 'closed'; by: string | null; reason?: string }
+/** A product whose newest count differs from the branch stock now; sent only to a viewer who may see stock. */
+export type InventoryCheckStockDifference = { product_id: number; name: string; counted: number; stock_now: number }
+export type InventoryCheckTaskDetails = {
+  task: InventoryCheckTask
+  issued: { by: string | null; at: string }
+  picked_up: { by: string | null; at: string } | null
+  approval: { state: 'waiting' | 'approved' | null; waiting_at: string | null; approved_by: string | null; approved_at: string | null }
+  closed: { at: string; how: 'hand' | 'approval' | 'auto' | 'unknown'; by: string | null } | null
+  events: InventoryCheckTaskEvent[]
+  stock_differences: InventoryCheckStockDifference[] | null
+  can_approve: boolean
+}
+/** One task's details: never part of the cached board. */
+export function readInventoryCheckTaskDetails(taskId: string, signal?: AbortSignal): Promise<InventoryCheckTaskDetails> {
+  return apiFetch('GET', `${base}/tasks/${encodeURIComponent(taskId)}`, undefined, undefined, { signal })
 }
 
 const taskPath = (id: string) => `${base}/tasks/${encodeURIComponent(id)}`
@@ -313,6 +334,11 @@ export function pickupInventoryCheckTask(scope: InventoryCheckWriteScope, taskId
 
 export function releaseInventoryCheckTask(scope: InventoryCheckWriteScope, taskId: string, requestId: string): Promise<{ item: InventoryCheckSession; receipt: InventoryCheckReceipt; released: boolean }> {
   return write(scope, `${taskPath(taskId)}/release`, 'POST', { requestId })
+}
+
+/** Approve a task that waits for approval: it closes; no stock moves. */
+export function approveInventoryCheckTask(scope: InventoryCheckWriteScope, taskId: string, requestId: string): Promise<{ item: InventoryCheckTask; approved: true; replayed?: boolean }> {
+  return write(scope, `${taskPath(taskId)}/approve`, 'POST', { requestId })
 }
 
 /** Close a task by hand: the existing close, with the task's own revision from the board. It needs no selected session. */

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { closeInventoryCheckTask, issueInventoryCheckTask, pickupInventoryCheckTask, readInventoryCheckTasks, releaseInventoryCheckTask, type InventoryCheckTask, type InventoryCheckTaskScope, type InventoryCheckTasksAnswer, type InventoryCheckWriteScope } from '../../api/inventoryChecksTransport.ts'
+import { approveInventoryCheckTask, closeInventoryCheckTask, issueInventoryCheckTask, pickupInventoryCheckTask, readInventoryCheckTasks, releaseInventoryCheckTask, type InventoryCheckTask, type InventoryCheckTaskScope, type InventoryCheckTasksAnswer, type InventoryCheckWriteScope } from '../../api/inventoryChecksTransport.ts'
 import { createClientRequestId } from '../../api/requestIds.ts'
 import type { ConfirmRequest } from '../shared/useConfirmDialog.tsx'
 import { taskRefusalSentence, type TaskReview } from './inventoryCheckTaskText.ts'
@@ -168,5 +168,10 @@ export function useInventoryCheckTasks(args: Args) {
     if (outcome.kind === 'done' || (outcome.kind === 'refused' && outcome.code !== 'offline')) void refresh()
     return outcome
   }
-  return { board, loading, failed, refusal, off, handedBack, busy, retrying, refresh, issue, pickup, release, close }
+  async function approve(task: InventoryCheckTask, review: TaskReview): Promise<TaskOutcome> {
+    const outcome = await perform(`approve:${task.id}`, review, undefined, attempt => approveInventoryCheckTask(args.writeScope, task.id, attempt.requestId))
+    if (outcome.kind === 'done' || (outcome.kind === 'refused' && outcome.code !== 'offline')) void refresh()
+    return outcome
+  }
+  return { board, loading, failed, refusal, off, handedBack, busy, retrying, refresh, issue, pickup, release, close, approve }
 }

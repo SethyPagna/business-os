@@ -8342,5 +8342,18 @@
   "inventory_check_sales_period_30": "Last 30 days",
   "inventory_check_sales_period_90": "Last 90 days",
   "inventory_check_sales_period_365": "Last 365 days",
-  "inventory_check_sales_failed": "Sales figures not loaded."
+  "inventory_check_sales_failed": "Sales figures not loaded.",
+  "inventory_check_task_waiting": "Waiting for approval",
+  "inventory_check_task_approve": "Approve",
+  "inventory_check_task_approve_review_title": "Approve this task?",
+  "inventory_check_task_approve_note": "Approving closes the task. Stock does not change.",
+  "inventory_check_task_approved": "Task approved",
+  "inventory_check_task_set_title": "Set stock to these counts?",
+  "inventory_check_task_set_message": "Products: {count}. The task stays approved if you do not.",
+  "inventory_check_task_set_more": "and {count} more",
+  "inventory_check_task_set_done": "Stock set for {count} products",
+  "inventory_check_task_set_partial": "Stock set for {done} products. {failed} not set.",
+  "inventory_check_task_set_unread": "Could not check which stock differs. Set it from Inventory.",
+  "inventory_check_task_done_waiting": "All counted. Waiting for approval.",
+  "inventory_check_error_task_not_waiting": "This task is not waiting for approval. Reload and try again."
 }

@@ -8342,5 +8342,18 @@
   "inventory_check_sales_period_30": "៣០ ថ្ងៃចុងក្រោយ",
   "inventory_check_sales_period_90": "៩០ ថ្ងៃចុងក្រោយ",
   "inventory_check_sales_period_365": "៣៦៥ ថ្ងៃចុងក្រោយ",
-  "inventory_check_sales_failed": "មិនអាចផ្ទុកតួលេខលក់បានទេ។"
+  "inventory_check_task_waiting": "រង់ចាំការអនុម័ត",
+  "inventory_check_task_approve": "អនុម័ត",
+  "inventory_check_task_approve_review_title": "អនុម័តកិច្ចការនេះ?",
+  "inventory_check_task_approve_note": "ការអនុម័តនឹងបិទកិច្ចការ។ ស្តុកមិនប្តូរទេ។",
+  "inventory_check_task_approved": "បានអនុម័តកិច្ចការ",
+  "inventory_check_task_set_title": "កំណត់ស្តុកតាមចំនួនរាប់ទាំងនេះ?",
+  "inventory_check_task_set_message": "ផលិតផល៖ {count}។ បើមិនកំណត់ កិច្ចការនៅតែបានអនុម័ត។",
+  "inventory_check_task_set_more": "និង {count} ទៀត",
+  "inventory_check_task_set_done": "បានកំណត់ស្តុក {count} ផលិតផល",
+  "inventory_check_task_set_partial": "បានកំណត់ស្តុក {done} ផលិតផល។ {failed} មិនបានកំណត់។",
+  "inventory_check_task_set_unread": "មិនអាចពិនិត្យថាស្តុកណាខុសគ្នាទេ។ សូមកំណត់ពីស្តុក។",
+  "inventory_check_task_done_waiting": "បានរាប់ទាំងអស់។ រង់ចាំការអនុម័ត។",
+  "inventory_check_error_task_not_waiting": "កិច្ចការនេះមិនកំពុងរង់ចាំការអនុម័តទេ។ សូមផ្ទុកឡើងវិញ។",
+  "inventory_check_sales_failed":"មិនអាចផ្ទុកតួលេខលក់បានទេ។"
 }
