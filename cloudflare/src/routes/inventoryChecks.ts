@@ -21,6 +21,7 @@ import { parseOverlayIds, readInventoryOverlay } from '../lib/inventoryCheckOver
 import { availableGroupings, buildGroupingBlock, type GroupingBlock } from '../lib/inventoryCheckGrouping'
 import type { FamilyGroupTotals } from '../lib/familyPagination'
 import { readInventoryCheckLots } from '../lib/inventoryCheckLots'
+import { parseSalesFiguresQuery, readSalesFigures } from '../lib/inventoryCheckSalesFigures'
 import { getActionTier } from '../lib/permissions'
 import { attachLotRows, readProductSearchList } from './products'
 import { approvalsAvailable, createInventoryCheckLotSubmission, createInventoryCheckSession, createInventoryCheckSubmission, lotLinesAvailable, getInventoryCheckSession, inventoryCheckDigest, inventoryCheckSessionHistory,
@@ -229,6 +230,16 @@ app.get('/list', async c => {
   if (!task) throw new InventoryCheckSessionError(404, 'inventory_check_task_not_found')
   if (query.branchId !== String(task.branchId)) throw new InventoryCheckQueryError(400, 'inventory_check_invalid_query', 'branchId')
   return c.json(await readListPage(c, query, { task: { ...task, id: taskId } }))
+})
+// The optional sales columns of the list (A104, A105): one read for the products of the page on screen, over the one ledger read of the old list (attachInventoryProductMetrics). Cost keys need the cost grant.
+app.get('/sales-figures', async c => {
+  if (!await readSwitch(c.env, 'ic_wired')) return notWired(c)
+  singleValued(c)
+  const access = getInventoryCheckAccess(c.get('user'))
+  if (!access.canView) throw new InventoryCheckQueryError(403, 'inventory_check_view_required', '')
+  if (!access.fields.sales) throw new InventoryCheckQueryError(403, 'inventory_check_field_hidden', 'sales')
+  const request = parseSalesFiguresQuery(c.req.query(), getPlanLimits(c.env).inventoryCheckSalesFigureMaxIds)
+  return c.json(await readSalesFigures(getDb(c.env), request, access.fields.cost))
 })
 app.get('/overlay', async c => {
   if (!await readSwitch(c.env, 'ic_wired')) return notWired(c)
