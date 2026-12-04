@@ -826,7 +826,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   const salesFigures = useInventorySalesFigures({ shown: salesShown, branchId: filters.branchId, days: salesDays, ids: salesIdsOf(listMode ? visibleProducts : []) })
   const sales: ListSales | undefined = salesShown.length ? { columns: salesShown.map(column => column.key), days: salesDays, range: salesFigures.range, text: (product, key) => salesCellText(salesFigures.figureOf(product.id), key, priceText) } : undefined
   // Issue mode needs the wired list at one branch and the right to issue.
-  const issuingNow =issuing && listMode && access.canIssueTasks && !!branchId && data?.wired === true
+  const issuingNow = issuing && listMode && access.canIssueTasks && !!branchId && data?.wired === true
   const grouping = listMode ? data?.grouping : undefined
   // Counting a task is open to anyone the server lets count it (picked up or not); the plain list needs only the count grant. Issue mode hides the count controls (typed counts are kept).
   // Counts belong to one branch (they are kept per branch on this device), so none can be typed until a branch is chosen: a shop with one active branch has it chosen at open, a shop with several asks first.
