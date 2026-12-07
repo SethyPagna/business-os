@@ -70,9 +70,12 @@ world.language = 'en'; world.user = viewerUser('neither'); world.board = boardFo
 for (const anchor of ['tasks', 'issues']) {
   open(anchor)
   const surface = await world.mount()
-  assert.equal(surface.findAll(node => node.tagName === 'BUTTON' && node.textContent === pack('en').inventory_check_tasks).length, 0, `neither (#${anchor}): no Tasks chip`)
-  assert.equal(surface.button(pack('en').inventory).getAttribute('aria-pressed'), 'true', `neither (#${anchor}): the link lands on Inventory`)
-  assert.equal(world.count('tasks'), 0, `neither (#${anchor}): the board is never read`)
+  // Owner rule of 4 Dec 2026 (D2): every account that can view the page sees the board; every action flag the Worker sends is false for it.
+  assert.equal(surface.findAll(node => node.tagName === 'BUTTON' && node.textContent === pack('en').inventory_check_tasks).length, 1, `view-only (#${anchor}): the Tasks chip is there`)
+  assert.equal(surface.button(pack('en').inventory_check_tasks).getAttribute('aria-pressed'), 'true', `view-only (#${anchor}): the link lands on Tasks`)
+  assert.ok(world.count('tasks') >= 1, `view-only (#${anchor}): the board is read`)
+  assert.ok(surface.findAll(node => node.getAttribute('data-inventory-check-task') !== null).length >= 5, `view-only (#${anchor}): the tasks are listed`)
+  assert.equal(surface.findAll(node => node.getAttribute('data-task-action') !== null || node.getAttribute('data-task-issue') !== null).length, 0, `view-only (#${anchor}): no action is offered`)
   await surface.unmount()
 }
 

@@ -38,6 +38,7 @@ import type { InventoryCheckListStatus, InventoryCheckLotRow, InventoryCheckObse
 import InventoryCheckControls, { countActiveFilters, type InventoryCheckFilters } from './InventoryCheckControls.tsx'
 import InventoryCheckRows, { InventoryCheckSheetHeader, type InventoryCheckFocusRequest } from './InventoryCheckRows.tsx'
 import InventoryCheckListRows, { InventoryCheckIssueBar, InventoryCheckListHeader, InventoryCheckSelectionBar, type ListDraft, type ListSales } from './InventoryCheckListRows.tsx'
+import InventoryCheckTasksPager from './InventoryCheckTasksPager.tsx'
 import InventoryCheckTasksList, { TaskActions, TasksHeader, TasksReadError, WaitingChip } from './InventoryCheckTasksList.tsx'
 import { inventoryCheckTasksOff, useInventoryCheckTasks } from './useInventoryCheckTasks.ts'
 import { filterScopeText, openTasksLimitText, pickerText, progressOrAllText, taskNumberText, taskSubmitOutcome, taskRefusalSentence, taskReview, taskScopeOf } from './inventoryCheckTaskText.ts'
@@ -273,7 +274,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   const unknownSaveText = (cause: unknown): string => { const key = unknownSaveKey(cause); return tr(key, unknownSaveFallback(key)) }
   const compact = useIsCompactViewport()
   // Tasks: for someone who may pick them up or issue them, and until this tab learned the list switch is off (GET /tasks answered 404).
-  const tasksAllowed = (access.canWorkTasks || access.canIssueTasks) && !inventoryCheckTasksOff(boundary)
+  const tasksAllowed = access.canView &&!inventoryCheckTasksOff(boundary)
   const [section, setSection] = useHubSection<Section>('inventory', () => 'products', ['products', 'sessions', ...(tasksAllowed ? ['tasks'] : [])], navigateTo)
   const taskBoard = section === 'tasks' && !taskId
   const taskView = section === 'tasks' && !!taskId
@@ -1511,8 +1512,8 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
           <p role="status" className="text-xs leading-relaxed text-gray-600 dark:text-gray-300">{tr('inventory_check_count_blocked_branch', 'Choose a branch first.')}</p>
           {branches.length > 1 ? <ChipRail label={t('branch')}>{branches.map(branch => <RailChip key={branch.id} selected={false} onClick={() => onSelect({ branchId: String(branch.id), sessionId: '', knownBranches: branches })}>{branch.name}</RailChip>)}</ChipRail> : null}
         </div>
-          : tasks.board ? <InventoryCheckTasksList board={tasks.board} t={t} deviceCounts={draftCountOfTask}canWork={access.canWorkTasks} busy={tasks.busy}
-            onOpen={task => onSelect({ branchId, sessionId: '', taskId: task.id })} onPickup={task => { void pickupTask(task) }} onRelease={task => { void releaseTask(task) }} onClose={task => { void closeTask(task) }} onApprove={task => { void approveTask(task) }} />
+          : tasks.board ? <><InventoryCheckTasksList board={tasks.board} t={t} deviceCounts={draftCountOfTask} canWork={access.canWorkTasks} busy={tasks.busy}
+            onOpen={task => onSelect({ branchId, sessionId: '', taskId: task.id })} onPickup={task => { void pickupTask(task) }} onRelease={task => { void releaseTask(task) }} onClose={task => { void closeTask(task) }} onApprove={task => { void approveTask(task) }} /><InventoryCheckTasksPager board={tasks.board} t={t} onPage={tasks.setClosedPage} /></>
             : tasks.failed || tasks.off || tasks.refusal ? null : <ListSkeleton loadingText={t('loading')} />)
           : section === 'sessions' ? (fresh && sessions?.items.length ? <InventoryCheckSessionsList items={sessions.items} t={t} onOpen={item => {
             // A pickup holds no items: its row opens the task it is for, never a session sheet.

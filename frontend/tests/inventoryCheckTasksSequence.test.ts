@@ -45,7 +45,25 @@ const tenMinutes = async () => {
   try { await act(async () => { await advanceSourceTimers(10 * 60 * 1000, clock) }); await surface.settle() } finally { clock.restore() }
 }
 world.reset(); await tenMinutes()
-assert.equal(routes(), '', 'ten minutes with the board shown: zero requests')
+// Owner rule of 4 Dec (D2) replaced "nothing polls": the open board asks again every 30 s, board reads only, nothing else.
+assert.ok(world.count('tasks') >= 18 && world.count('tasks') <= 21, `ten minutes with the board shown: one board read per 30 s, got ${world.count('tasks')}`)
+assert.equal(new Set(routes().split(',')).size, 1, 'and no other request')
+{ // an unchanged board version redraws nothing; a new version draws the new rows
+  world.fixedVersion = 'v-same'; await foreground(surface)
+  world.board.find(row => row.id === 't1')!.title = 'Changed on the Worker'; world.reset(); await tenMinutes()
+  assert.ok(world.count('tasks') >= 18); assert.ok(!taskRowOf(surface, 't1').textContent.includes('Changed on the Worker'), 'same version: the rows are kept as they are')
+  world.fixedVersion = 'v-new'; await tenMinutes()
+  assert.ok(taskRowOf(surface, 't1').textContent.includes('Changed on the Worker'), 'a new version draws the new rows'); world.fixedVersion = null
+}
+{ // closed tasks come by page: Next reads page 2 of the closed tasks, Previous goes back; one page holding all draws no pager
+  assert.equal(surface.findAll(node => node.getAttribute('data-tasks-pager') !== null).length, 0, 'one page: no pager')
+  world.closedPages = 2; await foreground(surface); world.reset()
+  await surface.click(surface.find(node => node.getAttribute('data-tasks-next') !== null, 'Next'))
+  assert.equal(world.calls.at(-1)?.params.closedPage, 2, 'Next asks the Worker for closed page 2')
+  assert.equal(surface.find(node => node.getAttribute('data-tasks-next') !== null, 'Next').hasAttribute('disabled'), true, 'no page after the last')
+  await surface.click(surface.find(node => node.getAttribute('data-tasks-prev') !== null, 'Previous'))
+  assert.equal(world.calls.at(-1)?.params.closedPage, 1, 'Previous goes back to page 1'); world.closedPages = 1; await foreground(surface)
+}
 // a pickup answered 409 "mine: true" opens the task I already hold: ONE board read (the view reads it when it opens), not two
 world.taskProducts.set('t2', [6, 8]); world.board.push(task('t2', { total: 2, can_pickup: true }))
 await foreground(surface); world.reset()
@@ -53,15 +71,16 @@ world.failures.pickup = Object.assign(new Error('mine'), { status: 409, code: 'i
 await surface.click(actionIn(surface, taskRowOf(surface, 't2'), 'pickup')!); await confirm(surface, words.inventory_check_task_pickup)
 assert.deepEqual(routes().split(',').sort(), ['list', 'overlay', 'pickup', 'tasks'], 'pickup answered mine: the pickup, the list, the overlay and ONE board read')
 world.reset(); await tenMinutes()
-assert.equal(routes(), '', 'ten minutes in a task view: zero requests')
+assert.ok(world.count('tasks') >= 18 && world.count('tasks') <= 21, `ten minutes in a task view: board reads only, got ${world.count('tasks')}`)
+assert.equal(new Set(routes().split(',')).size, 1, 'and no other request')
 await surface.unmount()
 await world.harness.close()
 
 // The proof has teeth: a poll written as setTimeout, or as setInterval, planted in the board hook is caught by the same ten minutes.
 const AFTER = 'useEffect(() => { if (enabled) void refresh() }, [enabled, refresh])'
 const planted = {
-  setTimeout: `${AFTER}\n  useEffect(() => { if (!enabled) return; let timer: ReturnType<typeof setTimeout>; const loop = () => { void refresh(); timer = setTimeout(loop, 30000) }; timer = setTimeout(loop, 30000); return () => clearTimeout(timer) }, [enabled, refresh])`,
-  setInterval: `${AFTER}\n  useEffect(() => { if (!enabled) return; const timer = setInterval(() => { void refresh() }, 30000); return () => clearInterval(timer) }, [enabled, refresh])`,
+  setTimeout: `${AFTER}\n  useEffect(() => { if (!enabled) return; let timer: ReturnType<typeof setTimeout>; const loop = () => { void refresh(); timer = setTimeout(loop, 2000) }; timer = setTimeout(loop, 2000); return () => clearTimeout(timer) }, [enabled, refresh])`,
+  setInterval: `${AFTER}\n  useEffect(() => { if (!enabled) return; const timer = setInterval(() => { void refresh() }, 2000); return () => clearInterval(timer) }, [enabled, refresh])`,
 }
 for (const [kind, code] of Object.entries(planted)) {
   const bad = await createTasksWorld({ mutateSource: (key, source) => key.endsWith('useInventoryCheckTasks.ts') ? (source.includes(AFTER) ? source.replace(AFTER, code) : (() => { throw new Error('the planted poll found no anchor') })()) : source })
@@ -70,7 +89,7 @@ for (const [kind, code] of Object.entries(planted)) {
   bad.reset()
   const clock = installSteppedClock()
   try { await act(async () => { await advanceSourceTimers(10 * 60 * 1000, clock) }); await board.settle() } finally { clock.restore() }
-  assert.ok(bad.count('tasks') >= 15, `a ${kind} poll every 30 seconds is caught: ${bad.count('tasks')} board reads in ten minutes`)
+  assert.ok(bad.count('tasks') > 40, `a ${kind} poll every 2 seconds on top of the 30-second refresh is caught: ${bad.count('tasks')} board reads in ten minutes`)
   await board.unmount(); await bad.harness.close()
 }
-console.log('inventoryCheckTasksSequence passed: the request count of every task action, and no polling (ten minutes of fake timers; a planted setTimeout and setInterval poll both fail it)')
+console.log('inventoryCheckTasksSequence passed: the request count of every task action, and one board read per 30 s while the board is open (ten minutes of fake timers; a planted extra setTimeout or setInterval poll fails the bound)')

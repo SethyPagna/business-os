@@ -8323,6 +8323,7 @@
   "inventory_check_task_set_failed": "{count} not set.",
   "inventory_check_task_line_moved": "Stock changed: count again",
   "inventory_check_task_line_failed": "Not set",
+  "inventory_check_tasks_closed_pages": "Closed tasks",
   "inventory_check_stock_now": "Stock now {n}",
   "inventory_check_count_is_right": "Count is right",
   "inventory_check_confirm_moved": "Nothing was submitted. Stock changed since you counted: confirm or change the count.",
@@ -8365,5 +8366,6 @@
   "inventory_check_task_set_unread": "Could not check which stock differs. Set it from Inventory.",
   "inventory_check_task_done_closed": "All counted. The task is closed.",
   "inventory_check_task_done_waiting":"All counted. Waiting for approval.",
-  "inventory_check_error_task_not_waiting": "This task is not waiting for approval. Reload and try again."
+  "inventory_check_error_task_waiting": "This task is waiting for approval. Only an approver can close it.",
+  "inventory_check_error_task_not_waiting":"This task is not waiting for approval. Reload and try again."
 }
