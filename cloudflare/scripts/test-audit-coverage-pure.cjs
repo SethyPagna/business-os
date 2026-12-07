@@ -98,8 +98,8 @@ ok(/INSERT INTO inventory_check_events\(session_id,product_id,actor_id,actor_nam
   'Inventory audit stores actor, request identity, before/after and result in its dedicated event ledger')
 const taskIssue = inventoryWriter.split('async function createTaskSession(')[1]?.split('/** A task of the actor')[0] || ''
 ok(taskIssue.includes('eventStatement(actor, {') && taskIssue.includes('await commit(db, principal, actor,') && inventoryWriter.includes('if (options.task) return createTaskSession('), 'issuing a task commits its own create event in the same atomic commit')
-ok((inventoryWriter.match(/eventStatement\(actor, \{/g) || []).length === 7 && (inventoryWriter.match(/await commit\(db, principal, actor,/g) || []).length === 8,
-  'all eight Inventory mutation writers (the five, the task issue, the pickup and the approval, whose close event is written by taskCloseEventSql) include their event in the atomic commit')
+ok((inventoryWriter.match(/eventStatement\(actor, \{/g) || []).length === 8 && (inventoryWriter.match(/await commit\(db, principal, actor,/g) || []).length === 9,
+  'all nine Inventory mutation writers (the five, the task issue, the pickup and the approval, whose close event is written by taskCloseEventSql) include their event in the atomic commit')
 ok(inventoryWriter.includes('await db.batchOnce([authorityGuard(actor), ...statements])'), 'Inventory event and mutation share the authority-guarded transaction')
 // The counts approval (6.0.1045) records through its own writer: every decision and every applied line commits its immutable event with the approval row, under the same authority guard.
 const approvalWriter = fs.readFileSync(path.join(routesDir, '../lib/inventoryCheckApprovals.ts'), 'utf8')
