@@ -979,14 +979,9 @@ test.describe('Website Editor preview uses the storefront header', () => {
       }
       const probe = async () => page.evaluate(() => ({ dark: document.documentElement.classList.contains('dark'), pathname: window.location.pathname, hash: window.location.hash }))
       const themeBefore = await probe()
-      const themeButton = viewport.width < 640 ? null : preview.locator('[data-portal-header-button="theme"]')
-      if (themeButton && await themeButton.count()) {
-        await themeButton.click()
-        const themeAfter = await probe()
-        testInfo.annotations.push({ type: 'preview-theme-button-flips-staff-dark', description: String(themeAfter.dark !== themeBefore.dark) })
-        await themeButton.click()
-      }
+      for (const name of ['theme', 'language', 'more']) await expect(preview.locator(`[data-portal-header-button="${name}"]`), `the staff preview draws no ${name} control`).toHaveCount(0)
       const afterAll = await probe()
+      expect(afterAll.dark, 'the staff theme cannot change from the preview').toBe(themeBefore.dark)
       expect(afterAll.hash, 'the preview writes no section hash into the staff address').toBe('')
       expect(afterAll.pathname, 'and does not leave the editor').toMatch(/\/catalog\/?$/)
       await expect(editor(page)).toBeVisible()

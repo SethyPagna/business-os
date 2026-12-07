@@ -563,14 +563,29 @@ export default function PublicCatalogPage() {
   // Back returns the visitor to where they were (the tab, and how far down the page they had scrolled). Tabs themselves are plain state.
   const [listView, setListView] = useState<PortalListSegment | null>(null)
   const listEntryPushedRef = useRef(false)
+  const listClosingRef = useRef(false)
+  const listCloseTimerRef = useRef(0)
+  const listOpenAfterCloseRef = useRef<PortalListSegment | null>(null)
+  const openListRef = useRef<(segment: PortalListSegment) => void>(() => undefined)
   const listOpenerRef = useRef<HTMLElement | null>(null)
   const listReturnScrollRef = useRef(0)
   const listImages = usePortalListImages()
+  const settleListClose = () => {
+    listClosingRef.current = false
+    window.clearTimeout(listCloseTimerRef.current)
+    const pending = listOpenAfterCloseRef.current
+    listOpenAfterCloseRef.current = null
+    if (pending) window.setTimeout(() => openListRef.current(pending), 0)
+  }
+  const settleListCloseRef = useRef(settleListClose)
+  settleListCloseRef.current = settleListClose
   useEffect(() => {
     const onPopState = () => {
       if (!listEntryPushedRef.current) return
+      followAddressRef.current()
       listEntryPushedRef.current = false
       setListView(null)
+      settleListCloseRef.current()
       const opener = listOpenerRef.current
       const top = listReturnScrollRef.current
       window.requestAnimationFrame(() => {
@@ -1360,6 +1375,10 @@ export default function PublicCatalogPage() {
   }
 
   const openListView = (segment: PortalListSegment) => {
+    if (listClosingRef.current) {
+      listOpenAfterCloseRef.current = segment
+      return
+    }
     if (!listEntryPushedRef.current) {
       listOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
       listReturnScrollRef.current = Math.max(window.scrollY || 0, 0)
@@ -1376,13 +1395,17 @@ export default function PublicCatalogPage() {
       return
     }
     if (!restoreScroll) listReturnScrollRef.current = 0
+    listClosingRef.current = true
     window.history.back()
-    window.setTimeout(() => {
-      if (!listEntryPushedRef.current) return
-      listEntryPushedRef.current = false
-      setListView(null)
+    listCloseTimerRef.current = window.setTimeout(() => {
+      if (listEntryPushedRef.current) {
+        listEntryPushedRef.current = false
+        setListView(null)
+      }
+      settleListCloseRef.current()
     }, 400)
   }
+  openListRef.current = openListView
 
   useEffect(() => {
     const initialList = initialHashRef.current?.list
@@ -1394,6 +1417,34 @@ export default function PublicCatalogPage() {
     if (!hash || window.location.hash === `#${hash}`) return
     window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}#${hash}`)
   }, [activeTab, listView])
+
+  // A link to another section followed or pasted while the page is open (the address changed, the page did not reload). Our own replaceState
+  // never fires this, and Back out of the list page is ignored while closeListView is still settling.
+  const followAddressRef = useRef<() => void>(() => undefined)
+  followAddressRef.current = () => {
+    if (listClosingRef.current) return
+    const target = readSectionHash()
+    if (target.list) {
+      if (listView !== target.list) openListView(target.list)
+      return
+    }
+    const nextTab = resolvePortalActiveTab(displayConfig, copy, target.tab)
+    if (listView) {
+      listEntryPushedRef.current = false
+      setListView(null)
+    }
+    if (nextTab !== activeTab) {
+      setActiveTab(nextTab)
+      window.scrollTo(0, 0)
+    }
+    const wanted = SECTION_HASH[nextTab]
+    if (wanted && window.location.hash !== `#${wanted}`) window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}#${wanted}`)
+  }
+  useEffect(() => {
+    const onHashChange = () => followAddressRef.current()
+    window.addEventListener('hashchange', onHashChange)
+    return () => window.removeEventListener('hashchange', onHashChange)
+  }, [])
 
   const listPage = listView ? (
     <PortalListPage

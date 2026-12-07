@@ -269,7 +269,7 @@ export default function CatalogPreviewSurface({
     })
   }, [])
   const handleFooterQuickLink = (key: string) => {
-    if (key !== activeTab) setActiveTab(key)
+    if (key !== activeTab || listPage) setActiveTab(key)
     scrollToSectionStart()
   }
   const lightboxLabels = {
@@ -286,7 +286,7 @@ export default function CatalogPreviewSurface({
     : footer
 
   const handlePortalTabClick = (key: string) => {
-    if (key === activeTab) return
+    if (key === activeTab && !listPage) return
     setActiveTab(key)
     if (publicView) scrollToSectionStart()
   }
@@ -425,6 +425,7 @@ export default function CatalogPreviewSurface({
                   activeLanguage={pageLanguageChoice ?? pageLanguage}
                   changePageLanguage={changePageLanguage}
                   toggleTheme={toggleTheme}
+                  siteControls={publicView}
                 />
               </div>
               {/* The live region is always there so its text is announced when it appears; empty, it takes no room. */}

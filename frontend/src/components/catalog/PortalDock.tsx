@@ -339,6 +339,8 @@ function MoreMenuContent({ props, closeMenu }: { props: PortalHeaderControlsProp
 
 export type PortalHeaderControlsProps = Pick<PortalDockProps, 'copy' | 'darkMode' | 'onOpenAccount' | 'accountSignedIn' | 'onOpenWishlist' | 'wishlistCount' | 'languageEnabled' | 'languageOptions' | 'activeLanguage' | 'changePageLanguage' | 'toggleTheme'> & {
   contactChannels: readonly PortalContactChannel[]
+  /** False in the staff preview: Language and Theme there would act on the staff app, so they are not drawn. */
+  siteControls?: boolean
 }
 
 /**
@@ -346,7 +348,7 @@ export type PortalHeaderControlsProps = Pick<PortalDockProps, 'copy' | 'darkMode
  * 640 px the row keeps Contact, Saved and Account and puts Language and Theme behind ONE overflow button, so the name keeps its room.
  */
 export function PortalHeaderControls(props: PortalHeaderControlsProps) {
-  const { copy, darkMode, contactChannels, onOpenAccount, accountSignedIn = false, onOpenWishlist, wishlistCount = 0, languageEnabled, languageOptions, activeLanguage, changePageLanguage, toggleTheme } = props
+  const { copy, darkMode, contactChannels, onOpenAccount, accountSignedIn = false, onOpenWishlist, wishlistCount = 0, languageEnabled, languageOptions, activeLanguage, changePageLanguage, toggleTheme, siteControls = true } = props
   const themeLabel = darkMode ? copy('switch_to_light_mode', 'Switch to light mode') : copy('switch_to_dark_mode', 'Switch to dark mode')
   const themeButton = (hiddenOnPhone: boolean) => (
     <button key={darkMode ? 'to-light' : 'to-dark'} type="button" data-portal-header-button="theme" className={`${HEADER_BUTTON} ${hiddenOnPhone ? 'max-sm:hidden' : ''}`} onClick={toggleTheme} aria-label={themeLabel}>
@@ -378,7 +380,7 @@ export function PortalHeaderControls(props: PortalHeaderControlsProps) {
           <User aria-hidden="true" className="h-5 w-5" />
         </button>
       ) : null}
-      {languageEnabled ? (
+      {!siteControls ? null : languageEnabled ? (
         <>
           <span className="max-sm:hidden">
             <FocusReturnMenu

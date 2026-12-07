@@ -120,6 +120,51 @@ for (const viewport of VIEWPORTS) {
       await expect(page).toHaveURL(/#products$/)
     })
 
+    test('from My List and from Saved, the link of the section the visitor came from takes them back to it', async ({ page }) => {
+      // CATCHES: a section link that does nothing while the list page is open over an unchanged section (About -> My List -> About stayed on My List).
+      await openStorefront(page, viewport)
+      for (const via of ['my-list', 'saved'] as const) {
+        for (const key of ['about', 'products', 'faq', 'ai'] as const) {
+          await item(page, key).click()
+          await expect(item(page, key)).toHaveAttribute('aria-current', 'page')
+          if (via === 'my-list') await item(page, 'my-list').click()
+          else await page.locator('header.portal-header-shell [data-portal-header-button="saved"]').click()
+          await expect(page).toHaveURL(new RegExp(`#${via}$`))
+          await expect(item(page, 'my-list')).toHaveAttribute('aria-current', 'page')
+          await item(page, key).click()
+          await expect(item(page, key), `${via} -> ${key}: the link is marked`).toHaveAttribute('aria-current', 'page')
+          await expect(item(page, 'my-list')).not.toHaveAttribute('aria-current', 'page')
+          await expect(page, `${via} -> ${key}: the address follows`).toHaveURL(new RegExp(`#${key === 'ai' ? 'assistant' : key}$`))
+        }
+      }
+    })
+
+    test('a link to another section pasted or followed while on the page switches the section without a history entry or a scroll loop', async ({ page }) => {
+      // CATCHES: no hashchange listener (only a reload honoured a section hash); a click that pushes an entry; an unknown hash that leaves a blank page.
+      await openStorefront(page, viewport)
+      const lengthBefore = await page.evaluate(() => window.history.length)
+      await item(page, 'faq').click()
+      await item(page, 'products').click()
+      expect(await page.evaluate(() => window.history.length), 'section clicks make no history entry').toBe(lengthBefore)
+      for (const [hash, key] of [['faq', 'faq'], ['about', 'about'], ['assistant', 'ai'], ['products', 'products']] as const) {
+        await page.evaluate((value) => { window.location.hash = value }, hash)
+        await expect(item(page, key), `#${hash}`).toHaveAttribute('aria-current', 'page')
+        await expect(page.locator('[data-portal-nav-item][aria-current="page"]')).toHaveCount(1)
+      }
+      await page.evaluate(() => { window.location.hash = 'my-list' })
+      await expect(item(page, 'my-list')).toHaveAttribute('aria-current', 'page')
+      await page.evaluate(() => { window.location.hash = 'faq' })
+      await expect(item(page, 'faq')).toHaveAttribute('aria-current', 'page')
+      await expect(item(page, 'my-list')).not.toHaveAttribute('aria-current', 'page')
+      await page.evaluate(() => { window.location.hash = 'nonsense' })
+      await expect(item(page, 'about'), 'an unknown hash falls back as on load').toHaveAttribute('aria-current', 'page')
+      await page.evaluate(() => window.scrollTo(0, 300))
+      await page.waitForTimeout(400)
+      const y1 = await page.evaluate(() => window.scrollY)
+      await page.waitForTimeout(400)
+      expect(await page.evaluate(() => window.scrollY), 'the page is not being scrolled again and again').toBe(y1)
+    })
+
     test('Saved, Account, Language and Theme are reachable from the top row', async ({ page }, info) => {
       // CATCHES: a control left in a floating menu, or crowding the shop name out of its row.
       await openStorefront(page, viewport)
