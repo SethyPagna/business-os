@@ -39,6 +39,7 @@ await surface.click(surface.find(node => node.getAttribute('data-selection-actio
 assert.equal(routes(), 'submissions,tasks', 'a Submit that closes the task: the submission and ONE board read')
 assert.equal(taskRowOf(surface, 't1').getAttribute('data-task-status'), 'open', 'a count never closes a task (owner rule of 4 Dec)')
 assert.ok(taskRowOf(surface, 't1').querySelector('[data-task-waiting]'), 'the board shows it waiting for approval')
+assert.equal(taskRowOf(surface, 't1').querySelectorAll('[data-task-waiting]').length + taskRowOf(surface, 't1').querySelectorAll('[data-session-status]').length, 1, 'a waiting task shows ONE state chip: Waiting for approval, not Open beside it')
 // nothing polls: ten minutes on fake timers (every timeout and interval the page set runs, in order, with Date moving too) with the board shown send nothing
 const tenMinutes = async () => {
   const clock = installSteppedClock()
