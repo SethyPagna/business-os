@@ -63,7 +63,7 @@ world.failures.sessionItems = [{ id: 'p1', branch_id: 1, created_by: 7, title: '
 open('sessions')
 {
   const surface = await world.mount()
-  const pickup = surface.find(node => node.getAttribute('data-inventory-check-session') === 'p1', 'pickup row')
+  const pickup = surface.find(node => node.getAttribute('data-inventory-check-task-group') === 't1', 'task row (the pickup folds into its task)')
   assert.equal(occurrences(pickup.textContent, '1/4'), 1, 'a pickup row writes "1/4 counted" once')
   const own = surface.find(node => node.getAttribute('data-inventory-check-session') === 's2', 'session row')
   assert.equal(occurrences(own.textContent, '3/5'), 1, 'a plain session keeps its ring figure (the default is unchanged)')

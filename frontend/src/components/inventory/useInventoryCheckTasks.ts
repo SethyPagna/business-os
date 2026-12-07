@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { closeInventoryCheckTask, issueInventoryCheckTask, pickupInventoryCheckTask, readInventoryCheckTasks, releaseInventoryCheckTask, type InventoryCheckTask, type InventoryCheckTaskScope, type InventoryCheckTasksAnswer, type InventoryCheckWriteScope } from '../../api/inventoryChecksTransport.ts'
+import { approveInventoryCheckTask, closeInventoryCheckTask, issueInventoryCheckTask, pickupInventoryCheckTask, readInventoryCheckTasks, releaseInventoryCheckTask, type InventoryCheckTask, type InventoryCheckTaskScope, type InventoryCheckTasksAnswer, type InventoryCheckWriteScope } from '../../api/inventoryChecksTransport.ts'
 import { createClientRequestId } from '../../api/requestIds.ts'
 import type { ConfirmRequest } from '../shared/useConfirmDialog.tsx'
 import { taskRefusalSentence, type TaskReview } from './inventoryCheckTaskText.ts'
 import { unknownSaveFallback } from './inventoryCheckSaveText.ts'
 import { isSwitchOff404 } from './inventoryWired.ts'
+
+/** How often an open board asks again (the answer is cached per branch and page on the Worker; the screen redraws only when the version moved). */
+export const TASKS_REFRESH_MS = 30_000
 
 // The last board answer per authority boundary and branch: a later open draws it at once and reads again in the background (changed rows update in place).
 const held = new Map<string, InventoryCheckTasksAnswer>()
@@ -49,7 +52,10 @@ type Attempt = { requestId: string; scope?: InventoryCheckTaskScope }
 
 export function useInventoryCheckTasks(args: Args) {
   const { boundary, branchId, enabled } = args
-  const key = `${boundary}:${branchId}`
+  const [closedPageState, setClosedPageState] = useState({ branchId, page: 1 })
+  const closedPage = closedPageState.branchId === branchId ? closedPageState.page : 1
+  const setClosedPage = useCallback((page: number) => setClosedPageState({ branchId, page: Math.max(1, page) }), [branchId])
+  const key = `${boundary}:${branchId}:${closedPage}`
   for (const existing of [...held.keys()]) if (!existing.startsWith(`${boundary}:`)) held.delete(existing)
   const [board, setBoard] = useState<InventoryCheckTasksAnswer | null>(() => held.get(key) ?? null)
   const [loading, setLoading] = useState(!held.has(key))
@@ -76,16 +82,17 @@ export function useInventoryCheckTasks(args: Args) {
     const controller = new AbortController()
     abort.current = controller
     try {
-      const answer = await readInventoryCheckTasks(branchId, controller.signal)
+      const answer = await readInventoryCheckTasks(branchId, controller.signal, closedPage)
       if (controller.signal.aborted || !live.current || !argsRef.current.current()) return
       const watched = argsRef.current.taskId
       const before = watched ? latest.current?.items.find(item => item.id === watched) : undefined
       const after = watched ? answer.items.find(item => item.id === watched) : undefined
       if (before?.mine === true && after && after.mine === false && after.status === 'open') setHandedBack(true)
       else if (after?.mine === true) setHandedBack(false)
-      held.set(key, answer)
-      latest.current = answer
-      setBoard(answer); setFailed(false); setRefusal(''); setLoading(false)
+      // The same board version: nothing changed, so the rows already on screen are kept as they are (no redraw).
+      const unchanged = latest.current?.version === answer.version && latest.current.closed?.page === answer.closed?.page
+      if (!unchanged) { held.set(key, answer); latest.current = answer; setBoard(answer) }
+      setFailed(false); setRefusal(''); setLoading(false)
     } catch (cause) {
       if (controller.signal.aborted || !live.current || !argsRef.current.current()) return
       const refused = (cause as { status?: unknown; code?: unknown } | null)
@@ -99,14 +106,16 @@ export function useInventoryCheckTasks(args: Args) {
       } else setFailed(true)
       setLoading(false)
     }
-  }, [key, branchId, boundary])
+  }, [key, branchId, boundary, closedPage])
 
   useEffect(() => { if (enabled) void refresh() }, [enabled, refresh])
   useEffect(() => {
     if (!enabled) return
     const onVisible = () => { if (document.visibilityState === 'visible') void refresh() }
     document.addEventListener('visibilitychange', onVisible)
-    return () => document.removeEventListener('visibilitychange', onVisible)
+    // The board follows the others' work while it is open: one read per interval, only while the page is visible; an unchanged version redraws nothing.
+    const timer = setInterval(onVisible, TASKS_REFRESH_MS)
+    return () => { document.removeEventListener('visibilitychange', onVisible); clearInterval(timer) }
   }, [enabled, refresh])
 
   // One write at a time. The first send asks the shared review; a repeat after an unknown outcome reuses the frozen request id and asks nothing.
@@ -168,5 +177,10 @@ export function useInventoryCheckTasks(args: Args) {
     if (outcome.kind === 'done' || (outcome.kind === 'refused' && outcome.code !== 'offline')) void refresh()
     return outcome
   }
-  return { board, loading, failed, refusal, off, handedBack, busy, retrying, refresh, issue, pickup, release, close }
+  async function approve(task: InventoryCheckTask, review: TaskReview): Promise<TaskOutcome> {
+    const outcome = await perform(`approve:${task.id}`, review, undefined, attempt => approveInventoryCheckTask(args.writeScope, task.id, attempt.requestId))
+    if (outcome.kind === 'done' || (outcome.kind === 'refused' && outcome.code !== 'offline')) void refresh()
+    return outcome
+  }
+  return { closedPage, setClosedPage, board, loading, failed, refusal, off, handedBack, busy, retrying, refresh, issue, pickup, release, close, approve }
 }

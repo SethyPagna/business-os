@@ -67,6 +67,11 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
     hideIssuer: false,
     /** The answer of a submission says the task closed even when part of it is left (a closed-elsewhere race). */
     forceClosed: false,
+    /** A fixed board version (the Worker's cheap-refresh key); null = a new one per request. */
+    fixedVersion: null as string | null,
+    versionSeq: 0,
+    /** How many pages of closed tasks the Worker has. */
+    closedPages: 1,
     productsPerSubmission: 40,
     /** While set, GET /tasks waits for it (a first open shows its skeleton until the answer arrives). */
     hold: null as Promise<void> | null,
@@ -116,13 +121,13 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
       readInventoryCheckOverlay: async (params: { ids: number[]; summary?: boolean }) => { record('overlay', { ids: params.ids.join(','), summary: params.summary }); return { items: params.ids.map(overlayEntry), ...(params.summary === false ? {} : { summary: { ok: 0, issue: 0, not_checked: 1, total: 1, days: [{ day: '2026-11-18', count: 3 }] } }) } },
       readInventoryCheckLots: async () => ({ lots: [] }),
       readInventoryCheckSessions: async (params: Record<string, unknown>) => { record('sessions', params); return { items: (world.failures.sessionItems as unknown[]) ?? [], total: ((world.failures.sessionItems as unknown[]) ?? []).length, page: 1, pageSize: 20 } },
-      readInventoryCheckTasks: async (branchId: string | number) => {
-        record('tasks', { branchId })
+      readInventoryCheckTasks: async (branchId: string | number, _signal?: AbortSignal, closedPage = 1) => {
+        record('tasks', { branchId, closedPage })
         if (world.boardStatus === 404) throw Object.assign(new Error('Not found'), { status: 404, code: 'not_found' })
         fail('board')
         if (world.hold) await world.hold
         const strip = ({ issued_by: _issuer, ...rest }: BoardTask) => rest
-        return JSON.parse(JSON.stringify({ branchId: Number(branchId), version: `k${world.calls.length}`, items: world.board.map(row => world.hideIssuer ? strip(row) : row), capabilities: world.capabilities }))
+        return JSON.parse(JSON.stringify({ branchId: Number(branchId), version: world.fixedVersion ?? `k${++world.versionSeq}`, items: world.board.map(row => world.hideIssuer ? strip(row) : row), closed: { page: closedPage, pageSize: 5, more: closedPage < world.closedPages }, capabilities: world.capabilities }))
       },
       issueInventoryCheckTask: async (_scope: unknown, input: Record<string, unknown>) => {
         record('issue', input as Record<string, unknown>); fail('issue')
@@ -149,13 +154,13 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
       submitInventoryCheckCounts: async (_scope: unknown, input: { taskId?: string; lines: Array<{ productId: number; countedQuantity: number }> }) => {
         record('submissions', input as unknown as Record<string, unknown>); fail('submit')
         for (const line of input.lines) world.checks.set(line.productId, { at: '2026-11-19T04:00:00.000Z', state: 'done', counted_quantity: line.countedQuantity })
-        let closed = false
+        let waiting = false
         for (const row of world.board) {
           const ids = world.taskProducts.get(row.id) ?? []
           row.done = ids.filter(id => world.checks.has(id)).length
-          if (row.status === 'open' && ids.length && (row.done >= ids.length || world.forceClosed) && world.closeTaskOnSubmit && row.id === input.taskId) { Object.assign(row, { status: 'closed', can_pickup: false, can_release: false, can_close: false }); closed = true }
+          if (row.status === 'open' && ids.length && (row.done >= ids.length || world.forceClosed) && world.closeTaskOnSubmit && row.id === input.taskId) { Object.assign(row, { approval_state: 'waiting', can_pickup: false, can_release: false }); waiting = true }
         }
-        return { item: { id: 'submitted' }, receipt: {}, created: true, ...(input.taskId ? { task: { id: input.taskId, closed } } : {}) }
+        return { item: { id: 'submitted' }, receipt: {}, created: true, ...(input.taskId ? { task: { id: input.taskId, closed: false, waiting } } : {}) }
       },
     },
   })
