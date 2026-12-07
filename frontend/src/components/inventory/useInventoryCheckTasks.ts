@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { approveInventoryCheckTask, closeInventoryCheckTask, issueInventoryCheckTask, pickupInventoryCheckTask, readInventoryCheckTasks, releaseInventoryCheckTask, type InventoryCheckTask, type InventoryCheckTaskScope, type InventoryCheckTasksAnswer, type InventoryCheckWriteScope } from '../../api/inventoryChecksTransport.ts'
 import { createClientRequestId } from '../../api/requestIds.ts'
+import { startVisibleInterval } from '../../utils/visibilityPolling.ts'
 import type { ConfirmRequest } from '../shared/useConfirmDialog.tsx'
 import { taskRefusalSentence, type TaskReview } from './inventoryCheckTaskText.ts'
 import { unknownSaveFallback } from './inventoryCheckSaveText.ts'
@@ -114,8 +115,8 @@ export function useInventoryCheckTasks(args: Args) {
     const onVisible = () => { if (document.visibilityState === 'visible') void refresh() }
     document.addEventListener('visibilitychange', onVisible)
     // The board follows the others' work while it is open: one read per interval, only while the page is visible; an unchanged version redraws nothing.
-    const timer = setInterval(onVisible, TASKS_REFRESH_MS)
-    return () => { document.removeEventListener('visibilitychange', onVisible); clearInterval(timer) }
+    const stopTimer = startVisibleInterval(() => { void refresh() }, TASKS_REFRESH_MS, { refreshOnVisible: false })
+    return () => { document.removeEventListener('visibilitychange', onVisible); stopTimer() }
   }, [enabled, refresh])
 
   // One write at a time. The first send asks the shared review; a repeat after an unknown outcome reuses the frozen request id and asks nothing.

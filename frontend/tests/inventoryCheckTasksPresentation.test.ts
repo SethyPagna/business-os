@@ -19,17 +19,20 @@ for (const language of ['en', 'km'] as const) {
   open('tasks')
   const surface = await world.mount()
   const first = taskRowOf(surface, 't1')
-  assert.equal(occurrences(first.textContent, '0/4'), 1, `${language}: "0/4" is written once on a board row`)
+  // the xl compact figure (aria-hidden, shown only from xl) is the one deliberate repeat of the figure; the sentence below xl writes it once
+  const compact = surface.find(node => node.getAttribute('data-task-progress-compact') !== null && first.contains(node), 'compact figure')
+  assert.equal(compact.textContent, '0/4', `${language}: the xl figure is the bare done/total`)
+  assert.equal(occurrences(first.textContent, '0/4'), 2, `${language}: "0/4" is written once in the sentence and once in the xl figure`)
   // a phone shows the issued day only (the name already carries it and a phone row is two lines); the full date and time come from xl
   const issued = surface.find(node => node.getAttribute('data-task-issued') !== null && first.contains(node), 'issued cell')
   const parts = issued.querySelectorAll('span')
   assert.equal(parts.length, 2, `${language}: the issued cell has a phone part and a wide part`)
   assert.match(parts[0].textContent, /^\d\d\/\d\d\/\d{4}$/, `${language}: the phone part is the day only`); assert.ok(String(parts[0].getAttribute('class')).includes('xl:hidden'))
-  assert.match(parts[1].textContent, /^\d\d\/\d\d\/\d{4} \d\d:\d\d$/, `${language}: the wide part is the date and time`); assert.ok(String(parts[1].getAttribute('class')).includes('hidden xl:inline'))
+  assert.match(parts[1].textContent, /^\d\d\/\d\d(\/\d{4})? \d\d:\d\d$/, `${language}: the wide part is the date and time (no year in the current year)`); assert.ok(String(parts[1].getAttribute('class')).includes('hidden xl:inline'))
   const closedCell = taskRowOf(surface, 't6').textContent
-  assert.ok(closedCell.includes(`${words.shift_status_closed} 18/11/2026`) && closedCell.includes('18/11/2026 16:00'), `${language}: a closed row carries the closed day and the closed date-time (one is hidden by width)`)
-  assert.equal(occurrences(taskRowOf(surface, 't6').textContent, '4/4'), 1, `${language}: and once on a closed row`)
-  assert.equal(occurrences(taskRowOf(surface, 't4').textContent, '4/4'), 0, `${language}: "All counted" is not followed by the figure again`)
+  assert.ok(closedCell.includes(`${words.shift_status_closed} 18/11/2026`) && /18\/11(\/2026)? 16:00/.test(closedCell), `${language}: a closed row carries the closed day and the closed date-time (one is hidden by width)`)
+  assert.equal(occurrences(taskRowOf(surface, 't6').textContent, '4/4'), 2, `${language}: and once in the sentence, once in the xl figure on a closed row`)
+  assert.equal(occurrences(taskRowOf(surface, 't4').textContent, '4/4'), 1, `${language}: "All counted" is not followed by the figure again (only the xl figure carries it)`)
   const ring = first.querySelectorAll('svg')[0]
   assert.ok(ring, `${language}: the ring is drawn`)
   assert.equal(ring.getAttribute('aria-hidden'), 'true', `${language}: the ring is hidden from screen readers (the words beside it name the progress)`)
@@ -136,7 +139,7 @@ assert.ok(/<label className="inline-flex h-11 w-11 shrink-0 cursor-pointer items
 // ---- the board row starts its one-line layout at xl, where its columns fit ----
 const layout = board.replace(/lg:(h|min-h|w)-1\d/g, '')
 assert.ok(!/\blg:(w-|flex-nowrap|contents|order-|ml-0|shrink-0|block|text-xs)/.test(layout), 'no column or wrap rule of the board row starts at lg')
-assert.ok(/xl:contents/.test(board) && /xl:w-32/.test(board) && !/xl:flex-nowrap/.test(board), 'the row is one line from xl when it fits and wraps when it does not')
+assert.ok(/xl:contents/.test(board) && /xl:w-24 xl:shrink-0" data-task-issued/.test(board) && !/xl:flex-nowrap/.test(board), 'the row is one line from xl when it fits and wraps when it does not')
 
 // ---- the copy: same placeholders in both packs, nothing English in Khmer, the review's own wording ----
 const en = pack('en'), km = pack('km')

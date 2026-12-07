@@ -1135,7 +1135,6 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
               preserveRuntimeMeta: true,
               preserveOfflineWork: true,
               preserveUnresolvedCheckouts: true,
-              preserveUiDrafts: true,
             }).catch(() => {})
             if (disposed) return
             clearPersistedAuthState()
