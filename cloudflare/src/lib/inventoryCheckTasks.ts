@@ -304,15 +304,15 @@ export async function readTaskDetails(db: D1Compat, args: { organization: number
 export type TaskStockDifference = { product_id: number; name: string; counted: number; stock_now: number; seen: number | null; counted_at: string; moved_since_count: boolean }
 /**
  * The products of a task whose newest final count since the issue differs from the branch stock now (the figure a count is compared with: branch_stock.quantity), at most `limit` (maxProducts). Each line carries what the
- * counter saw (`seen`) and when (`counted_at`), and `moved_since_count`: true when the stock now is not the figure the counter saw, OR any stock movement of the product at the branch is stamped at or after the count's second
+ * counter saw (`seen`) and when (`counted_at`), and `moved_since_count`: true when the stock now is not the figure the counter saw, OR any stock movement of the product at the branch is stamped at or after the count's instant (stamps are compared as instants whatever their form: space or T, Z or an offset, fractions; a bare date or an unreadable stamp counts as after, so a line is never missed)
  * (the ledger can show a sale and a restock that cancel out). A line that moved must not be set from this count.
  * Rows: the task's items (<= limit), one seek of the 0285 index per item for the count in effect, one primary-key seek of branch_stock, and for a counted item the movements of the product from the count's DAY on
  * (the product + date range of idx_inventory_movements_product_created_pg, never the product's whole history; the exact second is compared on those rows).
  */
 export async function readTaskStockDifferences(db: D1Compat, args: { organization: number | null; id: string; limit: number }): Promise<TaskStockDifference[]> {
   const rows = await db.prepare(`SELECT n.product_id AS product_id, p.name AS name, COALESCE(bs.quantity,0) AS stock_now, c.counted_quantity AS counted, c.baseline_quantity AS seen, c.updated_at AS counted_at,
-      EXISTS(SELECT 1 FROM inventory_movements m WHERE m.product_id=n.product_id AND m.created_at>=substr(c.updated_at,1,10) AND m.branch_id=t.branch_id
-        AND substr(replace(m.created_at,'T',' '),1,19)>=substr(replace(c.updated_at,'T',' '),1,19)) AS moved
+      EXISTS(SELECT 1 FROM inventory_movements m WHERE m.product_id=n.product_id AND m.branch_id=t.branch_id AND m.created_at>=COALESCE(date(c.updated_at,'-1 day'),'')
+        AND (length(m.created_at)<=10 OR COALESCE(CAST(strftime('%s',m.created_at) AS INTEGER)>=CAST(strftime('%s',c.updated_at) AS INTEGER),1))) AS moved
     FROM ${S} t CROSS JOIN ${I} n ON n.session_id=t.id CROSS JOIN products p ON p.id=n.product_id LEFT JOIN branch_stock bs ON bs.product_id=n.product_id AND bs.branch_id=t.branch_id
     LEFT JOIN ${I} c ON c.rowid=(SELECT x.rowid FROM ${I} x INDEXED BY inventory_check_items_product_latest CROSS JOIN ${S} xs ON xs.id=x.session_id
         WHERE x.product_id=n.product_id AND x.branch_id=t.branch_id AND x.updated_at>=t.started_at AND ${finalCountSql('x', 'xs', '@org')} ORDER BY x.updated_at DESC LIMIT 1)

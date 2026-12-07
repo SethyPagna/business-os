@@ -462,9 +462,9 @@ async function budget(w) {
     // a106: the details read and the approve write (a task that waits, 30 products): their calls and rows written
     await sleep(4); assert.equal((await w.count(ids.slice(0, 30), { task, who: 'checker' })).status, 201)
     w.as('admin'); const details = await cost(() => w.get(`/tasks/${task}`)); assert.equal(details.answer.status, 200, JSON.stringify(details.answer.json)); console.log('     details cost:', JSON.stringify({ calls: details.calls, rows: details.rows }))
-    assert.ok(details.calls <= 6, `details: ${details.calls} calls (task row, events, stock differences, the own-count read, the actor)`); assert.equal(details.rows, 0, 'the details read writes nothing')
+    assert.ok(details.calls <= 4, `details: ${details.calls} calls (measured 4: task row, events, stock differences, the own-count read)`); assert.equal(details.rows, 0, 'the details read writes nothing')
     const approving = await cost(() => approve(w, task)); assert.equal(approving.answer.status, 200, JSON.stringify(approving.answer.json)); console.log('     approve cost:', JSON.stringify({ calls: approving.calls, rows: approving.rows }))
-    assert.ok(approving.calls <= 10, `approve: ${approving.calls} calls`); assert.equal(approving.rows, 4, 'approve writes the task close event, the pickup close event and marks both closed')
+    assert.ok(approving.calls <= 7, `approve: ${approving.calls} calls (measured 7)`); assert.equal(approving.rows, 4, 'approve writes the task close event, the pickup close event and marks both closed')
   const closing = await cost(() => w.close(second)); assert.equal(closing.answer.status, 200); assert.ok(closing.calls <= 7, `close ${closing.calls} calls`); assert.equal(closing.rows, 4, 'close: the task and its pickup, each with a close event')
   // Every count writer, with no task open and then with a task THIS write completes (counted outside the task): the calls are the same, the rows are +2 (the waiting event and the task marked).
   const writerCost = {}
@@ -1162,7 +1162,7 @@ async function taskDetails(w) {
   assert.deepEqual(d.json.approval, { state: 'waiting', waiting_at: d.json.task.waiting_at, approved_by: null, approved_at: null }); assert.equal(d.json.can_approve, false)
   assert.equal(d.json.events.length, 20, 'at most the newest 20 events'); assert.equal(d.json.events[0].code, 'waiting_for_approval'); assert.equal(d.json.events[0].by, 'u72')
   assert.ok(d.json.events.every((e, i, all) => i === 0 || all[i - 1].at >= e.at), 'newest first'); assert.deepEqual([...new Set(d.json.events.map((e) => e.code))].sort(), ['handed_back', 'picked_up', 'waiting_for_approval'])
-  assert.deepEqual(d.json.stock_differences, [{ product_id: 101, name: 'Item 101', counted: 9, stock_now: 10 }])
+  assert.deepEqual(d.json.stock_differences.map((l) => ({ ...l, counted_at: typeof l.counted_at })), [{ product_id: 101, name: 'Item 101', counted: 9, stock_now: 10, seen: 10, counted_at: 'string', moved_since_count: false }])
   w.as('blind'); assert.equal((await w.get(`/tasks/${task}`)).json.stock_differences, null, 'no stock field, no stock figures')
   assert.equal((await approve(w, task)).status, 200); w.as('admin')
   const closed = (await w.get(`/tasks/${task}`)).json
@@ -1202,6 +1202,44 @@ async function numbersUnique(w) {
   assert.throws(() => w.app.raw.prepare('UPDATE inventory_check_sessions SET task_no=99 WHERE id=?').run([ids[0]]), /task_no/i, 'a number never changes')
   const board = (await w.board('admin')).json.items; assert.deepEqual(ids.concat(next).map((id) => board.find((t) => t.id === id)?.task_no ?? w.row('SELECT task_no FROM inventory_check_sessions WHERE id=?', id).task_no), [1, 2, 3, 4, 5])
   rawTask(w, { id: 'org2-numbered', org: 2, products: [100] }); assert.equal(w.row("SELECT task_no FROM inventory_check_sessions WHERE id='org2-numbered'").task_no, 1, 'each organization counts from 1')
+}
+
+/** moved_since_count compares INSTANTS: every stamp form a writer can leave (space, T and Z, fractions, offsets, a bare date) must be read as the moment it is; a movement the ledger shows after the count flags the line, an earlier one or another product or branch never does. */
+async function movedSince(w) {
+  w.app.raw.prepare("INSERT INTO system_flags(key,value) SELECT 'stock_transaction_permit',value FROM system_flags WHERE key='stock_schema_epoch'").run([])
+  const task = (await w.issue([100, 101, 102])).json.item.id; await w.pickup(task, 'checker'); await sleep(4)
+  assert.equal((await w.count([{ productId: 100, countedQuantity: 9, seenQuantity: 10 }, { productId: 101, countedQuantity: 9, seenQuantity: 10 }, { productId: 102, countedQuantity: 9, seenQuantity: 10 }], { task })).status, 201)
+  const at = (p) => w.row("SELECT updated_at FROM inventory_check_items WHERE product_id=? AND session_id IN (SELECT id FROM inventory_check_sessions WHERE json_extract(scope_json,'$.membership')='submission') ORDER BY updated_at DESC", p).updated_at
+  const counted = at(100); const instant = Date.parse(/[zZ]|[+-]dd:?dd$/.test(counted) ? counted.replace(' ', 'T') : counted.replace(' ', 'T') + 'Z'); assert.ok(Number.isFinite(instant), 'the count stamp is a readable instant: ' + counted)
+  const pad = (n) => String(n).padStart(2, '0')
+  const forms = { space: (ms) => new Date(ms).toISOString().slice(0, 19).replace('T', ' '), isoZ: (ms) => new Date(ms).toISOString(), isoMs: (ms) => new Date(ms).toISOString().replace('Z', '+00:00'),
+    plus7: (ms) => { const d = new Date(ms + 7 * 3600e3); return d.toISOString().slice(0, 19) + '+07:00' }, minus5: (ms) => { const d = new Date(ms - 5 * 3600e3); return d.toISOString().slice(0, 19) + '-05:00' } }
+  const put = (product, branch, stamp) => w.app.raw.prepare("INSERT INTO inventory_movements (product_id, product_name, branch_id, movement_type, quantity, created_at) VALUES (?, 'x', ?, 'add', 1, ?)").run([product, branch, stamp])
+  const moved = async () => { w.as('admin'); const d = (await w.get('/tasks/' + task)).json.stock_differences; return Object.fromEntries(d.map((l) => [l.product_id, l.moved_since_count])) }
+  assert.deepEqual(await moved(), { 100: false, 101: false, 102: false }, 'nothing moved')
+  put(100, 1, forms.space(instant - 60e3)); put(100, 2, forms.space(instant + 60e3)); put(102, 1, forms.space(instant + 60e3)); w.app.raw.prepare('DELETE FROM inventory_movements WHERE product_id=102').run([])
+  assert.deepEqual(await moved(), { 100: false, 101: false, 102: false }, 'an earlier movement, another branch and a removed one never flag')
+  const trials = []
+  for (const [name, make] of Object.entries(forms)) for (const [when, delta, expect] of [['a minute before', -60e3, false], ['a minute after', 60e3, true]]) trials.push({ name, when, stamp: make(instant + delta), expect })
+  for (const t of trials) {
+    w.app.raw.prepare('DELETE FROM inventory_movements WHERE product_id=101').run([]); put(101, 1, t.stamp)
+    assert.equal((await moved())[101], t.expect, 'a movement stamped ' + t.name + ' ' + t.when + ' the count (' + t.stamp + ')')
+  }
+  w.app.raw.prepare('DELETE FROM inventory_movements WHERE product_id=101').run([]); put(101, 1, counted.slice(0, 10)); assert.equal((await moved())[101], true, 'a movement stamped with the bare day of the count may be after it: flagged')
+  w.app.raw.prepare('DELETE FROM inventory_movements WHERE product_id=101').run([]); put(101, 1, 'not a date'); assert.equal((await moved())[101], true, 'an unreadable stamp cannot be proved earlier: flagged')
+  w.app.raw.prepare('DELETE FROM inventory_movements WHERE product_id=101').run([]); w.app.raw.prepare('UPDATE branch_stock SET quantity=11 WHERE product_id=101 AND branch_id=1').run([]); assert.equal((await moved())[101], true, 'stock now differs from what the counter saw: flagged')
+  w.app.raw.prepare("DELETE FROM system_flags WHERE key='stock_transaction_permit'").run([])
+}
+
+/** Two issues made at once for products in one organization: both are answered cleanly, the numbers are distinct, and a number written by hand twice is refused by the index. */
+async function racingIssues(w) {
+  const made = await Promise.all([w.issue([100]), w.issue([101]), w.issue([102])])
+  for (const r of made) assert.ok([201, 409].includes(r.status) && r.status < 500, 'no 500: ' + r.status + ' ' + JSON.stringify(r.json).slice(0, 120))
+  for (const r of made.filter((r) => r.status === 409)) assert.ok(typeof r.json.code === 'string' && !/SQLITE|UNIQUE|constraint/i.test(JSON.stringify(r.json)), 'a clean refusal, never database text')
+  const nos = made.filter((r) => r.status === 201).map((r) => w.row('SELECT task_no FROM inventory_check_sessions WHERE id=?', r.json.item.id).task_no); assert.ok(nos.length >= 1); assert.equal(new Set(nos).size, nos.length, 'distinct numbers: ' + nos)
+  const any = w.row("SELECT id, task_no FROM inventory_check_sessions WHERE task_no IS NOT NULL AND organization_id IS (SELECT organization_id FROM inventory_check_sessions WHERE task_no IS NOT NULL LIMIT 1) LIMIT 1")
+  let refusal = null; try { w.app.raw.prepare("INSERT INTO inventory_check_sessions (id, branch_id, status, scope_json, task_no, organization_id, started_at, created_by, title) SELECT 'dup-no', branch_id, 'open', scope_json, task_no, organization_id, started_at, created_by, title FROM inventory_check_sessions WHERE id=?").run([any.id]) } catch (error) { refusal = String(error.message) }
+  assert.match(refusal ?? 'no error', /UNIQUE|constraint/i, 'the unique index refuses a second holder of a number: ' + refusal)
 }
 
 // ---- the random world -----------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -1289,7 +1327,7 @@ const SCENARIOS = {
   random: (w) => randomWorld(w, 20261118, 50),
   randomTwo: (w) => randomWorld(w, 20261119, 90),
   budget,
-  approveFlow, ownCount, takeBackWhileWaiting, boardViewOnly, closedPaging, taskDetails, sessionsTaskRows, numbersUnique,
+  approveFlow, ownCount, takeBackWhileWaiting, boardViewOnly, closedPaging, taskDetails, sessionsTaskRows, numbersUnique, movedSince, racingIssues,
 }
 const WORLD = { issueFilterHeaderChildren: { summer: true }, issueFilterNothing: { summer: true }, issueFilters: { extraProducts: 310 }, budget: { extraProducts: 70 }, issueFilterFamilies: { families: 280 } }
 
