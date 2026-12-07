@@ -1,5 +1,6 @@
 import type { InventoryCheckStockDifference, InventoryCheckTask } from '../../api/inventoryChecksTransport.ts'
 import type { ConfirmRequest } from '../shared/useConfirmDialog.tsx'
+import { fmtDateOnly } from '../../utils/formatters.ts'
 import { taskName, taskNumberText, type TaskReview } from './inventoryCheckTaskText.ts'
 
 type Translator = (key: string) => string | null | undefined
@@ -33,24 +34,29 @@ export function approveReview(t: Translator, task: Pick<InventoryCheckTask, 'tit
  * will NOT be set and sit under their own heading with the counted figure only (no arrow). With nothing to set it is an explanation and Close.
  */
 export function stockSetReview(t: Translator, differences: readonly InventoryCheckStockDifference[], branchName: string | null): ConfirmRequest {
-  const { settable, recount } = splitDifferences(differences)
+  const { settable, recount, noLot, oldShape } = splitDifferences(differences)
   const more = (list: readonly InventoryCheckStockDifference[]) => list.length > SET_REVIEW_ROWS ? [{ label: label(t, 'inventory_check_task_set_more', 'and {count} more').replace('{count}', String(list.length - SET_REVIEW_ROWS)), value: '' }] : []
-  const toSet = [...settable.slice(0, SET_REVIEW_ROWS).map(row => ({ label: row.name, value: `${row.stock_now} → ${row.counted}` })), ...more(settable)]
+  const toSet = [...settable.slice(0, SET_REVIEW_ROWS).map(row => ({ label: unitLabel(t, row), value: `${row.stock_now} → ${row.counted}` })), ...more(settable)]
   const countedText = label(t, 'inventory_check_task_counted_line', 'counted {count}')
-  const skipped = recount.length ? [{ label: label(t, 'inventory_check_task_recount_group', 'Not set: stock changed since the count'), value: String(recount.length) },
-    ...recount.slice(0, SET_REVIEW_ROWS).map(row => ({ label: row.name, value: countedText.replace('{count}', String(row.counted)) })), ...more(recount)] : []
+  const countedLine = (row: InventoryCheckStockDifference) => ({ label: unitLabel(t, row), value: countedText.replace('{count}', String(row.counted)) })
+  const group = (key: string, fallback: string, rows: readonly InventoryCheckStockDifference[]) => rows.length
+    ? [{ label: label(t, key, fallback), value: String(productCount(rows)) }, ...rows.slice(0, SET_REVIEW_ROWS).map(countedLine), ...more(rows)] : []
+  const skipped = [...group('inventory_check_task_recount_group', 'Not set: stock changed since the count', recount), ...group('inventory_check_task_nolot_group', 'Not set: no received date', noLot)]
   const branch = { label: label(t, 'branch', 'Branch'), value: branchName || '—' }
-  if (!settable.length) {
+  if (oldShape || !settable.length) {
     return {
       title: label(t, 'inventory_check_task_none_title', 'No stock to set'),
-      message: label(t, 'inventory_check_task_none_message', 'Stock changed since the count for every product. Count them again.'),
-      items: [...skipped, branch],
+      message: oldShape ? label(t, 'inventory_check_task_oldshape_message', 'Stock can be set from the Inventory list.')
+        : recount.length ? label(t, 'inventory_check_task_none_message', 'Stock changed since the count for every product. Count them again.')
+          : label(t, 'inventory_check_task_nolot_message', 'These products have no received date, so stock cannot be set here.'),
+      items: oldShape ? [...differences.slice(0, SET_REVIEW_ROWS).map(countedLine), ...more(differences), branch] : [...skipped, branch],
       confirmLabel: label(t, 'close', 'Close'),
     }
   }
-  const message = settable.length === 1
+  const products = productCount(settable)
+  const message = products === 1
     ? label(t, 'inventory_check_task_set_message_one', '1 product will be set. Cancel changes no stock.')
-    : label(t, 'inventory_check_task_set_message_many', '{count} products will be set. Cancel changes no stock.').replace('{count}', String(settable.length))
+    : label(t, 'inventory_check_task_set_message_many', '{count} products will be set. Cancel changes no stock.').replace('{count}', String(products))
   return {
     title: label(t, 'inventory_check_task_set_title', 'Set stock to these counts?'),
     message,
@@ -59,32 +65,64 @@ export function stockSetReview(t: Translator, differences: readonly InventoryChe
   }
 }
 
-/** Lines whose stock moved after the count are never set: they need a new count. */
+const hasLot = (row: InventoryCheckStockDifference) => typeof row.batch_id === 'number' && Number.isSafeInteger(row.batch_id)
+
+/** An older Worker answers one item per product with no `scope`: nothing in it can be set, whatever its other fields say. */
+export const isOldShape = (differences: readonly InventoryCheckStockDifference[]) => differences.some(row => row.scope !== 'lot' && row.scope !== 'branch')
+
+/** Set units: settable only with a received date and stock unmoved since the count (strictly `false`); the rest are never set, grouped by why. */
 export function splitDifferences(differences: readonly InventoryCheckStockDifference[]) {
-  return { settable: differences.filter(row => row.moved_since_count === false), recount: differences.filter(row => row.moved_since_count !== false) }
+  if (isOldShape(differences)) return { settable: [], recount: [], noLot: [], oldShape: true }
+  const withLot = differences.filter(hasLot)
+  return {
+    settable: withLot.filter(row => row.moved_since_count === false), recount: withLot.filter(row => row.moved_since_count !== false),
+    noLot: differences.filter(row => !hasLot(row)), oldShape: false,
+  }
+}
+
+export const productCount = (rows: readonly Pick<InventoryCheckStockDifference, 'product_id'>[]) => new Set(rows.map(row => row.product_id)).size
+export const unitKey = (row: Pick<InventoryCheckStockDifference, 'product_id' | 'batch_id'>) => `${row.product_id}:${row.batch_id ?? ''}`
+
+/** A unit's line: the product name with its received date (lot) or "Branch total". */
+function unitLabel(t: Translator, row: InventoryCheckStockDifference): string {
+  if (row.scope === 'lot') return `${row.name} · ${row.received_at ? fmtDateOnly(row.received_at) : '—'}`
+  if (row.scope === 'branch') return `${row.name} · ${label(t, 'inventory_check_branch_total', 'Branch total')}`
+  return row.name
 }
 
 /** A Set the server refused because the stock is not what the read said (nothing was written): the line needs a new count. */
 export const isStockMovedRefusal = (cause: unknown): boolean => { const code = (cause as { code?: unknown } | null)?.code; return code === 'stock_conflict' || code === 'stock_changed' }
 
 /** The result of the Sets: one line per product that was refused or failed, so the person sees which ones need a new count. Null when every Set went through. */
-export function stockSetResultReview(t: Translator, done: number, moved: readonly InventoryCheckStockDifference[], failed: readonly InventoryCheckStockDifference[]): ConfirmRequest | null {
+export function stockSetResultReview(t: Translator, tally: SetTally, moved: readonly InventoryCheckStockDifference[], failed: readonly InventoryCheckStockDifference[]): ConfirmRequest | null {
   if (!moved.length && !failed.length) return null
   const items = [
-    ...moved.map(row => ({ label: row.name, value: label(t, 'inventory_check_task_line_moved', 'Stock changed: count again') })),
-    ...failed.map(row => ({ label: row.name, value: label(t, 'inventory_check_task_line_failed', 'Not set') })),
+    ...moved.map(row => ({ label: unitLabel(t, row), value: label(t, 'inventory_check_task_line_moved', 'Stock changed: count again') })),
+    ...failed.map(row => ({ label: unitLabel(t, row), value: label(t, 'inventory_check_task_line_failed', 'Not set') })),
   ]
-  return { title: stockSetResultText(t, done, failed.length, moved.length), items, confirmLabel: label(t, 'done', 'Done') }
+  return { title: stockSetResultText(t, tally.done, tally.failed, tally.recount, tally.partly), items, confirmLabel: label(t, 'done', 'Done') }
 }
 
-/** The Set request of one product, through the existing Set quantity path (`adjustStock`): the branch total becomes the counted figure, only while the branch stock is still the figure the read showed. */
+/** Products by outcome: set (every sent unit went through), partly, need a new count, not set. */
+export type SetTally = { done: number; partly: number; recount: number; failed: number }
+
+/**
+ * The Set request of one unit, through the existing Set quantity path (`adjustStock`): the unit's lot (`batchId`) becomes the counted figure,
+ * only while the stock is still the figure the read showed (`expectedLotQuantity` for a lot unit, `expectedBranchQuantity` for a branch unit).
+ * A unit without a received date is never turned into a body.
+ */
 export function stockSetBody(row: InventoryCheckStockDifference, branchId: number, reason: string, clientRequestId: string) {
-  return { type: 'set' as const, setScope: 'branch' as const, productId: row.product_id, branchId, quantity: row.counted, expectedBranchQuantity: row.stock_now, reason, client_request_id: clientRequestId }
+  if (!hasLot(row) || (row.scope !== 'lot' && row.scope !== 'branch')) throw new Error('This unit cannot be set: it has no received date.')
+  const base = { type: 'set' as const, setScope: row.scope, productId: row.product_id, branchId, batchId: row.batch_id as number, quantity: row.counted }
+  return row.scope === 'lot'
+    ? { ...base, expectedLotQuantity: row.stock_now, reason, client_request_id: clientRequestId }
+    : { ...base, expectedBranchQuantity: row.stock_now, reason, client_request_id: clientRequestId }
 }
 
-/** The one line after the Sets: how many were set, how many need a new count, how many failed otherwise. */
-export function stockSetResultText(t: Translator, done: number, failed: number, recount = 0): string {
+/** The one line after the Sets: how many products were set, how many partly, how many need a new count, how many failed otherwise. */
+export function stockSetResultText(t: Translator, done: number, failed: number, recount = 0, partly = 0): string {
   const parts = [label(t, 'inventory_check_task_set_done', 'Stock set for {count} products').replace('{count}', String(done))]
+  if (partly > 0) parts.push(label(t, 'inventory_check_task_set_partly', '{count} set partly.').replace('{count}', String(partly)))
   if (recount > 0) parts.push(label(t, 'inventory_check_task_recount_result', '{count} need a new count: stock changed.').replace('{count}', String(recount)))
   if (failed > 0) parts.push(label(t, 'inventory_check_task_set_failed', '{count} not set.').replace('{count}', String(failed)))
   return parts.length > 1 ? `${parts[0]}. ${parts.slice(1).join(' ')}` : parts[0]

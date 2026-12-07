@@ -303,8 +303,12 @@ export function readInventoryCheckTasks(branchId: string | number, signal?: Abor
 
 /** One event of a task's history (details read). `reason` only on a reopen. */
 export type InventoryCheckTaskEvent = { at: string; code: 'issued' | 'picked_up' | 'handed_back' | 'reopened' | 'waiting_for_approval' | 'approved' | 'closed' | 'closed_without_approval'; by: string | null; reason?: string }
-/** A product whose newest count differs from the branch stock now; sent only to a viewer who may see stock. */
-export type InventoryCheckStockDifference = { product_id: number; name: string; counted: number; stock_now: number; seen: number | null; counted_at: string | null; /** Stock moved after the count (or the figure seen is unknown): never set from this count. */ moved_since_count: boolean }
+/**
+ * One SET UNIT of a product whose newest count differs from the stock now; sent only to a viewer who may see stock. A 'lot' unit is one received date
+ * counted by dates, a 'branch' unit a branch total landing on a lot the Worker chose; `batch_id: null` means no received date (cannot be set here).
+ * An older Worker sends no `scope`: such an item is information only.
+ */
+export type InventoryCheckStockDifference = { product_id: number; name: string; scope?: 'lot' | 'branch'; batch_id?: number | null; received_at?: string | null; counted: number; stock_now: number; seen: number | null; counted_at: string | null; /** Stock moved after the count (or the figure seen is unknown): never set from this count. */ moved_since_count: boolean }
 export type InventoryCheckTaskDetails = {
   task: InventoryCheckTask
   issued: { by: string | null; at: string }
