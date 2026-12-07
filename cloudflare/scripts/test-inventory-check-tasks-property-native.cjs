@@ -573,7 +573,11 @@ function generate(seed, steps) {
     const who = rnd() < 0.8 ? pick(['admin', 'manager', 'emp1', 'emp2']) : pick(['adminB', 'empB'])
     const branch = rnd() < 0.75 ? 1 : 2
     if (ARG.focus === 'takeback' && rnd() < 0.3) { ops.push(rnd() < 0.5 ? { op: 'plainCycle', p: pick(PLAIN), branch, delta: -1, with: some(1 + int(2), PLAIN), hand: rnd() < 0.4, undo: true, redo: rnd() < 0.5 } : { op: 'fixCycle', p: pick(LOTTED), branch, delta: int(2), with: some(int(2), PLAIN), hand: rnd() < 0.5, route: pick(['adjust', 'batches']), undo: true, redo: rnd() < 0.5 }); continue }
-    if (ARG.focus === 'cap' && rnd() < 0.1) { ops.push(rnd() < 0.5 ? { op: 'fill', who: 'admin', branch: 1, gap: 1 + int(3), product: pick(PLAIN) } : { op: 'race', who: 'admin', branch: 1, k: 2 + int(3), products: some(3, PLAIN), hook: rnd() < 0.5 }); continue }
+    if (ARG.focus === 'cap' && rnd() < 0.1) {
+      if (rnd() < 0.5) { const pair = rnd() < 0.5, gap = pair ? 1 : 1 + int(3); ops.push({ op: 'fill', who: 'admin', branch: 1, gap, product: pick(PLAIN) }); if (pair) ops.push({ op: 'race', who: 'admin', branch: 1, k: 2, products: some(3, PLAIN), hook: true }) } // the last place, taken by the second issue between the first one's check and its write
+      else ops.push({ op: 'race', who: 'admin', branch: 1, k: 2 + int(3), products: some(3, PLAIN), hook: rnd() < 0.5 })
+      continue
+    }
     if (r < 0.13) { ops.push({ op: 'issue', who: rnd() < 0.85 ? pick(['admin', 'manager', 'adminB']) : 'emp1', branch, products: some(1 + int(4), POOL) }); tasks++ }
     else if (r < 0.16) { ops.push({ op: 'issue', who: pick(['admin', 'manager', 'adminB']), branch, filters: { brand: pick(['A', 'B', 'L', 'F']) } }); tasks++ }
     else if (r < 0.23 && tasks) ops.push({ op: 'pickup', who: pick(['admin', 'manager', 'emp1', 'emp2', 'empB']), task: int(tasks) })
