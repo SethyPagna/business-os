@@ -530,8 +530,12 @@ const approvalOf = (w, id) => w.row('SELECT approval_state FROM inventory_check_
 async function outsideClose(w, writer) {
   const task = (await w.issue([100, 101])).json.item.id
   const pickup = (await w.pickup(task)).json.item.id
+  // a task closed by hand holds the product and is complete after the counts below: it never waits, and no waiting event is written for it
+  const byHand = (await w.issue([100])).json.item.id
+  w.app.raw.prepare("UPDATE inventory_check_sessions SET status='closed',revision=revision+1,closed_at='2026-11-20 03:00:00' WHERE id=?").run([byHand])
   await sleep(4)
   const first = await countBy(w, writer, 100)
+  assert.equal(waitEvents(w, byHand).length, 0, 'a task closed by hand is never a candidate'); assert.equal(approvalOf(w, byHand), null)
   assert.equal('closedTasks' in first.answer, false, 'the first product leaves the task open and the answer names nothing')
   assert.equal(status(w, task), 'open'); assert.equal(status(w, pickup), 'open')
   const last = await countBy(w, writer, 101, { state: writer === 'observe' ? 'issue' : 'done' })
@@ -1376,8 +1380,10 @@ const SCENARIOS = {
 const WORLD = { issueFilterHeaderChildren: { summer: true }, issueFilterNothing: { summer: true }, issueFilters: { extraProducts: 310 }, budget: { extraProducts: 70 }, issueFilterFamilies: { families: 280 } }
 
 const ONLY = (process.argv.find((a) => a.startsWith('--only=')) || '').slice(7)
-// the scenarios and the mutants together run longer than one 580 s hold: --no-mutants and --mutants-only split them
-const NO_MUTANTS = process.argv.includes('--no-mutants'), MUTANTS_ONLY = process.argv.includes('--mutants-only')
+// the scenarios and the mutants together run longer than the release gate's 10 minutes for one file: this file runs the scenarios, test-inventory-check-tasks-mutants-native.cjs the mutants
+// in two halves (--mutant-half=0|1: every other planted mutant); --with-mutants runs both
+const MUTANT_HALF = (() => { const a = process.argv.find((x) => x.startsWith('--mutant-half=')); return a ? Number(a.slice(14)) : null })()
+const MUTANTS_ONLY = process.argv.includes('--mutants-only') || MUTANT_HALF !== null, NO_MUTANTS = !MUTANTS_ONLY && !process.argv.includes('--with-mutants')
 async function main() {
   for (const [name, scenario] of Object.entries(SCENARIOS)) {
     if ((ONLY && !ONLY.split(',').includes(name)) || MUTANTS_ONLY) continue
@@ -1418,7 +1424,7 @@ async function main() {
     ['two tasks closed by one write share a close request id', edit('lib/inventoryCheckTasks.ts', "@key||'-task-waiting-'||t.id", "@key||'-task-waiting-'"), ['outsideNegativesLot', 'outsideNegativesPlain', 'outsideNegativesObserve']],
     ['a count in an open session ticks a task (the count need not be final)', edit('lib/inventoryCheckTasks.ts', "${x}.state IN ('done','issue') AND ${xs}.status='closed' AND ${xs}.organization_id", "${x}.state IN ('done','issue') AND ${xs}.organization_id"), ['observationNotFinal', 'doneRule']],
     ["the done rule counts another organization's counts", edit('lib/inventoryCheckTasks.ts', "AND ${xs}.organization_id IS ${org} AND ${xs}.branch_id=${x}.branch_id\n", "AND ${xs}.branch_id=${x}.branch_id\n"), ['doneRuleOrg']],
-    ['a product that can no longer be counted still blocks the auto-close', edit('lib/inventoryCheckTasks.ts', " AND ${taskItemCountableSql('n')})", ')'), ['removedProducts']],
+    ['a product that can no longer be counted still blocks the auto-close', edit('lib/inventoryCheckTasks.ts', " AND ${taskItemCountableSql('n')})`\n  const ofWaiting", ")`\n  const ofWaiting"), ['removedProducts']],
     ['the board counts products that can no longer be counted in the total', edit('lib/inventoryCheckTasks.ts', "SELECT SUM(CASE WHEN ${taskItemCountableSql('t')} THEN CASE WHEN ${taskItemDoneSql('t', 'page.branch_id'", "SELECT SUM(CASE WHEN 1 THEN CASE WHEN ${taskItemDoneSql('t', 'page.branch_id'"), ['removedProducts']],
     ['issue by filter stops when the rows reach the family count', edit('routes/inventoryChecks.ts', "if (!rows.length || page * LIST_MAX_PAGE_SIZE >= Number(answer.total ?? 0)) break", "if (!rows.length || ids.size >= Number(answer.total ?? 0)) break"), ['issueFilterFamilies']],
     ['issuing needs only the extra, not the count grant', edit('lib/inventoryCheckAccess.ts', "return access.canView && access.canCheck && hasPermission(user, 'inventory_check_issue')", "return access.canView && hasPermission(user, 'inventory_check_issue')"), ['issueCapabilities']],
@@ -1429,7 +1435,7 @@ async function main() {
     ['a family header is countable in a task (the rule drops its is_group clause)', edit('lib/inventoryCheckTasks.ts', ' AND COALESCE(p.is_group,0)=0)`', ')`'), ['headerRule']],
     ['the old rule: a task counts an inactive product that holds stock', edit('lib/inventoryCheckTasks.ts', "export const TASK_COUNTABLE_SQL = `(${catalogProductSql('p', false)} AND", 'export const TASK_COUNTABLE_SQL = `(${stockVisibleProductSql()} AND'), ['deactivatedWithStock']],
     ['the task list totals every product of the task, not the countable ones', edit('lib/inventoryCheckTasks.ts', 'productIds: rows.filter((row) => Number(row.countable) === 1).map(', 'productIds: rows.map('), ['headerRule', 'deactivatedWithStock']],
-    ['issued_by goes to every board viewer', edit('routes/inventoryChecks.ts', '...(canSeeStaffIdentity(user, row.created_by) ? { issued_by: row.issuer } : {})', 'issued_by: row.issuer'), ['issuedByVisibility']],
+    ['the board hides the issuer from every viewer (owner 4 Dec: names go to all)', edit('routes/inventoryChecks.ts', 'task_no: row.task_no, issued_by: row.issuer,', 'task_no: row.task_no, issued_by: null,'), ['issuedByVisibility']],
     ['the board does not send the task revision', edit('routes/inventoryChecks.ts', 'status: row.status, revision: row.revision, issued_at: row.started_at,', 'status: row.status, issued_at: row.started_at,'), ['boardRevision']],
     ['the filter reads the list family by family again (childless headers fill the pages)', edit('routes/inventoryChecks.ts', "  if (leafOnly) restriction = { excludeIdsJson: '[]' }\n", ''), ['issueFilterBound']],
     ['the filter reads family by family and the loop has no page bound', { 'routes/inventoryChecks.ts': [["  if (leafOnly) restriction = { excludeIdsJson: '[]' }\n", ''], ["    if (page >= maxPages) throw new InventoryCheckSessionError(400, 'inventory_check_task_too_many', { total: ids.size, limit, atLeast: true })\n", '']] }, ['issueFilterBound']],
@@ -1441,11 +1447,10 @@ async function main() {
     ['the refusal does not stop after the first page (a filter over the cap reads every page)', edit('routes/inventoryChecks.ts', '    if (readAtLeast > limit) { atLeast = true; break }\n', ''), ['issueFilterBound']],
     ['the wired list raises its page size alone (a second source, not the reader clamp)', edit('lib/inventoryCheckList.ts', 'export const LIST_MAX_PAGE_SIZE = PRODUCT_LIST_MAX_PAGE_SIZE', 'export const LIST_MAX_PAGE_SIZE = 150'), ['pageSizeOneSource']],
     ['the task list cache ignores the products version', edit('routes/inventoryChecks.ts', "order=1`, { method: 'GET' }), c.executionCtx, `ict:${version}:${productsVersion}`", "order=1`, { method: 'GET' }), c.executionCtx, `ict:${version}`"), ['cacheKeyProducts']],
-    ['the schema probe does not name the task indexes', edit('lib/inventoryCheckSessions.ts', "  'inventory_check_sessions_kind_task', 'inventory_check_sessions_open_task', 'inventory_check_sessions_task_board'])\nconst APPROVALS_SCHEMA", "  ])\nconst APPROVALS_SCHEMA"), ['schemaMissing']],
+    ['the schema probe does not name the task indexes', edit('lib/inventoryCheckSessions.ts', "  'inventory_check_sessions_kind_task', 'inventory_check_sessions_open_task', 'inventory_check_sessions_task_board', 'inventory_check_sessions_task_no'])\nconst APPROVALS_SCHEMA", "  ])\nconst APPROVALS_SCHEMA"), ['schemaMissing']],
     ['issue by ids uses the older countable rule', edit('lib/inventoryCheckSessions.ts', 'AND ${TASK_COUNTABLE_SQL} ORDER BY p.id`', 'AND ${stockVisibleProductSql()} AND ${CHECKABLE_SQL} ORDER BY p.id`'), ['headerRule']],
-    ['a retried issue is refused when its twin took the last place', edit('lib/inventoryCheckSessions.ts', '      if (twin) return { event: twin, replayed: true }\n', ''), ['taskCapReplay']],
-    ['the task read-back ignores the request hash', edit('lib/inventoryCheckTasks.ts', "AND e.request_hash=@hash AND e.action='close' AND e.created_at=@now`\n", "AND e.action='close' AND e.created_at=@now`\n"), ['readBackHash']],
-    ['the pickup read-back ignores the request hash', edit('lib/inventoryCheckTasks.ts', 'AND e.request_id<@pkTo AND e.request_hash=@hash AND', 'AND e.request_id<@pkTo AND'), ['readBackHash']],
+    ['a retried issue is refused when its twin took the last place', edit('lib/inventoryCheckSessions.ts', "      if (twin) return { event: twin, replayed: true }\n      fail(409, 'inventory_check_task_limit')", "      fail(409, 'inventory_check_task_limit')"), ['taskCapReplay']],
+    ['the task read-back ignores the request hash', edit('lib/inventoryCheckTasks.ts', "AND e.request_hash=@hash AND e.action='observe' AND e.created_at=@now`\n", "AND e.action='observe' AND e.created_at=@now`\n"), ['readBackHash']],
     ['the Set answer ignores the request hash', edit('lib/stockSetClosesIssue.ts', 'AND e.request_hash=@hash AND e.action', 'AND e.action'), ['readBackHash']],
     ['a task puts products in check on the older list (the filter and the summary)', edit('lib/inventoryCheckProducts.ts', "WHERE s.status='open' AND ${NOT_A_TASK_SQL('s')} AND s.organization_id IS @checkOrg", "WHERE s.status='open' AND s.organization_id IS @checkOrg"), ['olderListUnaffected']],
     ['a task puts products in check on the older list (the page rows)', edit('lib/inventoryCheckProducts.ts', "WHERE i.product_id=pg.id AND i.state='unstarted' AND s.status='open' AND ${NOT_A_TASK_SQL('s')} AND", "WHERE i.product_id=pg.id AND i.state='unstarted' AND s.status='open' AND"), ['olderListUnaffected']],
@@ -1464,9 +1469,11 @@ async function main() {
     ['a task complete with no count is never shown as waiting', edit('lib/inventoryCheckTasks.ts', "row.status === 'open' && row.approval_state == null && row.total > 0 && row.done >= row.total ? { ...row, approval_state: 'waiting' } : row", 'row'), ['completeness']],
     ['the resume answer leaves out the waiting tasks it returned to open', edit('lib/inventoryCheckSessions.ts', '[part.closed, part.waiting].flatMap', '[part.closed].flatMap'), ['takeBackWhileWaiting']],
   ]
+  let planted = 0
   for (const [name, edits, targets] of MUTANTS) {
     for (const target of targets) {
-      if ((ONLY && !ONLY.split(',').includes(target)) || NO_MUTANTS) continue
+      planted += 1
+      if ((ONLY && !ONLY.split(',').includes(target)) || NO_MUTANTS || (MUTANT_HALF !== null && planted % 2 !== MUTANT_HALF)) continue
       await check(`mutant killed: ${name} (by ${target})`, async () => {
         let caught = false
         try { await SCENARIOS[target](build(edits, WORLD[target] || {})) } catch (error) { caught = !/must match once/.test(String(error && error.message)) ? true : (() => { throw error })() }
