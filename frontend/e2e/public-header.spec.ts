@@ -130,13 +130,106 @@ for (const viewport of VIEWPORTS) {
           if (via === 'my-list') await item(page, 'my-list').click()
           else await page.locator('header.portal-header-shell [data-portal-header-button="saved"]').click()
           await expect(page).toHaveURL(new RegExp(`#${via}$`))
-          await expect(item(page, 'my-list')).toHaveAttribute('aria-current', 'page')
+          if (via === 'my-list') await expect(item(page, 'my-list')).toHaveAttribute('aria-current', 'page')
+          else await expect(item(page, 'my-list')).not.toHaveAttribute('aria-current', 'page')
           await item(page, key).click()
           await expect(item(page, key), `${via} -> ${key}: the link is marked`).toHaveAttribute('aria-current', 'page')
           await expect(item(page, 'my-list')).not.toHaveAttribute('aria-current', 'page')
           await expect(page, `${via} -> ${key}: the address follows`).toHaveURL(new RegExp(`#${key === 'ai' ? 'assistant' : key}$`))
         }
       }
+    })
+
+    const openList = async (page: Page, via: 'my-list' | 'saved') => {
+      if (via === 'my-list') await item(page, 'my-list').click()
+      else await page.locator('header.portal-header-shell [data-portal-header-button="saved"]').click()
+      await expect(page).toHaveURL(new RegExp(`#${via}$`))
+      if (via === 'my-list') await expect(item(page, 'my-list')).toHaveAttribute('aria-current', 'page')
+      else await expect(item(page, 'my-list')).not.toHaveAttribute('aria-current', 'page')
+    }
+    const hashOf = (key: string) => (key === 'ai' ? 'assistant' : key)
+
+    test('from a section through My List or Saved, a click on a DIFFERENT section lands on that section and stays there', async ({ page }) => {
+      // CATCHES: the late hashchange of our own history.back() sending the visitor back to the section they came from (about -> My List -> faq landed on about).
+      await openStorefront(page, viewport)
+      for (const [via, from, to] of [['my-list', 'about', 'faq'], ['saved', 'products', 'ai'], ['my-list', 'faq', 'products'], ['saved', 'ai', 'about']] as const) {
+        await item(page, from).click()
+        await expect(item(page, from)).toHaveAttribute('aria-current', 'page')
+        await openList(page, via)
+        const lengthOpen = await page.evaluate(() => window.history.length)
+        await item(page, to).click()
+        for (const wait of [0, 700]) {
+          await page.waitForTimeout(wait)
+          await expect(item(page, to), `${from} -> ${via} -> ${to}: the link is marked (after ${wait} ms)`).toHaveAttribute('aria-current', 'page')
+          await expect(page.locator('[data-portal-nav-item][aria-current="page"]')).toHaveCount(1)
+          await expect(page, `${from} -> ${via} -> ${to}: the address`).toHaveURL(new RegExp(`#${hashOf(to)}$`))
+        }
+        expect(await page.evaluate(() => window.history.length), 'no extra history entry').toBe(lengthOpen)
+      }
+    })
+
+    test('the same through a footer link, and through quick clicks inside the close timer', async ({ page }) => {
+      // CATCHES: the footer quick links and a second click made before the first close has settled taking the same wrong path.
+      await openStorefront(page, viewport)
+      await item(page, 'about').click()
+      await openList(page, 'my-list')
+      const faqLabel = (await item(page, 'faq').innerText()).trim()
+      await page.locator('[data-portal-footer-quick-links] button', { hasText: faqLabel }).click()
+      await page.waitForTimeout(700)
+      await expect(item(page, 'faq'), 'footer link from My List').toHaveAttribute('aria-current', 'page')
+      await expect(page).toHaveURL(/#faq$/)
+      await item(page, 'products').click()
+      await openList(page, 'saved')
+      const aiLabel = (await item(page, 'ai').innerText()).trim()
+      await page.locator('[data-portal-footer-quick-links] button', { hasText: aiLabel }).click()
+      await page.waitForTimeout(700)
+      await expect(item(page, 'ai'), 'footer link from Saved').toHaveAttribute('aria-current', 'page')
+      await expect(page).toHaveURL(/#assistant$/)
+      await item(page, 'about').click()
+      await openList(page, 'my-list')
+      await item(page, 'products').click()
+      await item(page, 'faq').click()
+      await page.waitForTimeout(700)
+      await expect(item(page, 'faq'), 'two quick section clicks').toHaveAttribute('aria-current', 'page')
+      await expect(page).toHaveURL(/#faq$/)
+      await item(page, 'my-list').click()
+      await item(page, 'products').click()
+      await item(page, 'my-list').click()
+      await page.waitForTimeout(900)
+      await expect(item(page, 'my-list'), 'section, list, section, list in quick succession').toHaveAttribute('aria-current', 'page')
+      await expect(page).toHaveURL(/#my-list$/)
+    })
+
+    test('the browser Back button still closes a list page and returns to the section', async ({ page }) => {
+      // CATCHES: a close fix that leaves the list page open on Back, or adds history entries.
+      await openStorefront(page, viewport)
+      await item(page, 'faq').click()
+      await openList(page, 'saved')
+      await page.goBack()
+      await expect(item(page, 'my-list')).not.toHaveAttribute('aria-current', 'page')
+      await expect(item(page, 'faq')).toHaveAttribute('aria-current', 'page')
+      await expect(page).toHaveURL(/#faq$/)
+    })
+
+    test('the skip link keeps the current section and moves focus to the main content; an unknown hash on load shows the default section', async ({ page }, info) => {
+      // CATCHES: "Skip to products" throwing a keyboard visitor on Products, FAQ or the assistant to About and the top of the page.
+      await openStorefront(page, viewport, '/#faq')
+      await expect(item(page, 'faq')).toHaveAttribute('aria-current', 'page')
+      await page.keyboard.press('Tab')
+      const onSkipLink = await page.evaluate(() => document.activeElement?.classList.contains('portal-skip-link') ?? false)
+      // Safari's own Tab skips links, so on the WebKit project the skip link is focused directly.
+      if (!onSkipLink && info.project.name === 'ios-webkit') await page.locator('.portal-skip-link').focus()
+      else expect(onSkipLink, 'the first Tab stop is the skip link').toBe(true)
+      await page.keyboard.press('Enter')
+      await expect.poll(() => page.evaluate(() => document.activeElement?.id)).toBe('portal-main-content')
+      await page.waitForTimeout(400)
+      await expect(item(page, 'faq'), 'the section does not change').toHaveAttribute('aria-current', 'page')
+      await expect(page.locator('[data-portal-nav-item][aria-current="page"]')).toHaveCount(1)
+      const fresh = await page.context().newPage()
+      await stubStorefrontConfig(fresh, SHOP)
+      await fresh.goto(`${STOREFRONT_ORIGIN}/#nonsense`, { waitUntil: 'load' })
+      await expect(item(fresh, 'about'), 'an unknown hash on load shows the default section').toHaveAttribute('aria-current', 'page')
+      await fresh.close()
     })
 
     test('a link to another section pasted or followed while on the page switches the section without a history entry or a scroll loop', async ({ page }) => {
@@ -157,7 +250,7 @@ for (const viewport of VIEWPORTS) {
       await expect(item(page, 'faq')).toHaveAttribute('aria-current', 'page')
       await expect(item(page, 'my-list')).not.toHaveAttribute('aria-current', 'page')
       await page.evaluate(() => { window.location.hash = 'nonsense' })
-      await expect(item(page, 'about'), 'an unknown hash falls back as on load').toHaveAttribute('aria-current', 'page')
+      await expect(item(page, 'faq'), 'an unknown hash while on the page is ignored').toHaveAttribute('aria-current', 'page')
       await page.evaluate(() => window.scrollTo(0, 300))
       await page.waitForTimeout(400)
       const y1 = await page.evaluate(() => window.scrollY)
@@ -188,7 +281,13 @@ for (const viewport of VIEWPORTS) {
       await shot(page, info, `header-dark-${viewport.width}`)
       await header.locator('[data-portal-header-button="saved"]').click()
       await expect(page).toHaveURL(/#saved$/)
+      await expect(item(page, 'my-list'), 'Saved is not My List').not.toHaveAttribute('aria-current', 'page')
+      await item(page, 'my-list').click()
+      await expect(page).toHaveURL(/#my-list$/)
       await expect(item(page, 'my-list')).toHaveAttribute('aria-current', 'page')
+      await header.locator('[data-portal-header-button="saved"]').click()
+      await expect(page).toHaveURL(/#saved$/)
+      await expect(page.locator('[data-portal-list-segment="saved"]')).toHaveAttribute('aria-pressed', 'true')
     })
 
     test('Contact shows each account with its page link and its direct-message link', async ({ page }, info) => {
@@ -267,4 +366,19 @@ test('another site language: the section links and Contact actions are in Khmer'
   await expect(page.locator('[data-portal-contact-action="visit"]').first()).toContainText('មើលទំព័រ')
   await expect(page.locator('[data-portal-contact-action="message"]').first()).toContainText('ផ្ញើសារ')
   await shot(page, info, 'km-contact-375')
+})
+
+test('the Theme button keeps keyboard focus (same element) through two toggles and its name follows the state', async ({ page }) => {
+  // CATCHES: the button re-mounted on every toggle, so a keyboard visitor lost focus to the page body.
+  await openStorefront(page, { width: 1280, height: 800 })
+  const button = page.locator('header.portal-header-shell [data-portal-header-button="theme"]')
+  await button.focus()
+  await button.evaluate((node) => { (node as HTMLElement & { __kept?: boolean }).__kept = true })
+  await expect(button).toHaveAccessibleName(/Switch to dark mode/)
+  for (const name of [/Switch to light mode/, /Switch to dark mode/]) {
+    await page.keyboard.press('Enter')
+    await expect(button).toHaveAccessibleName(name)
+    const state = await page.evaluate(() => { const active = document.activeElement as (HTMLElement & { __kept?: boolean }) | null; return { theme: active?.getAttribute('data-portal-header-button'), same: active?.__kept === true } })
+    expect(state, 'focus is still on the same Theme button').toEqual({ theme: 'theme', same: true })
+  }
 })

@@ -243,6 +243,15 @@ const clean = (value: unknown): string => String(value ?? '').trim()
 const entryIdentity = (entry: Pick<PortalContactEntry, 'platform' | 'href' | 'label'>): string =>
   entry.platform === 'phone' ? `phone|${entry.href.replace(/\D/g, '').replace(/^855/, '').replace(/^0+/, '')}` : `${entry.platform}|${entry.label.toLowerCase()}`
 
+/** The only links the Contact panel draws: https and tel. A row with no such link is not drawn at all. */
+export const safeContactHref = (href: string): string => (/^(?:https:\/\/|tel:)/i.test(href) ? href : '')
+
+/** One account by name, so a message link is only ever paired with the page of the same account. A Telegram bot is its page's account plus "_bot". */
+const accountStem = (entry: Pick<PortalContactEntry, 'platform' | 'label'>): string => {
+  const name = entry.label.toLowerCase()
+  return entry.platform === 'telegram' ? name.replace(/_?bot$/, '') : name
+}
+
 /**
  * The chat entries and the account entries. `contact` are the direct-message channels (Messenger, Telegram, WhatsApp, Call, Instagram),
  * `social` the page links (website, Facebook, Instagram, TikTok, Telegram), `phone` the shop's business phone. The same account listed twice
@@ -304,31 +313,34 @@ export function buildPortalContactEntries(input: {
     ...(input.social ?? []).flatMap(fromGroup),
     ...(input.contact ?? []).filter((group) => group.platform === 'instagram').flatMap(fromGroup),
   ])
-  const instagramMessage = (input.contact ?? []).filter((group) => group.platform === 'instagram').flatMap((group) => group.links.map((link) => link.href))
+  const socialInstagram = collect(['instagram'], (input.social ?? []).filter((group) => group.platform === 'instagram').flatMap(fromGroup))
+  const instagramMessages = collect(['instagram'], (input.contact ?? []).filter((group) => group.platform === 'instagram').flatMap(fromGroup))
   const channels: PortalContactChannel[] = []
   for (const pair of PANEL_PAIRS) {
-    const pages = accounts.filter((entry) => entry.platform === pair.page)
-    const messages = pair.chat === 'instagram'
-      ? instagramMessage.map((href, index) => ({ href, entry: pages[index] }))
-      : chat.filter((entry) => entry.platform === pair.chat).map((entry) => ({ href: entry.href, entry }))
-    for (let index = 0; index < Math.max(pages.length, messages.length); index += 1) {
-      const page = pages[index]
-      const message = messages[index]
-      const named = page ?? message?.entry
-      if (!named) continue
+    const pages = pair.page === 'instagram' ? socialInstagram : accounts.filter((entry) => entry.platform === pair.page)
+    const unmatched = pair.chat === 'instagram' ? [...instagramMessages] : chat.filter((entry) => entry.platform === pair.chat)
+    const rows: Array<{ page?: PortalContactEntry; message?: PortalContactEntry }> = pages.map((page) => {
+      const at = unmatched.findIndex((candidate) => accountStem(candidate) === accountStem(page))
+      return { page, message: at >= 0 ? unmatched.splice(at, 1)[0] : undefined }
+    })
+    for (const message of unmatched) rows.push({ message })
+    rows.forEach(({ page, message }, index) => {
+      const named = (page ?? message) as PortalContactEntry
       const platform = (page ? pair.page : pair.chat) as PortalContactPlatform
-      const messageHref = message?.href ?? ''
+      const pageHref = safeContactHref(page?.href ?? '')
+      const messageHref = safeContactHref(message?.href ?? '')
+      if (!pageHref && !messageHref) return
       channels.push({
         key: `${platform}-${index}`,
         platform,
         platformName: SOCIAL_PLATFORM_NAMES[platform as SocialPlatform][language],
         label: named.label,
         latin: named.latin,
-        pageHref: page && page.href !== messageHref ? page.href : '',
+        pageHref,
         messageHref,
         messageKind: pair.chat === 'phone' ? 'call' : 'message',
       })
-    }
+    })
   }
   return { chat, accounts, channels }
 }

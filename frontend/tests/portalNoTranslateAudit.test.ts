@@ -68,9 +68,9 @@ check('Theme button: its name is fresh text that changes with the state, not an 
   const header = dock.slice(dock.indexOf('export function PortalHeaderControls'))
   const button = header.slice(header.indexOf('const themeButton'), header.indexOf('return (', header.indexOf('const themeButton')))
   assert.doesNotMatch(button, /aria-label=\{themeLabel\}/, 'a translated attribute is not re-translated after the button is re-mounted')
-  assert.match(button, /<span className="pointer-events-none absolute inset-0 overflow-hidden opacity-0">\{themeLabel\}<\/span>/, 'the name is a text node of the re-keyed button')
+  assert.match(button, /<span key=\{darkMode \? 'to-light' : 'to-dark'\} className="pointer-events-none absolute inset-0 overflow-hidden opacity-0">\{themeLabel\}<\/span>/, 'the name is a text node of the re-keyed span')
   assert.doesNotMatch(button, /sr-only/, 'Google never translates a lone late text node in a 1 px clipped box (real run, 7 Dec 2026)')
-  assert.match(button, /key=\{darkMode \? 'to-light' : 'to-dark'\}/)
+  assert.doesNotMatch(button.slice(0, button.indexOf('>')), /key=/, 'the button itself is not re-mounted: a keyboard visitor keeps focus on it after a toggle')
 })
 
 check('More menu: the Theme row translates label and value together (a half-translated "Thème Light" is wrong)', () => {

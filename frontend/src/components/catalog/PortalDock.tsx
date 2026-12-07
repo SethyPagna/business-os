@@ -18,6 +18,7 @@ import { PORTAL_SOCIAL_ICONS, PortalContactRows, PortalSocialText } from './Port
 import type { SocialPlatform } from '../../utils/socialHandles.ts'
 import { PORTAL_PRIMARY_COLORS } from './portalButtons.ts'
 import type { PortalLanguageOption } from './portalLanguageOptions.ts'
+import { safeContactHref } from './portalSocialLinks.ts'
 import type { PortalContactChannel, PortalContactEntry } from './portalSocialLinks.ts'
 
 type CopyFn = (key: string, fallback?: string, fallbackKm?: string) => string
@@ -263,8 +264,6 @@ export default function PortalDock(props: PortalDockProps) {
 const HEADER_BUTTON = `relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-stone-300 bg-white text-[#23201b] transition hover:bg-stone-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:hover:bg-neutral-800 ${FOCUS}`
 const PANEL_ACTION = `inline-flex min-h-11 items-center justify-center rounded-full border border-stone-300 px-4 text-sm font-semibold text-[#23201b] transition hover:bg-[#f6ece0] dark:border-neutral-600 dark:text-neutral-100 dark:hover:bg-neutral-700 ${FOCUS}`
 
-const safeContactHref = (href: string): string => (/^(?:https:\/\/|tel:)/i.test(href) ? href : '')
-
 /** The Contact panel: one line per platform (icon, the real account name), then its actions: visit the page, send a direct message (a phone only calls). */
 export function ContactPanelContent({ channels, copy, onNavigate }: { channels: readonly PortalContactChannel[]; copy: CopyFn; onNavigate?: () => void }) {
   const visit = copy('contactVisitPage', 'Visit page', 'មើលទំព័រ')
@@ -352,9 +351,9 @@ export function PortalHeaderControls(props: PortalHeaderControlsProps) {
   const { copy, darkMode, contactChannels, onOpenAccount, accountSignedIn = false, onOpenWishlist, wishlistCount = 0, languageEnabled, languageOptions, activeLanguage, changePageLanguage, toggleTheme, siteControls = true } = props
   const themeLabel = darkMode ? copy('switch_to_light_mode', 'Switch to light mode') : copy('switch_to_dark_mode', 'Switch to dark mode')
   const themeButton = (hiddenOnPhone: boolean) => (
-    <button key={darkMode ? 'to-light' : 'to-dark'} type="button" data-portal-header-button="theme" className={`${HEADER_BUTTON} ${hiddenOnPhone ? 'max-sm:hidden' : ''}`} onClick={toggleTheme}>
+    <button type="button" data-portal-header-button="theme" className={`${HEADER_BUTTON} ${hiddenOnPhone ? 'max-sm:hidden' : ''}`} onClick={toggleTheme}>
       {darkMode ? <Sun aria-hidden="true" className="h-5 w-5" /> : <Moon aria-hidden="true" className="h-5 w-5" />}
-      <span className="pointer-events-none absolute inset-0 overflow-hidden opacity-0">{themeLabel}</span>
+      <span key={darkMode ? 'to-light' : 'to-dark'} className="pointer-events-none absolute inset-0 overflow-hidden opacity-0">{themeLabel}</span>
     </button>
   )
   return (

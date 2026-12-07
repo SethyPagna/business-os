@@ -1419,11 +1419,13 @@ export default function PublicCatalogPage() {
   }, [activeTab, listView])
 
   // A link to another section followed or pasted while the page is open (the address changed, the page did not reload). Our own replaceState
-  // never fires this, and Back out of the list page is ignored while closeListView is still settling.
+  // never fires this, and Back out of the list page is ignored while closeListView is still settling. A hash that names no section (the skip
+  // link's, any other fragment) is ignored: the visitor stays where they are.
   const followAddressRef = useRef<() => void>(() => undefined)
   followAddressRef.current = () => {
     if (listClosingRef.current) return
     const target = readSectionHash()
+    if (!target.tab && !target.list) return
     if (target.list) {
       if (listView !== target.list) openListView(target.list)
       return
@@ -1601,6 +1603,7 @@ export default function PublicCatalogPage() {
       onOpenList={() => openListView('list')}
       listCount={bucket.count}
       listPage={listPage}
+      listSegment={listView}
       accountSignedIn={!!portalAccount.account}
       contactChannels={contactChannels}
       publicPortalNavRef={publicPortalNavRef as RefObject<HTMLElement>}

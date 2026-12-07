@@ -95,12 +95,67 @@ runTest('C: each platform line carries its page link and its direct-message link
   assert.equal(by('phone')?.messageKind, 'call')
   for (const channel of channels) assert.ok(channel.label && !channel.label.startsWith('@') && channel.label !== channel.platformName, `${channel.platform}: a real name, never a bare @`)
   const sameLink = buildPortalContactEntries({ social: built.social, contact: buildPortalSocialFromConfig({ ...LIVE, contactLinks: { ...LIVE.contactLinks, telegram: LIVE.links.telegram } }, 'en').contact, language: 'en' })
-  assert.equal(sameLink.channels.find((channel) => channel.platform === 'telegram')?.pageHref, '', 'one link twice is one action')
+  const telegram = sameLink.channels.find((channel) => channel.platform === 'telegram')
+  assert.equal(telegram?.pageHref, 'https://t.me/Leangcosmetic', 'owner: Visit and Message both show when the two links are the same')
+  assert.equal(telegram?.messageHref, 'https://t.me/Leangcosmetic')
+  assert.equal(sameLink.channels.filter((channel) => channel.platform === 'telegram').length, 1, 'still one row')
+})
+
+const social = (platform: string, href: string, visibleText: string) => ({ platform, links: [{ href, visibleText, accessibleName: `${platform}: ${visibleText}`, kind: 'username' }] })
+
+runTest('C: a message link is paired with the page of the SAME account, never by position', async () => {
+  const { buildPortalContactEntries } = await import('../src/components/catalog/portalSocialLinks.ts')
+  const built = buildPortalContactEntries({
+    social: [social('instagram', 'https://instagram.com/acct_a', 'acct_a'), social('instagram', 'https://instagram.com/acct_b', 'acct_b'), social('facebook', 'https://www.facebook.com/page.one', 'page.one'), social('facebook', 'https://www.facebook.com/page.two', 'page.two')] as never,
+    contact: [social('instagram', 'https://ig.me/m/acct_b', 'acct_b'), social('messenger', 'https://m.me/page.two', 'page.two')] as never,
+    language: 'en',
+  })
+  const row = (platform: string, label: string) => built.channels.find((channel) => channel.platform === platform && channel.label === label)
+  assert.equal(row('instagram', 'acct_a')?.messageHref, '', 'A has no direct-message link: it must not borrow B\'s')
+  assert.equal(row('instagram', 'acct_a')?.pageHref, 'https://instagram.com/acct_a')
+  assert.equal(row('instagram', 'acct_b')?.messageHref, 'https://ig.me/m/acct_b')
+  assert.equal(row('instagram', 'acct_b')?.pageHref, 'https://instagram.com/acct_b')
+  assert.equal(row('facebook', 'page.one')?.messageHref, '')
+  assert.equal(row('facebook', 'page.two')?.messageHref, 'https://m.me/page.two')
+  const dmOnly = buildPortalContactEntries({ contact: [social('instagram', 'https://ig.me/m/only_dm', 'only_dm')] as never, language: 'en' })
+  assert.deepEqual(dmOnly.channels.map((channel) => [channel.label, channel.pageHref, channel.messageHref]), [['only_dm', '', 'https://ig.me/m/only_dm']], 'a message-only account is never offered as a page to visit')
+  const bot = buildPortalContactEntries({ social: [social('telegram', 'https://t.me/shop', 'shop')] as never, contact: [social('telegram', 'https://t.me/shop_bot', 'shop_bot')] as never, language: 'en' })
+  assert.deepEqual(bot.channels.map((channel) => [channel.pageHref, channel.messageHref]), [['https://t.me/shop', 'https://t.me/shop_bot']], 'a bot belongs to the channel it is named after')
+})
+
+runTest('C: a row with no usable action is not drawn (an http link is dropped, so is its row)', async () => {
+  const { buildPortalContactEntries, safeContactHref } = await import('../src/components/catalog/portalSocialLinks.ts')
+  assert.equal(safeContactHref('http://shop.example'), '')
+  assert.equal(safeContactHref('javascript:alert(1)'), '')
+  assert.equal(safeContactHref('//shop.example'), '')
+  assert.equal(safeContactHref('https://shop.example'), 'https://shop.example')
+  assert.equal(safeContactHref('tel:+85512345678'), 'tel:+85512345678')
+  const built = buildPortalContactEntries({
+    social: [social('website', 'http://shop.example', 'shop.example'), social('facebook', 'http://www.facebook.com/plain', 'plain'), social('tiktok', 'https://tiktok.com/@ok', 'ok')] as never,
+    contact: [social('messenger', 'https://m.me/plain', 'plain')] as never,
+    language: 'en',
+  })
+  assert.deepEqual(built.channels.map((channel) => channel.platform), ['facebook', 'tiktok'])
+  assert.deepEqual([built.channels[0].pageHref, built.channels[0].messageHref], ['', 'https://m.me/plain'], 'the http page is dropped, the https message stays')
+  for (const channel of built.channels) assert.ok(channel.pageHref || channel.messageHref, `${channel.platform} has an action`)
+})
+
+runTest('B: Saved does not mark My List current, and My List opens from Saved', () => {
+  const strip = surface.slice(surface.indexOf('{navItems.map((item) => {'), surface.indexOf('data-portal-nav-search-slot'))
+  assert.match(strip, /item\.key === MY_LIST_NAV_KEY \? Boolean\(listPage\) && listSegment !== 'saved'/)
+  assert.match(strip, /\(selected \? undefined : onOpenList\?\.\(\)\)/, 'a click on My List does nothing only while My List itself is current')
+  assert.match(page, /listSegment=\{listView\}/)
+})
+
+runTest('M2: a hash that names no section or list page is ignored while the page is open (the skip link)', () => {
+  const follow = page.slice(page.indexOf('followAddressRef.current = () => {'), page.indexOf('const onHashChange'))
+  assert.match(follow, /const target = readSectionHash\(\)\n\s+if \(!target\.tab && !target\.list\) return\n/)
 })
 
 runTest('C: the panel draws only safe links and has one entry point', () => {
   const dock = read('../src/components/catalog/PortalDock.tsx')
-  assert.match(dock, /const safeContactHref = \(href: string\): string => \(\/\^\(\?:https:\\\/\\\/\|tel:\)\/i\.test\(href\) \? href : ''\)/)
+  assert.match(read('../src/components/catalog/portalSocialLinks.ts'), /export const safeContactHref = \(href: string\): string => \(\/\^\(\?:https:\\\/\\\/\|tel:\)\/i\.test\(href\) \? href : ''\)/)
+  assert.match(dock, /import \{ safeContactHref \} from '\.\/portalSocialLinks\.ts'/, 'one allow-list, not a second copy')
   assert.match(dock, /rel=\{external \? 'noopener noreferrer' : undefined\}/)
   assert.equal((dock.match(/data-portal-header-button="contact"/g) || []).length, 1, 'one Contact button')
   assert.match(dock, /data-portal-contact-action=\{?kind\}?|data-portal-contact-action=/)

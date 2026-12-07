@@ -84,15 +84,16 @@ type CatalogPreviewSurfaceProps = {
   activeTab: string
   setActiveTab: (key: string) => void
   publicPortalNavRef: RefObject<HTMLElement>
-  // The bottom-right dock's Account, Saved and List (public storefront only). Wired by PublicCatalogPage; the admin editor preview
-  // (CatalogPage.tsx) renders no dock, so it omits them.
+  // The header's Account, Saved and My List (public storefront only). Wired by PublicCatalogPage; the staff preview omits them.
   onOpenAccount?: () => void
   onOpenWishlist?: () => void
   wishlistCount?: number
-  // The dock's Shop button opens the List page. `listPage` is the full Saved/List page: while it is set it replaces the tab content and no tab is current.
+  // My List opens the list page. `listPage` is the full Saved/List page: while it is set it replaces the tab content and no section is current.
   onOpenList?: () => void
   listCount?: number
   listPage?: ReactNode
+  /** Which half of the list page is open; only 'list' marks the My List link current. */
+  listSegment?: 'list' | 'saved' | null
   accountSignedIn?: boolean
   // Every way to reach the shop (buildPortalContactEntries().channels): the header's Contact panel. None: no Contact button.
   contactChannels?: readonly PortalContactChannel[]
@@ -179,6 +180,7 @@ export default function CatalogPreviewSurface({
   onOpenList,
   listCount = 0,
   listPage = null,
+  listSegment = null,
   accountSignedIn = false,
   contactChannels = [],
   catalogSection,
@@ -383,10 +385,9 @@ export default function CatalogPreviewSurface({
                 </button>
               </div>
             ) : null}
-            {/* The header is the shop name and nothing else (owner, 21 Nov 2026): Contact, List, Saved, Account, Language and Theme live in the
-                bottom-right dock. It has no surface of its own and, like the tab strip under it, scrolls away with the page. The name wraps to
-                two lines on a phone rather than being cut, and its column keeps room for those two lines (at the Khmer line height) from the
-                first paint, so the tabs under the header do not move when the shop's name arrives. */}
+            {/* The shop name with Contact, Saved, Account, Language and Theme beside it. No surface of its own: it scrolls away with the page like
+                the tab strip. The name wraps to two lines on a phone, and its column keeps room for two lines (Khmer height) from the first
+                paint, so the tabs under it do not move when the name arrives. */}
             <header className="portal-header-shell">
               <div className="flex items-center gap-2 px-1 py-2 sm:py-3">
                 <div className="flex min-h-[3.25rem] min-w-0 flex-1 flex-col justify-center sm:block sm:min-h-0">
@@ -455,7 +456,7 @@ export default function CatalogPreviewSurface({
                     <div className="portal-nav-track flex w-max min-w-full flex-nowrap items-center gap-6 px-1">
                       {navItems.map((item) => {
                         const Icon = item.icon
-                        const selected = item.key === MY_LIST_NAV_KEY ? Boolean(listPage) : !listPage && activeTab === item.key
+                        const selected = item.key === MY_LIST_NAV_KEY ? Boolean(listPage) && listSegment !== 'saved' : !listPage && activeTab === item.key
                         return (
                           <button
                             key={item.key}
@@ -466,7 +467,7 @@ export default function CatalogPreviewSurface({
                                 ? 'portal-nav-tab-active border-[#23201b] font-semibold text-[#23201b] dark:border-neutral-100 dark:text-neutral-100'
                                 : 'border-transparent font-medium text-stone-600 hover:text-[#23201b] dark:text-neutral-400 dark:hover:text-neutral-200'
                             }`}
-                            onClick={() => (item.key === MY_LIST_NAV_KEY ? (listPage ? undefined : onOpenList?.()) : handlePortalTabClick(item.key))}
+                            onClick={() => (item.key === MY_LIST_NAV_KEY ? (selected ? undefined : onOpenList?.()) : handlePortalTabClick(item.key))}
                             aria-current={selected ? 'page' : undefined}
                           >
                             <Icon className="h-4 w-4 shrink-0" />
