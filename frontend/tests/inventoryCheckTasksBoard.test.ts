@@ -159,7 +159,7 @@ for (const language of ['en', 'km'] as const) {
   world.failures.sessionItems = [pickupRow('c1', 'closed'), pickupRow('c2', 'closed'), pickupRow('o1', 'open')]
   open('sessions')
   surface = await world.mount()
-  const sessionRow = (id: string) => surface.find(node => node.getAttribute('data-inventory-check-session') === `p-${id}`, `session row ${id}`).textContent
+  const sessionRow = (id: string) => surface.find(node => node.getAttribute('data-inventory-check-task-group') === id, `task row ${id}`).textContent
   assert.ok(sessionRow('c1').includes(closedText), `${language}: the sessions list reads "${closedText}" for a closed task`)
   assert.ok(sessionRow('c2').includes(liveText) && !sessionRow('c2').includes(closedText), `${language}: and "${liveText}", never at close, for a legacy closed one (no flag)`)
   assert.ok(sessionRow('o1').includes(liveText) && !sessionRow('o1').includes(closedText), `${language}: and "${liveText}" for an open one`)

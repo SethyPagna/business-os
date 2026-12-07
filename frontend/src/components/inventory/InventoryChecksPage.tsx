@@ -1521,7 +1521,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
             // A pickup holds no items: its row opens the task it is for, never a session sheet.
             if (item.scope?.membership === 'pickup') { setSection('tasks'); onSelect({ branchId: String(item.branch_id), sessionId: '', taskId: item.task?.id ?? String(item.scope.task) }); return }
             setSection('products'); onSelect({ branchId: String(item.branch_id), sessionId: item.id, creatorName: item.creator_name ?? null })
-          }} /> : null)
+          }} onOpenTask={entry => { setSection('tasks'); onSelect({ branchId: String((entry.pickup ?? entry.latest).branch_id), sessionId: '', taskId: entry.taskId }) }} /> : null)
           : listMode ? (grouping
             ? <Suspense fallback={<InventoryCheckListRows {...listRowProps} />}><GroupedList {...listRowProps} grouping={grouping} collapsed={collapsed} onToggle={toggleGroup} /></Suspense>
             : <InventoryCheckListRows {...listRowProps} />)
