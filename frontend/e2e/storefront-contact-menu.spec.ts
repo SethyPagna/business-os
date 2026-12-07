@@ -131,28 +131,42 @@ test.describe('Contact panel', () => {
       await expect(trigger(page), `focus returns to the button at ${width}px`).toBeFocused()
       await trigger(page).click()
       await expect(rows(page).first()).toBeVisible()
-      // The tapped control is chosen by geometry, never by name: at a phone width the open panel covers the whole section row, so the tap goes to
-      // the first visible control whose box is clear of the panel (a section link when one is, else a control further down the page).
-      const tapped = await page.evaluate(() => {
-        const box = document.querySelector('[data-portal-menu-content]')!.getBoundingClientRect()
-        const controls = [...document.querySelectorAll('[data-portal-nav-item], main a[href], main button')]
-        const target = controls.find((control) => {
-          const r = control.getBoundingClientRect()
-          const apart = r.right <= box.left || r.left >= box.right || r.bottom <= box.top || r.top >= box.bottom
-          return apart && r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= window.innerWidth && r.top >= 0 && r.bottom <= window.innerHeight
-        })
-        if (!target) return false
-        target.setAttribute('data-e2e-outside-tap', 'true')
-        ;(window as unknown as { __tap?: EventTarget | null }).__tap = null
-        document.addEventListener('click', (event) => { (window as unknown as { __tap?: EventTarget | null }).__tap = event.target }, { capture: true, once: true })
-        return true
-      })
-      expect(tapped, `a control lies clear of the open panel at ${width}px`).toBe(true)
-      const outsideControl = page.locator('[data-e2e-outside-tap="true"]')
-      await outsideControl.click()
+      // The tapped control is a section link (never any other control, so nothing else can act), chosen by geometry: not the current one, and
+      // fully inside the window and clear of the open panel. At a phone width the panel covers the whole row, so the page is scrolled until one is.
+      // The panel is fixed to the top of the window, so the link row can never scroll clear of it at a phone width; there the footer's own
+      // section links (the same sections, same effect) are the clear ones further down the page.
+      let tappedKey: string | null = null
+      for (let scrollTo = 0; scrollTo <= 6000 && !tappedKey; scrollTo += 100) {
+        tappedKey = await page.evaluate((top) => {
+          window.scrollTo(0, top)
+          const box = document.querySelector('[data-portal-menu-content]')?.getBoundingClientRect()
+          if (!box) return null
+          const clear = (control: Element) => {
+            const r = control.getBoundingClientRect()
+            const apart = r.right <= box.left || r.left >= box.right || r.bottom <= box.top || r.top >= box.bottom
+            return apart && r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= window.innerWidth && r.top >= 0 && r.bottom <= window.innerHeight
+          }
+          const navItems = [...document.querySelectorAll('[data-portal-nav-item]')]
+          const notCurrent = (item: Element) => item.getAttribute('aria-current') !== 'page'
+          const direct = navItems.find((item) => notCurrent(item) && clear(item))
+          if (direct) return direct.getAttribute('data-portal-nav-item')
+          for (const link of document.querySelectorAll('[data-portal-footer-quick-links] button')) {
+            const item = navItems.find((candidate) => (candidate as HTMLElement).innerText.trim() === (link as HTMLElement).innerText.trim())
+            if (!item || !notCurrent(item) || !clear(link)) continue
+            link.setAttribute('data-e2e-outside-tap', 'true')
+            return item.getAttribute('data-portal-nav-item')
+          }
+          return null
+        }, scrollTo)
+      }
+      expect(tappedKey, `a section link lies clear of the open panel at ${width}px`).not.toBeNull()
+      await expect(panel(page), `the panel is still open before the tap at ${width}px`).toHaveCount(1)
+      const marked = page.locator('[data-e2e-outside-tap="true"]')
+      const outsideControl = page.locator(`[data-portal-nav-item="${tappedKey}"]`)
+      if (await marked.count()) await marked.click()
+      else await outsideControl.click()
       await expect(panel(page), `a tap outside closes the panel at ${width}px`).toHaveCount(0)
-      expect(await outsideControl.evaluate((control) => control.contains((window as unknown as { __tap?: Node | null }).__tap ?? null)), 'the tap reached the control behind').toBe(true)
-      await outsideControl.evaluate((control) => control.removeAttribute('data-e2e-outside-tap'))
+      await expect(outsideControl, `the tap acted: the section became current at ${width}px`).toHaveAttribute('aria-current', 'page')
     }
   })
 
