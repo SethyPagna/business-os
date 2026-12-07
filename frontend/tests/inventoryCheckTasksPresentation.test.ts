@@ -71,6 +71,20 @@ open('sessions')
   await surface.unmount()
 }
 delete world.failures.sessionItems
+// a task's folded count rows carry the cells of a normal session row (who, counted figures), not only a state and a date
+world.failures.sessionItems = [{ id: 'c1', branch_id: 1, created_by: 7, title: '', status: 'closed', revision: 0, started_at: '2026-11-19T02:00:00.000Z', updated_at: '2026-11-19T02:00:00.000Z', closed_at: '2026-11-19T03:00:00.000Z', scope: { membership: 'submission', task: 't1' }, branch_name: 'Main', creator_name: 'sok',
+  task: { id: 't1', title: 'Shelf A' }, progress: { total: 6, done: 4, issue: 2, unstarted: 0 } }]
+{
+  const surface = await world.mount()
+  const group = surface.find(node => node.getAttribute('data-inventory-check-task-group') === 't1', 'task row')
+  await surface.click(surface.find(node => node.getAttribute('data-task-group-toggle') !== null && group.contains(node), 'chevron'))
+  const child = surface.find(node => node.getAttribute('data-inventory-check-session') === 'c1', 'folded count row')
+  assert.ok(child.textContent.includes('@sok'), 'the folded row says who counted')
+  assert.ok(child.querySelectorAll('svg').some(node => node.getAttribute('role') === 'img' && /6\/6/.test(node.getAttribute('aria-label') ?? '')), 'and the progress ring of a normal row')
+  assert.ok(child.querySelector('[data-session-counts]'), 'with the done / differs figures')
+  assert.ok(child.textContent.includes('19/11/2026'), 'and the closed time')
+  await surface.unmount()
+}
 
 // ---- Issue mode: a tap on a row ticks it; the image still opens the product ----
 reset(); world.language = 'en'; open('products')
@@ -122,7 +136,7 @@ assert.ok(/<label className="inline-flex h-11 w-11 shrink-0 cursor-pointer items
 // ---- the board row starts its one-line layout at xl, where its columns fit ----
 const layout = board.replace(/lg:(h|min-h|w)-1\d/g, '')
 assert.ok(!/\blg:(w-|flex-nowrap|contents|order-|ml-0|shrink-0|block|text-xs)/.test(layout), 'no column or wrap rule of the board row starts at lg')
-assert.ok(/xl:flex-nowrap/.test(board) && /xl:w-36/.test(board) && /xl:contents/.test(board), 'the one-line row starts at xl')
+assert.ok(/xl:contents/.test(board) && /xl:w-32/.test(board) && !/xl:flex-nowrap/.test(board), 'the row is one line from xl when it fits and wraps when it does not')
 
 // ---- the copy: same placeholders in both packs, nothing English in Khmer, the review's own wording ----
 const en = pack('en'), km = pack('km')
