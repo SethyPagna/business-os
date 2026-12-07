@@ -53,8 +53,8 @@ reset(); world.failures.sessionItems = [{ id: 'p1', branch_id: 1, created_by: 7,
   task: { id: 't1', title: '', status: 'open', total: 4, done: 1 }, progress: { total: 0, done: 0, issue: 0, unstarted: 0 } }]
 open('sessions')
 surface = await world.mount()
-const sessionRow = surface.find(node => node.getAttribute('data-inventory-check-session') === 'p1', 'pickup row')
-assert.ok(sessionRow.getAttribute('data-session-pickup') !== null && sessionRow.textContent.includes('1/4 counted'), 'the pickup row shows its task\'s progress, not an empty 0/0')
+const sessionRow = surface.find(node => node.getAttribute('data-inventory-check-task-group') === 't1', 'task row')
+assert.ok(sessionRow.textContent.includes('1/4 counted'), 'the task\'s one row (the pickup folds into it) shows its task\'s progress, not an empty 0/0')
 assert.equal(sessionRow.querySelectorAll('svg[role="img"]').some(icon => icon.getAttribute('aria-label') === words.inventory_check_tasks), true, 'and the Tasks icon')
 await surface.click(surface.button(/./, sessionRow))
 assert.equal(world.ofRoute('list').at(-1)?.params.taskId, 't1', 'a tap opens the task view')
