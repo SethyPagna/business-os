@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import type { InventoryCheckStockDifference, InventoryCheckTask, InventoryCheckTaskDetails } from '../src/api/inventoryChecksTransport.ts'
 import { isWaitingForApproval, SET_REVIEW_ROWS, taskStateChip, stockSetBody, stockSetResultText, stockSetReview } from '../src/components/inventory/inventoryCheckTaskApproval.ts'
+import type { ConfirmRequest } from '../src/components/shared/useConfirmDialog.tsx'
 import { taskSubmitOutcome } from '../src/components/inventory/inventoryCheckTaskText.ts'
 import { approveThenOfferSet, type ApproveFlowDeps } from '../src/components/inventory/inventoryCheckTaskApproveFlow.ts'
 
@@ -27,7 +28,7 @@ assert.equal(isWaitingForApproval({ status: 'open' }), false, 'an older Worker s
 
 type RunOver = Partial<ApproveFlowDeps> & { differences?: InventoryCheckStockDifference[] | null; fresh?: Array<InventoryCheckStockDifference[] | null | 'fail'>; confirms?: boolean[]; failProduct?: number }
 function run(over: RunOver) {
-  const log = { approved: 0, reads: 0, asks: [] as string[], requests: [] as Array<{ title?: unknown; message?: unknown; items?: Array<{ label: unknown; value: unknown }> }>, sets: [] as Array<ReturnType<typeof stockSetBody>>, notes: [] as string[] }
+  const log = { approved: 0, reads: 0, asks: [] as string[], requests: [] as ConfirmRequest[], sets: [] as Array<ReturnType<typeof stockSetBody>>, notes: [] as string[] }
   const confirms = over.confirms ?? [true]
   const first = over.differences === undefined ? rows : over.differences
   const { differences: _d, fresh: _f, confirms: _c, failProduct: _p, ...deps0 } = over
