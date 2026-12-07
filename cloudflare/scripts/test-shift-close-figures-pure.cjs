@@ -234,7 +234,8 @@ async function routeChecks() {
   // whatever the hour this runs at.
   f.sql.prepare("UPDATE shift_sessions SET opened_at = max(datetime('now','-60 minutes'), datetime(date('now','+7 hours'),'-7 hours','+1 seconds')), business_date = date(max(datetime('now','-60 minutes'), datetime(date('now','+7 hours'),'-7 hours','+1 seconds')), '+7 hours') WHERE id=?").run(shiftId)
   const openedAt = f.sql.prepare('SELECT opened_at FROM shift_sessions WHERE id=?').get(shiftId).opened_at
-  const at = (minutes) => f.sql.prepare("SELECT datetime(?, '+' || ? || ' minutes') v").get(openedAt, minutes).v
+  // Just after local midnight the shift opened less than 26 minutes ago: squeeze the minutes so no sale is later than now.
+  const at = (minutes) => f.sql.prepare("SELECT datetime(?, '+' || CAST(? * 60 * MIN(1.0, MAX(0.0, (julianday('now') - julianday(?)) * 86400 - 5) / 1560) AS INTEGER) || ' seconds') v").get(openedAt, minutes, openedAt).v
   const sale = f.sql.prepare(`INSERT INTO sales(id,receipt_number,sale_status,branch_id,branch_name,cashier_id,cashier_name,payment_method,payment_details,
       payment_currency,exchange_rate,amount_paid_usd,amount_paid_khr,change_usd,change_khr,total_usd,created_at,updated_at)
     VALUES (?,?,'completed',1,'Shop',7,'cashier',?,?,'USD',4100,?,0,0,0,?,?,'v1')`)
@@ -381,7 +382,7 @@ async function dayWithSales(shifts, sales, opening = { usd: 10, khr: 0 }) {
   const id = opened.body.shift.id
   f.sql.prepare("UPDATE shift_sessions SET opened_at = max(datetime('now','-60 minutes'), datetime(date('now','+7 hours'),'-7 hours','+1 seconds')), business_date = date(max(datetime('now','-60 minutes'), datetime(date('now','+7 hours'),'-7 hours','+1 seconds')), '+7 hours') WHERE id=?").run(id)
   const openedAt = f.sql.prepare('SELECT opened_at FROM shift_sessions WHERE id=?').get(id).opened_at
-  const at = (minutes) => f.sql.prepare("SELECT datetime(?, '+' || ? || ' minutes') v").get(openedAt, minutes).v
+  const at = (minutes) => f.sql.prepare("SELECT datetime(?, '+' || CAST(? * 60 * MIN(1.0, MAX(0.0, (julianday('now') - julianday(?)) * 86400 - 5) / 1560) AS INTEGER) || ' seconds') v").get(openedAt, minutes, openedAt).v
   const insert = f.sql.prepare(`INSERT INTO sales(id,receipt_number,sale_status,branch_id,branch_name,cashier_id,cashier_name,payment_method,payment_details,
       payment_currency,exchange_rate,amount_paid_usd,amount_paid_khr,change_usd,change_khr,total_usd,created_at,updated_at)
     VALUES (?,?,'completed',1,'Shop',7,'cashier',?,?,'USD',4100,?,?,0,0,?,?,'v1')`)
