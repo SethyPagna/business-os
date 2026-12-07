@@ -118,9 +118,15 @@ async function main() {
     assert.equal(q2.json.items.some((i) => i.id === 101), false, 'and does not show the counted product')
     const { id } = await k.count([102]); assert.ok(id)
     assert.equal((await k.list(t)).json.task.status, 'open', 'the last count leaves the task open: it waits for approval')
+    assert.equal((await k.task(t)).approval_state, 'waiting', 'and it waits')
+    const back = await k.resume(id); assert.equal(back.status, 200, JSON.stringify(back.json))
+    const reopened = (await k.list(t)).json.task
+    assert.equal(reopened.status, 'open', 'the status beside the page is live: open after the count is taken back'); assert.equal((await k.task(t)).approval_state, null, 'and it no longer waits')
+    const again = await k.ic('emp1', 'PATCH', `/sessions/${id}`, { expectedRevision: k.w.row('SELECT revision FROM inventory_check_sessions WHERE id=?', id).revision, requestId: k.w.rid('c'), action: 'close' }); assert.equal(again.status, 200, JSON.stringify(again.json))
+    assert.equal((await k.task(t)).approval_state, 'waiting', 'closing the count again makes it wait again')
     await sleep(4); const approved = await k.ic('admin', 'POST', `/tasks/${t}/approve`, { requestId: k.w.rid('apr') }); assert.equal(approved.status, 200, JSON.stringify(approved.json))
     assert.equal((await k.list(t)).json.task.status, 'closed', 'the status beside the page is live (the approval closed the task)')
-    assert.ok(id)
+    const closedTask = await k.task(t); assert.deepEqual([closedTask.status, closedTask.total, closedTask.done, closedTask.removed], ['closed', 3, 3, 0], 'a closed task shows the frozen figures')
   })
 
   await check('P2.1: a closed task shows the figures of its close event even after a product leaves the total; a legacy close event with no figures falls back to the live walk', async () => {
