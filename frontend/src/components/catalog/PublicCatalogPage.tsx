@@ -567,6 +567,11 @@ export default function PublicCatalogPage() {
   const listCloseTimerRef = useRef(0)
   const listOpenAfterCloseRef = useRef<PortalListSegment | null>(null)
   const openListRef = useRef<(segment: PortalListSegment) => void>(() => undefined)
+  // True from the history.back() that closeListView issues until the first popstate after it. The close timer settles the page when that Back
+  // is slow; it then lands on the earlier section's address and the chosen section's address is written back over it. A Back the visitor
+  // presses is a later popstate and is left alone.
+  const ownBackPendingRef = useRef(false)
+  const keepChosenSectionRef = useRef<() => void>(() => undefined)
   const listOpenerRef = useRef<HTMLElement | null>(null)
   const listReturnScrollRef = useRef(0)
   const listImages = usePortalListImages()
@@ -581,7 +586,12 @@ export default function PublicCatalogPage() {
   settleListCloseRef.current = settleListClose
   useEffect(() => {
     const onPopState = () => {
-      if (!listEntryPushedRef.current) return
+      const ownBack = ownBackPendingRef.current
+      ownBackPendingRef.current = false
+      if (!listEntryPushedRef.current) {
+        if (ownBack) keepChosenSectionRef.current()
+        return
+      }
       followAddressRef.current()
       listEntryPushedRef.current = false
       setListView(null)
@@ -1394,8 +1404,10 @@ export default function PublicCatalogPage() {
       setListView(null)
       return
     }
+    if (listClosingRef.current) return
     if (!restoreScroll) listReturnScrollRef.current = 0
     listClosingRef.current = true
+    ownBackPendingRef.current = true
     window.history.back()
     listCloseTimerRef.current = window.setTimeout(() => {
       if (listEntryPushedRef.current) {
@@ -1440,6 +1452,10 @@ export default function PublicCatalogPage() {
       window.scrollTo(0, 0)
     }
     const wanted = SECTION_HASH[nextTab]
+    if (wanted && window.location.hash !== `#${wanted}`) window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}#${wanted}`)
+  }
+  keepChosenSectionRef.current = () => {
+    const wanted = SECTION_HASH[activeTab]
     if (wanted && window.location.hash !== `#${wanted}`) window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}#${wanted}`)
   }
   useEffect(() => {

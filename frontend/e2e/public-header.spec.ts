@@ -200,6 +200,62 @@ for (const viewport of VIEWPORTS) {
       await expect(page).toHaveURL(/#my-list$/)
     })
 
+    const watchBack = (page0: Page, delayMs: number) => page0.addInitScript((delay: number) => {
+      const real = window.history.back.bind(window.history)
+      ;(window as unknown as { __backCalls: number }).__backCalls = 0
+      window.history.back = () => {
+        ;(window as unknown as { __backCalls: number }).__backCalls += 1
+        if (delay > 0) window.setTimeout(real, delay)
+        else real()
+      }
+    }, delayMs)
+
+    test('two section clicks in one task close the list page with one Back, and the chosen section wins', async ({ page }) => {
+      // CATCHES: a second history.back() from a second click made before the first close has finished, which steps out of the storefront.
+      await watchBack(page, 0)
+      await openStorefront(page, viewport)
+      await item(page, 'about').click()
+      await openList(page, 'my-list')
+      await page.evaluate(() => {
+        ;(document.querySelector('[data-portal-nav-item="products"]') as HTMLElement).click()
+        ;(document.querySelector('[data-portal-nav-item="faq"]') as HTMLElement).click()
+      })
+      await page.waitForTimeout(900)
+      expect(page.url().startsWith(STOREFRONT_ORIGIN), 'still on the storefront').toBe(true)
+      expect(await page.evaluate(() => (window as unknown as { __backCalls: number }).__backCalls), 'history.back calls').toBe(1)
+      await expect(item(page, 'faq')).toHaveAttribute('aria-current', 'page')
+      await expect(page).toHaveURL(/#faq$/)
+    })
+
+    test('a Back that arrives after the close timer does not send the visitor to the section they came from', async ({ page }) => {
+      // CATCHES: the late popstate of our own history.back() (slow phone) switching to the earlier section after the timer settled the close.
+      await watchBack(page, 600)
+      await openStorefront(page, viewport)
+      await item(page, 'about').click()
+      await openList(page, 'my-list')
+      const lengthOpen = await page.evaluate(() => window.history.length)
+      await item(page, 'faq').click()
+      await page.waitForTimeout(1400)
+      expect(page.url().startsWith(STOREFRONT_ORIGIN), 'still on the storefront').toBe(true)
+      await expect(item(page, 'faq'), 'the chosen section stays current').toHaveAttribute('aria-current', 'page')
+      await expect(item(page, 'about')).not.toHaveAttribute('aria-current', 'page')
+      await expect(page).toHaveURL(/#faq$/)
+      expect(await page.evaluate(() => window.history.length), 'no extra history entry').toBe(lengthOpen)
+    })
+
+    test('after a list is closed by a section link, the browser Back button within 2 seconds goes back one real step', async ({ page }) => {
+      // CATCHES: a fix for the late Back that is tied to elapsed time instead of to the Back the page itself issued, so the visitor's own Back is undone.
+      await openStorefront(page, viewport)
+      await item(page, 'about').click()
+      await openList(page, 'my-list')
+      await item(page, 'faq').click()
+      await expect(item(page, 'faq')).toHaveAttribute('aria-current', 'page')
+      await expect(page).toHaveURL(/#faq$/)
+      await page.waitForTimeout(500)
+      await page.goBack()
+      await expect.poll(() => page.url(), 'one step back left the storefront page it started from').not.toContain(STOREFRONT_ORIGIN)
+    })
+
     test('the browser Back button still closes a list page and returns to the section', async ({ page }) => {
       // CATCHES: a close fix that leaves the list page open on Back, or adds history entries.
       await openStorefront(page, viewport)
