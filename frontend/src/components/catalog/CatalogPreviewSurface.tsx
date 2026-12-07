@@ -3,13 +3,14 @@ import type { ComponentType, Dispatch, ReactNode, RefObject, SetStateAction } fr
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import ArrowDown from 'lucide-react/dist/esm/icons/arrow-down.js'
 import ArrowUp from 'lucide-react/dist/esm/icons/arrow-up.js'
-import PortalDock from './PortalDock.tsx'
+import ListChecks from 'lucide-react/dist/esm/icons/list-checks.js'
+import { PortalHeaderControls } from './PortalDock.tsx'
 import CatalogProductImage from './catalogImages'
 import { PortalNavSearchSlotContext } from './portalNavSearchSlot.ts'
 import type { ProductDetailViewState } from './ProductDetailFlyout'
 import type { PortalFooterProps } from './legal/LegalPages.tsx'
 import { PUBLIC_STOREFRONT_LANGUAGE_OPTIONS, type PortalLanguageOption } from './portalLanguageOptions.ts'
-import type { PortalContactEntry } from './portalSocialLinks.ts'
+import type { PortalContactChannel } from './portalSocialLinks.ts'
 import PortalAnnouncementStrip from './PortalAnnouncementStrip.tsx'
 import type { PortalAnnouncement } from './portalAnnouncement.ts'
 import '../../styles/public-portal.css'
@@ -93,12 +94,8 @@ type CatalogPreviewSurfaceProps = {
   listCount?: number
   listPage?: ReactNode
   accountSignedIn?: boolean
-  /** The signed-in name: the Account row of the phone menu shows it. */
-  accountName?: string
-  /** A sheet that lives outside this surface (the account sheet, the consent prompt) is open: the dock steps out of the way. */
-  dockHidden?: boolean
-  // Every way to reach the shop (buildPortalContactEntries): the dock's Contact panel. None: no Contact button.
-  contactEntries?: readonly PortalContactEntry[]
+  // Every way to reach the shop (buildPortalContactEntries().channels): the header's Contact panel. None: no Contact button.
+  contactChannels?: readonly PortalContactChannel[]
   catalogSection: ReactNode
   secondaryTabSection: ReactNode
   // N45 legal lane: the storefront <footer> (business details, quick links,
@@ -152,6 +149,7 @@ const SCROLL_BUTTON_CLASS = 'inline-flex h-10 w-10 items-center justify-center r
 // The strip runs under the page gutters (the page container's own px-4 / sm:px-6 / lg:px-10 / xl:px-14).
 const NAV_FULL_BLEED_CLASS = '-mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-10 lg:px-10 xl:-mx-14 xl:px-14'
 
+const MY_LIST_NAV_KEY = 'my-list'
 // A header sitting this close to the page top counts as the page top (the announcement bar above it stays visible).
 const PAGE_TOP_ZONE_PX = 240
 
@@ -182,9 +180,7 @@ export default function CatalogPreviewSurface({
   listCount = 0,
   listPage = null,
   accountSignedIn = false,
-  accountName,
-  dockHidden = false,
-  contactEntries = [],
+  contactChannels = [],
   catalogSection,
   secondaryTabSection,
   footer,
@@ -220,6 +216,15 @@ export default function CatalogPreviewSurface({
   // The tab bar's search slot (public storefront only): the products section draws its search and Filters into it.
   const [searchSlotElement, setSearchSlotElement] = useState<HTMLElement | null>(null)
   const searchSlot = useMemo(() => ({ expected: publicView, element: searchSlotElement }), [publicView, searchSlotElement])
+
+  // My List sits in the section row between Products and FAQ (owner, 4 Dec 2026) wherever the page can open it.
+  const navItems = useMemo(() => {
+    if (!onOpenList) return portalTabs
+    const myList = { key: MY_LIST_NAV_KEY, label: copy('bucketTitle', 'My List'), icon: ListChecks }
+    const after = portalTabs.findIndex((tab) => tab.key === 'products')
+    const at = after >= 0 ? after + 1 : portalTabs.findIndex((tab) => tab.key === 'faq')
+    return at >= 0 ? [...portalTabs.slice(0, at), myList, ...portalTabs.slice(at)] : [...portalTabs, myList]
+  }, [portalTabs, onOpenList, copy])
 
   // A tab strip that scrolls fades the edge that hides more tabs; the active tab is kept in view.
   const tabScrollRef = useRef<HTMLDivElement | null>(null)
@@ -407,6 +412,20 @@ export default function CatalogPreviewSurface({
                     </div>
                   ) : null}
                 </div>
+                <PortalHeaderControls
+                  copy={copy}
+                  darkMode={darkMode}
+                  contactChannels={contactChannels}
+                  onOpenAccount={onOpenAccount}
+                  accountSignedIn={accountSignedIn}
+                  onOpenWishlist={onOpenWishlist}
+                  wishlistCount={wishlistCount}
+                  languageEnabled={Boolean(displayConfig.translateWidgetEnabled)}
+                  languageOptions={languageOptions}
+                  activeLanguage={pageLanguageChoice ?? pageLanguage}
+                  changePageLanguage={changePageLanguage}
+                  toggleTheme={toggleTheme}
+                />
               </div>
               {/* The live region is always there so its text is announced when it appears; empty, it takes no room. */}
               <p role="status" className={languageNotice ? 'px-1 pb-2 text-right text-xs leading-6 text-stone-700 dark:text-neutral-300' : 'sr-only'}>{languageNotice || ''}</p>
@@ -430,23 +449,25 @@ export default function CatalogPreviewSurface({
                     className="portal-nav-scroll w-full min-w-0 overflow-x-auto overflow-y-hidden lg:w-auto lg:flex-1"
                   >
                     <div className="portal-nav-track flex w-max min-w-full flex-nowrap items-center gap-6 px-1">
-                      {portalTabs.map((item) => {
+                      {navItems.map((item) => {
                         const Icon = item.icon
-                        const selected = !listPage && activeTab === item.key
+                        const selected = item.key === MY_LIST_NAV_KEY ? Boolean(listPage) : !listPage && activeTab === item.key
                         return (
                           <button
                             key={item.key}
                             type="button"
-                            className={`inline-flex min-h-11 min-w-max shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 text-xs font-medium tracking-wide transition sm:text-sm ${
+                            data-portal-nav-item={item.key}
+                            className={`inline-flex min-h-11 min-w-max shrink-0 items-center gap-1.5 whitespace-nowrap border-b-[3px] text-xs tracking-wide transition sm:text-sm ${
                               selected
-                                ? 'portal-nav-tab-active border-[#23201b] text-[#23201b] dark:border-neutral-100 dark:text-neutral-100'
-                                : 'border-transparent text-stone-600 hover:text-[#23201b] dark:text-neutral-400 dark:hover:text-neutral-200'
+                                ? 'portal-nav-tab-active border-[#23201b] font-semibold text-[#23201b] dark:border-neutral-100 dark:text-neutral-100'
+                                : 'border-transparent font-medium text-stone-600 hover:text-[#23201b] dark:text-neutral-400 dark:hover:text-neutral-200'
                             }`}
-                            onClick={() => handlePortalTabClick(item.key)}
+                            onClick={() => (item.key === MY_LIST_NAV_KEY ? (listPage ? undefined : onOpenList?.()) : handlePortalTabClick(item.key))}
                             aria-current={selected ? 'page' : undefined}
                           >
-                            <Icon className="h-4 w-4 sm:hidden" />
+                            <Icon className="h-4 w-4 shrink-0" />
                             <span className="whitespace-nowrap">{item.label}</span>
+                            {item.key === MY_LIST_NAV_KEY && listCount > 0 ? <span translate="no" className="notranslate rounded-full bg-rose-700 px-1.5 text-[11px] font-bold leading-5 text-white">{listCount}</span> : null}
                           </button>
                         )
                       })}
@@ -511,26 +532,6 @@ export default function CatalogPreviewSurface({
           </button>
         </div>
       ) : null}
-      <PortalDock
-        placement={publicView ? 'viewport' : 'frame'}
-        copy={copy}
-        darkMode={darkMode}
-        hidden={dockHidden || Boolean(productGalleryView.open || portalImageView.open || productDetailView?.open)}
-        contactEntries={contactEntries}
-        onOpenAccount={onOpenAccount}
-        accountSignedIn={accountSignedIn}
-        accountName={accountName}
-        onOpenList={onOpenList}
-        onOpenWishlist={onOpenWishlist}
-        listCount={listCount}
-        wishlistCount={wishlistCount}
-        languageEnabled={Boolean(displayConfig.translateWidgetEnabled)}
-        languageOptions={languageOptions}
-        activeLanguage={pageLanguageChoice ?? pageLanguage}
-        changePageLanguage={changePageLanguage}
-        toggleTheme={toggleTheme}
-      />
-
       <Suspense fallback={null}>
         {productGalleryView.open && productGalleryView.items.length ? (
           <ImageGalleryLightbox

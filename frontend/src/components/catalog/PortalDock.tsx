@@ -6,6 +6,7 @@ import Globe from 'lucide-react/dist/esm/icons/globe.js'
 import Heart from 'lucide-react/dist/esm/icons/heart.js'
 import Menu from 'lucide-react/dist/esm/icons/menu.js'
 import MessageCircle from 'lucide-react/dist/esm/icons/message-circle.js'
+import MoreHorizontal from 'lucide-react/dist/esm/icons/more-horizontal.js'
 import Moon from 'lucide-react/dist/esm/icons/moon.js'
 import ShoppingBag from 'lucide-react/dist/esm/icons/shopping-bag.js'
 import Sun from 'lucide-react/dist/esm/icons/sun.js'
@@ -13,10 +14,11 @@ import User from 'lucide-react/dist/esm/icons/user.js'
 import { ProtectedText } from './legal/LegalPages.tsx'
 import { legalCopy } from './legal/legalContent.ts'
 import PortalContactMenu, { FocusReturnMenu } from './PortalContactMenu.tsx'
-import { PortalContactRows } from './PortalSocialRow.tsx'
+import { PORTAL_SOCIAL_ICONS, PortalContactRows, PortalSocialText } from './PortalSocialRow.tsx'
+import type { SocialPlatform } from '../../utils/socialHandles.ts'
 import { PORTAL_PRIMARY_COLORS } from './portalButtons.ts'
 import type { PortalLanguageOption } from './portalLanguageOptions.ts'
-import type { PortalContactEntry } from './portalSocialLinks.ts'
+import type { PortalContactChannel, PortalContactEntry } from './portalSocialLinks.ts'
 
 type CopyFn = (key: string, fallback?: string, fallbackKm?: string) => string
 type IconComponent = ComponentType<{ className?: string; 'aria-hidden'?: boolean | 'true' }>
@@ -254,6 +256,157 @@ export default function PortalDock(props: PortalDockProps) {
 
       {/* Below 1888 px: one round button; the count of the list rides on it. */}
       {menuButton}
+    </div>
+  )
+}
+
+const HEADER_BUTTON = `relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-stone-300 bg-white text-[#23201b] transition hover:bg-stone-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:hover:bg-neutral-800 ${FOCUS}`
+const PANEL_ACTION = `inline-flex min-h-11 items-center justify-center rounded-full border border-stone-300 px-4 text-sm font-semibold text-[#23201b] transition hover:bg-[#f6ece0] dark:border-neutral-600 dark:text-neutral-100 dark:hover:bg-neutral-700 ${FOCUS}`
+
+const safeContactHref = (href: string): string => (/^(?:https:\/\/|tel:)/i.test(href) ? href : '')
+
+/** The Contact panel: one line per platform (icon, the real account name), then its actions: visit the page, send a direct message (a phone only calls). */
+export function ContactPanelContent({ channels, copy, onNavigate }: { channels: readonly PortalContactChannel[]; copy: CopyFn; onNavigate?: () => void }) {
+  const visit = copy('contactVisitPage', 'Visit page', 'មើលទំព័រ')
+  const message = copy('contactSendMessage', 'Message', 'ផ្ញើសារ')
+  const call = copy('contactCall', 'Call us', 'ហៅមកយើង')
+  const action = (href: string, text: string, channel: PortalContactChannel, kind: string) => {
+    const safe = safeContactHref(href)
+    if (!safe) return null
+    const external = !safe.startsWith('tel:')
+    return (
+      <a
+        href={safe}
+        target={external ? '_blank' : undefined}
+        rel={external ? 'noopener noreferrer' : undefined}
+        onClick={onNavigate}
+        className={PANEL_ACTION}
+        data-portal-contact-action={kind}
+        aria-label={`${text}: ${channel.platformName} ${channel.label}`}
+      >
+        {text}
+      </a>
+    )
+  }
+  return (
+    <ul className="w-96 max-w-[92vw] divide-y divide-stone-200 py-1 dark:divide-neutral-700" aria-label={copy('contactUs', 'Contact us', 'ទាក់ទងយើង')} data-portal-contact-panel="">
+      {channels.map((channel) => {
+        const Icon = PORTAL_SOCIAL_ICONS[channel.platform as SocialPlatform]
+        return (
+          <li key={channel.key} data-portal-contact-platform={channel.platform} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-4 py-2">
+            <span className="flex min-h-11 min-w-0 items-center gap-3 text-sm text-[#23201b] dark:text-neutral-100">
+              <Icon className="h-4 w-4 shrink-0 text-[#9c7a3c] dark:text-amber-300" />
+              <PortalSocialText text={channel.label} latin={channel.latin} />
+            </span>
+            <span className="flex shrink-0 items-center gap-2">
+              {action(channel.pageHref, visit, channel, 'visit')}
+              {action(channel.messageHref, channel.messageKind === 'call' ? call : message, channel, channel.messageKind === 'call' ? 'call' : 'message')}
+            </span>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+function MoreMenuContent({ props, closeMenu }: { props: PortalHeaderControlsProps; closeMenu: () => void }) {
+  const { copy, darkMode, languageOptions, activeLanguage, changePageLanguage, toggleTheme } = props
+  const [view, setView] = useState<'rows' | 'language'>('rows')
+  const activeOption = languageOptions.find((option) => option.value === activeLanguage)
+  if (view === 'language') {
+    return (
+      <div data-portal-dock-menu-view="language">
+        <button type="button" className={ROW} onClick={() => setView('rows')}>
+          <ArrowRight aria-hidden="true" className={`${ROW_ICON} rotate-180`} />
+          <span>{copy('back', 'Go back', 'ត្រឡប់')}</span>
+        </button>
+        <LanguageOptions copy={copy} options={languageOptions} active={activeLanguage} onPick={(value) => { changePageLanguage(value); closeMenu() }} />
+      </div>
+    )
+  }
+  return (
+    <div className="w-72 max-w-[85vw] py-1" data-portal-header-more-menu="">
+      <MenuRow icon={Globe} label={copy('dockLanguage', 'Language', 'ភាសា')} value={<span translate="no" className="notranslate">{activeOption?.label || ''}</span>} onClick={() => setView('language')} popup />
+      <MenuRow
+        icon={darkMode ? Moon : Sun}
+        label={copy('dockTheme', 'Theme', 'របៀប')}
+        value={<span key={darkMode ? 'dark' : 'light'} translate="no" className="notranslate">{darkMode ? copy('themeDark', 'Dark', 'ងងឹត') : copy('themeLight', 'Light', 'ភ្លឺ')}</span>}
+        onClick={() => { closeMenu(); toggleTheme() }}
+      />
+    </div>
+  )
+}
+
+export type PortalHeaderControlsProps = Pick<PortalDockProps, 'copy' | 'darkMode' | 'onOpenAccount' | 'accountSignedIn' | 'onOpenWishlist' | 'wishlistCount' | 'languageEnabled' | 'languageOptions' | 'activeLanguage' | 'changePageLanguage' | 'toggleTheme'> & {
+  contactChannels: readonly PortalContactChannel[]
+}
+
+/**
+ * The controls beside the shop name (owner, 4 Dec 2026): Contact, Saved, Account, Language and Theme are in the top row from the first paint. Below
+ * 640 px the row keeps Contact, Saved and Account and puts Language and Theme behind ONE overflow button, so the name keeps its room.
+ */
+export function PortalHeaderControls(props: PortalHeaderControlsProps) {
+  const { copy, darkMode, contactChannels, onOpenAccount, accountSignedIn = false, onOpenWishlist, wishlistCount = 0, languageEnabled, languageOptions, activeLanguage, changePageLanguage, toggleTheme } = props
+  const themeLabel = darkMode ? copy('switch_to_light_mode', 'Switch to light mode') : copy('switch_to_dark_mode', 'Switch to dark mode')
+  const themeButton = (hiddenOnPhone: boolean) => (
+    <button key={darkMode ? 'to-light' : 'to-dark'} type="button" data-portal-header-button="theme" className={`${HEADER_BUTTON} ${hiddenOnPhone ? 'max-sm:hidden' : ''}`} onClick={toggleTheme} aria-label={themeLabel}>
+      {darkMode ? <Sun aria-hidden="true" className="h-5 w-5" /> : <Moon aria-hidden="true" className="h-5 w-5" />}
+    </button>
+  )
+  return (
+    <div data-portal-header-controls="" className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+      {contactChannels.length > 0 ? (
+        <FocusReturnMenu
+          align="right"
+          trigger={(
+            <button type="button" data-portal-contact-trigger="" data-portal-header-button="contact" className={`${HEADER_BUTTON} sm:w-auto sm:gap-2 sm:px-4`} aria-label={copy('contactUs', 'Contact us', 'ទាក់ទងយើង')}>
+              <MessageCircle aria-hidden="true" className="h-5 w-5" />
+              <span translate="no" className="notranslate max-sm:hidden text-sm font-semibold">{copy('contactButton', 'Contact', 'ទាក់ទង')}</span>
+            </button>
+          )}
+          content={({ closeMenu }) => <ContactPanelContent channels={contactChannels} copy={copy} onNavigate={closeMenu} />}
+        />
+      ) : null}
+      {onOpenWishlist ? (
+        <button type="button" data-portal-header-button="saved" className={HEADER_BUTTON} onClick={onOpenWishlist} aria-label={copy('saved', 'Saved')}>
+          <Heart aria-hidden="true" className="h-5 w-5" />
+          {wishlistCount > 0 ? <span translate="no" className={COUNT_BADGE}>{wishlistCount}</span> : null}
+        </button>
+      ) : null}
+      {onOpenAccount ? (
+        <button type="button" data-portal-header-button="account" className={`${HEADER_BUTTON} ${accountSignedIn ? 'text-emerald-700 dark:text-emerald-300' : ''}`} onClick={onOpenAccount} aria-label={copy('account', 'Account')}>
+          <User aria-hidden="true" className="h-5 w-5" />
+        </button>
+      ) : null}
+      {languageEnabled ? (
+        <>
+          <span className="max-sm:hidden">
+            <FocusReturnMenu
+              align="right"
+              trigger={(
+                <button type="button" data-portal-header-button="language" className={HEADER_BUTTON} aria-label={copy('publicTranslation', 'Language tools')}>
+                  <Globe aria-hidden="true" className="h-5 w-5" />
+                </button>
+              )}
+              content={({ closeMenu }) => (
+                <LanguageOptions copy={copy} options={languageOptions} active={activeLanguage} onPick={(value) => { changePageLanguage(value); closeMenu() }} />
+              )}
+            />
+          </span>
+          {themeButton(true)}
+          <span className="sm:hidden">
+            <FocusReturnMenu
+              align="right"
+              trigger={(
+                <button type="button" data-portal-header-button="more" className={HEADER_BUTTON} aria-label={copy('headerMore', 'More', 'ច្រើនទៀត')}>
+                  <MoreHorizontal aria-hidden="true" className="h-5 w-5" />
+                </button>
+              )}
+              content={({ closeMenu }) => <MoreMenuContent props={props} closeMenu={closeMenu} />}
+            />
+          </span>
+        </>
+      ) : themeButton(false)}
     </div>
   )
 }

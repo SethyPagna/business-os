@@ -208,6 +208,31 @@ export type PortalContactEntry = {
   latin: boolean
 }
 
+/**
+ * One line of the Contact panel (owner, 4 Dec 2026): a platform, the real account name, and up to TWO actions: visit the page, and send a direct
+ * message (a phone number has only the call). An action the shop has not set up is an empty href and is not drawn.
+ */
+export type PortalContactChannel = {
+  key: string
+  platform: PortalContactPlatform
+  platformName: string
+  label: string
+  latin: boolean
+  pageHref: string
+  messageHref: string
+  messageKind: 'message' | 'call'
+}
+
+const PANEL_PAIRS: ReadonlyArray<{ page: PortalAccountPlatform | null; chat: PortalChatPlatform | 'instagram' | null }> = [
+  { page: 'facebook', chat: 'messenger' },
+  { page: 'instagram', chat: 'instagram' },
+  { page: 'telegram', chat: 'telegram' },
+  { page: 'tiktok', chat: null },
+  { page: 'website', chat: null },
+  { page: null, chat: 'whatsapp' },
+  { page: null, chat: 'phone' },
+]
+
 export const PORTAL_CHAT_ORDER: readonly PortalChatPlatform[] = ['phone', 'messenger', 'telegram', 'whatsapp']
 export const PORTAL_ACCOUNT_ORDER: readonly PortalAccountPlatform[] = ['facebook', 'instagram', 'tiktok', 'telegram', 'website']
 
@@ -234,7 +259,7 @@ export function buildPortalContactEntries(input: {
   phone?: unknown
   shopName?: unknown
   language?: string
-}): { chat: PortalContactEntry[]; accounts: PortalContactEntry[] } {
+}): { chat: PortalContactEntry[]; accounts: PortalContactEntry[]; channels: PortalContactChannel[] } {
   const language: SocialLanguage = input.language === 'km' ? 'km' : 'en'
   const shopName = clean(input.shopName)
   const make = (platform: PortalContactPlatform, href: string, label: string, accessibleName: string): PortalContactEntry | null =>
@@ -279,7 +304,33 @@ export function buildPortalContactEntries(input: {
     ...(input.social ?? []).flatMap(fromGroup),
     ...(input.contact ?? []).filter((group) => group.platform === 'instagram').flatMap(fromGroup),
   ])
-  return { chat, accounts }
+  const instagramMessage = (input.contact ?? []).filter((group) => group.platform === 'instagram').flatMap((group) => group.links.map((link) => link.href))
+  const channels: PortalContactChannel[] = []
+  for (const pair of PANEL_PAIRS) {
+    const pages = accounts.filter((entry) => entry.platform === pair.page)
+    const messages = pair.chat === 'instagram'
+      ? instagramMessage.map((href, index) => ({ href, entry: pages[index] }))
+      : chat.filter((entry) => entry.platform === pair.chat).map((entry) => ({ href: entry.href, entry }))
+    for (let index = 0; index < Math.max(pages.length, messages.length); index += 1) {
+      const page = pages[index]
+      const message = messages[index]
+      const named = page ?? message?.entry
+      if (!named) continue
+      const platform = (page ? pair.page : pair.chat) as PortalContactPlatform
+      const messageHref = message?.href ?? ''
+      channels.push({
+        key: `${platform}-${index}`,
+        platform,
+        platformName: SOCIAL_PLATFORM_NAMES[platform as SocialPlatform][language],
+        label: named.label,
+        latin: named.latin,
+        pageHref: page && page.href !== messageHref ? page.href : '',
+        messageHref,
+        messageKind: pair.chat === 'phone' ? 'call' : 'message',
+      })
+    }
+  }
+  return { chat, accounts, channels }
 }
 
 /** The accounts a screen has not already shown as chat rows: the same account never appears twice on one screen. */

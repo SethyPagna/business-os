@@ -1008,7 +1008,7 @@ export default function PublicCatalogPage() {
   // name (never the platform word when a name is known, never a leading "@"). Chat entries (Phone, Messenger, Telegram, WhatsApp) and account entries
   // (Facebook, Instagram, TikTok, Telegram channel, Website) are two lists; the footer drops what the screen already shows (portalFooterAccounts).
   const socialBuilt = buildPortalSocialFromConfig(displayConfig, pageLanguage)
-  const { chat: contactEntries, accounts: accountEntries } = buildPortalContactEntries({
+  const { chat: contactEntries, accounts: accountEntries, channels: contactChannels } = buildPortalContactEntries({
     social: socialBuilt.social,
     contact: socialBuilt.contact,
     phone: businessFacts.find((item) => item.key === 'phone')?.value,
@@ -1551,9 +1551,7 @@ export default function PublicCatalogPage() {
       listCount={bucket.count}
       listPage={listPage}
       accountSignedIn={!!portalAccount.account}
-      accountName={portalAccount.account?.name}
-      dockHidden={accountOpen || !!portalAccount.consentRenewal}
-      contactEntries={contactEntries}
+      contactChannels={contactChannels}
       publicPortalNavRef={publicPortalNavRef as RefObject<HTMLElement>}
       catalogSection={!loadFailed && activeTab === 'products' ? catalogSection : null}
       secondaryTabSection={loadFailed ? loadFailedPanel : secondaryTabSection}
