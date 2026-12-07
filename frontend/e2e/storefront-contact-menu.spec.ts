@@ -131,9 +131,28 @@ test.describe('Contact panel', () => {
       await expect(trigger(page), `focus returns to the button at ${width}px`).toBeFocused()
       await trigger(page).click()
       await expect(rows(page).first()).toBeVisible()
-      await page.locator('[data-portal-nav-item="products"]').click()
+      // The tapped control is chosen by geometry, never by name: at a phone width the open panel covers the whole section row, so the tap goes to
+      // the first visible control whose box is clear of the panel (a section link when one is, else a control further down the page).
+      const tapped = await page.evaluate(() => {
+        const box = document.querySelector('[data-portal-menu-content]')!.getBoundingClientRect()
+        const controls = [...document.querySelectorAll('[data-portal-nav-item], main a[href], main button')]
+        const target = controls.find((control) => {
+          const r = control.getBoundingClientRect()
+          const apart = r.right <= box.left || r.left >= box.right || r.bottom <= box.top || r.top >= box.bottom
+          return apart && r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= window.innerWidth && r.top >= 0 && r.bottom <= window.innerHeight
+        })
+        if (!target) return false
+        target.setAttribute('data-e2e-outside-tap', 'true')
+        ;(window as unknown as { __tap?: EventTarget | null }).__tap = null
+        document.addEventListener('click', (event) => { (window as unknown as { __tap?: EventTarget | null }).__tap = event.target }, { capture: true, once: true })
+        return true
+      })
+      expect(tapped, `a control lies clear of the open panel at ${width}px`).toBe(true)
+      const outsideControl = page.locator('[data-e2e-outside-tap="true"]')
+      await outsideControl.click()
       await expect(panel(page), `a tap outside closes the panel at ${width}px`).toHaveCount(0)
-      await expect(page.locator('[data-portal-nav-item="products"]'), 'the tap reached the page behind').toHaveAttribute('aria-current', 'page')
+      expect(await outsideControl.evaluate((control) => control.contains((window as unknown as { __tap?: Node | null }).__tap ?? null)), 'the tap reached the control behind').toBe(true)
+      await outsideControl.evaluate((control) => control.removeAttribute('data-e2e-outside-tap'))
     }
   })
 
