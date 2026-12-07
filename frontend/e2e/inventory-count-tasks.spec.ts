@@ -46,12 +46,15 @@ class World {
   /** Decides the answer to a Set of one product: undefined = go through. */
   setPlan: ((body: Record<string, any>) => { status: number; json: unknown } | undefined) | null = null
   calls: string[] = []
+  title = 'Shelf A'
+  /** Replaces the differences the details answer carries. */
+  diffs: Array<Record<string, any>> | null = null
 
   task(viewer: Viewer) {
     const waiting = this.open && this.approval === 'waiting'
     const mine = viewer === 'employee' && this.pickedUpBy === 'sok'
     return {
-      id: 't-7', task_no: 7, branch_id: 1, title: 'Shelf A', status: this.open ? 'open' : 'closed', revision: this.version, issued_at: '2026-12-01T01:00:00.000Z', issued_by: 'boss',
+      id: 't-7', task_no: 7, branch_id: 1, title: this.title, status: this.open ? 'open' : 'closed', revision: this.version, issued_at: '2026-12-01T01:00:00.000Z', issued_by: 'boss',
       closed_at: this.open ? null : NOW, total: 4, done: this.counts.size, removed: 0, selection: { kind: 'ids' }, picked_up_by: this.pickedUpBy, picked_up_at: this.pickedUpBy ? '2026-12-02T02:00:00.000Z' : null,
       mine, ...(mine ? { pickup_session_id: 'pk-1' } : {}),
       approval_state: this.open ? this.approval : 'approved', waiting_at: waiting ? NOW : null, approved_by: this.open ? null : 'boss', approved_at: this.open ? null : NOW,
@@ -68,7 +71,7 @@ class World {
     const rows = [{ product_id: 11, name: 'Task product 11', counted: 5, stock_now: 8, seen: 8, counted_at: NOW, moved_since_count: false },
       { product_id: 12, name: 'Task product 12', counted: 3, stock_now: 6, seen: 8, counted_at: NOW, moved_since_count: true },
       { product_id: 14, name: 'Task product 14', counted: 2, stock_now: 8, seen: 8, counted_at: NOW, moved_since_count: false }]
-    return rows
+    return this.diffs ?? rows
   }
 }
 
@@ -128,7 +131,7 @@ async function attach(page: Page, world: World, viewer: Viewer): Promise<void> {
     }
     if (method === 'GET' && path === '/sessions') {
       const taskInfo = { id: 't-7', task_no: 7, title: 'Shelf A' }
-      const items = [session('sub-2', 'submission', { status: 'closed', started_at: '2026-12-04T02:00:00.000Z', task: taskInfo }), session('sub-1', 'submission', { status: 'closed', started_at: '2026-12-03T02:00:00.000Z', task: taskInfo }),
+      const items = [session('sub-2', 'submission', { status: 'closed', started_at: '2026-12-04T02:00:00.000Z', closed_at: '2026-12-04T03:00:00.000Z', creator_name: 'sok', progress: { total: 4, done: 3, issue: 1, unstarted: 0 }, task: taskInfo }), session('sub-1', 'submission', { status: 'closed', started_at: '2026-12-03T02:00:00.000Z', creator_name: 'dara', progress: { total: 2, done: 2, issue: 0, unstarted: 0 }, task: taskInfo }),
         session('pk-1', 'pickup', { started_at: '2026-12-02T02:00:00.000Z', task: { ...taskInfo, status: world.open ? 'open' : 'closed', total: 4, done: world.counts.size } }),
         { ...session('plain', 'x'), scope: {}, title: 'Own count', progress: { total: 2, done: 2, issue: 0, unstarted: 0 } }]
       return route.fulfill({ json: { items, total: items.length, page: 1, pageSize: 20, totalPages: 1 } })
@@ -395,8 +398,64 @@ test.describe('Count tasks', () => {
     await shot(page, 'sessions-one-row-per-task', testInfo)
     await group.locator('[data-task-group-toggle]').click()
     await expect(group.locator('[data-task-group-rows] [data-inventory-check-session]')).toHaveCount(2)
+    const child = group.locator('[data-task-group-rows] [data-inventory-check-session="sub-2"]')
+    await expect(child).toContainText('@sok'); await expect(child.locator('[data-session-counts]')).toBeVisible()
     await shot(page, 'sessions-task-row-expanded', testInfo)
     await session.close()
+  })
+
+
+  for (const [width, language] of [[1280, 'en'], [1024, 'en'], [375, 'en'], [375, 'km']] as const) {
+    test(`waiting task, approver, ${width} px ${language}: one state chip, the title and every button inside the page, no side scroll`, async ({ browser }, testInfo) => {
+      const world = new World(); world.pickedUpBy = 'sok'; world.approval = 'waiting'; world.title = 'Shelf A upper left'; for (const id of PRODUCTS) world.counts.set(id, TYPED[id])
+      const { session, page } = await openAs(browser, testInfo, ADMIN, world, 'admin', { ...(language === 'km' ? { language: 'km' as const } : {}), viewport: { width, height: 900 } })
+      await openSection(page, 'tasks')
+      const row = taskRow(page)
+      await expect(row).toBeVisible({ timeout: 30_000 })
+      expect(await row.locator('[data-task-waiting], [data-session-status]').count(), 'one state chip').toBe(1)
+      await expect(row.locator('[data-task-waiting]')).toBeVisible()
+      const name = row.locator('[data-task-name] span')
+      const fits = await name.evaluate(node => { const text = node.firstChild as Text; const range = document.createRange(); range.setStart(text, 0); range.setEnd(text, Math.min(12, text.length)); return range.getBoundingClientRect().right <= node.getBoundingClientRect().right + 1 })
+      expect(fits, 'the first 12 characters of the title show').toBe(true)
+      for (const action of ['details', 'approve', 'close']) {
+        const box = await row.locator(`[data-task-action="${action}"]`).boundingBox()
+        expect(box, action).not.toBeNull(); expect(box!.x + box!.width, `${action} inside the viewport`).toBeLessThanOrEqual(width)
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
+      if (width >= 1024) expect((await row.boundingBox())!.height, 'dense: one line when there is room').toBeLessThanOrEqual(width >= 1280 ? 64 : 200)
+      await shot(page, `p2-waiting-${width}-${language}`, testInfo)
+      await session.close()
+    })
+  }
+
+  test('second review: set lines carry an arrow, skipped lines say counted N with no arrow; all moved leaves no Set button', async ({ browser }, testInfo) => {
+    const world = new World()
+    await employeeCounts(browser, testInfo, world)
+    const { session, page } = await openAs(browser, testInfo, ADMIN, world, 'admin')
+    await openSection(page, 'tasks')
+    await taskRow(page).locator('[data-task-action="approve"]').click()
+    await confirm(page, EN.inventory_check_task_approve)
+    const review = dialog(page)
+    await expect(review).toContainText('2 products will be set. Cancel changes no stock.')
+    await expect(review).toContainText(EN.inventory_check_task_recount_group)
+    await expect(review).toContainText('counted 3')
+    const text = await textOf(review)
+    expect(text).toContain('8 → 5'); expect(text, 'the skipped line has no arrow').not.toContain('6 → 3'); expect(text).not.toContain('→ 3')
+    await shot(page, 'p3-second-review', testInfo)
+    await review.getByRole('button', { name: EN.cancel, exact: true }).click()
+    await session.close()
+    const moved = new World(); moved.diffs = world.differences().map(row => ({ ...row, moved_since_count: true }))
+    await employeeCounts(browser, testInfo, moved)
+    const again = await openAs(browser, testInfo, ADMIN, moved, 'admin')
+    await openSection(again.page, 'tasks')
+    await taskRow(again.page).locator('[data-task-action="approve"]').click()
+    await confirm(again.page, EN.inventory_check_task_approve)
+    await expect(dialog(again.page)).toContainText(EN.inventory_check_task_none_title)
+    await expect(dialog(again.page).getByRole('button', { name: EN.inventory_check_set, exact: true })).toHaveCount(0)
+    await expect(dialog(again.page).getByRole('button', { name: EN.close, exact: true }).last()).toBeVisible()
+    await shot(again.page, 'p3-all-moved', testInfo)
+    expect(moved.sets).toHaveLength(0)
+    await again.session.close()
   })
 
   test('375 px: the board, the details sheet and Count sessions have no horizontal page scroll', async ({ browser }, testInfo) => {

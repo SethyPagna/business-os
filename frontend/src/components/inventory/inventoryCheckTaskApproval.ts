@@ -11,6 +11,9 @@ export const SET_REVIEW_ROWS = 8
 /** An open task whose every countable product is counted and that no approver has decided yet. */
 export const isWaitingForApproval = (task: Pick<InventoryCheckTask, 'status' | 'approval_state'>) => task.status === 'open' && task.approval_state === 'waiting'
 
+/** The one state a task row or bar names: waiting for approval wins over open. */
+export const taskStateChip = (task: Pick<InventoryCheckTask, 'status' | 'approval_state'>): 'waiting' | 'open' | 'closed' => isWaitingForApproval(task) ? 'waiting' : task.status === 'open' ? 'open' : 'closed'
+
 export const waitingText = (t: Translator) => label(t, 'inventory_check_task_waiting', 'Waiting for approval')
 
 /** The first review: approving closes the task and moves no stock. */
@@ -25,22 +28,33 @@ export function approveReview(t: Translator, task: Pick<InventoryCheckTask, 'tit
   }
 }
 
-/** The second review, asked after an approval: the products whose count differs from the stock now, each as "stock now → counted". */
+/**
+ * The second review, asked after an approval. Lines that will be set read "stock now → counted"; lines whose stock moved since the count
+ * will NOT be set and sit under their own heading with the counted figure only (no arrow). With nothing to set it is an explanation and Close.
+ */
 export function stockSetReview(t: Translator, differences: readonly InventoryCheckStockDifference[], branchName: string | null): ConfirmRequest {
   const { settable, recount } = splitDifferences(differences)
-  const rows = (list: readonly InventoryCheckStockDifference[]) => {
-    const shown = list.slice(0, SET_REVIEW_ROWS)
-    const items = shown.map(row => ({ label: row.name, value: `${row.stock_now} → ${row.counted}` }))
-    if (list.length > shown.length) items.push({ label: label(t, 'inventory_check_task_set_more', 'and {count} more').replace('{count}', String(list.length - shown.length)), value: '' })
-    return items
+  const more = (list: readonly InventoryCheckStockDifference[]) => list.length > SET_REVIEW_ROWS ? [{ label: label(t, 'inventory_check_task_set_more', 'and {count} more').replace('{count}', String(list.length - SET_REVIEW_ROWS)), value: '' }] : []
+  const toSet = [...settable.slice(0, SET_REVIEW_ROWS).map(row => ({ label: row.name, value: `${row.stock_now} → ${row.counted}` })), ...more(settable)]
+  const countedText = label(t, 'inventory_check_task_counted_line', 'counted {count}')
+  const skipped = recount.length ? [{ label: label(t, 'inventory_check_task_recount_group', 'Not set: stock changed since the count'), value: String(recount.length) },
+    ...recount.slice(0, SET_REVIEW_ROWS).map(row => ({ label: row.name, value: countedText.replace('{count}', String(row.counted)) })), ...more(recount)] : []
+  const branch = { label: label(t, 'branch', 'Branch'), value: branchName || '—' }
+  if (!settable.length) {
+    return {
+      title: label(t, 'inventory_check_task_none_title', 'No stock to set'),
+      message: label(t, 'inventory_check_task_none_message', 'Stock changed since the count for every product. Count them again.'),
+      items: [...skipped, branch],
+      confirmLabel: label(t, 'close', 'Close'),
+    }
   }
-  const items = settable.length ? [{ label: label(t, 'inventory_check_task_set_group', 'Set stock'), value: String(settable.length) }, ...rows(settable)] : []
-  if (recount.length) items.push({ label: label(t, 'inventory_check_task_recount_group', 'Stock changed since the count: count again'), value: String(recount.length) }, ...rows(recount))
-  items.push({ label: label(t, 'branch', 'Branch'), value: branchName || '—' })
+  const message = settable.length === 1
+    ? label(t, 'inventory_check_task_set_message_one', '1 product will be set. Cancel changes no stock.')
+    : label(t, 'inventory_check_task_set_message_many', '{count} products will be set. Cancel changes no stock.').replace('{count}', String(settable.length))
   return {
     title: label(t, 'inventory_check_task_set_title', 'Set stock to these counts?'),
-    message: label(t, 'inventory_check_task_set_message', 'Products: {count}. The task stays approved if you do not.').replace('{count}', String(settable.length)),
-    items,
+    message,
+    items: [...toSet, ...skipped, branch],
     confirmLabel: label(t, 'inventory_check_set', 'Set'),
   }
 }

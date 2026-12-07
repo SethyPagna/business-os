@@ -13,11 +13,11 @@ const km = JSON.parse(read('../src/lang/km.json')) as Record<string, string>
 const KHMER = /[ក-៿]/
 
 // 1. PC columns: the action area has one fixed width from xl, so every row's columns start at the same x (measured in a browser by inventoryCheckTasksLayoutBrowser).
-assert.ok(list.includes('xl:order-last xl:ml-0 xl:flex xl:w-40 xl:shrink-0 xl:justify-end'), 'the action area has a fixed width from xl')
+assert.ok(list.includes('xl:order-last xl:ml-0 xl:flex xl:w-48 xl:shrink-0 xl:justify-end'), 'the action area has a fixed width from xl, wide enough for details, Approve and Close')
 
 // 2. The issuer is labelled, fits its column and stays truncated; absent without issued_by.
 const issuer = list.slice(list.indexOf('task.issued_by === \'string\''), list.indexOf('</span> : null}', list.indexOf('data-task-issuer')))
-assert.ok(issuer.includes('xl:w-36') && !issuer.includes('xl:w-28') && /className="truncate /.test(issuer), 'the issuer column is 36 wide and truncates')
+assert.ok(issuer.includes('xl:w-20') && issuer.includes('2xl:w-36') && !issuer.includes('xl:w-28') && /className="truncate /.test(issuer), 'the issuer column is narrow at xl, 36 wide from 2xl, and truncates')
 // On a phone the second line has no room for the words (a held task would take a third line), so the title carries them there and the column shows them from xl.
 assert.ok(issuer.includes('<span className="hidden xl:inline">{label(t, \'inventory_check_created_by\', \'Created by\')} </span>@{task.issued_by}') && issuer.includes('title={`${label(t, \'inventory_check_created_by\', \'Created by\')} @${task.issued_by}`}'), 'the issuer reads "Created by @name" from xl, and its title says it everywhere')
 assert.ok(en.inventory_check_created_by && KHMER.test(km.inventory_check_created_by), 'both packs have the label')

@@ -51,7 +51,7 @@ export async function approveThenOfferSet(deps: ApproveFlowDeps): Promise<TaskOu
   }
   if (!deps.current() || !differences?.length) return outcome
   const { settable, recount } = splitDifferences(differences)
-  if (!settable.length) { deps.notify(stockSetResultText(t, 0, 0, recount.length), 'warning'); return outcome }
+  if (!settable.length) { await deps.askToConfirm(stockSetReview(t, differences, deps.branchName)); return outcome }
   if (!await deps.askToConfirm(stockSetReview(t, differences, deps.branchName)) || !deps.current()) return outcome
   const reason = tr('inventory_check_fix_stock_reason', 'Inventory check')
   let done = 0
