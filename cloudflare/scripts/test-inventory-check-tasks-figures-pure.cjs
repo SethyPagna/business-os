@@ -55,10 +55,12 @@ check('the board reads ONE walk of the items (no separate total / done / removed
   assert.ok(sql.includes(' END AS figures,'))
 })
 
-check('every close records its figures: the auto-close names total, done and removed in its event, the hand close of a task is an INSERT ... SELECT that adds them', () => {
+check('every close records its figures: the waiting mark closes nothing and writes no figures, the hand close and the approval are an INSERT ... SELECT that adds them', () => {
   const auto = tasks.autoCloseTaskStatements().statements[0].sql
-  for (const key of ["'total',", "'done',", "'removed',"]) assert.ok(auto.includes(key), `auto-close event carries ${key}`)
-  assert.equal((auto.match(/SELECT SUM\(CASE WHEN EXISTS/g) || []).length, 1, 'one walk per closing task, in a derived table (not one per figure)')
+  assert.ok(auto.includes("'observe'") && !auto.includes("'close'"), 'the waiting event is an observe event: the task is not closed')
+  for (const key of ["'total',", "'removed',"]) assert.equal(auto.includes(key), false, `the waiting event carries no ${key} (figures are frozen when the task closes)`)
+  const approving = fs.readFileSync(path.join(src, 'lib/inventoryCheckSessions.ts'), 'utf8')
+  assert.ok(approving.slice(approving.indexOf('export async function approveInventoryCheckTask')).includes('{ sql: taskCloseEventSql(), params }'), 'the approval records the figures through the same close event as the hand close')
   const hand = tasks.taskCloseEventSql()
   for (const key of ["'$.total'", "'$.done'", "'$.removed'"]) assert.ok(hand.includes(key), `hand close event carries ${key}`)
   assert.equal((hand.match(/SELECT SUM\(CASE WHEN EXISTS/g) || []).length, 1, 'one walk')

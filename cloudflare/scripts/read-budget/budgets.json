@@ -132,6 +132,8 @@
     {"method":"POST","route":"/api/inventory-checks/tasks","class":"N","reason":"count-tasks-pinned"},
     {"method":"POST","route":"/api/inventory-checks/tasks/:id/pickup","class":"N","reason":"count-tasks-pinned"},
     {"method":"POST","route":"/api/inventory-checks/tasks/:id/release","class":"N","reason":"count-tasks-pinned"},
+    {"method":"POST","route":"/api/inventory-checks/tasks/:id/approve","class":"N","reason":"count-tasks-pinned"},
+    {"method":"GET","route":"/api/inventory-checks/tasks/:id","class":"N","reason":"count-tasks-pinned"},
     {"method":"PATCH","route":"/api/inventory-checks/sessions/:id/items/:productId","class":"N","reason":"write-not-measured"},
     {"method":"POST","route":"/api/inventory/dated-stock-count/apply","class":"N","reason":"write-not-measured"},
     {"method":"POST","route":"/api/inventory/dated-stock-count/preview","class":"N","reason":"write-not-measured"},
