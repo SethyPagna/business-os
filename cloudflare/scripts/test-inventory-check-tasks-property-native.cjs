@@ -168,7 +168,9 @@ async function runSequence(seed, ops, { mutant = null, trace = false } = {}) {
         const isOpen = t.status === 'open'
         expect(it.can_pickup === (isOpen && !t.pickup), 'Board: can_pickup', { who, task: t.ordinal, it })
         expect(it.can_release === (isOpen && !!t.pickup && (t.pickup.who === who || ISSUER.has(who))), 'Board: can_release', { who, task: t.ordinal, it })
-        expect(it.can_close === (isOpen && ISSUER.has(who)), 'Board: can_close', { who, task: t.ordinal, it })
+        // a waiting task is closed by hand only by someone who may approve it now (administrators here; the own-count rule can take that away from one of them)
+        expect(it.can_close === (isOpen && ISSUER.has(who) && (!t.waiting || it.can_approve === true)), 'Board: can_close', { who, task: t.ordinal, it })
+        if (t.waiting && isOpen && !['admin', 'adminB'].includes(who)) expect(it.can_approve === false, 'Board: can_approve only for approvers', { who, task: t.ordinal, it })
         expect(it.issued_by === `u${UID[t.creator]}`, 'Visibility: issued_by (every viewer, owner 4 Dec)', { who, creator: t.creator, it: it.issued_by })
         expect(it.approval_state === (t.status === 'open' && t.waiting ? 'waiting' : null), 'Done rule: waiting for approval (board)', { who, task: t.ordinal, shown: it.approval_state, waiting: !!t.waiting })
         expect(it.revision === t.revision, 'Board: revision', { task: t.ordinal, oracle: t.revision, shown: it.revision })
@@ -270,6 +272,7 @@ async function runSequence(seed, ops, { mutant = null, trace = false } = {}) {
       if (ORG[d.who] !== t.org) { expect(r.status === 404, 'Isolation: a close of another organization\'s task', r.json); return }
       if (!ISSUER.has(d.who)) { expect(r.status === 403, 'Permissions: a non-issuer closed a task', r.json); return }
       if (t.status === 'closed') { expect(r.status === 409, 'Close: a closed task closed again', r.json); return }
+      if (t.waiting && r.status === 409 && r.json.code === 'inventory_check_task_waiting') return // a waiting task: a person who may not approve it now (or counted it while another approver exists) is refused and nothing is written
       if (d.stale) { expect(r.status === 409 && r.json.code === 'inventory_check_conflict', 'Close: a stale revision was accepted', r.json); return }
       expect(r.status === 200, 'Close: refused with the board revision', r.json)
       expect(!r.json.closedTasks || r.json.closedTasks.length === 0, 'Close: a hand close named closed tasks', r.json.closedTasks)

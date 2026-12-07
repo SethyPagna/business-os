@@ -143,9 +143,9 @@ async function main() {
     const ln = await k.ic('emp1', 'GET', '/list?branchId=1&taskId=nope'); assert.deepEqual([ln.status, ln.json.code], [404, 'inventory_check_task_not_found'])
     const s1 = await k.submit([{ productId: 100, countedQuantity: 10, seenQuantity: 10 }], { taskId: t }); assert.deepEqual(s1.task, { id: t, closed: false, waiting: false }); assert.equal('closedTasks' in s1, false)
     const s2 = await k.submit([{ productId: 101, countedQuantity: 10, seenQuantity: 10 }], { taskId: t }); assert.deepEqual(s2.task, { id: t, closed: false, waiting: true }); assert.deepEqual(s2.closedTasks, [t])
-    const closed = (await k.board('admin')).items.find((x) => x.id === t); assert.deepEqual([closed.status, closed.revision, closed.can_close, closed.can_pickup, closed.can_release, closed.picked_up_by], ['closed', 1, false, false, false, null])
-    const pc = await k.ic('emp2', 'POST', `/tasks/${t}/pickup`, { requestId: k.w.rid('pk') }); assert.deepEqual([pc.status, pc.json.code], [409, 'inventory_check_task_closed'])
-    const rl = await k.ic('emp1', 'POST', `/tasks/${t}/release`, { requestId: k.w.rid('rel') }); assert.deepEqual([rl.status, rl.json.code], [409, 'inventory_check_task_not_picked_up'])
+    const closed = (await k.board('admin')).items.find((x) => x.id === t); assert.deepEqual([closed.status, closed.revision, closed.can_close, closed.can_pickup, closed.can_release, closed.picked_up_by, closed.approval_state], ['open', 1, true, false, true, 'u91', 'waiting'], 'waiting for approval: still open, still held by its picker')
+    const pc = await k.ic('emp2', 'POST', `/tasks/${t}/pickup`, { requestId: k.w.rid('pk') }); assert.equal(pc.status, 409, 'held by another person: ' + JSON.stringify(pc.json))
+    const rl = await k.ic('emp1', 'POST', `/tasks/${t}/release`, { requestId: k.w.rid('rel') }); assert.equal(rl.status, 200, JSON.stringify(rl.json))
     const t2 = await k.issue([102]); const bd = await k.ic('admin', 'GET', '/tasks?branchId=1'); assert.equal(bd.status, 200, JSON.stringify(bd.json)); const rev = bd.json.items.find((x) => x.id === t2).revision
     const stale = await k.ic('admin', 'PATCH', `/sessions/${t2}`, { expectedRevision: rev + 1, requestId: k.w.rid('c'), action: 'close' }); assert.deepEqual([stale.status, stale.json.code], [409, 'inventory_check_conflict'])
     const ok = await k.ic('admin', 'PATCH', `/sessions/${t2}`, { expectedRevision: rev, requestId: k.w.rid('c'), action: 'close' }); assert.equal(ok.status, 200)
