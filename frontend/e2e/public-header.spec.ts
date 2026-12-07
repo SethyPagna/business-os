@@ -1,0 +1,225 @@
+import { mkdirSync } from 'node:fs'
+import { expect, test, type Page, type TestInfo } from '@playwright/test'
+import { STOREFRONT_ORIGIN, collectPageHealth, expectNoRuntimeErrors, seedStorefrontLanguage } from './support/harness'
+import { stubStorefrontConfig } from './support/storefrontStub'
+
+/**
+ * public-header.spec.ts -- the storefront header and sections (owner, 4 Dec 2026).
+ *
+ *  - Saved, Account, Language, Theme and Contact are in the top row; at 375 px Language and Theme sit behind one More button.
+ *  - The section links (About, Products, My List, FAQ, Beauty Assistant) each show an icon and a word; the current one is marked.
+ *  - Choosing a section leaves the shop-name row and the links fully visible (reload on a section link and Back included).
+ *  - Contact lists each account with its page link and its direct-message link.
+ *  - The top About block has no card and no white box behind the picture, in light and dark.
+ *
+ * RUN ONLY THIS FILE:  cd frontend && npx playwright test public-header
+ * Screenshots go to E2E_SHOTS_DIR when set.
+ */
+
+test.use({ serviceWorkers: 'block' })
+
+const SHOTS = process.env.E2E_SHOTS_DIR || ''
+const COVER_PATH = '/uploads/header-cover-e2e.svg'
+const COVER_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400"><rect width="400" height="400" fill="#ffffff"/><circle cx="200" cy="200" r="198" fill="#e8a0b8"/></svg>'
+
+const SHOP = {
+  businessName: 'Sample Cosmetics',
+  businessPhone: '',
+  showCover: true,
+  businessCover: COVER_PATH,
+  showFaq: true,
+  aiEnabled: true,
+  aiTitle: 'Beauty Assistant',
+  translateWidgetEnabled: true,
+  links: { website: '', facebook: 'https://www.facebook.com/sample.page', instagram: 'https://instagram.com/sample_ig', telegram: 'https://t.me/sample_tg' },
+  linkLabels: { website: '', facebook: '', instagram: '', telegram: '' },
+  contactLinks: { messenger: 'https://m.me/sample.page', telegram: 'https://t.me/sample_tg_bot', whatsapp: '', phone: '+855 12 345 678', instagram: '' },
+  contactLinkLabels: { messenger: '', telegram: '', whatsapp: '', phone: '', instagram: '' },
+  showFacebook: true, showInstagram: true, showTelegram: true, showWebsite: false,
+  showContactMessenger: true, showContactTelegram: true, showContactInstagram: true, showContactWhatsapp: false, showContactPhone: true,
+  showPhone: false, showEmail: false, showAddress: false,
+}
+
+const SECTIONS = ['about', 'products', 'my-list', 'faq', 'ai'] as const
+const VIEWPORTS = [{ width: 375, height: 800 }, { width: 1280, height: 800 }] as const
+
+async function openStorefront(page: Page, viewport: { width: number; height: number }, path = '/', language: 'en' | 'km' = 'en'): Promise<void> {
+  await page.setViewportSize(viewport)
+  await seedStorefrontLanguage(page.context(), STOREFRONT_ORIGIN, language)
+  await stubStorefrontConfig(page, SHOP)
+  await page.route(`**${COVER_PATH}`, (route) => route.fulfill({ body: COVER_SVG, contentType: 'image/svg+xml' }))
+  await page.goto(`${STOREFRONT_ORIGIN}${path}`, { waitUntil: 'load' })
+  await expect(page.locator('header.portal-header-shell h1')).toBeVisible()
+}
+
+async function shot(page: Page, info: TestInfo, name: string): Promise<void> {
+  if (!SHOTS) return
+  mkdirSync(SHOTS, { recursive: true })
+  await page.screenshot({ path: `${SHOTS}/${info.project.name}-${name}.png` })
+}
+
+const item = (page: Page, key: string) => page.locator(`[data-portal-nav-item="${key}"]`)
+
+async function expectHeaderAndLinksVisible(page: Page, label: string): Promise<void> {
+  const geometry = await page.evaluate(() => {
+    const name = document.querySelector('header.portal-header-shell h1')!.getBoundingClientRect()
+    const nav = document.querySelector('[data-portal-nav-item]')!.getBoundingClientRect()
+    return { nameTop: name.top, nameBottom: name.bottom, navTop: nav.top, navBottom: nav.bottom, height: window.innerHeight }
+  })
+  expect(geometry.nameTop, `${label}: shop-name row top`).toBeGreaterThanOrEqual(0)
+  expect(geometry.nameBottom, `${label}: shop-name row bottom`).toBeLessThanOrEqual(geometry.height)
+  expect(geometry.navTop, `${label}: section links top`).toBeGreaterThanOrEqual(0)
+  expect(geometry.navBottom, `${label}: section links bottom`).toBeLessThanOrEqual(geometry.height)
+}
+
+for (const viewport of VIEWPORTS) {
+  test.describe(`at ${viewport.width}px`, () => {
+    test('every section link leaves the shop-name row visible, is marked current, and never scrolls the page sideways', async ({ page }, info) => {
+      // CATCHES: the scroll that put the tab strip at the top of the screen and cut the shop-name row; a link with no icon or word; a current
+      // link that is not marked; a section that widens the page.
+      const health = collectPageHealth(page)
+      await openStorefront(page, viewport)
+      for (const key of SECTIONS) {
+        await page.evaluate(() => window.scrollTo(0, 60))
+        const link = item(page, key)
+        await link.scrollIntoViewIfNeeded()
+        await expect(link.locator('svg')).toBeVisible()
+        expect((await link.innerText()).trim().length).toBeGreaterThan(0)
+        await link.click()
+        await expect(link).toHaveAttribute('aria-current', 'page')
+        await expect(page.locator('[data-portal-nav-item][aria-current="page"]')).toHaveCount(1)
+        await page.waitForTimeout(150)
+        await expectHeaderAndLinksVisible(page, key)
+        const scrolledBeforeBack = key === 'my-list' ? await page.evaluate(() => window.scrollY) : 0
+        const width = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }))
+        expect(width.scroll, `${key}: no horizontal page scroll`).toBeLessThanOrEqual(width.client)
+        await shot(page, info, `section-${key}-${viewport.width}`)
+        if (key === 'my-list') {
+          await page.goBack()
+          await expect(item(page, 'my-list')).not.toHaveAttribute('aria-current', 'page')
+          await expect(item(page, 'products')).toHaveAttribute('aria-current', 'page')
+          // Back returns the visitor to where they were (60 px down in this test), by design (PublicCatalogPage listReturnScrollRef).
+          expect(scrolledBeforeBack).toBeLessThan(5)
+          await expect.poll(() => page.evaluate(() => Math.round(window.scrollY))).toBeGreaterThan(40)
+          await page.evaluate(() => window.scrollTo(0, 0))
+          await expectHeaderAndLinksVisible(page, 'after Back from My List')
+        }
+      }
+      expectNoRuntimeErrors(health)
+    })
+
+    test('a reload on a section link opens that section with its link marked', async ({ page }, info) => {
+      // CATCHES: sections held only in memory, so a reload or a shared link always lands on About.
+      await openStorefront(page, viewport, '/#faq')
+      await expect(item(page, 'faq')).toHaveAttribute('aria-current', 'page')
+      await page.reload({ waitUntil: 'load' })
+      await expect(item(page, 'faq')).toHaveAttribute('aria-current', 'page')
+      await expectHeaderAndLinksVisible(page, 'reload on #faq')
+      await shot(page, info, `reload-faq-${viewport.width}`)
+      await item(page, 'products').click()
+      await expect(page).toHaveURL(/#products$/)
+    })
+
+    test('Saved, Account, Language and Theme are reachable from the top row', async ({ page }, info) => {
+      // CATCHES: a control left in a floating menu, or crowding the shop name out of its row.
+      await openStorefront(page, viewport)
+      const header = page.locator('header.portal-header-shell')
+      for (const name of ['contact', 'saved', 'account']) await expect(header.locator(`[data-portal-header-button="${name}"]`)).toBeVisible()
+      await expect(page.locator('[data-portal-dock]')).toHaveCount(0)
+      const nameBox = await header.locator('h1').boundingBox()
+      expect(nameBox!.width).toBeGreaterThan(90)
+      if (viewport.width < 640) {
+        await expect(header.locator('[data-portal-header-button="language"]')).toBeHidden()
+        await expect(header.locator('[data-portal-header-button="theme"]')).toBeHidden()
+        await header.locator('[data-portal-header-button="more"]').click()
+        await expect(page.getByRole('button', { name: /Language/ })).toBeVisible()
+        await page.getByRole('button', { name: /Theme/ }).click()
+      } else {
+        await expect(header.locator('[data-portal-header-button="language"]')).toBeVisible()
+        await expect(header.locator('[data-portal-header-button="more"]')).toBeHidden()
+        await header.locator('[data-portal-header-button="theme"]').click()
+      }
+      await expect(page.locator('[data-portal-root="true"].dark, .dark [data-portal-root="true"]').first()).toBeVisible()
+      await shot(page, info, `header-dark-${viewport.width}`)
+      await header.locator('[data-portal-header-button="saved"]').click()
+      await expect(page).toHaveURL(/#saved$/)
+      await expect(item(page, 'my-list')).toHaveAttribute('aria-current', 'page')
+    })
+
+    test('Contact shows each account with its page link and its direct-message link', async ({ page }, info) => {
+      // CATCHES: accounts missing from Contact, one action missing, a wrong or unsafe href, a bare "@" label, a missing rel on an external link.
+      await openStorefront(page, viewport)
+      await page.locator('[data-portal-header-button="contact"]').click()
+      const panel = page.locator('[data-portal-contact-panel]')
+      await expect(panel).toBeVisible()
+      const rows = await panel.locator('li').evaluateAll((nodes) => nodes.map((node) => ({
+        platform: node.getAttribute('data-portal-contact-platform'),
+        text: (node.textContent || '').trim(),
+        actions: Array.from(node.querySelectorAll('a')).map((a) => ({ kind: a.getAttribute('data-portal-contact-action'), href: a.getAttribute('href'), rel: a.getAttribute('rel') })),
+      })))
+      expect(rows.map((row) => row.platform)).toEqual(['facebook', 'instagram', 'telegram', 'phone'])
+      const hrefs = (platform: string) => Object.fromEntries(rows.find((row) => row.platform === platform)!.actions.map((action) => [action.kind, action.href]))
+      expect(hrefs('facebook')).toEqual({ visit: 'https://www.facebook.com/sample.page', message: 'https://m.me/sample.page' })
+      expect(hrefs('instagram')).toEqual({ visit: 'https://instagram.com/sample_ig', message: 'https://ig.me/m/sample_ig' })
+      expect(hrefs('telegram')).toEqual({ visit: 'https://t.me/sample_tg', message: 'https://t.me/sample_tg_bot' })
+      expect(Object.keys(hrefs('phone'))).toEqual(['call'])
+      for (const row of rows) {
+        expect(row.text).not.toMatch(/^@|\s@/)
+        for (const action of row.actions) {
+          if (action.kind !== 'call') expect(action.rel).toBe('noopener noreferrer')
+          expect(action.href).toMatch(/^(https:\/\/|tel:)/)
+        }
+      }
+      await shot(page, info, `contact-${viewport.width}`)
+      await page.keyboard.press('Escape')
+      await expect(panel).toBeHidden()
+    })
+
+    test('the top About block has no card and no white box behind the picture, in light and dark', async ({ page }, info) => {
+      // CATCHES: the card background, border or shadow coming back; a padded frame or white backing around the cover; the square cover showing its corners.
+      await openStorefront(page, viewport)
+      await item(page, 'about').click()
+      const picture = page.locator('[data-portal-cover-frame] img[data-portal-cover]')
+      await expect(picture).toBeVisible()
+      for (const mode of ['light', 'dark'] as const) {
+        if (mode === 'dark') {
+          if (viewport.width < 640) {
+            await page.locator('[data-portal-header-button="more"]').click()
+            await page.getByRole('button', { name: /Theme/ }).click()
+          } else {
+            await page.locator('[data-portal-header-button="theme"]').click()
+          }
+        }
+        const styles = await page.evaluate(() => {
+          const top = document.querySelector('[data-portal-about-top]') as HTMLElement
+          const frame = document.querySelector('[data-portal-cover-frame]') as HTMLElement
+          const image = frame.querySelector('img') as HTMLElement
+          const box = image.parentElement as HTMLElement
+          const pick = (el: HTMLElement) => { const s = getComputedStyle(el); return { background: s.backgroundColor, backgroundImage: s.backgroundImage, border: s.borderTopWidth, shadow: s.boxShadow, padding: s.paddingTop, radius: s.borderTopLeftRadius } }
+          return { top: pick(top), frame: pick(frame), box: pick(box), image: pick(image) }
+        })
+        for (const [name, style] of Object.entries(styles)) {
+          if (name === 'top' || name === 'frame' || name === 'box') {
+            expect(style.background, `${mode} ${name} background`).toBe('rgba(0, 0, 0, 0)')
+            expect(style.backgroundImage, `${mode} ${name} image`).toBe('none')
+          }
+          expect(style.border, `${mode} ${name} border`).toBe('0px')
+          expect(style.shadow, `${mode} ${name} shadow`).toBe('none')
+        }
+        expect(styles.frame.padding, `${mode} frame padding`).toBe('0px')
+        expect(parseFloat(styles.box.radius), `${mode} a square cover is shown as its circle`).toBeGreaterThan(100)
+        await shot(page, info, `about-${mode}-${viewport.width}`)
+      }
+    })
+  })
+}
+
+test('another site language: the section links and Contact actions are in Khmer', async ({ page }, info) => {
+  // CATCHES: a hard-coded English word in the new header, section row or Contact panel.
+  await openStorefront(page, { width: 375, height: 800 }, '/', 'km')
+  await expect(item(page, 'my-list')).toContainText('បញ្ជីរបស់ខ្ញុំ')
+  await page.locator('[data-portal-header-button="contact"]').click()
+  await expect(page.locator('[data-portal-contact-action="visit"]').first()).toHaveText('មើលទំព័រ')
+  await expect(page.locator('[data-portal-contact-action="message"]').first()).toHaveText('ផ្ញើសារ')
+  await shot(page, info, 'km-contact-375')
+})
