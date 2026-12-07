@@ -123,6 +123,25 @@ runTest('C: a message link is paired with the page of the SAME account, never by
   assert.deepEqual(bot.channels.map((channel) => [channel.pageHref, channel.messageHref]), [['https://t.me/shop', 'https://t.me/shop_bot']], 'a bot belongs to the channel it is named after')
 })
 
+runTest('C: exactly one page and one message left unmatched on a platform are one row; two or more are never guessed', async () => {
+  const { buildPortalContactEntries } = await import('../src/components/catalog/portalSocialLinks.ts')
+  const rows = (socialGroups: unknown[], contactGroups: unknown[]) => buildPortalContactEntries({ social: socialGroups as never, contact: contactGroups as never, language: 'en' })
+    .channels.map((channel) => [channel.platform, channel.label, channel.pageHref, channel.messageHref])
+  assert.deepEqual(rows([social('facebook', 'https://www.facebook.com/share/abc', 'Sample Shop')], [social('messenger', 'https://m.me/sample.page', 'sample.page')]),
+    [['facebook', 'Sample Shop', 'https://www.facebook.com/share/abc', 'https://m.me/sample.page']], 'a label on the page only')
+  const numeric = { platform: 'messenger', links: [{ href: 'https://m.me/123456789', visibleText: 'Messenger', accessibleName: 'Messenger', kind: 'platform' }] }
+  assert.deepEqual(rows([social('facebook', 'https://www.facebook.com/sample.page', 'sample.page')], [numeric]),
+    [['facebook', 'sample.page', 'https://www.facebook.com/sample.page', 'https://m.me/123456789']], 'a numeric Messenger id')
+  assert.deepEqual(rows([social('instagram', 'https://instagram.com/shop_ig', 'shop_ig')], [social('instagram', 'https://ig.me/m/other_name', 'other_name')]),
+    [['instagram', 'shop_ig', 'https://instagram.com/shop_ig', 'https://ig.me/m/other_name']], 'one and one, other names')
+  assert.deepEqual(rows([social('facebook', 'https://www.facebook.com/one', 'one'), social('facebook', 'https://www.facebook.com/two', 'two')], [social('messenger', 'https://m.me/three', 'three')]),
+    [['facebook', 'one', 'https://www.facebook.com/one', ''], ['facebook', 'two', 'https://www.facebook.com/two', ''], ['messenger', 'three', '', 'https://m.me/three']], 'two pages and one message stay apart')
+  assert.deepEqual(rows([social('facebook', 'https://www.facebook.com/one', 'one')], [social('messenger', 'https://m.me/two', 'two'), social('messenger', 'https://m.me/three', 'three')]),
+    [['facebook', 'one', 'https://www.facebook.com/one', ''], ['messenger', 'two', '', 'https://m.me/two'], ['messenger', 'three', '', 'https://m.me/three']], 'one page and two messages stay apart')
+  assert.deepEqual(rows([social('facebook', 'https://www.facebook.com/one', 'one'), social('facebook', 'https://www.facebook.com/two', 'two')], [social('messenger', 'https://m.me/two', 'two'), social('messenger', 'https://m.me/zed', 'zed')]),
+    [['facebook', 'one', 'https://www.facebook.com/one', 'https://m.me/zed'], ['facebook', 'two', 'https://www.facebook.com/two', 'https://m.me/two']], 'names match first; the one page and one message left over pair')
+})
+
 runTest('C: a row with no usable action is not drawn (an http link is dropped, so is its row)', async () => {
   const { buildPortalContactEntries, safeContactHref } = await import('../src/components/catalog/portalSocialLinks.ts')
   assert.equal(safeContactHref('http://shop.example'), '')

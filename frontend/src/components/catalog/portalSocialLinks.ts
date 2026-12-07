@@ -323,6 +323,8 @@ export function buildPortalContactEntries(input: {
       const at = unmatched.findIndex((candidate) => accountStem(candidate) === accountStem(page))
       return { page, message: at >= 0 ? unmatched.splice(at, 1)[0] : undefined }
     })
+    const loosePages = rows.filter((row) => !row.message)
+    if (loosePages.length === 1 && unmatched.length === 1) loosePages[0].message = unmatched.pop()
     for (const message of unmatched) rows.push({ message })
     rows.forEach(({ page, message }, index) => {
       const named = (page ?? message) as PortalContactEntry
