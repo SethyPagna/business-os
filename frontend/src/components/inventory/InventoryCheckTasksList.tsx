@@ -15,6 +15,8 @@ import { isWaitingForApproval, taskStateChip, waitingText } from './inventoryChe
 import { deviceCountsText, pickerText, progressOrAllText, removedText, reopenedText, taskName, taskNumberText } from './inventoryCheckTaskText.ts'
 
 type Translator = (key: string) => string | null | undefined
+/** The wide date and time; the year goes when it is the current one, which frees room for the title beside the device-counts chip. */
+const wideDateTime = (raw: Parameters<typeof fmtDateTime24>[0]) => fmtDateTime24(raw).replace(/^(\d\d\/\d\d)\/(\d{4}) /, (whole, day: string, year: string) => Number(year) === new Date().getFullYear() ? `${day} ` : whole)
 const label = (t: Translator, key: string, fallback: string) => { const value = t(key); return value && value !== key ? value : fallback }
 
 /** The icon-only buttons of a task (hand back, close) and its labelled Pick up: shared by the board row and the task view's bar. The translated name is the tooltip and the accessible name. */
@@ -130,8 +132,8 @@ export default function InventoryCheckTasksList({ board, t, canWork, busy, onOpe
             </span>
             {task.picked_up_by ? <span data-task-picker className={`min-w-0 xl:w-40 xl:shrink-0 xl:truncate ${task.mine ? 'font-semibold text-emerald-700 dark:text-emerald-300' : ''}`}>{pickerText(t, task.picked_up_by)}</span> : <span aria-hidden="true" className="hidden xl:block xl:w-40 xl:shrink-0" />}
             {task.status === 'closed' && task.closed_at
-              ? <span className="text-gray-500 xl:w-32 xl:shrink-0 2xl:w-40"><span className="xl:hidden">{label(t, 'shift_status_closed', 'Closed')} </span><span className="xl:hidden">{fmtDate(task.closed_at)}</span><span className="hidden xl:inline">{fmtDateTime24(task.closed_at)}</span></span>
-              : <span className="xl:w-32 xl:shrink-0 2xl:w-40" data-task-issued><span className="xl:hidden">{fmtDate(task.issued_at)}</span><span className="hidden xl:inline">{fmtDateTime24(task.issued_at)}</span></span>}
+              ? <span className="text-gray-500 xl:w-24 xl:shrink-0"><span className="xl:hidden">{label(t, 'shift_status_closed', 'Closed')} </span><span className="xl:hidden">{fmtDate(task.closed_at)}</span><span className="hidden xl:inline">{wideDateTime(task.closed_at)}</span></span>
+              : <span className="xl:w-24 xl:shrink-0" data-task-issued><span className="xl:hidden">{fmtDate(task.issued_at)}</span><span className="hidden xl:inline">{wideDateTime(task.issued_at)}</span></span>}
             {typeof task.issued_by === 'string' && task.issued_by ? <span className="truncate text-gray-500 xl:w-36 xl:shrink-0" data-task-issuer title={`${label(t, 'inventory_check_created_by', 'Created by')} @${task.issued_by}`}><span className="hidden xl:inline">{label(t, 'inventory_check_created_by', 'Created by')} </span>@{task.issued_by}</span> : null}
           </div>
         </div>

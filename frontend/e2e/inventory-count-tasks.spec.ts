@@ -444,7 +444,7 @@ test.describe('Count tasks', () => {
   }
 
   test('1280 px: the "counts on this device" chip sits inside the title cell and moves no column', async ({ browser }, testInfo) => {
-    const world = new World()
+    const world = new World(); world.title = 'Shelf A upper left'
     const { session, page } = await openAs(browser, testInfo, EMPLOYEE, world, 'employee', { viewport: { width: 1280, height: 900 } })
     await openSection(page, 'tasks')
     await taskRow(page).locator('[data-task-action="pickup"]').click()
@@ -465,7 +465,8 @@ test.describe('Count tasks', () => {
     const withChip = await columns()
     for (const [selector, left] of Object.entries(without)) expect(Math.abs((withChip[selector] ?? -1000) - (left ?? 1000)), `${selector} keeps its x with the chip`).toBeLessThanOrEqual(1)
     const title = taskRow(page).locator('[data-task-name] span').first()
-    expect(await title.evaluate(node => node.getBoundingClientRect().width), 'the title keeps room beside the chip').toBeGreaterThan(80)
+    const fits = await title.evaluate(node => { const text = node.firstChild as Text; const range = document.createRange(); range.setStart(text, 0); range.setEnd(text, Math.min(12, text.length)); return range.getBoundingClientRect().right <= node.getBoundingClientRect().right + 1 })
+    expect(fits, 'the first 12 characters of the title show beside the chip').toBe(true)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
     await session.close()
   })
