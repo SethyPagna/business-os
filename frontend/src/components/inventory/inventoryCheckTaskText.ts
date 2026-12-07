@@ -126,7 +126,7 @@ export function taskScopeOf(picks: ReadonlySet<number>, list: { query: string; f
 
 type ReviewItem = { label: string; value: string | number }
 export type TaskReview = { title: string; message?: string; items: ReviewItem[]; note?: string; confirmLabel: string; danger?: boolean }
-type Counts = Pick<InventoryCheckTask, 'title' | 'issued_at' | 'selection' | 'total' | 'done' | 'status' | 'picked_up_by'>
+type Counts = Pick<InventoryCheckTask, 'title' | 'issued_at' | 'selection' | 'total' | 'done' | 'status' | 'picked_up_by' | 'task_no'>
 
 /**
  * The shared review's content for a task action: every row is known before it opens, so it is drawn whole from the first paint.
@@ -138,7 +138,7 @@ export function taskReview(t: Translator, kind: 'pickup' | 'close' | 'release', 
   const discards = kind === 'release' && draftCount > 0
   if (discards) items.push({ label: label(t, 'inventory_check_counts_in_progress', 'Counts not submitted'), value: draftCount })
   items.push({ label: label(t, 'branch', 'Branch'), value: branchName || '—' })
-  const name = taskName(t, task), picker = (kind === 'close' || kind === 'release') && task.picked_up_by ? pickerText(t, task.picked_up_by) : ''
+  const name = [taskNumberText(task), taskName(t, task)].filter(Boolean).join(' · '), picker = (kind === 'close' || kind === 'release') && task.picked_up_by ? pickerText(t, task.picked_up_by) : ''
   const base = discards
     ? { message: label(t, 'inventory_check_task_release_discards', 'Your typed counts for this task will be discarded.'), items, note: [name, picker].filter(Boolean).join(' · ') }
     : { message: name, items, ...(picker ? { note: picker } : {}) }

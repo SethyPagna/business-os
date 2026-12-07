@@ -9,6 +9,7 @@ import FilterMenu, { type FilterOption, type FilterSection } from '../shared/Fil
 import type { InventoryCheckSession } from '../../api/inventoryChecksTransport.ts'
 import { fmtDate, fmtDateTime24 } from '../../utils/formatters.ts'
 import { progressOrAllText } from './inventoryCheckTaskText.ts'
+import TaskNoChip from './InventoryCheckTaskNoChip.tsx'
 
 type Translator = (key: string) => string | null | undefined
 const label = (t: Translator, key: string, fallback: string) => { const value = t(key); return value && value !== key ? value : fallback }
@@ -82,7 +83,8 @@ export default function InventoryCheckSessionsList({ items, onOpen, t }: { items
     {items.map(item => {
       // A pickup is the picker's own session for a task: it holds no items, so its progress is the task's, and a tap goes to the task.
       const pickup = item.scope?.membership === 'pickup'
-      const task = pickup ? item.task : undefined
+      const onBoard = pickup && item.task && typeof item.task.total === 'number' && typeof item.task.done === 'number'
+      const task = onBoard && item.task ? { total: item.task.total as number, done: item.task.done as number, status: item.task.status ?? 'open', at_close: item.task.at_close } : undefined
       return <li key={item.id} data-inventory-check-session={item.id} data-session-pickup={pickup ? '' : undefined} className="min-w-0">
       <button type="button" className="flex min-h-10 w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-2 text-left text-xs" onClick={() => onOpen(item)}>
         <SessionStatusChip status={item.status} t={t} />
@@ -91,6 +93,7 @@ export default function InventoryCheckSessionsList({ items, onOpen, t }: { items
         <span className="font-semibold">{fmtDateTime24(item.started_at)}</span>
         {item.branch_name ? <span className="detail-scroll-text min-w-0 leading-relaxed">{item.branch_name}</span> : null}
         {item.creator_name ? <span className="text-gray-500" title={label(t, 'inventory_check_created_by', 'Created by')}>@{item.creator_name}</span> : null}
+        {item.task ? <TaskNoChip task={item.task} /> : null}
         {task ? <span className="inline-flex items-center gap-1" data-task-progress><ProgressRing figure={false} progress={{ total: task.total, done: task.done, issue: 0, unstarted: Math.max(0, task.total - task.done) }} t={t} /><span className="tabular-nums">{progressOrAllText(t, task)}</span></span>
           : item.progress ? <><ProgressRing progress={item.progress} t={t} /><SessionCounts progress={item.progress} t={t} /></> : null}
         {item.status === 'closed' && item.closed_at ? <span className="text-gray-500">{label(t, 'shift_status_closed', 'Closed')} {fmtDateTime24(item.closed_at)}</span> : null}

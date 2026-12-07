@@ -80,8 +80,8 @@ export type InventoryCheckSession = {
   creator_name?: string | null
   /** Sessions list and session read: present for a submitted count that differs from stock, to a viewer who may see stock. */
   approval?: InventoryCheckApproval
-  /** A pickup row: its task, with the task's own progress (absent once the task fell off the board). */
-  task?: { id: string; title: string; status: 'open' | 'closed'; total: number; done: number; at_close?: true }
+  /** A pickup or submission row of a task: the task's id, short number and title (also for a task off the board). A pickup row also carries the task's own progress while the task is on the board. */
+  task?: { id: string; task_no?: number; title: string; status?: 'open' | 'closed'; total?: number; done?: number; at_close?: true }
 }
 /** One count task of a branch's board (contract docs/contracts/inventory-check-tasks-20261119.md, section 3.1). `issued_by` is left out for a viewer who may not see staff identity. */
 export type InventoryCheckTask = {
