@@ -83,24 +83,24 @@ async function main() {
 
   await check('P2.3: the resume of a count session that closed a task moves the board at once (a warm entry is not served): the task shows open and reopened', async () => {
     const k = kit(), t = await k.issue([100, 101]), { id } = await k.count([100, 101])
-    assert.equal(k.status(t), 'closed'); assert.equal((await k.task(t)).status, 'closed'); await k.board()
+    assert.equal(k.status(t), 'open'); assert.equal((await k.task(t)).approval_state, 'waiting', 'the last count makes the task wait for approval'); await k.board()
     const r = await k.resume(id); assert.equal(r.status, 200, JSON.stringify(r.json))
-    const shown = await k.task(t); assert.equal(shown.status, 'open'); assert.ok(shown.reopened, 'the reopened field shows at once'); assert.equal(shown.reopened.reason, 'count_reopened')
+    const shown = await k.task(t); assert.equal(shown.status, 'open'); assert.equal(shown.approval_state, null, 'it no longer waits'); assert.ok(shown.reopened, 'the reopened field shows at once'); assert.equal(shown.reopened.reason, 'count_reopened')
   })
 
   await check('P2.3: a Set Undo that reopens a task moves the board of the Set\'s branch at once', async () => {
     const k = kit(); await k.differs(130)
     const t = await k.issue([130]); const s = await k.lotSet(130); assert.equal(s.status, 200, JSON.stringify(s.json)); assert.deepEqual(s.json.closed_tasks, [t])
-    assert.equal((await k.task(t)).status, 'closed')
+    assert.equal((await k.task(t)).approval_state, 'waiting')
     const u = await k.undo(s.json.action_history_id); assert.equal(u.status, 200, JSON.stringify(u.json))
-    const shown = await k.task(t); assert.equal(shown.status, 'open'); assert.equal(shown.reopened.reason, 'set_undone')
+    const shown = await k.task(t); assert.equal(shown.status, 'open'); assert.equal(shown.approval_state, null); assert.equal(shown.reopened.reason, 'set_undone')
   })
 
-  await check('P2.3: a Set that closes the last difference of a task moves the board of its branch (the task shows closed on the next read)', async () => {
+  await check('P2.3: a Set that closes the last difference of a task moves the board of its branch (the task shows waiting for approval on the next read)', async () => {
     const k = kit(); await k.differs(130)
-    const t = await k.issue([130]); assert.equal((await k.task(t)).status, 'open')
+    const t = await k.issue([130]); assert.equal((await k.task(t)).approval_state, null)
     const s = await k.lotSet(130); assert.equal(s.status, 200)
-    assert.equal((await k.task(t)).status, 'closed')
+    assert.equal((await k.task(t)).approval_state, 'waiting')
   })
 
   await check('P2.6: the list of one task is not re-read after a count at its branch; the task\'s status beside the page is live; a check-state list still re-reads', async () => {
@@ -117,16 +117,19 @@ async function main() {
     assert.ok(k.pageRuns() > p1, 'the check-state list keeps its count version: it re-reads after a count')
     assert.equal(q2.json.items.some((i) => i.id === 101), false, 'and does not show the counted product')
     const { id } = await k.count([102]); assert.ok(id)
-    assert.equal((await k.list(t)).json.task.status, 'closed', 'the status beside the page is live (the task closed by the last count)')
-    await k.resume(id)
-    assert.equal((await k.list(t)).json.task.status, 'open', 'and open again after the resume')
+    assert.equal((await k.list(t)).json.task.status, 'open', 'the last count leaves the task open: it waits for approval')
+    await sleep(4); const approved = await k.ic('admin', 'POST', `/tasks/${t}/approve`, { requestId: k.w.rid('apr') }); assert.equal(approved.status, 200, JSON.stringify(approved.json))
+    assert.equal((await k.list(t)).json.task.status, 'closed', 'the status beside the page is live (the approval closed the task)')
+    assert.ok(id)
   })
 
   await check('P2.1: a closed task shows the figures of its close event even after a product leaves the total; a legacy close event with no figures falls back to the live walk', async () => {
     const k = kit(), t = await k.issue([100, 101, 102]), { id } = await k.count([100, 101, 102])
-    assert.equal(k.status(t), 'closed')
+    assert.equal(k.status(t), 'open'); await sleep(4)
+    const approved = await k.ic('admin', 'POST', `/tasks/${t}/approve`, { requestId: k.w.rid('apr') }); assert.equal(approved.status, 200, JSON.stringify(approved.json))
+    assert.equal(k.status(t), 'closed', 'the approval closes the task')
     const event = JSON.parse(k.w.row("SELECT after_json FROM inventory_check_events WHERE session_id=? AND action='close' ORDER BY id DESC LIMIT 1", t).after_json)
-    assert.deepEqual([event.total, event.done, event.removed], [3, 3, 0], 'the auto-close recorded its figures')
+    assert.deepEqual([event.total, event.done, event.removed], [3, 3, 0], 'the approval recorded the figures the task closed with')
     const before = await k.task(t); assert.deepEqual([before.total, before.done, before.removed], [3, 3, 0])
     k.w.raw.exec('PRAGMA foreign_keys=OFF'); k.w.stockWrite(() => { k.w.raw.prepare('UPDATE branch_stock SET quantity=0 WHERE product_id=?').run([102]); k.w.raw.prepare('UPDATE products SET stock_quantity=0 WHERE id=?').run([102]); k.w.raw.prepare('UPDATE products SET is_active=0 WHERE id=?').run([102]) }); k.w.raw.exec('PRAGMA foreign_keys=ON'); await k.w.bumpProducts()
     const frozen = await k.task(t); assert.deepEqual([frozen.total, frozen.done, frozen.removed], [3, 3, 0], 'a closed task keeps the figures it closed with (contract 3.1)')
