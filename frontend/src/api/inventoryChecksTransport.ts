@@ -273,7 +273,7 @@ export type InventoryCheckSubmission = {
   lines: Array<{ productId: number; countedQuantity: number; seenQuantity: number | null; checked: boolean; note?: string }
     | { productId: number; lots: Array<{ batchId: number; scope: 'lot' | 'branch'; counted: number; seen: number | null }>; checked: boolean; note?: string }>
 }
-export function submitInventoryCheckCounts(scope: InventoryCheckWriteScope, input: InventoryCheckSubmission): Promise<{ item: InventoryCheckSession; receipt: InventoryCheckReceipt; created: boolean; /** Present when the submission named a task: whether it closed it. */ task?: { id: string; closed: boolean }; closedTasks?: string[] }> {
+export function submitInventoryCheckCounts(scope: InventoryCheckWriteScope, input: InventoryCheckSubmission): Promise<{ item: InventoryCheckSession; receipt: InventoryCheckReceipt; created: boolean; /** Present when the submission named a task: `closed` is always false from a count; `waiting` is true only when this write completed the task and it now waits for approval. */ task?: { id: string; closed: boolean; waiting: boolean }; closedTasks?: string[] }> {
   if (scope.context.sessionId) throw new Error('Counts are submitted from the list, not from inside a session.')
   if (!Number.isSafeInteger(input.branchId) || input.branchId < 1) throw new Error('Choose a branch before submitting counts.')
   return write(scope, `${base}/submissions`, 'POST', input)
@@ -304,7 +304,7 @@ export function readInventoryCheckTasks(branchId: string | number, signal?: Abor
 /** One event of a task's history (details read). `reason` only on a reopen. */
 export type InventoryCheckTaskEvent = { at: string; code: 'issued' | 'picked_up' | 'handed_back' | 'reopened' | 'waiting_for_approval' | 'approved' | 'closed'; by: string | null; reason?: string }
 /** A product whose newest count differs from the branch stock now; sent only to a viewer who may see stock. */
-export type InventoryCheckStockDifference = { product_id: number; name: string; counted: number; stock_now: number }
+export type InventoryCheckStockDifference = { product_id: number; name: string; counted: number; stock_now: number; seen: number | null; counted_at: string | null; /** Stock moved after the count (or the figure seen is unknown): never set from this count. */ moved_since_count: boolean }
 export type InventoryCheckTaskDetails = {
   task: InventoryCheckTask
   issued: { by: string | null; at: string }

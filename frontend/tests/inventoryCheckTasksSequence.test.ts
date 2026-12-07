@@ -37,7 +37,8 @@ await surface.click(surface.find(node => node.getAttribute('data-task-open') !==
 await surface.type(countInput(surface, 4), '5'); world.reset()
 await surface.click(surface.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit')); await confirm(surface, words.inventory_check_submit)
 assert.equal(routes(), 'submissions,tasks', 'a Submit that closes the task: the submission and ONE board read')
-assert.equal(taskRowOf(surface, 't1').getAttribute('data-task-status'), 'closed', 'and the board shows it closed')
+assert.equal(taskRowOf(surface, 't1').getAttribute('data-task-status'), 'open', 'a count never closes a task (owner rule of 4 Dec)')
+assert.ok(taskRowOf(surface, 't1').querySelector('[data-task-waiting]'), 'the board shows it waiting for approval')
 // nothing polls: ten minutes on fake timers (every timeout and interval the page set runs, in order, with Date moving too) with the board shown send nothing
 const tenMinutes = async () => {
   const clock = installSteppedClock()

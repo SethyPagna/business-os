@@ -40,8 +40,8 @@ import InventoryCheckRows, { InventoryCheckSheetHeader, type InventoryCheckFocus
 import InventoryCheckListRows, { InventoryCheckIssueBar, InventoryCheckListHeader, InventoryCheckSelectionBar, type ListDraft, type ListSales } from './InventoryCheckListRows.tsx'
 import InventoryCheckTasksList, { TaskActions, TasksHeader, TasksReadError, WaitingChip } from './InventoryCheckTasksList.tsx'
 import { inventoryCheckTasksOff, useInventoryCheckTasks } from './useInventoryCheckTasks.ts'
-import { filterScopeText, openTasksLimitText, pickerText, progressOrAllText, taskRefusalSentence, taskReview, taskScopeOf } from './inventoryCheckTaskText.ts'
-import { countDraftBaseKey, judgeRestored, parseCountDraft, serializeCountDraft, type CountDraftEntry } from './inventoryCheckCountDrafts.ts'
+import { filterScopeText, openTasksLimitText, pickerText, progressOrAllText, taskNumberText, taskSubmitOutcome, taskRefusalSentence, taskReview, taskScopeOf } from './inventoryCheckTaskText.ts'
+import { countDraftBaseKey, judgeRestored, keepsMovedMark, markStockMoved, movedAwaitingConfirmation, parseCountDraft, serializeCountDraft, type CountDraftEntry } from './inventoryCheckCountDrafts.ts'
 import { checkDaysOf, dayChipsOf, type CheckDay } from './inventoryCheckDays.ts'
 import { finiteQuantity, parseCount } from './InventoryCheckCountEditor.tsx'
 import { fixStockOpening, fixStockRequestId, type FixStockOpening } from './inventoryCheckFixStock.ts'
@@ -842,7 +842,8 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
       const id = String(product.id)
       const seen = finiteQuantity(product.quantity) ? product.quantity : null
       const current = previous[id] ?? { selected: false, count: '', checked: false, note: '', name: product.name, seen }
-      const next = { ...current, ...change(current), name: product.name, seen, checkAt: product.check_at ?? null }
+      const changed = change(current)
+      const next = { ...current, ...changed, name: product.name, seen, checkAt: product.check_at ?? null, ...(keepsMovedMark(changed) ? {} : { stockMoved: undefined }) }
       if (!next.selected && next.count === '' && next.note === '' && !Object.keys(next.lots ?? {}).length) { const rest = { ...previous }; delete rest[id]; return rest }
       return { ...previous, [id]: next }
     })
@@ -861,6 +862,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     onDiffers: (product: InventoryCheckProduct) => patchDraft(product, () => ({ count: '', checked: false, selected: true, lots: undefined })),
     onClear: (product: InventoryCheckProduct) => patchDraft(product, () => ({ count: '', checked: false, selected: false, note: '', lots: undefined })),
     onNote: (product: InventoryCheckProduct, value: string) => patchDraft(product, () => ({ note: value })),
+    onConfirmMoved: (product: InventoryCheckProduct) => patchDraft(product, () => ({ stockMoved: undefined })),
     // A count typed on one received date (ic_lot_counts): the row's count is the sum of its dates.
     onLotCount: (product: InventoryCheckProduct, row: InventoryCheckLotRow, value: string) => patchDraft(product, current => {
       const lots = { ...(current.lots ?? {}) }
@@ -1012,6 +1014,8 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   async function submit() {
     if (!current() || !selecting || submitBlocked || inFlight.current || selectedIds.length === 0) return
     if (!submitAttempt.current) {
+      const awaiting = movedAwaitingConfirmation(drafts)
+      if (awaiting.length) { setWriteError(`${tr('inventory_check_confirm_moved', 'Nothing was submitted. Stock changed since you counted: confirm or change the count.')} ${t('products')}: ${awaiting.map(id => drafts[id].name).join(', ')}`); return }
       // A count by received date must name every stocked date of the product (the server refuses it otherwise, 409). The rows already carry the dates, so the gap is found here: no request is spent, the row says
       // which dates, and every typed count stays. The server's refusal remains the backstop for a date it knows and this screen does not (a stock-in on another device).
       if (lotCountsOn) {
@@ -1059,8 +1063,9 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
         const rest = Object.fromEntries(Object.entries(draftsRef.current).filter(([id]) => !sent.has(id)))
         setDrafts(rest)
         // This count may have been the task's last: the answer says so. The device copy follows at once (a view that is about to leave would never run its autosave).
-        const closedTask = answer?.task?.closed === true
-        notify(closedTask ? tr('inventory_check_task_done_waiting', 'All counted. Waiting for approval.') : attempt.left > 0 ? tr('inventory_check_submitted_part', '{sent} products submitted. {left} more are still on the page: press Submit again.').replace('{sent}', String(sent.size)).replace('{left}', String(attempt.left)) : tr('inventory_check_submitted', 'Counts submitted'), 'success')
+        const taskOutcome = taskSubmitOutcome(answer)
+        const closedTask = taskOutcome !== null
+        notify(taskOutcome === 'waiting' ? tr('inventory_check_task_done_waiting', 'All counted. Waiting for approval.') : taskOutcome === 'closed' ? tr('inventory_check_task_done_closed', 'All counted. The task is closed.') : attempt.left > 0 ? tr('inventory_check_submitted_part', '{sent} products submitted. {left} more are still on the page: press Submit again.').replace('{sent}', String(sent.size)).replace('{left}', String(attempt.left)) : tr('inventory_check_submitted', 'Counts submitted'), 'success')
         if (draftAuthority && isDraftAuthorityCurrent(draftAuthority)) {
           const data = serializeCountDraft(rest, null)
           if (data) writeWorkDraft(draftAuthority.draftKey, data); else clearWorkDraft(draftAuthority.draftKey)
@@ -1076,9 +1081,10 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
       const refusal = unknown ? undefined : await knownRefusal(cause)
       if (!unknown) { submitAttempt.current = null; setDraftTick(value => value + 1) }
       if (current() && (cause as { code?: unknown })?.code === 'inventory_check_stock_changed') {
-        // The products the server names were counted against stock that has moved since: their counts are withdrawn (the person counts again against the stock now shown), and so is every checked mark.
+        // The products the server names were counted against stock that has moved since: every typed figure stays, the checked marks go, and the named rows show the stock now beside the figure for the counter to confirm.
         const named = new Set(Array.isArray((cause as { productIds?: unknown }).productIds) ? ((cause as { productIds: unknown[] }).productIds).map(Number) : [])
-        setDrafts(previous => Object.fromEntries(Object.entries(previous).map(([id, entry]) => [id, entry.checked || named.has(Number(id)) ? { ...entry, count: '', checked: false } : entry])))
+        setDrafts(previous => markStockMoved(previous, named))
+        reloadAll()
       }
       const stale = current() && wiredRaw.current ? staleLotFigures(cause, visibleProducts, Number(branchId)) : null
       const incomplete = current() && wiredRaw.current && (cause as { code?: unknown })?.code === 'inventory_check_lots_incomplete' ? incompleteLotAnswers(cause) : null
@@ -1398,10 +1404,17 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     </IconAction> : null}
   </div>
   // The task view's bar: back to the board, the task's progress and picker (from the board read), and its actions. Submit stays the view's one labelled action.
+  // Back from a task: the typed counts are written to this device now (the view is leaving, its autosave would not run in time) and the person is told so.
+  function leaveTask() {
+    const data = draftAuthority && isDraftAuthorityCurrent(draftAuthority) ? serializeCountDraft(draftsRef.current, submitAttempt.current) : null
+    if (data && draftAuthority) { writeWorkDraft(draftAuthority.draftKey, data); notify(tr('inventory_check_counts_saved_device', 'Your counts are saved on this device.'), 'success') }
+    onSelect({ branchId, sessionId: '', taskId: '' })
+  }
   const taskBar = <div className="flex min-w-0 flex-1 items-center gap-1" data-inventory-check-actions data-inventory-check-task-bar>
-    <IconAction label={t('back')} touch disabled={controlsLocked || tasks.busy} onClick={() => onSelect({ branchId, sessionId: '', taskId: '' })}><ArrowLeft className="h-5 w-5" aria-hidden="true" /></IconAction>
+    <IconAction label={t('back')} touch disabled={controlsLocked || tasks.busy} onClick={leaveTask}><ArrowLeft className="h-5 w-5" aria-hidden="true" /></IconAction>
     {taskRow ? <div className="scroll-x-clean min-w-0 flex-1">
       <div className="inline-flex items-center gap-2 align-middle text-xs">
+        {taskNumberText(taskRow) ? <span data-task-no className="shrink-0 rounded-full bg-gray-100 px-1.5 text-[11px] font-semibold tabular-nums text-gray-700 dark:bg-zinc-800 dark:text-gray-200">{taskNumberText(taskRow)}</span> : null}
         <ProgressRing figure={false} progress={{ total: taskRow.total, done: taskRow.done, issue: 0, unstarted: Math.max(0, taskRow.total - taskRow.done) }} t={t} />
         <span className="shrink-0 tabular-nums" data-task-progress-text>{progressOrAllText(t, taskRow)}</span>
         {taskRow.picked_up_by ? <span className={`shrink-0 ${taskRow.mine ? 'font-semibold text-emerald-700 dark:text-emerald-300' : 'text-gray-600 dark:text-gray-300'}`} data-task-picker>{pickerText(t, taskRow.picked_up_by)}</span> : null}
@@ -1498,7 +1511,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
           <p role="status" className="text-xs leading-relaxed text-gray-600 dark:text-gray-300">{tr('inventory_check_count_blocked_branch', 'Choose a branch first.')}</p>
           {branches.length > 1 ? <ChipRail label={t('branch')}>{branches.map(branch => <RailChip key={branch.id} selected={false} onClick={() => onSelect({ branchId: String(branch.id), sessionId: '', knownBranches: branches })}>{branch.name}</RailChip>)}</ChipRail> : null}
         </div>
-          : tasks.board ? <InventoryCheckTasksList board={tasks.board} t={t} canWork={access.canWorkTasks} busy={tasks.busy}
+          : tasks.board ? <InventoryCheckTasksList board={tasks.board} t={t} deviceCounts={draftCountOfTask}canWork={access.canWorkTasks} busy={tasks.busy}
             onOpen={task => onSelect({ branchId, sessionId: '', taskId: task.id })} onPickup={task => { void pickupTask(task) }} onRelease={task => { void releaseTask(task) }} onClose={task => { void closeTask(task) }} onApprove={task => { void approveTask(task) }} />
             : tasks.failed || tasks.off || tasks.refusal ? null : <ListSkeleton loadingText={t('loading')} />)
           : section === 'sessions' ? (fresh && sessions?.items.length ? <InventoryCheckSessionsList items={sessions.items} t={t} onOpen={item => {

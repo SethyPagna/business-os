@@ -1,7 +1,7 @@
 import type { InventoryCheckStockDifference, InventoryCheckTask, InventoryCheckTaskDetails } from '../../api/inventoryChecksTransport.ts'
 import { createClientRequestId } from '../../api/requestIds.ts'
 import type { ConfirmRequest } from '../shared/useConfirmDialog.tsx'
-import { approveReview, stockSetBody, stockSetResultText, stockSetReview } from './inventoryCheckTaskApproval.ts'
+import { approveReview, isStockMovedRefusal, splitDifferences, stockSetBody, stockSetResultReview, stockSetResultText, stockSetReview } from './inventoryCheckTaskApproval.ts'
 import type { TaskOutcome } from './useInventoryCheckTasks.ts'
 import type { TaskReview } from './inventoryCheckTaskText.ts'
 
@@ -50,17 +50,24 @@ export async function approveThenOfferSet(deps: ApproveFlowDeps): Promise<TaskOu
     return outcome
   }
   if (!deps.current() || !differences?.length) return outcome
+  const { settable, recount } = splitDifferences(differences)
+  if (!settable.length) { deps.notify(stockSetResultText(t, 0, 0, recount.length), 'warning'); return outcome }
   if (!await deps.askToConfirm(stockSetReview(t, differences, deps.branchName)) || !deps.current()) return outcome
   const reason = tr('inventory_check_fix_stock_reason', 'Inventory check')
-  let done = 0, failed = 0
-  for (const row of differences) {
+  let done = 0
+  const moved = [...recount], failed: InventoryCheckStockDifference[] = []
+  for (const row of settable) {
     try {
       await deps.setStock(stockSetBody(row, deps.branchId, reason, setRequestId(task.id, row.product_id)))
       setRequestIds.delete(`${task.id}:${row.product_id}`)
       done += 1
-    } catch { failed += 1 }
+    } catch (cause) {
+      if (isStockMovedRefusal(cause)) { setRequestIds.delete(`${task.id}:${row.product_id}`); moved.push(row) } else failed.push(row)
+    }
     if (!deps.current()) return outcome
   }
-  deps.notify(stockSetResultText(t, done, failed), failed ? 'warning' : 'success')
+  deps.notify(stockSetResultText(t, done, failed.length, moved.length), failed.length || moved.length ? 'warning' : 'success')
+  const result = stockSetResultReview(t, done, moved, failed)
+  if (result) await deps.askToConfirm(result)
   return outcome
 }

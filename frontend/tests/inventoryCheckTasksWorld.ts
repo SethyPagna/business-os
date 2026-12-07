@@ -149,13 +149,13 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
       submitInventoryCheckCounts: async (_scope: unknown, input: { taskId?: string; lines: Array<{ productId: number; countedQuantity: number }> }) => {
         record('submissions', input as unknown as Record<string, unknown>); fail('submit')
         for (const line of input.lines) world.checks.set(line.productId, { at: '2026-11-19T04:00:00.000Z', state: 'done', counted_quantity: line.countedQuantity })
-        let closed = false
+        let waiting = false
         for (const row of world.board) {
           const ids = world.taskProducts.get(row.id) ?? []
           row.done = ids.filter(id => world.checks.has(id)).length
-          if (row.status === 'open' && ids.length && (row.done >= ids.length || world.forceClosed) && world.closeTaskOnSubmit && row.id === input.taskId) { Object.assign(row, { status: 'closed', can_pickup: false, can_release: false, can_close: false }); closed = true }
+          if (row.status === 'open' && ids.length && (row.done >= ids.length || world.forceClosed) && world.closeTaskOnSubmit && row.id === input.taskId) { Object.assign(row, { approval_state: 'waiting', can_pickup: false, can_release: false }); waiting = true }
         }
-        return { item: { id: 'submitted' }, receipt: {}, created: true, ...(input.taskId ? { task: { id: input.taskId, closed } } : {}) }
+        return { item: { id: 'submitted' }, receipt: {}, created: true, ...(input.taskId ? { task: { id: input.taskId, closed: false, waiting } } : {}) }
       },
     },
   })

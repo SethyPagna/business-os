@@ -22,6 +22,19 @@ export function taskNumberText(task: { task_no?: number | null }): string {
   return typeof number === 'number' && Number.isSafeInteger(number) && number > 0 ? `T-${number}` : ''
 }
 
+/** What a submission answer says about its task: 'waiting' (the new Worker: the count completed it and it waits for approval), 'closed' (an older Worker that closed it itself), or null. */
+export function taskSubmitOutcome(answer: unknown): 'waiting' | 'closed' | null {
+  const task = (answer as { task?: { waiting?: unknown; closed?: unknown } } | null | undefined)?.task
+  if (task?.waiting === true) return 'waiting'
+  return task?.closed === true ? 'closed' : null
+}
+
+/** "3 counts on this device": typed counts of a task that are not submitted. */
+export function deviceCountsText(t: Translator, count: number): string {
+  const text = t('inventory_check_task_device_counts')
+  return (text && text !== 'inventory_check_task_device_counts' ? text : '{count} counts on this device').replace('{count}', String(count))
+}
+
 export function taskName(t: Translator, task: Pick<InventoryCheckTask, 'title' | 'issued_at' | 'selection' | 'total'>): string {
   if (task.title && task.title.trim()) return task.title.trim()
   const selection = task.selection

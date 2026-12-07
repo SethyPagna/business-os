@@ -11,7 +11,7 @@ import InfoHint from '../shared/InfoHint.tsx'
 import SoleBranchLabel from '../shared/SoleBranchLabel.tsx'
 import { ProgressRing, SessionStatusChip } from './InventoryCheckSessionsList.tsx'
 import { isWaitingForApproval, waitingText } from './inventoryCheckTaskApproval.ts'
-import { pickerText, progressOrAllText, removedText, reopenedText, taskName, taskNumberText } from './inventoryCheckTaskText.ts'
+import { deviceCountsText, pickerText, progressOrAllText, removedText, reopenedText, taskName, taskNumberText } from './inventoryCheckTaskText.ts'
 
 type Translator = (key: string) => string | null | undefined
 const label = (t: Translator, key: string, fallback: string) => { const value = t(key); return value && value !== key ? value : fallback }
@@ -78,8 +78,10 @@ export function WaitingChip({ task, t }: { task: Pick<InventoryCheckTask, 'statu
   return isWaitingForApproval(task) ? <span data-task-waiting className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">{waitingText(t)}</span> : null
 }
 
-export default function InventoryCheckTasksList({ board, t, canWork, busy, onOpen, onPickup, onRelease, onClose, onApprove }: {
+export default function InventoryCheckTasksList({ board, t, canWork, busy, onOpen, onPickup, onRelease, onClose, onApprove, deviceCounts }: {
   board: InventoryCheckTasksAnswer
+  /** How many typed, unsubmitted counts this device holds for a task. */
+  deviceCounts?: (task: InventoryCheckTask) => number
   t: Translator
   canWork: boolean
   busy: boolean
@@ -115,6 +117,7 @@ export default function InventoryCheckTasksList({ board, t, canWork, busy, onOpe
               <span>{progress}{task.removed > 0 ? ` · ${removedText(t, task.removed)}` : ''}</span>
             </span>
             {task.picked_up_by ? <span data-task-picker className={`min-w-0 xl:w-44 xl:shrink-0 ${task.mine ? 'font-semibold text-emerald-700 dark:text-emerald-300' : ''}`}>{pickerText(t, task.picked_up_by)}</span> : <span aria-hidden="true" className="hidden xl:block xl:w-44 xl:shrink-0" />}
+            {task.status === 'open' && deviceCounts && deviceCounts(task) > 0 ? <span data-task-device-counts className="shrink-0 text-amber-800 dark:text-amber-200">{deviceCountsText(t, deviceCounts(task))}</span> : null}
             {task.status === 'closed' && task.closed_at
               ? <span className="text-gray-500 xl:w-40 xl:shrink-0">{label(t, 'shift_status_closed', 'Closed')} <span className="xl:hidden">{fmtDate(task.closed_at)}</span><span className="hidden xl:inline">{fmtDateTime24(task.closed_at)}</span></span>
               : <span className="xl:w-40 xl:shrink-0" data-task-issued><span className="xl:hidden">{fmtDate(task.issued_at)}</span><span className="hidden xl:inline">{fmtDateTime24(task.issued_at)}</span></span>}
