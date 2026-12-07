@@ -410,6 +410,15 @@ function blankComments(text) {
 
 const ALLOWLIST = [
   {
+    file: 'src/lib/inventoryCheckTasks.ts', table: 'inventory_movements', column: 'created_at', alias: 'm',
+    reason: "readTaskStockDifferences' moved-since-count EXISTS seeks idx_inventory_movements_product_created_pg "
+      + "(product_id=? AND created_at>=date(count time,'-1 day')): the sargable range is what searches. The "
+      + "strftime('%s') instant compare is a residual filter over only that product's movements from the count's "
+      + "day on, at one branch, never a scan of its whole history. It stays a wrap because stamps come in many "
+      + "forms (space or T, Z or offset, fractions) and must be compared as instants. Pinned by the movedSince "
+      + "scenario of test-inventory-check-tasks-native.cjs; the plan is the SEARCH ... (product_id=? AND created_at>?) line.",
+  },
+  {
     file: 'src/lib/inventoryCheckProducts.ts', table: 'product_batches', column: 'received_at', alias: 'receipt',
     reason: 'The sole received EXISTS first correlates receipt.variant_product_id=p.id. The real migrated '
       + 'idx_product_batches_variant_expiry searches that variant; date() is residual over only its lots, '

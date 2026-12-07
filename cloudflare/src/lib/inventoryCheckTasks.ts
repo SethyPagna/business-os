@@ -1,5 +1,6 @@
 import type { D1Compat } from './db'
 import { catalogProductSql, stockVisibleProductSql } from './productStockGuard'
+import { newestLotStatement } from './inventoryCheckApprovals'
 
 // Count tasks (owner, 18 Nov 2026): an admin issues products to count, an employee picks the task up, and the counts they submit tick the products off.
 // Nothing here is a new table: a task is an open row of inventory_check_sessions whose scope_json says {"membership":"task"}, a pickup is the picker's own open session
@@ -312,25 +313,57 @@ export async function readTaskDetails(db: D1Compat, args: { organization: number
   return { events: events.slice(0, args.limit).map(({ id: _id, ...event }) => event), closedHow: close ? close.how : null, closedBy: close ? close.by : null }
 }
 
-export type TaskStockDifference = { product_id: number; name: string; counted: number; stock_now: number; seen: number | null; counted_at: string; moved_since_count: boolean }
+export type TaskStockDifference = { product_id: number; name: string; scope: 'lot' | 'branch'; batch_id: number | null; received_at: string | null; counted: number; stock_now: number; seen: number | null; counted_at: string; moved_since_count: boolean }
+type CountedRow = { product_id: number; name: string; branch_id: number; stock_now: number; counted: number | null; seen: number | null; counted_at: string | null; session_id: string | null; lot_lined: number; moved: number }
+type LotLineRow = { product_id: number; batch_id: number; seen: number | null; counted: number; received_at: string | null; lot_quantity: number }
 /**
- * The products of a task whose newest final count since the issue differs from the branch stock now (the figure a count is compared with: branch_stock.quantity), at most `limit` (maxProducts). Each line carries what the
- * counter saw (`seen`) and when (`counted_at`), and `moved_since_count`: true when the stock now is not the figure the counter saw, OR any stock movement of the product at the branch is stamped at or after the count's instant (stamps are compared as instants whatever their form: space or T, Z or an offset, fractions; a bare date or an unreadable stamp counts as after, so a line is never missed)
- * (the ledger can show a sale and a restock that cancel out). A line that moved must not be set from this count.
- * Rows: the task's items (<= limit), one seek of the 0285 index per item for the count in effect, one primary-key seek of branch_stock, and for a counted item the movements of the product from the count's DAY on
- * (the product + date range of idx_inventory_movements_product_created_pg, never the product's whole history; the exact second is compared on those rows).
+ * The SET UNITS of a task (contract section 11): what a Set after the approval writes, the same units the approval plan writes. For each product whose newest final count since the issue exists, one unit per received-date
+ * line of that count (scope 'lot': stock_now is that received date's quantity at the branch), or one branch-total unit (scope 'branch': stock_now is the branch total) that lands on the lot the approval plan chooses (batch_id null when the
+ * product has no lot). A unit is listed only when counted differs from stock_now, at most `limit` products. `moved_since_count`: the line's seen figure is unknown or is not its stock now, OR any stock movement of the product at the branch
+ * is stamped at or after the count's instant (stamps are compared as instants whatever their form: space or T, Z or an offset, fractions; a bare date or an unreadable stamp counts as after, so a line is never missed); that last part marks every unit of the product.
+ * Rows and calls: one statement for the task's items (<= limit): per item one seek of the 0285 index for the count in effect, one branch_stock key seek, one lot-line existence seek, and for a counted item the movements of the product from the count's DAY on
+ * (the product + date range of idx_inventory_movements_product_created_pg). Then ONE batch of two statements: the received-date lines of the counts in effect (primary-key prefix seeks session + product, one received-date and one branch_batch_stock key seek per line)
+ * and the approval plan's lot choice for the products counted as a total (the lots of those products).
  */
 export async function readTaskStockDifferences(db: D1Compat, args: { organization: number | null; id: string; limit: number }): Promise<TaskStockDifference[]> {
-  const rows = await db.prepare(`SELECT n.product_id AS product_id, p.name AS name, COALESCE(bs.quantity,0) AS stock_now, c.counted_quantity AS counted, c.baseline_quantity AS seen, c.updated_at AS counted_at,
+  const rows = await db.prepare(`SELECT n.product_id AS product_id, p.name AS name, t.branch_id AS branch_id, COALESCE(bs.quantity,0) AS stock_now, c.counted_quantity AS counted, c.baseline_quantity AS seen, c.updated_at AS counted_at, c.session_id AS session_id,
+      EXISTS(SELECT 1 FROM inventory_check_lot_lines l WHERE l.session_id=c.session_id AND l.product_id=n.product_id AND l.scope='lot') AS lot_lined,
       EXISTS(SELECT 1 FROM inventory_movements m WHERE m.product_id=n.product_id AND m.branch_id=t.branch_id AND m.created_at>=COALESCE(date(c.updated_at,'-1 day'),'')
         AND (length(m.created_at)<=10 OR COALESCE(CAST(strftime('%s',m.created_at) AS INTEGER)>=CAST(strftime('%s',c.updated_at) AS INTEGER),1))) AS moved
     FROM ${S} t CROSS JOIN ${I} n ON n.session_id=t.id CROSS JOIN products p ON p.id=n.product_id LEFT JOIN branch_stock bs ON bs.product_id=n.product_id AND bs.branch_id=t.branch_id
     LEFT JOIN ${I} c ON c.rowid=(SELECT x.rowid FROM ${I} x INDEXED BY inventory_check_items_product_latest CROSS JOIN ${S} xs ON xs.id=x.session_id
         WHERE x.product_id=n.product_id AND x.branch_id=t.branch_id AND x.updated_at>=t.started_at AND ${finalCountSql('x', 'xs', '@org')} ORDER BY x.updated_at DESC LIMIT 1)
     WHERE t.id=@id AND t.organization_id IS @org AND ${kindOf('t')}='${TASK_MEMBERSHIP}' AND ${TASK_COUNTABLE_SQL} ORDER BY n.product_id LIMIT @limit`)
-    .all<{ product_id: number; name: string; stock_now: number; counted: number | null; seen: number | null; counted_at: string | null; moved: number }>({ id: args.id, org: args.organization, limit: args.limit })
-  return rows.filter((row) => row.counted !== null && Number(row.counted) !== Number(row.stock_now)).map((row) => ({ product_id: Number(row.product_id), name: row.name, counted: Number(row.counted), stock_now: Number(row.stock_now),
-    seen: row.seen === null ? null : Number(row.seen), counted_at: String(row.counted_at), moved_since_count: Number(row.moved) === 1 || row.seen === null || Math.abs(Number(row.seen) - Number(row.stock_now)) > 1e-9 }))
+    .all<CountedRow>({ id: args.id, org: args.organization, limit: args.limit })
+  const counted = rows.filter((row) => row.counted !== null)
+  if (!counted.length) return []
+  const branchId = Number(counted[0].branch_id)
+  const dated = counted.filter((row) => Number(row.lot_lined) === 1), totals = counted.filter((row) => Number(row.lot_lined) !== 1 && Number(row.counted) !== Number(row.stock_now))
+  const statements = [
+    ...(dated.length ? [{ sql: `SELECT l.product_id AS product_id, l.batch_id AS batch_id, l.seen_quantity AS seen, l.counted_quantity AS counted, b.received_at AS received_at, COALESCE(bb.quantity,0) AS lot_quantity
+      FROM json_each(@pairs) j CROSS JOIN ${S} s ON s.id=json_extract(j.value,'$.s') AND s.organization_id IS @org
+      CROSS JOIN inventory_check_lot_lines l ON l.session_id=s.id AND l.product_id=json_extract(j.value,'$.p') AND l.scope='lot'
+      LEFT JOIN product_batches b ON b.id=l.batch_id AND b.variant_product_id=l.product_id LEFT JOIN branch_batch_stock bb ON bb.batch_id=l.batch_id AND bb.branch_id=@branchId
+      WHERE l.branch_id=@branchId ORDER BY l.product_id, b.received_at, l.batch_id`,
+      params: { org: args.organization, branchId, pairs: JSON.stringify(dated.map((row) => ({ s: row.session_id, p: Number(row.product_id) }))) } }] : []),
+    ...(totals.length ? [(() => { const chosen = newestLotStatement(branchId, totals.map((row) => Number(row.product_id)), '', false)
+      return { sql: `SELECT n.product_id AS product_id, n.id AS batch_id, b.received_at AS received_at FROM (${chosen.sql}) n JOIN product_batches b ON b.id=n.id`, params: chosen.params } })()] : []),
+  ]
+  const results = statements.length ? await db.batch(statements) : []
+  const lines = (dated.length ? results.shift()?.results ?? [] : []) as LotLineRow[]
+  const landing = new Map<number, { batch_id: number; received_at: string | null }>()
+  if (totals.length) for (const lot of (results.shift()?.results ?? []) as Array<{ product_id: number; batch_id: number; received_at: string | null }>) landing.set(Number(lot.product_id), { batch_id: Number(lot.batch_id), received_at: lot.received_at })
+  const units: TaskStockDifference[] = []
+  for (const row of counted) {
+    const own = { product_id: Number(row.product_id), name: row.name, counted_at: String(row.counted_at) }, movedAfter = Number(row.moved) === 1
+    const unit = (scope: 'lot' | 'branch', batch: number | null, receivedAt: string | null, countedFigure: number, stockNow: number, seen: number | null): TaskStockDifference | null => countedFigure === stockNow ? null
+      : { ...own, scope, batch_id: batch, received_at: receivedAt, counted: countedFigure, stock_now: stockNow, seen, moved_since_count: movedAfter || seen === null || Math.abs(seen - stockNow) > 1e-9 }
+    const made = Number(row.lot_lined) === 1
+      ? lines.filter((line) => Number(line.product_id) === own.product_id).map((line) => unit('lot', Number(line.batch_id), line.received_at, Number(line.counted), Number(line.lot_quantity), line.seen === null ? null : Number(line.seen)))
+      : [unit('branch', landing.get(own.product_id)?.batch_id ?? null, landing.get(own.product_id)?.received_at ?? null, Number(row.counted), Number(row.stock_now), row.seen === null ? null : Number(row.seen))]
+    for (const one of made) if (one) units.push(one)
+  }
+  return units
 }
 
 function parseReopened(value: string | null | undefined): TaskRow['reopened'] {

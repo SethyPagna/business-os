@@ -546,7 +546,7 @@ function planProducts(facts: Facts, products: ItemFacts[]): { plans: Map<string,
  * The newest received date holding this branch's stock, one per product, for the lines that name no received date (a branch total, an older product-level count). A product counted by
  * received date never needs one, so it is left out. Only the first date of each product is returned.
  */
-const newestLotStatement = (branchId: number, productIds: number[], sessionId: string, dated: boolean): Statement => ({
+export const newestLotStatement = (branchId: number, productIds: number[], sessionId: string, dated: boolean): Statement => ({
   sql: `SELECT product_id,id FROM (SELECT b.variant_product_id AS product_id,b.id,ROW_NUMBER() OVER (PARTITION BY b.variant_product_id ORDER BY
       EXISTS(SELECT 1 FROM branch_batch_stock s WHERE s.batch_id=b.id AND s.branch_id=@branchId AND s.quantity>0) DESC,
       EXISTS(SELECT 1 FROM branch_batch_stock s WHERE s.batch_id=b.id AND s.branch_id=@branchId) DESC,b.synthetic ASC,b.received_at DESC,b.id DESC) AS rn
