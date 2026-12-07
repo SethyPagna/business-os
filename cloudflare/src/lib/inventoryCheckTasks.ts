@@ -79,53 +79,41 @@ export type AutoCloseArgs = { src: string; task?: string | null; organization: n
 /** The parameters every auto-close statement reads. `src` is the session the write's counts are in; `task` the task a submission named (or null). */
 export function autoCloseParams(a: AutoCloseArgs): Record<string, unknown> {
   const range = (suffix: string): { from: string; to: string } => ({ from: `${a.key}${suffix}`, to: `${a.key}${suffix.slice(0, -1)}.` }) // '.' sorts right after '-': the keys that start with the prefix
-  const closed = range('-task-closed-'), pickup = range('-pickup-')
+  const waiting = range('-task-waiting-')
   return { src: a.src, task: a.task ?? null, org: a.organization, branchId: a.branchId, actorId: a.actorId, actorName: a.actorName, key: a.key, hash: a.hash, now: a.now,
-    tcFrom: closed.from, tcTo: closed.to, pkFrom: pickup.from, pkTo: pickup.to }
+    tcFrom: waiting.from, tcTo: waiting.to }
 }
 
 /**
- * THE AUTO-CLOSE (owner, 18 Nov): a task closes itself when its last product is counted. These are the statements every writer that makes counts FINAL appends to its own batch (a submission, a lot submission,
- * the close of a count session, a Set that closes a difference): no D1 call of its own. A task closes when it is open, at this organization and branch, holds a product this write made final (or is the task
- * the submission named) and every one of its still-countable products is done under the done rule.
- *   1. The close events of the tasks that will close (they read the rows while still open), request id `<key>-task-closed-<task id>`: one per task, so a write that closes two tasks does not abort on the unique key.
- *   2. The events of the pickups those tasks have open (found by the events of 1, then by the 0318 index: organization, kind, task).
- *   3. The tasks close (found by the events of 1: a seek of the events' unique key, by this request's prefix), answering their ids.
- *   4. The pickups close (found by the events of 2).
+ * THE AUTO-WAIT (owner, 4 Dec; was the auto-close of 18 Nov): a task whose last product is counted does NOT close, it waits for approval (approval_state 'waiting', status stays 'open'; the picker stays responsible).
+ * These are the statements every writer that makes counts FINAL appends to its own batch (a submission, a lot submission, the close of a count session, a Set that closes a difference): no D1 call of its own.
+ * A task starts waiting when it is open and not yet waiting, at this organization and branch, holds a product this write made final (or is the task the submission named) and every one of its still-countable
+ * products is done under the done rule.
+ *   1. The waiting events of those tasks (they read the rows while still unmarked), an 'observe' event with request id `<key>-task-waiting-<task id>`: one per task, so a write that completes two tasks does not abort on the unique key.
+ *   2. The tasks are marked (found by the events of 1: a seek of the events' unique key, by this request's prefix), answering their ids.
  * The candidates are the OPEN tasks of the organization at the branch (migration 0319), each tested by one primary-key seek of its item per product the write made final; a candidate then reads one seek of the 0285
  * index per product until the first product that is not done. Nothing reads a closed task or an old session, so the cost does not grow with history: at most the open tasks (the cap) x their products.
- * The close event records which session closed the task (after_json.closedBy = the write's session), so a later ruling on a count that is taken back can find the tasks that rested on it.
- * Statements 2 to 4 find nothing in the events when no task closes. Parameters: autoCloseParams.
+ * The event records which session completed the task (after_json.closedBy = the write's session), so a later ruling on a count that is taken back can find the tasks that rested on it.
+ * Statement 2 finds nothing in the events when no task completes. Parameters: autoCloseParams.
  */
 export function autoCloseTaskStatements(src = '@src'): { statements: Array<{ sql: string }>; closedAt: number } {
   // The candidates start from the OPEN tasks of this organization at the branch (the partial index of migration 0319, which holds only open sessions): never from the history of counts or closed tasks, so
   // the rows read do not grow with it. A task is a candidate when it is the one a submission named, or it holds one of the products this write made final (a seek of its item by primary key).
-  const candidate = `t.organization_id IS @org AND ${kindOf('t')}='${TASK_MEMBERSHIP}' AND t.branch_id=@branchId AND t.status='open'
+  const candidate = `t.organization_id IS @org AND ${kindOf('t')}='${TASK_MEMBERSHIP}' AND t.branch_id=@branchId AND t.status='open' AND t.approval_state IS NULL
         AND (t.id=@task OR EXISTS(SELECT 1 FROM ${I} w CROSS JOIN ${I} m ON m.session_id=t.id AND m.product_id=w.product_id AND m.branch_id=@branchId WHERE w.session_id=${src} AND w.state IN ('done','issue')))
         AND NOT EXISTS(SELECT 1 FROM ${I} n WHERE n.session_id=t.id AND NOT ${taskItemDoneSql('n', '@branchId', 't.started_at', '@org')} AND ${taskItemCountableSql('n')})`
-  const ofClosed = `e.actor_id=@actorId AND e.request_id>=@tcFrom AND e.request_id<@tcTo AND e.request_hash=@hash AND e.action='close' AND e.created_at=@now`
-  // The two updates find their rows by the events of this request only, and check the row's kind, organization and branch THERE (a join by key), so the planner never starts from the 0318 index and walks every task.
-  const closedTasks = `SELECT e.session_id FROM inventory_check_events e CROSS JOIN ${S} k ON k.id=e.session_id WHERE ${ofClosed} AND k.organization_id IS @org AND k.branch_id=@branchId AND ${kindOf('k')}='${TASK_MEMBERSHIP}'`
-  const ofPickups = `SELECT e.session_id FROM inventory_check_events e CROSS JOIN ${S} k ON k.id=e.session_id WHERE e.actor_id=@actorId AND e.request_id>=@pkFrom AND e.request_id<@pkTo AND e.request_hash=@hash AND e.action='close' AND e.created_at=@now AND k.organization_id IS @org AND ${kindOf('k')}='${PICKUP_MEMBERSHIP}'`
-  // In the pickup events, +e.session_id drops the column's TEXT affinity, which would otherwise keep the expression index of 0318 from serving the join (plan pinned in test-d1-task-index-plan-native.cjs).
+  const ofWaiting = `e.actor_id=@actorId AND e.request_id>=@tcFrom AND e.request_id<@tcTo AND e.request_hash=@hash AND e.action='observe' AND e.created_at=@now`
+  // The update finds its rows by the events of this request only, and checks the row's kind, organization and branch THERE (a join by key), so the planner never starts from the 0318 index and walks every task.
+  const waitingTasks = `SELECT e.session_id FROM inventory_check_events e CROSS JOIN ${S} k ON k.id=e.session_id WHERE ${ofWaiting} AND k.organization_id IS @org AND k.branch_id=@branchId AND ${kindOf('k')}='${TASK_MEMBERSHIP}'`
   const statements = [
-    // The close event records the figures the task closes with (P2.1: a closed task's board row reads them, never the items again). One walk of the closing task's items, ONCE, by the batch that closes it; done = total
-    // by this statement's own condition (every countable product is done). The walk sits in a derived table so each candidate is walked once, not once per figure.
     { sql: `INSERT INTO inventory_check_events(session_id,product_id,actor_id,actor_name,action,request_id,request_hash,before_json,after_json,result_json,created_at)
-      SELECT c.id,NULL,@actorId,@actorName,'close',@key||'-task-closed-'||c.id,@hash,json_object('status','open','revision',c.revision),
-        json_object('status','closed','revision',c.revision+1,'auto',1,'closedBy',${src},'total',COALESCE(c.f,0)/${TASK_FIGURE_TOTAL},'done',COALESCE(c.f,0)/${TASK_FIGURE_TOTAL},'removed',COALESCE(c.f,0)%1000),json_object('sessionRevision',c.revision+1),@now
-      FROM (SELECT t.id AS id, t.revision AS revision, (SELECT SUM(CASE WHEN ${taskItemCountableSql('n')} THEN ${TASK_FIGURE_TOTAL} ELSE ${TASK_FIGURE_REMOVED} END) FROM ${I} n WHERE n.session_id=t.id) AS f
-        FROM ${S} t INDEXED BY inventory_check_sessions_open_task WHERE ${candidate}) c` },
-    { sql: `INSERT INTO inventory_check_events(session_id,product_id,actor_id,actor_name,action,request_id,request_hash,before_json,after_json,result_json,created_at)
-      SELECT pk.id,NULL,@actorId,@actorName,'close',@key||'-pickup-'||pk.id,@hash,json_object('status','open','revision',pk.revision),
-        json_object('status','closed','revision',pk.revision+1,'task',e.session_id),json_object('sessionRevision',pk.revision+1),@now
-      FROM inventory_check_events e CROSS JOIN ${S} pk INDEXED BY inventory_check_sessions_kind_task ON pk.organization_id IS @org AND ${kindOf('pk')}='${PICKUP_MEMBERSHIP}' AND ${taskOf('pk')}=+e.session_id AND pk.status='open'
-      WHERE ${ofClosed}` },
-    { sql: `UPDATE inventory_check_sessions SET status='closed',revision=revision+1,updated_at=@now,closed_at=@now
-      WHERE id IN (${closedTasks}) AND status='open' RETURNING id` },
-    { sql: `UPDATE inventory_check_sessions SET status='closed',revision=revision+1,updated_at=@now,closed_at=@now WHERE id IN (${ofPickups}) AND status='open'` },
+      SELECT t.id,NULL,@actorId,@actorName,'observe',@key||'-task-waiting-'||t.id,@hash,json_object('status','open','revision',t.revision),
+        json_object('status','open','revision',t.revision+1,'waiting',1,'closedBy',${src}),json_object('sessionRevision',t.revision+1),@now
+      FROM ${S} t INDEXED BY inventory_check_sessions_open_task WHERE ${candidate}` },
+    { sql: `UPDATE inventory_check_sessions SET approval_state='waiting',waiting_at=@now,revision=revision+1,updated_at=@now
+      WHERE id IN (${waitingTasks}) AND status='open' AND approval_state IS NULL RETURNING id` },
   ]
-  return { statements, closedAt: 2 }
+  return { statements, closedAt: 1 }
 }
 const EV = 'INSERT INTO inventory_check_events(session_id,product_id,actor_id,actor_name,action,request_id,request_hash,before_json,after_json,result_json,created_at)'
 /** The counts a write took back: the items of `src` at the branch (@undo=1 for a Set Undo: the Set's one item, already turned unstarted in the same batch), of a session the done rule counts. */
@@ -138,10 +126,10 @@ const gapSql = (src: string): string => `SELECT k.product_id AS product_id, k.at
         WHERE x.product_id=k.product_id AND x.branch_id=@branchId AND x.updated_at<k.at AND ${finalCountSql('x', 'xs', '@org')} ORDER BY x.updated_at DESC LIMIT 1) AS l
     FROM (${takenSql(src)}) k WHERE NOT ${taskItemDoneSql('k', '@branchId', 'k.at', '@org')}`
 /** The closed tasks that rested on a taken-back count: the never-counted task items of each gap product at the branch (the 0285 prefix (P, B, NULL)), their task by key, in the exact window l < started_at <= at. */
-const restedSql = (src: string): string => `SELECT DISTINCT r.id AS id FROM (SELECT n.session_id AS id, n.product_id AS product_id FROM (${gapSql(src)}) g
+const restedSql = (src: string, state: string = `c.status='closed'`): string => `SELECT DISTINCT r.id AS id FROM (SELECT n.session_id AS id, n.product_id AS product_id FROM (${gapSql(src)}) g
       CROSS JOIN ${I} n INDEXED BY inventory_check_items_product_latest ON n.product_id=g.product_id AND n.branch_id=@branchId AND n.updated_at IS NULL
       CROSS JOIN ${S} c ON c.id=n.session_id
-    WHERE c.organization_id IS @org AND ${kindOf('c')}='${TASK_MEMBERSHIP}' AND c.branch_id=@branchId AND c.status='closed' AND c.started_at<=g.at AND (g.l IS NULL OR c.started_at>g.l) LIMIT -1) r
+    WHERE c.organization_id IS @org AND ${kindOf('c')}='${TASK_MEMBERSHIP}' AND c.branch_id=@branchId AND ${state} AND c.started_at<=g.at AND (g.l IS NULL OR c.started_at>g.l) LIMIT -1) r
     WHERE ${taskItemCountableSql('r')}`
 const autoClosedSql = (t: string): string => `(SELECT json_extract(e.after_json,'$.auto') FROM inventory_check_events e WHERE e.session_id=${t}.id AND e.action='close' ORDER BY e.id DESC LIMIT 1) IS 1`
 
@@ -167,6 +155,14 @@ export function reopenTaskStatements(src = '@src'): { statements: Array<{ sql: s
     { sql: `UPDATE inventory_check_sessions SET status='open',revision=revision+1,updated_at=@now,closed_at=NULL
       WHERE id IN (SELECT e.session_id FROM inventory_check_events e CROSS JOIN ${S} k ON k.id=e.session_id WHERE e.actor_id=@actorId AND e.request_id>=@roFrom AND e.request_id<@roTo
         AND e.request_hash=@hash AND e.action='resume' AND e.created_at=@now AND k.organization_id IS @org AND k.branch_id=@branchId AND ${kindOf('k')}='${TASK_MEMBERSHIP}') AND status='closed' RETURNING id` },
+    // A task that WAITS for approval returns to plain open when a count it rested on is taken back (same window); an approved (closed) task is never reopened: a person decided.
+    { sql: `${EV}
+      SELECT t.id,NULL,@actorId,@actorName,'resume',@key||'-task-reopened-'||t.id,@hash,json_object('status','open','revision',t.revision),
+        json_object('status','open','revision',t.revision+1,'reopened',1,'cause',@cause,'by',${src},'waiting',0),json_object('sessionRevision',t.revision+1),@now
+      FROM (${restedSql(src, `c.status='open' AND c.approval_state='waiting'`)}) r CROSS JOIN ${S} t ON t.id=r.id WHERE t.status='open' AND t.approval_state='waiting'` },
+    { sql: `UPDATE inventory_check_sessions SET approval_state=NULL,waiting_at=NULL,revision=revision+1,updated_at=@now
+      WHERE id IN (SELECT e.session_id FROM inventory_check_events e CROSS JOIN ${S} k ON k.id=e.session_id WHERE e.actor_id=@actorId AND e.request_id>=@roFrom AND e.request_id<@roTo
+        AND e.request_hash=@hash AND e.action='resume' AND e.created_at=@now AND k.organization_id IS @org AND k.branch_id=@branchId AND ${kindOf('k')}='${TASK_MEMBERSHIP}') AND status='open' AND approval_state='waiting' RETURNING id` },
   ] }
 }
 /** The ids of the tasks a write closed, from the answer of the statement at `closedAt` (the rows its RETURNING gave). */
@@ -201,8 +197,28 @@ export const taskCloseEventSql = (): string => `INSERT INTO inventory_check_even
         json_set(@after,'$.total',g.f/${TASK_FIGURE_TOTAL},'$.done',(g.f/${TASK_FIGURE_DONE})%1000,'$.removed',g.f%1000),@result,@now
       FROM (SELECT page.id AS id, COALESCE(${liveFiguresSql()},0) AS f FROM ${S} page WHERE page.id=@sessionId) g`
 
+/**
+ * THE OWN-COUNT RULE of an approval (one rule for the approve writer, the details read and the board's can_approve): the ids, among `taskIds`, that this account counted. Two ways, one statement:
+ *   1. it submitted a count that names the task (a seek of the 0318 index by organization, kind and task);
+ *   2. a count made OUTSIDE the task is the one in effect for a product of the task: the newest final count of the product at the task's branch since the task was issued (the figure the task relies on) was made by
+ *      this account. One seek of the 0285 index per task product, reading the newest final count only (LIMIT 1), so a task costs at most its products (maxProducts) plus the not-final counts the seek passes.
+ * A person who counted a task does not approve it while another approver exists.
+ */
+export async function tasksCountedBy(db: D1Compat, args: { organization: number | null; actorId: number; taskIds: string[] }): Promise<Set<string>> {
+  if (!args.taskIds.length) return new Set()
+  const params: Record<string, unknown> = { org: args.organization, actor: args.actorId }
+  const marks = args.taskIds.map((id, index) => { params[`t${index}`] = id; return `@t${index}` }).join(',')
+  const inEffect = `(SELECT x.updated_by FROM ${I} x INDEXED BY inventory_check_items_product_latest CROSS JOIN ${S} xs ON xs.id=x.session_id
+        WHERE x.product_id=n.product_id AND x.branch_id=t.branch_id AND x.updated_at>=t.started_at AND ${finalCountSql('x', 'xs', '@org')} ORDER BY x.updated_at DESC LIMIT 1)`
+  const rows = await db.prepare(`SELECT DISTINCT ${taskOf('s')} AS task FROM ${S} s INDEXED BY inventory_check_sessions_kind_task WHERE s.organization_id IS @org AND ${kindOf('s')}='submission' AND ${taskOf('s')} IN (${marks}) AND s.created_by=@actor
+    UNION SELECT t.id FROM ${S} t WHERE t.id IN (${marks}) AND t.organization_id IS @org AND ${kindOf('t')}='${TASK_MEMBERSHIP}'
+      AND EXISTS(SELECT 1 FROM ${I} n WHERE n.session_id=t.id AND ${taskItemCountableSql('n')} AND ${inEffect} IS @actor)`).all<{ task: string }>(params)
+  return new Set(rows.map((row) => String(row.task)))
+}
+
 export type TaskRow = {
-  id: string; branch_id: number; title: string; status: 'open' | 'closed'; revision: number; started_at: string; closed_at: string | null; created_by: number; issuer: string | null
+  id: string; branch_id: number; title: string; status: 'open' | 'closed'; revision: number; started_at: string; closed_at: string | null; created_by: number; issuer: string | null; task_no: number | null
+  approval_state: 'waiting' | 'approved' | null; waiting_at: string | null; approved_by_name: string | null; approved_at: string | null
   selection: unknown; total: number; done: number; removed: number
   /** True only for a closed task whose figures come from its close event; absent for open, reopened and legacy-closed tasks (their figures are live). */
   atClose?: true; pickup_id: string | null; picked_by: number | null; picker: string | null; picked_at: string | null
@@ -210,20 +226,18 @@ export type TaskRow = {
   reopened: { at: string; cause: 'resumed' | 'set_undone'; by: number | null; name: string | null } | null
 }
 
-/**
- * The tasks of one branch, open ones first (newest issued first, EVERY open one: a reopen can take a branch over maxOpenTasks) and then the most recently closed (at most `closedShown`), with who issued each, its product count, its done count
- * (the done rule), and who has it open. ONE statement: the page of sessions is cut first (the open ones by the open index and the closed ones by the task index, both migration 0319), then the counts and the pickup are read for those rows only. `total` and `done` are over the
- * products that can still be counted; `removed` is how many of the task's products can not (deactivated, merged away, a header). Reads: the open tasks of the branch and the last few closed ones (a short walk of the task index, however many tasks were closed before), 1 + one seek per
- * product for each shown task, one pickup seek per task.
- */
-export async function readTaskRows(db: D1Compat, args: { organization: number | null; branchId: number; closedShown: number }): Promise<TaskRow[]> {
-  const rows = await db.prepare(`WITH open_t AS (SELECT s.* FROM ${S} s INDEXED BY inventory_check_sessions_open_task WHERE s.organization_id IS @org AND ${kindOf('s')}='${TASK_MEMBERSHIP}' AND s.branch_id=@branchId AND s.status='open'
+const BOARD_HEADS = `open_t AS (SELECT s.* FROM ${S} s INDEXED BY inventory_check_sessions_open_task WHERE s.organization_id IS @org AND ${kindOf('s')}='${TASK_MEMBERSHIP}' AND s.branch_id=@branchId AND s.status='open'
       ORDER BY s.started_at DESC, s.id DESC),
     closed_t AS (SELECT s.* FROM ${S} s INDEXED BY inventory_check_sessions_task_board WHERE s.organization_id IS @org AND ${kindOf('s')}='${TASK_MEMBERSHIP}' AND s.branch_id=@branchId AND s.status='closed'
-      ORDER BY s.closed_at DESC, s.id DESC LIMIT @closedShown),
-    page_t AS (SELECT * FROM open_t UNION ALL SELECT * FROM closed_t),
+      ORDER BY s.closed_at DESC, s.id DESC LIMIT @closedShown OFFSET @closedOffset),
+    page_t AS (SELECT * FROM open_t UNION ALL SELECT * FROM closed_t),`
+/** Whether a closed task exists beyond the requested page (one seek past its end of the 0319 task index). */
+const BOARD_MORE = `EXISTS(SELECT 1 FROM ${S} m INDEXED BY inventory_check_sessions_task_board WHERE m.organization_id IS @org AND ${kindOf('m')}='${TASK_MEMBERSHIP}' AND m.branch_id=@branchId AND m.status='closed' ORDER BY m.closed_at DESC, m.id DESC LIMIT 1 OFFSET @closedEnd)`
+const taskRowsSql = (heads: string, more: string): string => `WITH ${heads}
     page AS MATERIALIZED (SELECT page.*, CASE WHEN page.status='closed' THEN ${frozenFiguresSql()} END AS frozen FROM page_t page)
     SELECT page.id AS id, page.branch_id AS branch_id, page.title AS title, page.status AS status, page.revision AS revision, page.started_at AS started_at, page.closed_at AS closed_at, page.created_by AS created_by,
+      page.task_no AS task_no, page.approval_state AS approval_state, page.waiting_at AS waiting_at, page.approved_by_name AS approved_by_name, page.approved_at AS approved_at,
+      ${more} AS more,
       iu.username AS issuer, json_extract(page.scope_json,'$.selection') AS selection,
       CASE WHEN page.status='closed' THEN COALESCE(page.frozen,${liveFiguresSql()}) ELSE ${liveFiguresSql()} END AS figures, page.frozen IS NOT NULL AS at_close,
       pk.id AS pickup_id, pk.created_by AS picked_by, pu.username AS picker, pk.started_at AS picked_at,
@@ -232,9 +246,80 @@ export async function readTaskRows(db: D1Compat, args: { organization: number | 
     FROM page LEFT JOIN users iu ON iu.id=page.created_by
       LEFT JOIN ${S} pk INDEXED BY inventory_check_sessions_kind_task ON pk.organization_id IS @org AND ${kindOf('pk')}='${PICKUP_MEMBERSHIP}' AND ${taskOf('pk')}=+page.id AND pk.status='open'
       LEFT JOIN users pu ON pu.id=pk.created_by
-    ORDER BY (page.status='open') DESC, CASE WHEN page.status='open' THEN page.started_at ELSE page.closed_at END DESC, page.id DESC`)
-    .all<Omit<TaskRow, 'selection' | 'reopened' | 'total' | 'done' | 'removed' | 'atClose'> & { selection: string | null; reopened: string | null; figures: number | null; at_close: number }>({ org: args.organization, branchId: args.branchId, closedShown: args.closedShown })
-  return rows.map(({ figures, at_close, ...row }) => ({ ...row, ...(Number(at_close) === 1 ? { atClose: true as const } : {}), revision: Number(row.revision), ...decodeTaskFigures(figures), selection: parseSelection(row.selection), reopened: parseReopened(row.reopened) }))
+    ORDER BY (page.status='open') DESC, CASE WHEN page.status='open' THEN page.started_at ELSE page.closed_at END DESC, page.id DESC`
+/**
+ * The tasks of one branch, open ones first (newest issued first, EVERY open one: a reopen can take a branch over maxOpenTasks) and then the most recently closed (at most `closedShown`), with who issued each, its product count, its done count
+ * (the done rule), and who has it open. ONE statement: the page of sessions is cut first (the open ones by the open index and the closed ones by the task index, both migration 0319), then the counts and the pickup are read for those rows only. `total` and `done` are over the
+ * products that can still be counted; `removed` is how many of the task's products can not (deactivated, merged away, a header). Reads: the open tasks of the branch and the last few closed ones (a short walk of the task index, however many tasks were closed before), 1 + one seek per
+ * product for each shown task, one pickup seek per task.
+ */
+type TaskSqlRow = Omit<TaskRow, 'selection' | 'reopened' | 'total' | 'done' | 'removed' | 'atClose'> & { selection: string | null; reopened: string | null; figures: number | null; at_close: number; more: number }
+const shapeRows = (rows: TaskSqlRow[]): TaskRow[] => rows.map(({ figures, at_close, more: _more, ...row }) => ({ ...row, ...(Number(at_close) === 1 ? { atClose: true as const } : {}), revision: Number(row.revision), ...decodeTaskFigures(figures), selection: parseSelection(row.selection), reopened: parseReopened(row.reopened) }))
+export type TaskBoardRows = { rows: TaskRow[]; more: boolean }
+export async function readTaskRows(db: D1Compat, args: { organization: number | null; branchId: number; closedShown: number; closedPage?: number }): Promise<TaskBoardRows> {
+  const rows = await db.prepare(taskRowsSql(BOARD_HEADS, BOARD_MORE))
+    .all<TaskSqlRow>({ org: args.organization, branchId: args.branchId, closedShown: args.closedShown, closedOffset: ((args.closedPage ?? 1) - 1) * args.closedShown, closedEnd: (args.closedPage ?? 1) * args.closedShown })
+  return { more: rows.some((row) => Number(row.more) === 1), rows: shapeRows(rows) }
+}
+/** One task as a board row, whatever its state (the details read and the approve answer): null when the id is not a task of the organization. */
+export async function readTaskRow(db: D1Compat, args: { organization: number | null; id: string }): Promise<TaskRow | null> {
+  const rows = await db.prepare(taskRowsSql(`page_t AS (SELECT s.* FROM ${S} s WHERE s.id=@id AND s.organization_id IS @org AND ${kindOf('s')}='${TASK_MEMBERSHIP}'),`, '0'))
+    .all<TaskSqlRow>({ org: args.organization, id: args.id })
+  return rows.length ? shapeRows(rows)[0] : null
+}
+
+export type TaskEventCode = 'issued' | 'picked_up' | 'handed_back' | 'reopened' | 'waiting_for_approval' | 'approved' | 'closed'
+export type TaskEvent = { at: string; code: TaskEventCode; by: string | null; reason?: 'count_reopened' | 'set_undone' }
+export type TaskDetails = { events: TaskEvent[]; closedHow: 'hand' | 'approval' | 'auto' | 'unknown' | null; closedBy: string | null }
+type EventSqlRow = { id: number; session_id: string; action: string; actor_name: string | null; request_id: string; after_json: string | null; created_at: string }
+const EVENT_COLUMNS = 'e.id,e.session_id,e.action,e.actor_name,e.request_id,e.after_json,e.created_at'
+
+/**
+ * The details of one task (D4): its newest events in plain codes and how it closed. Two bounded seeks of the events table by session: the task's own newest `limit` events, and the newest `limit` events of its pickups
+ * (found by the 0318 index: organization, kind, task). A pickup's close is "handed back" only when it was a release (the close of a task writes its own '-pickup-' request ids). No count history is read.
+ */
+export async function readTaskDetails(db: D1Compat, args: { organization: number | null; id: string; limit: number }): Promise<TaskDetails> {
+  const rows = await db.prepare(`SELECT * FROM (SELECT ${EVENT_COLUMNS} FROM inventory_check_events e WHERE e.session_id=@id ORDER BY e.id DESC LIMIT @limit)
+    UNION ALL SELECT * FROM (SELECT ${EVENT_COLUMNS} FROM inventory_check_events e WHERE e.session_id IN (SELECT pk.id FROM ${S} pk INDEXED BY inventory_check_sessions_kind_task
+      WHERE pk.organization_id IS @org AND ${kindOf('pk')}='${PICKUP_MEMBERSHIP}' AND ${taskOf('pk')}=@id) ORDER BY e.id DESC LIMIT @limit)`).all<EventSqlRow>({ id: args.id, org: args.organization, limit: args.limit })
+  const parse = (text: string | null): Record<string, unknown> => { try { const value = JSON.parse(text ?? '{}'); return value && typeof value === 'object' ? value as Record<string, unknown> : {} } catch { return {} } }
+  const events: Array<TaskEvent & { id: number }> = []
+  let close: { how: 'hand' | 'approval' | 'auto'; by: string | null; id: number } | null = null
+  for (const row of rows) {
+    const after = parse(row.after_json), own = row.session_id === args.id
+    if (own && row.action === 'create') events.push({ id: row.id, at: row.created_at, code: 'issued', by: row.actor_name })
+    else if (own && row.action === 'observe' && after.waiting === 1) events.push({ id: row.id, at: row.created_at, code: 'waiting_for_approval', by: row.actor_name })
+    else if (own && row.action === 'resume' && after.reopened === 1) events.push({ id: row.id, at: row.created_at, code: 'reopened', by: row.actor_name, reason: after.cause === 'set_undone' ? 'set_undone' : 'count_reopened' })
+    else if (own && row.action === 'close') {
+      const how = after.approved === 1 ? 'approval' : after.auto === 1 ? 'auto' : 'hand'
+      events.push({ id: row.id, at: row.created_at, code: how === 'approval' ? 'approved' : 'closed', by: how === 'auto' ? null : row.actor_name })
+      if (!close || row.id > close.id) close = { how, by: how === 'auto' ? null : row.actor_name, id: row.id }
+    } else if (!own && row.action === 'create') events.push({ id: row.id, at: row.created_at, code: 'picked_up', by: row.actor_name })
+    else if (!own && row.action === 'close' && !row.request_id.includes('-pickup-')) events.push({ id: row.id, at: row.created_at, code: 'handed_back', by: row.actor_name })
+  }
+  events.sort((a, b) => b.id - a.id)
+  return { events: events.slice(0, args.limit).map(({ id: _id, ...event }) => event), closedHow: close ? close.how : null, closedBy: close ? close.by : null }
+}
+
+export type TaskStockDifference = { product_id: number; name: string; counted: number; stock_now: number; seen: number | null; counted_at: string; moved_since_count: boolean }
+/**
+ * The products of a task whose newest final count since the issue differs from the branch stock now (the figure a count is compared with: branch_stock.quantity), at most `limit` (maxProducts). Each line carries what the
+ * counter saw (`seen`) and when (`counted_at`), and `moved_since_count`: true when the stock now is not the figure the counter saw, OR any stock movement of the product at the branch is stamped at or after the count's second
+ * (the ledger can show a sale and a restock that cancel out). A line that moved must not be set from this count.
+ * Rows: the task's items (<= limit), one seek of the 0285 index per item for the count in effect, one primary-key seek of branch_stock, and for a counted item the movements of the product from the count's DAY on
+ * (the product + date range of idx_inventory_movements_product_created_pg, never the product's whole history; the exact second is compared on those rows).
+ */
+export async function readTaskStockDifferences(db: D1Compat, args: { organization: number | null; id: string; limit: number }): Promise<TaskStockDifference[]> {
+  const rows = await db.prepare(`SELECT n.product_id AS product_id, p.name AS name, COALESCE(bs.quantity,0) AS stock_now, c.counted_quantity AS counted, c.baseline_quantity AS seen, c.updated_at AS counted_at,
+      EXISTS(SELECT 1 FROM inventory_movements m WHERE m.product_id=n.product_id AND m.created_at>=substr(c.updated_at,1,10) AND m.branch_id=t.branch_id
+        AND substr(replace(m.created_at,'T',' '),1,19)>=substr(replace(c.updated_at,'T',' '),1,19)) AS moved
+    FROM ${S} t CROSS JOIN ${I} n ON n.session_id=t.id CROSS JOIN products p ON p.id=n.product_id LEFT JOIN branch_stock bs ON bs.product_id=n.product_id AND bs.branch_id=t.branch_id
+    LEFT JOIN ${I} c ON c.rowid=(SELECT x.rowid FROM ${I} x INDEXED BY inventory_check_items_product_latest CROSS JOIN ${S} xs ON xs.id=x.session_id
+        WHERE x.product_id=n.product_id AND x.branch_id=t.branch_id AND x.updated_at>=t.started_at AND ${finalCountSql('x', 'xs', '@org')} ORDER BY x.updated_at DESC LIMIT 1)
+    WHERE t.id=@id AND t.organization_id IS @org AND ${kindOf('t')}='${TASK_MEMBERSHIP}' AND ${TASK_COUNTABLE_SQL} ORDER BY n.product_id LIMIT @limit`)
+    .all<{ product_id: number; name: string; stock_now: number; counted: number | null; seen: number | null; counted_at: string | null; moved: number }>({ id: args.id, org: args.organization, limit: args.limit })
+  return rows.filter((row) => row.counted !== null && Number(row.counted) !== Number(row.stock_now)).map((row) => ({ product_id: Number(row.product_id), name: row.name, counted: Number(row.counted), stock_now: Number(row.stock_now),
+    seen: row.seen === null ? null : Number(row.seen), counted_at: String(row.counted_at), moved_since_count: Number(row.moved) === 1 || row.seen === null || Math.abs(Number(row.seen) - Number(row.stock_now)) > 1e-9 }))
 }
 
 function parseReopened(value: string | null | undefined): TaskRow['reopened'] {

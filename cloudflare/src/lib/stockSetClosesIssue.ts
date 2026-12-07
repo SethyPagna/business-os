@@ -54,7 +54,7 @@ function taskStatements(params: Record<string, unknown>): { statements: Statemen
     key: params.key as string, hash: params.hash as string, now: params.now as string })
   // The ids of the tasks that closed, from the events the auto-close wrote (this request's own prefix, this time).
   return { statements: autoCloseTaskStatements().statements.map(({ sql }) => ({ sql, params: shared })),
-    ids: `SELECT e.session_id FROM inventory_check_events e WHERE e.actor_id=@actorId AND e.request_id>=@tcFrom AND e.request_id<@tcTo AND e.request_hash=@hash AND e.action='close' AND e.created_at=@now` }
+    ids: `SELECT e.session_id FROM inventory_check_events e WHERE e.actor_id=@actorId AND e.request_id>=@tcFrom AND e.request_id<@tcTo AND e.request_hash=@hash AND e.action='observe' AND e.created_at=@now` }
 }
 function eventStatements(params: Record<string, unknown>, note: string, keySql = '@key'): Statement[] {
   const present = 'EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@sid)'
@@ -138,11 +138,11 @@ export function plainSetCloseStatements(args: Omit<SetCloseArgs, 'operation' | '
       CASE WHEN EXISTS(${tasks.ids}) THEN json_set(response_json,'$.closed_tasks',json((SELECT json_group_array(session_id) FROM (${tasks.ids})))) ELSE response_json END,
       '$.issue_closed',json(CASE WHEN EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@sid) THEN 'true' ELSE 'false' END))
     WHERE actor_id=@actor AND request_id=@receiptRequest AND completed_at IS NOT NULL`, params: { ...params, ...(tasks.statements[0].params as Record<string, unknown>), receiptRequest: args.requestId } }]
-  // statements: 0 the session (issue closed when it landed), 1 its item, 2-3 its events, 4.. the auto-close (closedAt 2 within it)
+  // statements: 0 the session (issue closed when it landed), 1 its item, 2-3 its events, 4.. the auto-wait (closedAt 1 within it)
   const answer = (results: Array<{ meta?: { changes?: number }; results?: unknown[] }> | undefined): Record<string, unknown> => {
     const tail = (results ?? []).slice(-statements.length)
     if (tail.length !== statements.length) return {}
-    const closed = (tail[6]?.results ?? []).map((row) => String((row as { id: unknown }).id))
+    const closed = (tail[5]?.results ?? []).map((row) => String((row as { id: unknown }).id))
     return { issue_closed: Number(tail[0]?.meta?.changes ?? 0) > 0, ...(closed.length ? { closed_tasks: closed } : {}) }
   }
   return { statements, trailing, answer }
