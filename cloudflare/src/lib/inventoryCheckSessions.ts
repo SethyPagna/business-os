@@ -2,7 +2,7 @@ import type { D1Compat } from './db'
 import type { SessionUser } from './auth'
 import { resolveLowStockConfig, type LowStockConfig } from './lowStockSettings'
 import { canApproveInventoryCounts, canApproveInventoryCountTasks, canIssueInventoryCountTasks, canWorkInventoryCountTasks, getInventoryCheckAccess, projectInventoryCheckProduct, validateInventoryCheckQuery } from './inventoryCheckAccess'
-import { autoCloseParams, autoCloseTaskStatements, CHECKABLE_SQL, closedTaskIds, closePickupsStatements, kindOf, OPEN_PICKUP_SQL, OPEN_TASK_COUNT_SQL, PICKUP_MEMBERSHIP, reopenParams, reopenTaskStatements, reopenedTaskIds, TASK_COUNTABLE_SQL, TASK_MEMBERSHIP, taskCloseEventSql, taskOf, tasksCountedBy } from './inventoryCheckTasks'
+import { autoCloseParams, autoCloseTaskStatements, CHECKABLE_SQL, closedTaskIds, closePickupsStatements, kindOf, OPEN_PICKUP_SQL, OPEN_TASK_COUNT_SQL, PICKUP_MEMBERSHIP, reopenParams, reopenTaskStatements, readTaskLeftToCount, reopenedTaskIds, TASK_COUNTABLE_SQL, taskLeftSql, TASK_MEMBERSHIP, taskCloseEventSql, taskOf, tasksCountedBy } from './inventoryCheckTasks'
 import { buildInventoryCheckStockQuery, readInventoryCheckStock, resetInventoryCheckStockSchemaMemo, type InventoryCheckStockRow } from './inventoryCheckStock'
 import { buildInventoryCheckProductMembershipQuery } from './inventoryCheckProducts'
 import { hasPermission, isAdminControlUser } from './permissions'
@@ -720,15 +720,15 @@ function closedBy(saved: { replayed: boolean; results?: D1Result[] }, statements
  * Appended LAST to the batch of the resume of a count session (owner, 19 Nov: a task's state always follows the counts in effect): the resume takes the session's counts back (its own UPDATE runs first, so the done rule
  * no longer sees them), and every task the auto-close closed that rested on them reopens in this same batch (lib/inventoryCheckTasks.ts reopenTaskStatements). Never refused, no cap.
  */
-function reopenPart(actor: Actor, args: { src: string; branchId: number; key: string; hash: string; now: string }): { statements: Statement[]; closed: Statement } {
+function reopenPart(actor: Actor, args: { src: string; branchId: number; key: string; hash: string; now: string }): { statements: Statement[]; closed: Statement; waiting: Statement } {
   const params = reopenParams({ src: args.src, undo: false, cause: 'resumed', organization: actor.organization_id, branchId: args.branchId, actorId: actor.id, actorName: actorSnapshot(actor), key: args.key, hash: args.hash, now: args.now })
   const part = reopenTaskStatements(), statements: Statement[] = part.statements.map(({ sql }) => ({ sql, params }))
-  return { statements, closed: statements[part.reopenedAt] }
+  return { statements, closed: statements[part.reopenedAt], waiting: statements[part.waitingReopenedAt] }
 }
 /** The ids of the tasks a committed resume reopened (none for a replay: the write is not made again). */
-function reopenedBy(saved: { replayed: boolean; results?: D1Result[] }, statements: Statement[], part: { closed: Statement } | null): string[] {
-  const at = part ? statements.indexOf(part.closed) : -1
-  return at >= 0 && !saved.replayed ? reopenedTaskIds(saved.results?.[at + 1]) : []
+function reopenedBy(saved: { replayed: boolean; results?: D1Result[] }, statements: Statement[], part: { closed: Statement; waiting: Statement } | null): string[] {
+  if (!part || saved.replayed) return []
+  return [part.closed, part.waiting].flatMap((statement) => { const at = statements.indexOf(statement); return at >= 0 ? reopenedTaskIds(saved.results?.[at + 1]) : [] })
 }
 
 type SubmissionLine = { productId: number; counted: number; seen: number | null; checked: boolean; note: string | null }
@@ -1105,7 +1105,8 @@ export async function patchInventoryCheckSession(db: D1Compat, principal: Invent
   const hash = await inventoryCheckDigest(JSON.stringify({ action, id, expected })), previous = await receipt(db, actor, key, hash)
   if (previous) return { item: (await committedSessionProjection(db, principal, id)).item, receipt: receiptResponse(previous, true) }
   // A task that waits for approval is closed by hand only by someone who could approve it now; that close is not an approval (no approver is recorded) and its event says so.
-  const waitingClose = action === 'close' && membershipOf(session) === TASK_MEMBERSHIP && session.approval_state === 'waiting'
+  const taskClose = action === 'close' && membershipOf(session) === TASK_MEMBERSHIP && session.status === 'open'
+  const waitingClose = taskClose && (session.approval_state === 'waiting' || (session.approval_state == null && await taskIsComplete(db, actor, id)))
   if (waitingClose && !await mayApproveTaskNow(db, actor, id)) fail(409, 'inventory_check_task_waiting')
   const status = action === 'close' ? 'closed' : 'open', now = new Date().toISOString()
   const params = { id, status, expected, now, closed: action === 'close' ? now : null }
@@ -1266,6 +1267,10 @@ export async function mayApproveTaskNow(db: D1Compat, actor: Actor, taskId: stri
   if (!canApproveInventoryCountTasks(actor)) return false
   return !((await tasksCountedBy(db, { organization: actor.organization_id, actorId: actor.id, taskIds: [taskId] })).has(taskId) && await anotherTaskApproverExists(db, actor))
 }
+async function taskIsComplete(db: D1Compat, actor: Actor, id: string): Promise<boolean> {
+  const state = await readTaskLeftToCount(db, { organization: actor.organization_id, id })
+  return state.countable > 0 && state.left === 0
+}
 export async function anotherTaskApproverExists(db: D1Compat, actor: Pick<Actor, 'id' | 'organization_id'>): Promise<boolean> {
   const people = await db.prepare(`SELECT u.id,u.username,u.name,u.organization_id,u.role_id,u.permissions,u.is_active,r.code AS role_code,r.permissions AS role_permissions
     FROM users u LEFT JOIN roles r ON r.id=u.role_id
@@ -1286,17 +1291,31 @@ export async function approveInventoryCheckTask(db: D1Compat, principal: Invento
   if (existing) return { item: { id: taskId, branch_id: (await sessionRow(db, actor, taskId)).branch_id }, receipt: receiptResponse(existing, true), approved: true as const, replayed: true }
   const task = await taskState(db, actor, taskId)
   if (!task) return fail(404, 'inventory_check_task_not_found')
-  if (task.status !== 'open' || task.approval_state !== 'waiting') fail(409, 'inventory_check_task_not_waiting')
+  if (task.status !== 'open' || (task.approval_state != null && task.approval_state !== 'waiting')) fail(409, 'inventory_check_task_not_waiting')
+  const state = await readTaskLeftToCount(db, { organization: actor.organization_id, id: taskId })
+  if (task.approval_state == null && (state.countable === 0 || state.left > 0)) fail(409, 'inventory_check_task_not_waiting')
   if (!await mayApproveTaskNow(db, actor, taskId)) fail(403, 'inventory_check_self_approval')
+  if (state.countable === 0 || state.left > 0) {
+    // Something to count again (a product came back while the task waited): the task returns to open, in its own batch under its own key (the approve key stays free), and the answer says why.
+    const back = await inventoryCheckDigest(JSON.stringify({ action: 'approve-back', task: taskId, revision: task.revision })), backNow = new Date().toISOString()
+    const backParams = { id: taskId, org: actor.organization_id, rev: task.revision, now: backNow }
+    await commit(db, principal, actor, [
+      guard(`EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@id AND organization_id IS @org AND status='open' AND approval_state='waiting' AND revision=@rev)`, 'inventory_check_conflict', backParams),
+      { sql: `UPDATE inventory_check_sessions SET approval_state=NULL,waiting_at=NULL,revision=revision+1,updated_at=@now WHERE id=@id AND organization_id IS @org AND status='open' AND approval_state='waiting' AND revision=@rev`, params: backParams },
+      guard('changes()=1', 'inventory_check_conflict', {}),
+      eventStatement(actor, { sessionId: taskId, action: 'resume', key: `${key}-back`, hash: back, before: { status: 'open', revision: task.revision }, after: { status: 'open', revision: task.revision + 1, reopened: 1, cause: 'resumed', by: null, waiting: 0 }, result: { sessionRevision: task.revision + 1 }, now: backNow }),
+    ], `${key}-back`, back)
+    fail(409, 'inventory_check_task_incomplete')
+  }
   const now = new Date().toISOString(), name = actorSnapshot(actor)
   const params = { id: taskId, task: taskId, sessionId: taskId, org: actor.organization_id, actorId: actor.id, actorName: name, key, hash, now,
     before: JSON.stringify({ status: 'open', revision: task.revision, approval_state: 'waiting' }), after: JSON.stringify({ status: 'closed', revision: task.revision + 1, approved: 1 }), result: JSON.stringify({ sessionRevision: task.revision + 1 }) }
   const statements: Statement[] = [
-    guard(`EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@id AND organization_id IS @org AND ${kindOf('inventory_check_sessions')}='${TASK_MEMBERSHIP}' AND status='open' AND approval_state='waiting')`, 'inventory_check_task_not_waiting', params),
+    guard(`EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@id AND organization_id IS @org AND ${kindOf('inventory_check_sessions')}='${TASK_MEMBERSHIP}' AND status='open' AND (approval_state='waiting' OR approval_state IS NULL) AND NOT ${taskLeftSql('inventory_check_sessions')})`, 'inventory_check_task_incomplete', params),
     { sql: taskCloseEventSql(), params },
     ...closePickupsStatements().map(({ sql }) => ({ sql, params })),
     { sql: `UPDATE inventory_check_sessions SET status='closed',approval_state='approved',approved_by=@actorId,approved_by_name=@actorName,approved_at=@now,revision=revision+1,updated_at=@now,closed_at=@now
-      WHERE id=@id AND organization_id IS @org AND status='open' AND approval_state='waiting'`, params },
+      WHERE id=@id AND organization_id IS @org AND status='open' AND (approval_state='waiting' OR approval_state IS NULL)`, params },
     guard('changes()=1', 'inventory_check_task_not_waiting', {}),
   ]
   const saved = await commit(db, principal, actor, statements, key, hash)

@@ -146,8 +146,8 @@ export function reopenParams(a: ReopenArgs): Record<string, unknown> {
  *   2. the tasks reopen (found by those events), answering their ids.
  * No cap guard (a take-back is never refused) and no D1 call of its own. `src` is the SQL of the session whose counts were taken back ('@src', or the Set session's lookup).
  */
-export function reopenTaskStatements(src = '@src'): { statements: Array<{ sql: string }>; reopenedAt: number } {
-  return { reopenedAt: 1, statements: [
+export function reopenTaskStatements(src = '@src'): { statements: Array<{ sql: string }>; reopenedAt: number; waitingReopenedAt: number } {
+  return { reopenedAt: 1, waitingReopenedAt: 3, statements: [
     { sql: `${EV}
       SELECT t.id,NULL,@actorId,@actorName,'resume',@key||'-task-reopened-'||t.id,@hash,json_object('status','closed','revision',t.revision),
         json_object('status','open','revision',t.revision+1,'reopened',1,'cause',@cause,'by',${src}),json_object('sessionRevision',t.revision+1),@now
@@ -171,6 +171,15 @@ export function closedTaskIds(result: { results?: unknown[] } | undefined): stri
 }
 /** The ids of the tasks a write reopened (the same shape: the rows the reopen's UPDATE returned). */
 export const reopenedTaskIds = closedTaskIds
+/** SQL: the countable product of task `t` (a table name or alias) that is not counted yet (the auto-wait's own predicate). */
+export const taskLeftSql = (t: string): string => `EXISTS(SELECT 1 FROM ${I} n WHERE n.session_id=${t}.id AND NOT ${taskItemDoneSql('n', `${t}.branch_id`, `${t}.started_at`, '@org')} AND ${taskItemCountableSql('n')})`
+/** How many countable products a task has and how many of them are not counted yet (one statement). A task is complete, and waits for approval, when it has one and none is left. */
+export async function readTaskLeftToCount(db: D1Compat, args: { organization: number | null; id: string }): Promise<{ countable: number; left: number }> {
+  const rows = await db.prepare(`SELECT n.product_id AS product_id, ${taskItemCountableSql('n')} AS countable, ${taskItemDoneSql('n', 't.branch_id', 't.started_at', '@org')} AS done FROM ${S} t CROSS JOIN ${I} n ON n.session_id=t.id
+    WHERE t.id=@id AND t.organization_id IS @org AND ${kindOf('t')}='${TASK_MEMBERSHIP}' LIMIT 1000`).all<{ countable: number; done: number }>({ id: args.id, org: args.organization })
+  const countable = rows.filter((row) => Number(row.countable) === 1)
+  return { countable: countable.length, left: countable.filter((row) => Number(row.done) !== 1).length }
+}
 
 /**
  * THE FIGURES OF A TASK IN ONE NUMBER (P2.2). total, done and removed come from ONE walk of the task's items: each item adds ONE_TOTAL (counted in total), plus ONE_DONE more when it is done, or 1 when it can no longer be
@@ -254,7 +263,9 @@ const taskRowsSql = (heads: string, more: string): string => `WITH ${heads}
  * product for each shown task, one pickup seek per task.
  */
 type TaskSqlRow = Omit<TaskRow, 'selection' | 'reopened' | 'total' | 'done' | 'removed' | 'atClose'> & { selection: string | null; reopened: string | null; figures: number | null; at_close: number; more: number }
-const shapeRows = (rows: TaskSqlRow[]): TaskRow[] => rows.map(({ figures, at_close, more: _more, ...row }) => ({ ...row, ...(Number(at_close) === 1 ? { atClose: true as const } : {}), revision: Number(row.revision), ...decodeTaskFigures(figures), selection: parseSelection(row.selection), reopened: parseReopened(row.reopened) }))
+/** A task waits for approval when it is open, has a countable product and none is left, however it got there (a count, or a product deactivated or merged out): stored when a count made it so, derived from the figures otherwise. */
+const withWaiting = (row: TaskRow): TaskRow => row.status === 'open' && row.approval_state == null && row.total > 0 && row.done >= row.total ? { ...row, approval_state: 'waiting' } : row
+const shapeRows = (rows: TaskSqlRow[]): TaskRow[] => rows.map(({ figures, at_close, more: _more, ...row }) => withWaiting({ ...row, ...(Number(at_close) === 1 ? { atClose: true as const } : {}), revision: Number(row.revision), ...decodeTaskFigures(figures), selection: parseSelection(row.selection), reopened: parseReopened(row.reopened) }))
 export type TaskBoardRows = { rows: TaskRow[]; more: boolean }
 export async function readTaskRows(db: D1Compat, args: { organization: number | null; branchId: number; closedShown: number; closedPage?: number }): Promise<TaskBoardRows> {
   const rows = await db.prepare(taskRowsSql(BOARD_HEADS, BOARD_MORE))

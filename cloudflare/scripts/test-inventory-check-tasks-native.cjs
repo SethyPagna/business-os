@@ -1112,7 +1112,7 @@ async function takeBackWhileWaiting(w) {
   const task = (await w.issue([100])).json.item.id; await w.pickup(task, 'checker'); await sleep(4)
   const first = await countBy(w, 'observe', 100)
   assert.equal(approvalOf(w, task), 'waiting')
-  w.as('checker'); const back = await w.api('PATCH', `/sessions/${first.answer.item.id}`, { expectedRevision: 1, requestId: w.rid('r'), action: 'resume' }); assert.equal(back.status, 200, JSON.stringify(back.json))
+  w.as('checker'); const back = await w.api('PATCH', `/sessions/${first.answer.item.id}`, { expectedRevision: 1, requestId: w.rid('r'), action: 'resume' }); assert.equal(back.status, 200, JSON.stringify(back.json)); assert.deepEqual(back.json.reopenedTasks, [task], 'the resume answer names the waiting task it returned to open')
   const view = await taskOf(w, task); assert.equal(approvalOf(w, task), null); assert.equal(view.status, 'open'); assert.equal(view.approval_state, null); assert.equal(view.waiting_at, null); assert.equal(view.done, 0); assert.equal(view.reopened.reason, 'count_reopened')
   assert.equal((await approve(w, task)).status, 409, 'a task that is not complete cannot be approved')
   await sleep(4); const second = await countBy(w, 'observe', 100)
@@ -1231,6 +1231,29 @@ async function movedSince(w) {
   w.app.raw.prepare("DELETE FROM system_flags WHERE key='stock_transaction_permit'").run([])
 }
 
+/** A task waits when it is open, has a countable product and none is left, however it got there; approve checks that again and returns the task to open when something is left to count. */
+async function completeness(w) {
+  const stockWrite = (fn) => w.app.seedStockFixture(w.app.raw.db, fn)
+  const retire = (id) => stockWrite(() => { w.app.raw.prepare('UPDATE branch_stock SET quantity=0 WHERE product_id=?').run([id]); w.app.raw.prepare('UPDATE products SET stock_quantity=0 WHERE id=?').run([id]); w.app.raw.prepare('UPDATE products SET is_active=0 WHERE id=?').run([id]) })
+  const reactivate = (id) => stockWrite(() => { w.app.raw.prepare('UPDATE products SET is_active=1 WHERE id=?').run([id]) })
+  const fresh = async () => { w.app.clearCaches(); return w.board('admin') }
+  // complete with no count: the last open product is retired
+  const a = (await w.issue([100, 101])).json.item.id; await sleep(4)
+  assert.equal((await w.count([100], { task: a, who: 'checker' })).status, 201); assert.equal(approvalOf(w, a), null, 'not stored: nothing waits yet')
+  retire(101)
+  const seen = (await fresh()).json.items.find((t) => t.id === a); assert.equal(seen.approval_state, 'waiting', 'complete by a retired product: shown as waiting'); assert.equal(seen.can_approve, true)
+  assert.equal((await w.get('/tasks/' + a)).json.approval.state, 'waiting'); assert.equal((await w.close(a, 'issuer')).status, 409, 'the hand close follows the waiting rule')
+  const done = await approve(w, a); assert.equal(done.status, 200, JSON.stringify(done.json)); assert.equal(approvalOf(w, a), 'approved'); assert.equal(status(w, a), 'closed')
+  // a product comes back while the task waits
+  const b = (await w.issue([102, 103])).json.item.id; retire(103); await sleep(4)
+  assert.equal((await w.count([102], { task: b, who: 'checker' })).status, 201); assert.equal(approvalOf(w, b), 'waiting')
+  reactivate(103); const rev = w.row('SELECT revision FROM inventory_check_sessions WHERE id=?', b).revision
+  const refused = await approve(w, b); assert.equal(refused.status, 409, JSON.stringify(refused.json)); assert.equal(refused.json.code, 'inventory_check_task_incomplete')
+  assert.equal(status(w, b), 'open'); assert.equal(approvalOf(w, b), null, 'returned to open'); assert.equal(w.row('SELECT revision FROM inventory_check_sessions WHERE id=?', b).revision, rev + 1); assert.equal(closeEvents(w, b).length, 0)
+  w.app.clearCaches(); const back = (await w.get('/tasks/' + b)).json; assert.equal(back.approval.state, null); assert.equal(back.events[0].code, 'reopened')
+  await sleep(4); assert.equal((await w.count([{ productId: 103, countedQuantity: 0, seenQuantity: 0 }], { task: b, who: 'checker' })).status, 201); assert.equal(approvalOf(w, b), 'waiting'); assert.equal((await approve(w, b)).status, 200, 'counted again, it can be approved')
+}
+
 /** A task that waits for approval is closed by hand only by someone who could approve it now; that close is not an approval. */
 async function waitingHandClose(w) {
   const task = await waitingTask(w), canClose = async (id, who) => (await w.get('/tasks/' + id)).json.task.can_close
@@ -1346,7 +1369,7 @@ const SCENARIOS = {
   random: (w) => randomWorld(w, 20261118, 50),
   randomTwo: (w) => randomWorld(w, 20261119, 90),
   budget,
-  approveFlow, ownCount, takeBackWhileWaiting, boardViewOnly, closedPaging, taskDetails, sessionsTaskRows, numbersUnique, movedSince, racingIssues, waitingHandClose,
+  approveFlow, ownCount, takeBackWhileWaiting, boardViewOnly, closedPaging, taskDetails, sessionsTaskRows, numbersUnique, movedSince, racingIssues, waitingHandClose, completeness,
 }
 const WORLD = { issueFilterHeaderChildren: { summer: true }, issueFilterNothing: { summer: true }, issueFilters: { extraProducts: 310 }, budget: { extraProducts: 70 }, issueFilterFamilies: { families: 280 } }
 
@@ -1435,6 +1458,9 @@ async function main() {
     ['a hand close of a waiting task leaves it marked waiting', edit('lib/inventoryCheckSessions.ts', "approval_state=CASE WHEN @status='closed' THEN NULL ELSE approval_state END,", ''), ['waitingHandClose']],
     ['the hand close ignores the own-count rule', edit('lib/inventoryCheckSessions.ts', "  return !((await tasksCountedBy(db, { organization: actor.organization_id, actorId: actor.id, taskIds: [taskId] })).has(taskId) && await anotherTaskApproverExists(db, actor))", '  return true'), ['waitingHandClose', 'ownCount']],
     ['can_close ignores the waiting rule', edit('routes/inventoryChecks.ts', " && (row.approval_state !== 'waiting' || canApprove),", ','), ['waitingHandClose']],
+    ['approve does not check that nothing is left to count', edit('lib/inventoryCheckSessions.ts', 'if (state.countable === 0 || state.left > 0) {', 'if (false) {'), ['completeness']],
+    ['a task complete with no count is never shown as waiting', edit('lib/inventoryCheckTasks.ts', "row.status === 'open' && row.approval_state == null && row.total > 0 && row.done >= row.total ? { ...row, approval_state: 'waiting' } : row", 'row'), ['completeness']],
+    ['the resume answer leaves out the waiting tasks it returned to open', edit('lib/inventoryCheckSessions.ts', '[part.closed, part.waiting].flatMap', '[part.closed].flatMap'), ['takeBackWhileWaiting']],
   ]
   for (const [name, edits, targets] of MUTANTS) {
     for (const target of targets) {
