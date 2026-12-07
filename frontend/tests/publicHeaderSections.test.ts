@@ -43,4 +43,16 @@ runTest('D: the section lives in the address so reload, a shared link and Back l
   assert.match(page, /listView === 'list' \? 'my-list'/)
 })
 
+const tabs = read('../src/components/catalog/CatalogSecondaryTabs.tsx')
+
+runTest('E: the top About block is not a card and nothing white sits behind the picture or the logo', () => {
+  const top = tabs.slice(tabs.indexOf('data-portal-about-top="true"'), tabs.indexOf('data-portal-about-top="true"') + 160)
+  assert.doesNotMatch(top, /SURFACE|border|bg-|shadow/)
+  const hero = tabs.slice(tabs.indexOf('data-portal-about-top="true"'), tabs.indexOf('{previewConfig.businessTagline'))
+  assert.doesNotMatch(hero, /bg-white|border-white/)
+  const cover = tabs.slice(tabs.indexOf('function AboutCover'), tabs.indexOf('const ABOUT_STORY_TWO_COLUMN_FROM'))
+  assert.doesNotMatch(cover, /shape === 'tall' \? 'p-3/)
+  assert.match(cover, /roundCover \? '!rounded-full'/, 'a square cover is shown as its circle')
+})
+
 if (failed > 0) process.exit(1)
