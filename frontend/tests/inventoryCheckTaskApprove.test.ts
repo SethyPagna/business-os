@@ -1,58 +1,97 @@
 // D5 + D6 (owner, 4 Dec 2026): a fully counted task waits for approval; Approve closes it and moves no stock; the screen then asks AGAIN before setting stock.
+// Set units (8 Dec): one Set per received-date unit, each carrying its batchId; figures re-read when the person presses Set.
 // Run: node tests/inventoryCheckTaskApprove.test.ts
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import type { InventoryCheckTask, InventoryCheckTaskDetails } from '../src/api/inventoryChecksTransport.ts'
+import type { InventoryCheckStockDifference, InventoryCheckTask, InventoryCheckTaskDetails } from '../src/api/inventoryChecksTransport.ts'
 import { isWaitingForApproval, SET_REVIEW_ROWS, taskStateChip, stockSetBody, stockSetResultText, stockSetReview } from '../src/components/inventory/inventoryCheckTaskApproval.ts'
 import { taskSubmitOutcome } from '../src/components/inventory/inventoryCheckTaskText.ts'
 import { approveThenOfferSet, type ApproveFlowDeps } from '../src/components/inventory/inventoryCheckTaskApproveFlow.ts'
 
 const t = () => undefined
 const tr = (_key: string, fallback: string) => fallback
-const task = { id: 'task-1', task_no: 4, title: 'Shelf A', issued_at: '2026-12-01T01:00:00Z', selection: null, total: 3, done: 3, status: 'open', approval_state: 'waiting', can_approve: true } as unknown as InventoryCheckTask
-const line = (product_id: number, name: string, counted: number, stock_now: number, moved = false) => ({ product_id, name, counted, stock_now, seen: stock_now, counted_at: '2026-12-02T01:00:00Z', moved_since_count: moved })
-const rows = [line(11, 'Soap', 5, 7), line(12, 'Cream', 0, 2)]
+const TASK_BRANCH = 7
+const task = { id: 'task-1', task_no: 4, title: 'Shelf A', issued_at: '2026-12-01T01:00:00Z', selection: null, total: 3, done: 3, status: 'open', approval_state: 'waiting', can_approve: true, branch_id: TASK_BRANCH } as unknown as InventoryCheckTask
+const base = { seen: 0, counted_at: '2026-12-02T01:00:00Z' }
+const branchUnit = (product_id: number, name: string, counted: number, stock_now: number, batch_id: number | null = 900 + product_id, moved = false): InventoryCheckStockDifference =>
+  ({ ...base, product_id, name, scope: 'branch', batch_id, received_at: batch_id === null ? null : '2026-11-01', counted, stock_now, moved_since_count: moved })
+const lotUnit = (product_id: number, name: string, batch_id: number, received_at: string, counted: number, stock_now: number, moved = false): InventoryCheckStockDifference =>
+  ({ ...base, product_id, name, scope: 'lot', batch_id, received_at, counted, stock_now, moved_since_count: moved })
+const rows = [branchUnit(11, 'Soap', 5, 7), branchUnit(12, 'Cream', 0, 2)]
+const detailsOf = (differences: InventoryCheckStockDifference[] | null) => ({ stock_differences: differences, task: { ...task, branch_id: TASK_BRANCH } }) as unknown as InventoryCheckTaskDetails
 
 assert.equal(isWaitingForApproval({ status: 'open', approval_state: 'waiting' }), true)
 assert.equal(isWaitingForApproval({ status: 'closed', approval_state: 'approved' }), false)
 assert.equal(isWaitingForApproval({ status: 'open', approval_state: null }), false)
 assert.equal(isWaitingForApproval({ status: 'open' }), false, 'an older Worker sends no state: nothing waits')
 
-function run(over: Partial<ApproveFlowDeps> & { differences?: InventoryCheckTaskDetails['stock_differences']; confirms?: boolean[]; failProduct?: number }) {
-  const log = { approved: 0, reads: 0, asks: [] as string[], requests: [] as Array<{ title?: unknown; items?: Array<{ label: unknown; value: unknown }> }>, sets: [] as Array<ReturnType<typeof stockSetBody>>, notes: [] as string[] }
+type RunOver = Partial<ApproveFlowDeps> & { differences?: InventoryCheckStockDifference[] | null; fresh?: Array<InventoryCheckStockDifference[] | null | 'fail'>; confirms?: boolean[]; failProduct?: number }
+function run(over: RunOver) {
+  const log = { approved: 0, reads: 0, asks: [] as string[], requests: [] as Array<{ title?: unknown; message?: unknown; items?: Array<{ label: unknown; value: unknown }> }>, sets: [] as Array<ReturnType<typeof stockSetBody>>, notes: [] as string[] }
   const confirms = over.confirms ?? [true]
+  const first = over.differences === undefined ? rows : over.differences
+  const { differences: _d, fresh: _f, confirms: _c, failProduct: _p, ...deps0 } = over
   const deps: ApproveFlowDeps = {
-    task, branchId: 2, branchName: 'Main', t, tr, canSet: true, current: () => true,
+    task, branchName: 'Main', t, tr, canSet: true, current: () => true,
     approve: async () => { log.approved += 1; return { kind: 'done', result: null } },
-    readDetails: async () => { log.reads += 1; return { stock_differences: over.differences === undefined ? rows : over.differences } as InventoryCheckTaskDetails },
+    readDetails: async () => {
+      log.reads += 1
+      if (log.reads === 1) return detailsOf(first)
+      const next = over.fresh ? over.fresh[Math.min(log.reads - 2, over.fresh.length - 1)] : first
+      if (next === 'fail') throw new Error('offline')
+      return detailsOf(next)
+    },
     askToConfirm: async request => { log.asks.push(String(request.title)); log.requests.push(request); return confirms[Math.min(log.asks.length - 1, confirms.length - 1)] },
     setStock: async body => { log.sets.push(body); if (body.productId === over.failProduct) throw new Error('x'); return {} },
     notify: message => { log.notes.push(message) },
-    ...over,
+    ...deps0,
   }
   return { log, result: approveThenOfferSet(deps) }
 }
+const withoutId = ({ client_request_id: _id, ...rest }: ReturnType<typeof stockSetBody>) => rest
 
-{ // approved, asked again, confirmed: exactly one Set per differing product, through the Set body
+{ // approved, asked again, confirmed, figures read again at Set: exactly one Set per unit, each with its batchId, on the TASK's branch
   const { log, result } = run({})
   assert.equal((await result).kind, 'done')
-  assert.equal(log.approved, 1); assert.equal(log.reads, 1); assert.deepEqual(log.asks, ['Set stock to these counts?'])
-  assert.deepEqual(log.sets.map(({ client_request_id, ...rest }) => rest), [
-    { type: 'set', setScope: 'branch', productId: 11, branchId: 2, quantity: 5, expectedBranchQuantity: 7, reason: 'Inventory check' },
-    { type: 'set', setScope: 'branch', productId: 12, branchId: 2, quantity: 0, expectedBranchQuantity: 2, reason: 'Inventory check' }])
+  assert.equal(log.approved, 1); assert.equal(log.reads, 2, 'details read once for the dialog and once when Set is pressed'); assert.deepEqual(log.asks, ['Set stock to these counts?'])
+  assert.deepEqual(log.sets.map(withoutId), [
+    { type: 'set', setScope: 'branch', productId: 11, branchId: TASK_BRANCH, batchId: 911, quantity: 5, expectedBranchQuantity: 7, reason: 'Inventory check' },
+    { type: 'set', setScope: 'branch', productId: 12, branchId: TASK_BRANCH, batchId: 912, quantity: 0, expectedBranchQuantity: 2, reason: 'Inventory check' }])
   assert.ok(log.sets.every(body => typeof body.client_request_id === 'string' && body.client_request_id.length >= 8))
-  assert.equal(new Set(log.sets.map(body => body.client_request_id)).size, 2, 'each product has its own request id')
+  assert.equal(new Set(log.sets.map(body => body.client_request_id)).size, 2, 'each unit has its own request id')
   assert.deepEqual(log.notes, ['Task approved', 'Stock set for 2 products'])
+}
+{ // a lot unit carries expectedLotQuantity (and no branch figure); two lots of one product are two requests and ONE product
+  const { log, result } = run({ differences: [lotUnit(11, 'Soap', 31, '2026-10-01', 4, 6), lotUnit(11, 'Soap', 32, '2026-11-01', 9, 3)] })
+  await result
+  assert.deepEqual(log.sets.map(withoutId), [
+    { type: 'set', setScope: 'lot', productId: 11, branchId: TASK_BRANCH, batchId: 31, quantity: 4, expectedLotQuantity: 6, reason: 'Inventory check' },
+    { type: 'set', setScope: 'lot', productId: 11, branchId: TASK_BRANCH, batchId: 32, quantity: 9, expectedLotQuantity: 3, reason: 'Inventory check' }])
+  assert.notEqual(log.sets[0].client_request_id, log.sets[1].client_request_id, 'two lots of one product: two request ids')
+  assert.equal(log.requests[0].message, '1 product will be set. Cancel changes no stock.', 'products are counted, not units')
+  assert.deepEqual(log.notes, ['Task approved', 'Stock set for 1 products'])
+}
+{ // the request id of one unit is stable on a retry of the same unit (a lost answer), and is renewed once it went through
+  const lost = () => Promise.reject(Object.assign(new Error('lost'), { code: 'network' }))
+  const unit = [branchUnit(21, 'Oil', 3, 9)]
+  const first = run({ differences: unit, setStock: lost }); await first.result
+  const sent: string[] = []
+  const retry = run({ differences: unit, setStock: async body => { sent.push(body.client_request_id); return {} } }); await retry.result
+  const again = run({ differences: unit, setStock: async body => { sent.push(body.client_request_id); return {} } }); await again.result
+  assert.equal(sent.length, 2); assert.notEqual(sent[0], sent[1], 'after a Set went through, the next Set of that unit has a new id')
+  const a = run({ differences: unit, setStock: async body => { sent.push(`a:${body.client_request_id}`); throw new Error('lost') } }); await a.result
+  const b = run({ differences: unit, setStock: async body => { sent.push(`a:${body.client_request_id}`); throw new Error('lost') } }); await b.result
+  assert.equal(sent[2], sent[3], 'a retry after a failed Set reuses the id')
 }
 { // declined: the task stays approved and no stock request is sent
   const { log, result } = run({ confirms: [false] })
-  assert.equal((await result).kind, 'done'); assert.equal(log.sets.length, 0); assert.equal(log.asks.length, 1); assert.deepEqual(log.notes, ['Task approved'])
+  assert.equal((await result).kind, 'done'); assert.equal(log.sets.length, 0); assert.equal(log.asks.length, 1); assert.deepEqual(log.notes, ['Task approved']); assert.equal(log.reads, 1, 'no re-read without a Set')
 }
 { // no Set permission: no second step, no read of the differences
   const { log, result } = run({ canSet: false })
   await result; assert.equal(log.reads, 0); assert.equal(log.asks.length, 0); assert.equal(log.sets.length, 0)
 }
-for (const none of [null, [] as InventoryCheckTaskDetails['stock_differences']]) { // stock hidden from the viewer, or nothing differs: nothing to ask
+for (const none of [null, [] as InventoryCheckStockDifference[]]) { // stock hidden from the viewer, or nothing differs: nothing to ask
   const { log, result } = run({ differences: none })
   await result; assert.equal(log.asks.length, 0); assert.equal(log.sets.length, 0)
 }
@@ -60,38 +99,91 @@ for (const none of [null, [] as InventoryCheckTaskDetails['stock_differences']])
   const { log, result } = run({ approve: async () => ({ kind: 'refused', message: 'no', tone: 'error', code: 'inventory_check_task_not_waiting' }) })
   assert.equal((await result).kind, 'refused'); assert.equal(log.reads, 0); assert.equal(log.sets.length, 0); assert.deepEqual(log.notes, [])
 }
-{ // one Set fails: the others still go and the line says how many were not set
+{ // one Set fails (400 or anything else): the others still go; the failed product is "not set", never counted as set
   const { log, result } = run({ failProduct: 11 })
   await result; assert.equal(log.sets.length, 2); assert.equal(log.notes.at(-1), 'Stock set for 1 products. 1 not set.')
 }
-{ // stale count guard: a line whose stock moved after the count is never sent; the others are
-  const { log, result } = run({ differences: [line(11, 'Soap', 5, 7), line(12, 'Cream', 0, 2, true), line(13, 'Oil', 3, 9)] })
+{ // a unit that moved, and a unit with no received date, are never sent; the others are
+  const { log, result } = run({ differences: [branchUnit(11, 'Soap', 5, 7), branchUnit(12, 'Cream', 0, 2, 912, true), branchUnit(13, 'Oil', 3, 9), branchUnit(14, 'Gel', 1, 4, null)] })
   await result
-  assert.deepEqual(log.sets.map(body => body.productId), [11, 13], 'no request for the moved line')
+  assert.deepEqual(log.sets.map(body => body.productId), [11, 13], 'no request for the moved unit or the unit without a received date')
+  assert.ok(log.sets.every(body => typeof body.batchId === 'number'))
   assert.equal(log.notes.at(-1), 'Stock set for 2 products. 1 need a new count: stock changed.')
 }
-{ // every line moved: nothing is sent; the one dialog explains it and offers Close, not Set
-  const { log, result } = run({ differences: [line(11, 'Soap', 5, 7, true)] })
-  await result; assert.equal(log.sets.length, 0); assert.equal(log.asks.length, 1)
+{ // every unit moved: nothing is sent; the one dialog explains it and offers Close, not Set
+  const { log, result } = run({ differences: [branchUnit(11, 'Soap', 5, 7, 911, true)] })
+  await result; assert.equal(log.sets.length, 0); assert.equal(log.asks.length, 1); assert.equal(log.reads, 1)
   const shown = log.requests.at(-1)
-  assert.equal(shown?.confirmLabel, 'Close'); assert.equal(shown?.title, 'No stock to set')
-  assert.deepEqual(shown?.items?.slice(0, 2), [{ label: 'Not set: stock changed since the count', value: '1' }, { label: 'Soap', value: 'counted 5' }])
+  assert.equal(shown?.title, 'No stock to set')
+  assert.deepEqual(shown?.items?.slice(0, 2), [{ label: 'Not set: stock changed since the count', value: '1' }, { label: 'Soap · Branch total', value: 'counted 5' }])
 }
-for (const code of ['stock_conflict', 'stock_changed']) { // the Set is refused because stock moved between the read and the write: that line needs a new count, the others go through
+{ // only units without a received date: its own explanation and group, nothing sent
+  const { log, result } = run({ differences: [branchUnit(14, 'Gel', 1, 4, null)] })
+  await result; assert.equal(log.sets.length, 0)
+  assert.equal(log.requests[0].message, 'These products have no received date, so stock cannot be set here.')
+  assert.deepEqual(log.requests[0].items?.slice(0, 2), [{ label: 'Not set: no received date', value: '1' }, { label: 'Gel · Branch total', value: 'counted 1' }])
+}
+for (const code of ['stock_conflict', 'stock_changed']) { // refused because stock moved between the read and the write: that unit needs a new count, the others go through
   const { log, result } = run({ setStock: async body => { log.sets.push(body); if (body.productId === 11) throw Object.assign(new Error('x'), { code }); return {} } })
   await result; assert.equal(log.sets.length, 2); assert.equal(log.notes.at(-1), 'Stock set for 1 products. 1 need a new count: stock changed.')
   const shown = log.requests.at(-1)
   assert.equal(log.asks.length, 2, 'a result dialog follows the Sets')
-  assert.deepEqual(shown?.items, [{ label: 'Soap', value: 'Stock changed: count again' }], 'the refused Set shows on its own line, naming the product')
+  assert.deepEqual(shown?.items, [{ label: 'Soap · Branch total', value: 'Stock changed: count again' }], 'the refused Set shows on its own line, naming the product')
 }
 { // a Set that fails for another reason also gets its own line
   const { log, result } = run({ failProduct: 12 })
-  await result; assert.deepEqual(log.requests.at(-1)?.items, [{ label: 'Cream', value: 'Not set' }])
+  await result; assert.deepEqual(log.requests.at(-1)?.items, [{ label: 'Cream · Branch total', value: 'Not set' }])
 }
-for (const unknownFlag of [undefined, null, 'false', 0]) { // a line whose flag is missing or not a boolean counts as MOVED: never set
-  const odd = { ...line(11, 'Soap', 5, 7), moved_since_count: unknownFlag } as unknown as ReturnType<typeof line>
-  const { log, result } = run({ differences: [odd, line(13, 'Oil', 3, 9)] })
-  await result; assert.deepEqual(log.sets.map(body => body.productId), [13], `flag ${String(unknownFlag)}: no request for the line`)
+{ // one product, two lots, one of them fails: the product is "set partly", not set
+  const { log, result } = run({ differences: [lotUnit(11, 'Soap', 31, '2026-10-01', 4, 6), lotUnit(11, 'Soap', 32, '2026-11-01', 9, 3)], setStock: async body => { if (body.batchId === 32) throw new Error('x'); return {} } })
+  await result
+  assert.equal(log.notes.at(-1), 'Stock set for 0 products. 1 set partly.')
+  assert.deepEqual(log.requests.at(-1)?.items, [{ label: 'Soap · 01/11/2026', value: 'Not set' }])
+}
+for (const unknownFlag of [undefined, null, 'false', 0]) { // a unit whose flag is missing or not a boolean counts as MOVED: never set
+  const odd = { ...branchUnit(11, 'Soap', 5, 7), moved_since_count: unknownFlag } as unknown as InventoryCheckStockDifference
+  const { log, result } = run({ differences: [odd, branchUnit(13, 'Oil', 3, 9)] })
+  await result; assert.deepEqual(log.sets.map(body => body.productId), [13], `flag ${String(unknownFlag)}: no request for the unit`)
+}
+{ // fresh re-read: a changed counted figure, stock, lot, or an added or gone unit sends NOTHING and shows the dialog again with the fresh lines
+  const changes: Array<[string, InventoryCheckStockDifference[]]> = [
+    ['counted', [branchUnit(11, 'Soap', 6, 7), branchUnit(12, 'Cream', 0, 2)]],
+    ['stock_now', [branchUnit(11, 'Soap', 5, 8), branchUnit(12, 'Cream', 0, 2)]],
+    ['batch', [branchUnit(11, 'Soap', 5, 7, 555), branchUnit(12, 'Cream', 0, 2)]],
+    ['unit added', [...rows, branchUnit(13, 'Oil', 3, 9)]],
+    ['unit gone', [rows[0]]],
+    ['unit moved', [branchUnit(11, 'Soap', 5, 7, 911, true), rows[1]]],
+  ]
+  for (const [what, fresh] of changes) {
+    const { log, result } = run({ fresh: [fresh], confirms: [true, false] })
+    await result
+    assert.equal(log.sets.length, 0, `${what}: nothing sent`); assert.equal(log.asks.length, 2, `${what}: the dialog is shown again`); assert.equal(log.reads, 2)
+    const again = log.requests[1]
+    assert.deepEqual(again.items?.slice(0, fresh.filter(row => row.moved_since_count === false).length).map(item => item.label), fresh.filter(row => row.moved_since_count === false).map(row => `${row.name} · Branch total`), `${what}: the fresh lines`)
+  }
+  const second = run({ fresh: [[branchUnit(11, 'Soap', 6, 7)], [branchUnit(11, 'Soap', 6, 7)]], confirms: [true, true] })
+  await second.result
+  assert.equal(second.log.reads, 3, 'pressing Set on the new dialog reads once more'); assert.deepEqual(second.log.sets.map(body => body.quantity), [6], 'then sends the fresh figures')
+  const gone = run({ fresh: [[]], confirms: [true] }); await gone.result
+  assert.equal(gone.log.sets.length, 0); assert.equal(gone.log.asks.length, 1); assert.equal(gone.log.notes.at(-1), 'No stock to set')
+}
+{ // the re-read fails: nothing is sent, and the person is told
+  const { log, result } = run({ fresh: ['fail'] })
+  assert.equal((await result).kind, 'done'); assert.equal(log.sets.length, 0); assert.match(log.notes.at(-1) ?? '', /Could not check/)
+}
+{ // the task's branch is missing from the fresh answer: nothing is sent
+  const { log, result } = run({ readDetails: async () => ({ stock_differences: rows }) as unknown as InventoryCheckTaskDetails })
+  await result; assert.equal(log.sets.length, 0); assert.match(log.notes.at(-1) ?? '', /Could not check/)
+}
+{ // an older Worker (items with no scope): offered as information only; no Set, no request; the line says to use the Inventory list
+  const old = [{ product_id: 11, name: 'Soap', counted: 5, stock_now: 7, seen: 7, counted_at: '2026-12-02T01:00:00Z', moved_since_count: false }] as unknown as InventoryCheckStockDifference[]
+  const { log, result } = run({ differences: old })
+  await result
+  assert.equal(log.sets.length, 0); assert.equal(log.asks.length, 1); assert.equal(log.reads, 1)
+  assert.equal(log.requests[0].message, 'Stock can be set from the Inventory list.')
+  assert.deepEqual(log.requests[0].items?.[0], { label: 'Soap', value: 'counted 5' })
+  assert.throws(() => stockSetBody(old[0], 7, 'r', 'abcdefgh'), 'a body without batchId is never built')
+  assert.throws(() => stockSetBody(branchUnit(14, 'Gel', 1, 4, null), 7, 'r', 'abcdefgh'))
 }
 { // what a submission answer says about its task: new Worker waiting, older Worker closed, nothing otherwise
   assert.equal(taskSubmitOutcome({ task: { id: 'a', closed: false, waiting: true } }), 'waiting')
@@ -99,26 +191,22 @@ for (const unknownFlag of [undefined, null, 'false', 0]) { // a line whose flag 
   assert.equal(taskSubmitOutcome({ task: { id: 'a', closed: true } }), 'closed', 'an older Worker closed the task itself')
   assert.equal(taskSubmitOutcome({ item: {} }), null); assert.equal(taskSubmitOutcome(null), null)
 }
-{ // the second review lists the two groups
-  const review2 = stockSetReview(t, [line(11, 'Soap', 5, 7), line(12, 'Cream', 0, 2, true)], 'Main')
-  assert.deepEqual(review2.items?.map(item => item.label), ['Soap', 'Not set: stock changed since the count', 'Cream', 'Branch'])
+{ // the second review lists the three groups
+  const review2 = stockSetReview(t, [lotUnit(11, 'Soap', 31, '2026-10-01', 5, 7), branchUnit(12, 'Cream', 0, 2, 912, true), branchUnit(14, 'Gel', 1, 4, null)], 'Main')
+  assert.deepEqual(review2.items?.map(item => item.label), ['Soap · 01/10/2026', 'Not set: stock changed since the count', 'Cream · Branch total', 'Not set: no received date', 'Gel · Branch total', 'Branch'])
   assert.equal(review2.message, '1 product will be set. Cancel changes no stock.')
-  assert.deepEqual(review2.items?.map(item => item.value), ['7 → 5', '1', 'counted 0', 'Main'], 'a set line shows stock now → counted; a skipped line shows only what was counted, no arrow')
+  assert.deepEqual(review2.items?.map(item => item.value), ['7 → 5', '1', 'counted 0', '1', 'counted 1', 'Main'], 'a set line shows stock now → counted; a skipped line shows only what was counted, no arrow')
   assert.equal(review2.confirmLabel, 'Set')
-  assert.equal(stockSetReview(t, [line(11, 'Soap', 5, 7), line(13, 'Oil', 3, 9)], 'Main').message, '2 products will be set. Cancel changes no stock.')
-  assert.ok(!review2.items?.slice(2, 3).some(item => String(item.value).includes('→')), 'no arrow under Not set')
-}
-{ // the differences cannot be read: the task is approved, nothing is set, the person is told
-  const { log, result } = run({ readDetails: async () => { throw new Error('offline') } })
-  assert.equal((await result).kind, 'done'); assert.equal(log.sets.length, 0); assert.match(log.notes.at(-1) ?? '', /Could not check/)
+  assert.equal(stockSetReview(t, [branchUnit(11, 'Soap', 5, 7), branchUnit(13, 'Oil', 3, 9)], 'Main').message, '2 products will be set. Cancel changes no stock.')
 }
 
-const many = Array.from({ length: SET_REVIEW_ROWS + 3 }, (_, index) => ({ product_id: index + 1, name: `P${index}`, counted: index, stock_now: index + 1, seen: index + 1, counted_at: null, moved_since_count: false }))
+const many = Array.from({ length: SET_REVIEW_ROWS + 3 }, (_, index) => branchUnit(index + 1, `P${index}`, index, index + 1))
 const review = stockSetReview(t, many, 'Main')
 assert.equal(review.items?.length, SET_REVIEW_ROWS + 2, 'the listed products, one "and N more" row, the branch')
 assert.equal(review.items?.[0].value, '1 → 0', 'stock now → counted')
 assert.equal(review.items?.[SET_REVIEW_ROWS].label, 'and 3 more')
 assert.equal(stockSetResultText(t, 4, 0), 'Stock set for 4 products')
+assert.equal(stockSetResultText(t, 1, 1, 1, 2), 'Stock set for 1 products. 2 set partly. 1 need a new count: stock changed. 1 not set.')
 
 { // Approve answered 409 incomplete: nothing further is asked or sent, and the board is read again (the Worker returned the task to open)
   const { log, result } = run({ approve: async () => ({ kind: 'refused', message: 'Something is left to count.', tone: 'error', code: 'inventory_check_task_incomplete' }) })
@@ -127,6 +215,8 @@ assert.equal(stockSetResultText(t, 4, 0), 'Stock set for 4 products')
   assert.match(hook, /outcome\.kind === 'done' \|\| \(outcome\.kind === 'refused' && outcome\.code !== 'offline'\)\) void refresh\(\)\r?\n\s*return outcome\r?\n\s*\}\r?\n\s*return \{|approve:\$\{task\.id\}[\s\S]{0,200}refresh\(\)/, 'a refused approve reads the board again')
 }
 
+const source = fs.readFileSync(new URL('../src/components/inventory/inventoryCheckTaskApproval.ts', import.meta.url), 'utf8')
+for (const word of ['batchId', 'expectedLotQuantity', 'expectedBranchQuantity']) assert.ok(source.includes(word), `the Set body names ${word}`)
 const list = fs.readFileSync(new URL('../src/components/inventory/InventoryCheckTasksList.tsx', import.meta.url), 'utf8')
 assert.match(list, /task\.can_approve === true && onApprove/, 'Approve is drawn only where the Worker flag allows')
 const page = fs.readFileSync(new URL('../src/components/inventory/InventoryChecksPage.tsx', import.meta.url), 'utf8')

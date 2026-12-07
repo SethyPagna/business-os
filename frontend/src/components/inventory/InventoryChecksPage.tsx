@@ -1340,7 +1340,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   async function approveTask(task: InventoryCheckTask) {
     if (!current()) return
     setWriteError('')
-    const outcome = await approveThenOfferSet({ task, branchId: Number(branchId), branchName, t, tr, approve: tasks.approve, readDetails: readInventoryCheckTaskDetails, askToConfirm, setStock: body => adjustStock(body), canSet: canWriteToServer && rights.can('inventory', 'adjust'), notify, current })
+    const outcome = await approveThenOfferSet({ task, branchName, t, tr, approve: tasks.approve, readDetails: readInventoryCheckTaskDetails, askToConfirm, setStock: body => adjustStock(body), canSet: canWriteToServer && rights.can('inventory', 'adjust'), notify, current })
     if (current() && (outcome.kind === 'refused' || outcome.kind === 'unknown')) toastOrError(outcome)
   }
   const openTasks = tasks.board?.items.filter(item => item.status === 'open').length ?? 0
