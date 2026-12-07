@@ -107,9 +107,11 @@ await browser.run('PASS count tasks layout: board rows 2 lines on a phone / 1 fr
     assert.equal(await browser.evaluate<number>(`document.querySelectorAll('[data-inventory-check-task]').length`), 3, `${where}: three tasks`)
     const rows = await browser.evaluate<Array<{ id: string; lines: number; wraps: string[]; height: number }>>(`(() => { const lines = ${linesOf}; return [...document.querySelectorAll('[data-inventory-check-task] [data-task-open]')].map(row => ({ id: row.parentElement.getAttribute('data-inventory-check-task'), ...lines(row), height: row.getBoundingClientRect().height })) })()`)
     for (const row of rows) {
-      assert.equal(row.lines, phone ? 2 : 1, `${where}: task ${row.id} is ${phone ? 2 : 1} line(s) (${JSON.stringify(row)})`)
+      // owner-approved 4 Dec: below xl the row may wrap, so a phone row is two or three lines (title, actions, then the facts line); from xl it stays one
+      if (phone) assert.ok(row.lines >= 2 && row.lines <= 3, `${where}: task ${row.id} is 2 or 3 lines (${JSON.stringify(row)})`)
+      else assert.equal(row.lines, 1, `${where}: task ${row.id} is 1 line (${JSON.stringify(row)})`)
       assert.deepEqual(row.wraps, [], `${where}: task ${row.id}: no cell wraps inside itself`)
-      assert.ok(row.height >= min - 0.5, `${where}: task ${row.id} is a ${min}px target (${row.height})`)
+      assert.ok(row.height >= min - 0.5,`${where}: task ${row.id} is a ${min}px target (${row.height})`)
     }
     await tapTargets(`${where} board`, '[data-inventory-check-tasks] button, [data-inventory-check-tasks-header] button', min)
     assert.ok(await browser.evaluate<boolean>(`document.querySelector('[data-inventory-check-task="t1"] [data-task-action="pickup"]') !== null`), `${where}: Pick up on the free task`)
@@ -200,7 +202,7 @@ await browser.run('PASS count tasks layout: board rows 2 lines on a phone / 1 fr
   assert.deepEqual(failures, [], 'every layout check held')
 })
 
-/** Ten minutes of virtual browser time (the timers really run) with the board shown: the request log must not grow. */
+/** Ten minutes of virtual browser time (the timers really run) with the board shown: only the board's own 30 s re-read may grow the request log. */
 async function idleTenMinutes(page: ResolveBrowser) {
   const before = await page.evaluate<string[]>(`window.__calls.slice()`)
   assert.ok(before.some(call => call.includes('/api/inventory-checks/tasks')), 'the board was read once when it opened')
@@ -210,5 +212,9 @@ async function idleTenMinutes(page: ResolveBrowser) {
   assert.ok(waited)
   await page.send('Emulation.setVirtualTimePolicy', { policy: 'advance' })
   const after = await page.evaluate<string[]>(`window.__calls.slice()`)
-  assert.deepEqual(after, before, 'ten minutes idle on the board: zero requests')
+  // owner rule 4 Dec: the visible board re-reads itself every 30 s (20 reads in ten minutes) and nothing else is asked
+  const added = after.slice(before.length)
+  assert.deepEqual(after.slice(0, before.length), before, 'the earlier requests are untouched')
+  assert.ok(added.every(call => call.includes('/api/inventory-checks/tasks')), `ten minutes idle on the board ask only for the board (${[...new Set(added)].join(', ')})`)
+  assert.ok(added.length >= 18 && added.length <= 20, `one board read per 30 s while visible, ${added.length} in ten minutes`)
 }
