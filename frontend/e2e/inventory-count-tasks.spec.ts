@@ -443,6 +443,33 @@ test.describe('Count tasks', () => {
     })
   }
 
+  test('1280 px: the "counts on this device" chip sits inside the title cell and moves no column', async ({ browser }, testInfo) => {
+    const world = new World()
+    const { session, page } = await openAs(browser, testInfo, EMPLOYEE, world, 'employee', { viewport: { width: 1280, height: 900 } })
+    await openSection(page, 'tasks')
+    await taskRow(page).locator('[data-task-action="pickup"]').click()
+    await confirm(page, EN.inventory_check_task_pickup)
+    await expect(countInput(page, 11)).toBeVisible({ timeout: 30_000 })
+    const back = () => page.locator('[data-inventory-check-task-bar]').getByRole('button', { name: EN.back, exact: true }).click()
+    const columns = () => taskRow(page).evaluate(row => Object.fromEntries(['[data-task-progress]', '[data-task-picker]', '[data-task-issued]'].map(selector => [selector, row.querySelector(selector)?.getBoundingClientRect().left ?? null])))
+    await back()
+    await expect(taskRow(page)).toBeVisible()
+    await expect(taskRow(page).locator('[data-task-device-counts]'), 'no chip before anything is typed').toHaveCount(0)
+    const without = await columns()
+    await taskRow(page).locator('[data-task-open]').first().click()
+    await countInput(page, 11).fill(TYPED[11]); await countInput(page, 12).fill(TYPED[12])
+    await back()
+    const chip = taskRow(page).locator('[data-task-device-counts]')
+    await expect(chip).toBeVisible()
+    await expect(taskRow(page).locator('[data-task-name]').locator('[data-task-device-counts]'), 'the chip is inside the title cell').toHaveCount(1)
+    const withChip = await columns()
+    for (const [selector, left] of Object.entries(without)) expect(Math.abs((withChip[selector] ?? -1000) - (left ?? 1000)), `${selector} keeps its x with the chip`).toBeLessThanOrEqual(1)
+    const title = taskRow(page).locator('[data-task-name] span').first()
+    expect(await title.evaluate(node => node.getBoundingClientRect().width), 'the title keeps room beside the chip').toBeGreaterThan(80)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
+    await session.close()
+  })
+
   test('second review: set lines carry an arrow, skipped lines say counted N with no arrow; all moved leaves no Set button', async ({ browser }, testInfo) => {
     const world = new World()
     await employeeCounts(browser, testInfo, world)
