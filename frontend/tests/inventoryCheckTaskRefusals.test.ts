@@ -97,4 +97,5 @@ assert.deepEqual(taskScopeOf(new Set(), { query: ' ', filters: { brand: 'Dior', 
 assert.equal(taskScopeOf(new Set(), { query: '', filters: { brand: '', category: '' } }), null, 'nothing picked and no filter: nothing to issue')
 assert.equal(filterScopeText(t, 'serum', { brand: 'Dior' }), 'Search: serum · Brand: Dior')
 assert.equal(REFUSAL_MESSAGES.inventory_check_task_waiting?.key, 'inventory_check_error_task_waiting', 'Close by hand on a waiting task by someone who cannot approve it (409) says why in plain words')
+assert.equal(REFUSAL_MESSAGES.inventory_check_task_incomplete?.key, 'inventory_check_error_task_incomplete', 'Approve answered 409 incomplete (something is left to count) says so in plain words')
 console.log('inventoryCheckTaskRefusals passed: every task code the Worker raises says why in both packs, with figures where it has them')

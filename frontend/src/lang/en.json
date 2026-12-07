@@ -8385,6 +8385,7 @@
   "inventory_check_task_set_unread": "Could not check which stock differs. Set it from Inventory.",
   "inventory_check_task_done_closed": "All counted. The task is closed.",
   "inventory_check_task_done_waiting":"All counted. Waiting for approval.",
-  "inventory_check_error_task_waiting": "This task is waiting for approval. Only an approver can close it.",
+  "inventory_check_error_task_incomplete": "Something is left to count. The task is open again.",
+  "inventory_check_error_task_waiting":"This task is waiting for approval. Only an approver can close it.",
   "inventory_check_error_task_not_waiting":"This task is not waiting for approval. Reload and try again."
 }

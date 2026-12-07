@@ -61,6 +61,7 @@ export const REFUSAL_MESSAGES: Record<string, { key: string; fallback: string }>
   inventory_check_issue_required: { key: 'inventory_check_error_issue_required', fallback: 'You do not have permission to issue count tasks.' },
   inventory_check_tasks_required: { key: 'inventory_check_error_tasks_required', fallback: 'You do not have permission to pick up or count tasks.' },
   inventory_check_task_not_found: { key: 'inventory_check_error_task_not_found', fallback: 'This task no longer exists. Reload and try again.' },
+  inventory_check_task_incomplete: { key: 'inventory_check_error_task_incomplete', fallback: 'Something is left to count. The task is open again.' },
   inventory_check_task_waiting: { key: 'inventory_check_error_task_waiting', fallback: 'This task is waiting for approval. Only an approver can close it.' },
   inventory_check_task_not_waiting: { key: 'inventory_check_error_task_not_waiting', fallback: 'This task is not waiting for approval. Reload and try again.' },
   inventory_check_task_closed: { key: 'inventory_check_error_task_closed', fallback: 'This task is already closed.' },

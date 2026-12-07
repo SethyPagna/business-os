@@ -8384,7 +8384,8 @@
   "inventory_check_task_set_unread": "មិនអាចពិនិត្យថាស្តុកណាខុសគ្នាទេ។ សូមកំណត់ពីស្តុក។",
   "inventory_check_task_done_closed": "បានរាប់ទាំងអស់។ កិច្ចការត្រូវបានបិទ។",
   "inventory_check_task_done_waiting":"បានរាប់ទាំងអស់។ រង់ចាំការអនុម័ត។",
-  "inventory_check_error_task_waiting": "កិច្ចការនេះកំពុងរង់ចាំការអនុម័ត។ មានតែអ្នកអនុម័តទេដែលអាចបិទវាបាន។",
+  "inventory_check_error_task_incomplete": "នៅមានផលិតផលត្រូវរាប់។ កិច្ចការត្រូវបានបើកឡើងវិញ។",
+  "inventory_check_error_task_waiting":"កិច្ចការនេះកំពុងរង់ចាំការអនុម័ត។ មានតែអ្នកអនុម័តទេដែលអាចបិទវាបាន។",
   "inventory_check_error_task_not_waiting":"កិច្ចការនេះមិនកំពុងរង់ចាំការអនុម័តទេ។ សូមផ្ទុកឡើងវិញ។",
   "inventory_check_sales_failed":"មិនអាចផ្ទុកតួលេខលក់បានទេ។"
 }

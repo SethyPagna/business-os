@@ -112,6 +112,13 @@ assert.equal(review.items?.[1].value, '1 → 0', 'stock now → counted')
 assert.equal(review.items?.[SET_REVIEW_ROWS + 1].label, 'and 3 more')
 assert.equal(stockSetResultText(t, 4, 0), 'Stock set for 4 products')
 
+{ // Approve answered 409 incomplete: nothing further is asked or sent, and the board is read again (the Worker returned the task to open)
+  const { log, result } = run({ approve: async () => ({ kind: 'refused', message: 'Something is left to count.', tone: 'error', code: 'inventory_check_task_incomplete' }) })
+  assert.equal((await result).kind, 'refused'); assert.equal(log.reads, 0); assert.equal(log.sets.length, 0); assert.equal(log.asks.length, 0)
+  const hook = fs.readFileSync(new URL('../src/components/inventory/useInventoryCheckTasks.ts', import.meta.url), 'utf8')
+  assert.match(hook, /outcome\.kind === 'done' \|\| \(outcome\.kind === 'refused' && outcome\.code !== 'offline'\)\) void refresh\(\)\r?\n\s*return outcome\r?\n\s*\}\r?\n\s*return \{|approve:\$\{task\.id\}[\s\S]{0,200}refresh\(\)/, 'a refused approve reads the board again')
+}
+
 const list = fs.readFileSync(new URL('../src/components/inventory/InventoryCheckTasksList.tsx', import.meta.url), 'utf8')
 assert.match(list, /task\.can_approve === true && onApprove/, 'Approve is drawn only where the Worker flag allows')
 const page = fs.readFileSync(new URL('../src/components/inventory/InventoryChecksPage.tsx', import.meta.url), 'utf8')
