@@ -34,7 +34,7 @@ function kit(sourceEdits = {}) {
     close: async (id, expectedRevision, who = 'emp1') => { await sleep(4); return ic(who, 'PATCH', `/sessions/${id}`, { expectedRevision, requestId: w.rid('c'), action: 'close' }) },
     board: async (who = 'admin', branch = 1) => (await ic(who, 'GET', `/tasks?branchId=${branch}`)).json,
     task: async (id, who = 'admin') => (await kitObj.board(who)).items.find((item) => item.id === id),
-    status: (id) => w.row('SELECT CASE WHEN status='open' AND approval_state='waiting' THEN 'waiting' ELSE status END AS status,revision,closed_at FROM inventory_check_sessions WHERE id=?', id),
+    status: (id) => w.row("SELECT CASE WHEN status='open' AND approval_state='waiting' THEN 'waiting' ELSE status END AS status,revision,closed_at FROM inventory_check_sessions WHERE id=?", id),
     events: (id) => w.rows("SELECT action,request_id,actor_id,before_json,after_json FROM inventory_check_events WHERE session_id=? ORDER BY id", id),
     reopens: (id) => w.rows("SELECT * FROM inventory_check_events WHERE session_id=? AND action='resume' AND request_id LIKE '%-task-reopened-%'", id),
     deactivate: async (product) => { w.raw.exec('PRAGMA foreign_keys=OFF'); w.stockWrite(() => { w.raw.prepare('UPDATE branch_stock SET quantity=0 WHERE product_id=?').run([product]); w.raw.prepare('UPDATE products SET stock_quantity=0 WHERE id=?').run([product]); w.raw.prepare('UPDATE products SET is_active=0 WHERE id=?').run([product]) }); w.raw.exec('PRAGMA foreign_keys=ON'); await w.bumpProducts() },
@@ -79,7 +79,7 @@ async function twoTasksOneCount(k) {
   for (const id of [t1, t2]) { assert.equal(shown(id).status, 'open'); assert.equal(shown(id).reopened.reason, 'count_reopened'); assert.equal(typeof shown(id).reopened.at, 'string'); assert.equal(shown(id).reopened.by, 'u91', 'by is the username of whoever took the count back, never a session id') }
   assert.equal('reopened' in shown(tOther), false)
   // a viewer who may not see staff identity sees the reopen without a name
-  const plain = (await k.board('emp2')).items.find((item) => item.id === t1); assert.equal(plain.reopened.reason, 'count_reopened'); assert.equal('by' in plain.reopened, false)
+  const plain = (await k.board('emp2')).items.find((item) => item.id === t1); assert.equal(plain.reopened.reason, 'count_reopened'); assert.equal(plain.reopened.by, 'u91', 'owner 4 Dec: names go to every viewer of the board')
   // it closes again (the same session closed again), and the closed row carries no reopen
   const again = await k.close(x.id, 2); assert.equal(again.status, 200); sameSet(again.json.closedTasks || [], [t1, t2])
   assert.equal('reopened' in (await k.task(t1)), false)
@@ -153,6 +153,9 @@ async function otherBranchAndOrg(k) {
 /** E7 + M12 + M15: a reopen is never refused for the cap, and the board shows every open task. */
 async function overTheCap(k) {
   const t = await k.issue([100]); const x = await k.count([100]); assert.deepEqual(x.closed.closedTasks, [t])
+  // a task the OLD automatic rule closed (stored rows of before 4 Dec): the only task that can still reopen to a plain open one and add to the open count
+  const now = new Date().toISOString(); k.w.raw.prepare("UPDATE inventory_check_sessions SET status='closed',approval_state=NULL,waiting_at=NULL,closed_at=? WHERE id=?").run([now, t])
+  k.w.raw.prepare("INSERT INTO inventory_check_events(session_id,product_id,actor_id,actor_name,action,request_id,request_hash,before_json,after_json,result_json,created_at) VALUES(?,NULL,1,'auto','close',?,'h','{}','{\"auto\":1}','{}',?)").run([t, 'legacy-' + t, now])
   for (let n = 0; n < 30; n++) await k.issue([101])
   const r = await k.resume(x.id); assert.deepEqual(r.json.reopenedTasks, [t], 'a take-back is never refused, not even over maxOpenTasks')
   const board = await k.board(); assert.equal(board.items.filter((item) => item.status === 'open').length, 31, 'the board lists every open task')
@@ -162,7 +165,7 @@ async function overTheCap(k) {
 /** F3 + M21: two issues race for the LAST open-task slot: exactly one wins and the other is refused with the cap refusal (the cap is read inside the issue's own batch, so the interleaving cannot slip two through). Then a take-back at the cap is still never refused. */
 async function lastSlotRace(k) {
   const t = await k.issue([100]); const x = await k.count([100]); assert.deepEqual(x.closed.closedTasks, [t])
-  for (let n = 0; n < 29; n++) await k.issue([101]) // 29 open: one slot left
+  for (let n = 0; n < 28; n++) await k.issue([101]) // 29 open (the waiting task is open too): one slot left
   const open = () => k.w.row("SELECT COUNT(*) AS n FROM inventory_check_sessions WHERE organization_id IS NULL AND branch_id=1 AND status='open' AND json_extract(scope_json,'$.membership')='task'").n
   assert.equal(open(), 29)
   const body = (p) => ({ branchId: 1, requestId: k.w.rid('race'), title: 'race', productIds: [p] })
@@ -176,16 +179,16 @@ async function lastSlotRace(k) {
   assert.equal(answers.filter(([status]) => status === 201).length, 1, 'exactly one issue wins the last slot: ' + JSON.stringify(answers))
   assert.deepEqual(answers.filter(([status]) => status !== 201), [[409, 'inventory_check_task_limit']], 'the other gets the cap refusal')
   assert.equal(open(), 30, 'the branch holds exactly the cap, never one more')
-  const r = await k.resume(x.id); assert.deepEqual(r.json.reopenedTasks, [t], 'a take-back is never refused by the cap'); assert.equal(open(), 31)
+  const r = await k.resume(x.id); assert.deepEqual(r.json.reopenedTasks, [t], 'a take-back is never refused by the cap'); assert.equal(open(), 30, 'a waiting task returned to open adds no open task')
 }
 /** E8: the pickup stays closed. */
 async function pickupStaysClosed(k) {
   const t = await k.issue([100]); const pk = await k.ic('emp2', 'POST', `/tasks/${t}/pickup`, { requestId: k.w.rid('pk') }); assert.equal(pk.status, 201, JSON.stringify(pk.json))
   const x = await k.count([100]); assert.deepEqual(x.closed.closedTasks, [t])
   const open = () => k.w.row("SELECT COUNT(*) AS n FROM inventory_check_sessions WHERE json_extract(scope_json,'$.membership')='pickup' AND status='open'").n
-  assert.equal(open(), 0)
-  const r = await k.resume(x.id); assert.deepEqual(r.json.reopenedTasks, [t]); assert.equal(open(), 0, 'a pickup is never reopened')
-  const v = await k.task(t); assert.equal(v.can_pickup, true); assert.equal(v.picked_up_by, null)
+  assert.equal(open(), 1, 'a task that waits keeps its pickup')
+  const r = await k.resume(x.id); assert.deepEqual(r.json.reopenedTasks, [t]); assert.equal(open(), 1, 'the pickup is the same one, never a second')
+  const v = await k.task(t); assert.equal(v.can_pickup, false); assert.notEqual(v.picked_up_by, null)
 }
 /** E15 + E16: the two things the design could not do (immutable columns), so the reopen does not depend on them. */
 async function immutables(k) {
