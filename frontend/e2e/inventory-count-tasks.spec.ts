@@ -337,6 +337,23 @@ test.describe('Count tasks', () => {
     await session.close()
   })
 
+  test('a Set refused as selected_lot_unavailable shows its own sentence on its own line and the other is set', async ({ browser }, testInfo) => {
+    const world = new World()
+    world.setPlan = body => body.productId === 14 ? { status: 409, json: { success: false, error: 'selected lot unavailable', code: 'selected_lot_unavailable' } } : undefined
+    await employeeCounts(browser, testInfo, world)
+    const { session, page } = await openAs(browser, testInfo, ADMIN, world, 'admin')
+    await openSection(page, 'tasks')
+    await taskRow(page).locator('[data-task-action="approve"]').click()
+    await confirm(page, EN.inventory_check_task_approve)
+    await confirm(page, EN.inventory_check_set)
+    await expect.poll(() => world.sets.length).toBe(2)
+    const result = dialog(page)
+    await expect(result).toContainText(EN.inventory_check_error_lot_unavailable)
+    await expect(result.getByText('Task product 14')).toBeVisible()
+    await expect(result.getByText('Task product 11')).toHaveCount(0)
+    await session.close()
+  })
+
   test('details: a task closed by hand while it waited says "Closed without approval" with who and when; a view-only account sees the board and no action', async ({ browser }, testInfo) => {
     const world = new World()
     world.approval = 'waiting'; for (const id of PRODUCTS) world.counts.set(id, TYPED[id]); world.pickedUpBy = 'sok'
