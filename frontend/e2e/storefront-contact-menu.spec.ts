@@ -3,13 +3,18 @@ import { STOREFRONT_ORIGIN, collectPageHealth, expectNoRuntimeErrors, seedStoref
 import { stubStorefrontConfig } from './support/storefrontStub'
 
 /**
- * storefront-contact-menu.spec.ts -- the Contact panel behind the bottom-right dock (storefront dock lane, owner asks A57, A58, 21 Nov 2026).
+ * storefront-contact-menu.spec.ts -- the Contact entry point in the storefront header row (owner asks A57, A58, 21 Nov 2026; moved from the
+ * bottom-right dock into the header on 4 Dec 2026).
  *
- *  - Contact is the ways to message or call the shop, in the order Phone, Messenger, Telegram, WhatsApp. A row is the brand icon and the real name
- *    or number, never "@name". Accounts (Facebook, Instagram, TikTok, Website) are information elsewhere (About, footer), never in the panel.
- *  - From 1888 px there is room beside the content for the five-button stack, with Contact (icon + word) at the bottom; below that, at every width,
- *    ONE round menu button opens a menu whose first row is Contact.
- *  - The header holds no Contact button, no chip row and no floating chat buttons. Escape closes the panel and gives focus back to its button.
+ *  - Contact is one button in the top row at every width: it opens a panel of the shop's accounts and chat channels, each row the brand icon and the
+ *    real name or number, never "@name"; it closes with Escape, a tap outside or a row, and gives focus back to its button.
+ *  - Nothing floats any more: no dock, no stack of round buttons, no right-hand column of chat buttons, no chip row. The section tabs follow the one
+ *    header row directly.
+ *  - A shop with nothing configured has no Contact button at all.
+ *
+ * Intentionally gone with the dock (so no assertion remains for them): the 1888 px switch between a five-button stack and one round menu button, the
+ * phone menu whose first row was Contact, and the rule that the header holds no buttons (it now holds Contact, Saved, Account, Language, Theme).
+ * Each row's page and message links are asserted in public-header.spec.ts.
  *
  * RUN ONLY THIS FILE:  cd frontend && npx playwright test storefront-contact-menu
  *
@@ -48,93 +53,124 @@ async function openStorefront(page: Page, width: number, patch: Record<string, u
   await expect(page.locator('header.portal-header-shell')).toBeVisible()
 }
 
-// On iOS Safari the shop shows its "Add to Home Screen" notice unprompted. It is pinned to the bottom and these tests leave it open on purpose:
-// the dock has to work with the notice showing.
-
 const WIDE = 1920
-const trigger = (page: Page) => page.locator('[data-portal-contact-trigger]')
-const menuButton = (page: Page) => page.locator('[data-portal-dock-button="menu"]')
-const rows = (page: Page) => page.locator('[data-portal-contact-menu="true"] a')
-const menuRows = (page: Page) => page.locator('[data-portal-dock-menu-view="contact"] a')
-
-async function openContactFromPhoneMenu(page: Page): Promise<void> {
-  await menuButton(page).click()
-  await page.locator('[data-portal-dock-menu]').getByRole('button', { name: 'Contact' }).click()
-  await expect(menuRows(page).first()).toBeVisible()
-}
+const trigger = (page: Page) => page.locator('header.portal-header-shell [data-portal-contact-trigger]')
+const panel = (page: Page) => page.locator('[data-portal-contact-panel]')
+const rows = (page: Page) => page.locator('[data-portal-contact-panel] > li')
 
 test.describe('Contact panel', () => {
-  test('the dock Contact button opens the chat rows only, in the spec order, names without "@"', async ({ page }) => {
-    // CATCHES: accounts (Facebook, Instagram) mixed into the panel again, a platform word ("Facebook") as visible text, a leading "@" on any name,
-    // and rows out of order.
+  test('the header Contact button opens one row per account and chat channel, in a fixed order, names without "@"', async ({ page }) => {
+    // CATCHES: a platform dropped from the panel, rows out of order, a platform word as the only text, a leading "@" on any name, a row with no action.
     const health = collectPageHealth(page)
     await openStorefront(page, WIDE)
     await trigger(page).click()
-    await expect(rows(page)).toHaveCount(3)
+    await expect(rows(page)).toHaveCount(4)
     const platforms = await rows(page).evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-portal-contact-platform')))
-    expect(platforms).toEqual(['phone', 'messenger', 'telegram'])
+    expect(platforms).toEqual(['facebook', 'instagram', 'telegram', 'phone'])
     const texts = await rows(page).evaluateAll((nodes) => nodes.map((node) => (node.textContent || '').trim()))
-    expect(texts[0]).toContain('345 678')
-    expect(texts.slice(1)).toEqual(['sample.page', 'sample_tg'])
-    for (const text of texts) expect(text).not.toContain('@')
-    await expect(page.locator('[data-portal-contact-menu="true"] [data-portal-contact-platform="facebook"], [data-portal-contact-menu="true"] [data-portal-contact-platform="instagram"]')).toHaveCount(0)
+    expect(texts).toEqual([
+      'sample.pageVisit page: Facebook sample.pageMessage: Facebook sample.page',
+      'sample_igVisit page: Instagram sample_igMessage: Instagram sample_ig',
+      'sample_tgVisit page: Telegram sample_tgMessage: Telegram sample_tg',
+      '+855 12 345 678Call us: +855 12 345 678',
+    ])
+    for (const text of texts) expect(text).not.toMatch(/^@|\s@/)
+    const actions = await rows(page).evaluateAll((nodes) => nodes.map((node) => node.querySelectorAll('a').length))
+    for (const count of actions) expect(count).toBeGreaterThan(0)
     expectNoRuntimeErrors(health)
   })
 
-  test('below 1888 px the one round menu button opens the menu, and its Contact row shows the same chat rows', async ({ page }) => {
-    // CATCHES: a phone or laptop with no way to reach Contact, or a menu row that opens a different list.
-    for (const width of [390, 800, 1366]) {
+  test('Contact is in the header row at every width, and no dock, stack or floating chat button exists', async ({ page }) => {
+    // CATCHES: a phone or laptop with no way to reach Contact, the dock or its stack coming back at some width, or a chat button floating over the page.
+    for (const width of [390, 800, 1366, WIDE]) {
       await openStorefront(page, width)
-      await expect(menuButton(page)).toBeVisible()
-      await expect(page.locator('[data-portal-dock-wide]')).toBeHidden()
-      await openContactFromPhoneMenu(page)
-      const platforms = await menuRows(page).evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-portal-contact-platform')))
-      expect(platforms, `at ${width}px`).toEqual(['phone', 'messenger', 'telegram'])
+      await expect(trigger(page), `Contact button at ${width}px`).toBeVisible()
+      await expect(page.locator('[data-portal-dock], [data-portal-dock-wide], [data-portal-dock-small], [data-portal-dock-button], [data-portal-contact-float]'), `no floating dock at ${width}px`).toHaveCount(0)
+      const box = await trigger(page).boundingBox()
+      const header = await page.locator('header.portal-header-shell').boundingBox()
+      expect(box && header && box.y >= header.y && box.y + box.height <= header.y + header.height + 1, `Contact sits inside the header row at ${width}px`).toBe(true)
+      await trigger(page).click()
+      await expect(rows(page), `rows at ${width}px`).toHaveCount(4)
+      await page.keyboard.press('Escape')
+      await expect(panel(page)).toHaveCount(0)
     }
   })
 
-  test('the five-button stack shows only from 1888 px, with Contact at the bottom; one button below', async ({ page }) => {
-    // CATCHES: the stack sitting on the product column or the About card at laptop widths (it needs 160 px beside the content), and both dock
-    // variants showing at once.
-    await openStorefront(page, WIDE)
-    await expect(page.locator('[data-portal-dock-wide]')).toBeVisible()
-    await expect(menuButton(page)).toBeHidden()
-    const order = await page.locator('[data-portal-dock-wide] [data-portal-dock-button]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-portal-dock-button')))
-    expect(order.at(-1), 'Contact is the bottom button').toBe('contact')
-    expect(order.slice(0, -1)).toEqual(expect.arrayContaining(['theme', 'account', 'shop']))
-    await page.setViewportSize({ width: 1887, height: 900 })
-    await expect(page.locator('[data-portal-dock-wide]')).toBeHidden()
-    await expect(menuButton(page)).toBeVisible()
+  test('nothing but the page itself is fixed over it: no chip row, no floating chat buttons, the tab strip follows the header row', async ({ page }) => {
+    // CATCHES: the 56 px social row, a right-hand column of chat buttons, a round menu button in a screen corner, or a gap between header and tabs.
+    for (const width of [390, WIDE]) {
+      await openStorefront(page, width)
+      await expect(page.locator('[data-portal-social-row]')).toHaveCount(0)
+      await expect(page.locator('[data-portal-contact-float]')).toHaveCount(0)
+      const strays = await page.evaluate(() => [...document.querySelectorAll('button, a')]
+        .filter((element) => {
+          for (let node: Element | null = element; node && node !== document.body; node = node.parentElement) {
+            if (getComputedStyle(node).position === 'fixed') {
+              const isNotice = !!node.querySelector('button[aria-label="Dismiss notification"]')
+              return !isNotice && !/^Move to (top|bottom)$/.test(element.getAttribute('aria-label') || '')
+            }
+          }
+          return false
+        })
+        .map((element) => (element.getAttribute('aria-label') || element.textContent || element.tagName).trim().slice(0, 40)))
+      expect(strays, `fixed controls other than the two scroll buttons and the install notice at ${width}px`).toEqual([])
+      const header = await page.locator('header.portal-header-shell').boundingBox()
+      const nav = await page.locator('.portal-nav-shell').boundingBox()
+      expect(header && nav && nav.y - (header.y + header.height), 'the tab strip follows the header row directly').toBeLessThanOrEqual(2)
+    }
   })
 
-  test('no chip row, no floating chat buttons, and no buttons in the header', async ({ page }) => {
-    // CATCHES: the 56 px social row, the right-hand column of chat buttons, or the old header icons coming back.
-    await openStorefront(page, 390)
-    await expect(page.locator('[data-portal-social-row]')).toHaveCount(0)
-    await expect(page.locator('[data-portal-contact-float]')).toHaveCount(0)
-    await expect(page.locator('header.portal-header-shell button')).toHaveCount(0)
-    const header = await page.locator('header.portal-header-shell').boundingBox()
-    const nav = await page.locator('.portal-nav-shell').boundingBox()
-    expect(header && nav && nav.y - (header.y + header.height), 'the tab strip follows the one header row directly').toBeLessThanOrEqual(2)
+  test('Escape closes the panel and returns focus to the Contact button; a tap outside closes it and the page behind takes the tap', async ({ page }) => {
+    // CATCHES: a panel that leaves focus on the page body after closing, or one that traps the page (a tap outside is swallowed, the panel stays).
+    for (const width of [WIDE, 390]) {
+      await openStorefront(page, width)
+      await trigger(page).click()
+      await expect(rows(page).first()).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(panel(page)).toHaveCount(0)
+      await expect(trigger(page), `focus returns to the button at ${width}px`).toBeFocused()
+      await trigger(page).click()
+      await expect(rows(page).first()).toBeVisible()
+      // The tapped control is a section link (never any other control, so nothing else can act), chosen by geometry: not the current one, and
+      // fully inside the window and clear of the open panel. At a phone width the panel covers the whole row, so the page is scrolled until one is.
+      // The panel is fixed to the top of the window, so the link row can never scroll clear of it at a phone width; there the footer's own
+      // section links (the same sections, same effect) are the clear ones further down the page.
+      let tappedKey: string | null = null
+      for (let scrollTo = 0; scrollTo <= 6000 && !tappedKey; scrollTo += 100) {
+        tappedKey = await page.evaluate((top) => {
+          window.scrollTo(0, top)
+          const box = document.querySelector('[data-portal-menu-content]')?.getBoundingClientRect()
+          if (!box) return null
+          const clear = (control: Element) => {
+            const r = control.getBoundingClientRect()
+            const apart = r.right <= box.left || r.left >= box.right || r.bottom <= box.top || r.top >= box.bottom
+            return apart && r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= window.innerWidth && r.top >= 0 && r.bottom <= window.innerHeight
+          }
+          const navItems = [...document.querySelectorAll('[data-portal-nav-item]')]
+          const notCurrent = (item: Element) => item.getAttribute('aria-current') !== 'page'
+          const direct = navItems.find((item) => notCurrent(item) && clear(item))
+          if (direct) return direct.getAttribute('data-portal-nav-item')
+          for (const link of document.querySelectorAll('[data-portal-footer-quick-links] button')) {
+            const item = navItems.find((candidate) => (candidate as HTMLElement).innerText.trim() === (link as HTMLElement).innerText.trim())
+            if (!item || !notCurrent(item) || !clear(link)) continue
+            link.setAttribute('data-e2e-outside-tap', 'true')
+            return item.getAttribute('data-portal-nav-item')
+          }
+          return null
+        }, scrollTo)
+      }
+      expect(tappedKey, `a section link lies clear of the open panel at ${width}px`).not.toBeNull()
+      await expect(panel(page), `the panel is still open before the tap at ${width}px`).toHaveCount(1)
+      const marked = page.locator('[data-e2e-outside-tap="true"]')
+      const outsideControl = page.locator(`[data-portal-nav-item="${tappedKey}"]`)
+      if (await marked.count()) await marked.click()
+      else await outsideControl.click()
+      await expect(panel(page), `a tap outside closes the panel at ${width}px`).toHaveCount(0)
+      await expect(outsideControl, `the tap acted: the section became current at ${width}px`).toHaveAttribute('aria-current', 'page')
+    }
   })
 
-  test('Escape closes the panel and returns focus to the Contact button; the phone menu returns focus to its button', async ({ page }) => {
-    // CATCHES: a panel that leaves focus on the page body after closing.
-    await openStorefront(page, WIDE)
-    await trigger(page).click()
-    await expect(rows(page).first()).toBeVisible()
-    await page.keyboard.press('Escape')
-    await expect(rows(page)).toHaveCount(0)
-    await expect(trigger(page)).toBeFocused()
-    await page.setViewportSize({ width: 390, height: 760 })
-    await menuButton(page).click()
-    await expect(page.locator('[data-portal-dock-menu]')).toBeVisible()
-    await page.keyboard.press('Escape')
-    await expect(page.locator('[data-portal-dock-menu]')).toHaveCount(0)
-    await expect(menuButton(page)).toBeFocused()
-  })
-
-  test('Contact shows the word (no-translate) and has an accessible name and no tooltip; the phone button names itself', async ({ page }) => {
+  test('Contact has an accessible name and no tooltip; the word shows from 640 px and is not rewritable by a page translator', async ({ page }) => {
     // CATCHES: an icon-only button with no name, a title tooltip, or a Contact word a page translator could rewrite.
     await openStorefront(page, WIDE)
     await expect(trigger(page)).toHaveAttribute('aria-label', 'Contact us')
@@ -142,21 +178,22 @@ test.describe('Contact panel', () => {
     await expect(trigger(page).locator('span')).toHaveText('Contact')
     await expect(trigger(page).locator('span')).toHaveAttribute('translate', 'no')
     await page.setViewportSize({ width: 390, height: 760 })
-    await expect(menuButton(page)).toHaveAttribute('aria-label', 'Menu')
+    await expect(trigger(page).locator('span')).toBeHidden()
+    await expect(trigger(page)).toHaveAttribute('aria-label', 'Contact us')
   })
 
-  test('nothing configured: no Contact button, and the phone menu has no Contact row', async ({ page }) => {
+  test('nothing configured: no Contact button and no empty panel', async ({ page }) => {
     // CATCHES: an empty panel behind a dead button on a shop that set no way to reach it.
     const bare = {
       ...SHOP,
       links: { website: '', facebook: '', instagram: '', telegram: '' },
       contactLinks: { messenger: '', telegram: '', whatsapp: '', phone: '', instagram: '' },
     }
-    await openStorefront(page, WIDE, bare)
-    await expect(trigger(page)).toHaveCount(0)
-    await page.setViewportSize({ width: 390, height: 760 })
-    await menuButton(page).click()
-    await expect(page.locator('[data-portal-dock-menu]').getByRole('button', { name: 'Contact' })).toHaveCount(0)
+    for (const width of [WIDE, 390]) {
+      await openStorefront(page, width, bare)
+      await expect(trigger(page)).toHaveCount(0)
+      await expect(panel(page)).toHaveCount(0)
+    }
   })
 
   test('Khmer: the same names, the Khmer word on the button', async ({ page }) => {
@@ -165,7 +202,7 @@ test.describe('Contact panel', () => {
     await expect(trigger(page).locator('span')).toHaveText('ទាក់ទង')
     await trigger(page).click()
     const texts = await rows(page).evaluateAll((nodes) => nodes.map((node) => (node.textContent || '').trim()))
-    expect(texts).toContain('sample.page')
-    expect(texts).toContain('sample_tg')
+    expect(texts.join(' ')).toContain('sample_ig')
+    expect(texts.join(' ')).toContain('sample_tg')
   })
 })

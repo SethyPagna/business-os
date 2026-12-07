@@ -60,6 +60,37 @@ test.describe('Products grid', () => {
     await page.setViewportSize({ width: 1100, height: 900 })
     await expect.poll(() => columnCount(page)).toBe(2)
   })
+
+  test('no floating button sits over the product cards: the shop controls are in the header row, only the two scroll buttons are fixed', async ({ page }) => {
+    // CATCHES: a floating dock or round-button stack over the right-hand cards (it used to sit beside the grid and covered it on narrow screens), and any
+    // new fixed control that takes a tap meant for a product card.
+    for (const width of [360, 1280]) {
+      await openProducts(page, width)
+      await expect(page.locator('[data-portal-dock], [data-portal-dock-button]')).toHaveCount(0)
+      await page.evaluate(() => window.scrollTo(0, Math.min(400, document.documentElement.scrollHeight)))
+      await page.waitForTimeout(350)
+      const overlaps = await page.evaluate((cardSelector) => {
+        const fixed = [...document.querySelectorAll('button, a')].filter((element) => {
+          for (let node: Element | null = element; node && node !== document.body; node = node.parentElement) {
+            if (getComputedStyle(node).position === 'fixed') {
+              const rect = element.getBoundingClientRect()
+              return rect.width > 0 && rect.height > 0 && getComputedStyle(node).opacity !== '0' && getComputedStyle(node).pointerEvents !== 'none' && !/^Move to (top|bottom)$/.test(element.getAttribute('aria-label') || '') && !node.querySelector('button[aria-label="Dismiss notification"]')
+            }
+          }
+          return false
+        })
+        const cards = [...document.querySelectorAll(cardSelector)].filter((card) => {
+          const rect = card.getBoundingClientRect()
+          return rect.bottom > 0 && rect.top < window.innerHeight
+        })
+        return fixed.flatMap((control) => {
+          const c = control.getBoundingClientRect()
+          return cards.filter((card) => { const t = card.getBoundingClientRect(); return t.left < c.right && c.left < t.right && t.top < c.bottom && c.top < t.bottom }).map(() => (control.getAttribute('aria-label') || control.textContent || control.tagName).trim().slice(0, 40))
+        })
+      }, storefrontCards)
+      expect(overlaps, `fixed controls over product cards at ${width}px`).toEqual([])
+    }
+  })
 })
 
 test.describe('Search joined to the section tabs', () => {

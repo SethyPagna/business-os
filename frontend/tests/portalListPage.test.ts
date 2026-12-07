@@ -130,7 +130,7 @@ await check('the dock has one shop button for List and a Saved row on the phone 
   const dock = read('components/catalog/PortalDock.tsx')
   assert.match(dock, /data-portal-dock-button="shop"[^>]*onClick=\{onOpenList\}[^>]*aria-label=\{copy\('bucketTitle', 'My List'\)\}/, 'the shop button opens List')
   assert.match(dock, /<MenuRow icon=\{Heart\} label=\{copy\('saved', 'Saved'\)\}[^\n]*onClick=\{run\(props\.onOpenWishlist\)\}/, 'the phone menu Saved row opens Saved')
-  assert.match(surface, /onOpenList=\{onOpenList\}/, 'the surface hands both openers to the dock')
+  assert.match(surface, /onOpenList\?\.\(\)/, 'the section row opens My List')
   assert.match(surface, /onOpenWishlist=\{onOpenWishlist\}/)
   assert.match(surface, /\{listPage \? listPage : \(/, 'the page replaces the tab content while it is open')
 })
