@@ -302,7 +302,7 @@ export function readInventoryCheckTasks(branchId: string | number, signal?: Abor
 }
 
 /** One event of a task's history (details read). `reason` only on a reopen. */
-export type InventoryCheckTaskEvent = { at: string; code: 'issued' | 'picked_up' | 'handed_back' | 'reopened' | 'waiting_for_approval' | 'approved' | 'closed'; by: string | null; reason?: string }
+export type InventoryCheckTaskEvent = { at: string; code: 'issued' | 'picked_up' | 'handed_back' | 'reopened' | 'waiting_for_approval' | 'approved' | 'closed' | 'closed_without_approval'; by: string | null; reason?: string }
 /** A product whose newest count differs from the branch stock now; sent only to a viewer who may see stock. */
 export type InventoryCheckStockDifference = { product_id: number; name: string; counted: number; stock_now: number; seen: number | null; counted_at: string | null; /** Stock moved after the count (or the figure seen is unknown): never set from this count. */ moved_since_count: boolean }
 export type InventoryCheckTaskDetails = {
@@ -310,7 +310,7 @@ export type InventoryCheckTaskDetails = {
   issued: { by: string | null; at: string }
   picked_up: { by: string | null; at: string } | null
   approval: { state: 'waiting' | 'approved' | null; waiting_at: string | null; approved_by: string | null; approved_at: string | null }
-  closed: { at: string; how: 'hand' | 'approval' | 'auto' | 'unknown'; by: string | null } | null
+  closed: { at: string; how: 'hand' | 'approval' | 'unapproved' | 'auto' | 'unknown'; by: string | null } | null
   events: InventoryCheckTaskEvent[]
   stock_differences: InventoryCheckStockDifference[] | null
   can_approve: boolean

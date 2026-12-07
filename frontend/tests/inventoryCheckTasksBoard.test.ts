@@ -55,7 +55,7 @@ for (const language of ['en', 'km'] as const) {
     assert.equal(hasAction(surface, 't2', 'release'), viewer !== 'employee', `${where}: an employee cannot hand back someone else's pickup`)
     assert.equal(hasAction(surface, 't1', 'close'), viewer !== 'employee', `${where}: Close task only for an issuer`)
     assert.equal(hasAction(surface, 't1', 'release'), false, `${where}: nothing to hand back on a free task`)
-    assert.equal(surface.findAll(node => node.getAttribute('data-task-action') !== null && taskRowOf(surface, 't6').contains(node)).length, 0, `${where}: a closed task has no actions`)
+    assert.equal(surface.findAll(node => node.getAttribute('data-task-action') !== null && node.getAttribute('data-task-action') !== 'details' && taskRowOf(surface, 't6').contains(node)).length, 0, `${where}: a closed task has no actions (the details icon is not an action on the task)`)
     assert.equal(surface.findAll(node => node.getAttribute('data-task-issue') !== null).length, viewer === 'employee' ? 0 : 1, `${where}: the labelled Issue button only for an issuer`)
     if (viewer !== 'employee') assert.ok(surface.find(node => node.getAttribute('data-task-issue') !== null, 'Issue').textContent.includes(words.inventory_check_task_issue))
     // Pick up is the one labelled action of a row; Hand back and Close are icons named by their tooltip
@@ -75,7 +75,7 @@ for (const anchor of ['tasks', 'issues']) {
   assert.equal(surface.button(pack('en').inventory_check_tasks).getAttribute('aria-pressed'), 'true', `view-only (#${anchor}): the link lands on Tasks`)
   assert.ok(world.count('tasks') >= 1, `view-only (#${anchor}): the board is read`)
   assert.ok(surface.findAll(node => node.getAttribute('data-inventory-check-task') !== null).length >= 5, `view-only (#${anchor}): the tasks are listed`)
-  assert.equal(surface.findAll(node => node.getAttribute('data-task-action') !== null || node.getAttribute('data-task-issue') !== null).length, 0, `view-only (#${anchor}): no action is offered`)
+  assert.equal(surface.findAll(node => (node.getAttribute('data-task-action') !== null && node.getAttribute('data-task-action') !== 'details') || node.getAttribute('data-task-issue') !== null).length, 0, `view-only (#${anchor}): no action is offered`)
   await surface.unmount()
 }
 
