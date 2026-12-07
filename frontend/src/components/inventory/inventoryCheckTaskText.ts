@@ -5,6 +5,9 @@ import type { InventoryCheckFilters } from './InventoryCheckControls.tsx'
 import { describeCountScope } from './inventoryCheckScopeText.ts'
 
 type Translator = (key: string) => string | null | undefined
+
+/** The wide date and time; the year goes when it is the current one, which frees room for the title beside the device-counts chip. */
+export const wideDateTime = (raw: Parameters<typeof fmtDateTime24>[0], thisYear = new Date().getFullYear()) => fmtDateTime24(raw).replace(/^(\d\d\/\d\d)\/(\d{4}) /, (whole, day: string, year: string) => Number(year) === thisYear ? `${day} ` : whole)
 const label = (t: Translator, key: string, fallback: string) => { const value = t(key); return value && value !== key ? value : fallback }
 const emptyFilters: InventoryCheckFilters = { branchId: '', stockState: '', checkState: '', checkedOn: '', brand: '', category: '', sortBy: 'name', sortDirection: 'asc', group: '' }
 

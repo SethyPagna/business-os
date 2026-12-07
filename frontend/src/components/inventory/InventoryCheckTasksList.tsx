@@ -6,17 +6,15 @@ import Lock from 'lucide-react/dist/esm/icons/lock.js'
 import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
 import Undo2 from 'lucide-react/dist/esm/icons/undo-2.js'
 import type { InventoryCheckTask, InventoryCheckTasksAnswer } from '../../api/inventoryChecksTransport.ts'
-import { fmtDate, fmtDateTime24 } from '../../utils/formatters.ts'
+import { fmtDate } from '../../utils/formatters.ts'
 import FilterMenu, { type FilterSection } from '../shared/FilterMenu.tsx'
 import InfoHint from '../shared/InfoHint.tsx'
 import SoleBranchLabel from '../shared/SoleBranchLabel.tsx'
 import { ProgressRing, SessionStatusChip } from './InventoryCheckSessionsList.tsx'
 import { isWaitingForApproval, taskStateChip, waitingText } from './inventoryCheckTaskApproval.ts'
-import { deviceCountsText, pickerText, progressOrAllText, removedText, reopenedText, taskName, taskNumberText } from './inventoryCheckTaskText.ts'
+import { deviceCountsText, pickerText, progressOrAllText, removedText, reopenedText, taskName, taskNumberText, wideDateTime } from './inventoryCheckTaskText.ts'
 
 type Translator = (key: string) => string | null | undefined
-/** The wide date and time; the year goes when it is the current one, which frees room for the title beside the device-counts chip. */
-const wideDateTime = (raw: Parameters<typeof fmtDateTime24>[0]) => fmtDateTime24(raw).replace(/^(\d\d\/\d\d)\/(\d{4}) /, (whole, day: string, year: string) => Number(year) === new Date().getFullYear() ? `${day} ` : whole)
 const label = (t: Translator, key: string, fallback: string) => { const value = t(key); return value && value !== key ? value : fallback }
 
 /** The icon-only buttons of a task (hand back, close) and its labelled Pick up: shared by the board row and the task view's bar. The translated name is the tooltip and the accessible name. */

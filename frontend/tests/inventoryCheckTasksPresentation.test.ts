@@ -128,6 +128,15 @@ for (const language of ['en', 'km'] as const) {
   await surface.unmount()
 }
 
+// ---- the wide date keeps its year unless it is the current one ----
+{
+  const { wideDateTime } = await import('../src/components/inventory/inventoryCheckTaskText.ts')
+  assert.match(wideDateTime('2025-06-15T05:00:00.000Z', 2026), /^15\/06\/2025 \d\d:\d\d$/, 'an earlier year keeps its year')
+  assert.match(wideDateTime('2027-06-15T05:00:00.000Z', 2026), /^15\/06\/2027 \d\d:\d\d$/, 'a later year keeps its year')
+  assert.match(wideDateTime('2026-06-15T05:00:00.000Z', 2026), /^15\/06 \d\d:\d\d$/, 'the current year is dropped')
+  assert.match(wideDateTime('2026-06-15T05:00:00.000Z'), /^15\/06\/2026 \d\d:\d\d$|^15\/06 \d\d:\d\d$/, 'the default year is the real current one')
+}
+
 // ---- icons: Tasks, Issue and pickups each have their own ----
 const read = (file: string) => readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8')
 const issueBar = read('components/inventory/InventoryCheckListRows.tsx'), board = read('components/inventory/InventoryCheckTasksList.tsx'), sessions = read('components/inventory/InventoryCheckSessionsList.tsx'), tiles = read('components/navigation/mobileSectionIcons.ts')
