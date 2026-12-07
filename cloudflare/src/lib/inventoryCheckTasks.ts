@@ -1,6 +1,6 @@
 import type { D1Compat } from './db'
 import { catalogProductSql, stockVisibleProductSql } from './productStockGuard'
-import { newestLotStatement } from './inventoryCheckApprovals'
+import { newestLotStatement } from './inventoryCheckLots'
 
 // Count tasks (owner, 18 Nov 2026): an admin issues products to count, an employee picks the task up, and the counts they submit tick the products off.
 // Nothing here is a new table: a task is an open row of inventory_check_sessions whose scope_json says {"membership":"task"}, a pickup is the picker's own open session

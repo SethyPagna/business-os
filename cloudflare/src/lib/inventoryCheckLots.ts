@@ -47,3 +47,15 @@ export async function readInventoryCheckLots(db: Pick<D1Compat, 'prepare'>, user
   const lots = rows.slice(0, input.limit).map(lotOfRow)
   return { ...empty, lots, ...(rows.length > input.limit ? { more: true as const } : {}) }
 }
+
+/**
+ * The newest received date holding this branch's stock, one per product, for the lines that name no received date (a branch total, an older product-level count). A product counted by
+ * received date never needs one, so it is left out. Only the first date of each product is returned.
+ */
+export const newestLotStatement = (branchId: number, productIds: number[], sessionId: string, dated: boolean): { sql: string; params: Record<string, unknown> } => ({
+  sql: `SELECT product_id,id FROM (SELECT b.variant_product_id AS product_id,b.id,ROW_NUMBER() OVER (PARTITION BY b.variant_product_id ORDER BY
+      EXISTS(SELECT 1 FROM branch_batch_stock s WHERE s.batch_id=b.id AND s.branch_id=@branchId AND s.quantity>0) DESC,
+      EXISTS(SELECT 1 FROM branch_batch_stock s WHERE s.batch_id=b.id AND s.branch_id=@branchId) DESC,b.synthetic ASC,b.received_at DESC,b.id DESC) AS rn
+    FROM product_batches b WHERE b.is_active=1 AND b.variant_product_id IN (SELECT value FROM json_each(@ids))${dated
+      ? ' AND NOT EXISTS(SELECT 1 FROM inventory_check_lot_lines l WHERE l.session_id=@sessionId AND l.product_id=b.variant_product_id AND l.scope=\'lot\')' : ''}) WHERE rn=1`,
+  params: { branchId, ids: JSON.stringify(productIds), ...(dated ? { sessionId } : {}) } })
