@@ -1,7 +1,7 @@
 import type { InventoryCheckStockDifference, InventoryCheckTask, InventoryCheckTaskDetails } from '../../api/inventoryChecksTransport.ts'
 import { createClientRequestId } from '../../api/requestIds.ts'
 import type { ConfirmRequest } from '../shared/useConfirmDialog.tsx'
-import { approveReview, isStockMovedRefusal, productCount, splitDifferences, stockSetBody, stockSetResultReview, stockSetResultText, stockSetReview, unitKey, type SetTally } from './inventoryCheckTaskApproval.ts'
+import { approveReview, isStockMovedRefusal, productCount, refusalCode, type FailedUnit, splitDifferences, stockSetBody, stockSetResultReview, stockSetResultText, stockSetReview, unitKey, type SetTally } from './inventoryCheckTaskApproval.ts'
 import type { TaskOutcome } from './useInventoryCheckTasks.ts'
 import type { TaskReview } from './inventoryCheckTaskText.ts'
 
@@ -65,7 +65,7 @@ export async function approveThenOfferSet(deps: ApproveFlowDeps): Promise<TaskOu
   if (typeof branchId !== 'number' || !Number.isSafeInteger(branchId) || branchId < 1) return unread()
   const reason = tr('inventory_check_fix_stock_reason', 'Inventory check')
   const byProduct = new Map<number, { ok: number; moved: number; failed: number }>()
-  const moved = [...recount], failed: InventoryCheckStockDifference[] = []
+  const moved = [...recount], failed: FailedUnit[] = []
   for (const row of settable) {
     const key = setRequestKey(task.id, row)
     const count = byProduct.get(row.product_id) ?? { ok: 0, moved: 0, failed: 0 }
@@ -75,7 +75,7 @@ export async function approveThenOfferSet(deps: ApproveFlowDeps): Promise<TaskOu
       setRequestIds.delete(key)
       count.ok += 1
     } catch (cause) {
-      if (isStockMovedRefusal(cause)) { setRequestIds.delete(key); count.moved += 1; moved.push(row) } else { count.failed += 1; failed.push(row) }
+      if (isStockMovedRefusal(cause)) { setRequestIds.delete(key); count.moved += 1; moved.push(row) } else { count.failed += 1; failed.push({ row, code: refusalCode(cause) }) }
     }
     if (!deps.current()) return outcome
   }

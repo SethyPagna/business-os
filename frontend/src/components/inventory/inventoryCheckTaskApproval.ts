@@ -93,12 +93,23 @@ function unitLabel(t: Translator, row: InventoryCheckStockDifference): string {
 /** A Set the server refused because the stock is not what the read said (nothing was written): the line needs a new count. */
 export const isStockMovedRefusal = (cause: unknown): boolean => { const code = (cause as { code?: unknown } | null)?.code; return code === 'stock_conflict' || code === 'stock_changed' }
 
+/** A unit the writer refused for its own reason (same pack keys as the count refusals): the line says that reason instead of "Not set". */
+export const OWN_REFUSALS: Record<string, { key: string; fallback: string }> = {
+  selected_lot_unavailable: { key: 'inventory_check_error_lot_unavailable', fallback: 'This received date no longer has that stock. Nothing was changed.' },
+  inventory_check_count_pending: { key: 'inventoryCheckCountPending', fallback: 'Set is blocked while a count of this product is waiting for approval. Approve or reject that count first.' },
+}
+export type FailedUnit = { row: InventoryCheckStockDifference; code: string | null }
+export const refusalCode = (cause: unknown): string | null => { const code = (cause as { code?: unknown } | null)?.code; return typeof code === 'string' ? code : null }
+
 /** The result of the Sets: one line per product that was refused or failed, so the person sees which ones need a new count. Null when every Set went through. */
-export function stockSetResultReview(t: Translator, tally: SetTally, moved: readonly InventoryCheckStockDifference[], failed: readonly InventoryCheckStockDifference[]): ConfirmRequest | null {
+export function stockSetResultReview(t: Translator, tally: SetTally, moved: readonly InventoryCheckStockDifference[], failed: readonly FailedUnit[]): ConfirmRequest | null {
   if (!moved.length && !failed.length) return null
   const items = [
     ...moved.map(row => ({ label: unitLabel(t, row), value: label(t, 'inventory_check_task_line_moved', 'Stock changed: count again') })),
-    ...failed.map(row => ({ label: unitLabel(t, row), value: label(t, 'inventory_check_task_line_failed', 'Not set') })),
+    ...failed.map(({ row, code }) => {
+      const own = code ? Object.hasOwn(OWN_REFUSALS, code) ? OWN_REFUSALS[code] : null : null
+      return { label: unitLabel(t, row), value: own ? label(t, own.key, own.fallback) : label(t, 'inventory_check_task_line_failed', 'Not set') }
+    }),
   ]
   return { title: stockSetResultText(t, tally.done, tally.failed, tally.recount, tally.partly), items, confirmLabel: label(t, 'done', 'Done') }
 }

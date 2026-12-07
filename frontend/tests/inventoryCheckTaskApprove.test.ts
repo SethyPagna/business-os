@@ -135,6 +135,22 @@ for (const code of ['stock_conflict', 'stock_changed']) { // refused because sto
   const { log, result } = run({ failProduct: 12 })
   await result; assert.deepEqual(log.requests.at(-1)?.items, [{ label: 'Cream · Branch total', value: 'Not set' }])
 }
+for (const [code, sentence] of [
+  ['selected_lot_unavailable', 'This received date no longer has that stock. Nothing was changed.'],
+  ['inventory_check_count_pending', 'Set is blocked while a count of this product is waiting for approval. Approve or reject that count first.'],
+]) { // the writer refused one unit for its own reason: that line says it; the product is not counted as set; the other units still go through
+  const { log, result } = run({ setStock: async body => { log.sets.push(body); if (body.productId === 11) throw Object.assign(new Error('x'), { code, status: 409 }); return {} } })
+  await result
+  assert.equal(log.sets.length, 2, `${code}: the other unit is still sent`)
+  assert.equal(log.notes.at(-1), 'Stock set for 1 products. 1 not set.', `${code}: not counted as set`)
+  assert.deepEqual(log.requests.at(-1)?.items, [{ label: 'Soap · Branch total', value: sentence }], `${code}: its own sentence on its own line`)
+  const refusals = (await import('../src/components/inventory/inventoryCheckRefusals.ts')).REFUSAL_MESSAGES
+  assert.equal(refusals[code].fallback, sentence, `${code}: the same sentence the count screens use`)
+}
+{ // any other code keeps the plain failure line
+  const { log, result } = run({ setStock: async body => { if (body.productId === 11) throw Object.assign(new Error('x'), { code: 'something_else' }); return {} } })
+  await result; assert.deepEqual(log.requests.at(-1)?.items, [{ label: 'Soap · Branch total', value: 'Not set' }])
+}
 { // one product, two lots, one of them fails: the product is "set partly", not set
   const { log, result } = run({ differences: [lotUnit(11, 'Soap', 31, '2026-10-01', 4, 6), lotUnit(11, 'Soap', 32, '2026-11-01', 9, 3)], setStock: async body => { if (body.batchId === 32) throw new Error('x'); return {} } })
   await result
