@@ -63,5 +63,30 @@ check('Contact menu: Latin account names and numbers are marked', () => {
   assert.match(read('PortalSocialRow.tsx'), /if \(latin\) return <span translate="no" lang="en" dir="ltr" className=\{`notranslate \$\{wrap\}`\}>/)
 })
 
+check('Theme button: its name is fresh text that changes with the state, not an attribute Google has rewritten', () => {
+  const dock = read('PortalDock.tsx')
+  const header = dock.slice(dock.indexOf('export function PortalHeaderControls'))
+  const button = header.slice(header.indexOf('const themeButton'), header.indexOf('return (', header.indexOf('const themeButton')))
+  assert.doesNotMatch(button, /aria-label=\{themeLabel\}/, 'a translated attribute is not re-translated after the button is re-mounted')
+  assert.match(button, /<span className="pointer-events-none absolute inset-0 overflow-hidden opacity-0">\{themeLabel\}<\/span>/, 'the name is a text node of the re-keyed button')
+  assert.doesNotMatch(button, /sr-only/, 'Google never translates a lone late text node in a 1 px clipped box (real run, 7 Dec 2026)')
+  assert.match(button, /key=\{darkMode \? 'to-light' : 'to-dark'\}/)
+})
+
+check('More menu: the Theme row translates label and value together (a half-translated "Thème Light" is wrong)', () => {
+  const dock = read('PortalDock.tsx')
+  const row = dock.slice(dock.lastIndexOf("label={copy('dockTheme'"), dock.lastIndexOf('onClick={() => { closeMenu(); toggleTheme() }}'))
+  assert.doesNotMatch(row, /notranslate|translate="no"/, 'the value follows the label')
+  assert.match(row, /<span key=\{darkMode \? 'dark' : 'light'\}>/, 'a state-driven value is re-mounted on every toggle so it is translated again')
+})
+
+check('Contact actions: the account name in the accessible name is marked, never an attribute Google translates', () => {
+  const dock = read('PortalDock.tsx')
+  const action = dock.slice(dock.indexOf('const action = (href'), dock.indexOf('return (', dock.indexOf('const action = (href') + 400))
+  assert.doesNotMatch(action, /aria-label=/, 'an aria-label with the account name gets translated ("Page d\'exemple Facebook")')
+  assert.match(action, /<span className="sr-only">[\s\S]*?<PortalSocialText text=\{accountName\}/)
+  assert.match(action, /const accountName = channel\.platform === 'phone' \? channel\.label : `\$\{channel\.platformName\} \$\{channel\.label\}`/, 'the phone line is "Call us: <number>", not "Call us: Call <number>"')
+})
+
 assert.deepEqual(failures, [], `no-translate markers:\n  ${failures.join('\n  ')}`)
 console.log('PASS names, brands, prices, the shop name and the language menu carry the no-translate marker')

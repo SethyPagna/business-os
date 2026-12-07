@@ -274,6 +274,7 @@ export function ContactPanelContent({ channels, copy, onNavigate }: { channels: 
     const safe = safeContactHref(href)
     if (!safe) return null
     const external = !safe.startsWith('tel:')
+    const accountName = channel.platform === 'phone' ? channel.label : `${channel.platformName} ${channel.label}`
     return (
       <a
         href={safe}
@@ -282,9 +283,9 @@ export function ContactPanelContent({ channels, copy, onNavigate }: { channels: 
         onClick={onNavigate}
         className={PANEL_ACTION}
         data-portal-contact-action={kind}
-        aria-label={`${text}: ${channel.platformName} ${channel.label}`}
       >
         {text}
+        <span className="sr-only">{': '}<PortalSocialText text={accountName} latin={channel.latin} /></span>
       </a>
     )
   }
@@ -330,7 +331,7 @@ function MoreMenuContent({ props, closeMenu }: { props: PortalHeaderControlsProp
       <MenuRow
         icon={darkMode ? Moon : Sun}
         label={copy('dockTheme', 'Theme', 'របៀប')}
-        value={<span key={darkMode ? 'dark' : 'light'} translate="no" className="notranslate">{darkMode ? copy('themeDark', 'Dark', 'ងងឹត') : copy('themeLight', 'Light', 'ភ្លឺ')}</span>}
+        value={<span key={darkMode ? 'dark' : 'light'}>{darkMode ? copy('themeDark', 'Dark', 'ងងឹត') : copy('themeLight', 'Light', 'ភ្លឺ')}</span>}
         onClick={() => { closeMenu(); toggleTheme() }}
       />
     </div>
@@ -351,8 +352,9 @@ export function PortalHeaderControls(props: PortalHeaderControlsProps) {
   const { copy, darkMode, contactChannels, onOpenAccount, accountSignedIn = false, onOpenWishlist, wishlistCount = 0, languageEnabled, languageOptions, activeLanguage, changePageLanguage, toggleTheme, siteControls = true } = props
   const themeLabel = darkMode ? copy('switch_to_light_mode', 'Switch to light mode') : copy('switch_to_dark_mode', 'Switch to dark mode')
   const themeButton = (hiddenOnPhone: boolean) => (
-    <button key={darkMode ? 'to-light' : 'to-dark'} type="button" data-portal-header-button="theme" className={`${HEADER_BUTTON} ${hiddenOnPhone ? 'max-sm:hidden' : ''}`} onClick={toggleTheme} aria-label={themeLabel}>
+    <button key={darkMode ? 'to-light' : 'to-dark'} type="button" data-portal-header-button="theme" className={`${HEADER_BUTTON} ${hiddenOnPhone ? 'max-sm:hidden' : ''}`} onClick={toggleTheme}>
       {darkMode ? <Sun aria-hidden="true" className="h-5 w-5" /> : <Moon aria-hidden="true" className="h-5 w-5" />}
+      <span className="pointer-events-none absolute inset-0 overflow-hidden opacity-0">{themeLabel}</span>
     </button>
   )
   return (
