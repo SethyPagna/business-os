@@ -470,6 +470,21 @@ test.describe('Count tasks', () => {
     await session.close()
   })
 
+  test('1280 px: the closed row shows the compact figure on one line and keeps the full sentence as its name', async ({ browser }, testInfo) => {
+    const world = new World(); world.pickedUpBy = 'sok'
+    const { session, page } = await openAs(browser, testInfo, ADMIN, world, 'admin', { viewport: { width: 1280, height: 900 } })
+    await openSection(page, 'tasks')
+    const cell = taskRow(page, 't-6').locator('[data-task-progress]')
+    await expect(cell).toBeVisible({ timeout: 30_000 })
+    const full = EN.inventory_check_task_progress_closed.replace('{done}', '3').replace('{total}', '3')
+    await expect(cell).toHaveAttribute('aria-label', full)
+    await expect(cell).toHaveAttribute('title', full)
+    expect((await cell.innerText()).trim(), 'only the compact figure is shown').toBe('3/3')
+    expect((await cell.boundingBox())!.height, 'one line').toBeLessThanOrEqual(24)
+    expect(await cell.evaluate(node => node.scrollWidth <= node.clientWidth + 1), 'nothing clipped').toBe(true)
+    await session.close()
+  })
+
   test('second review: set lines carry an arrow, skipped lines say counted N with no arrow; all moved leaves no Set button', async ({ browser }, testInfo) => {
     const world = new World()
     await employeeCounts(browser, testInfo, world)

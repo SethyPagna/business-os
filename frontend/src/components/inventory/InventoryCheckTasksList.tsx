@@ -123,9 +123,10 @@ export default function InventoryCheckTasksList({ board, t, canWork, busy, onOpe
           <button type="button" data-task-name title={name} className="flex min-h-11 min-w-0 flex-[1_1_8rem] items-center gap-2 xl:basis-20 border-0 bg-transparent p-0 text-left text-inherit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"><span className="block min-w-0 flex-1 truncate font-semibold leading-relaxed">{name}</span>{task.status === 'open' && deviceCounts && deviceCounts(task) > 0 ? <span data-task-device-counts className="shrink-0 text-amber-800 dark:text-amber-200">{deviceCountsText(t, deviceCounts(task))}</span> : null}</button>
           <span className="ml-auto xl:order-last xl:ml-0 xl:flex xl:w-48 xl:shrink-0 xl:justify-end"><TaskActions task={task} t={t} busy={busy} canWork={canWork} onPickup={() => onPickup(task)} onRelease={() => onRelease(task)} onClose={() => onClose(task)} onApprove={onApprove ? () => onApprove(task) : undefined} onDetails={onDetails ? () => onDetails(task) : undefined} /></span>
           <div className="flex min-w-0 basis-full flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-relaxed text-gray-600 xl:contents xl:text-xs dark:text-gray-300">
-            <span className="inline-flex items-center gap-1 xl:w-52 xl:shrink-0" data-task-progress>
+            <span className="inline-flex items-center gap-1 xl:w-24 xl:shrink-0" data-task-progress role="group" aria-label={`${progress}${task.removed > 0 ? ` · ${removedText(t, task.removed)}` : ''}`} title={`${progress}${task.removed > 0 ? ` · ${removedText(t, task.removed)}` : ''}`}>
               <ProgressRing figure={false} progress={{ total: task.total, done: task.done, issue: 0, unstarted: Math.max(0, task.total - task.done) }} t={t} />
-              <span>{progress}{task.removed > 0 ? ` · ${removedText(t, task.removed)}` : ''}</span>
+              <span data-task-progress-full className="xl:hidden">{progress}{task.removed > 0 ? ` · ${removedText(t, task.removed)}` : ''}</span>
+              <span data-task-progress-compact aria-hidden="true" className="hidden tabular-nums xl:inline">{task.done}/{task.total}</span>
             </span>
             {task.picked_up_by ? <span data-task-picker className={`min-w-0 xl:w-40 xl:shrink-0 xl:truncate ${task.mine ? 'font-semibold text-emerald-700 dark:text-emerald-300' : ''}`}>{pickerText(t, task.picked_up_by)}</span> : <span aria-hidden="true" className="hidden xl:block xl:w-40 xl:shrink-0" />}
             {task.status === 'closed' && task.closed_at

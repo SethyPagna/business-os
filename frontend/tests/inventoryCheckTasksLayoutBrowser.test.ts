@@ -140,13 +140,17 @@ await browser.run('PASS count tasks layout: board rows 2 lines on a phone / 1 fr
     await browser.open(width, `lang=${lang}&role=${role}&section=tasks&board=closed`, `document.querySelector('[data-inventory-check-task="t4"]')`, 700)
     await noOverflow(`${where} closed board`)
     assert.equal(await browser.evaluate<number>(`document.querySelectorAll('[data-inventory-check-task]').length`), 4, `${where}: three tasks and the closed one`)
-    const closedRows = await browser.evaluate<Array<{ id: string; lines: number; wraps: string[]; text: string }>>(`(() => { const lines = ${linesOf}; return [...document.querySelectorAll('[data-inventory-check-task] [data-task-open]')].map(row => ({ id: row.parentElement.getAttribute('data-inventory-check-task'), ...lines(row), text: row.querySelector('[data-task-progress]').textContent })) })()`)
+    const closedRows = await browser.evaluate<Array<{ id: string; lines: number; wraps: string[]; text: string }>>(`(() => { const lines = ${linesOf}; return [...document.querySelectorAll('[data-inventory-check-task] [data-task-open]')].map(row => ({ id: row.parentElement.getAttribute('data-inventory-check-task'), ...lines(row), text: row.querySelector('[data-task-progress]').getAttribute('aria-label'), shown: row.querySelector('[data-task-progress]').innerText.trim(), title: row.querySelector('[data-task-progress]').getAttribute('title') })) })()`)
     for (const row of closedRows) {
       if (phone) assert.ok(row.lines >= 2 && row.lines <= 3, `${where}: task ${row.id} is 2 or 3 lines (${JSON.stringify(row)})`)
       else assert.equal(row.lines, 1, `${where}: task ${row.id} is 1 line (${JSON.stringify(row)})`)
       assert.deepEqual(row.wraps, [], `${where}: task ${row.id}: no cell wraps inside itself (${JSON.stringify(row.wraps)})`)
     }
     assert.equal(closedRows.find(row => row.id === 't4')?.text, pack.inventory_check_task_progress_closed.replace('{done}', '300').replace('{total}', '300'), `${where}: the closed row reads its frozen figures`)
+    // owner ruling 7 Dec: from xl the cell shows the compact figure only; the full sentence stays its accessible text and its hover title
+    const closedT4 = closedRows.find(row => row.id === 't4') as unknown as { shown: string; title: string; text: string }
+    assert.equal(closedT4.shown, phone ? closedT4.text : '300/300', `${where}: the visible figure of the closed row (${JSON.stringify(closedT4)})`)
+    assert.equal(closedT4.title, closedT4.text, `${where}: the hover title is the full sentence`)
 
     // ---- Issue mode (admin only): the Issue bar, the pick boxes and the name beside them ----
     if (role === 'admin') {
