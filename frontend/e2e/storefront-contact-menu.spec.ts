@@ -68,9 +68,13 @@ test.describe('Contact panel', () => {
     const platforms = await rows(page).evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-portal-contact-platform')))
     expect(platforms).toEqual(['facebook', 'instagram', 'telegram', 'phone'])
     const texts = await rows(page).evaluateAll((nodes) => nodes.map((node) => (node.textContent || '').trim()))
-    expect(texts[3]).toContain('345 678')
+    expect(texts).toEqual([
+      'sample.pageVisit page: Facebook sample.pageMessage: Facebook sample.page',
+      'sample_igVisit page: Instagram sample_igMessage: Instagram sample_ig',
+      'sample_tgVisit page: Telegram sample_tgMessage: Telegram sample_tg',
+      '+855 12 345 678Call us: +855 12 345 678',
+    ])
     for (const text of texts) expect(text).not.toMatch(/^@|\s@/)
-    for (const handle of ['sample_ig', 'sample_tg']) expect(texts.join(' ')).toContain(handle)
     const actions = await rows(page).evaluateAll((nodes) => nodes.map((node) => node.querySelectorAll('a').length))
     for (const count of actions) expect(count).toBeGreaterThan(0)
     expectNoRuntimeErrors(health)
