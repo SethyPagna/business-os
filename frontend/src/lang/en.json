@@ -8337,6 +8337,7 @@
   "inventory_check_error_release_forbidden": "Only the person who picked this task up, or someone who can issue tasks, can hand it back.",
   "inventory_check_error_session_final": "This count is final and cannot be reopened.",
   "inventory_check_col_profit": "Profit",
+  "inventory_check_col_net_sold": "Net sold",
   "inventory_check_sales_days_short": "{days}d",
   "inventory_check_sales_period_30": "Last 30 days",
   "inventory_check_sales_period_90": "Last 90 days",

@@ -33,6 +33,7 @@ import { rowClickOpens } from './inventoryCheckRowClick.ts'
 import { dayLabel } from './inventoryCheckDays.ts'
 import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
 import { SALES_COLUMNS, type SalesColumnKey, type SalesDays } from './config/inventoryCheckSalesColumns.ts'
+import { useMeasureSalesFold, useSalesFolded } from './useInventoryCheckSalesFold.ts'
 
 /** What a person has entered on one row of the list but not yet submitted. `checked`: the count was filled from Now by the row's check button. */
 export type ListDraft = { selected: boolean; count: string; checked: boolean; note: string; /** Counts typed per received date (ic_lot_counts); the row's count is their sum. */ lots?: LotDraft; /** The stocked received dates the row listed when a date was last typed on it (so Submit can check, on any page, that none was left out). */ stocked?: readonly StockedDate[] }
@@ -67,7 +68,7 @@ const CELL_BOX: Record<ListField | SalesColumnKey, string> = {
 }
 
 /** The optional sales columns (the Columns control): the ones on, the period of their figures, and the text of one cell (a dash until loaded). */
-export type ListSales = { columns: readonly SalesColumnKey[]; days: SalesDays; /** The business days the figures cover, from the answer; named in the heading's tooltip. */ range?: { from: string; to: string } | null; text: (product: InventoryCheckProduct, key: SalesColumnKey) => string }
+export type ListSales = { columns: readonly SalesColumnKey[]; days: SalesDays; /** The list is too narrow for fixed sales columns: they are drawn under the product name instead (set by the list, not the page). */ folded?: boolean;/** The business days the figures cover, from the answer; named in the heading's tooltip. */ range?: { from: string; to: string } | null; text: (product: InventoryCheckProduct, key: SalesColumnKey) => string }
 const salesHeading = (key: SalesColumnKey, days: SalesDays, tr: (key: string, fallback: string) => string): string => {
   const column = SALES_COLUMNS.find(candidate => candidate.key === key)
   return `${tr(column?.label ?? key, column?.fallback ?? key)} · ${tr('inventory_check_sales_days_short', '{days}d').replace('{days}', String(days))}`
@@ -93,11 +94,12 @@ function fieldLabel(field: ListField, tr: (key: string, fallback: string) => str
 /** The column titles of the list, pinned with the controls. Draws nothing below 1024px. */
 export function InventoryCheckListHeader({ t, className = '', sales, ...flags }: ListFlags & { t: InventoryCheckTranslator; className?: string; sales?: Pick<ListSales, 'columns' | 'days' | 'range'> }) {
   const tr = makeTr(t)
+  const folded = useSalesFolded()
   return <div aria-hidden="true" data-inventory-check-sheet-header className={`hidden min-w-0 items-end gap-x-2 border-b border-l-2 border-b-gray-200 border-l-transparent pb-1 pl-2 pr-1 text-[11px] font-semibold leading-relaxed text-gray-500 lg:flex dark:border-b-gray-700 ${className}`}>
     <span className="w-10 shrink-0" />
     <span className={`${NAME_BOX} text-left`}>{tr('product', 'Product')}</span>
     {listColumns(flags).map(field => <span key={field} className={cellClass(field)}>{fieldLabel(field, tr)}</span>)}
-    {sales?.columns.map(key => <span key={key} data-sales-heading={key} title={sales.range ? `${sales.range.from} – ${sales.range.to}` : undefined} className={cellClass(key)}>{salesHeading(key, sales.days, tr)}</span>)}
+    {folded ? null : sales?.columns.map(key => <span key={key} data-sales-heading={key} title={sales.range ? `${sales.range.from} – ${sales.range.to}` : undefined} className={cellClass(key)}>{salesHeading(key, sales.days, tr)}</span>)}
   </div>
 }
 
@@ -238,10 +240,14 @@ function ListRow({ product, draft, adornment, refusal, columns, sales, countable
     facts.push(['last', who || when ? <span title={[who, when].filter(Boolean).join(' · ')}><span className={BELOW_SHEET_ONLY}>{tr('inventory_check_last_checked', 'Last checked')} </span>{[who, when].filter(Boolean).join(' · ')}</span> : null])
   }
   // A family heading carries no figure: its members need not all be on this page, so any sum here could be short.
-  if (sales) for (const key of sales.columns) {
+  if (sales && !sales.folded) for (const key of sales.columns) {
     const heading = salesHeading(key, sales.days, tr)
     facts.push([key, product.is_group ? null : <span data-sales-cell={key} title={sales.range ? `${sales.range.from} – ${sales.range.to}` : undefined}>{named(key, heading)} {sales.text(product, key)}</span>])
   }
+  // Too narrow for fixed columns: the same label + value pairs the row shows on a phone, under the name, so the name keeps its width.
+  const foldedSales = sales?.folded && !product.is_group ? <span data-inventory-check-sales-folded className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] leading-relaxed text-gray-600 dark:text-gray-300">
+    {sales.columns.map(key => <span key={key} data-cell={key}><span data-sales-cell={key} title={sales.range ? `${sales.range.from} – ${sales.range.to}` : undefined}>{salesHeading(key, sales.days, tr)} {sales.text(product, key)}</span></span>)}
+  </span> : null
 
   // The one status icon: what was recorded, or what the unsubmitted draft will be. With a date beside it (the day of the count session the status came from; the full date and time in the tooltip).
   // A row that can be counted always has its icon (no recorded status yet reads as not checked): it is the way into the popover. A heading or an uncheckable row has none.
@@ -340,6 +346,7 @@ function ListRow({ product, draft, adornment, refusal, columns, sales, countable
           {identity.length || adornment || expiry ? <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] leading-relaxed text-gray-500">{dotted(identity)}{adornment}
             {expiry ? <span data-expiry={expiry.tone} title={`${expiryName}: ${expiry.full}`} className={`inline-flex items-center rounded-full px-1.5 font-semibold ${expiry.tone === 'expired' ? 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300' : expiry.tone === 'soon' ? 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200' : 'bg-gray-100 text-gray-600 dark:bg-zinc-800 dark:text-gray-300'}`}>{expiryName} {expiry.text}</span> : null}
           </span> : null}
+          {foldedSales}
         </span>
         <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] leading-relaxed text-gray-600 lg:contents lg:text-xs dark:text-gray-300" data-inventory-check-meta>
           {facts.map(([field, node]) => {
@@ -376,6 +383,8 @@ export default function InventoryCheckListRows({ products, sections, drafts, ado
   // Per received date (ic_lot_counts only): the entries' code starts loading when the list draws, so it is there before the first tap. With the switch off it is never requested.
   useEffect(() => { if (props.lotCounts && props.selecting) preloadLotEntries() }, [props.lotCounts, props.selecting])
   const listRef = useRef<HTMLUListElement | null>(null)
+  const folded = useMeasureSalesFold(listRef, { fields: columns, sales: props.sales?.columns ?? [], picks: !!(props.picks && props.onPick), lastShown: typeof window !== 'undefined' && window.matchMedia('(min-width: 1280px)').matches })
+  const sales = props.sales ? { ...props.sales, folded } : undefined
   const translate = props.t
   const copyTranslate = useCallback((key: string, fallback: string) => { const value = translate(key); return value && value !== key ? value : fallback }, [translate])
   const copy = useCopyFloat(copyTranslate)
@@ -415,7 +424,7 @@ export default function InventoryCheckListRows({ products, sections, drafts, ado
       {(sections ?? [{ key: '', header: null, products }]).map(section => <Fragment key={section.key}>
         {section.header ? <li data-inventory-check-group={section.key} className="min-w-0 max-w-full border-b border-b-gray-200 bg-slate-100/90 px-2 py-1 dark:border-b-gray-700 dark:bg-slate-800/80">{section.header}</li> : null}
         {section.products.map(product => <ListRow key={product.id} product={product} draft={drafts[String(product.id)]} adornment={adornments[String(product.id)]} refusal={rowRefusals[String(product.id)]}
-          columns={columns} copy={copy} scanHit={hitId === String(product.id)} onAdvance={onAdvance} {...props} countable={product.checkable !== false && !product.is_group} />)}
+          columns={columns} copy={copy} scanHit={hitId === String(product.id)} onAdvance={onAdvance} {...props} sales={sales} countable={product.checkable !== false && !product.is_group} />)}
         {section.footer ? <li className="min-w-0 border-b border-b-gray-100 px-2 py-0.5 text-[11px] leading-relaxed text-gray-500 dark:border-b-gray-800 dark:text-gray-400">{section.footer}</li> : null}
       </Fragment>)}
     </ul>

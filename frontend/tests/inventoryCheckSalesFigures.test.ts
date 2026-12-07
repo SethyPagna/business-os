@@ -28,7 +28,7 @@ assert.equal(DEFAULT_SALES_DAYS, 30)
 assert.deepEqual(['90', 90, '365', '7', 'x', null, undefined, 0].map(parseSalesDays), [90, 90, 365, 30, 30, 30, 30, 30])
 const allowedNoCost = salesColumnsFor({ canViewCosts: false })
 assert.deepEqual(keys(shownSalesColumns(allowedNoCost, key => key === 'cogs' || key === 'revenue')), ['revenue'], 'a saved cost key is dropped for a viewer without cost')
-assert.deepEqual(salesChooserColumns(allowedNoCost, key => key + '!').map(column => column.label), ['net_sold!', 'revenue!'], 'labels come from the pack')
+assert.deepEqual(salesChooserColumns(allowedNoCost, key => key + '!').map(column => column.label), ['inventory_check_col_net_sold!', 'revenue!'], 'labels come from the pack')
 assert.equal(salesChooserColumns(allowedNoCost, () => '').map(column => column.label).join(), 'Net sold,Revenue', 'a missing translation falls back to English')
 
 // ---- the request
@@ -99,7 +99,7 @@ assert.match(hook, /inventory_check_field_hidden/)
 
 const en = JSON.parse(fs.readFileSync(new URL('../src/lang/en.json', import.meta.url), 'utf8')) as Record<string, string>
 const km = JSON.parse(fs.readFileSync(new URL('../src/lang/km.json', import.meta.url), 'utf8')) as Record<string, string>
-for (const key of ['inventory_check_col_profit', 'inventory_check_sales_days_short', 'inventory_check_sales_period_30', 'inventory_check_sales_period_90', 'inventory_check_sales_period_365', 'inventory_check_sales_failed', 'net_sold', 'revenue', 'cogs', 'columns', 'reset', 'period', 'retry']) {
+for (const key of ['inventory_check_col_profit', 'inventory_check_sales_days_short', 'inventory_check_sales_period_30', 'inventory_check_sales_period_90', 'inventory_check_sales_period_365', 'inventory_check_sales_failed', 'inventory_check_col_net_sold', 'revenue', 'cogs', 'columns', 'reset', 'period', 'retry']) {
   assert.ok(en[key] && km[key], `${key} exists in both packs`)
 }
 assert.match(en.inventory_check_sales_days_short, /\{days\}/)

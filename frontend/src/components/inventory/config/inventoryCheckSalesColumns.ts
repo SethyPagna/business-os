@@ -19,7 +19,7 @@ export interface SalesColumn extends TableColumnDef {
 }
 
 export const SALES_COLUMNS: readonly SalesColumn[] = [
-  { key: 'netSold', label: 'net_sold', fallback: 'Net sold', defaultVisible: false },
+  { key: 'netSold', label: 'inventory_check_col_net_sold', fallback: 'Net sold', defaultVisible: false },
   { key: 'revenue', label: 'revenue', fallback: 'Revenue', defaultVisible: false },
   { key: 'cogs', label: 'cogs', fallback: 'COGS', defaultVisible: false, requiresCost: true },
   { key: 'profit', label: 'inventory_check_col_profit', fallback: 'Profit', defaultVisible: false, requiresCost: true },
