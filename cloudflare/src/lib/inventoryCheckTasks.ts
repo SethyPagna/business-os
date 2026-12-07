@@ -268,9 +268,9 @@ export async function readTaskRow(db: D1Compat, args: { organization: number | n
   return rows.length ? shapeRows(rows)[0] : null
 }
 
-export type TaskEventCode = 'issued' | 'picked_up' | 'handed_back' | 'reopened' | 'waiting_for_approval' | 'approved' | 'closed'
+export type TaskEventCode = 'issued' | 'picked_up' | 'handed_back' | 'reopened' | 'waiting_for_approval' | 'approved' | 'closed' | 'closed_without_approval'
 export type TaskEvent = { at: string; code: TaskEventCode; by: string | null; reason?: 'count_reopened' | 'set_undone' }
-export type TaskDetails = { events: TaskEvent[]; closedHow: 'hand' | 'approval' | 'auto' | 'unknown' | null; closedBy: string | null }
+export type TaskDetails = { events: TaskEvent[]; closedHow: 'hand' | 'approval' | 'auto' | 'unapproved' | 'unknown' | null; closedBy: string | null }
 type EventSqlRow = { id: number; session_id: string; action: string; actor_name: string | null; request_id: string; after_json: string | null; created_at: string }
 const EVENT_COLUMNS = 'e.id,e.session_id,e.action,e.actor_name,e.request_id,e.after_json,e.created_at'
 
@@ -284,15 +284,15 @@ export async function readTaskDetails(db: D1Compat, args: { organization: number
       WHERE pk.organization_id IS @org AND ${kindOf('pk')}='${PICKUP_MEMBERSHIP}' AND ${taskOf('pk')}=@id) ORDER BY e.id DESC LIMIT @limit)`).all<EventSqlRow>({ id: args.id, org: args.organization, limit: args.limit })
   const parse = (text: string | null): Record<string, unknown> => { try { const value = JSON.parse(text ?? '{}'); return value && typeof value === 'object' ? value as Record<string, unknown> : {} } catch { return {} } }
   const events: Array<TaskEvent & { id: number }> = []
-  let close: { how: 'hand' | 'approval' | 'auto'; by: string | null; id: number } | null = null
+  let close: { how: 'hand' | 'approval' | 'auto' | 'unapproved'; by: string | null; id: number } | null = null
   for (const row of rows) {
     const after = parse(row.after_json), own = row.session_id === args.id
     if (own && row.action === 'create') events.push({ id: row.id, at: row.created_at, code: 'issued', by: row.actor_name })
     else if (own && row.action === 'observe' && after.waiting === 1) events.push({ id: row.id, at: row.created_at, code: 'waiting_for_approval', by: row.actor_name })
     else if (own && row.action === 'resume' && after.reopened === 1) events.push({ id: row.id, at: row.created_at, code: 'reopened', by: row.actor_name, reason: after.cause === 'set_undone' ? 'set_undone' : 'count_reopened' })
     else if (own && row.action === 'close') {
-      const how = after.approved === 1 ? 'approval' : after.auto === 1 ? 'auto' : 'hand'
-      events.push({ id: row.id, at: row.created_at, code: how === 'approval' ? 'approved' : 'closed', by: how === 'auto' ? null : row.actor_name })
+      const how = after.approved === 1 ? 'approval' : after.auto === 1 ? 'auto' : after.waitingClosed === 1 ? 'unapproved' : 'hand'
+      events.push({ id: row.id, at: row.created_at, code: how === 'approval' ? 'approved' : how === 'unapproved' ? 'closed_without_approval' : 'closed', by: how === 'auto' ? null : row.actor_name })
       if (!close || row.id > close.id) close = { how, by: how === 'auto' ? null : row.actor_name, id: row.id }
     } else if (!own && row.action === 'create') events.push({ id: row.id, at: row.created_at, code: 'picked_up', by: row.actor_name })
     else if (!own && row.action === 'close' && !row.request_id.includes('-pickup-')) events.push({ id: row.id, at: row.created_at, code: 'handed_back', by: row.actor_name })

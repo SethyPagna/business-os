@@ -1104,6 +1104,9 @@ export async function patchInventoryCheckSession(db: D1Compat, principal: Invent
   if (action === 'resume' && ['submission', TASK_MEMBERSHIP, PICKUP_MEMBERSHIP].includes(membershipOf(session))) fail(409, 'inventory_check_session_final')
   const hash = await inventoryCheckDigest(JSON.stringify({ action, id, expected })), previous = await receipt(db, actor, key, hash)
   if (previous) return { item: (await committedSessionProjection(db, principal, id)).item, receipt: receiptResponse(previous, true) }
+  // A task that waits for approval is closed by hand only by someone who could approve it now; that close is not an approval (no approver is recorded) and its event says so.
+  const waitingClose = action === 'close' && membershipOf(session) === TASK_MEMBERSHIP && session.approval_state === 'waiting'
+  if (waitingClose && !await mayApproveTaskNow(db, actor, id)) fail(409, 'inventory_check_task_waiting')
   const status = action === 'close' ? 'closed' : 'open', now = new Date().toISOString()
   const params = { id, status, expected, now, closed: action === 'close' ? now : null }
   // Closing a count session makes its counts FINAL, so it is a count writer: the tasks it completes close in this same batch (autoClosePart). A task or a pickup holds no counts.
@@ -1112,9 +1115,9 @@ export async function patchInventoryCheckSession(db: D1Compat, principal: Invent
   // Resuming a count session takes its counts back (a task, a pickup and a submission were refused above): the tasks that rested on them reopen in this batch.
   const reopening = action === 'resume' ? reopenPart(actor, { src: id, branchId: session.branch_id, key, hash, now }) : null
   const statements: Statement[] = [sessionGuard(actor, session, expected, action === 'close' ? 'open' : 'closed'),
-    { sql: 'UPDATE inventory_check_sessions SET status=@status,revision=revision+1,updated_at=@now,closed_at=@closed WHERE id=@id AND revision=@expected', params },
+    { sql: `UPDATE inventory_check_sessions SET status=@status,revision=revision+1,updated_at=@now,closed_at=@closed,approval_state=CASE WHEN @status='closed' THEN NULL ELSE approval_state END,waiting_at=CASE WHEN @status='closed' THEN NULL ELSE waiting_at END WHERE id=@id AND revision=@expected`, params },
     guard('changes()=1', 'inventory_check_conflict', {}),
-    taskClosedFigures(actor, eventStatement(actor, { sessionId: id, action, key, hash, before: { status: session.status, revision: session.revision }, after: { status, revision: expected+1 }, result: { sessionRevision: expected+1 }, now }), action === 'close' && membershipOf(session) === TASK_MEMBERSHIP),
+    taskClosedFigures(actor, eventStatement(actor, { sessionId: id, action, key, hash, before: { status: session.status, revision: session.revision }, after: { status, revision: expected+1, ...(waitingClose ? { waitingClosed: 1 } : {}) }, result: { sessionRevision: expected+1 }, now }), action === 'close' && membershipOf(session) === TASK_MEMBERSHIP),
     // Closing a task closes the pickup it has open, in the same batch (a task is closed by hand with the issue permission; undo is this close record, never a delete).
     ...(action === 'close' && membershipOf(session) === TASK_MEMBERSHIP ? closePickupsStatements().map(({ sql }) => ({ sql, params: { task: id, org: actor.organization_id, actorId: actor.id, actorName: actorSnapshot(actor), key, hash, now } })) : []),
     ...(taskPart ? taskPart.statements : []),
@@ -1258,6 +1261,11 @@ export async function releaseInventoryCheckTask(db: D1Compat, principal: Invento
   return { ...result, released: true }
 }
 /** Can anyone else in the organization approve a waiting task? Only then is a person kept from approving a task they counted; a sole approver must still be able to. */
+/** Whether this person may approve the task now: the approve permission, and the own-count rule (a person who counted it is barred while another approver exists). One rule for the approve writer and the hand close of a waiting task. */
+export async function mayApproveTaskNow(db: D1Compat, actor: Actor, taskId: string): Promise<boolean> {
+  if (!canApproveInventoryCountTasks(actor)) return false
+  return !((await tasksCountedBy(db, { organization: actor.organization_id, actorId: actor.id, taskIds: [taskId] })).has(taskId) && await anotherTaskApproverExists(db, actor))
+}
 export async function anotherTaskApproverExists(db: D1Compat, actor: Pick<Actor, 'id' | 'organization_id'>): Promise<boolean> {
   const people = await db.prepare(`SELECT u.id,u.username,u.name,u.organization_id,u.role_id,u.permissions,u.is_active,r.code AS role_code,r.permissions AS role_permissions
     FROM users u LEFT JOIN roles r ON r.id=u.role_id
@@ -1279,7 +1287,7 @@ export async function approveInventoryCheckTask(db: D1Compat, principal: Invento
   const task = await taskState(db, actor, taskId)
   if (!task) return fail(404, 'inventory_check_task_not_found')
   if (task.status !== 'open' || task.approval_state !== 'waiting') fail(409, 'inventory_check_task_not_waiting')
-  if ((await tasksCountedBy(db, { organization: actor.organization_id, actorId: actor.id, taskIds: [taskId] })).has(taskId) && await anotherTaskApproverExists(db, actor)) fail(403, 'inventory_check_self_approval')
+  if (!await mayApproveTaskNow(db, actor, taskId)) fail(403, 'inventory_check_self_approval')
   const now = new Date().toISOString(), name = actorSnapshot(actor)
   const params = { id: taskId, task: taskId, sessionId: taskId, org: actor.organization_id, actorId: actor.id, actorName: name, key, hash, now,
     before: JSON.stringify({ status: 'open', revision: task.revision, approval_state: 'waiting' }), after: JSON.stringify({ status: 'closed', revision: task.revision + 1, approved: 1 }), result: JSON.stringify({ sessionRevision: task.revision + 1 }) }

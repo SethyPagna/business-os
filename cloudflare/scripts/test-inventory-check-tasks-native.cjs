@@ -565,8 +565,8 @@ async function outsideNegatives(w, writer) {
   const done = await countBy(w, writer, 102)
   assert.deepEqual(done.answer.closedTasks, [a], 'only the task of this organization and branch closes')
   assert.equal(approvalOf(w, a), 'waiting'); assert.equal(status(w, a), 'open'); assert.equal(status(w, apickup), 'open')
-  assert.equal(status(w, other), 'open', "another branch's task is untouched"); assert.equal(closeEvents(w, other).length, 0)
-  assert.equal(status(w, 'org2-task'), 'open', "another organization's task is untouched"); assert.equal(closeEvents(w, 'org2-task').length, 0)
+  assert.equal(status(w, other), 'open', "another branch's task is untouched"); assert.equal(approvalOf(w, other), null); assert.equal(waitEvents(w, other).length, 0)
+  assert.equal(status(w, 'org2-task'), 'open', "another organization's task is untouched"); assert.equal(approvalOf(w, 'org2-task'), null); assert.equal(waitEvents(w, 'org2-task').length, 0)
   assert.equal((await w.board('admin', 2)).json.items.find((t) => t.id === other).done, 0, 'a count at another branch does not tick it')
   // one write completes two tasks of the branch, and the answer names both
   const b = (await w.issue([103])).json.item.id, c = (await w.issue([103, 104])).json.item.id
@@ -638,7 +638,7 @@ async function doneRuleOrg(w) {
   assert.equal((await taskOf(w, mine)).done, 0, "another organization's counts do not tick this organization's task")
   // and a count of this organization, final, completes only this organization's task
   const last = await countBy(w, 'lot', 100); await countBy(w, 'lot', 101)
-  assert.equal(approvalOf(w, mine), 'waiting'); assert.equal(approvalOf(w, 'org2-task'), null); assert.equal(status(w, 'org2-task'), 'open', "this organization's counts do not complete another's task"); assert.equal(closeEvents(w, 'org2-task').length, 0)
+  assert.equal(approvalOf(w, mine), 'waiting'); assert.equal(approvalOf(w, 'org2-task'), null); assert.equal(status(w, 'org2-task'), 'open', "this organization's counts do not complete another's task"); assert.equal(approvalOf(w, 'org2-task'), null); assert.equal(waitEvents(w, 'org2-task').length, 0)
   assert.ok(last)
 }
 
@@ -1231,6 +1231,25 @@ async function movedSince(w) {
   w.app.raw.prepare("DELETE FROM system_flags WHERE key='stock_transaction_permit'").run([])
 }
 
+/** A task that waits for approval is closed by hand only by someone who could approve it now; that close is not an approval. */
+async function waitingHandClose(w) {
+  const task = await waitingTask(w), canClose = async (id, who) => (await w.get('/tasks/' + id)).json.task.can_close
+  w.as('issuer'); assert.equal(await canClose(task, 'issuer'), false, 'an issuer who cannot approve may not close a waiting task'); w.as('admin'); assert.equal(await canClose(task, 'admin'), true)
+  assert.equal((await w.board('issuer')).json.items.find((t) => t.id === task).can_close, false); assert.equal((await w.board('admin')).json.items.find((t) => t.id === task).can_close, true)
+  const before = w.row('SELECT revision FROM inventory_check_sessions WHERE id=?', task).revision, events = w.rows('SELECT id FROM inventory_check_events WHERE session_id=?', task).length
+  const refused = await w.close(task, 'issuer'); assert.equal(refused.status, 409, JSON.stringify(refused.json)); assert.equal(refused.json.code, 'inventory_check_task_waiting')
+  assert.equal(status(w, task), 'open'); assert.equal(approvalOf(w, task), 'waiting'); assert.equal(w.row('SELECT revision FROM inventory_check_sessions WHERE id=?', task).revision, before); assert.equal(w.rows('SELECT id FROM inventory_check_events WHERE session_id=?', task).length, events, 'a refusal writes nothing')
+  const own = await waitingTask(w, { products: [102, 103], counter: 'admin', pickedBy: null })
+  const barred = await w.close(own, 'admin'); assert.equal(barred.status, 409, 'an approver who counted it is barred while another approver exists'); assert.equal(barred.json.code, 'inventory_check_task_waiting'); assert.equal(status(w, own), 'open')
+  const done = await w.close(task, 'admin'); assert.equal(done.status, 200, JSON.stringify(done.json))
+  const row = w.row('SELECT * FROM inventory_check_sessions WHERE id=?', task)
+  assert.equal(row.status, 'closed'); assert.equal(row.approval_state, null); assert.equal(row.waiting_at, null); assert.equal(row.approved_by, null); assert.equal(row.approved_at, null)
+  assert.equal(JSON.parse(closeEvents(w, task)[0].after_json).waitingClosed, 1)
+  w.as('admin'); const d = (await w.get('/tasks/' + task)).json; assert.equal(d.closed.how, 'unapproved'); assert.equal(d.closed.by, 'u71'); assert.equal(d.events[0].code, 'closed_without_approval'); assert.equal(d.approval.state, null)
+  const plain = (await w.issue([104])).json.item.id; assert.equal(await canClose(plain, 'issuer'), true, 'a task that is not waiting closes as before')
+  assert.equal((await w.close(plain, 'issuer')).status, 200); assert.equal(((await w.get('/tasks/' + plain)).json.closed.how), 'hand')
+}
+
 /** Two issues made at once for products in one organization: both are answered cleanly, the numbers are distinct, and a number written by hand twice is refused by the index. */
 async function racingIssues(w) {
   const made = await Promise.all([w.issue([100]), w.issue([101]), w.issue([102])])
@@ -1327,7 +1346,7 @@ const SCENARIOS = {
   random: (w) => randomWorld(w, 20261118, 50),
   randomTwo: (w) => randomWorld(w, 20261119, 90),
   budget,
-  approveFlow, ownCount, takeBackWhileWaiting, boardViewOnly, closedPaging, taskDetails, sessionsTaskRows, numbersUnique, movedSince, racingIssues,
+  approveFlow, ownCount, takeBackWhileWaiting, boardViewOnly, closedPaging, taskDetails, sessionsTaskRows, numbersUnique, movedSince, racingIssues, waitingHandClose,
 }
 const WORLD = { issueFilterHeaderChildren: { summer: true }, issueFilterNothing: { summer: true }, issueFilters: { extraProducts: 310 }, budget: { extraProducts: 70 }, issueFilterFamilies: { families: 280 } }
 
@@ -1352,7 +1371,7 @@ async function main() {
     ['the auto-close is missing', edit('lib/inventoryCheckTasks.ts', "AND NOT EXISTS(SELECT 1 FROM ${I} n WHERE n.session_id=t.id AND NOT ${taskItemDoneSql('n', '@branchId', 't.started_at', '@org')} AND ${taskItemCountableSql('n')})", 'AND 1=0'), ['autoClose', 'autoCloseOlderWriter', 'random', 'randomTwo', 'outsideCloseLot', 'outsideClosePlain', 'outsideCloseObserve']],
     ['the auto-close is missing from the wired submission writer', edit('lib/inventoryCheckSessions.ts', "  statements.push(...taskPart.statements)\n  let saved: Awaited<ReturnType<typeof commit>>\n  try { saved = await commit(db, principal, actor, statements, key, hash) }\n  catch (error) {\n    if (error instanceof InventoryCheckSessionError && error.code === 'inventory_check_count_in_progress') {", "  let saved: Awaited<ReturnType<typeof commit>>\n  try { saved = await commit(db, principal, actor, statements, key, hash) }\n  catch (error) {\n    if (error instanceof InventoryCheckSessionError && error.code === 'inventory_check_count_in_progress') {"), ['outsideCloseLot', 'random']],
     ['the auto-close is missing from the older submission writer', edit('lib/inventoryCheckSessions.ts', "  statements.push(...taskPart.statements)\n  let saved: Awaited<ReturnType<typeof commit>>\n  try { saved = await commit(db, principal, actor, statements, key, hash) }\n  catch (error) {\n    // The refusal names the products", "  let saved: Awaited<ReturnType<typeof commit>>\n  try { saved = await commit(db, principal, actor, statements, key, hash) }\n  catch (error) {\n    // The refusal names the products"), ['outsideClosePlain']],
-    ['the auto-close candidates ignore the branch', { 'lib/inventoryCheckTasks.ts': [["ON m.session_id=t.id AND m.product_id=w.product_id AND m.branch_id=@branchId", "ON m.session_id=t.id AND m.product_id=w.product_id"], ["AND t.branch_id=@branchId AND t.status='open'\n", "AND t.status='open'\n"]] }, ['outsideNegativesLot', 'outsideNegativesPlain', 'outsideNegativesObserve']],
+    ['the auto-close candidates ignore the branch', { 'lib/inventoryCheckTasks.ts': [["ON m.session_id=t.id AND m.product_id=w.product_id AND m.branch_id=@branchId", "ON m.session_id=t.id AND m.product_id=w.product_id"], ["AND t.branch_id=@branchId AND t.status='open' AND t.approval_state IS NULL", "AND t.status='open' AND t.approval_state IS NULL"]] }, ['outsideNegativesLot', 'outsideNegativesPlain', 'outsideNegativesObserve']],
     ['the auto-close candidates ignore the organization', edit('lib/inventoryCheckTasks.ts', "t.organization_id IS @org AND ${kindOf('t')}='${TASK_MEMBERSHIP}' AND t.branch_id", "${kindOf('t')}='${TASK_MEMBERSHIP}' AND t.branch_id"), ['outsideNegativesLot', 'outsideNegativesPlain', 'outsideNegativesObserve']],
     ['a task is closed with its highest product still not done', edit('lib/inventoryCheckTasks.ts', "AND NOT EXISTS(SELECT 1 FROM ${I} n WHERE n.session_id=t.id AND NOT ${taskItemDoneSql(", "AND NOT EXISTS(SELECT 1 FROM ${I} n WHERE n.session_id=t.id AND n.product_id<>(SELECT MAX(m.product_id) FROM ${I} m WHERE m.session_id=t.id) AND NOT ${taskItemDoneSql("), ['outsideNegativesLot', 'outsideNegativesPlain', 'outsideNegativesObserve', 'random']],
     ['the open-task cap is not checked', edit('lib/inventoryCheckSessions.ts', "<@maxOpenTasks`, 'inventory_check_task_limit'", "<@maxOpenTasks+1000000`, 'inventory_check_task_limit'"), ['taskCap']],
@@ -1366,12 +1385,12 @@ async function main() {
     ['a task item is written as a count (Done, with a time): it becomes a latest count', edit('lib/inventoryCheckSessions.ts', "INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json)\n      SELECT @id,json_extract(value,'$.product_id'),@branchId,json_extract(value,'$.product'),NULL,'{}' FROM json_each(@members)`", "INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,revision,updated_by,updated_at)\n      SELECT @id,json_extract(value,'$.product_id'),@branchId,json_extract(value,'$.product'),NULL,'{}','done',0,1,@actorId,@now FROM json_each(@members)`"), ['noEffect']],
     ['the issue permission is not checked', { 'routes/inventoryChecks.ts': [["  if (!canIssueInventoryCountTasks(user)) throw new InventoryCheckSessionError(403, 'inventory_check_issue_required')\n", '']], 'lib/inventoryCheckSessions.ts': [["  if (!canIssueInventoryCountTasks(actor)) fail(403, 'inventory_check_issue_required')\n", '']] }, ['refusals']],
     ['the taskId restriction is missing on /list', edit('routes/inventoryChecks.ts', '  if (extra.task) {\n    let ids = new Set(extra.task.productIds)', '  if (extra.task && Date.now() < 0) {\n    let ids = new Set(extra.task.productIds)'), ['taskList']],
-    ['the board row never says at_close', edit('routes/inventoryChecks.ts', "removed: row.removed, ...(row.atClose ? { at_close: true } : {}), selection,", 'removed: row.removed, selection,'), ['atClose']],
+    ['the board row never says at_close', edit('routes/inventoryChecks.ts', "...(row.atClose ? { at_close: true } : {}), selection,", 'selection,'), ['atClose']],
     ['the pickup row never says at_close', edit('routes/inventoryChecks.ts', "done: row.done, ...(row.atClose ? { at_close: true as const } : {}) }]", 'done: row.done }]'), ['atClose']],
     ['a legacy closed task is flagged at close (the flag is the status, not the stored figures)', edit('lib/inventoryCheckTasks.ts', 'page.frozen IS NOT NULL AS at_close', "page.status='closed' AS at_close"), ['atClose']],
     ['task rows are listed under Count sessions', edit('lib/inventoryCheckSessions.ts', "    AND json_extract(scope_json, '$.membership') IS NOT 'task' AND (@mine=0", '    AND (@mine=0'), ['sessionsList']],
     ['the auto-close is missing from the close of a count session', edit('lib/inventoryCheckSessions.ts', "    ...(taskPart ? taskPart.statements : []),\n    // LAST: after the UPDATE", "    // LAST: after the UPDATE"), ['outsideCloseObserve', 'observationNotFinal']],
-    ['two tasks closed by one write share a close request id', edit('lib/inventoryCheckTasks.ts', "@key||'-task-closed-'||c.id", "@key||'-task-closed-'"), ['outsideNegativesLot', 'outsideNegativesPlain', 'outsideNegativesObserve']],
+    ['two tasks closed by one write share a close request id', edit('lib/inventoryCheckTasks.ts', "@key||'-task-waiting-'||t.id", "@key||'-task-waiting-'"), ['outsideNegativesLot', 'outsideNegativesPlain', 'outsideNegativesObserve']],
     ['a count in an open session ticks a task (the count need not be final)', edit('lib/inventoryCheckTasks.ts', "${x}.state IN ('done','issue') AND ${xs}.status='closed' AND ${xs}.organization_id", "${x}.state IN ('done','issue') AND ${xs}.organization_id"), ['observationNotFinal', 'doneRule']],
     ["the done rule counts another organization's counts", edit('lib/inventoryCheckTasks.ts', "AND ${xs}.organization_id IS ${org} AND ${xs}.branch_id=${x}.branch_id\n", "AND ${xs}.branch_id=${x}.branch_id\n"), ['doneRuleOrg']],
     ['a product that can no longer be counted still blocks the auto-close', edit('lib/inventoryCheckTasks.ts', " AND ${taskItemCountableSql('n')})", ')'), ['removedProducts']],
@@ -1379,9 +1398,9 @@ async function main() {
     ['issue by filter stops when the rows reach the family count', edit('routes/inventoryChecks.ts', "if (!rows.length || page * LIST_MAX_PAGE_SIZE >= Number(answer.total ?? 0)) break", "if (!rows.length || ids.size >= Number(answer.total ?? 0)) break"), ['issueFilterFamilies']],
     ['issuing needs only the extra, not the count grant', edit('lib/inventoryCheckAccess.ts', "return access.canView && access.canCheck && hasPermission(user, 'inventory_check_issue')", "return access.canView && hasPermission(user, 'inventory_check_issue')"), ['issueCapabilities']],
     ['the board shows the filters a viewer may not use', edit('routes/inventoryChecks.ts', "!(key === 'brand' && !access.fields.brand) && !(key === 'category' && !access.fields.category) && !(key === 'stockState' && !access.fields.stock)", 'true'), ['issueCapabilities']],
-    ['the candidates read closed tasks again (the open-task index and the open filter are gone)', { 'lib/inventoryCheckTasks.ts': [["FROM ${S} t INDEXED BY inventory_check_sessions_open_task WHERE ${candidate}", "FROM ${S} t WHERE ${candidate}"], ["AND t.branch_id=@branchId AND t.status='open'\n", "AND t.branch_id=@branchId\n"]] }, ['outsideCloseLot', 'outsideClosePlain', 'outsideCloseObserve']],
+    ['the candidates read closed tasks again (the open-task index and the open filter are gone)', { 'lib/inventoryCheckTasks.ts': [["FROM ${S} t INDEXED BY inventory_check_sessions_open_task WHERE ${candidate}", "FROM ${S} t WHERE ${candidate}"], ["AND t.branch_id=@branchId AND t.status='open' AND t.approval_state IS NULL", "AND t.branch_id=@branchId AND t.approval_state IS NULL"]] }, ['outsideCloseLot', 'outsideClosePlain', 'outsideCloseObserve']],
     ['the done rule is "after the issue", not "at or after"', edit('lib/inventoryCheckTasks.ts', 'x.updated_at>=${since}', 'x.updated_at>${since}'), ['doneRule']],
-    ['the close event does not say which session closed the task', edit('lib/inventoryCheckTasks.ts', ",'auto',1,'closedBy',${src},'total'", ",'auto',1,'total'"), ['outsideCloseLot', 'outsideClosePlain', 'outsideCloseObserve']],
+    ['the close event does not say which session closed the task', edit('lib/inventoryCheckTasks.ts', ",'waiting',1,'closedBy',${src})", ",'waiting',1)"), ['outsideCloseLot', 'outsideClosePlain', 'outsideCloseObserve']],
     ['a family header is countable in a task (the rule drops its is_group clause)', edit('lib/inventoryCheckTasks.ts', ' AND COALESCE(p.is_group,0)=0)`', ')`'), ['headerRule']],
     ['the old rule: a task counts an inactive product that holds stock', edit('lib/inventoryCheckTasks.ts', "export const TASK_COUNTABLE_SQL = `(${catalogProductSql('p', false)} AND", 'export const TASK_COUNTABLE_SQL = `(${stockVisibleProductSql()} AND'), ['deactivatedWithStock']],
     ['the task list totals every product of the task, not the countable ones', edit('lib/inventoryCheckTasks.ts', 'productIds: rows.filter((row) => Number(row.countable) === 1).map(', 'productIds: rows.map('), ['headerRule', 'deactivatedWithStock']],
@@ -1405,6 +1424,17 @@ async function main() {
     ['the Set answer ignores the request hash', edit('lib/stockSetClosesIssue.ts', 'AND e.request_hash=@hash AND e.action', 'AND e.action'), ['readBackHash']],
     ['a task puts products in check on the older list (the filter and the summary)', edit('lib/inventoryCheckProducts.ts', "WHERE s.status='open' AND ${NOT_A_TASK_SQL('s')} AND s.organization_id IS @checkOrg", "WHERE s.status='open' AND s.organization_id IS @checkOrg"), ['olderListUnaffected']],
     ['a task puts products in check on the older list (the page rows)', edit('lib/inventoryCheckProducts.ts', "WHERE i.product_id=pg.id AND i.state='unstarted' AND s.status='open' AND ${NOT_A_TASK_SQL('s')} AND", "WHERE i.product_id=pg.id AND i.state='unstarted' AND s.status='open' AND"), ['olderListUnaffected']],
+    ['a task without the approve permission can be approved', edit('lib/inventoryCheckSessions.ts', "if (!canApproveInventoryCountTasks(actor)) fail(403, 'inventory_check_approve_required')", ''), ['approveFlow']],
+    ['the own-count rule is missing from the approve writer', edit('lib/inventoryCheckSessions.ts', ".has(taskId) && await anotherTaskApproverExists(db, actor)) fail(403, 'inventory_check_self_approval')", ".has(taskId) && false) fail(403, 'inventory_check_self_approval')"), ['ownCount', 'approveFlow']],
+    ['the own-count rule is missing from the board and the details', edit('routes/inventoryChecks.ts', 'if (counted.size && await anotherTaskApproverExists(db, { id: user.id, organization_id: user.organization_id ?? null })) return', 'if (false) return'), ['ownCount', 'taskDetails']],
+    ['the last count closes the task at once (waiting skipped)', edit('lib/inventoryCheckTasks.ts', "SET approval_state='waiting',waiting_at=@now,revision=revision+1,updated_at=@now", "SET status='closed',closed_at=@now,approval_state='waiting',waiting_at=@now,revision=revision+1,updated_at=@now"), ['approveFlow', 'random']],
+    ['moved_since_count is always false', edit('lib/inventoryCheckTasks.ts', 'Number(row.moved) === 1 || row.seen === null || Math.abs(Number(row.seen) - Number(row.stock_now)) > 1e-9', 'false'), ['movedSince']],
+    ['moved_since_count ignores the movement ledger', edit('lib/inventoryCheckTasks.ts', 'moved_since_count: Number(row.moved) === 1 ||', 'moved_since_count: false ||'), ['movedSince']],
+    ['moved_since_count compares stamp text, not instants', edit('lib/inventoryCheckTasks.ts', "COALESCE(CAST(strftime('%s',m.created_at) AS INTEGER)>=CAST(strftime('%s',c.updated_at) AS INTEGER),1)", "substr(replace(m.created_at,'T',' '),1,19)>=substr(replace(c.updated_at,'T',' '),1,19)"), ['movedSince']],
+    ['a waiting task is closed by hand by anyone with the issue permission', edit('lib/inventoryCheckSessions.ts', "if (waitingClose && !await mayApproveTaskNow(db, actor, id)) fail(409, 'inventory_check_task_waiting')", ''), ['waitingHandClose']],
+    ['a hand close of a waiting task leaves it marked waiting', edit('lib/inventoryCheckSessions.ts', "approval_state=CASE WHEN @status='closed' THEN NULL ELSE approval_state END,", ''), ['waitingHandClose']],
+    ['the hand close ignores the own-count rule', edit('lib/inventoryCheckSessions.ts', "  return !((await tasksCountedBy(db, { organization: actor.organization_id, actorId: actor.id, taskIds: [taskId] })).has(taskId) && await anotherTaskApproverExists(db, actor))", '  return true'), ['waitingHandClose', 'ownCount']],
+    ['can_close ignores the waiting rule', edit('routes/inventoryChecks.ts', " && (row.approval_state !== 'waiting' || canApprove),", ','), ['waitingHandClose']],
   ]
   for (const [name, edits, targets] of MUTANTS) {
     for (const target of targets) {

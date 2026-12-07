@@ -46,7 +46,7 @@ async function main() {
     const k = kit()
     const t = await k.issue([131])
     const s = await k.submit([{ productId: 131, lots: [{ batchId: 1311, scope: 'lot', counted: 2, seen: 3 }, { batchId: 1312, scope: 'lot', counted: 7, seen: 7 }] }])
-    assert.deepEqual([(await k.task(t)).done, (await k.task(t)).status], [1, 'closed'], 'the received-date submission closes the one-product task')
+    assert.deepEqual([(await k.task(t)).done, (await k.task(t)).status, (await k.task(t)).approval_state], [1, 'open', 'waiting'], 'the received-date submission completes the one-product task: it waits for approval')
     const late = await k.issue([131])
     const ap = await k.ic('admin', 'POST', `/sessions/${s.item.id}/approval`, { decision: 'approve', requestId: k.w.rid('ap') }); assert.equal(ap.status, 200, JSON.stringify(ap.json))
     assert.equal(k.w.row('SELECT quantity FROM branch_batch_stock WHERE batch_id=1311 AND branch_id=1').quantity, 2, 'approve applied the date')
@@ -66,7 +66,7 @@ async function main() {
     const v = await k.task(t)
     assert.equal(plain.json.issue_closed, true, "a plain Set that makes the latest Differs match closes it (F1)")
     assert.deepEqual(plain.json.closed_tasks, [t], "and closes the task it completes")
-    assert.equal(latest.state, "done"); assert.deepEqual([v.status, v.done, v.total], ["closed", 2, 2])
+    assert.equal(latest.state, "done"); assert.deepEqual([v.status, v.done, v.total, v.approval_state], ["open", 2, 2, "waiting"])
     return `plain Set: issue_closed=${JSON.stringify(plain.json.issue_closed)} closed_tasks=${JSON.stringify(plain.json.closed_tasks)}; latest count of 105 after the stock matches it: ${latest.state}; task [132,105] done ${v.done}/${v.total} status ${v.status}`
   })
   await check('removed: a task whose last uncounted product is retired stays open at done = total until a count writer touches it', async () => {
@@ -96,7 +96,7 @@ async function main() {
     seen.submitTask = (await k.ic('emp1', 'POST', '/submissions', { branchId: 1, requestId: k.w.rid('sub'), taskId: t, lines: [{ productId: 100, countedQuantity: 10, seenQuantity: 10 }] })).json.code
     const plainSub = await k.ic('emp1', 'POST', '/submissions', { branchId: 1, requestId: k.w.rid('sub'), lines: [{ productId: 100, countedQuantity: 10, seenQuantity: 10 }] }); seen.submitNoTask = plainSub.status
     seen.releaseOwn = (await k.ic('emp1', 'POST', `/tasks/${t}/release`, { requestId: k.w.rid('rel') })).status
-    assert.equal(seen.board, 403); assert.equal(seen.list, 403); assert.equal(seen.pickup, 'inventory_check_tasks_required'); assert.equal(seen.submitTask, 'inventory_check_tasks_required')
+    assert.equal(seen.board, 200, 'owner 4 Dec: every viewer of the page reads the board'); assert.equal(seen.list, 403); assert.equal(seen.pickup, 'inventory_check_tasks_required'); assert.equal(seen.submitTask, 'inventory_check_tasks_required')
     // the issue extra: the manager may issue; then not
     const mt = (await k.ic('manager', 'POST', '/tasks', { branchId: 1, requestId: k.w.rid('iss'), productIds: [103] })).json.item.id
     assert.equal((await k.board('manager')).capabilities.issue, true)
@@ -131,7 +131,7 @@ async function main() {
     const t = await k.issue([100, 101], 'admin')
     let b = await k.board('emp1'); const row = b.items.find((x) => x.id === t)
     for (const key of ['id', 'branch_id', 'title', 'status', 'revision', 'issued_at', 'closed_at', 'total', 'done', 'removed', 'selection', 'picked_up_by', 'picked_up_at', 'mine', 'can_pickup', 'can_release', 'can_close']) assert.ok(key in row, `board row has ${key}`)
-    assert.equal('issued_by' in row, false, 'an employee who did not issue it does not see issued_by'); assert.deepEqual(Object.keys(b.capabilities).sort(), ['issue', 'maxOpenTasks', 'maxProducts', 'work'])
+    assert.equal(row.issued_by, 'u' + k.w.app.users.admin.id, 'owner 4 Dec: every viewer sees who issued it'); assert.deepEqual(Object.keys(b.capabilities).sort(), ['approve', 'issue', 'maxOpenTasks', 'maxProducts', 'work'])
     assert.equal(typeof b.version, 'string'); assert.equal(row.revision, 0)
     const p1 = await k.ic('emp1', 'POST', `/tasks/${t}/pickup`, { requestId: k.w.rid('pk') }); assert.equal(p1.status, 201)
     const p2 = await k.ic('emp2', 'POST', `/tasks/${t}/pickup`, { requestId: k.w.rid('pk') }); assert.equal(p2.status, 409); assert.deepEqual([p2.json.code, p2.json.pickedUpBy, p2.json.mine], ['inventory_check_task_picked_up', 'u91', false])

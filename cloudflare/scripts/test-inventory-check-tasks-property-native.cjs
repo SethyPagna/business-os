@@ -13,7 +13,6 @@ function prng(seed) { let s = (seed * 2654435761) >>> 0 || 1; return () => { s ^
 const ORG = { admin: 'A', manager: 'A', emp1: 'A', emp2: 'A', adminB: 'B', empB: 'B' }
 const UID = { admin: 71, manager: 90, emp1: 91, emp2: 92, adminB: 93, empB: 94 }
 const ISSUER = new Set(['admin', 'manager', 'adminB'])
-const SEES_STAFF = new Set(['admin', 'adminB']) // administrators; nobody here holds audit_log
 const USERS_OF = { A: ['admin', 'manager', 'emp1', 'emp2'], B: ['adminB', 'empB'] }
 const CAP = 30, CLOSED_SHOWN = 5
 const BRANDS = { A: 'A', B: 'B', L: 'L', F: 'F' }
@@ -74,15 +73,17 @@ class Model {
   }
   openTasks(org, b) { return this.tasks.filter((t) => t.org === org && t.branch === b && t.status === 'open') }
   // A task shows the figures it CLOSED with (contract 3.1, P2.1): the oracle freezes them at the close and forgets them at a reopen.
-  closeTask(t, seq = ++this.closedSeq, by = 'hand') { const v = this.view(t); t.frozen = { total: v.total, done: v.done, removed: v.removed }; t.status = 'closed'; t.pickup = null; t.closedSeq = seq; t.revision++; t.closedBy = by; t.reopened = false }
+  closeTask(t, seq = ++this.closedSeq, by = 'hand') { const v = this.view(t); t.frozen = { total: v.total, done: v.done, removed: v.removed }; t.status = 'closed'; t.pickup = null; t.closedSeq = seq; t.revision++; t.closedBy = by; t.reopened = false; t.waiting = false }
+  /** The last count of a task (owner, 4 Dec): the task stays open and WAITS for approval; its pickup stays; the revision moves. */
+  waitTask(t) { t.waiting = true; t.revision++ }
   /** Before a write that takes counts back: for each task closed by the auto-close at the org and branch, the products that are done for it now. */
-  snapshotDone(org, b) { return new Map(this.tasks.filter((t) => t.org === org && t.branch === b && t.status === 'closed' && t.closedBy === 'auto').map((t) => [t.id, new Set([...t.products].filter((p) => this.countable(p) && this.finalSince(org, b, p, t.at)))])) }
+  snapshotDone(org, b) { return new Map(this.tasks.filter((t) => t.org === org && t.branch === b && t.status === 'open' && t.waiting).map((t) => [t.id, new Set([...t.products].filter((p) => this.countable(p) && this.finalSince(org, b, p, t.at)))])) }
   /** After the take-back (owner, 19 Nov): a task closed by the auto-close reopens exactly when a product that was done for it is not any more. Returns the ids. */
   reopenAfter(org, b, before) {
     const out = []
     for (const t of this.tasks) {
-      if (!(t.org === org && t.branch === b && t.status === 'closed' && t.closedBy === 'auto' && before.has(t.id))) continue
-      if ([...before.get(t.id)].some((p) => this.countable(p) && !this.finalSince(org, b, p, t.at))) { t.status = 'open'; t.frozen = null; t.revision++; t.reopened = true; out.push(t.id) }
+      if (!(t.org === org && t.branch === b && t.status === 'open' && t.waiting && before.has(t.id))) continue
+      if ([...before.get(t.id)].some((p) => this.countable(p) && !this.finalSince(org, b, p, t.at))) { t.waiting = false; t.revision++; t.reopened = true; out.push(t.id) }
     }
     return out
   }
@@ -90,8 +91,9 @@ class Model {
   autoClose(org, b, products, named = null) {
     const closed = [], seq = this.closedSeq + 1 // tasks closed by one write share its closed_at
     for (const t of this.openTasks(org, b)) {
+      if (t.waiting) continue
       if (!(t.id === named || [...t.products].some((p) => products.has(p)))) continue
-      const v = this.view(t); if (v.done >= v.total) { this.closeTask(t, seq, 'auto'); this.closedSeq = seq; closed.push(t.id) }
+      const v = this.view(t); if (v.done >= v.total) { this.waitTask(t); closed.push(t.id) }
     }
     return closed
   }
@@ -167,8 +169,8 @@ async function runSequence(seed, ops, { mutant = null, trace = false } = {}) {
         expect(it.can_pickup === (isOpen && !t.pickup), 'Board: can_pickup', { who, task: t.ordinal, it })
         expect(it.can_release === (isOpen && !!t.pickup && (t.pickup.who === who || ISSUER.has(who))), 'Board: can_release', { who, task: t.ordinal, it })
         expect(it.can_close === (isOpen && ISSUER.has(who)), 'Board: can_close', { who, task: t.ordinal, it })
-        const seesIssuer = SEES_STAFF.has(who) || t.creator === who
-        expect(seesIssuer ? it.issued_by === `u${UID[t.creator]}` : !('issued_by' in it), 'Visibility: issued_by', { who, creator: t.creator, it: it.issued_by })
+        expect(it.issued_by === `u${UID[t.creator]}`, 'Visibility: issued_by (every viewer, owner 4 Dec)', { who, creator: t.creator, it: it.issued_by })
+        expect(it.approval_state === (t.status === 'open' && t.waiting ? 'waiting' : null), 'Done rule: waiting for approval (board)', { who, task: t.ordinal, shown: it.approval_state, waiting: !!t.waiting })
         expect(it.revision === t.revision, 'Board: revision', { task: t.ordinal, oracle: t.revision, shown: it.revision })
       }
     }
