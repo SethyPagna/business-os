@@ -335,6 +335,15 @@ function getPortalTabs(config: PortalConfig, copy: CopyFunction): PortalTab[] {
   return items.filter(Boolean) as PortalTab[]
 }
 
+// The address carries the section (#about, #products, #faq, #assistant, #my-list, #saved) so a reload, a shared link and Back land on the same section.
+const SECTION_HASH: Record<string, string> = { about: 'about', products: 'products', faq: 'faq', ai: 'assistant' }
+function readSectionHash(): { tab: string; list: PortalListSegment | null } {
+  const raw = typeof window === 'undefined' ? '' : window.location.hash.replace(/^#/, '').toLowerCase()
+  if (raw === 'my-list') return { tab: '', list: 'list' }
+  if (raw === 'saved') return { tab: '', list: 'saved' }
+  return { tab: Object.keys(SECTION_HASH).find((key) => SECTION_HASH[key] === raw) || '', list: null }
+}
+
 function resolvePortalActiveTab(config: PortalConfig, copy: CopyFunction, current = ''): string {
   const tabs = getPortalTabs(config, copy)
   return tabs.some((item) => item.key === current) ? current : (tabs[0]?.key || 'products')
@@ -485,7 +494,10 @@ export default function PublicCatalogPage() {
   // Default landing tab is About (user request): leangbeauty.com opens on the
   // store's About page. resolvePortalActiveTab falls back to the first visible
   // tab if About is turned off in config.
-  const [activeTab, setActiveTab] = useState(() => resolvePortalActiveTab({ ...DEFAULT_PUBLIC_CONFIG, ...paintConfigRef.current } as PortalConfig, (_key, fallback = '') => fallback, 'about'))
+  const initialHashRef = useRef<ReturnType<typeof readSectionHash> | null>(null)
+  if (initialHashRef.current === null) initialHashRef.current = readSectionHash()
+  const pendingHashTabRef = useRef(initialHashRef.current.tab)
+  const [activeTab, setActiveTab] = useState(() => resolvePortalActiveTab({ ...DEFAULT_PUBLIC_CONFIG, ...paintConfigRef.current } as PortalConfig, (_key, fallback = '') => fallback, initialHashRef.current?.tab || 'about'))
   const [search, setSearch] = useState('')
   // G37: the storefront search asked the server on every keystroke; 250 ms
   // of quiet first (the input itself still updates immediately).
@@ -766,7 +778,8 @@ export default function PublicCatalogPage() {
         const nextConfig = normalizeConfigPayload(payload)
         setConfig(nextConfig)
         setRealConfigInHand(true)
-        setActiveTab((tab) => resolvePortalActiveTab(nextConfig, copy, tab))
+        setActiveTab((tab) => resolvePortalActiveTab(nextConfig, copy, pendingHashTabRef.current || tab))
+        pendingHashTabRef.current = ''
       },
       onBootstrap: (payload) => {
         const next = normalizeBootstrapPayload(payload)
@@ -798,7 +811,8 @@ export default function PublicCatalogPage() {
         setCategories(next.categories)
         setBrands(next.brands)
         setBranches(next.branches)
-        setActiveTab((tab) => resolvePortalActiveTab(next.config, copy, tab))
+        setActiveTab((tab) => resolvePortalActiveTab(next.config, copy, pendingHashTabRef.current || tab))
+        pendingHashTabRef.current = ''
         skipNextProductSearchRef.current = bootstrapMatchesViewer
         setLoading(false)
       },
@@ -1369,6 +1383,17 @@ export default function PublicCatalogPage() {
       setListView(null)
     }, 400)
   }
+
+  useEffect(() => {
+    const initialList = initialHashRef.current?.list
+    if (initialList) openListView(initialList)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  useEffect(() => {
+    const hash = listView === 'list' ? 'my-list' : listView === 'saved' ? 'saved' : (SECTION_HASH[activeTab] || '')
+    if (!hash || window.location.hash === `#${hash}`) return
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}#${hash}`)
+  }, [activeTab, listView])
 
   const listPage = listView ? (
     <PortalListPage

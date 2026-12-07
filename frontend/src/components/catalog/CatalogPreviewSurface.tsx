@@ -152,6 +152,9 @@ const SCROLL_BUTTON_CLASS = 'inline-flex h-10 w-10 items-center justify-center r
 // The strip runs under the page gutters (the page container's own px-4 / sm:px-6 / lg:px-10 / xl:px-14).
 const NAV_FULL_BLEED_CLASS = '-mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-10 lg:px-10 xl:-mx-14 xl:px-14'
 
+// A header sitting this close to the page top counts as the page top (the announcement bar above it stays visible).
+const PAGE_TOP_ZONE_PX = 240
+
 const FilePickerModal = lazyRetry(async () => ({
   default: (await import('../files/FilePickerModal')).default as ComponentType<FilePickerModalProps>,
 }), 'catalog-preview-file-picker-modal')
@@ -250,13 +253,19 @@ export default function CatalogPreviewSurface({
   // mounted (public page and admin preview alike) -- one source, no drift.
   // A footer jump always lands at the top of the section, so unlike a nav
   // click it scrolls even when the tab is already active.
-  const handleFooterQuickLink = (key: string) => {
-    if (key !== activeTab) setActiveTab(key)
+  // A section always starts BELOW the shop-name row: the target is the header's own top (the page's first screen when the header sits within it), never the tab strip under it.
+  const scrollToSectionStart = useCallback(() => {
     if (typeof window === 'undefined') return
     window.requestAnimationFrame(() => {
-      const target = publicPortalNavRef?.current || previewSectionRef?.current
-      target?.scrollIntoView({ block: 'start' })
+      const header = previewSectionRef?.current?.querySelector('header.portal-header-shell')
+      if (!header) return
+      const absoluteTop = Math.max(0, window.scrollY + header.getBoundingClientRect().top)
+      window.scrollTo({ top: absoluteTop < PAGE_TOP_ZONE_PX ? 0 : absoluteTop, behavior: 'auto' })
     })
+  }, [])
+  const handleFooterQuickLink = (key: string) => {
+    if (key !== activeTab) setActiveTab(key)
+    scrollToSectionStart()
   }
   const lightboxLabels = {
     prev: copy('prevImage', 'Previous image'),
@@ -274,21 +283,7 @@ export default function CatalogPreviewSurface({
   const handlePortalTabClick = (key: string) => {
     if (key === activeTab) return
     setActiveTab(key)
-    if (!publicView || typeof window === 'undefined') return
-    window.requestAnimationFrame(() => {
-      const target = publicPortalNavRef?.current || previewSectionRef?.current
-      if (!target) return
-      const rect = target.getBoundingClientRect()
-      const mobileViewport = window.innerWidth < 640
-      if (mobileViewport) {
-        const topPadding = 4
-        const bottomPadding = Math.min(96, Math.round(window.innerHeight * 0.18))
-        const alreadyInView = rect.top >= topPadding && rect.bottom <= window.innerHeight - bottomPadding
-        if (alreadyInView) return
-      }
-      const top = Math.max(0, window.scrollY + rect.top - (window.innerWidth >= 640 ? 12 : 4))
-      window.scrollTo({ top, behavior: 'auto' })
-    })
+    if (publicView) scrollToSectionStart()
   }
 
   return (
