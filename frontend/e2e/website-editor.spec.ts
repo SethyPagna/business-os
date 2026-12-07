@@ -940,3 +940,71 @@ test.describe('Website Editor bar (ED-1a)', () => {
     expectNoRuntimeErrors(health)
   })
 })
+
+test.describe('Website Editor preview uses the storefront header', () => {
+  for (const viewport of [{ width: 1280, height: 800 }, { width: 375, height: 800 }]) {
+    test(`at ${viewport.width}px the preview draws the header row and section links, the editor stays usable, and a preview link never moves the staff app`, async ({ page, context }, testInfo) => {
+      // CATCHES: the preview still drawing the old floating dock or no header controls; the header or its Contact panel covering the editor's Save bar;
+      // a section link in the preview writing #products into the staff address or leaving the editor; an external Contact link taking over the staff tab.
+      const health = collectPageHealth(page)
+      await page.setViewportSize(viewport)
+      await openEditor(page, context)
+      const preview = page.locator('header.portal-header-shell').first()
+      await expect(preview).toBeVisible()
+      await expect(page.locator('[data-portal-dock], [data-portal-dock-button]')).toHaveCount(0)
+      await preview.scrollIntoViewIfNeeded()
+      for (const name of ['saved', 'account']) await expect(preview.locator(`[data-portal-header-button="${name}"]`), `the staff preview has no shopper ${name} button`).toHaveCount(0)
+      const links = page.locator('[data-portal-nav-item]')
+      expect(await links.count(), 'the section links are drawn in the preview').toBeGreaterThanOrEqual(3)
+      await expect(links.first().locator('svg')).toBeVisible()
+      const before = await page.evaluate(() => ({ href: window.location.href, hash: window.location.hash, length: window.history.length }))
+      for (const key of ['products', 'about']) {
+        const link = page.locator(`[data-portal-nav-item="${key}"]`)
+        if (await link.count() === 0) continue
+        await link.scrollIntoViewIfNeeded()
+        await link.click()
+        await expect(link).toHaveAttribute('aria-current', 'page')
+      }
+      const afterLinks = await page.evaluate(() => ({ href: window.location.href, hash: window.location.hash, length: window.history.length }))
+      expect(afterLinks, 'a section link in the preview leaves the staff address and history alone').toEqual(before)
+      await expect(editor(page)).toBeVisible()
+      const contact = preview.locator('[data-portal-header-button="contact"]')
+      if (await contact.count()) {
+        await contact.scrollIntoViewIfNeeded()
+        await contact.click()
+        const external = page.locator('[data-portal-contact-panel] a[target="_blank"]').first()
+        await expect(external).toHaveAttribute('rel', 'noopener noreferrer')
+        await page.keyboard.press('Escape')
+        await expect(page.locator('[data-portal-contact-panel]')).toHaveCount(0)
+      }
+      const probe = async () => page.evaluate(() => ({ dark: document.documentElement.classList.contains('dark'), pathname: window.location.pathname, hash: window.location.hash }))
+      const themeBefore = await probe()
+      const themeButton = viewport.width < 640 ? null : preview.locator('[data-portal-header-button="theme"]')
+      if (themeButton && await themeButton.count()) {
+        await themeButton.click()
+        const themeAfter = await probe()
+        testInfo.annotations.push({ type: 'preview-theme-button-flips-staff-dark', description: String(themeAfter.dark !== themeBefore.dark) })
+        await themeButton.click()
+      }
+      const afterAll = await probe()
+      expect(afterAll.hash, 'the preview writes no section hash into the staff address').toBe('')
+      expect(afterAll.pathname, 'and does not leave the editor').toMatch(/\/catalog\/?$/)
+      await expect(editor(page)).toBeVisible()
+      const shots = process.env.E2E_SHOTS_DIR
+      await preview.scrollIntoViewIfNeeded()
+      if (shots) await page.screenshot({ path: `${shots}/editor-preview-header-${testInfo.project.name}-${viewport.width}.png`, fullPage: false })
+      await editor(page).evaluate((node) => node.scrollIntoView({ block: 'start' }))
+      await settled(saveButton(page))
+      const covered = await saveButton(page).evaluate((button) => {
+        const rect = button.getBoundingClientRect()
+        const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+        return !(hit && (hit === button || button.contains(hit)))
+      })
+      expect(covered, 'nothing from the preview header sits over the editor Save button').toBe(false)
+      const sideways = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+      expect(sideways, 'no horizontal page scroll').toBeLessThanOrEqual(0)
+      if (shots) await page.screenshot({ path: `${shots}/editor-bar-${testInfo.project.name}-${viewport.width}.png`, fullPage: false })
+      expectNoRuntimeErrors(health)
+    })
+  }
+})
