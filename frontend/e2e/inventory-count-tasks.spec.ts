@@ -46,12 +46,16 @@ class World {
   /** Decides the answer to a Set of one product: undefined = go through. */
   setPlan: ((body: Record<string, any>) => { status: number; json: unknown } | undefined) | null = null
   calls: string[] = []
+  title = 'Shelf A'
+  issuedBy = 'boss'
+  /** Replaces the differences the details answer carries. */
+  diffs: Array<Record<string, any>> | null = null
 
   task(viewer: Viewer) {
     const waiting = this.open && this.approval === 'waiting'
     const mine = viewer === 'employee' && this.pickedUpBy === 'sok'
     return {
-      id: 't-7', task_no: 7, branch_id: 1, title: 'Shelf A', status: this.open ? 'open' : 'closed', revision: this.version, issued_at: '2026-12-01T01:00:00.000Z', issued_by: 'boss',
+      id: 't-7', task_no: 7, branch_id: 1, title: this.title, status: this.open ? 'open' : 'closed', revision: this.version, issued_at: '2026-12-01T01:00:00.000Z', issued_by: this.issuedBy,
       closed_at: this.open ? null : NOW, total: 4, done: this.counts.size, removed: 0, selection: { kind: 'ids' }, picked_up_by: this.pickedUpBy, picked_up_at: this.pickedUpBy ? '2026-12-02T02:00:00.000Z' : null,
       mine, ...(mine ? { pickup_session_id: 'pk-1' } : {}),
       approval_state: this.open ? this.approval : 'approved', waiting_at: waiting ? NOW : null, approved_by: this.open ? null : 'boss', approved_at: this.open ? null : NOW,
@@ -64,11 +68,17 @@ class World {
       selection: { kind: 'ids' }, picked_up_by: 'sok', picked_up_at: '2026-11-28T02:00:00.000Z', mine: false, approval_state: null, waiting_at: null, approved_by: null, approved_at: null,
       can_pickup: false, can_release: false, can_close: false, can_approve: false }
   }
+  /** Times the details answer carried the differences (a read of the dialog, then one per press of Set). */
+  stockReads = 0
+  /** What every read after the first answers, when set (the stock or a count changed while the dialog was open). */
+  diffsLater: Array<Record<string, any>> | null = null
   differences() {
-    const rows = [{ product_id: 11, name: 'Task product 11', counted: 5, stock_now: 8, seen: 8, counted_at: NOW, moved_since_count: false },
-      { product_id: 12, name: 'Task product 12', counted: 3, stock_now: 6, seen: 8, counted_at: NOW, moved_since_count: true },
-      { product_id: 14, name: 'Task product 14', counted: 2, stock_now: 8, seen: 8, counted_at: NOW, moved_since_count: false }]
-    return rows
+    const unit = { scope: 'branch', received_at: '2026-11-01', counted_at: NOW }
+    const rows = [{ ...unit, product_id: 11, name: 'Task product 11', batch_id: 911, counted: 5, stock_now: 8, seen: 8, moved_since_count: false },
+      { ...unit, product_id: 12, name: 'Task product 12', batch_id: 912, counted: 3, stock_now: 6, seen: 8, moved_since_count: true },
+      { ...unit, product_id: 14, name: 'Task product 14', batch_id: 914, counted: 2, stock_now: 8, seen: 8, moved_since_count: false }]
+    this.stockReads += 1
+    return this.stockReads > 1 && this.diffsLater ? this.diffsLater : this.diffs ?? rows
   }
 }
 
@@ -128,7 +138,7 @@ async function attach(page: Page, world: World, viewer: Viewer): Promise<void> {
     }
     if (method === 'GET' && path === '/sessions') {
       const taskInfo = { id: 't-7', task_no: 7, title: 'Shelf A' }
-      const items = [session('sub-2', 'submission', { status: 'closed', started_at: '2026-12-04T02:00:00.000Z', task: taskInfo }), session('sub-1', 'submission', { status: 'closed', started_at: '2026-12-03T02:00:00.000Z', task: taskInfo }),
+      const items = [session('sub-2', 'submission', { status: 'closed', started_at: '2026-12-04T02:00:00.000Z', closed_at: '2026-12-04T03:00:00.000Z', creator_name: 'sok', progress: { total: 4, done: 3, issue: 1, unstarted: 0 }, task: taskInfo }), session('sub-1', 'submission', { status: 'closed', started_at: '2026-12-03T02:00:00.000Z', creator_name: 'dara', progress: { total: 2, done: 2, issue: 0, unstarted: 0 }, task: taskInfo }),
         session('pk-1', 'pickup', { started_at: '2026-12-02T02:00:00.000Z', task: { ...taskInfo, status: world.open ? 'open' : 'closed', total: 4, done: world.counts.size } }),
         { ...session('plain', 'x'), scope: {}, title: 'Own count', progress: { total: 2, done: 2, issue: 0, unstarted: 0 } }]
       return route.fulfill({ json: { items, total: items.length, page: 1, pageSize: 20, totalPages: 1 } })
@@ -284,7 +294,7 @@ test.describe('Count tasks', () => {
     await expect.poll(() => world.sets.length).toBe(2)
     expect(world.sets.map(body => body.productId).sort(), 'one Set per settable product; NO request for the line that moved').toEqual([11, 14])
     for (const body of world.sets) {
-      expect(body.type).toBe('set'); expect(body.setScope).toBe('branch'); expect(body.branchId).toBe(1)
+      expect(body.type).toBe('set'); expect(body.setScope).toBe('branch'); expect(body.branchId).toBe(1); expect(body.batchId).toBe(900 + body.productId)
       expect(body.expectedBranchQuantity, 'guarded by the stock the read showed').toBe(8)
       expect(body.quantity).toBe(body.productId === 11 ? 5 : 2)
     }
@@ -395,7 +405,147 @@ test.describe('Count tasks', () => {
     await shot(page, 'sessions-one-row-per-task', testInfo)
     await group.locator('[data-task-group-toggle]').click()
     await expect(group.locator('[data-task-group-rows] [data-inventory-check-session]')).toHaveCount(2)
+    const child = group.locator('[data-task-group-rows] [data-inventory-check-session="sub-2"]')
+    await expect(child).toContainText('@sok'); await expect(child.locator('[data-session-counts]')).toBeVisible()
     await shot(page, 'sessions-task-row-expanded', testInfo)
+    await session.close()
+  })
+
+
+  for (const [width, language] of [[1280, 'en'], [1024, 'en'], [375, 'en'], [375, 'km']] as const) {
+    test(`waiting task, approver, ${width} px ${language}: one state chip, the title and every button inside the page, no side scroll`, async ({ browser }, testInfo) => {
+      const world = new World(); world.pickedUpBy = 'sokvannak1'; world.issuedBy = 'bossleader'; world.approval = 'waiting'; world.title = 'Shelf A upper left'; for (const id of PRODUCTS) world.counts.set(id, TYPED[id])
+      const { session, page } = await openAs(browser, testInfo, ADMIN, world, 'admin', { ...(language === 'km' ? { language: 'km' as const } : {}), viewport: { width, height: 900 } })
+      await openSection(page, 'tasks')
+      const row = taskRow(page)
+      await expect(row).toBeVisible({ timeout: 30_000 })
+      expect(await row.locator('[data-task-waiting], [data-session-status]').count(), 'one state chip').toBe(1)
+      await expect(row.locator('[data-task-waiting]')).toBeVisible()
+      const name = row.locator('[data-task-name] span')
+      const fits = await name.evaluate(node => { const text = node.firstChild as Text; const range = document.createRange(); range.setStart(text, 0); range.setEnd(text, Math.min(12, text.length)); return range.getBoundingClientRect().right <= node.getBoundingClientRect().right + 1 })
+      expect(fits, 'the first 12 characters of the title show').toBe(true)
+      if (width >= 1280 && language === 'en') {
+        for (const [selector, whole] of [['[data-task-picker]', 'sokvannak1'], ['[data-task-issuer]', 'bossleader']] as const) {
+          const cell = row.locator(selector)
+          await expect(cell, selector).toContainText(`@${whole}`)
+          expect(await cell.evaluate(node => node.scrollWidth <= node.clientWidth), `${selector}: a 10-character name is not cut`).toBe(true)
+        }
+        await expect(row.locator('[data-task-issuer]')).toContainText(`${EN.inventory_check_created_by} @bossleader`)
+      }
+      for (const action of ['details', 'approve', 'close']) {
+        const box = await row.locator(`[data-task-action="${action}"]`).boundingBox()
+        expect(box, action).not.toBeNull(); expect(box!.x + box!.width, `${action} inside the viewport`).toBeLessThanOrEqual(width)
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
+      if (width >= 1024) expect((await row.boundingBox())!.height, 'dense: one line when there is room').toBeLessThanOrEqual(width >= 1280 ? 64 : 200)
+      await shot(page, `p2-waiting-${width}-${language}`, testInfo)
+      await session.close()
+    })
+  }
+
+  test('second review: set lines carry an arrow, skipped lines say counted N with no arrow; all moved leaves no Set button', async ({ browser }, testInfo) => {
+    const world = new World()
+    await employeeCounts(browser, testInfo, world)
+    const { session, page } = await openAs(browser, testInfo, ADMIN, world, 'admin')
+    await openSection(page, 'tasks')
+    await taskRow(page).locator('[data-task-action="approve"]').click()
+    await confirm(page, EN.inventory_check_task_approve)
+    const review = dialog(page)
+    await expect(review).toContainText('2 products will be set. Cancel changes no stock.')
+    await expect(review).toContainText(EN.inventory_check_task_recount_group)
+    await expect(review).toContainText('counted 3')
+    const text = await textOf(review)
+    expect(text).toContain('8 → 5'); expect(text, 'the skipped line has no arrow').not.toContain('6 → 3'); expect(text).not.toContain('→ 3')
+    await shot(page, 'p3-second-review', testInfo)
+    await review.getByRole('button', { name: EN.cancel, exact: true }).click()
+    await session.close()
+    const moved = new World(); moved.diffs = world.differences().map(row => ({ ...row, moved_since_count: true }))
+    await employeeCounts(browser, testInfo, moved)
+    const again = await openAs(browser, testInfo, ADMIN, moved, 'admin')
+    await openSection(again.page, 'tasks')
+    await taskRow(again.page).locator('[data-task-action="approve"]').click()
+    await confirm(again.page, EN.inventory_check_task_approve)
+    await expect(dialog(again.page)).toContainText(EN.inventory_check_task_none_title)
+    await expect(dialog(again.page).getByRole('button', { name: EN.inventory_check_set, exact: true })).toHaveCount(0)
+    await expect(dialog(again.page).getByRole('button', { name: EN.close, exact: true }).last()).toBeVisible()
+    await shot(again.page, 'p3-all-moved', testInfo)
+    expect(moved.sets).toHaveLength(0)
+    await again.session.close()
+  })
+
+  const SENT = ['type', 'setScope', 'productId', 'branchId', 'batchId', 'quantity', 'expectedLotQuantity', 'expectedBranchQuantity', 'reason']
+  const sentFigures = (world: World) => world.sets.map(body => Object.fromEntries(Object.entries(body).filter(([key]) => SENT.includes(key))))
+    .sort((a, b) => a.productId - b.productId || a.batchId - b.batchId)
+  const approveAndAsk = async (browser: Browser, testInfo: TestInfo, world: World) => {
+    await employeeCounts(browser, testInfo, world)
+    const opened = await openAs(browser, testInfo, ADMIN, world, 'admin')
+    await openSection(opened.page, 'tasks')
+    await taskRow(opened.page).locator('[data-task-action="approve"]').click()
+    await confirm(opened.page, EN.inventory_check_task_approve)
+    return opened
+  }
+  const unitRow = { counted_at: NOW, seen: 0 }
+
+  test('set units: one product on two received dates is two Sets with their own lots, a branch total is one; a moved unit and a unit with no received date are not sent', async ({ browser }, testInfo) => {
+    const world = new World()
+    world.diffs = [
+      { ...unitRow, product_id: 11, name: 'Task product 11', scope: 'lot', batch_id: 31, received_at: '2026-10-01', counted: 4, stock_now: 6, moved_since_count: false },
+      { ...unitRow, product_id: 11, name: 'Task product 11', scope: 'lot', batch_id: 32, received_at: '2026-11-05', counted: 9, stock_now: 3, moved_since_count: false },
+      { ...unitRow, product_id: 12, name: 'Task product 12', scope: 'lot', batch_id: 41, received_at: '2026-09-09', counted: 1, stock_now: 5, moved_since_count: true },
+      { ...unitRow, product_id: 13, name: 'Task product 13', scope: 'branch', batch_id: null, received_at: null, counted: 2, stock_now: 7, moved_since_count: false },
+      { ...unitRow, product_id: 14, name: 'Task product 14', scope: 'branch', batch_id: 914, received_at: '2026-11-01', counted: 2, stock_now: 8, moved_since_count: false }]
+    const { session, page } = await approveAndAsk(browser, testInfo, world)
+    const review = dialog(page)
+    await expect(review).toContainText('2 products will be set. Cancel changes no stock.')
+    const text = await textOf(review)
+    for (const line of ['Task product 11 · 01/10/2026', 'Task product 11 · 05/11/2026', 'Task product 14 · Branch total', '6 → 4', '3 → 9', '8 → 2', EN.inventory_check_task_recount_group, 'Task product 12 · 09/09/2026', EN.inventory_check_task_nolot_group, 'Task product 13 · Branch total']) expect(text, line).toContain(line)
+    expect(text.indexOf(EN.inventory_check_task_recount_group), 'groups in order').toBeLessThan(text.indexOf(EN.inventory_check_task_nolot_group))
+    await shot(page, 'p4-set-units-review', testInfo)
+    await confirm(page, EN.inventory_check_set)
+    await expect.poll(() => world.sets.length).toBe(3)
+    expect(sentFigures(world)).toEqual([
+      { type: 'set', setScope: 'lot', productId: 11, branchId: 1, batchId: 31, quantity: 4, expectedLotQuantity: 6, reason: EN.inventory_check_fix_stock_reason },
+      { type: 'set', setScope: 'lot', productId: 11, branchId: 1, batchId: 32, quantity: 9, expectedLotQuantity: 3, reason: EN.inventory_check_fix_stock_reason },
+      { type: 'set', setScope: 'branch', productId: 14, branchId: 1, batchId: 914, quantity: 2, expectedBranchQuantity: 8, reason: EN.inventory_check_fix_stock_reason }])
+    expect(new Set(world.sets.map(body => body.client_request_id)).size, 'a request id per unit').toBe(3)
+    expect(world.stockReads, 'the dialog read plus one read when Set was pressed').toBe(2)
+    await expect(dialog(page), 'the result names only the unit whose stock moved').toContainText('Task product 12 · 09/09/2026')
+    await expect(dialog(page)).not.toContainText('Task product 13')
+    await shot(page, 'p4-set-units-after', testInfo)
+    await session.close()
+  })
+
+  test('set units: the figures are read again when Set is pressed; a changed answer shows the dialog again and sends nothing', async ({ browser }, testInfo) => {
+    const world = new World()
+    world.diffsLater = world.differences().map(row => row.product_id === 11 ? { ...row, counted: 6 } : row)
+    world.stockReads = 0
+    const { session, page } = await approveAndAsk(browser, testInfo, world)
+    await expect(dialog(page)).toContainText('8 → 5')
+    await confirm(page, EN.inventory_check_set)
+    await expect(dialog(page)).toContainText('8 → 6')
+    await page.waitForTimeout(500)
+    expect(world.sets, 'nothing sent on a changed answer').toHaveLength(0)
+    expect(world.stockReads).toBe(2)
+    await shot(page, 'p4-fresh-lines-shown-again', testInfo)
+    await confirm(page, EN.inventory_check_set)
+    await expect.poll(() => world.sets.length).toBe(2)
+    expect(world.stockReads, 'one more read for the second press').toBe(3)
+    expect(world.sets.find(body => body.productId === 11)?.quantity, 'the fresh figure').toBe(6)
+    await session.close()
+  })
+
+  test('set units: an older Worker (items with no scope) offers no Set and says stock is set from the Inventory list', async ({ browser }, testInfo) => {
+    const world = new World()
+    world.diffs = [{ product_id: 11, name: 'Task product 11', counted: 5, stock_now: 8, seen: 8, counted_at: NOW, moved_since_count: false }]
+    const { session, page } = await approveAndAsk(browser, testInfo, world)
+    const review = dialog(page)
+    await expect(review).toContainText(EN.inventory_check_task_oldshape_message)
+    await expect(review).toContainText('Task product 11')
+    await expect(review.getByRole('button', { name: EN.inventory_check_set, exact: true })).toHaveCount(0)
+    await shot(page, 'p4-old-shape', testInfo)
+    await review.getByRole('button', { name: EN.close, exact: true }).last().click()
+    await page.waitForTimeout(400)
+    expect(world.sets, 'no stock request at all').toHaveLength(0)
     await session.close()
   })
 

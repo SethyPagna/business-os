@@ -2,7 +2,7 @@ import type { D1Compat } from './db'
 import type { SessionUser } from './auth'
 import { resolveLowStockConfig, type LowStockConfig } from './lowStockSettings'
 import { canApproveInventoryCounts, canApproveInventoryCountTasks, canIssueInventoryCountTasks, canWorkInventoryCountTasks, getInventoryCheckAccess, projectInventoryCheckProduct, validateInventoryCheckQuery } from './inventoryCheckAccess'
-import { autoCloseParams, autoCloseTaskStatements, CHECKABLE_SQL, closedTaskIds, closePickupsStatements, kindOf, OPEN_PICKUP_SQL, OPEN_TASK_COUNT_SQL, PICKUP_MEMBERSHIP, reopenParams, reopenTaskStatements, readTaskLeftToCount, reopenedTaskIds, TASK_COUNTABLE_SQL, taskLeftSql, TASK_MEMBERSHIP, taskCloseEventSql, taskOf, tasksCountedBy } from './inventoryCheckTasks'
+import { autoCloseParams, autoCloseTaskStatements, CHECKABLE_SQL, closedTaskIds, closePickupsStatements, kindOf, OPEN_PICKUP_SQL, OPEN_TASK_COUNT_SQL, PICKUP_MEMBERSHIP, reopenParams, reopenTaskStatements, readTaskLeftToCount, reopenedTaskIds, TASK_COUNTABLE_SQL, taskItemCountableSql, taskLeftSql, TASK_MEMBERSHIP, taskCloseEventSql, taskOf, tasksCountedBy } from './inventoryCheckTasks'
 import { buildInventoryCheckStockQuery, readInventoryCheckStock, resetInventoryCheckStockSchemaMemo, type InventoryCheckStockRow } from './inventoryCheckStock'
 import { buildInventoryCheckProductMembershipQuery } from './inventoryCheckProducts'
 import { hasPermission, isAdminControlUser } from './permissions'
@@ -477,6 +477,8 @@ async function commit(db: D1Compat, principal: InventoryCheckPrincipal, actor: A
       if (twin) return { event: twin, replayed: true }
       fail(409, 'inventory_check_task_not_waiting')
     }
+    if (text.includes('inventory_check_task_incomplete')) fail(409, 'inventory_check_task_incomplete')
+    if (text.includes('inventory_check_task_waiting')) fail(409, 'inventory_check_task_waiting')
     if (text.includes('inventory_check_task_not_found')) fail(404, 'inventory_check_task_not_found')
     if (text.includes('inventory_check_task_closed')) fail(409, 'inventory_check_task_closed')
     if (text.includes('inventory_check_task_picked_up')) fail(409, 'inventory_check_task_picked_up')
@@ -1115,7 +1117,11 @@ export async function patchInventoryCheckSession(db: D1Compat, principal: Invent
   const taskPart = counting ? autoClosePart(actor, { src: id, branchId: session.branch_id, key, hash, now }) : null
   // Resuming a count session takes its counts back (a task, a pickup and a submission were refused above): the tasks that rested on them reopen in this batch.
   const reopening = action === 'resume' ? reopenPart(actor, { src: id, branchId: session.branch_id, key, hash, now }) : null
+  // The same refusal inside the write: a close that races the last count must not close a task that has just become complete (the person cannot approve it).
+  const notWaiting = taskClose && !waitingClose && !canApproveInventoryCountTasks(actor)
   const statements: Statement[] = [sessionGuard(actor, session, expected, action === 'close' ? 'open' : 'closed'),
+    ...(notWaiting ? [guard(`EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@id AND organization_id IS @org AND approval_state IS NULL AND (${taskLeftSql('inventory_check_sessions')}
+      OR NOT EXISTS(SELECT 1 FROM inventory_check_items cn WHERE cn.session_id=@id AND ${taskItemCountableSql('cn')})))`, 'inventory_check_task_waiting', { id, org: actor.organization_id })] : []),
     { sql: `UPDATE inventory_check_sessions SET status=@status,revision=revision+1,updated_at=@now,closed_at=@closed,approval_state=CASE WHEN @status='closed' THEN NULL ELSE approval_state END,waiting_at=CASE WHEN @status='closed' THEN NULL ELSE waiting_at END WHERE id=@id AND revision=@expected`, params },
     guard('changes()=1', 'inventory_check_conflict', {}),
     taskClosedFigures(actor, eventStatement(actor, { sessionId: id, action, key, hash, before: { status: session.status, revision: session.revision }, after: { status, revision: expected+1, ...(waitingClose ? { waitingClosed: 1 } : {}) }, result: { sessionRevision: expected+1 }, now }), action === 'close' && membershipOf(session) === TASK_MEMBERSHIP),

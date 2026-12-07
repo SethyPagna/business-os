@@ -462,7 +462,7 @@ async function budget(w) {
     // a106: the details read and the approve write (a task that waits, 30 products): their calls and rows written
     await sleep(4); assert.equal((await w.count(ids.slice(0, 30), { task, who: 'checker' })).status, 201)
     w.as('admin'); const details = await cost(() => w.get(`/tasks/${task}`)); assert.equal(details.answer.status, 200, JSON.stringify(details.answer.json)); console.log('     details cost:', JSON.stringify({ calls: details.calls, rows: details.rows }))
-    assert.ok(details.calls <= 4, `details: ${details.calls} calls (measured 4: task row, events, stock differences, the own-count read)`); assert.equal(details.rows, 0, 'the details read writes nothing')
+    assert.ok(details.calls <= 5, `details: ${details.calls} calls (measured 5: task row, events, stock differences, the lot lines and lot choice of the Set units, the own-count read)`); assert.equal(details.rows, 0, 'the details read writes nothing')
     const approving = await cost(() => approve(w, task)); assert.equal(approving.answer.status, 200, JSON.stringify(approving.answer.json)); console.log('     approve cost:', JSON.stringify({ calls: approving.calls, rows: approving.rows }))
     assert.ok(approving.calls <= 8, `approve: ${approving.calls} calls (measured 8: the receipt, the task row, the left-to-count read, the approver check, the batch ...)`); assert.equal(approving.rows, 4, 'approve writes the task close event, the pickup close event and marks both closed')
   const closing = await cost(() => w.close(second)); assert.equal(closing.answer.status, 200); assert.ok(closing.calls <= 7, `close ${closing.calls} calls`); assert.equal(closing.rows, 4, 'close: the task and its pickup, each with a close event')
@@ -1166,7 +1166,7 @@ async function taskDetails(w) {
   assert.deepEqual(d.json.approval, { state: 'waiting', waiting_at: d.json.task.waiting_at, approved_by: null, approved_at: null }); assert.equal(d.json.can_approve, false)
   assert.equal(d.json.events.length, 20, 'at most the newest 20 events'); assert.equal(d.json.events[0].code, 'waiting_for_approval'); assert.equal(d.json.events[0].by, 'u72')
   assert.ok(d.json.events.every((e, i, all) => i === 0 || all[i - 1].at >= e.at), 'newest first'); assert.deepEqual([...new Set(d.json.events.map((e) => e.code))].sort(), ['handed_back', 'picked_up', 'waiting_for_approval'])
-  assert.deepEqual(d.json.stock_differences.map((l) => ({ ...l, counted_at: typeof l.counted_at })), [{ product_id: 101, name: 'Item 101', counted: 9, stock_now: 10, seen: 10, counted_at: 'string', moved_since_count: false }])
+  assert.deepEqual(d.json.stock_differences.map((l) => ({ ...l, counted_at: typeof l.counted_at })), [{ product_id: 101, name: 'Item 101', scope: 'branch', batch_id: null, received_at: null, counted: 9, stock_now: 10, seen: 10, counted_at: 'string', moved_since_count: false }])
   w.as('blind'); assert.equal((await w.get(`/tasks/${task}`)).json.stock_differences, null, 'no stock field, no stock figures')
   assert.equal((await approve(w, task)).status, 200); w.as('admin')
   const closed = (await w.get(`/tasks/${task}`)).json
@@ -1458,8 +1458,8 @@ async function main() {
     ['the own-count rule is missing from the approve writer', edit('lib/inventoryCheckSessions.ts', "  if (!await mayApproveTaskNow(db, actor, taskId)) fail(403, 'inventory_check_self_approval')", ''), ['ownCount']],
     ['the own-count rule is missing from the board and the details', edit('routes/inventoryChecks.ts', 'if (counted.size && await anotherTaskApproverExists(db, { id: user.id, organization_id: user.organization_id ?? null })) return', 'if (false) return'), ['ownCount']],
     ['the last count closes the task at once (waiting skipped)', edit('lib/inventoryCheckTasks.ts', "SET approval_state='waiting',waiting_at=@now,revision=revision+1,updated_at=@now", "SET status='closed',closed_at=@now,approval_state='waiting',waiting_at=@now,revision=revision+1,updated_at=@now"), ['approveFlow', 'random']],
-    ['moved_since_count is always false', edit('lib/inventoryCheckTasks.ts', 'Number(row.moved) === 1 || row.seen === null || Math.abs(Number(row.seen) - Number(row.stock_now)) > 1e-9', 'false'), ['movedSince']],
-    ['moved_since_count ignores the movement ledger', edit('lib/inventoryCheckTasks.ts', 'moved_since_count: Number(row.moved) === 1 ||', 'moved_since_count: false ||'), ['movedSince']],
+    ['moved_since_count is always false', edit('lib/inventoryCheckTasks.ts', 'movedAfter || seen === null || Math.abs(seen - stockNow) > 1e-9', 'false'), ['movedSince']],
+    ['moved_since_count ignores the movement ledger', edit('lib/inventoryCheckTasks.ts', 'movedAfter = Number(row.moved) === 1', 'movedAfter = false'), ['movedSince']],
     ['moved_since_count compares stamp text, not instants', edit('lib/inventoryCheckTasks.ts', "COALESCE(CAST(strftime('%s',m.created_at) AS INTEGER)>=CAST(strftime('%s',c.updated_at) AS INTEGER),1)", "substr(replace(m.created_at,'T',' '),1,19)>=substr(replace(c.updated_at,'T',' '),1,19)"), ['movedSince']],
     ['a waiting task is closed by hand by anyone with the issue permission', edit('lib/inventoryCheckSessions.ts', "if (waitingClose && !await mayApproveTaskNow(db, actor, id)) fail(409, 'inventory_check_task_waiting')", ''), ['waitingHandClose']],
     ['a hand close of a waiting task leaves it marked waiting', edit('lib/inventoryCheckSessions.ts', "approval_state=CASE WHEN @status='closed' THEN NULL ELSE approval_state END,", ''), ['waitingHandClose']],
