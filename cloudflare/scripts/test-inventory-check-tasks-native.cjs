@@ -464,7 +464,7 @@ async function budget(w) {
     w.as('admin'); const details = await cost(() => w.get(`/tasks/${task}`)); assert.equal(details.answer.status, 200, JSON.stringify(details.answer.json)); console.log('     details cost:', JSON.stringify({ calls: details.calls, rows: details.rows }))
     assert.ok(details.calls <= 4, `details: ${details.calls} calls (measured 4: task row, events, stock differences, the own-count read)`); assert.equal(details.rows, 0, 'the details read writes nothing')
     const approving = await cost(() => approve(w, task)); assert.equal(approving.answer.status, 200, JSON.stringify(approving.answer.json)); console.log('     approve cost:', JSON.stringify({ calls: approving.calls, rows: approving.rows }))
-    assert.ok(approving.calls <= 7, `approve: ${approving.calls} calls (measured 7)`); assert.equal(approving.rows, 4, 'approve writes the task close event, the pickup close event and marks both closed')
+    assert.ok(approving.calls <= 8, `approve: ${approving.calls} calls (measured 8: the receipt, the task row, the left-to-count read, the approver check, the batch ...)`); assert.equal(approving.rows, 4, 'approve writes the task close event, the pickup close event and marks both closed')
   const closing = await cost(() => w.close(second)); assert.equal(closing.answer.status, 200); assert.ok(closing.calls <= 7, `close ${closing.calls} calls`); assert.equal(closing.rows, 4, 'close: the task and its pickup, each with a close event')
   // Every count writer, with no task open and then with a task THIS write completes (counted outside the task): the calls are the same, the rows are +2 (the waiting event and the task marked).
   const writerCost = {}
@@ -1169,7 +1169,8 @@ async function taskDetails(w) {
   assert.equal(closed.closed.how, 'approval'); assert.equal(closed.closed.by, 'u71'); assert.equal(closed.events[0].code, 'approved'); assert.deepEqual(closed.approval.state, 'approved'); assert.equal(closed.approval.approved_by, 'u71')
   const reopenedLater = (await w.issue([102])).json.item.id; await sleep(4)
   const byHand = (await w.issue([103])).json.item.id; await sleep(4); await w.count([103], { task: byHand }); assert.equal((await w.close(byHand)).status, 200)
-  const hand = (await w.get(`/tasks/${byHand}`)).json; assert.equal(hand.closed.how, 'hand'); assert.equal(hand.closed.by, 'u71'); assert.equal(hand.events[0].code, 'closed'); assert.equal(hand.approval.state, null)
+  const hand = (await w.get(`/tasks/${byHand}`)).json; assert.equal(hand.closed.how, 'unapproved', 'a complete task closed by hand is closed without approval'); assert.equal(hand.closed.by, 'u71'); assert.equal(hand.events[0].code, 'closed_without_approval'); assert.equal(hand.approval.state, null)
+  const uncounted = (await w.issue([104])).json.item.id; await sleep(4); assert.equal((await w.close(uncounted)).status, 200); const plain = (await w.get(`/tasks/${uncounted}`)).json; assert.equal(plain.closed.how, 'hand'); assert.equal(plain.events[0].code, 'closed')
   const fresh = (await w.get(`/tasks/${reopenedLater}`)).json; assert.deepEqual(fresh.events.map((e) => e.code), ['issued']); assert.equal(fresh.picked_up, null); assert.deepEqual(fresh.stock_differences, [])
   const missing = await w.get('/tasks/no-such-task'); assert.equal(missing.status, 404); assert.equal(missing.json.code, 'inventory_check_task_not_found')
   w.as('none'); const refused = await w.get(`/tasks/${task}`); assert.equal(refused.status, 403); assert.equal(refused.json.code, 'inventory_check_view_required')
@@ -1352,8 +1353,9 @@ async function randomWorld(w, seed, steps) {
         settle({}, `seed ${seed} step ${step} ${how}`)
       } else { const { answer } = await countBy(w, how, products()[0], { who: pick(users), state: random() < 0.5 ? 'done' : 'issue' }); settle(answer, `seed ${seed} step ${step} ${how}`) }
     } else if (open.length) {
-      const id = pick(open); const r = await w.close(id, pick(['admin', 'issuer'])); assert.equal(r.status, 200, JSON.stringify(r.json))
-      const t = model.get(id); t.status = 'closed'; t.pickupBy = null; t.closedOrder = ++closedOrder
+      const id = pick(open); const r = await w.close(id, pick(['admin', 'issuer'])); const t = model.get(id)
+      if (t.waiting && r.status === 409) assert.equal(r.json.code, 'inventory_check_task_waiting', 'a waiting task is refused to someone who may not approve it now')
+      else { assert.equal(r.status, 200, JSON.stringify(r.json)); t.status = 'closed'; t.pickupBy = null; t.closedOrder = ++closedOrder }
     }
     await afterEvery(`seed ${seed} step ${step}`)
   }
