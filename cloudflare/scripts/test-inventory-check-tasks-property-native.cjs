@@ -303,7 +303,7 @@ async function runSequence(seed, ops, { mutant = null, trace = false } = {}) {
       }
       const closed = m.autoClose(org, b, counted, named)
       expect(sameSet(r.json.closedTasks || [], closed), 'Done rule: the tasks a submission closed', { oracle: closed.map(ord), got: (r.json.closedTasks || []).map(ord) })
-      if (named) expect(r.json.task && r.json.task.id === named && r.json.task.closed === closed.includes(named), 'Done rule: task.closed of the named task', r.json.task)
+      if (named) expect(r.json.task && r.json.task.id === named && r.json.task.waiting === closed.includes(named) && r.json.task.closed === false, 'Done rule: task.closed of the named task', r.json.task)
     },
     async obsCreate(d) {
       const ps = d.products.filter((p) => m.countable(p) && !m.prod.get(p).lotted); if (!ps.length) return

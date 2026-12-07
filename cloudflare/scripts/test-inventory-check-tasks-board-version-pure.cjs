@@ -31,8 +31,9 @@ const WRITERS = [
   { method: 'post', path: '/sessions', moves: false, why: 'a new OPEN count session holds no final count' },
   { method: 'post', path: '/tasks', moves: true, why: 'a task issued: a new row of the board' },
   { method: 'post', path: '/tasks/:id/pickup', moves: true, why: 'the board shows who has the task' },
+  { method: 'post', path: '/tasks/:id/approve', moves: true, why: 'an approval closes the task: its row changes state' },
   { method: 'post', path: '/tasks/:id/release', moves: true, why: 'the board shows who has the task' },
-  { method: 'post', path: '/submissions', moves: true, why: 'a final count appears (and the auto-close it carries)' },
+  { method: 'post', path: '/submissions', moves: true, why: 'a final count appears (and the waiting mark it carries)' },
   { method: 'post', path: '/sessions/:id/approval', moves: false, why: 'an approval decision flips issue to done without touching the time; both states count' },
   { method: 'post', path: '/sessions/:id/approval/lines', moves: false, why: 'a line decision, the same' },
   { method: 'patch', path: '/sessions/:id/items/:productId', moves: false, why: 'an observation: an open session count is not final' },
@@ -81,11 +82,11 @@ check('P2.5: the board is read through ONE version call, and GET /tasks answers 
   assert.equal((reader.match(/getVersionsWithFallback\(/g) || []).length, 1)
   assert.ok(reader.includes('[icTasksNamespace(branchId), \'products\']'), 'keyed on the branch board and products')
   assert.equal(reader.includes('inventoryChecksVersion('), false, 'not on the count version')
-  assert.ok(reader.includes('order=3'), 'a new entry URL: no old entry is read')
-  assert.ok(reader.includes('return { rows, version }'))
+  assert.ok(reader.includes('order=3') && reader.includes('`ict2:${version}:${productsVersion}:${closedPage}`'), 'a new entry URL and key (ict2, per closed page): no entry of the old row shape is read')
+  assert.ok(reader.includes('return { ...board, pageSize: taskLimits.tasksClosedShown, version }'))
   const tasks = handlers.find((h) => h.method === 'get' && h.path === '/tasks').text
   assert.equal(tasks.includes('inventoryChecksVersion('), false, 'GET /tasks reads no version of its own')
-  assert.ok(tasks.includes('const { rows, version } = await readTaskBoard(c, branchId)') && tasks.includes('c.json({ branchId, version, items'))
+  assert.ok(tasks.includes('const { rows, more, pageSize, version } = await readTaskBoard(c, branchId, closedPage)') && tasks.includes('c.json({ branchId, version, items'))
 })
 
 check('P2.6: the list of one task does not key on the count version; the check state, the day and the grouping still do', () => {

@@ -34,7 +34,7 @@ function kit(sourceEdits = {}) {
     close: async (id, expectedRevision, who = 'emp1') => { await sleep(4); return ic(who, 'PATCH', `/sessions/${id}`, { expectedRevision, requestId: w.rid('c'), action: 'close' }) },
     board: async (who = 'admin', branch = 1) => (await ic(who, 'GET', `/tasks?branchId=${branch}`)).json,
     task: async (id, who = 'admin') => (await kitObj.board(who)).items.find((item) => item.id === id),
-    status: (id) => w.row('SELECT status,revision,closed_at FROM inventory_check_sessions WHERE id=?', id),
+    status: (id) => w.row('SELECT CASE WHEN status='open' AND approval_state='waiting' THEN 'waiting' ELSE status END AS status,revision,closed_at FROM inventory_check_sessions WHERE id=?', id),
     events: (id) => w.rows("SELECT action,request_id,actor_id,before_json,after_json FROM inventory_check_events WHERE session_id=? ORDER BY id", id),
     reopens: (id) => w.rows("SELECT * FROM inventory_check_events WHERE session_id=? AND action='resume' AND request_id LIKE '%-task-reopened-%'", id),
     deactivate: async (product) => { w.raw.exec('PRAGMA foreign_keys=OFF'); w.stockWrite(() => { w.raw.prepare('UPDATE branch_stock SET quantity=0 WHERE product_id=?').run([product]); w.raw.prepare('UPDATE products SET stock_quantity=0 WHERE id=?').run([product]); w.raw.prepare('UPDATE products SET is_active=0 WHERE id=?').run([product]) }); w.raw.exec('PRAGMA foreign_keys=ON'); await w.bumpProducts() },
@@ -62,7 +62,7 @@ async function twoTasksOneCount(k) {
   const t1 = await k.issue([100, 101, 102]), t2 = await k.issue([101, 102]), tOther = await k.issue([105])
   const x = await k.count([100, 101, 102])
   sameSet(x.closed.closedTasks, [t1, t2])
-  assert.equal(k.status(t1).status, 'closed')
+  assert.equal(k.status(t1).status, 'waiting')
   const before = { t1: k.status(t1).revision, t2: k.status(t2).revision }
   const r = await k.resume(x.id)
   assert.equal(r.status, 200, JSON.stringify(r.json)); sameSet(r.json.reopenedTasks || [], [t1, t2])
@@ -70,8 +70,8 @@ async function twoTasksOneCount(k) {
     const row = k.status(id); assert.deepEqual([row.status, row.closed_at, row.revision], ['open', null, rev + 1])
     const events = k.reopens(id); assert.equal(events.length, 1, 'exactly one reopen event per reopened task')
     assert.equal(events[0].request_id.endsWith(`-task-reopened-${id}`), true)
-    assert.deepEqual(JSON.parse(events[0].after_json), { status: 'open', revision: rev + 1, reopened: 1, cause: 'resumed', by: x.id })
-    assert.deepEqual(JSON.parse(events[0].before_json), { status: 'closed', revision: rev })
+    assert.deepEqual(JSON.parse(events[0].after_json), { status: 'open', revision: rev + 1, reopened: 1, cause: 'resumed', by: x.id, waiting: 0 })
+    assert.deepEqual(JSON.parse(events[0].before_json), { status: 'open', revision: rev })
   }
   assert.equal(k.reopens(tOther).length, 0); assert.equal(k.status(tOther).status, 'open')
   // the board (E14): the reopened tasks say why and who (the admin sees staff identity); an untouched open task says nothing
@@ -92,13 +92,13 @@ async function twoTasksOneCount(k) {
 async function laterCountStays(k) {
   const t = await k.issue([100]); const x = await k.count([100]); assert.deepEqual(x.closed.closedTasks, [t])
   const y = await k.count([100]); assert.equal(y.closed.closedTasks, undefined)
-  const r = await k.resume(x.id); assert.equal(r.status, 200); assert.equal('reopenedTasks' in r.json, false); assert.equal(k.status(t).status, 'closed'); assert.equal(k.reopens(t).length, 0)
+  const r = await k.resume(x.id); assert.equal(r.status, 200); assert.equal('reopenedTasks' in r.json, false); assert.equal(k.status(t).status, 'waiting'); assert.equal(k.reopens(t).length, 0)
 }
 /** E2b + M3: another count made EARLIER than the taken-back one but after the issue: the task stays closed. */
 async function earlierCountStays(k) {
   const t = await k.issue([100]); const y = await k.count([100]); assert.deepEqual(y.closed.closedTasks, [t])
   const x = await k.count([100])
-  const r = await k.resume(x.id); assert.equal(r.status, 200); assert.equal('reopenedTasks' in r.json, false); assert.equal(k.status(t).status, 'closed')
+  const r = await k.resume(x.id); assert.equal(r.status, 200); assert.equal('reopenedTasks' in r.json, false); assert.equal(k.status(t).status, 'waiting')
 }
 /** E3 + M2: the taken-back count was made BEFORE the task was issued: it never ticked the task, so the task stays closed. */
 async function countBeforeIssue(k) {
@@ -106,7 +106,7 @@ async function countBeforeIssue(k) {
   await k.deactivate(100) // 100 can no longer be counted: the task closes on 101 alone
   const y = await k.count([101]); assert.deepEqual(y.closed.closedTasks, [t])
   await k.activate(100)
-  const r = await k.resume(x.id); assert.equal(r.status, 200); assert.equal('reopenedTasks' in r.json, false, 'x was made before the task: the task did not rest on it'); assert.equal(k.status(t).status, 'closed')
+  const r = await k.resume(x.id); assert.equal(r.status, 200); assert.equal('reopenedTasks' in r.json, false, 'x was made before the task: the task did not rest on it'); assert.equal(k.status(t).status, 'waiting')
 }
 /** E10 + M4: a task closed by hand never reopens. */
 async function handClosedStays(k) {
@@ -118,13 +118,13 @@ async function handClosedStays(k) {
 async function notCountableStays(k) {
   const t = await k.issue([100, 101]); const y = await k.count([100]); const x = await k.count([101]); assert.deepEqual(x.closed.closedTasks, [t])
   await k.deactivate(101)
-  const r = await k.resume(x.id); assert.equal('reopenedTasks' in r.json, false); assert.equal(k.status(t).status, 'closed')
+  const r = await k.resume(x.id); assert.equal('reopenedTasks' in r.json, false); assert.equal(k.status(t).status, 'waiting')
 }
 /** E12 + E13 + M6 + M7: the sequences option A (closed_at) and option B (what the close recorded) miss. */
 async function optionsAandBMiss(k) {
   const t = await k.issue([100]); const y = await k.count([100]); assert.deepEqual(y.closed.closedTasks, [t])
   const x = await k.count([100])
-  const ry = await k.resume(y.id); assert.equal('reopenedTasks' in ry.json, false, 'x is in effect, so the task stays closed'); assert.equal(k.status(t).status, 'closed')
+  const ry = await k.resume(y.id); assert.equal('reopenedTasks' in ry.json, false, 'x is in effect, so the task stays closed'); assert.equal(k.status(t).status, 'waiting')
   const rx = await k.resume(x.id); assert.deepEqual(rx.json.reopenedTasks, [t], 'x was the last count in effect: the task reopens although its close names y and was made before x closed'); assert.equal(k.status(t).status, 'open')
 }
 /** E5 + E9: resume, change the lines, close again; a count in another session in between. */
@@ -137,7 +137,7 @@ async function resumeThenCloseAgain(k) {
   // E9: another session counts 101 while x is open (not final): the task stays open; x then counts 101 and closes: the task closes
   const y = await k.count([101]); assert.equal(y.closed.closedTasks, undefined, 'x is not final, so 100 is not done')
   const o = await k.ic('emp1', 'PATCH', `/sessions/${x.id}/items/101`, { expectedRevision: 2, expectedSessionRevision: 4, requestId: k.w.rid('o'), state: 'done', counted_quantity: 10 }); assert.equal(o.status, 200, JSON.stringify(o.json))
-  const c2 = await k.close(x.id, 4); assert.deepEqual(c2.json.closedTasks, [t]); assert.equal(k.status(t).status, 'closed')
+  const c2 = await k.close(x.id, 4); assert.deepEqual(c2.json.closedTasks, [t]); assert.equal(k.status(t).status, 'waiting')
 }
 /** E6 + M11: another branch and another organization are never touched. */
 async function otherBranchAndOrg(k) {
@@ -215,8 +215,8 @@ async function setUndoRedo(k) {
   const late = await k.issue([130])
   const d = await k.redo(set.action_history_id); assert.equal(d.status, 200, JSON.stringify(d.json))
   const back = setItem(k, set.operation_id); assert.deepEqual([back.state, back.counted_quantity, back.updated_at], ['done', original.baseline_quantity, original.updated_at], 'restored at its ORIGINAL time')
-  assert.equal(k.status(t).status, 'closed', 'the Redo closes the task again'); assert.equal(k.status(late).status, 'open', 'the restored count is older than the later task: it ticks nothing')
-  const close = k.events(t).filter((e) => e.action === 'close').pop(); assert.equal(JSON.parse(close.after_json).auto, 1)
+  assert.equal(k.status(t).status, 'waiting', 'the Redo closes the task again'); assert.equal(k.status(late).status, 'open', 'the restored count is older than the later task: it ticks nothing')
+  const waited = k.events(t).filter((e) => e.action === 'observe' && JSON.parse(e.after_json).waiting === 1).pop(); assert.ok(waited, 'the Redo records that the task waits again')
 }
 /** E4: a task closed by hand while the Set is undone: the Redo closes nothing, and the next Undo reopens nothing. */
 async function setHandClose(k) {
@@ -255,7 +255,7 @@ async function r8aSeed1BetweenUndoRedo(k) {
   const other = await k.w.call('admin', 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: 130, branchId: 1, batchId: 1302, quantity: 6, expectedLotQuantity: 7, reason: 'Physical count', client_request_id: 'inventory_set_' + k.w.rid('o') })
   assert.equal(other.status, 200, JSON.stringify(other.json)); assert.equal(other.json.issue_closed, false, 'the other date closes no difference: the first date is still off')
   const d = await k.redo(set.action_history_id); assert.equal(d.status, 200, JSON.stringify(d.json))
-  assert.equal(setItem(k, set.operation_id).state, 'done', 'the Redo restored the count'); assert.equal(k.status(t).status, 'closed')
+  assert.equal(setItem(k, set.operation_id).state, 'done', 'the Redo restored the count'); assert.equal(k.status(t).status, 'waiting')
   const u = await k.undo(set.action_history_id); assert.equal(u.status, 200, JSON.stringify(u.json))
   assert.equal(setItem(k, set.operation_id).state, 'unstarted', 'the second Undo takes the restored count back'); assert.equal(k.status(t).status, 'open', 'and the task reopens'); assert.equal(k.reopens(t).length, 2)
 }
@@ -273,14 +273,14 @@ async function plainSetCycle(k) {
   await sleep(4)
   const set = await k.w.call('admin', 'POST', '/api/inventory/adjust', { type: 'set', productId: 105, branchId: 1, quantity: 8, reason: 'Physical count', client_request_id: 'inventory_set_' + k.w.rid('p') })
   assert.equal(set.status, 200, JSON.stringify(set.json)); assert.equal(set.json.issue_closed, true, 'the plain Set closed the difference'); assert.deepEqual(set.json.closed_tasks, [t])
-  assert.equal(k.status(t).status, 'closed')
+  assert.equal(k.status(t).status, 'waiting')
   const mv = lastMovement(k)
   const undo = await k.w.call('admin', 'POST', `/api/inventory/movements/${mv}/revert`, {}); assert.equal(undo.status, 200, JSON.stringify(undo.json))
   assert.equal(k.status(t).status, 'open', 'the Revert took the Set count back: the task reopens'); assert.equal(JSON.parse(k.reopens(t)[0].after_json).cause, 'set_undone')
   assert.equal((await k.task(t)).reopened.reason, 'set_undone')
   const issue = await k.issue([105]); const mv2 = lastMovement(k)
   const redo = await k.w.call('admin', 'POST', `/api/inventory/movements/${mv2}/revert`, {}); assert.equal(redo.status, 200, JSON.stringify(redo.json))
-  assert.equal(k.status(t).status, 'closed', 'the Revert of the Revert closes the task again'); assert.equal(k.status(issue).status, 'open', 'at the original time: a task issued after the Set is not ticked'); assert.equal(k.status(late).status, 'open')
+  assert.equal(k.status(t).status, 'waiting', 'the Revert of the Revert closes the task again'); assert.equal(k.status(issue).status, 'open', 'at the original time: a task issued after the Set is not ticked'); assert.equal(k.status(late).status, 'open')
   // a plain Set that changes no difference closes nothing and its Revert reopens nothing
   const plain = await k.w.call('admin', 'POST', '/api/inventory/adjust', { type: 'set', productId: 107, branchId: 1, quantity: 7, reason: 'Physical count', client_request_id: 'inventory_set_' + k.w.rid('p') })
   assert.equal(plain.status, 200, JSON.stringify(plain.json)); assert.equal(plain.json.issue_closed, false)
@@ -294,7 +294,7 @@ async function r8aRedoAfterNewerCount(k) {
   assert.equal((await k.undo(set.action_history_id)).status, 200); assert.equal(k.status(t).status, 'open')
   const c = await k.count([130]); assert.deepEqual(c.closed.closedTasks, [t])
   assert.equal((await k.redo(set.action_history_id)).status, 200)
-  const r = await k.resume(c.id); assert.equal(r.status, 200); assert.equal(k.status(t).status, 'closed', 'the restored Set count is in effect')
+  const r = await k.resume(c.id); assert.equal(r.status, 200); assert.equal(k.status(t).status, 'waiting', 'the restored Set count is in effect')
   assert.equal((await k.undo(set.action_history_id)).status, 200)
   assert.equal(setItem(k, set.operation_id).state, 'unstarted', 'the Undo takes the Set count back'); assert.equal(k.status(t).status, 'open')
 }

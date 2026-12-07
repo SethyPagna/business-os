@@ -10,7 +10,8 @@ const { DatabaseSync } = require('node:sqlite')
 
 const directory = path.join(__dirname, '../migrations')
 const migration = '0335_count_task_number_and_approval.sql'
-const sql = fs.readFileSync(path.join(directory, migration), 'utf8')
+const MUTANT = process.env.A0335_MUTANT_SQL
+const sql = MUTANT ?? fs.readFileSync(path.join(directory, migration), 'utf8')
 assert.equal(sql.includes('\r'), false, 'migration SQL is LF-only')
 assert.equal(/WITHOUT ROWID|ANALYZE|\bDROP\b/i.test(sql.split('\n').filter(line => !line.startsWith('--')).join('\n')), false, 'no drop, no ANALYZE, no WITHOUT ROWID')
 const files = fs.readdirSync(directory).filter(file => file.endsWith('.sql') && file < migration).sort()
@@ -71,3 +72,23 @@ check('the next-number read is one index seek, and the PRE and POST assertions f
 })
 
 console.log(`${passed} checks passed`)
+
+// Mutants: each plausible break of the migration, run through this same file in a child process; every one must make it fail.
+if (MUTANT === undefined) {
+  const original = fs.readFileSync(path.join(directory, migration), 'utf8')
+  const cutBetween = (from, to) => { const start = original.indexOf(from), end = original.indexOf(to, start); assert.ok(start >= 0 && end > start, `the mutant ${from} finds its text`); return original.slice(0, start) + original.slice(end + to.length) }
+  const swapped = (from, to) => { const mutated = original.replace(from, to); assert.notEqual(mutated, original, `the mutant ${from} changes the migration`); return mutated }
+  const MUTANTS = [
+    ['no guard that a set number never changes', cutBetween('CREATE TRIGGER inventory_check_sessions_task_no_fixed', 'END;')],
+    ['no trigger that numbers a new task', cutBetween('CREATE TRIGGER inventory_check_sessions_task_no_assign', 'END;')],
+    ['no PRE assertion (a second application is not refused)', cutBetween('SELECT CASE WHEN (SELECT COUNT(*) FROM pragma_table_info', "$[count_task_number_0335_pre]') END;")],
+    ['the unique index is not unique', swapped('CREATE UNIQUE INDEX', 'CREATE INDEX')],
+    ['the backfill numbers newest first', swapped('o.started_at < inventory_check_sessions.started_at', 'o.started_at > inventory_check_sessions.started_at')],
+    ['numbers are shared across organisations', swapped('WHERE COALESCE(m.organization_id,0) = COALESCE(NEW.organization_id,0) AND m.task_no IS NOT NULL', 'WHERE m.task_no IS NOT NULL')],
+  ]
+  for (const [name, mutated] of MUTANTS) {
+    const run = require('node:child_process').spawnSync(process.execPath, [__filename], { env: { ...process.env, A0335_MUTANT_SQL: mutated }, encoding: 'utf8' })
+    assert.notEqual(run.status, 0, `mutant not caught: ${name}`)
+    console.log(`PASS mutant killed: ${name}`)
+  }
+}

@@ -174,8 +174,9 @@ async function main() {
       .run(id, JSON.stringify({ membership: 'pickup', task }))
     f.raw.exec('PRAGMA foreign_keys=ON')
   }
-  const taskStatus = (f, id) => f.raw.prepare('SELECT status,closed_at,revision FROM inventory_check_sessions WHERE id=?').get(id)
+  const taskStatus = (f, id) => f.raw.prepare('SELECT status,closed_at,revision,approval_state,waiting_at FROM inventory_check_sessions WHERE id=?').get(id)
   const closeEventsOf = (f, id) => f.raw.prepare("SELECT request_id,after_json FROM inventory_check_events WHERE session_id=? AND action='close' ORDER BY id").all(id)
+    const waitEventsOf = (f, id) => f.raw.prepare("SELECT request_id,after_json FROM inventory_check_events WHERE session_id=? AND request_id LIKE '%-task-waiting-%' ORDER BY id").all(id)
   const taskWorld = world => {
     const f = world.world({ switches: ON }); issue(f, { lines: [[10, 3, 3], [11, 5, 7]] })
     world.seed(f, "INSERT INTO products(id,name,barcode,cost_price_usd,cost_price_khr,stock_quantity,is_active) VALUES(2,'Other','OTH',2,0,10,1)")
@@ -189,10 +190,10 @@ async function main() {
     assert.equal(done.status, 200, JSON.stringify(done.body)); assert.equal(done.body.issue_closed, true)
     assert.deepEqual(done.body.closed_tasks, ['task-a'], 'the answer names the task the Set closed')
     const made = added(f)[0], closed = taskStatus(f, 'task-a')
-    assert.equal(closed.status, 'closed'); assert.equal(closed.revision, 1); assert.equal(taskStatus(f, 'pick-a').status, 'closed', 'its pickup closes with it')
+    assert.equal(closed.status, 'open'); assert.equal(closed.approval_state, 'waiting', 'the Set that closes the difference completes the task: it waits for approval'); assert.equal(closed.revision, 1); assert.equal(taskStatus(f, 'pick-a').status, 'open', 'its pickup stays open')
     const sessionRow = f.raw.prepare('SELECT started_at FROM inventory_check_sessions WHERE id=?').get(made.id)
-    assert.equal(closed.closed_at, sessionRow.started_at, 'closed in the batch that recorded the count')
-    assert.equal(closeEventsOf(f, 'task-a').length, 1); assert.equal(JSON.parse(closeEventsOf(f, 'task-a')[0].after_json).auto, 1); assert.equal(closeEventsOf(f, 'pick-a').length, 1)
+    assert.equal(closed.waiting_at, sessionRow.started_at, 'waiting from the batch that recorded the count'); assert.equal(closed.closed_at, null)
+    assert.equal(waitEventsOf(f, 'task-a').length, 1); assert.equal(JSON.parse(waitEventsOf(f, 'task-a')[0].after_json).waiting, 1); assert.equal(closeEventsOf(f, 'task-a').length + closeEventsOf(f, 'pick-a').length, 0, 'nothing closes')
     assert.equal(taskStatus(f, 'task-d').status, 'open', 'a task with another product not counted stays open'); assert.equal(taskStatus(f, 'task-b').status, 'open', "another branch's task is untouched"); assert.equal(taskStatus(f, 'task-c').status, 'open', "another organization's task is untouched")
     assert.equal(closeEventsOf(f, 'task-b').length + closeEventsOf(f, 'task-c').length + closeEventsOf(f, 'task-d').length, 0)
     assert.deepEqual(JSON.parse(f.raw.prepare('SELECT response_json FROM stock_lot_adjustment_operations WHERE id=?').get(done.body.operation_id).response_json).closed_tasks, ['task-a'], 'the stored answer carries it')
@@ -232,7 +233,7 @@ async function main() {
     world.seed(g, 'UPDATE branch_batch_stock SET quantity=5 WHERE batch_id=11 AND branch_id=1; UPDATE branch_stock SET quantity=8 WHERE product_id=1 AND branch_id=1; UPDATE products SET stock_quantity=8 WHERE id=1')
     const same = await set(g, { quantity: 5, expectedLotQuantity: 5 })
     assert.equal(same.status, 200, JSON.stringify(same.body)); assert.equal(same.body.quantity, 0); assert.equal(same.body.issue_closed, true); assert.deepEqual(same.body.closed_tasks, ['task-a'])
-    assert.equal(taskStatus(g, 'task-a').status, 'closed')
+    assert.equal(taskStatus(g, 'task-a').approval_state, 'waiting')
     // a Set that closes no difference counts nothing and closes nothing
     const h = world.world({ switches: ON }); taskRow(h, { id: 'task-a' })
     const plain = await set(h)
