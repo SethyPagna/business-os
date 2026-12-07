@@ -286,7 +286,10 @@ export default function CatalogPreviewSurface({
     : footer
 
   const handlePortalTabClick = (key: string) => {
-    if (key === activeTab && !listPage) return
+    if (key === activeTab && !listPage) {
+      if (publicView) scrollToSectionStart()
+      return
+    }
     setActiveTab(key)
     if (publicView) scrollToSectionStart()
   }
