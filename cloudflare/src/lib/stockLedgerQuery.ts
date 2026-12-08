@@ -371,13 +371,20 @@ const LEDGER_FROM = `
     LEFT JOIN products p ON p.id = m.product_id
     LEFT JOIN product_batches b ON b.id = m.batch_id`
 
-export function buildStockLedgerQuery(filters: StockLedgerFilters = {}): StockLedgerQuery {
+// filterSets (read switch ledger_filter_sets): the search and supplier filters name no product or lot column. Each is resolved to a set of ids first (a statement-level
+// CTE, built once whatever number of times the statement uses it), and the movements are tested by membership, so the summary and the page walk read the movements alone.
+export type StockLedgerQueryOptions = { filterSets?: boolean }
+
+const LOT_MEMBER = 'm.batch_id IN (SELECT id FROM ledger_lots)'
+
+export function buildStockLedgerQuery(filters: StockLedgerFilters = {}, options: StockLedgerQueryOptions = {}): StockLedgerQuery {
   const clockError = localRangeClockError(filters.startTime, filters.endTime)
   if (clockError) throw new RangeError(clockError)
   // Base filters: everything EXCEPT the In/Out view predicate, kept separate
   // so the stats summary can report both columns over the same scope while
   // the row list narrows to the selected view.
   const base: string[] = []
+  const sets: string[] = []
   const params: Record<string, unknown> = {}
   const productId = Number(filters.productId) || 0
   const branchId = Number(filters.branchId) || 0
@@ -410,15 +417,22 @@ export function buildStockLedgerQuery(filters: StockLedgerFilters = {}): StockLe
     // literally, % and _ included.
     const likeParam = (text: string): string => `%${text.replace(/([\\%_])/g, '\\$1')}%`
     const matches = [`m.product_name LIKE @search ESCAPE '\\'`, `p.barcode LIKE @search ESCAPE '\\'`]
+    const barcodeMatches = [`barcode LIKE @search ESCAPE '\\'`]
     params.search = likeParam(search)
     // A Khmer-layout scan (០-៩) also finds the ASCII barcode; the name side
     // keeps the search exactly as typed.
     const codeSearch = asciiCodeSearch(search)
     if (codeSearch) {
       matches.push(`p.barcode LIKE @codeSearch ESCAPE '\\'`)
+      barcodeMatches.push(`barcode LIKE @codeSearch ESCAPE '\\'`)
       params.codeSearch = likeParam(codeSearch)
     }
-    base.push(`(${matches.join(' OR ')})`)
+    if (options.filterSets) {
+      sets.push(`ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE ${barcodeMatches.join(' OR ')})`)
+      base.push(`(m.product_name LIKE @search ESCAPE '\\' OR m.product_id IN (SELECT id FROM ledger_codes))`)
+    } else {
+      base.push(`(${matches.join(' OR ')})`)
+    }
   }
   const supplierId = Number(filters.supplierId) || 0
   if (supplierId > 0) {
@@ -428,11 +442,23 @@ export function buildStockLedgerQuery(filters: StockLedgerFilters = {}): StockLe
     // was a real suppliers-table match at receive time). Rows without a
     // batch_id cannot match: their lot -- and so their supplier -- was
     // never recorded, and guessing is worse than excluding.
-    base.push(`(b.supplier_id = @supplierId OR (b.supplier_id IS NULL AND b.supplier_name IS NOT NULL
+    if (options.filterSets) {
+      sets.push(`ledger_lots AS MATERIALIZED (
+      SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_received WHERE supplier_id = @supplierId
+      UNION ALL
+      SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_name_key
+      WHERE supplier_id IS NULL AND supplier_name IS NOT NULL
+        AND lower(trim(supplier_name)) = (SELECT lower(trim(name)) FROM suppliers WHERE id = @supplierId))`)
+      base.push(LOT_MEMBER)
+    } else {
+      base.push(`(b.supplier_id = @supplierId OR (b.supplier_id IS NULL AND b.supplier_name IS NOT NULL
       AND lower(trim(b.supplier_name)) = (SELECT lower(trim(name)) FROM suppliers WHERE id = @supplierId)))`)
+    }
     params.supplierId = supplierId
   }
   const baseWhereSql = base.length ? `WHERE ${base.join(' AND ')}` : ''
+  const withSets = sets.length ? `WITH ${sets.join(',\n    ')}\n    ` : ''
+  const rowsWithSets = sets.length ? `${sets.join(',\n    ')},\n    ` : ''
 
   // The In/Out view predicate -- 'in' is everything that is NOT an outflow
   // (so merge carry-ins and legacy adjustments fold into In), 'out' is the
@@ -448,7 +474,7 @@ export function buildStockLedgerQuery(filters: StockLedgerFilters = {}): StockLe
   const whereSql = whereClauses.length ? `WHERE ${whereClauses.join(' AND ')}` : ''
 
   const countSql = `
-    SELECT COUNT(*) AS total${LEDGER_FROM}
+    ${withSets}SELECT COUNT(*) AS total${LEDGER_FROM}
     ${whereSql}
   `
 
@@ -485,8 +511,12 @@ export function buildStockLedgerQuery(filters: StockLedgerFilters = {}): StockLe
   // the exact mirror (created_at, id), NULLs first, so the page's rows and order are the ones the forward walk gives; the rest of the statement does not change.
   const rowsSqlFor = (clauses: string[], paging: 'offset' | 'keyset', cursorColumns: boolean, fromEnd = false): string => {
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''
-    const windowWhere = (extra: string) => `WHERE ${[...clauses, extra].join(' AND ')}`
-    const lean = paging === 'offset' && !/(?<![\w.])[pb]\.\w/.test(clauses.join(' '))
+    // The page's own window (one day of rows, a range seek on created_at) tests the lot by membership only: the unary plus keeps the planner from walking every movement of the supplier's lots for it.
+    const windowWhere = (extra: string) => `WHERE ${[...clauses.map((clause) => clause === LOT_MEMBER ? `+${LOT_MEMBER}` : clause), extra].join(' AND ')}`
+    const clauseJoins = /(?<![\w.])[pb]\.\w/.test(clauses.join(' '))
+    const lean = paging === 'offset' && !clauseJoins
+    const bare = sets.length > 0 && !clauseJoins
+    const from = bare ? MOVEMENT_ONLY_FROM : LEDGER_FROM
     const rawOffset = paging === 'keyset' ? '' : ' OFFSET @offset'
     const pageOffset = paging === 'keyset' ? '' : lean ? ` OFFSET CASE WHEN (SELECT created_at FROM first_row) IS NULL
       THEN MAX(0, @offset - (SELECT COUNT(*)${MOVEMENT_ONLY_FROM}
@@ -494,13 +524,13 @@ export function buildStockLedgerQuery(filters: StockLedgerFilters = {}): StockLe
       ELSE (SELECT COUNT(*)${MOVEMENT_ONLY_FROM}
         ${windowWhere(`m.created_at >= (SELECT created_at FROM first_row) AND m.created_at < (SELECT hi FROM day_window) || '~'
           AND (m.created_at, m.id) > ((SELECT created_at FROM first_row), (SELECT id FROM first_row))`)}) END` : ` OFFSET MAX(0, @offset - (
-        SELECT COUNT(*)${LEDGER_FROM}
+        SELECT COUNT(*)${from}
         ${windowWhere(`m.created_at >= (SELECT CASE WHEN hi IS NULL THEN '' ELSE hi || '~' END FROM day_window)`)}
       ))`
     const cursorSelect = cursorColumns ? ', pg.instant AS keyset_instant, substr(m.created_at, 1, 10) AS keyset_day' : ''
     return `
-    WITH raw_page AS (
-      SELECT m.created_at${lean ? ', m.id' : ''}${lean ? MOVEMENT_ONLY_FROM : LEDGER_FROM}
+    WITH ${rowsWithSets}raw_page AS (
+      SELECT m.created_at${lean ? ', m.id' : ''}${lean ? MOVEMENT_ONLY_FROM : from}
       ${where}${fromEnd ? `
       ORDER BY m.created_at ASC, m.id ASC
       LIMIT MIN(@limit, MAX(0, @total - @offset)) OFFSET MAX(0, @total - @offset - @limit)` : `
@@ -518,10 +548,10 @@ export function buildStockLedgerQuery(filters: StockLedgerFilters = {}): StockLe
     -- two arms, not one OR, so the date range stays a seek; a NULL
     -- created_at (the column allows it) sorts last in both orders
     page_rows AS (
-      SELECT m.id, ${movementInstantSql('m')} AS instant${LEDGER_FROM}
+      SELECT m.id, ${movementInstantSql('m')} AS instant${from}
       ${windowWhere(`m.created_at >= (SELECT lo FROM day_window) AND m.created_at < (SELECT hi FROM day_window) || '~'`)}
       UNION ALL
-      SELECT m.id, NULL AS instant${LEDGER_FROM}
+      SELECT m.id, NULL AS instant${from}
       ${windowWhere(`m.created_at IS NULL AND (SELECT has_null FROM day_window) = 1`)}
     ),
     page AS (
@@ -567,7 +597,7 @@ export function buildStockLedgerQuery(filters: StockLedgerFilters = {}): StockLe
   // inline instead of behind a Stats expander). Same joins as the row list
   // so the supplier/barcode filters resolve identically.
   const summarySql = `
-    SELECT
+    ${withSets}SELECT
       SUM(CASE WHEN m.movement_type IN (${OUT_LIST}) THEN 0 ELSE 1 END) AS in_count,
       SUM(CASE WHEN m.movement_type IN (${OUT_LIST}) THEN 1 ELSE 0 END) AS out_count,
       SUM(CASE WHEN m.movement_type IN (${OUT_LIST}) THEN 0 ELSE ABS(COALESCE(m.quantity, 0)) END) AS in_qty,
@@ -580,7 +610,7 @@ export function buildStockLedgerQuery(filters: StockLedgerFilters = {}): StockLe
   // 100,542 for 33,514 movements); when no base filter names p. or b. the joins are dead weight and the scan reads the movement alone.
   const joined = /(?<![\w.])[pb]\.\w/.test(baseWhereSql)
   const leanSummarySql = `
-    SELECT
+    ${withSets}SELECT
       SUM(CASE WHEN m.movement_type IN (${OUT_LIST}) THEN 0 ELSE 1 END) AS in_count,
       SUM(CASE WHEN m.movement_type IN (${OUT_LIST}) THEN 1 ELSE 0 END) AS out_count,
       SUM(CASE WHEN m.movement_type IN (${OUT_LIST}) THEN 0 ELSE ABS(COALESCE(m.quantity, 0)) END) AS in_qty,

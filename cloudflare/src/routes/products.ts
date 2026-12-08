@@ -2399,6 +2399,7 @@ app.get('/stock-ledger', async (c) => {
   // endpoint for a chosen date range -- 10x fewer round trips per export,
   // still bounded. Interactive views keep asking for 25-100.
   const pageSize = Math.min(keyset ? getPlanLimits(c.env).stockLedgerExportPageRows : 1000, Math.max(1, Number(query.pageSize) || 50))
+  const filterSets = await readSwitch(c.env, 'ledger_filter_sets')
   const ledger = buildStockLedgerQuery({
     view: String(query.view || 'all') as StockLedgerView,
     productId: Number(query.productId) || 0,
@@ -2410,7 +2411,7 @@ app.get('/stock-ledger', async (c) => {
     search: String(query.search || ''),
     supplierId: Number(query.supplierId) || 0,
     movementId: Number(query.movementId) || 0,
-  })
+  }, { filterSets })
 
   const db = getDb(c.env)
   if (keyset) {

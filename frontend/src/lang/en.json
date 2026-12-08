@@ -5684,6 +5684,7 @@
   "read_switch_name_sales_daily": "Sales totals: kept per day",
   "read_switch_name_inventory_seek": "Inventory list: one pass per page",
   "read_switch_name_catalog_cards": "Shop catalogue: kept ranking",
+  "read_switch_name_ledger_filter_sets": "Stock Changes: faster search and supplier filter",
   "read_switch_stale": "The switches changed elsewhere. Showing the current ones.",
   "read_switch_state_off": "Off",
   "read_switch_state_on": "On",
