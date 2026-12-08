@@ -114,8 +114,11 @@ async function readSequence(world, mode) {
 function sameAnswer(a, b, tag) {
   check(a.status === b.status, `${tag}: status ${a.status} against ${b.status}`)
   check(a.text === b.text, `${tag}: the response body differs (${a.text.length} against ${b.text.length} bytes)`)
-  check(a.calls === b.calls, `${tag}: ${a.calls} D1 calls against ${b.calls}`)
-  check(a.rr === b.rr && a.rw === b.rw, `${tag}: rows read/written ${a.rr}/${a.rw} against ${b.rr}/${b.rw}`)
+  // The governor's own flush (one quota_usage upsert, at most a few rows) is the only call observe may add; every other call and row must match.
+  const own = b.stmts.filter((s) => /quota_usage/.test(s)).length - a.stmts.filter((s) => /quota_usage/.test(s)).length
+  check(Math.abs(own) <= 1, `${tag}: ${own} governor statements in one request`)
+  check(b.calls - a.calls === own, `${tag}: ${a.calls} D1 calls against ${b.calls} with ${own} governor statements`)
+  check(Math.abs(b.rr - a.rr) <= 8 * Math.abs(own) && Math.abs(b.rw - a.rw) <= 4 * Math.abs(own), `${tag}: rows read/written ${a.rr}/${a.rw} against ${b.rr}/${b.rw} with ${own} governor statements`)
   const left = governorFree(a.stmts)
   const right = governorFree(b.stmts)
   check(left.length === right.length && left.every((s, i) => s === right[i]), `${tag}: the statements differ (${left.length} against ${right.length})`)
