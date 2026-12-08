@@ -9,15 +9,26 @@ const root = path.resolve(__dirname, '..')
 const originalLoad = Module._load
 
 // ADMISSION_MUTANT=skip_next restores the defect this test guards against in the daily allowance governor's /api middleware: a middleware that does not
-// call next() leaves the typed-error handler's answer unfinalized, so every probe turns into a 500.
-const ADMISSION_MUTANTS = { skip_next: ['  await next()\n  try {\n    const user', '  try {\n    const user'] }
+// call next() leaves the typed-error handler's answer unfinalized, so every probe turns into a 500 (RED).
+// post_throws makes the middleware's post-route work throw, behind its guard: the typed answers must stay what they are and only the X-BOS-Budget header is lost (fail closed, PASSES with the header expectation inverted).
+// post_throws_unguarded does the same with the guard removed: the error reaches the caller (RED).
+const BUDGET_SET = '    setHeader(c, BUDGET_HEADER, budgetHeaderValue(reading, would))'
+const GUARD_WARN = "    console.warn('governor after-response work failed;"
+const ADMISSION_MUTANTS = {
+  skip_next: [['  await next()\n  try {\n    const user', '  try {\n    const user']],
+  post_throws: [[BUDGET_SET, `    throw new Error('post-route work broke')\n${BUDGET_SET}`]],
+  post_throws_unguarded: [[BUDGET_SET, `    throw new Error('post-route work broke')\n${BUDGET_SET}`], [GUARD_WARN, `    throw error\n${GUARD_WARN}`]],
+}
+const FAIL_CLOSED_RUN = process.env.ADMISSION_MUTANT === 'post_throws'
 require.extensions['.ts'] = (module, filename) => {
   let source = fs.readFileSync(filename, 'utf8')
   const mutant = ADMISSION_MUTANTS[process.env.ADMISSION_MUTANT || '']
   if (mutant && filename.endsWith(path.join('lib', 'readBudgetAdmission.ts'))) {
-    const normal = source.replace(/\r\n/g, '\n')
-    assert.ok(normal.includes(mutant[0]), 'the admission mutant no longer applies')
-    source = normal.replace(mutant[0], mutant[1])
+    source = source.replace(/\r\n/g, '\n')
+    for (const [from, to] of mutant) {
+      assert.ok(source.includes(from), 'the admission mutant no longer applies')
+      source = source.replace(from, to)
+    }
   }
   module._compile(ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
@@ -39,8 +50,10 @@ Module._load = function(request, parent, isMain) {
   if (request === './routes/sales' && parent?.filename === path.join(root, 'src', 'index.ts')) {
     const { ReportMoneyPrecisionError } = originalLoad.call(this, path.join(root, 'src', 'lib', 'reportMoneyPrecision.ts'), parent, isMain)
     const route = new Hono()
-    route.get('/probe/:code', (c) => { throw new ReportMoneyPrecisionError(c.req.param('code')) })
-    route.get('/ordinary', () => { throw new Error('ordinary failure') })
+    // A signed-in user is set before the throw, as requireAuth does on every real route, so in shadow and on the governor's post-route work (the X-BOS-Budget header, the refreshes) runs on an answer the GLOBAL error handler wrote.
+    const signedIn = (c) => c.set('user', { id: 1, role: 'admin', permissions: { all: true } })
+    route.get('/probe/:code', (c) => { signedIn(c); throw new ReportMoneyPrecisionError(c.req.param('code')) })
+    route.get('/ordinary', (c) => { signedIn(c); throw new Error('ordinary failure') })
     return { __esModule: true, default: route }
   }
   if (routeNames.has(request) && parent?.filename === path.join(root, 'src', 'index.ts')) {
@@ -142,6 +155,14 @@ async function main() {
   console.log('PASS the typed-error answers are the same with the daily allowance governor off, in shadow and on')
 }
 
+// The governor's post-route work wrote its header on an answer the global error handler produced (shadow and on), and wrote none with the switch off. With
+// ADMISSION_MUTANT=post_throws the work is broken on purpose: the answers must stay what they are and the header is the only thing lost.
+function expectBudgetHeader(response, label, what) {
+  const header = response.headers.get('X-BOS-Budget')
+  if (label === 'off' || FAIL_CLOSED_RUN) assert.equal(header, null, `${label} ${what}: no X-BOS-Budget header`)
+  else assert.match(String(header), /^zone=[a-z]+/, `${label} ${what}: the post-route work ran on the error handler's answer, so the header is there`)
+}
+
 async function probes(worker, env, label) {
   const cases = [
     ['snapshot_changed', 409], ['maintenance_restore', 409], ['too_many_rows', 413],
@@ -152,6 +173,7 @@ async function probes(worker, env, label) {
       waitUntil() {}, passThroughOnException() {}, props: {},
     })
     assert.equal(response.status, status, code)
+    expectBudgetHeader(response, label, code)
     assert.match(response.headers.get('content-type') || '', /application\/json/)
     const body = await response.json()
     assert.equal(body.success, false)
@@ -163,6 +185,7 @@ async function probes(worker, env, label) {
     waitUntil() {}, passThroughOnException() {}, props: {},
   })
   assert.equal(child.status, 413, 'the reports child handler must share the global capacity mapping')
+  expectBudgetHeader(child, label, 'reports child')
   const childBody = await child.json()
   assert.equal(childBody.code, 'too_many_rows')
   assert.equal(JSON.stringify(childBody).includes('cost'), false)
@@ -171,6 +194,7 @@ async function probes(worker, env, label) {
     waitUntil() {}, passThroughOnException() {}, props: {},
   })
   assert.equal(ordinary.status, 500)
+  expectBudgetHeader(ordinary, label, 'ordinary failure')
   assert.deepEqual(await ordinary.json(), {
     success: false,
     error: 'Something went wrong processing that request. Please try again.',
