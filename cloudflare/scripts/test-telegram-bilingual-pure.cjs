@@ -220,6 +220,7 @@ const SENSE_EXEMPT = {
   // បាន) is what the sample keeps, not that key's "ស្ថានភាពបានផ្លាស់ប្ដូរ".
   // The label's Khmer is unchanged from before this rename.
   'Status updated': 'owner\'s 25 Sep 2026 sample keeps ស្ថានភាពផ្លាស់ប្ដូរ, not km.json status_updated\'s ស្ថានភាពបានផ្លាស់ប្ដូរ',
+  Next: 'the count-task alert row names its one next step, so the release review wants ជំហានបន្ទាប់ (next step); km.json next is the generic បន្ទាប់ (next page)',
 }
 
 const divergent = []

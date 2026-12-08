@@ -217,7 +217,7 @@ const LABELS = {
   // A count task's alerts (lib/reviewAlert.ts): who counted it, who approved it, and the one next step.
   countedBy: { en: 'Counted by', km: 'រាប់ដោយ' },
   approvedBy: { en: 'Approved by', km: 'អនុម័តដោយ' },               // km.json inventory_check_task_approved_by
-  next: { en: 'Next', km: 'បន្ទាប់' },
+  next: { en: 'Next', km: 'ជំហានបន្ទាប់' },
   // A count approval that ended with rejected lines: "Lines: 3 approved, 1 rejected". km.json lines; the two words are km.json approved / rejected.
   lines: { en: 'Lines', km: 'ជួរ', localizeValue: true },
 
@@ -534,7 +534,7 @@ const REVIEW_REQUEST_PHRASES = {
 // The one next step a waiting count task's alert names (the `Next` row), translated whole.
 // The arrow is ›, not >: every message line has < and > removed (cleanLine in telegram.ts).
 export const TASK_APPROVAL_STEP = 'Open Inventory › Tasks to approve'
-const TASK_APPROVAL_STEP_KM = 'បើកស្តុក › កិច្ចការរាប់ត្រូវអនុម័ត'      // km.json inventory + inventory_check_tasks + approve
+const TASK_APPROVAL_STEP_KM = 'បើក ស្តុក › កិច្ចការរាប់ ដើម្បីអនុម័ត'      // km.json inventory + inventory_check_tasks + approve
 export type ReviewRequestPhrase = keyof typeof REVIEW_REQUEST_PHRASES
 export const TELEGRAM_REVIEW_REQUEST_PHRASES: Record<string, string> = REVIEW_REQUEST_PHRASES
 export const REVIEW_REQUEST_SEPARATOR = ' · '

@@ -1386,7 +1386,7 @@ async function main() {
       const waiting = only(await taskCalls(), t, 'waiting')
       t.eq('waiting heading', /Review requested/.test(lines(waiting)[0]), true)
       t.eq('waiting text', lines(waiting).slice(1), [`· Request/សំណើ: Count task/កិច្ចការរាប់ · T-${number} Shelf A`, '· Branch/សាខា: LC Store', '· Products/ផលិតផល: 2', '· Counted by/រាប់ដោយ: tcounter',
-        '· Next/បន្ទាប់: Open Inventory › Tasks to approve/បើកស្តុក › កិច្ចការរាប់ត្រូវអនុម័ត'])
+        '· Next/ជំហានបន្ទាប់: Open Inventory › Tasks to approve/បើក ស្តុក › កិច្ចការរាប់ ដើម្បីអនុម័ត'])
       const completing = await statementsOf(H)
       console.log(`  [cost] ordinary task count: ${plain.total} D1 statements (${plain.alert} alert); the count that completes: ${completing.total} (${completing.alert} alert)`)
       await reset()
