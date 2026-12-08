@@ -716,10 +716,10 @@ export function orderRankedIdFamilies(rows: readonly RankedIdFamilyRow[]): strin
 /** The family order paginateRankedIdFamilies reproduces. A read whose order does not start with exactly these keys never takes that path. */
 export const TYPED_ORDER_PREFIX = 'match_tier ASC, family_promoted DESC, match_rank ASC'
 
-/** Whether a read may take the typed-order path: a ranked-id hydrate on the seek-page path (300 ids or more: shorter lists keep the one-batch statements, which are faster for them), not a restricted
+/** Whether a read may take the typed-order path: a ranked-id hydrate of any length (measured: the lean read costs the same as the one-batch statements at 1 to 2 ids and less from 10 ids up), not a restricted
  * read (Inventory Check keeps the ranked scope), not an image-only or by-id read, and an order that starts with exactly TYPED_ORDER_PREFIX. */
-export function typedOrderEligible(read: { restricted: boolean; seekPageRead: boolean; rankedIdCount: number; imageOnly: boolean; byId: boolean; orderSql: string }): boolean {
-  return !read.restricted && read.seekPageRead && read.rankedIdCount > 0 && !read.imageOnly && !read.byId && read.orderSql.startsWith(TYPED_ORDER_PREFIX)
+export function typedOrderEligible(read: { restricted: boolean; rankedIdCount: number; imageOnly: boolean; byId: boolean; orderSql: string }): boolean {
+  return !read.restricted && read.rankedIdCount > 0 && !read.imageOnly && !read.byId && read.orderSql.startsWith(TYPED_ORDER_PREFIX)
 }
 
 /** The driven read's WHERE: the term that lists the ids replaced by 1 = 1. Not exactly one such term means the read is not the shape the driving join is exact for: undefined, and the statement it always ran is used. */

@@ -106,6 +106,8 @@ function buildLists(fx, everyId) {
     ids.splice(7, 0, fx.inactive[0], 999999, ids[3])
     ids = [...ids.slice(0, 11), ids[3], ...ids.slice(11)].filter((x, i, all) => all.indexOf(x) === i || i === 11)
     const tokens = ids.map(String)
+    // the promoted family's child sits in the MIDDLE of the long lists, away from its header's and sibling's positions
+    if (n >= 299) { const at = tokens.indexOf(String(fx.special[1])); if (at >= 0) tokens.splice(Math.floor(tokens.length / 2), 0, ...tokens.splice(at, 1)) }
     if (n >= 40) tokens.splice(9, 0, 'abc', '-1', '0', '')
     const tiers = tokens.map(() => (rnd() < 0.06 ? 'x' : String(Math.floor(rnd() * 5)))).join('')
     lists.push({ n, ids: tokens.join(','), tiers })
@@ -113,13 +115,47 @@ function buildLists(fx, everyId) {
   return lists
 }
 
+// The short lists a cashier's first keystrokes send: fixtures by position (promoted header 0 with children 1 and 2; family 10 with 11, 12 and the renamed 5; a discounted sibling 41), the inactive id,
+// a missing id, a repeated id and garbage tokens. `n` is the label; the parsed list is what the server sees.
+function buildSmallLists(fx) {
+  const s = fx.special
+  const tiersFor = (tokens) => tokens.map((_, i) => String(i % 4)).join('')
+  const make = (n, ids) => ({ n, ids: ids.join(','), tiers: tiersFor(ids) })
+  const spread = [s[4], s[1], s[13], s[12], fx.inactive[0], 999999, s[2], s[1], s[8], s[9]]
+  return [
+    make(1, [s[1]]),
+    make(2, [s[2], s[1]]),
+    make(10, spread),
+    make(30, [...s.slice(0, 15).reverse(), fx.inactive[1] ?? fx.inactive[0], 999998, s[4], 'abc', ...s.slice(15)]),
+  ]
+}
+
+const SURFACES = {
+  'pos b1': '&searchMode=smart&branchId=1&include=branch_stock,images,family&metadata=0&surface=pos&money_precision_version=1',
+  'pos b2': '&searchMode=smart&branchId=2&include=branch_stock,images,family&metadata=0&surface=pos&money_precision_version=1',
+  products: '&searchMode=smart&include=branch_stock,images,batches,tagged_lots',
+}
+
+// First, middle, last and past-the-end page of every list on the till's and the Products page's surface, at 30 a page (the till) and 20 (the Products page); the page counts come from the OFF world.
+async function buildPageMatrix(world, lists) {
+  const shapes = []
+  for (const L of lists) {
+    for (const label of ['pos b1', 'products']) {
+      for (const size of [30, 20]) {
+        const base = `/api/products/search?pageSize=${size}&sort=name_asc&rankIds=${L.ids}&rankTiers=${L.tiers}${SURFACES[label]}`
+        const probe = await runShape(world, { method: 'GET', url: `${base}&page=1` }, { cold: false, cacheMiss: true })
+        assert.equal(probe.status, 200, `page matrix probe n${L.n} ${label} x${size}`)
+        const last = Number(probe.json.totalPages)
+        for (const page of [...new Set([1, Math.ceil(last / 2), last, last + 1])]) shapes.push({ id: `matrix n${L.n} ${label} x${size} p${page}/${last}`, n: L.n, url: `${base}&page=${page}` })
+      }
+    }
+  }
+  return shapes
+}
+
 function buildShapes(lists, fx) {
   const shapes = []
-  const surfaces = {
-    'pos b1': '&searchMode=smart&branchId=1&include=branch_stock,images,family&metadata=0&surface=pos&money_precision_version=1',
-    'pos b2': '&searchMode=smart&branchId=2&include=branch_stock,images,family&metadata=0&surface=pos&money_precision_version=1',
-    products: '&searchMode=smart&include=branch_stock,images,batches,tagged_lots',
-  }
+  const surfaces = SURFACES
   for (const L of lists) {
     for (const [label, tail] of Object.entries(surfaces)) {
       for (const sort of ['name_asc', 'created_desc']) {
@@ -150,7 +186,7 @@ async function readAll(world, shapes, { stopAgainst } = {}) {
 const MUTANTS = {
   'promoted-first-forgotten': [{ name: 'm-promoted', file: 'src/lib/familyPagination.ts', from: '(a.t - b.t) || (b.pr - a.pr) || (a.r - b.r)', to: '(a.t - b.t) || (a.r - b.r)' }],
   'no-child-member': [{ name: 'm-child', file: 'src/lib/productSearchQuery.ts',
-    from: " OR EXISTS (SELECT 1 FROM products listed WHERE listed.parent_id = p.id AND instr(${csv}, ',' || listed.id || ',') > 0))`", to: ')`' }],
+    from: " OR EXISTS (SELECT 1 FROM products listed INDEXED BY idx_products_parent_pg WHERE listed.parent_id = p.id AND instr(${csv}, ',' || listed.id || ',') > 0))`", to: ')`' }],
   'keys-lower-cased': [{ name: 'm-lower', file: 'src/lib/familyPagination.ts', from: 'const k = String(row.k), r = Number(row.r)', to: 'const k = String(row.k).toLowerCase(), r = Number(row.r)' }],
 }
 
@@ -164,8 +200,8 @@ async function main() {
     const failed = fxOff.log.filter((x) => typeof x === 'string')
     assert.equal(failed.length, 0, `every fixture write is accepted: ${failed.join(' | ')}`)
     const everyId = (await off.all('SELECT id FROM products WHERE is_active = 1 ORDER BY id')).map((r) => r.id)
-    const lists = buildLists(fxOff, everyId)
-    const shapes = buildShapes(lists, fxOff)
+    const lists = [...buildSmallLists(fxOff), ...buildLists(fxOff, everyId)]
+    const shapes = [...buildShapes(lists, fxOff), ...await buildPageMatrix(off, lists)]
     const ref = await readAll(off, shapes)
     const neu = await readAll(on, shapes)
     let nonOk = 0, differ = 0, driven = 0, withItems = 0
@@ -182,12 +218,18 @@ async function main() {
     assert.equal(nonOk, 0, 'every shape answers 200 in both worlds')
     assert.equal(differ, 0, `${differ} shape(s) differ between switch OFF and ON`)
     assert.ok(withItems > shapes.length * 0.6, `the shapes return items (${withItems}/${shapes.length}), so the comparison sees orders`)
-    const expectedDriven = shapes.filter((s) => s.n >= 300).length
-    assert.equal(driven, expectedDriven, `ON drives the read for exactly the 300+ id lists (${driven} vs ${expectedDriven}); OFF never does`)
+    const expectedDriven = shapes.length
+    assert.equal(driven, expectedDriven, `ON drives the read for every list, one id up (${driven} vs ${expectedDriven}); OFF never does`)
     // control: the fixtures put families with promoted rows, children and blank-named roots on pages
     const pos = shapes.findIndex((s) => s.id === 'n1500 pos b1 name_asc p1x100')
     const body = ref.out[pos]
     assert.ok(body.items > 20, 'the control page carries families')
+    for (const n of [1, 2, 10, 30]) {
+      const at = shapes.findIndex((s) => s.id.startsWith(`matrix n${n} pos b1 x30 p1/`))
+      assert.ok(ref.out[at].items >= 1 && ref.out[at].total >= 1, `the short list of ${n} id(s) returns families on the till surface`)
+    }
+    const past = shapes.filter((s) => /^matrix .* p(\d+)\/(\d+)$/.test(s.id) && Number(RegExp.$1) > Number(RegExp.$2))
+    assert.ok(past.length >= 8 && past.every((s) => ref.out[shapes.indexOf(s)].items === 0), 'the past-the-end pages are empty in the reference world, so they compare an empty body with an empty body only where the answer is empty')
     console.log('PASS identical bodies for', shapes.length, 'shapes; driven path taken on', expectedDriven)
     for (const [n, s] of Object.entries(sums)) console.log(`  list ${n}: ${s.shapes} shapes, rows OFF ${s.offRows} -> ON ${s.onRows} (${((s.onRows / s.offRows - 1) * 100).toFixed(1)}%), calls OFF ${s.offCalls} -> ON ${s.onCalls}`)
     const one = shapes.findIndex((s) => s.id === 'n1500 pos b1 name_asc p1x100')
@@ -201,7 +243,7 @@ async function main() {
     assert.equal(ic.status, 200)
     assert.ok(!(await lastStatements(on)).some((s) => DRIVEN.test(s.sql)), 'the restricted Inventory Check read never runs the driven statement')
     // catalog_ranked_scope ON keeps typed searches on the page path, which is where the typed order applies
-    const typed = await runShape(on, { method: 'GET', url: shapes[0].url.replace(/rankIds=[^&]*/, `rankIds=${lists[3].ids}`).replace(/rankTiers=[^&]*/, `rankTiers=${lists[3].tiers}`) }, { cold: false, cacheMiss: true })
+    const typed = await runShape(on, { method: 'GET', url: shapes[0].url.replace(/rankIds=[^&]*/, `rankIds=${lists.find((l) => l.n === 1500).ids}`).replace(/rankTiers=[^&]*/, `rankTiers=${lists.find((l) => l.n === 1500).tiers}`) }, { cold: false, cacheMiss: true })
     assert.equal(typed.status, 200)
     assert.ok((await lastStatements(on)).some((s) => DRIVEN.test(s.sql)), 'with catalog_ranked_scope ON a typed 1,500-id read still takes the typed-order path')
     console.log('PASS restricted read untouched; typed read keeps the path with catalog_ranked_scope ON')

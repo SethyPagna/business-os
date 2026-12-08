@@ -1243,9 +1243,9 @@ async function searchProductsPayload(env: Env, query: Record<string, string>, op
   }
   // catalog_ranked_scope: the ranking of the page's WINDOW comes from the shared cache (one ranking serves every page of the window and both pages that read this scope), and
   // only the page's rows are read, by key. The same families, order, rows and total as the seek-page statement; a read that is not a seek-page read keeps its own path.
-  // products_typed_order_js: a typed ranked-id read (the till's keystroke, 300 ids or more) orders its families in the Worker (paginateRankedIdFamilies); every other read, and any read whose
+  // products_typed_order_js: a typed ranked-id read (the till's keystroke, any length) orders its families in the Worker (paginateRankedIdFamilies); every other read, and any read whose
   // order is not the one that function proves, keeps the statement it always ran. A restricted read (Inventory Check) keeps the ranked scope.
-  const typedOrderRead = rankedIdDriver && typedOrderEligible({ restricted: Boolean(options.ranked), seekPageRead, rankedIdCount, imageOnly: Boolean(options.imageOnly), byId: Object.hasOwn(params, 'byId0'), orderSql: effectiveFamilyOrderSql })
+  const typedOrderRead = rankedIdDriver && typedOrderEligible({ restricted: Boolean(options.ranked), rankedIdCount, imageOnly: Boolean(options.imageOnly), byId: Object.hasOwn(params, 'byId0'), orderSql: effectiveFamilyOrderSql })
     ? typedOrderDrivenRead(where, rankedIdDriver) : undefined
   const typedOrdered = typedOrderRead && await readSwitch(env, 'products_typed_order_js')
     ? await paginateRankedIdFamilies<Record<string, unknown>>(familyOptions, typedOrderRead) : null
