@@ -346,6 +346,28 @@ check('T2 an isolate that learned shadow stops flushing within one memo period o
   assert.equal(w.calls, 1, 'no further statement, ever')
 })
 
+check('U1 the switch goes off while storefront-style requests keep the memo fresh (another feature consulted it): the next seal learns off from the fresh memo, drops pending and flushes nothing', async () => {
+  let clock = DAY1
+  const w = world()
+  const sw = fakeSwitches(() => clock, 'shadow', 15_000)
+  const counter = counting.createGovernorCounter({ now: () => clock, switches: sw, startMode: 'shadow' })
+  const env = { ...FREE_ENV, DB: w.DB }
+  await throughRealMiddleware(counter, env, 1, { rows: 100 })
+  assert.deepEqual(counter.pending(), { read: 100, written: 1 })
+  clock += FREE.governorFlushSeconds * 1000
+  sw.state = 'off'
+  sw.consult()
+  assert.equal(sw.fresh(), true, 'the memo is fresh and says off, as after a storefront read')
+  const acc = await throughRealMiddleware(counter, env, 1, { rows: 100 })
+  assert.equal(counter.mode(), 'off', 'learned from the fresh memo')
+  assert.equal(w.calls, 0, 'no flush')
+  assert.equal(sw.reads, 0, 'and no statement of the counter\'s own')
+  assert.deepEqual(counter.pending(), { read: 0, written: 0 })
+  assert.equal(acc.invocation.attemptedCalls, 1, 'nothing was added to the request\'s call count')
+  for (let i = 0; i < 3; i += 1) { clock += FREE.governorFlushSeconds * 1000; sw.consult(); await throughRealMiddleware(counter, env, 1, { rows: 100 }) }
+  assert.equal(w.calls, 0, 'only sealed requests from then on: still nothing')
+})
+
 check('T3 a flush, a zone refresh or a mode refresh that never finished (its invocation was torn down) stops blocking after the hold time', async () => {
   let clock = DAY1
   const never = new Promise(() => {})

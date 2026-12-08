@@ -207,12 +207,14 @@ export function createGovernorCounter(options: CounterOptions = {}) {
   }
 
   /**
-   * The flush a seal starts. A counting isolate whose switch memo is stale learns the mode first (the store's one shared statement, added to the sealed
-   * request's call count) and flushes only if the mode is still not off: a rollback by switch ends the flushes of an isolate that serves only requests the
-   * admission middleware never sees (the storefront), within one memo period.
+   * The flush a seal starts. A counting isolate learns the mode first and flushes only if it is still not off: from the memo when that is fresh (the
+   * storefront's own reads keep it fresh and the admission middleware never sees those requests; no statement), else through the store's one shared
+   * statement, added to the sealed request's call count. A rollback by switch so ends the flushes of any isolate within one memo period.
    */
   async function settleThenFlush(env: Env, sealed: RequestMetrics): Promise<void> {
     try {
+      await followMode(env)
+      if (modeNow() === 'off') return
       if (!switches.fresh()) {
         registerCall(sealed)
         await refreshMode(env)
