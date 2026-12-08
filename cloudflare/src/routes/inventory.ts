@@ -31,6 +31,7 @@ import { localDateAtOrAfter, localDateAtOrBefore } from '../lib/businessDateWind
 import { continuousReadWindowSql, parseContinuousReadWindow } from '../lib/continuousReadWindow'
 import { attachBatchCounts } from '../lib/productBatches'
 import { INTRA_FAMILY_NAME_BARCODE_SQL, paginateProductFamilies } from '../lib/familyPagination'
+import { readSwitch } from '../lib/readSwitches'
 import { buildProductSalesLedgerSql } from '../lib/productSalesLedger'
 import { getFamilyStockStats } from '../lib/familyStockStats'
 import { loadLowStockConfig, lowStockThresholdSql, type LowStockConfig } from '../lib/lowStockSettings'
@@ -244,13 +245,20 @@ type InventoryProductMetricRow = {
   stock_value_usd: number | null
   stock_value_khr: number | null
   stock_value_unknown: number
-  qty_sold: number
-  revenue_usd: number
-  revenue_khr: number
-  cogs_usd: number
-  cogs_khr: number
-  cogs_unknown_lines: number
+  qty_sold?: number
+  revenue_usd?: number
+  revenue_khr?: number
+  cogs_usd?: number
+  cogs_khr?: number
+  cogs_unknown_lines?: number
+  store_discount_usd?: number
+  store_discount_khr?: number
+  membership_discount_usd?: number
+  membership_discount_khr?: number
 }
+
+/** The one value of ?salesFigures= that asks for the sales-money columns; anything else is a default list. */
+const SALES_FIGURES_ON = '1'
 
 // One product's unit cost for valuing the stock it holds. purchase_price_* mirrors
 // cost_price_* but is DEFAULT 0, so a 0 there is an unfilled mirror and the catalog
@@ -274,6 +282,7 @@ export async function attachInventoryProductMetrics(
   db: D1Compat,
   items: Array<Record<string, unknown>>,
   query: InventoryFilterQuery,
+  withSalesFigures = false,
 ): Promise<void> {
   const continuousWindow = parseContinuousReadWindow(query)
   const productIds = [...new Set(items
@@ -288,14 +297,15 @@ export async function attachInventoryProductMetrics(
 
   const startDate = String(query.startDate || query.start_date || '').trim()
   const endDate = String(query.endDate || query.end_date || '').trim()
-  if (startDate) params.startDate = startDate
-  if (endDate) params.endDate = endDate
-
   const saleClauses = continuousWindow ? [continuousReadWindowSql('s.created_at')] : [
     startDate ? localDateAtOrAfter('s.created_at') : '',
     endDate ? localDateAtOrBefore('s.created_at') : '',
   ].filter(Boolean)
-  if (continuousWindow) Object.assign(params, continuousWindow)
+  if (withSalesFigures) {
+    if (startDate) params.startDate = startDate
+    if (endDate) params.endDate = endDate
+    if (continuousWindow) Object.assign(params, continuousWindow)
+  }
   const stockQuantitySql = branchScoped ? 'COALESCE(bs.quantity, 0)' : 'COALESCE(p.stock_quantity, 0)'
   const stockJoinSql = branchScoped
     ? 'LEFT JOIN branch_stock bs ON bs.product_id = ids.product_id AND bs.branch_id = @branchId'
@@ -309,41 +319,60 @@ export async function attachInventoryProductMetrics(
   // See that module's header for each defect, and for the per-(sale, product)
   // invariants that now make `revenue_usd >= 0` and `cogs_usd >= 0` true by
   // construction instead of by display floor.
-  const rows = await db.prepare(`
-    WITH requested_ids(product_id) AS (
-      SELECT DISTINCT CAST(value AS INTEGER)
-      FROM json_each(@productIdsJson)
-    ),
-    ledger AS (${buildProductSalesLedgerSql({ requestedIds: true, branchScoped, saleClauses })})
-    SELECT ids.product_id,
-           ${stockQuantitySql} AS display_quantity,
-           ${stockValueSql('usd', stockQuantitySql)} AS stock_value_usd,
-           ${stockValueSql('khr', stockQuantitySql)} AS stock_value_khr,
-           ${stockValueUnknownSql(stockQuantitySql)} AS stock_value_unknown,
+  // The ledger (about 1,500 rows a page) is read only when the request asked for the sales figures.
+  const ledgerCteSql = withSalesFigures
+    ? `,
+    ledger AS (${buildProductSalesLedgerSql({ requestedIds: true, branchScoped, saleClauses })})`
+    : ''
+  const ledgerSelectSql = withSalesFigures
+    ? `,
            COALESCE(ledger.qty_sold, 0) AS qty_sold,
            COALESCE(ledger.revenue_usd, 0) AS revenue_usd,
            COALESCE(ledger.revenue_khr, 0) AS revenue_khr,
            COALESCE(ledger.cogs_usd, 0) AS cogs_usd,
            COALESCE(ledger.cogs_khr, 0) AS cogs_khr,
-           COALESCE(ledger.cogs_unknown_lines, 0) AS cogs_unknown_lines
+           COALESCE(ledger.cogs_unknown_lines, 0) AS cogs_unknown_lines,
+           COALESCE(ledger.store_discount_usd, 0) AS store_discount_usd,
+           COALESCE(ledger.store_discount_khr, 0) AS store_discount_khr,
+           COALESCE(ledger.membership_discount_usd, 0) AS membership_discount_usd,
+           COALESCE(ledger.membership_discount_khr, 0) AS membership_discount_khr`
+    : ''
+  const ledgerJoinSql = withSalesFigures ? 'LEFT JOIN ledger ON ledger.product_id = ids.product_id' : ''
+  const rows = await db.prepare(`
+    WITH requested_ids(product_id) AS (
+      SELECT DISTINCT CAST(value AS INTEGER)
+      FROM json_each(@productIdsJson)
+    )${ledgerCteSql}
+    SELECT ids.product_id,
+           ${stockQuantitySql} AS display_quantity,
+           ${stockValueSql('usd', stockQuantitySql)} AS stock_value_usd,
+           ${stockValueSql('khr', stockQuantitySql)} AS stock_value_khr,
+           ${stockValueUnknownSql(stockQuantitySql)} AS stock_value_unknown${ledgerSelectSql}
     FROM requested_ids ids
     JOIN products p ON p.id = ids.product_id
     ${stockJoinSql}
-    LEFT JOIN ledger ON ledger.product_id = ids.product_id
+    ${ledgerJoinSql}
   `).all<InventoryProductMetricRow>(params)
 
   const metricsById = new Map((rows || []).map((row) => [Number(row.product_id), row]))
   for (const item of items) {
     const metric = metricsById.get(Number(item.id))
     if (!metric) throw new Error(`Inventory metrics missing for returned product ${String(item.id)}`)
-    const revenueUsd = num(metric.revenue_usd)
-    const cogsUsd = num(metric.cogs_usd)
     Object.assign(item, {
       display_quantity: num(metric.display_quantity),
       stock_value_usd: metric.stock_value_usd == null ? null : num(metric.stock_value_usd),
       stock_value_khr: metric.stock_value_khr == null ? null : num(metric.stock_value_khr),
       stock_value_unknown: Number(metric.stock_value_unknown) === 1,
+    })
+    if (!withSalesFigures) continue
+    const revenueUsd = num(metric.revenue_usd)
+    const cogsUsd = num(metric.cogs_usd)
+    Object.assign(item, {
       cogs_unknown_lines: num(metric.cogs_unknown_lines),
+      store_discount_usd: num(metric.store_discount_usd),
+      store_discount_khr: num(metric.store_discount_khr),
+      membership_discount_usd: num(metric.membership_discount_usd),
+      membership_discount_khr: num(metric.membership_discount_khr),
       qty_sold: num(metric.qty_sold),
       revenue_usd: revenueUsd,
       revenue_khr: num(metric.revenue_khr),
@@ -507,7 +536,54 @@ function appendInventoryProductFilters(query: InventoryFilterQuery, lowStock: Lo
   return { where, joins, params, stockExpr, matchRankSql, rankCteSql, matchTierSql, titleOnly }
 }
 
-async function getInventoryProductMetadata(env: Env, query: InventoryFilterQuery) {
+type InventoryFilters = Pick<ReturnType<typeof appendInventoryProductFilters>, 'joins' | 'where' | 'params'>
+interface PopulationLists { brands: string[]; categories: string[] }
+interface InventoryFacets {
+  brands: Array<{ value: string }>
+  categories: Array<{ value: string }>
+  initials: Array<{ value: string; count: number }>
+  lists?: PopulationLists
+}
+
+// The brand, category and initial facets (and, when asked, the bootstrap's own distinct brand and category lists) of ONE population, from one scan of it: the distinct (brand, category, initial)
+// groups are counted once and every facet is folded from those few rows, instead of each facet scanning the population again. Same values, counts and order as the separate statements:
+// the grouped value keeps the first product id so the distinct lists still come out in the order the scan met their case variants.
+async function readPopulationFacets(db: ReturnType<typeof getDb>, filters: InventoryFilters, withLists: boolean): Promise<InventoryFacets> {
+  const lists = withLists ? `
+    UNION ALL SELECT 'list_brand', b, lower(b), NULL, MIN(first_id) FROM pop WHERE COALESCE(b, '') != '' GROUP BY b
+    UNION ALL SELECT 'list_category', c, lower(c), NULL, MIN(first_id) FROM pop WHERE COALESCE(c, '') != '' GROUP BY c` : ''
+  const rows = await db.prepare(`
+    WITH pop AS MATERIALIZED (
+      SELECT trim(p.brand) AS b, trim(p.category) AS c, substr(trim(p.name), 1, 1) AS i, COUNT(*) AS n, MIN(p.id) AS first_id
+      FROM products p
+      ${filters.joins.join(' ')}
+      WHERE ${filters.where.join(' AND ')}
+      GROUP BY b, c, i
+    )
+    SELECT 'brand' AS kind, MIN(b) AS value, lower(b) AS sort_key, NULL AS n, NULL AS first_id FROM pop WHERE COALESCE(b, '') != '' GROUP BY lower(b)
+    UNION ALL SELECT 'category', MIN(c), lower(c), NULL, NULL FROM pop WHERE COALESCE(c, '') != '' GROUP BY lower(c)
+    UNION ALL SELECT 'initial', i, i, SUM(n), NULL FROM pop WHERE COALESCE(i, '') != '' GROUP BY i${lists}
+    ORDER BY kind, sort_key, first_id
+  `).all<{ kind: string; value: string; n: number | null }>(filters.params)
+  const of = (kind: string) => rows.filter((row) => row.kind === kind)
+  return {
+    brands: of('brand').map((row) => ({ value: row.value })),
+    categories: of('category').map((row) => ({ value: row.value })),
+    initials: of('initial').map((row) => ({ value: row.value, count: Number(row.n) })),
+    lists: withLists ? { brands: of('list_brand').map((row) => row.value), categories: of('list_category').map((row) => row.value) } : undefined,
+  }
+}
+
+// The bootstrap's own distinct brand and category lists with the read switch OFF: two statements, each scanning the population.
+async function readDistinctLists(db: ReturnType<typeof getDb>): Promise<PopulationLists> {
+  const [brands, categories] = await Promise.all([
+    db.prepare(`SELECT DISTINCT trim(brand) AS value FROM products p WHERE (p.is_active = 1 OR ${productHasStockSql('p')}) AND trim(COALESCE(brand, '')) <> '' ORDER BY lower(trim(brand)) ASC`).all<{ value: string }>({}),
+    db.prepare(`SELECT DISTINCT trim(category) AS value FROM products p WHERE (p.is_active = 1 OR ${productHasStockSql('p')}) AND trim(COALESCE(category, '')) <> '' ORDER BY lower(trim(category)) ASC`).all<{ value: string }>({}),
+  ])
+  return { brands: (brands || []).map((row) => row.value), categories: (categories || []).map((row) => row.value) }
+}
+
+async function getInventoryProductMetadata(env: Env, query: InventoryFilterQuery, seek: boolean, sink?: { lists?: PopulationLists }) {
   const db = getDb(env)
   const lowStock = await loadLowStockConfig(env)
   // Metadata (brand list + initials bar) always reflects "all initials" --
@@ -540,7 +616,13 @@ async function getInventoryProductMetadata(env: Env, query: InventoryFilterQuery
   const sql = (f: ReturnType<typeof appendInventoryProductFilters>) => `WHERE ${f.where.join(' AND ')}`
   const joinSql = (f: ReturnType<typeof appendInventoryProductFilters>) => f.joins.join('\n')
 
-  const [brandRows, categoryRows, initialRows] = await Promise.all([
+  const readOf = (f: InventoryFilters) => JSON.stringify([f.joins, f.where, f.params])
+  const sameRead = seek && readOf(brandMetaFilters) === readOf(categoryMetaFilters) && readOf(brandMetaFilters) === readOf(initialMetaFilters)
+  // The population with no filter at all is also the one the bootstrap lists: they ride the same scan.
+  const barePopulation = sameRead && brandMetaFilters.joins.length === 0 && brandMetaFilters.where.length === 1 && Object.keys(brandMetaFilters.params).length === 0
+  const shared = sameRead ? await readPopulationFacets(db, brandMetaFilters, Boolean(sink) && barePopulation) : undefined
+  if (shared?.lists && sink) sink.lists = shared.lists
+  const [brandRows, categoryRows, initialRows] = shared ? [shared.brands, shared.categories, shared.initials] : await Promise.all([
     // GROUP BY a normalized (trimmed + case-folded) key rather than plain
     // DISTINCT -- SQLite's DISTINCT compares brand/category values byte-for-
     // byte, so imported data with inconsistent casing (e.g. "Ariana" vs
@@ -607,7 +689,7 @@ function inventoryProductRow(row: Record<string, unknown>): Record<string, unkno
   }
 }
 
-async function searchProductsPayload(env: Env, query: Record<string, string>) {
+async function searchProductsPayload(env: Env, query: Record<string, string>, seek: boolean, sink?: { lists?: PopulationLists }) {
   const page = clampInt(query.page, 1, 1, 100000)
   const pageSize = clampInt(query.pageSize, 20, 1, 100)
   const includeMetadata = String(query.metadata ?? '1') !== '0'
@@ -641,6 +723,8 @@ async function searchProductsPayload(env: Env, query: Record<string, string>) {
              WHERE bs2.product_id = p.id
            ), '[]') AS branch_stock_json`
 
+  const seekRead = seek && !matchRankSql && !rankCteSql && !matchTierSql
+
   // Grouped products (parent_id families) are treated as a single unit for
   // paging -- see paginateProductFamilies for why plain LIMIT/OFFSET over
   // raw rows is wrong here. When metadataOnly, still select minimally so
@@ -671,8 +755,13 @@ async function searchProductsPayload(env: Env, query: Record<string, string>) {
       matchRankSql: metadataOnly ? undefined : matchRankSql,
       rankCteSql: metadataOnly ? undefined : rankCteSql,
       matchTierSql: metadataOnly ? undefined : matchTierSql,
+      // One ranking pass and a keyed fetch of the page's rows (familyPagination seekPage), as the Products list reads. A typed search keeps the default statements: its relevance
+      // rank reads the full-text matches per candidate row, which the seek statement multiplies (4.5M rows measured).
+      // parentSeek spells the same candidate sets as index seeks: same rows, and without it ANALYZE statistics make the child lookup scan the whole parent_id index.
+      seekPage: seekRead,
+      parentSeek: seekRead,
     }),
-    includeMetadata ? getInventoryProductMetadata(env, query) : Promise.resolve({ filters: { brands: [], categories: [] }, initials: [] }),
+    includeMetadata ? getInventoryProductMetadata(env, query, seek, sink) : Promise.resolve({ filters: { brands: [], categories: [] }, initials: [] }),
   ])
 
   const pagedResult = paged
@@ -682,7 +771,7 @@ async function searchProductsPayload(env: Env, query: Record<string, string>) {
   if (items.length) {
     await Promise.all([
       attachBatchCounts(db, items),
-      attachInventoryProductMetrics(db, items, query),
+      attachInventoryProductMetrics(db, items, query, query.salesFigures === SALES_FIGURES_ON),
     ])
   }
 
@@ -700,10 +789,31 @@ async function searchProductsPayload(env: Env, query: Record<string, string>) {
 app.get('/products/search', async (c) => {
   try {
     parseContinuousReadWindow(c.req.query())
-    return c.json(await searchProductsPayload(c.env, c.req.query()))
+    return c.json(await searchProductsPayload(c.env, c.req.query(), await readSwitch(c.env, 'inventory_seek')))
   } catch (error) {
     const stockGuard = productStockGuardError(error)
     if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
+    if (error instanceof RangeError) return c.json({ error: error.message }, 400)
+    throw error
+  }
+})
+
+const SALES_FIGURE_KEYS = ['qty_sold', 'revenue_usd', 'revenue_khr', 'cogs_usd', 'cogs_khr', 'cogs_unknown_lines', 'profit_usd',
+  'store_discount_usd', 'store_discount_khr', 'membership_discount_usd', 'membership_discount_khr'] as const
+
+// One product's sales figures, for the details window of a list that was read without them: the same ledger read as ?salesFigures=1, for this id, with the list's branch and date window.
+app.get('/products/:id/sales-figures', async (c) => {
+  const id = Number(c.req.param('id'))
+  if (!Number.isSafeInteger(id) || id <= 0) return c.json({ error: 'Invalid product id' }, 400)
+  const query = c.req.query()
+  try {
+    parseContinuousReadWindow(query)
+    const db = getDb(c.env)
+    if (!await db.prepare('SELECT id FROM products WHERE id = @id').get({ id })) return c.json({ error: 'Product not found' }, 404)
+    const row: Record<string, unknown> = { id }
+    await attachInventoryProductMetrics(db, [row], query, true)
+    return c.json({ id, ...Object.fromEntries(SALES_FIGURE_KEYS.map((key) => [key, row[key]])) })
+  } catch (error) {
     if (error instanceof RangeError) return c.json({ error: error.message }, 400)
     throw error
   }
@@ -716,13 +826,15 @@ app.get('/bootstrap', async (c) => {
     if (error instanceof RangeError) return c.json({ error: error.message }, 400)
     throw error
   }
-  const payload = await searchProductsPayload(c.env, c.req.query())
+  const listSink: { lists?: PopulationLists } = {}
+  const seek = await readSwitch(c.env, 'inventory_seek')
+  const payload = await searchProductsPayload(c.env, c.req.query(), seek, listSink)
   const db = getDb(c.env)
   // Family-aware, same reasoning as /stats above -- this used to be a flat
   // COUNT(*)/SUM() over all active rows, which overcounted product_count
   // (and split its stock status) vs. the family-grouped `total` the
   // `payload` above already reports for the listing itself.
-  const [familyStats, movements, brands, categories, branchRows] = await Promise.all([
+  const [familyStats, movements, lists, branchRows] = await Promise.all([
     getFamilyStockStats({
       db,
       lowStock: await loadLowStockConfig(c.env),
@@ -739,10 +851,8 @@ app.get('/bootstrap', async (c) => {
       ${movementActorNameSql('inventory_movements')} AS ${RESOLVED_ACTOR_NAME_COLUMN},
       ${movementReferenceSelectSql('inventory_movements')}
       FROM inventory_movements ORDER BY created_at DESC, id DESC LIMIT 50`).all<Record<string, unknown>>({}),
-    db.prepare(`SELECT DISTINCT trim(brand) AS value FROM products p WHERE (p.is_active = 1 OR ${productHasStockSql('p')}) AND trim(COALESCE(brand, '')) <> '' ORDER BY lower(trim(brand)) ASC`).all<{ value: string }>({}),
-    // Previously missing -- same gap as getInventoryProductMetadata's own
-    // brands-only query, just this route's separate first-load copy of it.
-    db.prepare(`SELECT DISTINCT trim(category) AS value FROM products p WHERE (p.is_active = 1 OR ${productHasStockSql('p')}) AND trim(COALESCE(category, '')) <> '' ORDER BY lower(trim(category)) ASC`).all<{ value: string }>({}),
+    // The distinct brand and category lists (categories were missing here once, like branches below) come from the one scan the page's facets already made, or from their own when the page read none.
+    !seek ? readDistinctLists(db) : listSink.lists ? Promise.resolve(listSink.lists) : readPopulationFacets(db, { joins: [], where: [`(p.is_active = 1 OR ${productHasStockSql('p')})`], params: {} }, true).then((facets) => facets.lists as PopulationLists),
     // Previously missing -- Inventory.tsx's products-only load path reads
     // `bootstrapResult.branches` (its adjust modal's branch prefill, and
     // through that D4b's mandatory-batch section, hangs off it), but this
@@ -775,7 +885,7 @@ app.get('/bootstrap', async (c) => {
       items: (movements || []).map((row) => withResolvedActorName(withResolvedBranchName(row))),
       total: (movements || []).length, page: 1, pageSize: 50,
     },
-    filters: { brands: (brands || []).map((row) => row.value), categories: (categories || []).map((row) => row.value) },
+    filters: { brands: lists.brands, categories: lists.categories },
     branches: branchRows || [],
   })
 })
@@ -861,86 +971,20 @@ app.get('/summary', async (c) => {
   return c.json(items)
 })
 
-// Sales-minus-returns financial join, scoped to a branch when the caller
-// filtered by one (mirrors appendInventoryProductFilters's own branch
-// scoping so the two join consistently on the same @branchId param).
-//
-// The arithmetic itself is lib/productSalesLedger.ts's -- this used to be a
-// fourth hand-copied copy of it. The join is exposed as `fin`, which carries
-// BOTH readings of the same population: net-of-returns (revenue_usd/cogs_usd),
-// and gross-of-returns (gross_revenue_usd/gross_cogs_usd) for the stat cards,
-// which the owner keeps gross with refunds reported separately (Z10).
-function buildInventoryFinancialJoinSql(branchScoped: boolean): string {
-  return `
-    LEFT JOIN (${buildProductSalesLedgerSql({ branchScoped })}) fin ON fin.product_id = p.id
-  `
-}
-
-// GET /stats -- previously ignored every filter param the Inventory page
-// sends (branchId, search, brand, stockState, groupState, initial) and
-// always returned an unfiltered, differently-shaped totals row, so the
-// stat cards never matched what the filtered product table below them
-// was showing (and didn't even use the field names
-// frontend/src/components/inventory/Inventory.tsx actually reads --
-// total_products/in_stock/low_stock/out_of_stock/net_sold_qty/revenue_usd/
-// cogs_usd/store_discount_usd/membership_discount_usd, confirmed by
-// reading that component). Ported from backend/src/routes/inventory.ts's
-// GET /stats + getFilteredInventoryStats, reusing this file's own
-// appendInventoryProductFilters (same filter logic /products/search
-// already applies) plus the financial join above. Always runs the same
-// query now -- with no filters applied it's equivalent to the old
-// unfiltered totals, just under the field names the frontend expects.
+// GET /stats -- the stock counts and stock value of the filtered product set
+// (the same filters /products/search applies). It carries no sales figures:
+// the stats strip's money comes from the sales kernel and the returns report.
 app.get('/stats', async (c) => {
   const query = c.req.query() as InventoryFilterQuery
   const lowStock = await loadLowStockConfig(c.env)
   const { where, joins, params, stockExpr } = appendInventoryProductFilters(query, lowStock)
   const joinSql = joins.join('\n')
   const whereSql = `WHERE ${where.join(' AND ')}`
-  const branchScoped = Number.isFinite(Number(params.branchId))
-  const financialJoinSql = buildInventoryFinancialJoinSql(branchScoped)
   const db = getDb(c.env)
 
-  // total_products/in_stock/low_stock/out_of_stock are family-aware (see
-  // familyStockStats.ts) so they agree with the family-grouped pagination
-  // total shown on the product list below these stat cards -- previously
-  // this counted every variant row (and group-header placeholder rows)
-  // individually, which overcounted vs. the listing whenever grouped
-  // products existed. net_sold_qty/revenue/cogs/discounts stay summed
-  // per-row (unchanged) since those are real per-variant transaction
-  // totals, not a "how many products" count.
-  const [familyStats, financialRow] = await Promise.all([
-    getFamilyStockStats({ db, lowStock, joinSql, whereSql, params, qtyExpr: stockExpr }),
-    db.prepare(`
-      SELECT
-        COALESCE(SUM(COALESCE(fin.qty_sold, 0)), 0) AS net_sold_qty,
-        COALESCE(SUM(COALESCE(fin.store_discount_usd, 0)), 0) AS store_discount_usd,
-        COALESCE(SUM(COALESCE(fin.store_discount_khr, 0)), 0) AS store_discount_khr,
-        COALESCE(SUM(COALESCE(fin.membership_discount_usd, 0)), 0) AS membership_discount_usd,
-        COALESCE(SUM(COALESCE(fin.membership_discount_khr, 0)), 0) AS membership_discount_khr,
-        -- Z10 (user, Aug 29 -- "follow dashboard, keeps them separate"):
-        -- Revenue and COGS are GROSS here (before refunds / returned COGS),
-        -- exactly like the Dashboard's salesAnalytics kernel (revenue_usd =
-        -- gross_sales - discounts; cost_usd = SUM(cost*qty), neither adjusted
-        -- for returns). Refunds stay in the Returns card (returnStats), so the
-        -- Branch "Revenue" now agrees with the Dashboard's for the same set of
-        -- sales instead of being quietly net-of-refunds. net_sold_qty keeps
-        -- its return subtraction -- it is a units metric, not revenue.
-        --
-        -- gross_* comes off the SAME ledger as the net columns the product
-        -- list shows, so "gross" and "net" are two readings of one population
-        -- rather than two hand-copied joins that can drift apart.
-        COALESCE(SUM(COALESCE(fin.gross_revenue_usd, 0)), 0) AS revenue_usd,
-        COALESCE(SUM(COALESCE(fin.gross_revenue_khr, 0)), 0) AS revenue_khr,
-        COALESCE(SUM(COALESCE(fin.gross_cogs_usd, 0)), 0) AS cogs_usd,
-        COALESCE(SUM(COALESCE(fin.gross_cogs_khr, 0)), 0) AS cogs_khr,
-        COALESCE(SUM(COALESCE(fin.cogs_unknown_lines, 0)), 0) AS cogs_unknown_lines
-      FROM products p
-      ${joinSql}
-      ${financialJoinSql}
-      ${whereSql}
-    `).get<Record<string, number>>(params),
-  ])
-  const row = financialRow || {}
+  // Family-aware (see familyStockStats.ts) so the counts agree with the
+  // family-grouped pagination total of the product list below the stat cards.
+  const familyStats = await getFamilyStockStats({ db, lowStock, joinSql, whereSql, params, qtyExpr: stockExpr })
 
   return c.json({
     item: {
@@ -954,16 +998,6 @@ app.get('/stats', async (c) => {
       stock_value_khr: familyStats.stock_value_khr,
       stock_value_unknown_products: familyStats.stock_value_unknown_products,
       stock_value_unknown_quantity: familyStats.stock_value_unknown_quantity,
-      net_sold_qty: Number(row.net_sold_qty || 0),
-      store_discount_usd: Number(row.store_discount_usd || 0),
-      store_discount_khr: Number(row.store_discount_khr || 0),
-      membership_discount_usd: Number(row.membership_discount_usd || 0),
-      membership_discount_khr: Number(row.membership_discount_khr || 0),
-      revenue_usd: Number(row.revenue_usd || 0),
-      revenue_khr: Number(row.revenue_khr || 0),
-      cogs_usd: Number(row.cogs_usd || 0),
-      cogs_khr: Number(row.cogs_khr || 0),
-      cogs_unknown_lines: Number(row.cogs_unknown_lines || 0),
       // Back-compat aliases for the unfiltered shape above, so existing
       // callers reading product_count/low_stock_count/out_of_stock_count
       // keep working whether or not a filter was applied.

@@ -48,9 +48,8 @@ async function runHistoryPass({ analyze = false, label, observe } = {}) {
         if (grouped.warm.json && grouped.warm.json.grouping) problems.push('positive control: a typed search was answered grouped')
         if (grouped.warm.rowsRead > control.warm.rowsRead * 1.05 + 50) problems.push(`flat search read ${grouped.warm.rowsRead} rows against ${control.warm.rowsRead} for its name twin`)
       } else if (before && /grouped-checked/.test(shape.id)) {
-        // An empty page 1 of the base world sends the summary as a second statement, which reads the cohort again: its row count is not comparable, so the groups test below is the control there.
-        const emptyBase = before.warm.json && Array.isArray(before.warm.json.items) && before.warm.json.items.length === 0
-        if (!emptyBase && !(grouped.warm.rowsRead > before.warm.rowsRead)) problems.push(`positive control: ${grouped.warm.rowsRead} rows with the history is not above ${before.warm.rowsRead} without it`)
+        // The history must cost something: an empty page of the base world is one statement like any other page, so its row count is comparable.
+        if (!(grouped.warm.rowsRead > before.warm.rowsRead)) problems.push(`positive control: ${grouped.warm.rowsRead} rows with the history is not above ${before.warm.rowsRead} without it`)
         if (!/last-page/.test(shape.id) && groupKeys(grouped) === groupKeys(before)) problems.push(`positive control: the groups are the same with and without the history (${groupKeys(grouped)})`)
       }
       if (problems.length) reds.push(`${shape.id} (${entry.route}): ${problems.join('; ')}`)

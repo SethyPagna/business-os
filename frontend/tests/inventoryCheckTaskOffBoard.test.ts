@@ -15,7 +15,7 @@ const pulsing = (surface: Surface) => bar(surface).querySelectorAll('span').filt
 const openOldTask = async () => {
   forgetDeviceDrafts(); world.calls.length = 0; world.board = []; world.taskProducts.set('t9', [2, 4]); world.failures.sessionItems = [pickupRow('t9')]
   open('sessions'); const surface = await world.mount()
-  await surface.click(surface.button(/./, surface.find(node => node.getAttribute('data-inventory-check-session') === 'p-t9', 'pickup row')))
+  await surface.click(surface.button(/./, surface.find(node => node.getAttribute('data-inventory-check-task-group') === 't9', 'task row')))
   return surface
 }
 

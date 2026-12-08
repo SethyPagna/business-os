@@ -50,7 +50,11 @@ assert.match(dashboard, /dashboard_formula_profit/,
 
 // ---- F14: the list and the pane are the same number ------------------------
 // The pane's formula, verbatim from ProductDetailModal.tsx.
-assert.match(pane, /const profit = Math\.max\(0, p\.revenue_usd \|\| 0\) - Math\.max\(0, p\.cogs_usd \|\| 0\)/,
+assert.match(pane, /const figureRevenue = Math\.max\(0, Number\(figures\?\.revenue_usd\) \|\| 0\)/,
+  'the pane clamps revenue')
+assert.match(pane, /canViewCosts && typeof figures\?\.cogs_usd === 'number' \? Math\.max\(0, figures\.cogs_usd\) : null/,
+  'the pane clamps COGS')
+assert.match(pane, /const profit = figureRevenue - \(figureCogs \?\? 0\)/,
   'the pane clamps each operand -- that is the formula the list has to agree with')
 // The list passes the server's figure straight through, unclamped.
 assert.match(surface, /money\(metric\(product, 'profit_usd'\), null, profitTone\(metric\(product, 'profit_usd'\)\)\)/,
@@ -66,11 +70,11 @@ assert.match(inventory, /onOpenDetail=\{setDetailProduct\}/,
 // product read "-$100" for Revenue in the list and "$0" in the pane. Pin every
 // one of the pane's four clamps: the no-op claim has to cover the whole
 // Performance row, not the columns that happened to get fixed first.
-assert.match(pane, /fmtUSD\(Math\.max\(0, p\.revenue_usd \|\| 0\)\)/,
+assert.match(pane, /fmtUSD\(figureRevenue\)/,
   'the pane clamps Revenue too')
-assert.match(pane, /fmtUSD\(Math\.max\(0, p\.cogs_usd \|\| 0\)\)/,
+assert.match(pane, /fmtUSD\(figureCogs\)/,
   'the pane clamps COGS too')
-assert.match(pane, /Math\.max\(0, p\.qty_sold \|\| 0\)/,
+assert.match(pane, /Math\.max\(0, Number\(figures\.qty_sold\) \|\| 0\)/,
   'the pane clamps Net sold too -- the unit count is a cell of the same row and carries the same invariant as the money')
 for (const metric of ['revenue_usd', 'cogs_usd', 'qty_sold'] as const) {
   assert.ok(surface.includes(`'${metric}'`),
@@ -95,8 +99,8 @@ assert.notEqual(listProfit(-100, -15), paneProfit(-100, -15),
 // ---- F14: the Worker guarantee the agreement rests on ----------------------
 assert.match(workerLedger, /export function buildProductSalesLedgerSql/,
   'the per-product sales ledger is one implementation the routes share')
-assert.equal((workerRoute.match(/buildProductSalesLedgerSql\(/g) || []).length, 2,
-  'the page metrics and /stats are the two Inventory financial surfaces that go through it')
+assert.equal((workerRoute.match(/buildProductSalesLedgerSql\(/g) || []).length, 1,
+  'the page metrics (the list, the bootstrap and the one-product read, all asked with salesFigures) are the one Inventory financial surface that goes through it; /stats no longer reads sales (3 Dec 2026)')
 assert.doesNotMatch(workerRoute, /localDateAtOrAfter\('r\.created_at'\)/,
   'a refund is scoped by the SALE it reverses, never by the return\'s own date -- that is what subtracted a refund from a window that never recognised the sale')
 assert.doesNotMatch(workerRoute, /return_to_stock = 1/,

@@ -614,7 +614,8 @@ try {
   submitFailure = 'stale'
   await counting.click(barAction('submit')); await confirmInDialog(counting, 'Submit')
   assert.ok(counting.text().includes('Stock changed after you counted'), 'the person is told why')
-  assert.equal((inside(14, 'data-check-count') as unknown as { value: string }).value, '', 'a checked mark is withdrawn with its count')
+  // Owner rule of 4 Dec (D7) replaced "the mark is withdrawn": the figure stays and the new stock is shown beside it for the counter to confirm.
+  assert.equal((inside(14, 'data-check-count') as unknown as { value: string }).value, '9', 'the typed figure stays; nothing is blanked')
   assert.equal((inside(13, 'data-check-count') as unknown as { value: string }).value, '5', 'an ordinary count is kept')
   assert.equal(selectedText(), '2 counted', 'both rows stay picked')
   submitFailure = 'known'
@@ -633,7 +634,9 @@ try {
   submitFailure = 'staleNamed'
   await counting.click(barAction('submit')); await confirmInDialog(counting, 'Submit')
   assert.ok(counting.text().includes('Stock changed after you counted'), 'the named stale count is explained')
-  assert.equal((inside(13, 'data-check-count') as unknown as { value: string }).value, '', 'the count of the product the server named is withdrawn')
+  // Owner rule of 4 Dec (D7): the named figure stays, flagged with the stock now beside it; Submit is blocked until the counter confirms or changes it.
+  assert.equal((inside(13, 'data-check-count') as unknown as { value: string }).value, '5', 'the figure of the product the server named stays')
+  assert.ok(counting.text().includes('Stock now'), 'the stock now is shown beside the named figure')
   assert.equal((inside(14, 'data-check-count') as unknown as { value: string }).value, '9', 'a product the server did not name keeps its count')
   assert.equal(selectedText(), '2 counted', 'both rows stay picked')
   submitFailure = 'none'

@@ -29,10 +29,11 @@ const plain = (value) => JSON.parse(JSON.stringify(value))
 
 const raw = openDb(migrations)
 const stats = { statements: 0 }
+let beforeRead = null
 const statementOf = (sql) => {
   stats.statements += 1
   const stmt = raw.prepare(sql)
-  return { get: async (p) => stmt.get(p), all: async (p) => stmt.all(p) || [], run: async (p) => { const r = stmt.run(p); return { changes: r.meta?.changes ?? 0, lastInsertRowid: Number(r.meta?.last_row_id ?? 0) } } }
+  return { get: async (p) => stmt.get(p), all: async (p) => { if (beforeRead) beforeRead(sql, p); return stmt.all(p) || [] }, run: async (p) => { const r = stmt.run(p); return { changes: r.meta?.changes ?? 0, lastInsertRowid: Number(r.meta?.last_row_id ?? 0) } } }
 }
 const loader = createLoader(new Map([[path.normalize(path.join(SRC, 'lib/db.ts')), { getDb: (env) => env.DB }]]))
 const points = []
@@ -362,6 +363,42 @@ const futureCount = (sql, params) => raw.prepare(sql).get(params).n
   await state('an older kernel version on every stored day (no stored row may be read)', { unreadable: rowDays() })
   exec("UPDATE sales_daily_totals SET kernel_version = kernel_version + 1 WHERE business_date <> ''")
   await state('restored', {})
+
+  // F7: two live runs (a dirty past day and today, not next to each other, both already marked dirty so no totals row can change) read one after the other: a sale moved from today to the dirty day
+  // between the two reads is missed by both. The reader must notice (fall back to today's reader) or answer today's figures; the base reader (no look at the live days) answers a wrong figure.
+  {
+    const dirtyDay = '2026-11-11', win = { from: '2026-11-10', to: TODAY }
+    exec('UPDATE sales SET amount_paid_usd = amount_paid_usd - 0.01 WHERE id = ?', S_.discounted)
+    exec('UPDATE sales_daily_totals SET state = 1 WHERE business_date = ?', TODAY)
+    assert.deepEqual([rowOf(dirtyDay).state, rowOf(TODAY).state], [1, 1], 'both live days are already dirty: a write between the reads changes no totals row')
+    const mover = todays[3]
+    const movedAt = day(dirtyDay, '04:00:00')
+    const originalAt = raw.prepare('SELECT created_at FROM sales WHERE id = ?').get([mover]).created_at
+    const fires = () => { let fired = 0; beforeRead = (sql, p) => { if (!fired && /FROM sales/.test(sql) && Object.entries(p || {}).some(([k, v]) => /start/i.test(k) && v === TODAY)) { fired += 1; exec('UPDATE sales SET created_at = ? WHERE id = ?', movedAt, mover) } }; return () => fired }
+    const readMoving = async (reader) => {
+      exec('UPDATE sales SET created_at = ? WHERE id = ?', originalAt, mover)
+      const fired = fires(), seen = [], inner = beforeRead
+      beforeRead = (sql, p) => { seen.push(`${sql.replace(/\s+/g, ' ').slice(0, 70)} | ${JSON.stringify(p ?? null).slice(0, 90)}`); inner(sql, p) }
+      let got
+      try { got = await answer(request(win, true), reader, 'on'); return { got, fired: fired() } } finally { beforeRead = null; assert.equal(fired(), 1, `the write landed between the two live reads (answered ${JSON.stringify(got)}; statements: ${seen.slice(-14).join(' // ')})`) }
+    }
+    const baseReader = mutant('live days not looked at again', [[' || liveRowsOf(second) !== liveRowsOf(liveBefore)', ''], ['const liveBefore = look ? await db.prepare(look.sql).all<Row>(look.params) : []', 'const liveBefore: Row[] = []']])
+    const stale = await readMoving(baseReader)
+    const oracleAfter = await today(request(win, true))
+    assert.notDeepEqual(stale.got.value, oracleAfter.value, 'REPRODUCED: with no second look at the live days the move is missed and the figures are wrong')
+    assert.equal(stale.got.how.startsWith('stored/ok'), true)
+    const fixed = await readMoving(REAL)
+    const oracleFixed = await today(request(win, true))
+    assert.equal(fixed.got.how, 'fallback/moved/2', 'the reader sees the move between the live runs and falls back')
+    assert.deepEqual(fixed.got.value, oracleFixed.value, 'the fallback answers today\'s reader\'s figures after the move')
+    exec('UPDATE sales SET created_at = ? WHERE id = ?', originalAt, mover)
+    const steady = await answer(request(win, true), REAL, 'on')
+    assert.equal(steady.how, 'stored/ok/2', 'with no write between the reads the same window is answered from the stored days')
+    assert.deepEqual(steady.value, (await today(request(win, true))).value, 'and the figures are today\'s reader\'s')
+    exec('UPDATE sales SET amount_paid_usd = amount_paid_usd + 0.01 WHERE id = ?', S_.discounted)
+    await cronUntilClean()
+    passed += 1; console.log('PASS F7: a sale moved between two live runs is caught (fallback), the base reader answers a wrong figure, a quiet window is still stored/ok/2')
+  }
 
   // precision_mode reaches only the report's diagnostic, never one of the header's six figures: these two mutants are equivalent here, and the test says so instead of pretending
   for (const name of ['precision mode never canonical']) {

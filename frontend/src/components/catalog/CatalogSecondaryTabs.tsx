@@ -17,7 +17,7 @@ import Ticket from 'lucide-react/dist/esm/icons/ticket.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import AppSelect, { type AppSelectOption } from '../shared/AppSelect.tsx'
 import LazyPortalMenu from '../shared/LazyPortalMenu.tsx'
-import { COVER_BANNER_MAX_PX, coverRatio, coverShape, sameImageFile } from '../../utils/aboutCoverLayout.ts'
+import { COVER_BANNER_MAX_PX, COVER_SQUARE_TOLERANCE, coverRatio, coverShape, sameImageFile } from '../../utils/aboutCoverLayout.ts'
 import type { CoverShape } from '../../utils/aboutCoverLayout.ts'
 import { SectionShell, withTypedTerm } from './catalogUi'
 import { portalPrimaryValue } from './portalMultiValue.ts'
@@ -255,6 +255,8 @@ const FIELD = 'border border-stone-500 bg-white text-[#23201b] placeholder:text-
 function AboutCover({ src, imageFetchPriority, onFailed, onShape }: { src: string; imageFetchPriority?: 'high' | 'low' | 'auto'; onFailed: () => void; onShape: (shape: CoverShape | null) => void }) {
   const [ratio, setRatio] = useState<number | null>(null)
   const shape = coverShape(ratio)
+  // A square picture is the round logo artwork with its corners left in the file; the circle shows the same artwork with no square behind it.
+  const roundCover = shape === 'tall' && ratio !== null && Math.abs(ratio - 1) <= COVER_SQUARE_TOLERANCE
   const measure = (image: HTMLImageElement) => {
     const next = coverRatio(image.naturalWidth, image.naturalHeight)
     if (next === null) return
@@ -271,10 +273,10 @@ function AboutCover({ src, imageFetchPriority, onFailed, onShape }: { src: strin
       data-portal-about-hero="true"
       data-portal-cover-frame="true"
       data-portal-cover-shape={shape || 'loading'}
-      className={shape === 'tall' ? 'p-3 md:w-[460px] md:max-w-[45%] md:shrink-0 md:p-0' : ''}
+      className={shape === 'tall' ? 'md:w-[460px] md:max-w-[45%] md:shrink-0' : ''}
     >
       <div
-        className={`relative w-full overflow-hidden ${shape === 'tall' ? 'mx-auto max-w-[min(100%,460px,calc(60*var(--app-vh)*var(--cover-ratio)))] rounded-xl md:mx-0' : ''} ${shape ? '' : 'aspect-video bg-stone-200 dark:bg-neutral-800'}`}
+        className={`relative w-full overflow-hidden ${shape === 'tall' ? 'mx-auto max-w-[min(100%,460px,calc(60*var(--app-vh)*var(--cover-ratio)))] rounded-xl md:mx-0' : ''} ${roundCover ? '!rounded-full' : ''} ${shape ? '' : 'aspect-video bg-stone-200 dark:bg-neutral-800'}`}
         style={box}
       >
         <img
@@ -403,7 +405,7 @@ function CatalogAboutSection(props: CatalogAboutSectionProps) {
 
   return (
     <section className="space-y-4 py-4 sm:py-5">
-      <div className={`relative isolate overflow-hidden rounded-2xl ${SURFACE} ${twoColumn ? 'md:flex md:items-center md:gap-8 md:p-6' : ''}`}>
+      <div data-portal-about-top="true" className={`relative isolate overflow-hidden rounded-2xl ${twoColumn ? 'md:flex md:items-center md:gap-8' : ''}`}>
         {hasCover ? (
           <AboutCover
             src={versionedBusinessCover || ''}
@@ -424,17 +426,17 @@ function CatalogAboutSection(props: CatalogAboutSectionProps) {
           />
         )}
 
-        <div className={twoColumn ? 'min-w-0 flex-1 px-4 pb-5 md:p-0' : 'relative px-4 pb-5 sm:px-6 sm:pb-6'}>
+        <div className={twoColumn ? 'min-w-0 flex-1 pb-5 md:p-0' : 'relative pb-5 sm:pb-6'}>
           <div className="flex items-start gap-3 pt-4 sm:gap-4">
             {showRoundLogo ? (
               <div
-                className={`flex shrink-0 items-center justify-center overflow-hidden rounded-full border-4 border-white bg-white shadow-sm dark:border-neutral-900 ${hasCover ? '' : '-mt-11 sm:-mt-14'}`}
+                className={`flex shrink-0 items-center justify-center overflow-hidden rounded-full ${hasCover ? '' : '-mt-11 sm:-mt-14 border-4 border-[#f4f1ea] dark:border-[#0b0b0c]'}`}
                 style={{ height: `${logoSizePx}px`, width: `${logoSizePx}px` }}
               >
                 {previewConfig.showLogo && versionedBusinessLogo ? (
                   <button
                     type="button"
-                    className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-white"
+                    className="flex h-full w-full items-center justify-center overflow-hidden rounded-full"
                     onClick={() => openPortalImage(previewConfig.businessName || copy('logoImage', 'Logo image'), [versionedBusinessLogo])}
                   >
                     <img

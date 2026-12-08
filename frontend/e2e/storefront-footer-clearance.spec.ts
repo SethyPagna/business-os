@@ -1,13 +1,15 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { STOREFRONT_ORIGIN } from './support/harness'
+import { STOREFRONT_ORIGIN, seedStorefrontLanguage } from './support/harness'
 
 /**
  * storefront-footer-clearance.spec.ts -- at the end of the page no floating button (scroll, list)
  * covers a footer link: every policy link is on screen, clear of them, and takes the tap.
  *
- * CATCHES: a footer that ends flush with the viewport bottom, so the fixed bottom-left scroll
- * buttons (and the bottom-right list/contact buttons) cover the policy links at 360 and 390 px.
+ * CATCHES: a footer that ends flush with the viewport bottom, so the fixed scroll buttons cover the
+ * policy links at 360 and 390 px; and any new floating control (the old bottom-right dock of list,
+ * theme, account and contact buttons moved into the header row on 4 Dec 2026): the only fixed
+ * controls allowed in the lower half are the two scroll buttons and the install notice.
  *
  * RUN ONLY THIS FILE:  cd frontend && npx playwright test storefront-footer-clearance
  */
@@ -17,6 +19,7 @@ type FooterReport = {
   floating: number
   targets: number
   overlaps: string[]
+  strangers: string[]
   untappable: string[]
 }
 
@@ -69,20 +72,23 @@ function measureFooterAtPageEnd(page: Page): Promise<FooterReport> {
       const blocker = hit && hit !== target && !target.contains(hit) ? lowerHalfFixedAncestor(hit) : null
       if (blocker) untappable.push(`"${name(target)}" taken by ${blocker.tagName.toLowerCase()} "${name(blocker)}"`)
     }
-    return { settled, floating: floating.length, targets: targets.length, overlaps, untappable }
+    const strangers = floating.map(name).filter((label) => !/^Move to (top|bottom)$|^Install|^Dismiss notification$/.test(label))
+    return { settled, floating: floating.length, targets: targets.length, overlaps, strangers, untappable }
   })
 }
 
 for (const width of [360, 390, 1280]) {
   test(`footer links stay clear of the floating buttons at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 })
+    await seedStorefrontLanguage(page.context(), STOREFRONT_ORIGIN, 'en')
     await page.goto(`${STOREFRONT_ORIGIN}/`, { waitUntil: 'load' })
     await expect(page.locator('footer[data-portal-footer="true"]')).toBeVisible()
 
-    let report: FooterReport = { settled: false, floating: 0, targets: 0, overlaps: [], untappable: [] }
+    let report: FooterReport = { settled: false, floating: 0, targets: 0, overlaps: [], strangers: [], untappable: [] }
     await expect.poll(async () => (report = await measureFooterAtPageEnd(page)).settled, { message: 'the page settles at its end with every policy link on screen and the scroll buttons showing' }).toBe(true)
 
     expect(report.targets, 'footer links on screen at the page end').toBeGreaterThanOrEqual(3)
+    expect(report.strangers, 'only the scroll buttons and the install notice float in the lower half').toEqual([])
     expect(report.overlaps).toEqual([])
     expect(report.untappable).toEqual([])
   })

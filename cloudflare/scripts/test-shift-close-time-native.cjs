@@ -73,7 +73,8 @@ async function main() {
       assert.equal(opened.status, 201, opened.text)
       const id = opened.json.shift.id
       const openedAt = new Date(Date.now() - openedMinutesAgo * MIN).toISOString()
-      await db.prepare("UPDATE shift_sessions SET opened_at=?, business_date=date(?, '+7 hours') WHERE id=?").bind(openedAt, openedAt, id).run()
+      // The business date stays today's: in the first minutes after Cambodia midnight an opening time 20 minutes back is yesterday's, and a close would then be late.
+      await db.prepare("UPDATE shift_sessions SET opened_at=?, business_date=date(?, '+7 hours') WHERE id=?").bind(openedAt, new Date().toISOString(), id).run()
       return id
     }
     const sell = (who, minutesAgo, usd = 5) => db.prepare(`INSERT INTO sales(created_at,sale_status,branch_id,cashier_id,payment_method,amount_paid_usd,amount_paid_khr,total_usd,exchange_rate)

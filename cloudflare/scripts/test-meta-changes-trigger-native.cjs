@@ -45,7 +45,7 @@ async function setThenRevert(k, { revert = true } = {}) {
   const set = await w.call('admin', 'POST', '/api/inventory/adjust', { type: 'set', productId: 105, branchId: 1, quantity: 8, reason: 'Physical count', client_request_id: 'inventory_set_' + w.rid('p') })
   assert.equal(set.status, 200, JSON.stringify(set.json))
   if (!revert) return { t, set }
-  assert.equal(k.status(t), 'closed', 'the Set closed the difference and the task')
+  assert.equal(k.status(t), 'open', 'the Set closed the difference; the task it completed waits for approval')
   const movement = w.row('SELECT MAX(id) AS id FROM inventory_movements').id
   const before = await k.version()
   await sleep(4)
@@ -63,7 +63,7 @@ const T2 = async (edits, triggers) => {
   const k = kit(edits, triggers)
   const { t, set } = await setThenRevert(k, { revert: false })
   assert.equal(set.json.issue_closed, true, 'the Set closed the difference and says so')
-  assert.equal(k.status(t), 'closed')
+  assert.equal(k.status(t), 'open', 'the task waits for approval')
 }
 
 const OLD_REVERT = ["countChanged = Number((results.slice(-countPart.statements.length)[countPart.changedAt] as { meta?: { changes?: number } } | undefined)?.meta?.changes ?? 0) > 0", "countChanged = Number((results.slice(-countPart.statements.length)[countPart.changedAt] as { meta?: { changes?: number } } | undefined)?.meta?.changes ?? 0) === 1"]

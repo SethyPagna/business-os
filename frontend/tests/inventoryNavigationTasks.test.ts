@@ -11,6 +11,8 @@ assert.equal(hubs.resolveChromeSection('branches', '/branches', '#hub:branches:i
 const ids = (actions: string[], grants: string[] = []) => hubs.getHubDestinations('inventory', { getPermissionTier: () => 'full', hasPermission: key => grants.includes(key), can: (key, action) => action === 'view' || actions.includes(`${key}:${action}`) }).map(item => item.id)
 assert.deepEqual(ids(['inventory_checks:check', 'inventory_checks:tasks']), ['products', 'sessions', 'tasks'], 'work')
 assert.deepEqual(ids(['inventory_checks:check'], ['inventory_check_issue']), ['products', 'sessions', 'tasks'], 'issue')
-assert.deepEqual(ids(['inventory_checks:check']), ['products', 'sessions'], 'neither')
-assert.deepEqual(ids(['inventory_checks:tasks']), ['products', 'sessions'], 'the Tasks action without the count grant')
-console.log('inventoryNavigationTasks passed: the old Issues anchor opens Tasks, offered exactly for work or issue')
+// Owner rule of 4 Dec 2026: the board is seen by everyone who can view the Inventory page; buttons stay behind their grants.
+assert.deepEqual(ids(['inventory_checks:check']), ['products', 'sessions', 'tasks'], 'a viewer who can neither work nor issue still sees the board')
+assert.deepEqual(ids(['inventory_checks:tasks']), ['products', 'sessions', 'tasks'], 'the Tasks action without the count grant')
+assert.deepEqual(hubs.getHubDestinations('inventory', { getPermissionTier: () => 'none', hasPermission: () => false, can: () => false }).map((item: { id: string }) => item.id), [], 'an account that cannot view the Inventory page gets nothing')
+console.log('inventoryNavigationTasks passed: the old Issues anchor opens Tasks, offered to every viewer of the page')

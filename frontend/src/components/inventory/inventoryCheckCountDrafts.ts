@@ -48,3 +48,14 @@ export function judgeRestored(entries: StoredCountDraft['entries'], latest: Read
   }
   return { kept, dropped }
 }
+
+/** The refusal `inventory_check_stock_changed`: every typed figure stays, only the checked marks go, and the products the server named are marked so the row shows the stock now beside the figure. */
+export function markStockMoved<T extends CountDraftEntry>(drafts: Readonly<Record<string, T>>, named: ReadonlySet<number>): Record<string, T> {
+  return Object.fromEntries(Object.entries(drafts).map(([id, entry]) => [id, named.has(Number(id)) ? { ...entry, checked: false, stockMoved: true } : entry.checked ? { ...entry, checked: false } : entry]))
+}
+
+/** A change to a draft keeps the "stock moved" mark only when it touches nothing but the note: typing, matching or clearing the count is the counter's answer to the new stock. */
+export const keepsMovedMark = (change: Readonly<Record<string, unknown>>): boolean => { const keys = Object.keys(change); return keys.length === 1 && keys[0] === 'note' }
+
+/** The selected entries still waiting for the counter to confirm a figure against the stock now. */
+export const movedAwaitingConfirmation = (drafts: Readonly<Record<string, CountDraftEntry>>): string[] => Object.entries(drafts).filter(([, entry]) => entry.selected && entry.stockMoved === true).map(([id]) => id)

@@ -628,6 +628,11 @@ export function productNameSnapshotStatements(productId: number, productName: st
 //     the session. Both halves are pinned in
 //     scripts/test-merge-identity-fk-pure.cjs section 5 and
 //     scripts/test-merge-closes-stock-session-native.cjs.
+//   catalog_card_families / catalog_card_segments / catalog_card_dirty .family_key (0334) -- DERIVED, not a link: the
+//     public catalogue ranking store. A family key is a product group's name key (or 'id:' plus the product id for a
+//     blank name), so it names products, but nothing reads it as a link. Product writers, merge included, do not
+//     mark these tables yet (a later slice wires the marks), so after a fold the keys are stale until a recompute or a
+//     refill rewrites them from products. Pinned in scripts/test-merge-identity-fk-pure.cjs.
 export const MERGE_REPARENT_TABLES: ReadonlyArray<{ table: string; column: string }> = [
   { table: 'sale_items', column: 'product_id' },
   { table: 'return_items', column: 'product_id' },

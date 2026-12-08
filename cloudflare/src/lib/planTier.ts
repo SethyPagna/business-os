@@ -366,6 +366,20 @@ export type PlanLimits = {
   salesDailyKernelQueriesPerDay: number
   salesDailyQueryReserve: number
 
+  // lib/catalogCardStore.ts (read switch `catalog_cards`, migration 0334): the public catalogue ranking store. A recompute visit rewrites at most catalogCardRecomputeFamiliesPerRun
+  // families in ONE batch (a family is either fully the old version or fully the new). The first fill and every refill walk the families in chunks of catalogCardFillFamiliesPerBatch
+  // (one batch each, the cursor moves in the same batch) after clearing the old rows (at most catalogCardClearRowsPerBatch of each table at a time, cut to a quarter of the smaller
+  // write cap: Free 100, Paid 1,000); a visit stops BEFORE a batch whose largest possible write would pass catalogCardFillWritesPerVisit, or the day's tally (written inside each
+  // batch; Cloudflare's write allowance resets at 00:00 UTC) would pass catalogCardFillWritesPerDay, or when it has used all D1 calls but catalogCardQueryReserve of
+  // d1QueriesPerInvocation (Free 45 of 50). The hard bounds are the CATALOG_CARD_* constants in catalogCardStore.ts. A claim not committed within catalogCardClaimStaleSeconds is opened again.
+  catalogCardRecomputeFamiliesPerRun: number
+  catalogCardFillFamiliesPerBatch: number
+  catalogCardClearRowsPerBatch: number
+  catalogCardFillWritesPerVisit: number
+  catalogCardFillWritesPerDay: number
+  catalogCardQueryReserve: number
+  catalogCardClaimStaleSeconds: number
+
   // lib/buildShare.ts: how a request that finds costly shared work already being done by another request waits for it instead of doing
   // it again (storefront builds, the Dashboard overview, the core-data check, the stock-session column probe). The first request sets a
   // "building since <time>" marker (a plain value); the others poll for its FINISHED result with their own timer and never await
@@ -433,6 +447,8 @@ export type PlanLimits = {
   // routes/inventoryChecks.ts GET /overlay: the most product ids ONE overlay request reads count entries, pending marks and last movements for (a window is
   // a page plus the prefetch pages after it). Above it the request is refused 400, so the statements stay bounded by a number the client was told.
   inventoryOverlayMaxRows: number
+  // routes/inventoryChecks.ts GET /sales-figures: the most product ids ONE request reads the optional sales columns for (a page of the list); above it the request is refused 400. The ledger read is one statement over a json id list.
+  inventoryCheckSalesFigureMaxIds: number
 
   // lib/inventoryCheckSessions.ts createInventoryCheckLotSubmission (INV-B S5; behind the read switch `ic_lot_counts`): the most received-date lines ONE count submission
   // carries across all its products (a branch-total line counts as one). Above it the submission is refused 400 `inventory_check_too_many_lines`. The number is sent to the page
@@ -609,6 +625,13 @@ const PAID_LIMITS: PlanLimits = deepFreeze({
   salesDailyRowCompareCpuMsPerSourceRow: 0.03,
   salesDailyKernelQueriesPerDay: 15,
   salesDailyQueryReserve: 6,
+  catalogCardRecomputeFamiliesPerRun: 2000,
+  catalogCardFillFamiliesPerBatch: 500,
+  catalogCardClearRowsPerBatch: 5000,
+  catalogCardFillWritesPerVisit: 80000,
+  catalogCardFillWritesPerDay: 200000,
+  catalogCardQueryReserve: 5,
+  catalogCardClaimStaleSeconds: 300,
   buildSharePollMs: 50,
   buildShareWaitMs: 1000,
   buildShareStaleMs: 3000,
@@ -619,6 +642,7 @@ const PAID_LIMITS: PlanLimits = deepFreeze({
   expenseReportFoldUnboundedWindows: true,
   productListLotsPerRow: 50,
   inventoryOverlayMaxRows: 300,
+  inventoryCheckSalesFigureMaxIds: 100,
   inventoryCheckLotLinesPerSubmission: 1_600,
   inventoryCheckProductsPerSubmission: 500,
   inventoryCheckLotLinesPerProduct: 100,
@@ -681,7 +705,7 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   salesDailyReconcileOlderDaysPerRun: 10,
   salesDailyLiveDirtyDaysMax: 6,
   dailyReportDefaultDays: 31,
-  dailyReportMaxDays: 366,
+  dailyReportMaxDays: 62, // two months: measured against 44 sales a day (read-budget world) it reads about 76,000 rows in 30 calls; 92 days would pass 113,000. More sales per day shrink it: shape sales-daily-report-at-the-free-maximum
   salesDailyReconcileMinIntervalSeconds: 20 * 60 * 60,
   salesDailyAlertListedDays: 3,
   salesDailyRebuildMaxDays: 1000,
@@ -698,6 +722,13 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   salesDailyRowCompareCpuMsPerSourceRow: 0.03,
   salesDailyKernelQueriesPerDay: 15,
   salesDailyQueryReserve: 6,
+  catalogCardRecomputeFamiliesPerRun: 200,
+  catalogCardFillFamiliesPerBatch: 100,
+  catalogCardClearRowsPerBatch: 500,
+  catalogCardFillWritesPerVisit: 8000,
+  catalogCardFillWritesPerDay: 20000,
+  catalogCardQueryReserve: 5,
+  catalogCardClaimStaleSeconds: 300,
   buildSharePollMs: 100,
   buildShareWaitMs: 2000,
   buildShareStaleMs: 5000,
@@ -708,6 +739,7 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   expenseReportFoldUnboundedWindows: false,
   productListLotsPerRow: 20,
   inventoryOverlayMaxRows: 150,
+  inventoryCheckSalesFigureMaxIds: 100,
   inventoryCheckLotLinesPerSubmission: 400,
   inventoryCheckProductsPerSubmission: 40,
   inventoryCheckLotLinesPerProduct: 50,

@@ -264,7 +264,7 @@ check('the count next to a word is its own notranslate element: list segment, he
   const segment = unmarkedCountElements('components/catalog/PortalListPage.tsx', childIdentifier(['count']))
   assert.equal(segment.found.length, 1, 'one list-segment count')
   const header = unmarkedCountElements('components/catalog/PortalDock.tsx', classIdentifier('COUNT_BADGE'))
-  assert.equal(header.found.length, 2, 'the dock list badge on the wide stack and on the phone menu button')
+  assert.equal(header.found.length, 3, 'the dock list badge on the wide stack and on the phone menu button, and the Saved count in the header controls')
   const filters = unmarkedCountElements('components/catalog/CatalogProductsSection.tsx', childIdentifier(['portalActiveFilterCount']))
   assert.equal(filters.found.length, 2, 'phone and desktop Filters counts')
   const addQty = unmarkedCountElements('components/catalog/CatalogProductsSection.tsx', childIdentifier(['qty']))

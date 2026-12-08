@@ -37,6 +37,11 @@ export function canApproveInventoryCounts(user: PermissionUser): boolean {
   return access.canView && access.fields.stock && hasPermission(user, 'inventory_check_approve')
 }
 
+/** Approving a count task that waits (owner, 4 Dec 2026): an administrator or a holder of `inventory_check_approve`, who can see the Inventory page. No stock field is needed: approving changes no stock. */
+export function canApproveInventoryCountTasks(user: PermissionUser): boolean {
+  return getInventoryCheckAccess(user).canView && hasPermission(user, 'inventory_check_approve')
+}
+
 /**
  * Issuing count tasks, closing any task and handing back someone else's pickup is its own extra of the count sessions (owner, 18 Nov 2026): off unless granted, admins always pass, and it never implies counting.
  * It needs the count grant too: every writer does, so a role with the extra and no count grant would be offered what the Worker refuses.

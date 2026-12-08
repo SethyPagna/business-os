@@ -208,6 +208,31 @@ export type PortalContactEntry = {
   latin: boolean
 }
 
+/**
+ * One line of the Contact panel (owner, 4 Dec 2026): a platform, the real account name, and up to TWO actions: visit the page, and send a direct
+ * message (a phone number has only the call). An action the shop has not set up is an empty href and is not drawn.
+ */
+export type PortalContactChannel = {
+  key: string
+  platform: PortalContactPlatform
+  platformName: string
+  label: string
+  latin: boolean
+  pageHref: string
+  messageHref: string
+  messageKind: 'message' | 'call'
+}
+
+const PANEL_PAIRS: ReadonlyArray<{ page: PortalAccountPlatform | null; chat: PortalChatPlatform | 'instagram' | null }> = [
+  { page: 'facebook', chat: 'messenger' },
+  { page: 'instagram', chat: 'instagram' },
+  { page: 'telegram', chat: 'telegram' },
+  { page: 'tiktok', chat: null },
+  { page: 'website', chat: null },
+  { page: null, chat: 'whatsapp' },
+  { page: null, chat: 'phone' },
+]
+
 export const PORTAL_CHAT_ORDER: readonly PortalChatPlatform[] = ['phone', 'messenger', 'telegram', 'whatsapp']
 export const PORTAL_ACCOUNT_ORDER: readonly PortalAccountPlatform[] = ['facebook', 'instagram', 'tiktok', 'telegram', 'website']
 
@@ -217,6 +242,15 @@ const clean = (value: unknown): string => String(value ?? '').trim()
 /** One account is one row however it is typed: a number by its digits, anything else by platform and name. */
 const entryIdentity = (entry: Pick<PortalContactEntry, 'platform' | 'href' | 'label'>): string =>
   entry.platform === 'phone' ? `phone|${entry.href.replace(/\D/g, '').replace(/^855/, '').replace(/^0+/, '')}` : `${entry.platform}|${entry.label.toLowerCase()}`
+
+/** The only links the Contact panel draws: https and tel. A row with no such link is not drawn at all. */
+export const safeContactHref = (href: string): string => (/^(?:https:\/\/|tel:)/i.test(href) ? href : '')
+
+/** One account by name, so a message link is only ever paired with the page of the same account. A Telegram bot is its page's account plus "_bot". */
+const accountStem = (entry: Pick<PortalContactEntry, 'platform' | 'label'>): string => {
+  const name = entry.label.toLowerCase()
+  return entry.platform === 'telegram' ? name.replace(/_?bot$/, '') : name
+}
 
 /**
  * The chat entries and the account entries. `contact` are the direct-message channels (Messenger, Telegram, WhatsApp, Call, Instagram),
@@ -234,7 +268,7 @@ export function buildPortalContactEntries(input: {
   phone?: unknown
   shopName?: unknown
   language?: string
-}): { chat: PortalContactEntry[]; accounts: PortalContactEntry[] } {
+}): { chat: PortalContactEntry[]; accounts: PortalContactEntry[]; channels: PortalContactChannel[] } {
   const language: SocialLanguage = input.language === 'km' ? 'km' : 'en'
   const shopName = clean(input.shopName)
   const make = (platform: PortalContactPlatform, href: string, label: string, accessibleName: string): PortalContactEntry | null =>
@@ -279,7 +313,38 @@ export function buildPortalContactEntries(input: {
     ...(input.social ?? []).flatMap(fromGroup),
     ...(input.contact ?? []).filter((group) => group.platform === 'instagram').flatMap(fromGroup),
   ])
-  return { chat, accounts }
+  const socialInstagram = collect(['instagram'], (input.social ?? []).filter((group) => group.platform === 'instagram').flatMap(fromGroup))
+  const instagramMessages = collect(['instagram'], (input.contact ?? []).filter((group) => group.platform === 'instagram').flatMap(fromGroup))
+  const channels: PortalContactChannel[] = []
+  for (const pair of PANEL_PAIRS) {
+    const pages = pair.page === 'instagram' ? socialInstagram : accounts.filter((entry) => entry.platform === pair.page)
+    const unmatched = pair.chat === 'instagram' ? [...instagramMessages] : chat.filter((entry) => entry.platform === pair.chat)
+    const rows: Array<{ page?: PortalContactEntry; message?: PortalContactEntry }> = pages.map((page) => {
+      const at = unmatched.findIndex((candidate) => accountStem(candidate) === accountStem(page))
+      return { page, message: at >= 0 ? unmatched.splice(at, 1)[0] : undefined }
+    })
+    const loosePages = rows.filter((row) => !row.message)
+    if (loosePages.length === 1 && unmatched.length === 1) loosePages[0].message = unmatched.pop()
+    for (const message of unmatched) rows.push({ message })
+    rows.forEach(({ page, message }, index) => {
+      const named = (page ?? message) as PortalContactEntry
+      const platform = (page ? pair.page : pair.chat) as PortalContactPlatform
+      const pageHref = safeContactHref(page?.href ?? '')
+      const messageHref = safeContactHref(message?.href ?? '')
+      if (!pageHref && !messageHref) return
+      channels.push({
+        key: `${platform}-${index}`,
+        platform,
+        platformName: SOCIAL_PLATFORM_NAMES[platform as SocialPlatform][language],
+        label: named.label,
+        latin: named.latin,
+        pageHref,
+        messageHref,
+        messageKind: pair.chat === 'phone' ? 'call' : 'message',
+      })
+    })
+  }
+  return { chat, accounts, channels }
 }
 
 /** The accounts a screen has not already shown as chat rows: the same account never appears twice on one screen. */
