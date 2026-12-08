@@ -154,9 +154,25 @@ runTest('C: a row with no usable action is not drawn (an http link is dropped, s
     contact: [social('messenger', 'https://m.me/plain', 'plain')] as never,
     language: 'en',
   })
-  assert.deepEqual(built.channels.map((channel) => channel.platform), ['facebook', 'tiktok'])
+  assert.deepEqual(built.channels.map((channel) => channel.platform), ['messenger', 'tiktok'])
   assert.deepEqual([built.channels[0].pageHref, built.channels[0].messageHref], ['', 'https://m.me/plain'], 'the http page is dropped, the https message stays')
   for (const channel of built.channels) assert.ok(channel.pageHref || channel.messageHref, `${channel.platform} has an action`)
+})
+
+runTest('C: an unusable page is dropped BEFORE the one-and-one pairing, so it cannot take in the leftover message', async () => {
+  const { buildPortalContactEntries } = await import('../src/components/catalog/portalSocialLinks.ts')
+  const built = buildPortalContactEntries({
+    social: [social('facebook', 'http://www.facebook.com/old.page', 'old.page')] as never,
+    contact: [social('messenger', 'https://m.me/new_name', 'new_name')] as never,
+    language: 'en',
+  })
+  assert.deepEqual(built.channels.map((channel) => [channel.platform, channel.label, channel.pageHref, channel.messageHref]), [['messenger', 'new_name', '', 'https://m.me/new_name']], 'the message keeps its own name and the dead page label is not borrowed')
+  const usable = buildPortalContactEntries({
+    social: [social('facebook', 'https://www.facebook.com/old.page', 'old.page')] as never,
+    contact: [social('messenger', 'https://m.me/new_name', 'new_name')] as never,
+    language: 'en',
+  })
+  assert.deepEqual(usable.channels.map((channel) => [channel.platform, channel.pageHref, channel.messageHref]), [['facebook', 'https://www.facebook.com/old.page', 'https://m.me/new_name']], 'a usable page still takes the one leftover message')
 })
 
 runTest('B: Saved does not mark My List current, and My List opens from Saved', () => {
