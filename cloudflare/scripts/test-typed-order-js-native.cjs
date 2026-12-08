@@ -164,8 +164,13 @@ function buildShapes(lists, fx) {
         }
       }
     }
-    for (const extra of ['&stockState=out', '&stockState=low', '&promo=promoted', '&promo=rules', '&issueState=no_image', `&category=${encodeURIComponent(fx.category || '')}`]) {
-      shapes.push({ id: `n${L.n} pos b1 filter ${extra.slice(1, 28)}`, n: L.n, url: `/api/products/search?page=1&pageSize=60&sort=name_asc&rankIds=${L.ids}&rankTiers=${L.tiers}${surfaces['pos b1']}${extra}` })
+    // every filter GET /api/products/search accepts next to rankIds (buildSearchFilters and the promo / initial terms in searchProductsPayload); the k1 values come from the product every short list carries
+    const k1 = fx.k1
+    const filters = ['&stockState=out', '&stockState=low', '&stockState=in_stock', '&stockState=healthy', '&promo=promoted', '&promo=discounted', '&promo=rules', '&issueState=no_image', '&groupState=variant', '&groupState=standalone', '&groupState=grouped', '&merged=auto',
+      `&category=${encodeURIComponent(fx.category || '')}`, `&category=${encodeURIComponent(k1.category)}`, `&brand=${encodeURIComponent(fx.brand || '')}`, `&brand=${encodeURIComponent(k1.brand)}`, `&initial=${encodeURIComponent(k1.initial)}`,
+      `&category=${encodeURIComponent(k1.category)}&brand=${encodeURIComponent(k1.brand)}&initial=${encodeURIComponent(k1.initial)}&stockState=in_stock`]
+    for (const extra of filters) {
+      shapes.push({ id: `n${L.n} pos b1 filter ${extra.slice(1)}`, n: L.n, url: `/api/products/search?page=1&pageSize=60&sort=name_asc&rankIds=${L.ids}&rankTiers=${L.tiers}${surfaces['pos b1']}${extra}` })
     }
   }
   return shapes
@@ -199,6 +204,9 @@ async function main() {
     assert.deepEqual(fxOff.log, fxOn.log, 'both worlds took the same fixture writes')
     const failed = fxOff.log.filter((x) => typeof x === 'string')
     assert.equal(failed.length, 0, `every fixture write is accepted: ${failed.join(' | ')}`)
+    const k1Row = (await off.all("SELECT COALESCE(category, '') AS category, COALESCE(brand, '') AS brand, upper(substr(trim(COALESCE(name, '')), 1, 1)) AS initial FROM products WHERE id = ?", fxOff.special[1]))[0]
+    assert.ok(k1Row && k1Row.category && k1Row.brand && k1Row.initial, 'the product every short list carries has a category, a brand and a name initial')
+    fxOff.k1 = k1Row
     const everyId = (await off.all('SELECT id FROM products WHERE is_active = 1 ORDER BY id')).map((r) => r.id)
     const lists = [...buildSmallLists(fxOff), ...buildLists(fxOff, everyId)]
     const shapes = [...buildShapes(lists, fxOff), ...await buildPageMatrix(off, lists)]
@@ -228,6 +236,12 @@ async function main() {
       const at = shapes.findIndex((s) => s.id.startsWith(`matrix n${n} pos b1 x30 p1/`))
       assert.ok(ref.out[at].items >= 1 && ref.out[at].total >= 1, `the short list of ${n} id(s) returns families on the till surface`)
     }
+    for (const n of [1, 2, 10, 30]) {
+      for (const key of [`category=${encodeURIComponent(fxOff.k1.category)}`, `brand=${encodeURIComponent(fxOff.k1.brand)}`, `initial=${encodeURIComponent(fxOff.k1.initial)}`]) {
+        const at = shapes.findIndex((s) => s.id === `n${n} pos b1 filter ${key}`)
+        assert.ok(at >= 0 && ref.out[at].items >= 1, `the short list of ${n} id(s) returns families under ${key}, so the filter combination compares a real body`)
+      }
+    }
     const past = shapes.filter((s) => /^matrix .* p(\d+)\/(\d+)$/.test(s.id) && Number(RegExp.$1) > Number(RegExp.$2))
     assert.ok(past.length >= 8 && past.every((s) => ref.out[shapes.indexOf(s)].items === 0), 'the past-the-end pages are empty in the reference world, so they compare an empty body with an empty body only where the answer is empty')
     console.log('PASS identical bodies for', shapes.length, 'shapes; driven path taken on', expectedDriven)
@@ -247,6 +261,31 @@ async function main() {
     assert.equal(typed.status, 200)
     assert.ok((await lastStatements(on)).some((s) => DRIVEN.test(s.sql)), 'with catalog_ranked_scope ON a typed 1,500-id read still takes the typed-order path')
     console.log('PASS restricted read untouched; typed read keeps the path with catalog_ranked_scope ON')
+
+    // a lean read that throws: the answer is the switch-OFF answer (the OFF world is the oracle), for a scan (1 id) and a 300-id list; without the catch the same world fails the request
+    const failing = [{ name: 'lean-read-throws', file: 'src/lib/familyPagination.ts', from: '.all<RankedIdFamilyRow>(params)', to: ".all<RankedIdFamilyRow>(params).then(() => { throw new Error('lean read failed') })" }]
+    const NO_CATCH = { name: 'no-catch', file: 'src/routes/products.ts', from: "console.error('[products] typed order read failed", to: "throw error; console.error('[products] typed order read failed" }
+    const fallbackIdx = ['n1 pos b1 name_asc p1x100', 'n300 pos b1 name_asc p1x100'].map((id) => shapes.findIndex((s) => s.id === id))
+    assert.ok(fallbackIdx.every((i) => i >= 0 && ref.out[i].items > 0), 'the fallback shapes exist and return families in the OFF world')
+    const broken = await bootWorld({ tier: 'free', switches: { ic_simple: 'on', [SWITCH]: 'on' }, patches: failing })
+    try {
+      await applyFixtures(broken)
+      for (const i of fallbackIdx) {
+        const got = (await readAll(broken, [shapes[i]])).out[0]
+        assert.equal(got.status, 200, `${shapes[i].id}: a throwing lean read still answers 200`)
+        assert.equal(got.hash, ref.out[i].hash, `${shapes[i].id}: a throwing lean read answers exactly what switch OFF answers`)
+        assert.ok(got.driven, `${shapes[i].id}: the lean read did run (and threw) before the fallback`)
+      }
+    } finally { await broken.dispose() }
+    const uncaught = await bootWorld({ tier: 'free', switches: { ic_simple: 'on', [SWITCH]: 'on' }, patches: [...failing, NO_CATCH] })
+    try {
+      await applyFixtures(uncaught)
+      for (const i of fallbackIdx) {
+        const got = (await readAll(uncaught, [shapes[i]])).out[0]
+        assert.ok(got.status !== 200 && got.hash !== ref.out[i].hash, `mutant without the catch: ${shapes[i].id} must fail, got ${got.status}`)
+      }
+    } finally { await uncaught.dispose() }
+    console.log('PASS a throwing lean read answers the switch-OFF body for 1 and 300 ids; the mutant without the catch fails the request')
 
     // required reds
     for (const [name, patches] of Object.entries(MUTANTS)) {
