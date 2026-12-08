@@ -11,6 +11,10 @@ const assert = require('node:assert/strict')
 const { bootWorld } = require('./read-budget/world.cjs')
 
 const BASE = '/api/products/stock-ledger?pageSize=25'
+// The business day is Cambodia's (UTC+7); the seed holds one movement every 15 minutes back from now, so a one-day window holds 96 of them and a day boundary falls inside it.
+const dayAgo = (days) => new Date(Date.now() + 7 * 3600e3 - days * 86400e3).toISOString().slice(0, 10)
+const DAY_SEARCH = 'search 885 and one business day (a date window)'
+const RANGE_SUPPLIER = 'supplier 44 and a date range (120 days)'
 const FILTERS = {
   'supplier 45 (271 Out movements)': 'supplierId=45',
   'supplier 44 (299 In movements)': 'supplierId=44',
@@ -22,10 +26,16 @@ const FILTERS = {
   'search in Khmer (matches nothing)': `search=${encodeURIComponent('ក្រែម')}`,
   'search in Khmer digits (read as the barcode 0000001000)': `search=${encodeURIComponent('០០០០០០១០០០')}`,
   'search 885 and supplier 44': 'search=885&supplierId=44',
+  'supplier 44 and branch 1 (every seeded movement is at branch 1)': 'supplierId=44&branchId=1',
+  'supplier 45 and branch 2 (no movement there)': 'supplierId=45&branchId=2',
+  'search 885 and branch 1': 'search=885&branchId=1',
+  [DAY_SEARCH]: `search=885&startDate=${dayAgo(3)}&endDate=${dayAgo(3)}`,
+  [RANGE_SUPPLIER]: `supplierId=44&startDate=${dayAgo(120)}&endDate=${dayAgo(1)}`,
 }
+const PARITY_ONLY = new Set(['supplier 44 and branch 1 (every seeded movement is at branch 1)', 'supplier 45 and branch 2 (no movement there)', 'search 885 and branch 1', DAY_SEARCH, RANGE_SUPPLIER])
 const VIEWS = ['all', 'in', 'out']
-const ALL_VIEWS = new Set(['supplier 45 (271 Out movements)', 'supplier 44 (299 In movements)', 'search 885 (matches every movement by barcode)', 'search 0000001000 (one product)'])
-const CURSOR_FILTERS = new Set(['supplier 45 (271 Out movements)', 'supplier 44 (299 In movements)', 'search 885 (matches every movement by barcode)', 'search 0000001000 (one product)', 'search 885 and supplier 44'])
+const ALL_VIEWS = new Set(['supplier 45 (271 Out movements)', 'supplier 44 (299 In movements)', 'search 885 (matches every movement by barcode)', 'search 0000001000 (one product)', DAY_SEARCH, RANGE_SUPPLIER])
+const CURSOR_FILTERS = new Set(['supplier 45 (271 Out movements)', 'supplier 44 (299 In movements)', 'search 885 (matches every movement by barcode)', 'search 0000001000 (one product)', 'search 885 and supplier 44', 'search 885 and branch 1', RANGE_SUPPLIER])
 const strip = (body) => { const { next_cursor, ...rest } = body; return rest }
 
 async function get(world, url) {
@@ -39,6 +49,7 @@ async function main() {
   const results = []
   const check = (name, fn) => { try { fn(); results.push([name, true]); console.log('PASS', name) } catch (error) { results.push([name, false]); console.log('FAIL', name, '\n    ', String(error.message).split('\n').join('\n     ')) } }
   const measured = []
+  const totalOf = {}
   for (const keyset of [false, true]) {
     const offSwitches = keyset ? { ledger_keyset: 'on' } : undefined
     const off = await bootWorld({ tier: 'free', switches: offSwitches })
@@ -52,7 +63,8 @@ async function main() {
           const url = (page, extra = '') => `${BASE}&${query}&view=${view}&page=${page}${extra}`
           const offFirst = await get(off, url(1))
           const onFirst = await get(on, url(1))
-          if (!keyset && view === 'all') measured.push([name, offFirst.rr, onFirst.rr, offFirst.calls, onFirst.calls])
+          if (!keyset && view === 'all') totalOf[name] = offFirst.json.total
+          if (!keyset && view === 'all' && !PARITY_ONLY.has(name)) measured.push([name, offFirst.rr, onFirst.rr, offFirst.calls, onFirst.calls])
           compared += 1
           if (JSON.stringify(onFirst.json) !== JSON.stringify(offFirst.json)) diffs.push(`${name}, ${view}, page 1`)
           const pages = pagesOf(offFirst)
@@ -63,7 +75,7 @@ async function main() {
               const b = await get(on, url(page))
               compared += 1
               if (JSON.stringify(b.json) !== JSON.stringify(a.json)) diffs.push(`${name}, ${view}, page ${page} of ${pages}`)
-              if (page === pages && view === 'all') measured.push([`${name}, last page ${pages}`, a.rr, b.rr, a.calls, b.calls])
+              if (page === pages && view === 'all' && !PARITY_ONLY.has(name)) measured.push([`${name}, last page ${pages}`, a.rr, b.rr, a.calls, b.calls])
             }
           } else {
             let offCursor = offFirst.json.next_cursor
@@ -100,6 +112,13 @@ async function main() {
     } finally { await off.dispose(); await on.dispose() }
   }
 
+  check('positive control: the branch and date filters narrow the list (a window that matched everything or nothing would prove nothing)', () => {
+    const everything = totalOf['search 885 (matches every movement by barcode)']
+    assert.ok(totalOf[DAY_SEARCH] > 0 && totalOf[DAY_SEARCH] < everything, `one business day: ${totalOf[DAY_SEARCH]} of ${everything}`)
+    assert.ok(totalOf[RANGE_SUPPLIER] > 0 && totalOf[RANGE_SUPPLIER] < totalOf['supplier 44 (299 In movements)'], `120 days of supplier 44: ${totalOf[RANGE_SUPPLIER]} of ${totalOf['supplier 44 (299 In movements)']}`)
+    assert.equal(totalOf['search 885 and branch 1'], everything, 'every seeded movement is at branch 1')
+    assert.equal(totalOf['supplier 45 and branch 2 (no movement there)'], 0, 'branch 2 holds none')
+  })
   const row = (label) => measured.find((m) => m[0] === label)
   check('rows read: a supplier page reads under 10,000 rows ON and over 100,000 OFF (the switch is read by the route)', () => {
     for (const label of ['supplier 45 (271 Out movements)', 'supplier 44 (299 In movements)']) {

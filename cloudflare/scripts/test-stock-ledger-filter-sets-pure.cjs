@@ -306,10 +306,13 @@ async function main() {
     assert.equal((plan(search.rowsSql, { ...search.params, ...pageParams }).match(/MATERIALIZE ledger_codes/g) || []).length, 1, 'the barcode set is built once for the page statement')
   })
 
-  await check('the route reads the switch and hands it to the builder; the switch is a known one', async () => {
-    const route = fs.readFileSync(path.join(root, 'src', 'routes', 'products.ts'), 'utf8').replace(/\r\n/g, '\n')
+  const routeText = fs.readFileSync(path.join(root, 'src', 'routes', 'products.ts'), 'utf8').replace(/\r\n/g, '\n')
+  const routeHandsSwitchToBuilder = (route) => {
     assert.match(route, /const filterSets = await readSwitch\(c\.env, 'ledger_filter_sets'\)/)
     assert.match(route, /movementId: Number\(query\.movementId\) \|\| 0,\n  \}, \{ filterSets \}\)/)
+  }
+  await check('the route reads the switch and hands it to the builder; the switch is a known one', async () => {
+    routeHandsSwitchToBuilder(routeText)
     assert.match(sourceOf('readSwitches.ts'), /KNOWN_READ_SWITCHES = \[[^\]]*'ledger_filter_sets'/)
   })
 
@@ -346,11 +349,11 @@ async function main() {
       assert.ok(red, 'no request in the matrix and no shape check tells the mutant from the real statement')
     })
   }
-  await check('mutant: the switch ignored by the route turns the shape check red', async () => {
-    const route = fs.readFileSync(path.join(root, 'src', 'routes', 'products.ts'), 'utf8').replace(/\r\n/g, '\n')
-    const ignored = route.replace('\n  }, { filterSets })', '\n  })')
-    assert.notEqual(ignored, route)
-    assert.doesNotMatch(ignored, /movementId: Number\(query\.movementId\) \|\| 0,\n  \}, \{ filterSets \}\)/)
+  await check('mutant: the switch ignored by the route turns the route check red', async () => {
+    const ignored = routeText.replace('\n  }, { filterSets })', '\n  })')
+    assert.notEqual(ignored, routeText, 'the mutation must change the route text')
+    assert.doesNotThrow(() => routeHandsSwitchToBuilder(routeText), 'control: the real route passes the route check')
+    assert.throws(() => routeHandsSwitchToBuilder(ignored), assert.AssertionError, 'the route check must go red on the edited route')
   })
 
   console.log(`\n${passed} stock ledger filter-set checks passed (${TOTAL} movements, ${withViews.length} filter x view combinations)`)
