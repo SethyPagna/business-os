@@ -83,6 +83,24 @@ check('a request is H when its date range is missing, half open, unreadable or l
   assert.equal(routes.routeClassOf('POST', '/api/sales', {}, PLAN), 'P', 'a write route never reads the range')
 })
 
+check('a sale read by id (the Sales page confirming a payment or status change) is protected, never a long range; an empty id is not a lookup', () => {
+  const sales = (query) => routes.routeClassOf('GET', '/api/sales', query, PLAN)
+  assert.equal(sales({ id: '7', limit: '2' }), 'P')
+  assert.equal(sales({ id: '7', startDate: '2026-01-01', endDate: '2026-12-31' }), 'P', 'the id wins over any range')
+  assert.equal(sales({ id: '' }), 'H', 'no id and no range is still the long listing')
+  assert.equal(sales({}), 'H')
+  assert.equal(routes.routeClassOf('GET', '/api/returns', { id: '7' }, PLAN), 'H', 'only the Sales read is a lookup')
+})
+
+check('a movements request with createdFrom and createdTo is classed by its real span, not as a long range by default', () => {
+  const moves = (query) => routes.routeClassOf('GET', '/api/inventory/movements', query, PLAN)
+  assert.equal(moves({ createdFrom: '2026-12-01T10:00:00.000Z', createdTo: '2026-12-01T11:00:00.000Z' }), 'N', 'one hour')
+  assert.equal(moves({ createdFrom: '2026-12-01', createdTo: '2026-12-31' }), 'N', '31 days')
+  assert.equal(moves({ createdFrom: '2026-12-01', createdTo: '2027-01-01' }), 'H', '32 days')
+  assert.equal(moves({ createdFrom: '2026-12-01T10:00:00.000Z' }), 'H', 'half open')
+  assert.equal(moves({}), 'H')
+})
+
 check('the stock-check stock sort is H, any other sort is N', () => {
   assert.equal(routes.routeClassOf('GET', '/api/inventory-checks/products', { sortBy: 'stock' }, PLAN), 'H')
   assert.equal(routes.routeClassOf('GET', '/api/inventory-checks/products', { sortBy: 'name' }, PLAN), 'N')

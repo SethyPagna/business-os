@@ -136,8 +136,8 @@ const dayNumber = (value: unknown): number | null => {
 
 /** True when the query names no usable start and end date, or they span more days than the plan's governorLongRangeDays. */
 export function isLongRange(query: Record<string, string | undefined>, plan: Pick<PlanLimits, 'governorLongRangeDays'>): boolean {
-  const start = dayNumber(query.startDate ?? query.start_date ?? query.from)
-  const end = dayNumber(query.endDate ?? query.end_date ?? query.to)
+  const start = dayNumber(query.startDate ?? query.start_date ?? query.from ?? query.createdFrom)
+  const end = dayNumber(query.endDate ?? query.end_date ?? query.to ?? query.createdTo)
   if (start === null || end === null) return true
   return end - start + 1 > plan.governorLongRangeDays
 }
@@ -147,6 +147,8 @@ export function routeClassOf(method: string, path: string, query: Record<string,
   const template = templateOf(method, path)
   const base = template ? ROUTE_READ_CLASS[template] : 'N'
   if (base !== 'N' || !template) return base
+  // The Sales page re-reads one sale by id after a status change or a payment: that read confirms money already taken, so it is protected, never a long range.
+  if (template === 'GET /api/sales' && String(query.id ?? '').trim() !== '') return 'P'
   if (LONG_RANGE_ROUTES.has(template) && isLongRange(query, plan)) return 'H'
   if (STOCK_SORT_ROUTES.has(template) && String(query.sortBy ?? '').trim() === 'stock') return 'H'
   return 'N'
