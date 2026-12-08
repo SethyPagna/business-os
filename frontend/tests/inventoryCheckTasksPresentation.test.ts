@@ -177,6 +177,7 @@ assert.ok(/<label className="inline-flex h-11 w-11 shrink-0 cursor-pointer items
 const layout = board.replace(/lg:(h|min-h|w)-1\d/g, '')
 assert.ok(!/\blg:(w-|flex-nowrap|contents|order-|ml-0|shrink-0|block|text-xs)/.test(layout), 'no column or wrap rule of the board row starts at lg')
 assert.ok(/xl:contents/.test(board) && /xl:w-24 xl:shrink-0" data-task-issued/.test(board) && !/xl:flex-nowrap/.test(board), 'the row is one line from xl when it fits and wraps when it does not')
+assert.ok(/xl:w-\[7\.5rem\] xl:shrink-0 xl:whitespace-nowrap" data-task-progress/.test(board), 'the xl progress cell is 120 px and never wraps: a ring, 100/100 and -100 are about 108 px')
 
 // ---- the copy: same placeholders in both packs, nothing English in Khmer, the review's own wording ----
 const en = pack('en'), km = pack('km')
