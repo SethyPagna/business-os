@@ -110,6 +110,24 @@ check('a movements request with createdFrom and createdTo is classed by its real
   assert.equal(moves({}), 'H')
 })
 
+check('U5 the movements route gives createdFrom and createdTo precedence over startDate/endDate, and reads start_date/end_date; the class follows what the route reads', () => {
+  const moves = (query) => routes.routeClassOf('GET', '/api/inventory/movements', query, PLAN)
+  assert.equal(moves({ startDate: '2026-12-01', endDate: '2026-12-02', createdFrom: '2020-01-01T00:00:00Z', createdTo: '2026-12-02T00:00:00Z' }), 'H', 'the route reads about six years: the short startDate/endDate are ignored')
+  assert.equal(moves({ startDate: '2020-01-01', endDate: '2026-12-02', createdFrom: '2026-12-01T00:00:00Z', createdTo: '2026-12-02T00:00:00Z' }), 'N', 'a short created window beats a long startDate/endDate')
+  assert.equal(moves({ startDate: '2026-12-01', endDate: '2026-12-02', createdFrom: '2020-01-01T00:00:00Z' }), 'N', 'one half of the pair is no window (the route answers 400): startDate/endDate stand')
+  assert.equal(moves({ start_date: '2026-12-01', end_date: '2026-12-02' }), 'N', 'the movements route reads the snake-case spellings')
+  assert.equal(moves({ startDate: '', start_date: '2026-12-01', endDate: '', end_date: '2026-12-02' }), 'N', 'an empty startDate falls through to start_date, as the route does')
+})
+
+check('U5 from and to are read by no long-range route, and start_date/end_date by none but movements: they are not a range there', () => {
+  for (const route of ['/api/sales', '/api/sales/stats', '/api/sales/stats-strip', '/api/returns', '/api/products/stock-ledger', '/api/products/7/detail-report']) {
+    assert.equal(routes.routeClassOf('GET', route, { from: '2026-12-01', to: '2026-12-01' }, PLAN), 'H', `${route}: from/to`)
+    assert.equal(routes.routeClassOf('GET', route, { start_date: '2026-12-01', end_date: '2026-12-01' }, PLAN), 'H', `${route}: start_date/end_date`)
+    assert.equal(routes.routeClassOf('GET', route, { startDate: '2026-12-01', endDate: '2026-12-01' }, PLAN), 'N', `${route}: startDate/endDate`)
+  }
+  assert.equal(routes.routeClassOf('GET', '/api/inventory/movements', { from: '2026-12-01', to: '2026-12-01' }, PLAN), 'H', 'nor movements')
+})
+
 check('the stock-check stock sort is H, any other sort is N', () => {
   assert.equal(routes.routeClassOf('GET', '/api/inventory-checks/products', { sortBy: 'stock' }, PLAN), 'H')
   assert.equal(routes.routeClassOf('GET', '/api/inventory-checks/products', { sortBy: 'name' }, PLAN), 'N')

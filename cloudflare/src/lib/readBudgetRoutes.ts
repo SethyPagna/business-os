@@ -138,10 +138,17 @@ const dayNumber = (value: unknown): number | null => {
 export const saleIdFilterKeepsAnId = (raw: unknown): boolean =>
   String(raw ?? '').split(',').map((v) => v.trim()).filter(Boolean).some((v) => Number.isFinite(Number(v)))
 
-/** True when the query names no usable start and end date, or they span more days than the plan's governorLongRangeDays. */
+const text = (value: unknown): string => String(value ?? '').trim()
+
+/**
+ * True when the query names no usable start and end date, or they span more days than the plan's governorLongRangeDays. Only the keys the route itself reads
+ * count: every long-range route reads startDate/endDate (never from/to). GET /api/inventory/movements (routes/inventory.ts :1014, :1084-1099) also reads the
+ * spellings start_date/end_date, and when createdFrom AND createdTo are both given they win and startDate/endDate are ignored (lib/continuousReadWindow.ts).
+ */
 export function isLongRange(query: Record<string, string | undefined>, plan: Pick<PlanLimits, 'governorLongRangeDays'>, readsCreatedWindow = false): boolean {
-  const start = dayNumber(query.startDate ?? query.start_date ?? query.from ?? (readsCreatedWindow ? query.createdFrom : undefined))
-  const end = dayNumber(query.endDate ?? query.end_date ?? query.to ?? (readsCreatedWindow ? query.createdTo : undefined))
+  const createdWindow = readsCreatedWindow && text(query.createdFrom) !== '' && text(query.createdTo) !== ''
+  const start = dayNumber(createdWindow ? query.createdFrom : (query.startDate || (readsCreatedWindow ? query.start_date : undefined)))
+  const end = dayNumber(createdWindow ? query.createdTo : (query.endDate || (readsCreatedWindow ? query.end_date : undefined)))
   if (start === null || end === null) return true
   return end - start + 1 > plan.governorLongRangeDays
 }
