@@ -1,6 +1,6 @@
 {
  "version": 13,
- "aggregate": "a4e0e7acba7d9c55a106",
+ "aggregate": "f0e843dd440aa95534d5",
  "history": [
   {
    "version": 1,
@@ -52,7 +52,7 @@
   },
   {
    "version": 13,
-   "aggregate": "a4e0e7acba7d9c55a106"
+   "aggregate": "f0e843dd440aa95534d5"
   }
  ],
  "files": {
@@ -584,8 +584,10 @@
     "function readSalesReportSnapshot": "32e92004c4b272b55ce4",
     "function readSalesReportTotals": "5cf89b14dc1dc8cf0de1",
     "function readSalesHeaderTotals": "28511e9dabe50060e303",
+    "function readSalesHeaderExactBucket": "f4efea8933c29eb535f9",
     "function readSalesReportTotalsRouted": "5526fd2494183f2e85b9",
-    "function readSalesReportTotalsAtomic": "890032d1fecd19d718f7",
+    "function readSalesReportTotalsAtomicSnapshot": "35fd290345e788d16a30",
+    "function readSalesReportTotalsAtomic": "846a9478fc812600feb1",
     "const REPORT_EXACT_KEYS": "c922df5271b1c079d419",
     "function reportBucket": "22a777b4ebdcaa9d9fe8",
     "function reportAdd": "6edeb4a03d2fc80c62df",
@@ -608,7 +610,8 @@
     "function aggregateReportSnapshot": "8fd141b486181d08fa30",
     "const BUCKET_MONEY_PLACES": "526f9aa877b5cbd36901",
     "function exactReportTotals": "731aee7e55fc50567796",
-    "function salesTotalsFromSnapshot": "79d364a1e200bc13f726",
+    "function salesTotalsFromSnapshot": "e7f9f711a5e56fad722b",
+    "function snapshotBucket": "7eef361033e25925c617",
     "function getBusinessSummarySalesRows": "ff82847d93d22b99492b",
     "function businessSummarySalesRowsFromSnapshot": "e05afb52a992750bbb63",
     "const ITEM_COST_COLUMNS": "b33d1a44af128209b2e9",
@@ -669,8 +672,8 @@
     "function getProductSalesRanking": "79c11db645263e7ee17f",
     "function getBusinessSummaryPeriodRows": "ce0975f83f918c98f574",
     "function getBusinessSummaryDayRows": "5b8c3e6ab5eb3342a197",
-    "ExportDeclaration #279": "4d271846e8df55814b4d",
-    "ExportDeclaration #280": "19aef09b15b02b2ac6ec"
+    "ExportDeclaration #282": "4d271846e8df55814b4d",
+    "ExportDeclaration #283": "19aef09b15b02b2ac6ec"
    }
   },
   "src/lib/salesDailyKernel.ts": {
@@ -731,7 +734,9 @@
     "const GROUP_DIMENSIONS": "7b07c364276b40a12453",
     "const READABLE_CLAUSES": "82e0d41f68019794ded0",
     "const DATE_COLUMN": "f82d6974caa83d235a13",
-    "function salesDayRowsReadable": "752570c7b702755e846c",
+    "function readableRule": "45d0f9e67d25ee4597fe",
+    "function salesDayRowsReadable": "fc66fa69b38df8ac3157",
+    "function salesDayRowsReadableAnyDay": "8b3ab91885cb3f373b45",
     "function salesDailyRowReadsOpen": "80473119a75f48f0f30c",
     "function assertStorable": "d89633a18a368fc7e001",
     "const deleteStatements": "65b527832f47499052fd",

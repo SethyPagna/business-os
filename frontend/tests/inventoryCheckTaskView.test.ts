@@ -35,18 +35,19 @@ assert.ok(bar(surface).textContent.includes('3/4 counted'), 'the bar reads the n
 // the last count: the answer says the task closed, no drafts are left: back to the board
 await surface.type(countInput(surface, 6), '8')
 await surface.click(submitButton(surface)); await confirm(surface, words.inventory_check_submit)
-assert.ok(world.notices.some(notice => notice.text === words.inventory_check_task_done_closed), 'All counted. The task is closed.')
+assert.ok(world.notices.some(notice => notice.text === words.inventory_check_task_done_waiting), 'All counted. Waiting for approval.')
 assert.equal(surface.findAll(node => node.getAttribute('data-inventory-check-task-bar') !== null).length, 0, 'and the view returns to the board')
-assert.equal(taskRowOf(surface, 't1').getAttribute('data-task-status'), 'closed', 'where the task is Closed')
+assert.equal(taskRowOf(surface, 't1').getAttribute('data-task-status'), 'open', 'where the task stays open (a count never closes a task: owner rule of 4 Dec replaces the 18 Nov close-by-count rule)')
+assert.ok(taskRowOf(surface, 't1').textContent.includes(words.inventory_check_task_waiting), 'and says Waiting for approval')
 await surface.unmount()
 
-// ---- closed by this submission with drafts left (the cap kept some): the view stays, shows Closed, and Submit still works ----
+// ---- completed by this submission with drafts left (the cap kept some): the view stays, shows Waiting for approval, and Submit still works ----
 reset(); world.forceClosed = true; world.productsPerSubmission = 1
 surface = await openView()
 for (const id of [2, 4]) await surface.type(countInput(surface, id), '5')
 await surface.click(submitButton(surface)); await confirm(surface, words.inventory_check_submit)
 assert.equal(surface.findAll(node => node.getAttribute('data-inventory-check-task-bar') !== null).length, 1, 'with a count left over the view stays')
-assert.ok(bar(surface).textContent.includes(words.shift_status_closed), 'and shows Closed')
+assert.ok(bar(surface).textContent.includes(words.inventory_check_task_waiting), 'and shows Waiting for approval')
 assert.equal(submitButton(surface).getAttribute('aria-disabled'), null, 'Submit still works for the count left')
 await surface.unmount()
 

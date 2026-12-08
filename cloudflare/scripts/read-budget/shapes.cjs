@@ -9,10 +9,22 @@ const slug = (label) => label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
 // The ids a till sends as rankIds: n distinct product ids of the seed (1000..8999), spread like a search's hits, with the tier digits the core assigns.
 const rankedQuery = (n) => `rankIds=${Array.from({ length: n }, (_, i) => 1000 + (i * 29) % 8000).join(',')}&rankTiers=${Array.from({ length: n }, (_, i) => i % 4).join('')}`
 
+// The largest search the API accepts (lib/searchMatch.ts SEARCH_MAX_GROUPS x SEARCH_MAX_WORDS: 3 comma groups of 12 words), with long words and with two-letter words.
+const searchOf = (groups) => encodeURIComponent(groups.map((words) => words.join(' ')).join(','))
+const LARGEST_SEARCH_LONG = searchOf([['product', 'serum', 'mega', 'cream', 'lotion', 'oil', 'gel', 'mask', 'toner', 'wash', 'balm', 'mist'], ['brand', 'care', 'skin', 'hair', 'body', 'face', 'lip', 'eye', 'nail', 'sun', 'night', 'day'], ['pack', 'set', 'mini', 'travel', 'gift', 'kit', 'duo', 'trio', 'refill', 'tube', 'jar', 'pump']])
+const LARGEST_SEARCH_SHORT = searchOf([['ab', 'cd', 'ef', 'gh', 'ij', 'kl', 'mn', 'op', 'qr', 'st', 'uv', 'wx'], ['pr', 'se', 'me', 'cr', 'lo', 'oi', 'ge', 'ma', 'to', 'wa', 'ba', 'mi'], ['br', 'ca', 'sk', 'ha', 'bo', 'fa', 'li', 'ey', 'na', 'su', 'ni', 'da']])
+
+// The Free plan's dailyReportMaxDays (lib/planTier.ts); test-sales-daily-report-range-pure.cjs fails when the two differ.
+const FREE_DAILY_REPORT_DAYS = 62
+
 function getEntries(ctx) {
   const PID = PRODUCT_SALE_PRODUCT
   const T = ctx.today, M = ctx.month, W = ctx.week, Y = ctx.year
   const R = (s, e) => `startDate=${s}&endDate=${e}`
+  const D90 = new Date(Date.parse(T + 'T00:00:00Z') - 89 * 86400e3).toISOString().slice(0, 10)
+  // The header strip as the Sales screen sends it (whole-day clock), read from the stored sales days: sales_daily on, in a world where the real recompute stored every past day.
+  const H = (s) => `/api/sales/stats?${R(s, T)}&startTime=00:00&endTime=23:59`
+  const stored = { switches: ['sales_daily'], salesDays: true }
   const P = 'page=1&pageSize=50'
   return [
     // auth / bootstrap
@@ -28,8 +40,10 @@ function getEntries(ctx) {
     ['products/search Products default (created_desc, 50, branch_stock,images,batches,tagged_lots)', `/api/products/search?${P}&searchMode=smart&sort=created_desc&include=branch_stock,images,batches,tagged_lots`],
     // INV-A S3: the same default page with the received dates folded in (include=lots); Inventory asks for it. The default shape above stays without the token.
     ['products/search default lots', `/api/products/search?${P}&searchMode=smart&sort=created_desc&include=branch_stock,images,batches,tagged_lots,lots`],
-    ['products/search Products text "serum"', `/api/products/search?${P}&query=serum&searchMode=smart&sort=created_desc&include=branch_stock,images,batches,tagged_lots`],
+    ['products/search Products text "serum"', `/api/products/search?${P}&query=serum&searchMode=smart&sort=created_desc&include=branch_stock,images,batches,tagged_lots`], ['products/search Products text one letter', `/api/products/search?${P}&query=m&searchMode=smart&sort=created_desc&include=branch_stock,images,batches,tagged_lots`],
     ['products/search Products text "product 12"', `/api/products/search?${P}&query=product%2012&searchMode=smart&sort=created_desc&include=branch_stock,images,batches,tagged_lots`],
+    ['products/search Products text brand word with over 200 hits', `/api/products/search?${P}&query=brand1%20serum&searchMode=smart&sort=created_desc&include=branch_stock,images,batches,tagged_lots`],
+    ['products/search Products text largest accepted (3 groups of 12 words)', `/api/products/search?${P}&query=${LARGEST_SEARCH_LONG}&searchMode=smart&sort=created_desc&include=branch_stock,images,batches,tagged_lots`],
     ['products/search Products barcode', `/api/products/search?${P}&query=8850000001234&searchMode=smart&include=branch_stock,images,batches,tagged_lots`],
     ['products/search Products category filter', `/api/products/search?${P}&category=Category%203&sort=created_desc&include=branch_stock,images,batches,tagged_lots`],
     ['products/search Products brand filter', `/api/products/search?${P}&brand=Brand%207&sort=created_desc&include=branch_stock,images,batches,tagged_lots`],
@@ -67,10 +81,10 @@ function getEntries(ctx) {
     // The live Transfer screen's per-row lot read (TransferModal multiple mode): the lots holding stock at the SOURCE branch.
     ['batches (Transfer lots, onlyAvailable at the source branch)', '/api/batches?productId=1000&branchId=1&onlyAvailable=1'],
     // inventory
-    ['inventory/products/search default', `/api/inventory/products/search?${P}&sort=name_asc&include=branch_stock`], ['inventory/products/search text', `/api/inventory/products/search?${P}&query=balm`],
+    ['inventory/products/search default', `/api/inventory/products/search?${P}&sort=name_asc&include=branch_stock`], ['inventory/products/search text', `/api/inventory/products/search?${P}&query=balm`], ['inventory/products/search text one letter', `/api/inventory/products/search?${P}&query=m`],
     ['inventory/bootstrap', '/api/inventory/bootstrap'], ['inventory/summary', '/api/inventory/summary'], ['inventory/stats', '/api/inventory/stats'],
     ['inventory/movements default', `/api/inventory/movements?${P}`], ['inventory/movements 30d', `/api/inventory/movements?${P}&${R(M, T)}`], ['inventory/movements search', `/api/inventory/movements?${P}&search=product`],
-    ['inventory/movements/:id/balance', '/api/inventory/movements/1/balance'], ['inventory/reasons', '/api/inventory/reasons'], ['inventory/reasons/impact', '/api/inventory/reasons/impact?reason=seed'],
+    ['inventory/movements/:id/balance', '/api/inventory/movements/1/balance'], ['inventory/products/:id/sales-figures (details window)', `/api/inventory/products/${PID}/sales-figures`],['inventory/reasons', '/api/inventory/reasons'], ['inventory/reasons/impact', '/api/inventory/reasons/impact?reason=seed'],
     ['inventory/tagged-lots', '/api/inventory/tagged-lots'], ['inventory/rfid/status', '/api/inventory/rfid/status'], ['inventory/rfid/tags/search', '/api/inventory/rfid/tags/search?q=x'],
     ['inventory/rfid/sessions/:id/review', '/api/inventory/rfid/sessions/1/review'], ['transfers', `/api/transfers?${P}`],
     // inventory checks. A shape with { without: ['ic_simple'] } uses the OLD query words (a date window, customerRanking, state=): ic_simple, which production runs with, refuses them with 400
@@ -88,7 +102,12 @@ function getEntries(ctx) {
     ['sales list search all-time', '/api/sales?page=1&limit=20&search=Customer%2012'], ['sales list receipt search', '/api/sales?page=1&limit=20&search=R0100005'],
     ['sales/stats today', `/api/sales/stats?${R(T, T)}`], ['sales/stats 30d', `/api/sales/stats?${R(M, T)}`], ['sales/stats all-time', '/api/sales/stats'], ['sales/stats search', '/api/sales/stats?search=Customer%2012'],
     ['sales/stats-strip today', `/api/sales/stats-strip?${R(T, T)}`], ['sales/stats-strip 30d', `/api/sales/stats-strip?${R(M, T)}`],
-    ['sales/daily-report', `/api/sales/daily-report?date=${T}`], ['sales/day-report', `/api/sales/day-report?date=${T}`], ['sales/delivery-contact-report', `/api/sales/delivery-contact-report?${R(M, T)}`],
+    ['sales/stats stored 1d', H(T), stored], ['sales/stats stored 7d', H(W), stored], ['sales/stats stored 30d', H(M), stored], ['sales/stats stored 90d', H(D90), stored],
+    ['sales/stats stored 365d', H(Y), stored],
+    ['sales/stats whole-day 1d', H(T)], ['sales/stats whole-day 7d', H(W)], ['sales/stats whole-day 30d', H(M)], ['sales/stats whole-day 90d', H(D90)], ['sales/stats whole-day 365d', H(Y)],
+    ['sales/stats stored 2 dirty days 7d', H(W), { ...stored, dirtyDays: 2 }], ['sales/stats stored 2 dirty days 365d', H(Y), { ...stored, dirtyDays: 2 }],
+    ['sales/daily-report', `/api/sales/daily-report?${R(M, T)}`], ['sales/day-report', `/api/sales/day-report?date=${T}`], ['sales/delivery-contact-report', `/api/sales/delivery-contact-report?${R(M, T)}`],
+    ['sales/daily-report at the Free maximum', `/api/sales/daily-report?${R(new Date(Date.parse(T + 'T00:00:00Z') - (FREE_DAILY_REPORT_DAYS - 1) * 86400e3).toISOString().slice(0, 10), T)}`],
     ['sales/customer-report', `/api/sales/customer-report?customerId=1&${R(Y, T)}`], ['sales/export 30d', `/api/sales/export?${R(M, T)}`],
     ['sales/money-precision-capability', '/api/sales/money-precision-capability'], ['sales/create-receipt', '/api/sales/create-receipt?requestId=none'], ['sales/delivery-options', '/api/sales/delivery-options'],
     ['sales/:id/amendments', '/api/sales/100000/amendments'], ['sales/:id/records (sale detail records)', '/api/sales/100000/records'],
@@ -162,6 +181,31 @@ function getEntries(ctx) {
     ['portal/config', '/api/portal/config', { anon: true }], ['portal/bootstrap', '/api/portal/bootstrap', { anon: true }], ['portal/catalog/meta', '/api/portal/catalog/meta', { anon: true }],
     ['portal/catalog/products', '/api/portal/catalog/products?page=1&pageSize=24', { anon: true }], ['portal/catalog/products category', '/api/portal/catalog/products?page=1&pageSize=24&category=Category%203', { anon: true }],
     ['portal/catalog/products/search', '/api/portal/catalog/products/search?q=serum&page=1&pageSize=24', { anon: true }], ['portal/promotions', '/api/portal/promotions', { anon: true }],
+    // The storefront's own requests with no typed text: page 2 and every filter change send these. Default order, one brand, one category, one letter; first, second and a deep valid page.
+    ['portal/catalog/products/search browse page 1', '/api/portal/catalog/products/search?page=1&pageSize=24', { anon: true }],
+    ['portal/catalog/products/search browse page 2', '/api/portal/catalog/products/search?page=2&pageSize=24', { anon: true }],
+    ['portal/catalog/products/search browse page 200', '/api/portal/catalog/products/search?page=200&pageSize=24', { anon: true }],
+    ['portal/catalog/products/search browse brand page 1', '/api/portal/catalog/products/search?brand=Brand%207&page=1&pageSize=24', { anon: true }],
+    ['portal/catalog/products/search browse brand page 2', '/api/portal/catalog/products/search?brand=Brand%207&page=2&pageSize=24', { anon: true }],
+    ['portal/catalog/products/search browse category page 1', '/api/portal/catalog/products/search?category=Category%203&page=1&pageSize=24', { anon: true }],
+    ['portal/catalog/products/search browse category page 5', '/api/portal/catalog/products/search?category=Category%203&page=5&pageSize=24', { anon: true }],
+    ['portal/catalog/products/search browse letter page 1', '/api/portal/catalog/products/search?initial=B&page=1&pageSize=24', { anon: true }],
+    ['portal/catalog/products/search browse letter page 2', '/api/portal/catalog/products/search?initial=B&page=2&pageSize=24', { anon: true }],
+    ['portal/catalog/products/search browse past end', '/api/portal/catalog/products/search?page=10000&pageSize=24', { anon: true }],
+    ['portal/catalog/products/search q serum past end', '/api/portal/catalog/products/search?q=serum&page=10000&pageSize=24', { anon: true }],
+    ['portal/catalog/products/search q two words few hits', '/api/portal/catalog/products/search?q=serum%201000&page=1&pageSize=24', { anon: true }],
+    ['portal/catalog/products/search q two words few hits past end', '/api/portal/catalog/products/search?q=serum%201000&page=10000&pageSize=24', { anon: true }],
+    ['portal/catalog/products/search q two words many hits', '/api/portal/catalog/products/search?q=serum%201&page=1&pageSize=24', { anon: true }],
+    ['portal/catalog/products/search q two words many hits past end', '/api/portal/catalog/products/search?q=serum%201&page=10000&pageSize=24', { anon: true }],
+    ['portal/catalog/products/search q three words', '/api/portal/catalog/products/search?q=product%20serum%201000&page=1&pageSize=24', { anon: true }],
+    ['portal/catalog/products/search q three words past end', '/api/portal/catalog/products/search?q=product%20serum%201000&page=10000&pageSize=24', { anon: true }],
+    ['portal/catalog/products/search q four words', '/api/portal/catalog/products/search?q=product%20serum%201000%20mega&page=1&pageSize=24', { anon: true }],
+    ['portal/catalog/products/search q four words past end', '/api/portal/catalog/products/search?q=product%20serum%201000%20mega&page=10000&pageSize=24', { anon: true }],
+    ['portal/catalog/products/search q brand word with over 200 hits', '/api/portal/catalog/products/search?q=brand1%20serum&page=1&pageSize=24', { anon: true }],
+    ['portal/catalog/products/search q largest accepted (3 groups of 12 words)', `/api/portal/catalog/products/search?q=${LARGEST_SEARCH_LONG}&page=1&pageSize=24`, { anon: true }],
+    ['portal/catalog/products/search q largest accepted (3 groups of 12 two-letter words)', `/api/portal/catalog/products/search?q=${LARGEST_SEARCH_SHORT}&page=1&pageSize=24`, { anon: true }],
+    ['portal/catalog/products/search q one word every product matches', '/api/portal/catalog/products/search?q=product&page=1&pageSize=24', { anon: true }],
+    ['portal/catalog/products/search q two words every product matches', '/api/portal/catalog/products/search?q=product%20brand&page=1&pageSize=24', { anon: true }], ['portal/catalog/products/search q one letter', '/api/portal/catalog/products/search?q=m&page=1&pageSize=24', { anon: true }], ['portal/catalog/products/search q two letters', '/api/portal/catalog/products/search?q=ml&page=1&pageSize=24', { anon: true }],
     ['portal/ai/status', '/api/portal/ai/status', { anon: true }], ['portal/auth/me', '/api/portal/auth/me', { anon: true }], ['portal/account/cart', '/api/portal/account/cart', { anon: true }],
     ['portal/account/wishlist', '/api/portal/account/wishlist', { anon: true }], ['portal/membership/:n', '/api/portal/membership/1', { anon: true }],
     ['portal/submissions/review', '/api/portal/submissions/review'], ['portal/submissions/:id/screenshot/:i', '/api/portal/submissions/1/screenshot/0'],
@@ -178,14 +222,22 @@ function getEntries(ctx) {
     ['inventory-checks/products ic_simple stock sort', `/api/inventory-checks/products?branchId=1&sortBy=stock&sortDirection=desc&page=1&pageSize=20`, { switches: ['ic_simple'] }],
     ['inventory-checks/products ic_simple low stock', `/api/inventory-checks/products?branchId=1&stockState=low_stock&page=1&pageSize=20`, { switches: ['ic_simple'] }],
     ['inventory-checks/products ic_simple issues', `/api/inventory-checks/products?branchId=1&checkState=issue&page=1&pageSize=20`, { switches: ['ic_simple'] }],
+    // A page past the end is the same single statement as a valid page (the sentinel row carries the total and the summary). The last page with the summary is its valid twin: page 1 stops after 20 families on the name index, a deep page cannot.
+    ['inventory-checks/products ic_simple last page name with summary', `/api/inventory-checks/products?branchId=1&sortBy=name&sortDirection=asc&page=314&pageSize=20`, { switches: ['ic_simple'] }],
+    ['inventory-checks/products ic_simple past the end name', `/api/inventory-checks/products?branchId=1&sortBy=name&sortDirection=asc&page=999&pageSize=20`, { switches: ['ic_simple'] }],
+    ['inventory-checks/products ic_simple past the end stock sort', `/api/inventory-checks/products?branchId=1&sortBy=stock&sortDirection=desc&page=999&pageSize=20`, { switches: ['ic_simple'] }],
+    ['inventory-checks/products ic_simple past the end search', `/api/inventory-checks/products?branchId=1&query=serum&page=999&pageSize=20`, { switches: ['ic_simple'] }],
     // INV-A S4a: the wired Inventory Check list and overlay (switch ic_wired, set around the request only). The rows are the Products list for the scope from the shared reader.
     ['inventory-checks/list wired default', `/api/inventory-checks/list?branchId=1&page=1&pageSize=50`, { switches: ['ic_wired'] }],
     ['inventory-checks/list wired page step', `/api/inventory-checks/list?branchId=1&page=2&pageSize=50&summary=0`, { switches: ['ic_wired'] }],
     ['inventory-checks/list wired issues', `/api/inventory-checks/list?branchId=1&checkState=issue&page=1&pageSize=50`, { switches: ['ic_wired'] }],
     ['inventory-checks/list wired not checked', `/api/inventory-checks/list?branchId=1&checkState=not_checked&page=1&pageSize=50`, { switches: ['ic_wired'] }],
-    ['inventory-checks/list wired low stock', `/api/inventory-checks/list?branchId=1&stockState=low_stock&page=1&pageSize=50`, { switches: ['ic_wired'] }],
+    ['inventory-checks/list wired low stock', `/api/inventory-checks/list?branchId=1&stockState=low_stock&page=1&pageSize=50`, { switches: ['ic_wired'] }], ['inventory-checks/list wired text one letter', `/api/inventory-checks/list?branchId=1&query=m&page=1&pageSize=50`, { switches: ['ic_wired'] }],
     ['inventory-checks/overlay wired window of 150', `/api/inventory-checks/overlay?branchId=1&lots=1&ids=${Array.from({ length: 150 }, (_, n) => 1000 + n).join(',')}`, { switches: ['ic_wired'] }],
     ['inventory-checks/overlay wired window of 150 without lots', `/api/inventory-checks/overlay?branchId=1&ids=${Array.from({ length: 150 }, (_, n) => 1000 + n).join(',')}`, { switches: ['ic_wired'] }],
+    // The optional sales columns of the list: one ledger read for the products of the page on screen (lib/inventoryCheckSalesFigures.ts).
+    ['inventory-checks/sales-figures wired 20 ids 30 days', `/api/inventory-checks/sales-figures?branchId=1&days=30&ids=${Array.from({ length: 20 }, (_, n) => 1000 + n).join(',')}`, { switches: ['ic_wired'] }],
+    ['inventory-checks/sales-figures wired 100 ids 365 days', `/api/inventory-checks/sales-figures?branchId=1&days=365&ids=${Array.from({ length: 100 }, (_, n) => 1000 + n).join(',')}`, { switches: ['ic_wired'] }],
     // ic_lot_counts: the count popover reads ONE product's batches at ONE branch when it opens (lib/inventoryCheckLots.ts); never a page of them.
     ['inventory-checks/lots one product at a branch', `/api/inventory-checks/lots?productId=1000&branchId=1`, { switches: ['ic_lot_counts'] }],
     // INV-A S7: the shared ranked scope (switch catalog_ranked_scope, with ic_wired for the Inventory list). The harness runs every GET with the Cache API answering nothing, so these are the FIRST-read
@@ -229,6 +281,18 @@ function getEntries(ctx) {
     ['products/search rankIds 1500 ids POS page 16 (products_typed_order_js ON)', `/api/products/search?page=16&pageSize=30&searchMode=smart&sort=created_desc&include=branch_stock,images,batches,tagged_lots&${rankedQuery(1500)}`, { switches: ['products_typed_order_js'] }],
     // Slice C S3: a cold dashboard open whose stock overview is COMPUTED in the request (dash_overview_5m taken out of the pass: no cached overview to hit), so the statement that reads the stock is in the fingerprint.
     ['dashboard/startup today (stock overview computed, dash_overview_5m off)', `/api/dashboard/startup?${R(T, T)}&granularity=day`, { without: ['dash_overview_5m'] }],
+    // F29 i1b: the Inventory list and bootstrap with inventory_seek ON (the seek page and one materialized facet scan). The OFF shapes are inventory/products/search default, text and inventory/bootstrap above.
+    ['inventory/products/search default (inventory_seek ON)', `/api/inventory/products/search?${P}&sort=name_asc&include=branch_stock`, { switches: ['inventory_seek'] }],
+    ['inventory/products/search text (inventory_seek ON)', `/api/inventory/products/search?${P}&query=balm`, { switches: ['inventory_seek'] }],
+    ['inventory/bootstrap (inventory_seek ON)', '/api/inventory/bootstrap', { switches: ['inventory_seek'] }],
+    // F29 m1w: the same three requests with the optional sales columns asked for (salesFigures=1): the page's ledger read comes back.
+    ['inventory/products/search default (sales figures on)', `/api/inventory/products/search?${P}&sort=name_asc&include=branch_stock&salesFigures=1`],
+    ['inventory/products/search text (sales figures on)', `/api/inventory/products/search?${P}&query=balm&salesFigures=1`],
+    ['inventory/bootstrap (sales figures on)', '/api/inventory/bootstrap?salesFigures=1'],
+    ['inventory/products/search default (inventory_seek ON, sales figures on)', `/api/inventory/products/search?${P}&sort=name_asc&include=branch_stock&salesFigures=1`, { switches: ['inventory_seek'] }],
+    ['inventory/products/search text (inventory_seek ON, sales figures on)', `/api/inventory/products/search?${P}&query=balm&salesFigures=1`, { switches: ['inventory_seek'] }],
+    ['inventory/bootstrap (inventory_seek ON, sales figures on)', '/api/inventory/bootstrap?salesFigures=1', { switches: ['inventory_seek'] }],
+    ['branches/:id/stock (inventory_seek ON)', '/api/branches/1/stock?page=1&pageSize=50', { switches: ['inventory_seek'] }],
   ]
 }
 
@@ -241,8 +305,12 @@ function getShapes(ctx) {
     let id = slug(label)
     if (seen.has(id)) id += '-' + [...seen].filter((x) => x.startsWith(id)).length
     seen.add(id)
-    return { id, kind: 'get', method: 'GET', label, url, anon: Boolean(opt.anon), longRange: LONG_RANGE.test(label), ...(opt.switches ? { switches: opt.switches } : {}), ...(opt.without ? { without: opt.without } : {}) }
+    return { id, kind: 'get', method: 'GET', label, url, anon: Boolean(opt.anon), longRange: LONG_RANGE.test(label), ...(opt.switches ? { switches: opt.switches } : {}), ...(opt.without ? { without: opt.without } : {}), ...(opt.salesDays ? { salesDays: true } : {}), ...(opt.dirtyDays ? { dirtyDays: opt.dirtyDays } : {}) }
   })
 }
 
-module.exports = { getShapes, slug }
+// Which worlds a pass needs (the plain one, and the one with stored sales days when a wanted shape asks): ids and flags never depend on a date.
+const NO_DATES = new Proxy({}, { get: () => new Date(0).toISOString().slice(0, 10) })
+const worldGroups = (wanted) => [false, true].filter((salesDays) => getShapes(NO_DATES).some((s) => wanted(s) && Boolean(s.salesDays) === salesDays))
+
+module.exports = { getShapes, slug, worldGroups }

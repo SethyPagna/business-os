@@ -325,11 +325,27 @@ async function main() {
     assert.equal((products.match(/seekPage: seekPageRead/g) || []).length, 1, 'only the product search opts in')
     assert.ok(/catalogProductSql\('products', false\)\} ORDER BY id/.test(products), 'search-index pins the primary-key range')
     assert.equal((products.match(/candidateSql: candidateRead\?\.idsSql/g) || []).length, 1, 'only the product search hands the ranking a candidate list')
-    for (const rel of ['src/routes/inventory.ts', 'src/routes/branches.ts', 'src/lib/inventoryCheckProducts.ts'])
-      assert.ok(!/seekPage|candidateSql/.test(read(rel)), `${rel} keeps the default pagination statements`)
+    // inventory_seek (F29 i1b): the Inventory list and the branch stock list read the keyed page only with that switch ON, and hand the ranking no candidate list.
+    for (const rel of ['src/routes/inventory.ts', 'src/routes/branches.ts']) {
+      const source = read(rel)
+      assert.ok(!/candidateSql|seekPage: true/.test(source), `${rel} hands the ranking no candidate list and never opts in unconditionally`)
+      assert.equal((source.match(/seekPage: /g) || []).length, 1, `${rel} opts into the keyed page once`)
+      assert.ok(/readSwitch\(c\.env, 'inventory_seek'\)/.test(source) && /seekPage: seek/.test(source), `${rel} opts in only behind the read switch inventory_seek`)
+    }
+    const inventoryCheck = read('src/lib/inventoryCheckProducts.ts')
+    assert.equal((inventoryCheck.match(/seekPage: true/g) || []).length, 1, 'only the simple Inventory Check reader (switch ic_simple) opts into the keyed page read; the old reader keeps the default statements')
+    assert.ok(!/candidateSql/.test(inventoryCheck), 'the Inventory Check lists hand the ranking no candidate list')
     const portal = read('src/routes/portal.ts')
     assert.equal((portal.match(/candidateSql: candidateRead\.idsSql/g) || []).length, 1, 'the public catalogue hands the ranking a candidate list for a typed search only')
-    assert.equal((portal.match(/seekPage: true/g) || []).length, 2, 'the public catalogue seeks its page rows by key in the typed search and on the first page only')
+    const helper = read('src/lib/productSearchQuery.ts')
+    assert.equal((helper.match(/export function searchCandidateRead\(/g) || []).length, 1, 'the candidate-read helper is defined once, next to the candidate list')
+    for (const [rel, text] of [['src/routes/products.ts', products], ['src/routes/portal.ts', portal]])
+      assert.ok(!/function (searchCandidateRead|portalCandidateRead)\(/.test(text) && /import \{[^}]*\bsearchCandidateRead\b[^}]*\} from '..\/lib\/productSearchQuery'/.test(text), `${rel} imports the shared helper and keeps no copy`)
+    assert.equal((products.match(/\bsearchCandidateRead\(/g) || []).length, 1, 'the product search reads its candidates through the helper once')
+    assert.equal((portal.match(/\bsearchCandidateRead\(/g) || []).length, 2, 'the public catalogue reads its candidates through the helper for the page and for the letter rail')
+    assert.equal((portal.match(/seekPage: true/g) || []).length, 2, 'the public catalogue seeks its page rows by key in the search route (typed or browse, every page) and in the bootstrap first page')
+    assert.equal((portal.match(/parentSeek: true/g) || []).length, 2, 'both public page reads spell the child lookups as index seeks')
+    assert.ok(!/candidateRead \? \{[^}]*seekPage/.test(portal), 'the search route seeks its page without a typed term too: seekPage is not tied to the candidate list')
     console.log('PASS source guards')
   } finally { await world.dispose() }
 }

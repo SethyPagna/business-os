@@ -95,28 +95,32 @@ async function main() {
   })
 
   const MUTANTS = {
-    M1: ['inventoryCheckGrouping.ts', ['MAX(i.updated_at)', 'MIN(i.updated_at)']],
-    M2: ['inventoryCheckGrouping.ts', ['AND s.organization_id IS @checkOrg', 'AND 1=1']],
-    M3: ['inventoryCheckGrouping.ts', [' AND s.branch_id=i.branch_id)`', ')`']],
-    M4: ['inventoryCheckGrouping.ts', ["i.state IN ('done','issue')", "i.state IN ('done','issue','unstarted')"]],
+    // The list reads each product's newest finished item once, in its cohort (latestSeekSql); the oracle's date is the newest of those.
+    M1: ['inventoryCheckProducts.ts', ['ORDER BY i.updated_at DESC,i.session_id DESC LIMIT 1)`\nconst LATEST_PACKED_SQL', 'ORDER BY i.updated_at ASC,i.session_id ASC LIMIT 1)`\nconst LATEST_PACKED_SQL']],
+    M2: ['inventoryCheckProducts.ts', ['FROM inventory_check_sessions WHERE organization_id IS @checkOrg)\n      ORDER BY i.updated_at DESC', 'FROM inventory_check_sessions)\n      ORDER BY i.updated_at DESC']],
+    M3: ['inventoryCheckProducts.ts', ['AND (i.session_id,i.branch_id) IN (SELECT id,branch_id FROM inventory_check_sessions', 'AND (i.session_id) IN (SELECT id FROM inventory_check_sessions']],
+    M4: ['inventoryCheckProducts.ts', ["AND i.state IN ('done','issue') AND (i.session_id", "AND i.state IN ('done','issue','unstarted') AND (i.session_id"]],
     M5: ['inventoryCheckGrouping.ts', ["export const BUSINESS_DAY_SHIFT = '+7 hours'", "export const BUSINESS_DAY_SHIFT = '+0 hours'"]],
     M6: ['inventoryCheckGrouping.ts', ["rankingOrder: '(family_num_sort IS NULL) ASC,family_num_sort DESC", "rankingOrder: '(family_num_sort IS NULL) DESC,family_num_sort DESC"]],
-    M7: ['familyPagination.ts', ['FROM families)` : `SELECT family_root_id, ROW_NUMBER()', 'FROM families) WHERE family_rank > @__familyOffset AND family_rank <= @__familyOffsetEnd` : `SELECT family_root_id, ROW_NUMBER()']],
+    // The list reads its page on the seek path (f29b4): the grouped page cut loses its offset, so every page repeats page 1.
+    M7: ['familyPagination.ts', ['LIMIT @__familyPageSize OFFSET @__familyOffset) f', 'LIMIT @__familyPageSize) f']],
     M8: ['inventoryCheckProducts.ts', ['checkable: true, matches_filters: true, ...by ? { group_key: row.group_key } : {} })', "checkable: true, matches_filters: true, ...by ? { group_key: row.check_at ? 'd:' + dayOfRow(row.check_at) : 'never' } : {} })"]],
-    M9: ['familyPagination.ts', ['FROM (SELECT *, ROW_NUMBER() OVER (ORDER BY ${familyOrderSql}, family_root_id ASC) AS family_rank FROM families)` : `SELECT', 'FROM (SELECT *, ROW_NUMBER() OVER (ORDER BY ${familyOrderSql}) AS family_rank FROM families)` : `SELECT']],
+    M9: ['familyPagination.ts', ['ORDER BY ${familyOrderSql}, family_root_id ASC LIMIT @__familyPageSize OFFSET @__familyOffset) f', 'ORDER BY ${familyOrderSql} LIMIT @__familyPageSize OFFSET @__familyOffset) f']],
     M10: ['inventoryCheckGrouping.ts', ["rankingOrder: '(family_num_sort IS NULL) ASC,family_num_sort DESC,family_name ASC'", "rankingOrder: 'family_name ASC,(family_num_sort IS NULL) ASC,family_num_sort DESC'"]],
     M11: ['inventoryCheckGrouping.ts', ["`NULLIF(lower(trim(COALESCE(${alias}.category,''))),'')`", "`NULLIF(COALESCE(${alias}.category,''),'')`"]],
+    // The group-row form: a group's first rank is its last minus its families (off by one), and the groups run in key order instead of the family ranking.
+    M13: ['familyPagination.ts', ['g.__group_last - g.__group_families + 1 AS __group_first', 'g.__group_last - g.__group_families AS __group_first']],
+    M14: ['familyPagination.ts', ['(ORDER BY ${groupRows.groupOrderSql}, __group_key ROWS UNBOUNDED PRECEDING)', '(ORDER BY __group_key ROWS UNBOUNDED PRECEDING)']],
     M12: ['inventoryCheckAccess.ts', ["    if (result.groupBy === 'category') requireField('category', 'groupBy')\n", '']],
   }
   const files = { 'inventoryCheckGrouping.ts': 'inventoryCheckProducts.ts', 'familyPagination.ts': 'inventoryCheckProducts.ts', 'inventoryCheckProducts.ts': 'inventoryCheckProducts.ts', 'inventoryCheckAccess.ts': 'inventoryCheckProducts.ts' }
-  await check('mutants M1-M12 are each caught by the oracle', async () => {
+  await check('mutants M1-M14 are each caught by the oracle', async () => {
     const caught = {}
     for (const [id, [file, pair]] of Object.entries(MUTANTS)) {
       if (only && !only.includes(id)) continue
       const edits = { [file]: [pair] }
       // M9 drops the family-key tie-break from the ranking AND from the page order (the ranking alone is hidden by GROUP BY's own key order).
-      const wrapperTail = String.fromCharCode(10) + '      const result = await schemaBatch(db, [statements[0], { ...statements[1], sql: wrappedPageSql }, { sql: branchesSql'
-      if (id === 'M9') edits['inventoryCheckProducts.ts'] = [['__page.__family_root_id ASC,${IC_PAGE_INTRA_ORDER_SQL}`' + wrapperTail, '${IC_PAGE_INTRA_ORDER_SQL}`' + wrapperTail]]
+      if (id === 'M9') edits['inventoryCheckProducts.ts'] = [["'family_num_sort')},__page.__family_root_id ASC,${IC_PAGE_INTRA_ORDER_SQL}`,", "'family_num_sort')},${IC_PAGE_INTRA_ORDER_SQL}`,"]]
       if (id === 'M8') edits[file] = [[...pair], ["const invalid = (parameter: string)", "const dayOfRow = (at: unknown) => String(at).slice(0, 10)\nconst invalid = (parameter: string)"]]
       const api = await bundleMutated(files[file], edits)
       let failure = null

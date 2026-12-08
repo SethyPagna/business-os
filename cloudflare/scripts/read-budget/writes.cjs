@@ -420,6 +420,8 @@ function shiftClose() {
     },
     // The admin is exempt from shifts by default; the fixture turns that off for the request and puts the settings back so no later shape sees a shift rule.
     run: async (world, send, shift) => {
+      // Each request's pinned clock advances from the pin by the time that request has taken, so the open stamped the pin plus its own latency (97 ms seen): the close starts a minute later, never before it.
+      world.clockMs += 60000
       try { return await send('POST', `/api/shifts/${shift.id}/close`, { client_request_id: key('shift-close'), expected_revision: shift.revision, closing_counted_usd: 100, closing_counted_khr: 41000 }) }
       finally { world.clockMs = null; await world.db.prepare("DELETE FROM settings WHERE key IN ('telegram_chat_id','telegram_automation_enabled','shift_admin_exempt')").run() }
     } }

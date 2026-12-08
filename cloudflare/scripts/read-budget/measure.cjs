@@ -72,7 +72,10 @@ const EXPECT_ROWS = {
 }
 
 // Why a ceiling is what it is, for the shapes that need a word (written into the entry as "note").
+const KNOWN_OVER_ALL_MATCH = 'KNOWN OVER the 90,000-row Free budget, tracked by the programme (counted among the shapes above the ceiling until its date): a storefront search that every product matches ranks every product through the candidate list, so the cost grows with the catalogue. Not a raise (new shape). The durable fix is the catalogue ranking store (catalog_cards, slice C7: family grouping and the letter rail over the hit list with the store family key).'
 const ENTRY_NOTES = {
+  'portal-catalog-products-search-q-one-word-every-product-matches': KNOWN_OVER_ALL_MATCH,
+  'portal-catalog-products-search-q-two-words-every-product-matches': KNOWN_OVER_ALL_MATCH,
   'sales-stats-today':
     "6.0.2074-6.0.2076 (lane/sales-stats-reads): the cancelled group seeks idx_sales_status_created_pg (s.sale_status='cancelled', paged on +s.id) instead of testing COALESCE(sale_status) over the window's sales, and the five cache versions come in one read (getVersionsWithFallback). Free pass, warm-miss: 375 -> 279 rows, 17 -> 13 calls.",
   'sales-stats-30d':
@@ -133,22 +136,24 @@ async function main() {
   const getShapeList = getShapes(require('./seed.cjs').seedContext()).filter((s) => !ONLY || ONLY.test(s.id))
   const writeShapeList = writeShapes(require('./seed.cjs').seedContext()).filter((s) => s.variant === 'base' && (!ONLY || ONLY.test(s.id)))
 
-  if (getShapeList.some((s) => !done.has(`get:${s.id}`))) {
+  for (const salesDays of [false, true]) {
+    const group = getShapeList.filter((s) => !done.has(`get:${s.id}`) && Boolean(s.salesDays) === salesDays)
+    if (!group.length) continue
     const world = await bootWorld({ tier: PASSES.free.tier, switches: PASSES.free.switches })
     try {
-      await prepareWorld(world)
-      for (const shape of getShapeList.filter((s) => !done.has(`get:${s.id}`))) {
+      await prepareWorld(world, { salesDays })
+      for (const shape of group) {
         const m = await measureGet(world, shape, { cold: true, statements: true, fingerprints: true })
         remember('get', shape.id, { url: m.url, cold: { status: m.cold.status, calls: m.cold.calls }, warm: slim(m.warm), pins: pinsOf(m.statements) })
         process.stdout.write(`${shape.id}: cold ${m.cold.calls} calls, warm-miss ${m.warm.rowsRead} rows\n`)
       }
     } finally { await world.dispose() }
   }
-  if (getShapeList.some((s) => switchSensitive(routes, s) && !done.has(`fpold:${s.id}`))) {
+  if (getShapeList.some((s) => !s.salesDays && switchSensitive(routes, s) && !done.has(`fpold:${s.id}`))) {
     const world = await bootWorld({ tier: 'free' })
     try {
       await prepareWorld(world)
-      for (const shape of getShapeList.filter((s) => switchSensitive(routes, s) && !done.has(`fpold:${s.id}`))) {
+      for (const shape of getShapeList.filter((s) => !s.salesDays && switchSensitive(routes, s) && !done.has(`fpold:${s.id}`))) {
         const m = await measureGet(world, shape, { cold: false, fingerprints: true })
         remember('fpold', shape.id, slim(m.warm).fingerprints)
         process.stdout.write(`${shape.id}: old-path fingerprints (${m.warm.fingerprints.length} statements)
@@ -166,14 +171,16 @@ async function main() {
       }
     } finally { await world.dispose() }
   }
-  if (getShapeList.some((s) => !done.has(`analyze:${s.id}`))) {
+  for (const salesDays of [false, true]) {
+    const group = getShapeList.filter((s) => !done.has(`analyze:${s.id}`) && Boolean(s.salesDays) === salesDays)
+    if (!group.length) continue
     const world = await bootWorld({ tier: PASSES.free.tier, switches: PASSES.free.switches })
     try {
-      await prepareWorld(world)
+      await prepareWorld(world, { salesDays })
       await world.analyze()
       await world.restart(); await world.login()
       const fence = switchFence()
-      for (const shape of getShapeList.filter((s) => !done.has(`analyze:${s.id}`))) {
+      for (const shape of group) {
         await fence(world, shape)
         const m = await measureGet(world, shape, { cold: false })
         remember('analyze', shape.id, { rowsRead: m.warm.rowsRead })

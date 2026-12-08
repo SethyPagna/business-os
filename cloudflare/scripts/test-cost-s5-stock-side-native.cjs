@@ -274,7 +274,15 @@ async function main() {
     const source = read('routes/inventory.ts')
     assert.equal((source.match(/stock_value_unknown_products: familyStats\.stock_value_unknown_products/g) || []).length, 2, '/products stats and /stats both forward the unknown-product count')
     assert.equal((source.match(/stock_value_unknown_quantity: familyStats\.stock_value_unknown_quantity/g) || []).length, 2)
-    assert.match(source, /cogs_unknown_lines: Number\(row\.cogs_unknown_lines \|\| 0\)/)
+    // COGS and its unknown-line count travel together or not at all. /stats sends neither since the sales figures left it (owner, 3 Dec 2026); a row carries both, and the
+    // request that drops the figures drops both (one key list), so a COGS can never arrive without the count that says how much of it is unknown.
+    const stats = source.slice(source.indexOf("app.get('/stats'"))
+    assert.ok(stats.length > 0 && stats.length < source.length, 'the /stats handler is found')
+    assert.doesNotMatch(stats.slice(0, stats.indexOf('\napp.', 1) > 0 ? stats.indexOf('\napp.', 1) : stats.length), /cogs_(usd|khr|unknown_lines)/, '/stats sends no COGS, so it owes no unknown count')
+    assert.match(source, /cogs_usd: cogsUsd,/)
+    assert.match(source, /cogs_unknown_lines: num\(metric\.cogs_unknown_lines\)/)
+    const keyList = (source.match(/const SALES_FIGURE_KEYS = \[([^\]]*)\]/) || [])[1] || ''
+    for (const key of ['cogs_usd', 'cogs_khr', 'cogs_unknown_lines']) assert.ok(keyList.includes(`'${key}'`), `${key} is added and dropped with the other sales figures`)
     assert.match(source, /stock_value_unknown: Number\(metric\.stock_value_unknown\) === 1/)
   })
 

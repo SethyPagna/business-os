@@ -19,17 +19,20 @@ for (const language of ['en', 'km'] as const) {
   open('tasks')
   const surface = await world.mount()
   const first = taskRowOf(surface, 't1')
-  assert.equal(occurrences(first.textContent, '0/4'), 1, `${language}: "0/4" is written once on a board row`)
+  // the xl compact figure (aria-hidden, shown only from xl) is the one deliberate repeat of the figure; the sentence below xl writes it once
+  const compact = surface.find(node => node.getAttribute('data-task-progress-compact') !== null && first.contains(node), 'compact figure')
+  assert.equal(compact.textContent, '0/4', `${language}: the xl figure is the bare done/total`)
+  assert.equal(occurrences(first.textContent, '0/4'), 2, `${language}: "0/4" is written once in the sentence and once in the xl figure`)
   // a phone shows the issued day only (the name already carries it and a phone row is two lines); the full date and time come from xl
   const issued = surface.find(node => node.getAttribute('data-task-issued') !== null && first.contains(node), 'issued cell')
   const parts = issued.querySelectorAll('span')
   assert.equal(parts.length, 2, `${language}: the issued cell has a phone part and a wide part`)
   assert.match(parts[0].textContent, /^\d\d\/\d\d\/\d{4}$/, `${language}: the phone part is the day only`); assert.ok(String(parts[0].getAttribute('class')).includes('xl:hidden'))
-  assert.match(parts[1].textContent, /^\d\d\/\d\d\/\d{4} \d\d:\d\d$/, `${language}: the wide part is the date and time`); assert.ok(String(parts[1].getAttribute('class')).includes('hidden xl:inline'))
+  assert.match(parts[1].textContent, /^\d\d\/\d\d(\/\d{4})? \d\d:\d\d$/, `${language}: the wide part is the date and time (no year in the current year)`); assert.ok(String(parts[1].getAttribute('class')).includes('hidden xl:inline'))
   const closedCell = taskRowOf(surface, 't6').textContent
-  assert.ok(closedCell.includes(`${words.shift_status_closed} 18/11/2026`) && closedCell.includes('18/11/2026 16:00'), `${language}: a closed row carries the closed day and the closed date-time (one is hidden by width)`)
-  assert.equal(occurrences(taskRowOf(surface, 't6').textContent, '4/4'), 1, `${language}: and once on a closed row`)
-  assert.equal(occurrences(taskRowOf(surface, 't4').textContent, '4/4'), 0, `${language}: "All counted" is not followed by the figure again`)
+  assert.ok(closedCell.includes(`${words.shift_status_closed} 18/11/2026`) && /18\/11(\/2026)? 16:00/.test(closedCell), `${language}: a closed row carries the closed day and the closed date-time (one is hidden by width)`)
+  assert.equal(occurrences(taskRowOf(surface, 't6').textContent, '4/4'), 2, `${language}: and once in the sentence, once in the xl figure on a closed row`)
+  assert.equal(occurrences(taskRowOf(surface, 't4').textContent, '4/4'), 1, `${language}: "All counted" is not followed by the figure again (only the xl figure carries it)`)
   const ring = first.querySelectorAll('svg')[0]
   assert.ok(ring, `${language}: the ring is drawn`)
   assert.equal(ring.getAttribute('aria-hidden'), 'true', `${language}: the ring is hidden from screen readers (the words beside it name the progress)`)
@@ -63,7 +66,7 @@ world.failures.sessionItems = [{ id: 'p1', branch_id: 1, created_by: 7, title: '
 open('sessions')
 {
   const surface = await world.mount()
-  const pickup = surface.find(node => node.getAttribute('data-inventory-check-session') === 'p1', 'pickup row')
+  const pickup = surface.find(node => node.getAttribute('data-inventory-check-task-group') === 't1', 'task row (the pickup folds into its task)')
   assert.equal(occurrences(pickup.textContent, '1/4'), 1, 'a pickup row writes "1/4 counted" once')
   const own = surface.find(node => node.getAttribute('data-inventory-check-session') === 's2', 'session row')
   assert.equal(occurrences(own.textContent, '3/5'), 1, 'a plain session keeps its ring figure (the default is unchanged)')
@@ -71,6 +74,20 @@ open('sessions')
   await surface.unmount()
 }
 delete world.failures.sessionItems
+// a task's folded count rows carry the cells of a normal session row (who, counted figures), not only a state and a date
+world.failures.sessionItems = [{ id: 'c1', branch_id: 1, created_by: 7, title: '', status: 'closed', revision: 0, started_at: '2026-11-19T02:00:00.000Z', updated_at: '2026-11-19T02:00:00.000Z', closed_at: '2026-11-19T03:00:00.000Z', scope: { membership: 'submission', task: 't1' }, branch_name: 'Main', creator_name: 'sok',
+  task: { id: 't1', title: 'Shelf A' }, progress: { total: 6, done: 4, issue: 2, unstarted: 0 } }]
+{
+  const surface = await world.mount()
+  const group = surface.find(node => node.getAttribute('data-inventory-check-task-group') === 't1', 'task row')
+  await surface.click(surface.find(node => node.getAttribute('data-task-group-toggle') !== null && group.contains(node), 'chevron'))
+  const child = surface.find(node => node.getAttribute('data-inventory-check-session') === 'c1', 'folded count row')
+  assert.ok(child.textContent.includes('@sok'), 'the folded row says who counted')
+  assert.ok(child.querySelectorAll('svg').some(node => node.getAttribute('role') === 'img' && /6\/6/.test(node.getAttribute('aria-label') ?? '')), 'and the progress ring of a normal row')
+  assert.ok(child.querySelector('[data-session-counts]'), 'with the done / differs figures')
+  assert.ok(child.textContent.includes('19/11/2026'), 'and the closed time')
+  await surface.unmount()
+}
 
 // ---- Issue mode: a tap on a row ticks it; the image still opens the product ----
 reset(); world.language = 'en'; open('products')
@@ -111,6 +128,15 @@ for (const language of ['en', 'km'] as const) {
   await surface.unmount()
 }
 
+// ---- the wide date keeps its year unless it is the current one ----
+{
+  const { wideDateTime } = await import('../src/components/inventory/inventoryCheckTaskText.ts')
+  assert.match(wideDateTime('2025-06-15T05:00:00.000Z', 2026), /^15\/06\/2025 \d\d:\d\d$/, 'an earlier year keeps its year')
+  assert.match(wideDateTime('2027-06-15T05:00:00.000Z', 2026), /^15\/06\/2027 \d\d:\d\d$/, 'a later year keeps its year')
+  assert.match(wideDateTime('2026-06-15T05:00:00.000Z', 2026), /^15\/06 \d\d:\d\d$/, 'the current year is dropped')
+  assert.match(wideDateTime('2026-06-15T05:00:00.000Z'), /^15\/06\/2026 \d\d:\d\d$|^15\/06 \d\d:\d\d$/, 'the default year is the real current one')
+}
+
 // ---- icons: Tasks, Issue and pickups each have their own ----
 const read = (file: string) => readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8')
 const issueBar = read('components/inventory/InventoryCheckListRows.tsx'), board = read('components/inventory/InventoryCheckTasksList.tsx'), sessions = read('components/inventory/InventoryCheckSessionsList.tsx'), tiles = read('components/navigation/mobileSectionIcons.ts')
@@ -122,7 +148,7 @@ assert.ok(/<label className="inline-flex h-11 w-11 shrink-0 cursor-pointer items
 // ---- the board row starts its one-line layout at xl, where its columns fit ----
 const layout = board.replace(/lg:(h|min-h|w)-1\d/g, '')
 assert.ok(!/\blg:(w-|flex-nowrap|contents|order-|ml-0|shrink-0|block|text-xs)/.test(layout), 'no column or wrap rule of the board row starts at lg')
-assert.ok(/xl:flex-nowrap/.test(board) && /xl:w-36/.test(board) && /xl:contents/.test(board), 'the one-line row starts at xl')
+assert.ok(/xl:contents/.test(board) && /xl:w-24 xl:shrink-0" data-task-issued/.test(board) && !/xl:flex-nowrap/.test(board), 'the row is one line from xl when it fits and wraps when it does not')
 
 // ---- the copy: same placeholders in both packs, nothing English in Khmer, the review's own wording ----
 const en = pack('en'), km = pack('km')

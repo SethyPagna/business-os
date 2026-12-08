@@ -71,6 +71,11 @@ function openPortalWorld() {
   // One portal route instance. `patches` are deliberate source breakages ({ file, from, to, count }); `log` receives every statement the request runs.
   function loadPortal({ patches = [], log = [] } = {}) {
     const dbForRoute = recordingDb(db, log)
+    const searchMatchPatched = patches.some((p) => p.file === 'lib/searchMatch.ts')
+    const searchMatchForRoute = searchMatchPatched ? loadReal('lib/searchMatch.ts', {}, patches) : searchMatch
+    const productSearchQueryForRoute = searchMatchPatched || patches.some((p) => p.file === 'lib/productSearchQuery.ts')
+      ? loadReal('lib/productSearchQuery.ts', { './searchMatch': searchMatchForRoute, './productStockGuard': require('./product_stock_guard.cjs') }, patches)
+      : baseDeps.productSearchQuery
     const portalRoute = loadReal('routes/portal.ts', {
       '../lib/loyaltyEligibility': loadReal('lib/loyaltyEligibility.ts'),
       '../lib/actorSnapshot': loadReal('lib/actorSnapshot.ts'),
@@ -79,9 +84,9 @@ function openPortalWorld() {
       '../lib/db': { getDb: () => dbForRoute },
       '../lib/sqlBinding': loadReal('lib/sqlBinding.ts'),
       '../lib/lowStockSettings': loadReal('lib/lowStockSettings.ts', { './db': { getDb: () => dbForRoute } }),
-      '../lib/familyPagination': baseDeps.familyPagination,
-      '../lib/searchMatch': searchMatch,
-      '../lib/productSearchQuery': baseDeps.productSearchQuery,
+      '../lib/familyPagination': patches.some((p) => p.file === 'lib/familyPagination.ts') ? loadReal('lib/familyPagination.ts', {}, patches) : baseDeps.familyPagination,
+      '../lib/searchMatch': searchMatchForRoute,
+      '../lib/productSearchQuery': productSearchQueryForRoute,
       '../lib/promotionRulesSql': baseDeps.promotionRulesSql,
       '../lib/cache': { isUnsafeVersion: () => false, deploymentId: () => 'dev', cachedJsonResponse: async (_req, _ctx, _version, _ttl, producer) => producer(), getVersionWithFallback: async () => '0', getVersionsWithFallback: async (_env, namespaces) => namespaces.map(() => '0'), bumpVersion: async () => {} },
       '../lib/auth': { requireAuth: async (c, next) => next() },

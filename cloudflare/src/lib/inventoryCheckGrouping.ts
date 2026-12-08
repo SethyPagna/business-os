@@ -31,9 +31,14 @@ export function lastCheckedSql(productId: string, branchScoped: boolean): string
   // Owner rule (20 Nov): "Last checked" comes only from the active branch. With no branch named and exactly ONE active branch, the answer is the scoped statement for that branch (the same seek, so a disabled branch's
   // history sets nothing); the sole id is one uncorrelated subquery that SQLite evaluates once, so there is no extra D1 call. NULL with zero or two or more active branches, which keep the all-branch statement.
   // This is the only place the rule lives.
-  const sole = '(SELECT CASE WHEN COUNT(*) = 1 THEN MAX(id) END FROM branches WHERE is_active = 1)'
-  return `CASE WHEN ${sole} IS NOT NULL THEN ${newest(sole)} ELSE ${newest(null)} END`
+  return `CASE WHEN ${SOLE_ACTIVE_BRANCH_SQL} IS NOT NULL THEN ${newest(SOLE_ACTIVE_BRANCH_SQL)} ELSE ${newest(null)} END`
 }
+
+export const SOLE_ACTIVE_BRANCH_SQL = '(SELECT CASE WHEN COUNT(*) = 1 THEN MAX(id) END FROM branches WHERE is_active = 1)'
+
+/** The same date for a cohort row of the ic_simple list: the row already carries its newest finished item (`__lk`), and with no branch named and one branch active the one of that branch (`__lcs`). */
+const cohortLastCheckedSql = (branchScoped: boolean): string => branchScoped ? "NULLIF(substr(p.__lk,2),'')"
+  : `CASE WHEN ${SOLE_ACTIVE_BRANCH_SQL} IS NOT NULL THEN NULLIF(substr(p.__lcs,2),'') ELSE NULLIF(substr(p.__lk,2),'') END`
 
 /** The business-day shift of every group key (UTC+7, the same day businessDateWindow's localDateOf names). */
 export const BUSINESS_DAY_SHIFT = '+7 hours'
@@ -42,13 +47,15 @@ const categoryKeySql = (alias: string): string => `NULLIF(lower(trim(COALESCE(${
 
 /** What the paginator needs for a grouping: the per-row sort expression, the group key over the `families` columns, and the order, spelled for the ranking (over `families`) and for the page wrapper (over window aggregates).
  * `alias` is the alias of the row that carries `category`: the cohort's `c` on the ic_simple list, Products' `p` on the wired list. */
-export function groupingPlan(by: InventoryCheckGrouping, branchScoped: boolean, alias = 'c') {
+export function groupingPlan(by: InventoryCheckGrouping, branchScoped: boolean, alias = 'c', fromCohort = false) {
   if (by === 'checked') {
     return {
       // The lookup rides on the paginator's per-row sort expression, so the COUNT statement (which drops it) never runs it.
-      familyNumericSortSql: lastCheckedSql('p.id', branchScoped), familySortValueSql: undefined as string | undefined, materialized: false,
+      familyNumericSortSql: fromCohort ? cohortLastCheckedSql(branchScoped) : lastCheckedSql('p.id', branchScoped), familySortValueSql: undefined as string | undefined, materialized: false,
       productMetricsSql: 'SELECT * FROM cohort',
-      familyGroupSql: { keySql: `CASE WHEN family_num_sort IS NULL THEN 'never' ELSE 'd:'||date(family_num_sort,'${BUSINESS_DAY_SHIFT}') END` },
+      // The groups run newest day first and the never-checked group last, the same order as the families: a day bucket never interleaves with another.
+      familyGroupSql: { keySql: `CASE WHEN family_num_sort IS NULL THEN 'never' ELSE 'd:'||date(family_num_sort,'${BUSINESS_DAY_SHIFT}') END`,
+        groupSortSql: 'MAX(family_num_sort)', groupOrderSql: '(__group_sort IS NULL) ASC,__group_sort DESC' },
       rankingOrder: '(family_num_sort IS NULL) ASC,family_num_sort DESC,family_name ASC',
       pageOrder: (name: string, numeric: string) => `(${numeric} IS NULL) ASC,${numeric} DESC,${name} ASC`,
     }
@@ -56,7 +63,8 @@ export function groupingPlan(by: InventoryCheckGrouping, branchScoped: boolean, 
   return {
     familyNumericSortSql: undefined as string | undefined, familySortValueSql: categoryKeySql(alias), materialized: false,
     productMetricsSql: 'SELECT * FROM cohort',
-    familyGroupSql: { keySql: "CASE WHEN family_sort_value IS NULL THEN 'none' ELSE 'c:'||family_sort_value END" },
+    familyGroupSql: { keySql: "CASE WHEN family_sort_value IS NULL THEN 'none' ELSE 'c:'||family_sort_value END",
+      groupSortSql: 'MIN(family_sort_value)', groupOrderSql: '(__group_sort IS NULL) ASC,__group_sort ASC' },
     rankingOrder: '(family_sort_value IS NULL) ASC,family_sort_value ASC,family_name ASC',
     pageOrder: (name: string, sort: string) => `(${sort} IS NULL) ASC,${sort} ASC,${name} ASC`,
   }

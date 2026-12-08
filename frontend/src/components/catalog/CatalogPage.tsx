@@ -3019,7 +3019,7 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
   const addressFact = businessFacts.find((item) => item.key === 'address')
   // Same builder as the live page, so the editor preview shows the same names, the same chat rows and the same account rows.
   const socialBuilt = buildPortalSocialFromConfig(displayConfig, activeCopyLanguage)
-  const { chat: contactEntries, accounts: accountEntries } = buildPortalContactEntries({
+  const { chat: contactEntries, accounts: accountEntries, channels: contactChannels } = buildPortalContactEntries({
     social: socialBuilt.social,
     contact: socialBuilt.contact,
     phone: businessFacts.find((item) => item.key === 'phone')?.value,
@@ -3515,7 +3515,7 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
         activeTab={activeTab}
         setActiveTab={handlePortalTabChange}
         publicPortalNavRef={publicPortalNavRef as RefObject<HTMLElement>}
-        contactEntries={contactEntries}
+        contactChannels={contactChannels}
         catalogSection={renderCatalogSection()}
         secondaryTabSection={renderSecondaryTabSection()}
         footer={<PortalFooter copy={copy} businessName={displayConfig.businessName} legalName={displayConfig.businessLegalName} registrationNumber={displayConfig.businessRegistrationNumber} address={displayConfig.businessAddress} phone={displayConfig.businessPhone} email={displayConfig.businessEmail} socialLinks={socialLinks} />}

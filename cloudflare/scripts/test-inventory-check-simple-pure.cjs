@@ -32,7 +32,7 @@ const check = async (name, run) => { await run(); passed++; console.log(`PASS ${
 function fixture() {
   const db = new DatabaseSync(':memory:')
   for (const sql of loadAll({ through: 242 })) db.exec(sql)
-  for (const file of ['0259_inventory_check_sessions.sql', '0285_inventory_check_items_latest.sql', '0318_inventory_check_task_index.sql', '0319_inventory_check_open_task_index.sql']) db.exec(fs.readFileSync(path.join(__dirname, '../migrations', file), 'utf8'))
+  for (const file of ['0259_inventory_check_sessions.sql', '0285_inventory_check_items_latest.sql', '0318_inventory_check_task_index.sql', '0319_inventory_check_open_task_index.sql', '0332_inventory_check_items_done_indexes.sql', '0335_count_task_number_and_approval.sql']) db.exec(fs.readFileSync(path.join(__dirname, '../migrations', file), 'utf8'))
   db.exec(`INSERT OR IGNORE INTO branches(id,name,is_active) VALUES(1,'Synthetic one',1),(2,'Synthetic two',1),(3,'Synthetic closed',0);
     INSERT INTO users(id,username,name,password,organization_id) VALUES(1,'admin-one','Admin One','unused',1),(2,'counter-two','Counter Two','unused',1),
       (3,'counter-three','Counter Three','unused',1),(5,'counter-five','Counter Five','unused',1),(9,'foreign-nine','Foreign Nine','unused',2)`)
@@ -92,7 +92,9 @@ const simpleRead = async (db, query = {}, user = admin, check = {}, extra = {}) 
   const before = db.prepare('SELECT total_changes() AS n').get().n
   const result = await api.readInventoryCheckProductsSimple(proxy, user, query, { lowStock, check: { organizationId: 1, viewerId: user.id, canSeeStaffIdentity: staff(user), ...check }, ...extra })
   assert.equal(db.prepare('SELECT total_changes() AS n').get().n, before, 'the read performs no writes')
-  assert.equal(proxy.calls, 1, 'one snapshot batch')
+  // The page statement carries the summary on its rows; only a list with no row on the asked page (no match, or past the end) asks for the summary, and for the family count, again.
+  if (result.items.length) assert.equal(proxy.calls, 1, 'one snapshot batch')
+  else assert.ok(proxy.calls <= 3, 'an empty page reads the summary and the count in at most two more batches')
   return { result, proxy }
 }
 const oldRead = async (db, query = {}, user = admin) => api.readInventoryCheckProducts(adapter(db), user, query, { lowStock })
@@ -236,10 +238,11 @@ async function main() {
     const step = await simpleRead(db, { branchId: '1', pageSize: '10', page: '2', summary: '0' })
     assert.ok(first.result.summary && first.result.facets)
     assert.equal(Object.hasOwn(step.result, 'summary'), false); assert.equal(Object.hasOwn(step.result, 'facets'), false)
-    assert.equal(first.proxy.statements - step.proxy.statements, 1)
+    assert.equal(first.proxy.statements, step.proxy.statements, 'the summary rides on the page statement (f29b4)')
+    assert.ok(first.proxy.sql.some(sql => sql.includes('__summary AS')) && !step.proxy.sql.some(sql => sql.includes('__summary')), 'only the first page carries the summary')
     assert.equal(step.result.total, first.result.total); assert.equal(step.result.totalPages, first.result.totalPages); assert.equal(step.result.page, 2)
     assert.ok(first.result.totalPages >= 3 && step.result.items.length > 0)
-    const summaryStatements = step.proxy.sql.filter(sql => sql.includes('open_check') && sql.includes('obs AS'))
+    const summaryStatements = step.proxy.sql.filter(sql => sql.includes('__st AS') || sql.includes('__agg AS'))
     assert.equal(summaryStatements.length, 0, 'no check-count statement on a page step')
     assert.ok(step.result.items.every(row => row.id === 110 || row.check_status), 'rows still carry their status on a page step')
   })

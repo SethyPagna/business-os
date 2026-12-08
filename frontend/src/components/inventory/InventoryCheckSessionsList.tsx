@@ -1,6 +1,9 @@
+import { useState } from 'react'
 import AlertCircle from 'lucide-react/dist/esm/icons/alert-circle.js'
 import Ban from 'lucide-react/dist/esm/icons/ban.js'
 import Check from 'lucide-react/dist/esm/icons/check.js'
+import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
+import ChevronUp from 'lucide-react/dist/esm/icons/chevron-up.js'
 import Hourglass from 'lucide-react/dist/esm/icons/hourglass.js'
 import ListTodo from 'lucide-react/dist/esm/icons/list-todo.js'
 import Replace from 'lucide-react/dist/esm/icons/replace.js'
@@ -9,6 +12,10 @@ import FilterMenu, { type FilterOption, type FilterSection } from '../shared/Fil
 import type { InventoryCheckSession } from '../../api/inventoryChecksTransport.ts'
 import { fmtDate, fmtDateTime24 } from '../../utils/formatters.ts'
 import { progressOrAllText } from './inventoryCheckTaskText.ts'
+import TaskNoChip from './InventoryCheckTaskNoChip.tsx'
+import { foldSessionsByTask, type SessionEntry } from './inventoryCheckSessionFold.ts'
+
+type TaskEntry = Extract<SessionEntry, { kind: 'task' }>
 
 type Translator = (key: string) => string | null | undefined
 const label = (t: Translator, key: string, fallback: string) => { const value = t(key); return value && value !== key ? value : fallback }
@@ -77,26 +84,71 @@ export function SessionCounts({ progress, t }: { progress: Progress; t: Translat
   </span>
 }
 
-export default function InventoryCheckSessionsList({ items, onOpen, t }: { items: readonly InventoryCheckSession[]; onOpen: (session: InventoryCheckSession) => void; t: Translator }) {
+/** The cells of a count-session row: state, approval, when, branch, who, task number, progress, closed time. A task's folded rows use the same cells. */
+function SessionRowCells({ item, t }: { item: InventoryCheckSession; t: Translator }) {
+  const pickup = item.scope?.membership === 'pickup'
+  const onBoard = pickup && item.task && typeof item.task.total === 'number' && typeof item.task.done === 'number'
+  const task = onBoard && item.task ? { total: item.task.total as number, done: item.task.done as number, status: item.task.status ?? 'open', at_close: item.task.at_close } : undefined
+  return <>
+    <SessionStatusChip status={item.status} t={t} />
+    {item.approval ? <ApprovalChip status={approvalChipStatus(item.approval)} t={t} /> : null}
+    {pickup ? <ListTodo className="h-4 w-4 shrink-0 text-gray-500" role="img" aria-label={label(t, 'inventory_check_tasks', 'Tasks')} /> : null}
+    <span className="font-semibold">{fmtDateTime24(item.started_at)}</span>
+    {item.branch_name ? <span className="detail-scroll-text min-w-0 leading-relaxed">{item.branch_name}</span> : null}
+    {item.creator_name ? <span className="text-gray-500" title={label(t, 'inventory_check_created_by', 'Created by')}>@{item.creator_name}</span> : null}
+    {item.task ? <TaskNoChip task={item.task} /> : null}
+    {task ? <span className="inline-flex items-center gap-1" data-task-progress><ProgressRing figure={false} progress={{ total: task.total, done: task.done, issue: 0, unstarted: Math.max(0, task.total - task.done) }} t={t} /><span className="tabular-nums">{progressOrAllText(t, task)}</span></span>
+      : item.progress ? <><ProgressRing progress={item.progress} t={t} /><SessionCounts progress={item.progress} t={t} /></> : null}
+    {item.status === 'closed' && item.closed_at ? <span className="text-gray-500">{label(t, 'shift_status_closed', 'Closed')} {fmtDateTime24(item.closed_at)}</span> : null}
+  </>
+}
+
+export default function InventoryCheckSessionsList({ items, onOpen, onOpenTask, t }: { items: readonly InventoryCheckSession[]; onOpen: (session: InventoryCheckSession) => void; /** A task's one row opens the task. */ onOpenTask: (entry: TaskEntry) => void; t: Translator }) {
   return <ul className="min-w-0 divide-y" aria-label={label(t, 'inventory_check_sessions', 'Count sessions')}>
-    {items.map(item => {
+    {foldSessionsByTask(items).map(entry => {
+      if (entry.kind === 'task') return <SessionTaskRow key={`task-${entry.taskId}`} entry={entry} t={t} onOpenTask={onOpenTask} onOpenSession={onOpen} />
+      const item = entry.item
       // A pickup is the picker's own session for a task: it holds no items, so its progress is the task's, and a tap goes to the task.
       const pickup = item.scope?.membership === 'pickup'
-      const task = pickup ? item.task : undefined
       return <li key={item.id} data-inventory-check-session={item.id} data-session-pickup={pickup ? '' : undefined} className="min-w-0">
       <button type="button" className="flex min-h-10 w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-2 text-left text-xs" onClick={() => onOpen(item)}>
-        <SessionStatusChip status={item.status} t={t} />
-        {item.approval ? <ApprovalChip status={approvalChipStatus(item.approval)} t={t} /> : null}
-        {pickup ? <ListTodo className="h-4 w-4 shrink-0 text-gray-500" role="img" aria-label={label(t, 'inventory_check_tasks', 'Tasks')} /> : null}
-        <span className="font-semibold">{fmtDateTime24(item.started_at)}</span>
-        {item.branch_name ? <span className="detail-scroll-text min-w-0 leading-relaxed">{item.branch_name}</span> : null}
-        {item.creator_name ? <span className="text-gray-500" title={label(t, 'inventory_check_created_by', 'Created by')}>@{item.creator_name}</span> : null}
-        {task ? <span className="inline-flex items-center gap-1" data-task-progress><ProgressRing figure={false} progress={{ total: task.total, done: task.done, issue: 0, unstarted: Math.max(0, task.total - task.done) }} t={t} /><span className="tabular-nums">{progressOrAllText(t, task)}</span></span>
-          : item.progress ? <><ProgressRing progress={item.progress} t={t} /><SessionCounts progress={item.progress} t={t} /></> : null}
-        {item.status === 'closed' && item.closed_at ? <span className="text-gray-500">{label(t, 'shift_status_closed', 'Closed')} {fmtDateTime24(item.closed_at)}</span> : null}
+        <SessionRowCells item={item} t={t} />
       </button>
     </li>})}
   </ul>
+}
+
+/** One task in Count sessions: its number and name, how many counts it holds, its progress; a tap opens the task, the chevron lists its counts. */
+function SessionTaskRow({ entry, onOpenTask, onOpenSession, t }: { entry: TaskEntry; onOpenTask: (entry: TaskEntry) => void; onOpenSession: (session: InventoryCheckSession) => void; t: Translator }) {
+  const [open, setOpen] = useState(false)
+  const { task, pickup, submissions, latest } = entry
+  const status = task.status ?? pickup?.status ?? latest.status
+  const board = typeof task.total === 'number' && typeof task.done === 'number' ? { total: task.total, done: task.done, status: task.status ?? 'open', at_close: task.at_close } : null
+  const title = (task.title && task.title.trim()) || latest.title
+  const counts = label(t, 'inventory_check_task_counts', '{count} counts').replace('{count}', String(submissions.length))
+  const rows = label(t, 'inventory_check_task_rows', 'Counts of this task')
+  return <li data-inventory-check-task-group={entry.taskId} className="min-w-0">
+    <div className="flex min-w-0 items-center gap-1">
+      <button type="button" data-task-group-open className="flex min-h-10 min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 py-2 text-left text-xs" onClick={() => onOpenTask(entry)}>
+        <SessionStatusChip status={status} t={t} />
+        <ListTodo className="h-4 w-4 shrink-0 text-gray-500" role="img" aria-label={label(t, 'inventory_check_tasks', 'Tasks')} />
+        <TaskNoChip task={task} />
+        <span className="min-w-0 break-words font-semibold">{title}</span>
+        {submissions.length ? <span data-task-group-counts className="tabular-nums text-gray-500">{counts}</span> : null}
+        {board ? <span className="inline-flex items-center gap-1" data-task-progress><ProgressRing figure={false} progress={{ total: board.total, done: board.done, issue: 0, unstarted: Math.max(0, board.total - board.done) }} t={t} /><span className="tabular-nums">{progressOrAllText(t, board)}</span></span> : null}
+        <span className="text-gray-500">{fmtDateTime24(latest.started_at)}</span>
+        {latest.branch_name ? <span className="text-gray-500">{latest.branch_name}</span> : null}
+      </button>
+      {submissions.length ? <button type="button" data-task-group-toggle aria-expanded={open} aria-label={rows} title={rows} className="inline-flex h-11 min-h-11 w-11 shrink-0 items-center justify-center rounded-full border-0 bg-transparent text-gray-600 hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 lg:h-10 lg:min-h-10 lg:w-10 dark:text-gray-300 dark:hover:bg-zinc-800" onClick={() => setOpen(value => !value)}>{open ? <ChevronUp className="h-5 w-5" aria-hidden="true" /> : <ChevronDown className="h-5 w-5" aria-hidden="true" />}</button> : null}
+    </div>
+    {open ? <ul className="ml-4 min-w-0 divide-y border-l pl-2" data-task-group-rows>
+      {submissions.map(item => <li key={item.id} data-inventory-check-session={item.id} className="min-w-0">
+        <button type="button" className="flex min-h-10 w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-2 text-left text-xs" onClick={() => onOpenSession(item)}>
+          <SessionRowCells item={item} t={t} />
+        </button>
+      </li>)}
+    </ul> : null}
+  </li>
 }
 
 /** The Sessions tab's one Filters menu: Open/Closed and Mine, plus Branch when the viewer has more than one. */

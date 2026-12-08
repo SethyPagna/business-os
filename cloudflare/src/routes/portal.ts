@@ -23,7 +23,7 @@ import { broadcast } from '../durable-objects/broadcastHub'
 import { generatePortalAiResponse, listPortalAiProviderDisclosures } from '../lib/portalAi'
 import { ADMIN_MAX_IMAGES_PER_PRODUCT } from '../lib/importImageMatch'
 import { limitSearchTermGroups, normalizeSearchText, SEARCH_MAX_GROUPS, SEARCH_MAX_WORDS, runFuzzyFallbackMatch, tokenizeSearchWords } from '../lib/searchMatch'
-import { buildFamilyRelevanceOrderSql, buildProductSearchQuery, PRODUCT_SEARCH_CANDIDATE_ALIAS } from '../lib/productSearchQuery'
+import { buildFamilyRelevanceOrderSql, buildProductSearchQuery, PRODUCT_SEARCH_CANDIDATE_ALIAS, searchCandidateRead } from '../lib/productSearchQuery'
 import { loadActivePromotionRules, productPromotedSql, singleRuleAppliesSql } from '../lib/promotionRulesSql'
 import { paginateProductFamilies } from '../lib/familyPagination'
 import { PORTAL_CONSENT_VERSION, signupPortalAccount, signinPortalAccount, renewPortalConsent, loadPortalMemberView } from '../lib/portalAccounts'
@@ -3000,7 +3000,7 @@ export function buildPortalProductFilters(query: Record<string, string>, allowSt
   // own (@portalFtsQuery, @portalShortw0, ...) -- runPortalProductSearch
   // binds promotion-rule and pagination params into the SAME object after
   // this returns.
-  const searchQuery = buildProductSearchQuery(query.query || query.q || '', params, { paramPrefix: 'portal' })
+  const searchQuery = buildProductSearchQuery(query.query || query.q || '', params, { paramPrefix: 'portal', sharedCandidateList: true })
   const searchWhereClause = searchQuery.whereClause
   const matchRankSql = searchQuery.matchRankSql
   const rankCteSql = searchQuery.rankCteSql
@@ -3055,17 +3055,6 @@ export function buildPortalProductFilters(query: Record<string, string>, allowSt
   if (searchWhereClause) where.push(searchWhereClause)
 
   return { where, joins, params, stockExpr, baseWhere, searchTerms, matchRankSql, rankCteSql, matchTierSql, candidates: searchQuery.candidates, searchWhereClause }
-}
-
-// The candidate form of a typed search (lib/productSearchQuery.ts ProductSearchCandidates): the ids the search names, found by seeks, instead of the search predicate tested on every active
-// product. Undefined (the predicate form is kept) when the search has no candidate list, when the WHERE does not carry the search term exactly once (the term is replaced by 1 = 1), or when the
-// list's rank is not present exactly when the predicate form's is.
-function portalCandidateRead(filters: { candidates?: { idsSql: string; matchRankSql?: string }; searchWhereClause?: string; matchRankSql?: string }, where: readonly string[]): { idsSql: string; matchRankSql?: string; where: string[] } | undefined {
-  const { candidates, searchWhereClause } = filters
-  if (!candidates || !searchWhereClause) return undefined
-  if (where.filter((term) => term === searchWhereClause).length !== 1) return undefined
-  if (Boolean(candidates.matchRankSql) !== Boolean(filters.matchRankSql)) return undefined
-  return { idsSql: candidates.idsSql, matchRankSql: candidates.matchRankSql, where: where.map((term) => (term === searchWhereClause ? '1 = 1' : term)) }
 }
 
 // The storefront's highest-traffic endpoint, and the one that scales with
@@ -3148,7 +3137,7 @@ async function runPortalProductSearch(env: Env, query: Record<string, string>): 
   const postFilterClauses = [initialClause, promoClause, productIdClause].filter((clause): clause is string => !!clause)
   where.push(...postFilterClauses)
   const whereSql = `WHERE ${where.join(' AND ')}`
-  const candidateRead = portalCandidateRead(filters, where)
+  const candidateRead = searchCandidateRead(filters, where)
 
   // Same field set as buildPortalCatalog's initial (unfiltered, page-1)
   // load above -- this endpoint is what every page/page-size/filter
@@ -3205,7 +3194,20 @@ async function runPortalProductSearch(env: Env, query: Record<string, string>): 
   // groups so the client merge yields exactly pageSize cards. Every
   // ordering key above is computed per FAMILY -- a family surfaces at its
   // best row's tier and rank -- not per row.
-  const paged = await paginateProductFamilies<Record<string, unknown>>({
+  // The letter rail (see its comment below) is built here so a search that carries a shared candidate list reads it once: the rail rides in the page statement when it names the same list and every
+  // value it binds is the page's own.
+  const initialsFilters = buildPortalProductFilters({ ...query, initial: 'all' }, allowStockStateFilter, showOutOfStockProducts, stockRule)
+  const { where: initialsWhere, joins: initialsJoins, params: initialsParams } = initialsFilters
+  const initialsCandidates = searchCandidateRead(initialsFilters, initialsWhere)
+  const railSelectSql = `SELECT upper(substr(trim(p.brand), 1, 1)) AS value,
+             COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p.id AS TEXT))) AS count
+      FROM ${initialsCandidates ? `(${initialsCandidates.idsSql}) ${PRODUCT_SEARCH_CANDIDATE_ALIAS} CROSS JOIN products p ON p.id = ${PRODUCT_SEARCH_CANDIDATE_ALIAS}.id` : 'products p'}
+      ${initialsJoins.join('\n')}
+      WHERE ${(initialsCandidates ? initialsCandidates.where : initialsWhere).join(' AND ')} AND trim(COALESCE(p.brand, '')) <> ''
+      GROUP BY value
+      ORDER BY value ASC`
+  const railInPage = Boolean(candidateRead?.cteSql && candidateRead.cteSql === initialsCandidates?.cteSql && Object.entries(initialsParams).every(([key, value]) => Object.is(params[key], value)))
+  const paginate = (withRail: boolean) => paginateProductFamilies<Record<string, unknown>>({
     db,
     selectColumns: selectColumnsSql,
     joinSql,
@@ -3215,8 +3217,9 @@ async function runPortalProductSearch(env: Env, query: Record<string, string>): 
     pageSize,
     // A candidate read ranks from the ids the search names and fetches the page's rows by key; the rows it returns are
     // still the ones the full WHERE (search term included) admits, so a family's non-matching rows stay out as before.
-    ...(candidateRead ? { candidateSql: candidateRead.idsSql, familyMemberBaseWhereSql: where.join(' AND '), seekPage: true, parentSeek: true } : {}),
-    // View + sort (see parsePortalBrowse). The default pair is byte-for-byte
+    ...(candidateRead ? { candidateSql: candidateRead.idsSql, candidateCteSql: candidateRead.cteSql, familyMemberBaseWhereSql: candidateRead.memberWhere.join(' AND ') } : {}),
+    // Every page ranks once and fetches its rows by key (the COUNT and the second walk of the catalogue are gone); same answer.
+    seekPage: true, parentSeek: true, pastEndTotal: true,    // View + sort (see parsePortalBrowse). The default pair is byte-for-byte
     // the order this endpoint always had; an explicit sort drops the relevance
     // and promoted keys so it is a real sort rather than a tiebreak.
     familyOrderSql: buildFamilyRelevanceOrderSql(browseOrder.tail, {
@@ -3231,7 +3234,10 @@ async function runPortalProductSearch(env: Env, query: Record<string, string>): 
     promotedRankSql: searchPromotedRankSql,
     familySortValueSql: browseOrder.groupSortSql ?? undefined,
     familyNumericSortSql: browseOrder.numericSortSql ?? undefined,
+    ...(withRail ? { railSql: railSelectSql } : {}),
   })
+  // A rail that cannot be answered inside the page statement never fails the page: the statement runs again without it and the rail is read on its own below.
+  const paged = railInPage ? await paginate(true).catch(() => paginate(false)) : await paginate(false)
   let items = paged.items
   let total = paged.total
 
@@ -3311,9 +3317,8 @@ async function runPortalProductSearch(env: Env, query: Record<string, string>): 
   // a second sequential await after attachPortalStockStatus for no reason.
   // Fan the two independent D1 round trips out together, same shape as
   // buildPortalCatalog's rail above.
-  const initialsFilters = buildPortalProductFilters({ ...query, initial: 'all' }, allowStockStateFilter, showOutOfStockProducts, stockRule)
-  const { where: initialsWhere, joins: initialsJoins, params: initialsParams } = initialsFilters
-  const initialsCandidates = portalCandidateRead(initialsFilters, initialsWhere)
+  // The rail came back with the page rows, or the page is empty under the very same WHERE the rail uses (no letter, promo or product filter), so no product can be under any letter.
+  const railFromPage = paged.rail ?? (railInPage && paged.total === 0 && !postFilterClauses.length && where.join(' AND ') === initialsWhere.join(' AND ') && joinSql === initialsJoins.join('\n') ? [] : undefined)
   // Counts name GROUPS, not rows -- a group renders as ONE card on the
   // storefront, so counting rows would promise more products under a letter
   // than the grid can possibly show. Matches buildPortalCatalog's rail above
@@ -3326,14 +3331,9 @@ async function runPortalProductSearch(env: Env, query: Record<string, string>): 
     withoutPortalStockFields((items || []) as Array<Record<string, unknown>>, showPrices),
     // See buildPortalCatalog's rail above for why this is wrapped in
     // Promise.resolve() before .catch().
-    Promise.resolve(db.prepare(`
-      SELECT upper(substr(trim(p.brand), 1, 1)) AS value,
-             COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p.id AS TEXT))) AS count
-      FROM ${initialsCandidates ? `(${initialsCandidates.idsSql}) ${PRODUCT_SEARCH_CANDIDATE_ALIAS} CROSS JOIN products p ON p.id = ${PRODUCT_SEARCH_CANDIDATE_ALIAS}.id` : 'products p'}
-      ${initialsJoins.join('\n')}
-      WHERE ${(initialsCandidates ? initialsCandidates.where : initialsWhere).join(' AND ')} AND trim(COALESCE(p.brand, '')) <> ''
-      GROUP BY value
-      ORDER BY value ASC
+    railFromPage ? Promise.resolve(railFromPage) : Promise.resolve(db.prepare(`
+      ${initialsCandidates?.cteSql ? `WITH ${initialsCandidates.cteSql}` : ''}
+      ${railSelectSql}
     `).all<{ value: string; count: number }>(initialsParams)).catch(() => [] as { value: string; count: number }[]),
     portalPromotionEdgeSeconds(env),
   ])

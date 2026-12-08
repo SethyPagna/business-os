@@ -591,6 +591,7 @@ const publicCatalogIconNames = new Set([
   'flame',
   'globe',
   'help-circle',
+  'list-checks',
   'medal',
   'moon',
   'search',

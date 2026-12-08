@@ -10,6 +10,17 @@ import { fileURLToPath } from 'node:url'
 const frontend = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const read = (relative: string) => fs.readFileSync(path.join(frontend, 'src/components/catalog', relative), 'utf8')
 const failures: string[] = []
+// From the opening "<tag" to the ">" that closes it: a ">" inside {...} (an arrow function, a comparison) does not count.
+const openingTag = (source: string, tagStart: string): string => {
+  const start = source.indexOf(tagStart)
+  let depth = 0
+  for (let at = start; at >= 0 && at < source.length; at += 1) {
+    if (source[at] === '{') depth += 1
+    else if (source[at] === '}') depth -= 1
+    else if (source[at] === '>' && depth === 0) return source.slice(start, at + 1)
+  }
+  return source.slice(Math.max(start, 0))
+}
 const check = (name: string, run: () => void) => {
   try {
     run()
@@ -61,6 +72,34 @@ check('About and the Assistant: the shop name, tagline, owner [[ ]] spans and re
 
 check('Contact menu: Latin account names and numbers are marked', () => {
   assert.match(read('PortalSocialRow.tsx'), /if \(latin\) return <span translate="no" lang="en" dir="ltr" className=\{`notranslate \$\{wrap\}`\}>/)
+})
+
+check('Theme button: its name is fresh text that changes with the state, not an attribute Google has rewritten', () => {
+  const dock = read('PortalDock.tsx')
+  const header = dock.slice(dock.indexOf('export function PortalHeaderControls'))
+  const button = header.slice(header.indexOf('const themeButton'), header.indexOf('return (', header.indexOf('const themeButton')))
+  assert.doesNotMatch(button, /aria-label=\{themeLabel\}/, 'a translated attribute is not re-translated after the button is re-mounted')
+  assert.match(button, /<span key=\{darkMode \? 'to-light' : 'to-dark'\} className="pointer-events-none absolute inset-0 overflow-hidden opacity-0">\{themeLabel\}<\/span>/, 'the name is a text node of the re-keyed span')
+  assert.doesNotMatch(button, /sr-only/, 'Google never translates a lone late text node in a 1 px clipped box (real run, 7 Dec 2026)')
+  const tag = openingTag(button, '<button')
+  assert.match(tag, /onClick=\{toggleTheme\}>$/, 'the cut is the whole opening tag of the button')
+  assert.doesNotMatch(tag, /key=/, 'the button itself is not re-mounted: a keyboard visitor keeps focus on it after a toggle')
+  assert.match(openingTag(button.replace('<button', '<button key={darkMode ? \'a\' : \'b\'}'), '<button'), /key=/, 'positive control: a key put back on the button is seen')
+})
+
+check('More menu: the Theme row translates label and value together (a half-translated "Thème Light" is wrong)', () => {
+  const dock = read('PortalDock.tsx')
+  const row = dock.slice(dock.lastIndexOf("label={copy('dockTheme'"), dock.lastIndexOf('onClick={() => { closeMenu(); toggleTheme() }}'))
+  assert.doesNotMatch(row, /notranslate|translate="no"/, 'the value follows the label')
+  assert.match(row, /<span key=\{darkMode \? 'dark' : 'light'\}>/, 'a state-driven value is re-mounted on every toggle so it is translated again')
+})
+
+check('Contact actions: the account name in the accessible name is marked, never an attribute Google translates', () => {
+  const dock = read('PortalDock.tsx')
+  const action = dock.slice(dock.indexOf('const action = (href'), dock.indexOf('return (', dock.indexOf('const action = (href') + 400))
+  assert.doesNotMatch(action, /aria-label=/, 'an aria-label with the account name gets translated ("Page d\'exemple Facebook")')
+  assert.match(action, /<span className="sr-only">[\s\S]*?<PortalSocialText text=\{accountName\}/)
+  assert.match(action, /const accountName = channel\.platform === 'phone' \? channel\.label : `\$\{channel\.platformName\} \$\{channel\.label\}`/, 'the phone line is "Call us: <number>", not "Call us: Call <number>"')
 })
 
 assert.deepEqual(failures, [], `no-translate markers:\n  ${failures.join('\n  ')}`)

@@ -16,6 +16,7 @@ const ALLOWED = {
   'lib/backup.ts': 12, // backup and restore run against the binding directly, outside any request budget
   'lib/maintenance.ts': 7, // the maintenance fence is read before the metered wrapper exists
   'lib/productWrites.ts': 7, // product write batches built on the binding
+  'lib/readBudgetCount.ts': 2, // the governor's own flush and zone read: they report their meta rows to the counter themselves, so they must not count through the wrapper
   'routes/backups.ts': 1,
   'routes/compat.ts': 1, // the health probe
   'routes/importJobs.ts': 1,
