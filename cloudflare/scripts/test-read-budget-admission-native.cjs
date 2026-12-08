@@ -39,7 +39,9 @@ const refusedBy = { green: () => null, amber: () => null, red: (c) => (c === 'H'
 
 const reds = []
 const check = (ok, message) => { if (!ok) reds.push(message) }
-const today = (world) => world.ctx.anchorDate
+// The governor's day is the UTC date of the Worker's clock; world.ctx.anchorDate is the Cambodia date (UTC+7), a different day for seven hours of every UTC day. D1's own clock
+// is the one the Worker shares, so the quota day is asked of it instead of building a calendar date from the Node clock.
+const today = async (world) => String((await world.db.prepare("SELECT date('now') AS d").first()).d)
 const governorFree = (stmts) => stmts.filter((s) => !/quota_usage/.test(s))
 
 async function call(world, method, url, { body, anon } = {}) {
@@ -58,7 +60,8 @@ async function call(world, method, url, { body, anon } = {}) {
 async function seed(world, readUsed, writtenUsed) {
   await world.db.prepare('DELETE FROM quota_usage WHERE resource IN (?, ?)').bind(...RESOURCES).run()
   const insert = world.db.prepare('INSERT INTO quota_usage (resource, window_key, used, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)')
-  await world.db.batch([insert.bind(RESOURCES[0], today(world), Math.round(readUsed)), insert.bind(RESOURCES[1], today(world), Math.round(writtenUsed))])
+  const day = await today(world)
+  await world.db.batch([insert.bind(RESOURCES[0], day, Math.round(readUsed)), insert.bind(RESOURCES[1], day, Math.round(writtenUsed))])
 }
 
 // A fresh isolate that has learned the mode and the seeded zone; returns false when the zone never showed.
@@ -76,7 +79,7 @@ async function startIsolate(world, mode, expectedZone) {
 // The Telegram alert's claim (lib/readBudgetAlert.ts): an isolate that has seen amber, red or black has claimed that zone for today in waitUntil, exactly once
 // however many isolates saw it; green claims nothing. The send itself is not reached here: the fixture has no Telegram settings, and no chat is ever called.
 async function checkAlertClaim(world, tag, zone) {
-  const count = async () => Number((await world.db.prepare('SELECT COUNT(*) AS n FROM quota_usage WHERE resource = ? AND window_key = ?').bind(`governor_alert_${zone}`, today(world)).first()).n)
+  const count = async () => Number((await world.db.prepare('SELECT COUNT(*) AS n FROM quota_usage WHERE resource = ? AND window_key = ?').bind(`governor_alert_${zone}`, await today(world)).first()).n)
   // No timers: each further request is the sync point (the previous request's waitUntil work has been given every chance to finish by the next answer). Green and
   // non-green alike get the same number of requests, so a claim that arrives late in green is caught the same way a late one in amber is awaited.
   let claimed = await count()
