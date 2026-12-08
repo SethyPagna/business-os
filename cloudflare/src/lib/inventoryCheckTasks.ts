@@ -127,7 +127,7 @@ const gapSql = (src: string): string => `SELECT k.product_id AS product_id, k.at
         WHERE x.product_id=k.product_id AND x.branch_id=@branchId AND x.updated_at<k.at AND ${finalCountSql('x', 'xs', '@org')} ORDER BY x.updated_at DESC LIMIT 1) AS l
     FROM (${takenSql(src)}) k WHERE NOT ${taskItemDoneSql('k', '@branchId', 'k.at', '@org')}`
 /** The closed tasks that rested on a taken-back count: the never-counted task items of each gap product at the branch (the 0285 prefix (P, B, NULL)), their task by key, in the exact window l < started_at <= at. */
-const restedSql = (src: string, state: string = `c.status='closed'`): string => `SELECT DISTINCT r.id AS id FROM (SELECT n.session_id AS id, n.product_id AS product_id FROM (${gapSql(src)}) g
+const restedSql = (src: string, state: string): string => `SELECT DISTINCT r.id AS id FROM (SELECT n.session_id AS id, n.product_id AS product_id FROM (${gapSql(src)}) g
       CROSS JOIN ${I} n INDEXED BY inventory_check_items_product_latest ON n.product_id=g.product_id AND n.branch_id=@branchId AND n.updated_at IS NULL
       CROSS JOIN ${S} c ON c.id=n.session_id
     WHERE c.organization_id IS @org AND ${kindOf('c')}='${TASK_MEMBERSHIP}' AND c.branch_id=@branchId AND ${state} AND c.started_at<=g.at AND (g.l IS NULL OR c.started_at>g.l) LIMIT -1) r
@@ -148,19 +148,18 @@ export function reopenParams(a: ReopenArgs): Record<string, unknown> {
  * No cap guard (a take-back is never refused) and no D1 call of its own. `src` is the SQL of the session whose counts were taken back ('@src', or the Set session's lookup).
  */
 export function reopenTaskStatements(src = '@src'): { statements: Array<{ sql: string }>; reopenedAt: number; waitingReopenedAt: number } {
-  return { reopenedAt: 1, waitingReopenedAt: 3, statements: [
+  return { reopenedAt: 1, waitingReopenedAt: 2, statements: [
+    // ONE walk of the taken-back counts finds both kinds of task (closed by the old rule, and waiting for approval); the events say which.
     { sql: `${EV}
-      SELECT t.id,NULL,@actorId,@actorName,'resume',@key||'-task-reopened-'||t.id,@hash,json_object('status','closed','revision',t.revision),
-        json_object('status','open','revision',t.revision+1,'reopened',1,'cause',@cause,'by',${src}),json_object('sessionRevision',t.revision+1),@now
-      FROM (${restedSql(src)}) r CROSS JOIN ${S} t ON t.id=r.id WHERE ${autoClosedSql('t')}` },
+      SELECT t.id,NULL,@actorId,@actorName,'resume',@key||'-task-reopened-'||t.id,@hash,json_object('status',t.status,'revision',t.revision),
+        CASE WHEN t.status='closed' THEN json_object('status','open','revision',t.revision+1,'reopened',1,'cause',@cause,'by',${src})
+          ELSE json_object('status','open','revision',t.revision+1,'reopened',1,'cause',@cause,'by',${src},'waiting',0) END,json_object('sessionRevision',t.revision+1),@now
+      FROM (${restedSql(src, `(c.status='closed' OR (c.status='open' AND c.approval_state='waiting'))`)}) r CROSS JOIN ${S} t ON t.id=r.id
+      WHERE (t.status='closed' AND ${autoClosedSql('t')}) OR (t.status='open' AND t.approval_state='waiting') ORDER BY t.status<>'closed'` },
     { sql: `UPDATE inventory_check_sessions SET status='open',revision=revision+1,updated_at=@now,closed_at=NULL
       WHERE id IN (SELECT e.session_id FROM inventory_check_events e CROSS JOIN ${S} k ON k.id=e.session_id WHERE e.actor_id=@actorId AND e.request_id>=@roFrom AND e.request_id<@roTo
         AND e.request_hash=@hash AND e.action='resume' AND e.created_at=@now AND k.organization_id IS @org AND k.branch_id=@branchId AND ${kindOf('k')}='${TASK_MEMBERSHIP}') AND status='closed' RETURNING id` },
     // A task that WAITS for approval returns to plain open when a count it rested on is taken back (same window); an approved (closed) task is never reopened: a person decided.
-    { sql: `${EV}
-      SELECT t.id,NULL,@actorId,@actorName,'resume',@key||'-task-reopened-'||t.id,@hash,json_object('status','open','revision',t.revision),
-        json_object('status','open','revision',t.revision+1,'reopened',1,'cause',@cause,'by',${src},'waiting',0),json_object('sessionRevision',t.revision+1),@now
-      FROM (${restedSql(src, `c.status='open' AND c.approval_state='waiting'`)}) r CROSS JOIN ${S} t ON t.id=r.id WHERE t.status='open' AND t.approval_state='waiting'` },
     { sql: `UPDATE inventory_check_sessions SET approval_state=NULL,waiting_at=NULL,revision=revision+1,updated_at=@now
       WHERE id IN (SELECT e.session_id FROM inventory_check_events e CROSS JOIN ${S} k ON k.id=e.session_id WHERE e.actor_id=@actorId AND e.request_id>=@roFrom AND e.request_id<@roTo
         AND e.request_hash=@hash AND e.action='resume' AND e.created_at=@now AND k.organization_id IS @org AND k.branch_id=@branchId AND ${kindOf('k')}='${TASK_MEMBERSHIP}') AND status='open' AND approval_state='waiting' RETURNING id` },
