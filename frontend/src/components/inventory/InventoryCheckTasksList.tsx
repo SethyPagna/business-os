@@ -127,6 +127,7 @@ export default function InventoryCheckTasksList({ board, t, canWork, busy, onOpe
               <ProgressRing figure={false} progress={{ total: task.total, done: task.done, issue: 0, unstarted: Math.max(0, task.total - task.done) }} t={t} />
               <span data-task-progress-full className="xl:hidden">{progress}{task.removed > 0 ? ` · ${removedText(t, task.removed)}` : ''}</span>
               <span data-task-progress-compact aria-hidden="true" className="hidden tabular-nums xl:inline">{task.done}/{task.total}</span>
+              {task.removed > 0 ? <span data-task-removed-compact role="img" aria-label={removedText(t, task.removed)} title={removedText(t, task.removed)} className="hidden shrink-0 tabular-nums text-amber-800 xl:inline dark:text-amber-200">−{task.removed}</span> : null}
             </span>
             {task.picked_up_by ? <span data-task-picker className={`min-w-0 xl:w-40 xl:shrink-0 xl:truncate ${task.mine ? 'font-semibold text-emerald-700 dark:text-emerald-300' : ''}`}>{pickerText(t, task.picked_up_by)}</span> : <span aria-hidden="true" className="hidden xl:block xl:w-40 xl:shrink-0" />}
             {task.status === 'closed' && task.closed_at

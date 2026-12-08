@@ -14,7 +14,7 @@ const reset = () => { forgetDeviceDrafts(); world.calls.length = 0; world.notice
 for (const language of ['en', 'km'] as const) {
   const words = pack(language)
   world.language = language
-  reset(); world.board = [task('t1', { total: 4, done: 0, title: 'Shelf A' }), task('t4', { total: 4, done: 4 }), task('t6', { status: 'closed', done: 4, closed_at: '2026-11-18T09:00:00.000Z', at_close: true })]
+  reset(); world.board = [task('t1', { total: 4, done: 0, title: 'Shelf A' }), task('t4', { total: 4, done: 4 }), task('t6', { status: 'closed', done: 4, closed_at: '2026-11-18T09:00:00.000Z', at_close: true }), task('t7', { total: 5, done: 2, removed: 3 })]
   world.taskProducts.set('t1', [1, 2, 3, 4])
   open('tasks')
   const surface = await world.mount()
@@ -32,6 +32,17 @@ for (const language of ['en', 'km'] as const) {
   const closedCell = taskRowOf(surface, 't6').textContent
   assert.ok(closedCell.includes(`${words.shift_status_closed} 18/11/2026`) && /18\/11(\/2026)? 16:00/.test(closedCell), `${language}: a closed row carries the closed day and the closed date-time (one is hidden by width)`)
   assert.equal(occurrences(taskRowOf(surface, 't6').textContent, '4/4'), 2, `${language}: and once in the sentence, once in the xl figure on a closed row`)
+  // At xl the figure is bare, so the two meanings it would hide stay visible: a closed row keeps its Closed chip (the figure is "at close"), and removed products show as a compact minus figure named in full.
+  const closedChip = surface.find(node => node.getAttribute('data-session-status') === 'closed' && taskRowOf(surface, 't6').contains(node), 'closed chip')
+  assert.equal(closedChip.textContent.trim(), words.shift_status_closed, `${language}: a closed row says Closed in its chip`)
+  assert.ok(!String(closedChip.getAttribute('class')).includes('hidden'), `${language}: and the chip is not hidden at any width`)
+  const removedWords = words.inventory_check_task_removed.replace('{count}', '3')
+  const removedCompact = surface.find(node => node.getAttribute('data-task-removed-compact') !== null, 'compact removed figure')
+  assert.equal(removedCompact.textContent, '−3', `${language}: the compact figure is a minus and the count`)
+  assert.equal(removedCompact.getAttribute('title'), removedWords, `${language}: its title is the full words`)
+  assert.equal(removedCompact.getAttribute('aria-label'), removedWords, `${language}: its accessible name is the full words`)
+  assert.ok(String(removedCompact.getAttribute('class')).includes('hidden xl:inline') || /\bhidden\b[^"]*\bxl:inline\b/.test(String(removedCompact.getAttribute('class'))), `${language}: it shows from xl only (the sentence carries it below)`)
+  assert.equal(surface.findAll(node => node.getAttribute('data-task-removed-compact') !== null).length, 1, `${language}: only the row with removed products has one`)
   assert.equal(occurrences(taskRowOf(surface, 't4').textContent, '4/4'), 1, `${language}: "All counted" is not followed by the figure again (only the xl figure carries it)`)
   const ring = first.querySelectorAll('svg')[0]
   assert.ok(ring, `${language}: the ring is drawn`)
