@@ -13,7 +13,7 @@
 //  * like with like: two worlds started from the same seed, one with a day seeded at 10 per cent and one at 96 per cent, run the same sequence of a stock
 //    receiving and a sale; the k-th request of one is compared with the k-th of the other (status, rows written, rows read, calls, statements);
 //  * Paid never refuses, however full the day looks; switch off sends no header and refuses nothing.
-// Mutants (GOVERNOR_MUTANT=<name>, each must be RED): shadow_refuses, sale_refused, receiving_refused, paid_refuses.
+// Mutants (GOVERNOR_MUTANT=<name>, each must be RED): shadow_refuses, sale_refused, receiving_refused, alert_never (matrix-shadow), paid_refuses.
 // Run (from cloudflare/): RUNNER_TEMP=<scratch> node scripts/test-read-budget-admission-native.cjs
 const { bootWorld, ORIGIN } = require('./read-budget/world.cjs')
 const { writeShapes } = require('./read-budget/writes.cjs')
@@ -22,6 +22,7 @@ const MUTANTS = {
   shadow_refuses: [{ name: 'shadow-refuses', file: 'src/lib/readBudgetAdmission.ts', from: "mode === 'on' && plan.governorEnforces", to: 'plan.governorEnforces' }],
   sale_refused: [{ name: 'sale-refused', file: 'src/lib/readBudgetRoutes.ts', from: "...group('sales', ['POST', 'GET /:id/amendments'", to: "...group('sales', ['GET /:id/amendments'" }],
   receiving_refused: [{ name: 'receiving-refused', file: 'src/lib/readBudgetRoutes.ts', from: "'POST /sessions', 'POST /fast-stock-in/commit', ", to: "'POST /sessions', " }],
+  alert_never: [{ name: 'alert-never', file: 'src/lib/readBudgetAdmission.ts', from: 'if (!governorAlerter.due(reading) ||', to: 'if (true || !governorAlerter.due(reading) ||' }],
   paid_refuses: [{ name: 'paid-refuses', file: 'src/lib/planTier.ts', from: 'governorEnforces: false,', to: 'governorEnforces: true,' }],
 }
 // GOVERNOR_PHASES=matrix-shadow,matrix-on,observe,writes,paid (default all): one phase per lock hold keeps each run under the helper's 580 s.
@@ -72,10 +73,20 @@ async function startIsolate(world, mode, expectedZone) {
   return false
 }
 
+// The Telegram alert's claim (lib/readBudgetAlert.ts): an isolate that has seen amber, red or black has claimed that zone for today in waitUntil, exactly once
+// however many isolates saw it; green claims nothing. The send itself is not reached here: the fixture has no Telegram settings, and no chat is ever called.
+async function checkAlertClaim(world, tag, zone) {
+  const count = async () => Number((await world.db.prepare('SELECT COUNT(*) AS n FROM quota_usage WHERE resource = ? AND window_key = ?').bind(`governor_alert_${zone}`, today()).first()).n)
+  let claimed = await count()
+  for (let i = 0; i < 20 && claimed < 1 && zone !== 'green'; i += 1) { await new Promise((resolve) => setTimeout(resolve, 100)); claimed = await count() }
+  check(claimed === (zone === 'green' ? 0 : 1), `${tag}: ${claimed} alert claims for zone ${zone} today`)
+}
+
 async function matrix(world, mode, axis, [label, percent, zone]) {
   const tag = `${mode} ${axis} ${label}%`
   await seed(world, axis === 'read' ? (READ_LIMIT * percent) / 100 : 0, axis === 'written' ? (WRITE_LIMIT * percent) / 100 : 0)
   if (!(await startIsolate(world, mode, zone))) { check(false, `${tag}: the isolate never showed zone ${zone}`); return }
+  await checkAlertClaim(world, tag, zone)
   for (const [cls, url] of PROBES) {
     // A heavy report reads enough rows to move the day itself: each starts from its own seed and a fresh isolate.
     if (cls === 'H') {
