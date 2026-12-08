@@ -27,21 +27,23 @@ export function savedStockReasonOptions(result: unknown, type: string): SavedSto
     : [])
 }
 
-export function useSavedStockReasonCatalog(type = 'adjust'): { reasons: SavedStockReason[]; reload: () => void } {
+// enabled=false sends nothing: the Worker refuses this read for a user without Inventory view.
+export function useSavedStockReasonCatalog(type = 'adjust', enabled = true): { reasons: SavedStockReason[]; reload: () => void } {
   const [reasons, setReasons] = useState<SavedStockReason[]>([])
   // Bumped by reload() after the reasons manager closes, so the options re-read.
   const [generation, setGeneration] = useState(0)
   useEffect(() => {
+    if (!enabled) { setReasons([]); return undefined }
     let cancelled = false
     getInventoryReasons()
       .then((result) => { if (!cancelled) setReasons(savedStockReasonOptions(result, type)) })
       .catch(() => { if (!cancelled) setReasons([]) })
     return () => { cancelled = true }
-  }, [type, generation])
+  }, [type, generation, enabled])
   const reload = useCallback(() => setGeneration((current) => current + 1), [])
   return { reasons, reload }
 }
 
-export function useSavedStockReasons(type = 'adjust'): SavedStockReason[] {
-  return useSavedStockReasonCatalog(type).reasons
+export function useSavedStockReasons(type = 'adjust', enabled = true): SavedStockReason[] {
+  return useSavedStockReasonCatalog(type, enabled).reasons
 }
