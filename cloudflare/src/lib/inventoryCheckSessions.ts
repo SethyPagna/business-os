@@ -2,7 +2,7 @@ import type { D1Compat } from './db'
 import type { SessionUser } from './auth'
 import { resolveLowStockConfig, type LowStockConfig } from './lowStockSettings'
 import { canApproveInventoryCounts, canApproveInventoryCountTasks, canIssueInventoryCountTasks, canWorkInventoryCountTasks, getInventoryCheckAccess, projectInventoryCheckProduct, validateInventoryCheckQuery } from './inventoryCheckAccess'
-import { autoCloseParams, autoCloseTaskStatements, CHECKABLE_SQL, closedTaskIds, closePickupsStatements, kindOf, OPEN_PICKUP_SQL, OPEN_TASK_COUNT_SQL, PICKUP_MEMBERSHIP, reopenParams, reopenTaskStatements, readTaskLeftToCount, reopenedTaskIds, TASK_COUNTABLE_SQL, taskItemCountableSql, taskLeftSql, TASK_MEMBERSHIP, taskCloseEventSql, taskOf, tasksCountedBy } from './inventoryCheckTasks'
+import { autoCloseParams, autoCloseTaskStatements, CHECKABLE_SQL, closedTaskIds, closePickupsStatements, kindOf, OPEN_PICKUP_SQL, OPEN_TASK_COUNT_SQL, PICKUP_MEMBERSHIP, reopenParams, reopenTaskStatements, readTaskLeftToCount, reopenedTaskIds, TASK_COUNTABLE_SQL, taskItemCountableSql, taskLeftSql, TASK_MEMBERSHIP, taskCloseEventSql, taskOf, tasksCountedBy, taskCountedByActorSql } from './inventoryCheckTasks'
 import { buildInventoryCheckStockQuery, readInventoryCheckStock, resetInventoryCheckStockSchemaMemo, type InventoryCheckStockRow } from './inventoryCheckStock'
 import { buildInventoryCheckProductMembershipQuery } from './inventoryCheckProducts'
 import { hasPermission, isAdminControlUser } from './permissions'
@@ -1118,10 +1118,15 @@ export async function patchInventoryCheckSession(db: D1Compat, principal: Invent
   // Resuming a count session takes its counts back (a task, a pickup and a submission were refused above): the tasks that rested on them reopen in this batch.
   const reopening = action === 'resume' ? reopenPart(actor, { src: id, branchId: session.branch_id, key, hash, now }) : null
   // The same refusal inside the write: a close that races the last count must not close a task that has just become complete (the person cannot approve it).
-  const notWaiting = taskClose && !waitingClose && !canApproveInventoryCountTasks(actor)
+  // An approver is barred by the own-count rule when they counted the task and another approver exists; the other approver is not known here, so the write refuses any approver who counted it (a sole approver retries and passes the pre-read).
+  const notWaiting = taskClose && !waitingClose
+  const stillOpen = `EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@id AND organization_id IS @org AND approval_state IS NULL AND (${taskLeftSql('inventory_check_sessions')}
+      OR NOT EXISTS(SELECT 1 FROM inventory_check_items cn WHERE cn.session_id=@id AND ${taskItemCountableSql('cn')})))`
+  const notWaitingGuard = !notWaiting ? null : canApproveInventoryCountTasks(actor)
+    ? guard(`(${stillOpen} OR NOT EXISTS(SELECT 1 FROM inventory_check_sessions t WHERE t.id=@id AND ${taskCountedByActorSql('t')}))`, 'inventory_check_task_waiting', { id, org: actor.organization_id, actor: actor.id })
+    : guard(stillOpen, 'inventory_check_task_waiting', { id, org: actor.organization_id })
   const statements: Statement[] = [sessionGuard(actor, session, expected, action === 'close' ? 'open' : 'closed'),
-    ...(notWaiting ? [guard(`EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@id AND organization_id IS @org AND approval_state IS NULL AND (${taskLeftSql('inventory_check_sessions')}
-      OR NOT EXISTS(SELECT 1 FROM inventory_check_items cn WHERE cn.session_id=@id AND ${taskItemCountableSql('cn')})))`, 'inventory_check_task_waiting', { id, org: actor.organization_id })] : []),
+    ...(notWaitingGuard ? [notWaitingGuard] : []),
     { sql: `UPDATE inventory_check_sessions SET status=@status,revision=revision+1,updated_at=@now,closed_at=@closed,approval_state=CASE WHEN @status='closed' THEN NULL ELSE approval_state END,waiting_at=CASE WHEN @status='closed' THEN NULL ELSE waiting_at END WHERE id=@id AND revision=@expected`, params },
     guard('changes()=1', 'inventory_check_conflict', {}),
     taskClosedFigures(actor, eventStatement(actor, { sessionId: id, action, key, hash, before: { status: session.status, revision: session.revision }, after: { status, revision: expected+1, ...(waitingClose ? { waitingClosed: 1 } : {}) }, result: { sessionRevision: expected+1 }, now }), action === 'close' && membershipOf(session) === TASK_MEMBERSHIP),

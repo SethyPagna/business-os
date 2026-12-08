@@ -83,10 +83,10 @@ check('P2.5: the board is read through ONE version call, and GET /tasks answers 
   assert.ok(reader.includes('[icTasksNamespace(branchId), \'products\']'), 'keyed on the branch board and products')
   assert.equal(reader.includes('inventoryChecksVersion('), false, 'not on the count version')
   assert.ok(reader.includes('order=3') && reader.includes('`ict2:${version}:${productsVersion}:${closedPage}`'), 'a new entry URL and key (ict2, per closed page): no entry of the old row shape is read')
-  assert.ok(reader.includes('return { ...board, pageSize: taskLimits.tasksClosedShown, version }'))
+  assert.ok(reader.includes('return { ...board, pageSize: taskLimits.tasksClosedShown, version, productsVersion }'))
   const tasks = handlers.find((h) => h.method === 'get' && h.path === '/tasks').text
   assert.equal(tasks.includes('inventoryChecksVersion('), false, 'GET /tasks reads no version of its own')
-  assert.ok(tasks.includes('const { rows, more, pageSize, version } = await readTaskBoard(c, branchId, closedPage)') && tasks.includes('c.json({ branchId, version, items'))
+  assert.ok(tasks.includes('const { rows, more, pageSize, version, productsVersion } = await readTaskBoard(c, branchId, closedPage)') && tasks.includes('c.json({ branchId, version, items'))
 })
 
 check('P2.6: the list of one task does not key on the count version; the check state, the day and the grouping still do', () => {
