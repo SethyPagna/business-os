@@ -686,8 +686,8 @@ export async function pageFamiliesByKeys<T = Record<string, unknown>>(opts: Fami
 
 // ---- Typed search order in JS (read switch products_typed_order_js) ----------------------------------------------------------------------------------------------------
 //
-// A till's typed search sends up to 1,500 ranked ids. The seek-page statement groups every listed id into families in SQL (GROUP BY, COUNT(*) OVER (), ORDER BY: about 9 rows read per listed id) and
-// then walks the whole id list three times to pick the page's member rows. The order of such a read is  match_tier ASC, family_promoted DESC, match_rank ASC, <sort tail>, family_root_id  and
+// A till's typed search sends up to 1,500 ranked ids, any shorter list too. With the switch OFF, 300 ids or more run the seek-page statement, which groups every listed id into families in SQL (GROUP BY,
+// COUNT(*) OVER (), ORDER BY: about 9 rows read per listed id) and then walks the whole id list three times to pick the page's member rows; a shorter list runs the count-and-page batch. The order of such a read is  match_tier ASC, family_promoted DESC, match_rank ASC, <sort tail>, family_root_id  and
 // match_rank is the id's position in the list's deduplicated CSV (parseRankedIds), so MIN(match_rank) is unique per family: (tier, promoted, rank) is already a total order and the tail never
 // decides. So: ONE lean read of the matched rows driven by the list (family key, tier, promoted, rank), the families grouped and ordered here, then only the page's families read by key.
 
@@ -716,10 +716,10 @@ export function orderRankedIdFamilies(rows: readonly RankedIdFamilyRow[]): strin
 /** The family order paginateRankedIdFamilies reproduces. A read whose order does not start with exactly these keys never takes that path. */
 export const TYPED_ORDER_PREFIX = 'match_tier ASC, family_promoted DESC, match_rank ASC'
 
-/** Whether a read may take the typed-order path: a ranked-id hydrate on the seek-page path (300 ids or more: shorter lists keep the one-batch statements, which are faster for them), not a restricted
+/** Whether a read may take the typed-order path: a ranked-id hydrate of any length (measured: the lean read costs the same as the one-batch statements at 1 to 2 ids and less from 10 ids up), not a restricted
  * read (Inventory Check keeps the ranked scope), not an image-only or by-id read, and an order that starts with exactly TYPED_ORDER_PREFIX. */
-export function typedOrderEligible(read: { restricted: boolean; seekPageRead: boolean; rankedIdCount: number; imageOnly: boolean; byId: boolean; orderSql: string }): boolean {
-  return !read.restricted && read.seekPageRead && read.rankedIdCount > 0 && !read.imageOnly && !read.byId && read.orderSql.startsWith(TYPED_ORDER_PREFIX)
+export function typedOrderEligible(read: { restricted: boolean; rankedIdCount: number; imageOnly: boolean; byId: boolean; orderSql: string }): boolean {
+  return !read.restricted && read.rankedIdCount > 0 && !read.imageOnly && !read.byId && read.orderSql.startsWith(TYPED_ORDER_PREFIX)
 }
 
 /** The driven read's WHERE: the term that lists the ids replaced by 1 = 1. Not exactly one such term means the read is not the shape the driving join is exact for: undefined, and the statement it always ran is used. */

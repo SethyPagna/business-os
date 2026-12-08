@@ -1139,9 +1139,9 @@ async function searchProductsPayload(env: Env, query: Record<string, string>, op
   const grouped = options.grouping ? groupingPlan(options.grouping.by, Object.hasOwn(params, 'branchId'), 'p') : undefined
   if (options.grouping) params.checkOrg = options.grouping.checkOrg
   // The keyed page fetch pays for itself on catalogue-wide reads and on long ranked-id lists. A by-id read or a short
-  // ranked-id hydration (the till's per-keystroke lookup) is already tiny, and the extra CTEs cost it 4-8 ms of SQL
-  // time (lab medians: 8 ids 2 -> 7 ms, 60 ids 4 -> 9 ms, 300 ids 13 vs 16 ms, 1,500 ids 130 vs 120 ms), so it keeps
-  // the default statements below SEEK_PAGE_MIN_RANKED_IDS.
+  // ranked-id hydration is already tiny, and the extra CTEs cost it 4-8 ms of SQL time (lab medians: 8 ids 2 -> 7 ms,
+  // 60 ids 4 -> 9 ms, 300 ids 13 vs 16 ms, 1,500 ids 130 vs 120 ms), so with products_typed_order_js OFF it keeps
+  // the default statements below SEEK_PAGE_MIN_RANKED_IDS. With it ON a typed list of any length takes the lean read below.
   const rankedIdCount = parseRankedIds(query.rankIds, query.rankTiers)?.ids.length ?? 0
   const seekPageRead = !Object.hasOwn(params, 'byId0') && (rankedIdCount === 0 || rankedIdCount >= SEEK_PAGE_MIN_RANKED_IDS)
   const promotedRankSql = options.imageOnly || grouped ? undefined : `CASE WHEN ${productPromotedSql(promotionRules, params)} THEN 1 ELSE 0 END`
@@ -1243,12 +1243,16 @@ async function searchProductsPayload(env: Env, query: Record<string, string>, op
   }
   // catalog_ranked_scope: the ranking of the page's WINDOW comes from the shared cache (one ranking serves every page of the window and both pages that read this scope), and
   // only the page's rows are read, by key. The same families, order, rows and total as the seek-page statement; a read that is not a seek-page read keeps its own path.
-  // products_typed_order_js: a typed ranked-id read (the till's keystroke, 300 ids or more) orders its families in the Worker (paginateRankedIdFamilies); every other read, and any read whose
+  // products_typed_order_js: a typed ranked-id read (the till's keystroke, any length) orders its families in the Worker (paginateRankedIdFamilies); every other read, and any read whose
   // order is not the one that function proves, keeps the statement it always ran. A restricted read (Inventory Check) keeps the ranked scope.
-  const typedOrderRead = rankedIdDriver && typedOrderEligible({ restricted: Boolean(options.ranked), seekPageRead, rankedIdCount, imageOnly: Boolean(options.imageOnly), byId: Object.hasOwn(params, 'byId0'), orderSql: effectiveFamilyOrderSql })
+  const typedOrderRead = rankedIdDriver && typedOrderEligible({ restricted: Boolean(options.ranked), rankedIdCount, imageOnly: Boolean(options.imageOnly), byId: Object.hasOwn(params, 'byId0'), orderSql: effectiveFamilyOrderSql })
     ? typedOrderDrivenRead(where, rankedIdDriver) : undefined
   const typedOrdered = typedOrderRead && await readSwitch(env, 'products_typed_order_js')
-    ? await paginateRankedIdFamilies<Record<string, unknown>>(familyOptions, typedOrderRead) : null
+    ? await paginateRankedIdFamilies<Record<string, unknown>>(familyOptions, typedOrderRead).catch((error: unknown) => {
+      // A failed lean read must not stop the till: null runs the statement the read always ran. Logged without ids.
+      console.error('[products] typed order read failed, using the default statement', { ids: rankedIdCount, error: error instanceof Error ? `${error.name}: ${error.message.slice(0, 200)}` : 'non-error throw' })
+      return null
+    }) : null
   if (grouped && !(options.ranked && seekPageRead)) throw new Error('a grouped read needs the ranked scope and the keyed page read')
   const paged: { items: Array<Record<string, unknown>>; total: number; totalPages: number; groups?: FamilyGroupTotals[] } = typedOrdered ?? (options.ranked && seekPageRead
     ? await paginateRankedFamilies(familyOptions, options.ranked)

@@ -148,7 +148,7 @@ export function parseRankedIds(rawIds: unknown, rawTiers?: unknown): RankedIds |
 function rankedIdCsvMemberWhereSql(csvParam: string, catalogOnly: boolean): string {
   const csv = `@${csvParam}`
   const visible = catalogOnly ? catalogProductSql('p', false) : stockVisibleProductSql('p', false)
-  return `${visible} AND (instr(${csv}, ',' || p.id || ',') > 0 OR (p.parent_id IS NOT NULL AND instr(${csv}, ',' || p.parent_id || ',') > 0) OR EXISTS (SELECT 1 FROM products listed WHERE listed.parent_id = p.id AND instr(${csv}, ',' || listed.id || ',') > 0))`
+  return `${visible} AND (instr(${csv}, ',' || p.id || ',') > 0 OR (p.parent_id IS NOT NULL AND instr(${csv}, ',' || p.parent_id || ',') > 0) OR EXISTS (SELECT 1 FROM products listed INDEXED BY idx_products_parent_pg WHERE listed.parent_id = p.id AND instr(${csv}, ',' || listed.id || ',') > 0))`
 }
 
 function buildRankedIdSearchQuery(ranked: RankedIds, params: Record<string, unknown>, prefix: string, titleOnly: boolean, catalogOnly = false): ProductSearchQuery {
