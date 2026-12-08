@@ -41,6 +41,7 @@ for (const language of ['en', 'km'] as const) {
   assert.equal(removedCompact.textContent, '−3', `${language}: the compact figure is a minus and the count`)
   assert.equal(removedCompact.getAttribute('title'), removedWords, `${language}: its title is the full words`)
   assert.equal(removedCompact.getAttribute('aria-label'), removedWords, `${language}: its accessible name is the full words`)
+  assert.equal(removedCompact.getAttribute('aria-hidden'), 'true', `${language}: it is hidden from screen readers (the group label already says it)`)
   assert.ok(String(removedCompact.getAttribute('class')).includes('hidden xl:inline') || /\bhidden\b[^"]*\bxl:inline\b/.test(String(removedCompact.getAttribute('class'))), `${language}: it shows from xl only (the sentence carries it below)`)
   assert.equal(surface.findAll(node => node.getAttribute('data-task-removed-compact') !== null).length, 1, `${language}: only the row with removed products has one`)
   assert.equal(occurrences(taskRowOf(surface, 't4').textContent, '4/4'), 1, `${language}: "All counted" is not followed by the figure again (only the xl figure carries it)`)

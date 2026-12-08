@@ -75,4 +75,15 @@ assert.match(supplierModal, /const canViewInventory = effectivePermissions\(user
 assert.match(supplierModal, /loadSupplierReturnInventory\(branchId, canViewInventory\)/, 'the modal passes the right to the loader')
 assert.match(supplierModal, /\}, \[branchId, canViewInventory\]\)/, 'the load re-runs when the right changes')
 
+const emptyListLine = /filteredProducts\.length === 0 \? \(\n\s+<div [^>]*>\{(.*?)\}<\/div>\n\s+\) : \(/.exec(supplierModal)?.[1] ?? ''
+assert.ok(emptyListLine, 'the empty product list line is found')
+function emptyListText(canViewInventory: boolean): string {
+  const tr = (key: string, fallback: string) => `${key}|${fallback}`
+  return new Function('canViewInventory', 'tr', `return (${emptyListLine})`)(canViewInventory, tr) as string
+}
+assert.equal(emptyListText(false), 'supplier_return_needs_inventory_view|You need Inventory view to pick products.', 'no Inventory view: the list says why it is empty')
+assert.ok(!emptyListText(false).includes('no_data'), 'no Inventory view: "No data" is not shown')
+assert.equal(emptyListText(true), 'no_data|No data', 'Inventory view: the empty list still says No data')
+assert.ok(!emptyListText(true).includes('needs_inventory_view'), 'Inventory view: the permission line is not shown')
+
 console.log('inventoryReadsNeedInventoryView.test.ts passed')
