@@ -1530,6 +1530,7 @@ function ProductsFullEditor() {
   // kernels, so they gate on the SAME action the Branches-page adjust and
   // fast stock-in check -- not on products:add.
   const canAdjustInventoryStock = can('inventory', 'adjust')
+  const canViewInventory = can('inventory', 'view')
   // The Worker gates PUT /api/inventory/reasons on the same action.
   const canEditStockReasons = can('inventory', 'edit_reasons')
   const { syncChannel } = useProductsSync()
@@ -3916,7 +3917,7 @@ function ProductsFullEditor() {
     const uncovered = foldedTagged ? ids.filter((id) => !foldedTagged.ids.has(id)) : ids
     const wanted = new Set(ids)
     const foldedRows = folded.filter((row) => wanted.has(String(row.product_id)))
-    if (!uncovered.length) { setTaggedLots(foldedRows); return }
+    if (!uncovered.length || !canViewInventory) { setTaggedLots(foldedRows); return }
     let cancelled = false
     getTaggedLots(uncovered)
       .then((response) => { if (!cancelled) setTaggedLots([...foldedRows, ...(Array.isArray(response?.items) ? response.items : [])]) })
@@ -3934,7 +3935,7 @@ function ProductsFullEditor() {
         notify(describeTaggedLotsLoadFailure(error, tr), 'error')
       })
     return () => { cancelled = true }
-  }, [foldedTagged, notify, tr, visibleIdsSignature])
+  }, [canViewInventory, foldedTagged, notify, tr, visibleIdsSignature])
   const taggedLotsByProduct = useMemo(() => {
     const map = new Map<string, TaggedStockRow[]>()
     for (const row of taggedLots) {

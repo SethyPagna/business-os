@@ -243,6 +243,25 @@ for (const viewport of VIEWPORTS) {
       expect(await page.evaluate(() => window.history.length), 'no extra history entry').toBe(lengthOpen)
     })
 
+    test('a visitor who left before the page\'s own Back ran and returns from the back-forward cache gets their next Back', async ({ page }) => {
+      // CATCHES: ownBackPendingRef staying set across a back-forward-cache restore, so one later same-page Back is swallowed and the chosen section is written back over it.
+      await page.addInitScript(() => {
+        const real = window.history.back.bind(window.history)
+        const w = window as unknown as { __realBack: () => void }
+        w.__realBack = real
+        window.history.back = () => undefined
+      })
+      await openStorefront(page, viewport)
+      await item(page, 'about').click()
+      await openList(page, 'my-list')
+      await item(page, 'faq').click()
+      await page.waitForTimeout(900)
+      await expect(page).toHaveURL(/#faq$/)
+      await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })))
+      await page.evaluate(() => (window as unknown as { __realBack: () => void }).__realBack())
+      await expect.poll(() => page.url(), 'the visitor\'s Back is not swallowed').not.toMatch(/#faq$/)
+    })
+
     test('after a list is closed by a section link, the browser Back button within 2 seconds goes back one real step', async ({ page }) => {
       // CATCHES: a fix for the late Back that is tied to elapsed time instead of to the Back the page itself issued, so the visitor's own Back is undone.
       await openStorefront(page, viewport)

@@ -317,7 +317,8 @@ export function buildPortalContactEntries(input: {
   const instagramMessages = collect(['instagram'], (input.contact ?? []).filter((group) => group.platform === 'instagram').flatMap(fromGroup))
   const channels: PortalContactChannel[] = []
   for (const pair of PANEL_PAIRS) {
-    const pages = pair.page === 'instagram' ? socialInstagram : accounts.filter((entry) => entry.platform === pair.page)
+    const pages = (pair.page === 'instagram' ? socialInstagram : accounts.filter((entry) => entry.platform === pair.page))
+      .filter((entry) => safeContactHref(entry.href))
     const unmatched = pair.chat === 'instagram' ? [...instagramMessages] : chat.filter((entry) => entry.platform === pair.chat)
     const rows: Array<{ page?: PortalContactEntry; message?: PortalContactEntry }> = pages.map((page) => {
       const at = unmatched.findIndex((candidate) => accountStem(candidate) === accountStem(page))

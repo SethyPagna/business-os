@@ -23,6 +23,7 @@ import { getPortalConfig } from '../../api/portalPublicTransport.ts'
 import { requestPasswordResetAdminApproval } from '../../api/authTransport.ts'
 import NewPasswordFields from './password/NewPasswordFields.tsx'
 import { takePasswordRecoveryAfterSignOut } from './passwordRecoveryHandoff.ts'
+import { translateOr } from '../../utils/translationFallback.ts'
 import { startDeviceApprovalWait, type DeviceWaitStatus } from './deviceApprovalWait.ts'
 import { finishActorOauthCookieRedirect, isActorCookieMutationPending } from '../../api/actorReadScope.ts'
 import { AUTH_TOGGLE_TOP_REM, authToggleBandRem } from '../../utils/mobileNavChrome.ts'
@@ -269,10 +270,7 @@ function ModeBackButton({ label, onClick }: ModeBackButtonProps) {
 export default function Login() {
   const { login, persistAuthenticatedUser, settings, t } = useApp()
   const authApi = getAuthApi()
-  const tr: TranslationLookup = (key, fallback) => {
-    const value = typeof t === 'function' ? t(key) : null
-    return value && value !== key ? value : fallback
-  }
+  const tr: TranslationLookup = (key, fallback) => translateOr(t, key, fallback)
 
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -1243,7 +1241,7 @@ export default function Login() {
             <div>
               <label htmlFor="login-password" className="mb-1 flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300">
                 <LockKeyhole className="h-4 w-4 text-gray-400" />
-                <span>{t('password')}</span>
+                <span>{tr('password', 'Password')}</span>
               </label>
               {/* pr-11 keeps the typed value clear of the reveal button --
                   without it a long password runs underneath the icon. */}
@@ -1279,12 +1277,12 @@ export default function Login() {
               {loading ? (
                 <span className="inline-flex items-center gap-2">
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>{t('loading')}...</span>
+                  <span>{tr('loading', 'Loading')}...</span>
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-2">
                   <ShieldCheck className="h-4 w-4" />
-                  <span>{t('login')}</span>
+                  <span>{tr('login', 'Login')}</span>
                 </span>
               )}
             </button>
