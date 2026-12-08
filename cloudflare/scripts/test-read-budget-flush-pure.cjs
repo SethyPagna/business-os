@@ -107,6 +107,27 @@ check('two isolates flushing at once lose nothing', async () => {
   assert.ok(a.usage().read >= 30_000 && b.usage().read >= 7_000)
 })
 
+check('the flush registers its own D1 call in the request\'s call count, as the zone refresh does', async () => {
+  const hookKey = Symbol.for('business-os.request-metrics.v1')
+  const saved = globalThis[hookKey]
+  const registered = []
+  globalThis[hookKey] = { rawD1Start: (statements, calls) => registered.push([statements, calls]) }
+  try {
+    const w = world()
+    const counter = shadowCounter()
+    counter.note(100, 2)
+    await counter.flush(w)
+    assert.deepEqual(registered, [[1, undefined]], 'one raw call registered by the flush')
+    counter.note(100, 2)
+    await counter.refreshUsage(w)
+    assert.equal(registered.length, 2, 'the refresh registers its call too')
+    await counter.flush(w)
+    assert.equal(registered.length, 3)
+    await shadowCounter().flush(w)
+    assert.equal(registered.length, 3, 'a flush with nothing pending makes no call and registers none')
+  } finally { globalThis[hookKey] = saved }
+})
+
 check('the flush is due by rows or by time, and never without room: 0 calls, 46 calls on Free, a flush already running', () => {
   let clock = DAY1
   const counter = shadowCounter(() => clock)
@@ -213,8 +234,18 @@ check('the mode follows a flip in both directions within the switch memo time: o
   assert.deepEqual(counter.pending(), { read: 10, written: 1 })
   sw.state = 'off'
   clock += 16_000
-  assert.equal(await counter.followMode(FREE_ENV), 'off', 'an active isolate refreshes a stale memo through the store and follows the flip to off')
+  assert.equal(await counter.followMode(FREE_ENV), 'shadow', 'a stale memo is NOT refreshed before the route: the mode last learned serves this request')
+  assert.equal(sw.reads, 0, 'no statement before the route')
+  assert.equal(counter.modeRefreshDue(FREE, 2), true, 'an isolate that is counting refreshes it after the response')
+  assert.equal(counter.modeRefreshDue(FREE, 0), false, 'never on a request that made no D1 call')
+  assert.equal(counter.modeRefreshDue(FREE, FREE.governorFlushMaxCalls + 1), false, 'never without call room')
+  await counter.refreshMode(FREE_ENV)
+  assert.equal(counter.mode(), 'off', 'the refresh follows the flip to off')
   assert.equal(sw.reads, 1)
+  assert.equal(counter.modeRefreshDue(FREE, 2), false, 'off never refreshes')
+  const failing = counting.createGovernorCounter({ now: () => clock, switches: { fresh: () => false, read: async () => { throw new Error('d1 down') } }, startMode: 'shadow', log: () => {} })
+  await failing.refreshMode(FREE_ENV)
+  assert.equal(failing.mode(), 'shadow', 'a failed refresh keeps the mode and never throws')
   counter.note(99, 9)
   assert.deepEqual(counter.pending(), { read: 10, written: 1 }, 'rows met while the switch reads off are not counted')
   clock += 2 * FREE.governorFlushSeconds * 1000

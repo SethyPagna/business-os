@@ -9,8 +9,8 @@ import { getPlanLimits, type PlanLimits } from './planTier'
 import { alertDetailOf, governorAlerter } from './readBudgetAlert'
 import { nextUtcMidnight } from './d1DailyLimit'
 import { governorCounter, type FlushEnv } from './readBudgetCount'
-import type { GovernorReading } from './readBudget'
-import { admissionOf, DAILY_LIMIT_REPORTS_PAUSED, DAILY_LIMIT_SALES_ONLY, routeClassOf } from './readBudgetRoutes'
+import type { GovernorMode, GovernorReading } from './readBudget'
+import { admissionOf, DAILY_LIMIT_REPORTS_PAUSED, DAILY_LIMIT_SALES_ONLY, routeClassOf, type RouteReadClass } from './readBudgetRoutes'
 import { requestMetricsOf } from './requestMetrics'
 
 export const BUDGET_HEADER = 'X-BOS-Budget'
@@ -36,32 +36,55 @@ function flag(c: Context, name: string, state: 'on' | 'shadow'): void {
 export async function readBudgetAdmission(c: Context<{ Bindings: Env }>, next: Next): Promise<Response | void> {
   const env = c.env
   if (c.req.method === 'OPTIONS' || c.req.path.startsWith('/api/portal/')) return next()
-  const mode = await governorCounter.followMode(env)
-  if (mode === 'off') return next()
-  const plan = getPlanLimits(env)
-  const routeClass = routeClassOf(c.req.method, c.req.path, c.req.query(), plan)
-  if (routeClass !== 'P' && !(await getSessionUser(c))) return next()
-  const reading = governorCounter.reading(env)
-  const decision = reading ? admissionOf(routeClass, reading.zone) : { serve: true as const }
-  const would = decision.serve ? 'serve' : decision.code
-  flag(c, 'governor', mode === 'on' ? 'on' : 'shadow')
-  if (!decision.serve) flag(c, 'governor_would_pause', 'on')
-  if (!decision.serve && mode === 'on' && plan.governorEnforces) {
-    flag(c, 'governor_refused', 'on')
-    const resetsAt = nextUtcMidnight()
-    c.header('Retry-After', String(Math.max(1, Math.ceil((Date.parse(resetsAt) - Date.now()) / 1000))))
-    c.header(BUDGET_HEADER, budgetHeaderValue(reading, would))
-    return c.json({ success: false, code: decision.code, error: REFUSAL_TEXT[decision.code], resetsAt }, 429)
+  // Everything the governor does that main would not is guarded to fail closed: an error here serves the request exactly as the switch off does.
+  let mode: GovernorMode = 'off'
+  let plan: PlanLimits | null = null
+  let reading: GovernorReading | null = null
+  let would = 'serve'
+  let routeClass: RouteReadClass = 'N'
+  try {
+    mode = await governorCounter.followMode(env)
+    if (mode === 'off') return next()
+    plan = getPlanLimits(env)
+    routeClass = routeClassOf(c.req.method, c.req.path, c.req.query(), plan)
+    reading = governorCounter.reading(env)
+    const decision = reading ? admissionOf(routeClass, reading.zone) : { serve: true as const }
+    would = decision.serve ? 'serve' : decision.code
+    // Only a refusal needs to know who is asking (an anonymous request is never refused), so only an enforcing refusal looks the session up before the route.
+    if (!decision.serve && mode === 'on' && plan.governorEnforces && (await getSessionUser(c))) {
+      flag(c, 'governor', 'on')
+      flag(c, 'governor_would_pause', 'on')
+      flag(c, 'governor_refused', 'on')
+      const resetsAt = nextUtcMidnight()
+      c.header('Retry-After', String(Math.max(1, Math.ceil((Date.parse(resetsAt) - Date.now()) / 1000))))
+      c.header(BUDGET_HEADER, budgetHeaderValue(reading, would))
+      return c.json({ success: false, code: decision.code, error: REFUSAL_TEXT[decision.code], resetsAt }, 429)
+    }
+  } catch (error) {
+    console.warn('governor admission failed; the request is served as it would be with the switch off', error instanceof Error ? error.message : String(error))
+    return next()
   }
   await next()
-  if ((c as unknown as { get(key: string): unknown }).get('user')) {
+  try {
+    const user = (c as unknown as { get(key: string): unknown }).get('user')
+    if (!user && routeClass !== 'P') return
+    flag(c, 'governor', mode === 'on' ? 'on' : 'shadow')
+    if (would !== 'serve') flag(c, 'governor_would_pause', 'on')
+    if (!user) return
     setHeader(c, BUDGET_HEADER, budgetHeaderValue(reading, would))
     const attempted = requestMetricsOf(c)?.invocation.attemptedCalls ?? 0
-    if (governorCounter.refreshDue(plan, attempted)) {
-      try { c.executionCtx.waitUntil(governorCounter.refreshUsage(env as unknown as FlushEnv)) } catch { /* no ExecutionContext: the next request refreshes */ }
-    }
+    afterResponse(c, governorCounter.modeRefreshDue(plan, attempted), () => governorCounter.refreshMode(env))
+    afterResponse(c, governorCounter.refreshDue(plan, attempted), () => governorCounter.refreshUsage(env as unknown as FlushEnv))
     announceZone(c, env, plan, reading, mode === 'on' && plan.governorEnforces, attempted)
+  } catch (error) {
+    console.warn('governor after-response work failed; the response stands', error instanceof Error ? error.message : String(error))
   }
+}
+
+/** Hands one governor read or write to waitUntil when it is due; a missing ExecutionContext just means the next request does it. */
+function afterResponse(c: Context, due: boolean, work: () => Promise<unknown>): void {
+  if (!due) return
+  try { c.executionCtx.waitUntil(work()) } catch { /* no ExecutionContext: the next request does it */ }
 }
 
 /** The Telegram alert of a zone the day has entered: after the response, in waitUntil, on a request that has call room; never on a refused request (it makes no D1 call). */
@@ -78,7 +101,9 @@ function announceZone(c: Context, env: Env, plan: PlanLimits, reading: GovernorR
  */
 export async function governorAllowsBackground(env: Env): Promise<boolean> {
   const plan = getPlanLimits(env)
-  if ((await governorCounter.followMode(env)) !== 'on' || !plan.governorEnforces) return true
+  await governorCounter.followMode(env)
+  if (governorCounter.modeRefreshDue(plan, 1)) await governorCounter.refreshMode(env)
+  if (governorCounter.modeNow() !== 'on' || !plan.governorEnforces) return true
   if (!governorCounter.reading(env) && governorCounter.refreshDue(plan, 1)) await governorCounter.refreshUsage(env as unknown as FlushEnv)
   const reading = governorCounter.reading(env)
   return !reading || reading.zone === 'green'

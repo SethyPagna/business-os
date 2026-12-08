@@ -61,6 +61,7 @@ export function createGovernorCounter(options: CounterOptions = {}) {
   let lastFlushAt = 0
   let flushing = false
   let refreshing = false
+  let modeRefreshing = false
   let flushes = 0
   let memo: UsageMemo | null = null
   let mode: GovernorMode = options.startMode || 'off'
@@ -69,15 +70,27 @@ export function createGovernorCounter(options: CounterOptions = {}) {
   const modeNow = (): GovernorMode => mode
 
   /**
-   * Learns the mode, called by the admission middleware once per authenticated request. A fresh switch memo answers with no D1 call. A stale memo is
-   * refreshed through the store (its one statement per memo period, shared with every other consult) only by an isolate that is already counting;
-   * an isolate at off never asks, so off stays statement-for-statement today's and learns a flip when another feature's consult refreshes the memo
-   * (the bootstrap and every cached read do). A failed read keeps the mode last learned.
+   * Learns the mode, called by the admission middleware once per /api request, BEFORE the route: it never makes a D1 call. A fresh switch memo answers
+   * from memory; a stale one leaves the mode last learned. An isolate that is counting refreshes the stale memo AFTER the response (modeRefreshDue,
+   * refreshMode); an isolate at off never asks, so off stays statement-for-statement today's and learns a flip when another feature's consult refreshes
+   * the memo (the bootstrap and every cached read do). A failed read keeps the mode last learned.
    */
   async function followMode(env: Env): Promise<GovernorMode> {
-    if (!switches.fresh() && mode === 'off') return mode
+    if (!switches.fresh()) return mode
     try { mode = asMode((await switches.read(env, GOVERNOR_SWITCH)).state) } catch { /* the mode last learned stands */ }
     return mode
+  }
+
+  /** The memo is stale and this isolate is already counting: the one refresh is due, after the response, on a request that already made D1 calls and has room. */
+  function modeRefreshDue(plan: PlanLimits, attemptedCalls: number): boolean {
+    return mode !== 'off' && !modeRefreshing && !switches.fresh() && attemptedCalls >= 1 && attemptedCalls <= plan.governorFlushMaxCalls
+  }
+
+  /** Learns the mode through the store (its one shared statement). Never throws: a failed read keeps the mode last learned. */
+  async function refreshMode(env: Env): Promise<void> {
+    if (modeRefreshing) return
+    modeRefreshing = true
+    try { mode = asMode((await switches.read(env, GOVERNOR_SWITCH)).state) } catch (error) { log('governor mode read failed; the mode last learned stands', error) } finally { modeRefreshing = false }
   }
 
   function note(rowsRead: number, rowsWritten: number): void {
@@ -111,6 +124,7 @@ export function createGovernorCounter(options: CounterOptions = {}) {
     pendingWritten = 0
     lastFlushAt = now()
     const startedDay = governorDay(now())
+    noteRawCall()
     try {
       const result = await env.DB.prepare(GOVERNOR_FLUSH_SQL).bind(GOVERNOR_READ_RESOURCE, GOVERNOR_WRITTEN_RESOURCE, startedDay, readDelta, writtenDelta).all()
       flushes += 1
@@ -169,7 +183,8 @@ export function createGovernorCounter(options: CounterOptions = {}) {
   }
 
   return {
-    note, flushDue, flush, onSealed, usage, reading, modeNow, followMode, refreshDue, refreshUsage,
+    note, flushDue, flush, onSealed, usage, reading, modeNow, followMode, modeRefreshDue, refreshMode, refreshDue, refreshUsage,
+    memoFresh: (): boolean => switches.fresh(),
     mode: (): GovernorMode => mode,
     pending: (): GovernorUsage => ({ read: pendingRead, written: pendingWritten }),
     reset(): void { pendingRead = 0; pendingWritten = 0; lastFlushAt = 0; flushing = false; refreshing = false; flushes = 0; memo = null; mode = 'off' },
