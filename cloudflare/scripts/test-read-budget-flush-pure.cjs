@@ -368,6 +368,29 @@ check('U1 the switch goes off while storefront-style requests keep the memo fres
   assert.equal(w.calls, 0, 'only sealed requests from then on: still nothing')
 })
 
+check('U3 while another mode read is in flight the seal skips its flush and counts no call (rows stay pending); once it has landed the next seal flushes both deltas; a fresh memo adds no call either', async () => {
+  const clock = () => DAY1
+  const w = world()
+  let release = () => {}
+  const inflight = new Promise((resolve) => { release = resolve })
+  let stale = true
+  const switches = { fresh: () => !stale, read: async () => { await inflight; return { state: 'shadow', readable: true } } }
+  const counter = counting.createGovernorCounter({ now: clock, switches, startMode: 'shadow' })
+  const env = { ...FREE_ENV, DB: w.DB }
+  const refresh = counter.refreshMode(env)
+  const first = await throughRealMiddleware(counter, env, 1)
+  assert.equal(w.calls, 0, 'no flush on the old mode while a mode read is in flight')
+  assert.equal(first.invocation.attemptedCalls, 1, 'and no call counted for a read that this seal did not make')
+  assert.deepEqual(counter.pending(), { read: 30_000, written: 1 }, 'the rows wait for the next seal')
+  release()
+  await refresh
+  stale = false
+  const second = await throughRealMiddleware(counter, env, 1)
+  assert.equal(w.calls, 1, 'one flush')
+  assert.equal(second.invocation.attemptedCalls, 2, 'the request\'s own call plus the flush; the fresh memo cost no statement')
+  assert.equal(w.used('d1_rows_read', '2026-12-01'), 60_000, 'both deltas in it')
+})
+
 check('T3 a flush, a zone refresh or a mode refresh that never finished (its invocation was torn down) stops blocking after the hold time', async () => {
   let clock = DAY1
   const never = new Promise(() => {})
