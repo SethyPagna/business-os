@@ -43,7 +43,7 @@ async function inScope(fn) {
 }
 
 async function main() {
-  await check('a single raw result reports its rows read and written to the run, and adds no call or statement to any budget', async () => {
+  await check('a single raw result reports its rows read and written to the run, and adds no call or statement to the invocation call budget (the metrics of the run still gain the statements and rows it reports)', async () => {
     const acc = await inScope(async () => { stock.countRawRows({ results: [], meta: { rows_read: 500, rows_written: 3 } }) })
     assert.equal(acc.rowsRead, 500)
     assert.equal(acc.rowsWritten, 3)
@@ -90,6 +90,21 @@ async function main() {
 
   const text = (rel) => fs.readFileSync(path.join(SRC, rel), 'utf8').replace(/\r\n/g, '\n')
   const calls = (rel) => (text(rel).match(/\bcountRawRows\(/g) || []).length
+  await check('every countRawRows(x) call reports a result the code just awaited: x is declared by a const x = await ... within the 14 lines above it', () => {
+    for (const rel of ['lib/backup.ts', 'lib/maintenance.ts', 'routes/importJobs.ts', 'lib/productWrites.ts']) {
+      const lines = text(rel).split('\n')
+      lines.forEach((line, index) => {
+        const match = /\bcountRawRows\(([^)]*)\)/.exec(line)
+        if (!match || /^(?:export )?(?:async )?function|import /.test(line.trim())) return
+        const names = match[1].replace(/[\[\]]/g, '').split(',').map((name) => name.trim()).filter(Boolean)
+        for (const name of names) {
+          const above = lines.slice(Math.max(0, index - 14), index + 1).join('\n')
+          assert.match(above, new RegExp(`const ${name} = (?:await|\\(await)`), `${rel}:${index + 1} reports ${name}, which no await above declares`)
+        }
+      })
+    }
+  })
+
   await check('each listed raw site that returns a result reports it (backup 6, product writes 2 plus two runCounted uses, maintenance 1, import jobs 1)', () => {
     assert.ok(calls('lib/backup.ts') >= 6, `backup.ts reports ${calls('lib/backup.ts')} results`)
     assert.ok(calls('lib/productWrites.ts') >= 2, `productWrites.ts reports ${calls('lib/productWrites.ts')} results`)

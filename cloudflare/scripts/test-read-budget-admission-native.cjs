@@ -77,8 +77,14 @@ async function startIsolate(world, mode, expectedZone) {
 // however many isolates saw it; green claims nothing. The send itself is not reached here: the fixture has no Telegram settings, and no chat is ever called.
 async function checkAlertClaim(world, tag, zone) {
   const count = async () => Number((await world.db.prepare('SELECT COUNT(*) AS n FROM quota_usage WHERE resource = ? AND window_key = ?').bind(`governor_alert_${zone}`, today()).first()).n)
+  // No timers: each further request is the sync point (the previous request's waitUntil work has been given every chance to finish by the next answer). Green and
+  // non-green alike get the same number of requests, so a claim that arrives late in green is caught the same way a late one in amber is awaited.
   let claimed = await count()
-  for (let i = 0; i < 20 && claimed < 1 && zone !== 'green'; i += 1) { await new Promise((resolve) => setTimeout(resolve, 100)); claimed = await count() }
+  for (let i = 0; i < 12; i += 1) {
+    if (zone !== 'green' && claimed >= 1) break
+    await call(world, 'GET', '/api/settings')
+    claimed = await count()
+  }
   check(claimed === (zone === 'green' ? 0 : 1), `${tag}: ${claimed} alert claims for zone ${zone} today`)
 }
 
