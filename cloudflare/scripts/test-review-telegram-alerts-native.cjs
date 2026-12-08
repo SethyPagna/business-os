@@ -41,6 +41,11 @@
 //   --wrong=targets-ignored      ?fields=targets is ignored: the full rows (payloads included) come back
 //   --wrong=details-last          the refusal's details are spread after success / error / code and can overwrite them
 //   --wrong=merged-ignored        outcome.mergedInto is never read: the Merged row is missing
+//   --wrong=task-alert-on-replay        a replayed task approve announces again
+//   --wrong=task-announce-every-count   every count of a task announces "waiting", not only the one that completes it
+//   --wrong=task-close-not-announced    a count session's close that completes a task announces nothing
+//   --wrong=task-approve-dropped        an approved task announces nothing
+//   --wrong=task-products-for-approved  the approved alert also carries the product count
 //   --only=<ids>                  run only these case ids
 // ============================================================================================
 const assert = require('node:assert/strict')
@@ -315,6 +320,7 @@ const QUEUE = 'src/routes/reviewQueue.ts'
 const GATE = 'src/lib/reviewGate.ts'
 const TELEGRAM = 'src/lib/telegram.ts'
 const ALERT = 'src/lib/reviewAlert.ts'
+const IC_ROUTE = 'src/routes/inventoryChecks.ts'
 const PRODUCTS = 'src/routes/products.ts'
 const COUNTS = 'src/routes/inventoryChecks.ts'
 const APPROVED_ANNOUNCE = "  await announceReview(c.env, {\n    kind: 'approved', row: updatedRow ?? row, by: actorSnapshot(user), recordName: recordNameBefore,\n    merged: mergedInto ? { retired: mergedInto.mergedName, kept: mergedInto.survivorName } : null,\n  })\n"
@@ -412,6 +418,22 @@ const PATCHES = {
   'refusal-any-status': [
     { name: 'refusal-any-status', file: QUEUE, from: '  if (status !== 403 && status !== 409 && status !== 503) return null\n', to: '' },
   ],
+  'task-alert-on-replay': [
+    { name: 'task-alert-on-replay', file: IC_ROUTE, from: "  if (!result.replayed) await announceTask(", to: '  await announceTask(' },
+  ],
+  'task-announce-every-count': [
+    { name: 'task-announce-every-count', file: IC_ROUTE, from: 'for (const taskId of result.closedTasks ?? [])',
+      to: 'for (const taskId of [...(result.closedTasks ?? []), ...(((result as { task?: { id: string } }).task) ? [(result as { task: { id: string } }).task.id] : [])])' },
+  ],
+  'task-close-not-announced': [
+    { name: 'task-close-not-announced', file: IC_ROUTE, from: '  await announceWaitingTasks(c, result)\n  return c.json(result)\n})', to: '  return c.json(result)\n})' },
+  ],
+  'task-approve-dropped': [
+    { name: 'task-approve-dropped', file: IC_ROUTE, from: "  if (!result.replayed) await announceTask(c.env, c.get('user'), 'approved', result.item.id)\n", to: '' },
+  ],
+  'task-products-for-approved': [
+    { name: 'task-products-for-approved', file: ALERT, from: "forTask && event.kind === 'created' && event.task?.products", to: 'forTask && event.task?.products' },
+  ],
 }
 const WRONG = OPTIONS.wrong || ''
 if (WRONG && !PATCHES[WRONG]) { console.error('unknown --wrong=' + WRONG + '; known: ' + Object.keys(PATCHES).join(', ')); process.exit(2) }
@@ -464,7 +486,7 @@ const read = rel => fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/
 // ------------------------------------------------------------------------------------------------
 const FULL_REVIEWER = { review: true, products: true, fees: true, branches: true, inventory: true }
 let seq = 0
-const alertSql = sql => /FROM settings WHERE key IN \((\?,){25,}/.test(sql) || /^\s*SELECT (name FROM (products|branches) WHERE id|COALESCE\(NULLIF\(trim\(label\))/.test(sql)
+const alertSql = sql => /FROM settings WHERE key IN \((\?,){25,}/.test(sql) || /FROM inventory_check_sessions s JOIN branches b ON b\.id = s\.branch_id WHERE s\.id = @id/.test(sql) ||/^\s*SELECT (name FROM (products|branches) WHERE id|COALESCE\(NULLIF\(trim\(label\))/.test(sql)
 const statementsOf = async H => { const log = await H.lastLog(); return { total: log.length, alert: log.filter(alertSql).length } }
 
 // The database assigns the ids: a product the Worker creates (an approved create) takes the next id after the highest, so a
@@ -605,9 +627,9 @@ async function main() {
     t.ok('found the appliers', appliers.length >= 8, appliers)
     for (const applier of appliers) t.ok('applier ' + applier + ' has a request phrase or is never approvable', lib.REVIEW_ALERT_REQUEST_KEYS.includes(applier) || NEVER_APPROVABLE.includes(applier), applier)
     // A count's approval has its own decision route (lib/inventoryCheckApprovals.ts), not an applier: the one phrase key that is not one.
-    const NOT_APPLIERS = ['inventory_checks:approve:count']
+    const NOT_APPLIERS = ['inventory_checks:approve:count', 'inventory_checks:approve:task']
     for (const mapped of lib.REVIEW_ALERT_REQUEST_KEYS) t.ok('phrase key ' + mapped + ' is a real applier or the count approval', appliers.includes(mapped) || NOT_APPLIERS.includes(mapped), mapped)
-    t.eq('eight request phrases', lib.REVIEW_ALERT_REQUEST_KEYS.length, 8)
+    t.eq('nine request phrases', lib.REVIEW_ALERT_REQUEST_KEYS.length, 9)
   })
 
   // ---- the Worker --------------------------------------------------------------------------
@@ -1317,6 +1339,116 @@ async function main() {
       t.eq('two reviews are announced: the newer count requested, the older one replaced', afterReplace.map(call => /Review requested/.test(String(call.body.text)) ? 'requested' : 'rejected').sort(), ['rejected', 'requested'])
       t.eq('replaced text', lines(only(afterReplace.filter(call => /Review rejected/.test(String(call.body.text))), t, 'replaced')).slice(1), ['· Request/សំណើ: Count approval/ការអនុម័តការរាប់ · LC Store', '· Reason/មូលហេតុ: Replaced by a newer count'])
       for (const text of await H.tg.texts()) t.ok('no full name', !/Fullname/.test(text), text)
+    })
+
+    await check('C21', 'a count task: announced once when its last product is counted and once when approved; never on an ordinary count, a replay or a count while waiting; again after a reopen; silent when the switch is off; a failing send fails nothing', 'high', async t => {
+      const stocked = async name => {
+        const id = await seedProduct(H, name)
+        await executeRawStockTransaction(H.db, [H.db.prepare('UPDATE products SET stock_quantity=5 WHERE id=?').bind(id), H.db.prepare('INSERT INTO branch_stock(product_id,branch_id,quantity) VALUES(?,1,5)').bind(id),
+          H.db.prepare("INSERT INTO product_batches(variant_product_id,batch_key,received_at) VALUES(?,?,'2026-10-19')").bind(id, 'task-alert-batch-' + id)])
+        const lot = (await H.q1('SELECT id FROM product_batches WHERE variant_product_id = ?', id)).id
+        await executeRawStockTransaction(H.db, [H.db.prepare('INSERT INTO branch_batch_stock(batch_id,branch_id,quantity) VALUES(?,1,5)').bind(lot)])
+        return id
+      }
+      const counting = { inventory_checks: true, inventory_check_show_stock: true, inventory_check_show_barcode: true, inventory_check_show_brand: true, inventory_check_show_category: true, inventory_check_show_received: true }
+      await H.addUser(41, 'tcounter', counting, { name: 'Task Counter Fullname' })
+      await H.addUser(42, 'tapprover', { ...counting, inventory: true, inventory_check_approve: true }, { name: 'Task Approver Fullname' })
+      await H.addUser(43, 'tissuer', { ...counting, inventory_check_issue: true }, { name: 'Task Issuer Fullname' })
+      await H.db.prepare("INSERT OR REPLACE INTO system_flags(key,value) VALUES('read_switches',?)").bind(JSON.stringify({ epoch: 1, set_at: '2026-11-03T00:00:00.000Z', set_by: 1, switches: { ic_simple: 'on', ic_fix_stock: 'on', ic_wired: 'on' } })).run()
+      // C20 set the switches earlier: the Worker keeps what it read until its switch memo (at most 15 s) runs out.
+      await new Promise(resolve => setTimeout(resolve, 16000))
+      const [pa, pb, pc, pd, pe] = [await stocked('Task alert A'), await stocked('Task alert B'), await stocked('Task alert C'), await stocked('Task alert D'), await stocked('Task alert E')]
+      const ic = (method, route, body, as) => H.api(method, '/api/inventory-checks' + route, body, { as })
+      const issue = async (ids, title) => { const r = await ic('POST', '/tasks', { branchId: 1, requestId: 'task-alert-issue-' + title.replace(/\W/g, ''), productIds: ids, title }, 'tissuer'); t.eq('issued ' + title + ' ' + JSON.stringify(r.body), r.status, 201); return r.body.item.id }
+      const taskNo = async id => (await H.q1('SELECT task_no FROM inventory_check_sessions WHERE id = ?', id)).task_no
+      const taskCalls = async () => (await H.tg.calls()).filter(call => /Count task/.test(String(call.body && call.body.text)))
+      const count = (taskId, productId, requestId) => ic('POST', '/submissions', { branchId: 1, requestId, taskId, lines: [{ productId, countedQuantity: 5, seenQuantity: 5, checked: true }] }, 'tcounter')
+      // A count session over one product, counted and closed: the close completes the task of that product.
+      const closeSession = async (productId, tag, as = 'tcounter') => {
+        const made = await ic('POST', '/sessions', { branchId: 1, requestId: 'task-alert-s-' + tag, productIds: [productId], scope: { membership: 'visible_page' } }, as)
+        t.eq('session made ' + tag, made.status, 201)
+        const id = made.body.item.id
+        t.eq('counted ' + tag, (await ic('PATCH', `/sessions/${id}/items/${productId}`, { expectedRevision: 0, expectedSessionRevision: 0, requestId: 'task-alert-o-' + tag, state: 'done', counted_quantity: 5 }, as)).status, 200)
+        return { id, close: (revision, requestId = 'task-alert-c-' + tag) => ic('PATCH', `/sessions/${id}`, { expectedRevision: revision, requestId, action: 'close' }, as) }
+      }
+      await reset()
+      const one = await issue([pa, pb], 'Shelf A'), number = await taskNo(one)
+      t.eq('issuing a task announces nothing', (await H.tg.calls()).length, 0)
+
+      // an ordinary count of one of its two products completes nothing
+      t.eq('first product counted', (await count(one, pa, 'task-alert-count-1')).body.task, { id: one, closed: false, waiting: false })
+      t.eq('and announces nothing', (await H.tg.calls()).length, 0)
+      const plain = await statementsOf(H)
+      // the count that completes it
+      await reset()
+      const done = await count(one, pb, 'task-alert-count-2')
+      t.eq('the last product counted: the task waits', [done.status, done.body.task, done.body.closedTasks], [201, { id: one, closed: false, waiting: true }, [one]])
+      const waiting = only(await taskCalls(), t, 'waiting')
+      t.eq('waiting heading', /Review requested/.test(lines(waiting)[0]), true)
+      t.eq('waiting text', lines(waiting).slice(1), [`· Request/សំណើ: Count task/កិច្ចការរាប់ · T-${number} Shelf A`, '· Branch/សាខា: LC Store', '· Products/ផលិតផល: 2', '· Counted by/រាប់ដោយ: tcounter',
+        '· Next/ជំហានបន្ទាប់: Open Inventory › Tasks to approve/បើក ស្តុក › កិច្ចការរាប់ ដើម្បីអនុម័ត'])
+      const completing = await statementsOf(H)
+      console.log(`  [cost] ordinary task count: ${plain.total} D1 statements (${plain.alert} alert); the count that completes: ${completing.total} (${completing.alert} alert)`)
+      await reset()
+      t.eq('a replay of that count is a 200', (await count(one, pb, 'task-alert-count-2')).status, 200)
+      t.eq('and announces nothing', (await H.tg.calls()).length, 0)
+      t.eq('a new count while it already waits is a 201', (await count(one, pa, 'task-alert-count-3')).status, 201)
+      t.eq('and announces nothing', (await H.tg.calls()).length, 0)
+
+      // approve
+      const approveUrl = `/tasks/${one}/approve`
+      t.eq('the counter may not approve', (await ic('POST', approveUrl, { requestId: 'task-alert-approve-0' }, 'tcounter')).status, 403)
+      t.eq('a refusal announces nothing', (await H.tg.calls()).length, 0)
+      const approved = await ic('POST', approveUrl, { requestId: 'task-alert-approve-1' }, 'tapprover')
+      t.eq('approved', [approved.status, approved.body.approved], [200, true])
+      const decision = only(await taskCalls(), t, 'approved')
+      t.eq('approved heading', /Review approved/.test(lines(decision)[0]), true)
+      t.eq('approved text', lines(decision).slice(1), [`· Request/សំណើ: Count task/កិច្ចការរាប់ · T-${number} Shelf A`, '· Branch/សាខា: LC Store', '· Approved by/អនុម័តដោយ: tapprover'])
+      const approving = await statementsOf(H)
+      console.log(`  [cost] approve: ${approving.total} D1 statements (${approving.alert} alert)`)
+      await reset()
+      t.eq('the same approve again is a replay', (await ic('POST', approveUrl, { requestId: 'task-alert-approve-1' }, 'tapprover')).body.replayed, true)
+      t.eq('and announces nothing', (await H.tg.calls()).length, 0)
+
+      // a count taken back reopens a waiting task; counting it again makes it wait again, and that is announced again
+      const two = await issue([pc], 'Shelf C'), twoNumber = await taskNo(two)
+      const session = await closeSession(pc, 'c')
+      await reset()
+      const closed = await session.close(0)
+      t.eq('the close completes the task', [closed.status, closed.body.closedTasks], [200, [two]])
+      const again = only(await taskCalls(), t, 'close')
+      const onClose = await statementsOf(H)
+      console.log(`  [cost] the close that completes a task, alert on: ${onClose.total} D1 statements (${onClose.alert} of them the alert's)`)
+      t.eq('close text', lines(again).slice(1, 2), [`· Request/សំណើ: Count task/កិច្ចការរាប់ · T-${twoNumber} Shelf C`])
+      await reset()
+      const resumed = await ic('PATCH', `/sessions/${session.id}`, { expectedRevision: 1, requestId: 'task-alert-r-c', action: 'resume' }, 'tcounter')
+      t.eq('the resume takes the count back', [resumed.status, resumed.body.reopenedTasks], [200, [two]])
+      t.eq('a reopen announces nothing', (await H.tg.calls()).length, 0)
+      const reclosed = await session.close(2, 'task-alert-c-c2')
+      t.eq('closing again completes it again', [reclosed.status, reclosed.body.closedTasks], [200, [two]])
+      t.eq('and it is announced again', (await taskCalls()).length, 1)
+
+      // the setting that governs the review alerts also governs these
+      await H.setting('telegram_reviews_enabled', 'false')
+      const three = await issue([pd], 'Shelf D')
+      const off = await closeSession(pd, 'd')
+      await reset()
+      t.eq('switch off: the task still waits', [(await off.close(0)).body.closedTasks], [[three]])
+      const offClose = await statementsOf(H)
+      t.eq('switch off: the approve still works', (await ic('POST', `/tasks/${three}/approve`, { requestId: 'task-alert-approve-3' }, 'tapprover')).status, 200)
+      const offApprove = await statementsOf(H)
+      console.log(`  [cost] the same close with the switch off: ${offClose.total} D1 statements; the same approve with it off: ${offApprove.total}`)
+      t.eq('switch off: nothing is sent', (await H.tg.calls()).length, 0)
+      await H.setting('telegram_reviews_enabled', null)
+
+      // a failing Telegram send fails neither write
+      const four = await issue([pe], 'Shelf E')
+      const failing = await closeSession(pe, 'e')
+      await reset(); await H.tg.script([{ throw: 'Network connection lost' }])
+      t.eq('a network error: the close is a 200', [(await failing.close(0)).status], [200])
+      await reset(); await H.tg.script([{ status: 500 }, { status: 500 }])
+      t.eq('two 500s: the approve is a 200', (await ic('POST', `/tasks/${four}/approve`, { requestId: 'task-alert-approve-4' }, 'tapprover')).status, 200)
+      for (const call of [waiting, decision, again]) t.ok('no stock or cost figure, no full name', !/stock|cost|price|quantity|Fullname|\$/i.test(String(call.body.text).replace('Open Inventory › Tasks to approve', '')), call.body.text)
     })
   } finally {
     await H.dispose()

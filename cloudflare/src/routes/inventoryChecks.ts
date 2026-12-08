@@ -40,6 +40,14 @@ const announceCount = (env: Env, user: SessionUser, event: Pick<ReviewAlertEvent
     row: { section: 'inventory_checks', action_type: 'approve', entity_type: 'count', entity_id: event.sessionId, payload_json: '{}', requested_by_name: event.kind === 'created' ? actorSnapshot(user) : null },
   }))
 
+// A count task's alert (lib/reviewAlert.ts): `waiting` = this write completed it (its answer's closedTasks, empty for a replay), `approved` = the approve writer committed it (not a replay). Nothing is read here.
+const announceTask = (env: Env, user: SessionUser, kind: 'created' | 'approved', taskId: string): Promise<void> =>
+  Promise.resolve(reviewAlertHook()?.announce(env, { kind, by: kind === 'approved' ? actorSnapshot(user) : undefined,
+    row: { section: 'inventory_checks', action_type: 'approve', entity_type: 'task', entity_id: taskId, payload_json: '{}', requested_by_name: kind === 'created' ? actorSnapshot(user) : null } }))
+const announceWaitingTasks = async (c: Context<{ Bindings: Env; Variables: IcVariables }>, result: { closedTasks?: string[] }): Promise<void> => {
+  for (const taskId of result.closedTasks ?? []) await announceTask(c.env, c.get('user'), 'created', taskId)
+}
+
 // The write committed but the cache version that keeps the check-state sets honest could not be advanced. The answer says so (the page shows 'saved, refresh'), and keeps outcome 'unknown'
 // so the page keeps its frozen request: a retry replays the stored receipt and tries the bump again.
 const SAVED_REFRESH_CODE = 'inventory_check_saved_refresh'
@@ -295,12 +303,12 @@ app.post('/sessions', async c => {
 // The board (a branch's open and recent tasks with their done counts) is cached on the inventory_checks version: every writer that can change a task or a count moves it, so an unchanged open reads nothing.
 // Keyed on the BRANCH's board version (ic_tasks:<branch>, moved only by the writers marked with boardWrites and the Set paths) and on the products version (a deactivation, a merge or a header changes `total`, `done` and `removed`).
 // Both are read ONCE per open, in one call (a single D1 read for the ones KV does not hold), and the version the key holds is the one the answer carries (P2.5).
-async function readTaskBoard(c: IcContext, branchId: number, closedPage: number): Promise<{ rows: TaskRow[]; more: boolean; pageSize: number; version: string }> {
+async function readTaskBoard(c: IcContext, branchId: number, closedPage: number): Promise<{ rows: TaskRow[]; more: boolean; pageSize: number; version: string; productsVersion: string }> {
   const [version, productsVersion] = await getVersionsWithFallback(c.env, [icTasksNamespace(branchId), 'products'])
   const limits = getPlanLimits(c.env), taskLimits = getInventoryCheckTaskLimits(c.env)
   const board = await cachedJsonResponse(new Request(`https://ic.invalid/__bos/ic-tasks?branchId=${branchId}&closedPage=${closedPage}&order=3`, { method: 'GET' }), c.executionCtx, `ict2:${version}:${productsVersion}:${closedPage}`, limits.productListCacheSeconds,
     () => readTaskRows(getDb(c.env), { organization: c.get('user').organization_id ?? null, branchId, closedShown: taskLimits.tasksClosedShown, closedPage }), cacheIdentity(c))
-  return { ...board, pageSize: taskLimits.tasksClosedShown, version }
+  return { ...board, pageSize: taskLimits.tasksClosedShown, version, productsVersion }
 }
 /** What a viewer is told of a task: names (never account ids) of who issued and who picked it up, and what they may do with it. */
 const taskView = (row: TaskRow, user: SessionUser, canApprove: boolean) => {
@@ -325,14 +333,22 @@ async function approvableTasks(env: Env, user: SessionUser, rows: TaskRow[]): Pr
   if (counted.size && await anotherTaskApproverExists(db, { id: user.id, organization_id: user.organization_id ?? null })) return new Set(waiting.filter((id) => !counted.has(id)))
   return new Set(waiting)
 }
+/** The board's answer, cached like the board itself (the same two versions and page, plus the viewer): a count, a take-back, an approval or a close moves the version, so the answer is read again. */
+async function approvableBoardTasks(c: IcContext, branchId: number, closedPage: number, board: { rows: TaskRow[]; version: string; productsVersion: string }): Promise<Set<string>> {
+  const user = c.get('user')
+  if (!board.rows.some((row) => row.status === 'open' && row.approval_state === 'waiting') || !canApproveInventoryCountTasks(user)) return new Set()
+  const ids = await cachedJsonResponse(new Request(`https://ic.invalid/__bos/ic-tasks-approvable?branchId=${branchId}&closedPage=${closedPage}&user=${user.id}&order=3`, { method: 'GET' }), c.executionCtx, `ictap:${board.version}:${board.productsVersion}:${closedPage}`,
+    getPlanLimits(c.env).productListCacheSeconds, async () => [...await approvableTasks(c.env, user, board.rows)], cacheIdentity(c))
+  return new Set(ids)
+}
 app.get('/tasks', async c => {
   if (!await readSwitch(c.env, 'ic_wired')) return notWired(c)
   singleValued(c)
   const user = c.get('user')
   if (!getInventoryCheckAccess(user).canView) throw new InventoryCheckQueryError(403, 'inventory_check_view_required', '')
   const branchId = positiveWord(c.req.query('branchId'), 'branchId'), closedPage = c.req.query('closedPage') === undefined ? 1 : positiveWord(c.req.query('closedPage'), 'closedPage')
-  const { rows, more, pageSize, version } = await readTaskBoard(c, branchId, closedPage)
-  const approvable = await approvableTasks(c.env, user, rows)
+  const { rows, more, pageSize, version, productsVersion } = await readTaskBoard(c, branchId, closedPage)
+  const approvable = await approvableBoardTasks(c, branchId, closedPage, { rows, version, productsVersion })
   return c.json({ branchId, version, items: rows.map((row) => taskView(row, user, approvable.has(row.id))), closed: { page: closedPage, pageSize, more },
     capabilities: { issue: canIssueInventoryCountTasks(user), work: canWorkInventoryCountTasks(user), approve: canApproveInventoryCountTasks(user), maxProducts: getInventoryCheckTaskLimits(c.env).maxProducts, maxOpenTasks: getInventoryCheckTaskLimits(c.env).maxOpenTasks } })
 })
@@ -418,6 +434,7 @@ app.post('/tasks/:id/approve', async c => {
   if (!await readSwitch(c.env, 'ic_wired')) return notWired(c)
   boardWrites(c)
   const result = boardBranch(c, await approveInventoryCheckTask(getDb(c.env), await principal(c), c.req.param('id'), await c.req.json().catch(() => null)))
+  if (!result.replayed) await announceTask(c.env, c.get('user'), 'approved', result.item.id)
   const user = c.get('user'), row = await readTaskRow(getDb(c.env), { organization: user.organization_id ?? null, id: result.item.id })
   return c.json({ ...result, item: row ? taskView(row, user, false) : result.item })
 })
@@ -447,6 +464,7 @@ app.post('/submissions', async c => {
         // An approval the approver's own rejected lines ended (the rest was replaced): the approver's rejection, with the lines they rejected, never "replaced".
         for (const ended of byPerson ?? []) await announceCount(c.env, c.get('user'), { kind: 'rejected', sessionId: ended.sessionId, reason: null, by: ended.by, summary: { applied: 0, rejected: ended.rejectedLines } })
       } }))
+  await announceWaitingTasks(c, result)
   return c.json(result, result.created ? 201 : 200)
 })
 app.get('/sessions/:id', async c => c.json(await getInventoryCheckSession(getDb(c.env), await principal(c), c.req.param('id'), { approvals: await fixStockOn(c), lotLines: await lotCountsOn(c) })))
@@ -471,5 +489,10 @@ app.patch('/sessions/:id/items/:productId', async c => {
   if (!Number.isSafeInteger(productId) || productId<=0) throw new InventoryCheckSessionError(400,'inventory_check_invalid_id')
   return c.json(await patchInventoryCheckObservation(getDb(c.env), await principal(c), c.req.param('id'), productId, await c.req.json().catch(()=>null)))
 })
-app.patch('/sessions/:id', async c => { boardWrites(c); return c.json(boardBranch(c, await patchInventoryCheckSession(getDb(c.env), await principal(c), c.req.param('id'), await c.req.json().catch(()=>null)))) })
+app.patch('/sessions/:id', async c => {
+  boardWrites(c)
+  const result = boardBranch(c, await patchInventoryCheckSession(getDb(c.env), await principal(c), c.req.param('id'), await c.req.json().catch(()=>null)))
+  await announceWaitingTasks(c, result)
+  return c.json(result)
+})
 export default app

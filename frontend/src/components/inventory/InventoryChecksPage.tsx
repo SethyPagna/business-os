@@ -418,7 +418,8 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   // The server's own verdict (can_edit) can only narrow what this account's role and ownership allow here.
   const canEdit = access.canCheck && !!session && session.can_edit !== false && (isAdminControlUser(user) || Number(session.created_by) === Number(user?.id))
   const canViewCounts = access.fields.stock || (!!session && Number(session.created_by) === Number(user?.id))
-  const savedReasons = useSavedStockReasons('adjust')
+  const canViewInventory = effectivePermissions(user).can('inventory', 'view')
+  const savedReasons = useSavedStockReasons('adjust', canViewInventory)
   const priceText = typeof formatPrice === 'function' ? formatPrice : (usd: unknown) => `$${(Math.round(Number(usd || 0) * 100) / 100).toFixed(2)}`
   const wiredAccess: WiredAccess = { stock: access.fields.stock, barcode: access.fields.barcode, received: access.fields.received }
 

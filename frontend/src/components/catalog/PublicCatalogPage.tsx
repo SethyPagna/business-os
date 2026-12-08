@@ -603,8 +603,17 @@ export default function PublicCatalogPage() {
         if (opener?.isConnected) opener.focus({ preventScroll: true })
       })
     }
+    // A visitor who leaves before the page's own Back ran and returns through the back-forward cache must not have one later Back swallowed.
+    const clearOwnBack = () => { ownBackPendingRef.current = false }
+    const onPageShow = (event: PageTransitionEvent) => { if (event.persisted) clearOwnBack() }
     window.addEventListener('popstate', onPopState)
-    return () => window.removeEventListener('popstate', onPopState)
+    window.addEventListener('pageshow', onPageShow)
+    window.addEventListener('pagehide', clearOwnBack)
+    return () => {
+      window.removeEventListener('popstate', onPopState)
+      window.removeEventListener('pageshow', onPageShow)
+      window.removeEventListener('pagehide', clearOwnBack)
+    }
   }, [])
   const [bucketCopyState, setBucketCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
   const [scrollButtonsVisible, setScrollButtonsVisible] = useState(false)

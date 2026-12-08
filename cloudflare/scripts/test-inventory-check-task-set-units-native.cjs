@@ -136,15 +136,39 @@ async function closeRace(w) {
   assert.equal(waitingOf(w, task).status, 'open', 'the task was not closed by hand')
 }
 
+/** N3: an approver who counted the task (barred by the own-count rule while another approver exists) racing the last count is refused inside the write too; an approver who did not count it is not. */
+async function closeRaceOwnCount(w, counted = true) {
+  const grant = { ...COUNTER, inventory_check_issue: true, inventory_check_approve: true }, u = w.app.users.emp2
+  u.permissions = JSON.stringify(grant); u.role_permissions = JSON.stringify(grant)
+  w.raw.prepare('UPDATE roles SET permissions=? WHERE id=?').run([JSON.stringify(grant), u.id]); w.raw.prepare('UPDATE users SET permissions=? WHERE id=?').run([JSON.stringify(grant), u.id])
+  const made = await ic(w, 'emp2', 'POST', '/tasks', { branchId: BRANCH, requestId: w.rid('iss'), productIds: [100, 101] }); const task = made.json.item.id; await sleep(4)
+  const counter = counted ? 'emp2' : 'emp1'
+  assert.equal((await ic(w, counter, 'POST', `/tasks/${task}/pickup`, { requestId: w.rid('pick') })).status, 201)
+  assert.equal((await ic(w, counter, 'POST', '/submissions', { branchId: BRANCH, requestId: w.rid('sub'), taskId: task, lines: [{ productId: 100, countedQuantity: 10, seenQuantity: 10 }] })).status, 201)
+  assert.equal(waitingOf(w, task).approval_state, null)
+  const revision = w.row('SELECT revision FROM inventory_check_sessions WHERE id=?', task).revision
+  raceBeforeNextBatch(w, async () => { w.stockWrite(() => { w.raw.prepare('UPDATE branch_stock SET quantity=0 WHERE product_id=101').run([]); w.raw.prepare('UPDATE products SET stock_quantity=0 WHERE id=101').run([]); w.raw.prepare('UPDATE products SET is_active=0 WHERE id=101').run([]) }) })
+  const closed = await ic(w, 'emp2', 'PATCH', `/sessions/${task}`, { expectedRevision: revision, requestId: w.rid('close'), action: 'close' })
+  if (counted) {
+    assert.equal(closed.status, 409, JSON.stringify(closed.json)); assert.equal(closed.json.code, 'inventory_check_task_waiting')
+    assert.equal(waitingOf(w, task).status, 'open', 'the task was not closed by hand')
+  } else {
+    assert.equal(closed.status, 200, JSON.stringify(closed.json)); assert.equal(waitingOf(w, task).status, 'closed', 'an approver who did not count it closes it as before')
+  }
+}
+const closeRaceOtherCounter = (w) => closeRaceOwnCount(w, false)
+
 const MUTANTS = [
+  ['the own-count condition is dropped from the in-write hand-close guard', 'lib/inventoryCheckSessions.ts', 'OR NOT EXISTS(SELECT 1 FROM inventory_check_sessions t WHERE t.id=@id AND ${taskCountedByActorSql(\'t\')})', 'OR 1', ['closeRaceOwnCount']],
+  ['the own-count condition refuses every approver', 'lib/inventoryCheckSessions.ts', 'OR NOT EXISTS(SELECT 1 FROM inventory_check_sessions t WHERE t.id=@id AND ${taskCountedByActorSql(\'t\')})', 'OR 0', ['closeRaceOtherCounter']],
   ['the in-write completeness code is not mapped', 'lib/inventoryCheckSessions.ts', "if (text.includes('inventory_check_task_incomplete')) fail(409, 'inventory_check_task_incomplete')", '', ['approveRace']],
-  ['the in-write hand-close guard is missing', 'lib/inventoryCheckSessions.ts', 'const notWaiting = taskClose && !waitingClose && !canApproveInventoryCountTasks(actor)', 'const notWaiting = false', ['closeRace']],
+  ['the in-write hand-close guard is missing', 'lib/inventoryCheckSessions.ts', 'const notWaiting = taskClose && !waitingClose', 'const notWaiting = false', ['closeRace']],
   ['a lot unit carries no batch', 'lib/inventoryCheckTasks.ts', "unit('lot', Number(line.batch_id),", "unit('lot', null,", ['setUnits']],
   ['a lot unit compares the branch total', 'lib/inventoryCheckTasks.ts', 'Number(line.counted), Number(line.lot_quantity)', 'Number(line.counted), Number(row.stock_now)', ['setUnits']],
   ['a total unit ignores the shared lot choice', 'lib/inventoryCheckTasks.ts', "landing.get(own.product_id)?.batch_id ?? null, landing.get(own.product_id)?.received_at ?? null", 'null, null', ['setUnits']],
   ['every unit is listed, differing or not', 'lib/inventoryCheckTasks.ts', 'countedFigure === stockNow ? null', 'false ? null', ['plainShapes']],
 ]
-const SCENARIOS = { setUnits, plainShapes, approveRace, closeRace }
+const SCENARIOS = { setUnits, plainShapes, approveRace, closeRace, closeRaceOwnCount, closeRaceOtherCounter }
 
 async function main() {
   const fs = require('node:fs'), path = require('node:path')

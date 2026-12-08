@@ -24,7 +24,7 @@ const MUTANTS = {
   'undo-ticks': { 'lib/inventoryCheckTasks.ts': [["      AND ${kindOf(xs)} IS NOT 'stock_set_undo' AND json_extract(${xs}.scope_json,'$.restore') IS NOT 1`", '      `']] },
   'undo-no-takeback': { 'lib/stockSetClosesIssue.ts': [["UPDATE inventory_check_items SET state='unstarted',counted_quantity=NULL,revision=revision+1 WHERE session_id", 'UPDATE inventory_check_items SET revision=revision WHERE session_id']] },
   'redo-now': { 'lib/stockSetClosesIssue.ts': [["SET state='done',counted_quantity=baseline_quantity,revision=revision+1 WHERE", "SET state='done',counted_quantity=baseline_quantity,revision=revision+1,updated_at=@now WHERE"]] },
-  'reopen-hand': { 'lib/inventoryCheckTasks.ts': [["CROSS JOIN ${S} t ON t.id=r.id WHERE ${autoClosedSql('t')}`", 'CROSS JOIN ${S} t ON t.id=r.id`']] },
+  'reopen-hand': { 'lib/inventoryCheckTasks.ts': [["WHERE (t.status='closed' AND ${autoClosedSql('t')}) OR (t.status='open' AND t.approval_state='waiting')", "WHERE t.status='closed' OR (t.status='open' AND t.approval_state='waiting')"]] },
   'plain-revert-no-takeback': { 'lib/stockSetClosesIssue.ts': [['    const issue = reopenIssueStatements(closing, now), count = takeBackSetCountStatements(closing, origin, now)\n    return { statements: [...issue, ...count.statements], changedAt: issue.length + 1 }', '    const issue = reopenIssueStatements(closing, now)\n    return { statements: [...issue], changedAt: issue.length + 1 }']] },
   'cap-outside': { 'lib/inventoryCheckSessions.ts': [[
     "  const statements: Statement[] = [\n    guard('EXISTS(SELECT 1 FROM branches WHERE id=@branchId AND is_active=1)', 'inventory_check_baseline_changed', params),\n" + CAP_GUARD,

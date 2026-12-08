@@ -214,6 +214,10 @@ const LABELS = {
   changed: { en: 'Changed', km: 'បានផ្លាស់ប្ដូរ' },
   request: { en: 'Request', km: 'សំណើ' },
   requestedBy: { en: 'Requested by', km: 'បានស្នើសុំដោយ' },         // km.json requested_by
+  // A count task's alerts (lib/reviewAlert.ts): who counted it, who approved it, and the one next step.
+  countedBy: { en: 'Counted by', km: 'រាប់ដោយ' },
+  approvedBy: { en: 'Approved by', km: 'អនុម័តដោយ' },               // km.json inventory_check_task_approved_by
+  next: { en: 'Next', km: 'ជំហានបន្ទាប់' },
   // A count approval that ended with rejected lines: "Lines: 3 approved, 1 rejected". km.json lines; the two words are km.json approved / rejected.
   lines: { en: 'Lines', km: 'ជួរ', localizeValue: true },
 
@@ -525,7 +529,12 @@ const REVIEW_REQUEST_PHRASES = {
   'Edit stock reasons': 'កែប្រែមូលហេតុស្តុក',   // កែប្រែ (shift_action_edit) + មូលហេតុ (reason) + ស្តុក (stock)
   'Edit branch': 'កែប្រែសាខា',                 // km.json perm_act_branches_edit
   'Count approval': 'ការអនុម័តការរាប់',            // km.json inventory_check_approval
+  'Count task': 'កិច្ចការរាប់',                    // km.json inventory_check_tasks
 } as const
+// The one next step a waiting count task's alert names (the `Next` row), translated whole.
+// The arrow is ›, not >: every message line has < and > removed (cleanLine in telegram.ts).
+export const TASK_APPROVAL_STEP = 'Open Inventory › Tasks to approve'
+const TASK_APPROVAL_STEP_KM = 'បើក ស្តុក › កិច្ចការរាប់ ដើម្បីអនុម័ត'      // km.json inventory + inventory_check_tasks + approve
 export type ReviewRequestPhrase = keyof typeof REVIEW_REQUEST_PHRASES
 export const TELEGRAM_REVIEW_REQUEST_PHRASES: Record<string, string> = REVIEW_REQUEST_PHRASES
 export const REVIEW_REQUEST_SEPARATOR = ' · '
@@ -750,6 +759,7 @@ export function localizeTelegramLine(line: string): string {
   // gives the whole feed ONE date convention without editing that route.
   if (entry.en === 'Date') value = value.replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3/$2/$1')
   if (entry.en === 'Request') value = localizeReviewRequest(value)
+  if (entry.en === 'Next' && value === TASK_APPROVAL_STEP) value = pair(TASK_APPROVAL_STEP, TASK_APPROVAL_STEP_KM)
   if (entry.localizeValue) value = localizeTelegramValue(value)
   // Recognising the label is also what earns the bullet: a line this table
   // has no word for is not a label row and keeps its own shape (an item

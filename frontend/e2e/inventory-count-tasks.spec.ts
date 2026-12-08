@@ -22,7 +22,8 @@ const ADMIN = role('admin')
 const EMPLOYEE = role('employee')
 const VIEW_ONLY = deriveRole(EMPLOYEE, 'inventory-view-only', 'Employee that may only view Inventory', { 'inventory_checks:check': false, 'inventory_checks:tasks': false })
 
-type Viewer = 'employee' | 'admin' | 'viewonly'
+const NO_INVENTORY_VIEW = deriveRole(EMPLOYEE, 'inventory-check-no-inventory-view', 'Employee with Inventory Check and no Inventory view', { 'inventory:view': false })
+type Viewer ='employee' | 'admin' | 'viewonly'
 const PRODUCTS = [11, 12, 13, 14]
 const TYPED: Record<number, string> = { 11: '5', 12: '3', 13: '8', 14: '2' }
 const NOW = '2026-12-04T03:00:00.000Z'
@@ -48,6 +49,7 @@ class World {
   calls: string[] = []
   title = 'Shelf A'
   issuedBy = 'boss'
+  closedRemoved = 0
   /** Replaces the differences the details answer carries. */
   diffs: Array<Record<string, any>> | null = null
 
@@ -64,7 +66,7 @@ class World {
     }
   }
   closedTask() {
-    return { id: 't-6', task_no: 6, branch_id: 1, title: 'Back shelf', status: 'closed', revision: 1, issued_at: '2026-11-28T01:00:00.000Z', issued_by: 'boss', closed_at: '2026-11-29T01:00:00.000Z', total: 3, done: 3, removed: 0, at_close: true,
+    return { id: 't-6', task_no: 6, branch_id: 1, title: 'Back shelf', status: 'closed', revision: 1, issued_at: '2026-11-28T01:00:00.000Z', issued_by: 'boss', closed_at: '2026-11-29T01:00:00.000Z', total: 3, done: 3, removed: this.closedRemoved, at_close: true,
       selection: { kind: 'ids' }, picked_up_by: 'sok', picked_up_at: '2026-11-28T02:00:00.000Z', mine: false, approval_state: null, waiting_at: null, approved_by: null, approved_at: null,
       can_pickup: false, can_release: false, can_close: false, can_approve: false }
   }
@@ -265,6 +267,23 @@ test.describe('Count tasks', () => {
     await expect(taskRow(page).locator('[data-task-action="close"]'), 'a counter has no Close on a waiting task').toHaveCount(0)
     await expect(taskRow(page).locator('[data-task-action="approve"]')).toHaveCount(0)
     await shot(page, 'employee-waiting-for-approval', testInfo)
+    await session.close()
+  })
+
+  test('a counter without Inventory view opens the page and counts with no request to /api/inventory/', async ({ browser }, testInfo) => {
+    const world = new World()
+    const { session, page } = await openAs(browser, testInfo, NO_INVENTORY_VIEW, world, 'employee')
+    const refused: string[] = []
+    page.on('request', (request) => {
+      const { pathname } = new URL(request.url())
+      if (/^\/api\/inventory\//.test(pathname)) refused.push(`${request.method()} ${pathname}`)
+    })
+    await openSection(page, 'tasks')
+    await taskRow(page).locator('[data-task-action="pickup"]').click()
+    await confirm(page, EN.inventory_check_task_pickup)
+    await expect(countInput(page, 11)).toBeVisible({ timeout: 30_000 })
+    await page.waitForTimeout(500)
+    expect(refused, 'the Worker answers every /api/inventory/ read with 403 here').toEqual([])
     await session.close()
   })
 
@@ -500,6 +519,38 @@ test.describe('Count tasks', () => {
     expect((await cell.innerText()).trim(), 'only the compact figure is shown').toBe('3/3')
     expect((await cell.boundingBox())!.height, 'one line').toBeLessThanOrEqual(24)
     expect(await cell.evaluate(node => node.scrollWidth <= node.clientWidth + 1), 'nothing clipped').toBe(true)
+    await session.close()
+  })
+
+  test('1280 px: a closed row keeps its Closed chip and shows -N for removed products, on one line, columns in line with the waiting row', async ({ browser }, testInfo) => {
+    const world = new World(); world.pickedUpBy = 'sokvannak1'; world.issuedBy = 'bossleader'; world.approval = 'waiting'; world.title = 'Shelf A upper left'; world.closedRemoved = 2
+    for (const id of PRODUCTS) world.counts.set(id, TYPED[id])
+    const { session, page } = await openAs(browser, testInfo, ADMIN, world, 'admin', { viewport: { width: 1280, height: 900 } })
+    await openSection(page, 'tasks')
+    const closed = taskRow(page, 't-6')
+    const waiting = taskRow(page)
+    await expect(closed).toBeVisible({ timeout: 30_000 })
+    await expect(closed.locator('[data-session-status="closed"]'), 'the Closed chip stays on a closed row at xl').toBeVisible()
+    const cell = closed.locator('[data-task-progress]')
+    const removedWords = EN.inventory_check_task_removed.replace('{count}', '2')
+    const compact = closed.locator('[data-task-removed-compact]')
+    await expect(compact).toBeVisible()
+    await expect(compact).toHaveText('−2')
+    await expect(compact).toHaveAttribute('title', removedWords)
+    await expect(compact).toHaveAttribute('aria-label', removedWords)
+    await expect(cell).toHaveAttribute('aria-label', `${EN.inventory_check_task_progress_closed.replace('{done}', '3').replace('{total}', '3')} · ${removedWords}`)
+    expect((await cell.innerText()).replace(/\s+/g, ''), 'the figure and the minus figure').toBe('3/3−2')
+    expect(await cell.evaluate(node => node.scrollWidth <= node.clientWidth + 1), 'nothing clipped').toBe(true)
+    expect((await closed.boundingBox())!.height, 'one line').toBeLessThanOrEqual(64)
+    expect((await waiting.boundingBox())!.height, 'the waiting row stays one line').toBeLessThanOrEqual(64)
+    for (const selector of ['[data-task-progress]', '[data-task-picker]']) {
+      const [a, b] = await Promise.all([closed.locator(selector).boundingBox(), waiting.locator(selector).boundingBox()])
+      expect(Math.abs(a!.x - b!.x), `${selector} lines up across rows`).toBeLessThanOrEqual(1)
+    }
+    const name = waiting.locator('[data-task-name] span')
+    expect(await name.evaluate(node => { const text = node.firstChild as Text; const range = document.createRange(); range.setStart(text, 0); range.setEnd(text, Math.min(12, text.length)); return range.getBoundingClientRect().right <= node.getBoundingClientRect().right + 1 }), 'the first 12 characters of the widest title show').toBe(true)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
+    await shot(page, 'p2-closed-and-removed-1280', testInfo)
     await session.close()
   })
 

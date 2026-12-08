@@ -107,7 +107,7 @@ const PRODUCT_PAGE = ['/api/products/search?query=Aloe&pageSize=50&include=branc
       check(`seed ${seed} the Products page "${url.slice(20, 60)}": the same statements and the same answer as before the fix`, listReads(app.since(m1)) === listReads(unfixed.since(m2)) && JSON.stringify(fixedRes.json) === JSON.stringify(oldRes.json) && fixedRes.status === oldRes.status)
     }
   }
-  // ---- the CSV driver of a ranked-id read (rankIds, 300 ids or more, ranked scope off): its family-member filter meets the check state too ------------------------------------------------------------
+  // ---- the CSV driver of a ranked-id read (rankIds, any length, ranked scope off): its family-member filter meets the check state too ------------------------------------------------------------
   // The Inventory list validates its query and answers 400 to rankIds, so no HTTP request reaches this path with a check state; the shared reader (readProductSearchList) is called directly, as any other caller would.
   // 901..903 are listed and share the header 900; 901 is counted OK, 902 is an issue, 903 is not counted.
   {
