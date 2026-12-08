@@ -30,7 +30,7 @@ export type FlushEnv = { DB: D1Like }
  */
 export type GovernorSwitches = {
   fresh(): boolean
-  read(env: Env, name: string): Promise<{ state: string }>
+  read(env: Env, name: string): Promise<{ state: string; readable?: boolean }>
 }
 /**
  * No switch is read on every request (call_counting is lazy), so freshness is learned from the one signal the store gives without I/O: switchHeaderValue()
@@ -38,7 +38,19 @@ export type GovernorSwitches = {
  * pins both halves; if the store stops behaving that way this answers "stale" and an isolate at off simply stays off.
  */
 export const switchMemoIsFresh = (): boolean => switchHeaderValue() !== null
-const storeSwitches: GovernorSwitches = { fresh: switchMemoIsFresh, read: readSwitchState }
+/**
+ * The store answers a failed read as all off and never throws, so the state alone cannot tell "the owner set off" from "D1 failed". The store's memo
+ * header is non-null only for a fresh AND readable memo, and a read that has just finished left a fresh one: a null header right after the read means
+ * the answer was not readable (or a reset overtook the read), and the counter then keeps what it knows. No extra statement, and readSwitches.ts (a
+ * module of the stored-sales-days kernel's fingerprint) stays as it is.
+ */
+const storeSwitches: GovernorSwitches = {
+  fresh: switchMemoIsFresh,
+  read: async (env, name) => {
+    const reading = await readSwitchState(env, name)
+    return { state: reading.state, readable: switchHeaderValue() !== null }
+  },
+}
 
 type CounterOptions = { now?: () => number; log?: (message: string, error: unknown) => void; switches?: GovernorSwitches; startMode?: GovernorMode }
 
@@ -95,8 +107,15 @@ export function createGovernorCounter(options: CounterOptions = {}) {
    */
   async function followMode(env: Env): Promise<GovernorMode> {
     if (!switches.fresh()) return mode
-    try { learnMode(asMode((await switches.read(env, GOVERNOR_SWITCH)).state)) } catch { /* the mode last learned stands */ }
+    try { await learnFromStore(env) } catch { /* the mode last learned stands */ }
     return mode
+  }
+
+  /** The one read of the switch store the counter makes. The mode is learned only from a READABLE answer: the store answers an unreadable row as all off (and never throws), and that is no word of the owner's, so it keeps the mode last learned and what is pending. */
+  async function learnFromStore(env: Env): Promise<void> {
+    const reading = await switches.read(env, GOVERNOR_SWITCH)
+    if (reading.readable === false) return
+    learnMode(asMode(reading.state))
   }
 
   /** The memo is stale and this isolate is already counting: the one refresh is due, after the route, on a request that already made D1 calls and has room. */
@@ -104,11 +123,11 @@ export function createGovernorCounter(options: CounterOptions = {}) {
     return mode !== 'off' && !held(modeRefreshingSince, plan) && !switches.fresh() && attemptedCalls >= 1 && attemptedCalls <= plan.governorFlushMaxCalls
   }
 
-  /** Learns the mode through the store (its one shared statement). Never throws: a failed read keeps the mode last learned. */
+  /** Learns the mode through the store (its one shared statement). Never throws: a failed or unreadable read keeps the mode last learned. */
   async function refreshMode(env: Env): Promise<void> {
     if (held(modeRefreshingSince, planOf(env))) return
     modeRefreshingSince = now()
-    try { learnMode(asMode((await switches.read(env, GOVERNOR_SWITCH)).state)) } catch (error) { log('governor mode read failed; the mode last learned stands', error) } finally { modeRefreshingSince = 0 }
+    try { await learnFromStore(env) } catch (error) { log('governor mode read failed; the mode last learned stands', error) } finally { modeRefreshingSince = 0 }
   }
 
   function note(rowsRead: number, rowsWritten: number): void {
