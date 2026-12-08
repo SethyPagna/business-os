@@ -1,13 +1,13 @@
 // One Telegram alert per review event (created, approved, rejected, resubmitted), sent after the write it announces
 // committed. At most once: a replay, a refusal or a 409 sends nothing, and neither does a committed decision whose reply
 // was lost. A message is a heading and up to four rows (Request, Merged, Reason, Lines, Requested by / By): usernames only,
-// never money, a phone, an email or the request summary.
+// never money, a phone, an email or the request summary. A count task's alert (waiting, approved) adds Branch, Products and a Next step: no stock or cost.
 // Reached through a global hook (installReviewAlerts, called from index.ts), not an import: reviewGate, reviewQueue and
 // the products route are loaded in isolation by many tests, and an absent hook is a no-op.
 
 import { getDb } from './db'
 import { sendTelegramEventWhenOn } from './telegram'
-import { firstCharacters, REVIEW_REQUEST_SEPARATOR, type ReviewRequestPhrase } from './telegramLang'
+import { firstCharacters, REVIEW_REQUEST_SEPARATOR, TASK_APPROVAL_STEP, type ReviewRequestPhrase } from './telegramLang'
 import { deferRequestWork } from './requestDefer'
 import { runBackground } from './requestMetrics'
 import type { PendingActionRow } from './pendingActions'
@@ -33,6 +33,8 @@ export type ReviewAlertEvent = {
   recordName?: string | null
   /** A count's end when the approver rejected some of its lines: how many lines were applied and how many rejected. */
   summary?: { applied: number; rejected: number } | null
+  /** A count task's branch and product count, read once in the deferred compose (never given by the caller). */
+  task?: { branch: string | null; products: number | null } | null
 }
 
 export type ReviewAlertHook = {
@@ -54,6 +56,8 @@ const REQUEST_PHRASES = new Map<string, ReviewRequestPhrase>([
   ['branches:update:branch', 'Edit branch'],
   // A submitted Inventory Check count waiting for an approver (ic_fix_stock): not an applier, it has its own decision route (lib/inventoryCheckApprovals.ts).
   ['inventory_checks:approve:count', 'Count approval'],
+  // A count task that waits for approval, or was approved (routes/inventoryChecks.ts); its entity id is the task's session id.
+  ['inventory_checks:approve:task', 'Count task'],
 ])
 export const REVIEW_ALERT_REQUEST_KEYS: readonly string[] = [...REQUEST_PHRASES.keys()]
 
@@ -112,6 +116,19 @@ const NAME_READS = new Map<string, string>([
   ['inventory_checks:approve:count', 'SELECT b.name AS name FROM inventory_check_sessions s JOIN branches b ON b.id = s.branch_id WHERE s.id = @id'],
 ])
 const SESSION_ID = /^[A-Za-z0-9-]{1,64}$/
+const isTaskRow = (row: Pick<ReviewAlertRow, 'section' | 'action_type' | 'entity_type'>): boolean => requestKey(row) === 'inventory_checks:approve:task'
+
+/** A count task's label (T-<n> and its title), branch and number of products: one read by the task's session id (at most the task's products are counted). */
+async function readTaskFacts(env: Env, row: ReviewAlertRow): Promise<{ name: string | null; task: NonNullable<ReviewAlertEvent['task']> } | null> {
+  if (!SESSION_ID.test(String(row.entity_id))) return null
+  const found = await getDb(env).prepare(`SELECT s.task_no AS task_no, s.title AS title, b.name AS branch, (SELECT COUNT(*) FROM inventory_check_items i WHERE i.session_id = s.id) AS products
+    FROM inventory_check_sessions s JOIN branches b ON b.id = s.branch_id WHERE s.id = @id`).get<{ task_no: number | null; title: unknown; branch: unknown; products: number | null }>({ id: String(row.entity_id) })
+  if (!found) return null
+  const title = reviewAlertName(found.title), number = Number(found.task_no)
+  const label = [Number.isSafeInteger(number) && number > 0 ? `T-${number}` : null, title].filter(Boolean).join(' ')
+  const products = Number(found.products)
+  return { name: label || null, task: { branch: reviewAlertName(found.branch), products: Number.isSafeInteger(products) && products > 0 ? products : null } }
+}
 
 async function readRecordName(env: Env, row: ReviewAlertRow): Promise<string | null> {
   const key = requestKey(row)
@@ -153,12 +170,16 @@ export function formatReviewAlert(event: ReviewAlertEvent, recordName: string | 
   if ((event.kind === 'approved' || event.kind === 'rejected') && event.summary && Number.isSafeInteger(event.summary.applied) && Number.isSafeInteger(event.summary.rejected)) {
     lines.push(`Lines: ${Math.max(0, event.summary.applied)} approved, ${Math.max(0, event.summary.rejected)} rejected`)
   }
+  const forTask = isTaskRow(event.row)
+  if (forTask && event.task?.branch) lines.push(`Branch: ${event.task.branch}`)
+  if (forTask && event.kind === 'created' && event.task?.products) lines.push(`Products: ${event.task.products}`)
   const requestedBy = reviewAlertName(event.row.requested_by_name)
-  if (requestedBy) lines.push(`Requested by: ${requestedBy}`)
+  if (requestedBy) lines.push(forTask ? `Counted by: ${requestedBy}` : `Requested by: ${requestedBy}`)
   if (event.kind === 'approved' || event.kind === 'rejected') {
     const by = reviewAlertName(event.by)
-    if (by) lines.push(`By: ${by}`)
+    if (by) lines.push(forTask ? `Approved by: ${by}` : `By: ${by}`)
   }
+  if (forTask && event.kind === 'created') lines.push(`Next: ${TASK_APPROVAL_STEP}`)
   return { heading: REVIEW_ALERT_HEADINGS[event.kind], lines }
 }
 
@@ -167,7 +188,11 @@ const secretFree = (text: string): string => text.replace(/bot\d+:[\w-]+/g, 'bot
 /** Composes and sends one alert. Resolves false when nothing was sent; never throws. */
 export async function sendReviewAlert(env: Env, event: ReviewAlertEvent): Promise<boolean> {
   try {
-    return await sendTelegramEventWhenOn(env, 'reviews', async () => formatReviewAlert(event, await recordNameFor(env, event)), { retryOnce: true })
+    return await sendTelegramEventWhenOn(env, 'reviews', async () => {
+      if (!isTaskRow(event.row)) return formatReviewAlert(event, await recordNameFor(env, event))
+      const facts = await readTaskFacts(env, event.row)
+      return formatReviewAlert({ ...event, task: facts?.task ?? null }, facts?.name ?? null)
+    }, { retryOnce: true })
   } catch (error) {
     console.warn(`[review-alert] ${event.kind} alert not sent:`, secretFree(error instanceof Error ? `${error.name}: ${error.message}` : 'unknown error'))
     return false
