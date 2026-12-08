@@ -1,0 +1,170 @@
+// The daily allowance governor's route classes (owner 2 Nov 2026), one for every /api route template this Worker registers, and the pure rule that turns a
+// class and the day's stage into "serve" or a refusal code. P keeps working at the black stage (selling, payments, returns, shifts, sign-in, receipts, POS
+// lookups, receiving stock); H (big reports, long ranges, exports, the stock-check sort) pauses from red; N (everything else) pauses at black. Amber pauses no route.
+// A template with no entry is served as N; scripts/test-read-budget-coverage-pure.cjs fails when a registered template has none.
+import type { PlanLimits } from './planTier'
+import type { GovernorZone } from './readBudget'
+
+export type RouteReadClass = 'P' | 'N' | 'H'
+export const DAILY_LIMIT_REPORTS_PAUSED = 'daily_limit_reports_paused'
+export const DAILY_LIMIT_SALES_ONLY = 'daily_limit_sales_only'
+
+// Each entry is 'VERB' (the group's own path) or 'VERB /sub/path'.
+const group = (prefix: string, entries: string[]): string[] => entries.map((entry) => {
+  const [verb, sub = ''] = entry.split(' ')
+  return `${verb} /api/${prefix}${sub}`
+})
+
+export const P_ROUTES: string[] = [
+  ...group('auth', ['GET /bootstrap', 'POST /device-status', 'POST /login', 'POST /logout', 'GET /me', 'GET /oauth/callback', 'POST /oauth/complete', 'POST /oauth/start', 'POST /otp/recover', 'GET /otp/status/:id', 'POST /otp/verify', 'POST /password-reset/complete', 'POST /password-reset/email', 'POST /password-reset/otp', 'GET /verification-capabilities']),
+  ...group('organizations', ['GET /bootstrap', 'GET /current', 'GET /search']),
+  ...group('runtime', ['GET /read-switches', 'PUT /read-switches', 'GET /version']),
+  ...group('users', ['POST /:id/change-password']),
+  ...group('sales', ['POST', 'GET /:id/amendments', 'POST /:id/amendments', 'PATCH /:id/customer', 'POST /:id/items', 'POST /:id/line-receipt/:kind', 'GET /:id/records', 'POST /:id/status-receipt', 'PATCH /:id/status', 'GET /create-receipt', 'GET /delivery-options', 'GET /money-precision-capability']),
+  ...group('returns', ['POST', 'GET /:id', 'GET /:id/records', 'PATCH /:id', 'POST /bulk', 'GET /capabilities', 'GET /damaged-lots', 'POST /quote', 'GET /reason-presets', 'GET /receipt-lookup']),
+  ...group('shifts', ['POST /:id/cancel', 'POST /:id/close', 'GET /:id/history', 'POST /:id/reopen', 'PATCH /:id', 'POST /close', 'GET /current', 'POST /open', 'GET /policy']),
+  ...group('products', ['GET /bootstrap', 'GET /filters', 'GET /search', 'GET /search-index', 'POST', 'POST /variant', 'POST /receiving-cost-preview']),
+  ...group('batches', ['GET /picker-lots', 'POST']),
+  ...group('customers', ['GET', 'POST', 'PUT /:id', 'GET /check-duplicate', 'GET /membership/:membershipNumber']),
+  ...group('delivery-contacts', ['GET', 'POST', 'PUT /:id', 'GET /check-duplicate']),
+  ...group('settings', ['GET', 'GET /meta']),
+  ...group('branches', ['GET']),
+  ...group('categories', ['GET']),
+  ...group('units', ['GET']),
+  ...group('promotions', ['GET /rules/active']),
+  ...group('fees', ['GET /labels', 'GET /types']),
+  ...group('pos', ['GET /address-presets']),
+  ...group('inventory', ['POST /sessions', 'POST /fast-stock-in/commit', 'POST /stock-in-lines/:movementId/edit', 'GET /products/search']),
+  ...group('suppliers', ['GET', 'POST', 'GET /check-duplicate']),
+]
+
+export const H_ROUTES: string[] = [
+  ...group('analytics', ['GET']),
+  ...group('reports', ['GET /business-summary/expenses', 'GET /business-summary/returns', 'GET /business-summary/sales', 'GET /grouped', 'GET /overview', 'GET /periods']),
+  ...group('dashboard', ['GET', 'GET /insight-list', 'GET /startup', 'GET /stock-alerts']),
+  ...group('notifications', ['GET /summary', 'GET /summary/items']),
+  ...group('sales', ['GET /customer-report', 'GET /daily-report', 'GET /day-report', 'GET /delivery-contact-report', 'GET /export']),
+  ...group('returns', ['GET /export', 'GET /report']),
+  ...group('fees', ['GET /report']),
+  ...group('customers', ['GET /reports/ar-invoices', 'GET /duplicates']),
+  ...group('delivery-contacts', ['GET /duplicates']),
+  ...group('suppliers', ['GET /reports/ap-invoices', 'GET /reports/stock-in-invoice-lines', 'GET /reports/stock-in-invoices', 'GET /duplicates']),
+  ...group('branches', ['GET /:id/stock', 'GET /stock-integrity', 'GET /summary']),
+  ...group('inventory', ['GET /bootstrap', 'GET /stats', 'GET /summary', 'GET /products/:id/sales-figures']),
+  ...group('products', ['GET /:id/sales-detail', 'GET /data-gaps', 'GET /data-gaps/counts', 'GET /merge-duplicates/preview', 'POST /possible-duplicates/merge-batch/preview', 'GET /possible-duplicates', 'GET /possible-duplicates/merge-preview', 'GET /stock-in-session-lines', 'GET /stock-in-sessions', 'GET /zero-quantity-candidates']),
+  ...group('settings', ['GET /payment-methods/impact']),
+  ...group('inventory-checks', ['GET /sales-figures']),
+  ...group('runtime', ['GET /catalog-integrity']),
+  ...group('import-jobs', ['POST /:id/preflight']),
+  ...group('system', ['GET /verify-integrity']),
+]
+
+export const N_ROUTES: string[] = [
+  ...group('action-history', ['GET', 'POST', 'GET /:id/details', 'POST /:id/redo', 'POST /:id/undo', 'PATCH /:id', 'GET /movements/:id/revert-preview']),
+  ...group('ai', ['GET /providers', 'POST /providers', 'POST /providers/:id/test', 'DELETE /providers/:id', 'PUT /providers/:id', 'GET /responses']),
+  ...group('auth', ['POST /devices/:id/approve-replacing', 'POST /devices/:id/approve', 'POST /devices/:id/mark-shop', 'POST /devices/:id/reject', 'POST /devices/:id/reset', 'POST /devices/:id/revoke', 'GET /devices/pending', 'POST /devices/sessions/:id/revoke', 'POST /devices/sessions/revoke-user', 'GET /devices/sessions', 'POST /devices/shop/:shopId/unmark', 'GET /devices/shop', 'GET /devices', 'POST /oauth/unlink', 'POST /otp/confirm', 'POST /otp/disable', 'POST /otp/setup', 'POST /password-reset/admin-request', 'POST /session-duration']),
+  ...group('backups', ['GET', 'POST', 'GET /maintenance', 'POST /maintenance/clear']),
+  ...group('batches', ['GET', 'PATCH /:id', 'DELETE /:id', 'PATCH /:id/branches/:branchId', 'GET /damaged-lots', 'GET /tracked-product-ids']),
+  ...group('branches', ['POST', 'PUT /:id', 'DELETE /:id', 'POST /stock-integrity/repair', 'POST /transfer', 'POST /transfer-bulk']),
+  ...group('categories', ['POST', 'PUT /:id', 'PATCH /:id', 'DELETE /:id']),
+  ...group('customers', ['POST /:id/points', 'POST /:id/portal-reset', 'GET /:id/rename-impact', 'DELETE /:id', 'POST /bulk-delete-jobs', 'GET /bulk-delete-jobs/:id', 'POST /bulk-delete-jobs/:id/cancel', 'POST /duplicates/dismiss', 'POST /duplicates/undismiss', 'POST /gender-restoration/apply', 'POST /gender-restoration/preview', 'GET /gender-restoration/status', 'GET /link-conflicts', 'POST /link-conflicts/dismiss', 'POST /link-conflicts/relink', 'POST /link-conflicts/resolve-missing', 'POST /link-conflicts/undismiss', 'POST /merge', 'GET /points-summary']),
+  ...group('delivery-contacts', ['GET /:id/rename-impact', 'DELETE /:id', 'POST /bulk-delete-jobs', 'GET /bulk-delete-jobs/:id', 'POST /bulk-delete-jobs/:id/cancel', 'POST /duplicates/dismiss', 'POST /duplicates/undismiss', 'POST /merge']),
+  ...group('fees', ['GET', 'POST', 'GET /:id', 'PUT /:id', 'DELETE /:id', 'POST /labels', 'POST /labels/archive', 'POST /labels/classify', 'GET /labels/impact', 'POST /labels/replace', 'POST /labels/restore', 'GET /labels/type-impact', 'POST /types', 'POST /types/archive', 'GET /types/impact', 'POST /types/rename', 'POST /types/restore']),
+  ...group('files', ['GET', 'POST /upload', 'GET /:id/download', 'POST /:id/rewire', 'GET /:id/usage', 'DELETE /:id', 'PATCH /:id']),
+  ...group('import-jobs', ['GET', 'POST', 'GET /:id', 'DELETE /:id', 'POST /:id/approve', 'POST /:id/cancel', 'POST /:id/csv', 'PATCH /:id/decisions', 'POST /:id/delete', 'POST /:id/dismiss', 'GET /:id/errors.csv', 'POST /:id/images', 'POST /:id/images/:fileId/recompress', 'PATCH /:id/images/assign-existing', 'PATCH /:id/images/assign', 'PATCH /:id/images/resolve-limit', 'POST /:id/images/wire', 'GET /:id/report', 'POST /:id/retry', 'GET /:id/review', 'POST /:id/start', 'POST /:id/zip', 'GET /queue/status']),
+  ...group('internal', ['POST /branch-cutover/:action']),
+  ...group('inventory-checks', ['GET /list', 'GET /lots', 'GET /overlay', 'GET /products', 'GET /sessions', 'POST /sessions', 'GET /sessions/:id', 'PATCH /sessions/:id', 'GET /sessions/:id/history', 'PATCH /sessions/:id/items/:productId', 'POST /sessions/:id/approval', 'POST /sessions/:id/approval/lines', 'POST /submissions', 'GET /tasks', 'GET /tasks/:id', 'POST /tasks', 'POST /tasks/:id/pickup', 'POST /tasks/:id/approve', 'POST /tasks/:id/release']),
+  ...group('inventory', ['POST /adjust', 'POST /dated-stock-count/apply', 'POST /dated-stock-count/preview', 'POST /dated-stock-count/resolve', 'POST /dated-stock-count/resolve/apply-decisions', 'POST /move-row', 'GET /movements', 'GET /movements/:id/balance', 'PATCH /movements/:id/reason', 'POST /movements/:id/revert', 'GET /reasons', 'PUT /reasons', 'GET /reasons/impact', 'POST /reasons/replace', 'GET /rfid/sessions/:id/review', 'POST /rfid/sessions', 'POST /rfid/sessions/:id/apply', 'POST /rfid/sessions/:id/events', 'GET /rfid/status', 'GET /rfid/tags/search', 'POST /rfid/tags', 'GET /tagged-lots', 'POST /tagged-lots/dispose', 'POST /tagged-lots/restore', 'POST /transfer']),
+  ...group('notes', ['GET', 'POST', 'PUT /:id', 'DELETE /:id', 'PATCH /reorder']),
+  ...group('portal', ['GET /account/cart', 'PUT /account/cart', 'POST /account/consent/renew', 'GET /account/wishlist', 'PUT /account/wishlist', 'POST /ai/chat', 'GET /ai/status', 'GET /auth/me', 'POST /auth/signin', 'POST /auth/signout', 'POST /auth/signup', 'GET /bootstrap', 'GET /catalog/meta', 'GET /catalog/products', 'GET /catalog/products/search', 'GET /config', 'GET /membership/:membershipNumber', 'GET /promotions', 'POST /submissions', 'GET /submissions/review', 'PATCH /submissions/:id/review', 'GET /submissions/:id/screenshot/:index']),
+  ...group('pos', ['PUT /address-presets']),
+  ...group('products', ['GET', 'PUT /:id', 'DELETE /:id', 'GET /:id/cost-breakdown', 'POST /:id/cost-review/confirm', 'GET /:id/detail-report', 'GET /:id/supplier-purchases', 'POST /:id/suppliers/backfill', 'GET /auto-merges/:productId', 'POST /bulk-delete-jobs', 'GET /bulk-delete-jobs/:id', 'POST /bulk-delete-jobs/:id/cancel', 'POST /bulk-import', 'POST /bulk-price-adjust', 'POST /data-gaps/marks', 'GET /duplicate-dismissals', 'POST /lookups/replace', 'GET /lookups/usage', 'POST /merge-duplicates', 'POST /possible-duplicates/dismiss', 'POST /possible-duplicates/merge', 'POST /possible-duplicates/merge-batch', 'GET /possible-duplicates/merge-batch/reviews/:reviewId', 'POST /possible-duplicates/merge-batch/reviews/:reviewId/finalize', 'POST /rename-brand', 'GET /rename-impact', 'POST /resolve/cost-preview', 'GET /stock-ledger', 'GET /stock-ledger/:id/balance', 'POST /unwire-images', 'POST /upload-image', 'POST /wire-images', 'POST /wire-images/preview', 'POST /zero-quantity-delete']),
+  ...group('promotions', ['GET', 'POST', 'PUT /:id', 'DELETE /:id', 'PUT /reorder/all', 'GET /rules', 'POST /rules', 'PUT /rules/:id', 'DELETE /rules/:id']),
+  ...group('returns', ['GET', 'POST /legacy-convert', 'POST /legacy-convert/preview', 'POST /reason-presets', 'GET /reasons/impact', 'POST /reasons/replace', 'POST /supplier']),
+  ...group('review', ['GET', 'GET /:id', 'GET /mine', 'POST /:id/approve', 'POST /:id/reject', 'POST /:id/resubmit']),
+  ...group('roles', ['GET', 'POST', 'PUT /:id', 'DELETE /:id', 'GET /defaults']),
+  ...group('runtime', ['GET /cron-health']),
+  ...group('sales', ['GET', 'GET /stats', 'GET /stats-strip', 'POST /bulk-status', 'POST /bulk-update']),
+  ...group('settings', ['POST', 'PUT /audit-log-retention', 'POST /payment-methods/backfill', 'POST /payment-methods/replace', 'GET /payment-methods/unregistered']),
+  ...group('shifts', ['GET']),
+  ...group('suppliers', ['GET /:id/purchases', 'GET /:id/rename-impact', 'PUT /:id', 'DELETE /:id', 'POST /bulk-delete-jobs', 'GET /bulk-delete-jobs/:id', 'POST /bulk-delete-jobs/:id/cancel', 'POST /duplicates/dismiss', 'POST /duplicates/undismiss', 'POST /merge']),
+  ...group('sync', ['GET /owner']),
+  ...group('system', ['GET /audit-logs', 'DELETE /audit-logs/retention', 'GET /bootstrap', 'POST /browse-dir', 'POST /client-error', 'GET /config', 'GET /data-path', 'POST /data-path', 'DELETE /data-path', 'GET /debug/log', 'POST /drive-sync/disconnect', 'POST /drive-sync/forget-credentials', 'POST /drive-sync/jobs', 'GET /drive-sync/oauth/callback', 'POST /drive-sync/oauth/start', 'POST /drive-sync/preferences', 'POST /drive-sync/restore-stage/jobs', 'GET /drive-sync/status', 'POST /factory-reset', 'POST /finalize-migration', 'POST /import-retention/orphans', 'GET /integration-doctor', 'POST /integration-doctor', 'GET /jobs', 'GET /jobs/:id', 'POST /jobs/:id/cancel', 'GET /legacy-deleted-sales', 'GET /legacy-subtotal-repair/preview', 'POST /open-path', 'POST /pick-folder', 'POST /repair-integrity', 'POST /reset-data', 'POST /reset-section', 'POST /sale-not-paid-stock-recovery-20260909/apply', 'GET /sale-not-paid-stock-recovery-20260909/preview', 'POST /sales-daily/rebuild', 'POST /scale-migration/prepare', 'POST /scale-migration/run', 'GET /scale-migration/status', 'POST /shared-general-customer-membership-repair/apply', 'GET /shared-general-customer-membership-repair/preview', 'GET /shared-general-customer-repair/preview']),
+  ...group('telegram', ['POST /connect-commands', 'GET /status', 'POST /test', 'POST /today-summary', 'POST /webhook']),
+  ...group('transfers', ['GET']),
+  ...group('units', ['POST', 'PUT /:id', 'PATCH /:id', 'DELETE /:id']),
+  ...group('users', ['GET', 'POST', 'PUT /:id', 'GET /:id/auth-methods', 'DELETE /:id/avatar', 'PUT /:id/avatar', 'GET /:id/profile', 'PUT /:id/profile', 'POST /:id/reset-password', 'POST /avatar-upload', 'GET /password-hash-status', 'GET /password-reset-requests', 'POST /password-reset-requests/:requestId/dismiss']),
+]
+
+export const ROUTE_READ_CLASS: Readonly<Record<string, RouteReadClass>> = Object.freeze(Object.fromEntries([
+  ...N_ROUTES.map((key): [string, RouteReadClass] => [key, 'N']),
+  ...H_ROUTES.map((key): [string, RouteReadClass] => [key, 'H']),
+  ...P_ROUTES.map((key): [string, RouteReadClass] => [key, 'P']),
+]))
+
+// A listing that can run over months of rows is N until the request names a range; a missing or longer-than-plan range moves it to H.
+const LONG_RANGE_ROUTES = new Set(['GET /api/sales', 'GET /api/sales/stats', 'GET /api/sales/stats-strip', 'GET /api/returns', 'GET /api/inventory/movements', 'GET /api/products/stock-ledger', 'GET /api/products/:id/detail-report'])
+const STOCK_SORT_ROUTES = new Set(['GET /api/inventory-checks/products', 'GET /api/inventory-checks/list'])
+
+type Pattern = { key: string; regex: RegExp; params: number }
+const patterns = new Map<string, Pattern[]>()
+for (const key of Object.keys(ROUTE_READ_CLASS)) {
+  const [method, template] = key.split(' ')
+  const regex = new RegExp('^' + template.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/:\w+/g, '[^/]+') + '/?$')
+  const bucket = `${method} ${template.split('/')[2] || ''}`
+  const list = patterns.get(bucket) || []
+  list.push({ key, regex, params: (template.match(/:\w+/g) || []).length })
+  patterns.set(bucket, list)
+}
+
+/** The registered template a request belongs to (fewest parameters wins, as Hono's own order does), or null. */
+export function templateOf(method: string, path: string): string | null {
+  const verb = String(method || '').toUpperCase()
+  let best: Pattern | null = null
+  for (const pattern of patterns.get(`${verb} ${path.split('/')[2] || ''}`) || []) {
+    if (pattern.regex.test(path) && (!best || pattern.params < best.params)) best = pattern
+  }
+  return best ? best.key : null
+}
+
+const dayNumber = (value: unknown): number | null => {
+  const text = String(value ?? '').trim().slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return null
+  const ms = Date.parse(`${text}T00:00:00Z`)
+  return Number.isFinite(ms) ? ms / 86_400_000 : null
+}
+
+/** Mirrors routes/sales.ts parseSaleIdFilter: the comma list, each part trimmed, kept when Number() is finite. True when at least one id survives. */
+export const saleIdFilterKeepsAnId = (raw: unknown): boolean =>
+  String(raw ?? '').split(',').map((v) => v.trim()).filter(Boolean).some((v) => Number.isFinite(Number(v)))
+
+/** True when the query names no usable start and end date, or they span more days than the plan's governorLongRangeDays. */
+export function isLongRange(query: Record<string, string | undefined>, plan: Pick<PlanLimits, 'governorLongRangeDays'>, readsCreatedWindow = false): boolean {
+  const start = dayNumber(query.startDate ?? query.start_date ?? query.from ?? (readsCreatedWindow ? query.createdFrom : undefined))
+  const end = dayNumber(query.endDate ?? query.end_date ?? query.to ?? (readsCreatedWindow ? query.createdTo : undefined))
+  if (start === null || end === null) return true
+  return end - start + 1 > plan.governorLongRangeDays
+}
+
+/** The class of one request: its template's class, N -> H when it is a long range or the stock-check stock sort, N for a template this build does not know. */
+export function routeClassOf(method: string, path: string, query: Record<string, string | undefined>, plan: Pick<PlanLimits, 'governorLongRangeDays'>): RouteReadClass {
+  const template = templateOf(method, path)
+  const base = template ? ROUTE_READ_CLASS[template] : 'N'
+  if (base !== 'N' || !template) return base
+  // The Sales page re-reads one sale by id after a status change or a payment: that read confirms money already taken, so it is protected, never a long range.
+  // Only when the id filter the route itself applies (routes/sales.ts parseSaleIdFilter: the comma list, numbers only) keeps at least one id; `?id=x` lists everything.
+  if (template === 'GET /api/sales' && saleIdFilterKeepsAnId(query.id)) return 'P'
+  if (LONG_RANGE_ROUTES.has(template) && isLongRange(query, plan, template === 'GET /api/inventory/movements')) return 'H'
+  if (STOCK_SORT_ROUTES.has(template) && String(query.sortBy ?? '').trim() === 'stock') return 'H'
+  return 'N'
+}
+
+export type Admission = { serve: true } | { serve: false; code: typeof DAILY_LIMIT_REPORTS_PAUSED | typeof DAILY_LIMIT_SALES_ONLY }
+
+/** What the day's stage says about a request of this class. Amber refuses nothing; red pauses H; black pauses H and N; P is never refused. */
+export function admissionOf(routeClass: RouteReadClass, zone: GovernorZone): Admission {
+  if (routeClass === 'P') return { serve: true }
+  if (zone === 'black') return { serve: false, code: DAILY_LIMIT_SALES_ONLY }
+  if (zone === 'red' && routeClass === 'H') return { serve: false, code: DAILY_LIMIT_REPORTS_PAUSED }
+  return { serve: true }
+}

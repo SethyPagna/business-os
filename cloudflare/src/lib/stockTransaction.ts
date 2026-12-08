@@ -86,16 +86,31 @@ function restorePermit(authority: RestoreStockAuthority): { sql: string; values:
     "AND EXISTS (SELECT 1 FROM system_flags WHERE key='maintenance' AND value=?)"), values: [authority.snapshot] }
 }
 
+type RawMetricsHook = { rawD1Start?(statements: number, calls?: number): void; d1Call?(wallMs: number, metas: unknown[] | null): void }
+const rawMetricsHook = () => (globalThis as unknown as Record<symbol, RawMetricsHook | undefined>)[Symbol.for('business-os.request-metrics.v1')]
+
+/**
+ * Reports the rows a raw D1 result (or every result of a raw batch) cost to the request's metrics, so the daily allowance count sees them. Rows only:
+ * no call and no statement is added to any budget, so no decision that reads those budgets moves. Never throws.
+ */
+export function countRawRows(result: unknown): void {
+  try {
+    const metas = Array.isArray(result) ? result.map((item) => (item as { meta?: unknown } | null)?.meta) : [(result as { meta?: unknown } | null)?.meta]
+    rawMetricsHook()?.d1Call?.(0, metas)
+  } catch { /* an observer never fails a write */ }
+}
+
 function executeRaw(
   db: D1Database,
   statements: D1PreparedStatement[],
   authority?: RestoreStockAuthority,
 ): Promise<D1Result[]> {
   const permit = authority ? restorePermit(authority) : { sql: permitSql, values: [] }
-  return execute(statements.length, () => {
-    const hook = (globalThis as unknown as Record<symbol, { rawD1Start?(statements: number, calls?: number): void } | undefined>)[Symbol.for('business-os.request-metrics.v1')]
-    hook?.rawD1Start?.(stockTransactionStatementCount(statements.length), 1) // one db.batch() is one call, however many statements it holds
-    return db.batch([db.prepare(permit.sql).bind(...permit.values), ...statements, db.prepare(releaseSql)])
+  return execute(statements.length, async () => {
+    rawMetricsHook()?.rawD1Start?.(stockTransactionStatementCount(statements.length), 1) // one db.batch() is one call, however many statements it holds
+    const results = await db.batch([db.prepare(permit.sql).bind(...permit.values), ...statements, db.prepare(releaseSql)])
+    countRawRows(results)
+    return results
   })
 }
 

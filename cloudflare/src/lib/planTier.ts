@@ -545,6 +545,26 @@ export type PlanLimits = {
   // CPU-heavy routes have to be bounded by rows, bytes or page size.
   d1QueriesPerInvocation: number
 
+  // The daily allowance governor (lib/readBudget.ts), owner 2 Nov 2026: percentages of d1DailyRowsRead and d1DailyRowsWritten at which the day turns
+  // amber (background extras stop, admins told), red (big reports, long ranges, exports and the stock-check sort pause) and black (only selling,
+  // payments, returns, shifts, sign-in, receipts, POS lookups and stock receiving work). The same on both tiers; Paid has no wall, so it only reports.
+  governorAmberPercent: number
+  governorRedPercent: number
+  governorBlackPercent: number
+  // Rows counted by this Worker are written to quota_usage when this many are pending, or when this many seconds have passed since the last flush.
+  governorFlushRows: number
+  governorFlushSeconds: number
+  // A flush runs only when the invocation has attempted at most this many D1 calls (of d1QueriesPerInvocation), so it can never be the call that breaks a request.
+  governorFlushMaxCalls: number
+  // How long an isolate trusts the zone it last learned before one extra read may refresh it.
+  governorZoneRefreshSeconds: number
+  // A governor flush or refresh that has been "running" longer than this is treated as gone (the invocation that started it was torn down), so one lost promise cannot stop the isolate counting for good.
+  governorHoldSeconds: number
+  // A report, list or movement history whose date range is missing or longer than this many days is a "long range": it pauses at the red stage.
+  governorLongRangeDays: number
+  // Whether the governor in `on` mode may refuse requests and pause background jobs. Paid has no daily wall, so it only reports.
+  governorEnforces: boolean
+
   // ---- Storefront AI assistant (G38 P0) ----------------------------------
 
   // routes/portal.ts POST /ai/chat daily budget: chats per business day
@@ -659,6 +679,16 @@ const PAID_LIMITS: PlanLimits = deepFreeze({
   d1DailyRowsWritten: 1_666_000,
   d1MaxDatabaseBytes: 10 * 1024 * 1024 * 1024,
   d1QueriesPerInvocation: 1000,
+  governorAmberPercent: 70,
+  governorRedPercent: 85,
+  governorBlackPercent: 95,
+  governorFlushRows: 20_000,
+  governorFlushSeconds: 60,
+  governorFlushMaxCalls: 900,
+  governorEnforces: false,
+  governorLongRangeDays: 31,
+  governorZoneRefreshSeconds: 30,
+  governorHoldSeconds: 30,
   portalAiDailyMax: 300,
   portalAiVisitorDailyMax: 30,
 })
@@ -756,6 +786,16 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   d1DailyRowsWritten: 100_000,
   d1MaxDatabaseBytes: 500 * 1024 * 1024,
   d1QueriesPerInvocation: 50,
+  governorAmberPercent: 70,
+  governorRedPercent: 85,
+  governorBlackPercent: 95,
+  governorFlushRows: 20_000,
+  governorFlushSeconds: 60,
+  governorFlushMaxCalls: 45,
+  governorEnforces: true,
+  governorLongRangeDays: 31,
+  governorZoneRefreshSeconds: 30,
+  governorHoldSeconds: 30,
   portalAiDailyMax: 100,
   portalAiVisitorDailyMax: 10,
 })

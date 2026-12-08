@@ -283,8 +283,6 @@ const ALLOWED_HITS = [
 // no reader and no entry fails.
 const NO_READER_YET = [
   { field: 'stockActionAddConcurrency', row: 14, why: 'importEngine.ts keeps its own STOCK_ACTION_ADD_CONCURRENCY (row 13); changing this field does nothing' },
-  { field: 'd1DailyRowsRead', row: 14, why: 'reported platform fact; the 70/85/95 governor (S1) is its first reader and is not built' },
-  { field: 'd1DailyRowsWritten', row: 14, why: 'reported platform fact; the 70/85/95 governor (S1) is its first reader and is not built' },
   { field: 'd1MaxDatabaseBytes', row: 14, why: 'reported platform fact; no reader in any tree' },
 ]
 
