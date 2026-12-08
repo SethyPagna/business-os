@@ -153,4 +153,24 @@ for (const key of ['app_update_ready', 'restart_now', 'restarting_app', 'dismiss
   assert.equal(CORE[key], EN[key], `CORE_ENGLISH_PACK.${key} matches en.json`)
 }
 
+// The sign-in button's loading state is internal to Login, so the test renders the same
+// expression Login uses (found in its source) for each pack state and checks one ellipsis.
+const loginSource = readSrc('components/auth/Login.tsx')
+const loadingExpression = /<span>\{(loadingWithEllipsis\(tr\('loading', 'Loading'\)\))\}<\/span>/.exec(loginSource)?.[1]
+assert.ok(loadingExpression, 'Login renders its loading text through loadingWithEllipsis')
+const { loadingWithEllipsis } = loadFile(path.join(srcRoot, 'utils/loadingText.ts')) as { loadingWithEllipsis: (text: string) => string }
+const loadingStates: Array<{ name: string; t: Translate; expected: string }> = [
+  { name: 'no pack (built-in English)', t: scenarios[1].t, expected: 'Loading...' },
+  { name: 'English pack', t: scenarios[2].t, expected: 'Loading...' },
+  { name: 'Khmer pack', t: scenarios[3].t, expected: `${KM.loading.replace(/\.+$/, '')}...` },
+]
+for (const { name, t, expected } of loadingStates) {
+  const tr = (key: string, fallback: string) => { const value = t(key); return value === key ? fallback : value }
+  const text = new Function('loadingWithEllipsis', 'tr', `return ${loadingExpression}`)(loadingWithEllipsis, tr) as string
+  assert.equal(text, expected, `${name}: the sign-in loading text`)
+  assert.ok(!text.includes('......'), `${name}: the sign-in loading text has no doubled ellipsis`)
+  assert.equal(text.match(/\.{3}/g)?.length, 1, `${name}: exactly one ellipsis`)
+}
+assert.ok(KM.loading.endsWith('...') && EN.loading.endsWith('...'), 'the pack values keep their own ellipsis (other screens print them as they are)')
+
 console.log('signInUpdateBarNoRawKeys.test.ts passed')

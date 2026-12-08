@@ -24,6 +24,7 @@ import { requestPasswordResetAdminApproval } from '../../api/authTransport.ts'
 import NewPasswordFields from './password/NewPasswordFields.tsx'
 import { takePasswordRecoveryAfterSignOut } from './passwordRecoveryHandoff.ts'
 import { translateOr } from '../../utils/translationFallback.ts'
+import { loadingWithEllipsis } from '../../utils/loadingText.ts'
 import { startDeviceApprovalWait, type DeviceWaitStatus } from './deviceApprovalWait.ts'
 import { finishActorOauthCookieRedirect, isActorCookieMutationPending } from '../../api/actorReadScope.ts'
 import { AUTH_TOGGLE_TOP_REM, authToggleBandRem } from '../../utils/mobileNavChrome.ts'
@@ -1277,7 +1278,7 @@ export default function Login() {
               {loading ? (
                 <span className="inline-flex items-center gap-2">
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>{tr('loading', 'Loading')}...</span>
+                  <span>{loadingWithEllipsis(tr('loading', 'Loading'))}</span>
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-2">
