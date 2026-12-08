@@ -40,6 +40,14 @@ const announceCount = (env: Env, user: SessionUser, event: Pick<ReviewAlertEvent
     row: { section: 'inventory_checks', action_type: 'approve', entity_type: 'count', entity_id: event.sessionId, payload_json: '{}', requested_by_name: event.kind === 'created' ? actorSnapshot(user) : null },
   }))
 
+// A count task's alert (lib/reviewAlert.ts): `waiting` = this write completed it (its answer's closedTasks, empty for a replay), `approved` = the approve writer committed it (not a replay). Nothing is read here.
+const announceTask = (env: Env, user: SessionUser, kind: 'created' | 'approved', taskId: string): Promise<void> =>
+  Promise.resolve(reviewAlertHook()?.announce(env, { kind, by: kind === 'approved' ? actorSnapshot(user) : undefined,
+    row: { section: 'inventory_checks', action_type: 'approve', entity_type: 'task', entity_id: taskId, payload_json: '{}', requested_by_name: kind === 'created' ? actorSnapshot(user) : null } }))
+const announceWaitingTasks = async (c: Context<{ Bindings: Env; Variables: IcVariables }>, result: { closedTasks?: string[] }): Promise<void> => {
+  for (const taskId of result.closedTasks ?? []) await announceTask(c.env, c.get('user'), 'created', taskId)
+}
+
 // The write committed but the cache version that keeps the check-state sets honest could not be advanced. The answer says so (the page shows 'saved, refresh'), and keeps outcome 'unknown'
 // so the page keeps its frozen request: a retry replays the stored receipt and tries the bump again.
 const SAVED_REFRESH_CODE = 'inventory_check_saved_refresh'
@@ -418,6 +426,7 @@ app.post('/tasks/:id/approve', async c => {
   if (!await readSwitch(c.env, 'ic_wired')) return notWired(c)
   boardWrites(c)
   const result = boardBranch(c, await approveInventoryCheckTask(getDb(c.env), await principal(c), c.req.param('id'), await c.req.json().catch(() => null)))
+  if (!result.replayed) await announceTask(c.env, c.get('user'), 'approved', result.item.id)
   const user = c.get('user'), row = await readTaskRow(getDb(c.env), { organization: user.organization_id ?? null, id: result.item.id })
   return c.json({ ...result, item: row ? taskView(row, user, false) : result.item })
 })
@@ -447,6 +456,7 @@ app.post('/submissions', async c => {
         // An approval the approver's own rejected lines ended (the rest was replaced): the approver's rejection, with the lines they rejected, never "replaced".
         for (const ended of byPerson ?? []) await announceCount(c.env, c.get('user'), { kind: 'rejected', sessionId: ended.sessionId, reason: null, by: ended.by, summary: { applied: 0, rejected: ended.rejectedLines } })
       } }))
+  await announceWaitingTasks(c, result)
   return c.json(result, result.created ? 201 : 200)
 })
 app.get('/sessions/:id', async c => c.json(await getInventoryCheckSession(getDb(c.env), await principal(c), c.req.param('id'), { approvals: await fixStockOn(c), lotLines: await lotCountsOn(c) })))
@@ -471,5 +481,10 @@ app.patch('/sessions/:id/items/:productId', async c => {
   if (!Number.isSafeInteger(productId) || productId<=0) throw new InventoryCheckSessionError(400,'inventory_check_invalid_id')
   return c.json(await patchInventoryCheckObservation(getDb(c.env), await principal(c), c.req.param('id'), productId, await c.req.json().catch(()=>null)))
 })
-app.patch('/sessions/:id', async c => { boardWrites(c); return c.json(boardBranch(c, await patchInventoryCheckSession(getDb(c.env), await principal(c), c.req.param('id'), await c.req.json().catch(()=>null)))) })
+app.patch('/sessions/:id', async c => {
+  boardWrites(c)
+  const result = boardBranch(c, await patchInventoryCheckSession(getDb(c.env), await principal(c), c.req.param('id'), await c.req.json().catch(()=>null)))
+  await announceWaitingTasks(c, result)
+  return c.json(result)
+})
 export default app
