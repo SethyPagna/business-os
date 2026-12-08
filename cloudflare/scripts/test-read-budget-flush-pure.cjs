@@ -391,6 +391,32 @@ check('U3 while another mode read is in flight the seal skips its flush and coun
   assert.equal(w.used('d1_rows_read', '2026-12-01'), 60_000, 'both deltas in it')
 })
 
+check('U4 a flush that fails after the isolate learned off does not put its rows back; one that fails while the mode is still counting does', async () => {
+  let clock = DAY1
+  let fail = () => {}
+  const failing = new Promise((_, reject) => { fail = () => reject(new Error('D1_ERROR: synthetic')) })
+  failing.catch(() => {})
+  const db = { PLAN_TIER: 'free', DB: { prepare: () => ({ bind: () => ({ all: () => failing }) }) } }
+  const sw = fakeSwitches(() => clock, 'shadow', 15_000)
+  const counter = counting.createGovernorCounter({ now: () => clock, switches: sw, startMode: 'shadow', log: () => {} })
+  counter.note(900, 9)
+  const flushing = counter.flush(db)
+  assert.deepEqual(counter.pending(), { read: 0, written: 0 }, 'the delta is in flight')
+  sw.state = 'off'
+  clock += 16_000
+  await counter.refreshMode(FREE_ENV)
+  assert.equal(counter.mode(), 'off')
+  fail()
+  await flushing
+  assert.deepEqual(counter.pending(), { read: 0, written: 0 }, 'nothing restored into an isolate at off')
+  const w = world()
+  const still = shadowCounter(() => clock, { log: () => {} })
+  still.note(900, 9)
+  w.failNext = 1
+  await still.flush(w)
+  assert.deepEqual(still.pending(), { read: 900, written: 9 }, 'a counting isolate keeps the delta for the retry')
+})
+
 check('T3 a flush, a zone refresh or a mode refresh that never finished (its invocation was torn down) stops blocking after the hold time', async () => {
   let clock = DAY1
   const never = new Promise(() => {})

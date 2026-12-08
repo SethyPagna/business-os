@@ -171,8 +171,8 @@ export function createGovernorCounter(options: CounterOptions = {}) {
       flushes += 1
       learnUsage(result, startedDay)
     } catch (error) {
-      pendingRead += readDelta
-      pendingWritten += writtenDelta
+      // An isolate that learned off while this flush was in flight has dropped its counts: putting these back would write them into whatever day the switch next goes on.
+      if (modeNow() !== 'off') { pendingRead += readDelta; pendingWritten += writtenDelta }
       log('governor flush failed; the count is kept for the next flush', error)
     } finally {
       flushingSince = 0
