@@ -627,9 +627,9 @@ async function main() {
     t.ok('found the appliers', appliers.length >= 8, appliers)
     for (const applier of appliers) t.ok('applier ' + applier + ' has a request phrase or is never approvable', lib.REVIEW_ALERT_REQUEST_KEYS.includes(applier) || NEVER_APPROVABLE.includes(applier), applier)
     // A count's approval has its own decision route (lib/inventoryCheckApprovals.ts), not an applier: the one phrase key that is not one.
-    const NOT_APPLIERS = ['inventory_checks:approve:count']
+    const NOT_APPLIERS = ['inventory_checks:approve:count', 'inventory_checks:approve:task']
     for (const mapped of lib.REVIEW_ALERT_REQUEST_KEYS) t.ok('phrase key ' + mapped + ' is a real applier or the count approval', appliers.includes(mapped) || NOT_APPLIERS.includes(mapped), mapped)
-    t.eq('eight request phrases', lib.REVIEW_ALERT_REQUEST_KEYS.length, 8)
+    t.eq('nine request phrases', lib.REVIEW_ALERT_REQUEST_KEYS.length, 9)
   })
 
   // ---- the Worker --------------------------------------------------------------------------
@@ -1355,6 +1355,8 @@ async function main() {
       await H.addUser(42, 'tapprover', { ...counting, inventory: true, inventory_check_approve: true }, { name: 'Task Approver Fullname' })
       await H.addUser(43, 'tissuer', { ...counting, inventory_check_issue: true }, { name: 'Task Issuer Fullname' })
       await H.db.prepare("INSERT OR REPLACE INTO system_flags(key,value) VALUES('read_switches',?)").bind(JSON.stringify({ epoch: 1, set_at: '2026-11-03T00:00:00.000Z', set_by: 1, switches: { ic_simple: 'on', ic_fix_stock: 'on', ic_wired: 'on' } })).run()
+      // C20 set the switches earlier: the Worker keeps what it read until its switch memo (at most 15 s) runs out.
+      await new Promise(resolve => setTimeout(resolve, 16000))
       const [pa, pb, pc, pd, pe] = [await stocked('Task alert A'), await stocked('Task alert B'), await stocked('Task alert C'), await stocked('Task alert D'), await stocked('Task alert E')]
       const ic = (method, route, body, as) => H.api(method, '/api/inventory-checks' + route, body, { as })
       const issue = async (ids, title) => { const r = await ic('POST', '/tasks', { branchId: 1, requestId: 'task-alert-issue-' + title.replace(/\W/g, ''), productIds: ids, title }, 'tissuer'); t.eq('issued ' + title + ' ' + JSON.stringify(r.body), r.status, 201); return r.body.item.id }
