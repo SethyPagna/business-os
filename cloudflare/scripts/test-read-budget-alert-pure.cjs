@@ -4,7 +4,7 @@
 // sends (two isolates, one message); a second request the same day sends nothing and does not even claim again; a new UTC day sends again; each zone has its
 // own message; green sends nothing; a claim or a send that fails never throws into the request (the promise handed to waitUntil resolves), a failed claim is
 // retried by the next request and a failed send is not repeated that day; the message is English and Khmer, short, goes to the chat and the Alerts topic, and
-// says "Test mode" unless the governor enforces; the middleware schedules it in waitUntil after the response and never on a refused request.
+// says "Report only" unless the governor enforces. (The middleware's own timing is pinned by test-read-budget-admission-pure.cjs.)
 // NO network and no real chat: fetch is replaced before anything loads, the bot token is a placeholder, the settings are a migrated in-memory chain.
 // Mutation hooks: READ_BUDGET_ALERT_SOURCE points the loader at another copy of lib/readBudgetAlert.ts.
 // Run (from cloudflare/): node scripts/test-read-budget-alert-pure.cjs
@@ -153,7 +153,13 @@ async function main() {
     assert.ok(text.length < 500, `concise: ${text.length}`)
     assert.match(telegram.formatGovernorAlert('Shop', { zone: 'black', percent: 96, enforcing: true }), /Only selling, payments, returns, shifts, sign-in, receipts and receiving stock work until 07:00/)
     const test = telegram.formatGovernorAlert('Shop', { zone: 'black', percent: 96, enforcing: false })
-    assert.match(test, /Test mode: nothing is paused/)
+    assert.match(test, /Report only: nothing is paused/)
+    assert.ok(test.includes('ត្រឹមតែរាយការណ៍៖ មិនមានអ្វីត្រូវបានផ្អាកទេ។'))
+    const black = telegram.formatGovernorAlert('Shop', { zone: 'black', percent: 96, enforcing: true })
+    assert.ok(black.includes('ការប្រគល់មកវិញ') && !black.includes('ការប្រគល់ទំនិញ'), "the app's own word for returns (km.json), not the one for handing over goods")
+    assert.ok(black.includes('បានប្រើ 96% នៃដែនកំណត់មូលដ្ឋានទិន្នន័យថ្ងៃនេះ'), 'the heading reads: used 96% of today\'s database limit')
+    assert.ok(!black.includes('ដែនកំណត់មូលដ្ឋានទិន្នន័យថ្ងៃនេះបានប្រើ'), 'the clumsy old heading is gone')
+    assert.ok(black.split('\n').every((line) => line.length < 200), 'every line short')
     assert.doesNotMatch(test, /Only selling/)
     for (const key of ['sales', 'status', 'returns', 'fees', 'stock_in', 'stock_out', 'products', 'reviews', 'stock_alert']) setSetting(`telegram_${key}_enabled`, 'false')
     const clock = { t: DAY1 }
@@ -161,7 +167,7 @@ async function main() {
     assert.equal(await real.announce(ENV, { zone: 'red', percent: 86, enforcing: false }), true)
     assert.equal(sent.length, 1)
     assert.deepEqual([sent[0].body.chat_id, sent[0].body.message_thread_id], ['555000111', 42])
-    assert.ok(sent[0].body.text.includes('86%') && sent[0].body.text.includes('Test mode'))
+    assert.ok(sent[0].body.text.includes('86%') && sent[0].body.text.includes('Report only'))
     assert.equal(await real.announce(ENV, { zone: 'red', percent: 90, enforcing: false }), false)
     assert.equal(sent.length, 1, 'the second request of the day sends nothing')
   })
@@ -177,14 +183,21 @@ async function main() {
     try { assert.equal(await telegram.sendTelegramGovernorAlert(ENV, { zone: 'red', percent: 86, enforcing: true }), false) } finally { globalThis.fetch = real }
   })
 
-  await check('the middleware hands the alert to waitUntil after the response, on a served request with call room, and never on a refusal', () => {
-    const text = fs.readFileSync(path.join(SRC, 'lib/readBudgetAdmission.ts'), 'utf8').replace(/\r\n/g, '\n')
-    const refusal = text.slice(text.indexOf('if (!decision.serve && mode === \'on\''), text.indexOf('await next()'))
-    assert.ok(!/announceZone|governorAlerter/.test(refusal), 'a refused request makes no D1 call beyond the session lookup, so it never claims')
-    assert.ok(text.indexOf('announceZone(c, env, plan, reading') > text.indexOf('await next()'), 'after the response is built')
-    assert.match(text, /c\.executionCtx\.waitUntil\(governorAlerter\.announce\(env, detail\)\)/)
-    assert.match(text, /attemptedCalls < 1 \|\| attemptedCalls > plan\.governorFlushMaxCalls/)
+  await check('the REAL sender failing (Telegram unreachable: it answers false, it never throws) through the alerter: the promise handed to waitUntil resolves, the claim stays, nothing is resent that day', async () => {
+    setSetting('telegram_automation_enabled', 'true')
+    const real = globalThis.fetch
+    globalThis.fetch = async () => { throw new Error('offline') }
+    try {
+      const clock = { t: DAY1 }
+      const a = alert.createGovernorAlerter({ now: () => clock.t, log: () => {} })
+      const detail = { zone: 'red', percent: 86, enforcing: true }
+      assert.equal(await a.announce(ENV, detail), false)
+      assert.equal(claimRows().length, 1, 'the claim row is kept')
+      assert.equal(await alert.createGovernorAlerter({ now: () => clock.t, log: () => {} }).announce(ENV, detail), false, 'another isolate finds the claim and sends nothing')
+    } finally { globalThis.fetch = real }
+    assert.equal(sent.length, 0)
   })
+  // The middleware's own behaviour (after the response, call room, never on a refusal) is pinned by running it: test-read-budget-admission-pure.cjs.
 
   console.log(`\n${passed} checks passed`)
 }
