@@ -652,5 +652,15 @@
    "452d02b2d745",
    "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE barcode LIKE ?1 ESCAPE '\\') SELECT SUM(CASE W"
   ]
+ ],
+ "products-stock-ledger-supplier-45-all-deep-cursor-page-8-ledger-filter-sets-and-ledger-key": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "ff64a78edf73",
+   "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
+  ]
  ]
 }

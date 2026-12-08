@@ -73,7 +73,17 @@ const EXPECT_ROWS = {
 
 // Why a ceiling is what it is, for the shapes that need a word (written into the entry as "note").
 const KNOWN_OVER_ALL_MATCH = 'KNOWN OVER the 90,000-row Free budget, tracked by the programme (counted among the shapes above the ceiling until its date): a storefront search that every product matches ranks every product through the candidate list, so the cost grows with the catalogue. Not a raise (new shape). The durable fix is the catalogue ranking store (catalog_cards, slice C7: family grouping and the letter rail over the hit list with the store family key).'
+const LEDGER_SETS_OFF_NOTE = 'Known over 90,000 by design: read switch ledger_filter_sets OFF keeps the joined summary and page walk (about 3 reads per movement). Turning ledger_filter_sets ON is the fix; its ON twin shape holds the measured result.'
+const LEDGER_SETS_SEARCH_ON_NOTE = 'KNOWN OVER the 90,000-row Free budget, tracked by the programme (counted among the shapes above the ceiling until its date): with ledger_filter_sets ON a text search still reads about 3.5 reads per movement (the summary scan, the ordered walk and the barcode set), so the cost grows with the movement history. The supplier filter is fixed by the switch; text search needs its own design.'
+const LEDGER_SETS_SHAPE_STEMS = [
+  'supplier-45-all-page-1', 'supplier-45-all-page-6', 'supplier-45-all-last-page-11', 'supplier-45-out-page-1', 'supplier-45-out-page-6', 'supplier-45-out-last-page-11',
+  'supplier-45-in-page-1-no-rows', 'supplier-44-in-page-1', 'supplier-44-in-page-6', 'supplier-44-in-last-page-12', 'search-a-matches-nothing-page-1', 'search-a-in-page-1',
+  'search-a-out-page-1', 'search-885-matches-every-movement-page-1', 'search-885-last-page-1341', 'search-0000001000-one-product-page-1',
+]
+const LEDGER_SETS_SEARCH_ON_STEMS = ['search-a-matches-nothing-page-1', 'search-a-in-page-1', 'search-a-out-page-1', 'search-885-last-page-1341', 'search-0000001000-one-product-page-1']
 const ENTRY_NOTES = {
+  ...Object.fromEntries(LEDGER_SETS_SHAPE_STEMS.map((stem) => [`products-stock-ledger-${stem}-ledger-filter-sets-off`, LEDGER_SETS_OFF_NOTE])),
+  ...Object.fromEntries(LEDGER_SETS_SEARCH_ON_STEMS.map((stem) => [`products-stock-ledger-${stem}-ledger-filter-sets-on`, LEDGER_SETS_SEARCH_ON_NOTE])),
   'portal-catalog-products-search-q-one-word-every-product-matches': KNOWN_OVER_ALL_MATCH,
   'portal-catalog-products-search-q-two-words-every-product-matches': KNOWN_OVER_ALL_MATCH,
   'sales-stats-today':

@@ -28,9 +28,10 @@ const ledgerFilterEntries = () => [
     [`products/stock-ledger ${label} (ledger_filter_sets ON)`, `/api/products/stock-ledger?pageSize=25&${query}`, { switches: ['ledger_filter_sets'] }],
   ]),
   ['products/stock-ledger supplier 45 all page 1 (ledger_filter_sets and ledger_keyset ON)', `/api/products/stock-ledger?pageSize=25&supplierId=45&page=1`, { switches: ['ledger_filter_sets', 'ledger_keyset'] }],
+  ['products/stock-ledger supplier 45 all deep cursor page 8 (ledger_filter_sets and ledger_keyset ON)', `/api/products/stock-ledger?pageSize=25&supplierId=45&page=8&cursor={{ledgerCursor}}`, { switches: ['ledger_filter_sets', 'ledger_keyset'] }],
   ['products/stock-ledger search 885 page 1 (ledger_filter_sets and ledger_keyset ON)', `/api/products/stock-ledger?pageSize=25&search=885&page=1`, { switches: ['ledger_filter_sets', 'ledger_keyset'] }],
 ]
-const LARGEST_SEARCH_LONG =searchOf([['product', 'serum', 'mega', 'cream', 'lotion', 'oil', 'gel', 'mask', 'toner', 'wash', 'balm', 'mist'], ['brand', 'care', 'skin', 'hair', 'body', 'face', 'lip', 'eye', 'nail', 'sun', 'night', 'day'], ['pack', 'set', 'mini', 'travel', 'gift', 'kit', 'duo', 'trio', 'refill', 'tube', 'jar', 'pump']])
+const LARGEST_SEARCH_LONG = searchOf([['product', 'serum', 'mega', 'cream', 'lotion', 'oil', 'gel', 'mask', 'toner', 'wash', 'balm', 'mist'], ['brand', 'care', 'skin', 'hair', 'body', 'face', 'lip', 'eye', 'nail', 'sun', 'night', 'day'], ['pack', 'set', 'mini', 'travel', 'gift', 'kit', 'duo', 'trio', 'refill', 'tube', 'jar', 'pump']])
 const LARGEST_SEARCH_SHORT = searchOf([['ab', 'cd', 'ef', 'gh', 'ij', 'kl', 'mn', 'op', 'qr', 'st', 'uv', 'wx'], ['pr', 'se', 'me', 'cr', 'lo', 'oi', 'ge', 'ma', 'to', 'wa', 'ba', 'mi'], ['br', 'ca', 'sk', 'ha', 'bo', 'fa', 'li', 'ey', 'na', 'su', 'ni', 'da']])
 
 // The Free plan's dailyReportMaxDays (lib/planTier.ts); test-sales-daily-report-range-pure.cjs fails when the two differ.
