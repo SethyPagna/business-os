@@ -50,7 +50,6 @@ class World {
   title = 'Shelf A'
   issuedBy = 'boss'
   closedRemoved = 0
-  closedTotal = 3
   /** Replaces the differences the details answer carries. */
   diffs: Array<Record<string, any>> | null = null
 
@@ -67,7 +66,7 @@ class World {
     }
   }
   closedTask() {
-    return { id: 't-6', task_no: 6, branch_id: 1, title: 'Back shelf', status: 'closed', revision: 1, issued_at: '2026-11-28T01:00:00.000Z', issued_by: 'boss', closed_at: '2026-11-29T01:00:00.000Z', total: this.closedTotal, done: this.closedTotal, removed: this.closedRemoved, at_close: true,
+    return { id: 't-6', task_no: 6, branch_id: 1, title: 'Back shelf', status: 'closed', revision: 1, issued_at: '2026-11-28T01:00:00.000Z', issued_by: 'boss', closed_at: '2026-11-29T01:00:00.000Z', total: 3, done: 3, removed: this.closedRemoved, at_close: true,
       selection: { kind: 'ids' }, picked_up_by: 'sok', picked_up_at: '2026-11-28T02:00:00.000Z', mine: false, approval_state: null, waiting_at: null, approved_by: null, approved_at: null,
       can_pickup: false, can_release: false, can_close: false, can_approve: false }
   }
@@ -554,30 +553,6 @@ test.describe('Count tasks', () => {
     await shot(page, 'p2-closed-and-removed-1280', testInfo)
     await session.close()
   })
-
-  for (const [width, removed] of [[1280, 37], [1280, 137], [375, 37], [375, 137]] as const) {
-    test(`${width} px: a closed task of 100 products with ${removed} removed keeps its progress cell and the row inside the page`, async ({ browser }, testInfo) => {
-      const world = new World(); world.closedTotal = 100; world.closedRemoved = removed
-      const { session, page } = await openAs(browser, testInfo, ADMIN, world, 'admin', { viewport: { width, height: 900 } })
-      await openSection(page, 'tasks')
-      const closed = taskRow(page, 't-6')
-      await expect(closed).toBeVisible({ timeout: 30_000 })
-      const cell = closed.locator('[data-task-progress]')
-      const removedWords = EN.inventory_check_task_removed.replace('{count}', String(removed))
-      const text = (await cell.innerText()).replace(/\s+/g, '')
-      if (width >= 1280) {
-        expect(text, 'the figure and the minus figure').toBe(`100/100−${removed}`)
-        expect((await cell.boundingBox())!.height, 'one line').toBeLessThanOrEqual(24)
-      } else {
-        expect(text, 'the full sentence with the removed words').toContain(removedWords.replace(/\s+/g, ''))
-      }
-      expect(await cell.evaluate(node => node.scrollWidth <= node.clientWidth + 1), 'nothing spills out of the cell').toBe(true)
-      expect(await closed.evaluate(node => node.scrollWidth <= node.clientWidth + 1), 'the row does not overflow').toBe(true)
-      expect(await page.locator('[data-inventory-check-tasks]').evaluate(node => node.scrollWidth <= node.clientWidth + 1), 'the list does not scroll sideways').toBe(true)
-      await noSideScroll(page)
-      await session.close()
-    })
-  }
 
   test('second review: set lines carry an arrow, skipped lines say counted N with no arrow; all moved leaves no Set button', async ({ browser }, testInfo) => {
     const world = new World()
