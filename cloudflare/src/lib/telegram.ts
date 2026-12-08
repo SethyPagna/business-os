@@ -1920,6 +1920,37 @@ export async function sendTelegramSalesDailyMismatchAlert(env: Env, days: readon
   }
 }
 
+// The daily allowance governor entered a zone (lib/readBudgetAlert.ts sends this at most once per zone per UTC day). Owner alert: sent whenever Telegram is on,
+// with no per-category switch to mute it, to the Alerts topic, English and Khmer. Names a percentage and what is paused, never a figure of money.
+export type GovernorAlertInput = { zone: 'amber' | 'red' | 'black'; percent: number; enforcing: boolean }
+const GOVERNOR_ALERT_EFFECT: Record<GovernorAlertInput['zone'], { en: string; km: string }> = {
+  amber: { en: 'Extras that selling does not need are stopped.', km: 'ការងារបន្ថែមដែលការលក់មិនត្រូវការ ត្រូវបានបញ្ឈប់។' },
+  red: { en: 'Big reports, long date ranges and exports are paused until 07:00.', km: 'របាយការណ៍ធំ ចន្លោះថ្ងៃវែង និងការនាំចេញ ត្រូវបានផ្អាករហូតដល់ម៉ោង 07:00។' },
+  black: { en: 'Only selling, payments, returns, shifts, sign-in, receipts and receiving stock work until 07:00.', km: 'មានតែការលក់ ការទូទាត់ ការប្រគល់ទំនិញ វេន ការចូលប្រើ បង្កាន់ដៃ និងការទទួលស្តុកប៉ុណ្ណោះដែលដំណើរការរហូតដល់ម៉ោង 07:00។' },
+}
+export function formatGovernorAlert(shopLabel: string, input: GovernorAlertInput): string {
+  const percent = Math.max(0, Math.min(100, Math.floor(Number(input.percent) || 0)))
+  const effect = input.enforcing ? GOVERNOR_ALERT_EFFECT[input.zone] : { en: 'Test mode: nothing is paused.', km: 'របៀបសាកល្បង៖ មិនមានអ្វីត្រូវបានផ្អាកទេ។' }
+  return [
+    `⚠️ ${bi(`Today's database allowance is ${percent}% used`, `ដែនកំណត់មូលដ្ឋានទិន្នន័យថ្ងៃនេះបានប្រើ ${percent}%`)}`,
+    labeled('shop', cleanLine(shopLabel || 'Business OS', 80)),
+    bi(effect.en, effect.km),
+  ].join('\n')
+}
+
+export async function sendTelegramGovernorAlert(env: Env, input: GovernorAlertInput): Promise<boolean> {
+  try {
+    const config = await getTelegramConfig(env)
+    if (!config.enabled || configurationProblem(config)) return false
+    const name = await shopName(env)
+    await postTelegram(config, withLanguage(config.language, () => formatGovernorAlert(name, input)), config.chatId, config.topics.telegram_topic_alerts, 'telegram_topic_alerts', { retryOnce: true })
+    return true
+  } catch (error) {
+    console.error('[telegram] the allowance alert could not be sent', error)
+    return false
+  }
+}
+
 // ---- T10: the Reports overview, one minute after a shift closes -----------
 // Owner, 23 Sep 2026: "One minute after a shift closes, the Reports overview
 // is sent to Telegram too" -- with a Free-plan path, a Paid path with

@@ -5,7 +5,8 @@
 import type { Context, Next } from 'hono'
 import type { Env } from '../index'
 import { getSessionUser } from './auth'
-import { getPlanLimits } from './planTier'
+import { getPlanLimits, type PlanLimits } from './planTier'
+import { alertDetailOf, governorAlerter } from './readBudgetAlert'
 import { nextUtcMidnight } from './d1DailyLimit'
 import { governorCounter, type FlushEnv } from './readBudgetCount'
 import type { GovernorReading } from './readBudget'
@@ -59,7 +60,16 @@ export async function readBudgetAdmission(c: Context<{ Bindings: Env }>, next: N
     if (governorCounter.refreshDue(plan, attempted)) {
       try { c.executionCtx.waitUntil(governorCounter.refreshUsage(env as unknown as FlushEnv)) } catch { /* no ExecutionContext: the next request refreshes */ }
     }
+    announceZone(c, env, plan, reading, mode === 'on' && plan.governorEnforces, attempted)
   }
+}
+
+/** The Telegram alert of a zone the day has entered: after the response, in waitUntil, on a request that has call room; never on a refused request (it makes no D1 call). */
+function announceZone(c: Context, env: Env, plan: PlanLimits, reading: GovernorReading | null, enforcing: boolean, attemptedCalls: number): void {
+  if (!governorAlerter.due(reading) || attemptedCalls < 1 || attemptedCalls > plan.governorFlushMaxCalls) return
+  const detail = reading ? alertDetailOf(reading, enforcing) : null
+  if (!detail) return
+  try { c.executionCtx.waitUntil(governorAlerter.announce(env, detail)) } catch { /* no ExecutionContext: the next request tries */ }
 }
 
 /**
