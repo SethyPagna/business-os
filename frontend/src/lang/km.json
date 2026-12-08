@@ -5682,6 +5682,7 @@
   "read_switch_name_inventory_seek": "បញ្ជីស្តុក៖ អានមួយដងក្នុងមួយទំព័រ",
   "read_switch_name_catalog_cards": "កាតាឡុកហាង៖ ការតម្រៀបដែលរក្សាទុក",
   "read_switch_name_ledger_filter_sets": "ការផ្លាស់ប្តូរស្តុក៖ ស្វែងរក និងតម្រងអ្នកផ្គត់ផ្គង់លឿនជាងមុន",
+  "read_switch_name_governor": "ការការពារដែនកំណត់មូលដ្ឋានទិន្នន័យប្រចាំថ្ងៃ",
   "read_switch_stale": "កុងតាក់ត្រូវបានប្ដូរពីកន្លែងផ្សេង។ បង្ហាញថ្មីបំផុត។",
   "read_switch_state_off": "បិទ",
   "read_switch_state_on": "បើក",
