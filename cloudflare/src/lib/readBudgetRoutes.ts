@@ -134,10 +134,14 @@ const dayNumber = (value: unknown): number | null => {
   return Number.isFinite(ms) ? ms / 86_400_000 : null
 }
 
+/** Mirrors routes/sales.ts parseSaleIdFilter: the comma list, each part trimmed, kept when Number() is finite. True when at least one id survives. */
+export const saleIdFilterKeepsAnId = (raw: unknown): boolean =>
+  String(raw ?? '').split(',').map((v) => v.trim()).filter(Boolean).some((v) => Number.isFinite(Number(v)))
+
 /** True when the query names no usable start and end date, or they span more days than the plan's governorLongRangeDays. */
-export function isLongRange(query: Record<string, string | undefined>, plan: Pick<PlanLimits, 'governorLongRangeDays'>): boolean {
-  const start = dayNumber(query.startDate ?? query.start_date ?? query.from ?? query.createdFrom)
-  const end = dayNumber(query.endDate ?? query.end_date ?? query.to ?? query.createdTo)
+export function isLongRange(query: Record<string, string | undefined>, plan: Pick<PlanLimits, 'governorLongRangeDays'>, readsCreatedWindow = false): boolean {
+  const start = dayNumber(query.startDate ?? query.start_date ?? query.from ?? (readsCreatedWindow ? query.createdFrom : undefined))
+  const end = dayNumber(query.endDate ?? query.end_date ?? query.to ?? (readsCreatedWindow ? query.createdTo : undefined))
   if (start === null || end === null) return true
   return end - start + 1 > plan.governorLongRangeDays
 }
@@ -148,8 +152,9 @@ export function routeClassOf(method: string, path: string, query: Record<string,
   const base = template ? ROUTE_READ_CLASS[template] : 'N'
   if (base !== 'N' || !template) return base
   // The Sales page re-reads one sale by id after a status change or a payment: that read confirms money already taken, so it is protected, never a long range.
-  if (template === 'GET /api/sales' && String(query.id ?? '').trim() !== '') return 'P'
-  if (LONG_RANGE_ROUTES.has(template) && isLongRange(query, plan)) return 'H'
+  // Only when the id filter the route itself applies (routes/sales.ts parseSaleIdFilter: the comma list, numbers only) keeps at least one id; `?id=x` lists everything.
+  if (template === 'GET /api/sales' && saleIdFilterKeepsAnId(query.id)) return 'P'
+  if (LONG_RANGE_ROUTES.has(template) && isLongRange(query, plan, template === 'GET /api/inventory/movements')) return 'H'
   if (STOCK_SORT_ROUTES.has(template) && String(query.sortBy ?? '').trim() === 'stock') return 'H'
   return 'N'
 }
