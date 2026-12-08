@@ -12,10 +12,10 @@ const { bootWorld } = require('./read-budget/world.cjs')
 
 const BASE = '/api/products/stock-ledger?pageSize=25'
 // The business day is Cambodia's (UTC+7); the seed holds one movement every 15 minutes back from now, so a one-day window holds 96 of them and a day boundary falls inside it.
-const dayAgo = (days) => new Date(Date.now() + 7 * 3600e3 - days * 86400e3).toISOString().slice(0, 10)
+const dayBefore = (anchorDate, days) => new Date(Date.parse(anchorDate + 'T00:00:00Z') - days * 86400e3).toISOString().slice(0, 10)
 const DAY_SEARCH = 'search 885 and one business day (a date window)'
 const RANGE_SUPPLIER = 'supplier 44 and a date range (120 days)'
-const FILTERS = {
+const filtersOn = (anchorDate) => ({
   'supplier 45 (271 Out movements)': 'supplierId=45',
   'supplier 44 (299 In movements)': 'supplierId=44',
   'supplier that does not exist': 'supplierId=9999',
@@ -29,9 +29,9 @@ const FILTERS = {
   'supplier 44 and branch 1 (every seeded movement is at branch 1)': 'supplierId=44&branchId=1',
   'supplier 45 and branch 2 (no movement there)': 'supplierId=45&branchId=2',
   'search 885 and branch 1': 'search=885&branchId=1',
-  [DAY_SEARCH]: `search=885&startDate=${dayAgo(3)}&endDate=${dayAgo(3)}`,
-  [RANGE_SUPPLIER]: `supplierId=44&startDate=${dayAgo(120)}&endDate=${dayAgo(1)}`,
-}
+  [DAY_SEARCH]: `search=885&startDate=${dayBefore(anchorDate, 3)}&endDate=${dayBefore(anchorDate, 3)}`,
+  [RANGE_SUPPLIER]: `supplierId=44&startDate=${dayBefore(anchorDate, 120)}&endDate=${dayBefore(anchorDate, 1)}`,
+})
 const PARITY_ONLY = new Set(['supplier 44 and branch 1 (every seeded movement is at branch 1)', 'supplier 45 and branch 2 (no movement there)', 'search 885 and branch 1', DAY_SEARCH, RANGE_SUPPLIER])
 const VIEWS = ['all', 'in', 'out']
 const ALL_VIEWS = new Set(['supplier 45 (271 Out movements)', 'supplier 44 (299 In movements)', 'search 885 (matches every movement by barcode)', 'search 0000001000 (one product)', DAY_SEARCH, RANGE_SUPPLIER])
@@ -57,7 +57,7 @@ async function main() {
     try {
       const diffs = []
       let compared = 0
-      for (const [name, query] of Object.entries(FILTERS)) {
+      for (const [name, query] of Object.entries(filtersOn(off.ctx.anchorDate))) {
         if (keyset && !CURSOR_FILTERS.has(name)) continue
         for (const view of ALL_VIEWS.has(name) ? VIEWS : ['all']) {
           const url = (page, extra = '') => `${BASE}&${query}&view=${view}&page=${page}${extra}`
