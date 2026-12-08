@@ -197,7 +197,7 @@ async function main() {
     } finally { globalThis.fetch = real }
     assert.equal(sent.length, 0)
   })
-  // The middleware's own behaviour (after the response, call room, never on a refusal) is pinned by running it: test-read-budget-admission-pure.cjs.
+  // The middleware's own behaviour (after the route, call room, Free only, never on a refusal) is pinned by running it: test-read-budget-admission-pure.cjs.
 
   console.log(`\n${passed} checks passed`)
 }

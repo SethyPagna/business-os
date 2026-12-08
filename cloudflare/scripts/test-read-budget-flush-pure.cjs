@@ -236,7 +236,7 @@ check('the mode follows a flip in both directions within the switch memo time: o
   clock += 16_000
   assert.equal(await counter.followMode(FREE_ENV), 'shadow', 'a stale memo is NOT refreshed before the route: the mode last learned serves this request')
   assert.equal(sw.reads, 0, 'no statement before the route')
-  assert.equal(counter.modeRefreshDue(FREE, 2), true, 'an isolate that is counting refreshes it after the response')
+  assert.equal(counter.modeRefreshDue(FREE, 2), true, 'an isolate that is counting refreshes it after the route')
   assert.equal(counter.modeRefreshDue(FREE, 0), false, 'never on a request that made no D1 call')
   assert.equal(counter.modeRefreshDue(FREE, FREE.governorFlushMaxCalls + 1), false, 'never without call room')
   await counter.refreshMode(FREE_ENV)

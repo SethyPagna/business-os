@@ -1,7 +1,7 @@
 // The daily allowance governor's admission half (owner 2 Nov 2026). One /api middleware after the maintenance gate: with the read switch `governor` off it is
 // `return next()` and nothing else. In shadow it records what it would have done (request-metrics flags, the X-BOS-Budget header on authenticated responses);
 // in on, on the Free plan, a request whose class the day's stage pauses is answered 429 before any D1 call beyond the session lookup. The zone is the
-// isolate's memory (lib/readBudgetCount.ts); the one read that refreshes it runs in waitUntil after the response, on a request that already made D1 calls.
+// isolate's memory (lib/readBudgetCount.ts); the one read that refreshes it is started in waitUntil after the route (not awaited: the answer is never delayed), on a request that already made D1 calls.
 import type { Context, Next } from 'hono'
 import type { Env } from '../index'
 import { getSessionUser } from './auth'
@@ -87,9 +87,9 @@ function afterResponse(c: Context, due: boolean, work: () => Promise<unknown>): 
   try { c.executionCtx.waitUntil(work()) } catch { /* no ExecutionContext: the next request does it */ }
 }
 
-/** The Telegram alert of a zone the day has entered: after the response, in waitUntil, on a request that has call room; never on a refused request (it makes no D1 call). */
+/** The Telegram alert of a zone the day has entered: started in waitUntil after the route (not awaited, so it never delays the answer), on a request that has call room; never on a refused request (it makes no D1 call) and never on a plan that does not enforce (Paid has no daily wall). */
 function announceZone(c: Context, env: Env, plan: PlanLimits, reading: GovernorReading | null, enforcing: boolean, attemptedCalls: number): void {
-  if (!governorAlerter.due(reading) || attemptedCalls < 1 || attemptedCalls > plan.governorFlushMaxCalls) return
+  if (!plan.governorEnforces || !governorAlerter.due(reading) || attemptedCalls < 1 || attemptedCalls > plan.governorFlushMaxCalls) return
   const detail = reading ? alertDetailOf(reading, enforcing) : null
   if (!detail) return
   try { c.executionCtx.waitUntil(governorAlerter.announce(env, detail)) } catch { /* no ExecutionContext: the next request tries */ }

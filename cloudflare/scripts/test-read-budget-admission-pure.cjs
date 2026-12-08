@@ -5,7 +5,7 @@
 //    after-response work made to throw, the route runs and answers exactly as with the switch off; a route that never authenticates (the Telegram webhook)
 //    answers shadow the same as off with the lookup throwing, and the lookup is not even attempted;
 //  * R2: before the route runs, shadow and on make ZERO database calls, zero switch-store reads and zero session lookups, even with a stale switch memo and
-//    a stale zone memory; the refreshes are handed to waitUntil after the response, only on a request that already made D1 calls;
+//    a stale zone memory; the refreshes are handed to waitUntil after the route has run, only on a request that already made D1 calls;
 //  * enforcing: a refusal looks the session up (an anonymous request is never refused), makes no other call, and is a 429; a lookup that throws serves.
 // Mutation hook: READ_BUDGET_ADMISSION_SOURCE points the loader at another copy of lib/readBudgetAdmission.ts.
 // Run (from cloudflare/): node scripts/test-read-budget-admission-pure.cjs
@@ -109,7 +109,7 @@ check('off: nothing runs but the route, whatever the memo says (no lookup, no re
   assert.equal(out.body, 'route')
 })
 
-check('R2 shadow, stale switch memo and no zone memory: before the route there is no session lookup, no switch read and no D1 call; the refreshes wait for after the response', async () => {
+check('R2 shadow, stale switch memo and no zone memory: before the route there is no session lookup, no switch read and no D1 call; the refreshes wait for after the route', async () => {
   await startAs('shadow')
   const c = context({ path: '/api/reports/overview' })
   const out = await run(c)
@@ -117,7 +117,7 @@ check('R2 shadow, stale switch memo and no zone memory: before the route there i
   assert.equal(out.body, 'route')
   assert.equal(c.waits.length, 2, 'the mode refresh and the zone refresh are handed to waitUntil')
   await Promise.all(c.waits)
-  assert.equal(state.switchReads, 1, 'the mode refresh ran after the response')
+  assert.equal(state.switchReads, 1, 'the mode refresh ran after the route')
   assert.equal(state.dbCalls, 1, 'and the zone refresh')
 })
 
@@ -194,7 +194,7 @@ check('R5 the zone alert runs through waitUntil only AFTER the route, on a serve
   const served = context({ attempted: 3 })
   const out = await run(served)
   assert.equal(out.seen.alerts, 0, 'no alert work before the route')
-  assert.equal(state.alerts, 1, 'announced after the response')
+  assert.equal(state.alerts, 1, 'announced after the route')
   assert.ok(served.waits.length >= 1)
   const none = context({ attempted: 0 })
   await run(none)
@@ -207,6 +207,24 @@ check('R5 the zone alert runs through waitUntil only AFTER the route, on a serve
   const refused = await run(context({ path: '/api/reports/overview' }), { authenticates: false })
   assert.equal(refused.status, 429)
   assert.equal(state.alerts, 0, 'a refusal makes no D1 call, so it announces nothing')
+})
+
+check('T4 no Telegram alert on a plan that does not enforce: Paid never alerts (shadow or on), Free in shadow does', async () => {
+  const BLACK = { zone: 'black', readZone: 'black', writtenZone: 'green', readPercent: 96, writtenPercent: 0, exhausted: false }
+  const planTierPaid = load(path.join(SRC, 'lib/planTier.ts'), { './none': null })
+  planTierPaid.resolvePlanTier({ PLAN_TIER: 'paid' })
+  assert.equal(planTierPaid.getPlanLimits({}).governorEnforces, false)
+  const sameCounter = (mode) => ({ followMode: async () => mode, reading: () => BLACK, modeRefreshDue: () => false, refreshDue: () => false, refreshMode: async () => {}, refreshUsage: async () => {}, modeNow: () => mode })
+  const calls = []
+  for (const [label, planModule, mode, expected] of [['paid shadow', planTierPaid, 'shadow', 0], ['paid on', planTierPaid, 'on', 0], ['free shadow', planTier, 'shadow', 1], ['free on', planTier, 'on', 1]]) {
+    reset('off')
+    state.alertDue = true
+    const adm = load(path.join(SRC, 'lib/readBudgetAdmission.ts'), { './readBudgetCount': { governorCounter: sameCounter(mode) }, './planTier': planModule })
+    const c = context({ path: '/api/branches', attempted: 3 })
+    await adm.readBudgetAdmission(c, async () => { c.vars.user = state.user })
+    calls.push(`${label}=${state.alerts}`)
+    assert.equal(state.alerts, expected, `${label}: ${state.alerts} alert(s), expected ${expected}`)
+  }
 })
 
 async function main() {
