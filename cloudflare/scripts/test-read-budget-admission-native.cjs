@@ -24,6 +24,8 @@ const MUTANTS = {
   receiving_refused: [{ name: 'receiving-refused', file: 'src/lib/readBudgetRoutes.ts', from: "'POST /sessions', 'POST /fast-stock-in/commit', ", to: "'POST /sessions', " }],
   paid_refuses: [{ name: 'paid-refuses', file: 'src/lib/planTier.ts', from: 'governorEnforces: false,', to: 'governorEnforces: true,' }],
 }
+// GOVERNOR_PHASES=matrix-shadow,matrix-on,observe,writes,paid (default all): one phase per lock hold keeps each run under the helper's 580 s.
+const PHASES = new Set((process.env.GOVERNOR_PHASES || 'matrix-shadow,matrix-on,observe,writes,paid').split(','))
 const READ_LIMIT = 5_000_000
 const WRITE_LIMIT = 100_000
 const RESOURCES = ['d1_rows_read', 'd1_rows_written']
@@ -159,8 +161,21 @@ async function main() {
     }
 
     // Shadow and on, both allowances, every edge level.
-    for (const mode of ['shadow', 'on']) for (const axis of ['read', 'written']) for (const level of LEVELS) await matrix(world, mode, axis, level)
+    for (const mode of ['shadow', 'on']) if (PHASES.has(`matrix-${mode}`)) for (const axis of ['read', 'written']) for (const level of LEVELS) await matrix(world, mode, axis, level)
 
+    if (PHASES.has('observe')) await observePhase(world)
+  } finally { await world.dispose() }
+
+  if (PHASES.has('writes')) await writesPhase(patches)
+  if (PHASES.has('paid')) await paidPhase(patches)
+
+  console.log(`test-read-budget-admission-native${mutant ? ' [mutant ' + mutant + ']' : ''} [${[...PHASES].join(',')}]: ${reds.length} red`)
+  for (const line of reds.slice(0, 40)) console.error('RED ' + line)
+  if (reds.length) process.exitCode = 1
+}
+
+async function observePhase(world) {
+  {
     // Observe is invisible: off against shadow on the same sequence and the same 96 per cent day.
     const off = await readSequence(world, 'off')
     const shadow = await readSequence(world, 'shadow')
@@ -196,8 +211,10 @@ async function main() {
     const lightShadow = await light('shadow')
     console.log(`shadow cost over 30 light requests: +${lightShadow.calls - lightOff.calls} D1 calls, +${lightShadow.rr - lightOff.rr} rows read, +${lightShadow.rw - lightOff.rw} rows written (off: ${lightOff.calls} calls, ${lightOff.rr} read, ${lightOff.rw} written)`)
     check(lightShadow.calls - lightOff.calls <= 3 && lightShadow.rw - lightOff.rw <= 4, `shadow adds ${lightShadow.calls - lightOff.calls} calls and ${lightShadow.rw - lightOff.rw} rows written to 30 requests`)
-  } finally { await world.dispose() }
+  }
+}
 
+async function writesPhase(patches) {
   // A sale and a stock receiving write exactly what they write at 10 per cent: like with like, the k-th request of a world against the k-th of another.
   const low = await writeSequence('on', 10, patches, 'green')
   const high = await writeSequence('on', 96, patches, 'black')
@@ -211,7 +228,9 @@ async function main() {
     sameAnswer(switchOff[k].r, high[k].r, `${x.kind} #${k}: off against on at 96 per cent`)
     sameAnswer(switchOff[k].r, inShadow[k].r, `${x.kind} #${k}: off against shadow at 96 per cent`)
   })
+}
 
+async function paidPhase(patches) {
   // Paid never refuses, however full the day looks.
   const paid = await bootWorld({ tier: 'paid', patches })
   try {
@@ -223,10 +242,6 @@ async function main() {
       check(r.would === 'daily_limit_sales_only', `paid: ${cls} ${url} reported would=${r.would}`)
     }
   } finally { await paid.dispose() }
-
-  console.log(`test-read-budget-admission-native${mutant ? ' [mutant ' + mutant + ']' : ''}: ${reds.length} red`)
-  for (const line of reds.slice(0, 40)) console.error('RED ' + line)
-  if (reds.length) process.exitCode = 1
 }
 
 main().catch((error) => { console.error(`test-read-budget-admission-native: crashed: ${error && error.stack}`); process.exitCode = 1 })
