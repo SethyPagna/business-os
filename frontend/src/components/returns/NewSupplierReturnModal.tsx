@@ -531,7 +531,7 @@ export default function NewSupplierReturnModal({ onClose, onSuccess, notify, fmt
             {loading || loadingProducts ? (
               <div className="p-2"><Skeleton variant="table" rows={4} /></div>
             ) : filteredProducts.length === 0 ? (
-              <div className="px-3 py-5 text-center text-xs leading-relaxed text-gray-400">{tr('no_data', 'No data')}</div>
+              <div className="px-3 py-5 text-center text-xs leading-relaxed text-gray-400">{canViewInventory ? tr('no_data', 'No data') : tr('supplier_return_needs_inventory_view', 'You need Inventory view to pick products.')}</div>
             ) : (
               <ul>
                 {filteredProducts.map((product) => {
