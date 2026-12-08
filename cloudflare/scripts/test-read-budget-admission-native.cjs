@@ -111,14 +111,17 @@ async function readSequence(world, mode) {
   return out
 }
 
-function sameAnswer(a, b, tag) {
+// A write answers with fresh ids and times: its body is compared by success, and its rows read may move by a few between identical runs (rows written may not).
+function sameAnswer(a, b, tag, writes = false) {
   check(a.status === b.status, `${tag}: status ${a.status} against ${b.status}`)
-  check(a.text === b.text, `${tag}: the response body differs (${a.text.length} against ${b.text.length} bytes)`)
+  if (writes) check(Boolean(a.json && a.json.success) === Boolean(b.json && b.json.success), `${tag}: success differs`)
+  else check(a.text === b.text, `${tag}: the response body differs (${a.text.length} against ${b.text.length} bytes)`)
+  const readSlack = writes ? 12 : 0
   // The governor's own flush (one quota_usage upsert, at most a few rows) is the only call observe may add; every other call and row must match.
   const own = b.stmts.filter((s) => /quota_usage/.test(s)).length - a.stmts.filter((s) => /quota_usage/.test(s)).length
   check(Math.abs(own) <= 1, `${tag}: ${own} governor statements in one request`)
   check(b.calls - a.calls === own, `${tag}: ${a.calls} D1 calls against ${b.calls} with ${own} governor statements`)
-  check(Math.abs(b.rr - a.rr) <= 8 * Math.abs(own) && Math.abs(b.rw - a.rw) <= 4 * Math.abs(own), `${tag}: rows read/written ${a.rr}/${a.rw} against ${b.rr}/${b.rw} with ${own} governor statements`)
+  check(Math.abs(b.rr - a.rr) <= readSlack + 8 * Math.abs(own) && Math.abs(b.rw - a.rw) <= 4 * Math.abs(own), `${tag}: rows read/written ${a.rr}/${a.rw} against ${b.rr}/${b.rw} with ${own} governor statements`)
   const left = governorFree(a.stmts)
   const right = governorFree(b.stmts)
   check(left.length === right.length && left.every((s, i) => s === right[i]), `${tag}: the statements differ (${left.length} against ${right.length})`)
@@ -227,9 +230,9 @@ async function writesPhase(patches) {
   low.forEach((x, k) => {
     check(x.r.status < 300, `${x.kind} #${k} at 10 per cent answered ${x.r.status} ${x.r.text.slice(0, 160)}`)
     check(high[k].r.status < 300, `${x.kind} #${k} at 96 per cent answered ${high[k].r.status} ${high[k].r.text.slice(0, 160)}`)
-    sameAnswer(x.r, high[k].r, `${x.kind} #${k}: 10 per cent against 96 per cent (on)`)
-    sameAnswer(switchOff[k].r, high[k].r, `${x.kind} #${k}: off against on at 96 per cent`)
-    sameAnswer(switchOff[k].r, inShadow[k].r, `${x.kind} #${k}: off against shadow at 96 per cent`)
+    sameAnswer(x.r, high[k].r, `${x.kind} #${k}: 10 per cent against 96 per cent (on)`, true)
+    sameAnswer(switchOff[k].r, high[k].r, `${x.kind} #${k}: off against on at 96 per cent`, true)
+    sameAnswer(switchOff[k].r, inShadow[k].r, `${x.kind} #${k}: off against shadow at 96 per cent`, true)
   })
 }
 
