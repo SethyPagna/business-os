@@ -134,7 +134,23 @@ for (const language of ['en', 'km'] as const) {
   assert.match(wideDateTime('2025-06-15T05:00:00.000Z', 2026), /^15\/06\/2025 \d\d:\d\d$/, 'an earlier year keeps its year')
   assert.match(wideDateTime('2027-06-15T05:00:00.000Z', 2026), /^15\/06\/2027 \d\d:\d\d$/, 'a later year keeps its year')
   assert.match(wideDateTime('2026-06-15T05:00:00.000Z', 2026), /^15\/06 \d\d:\d\d$/, 'the current year is dropped')
-  assert.match(wideDateTime('2026-06-15T05:00:00.000Z'), /^15\/06\/2026 \d\d:\d\d$|^15\/06 \d\d:\d\d$/, 'the default year is the real current one')
+  // The default must be read at each call: with the clock moved to another year, "this year" moves with it.
+  const RealDate = Date
+  const atYear = (year: number) => class extends RealDate {
+    constructor(...args: ConstructorParameters<typeof Date>) { if (args.length) super(...args); else super(`${year}-03-01T05:00:00.000Z`) }
+  } as DateConstructor
+  try {
+    for (const year of [2029, 2031]) {
+      globalThis.Date = atYear(year)
+      const inYear = `${year}-06-15T05:00:00.000Z`
+      const lastYear = `${year - 1}-06-15T05:00:00.000Z`
+      assert.equal(wideDateTime(inYear), wideDateTime(inYear, new Date().getFullYear()), `${year}: the default is the live year`)
+      assert.match(wideDateTime(inYear), /^15\/06 \d\d:\d\d$/, `${year}: a day in the live year drops the year`)
+      assert.match(wideDateTime(lastYear), new RegExp(`^15/06/${year - 1} \\d\\d:\\d\\d$`), `${year}: the year before keeps its year`)
+    }
+  } finally { globalThis.Date = RealDate }
+  const nowYear = new Date().getFullYear()
+  assert.equal(wideDateTime(`${nowYear}-06-15T05:00:00.000Z`), wideDateTime(`${nowYear}-06-15T05:00:00.000Z`, nowYear), 'the default year is the real current one')
 }
 
 // ---- icons: Tasks, Issue and pickups each have their own ----
