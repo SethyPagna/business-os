@@ -22,6 +22,13 @@ const SAMPLE = [
   // inventory_seek: with it OFF the Inventory list, its bootstrap and the branch stock list run the statements recorded for the base.
   'inventory-products-search-default', 'inventory-products-search-text', 'inventory-bootstrap', 'branches-id-stock',
 ]
+// Requests that end in a typed refusal (candidates: the test needs at least one that answers 4xx in this world, and none may answer 5xx).
+const ERROR_PROBES = [
+  { id: 'ledger-bad-window', url: '/api/products/stock-ledger?createdFrom=abc&createdTo=def' },
+  { id: 'ic-tasks-bad-branch', url: '/api/inventory-checks/tasks?branchId=abc' },
+  { id: 'ic-session-missing', url: '/api/inventory-checks/sessions/does-not-exist' },
+  { id: 'sales-bad-dates', url: '/api/sales?startDate=2026-99-99&endDate=2026-99-99' },
+]
 // Their SQL list depends on which cache versions the run has already read (date and order), so only OFF versus ON is compared.
 const NOT_REPLAYABLE = new Set(['sales-list-today', 'sales-stats-today', 'dashboard-startup-today'])
 // /summary/stock_as_of (TIME-1, 6.0.1252) is the instant the Dashboard stock figures were computed: a run that computes them and one that is served a copy differ by it, whatever the switches.
@@ -77,6 +84,13 @@ async function main() {
 
     const off = new Map()
     for (const shape of shapes) off.set(shape.id, await measure(world, shape, urls.get(shape.id)))
+    // The error path: a request whose route THROWS a typed refusal, answered by the Worker's global error handler through every /api middleware (the daily allowance
+    // governor's included). OFF is compared with probe ON like the shapes above, and the answer must be a client error (4xx) with the refusal body, never a 500.
+    const errorOff = new Map()
+    for (const probe of ERROR_PROBES) errorOff.set(probe.id, await runShape(world, { method: 'GET', url: probe.url }, { cold: false, cacheMiss: true, fingerprints: true }))
+    const typed = ERROR_PROBES.filter((probe) => errorOff.get(probe.id).status >= 400 && errorOff.get(probe.id).status < 500)
+    if (!typed.length) reds.push(`none of the error probes answered a typed 4xx (${ERROR_PROBES.map((probe) => `${probe.url} ${errorOff.get(probe.id).status}`).join('; ')})`)
+    for (const probe of ERROR_PROBES) if (errorOff.get(probe.id).status >= 500) reds.push(`error probe ${probe.url}: OFF answered ${errorOff.get(probe.id).status}`)
 
     await world.db.prepare('INSERT INTO system_flags (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)')
       .bind('read_switches', JSON.stringify({ epoch: 1, set_at: '2026-11-02T00:00:00.000Z', set_by: 1, switches: { probe: 'on' } })).run()
@@ -107,6 +121,16 @@ async function main() {
       if (bodyDiff.length) problems.push(`probe ON: body differs at ${bodyDiff.slice(0, 5).join(', ')}`)
       compared += 1
       if (problems.length) reds.push(`${label}: ${problems.join('; ')}`)
+    }
+
+    for (const probe of ERROR_PROBES) {
+      const base = errorOff.get(probe.id)
+      const on = await runShape(world, { method: 'GET', url: probe.url }, { cold: false, cacheMiss: true, fingerprints: true })
+      for (const key of ['status', 'calls', 'rowsRead', 'rowsWritten']) if (on[key] !== base[key]) reds.push(`error probe ${probe.url}: probe ON ${key} ${on[key]} vs ${base[key]} OFF`)
+      if (JSON.stringify(on.json) !== JSON.stringify(base.json)) reds.push(`error probe ${probe.url}: the refusal body differs`)
+      const heads = (m) => JSON.stringify((m.fingerprints || []).filter((f) => !String(f.head).includes(DRAIN) && !String(f.head).includes(FLAGS_REFRESH)).map((f) => [f.h, f.head]))
+      if (heads(on) !== heads(base)) reds.push(`error probe ${probe.url}: the executed SQL differs from OFF`)
+      compared += 1
     }
 
     // Control: the comparison above must see a consult. A shape measured while the stored epoch differs AND a statement is added

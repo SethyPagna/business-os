@@ -8,8 +8,17 @@ const { Hono } = require('hono')
 const root = path.resolve(__dirname, '..')
 const originalLoad = Module._load
 
+// ADMISSION_MUTANT=skip_next restores the defect this test guards against in the daily allowance governor's /api middleware: a middleware that does not
+// call next() leaves the typed-error handler's answer unfinalized, so every probe turns into a 500.
+const ADMISSION_MUTANTS = { skip_next: ['  await next()\n  try {\n    const user', '  try {\n    const user'] }
 require.extensions['.ts'] = (module, filename) => {
-  const source = fs.readFileSync(filename, 'utf8')
+  let source = fs.readFileSync(filename, 'utf8')
+  const mutant = ADMISSION_MUTANTS[process.env.ADMISSION_MUTANT || '']
+  if (mutant && filename.endsWith(path.join('lib', 'readBudgetAdmission.ts'))) {
+    const normal = source.replace(/\r\n/g, '\n')
+    assert.ok(normal.includes(mutant[0]), 'the admission mutant no longer applies')
+    source = normal.replace(mutant[0], mutant[1])
+  }
   module._compile(ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
     fileName: filename,
@@ -87,6 +96,12 @@ Module._load = function(request, parent, isMain) {
   // The /api cache-header and read-switch-header middleware call next() after the handler: the real modules, not a proxy.
   if (request === './lib/apiCacheHygiene') return originalLoad.call(this, path.join(root, 'src', 'lib', 'apiCacheHygiene.ts'), parent, isMain)
   if (request === './lib/readSwitches') return originalLoad.call(this, path.join(root, 'src', 'lib', 'readSwitches.ts'), parent, isMain)
+  // The daily allowance governor is /api middleware that must call next() and counts through the seal listener: the real modules (its session lookup and alert are
+  // the only stubs, the same way requireAuth is), so a typed error that passes through it is the real thing.
+  if (request === './lib/readBudgetAdmission') return originalLoad.call(this, path.join(root, 'src', 'lib', 'readBudgetAdmission.ts'), parent, isMain)
+  if (request === './lib/readBudgetCount') return originalLoad.call(this, path.join(root, 'src', 'lib', 'readBudgetCount.ts'), parent, isMain)
+  if (request === './auth' && parent?.filename === path.join(root, 'src', 'lib', 'readBudgetAdmission.ts')) return { getSessionUser: async (c) => c.get('user') ?? null }
+  if (request === './readBudgetAlert' && parent?.filename === path.join(root, 'src', 'lib', 'readBudgetAdmission.ts')) return { alertDetailOf: () => null, governorAlerter: { due: () => false, announce: async () => false } }
   if (request === './lib/coreInvariantsGate') return { ensureCoreDataInvariantsForRequest: async () => {} }
   if (request === './lib/maintenance') return { getMaintenance: async () => null, isMaintenanceGatedRequest: () => false }
   if (request === './lib/errorReporting') return { reportError: async () => {} }
@@ -100,14 +115,40 @@ Module._load = function(request, parent, isMain) {
   return originalLoad.call(this, request, parent, isMain)
 }
 
+// An environment whose read-switch row holds `governor` at the given token, behind a D1 stand-in that answers every statement with that row or nothing.
+function envWith(governor) {
+  const row = { key: 'read_switches', value: JSON.stringify({ epoch: 1, switches: governor === 'absent' ? {} : { governor } }) }
+  return {
+    PLAN_TIER: 'free',
+    DB: { prepare: (sql) => ({ bind: () => ({ all: async () => ({ results: /system_flags/.test(sql) && !/quota_usage/.test(sql) ? [row] : [], meta: { rows_read: 1, rows_written: 0 } }) }) }) },
+  }
+}
+
 async function main() {
   const worker = require(path.join(root, 'src', 'index.ts')).default
+  const switches = require(path.join(root, 'src', 'lib', 'readSwitches.ts'))
+  const counter = require(path.join(root, 'src', 'lib', 'readBudgetCount.ts')).governorCounter
+  // The typed-error answers must be identical with the governor off, in shadow and on: the same statuses and bodies as main, through the real middleware.
+  for (const [label, token, mode] of [['off', 'absent', 'off'], ['shadow', 'shadow:0.05', 'shadow'], ['on', 'on', 'on']]) {
+    switches.resetReadSwitchMemo()
+    counter.reset()
+    const env = envWith(token)
+    // Something else in the Worker (the bootstrap, every cached read) consults the switch store; here the test does, so the memo is fresh and the governor learns its mode from it.
+    await switches.readSwitchState(env, 'governor')
+    for (let warm = 0; warm < 3; warm += 1) await worker.fetch(new Request('http://local/api/sales/ordinary'), env, { waitUntil() {}, passThroughOnException() {}, props: {} })
+    assert.equal(counter.mode(), mode, `${label}: the governor learned its mode, so the probes below run through its real branch`)
+    await probes(worker, env, label)
+  }
+  console.log('PASS the typed-error answers are the same with the daily allowance governor off, in shadow and on')
+}
+
+async function probes(worker, env, label) {
   const cases = [
     ['snapshot_changed', 409], ['maintenance_restore', 409], ['too_many_rows', 413],
     ['invalid_saved_money4', 422], ['invalid_recorded_decimal', 422],
   ]
   for (const [code, status] of cases) {
-    const response = await worker.fetch(new Request(`http://local/api/sales/probe/${code}`), {}, {
+    const response = await worker.fetch(new Request(`http://local/api/sales/probe/${code}`), env, {
       waitUntil() {}, passThroughOnException() {}, props: {},
     })
     assert.equal(response.status, status, code)
@@ -118,7 +159,7 @@ async function main() {
     assert.equal(JSON.stringify(body).includes('cost'), false, 'typed refusal must not leak report values')
   }
 
-  const child = await worker.fetch(new Request('http://local/api/reports/overview'), {}, {
+  const child = await worker.fetch(new Request('http://local/api/reports/overview'), env, {
     waitUntil() {}, passThroughOnException() {}, props: {},
   })
   assert.equal(child.status, 413, 'the reports child handler must share the global capacity mapping')
@@ -126,7 +167,7 @@ async function main() {
   assert.equal(childBody.code, 'too_many_rows')
   assert.equal(JSON.stringify(childBody).includes('cost'), false)
 
-  const ordinary = await worker.fetch(new Request('http://local/api/sales/ordinary'), {}, {
+  const ordinary = await worker.fetch(new Request('http://local/api/sales/ordinary'), env, {
     waitUntil() {}, passThroughOnException() {}, props: {},
   })
   assert.equal(ordinary.status, 500)
