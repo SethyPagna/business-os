@@ -55,4 +55,24 @@ assert.match(
 )
 assert.match(products, /\[canViewInventory, foldedTagged, notify, tr, visibleIdsSignature\]/, 'the effect re-runs when the right changes')
 
+const supplierModal = read('src/components/returns/NewSupplierReturnModal.tsx')
+const loaderSource = /async function loadSupplierReturnInventory[\s\S]*?\n\}\n/.exec(supplierModal)?.[0] ?? ''
+assert.ok(loaderSource, 'the supplier return inventory loader is found')
+async function supplierInventoryRequests(canViewInventory: boolean): Promise<number> {
+  let requests = 0
+  const code = transformSync(`${loaderSource}\nexport { loadSupplierReturnInventory }`, { loader: 'ts', format: 'cjs' }).code
+  const mod = { exports: {} as Record<string, unknown> }
+  const loadInventoryTransport = async () => ({ getInventorySummary: async () => { requests += 1; return [{ product_id: 1 }] } })
+  new Function('module', 'exports', 'loadInventoryTransport', code)(mod, mod.exports, loadInventoryTransport)
+  const load = mod.exports.loadSupplierReturnInventory as (branchId: string, canView: boolean) => Promise<unknown[]>
+  const rows = await load('1', canViewInventory)
+  assert.equal(rows.length, canViewInventory ? 1 : 0)
+  return requests
+}
+assert.equal(await supplierInventoryRequests(false), 0, 'no Inventory view: the supplier return picker sends no /api/inventory/summary request')
+assert.equal(await supplierInventoryRequests(true), 1, 'Inventory view: exactly one /api/inventory/summary request')
+assert.match(supplierModal, /const canViewInventory = effectivePermissions\(user\)\.can\('inventory', 'view'\)/, 'the supplier return modal reads the real Inventory view right')
+assert.match(supplierModal, /loadSupplierReturnInventory\(branchId, canViewInventory\)/, 'the modal passes the right to the loader')
+assert.match(supplierModal, /\}, \[branchId, canViewInventory\]\)/, 'the load re-runs when the right changes')
+
 console.log('inventoryReadsNeedInventoryView.test.ts passed')
