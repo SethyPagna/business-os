@@ -1,4 +1,4 @@
-import { executeRawRestoreStockTransaction, stockTransactionStatementCount } from './stockTransaction'
+import { countRawRows, executeRawRestoreStockTransaction, stockTransactionStatementCount } from './stockTransaction'
 import { restoreStockAuthority } from './maintenance'
 import type { Env } from '../index'
 import { getPlanLimits } from './planTier'
@@ -367,8 +367,11 @@ const PERMISSION_EXTRAS_CHUNK = 80
 async function materializeRestoredPermissionExtras(env: Env, restoreToken: string, source: string): Promise<number> {
   // Loaded on demand: only a restore of a pre-0270 backup runs it, and every other caller of this module never needs it.
   const { materializePermissionExtras } = await import('./permissionExtras')
-  const roles = (await env.DB.prepare('SELECT id, code, permissions FROM roles').all<{ id: number; code: string | null; permissions: string | null }>()).results || []
-  const users = (await env.DB.prepare('SELECT id, role_id, permissions FROM users').all<{ id: number; role_id: number | null; permissions: string | null }>()).results || []
+  const roleRows = await env.DB.prepare('SELECT id, code, permissions FROM roles').all<{ id: number; code: string | null; permissions: string | null }>()
+  const userRows = await env.DB.prepare('SELECT id, role_id, permissions FROM users').all<{ id: number; role_id: number | null; permissions: string | null }>()
+  countRawRows([roleRows, userRows])
+  const roles = roleRows.results || []
+  const users = userRows.results || []
   const plan = materializePermissionExtras(roles, users)
   const statements: D1PreparedStatement[] = [
     ...plan.roles.map((row) => env.DB.prepare("UPDATE roles SET permissions = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?").bind(row.permissions, row.id)),
@@ -487,11 +490,13 @@ function qid(id: string): string {
 async function presentTableNames(env: Env, tables: readonly string[]): Promise<Set<string>> {
   if (!tables.length) return new Set()
   const result = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (SELECT value FROM json_each(?))").bind(JSON.stringify(tables)).all<{ name: string }>()
+  countRawRows(result)
   return new Set((result.results || []).map((row) => row.name))
 }
 
 async function tableColumns(env: Env, table: string): Promise<string[]> {
   const result = await env.DB.prepare(`PRAGMA table_info(${qid(table)})`).all<{ name: string }>()
+  countRawRows(result)
   return (result.results || []).map((row) => row.name).filter(Boolean)
 }
 
@@ -500,6 +505,7 @@ async function captureRowidUpperBounds(env: Env, tables: readonly string[]): Pro
   const results = await env.DB.batch<{ upper: number | null }>(
     tables.map((table) => env.DB.prepare(`SELECT MAX(rowid) AS upper FROM ${qid(table)}`)),
   )
+  countRawRows(results)
   if (results.length !== tables.length) throw new Error('Incomplete backup row bounds')
   return new Map(tables.map((table, index) => {
     const rows = results[index].results
@@ -1003,6 +1009,7 @@ async function writeBackupDocument(
           ? env.DB.prepare(`${select} WHERE rowid <= ? ORDER BY rowid LIMIT ?`).bind(upper, TABLE_PAGE_SIZE)
           : env.DB.prepare(`${select} WHERE rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?`).bind(after, upper, TABLE_PAGE_SIZE)
         const page = await statement.all<Record<string, unknown>>()
+        countRawRows(page)
         const rows = page.results || []
         if (!rows.length) break
         for (const row of rows) {
@@ -1740,6 +1747,7 @@ async function discoverRestoreSchema(env: Env): Promise<RestoreSchema> {
     ORDER BY m.name, f.id, f.seq
     LIMIT ${MAX_RESTORE_SCHEMA_ROWS + 1}
   `).bind(JSON.stringify([...BACKUP_TABLES, 'd1_migrations'])).all<RestoreSchemaRow>()
+  countRawRows(result)
   const references = result.results || []
   if (references.length > MAX_RESTORE_SCHEMA_ROWS) throw new Error('Restore schema exceeds the safe discovery limit; no database rows have been changed.')
   return { tables: new Set(references.map(row => row.table_name)), references, hasCostReview: references.some(row => row.has_cost_review === 1) }
