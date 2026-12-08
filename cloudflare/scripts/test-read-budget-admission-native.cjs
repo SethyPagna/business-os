@@ -22,7 +22,7 @@ const MUTANTS = {
   shadow_refuses: [{ name: 'shadow-refuses', file: 'src/lib/readBudgetAdmission.ts', from: "mode === 'on' && plan.governorEnforces", to: 'plan.governorEnforces' }],
   sale_refused: [{ name: 'sale-refused', file: 'src/lib/readBudgetRoutes.ts', from: "...group('sales', ['POST', 'GET /:id/amendments'", to: "...group('sales', ['GET /:id/amendments'" }],
   receiving_refused: [{ name: 'receiving-refused', file: 'src/lib/readBudgetRoutes.ts', from: "'POST /sessions', 'POST /fast-stock-in/commit', ", to: "'POST /sessions', " }],
-  alert_never: [{ name: 'alert-never', file: 'src/lib/readBudgetAdmission.ts', from: 'if (!governorAlerter.due(reading) ||', to: 'if (true || !governorAlerter.due(reading) ||' }],
+  alert_never: [{ name: 'alert-never', file: 'src/lib/readBudgetAdmission.ts', from: 'if (!plan.governorEnforces || !governorAlerter.due(reading) ||', to: 'if (true || !plan.governorEnforces || !governorAlerter.due(reading) ||' }],
   paid_refuses: [{ name: 'paid-refuses', file: 'src/lib/planTier.ts', from: 'governorEnforces: false,', to: 'governorEnforces: true,' }],
 }
 // GOVERNOR_PHASES=matrix-shadow,matrix-on,observe,writes,paid (default all): one phase per lock hold keeps each run under the helper's 580 s.
