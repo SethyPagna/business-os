@@ -214,12 +214,16 @@ export const taskCloseEventSql = (): string => `INSERT INTO inventory_check_even
  *      this account. One seek of the 0285 index per task product, reading the newest final count only (LIMIT 1), so a task costs at most its products (maxProducts) plus the not-final counts the seek passes.
  * A person who counted a task does not approve it while another approver exists.
  */
+const inEffectCounterSql = (t: string): string => `(SELECT x.updated_by FROM ${I} x INDEXED BY inventory_check_items_product_latest CROSS JOIN ${S} xs ON xs.id=x.session_id
+        WHERE x.product_id=n.product_id AND x.branch_id=${t}.branch_id AND x.updated_at>=${t}.started_at AND ${finalCountSql('x', 'xs', '@org')} ORDER BY x.updated_at DESC LIMIT 1)`
+/** The own-count rule as a condition on one task row `t` (binds @org, @actor): the same two ways as tasksCountedBy, for a guard inside a write. */
+export const taskCountedByActorSql = (t: string): string => `(EXISTS(SELECT 1 FROM ${S} s INDEXED BY inventory_check_sessions_kind_task WHERE s.organization_id IS @org AND ${kindOf('s')}='submission' AND ${taskOf('s')}=${t}.id AND s.created_by=@actor)
+  OR EXISTS(SELECT 1 FROM ${I} n WHERE n.session_id=${t}.id AND ${taskItemCountableSql('n')} AND ${inEffectCounterSql(t)} IS @actor))`
 export async function tasksCountedBy(db: D1Compat, args: { organization: number | null; actorId: number; taskIds: string[] }): Promise<Set<string>> {
   if (!args.taskIds.length) return new Set()
   const params: Record<string, unknown> = { org: args.organization, actor: args.actorId }
   const marks = args.taskIds.map((id, index) => { params[`t${index}`] = id; return `@t${index}` }).join(',')
-  const inEffect = `(SELECT x.updated_by FROM ${I} x INDEXED BY inventory_check_items_product_latest CROSS JOIN ${S} xs ON xs.id=x.session_id
-        WHERE x.product_id=n.product_id AND x.branch_id=t.branch_id AND x.updated_at>=t.started_at AND ${finalCountSql('x', 'xs', '@org')} ORDER BY x.updated_at DESC LIMIT 1)`
+  const inEffect = inEffectCounterSql('t')
   const rows = await db.prepare(`SELECT DISTINCT ${taskOf('s')} AS task FROM ${S} s INDEXED BY inventory_check_sessions_kind_task WHERE s.organization_id IS @org AND ${kindOf('s')}='submission' AND ${taskOf('s')} IN (${marks}) AND s.created_by=@actor
     UNION SELECT t.id FROM ${S} t WHERE t.id IN (${marks}) AND t.organization_id IS @org AND ${kindOf('t')}='${TASK_MEMBERSHIP}'
       AND EXISTS(SELECT 1 FROM ${I} n WHERE n.session_id=t.id AND ${taskItemCountableSql('n')} AND ${inEffect} IS @actor)`).all<{ task: string }>(params)
