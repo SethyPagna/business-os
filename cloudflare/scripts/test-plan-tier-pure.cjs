@@ -224,6 +224,7 @@ const PAID = {
   governorEnforces: false,
   governorLongRangeDays: 31,
   governorZoneRefreshSeconds: 30,
+  governorHoldSeconds: 30,
   portalAiDailyMax: 300,
   portalAiVisitorDailyMax: 30,
 }
@@ -329,6 +330,7 @@ const FREE = {
   governorEnforces: true,
   governorLongRangeDays: 31,
   governorZoneRefreshSeconds: 30,
+  governorHoldSeconds: 30,
   portalAiDailyMax: 100,
   portalAiVisitorDailyMax: 10,
 }
@@ -376,7 +378,7 @@ const FREE_IS_LONGER_ALL = [...FREE_IS_LONGER, ...FREE_IS_LONGER_PAGE_SIZES]
 // only how many days a visit works through (recompute, older reconcile slice, rebuild range) and the CPU, wall and payload budgets are sized by the tier and differ;
 // the per-row CPU estimate, the fixed day cost, the queries a day costs and the reserve are facts of the code, the same on both tiers.
 // 20 Nov: the bell section lifetime is 245 s on both tiers (the follow-up read adds 25 s slack, up to 20 s jitter and an 8 s read) (owner 11 Nov: up to 5 minutes), and the three catalogue lifetimes that were literals keep today's single value on both.
-const SAME_ON_BOTH_TIERS = ['inventoryCheckSalesFigureMaxIds', 'notificationSectionCacheSeconds','catalogVocabularyCacheSeconds', 'productListLegacyCacheSeconds', 'productSearchIndexCacheSeconds', 'expenseExportPageRows', 'dashboardOverviewMaxAgeSeconds', 'coreInvariantsReverifySeconds', 'sessionTouchIntervalSeconds', 'maxApprovedDevicesPerUser', 'scheduledBackupAfterHourLocal', 'scheduledBackupKeep', 'scheduledBackupMaxAttemptsPerDay', 'scheduledBackupCopyPollGapMinutes', 'scheduledBackupStaleHours', 'backupPoolGraceHours', 'driveStaleMirrorHours', 'salesDailyReconcileRecentDays', 'dailyReportDefaultDays', 'salesDailyReconcileMinIntervalSeconds', 'salesDailyAlertListedDays', 'salesDailyCpuMsPerSourceRow', 'salesDailyCpuMsPerDayFixed', 'salesDailyRowBuildCpuMsPerSourceRow', 'salesDailyRowCompareCpuMsPerSourceRow','salesDailyKernelQueriesPerDay', 'salesDailyQueryReserve', 'catalogCardQueryReserve', 'catalogCardClaimStaleSeconds', 'salesDailyFailBackoffSeconds', 'salesDailyFailBackoffMaxSeconds', 'salesDailyPoisonAlertAfter', 'governorAmberPercent', 'governorRedPercent', 'governorBlackPercent', 'governorFlushRows', 'governorFlushSeconds', 'governorZoneRefreshSeconds', 'governorLongRangeDays']
+const SAME_ON_BOTH_TIERS = ['inventoryCheckSalesFigureMaxIds', 'notificationSectionCacheSeconds','catalogVocabularyCacheSeconds', 'productListLegacyCacheSeconds', 'productSearchIndexCacheSeconds', 'expenseExportPageRows', 'dashboardOverviewMaxAgeSeconds', 'coreInvariantsReverifySeconds', 'sessionTouchIntervalSeconds', 'maxApprovedDevicesPerUser', 'scheduledBackupAfterHourLocal', 'scheduledBackupKeep', 'scheduledBackupMaxAttemptsPerDay', 'scheduledBackupCopyPollGapMinutes', 'scheduledBackupStaleHours', 'backupPoolGraceHours', 'driveStaleMirrorHours', 'salesDailyReconcileRecentDays', 'dailyReportDefaultDays', 'salesDailyReconcileMinIntervalSeconds', 'salesDailyAlertListedDays', 'salesDailyCpuMsPerSourceRow', 'salesDailyCpuMsPerDayFixed', 'salesDailyRowBuildCpuMsPerSourceRow', 'salesDailyRowCompareCpuMsPerSourceRow','salesDailyKernelQueriesPerDay', 'salesDailyQueryReserve', 'catalogCardQueryReserve', 'catalogCardClaimStaleSeconds', 'salesDailyFailBackoffSeconds', 'salesDailyFailBackoffMaxSeconds', 'salesDailyPoisonAlertAfter', 'governorAmberPercent', 'governorRedPercent', 'governorBlackPercent', 'governorFlushRows', 'governorFlushSeconds', 'governorZoneRefreshSeconds', 'governorHoldSeconds', 'governorLongRangeDays']
 
 // ---- POSITIVE CONTROL -----------------------------------------------------
 //

@@ -41,7 +41,7 @@ const FREE = planTier.PLAN_LIMITS_BY_TIER.free
 function world() {
   const sqlite = new DatabaseSync(':memory:')
   sqlite.exec('CREATE TABLE quota_usage (resource TEXT NOT NULL, window_key TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0, updated_at TEXT, PRIMARY KEY (resource, window_key))')
-  const fake = { calls: 0, failNext: 0, statements: [] }
+  const fake = { PLAN_TIER: 'free', calls: 0, failNext: 0, statements: [] }
   fake.DB = {
     prepare(sql) {
       return {
@@ -247,14 +247,14 @@ check('the mode follows a flip in both directions within the switch memo time: o
   await failing.refreshMode(FREE_ENV)
   assert.equal(failing.mode(), 'shadow', 'a failed refresh keeps the mode and never throws')
   counter.note(99, 9)
-  assert.deepEqual(counter.pending(), { read: 10, written: 1 }, 'rows met while the switch reads off are not counted')
+  assert.deepEqual(counter.pending(), { read: 0, written: 0 }, 'learning off drops what was pending, and rows met while the switch reads off are not counted')
   clock += 2 * FREE.governorFlushSeconds * 1000
   assert.equal(counter.flushDue(FREE, 2), false, 'rows counted before the flip are not flushed once the switch reads off: off runs no statement')
   sw.state = 'on'
   sw.consult()
   assert.equal(await counter.followMode(FREE_ENV), 'on')
   counter.note(5, 0)
-  assert.deepEqual(counter.pending(), { read: 15, written: 1 })
+  assert.deepEqual(counter.pending(), { read: 5, written: 0 }, 'only what was met after the flip back on')
   const sticky = counting.createGovernorCounter({ now: () => clock, switches: fakeSwitches(() => clock, 'shadow', 15_000) })
   assert.equal(await sticky.followMode(FREE_ENV), 'shadow')
   clock += 60_000
@@ -289,6 +289,81 @@ check('the governor reading of an isolate follows today\'s memo plus its pending
   counter.note(4_300_000, 10)
   await counter.flush(w)
   assert.equal(counter.reading(FREE_ENV).zone, 'red')
+})
+
+// A request through the REAL requestMetricsMiddleware (no recorder): the middleware seals it and notifies the listener after its store has ended.
+async function throughRealMiddleware(counter, env, calls, { waits = [], rows = 30_000 } = {}) {
+  const hook = globalThis[Symbol.for('business-os.request-metrics.v1')]
+  const remove = metrics.addSealListener(counter.onSealed)
+  const store = new Map()
+  const c = {
+    env, executionCtx: { waitUntil: (promise) => waits.push(promise) },
+    req: { method: 'GET', routePath: '/api/probe', query: () => ({}) }, res: new Response('ok'),
+    get: (key) => store.get(key), set: (key, value) => { store.set(key, value) }, header() {},
+  }
+  try {
+    await metrics.createRequestMetricsMiddleware()(c, async () => { for (let i = 0; i < calls; i += 1) { hook.d1Start(1); hook.d1Call(1, [{ rows_read: rows, rows_written: 1 }]) } })
+    await Promise.all(waits)
+  } finally { remove() }
+  return store.get('requestMetrics')
+}
+
+check('T1 the flush a request seal starts is added to that request\'s invocation call count, through the real metrics middleware (no recorder)', async () => {
+  const w = world()
+  const counter = shadowCounter()
+  const acc = await throughRealMiddleware(counter, { ...FREE_ENV, DB: w.DB }, 1)
+  assert.equal(w.calls, 1, 'the flush ran')
+  assert.equal(acc.invocation.attemptedCalls, 2, 'the request\'s own call plus the flush')
+  assert.equal(acc.invocation.attemptedStatements, 2)
+})
+
+check('T2 an isolate that learned shadow stops flushing within one memo period of the switch going off, when it serves only requests the admission middleware never sees', async () => {
+  let clock = DAY1
+  const w = world()
+  const sw = fakeSwitches(() => clock, 'shadow', 15_000)
+  const counter = counting.createGovernorCounter({ now: () => clock, switches: sw, startMode: 'shadow' })
+  const env = { ...FREE_ENV, DB: w.DB }
+  await throughRealMiddleware(counter, env, 1, { rows: 100 })
+  assert.equal(w.calls, 0, 'rows are pending but not yet due')
+  clock += FREE.governorFlushSeconds * 1000
+  sw.consult()
+  await throughRealMiddleware(counter, env, 1, { rows: 100 })
+  assert.equal(w.calls, 1, 'while the switch reads shadow the isolate flushes')
+  sw.state = 'off'
+  clock += FREE.governorFlushSeconds * 1000
+  const acc = await throughRealMiddleware(counter, env, 1, { rows: 100 })
+  assert.equal(sw.reads, 1, 'the stale memo was refreshed once, before the flush')
+  assert.equal(counter.mode(), 'off')
+  assert.equal(w.calls, 1, 'the flush did not run: the mode learned is off')
+  assert.deepEqual(counter.pending(), { read: 0, written: 0 }, 'what was pending is dropped')
+  assert.equal(acc.invocation.attemptedCalls, 2, 'the mode read is added to the request\'s call count')
+  clock += 10 * FREE.governorFlushSeconds * 1000
+  for (let i = 0; i < 3; i += 1) await throughRealMiddleware(counter, env, 1, { rows: 100 })
+  assert.equal(w.calls, 1, 'no further statement, ever')
+})
+
+check('T3 a flush, a zone refresh or a mode refresh that never finished (its invocation was torn down) stops blocking after the hold time', async () => {
+  let clock = DAY1
+  const never = new Promise(() => {})
+  const stuckDb = { PLAN_TIER: 'free', DB: { prepare: () => ({ bind: () => ({ all: () => never }) }) } }
+  const counter = counting.createGovernorCounter({ now: () => clock, switches: fakeSwitches(() => clock), startMode: 'shadow' })
+  counter.note(100, 1)
+  void counter.flush(stuckDb)
+  clock += 1000
+  counter.note(100, 1)
+  assert.equal(counter.flushDue(FREE, 2), false, 'a flush in flight blocks another')
+  clock += (FREE.governorHoldSeconds + FREE.governorFlushSeconds) * 1000
+  counter.note(100, 1)
+  assert.equal(counter.flushDue(FREE, 2), true, 'after the hold time the stuck flush counts as gone')
+  void counter.refreshUsage(stuckDb)
+  assert.equal(counter.refreshDue(FREE, 2), false, 'a zone read in flight blocks another')
+  clock += FREE.governorHoldSeconds * 1000
+  assert.equal(counter.refreshDue(FREE, 2), true)
+  const stale = counting.createGovernorCounter({ now: () => clock, switches: { fresh: () => false, read: () => never }, startMode: 'shadow' })
+  void stale.refreshMode(FREE_ENV)
+  assert.equal(stale.modeRefreshDue(FREE, 2), false, 'a mode read in flight blocks another')
+  clock += FREE.governorHoldSeconds * 1000
+  assert.equal(stale.modeRefreshDue(FREE, 2), true)
 })
 
 ;(async () => {

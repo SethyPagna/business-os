@@ -558,6 +558,8 @@ export type PlanLimits = {
   governorFlushMaxCalls: number
   // How long an isolate trusts the zone it last learned before one extra read may refresh it.
   governorZoneRefreshSeconds: number
+  // A governor flush or refresh that has been "running" longer than this is treated as gone (the invocation that started it was torn down), so one lost promise cannot stop the isolate counting for good.
+  governorHoldSeconds: number
   // A report, list or movement history whose date range is missing or longer than this many days is a "long range": it pauses at the red stage.
   governorLongRangeDays: number
   // Whether the governor in `on` mode may refuse requests and pause background jobs. Paid has no daily wall, so it only reports.
@@ -686,6 +688,7 @@ const PAID_LIMITS: PlanLimits = deepFreeze({
   governorEnforces: false,
   governorLongRangeDays: 31,
   governorZoneRefreshSeconds: 30,
+  governorHoldSeconds: 30,
   portalAiDailyMax: 300,
   portalAiVisitorDailyMax: 30,
 })
@@ -792,6 +795,7 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   governorEnforces: true,
   governorLongRangeDays: 31,
   governorZoneRefreshSeconds: 30,
+  governorHoldSeconds: 30,
   portalAiDailyMax: 100,
   portalAiVisitorDailyMax: 10,
 })

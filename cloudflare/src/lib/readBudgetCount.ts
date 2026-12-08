@@ -52,6 +52,13 @@ function noteRawCall(): void {
   try { (globalThis as unknown as Record<symbol, { rawD1Start?(statements: number, calls?: number): void } | undefined>)[Symbol.for(REQUEST_METRICS_HOOK_KEY)]?.rawD1Start?.(1) } catch { /* an observer never fails a request */ }
 }
 
+/** One D1 call of the governor's own, added to the invocation a sealed request belonged to (its metrics store has ended, so the hook cannot find it); without one the hook registers it with the current run. */
+function registerCall(sealed?: RequestMetrics): void {
+  if (!sealed) { noteRawCall(); return }
+  sealed.invocation.attemptedCalls += 1
+  sealed.invocation.attemptedStatements += 1
+}
+
 export function createGovernorCounter(options: CounterOptions = {}) {
   const now = options.now || Date.now
   const log = options.log || ((message, error) => console.warn(message, error instanceof Error ? error.message : String(error)))
@@ -59,9 +66,10 @@ export function createGovernorCounter(options: CounterOptions = {}) {
   let pendingRead = 0
   let pendingWritten = 0
   let lastFlushAt = 0
-  let flushing = false
-  let refreshing = false
-  let modeRefreshing = false
+  // Start times, 0 = nothing running. A hold older than the plan's governorHoldSeconds is treated as gone: an invocation torn down mid-call never runs its finally.
+  let flushingSince = 0
+  let refreshingSince = 0
+  let modeRefreshingSince = 0
   let flushes = 0
   let memo: UsageMemo | null = null
   let mode: GovernorMode = options.startMode || 'off'
@@ -69,28 +77,38 @@ export function createGovernorCounter(options: CounterOptions = {}) {
   /** The mode as this isolate last learned it (off until one has been): no statement, no await. The seal listener and the flush decisions use it. */
   const modeNow = (): GovernorMode => mode
 
+  const held = (since: number, plan: PlanLimits): boolean => since !== 0 && now() - since < plan.governorHoldSeconds * 1000
+  const planOf = (env: unknown): PlanLimits => getPlanLimits(env as Env)
+
+  /** The one place the mode changes. Learning off drops what is pending: off runs no further statement, so a rollback by switch ends the flushes. */
+  function learnMode(next: GovernorMode): void {
+    mode = next
+    if (next === 'off') { pendingRead = 0; pendingWritten = 0; lastFlushAt = 0 }
+  }
+
   /**
    * Learns the mode, called by the admission middleware once per /api request, BEFORE the route: it never makes a D1 call. A fresh switch memo answers
-   * from memory; a stale one leaves the mode last learned. An isolate that is counting refreshes the stale memo AFTER the response (modeRefreshDue,
-   * refreshMode); an isolate at off never asks, so off stays statement-for-statement today's and learns a flip when another feature's consult refreshes
-   * the memo (the bootstrap and every cached read do). A failed read keeps the mode last learned.
+   * from memory; a stale one leaves the mode last learned. An isolate that is counting refreshes the stale memo after the route, while the request is
+   * still being answered (modeRefreshDue, refreshMode), and before any flush (settleThenFlush); an isolate at off never asks, so off stays
+   * statement-for-statement today's and learns a flip when another feature's consult refreshes the memo (the bootstrap and every cached read do).
+   * A failed read keeps the mode last learned.
    */
   async function followMode(env: Env): Promise<GovernorMode> {
     if (!switches.fresh()) return mode
-    try { mode = asMode((await switches.read(env, GOVERNOR_SWITCH)).state) } catch { /* the mode last learned stands */ }
+    try { learnMode(asMode((await switches.read(env, GOVERNOR_SWITCH)).state)) } catch { /* the mode last learned stands */ }
     return mode
   }
 
-  /** The memo is stale and this isolate is already counting: the one refresh is due, after the response, on a request that already made D1 calls and has room. */
+  /** The memo is stale and this isolate is already counting: the one refresh is due, after the route, on a request that already made D1 calls and has room. */
   function modeRefreshDue(plan: PlanLimits, attemptedCalls: number): boolean {
-    return mode !== 'off' && !modeRefreshing && !switches.fresh() && attemptedCalls >= 1 && attemptedCalls <= plan.governorFlushMaxCalls
+    return mode !== 'off' && !held(modeRefreshingSince, plan) && !switches.fresh() && attemptedCalls >= 1 && attemptedCalls <= plan.governorFlushMaxCalls
   }
 
   /** Learns the mode through the store (its one shared statement). Never throws: a failed read keeps the mode last learned. */
   async function refreshMode(env: Env): Promise<void> {
-    if (modeRefreshing) return
-    modeRefreshing = true
-    try { mode = asMode((await switches.read(env, GOVERNOR_SWITCH)).state) } catch (error) { log('governor mode read failed; the mode last learned stands', error) } finally { modeRefreshing = false }
+    if (held(modeRefreshingSince, planOf(env))) return
+    modeRefreshingSince = now()
+    try { learnMode(asMode((await switches.read(env, GOVERNOR_SWITCH)).state)) } catch (error) { log('governor mode read failed; the mode last learned stands', error) } finally { modeRefreshingSince = 0 }
   }
 
   function note(rowsRead: number, rowsWritten: number): void {
@@ -102,7 +120,7 @@ export function createGovernorCounter(options: CounterOptions = {}) {
 
   /** Due by rows or by time; never for a request that made no D1 call of its own, never above the plan's call room. */
   function flushDue(plan: PlanLimits, attemptedCalls: number): boolean {
-    if (modeNow() === 'off' || flushing) return false
+    if (modeNow() === 'off' || held(flushingSince, plan)) return false
     if (pendingRead + pendingWritten <= 0) return false
     if (attemptedCalls < 1 || attemptedCalls > plan.governorFlushMaxCalls) return false
     return pendingRead + pendingWritten >= plan.governorFlushRows || now() - lastFlushAt >= plan.governorFlushSeconds * 1000
@@ -115,16 +133,20 @@ export function createGovernorCounter(options: CounterOptions = {}) {
     pendingWritten += finite(result?.meta?.rows_written)
   }
 
-  async function flush(env: FlushEnv): Promise<void> {
+  /**
+   * One upsert. `sealed` is the accumulator of the request whose seal started this flush: that request's own store has ended, so the call is added to its
+   * invocation directly. Without it (a direct call inside a run) the metrics hook registers it with the run that is current.
+   */
+  async function flush(env: FlushEnv, sealed?: RequestMetrics): Promise<void> {
     const readDelta = pendingRead
     const writtenDelta = pendingWritten
-    if (flushing || readDelta + writtenDelta <= 0) return
-    flushing = true
+    if (held(flushingSince, planOf(env)) || readDelta + writtenDelta <= 0) return
+    flushingSince = now()
     pendingRead = 0
     pendingWritten = 0
     lastFlushAt = now()
     const startedDay = governorDay(now())
-    noteRawCall()
+    registerCall(sealed)
     try {
       const result = await env.DB.prepare(GOVERNOR_FLUSH_SQL).bind(GOVERNOR_READ_RESOURCE, GOVERNOR_WRITTEN_RESOURCE, startedDay, readDelta, writtenDelta).all()
       flushes += 1
@@ -134,7 +156,7 @@ export function createGovernorCounter(options: CounterOptions = {}) {
       pendingWritten += writtenDelta
       log('governor flush failed; the count is kept for the next flush', error)
     } finally {
-      flushing = false
+      flushingSince = 0
     }
   }
 
@@ -145,13 +167,13 @@ export function createGovernorCounter(options: CounterOptions = {}) {
 
   /** Due on a request that already made a D1 call (the session lookup) and has room; one at a time, never awaited by another request. */
   function refreshDue(plan: PlanLimits, attemptedCalls: number): boolean {
-    return modeNow() !== 'off' && !refreshing && attemptedCalls >= 1 && attemptedCalls <= plan.governorFlushMaxCalls && usageStale(plan)
+    return modeNow() !== 'off' && !held(refreshingSince, plan) && attemptedCalls >= 1 && attemptedCalls <= plan.governorFlushMaxCalls && usageStale(plan)
   }
 
   /** One read of today's two counters. A flush that lands while it runs has newer figures: this read is dropped then. */
   async function refreshUsage(env: FlushEnv): Promise<void> {
-    if (refreshing) return
-    refreshing = true
+    if (held(refreshingSince, planOf(env))) return
+    refreshingSince = now()
     const before = flushes
     const day = governorDay(now())
     try {
@@ -161,14 +183,32 @@ export function createGovernorCounter(options: CounterOptions = {}) {
     } catch (error) {
       log('governor usage read failed; the zone memory is kept', error)
     } finally {
-      refreshing = false
+      refreshingSince = 0
+    }
+  }
+
+  /**
+   * The flush a seal starts. A counting isolate whose switch memo is stale learns the mode first (the store's one shared statement, added to the sealed
+   * request's call count) and flushes only if the mode is still not off: a rollback by switch ends the flushes of an isolate that serves only requests the
+   * admission middleware never sees (the storefront), within one memo period.
+   */
+  async function settleThenFlush(env: Env, sealed: RequestMetrics): Promise<void> {
+    try {
+      if (!switches.fresh()) {
+        registerCall(sealed)
+        await refreshMode(env)
+        if (modeNow() === 'off') return
+      }
+      await flush(env as unknown as FlushEnv, sealed)
+    } catch (error) {
+      log('governor settle failed; the count is kept for the next flush', error)
     }
   }
 
   function onSealed(acc: RequestMetrics, env: Env | undefined, waitUntil?: (promise: Promise<unknown>) => void): void {
     note(acc.rowsRead, acc.rowsWritten)
     if (!env || !waitUntil || !flushDue(getPlanLimits(env), acc.invocation.attemptedCalls)) return
-    waitUntil(flush(env as unknown as FlushEnv))
+    waitUntil(settleThenFlush(env, acc))
   }
 
   /** Today's usage as this isolate last learned it, with what it has counted since; null when it has not learned today's yet. */
@@ -183,11 +223,11 @@ export function createGovernorCounter(options: CounterOptions = {}) {
   }
 
   return {
-    note, flushDue, flush, onSealed, usage, reading, modeNow, followMode, modeRefreshDue, refreshMode, refreshDue, refreshUsage,
+    note, flushDue, flush, settleThenFlush, onSealed, usage, reading, modeNow, followMode, modeRefreshDue, refreshMode, refreshDue, refreshUsage,
     memoFresh: (): boolean => switches.fresh(),
     mode: (): GovernorMode => mode,
     pending: (): GovernorUsage => ({ read: pendingRead, written: pendingWritten }),
-    reset(): void { pendingRead = 0; pendingWritten = 0; lastFlushAt = 0; flushing = false; refreshing = false; flushes = 0; memo = null; mode = 'off' },
+    reset(): void { pendingRead = 0; pendingWritten = 0; lastFlushAt = 0; flushingSince = 0; refreshingSince = 0; modeRefreshingSince = 0; flushes = 0; memo = null; mode = 'off' },
   }
 }
 
