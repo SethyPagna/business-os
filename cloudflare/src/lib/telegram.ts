@@ -1926,7 +1926,7 @@ export type GovernorAlertInput = { zone: 'amber' | 'red' | 'black'; percent: num
 const GOVERNOR_ALERT_EFFECT: Record<GovernorAlertInput['zone'], { en: string; km: string }> = {
   amber: { en: 'Extras that selling does not need are stopped.', km: 'ការងារបន្ថែមដែលការលក់មិនត្រូវការ ត្រូវបានបញ្ឈប់។' },
   red: { en: 'Big reports, long date ranges and exports are paused until 07:00.', km: 'របាយការណ៍ធំ ចន្លោះថ្ងៃវែង និងការនាំចេញ ត្រូវបានផ្អាករហូតដល់ម៉ោង 07:00។' },
-  black: { en: 'Only selling, payments, returns, shifts, sign-in, receipts and receiving stock work until 07:00.', km: 'មានតែការលក់ ការទូទាត់ ការប្រគល់មកវិញ វេន ការចូល បង្កាន់ដៃ និងការបញ្ចូលស្តុក ដំណើរការរហូតដល់ម៉ោង 07:00។' },
+  black: { en: 'Only selling, payments, returns, shifts, sign-in, receipts and Stock In work until 07:00.', km: 'មានតែការលក់ ការទូទាត់ ការប្រគល់មកវិញ វេន ការចូល បង្កាន់ដៃ និងស្តុកចូល ដំណើរការរហូតដល់ម៉ោង 07:00។' },
 }
 export function formatGovernorAlert(shopLabel: string, input: GovernorAlertInput): string {
   const percent = Math.max(0, Math.min(100, Math.floor(Number(input.percent) || 0)))
