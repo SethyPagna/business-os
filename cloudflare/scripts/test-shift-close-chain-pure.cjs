@@ -35,6 +35,7 @@ const ts = require('typescript')
 const Module = require('module')
 const root = path.join(__dirname, '..')
 const Database = require(path.join(root, 'node_modules', 'better-sqlite3'))
+const { openShiftToday } = require('./harness/shift_today.cjs')
 
 function loadReal(relPath, overrides = {}) {
   const sourcePath = path.join(root, 'src', relPath)
@@ -171,12 +172,10 @@ const round2 = (n) => Math.round(n * 100) / 100
   // Backdate the opening by an hour so the money below can sit INSIDE the
   // half-open window: this test opens and closes within the same second, and
   // a row stamped after closed_at is correctly excluded by the kernel.
-  sqlite.prepare("UPDATE shift_sessions SET opened_at = max(datetime('now','-60 minutes'), datetime(date('now','+7 hours'),'-7 hours','+1 seconds')) WHERE id=?").run(openedShift.id)
-  const openedAt = sqlite.prepare('SELECT opened_at FROM shift_sessions WHERE id=?').get(openedShift.id).opened_at
-  // Offsets computed BY SQLITE from the stored opened_at. Doing the arithmetic
-  // in JS would reinterpret SQLite's space-separated stamp as local time and
-  // silently move every row out of the window by the machine timezone.
-  const at = (minutes) => sqlite.prepare("SELECT datetime(?, '+' || ? || ' minutes') v").get(openedAt, minutes).v
+  // Offsets are computed BY SQLITE from the stored opened_at (in JS they would be
+  // reinterpreted as local time), and squeezed just after Cambodia midnight so no
+  // row is later than now: see harness/shift_today.cjs.
+  const { openedAt, at } = openShiftToday(sqlite, openedShift.id, 20)
   sqlite.prepare(`INSERT INTO sales(id,created_at,sale_status,branch_id,cashier_id,payment_method,
     amount_paid_usd,amount_paid_khr,total_usd,exchange_rate,delivery_actual_cost_usd,delivery_actual_cost_khr)
     VALUES (1,?,'completed',1,21,'Cash USD',40,0,40,4100,NULL,NULL),
