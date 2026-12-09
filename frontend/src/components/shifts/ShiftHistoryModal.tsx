@@ -282,6 +282,7 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
   const [people, setPeople] = useState<ShiftPeopleResult | null>(null)
   const [peopleLoading, setPeopleLoading] = useState(false)
   const [peopleError, setPeopleError] = useState('')
+  const [peopleStale, setPeopleStale] = useState(false)
   const peopleLevel = showsPeopleLevel({ userId, scope: people?.scope ?? null, query, person })
   const pageScope = JSON.stringify([actorScope, query])
   const [paging, setPaging] = useState({ scope: pageScope, page: 1, size: Math.min(200, Math.max(1, limit)) })
@@ -379,13 +380,25 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
     } catch (cause) {
       if (requestId === peopleRequest.current) setPeopleError(cause instanceof Error ? cause.message : t('shift_history_failed'))
     } finally {
-      if (requestId === peopleRequest.current) setPeopleLoading(false)
+      if (requestId === peopleRequest.current) { setPeopleLoading(false); setPeopleStale(false) }
     }
   }, [activeBranchId, t])
+
+  // The rows on hand are stale once a shift action happened while the people level was hidden, or the branch changed: the people level
+  // then shows the loading line, never the old pills, until the new read lands (or fails, which keeps the last rows under the error line).
+  const peopleOnScreenRef = useRef(false)
+  useEffect(() => { setPeopleStale(true) }, [activeBranchId])
+  useEffect(() => {
+    if (!open || userId != null) return
+    const markStale = () => { if (!peopleOnScreenRef.current) setPeopleStale(true) }
+    window.addEventListener(SHIFT_STATE_CHANGED_EVENT, markStale)
+    return () => window.removeEventListener(SHIFT_STATE_CHANGED_EVENT, markStale)
+  }, [open, userId])
 
   // The people level is read each time it comes on screen (opening, a branch change, Back from a person or a shift), and a shift action
   // read while it is on screen reads it again at once. While it is hidden nothing reads it: coming back is the one read.
   const peopleOnScreen = open && userId == null && peopleLevel && !selected
+  peopleOnScreenRef.current = peopleOnScreen
   useEffect(() => {
     if (!peopleOnScreen) return
     void loadPeople(true)
@@ -842,7 +855,7 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
                   {peopleError && people ? <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-300">{peopleError}</p> : null}
                   {searchPending ? <p role="status" className="py-6 text-center text-sm text-gray-500 dark:text-gray-400">{t('searching')}</p>
                     : peopleError && !people ? <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-300">{peopleError}</p>
-                    : !people ? <p role="status" className="py-6 text-center text-sm text-gray-500 dark:text-gray-400">{t('loading')}</p>
+                    : !people || peopleStale ? <p role="status" className="py-6 text-center text-sm text-gray-500 dark:text-gray-400">{t('loading')}</p>
                     : <ShiftPeopleList people={people.people} hasMore={people.has_more} onSelect={setPerson} />}
                 </>
               ) : (
