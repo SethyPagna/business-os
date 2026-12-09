@@ -48,6 +48,7 @@ async function mountPopup(user: typeof EMPLOYEE | typeof ADMIN, shift: FixtureSh
     app,
     doubles: {
       'api/shiftTransport.ts': {
+        listShiftPeople: async () => ({ people: [], scope: 'own', has_more: false }),
         listShifts: async () => ({ shifts: [shift], scope: 'all', page: 1, total: 1 }),
         fetchShiftHistory: async () => ({ shift, amendments: [], segments: [shift] }),
         reopenShift: async (...args: unknown[]) => {

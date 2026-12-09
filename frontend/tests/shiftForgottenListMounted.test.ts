@@ -52,6 +52,7 @@ async function mountPopup(user: typeof EMPLOYEE | typeof HOLDER | typeof ADMIN, 
     },
     doubles: {
       'api/shiftTransport.ts': {
+        listShiftPeople: async () => ({ people: [], scope: 'own', has_more: false }),
         listShifts: async () => ({ shifts: options.list ?? [], scope: 'all', page: 1, total: (options.list ?? []).length }),
         listForgottenShifts: async (filters: Record<string, unknown>) => { forgottenCalls.push(filters); return { shifts: forgotten, scope: 'forgotten' } },
         fetchShiftHistory: async (id: number) => {

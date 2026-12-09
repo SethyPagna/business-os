@@ -275,6 +275,7 @@ try {
   slots.length = 0
   effectQueue.length = 0
   const actualTransport = await import('../src/api/shiftTransport.ts')
+  const actualPeopleModel = await import('../src/components/shifts/shiftPeopleModel.ts')
   // The popup reads the closed_late review through the shared model (lateCloseReview), as the Reports shift report does.
   const actualReportModel = await import('../src/components/shifts/shiftReportModel.ts')
   const historyShift: any = { ...currentShift.shift, id: 81, revision: 2, business_date: new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10), shift_code: 'SHIFT-81',
@@ -296,7 +297,9 @@ try {
     if (name.includes('shiftCountRules')) return { shiftCountIssue, shiftRielCountInvalid }
     if (name.includes('shiftLateClose')) return shiftLateClose
     if (name.includes('shiftReportModel')) return actualReportModel
+    if (name.includes('shiftPeopleModel')) return actualPeopleModel
     if (name.includes('shiftTransport')) return { ...actualTransport, pendingShiftMutation: () => null,
+      listShiftPeople: async () => ({ people: [], scope: 'own', has_more: false }),
       listShifts: async () => ({ shifts: [historyShift], scope: 'own' }), fetchShiftHistory: async () => ({ shift: historyResult, amendments: [] }),
       closeShiftById: () => new Promise((resolve) => { resolveHistoryClose = resolve }) }
     if (name.includes('ShiftCountFields')) return { default: () => null, ShiftSubmitRow: SubmitMarker, shiftCashUsedLabels: (t: (key: string) => string) => ({ usdLabel: t('shift_additional_usd'), khrLabel: t('shift_additional_khr') }) }
@@ -310,6 +313,8 @@ try {
   }
   tree = renderHistory()
   nodes(tree).find((node) => node.type === 'button')!.props.onClick()
+  renderHistory(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+  // The people read says this viewer may see only their own shifts; the list is read after it.
   renderHistory(); await Promise.resolve()
   tree = renderHistory()
   nodes(tree).find((node) => node.type === 'button' && node.props.children?.props?.shift)!.props.onClick()
@@ -364,7 +369,9 @@ try {
       if (name.includes('shiftCountRules')) return { shiftCountIssue, shiftRielCountInvalid }
       if (name.includes('shiftLateClose')) return shiftLateClose
       if (name.includes('shiftReportModel')) return actualReportModel
+      if (name.includes('shiftPeopleModel')) return actualPeopleModel
       if (name.includes('shiftTransport')) return { ...actualTransport, pendingShiftMutation: () => null,
+        listShiftPeople: async () => ({ people: [], scope: 'own', has_more: false }),
         listShifts: async () => ({ shifts: [], total: 0, page: 1, scope: 'own' }),
         fetchShiftHistory: async () => { detailReads++; return { shift: fixture, amendments: [] } },
         amendShift: delayed, closeShiftById: delayed, reopenShift: delayed, cancelShift: delayed }
