@@ -250,6 +250,8 @@ export type PlanLimits = {
   integrityProductsPerRequest: number
   // Most open earlier-day shifts the "forgotten shifts" list returns (GET /api/shifts?forgotten=1).
   forgottenShiftListMax: number
+  // Most people (accounts with shifts) the Shift history opening list returns (GET /api/shifts/people); a longer list answers has_more.
+  shiftPeopleListMax: number
 
   stockInLinesPerRequest: number
 
@@ -613,6 +615,7 @@ const PAID_LIMITS: PlanLimits = deepFreeze({
   integritySalesPerRequest: 15000,
   integrityProductsPerRequest: 16000,
   forgottenShiftListMax: 200,
+  shiftPeopleListMax: 200,
   stockInLinesPerRequest: 24,
   stockInLinesPerRequestByCalls: 24,
   callCountingSwitchApplies: false,
@@ -720,6 +723,7 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   integritySalesPerRequest: 7000,
   integrityProductsPerRequest: 7000,
   forgottenShiftListMax: 50,
+  shiftPeopleListMax: 200,
   stockInLinesPerRequest: 1,
   stockInLinesPerRequestByCalls: 2,
   callCountingSwitchApplies: true,

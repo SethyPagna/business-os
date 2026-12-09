@@ -1342,6 +1342,61 @@ app.get('/', async (c) => {
   return c.json({ shifts: await Promise.all([...openShifts, ...closedShifts].map((shift) => presentShift(db, user, shift))), scope: visibility.scope })
 })
 
+/**
+ * The opening level of Shift history (owner A122, 9 Dec 2026): one row per account that has a shift the caller may see, with whether it is
+ * Open (an open shift of today), Left open (an open shift of an earlier day) or Closed, its last shift and how many shifts it has.
+ * The same permission gate, visibility clause, branch rule and one-row-per-record rule as GET /api/shifts, so a row the list hides is neither
+ * counted nor named here. One statement, whatever the number of people; "last" is the row the list shows first for that account.
+ */
+app.get('/people', async (c) => {
+  const user = c.get('user'); const denied = shiftPermissionError(c, user); if (denied) return denied
+  const db = getDb(c.env); const branchId = branchIdFrom(c)
+  const rawBranchId = c.req.query('branch_id') ?? c.req.header('X-Branch-Id')
+  if (rawBranchId != null && String(rawBranchId).trim() !== '' && branchId == null) return c.json({ error: 'Invalid branch id.' }, 400)
+  if (branchId != null && !(await branchExists(db, branchId))) return c.json({ error: 'Branch not found.' }, 400)
+  const visibility = shiftVisibility(user, await readShiftPolicy(db))
+  const limit = getPlanLimits(c.env).shiftPeopleListMax
+  // One pass over the visible records: per account the count, the two open flags and a sort key whose maximum is the record the list shows
+  // first (open before closed, then business date, opened time, id). The key ends in the id, zero-padded, which the join reads back.
+  const rows = await db.prepare(`WITH people AS (
+      SELECT user_id, COUNT(*) AS shift_count,
+        MAX(CASE WHEN closed_at IS NULL AND cancelled_at IS NULL AND business_date < @today THEN 1 ELSE 0 END) AS has_left_open,
+        MAX(CASE WHEN closed_at IS NULL AND cancelled_at IS NULL THEN 1 ELSE 0 END) AS has_open,
+        MAX((CASE WHEN closed_at IS NULL AND cancelled_at IS NULL THEN '1' ELSE '0' END) || business_date || opened_at || char(1) || printf('%012d', id)) AS last_key
+      FROM shift_sessions
+      WHERE ${visibility.clause}
+        AND NOT EXISTS (SELECT 1 FROM shift_sessions later WHERE later.parent_shift_id = shift_sessions.id)
+        AND (@branchId IS NULL OR branch_id = @branchId)
+      GROUP BY user_id
+    ), listed AS (
+      SELECT people.user_id,
+        COALESCE(NULLIF(TRIM(account.username), ''), NULLIF(TRIM(account.name), ''), NULLIF(TRIM(last.user_name), '')) AS user_name,
+        CASE WHEN people.has_left_open = 1 THEN 'left_open' WHEN people.has_open = 1 THEN 'open' ELSE 'closed' END AS status,
+        people.shift_count, last.id AS last_id, last.business_date AS last_business_date, last.opened_at AS last_opened_at,
+        last.closed_at AS last_closed_at, last.cancelled_at AS last_cancelled_at, last.branch_id AS last_branch_id,
+        last.branch_name AS last_branch_name,
+        CASE WHEN last.branch_id IS NULL OR EXISTS (SELECT 1 FROM branches active_branch
+          WHERE active_branch.id = last.branch_id AND active_branch.is_active = 1) THEN 1 ELSE 0 END AS last_branch_active
+      FROM people
+      JOIN shift_sessions last ON last.id = CAST(SUBSTR(people.last_key, -12) AS INTEGER)
+      LEFT JOIN users account ON account.id = people.user_id
+    )
+    SELECT * FROM listed
+    ORDER BY CASE status WHEN 'left_open' THEN 0 WHEN 'open' THEN 1 ELSE 2 END,
+      last_business_date DESC, last_opened_at DESC, user_name, user_id
+    LIMIT @fetchLimit`).all<{
+      user_id: number; user_name: string | null; status: 'open' | 'left_open' | 'closed'; shift_count: number
+      last_id: number; last_business_date: string; last_opened_at: string; last_closed_at: string | null; last_cancelled_at: string | null
+      last_branch_id: number | null; last_branch_name: string | null; last_branch_active: number
+    }>({ ...visibility.params, branchId, today: businessToday(Date.now()), fetchLimit: limit + 1 })
+  const people = rows.slice(0, limit).map((row) => ({
+    user_id: row.user_id, user_name: row.user_name, status: row.status, shift_count: Number(row.shift_count),
+    last: { id: row.last_id, business_date: row.last_business_date, opened_at: row.last_opened_at, closed_at: row.last_closed_at,
+      cancelled_at: row.last_cancelled_at, branch_id: row.last_branch_id, branch_name: row.last_branch_name, branch_active: Number(row.last_branch_active) === 1 },
+  }))
+  return c.json({ people, scope: visibility.scope, has_more: rows.length > limit })
+})
+
 app.get('/:id/history', async (c) => {
   const user = c.get('user'); const denied = shiftPermissionError(c, user); if (denied) return denied
   const id = Number(c.req.param('id'))
