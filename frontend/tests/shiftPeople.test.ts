@@ -23,7 +23,7 @@ test('the people level opens first, and is skipped only where it adds nothing', 
   assert.equal(showsPeopleLevel({ ...base, userId: '12' }), false, 'also when the id is a string')
   assert.equal(showsPeopleLevel({ ...base, userId: '' }), true, 'a blank id is no user')
   assert.equal(showsPeopleLevel({ ...base, scope: 'own' }), false, 'a viewer who may see only their own shifts opens on the list')
-  assert.equal(showsPeopleLevel({ ...base, query: 'za' }), false, 'a search shows the flat results across every person')
+  assert.equal(showsPeopleLevel({ ...base, query: 'nimbus' }), false, 'a search shows the flat results across every person')
   assert.equal(showsPeopleLevel({ ...base, query: '   ' }), true, 'a blank search is no search')
   assert.equal(showsPeopleLevel({ ...base, person: PERSON }), false, 'with a person chosen the list is that person\'s shifts')
 })
@@ -79,7 +79,7 @@ test('the transport reads /api/shifts/people with the branch only, and a refresh
 test('both language packs carry the new strings, and Khmer is its own text', () => {
   const read = (file: string) => JSON.parse(fs.readFileSync(new URL(`../src/lang/${file}.json`, import.meta.url), 'utf8')) as Record<string, string>
   const en = read('en'), km = read('km')
-  for (const key of ['shift_people_left_open', 'shift_people_last', 'shift_people_count', 'shift_people_count_one', 'shift_people_more']) {
+  for (const key of ['shift_people_left_open', 'shift_people_last', 'shift_people_count', 'shift_people_count_one', 'shift_people_more', 'shift_person_search_placeholder']) {
     assert.ok(en[key], `en has ${key}`)
     assert.ok(km[key], `km has ${key}`)
     assert.notEqual(km[key], en[key], `${key} is translated, not copied`)
@@ -97,7 +97,7 @@ test('the modal wires the people level: first screen, person filter, fresh reads
   assert.match(modal, /if \(!open \|\| peopleLevel\) return/, 'the flat list is not read while the people level is shown')
   assert.match(modal, /listShiftPeople\(\{ branchId: activeBranchId \}, \{ fresh \}\)/)
   assert.match(modal, /SHIFT_STATE_CHANGED_EVENT, refresh\)[\s\S]{0,200}peopleRequest\.current \+= 1/, 'a shift action reads the people again')
-  assert.match(modal, /setPerson\(null\); setPeopleStamp/, 'Back to the people reads them again')
+  assert.match(modal, /person && userId == null \? \(\s*<button[^>]*onClick=\{\(\) => setPerson\(null\)\}/, 'Back to the people sits in the sticky search row')
   assert.match(modal, /person \? <span className="whitespace-normal">\{personName\(person, t\('shift_staff'\)\)\}/, 'the title of level 2 is the account name')
   assert.ok(modal.split('\n').length < 900, 'the modal stays the coordinator: the people level lives in its own files')
 })

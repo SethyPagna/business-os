@@ -6866,6 +6866,7 @@
   "shift_history_own": "Your recorded shifts",
   "shift_history_empty": "No shifts recorded.",
   "shift_left_open_title": "Left open from earlier days",
+  "shift_person_search_placeholder": "Search shift ID",
   "shift_people_left_open": "Left open",
   "shift_people_last": "Last shift",
   "shift_people_count": "{count} shifts",

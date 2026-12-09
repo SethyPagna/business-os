@@ -282,7 +282,6 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
   const [people, setPeople] = useState<ShiftPeopleResult | null>(null)
   const [peopleLoading, setPeopleLoading] = useState(false)
   const [peopleError, setPeopleError] = useState('')
-  const [peopleStamp, setPeopleStamp] = useState(0)
   const peopleLevel = showsPeopleLevel({ userId, scope: people?.scope ?? null, query, person })
   const pageScope = JSON.stringify([actorScope, query])
   const [paging, setPaging] = useState({ scope: pageScope, page: 1, size: Math.min(200, Math.max(1, limit)) })
@@ -384,16 +383,16 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
     }
   }, [activeBranchId, t])
 
-  // The people level is read on opening, on a branch change and whenever the user comes back to it; a shift action (close, edit, reopen,
-  // cancel) reads it again at once, so the status and the last shift are never the ones from before the action.
-  const wantsPeople = open && userId == null && people?.scope !== 'own'
+  // The people level is read each time it comes on screen (opening, a branch change, Back from a person or a shift), and a shift action
+  // read while it is on screen reads it again at once. While it is hidden nothing reads it: coming back is the one read.
+  const peopleOnScreen = open && userId == null && peopleLevel && !selected
   useEffect(() => {
-    if (!wantsPeople) return
+    if (!peopleOnScreen) return
     void loadPeople(true)
     const refresh = () => { void loadPeople(true) }
     window.addEventListener(SHIFT_STATE_CHANGED_EVENT, refresh)
     return () => { window.removeEventListener(SHIFT_STATE_CHANGED_EVENT, refresh); peopleRequest.current += 1 }
-  }, [wantsPeople, loadPeople, peopleStamp])
+  }, [peopleOnScreen, loadPeople])
 
   useEffect(() => {
     if (!open || !holdsForgottenGrant) { setForgotten([]); return }
@@ -810,18 +809,19 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
             </div>
           ) : (
             <div className="space-y-3">
-              {person && userId == null ? (
-                <button type="button" className="btn-secondary min-h-11 px-3 text-xs" onClick={() => { setPerson(null); setPeopleStamp((stamp) => stamp + 1) }}>
-                  <ArrowLeft className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />{t('back')}
-                </button>
-              ) : null}
               {/* Pinned while the popup body scrolls (with the keyboard up, the
                   list outgrows a phone's popup). A direct child of this column,
                   so it sticks for the column's whole height. Full width: the
                   Khmer placeholder needs the room. */}
               <div className="sticky top-0 z-10 flex min-w-0 items-center gap-2 bg-white pb-1 dark:bg-gray-800">
+                {person && userId == null ? (
+                  <button type="button" className="btn-secondary min-h-11 shrink-0 whitespace-nowrap px-3 text-xs" onClick={() => setPerson(null)}>
+                    <ArrowLeft className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />{t('back')}
+                  </button>
+                ) : null}
                 <SearchInput id="shift-history-search" value={search} onChange={setSearch} maxLength={SHIFT_SEARCH_MAX_LENGTH}
-                  placeholder={t('shift_search_placeholder')} ariaLabel={t('shift_search_placeholder')} />
+                  placeholder={person ? t('shift_person_search_placeholder') : t('shift_search_placeholder')}
+                  ariaLabel={person ? t('shift_person_search_placeholder') : t('shift_search_placeholder')} />
               </div>
               {forgotten.length > 0 && !person ? (
                 <section aria-label={t('shift_left_open_title')} className="space-y-1">
@@ -838,10 +838,13 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
                 <button type="button" onClick={() => void (peopleLevel ? loadPeople(true) : load(true))} className="btn-secondary min-h-11 shrink-0 px-3 text-xs" disabled={peopleLevel ? peopleLoading : loading}><RotateCcw className="mr-1 inline h-3.5 w-3.5" />{t('refresh')}</button>
               </div>
               {peopleLevel ? (
-                searchPending ? <p role="status" className="py-6 text-center text-sm text-gray-500">{t('searching')}</p>
-                  : peopleError && !people ? <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-300">{peopleError}</p>
-                  : !people ? <p role="status" className="py-6 text-center text-sm text-gray-500">{t('shift_current_loading')}</p>
-                  : <ShiftPeopleList people={people.people} hasMore={people.has_more} onSelect={setPerson} />
+                <>
+                  {peopleError && people ? <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-300">{peopleError}</p> : null}
+                  {searchPending ? <p role="status" className="py-6 text-center text-sm text-gray-500 dark:text-gray-400">{t('searching')}</p>
+                    : peopleError && !people ? <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-300">{peopleError}</p>
+                    : !people ? <p role="status" className="py-6 text-center text-sm text-gray-500 dark:text-gray-400">{t('loading')}</p>
+                    : <ShiftPeopleList people={people.people} hasMore={people.has_more} onSelect={setPerson} />}
+                </>
               ) : (
                 <>
 
