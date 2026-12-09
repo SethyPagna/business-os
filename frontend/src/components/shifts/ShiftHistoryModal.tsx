@@ -24,6 +24,7 @@ import {
   closeShiftById,
   fetchShiftHistory,
   listForgottenShifts,
+  listShiftPeople,
   listShifts,
   orderShiftRows,
   parseShiftCount,
@@ -37,8 +38,12 @@ import {
   shiftLocalDateTimeToIso,
   type Shift,
   type ShiftAmendment,
+  type ShiftPeopleResult,
+  type ShiftPerson,
 } from '../../api/shiftTransport.ts'
 import { shiftCountIssue, shiftRielCountInvalid } from './shiftCountRules.ts'
+import ShiftPeopleList from './ShiftPeopleList.tsx'
+import { personName, showsPeopleLevel } from './shiftPeopleModel.ts'
 
 type Props = {
   branchId?: number | null
@@ -259,7 +264,10 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
   const [cancelReason, setCancelReason] = useState('')
   const [saving, setSaving] = useState(false)
   const [pending, setPending] = useState(false)
-  const actorScope = JSON.stringify([activeBranchId, userId, app.user?.id, app.user?.username, app.user?.role_code, app.user?.permissions, app.user?.role_permissions])
+  // The person whose shifts are listed (level 2). A launcher given `userId` is already one person's list and never shows the people level.
+  const [person, setPerson] = useState<ShiftPerson | null>(null)
+  const listUserId = userId ?? person?.user_id ?? null
+  const actorScope = JSON.stringify([activeBranchId, userId, person?.user_id ?? null, app.user?.id, app.user?.username, app.user?.role_code, app.user?.permissions, app.user?.role_permissions])
   // Owner, 23 Sep 2026: "when entering shift, i can search the cashier, or
   // id." The search runs on the SERVER (q: cashier name or shift ID), since
   // the list is paged there, after the same pause as the Reports shift
@@ -269,6 +277,13 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
   const query = useDebouncedValue(search, SHIFT_SEARCH_DEBOUNCE_MS).trim()
   // Typed but not yet sent: the rows on hand answer the previous search.
   const searchPending = search.trim() !== query
+  // Level 1 (the people) is what opens first. Its read also says whether the viewer may see only their own shifts, which skips it.
+  const peopleRequest = useRef(0)
+  const [people, setPeople] = useState<ShiftPeopleResult | null>(null)
+  const [peopleLoading, setPeopleLoading] = useState(false)
+  const [peopleError, setPeopleError] = useState('')
+  const [peopleStamp, setPeopleStamp] = useState(0)
+  const peopleLevel = showsPeopleLevel({ userId, scope: people?.scope ?? null, query, person })
   const pageScope = JSON.stringify([actorScope, query])
   const [paging, setPaging] = useState({ scope: pageScope, page: 1, size: Math.min(200, Math.max(1, limit)) })
   const page = paging.scope === pageScope ? paging.page : 1
@@ -332,7 +347,7 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
     setLoading(true)
     setError('')
     try {
-      const result = await listShifts({ branchId: activeBranchId, userId, page, pageSize, q: query }, { fresh })
+      const result = await listShifts({ branchId: activeBranchId, userId: listUserId, page, pageSize, q: query }, { fresh })
       if (requestId === listRequest.current && scopeRef.current === listScope) {
         setRows(orderShiftRows(result.shifts))
         setScope(result.scope)
@@ -343,17 +358,42 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
     } finally {
       if (requestId === listRequest.current && scopeRef.current === listScope) setLoading(false)
     }
-  }, [activeBranchId, page, pageSize, query, t, userId, actorScope, listScope])
+  }, [activeBranchId, page, pageSize, query, t, listUserId, actorScope, listScope])
 
   useEffect(() => {
-    if (!open) return
+    if (!open || peopleLevel) return
     // Opening or navigating a page is an explicit read, like Refresh. A page
     // cached before another page's refresh must not revive obsolete totals.
     void load(true)
     const refresh = () => { void load(true) }
     window.addEventListener(SHIFT_STATE_CHANGED_EVENT, refresh)
     return () => { window.removeEventListener(SHIFT_STATE_CHANGED_EVENT, refresh); listRequest.current += 1; detailsRequest.current += 1 }
-  }, [load, open])
+  }, [load, open, peopleLevel])
+
+  const loadPeople = useCallback(async (fresh = false) => {
+    const requestId = ++peopleRequest.current
+    setPeopleLoading(true)
+    setPeopleError('')
+    try {
+      const result = await listShiftPeople({ branchId: activeBranchId }, { fresh })
+      if (requestId === peopleRequest.current) setPeople(result)
+    } catch (cause) {
+      if (requestId === peopleRequest.current) setPeopleError(cause instanceof Error ? cause.message : t('shift_history_failed'))
+    } finally {
+      if (requestId === peopleRequest.current) setPeopleLoading(false)
+    }
+  }, [activeBranchId, t])
+
+  // The people level is read on opening, on a branch change and whenever the user comes back to it; a shift action (close, edit, reopen,
+  // cancel) reads it again at once, so the status and the last shift are never the ones from before the action.
+  const wantsPeople = open && userId == null && people?.scope !== 'own'
+  useEffect(() => {
+    if (!wantsPeople) return
+    void loadPeople(true)
+    const refresh = () => { void loadPeople(true) }
+    window.addEventListener(SHIFT_STATE_CHANGED_EVENT, refresh)
+    return () => { window.removeEventListener(SHIFT_STATE_CHANGED_EVENT, refresh); peopleRequest.current += 1 }
+  }, [wantsPeople, loadPeople, peopleStamp])
 
   useEffect(() => {
     if (!open || !holdsForgottenGrant) { setForgotten([]); return }
@@ -629,6 +669,9 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
     // A search belongs to this visit: the next opening starts from every
     // shift, never from a filter left in a box the operator has forgotten.
     setSearch('')
+    setPerson(null)
+    setPeople(null)
+    setPeopleError('')
   }
 
   const pager = (
@@ -643,7 +686,7 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
       </button>
       {open ? (
         <Modal
-          title={selected ? <span className="whitespace-normal">{`${fmtDateOnly(selected.business_date)} · `}<ShiftCodeBreaks code={selected.shift_code} /></span> : t('shift_history')}
+          title={selected ? <span className="whitespace-normal">{`${fmtDateOnly(selected.business_date)} · `}<ShiftCodeBreaks code={selected.shift_code} /></span> : person ? <span className="whitespace-normal">{personName(person, t('shift_staff'))}</span> : t('shift_history')}
           onClose={dismiss}
           closeDisabled={saving}
           size="xl"
@@ -767,6 +810,11 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
             </div>
           ) : (
             <div className="space-y-3">
+              {person && userId == null ? (
+                <button type="button" className="btn-secondary min-h-11 px-3 text-xs" onClick={() => { setPerson(null); setPeopleStamp((stamp) => stamp + 1) }}>
+                  <ArrowLeft className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />{t('back')}
+                </button>
+              ) : null}
               {/* Pinned while the popup body scrolls (with the keyboard up, the
                   list outgrows a phone's popup). A direct child of this column,
                   so it sticks for the column's whole height. Full width: the
@@ -775,7 +823,7 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
                 <SearchInput id="shift-history-search" value={search} onChange={setSearch} maxLength={SHIFT_SEARCH_MAX_LENGTH}
                   placeholder={t('shift_search_placeholder')} ariaLabel={t('shift_search_placeholder')} />
               </div>
-              {forgotten.length > 0 ? (
+              {forgotten.length > 0 && !person ? (
                 <section aria-label={t('shift_left_open_title')} className="space-y-1">
                   <h3 className="text-sm font-semibold text-gray-900 dark:text-white">{t('shift_left_open_title')}</h3>
                   {forgotten.map((shift) => (
@@ -786,9 +834,17 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
                 </section>
               ) : null}
               <div className="flex items-center justify-between gap-3">
-                <p className="text-xs leading-relaxed text-gray-500 dark:text-gray-400">{scope === 'all' ? t('shift_history_all') : t('shift_history_own')}</p>
-                <button type="button" onClick={() => void load(true)} className="btn-secondary min-h-11 shrink-0 px-3 text-xs" disabled={loading}><RotateCcw className="mr-1 inline h-3.5 w-3.5" />{t('refresh')}</button>
+                <p className="text-xs leading-relaxed text-gray-500 dark:text-gray-400">{(peopleLevel ? people?.scope ?? 'all' : scope) === 'all' ? t('shift_history_all') : t('shift_history_own')}</p>
+                <button type="button" onClick={() => void (peopleLevel ? loadPeople(true) : load(true))} className="btn-secondary min-h-11 shrink-0 px-3 text-xs" disabled={peopleLevel ? peopleLoading : loading}><RotateCcw className="mr-1 inline h-3.5 w-3.5" />{t('refresh')}</button>
               </div>
+              {peopleLevel ? (
+                searchPending ? <p role="status" className="py-6 text-center text-sm text-gray-500">{t('searching')}</p>
+                  : peopleError && !people ? <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-300">{peopleError}</p>
+                  : !people ? <p role="status" className="py-6 text-center text-sm text-gray-500">{t('shift_current_loading')}</p>
+                  : <ShiftPeopleList people={people.people} hasMore={people.has_more} onSelect={setPerson} />
+              ) : (
+                <>
+
               {/* While the pause runs the rows answer the previous search, so
                   they are not offered: a tap would open a shift the box no
                   longer asks for. */}
@@ -800,6 +856,8 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
               <div className="min-h-11">
               {!loading && !searchPending && !error && pageInfo.total != null ? pager : null}
               </div>
+                </>
+              )}
             </div>
           )}
         </Modal>

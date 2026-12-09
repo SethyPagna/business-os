@@ -53,6 +53,7 @@ const transportModule = await import('../src/api/shiftTransport.ts')
 const shiftCountRules = await import('../src/components/shifts/shiftCountRules.ts') // the riel rule ShiftGate / ShiftHistoryModal ask
 const formatters = await import('../src/utils/formatters.ts')
 const shiftLateClose = await import('../src/components/shifts/shiftLateClose.ts')
+const shiftPeopleModel = await import('../src/components/shifts/shiftPeopleModel.ts')
 
 // One account, one branch: a drawer left open on an earlier day, with today's
 // shift already opened after it. That later opening IS the bound.
@@ -126,8 +127,10 @@ function openCloseForm(source: string, row: Record<string, unknown> = openRow, l
     if (name.includes('pos/ShiftGate')) return { SHIFT_BRANCH_CHANGED_EVENT: 'shift-branch', SHIFT_STATE_CHANGED_EVENT: 'shift-state' }
     if (name.includes('shiftCountRules')) return shiftCountRules
     if (name.includes('shiftLateClose')) return shiftLateClose
+    if (name.includes('shiftPeopleModel')) return shiftPeopleModel
     if (name.includes('shiftTransport')) return {
       ...transportModule,
+      listShiftPeople: async () => ({ people: [], scope: 'own', has_more: false }),
       listShifts: async () => ({ shifts: [listRow], scope: 'all', page: 1, page_size: 20, total: 1 }),
       // The record read answers the same row -- which is the point: the popup
       // replaces `selected` with the detail response, so a surface that did
@@ -162,6 +165,9 @@ function openCloseForm(source: string, row: Record<string, unknown> = openRow, l
     const launcher = nodes(tree).find((node) => node.type === 'button' && node.props['aria-haspopup'] === 'dialog')
     assert.ok(launcher, 'the popup has a launcher button')
     launcher!.props.onClick()
+    render()
+    await settle()
+    // A viewer who may see only their own shifts is told so by the people read, and the list is read after it.
     render()
     await settle()
     tree = render()
