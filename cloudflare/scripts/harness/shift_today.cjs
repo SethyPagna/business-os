@@ -29,4 +29,16 @@ function openShiftToday(sql, shiftId, spanMinutes = 40) {
   return { openedAt, at }
 }
 
-module.exports = { openShiftToday }
+/**
+ * The ISO opening time of a shift registered `backMs` ago today, never before today's Cambodia midnight (a row before it is yesterday's
+ * shift). In the first 1.5 seconds of the day it waits, so the opening is never in the future.
+ */
+function todayOpeningIso(backMs = 60_000) {
+  const dayMs = 86400e3
+  const midnight = Math.floor((Date.now() + 7 * 3600e3) / dayMs) * dayMs - 7 * 3600e3
+  const wait = midnight + 1500 - Date.now()
+  if (wait > 0) sleepSeconds(wait / 1000)
+  return new Date(Math.max(Date.now() - backMs, midnight + 1000)).toISOString()
+}
+
+module.exports = { openShiftToday, todayOpeningIso }
