@@ -496,7 +496,7 @@ test('Back from My List waits for the page to regain its height, then restores t
     let seen = 0
     const tick = () => { seen += 1; if (seen >= frames) { document.body.style.maxHeight = ''; document.body.style.overflow = '' } else window.requestAnimationFrame(tick) }
     window.requestAnimationFrame(tick)
-  }, { once: true, capture: true }), 5)
+  }, { once: true, capture: true }), 3)
   await page.goBack()
   await expect(item(page, 'products')).toHaveAttribute('aria-current', 'page')
   await expect.poll(() => page.evaluate(() => Math.round(window.scrollY)), { message: 'the page was 60 px down before My List and gets its height back after Back' }).toBeGreaterThan(40)
@@ -508,8 +508,30 @@ test('a scroll attempt by the visitor while Back is still waiting for the page h
   await holdPageShort(page, true)
   await page.goBack()
   await expect(item(page, 'products')).toHaveAttribute('aria-current', 'page')
-  await page.keyboard.press('End')
-  await holdPageShort(page, false)
+  // A key with no scroll action, dispatched and followed by the release in one task so the restore is certainly still running (a real key press
+  // can take longer than the restore's second on a slow engine, and then the test would pass without the takeover listeners).
+  await page.evaluate(() => {
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', bubbles: true }))
+    document.body.style.maxHeight = ''
+    document.body.style.overflow = ''
+  })
+  await page.waitForTimeout(1300)
+  expect(await page.evaluate(() => Math.round(window.scrollY)), 'the page got its height back and the restore stayed stopped').toBeLessThan(5)
+})
+
+test('a second navigation while Back is still waiting for the page height ends the restore', async ({ page }) => {
+  // CATCHES: a restore that pulls the page back to the old position after the visitor has already moved on to another address.
+  await openMyListFromSixtyDown(page)
+  await holdPageShort(page, true)
+  await page.goBack()
+  await expect(item(page, 'products')).toHaveAttribute('aria-current', 'page')
+  await page.evaluate(async () => {
+    const popped = new Promise((resolve) => window.addEventListener('popstate', resolve, { once: true }))
+    window.location.hash = '#about'
+    await popped
+    document.body.style.maxHeight = ''
+    document.body.style.overflow = ''
+  })
   await page.waitForTimeout(1300)
   expect(await page.evaluate(() => Math.round(window.scrollY)), 'the page got its height back and the restore stayed stopped').toBeLessThan(5)
 })

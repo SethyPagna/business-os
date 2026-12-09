@@ -346,10 +346,10 @@ function readSectionHash(): { tab: string; list: PortalListSegment | null } {
 
 const LIST_RESTORE_MAX_MS = 1000
 const LIST_RESTORE_TOLERANCE_PX = 2
-const LIST_RESTORE_TAKEOVER_EVENTS = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const
+const LIST_RESTORE_TAKEOVER_EVENTS = ['wheel', 'touchstart', 'pointerdown', 'keydown', 'pagehide'] as const
 // Back from the list page puts the visitor where they were. The page may not have its height back by the next frame (a slow phone), and a scroll
-// past the end clamps, so it tries again every frame until the position holds, the visitor scrolls, touches or presses a key, or about a second
-// has passed. Returns the function that stops it.
+// past the end clamps, so it tries again every frame until the position holds, the visitor scrolls, touches or presses a key, the page is hidden,
+// or about a second has passed. Returns the function that stops it.
 function restoreScrollAfterList(top: number, opener: HTMLElement | null): () => void {
   const started = performance.now()
   let frame = 0
@@ -360,6 +360,10 @@ function restoreScrollAfterList(top: number, opener: HTMLElement | null): () => 
   }
   if (top > 0) for (const name of LIST_RESTORE_TAKEOVER_EVENTS) window.addEventListener(name, stop, { capture: true, passive: true })
   const step = () => {
+    if (focused && performance.now() - started >= LIST_RESTORE_MAX_MS) {
+      stop()
+      return
+    }
     window.scrollTo(0, top)
     if (!focused) {
       focused = true
@@ -618,6 +622,7 @@ export default function PublicCatalogPage() {
   settleListCloseRef.current = settleListClose
   useEffect(() => {
     const onPopState = () => {
+      listRestoreStopRef.current()
       const ownBack = ownBackPendingRef.current
       ownBackPendingRef.current = false
       if (!listEntryPushedRef.current) {
@@ -1490,6 +1495,7 @@ export default function PublicCatalogPage() {
     }
     if (nextTab !== activeTab) {
       setActiveTab(nextTab)
+      listRestoreStopRef.current()
       window.scrollTo(0, 0)
     }
     const wanted = SECTION_HASH[nextTab]
