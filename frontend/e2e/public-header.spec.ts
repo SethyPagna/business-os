@@ -508,8 +508,9 @@ test('a scroll attempt by the visitor while Back is still waiting for the page h
   await holdPageShort(page, true)
   await page.goBack()
   await expect(item(page, 'products')).toHaveAttribute('aria-current', 'page')
-  // A key with no scroll action, dispatched and followed by the release in one task so the restore is certainly still running (a real key press
-  // can take longer than the restore's second on a slow engine, and then the test would pass without the takeover listeners).
+  // A key with no scroll action, dispatched and followed by the release in one task, so no key-press latency sits between them. The test can only go
+  // red on a restore that outlives a takeover; if Back-to-here takes more than the restore's second (a very slow runner) the restore has already
+  // ended and the test passes without discriminating.
   await page.evaluate(() => {
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', bubbles: true }))
     document.body.style.maxHeight = ''
@@ -520,7 +521,8 @@ test('a scroll attempt by the visitor while Back is still waiting for the page h
 })
 
 test('a second navigation while Back is still waiting for the page height ends the restore', async ({ page }) => {
-  // CATCHES: a restore that pulls the page back to the old position after the visitor has already moved on to another address.
+  // CATCHES: a restore that pulls the page back to the old position after the visitor has already moved on to another address. It exercises the
+  // popstate stop only, and does not discriminate on ios-webkit (it stays green there without the stop).
   await openMyListFromSixtyDown(page)
   await holdPageShort(page, true)
   await page.goBack()
