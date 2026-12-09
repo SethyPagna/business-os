@@ -72,6 +72,21 @@ async function expectHeaderAndLinksVisible(page: Page, label: string): Promise<v
   expect(geometry.navBottom, `${label}: section links bottom`).toBeLessThanOrEqual(geometry.height)
 }
 
+/**
+ * Scrolls the page 60 px down and waits until it really is there. While the section above is still rendering the page is short and the scroll
+ * clamps to 0; My List would then save 0 and Back would correctly restore 0, which looks like a lost scroll position and is only a test that
+ * moved too early.
+ */
+async function scrollDownSixty(page: Page): Promise<void> {
+  const scroll = () => page.evaluate(() => { window.scrollTo(0, 60); return Math.round(window.scrollY) })
+  try {
+    await expect.poll(scroll).toBeGreaterThanOrEqual(40)
+  } catch {
+    const size = await page.evaluate(() => ({ document: document.documentElement.scrollHeight, viewport: window.innerHeight }))
+    throw new Error(`the page never became tall enough to scroll 60 px down (document ${size.document} px, viewport ${size.viewport} px)`)
+  }
+}
+
 for (const viewport of VIEWPORTS) {
   test.describe(`at ${viewport.width}px`, () => {
     test('every section link leaves the shop-name row visible, is marked current, and never scrolls the page sideways', async ({ page }, info) => {
@@ -80,7 +95,8 @@ for (const viewport of VIEWPORTS) {
       const health = collectPageHealth(page)
       await openStorefront(page, viewport)
       for (const key of SECTIONS) {
-        await page.evaluate(() => window.scrollTo(0, 60))
+        if (key === 'my-list') await scrollDownSixty(page)
+        else await page.evaluate(() => window.scrollTo(0, 60))
         const link = item(page, key)
         await link.scrollIntoViewIfNeeded()
         await expect(link.locator('svg')).toBeVisible()
@@ -456,4 +472,44 @@ test('the Theme button keeps keyboard focus (same element) through two toggles a
     const state = await page.evaluate(() => { const active = document.activeElement as (HTMLElement & { __kept?: boolean }) | null; return { theme: active?.getAttribute('data-portal-header-button'), same: active?.__kept === true } })
     expect(state, 'focus is still on the same Theme button').toEqual({ theme: 'theme', same: true })
   }
+})
+
+/** Holds the page one screen tall (nothing to scroll) until released, as a slow phone does while the page gets its height back after Back. */
+const holdPageShort = (page: Page, held: boolean) => page.evaluate((hold) => {
+  document.body.style.maxHeight = hold ? '200px' : ''
+  document.body.style.overflow = hold ? 'hidden' : ''
+}, held)
+
+async function openMyListFromSixtyDown(page: Page): Promise<void> {
+  await openStorefront(page, { width: 1280, height: 800 })
+  await item(page, 'products').click()
+  await scrollDownSixty(page)
+  await item(page, 'my-list').click()
+  await expect(item(page, 'my-list')).toHaveAttribute('aria-current', 'page')
+}
+
+test('Back from My List waits for the page to regain its height, then restores the scroll position', async ({ page }) => {
+  // CATCHES: one animation frame to restore the position; a page still short on that frame clamped the scroll to 0 and nothing tried again.
+  await openMyListFromSixtyDown(page)
+  await holdPageShort(page, true)
+  await page.evaluate((frames) => window.addEventListener('popstate', () => {
+    let seen = 0
+    const tick = () => { seen += 1; if (seen >= frames) { document.body.style.maxHeight = ''; document.body.style.overflow = '' } else window.requestAnimationFrame(tick) }
+    window.requestAnimationFrame(tick)
+  }, { once: true, capture: true }), 5)
+  await page.goBack()
+  await expect(item(page, 'products')).toHaveAttribute('aria-current', 'page')
+  await expect.poll(() => page.evaluate(() => Math.round(window.scrollY)), { message: 'the page was 60 px down before My List and gets its height back after Back' }).toBeGreaterThan(40)
+})
+
+test('a scroll attempt by the visitor while Back is still waiting for the page height ends the restore', async ({ page }) => {
+  // CATCHES: a restore that keeps pulling the page to the old position after the visitor has taken over.
+  await openMyListFromSixtyDown(page)
+  await holdPageShort(page, true)
+  await page.goBack()
+  await expect(item(page, 'products')).toHaveAttribute('aria-current', 'page')
+  await page.keyboard.press('End')
+  await holdPageShort(page, false)
+  await page.waitForTimeout(1300)
+  expect(await page.evaluate(() => Math.round(window.scrollY)), 'the page got its height back and the restore stayed stopped').toBeLessThan(5)
 })

@@ -344,6 +344,37 @@ function readSectionHash(): { tab: string; list: PortalListSegment | null } {
   return { tab: Object.keys(SECTION_HASH).find((key) => SECTION_HASH[key] === raw) || '', list: null }
 }
 
+const LIST_RESTORE_MAX_MS = 1000
+const LIST_RESTORE_TOLERANCE_PX = 2
+const LIST_RESTORE_TAKEOVER_EVENTS = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const
+// Back from the list page puts the visitor where they were. The page may not have its height back by the next frame (a slow phone), and a scroll
+// past the end clamps, so it tries again every frame until the position holds, the visitor scrolls, touches or presses a key, or about a second
+// has passed. Returns the function that stops it.
+function restoreScrollAfterList(top: number, opener: HTMLElement | null): () => void {
+  const started = performance.now()
+  let frame = 0
+  let focused = false
+  const stop = () => {
+    window.cancelAnimationFrame(frame)
+    for (const name of LIST_RESTORE_TAKEOVER_EVENTS) window.removeEventListener(name, stop, true)
+  }
+  if (top > 0) for (const name of LIST_RESTORE_TAKEOVER_EVENTS) window.addEventListener(name, stop, { capture: true, passive: true })
+  const step = () => {
+    window.scrollTo(0, top)
+    if (!focused) {
+      focused = true
+      if (opener?.isConnected) opener.focus({ preventScroll: true })
+    }
+    if (top <= 0 || Math.abs((window.scrollY || 0) - top) <= LIST_RESTORE_TOLERANCE_PX || performance.now() - started >= LIST_RESTORE_MAX_MS) {
+      stop()
+      return
+    }
+    frame = window.requestAnimationFrame(step)
+  }
+  frame = window.requestAnimationFrame(step)
+  return stop
+}
+
 function resolvePortalActiveTab(config: PortalConfig, copy: CopyFunction, current = ''): string {
   const tabs = getPortalTabs(config, copy)
   return tabs.some((item) => item.key === current) ? current : (tabs[0]?.key || 'products')
@@ -574,6 +605,7 @@ export default function PublicCatalogPage() {
   const keepChosenSectionRef = useRef<() => void>(() => undefined)
   const listOpenerRef = useRef<HTMLElement | null>(null)
   const listReturnScrollRef = useRef(0)
+  const listRestoreStopRef = useRef<() => void>(() => undefined)
   const listImages = usePortalListImages()
   const settleListClose = () => {
     listClosingRef.current = false
@@ -598,10 +630,8 @@ export default function PublicCatalogPage() {
       settleListCloseRef.current()
       const opener = listOpenerRef.current
       const top = listReturnScrollRef.current
-      window.requestAnimationFrame(() => {
-        window.scrollTo(0, top)
-        if (opener?.isConnected) opener.focus({ preventScroll: true })
-      })
+      listRestoreStopRef.current()
+      listRestoreStopRef.current = restoreScrollAfterList(top, opener)
     }
     // A visitor who leaves before the page's own Back ran and returns through the back-forward cache must not have one later Back swallowed.
     const clearOwnBack = () => { ownBackPendingRef.current = false }
@@ -610,6 +640,7 @@ export default function PublicCatalogPage() {
     window.addEventListener('pageshow', onPageShow)
     window.addEventListener('pagehide', clearOwnBack)
     return () => {
+      listRestoreStopRef.current()
       window.removeEventListener('popstate', onPopState)
       window.removeEventListener('pageshow', onPageShow)
       window.removeEventListener('pagehide', clearOwnBack)
@@ -1399,6 +1430,7 @@ export default function PublicCatalogPage() {
       return
     }
     if (!listEntryPushedRef.current) {
+      listRestoreStopRef.current()
       listOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
       listReturnScrollRef.current = Math.max(window.scrollY || 0, 0)
       window.history.pushState({ ...(window.history.state || {}), portalListView: true }, '', window.location.href)
