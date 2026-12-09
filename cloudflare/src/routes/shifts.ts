@@ -1355,6 +1355,8 @@ app.get('/people', async (c) => {
   if (rawBranchId != null && String(rawBranchId).trim() !== '' && branchId == null) return c.json({ error: 'Invalid branch id.' }, 400)
   if (branchId != null && !(await branchExists(db, branchId))) return c.json({ error: 'Branch not found.' }, 400)
   const visibility = shiftVisibility(user, await readShiftPolicy(db))
+  // A viewer who may see only their own shifts has one person to see: the screen opens straight on their list, so no statement is run for them.
+  if (visibility.scope === 'own') return c.json({ people: [], scope: 'own' as const, has_more: false })
   const limit = getPlanLimits(c.env).shiftPeopleListMax
   // One pass over the visible records: per account the count, the two open flags and a sort key whose maximum is the record the list shows
   // first (open before closed, then business date, opened time, id). The key ends in the id, zero-padded, which the join reads back.

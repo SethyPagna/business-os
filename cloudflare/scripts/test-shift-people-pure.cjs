@@ -1,7 +1,7 @@
 // The Shift history opening level (owner A122, 9 Dec 2026): GET /api/shifts/people, one row per account that has a shift the caller may see, with
 // Open / Left open / Closed, its last shift and how many shift records it has. Runs the real routes/shifts.ts against a real SQLite with the real
 // migrations, so each rule below is read from the statement the Worker sends. Every fixture row separates ONE rule: the rule removed turns the
-// named assertion red (the mutants run by hand are listed in Records/Design/2026-12-09/HANDOVER-a122.md).
+// named assertion red (each rule was checked by removing it and watching its assertion fail).
 // Mutation hook: SHIFT_PEOPLE_SOURCE points the loader at another copy of routes/shifts.ts.
 // Run: node scripts/test-shift-people-pure.cjs
 const assert = require('node:assert/strict')
@@ -145,9 +145,20 @@ async function statuses() {
   w.closed(17, 'Cashier G', d2, { opened_at: `${d2}T03:00:00.000Z` })
   w.closed(17, 'Cashier G', d2, { opened_at: `${d2}T03:00:00.000Z`, branch_id: 2, branch_name: 'Branch Two' })
 
+  // X: its only shift was cancelled while open on an EARLIER day: not Left open. Y: a cancelled earlier shift beside a newer closed one: the closed one is last.
+  w.account(18, 'Cashier X')
+  w.cancelledWhileOpen(18, 'Cashier X', yesterday)
+  w.account(19, 'Cashier Y')
+  w.cancelledWhileOpen(19, 'Cashier Y', d3)
+  w.closed(19, 'Cashier Y', d2)
+
   const res = await w.h.get('/people')
   assert.equal(res.status, 200, JSON.stringify(res.body))
   assert.equal(res.body.scope, 'all')
+  assert.equal(byName(res.body, 'Cashier X').status, 'closed', 'a shift cancelled while open on an earlier day is not Left open')
+  assert.equal(byName(res.body, 'Cashier Y').status, 'closed')
+  assert.equal(byName(res.body, 'Cashier Y').last.business_date, d2, 'a cancelled shift never outranks a newer closed one as the last shift')
+  assert.equal(byName(res.body, 'Cashier Y').shift_count, 2)
   assert.equal(byName(res.body, 'Cashier F').last.branch_id, 2, 'the later opened time is the last shift on one day')
   assert.equal(byName(res.body, 'Cashier G').last.branch_id, 2, 'a tie on the opened time goes to the higher id, as the list orders')
   assert.equal(res.body.has_more, false)
@@ -207,11 +218,12 @@ async function visibility() {
   assert.equal(res.body.scope, 'all')
 
   w.h.as(CASHIER_A)
+  stats.prepare = 0; stats.sqls.length = 0
   res = await w.h.get('/people')
   assert.equal(res.status, 200)
-  assert.deepEqual(names(res.body), ['Cashier A'], 'an own-only viewer (per-account policy) sees only themselves; another account and a shop-wide row of another are hidden')
-  assert.equal(res.body.scope, 'own')
-  assert.equal(res.body.people[0].shift_count, 2, 'and counts only their own two records')
+  assert.deepEqual(res.body, { people: [], scope: 'own', has_more: false }, 'an own-only viewer (per-account policy) is told so and given no people: the screen opens on their list')
+  assert.equal(stats.sqls.filter((sql) => /shift_sessions/.test(sql)).length, 0, 'and no statement on shift_sessions runs for them')
+  assert.equal(stats.prepare, 1, 'only the policy read runs')
 
   w.sqlite.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES ('shift_scope_mode','shop_wide')").run()
   res = await w.h.get('/people')
@@ -254,8 +266,10 @@ async function branches() {
   assert.equal((await w.h.get('/people?branch_id=99')).status, 400, 'an unknown branch is refused')
   assert.equal((await w.h.get('/people?branch_id=3')).status, 200, 'a retired branch is still a valid filter')
   w.h.as(CASHIER_A)
+  w.sqlite.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES ('shift_scope_mode','shop_wide')").run()
+  w.closed(15, 'Cashier E', yesterday, { scope_mode: 'shop_wide', branch_id: 2, branch_name: 'Branch Two' })
   res = await w.h.get('/people?branch_id=2')
-  assert.deepEqual(names(res.body), ['Cashier A'], 'the branch filter composes with visibility')
+  assert.deepEqual(names(res.body).sort(), ['Cashier A', 'Cashier E'], 'the branch filter composes with visibility: A\'s own branch-2 shift and E\'s shop-wide one, not B\'s per-account one')
 }
 
 async function accountNames() {
