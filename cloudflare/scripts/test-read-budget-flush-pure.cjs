@@ -26,11 +26,15 @@ const readBudget = load('lib/readBudget.ts')
 // The counter's default switch access is the real store; the tests hand it their own (a fake clock, a state they set), so the store is stubbed out of the load.
 const counting = load('lib/readBudgetCount.ts', { './requestMetrics': metrics, './planTier': planTier, './readBudget': readBudget, './readSwitches': { readSwitchState: async () => ({ state: 'off' }), switchHeaderValue: () => null } }, process.env.READ_BUDGET_COUNT_SOURCE)
 // A switch memo with a clock: `state` is what the stored row says, `memoMs` how long an isolate trusts what it read, `reads` the statements the counter paid for.
+// It behaves like the real store (lib/readSwitches.ts): a read that cannot reach D1 does not throw, it answers all OFF with readable false and the memo holds
+// that answer for the period (a read inside it makes no statement), while fresh() (the header of a fresh AND readable memo) is false for it. `broken` makes the next read fail that way.
 function fakeSwitches(clock, state = 'shadow', memoMs = 15_000) {
-  const sw = { state, readAt: -Infinity, reads: 0, learned: null }
-  sw.fresh = () => clock() - sw.readAt < memoMs
-  sw.read = async () => { if (!sw.fresh()) { sw.reads += 1; sw.readAt = clock(); sw.learned = sw.state } return { state: sw.learned } }
-  sw.consult = () => { sw.readAt = clock(); sw.learned = sw.state }
+  const sw = { state, readAt: -Infinity, reads: 0, learned: null, readable: true, broken: false }
+  const timeFresh = () => clock() - sw.readAt < memoMs
+  sw.fresh = () => timeFresh() && sw.readable
+  const take = () => { sw.readAt = clock(); sw.readable = !sw.broken; sw.learned = sw.broken ? 'off' : sw.state }
+  sw.read = async () => { if (!timeFresh()) { sw.reads += 1; take() } return { state: sw.learned, readable: sw.readable } }
+  sw.consult = () => { take() }
   sw.consult()
   return sw
 }
@@ -342,6 +346,77 @@ check('T2 an isolate that learned shadow stops flushing within one memo period o
   assert.equal(w.calls, 1, 'no further statement, ever')
 })
 
+check('U1 the switch goes off while storefront-style requests keep the memo fresh (another feature consulted it): the next seal learns off from the fresh memo, drops pending and flushes nothing', async () => {
+  let clock = DAY1
+  const w = world()
+  const sw = fakeSwitches(() => clock, 'shadow', 15_000)
+  const counter = counting.createGovernorCounter({ now: () => clock, switches: sw, startMode: 'shadow' })
+  const env = { ...FREE_ENV, DB: w.DB }
+  await throughRealMiddleware(counter, env, 1, { rows: 100 })
+  assert.deepEqual(counter.pending(), { read: 100, written: 1 })
+  clock += FREE.governorFlushSeconds * 1000
+  sw.state = 'off'
+  sw.consult()
+  assert.equal(sw.fresh(), true, 'the memo is fresh and says off, as after a storefront read')
+  const acc = await throughRealMiddleware(counter, env, 1, { rows: 100 })
+  assert.equal(counter.mode(), 'off', 'learned from the fresh memo')
+  assert.equal(w.calls, 0, 'no flush')
+  assert.equal(sw.reads, 0, 'and no statement of the counter\'s own')
+  assert.deepEqual(counter.pending(), { read: 0, written: 0 })
+  assert.equal(acc.invocation.attemptedCalls, 1, 'nothing was added to the request\'s call count')
+  for (let i = 0; i < 3; i += 1) { clock += FREE.governorFlushSeconds * 1000; sw.consult(); await throughRealMiddleware(counter, env, 1, { rows: 100 }) }
+  assert.equal(w.calls, 0, 'only sealed requests from then on: still nothing')
+})
+
+check('U3 while another mode read is in flight the seal skips its flush and counts no call (rows stay pending); once it has landed the next seal flushes both deltas; a fresh memo adds no call either', async () => {
+  const clock = () => DAY1
+  const w = world()
+  let release = () => {}
+  const inflight = new Promise((resolve) => { release = resolve })
+  let stale = true
+  const switches = { fresh: () => !stale, read: async () => { await inflight; return { state: 'shadow', readable: true } } }
+  const counter = counting.createGovernorCounter({ now: clock, switches, startMode: 'shadow' })
+  const env = { ...FREE_ENV, DB: w.DB }
+  const refresh = counter.refreshMode(env)
+  const first = await throughRealMiddleware(counter, env, 1)
+  assert.equal(w.calls, 0, 'no flush on the old mode while a mode read is in flight')
+  assert.equal(first.invocation.attemptedCalls, 1, 'and no call counted for a read that this seal did not make')
+  assert.deepEqual(counter.pending(), { read: 30_000, written: 1 }, 'the rows wait for the next seal')
+  release()
+  await refresh
+  stale = false
+  const second = await throughRealMiddleware(counter, env, 1)
+  assert.equal(w.calls, 1, 'one flush')
+  assert.equal(second.invocation.attemptedCalls, 2, 'the request\'s own call plus the flush; the fresh memo cost no statement')
+  assert.equal(w.used('d1_rows_read', '2026-12-01'), 60_000, 'both deltas in it')
+})
+
+check('U4 a flush that fails after the isolate learned off does not put its rows back; one that fails while the mode is still counting does', async () => {
+  let clock = DAY1
+  let fail = () => {}
+  const failing = new Promise((_, reject) => { fail = () => reject(new Error('D1_ERROR: synthetic')) })
+  failing.catch(() => {})
+  const db = { PLAN_TIER: 'free', DB: { prepare: () => ({ bind: () => ({ all: () => failing }) }) } }
+  const sw = fakeSwitches(() => clock, 'shadow', 15_000)
+  const counter = counting.createGovernorCounter({ now: () => clock, switches: sw, startMode: 'shadow', log: () => {} })
+  counter.note(900, 9)
+  const flushing = counter.flush(db)
+  assert.deepEqual(counter.pending(), { read: 0, written: 0 }, 'the delta is in flight')
+  sw.state = 'off'
+  clock += 16_000
+  await counter.refreshMode(FREE_ENV)
+  assert.equal(counter.mode(), 'off')
+  fail()
+  await flushing
+  assert.deepEqual(counter.pending(), { read: 0, written: 0 }, 'nothing restored into an isolate at off')
+  const w = world()
+  const still = shadowCounter(() => clock, { log: () => {} })
+  still.note(900, 9)
+  w.failNext = 1
+  await still.flush(w)
+  assert.deepEqual(still.pending(), { read: 900, written: 9 }, 'a counting isolate keeps the delta for the retry')
+})
+
 check('T3 a flush, a zone refresh or a mode refresh that never finished (its invocation was torn down) stops blocking after the hold time', async () => {
   let clock = DAY1
   const never = new Promise(() => {})
@@ -364,6 +439,48 @@ check('T3 a flush, a zone refresh or a mode refresh that never finished (its inv
   assert.equal(stale.modeRefreshDue(FREE, 2), false, 'a mode read in flight blocks another')
   clock += FREE.governorHoldSeconds * 1000
   assert.equal(stale.modeRefreshDue(FREE, 2), true)
+})
+
+check('U2 a switch read that fails the way the real store fails (all off, readable false, no throw) keeps the mode last learned and what is pending; a throwing read does too', async () => {
+  let clock = DAY1
+  const sw = fakeSwitches(() => clock, 'shadow', 15_000)
+  const counter = counting.createGovernorCounter({ now: () => clock, switches: sw, startMode: 'shadow', log: () => {} })
+  counter.note(700, 7)
+  sw.broken = true
+  clock += 16_000
+  await counter.refreshMode(FREE_ENV)
+  assert.equal(sw.reads, 1, 'the store was asked once and answered unreadable')
+  assert.equal(sw.learned, 'off', 'the answer was all off')
+  assert.equal(counter.mode(), 'shadow', 'an unreadable answer is not learned')
+  assert.deepEqual(counter.pending(), { read: 700, written: 7 }, 'and nothing pending is dropped')
+  assert.equal(sw.fresh(), false, 'the store does not call an unreadable memo fresh')
+  assert.equal(await counter.followMode(FREE_ENV), 'shadow', 'followMode on a time-fresh but unreadable memo keeps the mode')
+  assert.deepEqual(counter.pending(), { read: 700, written: 7 })
+  clock += 16_000
+  sw.broken = false
+  await counter.refreshMode(FREE_ENV)
+  assert.equal(counter.mode(), 'shadow', 'a readable shadow answer after the failure')
+  sw.state = 'off'
+  clock += 16_000
+  await counter.refreshMode(FREE_ENV)
+  assert.equal(counter.mode(), 'off', 'a readable off is still obeyed')
+  const throwing = counting.createGovernorCounter({ now: () => clock, switches: { fresh: () => true, read: async () => { throw new Error('d1 down') } }, startMode: 'shadow', log: () => {} })
+  throwing.note(5, 1)
+  await throwing.followMode(FREE_ENV)
+  await throwing.refreshMode(FREE_ENV)
+  assert.equal(throwing.mode(), 'shadow')
+  assert.deepEqual(throwing.pending(), { read: 5, written: 1 })
+  // The counter's own adapter to the real store: the store's memo header is null for an unreadable memo, and is what tells the two answers apart.
+  const storeState = { state: 'off', header: null }
+  const adapted = load('lib/readBudgetCount.ts', { './requestMetrics': metrics, './planTier': planTier, './readBudget': readBudget, './readSwitches': { readSwitchState: async () => ({ state: storeState.state }), switchHeaderValue: () => storeState.header } }, process.env.READ_BUDGET_COUNT_SOURCE)
+  const viaStore = adapted.createGovernorCounter({ now: () => clock, startMode: 'shadow', log: () => {} })
+  viaStore.note(9, 1)
+  await viaStore.refreshMode(FREE_ENV)
+  assert.equal(viaStore.mode(), 'shadow', 'the real store answered all off with no readable memo behind it: not learned')
+  assert.deepEqual(viaStore.pending(), { read: 9, written: 1 })
+  storeState.header = 'e=1;probe=0'
+  await viaStore.refreshMode(FREE_ENV)
+  assert.equal(viaStore.mode(), 'off', 'the same answer from a readable memo is the owner\'s word')
 })
 
 ;(async () => {

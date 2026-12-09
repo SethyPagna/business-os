@@ -17,7 +17,7 @@ export const BUDGET_HEADER = 'X-BOS-Budget'
 
 const REFUSAL_TEXT: Record<string, string> = {
   [DAILY_LIMIT_REPORTS_PAUSED]: "Big reports, long date ranges and exports are paused until 07:00 (Cambodia time) because today's database allowance is nearly used.",
-  [DAILY_LIMIT_SALES_ONLY]: "Only selling, payments, returns, shifts, sign-in, receipts and receiving stock work until 07:00 (Cambodia time) because today's database allowance is nearly used.",
+  [DAILY_LIMIT_SALES_ONLY]: "Only selling, payments, returns, shifts, sign-in, receipts and Stock In work until 07:00 (Cambodia time) because today's database allowance is nearly used.",
 }
 
 export function budgetHeaderValue(reading: GovernorReading | null, would: string): string {

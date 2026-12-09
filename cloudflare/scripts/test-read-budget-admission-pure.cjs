@@ -157,6 +157,8 @@ check('R1 enforcing: a refusal looks the session up; a lookup that throws serves
   assert.equal(refused.seen.ran, false)
   assert.equal(refused.status, 429)
   assert.equal(JSON.parse(refused.body).code, 'daily_limit_sales_only')
+  assert.match(JSON.parse(refused.body).error, /receipts and Stock In work until 07:00 \(Cambodia time\)/, 'U6 the 429 text names Stock In, as the alert and the screens do')
+  assert.doesNotMatch(refused.body, /receiving stock/)
   assert.equal(state.dbCalls, 0, 'a refusal makes no D1 call of its own (the lookup is the stub)')
 })
 
