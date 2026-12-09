@@ -126,6 +126,29 @@ test('Clicking a name shows only that person\'s shifts, and Back returns to the 
   expect(health.pageErrors).toEqual([]); expect(health.consoleErrors).toEqual([])
 })
 
+test('On a person\'s page the search box looks only at that person, and clearing it stays on that person', async ({ page, context }) => {
+  const health = collectPageHealth(page)
+  await fixture(context)
+  await enter(page, context)
+  const dialog = await openHistory(page, en.shift_history)
+  await dialog.getByRole('button', { name: /^Cashier A/ }).click()
+  const box = dialog.getByPlaceholder(en.shift_person_search_placeholder)
+  await expect(box).toBeVisible()
+  await box.fill('S-DONE-C')
+  await expect(dialog.getByText(en.shift_search_no_match)).toBeVisible()
+  await expect(dialog.getByRole('heading', { name: 'Cashier A' })).toBeVisible()
+  await box.fill('S-DONE-A2')
+  await expect(dialog).toContainText('S-DONE-A2')
+  await expect(dialog).not.toContainText('S-OPEN-A')
+  await expect(dialog).not.toContainText('S-DONE-C')
+  await box.fill('')
+  await expect(dialog).toContainText('S-OPEN-A')
+  await expect(dialog).toContainText('S-DONE-A1')
+  await expect(dialog.getByRole('heading', { name: 'Cashier A' })).toBeVisible()
+  await expect(dialog.getByRole('listitem')).toHaveCount(0)
+  expect(health.pageErrors).toEqual([]); expect(health.consoleErrors).toEqual([])
+})
+
 test('Search text shows the flat results across every person, and clearing returns to the people', async ({ page, context }) => {
   const health = collectPageHealth(page), state = await fixture(context)
   await enter(page, context)
@@ -193,6 +216,13 @@ test('At 360 px the people and a person\'s shifts have no sideways scroll and ta
   await expect(rows).toHaveCount(3)
   await page.screenshot({ path: info.outputPath('shift-people-360.png') })
   expect(await noSideways(page)).toBe(true)
+  const row = rows.nth(1), rowBox = (await row.boundingBox())!
+  const nameBox = (await row.getByText('Cashier A', { exact: true }).boundingBox())!
+  const countBox = (await row.getByText(en.shift_people_count.replace('{count}', '3'), { exact: true }).boundingBox())!
+  const lastBox = (await row.getByText(en.shift_people_last, { exact: false }).boundingBox())!
+  expect(Math.abs(nameBox.y - countBox.y), 'the count is on the name\'s line').toBeLessThan(8)
+  expect(countBox.x + countBox.width, 'at the right edge').toBeGreaterThan(rowBox.x + rowBox.width - 24)
+  expect(lastBox.y, 'the last shift is on its own line below').toBeGreaterThan(nameBox.y + nameBox.height - 2)
   for (let i = 0; i < 3; i += 1) {
     const box = (await rows.nth(i).boundingBox())!
     expect(box.height).toBeGreaterThanOrEqual(44)
@@ -204,4 +234,8 @@ test('At 360 px the people and a person\'s shifts have no sideways scroll and ta
   expect(await noSideways(page)).toBe(true)
   const back = (await dialog.getByRole('button', { name: en.back, exact: true }).first().boundingBox())!
   expect(back.height).toBeGreaterThanOrEqual(44)
+  const search = (await dialog.getByPlaceholder(en.shift_person_search_placeholder).boundingBox())!
+  expect(Math.abs((back.y + back.height / 2) - (search.y + search.height / 2)), 'Back and the search box share one row').toBeLessThan(6)
+  expect(back.x + back.width).toBeLessThanOrEqual(search.x)
+  await page.screenshot({ path: info.outputPath('shift-person-360.png') })
 })
