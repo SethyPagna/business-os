@@ -170,8 +170,13 @@ async function main() {
     }
     assert.equal((await backup.validateCloudflareBackup(f.env, created.key)).restorable, true)
 
+    assert.ok(before.users.length > 0 && before.users.every((user) => user.organization_id === null && user.organization_group_id === null), 'the backed-up accounts hold no organisation (pre-0336 shape)')
+    assert.equal(f.sql.prepare('SELECT COUNT(*) AS n FROM organizations').get().n, 1)
     await restoreOwned(f.env, created.key)
-    assert.deepEqual(snap(backup.BACKUP_TABLES), before)
+    const organization = f.sql.prepare('SELECT id FROM organizations').get().id
+    const group = f.sql.prepare('SELECT id FROM organization_groups WHERE organization_id=? AND is_active=1 ORDER BY is_default DESC, id ASC LIMIT 1').get(organization).id
+    assert.deepEqual(snap(backup.BACKUP_TABLES), { ...before, users: before.users.map((user) => ({ ...user, organization_id: organization, organization_group_id: group })) },
+      'a restore changes nothing except giving the restored accounts the one organisation and its default group (migration 0336)')
     assert.deepEqual(
       f.sql.prepare('SELECT change_is_actual,change_exchange_rate FROM sales WHERE id=1').get(),
       { change_is_actual: 1, change_exchange_rate: 3950 },
