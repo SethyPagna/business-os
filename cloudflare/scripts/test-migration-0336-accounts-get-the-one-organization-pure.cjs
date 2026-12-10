@@ -150,10 +150,35 @@ async function check(name, run) { await run(); passed++; console.log(`PASS ${nam
     assert.equal(sql.trimEnd().endsWith(';'), true, 'no comment after the last statement')
     assert.equal(sql.split(/;[ \t]*\n/).some(part => part.trim() !== '' && part.split('\n').every(line => line.trim() === '' || line.trim().startsWith('--'))), false, 'no statement made only of comments')
     const db = world(); fixtureRows(db)
-    db.exec('DROP TRIGGER inventory_check_approvals_decided')
+    db.exec('ALTER TABLE users DROP COLUMN organization_group_id')
     assert.throws(() => db.exec(sql), /accounts_organization_0336_pre/)
+    const noTriggers = world(); fixtureRows(noTriggers); noTriggers.exec('DROP TRIGGER inventory_check_approvals_decided')
+    noTriggers.exec(sql)
+    assert.equal(Object.keys(triggers(noTriggers)).includes('inventory_check_approvals_decided'), true, 'a missing trigger is created, not a reason to stop')
   })
 
+
+  await check('a stop after ANY statement, then a rerun of the whole file, ends exactly where a clean apply ends (and a second full run changes nothing)', async () => {
+    const statements = sql.split(/\n{2,}/).map(block => block.split('\n').filter(line => !line.startsWith('--')).join('\n').trim()).filter(Boolean).flatMap(block => block.startsWith('DROP') ? block.split('\n') : [block])
+    assert.ok(statements.length >= 14, `statements: ${statements.length}`)
+    const seed = () => {
+      const db = world(); fixtureRows(db)
+      session(db, 'null-a', null, 'task', '2026-12-03T01:00:00.000Z'); session(db, 'null-b', null, 'task', '2026-12-03T02:00:00.000Z'); session(db, 'null-c', null, 'visible_page', '2026-12-03T03:00:00.000Z')
+      db.exec(`INSERT INTO inventory_check_approvals(session_id,organization_id,branch_id,status,lines,submitted_by,submitted_at) VALUES('null-c',NULL,1,'pending',1,${COUNTER},'2026-12-03T03:00:00.000Z');
+        INSERT INTO users(id,username,name,password,role_id,organization_id,organization_group_id,is_active,deleted_at) VALUES(900040,'gone','Gone','unused',900001,NULL,NULL,0,'2026-11-01')`)
+      return db
+    }
+    const state = (db) => JSON.stringify({ users: db.prepare('SELECT id,organization_id,organization_group_id FROM users ORDER BY id').all().map(r => ({ ...r })), sessions: db.prepare('SELECT id,organization_id,task_no FROM inventory_check_sessions ORDER BY id').all().map(r => ({ ...r })),
+      approvals: db.prepare('SELECT session_id,organization_id FROM inventory_check_approvals ORDER BY session_id').all().map(r => ({ ...r })), triggers: triggers(db) })
+    const clean = seed(); clean.exec(sql); const expected = state(clean)
+    clean.exec(sql); assert.equal(state(clean), expected, 'a second full run changes nothing')
+    for (let stop = 1; stop < statements.length; stop++) {
+      const db = seed()
+      for (const statement of statements.slice(0, stop)) db.exec(statement)
+      db.exec(sql)
+      assert.equal(state(db), expected, `stopped after statement ${stop} of ${statements.length}: ${statements[stop - 1].slice(0, 60)}`)
+    }
+  })
 
   await check('the read-only census answers in one row of numbers before and after: nothing identifying, every *_null column 0 afterwards', async () => {
     const query = fs.readFileSync(path.join(__dirname, '../../ops/queries/a125-account-organization-census.sql'), 'utf8')
