@@ -568,7 +568,9 @@ app.post('/logout', async (c) => {
       c.header('Clear-Site-Data', CLEAR_HTTP_CACHE)
       return c.json({ error: 'Not authenticated', code: 'invalid_session' }, 401)
     }
-    if (user.id !== expectedActor || (user.organization_id ?? null) !== expectedOrg) {
+    const organization = user.organization_id ?? null
+    // A page that stored the account before it had an organisation (migration 0336 gives it one) still means the same account.
+    if (user.id !== expectedActor || !(organization === expectedOrg || (expectedOrg === null && organization !== null))) {
       return c.json({ error: 'The signed-in account changed. This sign-out did not change it.', code: 'signout_actor_changed' }, 409)
     }
   }

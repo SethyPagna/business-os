@@ -42,6 +42,11 @@ export function isSignoutBlocked(): boolean {
   const intent = readSignoutIntent()
   return !!intent && (intent.authority !== authority() || intent.phase !== 'confirmed' || acknowledgedToken !== intent.token)
 }
+/** The organisation a sign-out was started under against the one the server reports now. An account that held none when the
+ *  page stored it and has one now (accounts made before the organisation was seeded get it by migration 0336) is the same account. */
+export function signoutOrganizationMatches(started: number | null, current: unknown): boolean {
+  return started === current || (started === null && typeof current === 'number' && Number.isSafeInteger(current) && current > 0)
+}
 export function signoutError(): Error {
   return Object.assign(new Error('Sign-out is not yet confirmed. Reconnect and finish signing out before continuing.'), { code: 'signout_unresolved', status: 409, outcome: 'not_dispatched' })
 }

@@ -15,7 +15,7 @@ import { SYNC } from '../constants.ts'
 import { getClientMetaHeaders as sharedGetClientMetaHeaders } from '../utils/deviceInfo.ts'
 import { createSyncErrorId } from '../utils/syncProblemLifecycle.ts'
 import { timeoutSignal } from '../utils/abortTimeout.ts'
-import { assertNoUnresolvedSignout, assertSignoutIntentCurrent, confirmSignoutIntent, setSignoutStatus, signoutError, type SignoutIntent } from './unresolvedSignout.ts'
+import { assertNoUnresolvedSignout, assertSignoutIntentCurrent, confirmSignoutIntent, setSignoutStatus, signoutError, signoutOrganizationMatches, type SignoutIntent } from './unresolvedSignout.ts'
 import { assertActorReadScope, assertActorSessionDispatchAllowed, assertActorWriteIdentity, beginActorCookieMutation, finishActorCookieMutation, prepareActorOauthCookieRedirect, isActorCookieMutationPending, captureActorReadScope, captureActorWriteIdentity, invalidateActorReadChannel, isActorReadScopeCurrent, isActorWriteIdentityCurrent, markActorReadResult, type ActorReadScope, type ActorWriteIdentity } from './actorReadScope.ts'
 import {
   getSyncServerUrl,
@@ -83,7 +83,7 @@ export async function recoverUnresolvedSignout(intent: SignoutIntent, retryLogou
     try {
       const response = await apiFetch('GET', '/api/sync/owner', undefined, 8000, { signoutRecovery: token })
       assertSignoutIntentCurrent(token)
-      if (response?.owner?.actor_id !== current.actor_id || response?.owner?.organization_id !== current.organization_id
+      if (response?.owner?.actor_id !== current.actor_id || !signoutOrganizationMatches(current.organization_id, response?.owner?.organization_id)
         || response?.owner?.authority !== current.authority) {
         throw Object.assign(signoutError(), { code: 'signout_actor_changed' })
       }
