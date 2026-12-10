@@ -166,7 +166,11 @@ async function units() {
   const d = (await ic(w, 'admin', 'GET', `/tasks/${task}`)).json
   assert.deepEqual(d.counted_units.map((u) => [u.product_id, u.counted, u.stock_now, u.differs]), [[102, 10, 10, false], [103, 4, 10, true]], 'the approve dialog can list the matching line too')
   assert.deepEqual(d.stock_differences.map((u) => [u.product_id, 'differs' in u]), [[103, false]], 'the Set units are the differing ones, in the shape they always had')
-  assert.equal((await ic(w, 'approverBlind', 'GET', `/tasks/${task}`)).json.counted_units, null)
+  const blind = (await ic(w, 'approverBlind', 'GET', `/tasks/${task}`)).json
+  assert.equal(blind.counted_units, null); assert.equal(blind.stock_differences, null)
+  assert.deepEqual(blind.counted_figures, [{ product_id: 102, name: blind.counted_figures[0].name, scope: 'branch', received_at: blind.counted_figures[0].received_at, counted: 10 }, { product_id: 103, name: blind.counted_figures[1].name, scope: 'branch', received_at: blind.counted_figures[1].received_at, counted: 4 }], 'a viewer without the stock field gets the counted figure of every counted product, nothing else')
+  assert.ok(!/stock_now|differs|seen|moved/.test(JSON.stringify(blind.counted_figures)), 'no stock, no difference mark')
+  assert.equal(d.counted_figures, null, 'a stock viewer reads counted_units instead')
 }
 
 async function queue() {

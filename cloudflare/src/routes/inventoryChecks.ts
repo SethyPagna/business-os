@@ -392,13 +392,16 @@ app.get('/tasks/:id', async c => {
   const row = /^[A-Za-z0-9_-]{1,128}$/.test(id) ? await readTaskRow(db, { organization, id }) : null
   if (!row) throw new InventoryCheckSessionError(404, 'inventory_check_task_not_found')
   const [details, differences, approvable] = await Promise.all([readTaskDetails(db, { organization, id, limit: limits.taskEventsShown }),
-    access.fields.stock ? readTaskCountedUnits(db, { organization, id, limit: limits.maxProducts }) : Promise.resolve(null), approvableTasks(c.env, user, [row])])
+    readTaskCountedUnits(db, { organization, id, limit: limits.maxProducts }), approvableTasks(c.env, user, [row])])
+  const seeStock = access.fields.stock
   const view = taskView(row, user, approvable.has(id)), approved = row.approval_state === 'approved'
   return c.json({ task: view, issued: { by: view.issued_by, at: row.started_at }, picked_up: row.pickup_id ? { by: row.picker, at: row.picked_at } : null,
     approval: { state: view.approval_state, waiting_at: view.waiting_at, approved_by: view.approved_by, approved_at: view.approved_at },
     closed: row.status === 'closed' ? { at: row.closed_at, how: approved ? 'approval' : details.closedHow ?? 'unknown', by: approved ? row.approved_by_name : details.closedBy } : null,
     // counted_units: every counted product (the approve dialog lists them all, matching or not); stock_differences: the units a Set would write.
-    events: details.events, stock_differences: differences?.filter((unit) => unit.differs).map(({ differs: _differs, ...unit }) => unit) ?? null, counted_units: differences, can_approve: view.can_approve })
+    // A viewer without the stock field gets the counted figure only (counted_figures): no stock, no difference mark.
+    events: details.events, stock_differences: seeStock ? differences.filter((unit) => unit.differs).map(({ differs: _differs, ...unit }) => unit) : null, counted_units: seeStock ? differences : null,
+    counted_figures: seeStock ? null : differences.map((unit) => ({ product_id: unit.product_id, name: unit.name, scope: unit.scope, received_at: unit.received_at, counted: unit.counted })), can_approve: view.can_approve })
 })
 app.post('/tasks', async c => {
   if (!await readSwitch(c.env, 'ic_wired')) return notWired(c)

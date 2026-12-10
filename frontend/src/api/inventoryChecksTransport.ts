@@ -325,6 +325,8 @@ export type InventoryCheckTaskDetails = {
   stock_differences: InventoryCheckStockDifference[] | null
   /** Every counted unit, matching ones too (`differs: false`); null without the stock field. */
   counted_units?: Array<InventoryCheckStockDifference & { differs: boolean }> | null
+  /** For a viewer without the stock field: every counted product with its counted figure only (no stock, no difference mark). */
+  counted_figures?: Array<{ product_id: number; name: string; scope?: 'lot' | 'branch'; received_at?: string | null; counted: number }> | null
   can_approve: boolean
 }
 /** One task's details: never part of the cached board. */

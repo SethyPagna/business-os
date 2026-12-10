@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import type { InventoryCheckSessionItem, InventoryCheckStockDifference } from '../src/api/inventoryChecksTransport.ts'
-import { approveFiguresReview, figuresFromItems, figuresFromUnits, type CountFigure } from '../src/components/inventory/inventoryCheckTaskApproval.ts'
+import { approveFiguresReview, figuresFromCounted, figuresFromItems, figuresFromUnits, type CountFigure } from '../src/components/inventory/inventoryCheckTaskApproval.ts'
 import { approveThenOfferSubject, type ApproveSubject } from '../src/components/inventory/inventoryCheckTaskApproveFlow.ts'
 import type { ConfirmRequest } from '../src/components/shared/useConfirmDialog.tsx'
 
@@ -41,7 +41,15 @@ const item = (product_id: number, name: string, counted: number | null, baseline
   assert.equal(review.items[1].value, 'Counted 4 · Stock 6', 'the differing unit is first')
 }
 
-type Differences = InventoryCheckStockDifference[]
+{ // a task approver without the stock field: counted figures only, no summary of differences, no stock
+  const figures = figuresFromCounted(t, [{ product_id: 1, name: 'Soap', scope: 'lot', received_at: '2026-11-01', counted: 4 }, { product_id: 2, name: 'Cream', scope: 'branch', counted: 0 }])
+  const review = approveFiguresReview(t, head, figures, 'Main', false)
+  assert.equal(review.items[0].label, '2 counted')
+  assert.deepEqual(review.items.slice(1).map(row => row.value), ['Counted 4', 'Counted 0'])
+  assert.ok(!JSON.stringify(review).includes('Stock'))
+}
+
+type Differences =InventoryCheckStockDifference[]
 const lot = (product_id: number, counted: number, stock_now: number): InventoryCheckStockDifference =>
   ({ product_id, name: `P${product_id}`, scope: 'lot', batch_id: 70 + product_id, received_at: '2026-11-01', counted, stock_now, seen: stock_now, counted_at: '2026-12-10T01:00:00Z', moved_since_count: false })
 function run(differences: Differences, over: { canSet?: boolean; confirms?: boolean[]; approved?: boolean } = {}) {

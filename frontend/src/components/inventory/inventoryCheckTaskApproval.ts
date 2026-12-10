@@ -37,6 +37,11 @@ export function figuresFromUnits(t: Translator, units: readonly (InventoryCheckS
   return units.map(unit => ({ name: unitLabel(t, unit), counted: unit.counted, stock: unit.stock_now, differs: unit.differs }))
 }
 
+/** A task's counted figures for a viewer without the stock field: the counted figure only. */
+export function figuresFromCounted(t: Translator, figures: readonly { product_id: number; name: string; scope?: 'lot' | 'branch'; received_at?: string | null; counted: number }[]): CountFigure[] {
+  return figures.map(figure => ({ name: unitLabel(t, figure as InventoryCheckStockDifference), counted: figure.counted, stock: null, differs: false }))
+}
+
 /** A count's items (`GET /sessions/:id`): every counted product with the stock at the count; `withStock` false leaves the stock out. */
 export function figuresFromItems(items: readonly InventoryCheckSessionItem[], withStock: boolean): CountFigure[] {
   return items.filter(item => item.state !== 'unstarted' && typeof item.counted_quantity === 'number').map(item => {

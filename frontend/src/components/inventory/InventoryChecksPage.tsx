@@ -52,7 +52,7 @@ import { countTextFromLots, incompleteLotAnswers, lotSubmissionLine, lotTotals, 
 import { adjustStock } from '../../api/inventoryWriteTransport.ts'
 import { readInventoryCheckSessionUnits, readInventoryCheckTaskDetails } from '../../api/inventoryChecksTransport.ts'
 import { approveThenOfferSet, approveThenOfferSubject } from './inventoryCheckTaskApproveFlow.ts'
-import { approveFiguresReview, approveReview, figuresFromItems, figuresFromUnits } from './inventoryCheckTaskApproval.ts'
+import { approveFiguresReview, approveReview, figuresFromCounted, figuresFromItems, figuresFromUnits } from './inventoryCheckTaskApproval.ts'
 import { stockConflictFigures, type StockWriteAnswer } from './stockAnswerPatch.ts'
 import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
 import { oldListDropsStatus, productsServerOf, productsWireParams, sessionScopeParams, type ProductsServer } from './inventoryCheckProductsRequest.ts'
@@ -1345,8 +1345,9 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     setWriteError('')
     const outcome = await approveThenOfferSet({ task, branchName, t, tr, approve: tasks.approve, readDetails: readInventoryCheckTaskDetails, askToConfirm, setStock: body => adjustStock(body), canSet: canWriteToServer && rights.can('inventory', 'adjust'), notify, current,
       figuresReview: async () => {
-        const units = (await readInventoryCheckTaskDetails(task.id)).counted_units
-        return units ? approveFiguresReview(t, approveReview(t, task, branchName), figuresFromUnits(t, units), branchName, access.fields.stock) : null
+        const details = await readInventoryCheckTaskDetails(task.id)
+        const figures = details.counted_units ? figuresFromUnits(t, details.counted_units) : details.counted_figures ? figuresFromCounted(t, details.counted_figures) : null
+        return figures ? approveFiguresReview(t, approveReview(t, task, branchName), figures, branchName, !!details.counted_units) : null
       } })
     if (current() && (outcome.kind === 'refused' || outcome.kind === 'unknown')) toastOrError(outcome)
   }
