@@ -643,7 +643,8 @@ async function main() {
     void matching
     setSwitches('on', 'off')
     const off = await sessions('GET', '/sessions?page=1&pageSize=20&approval=pending')
-    assert.equal(off.status, 400); assert.equal(off.body.code, 'inventory_check_invalid_filter', 'with ic_fix_stock off the filter does not exist')
+    assert.equal(off.status, 200, 'a124: with ic_fix_stock off an approver filters by the count\'s own approval state'); assert.equal(off.body.count_approval, true)
+    assert.equal((await sessions('GET', '/sessions?approval=pending', undefined, BLIND)).status, 400, 'a viewer who may not approve still cannot ask for it')
     assert.equal('approvals' in (await sessions('GET', '/sessions?page=1&pageSize=20')).body, false)
   })
 
