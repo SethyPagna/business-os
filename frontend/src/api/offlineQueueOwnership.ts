@@ -36,6 +36,21 @@ export function normalizeOfflineSaleOwner(value: unknown): OfflineSaleOwner | nu
   return { version: 1, actor_id: Number(owner.actor_id), organization_id: owner.organization_id as number | null, authority: owner.authority, runtime: 'cloudflare-workers' }
 }
 
+/** The one rule for an organisation stored earlier against the one the account has now: equal, or none was stored and the account has one since
+ *  (accounts made before the organisation was seeded got it by migration 0336). Never one organisation for another, never set to none.
+ *  Used by sign-out, the till's frozen-sale owner and the kept checkouts. Mirrors cloudflare/src/lib/offlineSaleOwnership.ts storedOrganizationStillOwns. */
+export function organizationAssignedSince(stored: number | null, live: unknown): boolean {
+  return stored === live || (stored === null && typeof live === 'number' && Number.isSafeInteger(live) && live > 0)
+}
+
+/** A sale frozen by this page earlier against the owner the page reads now: the account, server and runtime are equal and the organisation follows organizationAssignedSince.
+ *  The offline queue keeps the strict offlineSaleOwnersMatch (offline selling ended on 26 Sep 2026). */
+export function frozenSaleOwnerStillCurrent(frozen: unknown, current: unknown): boolean {
+  const a = normalizeOfflineSaleOwner(frozen)
+  const b = normalizeOfflineSaleOwner(current)
+  return Boolean(a && b && a.actor_id === b.actor_id && organizationAssignedSince(a.organization_id, b.organization_id) && a.authority === b.authority && a.runtime === b.runtime)
+}
+
 export function offlineSaleOwnersMatch(left: unknown, right: unknown): boolean {
   const a = normalizeOfflineSaleOwner(left)
   const b = normalizeOfflineSaleOwner(right)
@@ -67,7 +82,7 @@ export function stampOfflineSaleOwner(payload: Record<string, unknown>): Record<
   // A supplied owner is an immutable replay identity, never a license to adopt
   // old work. Fresh callers supply none; existing identities must still match.
   const owner = captureOfflineSaleOwner()
-  if (payload.offline_owner !== undefined && !offlineSaleOwnersMatch(payload.offline_owner, owner)) throw new Error(OFFLINE_OWNER_REVIEW_MESSAGE)
+  if (payload.offline_owner !== undefined && !frozenSaleOwnerStillCurrent(payload.offline_owner, owner)) throw new Error(OFFLINE_OWNER_REVIEW_MESSAGE)
   return { ...payload, offline_owner: owner }
 }
 

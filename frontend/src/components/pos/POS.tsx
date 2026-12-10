@@ -118,7 +118,7 @@ import { contactDisplayAddress, deliveryDisplayAddress } from '../contacts/conta
 import { filterSelectableCustomerRows, isAnonymousCustomerIdentity, isSelectableCustomerIdentity, resolveSelectableCustomerById } from '../../utils/customerIdentity.ts'
 import type { BatchSelection } from '../../api/batchesTransport.ts'
 import { captureActorReadScope, isActorReadScopeCurrent, assertActorSessionDispatchAllowed } from '../../api/actorReadScope.ts'
-import { captureOfflineSaleOwner, normalizeOfflineSaleOwner, offlineSaleOwnersMatch, stampOfflineSaleOwner, OFFLINE_OWNER_REVIEW_MESSAGE } from '../../api/offlineQueueOwnership.ts'
+import { captureOfflineSaleOwner, frozenSaleOwnerStillCurrent, normalizeOfflineSaleOwner, organizationAssignedSince, stampOfflineSaleOwner, OFFLINE_OWNER_REVIEW_MESSAGE } from '../../api/offlineQueueOwnership.ts'
 import { useSaleMoneyCapability } from '../sales/useSaleMoneyCapability.ts'
 import { saleSecurityFingerprint } from '../sales/saleSettlementConfig.ts'
 import { canonicalSaleReceipt, frozenSaleCheckoutBody, SaleCheckoutRecoveryRequiredError } from '../../utils/saleMoneyV1.ts'
@@ -663,8 +663,8 @@ async function createPosSale(payload: Record<string, unknown>, scope = captureAc
 
 function assertPosCheckoutOwner(payload: Record<string, unknown> | undefined, user: AppContextValue['user']): void {
   const owner = normalizeOfflineSaleOwner(payload?.offline_owner)
-  if (!owner || owner.actor_id !== Number(user?.id) || owner.organization_id !== (user?.organization_id ?? null)
-    || !offlineSaleOwnersMatch(owner, captureOfflineSaleOwner())) throw new Error(OFFLINE_OWNER_REVIEW_MESSAGE)
+  if (!owner || owner.actor_id !== Number(user?.id) || !organizationAssignedSince(owner.organization_id, user?.organization_id ?? null)
+    || !frozenSaleOwnerStillCurrent(owner, captureOfflineSaleOwner())) throw new Error(OFFLINE_OWNER_REVIEW_MESSAGE)
 }
 
 function normalizeOrder(order: Partial<PosOrder> = {}, fallbackIndex = 1): PosOrder {

@@ -46,13 +46,20 @@ export function offlineSaleOwnerMismatch() {
   }
 }
 
+/** The one rule for an organisation a page stored against the organisation the account has now: equal, or the page stored none and the account
+ *  has one since (accounts made before the organisation was seeded got it by migration 0336). Never one organisation for another, never set to none.
+ *  Mirrors frontend/src/api/offlineQueueOwnership.ts organizationAssignedSince. */
+export function storedOrganizationStillOwns(stored: number | null, live: number | null): boolean {
+  return stored === live || (stored === null && typeof live === 'number' && Number.isSafeInteger(live) && live > 0)
+}
+
 export function offlineSaleOwnerError(value: unknown, expected: OfflineSaleOwner) {
   if (value == null) return {
     code: 'offline_owner_required',
     error: 'Keep the original pending sale. Update the app and review this ownerless sale before retrying; do not recreate or automatically assign it to the current account.',
   }
   const owner = parseOfflineSaleOwner(value)
-  if (!owner || owner.actor_id !== expected.actor_id || owner.organization_id !== expected.organization_id
+  if (!owner || owner.actor_id !== expected.actor_id || !storedOrganizationStillOwns(owner.organization_id, expected.organization_id)
     || owner.authority !== expected.authority || owner.runtime !== expected.runtime) return offlineSaleOwnerMismatch()
   return null
 }

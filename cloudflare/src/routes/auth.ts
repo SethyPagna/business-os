@@ -6,6 +6,7 @@ import { createSession, currentSessionReissueSource, lengthensSession, reissueSe
 import type { SessionUser } from '../lib/auth'
 import { issuePasswordResetLink, consumePasswordResetLink, normalizeEmail, isEmailConfigured } from '../lib/verification'
 import { audit } from '../lib/audit'
+import { storedOrganizationStillOwns } from '../lib/offlineSaleOwnership'
 import { encryptSecret, decryptSecret, MissingEncryptionKeyError } from '../lib/secretCrypto'
 import { generateTotpSecret, verifyTotpStep } from '../lib/totp'
 import { isOtpStepReplayed, markOtpStepUsed } from '../lib/otpReplay'
@@ -568,9 +569,7 @@ app.post('/logout', async (c) => {
       c.header('Clear-Site-Data', CLEAR_HTTP_CACHE)
       return c.json({ error: 'Not authenticated', code: 'invalid_session' }, 401)
     }
-    const organization = user.organization_id ?? null
-    // A page that stored the account before it had an organisation (migration 0336 gives it one) still means the same account.
-    if (user.id !== expectedActor || !(organization === expectedOrg || (expectedOrg === null && organization !== null))) {
+    if (user.id !== expectedActor || !storedOrganizationStillOwns(expectedOrg, user.organization_id ?? null)) {
       return c.json({ error: 'The signed-in account changed. This sign-out did not change it.', code: 'signout_actor_changed' }, 409)
     }
   }
