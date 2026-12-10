@@ -29,6 +29,7 @@ import { getAuthStorage } from './utils/authStorage.ts'
 import { watchConnection, type ConnectionWatch } from './utils/connectionWatch.ts'
 import { getDirtyWork, hasDirtyWork, type DirtyWorkEntry } from './utils/dirtyWork.ts'
 import { adoptOrganizationForWorkDrafts, flushPendingWorkDrafts } from './utils/workDrafts.ts'
+import { isSameReconciledActor, organizationNewlyAssigned } from './utils/actorOrganization.ts'
 import { keepUnresolvedPosCheckouts } from './utils/posUnresolvedCheckout.ts'
 import { effectivePermissions, type PermissionTier } from './utils/permissions.ts'
 import { getInventoryCheckAccess } from './utils/inventoryCheckAccess.ts'
@@ -1051,7 +1052,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
         ? storedExpiry
         : computeSessionExpiryMs(sessionDuration, safePayload.sessionExpiresAt || '')
       const storedBefore = readStoredUser()
-      if (storedBefore && String(storedBefore.id) === String(nextUser.id) && !storedBefore.organization_id && nextUser.organization_id) {
+      if (organizationNewlyAssigned(storedBefore, nextUser)) {
         adoptOrganizationForWorkDrafts(nextUser.id, nextUser.organization_id)
       }
       persistAuthState({ user: nextUser, expiryTime, sessionDuration })
@@ -1184,10 +1185,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
         const payload = await readActorSessionRecoveryBootstrap() as BootstrapPayload
         if (disposed || request !== running || marker !== actorSessionReconciliationMarker()) return
         const nextUser = payload?.user
-        const storedOrganization = String(user?.organization_id || user?.organization_slug || '')
-        const sameActor = !!user?.id && String(nextUser?.id) === String(user.id)
-          && (!storedOrganization || String(nextUser?.organization_id || nextUser?.organization_slug || '') === storedOrganization)
-        if (!sameActor) { setActorSessionQuarantineStatus('different-account'); return }
+        if (!isSameReconciledActor(user, nextUser)) { setActorSessionQuarantineStatus('different-account'); return }
         if (shouldResetForRuntimeChange(readStoredRuntimeDescriptor(), buildRuntimeDescriptorFromBootstrap(payload))) {
           setActorSessionQuarantineStatus('reload-required'); return
         }

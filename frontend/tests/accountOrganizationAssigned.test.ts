@@ -21,6 +21,7 @@ Object.assign(globalThis, {
 const signout = await import('../src/api/unresolvedSignout.ts')
 const http = await import('../src/api/http.ts')
 const drafts = await import('../src/utils/workDrafts.ts')
+const actor = await import('../src/utils/actorOrganization.ts')
 http.setSyncServerUrl('https://org.test')
 
 let passed = 0
@@ -78,13 +79,30 @@ await check('another organisation, or an account that lost its organisation, sti
   }
 })
 
-await check('the account reconciliation reads a stored account with no organisation as the same account once it has one', () => {
+await check('the account reconciliation reads a stored account with no organisation as the same account once it has one, and no other change', () => {
+  const same = actor.isSameReconciledActor
+  assert.equal(same({ id: 71 }, { id: 71, organization_id: 1 }), true, 'none stored, one now: the same account')
+  assert.equal(same({ id: 71, organization_id: 1 }, { id: 71, organization_id: 1 }), true)
+  assert.equal(same({ id: 71, organization_id: 1 }, { id: 71 }), false, 'an organisation lost')
+  assert.equal(same({ id: 71, organization_id: 1 }, { id: 71, organization_id: 2 }), false, 'one organisation for another')
+  assert.equal(same({ id: 71 }, { id: 72, organization_id: 1 }), false, 'another account')
+  assert.equal(same({ organization_id: 1 }, { id: 71, organization_id: 1 }), false, 'no stored account')
+  assert.equal(same({ id: 71 }, undefined), false)
+})
+
+await check('the draft move runs only for the same account that gained its organisation', () => {
+  const moves = actor.organizationNewlyAssigned
+  assert.equal(moves({ id: 71 }, { id: 71, organization_id: 1 }), true)
+  assert.equal(moves({ id: 71, organization_id: 1 }, { id: 71, organization_id: 1 }), false)
+  assert.equal(moves({ id: 71, organization_id: 1 }, { id: 71, organization_id: 2 }), false)
+  assert.equal(moves({ id: 71 }, { id: 72, organization_id: 1 }), false)
+  assert.equal(moves({ id: 71 }, { id: 71 }), false)
+  assert.equal(moves(null, { id: 71, organization_id: 1 }), false)
+})
+
+await check('AppContext uses both functions at the reconcile and the bootstrap', () => {
   const source = fs.readFileSync(new URL('../src/AppContext.tsx', import.meta.url), 'utf8')
-  const at = source.indexOf('const storedOrganization = String(user?.organization_id')
-  assert.ok(at > 0)
-  const body = source.slice(at, at + 520)
-  assert.match(body, /\(!storedOrganization \|\| String\(nextUser\?\.organization_id \|\| nextUser\?\.organization_slug \|\| ''\) === storedOrganization\)/)
-  assert.match(source, /!storedBefore\.organization_id && nextUser\.organization_id\) \{\s*adoptOrganizationForWorkDrafts\(nextUser\.id, nextUser\.organization_id\)/)
+  assert.ok(source.includes('isSameReconciledActor(user, nextUser)') && source.includes('organizationNewlyAssigned(storedBefore, nextUser)'))
 })
 
 await check('unsent drafts of an account that had no organisation move to its new key; nothing under the new key is overwritten; other accounts are untouched', () => {
