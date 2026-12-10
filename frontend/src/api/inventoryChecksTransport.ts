@@ -62,6 +62,8 @@ export type InventoryCheckApprovalDecision = {
 /** The answer to one line decision: no stock moves; `approval` is the approval's new state. */
 export type InventoryCheckLineAnswer = { approval: InventoryCheckApproval; applied: number; remaining: number; done: boolean; line: { productId: number; action: 'reject' | 'modify' | 'reopen' }; replayed?: boolean }
 
+export type InventoryCheckCountReview = { state: 'waiting' | 'approved'; waiting_at: string | null; approved_at: string | null; approved_by_name?: string | null; can_approve: boolean; task_open?: true }
+
 export type InventoryCheckSession = {
   id: string
   branch_id: number
@@ -80,6 +82,8 @@ export type InventoryCheckSession = {
   creator_name?: string | null
   /** Sessions list and session read: present for a submitted count that differs from stock, to a viewer who may see stock. */
   approval?: InventoryCheckApproval
+  /** A submitted count's own approval (every count after a124): waiting or approved. Absent on an older count. `task_open`: its task is still open, so the task's approval decides it. */
+  review?: InventoryCheckCountReview
   /** A pickup or submission row of a task: the task's id, short number and title (also for a task off the board). A pickup row also carries the task's own progress while the task is on the board. */
   task?: { id: string; task_no?: number; title: string; status?: 'open' | 'closed'; total?: number; done?: number; at_close?: true }
 }
@@ -160,6 +164,8 @@ export type InventoryCheckSessionItem = Omit<InventoryCheckObservation, 'state'>
   current_product_name?: string | null
   current_quantity?: number | null
   stock_changed?: boolean
+  /** A newer count of this product at the branch exists (only on a count with an approval state). */
+  superseded?: boolean
   /** ic_lot_counts: what the count typed per received date (the approval is applied date by date). */
   lot_lines?: InventoryCheckObservation['lot_lines']
   /** The damaged units now (a Set excludes them); sent with the stock field. */
@@ -237,7 +243,7 @@ export function readInventoryCheckLots(params: { productId: number | string; bra
   return apiFetch('GET', appendQuery(`${base}/lots`, buildQueryString({ productId: params.productId, branchId: params.branchId })), undefined, undefined, { signal })
 }
 
-export function readInventoryCheckSessions(params: InventoryCheckSessionsParams = {}, signal?: AbortSignal): Promise<{ items: InventoryCheckSession[]; total: number; page: number; pageSize: number; approvals?: boolean }> {
+export function readInventoryCheckSessions(params: InventoryCheckSessionsParams = {}, signal?: AbortSignal): Promise<{ items: InventoryCheckSession[]; total: number; page: number; pageSize: number; approvals?: boolean; /** The viewer may approve counts (ic_fix_stock off): the list is filtered by the count's own approval. */ count_approval?: boolean }> {
   return apiFetch('GET', appendQuery(`${base}/sessions`, buildQueryString(params)), undefined, undefined, { signal })
 }
 
@@ -317,6 +323,8 @@ export type InventoryCheckTaskDetails = {
   closed: { at: string; how: 'hand' | 'approval' | 'unapproved' | 'auto' | 'unknown'; by: string | null } | null
   events: InventoryCheckTaskEvent[]
   stock_differences: InventoryCheckStockDifference[] | null
+  /** Every counted unit, matching ones too (`differs: false`); null without the stock field. */
+  counted_units?: Array<InventoryCheckStockDifference & { differs: boolean }> | null
   can_approve: boolean
 }
 /** One task's details: never part of the cached board. */
@@ -343,6 +351,16 @@ export function releaseInventoryCheckTask(scope: InventoryCheckWriteScope, taskI
 /** Approve a task that waits for approval: it closes; no stock moves. */
 export function approveInventoryCheckTask(scope: InventoryCheckWriteScope, taskId: string, requestId: string): Promise<{ item: InventoryCheckTask; approved: true; replayed?: boolean }> {
   return write(scope, `${taskPath(taskId)}/approve`, 'POST', { requestId })
+}
+
+/** Approve a submitted count that waits (no task, or its task is no longer open): no stock moves. */
+export function approveInventoryCheckCount(scope: InventoryCheckWriteScope, sessionId: string, requestId: string): Promise<{ item: { id: string; branch_id: number }; approved: true; replayed?: boolean }> {
+  return write(scope, `${sessionPath(sessionId)}/approve`, 'POST', { requestId })
+}
+
+/** The lines of one approved count that are still its product's newest count and differ from the stock now; null without the stock field. */
+export function readInventoryCheckSessionUnits(sessionId: string, signal?: AbortSignal): Promise<{ units: InventoryCheckStockDifference[] | null }> {
+  return apiFetch('GET', `${sessionPath(sessionId)}/units`, undefined, undefined, { signal })
 }
 
 /** Close a task by hand: the existing close, with the task's own revision from the board. It needs no selected session. */

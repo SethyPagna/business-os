@@ -16,14 +16,10 @@ const setRequestId = (key: string) => {
   return id
 }
 
-export type ApproveFlowDeps = {
-  task: InventoryCheckTask
+type CommonDeps = {
   branchName: string | null
   t: Translator
   tr: (key: string, fallback: string) => string
-  /** The approval itself (asks the first review, sends one request). */
-  approve: (task: InventoryCheckTask, review: TaskReview) => Promise<TaskOutcome>
-  readDetails: (taskId: string) => Promise<InventoryCheckTaskDetails>
   askToConfirm: (request: ConfirmRequest) => Promise<boolean>
   /** The existing Set quantity path (`adjustStock`). */
   setStock: (body: ReturnType<typeof stockSetBody>) => Promise<unknown>
@@ -33,21 +29,57 @@ export type ApproveFlowDeps = {
   current: () => boolean
 }
 
-/**
- * Approve a waiting task, then ask AGAIN whether to set the stock of the products whose count differs from the stock now.
- * Declining leaves the task approved and stock unchanged. Stock is written only by `setStock`, one product at a time, each under its own request id.
- */
-export async function approveThenOfferSet(deps: ApproveFlowDeps): Promise<TaskOutcome> {
+export type ApproveFlowDeps = CommonDeps & {
+  task: InventoryCheckTask
+  /** The approval itself (asks the first review, sends one request). */
+  approve: (task: InventoryCheckTask, review: TaskReview) => Promise<TaskOutcome>
+  readDetails: (taskId: string) => Promise<InventoryCheckTaskDetails>
+  /** The first review with every counted figure, read now; absent, null or failing: the review without figures. */
+  figuresReview?: () => Promise<TaskReview | null>
+}
+
+/** What is approved: a task or a count. `read` gives the differing, still-newest units and the branch for the Set step. */
+export type ApproveSubject = {
+  id: string
+  review: () => Promise<TaskReview>
+  approve: (review: TaskReview) => Promise<TaskOutcome>
+  read: () => Promise<{ differences: InventoryCheckStockDifference[]; branchId: number | undefined }>
+  approvedText: string
+}
+
+/** Approve a waiting task, then ask AGAIN about setting stock (see approveThenOfferSubject). */
+export function approveThenOfferSet(deps: ApproveFlowDeps): Promise<TaskOutcome> {
   const { task, t, tr } = deps
-  const outcome = await deps.approve(task, approveReview(t, task, deps.branchName))
+  return approveThenOfferSubject({
+    id: task.id,
+    review: async () => {
+      const fallback = approveReview(t, task, deps.branchName)
+      try { return (await deps.figuresReview?.()) ?? fallback } catch { return fallback }
+    },
+    approve: review => deps.approve(task, review),
+    read: async () => { const details = await deps.readDetails(task.id); return { differences: details.stock_differences ?? [], branchId: details.task?.branch_id } },
+    approvedText: tr('inventory_check_task_approved', 'Task approved'),
+  }, deps)
+}
+
+/**
+ * Approve a waiting task or count, then ask AGAIN whether to set the stock of the products whose count differs from the stock now.
+ * Declining leaves it approved and stock unchanged. Stock is written only by `setStock`, one product at a time, each under its own request id.
+ * With nothing to set, one toast says so; without the Set permission the second step does not exist.
+ */
+export async function approveThenOfferSubject(subject: ApproveSubject, deps: CommonDeps): Promise<TaskOutcome> {
+  const { t, tr } = deps
+  const task = { id: subject.id }
+  const outcome = await subject.approve(await subject.review())
   if (outcome.kind !== 'done' || !deps.current()) return outcome
-  deps.notify(tr('inventory_check_task_approved', 'Task approved'), 'success')
-  if (!deps.canSet) return outcome
+  if (!deps.canSet) { deps.notify(subject.approvedText, 'success'); return outcome }
   const unread = () => { if (deps.current()) deps.notify(tr('inventory_check_task_set_unread', 'Could not check which stock differs. Set it from Inventory.'), 'warning'); return outcome }
-  const read = async () => { const details = await deps.readDetails(task.id); return { differences: details.stock_differences ?? [], branchId: details.task?.branch_id } }
+  const read = subject.read
   let shown: Awaited<ReturnType<typeof read>>
-  try { shown = await read() } catch { return unread() }
-  if (!deps.current() || !shown.differences.length) return outcome
+  try { shown = await read() } catch { deps.notify(subject.approvedText, 'success'); return unread() }
+  if (!deps.current()) return outcome
+  if (!shown.differences.length) { deps.notify(tr('inventory_check_approved_nothing_to_set', 'Approved. Nothing to set.'), 'success'); return outcome }
+  deps.notify(subject.approvedText, 'success')
   // Set on the figures read now, not the ones the dialog showed: a changed answer shows the dialog again and sends nothing.
   let fresh = shown
   for (;;) {

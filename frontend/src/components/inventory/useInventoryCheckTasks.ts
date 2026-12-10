@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { approveInventoryCheckTask, closeInventoryCheckTask, issueInventoryCheckTask, pickupInventoryCheckTask, readInventoryCheckTasks, releaseInventoryCheckTask, type InventoryCheckTask, type InventoryCheckTaskScope, type InventoryCheckTasksAnswer, type InventoryCheckWriteScope } from '../../api/inventoryChecksTransport.ts'
+import { approveInventoryCheckCount, approveInventoryCheckTask, closeInventoryCheckTask, issueInventoryCheckTask, pickupInventoryCheckTask, readInventoryCheckTasks, releaseInventoryCheckTask, type InventoryCheckTask, type InventoryCheckTaskScope, type InventoryCheckTasksAnswer, type InventoryCheckWriteScope } from '../../api/inventoryChecksTransport.ts'
 import { createClientRequestId } from '../../api/requestIds.ts'
 import { startVisibleInterval } from '../../utils/visibilityPolling.ts'
 import type { ConfirmRequest } from '../shared/useConfirmDialog.tsx'
@@ -178,10 +178,14 @@ export function useInventoryCheckTasks(args: Args) {
     if (outcome.kind === 'done' || (outcome.kind === 'refused' && outcome.code !== 'offline')) void refresh()
     return outcome
   }
+  /** Approve a submitted count that waits: the same one-write review, no board read (a count is not on the board). */
+  function approveCount(sessionId: string, review: TaskReview): Promise<TaskOutcome> {
+    return perform(`approve-count:${sessionId}`, review, undefined, attempt => approveInventoryCheckCount(args.writeScope, sessionId, attempt.requestId))
+  }
   async function approve(task: InventoryCheckTask, review: TaskReview): Promise<TaskOutcome> {
     const outcome = await perform(`approve:${task.id}`, review, undefined, attempt => approveInventoryCheckTask(args.writeScope, task.id, attempt.requestId))
     if (outcome.kind === 'done' || (outcome.kind === 'refused' && outcome.code !== 'offline')) void refresh()
     return outcome
   }
-  return { closedPage, setClosedPage, board, loading, failed, refusal, off, handedBack, busy, retrying, refresh, issue, pickup, release, close, approve }
+  return { closedPage, setClosedPage, board, loading, failed, refusal, off, handedBack, busy, retrying, refresh, issue, pickup, release, close, approve, approveCount }
 }

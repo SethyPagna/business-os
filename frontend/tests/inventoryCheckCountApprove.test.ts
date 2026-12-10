@@ -1,0 +1,106 @@
+// a124 (owner, 10 Dec 2026): every submitted count waits for approval; the approver sees every counted figure before approving, and is offered Set after.
+// Run: node tests/inventoryCheckCountApprove.test.ts
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import type { InventoryCheckSessionItem, InventoryCheckStockDifference } from '../src/api/inventoryChecksTransport.ts'
+import { approveFiguresReview, figuresFromItems, figuresFromUnits, type CountFigure } from '../src/components/inventory/inventoryCheckTaskApproval.ts'
+import { approveThenOfferSubject, type ApproveSubject } from '../src/components/inventory/inventoryCheckTaskApproveFlow.ts'
+import type { ConfirmRequest } from '../src/components/shared/useConfirmDialog.tsx'
+
+const t = () => undefined
+const tr = (_key: string, fallback: string) => fallback
+const head = { title: 'Approve this count?', message: '10/12/2026 · Main', note: 'Approving does not change stock.', confirmLabel: 'Approve' }
+const item = (product_id: number, name: string, counted: number | null, baseline: number | null, state: 'done' | 'issue' | 'unstarted', superseded = false) =>
+  ({ product_id, counted_quantity: counted, baseline_quantity: baseline, state, superseded, product_snapshot: { id: product_id, name } }) as unknown as InventoryCheckSessionItem
+
+{ // a count: differing lines first, then matching ones; every line is listed, none is cut
+  const many = Array.from({ length: 40 }, (_, index) => item(index + 1, `P${index + 1}`, 5, 5, 'done'))
+  many.push(item(99, 'Odd', 2, 9, 'issue'))
+  const review = approveFiguresReview(t, head, figuresFromItems(many, true), 'Main', true)
+  assert.equal(review.items.length, 1 + 41, 'a summary row and every counted line')
+  assert.equal(review.items[0].label, '41 counted · 1 differ')
+  assert.deepEqual(review.items[1], { label: 'Odd', value: 'Counted 2 · Stock 9' }, 'the differing line comes first')
+  assert.deepEqual(review.items[2], { label: 'P1', value: 'Counted 5 · Stock 5' })
+  assert.ok(!review.items.some(row => /more/.test(String(row.label))), 'no "and N more" row')
+}
+{ // an uncounted line is not a counted line; a replaced line says so; without the stock field only the counted figure shows
+  const review = approveFiguresReview(t, head, figuresFromItems([item(1, 'A', 3, 3, 'done', true), item(2, 'B', null, null, 'unstarted')], true), 'Main', true)
+  assert.equal(review.items.length, 2)
+  assert.equal(review.items[1].value, 'Counted 3 · Stock 3 · A newer count exists')
+  const blind = approveFiguresReview(t, head, figuresFromItems([item(1, 'A', 3, 8, 'issue')], false), 'Main', false)
+  assert.equal(blind.items[0].label, '1 counted', 'no "differ" figure without the stock field')
+  assert.equal(blind.items[1].value, 'Counted 3', 'no stock figure without the stock field')
+}
+{ // a task: units become lines, lots carry their received date
+  const unit = (over: Partial<InventoryCheckStockDifference> & { differs: boolean }) => ({ product_id: 1, name: 'Soap', scope: 'lot', batch_id: 5, received_at: '2026-11-01', counted: 4, stock_now: 6, seen: 6, counted_at: null, moved_since_count: false, ...over }) as InventoryCheckStockDifference & { differs: boolean }
+  const figures = figuresFromUnits(t, [unit({ differs: false, counted: 6 }), unit({ differs: true })])
+  assert.equal(figures.length, 2)
+  assert.match(figures[0].name, /^Soap · /)
+  const review = approveFiguresReview(t, head, figures, 'Main', true)
+  assert.equal(review.items[0].label, '2 counted · 1 differ')
+  assert.equal(review.items[1].value, 'Counted 4 · Stock 6', 'the differing unit is first')
+}
+
+type Differences = InventoryCheckStockDifference[]
+const lot = (product_id: number, counted: number, stock_now: number): InventoryCheckStockDifference =>
+  ({ product_id, name: `P${product_id}`, scope: 'lot', batch_id: 70 + product_id, received_at: '2026-11-01', counted, stock_now, seen: stock_now, counted_at: '2026-12-10T01:00:00Z', moved_since_count: false })
+function run(differences: Differences, over: { canSet?: boolean; confirms?: boolean[]; approved?: boolean } = {}) {
+  const log = { approvals: 0, asks: [] as ConfirmRequest[], sets: [] as unknown[], notes: [] as string[] }
+  const subject: ApproveSubject = {
+    id: 'count-1',
+    review: async () => approveFiguresReview(t, head, [], 'Main', true),
+    approve: async () => { log.approvals += 1; return over.approved === false ? { kind: 'cancelled' } : { kind: 'done', result: null } },
+    read: async () => ({ differences, branchId: 7 }),
+    approvedText: 'Count approved',
+  }
+  const confirms = over.confirms ?? [true]
+  const result = approveThenOfferSubject(subject, {
+    branchName: 'Main', t, tr, canSet: over.canSet ?? true, current: () => true,
+    askToConfirm: async request => { log.asks.push(request); return confirms[Math.min(log.asks.length - 1, confirms.length - 1)] },
+    setStock: async body => { log.sets.push(body); return {} },
+    notify: message => { log.notes.push(message) },
+  })
+  return { log, result }
+}
+
+{ // every line matches: approved, nothing offered, one toast says so
+  const { log, result } = run([])
+  assert.equal((await result).kind, 'done')
+  assert.deepEqual(log.notes, ['Approved. Nothing to set.']); assert.equal(log.asks.length, 0); assert.equal(log.sets.length, 0)
+}
+{ // a differing line: approved, then asked again, then one Set with the lot
+  const { log, result } = run([lot(1, 4, 6)])
+  await result
+  assert.equal(log.notes[0], 'Count approved'); assert.deepEqual(log.asks.map(ask => ask.title), ['Set stock to these counts?'])
+  assert.equal(log.sets.length, 1)
+  assert.deepEqual(log.sets[0] && { productId: (log.sets[0] as { productId: number }).productId, batchId: (log.sets[0] as { batchId: number }).batchId, quantity: (log.sets[0] as { quantity: number }).quantity }, { productId: 1, batchId: 71, quantity: 4 })
+}
+{ // declining the second step leaves the count approved and stock unchanged
+  const { log, result } = run([lot(1, 4, 6)], { confirms: [false] })
+  assert.equal((await result).kind, 'done'); assert.equal(log.approvals, 1); assert.equal(log.sets.length, 0)
+}
+{ // without the Set permission the second step does not exist
+  const { log, result } = run([lot(1, 4, 6)], { canSet: false })
+  await result
+  assert.deepEqual(log.notes, ['Count approved']); assert.equal(log.asks.length, 0)
+}
+{ // a cancelled first dialog approves nothing and says nothing
+  const { log, result } = run([lot(1, 4, 6)], { approved: false })
+  assert.equal((await result).kind, 'cancelled'); assert.deepEqual(log.notes, []); assert.equal(log.asks.length, 0)
+}
+
+// the page and the strings
+const root = new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')
+const read = (file: string) => fs.readFileSync(`${root}${file}`, 'utf8')
+const page = read('src/components/inventory/InventoryChecksPage.tsx')
+assert.match(page, /tr\('inventory_check_submitted_waiting', 'Counts submitted\. Waiting for approval\.'\)/, 'Submit says the count waits')
+assert.match(page, /session\.review\.state === 'waiting' && session\.review\.can_approve/, 'only a waiting count shows Approve, only to an approver')
+assert.match(page, /!session\.review\.task_open/, 'a count of an open task has no second Approve: the task decides it')
+const list = read('src/components/inventory/InventoryCheckSessionsList.tsx')
+assert.match(list, /item\.review && !item\.review\.task_open/, 'a task-open submission shows no second chip')
+const en = JSON.parse(read('src/lang/en.json')), km = JSON.parse(read('src/lang/km.json'))
+for (const key of ['inventory_check_submitted_waiting', 'inventory_check_count_approve_review_title', 'inventory_check_count_approve_note', 'inventory_check_count_approved', 'inventory_check_approved_nothing_to_set', 'inventory_check_figures_summary', 'inventory_check_figures_summary_plain', 'inventory_check_figures_counted', 'inventory_check_figures_line', 'inventory_check_figures_newer', 'inventory_check_error_count_not_waiting', 'inventory_check_error_task_open', 'inventory_check_error_task_products_only']) {
+  assert.ok(typeof en[key] === 'string' && typeof km[key] === 'string', `${key} is in both packs`)
+  assert.deepEqual(en[key].match(/\{\w+\}/g) ?? [], km[key].match(/\{\w+\}/g) ?? [], `${key} keeps the same placeholders in both packs`)
+}
+console.log('PASS count approval: figures dialog (count and task), Set offer, no-op toast, page wiring, both packs')

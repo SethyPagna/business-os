@@ -589,7 +589,7 @@ try {
     { productId: 14, countedQuantity: 9, seenQuantity: 9, checked: true },
   ], 'every picked product with its count, the stock the person saw, whether it was marked checked, and the note of a difference')
   assert.deepEqual([saves.length, creates.length], [savesBefore, createsBefore], 'no session is opened and no observation saved: the list submits once')
-  assert.deepEqual(notices.at(-1), ['Counts submitted', 'success'])
+  assert.deepEqual(notices.at(-1), ['Counts submitted. Waiting for approval.', 'success'])
   assert.equal(selectedText(), '', 'the counts that were sent are cleared')
   assert.equal(noWork(), 0, 'and the guard is released')
 

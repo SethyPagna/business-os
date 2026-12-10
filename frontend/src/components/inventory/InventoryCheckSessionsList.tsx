@@ -91,7 +91,7 @@ function SessionRowCells({ item, t }: { item: InventoryCheckSession; t: Translat
   const task = onBoard && item.task ? { total: item.task.total as number, done: item.task.done as number, status: item.task.status ?? 'open', at_close: item.task.at_close } : undefined
   return <>
     <SessionStatusChip status={item.status} t={t} />
-    {item.approval ? <ApprovalChip status={approvalChipStatus(item.approval)} t={t} /> : null}
+    {item.approval ? <ApprovalChip status={approvalChipStatus(item.approval)} t={t} /> : item.review && !item.review.task_open ? <ApprovalChip status={item.review.state === 'waiting' ? 'pending' : 'approved'} t={t} /> : null}
     {pickup ? <ListTodo className="h-4 w-4 shrink-0 text-gray-500" role="img" aria-label={label(t, 'inventory_check_tasks', 'Tasks')} /> : null}
     <span className="font-semibold">{fmtDateTime24(item.started_at)}</span>
     {item.branch_name ? <span className="detail-scroll-text min-w-0 leading-relaxed">{item.branch_name}</span> : null}

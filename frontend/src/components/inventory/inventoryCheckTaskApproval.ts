@@ -1,4 +1,4 @@
-import type { InventoryCheckStockDifference, InventoryCheckTask } from '../../api/inventoryChecksTransport.ts'
+import type { InventoryCheckSessionItem, InventoryCheckStockDifference, InventoryCheckTask } from '../../api/inventoryChecksTransport.ts'
 import type { ConfirmRequest } from '../shared/useConfirmDialog.tsx'
 import { fmtDateOnly } from '../../utils/formatters.ts'
 import { taskName, taskNumberText, type TaskReview } from './inventoryCheckTaskText.ts'
@@ -27,6 +27,41 @@ export function approveReview(t: Translator, task: Pick<InventoryCheckTask, 'tit
     note: label(t, 'inventory_check_task_approve_note', 'Approving closes the task. Stock does not change.'),
     confirmLabel: label(t, 'inventory_check_task_approve', 'Approve'),
   }
+}
+
+/** One counted product (or received date) as the approver sees it. `stock` is absent for a viewer without the stock field. */
+export type CountFigure = { name: string; counted: number; stock?: number | null; differs: boolean; superseded?: boolean }
+
+/** A task's counted units (the details' `counted_units`): one figure per product, or per received date. */
+export function figuresFromUnits(t: Translator, units: readonly (InventoryCheckStockDifference & { differs: boolean })[]): CountFigure[] {
+  return units.map(unit => ({ name: unitLabel(t, unit), counted: unit.counted, stock: unit.stock_now, differs: unit.differs }))
+}
+
+/** A count's items (`GET /sessions/:id`): every counted product with the stock at the count; `withStock` false leaves the stock out. */
+export function figuresFromItems(items: readonly InventoryCheckSessionItem[], withStock: boolean): CountFigure[] {
+  return items.filter(item => item.state !== 'unstarted' && typeof item.counted_quantity === 'number').map(item => {
+    const baseline = withStock && typeof item.baseline_quantity === 'number' ? item.baseline_quantity : null
+    return { name: item.current_product_name || item.product_snapshot?.name || String(item.product_id), counted: item.counted_quantity as number, stock: baseline, differs: withStock && item.state === 'issue', superseded: item.superseded === true }
+  })
+}
+
+/**
+ * The approve dialog with every figure: a summary row, then each counted line (the ones that differ first, then the rest, each group in the given order).
+ * The shared dialog scrolls, so no line is left out. `head` is the title, name line, note and button of the task or count.
+ */
+export function approveFiguresReview(t: Translator, head: Pick<TaskReview, 'title' | 'message' | 'note' | 'confirmLabel'>, figures: readonly CountFigure[], branchName: string | null, withStock: boolean): TaskReview {
+  const ordered = [...figures.filter(figure => figure.differs), ...figures.filter(figure => !figure.differs)]
+  const differing = figures.filter(figure => figure.differs).length
+  const summary = withStock
+    ? label(t, 'inventory_check_figures_summary', '{counted} counted · {differ} differ').replace('{counted}', String(figures.length)).replace('{differ}', String(differing))
+    : label(t, 'inventory_check_figures_summary_plain', '{counted} counted').replace('{counted}', String(figures.length))
+  const line = (figure: CountFigure) => {
+    const text = figure.stock === null || figure.stock === undefined
+      ? label(t, 'inventory_check_figures_counted', 'Counted {counted}').replace('{counted}', String(figure.counted))
+      : label(t, 'inventory_check_figures_line', 'Counted {counted} · Stock {stock}').replace('{counted}', String(figure.counted)).replace('{stock}', String(figure.stock))
+    return { label: figure.name, value: figure.superseded ? `${text} · ${label(t, 'inventory_check_figures_newer', 'A newer count exists')}` : text }
+  }
+  return { ...head, items: [{ label: summary, value: '' }, ...ordered.map(line)] }
 }
 
 /**
