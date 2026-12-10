@@ -361,8 +361,8 @@ async function manualClose(w) {
   const other = (await w.api('POST', '/tasks', { branchId: 2, requestId: w.rid('i'), productIds: [100] })).json.item.id
   const wrongBranch = await w.count([100], { task: other }); assert.equal(wrongBranch.status, 404, 'a task of another branch is not found')
   const sameId = w.rid('same'); as0(w)
-  const a = await w.api('POST', '/submissions', { branchId: 1, requestId: sameId, taskId: task, lines: [{ productId: 102, countedQuantity: 10, seenQuantity: 10 }] }); assert.equal(a.status, 201)
-  const b = await w.api('POST', '/submissions', { branchId: 1, requestId: sameId, lines: [{ productId: 102, countedQuantity: 10, seenQuantity: 10 }] }); assert.equal(b.status, 409); assert.equal(b.json.code, 'inventory_check_request_reused', 'the task is part of the request')
+  const a = await w.api('POST', '/submissions', { branchId: 1, requestId: sameId, taskId: task, lines: [{ productId: 100, countedQuantity: 10, seenQuantity: 10 }] }); assert.equal(a.status, 201)
+  const b = await w.api('POST', '/submissions', { branchId: 1, requestId: sameId, lines: [{ productId: 100, countedQuantity: 10, seenQuantity: 10 }] }); assert.equal(b.status, 409); assert.equal(b.json.code, 'inventory_check_request_reused', 'the task is part of the request')
   const badType = await w.api('POST', '/submissions', { branchId: 1, requestId: w.rid('t'), taskId: 5, lines: [{ productId: 102, countedQuantity: 10, seenQuantity: 10 }] }); assert.equal(badType.status, 400)
 }
 function as0(w) { w.as('checker') }
@@ -464,7 +464,7 @@ async function budget(w) {
     w.as('admin'); const details = await cost(() => w.get(`/tasks/${task}`)); assert.equal(details.answer.status, 200, JSON.stringify(details.answer.json)); console.log('     details cost:', JSON.stringify({ calls: details.calls, rows: details.rows }))
     assert.ok(details.calls <= 5, `details: ${details.calls} calls (measured 5: task row, events, stock differences, the lot lines and lot choice of the Set units, the own-count read)`); assert.equal(details.rows, 0, 'the details read writes nothing')
     const approving = await cost(() => approve(w, task)); assert.equal(approving.answer.status, 200, JSON.stringify(approving.answer.json)); console.log('     approve cost:', JSON.stringify({ calls: approving.calls, rows: approving.rows }))
-    assert.ok(approving.calls <= 8, `approve: ${approving.calls} calls (measured 8: the receipt, the task row, the left-to-count read, the approver check, the batch ...)`); assert.equal(approving.rows, 4, 'approve writes the task close event, the pickup close event and marks both closed')
+    assert.ok(approving.calls <= 8, `approve: ${approving.calls} calls (measured 8: the receipt, the task row, the left-to-count read, the approver check, the batch ...)`); assert.equal(approving.rows, 4 + 3, 'approve writes the task close event, the pickup close event, marks both closed, and approves the 3 submissions that name the task (one more statement, no more calls)')
   const closing = await cost(() => w.close(second)); assert.equal(closing.answer.status, 200); assert.ok(closing.calls <= 7, `close ${closing.calls} calls`); assert.equal(closing.rows, 4, 'close: the task and its pickup, each with a close event')
   // Every count writer, with no task open and then with a task THIS write completes (counted outside the task): the calls are the same, the rows are +2 (the waiting event and the task marked).
   const writerCost = {}
@@ -1329,7 +1329,7 @@ async function randomWorld(w, seed, steps) {
     const roll = random()
     const products = () => { const n = 1 + Math.floor(random() * 3); const set = new Set(); while (set.size < n) set.add(100 + Math.floor(random() * 6)); return [...set] }
     if (roll < 0.18 && model.size < 10) {
-      const made = await w.issue(products(), {}, pick(['admin', 'issuer'])); assert.equal(made.status, 201); model.set(made.json.item.id, { status: 'open', pickupBy: null })
+      const issued = products(), made = await w.issue(issued, {}, pick(['admin', 'issuer'])); assert.equal(made.status, 201); model.set(made.json.item.id, { status: 'open', pickupBy: null, productIds: issued })
     } else if (roll < 0.28 && open.length) {
       const id = pick(open), who = pick(users), expected = model.get(id).pickupBy
       const r = await w.pickup(id, who)
@@ -1340,7 +1340,8 @@ async function randomWorld(w, seed, steps) {
       const allowed = t.pickupBy && (who === t.pickupBy || who === 'admin' || who === 'issuer')
       if (allowed) { assert.equal(r.status, 200); t.pickupBy = null } else assert.ok(r.status === 403 || r.status === 409, `release ${r.status}`)
     } else if (roll < 0.52 && open.length) {
-      const id = pick(open), lines = products(), counter = pick(users)
+      // a submission that names a task counts that task's products only (the server refuses any other)
+      const id = pick(open), own = model.get(id).productIds, picked = own.filter(() => random() < 0.7), lines = picked.length ? picked : [own[0]], counter = pick(users)
       const r = await w.count(lines, { task: id, who: counter }); assert.equal(r.status, 201, JSON.stringify(r.json))
       const newly = settle(r.json, `seed ${seed} step ${step}`); assert.equal(r.json.task.waiting, newly.includes(id)); assert.equal(r.json.task.closed, false)
     } else if (roll < 0.92) {

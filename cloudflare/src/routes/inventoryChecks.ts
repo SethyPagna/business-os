@@ -15,7 +15,7 @@ import type { StockInCommitLine } from './stockInCommit'
 import { bumpVersions, cacheIdentity, cachedJsonResponse, getVersionWithFallback, getVersionsWithFallback } from '../lib/cache'
 import { stockVisibleProductSql } from '../lib/productStockGuard'
 import { canApproveInventoryCounts, canApproveInventoryCountTasks, canIssueInventoryCountTasks, canWorkInventoryCountTasks, getInventoryCheckAccess, InventoryCheckQueryError } from '../lib/inventoryCheckAccess'
-import { icTasksNamespace, readTaskDetails, readTaskProducts, readTaskRow, readTaskRows, readTaskStockDifferences, tasksCountedBy, type TaskRow } from '../lib/inventoryCheckTasks'
+import { icTasksNamespace, readTaskCountedUnits, readTaskDetails, readTaskProducts, readTaskRow, readTaskRows, tasksCountedBy, type TaskRow } from '../lib/inventoryCheckTasks'
 import { canonicalProductsRequest, checkStateRestriction, inventoryChecksVersion, LIST_MAX_PAGE_SIZE, planInventoryList, projectInventoryList, readCheckStateSets, readCheckSummary, type CheckStateSets } from '../lib/inventoryCheckList'
 import { parseOverlayIds, readInventoryOverlay } from '../lib/inventoryCheckOverlay'
 import { availableGroupings, buildGroupingBlock, type GroupingBlock } from '../lib/inventoryCheckGrouping'
@@ -24,7 +24,7 @@ import { readInventoryCheckLots } from '../lib/inventoryCheckLots'
 import { parseSalesFiguresQuery, readSalesFigures } from '../lib/inventoryCheckSalesFigures'
 import { getActionTier } from '../lib/permissions'
 import { attachLotRows, readProductSearchList } from './products'
-import { anotherTaskApproverExists, approveInventoryCheckTask, approvalsAvailable, createInventoryCheckLotSubmission, createInventoryCheckSession, createInventoryCheckSubmission, lotLinesAvailable, getInventoryCheckSession, inventoryCheckDigest, inventoryCheckSessionHistory,
+import { anotherTaskApproverExists, approveInventoryCheckCount, approveInventoryCheckTask, approvalsAvailable, readInventoryCheckSessionUnits, createInventoryCheckLotSubmission, createInventoryCheckSession, createInventoryCheckSubmission, lotLinesAvailable, getInventoryCheckSession, inventoryCheckDigest, inventoryCheckSessionHistory,
   InventoryCheckSessionError, listInventoryCheckSessions, patchInventoryCheckObservation, patchInventoryCheckSession, pickupInventoryCheckTask, releaseInventoryCheckTask, REPLACED_NOTE,
   type InventoryCheckPickupTask } from '../lib/inventoryCheckSessions'
 
@@ -392,12 +392,13 @@ app.get('/tasks/:id', async c => {
   const row = /^[A-Za-z0-9_-]{1,128}$/.test(id) ? await readTaskRow(db, { organization, id }) : null
   if (!row) throw new InventoryCheckSessionError(404, 'inventory_check_task_not_found')
   const [details, differences, approvable] = await Promise.all([readTaskDetails(db, { organization, id, limit: limits.taskEventsShown }),
-    access.fields.stock ? readTaskStockDifferences(db, { organization, id, limit: limits.maxProducts }) : Promise.resolve(null), approvableTasks(c.env, user, [row])])
+    access.fields.stock ? readTaskCountedUnits(db, { organization, id, limit: limits.maxProducts }) : Promise.resolve(null), approvableTasks(c.env, user, [row])])
   const view = taskView(row, user, approvable.has(id)), approved = row.approval_state === 'approved'
   return c.json({ task: view, issued: { by: view.issued_by, at: row.started_at }, picked_up: row.pickup_id ? { by: row.picker, at: row.picked_at } : null,
     approval: { state: view.approval_state, waiting_at: view.waiting_at, approved_by: view.approved_by, approved_at: view.approved_at },
     closed: row.status === 'closed' ? { at: row.closed_at, how: approved ? 'approval' : details.closedHow ?? 'unknown', by: approved ? row.approved_by_name : details.closedBy } : null,
-    events: details.events, stock_differences: differences, can_approve: view.can_approve })
+    // counted_units: every counted product (the approve dialog lists them all, matching or not); stock_differences: the units a Set would write.
+    events: details.events, stock_differences: differences?.filter((unit) => unit.differs).map(({ differs: _differs, ...unit }) => unit) ?? null, counted_units: differences, can_approve: view.can_approve })
 })
 app.post('/tasks', async c => {
   if (!await readSwitch(c.env, 'ic_wired')) return notWired(c)
@@ -465,9 +466,19 @@ app.post('/submissions', async c => {
         for (const ended of byPerson ?? []) await announceCount(c.env, c.get('user'), { kind: 'rejected', sessionId: ended.sessionId, reason: null, by: ended.by, summary: { applied: 0, rejected: ended.rejectedLines } })
       } }))
   await announceWaitingTasks(c, result)
+  // A submission with no task waits for a person's approval: one request (never for a replay). A task's submissions are announced by the task when it completes.
+  if (result.created && !('task' in result) && !await fixStockOn(c)) await announceCount(c.env, c.get('user'), { kind: 'created', sessionId: result.item.id })
   return c.json(result, result.created ? 201 : 200)
 })
 app.get('/sessions/:id', async c => c.json(await getInventoryCheckSession(getDb(c.env), await principal(c), c.req.param('id'), { approvals: await fixStockOn(c), lotLines: await lotCountsOn(c) })))
+// Approving a submitted count that waits (owner, 10 Dec 2026): who and when on the count's own row, no stock changes (the screen's second step sets stock through the Set quantity path).
+// The units of that second step: the products of this count that are still at its figure and differ from stock now (null for a viewer without the stock field).
+app.post('/sessions/:id/approve', async c => {
+  const result = await approveInventoryCheckCount(getDb(c.env), await principal(c), c.req.param('id'), await c.req.json().catch(() => null))
+  if (!result.replayed) await announceCount(c.env, c.get('user'), { kind: 'approved', sessionId: result.item.id })
+  return c.json(result)
+})
+app.get('/sessions/:id/units', async c => c.json({ units: await readInventoryCheckSessionUnits(getDb(c.env), await principal(c), c.req.param('id'), getInventoryCheckTaskLimits(c.env).maxProducts) }))
 // Approve, reject or close a submitted count (ic_fix_stock). Approving repeats with the same requestId until it answers done: true (one request applies the plan's lines per request).
 // Closing ends an approval that cannot be finished: no stock moves, the lines applied stay applied, the rest are recorded as not applied.
 app.post('/sessions/:id/approval', async c => {

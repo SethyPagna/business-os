@@ -34,6 +34,7 @@ const WRITERS = [
   { method: 'post', path: '/tasks/:id/approve', moves: true, why: 'an approval closes the task: its row changes state' },
   { method: 'post', path: '/tasks/:id/release', moves: true, why: 'the board shows who has the task' },
   { method: 'post', path: '/submissions', moves: true, why: 'a final count appears (and the waiting mark it carries)' },
+  { method: 'post', path: '/sessions/:id/approve', moves: false, why: 'a count approval only marks the count approved: no count appears or is taken back, no task figure moves' },
   { method: 'post', path: '/sessions/:id/approval', moves: false, why: 'an approval decision flips issue to done without touching the time; both states count' },
   { method: 'post', path: '/sessions/:id/approval/lines', moves: false, why: 'a line decision, the same' },
   { method: 'patch', path: '/sessions/:id/items/:productId', moves: false, why: 'an observation: an open session count is not final' },

@@ -166,7 +166,7 @@ const MUTANTS = [
   ['a lot unit carries no batch', 'lib/inventoryCheckTasks.ts', "unit('lot', Number(line.batch_id),", "unit('lot', null,", ['setUnits']],
   ['a lot unit compares the branch total', 'lib/inventoryCheckTasks.ts', 'Number(line.counted), Number(line.lot_quantity)', 'Number(line.counted), Number(row.stock_now)', ['setUnits']],
   ['a total unit ignores the shared lot choice', 'lib/inventoryCheckTasks.ts', "landing.get(own.product_id)?.batch_id ?? null, landing.get(own.product_id)?.received_at ?? null", 'null, null', ['setUnits']],
-  ['every unit is listed, differing or not', 'lib/inventoryCheckTasks.ts', 'countedFigure === stockNow ? null', 'false ? null', ['plainShapes']],
+  ['every unit is listed, differing or not', 'routes/inventoryChecks.ts', 'differences?.filter((unit) => unit.differs).map(', 'differences?.map(', ['plainShapes']],
 ]
 const SCENARIOS = { setUnits, plainShapes, approveRace, closeRace, closeRaceOwnCount, closeRaceOtherCounter }
 

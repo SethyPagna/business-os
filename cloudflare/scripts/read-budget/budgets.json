@@ -16,7 +16,7 @@
       {"id":"settings-payment-methods-impact","cold_calls":85,"reason":"The payment-method impact count walks the sales report call by call while report_atomic and report_atomic_long are OFF live (ops run 42681892423); the free pass measures 17. Fixed by the same flip (confirmed by that measurement only), then remove this entry."}
     ]}
   },
-  "reasons": {"count-tasks-pinned":"the count-task routes (docs/contracts/inventory-check-tasks-20261119.md): D1 calls and table rows written are pinned per route by scripts/test-inventory-check-tasks-native.cjs (scenario budget) over the real routes in an in-memory database; rows READ are not measured in this Miniflare world yet, and the plans that bound them are pinned by scripts/test-migration-0318-inventory-check-task-index-pure.cjs","static-or-document":"served assets or documents; no D1 read","write-not-measured":"a write route with no measured shape yet; the slice that changes it adds one","get-not-in-shapes":"a GET with no shape yet: OAuth callback, job poll, download, duplicate check"},
+  "reasons": {"count-approval-pinned":"the approval of a submitted count (owner, 10 Dec 2026): D1 calls and table rows written are pinned per route by scripts/test-inventory-check-count-approval-native.cjs (scenario cost) over the real routes in an in-memory database; rows READ are not measured in this Miniflare world yet (the units reader is the task reader's own statements over one session's items, one 0285 seek per item)","count-tasks-pinned":"the count-task routes (docs/contracts/inventory-check-tasks-20261119.md): D1 calls and table rows written are pinned per route by scripts/test-inventory-check-tasks-native.cjs (scenario budget) over the real routes in an in-memory database; rows READ are not measured in this Miniflare world yet, and the plans that bound them are pinned by scripts/test-migration-0318-inventory-check-task-index-pure.cjs","static-or-document":"served assets or documents; no D1 read","write-not-measured":"a write route with no measured shape yet; the slice that changes it adds one","get-not-in-shapes":"a GET with no shape yet: OAuth callback, job poll, download, duplicate check"},
   "exemptions": [
     {"method":"GET","route":"/admin/*","class":"N","reason":"static-or-document"},
     {"method":"GET","route":"/admin","class":"N","reason":"static-or-document"},
@@ -133,6 +133,8 @@
     {"method":"POST","route":"/api/inventory-checks/tasks/:id/pickup","class":"N","reason":"count-tasks-pinned"},
     {"method":"POST","route":"/api/inventory-checks/tasks/:id/release","class":"N","reason":"count-tasks-pinned"},
     {"method":"POST","route":"/api/inventory-checks/tasks/:id/approve","class":"N","reason":"count-tasks-pinned"},
+    {"method":"POST","route":"/api/inventory-checks/sessions/:id/approve","class":"N","reason":"count-approval-pinned"},
+    {"method":"GET","route":"/api/inventory-checks/sessions/:id/units","class":"N","reason":"count-approval-pinned"},
     {"method":"GET","route":"/api/inventory-checks/tasks/:id","class":"N","reason":"count-tasks-pinned"},
     {"method":"PATCH","route":"/api/inventory-checks/sessions/:id/items/:productId","class":"N","reason":"write-not-measured"},
     {"method":"POST","route":"/api/inventory/dated-stock-count/apply","class":"N","reason":"write-not-measured"},
