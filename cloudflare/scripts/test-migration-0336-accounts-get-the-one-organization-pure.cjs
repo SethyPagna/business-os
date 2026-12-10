@@ -155,5 +155,20 @@ async function check(name, run) { await run(); passed++; console.log(`PASS ${nam
   })
 
 
+  await check('the read-only census answers in one row of numbers before and after: nothing identifying, every *_null column 0 afterwards', async () => {
+    const query = fs.readFileSync(path.join(__dirname, '../../ops/queries/a125-account-organization-census.sql'), 'utf8')
+    assert.match(query, /^-- ops:min-rows 1$/m); assert.match(query, /^-- ops:max-rows 1$/m); assert.match(query, /^-- ops:max-rows-read \d+$/m)
+    const db = world(); fixtureRows(db)
+    db.exec("INSERT INTO users(id,username,name,password,role_id,organization_id,is_active,deleted_at) VALUES(900030,'gone','Gone','unused',900001,NULL,0,'2026-11-01')")
+    session(db, 'null-a', null, 'task', '2026-12-03T01:00:00.000Z')
+    const read = () => { const rows = db.prepare(query).all(); assert.equal(rows.length, 1); const row = { ...rows[0] }; for (const value of Object.values(row)) assert.equal(typeof value, 'number'); return row }
+    const before = read()
+    assert.deepEqual([before.users_org_null, before.users_active_org_null, before.admins_active_org_null, before.users_deleted_org_null, before.tasks_org_null, before.migration_acts], [2, 1, 1, 1, 1, 1])
+    db.exec(sql)
+    const after = read()
+    assert.deepEqual([after.users_org_null, after.users_group_null, after.users_active_org_null, after.admins_active_org_null, after.sessions_org_null, after.tasks_org_null, after.approvals_org_null], [0, 0, 0, 0, 0, 0, 0])
+    assert.equal(after.users_total, before.users_total)
+  })
+
   console.log(`${passed} groups passed`)
 })().catch(error => { console.error(error); process.exit(1) })
