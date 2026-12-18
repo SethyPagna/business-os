@@ -94,6 +94,23 @@ async function countApprove() {
   const sole = await approveCount(w, 'approver', mine2); assert.equal(sole.status, 200, JSON.stringify(sole.json)); assert.equal(row(w, mine2).approved_by, 95)
 }
 
+async function versionMoves() {
+  const w = world()
+  const stamp = () => JSON.stringify([...w.app.kv.entries()].filter(([key]) => /inventory_checks/.test(key)))
+  const made = await submit(w, 'emp1', [plain(100, 6)]); assert.equal(made.status, 201)
+  let seen = stamp()
+  assert.equal((await approveCount(w, 'approver', made.json.item.id)).status, 200)
+  assert.notEqual(stamp(), seen, 'the count approve route moves the inventory_checks version (the list chips and the overlay read again)')
+  const task = await issue(w, [101]); await pickup(w, 'emp1', task)
+  assert.equal((await submit(w, 'emp1', [plain(101, 10)], { taskId: task })).status, 201)
+  seen = stamp()
+  assert.equal((await approveTask(w, 'approver', task)).status, 200)
+  assert.notEqual(stamp(), seen, 'the task approve batch moves the inventory_checks version')
+  seen = stamp()
+  assert.equal((await approveCount(w, 'approver', 'no-such-count')).status, 404)
+  assert.equal(stamp(), seen, 'a refused approval moves nothing')
+}
+
 async function taskSubmissions() {
   const w = world()
   // a submission that names a task is approved by the task; while the task is open the count route refuses it
@@ -247,7 +264,7 @@ async function cost() {
 }
 
 async function main() {
-  for (const [name, run] of Object.entries({ bornWaiting, countApprove, taskSubmissions, mixedRefused, units, queue, alerts, cost })) await check(name, run)
+  for (const [name, run] of Object.entries({ bornWaiting, countApprove, versionMoves, taskSubmissions, mixedRefused, units, queue, alerts, cost })) await check(name, run)
   if (failures.length) { console.log(`\n${failures.length} FAILED: ${failures.join(', ')}`); process.exit(1) }
   console.log('\nall scenarios passed')
 }

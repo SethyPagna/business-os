@@ -22,7 +22,7 @@ import type { PermissionUser } from './permissions'
 //   readCheckStateSets    the id sets of the check-state filters and the counts, from IC tables, cached on the inventory_checks version
 //   projectInventoryList  the shared payload cut down to what this viewer's Inventory Check grants allow
 
-export const LIST_CHECK_STATES = ['not_checked', 'ok', 'issue', 'pending'] as const
+export const LIST_CHECK_STATES = ['not_checked', 'ok', 'issue', 'pending', 'waiting'] as const
 export type ListCheckState = typeof LIST_CHECK_STATES[number]
 
 /** The include string Products sends; the `lots` token is added after the cache and never belongs to the key. */
@@ -124,18 +124,21 @@ export class InventoryCheckFilterTooLargeError extends InventoryCheckSessionErro
 }
 
 /** days: the Cambodia business day of each product's LATEST count at the branch, newest day first, with the products whose latest count that was (the date chips and the checkedOn filter). */
-export type CheckStateSets = { ok: number[]; issue: number[]; pending: number[]; days: Array<{ day: string; ids: number[] }>; tooLarge: boolean }
+export type CheckStateSets = { ok: number[]; issue: number[]; pending: number[]; waiting: number[]; days: Array<{ day: string; ids: number[] }>; tooLarge: boolean }
 
 // The latest done/issue item of each product in the branch scope, inside the viewer's organization (items of other organizations and items whose branch differs
 // from their session's are never read): the same scope the ic_simple list used.
 // The DAY is the day the product was COUNTED, never the day it was approved. An item's updated_at is the time of its COUNT (a submission's commit, an observation's save, the Set that closed an Issue) and
 // nothing else writes it: the approval flip changes the state only. So "latest" (ORDER BY updated_at: index 0285) and the day read the same column, and approving an older count never makes it the newer one.
 export const LATEST_ITEMS_SQL = `WITH latest AS (
-    SELECT i.product_id AS product_id, i.state AS state, i.updated_at AS updated_at,
+    SELECT i.product_id AS product_id, i.state AS state, i.updated_at AS updated_at, s.approval_state AS approval_state,
+           COALESCE(json_extract(s.scope_json,'$.closes'), json_extract(s.scope_json,'$.reopens')) AS via,
            ROW_NUMBER() OVER (PARTITION BY i.product_id ORDER BY i.updated_at DESC, i.session_id DESC) AS rn
     FROM inventory_check_sessions s JOIN inventory_check_items i ON i.session_id = s.id AND i.branch_id = s.branch_id
     WHERE s.organization_id IS @organization AND s.branch_id = @branchId AND i.state IN ('done', 'issue'))
-  SELECT product_id, state, ${localDateExpr('updated_at')} AS day FROM latest WHERE rn = 1 ORDER BY updated_at DESC, product_id LIMIT @limit`
+  SELECT latest.product_id AS product_id, latest.state AS state, ${localDateExpr('latest.updated_at')} AS day,
+         CASE WHEN latest.via IS NULL THEN latest.approval_state ELSE cs.approval_state END AS approval_state
+  FROM latest LEFT JOIN inventory_check_sessions cs ON cs.id = latest.via WHERE latest.rn = 1 ORDER BY latest.updated_at DESC, latest.product_id LIMIT @limit`
 // Products with a count line still waiting for approval at the branch (the same line rule the row tag uses).
 const PENDING_ITEMS_SQL = `SELECT i.product_id AS product_id FROM inventory_check_approvals a JOIN inventory_check_items i ON i.session_id = a.session_id AND i.branch_id = a.branch_id
   WHERE a.organization_id IS @organization AND a.branch_id = @branchId AND ${waitingLineSql('a', 'i')} GROUP BY i.product_id ORDER BY MAX(a.submitted_at) DESC, i.product_id LIMIT @limit`
@@ -148,15 +151,15 @@ export async function readCheckStateSets(c: Context<{ Bindings: Env; Variables: 
   const limit = getPlanLimits(env).inventoryCheckFilterMaxIds
   const version = knownVersion ?? await inventoryChecksVersion(env)
   const organization = user.organization_id ?? null
-  const sets = await cachedJsonResponse(new Request(`https://ic.invalid/__bos/ic-state?branchId=${branchId}&pending=${withPending ? 1 : 0}&order=2`, { method: 'GET' }), c.executionCtx,
+  const sets = await cachedJsonResponse(new Request(`https://ic.invalid/__bos/ic-state?branchId=${branchId}&pending=${withPending ? 1 : 0}&order=3`, { method: 'GET' }), c.executionCtx,
     `ic:${version}`, getPlanLimits(env).productListCacheSeconds, async (): Promise<CheckStateSets> => {
-      const latest = await db.prepare(LATEST_ITEMS_SQL).all<{ product_id: number; state: string; day: string | null }>({ organization, branchId, limit: limit + 1 })
+      const latest = await db.prepare(LATEST_ITEMS_SQL).all<{ product_id: number; state: string; day: string | null; approval_state: string | null }>({ organization, branchId, limit: limit + 1 })
       const pending = withPending ? await db.prepare(PENDING_ITEMS_SQL).all<{ product_id: number }>({ organization, branchId, limit: limit + 1 }) : []
-      if (latest.length > limit || pending.length > limit) return { ok: [], issue: [], pending: [], days: [], tooLarge: true }
+      if (latest.length > limit || pending.length > limit) return { ok: [], issue: [], pending: [], waiting: [], days: [], tooLarge: true }
       const byDay = new Map<string, number[]>()
       for (const row of latest) if (row.day) byDay.set(row.day, [...byDay.get(row.day) ?? [], Number(row.product_id)])
       return { ok: latest.filter((row) => row.state === 'done').map((row) => Number(row.product_id)), issue: latest.filter((row) => row.state === 'issue').map((row) => Number(row.product_id)),
-        pending: pending.map((row) => Number(row.product_id)), days: [...byDay.entries()].sort((a, b) => a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0).map(([day, ids]) => ({ day, ids })), tooLarge: false }
+        pending: pending.map((row) => Number(row.product_id)), waiting: latest.filter((row) => row.approval_state === 'waiting').map((row) => Number(row.product_id)), days: [...byDay.entries()].sort((a, b) => a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0).map(([day, ids]) => ({ day, ids })), tooLarge: false }
     }, cacheIdentity(c))
   return { sets, version }
 }
@@ -164,7 +167,7 @@ export async function readCheckStateSets(c: Context<{ Bindings: Env; Variables: 
 // The status counts of one branch, ONE object for /list and /overlay. The unit is the product row (never a name family) and the population is the rows the unfiltered list can show: the list's own
 // scope, catalogProductSql (an active product; the branch only picks which stock to display). ok/issue/pending are the rows of that population whose LATEST count at the branch has the state, so a
 // count made on a product that has since left the list is in no figure, and not_checked = total - ok - issue holds by construction. Each number is what the matching chip shows when tapped.
-export type CheckSummary = { ok: number; issue: number; pending?: number; not_checked: number; total: number; days: Array<{ day: string; count: number }> } | { tooLarge: true }
+export type CheckSummary = { ok: number; issue: number; pending?: number; waiting: number; not_checked: number; total: number; days: Array<{ day: string; count: number }> } | { tooLarge: true }
 
 // The population: the active product rows that are not family headers (a header is the family's title, never a product to count, and the wired page never lets one be counted). The count reads the
 // partial index idx_products_inventory_population (0317), so it is a covering count, and it is cached on the membership token alone: the token changes only when a row enters or leaves the population.
@@ -178,7 +181,7 @@ export function summaryFromSets(sets: CheckStateSets, withPending: boolean, popu
   if (sets.tooLarge) return { tooLarge: true }
   const inList = (ids: readonly number[]) => ids.filter((id) => population.inList.has(id)).length
   const ok = inList(sets.ok), issue = inList(sets.issue)
-  return { ok, issue, ...(withPending ? { pending: inList(sets.pending) } : {}), not_checked: population.total - ok - issue, total: population.total,
+  return { ok, issue, ...(withPending ? { pending: inList(sets.pending) } : {}), waiting: inList(sets.waiting), not_checked: population.total - ok - issue, total: population.total,
     days: sets.days.map((entry) => ({ day: entry.day, count: inList(entry.ids) })).filter((entry) => entry.count > 0) }
 }
 
@@ -250,7 +253,7 @@ export async function readCheckSummary(c: Ctx, branchId: number, withPending: bo
   const env = c.env
   // readToken: the token a caller already read in a batch of its own (null: it read none, so the key is unsafe); undefined: read it here.
   const [version, token] = await Promise.all([loaded ? Promise.resolve(loaded.version) : inventoryChecksVersion(env), readToken === undefined ? readPopulationToken(env) : Promise.resolve(readToken ?? unsafeVersionToken())])
-  return cachedJsonResponse(new Request(`https://ic.invalid/__bos/ic-summary?branchId=${branchId}&pending=${withPending ? 1 : 0}&order=2`, { method: 'GET' }), c.executionCtx,
+  return cachedJsonResponse(new Request(`https://ic.invalid/__bos/ic-summary?branchId=${branchId}&pending=${withPending ? 1 : 0}&order=3`, { method: 'GET' }), c.executionCtx,
     `icp:${version}:${token}`, getPlanLimits(env).productListCacheSeconds, async (): Promise<CheckSummary> => {
       const { sets } = loaded ?? await readCheckStateSets(c, branchId, withPending, version)
       if (sets.tooLarge) return { tooLarge: true }
@@ -267,7 +270,7 @@ export function checkStateRestriction(state: ListCheckState | null, sets: CheckS
   const onDay = day === null ? null : new Set(sets.days.find((entry) => entry.day === day)?.ids ?? [])
   if (state === null) return { restrictIdsJson: JSON.stringify(onDay ? [...onDay] : []) }
   if (state === 'not_checked') return onDay ? { restrictIdsJson: '[]' } : { excludeIdsJson: JSON.stringify([...new Set([...sets.ok, ...sets.issue])]) }
-  const ids = state === 'ok' ? sets.ok : state === 'issue' ? sets.issue : sets.pending
+  const ids = state === 'ok' ? sets.ok : state === 'issue' ? sets.issue : state === 'waiting' ? sets.waiting : sets.pending
   return { restrictIdsJson: JSON.stringify(onDay ? ids.filter((id) => onDay.has(id)) : ids) }
 }
 

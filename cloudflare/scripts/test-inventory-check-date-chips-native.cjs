@@ -142,14 +142,14 @@ const STATEMENT = /inventory_check_(items|sessions|approvals)/
     check(`mutant "${name}" is caught`, caught === true)
   }
   const LIST = 'lib/inventoryCheckList.ts'
-  const DAY = "${localDateExpr('updated_at')}"
-  await run('a UTC day instead of the Cambodia day', { [LIST]: [[DAY, "substr(updated_at, 1, 10)"]] }, async (m) => {
+  const DAY = "${localDateExpr('latest.updated_at')}"
+  await run('a UTC day instead of the Cambodia day', { [LIST]: [[DAY, "substr(latest.updated_at, 1, 10)"]] }, async (m) => {
     m.setUser(m.users.checker); const r = await m.get('/api/inventory-checks/list?branchId=1'); return JSON.stringify(r.json.summary.days) !== JSON.stringify(EXPECTED_DAYS)
   })
   await run('an extra statement for the chips', { [LIST]: [["const pending = withPending ?", "await db.prepare('SELECT COUNT(*) AS n FROM inventory_check_items').all(); const pending = withPending ?"]] }, async (m) => {
     m.setUser(m.users.checker); const r = await cold('/api/inventory-checks/list?branchId=1', m); return r.n !== 2
   })
-  await run('every count of a product, not its latest', { [LIST]: [['WHERE rn = 1 ORDER BY updated_at DESC', 'ORDER BY updated_at DESC']] }, async (m) => {
+  await run('every count of a product, not its latest', { [LIST]: [['WHERE latest.rn = 1 ORDER BY latest.updated_at DESC', 'ORDER BY latest.updated_at DESC']] }, async (m) => {
     m.setUser(m.users.checker); const r = await m.get('/api/inventory-checks/list?branchId=1&checkedOn=2026-11-09'); return ids(r) !== ''
   })
   await run('the approval day instead of the count day (the session time, which every approval step rewrites)', { [LIST]: [['i.state AS state, i.updated_at AS updated_at,', 'i.state AS state, s.updated_at AS updated_at,']] }, async (m) => {
