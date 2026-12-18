@@ -49,6 +49,7 @@ const Module = require('module')
 
 const root = path.join(__dirname, '..')
 const Database = require(path.join(root, 'node_modules', 'better-sqlite3'))
+const { todayOpeningIso } = require('./harness/shift_today.cjs')
 const source = fs.readFileSync(path.join(root, 'src', 'routes', 'shifts.ts'), 'utf8')
 
 // ---- harness (the shape test-shift-lifecycle-pure.cjs uses) ---------------
@@ -385,7 +386,7 @@ async function main() {
   // earlier day is open, so the row is placed as it stood on a database that already held both.
   const refusedOpen = await trap.json('POST', '/open', { branch_id: 1, opening_float_usd: 5, opening_float_khr: 5000 })
   assert.equal(refusedOpen.status, 409, 'the opener of the earlier day cannot register today')
-  const trapOpenRow = openOnDate(trapDb, days(trapDb).today, { shift_code: 'S-TRAP-TODAY', opened_at: new Date(Date.now() - 60_000).toISOString(), opening_float_usd: 5, opening_float_khr: 5000 })
+  const trapOpenRow = openOnDate(trapDb, days(trapDb).today, { shift_code: 'S-TRAP-TODAY', opened_at: todayOpeningIso(), opening_float_usd: 5, opening_float_khr: 5000 })
   const trapOpen = { body: { shift: trapOpenRow } }
   const trapCurrent = await trap.json('GET', '/current?branch_id=1')
   assert.equal(trapCurrent.body.previous_open_shift.id, trapCarry.id,
@@ -556,7 +557,7 @@ async function main() {
   const orderTodayRefused = await order.json('POST', '/open', { branch_id: 1, opening_float_usd: 10, opening_float_khr: 10000 })
   assert.equal(orderTodayRefused.status, 409, `the opener of two stale days cannot register today: ${JSON.stringify(orderTodayRefused.body)}`)
   assert.equal(orderTodayRefused.body.previous_open_shift.id, olderDay.id, 'and the refusal names the OLDEST open day')
-  const orderToday = { body: { shift: openOnDate(orderDb, days(orderDb).today, { shift_code: 'S-ORDER-TODAY', opened_at: new Date(Date.now() - 60_000).toISOString(), opening_float_usd: 10, opening_float_khr: 10000 }) } }
+  const orderToday = { body: { shift: openOnDate(orderDb, days(orderDb).today, { shift_code: 'S-ORDER-TODAY', opened_at: todayOpeningIso(), opening_float_usd: 10, opening_float_khr: 10000 }) } }
   const todayOpenedAt = orderToday.body.shift.opened_at
   assert.notEqual(todayOpenedAt, newerDay.opened_at, 'the two candidate bounds are genuinely different values')
 
@@ -693,7 +694,7 @@ async function main() {
     blockDb.prepare("INSERT OR REPLACE INTO settings (key,value) VALUES ('shift_scope_mode','shop_wide')").run()
     openYesterday(blockDb, { shift_code: 'S-BLOCK-STALE', scope_mode: 'shop_wide' })
     const today = openOnDate(blockDb, days(blockDb).today, {
-      shift_code: code, scope_mode: 'shop_wide', user_id: closer.id, user_name: closer.username, opened_at: new Date(Date.now() - 60 * 1000).toISOString(),
+      shift_code: code, scope_mode: 'shop_wide', user_id: closer.id, user_name: closer.username, opened_at: todayOpeningIso(),
     })
     block.as(closer)
     return block.json('POST', `/${today.id}/close`, { expected_revision: today.revision })
