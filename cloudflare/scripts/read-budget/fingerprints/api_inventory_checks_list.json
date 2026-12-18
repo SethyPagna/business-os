@@ -482,5 +482,71 @@
    "f47c1d8e417f",
    "B| SELECT COUNT(*) AS n FROM products p WHERE p.is_active = 1 AND COALESCE(p.is_group, 0) = 0"
   ]
+ ],
+ "inventory-checks-list-wired-waiting-for-approval": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "3411808a332a",
+   "WITH latest AS ( SELECT i.product_id AS product_id, i.state AS state, i.updated_at AS updated_at, s.approval_s"
+  ],
+  [
+   "e7fc997dccb2",
+   "SELECT version FROM cache_versions WHERE namespace = ?1"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "603e70996cd2",
+   "SELECT key, value FROM settings WHERE key IN (?,?,?)"
+  ],
+  [
+   "96fa6ef6d4b0",
+   "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
+  ],
+  [
+   "07831119a65e",
+   "SELECT id, name, role, is_active FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
+  ],
+  [
+   "f6d15d17d7b0",
+   "SELECT product_id, image_path FROM product_images WHERE product_id IN (?1, ?2) ORDER BY sort_order ASC, id ASC"
+  ],
+  [
+   "1aaf4611db6b",
+   "SELECT pb.variant_product_id AS product_id, COUNT(DISTINCT pb.id) AS batch_count FROM product_batches pb JOIN "
+  ],
+  [
+   "a728523e9c1a",
+   "SELECT product_id, branch_id, COALESCE(quantity, 0) AS quantity FROM branch_stock WHERE product_id IN (?1, ?2)"
+  ],
+  [
+   "34e3017bce1e",
+   "SELECT d.product_id AS product_id, d.product_name AS product_name, d.branch_id AS branch_id, b.name AS branch_"
+  ],
+  [
+   "bc169d40873a",
+   "SELECT pb.variant_product_id AS product_id, pb.id AS id, pb.received_at AS received_at, pb.expiry_date AS expi"
+  ],
+  [
+   "71b62bd9a210",
+   "SELECT stamp AS token FROM inventory_population_token WHERE id = 1 AND NOT EXISTS (SELECT 1 FROM system_flags "
+  ],
+  [
+   "eff8c03de497",
+   "B| SELECT stamp AS token FROM inventory_population_token WHERE id = 1 AND NOT EXISTS (SELECT 1 FROM system_fla"
+  ],
+  [
+   "f47c1d8e417f",
+   "B| SELECT COUNT(*) AS n FROM products p WHERE p.is_active = 1 AND COALESCE(p.is_group, 0) = 0"
+  ],
+  [
+   "0c539ed4a4bd",
+   "B| SELECT p.id AS id FROM products p WHERE +p.is_active = 1 AND COALESCE(p.is_group, 0) = 0 AND p.id IN (SELEC"
+  ]
  ]
 }

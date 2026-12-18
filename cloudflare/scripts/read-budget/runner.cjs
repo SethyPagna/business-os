@@ -4,7 +4,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { bootWorld, runShape, lastStatements, explain } = require('./world.cjs')
 const { getShapes, worldGroups } = require('./shapes.cjs')
-const { writeShapes, measureWrite } = require('./writes.cjs')
+const { writeShapes, measureWrite, waitingCount } = require('./writes.cjs')
 
 const { BUDGETS_FILE, FREE_CALL_LIMIT, loadBudgets, today, roundUp, callsLimit, passOf, liveProblems } = require('./budgets.cjs')
 
@@ -27,6 +27,15 @@ async function ensureCheckId(world) {
   const r = await world.send('POST', '/api/inventory-checks/sessions', { branchId: 1, title: 'Budget count', productIds: ids, scope: {}, requestId: 'budget-check-1' })
   world.state = { ...world.state, checkId: r.json?.item?.id || 'none' }
   return world.state.checkId
+}
+
+// A count a counter submitted that waits for approval (the shapes that read what an approver reads: its detail, its units, the list's waiting filter).
+async function ensureWaitingId(world) {
+  if (world.state?.waitingId) return world.state.waitingId
+  let made
+  try { made = await waitingCount(world, { offset: 1350, counting: true }) } finally { await world.restoreSwitches() }
+  world.state = { ...world.state, waitingId: made.id }
+  return made.id
 }
 
 async function ensureStockKey(world) {
@@ -88,6 +97,7 @@ async function fillSalesDays(world) {
 async function resolveUrl(world, url) {
   let out = url
   if (out.includes('{{checkId}}')) out = out.replaceAll('{{checkId}}', await ensureCheckId(world))
+  if (out.includes('{{waitingId}}')) out = out.replaceAll('{{waitingId}}', await ensureWaitingId(world))
   if (out.includes('{{stockKey}}')) out = out.replaceAll('{{stockKey}}', encodeURIComponent(await ensureStockKey(world)))
   if (out.includes('{{feeCursor}}')) out = out.replaceAll('{{feeCursor}}', await ensureFeeCursor(world))
   if (out.includes('{{ledgerCursor}}')) out = out.replaceAll('{{ledgerCursor}}', await ensureLedgerCursor(world))

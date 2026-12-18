@@ -249,6 +249,10 @@ function getEntries(ctx) {
     ['inventory-checks/products ic_simple past the end search', `/api/inventory-checks/products?branchId=1&query=serum&page=999&pageSize=20`, { switches: ['ic_simple'] }],
     // INV-A S4a: the wired Inventory Check list and overlay (switch ic_wired, set around the request only). The rows are the Products list for the scope from the shared reader.
     ['inventory-checks/list wired default', `/api/inventory-checks/list?branchId=1&page=1&pageSize=50`, { switches: ['ic_wired'] }],
+    // 6.0.3555 (a124 review R5): what an approver reads of a count that waits: its detail, its units (all), and the list filtered to the counts waiting for approval.
+    ['inventory-checks/sessions/:id waiting count', `/api/inventory-checks/sessions/{{waitingId}}`, { switches: ['ic_wired', 'ic_fix_stock'] }],
+    ['inventory-checks/sessions/:id/units all of a waiting count', `/api/inventory-checks/sessions/{{waitingId}}/units?all=1`, { switches: ['ic_wired', 'ic_fix_stock'] }],
+    ['inventory-checks/list wired waiting for approval', `/api/inventory-checks/list?branchId=1&checkState=waiting&page=1&pageSize=50`, { switches: ['ic_wired'] }],
     ['inventory-checks/list wired page step', `/api/inventory-checks/list?branchId=1&page=2&pageSize=50&summary=0`, { switches: ['ic_wired'] }],
     ['inventory-checks/list wired issues', `/api/inventory-checks/list?branchId=1&checkState=issue&page=1&pageSize=50`, { switches: ['ic_wired'] }],
     ['inventory-checks/list wired not checked', `/api/inventory-checks/list?branchId=1&checkState=not_checked&page=1&pageSize=50`, { switches: ['ic_wired'] }],

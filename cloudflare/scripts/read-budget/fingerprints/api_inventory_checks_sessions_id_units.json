@@ -1,0 +1,24 @@
+{
+ "inventory-checks-sessions-id-units-all-of-a-waiting-count": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "3d0de332b3d9",
+   "SELECT u.id,u.username,u.name,u.organization_id,u.role_id,u.permissions,u.is_active, r.code AS role_code,r.per"
+  ],
+  [
+   "7e2e3b5e03a5",
+   "SELECT * FROM inventory_check_sessions WHERE id=?1 AND organization_id IS ?2"
+  ],
+  [
+   "b941f4efabdc",
+   "SELECT n.product_id AS product_id, p.name AS name, s.branch_id AS branch_id, COALESCE(bs.quantity,0) AS stock_"
+  ],
+  [
+   "1f904a0217c7",
+   "B| SELECT n.product_id AS product_id, n.id AS batch_id, b.received_at AS received_at FROM (SELECT product_id,i"
+  ]
+ ]
+}
