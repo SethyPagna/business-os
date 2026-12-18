@@ -469,8 +469,11 @@ app.post('/submissions', async c => {
         for (const ended of byPerson ?? []) await announceCount(c.env, c.get('user'), { kind: 'rejected', sessionId: ended.sessionId, reason: null, by: ended.by, summary: { applied: 0, rejected: ended.rejectedLines } })
       } }))
   await announceWaitingTasks(c, result)
-  // A submission with no task waits for a person's approval: one request (never for a replay). A task's submissions are announced by the task when it completes.
-  if (result.created && !('task' in result) && !await fixStockOn(c)) await announceCount(c.env, c.get('user'), { kind: 'created', sessionId: result.item.id })
+  // A submission waits for a person's approval: one request (never for a replay). A submission of a task still open is announced by the task when it completes; one that names a task that is already
+  // closed is an ordinary count (the task's approval does not cover it), so it is announced like one.
+  const named = (result as { task?: { ordinary?: boolean } }).task
+  const coveredByTask = !!named && named.ordinary !== true
+  if (result.created && !coveredByTask && !await fixStockOn(c)) await announceCount(c.env, c.get('user'), { kind: 'created', sessionId: result.item.id })
   return c.json(result, result.created ? 201 : 200)
 })
 app.get('/sessions/:id', async c => c.json(await getInventoryCheckSession(getDb(c.env), await principal(c), c.req.param('id'), { approvals: await fixStockOn(c), lotLines: await lotCountsOn(c) })))

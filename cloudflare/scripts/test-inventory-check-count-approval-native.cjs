@@ -236,6 +236,16 @@ async function alerts() {
     const named = await submit(w, 'emp1', [plain(101, 10)], { taskId: task }); assert.equal(named.status, 201)
     assert.deepEqual(calls, [['created', 'task', task]], 'a task submission sends none of its own: the task announces when it completes')
     calls.length = 0
+    const closing = await issue(w, [103, 104]); await pickup(w, 'emp1', closing)
+    const revision = (await ic(w, 'admin', 'GET', `/tasks/${closing}`)).json.task.revision
+    const closed = await ic(w, 'admin', 'PATCH', `/sessions/${closing}`, { action: 'close', expectedRevision: revision, requestId: w.rid('cls') }); assert.equal(closed.status, 200, JSON.stringify(closed.json))
+    calls.length = 0
+    const late = await submit(w, 'emp1', [plain(103, 10)], { taskId: closing }); assert.equal(late.status, 201, JSON.stringify(late.json))
+    assert.deepEqual(calls, [['created', 'count', late.json.item.id]], 'N3: a count that names a task already closed is an ordinary count and is announced as one')
+    const open = await issue(w, [105, 106]); await pickup(w, 'emp1', open); calls.length = 0
+    assert.equal((await submit(w, 'emp1', [plain(105, 10)], { taskId: open })).status, 201)
+    assert.deepEqual(calls, [], 'a partial submission of a task that is still open sends nothing')
+    calls.length = 0
     assert.equal((await approveCount(w, 'admin', id)).status, 200); assert.deepEqual(calls, [['approved', 'count', id]])
     const key2 = w.rid('apc'); const two = (await submit(w, 'emp1', [plain(102, 10)])).json.item.id; calls.length = 0
     await approveCount(w, 'admin', two, key2); await approveCount(w, 'admin', two, key2); assert.equal(calls.length, 1, 'a replayed approval is told once')
@@ -266,6 +276,32 @@ async function cost() {
   console.log('     cost:', JSON.stringify({ submit: sub.calls, namedSubmit: named.calls, approveCount: { calls: count.calls, rows: count.rows }, approveTask: { calls: t.calls, rows: t.rows } }))
 }
 
+// The real review alert (lib/reviewAlert.ts) with Telegram on: the alert reads the settings and the branch name, so submit and approve each cost two calls more than with no alert.
+async function costWithAlert() {
+  const w = world()
+  const hook = Symbol.for('business-os.review-alert.v1'), had = globalThis[hook], realFetch = globalThis.fetch
+  const sent = []
+  globalThis.fetch = async (url, init) => { sent.push([String(url), String(init && init.body || '')]); return new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), { status: 200 }) }
+  try {
+    for (const [key, value] of [['telegram_automation_enabled', '1'], ['telegram_chat_id', '-100123'], ['telegram_reviews_enabled', '1']]) w.app.raw.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)').run([key, value])
+    w.app.env.TELEGRAM_BOT_TOKEN = '123:test'
+    let calls = 0
+    for (const name of ['prepare', 'batch', 'batchOnce']) { const original = w.app.env.DB[name]; w.app.env.DB[name] = (...args) => { calls++; return original.apply(w.app.env.DB, args) } }
+    const measure = async (run) => { await w.call('admin', 'GET', '/api/inventory-checks/sessions?branchId=1'); const before = calls, answer = await run(); return { calls: calls - before, answer } }
+    globalThis[hook] = { announce: async () => {} }
+    const warm = await submit(w, 'emp1', [plain(104, 10)]); assert.equal(warm.status, 201); assert.equal((await approveCount(w, 'admin', warm.json.item.id)).status, 200)
+    const bare = await measure(() => submit(w, 'emp1', [plain(100, 10), plain(101, 10)])); assert.equal(bare.answer.status, 201)
+    const bareApprove = await measure(() => approveCount(w, 'admin', bare.answer.json.item.id)); assert.equal(bareApprove.answer.status, 200)
+    globalThis[hook] = { announce: w.app.load('lib/reviewAlert.ts').announceReviewEvent }
+    const alerted = await measure(() => submit(w, 'emp1', [plain(102, 10), plain(103, 10)])); assert.equal(alerted.answer.status, 201)
+    const alertedApprove = await measure(() => approveCount(w, 'admin', alerted.answer.json.item.id)); assert.equal(alertedApprove.answer.status, 200)
+    assert.equal(sent.length, 2, 'both alerts reached the (stubbed) Telegram send: ' + JSON.stringify(sent.map((entry) => entry[1].slice(0, 80))))
+    console.log('     cost with the alert:', JSON.stringify({ submit: [bare.calls, alerted.calls], approve: [bareApprove.calls, alertedApprove.calls] }))
+    assert.equal(alerted.calls - bare.calls, 2, 'the alert costs settings + branch name on a submit'); assert.equal(alertedApprove.calls - bareApprove.calls, 2, 'and on an approve')
+    assert.ok(alerted.calls <= 40 && alertedApprove.calls <= 40, 'both stay well under the 50-call ceiling with the alert in place')
+  } finally { globalThis.fetch = realFetch; if (had) globalThis[hook] = had; else delete globalThis[hook] }
+}
+
 async function approverFigures() {
   const w = world()
   const first = await submit(w, 'emp1', [plain(100, 6), plain(101, 10), { productId: 130, lots: [{ batchId: 1301, scope: 'lot', counted: 2, seen: 3 }, { batchId: 1302, scope: 'lot', counted: 7, seen: 7 }] }])
@@ -286,7 +322,7 @@ async function approverFigures() {
 }
 
 async function main() {
-  for (const [name, run] of Object.entries({ bornWaiting, countApprove, versionMoves, approverFigures, taskSubmissions, mixedRefused, units, queue, alerts, cost })) await check(name, run)
+  for (const [name, run] of Object.entries({ bornWaiting, countApprove, versionMoves, approverFigures, taskSubmissions, mixedRefused, units, queue, alerts, cost, costWithAlert })) await check(name, run)
   if (failures.length) { console.log(`\n${failures.length} FAILED: ${failures.join(', ')}`); process.exit(1) }
   console.log('\nall scenarios passed')
 }

@@ -763,8 +763,14 @@ function autoClosePart(actor: Actor, args: { src: string; task?: string | null; 
   const exists = args.task ? [{ sql: `SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@task AND organization_id IS @org AND branch_id=@branchId AND ${kindOf('inventory_check_sessions')}='${TASK_MEMBERSHIP}')
       THEN json_extract('[]','$[inventory_check_task_not_found]')
       WHEN EXISTS(SELECT 1 FROM json_each(@members) m WHERE NOT EXISTS(SELECT 1 FROM inventory_check_items ti WHERE ti.session_id=@task AND ti.product_id=json_extract(m.value,'$.product_id')))
-      THEN json_extract('[]','$[inventory_check_task_products_only]') ELSE 1 END`, params: { ...params, members: args.members ?? '[]' } } as Statement] : []
+      THEN json_extract('[]','$[inventory_check_task_products_only]') ELSE (SELECT CASE WHEN status='open' THEN 1 ELSE 2 END FROM inventory_check_sessions WHERE id=@task) END`, params: { ...params, members: args.members ?? '[]' } } as Statement] : []
   return { statements: [...exists, ...statements], closed: statements[auto.closedAt] }
+}
+/** A submission that names a task which was already closed when the batch ran is an ordinary count (the task's approval does not cover it): read from the guard's own answer, no statement more. */
+function namedTaskWasClosed(saved: { replayed: boolean; results?: D1Result[] }, statements: Statement[], part: { statements: Statement[] }, task: string | null | undefined): boolean {
+  if (!task || saved.replayed || !part.statements.length) return false
+  const row = saved.results?.[statements.indexOf(part.statements[0]) + 1]?.results?.[0]
+  return !!row && Object.values(row as Record<string, unknown>)[0] === 2
 }
 /** The ids of the tasks a committed write closed (none for a replay: the write is not made again). */
 function closedBy(saved: { replayed: boolean; results?: D1Result[] }, statements: Statement[], part: { closed: Statement } | null): string[] {
@@ -908,7 +914,7 @@ export async function createInventoryCheckSubmission(db: D1Compat, principal: In
   // The approvals this commit replaced were rejected by the system: each is a review decided, so each is told once (the statement that rejected them names them; a replay is never told again).
   if (!saved.replayed && supersede.length) await announceReplaced(options.onApprovalsReplaced, saved.results?.[statements.indexOf(supersede[2]) + 1]?.results)
   const closedTasks = closedBy(saved, statements, taskPart)
-  return { ...(await committedSessionProjection(db, principal, saved.event.session_id)), ...(await sessionApproval(db, actor, saved.event.session_id, options)), receipt: receiptResponse(saved.event, saved.replayed), created: !saved.replayed, ...(task ? { task: { id: task, closed: false, waiting: closedTasks.includes(task) } } : {}), ...(closedTasks.length ? { closedTasks } : {}) }
+  return { ...(await committedSessionProjection(db, principal, saved.event.session_id)), ...(await sessionApproval(db, actor, saved.event.session_id, options)), receipt: receiptResponse(saved.event, saved.replayed), created: !saved.replayed, ...(task ? { task: { id: task, closed: false, waiting: closedTasks.includes(task), ...(namedTaskWasClosed(saved, statements, taskPart, task) ? { ordinary: true } : {}) } } : {}), ...(closedTasks.length ? { closedTasks } : {}) }
 }
 // ---- ic_lot_counts: a count per received date (INV-B S5; migration 0294; Inventory replan rev. 2, sections 2.6 and 2.7) ----------------------------------------------------------
 // The submission of the owner's way to count, with a count typed per received date (or one branch total) for each product. Nothing here reads the stock ledger or verifies stock:
@@ -1096,7 +1102,7 @@ export async function createInventoryCheckLotSubmission(db: D1Compat, principal:
   if (created) { try { await options.onApprovalCreated?.({ sessionId: saved.event.session_id }) } catch { /* announced best-effort */ } }
   if (!saved.replayed && supersede.length) await announceReplaced(options.onApprovalsReplaced, saved.results?.[statements.indexOf(supersede[2]) + 1]?.results) // the batch starts with the authority guard
   const closedTasks = closedBy(saved, statements, taskPart)
-  return { ...(await committedSessionProjection(db, principal, saved.event.session_id)), ...(await sessionApproval(db, actor, saved.event.session_id, options)), receipt: receiptResponse(saved.event, saved.replayed), created: !saved.replayed, ...(task ? { task: { id: task, closed: false, waiting: closedTasks.includes(task) } } : {}), ...(closedTasks.length ? { closedTasks } : {}) }
+  return { ...(await committedSessionProjection(db, principal, saved.event.session_id)), ...(await sessionApproval(db, actor, saved.event.session_id, options)), receipt: receiptResponse(saved.event, saved.replayed), created: !saved.replayed, ...(task ? { task: { id: task, closed: false, waiting: closedTasks.includes(task), ...(namedTaskWasClosed(saved, statements, taskPart, task) ? { ordinary: true } : {}) } } : {}), ...(closedTasks.length ? { closedTasks } : {}) }
 }
 export async function patchInventoryCheckObservation(db: D1Compat, principal: InventoryCheckPrincipal, id: string, productId: number, input: unknown) {
   const body = object(input), actor = await currentInventoryCheckActor(db, principal, true); await schemaReady(db)
