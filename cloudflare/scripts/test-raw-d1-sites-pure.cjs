@@ -13,7 +13,7 @@ const SRC = path.join(ROOT, 'cloudflare', 'src')
 
 // file (under cloudflare/src) -> number of raw sites at 6.0.1039
 const ALLOWED = {
-  'lib/backup.ts': 12, // backup and restore run against the binding directly, outside any request budget
+  'lib/backup.ts': 13, // backup and restore run against the binding directly, outside any request budget; the 13th is the restore-time account organisation step, which runs through executeRawRestoreStockTransaction like the permission-extras step above it
   'lib/maintenance.ts': 7, // the maintenance fence is read before the metered wrapper exists
   'lib/productWrites.ts': 7, // product write batches built on the binding
   'lib/readBudgetCount.ts': 2, // the governor's own flush and zone read: they report their meta rows to the counter themselves, so they must not count through the wrapper
