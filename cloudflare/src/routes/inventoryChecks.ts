@@ -481,7 +481,7 @@ app.post('/sessions/:id/approve', async c => {
   if (!result.replayed) await announceCount(c.env, c.get('user'), { kind: 'approved', sessionId: result.item.id })
   return c.json(result)
 })
-app.get('/sessions/:id/units', async c => c.json({ units: await readInventoryCheckSessionUnits(getDb(c.env), await principal(c), c.req.param('id'), getInventoryCheckTaskLimits(c.env).maxProducts) }))
+app.get('/sessions/:id/units', async c => c.json({ units: await readInventoryCheckSessionUnits(getDb(c.env), await principal(c), c.req.param('id'), getInventoryCheckTaskLimits(c.env).maxProducts, c.req.query('all') === '1') }))
 // Approve, reject or close a submitted count (ic_fix_stock). Approving repeats with the same requestId until it answers done: true (one request applies the plan's lines per request).
 // Closing ends an approval that cannot be finished: no stock moves, the lines applied stay applied, the rest are recorded as not applied.
 app.post('/sessions/:id/approval', async c => {

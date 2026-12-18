@@ -30,11 +30,11 @@ export function approveReview(t: Translator, task: Pick<InventoryCheckTask, 'tit
 }
 
 /** One counted product (or received date) as the approver sees it. `stock` is absent for a viewer without the stock field. */
-export type CountFigure = { name: string; counted: number; stock?: number | null; differs: boolean; superseded?: boolean }
+export type CountFigure = { name: string; counted: number; stock?: number | null; differs: boolean; moved?: boolean; superseded?: boolean }
 
-/** A task's counted units (the details' `counted_units`): one figure per product, or per received date. */
+/** One counted unit of a task (the details' `counted_units`) or of a count (`/units?all=1`): `stock` is the stock NOW, `differs` is counted against it, `moved` marks stock that changed since the count. */
 export function figuresFromUnits(t: Translator, units: readonly (InventoryCheckStockDifference & { differs: boolean })[]): CountFigure[] {
-  return units.map(unit => ({ name: unitLabel(t, unit), counted: unit.counted, stock: unit.stock_now, differs: unit.differs }))
+  return units.map(unit => ({ name: unitLabel(t, unit), counted: unit.counted, stock: unit.stock_now, differs: unit.differs, moved: unit.moved_since_count !== false }))
 }
 
 /** A task's counted figures for a viewer without the stock field: the counted figure only. */
@@ -42,12 +42,13 @@ export function figuresFromCounted(t: Translator, figures: readonly { product_id
   return figures.map(figure => ({ name: unitLabel(t, figure as InventoryCheckStockDifference), counted: figure.counted, stock: null, differs: false }))
 }
 
-/** A count's items (`GET /sessions/:id`): every counted product with the stock at the count; `withStock` false leaves the stock out. */
-export function figuresFromItems(items: readonly InventoryCheckSessionItem[], withStock: boolean): CountFigure[] {
-  return items.filter(item => item.state !== 'unstarted' && typeof item.counted_quantity === 'number').map(item => {
-    const baseline = withStock && typeof item.baseline_quantity === 'number' ? item.baseline_quantity : null
-    return { name: item.current_product_name || item.product_snapshot?.name || String(item.product_id), counted: item.counted_quantity as number, stock: baseline, differs: withStock && item.state === 'issue', superseded: item.superseded === true }
-  })
+/**
+ * A count's items (`GET /sessions/:id`) as figures with the counted figure only: for a viewer without the stock field (no stock, no difference), and for the lines a newer count replaced
+ * (`/units` leaves those out, so the dialog still names them and says a newer count exists).
+ */
+export function figuresFromItems(items: readonly InventoryCheckSessionItem[], onlySuperseded = false): CountFigure[] {
+  return items.filter(item => item.state !== 'unstarted' && typeof item.counted_quantity === 'number' && (!onlySuperseded || item.superseded === true)).map(item => (
+    { name: item.current_product_name || item.product_snapshot?.name || String(item.product_id), counted: item.counted_quantity as number, stock: null, differs: false, superseded: item.superseded === true }))
 }
 
 /**
@@ -55,18 +56,21 @@ export function figuresFromItems(items: readonly InventoryCheckSessionItem[], wi
  * The shared dialog scrolls, so no line is left out. `head` is the title, name line, note and button of the task or count.
  */
 export function approveFiguresReview(t: Translator, head: Pick<TaskReview, 'title' | 'message' | 'note' | 'confirmLabel'>, figures: readonly CountFigure[], branchName: string | null, withStock: boolean): TaskReview {
-  const ordered = [...figures.filter(figure => figure.differs), ...figures.filter(figure => !figure.differs)]
-  const differing = figures.filter(figure => figure.differs).length
+  const settable = (figure: CountFigure) => figure.differs && !figure.moved
+  const ordered = [...figures.filter(settable), ...figures.filter(figure => !settable(figure))]
+  const differing = figures.filter(settable).length
   const summary = withStock
     ? label(t, 'inventory_check_figures_summary', '{counted} counted · {differ} differ').replace('{counted}', String(figures.length)).replace('{differ}', String(differing))
     : label(t, 'inventory_check_figures_summary_plain', '{counted} counted').replace('{counted}', String(figures.length))
   const line = (figure: CountFigure) => {
     const text = figure.stock === null || figure.stock === undefined
       ? label(t, 'inventory_check_figures_counted', 'Counted {counted}').replace('{counted}', String(figure.counted))
-      : label(t, 'inventory_check_figures_line', 'Counted {counted} · Stock {stock}').replace('{counted}', String(figure.counted)).replace('{stock}', String(figure.stock))
-    return { label: figure.name, value: figure.superseded ? `${text} · ${label(t, 'inventory_check_figures_newer', 'A newer count exists')}` : text }
+      : label(t, 'inventory_check_figures_line', 'Counted {counted} · Now {stock}').replace('{counted}', String(figure.counted)).replace('{stock}', String(figure.stock))
+    const mark = figure.superseded ? label(t, 'inventory_check_figures_newer', 'A newer count exists') : figure.moved && figure.differs ? label(t, 'inventory_check_task_line_moved', 'Stock changed: count again') : ''
+    return { label: figure.name, value: mark ? `${text} · ${mark}` : text }
   }
-  return { ...head, items: [{ label: summary, value: '' }, ...ordered.map(line)] }
+  const branch = branchName ? [{ label: label(t, 'branch', 'Branch'), value: branchName }] : []
+  return { ...head, items: [{ label: summary, value: '' }, ...branch, ...ordered.map(line)] }
 }
 
 /**

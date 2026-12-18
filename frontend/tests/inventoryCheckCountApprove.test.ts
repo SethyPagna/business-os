@@ -13,39 +13,47 @@ const head = { title: 'Approve this count?', message: '10/12/2026 · Main', note
 const item = (product_id: number, name: string, counted: number | null, baseline: number | null, state: 'done' | 'issue' | 'unstarted', superseded = false) =>
   ({ product_id, counted_quantity: counted, baseline_quantity: baseline, state, superseded, product_snapshot: { id: product_id, name } }) as unknown as InventoryCheckSessionItem
 
-{ // a count: differing lines first, then matching ones; every line is listed, none is cut
-  const many = Array.from({ length: 40 }, (_, index) => item(index + 1, `P${index + 1}`, 5, 5, 'done'))
-  many.push(item(99, 'Odd', 2, 9, 'issue'))
-  const review = approveFiguresReview(t, head, figuresFromItems(many, true), 'Main', true)
-  assert.equal(review.items.length, 1 + 41, 'a summary row and every counted line')
+const unitOf = (over: Partial<InventoryCheckStockDifference> & { differs: boolean }) => ({ product_id: 1, name: 'Soap', scope: 'lot', batch_id: 5, received_at: '2026-11-01', counted: 4, stock_now: 6, seen: 6, counted_at: null, moved_since_count: false, ...over }) as InventoryCheckStockDifference & { differs: boolean }
+
+{ // a count (units read with all=1): differing lines first, then matching ones; every line is listed, none is cut; stock is the stock NOW
+  const many = Array.from({ length: 40 }, (_, index) => unitOf({ product_id: index + 1, name: `P${index + 1}`, scope: 'branch', batch_id: null, received_at: null, counted: 5, stock_now: 5, differs: false }))
+  many.push(unitOf({ product_id: 99, name: 'Odd', scope: 'branch', batch_id: null, received_at: null, counted: 2, stock_now: 9, differs: true }))
+  const review = approveFiguresReview(t, head, figuresFromUnits(t, many), 'Main', true)
+  assert.equal(review.items.length, 1 + 1 + 41, 'a summary row, the branch row and every counted line')
   assert.equal(review.items[0].label, '41 counted · 1 differ')
-  assert.deepEqual(review.items[1], { label: 'Odd', value: 'Counted 2 · Stock 9' }, 'the differing line comes first')
-  assert.deepEqual(review.items[2], { label: 'P1', value: 'Counted 5 · Stock 5' })
+  assert.deepEqual(review.items[1], { label: 'Branch', value: 'Main' }, 'the branch row is there')
+  assert.deepEqual(review.items[2], { label: 'Odd · Branch total', value: 'Counted 2 · Now 9' }, 'the differing line comes first, against the stock now')
+  assert.deepEqual(review.items[3], { label: 'P1 · Branch total', value: 'Counted 5 · Now 5' })
   assert.ok(!review.items.some(row => /more/.test(String(row.label))), 'no "and N more" row')
 }
-{ // an uncounted line is not a counted line; a replaced line says so; without the stock field only the counted figure shows
-  const review = approveFiguresReview(t, head, figuresFromItems([item(1, 'A', 3, 3, 'done', true), item(2, 'B', null, null, 'unstarted')], true), 'Main', true)
-  assert.equal(review.items.length, 2)
-  assert.equal(review.items[1].value, 'Counted 3 · Stock 3 · A newer count exists')
-  const blind = approveFiguresReview(t, head, figuresFromItems([item(1, 'A', 3, 8, 'issue')], false), 'Main', false)
+{ // a line whose stock moved since the count carries the mark and is not in the differ total (the second step will not set it)
+  const review = approveFiguresReview(t, head, figuresFromUnits(t, [unitOf({ differs: true, moved_since_count: true }), unitOf({ product_id: 2, name: 'Cream', scope: 'branch', batch_id: null, received_at: null, differs: true })]), 'Main', true)
+  assert.equal(review.items[0].label, '2 counted · 1 differ', 'the summary agrees with what the second step will offer')
+  assert.equal(review.items[2].value, 'Counted 4 · Now 6', 'the settable line first')
+  assert.equal(review.items[3].value, 'Counted 4 · Now 6 · Stock changed: count again', 'the moved line carries the mark')
+}
+{ // a replaced line says so; without the stock field only the counted figure shows and nothing says "differ"
+  const replaced = approveFiguresReview(t, head, figuresFromItems([item(1, 'A', 3, 3, 'done', true), item(2, 'B', null, null, 'unstarted'), item(3, 'C', 4, 4, 'done', false)], true), 'Main', false)
+  assert.equal(replaced.items.length, 3, 'summary, branch and the one replaced line')
+  assert.equal(replaced.items[2].value, 'Counted 3 · A newer count exists')
+  const blind = approveFiguresReview(t, head, figuresFromItems([item(1, 'A', 3, 8, 'issue')]), 'Main', false)
   assert.equal(blind.items[0].label, '1 counted', 'no "differ" figure without the stock field')
-  assert.equal(blind.items[1].value, 'Counted 3', 'no stock figure without the stock field')
+  assert.equal(blind.items[2].value, 'Counted 3', 'no stock figure without the stock field')
 }
 { // a task: units become lines, lots carry their received date
-  const unit = (over: Partial<InventoryCheckStockDifference> & { differs: boolean }) => ({ product_id: 1, name: 'Soap', scope: 'lot', batch_id: 5, received_at: '2026-11-01', counted: 4, stock_now: 6, seen: 6, counted_at: null, moved_since_count: false, ...over }) as InventoryCheckStockDifference & { differs: boolean }
-  const figures = figuresFromUnits(t, [unit({ differs: false, counted: 6 }), unit({ differs: true })])
+  const figures = figuresFromUnits(t, [unitOf({ differs: false, counted: 6 }), unitOf({ differs: true })])
   assert.equal(figures.length, 2)
   assert.match(figures[0].name, /^Soap · /)
   const review = approveFiguresReview(t, head, figures, 'Main', true)
   assert.equal(review.items[0].label, '2 counted · 1 differ')
-  assert.equal(review.items[1].value, 'Counted 4 · Stock 6', 'the differing unit is first')
+  assert.equal(review.items[2].value, 'Counted 4 · Now 6', 'the differing unit is first')
 }
 
 { // a task approver without the stock field: counted figures only, no summary of differences, no stock
   const figures = figuresFromCounted(t, [{ product_id: 1, name: 'Soap', scope: 'lot', received_at: '2026-11-01', counted: 4 }, { product_id: 2, name: 'Cream', scope: 'branch', counted: 0 }])
   const review = approveFiguresReview(t, head, figures, 'Main', false)
   assert.equal(review.items[0].label, '2 counted')
-  assert.deepEqual(review.items.slice(1).map(row => row.value), ['Counted 4', 'Counted 0'])
+  assert.deepEqual(review.items.slice(1).map(row => row.value), ['Main', 'Counted 4', 'Counted 0'])
   assert.ok(!JSON.stringify(review).includes('Stock'))
 }
 

@@ -383,11 +383,12 @@ export async function getInventoryCheckSession(db: D1Compat, principal: Inventor
   return { item: await projectSession(db, actor, session), items: items.map(item => ({ ...projectObservation(actor, item, ownSession, byId.get(item.product_id)), ...(linesOf.has(item.product_id) ? { lot_lines: linesOf.get(item.product_id) } : {}) })), ...approval, ...(review ? { review } : {}) }
 }
 /** The units of one submitted count for the Set that follows its approval: the products still at this count's figure (no newer count) whose figure differs from stock now. Null for a viewer who does not see stock. */
-export async function readInventoryCheckSessionUnits(db: D1Compat, principal: InventoryCheckPrincipal, id: string, limit: number): Promise<StockUnit[] | null> {
+export async function readInventoryCheckSessionUnits(db: D1Compat, principal: InventoryCheckPrincipal, id: string, limit: number, all = false): Promise<StockUnit[] | null> {
   const actor = await currentInventoryCheckActor(db, principal); await schemaReady(db)
   const session = await sessionRow(db, actor, id)
   if (!getInventoryCheckAccess(actor).fields.stock) return null
-  return (await readSessionCountedUnits(db, { organization: session.organization_id, id, limit })).filter((unit) => unit.differs)
+  const units = await readSessionCountedUnits(db, { organization: session.organization_id, id, limit })
+  return all ? units : units.filter((unit) => unit.differs)
 }
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/
 function businessDay(value: unknown): string | null {

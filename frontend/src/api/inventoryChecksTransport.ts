@@ -365,6 +365,11 @@ export function readInventoryCheckSessionUnits(sessionId: string, signal?: Abort
   return apiFetch('GET', `${sessionPath(sessionId)}/units`, undefined, undefined, { signal })
 }
 
+/** Every line of one count that is still its product's newest count, matching or not, each with `differs` and `moved_since_count` against the stock now; null without the stock field. */
+export function readInventoryCheckSessionUnitsAll(sessionId: string, signal?: AbortSignal): Promise<{ units: Array<InventoryCheckStockDifference & { differs: boolean }> | null }> {
+  return apiFetch('GET', `${sessionPath(sessionId)}/units?all=1`, undefined, undefined, { signal })
+}
+
 /** Close a task by hand: the existing close, with the task's own revision from the board. It needs no selected session. */
 export function closeInventoryCheckTask(scope: InventoryCheckWriteScope, taskId: string, expectedRevision: number, requestId: string): Promise<{ item: InventoryCheckSession; receipt: InventoryCheckReceipt }> {
   return write(scope, sessionPath(taskId), 'PATCH', { action: 'close', expectedRevision, requestId })

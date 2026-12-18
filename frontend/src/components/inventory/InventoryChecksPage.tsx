@@ -50,7 +50,7 @@ import { finiteQuantity, parseCount } from './InventoryCheckCountEditor.tsx'
 import { fixStockOpening, fixStockRequestId, type FixStockOpening } from './inventoryCheckFixStock.ts'
 import { countTextFromLots, incompleteLotAnswers, lotSubmissionLine, lotTotals, rowSetPlan, splitSubmission, staleLotFigures, stockedDatesOf, uncountedDates, type SubmissionLotLine } from './inventoryCheckLots.ts'
 import { adjustStock } from '../../api/inventoryWriteTransport.ts'
-import { readInventoryCheckSessionUnits, readInventoryCheckTaskDetails } from '../../api/inventoryChecksTransport.ts'
+import { readInventoryCheckSessionUnits, readInventoryCheckSessionUnitsAll, readInventoryCheckTaskDetails } from '../../api/inventoryChecksTransport.ts'
 import { approveThenOfferSet, approveThenOfferSubject } from './inventoryCheckTaskApproveFlow.ts'
 import { approveFiguresReview, approveReview, figuresFromCounted, figuresFromItems, figuresFromUnits } from './inventoryCheckTaskApproval.ts'
 import { stockConflictFigures, type StockWriteAnswer } from './stockAnswerPatch.ts'
@@ -1360,7 +1360,10 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
       review: async () => {
         const head = { title: tr('inventory_check_count_approve_review_title', 'Approve this count?'), message: sessionDisplayName(target, branchName), note: tr('inventory_check_count_approve_note', 'Approving does not change stock.'), confirmLabel: tr('inventory_check_task_approve', 'Approve') }
         const read = await readInventoryCheckSession(target.id).catch(() => null)
-        return approveFiguresReview(t, head, figuresFromItems(read?.items ?? items, withStock), branchName, withStock)
+        const lines = read?.items ?? items
+        const units = withStock ? (await readInventoryCheckSessionUnitsAll(target.id).catch(() => null))?.units ?? null : null
+        const figures = units ? [...figuresFromUnits(t, units), ...figuresFromItems(lines, true)] : figuresFromItems(lines)
+        return approveFiguresReview(t, head, figures, branchName, !!units)
       },
       approve: review => tasks.approveCount(target.id, review),
       read: async () => ({ differences: (await readInventoryCheckSessionUnits(target.id)).units, branchId: target.branch_id }),
