@@ -67,13 +67,35 @@ async function run() {
     assertDenied(await sale(f.route, { ...h.request('ownerless'), ...(created_at ? { created_at } : {}) }), 'offline_owner_required', empty, f)
   }
   for (const bad of [
-    { ...owner(), actor_id: 72 }, { ...owner(), organization_id: null }, { ...owner(), organization_id: 3 },
+    { ...owner(), actor_id: 72 }, { ...owner(), organization_id: 3 },
     { ...owner(), authority: 'https://other.example.test' }, { ...owner(), runtime: 'legacy' },
     { ...owner(), version: 2 }, { ...owner(), actor_id: '71' }, { ...owner(), actor_id: 0 },
     { ...owner(), organization_id: '2' }, { ...owner(), authority: authority + '/' },
     { ...owner(), authority: 'https://user@shop.example.test' }, {}, [],
   ]) assertDenied(await sale(f.route, { ...body('wrong-owner'), offline_owner: bad }), 'offline_owner_mismatch', empty, f)
   console.log('PASS ownerless historical/online and malformed/mismatched owner denied before writes')
+
+  // A page opened before the account had an organisation froze its sale with organisation none; the account has organisation 2 now.
+  // That body is accepted once (stamped with the live owner); the other directions stay refused.
+  const stale = h.fixture()
+  const staleEmpty = h.creationState(stale.raw)
+  const storedNone = { ...owner(), organization_id: null }
+  const staleCreated = await sale(stale.route, { ...h.request('stored-none'), offline_owner: storedNone })
+  assertAck(staleCreated, 'stored-none', owner())
+  const staleState = h.creationState(stale.raw)
+  assert.equal(staleState.sales, staleEmpty.sales + 1, 'recorded once')
+  const staleRetry = await sale(stale.route, { ...h.request('stored-none'), offline_owner: storedNone })
+  assertAck(staleRetry, 'stored-none', owner())
+  assert.equal(staleRetry.body.duplicate, true)
+  assert.deepEqual(h.creationState(stale.raw), staleState, 'the retry is the duplicate, not a second sale')
+  const noOrgFixture = h.fixture()
+  const noOrgEmpty = h.creationState(noOrgFixture.raw)
+  h.setUser({ ...userA, organization_id: null })
+  assertDenied(await sale(noOrgFixture.route, body('stored-org-live-none')), 'offline_owner_mismatch', noOrgEmpty, noOrgFixture)
+  h.setUser(userA)
+  const otherOrgFixture = h.fixture()
+  assertDenied(await sale(otherOrgFixture.route, { ...body('stored-3'), offline_owner: { ...owner(), organization_id: 3 } }), 'offline_owner_mismatch', h.creationState(otherOrgFixture.raw), otherOrgFixture)
+  console.log('PASS stored none accepted once for the account that has an organisation now; set-to-none and another organisation refused')
 
   const preflight = await call(f.route, '/api/sync/owner', undefined, 'GET')
   assert.equal(preflight.status, 200)
