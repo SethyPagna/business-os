@@ -528,6 +528,7 @@ async function commit(db: D1Compat, principal: InventoryCheckPrincipal, actor: A
     if (text.includes('inventory_check_task_products_only')) fail(400, 'inventory_check_task_products_only')
     if (text.includes('inventory_check_task_incomplete')) fail(409, 'inventory_check_task_incomplete')
     if (text.includes('inventory_check_task_counts_changed')) fail(409, 'inventory_check_task_counts_changed')
+    if (text.includes('inventory_check_count_changed')) fail(409, 'inventory_check_count_changed')
     if (text.includes('inventory_check_task_waiting')) fail(409, 'inventory_check_task_waiting')
     if (text.includes('inventory_check_task_not_found')) fail(404, 'inventory_check_task_not_found')
     if (text.includes('inventory_check_task_closed')) fail(409, 'inventory_check_task_closed')
@@ -1415,16 +1416,20 @@ export async function approveInventoryCheckCount(db: D1Compat, principal: Invent
   const body = object(input), actor = await currentInventoryCheckActor(db, principal); await schemaReady(db)
   if (!canApproveInventoryCountTasks(actor)) fail(403, 'inventory_check_approve_required')
   const key = requestId(body.requestId), hash = await inventoryCheckDigest(JSON.stringify({ action: 'approve-count', session: sessionId }))
+  // The revision the dialog opened with. Present and different from the stored one: the count changed since the approver looked, so nothing is written (409). Absent: approved as before.
+  const expectedRevision = body.expectedRevision === undefined || body.expectedRevision === null ? null : Number.isInteger(body.expectedRevision) && (body.expectedRevision as number) >= 0 ? body.expectedRevision as number : fail(400, 'inventory_check_invalid_request')
   const existing = await receipt(db, actor, key, hash)
   if (existing) return { item: { id: sessionId, branch_id: (await sessionRow(db, actor, sessionId)).branch_id }, receipt: receiptResponse(existing, true), approved: true as const, replayed: true }
   const session = await sessionRow(db, actor, sessionId)
   const kind = membershipOf(session)
   if (session.status !== 'closed' || session.approval_state !== 'waiting' || [TASK_MEMBERSHIP, PICKUP_MEMBERSHIP].includes(kind)) fail(409, 'inventory_check_count_not_waiting')
+  if (expectedRevision !== null && expectedRevision !== session.revision) fail(409, 'inventory_check_count_changed')
   if (!await mayApproveNow(db, actor, () => session.created_by === actor.id)) fail(403, 'inventory_check_self_approval')
   const task = parse(session.scope_json).task
   const now = new Date().toISOString(), name = actorSnapshot(actor)
-  const params = { id: sessionId, org: actor.organization_id, task: typeof task === 'string' ? task : null, actorId: actor.id, actorName: name, key, hash, now, rev: session.revision }
+  const params = { id: sessionId, org: actor.organization_id, task: typeof task === 'string' ? task : null, actorId: actor.id, actorName: name, key, hash, now, rev: session.revision, expected: expectedRevision }
   const statements: Statement[] = [
+    guard(`@expected IS NULL OR EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@id AND organization_id IS @org AND revision=@expected)`, 'inventory_check_count_changed', params),
     guard(`EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@id AND organization_id IS @org AND status='closed' AND approval_state='waiting' AND revision=@rev)`, 'inventory_check_count_not_waiting', params),
     guard(`NOT EXISTS(SELECT 1 FROM inventory_check_sessions t WHERE t.id=@task AND t.organization_id IS @org AND t.status='open')`, 'inventory_check_task_open', params),
     { sql: `UPDATE inventory_check_sessions SET approval_state='approved',approved_by=@actorId,approved_by_name=@actorName,approved_at=@now,revision=revision+1,updated_at=@now

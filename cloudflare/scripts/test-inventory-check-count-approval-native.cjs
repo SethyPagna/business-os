@@ -173,6 +173,34 @@ async function approveWhatYouSaw() {
   assert.equal((await ic(w, 'admin', 'POST', `/tasks/${third}/approve`, { requestId: w.rid('apt') })).status, 200)
 }
 
+/** The dialog opened on revision N; the count was taken back, changed and closed again: approving N is refused and writes nothing, approving the new revision goes through once. */
+async function approveWhatYouSawCount() {
+  const calls = [], hook = Symbol.for('business-os.review-alert.v1'), had = globalThis[hook]
+  globalThis[hook] = { announce: async (_env, event) => { calls.push(event.kind) } }
+  try {
+    const w = world()
+    const open = await ic(w, 'emp1', 'POST', '/sessions', { branchId: BRANCH, requestId: w.rid('s'), productIds: [107], scope: { membership: 'visible_page' } }); assert.equal(open.status, 201, JSON.stringify(open.json))
+    const id = open.json.item.id
+    assert.equal((await ic(w, 'emp1', 'PATCH', `/sessions/${id}/items/107`, { expectedRevision: 0, expectedSessionRevision: 0, requestId: w.rid('o'), state: 'done', counted_quantity: 10 })).status, 200)
+    assert.equal((await ic(w, 'emp1', 'PATCH', `/sessions/${id}`, { expectedRevision: 0, requestId: w.rid('c'), action: 'close' })).status, 200)
+    const opened = (await ic(w, 'admin', 'GET', `/sessions/${id}`)).json.item.revision
+    assert.equal(opened, row(w, id).revision, 'the detail read carries the revision the dialog opens with')
+    assert.equal((await ic(w, 'emp1', 'PATCH', `/sessions/${id}`, { expectedRevision: opened, requestId: w.rid('r'), action: 'resume' })).status, 200)
+    const item = w.row('SELECT revision FROM inventory_check_items WHERE session_id=? AND product_id=107', id)
+    assert.equal((await ic(w, 'emp1', 'PATCH', `/sessions/${id}/items/107`, { expectedRevision: item.revision, expectedSessionRevision: row(w, id).revision, requestId: w.rid('o'), state: 'issue', counted_quantity: 8, reason: 'Short' })).status, 200)
+    assert.equal((await ic(w, 'emp1', 'PATCH', `/sessions/${id}`, { expectedRevision: row(w, id).revision, requestId: w.rid('c'), action: 'close' })).status, 200)
+    const now = row(w, id).revision; assert.ok(now > opened)
+    const events = () => w.row('SELECT COUNT(*) AS n FROM inventory_check_events WHERE session_id=?', id).n
+    const before = events(); calls.length = 0
+    const stale = await ic(w, 'admin', 'POST', `/sessions/${id}/approve`, { requestId: w.rid('apc'), expectedRevision: opened })
+    assert.deepEqual([stale.status, stale.json.code], [409, 'inventory_check_count_changed'])
+    assert.equal(row(w, id).approval_state, 'waiting'); assert.equal(events(), before, 'no audit row'); assert.deepEqual(calls, [], 'no alert')
+    const bad = await ic(w, 'admin', 'POST', `/sessions/${id}/approve`, { requestId: w.rid('apc'), expectedRevision: 'x' }); assert.equal(bad.status, 400)
+    const fresh = await ic(w, 'admin', 'POST', `/sessions/${id}/approve`, { requestId: w.rid('apc'), expectedRevision: now }); assert.equal(fresh.status, 200, JSON.stringify(fresh.json))
+    assert.equal(row(w, id).approval_state, 'approved'); assert.equal(events(), before + 1); assert.deepEqual(calls, ['approved'])
+  } finally { if (had) globalThis[hook] = had; else delete globalThis[hook] }
+}
+
 async function mixedRefused() {
   const w = world()
   const task = await issue(w, [100, 101]); await pickup(w, 'emp1', task)
@@ -358,7 +386,7 @@ async function approverFigures() {
 }
 
 async function main() {
-  for (const [name, run] of Object.entries({ bornWaiting, countApprove, versionMoves, approverFigures, taskSubmissions, approveWhatYouSaw, mixedRefused, units, queue, alerts, cost, costWithAlert })) await check(name, run)
+  for (const [name, run] of Object.entries({ bornWaiting, countApprove, versionMoves, approverFigures, taskSubmissions, approveWhatYouSaw, approveWhatYouSawCount, mixedRefused, units, queue, alerts, cost, costWithAlert })) await check(name, run)
   if (failures.length) { console.log(`\n${failures.length} FAILED: ${failures.join(', ')}`); process.exit(1) }
   console.log('\nall scenarios passed')
 }

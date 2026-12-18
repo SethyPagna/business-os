@@ -179,8 +179,8 @@ export function useInventoryCheckTasks(args: Args) {
     return outcome
   }
   /** Approve a submitted count that waits: the same one-write review, no board read (a count is not on the board). */
-  function approveCount(sessionId: string, review: TaskReview): Promise<TaskOutcome> {
-    return perform(`approve-count:${sessionId}`, review, undefined, attempt => approveInventoryCheckCount(args.writeScope, sessionId, attempt.requestId))
+  function approveCount(sessionId: string, review: TaskReview, expectedRevision?: number | null): Promise<TaskOutcome> {
+    return perform(`approve-count:${sessionId}`, review, undefined, attempt => approveInventoryCheckCount(args.writeScope, sessionId, attempt.requestId, expectedRevision))
   }
   async function approve(task: InventoryCheckTask, review: TaskReview, seenAt?: string | null): Promise<TaskOutcome> {
     const outcome = await perform(`approve:${task.id}`, review, undefined, attempt => approveInventoryCheckTask(args.writeScope, task.id, attempt.requestId, seenAt))

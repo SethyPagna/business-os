@@ -356,8 +356,8 @@ export function approveInventoryCheckTask(scope: InventoryCheckWriteScope, taskI
 }
 
 /** Approve a submitted count that waits (no task, or its task is no longer open): no stock moves. */
-export function approveInventoryCheckCount(scope: InventoryCheckWriteScope, sessionId: string, requestId: string): Promise<{ item: { id: string; branch_id: number }; approved: true; replayed?: boolean }> {
-  return write(scope, `${sessionPath(sessionId)}/approve`, 'POST', { requestId })
+export function approveInventoryCheckCount(scope: InventoryCheckWriteScope, sessionId: string, requestId: string, expectedRevision?: number | null): Promise<{ item: { id: string; branch_id: number }; approved: true; replayed?: boolean }> {
+  return write(scope, `${sessionPath(sessionId)}/approve`, 'POST', typeof expectedRevision === 'number' ? { requestId, expectedRevision } : { requestId })
 }
 
 /** The lines of one approved count that are still its product's newest count and differ from the stock now; null without the stock field. */

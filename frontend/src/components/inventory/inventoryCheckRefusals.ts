@@ -65,6 +65,7 @@ export const REFUSAL_MESSAGES: Record<string, { key: string; fallback: string }>
   inventory_check_task_waiting: { key: 'inventory_check_error_task_waiting', fallback: 'This task is waiting for approval. Only an approver can close it.' },
   inventory_check_task_counts_changed: { key: 'inventory_check_error_task_counts_changed', fallback: 'A count of this task changed after you opened it. Check the new figures and approve again.' },
   inventory_check_task_not_waiting: { key: 'inventory_check_error_task_not_waiting', fallback: 'This task is not waiting for approval. Reload and try again.' },
+  inventory_check_count_changed: { key: 'inventory_check_error_count_changed', fallback: 'This count changed after you opened it. Check the new figures.' },
   inventory_check_count_not_waiting: { key: 'inventory_check_error_count_not_waiting', fallback: 'This count is not waiting for approval. Reload and try again.' },
   inventory_check_task_open: { key: 'inventory_check_error_task_open', fallback: 'This count belongs to an open task. Approve the task instead.' },
   inventory_check_task_products_only: { key: 'inventory_check_error_task_products_only', fallback: 'A task count may hold only that task\'s products.' },

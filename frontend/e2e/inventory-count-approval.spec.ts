@@ -27,6 +27,11 @@ class World {
   state: 'waiting' | 'approved' = 'waiting'
   /** What the count of product 12 says: 3 differs from the stock of 8, 8 matches it. */
   counted12 = 3
+  /** The count's revision as the detail read sends it; the approve body must carry it (expectedRevision). */
+  revision = 1
+  /** One approval is answered "the count changed": the count moves to revision 2 with product 12 counted 5. */
+  changeOnFirstApprove = false
+  approveBodies: Array<Record<string, any>> = []
   /** The stock of product 12: a Set after the approval moves it to the counted figure. */
   stock12 = STOCK
 
@@ -43,7 +48,7 @@ class World {
   }
   review() { return { state: this.state, waiting_at: NOW, approved_at: this.state === 'approved' ? NOW : null, can_approve: this.state === 'waiting' } }
   session(id = 'sub-1') {
-    return { id, branch_id: 1, created_by: 7, title: '', status: 'closed', revision: 1, started_at: NOW, updated_at: NOW, closed_at: NOW, scope: { membership: 'submission' }, branch_name: 'Main shop', creator_name: 'sok',
+    return { id, branch_id: 1, created_by: 7, title: '', status: 'closed', revision: this.revision, started_at: NOW, updated_at: NOW, closed_at: NOW, scope: { membership: 'submission' }, branch_name: 'Main shop', creator_name: 'sok',
       progress: { total: 2, done: this.counted12 === STOCK ? 2 : 1, issue: this.counted12 === STOCK ? 0 : 1, unstarted: 0 }, review: this.review(), can_edit: false }
   }
   items() {
@@ -70,6 +75,12 @@ async function attach(page: Page, world: World, approver: boolean): Promise<void
       return route.fulfill({ json: { item: world.session(), receipt: { id: 'r-sub' }, created: true } })
     }
     if (method === 'POST' && path === '/sessions/sub-1/approve') {
+      const body = request.postDataJSON() as Record<string, any>
+      world.approveBodies.push(body)
+      if (world.changeOnFirstApprove && body.expectedRevision === 1) {
+        world.changeOnFirstApprove = false; world.revision = 2; world.counted12 = 5
+        return route.fulfill({ status: 409, json: refusal('inventory_check_count_changed') })
+      }
       world.approves.push(path); world.state = 'approved'
       return route.fulfill({ json: { item: { id: 'sub-1', branch_id: 1 }, receipt: { id: 'r-ap' }, approved: true } })
     }
@@ -178,6 +189,25 @@ test.describe('Count approval', () => {
     await confirm(page, EN.inventory_check_set)
     await expect.poll(() => world.sets.length).toBe(1)
     expect(world.sets[0]).toMatchObject({ type: 'set', productId: 12, branchId: 1, batchId: 912, quantity: 3, expectedBranchQuantity: STOCK })
+    await session.close()
+  })
+
+  test('a count that changed while the dialog was open: refused with the revision it opened on, the dialog opens again with the new figures', async ({ browser }, testInfo) => {
+    const world = new World()
+    world.changeOnFirstApprove = true
+    await employeeSubmits(browser, testInfo, world)
+    const { session, page } = await approverOpensCount(browser, testInfo, world)
+    await page.locator('[data-count-approval="waiting"]').getByRole('button', { name: EN.inventory_check_task_approve, exact: true }).click()
+    await expect(dialog(page)).toContainText('Counted 3')
+    await confirm(page, EN.inventory_check_task_approve)
+    await expect.poll(() => world.approveBodies.length).toBe(1)
+    expect(world.approveBodies[0]).toMatchObject({ expectedRevision: 1 })
+    await expect(dialog(page).getByText(EN.inventory_check_count_approve_review_title)).toBeVisible()
+    await expect(dialog(page)).toContainText('Counted 5')
+    expect(world.approves, 'the refused approval wrote nothing').toHaveLength(0)
+    await confirm(page, EN.inventory_check_task_approve)
+    await expect.poll(() => world.approves.length).toBe(1)
+    expect(world.approveBodies[1]).toMatchObject({ expectedRevision: 2 })
     await session.close()
   })
 
