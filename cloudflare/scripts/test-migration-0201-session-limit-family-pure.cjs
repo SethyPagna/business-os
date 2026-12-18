@@ -132,6 +132,7 @@ const guard = load('lib/currentPasswordGuard.ts', { './rateLimit': rateLimit, '.
 const usersRoute = load('routes/users.ts', {
   '../lib/roleDefaults': load('lib/roleDefaults.ts'),
   hono: require('hono'),
+  '../lib/offlineSaleOwnership': load('lib/offlineSaleOwnership.ts'),
   '../lib/passwordHash': passwordHashStub,
   '../lib/failedSignInCost': failedSignInCostStub,
   '../lib/requestBodyGuard': credentialGuardPassThrough,
@@ -157,6 +158,7 @@ const usersRoute = load('routes/users.ts', {
 const authRoute = load('routes/auth.ts', {
   '../lib/readSwitches': { readDataEpoch: async () => null, epochTag: async () => null }, // 6.0.1048: /bootstrap announces the data epoch
   hono: require('hono'),
+  '../lib/offlineSaleOwnership': load('lib/offlineSaleOwnership.ts'),
   '../lib/passwordHash': passwordHashStub,
   '../lib/failedSignInCost': failedSignInCostStub,
   '../lib/requestBodyGuard': credentialGuardPassThrough,

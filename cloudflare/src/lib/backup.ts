@@ -383,6 +383,22 @@ async function materializeRestoredPermissionExtras(env: Env, restoreToken: strin
   return statements.length
 }
 
+// Migration 0336 gave every account the one organisation (and its default group). A backup taken before it holds those accounts with none, and the migration
+// never reruns, so the restore applies the same two guarded statements (the text of migration 0336, pinned equal by test-backup-restore-account-organization-pure)
+// right after the rows are inserted. Count rows a backup holds under no organisation are not touched here: their immutability triggers forbid the change.
+export const ACCOUNT_ORGANIZATION_MIGRATION = 336
+export const RESTORED_ACCOUNT_ORGANIZATION_SQL = [
+  `UPDATE users SET organization_id = (SELECT id FROM organizations)
+  WHERE organization_id IS NULL AND (SELECT COUNT(*) FROM organizations) = 1`,
+  `UPDATE users SET organization_group_id = (SELECT g.id FROM organization_groups g WHERE g.organization_id = (SELECT id FROM organizations) AND g.is_active = 1 ORDER BY g.is_default DESC, g.id ASC LIMIT 1)
+  WHERE organization_group_id IS NULL AND (SELECT COUNT(*) FROM organizations) = 1
+    AND EXISTS (SELECT 1 FROM organization_groups g WHERE g.organization_id = (SELECT id FROM organizations) AND g.is_active = 1)`,
+] as const
+
+async function assignRestoredAccountsOrganization(env: Env, restoreToken: string, source: string): Promise<void> {
+  await executeRawRestoreStockTransaction(env.DB, RESTORED_ACCOUNT_ORGANIZATION_SQL.map((sql) => env.DB.prepare(sql)), await restoreStockAuthority(env, restoreToken, source))
+}
+
 // Message shape sent to (and read back from) BACKUP_QUEUE. Kept minimal --
 // everything else needed to resume (which assets, which prefix, what's
 // been copied so far) lives on the manifest itself, read fresh by
@@ -2167,6 +2183,9 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
       && (backupMigrationNumber == null || backupMigrationNumber < PERMISSION_EXTRAS_MIGRATION)
       ? await materializeRestoredPermissionExtras(env, restoreToken || '', source)
       : 0
+    if (orderedTables.includes('users') && (backupMigrationNumber == null || backupMigrationNumber < ACCOUNT_ORGANIZATION_MIGRATION)) {
+      await assignRestoredAccountsOrganization(env, restoreToken || '', source)
+    }
     await onProgress?.({ phase: 'assets' })
 
     // Restore whichever asset bytes this backup actually copied (best-effort;

@@ -144,8 +144,12 @@ await check('the page opens the full page, pushes one history entry, and Back cl
   assert.match(page, /listPage=\{listPage\}/)
   const onPop = page.slice(page.indexOf('const onPopState'), page.indexOf("window.addEventListener('popstate'"))
   assert.match(onPop, /setListView\(null\)/)
-  assert.match(onPop, /window\.scrollTo\(0, top\)/, 'the visitor lands where they were')
-  assert.match(onPop, /opener\.focus/, 'focus goes back to the button that opened it')
+  assert.match(onPop, /const opener = listOpenerRef\.current/, 'the handler reads the button that opened the page')
+  assert.match(onPop, /const top = listReturnScrollRef\.current/, 'and the position the visitor had')
+  assert.match(onPop, /restoreScrollAfterList\(top, opener\)/, 'and hands both to the restore')
+  const restore = page.slice(page.indexOf('function restoreScrollAfterList'), page.indexOf('function resolvePortalActiveTab'))
+  assert.match(restore, /window\.scrollTo\(0, top\)/, 'the visitor lands where they were')
+  assert.match(restore, /opener\.focus\(\{ preventScroll: true \}\)/, 'focus goes back to the button that opened it, without scrolling')
 })
 
 await check('there is no separate floating List button: the dock shop button (with the count) is the one way in', () => {

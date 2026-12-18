@@ -55,7 +55,7 @@ check('F3 the real backup.ts: a literal write inserted at line 2001 (inside what
   const file = path.join(ROOT, 'src/lib/backup.ts')
   const lines = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n').split('\n')
   const original = lines.join('\n')
-  assert.ok(/\/uploads\/\*/.test(lines.slice(1700, 1790).join('\n')), 'backup.ts still has the line comment that fooled the old stripper')
+  assert.ok(lines.some((line) => /^\s*\/\/.*\/uploads\/\*/.test(line)), 'backup.ts still has the line comment that fooled the old stripper')
   const mutated = [...lines.slice(0, 2000), "  const mutant = 'UPDATE sales SET total_usd = 0 WHERE id = 1'", ...lines.slice(2000)].join('\n')
   const found = scanner.scanSource(ROOT, KERNEL_TABLES, new Map([['src/lib/backup.ts', mutated]]))
   assert.ok(found.has('src/lib/backup.ts sales update'), 'the inserted write is seen')

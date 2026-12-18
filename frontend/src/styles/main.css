@@ -926,7 +926,9 @@ body:has([data-page-bg])      { background-color: var(--ui-page-bg) !important; 
 .resolve-grid thead th { position: sticky; top: 0; z-index: 2; }
 .resolve-grid thead .rg-label,
 .resolve-grid thead .rg-final { z-index: 3; }
-.resolve-grid thead .rg-cell { scroll-snap-align: start; }
+/* Body cells too: Chromium 159 stopped snapping to sticky cells, and the header cells are sticky. */
+.resolve-grid thead .rg-cell,
+.resolve-grid td.rg-cell { scroll-snap-align: start; }
 .resolve-grid td.rg-pickable { cursor: pointer; }
 .resolve-grid td.rg-pickable:hover:not(.rg-chosen):not(.rg-changed) { background-color: var(--rg-final-bg); }
 .resolve-grid td.rg-changed { background-color: var(--rg-changed); }
