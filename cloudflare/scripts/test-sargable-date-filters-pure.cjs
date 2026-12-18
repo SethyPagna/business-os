@@ -411,7 +411,7 @@ function blankComments(text) {
 const ALLOWLIST = [
   {
     file: 'src/lib/inventoryCheckTasks.ts', table: 'inventory_movements', column: 'created_at', alias: 'm',
-    reason: "readTaskStockDifferences' moved-since-count EXISTS seeks idx_inventory_movements_product_created_pg "
+    reason: "readTaskCountedUnits' moved-since-count EXISTS seeks idx_inventory_movements_product_created_pg "
       + "(product_id=? AND created_at>=date(count time,'-1 day')): the sargable range is what searches. The "
       + "strftime('%s') instant compare is a residual filter over only that product's movements from the count's "
       + "day on, at one branch, never a scan of its whole history. It stays a wrap because stamps come in many "

@@ -328,14 +328,11 @@ type LotLineRow = { product_id: number; batch_id: number; seen: number | null; c
  * (the product + date range of idx_inventory_movements_product_created_pg). Then ONE batch of two statements: the received-date lines of the counts in effect (primary-key prefix seeks session + product, one received-date and one branch_batch_stock key seek per line)
  * and the approval plan's lot choice for the products counted as a total (the lots of those products).
  */
-export async function readTaskStockDifferences(db: D1Compat, args: { organization: number | null; id: string; limit: number }): Promise<TaskStockDifference[]> {
-  return (await readTaskCountedUnits(db, args)).filter((unit) => unit.differs).map(({ differs: _differs, ...unit }) => unit)
-}
 /** A unit of a count: what Set would write when it differs, and what the approver is shown either way. `differs`: the counted figure is not the stock now. */
 export type StockUnit = TaskStockDifference & { differs: boolean }
 const MOVED_SQL = `EXISTS(SELECT 1 FROM inventory_movements m WHERE m.product_id=n.product_id AND m.branch_id=BRANCH AND m.created_at>=COALESCE(date(c.updated_at,'-1 day'),'')
         AND (length(m.created_at)<=10 OR COALESCE(CAST(strftime('%s',m.created_at) AS INTEGER)>=CAST(strftime('%s',c.updated_at) AS INTEGER),1)))`
-/** Every counted product of a task, matching or not, each as the units readTaskStockDifferences describes (the approve dialog lists them all). The same statements as readTaskStockDifferences. */
+/** Every counted product of a task, matching or not (the approve dialog lists them all); the units that differ are what a Set writes. */
 export async function readTaskCountedUnits(db: D1Compat, args: { organization: number | null; id: string; limit: number }): Promise<StockUnit[]> {
   const rows = await db.prepare(`SELECT n.product_id AS product_id, p.name AS name, t.branch_id AS branch_id, COALESCE(bs.quantity,0) AS stock_now, c.counted_quantity AS counted, c.baseline_quantity AS seen, c.updated_at AS counted_at, c.session_id AS session_id,
       EXISTS(SELECT 1 FROM inventory_check_lot_lines l WHERE l.session_id=c.session_id AND l.product_id=n.product_id AND l.scope='lot') AS lot_lined,
