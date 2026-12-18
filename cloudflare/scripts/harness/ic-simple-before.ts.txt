@@ -72,7 +72,7 @@ const NOT_A_TASK_SQL = (alias: string) => `json_extract(${alias}.scope_json, '$.
 const IN_OPEN_CHECK_SQL = (id: string, branchScoped: boolean) => `EXISTS (SELECT 1 FROM ${CHECK_ITEMS_SQL}
   WHERE i.product_id=${id} AND i.state='unstarted' AND s.status='open' AND ${NOT_A_TASK_SQL('s')} AND ${checkScopeSql(branchScoped)})`
 const LATEST_STATE_SQL = (id: string, branchScoped: boolean) => `(SELECT i.state FROM ${CHECK_ITEMS_SQL}
-  WHERE i.product_id=${id} AND i.state IN ('done','issue') AND ${checkScopeSql(branchScoped)} ORDER BY i.updated_at DESC,i.session_id DESC LIMIT 1)`
+  WHERE i.product_id=${id} AND i.state IN ('done','issue') AND s.status='closed' AND ${checkScopeSql(branchScoped)} ORDER BY i.updated_at DESC,i.session_id DESC LIMIT 1)`
 
 function checkStateCondition(state: string, simple: InventoryCheckSimpleScope, params: Record<string, unknown>): string {
   if (simple.sessionId) {
@@ -399,7 +399,7 @@ const pageCheckCtes = (branchScoped: boolean) => `latest AS (SELECT product_id,s
     SELECT i.product_id,i.state,i.counted_quantity,i.reason,i.updated_by,i.updated_at,i.session_id,i.branch_id,s.created_by,u.username AS by_name,
       ROW_NUMBER() OVER (PARTITION BY i.product_id ORDER BY i.updated_at DESC,i.session_id DESC) AS rn
     FROM (SELECT DISTINCT id FROM __page) pg CROSS JOIN ${CHECK_ITEMS_SQL} LEFT JOIN users u ON u.id=i.updated_by
-    WHERE i.product_id=pg.id AND i.state IN ('done','issue') AND ${checkScopeSql(branchScoped)}) WHERE rn=1),
+    WHERE i.product_id=pg.id AND i.state IN ('done','issue') AND s.status='closed' AND ${checkScopeSql(branchScoped)}) WHERE rn=1),
   open_check AS (SELECT DISTINCT i.product_id FROM (SELECT DISTINCT id FROM __page) pg CROSS JOIN ${CHECK_ITEMS_SQL}
     WHERE i.product_id=pg.id AND i.state='unstarted' AND s.status='open' AND ${NOT_A_TASK_SQL('s')} AND ${checkScopeSql(branchScoped)})`
 const PAGE_CHECK_COLUMNS = `CASE WHEN __page.id IN (SELECT product_id FROM open_check) THEN 'in_check' WHEN latest.state='issue' THEN 'issue'
@@ -440,7 +440,7 @@ export async function readInventoryCheckProductsSimple(db: Pick<D1Compat, 'batch
       WHERE i.product_id=c.id AND ${checkScopeSql(plan.branchId !== undefined)}),
     open_check AS (SELECT DISTINCT product_id FROM obs WHERE state='unstarted' AND session_status='open' AND not_task),
     latest AS (SELECT product_id,state FROM (SELECT product_id,state,ROW_NUMBER() OVER (PARTITION BY product_id ORDER BY updated_at DESC,session_id DESC) AS rn
-      FROM obs WHERE state IN ('done','issue')) WHERE rn=1)` : ''}
+      FROM obs WHERE state IN ('done','issue') AND session_status='closed') WHERE rn=1)` : ''}
     SELECT (SELECT COUNT(*) FROM cohort) AS total_variants,
     ${wantCounts ? `(SELECT COUNT(*) FROM open_check) AS in_check,
     (SELECT COUNT(*) FROM latest WHERE state='done' AND product_id NOT IN (SELECT product_id FROM open_check)) AS ok,

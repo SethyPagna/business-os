@@ -69,6 +69,14 @@ async function review(k) {
   assert.equal(obs.status, 200, JSON.stringify(obs.body))
   backdateSession(f, s2, '2026-11-13T03:00:00.000Z')
   const row = () => k.latestRows(f).find(r => r.product_id === 2)
+  // 19 Dec 2026: while S2 is an open draft it decides nothing a person sees (the list row is S1's); the Set closer alone still reads it.
+  assert.equal(row().day, '2026-11-12', 'O0 an open session is a draft: the list still shows the 12 Nov count')
+  assert.equal(k.entries(f, [2])[0].session_id, s1, 'O0 and so does the overlay')
+  assert.equal(k.setLatest(f, 2).session_id, s2, 'O0 but the Set that closes an Issue sees the open session (stock safety)')
+  reset(k)
+  const closedS2 = await k.w.call(f, 'PATCH', `/api/inventory-checks/sessions/${s2}`, { expectedRevision: f.raw.prepare('SELECT revision FROM inventory_check_sessions WHERE id=?').get(s2).revision, requestId: 'lct-o-close-0001', action: 'close' })
+  assert.equal(closedS2.status, 200, JSON.stringify(closedS2.body))
+  backdateSession(f, s2, '2026-11-13T03:00:00.000Z')
   assert.deepEqual({ state: row().state, day: row().day }, { state: 'issue', day: '2026-11-13' }, 'O1 before the approval')
   const done = await k.decide(f, s1, { decision: 'approve', requestId: 'lct-o-approve-001' })
   assert.equal(done.status, 200, JSON.stringify(done.body)); assert.equal(done.body.approval.status, 'approved')
@@ -120,19 +128,21 @@ async function sequence(k, seed, steps, stats) {
       }
     }
   }
-  const expected = product => [...ledger.values()].filter(entry => entry.product === product
+  // `closedOnly`: what a person's list shows (owner, 19 Dec 2026): an open, unsubmitted session is a draft and decides nothing. The Set closer alone also sees open sessions (stock safety).
+  const expected = (product, closedOnly = false) => [...ledger.values()].filter(entry => entry.product === product
+    && (!closedOnly || f.raw.prepare('SELECT status FROM inventory_check_sessions WHERE id=?').get(entry.session).status === 'closed')
     && ['done', 'issue'].includes(f.raw.prepare('SELECT state FROM inventory_check_items WHERE session_id=? AND product_id=?').get(entry.session, product)?.state))
     .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))[0]
   const verify = (label) => {
     const rows = k.latestRows(f), entries = k.entries(f, [1, 2])
     for (const product of [1, 2]) {
-      const want = expected(product), row = rows.find(r => r.product_id === product), entry = entries.find(r => r.product_id === product), set = k.setLatest(f, product)
+      const want = expected(product, true), row = rows.find(r => r.product_id === product), entry = entries.find(r => r.product_id === product), set = k.setLatest(f, product)
       const where = `${label} (seed ${seed}) product ${product}: ${log.join(' ')}`
-      if (!want) { assert.equal(row, undefined, `${where}: no count, no list row`); assert.equal(entry, undefined, where); assert.equal(set, undefined, where); continue }
+      assert.equal(set?.session_id, expected(product, false)?.session, `${where}: the Set's latest count (open sessions included, on purpose)`)
+      if (!want) { assert.equal(row, undefined, `${where}: no closed count, no list row`); assert.equal(entry, undefined, where); continue }
       const state = f.raw.prepare('SELECT state FROM inventory_check_items WHERE session_id=? AND product_id=?').get(want.session, product).state
       assert.deepEqual({ state: row?.state, day: row?.day }, { state, day: khDay(want.at) }, `${where}: list state and chip day`)
       assert.deepEqual({ session: entry?.session_id, at: entry?.updated_at, by: entry?.by_name }, { session: want.session, at: want.at, by: byName[want.by] }, `${where}: overlay session, checked-at and by`)
-      assert.equal(set?.session_id, want.session, `${where}: the Set's latest count`)
     }
   }
   for (let step = 0; step < steps; step++) {

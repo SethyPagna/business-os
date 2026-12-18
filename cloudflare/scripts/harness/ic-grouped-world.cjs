@@ -70,7 +70,7 @@ function populateWorld(db, seed, { branches = 2 } = {}) {
   const sessions = []
   const insertSession = db.prepare('INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,revision,scope_json,started_at,updated_at,closed_at) VALUES(?,?,?,?,?,?,0,?,?,?,?)')
   for (let s = 0; s < 10; s++) {
-    const org = [1, 1, 1, 2, null][rnd(5)], branch = 1 + rnd(2), status = rnd(3) === 0 ? 'closed' : 'open'
+    const org = [1, 1, 1, 2, null][rnd(5)], branch = 1 + rnd(2), status = rnd(3) === 0 ? 'open' : 'closed' // two thirds closed: only a closed session is ever a latest count, so ties and newest-wins need closed rivals
     insertSession.run(`s${String(s).padStart(2, '0')}`, org, branch, 1, `Count ${s}`, status, '{}', '2026-10-19T01:00:00.000Z', '2026-10-20T01:00:00.000Z', status === 'closed' ? '2026-10-20T01:00:00.000Z' : null)
     sessions.push({ id: `s${String(s).padStart(2, '0')}`, org, branch })
   }

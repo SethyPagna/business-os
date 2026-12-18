@@ -94,11 +94,26 @@ const ids = (r) => ((r.json && r.json.items) || []).map((x) => x.id).sort((a, b)
   await app.get(`/api/inventory-checks/overlay?branchId=1&ids=${PRODUCTS.join(',')}`)
   const mine = app.batches.slice(batchesBefore).filter((b) => /inventory_check_items/.test(b.sql))
   check('19 the overlay count read is one statement and names its two joins on the Set-closed count', mine.length === 1 && /inventory_check_items c ON/.test(mine[0].sql) && /inventory_check_sessions cs ON/.test(mine[0].sql), () => String(mine.length))
-  // 21: an open count (a person still counting the product) does not replace the waiting count: the row keeps showing the count that waits, and the open session is only the pending mark
-  const waitingBefore = JSON.stringify(pick(stock, 2)), countedBefore = stock.get(2).check.counted_quantity
-  app.raw.prepare(`INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,scope_json,started_at,updated_at) VALUES('open-ic',NULL,1,72,'open','open','{}','2026-12-12 09:00:00','2026-12-12 09:00:00')`).run()
-  app.raw.prepare(`INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,revision,updated_by,updated_at) VALUES('open-ic',2,1,'{}',8,'{}','done',99,1,72,'2026-12-12 09:00:00')`).run()
-  const withOpen = await overlay(app, 'checker')
-  check('21 a newer open count replaces the waiting one (the newest count decides): no approval state, its own figure; the row leaves Waiting', waitingBefore !== JSON.stringify(pick(withOpen, 2)) && pick(withOpen, 2).approval === null && withOpen.get(2).check.counted_quantity === 99 && countedBefore !== 99, () => JSON.stringify([pick(withOpen, 2), withOpen.get(2).check]))
+  // 21: an open count (a person still counting the product) never replaces the count that waits: it is a draft until it is submitted
+  // The rule (owner, 19 Dec 2026): the latest count is the newest CLOSED one; an open, unsubmitted session is a draft and decides nothing. Driven through the real routes, which move the version the chip sets are cached on.
+  const rowsChipFilter = async () => {
+    app.setUser(app.users.checker)
+    const o = await app.get(`/api/inventory-checks/overlay?branchId=1&ids=${PRODUCTS.join(',')}`); assert.equal(o.status, 200, JSON.stringify(o.json))
+    const l = await app.get('/api/inventory-checks/list?branchId=1&pageSize=100'); assert.equal(l.status, 200, JSON.stringify(l.json))
+    const f = await app.get('/api/inventory-checks/list?branchId=1&checkState=waiting&pageSize=100')
+    const entry = o.json.items.find((x) => x.product_id === 2)
+    return { approval: entry.check && entry.check.approval, counted: entry.check && entry.check.counted_quantity, chip: l.json.summary.waiting, filter: ids(f) }
+  }
+  const baseline = await rowsChipFilter()
+  check('21a before any draft: product 2 waits, the chip counts 4 and the filter lists 2, 3, 6, 7', baseline.approval === 'waiting' && baseline.chip === 4 && JSON.stringify(baseline.filter) === '[2,3,6,7]', () => JSON.stringify(baseline))
+  app.setSwitch('ic_simple', 'off')
+  const draft = await app.send('POST', '/api/inventory-checks/sessions', { branchId: 1, requestId: 'draft-21', title: 'draft', productIds: [2], scope: {} }); assert.equal(draft.status, 201, JSON.stringify(draft.json))
+  const draftId = draft.json.item.id
+  const saved = await app.send('PATCH', `/api/inventory-checks/sessions/${draftId}/items/2`, { expectedRevision: 0, expectedSessionRevision: 0, requestId: 'draft-21-obs', state: 'issue', counted_quantity: 5, reason: 'Short' }); assert.equal(saved.status, 200, JSON.stringify(saved.json))
+  const whileOpen = await rowsChipFilter()
+  check('21b a newer OPEN session that observed product 2 hides nothing: row, chip and filter still show the waiting count', JSON.stringify(whileOpen) === JSON.stringify(baseline), () => JSON.stringify({ baseline, whileOpen }))
+  const closedDraft = await app.send('PATCH', `/api/inventory-checks/sessions/${draftId}`, { expectedRevision: 0, requestId: 'draft-21-close', action: 'close' }); assert.equal(closedDraft.status, 200, JSON.stringify(closedDraft.json))
+  const afterClose = await rowsChipFilter()
+  check('21c once that session is closed (submitted) the newest closed count decides: its own figure, waiting, and the chip and filter agree with the row', afterClose.counted === 5 && afterClose.approval === 'waiting' && afterClose.chip === 4 && JSON.stringify(afterClose.filter) === '[2,3,6,7]', () => JSON.stringify(afterClose))
   console.log(`DONE ${checks} checks`)
 })().catch((error) => { console.error(error); process.exit(1) })

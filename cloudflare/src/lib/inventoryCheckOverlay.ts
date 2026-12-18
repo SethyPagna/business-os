@@ -27,7 +27,7 @@ export const COUNT_ENTRIES_SQL = `SELECT i.product_id AS product_id, i.state AS 
   FROM json_each(@ids) wanted
   JOIN inventory_check_items i ON i.product_id = wanted.value AND i.branch_id = @branchId AND i.session_id = (
     SELECT x.session_id FROM inventory_check_items x JOIN inventory_check_sessions sx ON sx.id = x.session_id
-    WHERE x.product_id = wanted.value AND x.branch_id = @branchId AND x.state IN ('done', 'issue') AND sx.organization_id IS @organization AND sx.branch_id = x.branch_id
+    WHERE x.product_id = wanted.value AND x.branch_id = @branchId AND x.state IN ('done', 'issue') AND sx.status = 'closed' AND sx.organization_id IS @organization AND sx.branch_id = x.branch_id
     ORDER BY x.updated_at DESC, x.session_id DESC LIMIT 1)
   JOIN inventory_check_sessions s ON s.id = i.session_id
   LEFT JOIN users u ON u.id = i.updated_by
@@ -41,7 +41,7 @@ const LOT_LINES_SQL = `SELECT l.product_id AS product_id, l.batch_id AS batch_id
   FROM json_each(@ids) wanted
   JOIN inventory_check_lot_lines l ON l.product_id = wanted.value AND l.branch_id = @branchId AND l.session_id = (
     SELECT x.session_id FROM inventory_check_items x JOIN inventory_check_sessions sx ON sx.id = x.session_id
-    WHERE x.product_id = wanted.value AND x.branch_id = @branchId AND x.state IN ('done', 'issue') AND sx.organization_id IS @organization AND sx.branch_id = x.branch_id
+    WHERE x.product_id = wanted.value AND x.branch_id = @branchId AND x.state IN ('done', 'issue') AND sx.status = 'closed' AND sx.organization_id IS @organization AND sx.branch_id = x.branch_id
     ORDER BY x.updated_at DESC, x.session_id DESC LIMIT 1)
   ORDER BY l.product_id, l.batch_id`
 export const LAST_CHANGE_SQL = `WITH newest AS (

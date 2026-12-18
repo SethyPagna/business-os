@@ -9,12 +9,13 @@ const bytes = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))
 const dayOf = at => new Date(Date.parse(at.includes('T') ? at : at.replace(' ', 'T') + 'Z') + 7 * 3600000).toISOString().slice(0, 10)
 
 function newestChecks(db, org, branch) {
-  const sessions = new Map(db.prepare('SELECT id, organization_id AS org, branch_id AS branch FROM inventory_check_sessions').all().map(s => [s.id, s]))
+  const sessions = new Map(db.prepare('SELECT id, organization_id AS org, branch_id AS branch, status FROM inventory_check_sessions').all().map(s => [s.id, s]))
   const best = new Map()
   for (const item of db.prepare('SELECT session_id, product_id, branch_id, state, updated_at FROM inventory_check_items').all()) {
     const s = sessions.get(item.session_id)
     if (s.org !== org || s.branch !== item.branch_id || (branch !== null && item.branch_id !== branch)) continue
     if (item.state !== 'done' && item.state !== 'issue') continue
+    if (s.status !== 'closed') continue // an open (unsubmitted) session is a draft: it is never a product's latest count (owner, 19 Dec 2026)
     if (!best.has(item.product_id) || item.updated_at > best.get(item.product_id)) best.set(item.product_id, item.updated_at)
   }
   return best

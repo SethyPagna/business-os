@@ -76,7 +76,7 @@ const NOT_A_TASK_SQL = (alias: string) => `json_extract(${alias}.scope_json, '$.
 const OPEN_CHECK_CTE_SQL = (branchScoped: boolean) => `__open AS MATERIALIZED (SELECT DISTINCT i.product_id FROM inventory_check_sessions s INDEXED BY inventory_check_sessions_open_task CROSS JOIN inventory_check_items i INDEXED BY inventory_check_items_state ON i.session_id=s.id AND i.state='unstarted'
       WHERE s.status='open' AND ${NOT_A_TASK_SQL('s')} AND s.organization_id IS @checkOrg AND i.branch_id=s.branch_id${branchScoped ? ' AND i.branch_id=@branchId' : ''}), `
 const latestSeekSql = (alias: string, hint: string, branchTerm: string) => `(SELECT substr(i.state,1,1)||COALESCE(i.updated_at,'') FROM inventory_check_items i ${hint}
-      WHERE i.product_id=${alias}.id${branchTerm} AND i.state IN ('done','issue') AND (i.session_id,i.branch_id) IN (SELECT id,branch_id FROM inventory_check_sessions WHERE organization_id IS @checkOrg)
+      WHERE i.product_id=${alias}.id${branchTerm} AND i.state IN ('done','issue') AND (i.session_id,i.branch_id) IN (SELECT id,branch_id FROM inventory_check_sessions WHERE status='closed' AND organization_id IS @checkOrg)
       ORDER BY i.updated_at DESC,i.session_id DESC LIMIT 1)`
 const LATEST_PACKED_SQL = (alias: string, branchScoped: boolean) => branchScoped
   ? latestSeekSql(alias, 'INDEXED BY inventory_check_items_done_pb', ' AND i.branch_id=@branchId')
@@ -433,7 +433,7 @@ const pageCheckCtes = (branchScoped: boolean) => `latest AS (SELECT product_id,s
     SELECT i.product_id,i.state,i.counted_quantity,i.reason,i.updated_by,i.updated_at,i.session_id,i.branch_id,s.created_by,u.username AS by_name,
       ROW_NUMBER() OVER (PARTITION BY i.product_id ORDER BY i.updated_at DESC,i.session_id DESC) AS rn
     FROM (SELECT DISTINCT id FROM __page) pg CROSS JOIN ${CHECK_ITEMS_SQL} LEFT JOIN users u ON u.id=i.updated_by
-    WHERE i.product_id=pg.id AND i.state IN ('done','issue') AND ${checkScopeSql(branchScoped)}) WHERE rn=1),
+    WHERE i.product_id=pg.id AND i.state IN ('done','issue') AND s.status='closed' AND ${checkScopeSql(branchScoped)}) WHERE rn=1),
   open_check AS (SELECT DISTINCT i.product_id FROM (SELECT DISTINCT id FROM __page) pg CROSS JOIN ${CHECK_ITEMS_SQL}
     WHERE i.product_id=pg.id AND i.state='unstarted' AND s.status='open' AND ${NOT_A_TASK_SQL('s')} AND ${checkScopeSql(branchScoped)})`
 const PAGE_CHECK_COLUMNS = `CASE WHEN __page.id IN (SELECT product_id FROM open_check) THEN 'in_check' WHEN latest.state='issue' THEN 'issue'
