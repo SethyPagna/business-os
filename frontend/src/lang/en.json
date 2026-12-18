@@ -8218,7 +8218,7 @@
   "inventory_check_error_partly_applied": "Part of this count was already applied, so it cannot be rejected. Approve it to finish.",
   "perm_inventory_check_approve": "Approve counts",
   "perm_short_approve_counts": "Approve counts",
-  "perm_hint_approve_counts": "Applies what a count found to stock. Also needs Adjust / receive stock at Full.",
+  "perm_hint_approve_counts": "Checks submitted counts and tasks. Setting stock also needs Adjust.",
   "inventory_check_error_self_approval": "You submitted this count, so another approver must approve it.",
   "inventoryCheckCountPending": "Set is blocked while a count of this product is waiting for approval. Approve or reject that count first.",
   "inventory_check_status_draft_ok": "Matches stock · not submitted yet",
