@@ -149,13 +149,15 @@ function stockProjection(stock: InventoryCheckStockRow | Record<string, unknown>
   return { ...Object.fromEntries(STOCK_COLUMNS.map(key => [key, typeof value[key] === 'number' && Number.isFinite(value[key]) ? value[key] : null])),
     consistent: value.consistent === true, flags: Array.isArray(value.flags) ? value.flags.filter(flag => typeof flag === 'string') : [] }
 }
+/** The counted figure is the counter's own, a stock holder's, and an approver's: whoever may approve a count sees what was counted, never the stock. */
+export const mayReadCountedFigure = (actor: Actor, stockField: boolean, ownSession: boolean): boolean => stockField || ownSession || canApproveInventoryCountTasks(actor)
 function projectObservation(actor: Actor, row: ItemRow, ownSession: boolean, current?: InventoryCheckStockRow): InventoryCheckObservation {
   const access = getInventoryCheckAccess(actor)
   return { product_id: row.product_id, branch_id: row.branch_id, product_snapshot: projectInventoryCheckProduct(parse(row.product_snapshot_json), access),
     current_product_available: row.current_product_available === 1, current_product_name: row.current_product_name ?? null,
     state: row.state, reason: row.reason, revision: row.revision,
     ...(row.newer_count != null ? { superseded: row.newer_count === 1 } : {}),
-    ...(access.fields.stock || ownSession ? { counted_quantity:row.counted_quantity } : {}),
+    ...(mayReadCountedFigure(actor, access.fields.stock, ownSession) ? { counted_quantity:row.counted_quantity } : {}),
     ...(access.fields.stock ? { baseline_quantity: row.baseline_quantity,
       current_quantity: current?.quantity ?? null, stock_changed: row.baseline_quantity == null || current?.quantity == null ? null : Math.abs(row.baseline_quantity-current.quantity)>1e-9,
       baseline: stockProjection(parse(row.baseline_json)), ...(current ? { current_stock: stockProjection(current) } : {}) } : {}) }
@@ -364,7 +366,7 @@ export async function getInventoryCheckSession(db: D1Compat, principal: Inventor
   // ic_lot_counts: what was typed per received date (by the table's key, one read), shown under the counts of this session; the figures follow the counted/seen rules of the item itself.
   const linesOf = new Map<number, Array<Record<string, unknown>>>()
   const access = getInventoryCheckAccess(actor), ownSession = session.created_by === actor.id
-  if (options.lotLines && (access.fields.stock || ownSession) && await lotLinesAvailable(db)) {
+  if (options.lotLines && mayReadCountedFigure(actor, access.fields.stock, ownSession) && await lotLinesAvailable(db)) {
     const rows = await db.prepare(`SELECT l.product_id,l.batch_id,l.scope,l.counted_quantity,l.seen_quantity,pb.received_at FROM inventory_check_lot_lines l LEFT JOIN product_batches pb ON pb.id=l.batch_id
       WHERE l.session_id=@id ORDER BY l.product_id,l.batch_id`).all<{ product_id: number; batch_id: number; scope: string; counted_quantity: number; seen_quantity: number | null; received_at: string | null }>({ id })
     for (const row of rows) {

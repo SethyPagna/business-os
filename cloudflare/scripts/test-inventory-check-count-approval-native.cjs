@@ -263,8 +263,27 @@ async function cost() {
   console.log('     cost:', JSON.stringify({ submit: sub.calls, namedSubmit: named.calls, approveCount: { calls: count.calls, rows: count.rows }, approveTask: { calls: t.calls, rows: t.rows } }))
 }
 
+async function approverFigures() {
+  const w = world()
+  const first = await submit(w, 'emp1', [plain(100, 6), plain(101, 10), { productId: 130, lots: [{ batchId: 1301, scope: 'lot', counted: 2, seen: 3 }, { batchId: 1302, scope: 'lot', counted: 7, seen: 7 }] }])
+  const id = first.json.item.id
+  const seen = (await ic(w, 'approverBlind', 'GET', `/sessions/${id}?lotLines=1`)).json
+  assert.deepEqual(seen.items.filter((item) => item.product_id !== 130).map((item) => [item.product_id, item.counted_quantity]), [[100, 6], [101, 10]], 'an approver without the stock field reads the counted figure of the lines')
+  const text = JSON.stringify(seen.items)
+  assert.ok(!/baseline|current_quantity|current_stock|stock_changed|seen/.test(text), 'and no stock figure: ' + text.slice(0, 300))
+  assert.equal(seen.review.can_approve, true)
+  const lots = seen.items.find((item) => item.product_id === 130).lot_lines
+  assert.deepEqual(lots.map((line) => [line.batch_id, line.counted, 'seen' in line]), [[1301, 2, false], [1302, 7, false]], 'the counted figure of each received date, never the stock')
+  const stranger = (await ic(w, 'blindCounter', 'GET', `/sessions/${id}`)).json
+  assert.ok(stranger.items.every((item) => !('counted_quantity' in item)), 'a person who neither made the count nor may approve still reads no counted figure')
+  const task = await issue(w, [102]); await pickup(w, 'emp1', task); await sleep(4)
+  const named = await submit(w, 'emp1', [plain(102, 9)], { taskId: task })
+  const ofTask = (await ic(w, 'approverBlind', 'GET', `/sessions/${named.json.item.id}`)).json
+  assert.deepEqual(ofTask.items.map((item) => [item.product_id, item.counted_quantity]), [[102, 9]], 'a count that names a task reads the same')
+}
+
 async function main() {
-  for (const [name, run] of Object.entries({ bornWaiting, countApprove, versionMoves, taskSubmissions, mixedRefused, units, queue, alerts, cost })) await check(name, run)
+  for (const [name, run] of Object.entries({ bornWaiting, countApprove, versionMoves, approverFigures, taskSubmissions, mixedRefused, units, queue, alerts, cost })) await check(name, run)
   if (failures.length) { console.log(`\n${failures.length} FAILED: ${failures.join(', ')}`); process.exit(1) }
   console.log('\nall scenarios passed')
 }

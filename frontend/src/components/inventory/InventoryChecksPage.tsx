@@ -1363,7 +1363,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
         return approveFiguresReview(t, head, figuresFromItems(read?.items ?? items, withStock), branchName, withStock)
       },
       approve: review => tasks.approveCount(target.id, review),
-      read: async () => ({ differences: (await readInventoryCheckSessionUnits(target.id)).units ?? [], branchId: target.branch_id }),
+      read: async () => ({ differences: (await readInventoryCheckSessionUnits(target.id)).units, branchId: target.branch_id }),
       approvedText: tr('inventory_check_count_approved', 'Count approved'),
     }, { branchName, t, tr, askToConfirm, setStock: body => adjustStock(body), canSet: canWriteToServer && rights.can('inventory', 'adjust'), notify, current })
     if (current()) reloadAll()

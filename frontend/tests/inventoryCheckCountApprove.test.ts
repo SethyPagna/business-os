@@ -52,7 +52,7 @@ const item = (product_id: number, name: string, counted: number | null, baseline
 type Differences =InventoryCheckStockDifference[]
 const lot = (product_id: number, counted: number, stock_now: number): InventoryCheckStockDifference =>
   ({ product_id, name: `P${product_id}`, scope: 'lot', batch_id: 70 + product_id, received_at: '2026-11-01', counted, stock_now, seen: stock_now, counted_at: '2026-12-10T01:00:00Z', moved_since_count: false })
-function run(differences: Differences, over: { canSet?: boolean; confirms?: boolean[]; approved?: boolean } = {}) {
+function run(differences: Differences | null, over: { canSet?: boolean; confirms?: boolean[]; approved?: boolean } = {}) {
   const log = { approvals: 0, asks: [] as ConfirmRequest[], sets: [] as unknown[], notes: [] as string[] }
   const subject: ApproveSubject = {
     id: 'count-1',
@@ -75,6 +75,11 @@ function run(differences: Differences, over: { canSet?: boolean; confirms?: bool
   const { log, result } = run([])
   assert.equal((await result).kind, 'done')
   assert.deepEqual(log.notes, ['Approved. Nothing to set.']); assert.equal(log.asks.length, 0); assert.equal(log.sets.length, 0)
+}
+{ // the units read gave nothing because the viewer has no stock field: the toast says approved, never "Nothing to set"
+  const { log, result } = run(null)
+  assert.equal((await result).kind, 'done')
+  assert.deepEqual(log.notes, ['Count approved']); assert.equal(log.asks.length, 0); assert.equal(log.sets.length, 0)
 }
 { // a differing line: approved, then asked again, then one Set with the lot
   const { log, result } = run([lot(1, 4, 6)])

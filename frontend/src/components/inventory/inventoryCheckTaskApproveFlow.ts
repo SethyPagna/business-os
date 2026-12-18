@@ -43,7 +43,7 @@ export type ApproveSubject = {
   id: string
   review: () => Promise<TaskReview>
   approve: (review: TaskReview) => Promise<TaskOutcome>
-  read: () => Promise<{ differences: InventoryCheckStockDifference[]; branchId: number | undefined }>
+  read: () => Promise<{ differences: InventoryCheckStockDifference[] | null; branchId: number | undefined }>
   approvedText: string
 }
 
@@ -57,7 +57,7 @@ export function approveThenOfferSet(deps: ApproveFlowDeps): Promise<TaskOutcome>
       try { return (await deps.figuresReview?.()) ?? fallback } catch { return fallback }
     },
     approve: review => deps.approve(task, review),
-    read: async () => { const details = await deps.readDetails(task.id); return { differences: details.stock_differences ?? [], branchId: details.task?.branch_id } },
+    read: async () => { const details = await deps.readDetails(task.id); return { differences: details.stock_differences, branchId: details.task?.branch_id } },
     approvedText: tr('inventory_check_task_approved', 'Task approved'),
   }, deps)
 }
@@ -75,19 +75,25 @@ export async function approveThenOfferSubject(subject: ApproveSubject, deps: Com
   if (!deps.canSet) { deps.notify(subject.approvedText, 'success'); return outcome }
   const unread = () => { if (deps.current()) deps.notify(tr('inventory_check_task_set_unread', 'Could not check which stock differs. Set it from Inventory.'), 'warning'); return outcome }
   const read = subject.read
-  let shown: Awaited<ReturnType<typeof read>>
-  try { shown = await read() } catch { deps.notify(subject.approvedText, 'success'); return unread() }
+  type Shown = { differences: InventoryCheckStockDifference[]; branchId: number | undefined }
+  const readUnits = async (): Promise<Shown | null> => { const answer = await read(); return answer.differences === null ? null : { differences: answer.differences, branchId: answer.branchId } }
+  let shown: Shown | null
+  try { shown = await readUnits() } catch { deps.notify(subject.approvedText, 'success'); return unread() }
   if (!deps.current()) return outcome
+  if (shown === null) { deps.notify(subject.approvedText, 'success'); return outcome }
   if (!shown.differences.length) { deps.notify(tr('inventory_check_approved_nothing_to_set', 'Approved. Nothing to set.'), 'success'); return outcome }
   deps.notify(subject.approvedText, 'success')
   // Set on the figures read now, not the ones the dialog showed: a changed answer shows the dialog again and sends nothing.
-  let fresh = shown
+  let fresh: Shown = shown
   for (;;) {
     const { settable } = splitDifferences(shown.differences)
     const confirmed = await deps.askToConfirm(stockSetReview(t, shown.differences, deps.branchName))
     if (!settable.length || !confirmed || !deps.current()) return outcome
-    try { fresh = await read() } catch { return unread() }
+    let again: Shown | null
+    try { again = await readUnits() } catch { return unread() }
     if (!deps.current()) return outcome
+    if (again === null) return unread()
+    fresh = again
     if (sameUnits(settable, splitDifferences(fresh.differences).settable)) break
     if (!fresh.differences.length) { deps.notify(tr('inventory_check_task_none_title', 'No stock to set'), 'warning'); return outcome }
     shown = fresh
