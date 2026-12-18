@@ -76,6 +76,7 @@ const isAdminControlUser = (u) => Number(u?.id) === 1
 const loadAuthRoute = (authModule) => load('routes/auth.ts', {
   '../lib/readSwitches': { readDataEpoch: async () => null, epochTag: async () => null }, // 6.0.1048: /bootstrap announces the data epoch
   hono: require('hono'),
+  '../lib/offlineSaleOwnership': load('lib/offlineSaleOwnership.ts'),
   '../lib/passwordHash': passwordHashStub,
   '../lib/failedSignInCost': failedSignInCostStub,
   '../lib/requestBodyGuard': credentialGuardPassThrough,
