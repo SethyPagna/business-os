@@ -1,5 +1,5 @@
 import { getSyncServerUrl } from './httpState.ts'
-import { authenticatedOrganizationId } from './offlineQueueOwnership.ts'
+import { authenticatedOrganizationId, organizationAssignedSince } from './offlineQueueOwnership.ts'
 
 export const SIGNOUT_INTENT_KEY = 'businessos_unresolved_signout_v1'
 export const SIGNOUT_INTENT_EVENT = 'auth:signout-intent'
@@ -41,6 +41,10 @@ export function readSignoutIntent(): SignoutIntent | null {
 export function isSignoutBlocked(): boolean {
   const intent = readSignoutIntent()
   return !!intent && (intent.authority !== authority() || intent.phase !== 'confirmed' || acknowledgedToken !== intent.token)
+}
+/** The organisation a sign-out was started under against the one the server reports now (the shared rule, api/offlineQueueOwnership.ts). */
+export function signoutOrganizationMatches(started: number | null, current: unknown): boolean {
+  return organizationAssignedSince(started, current)
 }
 export function signoutError(): Error {
   return Object.assign(new Error('Sign-out is not yet confirmed. Reconnect and finish signing out before continuing.'), { code: 'signout_unresolved', status: 409, outcome: 'not_dispatched' })

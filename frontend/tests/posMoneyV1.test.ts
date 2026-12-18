@@ -16,7 +16,7 @@ import { runSaleLineMutation, loadPendingDirectMutation, withSaleLineMutationLoc
 import { stagedLineFromSheetPick, stagedLinePricingIntent, mergeStagedAddLine } from '../src/components/sales/saleAddLines.ts'
 import { nativeChangeAmounts, sumMoney4, multiplyMoney4, sellingPriceCeilCent, sellingPriceDivideCeilCent } from '../src/utils/moneyPrecision.ts'
 import { applyManualDiscount } from '../src/components/pos/posCore.ts'
-import { normalizeOfflineSaleOwner, offlineSaleOwnersMatch, OFFLINE_OWNER_REVIEW_MESSAGE } from '../src/api/offlineQueueOwnership.ts'
+import { frozenSaleOwnerStillCurrent, normalizeOfflineSaleOwner, organizationAssignedSince, OFFLINE_OWNER_REVIEW_MESSAGE } from '../src/api/offlineQueueOwnership.ts'
 import { saleSubmitRefusalText } from '../src/api/saleSubmitErrors.ts'
 import { saleRefusalReleaseKind } from '../src/components/pos/cashShiftRefusalRelease.ts'
 
@@ -56,7 +56,7 @@ const ownerGuardStart = posSource.indexOf('function assertPosCheckoutOwner(')
 const ownerGuardEnd = posSource.indexOf('\n}\n', ownerGuardStart) + 2
 assert.ok(ownerGuardStart > 0 && ownerGuardEnd > ownerGuardStart)
 const ownerGuardCode = transformSync(posSource.slice(ownerGuardStart, ownerGuardEnd), { loader: 'tsx' }).code
-const assertPosCheckoutOwner = new Function('env', `with(env) { ${ownerGuardCode}; return assertPosCheckoutOwner }`)({ normalizeOfflineSaleOwner, offlineSaleOwnersMatch, captureOfflineSaleOwner: () => checkoutOwner, OFFLINE_OWNER_REVIEW_MESSAGE })
+const assertPosCheckoutOwner = new Function('env', `with(env) { ${ownerGuardCode}; return assertPosCheckoutOwner }`)({ normalizeOfflineSaleOwner, frozenSaleOwnerStillCurrent, organizationAssignedSince, captureOfflineSaleOwner: () => checkoutOwner, OFFLINE_OWNER_REVIEW_MESSAGE })
 const tagStart = posSource.indexOf('  const toggleTierTag = '), tagEnd = posSource.indexOf('\n  }\n', tagStart) + 4
 let tagged: any
 new Function('env', `with(env) { ${transformSync(posSource.slice(tagStart, tagEnd), { loader: 'tsx' }).code}; toggleTierTag('original-line') }`)({
