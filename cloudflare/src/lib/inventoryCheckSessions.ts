@@ -527,6 +527,7 @@ async function commit(db: D1Compat, principal: InventoryCheckPrincipal, actor: A
     if (text.includes('inventory_check_task_open')) fail(409, 'inventory_check_task_open')
     if (text.includes('inventory_check_task_products_only')) fail(400, 'inventory_check_task_products_only')
     if (text.includes('inventory_check_task_incomplete')) fail(409, 'inventory_check_task_incomplete')
+    if (text.includes('inventory_check_task_counts_changed')) fail(409, 'inventory_check_task_counts_changed')
     if (text.includes('inventory_check_task_waiting')) fail(409, 'inventory_check_task_waiting')
     if (text.includes('inventory_check_task_not_found')) fail(404, 'inventory_check_task_not_found')
     if (text.includes('inventory_check_task_closed')) fail(409, 'inventory_check_task_closed')
@@ -1364,6 +1365,8 @@ export async function approveInventoryCheckTask(db: D1Compat, principal: Invento
   const body = object(input), actor = await currentInventoryCheckActor(db, principal); await schemaReady(db)
   if (!canApproveInventoryCountTasks(actor)) fail(403, 'inventory_check_approve_required')
   const key = requestId(body.requestId), hash = await inventoryCheckDigest(JSON.stringify({ action: 'approve', task: taskId }))
+  // What the approver saw: the newest count instant of the dialog's figures. A count of this task that arrived after it is refused (409) instead of being approved unseen.
+  const seenAt = body.seenAt === undefined || body.seenAt === null ? null : typeof body.seenAt === 'string' && body.seenAt.length >= 10 && body.seenAt.length <= 40 ? body.seenAt : fail(400, 'inventory_check_invalid_request')
   const existing = await receipt(db, actor, key, hash)
   if (existing) return { item: { id: taskId, branch_id: (await sessionRow(db, actor, taskId)).branch_id }, receipt: receiptResponse(existing, true), approved: true as const, replayed: true }
   const task = await taskState(db, actor, taskId)
@@ -1385,10 +1388,12 @@ export async function approveInventoryCheckTask(db: D1Compat, principal: Invento
     fail(409, 'inventory_check_task_incomplete')
   }
   const now = new Date().toISOString(), name = actorSnapshot(actor)
-  const params = { id: taskId, task: taskId, sessionId: taskId, org: actor.organization_id, actorId: actor.id, actorName: name, key, hash, now,
+  const params = { id: taskId, task: taskId, sessionId: taskId, org: actor.organization_id, actorId: actor.id, actorName: name, key, hash, now, seenAt,
     before: JSON.stringify({ status: 'open', revision: task.revision, approval_state: 'waiting' }), after: JSON.stringify({ status: 'closed', revision: task.revision + 1, approved: 1 }), result: JSON.stringify({ sessionRevision: task.revision + 1 }) }
   const statements: Statement[] = [
     guard(`EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@id AND organization_id IS @org AND ${kindOf('inventory_check_sessions')}='${TASK_MEMBERSHIP}' AND status='open' AND (approval_state='waiting' OR approval_state IS NULL) AND NOT ${taskLeftSql('inventory_check_sessions')})`, 'inventory_check_task_incomplete', params),
+    guard(`@seenAt IS NULL OR NOT EXISTS(SELECT 1 FROM inventory_check_sessions INDEXED BY inventory_check_sessions_kind_task WHERE organization_id IS @org AND ${kindOf('inventory_check_sessions')}='submission' AND ${taskOf('inventory_check_sessions')}=@task
+      AND approval_state='waiting' AND updated_at>@seenAt)`, 'inventory_check_task_counts_changed', params),
     { sql: taskCloseEventSql(), params },
     ...closePickupsStatements().map(({ sql }) => ({ sql, params })),
     { sql: `UPDATE inventory_check_sessions SET status='closed',approval_state='approved',approved_by=@actorId,approved_by_name=@actorName,approved_at=@now,revision=revision+1,updated_at=@now,closed_at=@now

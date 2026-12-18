@@ -326,7 +326,7 @@ export type InventoryCheckTaskDetails = {
   /** Every counted unit, matching ones too (`differs: false`); null without the stock field. */
   counted_units?: Array<InventoryCheckStockDifference & { differs: boolean }> | null
   /** For a viewer without the stock field: every counted product with its counted figure only (no stock, no difference mark). */
-  counted_figures?: Array<{ product_id: number; name: string; scope?: 'lot' | 'branch'; received_at?: string | null; counted: number }> | null
+  counted_figures?: Array<{ product_id: number; name: string; scope?: 'lot' | 'branch'; received_at?: string | null; counted: number; counted_at?: string | null }> | null
   can_approve: boolean
 }
 /** One task's details: never part of the cached board. */
@@ -351,8 +351,8 @@ export function releaseInventoryCheckTask(scope: InventoryCheckWriteScope, taskI
 }
 
 /** Approve a task that waits for approval: it closes; no stock moves. */
-export function approveInventoryCheckTask(scope: InventoryCheckWriteScope, taskId: string, requestId: string): Promise<{ item: InventoryCheckTask; approved: true; replayed?: boolean }> {
-  return write(scope, `${taskPath(taskId)}/approve`, 'POST', { requestId })
+export function approveInventoryCheckTask(scope: InventoryCheckWriteScope, taskId: string, requestId: string, seenAt?: string | null): Promise<{ item: InventoryCheckTask; approved: true; replayed?: boolean }> {
+  return write(scope, `${taskPath(taskId)}/approve`, 'POST', seenAt ? { requestId, seenAt } : { requestId })
 }
 
 /** Approve a submitted count that waits (no task, or its task is no longer open): no stock moves. */

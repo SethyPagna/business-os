@@ -1342,9 +1342,11 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   async function approveTask(task: InventoryCheckTask) {
     if (!current()) return
     setWriteError('')
-    const outcome = await approveThenOfferSet({ task, branchName, t, tr, approve: tasks.approve, readDetails: readInventoryCheckTaskDetails, askToConfirm, setStock: body => adjustStock(body), canSet: canWriteToServer && rights.can('inventory', 'adjust'), notify, current,
+    let seenAt: string | null = null
+    const outcome = await approveThenOfferSet({ task, branchName, t, tr, approve: (target, review) => tasks.approve(target, review, seenAt), readDetails: readInventoryCheckTaskDetails, askToConfirm, setStock: body => adjustStock(body), canSet: canWriteToServer && rights.can('inventory', 'adjust'), notify, current,
       figuresReview: async () => {
         const details = await readInventoryCheckTaskDetails(task.id)
+        seenAt = [...(details.counted_units ?? details.counted_figures ?? [])].map((unit) => unit.counted_at ?? '').sort().at(-1) || null
         const figures = details.counted_units ? figuresFromUnits(t, details.counted_units) : details.counted_figures ? figuresFromCounted(t, details.counted_figures) : null
         return figures ? approveFiguresReview(t, approveReview(t, task, branchName), figures, branchName, !!details.counted_units) : null
       } })

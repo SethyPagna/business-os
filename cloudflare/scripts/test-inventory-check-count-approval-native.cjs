@@ -139,6 +139,40 @@ async function taskSubmissions() {
   assert.equal((await approveCount(w, 'admin', late.json.item.id)).status, 200)
 }
 
+// R7: approve what the approver saw. The task dialog sends the newest count instant of its figures; a count of the task that arrived after it is refused, in either order of the two requests.
+async function approveWhatYouSaw() {
+  const w = world()
+  const task = await issue(w, [100, 101]); await pickup(w, 'emp1', task); await sleep(3)
+  await submit(w, 'emp1', [plain(100, 10)], { taskId: task })
+  const last = await submit(w, 'emp1', [plain(101, 9)], { taskId: task }); assert.equal(last.json.task.waiting, true)
+  const seenOf = async () => (await ic(w, 'approverBlind', 'GET', `/tasks/${task}`)).json.counted_figures.map((f) => f.counted_at).sort().at(-1)
+  const seen = await seenOf(); assert.ok(typeof seen === 'string' && seen.length >= 20, 'the figures carry their count instant (also without the stock field)')
+  const seenStock = (await ic(w, 'admin', 'GET', `/tasks/${task}`)).json.counted_units.map((u) => u.counted_at).sort().at(-1); assert.equal(seenStock, seen)
+  // order 1: the recount arrives after the dialog was read and before the approve is sent
+  await sleep(4)
+  const recount = await submit(w, 'emp2', [plain(101, 8)], { taskId: task }); assert.equal(recount.status, 201, JSON.stringify(recount.json))
+  const stale = await ic(w, 'admin', 'POST', `/tasks/${task}/approve`, { requestId: w.rid('apt'), seenAt: seen })
+  assert.equal(stale.status, 409); assert.equal(stale.json.code, 'inventory_check_task_counts_changed')
+  assert.equal(row(w, task).approval_state, 'waiting', 'nothing was approved'); assert.equal(row(w, recount.json.item.id).approval_state, 'waiting')
+  // read again: the approve with the new figure goes through and approves the recount too
+  const again = (await ic(w, 'admin', 'GET', `/tasks/${task}`)).json.counted_units.map((u) => u.counted_at).sort().at(-1)
+  assert.notEqual(again, seen)
+  assert.equal((await ic(w, 'admin', 'POST', `/tasks/${task}/approve`, { requestId: w.rid('apt'), seenAt: again })).status, 200)
+  assert.equal(row(w, recount.json.item.id).approval_state, 'approved')
+  // order 2: the approve is committed first; a recount after it is an ordinary waiting count and the approve is untouched
+  const second = await issue(w, [102]); await pickup(w, 'emp1', second); await sleep(3)
+  await submit(w, 'emp1', [plain(102, 10)], { taskId: second })
+  const seen2 = (await ic(w, 'admin', 'GET', `/tasks/${second}`)).json.counted_units.map((u) => u.counted_at).sort().at(-1)
+  assert.equal((await ic(w, 'admin', 'POST', `/tasks/${second}/approve`, { requestId: w.rid('apt'), seenAt: seen2 })).status, 200)
+  await sleep(4)
+  const late = await submit(w, 'emp2', [plain(102, 7)], { taskId: second }); assert.equal(row(w, late.json.item.id).approval_state, 'waiting')
+  assert.equal(row(w, second).approval_state, 'approved')
+  // an older client sends no figure and is not refused; a malformed one is a 400
+  const third = await issue(w, [103]); await pickup(w, 'emp1', third); await submit(w, 'emp1', [plain(103, 10)], { taskId: third })
+  assert.equal((await ic(w, 'admin', 'POST', `/tasks/${third}/approve`, { requestId: w.rid('apt'), seenAt: 12 })).status, 400)
+  assert.equal((await ic(w, 'admin', 'POST', `/tasks/${third}/approve`, { requestId: w.rid('apt') })).status, 200)
+}
+
 async function mixedRefused() {
   const w = world()
   const task = await issue(w, [100, 101]); await pickup(w, 'emp1', task)
@@ -188,6 +222,8 @@ async function units() {
   assert.deepEqual(d.stock_differences.map((u) => [u.product_id, 'differs' in u]), [[103, false]], 'the Set units are the differing ones, in the shape they always had')
   const blind = (await ic(w, 'approverBlind', 'GET', `/tasks/${task}`)).json
   assert.equal(blind.counted_units, null); assert.equal(blind.stock_differences, null)
+  assert.ok(blind.counted_figures.every((f) => typeof f.counted_at === 'string'), 'each figure carries the instant it was counted (what the approve dialog saw)')
+  blind.counted_figures.forEach((f) => { delete f.counted_at })
   assert.deepEqual(blind.counted_figures, [{ product_id: 102, name: blind.counted_figures[0].name, scope: 'branch', received_at: blind.counted_figures[0].received_at, counted: 10 }, { product_id: 103, name: blind.counted_figures[1].name, scope: 'branch', received_at: blind.counted_figures[1].received_at, counted: 4 }], 'a viewer without the stock field gets the counted figure of every counted product, nothing else')
   assert.ok(!/stock_now|differs|seen|moved/.test(JSON.stringify(blind.counted_figures)), 'no stock, no difference mark')
   assert.equal(d.counted_figures, null, 'a stock viewer reads counted_units instead')
@@ -322,7 +358,7 @@ async function approverFigures() {
 }
 
 async function main() {
-  for (const [name, run] of Object.entries({ bornWaiting, countApprove, versionMoves, approverFigures, taskSubmissions, mixedRefused, units, queue, alerts, cost, costWithAlert })) await check(name, run)
+  for (const [name, run] of Object.entries({ bornWaiting, countApprove, versionMoves, approverFigures, taskSubmissions, approveWhatYouSaw, mixedRefused, units, queue, alerts, cost, costWithAlert })) await check(name, run)
   if (failures.length) { console.log(`\n${failures.length} FAILED: ${failures.join(', ')}`); process.exit(1) }
   console.log('\nall scenarios passed')
 }

@@ -182,8 +182,8 @@ export function useInventoryCheckTasks(args: Args) {
   function approveCount(sessionId: string, review: TaskReview): Promise<TaskOutcome> {
     return perform(`approve-count:${sessionId}`, review, undefined, attempt => approveInventoryCheckCount(args.writeScope, sessionId, attempt.requestId))
   }
-  async function approve(task: InventoryCheckTask, review: TaskReview): Promise<TaskOutcome> {
-    const outcome = await perform(`approve:${task.id}`, review, undefined, attempt => approveInventoryCheckTask(args.writeScope, task.id, attempt.requestId))
+  async function approve(task: InventoryCheckTask, review: TaskReview, seenAt?: string | null): Promise<TaskOutcome> {
+    const outcome = await perform(`approve:${task.id}`, review, undefined, attempt => approveInventoryCheckTask(args.writeScope, task.id, attempt.requestId, seenAt))
     if (outcome.kind === 'done' || (outcome.kind === 'refused' && outcome.code !== 'offline')) void refresh()
     return outcome
   }

@@ -401,7 +401,7 @@ app.get('/tasks/:id', async c => {
     // counted_units: every counted product (the approve dialog lists them all, matching or not); stock_differences: the units a Set would write.
     // A viewer without the stock field gets the counted figure only (counted_figures): no stock, no difference mark.
     events: details.events, stock_differences: seeStock ? differences.filter((unit) => unit.differs).map(({ differs: _differs, ...unit }) => unit) : null, counted_units: seeStock ? differences : null,
-    counted_figures: seeStock ? null : differences.map((unit) => ({ product_id: unit.product_id, name: unit.name, scope: unit.scope, received_at: unit.received_at, counted: unit.counted })), can_approve: view.can_approve })
+    counted_figures: seeStock ? null : differences.map((unit) => ({ product_id: unit.product_id, name: unit.name, scope: unit.scope, received_at: unit.received_at, counted: unit.counted, counted_at: unit.counted_at })), can_approve: view.can_approve })
 })
 app.post('/tasks', async c => {
   if (!await readSwitch(c.env, 'ic_wired')) return notWired(c)

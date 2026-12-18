@@ -8413,6 +8413,7 @@
   "inventory_check_task_done_waiting":"បានរាប់ទាំងអស់។ រង់ចាំការអនុម័ត។",
   "inventory_check_error_task_incomplete": "នៅមានផលិតផលត្រូវរាប់។ កិច្ចការត្រូវបានបើកឡើងវិញ។",
   "inventory_check_error_task_waiting":"កិច្ចការនេះកំពុងរង់ចាំការអនុម័ត។ មានតែអ្នកអនុម័តទេដែលអាចបិទវាបាន។",
+  "inventory_check_error_task_counts_changed":"ការរាប់មួយរបស់កិច្ចការនេះបានប្ដូរ បន្ទាប់ពីអ្នកបើក។ សូមពិនិត្យតួលេខថ្មី រួចអនុម័តម្ដងទៀត។",
   "inventory_check_error_task_not_waiting":"កិច្ចការនេះមិនកំពុងរង់ចាំការអនុម័តទេ។ សូមផ្ទុកឡើងវិញ។",
   "inventory_check_sales_failed":"មិនអាចផ្ទុកតួលេខលក់បានទេ។"
 }
