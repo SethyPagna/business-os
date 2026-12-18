@@ -94,5 +94,11 @@ const ids = (r) => ((r.json && r.json.items) || []).map((x) => x.id).sort((a, b)
   await app.get(`/api/inventory-checks/overlay?branchId=1&ids=${PRODUCTS.join(',')}`)
   const mine = app.batches.slice(batchesBefore).filter((b) => /inventory_check_items/.test(b.sql))
   check('19 the overlay count read is one statement and names its two joins on the Set-closed count', mine.length === 1 && /inventory_check_items c ON/.test(mine[0].sql) && /inventory_check_sessions cs ON/.test(mine[0].sql), () => String(mine.length))
+  // 21: an open count (a person still counting the product) does not replace the waiting count: the row keeps showing the count that waits, and the open session is only the pending mark
+  const waitingBefore = JSON.stringify(pick(stock, 2)), countedBefore = stock.get(2).check.counted_quantity
+  app.raw.prepare(`INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,scope_json,started_at,updated_at) VALUES('open-ic',NULL,1,72,'open','open','{}','2026-12-12 09:00:00','2026-12-12 09:00:00')`).run()
+  app.raw.prepare(`INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,revision,updated_by,updated_at) VALUES('open-ic',2,1,'{}',8,'{}','done',99,1,72,'2026-12-12 09:00:00')`).run()
+  const withOpen = await overlay(app, 'checker')
+  check('21 a newer open count replaces the waiting one (the newest count decides): no approval state, its own figure; the row leaves Waiting', waitingBefore !== JSON.stringify(pick(withOpen, 2)) && pick(withOpen, 2).approval === null && withOpen.get(2).check.counted_quantity === 99 && countedBefore !== 99, () => JSON.stringify([pick(withOpen, 2), withOpen.get(2).check]))
   console.log(`DONE ${checks} checks`)
 })().catch((error) => { console.error(error); process.exit(1) })
