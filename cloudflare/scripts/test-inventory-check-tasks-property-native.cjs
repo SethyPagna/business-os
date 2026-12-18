@@ -280,12 +280,14 @@ async function runSequence(seed, ops, { mutant = null, trace = false } = {}) {
     },
     async submit(d) {
       const org = ORG[d.who], b = d.branch
-      const lines = d.lines.filter((l) => m.countable(l.p)).map((l) => lineFor(d.who, b, l.p, l.mode, l.delta))
+      let lines = d.lines.filter((l) => m.countable(l.p)).map((l) => lineFor(d.who, b, l.p, l.mode, l.delta))
       if (!lines.length) return
       let named = null, expectStatus = 201
       if (d.task === 'foreign') { const f = m.tasks.find((t) => t.org !== org); if (!f) return; named = f.id; expectStatus = 404 }
       else if (d.task === 'otherBranch') { const f = m.tasks.find((t) => t.org === org && t.branch !== b); if (!f) return; named = f.id; expectStatus = 404 }
-      else if (d.task != null) { const t = byOrdinal(d.task); if (!t || t.org !== org || t.branch !== b) return; named = t.id }
+      else if (d.task != null) { const t = byOrdinal(d.task); if (!t || t.org !== org || t.branch !== b) return; named = t.id
+        // a submission that names a task counts that task's products only (inventory_check_task_products_only): the person ticks nothing else
+        lines = lines.filter((line) => t.products.has(line.productId)); if (!lines.length) return }
       const before = stockSnapshot()
       const r = await send(d.who, 'POST', ic('/submissions'), { branchId: b, requestId: w.rid('sub'), ...(named ? { taskId: named } : {}), lines })
       expect(stockSnapshot() === before, 'Stock: a submission moved stock')
