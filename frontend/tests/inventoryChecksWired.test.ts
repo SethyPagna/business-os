@@ -218,7 +218,7 @@ try {
   // ---- date chips on the page: the rail comes with the summary, a tap sends checkedOn (and the branch), All sends none, no days means no rail ----
   {
     const days = [{ day: '2026-11-10', count: 1 }, { day: '2026-11-12', count: 3 }]
-    listAnswer = () => listBody([productRow(12, 'Sequence product', 8)], { summary: { ok: 3, issue: 1, not_checked: 5, total: 9, days } })
+    listAnswer = () => listBody([productRow(12, 'Sequence product', 8)], { summary: { ok: 3, issue: 1, waiting: 2, not_checked: 5, total: 9, days } })
     const surface = await mount()
     const chips = () => surface.findAll(node => node.getAttribute('data-day-chip') !== null)
     assert.deepEqual(chips().map(node => node.getAttribute('data-day-chip')), ['', '2026-11-12', '2026-11-10'], 'All, then newest first whatever order the server sent')
@@ -246,7 +246,7 @@ try {
   {
     const days = [{ day: '2026-11-10', count: 1 }, { day: '2026-11-12', count: 3 }]
     const rows = (name: string) => [productRow(12, name, 8)]
-    listAnswer = () => listBody(rows('Sequence product'), { summary: { ok: 3, issue: 1, not_checked: 5, total: 9, days } })
+    listAnswer = () => listBody(rows('Sequence product'), { summary: { ok: 3, issue: 1, waiting: 2, not_checked: 5, total: 9, days } })
     const surface = await mount()
     const chips = () => surface.findAll(node => node.getAttribute('data-day-chip') !== null)
     const statusRail = () => surface.findAll(node => node.getAttribute('data-inventory-check-status-rail') !== null)
@@ -309,7 +309,7 @@ try {
   // ---- "Not checked" and a date exclude each other: a product that was never counted has no date, so the two together would always list nothing ----
   {
     const days = [{ day: '2026-11-10', count: 1 }, { day: '2026-11-12', count: 3 }]
-    listAnswer = () => listBody([productRow(12, 'Sequence product', 8)], { summary: { ok: 3, issue: 1, not_checked: 5, total: 9, days } })
+    listAnswer = () => listBody([productRow(12, 'Sequence product', 8)], { summary: { ok: 3, issue: 1, waiting: 2, not_checked: 5, total: 9, days } })
     const surface = await mount()
     const dayChip = (day: string) => surface.find(node => node.getAttribute('data-day-chip') === day, `day chip ${day}`)
     const statusChip = () => surface.find(node => node.tagName === 'BUTTON' && node.textContent.startsWith('Not checked'), 'Not checked chip')
@@ -330,9 +330,9 @@ try {
     await surface.waitFor(() => statusChip().getAttribute('aria-pressed') === 'false', 'Not checked is not pressed')
     assert.equal(dayChip('2026-11-10').getAttribute('aria-pressed'), 'true')
     // Another status keeps a chosen date (only Not checked, which has no date, excludes it).
-    await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.textContent.startsWith('Checked OK'), 'Checked OK chip'))
-    await surface.waitFor(() => lists.length === 5, 'the Checked OK read')
-    assert.deepEqual([last().get('checkState'), last().get('checkedOn')], ['ok', '2026-11-10'], 'Checked OK on a date is a real question and keeps both')
+    await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.textContent.startsWith('Waiting for approval'), 'Waiting chip'))
+    await surface.waitFor(() => lists.length === 5, 'the Waiting read')
+    assert.deepEqual([last().get('checkState'), last().get('checkedOn')], ['waiting', '2026-11-10'], 'Waiting on a date is a real question and keeps both')
     await surface.unmount()
   }
   // ---- C2 review, finding 9: "Open request" opens the session that holds the waiting request. A count submitted on 12 Nov and still waiting, then observed again on 13 Nov in another session: the

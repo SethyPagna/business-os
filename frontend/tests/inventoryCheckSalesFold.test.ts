@@ -4,11 +4,11 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { FIELD_WIDTH_REM, NAME_MIN_REM, SALES_WIDTH_REM, fixedColumnsNeedRem, salesFolds } from '../src/components/inventory/config/inventoryCheckSalesFold.ts'
 
-const base = { fields: ['now', 'status', 'counted', 'count', 'last'], sales: ['netSold', 'revenue', 'cogs', 'profit'], picks: false, lastShown: true }
+const base = { fields: ['before', 'now', 'counted', 'count', 'last'], sales: ['netSold', 'revenue', 'cogs', 'profit'], picks: false, lastShown: true }
 const need = fixedColumnsNeedRem(base)
-// 0.875 edge + 2.5 image + 12 name + (6+7+4+5+10) + (5+6+6+6) + 10 gaps of 0.5
-assert.equal(need, 0.875 + 2.5 + 12 + 32 + 23 + 5, 'all columns need 75.375rem')
-assert.equal(fixedColumnsNeedRem({ ...base, lastShown: false }), 0.875 + 2.5 + 12 + 22 + 23 + 4.5, 'Last checked is not a column below 1280px')
+// 0.875 edge + 2.5 image + 12 name + (4+6+4+7+10) + (5+6+6+6) + 10 gaps of 0.5
+assert.equal(need, 0.875 + 2.5 + 12 + 31 + 23 + 5, 'all columns need 74.375rem')
+assert.equal(fixedColumnsNeedRem({ ...base, lastShown: false }), 0.875 + 2.5 + 12 + 21 + 23 + 4.5, 'Last checked is not a column below 1280px')
 assert.equal(fixedColumnsNeedRem({ ...base, picks: true }), need + 3, 'the issue tick adds its box and a gap')
 assert.ok(fixedColumnsNeedRem({ ...base, sales: ['netSold'] }) < need, 'fewer sales columns need less')
 

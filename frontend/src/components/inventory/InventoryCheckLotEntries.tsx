@@ -107,7 +107,7 @@ function LotList({ product, rows, emptyRows, draftLots, canViewCounts, locked, t
     const received = tr('inventory_check_lot_received', 'Received {date}').replace('{date}', row.receivedAt ? fmtDateOnly(row.receivedAt) : '—')
     const identity = idText(row)
     // What the latest count typed on this batch, kept in the session: it is still there after a reload.
-    const recorded = canViewCounts ? product.check_lines?.find(entry => entry.scope === 'lot' && entry.batch_id === row.batchId) : undefined
+    const recorded = canViewCounts && product.check_approval === 'waiting' ? product.check_lines?.find(entry => entry.scope === 'lot' && entry.batch_id === row.batchId) : undefined
     const setLabel = plan ? tr('inventory_check_lot_set', 'Set to {count}').replace('{count}', String(plan.after)) : ''
     return <li key={row.batchId} data-popover-lot={row.batchId} data-popover-lot-empty={row.quantity > 0 ? undefined : ''} className="flex min-w-0 items-center gap-x-1.5">
       <span className="min-w-0 flex-1 leading-relaxed">

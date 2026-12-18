@@ -5,7 +5,7 @@
 /** The narrowest the product name may get while sales columns are fixed columns. */
 export const NAME_MIN_REM = 12
 
-export const FIELD_WIDTH_REM: Readonly<Record<string, number>> = { now: 6, status: 7, counted: 4, count: 5, last: 10 }
+export const FIELD_WIDTH_REM: Readonly<Record<string, number>> = { before: 4, now: 6, counted: 4, count: 7, last: 10 }
 export const SALES_WIDTH_REM: Readonly<Record<string, number>> = { netSold: 5, revenue: 6, cogs: 6, profit: 6 }
 
 const IMAGE_REM = 2.5
@@ -15,7 +15,7 @@ const GAP_REM = 0.5
 const EDGE_REM = 0.875
 
 export interface FoldInput {
-  /** The list's own fields that are drawn (now, status, counted, count, last). */
+  /** The list's own fields that are drawn (before, now, counted, count, last). */
   fields: readonly string[]
   /** The sales columns that are on. */
   sales: readonly string[]

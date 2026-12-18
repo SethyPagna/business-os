@@ -19,10 +19,10 @@ import { PriceValue, ProductDiscountBadge } from '../products/surfaces/ProductRo
 import CostValue from '../shared/CostValue.tsx'
 import { computeExpiryStatus } from '../pos/posCore.ts'
 import { fmtDateOnly, fmtDateTime24 } from '../../utils/formatters.ts'
-import type { InventoryCheckId, InventoryCheckListStatus, InventoryCheckLotRow, InventoryCheckLotsAnswer, InventoryCheckProduct, InventoryCheckTranslator } from '../../types/inventoryChecks.ts'
+import type { InventoryCheckId, InventoryCheckListMoment, InventoryCheckLotRow, InventoryCheckLotsAnswer, InventoryCheckProduct, InventoryCheckTranslator } from '../../types/inventoryChecks.ts'
 import type { PromotionRule } from '../../utils/promotionRules.ts'
 import { lotTotals, type LotDraft, type StockedDate } from './inventoryCheckLots.ts'
-import { isDraftKind, recordedStatus, rowStatusKind, ROW_STATUS_WORDS, type RowStatusKind } from './inventoryCheckStatus.ts'
+import { DEFAULT_COUNT_NOTE, isDraftKind, momentOf, rowStatusKind, ROW_STATUS_WORDS, type RowStatusKind } from './inventoryCheckStatus.ts'
 import InventoryCheckCountPopover, { preloadLotEntries } from './InventoryCheckCountPopover.tsx'
 import { costFact, priceFacts, type PriceMoney } from './inventoryPriceFacts.ts'
 import { finiteQuantity, parseCount, signedDelta } from './InventoryCheckCountEditor.tsx'
@@ -45,17 +45,17 @@ const makeTr = (t: InventoryCheckTranslator) => (key: string, fallback: string) 
 }
 
 // ---- Columns -----------------------------------------------------------------------------------------------------------------
-// Phone: the image keeps its square on the left, the count input and the status icon sit to the SIDE of the name (never on a row of their own), the facts wrap under the name. From `lg` the same cells line up as columns: every cell has one
+// Phone: the image keeps its square on the left, the count button and input sit to the SIDE of the name (never on a row of their own), the facts wrap under the name. From `lg` the same cells line up as columns: every cell has one
 // fixed width and one `order`, so rows and header agree without a shared grid. Last checked only fits beside the sidebar from `xl`.
+// Before shows only on a checked row, Counted only on a waiting one; the Count cell holds the button that opens the count (left of the box).
 
-export type ListField = 'now' | 'status' | 'counted' | 'count' | 'last'
+export type ListField = 'before' | 'now' | 'counted' | 'count' | 'last'
 export type ListFlags = { selecting: boolean; canViewStock: boolean; canViewCounts: boolean }
 
 /** The columns that exist for this viewer: a column nobody may read is not drawn at all. */
 export function listColumns(flags: ListFlags): ListField[] {
   const fields: ListField[] = []
-  if (flags.canViewStock) fields.push('now')
-  fields.push('status')
+  if (flags.canViewStock) fields.push('before', 'now')
   if (flags.canViewCounts) fields.push('counted')
   if (flags.selecting) fields.push('count')
   fields.push('last')
@@ -63,7 +63,7 @@ export function listColumns(flags: ListFlags): ListField[] {
 }
 
 const CELL_BOX: Record<ListField | SalesColumnKey, string> = {
-  now: 'lg:order-2 lg:w-24', status: 'lg:order-3 lg:w-28', counted: 'lg:order-4 lg:w-16', count: 'lg:order-5 lg:w-20', last: 'lg:order-6 lg:w-40',
+  before: 'lg:order-2 lg:w-16', now: 'lg:order-3 lg:w-24', counted: 'lg:order-4 lg:w-16', count: 'lg:order-5 lg:w-28', last: 'lg:order-6 lg:w-40',
   netSold: 'lg:order-[7] lg:w-20', revenue: 'lg:order-[8] lg:w-24', cogs: 'lg:order-[9] lg:w-24', profit: 'lg:order-[10] lg:w-24',
 }
 
@@ -83,8 +83,8 @@ function cellClass(field: ListField | SalesColumnKey, placeholder = false): stri
 }
 function fieldLabel(field: ListField, tr: (key: string, fallback: string) => string): string {
   switch (field) {
+    case 'before': return tr('before_qty', 'Before')
     case 'now': return tr('inventory_check_now', 'Now')
-    case 'status': return tr('inventory_check_status_short', 'Status')
     case 'counted': return tr('inventory_check_counted', 'Counted')
     case 'count': return tr('inventory_check_count', 'Count')
     case 'last': return tr('inventory_check_last_checked', 'Last checked')
@@ -115,16 +115,8 @@ function expiryBadge(date: string | null | undefined, alertDays?: unknown): { te
   return { text: `${match[2]}/${match[1]}`, tone: info.status === 'expiring' ? 'soon' : info.status, full: fmtDateOnly(match[0]) }
 }
 
-export const LIST_STATUS: Record<InventoryCheckListStatus, { key: string; fallback: string; tone: string; edge: string; Icon: typeof Check }> = {
-  not_checked: { key: 'inventory_check_status_not_checked', fallback: 'Not checked', tone: 'bg-gray-100 text-gray-600 dark:bg-zinc-800 dark:text-gray-300', edge: 'border-l-transparent', Icon: CircleDashed },
-  in_check: { key: 'inventory_check_status_in_check', fallback: 'In check', tone: 'bg-sky-50 text-sky-800 dark:bg-sky-950/40 dark:text-sky-200', edge: 'border-l-sky-500', Icon: Clock },
-  ok: { key: 'inventory_check_status_ok', fallback: 'Checked OK', tone: 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200', edge: 'border-l-emerald-500', Icon: Check },
-  issue: { key: 'inventory_check_issue', fallback: 'Differs', tone: 'bg-red-50 text-red-800 dark:bg-red-950/40 dark:text-red-200', edge: 'border-l-red-500', Icon: X },
-}
-const listStatus = (value: unknown): InventoryCheckListStatus | null => typeof value === 'string' && Object.hasOwn(LIST_STATUS, value) ? value as InventoryCheckListStatus : null
-
-/** The sentence the server records for a differing count that came with no note; the page says it in the viewer's language. */
-export const DEFAULT_COUNT_NOTE = 'Count differs from stock'
+/** The left edge of a row by moment: only a waiting count is marked. */
+const MOMENT_EDGE: Record<InventoryCheckListMoment, string> = { not_checked: 'border-l-transparent', in_check: 'border-l-sky-500', waiting: 'border-l-amber-500', checked: 'border-l-transparent' }
 
 /** A grouped list: each section is a header line, then its rows (none while the group is collapsed), then an optional quiet line. */
 export type ListSection = { key: string; header: ReactNode; products: readonly InventoryCheckProduct[]; footer?: ReactNode }
@@ -192,15 +184,15 @@ type RowProps = Omit<InventoryCheckListRowsProps, 'products' | 'sections' | 'dra
   onAdvance: (id: InventoryCheckId) => void
 }
 
-/** The icon of each status kind: grey dotted circle, sky clock, green check, red x, amber hourglass; a draft wears the icon of what it will be. */
+/** The icon of the count button: a grey dotted circle whatever was recorded (the row's own marks say the rest); a draft wears the icon of what it will be. */
 function statusIconOf(kind: RowStatusKind): { Icon: typeof Check; tone: string } {
   switch (kind) {
-    case 'not_checked': return { Icon: CircleDashed, tone: 'text-gray-400 dark:text-gray-500' }
+    case 'not_checked': case 'waiting': case 'checked': return { Icon: CircleDashed, tone: 'text-gray-400 dark:text-gray-500' }
     case 'in_check': return { Icon: Clock, tone: 'text-sky-600 dark:text-sky-300' }
-    case 'ok': case 'draft_ok': return { Icon: Check, tone: 'text-emerald-600 dark:text-emerald-400' }
+    case 'draft_ok': return { Icon: Check, tone: 'text-emerald-600 dark:text-emerald-400' }
     // A count typed by someone who sees no stock: counted, nothing to compare, so it must not wear the green check of "matches stock".
     case 'draft_counted': return { Icon: ClipboardCheck, tone: 'text-teal-600 dark:text-teal-400' }
-    case 'issue': case 'draft_issue': case 'draft_empty': return { Icon: X, tone: 'text-red-600 dark:text-red-400' }
+    case 'draft_issue': case 'draft_empty': return { Icon: X, tone: 'text-red-600 dark:text-red-400' }
     case 'pending': return { Icon: Hourglass, tone: 'text-amber-600 dark:text-amber-400' }
   }
 }
@@ -219,27 +211,34 @@ function ListRow({ product, draft, adornment, refusal, columns, sales, countable
   const dated = lotCounts && lotTotals(draft?.lots).dates > 0
   const baseline = dated ? lotTotals(draft?.lots).seen : product.quantity
   const differs = stockKnown && entry.kind === 'valid' && entry.value !== baseline
-  const status = listStatus(product.check_status)
+  const moment = momentOf(product.check_status, product.check_approval)
+  const waiting = moment === 'waiting'
   const wants = (field: ListField) => columns.includes(field)
   const nowText = stockKnown ? String(product.quantity) : ''
+  const waitingWord = tr('inventory_check_approval_pending', 'Waiting for approval')
   const countLabel = `${tr('inventory_check_count', 'Count')}: ${product.name}`
   const unknownStock = <span className="inline-flex items-center">—<InfoHint text={tr('inventory_check_stock_unknown_hint', 'Stock is not known for this product right now.')} label={tr('inventory_check_stock_unknown_hint', 'Stock is not known for this product right now.')} className="ml-0.5" triggerClassName="inline-flex h-4 w-4 items-center justify-center rounded-full text-slate-400" /></span>
   const named = (field: ListField | SalesColumnKey, text: string = fieldLabel(field as ListField, tr)) => <span className={BELOW_SHEET_ONLY}>{text}</span>
   const statusRef = useRef<HTMLButtonElement | null>(null)
 
   const facts: Array<[ListField | SalesColumnKey, ReactNode]> = []
+  if (wants('before')) {
+    const before = moment === 'checked' && finiteQuantity(product.check_before) ? product.check_before : null
+    facts.push(['before', before === null ? null : <span data-check-before>{named('before')} {before}</span>])
+  }
   if (wants('now')) {
     const unit = finiteQuantity(product.quantity) ? String(product.unit ?? '').trim() : ''
     facts.push(['now', <span>{named('now')} {finiteQuantity(product.quantity) ? <StockQty qty={product.quantity} product={product} className="font-semibold tabular-nums" /> : unknownStock}{unit ? <>{' '}<span className="text-gray-500 dark:text-gray-400">{unit}</span></> : null}{finiteQuantity(product.damaged_quantity) && product.damaged_quantity > 0 ? <>{' '}<span data-damaged className="inline-flex items-center rounded-full bg-amber-50 px-1.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-200" title={`${tr('inventory_check_held', 'Held')}: ${product.damaged_quantity}`}>{tr('inventory_check_held', 'Held')} {product.damaged_quantity}</span></> : null}</span>])
   }
   if (wants('counted')) {
-    const recorded = canViewCounts && finiteQuantity(product.check_counted_quantity) ? product.check_counted_quantity : null
-    facts.push(['counted', recorded === null ? null : <span>{named('counted')} {recorded}</span>])
+    // Counted shows only while the count waits; it is amber when the count differed from the stock it was made against.
+    const recorded = waiting && canViewCounts && finiteQuantity(product.check_counted_quantity) ? product.check_counted_quantity : null
+    facts.push(['counted', recorded === null ? null : <span data-check-counted data-differed={product.check_status === 'issue' ? '' : undefined} className={product.check_status === 'issue' ? 'font-semibold text-amber-700 dark:text-amber-300' : undefined}>{named('counted')} {recorded}</span>])
   }
   if (wants('last')) {
     const who = product.check_by ? `@${product.check_by}` : ''
     const when = product.check_at ? fmtDateTime24(product.check_at) : ''
-    facts.push(['last', who || when ? <span title={[who, when].filter(Boolean).join(' · ')}><span className={BELOW_SHEET_ONLY}>{tr('inventory_check_last_checked', 'Last checked')} </span>{[who, when].filter(Boolean).join(' · ')}</span> : null])
+    facts.push(['last', who || when ? <span title={[who, when].filter(Boolean).join(' · ')}><span className="sr-only">{tr('inventory_check_last_checked', 'Last checked')} </span>{[who, when].filter(Boolean).join(' · ')}</span> : null])
   }
   // A family heading carries no figure: its members need not all be on this page, so any sum here could be short.
   if (sales && !sales.folded) for (const key of sales.columns) {
@@ -253,21 +252,18 @@ function ListRow({ product, draft, adornment, refusal, columns, sales, countable
 
   // The one status icon: what was recorded, or what the unsubmitted draft will be. With a date beside it (the day of the count session the status came from; the full date and time in the tooltip).
   // A row that can be counted always has its icon (no recorded status yet reads as not checked): it is the way into the popover. A heading or an uncheckable row has none.
-  const kind = rowStatusKind({ recorded: product.check_status, pending: product.check_pending === true, draft: counting ? draft : undefined, stock: stockKnown ? product.quantity : undefined }) ?? (counting ? 'not_checked' : null)
-  const statusWords = kind ? tr(ROW_STATUS_WORDS[kind].key, ROW_STATUS_WORDS[kind].fallback) : ''
+  const kind = rowStatusKind({ recorded: product.check_status, approval: product.check_approval, pending: product.check_pending === true, draft: counting ? draft : undefined, stock: stockKnown ? product.quantity : undefined }) ?? (counting ? 'not_checked' : null)
+  // Only a draft, a waiting count and a count waiting for Fix stock have words; a checked or not-counted row's button is named by the product alone.
+  const worded = kind !== null && kind !== 'checked' && kind !== 'not_checked' && kind !== 'in_check'
+  const statusWords = kind && kind !== 'checked' ? tr(ROW_STATUS_WORDS[kind].key, ROW_STATUS_WORDS[kind].fallback) : ''
+  const popoverWord = worded ? statusWords : undefined
   const statusGlyph = kind ? (() => { const { Icon, tone } = statusIconOf(kind); return <Icon className={`h-5 w-5 ${tone}`} aria-hidden="true" /> })() : null
-  const checkedOn = kind && !isDraftKind(kind) && kind !== 'not_checked' && product.check_at ? fmtDateOnly(product.check_at) : ''
-  const checkedTitle = checkedOn ? `${statusWords} · ${[product.check_by ? `@${product.check_by}` : '', fmtDateTime24(product.check_at as string)].filter(Boolean).join(' · ')}` : statusWords
+  const openLabel = tr('inventory_check_open_count', 'Check and count: {name}').replace('{name}', product.name)
   const statusButtonClass = `inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-0 bg-transparent hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 lg:h-9 lg:w-9 dark:hover:bg-zinc-800 ${kind && isDraftKind(kind) ? 'ring-2 ring-blue-300 dark:ring-blue-700' : ''}`
-  const openLabel = `${tr('inventory_check_open_count', 'Check and count: {name}').replace('{name}', product.name)} (${statusWords})`
-  const statusNode = kind === null ? null : <span className="inline-flex min-w-0 flex-col items-center gap-0 lg:flex-row lg:justify-end lg:gap-1">
-    {counting ? <PortalMenu align="auto" menuClassName="!rounded-xl" closeOnContentClick={false} onOutsidePress={swallowDismissClick}
-      trigger={<button ref={statusRef} type="button" data-check-action="status" data-check-status-kind={kind} aria-label={openLabel} title={checkedTitle} className={statusButtonClass}>{statusGlyph}</button>}
-      content={({ closeMenu }) => <InventoryCheckCountPopover product={product} draft={draft} byBatch={byBatch} loadLots={loadLots} canViewStock={canViewStock} canViewCounts={canViewCounts} locked={locked} t={t} statusIcon={statusGlyph} statusText={checkedTitle} statusWord={statusWords} recordedWord={kind === 'pending' && recordedStatus(product.check_status) ? tr(ROW_STATUS_WORDS[recordedStatus(product.check_status)!].key, ROW_STATUS_WORDS[recordedStatus(product.check_status)!].fallback) : undefined}
+  const statusNode = kind === null || !counting ? null : <PortalMenu align="auto" menuClassName="!rounded-xl" closeOnContentClick={false} onOutsidePress={swallowDismissClick}
+      trigger={<button ref={statusRef} type="button" data-check-action="status" data-check-status-kind={kind} aria-label={openLabel} title={popoverWord ?? openLabel} className={statusButtonClass}>{statusGlyph}</button>}
+      content={({ closeMenu }) => <InventoryCheckCountPopover product={product} draft={draft} byBatch={byBatch} loadLots={loadLots} canViewStock={canViewStock} canViewCounts={canViewCounts} locked={locked} t={t} statusIcon={statusGlyph} statusText={popoverWord ?? product.name} statusWord={popoverWord}
         onClose={closeMenu} returnFocus={() => statusRef.current?.focus()} onAdvance={() => onAdvance(product.id)} onCount={onCount} onLotCount={(item, row, value) => onLotCount?.(item, row, value)} onMatches={(item, rows) => onMatches?.(item, rows)} onDiffers={item => onDiffers?.(item)} onClear={item => onClear?.(item)} onLotSet={onLotSet} />} />
-      : <span data-check-status-kind={kind} role="img" aria-label={statusWords} title={checkedTitle} className="inline-flex h-11 w-11 shrink-0 items-center justify-center lg:h-9 lg:w-9">{statusGlyph}</span>}
-    {checkedOn ? <span data-check-date title={checkedTitle} className="text-[10px] leading-tight tabular-nums text-gray-500 lg:text-[11px] dark:text-gray-400">{checkedOn}</span> : null}
-  </span>
 
   const barcode = product.barcode || product.sku
   const expiry = expiryBadge(product.next_expiry_date, product.expiry_alert_days)
@@ -304,9 +300,10 @@ function ListRow({ product, draft, adornment, refusal, columns, sales, countable
     // The separator and the part after it are one unit, so a wrapped line can never start with (or hold) a lone "·".
     ? <span key={key} className="inline-flex min-w-0 items-center gap-x-1.5"><span aria-hidden="true">·</span>{node}</span>
     : <Fragment key={key}>{node}</Fragment>)
-  const edge = status ? LIST_STATUS[status].edge : 'border-l-transparent'
-  const recordedNote = status === 'issue' ? product.check_note : null
-  const note = recordedNote === DEFAULT_COUNT_NOTE ? tr('inventory_check_default_note', 'Count differs from stock') : recordedNote
+  const edge = moment ? MOMENT_EDGE[moment] : 'border-l-transparent'
+  // A note the counter typed shows while the count waits; the server's own default sentence is never shown on the list, and a checked row has no note line.
+  const note = waiting && product.check_note && product.check_note !== DEFAULT_COUNT_NOTE ? product.check_note : null
+  const waitingPill = waiting ? <span data-check-waiting className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-1.5 font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-200"><Hourglass className="h-3 w-3" aria-hidden="true" />{waitingWord}</span> : null
   let shown = 0
 
   function onCountKeyDown(event: KeyboardEvent<HTMLInputElement>) {
@@ -325,12 +322,12 @@ function ListRow({ product, draft, adornment, refusal, columns, sales, countable
   const rowAction = tickable ? () => onPick(product) : openDetail
   // The row is a focus stop that opens the product on Enter and on a press: its name says what it does AND which product and status it is (a list item with no name is announced as nothing, and a bare
   // action label would hide the row's content). It stays a list item, not a button: the row holds real buttons and inputs of its own, and a button may not contain them.
-  const rowOpenLabel = `${tickable ? '' : `${tr('open_product', 'Open product')}: `}${product.name}${statusWords ? ` — ${statusWords}` : ''}`
+  const rowOpenLabel = `${tickable ? '' : `${tr('open_product', 'Open product')}: `}${product.name}${waiting ? ` — ${waitingWord}` : ''}`
   function onRowKeyDown(event: KeyboardEvent<HTMLLIElement>) {
     if (event.key === 'Enter' && event.target === event.currentTarget && !event.nativeEvent?.isComposing) { event.preventDefault(); rowAction() }
   }
 
-  return <li data-inventory-check-row={id} data-check-list-status={status ?? undefined} data-selected={selected ? '' : undefined} data-unsaved={counting && draft ? '' : undefined} data-refused={refusal ? '' : undefined} data-scan-hit={scanHit ? '' : undefined}
+  return <li data-inventory-check-row={id} data-check-list-status={moment ?? undefined} data-selected={selected ? '' : undefined} data-unsaved={counting && draft ? '' : undefined} data-refused={refusal ? '' : undefined} data-scan-hit={scanHit ? '' : undefined}
     tabIndex={0} onClick={event => rowClickOpens(event, rowAction)} onKeyDown={onRowKeyDown} aria-label={rowOpenLabel}
     className={`relative min-w-0 max-w-full cursor-pointer border-b border-l-2 border-b-gray-100 py-2 pl-2 pr-1 last:border-b-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 dark:border-b-gray-800 ${edge} ${counting && draft ? UNSAVED_ROW_CLASS : ''} ${scanHit ? 'rounded-sm ring-2 ring-primary-400 dark:ring-primary-300' : ''}`}>
     {/* A count waiting for an approver (ic_fix_stock) is shown ONCE on this surface: the status icon (the hourglass). The gutter mini tag of the review queue would repeat it. */}
@@ -345,7 +342,7 @@ function ListRow({ product, draft, adornment, refusal, columns, sales, countable
       <div className="min-w-0 flex-1 lg:contents">
         <span className={`block min-w-0 ${NAME_BOX}`}>
           <span className="block min-w-0" {...copy(product.name)}><ProductNameRail name={product.name} className="text-xs font-semibold leading-5 text-gray-800 dark:text-gray-100" /></span>
-          {identity.length || adornment || expiry ? <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] leading-relaxed text-gray-500">{dotted(identity)}{adornment}
+          {identity.length || adornment || expiry || waitingPill ? <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] leading-relaxed text-gray-500">{dotted(identity)}{adornment}{waitingPill}
             {expiry ? <span data-expiry={expiry.tone} title={`${expiryName}: ${expiry.full}`} className={`inline-flex items-center rounded-full px-1.5 font-semibold ${expiry.tone === 'expired' ? 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300' : expiry.tone === 'soon' ? 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200' : 'bg-gray-100 text-gray-600 dark:bg-zinc-800 dark:text-gray-300'}`}>{expiryName} {expiry.text}</span> : null}
           </span> : null}
           {foldedSales}
@@ -360,16 +357,16 @@ function ListRow({ product, draft, adornment, refusal, columns, sales, countable
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-1 lg:contents" data-inventory-check-side>
-        {wants('status') ? statusNode ? <span data-cell="status" className={`${cellClass('status')} flex justify-center lg:justify-end`}>{statusNode}</span> : <span aria-hidden="true" data-cell="status" className={cellClass('status', true)} /> : null}
         {selecting && !countable ? <span aria-hidden="true" data-cell="count-input" className={`hidden lg:block ${CELL_BOX.count} lg:shrink-0`} /> : null}
         {counting ? <span data-cell="count-input" className={`inline-flex items-center ${CELL_BOX.count} lg:shrink-0 lg:justify-end`}>
+          {statusNode}
           <input data-check-count type="text" inputMode="decimal" autoComplete="off" value={draft?.count ?? ''} readOnly={locked || byBatch} placeholder={nowText} aria-label={countLabel} aria-invalid={entry.kind === 'invalid' ? true : undefined}
             className={`h-10 w-16 min-w-0 rounded-lg border px-2 text-right text-xs tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 read-only:opacity-60 dark:bg-gray-900 lg:h-9 lg:w-[4.5rem] ${byBatch ? 'cursor-pointer read-only:opacity-100' : ''} ${entry.kind === 'invalid' ? 'border-red-500' : differs ? 'border-amber-500' : 'border-gray-300 dark:border-gray-600'}`}
             onChange={event => onCount(product, event.target.value)} onClick={byBatch ? () => statusRef.current?.click() : undefined} onFocus={event => event.currentTarget.select()} onKeyDown={onCountKeyDown} />
         </span> : null}
       </div>
     </div>
-    {note ? <p className="mt-1 break-words text-xs leading-relaxed text-red-800 lg:pl-12 dark:text-red-200" data-check-note>{note}</p> : null}
+    {note ? <p className="mt-1 break-words text-xs leading-relaxed text-gray-600 lg:pl-12 dark:text-gray-300" data-check-note>{note}</p> : null}
     {counting && selected && differs ? <label className="mt-1 flex min-w-0 items-center gap-2 text-xs text-amber-800 lg:pl-12 dark:text-amber-200" data-check-draft-note>
       <span data-check-difference className="shrink-0 font-semibold tabular-nums">{signedDelta((entry as { value: number }).value - (baseline as number))}</span>
       <input type="text" value={draft?.note ?? ''} maxLength={500} readOnly={locked} placeholder={tr('inventory_check_note_placeholder', 'Note (optional)')} aria-label={`${tr('inventory_check_note_placeholder', 'Note (optional)')}: ${product.name}`}

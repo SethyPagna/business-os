@@ -18,12 +18,12 @@ const track = async (surface: Promise<MountedSurface>) => { const mounted = awai
 const translator = (lang: Record<string, string>) => (key: string) => lang[key] ?? key
 
 const listed: InventoryCheckProduct[] = [
-  { id: 501, name: 'Listed ok', quantity: 8, unit: 'pcs', barcode: '885000501', check_status: 'ok', check_counted_quantity: 8, check_by: 'amy', check_at: '2026-10-30T08:15:00.000Z' },
+  { id: 501, name: 'Listed ok', quantity: 8, unit: 'pcs', barcode: '885000501', check_status: 'ok', check_approval: 'waiting', check_counted_quantity: 8, check_by: 'amy', check_at: '2026-10-30T08:15:00.000Z' },
   { id: 504, name: 'ទឹកអប់ក្លិនផ្កាម្លិះ', quantity: 9, check_status: 'not_checked' },
 ]
 const sheet: InventoryCheckProduct[] = [{ id: 11, name: 'Sheet variant', quantity: 3, sku: 'VARIANT-11' }, { id: 12, name: 'ក្រែមលាបមុខ', quantity: 7, barcode: 'VARIANT-12' }]
 // The status key each fixture row names itself with (the list: its recorded status; the sheet: done / issue, nothing for a product not started).
-const listedStatus = ['inventory_check_status_ok', 'inventory_check_status_not_checked']
+const listedStatus = ['inventory_check_approval_pending', null]
 const sheetState = ['inventory_check_done', 'inventory_check_issue']
 const mountList = (lang: Record<string, string>) => track(harness.mount({ component: 'components/inventory/InventoryCheckListRows.tsx',
   props: { products: listed, drafts: {}, selecting: true, canViewStock: true, canViewCounts: true, t: translator(lang), onOpenProduct: () => {}, onCount: () => {}, onChecked: () => {}, onNote: () => {}, onToggle: () => {} }, app: {}, doubles: {} }))
@@ -58,7 +58,7 @@ const cases: Array<[string, () => Promise<void>]> = [
       assert.equal(rows.length, listed.length)
       rows.forEach((row, index) => {
         assert.equal(row.tagName, 'LI')
-        assert.equal(row.getAttribute('aria-label'), `${word}: ${listed[index].name} — ${lang[listedStatus[index]]}`, 'the name says what the row does, with the product and its status')
+        assert.equal(row.getAttribute('aria-label'), `${word}: ${listed[index].name}${listedStatus[index] ? ` — ${lang[listedStatus[index] as string]}` : ''}`, 'the name says what the row does and the product; only a waiting count adds its word')
         assert.equal(row.getAttribute('aria-keyshortcuts'), null, 'Enter is how any focused row activates, not a shortcut to announce')
         assert.equal(row.getAttribute('tabindex') ?? row.getAttribute('tabIndex'), '0', 'still a focus stop')
         assert.ok(!['button', 'link'].includes(row.getAttribute('role') ?? ''), 'not an interactive role: the row contains real controls')

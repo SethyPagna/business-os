@@ -10,8 +10,8 @@ import { offsetDate } from '../src/utils/dateHelpers.ts'
 
 const at = '2026-10-30T08:15:00.000Z'
 const listed: InventoryCheckProduct[] = [
-  { id: 501, name: 'Listed ok', quantity: 8, unit: 'pcs', barcode: '885000501', brand: 'Brand A', next_expiry_date: '2031-01-31', check_status: 'ok', check_counted_quantity: 8, check_by: 'amy', check_at: at },
-  { id: 502, name: 'Listed issue', quantity: 5, damaged_quantity: 2, check_status: 'issue', check_counted_quantity: 3, check_note: 'Two boxes crushed', check_by: 'ben', check_at: at },
+  { id: 501, name: 'Listed ok', quantity: 8, unit: 'pcs', barcode: '885000501', brand: 'Brand A', next_expiry_date: '2031-01-31', check_status: 'ok', check_before: 10, check_counted_quantity: 8, check_by: 'amy', check_at: at },
+  { id: 502, name: 'Listed issue', quantity: 5, damaged_quantity: 2, check_status: 'issue', check_before: 5, check_counted_quantity: 3, check_note: 'Two boxes crushed', check_by: 'ben', check_at: at },
   { id: 503, name: 'Listed in check', quantity: 4, check_status: 'in_check' },
   { id: 504, name: 'Listed untouched', quantity: 9, check_status: 'not_checked' },
   { id: 505, name: 'Listed zero count', quantity: 6, check_status: 'ok', check_counted_quantity: 0, check_by: 'amy', check_at: at },
@@ -59,46 +59,47 @@ const cases: Array<[string, () => Promise<void>]> = [
   ['the header names exactly the columns this viewer has, and is hidden below 1024px', async () => {
     const header = async (props: Record<string, unknown>) => mountPart('InventoryCheckListHeader', { selecting: true, canViewStock: true, canViewCounts: true, t: base.t, ...props })
     let h = await header({})
-    assert.deepEqual(titlesOf(h), ['Product', 'Now', 'Status', 'Counted', 'Count', 'Last checked'], 'product, stock now, check status, counted quantity, count, last checked')
+    assert.deepEqual(titlesOf(h), ['Product', 'Before', 'Now', 'Counted', 'Count', 'Last checked'], 'product, stock before, stock now, counted quantity, count, last checked: no Status column')
     const node = h.find(candidate => candidate.getAttribute('data-inventory-check-sheet-header') !== null, 'header')
     assert.equal(node.getAttribute('aria-hidden'), 'true')
     assert.ok(node.className.includes('hidden') && node.className.includes('lg:flex'), 'drawn from 1024px up only')
     await h.unmount()
     h = await header({ selecting: false })
-    assert.deepEqual(titlesOf(h), ['Product', 'Now', 'Status', 'Counted', 'Last checked'], 'a viewer who cannot count has no Count column')
+    assert.deepEqual(titlesOf(h), ['Product', 'Before', 'Now', 'Counted', 'Last checked'], 'a viewer who cannot count has no Count column')
     await h.unmount()
     h = await header({ canViewStock: false, canViewCounts: false })
-    assert.deepEqual(titlesOf(h), ['Product', 'Status', 'Count', 'Last checked'], 'blind: no stock and no counted figure, status and last checked stay')
+    assert.deepEqual(titlesOf(h), ['Product', 'Count', 'Last checked'], 'blind: no stock and no counted figure; count and last checked stay')
     await h.unmount()
     for (const word of ['Price', 'Cost', 'Sold', 'Cust', 'Sales', 'Customers']) assert.ok(!titlesOf(await header({})).includes(word), `no ${word} column`)
   }],
-  ['each row shows stock now, next expiry, a status ICON with its date, counted quantity, who and when it was last checked, and an issue’s note', async () => {
+  ['each row shows Before (checked), Now, Counted (waiting), next expiry, who and when it was last checked, and a waiting count’s note; no status icon or word without the right to count', async () => {
     const s = await mount({ selecting: false })
-    assert.deepEqual([501, 502, 503, 504, 505, 506].map(id => row(s, id).getAttribute('data-check-list-status')), ['ok', 'issue', 'in_check', 'not_checked', 'ok', 'issue'])
-    const icon = (id: number) => inRow(s, id, 'data-check-status-kind')
-    assert.deepEqual([501, 502, 503, 504].map(id => icon(id).getAttribute('data-check-status-kind')), ['ok', 'issue', 'in_check', 'not_checked'], 'one icon kind per status')
-    assert.deepEqual([501, 502, 503, 504].map(id => icon(id).getAttribute('aria-label')), ['Checked OK', 'Differs', 'In check', 'Not checked'], 'the name is the aria-label...')
-    assert.ok(icon(501).getAttribute('title')?.startsWith('Checked OK'), '...and the tooltip')
-    for (const id of [501, 502, 503, 504]) assert.equal(icon(id).textContent, '', `status ${id} is an icon: no phrase is written on the row`)
-    for (const id of [501, 502, 503, 504]) assert.ok(icon(id).children.some(child => child.tagName.toLowerCase() === 'svg'), `status ${id} draws an icon`)
-    assert.ok(allInRow(s, 501, 'data-check-date')[0].textContent === '30/10/2026', 'the date of the count the status came from sits beside the icon, dd/mm/yyyy')
-    assert.equal(allInRow(s, 504, 'data-check-date').length, 0, 'a product nobody checked has no date')
+    assert.deepEqual([501, 502, 503, 504, 505, 506].map(id => row(s, id).getAttribute('data-check-list-status')), ['checked', 'checked', 'in_check', 'not_checked', 'checked', 'checked'])
+    for (const id of [501, 502, 503, 504]) assert.equal(allInRow(s, id, 'data-check-status-kind').length, 0, `row ${id}: a viewer who cannot count has no count button and no status icon`)
+    assert.equal(allInRow(s, 501, 'data-check-date').length, 0, 'no date beside an icon any more: Last checked carries it')
+    assert.equal(flat(cell(s, 501, 'before')), 'Before 10', 'a checked row shows the stock it was counted against')
+    assert.equal(cell(s, 504, 'before').textContent, '', 'a product nobody checked has no Before')
     assert.ok(flat(cell(s, 501, 'now')).startsWith('Now 8 pcs'), 'stock now with its unit')
     assert.ok(flat(cell(s, 502, 'now')).includes('Held 2') && !flat(cell(s, 502, 'now')).includes('Damaged'), 'held units (every tag, not only damaged) ride beside Now as a Held chip')
-    assert.equal(flat(cell(s, 501, 'counted')), 'Counted 8')
-    assert.equal(flat(cell(s, 505, 'counted')), 'Counted 0', 'a counted zero is a count, not an empty cell')
+    assert.equal(cell(s, 501, 'counted').textContent, '', 'Counted shows only while the count waits')
+    const waitingRow = await mount({ selecting: false, products: [{ ...listed[1], id: 520, check_approval: 'waiting' }, { ...listed[4], id: 521, check_approval: 'waiting' }] })
+    assert.equal(flat(cell(waitingRow, 520, 'counted')), 'Counted 3')
+    assert.equal(flat(cell(waitingRow, 521, 'counted')), 'Counted 0', 'a counted zero is a count, not an empty cell')
     assert.equal(cell(s, 503, 'counted').textContent, '', 'no count, no figure')
     assert.equal(flat(cell(s, 501, 'last')), `Last checked @amy · ${fmtDateTime24(at)}`, 'who, and the date AND the time')
+    assert.ok(!cell(s, 501, 'last').children.some(child => child.className.includes('not-sr-only')), 'the words "Last checked" are read by screen readers only, even on a phone')
     assert.ok(fmtDateTime24(at).includes(':'), 'the time is part of it')
     assert.equal(cell(s, 504, 'last').textContent, '', 'a product nobody checked has no checker')
     const note = (id: number) => allInRow(s, id, 'data-check-note').map(node => node.textContent)
-    assert.deepEqual([note(501), note(502), note(503)], [[], ['Two boxes crushed'], []], 'the note shows under an issue row only')
-    assert.deepEqual(note(506), ['Count differs from stock'], 'the server’s default note reads in the viewer’s language (falls back to English here)')
+    assert.deepEqual([note(501), note(502), note(503)], [[], [], []], 'a checked row has no note line')
+    assert.deepEqual(allInRow(waitingRow, 520, 'data-check-note').map(node => node.textContent), ['Two boxes crushed'], 'a waiting count shows the counter’s note')
+    assert.deepEqual(note(506), [], 'the server’s default note is never shown')
     assert.ok(row(s, 501).textContent.includes('885000501') && row(s, 501).textContent.includes('Brand A'), 'barcode and brand')
     assert.ok(allInRow(s, 501, 'data-expiry').length === 1 && inRow(s, 501, 'data-expiry').textContent.includes('01/2031'), 'next expiry as month and year')
     assert.equal(s.findAll(node => node.tagName === 'BUTTON' && node.getAttribute('data-check-action') !== null).length, 0, 'a viewer who cannot count has no status button')
     assert.equal(s.findAll(node => node.getAttribute('data-check-count') !== null).length, 0, 'and no count input')
-    assert.ok(row(s, 501).className.includes('border-l-emerald-500') && row(s, 502).className.includes('border-l-red-500') && row(s, 503).className.includes('border-l-sky-500') && row(s, 504).className.includes('border-l-transparent'), 'the left edge follows the status')
+    assert.ok(row(s, 501).className.includes('border-l-transparent') && row(s, 502).className.includes('border-l-transparent') && row(s, 503).className.includes('border-l-sky-500') && row(s, 504).className.includes('border-l-transparent'), 'only an open count and a waiting count mark the edge: no green, no red')
+    assert.ok(row(waitingRow, 520).className.includes('border-l-amber-500'), 'a waiting count has the amber edge')
   }],
   ['a viewer without counts sees no counted figure; one without stock sees no stock, damage or a way to copy it into a count', async () => {
     const s = await mount({ selecting: false, canViewCounts: false })
@@ -115,7 +116,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     const s = await mount({ products: [listed[0], heading, locked] })
     assert.equal(s.findAll(node => node.getAttribute('type') === 'checkbox' || node.getAttribute('data-check-select') !== null || node.getAttribute('data-check-select-box') !== null).length, 0, 'no check box exists anywhere on the list')
     assert.equal(s.findAll(node => node.getAttribute('data-selected') !== null).length, 0, 'with no draft, no row is picked')
-    assert.equal(inRow(s, 501, 'data-check-status-kind').getAttribute('data-check-status-kind'), 'ok', 'the icon is the recorded status, not a tick of the viewer’s')
+    assert.equal(inRow(s, 501, 'data-check-status-kind').getAttribute('data-check-status-kind'), 'checked', 'the button is the recorded moment, not a tick of the viewer’s')
     assert.equal(allInRow(s, 600, 'data-check-status-kind').length + allInRow(s, 601, 'data-check-status-kind').length, 0, 'a heading or an uncheckable product has no status to open')
     assert.equal(allInRow(s, 600, 'data-check-count').length + allInRow(s, 601, 'data-check-count').length, 0, 'and has no count input')
     const main = inRow(s, 501, 'data-inventory-check-main')
@@ -169,7 +170,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.ok(image.className.includes('lg:h-10') && image.className.includes('lg:w-10'), 'a smaller square on the sheet')
     const side = inRow(s, 501, 'data-inventory-check-side')
     assert.ok(main.children.includes(side) && side.className.includes('shrink-0') && side.className.includes('lg:contents'), 'the status icon and the count input are a cluster beside the text, columns on the sheet')
-    assert.ok(side.contains(cell(s, 501, 'status')) && side.contains(cell(s, 501, 'count-input')), 'both live in that cluster')
+    assert.ok(side.contains(cell(s, 501, 'count-input')) && side.contains(inRow(s, 501, 'data-check-action')), 'the count button and the input live in that cluster (one Count cell)')
     assert.ok(!cell(s, 501, 'count-input').className.includes('w-full'), 'the count input does not span a row of its own')
     const meta = inRow(s, 501, 'data-inventory-check-meta')
     assert.ok(meta.className.includes('flex-wrap') && meta.className.includes('lg:contents'), 'facts wrap under the name on a phone and become columns on the sheet')
@@ -342,12 +343,12 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.equal(hourglasses(502).length, 1, 'exactly one pending hourglass in the waiting row')
     assert.equal(hourglasses(501).length + hourglasses(506).length, 0, 'and none elsewhere')
     assert.equal(inRow(surface, 502, 'data-check-status-kind').getAttribute('data-check-status-kind'), 'pending', 'the status icon itself is the pending (hourglass) icon')
-    assert.ok((inRow(surface, 502, 'data-check-status-kind').getAttribute('aria-label') || '').includes('Waiting for approval'), 'the status button’s name says it (and what it opens)')
+    assert.ok((inRow(surface, 502, 'data-check-status-kind').getAttribute('aria-label') || '').includes('Listed issue'), 'the count button’s name is the product (and what it opens)')
     assert.ok((inRow(surface, 502, 'data-check-status-kind').getAttribute('title') || '').startsWith('Waiting for approval'), 'and so does its tooltip')
     assert.equal(flat(row(surface, 502)).replace('Waiting for approval', ''), flat(row(surface, 502)), 'the row’s text never says it')
     await surface.render({ ...base, products: [{ ...waiting, check_pending: false }, listed[0]] })
     assert.equal(tag(502).length, 0, 'once nothing waits (the line was applied), the mark is gone')
-    assert.equal(inRow(surface, 502, 'data-check-status-kind').getAttribute('data-check-status-kind'), 'issue', 'and the icon returns to the recorded status')
+    assert.equal(inRow(surface, 502, 'data-check-status-kind').getAttribute('data-check-status-kind'), 'checked', 'and the icon returns to the recorded moment')
   }],
   ['the selection bar: how many are counted, mark-the-page / clear as icons, and a Submit that says why it cannot go; there is no select-all', async () => {
     const barCalls: string[] = []

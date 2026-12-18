@@ -1,19 +1,18 @@
 // What the one status icon of an Inventory Check row says. Pure: the row draws the icon, this decides which one and what its tooltip reads.
 //
-// The icon is the row's whole status (the owner, 14 Nov: "just use the icon: dot circle grey, green check icon, and others"). It shows what was RECORDED by the last count
-// (not checked, in check, checked OK, issue) unless the count waits for an approver (pending), and while a person has typed or ticked something that is not submitted yet it shows
-// what that draft will be (matches stock, differs from stock, still needs a count). Nothing is ticked by default: a row with no draft shows its recorded status only.
-import type { InventoryCheckListStatus } from '../../types/inventoryChecks.ts'
+// A product row is in one of three moments, read from the product's latest count at the branch: not counted, waiting for approval, or checked. There is no "Checked OK" and no "Differs" on the list:
+// whether a count differed is shown by the figures (Before, Now, Counted), not by a status word. While a person has typed or ticked something that is not submitted yet the icon shows what that draft
+// will be (matches stock, differs from stock, still needs a count). Nothing is ticked by default.
+import type { InventoryCheckListMoment } from '../../types/inventoryChecks.ts'
 import { lotTotals, type LotDraft } from './inventoryCheckLots.ts'
 
-export type RowStatusKind = InventoryCheckListStatus | 'pending' | 'draft_ok' | 'draft_issue' | 'draft_empty' | 'draft_counted'
+export type RowStatusKind = InventoryCheckListMoment | 'pending' | 'draft_ok' | 'draft_issue' | 'draft_empty' | 'draft_counted'
 
-/** The tooltip and aria-label of every kind, as translation keys with their English fallbacks. */
-export const ROW_STATUS_WORDS: Record<RowStatusKind, { key: string; fallback: string }> = {
+/** The words of every kind that has any: translation keys with their English fallbacks. A checked row has no word (its name is the whole label). */
+export const ROW_STATUS_WORDS: Record<Exclude<RowStatusKind, 'checked'>, { key: string; fallback: string }> = {
   not_checked: { key: 'inventory_check_status_not_checked', fallback: 'Not checked' },
   in_check: { key: 'inventory_check_status_in_check', fallback: 'In check' },
-  ok: { key: 'inventory_check_status_ok', fallback: 'Checked OK' },
-  issue: { key: 'inventory_check_issue', fallback: 'Differs' },
+  waiting: { key: 'inventory_check_approval_pending', fallback: 'Waiting for approval' },
   pending: { key: 'inventory_check_approval_pending', fallback: 'Waiting for approval' },
   draft_ok: { key: 'inventory_check_status_draft_ok', fallback: 'Matches stock · not submitted yet' },
   draft_issue: { key: 'inventory_check_status_draft_issue', fallback: 'Differs from stock · not submitted yet' },
@@ -21,11 +20,20 @@ export const ROW_STATUS_WORDS: Record<RowStatusKind, { key: string; fallback: st
   draft_counted: { key: 'inventory_check_status_draft_counted', fallback: 'Counted · not submitted yet' },
 }
 
-const RECORDED: ReadonlySet<string> = new Set(['not_checked', 'in_check', 'ok', 'issue'])
-export const recordedStatus = (value: unknown): InventoryCheckListStatus | null => typeof value === 'string' && RECORDED.has(value) ? value as InventoryCheckListStatus : null
+/** The sentence the server records for a differing count that came with no note; the list never shows it. */
+export const DEFAULT_COUNT_NOTE = 'Count differs from stock'
+
+/** The moment a recorded status and its approval make: an ok or issue count is waiting while its approval waits, else checked (an old count has no approval and is checked). */
+export function momentOf(recorded: unknown, approval?: unknown): InventoryCheckListMoment | null {
+  if (recorded === 'not_checked' || recorded === 'in_check') return recorded
+  if (recorded === 'ok' || recorded === 'issue') return approval === 'waiting' ? 'waiting' : 'checked'
+  return null
+}
 
 export type RowStatusInput = {
   recorded: unknown
+  /** The approval of the latest count: 'waiting' makes the row a waiting one. */
+  approval?: unknown
   /** A count of this product waits for an approver (ic_fix_stock). */
   pending?: boolean
   /** The viewer's own unsubmitted entry for the row, or undefined when there is none. */
@@ -37,7 +45,7 @@ export type RowStatusInput = {
 const COUNT_EPSILON = 1e-9
 
 /** The kind of icon one row wears, or null when the row has no status to show (a family header, or no branch chosen). A draft wins over the recorded status; a pending approval wins over the recorded one. */
-export function rowStatusKind({ recorded, pending, draft, stock }: RowStatusInput): RowStatusKind | null {
+export function rowStatusKind({ recorded, approval, pending, draft, stock }: RowStatusInput): RowStatusKind | null {
   if (draft?.selected) {
     const dated = lotTotals(draft.lots)
     const text = draft.count.trim()
@@ -48,7 +56,7 @@ export function rowStatusKind({ recorded, pending, draft, stock }: RowStatusInpu
     return Math.abs(counted - baseline) <= COUNT_EPSILON ? 'draft_ok' : 'draft_issue'
   }
   if (pending === true) return 'pending'
-  return recordedStatus(recorded)
+  return momentOf(recorded, approval)
 }
 
 /** A draft kind (not submitted yet) rather than a recorded one. */

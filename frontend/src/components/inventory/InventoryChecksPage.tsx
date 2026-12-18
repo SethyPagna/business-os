@@ -103,7 +103,7 @@ type ProductsResult = {
   /** The rows came from the wired list (ic_wired): the Products rows plus the overlay, sorted by created or name. */
   wired?: boolean
   /** Check counts and filter options come with page 1 and with a filter change, never with a page step (the page keeps the last ones). */
-  summary?: (CheckSummary & { pending?: number; /** The dates of the last counts (wired list only), newest first. */ days?: CheckDay[]; tooLarge?: undefined }) | { /** Too many checked products to count: no counts, no dates, and the status and date filters are refused. */ tooLarge: true }
+  summary?: (CheckSummary & { pending?: number; /** Products whose latest count waits for approval (the wired list; the old list sends none). */ waiting?: number; /** The dates of the last counts (wired list only), newest first. */ days?: CheckDay[]; tooLarge?: undefined }) | { /** Too many checked products to count: no counts, no dates, and the status and date filters are refused. */ tooLarge: true }
   facets?: { brands?: string[]; categories?: string[] }
   facetsLimited?: { brands: boolean; categories: boolean }
   /** The rules behind the rows' promotion prices (wired answers to a viewer with the price grant). */
@@ -1128,17 +1128,16 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   const tooLarge = summary?.tooLarge === true
   const counts = summary && summary.tooLarge !== true ? summary : undefined
   // The wired page has no "In check" (nothing is in a session there) and, with a branch chosen, its one status choice is the chip rail: the numbers ride on its chips.
-  const cards: StatCardDef[] = counts ? (['not_checked', 'in_check', 'ok', 'issue'] as const).filter(key => !(data?.wired === true && key === 'in_check')).map(key => ({
-    key, label: tr(key === 'issue' ? 'inventory_check_status_differs' : `inventory_check_status_${key}`, key === 'not_checked' ? 'Not checked' : key === 'in_check' ? 'In check' : key === 'ok' ? 'Checked OK' : 'Differs'), value: counts[key],
+  const cards: StatCardDef[] = counts ? (['not_checked', 'in_check', 'waiting'] as const).filter(key => !(data?.wired === true && key === 'in_check') && (key !== 'waiting' || counts.waiting !== undefined)).map(key => ({
+    key, label: key === 'waiting' ? tr('inventory_check_approval_pending', 'Waiting for approval') : tr(`inventory_check_status_${key}`, key === 'not_checked' ? 'Not checked' : 'In check'), value: key === 'waiting' ? counts.waiting ?? 0 : counts[key],
   })) : []
   // The status choice, in one row that scrolls sideways (the shared chip rail): every status the viewer can see, with how many products are in it.
   // A task view reads its list without a summary (summary=0): whatever figures are held are the branch's, so no chip carries one there.
   const chipCounts = taskView ? undefined : counts
   const statusChips: Array<{ value: string; label: string; count?: number }> = [{ value: '', label: t('all') },
     { value: 'not_checked', label: tr('inventory_check_status_not_checked', 'Not checked'), count: chipCounts?.not_checked },
-    { value: 'ok', label: tr('inventory_check_status_ok', 'Checked OK'), count: chipCounts?.ok },
-    { value: 'issue', label: tr('inventory_check_status_differs', 'Differs'), count: chipCounts?.issue },
-    ...(data?.capabilities?.fixStock && chipCounts?.pending !== undefined ? [{ value: 'pending', label: tr('inventory_check_approval_pending', 'Waiting for approval'), count: chipCounts.pending }] : [])]
+    ...(chipCounts?.waiting !== undefined ? [{ value: 'waiting', label: tr('inventory_check_approval_pending', 'Waiting for approval'), count: chipCounts.waiting }] : []),
+    ...(data?.capabilities?.fixStock && chipCounts?.waiting === undefined && chipCounts?.pending !== undefined ? [{ value: 'pending', label: tr('inventory_check_approval_pending', 'Waiting for approval'), count: chipCounts.pending }] : [])]
   const rowEditing = Object.values(editingRows).some(Boolean)
   const controlsLocked = busy || !!createAttempt.current || rowEditing
   // The date chips (the wired list at one branch only: counts are per branch, and the server sends no days for too many products). The chosen day stays on the rail even if the summary stops listing it, so "All" is always one tap away.

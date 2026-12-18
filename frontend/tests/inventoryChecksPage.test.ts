@@ -477,7 +477,7 @@ try {
   await paging.click(arrow('next')); assert.equal(lastPage(), 2)
   assert.equal(productRequests.at(-1)?.summary, 0, 'a page step inside the same scope asks the server to skip them')
   await paging.click(paging.button('Stats'))
-  assert.ok(paging.text().includes('Not checked17') && paging.text().includes('Checked OK5'), 'and the page keeps the counts it already had')
+  assert.ok(paging.text().includes('Not checked17') && !paging.text().includes('Checked OK'), 'and the page keeps the counts it already had')
   await paging.click(arrow('next')); assert.equal(lastPage(), 3)
   assert.equal(propsOf(arrow('next')).disabled, true, 'Next is disabled on the last page')
   assert.equal(propsOf(arrow('back')).disabled, false)
@@ -512,23 +512,23 @@ try {
   assert.equal(strip.findAll(node => node.tagName === 'BUTTON' && /top_products|top_customers/.test(`${node.getAttribute('aria-label') ?? ''}${node.textContent}`)).length, 0, 'there are no ranking controls')
   await strip.click(strip.button('Stats'))
   const stripText = strip.text()
-  assert.ok(stripText.includes('In check2') && stripText.includes('Checked OK5') && stripText.includes('Differs1') && stripText.includes('Not checked17'), 'the summary is the check counts: in this check, checked OK, issues, not yet checked')
+  assert.ok(stripText.includes('In check2') && stripText.includes('Not checked17') && !stripText.includes('Checked OK') && !stripText.includes('Differs'), 'the summary is the check counts: in this check, not yet checked (no Checked OK or Differs card)')
   assert.ok(!/Sold|Customers|Top products|Total products|Stock quantity/.test(stripText), 'and nothing about sales')
   await strip.unmount()
 
   productOverride = [
     { ...product, check_status: 'ok', check_counted_quantity: 8, check_by: 'amy', check_at: '2026-10-30 08:15:00' },
-    { ...product, id: 13, name: 'Second product', check_status: 'issue', check_counted_quantity: 3, check_note: 'Two boxes crushed', check_by: 'ben', check_at: '2026-10-31 09:00:00' },
+    { ...product, id: 13, name: 'Second product', check_status: 'issue', check_approval: 'waiting', check_counted_quantity: 3, check_note: 'Two boxes crushed', check_by: 'ben', check_at: '2026-10-31 09:00:00' },
     { ...product, id: 14, name: 'Third product', check_status: 'not_checked' },
   ]
   const listed = await mount()
   const rowText = (id: number) => listed.find(node => node.getAttribute('data-inventory-check-row') === String(id), `row ${id}`).textContent
   // The status is an ICON now (14 Nov): its words are its tooltip, and the date of the count sits beside it.
   const statusWords = (id: number) => listed.find(node => node.getAttribute('data-check-status-kind') !== null && listed.find(row => row.getAttribute('data-inventory-check-row') === String(id), `row ${id}`).contains(node), `status ${id}`).getAttribute('title') ?? ''
-  assert.ok(statusWords(12).startsWith('Checked OK') && rowText(12).includes('Counted 8') && rowText(12).includes(`@amy · ${fmtDateTime24('2026-10-30 08:15:00')}`), 'a checked product reads its status, counted quantity and who checked it when: ' + rowText(12))
-  assert.ok(statusWords(13).startsWith('Differs') && rowText(13).includes('Counted 3') && rowText(13).includes('Two boxes crushed') && rowText(13).includes('@ben'), 'an issue adds its note: ' + rowText(13))
-  assert.ok(statusWords(14).startsWith('Not checked') && !rowText(14).includes('Counted') && !rowText(14).includes('@'), 'a product nobody checked has no count and no checker: ' + rowText(14))
-  assert.ok(listed.text().includes('Last checked') && listed.text().includes('Status'), 'the pinned header names the new columns')
+  assert.ok(!rowText(12).includes('Checked OK') && !rowText(12).includes('Counted') && rowText(12).includes(`@amy · ${fmtDateTime24('2026-10-30 08:15:00')}`), 'a checked product shows who checked it when, and no status word or Counted: ' + rowText(12))
+  assert.ok(statusWords(13).startsWith('Waiting for approval') && rowText(13).includes('Counted 3') && rowText(13).includes('Two boxes crushed') && rowText(13).includes('@ben') && !rowText(13).includes('Differs'), 'a waiting count shows Counted and its note: ' + rowText(13))
+  assert.ok(statusWords(14).startsWith('Check and count') && !rowText(14).includes('Counted') && !rowText(14).includes('@'), 'a product nobody checked has no count and no checker: ' + rowText(14))
+  assert.ok(listed.text().includes('Last checked') && listed.text().includes('Counted') && !listed.text().includes('Status'), 'the pinned header names the columns, with no Status column')
   await listed.unmount()
   productOverride = null
 
@@ -685,7 +685,7 @@ try {
   app.user = { ...app.user, id: 10, permissions: { inventory: true, inventory_checks: true, 'inventory_checks:check': false, ...COUNT_FIELDS } }
   const reader = await mount()
   assert.equal(reader.findAll(node => node.getAttribute('data-check-select') !== null || node.getAttribute('data-check-count') !== null || node.getAttribute('data-selection-action') !== null || node.getAttribute('data-check-select-all') !== null).length, 0, 'no check boxes, count inputs or Submit without the right to count')
-  assert.ok(reader.text().includes('Test variant') && reader.text().includes('Status'), 'the list itself is still there: ' + reader.text().slice(0, 300))
+  assert.ok(reader.text().includes('Test variant') && reader.text().includes('Last checked'), 'the list itself is still there: ' + reader.text().slice(0, 300))
   await reader.unmount()
   productOverride = null
   app.user = { ...app.user, id: 7, permissions: { inventory: true, inventory_checks: true, ...COUNT_FIELDS } }

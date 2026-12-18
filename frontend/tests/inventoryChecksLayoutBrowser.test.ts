@@ -153,7 +153,7 @@ await browser.run('PASS Inventory page layout: Products, Sessions and an open se
         return { pinned: document.querySelector('[data-inventory-check-pinned]').contains(header), shown: getComputedStyle(header).display !== 'none', titles: Array.from(header.children).filter(node => node.getBoundingClientRect().width > 0 && node.textContent).map(node => node.textContent) }
       })()`)
       assert.ok(listSheet.pinned && listSheet.shown, `${lang} ${width} list: the column header is pinned with the controls`)
-      assert.deepEqual(listSheet.titles, [pack.product, pack.inventory_check_now, pack.inventory_check_status_short, pack.inventory_check_counted, pack.inventory_check_count, pack.inventory_check_last_checked], `${lang} ${width} list: the owner's columns`)
+      assert.deepEqual(listSheet.titles, [pack.product, pack.before_qty, pack.inventory_check_now, pack.inventory_check_counted, pack.inventory_check_count, pack.inventory_check_last_checked], `${lang} ${width} list: the owner's columns`)
     }
     if (lang === 'km') await browser.khmerRoom(`${width}px list`, '[data-inventory-check-page]', 3)
   }

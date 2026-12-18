@@ -21,14 +21,14 @@ type Tagged = { product_id: number | string; branch_id?: number | string | null;
 export type OverlayEntry = {
   product_id: number
   last_change_at: string | null
-  check?: { state: 'ok' | 'issue'; counted_quantity?: number; seen_quantity?: number; note: string | null; by?: string; at: string | null; session_id: string; revision: number
+  check?: { state: 'ok' | 'issue'; counted_quantity?: number; seen_quantity?: number; approval?: 'waiting' | 'approved' | null; before_quantity?: number; note: string | null; by?: string; at: string | null; session_id: string; revision: number
     lots?: Array<{ batch_id: number; scope: 'lot' | 'branch'; counted: number; seen?: number }> }
   pending?: true
   /** The session that holds the waiting request; it can differ from the latest count's session. */
   pending_session_id?: string
 }
 /** `days`: the Cambodia business days products at this branch were last counted on, newest first, with how many (the date chips); `tooLarge`: too many products to list them. Both ride the same summary as the status counts. */
-export type WiredSummary = { ok?: number; issue?: number; pending?: number; not_checked?: number; total?: number; days?: CheckDay[]; tooLarge?: boolean }
+export type WiredSummary = { ok?: number; issue?: number; pending?: number; waiting?: number; not_checked?: number; total?: number; days?: CheckDay[]; tooLarge?: boolean }
 export type WiredExtras = { summary?: WiredSummary; capabilities?: { fixStock?: boolean; approveCounts?: boolean; lotCounts?: boolean; directSet?: boolean; groupings?: Array<'checked' | 'category'> } }
 export type WiredList = { items: Row[]; total: number; page: number; pageSize: number; totalPages?: number; tagged_lots?: Tagged[]; /** The promotion rules behind the rows' prices (sent only to a viewer with the price grant). */ promotion_rules?: PromotionRule[]; wired?: boolean; projected?: boolean; /** Present when the read asked for a grouping (groupBy): the sections, the same shape as the check-status list's. */ grouping?: Grouping; /** The most ids one overlay read may carry (the plan's limit, echoed by the server). */ overlay_ids?: number; /** A read restricted by taskId says which task it served (contract 3.5): its state and how many products it holds, whether or not the board still lists it. */ task?: { id: string; status: 'open' | 'closed'; total: number } } & WiredExtras
 export type OverlayAnswer = { items?: OverlayEntry[]; lots?: Array<{ product_id: number; lots?: Lot[]; lots_more?: boolean }> } & WiredExtras
@@ -130,6 +130,8 @@ function adaptRow(row: Row, raw: Pick<WiredRaw, 'branchId' | 'overlay' | 'lots'>
       product.check_counted_quantity = check.counted_quantity ?? null; product.check_note = check.note; product.check_at = check.at; product.check_session_id = check.session_id
       if (check.by) product.check_by = check.by
       product.check_seen_quantity = check.seen_quantity ?? null
+      product.check_approval = check.approval ?? null
+      product.check_before = check.before_quantity ?? null
       product.check_difference = countDifference(check.counted_quantity, quantity)
       product.check_set_to = setToAmount(check.counted_quantity, check.seen_quantity, quantity)
       // A count typed on some received dates is measured on those dates only: counted - seen over its own lines, never against the whole branch (counting one of two dates is not a shortage).
@@ -165,13 +167,13 @@ function adaptRow(row: Row, raw: Pick<WiredRaw, 'branchId' | 'overlay' | 'lots'>
   return product
 }
 
-type WholeSummary = { tooLarge: true } | { tooLarge?: false; ok: number; issue: number; not_checked: number; total: number; pending?: number; days?: CheckDay[] }
+type WholeSummary = { tooLarge: true } | { tooLarge?: false; ok: number; issue: number; not_checked: number; total: number; pending?: number; waiting?: number; days?: CheckDay[] }
 /** The summary as one whole answer, or undefined when it lacks a count: a partial summary (an older Worker's) must not be completed with figures from elsewhere. */
 function wholeSummary(summary: WiredSummary | undefined): WholeSummary | undefined {
   if (!summary) return undefined
   if (summary.tooLarge === true) return { tooLarge: true }
-  const { ok, issue, not_checked, total, pending, days } = summary
-  return [ok, issue, not_checked, total].every(finite) ? { ok: ok as number, issue: issue as number, not_checked: not_checked as number, total: total as number, ...(finite(pending) ? { pending } : {}), ...(days ? { days } : {}) } : undefined
+  const { ok, issue, not_checked, total, pending, waiting, days } = summary
+  return [ok, issue, not_checked, total].every(finite) ? { ok: ok as number, issue: issue as number, not_checked: not_checked as number, total: total as number, ...(finite(pending) ? { pending } : {}), ...(finite(waiting) ? { waiting } : {}), ...(days ? { days } : {}) } : undefined
 }
 
 /** The page's own result shape (the check-status list's), built from the raw wired answers: the rest of the page reads it as it read the older list. */
@@ -187,7 +189,7 @@ export function wiredResult(raw: WiredRaw, previous?: { summary?: Record<string,
   const incoming = wholeSummary(raw.extras.summary), last = wholeSummary(previous?.summary as WiredSummary | undefined)
   const answer = raw.extras.summary === undefined ? last : incoming
   const summary = !answer ? undefined : answer.tooLarge === true ? { tooLarge: true as const }
-    : { not_checked: answer.not_checked, in_check: 0, ok: answer.ok, issue: answer.issue, total: answer.total, ...(answer.pending !== undefined ? { pending: answer.pending } : {}), ...(answer.days ? { days: answer.days } : {}) }
+    : { not_checked: answer.not_checked, in_check: 0, ok: answer.ok, issue: answer.issue, total: answer.total, ...(answer.pending !== undefined ? { pending: answer.pending } : {}), ...(answer.waiting !== undefined ? { waiting: answer.waiting } : {}), ...(answer.days ? { days: answer.days } : {}) }
   return {
     wired: true as const, simple: true as const, items: list.items.map(row => adaptRow(row, { ...raw, damaged })), total: list.total, page: list.page, pageSize: list.pageSize, totalPages: list.totalPages, grouping: list.grouping,
     branches: raw.branches, promotionRules: Array.isArray(list.promotion_rules) ? list.promotion_rules : [], ...(summary ? { summary } : {}), ...(raw.extras.capabilities ? { capabilities: raw.extras.capabilities } : {}),

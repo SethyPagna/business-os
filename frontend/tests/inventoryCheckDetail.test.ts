@@ -20,7 +20,7 @@ const asAdmin = { id: 1, role_code: 'admin', permissions: {} }
 const asEmployee = { id: 2, role_code: 'employee', permissions: {} }
 const money = (value: unknown) => `$${Number(value).toFixed(2)}`
 const ALL = { price: true, barcode: true, category: true, brand: true, stock: true, received: true, sales: false, customers: false, cost: true }
-const product = { id: 41, name: 'Synthetic serum', barcode: '885000041', brand: 'Brand Z', category: 'Skin', unit: 'pcs', quantity: 8, damaged_quantity: 2, check_status: 'issue', check_counted_quantity: 5, check_note: 'Two crushed',
+const product = { id: 41, name: 'Synthetic serum', barcode: '885000041', brand: 'Brand Z', category: 'Skin', unit: 'pcs', quantity: 8, damaged_quantity: 2, check_status: 'issue', check_approval: 'waiting', check_before: 10, check_counted_quantity: 5, check_note: 'Two crushed',
   check_by: 'amy', check_at: '2026-11-10T08:15:00.000Z', last_change_at: '2026-11-12T03:30:00.000Z', latest_received_at: '2026-10-01 09:00:00', next_expiry_date: '2027-03-15',
   selling_price_usd: 12.5, selling_price_khr: 51250, wholesale_price_usd: 10, cost_price_usd: 3.21 } as unknown as InventoryCheckProduct
 const live: MountedSurface[] = []
@@ -75,12 +75,18 @@ const cases: Array<[string, () => Promise<void>]> = [
   ['the check facts fill the slot: status with its note, counted against stock, last checked, last stock change, held, received date', async () => {
     const s = await mount()
     const facts = s.find(node => node.getAttribute('data-inventory-check-detail') !== null, 'check facts').textContent
-    assert.ok(facts.includes('Check statusDiffers · Two crushed'), facts)
-    assert.ok(facts.includes('Counted5 (−3)'), 'counted against the stock now: ' + facts)
+    assert.ok(facts.includes('Check statusinventory_check_approval_pending · Two crushed') || facts.includes('Check statusWaiting for approval · Two crushed'), facts)
+    assert.ok(facts.includes('Counted5 (−5)'), 'waiting: counted against Before (the stock at the count), amber: ' + facts)
+    assert.ok(!/Differs|Checked OK/.test(facts), 'never a Differs or Checked OK on the list detail: ' + facts)
     assert.ok(facts.includes('Last checked@amy'), 'who checked: ' + facts)
     assert.ok(/Last stock change\d{2}\/\d{2}\/\d{4}/.test(facts), 'the overlay\'s last_change_at is shown at last: ' + facts)
     assert.ok(facts.includes('Held2') && facts.includes('Received date01/10/2026'), facts)
     await s.unmount()
+    const checked = await mount({}, asAdmin, { ...product, check_approval: 'approved' } as unknown as InventoryCheckProduct)
+    const checkedFacts = checked.find(node => node.getAttribute('data-inventory-check-detail') !== null, 'check facts').textContent
+    assert.ok(checkedFacts.includes('Before10') && checkedFacts.includes('Last checked@amy') && checkedFacts.includes('Last stock change'), 'checked: Before, Last checked, Last stock change: ' + checkedFacts)
+    assert.ok(!checkedFacts.includes('Counted') && !checkedFacts.includes('Check status') && !checkedFacts.includes('Two crushed') && !/Differs|Checked OK/.test(checkedFacts), 'checked: no Counted, no status, no note: ' + checkedFacts)
+    await checked.unmount()
     const blind = await mount({ fields: { ...ALL, stock: false } })
     const blindFacts = blind.find(node => node.getAttribute('data-inventory-check-detail') !== null, 'check facts').textContent
     assert.ok(!blindFacts.includes('Last stock change') && !blindFacts.includes('Held'), 'a viewer who may not see stock learns nothing about its movement: ' + blindFacts)
