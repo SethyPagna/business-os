@@ -125,5 +125,41 @@ async function check(name, run) { await run(); passed++; console.log(`PASS ${nam
     assert.equal(res.status, 409)
     assert.equal(salesRecorded(f), 0)
   })
+  await check('the till stamp (frontend stampOfflineSaleOwner) accepts a frozen owner with no organisation for the same account that has one now, and refuses every other change', async () => {
+    const sourcePath = path.join(root, '..', 'frontend', 'src', 'api', 'offlineQueueOwnership.ts')
+    const output = ts.transpileModule(fs.readFileSync(sourcePath, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }, fileName: sourcePath }).outputText
+    let account = { id: 1, organization_id: 1 }
+    const store = { getItem: () => JSON.stringify(account) }
+    const deps = { '../constants.ts': { STORAGE_KEYS: { USER: 'user' } }, './httpState.ts': { getSyncServerUrl: () => 'http://localhost' } }
+    const mod = { exports: {} }
+    new Function('require', 'module', 'exports', output)((name) => deps[name], mod, mod.exports)
+    const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, 'window')
+    const previousWindow = globalThis.window
+    globalThis.window = { location: { origin: 'http://localhost' }, sessionStorage: store, localStorage: store }
+    try {
+      const frozen = (actor, organization) => ({ client_request_id: 'frozen-1', offline_owner: { version: 1, actor_id: actor, organization_id: organization, authority: 'http://localhost', runtime: 'cloudflare-workers' } })
+      const stampFor = (live, actor, stored) => { account = { id: 1, organization_id: live }; return () => mod.exports.stampOfflineSaleOwner(frozen(actor, stored)) }
+
+      account = { id: 1, organization_id: 1 }
+      const fresh = mod.exports.stampOfflineSaleOwner({ client_request_id: 'fresh-1' })
+      assert.equal(fresh.offline_owner.organization_id, 1, 'control: a payload with no owner is stamped with the live one')
+
+      const accepted = stampFor(1, 1, null)()
+      assert.equal(accepted.offline_owner.actor_id, 1)
+      assert.equal(accepted.offline_owner.organization_id, 1, 'stored none, live set, same account: stamped with the live organisation')
+      assert.equal(accepted.client_request_id, 'frozen-1', 'the rest of the frozen body is kept')
+
+      assert.equal(stampFor(1, 1, 1)().offline_owner.organization_id, 1, 'control: equal organisations')
+      assert.equal(stampFor(null, 1, null)().offline_owner.organization_id, null, 'control: both none')
+
+      assert.throws(stampFor(null, 1, 1), /Keep this pending sale/, 'stored set, live none')
+      assert.throws(stampFor(1, 1, 2), /Keep this pending sale/, 'stored 2, live 1')
+      assert.throws(stampFor(2, 1, 1), /Keep this pending sale/, 'stored 1, live 2')
+      for (const [live, stored] of [[1, null], [1, 1], [null, null]]) assert.throws(stampFor(live, 2, stored), /Keep this pending sale/, `another account, live ${live}, stored ${stored}`)
+    } finally {
+      if (hadWindow) globalThis.window = previousWindow
+      else delete globalThis.window
+    }
+  })
   console.log(`${passed} groups passed`)
 })().catch((error) => { console.error(error); process.exit(1) })
