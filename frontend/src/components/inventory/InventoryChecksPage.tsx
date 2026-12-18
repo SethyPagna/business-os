@@ -1533,7 +1533,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
             onApprove={() => { void decideApproval('approve') }} onReject={() => { void decideApproval('reject') }} onClose={() => { void decideApproval('close') }}
             onAccept={productId => { void decideApproval('approve', [productId]) }} onModify={(productId, figures) => decideLine({ productId, action: 'modify', ...figures })}
             onRejectLine={productId => { void decideLine({ productId, action: 'reject' }) }} onReopen={productId => { void decideLine({ productId, action: 'reopen' }) }} /></Suspense> : null}
-        {sessionId && fresh && !approval && session?.review && !session.review.task_open && session.scope?.membership === 'submission'
+        {sessionId && fresh && !approval && session?.review && !session.review.task_open
           ? <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs" data-count-approval={session.review.state}>
             <ApprovalChip status={session.review.state === 'waiting' ? 'pending' : 'approved'} t={t} />
             {session.review.state === 'waiting' && session.review.can_approve

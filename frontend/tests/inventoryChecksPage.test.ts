@@ -959,6 +959,21 @@ try {
   await openSession(unaware)
   assert.equal(unaware.findAll(node => node.getAttribute('data-inventory-check-approval') !== null).length, 0, 'no approval in the answer, no panel')
   await unaware.unmount()
+  // R2: an old open session that was closed is stored waiting and has no submission scope; its approver still gets the Approve button
+  selected = { ...savedSession, status: 'closed', scope: {}, review: { state: 'waiting', can_approve: true } } as typeof selected
+  window.history.replaceState(null, '', '/inventory#hub:inventory:products')
+  const oldOpen = await mount()
+  await openSession(oldOpen)
+  const bar = oldOpen.find(node => node.getAttribute('data-count-approval') === 'waiting', 'approval bar of a closed old open count')
+  assert.ok(bar.textContent.includes('Approve'), 'R2: a waiting count with no submission scope shows Approve to the person who may approve it')
+  await oldOpen.unmount()
+  selected = { ...selected, review: { state: 'waiting', can_approve: false } } as typeof selected
+  window.history.replaceState(null, '', '/inventory#hub:inventory:products')
+  const noRight = await mount()
+  await openSession(noRight)
+  const noButton = noRight.find(node => node.getAttribute('data-count-approval') === 'waiting', 'bar without button')
+  assert.equal(noButton.querySelectorAll('button').length, 0, 'and no button for a person who may not approve it')
+  await noRight.unmount()
   selected = savedSession; memberOverride = null
   app.user = { ...app.user, id: 7, role_code: 'employee', permissions: { inventory: true, inventory_checks: true, ...COUNT_FIELDS } }
 
