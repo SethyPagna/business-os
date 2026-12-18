@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type Locator, type Page, type Route, type TestInfo } from '@playwright/test'
 import { readFileSync } from 'node:fs'
-import { ADMIN_ORIGIN } from './support/harness'
+import { ADMIN_ORIGIN, seedDeviceSettings } from './support/harness'
 import { ROLES, type RoleDef } from './support/roleMatrix'
 import { openAsRole, type RoleSession } from './support/roleSession'
 
@@ -27,7 +27,20 @@ class World {
   state: 'waiting' | 'approved' = 'waiting'
   /** What the count of product 12 says: 3 differs from the stock of 8, 8 matches it. */
   counted12 = 3
+  /** The stock of product 12: a Set after the approval moves it to the counted figure. */
+  stock12 = STOCK
 
+  /** The latest count of each product as the overlay sends it: waiting until the approve, approved after; Before is the stock the count was made against. */
+  overlayCheck(id: number) {
+    if (this.submissions.length === 0) return {}
+    const counted = id === 12 ? this.counted12 : STOCK
+    return { check: { state: counted === STOCK ? 'ok' : 'issue', counted_quantity: counted, seen_quantity: STOCK, approval: this.state, before_quantity: STOCK, note: null, by: 'sok', at: NOW, session_id: 'sub-1', revision: 1 } }
+  }
+
+  summary() {
+    const counted = this.submissions.length > 0
+    return { ok: 0, issue: 0, waiting: counted && this.state === 'waiting' ? PRODUCTS.length : 0, not_checked: counted ? 0 : PRODUCTS.length, total: PRODUCTS.length, days: [] }
+  }
   review() { return { state: this.state, waiting_at: NOW, approved_at: this.state === 'approved' ? NOW : null, can_approve: this.state === 'waiting' } }
   session(id = 'sub-1') {
     return { id, branch_id: 1, created_by: 7, title: '', status: 'closed', revision: 1, started_at: NOW, updated_at: NOW, closed_at: NOW, scope: { membership: 'submission' }, branch_name: 'Main shop', creator_name: 'sok',
@@ -46,7 +59,7 @@ class World {
 
 async function attach(page: Page, world: World, approver: boolean): Promise<void> {
   await page.route('**/api/branches**', route => route.request().method() === 'GET' ? route.fulfill({ json: [{ id: 1, name: 'Main shop', is_active: 1 }] }) : route.fallback())
-  await page.route('**/api/inventory/adjust', async (route: Route) => { world.sets.push(route.request().postDataJSON() as Record<string, any>); return route.fulfill({ json: { success: true } }) })
+  await page.route('**/api/inventory/adjust', async (route: Route) => { world.sets.push(route.request().postDataJSON() as Record<string, any>); world.stock12 = Number((route.request().postDataJSON() as Record<string, any>).quantity); return route.fulfill({ json: { success: true } }) })
   await page.route('**/api/inventory-checks/**', async (route: Route) => {
     const request = route.request()
     const url = new URL(request.url())
@@ -73,13 +86,13 @@ async function attach(page: Page, world: World, approver: boolean): Promise<void
         return route.fulfill({ json: { items, total: items.length, page: 1, pageSize: 20, totalPages: 1, branches: [{ id: 1, name: 'Main shop' }], simple: true, summary: { ok: items.length, issue: 0, not_checked: 0, total: items.length }, facets: { brands: [], categories: [] } } })
       }
       if (path === '/products') return route.fulfill({ status: 404, json: refusal('not_found') })
-      const items = PRODUCTS.map(id => ({ id, name: `Count product ${id}`, unit: 'pcs', barcode: `BC${id}`, stock_quantity: STOCK, branch_stock: [{ branch_id: 1, branch_name: 'Main shop', quantity: STOCK }] }))
+      const items = PRODUCTS.map(id => ({ id, name: `Count product ${id}`, unit: 'pcs', barcode: `BC${id}`, stock_quantity: id === 12 ? world.stock12 : STOCK, branch_stock: [{ branch_id: 1, branch_name: 'Main shop', quantity: id === 12 ? world.stock12 : STOCK }] }))
       return route.fulfill({ json: { wired: true, projected: false, items, total: items.length, page: 1, pageSize: 20, totalPages: 1, overlay_ids: 150, capabilities: { productsPerSubmission: 500 },
-        summary: { ok: 0, issue: 0, not_checked: items.length, total: items.length, days: [] } } })
+        summary: world.summary() } })
     }
     if (method === 'GET' && path === '/overlay') {
       const ids = String(url.searchParams.get('ids') || '').split(',').filter(Boolean).map(Number)
-      return route.fulfill({ json: { items: ids.map(id => ({ product_id: id, last_change_at: null })), summary: { ok: 0, issue: 0, not_checked: 1, total: 1, days: [] } } })
+      return route.fulfill({ json: { items: ids.map(id => ({ product_id: id, last_change_at: null, ...world.overlayCheck(id) })), summary: world.summary() } })
     }
     return route.fallback()
   })
@@ -87,9 +100,10 @@ async function attach(page: Page, world: World, approver: boolean): Promise<void
 
 type Opened = { session: RoleSession; page: Page }
 const phoneNow = (page: Page) => (page.viewportSize()?.width ?? 1440) < 768
-async function openAs(browser: Browser, testInfo: TestInfo, who: RoleDef, world: World, approver: boolean): Promise<Opened> {
+async function openAs(browser: Browser, testInfo: TestInfo, who: RoleDef, world: World, approver: boolean, language: 'en' | 'km' = 'en'): Promise<Opened> {
   const session = await openAsRole(browser, testInfo.project.name, who)
   const page = session.page
+  if (language === 'km') await seedDeviceSettings(session.context, ADMIN_ORIGIN, { language })
   await attach(page, world, approver)
   await session.context.addInitScript(({ origin }) => {
     if (window.location.origin !== origin) return
@@ -107,13 +121,13 @@ async function openInventory(page: Page): Promise<void> {
   }
   await expect(page).toHaveURL(/\/inventory/)
 }
-async function openSessions(page: Page): Promise<void> {
-  await openInventory(page)
+async function openSessions(page: Page, sessionsLabel: string = EN.inventory_check_sessions, alreadyInInventory = false): Promise<void> {
+  if (!alreadyInInventory) await openInventory(page)
   if (phoneNow(page)) {
     await page.locator('button[aria-controls="mobile-nav-layer"]').click()
     await page.locator('#mobile-nav-layer [data-bos-section="inventory:sessions"]').click()
   } else {
-    await page.getByRole('main').getByRole('button', { name: new RegExp(`^${EN.inventory_check_sessions}$`) }).first().click()
+    await page.getByRole('main').getByRole('button', { name: new RegExp(`^${sessionsLabel}$`) }).first().click()
   }
   const branchChip = page.getByRole('button', { name: 'Shop', exact: true })
   if (await branchChip.first().waitFor({ state: 'visible', timeout: 3000 }).then(() => true, () => false)) await branchChip.first().click()
@@ -166,6 +180,49 @@ test.describe('Count approval', () => {
     expect(world.sets[0]).toMatchObject({ type: 'set', productId: 12, branchId: 1, batchId: 912, quantity: 3, expectedBranchQuantity: STOCK })
     await session.close()
   })
+
+  for (const language of ['en', 'km'] as const) {
+    test(`the list row before and after approval (${language}): waiting with its pill and Counted, then Before and Now with no pill and no status word`, async ({ browser }, testInfo) => {
+      const L = JSON.parse(readFileSync(new URL(`../src/lang/${language}.json`, import.meta.url), 'utf8')) as Record<string, string>
+      const world = new World()
+      await employeeSubmits(browser, testInfo, world)
+      const { session, page } = await openAs(browser, testInfo, ADMIN, world, true, language)
+      if (language === 'km') await page.reload()
+      await openInventory(page)
+      const differing = row(page, 12)
+      await expect(differing).toHaveAttribute('data-check-list-status', 'waiting', { timeout: 30_000 })
+      await expect(differing.locator('[data-check-waiting]')).toHaveText(L.inventory_check_approval_pending)
+      await expect(differing.locator('[data-cell="counted"]')).toContainText('3')
+      await expect(differing.locator('[data-cell="before"]')).toHaveText('')
+      await expect(row(page, 11)).toHaveAttribute('data-check-list-status', 'waiting')
+      for (const id of [11, 12]) {
+        const text = (await row(page, id).innerText()).replace(/\s+/g, ' ')
+        for (const word of [L.inventory_check_status_ok, L.inventory_check_status_differs, 'Count differs from stock']) expect(text, `row ${id} shows no status word "${word}"`).not.toContain(word)
+        expect(await row(page, id).getAttribute('aria-label')).not.toContain(L.inventory_check_status_ok)
+      }
+      await expect(page.locator('[data-inventory-check-sheet-header]')).not.toContainText(L.inventory_check_status_ok)
+      // The approver approves in Count sessions and sets the differing line.
+      await openSessions(page, L.inventory_check_sessions, true)
+      await page.locator('[data-inventory-check-session="sub-1"]').locator('button').first().click()
+      await page.locator('[data-count-approval="waiting"]').getByRole('button', { name: L.inventory_check_task_approve, exact: true }).click()
+      await confirm(page, L.inventory_check_task_approve)
+      await expect.poll(() => world.approves.length).toBe(1)
+      await confirm(page, L.inventory_check_set)
+      await expect.poll(() => world.sets.length).toBe(1)
+      await page.reload()
+      await expect(page).toHaveURL(/\/inventory/)
+      await expect(differing).toHaveAttribute('data-check-list-status', 'checked', { timeout: 30_000 })
+      await expect(differing.locator('[data-cell="before"]')).toContainText('8')
+      await expect(differing.locator('[data-cell="now"]')).toContainText('3')
+      await expect(differing.locator('[data-cell="counted"]')).toHaveText('')
+      await expect(differing.locator('[data-check-waiting]')).toHaveCount(0)
+      for (const id of [11, 12]) {
+        const text = (await row(page, id).innerText()).replace(/\s+/g, ' ')
+        for (const word of [L.inventory_check_approval_pending, L.inventory_check_status_ok, L.inventory_check_status_differs]) expect(text, `row ${id} shows no status word "${word}"`).not.toContain(word)
+      }
+      await session.close()
+    })
+  }
 
   test('a matching count: approve ends with one toast and no second dialog', async ({ browser }, testInfo) => {
     const world = new World()
