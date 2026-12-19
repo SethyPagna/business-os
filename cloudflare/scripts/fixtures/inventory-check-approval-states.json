@@ -41,6 +41,7 @@
           "state": "issue",
           "reason": "Count differs from stock",
           "revision": 1,
+          "superseded": false,
           "counted_quantity": 7,
           "baseline_quantity": 9,
           "current_quantity": 9,
@@ -104,6 +105,7 @@
           "state": "issue",
           "reason": "Count differs from stock",
           "revision": 1,
+          "superseded": false,
           "counted_quantity": 3,
           "baseline_quantity": 5,
           "current_quantity": 5,
@@ -160,6 +162,7 @@
           "state": "issue",
           "reason": "Count differs from stock",
           "revision": 1,
+          "superseded": false,
           "counted_quantity": 2,
           "baseline_quantity": 5,
           "current_quantity": 5,
@@ -210,6 +213,12 @@
           2,
           3
         ]
+      },
+      "review": {
+        "state": "waiting",
+        "waiting_at": "2026-11-18T00:00:00.000Z",
+        "approved_at": null,
+        "can_approve": true
       }
     },
     "accepted_one": {
@@ -251,6 +260,7 @@
           "state": "done",
           "reason": null,
           "revision": 2,
+          "superseded": false,
           "counted_quantity": 7,
           "baseline_quantity": 9,
           "current_quantity": 7,
@@ -314,6 +324,7 @@
           "state": "issue",
           "reason": "Count differs from stock",
           "revision": 1,
+          "superseded": false,
           "counted_quantity": 3,
           "baseline_quantity": 5,
           "current_quantity": 5,
@@ -370,6 +381,7 @@
           "state": "issue",
           "reason": "Count differs from stock",
           "revision": 1,
+          "superseded": false,
           "counted_quantity": 2,
           "baseline_quantity": 5,
           "current_quantity": 5,
@@ -446,6 +458,12 @@
           3
         ]
       },
+      "review": {
+        "state": "waiting",
+        "waiting_at": "2026-11-18T00:00:00.000Z",
+        "approved_at": null,
+        "can_approve": true
+      },
       "answer": {
         "applied": 1,
         "remaining": 0,
@@ -491,6 +509,7 @@
           "state": "issue",
           "reason": "Count differs from stock",
           "revision": 1,
+          "superseded": false,
           "counted_quantity": 7,
           "baseline_quantity": 9,
           "current_quantity": 9,
@@ -554,6 +573,7 @@
           "state": "issue",
           "reason": "Count differs from stock",
           "revision": 1,
+          "superseded": false,
           "counted_quantity": 3,
           "baseline_quantity": 5,
           "current_quantity": 5,
@@ -610,6 +630,7 @@
           "state": "issue",
           "reason": "Count differs from stock",
           "revision": 1,
+          "superseded": false,
           "counted_quantity": 2,
           "baseline_quantity": 5,
           "current_quantity": 5,
@@ -683,6 +704,12 @@
           2,
           3
         ]
+      },
+      "review": {
+        "state": "waiting",
+        "waiting_at": "2026-11-18T00:00:00.000Z",
+        "approved_at": null,
+        "can_approve": true
       }
     },
     "claimed_by_other": {
@@ -724,6 +751,7 @@
           "state": "issue",
           "reason": "Count differs from stock",
           "revision": 1,
+          "superseded": false,
           "counted_quantity": 7,
           "baseline_quantity": 9,
           "current_quantity": 9,
@@ -787,6 +815,7 @@
           "state": "issue",
           "reason": "Count differs from stock",
           "revision": 1,
+          "superseded": false,
           "counted_quantity": 3,
           "baseline_quantity": 5,
           "current_quantity": 5,
@@ -843,6 +872,7 @@
           "state": "issue",
           "reason": "Count differs from stock",
           "revision": 1,
+          "superseded": false,
           "counted_quantity": 2,
           "baseline_quantity": 5,
           "current_quantity": 5,
@@ -920,6 +950,12 @@
           2,
           3
         ]
+      },
+      "review": {
+        "state": "waiting",
+        "waiting_at": "2026-11-18T00:00:00.000Z",
+        "approved_at": null,
+        "can_approve": true
       }
     },
     "part_written": {
@@ -961,6 +997,7 @@
           "state": "issue",
           "reason": "Count differs from stock",
           "revision": 1,
+          "superseded": false,
           "counted_quantity": 7,
           "baseline_quantity": 9,
           "current_quantity": 7,
@@ -1024,6 +1061,7 @@
           "state": "issue",
           "reason": "Count differs from stock",
           "revision": 1,
+          "superseded": false,
           "counted_quantity": 3,
           "baseline_quantity": 5,
           "current_quantity": 5,
@@ -1080,6 +1118,7 @@
           "state": "issue",
           "reason": "Count differs from stock",
           "revision": 1,
+          "superseded": false,
           "counted_quantity": 2,
           "baseline_quantity": 5,
           "current_quantity": 5,
@@ -1151,6 +1190,12 @@
           2,
           3
         ]
+      },
+      "review": {
+        "state": "waiting",
+        "waiting_at": "2026-11-18T00:00:00.000Z",
+        "approved_at": null,
+        "can_approve": true
       }
     },
     "before_takeover": {
@@ -1192,6 +1237,7 @@
           "state": "issue",
           "reason": "Count differs from stock",
           "revision": 1,
+          "superseded": false,
           "counted_quantity": 7,
           "baseline_quantity": 9,
           "current_quantity": 9,
@@ -1255,6 +1301,7 @@
           "state": "issue",
           "reason": "Count differs from stock",
           "revision": 1,
+          "superseded": false,
           "counted_quantity": 3,
           "baseline_quantity": 5,
           "current_quantity": 5,
@@ -1311,6 +1358,7 @@
           "state": "issue",
           "reason": "Count differs from stock",
           "revision": 1,
+          "superseded": false,
           "counted_quantity": 2,
           "baseline_quantity": 5,
           "current_quantity": 5,
@@ -1365,6 +1413,12 @@
           2,
           3
         ]
+      },
+      "review": {
+        "state": "waiting",
+        "waiting_at": "2026-11-18T00:00:00.000Z",
+        "approved_at": null,
+        "can_approve": true
       }
     },
     "taken_over": {
@@ -1406,6 +1460,7 @@
           "state": "issue",
           "reason": "Count differs from stock",
           "revision": 1,
+          "superseded": false,
           "counted_quantity": 7,
           "baseline_quantity": 9,
           "current_quantity": 9,
@@ -1469,6 +1524,7 @@
           "state": "issue",
           "reason": "Count differs from stock",
           "revision": 1,
+          "superseded": false,
           "counted_quantity": 3,
           "baseline_quantity": 5,
           "current_quantity": 5,
@@ -1525,6 +1581,7 @@
           "state": "issue",
           "reason": "Count differs from stock",
           "revision": 1,
+          "superseded": false,
           "counted_quantity": 2,
           "baseline_quantity": 5,
           "current_quantity": 5,
@@ -1579,6 +1636,12 @@
           3
         ]
       },
+      "review": {
+        "state": "waiting",
+        "waiting_at": "2026-11-18T00:00:00.000Z",
+        "approved_at": null,
+        "can_approve": true
+      },
       "answer": {
         "applied": 0,
         "remaining": 3,
@@ -1625,6 +1688,7 @@
           "state": "done",
           "reason": null,
           "revision": 2,
+          "superseded": false,
           "counted_quantity": 7,
           "baseline_quantity": 9,
           "current_quantity": 7,
@@ -1688,6 +1752,7 @@
           "state": "issue",
           "reason": "Count differs from stock",
           "revision": 1,
+          "superseded": false,
           "counted_quantity": 3,
           "baseline_quantity": 5,
           "current_quantity": 5,
@@ -1744,6 +1809,7 @@
           "state": "issue",
           "reason": "Count differs from stock",
           "revision": 1,
+          "superseded": false,
           "counted_quantity": 2,
           "baseline_quantity": 5,
           "current_quantity": 5,
@@ -1825,6 +1891,12 @@
           2,
           3
         ]
+      },
+      "review": {
+        "state": "waiting",
+        "waiting_at": "2026-11-18T00:00:00.000Z",
+        "approved_at": null,
+        "can_approve": true
       }
     },
     "approved_with_rejected": {
@@ -1866,6 +1938,7 @@
           "state": "done",
           "reason": null,
           "revision": 2,
+          "superseded": false,
           "counted_quantity": 7,
           "baseline_quantity": 9,
           "current_quantity": 7,
@@ -1929,6 +2002,7 @@
           "state": "issue",
           "reason": "Count differs from stock",
           "revision": 1,
+          "superseded": false,
           "counted_quantity": 3,
           "baseline_quantity": 5,
           "current_quantity": 5,
@@ -1985,6 +2059,7 @@
           "state": "done",
           "reason": null,
           "revision": 2,
+          "superseded": false,
           "counted_quantity": 2,
           "baseline_quantity": 5,
           "current_quantity": 2,
@@ -2087,6 +2162,12 @@
           2,
           3
         ]
+      },
+      "review": {
+        "state": "waiting",
+        "waiting_at": "2026-11-18T00:00:00.000Z",
+        "approved_at": null,
+        "can_approve": true
       }
     },
     "fully_applied": {
@@ -2128,6 +2209,7 @@
           "state": "done",
           "reason": null,
           "revision": 2,
+          "superseded": false,
           "counted_quantity": 7,
           "baseline_quantity": 9,
           "current_quantity": 7,
@@ -2191,6 +2273,7 @@
           "state": "done",
           "reason": null,
           "revision": 2,
+          "superseded": false,
           "counted_quantity": 3,
           "baseline_quantity": 5,
           "current_quantity": 3,
@@ -2247,6 +2330,7 @@
           "state": "done",
           "reason": null,
           "revision": 2,
+          "superseded": false,
           "counted_quantity": 2,
           "baseline_quantity": 5,
           "current_quantity": 2,
@@ -2364,6 +2448,12 @@
           2,
           3
         ]
+      },
+      "review": {
+        "state": "waiting",
+        "waiting_at": "2026-11-18T00:00:00.000Z",
+        "approved_at": null,
+        "can_approve": true
       }
     },
     "replaced_line": {
@@ -2405,6 +2495,7 @@
           "state": "done",
           "reason": null,
           "revision": 2,
+          "superseded": false,
           "counted_quantity": 7,
           "baseline_quantity": 9,
           "current_quantity": 7,
@@ -2468,6 +2559,7 @@
           "state": "issue",
           "reason": "Count differs from stock",
           "revision": 1,
+          "superseded": false,
           "counted_quantity": 3,
           "baseline_quantity": 5,
           "current_quantity": 5,
@@ -2524,6 +2616,7 @@
           "state": "issue",
           "reason": "Count differs from stock",
           "revision": 1,
+          "superseded": true,
           "counted_quantity": 2,
           "baseline_quantity": 5,
           "current_quantity": 5,
@@ -2602,6 +2695,12 @@
           2,
           3
         ]
+      },
+      "review": {
+        "state": "waiting",
+        "waiting_at": "2026-11-18T00:00:00.000Z",
+        "approved_at": null,
+        "can_approve": true
       }
     }
   },
