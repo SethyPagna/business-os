@@ -345,11 +345,11 @@ export async function readTaskCountedUnits(db: D1Compat, args: { organization: n
   return stockUnits(db, args.organization, rows)
 }
 /**
- * The newest count of a product at its branch is a LATER item than `i` (the rule of lib/stockSetClosesIssue.ts LATEST: the newest done or issue item of the organization's sessions, by time then session id).
+ * A later SUBMITTED count of the product at its branch exists than `i` (a draft in a session that is not closed counts for nothing, as on every list; by time then session id).
  * One seek of the 0285 index per item; `org` is the SQL of the organization.
  */
 export const newerCountSql = (i: string, org: string): string => `EXISTS(SELECT 1 FROM ${I} x INDEXED BY inventory_check_items_product_latest CROSS JOIN ${S} xs ON xs.id=x.session_id
-    WHERE x.product_id=${i}.product_id AND x.branch_id=${i}.branch_id AND x.state<>'unstarted' AND xs.organization_id IS ${org}
+    WHERE x.product_id=${i}.product_id AND x.branch_id=${i}.branch_id AND x.state<>'unstarted' AND xs.status='closed' AND xs.organization_id IS ${org}
       AND (x.updated_at>${i}.updated_at OR (x.updated_at=${i}.updated_at AND x.session_id>${i}.session_id)))`
 /**
  * The set units of ONE submitted count (a count with no task, or a task's submission after the task closed): the same units as a task's, for the items of this session that are still the newest count of their
