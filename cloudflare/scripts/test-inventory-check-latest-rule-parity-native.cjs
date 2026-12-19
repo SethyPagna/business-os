@@ -62,7 +62,21 @@ function addSetRecords(db, seed, leaves) {
     }
   }
 }
-const world = seed => { const built = buildWorld(seed); addSetRecords(built.db, seed, built.leaves); return built }
+// A branch-total line on every counted item (its counted figure is the item's rowid, so a line names its session) and a received-date line on every second one.
+function addLotLines(db) {
+  db.exec(`INSERT INTO inventory_check_lot_lines(session_id,product_id,branch_id,batch_id,scope,seen_quantity,counted_quantity,seen_source,created_at)
+    SELECT session_id, product_id, branch_id, 0, 'branch', NULL, rowid, 'screen', '2026-10-01T00:00:00.000Z' FROM inventory_check_items WHERE state IN ('done','issue')`)
+  db.exec(`INSERT INTO inventory_check_lot_lines(session_id,product_id,branch_id,batch_id,scope,seen_quantity,counted_quantity,seen_source,created_at)
+    SELECT session_id, product_id, branch_id, 5, 'lot', NULL, rowid, 'screen', '2026-10-01T00:00:00.000Z' FROM inventory_check_items WHERE state IN ('done','issue') AND rowid % 2 = 0`)
+}
+const world = seed => { const built = buildWorld(seed); addSetRecords(built.db, seed, built.leaves); addLotLines(built.db); return built }
+const lotLinesOf = (db, sql, leaves, branch, org) => {
+  const byProduct = new Map()
+  for (const r of db.prepare(sql).all({ ids: JSON.stringify(leaves), branchId: branch, organization: org })) byProduct.set(r.product_id, [...(byProduct.get(r.product_id) ?? []), `${r.batch_id}/${r.scope}/${r.counted_quantity}`])
+  return byProduct
+}
+const expectedLotLines = (db, session, product, branch) => session === undefined ? null
+  : db.prepare('SELECT batch_id, scope, counted_quantity FROM inventory_check_lot_lines WHERE session_id = ? AND product_id = ? AND branch_id = ? ORDER BY batch_id').all(session, product, branch).map(r => `${r.batch_id}/${r.scope}/${r.counted_quantity}`)
 const dateOf = (db, sql, org, branch) => {
   const statement = db.prepare(`SELECT p.id AS id, ${sql} AS k FROM products p`); statement.setAllowUnknownNamedParameters(true)
   return new Map(statement.all({ checkOrg: org, ...(branch === null ? {} : { branchId: branch }) }).map(r => [r.id, r.k]))
@@ -105,8 +119,10 @@ async function main() {
         for (const row of latest) { assert.equal(row.state, winner.get(row.product_id).state); assert.equal(gen.get(row.product_id), winner.get(row.product_id).updated_at); compared++ }
         const anyStatus = winners(db, org, branch, false).winner
         const entries = new Map(db.prepare(overlay.COUNT_ENTRIES_SQL).all({ ids: JSON.stringify(leaves), branchId: branch, organization: org }).map(r => [r.product_id, r]))
+        const lots = lotLinesOf(db, overlay.LOT_LINES_SQL, leaves, branch, org)
         for (const id of leaves) {
           assert.equal(entries.get(id)?.updated_at ?? null, gen.get(id), `COUNT_ENTRIES_SQL, seed ${seed} org ${org} branch ${branch} product ${id}`)
+          assert.deepEqual(lots.get(id) ?? null, expectedLotLines(db, winner.get(id)?.session_id, id, branch), `LOT_LINES_SQL shows the lines of the session COUNT_ENTRIES_SQL picks, seed ${seed} org ${org} branch ${branch} product ${id}`)
           const one = db.prepare(setCloses.LATEST).get({ organization: org, branch, product: id })
           assert.equal(one?.session_id ?? null, anyStatus.get(id)?.session_id ?? null, `stockSetClosesIssue LATEST (open-inclusive on purpose), product ${id}`); compared++
         }
@@ -147,7 +163,8 @@ async function main() {
         const gen = dateOf(db, bad.grouping.lastCheckedSql('p.id', true), org, branch)
         for (const [id, value] of gen) if (value !== (winner.get(id)?.updated_at ?? null)) diverged.grouping = true
         const latest = db.prepare(bad.list.LATEST_ITEMS_SQL).all({ organization: org, branchId: branch, limit: 1000 })
-        if (latest.some(r => r.updated_at !== undefined && winner.get(r.product_id)?.state !== r.state) || latest.length !== winner.size) diverged.list = true
+        const wantOrder = [...winner.keys()].sort((a, b) => (winner.get(b).updated_at > winner.get(a).updated_at ? 1 : winner.get(b).updated_at < winner.get(a).updated_at ? -1 : 0) || a - b)
+        if (latest.length !== wantOrder.length || latest.some((r, k) => r.product_id !== wantOrder[k] || r.state !== winner.get(r.product_id).state)) diverged.list = true
         const entries = new Map(db.prepare(bad.overlay.COUNT_ENTRIES_SQL).all({ ids: JSON.stringify(leaves), branchId: branch, organization: org }).map(r => [r.product_id, r]))
         for (const id of leaves) if ((entries.get(id)?.updated_at ?? null) !== (winner.get(id)?.updated_at ?? null)) diverged.overlay = true
         const rows = (await bad.products.readInventoryCheckProductsSimple(adapter(db), admin, { pageSize: '100', summary: '1', branchId: String(branch) }, { lowStock, check: { organizationId: org, viewerId: 1, canSeeStaffIdentity: () => true } })).items.filter(item => item.checkable)
@@ -155,6 +172,27 @@ async function main() {
       }
     }
     assert.deepEqual(diverged, { grouping: true, list: true, overlay: true, products: true }, 'each reader must disagree')
+  })
+  await check('discrimination: a visible Set record of a draft in LOT_LINES_SQL alone shows another count\'s lines', async () => {
+    const term = "AND ${setRecordVisibleSql('sx')} AND sx.organization_id IS @organization AND sx.branch_id = x.branch_id\n    ORDER BY x.updated_at DESC, x.session_id DESC LIMIT 1)\n  ORDER BY l.product_id"
+    const bad = await bundleMutated('inventoryCheckOverlay.ts', { 'inventoryCheckOverlay.ts': [[term, term.replace("AND ${setRecordVisibleSql('sx')} ", '')]] })
+    assert.ok(bad.LOT_LINES_SQL !== overlay.LOT_LINES_SQL && bad.COUNT_ENTRIES_SQL === overlay.COUNT_ENTRIES_SQL, 'only LOT_LINES_SQL changed')
+    let wrongLines = 0, wrongEntries = 0
+    for (let seed = 1; seed <= 12; seed++) {
+      const { db, leaves } = world(seed)
+      for (const org of [1, 2, null]) for (const branch of [1, 2]) {
+        const { winner } = winners(db, org, branch)
+        const lots = lotLinesOf(db, bad.LOT_LINES_SQL, leaves, branch, org)
+        const entries = new Map(db.prepare(bad.COUNT_ENTRIES_SQL).all({ ids: JSON.stringify(leaves), branchId: branch, organization: org }).map(r => [r.product_id, r]))
+        for (const id of leaves) {
+          if ((entries.get(id)?.session_id ?? null) !== (winner.get(id)?.session_id ?? null)) wrongEntries++
+          try { assert.deepEqual(lots.get(id) ?? null, expectedLotLines(db, winner.get(id)?.session_id, id, branch)) } catch { wrongLines++ }
+        }
+      }
+    }
+    console.log(`LOT_LINES mutant: ${wrongLines} products show another count's lines, ${wrongEntries} wrong count entries`)
+    assert.ok(wrongLines > 0, 'the lot-lines assertion must go red without the term in LOT_LINES_SQL')
+    assert.equal(wrongEntries, 0, 'COUNT_ENTRIES_SQL is untouched')
   })
   console.log(`${passed} passed`)
 }
