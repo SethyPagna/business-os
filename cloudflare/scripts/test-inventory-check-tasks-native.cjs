@@ -1313,16 +1313,22 @@ async function randomWorld(w, seed, steps) {
       assert.equal(w.rows("SELECT * FROM inventory_check_sessions WHERE json_extract(scope_json,'$.membership')='pickup' AND json_extract(scope_json,'$.task')=? AND status='open'", view.id).length, expected.pickupBy ? 1 : 0, `${what}: at most one open pickup`)
     }
   }
-  let closedOrder = 0, outside = 0
+  let closedOrder = 0, outside = 0, nearMiss = 0
   // The oracle: after every write that creates a count, each open task whose products ALL have a count at its branch at or after its issue is closed, and the answer names exactly those. Read from the raw rows, never from the SQL under test.
   const settle = (answer, what) => {
     const newly = []
     closedOrder++
-    for (const [id, t] of model) if (t.status === 'open' && !t.waiting && allDone(id)) { t.waiting = true; newly.push(id) }
+    for (const [id, t] of model) {
+      if (t.status !== 'open' || t.waiting) continue
+      if (allDone(id)) { t.waiting = true; newly.push(id); continue }
+      const top = Math.max(...t.productIds)
+      if (t.productIds.length > 1 && !productDone(id, top) && t.productIds.every((p) => p === top || productDone(id, p))) nearMiss++
+    }
     assert.deepEqual([...(answer.closedTasks ?? [])].sort(), newly.sort(), `${what}: the tasks the write closed`)
     return newly
   }
-  const allDone = (id) => { const db = w.row('SELECT * FROM inventory_check_sessions WHERE id=?', id); return w.rows('SELECT product_id FROM inventory_check_items WHERE session_id=?', id).every((r) => w.rows("SELECT updated_at FROM inventory_check_items WHERE product_id=? AND branch_id=? AND state IN ('done','issue') AND updated_at IS NOT NULL AND session_id IN (SELECT id FROM inventory_check_sessions WHERE status='closed')", r.product_id, db.branch_id).some((x) => x.updated_at >= db.started_at)) }
+  const productDone = (id, product) => { const db = w.row('SELECT * FROM inventory_check_sessions WHERE id=?', id); return w.rows("SELECT updated_at FROM inventory_check_items WHERE product_id=? AND branch_id=? AND state IN ('done','issue') AND updated_at IS NOT NULL AND session_id IN (SELECT id FROM inventory_check_sessions WHERE status='closed')", product, db.branch_id).some((x) => x.updated_at >= db.started_at) }
+  const allDone = (id) => w.rows('SELECT product_id FROM inventory_check_items WHERE session_id=?', id).every((r) => productDone(id, r.product_id))
   for (let step = 0; step < steps; step++) {
     await sleep(3)
     const open = [...model.entries()].filter(([, t]) => t.status === 'open').map(([id]) => id)
@@ -1341,7 +1347,10 @@ async function randomWorld(w, seed, steps) {
       if (allowed) { assert.equal(r.status, 200); t.pickupBy = null } else assert.ok(r.status === 403 || r.status === 409, `release ${r.status}`)
     } else if (roll < 0.52 && open.length) {
       // a submission that names a task counts that task's products only (the server refuses any other)
-      const id = pick(open), own = model.get(id).productIds, picked = own.filter(() => random() < 0.7), lines = picked.length ? picked : [own[0]], counter = pick(users)
+      // The first count that names a task of several products leaves out its highest product: every other product is then done and that one is not (a near miss the auto-close must not take for complete).
+      const id = pick(open), t = model.get(id), own = t.productIds, top = Math.max(...own), firstOfMany = own.length > 1 && !t.probed
+      const picked = firstOfMany ? own.filter((p) => p !== top) : own.filter(() => random() < 0.7), lines = picked.length ? picked : [own[0]], counter = pick(users)
+      t.probed = true
       const r = await w.count(lines, { task: id, who: counter }); assert.equal(r.status, 201, JSON.stringify(r.json))
       const newly = settle(r.json, `seed ${seed} step ${step}`); assert.equal(r.json.task.waiting, newly.includes(id)); assert.equal(r.json.task.closed, false)
     } else if (roll < 0.92) {
@@ -1364,6 +1373,7 @@ async function randomWorld(w, seed, steps) {
     }
     await afterEvery(`seed ${seed} step ${step}`)
   }
+  assert.ok(nearMiss > 0, `seed ${seed}: no open task was ever one product short of complete, so a close that ignores one product could not show`)
 }
 
 // ---- run -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -1412,7 +1422,7 @@ async function main() {
     ['an observation of a task or a pickup is accepted', edit('lib/inventoryCheckSessions.ts', "  if ([TASK_MEMBERSHIP, PICKUP_MEMBERSHIP].includes(membershipOf(session))) fail(409, 'inventory_check_task_not_countable')\n", ''), ['taskRowsUntouched']],
     ['a task is closed by its creator who may no longer issue', edit('lib/inventoryCheckSessions.ts', "  if (kind === TASK_MEMBERSHIP) return canIssueInventoryCountTasks(actor)\n", ''), ['taskRowsUntouched']],
     ['a closed task or pickup is resumed', edit('lib/inventoryCheckSessions.ts', "['submission', TASK_MEMBERSHIP, PICKUP_MEMBERSHIP].includes(membershipOf(session))", "['submission'].includes(membershipOf(session))"), ['taskRowsUntouched']],
-    ['a submission may name a pickup or an ordinary session as its task', edit('lib/inventoryCheckSessions.ts', "AND ${kindOf('inventory_check_sessions')}='${TASK_MEMBERSHIP}')`, 'inventory_check_task_not_found', params)", "AND 1=1)`, 'inventory_check_task_not_found', params)"), ['taskRowsUntouched']],
+    ['a submission may name a pickup or an ordinary session as its task', edit('lib/inventoryCheckSessions.ts', "AND ${kindOf('inventory_check_sessions')}='${TASK_MEMBERSHIP}')\n      THEN json_extract('[]','$[inventory_check_task_not_found]')", "AND 1=1)\n      THEN json_extract('[]','$[inventory_check_task_not_found]')"), ['taskRowsUntouched']],
     ['the pickup guard is missing from the batch', edit('lib/inventoryCheckSessions.ts', "    guard(`NOT ${OPEN_PICKUP_SQL('@task', '@organization')}`, 'inventory_check_task_picked_up', params),\n", ''), ['race']],
     ['a task item is written as a count (Done, with a time): it becomes a latest count', edit('lib/inventoryCheckSessions.ts', "INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json)\n      SELECT @id,json_extract(value,'$.product_id'),@branchId,json_extract(value,'$.product'),NULL,'{}' FROM json_each(@members)`", "INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,revision,updated_by,updated_at)\n      SELECT @id,json_extract(value,'$.product_id'),@branchId,json_extract(value,'$.product'),NULL,'{}','done',0,1,@actorId,@now FROM json_each(@members)`"), ['noEffect']],
     ['the issue permission is not checked', { 'routes/inventoryChecks.ts': [["  if (!canIssueInventoryCountTasks(user)) throw new InventoryCheckSessionError(403, 'inventory_check_issue_required')\n", '']], 'lib/inventoryCheckSessions.ts': [["  if (!canIssueInventoryCountTasks(actor)) fail(403, 'inventory_check_issue_required')\n", '']] }, ['refusals']],
@@ -1455,7 +1465,7 @@ async function main() {
     ['the Set answer ignores the request hash', edit('lib/stockSetClosesIssue.ts', 'AND e.request_hash=@hash AND e.action', 'AND e.action'), ['readBackHash']],
     ['a task puts products in check on the older list (the filter and the summary)', edit('lib/inventoryCheckProducts.ts', "WHERE s.status='open' AND ${NOT_A_TASK_SQL('s')} AND s.organization_id IS @checkOrg", "WHERE s.status='open' AND s.organization_id IS @checkOrg"), ['olderListUnaffected']],
     ['a task puts products in check on the older list (the page rows)', edit('lib/inventoryCheckProducts.ts', "WHERE i.product_id=pg.id AND i.state='unstarted' AND +s.status='open' AND ${NOT_A_TASK_SQL('s')} AND", "WHERE i.product_id=pg.id AND i.state='unstarted' AND +s.status='open' AND"), ['olderListUnaffected']],
-    ['a task without the approve permission can be approved', edit('lib/inventoryCheckSessions.ts', "if (!canApproveInventoryCountTasks(actor)) fail(403, 'inventory_check_approve_required')", ''), ['approveFlow']],
+    ['a task without the approve permission can be approved', edit('lib/inventoryCheckSessions.ts', "  if (!canApproveInventoryCountTasks(actor)) fail(403, 'inventory_check_approve_required')\n  const key = requestId(body.requestId), hash = await inventoryCheckDigest(JSON.stringify({ action: 'approve', task: taskId }))", "  const key = requestId(body.requestId), hash = await inventoryCheckDigest(JSON.stringify({ action: 'approve', task: taskId }))"), ['approveFlow']],
     ['the own-count rule is missing from the approve writer', edit('lib/inventoryCheckSessions.ts', "  if (!await mayApproveTaskNow(db, actor, taskId)) fail(403, 'inventory_check_self_approval')", ''), ['ownCount']],
     ['the own-count rule is missing from the board and the details', edit('routes/inventoryChecks.ts', 'if (counted.size && await anotherTaskApproverExists(db, { id: user.id, organization_id: user.organization_id ?? null })) return', 'if (false) return'), ['ownCount']],
     ['the last count closes the task at once (waiting skipped)', edit('lib/inventoryCheckTasks.ts', "SET approval_state='waiting',waiting_at=@now,revision=revision+1,updated_at=@now", "SET status='closed',closed_at=@now,approval_state='waiting',waiting_at=@now,revision=revision+1,updated_at=@now"), ['approveFlow', 'random']],
@@ -1463,8 +1473,8 @@ async function main() {
     ['moved_since_count ignores the movement ledger', edit('lib/inventoryCheckTasks.ts', 'movedAfter = Number(row.moved) === 1', 'movedAfter = false'), ['movedSince']],
     ['moved_since_count compares stamp text, not instants', edit('lib/inventoryCheckTasks.ts', "COALESCE(CAST(strftime('%s',m.created_at) AS INTEGER)>=CAST(strftime('%s',c.updated_at) AS INTEGER),1)", "substr(replace(m.created_at,'T',' '),1,19)>=substr(replace(c.updated_at,'T',' '),1,19)"), ['movedSince']],
     ['a waiting task is closed by hand by anyone with the issue permission', edit('lib/inventoryCheckSessions.ts', "if (waitingClose && !await mayApproveTaskNow(db, actor, id)) fail(409, 'inventory_check_task_waiting')", ''), ['waitingHandClose']],
-    ['a hand close of a waiting task leaves it marked waiting', edit('lib/inventoryCheckSessions.ts', "approval_state=CASE WHEN @status='closed' THEN NULL ELSE approval_state END,", ''), ['waitingHandClose']],
-    ['the hand close ignores the own-count rule', edit('lib/inventoryCheckSessions.ts', "  return !((await tasksCountedBy(db, { organization: actor.organization_id, actorId: actor.id, taskIds: [taskId] })).has(taskId) && await anotherTaskApproverExists(db, actor))", '  return true'), ['waitingHandClose', 'ownCount']],
+    ['a hand close of a waiting task leaves it marked waiting', edit('lib/inventoryCheckSessions.ts', "approval_state=CASE WHEN @waits=1 THEN 'waiting' ELSE NULL END,", "approval_state=CASE WHEN @waits=1 THEN 'waiting' ELSE approval_state END,"), ['waitingHandClose']],
+    ['the hand close ignores the own-count rule', edit('lib/inventoryCheckSessions.ts', "  return mayApproveNow(db, actor, async () => (await tasksCountedBy(db, { organization: actor.organization_id, actorId: actor.id, taskIds: [taskId] })).has(taskId))", '  return true'), ['waitingHandClose', 'ownCount']],
     ['can_close ignores the waiting rule', edit('routes/inventoryChecks.ts', " && (row.approval_state !== 'waiting' || canApprove),", ','), ['waitingHandClose']],
     ['approve does not check that nothing is left to count', edit('lib/inventoryCheckSessions.ts', 'if (state.countable === 0 || state.left > 0) {', 'if (false) {'), ['completeness']],
     ['a task complete with no count is never shown as waiting', edit('lib/inventoryCheckTasks.ts', "row.status === 'open' && row.approval_state == null && row.total > 0 && row.done >= row.total ? { ...row, approval_state: 'waiting' } : row", 'row'), ['completeness']],
