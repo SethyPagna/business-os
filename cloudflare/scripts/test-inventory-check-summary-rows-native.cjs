@@ -33,7 +33,7 @@ function load(raw, seedStockFixture, world) {
         VALUES(?,?,?,'{}',10,'{}',?,?,?,1,72,?)`).run([sid, c.product, c.branch, c.state, c.state === 'issue' ? 8 : 10, c.state === 'issue' ? 'Short' : null, c.at])
     })
     for (const id of world.pending ?? []) {
-      raw.prepare(`INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,scope_json,started_at,updated_at) VALUES(?,NULL,1,72,'Waiting','open','{}',?,?)`).run([`p${id}`, T(100), T(100)])
+      raw.prepare(`INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,scope_json,started_at,updated_at) VALUES(?,NULL,1,72,'Waiting','closed','{}',?,?)`).run([`p${id}`, T(100), T(100)])
       raw.prepare(`INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,reason,revision,updated_by,updated_at)
         VALUES(?,?,1,'{}',10,'{}','done',7,NULL,1,72,?)`).run([`p${id}`, id, T(100)])
       raw.prepare(`INSERT INTO inventory_check_approvals(session_id,organization_id,branch_id,status,lines,submitted_by,submitted_at,baselines_json) VALUES(?,NULL,1,'pending',1,72,?,?)`).run([`p${id}`, T(100), `{"${id}":10}`])
@@ -110,6 +110,11 @@ function randomWorld(seed) {
   check('3 names x 3 rows with 4 rows checked: Not checked is 5 (the family formula said 0), total 9, ok 4', f3.not_checked === 5 && f3.total === 9 && f3.ok === 4 && f3.issue === 0, () => JSON.stringify(f3))
   const f3Truth = oracle(F3, 1, true)
   await tapsMatch(app, 1, f3Truth, f3, 'F3')
+  app.raw.prepare(`INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,scope_json,started_at,updated_at) VALUES('draft',NULL,1,72,'Draft','open','{}',?,?)`).run([T(90), T(90)])
+  app.raw.prepare(`INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,reason,revision,updated_by,updated_at)
+    VALUES('draft',102,1,'{}',10,'{}','issue',8,'Short',1,72,?),('draft',100,1,'{}',10,'{}','issue',8,'Short',1,72,?)`).run([T(90), T(91)])
+  fresh(app)
+  check('a draft (counts in an open session) changes no figure and no tap: 102 stays unchecked and the older closed done of 100 stays ok', JSON.stringify(await summaryOf(app)) === JSON.stringify(f3) && !ids(await app.get('/api/inventory-checks/list?branchId=1&checkState=issue&pageSize=100')).length && ids(await app.get('/api/inventory-checks/list?branchId=1&checkState=not_checked&pageSize=100')).includes(102))
   const notCheckedList = await app.get('/api/inventory-checks/list?branchId=1&checkState=not_checked&pageSize=100')
   check('tapping Not checked lists only the unchecked children of a family, never its checked siblings (100 and 101 are absent)', !ids(notCheckedList).includes(100) && !ids(notCheckedList).includes(101) && ids(notCheckedList).includes(102), () => JSON.stringify(ids(notCheckedList)))
 
