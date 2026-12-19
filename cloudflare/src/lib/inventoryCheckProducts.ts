@@ -435,7 +435,7 @@ const pageCheckCtes = (branchScoped: boolean) => `latest AS (SELECT product_id,s
     FROM (SELECT DISTINCT id FROM __page) pg CROSS JOIN ${CHECK_ITEMS_SQL} LEFT JOIN users u ON u.id=i.updated_by
     WHERE i.product_id=pg.id AND i.state IN ('done','issue') AND s.status='closed' AND ${checkScopeSql(branchScoped)}) WHERE rn=1),
   open_check AS (SELECT DISTINCT i.product_id FROM (SELECT DISTINCT id FROM __page) pg CROSS JOIN ${CHECK_ITEMS_SQL}
-    WHERE i.product_id=pg.id AND i.state='unstarted' AND s.status='open' AND ${NOT_A_TASK_SQL('s')} AND ${checkScopeSql(branchScoped)})`
+    WHERE i.product_id=pg.id AND i.state='unstarted' AND +s.status='open' AND ${NOT_A_TASK_SQL('s')} AND ${checkScopeSql(branchScoped)})`
 const PAGE_CHECK_COLUMNS = `CASE WHEN __page.id IN (SELECT product_id FROM open_check) THEN 'in_check' WHEN latest.state='issue' THEN 'issue'
     WHEN latest.state='done' THEN 'ok' ELSE 'not_checked' END AS check_status,
   latest.counted_quantity AS __check_count,latest.reason AS check_note,latest.updated_by AS __check_by_id,latest.by_name AS __check_by_name,

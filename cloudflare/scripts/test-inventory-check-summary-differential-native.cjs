@@ -27,7 +27,7 @@ const revert = [
   // The two per-page subqueries read the product through the SET form in the old text (the summary reads the items side once, chk; the one-statement oracle pins it against the reader it replaced).
   [t("    FROM (SELECT DISTINCT id FROM __page) pg CROSS JOIN ${CHECK_ITEMS_SQL} LEFT JOIN users u ON u.id=i.updated_by\n    WHERE i.product_id=pg.id AND i.state IN ('done','issue') AND s.status='closed' AND ${checkScopeSql(branchScoped)}) WHERE rn=1),"),
     t("    FROM ${CHECK_ITEMS_SQL} LEFT JOIN users u ON u.id=i.updated_by\n    WHERE i.state IN ('done','issue') AND s.status='closed' AND i.product_id IN (SELECT id FROM __page) AND ${checkScopeSql(false)}) WHERE rn=1),")],
-  [t("  open_check AS (SELECT DISTINCT i.product_id FROM (SELECT DISTINCT id FROM __page) pg CROSS JOIN ${CHECK_ITEMS_SQL}\n    WHERE i.product_id=pg.id AND i.state='unstarted' AND s.status='open' AND ${NOT_A_TASK_SQL('s')} AND ${checkScopeSql(branchScoped)})"),
+  [t("  open_check AS (SELECT DISTINCT i.product_id FROM (SELECT DISTINCT id FROM __page) pg CROSS JOIN ${CHECK_ITEMS_SQL}\n    WHERE i.product_id=pg.id AND i.state='unstarted' AND +s.status='open' AND ${NOT_A_TASK_SQL('s')} AND ${checkScopeSql(branchScoped)})"),
     t("  open_check AS (SELECT DISTINCT i.product_id FROM ${CHECK_ITEMS_SQL}\n    WHERE i.state='unstarted' AND s.status='open' AND ${NOT_A_TASK_SQL('s')} AND i.product_id IN (SELECT id FROM __page) AND ${checkScopeSql(false)})")],
 ]
 
@@ -105,7 +105,7 @@ async function main() {
     N4: ["? latestSeekSql(alias, 'INDEXED BY inventory_check_items_done_pb', ' AND i.branch_id=@branchId')", "? latestSeekSql(alias, 'INDEXED BY inventory_check_items_done_p', '')"],
     N5: ["ORDER BY i.updated_at DESC,i.session_id DESC LIMIT 1)", "ORDER BY i.updated_at ASC,i.session_id DESC LIMIT 1)"],
     N6: ["WHERE s.status='open' AND ${NOT_A_TASK_SQL('s')} AND s.organization_id IS @checkOrg AND i.branch_id=s.branch_id${branchScoped", "WHERE ${NOT_A_TASK_SQL('s')} AND s.organization_id IS @checkOrg AND i.branch_id=s.branch_id${branchScoped"],
-    N7: ["WHERE i.product_id=pg.id AND i.state='unstarted' AND s.status='open'", "WHERE i.product_id=pg.id AND i.state='unstarted'"],
+    N7: ["WHERE i.product_id=pg.id AND i.state='unstarted' AND +s.status='open'","WHERE i.product_id=pg.id AND i.state='unstarted'"],
     N8: ["WHERE i.product_id=pg.id AND i.state IN ('done','issue')", "WHERE i.product_id=pg.id AND i.state IN ('done','issue','unstarted')"],
     N9: ['OPEN_CHECK_CTE_SQL(branchId !== undefined)', 'OPEN_CHECK_CTE_SQL(false)'],
     N10: ['ORDER BY i.updated_at DESC,i.session_id DESC LIMIT 1)', 'ORDER BY i.updated_at DESC,i.session_id ASC LIMIT 1)'],
