@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import type { InventoryCheckSessionItem, InventoryCheckStockDifference } from '../src/api/inventoryChecksTransport.ts'
-import { approveFiguresReview, figuresFromCounted, figuresFromItems, figuresFromUnits, type CountFigure } from '../src/components/inventory/inventoryCheckTaskApproval.ts'
+import { approveFiguresReview, figuresFromCounted, figuresFromItems, figuresFromUnits } from '../src/components/inventory/inventoryCheckTaskApproval.ts'
 import { approveThenOfferSubject, type ApproveSubject } from '../src/components/inventory/inventoryCheckTaskApproveFlow.ts'
 import type { ConfirmRequest } from '../src/components/shared/useConfirmDialog.tsx'
 
@@ -108,6 +108,36 @@ function run(differences: Differences | null, over: { canSet?: boolean; confirms
 { // a cancelled first dialog approves nothing and says nothing
   const { log, result } = run([lot(1, 4, 6)], { approved: false })
   assert.equal((await result).kind, 'cancelled'); assert.deepEqual(log.notes, []); assert.equal(log.asks.length, 0)
+}
+
+{ // units the review already read are offered without a second read; pressing Set reads once, and a changed answer shows the dialog again and sends nothing
+  const counts = { reads: 0 }
+  const answers: Differences[] = [[lot(1, 5, 6)], [lot(1, 5, 6)]]
+  const asks: ConfirmRequest[] = []
+  const sets: unknown[] = []
+  const subject: ApproveSubject = {
+    id: 'count-1',
+    review: async () => approveFiguresReview(t, head, [], 'Main', true),
+    approve: async () => ({ kind: 'done', result: null }),
+    read: async () => ({ differences: answers[counts.reads++] ?? answers[0], branchId: 7 }),
+    held: () => ({ differences: [lot(1, 4, 6)], branchId: 7 }),
+    approvedText: 'Count approved',
+  }
+  const outcome = await approveThenOfferSubject(subject, {
+    branchName: 'Main', t, tr, canSet: true, current: () => true,
+    askToConfirm: async request => { asks.push(request); return asks.length === 1 },
+    setStock: async body => { sets.push(body); return {} },
+    notify: () => undefined,
+  })
+  assert.equal(outcome.kind, 'done')
+  assert.equal(counts.reads, 1, 'the offer used what the review read; only pressing Set read again')
+  assert.equal(asks.length, 2, 'the figures changed between the review and the press (4 counted, then 5): the dialog is shown again')
+  assert.equal(sets.length, 0, 'and nothing is sent on a changed answer')
+}
+{ // no held units (the review read none): the Set step reads them itself, as before
+  const { log, result } = run([lot(1, 4, 6)])
+  await result
+  assert.equal(log.sets.length, 1)
 }
 
 // the page and the strings

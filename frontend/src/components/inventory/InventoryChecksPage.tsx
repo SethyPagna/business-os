@@ -51,7 +51,7 @@ import { fixStockOpening, fixStockRequestId, type FixStockOpening } from './inve
 import { countTextFromLots, incompleteLotAnswers, lotSubmissionLine, lotTotals, rowSetPlan, splitSubmission, staleLotFigures, stockedDatesOf, uncountedDates, type SubmissionLotLine } from './inventoryCheckLots.ts'
 import { adjustStock } from '../../api/inventoryWriteTransport.ts'
 import { readInventoryCheckSessionUnits, readInventoryCheckSessionUnitsAll, readInventoryCheckTaskDetails } from '../../api/inventoryChecksTransport.ts'
-import { approveThenOfferSet, approveThenOfferSubject } from './inventoryCheckTaskApproveFlow.ts'
+import { approveThenOfferSet, approveThenOfferSubject, type ShownUnits } from './inventoryCheckTaskApproveFlow.ts'
 import { approveFiguresReview, approveReview, figuresFromCounted, figuresFromItems, figuresFromUnits } from './inventoryCheckTaskApproval.ts'
 import { stockConflictFigures, type StockWriteAnswer } from './stockAnswerPatch.ts'
 import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
@@ -1343,9 +1343,12 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     if (!current()) return
     setWriteError('')
     let seenAt: string | null = null
+    let held: ShownUnits | null = null
     const outcome = await approveThenOfferSet({ task, branchName, t, tr, approve: (target, review) => tasks.approve(target, review, seenAt), readDetails: readInventoryCheckTaskDetails, askToConfirm, setStock: body => adjustStock(body), canSet: canWriteToServer && rights.can('inventory', 'adjust'), notify, current,
+      heldUnits: () => held,
       figuresReview: async () => {
         const details = await readInventoryCheckTaskDetails(task.id)
+        held = { differences: details.stock_differences, branchId: details.task?.branch_id }
         seenAt = [...(details.counted_units ?? details.counted_figures ?? [])].map((unit) => unit.counted_at ?? '').sort().at(-1) || null
         const figures = details.counted_units ? figuresFromUnits(t, details.counted_units) : details.counted_figures ? figuresFromCounted(t, details.counted_figures) : null
         return figures ? approveFiguresReview(t, approveReview(t, task, branchName), figures, branchName, !!details.counted_units) : null
@@ -1358,14 +1361,18 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     setWriteError('')
     const withStock = access.fields.stock
     let seenRevision: number | null = null
+    let held: ShownUnits | null = null
     const outcome = await approveThenOfferSubject({
       id: target.id,
+      held: () => held,
       review: async () => {
+        held = null
         const head = { title: tr('inventory_check_count_approve_review_title', 'Approve this count?'), message: sessionDisplayName(target, branchName), note: tr('inventory_check_count_approve_note', 'Approving does not change stock.'), confirmLabel: tr('inventory_check_task_approve', 'Approve') }
         const read = await readInventoryCheckSession(target.id).catch(() => null)
         seenRevision = read ? read.item.revision : null
         const lines = read?.items ?? items
         const units = withStock ? (await readInventoryCheckSessionUnitsAll(target.id).catch(() => null))?.units ?? null : null
+        if (units) held = { differences: units.filter(unit => unit.differs).map(({ differs: _differs, ...unit }) => unit), branchId: target.branch_id }
         const figures = units ? [...figuresFromUnits(t, units), ...figuresFromItems(lines, true)] : figuresFromItems(lines)
         return approveFiguresReview(t, head, figures, branchName, !!units)
       },

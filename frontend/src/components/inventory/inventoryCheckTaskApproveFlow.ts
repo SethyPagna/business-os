@@ -36,14 +36,21 @@ export type ApproveFlowDeps = CommonDeps & {
   readDetails: (taskId: string) => Promise<InventoryCheckTaskDetails>
   /** The first review with every counted figure, read now; absent, null or failing: the review without figures. */
   figuresReview?: () => Promise<TaskReview | null>
+  /** The differing units that read answered, or null when it read none (then the Set step reads them itself). */
+  heldUnits?: () => ShownUnits | null
 }
+
+/** The differing, still-newest units of a subject and the branch they were counted at. */
+export type ShownUnits = { differences: InventoryCheckStockDifference[] | null; branchId: number | undefined }
 
 /** What is approved: a task or a count. `read` gives the differing, still-newest units and the branch for the Set step. */
 export type ApproveSubject = {
   id: string
   review: () => Promise<TaskReview>
   approve: (review: TaskReview) => Promise<TaskOutcome>
-  read: () => Promise<{ differences: InventoryCheckStockDifference[] | null; branchId: number | undefined }>
+  read: () => Promise<ShownUnits>
+  /** What the review's own read already answered. The Set step offers it without a second read: pressing Set reads again and shows the dialog anew when anything changed. */
+  held?: () => ShownUnits | null
   approvedText: string
 }
 
@@ -58,6 +65,7 @@ export function approveThenOfferSet(deps: ApproveFlowDeps): Promise<TaskOutcome>
     },
     approve: review => deps.approve(task, review),
     read: async () => { const details = await deps.readDetails(task.id); return { differences: details.stock_differences, branchId: details.task?.branch_id } },
+    held: deps.heldUnits,
     approvedText: tr('inventory_check_task_approved', 'Task approved'),
   }, deps)
 }
@@ -76,9 +84,11 @@ export async function approveThenOfferSubject(subject: ApproveSubject, deps: Com
   const unread = () => { if (deps.current()) deps.notify(tr('inventory_check_task_set_unread', 'Could not check which stock differs. Set it from Inventory.'), 'warning'); return outcome }
   const read = subject.read
   type Shown = { differences: InventoryCheckStockDifference[]; branchId: number | undefined }
-  const readUnits = async (): Promise<Shown | null> => { const answer = await read(); return answer.differences === null ? null : { differences: answer.differences, branchId: answer.branchId } }
+  const shownOf = (answer: ShownUnits): Shown | null => answer.differences === null ? null : { differences: answer.differences, branchId: answer.branchId }
+  const readUnits = async (): Promise<Shown | null> => shownOf(await read())
   let shown: Shown | null
-  try { shown = await readUnits() } catch { deps.notify(subject.approvedText, 'success'); return unread() }
+  const held = subject.held?.() ?? null
+  try { shown = held ? shownOf(held) : await readUnits() } catch { deps.notify(subject.approvedText, 'success'); return unread() }
   if (!deps.current()) return outcome
   if (shown === null) { deps.notify(subject.approvedText, 'success'); return outcome }
   if (!shown.differences.length) { deps.notify(tr('inventory_check_approved_nothing_to_set', 'Approved. Nothing to set.'), 'success'); return outcome }

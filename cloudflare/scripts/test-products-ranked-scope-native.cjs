@@ -43,8 +43,10 @@ const app = createInvApp({
       }
       // a product-level discount that is live now, and one with a rule behind it
       raw.prepare("UPDATE products SET discount_enabled=1, discount_type='percent', discount_percent=10 WHERE id IN (104, 111)").run()
-      // Inventory Check: one open session with one issue (the latest state of product 101 is issue)
-      raw.prepare("INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,scope_json,started_at,updated_at) VALUES('sA',NULL,1," + 72 + ",'Count','open','{}','2026-11-01T00:00:00.000Z','2026-11-01T00:00:00.000Z')").run()
+      // Inventory Check: one submitted (closed) session with one issue (the latest state of product 101 is issue), and an open draft whose issue on product 102 no list may show
+      raw.prepare("INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,scope_json,started_at,updated_at) VALUES('sA',NULL,1," + 72 + ",'Count','closed','{}','2026-11-01T00:00:00.000Z','2026-11-01T00:00:00.000Z')").run()
+      raw.prepare("INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,scope_json,started_at,updated_at) VALUES('sD',NULL,1," + 72 + ",'Draft','open','{}','2026-11-01T00:00:00.000Z','2026-11-01T00:00:00.000Z')").run()
+      raw.prepare("INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,reason,revision,updated_by,updated_at) VALUES('sD',102,1,'{}',2,'{}','issue',1,'Draft short',1,72,'2026-11-01T03:00:00.000Z')").run()
       raw.prepare("INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,reason,revision,updated_by,updated_at) VALUES('sA',101,1,'{}',2,'{}','issue',1,'Short',1,72,'2026-11-01T02:00:00.000Z')").run()
       raw.prepare("INSERT INTO promotion_rules(title,rule_type,percent_off,scope_type,product_ids,is_active) VALUES('Brush day','percent_off',15,'products','[101,120]',1)").run()
     })
