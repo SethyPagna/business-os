@@ -49,8 +49,8 @@
    "SELECT stamp AS token FROM inventory_population_token WHERE id = 1 AND NOT EXISTS (SELECT 1 FROM system_flags "
   ],
   [
-   "8588fcf58990",
-   "WITH latest AS ( SELECT i.product_id AS product_id, i.state AS state, i.updated_at AS updated_at, ROW_NUMBER()"
+   "1d515ae75d4a",
+   "WITH latest AS ( SELECT i.product_id AS product_id, i.state AS state, i.updated_at AS updated_at, s.approval_s"
   ],
   [
    "eff8c03de497",
@@ -113,8 +113,8 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "8588fcf58990",
-   "WITH latest AS ( SELECT i.product_id AS product_id, i.state AS state, i.updated_at AS updated_at, ROW_NUMBER()"
+   "1d515ae75d4a",
+   "WITH latest AS ( SELECT i.product_id AS product_id, i.state AS state, i.updated_at AS updated_at, s.approval_s"
   ],
   [
    "e7fc997dccb2",
@@ -151,8 +151,8 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "8588fcf58990",
-   "WITH latest AS ( SELECT i.product_id AS product_id, i.state AS state, i.updated_at AS updated_at, ROW_NUMBER()"
+   "1d515ae75d4a",
+   "WITH latest AS ( SELECT i.product_id AS product_id, i.state AS state, i.updated_at AS updated_at, s.approval_s"
   ],
   [
    "e7fc997dccb2",
@@ -205,6 +205,10 @@
   [
    "f47c1d8e417f",
    "B| SELECT COUNT(*) AS n FROM products p WHERE p.is_active = 1 AND COALESCE(p.is_group, 0) = 0"
+  ],
+  [
+   "0c539ed4a4bd",
+   "B| SELECT p.id AS id FROM products p WHERE +p.is_active = 1 AND COALESCE(p.is_group, 0) = 0 AND p.id IN (SELEC"
   ]
  ],
  "inventory-checks-list-wired-low-stock": [
@@ -257,8 +261,8 @@
    "SELECT stamp AS token FROM inventory_population_token WHERE id = 1 AND NOT EXISTS (SELECT 1 FROM system_flags "
   ],
   [
-   "8588fcf58990",
-   "WITH latest AS ( SELECT i.product_id AS product_id, i.state AS state, i.updated_at AS updated_at, ROW_NUMBER()"
+   "1d515ae75d4a",
+   "WITH latest AS ( SELECT i.product_id AS product_id, i.state AS state, i.updated_at AS updated_at, s.approval_s"
   ],
   [
    "eff8c03de497",
@@ -267,6 +271,10 @@
   [
    "f47c1d8e417f",
    "B| SELECT COUNT(*) AS n FROM products p WHERE p.is_active = 1 AND COALESCE(p.is_group, 0) = 0"
+  ],
+  [
+   "0c539ed4a4bd",
+   "B| SELECT p.id AS id FROM products p WHERE +p.is_active = 1 AND COALESCE(p.is_group, 0) = 0 AND p.id IN (SELEC"
   ]
  ],
  "inventory-checks-list-wired-ranked-default": [
@@ -331,8 +339,8 @@
    "SELECT stamp AS token FROM inventory_population_token WHERE id = 1 AND NOT EXISTS (SELECT 1 FROM system_flags "
   ],
   [
-   "8588fcf58990",
-   "WITH latest AS ( SELECT i.product_id AS product_id, i.state AS state, i.updated_at AS updated_at, ROW_NUMBER()"
+   "1d515ae75d4a",
+   "WITH latest AS ( SELECT i.product_id AS product_id, i.state AS state, i.updated_at AS updated_at, s.approval_s"
   ],
   [
    "eff8c03de497",
@@ -341,6 +349,10 @@
   [
    "f47c1d8e417f",
    "B| SELECT COUNT(*) AS n FROM products p WHERE p.is_active = 1 AND COALESCE(p.is_group, 0) = 0"
+  ],
+  [
+   "0c539ed4a4bd",
+   "B| SELECT p.id AS id FROM products p WHERE +p.is_active = 1 AND COALESCE(p.is_group, 0) = 0 AND p.id IN (SELEC"
   ]
  ],
  "inventory-checks-list-wired-ranked-not-checked": [
@@ -349,8 +361,8 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "8588fcf58990",
-   "WITH latest AS ( SELECT i.product_id AS product_id, i.state AS state, i.updated_at AS updated_at, ROW_NUMBER()"
+   "1d515ae75d4a",
+   "WITH latest AS ( SELECT i.product_id AS product_id, i.state AS state, i.updated_at AS updated_at, s.approval_s"
   ],
   [
    "1b6449cc3af3",
@@ -471,8 +483,8 @@
    "SELECT stamp AS token FROM inventory_population_token WHERE id = 1 AND NOT EXISTS (SELECT 1 FROM system_flags "
   ],
   [
-   "8588fcf58990",
-   "WITH latest AS ( SELECT i.product_id AS product_id, i.state AS state, i.updated_at AS updated_at, ROW_NUMBER()"
+   "1d515ae75d4a",
+   "WITH latest AS ( SELECT i.product_id AS product_id, i.state AS state, i.updated_at AS updated_at, s.approval_s"
   ],
   [
    "eff8c03de497",
@@ -481,6 +493,10 @@
   [
    "f47c1d8e417f",
    "B| SELECT COUNT(*) AS n FROM products p WHERE p.is_active = 1 AND COALESCE(p.is_group, 0) = 0"
+  ],
+  [
+   "0c539ed4a4bd",
+   "B| SELECT p.id AS id FROM products p WHERE +p.is_active = 1 AND COALESCE(p.is_group, 0) = 0 AND p.id IN (SELEC"
   ]
  ],
  "inventory-checks-list-wired-waiting-for-approval": [
@@ -489,7 +505,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "3411808a332a",
+   "1d515ae75d4a",
    "WITH latest AS ( SELECT i.product_id AS product_id, i.state AS state, i.updated_at AS updated_at, s.approval_s"
   ],
   [

@@ -117,9 +117,9 @@ function returnOf(n, offset, saleLines = 10) {
 // A counter submits two counts of 0 (an approved device, as every non-administrator needs: nobody approves their own count) and the administrator approves the
 // session once. `counting` false = the pass's call_counting switch is taken away for this request (the Free plan before it is turned on); true = as the pass has it.
 // `lots`: the count is typed per received date (ic_lot_counts, INV S6): each line is one received date, which the approval Sets from what the count found (the writer computes the target).
-function approvalStep({ id, label, offset, counting, lots: dated = false }) {
+function approvalStep({ id, label, offset, counting, lots: dated = false, fixStock = true }) {
   return { id, label, method: 'POST', url: '/api/inventory-checks/sessions/:id/approval',
-    prepare: (world) => waitingCount(world, { offset, counting, dated }),
+    prepare: (world) => waitingCount(world, { offset, counting, dated, fixStock }),
     run: async (world, send, prepared) => {
       try { return await send('POST', '/api/inventory-checks/sessions/' + prepared.id + '/approval', { decision: 'approve', requestId: prepared.request }) }
       finally { await world.restoreSwitches() }
@@ -128,17 +128,20 @@ function approvalStep({ id, label, offset, counting, lots: dated = false }) {
 
 // The approval of a submitted count that no open task owns (owner, 10 Dec 2026): the same waiting count, approved through POST /sessions/:id/approve.
 function approveCountStep({ id, label, offset }) {
-  const base = approvalStep({ id, label, offset, counting: true })
+  const base = approvalStep({ id, label, offset, counting: true, fixStock: false })
   return { ...base, url: '/api/inventory-checks/sessions/:id/approve',
     run: async (world, send, prepared) => {
-      try { return await send('POST', '/api/inventory-checks/sessions/' + prepared.id + '/approve', { requestId: prepared.request }) }
+      // The page sends the revision its dialog opened with (expectedRevision): the batch then carries one more guard.
+      const [{ revision }] = await world.all('SELECT revision FROM inventory_check_sessions WHERE id = ?', prepared.id)
+      try { return await send('POST', '/api/inventory-checks/sessions/' + prepared.id + '/approve', { requestId: prepared.request, expectedRevision: revision }) }
       finally { await world.restoreSwitches() }
     } }
 }
 
 // A counter submits a count of two lines; it waits for approval. Used as the fixture of the approval shapes and of the GET shapes that read a waiting count (restoreSwitches is the caller's).
-async function waitingCount(world, { offset, counting, dated = false }) {
-      await world.addSwitches(dated ? ['ic_simple', 'ic_fix_stock', 'ic_lot_counts'] : ['ic_simple', 'ic_fix_stock'], counting ? {} : { without: ['call_counting'] })
+async function waitingCount(world, { offset, counting, dated = false, fixStock = true }) {
+      const names = ['ic_simple', ...(fixStock ? ['ic_fix_stock'] : []), ...(dated ? ['ic_lot_counts'] : [])]
+      await world.addSwitches(names, counting ? {} : { without: ['call_counting'] })
       // The switches are memoized per isolate for 15 s: the counter's submission below must meet the row just written.
       await world.restart()
       const rows = await lots(world, 2, offset)

@@ -248,17 +248,18 @@ function getEntries(ctx) {
     ['inventory-checks/products ic_simple past the end stock sort', `/api/inventory-checks/products?branchId=1&sortBy=stock&sortDirection=desc&page=999&pageSize=20`, { switches: ['ic_simple'] }],
     ['inventory-checks/products ic_simple past the end search', `/api/inventory-checks/products?branchId=1&query=serum&page=999&pageSize=20`, { switches: ['ic_simple'] }],
     // INV-A S4a: the wired Inventory Check list and overlay (switch ic_wired, set around the request only). The rows are the Products list for the scope from the shared reader.
-    ['inventory-checks/list wired default', `/api/inventory-checks/list?branchId=1&page=1&pageSize=50`, { switches: ['ic_wired'] }],
+    ['inventory-checks/list wired default', `/api/inventory-checks/list?branchId=1&page=1&pageSize=50`, { switches: ['ic_wired'], needsWaiting: true }],
     // 6.0.3556 (a124 review R5): what an approver reads of a count that waits: its detail, its units (all), and the list filtered to the counts waiting for approval.
-    ['inventory-checks/sessions/:id waiting count', `/api/inventory-checks/sessions/{{waitingId}}`, { switches: ['ic_wired', 'ic_fix_stock'] }],
-    ['inventory-checks/sessions/:id/units all of a waiting count', `/api/inventory-checks/sessions/{{waitingId}}/units?all=1`, { switches: ['ic_wired', 'ic_fix_stock'] }],
-    ['inventory-checks/list wired waiting for approval', `/api/inventory-checks/list?branchId=1&checkState=waiting&page=1&pageSize=50`, { switches: ['ic_wired'] }],
-    ['inventory-checks/list wired page step', `/api/inventory-checks/list?branchId=1&page=2&pageSize=50&summary=0`, { switches: ['ic_wired'] }],
-    ['inventory-checks/list wired issues', `/api/inventory-checks/list?branchId=1&checkState=issue&page=1&pageSize=50`, { switches: ['ic_wired'] }],
-    ['inventory-checks/list wired not checked', `/api/inventory-checks/list?branchId=1&checkState=not_checked&page=1&pageSize=50`, { switches: ['ic_wired'] }],
-    ['inventory-checks/list wired low stock', `/api/inventory-checks/list?branchId=1&stockState=low_stock&page=1&pageSize=50`, { switches: ['ic_wired'] }], ['inventory-checks/list wired text one letter', `/api/inventory-checks/list?branchId=1&query=m&page=1&pageSize=50`, { switches: ['ic_wired'] }],
-    ['inventory-checks/overlay wired window of 150', `/api/inventory-checks/overlay?branchId=1&lots=1&ids=${Array.from({ length: 150 }, (_, n) => 1000 + n).join(',')}`, { switches: ['ic_wired'] }],
-    ['inventory-checks/overlay wired window of 150 without lots', `/api/inventory-checks/overlay?branchId=1&ids=${Array.from({ length: 150 }, (_, n) => 1000 + n).join(',')}`, { switches: ['ic_wired'] }],
+    // Production keeps ic_fix_stock OFF (a124 round 2): the waiting count is submitted, read and approved with it OFF. The list shape names needsWaiting so the count exists when the list is read.
+    ['inventory-checks/sessions/:id waiting count', `/api/inventory-checks/sessions/{{waitingId}}`, { switches: ['ic_wired'] }],
+    ['inventory-checks/sessions/:id/units all of a waiting count', `/api/inventory-checks/sessions/{{waitingId}}/units?all=1`, { switches: ['ic_wired'] }],
+    ['inventory-checks/list wired waiting for approval', `/api/inventory-checks/list?branchId=1&checkState=waiting&page=1&pageSize=50`, { switches: ['ic_wired'], needsWaiting: true }],
+    ['inventory-checks/list wired page step', `/api/inventory-checks/list?branchId=1&page=2&pageSize=50&summary=0`, { switches: ['ic_wired'], needsWaiting: true }],
+    ['inventory-checks/list wired issues', `/api/inventory-checks/list?branchId=1&checkState=issue&page=1&pageSize=50`, { switches: ['ic_wired'], needsWaiting: true }],
+    ['inventory-checks/list wired not checked', `/api/inventory-checks/list?branchId=1&checkState=not_checked&page=1&pageSize=50`, { switches: ['ic_wired'], needsWaiting: true }],
+    ['inventory-checks/list wired low stock', `/api/inventory-checks/list?branchId=1&stockState=low_stock&page=1&pageSize=50`, { switches: ['ic_wired'], needsWaiting: true }], ['inventory-checks/list wired text one letter', `/api/inventory-checks/list?branchId=1&query=m&page=1&pageSize=50`, { switches: ['ic_wired'], needsWaiting: true }],
+    ['inventory-checks/overlay wired window of 150', `/api/inventory-checks/overlay?branchId=1&lots=1&ids=${Array.from({ length: 150 }, (_, n) => 1000 + n).join(',')}`, { switches: ['ic_wired'], needsWaiting: true }],
+    ['inventory-checks/overlay wired window of 150 without lots', `/api/inventory-checks/overlay?branchId=1&ids=${Array.from({ length: 150 }, (_, n) => 1000 + n).join(',')}`, { switches: ['ic_wired'], needsWaiting: true }],
     // The optional sales columns of the list: one ledger read for the products of the page on screen (lib/inventoryCheckSalesFigures.ts).
     ['inventory-checks/sales-figures wired 20 ids 30 days', `/api/inventory-checks/sales-figures?branchId=1&days=30&ids=${Array.from({ length: 20 }, (_, n) => 1000 + n).join(',')}`, { switches: ['ic_wired'] }],
     ['inventory-checks/sales-figures wired 100 ids 365 days', `/api/inventory-checks/sales-figures?branchId=1&days=365&ids=${Array.from({ length: 100 }, (_, n) => 1000 + n).join(',')}`, { switches: ['ic_wired'] }],
@@ -267,8 +268,8 @@ function getEntries(ctx) {
     // INV-A S7: the shared ranked scope (switch catalog_ranked_scope, with ic_wired for the Inventory list). The harness runs every GET with the Cache API answering nothing, so these are the FIRST-read
     // cost of a scope (the ranking plus the page's rows); a stored ranking is measured by scripts/test-ranked-scope-reads-native.cjs, which reads a deep page from a stored ranking.
     ['products/search ranked Products default', `/api/products/search?${P}&searchMode=smart&sort=created_desc&include=branch_stock,images,batches,tagged_lots`, { switches: ['catalog_ranked_scope'] }],
-    ['inventory-checks/list wired ranked default', `/api/inventory-checks/list?branchId=1&page=1&pageSize=50`, { switches: ['ic_wired', 'catalog_ranked_scope'] }],
-    ['inventory-checks/list wired ranked not checked', `/api/inventory-checks/list?branchId=1&checkState=not_checked&page=1&pageSize=50`, { switches: ['ic_wired', 'catalog_ranked_scope'] }],
+    ['inventory-checks/list wired ranked default', `/api/inventory-checks/list?branchId=1&page=1&pageSize=50`, { switches: ['ic_wired', 'catalog_ranked_scope'], needsWaiting: true }],
+    ['inventory-checks/list wired ranked not checked', `/api/inventory-checks/list?branchId=1&checkState=not_checked&page=1&pageSize=50`, { switches: ['ic_wired', 'catalog_ranked_scope'], needsWaiting: true }],
     // INV-A S8: the seek-page statement with its child-row lookups as index seeks (switch products_parent_seek). Same rows as the Products default shape; the ANALYZE pass is where the old spelling scans.
     ['products/search parent seek Products default', `/api/products/search?${P}&searchMode=smart&sort=created_desc&include=branch_stock,images,batches,tagged_lots`, { switches: ['products_parent_seek'] }],
     ['inventory-checks/products ic_simple not checked', `/api/inventory-checks/products?branchId=1&checkState=not_checked&page=1&pageSize=20`, { switches: ['ic_simple'] }],
@@ -336,7 +337,7 @@ function getShapes(ctx) {
     let id = slug(label)
     if (seen.has(id)) id += '-' + [...seen].filter((x) => x.startsWith(id)).length
     seen.add(id)
-    return { id, kind: 'get', method: 'GET', label, url, anon: Boolean(opt.anon), longRange: LONG_RANGE.test(label), ...(opt.switches ? { switches: opt.switches } : {}), ...(opt.without ? { without: opt.without } : {}), ...(opt.salesDays ? { salesDays: true } : {}), ...(opt.dirtyDays ? { dirtyDays: opt.dirtyDays } : {}) }
+    return { id, kind: 'get', method: 'GET', label, url, anon: Boolean(opt.anon), longRange: LONG_RANGE.test(label), ...(opt.switches ? { switches: opt.switches } : {}), ...(opt.without ? { without: opt.without } : {}), ...(opt.salesDays ? { salesDays: true } : {}), ...(opt.dirtyDays ? { dirtyDays: opt.dirtyDays } : {}), ...(opt.needsWaiting ? { needsWaiting: true } : {}) }
   })
 }
 

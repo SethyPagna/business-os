@@ -63,10 +63,6 @@
    "SELECT u.id,u.username,u.name,u.organization_id,u.role_id,u.permissions,u.is_active, r.code AS role_code,r.per"
   ],
   [
-   "a577a16e57bf",
-   "SELECT session_id,status,lines,submitted_by,submitted_at,decided_by,decided_by_name,decided_at,decision_note,d"
-  ],
-  [
    "eb3f4882ce40",
    "SELECT COUNT(*) AS total,SUM(state='unstarted') AS unstarted,SUM(state='done') AS done,SUM(state='issue') AS i"
   ]

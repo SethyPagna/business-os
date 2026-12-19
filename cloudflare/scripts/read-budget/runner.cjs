@@ -33,7 +33,7 @@ async function ensureCheckId(world) {
 async function ensureWaitingId(world) {
   if (world.state?.waitingId) return world.state.waitingId
   let made
-  try { made = await waitingCount(world, { offset: 1350, counting: true }) } finally { await world.restoreSwitches() }
+  try { made = await waitingCount(world, { offset: 1350, counting: true, fixStock: false }) } finally { await world.restoreSwitches() }
   world.state = { ...world.state, waitingId: made.id }
   return made.id
 }
@@ -111,6 +111,11 @@ const clearSwitches = (world) => world.restoreSwitches()
 const withSwitches = (names, url, without = []) => ({ prepare: (world) => world.addSwitches(names, { without }), run: async (world, send) => { try { return await send('GET', url) } finally { await clearSwitches(world) } } })
 
 async function measureGet(world, shape, { cold = true, statements = false, fingerprints = false } = {}) {
+  if (shape.needsWaiting && !world.state?.waitingId) {
+    // The fixture signs a counter in and swaps the stored switches around its own requests: a fresh isolate and the admin session again, so the measured request meets the pass's switches.
+    await ensureWaitingId(world)
+    await world.restart(); await world.login()
+  }
   const url = await resolveUrl(world, shape.url)
   const probe = { method: 'GET', url, anon: shape.anon, ...(shape.switches || shape.without ? withSwitches(shape.switches || [], url, shape.without || []) : {}) }
   const out = { url }

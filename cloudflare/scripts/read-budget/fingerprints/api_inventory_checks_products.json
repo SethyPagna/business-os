@@ -581,7 +581,7 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "b3bdf9c085a7",
+   "b1ca403520f0",
    "B| WITH __open AS MATERIALIZED (SELECT DISTINCT i.product_id FROM inventory_check_sessions s INDEXED BY invent"
   ],
   [
@@ -615,7 +615,7 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "66541d2f8d22",
+   "6022586f5294",
    "B| WITH __kids AS MATERIALIZED (SELECT DISTINCT parent_id FROM (SELECT child.parent_id FROM products child WHE"
   ],
   [
@@ -649,7 +649,7 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "38d517ceaa42",
+   "ae9c035df3b0",
    "B| WITH __open AS MATERIALIZED (SELECT DISTINCT i.product_id FROM inventory_check_sessions s INDEXED BY invent"
   ],
   [
@@ -683,7 +683,7 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "3e104d0cc5bf",
+   "9c3fbc2516e4",
    "B| WITH __open AS MATERIALIZED (SELECT DISTINCT i.product_id FROM inventory_check_sessions s INDEXED BY invent"
   ],
   [
@@ -717,7 +717,7 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "fc80ca9ee985",
+   "6195e5b5e700",
    "B| WITH __open AS MATERIALIZED (SELECT DISTINCT i.product_id FROM inventory_check_sessions s INDEXED BY invent"
   ],
   [
@@ -751,24 +751,12 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "a3f7583bd001",
+   "9c7ebc6307fe",
    "B| WITH __open AS MATERIALIZED (SELECT DISTINCT i.product_id FROM inventory_check_sessions s INDEXED BY invent"
   ],
   [
    "97b980db705a",
    "B| SELECT (SELECT json_group_array(json_object('id',id,'name',name)) FROM branches WHERE is_active=1) AS branc"
-  ],
-  [
-   "d5316e2ce4ea",
-   "B| SELECT flags.*,CASE WHEN ?1=1 AND flags.epoch_present=1 AND flags.epoch IS ?2 AND flags.maintenance_present"
-  ],
-  [
-   "77653a3cb555",
-   "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
-  ],
-  [
-   "cf05c5259f12",
-   "B| WITH __open AS MATERIALIZED (SELECT DISTINCT i.product_id FROM inventory_check_sessions s INDEXED BY invent"
   ],
   [
    "3d0de332b3d9",
@@ -797,7 +785,7 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "c6f4879bbd3c",
+   "a4cf816f5a19",
    "B| WITH __open AS MATERIALIZED (SELECT DISTINCT i.product_id FROM inventory_check_sessions s INDEXED BY invent"
   ],
   [
@@ -839,7 +827,7 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "c584a7bc2b36",
+   "5f5ae9332761",
    "B| WITH __kids AS MATERIALIZED (SELECT DISTINCT parent_id FROM (SELECT child.parent_id FROM products child WHE"
   ],
   [
@@ -915,8 +903,8 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "2899beee0eee",
-   "B| WITH chk_items AS MATERIALIZED (SELECT i.product_id,i.state,i.updated_at,i.session_id, CASE WHEN i.state='u"
+   "6434b488e46f",
+   "B| WITH __open AS MATERIALIZED (SELECT DISTINCT i.product_id FROM inventory_check_sessions s INDEXED BY invent"
   ],
   [
    "97b980db705a",
@@ -949,7 +937,7 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "b3bdf9c085a7",
+   "b1ca403520f0",
    "B| WITH __open AS MATERIALIZED (SELECT DISTINCT i.product_id FROM inventory_check_sessions s INDEXED BY invent"
   ],
   [
@@ -983,7 +971,7 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "3e104d0cc5bf",
+   "9c3fbc2516e4",
    "B| WITH __open AS MATERIALIZED (SELECT DISTINCT i.product_id FROM inventory_check_sessions s INDEXED BY invent"
   ],
   [
@@ -1017,7 +1005,7 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "38d517ceaa42",
+   "ae9c035df3b0",
    "B| WITH __open AS MATERIALIZED (SELECT DISTINCT i.product_id FROM inventory_check_sessions s INDEXED BY invent"
   ],
   [
@@ -1051,7 +1039,7 @@
    "B| WITH wanted AS (SELECT id,stock_quantity FROM products WHERE id IN (SELECT value FROM json_each(?1))), ordi"
   ],
   [
-   "b3bdf9c085a7",
+   "b1ca403520f0",
    "B| WITH __open AS MATERIALIZED (SELECT DISTINCT i.product_id FROM inventory_check_sessions s INDEXED BY invent"
   ],
   [
