@@ -6,8 +6,7 @@
 // Miniflare D1 file, adds a dummy 0337 beside the 257 real files, and runs the actual
 // `wrangler d1 migrations list` and `apply --local` against it (0270 to 0336 are the real files):
 //   - list names 0270 to 0336 and the dummy 0337 as unapplied
-//   - apply runs only 0270 and later (the chain itself cannot be applied locally in one go on this wrangler:
-//     see scripts/apply-local-migrations.cjs), exits 0, and records it
+//   - apply runs only 0270 and later, exits 0, and records it
 //   - the schema afterwards equals the full chain + 0337
 // Everything happens in a temp directory; it never touches .wrangler/state and binds no port.
 const assert = require('node:assert/strict')

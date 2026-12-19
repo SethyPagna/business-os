@@ -214,8 +214,8 @@ check('baseline + stamp + the real 0270-0336 + 0337 ends with the same schema as
     assert.deepEqual(census, { d1_migrations: 258, inventory_population_token: 1, system_flags: 9 }, '3 seed constants + the 6 generic flags 0270+ writes (cost_zero_watermark, data_epoch, sales_daily_coverage, 0310 x2, 0323) and the count-population stamp')
 
     // The chain route, for contrast, is not empty (see test-migration-fresh-chain-rows-pure.cjs).
-    assert.equal(viaChain.prepare('SELECT COUNT(*) n FROM fees').get().n, 4240)
     assert.equal(viaChain.prepare('SELECT COUNT(*) n FROM organizations').get().n, 1)
+    assert.equal(viaChain.prepare("SELECT value FROM settings WHERE key = 'loyalty_points_enabled'").get().value, 'false')
   } finally { viaBaseline.close(); viaChain.close() }
 })
 

@@ -2,7 +2,7 @@
 -- Rebuild: node ops/scripts/client/build-baseline.mjs   Check: node ops/scripts/client/build-baseline.mjs --check
 -- Use: ops/scripts/client/provision-database.mjs (empty database only), then the normal chain applies 0270+.
 -- schema-fingerprint: 08658d7306f7db68074b35a01e5ba5f930a3191a97fb6fb23896e1be86f015db
--- chain-digest: 50426d85083169039675ee1149706851d736ed5acde2a64c23d44883c46b4aab   (sha256 of the manifest name:sha256 lines through 0269)
+-- chain-digest: 17987fdd5dbcc135dfb42b5da389309eccfa6d4e4da4279482ea589aef842283   (sha256 of the manifest name:sha256 lines through 0269)
 -- objects: 159 tables (FTS shadow tables are created by their CREATE VIRTUAL TABLE), 208 indexes, 0 views, 220 triggers
 -- Rows: only the seed block below. No organization, fee, alias, customer, product, sale or setting.
 
