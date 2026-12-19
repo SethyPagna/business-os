@@ -1,6 +1,7 @@
 import type { D1Compat } from './db'
 import { catalogProductSql, stockVisibleProductSql } from './productStockGuard'
 import { newestLotStatement } from './inventoryCheckLots'
+import { setRecordVisibleSql } from './inventoryCheckSetRecord'
 
 // Count tasks (owner, 18 Nov 2026): an admin issues products to count, an employee picks the task up, and the counts they submit tick the products off.
 // Nothing here is a new table: a task is an open row of inventory_check_sessions whose scope_json says {"membership":"task"}, a pickup is the picker's own open session
@@ -349,7 +350,7 @@ export async function readTaskCountedUnits(db: D1Compat, args: { organization: n
  * One seek of the 0285 index per item; `org` is the SQL of the organization.
  */
 export const newerCountSql = (i: string, org: string): string => `EXISTS(SELECT 1 FROM ${I} x INDEXED BY inventory_check_items_product_latest CROSS JOIN ${S} xs ON xs.id=x.session_id
-    WHERE x.product_id=${i}.product_id AND x.branch_id=${i}.branch_id AND x.state<>'unstarted' AND xs.status='closed' AND xs.organization_id IS ${org}
+    WHERE x.product_id=${i}.product_id AND x.branch_id=${i}.branch_id AND x.state<>'unstarted' AND xs.status='closed' AND ${setRecordVisibleSql('xs')} AND xs.organization_id IS ${org}
       AND (x.updated_at>${i}.updated_at OR (x.updated_at=${i}.updated_at AND x.session_id>${i}.session_id)))`
 /**
  * The set units of ONE submitted count (a count with no task, or a task's submission after the task closed): the same units as a task's, for the items of this session that are still the newest count of their

@@ -197,7 +197,7 @@ async function main() {
     item(db, 's-open', 112, 1, 'done', 5, null, '2026-10-20T03:00:00.000Z', 2)
     assert.equal(statusById((await simpleRead(db, { branchId: '1', pageSize: '100' })).result)[112], 'issue', 'the draft decides nothing')
     const source = fs.readFileSync(path.join(__dirname, '../src/lib/inventoryCheckProducts.ts'), 'utf8')
-    const loosened = source.replace("WHERE status='closed' AND organization_id IS @checkOrg", 'WHERE organization_id IS @checkOrg').replace("AND s.status='closed' AND ${checkScopeSql(branchScoped)}) WHERE rn=1", 'AND ${checkScopeSql(branchScoped)}) WHERE rn=1')
+    const loosened = source.replace("WHERE status='closed' AND organization_id IS @checkOrg", 'WHERE organization_id IS @checkOrg').replace("AND s.status='closed' AND ${setRecordVisibleSql('s')} AND ${checkScopeSql(branchScoped)}) WHERE rn=1", 'AND ${checkScopeSql(branchScoped)}) WHERE rn=1')
     assert.notEqual(loosened, source, 'the mutation applied')
     const code = buildSync({ stdin: { contents: loosened, resolveDir: path.join(__dirname, '../src/lib'), loader: 'ts', sourcefile: 'inventoryCheckProducts.ts' }, bundle: true, platform: 'node', format: 'cjs', write: false, target: 'es2022', external: ['cloudflare:*'] }).outputFiles[0].text
     const loaded = { exports: {} }; new Function('require', 'module', 'exports', code)(require, loaded, loaded.exports)

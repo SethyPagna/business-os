@@ -129,8 +129,10 @@ async function sequence(k, seed, steps, stats) {
     }
   }
   // `closedOnly`: what a person's list shows (owner, 19 Dec 2026): an open, unsubmitted session is a draft and decides nothing. The Set closer alone also sees open sessions (stock safety).
+  // A record of a Set, an Undo or a Redo is shown only once the session it names is closed.
+  const shown = id => { const scope = JSON.parse(f.raw.prepare('SELECT scope_json FROM inventory_check_sessions WHERE id=?').get(id).scope_json), via = scope.closes ?? scope.reopens ?? null; return via === null || f.raw.prepare('SELECT status FROM inventory_check_sessions WHERE id=?').get(via)?.status === 'closed' }
   const expected = (product, closedOnly = false) => [...ledger.values()].filter(entry => entry.product === product
-    && (!closedOnly || f.raw.prepare('SELECT status FROM inventory_check_sessions WHERE id=?').get(entry.session).status === 'closed')
+    && (!closedOnly || (f.raw.prepare('SELECT status FROM inventory_check_sessions WHERE id=?').get(entry.session).status === 'closed' && shown(entry.session)))
     && ['done', 'issue'].includes(f.raw.prepare('SELECT state FROM inventory_check_items WHERE session_id=? AND product_id=?').get(entry.session, product)?.state))
     .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))[0]
   const verify = (label) => {

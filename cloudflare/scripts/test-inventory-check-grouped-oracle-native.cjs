@@ -103,7 +103,7 @@ async function main() {
   const MUTANTS = {
     // The list reads each product's newest finished item once, in its cohort (latestSeekSql); the oracle's date is the newest of those.
     M1: ['inventoryCheckProducts.ts', ['ORDER BY i.updated_at DESC,i.session_id DESC LIMIT 1)`\nconst LATEST_PACKED_SQL', 'ORDER BY i.updated_at ASC,i.session_id ASC LIMIT 1)`\nconst LATEST_PACKED_SQL']],
-    M2: ['inventoryCheckProducts.ts', ["FROM inventory_check_sessions WHERE status='closed' AND organization_id IS @checkOrg)\n      ORDER BY i.updated_at DESC", "FROM inventory_check_sessions WHERE status='closed')\n      ORDER BY i.updated_at DESC"]],
+    M2: ['inventoryCheckProducts.ts', ["FROM inventory_check_sessions WHERE status='closed' AND organization_id IS @checkOrg AND ${setRecordVisibleSql('inventory_check_sessions')})\n      ORDER BY i.updated_at DESC", "FROM inventory_check_sessions WHERE status='closed' AND ${setRecordVisibleSql('inventory_check_sessions')})\n      ORDER BY i.updated_at DESC"]],
     M3: ['inventoryCheckProducts.ts', ['AND (i.session_id,i.branch_id) IN (SELECT id,branch_id FROM inventory_check_sessions', 'AND (i.session_id) IN (SELECT id FROM inventory_check_sessions']],
     M4: ['inventoryCheckProducts.ts', ["AND i.state IN ('done','issue') AND (i.session_id", "AND i.state IN ('done','issue','unstarted') AND (i.session_id"]],
     M5: ['inventoryCheckGrouping.ts', ["export const BUSINESS_DAY_SHIFT = '+7 hours'", "export const BUSINESS_DAY_SHIFT = '+0 hours'"]],

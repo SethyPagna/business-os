@@ -9,6 +9,9 @@
 const assert = require('node:assert/strict')
 const { createLotSetWorld } = require('./harness/lot_set_world.cjs')
 
+const { bundle } = require('./harness/ic-grouped-world.cjs')
+
+const overlayRead = bundle('inventoryCheckOverlay.ts')
 const w = createLotSetWorld()
 const ON = { ic_lot_counts: 'on' }
 const adjust = (f, body = {}) => w.call(f, 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: 1, branchId: 1, batchId: 11, quantity: 5, expectedLotQuantity: 7, reason: 'Physical count', client_request_id: 'inventory_set_x1234567', ...body })
@@ -145,8 +148,18 @@ async function main() {
     assert.equal(lotQuantity(f, 11), 5); now = latest(f); assert.equal(now.state, 'done'); assert.equal(now.counted_quantity, 8)
     const closesOf = id => JSON.parse(f.raw.prepare('SELECT scope_json FROM inventory_check_sessions WHERE id=?').get(id).scope_json).closes
     assert.equal(closesOf(now.session_id), 'issue-session-1', 'the Redo names the count the first Set closed, not the Undo copy (a waiting mark is looked up through that name)')
+    // What the row reads: the approval of the count the record names, through the real overlay statement, after every step.
+    f.raw.prepare("UPDATE inventory_check_sessions SET approval_state='waiting' WHERE id='issue-session-1'").run()
+    const rowApproval = () => f.raw.prepare(overlayRead.COUNT_ENTRIES_SQL).all({ ids: JSON.stringify([1]), branchId: 1, organization: null }).map(r => r.approval_state)
+    assert.deepEqual(rowApproval(), ['waiting'], 'after the Set and the Redo the row reads the waiting mark of the count the Set closed')
     await replay(f, 'undo', 2)
     assert.equal(latest(f).state, 'issue', 'a second Undo reopens it again')
+    assert.deepEqual(rowApproval(), ['waiting'], 'after the second Undo the row reads it through the copy')
+    await replay(f, 'redo', 3)
+    assert.equal(closesOf(latest(f).session_id), 'issue-session-1', 'the second Redo still names the first count')
+    assert.deepEqual(rowApproval(), ['waiting'], 'after the second Redo the row reads it through the record')
+    await replay(f, 'undo', 4)
+    assert.deepEqual(rowApproval(), ['waiting'], 'after the third Undo as well')
   })
 
   await check('an Undo never disturbs a newer count: if the product was counted since, the Issue is not reopened', async () => {

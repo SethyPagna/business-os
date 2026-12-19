@@ -400,8 +400,52 @@ async function approverFigures() {
   assert.deepEqual(ofTask.items.map((item) => [item.product_id, item.counted_quantity]), [[102, 9]], 'a count that names a task reads the same')
 }
 
+// A Set (or its Undo or Redo) that closes an Issue of an unsubmitted draft leaves a record naming the draft: no reader shows the draft's figure through it until the draft is submitted.
+const setOf = (w, quantity) => w.call('admin', 'POST', '/api/inventory/adjust', { type: 'set', productId: 104, branchId: BRANCH, quantity, reason: 'Physical count', client_request_id: w.rid('inventory_set') })
+const revert = async (w, verb) => { await sleep(4); const r = await w.call('admin', 'POST', `/api/inventory/movements/${w.row('SELECT MAX(id) AS id FROM inventory_movements').id}/revert`, {}); assert.equal(r.status, 200, `${verb}: ${JSON.stringify(r.json)}`) }
+async function readers(w, mine) {
+  const o = (await w.call('admin', 'GET', `/api/inventory-checks/overlay?branchId=${BRANCH}&ids=104`)).json.items.find((e) => e.product_id === 104)
+  const list = (await w.call('admin', 'GET', `/api/inventory-checks/list?branchId=${BRANCH}&checkState=waiting&pageSize=100`)).json
+  const all = (await w.call('admin', 'GET', `/api/inventory-checks/list?branchId=${BRANCH}`)).json
+  const detail = (await ic(w, 'admin', 'GET', `/sessions/${mine}`)).json
+  const units = (await ic(w, 'admin', 'GET', `/sessions/${mine}/units?all=1`)).json.units
+  return { approval: o.check?.approval, counted: o.check?.counted_quantity, state: o.check?.state, waiting: (list.items || []).map((i) => i.id ?? i.product_id), chip: all.summary?.waiting,
+    superseded: detail.items.find((i) => i.product_id === 104).superseded, units104: units.some((u) => u.product_id === 104) }
+}
+async function setOfDraft() {
+  for (const figure of [6, 7]) {
+    const w = world(), tag = `draft counted ${figure}`
+    const mine = (await submit(w, 'emp1', [plain(104, 6)])).json.item.id; await sleep(4)
+    w.app.setSwitch('ic_simple', 'off')
+    const draft = (await ic(w, 'emp2', 'POST', '/sessions', { branchId: BRANCH, requestId: w.rid('s'), productIds: [104], scope: { membership: 'visible_page' } })).json.item.id
+    const marked = await ic(w, 'emp2', 'PATCH', `/sessions/${draft}/items/104`, { expectedRevision: 0, expectedSessionRevision: 0, requestId: w.rid('o'), state: 'issue', counted_quantity: figure, reason: 'Shortage' }); assert.equal(marked.status, 200, JSON.stringify(marked.json))
+    w.app.setSwitch('ic_simple', 'on'); await sleep(4)
+    const before = await readers(w, mine)
+    assert.deepEqual([before.approval, before.counted, before.waiting.includes(104), before.superseded], ['waiting', 6, true, false], `${tag}: before the Set`)
+    const set = await setOf(w, figure); assert.equal(set.status, 200, `${tag}: ${JSON.stringify(set.json)}`); assert.equal(set.json.issue_closed, true, tag)
+    const record = (verb) => w.row("SELECT json_extract(scope_json,'$.closes') AS closes, json_extract(scope_json,'$.reopens') AS reopens FROM inventory_check_sessions WHERE json_extract(scope_json,'$.membership')=? ORDER BY rowid DESC LIMIT 1", verb)
+    assert.equal(record('stock_set').closes, draft, `${tag}: the closer still names the draft`)
+    const same = (seen, step) => { assert.deepEqual(seen, before, `${tag}, ${step}: nothing a person reads changed`); assert.equal(seen.counted, 6, `${tag}, ${step}: the figure is the submitted count's`) }
+    same(await readers(w, mine), 'after the Set')
+    await revert(w, 'undo'); assert.equal(record('stock_set_undo').reopens, draft, tag)
+    same(await readers(w, mine), 'after the Undo')
+    await revert(w, 'redo')
+    same(await readers(w, mine), 'after the Redo')
+    await revert(w, 'undo'); await revert(w, 'redo')
+    same(await readers(w, mine), 'after a second Undo and Redo')
+    w.app.setSwitch('ic_simple', 'off')
+    assert.equal((await ic(w, 'emp2', 'PATCH', `/sessions/${draft}`, { expectedRevision: 0, requestId: w.rid('c'), action: 'close' })).status, 200, `${tag}: the draft is submitted`)
+    w.app.setSwitch('ic_simple', 'on'); await sleep(4)
+    const after = await readers(w, mine)
+    console.log(`     ${tag}, draft submitted:`, JSON.stringify(after))
+    assert.ok(after.waiting.includes(104) && after.approval === 'waiting', `${tag}: 104 keeps waiting once the draft is submitted`)
+    assert.equal(after.counted, figure, `${tag}: the record of the submitted draft is the latest count`)
+    assert.equal(after.superseded, true, `${tag}: and it is newer than the first count`)
+  }
+}
+
 async function main() {
-  for (const [name, run] of Object.entries({ bornWaiting, countApprove, versionMoves, approverFigures, taskSubmissions, approveWhatYouSaw, approveWhatYouSawCount, mixedRefused, units, queue, alerts, cost, costWithAlert })) await check(name, run)
+  for (const [name, run] of Object.entries({ bornWaiting, setOfDraft, countApprove, versionMoves, approverFigures, taskSubmissions, approveWhatYouSaw, approveWhatYouSawCount, mixedRefused, units, queue, alerts, cost, costWithAlert })) await check(name, run)
   if (failures.length) { console.log(`\n${failures.length} FAILED: ${failures.join(', ')}`); process.exit(1) }
   console.log('\nall scenarios passed')
 }

@@ -358,7 +358,7 @@ function defineUnits() {
     M25: ['inventoryCheckProducts.ts', "{ outer: `p.__lk IS NULL AND ${NOT_IN_OPEN_SQL}` }", "{ outer: 'p.__lk IS NULL' }"],
     // T3-1: the seek without its state predicate (the partial index cannot serve it), the session test dropped, the seek order reversed.
     T1: ['inventoryCheckProducts.ts', "AND i.state IN ('done','issue') AND (i.session_id", "AND (i.session_id"],
-    T2: ['inventoryCheckProducts.ts', " AND (i.session_id,i.branch_id) IN (SELECT id,branch_id FROM inventory_check_sessions WHERE status='closed' AND organization_id IS @checkOrg)\n      ORDER BY i.updated_at DESC,i.session_id DESC LIMIT 1)`", "\n      ORDER BY i.updated_at DESC,i.session_id DESC LIMIT 1)`"],
+    T2: ['inventoryCheckProducts.ts', " AND (i.session_id,i.branch_id) IN (SELECT id,branch_id FROM inventory_check_sessions WHERE status='closed' AND organization_id IS @checkOrg AND ${setRecordVisibleSql('inventory_check_sessions')})\n      ORDER BY i.updated_at DESC,i.session_id DESC LIMIT 1)`", "\n      ORDER BY i.updated_at DESC,i.session_id DESC LIMIT 1)`"],
     T3: ['inventoryCheckProducts.ts', "ORDER BY i.updated_at DESC,i.session_id DESC LIMIT 1)`", "ORDER BY i.updated_at ASC,i.session_id ASC LIMIT 1)`"],
     // The family total of page 1 reads the row count, not the family count.
     M26: ['inventoryCheckProducts.ts', "familyTotalSql: wantFacets ? '(SELECT families FROM __agg)' : undefined", "familyTotalSql: wantFacets ? '(SELECT total_variants FROM __agg)' : undefined"],

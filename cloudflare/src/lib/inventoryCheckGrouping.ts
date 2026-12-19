@@ -8,6 +8,7 @@
 // groups. Group totals are computed in the same statement that ranks the families (FamilyPaginationOptions.familyGroupSql), so they never depend on the page.
 import type { FamilyGroupTotals } from './familyPagination'
 import { localDateOf } from './businessDateWindow'
+import { setRecordVisibleSql } from './inventoryCheckSetRecord'
 
 export const INVENTORY_CHECK_GROUPINGS = ['checked', 'category'] as const
 export type InventoryCheckGrouping = typeof INVENTORY_CHECK_GROUPINGS[number]
@@ -26,7 +27,7 @@ export function lastCheckedSql(productId: string, branchScoped: boolean): string
   const newest = (branch: string | null) => `(SELECT MAX(i.updated_at) FROM inventory_check_items i INDEXED BY inventory_check_items_product_latest
     CROSS JOIN inventory_check_sessions s ON s.id=i.session_id
     WHERE i.product_id=${productId}${branch === null ? '' : ` AND i.branch_id=${branch}`} AND i.state IN ('done','issue')
-      AND s.status='closed' AND s.organization_id IS @checkOrg AND s.branch_id=i.branch_id)`
+      AND s.status='closed' AND ${setRecordVisibleSql('s')} AND s.organization_id IS @checkOrg AND s.branch_id=i.branch_id)`
   if (branchScoped) return newest('@branchId')
   // Owner rule (20 Nov): "Last checked" comes only from the active branch. With no branch named and exactly ONE active branch, the answer is the scoped statement for that branch (the same seek, so a disabled branch's
   // history sets nothing); the sole id is one uncorrelated subquery that SQLite evaluates once, so there is no extra D1 call. NULL with zero or two or more active branches, which keep the all-branch statement.

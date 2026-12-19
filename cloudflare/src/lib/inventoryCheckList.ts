@@ -9,6 +9,7 @@ import { getDb } from './db'
 import { PRODUCT_LIST_MAX_PAGE_SIZE } from './familyPagination'
 import { getInventoryCheckAccess, InventoryCheckQueryError, validateInventoryCheckQuery, type InventoryCheckAccess } from './inventoryCheckAccess'
 import { InventoryCheckSessionError, waitingLineSql } from './inventoryCheckSessions'
+import { setRecordVisibleSql } from './inventoryCheckSetRecord'
 import { getPlanLimits } from './planTier'
 import { catalogProductSql } from './productStockGuard'
 import { localDateExpr } from './businessDateWindow'
@@ -135,7 +136,7 @@ export const LATEST_ITEMS_SQL = `WITH latest AS (
            COALESCE(json_extract(s.scope_json,'$.closes'), json_extract(s.scope_json,'$.reopens')) AS via,
            ROW_NUMBER() OVER (PARTITION BY i.product_id ORDER BY i.updated_at DESC, i.session_id DESC) AS rn
     FROM inventory_check_sessions s JOIN inventory_check_items i ON i.session_id = s.id AND i.branch_id = s.branch_id
-    WHERE s.organization_id IS @organization AND s.branch_id = @branchId AND s.status = 'closed' AND i.state IN ('done', 'issue'))
+    WHERE s.organization_id IS @organization AND s.branch_id = @branchId AND s.status = 'closed' AND ${setRecordVisibleSql('s')} AND i.state IN ('done', 'issue'))
   SELECT latest.product_id AS product_id, latest.state AS state, ${localDateExpr('latest.updated_at')} AS day,
          CASE WHEN latest.via IS NULL THEN latest.approval_state ELSE cs.approval_state END AS approval_state
   FROM latest LEFT JOIN inventory_check_sessions cs ON cs.id = latest.via WHERE latest.rn = 1 ORDER BY latest.updated_at DESC, latest.product_id LIMIT @limit`

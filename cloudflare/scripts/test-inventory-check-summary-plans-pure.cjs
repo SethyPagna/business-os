@@ -103,7 +103,7 @@ async function main() {
     // The scoped seek on the unscoped index (the branch is then only a filter on a longer walk).
     P5: ["'INDEXED BY inventory_check_items_done_pb', ' AND i.branch_id=@branchId'", "'INDEXED BY inventory_check_items_done_p', ' AND i.branch_id=@branchId'"],
     // The session test as one probe of the sessions table per walked item instead of one list per statement.
-    P6: ["(i.session_id,i.branch_id) IN (SELECT id,branch_id FROM inventory_check_sessions WHERE status='closed' AND organization_id IS @checkOrg)", "EXISTS (SELECT 1 FROM inventory_check_sessions z WHERE z.id=i.session_id AND z.branch_id=i.branch_id AND z.status='closed' AND z.organization_id IS @checkOrg)"],
+    P6: ["(i.session_id,i.branch_id) IN (SELECT id,branch_id FROM inventory_check_sessions WHERE status='closed' AND organization_id IS @checkOrg AND ${setRecordVisibleSql('inventory_check_sessions')})", "EXISTS (SELECT 1 FROM inventory_check_sessions z WHERE z.id=i.session_id AND z.branch_id=i.branch_id AND z.status='closed' AND z.organization_id IS @checkOrg AND ${setRecordVisibleSql('z')})"],
     // The __lk filter without the LIMIT -1 wrapper: SQLite copies the seek into the WHERE and runs it twice per row.
     P8: ["`SELECT * FROM (${select} LIMIT -1) p WHERE", "`SELECT * FROM (${select}) p WHERE"],
     // The seek without its state predicate: the partial index cannot serve it.

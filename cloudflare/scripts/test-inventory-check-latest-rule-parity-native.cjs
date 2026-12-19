@@ -13,7 +13,7 @@
 //
 // Run: node scripts/test-inventory-check-latest-rule-parity-native.cjs
 const assert = require('node:assert/strict')
-const { bundle, buildWorld, adapter } = require('./harness/ic-grouped-world.cjs')
+const { bundle, bundleMutated, buildWorld, adapter } = require('./harness/ic-grouped-world.cjs')
 
 const products = bundle('inventoryCheckProducts.ts')
 const grouping = bundle('inventoryCheckGrouping.ts')
@@ -28,19 +28,41 @@ const check = async (name, run) => { await run(); passed++; console.log(`PASS ${
 // Independent oracle: the newest done/issue item of a product in the scope, by (updated_at, session id) text order.
 // `closedOnly` (default): the rule of every list a person reads: only a CLOSED (submitted) session counts, an open one is a draft. The Set closer alone keeps closedOnly=false (stock safety: it must see an issue marked in an open session).
 function winners(db, org, branch, closedOnly = true) {
-  const sessions = new Map(db.prepare('SELECT id, organization_id AS org, branch_id AS branch, status FROM inventory_check_sessions').all().map(s => [s.id, s]))
+  const sessions = new Map(db.prepare('SELECT id, organization_id AS org, branch_id AS branch, status, scope_json AS scope FROM inventory_check_sessions').all().map(s => [s.id, s]))
+  // A record made by a Set, its Undo or its Redo names the count it closed or reopened: a person sees it only when that session is closed (a missing one hides it).
+  const shown = s => { const scope = JSON.parse(s.scope), via = scope.closes ?? scope.reopens ?? null; return via === null || sessions.get(via)?.status === 'closed' }
   const out = new Map(), openCheck = new Set()
   for (const item of db.prepare('SELECT session_id, product_id, branch_id, state, updated_at FROM inventory_check_items').all()) {
     const s = sessions.get(item.session_id)
     if (s.org !== org || s.branch !== item.branch_id || (branch !== null && item.branch_id !== branch)) continue
     if (item.state === 'unstarted' && s.status === 'open') openCheck.add(item.product_id)
     if (item.state !== 'done' && item.state !== 'issue') continue
-    if (closedOnly && s.status !== 'closed') continue
+    if (closedOnly && (s.status !== 'closed' || !shown(s))) continue
     const best = out.get(item.product_id)
     if (!best || item.updated_at > best.updated_at || (item.updated_at === best.updated_at && item.session_id > best.session_id)) out.set(item.product_id, item)
   }
   return { winner: out, openCheck }
 }
+// Records of a Set, an Undo and a Redo: closed sessions that name an open session (a draft), a closed one, or none that exists, newer or older than the counts around them.
+const RECORD_INSTANTS = ['2026-12-01T00:00:00.000Z', '2026-12-02T10:00:00.000Z', '2026-11-05T01:00:00.000Z', '2026-10-30T10:00:00.000Z']
+function addSetRecords(db, seed, leaves) {
+  let n = seed * 7919 + 13; const rnd = k => { n = (Math.imul(n, 1664525) + 1013904223) >>> 0; return Math.floor(n / 4294967296 * k) }
+  const sessions = db.prepare('SELECT id, status FROM inventory_check_sessions').all()
+  const named = status => { const of = sessions.filter(s => s.status === status); return of.length ? of[rnd(of.length)].id : 'missing-session' }
+  const insertSession = db.prepare("INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,revision,scope_json,started_at,updated_at,closed_at) VALUES(?,?,?,1,'Set',?,0,?,'2026-10-19T01:00:00.000Z','2026-10-20T01:00:00.000Z','2026-10-20T01:00:00.000Z')")
+  const insertItem = db.prepare("INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,reason,updated_by,updated_at) VALUES(?,?,?,'{}',5,'{}',?,5,?,2,?)")
+  for (let k = 0; k < 14; k++) {
+    const id = `r${String(k).padStart(2, '0')}`, org = [1, 1, 2, null][rnd(4)], branch = 1 + rnd(2), kind = rnd(5)
+    const scope = kind === 0 ? { membership: 'stock_set', closes: named('open') } : kind === 1 ? { membership: 'stock_set_undo', reopens: named('open') } : kind === 2 ? { membership: 'stock_set', closes: named('closed') }
+      : kind === 3 ? { membership: 'stock_set', restore: 1, closes: 'missing-session' } : { membership: 'stock_set_undo', reopens: named('closed') }
+    insertSession.run(id, org, branch, 'closed', JSON.stringify(scope))
+    for (let m = 0, count = 1 + rnd(3); m < count; m++) {
+      const product = leaves[rnd(leaves.length)], state = rnd(2) ? 'done' : 'issue'
+      try { insertItem.run(id, product, branch, state, state === 'issue' ? 'short' : null, RECORD_INSTANTS[rnd(RECORD_INSTANTS.length)]) } catch (error) { if (!/UNIQUE/.test(String(error))) throw error }
+    }
+  }
+}
+const world = seed => { const built = buildWorld(seed); addSetRecords(built.db, seed, built.leaves); return built }
 const dateOf = (db, sql, org, branch) => {
   const statement = db.prepare(`SELECT p.id AS id, ${sql} AS k FROM products p`); statement.setAllowUnknownNamedParameters(true)
   return new Map(statement.all({ checkOrg: org, ...(branch === null ? {} : { branchId: branch }) }).map(r => [r.id, r.k]))
@@ -50,7 +72,7 @@ async function main() {
   await check('the generator agrees with every copy of the rule (12 worlds x 3 organizations x 3 branch scopes)', async () => {
     let compared = 0, dated = 0
     for (let seed = 1; seed <= 12; seed++) {
-      const { db, leaves } = buildWorld(seed)
+      const { db, leaves } = world(seed)
       for (const org of [1, 2, null]) for (const branch of [1, 2, null]) {
         const { winner, openCheck } = winners(db, org, branch)
         const gen = dateOf(db, grouping.lastCheckedSql('p.id', branch !== null), org, branch)
@@ -104,7 +126,7 @@ async function main() {
     for (const [name, mutate] of Object.entries(mutants)) {
       let diverged = false
       for (let seed = 1; seed <= 12 && !diverged; seed++) {
-        const { db } = buildWorld(seed)
+        const { db } = world(seed)
         for (const org of [1, 2, null]) for (const branch of [1, 2, null]) {
           const { winner } = winners(db, org, branch)
           const gen = dateOf(db, mutate(grouping.lastCheckedSql('p.id', branch !== null)), org, branch)
@@ -113,6 +135,26 @@ async function main() {
       }
       assert.ok(diverged, `${name} must disagree with the oracle`)
     }
+  })
+  await check('discrimination: a Set record of a draft that is visible makes every reader disagree with the oracle', async () => {
+    const edits = { 'inventoryCheckSetRecord.ts': [['(${via} IS NULL OR', '(1=1 OR ${via} IS NULL OR']] }
+    const bad = { products: await bundleMutated('inventoryCheckProducts.ts', edits), grouping: await bundleMutated('inventoryCheckGrouping.ts', edits), list: await bundleMutated('inventoryCheckList.ts', edits), overlay: await bundleMutated('inventoryCheckOverlay.ts', edits) }
+    const diverged = { grouping: false, list: false, overlay: false, products: false }
+    for (let seed = 1; seed <= 12; seed++) {
+      const { db, leaves } = world(seed)
+      for (const org of [1, 2, null]) for (const branch of [1, 2]) {
+        const { winner } = winners(db, org, branch)
+        const gen = dateOf(db, bad.grouping.lastCheckedSql('p.id', true), org, branch)
+        for (const [id, value] of gen) if (value !== (winner.get(id)?.updated_at ?? null)) diverged.grouping = true
+        const latest = db.prepare(bad.list.LATEST_ITEMS_SQL).all({ organization: org, branchId: branch, limit: 1000 })
+        if (latest.some(r => r.updated_at !== undefined && winner.get(r.product_id)?.state !== r.state) || latest.length !== winner.size) diverged.list = true
+        const entries = new Map(db.prepare(bad.overlay.COUNT_ENTRIES_SQL).all({ ids: JSON.stringify(leaves), branchId: branch, organization: org }).map(r => [r.product_id, r]))
+        for (const id of leaves) if ((entries.get(id)?.updated_at ?? null) !== (winner.get(id)?.updated_at ?? null)) diverged.overlay = true
+        const rows = (await bad.products.readInventoryCheckProductsSimple(adapter(db), admin, { pageSize: '100', summary: '1', branchId: String(branch) }, { lowStock, check: { organizationId: org, viewerId: 1, canSeeStaffIdentity: () => true } })).items.filter(item => item.checkable)
+        for (const row of rows) if (row.check_at !== (winner.get(row.id)?.updated_at ?? null)) diverged.products = true
+      }
+    }
+    assert.deepEqual(diverged, { grouping: true, list: true, overlay: true, products: true }, 'each reader must disagree')
   })
   console.log(`${passed} passed`)
 }
