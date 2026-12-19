@@ -52,9 +52,10 @@ const fixture = String.raw`
     base(22, 'Family large', { parent_id: 20, quantity: 12 }),
   ]
   const listFacts = {
-    1: { check_status: 'ok', check_counted_quantity: 10, check_by: 'amy', check_at: '2026-10-30 08:15:00' },
-    2: { check_status: 'issue', check_counted_quantity: 9, check_note: khmer ? 'ធ្លាក់ពីធ្នើ' : 'Fell off the shelf', check_by: 'ben', check_at: '2026-10-31 09:00:00' },
+    1: { check_status: 'ok', check_before: 9, check_counted_quantity: 10, check_by: 'amy', check_at: '2026-10-30 08:15:00' },
+    2: { check_status: 'issue', check_before: 14, check_counted_quantity: 9, check_note: khmer ? 'ធ្លាក់ពីធ្នើ' : 'Fell off the shelf', check_by: 'ben', check_at: '2026-10-31 09:00:00' },
     3: { check_status: 'in_check' },
+    5: { check_status: 'issue', check_approval: 'waiting', check_counted_quantity: 1000, check_note: khmer ? 'រាប់ពីរដង' : 'Counted twice', check_by: 'cat', check_at: '2026-11-01 10:00:00' },
   }
   // Every list row carries the prices the wired list sends (D1 wave 2): selling, wholesale and a live 10% product discount, on the line that holds the barcode and brand.
   const listProducts = products.map(product => ({ ...product, check_status: 'not_checked', ...(listFacts[product.id] ?? {}), selling_price_usd: 12.5, wholesale_price_usd: 10, discount_enabled: 1, discount_type: 'percent', discount_percent: 10 }))
@@ -285,20 +286,29 @@ await browser.run('PASS Inventory count sheet and list: aligned columns, count e
   await browser.open(1280, 'lang=en&sidebar=220&mode=list', ready, 760)
   await noSidewaysScroll('1280 list')
   const listColumns: Record<string, number[]> = {}
-  for (const field of ['now', 'status', 'counted', 'count-input', 'last']) listColumns[field] = await lefts('[data-inventory-check-row] [data-cell="' + field + '"]')
+  for (const field of ['before', 'now', 'counted', 'count-input', 'last']) listColumns[field] = await lefts('[data-inventory-check-row] [data-cell="' + field + '"]')
+  assert.equal(await browser.evaluate('document.querySelectorAll("[data-cell=\\"status\\"], [data-inventory-check-sheet-header] [data-status]").length'), 0, 'the list has no status column: no status cell on any row (a count shows Before, Now and Counted instead)')
   for (const [field, xs] of Object.entries(listColumns)) {
     assert.ok(xs.length >= 10, 'list ' + field + ': drawn on every row, empty cells included (' + xs.length + ')')
     assert.equal(new Set(xs).size, 1, 'list ' + field + ': every row starts the cell at the same x (' + [...new Set(xs)].join(', ') + ')')
   }
-  assert.deepEqual(await browser.evaluate('Array.from(document.querySelector("[data-inventory-check-sheet-header]").children, node => node.textContent)'), ['', 'Product', 'Now', 'Status', 'Counted', 'Count', 'Last checked'], 'the owner’s list columns, after the image cell (there is no check box column any more)')
-  assert.deepEqual(await browser.evaluate<number[]>('Array.from(document.querySelector("[data-inventory-check-sheet-header]").children, node => Math.round(node.getBoundingClientRect().left * 10) / 10)').then(xs => xs.slice(2)), [listColumns.now[0], listColumns.status[0], listColumns.counted[0], listColumns['count-input'][0], listColumns.last[0]], 'and each title sits over its cells')
+  assert.deepEqual(await browser.evaluate('Array.from(document.querySelector("[data-inventory-check-sheet-header]").children, node => node.textContent)'), ['', 'Product', 'Before', 'Now', 'Counted', 'Count', 'Last checked'], 'the list columns, after the image cell: Before and Now, then Counted and Count, no Status (A126/A127; there is no check box column any more)')
+  assert.deepEqual(await browser.evaluate<number[]>('Array.from(document.querySelector("[data-inventory-check-sheet-header]").children, node => Math.round(node.getBoundingClientRect().left * 10) / 10)').then(xs => xs.slice(2)), [listColumns.before[0], listColumns.now[0], listColumns.counted[0], listColumns['count-input'][0], listColumns.last[0]], 'and each title sits over its cells')
   const nameLeft = await browser.evaluate<number>('Math.round(document.querySelector("[data-inventory-check-row=\\"1\\"] [data-check-image]").getBoundingClientRect().right)')
   assert.ok(await browser.evaluate<number>('Math.round(document.querySelector("[data-inventory-check-sheet-header]").children[0].getBoundingClientRect().right)') <= nameLeft + 1, 'the header leaves room for the image')
   assert.equal(await browser.evaluate('document.querySelectorAll("[data-check-select], [data-check-select-box], input[type=checkbox]").length'), 0, 'no check box: nothing is ticked by default')
-  assert.deepEqual(await browser.evaluate<string[]>("Array.from(document.querySelectorAll('[data-check-status-kind]'), node => node.dataset.checkStatusKind).slice(0, 4)"), ['ok', 'issue', 'in_check', 'not_checked'])
+  assert.deepEqual(await browser.evaluate<string[]>("Array.from(document.querySelectorAll('[data-check-status-kind]'), node => node.dataset.checkStatusKind).slice(0, 4)"), ['checked', 'checked', 'in_check', 'not_checked'], 'a checked count is one kind, whether it matched or differed: the row has no ok or issue status')
   assert.equal(await browser.evaluate("document.querySelector('" + row(1) + " [data-cell=\"last\"]').textContent.includes('@amy') && document.querySelector('" + row(1) + " [data-cell=\"last\"]').textContent.includes(':')"), true, 'who checked it, and the date and time')
-  assert.equal(await browser.evaluate("document.querySelector('" + row(2) + " [data-check-note]').textContent"), 'Fell off the shelf', 'an issue shows its note under the row')
-  assert.equal(await browser.evaluate("document.querySelectorAll('[data-check-note]').length"), 1, 'and only an issue does')
+  // A checked row (row 1 matched, row 2 differed) shows what the stock was before and is now: no Counted, no pill, no note. Only a count waiting for approval (row 5) shows Counted, the pill and the typed note.
+  assert.equal(await browser.evaluate("document.querySelectorAll('" + row(1) + " [data-check-before], " + row(2) + " [data-check-before]').length"), 2, 'a checked row shows Before')
+  assert.equal(await browser.evaluate("document.querySelector('" + row(2) + " [data-check-before]').textContent.replace(/\\s+/g, ' ').trim()"), 'Before 14', 'the stock the count was made against')
+  assert.equal(await browser.evaluate("document.querySelectorAll('" + row(1) + " [data-check-counted], " + row(2) + " [data-check-counted], " + row(1) + " [data-check-waiting], " + row(2) + " [data-check-waiting], " + row(2) + " [data-check-note]').length"), 0, 'a checked row (matched or differed) shows no Counted, no waiting pill and no note')
+  assert.equal(await browser.evaluate("document.querySelectorAll('" + row(5) + " [data-check-before]').length"), 0, 'a waiting count has no Before yet')
+  assert.equal(await browser.evaluate("document.querySelector('" + row(5) + " [data-check-waiting]').textContent.trim()"), packs.en.inventory_check_approval_pending, 'a waiting count wears the Waiting for approval pill under its name')
+  assert.equal(await browser.evaluate("document.querySelector('" + row(5) + " [data-check-counted]').textContent.replace(/\\s+/g, ' ').trim()"), 'Counted 1000', 'and its Counted figure')
+  assert.equal(await browser.evaluate("document.querySelector('" + row(5) + " [data-check-counted]').hasAttribute('data-differed')"), true, 'marked when it differed')
+  assert.equal(await browser.evaluate("document.querySelector('" + row(5) + " [data-check-note]').textContent"), 'Counted twice', 'the typed note shows under a waiting count')
+  assert.equal(await browser.evaluate("document.querySelectorAll('[data-check-note]').length"), 1, 'and only a waiting count has one')
   assert.equal(await browser.evaluate("document.querySelectorAll('[data-check-action=\"status\"]').length"), 16, 'a status icon on every real product, none on the family header')
   assert.equal(await browser.evaluate("document.querySelectorAll('" + row(20) + " [data-check-action], " + row(20) + " [data-check-count]').length"), 0)
   // A count typed in the row picks it; the status popover's tick fills the stock; a differing count asks for a note; the bar's mark answers the whole page.
@@ -358,10 +368,10 @@ await browser.run('PASS Inventory count sheet and list: aligned columns, count e
   assert.ok(bar.height <= 48 && bar.overflow <= 0, 'the selection bar is one line (' + JSON.stringify(bar) + ')')
   await browser.open(1024, 'lang=en&sidebar=220&mode=list', ready, 760)
   await noSidewaysScroll('1024 list')
-  assert.deepEqual(await browser.evaluate("Array.from(document.querySelector('[data-inventory-check-sheet-header]').children).filter(" + visible + ").map(node => node.textContent)"), ['', 'Product', 'Now', 'Status', 'Counted', 'Count'], 'Last checked waits for 1280px')
-  // Stock hidden: no Now, no Counted, no check button; counting stays. A viewer who may not count has no controls at all.
+  assert.deepEqual(await browser.evaluate("Array.from(document.querySelector('[data-inventory-check-sheet-header]').children).filter(" + visible + ").map(node => node.textContent)"), ['', 'Product', 'Before', 'Now', 'Counted', 'Count'], 'Last checked waits for 1280px')
+  // Stock hidden: no Before, no Now, no Counted; counting stays. A viewer who may not count has no controls at all.
   await browser.open(1280, 'lang=en&sidebar=220&mode=list&stock=0', ready, 760)
-  for (const field of ['now', 'counted']) assert.equal(await browser.evaluate("document.querySelectorAll('[data-cell=\"" + field + "\"]').length"), 0, 'blind list: no ' + field + ' cell')
+  for (const field of ['before', 'now', 'counted']) assert.equal(await browser.evaluate("document.querySelectorAll('[data-cell=\"" + field + "\"]').length"), 0, 'blind list: no ' + field + ' cell')
   assert.equal(await browser.evaluate("document.querySelectorAll('[data-damaged]').length"), 0, 'blind list: no damaged chip')
   assert.ok(await browser.evaluate<number>("document.querySelectorAll('[data-check-count]').length") > 0, 'blind list: the count input stays')
   await browser.open(1280, 'lang=en&sidebar=220&mode=list&check=0', ready, 760)
@@ -376,7 +386,7 @@ await browser.run('PASS Inventory count sheet and list: aligned columns, count e
   assert.equal(phonePrices.named, packs.en.selling_price + ' | ' + packs.en.wholesale_price + ' | ' + packs.en.promotion, 'each value keeps its name for a screen reader')
   assert.equal(phonePrices.titles, packs.en.selling_price + ' | ' + packs.en.wholesale_price + ' | ' + packs.en.promotion, 'and as a tooltip')
   const listFacts = await browser.evaluate<string>("document.querySelector('" + row(1) + " [data-inventory-check-meta]').textContent.replace(/\\s+/g, ' ').trim()")
-  assert.ok(listFacts.includes('Counted 10') && listFacts.includes('Last checked @amy'), 'a phone reads the same facts in one line (' + listFacts + ')')
+  assert.ok(listFacts.includes('Before 9') && listFacts.includes('Last checked @amy') && !listFacts.includes('Counted'), 'a phone reads the same facts in one line: Before, Now, Last checked, and no Counted on a checked row (' + listFacts + ')')
   const tall = await browser.evaluate<{ image: number[]; info: number[]; side: number[]; count: boolean }>("(() => { const r = document.querySelector('" + row(2) + "'); const box = node => { const b = node.getBoundingClientRect(); return [Math.round(b.top), Math.round(b.bottom), Math.round(b.left), Math.round(b.right)] }; const meta = r.querySelector('[data-inventory-check-meta]'); return { image: box(r.querySelector('[data-check-image]')), info: box(meta.parentElement), side: box(r.querySelector('[data-inventory-check-side]')), count: r.querySelector('[data-check-count]').getClientRects().length > 0 } })()")
   assert.ok(Math.abs((tall.image[1] - tall.image[0]) - (tall.image[3] - tall.image[2])) <= 1, 'the image keeps its square, never stretched to the facts (' + JSON.stringify(tall) + ')')
   assert.ok(tall.side[2] >= tall.info[3] - 1 || tall.side[0] < tall.image[1], 'the status icon and count input sit beside the text, not under it (' + JSON.stringify(tall) + ')')
