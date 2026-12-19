@@ -132,7 +132,6 @@ async function world() {
     const raw = await mf.getD1Database('DB')
     for (const file of fs.readdirSync(path.join(root, 'migrations')).filter((f) => f.endsWith('.sql')).sort()) {
       for (const statement of split(fs.readFileSync(path.join(root, 'migrations', file), 'utf8'))) {
-        if (file === '0098_user_aliases.sql' && /^INSERT OR IGNORE INTO user_aliases/i.test(statement.trim())) continue
         await raw.prepare(statement).run()
       }
     }
