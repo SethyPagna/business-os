@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import type { InventoryCheckSessionItem, InventoryCheckStockDifference } from '../src/api/inventoryChecksTransport.ts'
-import { approveFiguresReview, figuresFromCounted, figuresFromItems, figuresFromUnits, type CountFigure } from '../src/components/inventory/inventoryCheckTaskApproval.ts'
+import { approveFiguresReview, figuresFromCounted, figuresFromItems, figuresFromUnits } from '../src/components/inventory/inventoryCheckTaskApproval.ts'
 import { approveThenOfferSubject, type ApproveSubject } from '../src/components/inventory/inventoryCheckTaskApproveFlow.ts'
 import type { ConfirmRequest } from '../src/components/shared/useConfirmDialog.tsx'
 
