@@ -69,6 +69,10 @@ function reset() {
   session('own', 1, 1, COUNTER, 'open'); session('foreign', 2, 1, FOREIGN, 'open')
   session('legacy', 1, 1, ADMIN, 'closed', JSON.stringify({ startDate: '2026-10-01', endDate: '2026-10-19', sortBy: 'qty_sold', customerRanking: '1', membership: 'visible_page', searchFields: 'name' }))
   item('own', 910001, 1, 'issue', 2, 'Two on shelf', COUNTER, '2026-10-20T01:00:00.000Z'); item('own', 910002, 1, 'done', 5, null, COUNTER, '2026-10-20T01:00:00.000Z'); item('own', 910003, 1, 'unstarted', null, null, null, null)
+  session('own-sub', 1, 1, COUNTER, 'closed')
+  item('own-sub', 910001, 1, 'issue', 2, 'Two on shelf', COUNTER, '2026-10-20T01:00:00.000Z'); item('own-sub', 910002, 1, 'done', 5, null, COUNTER, '2026-10-20T01:00:00.000Z')
+  session('draft-issue', 1, 1, COUNTER, 'open')
+  item('draft-issue', 910005, 1, 'issue', 1, 'Draft shortage', COUNTER, '2026-10-22T01:00:00.000Z')
   item('foreign', 910004, 1, 'issue', 1, 'Foreign issue', FOREIGN, '2026-10-21T01:00:00.000Z')
   item('legacy', 910005, 1, 'done', 5, null, ADMIN, '2026-10-05T01:00:00.000Z'); item('legacy', 910006, 1, 'issue', 3, 'Legacy issue', ADMIN, '2026-10-05T02:00:00.000Z')
   readHook = null; queries = []
@@ -146,6 +150,7 @@ async function main() {
       assert.equal(read.body.total, 25); assert.equal(read.body.totalPages, 1)
       for (const key of ['stats', 'rankings', 'issues']) assert.equal(Object.hasOwn(read.body, key), false, key)
       assert.deepEqual(read.body.summary, { in_check: 1, ok: 2, issue: 2, not_checked: 20, total: 25 })
+      assert.equal(read.body.items.find(row => row.id === 910005).check_status, 'ok', 'a draft issue in an open session does not beat the closed done')
       const text = JSON.stringify(read.body)
       for (const word of ['qty_sold', 'customer_count', 'unique_customer_count', 'selling_price', 'cost_price', 'wholesale', 'cost_needs_review']) assert.equal(text.includes(word), false, `${word} for ${actor}`)
     }
