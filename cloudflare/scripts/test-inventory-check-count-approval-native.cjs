@@ -198,6 +198,10 @@ async function approveWhatYouSawCount() {
     const bad = await ic(w, 'admin', 'POST', `/sessions/${id}/approve`, { requestId: w.rid('apc'), expectedRevision: 'x' }); assert.equal(bad.status, 400)
     const fresh = await ic(w, 'admin', 'POST', `/sessions/${id}/approve`, { requestId: w.rid('apc'), expectedRevision: now }); assert.equal(fresh.status, 200, JSON.stringify(fresh.json))
     assert.equal(row(w, id).approval_state, 'approved'); assert.equal(events(), before + 1); assert.deepEqual(calls, ['approved'])
+    const afterApproved = events(); calls.length = 0
+    const second = await ic(w, 'admin', 'POST', `/sessions/${id}/approve`, { requestId: w.rid('apc'), expectedRevision: now })
+    assert.deepEqual([second.status, second.json.code], [409, 'inventory_check_count_not_waiting'], 'a count another approver just approved is not waiting, whatever revision the second carries')
+    assert.equal(events(), afterApproved, 'no audit row'); assert.deepEqual(calls, [], 'no alert')
   } finally { if (had) globalThis[hook] = had; else delete globalThis[hook] }
 }
 
