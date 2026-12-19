@@ -157,6 +157,18 @@ for (const [code, sentence] of [
   assert.equal(log.notes.at(-1), 'Stock set for 0 products. 1 set partly.')
   assert.deepEqual(log.requests.at(-1)?.items, [{ label: 'Soap · 01/11/2026', value: 'Not set' }])
 }
+{ // the dialog's own read is offered at the Set step: details are read once for the dialog and once when Set is pressed, never a third time
+  const { log, result } = run({ heldUnits: () => ({ differences: rows, branchId: TASK_BRANCH }) })
+  assert.equal((await result).kind, 'done')
+  assert.equal(log.reads, 1, 'only the press of Set read the details'); assert.deepEqual(log.asks, ['Set stock to these counts?'])
+  assert.equal(log.sets.length, 2)
+  const changed = run({ heldUnits: () => ({ differences: rows, branchId: TASK_BRANCH }), differences: [branchUnit(11, 'Soap', 6, 7), rows[1]], confirms: [true, false] })
+  await changed.result
+  assert.equal(changed.log.sets.length, 0, 'a changed answer at the press sends nothing'); assert.equal(changed.log.asks.length, 2, 'and shows the dialog again')
+  const none = run({ heldUnits: () => null })
+  await none.result
+  assert.equal(none.log.reads, 2, 'no held units: the Set step reads them itself')
+}
 for (const unknownFlag of [undefined, null, 'false', 0]) { // a unit whose flag is missing or not a boolean counts as MOVED: never set
   const odd = { ...branchUnit(11, 'Soap', 5, 7), moved_since_count: unknownFlag } as unknown as InventoryCheckStockDifference
   const { log, result } = run({ differences: [odd, branchUnit(13, 'Oil', 3, 9)] })

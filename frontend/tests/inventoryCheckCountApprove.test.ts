@@ -110,6 +110,36 @@ function run(differences: Differences | null, over: { canSet?: boolean; confirms
   assert.equal((await result).kind, 'cancelled'); assert.deepEqual(log.notes, []); assert.equal(log.asks.length, 0)
 }
 
+{ // units the review already read are offered without a second read; pressing Set reads once, and a changed answer shows the dialog again and sends nothing
+  const counts = { reads: 0 }
+  const answers: Differences[] = [[lot(1, 5, 6)], [lot(1, 5, 6)]]
+  const asks: ConfirmRequest[] = []
+  const sets: unknown[] = []
+  const subject: ApproveSubject = {
+    id: 'count-1',
+    review: async () => approveFiguresReview(t, head, [], 'Main', true),
+    approve: async () => ({ kind: 'done', result: null }),
+    read: async () => ({ differences: answers[counts.reads++] ?? answers[0], branchId: 7 }),
+    held: () => ({ differences: [lot(1, 4, 6)], branchId: 7 }),
+    approvedText: 'Count approved',
+  }
+  const outcome = await approveThenOfferSubject(subject, {
+    branchName: 'Main', t, tr, canSet: true, current: () => true,
+    askToConfirm: async request => { asks.push(request); return asks.length === 1 },
+    setStock: async body => { sets.push(body); return {} },
+    notify: () => undefined,
+  })
+  assert.equal(outcome.kind, 'done')
+  assert.equal(counts.reads, 1, 'the offer used what the review read; only pressing Set read again')
+  assert.equal(asks.length, 2, 'the figures changed between the review and the press (4 counted, then 5): the dialog is shown again')
+  assert.equal(sets.length, 0, 'and nothing is sent on a changed answer')
+}
+{ // no held units (the review read none): the Set step reads them itself, as before
+  const { log, result } = run([lot(1, 4, 6)])
+  await result
+  assert.equal(log.sets.length, 1)
+}
+
 // the page and the strings
 const root = new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')
 const read = (file: string) => fs.readFileSync(`${root}${file}`, 'utf8')
