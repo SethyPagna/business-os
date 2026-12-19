@@ -57,8 +57,9 @@ class World {
       return { product_id: id, state: counted === STOCK ? 'done' : 'issue', counted_quantity: counted, baseline_quantity: STOCK, current_quantity: STOCK, reason: null, revision: 1, superseded: false, product_snapshot: { id, name: `Count product ${id}` } }
     })
   }
-  units() {
-    return this.counted12 === STOCK ? [] : [{ product_id: 12, name: 'Count product 12', scope: 'branch', batch_id: 912, received_at: '2026-11-01', counted: this.counted12, stock_now: STOCK, seen: STOCK, counted_at: NOW, moved_since_count: false }]
+  units(all = false) {
+    const unit = (id: number) => { const counted = id === 12 ? this.counted12 : STOCK; return { product_id: id, name: `Count product ${id}`, scope: 'branch', batch_id: 900 + id, received_at: '2026-11-01', counted, stock_now: STOCK, seen: STOCK, counted_at: NOW, moved_since_count: false, differs: counted !== STOCK } }
+    return PRODUCTS.map(unit).filter(row => all || row.differs)
   }
 }
 
@@ -84,7 +85,7 @@ async function attach(page: Page, world: World, approver: boolean): Promise<void
       world.approves.push(path); world.state = 'approved'
       return route.fulfill({ json: { item: { id: 'sub-1', branch_id: 1 }, receipt: { id: 'r-ap' }, approved: true } })
     }
-    if (method === 'GET' && path === '/sessions/sub-1/units') return route.fulfill({ json: { units: world.units() } })
+    if (method === 'GET' && path === '/sessions/sub-1/units') return route.fulfill({ json: { units: world.units(url.searchParams.get('all') === '1') } })
     if (method === 'GET' && path === '/sessions/sub-1') return route.fulfill({ json: { item: world.session(), items: world.items() } })
     if (method === 'GET' && path === '/sessions') {
       const items = [world.session()]
@@ -181,7 +182,7 @@ test.describe('Count approval', () => {
     await expect(dialog(page).getByText(EN.inventory_check_count_approve_review_title)).toBeVisible()
     await expect(dialog(page)).toContainText('2 counted · 1 differ')
     const lines = await dialog(page).locator('dd').allInnerTexts()
-    expect(lines.map(text => text.replace(/\s+/g, ' ').trim()).filter(Boolean)).toEqual(['Counted 3 · Stock 8', 'Counted 8 · Stock 8'])
+    expect(lines.map(text => text.replace(/\s+/g, ' ').trim()).filter(Boolean)).toEqual(['Main shop', 'Counted 3 · Now 8', 'Counted 8 · Now 8'])
     await confirm(page, EN.inventory_check_task_approve)
     await expect.poll(() => world.approves.length).toBe(1)
     await expect(dialog(page).getByText(EN.inventory_check_task_set_title)).toBeVisible()
