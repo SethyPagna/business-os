@@ -76,7 +76,7 @@ export function closeIssueStatements(args: SetCloseArgs, now = new Date().toISOS
   return [
     { sql: `INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,revision,scope_json,started_at,updated_at,closed_at)
       SELECT @sid,@organization,@branch,@actor,@title,'closed',0,
-        json_object('membership','${SET_CLOSE_MEMBERSHIP}','operation',${options.operationSql ?? '@operation'},'closes',(SELECT session_id FROM (${LATEST}))${restore ? ",'restore',1" : ''}),@now,@now,@now WHERE ${CLOSABLE}`, params },
+        json_object('membership','${SET_CLOSE_MEMBERSHIP}','operation',${options.operationSql ?? '@operation'},'closes',(SELECT COALESCE(json_extract(scope_json,'$.reopens'),session_id) FROM (${LATEST}))${restore ? ",'restore',1" : ''}),@now,@now,@now WHERE ${CLOSABLE}`, params },
     { sql: `INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,reason,revision,updated_by,updated_at)
       SELECT @sid,@product,@branch,json_object('name',p.name,'image_path',p.image_path,'unit',p.unit,'parent_id',p.parent_id,'is_group',p.is_group),${BRANCH_NOW},
         json_object('quantity',${BRANCH_NOW},'operation',@operation),'done',${BRANCH_NOW},NULL,1,@actor,@now

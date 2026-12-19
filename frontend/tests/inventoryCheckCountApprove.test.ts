@@ -57,7 +57,7 @@ const unitOf = (over: Partial<InventoryCheckStockDifference> & { differs: boolea
   assert.ok(!JSON.stringify(review).includes('Stock'))
 }
 
-type Differences =InventoryCheckStockDifference[]
+type Differences = InventoryCheckStockDifference[]
 const lot = (product_id: number, counted: number, stock_now: number): InventoryCheckStockDifference =>
   ({ product_id, name: `P${product_id}`, scope: 'lot', batch_id: 70 + product_id, received_at: '2026-11-01', counted, stock_now, seen: stock_now, counted_at: '2026-12-10T01:00:00Z', moved_since_count: false })
 function run(differences: Differences | null, over: { canSet?: boolean; confirms?: boolean[]; approved?: boolean } = {}) {

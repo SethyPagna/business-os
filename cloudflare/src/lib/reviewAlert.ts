@@ -54,7 +54,7 @@ const REQUEST_PHRASES = new Map<string, ReviewRequestPhrase>([
   ['fees:delete:fee', 'Delete expense'],
   ['inventory:update:inventory_reason', 'Edit stock reasons'],
   ['branches:update:branch', 'Edit branch'],
-  // A submitted Inventory Check count waiting for an approver (ic_fix_stock): not an applier, it has its own decision route (lib/inventoryCheckApprovals.ts).
+  // A submitted Inventory Check count waiting for an approver (every submission is born waiting): not an applier, it has its own decision route (lib/inventoryCheckApprovals.ts).
   ['inventory_checks:approve:count', 'Count approval'],
   // A count task that waits for approval, or was approved (routes/inventoryChecks.ts); its entity id is the task's session id.
   ['inventory_checks:approve:task', 'Count task'],

@@ -143,6 +143,8 @@ async function main() {
     assert.equal(sessions(f).length, afterUndo, 'undoing twice reopens once')
     await replay(f, 'redo', 1)
     assert.equal(lotQuantity(f, 11), 5); now = latest(f); assert.equal(now.state, 'done'); assert.equal(now.counted_quantity, 8)
+    const closesOf = id => JSON.parse(f.raw.prepare('SELECT scope_json FROM inventory_check_sessions WHERE id=?').get(id).scope_json).closes
+    assert.equal(closesOf(now.session_id), 'issue-session-1', 'the Redo names the count the first Set closed, not the Undo copy (a waiting mark is looked up through that name)')
     await replay(f, 'undo', 2)
     assert.equal(latest(f).state, 'issue', 'a second Undo reopens it again')
   })
