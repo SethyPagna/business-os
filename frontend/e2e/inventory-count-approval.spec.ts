@@ -58,7 +58,7 @@ class World {
     })
   }
   units(all = false) {
-    const unit = (id: number) => { const counted = id === 12 ? this.counted12 : STOCK; return { product_id: id, name: `Count product ${id}`, scope: 'branch', batch_id: 900 + id, received_at: '2026-11-01', counted, stock_now: STOCK, seen: STOCK, counted_at: NOW, moved_since_count: false, differs: counted !== STOCK } }
+    const unit = (id: number) => { const counted = id === 12 ? this.counted12 : STOCK; const lands = counted !== STOCK; return { product_id: id, name: `Count product ${id}`, scope: 'branch', batch_id: lands ? 900 + id : null, received_at: lands ? '2026-11-01' : null, counted, stock_now: STOCK, seen: STOCK, counted_at: NOW, moved_since_count: false, differs: counted !== STOCK } }
     return PRODUCTS.map(unit).filter(row => all || row.differs)
   }
 }
