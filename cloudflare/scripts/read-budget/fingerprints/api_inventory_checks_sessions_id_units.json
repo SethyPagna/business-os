@@ -13,7 +13,7 @@
    "SELECT * FROM inventory_check_sessions WHERE id=?1 AND organization_id IS ?2"
   ],
   [
-   "b941f4efabdc",
+   "f9b85a9fc9ad",
    "SELECT n.product_id AS product_id, p.name AS name, s.branch_id AS branch_id, COALESCE(bs.quantity,0) AS stock_"
   ],
   [

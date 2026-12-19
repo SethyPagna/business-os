@@ -1,6 +1,6 @@
 // INV S6 (VERIFY-INV-B N2, audit G14): a direct Set closes the Issue it fixes, in the SAME atomic batch as the Set.
 //
-// A product's latest count (the newest done/issue item at the branch, as lib/inventoryCheckList.ts reads it) that is an Issue is closed by a Set when, AFTER the Set's own quantity statements:
+// A product's latest count (the newest done/issue item at the branch, drafts in open sessions included: the one reader that is not closed-only) that is an Issue is closed by a Set when, AFTER the Set's own quantity statements:
 //   - every recorded line of that count matches stock (a count per received date: each date's quantity at the branch; a branch-total line: the branch quantity; an older product-level
 //     count with no lines: the branch quantity), so a partial Set of a two-date Issue leaves the Issue open;
 //   - no count of the product waits for approval (a Set never replaces a colleague's pending count).
