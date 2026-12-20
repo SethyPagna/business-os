@@ -154,6 +154,33 @@ plans.every_plan.forEach((e) => {
 if (!/\bPro\b/.test(STRINGS.en.cap3) || !/Pro/.test(STRINGS.km.cap3)) everyPlanProblems.push('cap3 must say the stock count starts at Pro')
 check('wording: every-plan sections mention nothing from a higher plan; count picture says Pro', everyPlanProblems)
 
+const allCopy = []
+Object.entries(STRINGS).forEach(([l, o]) => Object.entries(o).forEach(([k, v]) => allCopy.push([l + ' ' + k, v])))
+plans.plans.forEach((p) => ['en', 'km'].forEach((l) => allCopy.push([l + ' summary ' + p.key, p.summary[l]])))
+plans.every_plan.forEach((e) => ['en', 'km'].forEach((l) => allCopy.push([l + ' every ' + e.key, e.label[l]])))
+plans.features.forEach((f) => ['en', 'km'].forEach((l) => { allCopy.push([l + ' feature ' + f.key, f.label[l]]); if (f.note) allCopy.push([l + ' note ' + f.key, f.note[l]]) }))
+const copyProblems = []
+allCopy.forEach(([where, text]) => {
+  if (/statements?\b/i.test(text)) copyProblems.push(where + ' says statements')
+  if (/second branch/i.test(text)) copyProblems.push(where + ' says second branch')
+  if (where.startsWith('km') && text.includes('គម្រោង')) copyProblems.push(where + ' uses គម្រោង')
+  if (where.startsWith('km') && text.includes('ឆាប់ៗនេះ')) copyProblems.push(where + ' uses ឆាប់ៗនេះ')
+})
+const PLANNED_WORDS = {
+  accounts: /customer accounts?/i,
+  online_orders: /online order/i,
+  branches_more: /more than two/i,
+  own_brand: /\b(own name|icon|web address|domain|logo)\b/i,
+  instalments: /instalment/i,
+  online_pay: /online payment/i
+}
+plans.features.filter((f) => f.status === 'planned').forEach((f) => {
+  if (!PLANNED_WORDS[f.key]) copyProblems.push('planned feature ' + f.key + ' has no summary word check')
+  else plans.plans.forEach((p) => { if (PLANNED_WORDS[f.key].test(p.summary.en)) copyProblems.push('summary ' + p.key + ' names planned feature ' + f.key) })
+  if (f.note) copyProblems.push('planned feature ' + f.key + ' still has a note')
+})
+check('copy: no statements, no second branch, no គម្រោង, no planned feature in a plan summary', copyProblems)
+
 const pageProblems = []
 htmlFiles.forEach((f) => {
   const text = read(f)
