@@ -176,6 +176,7 @@ async function world() {
       VALUES (1,'RT1',1,'R1',7,'cashier',1,'Shop','x',5,20500,4100,'completed',?)`, at(35))
     await run("INSERT INTO fees(id, created_at, fee_date, branch_id, fee_type, label, amount_usd, amount_khr, created_by) VALUES (9900, ?, date('now'), 1, 'other', 'Ice', 5, 0, 7)", at(40))
     await run("INSERT INTO fees(id, created_at, fee_date, branch_id, fee_type, label, amount_usd, amount_khr, created_by) VALUES (9901, ?, date('now'), 1, 'delivery', 'Courier', 3, 0, 7)", at(41))
+    await run("INSERT INTO fees(id, created_at, fee_date, branch_id, fee_type, label, amount_usd, amount_khr, created_by) VALUES (9902, ?, date('now'), 1, 'other', 'Other cashier supplies', 4, 0, 8)", at(42))
     await run(`INSERT INTO inventory_movements(product_id, product_name, branch_id, branch_name, movement_type, quantity, unit_cost_usd, total_cost_usd, reason, user_id, user_name, created_at)
       VALUES (1,'Soap',1,'Shop','remove',2,3,6,'damaged',7,'cashier',?)`, at(45))
     template = { persist, tokens, shiftId }
