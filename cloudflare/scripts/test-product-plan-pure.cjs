@@ -132,7 +132,7 @@ check('refusal body is exact', () => {
 
 check('module has no runtime imports', () => {
   const source = fs.readFileSync(path.join(cloudflareRoot, 'src', 'lib', 'productPlan.ts'), 'utf8')
-  const imports = source.split('\n').filter((line) => /^import\s/.test(line))
+  const imports = source.split(/\r?\n/).filter((line) => /^import\s/.test(line))
   assert.deepEqual(imports, ["import type { Env } from '../index'"])
 })
 

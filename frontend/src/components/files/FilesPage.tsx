@@ -1546,8 +1546,8 @@ export default function FilesPage() {
               <p className="text-slate-600 dark:text-slate-300">{tr('plan_ai_remove_stored', 'The AI assistant is not in your plan. Saved AI keys are still stored.')}</p>
               <ul className="mt-2 space-y-1">
                 {providers.map((provider) => (
-                  <li key={String(provider.id)} className="flex items-center justify-between gap-2">
-                    <span className="min-w-0 truncate font-medium text-slate-800 dark:text-slate-100">{provider.name}</span>
+                  <li key={String(provider.id)} className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="min-w-0 break-words font-medium text-slate-800 dark:text-slate-100">{provider.name}</span>
                     <button
                       type="button"
                       onClick={() => void removeProvider(provider)}
