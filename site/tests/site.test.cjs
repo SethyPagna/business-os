@@ -78,6 +78,22 @@ const contactProblems = []
 })
 check('plans.json: contact fields are null or text', contactProblems)
 
+const shopProblems = []
+if (!Array.isArray(plans.shops)) shopProblems.push('shops must be an array')
+else plans.shops.forEach((s, i) => {
+  let ok = false
+  try { ok = new URL(String(s.url)).protocol === 'https:' } catch (e) { ok = false }
+  if (!ok) shopProblems.push('shop ' + i + ' needs an https url')
+  if (!bilingual(s.name) || !bilingual(s.what)) shopProblems.push('shop ' + i + ' needs name and what in en and km')
+  if (!(s.picture === null || (nonEmpty(s.picture) && fs.existsSync(path.join(SITE, 'img', s.picture))))) shopProblems.push('shop ' + i + ' picture must be null or a file in img')
+})
+const indexHtmlText = read(path.join(SITE, 'index.html'))
+if (!/<section[^>]*id="shops"[^>]*hidden/.test(indexHtmlText)) shopProblems.push('shops section must start hidden')
+const siteJsText = read(path.join(SITE, 'site.js'))
+if (!/noopener/.test(siteJsText) || !/_blank/.test(siteJsText)) shopProblems.push('shop links open in a new tab with rel noopener')
+if (!/section\.hidden = shops\.length === 0/.test(siteJsText)) shopProblems.push('the shops section must stay hidden while the list is empty')
+check('shops: an array (empty until filled), each entry an https address with name and what in en and km, hidden while empty', shopProblems)
+
 const urlProblems = []
 codeFiles.concat(allFiles.filter((f) => /\.cjs$/i.test(f))).forEach((f) => {
   const text = withoutFontLinks(read(f))
@@ -99,11 +115,13 @@ htmlFiles.forEach((f) => {
 })
 codeFiles.forEach((f) => {
   const text = read(f)
-  for (const m of text.matchAll(/url\(\s*['"]?([^'")]+)/g)) refProblems.push(rel(f) + ' url(' + m[1] + ')')
+  for (const m of text.matchAll(/url\(\s*['"]?([^'")]+)/g)) if (!m[1].startsWith('#')) refProblems.push(rel(f) + ' url(' + m[1] + ')')
   for (const m of text.matchAll(/\bfetch\(\s*['"`]([^'"`]+)/g)) if (!/^[a-z0-9._-]+\.json$/i.test(m[1])) refProblems.push(rel(f) + ' fetch ' + m[1])
   for (const m of text.matchAll(/\bimport\s*(?:\(|[^;]*?from\s*)['"]([^'"]+)/g)) refProblems.push(rel(f) + ' import ' + m[1])
+  if (/\bon(?:click|input|change|load|error|submit|pointer\w*|key\w*)\s*=\s*["']/i.test(text) && /\.html$/i.test(f)) refProblems.push(rel(f) + ' inline event handler')
+  if (/\b(?:alert|confirm|prompt)\(|window\.open\(/.test(text) && /\.js$/i.test(f)) refProblems.push(rel(f) + ' pop-up or dialog call')
 })
-check('html, css, js: only relative links, local fetch, no import or url()', refProblems)
+check('html, css, js: only relative links, local fetch, no import, url(), inline handler, alert or pop-up', refProblems)
 
 const wordProblems = []
 textFiles.forEach((f) => {
@@ -113,18 +131,19 @@ textFiles.forEach((f) => {
 allFiles.forEach((f) => {
   FORBIDDEN.forEach((w) => { if (rel(f).toLowerCase().includes(w)) wordProblems.push('file name ' + rel(f)) })
 })
+const demoData = JSON.parse(read(path.join(SITE, 'demo-data.json')))
+if (/\bLC-/.test(JSON.stringify(demoData))) wordProblems.push('demo-data.json uses a membership prefix of a real shop')
 check('no forbidden shop words in any file under site/', wordProblems)
 
 const { STRINGS } = require(path.join(SITE, 'site.js'))
 const enKeys = Object.keys(STRINGS.en)
 const kmKeys = Object.keys(STRINGS.km)
-const jsText = read(path.join(SITE, 'site.js'))
 const used = new Set()
 htmlFiles.forEach((f) => {
   for (const m of read(f).matchAll(/data-(?:i18n(?:-alt|-aria)?|guide)="([^"]+)"/g)) used.add(m[1])
 })
-for (const m of jsText.matchAll(/\bt\('([a-z0-9_]+)'[,)]/g)) used.add(m[1])
-for (const m of jsText.matchAll(/\bt\('([a-z0-9_]+_)'\s*\+/g)) enKeys.filter((k) => k.startsWith(m[1])).forEach((k) => used.add(k))
+for (const m of siteJsText.matchAll(/\bt\('([a-z0-9_]+)'[,)]/g)) used.add(m[1])
+for (const m of siteJsText.matchAll(/\bt\('([a-z0-9_]+_)'\s*\+/g)) enKeys.filter((k) => k.startsWith(m[1])).forEach((k) => used.add(k))
 
 const missingProblems = []
 used.forEach((k) => {
@@ -142,11 +161,106 @@ check('strings: every key used exists in English and Khmer', [...new Set(missing
 const unusedProblems = [...new Set(enKeys.concat(kmKeys))].filter((k) => !used.has(k)).map((k) => 'unused ' + k)
 check('strings: no key is unused', unusedProblems)
 
+const demoFiles = ['demo.js', 'demo-sell.js', 'demo-manage.js', 'demo-ui.js', 'demo-core.js']
+const demoSrc = demoFiles.map((f) => read(path.join(SITE, f))).join('\n')
+const demoKeys = new Set()
+for (const m of demoSrc.matchAll(/\b(?:T|raw|ctx\.raw|ctx\.T|toast)\(\s*'([a-z0-9_]+)'/g)) demoKeys.add(m[1])
+for (const m of demoSrc.matchAll(/'(h_[a-z]+)'/g)) demoKeys.add(m[1])
+for (const m of demoSrc.matchAll(/\bhint: '([a-z_]+)'/g)) demoKeys.add(m[1])
+for (const m of demoSrc.matchAll(/\[\s*'([a-z_]+)'\s*,\s*'(?:[a-z_]+|dash|pos|box|clip|cash|users|receipt|folder|null)'/g)) if (demoData.strings[m[1]]) demoKeys.add(m[1])
+const areaIds = []
+const acts = {}
+for (const m of demoSrc.matchAll(/\{ id: '([a-z]+)', icon: '[a-z]+',(?: pro: true,)? acts: \[([^\]]+)\]/g)) { areaIds.push(m[1]); acts[m[1]] = m[2].split(',').map((s) => s.replace(/['\s]/g, '')) }
+areaIds.forEach((a) => { demoKeys.add('a_' + a); demoKeys.add('l_' + a); acts[a].forEach((x) => demoKeys.add('p_' + a + '_' + x)) })
+;['dashboard', 'pos', 'products', 'inventory', 'sales', 'contacts', 'receipt_settings', 'library', 'from_pro', 'hints', 'hints_toggle', 'toast_demo', 'rpt_overview', 'rpt_sales_list', 'rpt_payments', 'today', 'yesterday', 'last_7_days', 'last_30_days', 'this_month'].forEach((k) => demoKeys.add(k))
+;['demo', 'overview'].forEach((k) => demoKeys.delete(k))
+Array.from(demoKeys).forEach((k) => { if (k.endsWith('_')) demoKeys.delete(k) })
+const demoProblems = []
+demoKeys.forEach((k) => {
+  const s = demoData.strings[k]
+  if (!s) demoProblems.push('demo string missing ' + k)
+  else if (!nonEmpty(s.en) || !nonEmpty(s.km) || !nonEmpty(s.src)) demoProblems.push('demo string ' + k + ' needs en, km and src')
+})
+Object.keys(demoData.strings).forEach((k) => { if (!demoKeys.has(k) && !demoSrc.includes("'" + k + "'") && !/^rpt_|^rc_|^h_/.test(k)) demoProblems.push('demo string unused ' + k) })
+if (areaIds.length !== 5) demoProblems.push('demo needs 5 areas, found ' + areaIds.length)
+if (!/id: 'count', icon: 'clip', pro: true/.test(demoSrc)) demoProblems.push('the stock count area must carry the From Pro tag')
+check('demo: every label key used exists in both languages with a source; five areas; stock count says From Pro', [...new Set(demoProblems)])
+
+const core = require(path.join(SITE, 'demo-core.js'))
+const sumProblems = []
+const fixedToday = { y: 2026, m: 12, d: 20 }
+const built = core.buildSales(demoData, fixedToday)
+const products = demoData.products
+built.forEach((s) => {
+  const gross = s.lines.reduce((t, l) => t + l[1] * Math.round(products.find((p) => p.id === l[0]).price * 100), 0)
+  if (s.gross !== gross) sumProblems.push('sale gross ' + s.receipt)
+  if (s.total !== s.gross - s.off) sumProblems.push('sale total ' + s.receipt)
+  if (s.off < 0 || s.off > s.gross) sumProblems.push('sale discount ' + s.receipt)
+  if (!s.lines.every((l) => products.some((p) => p.id === l[0]))) sumProblems.push('unknown product in ' + s.receipt)
+  if (s.cust && !demoData.customers.some((c) => c.id === s.cust)) sumProblems.push('unknown customer in ' + s.receipt)
+})
+if (new Set(built.map((s) => s.receipt)).size !== built.length) sumProblems.push('duplicate receipt numbers')
+core.RANGES.forEach((r) => {
+  const rep = core.report(built, r, fixedToday)
+  const fromRows = rep.rows.reduce((t, s) => t + s.total, 0)
+  const fromSeries = rep.series.reduce((t, s) => t + s.cents, 0)
+  const fromMethods = rep.methods.reduce((t, m) => t + m.cents, 0)
+  if (rep.revenue !== fromRows) sumProblems.push(r + ' revenue differs from the receipts')
+  if (rep.revenue !== fromSeries) sumProblems.push(r + ' revenue differs from the chart')
+  if (rep.revenue !== fromMethods) sumProblems.push(r + ' revenue differs from the payment methods')
+  if (rep.collected !== rep.revenue - rep.unpaid) sumProblems.push(r + ' collected is not revenue minus not paid')
+  if (rep.net !== rep.totalSales - rep.storeDisc) sumProblems.push(r + ' net sales')
+  const want = demoData.check[r]
+  if (!want) sumProblems.push('check block lacks ' + r)
+  else if (want.count !== rep.count || want.total_sales !== rep.totalSales || want.store_discounts !== rep.storeDisc || want.net !== rep.net || want.revenue !== rep.revenue || want.collected !== rep.collected || want.unpaid !== rep.unpaid) sumProblems.push(r + ' differs from the recorded check numbers')
+})
+const todayRep = core.report(built, 'today', fixedToday)
+if (todayRep.count !== 5 || todayRep.unpaid <= 0) sumProblems.push('today needs 5 sales, one of them not paid')
+if (core.riel(125) !== '5,000' + '\u17DB') sumProblems.push('riel rate')
+if (core.usd(1945) !== '$19.45') sumProblems.push('usd format')
+const firstSale = built.filter((s) => s.ago === 0).sort((a, b) => (a.time < b.time ? -1 : 1))[0]
+if (!firstSale || firstSale.total !== 1945) sumProblems.push('the first sale of the day should be $19.45')
+check('demo data adds up: every sale total, and revenue = receipts = chart = payment methods for each range', sumProblems)
+
+const markupProblems = []
+codeFiles.forEach((f) => {
+  const text = read(f)
+  const name = rel(f)
+  if (/class="(?:[^"]*\s)?(?:dot|point-n|step-no|points|showcase)(?:\s[^"]*)?"/.test(text)) markupProblems.push(name + ' numbered pointer markup')
+  if (/['"](?:dot|point-n|step-no)['"]/.test(text) && /\.js$/.test(name) && !/tests\//.test(name)) markupProblems.push(name + ' builds numbered pointers')
+  if (/\.(?:css)$/.test(name) && /\.(?:dot|point-n|step-no|showcase)\s*[{,.:]/.test(text)) markupProblems.push(name + ' still styles numbered pointers')
+})
+const stageSrc = demoSrc
+if (/\.dot\b|String\((?:i|n) \+ 1\)/.test(stageSrc)) markupProblems.push('demo builds a numbered dot')
+allFiles.forEach((f) => { if (/\.png$/i.test(f)) markupProblems.push('old screenshot still shipped: ' + rel(f)) })
+check('no numbered-pointer markup and no old screenshots remain', markupProblems)
+
+const railProblems = []
+htmlFiles.forEach((f) => {
+  const text = read(f)
+  const name = rel(f)
+  if (!/<nav class="rail" id="rail"/.test(text) || !/id="here-pill"/.test(text) || !/aria-expanded="false"/.test(text)) railProblems.push(name + ' needs the rail and the where-am-I pill')
+  if (!/id="progress-bar"/.test(text)) railProblems.push(name + ' progress line')
+  const main = text.slice(text.indexOf('<main'))
+  const sections = Array.from(main.matchAll(/<section\b([^>]*)>/g)).map((m) => m[1]).filter((a) => /\sid="/.test(a))
+  sections.forEach((a) => {
+    const id = (a.match(/\sid="([^"]+)"/) || [])[1]
+    if (!/data-guide="/.test(a) && !/sec-group/.test(a) && id && !/^group-/.test(id)) railProblems.push(name + ' section ' + id + ' is missing from the rail (no data-guide)')
+    const g = (a.match(/data-guide="([^"]+)"/) || [])[1]
+    if (g && (!STRINGS.en[g] || !STRINGS.km[g])) railProblems.push(name + ' rail label ' + g + ' lacks a language')
+  })
+})
+const js = siteJsText
+if (!/aria-current/.test(js) || !/'location'/.test(js)) railProblems.push('the rail must mark the current part with aria-current')
+if (!/BOSDemo\.select/.test(js) || !/bos-area/.test(js) || !/bos-lang/.test(js) || !/bos-ready/.test(js)) railProblems.push('the rail and the stage must talk through bos-ready, bos-area, bos-lang and BOSDemo.select')
+if (!/bos-lang/.test(read(path.join(SITE, 'demo.js'))) || !/bos-area/.test(read(path.join(SITE, 'demo.js')))) railProblems.push('demo.js must listen for bos-lang and announce bos-area')
+check('rail: every section has a rail entry in both languages, the pill and progress line exist, stage and rail stay in step', railProblems)
+
 const NOT_IN_EVERY_PLAN = {
   en: [/branch/i, /telegram/i, /loyalt/i, /points/i, /stock count/i, /import/i, /automatic/i, /excel/i, /second/i, /\bAI\b/],
   km: [/សាខា/, /Telegram/i, /ពិន្ទុ/, /នាំចូល/, /ស្វ័យប្រវត្តិ/, /Excel/i, /ទីពីរ/]
 }
-const everyPlanKeys = enKeys.filter((k) => /^(c[1-8]_[td]|how[1-4]_[td]|s[1-5]|h_do|h_how|h_safe)$/.test(k))
+const everyPlanKeys = enKeys.filter((k) => /^(h_safe|safe_more|shops_line|g_try|g_top)$/.test(k))
 const everyPlanProblems = []
 everyPlanKeys.forEach((k) => {
   ;['en', 'km'].forEach((l) => NOT_IN_EVERY_PLAN[l].forEach((re) => { if (re.test(STRINGS[l][k])) everyPlanProblems.push(l + ' ' + k + ' mentions ' + re) }))
@@ -154,12 +268,17 @@ everyPlanKeys.forEach((k) => {
 plans.every_plan.forEach((e) => {
   ;['en', 'km'].forEach((l) => NOT_IN_EVERY_PLAN[l].forEach((re) => { if (re.test(e.label[l])) everyPlanProblems.push(l + ' every_plan ' + e.key + ' mentions ' + re) }))
 })
-if (!/count: \{[^}]*plan: 'Pro'/.test(jsText) || !/t\('group_from', \{ plan: meta\.plan \}\)/.test(jsText)) everyPlanProblems.push('the stock count showcase must carry the From Pro tag')
+const everyDemoKeys = ['a_till', 'a_receipts', 'a_reports', 'a_customers', 'l_till', 'l_receipts', 'l_reports', 'l_customers']
+everyDemoKeys.forEach((k) => {
+  ;['en', 'km'].forEach((l) => NOT_IN_EVERY_PLAN[l].forEach((re) => { if (re.test(demoData.strings[k][l])) everyPlanProblems.push(l + ' ' + k + ' mentions ' + re) }))
+})
 if (!STRINGS.en.group_from.includes('{plan}') || !STRINGS.km.group_from.includes('{plan}')) everyPlanProblems.push('group_from needs {plan}')
-check('wording: every-plan sections mention nothing from a higher plan; count picture says Pro', everyPlanProblems)
+if (!/Pro/.test(demoData.strings.from_pro.en) || !/Pro/.test(demoData.strings.from_pro.km)) everyPlanProblems.push('from_pro must name Pro')
+check('wording: every-plan areas mention nothing from a higher plan; stock count says From Pro', everyPlanProblems)
 
 const allCopy = []
 Object.entries(STRINGS).forEach(([l, o]) => Object.entries(o).forEach(([k, v]) => allCopy.push([l + ' ' + k, v])))
+Object.entries(demoData.strings).forEach(([k, v]) => ['en', 'km'].forEach((l) => allCopy.push([l + ' demo ' + k, v[l]])))
 plans.plans.forEach((p) => ['en', 'km'].forEach((l) => allCopy.push([l + ' summary ' + p.key, p.summary[l]])))
 plans.every_plan.forEach((e) => ['en', 'km'].forEach((l) => allCopy.push([l + ' every ' + e.key, e.label[l]])))
 plans.features.forEach((f) => ['en', 'km'].forEach((l) => { allCopy.push([l + ' feature ' + f.key, f.label[l]]); if (f.note) allCopy.push([l + ' note ' + f.key, f.note[l]]) }))
@@ -169,6 +288,7 @@ allCopy.forEach(([where, text]) => {
   if (/second branch/i.test(text)) copyProblems.push(where + ' says second branch')
   if (where.startsWith('km') && text.includes('គម្រោង')) copyProblems.push(where + ' uses គម្រោង')
   if (where.startsWith('km') && text.includes('ឆាប់ៗនេះ')) copyProblems.push(where + ' uses ឆាប់ៗនេះ')
+  if (/\bcost\b|profit/i.test(text) && where.startsWith('en demo')) copyProblems.push(where + ' shows cost or profit')
 })
 const PLANNED_WORDS = {
   accounts: /customer accounts?/i,
@@ -183,7 +303,7 @@ plans.features.filter((f) => f.status === 'planned').forEach((f) => {
   else plans.plans.forEach((p) => { if (PLANNED_WORDS[f.key].test(p.summary.en)) copyProblems.push('summary ' + p.key + ' names planned feature ' + f.key) })
   if (f.note) copyProblems.push('planned feature ' + f.key + ' still has a note')
 })
-check('copy: no statements, no second branch, no គម្រោង, no planned feature in a plan summary', copyProblems)
+check('copy: no statements, no second branch, no គម្រោង, no cost or profit in the demo, no planned feature in a plan summary', copyProblems)
 
 const fontProblems = []
 htmlFiles.forEach((f) => {
@@ -192,90 +312,31 @@ htmlFiles.forEach((f) => {
   if (!text.includes('<link rel="preconnect" href="https://fonts.googleapis.com">')) fontProblems.push(name + ' preconnect googleapis')
   if (!text.includes('<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>')) fontProblems.push(name + ' preconnect gstatic')
   if (!/family=Kantumruy\+Pro:wght@400;500;600;700&amp;display=swap/.test(text)) fontProblems.push(name + ' font stylesheet link')
+  if (!text.includes("<script>document.documentElement.classList.add('js')</script>")) fontProblems.push(name + ' js class script')
   const hosts = new Set(Array.from(text.matchAll(/https?:\/\/([a-z0-9.-]+)/gi)).map((m) => m[1]))
   hosts.forEach((h) => { if (h !== 'fonts.googleapis.com' && h !== 'fonts.gstatic.com') fontProblems.push(name + ' external host ' + h) })
 })
 const css = read(path.join(SITE, 'styles.css'))
+const demoCss = read(path.join(SITE, 'demo.css'))
 if (!/"Kantumruy Pro", "Noto Sans Khmer", "Khmer OS Battambang", "Leelawadee UI", system-ui, sans-serif/.test(css)) fontProblems.push('font stack')
 ;['--ink: #0d1b2a', '--blue: #1657c9', '--blue-soft: #e8f0fd', '--surface: #f4f6fa', '--card: #ffffff', '--line: #dde3ec', '--muted: #51607a', '--ok: #1b7f4d', '--gold: #f2a900', '--paper: #fbfaf6', 'color-scheme: light'].forEach((tok) => { if (!css.includes(tok)) fontProblems.push('token ' + tok) })
-for (const m of css.matchAll(/font-size:\s*([0-9.]+)rem/g)) if (parseFloat(m[1]) < 0.9) fontProblems.push('font-size under 0.9rem: ' + m[0])
-check('fonts and tokens: Kantumruy Pro link on every page, only the two font hosts, design tokens, no text under 0.9rem', fontProblems)
-
-const picProblems = []
-const listed = plans.pictures
-const NAME_OK = /^(?:(?:till|count|reports|dashboard|[a-z]+(?:-[a-z]+)*)-(?:desktop|phone)-(?:en|km)|receipt-(?:full|compact)-(?:en|km|both))$/
-if (!Array.isArray(listed)) picProblems.push('plans.json pictures must be a list')
-else {
-  const names = listed.map((p) => p.name)
-  if (new Set(names).size !== names.length) picProblems.push('duplicate picture names')
-  listed.forEach((p) => {
-    if (!NAME_OK.test(p.name)) picProblems.push('picture name ' + p.name)
-    if (p.file !== 'img/' + p.name + '.png') picProblems.push('picture file for ' + p.name)
-    if (!fs.existsSync(path.join(SITE, p.file))) picProblems.push('listed picture missing ' + p.file)
-    if (!Number.isInteger(p.width) || p.width <= 0 || !Number.isInteger(p.height) || p.height <= 0) picProblems.push('picture size ' + p.name)
-    else if (fs.existsSync(path.join(SITE, p.file))) {
-      const head = fs.readFileSync(path.join(SITE, p.file)).subarray(0, 24)
-      const pw = head.readUInt32BE(16)
-      const ph = head.readUInt32BE(20)
-      if (pw !== p.width * 2 || ph !== p.height * 2) picProblems.push('size of ' + p.name + ' is ' + p.width + 'x' + p.height + ' but the file is ' + pw + 'x' + ph + ' (listed size must be half)')
-    }
-  })
-  const files = allFiles.filter((f) => /^img\//.test(rel(f))).map(rel)
-  files.forEach((f) => { if (!names.some((n) => 'img/' + n + '.png' === f)) picProblems.push('picture on disk but not listed: ' + f) })
-  ;['till-desktop-en', 'count-desktop-en', 'reports-desktop-en'].forEach((n) => { if (!names.includes(n)) picProblems.push('missing English computer picture ' + n) })
-}
-if (!/-en'/.test(jsText) && !/'-en'/.test(jsText) && !/\+ '-en'/.test(jsText)) picProblems.push('site.js has no fallback to the English picture')
-if (/km_images/.test(jsText) || 'km_images' in plans) picProblems.push('old km_images list is still used')
-htmlFiles.forEach((f) => {
-  for (const m of read(f).matchAll(/<img\b[^>]*>/g)) {
-    if (/data-pic=/.test(m[0]) && /\ssrc=/.test(m[0])) picProblems.push(rel(f) + ' img with data-pic must get its src from the script, so the other language is never requested')
-  }
-})
-check('pictures: one list of pictures that exist, named by screen, device and language; English fallback in the code', picProblems)
-
-const SUPERLATIVE = /\b(best|fastest|easiest|simplest|perfect|ultimate|guarantee[sd]?|unlimited|never fails|number one)\b/i
-const showProblems = []
-const showKeys = plans.showcase.map((r) => r.key)
-if (JSON.stringify(showKeys) !== JSON.stringify(['till', 'count', 'reports', 'customers', 'receipt-settings'])) showProblems.push('showcase rows are ' + showKeys.join(','))
-const pointOk = (pt, where) => {
-  if (!(typeof pt.x === 'number' && pt.x >= 0 && pt.x <= 100 && typeof pt.y === 'number' && pt.y >= 0 && pt.y <= 100)) showProblems.push(where + ' position outside 0 to 100')
-  if (!bilingual(pt.title) || !bilingual(pt.text)) showProblems.push(where + ' needs title and text in en and km')
-  ;['en', 'km'].forEach((l) => ['title', 'text'].forEach((k) => { if (pt[k] && SUPERLATIVE.test(String(pt[k][l] || ''))) showProblems.push(where + ' ' + k + ' ' + l + ' promises too much') }))
-  ;['tx', 'ty'].forEach((k) => { if (k in pt && !(typeof pt[k] === 'number' && pt[k] >= 0 && pt[k] <= 100)) showProblems.push(where + ' ' + k + ' outside 0 to 100') })
-}
-plans.showcase.forEach((row) => {
-  Object.keys(row.views).forEach((view) => {
-    if (!['desktop', 'phone'].includes(view)) showProblems.push(row.key + ' view ' + view)
-    const pts = row.views[view]
-    if (pts.length < 3 || pts.length > 5) showProblems.push(row.key + ' ' + view + ' has ' + pts.length + ' pointers, want 3 to 5')
-    pts.forEach((pt, i) => pointOk(pt, row.key + ' ' + view + ' pointer ' + (i + 1)))
-    if (!plans.pictures.some((p) => p.name.startsWith(row.key + '-' + view + '-'))) showProblems.push(row.key + ' ' + view + ' has pointers but no picture')
-  })
-})
-const rcPoints = plans.receipts && plans.receipts.points
-if (!Array.isArray(rcPoints) || rcPoints.length !== 3) showProblems.push('receipts need exactly 3 pointers')
-else rcPoints.forEach((pt, i) => {
-  if (!bilingual(pt.title) || !bilingual(pt.text)) showProblems.push('receipt pointer ' + (i + 1) + ' needs title and text in en and km')
-  ;['full', 'compact'].forEach((mode) => ['en', 'km', 'both'].forEach((l) => {
-    const at = pt.at && pt.at[mode] && pt.at[mode][l]
-    if (!at) showProblems.push('receipt pointer ' + (i + 1) + ' has no place on ' + mode + ' ' + l)
-    else pointOk(Object.assign({ title: pt.title, text: pt.text }, at), 'receipt pointer ' + (i + 1) + ' ' + mode + ' ' + l)
-  }))
-})
-check('pointers: 3 to 5 per picture, position 0 to 100, both languages, no big promises', showProblems)
+for (const m of css.concat(demoCss).matchAll(/font-size:\s*([0-9.]+)rem/g)) if (parseFloat(m[1]) < 0.9) fontProblems.push('font-size under 0.9rem: ' + m[0])
+for (const m of demoCss.matchAll(/font-size:\s*([0-9.]+)px/g)) if (parseFloat(m[1]) < 11) fontProblems.push('stage text under 11px: ' + m[0])
+if (!/prefers-reduced-motion/.test(css) || !/prefers-reduced-motion/.test(demoCss)) fontProblems.push('both style sheets need a reduced-motion rule')
+check('fonts and tokens: Kantumruy Pro link on every page, only the two font hosts, design tokens, no small text, reduced motion handled', fontProblems)
 
 const idProblems = []
 const RESERVED = /^(settings|sidebar|customize|upgrade|downloads|comment-.*)$/i
-const NEEDED = { 'index.html': ['do', 'screens', 'receipts', 'start', 'safety', 'plans'], 'pricing.html': ['cards', 'every', 'compare'], 'security.html': ['claims', 'not-claimed', 'numbers'] }
+const NEEDED = { 'index.html': ['top', 'try', 'safety', 'plans'], 'pricing.html': ['cards', 'every', 'compare'], 'security.html': ['claims', 'not-claimed', 'numbers'] }
 htmlFiles.forEach((f) => {
   const text = read(f)
   const ids = Array.from(text.matchAll(/\sid="([^"]+)"/g)).map((m) => m[1])
   ids.forEach((id) => { if (RESERVED.test(id)) idProblems.push(rel(f) + ' id ' + id) })
   if (new Set(ids).size !== ids.length) idProblems.push(rel(f) + ' duplicate id')
   ;(NEEDED[rel(f)] || []).forEach((id) => { if (!new RegExp('<section[^>]*\\sid="' + id + '"[^>]*\\sdata-guide="').test(text) && !new RegExp('<section[^>]*\\sdata-guide="[^"]*"[^>]*\\sid="' + id + '"').test(text)) idProblems.push(rel(f) + ' section ' + id + ' with data-guide') })
-  if (!/id="progress-bar"/.test(text)) idProblems.push(rel(f) + ' progress bar')
 })
-check('guide: short section ids, none reserved, a progress bar on both pages', idProblems)
+demoSrc.split(/\n/).forEach((line) => { for (const m of line.matchAll(/\bid: '([a-z-]+)'/g)) if (RESERVED.test(m[1])) idProblems.push('demo id ' + m[1]) })
+check('guide: short section ids, none reserved', idProblems)
 
 const tierProblems = []
 const feat = (k) => plans.features.find((f) => f.key === k)
@@ -284,7 +345,6 @@ const basic = plans.plans.find((p) => p.key === 'basic')
 if (/website|site/i.test(basic.summary.en) || basic.summary.km.includes('គេហទំព័រ')) tierProblems.push('Basic summary mentions the website')
 if (!/website/i.test(plans.plans.find((p) => p.key === 'pro').summary.en)) tierProblems.push('Pro summary must name the website')
 if (/website/i.test(plans.product.tagline.en) || plans.product.tagline.km.includes('គេហទំព័រ')) tierProblems.push('tagline promises a website to every shop')
-Object.entries(STRINGS).forEach(([l, o]) => Object.entries(o).forEach(([k, v]) => { if (/h_do|c[1-8]_|how[1-4]_|^s[1-5]$|fact_/.test(k) && (/website/i.test(v) || v.includes('គេហទំព័រ'))) tierProblems.push(l + ' ' + k + ' mentions the website') }))
 if (!Array.isArray(plans.limits)) tierProblems.push('limits must be a list')
 else plans.limits.forEach((lim) => {
   if (!bilingual(lim.label)) tierProblems.push('limit label')
@@ -342,8 +402,7 @@ else if (plans.about !== null) {
   else a.projects.forEach((p, i) => { if (!nonEmpty(p.name) || !bilingual(p.what)) aboutProblems.push('about project ' + i) })
   if (a.first_client !== null && !(a.first_client && nonEmpty(a.first_client.name) && bilingual(a.first_client.note))) aboutProblems.push('about first_client')
 }
-const indexHtml = read(path.join(SITE, 'index.html'))
-if (!/<section[^>]*id="about"[^>]*hidden/.test(indexHtml)) aboutProblems.push('about section must start hidden')
+if (!/<section[^>]*id="about"[^>]*hidden/.test(indexHtmlText)) aboutProblems.push('about section must start hidden')
 check('about: the slot exists, is null or complete, and the section starts hidden', aboutProblems)
 
 const pageProblems = []
@@ -355,17 +414,17 @@ htmlFiles.forEach((f) => {
   if (!/<meta name="viewport"/.test(text)) pageProblems.push(name + ' viewport')
   for (const m of text.matchAll(/<img\b[^>]*>/g)) {
     const tag = m[0]
-    if (!/\balt="[^"]+"/.test(tag)) pageProblems.push(name + ' img without alt')
+    if (!/\balt="[^"]*"/.test(tag)) pageProblems.push(name + ' img without alt')
     if (!/\bwidth="\d+"/.test(tag) || !/\bheight="\d+"/.test(tag)) pageProblems.push(name + ' img without width and height')
-    if (/data-i18n-alt/.test(tag) === false) pageProblems.push(name + ' img alt not translated')
   }
   if (!/data-lang="en"/.test(text) || !/data-lang="km"/.test(text)) pageProblems.push(name + ' language buttons')
   if (!/<nav\b/.test(text) || !/<main\b/.test(text) || !/<footer\b/.test(text)) pageProblems.push(name + ' landmarks')
 })
-const imgs = allFiles.filter((f) => /^img\//.test(rel(f)))
-if (imgs.length < 3) pageProblems.push('expected at least 3 pictures, found ' + imgs.length)
-imgs.forEach((f) => { if (/expense/i.test(rel(f))) pageProblems.push('expenses picture ' + rel(f)) })
-check('pages: one h1, alt text, sizes, language buttons, landmarks, 3 or more pictures', pageProblems)
+const imgFiles = allFiles.filter((f) => /^img\//.test(rel(f)))
+imgFiles.forEach((f) => { if (/expense/i.test(rel(f))) pageProblems.push('expenses picture ' + rel(f)) })
+const scriptOrder = Array.from(indexHtmlText.matchAll(/<script src="([^"]+)" defer>/g)).map((m) => m[1]).join(',')
+if (scriptOrder !== 'site.js,demo-core.js,demo-ui.js,demo-sell.js,demo-manage.js,demo.js') pageProblems.push('script order is ' + scriptOrder)
+check('pages: one h1, alt text, sizes, language buttons, landmarks, scripts load in order', pageProblems)
 
 if (failed) {
   console.log(failed + ' check group(s) failed')

@@ -5,15 +5,21 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light">
 <title data-i18n="title_index">Business OS: Introduction</title>
+<script>document.documentElement.classList.add('js')</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Kantumruy+Pro:wght@400;500;600;700&amp;display=swap">
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="demo.css">
 <script src="site.js" defer></script>
+<script src="demo-core.js" defer></script>
+<script src="demo-ui.js" defer></script>
+<script src="demo-sell.js" defer></script>
+<script src="demo-manage.js" defer></script>
+<script src="demo.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main" data-i18n="skip">Skip to content</a>
-<div class="progress" aria-hidden="true"><span id="progress-bar"></span></div>
 <header class="top">
   <div class="wrap bar">
     <a class="brand" href="index.html"><span class="brand-mark" data-icon="mark"></span><span data-product-name>Business OS</span></a>
@@ -31,80 +37,40 @@
     <a class="btn btn-small bar-cta" href="pricing.html" data-i18n="nav_plans">Plans and prices</a>
   </div>
 </header>
+<div class="here" id="here">
+  <button type="button" class="here-pill" id="here-pill" aria-expanded="false" aria-controls="rail"><span class="here-dot" aria-hidden="true"></span><span class="here-text"></span><span data-icon="chevD"></span></button>
+  <div class="here-line" aria-hidden="true"><span id="progress-bar"></span></div>
+  <nav class="rail" id="rail" data-i18n-aria="guide_label" aria-label="On this page"><ul class="rail-list"></ul></nav>
+</div>
 
 <main id="main">
-  <section class="hero">
-    <div class="wrap hero-grid">
+  <section class="hero" id="top" data-guide="g_top" aria-labelledby="h-top">
+    <div class="wrap hero-row">
       <div class="hero-text">
-        <h1 data-product-name>Business OS</h1>
-        <p class="lead" data-product-tagline>One system for your shop: till, stock, sales and a website.</p>
-        <p class="hero-actions">
-          <a class="btn btn-light" href="pricing.html" data-i18n="hero_cta">See plans and prices</a>
-          <a class="btn btn-outline" href="#do" data-i18n="h_do">What you can do</a>
-        </p>
+        <h1 id="h-top" data-product-name>Business OS</h1>
+        <p class="lead" data-product-tagline>One system for your shop: till, stock, sales and reports.</p>
       </div>
-      <div class="hero-visual">
-        <div class="frame rise">
-          <div class="frame-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-          <div class="crop" data-crop><img data-pic="hero-main" width="1366" height="800" alt="The dashboard on a computer, with sales figures." data-i18n-alt="alt_dash"></div>
-        </div>
-        <div class="phone rise rise-late">
-          <img data-pic="hero-phone" width="390" height="844" alt="The till on a phone, with three items in the cart, the total and the Complete Sale button." data-i18n-alt="alt2">
-        </div>
-      </div>
+      <p class="hero-actions">
+        <a class="btn btn-light" href="pricing.html" data-i18n="hero_cta">See plans and prices</a>
+        <a class="btn btn-outline" href="#try" data-i18n="g_try">Try it</a>
+      </p>
     </div>
   </section>
 
-  <section class="facts" aria-label="Facts">
-    <ul class="wrap facts-list">
-      <li><span class="ico" data-icon="devices"></span><span data-i18n="how4_t">Phone, tablet and computer</span></li>
-      <li><span class="ico" data-icon="globe"></span><span data-i18n="how3_t">English and Khmer</span></li>
-      <li><span class="ico" data-icon="install"></span><span data-i18n="fact_install">Installs as an app</span></li>
-      <li><span class="ico" data-icon="lock"></span><span data-i18n="how2_t">Your data is separate</span></li>
-    </ul>
-  </section>
-
-  <section class="section wrap" id="do" data-guide="g_do" aria-labelledby="h-do">
-    <h2 id="h-do" data-i18n="h_do">What you can do</h2>
-    <ul class="cards">
-      <li><span class="ico" data-icon="receipt"></span><h3 data-i18n="c1_t">Till and receipts</h3><p data-i18n="c1_d">Sell fast, then print or download the receipt.</p></li>
-      <li><span class="ico" data-icon="returns"></span><h3 data-i18n="c2_t">Sales and returns</h3><p data-i18n="c2_d">Every sale is recorded. Take returns and exchanges from the original receipt.</p></li>
-      <li><span class="ico" data-icon="shifts"></span><h3 data-i18n="c3_t">Shifts and cash</h3><p data-i18n="c3_d">Open and close each shift with the cash counted.</p></li>
-      <li><span class="ico" data-icon="products"></span><h3 data-i18n="c4_t">Products</h3><p data-i18n="c4_d">Your products, prices and categories in one list.</p></li>
-      <li><span class="ico" data-icon="stock"></span><h3 data-i18n="c5_t">Stock</h3><p data-i18n="c5_d">See what you have in stock. Add, remove or set it.</p></li>
-      <li><span class="ico" data-icon="expenses"></span><h3 data-i18n="c6_t">Expenses</h3><p data-i18n="c6_d">Write down what the shop spends.</p></li>
-      <li><span class="ico" data-icon="contacts"></span><h3 data-i18n="c7_t">Contacts</h3><p data-i18n="c7_d">Customers, suppliers and delivery people in one place.</p></li>
-      <li><span class="ico" data-icon="dashboard"></span><h3 data-i18n="c8_t">Dashboard</h3><p data-i18n="c8_d">Sales, top products and best hours at a glance.</p></li>
-    </ul>
-  </section>
-
-  <section class="section surface" id="screens" data-guide="g_screens" aria-labelledby="h-see">
-    <div class="wrap">
-      <h2 id="h-see" data-i18n="h_see">See it on screen</h2>
-      <p class="muted"><span data-i18n="shots_note">The pictures show sample data.</span> <span data-i18n="shots_hint">Tap a number on a picture to read about that detail.</span> <span data-en-screens data-i18n="shots_en_screens" hidden>The screens are in English.</span></p>
-      <div class="showcase" id="showcase"></div>
+  <section class="try" id="try" data-guide="g_try" aria-labelledby="h-try">
+    <h2 id="h-try" class="sr-only" data-i18n="g_try">Try it</h2>
+    <div class="wrap wide">
+      <div id="demo"></div>
     </div>
   </section>
 
-  <section class="section receipts-band" id="receipts" data-guide="g_receipts" aria-labelledby="h-receipts" hidden>
-    <div class="wrap">
-      <h2 id="h-receipts" data-i18n="h_receipts">Receipts in English and Khmer</h2>
-      <p class="muted" data-i18n="rc_lead">Print or save the receipt in English, Khmer or both.</p>
-      <div id="receipt-stage"></div>
-    </div>
+  <section class="section wrap reveal" id="shops" data-guide="g_shops" aria-labelledby="h-shops" hidden>
+    <h2 id="h-shops" data-i18n="h_shops">Shops running on Business OS</h2>
+    <p class="muted" data-i18n="shops_line">Open a shop's website.</p>
+    <ul class="shops-list" id="shops-list"></ul>
   </section>
 
-  <section class="section wrap" id="start" data-guide="g_start" aria-labelledby="h-how">
-    <h2 id="h-how" data-i18n="h_how">How it works for a new shop</h2>
-    <ol class="steps">
-      <li><span class="step-no" aria-hidden="true"></span><h3 data-i18n="how1_t">Set up for you</h3><p data-i18n="how1_d">We set up the system for your shop.</p></li>
-      <li><span class="step-no" aria-hidden="true"></span><h3 data-i18n="how2_t">Your data is separate</h3><p data-i18n="how2_d">Your shop data is kept apart from other shops.</p></li>
-      <li><span class="step-no" aria-hidden="true"></span><h3 data-i18n="how3_t">English and Khmer</h3><p data-i18n="how3_d">Staff can switch language at any time.</p></li>
-      <li><span class="step-no" aria-hidden="true"></span><h3 data-i18n="how4_t">Phone, tablet and computer</h3><p data-i18n="how4_d">Install it as an app on any of them.</p></li>
-    </ol>
-  </section>
-
-  <section class="section dark" id="safety" data-guide="h_safe" aria-labelledby="h-safe">
+  <section class="section dark reveal" id="safety" data-guide="h_safe" aria-labelledby="h-safe">
     <div class="wrap">
       <h2 id="h-safe" data-i18n="h_safe">Safety</h2>
       <ul class="safety" id="safety-list"></ul>
@@ -112,14 +78,14 @@
     </div>
   </section>
 
-  <section class="section wrap" id="plans" data-guide="h_plans" aria-labelledby="h-plans">
+  <section class="section wrap reveal" id="plans" data-guide="h_plans" aria-labelledby="h-plans">
     <h2 id="h-plans" data-i18n="h_plans">Plans</h2>
     <ul class="receipts" id="plan-row"></ul>
     <p data-plans-error class="muted"></p>
     <p class="center"><a class="btn" href="pricing.html" data-i18n="plans_link">Compare plans and prices</a></p>
   </section>
 
-  <section class="section wrap about" id="about" data-guide="g_about" aria-labelledby="h-about" hidden>
+  <section class="section wrap about reveal" id="about" data-guide="g_about" aria-labelledby="h-about" hidden>
     <h2 id="h-about"></h2>
     <div class="about-card" id="about-card"></div>
   </section>

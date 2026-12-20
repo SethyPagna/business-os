@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light">
 <title data-i18n="title_pricing">Business OS: Plans and prices</title>
+<script>document.documentElement.classList.add('js')</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Kantumruy+Pro:wght@400;500;600;700&amp;display=swap">
@@ -13,7 +14,6 @@
 </head>
 <body>
 <a class="skip" href="#main" data-i18n="skip">Skip to content</a>
-<div class="progress" aria-hidden="true"><span id="progress-bar"></span></div>
 <header class="top">
   <div class="wrap bar">
     <a class="brand" href="index.html"><span class="brand-mark" data-icon="mark"></span><span data-product-name>Business OS</span></a>
@@ -30,6 +30,11 @@
     </div>
   </div>
 </header>
+<div class="here" id="here">
+  <button type="button" class="here-pill" id="here-pill" aria-expanded="false" aria-controls="rail"><span class="here-dot" aria-hidden="true"></span><span class="here-text"></span><span data-icon="chevD"></span></button>
+  <div class="here-line" aria-hidden="true"><span id="progress-bar"></span></div>
+  <nav class="rail" id="rail" data-i18n-aria="guide_label" aria-label="On this page"><ul class="rail-list"></ul></nav>
+</div>
 
 <main id="main">
   <section class="page-head">
@@ -45,12 +50,12 @@
     <p data-plans-error class="muted"></p>
   </section>
 
-  <section class="section wrap" id="every" data-guide="p_every" aria-labelledby="h-every">
+  <section class="section wrap reveal" id="every" data-guide="p_every" aria-labelledby="h-every">
     <h2 id="h-every" data-i18n="p_every">In every plan</h2>
     <ul class="every" id="every-list"></ul>
   </section>
 
-  <section class="section wrap" id="compare" data-guide="p_compare" aria-labelledby="h-compare">
+  <section class="section wrap reveal" id="compare" data-guide="p_compare" aria-labelledby="h-compare">
     <h2 id="h-compare" data-i18n="p_compare">Compare plans</h2>
     <p class="muted" id="planned-note" data-i18n="p_planned_note" hidden>Features marked Coming are not available yet.</p>
     <div class="table-scroll">

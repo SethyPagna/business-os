@@ -1,0 +1,537 @@
+'use strict'
+
+;(function (root) {
+  const { h, ic, art, seg, reduced } = root.BOSUI
+  const core = root.BOSCore
+  const screens = root.BOSScreens
+
+  const AREAS = [
+    { id: 'till', icon: 'pos', acts: ['find', 'qty', 'customer', 'discount', 'complete'] },
+    { id: 'receipts', icon: 'receipt', acts: ['lang', 'size', 'print'] },
+    { id: 'count', icon: 'clip', pro: true, acts: ['type', 'match', 'submit', 'waiting'] },
+    { id: 'reports', icon: 'cash', acts: ['range', 'overview', 'receipts', 'methods'] },
+    { id: 'customers', icon: 'users', acts: ['search', 'open', 'add'] }
+  ]
+  const NAV = [['dashboard', 'dash', null], ['pos', 'pos', 'till'], ['products', 'box', null], ['inventory', 'clip', 'count'], ['sales', 'cash', 'reports'], ['contacts', 'users', 'customers'], ['receipt_settings', 'receipt', 'receipts'], ['library', 'folder', null]]
+  const PHONE_TITLE = { till: 'pos', receipts: 'receipt', count: 'inventory', reports: 'reports', customers: 'contacts' }
+  const DESIGN_W = 780
+
+  const mount = document.getElementById('demo')
+  if (!mount) return
+
+  const state = {
+    lang: document.documentElement.lang === 'km' ? 'km' : 'en',
+    area: 'till',
+    device: window.matchMedia('(max-width: 767px)').matches ? 'phone' : 'computer',
+    hints: false,
+    till: { cart: [], customer: null, discount: { type: 'pct', value: '' }, phoneTab: 'products', search: '', custOpen: false },
+    receipt: { id: null, lang: 'en', size: 'full' },
+    count: { tab: 'all', entries: {}, waiting: {}, q: '', pop: null },
+    reports: { range: 'today', view: 'overview' },
+    customers: { q: '', open: null },
+    shown: {},
+    sales: [],
+    added: []
+  }
+
+  let data = null
+  let today = null
+  let current = null
+  let stage = null
+  let token = 0
+  let toastTimer = 0
+  let hintEl = null
+  let locked = 0
+  let opener = null
+
+  const lang = () => (document.documentElement.lang === 'km' ? 'km' : 'en')
+  const raw = (key, l) => { const s = data.strings[key]; if (!s) throw new Error('demo string ' + key); return s[l || lang()] }
+  const T = (key, vars) => {
+    let text = raw(key)
+    if (vars) Object.keys(vars).forEach((k) => { text = text.replace('{' + k + '}', vars[k]) })
+    return text
+  }
+  const sleep = (ms) => new Promise((resolve, reject) => {
+    const mine = token
+    window.setTimeout(() => (mine === token ? resolve() : reject(new Error('cancel'))), reduced() ? 0 : ms)
+  })
+
+  const allSales = () => state.sales
+  const customersAll = () => state.added.concat(data.customers)
+  const customerById = (id) => customersAll().find((c) => c.id === id)
+  const stockOf = (pid) => core.stockNow(data.products.find((p) => p.id === pid), state.sales)
+
+  const el = {}
+
+  const sprite = () => {
+    const defs = data.products.map((p) => '<linearGradient id="g-' + p.id + '" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="' + p.art.bg[0] + '"/><stop offset="1" stop-color="' + p.art.bg[1] + '"/></linearGradient>').join('')
+    const symbols = data.products.map((p) => '<symbol id="art-' + p.id + '" viewBox="0 0 600 600"><rect width="600" height="600" fill="url(#g-' + p.id + ')"/><ellipse cx="300" cy="500" rx="170" ry="22" fill="#000" opacity="0.12"/>' + p.art.body + '</symbol>').join('')
+    const holder = document.createElement('div')
+    holder.innerHTML = '<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>' + defs + '</defs>' + symbols + '</svg>'
+    document.body.prepend(holder.firstChild)
+  }
+
+  const ringTo = (target) => {
+    const sr = el.screen.getBoundingClientRect()
+    const r = target.getBoundingClientRect()
+    const ring = el.ring
+    ring.style.left = (r.left - sr.left - 5) + 'px'
+    ring.style.top = (r.top - sr.top - 5) + 'px'
+    ring.style.width = (r.width + 10) + 'px'
+    ring.style.height = (r.height + 10) + 'px'
+    ring.classList.add('on')
+  }
+  const ringOff = () => { if (el.ring) el.ring.classList.remove('on') }
+
+  const toast = (key) => {
+    el.toast.textContent = T(key === 'demo' ? 'toast_demo' : key)
+    el.toast.classList.add('on')
+    window.clearTimeout(toastTimer)
+    toastTimer = window.setTimeout(() => el.toast.classList.remove('on'), 2200)
+  }
+
+  const closeModal = () => {
+    const m = el.screen.querySelector('.modal-back')
+    if (m) m.remove()
+    if (opener && document.contains(opener)) opener.focus()
+    opener = null
+  }
+  const modal = (spec) => {
+    closeModal()
+    opener = document.activeElement
+    const title = h('h4', { id: 'demo-modal-title' }, spec.title)
+    const box = h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'demo-modal-title' }, title, spec.body,
+      h('div', { class: 'modal-actions' }, spec.actions.map((a) => h('button', { type: 'button', class: a.primary ? 'btn-blue' : 'btn-line', data: { act: a.act }, on: { click: () => { const res = a.run ? a.run() : undefined; if (res === false) return; closeModal() } } }, a.label))))
+    const back = h('div', { class: 'modal-back', on: { pointerdown: (e) => { if (e.target === back) closeModal() } } }, box)
+    back.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.stopPropagation(); closeModal(); return }
+      if (e.key !== 'Tab') return
+      const f = Array.from(box.querySelectorAll('button, input, select')).filter((n) => !n.disabled && !n.hidden)
+      if (!f.length) return
+      const first = f[0]
+      const last = f[f.length - 1]
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
+    })
+    el.screen.append(back)
+    ;(spec.focus || box.querySelector('button.btn-blue') || box.querySelector('button')).focus()
+  }
+
+  const fly = (from, pid, target) => {
+    if (reduced() || !from || !target) return
+    const a = from.getBoundingClientRect()
+    const b = target.getBoundingClientRect()
+    if (!a.width || !b.width) return
+    const dot = h('div', { class: 'fly', 'aria-hidden': 'true' }, art(pid))
+    document.body.append(dot)
+    const x0 = a.left + a.width / 2 - 22
+    const y0 = a.top + a.height / 2 - 22
+    const x1 = b.left + b.width / 2 - 22
+    const y1 = b.top + b.height / 2 - 22
+    const anim = dot.animate([{ transform: 'translate(' + x0 + 'px,' + y0 + 'px) scale(1)', opacity: 1 }, { transform: 'translate(' + x1 + 'px,' + y1 + 'px) scale(0.35)', opacity: 0.5 }], { duration: 460, easing: 'cubic-bezier(.4,0,.2,1)' })
+    anim.onfinish = () => { dot.remove(); if (current && current.bump) current.bump() }
+  }
+
+  const complete = () => {
+    const st = state.till
+    if (!st.cart.length) { toast('add_first'); return }
+    const now = Date.now()
+    const pp = core.phnomPenh(now)
+    const time = core.pad(pp.getUTCHours()) + ':' + core.pad(pp.getUTCMinutes()) + ':' + core.pad(pp.getUTCSeconds())
+    const t = core.cartTotals(st.cart, st.discount, data.products)
+    const sale = {
+      id: 'new' + state.sales.length, ago: 0, ymd: core.ymdOf(pp), time, receipt: core.receiptNo(now, state.sales.map((s) => s.receipt)),
+      cust: st.customer, lines: st.cart.map((l) => [l.pid, l.qty]), disc: t.off ? { type: st.discount.type, value: st.discount.value } : null,
+      method: 'cash', status: 'completed', gross: t.gross, off: t.off, total: t.total, own: true
+    }
+    state.sales.push(sale)
+    st.cart = []
+    st.discount = { type: 'pct', value: '' }
+    st.customer = null
+    st.custOpen = false
+    state.receipt.id = sale.receipt
+    go('receipts', { keepPlay: true })
+  }
+
+  const addCustomer = (name, phone) => {
+    const n = data.customers.length + state.added.length + 1
+    const c = { id: 'x' + n, name, member: 'BO-' + String(n).padStart(4, '0'), phone: phone || '\u2013', points: 0 }
+    state.added.unshift(c)
+    return c
+  }
+
+  const makeCtx = () => ({
+    S: state, data, core, T, raw, phone: state.device === 'phone', lang: lang(), today,
+    stock: stockOf, toast, go: (a) => go(a), changed, complete, modal, closeModal, fly, addCustomer,
+    customers: customersAll, customer: customerById, sales: allSales
+  })
+
+  const sidebar = (ctx) => {
+    const other = () => { const b = document.querySelector('.langs button[aria-pressed="false"]'); if (b) b.click() }
+    return h('nav', { class: 'app-side', 'aria-label': T('menu') },
+      h('div', { class: 'side-top' },
+        h('span', { class: 'avatar' }, 'BU'),
+        h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('bell'), on: { click: () => toast('demo') } }, ic('bell')),
+        h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('dark'), on: { click: () => toast('demo') } }, ic('moon')),
+        h('button', { type: 'button', class: 'ibtn flat globe', 'aria-label': T('language'), on: { click: other } }, ic('globe'), h('b', null, lang() === 'km' ? 'KM' : 'EN'))),
+      h('ul', { class: 'side-list' }, NAV.map(([label, icon, area]) => h('li', null, h('button', { type: 'button', class: 'side-item', 'aria-current': area && area === state.area ? 'page' : null, data: { go: area }, on: { click: () => (area ? (area !== state.area ? go(area) : null) : toast('demo')) } }, ic(icon), h('span', null, T(label)))))),
+      h('div', { class: 'side-user' }, h('span', { class: 'avatar sm' }, 'D'), h('span', null, h('strong', null, data.cashier), h('small', null, T('admin')))))
+  }
+
+  const phoneHeader = () => h('header', { class: 'ph-top' },
+    h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('back'), on: { click: () => (state.area !== 'till' ? go('till') : toast('demo')) } }, ic('chevL')),
+    h('strong', { class: 'ph-title' }, T(PHONE_TITLE[state.area])),
+    h('span', { class: 'grow' }),
+    h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('bell'), on: { click: () => toast('demo') } }, ic('bell')),
+    h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('dark'), on: { click: () => toast('demo') } }, ic('moon')),
+    h('button', { type: 'button', class: 'ibtn flat globe', 'aria-label': T('language'), on: { click: () => { const b = document.querySelector('.langs button[aria-pressed="false"]'); if (b) b.click() } } }, ic('globe'), h('b', null, lang() === 'km' ? 'KM' : 'EN')),
+    h('span', { class: 'avatar sm' }, 'D'))
+
+  const fit = () => {
+    const holder = el.holder
+    holder.style.cssText = ''
+    if (state.device !== 'computer') return
+    const w = el.device.clientWidth
+    if (w >= DESIGN_W || !w) return
+    const s = w / DESIGN_W
+    holder.style.width = DESIGN_W + 'px'
+    holder.style.height = (el.screen.clientHeight / s) + 'px'
+    holder.style.transform = 'scale(' + s + ')'
+    holder.style.transformOrigin = '0 0'
+  }
+
+  const render = () => {
+    closeModal()
+    el.holder.replaceChildren()
+    const ctx = makeCtx()
+    const app = h('div', { class: 'app ' + (ctx.phone ? 'app-phone' : 'app-desk'), lang: lang() })
+    const body = h('div', { class: ctx.phone ? 'ph-body' : 'app-main' })
+    if (ctx.phone) app.append(phoneHeader(), body)
+    else app.append(sidebar(ctx), body)
+    el.holder.append(app)
+    current = screens[state.area](ctx, body)
+    fit()
+    afterPaint()
+  }
+
+  const changed = () => {
+    if (!current) return
+    current.refresh()
+    afterPaint()
+  }
+
+  const afterPaint = () => {
+    const side = el.holder.querySelector('.app-side')
+    if (side) side.querySelectorAll('.side-item').forEach((b) => { if (b.dataset.go) b.setAttribute('aria-current', b.dataset.go === state.area ? 'page' : 'false'); else b.removeAttribute('aria-current') })
+    hideBubble()
+    paintMarks()
+  }
+
+  const go = (area, opts) => {
+    if (!opts || !opts.keepPlay) cancelPlay()
+    const same = area === state.area
+    state.area = area
+    paintAreas()
+    if (same) { render(); return Promise.resolve() }
+    el.holder.classList.add('leaving')
+    return new Promise((resolve) => {
+      window.setTimeout(() => {
+        render()
+        el.holder.classList.remove('leaving')
+        window.dispatchEvent(new CustomEvent('bos-area', { detail: { id: area } }))
+        resolve()
+      }, reduced() ? 0 : 110)
+    })
+  }
+
+  const bubbleFor = (target) => {
+    if (!target || !target.dataset.hint) return
+    hintEl = target
+    const b = el.bubble
+    b.firstChild.textContent = T(target.dataset.hint)
+    b.hidden = false
+    const sr = el.screen.getBoundingClientRect()
+    const r = target.getBoundingClientRect()
+    b.style.left = '0px'
+    b.style.top = '0px'
+    const bw = b.offsetWidth
+    const bh = b.offsetHeight
+    const cx = r.left + r.width / 2 - sr.left
+    let left = Math.min(Math.max(6, cx - bw / 2), sr.width - bw - 6)
+    let top = r.top - sr.top - bh - 10
+    let below = false
+    if (top < 6) { top = r.bottom - sr.top + 10; below = true }
+    b.style.left = left + 'px'
+    b.style.top = top + 'px'
+    b.classList.toggle('below', below)
+    b.style.setProperty('--ax', Math.min(Math.max(14, cx - left), bw - 14) + 'px')
+    target.setAttribute('aria-describedby', 'demo-bubble')
+  }
+  const hideBubble = () => {
+    if (!el.bubble) return
+    el.bubble.hidden = true
+    if (hintEl) hintEl.removeAttribute('aria-describedby')
+    hintEl = null
+  }
+
+  const paintMarks = () => {
+    el.marks.replaceChildren()
+    if (!state.hints) return
+    const sr = el.screen.getBoundingClientRect()
+    el.screen.querySelectorAll('.app [data-hint]').forEach((t) => {
+      const r = t.getBoundingClientRect()
+      if (!r.width || !r.height || r.bottom < sr.top || r.top > sr.bottom || r.right < sr.left || r.left > sr.right) return
+      const m = h('button', { type: 'button', class: 'mark', 'aria-label': T(t.dataset.hint), on: { click: (e) => { e.stopPropagation(); if (hintEl === t) hideBubble(); else bubbleFor(t) } } }, '?')
+      m.style.left = Math.min(r.right - sr.left - 10, sr.width - 24) + 'px'
+      m.style.top = Math.max(r.top - sr.top - 10, 2) + 'px'
+      el.marks.append(m)
+    })
+  }
+
+  const reveal = (target) => {
+    let a = target.parentElement
+    while (a && a !== el.screen) {
+      const cs = getComputedStyle(a)
+      if (/(auto|scroll)/.test(cs.overflowY) && a.scrollHeight > a.clientHeight + 1) {
+        const ar = a.getBoundingClientRect()
+        const tr = target.getBoundingClientRect()
+        if (tr.top < ar.top || tr.bottom > ar.bottom) a.scrollTo({ top: a.scrollTop + tr.top - ar.top - ar.height / 3, behavior: reduced() ? 'auto' : 'smooth' })
+      }
+      if (/(auto|scroll)/.test(cs.overflowX) && a.scrollWidth > a.clientWidth + 1) {
+        const ar = a.getBoundingClientRect()
+        const tr = target.getBoundingClientRect()
+        if (tr.left < ar.left || tr.right > ar.right) a.scrollTo({ left: a.scrollLeft + tr.left - ar.left - 20, behavior: reduced() ? 'auto' : 'smooth' })
+      }
+      a = a.parentElement
+    }
+  }
+
+  const cancelPlay = () => {
+    token += 1
+    ringOff()
+    el.areas.querySelectorAll('.act.playing').forEach((b) => b.classList.remove('playing'))
+  }
+
+  const ops = {
+    go: async (a) => { if (state.area !== a) { await go(a, { keepPlay: true }); await sleep(250) } },
+    wait: (ms) => sleep(ms),
+    find: async (sel) => {
+      for (let i = 0; i < 6; i += 1) {
+        const n = el.screen.querySelector(sel)
+        if (n && !n.closest('[hidden]')) return n
+        await sleep(60)
+      }
+      throw new Error('missing ' + sel)
+    },
+    tab: async (name) => {
+      if (state.device !== 'phone' || state.area !== 'till' || state.till.phoneTab === name) return
+      await ops.tap('[data-act=tab-' + name + ']')
+    },
+    tap: async (sel) => {
+      const n = await ops.find(sel)
+      reveal(n)
+      await sleep(120)
+      ringTo(n)
+      await sleep(520)
+      n.click()
+      await sleep(320)
+    },
+    type: async (sel, text) => {
+      const n = await ops.find(sel)
+      reveal(n)
+      ringTo(n)
+      await sleep(420)
+      n.focus()
+      n.value = ''
+      n.dispatchEvent(new Event('input', { bubbles: true }))
+      for (const ch of text) {
+        n.value += ch
+        n.dispatchEvent(new Event('input', { bubbles: true }))
+        await sleep(100)
+      }
+      await sleep(260)
+    },
+    clear: async (sel) => {
+      const n = await ops.find(sel)
+      if (!n.value) return
+      n.value = ''
+      n.dispatchEvent(new Event('input', { bubbles: true }))
+      await sleep(180)
+    },
+    inCart: (pid) => state.till.cart.some((l) => l.pid === pid),
+    counted: () => Object.keys(state.count.entries).length
+  }
+
+  const fillCart = async () => {
+    await ops.tab('products')
+    for (const pid of ['rose-serum', 'mint-balm', 'oat-soap']) if (!ops.inCart(pid)) await ops.tap('[data-act=tile-' + pid + ']')
+  }
+  const fillCount = async () => {
+    await ops.tap('[data-act=ctab-all]')
+    if (!state.count.entries['herbal-shampoo']) { await ops.type('[data-act=cnt-herbal-shampoo]', '16') }
+    if (!state.count.entries['clay-mask']) { await ops.type('[data-act=cnt-clay-mask]', '498') }
+  }
+
+  const PLAYS = {
+    till_find: async () => { await ops.go('till'); await ops.tab('products'); await ops.type('[data-act=search]', 'rose'); await ops.tap('[data-act=tile-rose-serum]'); await ops.clear('[data-act=search]'); await ops.tap('[data-act=tile-mint-balm]') },
+    till_qty: async () => { await ops.go('till'); await ops.tab('products'); if (!ops.inCart('rose-serum')) await ops.tap('[data-act=tile-rose-serum]'); await ops.tab('cart'); await ops.tap('[data-act=qty-plus-rose-serum]'); await ops.tap('[data-act=qty-plus-rose-serum]'); await ops.tap('[data-act=qty-minus-rose-serum]') },
+    till_customer: async () => { await ops.go('till'); await ops.tab('cart'); await ops.tap('[data-act=customer-open]'); await ops.tap('[data-act=cust-c1]') },
+    till_discount: async () => { await ops.go('till'); await fillCart(); await ops.tab('cart'); await ops.tap('[data-act=disc-pct]'); await ops.type('[data-act=disc-input]', '10') },
+    till_complete: async () => { await ops.go('till'); await fillCart(); await ops.tab('cart'); if (!state.till.customer) { await ops.tap('[data-act=customer-open]'); await ops.tap('[data-act=cust-c1]') } await ops.tap('[data-act=complete]'); await sleep(500) },
+    receipts_lang: async () => { await ops.go('receipts'); await ops.tap('[data-act=rc-km]'); await sleep(500); await ops.tap('[data-act=rc-both]'); await sleep(500); await ops.tap('[data-act=rc-en]') },
+    receipts_size: async () => { await ops.go('receipts'); await ops.tap('[data-act=rc-compact]') },
+    receipts_print: async () => { await ops.go('receipts'); await ops.tap('[data-act=rc-print]') },
+    count_type: async () => { await ops.go('count'); await fillCount() },
+    count_match: async () => { await ops.go('count'); await ops.tap('[data-act=ctab-all]'); await ops.tap('[data-act=st-oat-soap]'); await ops.tap('[data-act=match-oat-soap]') },
+    count_submit: async () => { await ops.go('count'); if (!ops.counted()) await fillCount(); await ops.tap('[data-act=submit]'); await ops.tap('[data-act=review-submit]') },
+    count_waiting: async () => { await ops.go('count'); if (!Object.keys(state.count.waiting).length) { if (!ops.counted()) await fillCount(); await ops.tap('[data-act=submit]'); await ops.tap('[data-act=review-submit]') } await ops.tap('[data-act=ctab-wait]') },
+    reports_range: async () => { await ops.go('reports'); await ops.tap('[data-act=range-week]'); await sleep(400); await ops.tap('[data-act=range-month30]') },
+    reports_overview: async () => { await ops.go('reports'); await ops.tap('[data-act=range-today]'); await ops.tap('[data-act=view-overview]') },
+    reports_receipts: async () => { await ops.go('reports'); await ops.tap('[data-act=view-receipts]') },
+    reports_methods: async () => { await ops.go('reports'); await ops.tap('[data-act=view-methods]') },
+    customers_search: async () => { await ops.go('customers'); await ops.type('[data-act=cu-search]', 'sre') },
+    customers_open: async () => { await ops.go('customers'); await ops.clear('[data-act=cu-search]'); await ops.tap('[data-act=cu-c1]') },
+    customers_add: async () => { await ops.go('customers'); await ops.tap('[data-act=add-customer]'); await ops.type('[data-act=add-name]', 'Kunthea Pich'); await ops.tap('[data-act=add-save]') }
+  }
+
+  const ensureStageVisible = () => {
+    const r = el.stageBox.getBoundingClientRect()
+    const top = window.matchMedia('(min-width: 768px)').matches ? 76 : 56
+    if (r.top < top - 4 || r.bottom > window.innerHeight + 4) {
+      el.stageBox.scrollIntoView({ block: 'start', behavior: reduced() ? 'auto' : 'smooth' })
+      return sleep(reduced() ? 0 : 500)
+    }
+    return Promise.resolve()
+  }
+
+  const play = async (area, act, button) => {
+    cancelPlay()
+    const mine = token
+    button.classList.add('playing')
+    try {
+      if (state.area !== area) { await go(area, { keepPlay: true }); }
+      await ensureStageVisible()
+      await PLAYS[area + '_' + act]()
+    } catch (e) {
+      if (e && e.message !== 'cancel') console.warn(e.message)
+    } finally {
+      if (mine === token) { ringOff(); button.classList.remove('playing') }
+    }
+  }
+
+  const paintAreas = () => {
+    el.chips.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.area === state.area)))
+    el.areas.querySelectorAll('.area').forEach((s) => {
+      const on = s.dataset.area === state.area
+      s.classList.toggle('on', on)
+      s.querySelector('.area-head').setAttribute('aria-pressed', String(on))
+    })
+  }
+
+  const buildAreas = () => {
+    el.chips.replaceChildren(...AREAS.map((a) => h('button', { type: 'button', 'aria-pressed': 'false', data: { area: a.id }, on: { click: () => select(a.id, { scroll: false }) } }, ic(a.icon), h('span', null, T('a_' + a.id)))))
+    el.areas.replaceChildren(...AREAS.map((a) => h('section', { class: 'area', data: { area: a.id }, 'aria-labelledby': 'area-h-' + a.id },
+      h('h3', { id: 'area-h-' + a.id }, h('button', { type: 'button', class: 'area-head', 'aria-pressed': 'false', on: { click: () => select(a.id, { scroll: true }) } }, h('span', { class: 'ai' }, ic(a.icon)), T('a_' + a.id))),
+      h('p', { class: 'area-line' }, T('l_' + a.id), a.pro ? h('span', { class: 'pill' }, T('from_pro')) : null),
+      h('ul', { class: 'acts' }, a.acts.map((act) => h('li', null, h('button', { type: 'button', class: 'act', data: { play: a.id + '_' + act }, on: { click: (e) => play(a.id, act, e.currentTarget) } }, h('span', { class: 'pl' }, ic('play')), h('span', null, T('p_' + a.id + '_' + act)))))))))
+    paintAreas()
+    watchAreas()
+  }
+
+  let observer = null
+  const watchAreas = () => {
+    if (observer) observer.disconnect()
+    if (!('IntersectionObserver' in window)) return
+    observer = new IntersectionObserver((entries) => {
+      if (!window.matchMedia('(min-width: 1100px)').matches || Date.now() < locked) return
+      entries.forEach((e) => { if (e.isIntersecting && e.target.dataset.area !== state.area) go(e.target.dataset.area) })
+    }, { rootMargin: '-42% 0px -42% 0px' })
+    el.areas.querySelectorAll('.area').forEach((s) => observer.observe(s))
+  }
+
+  const select = (area, opts) => {
+    if (opts && opts.scroll && window.matchMedia('(min-width: 1100px)').matches) {
+      locked = Date.now() + 900
+      const s = el.areas.querySelector('.area[data-area="' + area + '"]')
+      if (s) s.scrollIntoView({ block: 'center', behavior: reduced() ? 'auto' : 'smooth' })
+    }
+    if (area !== state.area) return go(area)
+    return Promise.resolve()
+  }
+
+  const buildStage = () => {
+    const devices = seg([['computer', T('view_computer'), 'dev-computer'], ['phone', T('view_phone'), 'dev-phone']], state.device, (v) => { state.device = v; paintDevice(); render() }, T('view_label'), 'devices')
+    el.devices = devices
+    el.holder = h('div', { class: 'holder' })
+    el.ring = h('div', { class: 'ring', 'aria-hidden': 'true' })
+    el.bubble = h('div', { class: 'bubble', id: 'demo-bubble', role: 'tooltip', hidden: true }, h('span'), h('i'))
+    el.marks = h('div', { class: 'marks' })
+    el.toast = h('div', { class: 'toast', role: 'status', 'aria-live': 'polite' })
+    el.layer = h('div', { class: 'layer' }, el.ring, el.marks, el.bubble)
+    el.screen = h('div', { class: 'screen' }, el.holder, el.layer, el.toast)
+    const bar = state.device === 'computer' ? h('div', { class: 'frame-bar', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')) : h('div', { class: 'notch', 'aria-hidden': 'true' })
+    el.deviceTop = bar
+    el.device = h('div', { class: 'device' }, bar, el.screen)
+    el.hintBtn = h('button', { type: 'button', class: 'hint-toggle', 'aria-pressed': 'false', 'aria-label': T('hints_toggle'), data: { act: 'hints' }, on: { click: () => { state.hints = !state.hints; el.hintBtn.setAttribute('aria-pressed', String(state.hints)); hideBubble(); paintMarks() } } }, ic('help'), h('span', null, T('hints')))
+    el.stageBox = h('div', { class: 'stage', 'data-device': state.device },
+      h('div', { class: 'stage-bar' }, h('span', { class: 'demo-tag' }, h('i', { 'aria-hidden': 'true' }), T('demo_tag')), h('span', { class: 'grow' }), el.hintBtn, devices),
+      el.device)
+
+    el.screen.addEventListener('pointerover', (e) => { if (e.pointerType === 'mouse') { const t = e.target.closest ? e.target.closest('[data-hint]') : null; if (t && t !== hintEl) bubbleFor(t) } })
+    el.screen.addEventListener('pointerout', (e) => { if (e.pointerType === 'mouse' && hintEl && !(e.relatedTarget && hintEl.contains(e.relatedTarget))) hideBubble() })
+    el.screen.addEventListener('focusin', (e) => { const t = e.target.closest ? e.target.closest('[data-hint]') : null; if (t && t.matches(':focus-visible')) bubbleFor(t) })
+    el.screen.addEventListener('focusout', () => hideBubble())
+    el.screen.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideBubble() })
+    el.screen.addEventListener('pointerdown', () => { cancelPlay(); if (state.hints) hideBubble() }, true)
+    el.screen.addEventListener('keydown', () => cancelPlay(), true)
+    el.screen.addEventListener('scroll', () => { hideBubble(); paintMarks() }, true)
+    window.addEventListener('resize', () => { fit(); paintMarks() })
+    if ('ResizeObserver' in window) new ResizeObserver(() => { fit(); paintMarks() }).observe(el.device)
+  }
+
+  const paintDevice = () => {
+    el.stageBox.dataset.device = state.device
+    el.devices.paint(state.device)
+    const bar = state.device === 'computer' ? h('div', { class: 'frame-bar', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')) : h('div', { class: 'notch', 'aria-hidden': 'true' })
+    el.deviceTop.replaceWith(bar)
+    el.deviceTop = bar
+  }
+
+  const retext = () => {
+    el.chips.setAttribute('aria-label', T('areas_label'))
+    el.areas.setAttribute('aria-label', T('areas_label'))
+    el.stageBox.querySelector('.demo-tag').lastChild.textContent = T('demo_tag')
+    el.hintBtn.setAttribute('aria-label', T('hints_toggle'))
+    el.hintBtn.lastChild.textContent = T('hints')
+    el.devices.setAttribute('aria-label', T('view_label'))
+    el.devices.querySelectorAll('button')[0].textContent = T('view_computer')
+    el.devices.querySelectorAll('button')[1].textContent = T('view_phone')
+    buildAreas()
+    render()
+  }
+
+  const init = () => {
+    sprite()
+    today = core.ymdOf(core.phnomPenh(Date.now()))
+    state.sales = core.buildSales(data, today)
+    state.receipt.id = state.sales.filter((s) => s.ago === 0).sort((a, b) => (a.time < b.time ? -1 : 1))[0].receipt
+    el.chips = h('div', { class: 'chips', role: 'group', 'aria-label': T('areas_label') })
+    el.areas = h('div', { class: 'areas', role: 'group', 'aria-label': T('areas_label') })
+    buildStage()
+    mount.append(h('div', { class: 'try-grid' }, el.chips, h('div', { class: 'stage-col' }, h('div', { class: 'stage-sticky' }, el.stageBox)), el.areas))
+    buildAreas()
+    paintDevice()
+    render()
+    window.addEventListener('bos-lang', retext)
+    window.BOSDemo = {
+      areas: AREAS.map((a) => ({ id: a.id, label: () => T('a_' + a.id) })),
+      select: (id) => select(id, { scroll: true }),
+      current: () => state.area
+    }
+    window.dispatchEvent(new CustomEvent('bos-ready'))
+  }
+
+  fetch('demo-data.json')
+    .then((r) => { if (!r.ok) throw new Error('demo'); return r.json() })
+    .then((d) => { data = d; init() })
+    .catch(() => { mount.textContent = '' })
+})(window)

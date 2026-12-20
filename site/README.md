@@ -1,11 +1,13 @@
 # Product pages (draft)
 
-Two static pages that describe the product to shop owners, in English and Khmer: `index.html` (introduction) and `pricing.html` (plans and prices).
-There is no build step, no framework and no network request except reading `plans.json` from the same folder.
+Three static pages that describe the product to shop owners, in English and Khmer: `index.html` (introduction with a live demo), `pricing.html` (plans and prices) and `security.html`.
+There is no build step, no framework and no network request except reading local `.json` files from the same folder.
 
-- `plans.json` is the single source for the product name, tagline, contact, plans, prices and the feature table. Page wording is in `site.js` (`STRINGS`).
+- `plans.json` is the single source for the product name, tagline, contact, plans, prices, the feature table, the shops list and the about slot. Page wording is in `site.js` (`STRINGS`).
+- The demo is `demo.js` (stage, play engine, hints), `demo-core.js` (money and report maths), `demo-ui.js` (small helpers), `demo-sell.js` (till, receipts), `demo-manage.js` (count, reports, customers), `demo.css` and `demo-data.json` (sample products, customers, sales and every demo label with its source). It shows made-up data only and saves nothing.
 - To set a price: edit `price_month`, `price_year` or `setup_fee` of a plan in `plans.json` (a positive number, in `currency`). While all are `null` the page shows "Ask for price".
 - To show contact buttons: fill `contact.telegram` (a full link), `contact.phone` or `contact.email`. While all are `null` the contact section stays hidden.
+- To list a shop that runs on the system: add `{ "name": {en, km}, "what": {en, km}, "url": "https://...", "picture": null }` to `shops` (a picture is a file name in `img/`). While the list is empty the section and its entry in the side rail do not appear. The link opens in a new tab.
 - To hide features that are not built yet: set `show_planned` to `false`.
-- Preview: serve this folder with any static server (the pages read `plans.json`, so opening the file directly will not work), any web server pointed at `site/`.
+- Preview: serve this folder with any static server (the pages read local `.json` files, so opening the file directly will not work).
 - Check: `node site/tests/site.test.cjs` (plain Node, no install). Exit code 1 means a check failed.

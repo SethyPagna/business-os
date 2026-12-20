@@ -1,0 +1,103 @@
+'use strict'
+
+;(function (root) {
+  const RATE = 4000
+  const METHODS = ['cash', 'card', 'khqr']
+  const RANGES = ['today', 'yesterday', 'week', 'month30', 'month']
+
+  const pad = (n) => String(n).padStart(2, '0')
+  const group = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+  const usd = (c) => (c < 0 ? '-$' : '$') + (Math.abs(c) / 100).toFixed(2)
+  const riel = (c) => group(Math.round(Math.abs(c) * RATE / 100)) + '\u17DB'
+  const toCents = (v) => {
+    const n = Number(String(v == null ? '' : v).replace(',', '.').trim())
+    return Number.isFinite(n) && n > 0 ? Math.round(n * 100) : 0
+  }
+
+  const ymdOf = (date) => ({ y: date.getUTCFullYear(), m: date.getUTCMonth() + 1, d: date.getUTCDate() })
+  const addDays = (ymd, n) => ymdOf(new Date(Date.UTC(ymd.y, ymd.m - 1, ymd.d) + n * 86400000))
+  const phnomPenh = (ms) => new Date(ms + 7 * 3600 * 1000)
+  const fmtDate = (ymd) => pad(ymd.d) + '/' + pad(ymd.m) + '/' + ymd.y
+  const stamp = (ymd, time) => ymd.y + pad(ymd.m) + pad(ymd.d) + '-' + time.replace(/:/g, '')
+
+  const priceOf = (products, pid) => cents(products.find((p) => p.id === pid).price)
+  const cents = (v) => Math.round(v * 100)
+
+  const discountCents = (gross, disc) => {
+    if (!disc || !disc.value) return 0
+    const v = toCents(disc.value)
+    const raw = disc.type === 'pct' ? Math.round(gross * Math.min(Number(String(disc.value).replace(',', '.')) || 0, 100) / 100) : v
+    return Math.max(0, Math.min(gross, raw))
+  }
+
+  const cartTotals = (lines, disc, products) => {
+    const gross = lines.reduce((s, l) => s + l.qty * priceOf(products, l.pid), 0)
+    const off = discountCents(gross, disc)
+    return { gross, off, total: gross - off, qty: lines.reduce((s, l) => s + l.qty, 0) }
+  }
+
+  const saleTotals = (sale, products) => {
+    const gross = sale.lines.reduce((s, l) => s + l[1] * priceOf(products, l[0]), 0)
+    const off = discountCents(gross, sale.disc)
+    return { gross, off, total: gross - off }
+  }
+
+  const buildSales = (data, today) => data.sales.map((s, i) => {
+    const ymd = addDays(today, -s.ago)
+    const time = s.time + ':' + pad(7 + ((i * 11) % 50))
+    const totals = saleTotals({ lines: s.lines, disc: s.disc }, data.products)
+    return Object.assign({}, s, { ymd, time, receipt: stamp(ymd, time), gross: totals.gross, off: totals.off, total: totals.total, own: false })
+  })
+
+  const rangeOf = (range, today) => {
+    if (range === 'today') return [0, 0]
+    if (range === 'yesterday') return [1, 1]
+    if (range === 'week') return [0, 6]
+    if (range === 'month30') return [0, 29]
+    return [0, today.d - 1]
+  }
+
+  const hourOf = (time) => Number(time.slice(0, 2))
+
+  const report = (sales, range, today) => {
+    const [from, to] = rangeOf(range, today)
+    const rows = sales.filter((s) => s.ago >= from && s.ago <= to)
+      .sort((a, b) => (a.ago - b.ago) || (a.time < b.time ? 1 : -1))
+    const sum = (f) => rows.reduce((t, s) => t + f(s), 0)
+    const totalSales = sum((s) => s.gross)
+    const store = sum((s) => s.off)
+    const net = totalSales - store
+    const unpaid = sum((s) => (s.status === 'notpaid' ? s.total : 0))
+    const methods = METHODS.map((m) => ({ key: m, count: rows.filter((s) => s.status !== 'notpaid' && s.method === m).length, cents: sum((s) => (s.status !== 'notpaid' && s.method === m ? s.total : 0)) }))
+    methods.push({ key: 'notpaid', count: rows.filter((s) => s.status === 'notpaid').length, cents: unpaid })
+    const single = from === to
+    const slots = []
+    if (single) for (let h = 8; h <= 20; h += 1) slots.push({ label: pad(h), cents: 0, hour: h })
+    else for (let a = to; a >= from; a -= 1) slots.push({ label: String(addDays(today, -a).d), cents: 0, ago: a })
+    rows.forEach((s) => {
+      const slot = single ? slots.find((x) => x.hour === Math.min(20, Math.max(8, hourOf(s.time)))) : slots.find((x) => x.ago === s.ago)
+      if (slot) slot.cents += s.total
+    })
+    return {
+      range, from, to, count: rows.length, rows,
+      totalSales, itemDisc: 0, storeDisc: store, memberDisc: 0, net, refunds: 0,
+      revenue: net, collected: net - unpaid, unpaid, methods, series: slots,
+      fromDate: addDays(today, -to), toDate: addDays(today, -from)
+    }
+  }
+
+  const stockNow = (product, sales) => product.stock - sales.filter((s) => s.own).reduce((t, s) => t + s.lines.filter((l) => l[0] === product.id).reduce((q, l) => q + l[1], 0), 0)
+
+  const receiptNo = (now, taken) => {
+    const d = phnomPenh(now)
+    const base = d.getUTCFullYear() + pad(d.getUTCMonth() + 1) + pad(d.getUTCDate()) + '-' + pad(d.getUTCHours()) + pad(d.getUTCMinutes()) + pad(d.getUTCSeconds())
+    let no = base
+    let n = 1
+    while (taken.indexOf(no) !== -1) { n += 1; no = base + '-' + n }
+    return no
+  }
+
+  const core = { RATE, METHODS, RANGES, pad, group, usd, riel, toCents, cents, ymdOf, addDays, phnomPenh, fmtDate, stamp, priceOf, discountCents, cartTotals, saleTotals, buildSales, rangeOf, report, stockNow, receiptNo }
+  if (typeof module !== 'undefined' && module.exports) module.exports = core
+  else root.BOSCore = core
+})(typeof window !== 'undefined' ? window : globalThis)

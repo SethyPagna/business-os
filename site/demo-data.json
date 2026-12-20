@@ -1,0 +1,2453 @@
+{
+ "cashier": "Dara",
+ "rate": 4000,
+ "today_check": "2026-12-20",
+ "products": [
+  {
+   "id": "clay-mask",
+   "name": "Clay Mask",
+   "price": 3.68,
+   "stock": 500,
+   "barcode": "8852000000303",
+   "category": "Skincare",
+   "art": {
+    "bg": [
+     "#f3e6d8",
+     "#e6cfb6"
+    ],
+    "body": "<rect x=\"170\" y=\"190\" width=\"260\" height=\"290\" rx=\"40\" fill=\"#b9824f\"/><rect x=\"160\" y=\"140\" width=\"280\" height=\"70\" rx=\"22\" fill=\"#6b4a2f\"/><rect x=\"195\" y=\"215\" width=\"40\" height=\"240\" rx=\"20\" fill=\"#fff\" opacity=\"0.2\"/><circle cx=\"320\" cy=\"340\" r=\"62\" fill=\"#f6ead9\"/><circle cx=\"320\" cy=\"340\" r=\"36\" fill=\"#d9b48a\"/>"
+   }
+  },
+  {
+   "id": "herbal-shampoo",
+   "name": "Herbal Shampoo",
+   "price": 6.25,
+   "stock": 18,
+   "barcode": "8850000000035",
+   "category": "Hair",
+   "art": {
+    "bg": [
+     "#e1f2d8",
+     "#c3e4b2"
+    ],
+    "body": "<rect x=\"262\" y=\"70\" width=\"90\" height=\"26\" rx=\"10\" fill=\"#2f6b3a\"/><rect x=\"332\" y=\"82\" width=\"70\" height=\"14\" rx=\"7\" fill=\"#2f6b3a\"/><rect x=\"276\" y=\"96\" width=\"46\" height=\"60\" fill=\"#3f8a4c\"/><rect x=\"180\" y=\"150\" width=\"240\" height=\"350\" rx=\"48\" fill=\"#58b36a\"/><rect x=\"200\" y=\"170\" width=\"38\" height=\"310\" rx=\"19\" fill=\"#fff\" opacity=\"0.25\"/><rect x=\"225\" y=\"270\" width=\"170\" height=\"150\" rx=\"16\" fill=\"#fff\" opacity=\"0.92\"/><path d=\"M310 300 C 280 330 290 380 310 395 C 330 380 340 330 310 300 Z\" fill=\"#58b36a\"/>"
+   }
+  },
+  {
+   "id": "mint-balm",
+   "name": "Mint Balm",
+   "price": 4.75,
+   "stock": 494,
+   "barcode": "8852000000302",
+   "category": "Skincare",
+   "art": {
+    "bg": [
+     "#dff5ec",
+     "#bfe9d8"
+    ],
+    "body": "<ellipse cx=\"300\" cy=\"400\" rx=\"170\" ry=\"48\" fill=\"#2f9c78\"/><rect x=\"130\" y=\"320\" width=\"340\" height=\"80\" fill=\"#38b58b\"/><ellipse cx=\"300\" cy=\"320\" rx=\"170\" ry=\"48\" fill=\"#4fcaa0\"/><ellipse cx=\"300\" cy=\"320\" rx=\"130\" ry=\"32\" fill=\"#e8fbf4\"/><ellipse cx=\"300\" cy=\"318\" rx=\"60\" ry=\"14\" fill=\"#38b58b\" opacity=\"0.5\"/>"
+   }
+  },
+  {
+   "id": "oat-soap",
+   "name": "Oat Soap",
+   "price": 2.2,
+   "stock": 496,
+   "barcode": "8852000000304",
+   "category": "Skincare",
+   "art": {
+    "bg": [
+     "#f7efd0",
+     "#eddca0"
+    ],
+    "body": "<g transform=\"rotate(-12 300 330)\"><rect x=\"140\" y=\"250\" width=\"320\" height=\"170\" rx=\"46\" fill=\"#d8b46a\"/><rect x=\"160\" y=\"262\" width=\"280\" height=\"60\" rx=\"30\" fill=\"#fff\" opacity=\"0.25\"/><circle cx=\"250\" cy=\"355\" r=\"9\" fill=\"#a8803c\"/><circle cx=\"320\" cy=\"340\" r=\"9\" fill=\"#a8803c\"/><circle cx=\"380\" cy=\"372\" r=\"9\" fill=\"#a8803c\"/><circle cx=\"205\" cy=\"330\" r=\"7\" fill=\"#a8803c\"/></g>"
+   }
+  },
+  {
+   "id": "lip-balm",
+   "name": "Rose Lip Balm",
+   "price": 3.5,
+   "stock": 40,
+   "barcode": "8850000000011",
+   "category": "Lips",
+   "art": {
+    "bg": [
+     "#fbe0ef",
+     "#f4bddb"
+    ],
+    "body": "<rect x=\"245\" y=\"120\" width=\"110\" height=\"130\" rx=\"18\" fill=\"#d6477f\"/><path d=\"M255 130 L300 90 L345 130 Z\" fill=\"#ff7aa8\"/><rect x=\"225\" y=\"240\" width=\"150\" height=\"250\" rx=\"24\" fill=\"#f6f0f2\"/><rect x=\"225\" y=\"240\" width=\"150\" height=\"46\" rx=\"16\" fill=\"#b8bcc4\"/><rect x=\"245\" y=\"330\" width=\"110\" height=\"60\" rx=\"10\" fill=\"#d6477f\" opacity=\"0.9\"/>"
+   }
+  },
+  {
+   "id": "rose-serum",
+   "name": "Rose Serum",
+   "price": 12.5,
+   "stock": 596,
+   "barcode": "8852000000301",
+   "category": "Skincare",
+   "art": {
+    "bg": [
+     "#fde2e8",
+     "#f9c5d1"
+    ],
+    "body": "<rect x=\"268\" y=\"110\" width=\"64\" height=\"70\" rx=\"10\" fill=\"#3b2a30\"/><rect x=\"288\" y=\"60\" width=\"24\" height=\"60\" rx=\"6\" fill=\"#5a4048\"/><rect x=\"195\" y=\"170\" width=\"210\" height=\"330\" rx=\"34\" fill=\"#e9798f\"/><rect x=\"215\" y=\"190\" width=\"40\" height=\"290\" rx=\"20\" fill=\"#fff\" opacity=\"0.28\"/><rect x=\"235\" y=\"290\" width=\"150\" height=\"110\" rx=\"12\" fill=\"#fff\" opacity=\"0.92\"/><rect x=\"255\" y=\"315\" width=\"110\" height=\"12\" rx=\"6\" fill=\"#e9798f\"/><rect x=\"255\" y=\"345\" width=\"70\" height=\"10\" rx=\"5\" fill=\"#f2b2bf\"/>"
+   }
+  },
+  {
+   "id": "sunscreen",
+   "name": "Sunscreen SPF50",
+   "price": 9.9,
+   "stock": 25,
+   "barcode": "8850000000028",
+   "category": "Sun care",
+   "art": {
+    "bg": [
+     "#fff0c4",
+     "#ffd98a"
+    ],
+    "body": "<path d=\"M195 150 L405 150 L392 470 Q300 500 208 470 Z\" fill=\"#f59f2d\"/><rect x=\"195\" y=\"120\" width=\"210\" height=\"44\" rx=\"10\" fill=\"#2e5a8a\"/><rect x=\"215\" y=\"170\" width=\"34\" height=\"280\" rx=\"17\" fill=\"#fff\" opacity=\"0.28\"/><circle cx=\"310\" cy=\"300\" r=\"52\" fill=\"#fff6d6\"/><g stroke=\"#f59f2d\" stroke-width=\"9\" stroke-linecap=\"round\"><path d=\"M310 218 V236\"/><path d=\"M310 364 V382\"/><path d=\"M228 300 H246\"/><path d=\"M374 300 H392\"/><path d=\"M252 242 L264 254\"/><path d=\"M356 346 L368 358\"/><path d=\"M368 242 L356 254\"/><path d=\"M264 346 L252 358\"/></g>"
+   }
+  }
+ ],
+ "customers": [
+  {
+   "id": "c6",
+   "name": "Rithy Sam",
+   "member": "BO-0006",
+   "phone": "012 555 005",
+   "points": 0
+  },
+  {
+   "id": "c5",
+   "name": "Bopha Ly",
+   "member": "BO-0005",
+   "phone": "012 555 004",
+   "points": 0
+  },
+  {
+   "id": "c4",
+   "name": "Chenda Kim",
+   "member": "BO-0004",
+   "phone": "012 555 003",
+   "points": 0
+  },
+  {
+   "id": "c3",
+   "name": "Vanna Heng",
+   "member": "BO-0003",
+   "phone": "012 555 002",
+   "points": 0
+  },
+  {
+   "id": "c2",
+   "name": "Sophea Lim",
+   "member": "BO-0002",
+   "phone": "012 555 001",
+   "points": 9.5
+  },
+  {
+   "id": "c1",
+   "name": "Sreymom Chan",
+   "member": "BO-0001",
+   "phone": "012 000 111",
+   "points": 311.35
+  }
+ ],
+ "sales": [
+  {
+   "ago": 0,
+   "time": "09:12",
+   "cust": "c1",
+   "lines": [
+    [
+     "rose-serum",
+     1
+    ],
+    [
+     "mint-balm",
+     1
+    ],
+    [
+     "oat-soap",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 0,
+   "time": "10:40",
+   "cust": null,
+   "lines": [
+    [
+     "clay-mask",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 0,
+   "time": "11:25",
+   "cust": "c2",
+   "lines": [
+    [
+     "sunscreen",
+     1
+    ],
+    [
+     "lip-balm",
+     1
+    ]
+   ],
+   "disc": {
+    "type": "usd",
+    "value": "1.40"
+   },
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 0,
+   "time": "12:05",
+   "cust": null,
+   "lines": [
+    [
+     "herbal-shampoo",
+     1
+    ],
+    [
+     "oat-soap",
+     2
+    ]
+   ],
+   "disc": {
+    "type": "pct",
+    "value": "5"
+   },
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 0,
+   "time": "13:30",
+   "cust": "c5",
+   "lines": [
+    [
+     "rose-serum",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "notpaid"
+  },
+  {
+   "ago": 1,
+   "time": "09:48",
+   "cust": "c3",
+   "lines": [
+    [
+     "clay-mask",
+     1
+    ],
+    [
+     "mint-balm",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "card",
+   "status": "completed"
+  },
+  {
+   "ago": 1,
+   "time": "11:10",
+   "cust": null,
+   "lines": [
+    [
+     "oat-soap",
+     3
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 1,
+   "time": "14:25",
+   "cust": "c1",
+   "lines": [
+    [
+     "sunscreen",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 1,
+   "time": "16:40",
+   "cust": "c4",
+   "lines": [
+    [
+     "rose-serum",
+     2
+    ],
+    [
+     "lip-balm",
+     1
+    ]
+   ],
+   "disc": {
+    "type": "pct",
+    "value": "10"
+   },
+   "method": "card",
+   "status": "completed"
+  },
+  {
+   "ago": 1,
+   "time": "18:05",
+   "cust": null,
+   "lines": [
+    [
+     "herbal-shampoo",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 2,
+   "time": "10:45",
+   "cust": "c1",
+   "lines": [
+    [
+     "rose-serum",
+     1
+    ],
+    [
+     "sunscreen",
+     3
+    ]
+   ],
+   "disc": {
+    "type": "pct",
+    "value": "5"
+   },
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 2,
+   "time": "12:51",
+   "cust": null,
+   "lines": [
+    [
+     "herbal-shampoo",
+     3
+    ],
+    [
+     "clay-mask",
+     3
+    ],
+    [
+     "oat-soap",
+     2
+    ]
+   ],
+   "disc": {
+    "type": "pct",
+    "value": "10"
+   },
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 2,
+   "time": "19:28",
+   "cust": "c3",
+   "lines": [
+    [
+     "sunscreen",
+     2
+    ],
+    [
+     "oat-soap",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 3,
+   "time": "16:35",
+   "cust": "c4",
+   "lines": [
+    [
+     "clay-mask",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "card",
+   "status": "completed"
+  },
+  {
+   "ago": 4,
+   "time": "10:11",
+   "cust": "c3",
+   "lines": [
+    [
+     "sunscreen",
+     1
+    ],
+    [
+     "mint-balm",
+     1
+    ]
+   ],
+   "disc": {
+    "type": "pct",
+    "value": "5"
+   },
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 4,
+   "time": "13:25",
+   "cust": "c1",
+   "lines": [
+    [
+     "sunscreen",
+     2
+    ],
+    [
+     "mint-balm",
+     2
+    ],
+    [
+     "rose-serum",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 5,
+   "time": "14:45",
+   "cust": "c3",
+   "lines": [
+    [
+     "herbal-shampoo",
+     3
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 5,
+   "time": "16:47",
+   "cust": "c2",
+   "lines": [
+    [
+     "lip-balm",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 6,
+   "time": "15:03",
+   "cust": "c1",
+   "lines": [
+    [
+     "lip-balm",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 7,
+   "time": "10:44",
+   "cust": "c1",
+   "lines": [
+    [
+     "clay-mask",
+     1
+    ],
+    [
+     "sunscreen",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 7,
+   "time": "14:25",
+   "cust": null,
+   "lines": [
+    [
+     "oat-soap",
+     3
+    ]
+   ],
+   "disc": null,
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 7,
+   "time": "14:39",
+   "cust": null,
+   "lines": [
+    [
+     "herbal-shampoo",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 8,
+   "time": "12:08",
+   "cust": "c1",
+   "lines": [
+    [
+     "sunscreen",
+     3
+    ],
+    [
+     "lip-balm",
+     2
+    ],
+    [
+     "rose-serum",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "card",
+   "status": "completed"
+  },
+  {
+   "ago": 8,
+   "time": "19:34",
+   "cust": null,
+   "lines": [
+    [
+     "lip-balm",
+     3
+    ],
+    [
+     "mint-balm",
+     2
+    ],
+    [
+     "sunscreen",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 9,
+   "time": "15:07",
+   "cust": "c4",
+   "lines": [
+    [
+     "rose-serum",
+     1
+    ],
+    [
+     "sunscreen",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 10,
+   "time": "08:54",
+   "cust": "c5",
+   "lines": [
+    [
+     "rose-serum",
+     3
+    ]
+   ],
+   "disc": null,
+   "method": "card",
+   "status": "completed"
+  },
+  {
+   "ago": 10,
+   "time": "13:01",
+   "cust": "c5",
+   "lines": [
+    [
+     "clay-mask",
+     3
+    ],
+    [
+     "mint-balm",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 10,
+   "time": "17:43",
+   "cust": "c6",
+   "lines": [
+    [
+     "rose-serum",
+     1
+    ]
+   ],
+   "disc": {
+    "type": "pct",
+    "value": "10"
+   },
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 11,
+   "time": "11:43",
+   "cust": "c5",
+   "lines": [
+    [
+     "rose-serum",
+     2
+    ],
+    [
+     "oat-soap",
+     1
+    ],
+    [
+     "mint-balm",
+     3
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 12,
+   "time": "14:11",
+   "cust": "c2",
+   "lines": [
+    [
+     "clay-mask",
+     3
+    ],
+    [
+     "oat-soap",
+     2
+    ],
+    [
+     "rose-serum",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 12,
+   "time": "14:12",
+   "cust": null,
+   "lines": [
+    [
+     "herbal-shampoo",
+     1
+    ],
+    [
+     "oat-soap",
+     3
+    ],
+    [
+     "clay-mask",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 12,
+   "time": "19:12",
+   "cust": "c5",
+   "lines": [
+    [
+     "oat-soap",
+     2
+    ]
+   ],
+   "disc": {
+    "type": "pct",
+    "value": "5"
+   },
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 13,
+   "time": "14:06",
+   "cust": "c5",
+   "lines": [
+    [
+     "clay-mask",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 13,
+   "time": "17:52",
+   "cust": null,
+   "lines": [
+    [
+     "mint-balm",
+     1
+    ],
+    [
+     "sunscreen",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 14,
+   "time": "08:39",
+   "cust": "c6",
+   "lines": [
+    [
+     "sunscreen",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 14,
+   "time": "08:54",
+   "cust": "c5",
+   "lines": [
+    [
+     "rose-serum",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 14,
+   "time": "15:04",
+   "cust": null,
+   "lines": [
+    [
+     "rose-serum",
+     2
+    ],
+    [
+     "sunscreen",
+     3
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 14,
+   "time": "18:18",
+   "cust": "c4",
+   "lines": [
+    [
+     "oat-soap",
+     2
+    ],
+    [
+     "mint-balm",
+     2
+    ],
+    [
+     "clay-mask",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 15,
+   "time": "08:21",
+   "cust": "c4",
+   "lines": [
+    [
+     "rose-serum",
+     1
+    ]
+   ],
+   "disc": {
+    "type": "pct",
+    "value": "10"
+   },
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 15,
+   "time": "19:02",
+   "cust": "c6",
+   "lines": [
+    [
+     "oat-soap",
+     1
+    ],
+    [
+     "sunscreen",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 16,
+   "time": "11:02",
+   "cust": "c3",
+   "lines": [
+    [
+     "oat-soap",
+     3
+    ],
+    [
+     "herbal-shampoo",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 16,
+   "time": "14:12",
+   "cust": "c6",
+   "lines": [
+    [
+     "herbal-shampoo",
+     2
+    ],
+    [
+     "rose-serum",
+     1
+    ],
+    [
+     "oat-soap",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "card",
+   "status": "completed"
+  },
+  {
+   "ago": 16,
+   "time": "14:15",
+   "cust": null,
+   "lines": [
+    [
+     "lip-balm",
+     2
+    ],
+    [
+     "herbal-shampoo",
+     2
+    ],
+    [
+     "clay-mask",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 16,
+   "time": "15:48",
+   "cust": null,
+   "lines": [
+    [
+     "oat-soap",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "card",
+   "status": "completed"
+  },
+  {
+   "ago": 17,
+   "time": "14:01",
+   "cust": "c5",
+   "lines": [
+    [
+     "herbal-shampoo",
+     1
+    ],
+    [
+     "oat-soap",
+     2
+    ],
+    [
+     "rose-serum",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "card",
+   "status": "completed"
+  },
+  {
+   "ago": 18,
+   "time": "08:24",
+   "cust": null,
+   "lines": [
+    [
+     "rose-serum",
+     2
+    ],
+    [
+     "lip-balm",
+     1
+    ],
+    [
+     "mint-balm",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 18,
+   "time": "09:40",
+   "cust": "c2",
+   "lines": [
+    [
+     "lip-balm",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 18,
+   "time": "18:02",
+   "cust": "c2",
+   "lines": [
+    [
+     "mint-balm",
+     3
+    ],
+    [
+     "oat-soap",
+     2
+    ],
+    [
+     "lip-balm",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 18,
+   "time": "18:51",
+   "cust": null,
+   "lines": [
+    [
+     "lip-balm",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "card",
+   "status": "completed"
+  },
+  {
+   "ago": 19,
+   "time": "11:01",
+   "cust": null,
+   "lines": [
+    [
+     "oat-soap",
+     1
+    ],
+    [
+     "mint-balm",
+     2
+    ],
+    [
+     "herbal-shampoo",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 20,
+   "time": "08:17",
+   "cust": "c5",
+   "lines": [
+    [
+     "oat-soap",
+     2
+    ],
+    [
+     "herbal-shampoo",
+     2
+    ],
+    [
+     "lip-balm",
+     3
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 20,
+   "time": "10:26",
+   "cust": null,
+   "lines": [
+    [
+     "mint-balm",
+     3
+    ],
+    [
+     "clay-mask",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 20,
+   "time": "11:46",
+   "cust": null,
+   "lines": [
+    [
+     "mint-balm",
+     2
+    ],
+    [
+     "rose-serum",
+     1
+    ]
+   ],
+   "disc": {
+    "type": "pct",
+    "value": "10"
+   },
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 20,
+   "time": "12:10",
+   "cust": null,
+   "lines": [
+    [
+     "mint-balm",
+     2
+    ],
+    [
+     "sunscreen",
+     2
+    ],
+    [
+     "oat-soap",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 21,
+   "time": "12:42",
+   "cust": "c5",
+   "lines": [
+    [
+     "mint-balm",
+     3
+    ],
+    [
+     "oat-soap",
+     3
+    ],
+    [
+     "herbal-shampoo",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 21,
+   "time": "17:19",
+   "cust": null,
+   "lines": [
+    [
+     "sunscreen",
+     1
+    ],
+    [
+     "mint-balm",
+     3
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 22,
+   "time": "08:34",
+   "cust": null,
+   "lines": [
+    [
+     "mint-balm",
+     2
+    ],
+    [
+     "clay-mask",
+     3
+    ]
+   ],
+   "disc": null,
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 22,
+   "time": "10:56",
+   "cust": "c1",
+   "lines": [
+    [
+     "sunscreen",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "card",
+   "status": "completed"
+  },
+  {
+   "ago": 22,
+   "time": "14:38",
+   "cust": null,
+   "lines": [
+    [
+     "clay-mask",
+     2
+    ],
+    [
+     "lip-balm",
+     2
+    ],
+    [
+     "mint-balm",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 22,
+   "time": "17:22",
+   "cust": null,
+   "lines": [
+    [
+     "herbal-shampoo",
+     1
+    ],
+    [
+     "sunscreen",
+     2
+    ],
+    [
+     "rose-serum",
+     3
+    ]
+   ],
+   "disc": null,
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 23,
+   "time": "08:05",
+   "cust": null,
+   "lines": [
+    [
+     "herbal-shampoo",
+     2
+    ]
+   ],
+   "disc": {
+    "type": "pct",
+    "value": "10"
+   },
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 23,
+   "time": "13:32",
+   "cust": "c2",
+   "lines": [
+    [
+     "mint-balm",
+     3
+    ],
+    [
+     "rose-serum",
+     2
+    ],
+    [
+     "sunscreen",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 23,
+   "time": "15:31",
+   "cust": "c2",
+   "lines": [
+    [
+     "lip-balm",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 24,
+   "time": "13:32",
+   "cust": "c1",
+   "lines": [
+    [
+     "oat-soap",
+     3
+    ],
+    [
+     "sunscreen",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 24,
+   "time": "13:53",
+   "cust": "c2",
+   "lines": [
+    [
+     "rose-serum",
+     3
+    ],
+    [
+     "herbal-shampoo",
+     3
+    ],
+    [
+     "lip-balm",
+     3
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 25,
+   "time": "08:37",
+   "cust": null,
+   "lines": [
+    [
+     "mint-balm",
+     2
+    ],
+    [
+     "rose-serum",
+     3
+    ],
+    [
+     "sunscreen",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 25,
+   "time": "12:41",
+   "cust": null,
+   "lines": [
+    [
+     "lip-balm",
+     3
+    ]
+   ],
+   "disc": null,
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 25,
+   "time": "18:21",
+   "cust": "c2",
+   "lines": [
+    [
+     "rose-serum",
+     2
+    ],
+    [
+     "clay-mask",
+     2
+    ],
+    [
+     "lip-balm",
+     2
+    ]
+   ],
+   "disc": {
+    "type": "pct",
+    "value": "5"
+   },
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 26,
+   "time": "14:36",
+   "cust": "c5",
+   "lines": [
+    [
+     "herbal-shampoo",
+     3
+    ]
+   ],
+   "disc": null,
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 27,
+   "time": "14:27",
+   "cust": "c1",
+   "lines": [
+    [
+     "herbal-shampoo",
+     2
+    ]
+   ],
+   "disc": {
+    "type": "pct",
+    "value": "10"
+   },
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 28,
+   "time": "09:51",
+   "cust": "c1",
+   "lines": [
+    [
+     "clay-mask",
+     2
+    ],
+    [
+     "herbal-shampoo",
+     3
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 29,
+   "time": "08:30",
+   "cust": "c4",
+   "lines": [
+    [
+     "clay-mask",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 29,
+   "time": "09:48",
+   "cust": "c4",
+   "lines": [
+    [
+     "rose-serum",
+     3
+    ],
+    [
+     "herbal-shampoo",
+     2
+    ],
+    [
+     "mint-balm",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "card",
+   "status": "completed"
+  }
+ ],
+ "strings": {
+  "pos": {
+   "en": "POS",
+   "km": "POS",
+   "src": "app:pos"
+  },
+  "search_products": {
+   "en": "Search products…",
+   "km": "ស្វែងរកផលិតផល…",
+   "src": "app:search_products"
+  },
+  "products": {
+   "en": "Products",
+   "km": "ផលិតផល",
+   "src": "app:products"
+  },
+  "cart": {
+   "en": "Cart",
+   "km": "កន្ត្រក",
+   "src": "app:cart"
+  },
+  "customer": {
+   "en": "Customer",
+   "km": "អតិថិជន",
+   "src": "app:customer"
+  },
+  "customer_optional": {
+   "en": "Customer (optional)",
+   "km": "អតិថិជន (ស្រេចចិត្ត)",
+   "src": "app:customer_optional"
+  },
+  "walk_in": {
+   "en": "General",
+   "km": "អតិថិជនទូទៅ",
+   "src": "app:walk_in"
+  },
+  "discount": {
+   "en": "Discount",
+   "km": "បញ្ចុះតម្លៃ",
+   "src": "app:discount"
+  },
+  "subtotal": {
+   "en": "Subtotal",
+   "km": "សរុបរង",
+   "src": "app:subtotal"
+  },
+  "total": {
+   "en": "Total",
+   "km": "សរុប",
+   "src": "app:total"
+  },
+  "complete_sale": {
+   "en": "Complete Sale",
+   "km": "បញ្ចប់ការលក់",
+   "src": "app:complete_sale"
+  },
+  "clear_cart": {
+   "en": "Clear Cart",
+   "km": "សម្អាតកន្ត្រក",
+   "src": "app:clear_cart"
+  },
+  "shift": {
+   "en": "Shift",
+   "km": "វេន",
+   "src": "app:shift"
+  },
+  "order_1": {
+   "en": "Order 1",
+   "km": "ការបញ្ជាទិញ 1",
+   "src": "screenshot:till-desktop-km"
+  },
+  "cart_summary": {
+   "en": "{n} items · Total quantity: {q}",
+   "km": "មុខទំនិញ {n} · បរិមាណសរុប៖ {q}",
+   "src": "screenshot:till-desktop-km"
+  },
+  "pcs": {
+   "en": "pcs",
+   "km": "pcs",
+   "src": "screenshot:till-desktop-km"
+  },
+  "filters": {
+   "en": "Filters",
+   "km": "តម្រង",
+   "src": "app:filters"
+  },
+  "scan": {
+   "en": "Scan",
+   "km": "ស្កេន",
+   "src": "tour:till-search-scan"
+  },
+  "remove": {
+   "en": "Remove",
+   "km": "ដកចេញ",
+   "src": "tour:till-cart-lines"
+  },
+  "less": {
+   "en": "Fewer",
+   "km": "បន្ថយ",
+   "src": "own"
+  },
+  "more": {
+   "en": "More",
+   "km": "បន្ថែម",
+   "src": "own"
+  },
+  "new_order": {
+   "en": "New order",
+   "km": "បើកការបញ្ជាទិញថ្មី",
+   "src": "own"
+  },
+  "cart_empty": {
+   "en": "Your cart is empty",
+   "km": "កន្ត្រកទទេ",
+   "src": "own"
+  },
+  "no_match": {
+   "en": "No matching rows.",
+   "km": "គ្មានជួរដេកត្រូវគ្នាទេ។",
+   "src": "app:no_matching_rows"
+  },
+  "no_more": {
+   "en": "No more in stock",
+   "km": "អស់ស្តុកហើយ",
+   "src": "own"
+  },
+  "add_first": {
+   "en": "Add a product first",
+   "km": "សូមដាក់ផលិតផលចូលកន្ត្រកជាមុន",
+   "src": "own"
+  },
+  "receipt": {
+   "en": "Receipt",
+   "km": "វិក្កយបត្រ",
+   "src": "app:receipt"
+  },
+  "english": {
+   "en": "English",
+   "km": "អង់គ្លេស",
+   "src": "app:english"
+  },
+  "khmer": {
+   "en": "Khmer",
+   "km": "ខ្មែរ",
+   "src": "app:khmer"
+  },
+  "both": {
+   "en": "Both",
+   "km": "ទាំងពីរ",
+   "src": "app:both"
+  },
+  "language": {
+   "en": "Language",
+   "km": "ភាសា",
+   "src": "app:language"
+  },
+  "rc_full": {
+   "en": "Full",
+   "km": "ពេញលេញ",
+   "src": "site"
+  },
+  "rc_compact": {
+   "en": "Compact",
+   "km": "តូច",
+   "src": "app:compact"
+  },
+  "rc_size": {
+   "en": "Receipt size",
+   "km": "ទំហំវិក្កយបត្រ",
+   "src": "site"
+  },
+  "print": {
+   "en": "Print",
+   "km": "បោះពុម្ព",
+   "src": "app:print"
+  },
+  "pdf": {
+   "en": "PDF",
+   "km": "PDF",
+   "src": "app:export_format_pdf"
+  },
+  "new_sale": {
+   "en": "New sale",
+   "km": "ការលក់ថ្មី",
+   "src": "own"
+  },
+  "rc_note_full": {
+   "en": "Full: every line of the default receipt is on.",
+   "km": "ពេញលេញ៖ គ្រប់ជួរនៃវិក្កយបត្រលំនាំដើមត្រូវបានបើក។",
+   "src": "site"
+  },
+  "rc_note_compact": {
+   "en": "The app has no compact button: the shop chooses which lines print. Here seven are switched off.",
+   "km": "កម្មវិធីមិនមានប៊ូតុង «តូច» ទេ ហាងជ្រើសជួរណាដែលត្រូវបោះពុម្ព។ ទីនេះបិទប្រាំពីរជួរ។",
+   "src": "own"
+  },
+  "rc_no": {
+   "en": "Receipt #",
+   "km": "លេខបង្កាន់ដៃ",
+   "src": "screenshot:receipt-full-km"
+  },
+  "rc_date": {
+   "en": "Date",
+   "km": "កាលបរិច្ឆេទ",
+   "src": "screenshot:receipt-full-km"
+  },
+  "rc_cashier": {
+   "en": "Cashier",
+   "km": "អ្នកគិតលុយ",
+   "src": "screenshot:receipt-full-km"
+  },
+  "rc_customer": {
+   "en": "Customer",
+   "km": "អតិថិជន",
+   "src": "screenshot:receipt-full-km"
+  },
+  "rc_phone": {
+   "en": "Phone",
+   "km": "ទូរស័ព្ទ",
+   "src": "screenshot:receipt-full-km"
+  },
+  "rc_subtotal": {
+   "en": "Subtotal",
+   "km": "សរុបរង",
+   "src": "screenshot:receipt-full-km"
+  },
+  "rc_total": {
+   "en": "TOTAL",
+   "km": "សរុប",
+   "src": "screenshot:receipt-full-km"
+  },
+  "rc_paid": {
+   "en": "Paid",
+   "km": "បានបង់",
+   "src": "screenshot:receipt-full-km"
+  },
+  "rc_discount": {
+   "en": "Discount",
+   "km": "បញ្ចុះតម្លៃ",
+   "src": "app:discount"
+  },
+  "rc_notpaid": {
+   "en": "Not Paid",
+   "km": "ប្រាក់ជំពាក់",
+   "src": "app:rpt_pending_credit"
+  },
+  "rc_thanks": {
+   "en": "Thank you for your patronage!",
+   "km": "សូមអរគុណសម្រាប់ការទិញទំនិញ!",
+   "src": "screenshot:receipt-full-km"
+  },
+  "inventory": {
+   "en": "Inventory",
+   "km": "ស្តុក",
+   "src": "app:inventory"
+  },
+  "stock": {
+   "en": "Stock",
+   "km": "ស្តុក",
+   "src": "app:stock"
+  },
+  "count_sessions": {
+   "en": "Count sessions",
+   "km": "វគ្គរាប់ស្តុក",
+   "src": "app:inventory_check_sessions"
+  },
+  "count_tasks": {
+   "en": "Count tasks",
+   "km": "កិច្ចការរាប់",
+   "src": "screenshot:count-desktop-km"
+  },
+  "all": {
+   "en": "All",
+   "km": "ទាំងអស់",
+   "src": "app:all"
+  },
+  "not_checked": {
+   "en": "Not checked",
+   "km": "មិនទាន់ពិនិត្យ",
+   "src": "app:inventory_check_status_not_checked"
+  },
+  "approval_pending": {
+   "en": "Waiting for approval",
+   "km": "រង់ចាំការអនុម័ត",
+   "src": "app:inventory_check_approval_pending"
+  },
+  "submit": {
+   "en": "Submit",
+   "km": "ដាក់ស្នើ",
+   "src": "app:inventory_check_submit"
+  },
+  "now": {
+   "en": "Now",
+   "km": "បច្ចុប្បន្ន",
+   "src": "app:inventory_check_now"
+  },
+  "counted": {
+   "en": "Counted",
+   "km": "បានរាប់",
+   "src": "app:inventory_check_counted"
+  },
+  "count": {
+   "en": "Count",
+   "km": "ចំនួនរាប់",
+   "src": "app:inventory_check_count"
+  },
+  "matches": {
+   "en": "Matches stock",
+   "km": "ត្រូវនឹងស្តុក",
+   "src": "app:inventory_check_popover_matches"
+  },
+  "clear_count": {
+   "en": "Clear this count",
+   "km": "សម្អាតការរាប់នេះ",
+   "src": "app:inventory_check_popover_clear"
+  },
+  "product": {
+   "en": "Product",
+   "km": "ផលិតផល",
+   "src": "app:product"
+  },
+  "search": {
+   "en": "Search",
+   "km": "ស្វែងរក",
+   "src": "app:search"
+  },
+  "status": {
+   "en": "Status",
+   "km": "ស្ថានភាព",
+   "src": "app:status"
+  },
+  "cancel": {
+   "en": "Cancel",
+   "km": "បោះបង់",
+   "src": "app:cancel"
+  },
+  "nothing_waiting": {
+   "en": "Nothing is waiting",
+   "km": "គ្មានអ្វីរង់ចាំទេ",
+   "src": "own"
+  },
+  "count_first": {
+   "en": "Count a product first",
+   "km": "រាប់ផលិតផលមួយជាមុនសិន",
+   "src": "own"
+  },
+  "reports": {
+   "en": "Reports",
+   "km": "របាយការណ៍",
+   "src": "app:reports"
+  },
+  "sales": {
+   "en": "Sales",
+   "km": "ការលក់",
+   "src": "app:sales"
+  },
+  "returns": {
+   "en": "Returns",
+   "km": "ការប្រគល់មកវិញ",
+   "src": "app:returns"
+  },
+  "expenses": {
+   "en": "Expenses",
+   "km": "ចំណាយ",
+   "src": "app:fees"
+  },
+  "today": {
+   "en": "Today",
+   "km": "ថ្ងៃនេះ",
+   "src": "app:today"
+  },
+  "yesterday": {
+   "en": "Yesterday",
+   "km": "ម្សិលមិញ",
+   "src": "app:yesterday"
+  },
+  "last_7_days": {
+   "en": "Last 7 days",
+   "km": "៧ ថ្ងៃចុងក្រោយ",
+   "src": "app:last_7_days"
+  },
+  "last_30_days": {
+   "en": "Last 30 days",
+   "km": "៣០ ថ្ងៃចុងក្រោយ",
+   "src": "app:last_30_days"
+  },
+  "this_month": {
+   "en": "This Month",
+   "km": "ខែនេះ",
+   "src": "app:this_month"
+  },
+  "range": {
+   "en": "Period",
+   "km": "រយៈពេល",
+   "src": "tour:dashboard-range"
+  },
+  "rpt_overview": {
+   "en": "Overview (all)",
+   "km": "ទិដ្ឋភាពទូទៅ (ទាំងអស់)",
+   "src": "app:rpt_overview"
+  },
+  "rpt_sales_list": {
+   "en": "Each receipt",
+   "km": "តាមវិក្កយបត្រ",
+   "src": "app:rpt_sales_list"
+  },
+  "rpt_payments": {
+   "en": "Payment methods",
+   "km": "វិធីទូទាត់",
+   "src": "app:rpt_payments"
+  },
+  "show": {
+   "en": "Show",
+   "km": "បង្ហាញ",
+   "src": "app:show"
+  },
+  "revenue": {
+   "en": "Revenue",
+   "km": "ចំណូល",
+   "src": "app:revenue"
+  },
+  "rpt_total_sales": {
+   "en": "Total sales",
+   "km": "ការលក់សរុប",
+   "src": "app:rpt_total_sales"
+  },
+  "rpt_item_discounts": {
+   "en": "Item discounts",
+   "km": "ការបញ្ចុះតម្លៃលើទំនិញ",
+   "src": "app:rpt_item_discounts"
+  },
+  "rpt_store_discounts": {
+   "en": "Store discounts",
+   "km": "បញ្ចុះតម្លៃហាង",
+   "src": "app:rpt_store_discounts"
+  },
+  "rpt_membership_discounts": {
+   "en": "Membership discounts",
+   "km": "បញ្ចុះតម្លៃសមាជិក",
+   "src": "app:rpt_membership_discounts"
+  },
+  "rpt_net_sales": {
+   "en": "Net sales",
+   "km": "ការលក់សុទ្ធ",
+   "src": "app:rpt_net_sales"
+  },
+  "rpt_refunds": {
+   "en": "Refunds",
+   "km": "ការសងប្រាក់",
+   "src": "app:refunds"
+  },
+  "rpt_revenue": {
+   "en": "Revenue",
+   "km": "ចំណូល",
+   "src": "app:revenue"
+  },
+  "collected_total": {
+   "en": "Collected total",
+   "km": "សរុបបានប្រមូល",
+   "src": "app:collected_total"
+  },
+  "rpt_receipt": {
+   "en": "Receipt",
+   "km": "វិក្កយបត្រ",
+   "src": "app:receipt"
+  },
+  "rpt_date": {
+   "en": "Date",
+   "km": "កាលបរិច្ឆេទ",
+   "src": "app:date"
+  },
+  "rpt_customer": {
+   "en": "Customer",
+   "km": "អតិថិជន",
+   "src": "app:customer"
+  },
+  "rpt_payment": {
+   "en": "Payment",
+   "km": "ការទូទាត់",
+   "src": "app:payment"
+  },
+  "rpt_status": {
+   "en": "Status",
+   "km": "ស្ថានភាព",
+   "src": "app:status"
+  },
+  "not_paid": {
+   "en": "Not Paid",
+   "km": "ប្រាក់ជំពាក់",
+   "src": "app:rpt_pending_credit"
+  },
+  "completed": {
+   "en": "Completed",
+   "km": "បានបញ្ចប់",
+   "src": "app:completed"
+  },
+  "no_sales": {
+   "en": "No sales in this period",
+   "km": "គ្មានការលក់ក្នុងរយៈពេលនេះ",
+   "src": "own"
+  },
+  "more_actions": {
+   "en": "More",
+   "km": "ជម្រើសបន្ថែម",
+   "src": "own"
+  },
+  "customers": {
+   "en": "Customers",
+   "km": "អតិថិជន",
+   "src": "app:customers"
+  },
+  "suppliers": {
+   "en": "Suppliers",
+   "km": "អ្នកផ្គត់ផ្គង់",
+   "src": "app:suppliers"
+  },
+  "delivery": {
+   "en": "Delivery",
+   "km": "ការដឹកជញ្ជូន",
+   "src": "app:delivery"
+  },
+  "conflicts": {
+   "en": "Conflicts",
+   "km": "ទំនាស់ទិន្នន័យ",
+   "src": "app:conflicts"
+  },
+  "contacts": {
+   "en": "Contacts",
+   "km": "ទំនាក់ទំនង",
+   "src": "app:contacts"
+  },
+  "add_customer": {
+   "en": "Add Customer",
+   "km": "បន្ថែមអតិថិជន",
+   "src": "app:add_customer"
+  },
+  "name": {
+   "en": "Name",
+   "km": "ឈ្មោះ",
+   "src": "app:name"
+  },
+  "phone": {
+   "en": "Phone",
+   "km": "ទូរស័ព្ទ",
+   "src": "app:phone"
+  },
+  "membership": {
+   "en": "Membership",
+   "km": "សមាជិកភាព",
+   "src": "app:membership"
+  },
+  "loyalty_points": {
+   "en": "Loyalty Points",
+   "km": "ពិន្ទុសមាជិក",
+   "src": "app:loyalty_points"
+  },
+  "purchases": {
+   "en": "Purchases",
+   "km": "ការទិញ",
+   "src": "app:customer_purchases"
+  },
+  "close": {
+   "en": "Close",
+   "km": "បិទ",
+   "src": "app:close"
+  },
+  "back": {
+   "en": "Back",
+   "km": "ត្រឡប់",
+   "src": "app:back"
+  },
+  "save": {
+   "en": "Save",
+   "km": "រក្សាទុក",
+   "src": "app:save"
+  },
+  "cu_search": {
+   "en": "Search by name, phone or membership number",
+   "km": "ស្វែងរកតាមឈ្មោះ លេខទូរស័ព្ទ ឬលេខសមាជិក",
+   "src": "own (idea from tour:contacts-customers)"
+  },
+  "name_required": {
+   "en": "Enter a name",
+   "km": "សូមបញ្ចូលឈ្មោះ",
+   "src": "own"
+  },
+  "no_purchases": {
+   "en": "No purchases yet",
+   "km": "មិនទាន់មានការទិញ",
+   "src": "own"
+  },
+  "dashboard": {
+   "en": "Dashboard",
+   "km": "ផ្ទាំងគ្រប់គ្រង",
+   "src": "app:dashboard"
+  },
+  "receipt_settings": {
+   "en": "Receipt Settings",
+   "km": "ការកំណត់វិក្កយបត្រ",
+   "src": "app:receipt_settings"
+  },
+  "library": {
+   "en": "Library",
+   "km": "បណ្ណាល័យ",
+   "src": "app:library"
+  },
+  "admin": {
+   "en": "Admin",
+   "km": "Admin",
+   "src": "screenshot:till-desktop-km"
+  },
+  "menu": {
+   "en": "Menu",
+   "km": "ម៉ឺនុយ",
+   "src": "tour:app-navigation"
+  },
+  "bell": {
+   "en": "Notification bell",
+   "km": "កណ្តឹងការជូនដំណឹង",
+   "src": "tour:app-bell"
+  },
+  "dark": {
+   "en": "Light or dark",
+   "km": "ភ្លឺ ឬងងឹត",
+   "src": "tour:app-navigation"
+  },
+  "demo_tag": {
+   "en": "Demo with sample data",
+   "km": "ការបង្ហាញជាមួយទិន្នន័យគំរូ",
+   "src": "own"
+  },
+  "toast_demo": {
+   "en": "Demo: nothing is saved",
+   "km": "សាកល្បងប៉ុណ្ណោះ៖ គ្មានអ្វីត្រូវបានរក្សាទុកទេ",
+   "src": "own"
+  },
+  "view_label": {
+   "en": "Show on",
+   "km": "មើលលើ",
+   "src": "site"
+  },
+  "view_computer": {
+   "en": "Computer",
+   "km": "កុំព្យូទ័រ",
+   "src": "site"
+  },
+  "view_phone": {
+   "en": "Phone",
+   "km": "ទូរស័ព្ទ",
+   "src": "site"
+  },
+  "hints": {
+   "en": "Hints",
+   "km": "ជំនួយ",
+   "src": "own"
+  },
+  "hints_toggle": {
+   "en": "Show hints",
+   "km": "បង្ហាញជំនួយ",
+   "src": "own"
+  },
+  "areas_label": {
+   "en": "What you can do",
+   "km": "អ្វីដែលអ្នកអាចធ្វើបាន",
+   "src": "site"
+  },
+  "from_pro": {
+   "en": "From Pro",
+   "km": "ចាប់ពីកញ្ចប់ Pro",
+   "src": "site"
+  },
+  "a_till": {
+   "en": "Till",
+   "km": "POS",
+   "src": "tour:till-checkout"
+  },
+  "a_receipts": {
+   "en": "Receipts",
+   "km": "វិក្កយបត្រ",
+   "src": "own"
+  },
+  "a_count": {
+   "en": "Stock count",
+   "km": "ការរាប់ស្តុក",
+   "src": "tour:count-counting"
+  },
+  "a_reports": {
+   "en": "Reports",
+   "km": "របាយការណ៍",
+   "src": "app:reports"
+  },
+  "a_customers": {
+   "en": "Customers",
+   "km": "អតិថិជន",
+   "src": "app:customers"
+  },
+  "l_till": {
+   "en": "Add items, then complete the sale.",
+   "km": "ដាក់ទំនិញចូលកន្ត្រក រួចបញ្ចប់ការលក់។",
+   "src": "site"
+  },
+  "l_receipts": {
+   "en": "A receipt after every sale, in English, Khmer or both.",
+   "km": "វិក្កយបត្របន្ទាប់ពីការលក់រាល់ដង ជាភាសាអង់គ្លេស ខ្មែរ ឬទាំងពីរ។",
+   "src": "own (idea from tour:receipts-view)"
+  },
+  "l_count": {
+   "en": "Count what is on the shelf, then send it for approval.",
+   "km": "រាប់ទំនិញដែលនៅលើធ្នើ ដាក់ស្នើចំនួនរាប់ឱ្យអនុម័ត។",
+   "src": "tour:count"
+  },
+  "l_reports": {
+   "en": "Answer questions about sales for any period.",
+   "km": "ឆ្លើយសំណួរអំពីការលក់ សម្រាប់រយៈពេលណាមួយ។",
+   "src": "own (idea from tour:reports)"
+  },
+  "l_customers": {
+   "en": "Your customers in one place, with their history.",
+   "km": "អតិថិជន នៅកន្លែងតែមួយ ជាមួយប្រវត្តិរបស់ពួកគេ។",
+   "src": "own (idea from tour:contacts)"
+  },
+  "p_till_find": {
+   "en": "Find products",
+   "km": "រកផលិតផល",
+   "src": "tour:till-search-scan"
+  },
+  "p_till_qty": {
+   "en": "Change a quantity",
+   "km": "ប្តូរចំនួន",
+   "src": "tour:till-cart-lines"
+  },
+  "p_till_customer": {
+   "en": "Choose a customer",
+   "km": "ជ្រើសអតិថិជន",
+   "src": "own (idea from tour:till-order-extras)"
+  },
+  "p_till_discount": {
+   "en": "Give a discount",
+   "km": "ដាក់ការបញ្ចុះតម្លៃ",
+   "src": "own (idea from tour:till-order-extras)"
+  },
+  "p_till_complete": {
+   "en": "Complete the sale",
+   "km": "បញ្ចប់ការលក់",
+   "src": "own"
+  },
+  "p_receipts_lang": {
+   "en": "English, Khmer or both",
+   "km": "ភាសាអង់គ្លេស ខ្មែរ ឬទាំងពីរ",
+   "src": "tour:receipts-view"
+  },
+  "p_receipts_size": {
+   "en": "Choose which lines print",
+   "km": "ជ្រើសបន្ទាត់ដែលត្រូវបោះពុម្ព",
+   "src": "tour:receipts-settings"
+  },
+  "p_receipts_print": {
+   "en": "Print or save",
+   "km": "បោះពុម្ព ឬរក្សាទុក",
+   "src": "tour:receipts-print-save"
+  },
+  "p_count_type": {
+   "en": "Type what you counted",
+   "km": "វាយចំនួនដែលអ្នករាប់បាន",
+   "src": "tour:count-counting"
+  },
+  "p_count_match": {
+   "en": "Mark a row as matching",
+   "km": "សម្គាល់ជួរថាត្រូវនឹងស្តុក",
+   "src": "own (idea from tour:count-counting)"
+  },
+  "p_count_submit": {
+   "en": "Submit the count",
+   "km": "ដាក់ស្នើចំនួនរាប់",
+   "src": "tour:count-counting"
+  },
+  "p_count_waiting": {
+   "en": "See what waits for approval",
+   "km": "មើលអ្វីដែលរង់ចាំការអនុម័ត",
+   "src": "own (idea from tour:count-approval)"
+  },
+  "p_reports_range": {
+   "en": "Pick a period",
+   "km": "ជ្រើសរយៈពេល",
+   "src": "tour:reports-picker"
+  },
+  "p_reports_overview": {
+   "en": "See how the shop did",
+   "km": "មើលអាជីវកម្មដំណើរការយ៉ាងណា",
+   "src": "own (idea from tour:reports-overview)"
+  },
+  "p_reports_receipts": {
+   "en": "See each receipt",
+   "km": "មើលតាមវិក្កយបត្រ",
+   "src": "own (idea from tour:reports-receipts)"
+  },
+  "p_reports_methods": {
+   "en": "Group by payment method",
+   "km": "ដាក់ជាក្រុមតាមវិធីទូទាត់",
+   "src": "own (idea from tour:reports-cashiers-methods)"
+  },
+  "p_customers_search": {
+   "en": "Search by name or phone",
+   "km": "ស្វែងរកតាមឈ្មោះ ឬលេខទូរស័ព្ទ",
+   "src": "own (idea from tour:contacts-customers)"
+  },
+  "p_customers_open": {
+   "en": "Open a customer",
+   "km": "បើកអតិថិជន",
+   "src": "tour:contacts-customer-detail"
+  },
+  "p_customers_add": {
+   "en": "Add a customer",
+   "km": "បន្ថែមអតិថិជន",
+   "src": "own"
+  },
+  "h_search": {
+   "en": "Type, or scan a barcode",
+   "km": "វាយ ឬស្កេនបាកូដ",
+   "src": "tour:till-search-scan"
+  },
+  "h_stock": {
+   "en": "Each product shows its stock",
+   "km": "ផលិតផលនីមួយៗបង្ហាញស្តុក",
+   "src": "tour:till-search-scan"
+  },
+  "h_qty": {
+   "en": "Cannot go above the stock",
+   "km": "មិនអាចលើសស្តុកបានទេ",
+   "src": "own (idea from tour:till-cart-lines)"
+  },
+  "h_customer": {
+   "en": "General is the default",
+   "km": "អតិថិជនទូទៅគឺលំនាំដើម",
+   "src": "own (idea from tour:till-order-extras)"
+  },
+  "h_discount": {
+   "en": "A percent or a dollar amount",
+   "km": "ភាគរយ ឬទឹកប្រាក់ដុល្លារ",
+   "src": "tour:till-order-extras"
+  },
+  "h_riel": {
+   "en": "Total in dollars and riel",
+   "km": "សរុបជាដុល្លារ និងរៀល",
+   "src": "tour:till-order-extras"
+  },
+  "h_complete": {
+   "en": "Stock comes off at once",
+   "km": "ស្តុកត្រូវកាត់ភ្លាម",
+   "src": "tour:till-checkout"
+  },
+  "h_rclang": {
+   "en": "Switch the receipt language",
+   "km": "ប្តូរភាសាវិក្កយបត្រ",
+   "src": "tour:receipts-view"
+  },
+  "h_compact": {
+   "en": "The shop chooses which lines print",
+   "km": "ហាងជ្រើសបន្ទាត់ណាដែលបោះពុម្ព",
+   "src": "own (idea from tour:receipts-settings)"
+  },
+  "h_cnt": {
+   "en": "Nothing is sent until you press Submit",
+   "km": "គ្មានអ្វីត្រូវផ្ញើទេ រហូតដល់អ្នកចុច «ដាក់ស្នើ»",
+   "src": "tour:count-counting"
+  },
+  "h_status": {
+   "en": "Tap to mark Matches stock",
+   "km": "ចុចរូបស្ថានភាព ដើម្បីរាប់",
+   "src": "own (idea from tour:count-counting)"
+  },
+  "h_submit": {
+   "en": "Each count waits for approval",
+   "km": "ការរាប់នីមួយៗរង់ចាំការអនុម័ត",
+   "src": "tour:count-approval"
+  },
+  "h_range": {
+   "en": "Tap a quick range",
+   "km": "ចុចចន្លោះរហ័ស",
+   "src": "tour:reports-picker"
+  },
+  "h_show": {
+   "en": "Press Show to see the report",
+   "km": "ចុចបង្ហាញដើម្បីមើលរបាយការណ៍",
+   "src": "own (idea from tour:reports-picker)"
+  },
+  "h_collected": {
+   "en": "A sale awaiting payment counts in revenue",
+   "km": "ការលក់ដែលរង់ចាំការបង់ប្រាក់ រាប់ក្នុងចំណូល",
+   "src": "tour:reports-overview"
+  },
+  "h_csearch": {
+   "en": "Name, phone or membership number",
+   "km": "ឈ្មោះ លេខទូរស័ព្ទ ឬលេខសមាជិក",
+   "src": "own (idea from tour:contacts-customers)"
+  },
+  "h_crow": {
+   "en": "Open to see purchases",
+   "km": "បើកមើលការទិញ",
+   "src": "own (idea from tour:contacts-customer-detail)"
+  },
+  "h_add": {
+   "en": "Only the name is required",
+   "km": "តម្រូវតែឈ្មោះប៉ុណ្ណោះ",
+   "src": "tour:contacts-customers"
+  }
+ },
+ "check": {
+  "today": {
+   "count": 5,
+   "total_sales": 6336,
+   "store_discounts": 193,
+   "net": 6143,
+   "revenue": 6143,
+   "collected": 4893,
+   "unpaid": 1250
+  },
+  "yesterday": {
+   "count": 5,
+   "total_sales": 8058,
+   "store_discounts": 285,
+   "net": 7773,
+   "revenue": 7773,
+   "collected": 7773,
+   "unpaid": 0
+  },
+  "week": {
+   "count": 19,
+   "total_sales": 32821,
+   "store_discounts": 1104,
+   "net": 31717,
+   "revenue": 31717,
+   "collected": 30467,
+   "unpaid": 1250
+  },
+  "month30": {
+   "count": 73,
+   "total_sales": 164251,
+   "store_discounts": 2043,
+   "net": 162208,
+   "revenue": 162208,
+   "collected": 160958,
+   "unpaid": 1250
+  },
+  "month": {
+   "count": 50,
+   "total_sales": 99498,
+   "store_discounts": 1376,
+   "net": 98122,
+   "revenue": 98122,
+   "collected": 96872,
+   "unpaid": 1250
+  }
+ }
+}
