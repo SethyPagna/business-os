@@ -3,7 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
 <title data-i18n="title_index">Business OS: Introduction</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Kantumruy+Pro:wght@400;500;600;700&amp;display=swap">
 <link rel="stylesheet" href="styles.css">
 <script src="site.js" defer></script>
 </head>
@@ -11,8 +15,8 @@
 <a class="skip" href="#main" data-i18n="skip">Skip to content</a>
 <header class="top">
   <div class="wrap bar">
-    <a class="brand" href="index.html" data-product-name>Business OS</a>
-    <nav data-i18n-aria="nav_label" aria-label="Main menu">
+    <a class="brand" href="index.html"><span class="brand-mark" data-icon="mark"></span><span data-product-name>Business OS</span></a>
+    <nav class="nav" data-i18n-aria="nav_label" aria-label="Main menu">
       <ul class="menu">
         <li><a href="index.html" aria-current="page" data-i18n="nav_intro">Introduction</a></li>
         <li><a href="pricing.html" data-i18n="nav_plans">Plans and prices</a></li>
@@ -22,97 +26,147 @@
       <button type="button" data-lang="en" aria-pressed="true">EN</button>
       <button type="button" data-lang="km" aria-pressed="false" lang="km">ខ្មែរ</button>
     </div>
+    <a class="btn btn-small bar-cta" href="pricing.html" data-i18n="nav_plans">Plans and prices</a>
   </div>
 </header>
 
 <main id="main">
   <section class="hero">
-    <div class="wrap">
-      <h1 data-product-name>Business OS</h1>
-      <p class="lead" data-product-tagline>One system for your shop: till, stock, sales and a website.</p>
-      <p><a class="btn" href="pricing.html" data-i18n="hero_cta">See plans and prices</a></p>
+    <div class="wrap hero-grid">
+      <div class="hero-text">
+        <h1 data-product-name>Business OS</h1>
+        <p class="lead" data-product-tagline>One system for your shop: till, stock, sales and a website.</p>
+        <p class="hero-actions">
+          <a class="btn btn-light" href="pricing.html" data-i18n="hero_cta">See plans and prices</a>
+          <a class="btn btn-outline" href="#do" data-i18n="h_do">What you can do</a>
+        </p>
+      </div>
+      <div class="hero-visual">
+        <div class="frame rise">
+          <div class="frame-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+          <img src="img/till.png" data-src-km="img/till-km.png" width="1366" height="800" alt="The till on a computer, with three items in the cart and the total." data-i18n-alt="alt1">
+        </div>
+        <div class="phone rise rise-late">
+          <img src="img/till-phone.png" data-src-km="img/till-phone-km.png" width="390" height="844" alt="The till on a phone, with one item in the cart." data-i18n-alt="alt2">
+        </div>
+      </div>
     </div>
   </section>
 
-  <section class="wrap block" aria-labelledby="h-do">
-    <h2 id="h-do" data-i18n="h_do">What you can do</h2>
-    <ul class="cards">
-      <li><h3 data-i18n="c1_t">Till and receipts</h3><p data-i18n="c1_d">Sell fast, then print or download the receipt.</p></li>
-      <li><h3 data-i18n="c2_t">Sales and returns</h3><p data-i18n="c2_d">Every sale is recorded. Take returns and exchanges from the original receipt.</p></li>
-      <li><h3 data-i18n="c3_t">Shifts and cash</h3><p data-i18n="c3_d">Open and close each shift with the cash counted.</p></li>
-      <li><h3 data-i18n="c4_t">Products</h3><p data-i18n="c4_d">Your products, prices and categories in one list.</p></li>
-      <li><h3 data-i18n="c5_t">Stock</h3><p data-i18n="c5_d">See what you have in stock. Add, remove or set it.</p></li>
-      <li><h3 data-i18n="c6_t">Expenses</h3><p data-i18n="c6_d">Write down what the shop spends.</p></li>
-      <li><h3 data-i18n="c7_t">Contacts</h3><p data-i18n="c7_d">Customers, suppliers and delivery people in one place.</p></li>
-      <li><h3 data-i18n="c8_t">Dashboard</h3><p data-i18n="c8_d">Sales, top products and best hours at a glance.</p></li>
+  <section class="facts" aria-label="Facts">
+    <ul class="wrap facts-list">
+      <li><span class="ico" data-icon="devices"></span><span data-i18n="how4_t">Phone, tablet and computer</span></li>
+      <li><span class="ico" data-icon="globe"></span><span data-i18n="how3_t">English and Khmer</span></li>
+      <li><span class="ico" data-icon="install"></span><span data-i18n="fact_install">Installs as an app</span></li>
+      <li><span class="ico" data-icon="lock"></span><span data-i18n="how2_t">Your data is separate</span></li>
     </ul>
   </section>
 
-  <section class="band" aria-labelledby="h-see">
-    <div class="wrap block">
+  <section class="section wrap" id="do" aria-labelledby="h-do">
+    <h2 id="h-do" data-i18n="h_do">What you can do</h2>
+    <ul class="cards">
+      <li><span class="ico" data-icon="receipt"></span><h3 data-i18n="c1_t">Till and receipts</h3><p data-i18n="c1_d">Sell fast, then print or download the receipt.</p></li>
+      <li><span class="ico" data-icon="returns"></span><h3 data-i18n="c2_t">Sales and returns</h3><p data-i18n="c2_d">Every sale is recorded. Take returns and exchanges from the original receipt.</p></li>
+      <li><span class="ico" data-icon="shifts"></span><h3 data-i18n="c3_t">Shifts and cash</h3><p data-i18n="c3_d">Open and close each shift with the cash counted.</p></li>
+      <li><span class="ico" data-icon="products"></span><h3 data-i18n="c4_t">Products</h3><p data-i18n="c4_d">Your products, prices and categories in one list.</p></li>
+      <li><span class="ico" data-icon="stock"></span><h3 data-i18n="c5_t">Stock</h3><p data-i18n="c5_d">See what you have in stock. Add, remove or set it.</p></li>
+      <li><span class="ico" data-icon="expenses"></span><h3 data-i18n="c6_t">Expenses</h3><p data-i18n="c6_d">Write down what the shop spends.</p></li>
+      <li><span class="ico" data-icon="contacts"></span><h3 data-i18n="c7_t">Contacts</h3><p data-i18n="c7_d">Customers, suppliers and delivery people in one place.</p></li>
+      <li><span class="ico" data-icon="dashboard"></span><h3 data-i18n="c8_t">Dashboard</h3><p data-i18n="c8_d">Sales, top products and best hours at a glance.</p></li>
+    </ul>
+  </section>
+
+  <section class="section surface" aria-labelledby="h-see">
+    <div class="wrap">
       <h2 id="h-see" data-i18n="h_see">See it on screen</h2>
-      <p class="muted" data-i18n="shots_note">The pictures show sample data.</p>
-      <ul class="shots">
-        <li class="shot wide">
-          <img src="img/till.png" width="1366" height="800" alt="The till on a computer, with three items in the cart and the total." data-i18n-alt="alt1">
-          <p data-i18n="cap1">The till: add items, then complete the sale.</p>
-        </li>
-        <li class="shot narrow">
-          <img src="img/till-phone.png" width="390" height="844" alt="The till on a phone, with one item in the cart." data-i18n-alt="alt2">
-          <p data-i18n="cap2">The till on a phone.</p>
-        </li>
-        <li class="shot wide">
-          <img src="img/count.png" width="1366" height="800" alt="A stock count list with a current stock figure, a count box, a tick box and an exclamation mark button on each line." data-i18n-alt="alt3">
-          <p data-i18n="cap3">Counting stock (from the Pro plan): tick each line and report any difference.</p>
-        </li>
-        <li class="shot wide">
-          <img src="img/reports.png" width="1366" height="800" alt="A sales report with total sales, revenue, cost and profit." data-i18n-alt="alt4">
-          <p data-i18n="cap4">Reports: sales, cost and profit for a day or a period.</p>
-        </li>
-      </ul>
+      <p class="muted"><span data-i18n="shots_note">The pictures show sample data.</span> <span data-en-screens data-i18n="shots_en_screens" hidden>The screens are in English.</span></p>
+      <div class="showcase">
+        <article class="show-row">
+          <div class="frame">
+            <div class="frame-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+            <img src="img/till.png" data-src-km="img/till-km.png" loading="lazy" width="1366" height="800" alt="The till on a computer, with three items in the cart and the total." data-i18n-alt="alt1">
+          </div>
+          <div class="show-text">
+            <h3 data-i18n="c1_t">Till and receipts</h3>
+            <p data-i18n="sh1_d">Add items, then complete the sale.</p>
+          </div>
+        </article>
+        <article class="show-row">
+          <div class="frame">
+            <div class="frame-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+            <img src="img/count.png" data-src-km="img/count-km.png" loading="lazy" width="1366" height="800" alt="A stock count list with a current stock figure, a count box, a tick box and an exclamation mark button on each line." data-i18n-alt="alt3">
+          </div>
+          <div class="show-text">
+            <p class="pill" data-i18n="group_from" data-plan="Pro">From Pro</p>
+            <h3 data-i18n="sh2_t">Counting stock</h3>
+            <p data-i18n="sh2_d">Tick each line and report any difference.</p>
+          </div>
+        </article>
+        <article class="show-row">
+          <div class="frame">
+            <div class="frame-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+            <img src="img/reports.png" data-src-km="img/reports-km.png" loading="lazy" width="1366" height="800" alt="A sales report with total sales, revenue, cost and profit." data-i18n-alt="alt4">
+          </div>
+          <div class="show-text">
+            <h3 data-i18n="sh3_t">Reports</h3>
+            <p data-i18n="sh3_d">Sales, cost and profit for a day or a period.</p>
+          </div>
+        </article>
+      </div>
     </div>
   </section>
 
-  <section class="wrap block" aria-labelledby="h-how">
+  <section class="section wrap" aria-labelledby="h-how">
     <h2 id="h-how" data-i18n="h_how">How it works for a new shop</h2>
     <ol class="steps">
-      <li><h3 data-i18n="how1_t">Set up for you</h3><p data-i18n="how1_d">We set up the system for your shop.</p></li>
-      <li><h3 data-i18n="how2_t">Your data is separate</h3><p data-i18n="how2_d">Your shop data is kept apart from other shops.</p></li>
-      <li><h3 data-i18n="how3_t">English and Khmer</h3><p data-i18n="how3_d">Staff can switch language at any time.</p></li>
-      <li><h3 data-i18n="how4_t">Phone, tablet and computer</h3><p data-i18n="how4_d">Install it as an app on any of them.</p></li>
+      <li><span class="step-no" aria-hidden="true"></span><h3 data-i18n="how1_t">Set up for you</h3><p data-i18n="how1_d">We set up the system for your shop.</p></li>
+      <li><span class="step-no" aria-hidden="true"></span><h3 data-i18n="how2_t">Your data is separate</h3><p data-i18n="how2_d">Your shop data is kept apart from other shops.</p></li>
+      <li><span class="step-no" aria-hidden="true"></span><h3 data-i18n="how3_t">English and Khmer</h3><p data-i18n="how3_d">Staff can switch language at any time.</p></li>
+      <li><span class="step-no" aria-hidden="true"></span><h3 data-i18n="how4_t">Phone, tablet and computer</h3><p data-i18n="how4_d">Install it as an app on any of them.</p></li>
     </ol>
   </section>
 
-  <section class="band" aria-labelledby="h-safe">
-    <div class="wrap block">
+  <section class="section dark" aria-labelledby="h-safe">
+    <div class="wrap">
       <h2 id="h-safe" data-i18n="h_safe">Safety</h2>
-      <ul class="ticks">
-        <li data-i18n="s1">A new device needs an administrator to approve it before staff can sign in.</li>
-        <li data-i18n="s2">Two-step sign-in with an authenticator app, if you turn it on.</li>
-        <li data-i18n="s3">An audit log shows who did what, and when.</li>
-        <li data-i18n="s4">Undo reverses many recent changes, such as stock and sale edits.</li>
-        <li data-i18n="s5">An administrator can take a backup at any time.</li>
+      <ul class="safety">
+        <li><span class="ico" data-icon="shield"></span><span data-i18n="s1">A new device needs an administrator to approve it before staff can sign in.</span></li>
+        <li><span class="ico" data-icon="key"></span><span data-i18n="s2">Two-step sign-in with an authenticator app, if you turn it on.</span></li>
+        <li><span class="ico" data-icon="log"></span><span data-i18n="s3">An audit log shows who did what, and when.</span></li>
+        <li><span class="ico" data-icon="undo"></span><span data-i18n="s4">Undo reverses many recent changes, such as stock and sale edits.</span></li>
+        <li><span class="ico" data-icon="backup"></span><span data-i18n="s5">An administrator can take a backup at any time.</span></li>
       </ul>
     </div>
   </section>
 
-  <section class="wrap block" aria-labelledby="h-plans">
+  <section class="section wrap" aria-labelledby="h-plans">
     <h2 id="h-plans" data-i18n="h_plans">Plans</h2>
-    <ul class="plan-row" id="plan-row"></ul>
+    <ul class="receipts" id="plan-row"></ul>
     <p data-plans-error class="muted"></p>
-    <p><a class="btn" href="pricing.html" data-i18n="plans_link">Compare plans and prices</a></p>
+    <p class="center"><a class="btn" href="pricing.html" data-i18n="plans_link">Compare plans and prices</a></p>
   </section>
 
-  <section class="wrap block" id="contact" aria-labelledby="h-contact" hidden>
-    <h2 id="h-contact" data-i18n="h_contact">Contact us</h2>
-    <ul class="contact-buttons"></ul>
+  <section class="closing" aria-labelledby="h-closing">
+    <div class="wrap">
+      <h2 id="h-closing" data-i18n="closing_h">See which plan fits your shop.</h2>
+      <p><a class="btn btn-light" href="pricing.html" data-i18n="hero_cta">See plans and prices</a></p>
+      <div data-contact="band" hidden>
+        <p class="closing-contact" data-i18n="h_contact">Contact us</p>
+        <ul class="contact-buttons"></ul>
+      </div>
+    </div>
   </section>
 </main>
 
 <footer class="foot">
-  <div class="wrap">
-    <p><strong data-product-name>Business OS</strong></p>
-    <p data-i18n="footer_note">English and Khmer. Works on phone, tablet and computer.</p>
+  <div class="wrap foot-grid">
+    <div>
+      <p class="foot-brand"><span class="brand-mark" data-icon="mark"></span><strong data-product-name>Business OS</strong></p>
+      <p data-i18n="footer_note">English and Khmer. Works on phone, tablet and computer.</p>
+    </div>
+    <div data-contact="footer" hidden>
+      <ul class="foot-contact"></ul>
+    </div>
   </div>
 </footer>
 </body>

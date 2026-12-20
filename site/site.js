@@ -22,12 +22,16 @@ const STRINGS = {
     c7_t: 'Contacts', c7_d: 'Customers, suppliers and delivery people in one place.',
     c8_t: 'Dashboard', c8_d: 'Sales, top products and best hours at a glance.',
 
+    fact_install: 'Installs as an app',
+
     h_see: 'See it on screen',
     shots_note: 'The pictures show sample data.',
-    cap1: 'The till: add items, then complete the sale.',
-    cap2: 'The till on a phone.',
-    cap3: 'Counting stock (from the Pro plan): tick each line and report any difference.',
-    cap4: 'Reports: sales, cost and profit for a day or a period.',
+    shots_en_screens: 'The screens are in English.',
+    sh1_d: 'Add items, then complete the sale.',
+    sh2_t: 'Counting stock',
+    sh2_d: 'Tick each line and report any difference.',
+    sh3_t: 'Reports',
+    sh3_d: 'Sales, cost and profit for a day or a period.',
     alt1: 'The till on a computer, with three items in the cart and the total.',
     alt2: 'The till on a phone, with one item in the cart.',
     alt3: 'A stock count list with a current stock figure, a count box, a tick box and an exclamation mark button on each line.',
@@ -48,6 +52,7 @@ const STRINGS = {
 
     h_plans: 'Plans',
     plans_link: 'Compare plans and prices',
+    closing_h: 'See which plan fits your shop.',
 
     h_contact: 'Contact us',
     contact_telegram: 'Telegram',
@@ -61,7 +66,9 @@ const STRINGS = {
     p_caption: 'Which features each plan includes',
     p_feature: 'Feature',
     p_planned_note: 'Features marked Coming are not available yet.',
-    p_back: 'Back to the introduction',
+    adds_prev: 'Everything in {plan}, plus:',
+    every_line: 'and everything in every plan',
+    group_from: 'From {plan}',
 
     ask_price: 'Ask for price',
     per_month: 'per month',
@@ -94,12 +101,16 @@ const STRINGS = {
     c7_t: 'ទំនាក់ទំនង', c7_d: 'អតិថិជន អ្នកផ្គត់ផ្គង់ និងអ្នកដឹកជញ្ជូន នៅកន្លែងតែមួយ។',
     c8_t: 'ផ្ទាំងគ្រប់គ្រង', c8_d: 'មើលការលក់ ទំនិញលក់ដាច់ និងម៉ោងលក់ដាច់ បានភ្លាមៗ។',
 
+    fact_install: 'ដំឡើងជាកម្មវិធីបាន',
+
     h_see: 'រូបភាពពីប្រព័ន្ធ',
-    shots_note: 'រូបភាពប្រើទិន្នន័យគំរូ ហើយអេក្រង់ជាភាសាអង់គ្លេស។',
-    cap1: 'POS៖ ដាក់ទំនិញចូលកន្ត្រក រួចបញ្ចប់ការលក់។',
-    cap2: 'POS លើទូរស័ព្ទ។',
-    cap3: 'រាប់ស្តុក (ចាប់ពីកញ្ចប់ Pro)៖ ធីកជួរនីមួយៗ ហើយកត់ចំនួនណាដែលខុស។',
-    cap4: 'របាយការណ៍៖ ការលក់ ថ្លៃដើម និងប្រាក់ចំណេញ សម្រាប់មួយថ្ងៃ ឬរយៈពេលដែលអ្នកជ្រើស។',
+    shots_note: 'រូបភាពប្រើទិន្នន័យគំរូ។',
+    shots_en_screens: 'អេក្រង់ជាភាសាអង់គ្លេស។',
+    sh1_d: 'ដាក់ទំនិញចូលកន្ត្រក រួចបញ្ចប់ការលក់។',
+    sh2_t: 'រាប់ស្តុក',
+    sh2_d: 'ធីកជួរនីមួយៗ ហើយកត់ចំនួនណាដែលខុស។',
+    sh3_t: 'របាយការណ៍',
+    sh3_d: 'ការលក់ ថ្លៃដើម និងប្រាក់ចំណេញ សម្រាប់មួយថ្ងៃ ឬរយៈពេលដែលអ្នកជ្រើស។',
     alt1: 'POS លើកុំព្យូទ័រ មានទំនិញបីមុខក្នុងកន្ត្រក និងតម្លៃសរុប។',
     alt2: 'POS លើទូរស័ព្ទ មានទំនិញមួយមុខក្នុងកន្ត្រក។',
     alt3: 'បញ្ជីរាប់ស្តុក មានស្តុកបច្ចុប្បន្ន ប្រអប់បញ្ចូលចំនួន ប្រអប់ធីក និងប៊ូតុងសញ្ញាឧទាន នៅជួរនីមួយៗ។',
@@ -120,6 +131,7 @@ const STRINGS = {
 
     h_plans: 'កញ្ចប់',
     plans_link: 'ប្រៀបធៀបកញ្ចប់ និងតម្លៃ',
+    closing_h: 'មើលកញ្ចប់ណាដែលសមនឹងហាងរបស់អ្នក។',
 
     h_contact: 'ទាក់ទងមកយើង',
     contact_telegram: 'Telegram',
@@ -133,7 +145,9 @@ const STRINGS = {
     p_caption: 'មុខងារដែលមានក្នុងកញ្ចប់នីមួយៗ',
     p_feature: 'មុខងារ',
     p_planned_note: 'មុខងារដែលមានស្លាក «នឹងមកដល់» មិនទាន់អាចប្រើបានទេ។',
-    p_back: 'ត្រឡប់ទៅការណែនាំ',
+    adds_prev: 'ទាំងអស់ក្នុងកញ្ចប់ {plan} និងបន្ថែម៖',
+    every_line: 'និងអ្វីៗទាំងអស់ដែលមានក្នុងគ្រប់កញ្ចប់',
+    group_from: 'ចាប់ពីកញ្ចប់ {plan}',
 
     ask_price: 'សូមសួរតម្លៃ',
     per_month: 'ក្នុងមួយខែ',
@@ -151,22 +165,67 @@ if (typeof module !== 'undefined' && module.exports) module.exports = { STRINGS 
 
 if (typeof document !== 'undefined') {
   const STORE_KEY = 'bos-site-lang'
+  const ICONS = {
+    receipt: 'M6 3h12v18l-3-2-3 2-3-2-3 2z M9 8h6 M9 12h6',
+    sales: 'M4 20V4 M4 20h16 M8 16v-4 M12 16V8 M16 16v-6',
+    returns: 'M3 12a9 9 0 109-9 9.75 9.75 0 00-6.74 2.74L3 8 M3 3v5h5',
+    shifts: 'M12 3a9 9 0 100 18 9 9 0 000-18z M12 7v5l3 2',
+    products: 'M21 8l-9-5-9 5v8l9 5 9-5z M3 8l9 5 9-5 M12 13v8',
+    stock: 'M12 3l9 5-9 5-9-5z M3 12l9 5 9-5 M3 16l9 5 9-5',
+    expenses: 'M3 7a2 2 0 012-2h13v4 M3 7v11a2 2 0 002 2h15a1 1 0 001-1v-9a1 1 0 00-1-1H5a2 2 0 01-2-2 M16 14.5h.01',
+    contacts: 'M16 20v-1a4 4 0 00-4-4H8a4 4 0 00-4 4v1 M10 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7 M20 20v-1a4 4 0 00-3-3.9 M16 4.2a3.5 3.5 0 010 6.6',
+    dashboard: 'M4 4h7v7H4z M13 4h7v4h-7z M13 10h7v10h-7z M4 13h7v7H4z',
+    devices: 'M7 3h10a1 1 0 011 1v16a1 1 0 01-1 1H7a1 1 0 01-1-1V4a1 1 0 011-1z M11 18h2',
+    globe: 'M12 3a9 9 0 100 18 9 9 0 000-18z M3 12h18 M12 3c2.5 2.5 3.5 5.5 3.5 9s-1 6.5-3.5 9c-2.5-2.5-3.5-5.5-3.5-9s1-6.5 3.5-9',
+    install: 'M12 4v11 M7.5 10.5L12 15l4.5-4.5 M5 20h14',
+    lock: 'M6 11h12v9H6z M8.5 11V8a3.5 3.5 0 017 0v3',
+    shield: 'M12 3l8 3v6c0 4.6-3.2 7.8-8 9-4.8-1.2-8-4.4-8-9V6z M9 12l2.2 2.2L15.5 10',
+    key: 'M7 11V8a5 5 0 0110 0v3 M5 11h14v10H5z M9 16h.01 M12 16h.01 M15 16h.01',
+    log: 'M7 3h8l4 4v14H7z M15 3v4h4 M10 12h6 M10 16h6',
+    undo: 'M9 14L4 9l5-5 M4 9h10a6 6 0 010 12h-3',
+    backup: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6 M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6',
+    check: 'M5 12.5l4.5 4.5L19 7.5'
+  }
+  const EVERY_ICON = { till: 'receipt', sales: 'sales', returns: 'returns', shifts: 'shifts', products: 'products', stock: 'stock', expenses: 'expenses', contacts: 'contacts', dashboard: 'dashboard', languages: 'globe', install: 'install', safety: 'shield' }
+
   let lang = 'en'
   let plansData = null
   let plansFailed = false
 
-  const t = (key) => {
+  const KEEP = [['ប្រូ', 'ម៉ូ', 'សិន'], ['កុំ', 'ព្យូ', 'ទ័រ'], ['ថេ', 'ប្លេ', 'ត']]
+  const breaks = (text) => KEEP.reduce((s, parts) => s.split(parts.join('')).join(parts.join('\u2060')), text.replace(/(និង|ឬ|សម្រាប់|ដែល)(?=[\u1780-\u17B3])/g, '$1\u200B'))
+
+  const t = (key, vars) => {
     const name = plansData ? plansData.product.name : 'Business OS'
-    return String(STRINGS[lang][key]).replace('{name}', name)
+    let text = String(STRINGS[lang][key]).replace('{name}', name)
+    if (vars) Object.keys(vars).forEach((k) => { text = text.replace('{' + k + '}', vars[k]) })
+    return lang === 'km' ? breaks(text) : text
   }
 
-  const pick = (obj) => obj[lang]
+  const pick = (obj) => (lang === 'km' ? breaks(obj.km) : obj.en)
 
   const el = (tag, cls, text) => {
     const node = document.createElement(tag)
     if (cls) node.className = cls
     if (text != null) node.textContent = text
     return node
+  }
+
+  const parseSvg = (markup) => {
+    const holder = document.createElement('span')
+    holder.innerHTML = markup
+    return holder.firstChild
+  }
+
+  const icon = (name, cls) => parseSvg('<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false" class="svg ' + (cls || '') + '"><path d="' + ICONS[name] + '"/></svg>')
+
+  const markIcon = () => parseSvg('<svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true" class="mark"><rect width="32" height="32" rx="8"/><path d="M9 6h14v20l-3.5-2.3L16 26l-3.5-2.3L9 26z M12.5 14.5l2.5 2.5 4.5-5"/></svg>')
+
+  const injectIcons = () => {
+    document.querySelectorAll('[data-icon]').forEach((n) => {
+      if (n.firstChild) return
+      n.appendChild(n.getAttribute('data-icon') === 'mark' ? markIcon() : icon(n.getAttribute('data-icon')))
+    })
   }
 
   const money = (amount) => new Intl.NumberFormat(lang === 'km' ? 'km-KH' : 'en-US', {
@@ -205,6 +264,53 @@ if (typeof document !== 'undefined') {
     return box
   }
 
+  const comingTag = () => el('span', 'tag', t('coming'))
+
+  const receipt = (plan, withList) => {
+    const wrap = el('li', 'receipt')
+    const paper = el('div', 'receipt-paper')
+    paper.appendChild(el('h3', 'receipt-name', plan.name))
+    paper.appendChild(el('p', 'receipt-summary', pick(plan.summary)))
+    if (withList) {
+      const index = planIndex(plan.key)
+      const own = visibleFeatures().filter((f) => f.from === plan.key)
+      const built = own.filter((f) => f.status !== 'planned')
+      const planned = own.filter((f) => f.status === 'planned')
+      const list = el('ul', 'receipt-lines')
+      if (index > 0) list.appendChild(el('li', 'receipt-lead', t('adds_prev', { plan: plansData.plans[index - 1].name })))
+      built.forEach((f) => {
+        const li = el('li', 'receipt-line')
+        const text = el('span', 'receipt-text')
+        text.appendChild(el('span', 'receipt-label', pick(f.label)))
+        if (f.note) text.appendChild(el('span', 'receipt-note', pick(f.note)))
+        li.appendChild(text)
+        const tick = el('span', 'receipt-tick')
+        tick.setAttribute('role', 'img')
+        tick.setAttribute('aria-label', t('included'))
+        tick.appendChild(icon('check'))
+        li.appendChild(tick)
+        list.appendChild(li)
+      })
+      if (index === 0) list.appendChild(el('li', 'receipt-lead', t('every_line')))
+      paper.appendChild(list)
+      if (planned.length) {
+        const soon = el('ul', 'receipt-lines receipt-soon')
+        planned.forEach((f) => {
+          const li = el('li', 'receipt-line')
+          const text = el('span', 'receipt-text')
+          text.appendChild(el('span', 'receipt-label', pick(f.label)))
+          li.appendChild(text)
+          li.appendChild(comingTag())
+          soon.appendChild(li)
+        })
+        paper.appendChild(soon)
+      }
+    }
+    paper.appendChild(priceBlock(plan))
+    wrap.appendChild(paper)
+    return wrap
+  }
+
   const renderNames = () => {
     document.querySelectorAll('[data-product-name]').forEach((n) => { n.textContent = plansData.product.name })
     document.querySelectorAll('[data-product-tagline]').forEach((n) => { n.textContent = pick(plansData.product.tagline) })
@@ -214,35 +320,35 @@ if (typeof document !== 'undefined') {
     const host = document.getElementById('plan-row')
     if (!host) return
     host.replaceChildren()
-    plansData.plans.forEach((plan) => {
-      const card = el('li', 'plan-mini')
-      card.appendChild(el('h3', null, plan.name))
-      card.appendChild(el('p', null, pick(plan.summary)))
-      host.appendChild(card)
-    })
+    plansData.plans.forEach((plan) => host.appendChild(receipt(plan, false)))
   }
 
   const renderPlanCards = () => {
     const host = document.getElementById('plan-cards')
     if (!host) return
     host.replaceChildren()
-    plansData.plans.forEach((plan) => {
-      const card = el('li', 'plan-card')
-      card.appendChild(el('h3', null, plan.name))
-      card.appendChild(el('p', 'plan-summary', pick(plan.summary)))
-      card.appendChild(priceBlock(plan))
-      host.appendChild(card)
-    })
+    plansData.plans.forEach((plan) => host.appendChild(receipt(plan, true)))
   }
 
   const renderEvery = () => {
     const host = document.getElementById('every-list')
     if (!host) return
     host.replaceChildren()
-    plansData.every_plan.forEach((item) => host.appendChild(el('li', null, pick(item.label))))
+    plansData.every_plan.forEach((item) => {
+      const li = el('li', 'every-item')
+      const box = el('span', 'ico')
+      box.appendChild(icon(EVERY_ICON[item.key] || 'check'))
+      li.appendChild(box)
+      li.appendChild(el('span', null, pick(item.label)))
+      host.appendChild(li)
+    })
   }
 
-  const comingTag = () => el('span', 'tag', t('coming'))
+  const tickCell = () => {
+    const span = el('span', 'tick')
+    span.appendChild(icon('check'))
+    return span
+  }
 
   const renderTable = () => {
     const host = document.getElementById('compare')
@@ -262,38 +368,48 @@ if (typeof document !== 'undefined') {
     thead.appendChild(head)
     host.appendChild(thead)
 
-    const tbody = el('tbody')
-    visibleFeatures().forEach((feature) => {
-      const row = el('tr')
-      const th = el('th', 'col-feature')
-      th.scope = 'row'
-      th.appendChild(el('span', 'feature-name', pick(feature.label)))
-      if (feature.status === 'planned') th.appendChild(comingTag())
-      if (feature.note) th.appendChild(el('span', 'feature-note', pick(feature.note)))
-      row.appendChild(th)
-      const start = planIndex(feature.from)
-      plansData.plans.forEach((plan, i) => {
-        const td = el('td', 'cell')
-        if (i < start) {
-          td.textContent = '\u2013'
-          td.setAttribute('aria-label', t('not_included'))
-          td.classList.add('no')
-        } else if (feature.status === 'planned') {
-          td.setAttribute('aria-label', t('coming'))
-          td.appendChild(el('span', 'cell-tag', t('coming')))
-          const mark = el('span', 'cell-mark', '\u25CB')
-          mark.setAttribute('aria-hidden', 'true')
-          td.appendChild(mark)
-        } else {
-          td.textContent = '\u2713'
-          td.setAttribute('aria-label', t('included'))
-          td.classList.add('yes')
-        }
-        row.appendChild(td)
+    const features = visibleFeatures()
+    plansData.plans.forEach((plan, start) => {
+      const group = features.filter((f) => f.from === plan.key)
+      if (!group.length) return
+      const tbody = el('tbody')
+      const label = el('tr', 'group')
+      const gh = el('th', null, t('group_from', { plan: plan.name }))
+      gh.scope = 'rowgroup'
+      gh.colSpan = plansData.plans.length + 1
+      label.appendChild(gh)
+      tbody.appendChild(label)
+      group.forEach((feature) => {
+        const row = el('tr')
+        const th = el('th', 'col-feature')
+        th.scope = 'row'
+        th.appendChild(el('span', 'feature-name', pick(feature.label)))
+        if (feature.status === 'planned') th.appendChild(comingTag())
+        if (feature.note) th.appendChild(el('span', 'feature-note', pick(feature.note)))
+        row.appendChild(th)
+        plansData.plans.forEach((p, i) => {
+          const td = el('td', 'cell')
+          if (i < start) {
+            td.textContent = '\u2013'
+            td.setAttribute('aria-label', t('not_included'))
+            td.classList.add('no')
+          } else if (feature.status === 'planned') {
+            td.setAttribute('aria-label', t('coming'))
+            td.appendChild(el('span', 'cell-tag', t('coming')))
+            const mark = el('span', 'cell-mark', '\u25CB')
+            mark.setAttribute('aria-hidden', 'true')
+            td.appendChild(mark)
+          } else {
+            td.setAttribute('aria-label', t('included'))
+            td.classList.add('yes')
+            td.appendChild(tickCell())
+          }
+          row.appendChild(td)
+        })
+        tbody.appendChild(row)
       })
-      tbody.appendChild(row)
+      host.appendChild(tbody)
     })
-    host.appendChild(tbody)
   }
 
   const renderPlannedNote = () => {
@@ -302,22 +418,38 @@ if (typeof document !== 'undefined') {
   }
 
   const renderContact = () => {
-    const section = document.getElementById('contact')
-    if (!section) return
-    const list = section.querySelector('.contact-buttons')
-    list.replaceChildren()
     const c = plansData.contact
-    const add = (href, label) => {
-      const a = el('a', 'btn', label)
-      a.href = href
-      const li = el('li')
-      li.appendChild(a)
-      list.appendChild(li)
-    }
-    if (c.telegram) add(c.telegram, t('contact_telegram'))
-    if (c.phone) add('tel:' + c.phone, t('contact_phone'))
-    if (c.email) add('mailto:' + c.email, t('contact_email'))
-    section.hidden = list.children.length === 0
+    const links = []
+    if (c.telegram) links.push([c.telegram, t('contact_telegram')])
+    if (c.phone) links.push(['tel:' + c.phone, t('contact_phone')])
+    if (c.email) links.push(['mailto:' + c.email, t('contact_email')])
+    document.querySelectorAll('[data-contact]').forEach((box) => {
+      const list = box.querySelector('ul')
+      list.replaceChildren()
+      links.forEach(([href, label]) => {
+        const a = el('a', box.getAttribute('data-contact') === 'footer' ? 'foot-link' : 'btn btn-ghost', label)
+        a.href = href
+        const li = el('li')
+        li.appendChild(a)
+        list.appendChild(li)
+      })
+      box.hidden = links.length === 0
+    })
+  }
+
+  const renderImages = () => {
+    const available = plansData ? (plansData.km_images || []) : []
+    let missing = false
+    document.querySelectorAll('img[data-src-km]').forEach((img) => {
+      const en = img.getAttribute('data-src-en') || img.getAttribute('src')
+      img.setAttribute('data-src-en', en)
+      const km = img.getAttribute('data-src-km')
+      const useKm = lang === 'km' && available.indexOf(km) !== -1
+      if (lang === 'km' && !useKm) missing = true
+      const next = useKm ? km : en
+      if (img.getAttribute('src') !== next) img.setAttribute('src', next)
+    })
+    document.querySelectorAll('[data-en-screens]').forEach((n) => { n.hidden = !missing })
   }
 
   const renderPlans = () => {
@@ -329,11 +461,15 @@ if (typeof document !== 'undefined') {
     renderTable()
     renderPlannedNote()
     renderContact()
+    renderImages()
   }
 
   const applyText = () => {
     document.documentElement.lang = lang
-    document.querySelectorAll('[data-i18n]').forEach((n) => { n.textContent = t(n.getAttribute('data-i18n')) })
+    document.querySelectorAll('[data-i18n]').forEach((n) => {
+      const plan = n.getAttribute('data-plan')
+      n.textContent = t(n.getAttribute('data-i18n'), plan ? { plan } : null)
+    })
     document.querySelectorAll('[data-i18n-alt]').forEach((n) => { n.alt = t(n.getAttribute('data-i18n-alt')) })
     document.querySelectorAll('[data-i18n-aria]').forEach((n) => { n.setAttribute('aria-label', t(n.getAttribute('data-i18n-aria'))) })
     document.querySelectorAll('[data-lang]').forEach((b) => { b.setAttribute('aria-pressed', String(b.getAttribute('data-lang') === lang)) })
@@ -351,6 +487,7 @@ if (typeof document !== 'undefined') {
 
   const start = () => {
     lang = detectLang()
+    injectIcons()
     document.querySelectorAll('[data-lang]').forEach((b) => {
       b.addEventListener('click', () => setLang(b.getAttribute('data-lang')))
     })

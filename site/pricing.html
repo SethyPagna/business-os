@@ -3,7 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
 <title data-i18n="title_pricing">Business OS: Plans and prices</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Kantumruy+Pro:wght@400;500;600;700&amp;display=swap">
 <link rel="stylesheet" href="styles.css">
 <script src="site.js" defer></script>
 </head>
@@ -11,8 +15,8 @@
 <a class="skip" href="#main" data-i18n="skip">Skip to content</a>
 <header class="top">
   <div class="wrap bar">
-    <a class="brand" href="index.html" data-product-name>Business OS</a>
-    <nav data-i18n-aria="nav_label" aria-label="Main menu">
+    <a class="brand" href="index.html"><span class="brand-mark" data-icon="mark"></span><span data-product-name>Business OS</span></a>
+    <nav class="nav" data-i18n-aria="nav_label" aria-label="Main menu">
       <ul class="menu">
         <li><a href="index.html" data-i18n="nav_intro">Introduction</a></li>
         <li><a href="pricing.html" aria-current="page" data-i18n="nav_plans">Plans and prices</a></li>
@@ -26,43 +30,52 @@
 </header>
 
 <main id="main">
-  <section class="hero">
+  <section class="page-head">
     <div class="wrap">
       <h1 data-i18n="p_h1">Plans and prices</h1>
       <p class="lead" data-i18n="p_lead">Each plan includes everything in the plans before it.</p>
     </div>
   </section>
 
-  <section class="wrap block" aria-labelledby="h-cards">
+  <section class="section wrap lift" aria-labelledby="h-cards">
     <h2 id="h-cards" class="sr-only" data-i18n="h_plans">Plans</h2>
-    <ul class="plan-cards" id="plan-cards"></ul>
+    <ul class="receipts receipts-full" id="plan-cards"></ul>
     <p data-plans-error class="muted"></p>
   </section>
 
-  <section class="wrap block" aria-labelledby="h-every">
+  <section class="section wrap" aria-labelledby="h-every">
     <h2 id="h-every" data-i18n="p_every">In every plan</h2>
-    <ul class="ticks" id="every-list"></ul>
+    <ul class="every" id="every-list"></ul>
   </section>
 
-  <section class="wrap block" aria-labelledby="h-compare">
+  <section class="section wrap" aria-labelledby="h-compare">
     <h2 id="h-compare" data-i18n="p_compare">Compare plans</h2>
     <p class="muted" id="planned-note" data-i18n="p_planned_note" hidden>Features marked Coming are not available yet.</p>
-    <div class="table-scroll" tabindex="0" role="region" data-i18n-aria="p_compare" aria-label="Compare plans">
+    <div class="table-scroll">
       <table id="compare"></table>
     </div>
-    <p><a href="index.html" data-i18n="p_back">Back to the introduction</a></p>
   </section>
 
-  <section class="wrap block" id="contact" aria-labelledby="h-contact" hidden>
-    <h2 id="h-contact" data-i18n="h_contact">Contact us</h2>
-    <ul class="contact-buttons"></ul>
+  <section class="closing" aria-labelledby="h-closing">
+    <div class="wrap">
+      <h2 id="h-closing" data-i18n="closing_h">See which plan fits your shop.</h2>
+      <div data-contact="band" hidden>
+        <p class="closing-contact" data-i18n="h_contact">Contact us</p>
+        <ul class="contact-buttons"></ul>
+      </div>
+    </div>
   </section>
 </main>
 
 <footer class="foot">
-  <div class="wrap">
-    <p><strong data-product-name>Business OS</strong></p>
-    <p data-i18n="footer_note">English and Khmer. Works on phone, tablet and computer.</p>
+  <div class="wrap foot-grid">
+    <div>
+      <p class="foot-brand"><span class="brand-mark" data-icon="mark"></span><strong data-product-name>Business OS</strong></p>
+      <p data-i18n="footer_note">English and Khmer. Works on phone, tablet and computer.</p>
+    </div>
+    <div data-contact="footer" hidden>
+      <ul class="foot-contact"></ul>
+    </div>
   </div>
 </footer>
 </body>

@@ -6,6 +6,8 @@ const SITE = path.resolve(process.argv[2] || path.join(__dirname, '..'))
 const PLAN_KEYS = ['basic', 'pro', 'max', 'ultra']
 const STATUSES = ['built', 'partly', 'planned']
 const FORBIDDEN = [['lea', 'ng'].join(''), ['lea', 'ng', 'beauty'].join('')]
+const FONT_LINK = new RegExp('<link[^>]*href="https:\\/\\/fonts\\.(?:googleapis|gstatic)\\.com[^"]*"[^>]*>', 'g')
+const withoutFontLinks = (text) => text.replace(FONT_LINK, '')
 const URL_PATTERN = new RegExp('https?' + ':\\/\\/', 'i')
 
 let failed = 0
@@ -78,14 +80,14 @@ check('plans.json: contact fields are null or text', contactProblems)
 
 const urlProblems = []
 codeFiles.concat(allFiles.filter((f) => /\.cjs$/i.test(f))).forEach((f) => {
-  const text = read(f)
+  const text = withoutFontLinks(read(f))
   if (URL_PATTERN.test(text)) urlProblems.push(rel(f))
 })
-check('html, css, js: no absolute web address anywhere', urlProblems)
+check('html, css, js: no absolute web address except the two font hosts in link tags', urlProblems)
 
 const refProblems = []
 htmlFiles.forEach((f) => {
-  const text = read(f)
+  const text = withoutFontLinks(read(f))
   for (const m of text.matchAll(/\b(?:src|href)="([^"]*)"/g)) {
     const v = m[1]
     if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|\/)/i.test(v) && !/^(?:mailto|tel):/i.test(v)) refProblems.push(rel(f) + ' ' + v)
@@ -121,7 +123,7 @@ const used = new Set()
 htmlFiles.forEach((f) => {
   for (const m of read(f).matchAll(/data-i18n(?:-alt|-aria)?="([^"]+)"/g)) used.add(m[1])
 })
-for (const m of jsText.matchAll(/\bt\('([a-z0-9_]+)'\)/g)) used.add(m[1])
+for (const m of jsText.matchAll(/\bt\('([a-z0-9_]+)'[,)]/g)) used.add(m[1])
 
 const missingProblems = []
 used.forEach((k) => {
@@ -151,7 +153,8 @@ everyPlanKeys.forEach((k) => {
 plans.every_plan.forEach((e) => {
   ;['en', 'km'].forEach((l) => NOT_IN_EVERY_PLAN[l].forEach((re) => { if (re.test(e.label[l])) everyPlanProblems.push(l + ' every_plan ' + e.key + ' mentions ' + re) }))
 })
-if (!/\bPro\b/.test(STRINGS.en.cap3) || !/Pro/.test(STRINGS.km.cap3)) everyPlanProblems.push('cap3 must say the stock count starts at Pro')
+if (!/data-i18n="group_from" data-plan="Pro"/.test(read(path.join(SITE, 'index.html')))) everyPlanProblems.push('the stock count showcase must carry the From Pro tag')
+if (!STRINGS.en.group_from.includes('{plan}') || !STRINGS.km.group_from.includes('{plan}')) everyPlanProblems.push('group_from needs {plan}')
 check('wording: every-plan sections mention nothing from a higher plan; count picture says Pro', everyPlanProblems)
 
 const allCopy = []
@@ -180,6 +183,34 @@ plans.features.filter((f) => f.status === 'planned').forEach((f) => {
   if (f.note) copyProblems.push('planned feature ' + f.key + ' still has a note')
 })
 check('copy: no statements, no second branch, no គម្រោង, no planned feature in a plan summary', copyProblems)
+
+const fontProblems = []
+htmlFiles.forEach((f) => {
+  const text = read(f)
+  const name = rel(f)
+  if (!text.includes('<link rel="preconnect" href="https://fonts.googleapis.com">')) fontProblems.push(name + ' preconnect googleapis')
+  if (!text.includes('<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>')) fontProblems.push(name + ' preconnect gstatic')
+  if (!/family=Kantumruy\+Pro:wght@400;500;600;700&amp;display=swap/.test(text)) fontProblems.push(name + ' font stylesheet link')
+  const hosts = new Set(Array.from(text.matchAll(/https?:\/\/([a-z0-9.-]+)/gi)).map((m) => m[1]))
+  hosts.forEach((h) => { if (h !== 'fonts.googleapis.com' && h !== 'fonts.gstatic.com') fontProblems.push(name + ' external host ' + h) })
+})
+const css = read(path.join(SITE, 'styles.css'))
+if (!/"Kantumruy Pro", "Noto Sans Khmer", "Khmer OS Battambang", "Leelawadee UI", system-ui, sans-serif/.test(css)) fontProblems.push('font stack')
+;['--ink: #0d1b2a', '--blue: #1657c9', '--blue-soft: #e8f0fd', '--surface: #f4f6fa', '--card: #ffffff', '--line: #dde3ec', '--muted: #51607a', '--ok: #1b7f4d', '--gold: #f2a900', '--paper: #fbfaf6', 'color-scheme: light'].forEach((tok) => { if (!css.includes(tok)) fontProblems.push('token ' + tok) })
+for (const m of css.matchAll(/font-size:\s*([0-9.]+)rem/g)) if (parseFloat(m[1]) < 0.9) fontProblems.push('font-size under 0.9rem: ' + m[0])
+check('fonts and tokens: Kantumruy Pro link on every page, only the two font hosts, design tokens, no text under 0.9rem', fontProblems)
+
+const kmProblems = []
+const kmListed = plans.km_images
+if (!Array.isArray(kmListed)) kmProblems.push('plans.json km_images must be a list')
+else kmListed.forEach((f) => { if (!fs.existsSync(path.join(SITE, f))) kmProblems.push('listed Khmer picture missing ' + f) })
+if (!/km_images/.test(jsText) || !/data-src-en/.test(jsText)) kmProblems.push('site.js has no fallback to the English picture')
+htmlFiles.forEach((f) => {
+  for (const m of read(f).matchAll(/<img\b[^>]*>/g)) {
+    if (/data-src-km=/.test(m[0]) && !/\ssrc="img\/[a-z-]+\.png"/.test(m[0])) kmProblems.push(rel(f) + ' img with data-src-km lacks an English src')
+  }
+})
+check('pictures: every data-src-km falls back to the English picture, listed Khmer pictures exist', kmProblems)
 
 const pageProblems = []
 htmlFiles.forEach((f) => {
