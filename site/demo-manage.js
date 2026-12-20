@@ -81,7 +81,7 @@
 
     const header = phone ? null : h('div', { class: 'chead' }, h('span', null, T('product')), h('span', null, T('now')), h('span', null, T('count')))
     const rootEl = h('div', { class: 'cnt-screen ' + (phone ? 'c-phone' : 'c-desk') },
-      phone ? null : topTabs(ctx, ['stock', 'count_sessions', 'count_tasks'], 'stock'),
+      phone ? null : topTabs(ctx, ['inventory', 'count_sessions', 'count_tasks'], 'inventory'),
       h('div', { class: 'ctabs', role: 'group', 'aria-label': T('inventory') }, tabs.map((t) => t.b)),
       h('div', { class: 'ctools' }, h('label', { class: 'inp-wrap' }, ic('search'), search),
         h('button', { type: 'button', class: 'ibtn', 'aria-label': T('scan'), tabindex: '-1', on: { click: () => ctx.toast('demo') } }, ic('scan')),

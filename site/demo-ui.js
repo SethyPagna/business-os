@@ -103,7 +103,7 @@
     return box
   }
 
-  const TAB_ICON = { stock: 'box', count_sessions: 'clip', count_tasks: 'check', sales: 'cash', returns: 'receipt', expenses: 'cash', reports: 'dash', customers: 'users', suppliers: 'box', delivery: 'send', conflicts: 'help', products: 'box', dashboard: 'dash' }
+  const TAB_ICON = { inventory: 'box', count_sessions: 'clip', count_tasks: 'check', sales: 'cash', returns: 'receipt', expenses: 'cash', reports: 'dash', customers: 'users', suppliers: 'box', delivery: 'send', conflicts: 'help', products: 'box', dashboard: 'dash' }
 
   const topTabs = (ctx, keys, active, nav) => h('div', { class: 'top-tabs', role: 'group' }, keys.map((k) => h('button', { type: 'button', 'aria-pressed': String(k === active), tabindex: nav && nav[k] ? null : '-1', on: { click: () => { if (k === active) return; if (nav && nav[k]) ctx.go(nav[k]); else ctx.toast('demo') } } }, ic(TAB_ICON[k] || 'dots'), ctx.T(k))))
 
