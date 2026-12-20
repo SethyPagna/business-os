@@ -1604,13 +1604,13 @@
   },
   "new_order": {
    "en": "New order",
-   "km": "បើកការបញ្ជាទិញថ្មី",
-   "src": "own"
+   "km": "ការបញ្ជាទិញថ្មី",
+   "src": "app:pos_new_order_tab"
   },
   "cart_empty": {
-   "en": "Your cart is empty",
+   "en": "Cart is empty",
    "km": "កន្ត្រកទទេ",
-   "src": "own"
+   "src": "app:cart_empty"
   },
   "no_match": {
    "en": "No matching rows.",
@@ -1619,12 +1619,12 @@
   },
   "no_more": {
    "en": "No more in stock",
-   "km": "អស់ស្តុកហើយ",
+   "km": "មិនអាចលើសស្តុកបានទេ",
    "src": "own"
   },
   "add_first": {
    "en": "Add a product first",
-   "km": "សូមដាក់ផលិតផលចូលកន្ត្រកជាមុន",
+   "km": "ដាក់ផលិតផលជាមុនសិន",
    "src": "own"
   },
   "receipt": {
@@ -1652,45 +1652,20 @@
    "km": "ភាសា",
    "src": "app:language"
   },
-  "rc_full": {
-   "en": "Full",
-   "km": "ពេញលេញ",
-   "src": "site"
-  },
-  "rc_compact": {
-   "en": "Compact",
-   "km": "តូច",
-   "src": "app:compact"
-  },
-  "rc_size": {
-   "en": "Receipt size",
-   "km": "ទំហំវិក្កយបត្រ",
-   "src": "site"
-  },
   "print": {
    "en": "Print",
    "km": "បោះពុម្ព",
    "src": "app:print"
   },
   "pdf": {
-   "en": "PDF",
-   "km": "PDF",
-   "src": "app:export_format_pdf"
+   "en": "Download PDF",
+   "km": "ទាញយក PDF",
+   "src": "app:download_pdf"
   },
   "new_sale": {
-   "en": "New sale",
+   "en": "New Sale",
    "km": "ការលក់ថ្មី",
-   "src": "own"
-  },
-  "rc_note_full": {
-   "en": "Full: every line of the default receipt is on.",
-   "km": "ពេញលេញ៖ គ្រប់ជួរនៃវិក្កយបត្រលំនាំដើមត្រូវបានបើក។",
-   "src": "site"
-  },
-  "rc_note_compact": {
-   "en": "The app has no compact button: the shop chooses which lines print. Here seven are switched off.",
-   "km": "កម្មវិធីមិនមានប៊ូតុង «តូច» ទេ ហាងជ្រើសជួរណាដែលត្រូវបោះពុម្ព។ ទីនេះបិទប្រាំពីរជួរ។",
-   "src": "own"
+   "src": "app:new_sale"
   },
   "rc_no": {
    "en": "Receipt #",
@@ -1763,9 +1738,9 @@
    "src": "app:inventory_check_sessions"
   },
   "count_tasks": {
-   "en": "Count tasks",
+   "en": "Tasks",
    "km": "កិច្ចការរាប់",
-   "src": "screenshot:count-desktop-km"
+   "src": "app:inventory_check_tasks"
   },
   "all": {
    "en": "All",
@@ -1999,8 +1974,8 @@
   },
   "more_actions": {
    "en": "More",
-   "km": "ជម្រើសបន្ថែម",
-   "src": "own"
+   "km": "ច្រើនទៀត",
+   "src": "app:more"
   },
   "customers": {
    "en": "Customers",
@@ -2047,11 +2022,6 @@
    "km": "សមាជិកភាព",
    "src": "app:membership"
   },
-  "loyalty_points": {
-   "en": "Loyalty Points",
-   "km": "ពិន្ទុសមាជិក",
-   "src": "app:loyalty_points"
-  },
   "purchases": {
    "en": "Purchases",
    "km": "ការទិញ",
@@ -2073,9 +2043,9 @@
    "src": "app:save"
   },
   "cu_search": {
-   "en": "Search by name, phone or membership number",
-   "km": "ស្វែងរកតាមឈ្មោះ លេខទូរស័ព្ទ ឬលេខសមាជិក",
-   "src": "own (idea from tour:contacts-customers)"
+   "en": "Search by name, phone, email, company, or membership #",
+   "km": "ស្វែងរកតាមឈ្មោះ លេខទូរស័ព្ទ អ៊ីមែល ក្រុមហ៊ុន ឬលេខសមាជិក",
+   "src": "app:search_customers_placeholder"
   },
   "name_required": {
    "en": "Enter a name",
@@ -2124,12 +2094,12 @@
   },
   "demo_tag": {
    "en": "Demo with sample data",
-   "km": "ការបង្ហាញជាមួយទិន្នន័យគំរូ",
+   "km": "សាកល្បង ជាមួយទិន្នន័យគំរូ",
    "src": "own"
   },
   "toast_demo": {
    "en": "Demo: nothing is saved",
-   "km": "សាកល្បងប៉ុណ្ណោះ៖ គ្មានអ្វីត្រូវបានរក្សាទុកទេ",
+   "km": "សាកល្បង៖ មិនរក្សាទុកទេ",
    "src": "own"
   },
   "view_label": {
@@ -2187,15 +2157,110 @@
    "km": "ការលក់ថ្មីៗ",
    "src": "own"
   },
+  "h_revenue": {
+   "en": "A sale awaiting payment counts in revenue",
+   "km": "ការលក់ដែលរង់ចាំការបង់ប្រាក់ រាប់ក្នុងចំណូល",
+   "src": "tour:reports-overview"
+  },
+  "record_sale_as": {
+   "en": "Record Sale As",
+   "km": "កត់ត្រាការលក់ជា",
+   "src": "app:record_sale_as"
+  },
+  "record": {
+   "en": "Record",
+   "km": "កំណត់ត្រា",
+   "src": "app:record"
+  },
+  "add": {
+   "en": "Add",
+   "km": "បន្ថែម",
+   "src": "app:add"
+  },
+  "quantity": {
+   "en": "Quantity",
+   "km": "ចំនួន",
+   "src": "app:quantity"
+  },
+  "shop": {
+   "en": "Shop",
+   "km": "ហាង",
+   "src": "app:shop"
+  },
+  "received": {
+   "en": "received",
+   "km": "បានទទួល",
+   "src": "app:received"
+  },
+  "pay_row": {
+   "en": "Payment",
+   "km": "ការទូទាត់",
+   "src": "app:payment"
+  },
+  "disc_too_big": {
+   "en": "Discount is more than the total",
+   "km": "ការបញ្ចុះតម្លៃលើសពីសរុប",
+   "src": "own"
+  },
+  "show_date": {
+   "en": "Show Date",
+   "km": "បង្ហាញកាលបរិច្ឆេទ",
+   "src": "app:show_date"
+  },
+  "show_cashier": {
+   "en": "Show Cashier",
+   "km": "បង្ហាញអ្នកគិតប្រាក់",
+   "src": "app:show_cashier"
+  },
+  "show_customer": {
+   "en": "Show Customer",
+   "km": "បង្ហាញអតិថិជន",
+   "src": "app:show_customer"
+  },
+  "show_discount": {
+   "en": "Show Discount",
+   "km": "បង្ហាញការបញ្ចុះតម្លៃ",
+   "src": "app:show_discount"
+  },
+  "show_footer": {
+   "en": "Show Footer",
+   "km": "បង្ហាញសារបិទ",
+   "src": "app:show_footer"
+  },
+  "receipt_preview": {
+   "en": "Receipt Preview",
+   "km": "មើលវិក្កយបត្រ",
+   "src": "app:receipt_preview"
+  },
+  "m_cash": {
+   "en": "Cash",
+   "km": "សាច់ប្រាក់",
+   "src": "app:cash"
+  },
+  "m_card": {
+   "en": "Card",
+   "km": "កាត",
+   "src": "app:card"
+  },
+  "m_khqr": {
+   "en": "KHQR",
+   "km": "KHQR",
+   "src": "own"
+  },
+  "receipt_fields": {
+   "en": "Fields",
+   "km": "ព័ត៌មាន",
+   "src": "app:receipt_fields"
+  },
   "from_pro": {
    "en": "From Pro",
    "km": "ចាប់ពីកញ្ចប់ Pro",
    "src": "site"
   },
   "a_till": {
-   "en": "Till",
+   "en": "POS",
    "km": "POS",
-   "src": "tour:till-checkout"
+   "src": "app:pos"
   },
   "a_receipts": {
    "en": "Receipts",
@@ -2229,18 +2294,18 @@
   },
   "l_count": {
    "en": "Count what is on the shelf, then send it for approval.",
-   "km": "រាប់ទំនិញដែលនៅលើធ្នើ ដាក់ស្នើចំនួនរាប់ឱ្យអនុម័ត។",
-   "src": "tour:count"
+   "km": "រាប់ទំនិញលើធ្នើ រួចដាក់ស្នើឱ្យអនុម័ត។",
+   "src": "own (idea from tour:count-counting)"
   },
   "l_reports": {
-   "en": "Answer questions about sales for any period.",
-   "km": "ឆ្លើយសំណួរអំពីការលក់ សម្រាប់រយៈពេលណាមួយ។",
-   "src": "own (idea from tour:reports)"
+   "en": "Sales, discounts and money taken, for any period.",
+   "km": "ការលក់ ការបញ្ចុះតម្លៃ និងប្រាក់ដែលបានទទួល សម្រាប់រយៈពេលណាក៏បាន។",
+   "src": "own (idea from tour:reports-overview)"
   },
   "l_customers": {
    "en": "Your customers in one place, with their history.",
-   "km": "អតិថិជន នៅកន្លែងតែមួយ ជាមួយប្រវត្តិរបស់ពួកគេ។",
-   "src": "own (idea from tour:contacts)"
+   "km": "អតិថិជនទាំងអស់នៅកន្លែងតែមួយ ជាមួយប្រវត្តិទិញ។",
+   "src": "own (idea from tour:contacts-customers)"
   },
   "p_till_find": {
    "en": "Find products",
@@ -2259,7 +2324,7 @@
   },
   "p_till_discount": {
    "en": "Give a discount",
-   "km": "ដាក់ការបញ្ចុះតម្លៃ",
+   "km": "ដាក់បញ្ចុះតម្លៃ",
    "src": "own (idea from tour:till-order-extras)"
   },
   "p_till_complete": {
@@ -2274,8 +2339,8 @@
   },
   "p_receipts_size": {
    "en": "Choose which lines print",
-   "km": "ជ្រើសបន្ទាត់ដែលត្រូវបោះពុម្ព",
-   "src": "tour:receipts-settings"
+   "km": "ជ្រើសជួរដែលត្រូវបោះពុម្ព",
+   "src": "own (idea from tour:receipts-settings)"
   },
   "p_receipts_print": {
    "en": "Print or save",
@@ -2309,7 +2374,7 @@
   },
   "p_reports_overview": {
    "en": "See how the shop did",
-   "km": "មើលអាជីវកម្មដំណើរការយ៉ាងណា",
+   "km": "មើលលទ្ធផលលក់របស់ហាង",
    "src": "own (idea from tour:reports-overview)"
   },
   "p_reports_receipts": {
@@ -2377,11 +2442,6 @@
    "km": "ប្តូរភាសាវិក្កយបត្រ",
    "src": "tour:receipts-view"
   },
-  "h_compact": {
-   "en": "The shop chooses which lines print",
-   "km": "ហាងជ្រើសបន្ទាត់ណាដែលបោះពុម្ព",
-   "src": "own (idea from tour:receipts-settings)"
-  },
   "h_cnt": {
    "en": "Nothing is sent until you press Submit",
    "km": "គ្មានអ្វីត្រូវផ្ញើទេ រហូតដល់អ្នកចុច «ដាក់ស្នើ»",
@@ -2389,7 +2449,7 @@
   },
   "h_status": {
    "en": "Tap to mark Matches stock",
-   "km": "ចុចរូបស្ថានភាព ដើម្បីរាប់",
+   "km": "ចុចដើម្បីសម្គាល់ «ត្រូវនឹងស្តុក»",
    "src": "own (idea from tour:count-counting)"
   },
   "h_submit": {
@@ -2399,18 +2459,18 @@
   },
   "h_range": {
    "en": "Tap a quick range",
-   "km": "ចុចចន្លោះរហ័ស",
-   "src": "tour:reports-picker"
+   "km": "ជ្រើសរយៈពេលរហ័ស",
+   "src": "own (idea from tour:reports-picker)"
   },
   "h_show": {
    "en": "Press Show to see the report",
-   "km": "ចុចបង្ហាញដើម្បីមើលរបាយការណ៍",
+   "km": "ចុច «បង្ហាញ» ដើម្បីមើលរបាយការណ៍",
    "src": "own (idea from tour:reports-picker)"
   },
   "h_collected": {
-   "en": "A sale awaiting payment counts in revenue",
-   "km": "ការលក់ដែលរង់ចាំការបង់ប្រាក់ រាប់ក្នុងចំណូល",
-   "src": "tour:reports-overview"
+   "en": "Money taken; Not Paid left out",
+   "km": "ប្រាក់ដែលបានទទួល មិនរាប់ប្រាក់ជំពាក់",
+   "src": "own (idea from tour:reports-overview)"
   },
   "h_csearch": {
    "en": "Name, phone or membership number",

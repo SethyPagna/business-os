@@ -7,8 +7,8 @@
 
   const pad = (n) => String(n).padStart(2, '0')
   const group = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
-  const usd = (c) => (c < 0 ? '-$' : '$') + (Math.abs(c) / 100).toFixed(2)
-  const riel = (c) => group(Math.round(Math.abs(c) * RATE / 100)) + '\u17DB'
+  const usd = (c) => { const v = (Math.abs(c) / 100).toFixed(2).split('.'); return (c < 0 ? '-$' : '$') + group(v[0]) + '.' + v[1] }
+  const riel = (c) => group(Math.round(Math.abs(c) * RATE / 100)) + '.00\u17DB'
   const toCents = (v) => {
     const n = Number(String(v == null ? '' : v).replace(',', '.').trim())
     return Number.isFinite(n) && n > 0 ? Math.round(n * 100) : 0
@@ -42,27 +42,47 @@
     return { gross, off, total: gross - off }
   }
 
+  const DAY_FROM = 8 * 3600
+  const DAY_TO = 20 * 3600
+
   const spread = (data, nowSec) => {
     const first = data.sales.filter((s) => s.ago === 0)
     const mins = first.map((s) => Number(s.time.slice(0, 2)) * 60 + Number(s.time.slice(3, 5)))
     const lo = Math.min.apply(null, mins)
     const hi = Math.max.apply(null, mins)
-    const from = Math.max(1, Math.floor(nowSec * 0.12))
-    const to = Math.max(from, Math.floor(nowSec * 0.94))
+    const to = Math.max(DAY_FROM + 60 * first.length, Math.min(DAY_TO, nowSec))
     return (s) => {
       const m = Number(s.time.slice(0, 2)) * 60 + Number(s.time.slice(3, 5))
-      const at = Math.min(nowSec, from + Math.floor((m - lo) / Math.max(1, hi - lo) * (to - from)))
+      const at = DAY_FROM + Math.floor((m - lo) / Math.max(1, hi - lo) * (to - DAY_FROM - 30))
       return pad(Math.floor(at / 3600)) + ':' + pad(Math.floor(at % 3600 / 60)) + ':' + pad(at % 60)
     }
   }
 
-  const buildSales = (data, today, nowSec) => data.sales.map((s, i) => {
-    const ymd = addDays(today, -s.ago)
-    const live = nowSec != null && s.ago === 0
-    const time = live ? (spread(data, nowSec))(s) : s.time + ':' + pad(7 + ((i * 11) % 50))
-    const totals = saleTotals({ lines: s.lines, disc: s.disc }, data.products)
-    return Object.assign({}, s, { ymd, time, receipt: stamp(ymd, time), gross: totals.gross, off: totals.off, total: totals.total, own: false })
-  })
+  const shopDay = (ms) => {
+    const d = phnomPenh(ms)
+    const sec = d.getUTCHours() * 3600 + d.getUTCMinutes() * 60 + d.getUTCSeconds()
+    if (sec < DAY_FROM + 1800) return { today: ymdOf(phnomPenh(ms - 86400000)), sec: DAY_TO }
+    return { today: ymdOf(d), sec }
+  }
+
+  const buildSales = (data, today, nowSec) => {
+    const live = nowSec != null
+    const place = live ? spread(data, Math.max(DAY_FROM + 1800, nowSec)) : null
+    return data.sales.map((s, i) => {
+      const moved = live && s.ago === 0
+      const ymd = addDays(today, -s.ago)
+      const time = moved ? place(s) : s.time + ':' + pad(7 + ((i * 11) % 50))
+      const totals = saleTotals({ lines: s.lines, disc: s.disc }, data.products)
+      return Object.assign({}, s, { ymd, time, receipt: stamp(ymd, time), gross: totals.gross, off: totals.off, total: totals.total, own: false })
+    })
+  }
+
+  const discountTooBig = (gross, disc) => {
+    if (!disc || !disc.value) return false
+    const raw = Number(String(disc.value).replace(',', '.'))
+    if (!Number.isFinite(raw) || raw <= 0) return false
+    return disc.type === 'pct' ? raw > 100 : Math.round(raw * 100) > gross
+  }
 
   const rangeOf = (range, today) => {
     if (range === 'today') return [0, 0]
@@ -112,7 +132,7 @@
     return no
   }
 
-  const core = { RATE, METHODS, RANGES, pad, group, usd, riel, toCents, cents, ymdOf, addDays, phnomPenh, fmtDate, stamp, priceOf, discountCents, cartTotals, saleTotals, buildSales, rangeOf, report, stockNow, receiptNo }
+  const core = { RATE, METHODS, RANGES, pad, group, usd, riel, toCents, cents, ymdOf, addDays, phnomPenh, fmtDate, stamp, priceOf, discountCents, discountTooBig, shopDay, cartTotals, saleTotals, buildSales, rangeOf, report, stockNow, receiptNo }
   if (typeof module !== 'undefined' && module.exports) module.exports = core
   else root.BOSCore = core
 })(typeof window !== 'undefined' ? window : globalThis)

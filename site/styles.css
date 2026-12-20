@@ -16,7 +16,7 @@
   --gutter: 20px;
   --head-h: 64px;
   --guide-h: 48px;
-  --rail-box: 150px;
+  --rail-box: 17.5rem;
   --rail-w: calc(var(--rail-box) + 32px);
   --font: "Kantumruy Pro", "Noto Sans Khmer", "Khmer OS Battambang", "Leelawadee UI", system-ui, sans-serif;
   color-scheme: light;
@@ -116,8 +116,7 @@ html.js .reveal.in { opacity: 1; transform: none; transition: opacity 0.4s ease,
 .rd i { display: block; width: 10px; height: 10px; border: 2px solid #9aa6bb; border-radius: 50%; background: #fff; transition: background-color 0.2s, border-color 0.2s, transform 0.2s; }
 .rail a[aria-current] .rd i { background: var(--blue); border-color: var(--blue); transform: scale(1.2); }
 .rail-sub { display: none; }
-.rail a span:not(.rd), .rail-sub button span:not(.rd) { white-space: nowrap; }
-.rail.measure .rail-sub { display: block; }
+.rail a span:not(.rd), .rail-sub button span:not(.rd) { overflow-wrap: anywhere; text-align: start; }
 .rail li.open > .rail-sub { display: block; }
 .rail-sub .rd i { width: 6px; height: 6px; border-width: 1.5px; }
 .rail-sub button { min-height: 40px; padding-left: 1.2rem; font-size: 0.95rem; }
@@ -127,13 +126,14 @@ html.js .reveal.in { opacity: 1; transform: none; transition: opacity 0.4s ease,
   .here { top: var(--head-h); }
   .here-pill { padding: 0 var(--gutter); }
 }
-@media (min-width: 1100px) {
+@media (min-width: 1100px) and (min-height: 640px) {
   :root { --guide-h: 0px; }
   .here { position: static; background: none; border: 0; }
   .here-pill, .here-line { display: none; }
-  .rail, .here.open .rail { display: block; position: fixed; left: 16px; right: auto; top: 50%; width: var(--rail-box); margin: 0; padding: 0.55rem 0.35rem; transform: translateY(-50%); background: rgba(255, 255, 255, 0.96); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 10px 30px rgba(13, 27, 42, 0.14); z-index: 16; animation: none; }
+  .rail, .here.open .rail { display: block; position: fixed; left: 16px; right: auto; top: calc(var(--head-h, 64px) + 12px); width: var(--rail-box); max-height: calc(100svh - var(--head-h, 64px) - 24px); overflow-y: auto; margin: 0; padding: 0.55rem 0.35rem; background: rgba(255, 255, 255, 0.96); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 10px 30px rgba(13, 27, 42, 0.14); z-index: 16; animation: none; }
   .rail a, .rail-sub button { min-height: 34px; }
-  .rail-sub button { min-height: 30px; }
+  .rail-sub, .rail li.open > .rail-sub { display: block; }
+  .rail-sub button { min-height: 32px; }
   .rail-list::before { content: ""; position: absolute; left: 14px; top: 17px; bottom: 17px; width: 2px; margin-left: -1px; background: var(--line); }
   .rail-list::after { content: ""; position: absolute; left: 14px; top: 17px; width: 2px; margin-left: -1px; height: var(--fill, 0px); background: var(--blue); transition: height 0.25s ease; }
   main .wrap { padding-left: max(var(--gutter), calc(var(--rail-w) - max(0px, (100vw - var(--ww)) / 2))); }

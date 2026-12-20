@@ -5,7 +5,6 @@
   const core = root.BOSCore
   const screens = root.BOSScreens || (root.BOSScreens = {})
 
-  const METHOD_NAME = { cash: 'Cash', card: 'Card', khqr: 'KHQR' }
   const RANGES = [['today', 'today', 'dash-today'], ['week', 'last_7_days', 'dash-week'], ['month30', 'last_30_days', 'dash-month']]
 
   const ranked = (map, limit) => Object.keys(map).map((k) => ({ key: k, cents: map[k] })).sort((a, b) => b.cents - a.cents).slice(0, limit)
@@ -91,7 +90,7 @@
   const sales = (ctx, host) => {
     const { T } = ctx
     const body = h('div', { class: 'slist' })
-    const methodOf = (s) => (s.status === 'notpaid' ? '\u2013' : METHOD_NAME[s.method])
+    const methodOf = (s) => (s.status === 'notpaid' ? '\u2013' : T('m_' + s.method))
     const statusChip = (s) => h('span', { class: 'chip ' + (s.status === 'notpaid' ? 'warn' : 'ok') }, s.status === 'notpaid' ? T('not_paid') : T('completed'))
     const paint = () => {
       const rows = ctx.sales().filter((s) => s.ago === 0).sort((a, b) => (a.time < b.time ? 1 : -1))

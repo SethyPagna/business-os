@@ -12,10 +12,13 @@
     { id: 'reports', icon: 'cash', acts: ['range', 'overview', 'receipts', 'methods'] },
     { id: 'customers', icon: 'users', acts: ['search', 'open', 'add'] }
   ]
-  const NAV = [['dashboard', 'dash', 'dashboard'], ['pos', 'pos', 'till'], ['products', 'box', 'products'], ['inventory', 'clip', 'count'], ['sales', 'cash', 'sales'], ['contacts', 'users', 'customers'], ['receipt_settings', 'receipt', 'receipts'], ['library', 'folder', null]]
+  const NAV = [['dashboard', 'dash', 'dashboard'], ['pos', 'pos', 'till'], ['products', 'box', 'products'], ['inventory', 'clip', 'count'], ['sales', 'cash', 'sales'], ['contacts', 'users', 'customers'], ['receipt_settings', 'receipt', 'receiptsettings'], ['library', 'folder', null]]
   const EXTRA = ['dashboard', 'products', 'sales']
-  const PHONE_TITLE = { till: 'pos', receipts: 'receipt', count: 'inventory', reports: 'reports', customers: 'contacts', dashboard: 'dashboard', products: 'products', sales: 'sales' }
-  const hereItem = (screen) => (screen === 'reports' ? 'sales' : screen)
+  const AREA_OF = { receiptsettings: 'receipts' }
+  const PHONE_TITLE = { receiptsettings: 'receipt_settings', till: 'pos', receipts: 'receipt', count: 'inventory', reports: 'reports', customers: 'contacts', dashboard: 'dashboard', products: 'products', sales: 'sales' }
+  const hereItem = (screen) => (screen === 'reports' ? 'sales' : screen === 'receipts' ? 'till' : screen)
+  const PIN_QUERY = '(min-width: 1100px) and (min-height: 640px)'
+  const STRETCH = [0.9, 0.6, 0.6, 0.6, 0.6]
   const DESIGN_W = 780
 
   const mount = document.getElementById('demo')
@@ -28,7 +31,7 @@
     device: window.matchMedia('(max-width: 767px)').matches ? 'phone' : 'computer',
     hints: false,
     till: { cart: [], customer: null, discount: { type: 'pct', value: '' }, phoneTab: 'products', search: '', custOpen: false },
-    receipt: { id: null, lang: 'en', size: 'full' },
+    receipt: { id: null, lang: 'en', show: { date: true, cashier: true, customer: true, discount: true, footer: true } },
     count: { tab: 'all', entries: {}, waiting: {}, q: '', pop: null },
     reports: { range: 'today', view: 'overview' },
     customers: { q: '', open: null },
@@ -46,7 +49,7 @@
   let token = 0
   let toastTimer = 0
   let hintEl = null
-  let locked = 0
+  let lastIdx = 0
   let opener = null
   let playing = false
 
@@ -99,7 +102,7 @@
   const closeModal = () => {
     const m = el.screen.querySelector('.modal-back')
     if (m) m.remove()
-    if (opener && document.contains(opener)) opener.focus()
+    if (opener && document.contains(opener)) opener.focus({ preventScroll: true })
     opener = null
   }
   const modal = (spec) => {
@@ -116,10 +119,10 @@
       if (!f.length) return
       const first = f[0]
       const last = f[f.length - 1]
-      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus({ preventScroll: true }) } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus({ preventScroll: true }) }
     })
     el.screen.append(back)
-    ;(spec.focus || box.querySelector('button.btn-blue') || box.querySelector('button')).focus()
+    ;(spec.focus || box.querySelector('button.btn-blue') || box.querySelector('button')).focus({ preventScroll: true })
   }
 
   const fly = (from, pid, target) => {
@@ -145,26 +148,68 @@
     return Math.max(0, off)
   }
 
+  const pinned = () => window.matchMedia(PIN_QUERY).matches
+  const geometry = () => {
+    const top = parseFloat(getComputedStyle(el.sticky).top) || 0
+    const start = el.track.getBoundingClientRect().top + window.scrollY - top
+    const vh = window.innerHeight
+    const marks = []
+    let acc = 0
+    STRETCH.forEach((k) => { marks.push(start + acc); acc += k * vh })
+    return { start, marks, end: start + acc }
+  }
+  const idxAt = (y) => { const g = geometry(); let idx = 0; g.marks.forEach((m, i) => { if (y >= m) idx = i }); return idx }
+  const areaIdx = (id) => AREAS.findIndex((a) => a.id === id)
+  const jumpTo = (idx) => {
+    const g = geometry()
+    window.scrollTo({ top: Math.max(0, Math.round(g.marks[idx] + 0.2 * STRETCH[idx] * window.innerHeight)), left: 0, behavior: 'instant' })
+    lastIdx = idxAt(window.scrollY)
+  }
+  const insideStretch = (idx) => {
+    const g = geometry()
+    const y = window.scrollY
+    return y >= g.marks[idx] && y < (idx + 1 < g.marks.length ? g.marks[idx + 1] : g.end)
+  }
+  const onTrackScroll = () => {
+    if (!pinned()) return
+    const idx = idxAt(window.scrollY)
+    if (idx === lastIdx) return
+    lastIdx = idx
+    const id = AREAS[idx].id
+    if (state.area !== id || state.screen !== id) go(id)
+  }
+
   const settleStage = () => {
     if (!el.stageBox) return
     const bar = el.stageBox.querySelector('.stage-bar')
     const off = headOffset()
     if (bar.getBoundingClientRect().top >= off - 2) return
+    if (pinned()) { jumpTo(areaIdx(state.area)); return }
     const top = el.stageBox.getBoundingClientRect().top + window.scrollY - off - 8
     window.scrollTo({ top: Math.max(0, top), behavior: reduced() ? 'auto' : 'smooth' })
   }
 
-  const complete = () => {
+  const uniqueReceipt = (ymd, time) => {
+    const base = core.stamp(ymd, time)
+    const taken = state.sales.map((s) => s.receipt)
+    let no = base
+    let n = 1
+    while (taken.indexOf(no) !== -1) { n += 1; no = base + '-' + n }
+    return no
+  }
+
+  const finish = (status, method) => {
     const st = state.till
-    if (!st.cart.length) { toast('add_first'); return }
     const now = Date.now()
     const pp = core.phnomPenh(now)
-    const time = core.pad(pp.getUTCHours()) + ':' + core.pad(pp.getUTCMinutes()) + ':' + core.pad(pp.getUTCSeconds())
+    const day = core.shopDay(now)
+    const sec = day.today.d !== core.ymdOf(pp).d ? day.sec : pp.getUTCHours() * 3600 + pp.getUTCMinutes() * 60 + pp.getUTCSeconds()
+    const time = core.pad(Math.floor(sec / 3600)) + ':' + core.pad(Math.floor(sec % 3600 / 60)) + ':' + core.pad(sec % 60)
     const t = core.cartTotals(st.cart, st.discount, data.products)
     const sale = {
-      id: 'new' + state.sales.length, ago: 0, ymd: core.ymdOf(pp), time, receipt: core.receiptNo(now, state.sales.map((s) => s.receipt)),
+      id: 'new' + state.sales.length, ago: 0, ymd: day.today, time, receipt: uniqueReceipt(day.today, time),
       cust: st.customer, lines: st.cart.map((l) => [l.pid, l.qty]), disc: t.off ? { type: st.discount.type, value: st.discount.value } : null,
-      method: 'cash', status: 'completed', gross: t.gross, off: t.off, total: t.total, own: true
+      method, status, gross: t.gross, off: t.off, total: t.total, own: true
     }
     state.sales.push(sale)
     st.cart = []
@@ -176,6 +221,27 @@
     settleStage()
   }
 
+  const record = () => {
+    const st = state.till
+    if (!st.cart.length) { toast('add_first'); return }
+    const t = core.cartTotals(st.cart, st.discount, data.products)
+    let status = 'completed'
+    let method = 'cash'
+    const stat = seg([['completed', T('completed'), 'rec-completed'], ['notpaid', T('not_paid'), 'rec-notpaid']], status, (v) => { status = v; paintRec() }, T('record_sale_as'), 'rec-seg')
+    const pay = seg(core.METHODS.map((m) => [m, T('m_' + m), 'rec-' + m]), method, (v) => { method = v; paintRec() }, T('pay_row'), 'rec-seg')
+    const payRow = h('div', { class: 'rec-row' }, h('span', { class: 'rec-lab' }, T('pay_row')), pay, h('strong', { class: 'rec-amt' }, core.usd(t.total)))
+    const paintRec = () => { stat.paint(status); pay.paint(method); payRow.hidden = status === 'notpaid' }
+    const body = h('div', { class: 'rec' }, stat, payRow, h('div', { class: 'rec-row rec-tot' }, h('span', { class: 'rec-lab' }, T('total')), h('span', null, h('strong', null, core.usd(t.total)), ' ', h('small', null, core.riel(t.total)))))
+    paintRec()
+    modal({
+      title: T('record_sale_as'), body,
+      actions: [
+        { label: T('cancel'), act: 'record-cancel' },
+        { label: T('record'), act: 'record', primary: true, run: () => { finish(status, method) } }
+      ]
+    })
+  }
+
   const addCustomer = (name, phone) => {
     const n = data.customers.length + state.added.length + 1
     const c = { id: 'x' + n, name, member: 'BO-' + String(n).padStart(4, '0'), phone: phone || '\u2013', points: 0 }
@@ -185,7 +251,7 @@
 
   const makeCtx = () => ({
     S: state, data, core, T, raw, phone: state.device === 'phone', lang: lang(), today,
-    stock: stockOf, toast, go: (a) => go(a), changed, complete, modal, closeModal, fly, addCustomer,
+    stock: stockOf, toast, go: (a) => go(a), changed, record, modal, closeModal, fly, addCustomer,
     customers: customersAll, customer: customerById, sales: allSales
   })
 
@@ -194,8 +260,8 @@
     return h('nav', { class: 'app-side', 'aria-label': T('menu') },
       h('div', { class: 'side-top' },
         h('span', { class: 'avatar' }, 'BU'),
-        h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('bell'), on: { click: () => toast('demo') } }, ic('bell')),
-        h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('dark'), on: { click: () => toast('demo') } }, ic('moon')),
+        h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('bell'), tabindex: '-1', on: { click: () => toast('demo') } }, ic('bell')),
+        h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('dark'), tabindex: '-1', on: { click: () => toast('demo') } }, ic('moon')),
         h('button', { type: 'button', class: 'ibtn flat globe', 'aria-label': T('language'), on: { click: other } }, ic('globe'), h('b', null, lang() === 'km' ? 'KM' : 'EN'))),
       h('ul', { class: 'side-list' }, NAV.map(([label, icon, area]) => h('li', null, h('button', { type: 'button', class: 'side-item', 'aria-current': area && area === hereItem(state.screen) ? 'page' : null, data: { go: area }, on: { click: () => { if (!area) toast('demo'); else if (area !== hereItem(state.screen)) { go(area); settleStage() } } } }, ic(icon), h('span', null, T(label)))))),
       h('div', { class: 'side-user' }, h('span', { class: 'avatar sm' }, 'D'), h('span', null, h('strong', null, data.cashier), h('small', null, T('admin')))))
@@ -205,8 +271,8 @@
     h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('back'), on: { click: () => { if (state.screen !== 'till') { go('till'); settleStage() } else toast('demo') } } }, ic('chevL')),
     h('strong', { class: 'ph-title' }, T(PHONE_TITLE[state.screen])),
     h('span', { class: 'grow' }),
-    h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('bell'), on: { click: () => toast('demo') } }, ic('bell')),
-    h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('dark'), on: { click: () => toast('demo') } }, ic('moon')),
+    h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('bell'), tabindex: '-1', on: { click: () => toast('demo') } }, ic('bell')),
+    h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('dark'), tabindex: '-1', on: { click: () => toast('demo') } }, ic('moon')),
     h('button', { type: 'button', class: 'ibtn flat globe', 'aria-label': T('language'), on: { click: () => { const b = document.querySelector('.langs button[aria-pressed="false"]'); if (b) b.click() } } }, ic('globe'), h('b', null, lang() === 'km' ? 'KM' : 'EN')),
     h('span', { class: 'avatar sm' }, 'D'))
 
@@ -254,7 +320,7 @@
     if (!opts || !opts.keepPlay) cancelPlay()
     const same = area === state.screen
     const extra = EXTRA.includes(area)
-    if (!extra) state.area = area
+    if (!extra) state.area = AREA_OF[area] || area
     state.screen = area
     paintAreas()
     if (same) { render(); return Promise.resolve() }
@@ -263,7 +329,7 @@
       window.setTimeout(() => {
         render()
         el.holder.classList.remove('leaving')
-        if (!extra) window.dispatchEvent(new CustomEvent('bos-area', { detail: { id: area } }))
+        if (!extra) window.dispatchEvent(new CustomEvent('bos-area', { detail: { id: AREA_OF[area] || area } }))
         resolve()
       }, reduced() ? 0 : 110)
     })
@@ -307,13 +373,13 @@
     el.screen.querySelectorAll('.app [data-hint]').forEach((t) => {
       const r = t.getBoundingClientRect()
       if (!r.width || !r.height || r.bottom < sr.top || r.top > sr.bottom || r.right < sr.left || r.left > sr.right) return
-      const mx = Math.min(r.right - sr.left - 10, sr.width - 24)
+      const mx = Math.min(Math.max(r.left - sr.left - 8, 2), sr.width - 24)
       const my = Math.max(r.top - sr.top - 10, 2)
       if (placed.some((p) => Math.abs(p[0] - mx) < 30 && Math.abs(p[1] - my) < 30)) return
       placed.push([mx, my])
       const m = h('button', { type: 'button', class: 'hmark', 'aria-label': T(t.dataset.hint), on: { click: (e) => { e.stopPropagation(); if (hintEl === t) hideBubble(); else bubbleFor(t) } } }, '?')
-      m.style.left = Math.min(r.right - sr.left - 10, sr.width - 24) + 'px'
-      m.style.top = Math.max(r.top - sr.top - 10, 2) + 'px'
+      m.style.left = mx + 'px'
+      m.style.top = my + 'px'
       el.marks.append(m)
     })
   }
@@ -340,7 +406,7 @@
     playing = false
     token += 1
     ringOff()
-    el.areas.querySelectorAll('.act.playing').forEach((b) => b.classList.remove('playing'))
+    document.querySelectorAll('.act.playing').forEach((b) => b.classList.remove('playing'))
   }
 
   const ops = {
@@ -355,7 +421,7 @@
       throw new Error('missing ' + sel)
     },
     tab: async (name) => {
-      if (state.device !== 'phone' || state.area !== 'till' || state.till.phoneTab === name) return
+      if (state.device !== 'phone' || state.screen !== 'till' || state.till.phoneTab === name) return
       await ops.tap('[data-act=tab-' + name + ']')
     },
     tap: async (sel) => {
@@ -372,7 +438,7 @@
       reveal(n)
       ringTo(n)
       await sleep(420)
-      n.focus()
+      n.focus({ preventScroll: true })
       n.value = ''
       n.dispatchEvent(new Event('input', { bubbles: true }))
       for (const ch of text) {
@@ -393,9 +459,10 @@
     counted: () => Object.keys(state.count.entries).length
   }
 
+  const addProduct = async (pid) => { await ops.tap('[data-act=tile-' + pid + ']'); await ops.tap('[data-act=sheet-add]'); await sleep(200) }
   const fillCart = async () => {
     await ops.tab('products')
-    for (const pid of ['rose-serum', 'mint-balm', 'oat-soap']) if (!ops.inCart(pid)) await ops.tap('[data-act=tile-' + pid + ']')
+    for (const pid of ['rose-serum', 'mint-balm', 'oat-soap']) if (!ops.inCart(pid)) await addProduct(pid)
   }
   const fillCount = async () => {
     await ops.tap('[data-act=ctab-all]')
@@ -404,20 +471,20 @@
   }
 
   const PLAYS = {
-    till_find: async () => { await ops.go('till'); await ops.tab('products'); await ops.type('[data-act=search]', 'rose'); await ops.tap('[data-act=tile-rose-serum]'); await ops.clear('[data-act=search]'); await ops.tap('[data-act=tile-mint-balm]') },
-    till_qty: async () => { await ops.go('till'); await ops.tab('products'); if (!ops.inCart('rose-serum')) await ops.tap('[data-act=tile-rose-serum]'); await ops.tab('cart'); await ops.tap('[data-act=qty-plus-rose-serum]'); await ops.tap('[data-act=qty-plus-rose-serum]'); await ops.tap('[data-act=qty-minus-rose-serum]') },
+    till_find: async () => { await ops.go('till'); await ops.tab('products'); await ops.type('[data-act=search]', 'rose'); await addProduct('rose-serum'); await ops.clear('[data-act=search]'); await addProduct('mint-balm') },
+    till_qty: async () => { await ops.go('till'); await ops.tab('products'); if (!ops.inCart('rose-serum')) await addProduct('rose-serum'); await ops.tab('cart'); await ops.tap('[data-act=qty-plus-rose-serum]'); await ops.tap('[data-act=qty-plus-rose-serum]'); await ops.tap('[data-act=qty-minus-rose-serum]') },
     till_customer: async () => { await ops.go('till'); await ops.tab('cart'); await ops.tap('[data-act=customer-open]'); await ops.tap('[data-act=cust-c1]') },
     till_discount: async () => { await ops.go('till'); await fillCart(); await ops.tab('cart'); await ops.tap('[data-act=disc-pct]'); await ops.type('[data-act=disc-input]', '10') },
-    till_complete: async () => { await ops.go('till'); await fillCart(); await ops.tab('cart'); if (!state.till.customer) { await ops.tap('[data-act=customer-open]'); await ops.tap('[data-act=cust-c1]') } await ops.tap('[data-act=complete]'); await sleep(500) },
+    till_complete: async () => { await ops.go('till'); await fillCart(); await ops.tab('cart'); if (!state.till.customer) { await ops.tap('[data-act=customer-open]'); await ops.tap('[data-act=cust-c1]') } await ops.tap('[data-act=complete]'); await ops.tap('[data-act=record]'); await sleep(500) },
     receipts_lang: async () => { await ops.go('receipts'); await ops.tap('[data-act=rc-km]'); await sleep(500); await ops.tap('[data-act=rc-both]'); await sleep(500); await ops.tap('[data-act=rc-en]') },
-    receipts_size: async () => { await ops.go('receipts'); await ops.tap('[data-act=rc-compact]') },
+    receipts_size: async () => { Object.keys(state.receipt.show).forEach((k) => { state.receipt.show[k] = true }); await ops.go('receiptsettings'); changed(); for (const k of ['date', 'cashier', 'customer', 'footer']) await ops.tap('[data-act=sw-' + k + ']') },
     receipts_print: async () => { await ops.go('receipts'); await ops.tap('[data-act=rc-print]') },
     count_type: async () => { await ops.go('count'); await fillCount() },
     count_match: async () => { await ops.go('count'); await ops.tap('[data-act=ctab-all]'); await ops.tap('[data-act=st-oat-soap]'); await ops.tap('[data-act=match-oat-soap]') },
     count_submit: async () => { await ops.go('count'); if (!ops.counted()) await fillCount(); await ops.tap('[data-act=submit]'); await ops.tap('[data-act=review-submit]') },
     count_waiting: async () => { await ops.go('count'); if (!Object.keys(state.count.waiting).length) { if (!ops.counted()) await fillCount(); await ops.tap('[data-act=submit]'); await ops.tap('[data-act=review-submit]') } await ops.tap('[data-act=ctab-wait]') },
-    reports_range: async () => { await ops.go('reports'); await ops.tap('[data-act=range-week]'); await sleep(400); await ops.tap('[data-act=range-month30]') },
-    reports_overview: async () => { await ops.go('reports'); await ops.tap('[data-act=range-today]'); await ops.tap('[data-act=view-overview]') },
+    reports_range: async () => { await ops.go('reports'); await ops.tap('[data-act=range-week]'); await ops.tap('[data-act=show]'); await sleep(400); await ops.tap('[data-act=range-month30]'); await ops.tap('[data-act=show]') },
+    reports_overview: async () => { await ops.go('reports'); await ops.tap('[data-act=range-today]'); await ops.tap('[data-act=show]'); await ops.tap('[data-act=view-overview]') },
     reports_receipts: async () => { await ops.go('reports'); await ops.tap('[data-act=view-receipts]') },
     reports_methods: async () => { await ops.go('reports'); await ops.tap('[data-act=view-methods]') },
     customers_search: async () => { await ops.go('customers'); await ops.type('[data-act=cu-search]', 'sre') },
@@ -425,7 +492,12 @@
     customers_add: async () => { await ops.go('customers'); await ops.tap('[data-act=add-customer]'); await ops.type('[data-act=add-name]', 'Kunthea Pich'); await ops.tap('[data-act=add-save]') }
   }
 
-  const ensureStageVisible = () => {
+  const ensureStageVisible = (area) => {
+    if (pinned()) {
+      const idx = areaIdx(area)
+      if (!insideStretch(idx)) jumpTo(idx)
+      return sleep(60)
+    }
     const r = el.stageBox.getBoundingClientRect()
     const off = headOffset()
     if (r.top < off - 4 || r.bottom > window.innerHeight + 4) {
@@ -442,8 +514,8 @@
     playing = true
     button.classList.add('playing')
     try {
-      if (state.screen !== area) { await go(area, { keepPlay: true }) }
-      await ensureStageVisible()
+      if (state.screen !== area && !(area === 'receipts' && act === 'size')) { await go(area, { keepPlay: true }) }
+      await ensureStageVisible(area)
       await PLAYS[area + '_' + act]()
     } catch (e) {
       if (e && e.message !== 'cancel') console.warn(e.message)
@@ -454,40 +526,21 @@
 
   const paintAreas = () => {
     el.chips.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.area === state.area)))
-    el.areas.querySelectorAll('.area').forEach((s) => {
-      const on = s.dataset.area === state.area
-      s.classList.toggle('on', on)
-      s.querySelector('.area-head').setAttribute('aria-pressed', String(on))
-    })
+    document.querySelectorAll('.area[data-area]').forEach((s) => s.classList.toggle('on', s.dataset.area === state.area))
   }
+
+  const areaBlock = (a) => h('div', { class: 'area' + (a.id === state.area ? ' on' : ''), data: { area: a.id }, role: 'group', 'aria-label': T('a_' + a.id) },
+    h('p', { class: 'area-line' }, T('l_' + a.id), a.pro ? h('span', { class: 'pill' }, T('from_pro')) : null),
+    h('ul', { class: 'acts' }, a.acts.map((act) => h('li', null, h('button', { type: 'button', class: 'act', data: { play: a.id + '_' + act }, on: { click: (e) => play(a.id, act, e.currentTarget) } }, h('span', { class: 'pl' }, ic('play')), h('span', null, T('p_' + a.id + '_' + act)))))))
 
   const buildAreas = () => {
     el.chips.replaceChildren(...AREAS.map((a) => h('button', { type: 'button', 'aria-pressed': 'false', data: { area: a.id }, on: { click: () => select(a.id, { scroll: false }) } }, ic(a.icon), h('span', null, T('a_' + a.id)))))
-    el.areas.replaceChildren(...AREAS.map((a) => h('section', { class: 'area', data: { area: a.id }, 'aria-labelledby': 'area-h-' + a.id },
-      h('h3', { id: 'area-h-' + a.id }, h('button', { type: 'button', class: 'area-head', 'aria-pressed': 'false', on: { click: () => select(a.id, { scroll: true }) } }, h('span', { class: 'ai' }, ic(a.icon)), T('a_' + a.id))),
-      h('p', { class: 'area-line' }, T('l_' + a.id), a.pro ? h('span', { class: 'pill' }, T('from_pro')) : null),
-      h('ul', { class: 'acts' }, a.acts.map((act) => h('li', null, h('button', { type: 'button', class: 'act', data: { play: a.id + '_' + act }, on: { click: (e) => play(a.id, act, e.currentTarget) } }, h('span', { class: 'pl' }, ic('play')), h('span', null, T('p_' + a.id + '_' + act)))))))))
+    el.areas.replaceChildren(...AREAS.map(areaBlock))
     paintAreas()
-    watchAreas()
-  }
-
-  let observer = null
-  const watchAreas = () => {
-    if (observer) observer.disconnect()
-    if (!('IntersectionObserver' in window)) return
-    observer = new IntersectionObserver((entries) => {
-      if (!window.matchMedia('(min-width: 1100px)').matches || Date.now() < locked) return
-      entries.forEach((e) => { if (e.isIntersecting && e.target.dataset.area !== state.area) go(e.target.dataset.area) })
-    }, { rootMargin: '-42% 0px -42% 0px' })
-    el.areas.querySelectorAll('.area').forEach((s) => observer.observe(s))
   }
 
   const select = (area, opts) => {
-    if (opts && opts.scroll && window.matchMedia('(min-width: 1100px)').matches) {
-      locked = Date.now() + 900
-      const s = el.areas.querySelector('.area[data-area="' + area + '"]')
-      if (s) s.scrollIntoView({ block: 'center', behavior: reduced() ? 'auto' : 'smooth' })
-    }
+    if (opts && opts.scroll && pinned()) jumpTo(areaIdx(area))
     if (area !== state.screen) return go(area)
     return Promise.resolve()
   }
@@ -531,6 +584,8 @@
   }
 
   const retext = () => {
+    window.clearTimeout(toastTimer)
+    el.toast.classList.remove('on')
     el.chips.setAttribute('aria-label', T('areas_label'))
     el.areas.setAttribute('aria-label', T('areas_label'))
     el.stageBox.querySelector('.demo-tag').lastChild.textContent = T('demo_tag')
@@ -545,20 +600,25 @@
 
   const init = () => {
     sprite()
-    today = core.ymdOf(core.phnomPenh(Date.now()))
-    const now = core.phnomPenh(Date.now())
-    state.sales = core.buildSales(data, today, now.getUTCHours() * 3600 + now.getUTCMinutes() * 60 + now.getUTCSeconds())
+    const day = core.shopDay(Date.now())
+    today = day.today
+    state.sales = core.buildSales(data, today, day.sec)
     state.receipt.id = state.sales.filter((s) => s.ago === 0).sort((a, b) => (a.time < b.time ? -1 : 1))[0].receipt
     el.chips = h('div', { class: 'chips', role: 'group', 'aria-label': T('areas_label') })
     el.areas = h('div', { class: 'areas', role: 'group', 'aria-label': T('areas_label') })
     buildStage()
-    mount.append(h('div', { class: 'try-grid' }, el.chips, h('div', { class: 'stage-col' }, h('div', { class: 'stage-sticky' }, el.stageBox)), el.areas))
+    el.sticky = h('div', { class: 'stage-sticky' }, el.stageBox)
+    el.track = h('div', { class: 'try-track' }, el.sticky, h('div', { class: 'stretches', 'aria-hidden': 'true' }, STRETCH.map((k) => { const d = h('div', { class: 'stretch' }); d.style.height = (k * 100) + 'vh'; return d })))
+    mount.append(h('div', { class: 'try-grid' }, el.chips, el.areas, el.track))
     buildAreas()
     paintDevice()
     render()
     window.addEventListener('bos-lang', retext)
+    window.addEventListener('scroll', onTrackScroll, { passive: true })
+    window.addEventListener('resize', () => { if (pinned()) lastIdx = idxAt(window.scrollY) })
     window.BOSDemo = {
       areas: AREAS.map((a) => ({ id: a.id, label: () => T('a_' + a.id) })),
+      block: (id) => areaBlock(AREAS.find((a) => a.id === id)),
       select: (id) => select(id, { scroll: true }),
       current: () => state.area
     }

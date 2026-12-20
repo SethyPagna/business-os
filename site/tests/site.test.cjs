@@ -173,6 +173,7 @@ const acts = {}
 for (const m of demoSrc.matchAll(/\{ id: '([a-z]+)', icon: '[a-z]+',(?: pro: true,)? acts: \[([^\]]+)\]/g)) { areaIds.push(m[1]); acts[m[1]] = m[2].split(',').map((s) => s.replace(/['\s]/g, '')) }
 areaIds.forEach((a) => { demoKeys.add('a_' + a); demoKeys.add('l_' + a); acts[a].forEach((x) => demoKeys.add('p_' + a + '_' + x)) })
 ;['dashboard', 'pos', 'products', 'inventory', 'sales', 'contacts', 'receipt_settings', 'library', 'from_pro', 'hints', 'hints_toggle', 'toast_demo', 'rpt_overview', 'rpt_sales_list', 'rpt_payments', 'today', 'yesterday', 'last_7_days', 'last_30_days', 'this_month'].forEach((k) => demoKeys.add(k))
+if (/T\('m_' \+/.test(demoSrc)) ['m_cash', 'm_card', 'm_khqr'].forEach((k) => demoKeys.add(k))
 ;['demo', 'overview'].forEach((k) => demoKeys.delete(k))
 Array.from(demoKeys).forEach((k) => { if (k.endsWith('_')) demoKeys.delete(k) })
 const demoProblems = []
@@ -185,6 +186,26 @@ Object.keys(demoData.strings).forEach((k) => { if (!demoKeys.has(k) && !demoSrc.
 if (areaIds.length !== 5) demoProblems.push('demo needs 5 areas, found ' + areaIds.length)
 if (!/id: 'count', icon: 'clip', pro: true/.test(demoSrc)) demoProblems.push('the stock count area must carry the From Pro tag')
 check('demo: every label key used exists in both languages with a source; five areas; stock count says From Pro', [...new Set(demoProblems)])
+
+const labelProblems = []
+const words = {
+  a_till: ['POS', 'POS'], stock: ['Stock', '\u179F\u17D2\u178F\u17BB\u1780'], count_tasks: ['Tasks', '\u1780\u17B7\u1785\u17D2\u1785\u1780\u17B6\u179A\u179A\u17B6\u1794\u17CB'], cart_empty: ['Cart is empty', '\u1780\u1793\u17D2\u178F\u17D2\u179A\u1780\u1791\u1791\u17C1'],
+  new_sale: ['New Sale', '\u1780\u17B6\u179A\u179B\u1780\u17CB\u1790\u17D2\u1798\u17B8'], pdf: ['Download PDF', '\u1791\u17B6\u1789\u1799\u1780 PDF'], new_order: ['New order', '\u1780\u17B6\u179A\u1794\u1789\u17D2\u1787\u17B6\u1791\u17B7\u1789\u1790\u17D2\u1798\u17B8'],
+  more_actions: ['More', '\u1785\u17D2\u179A\u17BE\u1793\u1791\u17C0\u178F'], record_sale_as: ['Record Sale As', '\u1780\u178F\u17CB\u178F\u17D2\u179A\u17B6\u1780\u17B6\u179A\u179B\u1780\u17CB\u1787\u17B6'],
+  cu_search: ['Search by name, phone, email, company, or membership #', '\u179F\u17D2\u179C\u17C2\u1784\u179A\u1780\u178F\u17B6\u1798\u1788\u17D2\u1798\u17C4\u17C7 \u179B\u17C1\u1781\u1791\u17BC\u179A\u179F\u17D0\u1796\u17D2\u1791 \u17A2\u17CA\u17B8\u1798\u17C2\u179B \u1780\u17D2\u179A\u17BB\u1798\u17A0\u17CA\u17BB\u1793 \u17AC\u179B\u17C1\u1781\u179F\u17B6\u1798\u17B6\u1787\u17B7\u1780']
+}
+Object.keys(words).forEach((k) => {
+  const row = demoData.strings[k]
+  if (!row) { labelProblems.push('missing ' + k); return }
+  if (row.en !== words[k][0]) labelProblems.push(k + ' English is not the app word')
+  if (k !== 'cu_search' && row.km !== words[k][1]) labelProblems.push(k + ' Khmer is not the app word')
+})
+if (/\bTill\b/.test(JSON.stringify(Object.keys(demoData.strings).map((k) => demoData.strings[k].en).filter((v) => /^Till$/.test(v))))) labelProblems.push('an area is still called Till')
+;['rc_full', 'rc_compact', 'rc_size', 'rc_note_full', 'rc_note_compact', 'h_compact', 'loyalty_points'].forEach((k) => { if (demoData.strings[k]) labelProblems.push('string ' + k + ' should be gone') })
+if (/rc-compact|rc-full|Compact/.test(demoSrc)) labelProblems.push('the demo still has a Full or Compact receipt button')
+if (/loyalty/i.test(demoSrc)) labelProblems.push('the customers table must not show loyalty points')
+;['receipt_settings', 'show_date', 'show_cashier', 'show_customer', 'show_discount', 'show_footer', 'receipt_preview', 'receipt_fields'].forEach((k) => { if (!demoData.strings[k] || !/^app:/.test(demoData.strings[k].src)) labelProblems.push(k + ' must be the app wording') })
+check('demo wording: the app words from the review table, POS not Till, no Compact button, no loyalty column', labelProblems)
 
 const core = require(path.join(SITE, 'demo-core.js'))
 const sumProblems = []
@@ -216,19 +237,23 @@ core.RANGES.forEach((r) => {
 })
 const todayRep = core.report(built, 'today', fixedToday)
 if (todayRep.count !== 5 || todayRep.unpaid <= 0) sumProblems.push('today needs 5 sales, one of them not paid')
-if (core.riel(125) !== '5,000' + '\u17DB') sumProblems.push('riel rate')
-if (core.usd(1945) !== '$19.45') sumProblems.push('usd format')
+if (core.riel(125) !== '5,000.00' + '\u17DB') sumProblems.push('riel rate')
+if (core.usd(1945) !== '$19.45' || core.usd(116360) !== '$1,163.60') sumProblems.push('usd format')
 const firstSale = built.filter((s) => s.ago === 0).sort((a, b) => (a.time < b.time ? -1 : 1))[0]
 if (!firstSale || firstSale.total !== 1945) sumProblems.push('the first sale of the day should be $19.45')
 const clockProblems = []
-;[1, 59, 600, 3600, 9 * 3600, 23 * 3600 + 3000, 86399].forEach((sec) => {
-  const live = core.buildSales(demoData, fixedToday, sec)
+;[1, 59, 600, 3600, 8 * 3600 + 1799, 8 * 3600 + 1800, 9 * 3600, 14 * 3600, 23 * 3600 + 3000, 86399].forEach((sec) => {
+  const ms = Date.UTC(2026, 11, 20) - 7 * 3600 * 1000 + sec * 1000
+  const day = core.shopDay(ms)
+  const live = core.buildSales(demoData, day.today, day.sec)
   const todays = live.filter((s) => s.ago === 0)
   const secs = todays.map((s) => Number(s.time.slice(0, 2)) * 3600 + Number(s.time.slice(3, 5)) * 60 + Number(s.time.slice(6, 8)))
-  if (secs.some((n) => n > sec)) clockProblems.push('a sample sale is after the clock at second ' + sec)
+  if (secs.some((n) => n < 8 * 3600 || n > 20 * 3600)) clockProblems.push('a sample sale is outside 08:00-20:00 at second ' + sec)
+  if (day.today.d === fixedToday.d && secs.some((n) => n > sec)) clockProblems.push('a sample sale is after the clock at second ' + sec)
+  if (day.today.d !== fixedToday.d && (sec >= 8 * 3600 + 1800 || day.today.d !== fixedToday.d - 1)) clockProblems.push('the shop day should only roll back before 08:30, at second ' + sec)
   if (live.filter((s) => s.ago > 0).some((s, i) => s.time !== built.filter((b) => b.ago > 0)[i].time)) clockProblems.push('earlier days must keep their times')
-  if (core.report(live, 'today', fixedToday).revenue !== core.report(built, 'today', fixedToday).revenue) clockProblems.push('moving the times changed the sums at second ' + sec)
-  if (sec > 600 && new Set(todays.map((s) => s.receipt)).size !== todays.length) clockProblems.push('duplicate receipt numbers at second ' + sec)
+  if (core.report(live, 'today', day.today).revenue !== core.report(built, 'today', fixedToday).revenue) clockProblems.push('moving the times changed the sums at second ' + sec)
+  if (new Set(todays.map((s) => s.receipt)).size !== todays.length) clockProblems.push('duplicate receipt numbers at second ' + sec)
 })
 check('demo times follow the visitor clock and are never in the future', clockProblems)
 check('demo data adds up: every sale total, and revenue = receipts = chart = payment methods for each range', sumProblems)
@@ -443,7 +468,7 @@ if (!navRow) navProblems.push('NAV row not found')
 else {
   const items = Array.from(navRow[1].matchAll(/\['([a-z_]+)', '([a-z]+)', (null|'[a-z]+')\]/g))
   if (items.length !== 8) navProblems.push('the demo sidebar should have 8 items')
-  const screensDefined = ['till', 'receipts', 'count', 'reports', 'customers', 'dashboard', 'products', 'sales']
+  const screensDefined = ['till', 'receipts', 'receiptsettings', 'count', 'reports', 'customers', 'dashboard', 'products', 'sales']
   items.forEach((m) => { if (m[3] !== 'null' && !screensDefined.includes(m[3].replace(/'/g, ''))) navProblems.push('sidebar item ' + m[1] + ' opens an unknown screen') })
   if (items.filter((m) => m[3] === 'null').length !== 1) navProblems.push('only Library may answer with the toast')
 }

@@ -754,6 +754,7 @@ if (typeof document !== 'undefined') {
           b.addEventListener('click', () => { window.BOSDemo.select(area.id); closePill() })
           const item = el('li')
           item.appendChild(b)
+          if (window.BOSDemo.block) item.appendChild(window.BOSDemo.block(area.id))
           sub.appendChild(item)
         })
         li.appendChild(sub)
@@ -762,22 +763,9 @@ if (typeof document !== 'undefined') {
     })
     currentId = null
     areaId = window.BOSDemo ? window.BOSDemo.current() : null
-    sizeRail()
     onScroll()
     paintRail()
     onScroll()
-  }
-
-  const sizeRail = () => {
-    const root = document.documentElement
-    const host = document.getElementById('rail')
-    if (!host) return
-    host.classList.add('measure')
-    host.style.width = 'max-content'
-    const w = Math.ceil(host.getBoundingClientRect().width)
-    host.style.width = ''
-    host.classList.remove('measure')
-    if (w > 0) root.style.setProperty('--rail-box', w + 'px')
   }
 
   const syncHead = () => {
@@ -860,9 +848,9 @@ if (typeof document !== 'undefined') {
     window.addEventListener('bos-ready', buildRail)
     window.addEventListener('bos-area', (e) => { areaId = e.detail.id; paintRail(); queueScroll() })
     window.addEventListener('scroll', queueScroll, { passive: true })
-    window.addEventListener('resize', () => { syncHead(); sizeRail(); queueScroll() })
+    window.addEventListener('resize', () => { syncHead(); queueScroll() })
     syncHead()
-    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { syncHead(); sizeRail(); queueScroll() })
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { syncHead(); queueScroll() })
     fetch('plans.json')
       .then((r) => { if (!r.ok) throw new Error('plans'); return r.json() })
       .then((data) => { plansData = data; applyText(); renderPlans() })
