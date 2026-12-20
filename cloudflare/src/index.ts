@@ -51,6 +51,7 @@ import { deliverTelegramShiftOverview, deliverTelegramShiftReport, drainDueTeleg
 import { maybeRunScheduledBackup } from './lib/backup'
 import { pickHeavyStepIndex, scheduledBackupNightOf } from './lib/backupSchedule'
 import { getPlanLimits } from './lib/planTier'
+import { planHasFeature } from './lib/productPlan'
 import { driveSyncHasNewBackup, driveSyncScheduleDue, recordDriveSyncError } from './lib/googleDrive'
 import { checkDriveSyncAuthorizer } from './lib/driveSyncAuthority'
 import { enqueueDriveSyncJob } from './lib/driveSyncQueue'
@@ -163,6 +164,9 @@ export type Env = {
   // an unset value must never be treated as 'free', and why the tier is
   // never inferred from which bindings happen to be present.
   PLAN_TIER?: 'free' | 'paid'
+  // The sellable product plan (basic, pro, max, ultra), read only by lib/productPlan.ts.
+  // Unset means ultra, so a deployment without it behaves as it always did.
+  PRODUCT_PLAN?: string
   // Milliseconds a rotation of the data epoch waits before a maintenance hold is released (lib/dataEpoch.ts). Test worlds only.
   EPOCH_SETTLE_MS?: string
   // Slug (or public_id) of the one organization this deployment serves --
@@ -682,6 +686,7 @@ export function cronRotationSteps(env: Env, label: (name: string, step: () => Pr
   const step = (id: string, run: () => Promise<unknown>, minIntervalMs?: number): RotationStep => ({ id, run: label(id, run), ...(minIntervalMs ? { minIntervalMs } : {}) })
   return [
     step('drive-sync', () => runScheduledDriveSyncStep({
+      inPlan: () => planHasFeature(env, 'gdrive'),
       scheduleDue: () => driveSyncScheduleDue(env),
       hasNewBackup: () => driveSyncHasNewBackup(env),
       authorize: () => checkDriveSyncAuthorizer(env),

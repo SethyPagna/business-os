@@ -25,7 +25,7 @@ const polls: Array<{ tick: () => void; stopped: boolean }> = []
 try {
   const surface = await harness.mount({
     component: 'components/utils-settings/Backup.tsx', props: {},
-    app: { page: 'settings', t: (key: string) => en[key] || '', notify: () => {}, hasPermission: () => true, user },
+    app: { page: 'settings', t: (key: string) => en[key] || '', notify: () => {}, hasPermission: () => true, hasFeature: () => true, user },
     doubles: {
       'api/systemJobs.ts': {
         getBackupMaintenance: async () => { reads++; return { maintenance: running.maintenance } },

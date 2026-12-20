@@ -65,6 +65,8 @@ import {
   type SyncContextCoreValue,
 } from './app/AppContextCore.tsx'
 
+import { planAllowsFeature, readProductPlan, type ProductPlanSummary } from './utils/productPlan.ts'
+
 export { isBrokenLocalizedString, useApp, useLowStockConfig, useSync, useT }
 
 /**
@@ -225,6 +227,8 @@ type AppContextValue = {
   getPermissions: () => Record<string, boolean>
   getPermissionTier: (key: string) => PermissionTier
   hasPermission: (key: string) => boolean
+  hasFeature: (key: string) => boolean
+  productPlan: ProductPlanSummary | null
   /** Per-action gate -- see AppContext's own can() comment and utils/permissionActions.ts. */
   can: (permissionKey: string, actionKey: string) => boolean
   khrSymbol: string
@@ -732,6 +736,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
     return readStoredUser()
   })
   const [settings,            setSettings]            = useState<AppSettings>({})
+  const [productPlan,         setProductPlan]         = useState<ProductPlanSummary | null>(null)
   // From the device record, not 'en': starting on 'en' rendered a Khmer
   // device in English until loadSettings ran, even with its pack in memory.
   const [language,            setLanguage]            = useState(readStoredUiLanguage)
@@ -1031,6 +1036,9 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
     )
 
     setSettings(mergedSettings)
+    // The offline, invalid-session and recovery fallbacks carry no system block: keep the plan already known rather than reading it as "everything allowed".
+    const bootstrapPlan = readProductPlan(safePayload?.system)
+    if (bootstrapPlan) setProductPlan(bootstrapPlan)
     if (mergedSettings.login_session_duration) {
       writeStoredSessionDuration(mergedSettings.login_session_duration)
     }
@@ -2819,6 +2827,8 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
   // render forcing every context consumer to re-render. Every field below
   // is already stable (useCallback/useState setter/primitive) except
   // `settings`, which is its own useState value.
+  const hasFeature = useCallback((key: string) => planAllowsFeature(productPlan, key), [productPlan])
+
   const appValue: AppContextValue = useMemo(() => ({
     user, login, logout, persistAuthenticatedUser,
     authReady, signInEpoch,
@@ -2829,7 +2839,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
     toggleTheme, toggleLanguage,
     notify, notification,
     writeConflict, dismissWriteConflict, reloadWriteConflict, dismissNotification,
-    hasPermission, canAccessPage, getPermissions, getPermissionTier, can,
+    hasPermission, hasFeature, productPlan, canAccessPage, getPermissions, getPermissionTier, can,
     formatPrice, fmtUSD, fmtKHR,
     usdSymbol, khrSymbol, displayCurrency, exchangeRate,
     usdToKhr, khrToUsd,
@@ -2849,7 +2859,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
     toggleTheme, toggleLanguage,
     notify, notification,
     writeConflict, dismissWriteConflict, reloadWriteConflict, dismissNotification,
-    hasPermission, canAccessPage, getPermissions, getPermissionTier, can,
+    hasPermission, hasFeature, productPlan, canAccessPage, getPermissions, getPermissionTier, can,
     formatPrice, fmtUSD, fmtKHR,
     usdSymbol, khrSymbol, displayCurrency, exchangeRate,
     usdToKhr, khrToUsd,

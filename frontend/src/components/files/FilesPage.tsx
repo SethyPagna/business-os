@@ -84,6 +84,7 @@ interface AppContextValue {
   user?: AppUser | null
   t: TranslateFunction
   hasPermission: (key: string) => boolean
+  hasFeature: (key: string) => boolean
   getPermissionTier: (key: string) => 'full' | 'review' | 'none'
   /** Per-action gate -- see AppContext's own can() comment. */
   can: (permissionKey: string, actionKey: string) => boolean
@@ -656,7 +657,7 @@ const LazyWireImagesReviewModal = lazyRetry(async () => {
 }, 'WireImagesReviewModal')
 
 export default function FilesPage() {
-  const { notify, user, t, can, hasPermission, getPermissionTier } = useApp()
+  const { notify, user, t, can, hasPermission, hasFeature, getPermissionTier } = useApp()
   const { askToConfirm, confirmDialog } = useConfirmDialog(t)
   // Library view/manage split (see cloudflare/src/routes/files.ts's own
   // top-of-file comment for the full backend-side rule this mirrors):
@@ -668,7 +669,7 @@ export default function FilesPage() {
   // honors the legacy `settings` fallback (migration 0270 wrote `library` for those roles).
   const canManageLibrary = getPermissionTier('library') === 'full'
   // The AI provider keys and saved AI answers are behind their own grant (routes/ai.ts gates every route on it).
-  const canUseAiProviders = hasPermission('ai_providers')
+  const canUseAiProviders = hasPermission('ai_providers') && hasFeature('ai')
   // Wiring library photos onto products is a PRODUCTS write, not a library
   // one -- it changes product rows and touches nothing in the library. So
   // it is gated on the same action the per-product image uploader uses,
@@ -1049,6 +1050,14 @@ export default function FilesPage() {
     setHistoryReady(true)
     return undefined
   }, [isActive, loadingFiles])
+
+  // A plan without the assistant hides the AI tabs, but providers stored earlier hold API keys and stay removable.
+  const canRemoveStoredProviders = hasPermission('ai_providers') && !hasFeature('ai')
+  useEffect(() => {
+    if (!isActive || !canRemoveStoredProviders) return undefined
+    void loadProviders('AI providers')
+    return undefined
+  }, [canRemoveStoredProviders, isActive, loadProviders])
 
   useEffect(() => {
     if (!isActive || activeTab !== 'providers') return undefined
@@ -1532,6 +1541,27 @@ export default function FilesPage() {
 
       {activeTab === 'assets' ? (
         <>
+          {canRemoveStoredProviders && providers.length > 0 ? (
+            <div className="mb-2 rounded-2xl border border-slate-200 bg-white p-3 text-sm dark:border-slate-700 dark:bg-slate-900" data-testid="library-ai-removal-only">
+              <p className="text-slate-600 dark:text-slate-300">{tr('plan_ai_remove_stored', 'The AI assistant is not in your plan. Saved AI keys are still stored.')}</p>
+              <ul className="mt-2 space-y-1">
+                {providers.map((provider) => (
+                  <li key={String(provider.id)} className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="min-w-0 break-words font-medium text-slate-800 dark:text-slate-100">{provider.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => void removeProvider(provider)}
+                      disabled={deletingProviderId != null}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 px-3 text-sm font-semibold text-red-600 transition hover:bg-red-50 disabled:opacity-50 dark:border-slate-700"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                      {tr('delete', 'Delete')}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
           {/* Upload button gets the row to itself now that History sits in
               PageHeader's own row above (next to the page-guide icon, per
               Part 212's historySlot convention) instead of sharing this

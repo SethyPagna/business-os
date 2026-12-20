@@ -1,5 +1,6 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react'
 import { resolveLowStockConfig, type LowStockConfig } from '../utils/lowStockSettings.ts'
+import type { ProductPlanSummary } from '../utils/productPlan.ts'
 
 type PlainRecord = Record<string, unknown>
 type NotificationKind = 'success' | 'error' | 'warning' | 'info'
@@ -30,6 +31,9 @@ export type AppContextCoreValue = {
   formatPrice: (usd: unknown, khr?: unknown) => string
   getPermissions: () => Record<string, boolean>
   hasPermission: (key: string) => boolean
+  /** False only when the deployment's plan says so for this key; no plan, no key or an old payload all read true. */
+  hasFeature: (key: string) => boolean
+  productPlan: ProductPlanSummary | null
   khrSymbol: string
   khrToUsd: (value: unknown) => number
   language: string
@@ -112,6 +116,8 @@ export const FALLBACK_APP_CONTEXT: AppContextCoreValue = {
   dismissWriteConflict: () => {},
   reloadWriteConflict: async () => {},
   hasPermission: () => false,
+  hasFeature: () => true,
+  productPlan: null,
   canAccessPage: () => true,
   getPermissions: () => ({}),
   formatPrice: (value: unknown) => String(value ?? ''),

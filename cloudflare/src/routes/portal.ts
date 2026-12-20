@@ -32,6 +32,7 @@ import { getPortalLockoutState, recordPortalFailure, clearPortalLockout } from '
 import { canonicalizePhone } from '../lib/phone'
 import type { Env } from '../index'
 import { actorSnapshot } from '../lib/actorSnapshot'
+import { planHasFeature } from '../lib/productPlan'
 import { customerIsProfileSql } from '../lib/anonymousCustomer'
 import { DEFAULT_LOW_STOCK_CONFIG, effectiveLowStockThreshold, LOW_STOCK_SETTING_KEYS, lowStockThresholdSql, resolveLowStockConfig, type LowStockConfig } from '../lib/lowStockSettings'
 
@@ -547,7 +548,7 @@ export function buildPortalConfig(settings: SettingsMap, env: Env) {
     languageSetting,
     language: languageSetting === AUTOMATIC_PORTAL_LANGUAGE ? 'en' : languageSetting,
     translations: normalizePortalTranslations(settings.customer_portal_translations),
-    aiEnabled: normalizeBoolean(settings.customer_portal_ai_enabled, true),
+    aiEnabled: planHasFeature(env, 'ai') && normalizeBoolean(settings.customer_portal_ai_enabled, true),
     // G38 owner ruling (6 Oct, superseding the 5 Oct answer): phone + password
     // sign-ups are OFF until the owner turns them on. An unset setting
     // therefore means paused; a saved value keeps its meaning, so only an

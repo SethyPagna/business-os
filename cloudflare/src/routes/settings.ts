@@ -38,6 +38,7 @@ import { normalizedHaystackSql } from '../lib/searchMatch'
 import type { Env } from '../index'
 import { actorSnapshot } from '../lib/actorSnapshot'
 import { POS_ADDRESS_PRESETS_KEY } from '../lib/addressPresets'
+import { planHasFeature, planRefusalBody } from '../lib/productPlan'
 import { normalizePortalUploadPath } from '../lib/safeLinkUrl'
 import { AUTOMATIC_PORTAL_LANGUAGE, invalidPortalStockLevelKey, normalizePortalImageAlt, PORTAL_ANNOUNCEMENT_KEYS, portalLanguageSetting, privateTranslationKey, validatePortalAnnouncementWrite, withoutOtherLanguageTranslations } from '../lib/portalText'
 
@@ -1099,6 +1100,12 @@ app.post('/', async (c) => {
       error: 'That setting is maintained by the system and cannot be changed.',
       code: 'system_owned_setting',
     }, 403)
+  }
+
+  // The website assistant's settings are not part of every plan. The editor leaves these keys out of its save when the plan
+  // has no assistant, so a normal save never reaches this refusal.
+  if (!planHasFeature(c.env, 'ai') && attemptedKeys.some((key) => key.trim().toLowerCase().startsWith('customer_portal_ai_'))) {
+    return c.json(planRefusalBody('ai'), 403)
   }
 
   // No shortcuts on writes: this is an all-or-nothing check across every

@@ -92,6 +92,7 @@ Module._load = function patchedLoad(request, parent, isMain) {
   if (request === './stockTransaction') return stockTransaction
   if (request === './maintenance') return maintenance
   if (request === './planTier') return planTierModuleObj.exports // real limit tables
+  if (request === './productPlan') return { planHasFeature: () => true }
   if (request === './backupSchedule') return backupScheduleModuleObj.exports // real, pure schedule gate
   if (request === './customTableName') return customTableNameModule.exports
   if (request === './r2') return r2ModuleObj.exports // real module, actually exercised
