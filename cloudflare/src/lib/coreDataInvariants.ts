@@ -248,8 +248,10 @@ export async function runCoreDataInvariants(env: Env): Promise<CoreDataInvariant
     return { invariants: fastPathResult, certifiedHealthy }
   }
 
-  // Prefer the configured identity; fall back to previous identities (most
-  // recent first) so an existing organization is adopted and renamed in
+  // Prefer the configured identity (public_id, then slug); with none, adopt a
+  // previous-identity row, preferring the one that owns users (a database made
+  // before 22 Oct 2026 can hold an empty 0030 seed row beside the row the
+  // runtime created and filled), then the lowest id. The row is renamed in
   // place rather than duplicated. IN-lists go through lib/sqlBinding's
   // buildInClause like everywhere else — the list is tiny, but hand-built
   // placeholder lists are exactly what test-d1-bound-params-repro forbids.
@@ -259,7 +261,9 @@ export async function runCoreDataInvariants(env: Env): Promise<CoreDataInvariant
     SELECT id FROM organizations
     WHERE public_id = @publicId OR slug = @slug
        OR public_id IN (${previousIds.sql}) OR slug IN (${previousSlugs.sql})
-    ORDER BY CASE WHEN public_id = @publicId THEN 0 WHEN slug = @slug THEN 1 ELSE 2 END, id ASC
+    ORDER BY CASE WHEN public_id = @publicId THEN 0 WHEN slug = @slug THEN 1 ELSE 2 END,
+             CASE WHEN EXISTS (SELECT 1 FROM users u WHERE u.organization_id = organizations.id) THEN 0 ELSE 1 END,
+             id ASC
     LIMIT 1
   `).get<{ id: number }>({ publicId, slug: orgSlug, ...previousIds.params, ...previousSlugs.params })
 
