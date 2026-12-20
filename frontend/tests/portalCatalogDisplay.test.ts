@@ -188,7 +188,7 @@ runTest('portal cover paths are rendered as image sources instead of fragile CSS
 
 runTest('portal contact fields are included in the settings save payload', () => {
   const payloadStart = catalogPageSource.indexOf('const fullSavePayload: Record<string, unknown> = {')
-  const payloadEnd = catalogPageSource.indexOf('const savePayload = Object.fromEntries(', payloadStart)
+  const payloadEnd = catalogPageSource.indexOf('const savePayload = withoutAssistantSettings(Object.fromEntries(', payloadStart)
   assert.notEqual(payloadStart, -1)
   assert.notEqual(payloadEnd, -1)
   const savePayloadSource = catalogPageSource.slice(payloadStart, payloadEnd)

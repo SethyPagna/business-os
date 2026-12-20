@@ -84,6 +84,7 @@ interface AppContextValue {
   user?: AppUser | null
   t: TranslateFunction
   hasPermission: (key: string) => boolean
+  hasFeature: (key: string) => boolean
   getPermissionTier: (key: string) => 'full' | 'review' | 'none'
   /** Per-action gate -- see AppContext's own can() comment. */
   can: (permissionKey: string, actionKey: string) => boolean
@@ -656,7 +657,7 @@ const LazyWireImagesReviewModal = lazyRetry(async () => {
 }, 'WireImagesReviewModal')
 
 export default function FilesPage() {
-  const { notify, user, t, can, hasPermission, getPermissionTier } = useApp()
+  const { notify, user, t, can, hasPermission, hasFeature, getPermissionTier } = useApp()
   const { askToConfirm, confirmDialog } = useConfirmDialog(t)
   // Library view/manage split (see cloudflare/src/routes/files.ts's own
   // top-of-file comment for the full backend-side rule this mirrors):
@@ -668,7 +669,7 @@ export default function FilesPage() {
   // honors the legacy `settings` fallback (migration 0270 wrote `library` for those roles).
   const canManageLibrary = getPermissionTier('library') === 'full'
   // The AI provider keys and saved AI answers are behind their own grant (routes/ai.ts gates every route on it).
-  const canUseAiProviders = hasPermission('ai_providers')
+  const canUseAiProviders = hasPermission('ai_providers') && hasFeature('ai')
   // Wiring library photos onto products is a PRODUCTS write, not a library
   // one -- it changes product rows and touches nothing in the library. So
   // it is gated on the same action the per-product image uploader uses,

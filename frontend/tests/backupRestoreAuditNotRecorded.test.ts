@@ -42,7 +42,7 @@ async function mount(lang: 'en' | 'km', script: Script) {
   }
   const surface = await harness.mount({
     component: 'components/utils-settings/Backup.tsx', props: {},
-    app: { page: 'settings', t: (key: string) => words[key] || '', notify: (message: string, type?: string) => { notices.push({ message, type }) }, hasPermission: () => true, user },
+    app: { page: 'settings', t: (key: string) => words[key] || '', notify: (message: string, type?: string) => { notices.push({ message, type }) }, hasPermission: () => true, hasFeature: () => true, user },
     doubles: {
       'api/systemJobs.ts': {
         getBackupMaintenance: async () => { state.maintenanceReads += 1; return { maintenance: state.maintenance } },

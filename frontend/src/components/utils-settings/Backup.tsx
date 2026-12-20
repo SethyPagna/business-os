@@ -33,6 +33,7 @@ import PageHeader from '../shared/PageHeader'
 import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
 import ActionHistoryBar from '../shared/ActionHistoryBar'
 import SectionSwitcher from '../shared/SectionSwitcher'
+import { resolveBackupSection } from '../../utils/productPlan.ts'
 import LoadingWatchdog from '../shared/LoadingWatchdog'
 import { BACKUP_RESTORE_UI_TIMEOUT_MS, clearBackupMaintenance, getBackupMaintenance, isRestoreAuditNotRecordedError, isRestoreAuditNotRecordedState, type RestoreMaintenanceState } from '../../api/systemJobs.ts'
 
@@ -51,6 +52,7 @@ interface AppContextValue {
   t: TranslateFn
   notify: NotifyFn
   hasPermission(permission: string): boolean
+  hasFeature(key: string): boolean
   user?: {
     id?: unknown
     name?: unknown
@@ -218,6 +220,8 @@ interface IntegrationDoctorCardProps {
   copy: CopyFn
   notify: NotifyFn
   active: boolean
+  driveInPlan?: boolean
+  autoBackupInPlan?: boolean
 }
 
 interface SectionChipProps {
@@ -240,6 +244,7 @@ interface GoogleDriveSyncSectionProps {
 interface BackupOverviewProps {
   copy: CopyFn
   onSelect: (section: BackupSectionId) => void
+  driveInPlan?: boolean
 }
 
 interface MaintenanceResetPanelProps {
@@ -682,7 +687,7 @@ const DRIVE_SYNC_OAUTH_TIMEOUT_MS = 15000
 const DRIVE_SYNC_QUEUE_TIMEOUT_MS = 12000
 const BACKUP_JOB_QUEUE_TIMEOUT_MS = 15000
 
-function IntegrationDoctorCard({ copy, notify, active }: IntegrationDoctorCardProps) {
+function IntegrationDoctorCard({ copy, notify, active, driveInPlan = true, autoBackupInPlan = true }: IntegrationDoctorCardProps) {
   const [doctor, setDoctor] = useState<IntegrationDoctorResult | null>(null)
   const [busy, setBusy] = useState<BackupAction>('')
   const mountedRef = useRef(true)
@@ -762,11 +767,13 @@ function IntegrationDoctorCard({ copy, notify, active }: IntegrationDoctorCardPr
             ok: true,
             message: runtime.tier === 'free'
               ? `${copy('plan_tier_free', 'Free')} -- ${copy('plan_tier_hint_free', 'Running on the Cloudflare free plan: smaller import batches and no automatic backups.')}`
-              : `${copy('plan_tier_paid', 'Paid')} -- ${copy('plan_tier_hint_paid', 'Running on the Cloudflare paid plan: full import batches and automatic backups.')}`,
+              : autoBackupInPlan
+                ? `${copy('plan_tier_paid', 'Paid')} -- ${copy('plan_tier_hint_paid', 'Running on the Cloudflare paid plan: full import batches and automatic backups.')}`
+                : `${copy('plan_tier_paid', 'Paid')} -- ${copy('plan_tier_hint_paid_manual', 'Running on the Cloudflare paid plan: full import batches. Backups run when you start them.')}`,
           }}
         />
         <DoctorStatusPill label="Analytics" check={checks.analytics} />
-        <DoctorStatusPill label="Google Drive" check={drive} />
+        {driveInPlan ? <DoctorStatusPill label="Google Drive" check={drive} /> : null}
         <DoctorStatusPill label="Google login" check={google_login} />
         <DoctorStatusPill label="Backup packages" check={checks.backup} />
         <DoctorStatusPill label="Secrets" check={{ ok: true, message: copy('secrets_redacted', 'Present/missing only; values are redacted.') }} />
@@ -1738,7 +1745,7 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
   )
 }
 
-function BackupOverview({ copy, onSelect }: BackupOverviewProps) {
+function BackupOverview({ copy, onSelect, driveInPlan = true }: BackupOverviewProps) {
   const entries: Array<{
     id: BackupSectionId
     icon: typeof CheckCircle2
@@ -1779,7 +1786,7 @@ function BackupOverview({ copy, onSelect }: BackupOverviewProps) {
 
   return (
     <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-      {entries.map((entry) => {
+      {entries.filter((entry) => driveInPlan || entry.id !== 'drive').map((entry) => {
         const Icon = entry.icon
         return (
           <button
@@ -1811,7 +1818,9 @@ const MemoBackupOverview = memo(BackupOverview)
 
 
 export default function Backup() {
-  const { t, notify, hasPermission, user } = useApp()
+  const { t, notify, hasPermission, hasFeature, user } = useApp()
+  const driveInPlan = hasFeature('gdrive')
+  const autoBackupInPlan = hasFeature('backup_auto')
   const copy = useCopy(t)
   const { askToConfirm, confirmDialog } = useConfirmDialog()
   // E4: renders inside the Settings hub now.
@@ -1825,7 +1834,8 @@ export default function Backup() {
   const [activeJob, setActiveJob] = useState<BackupJob | null>(null)
   const [advancedMaintenanceOpen, setAdvancedMaintenanceOpen] = useState(false)
   const [maintenanceTier, setMaintenanceTier] = useState<'section' | 'data' | 'migration' | 'factory'>('section')
-  const [backupSection, setBackupSection] = useState<BackupSectionId>('all')
+  const [requestedBackupSection, setBackupSection] = useState<BackupSectionId>('all')
+  const backupSection = resolveBackupSection(requestedBackupSection, driveInPlan)
   // Bumped after every restore request that fails, so the maintenance banner re-reads its state at once.
   const [maintenanceSignal, setMaintenanceSignal] = useState(0)
   const aliveRef = useRef(true)
@@ -1833,7 +1843,7 @@ export default function Backup() {
   const activeJobSignatureRef = useRef('')
   const actionLockRef = useRef<BackupAction>('')
   const showBackupSection = (sectionId: BackupSectionId) => backupSection === sectionId
-  const backupSectionOptions = BACKUP_SECTION_OPTIONS.map((option) => ({
+  const backupSectionOptions = BACKUP_SECTION_OPTIONS.filter((option) => driveInPlan || option.value !== 'drive').map((option) => ({
     value: option.value,
     label: copy(option.labelKey, option.label),
     hint: copy(option.hintKey, option.hint),
@@ -2098,9 +2108,9 @@ export default function Backup() {
           onRetry={() => setLoading('')}
         />
         <JobProgressCard job={activeJob} copy={copy} onClear={() => setActiveJob(null)} onCancel={cancelActiveBackupJob} />
-          {backupSection === 'all' ? <MemoBackupOverview copy={copy} onSelect={setBackupSection} /> : null}
+          {backupSection === 'all' ? <MemoBackupOverview copy={copy} onSelect={setBackupSection} driveInPlan={driveInPlan} /> : null}
           {showBackupSection('doctor') ? (
-          <MemoIntegrationDoctorCard copy={copy} notify={notify} active={isActive} />
+          <MemoIntegrationDoctorCard copy={copy} notify={notify} active={isActive} driveInPlan={driveInPlan} autoBackupInPlan={autoBackupInPlan} />
           ) : null}
         {showBackupSection('export') ? (
         <div className="card p-5 sm:p-6" data-testid="backup-export-section">
@@ -2109,7 +2119,9 @@ export default function Backup() {
             {copy('export_backup_title', 'Export backup')}
           </h2>
           <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">
-            {copy('export_backup_cloudflare_desc', 'Creates a full backup of your shop data: settings, users, stock, sales and returns, with what is needed to restore it. Automatic backups run once a day after the shop closes and keep the newest 7 days.')}
+            {!autoBackupInPlan
+              ? copy('export_backup_cloudflare_desc_manual', 'Creates a full backup of your shop data: settings, users, stock, sales and returns, with what is needed to restore it.')
+              : copy('export_backup_cloudflare_desc', 'Creates a full backup of your shop data: settings, users, stock, sales and returns, with what is needed to restore it. Automatic backups run once a day after the shop closes and keep the newest 7 days.')}
           </p>
           <div className="mb-3 flex flex-wrap gap-2">
             {QUICK_BACKUP_SECTIONS.map((section) => (
@@ -2224,7 +2236,7 @@ export default function Backup() {
         </div>
         ) : null}
 
-        {isActive && showBackupSection('drive') ? (
+        {isActive && driveInPlan && showBackupSection('drive') ? (
           <MemoGoogleDriveSyncSection
             t={t}
             notify={notify}
