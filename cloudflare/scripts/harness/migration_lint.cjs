@@ -166,7 +166,7 @@ function lintMigration({ name, sql, cls = null, exemptions = [], denylist = [] }
     const ownsNoClientRows = localTables.has(table) || (infra && table !== 'system_flags')
     if (shape && !ownsNoClientRows) {
       if (shape.verb === 'insert') {
-        if (shape.orFlavor === 'REPLACE') add('unconditional-write', st.line, `REPLACE into ${table} overwrites existing rows`)
+        if (shape.orFlavor === 'REPLACE') add('unconditional-write', st.line, `a replacing insert on ${table} overwrites existing rows`)
         for (const up of shape.upserts) if (up.action === 'update' && !up.hasWhere) add('unconditional-write', st.line, `ON CONFLICT DO UPDATE on ${table} with no WHERE overwrites existing rows`)
       } else if (!shape.hasWhere || shape.whereTautology) {
         add('unconditional-write', st.line, `${shape.verb} ${table} has no rule predicate`)
