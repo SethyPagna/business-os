@@ -11,6 +11,7 @@ import {
 import { hasSuspiciousCatalogText } from '../lib/catalogText'
 import { getBuildStamp } from '../lib/buildStamp'
 import { getPlanLimits, resolvePlanTier } from '../lib/planTier'
+import { planHasFeature, productPlanSummary } from '../lib/productPlan'
 import { evaluateCronHealth, parseRotationState, CRON_STATE_KEY, CRON_HEAVY_STATE_KEY, CRON_HEAVY_TICK_MS, CRON_ROTATION_TICK_MS } from '../lib/cronRotation'
 import { ROTATION_STEP_IDS, HEAVY_STEP_IDS, HEAVY_STEP_INTERVAL_MS } from '../lib/cronStepIds'
 import type { Env } from '../index'
@@ -69,11 +70,17 @@ function getRuntimeVersion(env: Env) {
     // integration doctor). Read from the deploy-time PLAN_TIER var, never
     // inferred from which bindings happen to be present.
     tier: resolvePlanTier(env),
+    productPlan: productPlanSummary(env),
   }
 }
 
 function requireSettingsPermission(user: SessionUser) {
   return hasPermission(user, 'settings')
+}
+
+// A step the plan skips still visits and records an OK, which would read as "the backup ran last night". Its row says so instead.
+function stepNotInPlan(env: Env, stepId: string): boolean {
+  return (stepId === 'backup' && !planHasFeature(env, 'backup_auto')) || (stepId === 'drive-sync' && !planHasFeature(env, 'gdrive'))
 }
 
 app.get('/version', (c) => c.json({ success: true, ...getRuntimeVersion(c.env) }))
@@ -104,7 +111,7 @@ app.get('/cron-health', async (c) => {
       stateUpdatedAt: rotation.stateUpdatedAt,
       stale: rotation.stale,
       pending: rotation.pending || heavy.pending,
-      steps: [...rotation.steps, ...heavy.steps],
+      steps: [...rotation.steps, ...heavy.steps].map((row) => (stepNotInPlan(c.env, row.id) ? { ...row, lastOkAt: null, notInPlan: true } : row)),
       heavy: { stateUpdatedAt: heavy.stateUpdatedAt, stale: heavy.stale },
     })
   } catch (error) {

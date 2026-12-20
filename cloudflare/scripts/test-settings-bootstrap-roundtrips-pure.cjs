@@ -120,6 +120,7 @@ const authRoute = load('routes/auth.ts', {
   '../lib/auth': authLib,
   '../lib/settingsVisibility': settingsVisibility,
   '../lib/planTier': { resolvePlanTier: () => 'paid' },
+  '../lib/productPlan': { productPlanSummary: () => ({}) },
   // The device lane gates employees' /bootstrap through these two. The real requiresDeviceApproval runs (it only asks isAdminControlUser);
   // adoptSessionDeviceCookie is stubbed because its first line returns when the env has no APP_ENCRYPTION_KEY, which is this harness's env, so it reads nothing.
   '../lib/deviceTrust': deviceTrust,
@@ -135,6 +136,7 @@ const settingsRoute = load('routes/settings.ts', {
   '../lib/lowStockSettings': { MAX_LOW_STOCK_THRESHOLD: 1000, validateLowStockSettingsWrite: () => null },
   '../lib/addressPresets': { POS_ADDRESS_PRESETS_KEY: 'pos_address_presets' },
   '../lib/searchMatch': { normalizedHaystackSql: (sql) => sql },
+  '../lib/productPlan': { planHasFeature: () => true, planRefusalBody: () => ({}) },
 }).default
 
 const env = {}

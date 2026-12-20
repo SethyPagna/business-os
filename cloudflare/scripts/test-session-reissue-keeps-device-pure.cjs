@@ -91,6 +91,7 @@ const loadAuthRoute = (authModule) => load('routes/auth.ts', {
   '../lib/totp': { generateTotpSecret: () => 'S', verifyTotpStep: async () => null },
   '../lib/permissions': { isAdminControlUser },
   '../lib/planTier': { resolvePlanTier: () => 'pro' },
+  '../lib/productPlan': { productPlanSummary: () => ({}) },
   '../lib/rateLimit': rateLimit,
   '../lib/currentPasswordGuard': {},
   '../lib/passwordPolicy': { passwordTooShort: () => false, passwordMinLengthError: () => '', passwordKnownLeaked: () => false, setPasswordMustChange: async () => {} },

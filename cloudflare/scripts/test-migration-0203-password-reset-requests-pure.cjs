@@ -150,6 +150,7 @@ const authRoute = load('routes/auth.ts', {
   '../lib/totp': { generateTotpSecret: () => 'S', verifyTotp: async () => false, verifyTotpStep: async () => null },
   '../lib/permissions': require('./harness/permissions_stub.cjs').permissionsWith({ isAdminControlUser: () => false }),
   '../lib/planTier': { resolvePlanTier: () => 'pro' },
+  '../lib/productPlan': { productPlanSummary: () => ({}) },
   '../lib/rateLimit': rateLimit,
   '../lib/currentPasswordGuard': guard,
   '../lib/passwordPolicy': policy,
