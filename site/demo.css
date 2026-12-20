@@ -475,7 +475,7 @@ html[lang="km"] .rp-paper { font-family: var(--font); line-height: 1.7; }
 
 .areas { padding: 0; }
 .areas .area-line { display: flex; align-items: center; gap: 0.5rem; margin: 0 0 0.4rem; padding: 0 0.25rem; font-size: 0.92rem; }
-.areas .area-line .txt { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.areas .area-line .txt { flex: 0 1 auto; min-width: 0; }
 .areas .area-line .pill { flex: none; margin: 0; }
 .areas .acts { flex-wrap: nowrap; overflow-x: auto; gap: 0.4rem; padding: 2px 2px 6px; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 34px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 34px), transparent); }
 .areas .acts::-webkit-scrollbar { display: none; }
