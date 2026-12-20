@@ -365,21 +365,47 @@
     hintEl = null
   }
 
+  const textRects = () => {
+    const out = []
+    const walker = document.createTreeWalker(el.holder, NodeFilter.SHOW_TEXT)
+    const range = document.createRange()
+    while (walker.nextNode()) {
+      const n = walker.currentNode
+      if (!n.nodeValue.trim()) continue
+      range.selectNodeContents(n)
+      Array.from(range.getClientRects()).forEach((q) => { if (q.width > 0 && q.height > 0) out.push(q) })
+    }
+    return out
+  }
+
   const paintMarks = () => {
     el.marks.replaceChildren()
     if (!state.hints) return
     const sr = el.screen.getBoundingClientRect()
-    const placed = []
+    const texts = textRects()
+    const boxes = []
+    const S = 22
+    const free = (x, y) => {
+      if (x < 2 || y < 2 || x > sr.width - S - 2 || y > sr.height - S - 2) return false
+      const L = x + sr.left
+      const T0 = y + sr.top
+      const hit = (q) => L < q.right && L + S > q.left && T0 < q.bottom && T0 + S > q.top
+      if (texts.some(hit)) return false
+      return !boxes.some((b) => x < b[0] + S && x + S > b[0] && y < b[1] + S && y + S > b[1])
+    }
     el.screen.querySelectorAll('.app [data-hint]').forEach((t) => {
       const r = t.getBoundingClientRect()
       if (!r.width || !r.height || r.bottom < sr.top || r.top > sr.bottom || r.right < sr.left || r.left > sr.right) return
-      const mx = Math.min(Math.max(r.left - sr.left - 8, 2), sr.width - 24)
-      const my = Math.max(r.top - sr.top - 10, 2)
-      if (placed.some((p) => Math.abs(p[0] - mx) < 30 && Math.abs(p[1] - my) < 30)) return
-      placed.push([mx, my])
+      const x0 = r.left - sr.left
+      const y0 = r.top - sr.top
+      const mid = y0 + (r.height - S) / 2
+      const spots = [[x0 - S - 2, mid], [x0, y0 - S - 2], [x0, y0 + r.height + 2], [x0 + r.width + 2, mid], [x0 + r.width - S, y0 - S - 2], [x0 + r.width - S, y0 + r.height + 2], [x0 - S - 2, y0 - S - 2], [x0 + r.width + 2, y0 - S - 2], [x0 - S - 2, y0 + r.height + 2], [x0 - S / 2, y0 - S / 2], [x0 + r.width - S / 2, y0 - S / 2], [x0 + 4, mid], [x0 + r.width - S - 4, mid]]
+      const at = spots.find((p) => free(p[0], p[1]))
+      if (!at) return
+      boxes.push(at)
       const m = h('button', { type: 'button', class: 'hmark', 'aria-label': T(t.dataset.hint), on: { click: (e) => { e.stopPropagation(); if (hintEl === t) hideBubble(); else bubbleFor(t) } } }, '?')
-      m.style.left = mx + 'px'
-      m.style.top = my + 'px'
+      m.style.left = at[0] + 'px'
+      m.style.top = at[1] + 'px'
       el.marks.append(m)
     })
   }
@@ -530,7 +556,7 @@
   }
 
   const areaBlock = (a) => h('div', { class: 'area' + (a.id === state.area ? ' on' : ''), data: { area: a.id }, role: 'group', 'aria-label': T('a_' + a.id) },
-    h('p', { class: 'area-line' }, T('l_' + a.id), a.pro ? h('span', { class: 'pill' }, T('from_pro')) : null),
+    h('p', { class: 'area-line' }, h('span', { class: 'txt', title: T('l_' + a.id) }, T('l_' + a.id)), a.pro ? h('span', { class: 'pill' }, T('from_pro')) : null),
     h('ul', { class: 'acts' }, a.acts.map((act) => h('li', null, h('button', { type: 'button', class: 'act', data: { play: a.id + '_' + act }, on: { click: (e) => play(a.id, act, e.currentTarget) } }, h('span', { class: 'pl' }, ic('play')), h('span', null, T('p_' + a.id + '_' + act)))))))
 
   const buildAreas = () => {
@@ -571,6 +597,7 @@
     el.screen.addEventListener('pointerdown', () => { cancelPlay(); if (state.hints) hideBubble() }, true)
     ;['wheel', 'touchstart', 'touchmove', 'pointerdown', 'keydown', 'mousedown'].forEach((ev) => document.addEventListener(ev, (e) => { if (e.isTrusted && token > 0 && playing) cancelPlay() }, { capture: true, passive: true }))
     el.screen.addEventListener('scroll', () => { hideBubble(); paintMarks() }, true)
+    el.screen.addEventListener('animationend', () => { if (state.hints) paintMarks() }, true)
     window.addEventListener('resize', () => { fit(); paintMarks() })
     if ('ResizeObserver' in window) new ResizeObserver(() => { fit(); paintMarks() }).observe(el.device)
   }
@@ -615,6 +642,17 @@
     render()
     window.addEventListener('bos-lang', retext)
     window.addEventListener('scroll', onTrackScroll, { passive: true })
+    document.addEventListener('click', (e) => {
+      const a = e.target.closest ? e.target.closest('.rail a[data-id]') : null
+      if (!a || !pinned() || e.defaultPrevented || e.button) return
+      const sec = document.getElementById(a.getAttribute('data-id'))
+      if (!sec) return
+      e.preventDefault()
+      const margin = parseFloat(getComputedStyle(sec).scrollMarginTop) || 0
+      window.scrollTo({ top: Math.max(0, Math.round(sec.getBoundingClientRect().top + window.scrollY - margin)), left: 0, behavior: 'instant' })
+      lastIdx = idxAt(window.scrollY)
+      try { window.history.replaceState(null, '', '#' + sec.id) } catch (err) { /* sandboxed frame: the jump still worked */ }
+    })
     window.addEventListener('resize', () => { if (pinned()) lastIdx = idxAt(window.scrollY) })
     window.BOSDemo = {
       areas: AREAS.map((a) => ({ id: a.id, label: () => T('a_' + a.id) })),

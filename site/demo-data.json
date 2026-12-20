@@ -1567,10 +1567,20 @@
    "km": "ការបញ្ជាទិញ 1",
    "src": "screenshot:till-desktop-km"
   },
-  "cart_summary": {
-   "en": "{n} items · Total quantity: {q}",
-   "km": "មុខទំនិញ {n} · បរិមាណសរុប៖ {q}",
-   "src": "screenshot:till-desktop-km"
+  "item_one": {
+   "en": "{count} item",
+   "km": "មុខទំនិញ {count}",
+   "src": "app:pos_item_line"
+  },
+  "item_many": {
+   "en": "{count} items",
+   "km": "មុខទំនិញ {count}",
+   "src": "app:pos_item_lines"
+  },
+  "total_qty": {
+   "en": "Total quantity: {quantity}",
+   "km": "បរិមាណសរុប៖ {quantity}",
+   "src": "app:pos_total_quantity"
   },
   "pcs": {
    "en": "pcs",

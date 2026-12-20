@@ -695,6 +695,9 @@ if (typeof document !== 'undefined') {
     ticking = false
     const doc = document.documentElement
     const room = doc.scrollHeight - window.innerHeight
+    const track = document.querySelector('.try-track')
+    const topBar = document.querySelector('header.top')
+    if (track && topBar) document.documentElement.style.setProperty('--rail-top', Math.max(topBar.offsetHeight + 12, Math.round(track.getBoundingClientRect().top)) + 'px')
     const bar = document.getElementById('progress-bar')
     if (bar) bar.style.transform = 'scaleX(' + (room > 0 ? Math.min(1, Math.max(0, window.scrollY / room)) : 0) + ')'
     if (!railParts.length) return

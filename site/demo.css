@@ -472,3 +472,14 @@ html[lang="km"] .rp-paper { font-family: var(--font); line-height: 1.7; }
 }
 
 .chips .ic, .hint-toggle .ic { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+.areas { padding: 0; }
+.areas .area-line { display: flex; align-items: center; gap: 0.5rem; margin: 0 0 0.4rem; padding: 0 0.25rem; font-size: 0.92rem; }
+.areas .area-line .txt { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.areas .area-line .pill { flex: none; margin: 0; }
+.areas .acts { flex-wrap: nowrap; overflow-x: auto; gap: 0.4rem; padding: 2px 2px 6px; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 34px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 34px), transparent); }
+.areas .acts::-webkit-scrollbar { display: none; }
+.areas .acts li { flex: none; }
+.areas .act { min-height: 38px; gap: 0.45rem; padding: 0.15rem 0.75rem 0.15rem 0.3rem; border-radius: 999px; font-size: 0.92rem; white-space: nowrap; }
+.areas .pl { width: 26px; height: 26px; }
+.areas .acts::after { content: ""; flex: none; width: 26px; }

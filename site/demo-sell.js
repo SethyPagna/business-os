@@ -128,7 +128,7 @@
       Object.keys(rows).forEach((pid) => { if (!seen[pid]) { rows[pid].el.remove(); delete rows[pid] } })
       empty.hidden = st.cart.length > 0
       const t = core.cartTotals(st.cart, st.discount, data.products)
-      summary.textContent = T('cart_summary', { n: st.cart.length, q: t.qty })
+      summary.textContent = T(st.cart.length === 1 ? 'item_one' : 'item_many', { count: st.cart.length }) + ' \u00B7 ' + T('total_qty', { quantity: t.qty })
     }
 
     const custLabel = h('span', { class: 'cust-name' })
@@ -203,8 +203,8 @@
     let tabCart = cartHead
     const root0 = h('div', { class: 'tl ' + (phone ? 'tl-phone' : 'tl-desk') })
     if (phone) {
-      const tp = h('button', { type: 'button', role: 'tab', data: { act: 'tab-products' }, on: { click: () => { st.phoneTab = 'products'; paint() } } }, T('products'))
-      tabCart = h('button', { type: 'button', role: 'tab', data: { act: 'tab-cart' }, on: { click: () => { st.phoneTab = 'cart'; paint() } } }, T('cart'), ' ', badge)
+      const tp = h('button', { type: 'button', role: 'tab', data: { act: 'tab-products' }, on: { click: () => { st.phoneTab = 'products'; ctx.changed() } } }, T('products'))
+      tabCart = h('button', { type: 'button', role: 'tab', data: { act: 'tab-cart' }, on: { click: () => { st.phoneTab = 'cart'; ctx.changed() } } }, T('cart'), ' ', badge)
       const tabs = h('div', { class: 'ph-tabs', role: 'tablist' }, tp, tabCart)
       root0.append(tabs, productsPane, cartPane)
       root0._paintTabs = () => {

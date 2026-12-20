@@ -130,7 +130,7 @@ html.js .reveal.in { opacity: 1; transform: none; transition: opacity 0.4s ease,
   :root { --guide-h: 0px; }
   .here { position: static; background: none; border: 0; }
   .here-pill, .here-line { display: none; }
-  .rail, .here.open .rail { display: block; position: fixed; left: 16px; right: auto; top: calc(var(--head-h, 64px) + 12px); width: var(--rail-box); max-height: calc(100svh - var(--head-h, 64px) - 24px); overflow-y: auto; margin: 0; padding: 0.55rem 0.35rem; background: rgba(255, 255, 255, 0.96); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 10px 30px rgba(13, 27, 42, 0.14); z-index: 16; animation: none; }
+  .rail, .here.open .rail { display: block; position: fixed; left: 16px; right: auto; top: var(--rail-top, calc(var(--head-h, 64px) + 12px)); width: var(--rail-box); max-height: calc(100svh - var(--rail-top, calc(var(--head-h, 64px) + 12px)) - 12px); overflow-y: auto; margin: 0; padding: 0.55rem 0.35rem; background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 10px 30px rgba(13, 27, 42, 0.14); z-index: 16; animation: none; }
   .rail a, .rail-sub button { min-height: 34px; }
   .rail-sub, .rail li.open > .rail-sub { display: block; }
   .rail-sub button { min-height: 32px; }
