@@ -263,6 +263,7 @@ async function main() {
     './lib/bulkDeleteEngine': fallback,
     './lib/backup': fallback,
     './lib/driveSyncQueue': fallback,
+    './lib/productPlan': fallback,
     './lib/imageAudit': fallback,
   })
   await queue.handleImportQueue({ messages: [{
@@ -293,6 +294,7 @@ async function main() {
     './lib/bulkDeleteEngine': fallback,
     './lib/backup': fallback,
     './lib/driveSyncQueue': fallback,
+    './lib/productPlan': fallback,
     './lib/imageAudit': fallback,
   })
   await transientQueue.handleImportQueue({ messages: [{

@@ -24,9 +24,14 @@ import {
 import { encryptSecret, upgradeLegacySecret, MissingEncryptionKeyError } from '../lib/secretCrypto'
 import type { Env } from '../index'
 import { actorSnapshot } from '../lib/actorSnapshot'
+import { planHasFeature, planRefusalBody } from '../lib/productPlan'
 
 const app = new Hono<{ Bindings: Env; Variables: { user: SessionUser } }>()
 app.use('*', requireAuth)
+app.use('*', async (c, next) => {
+  if (!planHasFeature(c.env, 'ai')) return c.json(planRefusalBody('ai'), 403)
+  return next()
+})
 // AI provider configs hold encrypted third-party API keys -- gate every
 // route here behind the separate `ai_providers` grant (owner, 21 Oct 2026: Settings Full is
 // main access only; migration 0270 granted it to every Settings Full holder). A permission system now exists in this

@@ -10,6 +10,7 @@ import { enqueueDriveRestoreStageJob, enqueueDriveSyncJob } from '../lib/driveSy
 import { canAuthorizeDriveSync } from '../lib/driveSyncAuthority'
 import { hasPermission, hasAnyPermission, isAdminControlUser, getActionTier, type PermissionUser } from '../lib/permissions'
 import { getPlanLimits, resolvePlanTier } from '../lib/planTier'
+import { planHasFeature, planRefusalBody } from '../lib/productPlan'
 import { readAllQuotas } from '../lib/quotaGuard'
 import { audit, auditRefusalOnce, buildAuditLogRetentionDeleteSql } from '../lib/audit'
 import { decodeAuditCursor } from '../lib/auditLogQuery'
@@ -843,7 +844,9 @@ async function runIntegrationDoctor(c: any, deep: boolean) {
   const analytics = { ok: true, status: 'not_applicable', message: 'Not used on Cloudflare Workers; queries run directly against D1.' }
 
   let googleDrive: Record<string, unknown>
-  try {
+  if (!planHasFeature(c.env, 'gdrive')) {
+    googleDrive = { ok: true, status: 'not_in_plan', message: 'Google Drive is not part of your plan.', connected: false }
+  } else try {
     const drive = (await driveSyncStatus(c.env)).item
     googleDrive = {
       ok: true,
@@ -907,6 +910,12 @@ app.get('/system/scale-migration/status', (c) => c.json({ item: null }))
 // for exactly what's implemented (connect/disconnect/status + pushing the
 // existing R2 backup snapshot into Drive) vs. what's explicitly still out
 // of scope (a continuous bi-directional per-file mirror).
+const DRIVE_OAUTH_CALLBACK_PATH = '/system/drive-sync/oauth/callback'
+app.use('/system/drive-sync/*', async (c, next) => {
+  if (c.req.method === 'GET' && c.req.path.endsWith(DRIVE_OAUTH_CALLBACK_PATH)) return next()
+  if (!planHasFeature(c.env, 'gdrive')) return c.json(planRefusalBody('gdrive'), 403)
+  return next()
+})
 app.get('/system/drive-sync/status', requireAuth, async (c) => {
   const denied = denyUnless(c, 'backup', 'drive_credentials')
   if (denied) return denied
@@ -955,7 +964,11 @@ function driveOauthCallbackHtml({ targetUrl, message, status }: { targetUrl: str
   return `<!doctype html><html><body><p id="message"></p><script>(function(){const payload=${payload};const targetOrigin=${targetOrigin};document.getElementById('message').textContent=payload.message;try{if(window.opener&&!window.opener.closed){window.opener.postMessage(payload,targetOrigin);window.close();return}}catch(_){ }setTimeout(function(){location.replace(${fallbackUrl})},400)})()</script></body></html>`
 }
 
-app.get('/system/drive-sync/oauth/callback', async (c) => {
+app.get(DRIVE_OAUTH_CALLBACK_PATH, async (c) => {
+  if (!planHasFeature(c.env, 'gdrive')) {
+    const notInPlanTarget = `${c.env.BUSINESS_OS_ADMIN_URL.replace(/\/$/, '')}/?settings=integrations`
+    return c.html(driveOauthCallbackHtml({ targetUrl: notInPlanTarget, message: 'Google Drive is not part of your plan.', status: 'error' }), 403)
+  }
   const code = c.req.query('code')
   const error = c.req.query('error')
   const stateResult = await consumeDriveOauthState(c.env, c.req.query('state'))

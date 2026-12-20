@@ -61,6 +61,7 @@ const portalRoute = loadReal('routes/portal.ts', {
   '../lib/cache': { cachedJsonResponse: async (_r, _c, _v, _t, p) => p(), getVersionWithFallback: async () => '0', isUnsafeVersion: () => false, deploymentId: () => 'dev' },
   '../lib/readSwitches': { readDataEpoch: async () => 'a'.repeat(32) },
   '../lib/imageAudit': { enqueueImageNormalization: async () => {} },
+  '../lib/productPlan': { planHasFeature: () => true },
   '../lib/promotionRulesSql': { loadActivePromotionRules: async () => [], productPromotedSql: () => '0', productDiscountActiveSql: () => '0', anyRuleAppliesSql: () => '0', singleRuleAppliesSql: () => '0' },
   '../lib/rateLimit': { checkRateLimit: async () => ({ allowed: true }), getClientIp: () => '127.0.0.1', getClientNetworkKey: () => '127.0.0.1', peekRateLimit: async () => ({ allowed: true, retryAfterSeconds: 0 }), recordRateLimitEvent: async () => {} }, '../lib/planTier': { getPlanLimits: () => ({ portalAiDailyMax: 100, portalAiVisitorDailyMax: 10 }) }, '../lib/businessDateWindow': { BUSINESS_UTC_OFFSET_MINUTES: 420, businessToday: () => '2026-01-01' },
   '../lib/portalAbuseKey': loadReal('lib/portalAbuseKey.ts'),
