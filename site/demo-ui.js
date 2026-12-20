@@ -103,5 +103,7 @@
     return box
   }
 
-  root.BOSUI = { h, ic, art, tick, seg, reduced, NS }
+  const topTabs = (ctx, keys, active, nav) => h('div', { class: 'top-tabs', role: 'group' }, keys.map((k) => h('button', { type: 'button', 'aria-pressed': String(k === active), on: { click: () => { if (k === active) return; if (nav && nav[k]) ctx.go(nav[k]); else ctx.toast('demo') } } }, ctx.T(k))))
+
+  root.BOSUI = { h, ic, art, tick, seg, reduced, topTabs, NS }
 })(window)

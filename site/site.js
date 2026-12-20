@@ -3,6 +3,7 @@
 const STRINGS = {
   en: {
     skip: 'Skip to content',
+    skip_demo: 'Skip to the demo',
     nav_label: 'Main menu',
     nav_intro: 'Introduction',
     nav_plans: 'Plans and prices',
@@ -74,6 +75,7 @@ const STRINGS = {
   },
   km: {
     skip: 'រំលងទៅមាតិកា',
+    skip_demo: 'រំលងទៅការសាកល្បង',
     nav_label: 'ម៉ឺនុយមេ',
     nav_intro: 'ការណែនាំ',
     nav_plans: 'កញ្ចប់ និងតម្លៃ',
@@ -760,9 +762,27 @@ if (typeof document !== 'undefined') {
     })
     currentId = null
     areaId = window.BOSDemo ? window.BOSDemo.current() : null
+    sizeRail()
     onScroll()
     paintRail()
     onScroll()
+  }
+
+  const sizeRail = () => {
+    const root = document.documentElement
+    const host = document.getElementById('rail')
+    if (!host) return
+    host.classList.add('measure')
+    host.style.width = 'max-content'
+    const w = Math.ceil(host.getBoundingClientRect().width)
+    host.style.width = ''
+    host.classList.remove('measure')
+    if (w > 0) root.style.setProperty('--rail-box', w + 'px')
+  }
+
+  const syncHead = () => {
+    const bar = document.querySelector('header.top')
+    if (bar && bar.offsetHeight) document.documentElement.style.setProperty('--head-h', bar.offsetHeight + 'px')
   }
 
   const initPill = () => {
@@ -840,7 +860,9 @@ if (typeof document !== 'undefined') {
     window.addEventListener('bos-ready', buildRail)
     window.addEventListener('bos-area', (e) => { areaId = e.detail.id; paintRail(); queueScroll() })
     window.addEventListener('scroll', queueScroll, { passive: true })
-    window.addEventListener('resize', queueScroll)
+    window.addEventListener('resize', () => { syncHead(); sizeRail(); queueScroll() })
+    syncHead()
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { syncHead(); sizeRail(); queueScroll() })
     fetch('plans.json')
       .then((r) => { if (!r.ok) throw new Error('plans'); return r.json() })
       .then((data) => { plansData = data; applyText(); renderPlans() })

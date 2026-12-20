@@ -12,8 +12,10 @@
     { id: 'reports', icon: 'cash', acts: ['range', 'overview', 'receipts', 'methods'] },
     { id: 'customers', icon: 'users', acts: ['search', 'open', 'add'] }
   ]
-  const NAV = [['dashboard', 'dash', null], ['pos', 'pos', 'till'], ['products', 'box', null], ['inventory', 'clip', 'count'], ['sales', 'cash', 'reports'], ['contacts', 'users', 'customers'], ['receipt_settings', 'receipt', 'receipts'], ['library', 'folder', null]]
-  const PHONE_TITLE = { till: 'pos', receipts: 'receipt', count: 'inventory', reports: 'reports', customers: 'contacts' }
+  const NAV = [['dashboard', 'dash', 'dashboard'], ['pos', 'pos', 'till'], ['products', 'box', 'products'], ['inventory', 'clip', 'count'], ['sales', 'cash', 'sales'], ['contacts', 'users', 'customers'], ['receipt_settings', 'receipt', 'receipts'], ['library', 'folder', null]]
+  const EXTRA = ['dashboard', 'products', 'sales']
+  const PHONE_TITLE = { till: 'pos', receipts: 'receipt', count: 'inventory', reports: 'reports', customers: 'contacts', dashboard: 'dashboard', products: 'products', sales: 'sales' }
+  const hereItem = (screen) => (screen === 'reports' ? 'sales' : screen)
   const DESIGN_W = 780
 
   const mount = document.getElementById('demo')
@@ -22,6 +24,7 @@
   const state = {
     lang: document.documentElement.lang === 'km' ? 'km' : 'en',
     area: 'till',
+    screen: 'till',
     device: window.matchMedia('(max-width: 767px)').matches ? 'phone' : 'computer',
     hints: false,
     till: { cart: [], customer: null, discount: { type: 'pct', value: '' }, phoneTab: 'products', search: '', custOpen: false },
@@ -29,6 +32,8 @@
     count: { tab: 'all', entries: {}, waiting: {}, q: '', pop: null },
     reports: { range: 'today', view: 'overview' },
     customers: { q: '', open: null },
+    dash: { range: 'week' },
+    products: { q: '' },
     shown: {},
     sales: [],
     added: []
@@ -43,6 +48,7 @@
   let hintEl = null
   let locked = 0
   let opener = null
+  let playing = false
 
   const lang = () => (document.documentElement.lang === 'km' ? 'km' : 'en')
   const raw = (key, l) => { const s = data.strings[key]; if (!s) throw new Error('demo string ' + key); return s[l || lang()] }
@@ -131,6 +137,23 @@
     anim.onfinish = () => { dot.remove(); if (current && current.bump) current.bump() }
   }
 
+  const headOffset = () => {
+    const bar = document.querySelector('header.top')
+    const pin = document.getElementById('here')
+    let off = bar ? bar.getBoundingClientRect().bottom : 0
+    if (pin && getComputedStyle(pin).position === 'sticky') off = Math.max(off, pin.getBoundingClientRect().bottom)
+    return Math.max(0, off)
+  }
+
+  const settleStage = () => {
+    if (!el.stageBox) return
+    const bar = el.stageBox.querySelector('.stage-bar')
+    const off = headOffset()
+    if (bar.getBoundingClientRect().top >= off - 2) return
+    const top = el.stageBox.getBoundingClientRect().top + window.scrollY - off - 8
+    window.scrollTo({ top: Math.max(0, top), behavior: reduced() ? 'auto' : 'smooth' })
+  }
+
   const complete = () => {
     const st = state.till
     if (!st.cart.length) { toast('add_first'); return }
@@ -150,6 +173,7 @@
     st.custOpen = false
     state.receipt.id = sale.receipt
     go('receipts', { keepPlay: true })
+    settleStage()
   }
 
   const addCustomer = (name, phone) => {
@@ -173,13 +197,13 @@
         h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('bell'), on: { click: () => toast('demo') } }, ic('bell')),
         h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('dark'), on: { click: () => toast('demo') } }, ic('moon')),
         h('button', { type: 'button', class: 'ibtn flat globe', 'aria-label': T('language'), on: { click: other } }, ic('globe'), h('b', null, lang() === 'km' ? 'KM' : 'EN'))),
-      h('ul', { class: 'side-list' }, NAV.map(([label, icon, area]) => h('li', null, h('button', { type: 'button', class: 'side-item', 'aria-current': area && area === state.area ? 'page' : null, data: { go: area }, on: { click: () => (area ? (area !== state.area ? go(area) : null) : toast('demo')) } }, ic(icon), h('span', null, T(label)))))),
+      h('ul', { class: 'side-list' }, NAV.map(([label, icon, area]) => h('li', null, h('button', { type: 'button', class: 'side-item', 'aria-current': area && area === hereItem(state.screen) ? 'page' : null, data: { go: area }, on: { click: () => { if (!area) toast('demo'); else if (area !== hereItem(state.screen)) { go(area); settleStage() } } } }, ic(icon), h('span', null, T(label)))))),
       h('div', { class: 'side-user' }, h('span', { class: 'avatar sm' }, 'D'), h('span', null, h('strong', null, data.cashier), h('small', null, T('admin')))))
   }
 
   const phoneHeader = () => h('header', { class: 'ph-top' },
-    h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('back'), on: { click: () => (state.area !== 'till' ? go('till') : toast('demo')) } }, ic('chevL')),
-    h('strong', { class: 'ph-title' }, T(PHONE_TITLE[state.area])),
+    h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('back'), on: { click: () => { if (state.screen !== 'till') { go('till'); settleStage() } else toast('demo') } } }, ic('chevL')),
+    h('strong', { class: 'ph-title' }, T(PHONE_TITLE[state.screen])),
     h('span', { class: 'grow' }),
     h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('bell'), on: { click: () => toast('demo') } }, ic('bell')),
     h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('dark'), on: { click: () => toast('demo') } }, ic('moon')),
@@ -208,7 +232,7 @@
     if (ctx.phone) app.append(phoneHeader(), body)
     else app.append(sidebar(ctx), body)
     el.holder.append(app)
-    current = screens[state.area](ctx, body)
+    current = screens[state.screen](ctx, body)
     fit()
     afterPaint()
   }
@@ -221,15 +245,17 @@
 
   const afterPaint = () => {
     const side = el.holder.querySelector('.app-side')
-    if (side) side.querySelectorAll('.side-item').forEach((b) => { if (b.dataset.go) b.setAttribute('aria-current', b.dataset.go === state.area ? 'page' : 'false'); else b.removeAttribute('aria-current') })
+    if (side) side.querySelectorAll('.side-item').forEach((b) => { if (b.dataset.go) b.setAttribute('aria-current', b.dataset.go === hereItem(state.screen) ? 'page' : 'false'); else b.removeAttribute('aria-current') })
     hideBubble()
     paintMarks()
   }
 
   const go = (area, opts) => {
     if (!opts || !opts.keepPlay) cancelPlay()
-    const same = area === state.area
-    state.area = area
+    const same = area === state.screen
+    const extra = EXTRA.includes(area)
+    if (!extra) state.area = area
+    state.screen = area
     paintAreas()
     if (same) { render(); return Promise.resolve() }
     el.holder.classList.add('leaving')
@@ -237,7 +263,7 @@
       window.setTimeout(() => {
         render()
         el.holder.classList.remove('leaving')
-        window.dispatchEvent(new CustomEvent('bos-area', { detail: { id: area } }))
+        if (!extra) window.dispatchEvent(new CustomEvent('bos-area', { detail: { id: area } }))
         resolve()
       }, reduced() ? 0 : 110)
     })
@@ -277,9 +303,14 @@
     el.marks.replaceChildren()
     if (!state.hints) return
     const sr = el.screen.getBoundingClientRect()
+    const placed = []
     el.screen.querySelectorAll('.app [data-hint]').forEach((t) => {
       const r = t.getBoundingClientRect()
       if (!r.width || !r.height || r.bottom < sr.top || r.top > sr.bottom || r.right < sr.left || r.left > sr.right) return
+      const mx = Math.min(r.right - sr.left - 10, sr.width - 24)
+      const my = Math.max(r.top - sr.top - 10, 2)
+      if (placed.some((p) => Math.abs(p[0] - mx) < 30 && Math.abs(p[1] - my) < 30)) return
+      placed.push([mx, my])
       const m = h('button', { type: 'button', class: 'hmark', 'aria-label': T(t.dataset.hint), on: { click: (e) => { e.stopPropagation(); if (hintEl === t) hideBubble(); else bubbleFor(t) } } }, '?')
       m.style.left = Math.min(r.right - sr.left - 10, sr.width - 24) + 'px'
       m.style.top = Math.max(r.top - sr.top - 10, 2) + 'px'
@@ -306,13 +337,14 @@
   }
 
   const cancelPlay = () => {
+    playing = false
     token += 1
     ringOff()
     el.areas.querySelectorAll('.act.playing').forEach((b) => b.classList.remove('playing'))
   }
 
   const ops = {
-    go: async (a) => { if (state.area !== a) { await go(a, { keepPlay: true }); await sleep(250) } },
+    go: async (a) => { if (state.screen !== a) { await go(a, { keepPlay: true }); await sleep(250) } },
     wait: (ms) => sleep(ms),
     find: async (sel) => {
       for (let i = 0; i < 6; i += 1) {
@@ -395,9 +427,10 @@
 
   const ensureStageVisible = () => {
     const r = el.stageBox.getBoundingClientRect()
-    const top = window.matchMedia('(min-width: 768px)').matches ? 76 : 56
-    if (r.top < top - 4 || r.bottom > window.innerHeight + 4) {
-      el.stageBox.scrollIntoView({ block: 'start', behavior: reduced() ? 'auto' : 'smooth' })
+    const off = headOffset()
+    if (r.top < off - 4 || r.bottom > window.innerHeight + 4) {
+      const top = r.top + window.scrollY - off - 8
+      window.scrollTo({ top: Math.max(0, top), behavior: reduced() ? 'auto' : 'smooth' })
       return sleep(reduced() ? 0 : 500)
     }
     return Promise.resolve()
@@ -406,15 +439,16 @@
   const play = async (area, act, button) => {
     cancelPlay()
     const mine = token
+    playing = true
     button.classList.add('playing')
     try {
-      if (state.area !== area) { await go(area, { keepPlay: true }); }
+      if (state.screen !== area) { await go(area, { keepPlay: true }) }
       await ensureStageVisible()
       await PLAYS[area + '_' + act]()
     } catch (e) {
       if (e && e.message !== 'cancel') console.warn(e.message)
     } finally {
-      if (mine === token) { ringOff(); button.classList.remove('playing') }
+      if (mine === token) { ringOff(); button.classList.remove('playing'); playing = false }
     }
   }
 
@@ -454,7 +488,7 @@
       const s = el.areas.querySelector('.area[data-area="' + area + '"]')
       if (s) s.scrollIntoView({ block: 'center', behavior: reduced() ? 'auto' : 'smooth' })
     }
-    if (area !== state.area) return go(area)
+    if (area !== state.screen) return go(area)
     return Promise.resolve()
   }
 
@@ -482,7 +516,7 @@
     el.screen.addEventListener('focusout', () => hideBubble())
     el.screen.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideBubble() })
     el.screen.addEventListener('pointerdown', () => { cancelPlay(); if (state.hints) hideBubble() }, true)
-    el.screen.addEventListener('keydown', () => cancelPlay(), true)
+    ;['wheel', 'touchstart', 'touchmove', 'pointerdown', 'keydown', 'mousedown'].forEach((ev) => document.addEventListener(ev, (e) => { if (e.isTrusted && token > 0 && playing) cancelPlay() }, { capture: true, passive: true }))
     el.screen.addEventListener('scroll', () => { hideBubble(); paintMarks() }, true)
     window.addEventListener('resize', () => { fit(); paintMarks() })
     if ('ResizeObserver' in window) new ResizeObserver(() => { fit(); paintMarks() }).observe(el.device)
@@ -512,7 +546,8 @@
   const init = () => {
     sprite()
     today = core.ymdOf(core.phnomPenh(Date.now()))
-    state.sales = core.buildSales(data, today)
+    const now = core.phnomPenh(Date.now())
+    state.sales = core.buildSales(data, today, now.getUTCHours() * 3600 + now.getUTCMinutes() * 60 + now.getUTCSeconds())
     state.receipt.id = state.sales.filter((s) => s.ago === 0).sort((a, b) => (a.time < b.time ? -1 : 1))[0].receipt
     el.chips = h('div', { class: 'chips', role: 'group', 'aria-label': T('areas_label') })
     el.areas = h('div', { class: 'areas', role: 'group', 'aria-label': T('areas_label') })

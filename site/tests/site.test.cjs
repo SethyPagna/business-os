@@ -161,7 +161,7 @@ check('strings: every key used exists in English and Khmer', [...new Set(missing
 const unusedProblems = [...new Set(enKeys.concat(kmKeys))].filter((k) => !used.has(k)).map((k) => 'unused ' + k)
 check('strings: no key is unused', unusedProblems)
 
-const demoFiles = ['demo.js', 'demo-sell.js', 'demo-manage.js', 'demo-ui.js', 'demo-core.js']
+const demoFiles = ['demo.js', 'demo-sell.js', 'demo-manage.js', 'demo-views.js', 'demo-ui.js', 'demo-core.js']
 const demoSrc = demoFiles.map((f) => read(path.join(SITE, f))).join('\n')
 const demoKeys = new Set()
 for (const m of demoSrc.matchAll(/\b(?:T|raw|ctx\.raw|ctx\.T|toast)\(\s*'([a-z0-9_]+)'/g)) demoKeys.add(m[1])
@@ -220,6 +220,17 @@ if (core.riel(125) !== '5,000' + '\u17DB') sumProblems.push('riel rate')
 if (core.usd(1945) !== '$19.45') sumProblems.push('usd format')
 const firstSale = built.filter((s) => s.ago === 0).sort((a, b) => (a.time < b.time ? -1 : 1))[0]
 if (!firstSale || firstSale.total !== 1945) sumProblems.push('the first sale of the day should be $19.45')
+const clockProblems = []
+;[1, 59, 600, 3600, 9 * 3600, 23 * 3600 + 3000, 86399].forEach((sec) => {
+  const live = core.buildSales(demoData, fixedToday, sec)
+  const todays = live.filter((s) => s.ago === 0)
+  const secs = todays.map((s) => Number(s.time.slice(0, 2)) * 3600 + Number(s.time.slice(3, 5)) * 60 + Number(s.time.slice(6, 8)))
+  if (secs.some((n) => n > sec)) clockProblems.push('a sample sale is after the clock at second ' + sec)
+  if (live.filter((s) => s.ago > 0).some((s, i) => s.time !== built.filter((b) => b.ago > 0)[i].time)) clockProblems.push('earlier days must keep their times')
+  if (core.report(live, 'today', fixedToday).revenue !== core.report(built, 'today', fixedToday).revenue) clockProblems.push('moving the times changed the sums at second ' + sec)
+  if (sec > 600 && new Set(todays.map((s) => s.receipt)).size !== todays.length) clockProblems.push('duplicate receipt numbers at second ' + sec)
+})
+check('demo times follow the visitor clock and are never in the future', clockProblems)
 check('demo data adds up: every sale total, and revenue = receipts = chart = payment methods for each range', sumProblems)
 
 const markupProblems = []
@@ -423,7 +434,20 @@ htmlFiles.forEach((f) => {
 const imgFiles = allFiles.filter((f) => /^img\//.test(rel(f)))
 imgFiles.forEach((f) => { if (/expense/i.test(rel(f))) pageProblems.push('expenses picture ' + rel(f)) })
 const scriptOrder = Array.from(indexHtmlText.matchAll(/<script src="([^"]+)" defer>/g)).map((m) => m[1]).join(',')
-if (scriptOrder !== 'site.js,demo-core.js,demo-ui.js,demo-sell.js,demo-manage.js,demo.js') pageProblems.push('script order is ' + scriptOrder)
+if (scriptOrder !== 'site.js,demo-core.js,demo-ui.js,demo-sell.js,demo-manage.js,demo-views.js,demo.js') pageProblems.push('script order is ' + scriptOrder)
+const navProblems = []
+if (!/class="skip" href="#main"[^>]*>[^<]*<\/a>\s*<a class="skip" href="#try" data-i18n="skip_demo"/.test(indexHtmlText)) navProblems.push('index.html needs the demo skip link right after the content skip link')
+const demoJs = read(path.join(SITE, 'demo.js'))
+const navRow = demoJs.match(/const NAV = \[(.*)\]\n/)
+if (!navRow) navProblems.push('NAV row not found')
+else {
+  const items = Array.from(navRow[1].matchAll(/\['([a-z_]+)', '([a-z]+)', (null|'[a-z]+')\]/g))
+  if (items.length !== 8) navProblems.push('the demo sidebar should have 8 items')
+  const screensDefined = ['till', 'receipts', 'count', 'reports', 'customers', 'dashboard', 'products', 'sales']
+  items.forEach((m) => { if (m[3] !== 'null' && !screensDefined.includes(m[3].replace(/'/g, ''))) navProblems.push('sidebar item ' + m[1] + ' opens an unknown screen') })
+  if (items.filter((m) => m[3] === 'null').length !== 1) navProblems.push('only Library may answer with the toast')
+}
+check('demo sidebar and skip link: every item opens a screen, Library toasts, the demo skip link is second', navProblems)
 check('pages: one h1, alt text, sizes, language buttons, landmarks, scripts load in order', pageProblems)
 
 if (failed) {

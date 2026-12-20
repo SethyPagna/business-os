@@ -42,9 +42,24 @@
     return { gross, off, total: gross - off }
   }
 
-  const buildSales = (data, today) => data.sales.map((s, i) => {
+  const spread = (data, nowSec) => {
+    const first = data.sales.filter((s) => s.ago === 0)
+    const mins = first.map((s) => Number(s.time.slice(0, 2)) * 60 + Number(s.time.slice(3, 5)))
+    const lo = Math.min.apply(null, mins)
+    const hi = Math.max.apply(null, mins)
+    const from = Math.max(1, Math.floor(nowSec * 0.12))
+    const to = Math.max(from, Math.floor(nowSec * 0.94))
+    return (s) => {
+      const m = Number(s.time.slice(0, 2)) * 60 + Number(s.time.slice(3, 5))
+      const at = Math.min(nowSec, from + Math.floor((m - lo) / Math.max(1, hi - lo) * (to - from)))
+      return pad(Math.floor(at / 3600)) + ':' + pad(Math.floor(at % 3600 / 60)) + ':' + pad(at % 60)
+    }
+  }
+
+  const buildSales = (data, today, nowSec) => data.sales.map((s, i) => {
     const ymd = addDays(today, -s.ago)
-    const time = s.time + ':' + pad(7 + ((i * 11) % 50))
+    const live = nowSec != null && s.ago === 0
+    const time = live ? (spread(data, nowSec))(s) : s.time + ':' + pad(7 + ((i * 11) % 50))
     const totals = saleTotals({ lines: s.lines, disc: s.disc }, data.products)
     return Object.assign({}, s, { ymd, time, receipt: stamp(ymd, time), gross: totals.gross, off: totals.off, total: totals.total, own: false })
   })

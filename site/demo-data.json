@@ -2162,6 +2162,31 @@
    "km": "អ្វីដែលអ្នកអាចធ្វើបាន",
    "src": "site"
   },
+  "top_products": {
+   "en": "Top Products",
+   "km": "ទំនិញលក់ដាច់",
+   "src": "app:top_products"
+  },
+  "top_customers": {
+   "en": "Top Customers",
+   "km": "អតិថិជនកំពូល",
+   "src": "app:top_customers"
+  },
+  "revenue_flow": {
+   "en": "Revenue Flow",
+   "km": "លំហូរចំណូល",
+   "src": "app:revenue_flow"
+  },
+  "price": {
+   "en": "Price",
+   "km": "តម្លៃ",
+   "src": "app:price"
+  },
+  "recent_sales": {
+   "en": "Recent sales",
+   "km": "ការលក់ថ្មីៗ",
+   "src": "own"
+  },
   "from_pro": {
    "en": "From Pro",
    "km": "ចាប់ពីកញ្ចប់ Pro",
@@ -2360,7 +2385,7 @@
   "h_cnt": {
    "en": "Nothing is sent until you press Submit",
    "km": "គ្មានអ្វីត្រូវផ្ញើទេ រហូតដល់អ្នកចុច «ដាក់ស្នើ»",
-   "src": "tour:count-counting"
+   "src": "own (idea from tour:count-counting)"
   },
   "h_status": {
    "en": "Tap to mark Matches stock",

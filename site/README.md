@@ -4,7 +4,7 @@ Three static pages that describe the product to shop owners, in English and Khme
 There is no build step, no framework and no network request except reading local `.json` files from the same folder.
 
 - `plans.json` is the single source for the product name, tagline, contact, plans, prices, the feature table, the shops list and the about slot. Page wording is in `site.js` (`STRINGS`).
-- The demo is `demo.js` (stage, play engine, hints), `demo-core.js` (money and report maths), `demo-ui.js` (small helpers), `demo-sell.js` (till, receipts), `demo-manage.js` (count, reports, customers), `demo.css` and `demo-data.json` (sample products, customers, sales and every demo label with its source). It shows made-up data only and saves nothing.
+- The demo is `demo.js` (stage, play engine, hints), `demo-core.js` (money and report maths), `demo-ui.js` (small helpers), `demo-sell.js` (till, receipts), `demo-manage.js` (count, reports, customers), `demo-views.js` (dashboard, products, sales lists), `demo.css` and `demo-data.json` (sample products, customers, sales and every demo label with its source). It shows made-up data only and saves nothing.
 - To set a price: edit `price_month`, `price_year` or `setup_fee` of a plan in `plans.json` (a positive number, in `currency`). While all are `null` the page shows "Ask for price".
 - To show contact buttons: fill `contact.telegram` (a full link), `contact.phone` or `contact.email`. While all are `null` the contact section stays hidden.
 - To list a shop that runs on the system: add `{ "name": {en, km}, "what": {en, km}, "url": "https://...", "picture": null }` to `shops` (a picture is a file name in `img/`). While the list is empty the section and its entry in the side rail do not appear. The link opens in a new tab.

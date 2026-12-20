@@ -1,11 +1,10 @@
 'use strict'
 
 ;(function (root) {
-  const { h, ic, art, tick } = root.BOSUI
+  const { h, ic, art, tick, topTabs } = root.BOSUI
   const core = root.BOSCore
   const screens = root.BOSScreens || (root.BOSScreens = {})
 
-  const topTabs = (ctx, keys, active) => h('div', { class: 'top-tabs', role: 'group' }, keys.map((k) => h('button', { type: 'button', 'aria-pressed': String(k === active), on: { click: () => { if (k !== active) ctx.toast('demo') } } }, ctx.T(k))))
 
   const count = (ctx, host) => {
     const { S, T, data } = ctx
@@ -165,14 +164,7 @@
       return h('tr', { class: cls + (strong ? ' strong' : ''), data: { row: key } }, h('th', { scope: 'row' }, sign ? h('i', null, sign) : null, T('rpt_' + key)), h('td', null, v))
     }
 
-    const chart = (r) => {
-      const max = Math.max(1, ...r.series.map((s) => s.cents))
-      const bars = h('div', { class: 'bars', role: 'img', 'aria-label': T('revenue') + ' ' + core.usd(r.revenue) }, r.series.map((s, i) => h('span', { class: 'cbar', title: s.label + ': ' + core.usd(s.cents) }, h('i', { style: 'height:0%', data: { h: Math.round(s.cents / max * 100) } }), h('b', null, r.series.length <= 14 || i % 5 === 0 ? s.label : ''))))
-      window.requestAnimationFrame(() => window.requestAnimationFrame(() => bars.querySelectorAll('i').forEach((i) => { i.style.height = i.dataset.h + '%' })))
-      return h('div', { class: 'chart' }, h('div', { class: 'chart-head' }, h('span', null, T('revenue')), h('strong', { class: 'chart-total' }, core.usd(r.revenue))), bars)
-    }
-
-    const overview = (r) => h('div', { class: 'ov' }, chart(r), h('table', { class: 'rt' }, h('tbody', null,
+    const overview = (r) => h('div', { class: 'ov' }, h('table', { class: 'rt' }, h('tbody', null,
       amt('', 'total_sales', r.totalSales, '+'), amt('', 'item_discounts', r.itemDisc, '\u2212'), amt('', 'store_discounts', r.storeDisc, '\u2212'), amt('', 'membership_discounts', r.memberDisc, '\u2212'),
       amt('', 'net_sales', r.net, '', true), amt('', 'refunds', r.refunds, '\u2212'), amt('', 'revenue', r.revenue, '', true),
       h('tr', { class: 'strong', data: { row: 'collected_total' } }, h('th', { scope: 'row', 'tabindex': '0', data: { hint: 'h_collected' } }, T('collected_total')), h('td', null, (() => { const v = h('span', { class: 'amt' }); tick(v, r.collected, core.usd, shown['ov-collected']); shown['ov-collected'] = r.collected; return v })())))))
@@ -207,7 +199,7 @@
       h('div', { class: 'rhead' }, title, h('button', { type: 'button', class: 'ibtn', 'aria-label': T('filters'), on: { click: () => ctx.toast('demo') } }, ic('filter')), showBtn, h('button', { type: 'button', class: 'ibtn', 'aria-label': T('more_actions'), on: { click: () => ctx.toast('demo') } }, ic('dots'))),
       body)
     const rootEl = h('div', { class: 'rp ' + (phone ? 'r-phone' : 'r-desk') },
-      phone ? null : topTabs(ctx, ['sales', 'returns', 'expenses', 'reports'], 'reports'),
+      phone ? null : topTabs(ctx, ['sales', 'returns', 'expenses', 'reports'], 'reports', { sales: 'sales' }),
       h('div', { class: 'rrange' }, rangeText, chips),
       h('div', { class: 'vchips', role: 'group', 'aria-label': T('reports') }, viewBtns.map((v) => v.b)),
       card)
