@@ -2,8 +2,8 @@
   "product": {
     "name": "Business OS",
     "tagline": {
-      "en": "One system for your shop: till, stock, sales and a website.",
-      "km": "ប្រព័ន្ធតែមួយសម្រាប់ហាងរបស់អ្នក៖ POS ស្តុក ការលក់ និងគេហទំព័រ។"
+      "en": "One system for your shop: till, stock, sales and reports.",
+      "km": "ប្រព័ន្ធតែមួយសម្រាប់ហាងរបស់អ្នក៖ POS ស្តុក ការលក់ និងរបាយការណ៍។"
     }
   },
   "contact": {
@@ -21,8 +21,8 @@
       "price_year": null,
       "setup_fee": null,
       "summary": {
-        "en": "Till, stock, shifts, reports and a public website.",
-        "km": "POS ស្តុក វេន របាយការណ៍ និងគេហទំព័រសាធារណៈ។"
+        "en": "Till, stock, shifts and reports.",
+        "km": "POS ស្តុក វេន និងរបាយការណ៍។"
       }
     },
     {
@@ -32,8 +32,8 @@
       "price_year": null,
       "setup_fee": null,
       "summary": {
-        "en": "Adds Telegram, stock counts, imports and nightly backup.",
-        "km": "បន្ថែម Telegram ការរាប់ស្តុក ការនាំចូល និងការបម្រុងទុករាល់យប់។"
+        "en": "Adds the public website, Telegram, stock counts, imports and nightly backup.",
+        "km": "បន្ថែមគេហទំព័រសាធារណៈ Telegram ការរាប់ស្តុក ការនាំចូល និងការបម្រុងទុករាល់យប់។"
       }
     },
     {
@@ -152,7 +152,7 @@
         "en": "Public website to browse: products, prices, search, filters",
         "km": "គេហទំព័រសាធារណៈ៖ មើលផលិតផល តម្លៃ ស្វែងរក និងតម្រង"
       },
-      "from": "basic",
+      "from": "pro",
       "status": "built",
       "note": null
     },
@@ -162,7 +162,7 @@
         "en": "Website editor: text, pictures, posts, contact details",
         "km": "កម្មវិធីកែសម្រួលគេហទំព័រ៖ អត្ថបទ រូបភាព ការប្រកាស និងព័ត៌មានទំនាក់ទំនង"
       },
-      "from": "basic",
+      "from": "pro",
       "status": "built",
       "note": null
     },
@@ -370,5 +370,155 @@
       "note": null
     }
   ],
-  "km_images": []
+  "limits": [],
+  "pictures": [
+    { "name": "till-desktop-en", "file": "img/till-desktop-en.png", "width": 1366, "height": 800 },
+    { "name": "till-phone-en", "file": "img/till-phone-en.png", "width": 390, "height": 844 },
+    { "name": "count-desktop-en", "file": "img/count-desktop-en.png", "width": 1366, "height": 800 },
+    { "name": "reports-desktop-en", "file": "img/reports-desktop-en.png", "width": 1366, "height": 800 }
+  ],
+  "showcase": [
+    {
+      "key": "till",
+      "views": {
+        "desktop": [
+          {
+            "x": 59, "y": 4,
+            "title": { "en": "Search or scan", "km": "ស្វែងរក ឬស្កេន" },
+            "text": { "en": "Type a name, or scan a barcode with the camera or a scanner.", "km": "វាយឈ្មោះផលិតផល ឬស្កេនបាកូដដោយកាមេរ៉ា ឬម៉ាស៊ីនស្កេន។" }
+          },
+          {
+            "x": 22.3, "y": 43.3,
+            "title": { "en": "Stock left on every tile", "km": "ស្តុកនៅលើរាល់ផលិតផល" },
+            "text": { "en": "Each product shows its price and how many are left.", "km": "ផលិតផលនីមួយៗបង្ហាញតម្លៃ និងចំនួនដែលនៅសល់។" }
+          },
+          {
+            "x": 96, "y": 28.9,
+            "title": { "en": "Discount on a line or the whole sale", "km": "បញ្ចុះតម្លៃលើមួយជួរ ឬទាំងការលក់" },
+            "text": { "en": "Take off a percent or a dollar amount from one line, or from the whole order.", "km": "បញ្ចុះជាភាគរយ ឬជាដុល្លារ លើទំនិញមួយជួរ ឬលើការបញ្ជាទិញទាំងមូល។" }
+          },
+          {
+            "x": 79, "y": 77.5,
+            "title": { "en": "Dollars and riel together", "km": "ដុល្លារ និងរៀលជាមួយគ្នា" },
+            "text": { "en": "The total shows in dollars and in riel, next to the products.", "km": "ចំនួនសរុបបង្ហាញជាដុល្លារ និងជារៀល នៅក្បែរផលិតផល។" }
+          },
+          {
+            "x": 87.1, "y": 82.5,
+            "title": { "en": "More than one way to pay", "km": "វិធីទូទាត់ច្រើនបាន" },
+            "text": { "en": "Add as many payment rows as you need, each with a method and an amount.", "km": "បន្ថែមជួរទូទាត់បានច្រើន ដោយមានវិធី និងចំនួនទឹកប្រាក់ក្នុងមួយជួរ។" }
+          }
+        ],
+        "phone": [
+          {
+            "x": 61.5, "y": 10.1,
+            "title": { "en": "Products and Cart, one tap apart", "km": "ផលិតផល និងកន្ត្រក ក្នុងមួយប៉ះ" },
+            "text": { "en": "Switch between the product list and the cart with two tabs.", "km": "ប្តូររវាងបញ្ជីផលិតផល និងកន្ត្រក ដោយប៉ះផ្ទាំងពីរ។" }
+          },
+          {
+            "x": 45, "y": 44.6,
+            "title": { "en": "Dollars and riel on each line", "km": "ដុល្លារ និងរៀលនៅរាល់ជួរ" },
+            "text": { "en": "Each line shows its price in dollars and in riel.", "km": "ជួរនីមួយៗបង្ហាញតម្លៃជាដុល្លារ និងជារៀល។" }
+          },
+          {
+            "x": 30.8, "y": 64,
+            "title": { "en": "Discount in percent or dollars", "km": "បញ្ចុះតម្លៃជាភាគរយ ឬដុល្លារ" },
+            "text": { "en": "Choose percent or dollars, then type the amount.", "km": "ជ្រើសភាគរយ ឬដុល្លារ រួចវាយចំនួន។" }
+          },
+          {
+            "x": 60.3, "y": 86.8,
+            "title": { "en": "More than one way to pay", "km": "វិធីទូទាត់ច្រើនបាន" },
+            "text": { "en": "Add as many payment rows as you need, each with a method and an amount.", "km": "បន្ថែមជួរទូទាត់បានច្រើន ដោយមានវិធី និងចំនួនទឹកប្រាក់ក្នុងមួយជួរ។" }
+          },
+          {
+            "x": 8, "y": 96.1,
+            "title": { "en": "The same till as on a computer", "km": "POS ដូចគ្នានឹងលើកុំព្យូទ័រ" },
+            "text": { "en": "The cart, the total and Complete Sale are on one screen.", "km": "កន្ត្រក ចំនួនសរុប និងប៊ូតុងបញ្ចប់ការលក់ នៅលើអេក្រង់តែមួយ។" }
+          }
+        ]
+      }
+    },
+    {
+      "key": "count",
+      "views": {
+        "desktop": [
+          {
+            "x": 38, "y": 11.3,
+            "title": { "en": "Search or scan", "km": "ស្វែងរក ឬស្កេន" },
+            "text": { "en": "Find a product by name or code, or scan its barcode.", "km": "ស្វែងរកផលិតផលតាមឈ្មោះ ឬកូដ ឬស្កេនបាកូដរបស់វា។" }
+          },
+          {
+            "x": 80.5, "y": 28.8,
+            "title": { "en": "Stock now, beside your count", "km": "ស្តុកបច្ចុប្បន្នក្បែរចំនួនរាប់" },
+            "text": { "en": "The stock figure sits next to the box where you type.", "km": "ចំនួនស្តុកនៅជិតប្រអប់ដែលអ្នកវាយចំនួនរាប់។" }
+          },
+          {
+            "x": 91.5, "y": 35.9,
+            "title": { "en": "Type what you counted", "km": "វាយចំនួនដែលអ្នករាប់" },
+            "text": { "en": "Enter moves to the next line. A note box appears when the count differs.", "km": "ចុច Enter ដើម្បីទៅជួរបន្ទាប់។ ប្រអប់កំណត់ចំណាំលេចឡើង ពេលចំនួនខុសពីស្តុក។" }
+          },
+          {
+            "x": 94.4, "y": 50.1,
+            "title": { "en": "Tick a line when it is done", "km": "ធីកជួរនៅពេលរួច" },
+            "text": { "en": "Tick a line when you have counted it.", "km": "ធីកជួរមួយ នៅពេលអ្នករាប់រួច។" }
+          },
+          {
+            "x": 97.6, "y": 64.4,
+            "title": { "en": "Report a difference", "km": "រាយការណ៍ចំនួនដែលខុស" },
+            "text": { "en": "Use the exclamation mark on a line to report a difference.", "km": "ប៉ះសញ្ញាឧទាននៅជួរមួយ ដើម្បីរាយការណ៍ចំនួនដែលខុស។" }
+          }
+        ]
+      }
+    },
+    {
+      "key": "reports",
+      "views": {
+        "desktop": [
+          {
+            "x": 21.5, "y": 19.3,
+            "title": { "en": "A period in one tap", "km": "មួយរយៈពេល ក្នុងមួយប៉ះ" },
+            "text": { "en": "Pick today, yesterday, the last 7 or 30 days, or a month.", "km": "ជ្រើសថ្ងៃនេះ ម្សិលមិញ ៧ ថ្ងៃចុងក្រោយ ៣០ ថ្ងៃចុងក្រោយ ឬមួយខែ។" }
+          },
+          {
+            "x": 40.1, "y": 12.8,
+            "title": { "en": "Your own dates and times", "km": "កាលបរិច្ឆេទ និងម៉ោងរបស់អ្នក" },
+            "text": { "en": "Set the start and the end, with the time of day.", "km": "កំណត់ពេលចាប់ផ្តើម និងបញ្ចប់ ព្រមទាំងម៉ោង។" }
+          },
+          {
+            "x": 51.2, "y": 32.1,
+            "title": { "en": "Many views of your sales", "km": "ទិដ្ឋភាពជាច្រើននៃការលក់" },
+            "text": { "en": "Change the view: overview, each receipt, products, customers, cashiers, payment methods and more.", "km": "ប្តូរទិដ្ឋភាព៖ ទិដ្ឋភាពទូទៅ តាមវិក្កយបត្រ ផលិតផល អតិថិជន អ្នកគិតប្រាក់ វិធីទូទាត់ និងផ្សេងទៀត។" }
+          },
+          {
+            "x": 84, "y": 32.1,
+            "title": { "en": "Narrow what you see", "km": "កំណត់អ្វីដែលអ្នកចង់មើល" },
+            "text": { "en": "Narrow the figures by branch, status or payment method.", "km": "កំណត់តួលេខតាមសាខា ស្ថានភាព ឬវិធីទូទាត់។" }
+          },
+          {
+            "x": 62.2, "y": 94.4,
+            "title": { "en": "How the profit is worked out", "km": "ប្រាក់ចំណេញគណនាយ៉ាងដូចម្តេច" },
+            "text": { "en": "Sales, discounts, revenue and cost come before the total profit, line by line.", "km": "ការលក់ ការបញ្ចុះតម្លៃ ចំណូល និងថ្លៃដើម មកមុនចំណេញសរុប ម្តងមួយជួរ។" }
+          }
+        ]
+      }
+    }
+  ],
+  "receipts": {
+    "points": [
+      {
+        "x": 50, "y": 8,
+        "title": { "en": "English, Khmer or both", "km": "អង់គ្លេស ខ្មែរ ឬទាំងពីរ" },
+        "text": { "en": "Switch the receipt language on the screen where it opens.", "km": "ប្តូរភាសាវិក្កយបត្រ នៅលើអេក្រង់ដែលវាបើក។" }
+      },
+      {
+        "x": 50, "y": 45,
+        "title": { "en": "You choose what prints", "km": "អ្នកជ្រើសអ្វីដែលត្រូវបោះពុម្ព" },
+        "text": { "en": "Show or hide lines such as customer, discount and tax, and set their order.", "km": "បង្ហាញ ឬលាក់ជួរដូចជា អតិថិជន បញ្ចុះតម្លៃ និងពន្ធ ហើយកំណត់លំដាប់របស់វា។" }
+      },
+      {
+        "x": 50, "y": 80,
+        "title": { "en": "Dollars and riel", "km": "ដុល្លារ និងរៀល" },
+        "text": { "en": "The total can also print in riel.", "km": "ចំនួនសរុបអាចបោះពុម្ពជារៀលផងដែរ។" }
+      }
+    ]
+  }
 }

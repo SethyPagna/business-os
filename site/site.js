@@ -27,6 +27,29 @@ const STRINGS = {
     h_see: 'See it on screen',
     shots_note: 'The pictures show sample data.',
     shots_en_screens: 'The screens are in English.',
+    shots_hint: 'Select a number on a picture to read about that detail.',
+    points_label: 'Details in this picture',
+    view_label: 'Show on',
+    view_desktop: 'Computer',
+    view_phone: 'Phone',
+    alt_dash: 'The dashboard on a computer, with sales figures.',
+
+    g_do: 'What it does',
+    g_screens: 'Screens',
+    g_receipts: 'Receipts',
+    g_start: 'Getting started',
+    guide_label: 'On this page',
+
+    h_receipts: 'Receipts in English and Khmer',
+    rc_lead: 'Print or save the receipt in English, Khmer or both.',
+    rc_size: 'Receipt size',
+    rc_full: 'Full',
+    rc_compact: 'Compact',
+    rc_en: 'English',
+    rc_km: 'Khmer',
+    rc_alt: 'Receipt ({mode}) in {lang}.',
+    rc_alt_both: 'A receipt shown in English and in Khmer.',
+    limits_h: 'Limits',
     sh1_d: 'Add items, then complete the sale.',
     sh2_t: 'Counting stock',
     sh2_d: 'Tick each line and report any difference.',
@@ -106,6 +129,29 @@ const STRINGS = {
     h_see: 'រូបភាពពីប្រព័ន្ធ',
     shots_note: 'រូបភាពប្រើទិន្នន័យគំរូ។',
     shots_en_screens: 'អេក្រង់ជាភាសាអង់គ្លេស។',
+    shots_hint: 'ជ្រើសលេខលើរូបភាព ដើម្បីអានអំពីព័ត៌មានលម្អិតនោះ។',
+    points_label: 'ព័ត៌មានលម្អិតក្នុងរូបភាពនេះ',
+    view_label: 'មើលលើ',
+    view_desktop: 'កុំព្យូទ័រ',
+    view_phone: 'ទូរស័ព្ទ',
+    alt_dash: 'ផ្ទាំងគ្រប់គ្រងលើកុំព្យូទ័រ បង្ហាញតួលេខលក់។',
+
+    g_do: 'មុខងារ',
+    g_screens: 'រូបភាព',
+    g_receipts: 'វិក្កយបត្រ',
+    g_start: 'ចាប់ផ្តើម',
+    guide_label: 'នៅលើទំព័រនេះ',
+
+    h_receipts: 'វិក្កយបត្រជាភាសាអង់គ្លេស និងខ្មែរ',
+    rc_lead: 'បោះពុម្ព ឬរក្សាទុកវិក្កយបត្រជាភាសាអង់គ្លេស ខ្មែរ ឬទាំងពីរ។',
+    rc_size: 'ទំហំវិក្កយបត្រ',
+    rc_full: 'ពេញលេញ',
+    rc_compact: 'តូច',
+    rc_en: 'ភាសាអង់គ្លេស',
+    rc_km: 'ខ្មែរ',
+    rc_alt: 'វិក្កយបត្រ ({mode}) ជាភាសា{lang}។',
+    rc_alt_both: 'វិក្កយបត្រដែលបង្ហាញជាភាសាអង់គ្លេស និងភាសាខ្មែរ។',
+    limits_h: 'ដែនកំណត់',
     sh1_d: 'ដាក់ទំនិញចូលកន្ត្រក រួចបញ្ចប់ការលក់។',
     sh2_t: 'រាប់ស្តុក',
     sh2_d: 'ធីកជួរនីមួយៗ ហើយកត់ចំនួនណាដែលខុស។',
@@ -266,6 +312,14 @@ if (typeof document !== 'undefined') {
 
   const comingTag = () => el('span', 'tag', t('coming'))
 
+  const limitsList = () => (plansData.limits || [])
+
+  const limitValue = (limit, planKey) => {
+    const v = limit.values[planKey]
+    if (v == null) return '\u2013'
+    return typeof v === 'object' ? pick(v) : String(v)
+  }
+
   const receipt = (plan, withList) => {
     const wrap = el('li', 'receipt')
     const paper = el('div', 'receipt-paper')
@@ -305,6 +359,17 @@ if (typeof document !== 'undefined') {
         })
         paper.appendChild(soon)
       }
+    }
+    if (withList && limitsList().length) {
+      const sizes = el('ul', 'receipt-lines receipt-limits')
+      sizes.appendChild(el('li', 'receipt-lead', t('limits_h')))
+      limitsList().forEach((limit) => {
+        const li = el('li', 'receipt-line')
+        li.appendChild(el('span', 'receipt-label', pick(limit.label)))
+        li.appendChild(el('strong', 'receipt-value', limitValue(limit, plan.key)))
+        sizes.appendChild(li)
+      })
+      paper.appendChild(sizes)
     }
     paper.appendChild(priceBlock(plan))
     wrap.appendChild(paper)
@@ -351,7 +416,7 @@ if (typeof document !== 'undefined') {
   }
 
   const renderTable = () => {
-    const host = document.getElementById('compare')
+    const host = document.getElementById('compare-table')
     if (!host) return
     host.replaceChildren()
     host.appendChild(el('caption', 'sr-only', t('p_caption')))
@@ -367,6 +432,26 @@ if (typeof document !== 'undefined') {
     const thead = el('thead')
     thead.appendChild(head)
     host.appendChild(thead)
+
+    if (limitsList().length) {
+      const tbody = el('tbody')
+      const label = el('tr', 'group')
+      const gh = el('th', null, t('limits_h'))
+      gh.scope = 'rowgroup'
+      gh.colSpan = plansData.plans.length + 1
+      label.appendChild(gh)
+      tbody.appendChild(label)
+      limitsList().forEach((limit) => {
+        const row = el('tr')
+        const th = el('th', 'col-feature')
+        th.scope = 'row'
+        th.appendChild(el('span', 'feature-name', pick(limit.label)))
+        row.appendChild(th)
+        plansData.plans.forEach((p) => row.appendChild(el('td', 'cell cell-limit', limitValue(limit, p.key))))
+        tbody.appendChild(row)
+      })
+      host.appendChild(tbody)
+    }
 
     const features = visibleFeatures()
     plansData.plans.forEach((plan, start) => {
@@ -437,19 +522,297 @@ if (typeof document !== 'undefined') {
     })
   }
 
-  const renderImages = () => {
-    const available = plansData ? (plansData.km_images || []) : []
-    let missing = false
-    document.querySelectorAll('img[data-src-km]').forEach((img) => {
-      const en = img.getAttribute('data-src-en') || img.getAttribute('src')
-      img.setAttribute('data-src-en', en)
-      const km = img.getAttribute('data-src-km')
-      const useKm = lang === 'km' && available.indexOf(km) !== -1
-      if (lang === 'km' && !useKm) missing = true
-      const next = useKm ? km : en
-      if (img.getAttribute('src') !== next) img.setAttribute('src', next)
+  let fellBack = false
+  const viewState = {}
+  let receiptMode = null
+
+  const pictures = () => (plansData && plansData.pictures) || []
+
+  const findPic = (key, wanted) => {
+    const list = pictures()
+    return list.find((p) => p.name === key + '-' + wanted) || list.find((p) => p.name === key + '-en') || null
+  }
+
+  const noteFallback = (pic) => { if (lang === 'km' && /-en$/.test(pic.name)) fellBack = true }
+
+  const SHOW_META = {
+    till: { title: () => t('c1_t'), text: () => t('sh1_d'), plan: null, alt: { desktop: () => t('alt1'), phone: () => t('alt2') } },
+    count: { title: () => t('sh2_t'), text: () => t('sh2_d'), plan: 'Pro', alt: { desktop: () => t('alt3') } },
+    reports: { title: () => t('sh3_t'), text: () => t('sh3_d'), plan: null, alt: { desktop: () => t('alt4') } }
+  }
+
+  const HERO = {
+    'hero-main': [['dashboard-desktop', () => t('alt_dash')], ['till-desktop', () => t('alt1')]],
+    'hero-phone': [['till-phone', () => t('alt2')]]
+  }
+
+  const renderHero = () => {
+    document.querySelectorAll('img[data-pic]').forEach((img) => {
+      const options = HERO[img.getAttribute('data-pic')] || []
+      for (let i = 0; i < options.length; i += 1) {
+        const pic = findPic(options[i][0], lang)
+        if (!pic) continue
+        noteFallback(pic)
+        if (img.getAttribute('src') !== pic.file) img.setAttribute('src', pic.file)
+        img.setAttribute('width', String(pic.width))
+        img.setAttribute('height', String(pic.height))
+        img.alt = options[i][1]()
+        return
+      }
     })
-    document.querySelectorAll('[data-en-screens]').forEach((n) => { n.hidden = !missing })
+  }
+
+  const frameBar = () => {
+    const bar = el('div', 'frame-bar')
+    bar.setAttribute('aria-hidden', 'true')
+    for (let i = 0; i < 3; i += 1) bar.appendChild(document.createElement('i'))
+    return bar
+  }
+
+  const stage = (pic, view, points, alt) => {
+    const holder = el('div', view === 'phone' ? 'phone-solo' : 'frame')
+    if (view !== 'phone') holder.appendChild(frameBar())
+    const wrap = el('div', 'pic')
+    const img = document.createElement('img')
+    img.src = pic.file
+    img.width = pic.width
+    img.height = pic.height
+    img.alt = alt
+    img.loading = 'lazy'
+    wrap.appendChild(img)
+    points.forEach((pt, i) => {
+      const dot = el('button', 'dot', String(i + 1))
+      dot.type = 'button'
+      dot.style.left = 'clamp(14px, ' + pt.x + '%, calc(100% - 14px))'
+      dot.style.top = 'clamp(14px, ' + pt.y + '%, calc(100% - 14px))'
+      dot.setAttribute('data-n', String(i))
+      dot.setAttribute('aria-label', (i + 1) + '. ' + pick(pt.title))
+      wrap.appendChild(dot)
+    })
+    holder.appendChild(wrap)
+    return holder
+  }
+
+  const pointList = (points) => {
+    const list = el('ol', 'points')
+    list.setAttribute('aria-label', t('points_label'))
+    points.forEach((pt, i) => {
+      const li = el('li', 'point')
+      li.setAttribute('data-n', String(i))
+      const num = el('span', 'point-n', String(i + 1))
+      num.setAttribute('aria-hidden', 'true')
+      const body = el('span', 'point-body')
+      body.appendChild(el('strong', 'point-title', pick(pt.title)))
+      body.appendChild(el('span', 'point-text', pick(pt.text)))
+      li.appendChild(num)
+      li.appendChild(body)
+      list.appendChild(li)
+    })
+    return list
+  }
+
+  const linkPoints = (root) => {
+    const mark = (n) => root.querySelectorAll('[data-n]').forEach((node) => node.classList.toggle('is-on', node.getAttribute('data-n') === n))
+    const target = (e) => (e.target.closest ? e.target.closest('[data-n]') : null)
+    root.addEventListener('pointerover', (e) => { const node = target(e); if (node && e.pointerType === 'mouse') mark(node.getAttribute('data-n')) })
+    root.addEventListener('pointerout', (e) => { if (e.pointerType === 'mouse' && !root.contains(e.relatedTarget)) mark(null) })
+    root.addEventListener('focusin', (e) => { const node = target(e); if (node) mark(node.getAttribute('data-n')) })
+    root.addEventListener('click', (e) => {
+      const node = target(e)
+      if (!node) return
+      mark(node.getAttribute('data-n'))
+      if (node.classList.contains('dot') && window.innerWidth < 768) {
+        const item = root.querySelector('.point[data-n="' + node.getAttribute('data-n') + '"]')
+        if (item) item.scrollIntoView({ block: 'nearest' })
+      }
+    })
+  }
+
+  const viewSwitch = (label, items, current, onPick, extraClass) => {
+    const box = el('div', 'switch ' + (extraClass || ''))
+    box.setAttribute('role', 'group')
+    box.setAttribute('aria-label', label)
+    items.forEach(([value, text]) => {
+      const b = el('button', null, text)
+      b.type = 'button'
+      b.setAttribute('aria-pressed', String(value === current))
+      b.addEventListener('click', () => onPick(value))
+      box.appendChild(b)
+    })
+    return box
+  }
+
+  const buildRow = (row) => {
+    const meta = SHOW_META[row.key]
+    const devices = ['desktop', 'phone'].filter((d) => findPic(row.key + '-' + d, 'en'))
+    if (!meta || !devices.length) return null
+    const first = window.innerWidth < 768 && devices.indexOf('phone') !== -1 ? 'phone' : devices[0]
+    const view = devices.indexOf(viewState[row.key]) === -1 ? first : viewState[row.key]
+    const pic = findPic(row.key + '-' + view, lang)
+    noteFallback(pic)
+    const points = (row.views && row.views[view]) || []
+    const article = el('article', 'show-row show-' + view)
+    article.id = 'show-' + row.key
+    const media = el('div', 'show-media')
+    if (devices.length > 1) {
+      media.appendChild(viewSwitch(t('view_label'), devices.map((d) => [d, t('view_' + d)]), view, (next) => {
+        viewState[row.key] = next
+        const fresh = buildRow(row)
+        article.replaceWith(fresh)
+        const again = fresh.querySelector('.switch button[aria-pressed="true"]')
+        if (again) again.focus()
+      }, 'switch-views'))
+    }
+    media.appendChild(stage(pic, view, points, meta.alt[view]()))
+    const text = el('div', 'show-text')
+    if (meta.plan) text.appendChild(el('p', 'pill', t('group_from', { plan: meta.plan })))
+    text.appendChild(el('h3', null, meta.title()))
+    text.appendChild(el('p', 'show-lead', meta.text()))
+    if (points.length) text.appendChild(pointList(points))
+    article.appendChild(media)
+    article.appendChild(text)
+    linkPoints(article)
+    return article
+  }
+
+  const renderShowcase = () => {
+    const host = document.getElementById('showcase')
+    if (!host) return
+    host.replaceChildren()
+    ;(plansData.showcase || []).forEach((row) => {
+      const article = buildRow(row)
+      if (article) host.appendChild(article)
+    })
+  }
+
+  const renderReceipts = () => {
+    const section = document.getElementById('receipts')
+    const host = document.getElementById('receipt-stage')
+    if (!section || !host) return
+    const list = pictures()
+    let modes = ['full', 'compact'].filter((m) => list.some((p) => p.name.indexOf('receipt-' + m + '-') === 0))
+    const both = list.find((p) => p.name === 'receipt-both')
+    if (!modes.length && both) modes = ['both']
+    section.hidden = modes.length === 0
+    host.replaceChildren()
+    if (!modes.length) return
+    if (modes.indexOf(receiptMode) === -1) receiptMode = modes[0]
+    const points = (plansData.receipts && plansData.receipts.points) || []
+    const at = (pt) => (receiptMode === 'compact' && pt.compact ? pt.compact : pt)
+    if (modes.length > 1) {
+      host.appendChild(viewSwitch(t('rc_size'), modes.map((m) => [m, t('rc_' + m)]), receiptMode, (next) => { receiptMode = next; renderReceipts() }, 'switch-views'))
+    }
+    const pair = el('div', 'receipt-pair')
+    const figures = receiptMode === 'both'
+      ? [[both, null]]
+      : ['en', 'km'].map((l) => [list.find((p) => p.name === 'receipt-' + receiptMode + '-' + l), l])
+    figures.forEach(([pic, l]) => {
+      if (!pic) return
+      const fig = el('figure', 'receipt-fig')
+      const paper = el('div', 'receipt-photo')
+      const wrap = el('div', 'pic')
+      const img = document.createElement('img')
+      img.src = pic.file
+      img.width = pic.width
+      img.height = pic.height
+      img.loading = 'lazy'
+      img.alt = l ? t('rc_alt', { mode: t('rc_' + receiptMode), lang: t('rc_' + l) }) : t('rc_alt_both')
+      wrap.appendChild(img)
+      points.forEach((pt, i) => {
+        const where = at(pt)
+        const dot = el('button', 'dot', String(i + 1))
+        dot.type = 'button'
+        dot.style.left = 'clamp(14px, ' + where.x + '%, calc(100% - 14px))'
+        dot.style.top = 'clamp(14px, ' + where.y + '%, calc(100% - 14px))'
+        dot.setAttribute('data-n', String(i))
+        dot.setAttribute('aria-label', (i + 1) + '. ' + pick(pt.title))
+        wrap.appendChild(dot)
+      })
+      paper.appendChild(wrap)
+      fig.appendChild(paper)
+      if (l) fig.appendChild(el('figcaption', 'chip', t('rc_' + l)))
+      pair.appendChild(fig)
+    })
+    host.appendChild(pair)
+    if (points.length) host.appendChild(pointList(points))
+    if (!host.hasAttribute('data-linked')) {
+      host.setAttribute('data-linked', 'yes')
+      linkPoints(host)
+    }
+  }
+
+  const renderPictures = () => {
+    if (!plansData) return
+    fellBack = false
+    renderHero()
+    renderShowcase()
+    renderReceipts()
+    document.querySelectorAll('[data-en-screens]').forEach((n) => { n.hidden = !fellBack })
+  }
+
+  let guideNav = null
+  let guideSections = []
+  let currentId = null
+  let ticking = false
+
+  const markCurrent = (id) => {
+    if (!guideNav) return
+    guideNav.querySelectorAll('a').forEach((a) => {
+      const on = a.getAttribute('data-id') === id
+      if (on) a.setAttribute('aria-current', 'location')
+      else a.removeAttribute('aria-current')
+    })
+    const active = guideNav.querySelector('a[aria-current]')
+    const list = guideNav.querySelector('ul')
+    if (active && list && list.scrollWidth > list.clientWidth) {
+      list.scrollLeft = active.parentNode.offsetLeft - (list.clientWidth - active.parentNode.offsetWidth) / 2
+    }
+  }
+
+  const onScroll = () => {
+    ticking = false
+    const doc = document.documentElement
+    const room = doc.scrollHeight - window.innerHeight
+    const bar = document.getElementById('progress-bar')
+    if (bar) bar.style.transform = 'scaleX(' + (room > 0 ? Math.min(1, Math.max(0, window.scrollY / room)) : 0) + ')'
+    let current = null
+    guideSections.forEach((section) => { if (section.getBoundingClientRect().top <= window.innerHeight * 0.4) current = section })
+    if (room > 0 && window.scrollY >= room - 2 && guideSections.length) current = guideSections[guideSections.length - 1]
+    const id = current ? current.id : null
+    if (id !== currentId) { currentId = id; markCurrent(id) }
+  }
+
+  const queueScroll = () => {
+    if (ticking) return
+    ticking = true
+    window.requestAnimationFrame(onScroll)
+  }
+
+  const buildGuide = () => {
+    guideSections = Array.from(document.querySelectorAll('main section[data-guide]')).filter((s) => !s.hidden)
+    if (!guideNav) {
+      guideNav = el('nav', 'guide')
+      guideNav.appendChild(el('ul', 'guide-list'))
+      const head = document.querySelector('header.top')
+      if (!head) return
+      head.insertAdjacentElement('afterend', guideNav)
+    }
+    guideNav.setAttribute('aria-label', t('guide_label'))
+    const list = guideNav.querySelector('ul')
+    list.replaceChildren()
+    guideSections.forEach((section) => {
+      const li = el('li')
+      const a = el('a')
+      a.href = '#' + section.id
+      a.setAttribute('data-id', section.id)
+      a.appendChild(el('span', 'g-dot'))
+      a.appendChild(el('span', 'g-label', t(section.getAttribute('data-guide'))))
+      li.appendChild(a)
+      list.appendChild(li)
+    })
+    guideNav.hidden = guideSections.length < 2
+    currentId = null
+    onScroll()
   }
 
   const renderPlans = () => {
@@ -461,7 +824,8 @@ if (typeof document !== 'undefined') {
     renderTable()
     renderPlannedNote()
     renderContact()
-    renderImages()
+    renderPictures()
+    buildGuide()
   }
 
   const applyText = () => {
@@ -483,6 +847,7 @@ if (typeof document !== 'undefined') {
     try { localStorage.setItem(STORE_KEY, next) } catch (e) { /* storage blocked: keep the choice for this page only */ }
     applyText()
     renderPlans()
+    buildGuide()
   }
 
   const start = () => {
@@ -492,6 +857,9 @@ if (typeof document !== 'undefined') {
       b.addEventListener('click', () => setLang(b.getAttribute('data-lang')))
     })
     applyText()
+    buildGuide()
+    window.addEventListener('scroll', queueScroll, { passive: true })
+    window.addEventListener('resize', queueScroll)
     fetch('plans.json')
       .then((r) => { if (!r.ok) throw new Error('plans'); return r.json() })
       .then((data) => { plansData = data; applyText(); renderPlans() })

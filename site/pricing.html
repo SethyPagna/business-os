@@ -13,6 +13,7 @@
 </head>
 <body>
 <a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+<div class="progress" aria-hidden="true"><span id="progress-bar"></span></div>
 <header class="top">
   <div class="wrap bar">
     <a class="brand" href="index.html"><span class="brand-mark" data-icon="mark"></span><span data-product-name>Business OS</span></a>
@@ -37,22 +38,22 @@
     </div>
   </section>
 
-  <section class="section wrap lift" aria-labelledby="h-cards">
+  <section class="section wrap lift" id="cards" data-guide="h_plans" aria-labelledby="h-cards">
     <h2 id="h-cards" class="sr-only" data-i18n="h_plans">Plans</h2>
     <ul class="receipts receipts-full" id="plan-cards"></ul>
     <p data-plans-error class="muted"></p>
   </section>
 
-  <section class="section wrap" aria-labelledby="h-every">
+  <section class="section wrap" id="every" data-guide="p_every" aria-labelledby="h-every">
     <h2 id="h-every" data-i18n="p_every">In every plan</h2>
     <ul class="every" id="every-list"></ul>
   </section>
 
-  <section class="section wrap" aria-labelledby="h-compare">
+  <section class="section wrap" id="compare" data-guide="p_compare" aria-labelledby="h-compare">
     <h2 id="h-compare" data-i18n="p_compare">Compare plans</h2>
     <p class="muted" id="planned-note" data-i18n="p_planned_note" hidden>Features marked Coming are not available yet.</p>
     <div class="table-scroll">
-      <table id="compare"></table>
+      <table id="compare-table"></table>
     </div>
   </section>
 

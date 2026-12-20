@@ -13,6 +13,7 @@
 </head>
 <body>
 <a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+<div class="progress" aria-hidden="true"><span id="progress-bar"></span></div>
 <header class="top">
   <div class="wrap bar">
     <a class="brand" href="index.html"><span class="brand-mark" data-icon="mark"></span><span data-product-name>Business OS</span></a>
@@ -44,10 +45,10 @@
       <div class="hero-visual">
         <div class="frame rise">
           <div class="frame-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-          <img src="img/till.png" data-src-km="img/till-km.png" width="1366" height="800" alt="The till on a computer, with three items in the cart and the total." data-i18n-alt="alt1">
+          <img src="img/till-desktop-en.png" data-pic="hero-main" width="1366" height="800" alt="The till on a computer, with three items in the cart and the total." data-i18n-alt="alt1">
         </div>
         <div class="phone rise rise-late">
-          <img src="img/till-phone.png" data-src-km="img/till-phone-km.png" width="390" height="844" alt="The till on a phone, with one item in the cart." data-i18n-alt="alt2">
+          <img src="img/till-phone-en.png" data-pic="hero-phone" width="390" height="844" alt="The till on a phone, with one item in the cart." data-i18n-alt="alt2">
         </div>
       </div>
     </div>
@@ -62,7 +63,7 @@
     </ul>
   </section>
 
-  <section class="section wrap" id="do" aria-labelledby="h-do">
+  <section class="section wrap" id="do" data-guide="g_do" aria-labelledby="h-do">
     <h2 id="h-do" data-i18n="h_do">What you can do</h2>
     <ul class="cards">
       <li><span class="ico" data-icon="receipt"></span><h3 data-i18n="c1_t">Till and receipts</h3><p data-i18n="c1_d">Sell fast, then print or download the receipt.</p></li>
@@ -76,47 +77,23 @@
     </ul>
   </section>
 
-  <section class="section surface" aria-labelledby="h-see">
+  <section class="section surface" id="screens" data-guide="g_screens" aria-labelledby="h-see">
     <div class="wrap">
       <h2 id="h-see" data-i18n="h_see">See it on screen</h2>
-      <p class="muted"><span data-i18n="shots_note">The pictures show sample data.</span> <span data-en-screens data-i18n="shots_en_screens" hidden>The screens are in English.</span></p>
-      <div class="showcase">
-        <article class="show-row">
-          <div class="frame">
-            <div class="frame-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-            <img src="img/till.png" data-src-km="img/till-km.png" loading="lazy" width="1366" height="800" alt="The till on a computer, with three items in the cart and the total." data-i18n-alt="alt1">
-          </div>
-          <div class="show-text">
-            <h3 data-i18n="c1_t">Till and receipts</h3>
-            <p data-i18n="sh1_d">Add items, then complete the sale.</p>
-          </div>
-        </article>
-        <article class="show-row">
-          <div class="frame">
-            <div class="frame-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-            <img src="img/count.png" data-src-km="img/count-km.png" loading="lazy" width="1366" height="800" alt="A stock count list with a current stock figure, a count box, a tick box and an exclamation mark button on each line." data-i18n-alt="alt3">
-          </div>
-          <div class="show-text">
-            <p class="pill" data-i18n="group_from" data-plan="Pro">From Pro</p>
-            <h3 data-i18n="sh2_t">Counting stock</h3>
-            <p data-i18n="sh2_d">Tick each line and report any difference.</p>
-          </div>
-        </article>
-        <article class="show-row">
-          <div class="frame">
-            <div class="frame-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-            <img src="img/reports.png" data-src-km="img/reports-km.png" loading="lazy" width="1366" height="800" alt="A sales report with total sales, revenue, cost and profit." data-i18n-alt="alt4">
-          </div>
-          <div class="show-text">
-            <h3 data-i18n="sh3_t">Reports</h3>
-            <p data-i18n="sh3_d">Sales, cost and profit for a day or a period.</p>
-          </div>
-        </article>
-      </div>
+      <p class="muted"><span data-i18n="shots_note">The pictures show sample data.</span> <span data-i18n="shots_hint">Tap a number on a picture to read about that detail.</span> <span data-en-screens data-i18n="shots_en_screens" hidden>The screens are in English.</span></p>
+      <div class="showcase" id="showcase"></div>
     </div>
   </section>
 
-  <section class="section wrap" aria-labelledby="h-how">
+  <section class="section receipts-band" id="receipts" data-guide="g_receipts" aria-labelledby="h-receipts" hidden>
+    <div class="wrap">
+      <h2 id="h-receipts" data-i18n="h_receipts">Receipts in English and Khmer</h2>
+      <p class="muted" data-i18n="rc_lead">Print or save the receipt in English, Khmer or both.</p>
+      <div id="receipt-stage"></div>
+    </div>
+  </section>
+
+  <section class="section wrap" id="start" data-guide="g_start" aria-labelledby="h-how">
     <h2 id="h-how" data-i18n="h_how">How it works for a new shop</h2>
     <ol class="steps">
       <li><span class="step-no" aria-hidden="true"></span><h3 data-i18n="how1_t">Set up for you</h3><p data-i18n="how1_d">We set up the system for your shop.</p></li>
@@ -126,7 +103,7 @@
     </ol>
   </section>
 
-  <section class="section dark" aria-labelledby="h-safe">
+  <section class="section dark" id="safety" data-guide="h_safe" aria-labelledby="h-safe">
     <div class="wrap">
       <h2 id="h-safe" data-i18n="h_safe">Safety</h2>
       <ul class="safety">
@@ -139,7 +116,7 @@
     </div>
   </section>
 
-  <section class="section wrap" aria-labelledby="h-plans">
+  <section class="section wrap" id="plans" data-guide="h_plans" aria-labelledby="h-plans">
     <h2 id="h-plans" data-i18n="h_plans">Plans</h2>
     <ul class="receipts" id="plan-row"></ul>
     <p data-plans-error class="muted"></p>

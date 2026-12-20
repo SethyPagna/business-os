@@ -121,9 +121,10 @@ const kmKeys = Object.keys(STRINGS.km)
 const jsText = read(path.join(SITE, 'site.js'))
 const used = new Set()
 htmlFiles.forEach((f) => {
-  for (const m of read(f).matchAll(/data-i18n(?:-alt|-aria)?="([^"]+)"/g)) used.add(m[1])
+  for (const m of read(f).matchAll(/data-(?:i18n(?:-alt|-aria)?|guide)="([^"]+)"/g)) used.add(m[1])
 })
 for (const m of jsText.matchAll(/\bt\('([a-z0-9_]+)'[,)]/g)) used.add(m[1])
+for (const m of jsText.matchAll(/\bt\('([a-z0-9_]+_)'\s*\+/g)) enKeys.filter((k) => k.startsWith(m[1])).forEach((k) => used.add(k))
 
 const missingProblems = []
 used.forEach((k) => {
@@ -153,7 +154,7 @@ everyPlanKeys.forEach((k) => {
 plans.every_plan.forEach((e) => {
   ;['en', 'km'].forEach((l) => NOT_IN_EVERY_PLAN[l].forEach((re) => { if (re.test(e.label[l])) everyPlanProblems.push(l + ' every_plan ' + e.key + ' mentions ' + re) }))
 })
-if (!/data-i18n="group_from" data-plan="Pro"/.test(read(path.join(SITE, 'index.html')))) everyPlanProblems.push('the stock count showcase must carry the From Pro tag')
+if (!/count: \{[^}]*plan: 'Pro'/.test(jsText) || !/t\('group_from', \{ plan: meta\.plan \}\)/.test(jsText)) everyPlanProblems.push('the stock count showcase must carry the From Pro tag')
 if (!STRINGS.en.group_from.includes('{plan}') || !STRINGS.km.group_from.includes('{plan}')) everyPlanProblems.push('group_from needs {plan}')
 check('wording: every-plan sections mention nothing from a higher plan; count picture says Pro', everyPlanProblems)
 
@@ -200,17 +201,83 @@ if (!/"Kantumruy Pro", "Noto Sans Khmer", "Khmer OS Battambang", "Leelawadee UI"
 for (const m of css.matchAll(/font-size:\s*([0-9.]+)rem/g)) if (parseFloat(m[1]) < 0.9) fontProblems.push('font-size under 0.9rem: ' + m[0])
 check('fonts and tokens: Kantumruy Pro link on every page, only the two font hosts, design tokens, no text under 0.9rem', fontProblems)
 
-const kmProblems = []
-const kmListed = plans.km_images
-if (!Array.isArray(kmListed)) kmProblems.push('plans.json km_images must be a list')
-else kmListed.forEach((f) => { if (!fs.existsSync(path.join(SITE, f))) kmProblems.push('listed Khmer picture missing ' + f) })
-if (!/km_images/.test(jsText) || !/data-src-en/.test(jsText)) kmProblems.push('site.js has no fallback to the English picture')
+const picProblems = []
+const listed = plans.pictures
+const NAME_OK = /^(?:(?:till|count|reports|dashboard|[a-z]+)-(?:desktop|phone)-(?:en|km)|receipt-(?:full|compact)-(?:en|km)|receipt-both)$/
+if (!Array.isArray(listed)) picProblems.push('plans.json pictures must be a list')
+else {
+  const names = listed.map((p) => p.name)
+  if (new Set(names).size !== names.length) picProblems.push('duplicate picture names')
+  listed.forEach((p) => {
+    if (!NAME_OK.test(p.name)) picProblems.push('picture name ' + p.name)
+    if (p.file !== 'img/' + p.name + '.png') picProblems.push('picture file for ' + p.name)
+    if (!fs.existsSync(path.join(SITE, p.file))) picProblems.push('listed picture missing ' + p.file)
+    if (!Number.isInteger(p.width) || p.width <= 0 || !Number.isInteger(p.height) || p.height <= 0) picProblems.push('picture size ' + p.name)
+  })
+  const files = allFiles.filter((f) => /^img\//.test(rel(f))).map(rel)
+  files.forEach((f) => { if (!names.some((n) => 'img/' + n + '.png' === f)) picProblems.push('picture on disk but not listed: ' + f) })
+  ;['till-desktop-en', 'count-desktop-en', 'reports-desktop-en'].forEach((n) => { if (!names.includes(n)) picProblems.push('missing English computer picture ' + n) })
+}
+if (!/-en'/.test(jsText) && !/'-en'/.test(jsText) && !/\+ '-en'/.test(jsText)) picProblems.push('site.js has no fallback to the English picture')
+if (/km_images/.test(jsText) || 'km_images' in plans) picProblems.push('old km_images list is still used')
 htmlFiles.forEach((f) => {
   for (const m of read(f).matchAll(/<img\b[^>]*>/g)) {
-    if (/data-src-km=/.test(m[0]) && !/\ssrc="img\/[a-z-]+\.png"/.test(m[0])) kmProblems.push(rel(f) + ' img with data-src-km lacks an English src')
+    if (/data-pic=/.test(m[0]) && !/\ssrc="img\/[a-z-]+\.png"/.test(m[0])) picProblems.push(rel(f) + ' img with data-pic lacks a src')
   }
 })
-check('pictures: every data-src-km falls back to the English picture, listed Khmer pictures exist', kmProblems)
+check('pictures: one list of pictures that exist, named by screen, device and language; English fallback in the code', picProblems)
+
+const SUPERLATIVE = /\b(best|fastest|easiest|simplest|perfect|ultimate|guarantee[sd]?|unlimited|never fails|number one)\b/i
+const showProblems = []
+const showKeys = plans.showcase.map((r) => r.key)
+if (JSON.stringify(showKeys) !== JSON.stringify(['till', 'count', 'reports'])) showProblems.push('showcase rows are ' + showKeys.join(','))
+const pointOk = (pt, where) => {
+  if (!(typeof pt.x === 'number' && pt.x >= 0 && pt.x <= 100 && typeof pt.y === 'number' && pt.y >= 0 && pt.y <= 100)) showProblems.push(where + ' position outside 0 to 100')
+  if (!bilingual(pt.title) || !bilingual(pt.text)) showProblems.push(where + ' needs title and text in en and km')
+  ;['en', 'km'].forEach((l) => ['title', 'text'].forEach((k) => { if (pt[k] && SUPERLATIVE.test(String(pt[k][l] || ''))) showProblems.push(where + ' ' + k + ' ' + l + ' promises too much') }))
+  if (pt.compact) pointOk(pt.compact, where + ' compact')
+}
+plans.showcase.forEach((row) => {
+  Object.keys(row.views).forEach((view) => {
+    if (!['desktop', 'phone'].includes(view)) showProblems.push(row.key + ' view ' + view)
+    const pts = row.views[view]
+    if (pts.length < 3 || pts.length > 5) showProblems.push(row.key + ' ' + view + ' has ' + pts.length + ' pointers, want 3 to 5')
+    pts.forEach((pt, i) => pointOk(pt, row.key + ' ' + view + ' pointer ' + (i + 1)))
+    if (!plans.pictures.some((p) => p.name.startsWith(row.key + '-' + view + '-'))) showProblems.push(row.key + ' ' + view + ' has pointers but no picture')
+  })
+})
+const rcPoints = plans.receipts && plans.receipts.points
+if (!Array.isArray(rcPoints) || rcPoints.length !== 3) showProblems.push('receipts need exactly 3 pointers')
+else rcPoints.forEach((pt, i) => pointOk(pt, 'receipt pointer ' + (i + 1)))
+check('pointers: 3 to 5 per picture, position 0 to 100, both languages, no big promises', showProblems)
+
+const idProblems = []
+const RESERVED = /^(settings|sidebar|customize|upgrade|downloads|comment-.*)$/i
+const NEEDED = { 'index.html': ['do', 'screens', 'receipts', 'start', 'safety', 'plans'], 'pricing.html': ['cards', 'every', 'compare'] }
+htmlFiles.forEach((f) => {
+  const text = read(f)
+  const ids = Array.from(text.matchAll(/\sid="([^"]+)"/g)).map((m) => m[1])
+  ids.forEach((id) => { if (RESERVED.test(id)) idProblems.push(rel(f) + ' id ' + id) })
+  if (new Set(ids).size !== ids.length) idProblems.push(rel(f) + ' duplicate id')
+  ;(NEEDED[rel(f)] || []).forEach((id) => { if (!new RegExp('<section[^>]*\\sid="' + id + '"[^>]*\\sdata-guide="').test(text) && !new RegExp('<section[^>]*\\sdata-guide="[^"]*"[^>]*\\sid="' + id + '"').test(text)) idProblems.push(rel(f) + ' section ' + id + ' with data-guide') })
+  if (!/id="progress-bar"/.test(text)) idProblems.push(rel(f) + ' progress bar')
+})
+check('guide: short section ids, none reserved, a progress bar on both pages', idProblems)
+
+const tierProblems = []
+const feat = (k) => plans.features.find((f) => f.key === k)
+;['website', 'site_editor'].forEach((k) => { if (!feat(k) || feat(k).from !== 'pro') tierProblems.push(k + ' must start at pro') })
+const basic = plans.plans.find((p) => p.key === 'basic')
+if (/website|site/i.test(basic.summary.en) || basic.summary.km.includes('គេហទំព័រ')) tierProblems.push('Basic summary mentions the website')
+if (!/website/i.test(plans.plans.find((p) => p.key === 'pro').summary.en)) tierProblems.push('Pro summary must name the website')
+if (/website/i.test(plans.product.tagline.en) || plans.product.tagline.km.includes('គេហទំព័រ')) tierProblems.push('tagline promises a website to every shop')
+Object.entries(STRINGS).forEach(([l, o]) => Object.entries(o).forEach(([k, v]) => { if (/h_do|c[1-8]_|how[1-4]_|^s[1-5]$|fact_/.test(k) && (/website/i.test(v) || v.includes('គេហទំព័រ'))) tierProblems.push(l + ' ' + k + ' mentions the website') }))
+if (!Array.isArray(plans.limits)) tierProblems.push('limits must be a list')
+else plans.limits.forEach((lim) => {
+  if (!bilingual(lim.label)) tierProblems.push('limit label')
+  PLAN_KEYS.forEach((k) => { if (!(lim.values && k in lim.values)) tierProblems.push('limit value for ' + k) })
+})
+check('plans: website and website editor start at Pro, Basic says nothing about a website, limits is a list', tierProblems)
 
 const pageProblems = []
 htmlFiles.forEach((f) => {
@@ -229,9 +296,9 @@ htmlFiles.forEach((f) => {
   if (!/<nav\b/.test(text) || !/<main\b/.test(text) || !/<footer\b/.test(text)) pageProblems.push(name + ' landmarks')
 })
 const imgs = allFiles.filter((f) => /^img\//.test(rel(f)))
-if (imgs.length < 3 || imgs.length > 4) pageProblems.push('expected 3 or 4 pictures, found ' + imgs.length)
+if (imgs.length < 3) pageProblems.push('expected at least 3 pictures, found ' + imgs.length)
 imgs.forEach((f) => { if (/expense/i.test(rel(f))) pageProblems.push('expenses picture ' + rel(f)) })
-check('pages: one h1, alt text, sizes, language buttons, landmarks, 3-4 pictures', pageProblems)
+check('pages: one h1, alt text, sizes, language buttons, landmarks, 3 or more pictures', pageProblems)
 
 if (failed) {
   console.log(failed + ' check group(s) failed')
