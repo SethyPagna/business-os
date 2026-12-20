@@ -94,7 +94,8 @@ for (const key of NEW_KEYS) {
   assert.ok(en[key] && km[key], `${key} in both packs`)
   assert.equal(/គម្រោង|ផែនការ/.test(km[key]), false, `${key} avoids the rejected Khmer words`)
 }
-assert.equal(en.plan_feature_unavailable, 'This is not part of your plan.')
+assert.equal(en.plan_feature_unavailable, 'This feature is not part of your plan.')
+assert.ok(readFileSync(path.join(root, '..', 'cloudflare', 'src', 'lib', 'productPlan.ts'), 'utf8').includes(en.plan_feature_unavailable), 'one sentence: the pack English is the Worker refusal text')
 assert.equal(en.settings_plan_line, 'Plan: {name}')
 assert.equal(km.settings_plan_line, 'កញ្ចប់៖ {name}')
 assert.ok(km.plan_feature_unavailable.includes('កញ្ចប់') && km.settings_plan_contact.includes('កញ្ចប់'))

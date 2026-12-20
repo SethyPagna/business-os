@@ -144,6 +144,7 @@ async function main() {
   const portalImagePrivacy = load('lib/portalImagePrivacy.ts')
   const portal = load('routes/portal.ts', {
     '../lib/loyaltyEligibility': load('lib/loyaltyEligibility.ts'),
+    '../lib/productPlan': { planHasFeature: () => true },
     '../lib/requestBodyGuard': guard, '../lib/auth': auth,
     '../lib/portalAbuseKey': { portalAbuseKey: async () => 'unit-portal-abuse-key' },
     '../lib/portalImagePrivacy': portalImagePrivacy,

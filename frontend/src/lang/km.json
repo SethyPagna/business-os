@@ -8417,7 +8417,7 @@
   "inventory_check_error_count_changed":"ការរាប់នេះបានប្ដូរ បន្ទាប់ពីអ្នកបើក។ សូមពិនិត្យតួលេខថ្មី។",
   "inventory_check_error_task_not_waiting":"កិច្ចការនេះមិនកំពុងរង់ចាំការអនុម័តទេ។ សូមផ្ទុកឡើងវិញ។",
   "inventory_check_sales_failed":"មិនអាចផ្ទុកតួលេខលក់បានទេ។",
-  "plan_feature_unavailable":"នេះមិនមែនជាផ្នែកនៃកញ្ចប់របស់អ្នកទេ។",
+  "plan_feature_unavailable":"មុខងារនេះមិនមែនជាផ្នែកនៃកញ្ចប់របស់អ្នកទេ។",
   "settings_plan_line":"កញ្ចប់៖ {name}",
   "settings_plan_contact":"ដើម្បីប្តូរកញ្ចប់របស់អ្នក សូមទាក់ទងអ្នកផ្តល់សេវា។",
   "plan_tier_hint_paid_manual":"នាំចូលបានច្រើនជួរក្នុងម្តង។ ការបម្រុងទុកដំណើរការនៅពេលអ្នកចាប់ផ្តើម។",

@@ -8417,7 +8417,7 @@
   "inventory_check_error_task_waiting":"This task is waiting for approval. Only an approver can close it.",
   "inventory_check_error_task_counts_changed":"A count of this task changed after you opened it. Check the new figures and approve again.",
   "inventory_check_error_task_not_waiting":"This task is not waiting for approval. Reload and try again.",
-  "plan_feature_unavailable":"This is not part of your plan.",
+  "plan_feature_unavailable":"This feature is not part of your plan.",
   "settings_plan_line":"Plan: {name}",
   "settings_plan_contact":"To change your plan, contact your provider.",
   "plan_tier_hint_paid_manual":"Full import batches. Backups run when you start them.",
