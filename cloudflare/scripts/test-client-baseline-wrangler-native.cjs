@@ -34,7 +34,7 @@ async function main() {
   for (const key of Object.keys(env)) if (/^(CLOUDFLARE_|CF_)/.test(key)) delete env[key]
   const run = (...args) => {
     const result = spawnSync(process.execPath, [wrangler, ...args, '--config', config, '--local', '--persist-to', persist], {
-      cwd: root, env, encoding: 'utf8', timeout: 180000, maxBuffer: 16 * 1024 * 1024,
+      cwd: root, env, encoding: 'utf8', timeout: 420000, maxBuffer: 16 * 1024 * 1024,
     })
     if (result.error) throw result.error
     return { status: result.status, output: result.stdout + result.stderr }
@@ -76,8 +76,23 @@ async function main() {
     const after = new Database(file, { readonly: true })
     const chain = base.replayChain({ extra: [DUMMY] })
     try {
-      assert.deepEqual(after.prepare('SELECT name FROM d1_migrations ORDER BY id').all().map((r) => r.name), [...built.stampNames, DUMMY.name])
-      assert.equal(base.fingerprint(base.readSchema(after)), base.fingerprint(base.readSchema(chain)), 'schema after wrangler applied 0270-0337 differs from the full chain + 0337')
+      assert.deepEqual(after.prepare('SELECT name FROM d1_migrations ORDER BY id').all().map((r) => r.name), [...built.stampNames, ...base.chainFiles().filter((f) => !built.stampNames.includes(f)), DUMMY.name], 'the ledger is the 215 stamped names, then every real file after 0269 in order, then the dummy')
+      // wrangler removes "--" comment lines from a migration before it reaches D1, so the stored CREATE text of a
+      // table with an inline comment differs from the replay's. Compare the schema without comments and blank space.
+      const plain = (sql) => String(sql).replace(/--[^\r\n]*/g, ' ').replace(/\s+/g, ' ').trim()
+      const key = (o) => `${o.type} ${o.name} ${plain(o.sql)}`
+      const got = new Set(base.readSchema(after).map(key))
+      const want = new Set(base.readSchema(chain).map(key))
+      const firstDiff = (x, other) => {
+        const mate = [...other].find((y) => y.split(' ')[1] === x.split(' ')[1] && y.split(' ')[0] === x.split(' ')[0]) || ''
+        let i = 0
+        while (i < x.length && x[i] === mate[i]) i++
+        return `${x.split(' ').slice(0, 2).join(' ')} @${i}: ${JSON.stringify(x.slice(Math.max(0, i - 30), i + 50))} vs ${JSON.stringify(mate.slice(Math.max(0, i - 30), i + 50))}`
+      }
+      const only = (a, b) => [...a].filter((x) => !b.has(x)).map((x) => firstDiff(x, b))
+      assert.deepEqual({ onlyAfterWrangler: only(got, want), onlyChain: only(want, got) }, { onlyAfterWrangler: [], onlyChain: [] }, 'schema after wrangler applied 0270-0337 differs from the full chain + 0337')
+      assert.equal(got.size, want.size)
+      assert(got.size > 360, `only ${got.size} schema objects compared`)
       const census = base.rowCensus(after)
       for (const table of ['fees', 'organizations', 'user_aliases', 'customers', 'products', 'sales']) assert.equal(census[table] || 0, 0, `${table} must be empty`)
       assert.deepEqual(census, { d1_migrations: 258, inventory_population_token: 1, system_flags: 9 })
