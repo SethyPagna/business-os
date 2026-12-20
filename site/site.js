@@ -17,7 +17,7 @@ const STRINGS = {
     c2_t: 'Sales and returns', c2_d: 'Every sale is recorded. Handle returns in a few taps.',
     c3_t: 'Shifts and cash', c3_d: 'Open and close each shift with the cash counted.',
     c4_t: 'Products', c4_d: 'Your products, prices and categories in one list.',
-    c5_t: 'Stock', c5_d: 'See stock in each branch. Add, remove or set it.',
+    c5_t: 'Stock', c5_d: 'See what you have in stock. Add, remove or set it.',
     c6_t: 'Expenses', c6_d: 'Write down what the shop spends.',
     c7_t: 'Contacts', c7_d: 'Customers, suppliers and delivery people in one place.',
     c8_t: 'Dashboard', c8_d: 'Sales, top products and best hours at a glance.',
@@ -26,7 +26,7 @@ const STRINGS = {
     shots_note: 'The pictures show sample data.',
     cap1: 'The till: add items, then complete the sale.',
     cap2: 'The till on a phone.',
-    cap3: 'Counting stock: tick each line and report any difference.',
+    cap3: 'Counting stock (from the Pro plan): tick each line and report any difference.',
     cap4: 'Reports: sales, cost and profit for a day or a period.',
     alt1: 'The till on a computer, with three items in the cart and the total.',
     alt2: 'The till on a phone, with one item in the cart.',
@@ -60,7 +60,6 @@ const STRINGS = {
     p_compare: 'Compare plans',
     p_caption: 'Which features each plan includes',
     p_feature: 'Feature',
-    p_hint: 'Swipe the table sideways to see every plan.',
     p_planned_note: 'Features marked Coming are not available yet.',
     p_back: 'Back to the introduction',
 
@@ -90,7 +89,7 @@ const STRINGS = {
     c2_t: 'ការលក់ និងការប្រគល់មកវិញ', c2_d: 'រាល់ការលក់ត្រូវបានកត់ត្រា។ ទទួលទំនិញប្រគល់មកវិញបានយ៉ាងងាយ។',
     c3_t: 'វេន និងសាច់ប្រាក់', c3_d: 'បើក និងបិទវេននីមួយៗ ជាមួយសាច់ប្រាក់ដែលបានរាប់។',
     c4_t: 'ទំនិញ', c4_d: 'ទំនិញ តម្លៃ និងប្រភេទទាំងអស់ក្នុងបញ្ជីតែមួយ។',
-    c5_t: 'ស្តុក', c5_d: 'មើលស្តុកតាមសាខា។ បន្ថែម ដកចេញ ឬកំណត់ចំនួន។',
+    c5_t: 'ស្តុក', c5_d: 'មើលថាអ្នកមានស្តុកប៉ុន្មាន។ បន្ថែម ដកចេញ ឬកំណត់ចំនួន។',
     c6_t: 'ចំណាយ', c6_d: 'កត់ត្រាអ្វីដែលហាងចំណាយ។',
     c7_t: 'ទំនាក់ទំនង', c7_d: 'អតិថិជន អ្នកផ្គត់ផ្គង់ និងអ្នកដឹកជញ្ជូននៅកន្លែងតែមួយ។',
     c8_t: 'ផ្ទាំងគ្រប់គ្រង', c8_d: 'មើលការលក់ ទំនិញលក់ដាច់ និងម៉ោងលក់ដាច់ភ្លាមៗ។',
@@ -99,7 +98,7 @@ const STRINGS = {
     shots_note: 'រូបភាពប្រើទិន្នន័យគំរូ។',
     cap1: 'POS៖ ដាក់ទំនិញ រួចបញ្ចប់ការលក់។',
     cap2: 'POS លើទូរស័ព្ទ។',
-    cap3: 'រាប់ស្តុក៖ ធីកគ្រប់ជួរ ហើយរាយការណ៍ភាពខុសគ្នា។',
+    cap3: 'រាប់ស្តុក (ចាប់ពីគម្រោង Pro)៖ ធីកគ្រប់ជួរ ហើយរាយការណ៍ភាពខុសគ្នា។',
     cap4: 'របាយការណ៍៖ ការលក់ ថ្លៃដើម និងប្រាក់ចំណេញ តាមថ្ងៃ ឬរយៈពេល។',
     alt1: 'POS លើកុំព្យូទ័រ មានទំនិញបីមុខក្នុងកន្ត្រក និងតម្លៃសរុប។',
     alt2: 'POS លើទូរស័ព្ទ មានទំនិញមួយមុខក្នុងកន្ត្រក។',
@@ -133,7 +132,6 @@ const STRINGS = {
     p_compare: 'ប្រៀបធៀបគម្រោង',
     p_caption: 'មុខងារដែលមានក្នុងគម្រោងនីមួយៗ',
     p_feature: 'មុខងារ',
-    p_hint: 'អូសតារាងទៅចំហៀង ដើម្បីមើលគម្រោងទាំងអស់។',
     p_planned_note: 'មុខងារដែលមានស្លាក «ឆាប់ៗនេះ» មិនទាន់អាចប្រើបានទេ។',
     p_back: 'ត្រឡប់ទៅការណែនាំ',
 
@@ -281,7 +279,11 @@ if (typeof document !== 'undefined') {
           td.setAttribute('aria-label', t('not_included'))
           td.classList.add('no')
         } else if (feature.status === 'planned') {
-          td.appendChild(comingTag())
+          td.setAttribute('aria-label', t('coming'))
+          td.appendChild(el('span', 'cell-tag', t('coming')))
+          const mark = el('span', 'cell-mark', '\u25CB')
+          mark.setAttribute('aria-hidden', 'true')
+          td.appendChild(mark)
         } else {
           td.textContent = '\u2713'
           td.setAttribute('aria-label', t('included'))

@@ -210,15 +210,19 @@ td.no { color: var(--muted); }
 }
 td .tag { margin: 0; }
 
-.hint { display: block; }
+.cell-mark { display: none; }
 
 .foot { border-top: 1px solid var(--line); background: var(--band); padding: 1.25rem 0; margin-top: 1rem; color: var(--muted); }
 
 @media (min-width: 40rem) {
   .cards, .plan-row, .plan-cards { grid-template-columns: repeat(2, 1fr); }
   .steps { grid-template-columns: repeat(2, 1fr); }
-  .shots { grid-template-columns: repeat(2, 1fr); }
-  .shot.narrow { grid-row: span 1; }
+  .shots { grid-template-columns: minmax(11rem, 28%) 1fr 1fr; }
+  .shot.narrow img { max-width: none; }
+  .shot.narrow { grid-column: 1; grid-row: 1 / span 2; }
+  .shots li:nth-child(1) { grid-column: 2; grid-row: 1; }
+  .shots li:nth-child(3) { grid-column: 3; grid-row: 1; }
+  .shots li:nth-child(4) { grid-column: 2 / span 2; grid-row: 2; }
   .ticks { grid-template-columns: repeat(2, 1fr); }
   h1 { font-size: 2.4rem; }
 }
@@ -227,7 +231,16 @@ td .tag { margin: 0; }
   .cards { grid-template-columns: repeat(4, 1fr); }
   .plan-row, .plan-cards { grid-template-columns: repeat(4, 1fr); }
   .steps { grid-template-columns: repeat(4, 1fr); }
-  .hint { display: none; }
   table { min-width: 0; }
   th.col-feature { width: 24rem; min-width: 24rem; }
+}
+
+@media (max-width: 39.99rem) {
+  table { table-layout: fixed; min-width: 0; font-size: 0.85rem; }
+  th, td { padding: 0.5rem 0.2rem; }
+  th.col-feature { width: 44%; min-width: 0; padding-left: 0.5rem; }
+  thead th.col-plan { width: 14%; }
+  .cell-tag { display: none; }
+  .cell-mark { display: inline; color: var(--muted); }
+  .feature-note { font-size: 0.78rem; }
 }

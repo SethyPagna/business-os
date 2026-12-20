@@ -139,6 +139,21 @@ check('strings: every key used exists in English and Khmer', [...new Set(missing
 const unusedProblems = [...new Set(enKeys.concat(kmKeys))].filter((k) => !used.has(k)).map((k) => 'unused ' + k)
 check('strings: no key is unused', unusedProblems)
 
+const NOT_IN_EVERY_PLAN = {
+  en: [/branch/i, /telegram/i, /loyalt/i, /points/i, /stock count/i, /import/i, /automatic/i, /excel/i, /second/i, /\bAI\b/],
+  km: [/សាខា/, /Telegram/i, /ពិន្ទុ/, /នាំចូល/, /ស្វ័យប្រវត្តិ/, /Excel/i, /ទីពីរ/]
+}
+const everyPlanKeys = enKeys.filter((k) => /^(c[1-8]_[td]|how[1-4]_[td]|s[1-5]|h_do|h_how|h_safe)$/.test(k))
+const everyPlanProblems = []
+everyPlanKeys.forEach((k) => {
+  ;['en', 'km'].forEach((l) => NOT_IN_EVERY_PLAN[l].forEach((re) => { if (re.test(STRINGS[l][k])) everyPlanProblems.push(l + ' ' + k + ' mentions ' + re) }))
+})
+plans.every_plan.forEach((e) => {
+  ;['en', 'km'].forEach((l) => NOT_IN_EVERY_PLAN[l].forEach((re) => { if (re.test(e.label[l])) everyPlanProblems.push(l + ' every_plan ' + e.key + ' mentions ' + re) }))
+})
+if (!/\bPro\b/.test(STRINGS.en.cap3) || !/Pro/.test(STRINGS.km.cap3)) everyPlanProblems.push('cap3 must say the stock count starts at Pro')
+check('wording: every-plan sections mention nothing from a higher plan; count picture says Pro', everyPlanProblems)
+
 const pageProblems = []
 htmlFiles.forEach((f) => {
   const text = read(f)
