@@ -280,7 +280,7 @@
     el.screen.querySelectorAll('.app [data-hint]').forEach((t) => {
       const r = t.getBoundingClientRect()
       if (!r.width || !r.height || r.bottom < sr.top || r.top > sr.bottom || r.right < sr.left || r.left > sr.right) return
-      const m = h('button', { type: 'button', class: 'mark', 'aria-label': T(t.dataset.hint), on: { click: (e) => { e.stopPropagation(); if (hintEl === t) hideBubble(); else bubbleFor(t) } } }, '?')
+      const m = h('button', { type: 'button', class: 'hmark', 'aria-label': T(t.dataset.hint), on: { click: (e) => { e.stopPropagation(); if (hintEl === t) hideBubble(); else bubbleFor(t) } } }, '?')
       m.style.left = Math.min(r.right - sr.left - 10, sr.width - 24) + 'px'
       m.style.top = Math.max(r.top - sr.top - 10, 2) + 'px'
       el.marks.append(m)
