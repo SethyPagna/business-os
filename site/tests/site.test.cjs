@@ -203,7 +203,7 @@ check('fonts and tokens: Kantumruy Pro link on every page, only the two font hos
 
 const picProblems = []
 const listed = plans.pictures
-const NAME_OK = /^(?:(?:till|count|reports|dashboard|[a-z]+)-(?:desktop|phone)-(?:en|km)|receipt-(?:full|compact)-(?:en|km)|receipt-both)$/
+const NAME_OK = /^(?:(?:till|count|reports|dashboard|[a-z]+(?:-[a-z]+)*)-(?:desktop|phone)-(?:en|km)|receipt-(?:full|compact)-(?:en|km|both))$/
 if (!Array.isArray(listed)) picProblems.push('plans.json pictures must be a list')
 else {
   const names = listed.map((p) => p.name)
@@ -213,6 +213,12 @@ else {
     if (p.file !== 'img/' + p.name + '.png') picProblems.push('picture file for ' + p.name)
     if (!fs.existsSync(path.join(SITE, p.file))) picProblems.push('listed picture missing ' + p.file)
     if (!Number.isInteger(p.width) || p.width <= 0 || !Number.isInteger(p.height) || p.height <= 0) picProblems.push('picture size ' + p.name)
+    else if (fs.existsSync(path.join(SITE, p.file))) {
+      const head = fs.readFileSync(path.join(SITE, p.file)).subarray(0, 24)
+      const pw = head.readUInt32BE(16)
+      const ph = head.readUInt32BE(20)
+      if (pw !== p.width * 2 || ph !== p.height * 2) picProblems.push('size of ' + p.name + ' is ' + p.width + 'x' + p.height + ' but the file is ' + pw + 'x' + ph + ' (listed size must be half)')
+    }
   })
   const files = allFiles.filter((f) => /^img\//.test(rel(f))).map(rel)
   files.forEach((f) => { if (!names.some((n) => 'img/' + n + '.png' === f)) picProblems.push('picture on disk but not listed: ' + f) })
@@ -222,7 +228,7 @@ if (!/-en'/.test(jsText) && !/'-en'/.test(jsText) && !/\+ '-en'/.test(jsText)) p
 if (/km_images/.test(jsText) || 'km_images' in plans) picProblems.push('old km_images list is still used')
 htmlFiles.forEach((f) => {
   for (const m of read(f).matchAll(/<img\b[^>]*>/g)) {
-    if (/data-pic=/.test(m[0]) && !/\ssrc="img\/[a-z-]+\.png"/.test(m[0])) picProblems.push(rel(f) + ' img with data-pic lacks a src')
+    if (/data-pic=/.test(m[0]) && /\ssrc=/.test(m[0])) picProblems.push(rel(f) + ' img with data-pic must get its src from the script, so the other language is never requested')
   }
 })
 check('pictures: one list of pictures that exist, named by screen, device and language; English fallback in the code', picProblems)
@@ -230,12 +236,12 @@ check('pictures: one list of pictures that exist, named by screen, device and la
 const SUPERLATIVE = /\b(best|fastest|easiest|simplest|perfect|ultimate|guarantee[sd]?|unlimited|never fails|number one)\b/i
 const showProblems = []
 const showKeys = plans.showcase.map((r) => r.key)
-if (JSON.stringify(showKeys) !== JSON.stringify(['till', 'count', 'reports'])) showProblems.push('showcase rows are ' + showKeys.join(','))
+if (JSON.stringify(showKeys) !== JSON.stringify(['till', 'count', 'reports', 'customers', 'receipt-settings'])) showProblems.push('showcase rows are ' + showKeys.join(','))
 const pointOk = (pt, where) => {
   if (!(typeof pt.x === 'number' && pt.x >= 0 && pt.x <= 100 && typeof pt.y === 'number' && pt.y >= 0 && pt.y <= 100)) showProblems.push(where + ' position outside 0 to 100')
   if (!bilingual(pt.title) || !bilingual(pt.text)) showProblems.push(where + ' needs title and text in en and km')
   ;['en', 'km'].forEach((l) => ['title', 'text'].forEach((k) => { if (pt[k] && SUPERLATIVE.test(String(pt[k][l] || ''))) showProblems.push(where + ' ' + k + ' ' + l + ' promises too much') }))
-  if (pt.compact) pointOk(pt.compact, where + ' compact')
+  ;['tx', 'ty'].forEach((k) => { if (k in pt && !(typeof pt[k] === 'number' && pt[k] >= 0 && pt[k] <= 100)) showProblems.push(where + ' ' + k + ' outside 0 to 100') })
 }
 plans.showcase.forEach((row) => {
   Object.keys(row.views).forEach((view) => {
@@ -248,12 +254,19 @@ plans.showcase.forEach((row) => {
 })
 const rcPoints = plans.receipts && plans.receipts.points
 if (!Array.isArray(rcPoints) || rcPoints.length !== 3) showProblems.push('receipts need exactly 3 pointers')
-else rcPoints.forEach((pt, i) => pointOk(pt, 'receipt pointer ' + (i + 1)))
+else rcPoints.forEach((pt, i) => {
+  if (!bilingual(pt.title) || !bilingual(pt.text)) showProblems.push('receipt pointer ' + (i + 1) + ' needs title and text in en and km')
+  ;['full', 'compact'].forEach((mode) => ['en', 'km', 'both'].forEach((l) => {
+    const at = pt.at && pt.at[mode] && pt.at[mode][l]
+    if (!at) showProblems.push('receipt pointer ' + (i + 1) + ' has no place on ' + mode + ' ' + l)
+    else pointOk(Object.assign({ title: pt.title, text: pt.text }, at), 'receipt pointer ' + (i + 1) + ' ' + mode + ' ' + l)
+  }))
+})
 check('pointers: 3 to 5 per picture, position 0 to 100, both languages, no big promises', showProblems)
 
 const idProblems = []
 const RESERVED = /^(settings|sidebar|customize|upgrade|downloads|comment-.*)$/i
-const NEEDED = { 'index.html': ['do', 'screens', 'receipts', 'start', 'safety', 'plans'], 'pricing.html': ['cards', 'every', 'compare'] }
+const NEEDED = { 'index.html': ['do', 'screens', 'receipts', 'start', 'safety', 'plans'], 'pricing.html': ['cards', 'every', 'compare'], 'security.html': ['claims', 'not-claimed', 'numbers'] }
 htmlFiles.forEach((f) => {
   const text = read(f)
   const ids = Array.from(text.matchAll(/\sid="([^"]+)"/g)).map((m) => m[1])
@@ -278,6 +291,60 @@ else plans.limits.forEach((lim) => {
   PLAN_KEYS.forEach((k) => { if (!(lim.values && k in lim.values)) tierProblems.push('limit value for ' + k) })
 })
 check('plans: website and website editor start at Pro, Basic says nothing about a website, limits is a list', tierProblems)
+
+const secProblems = []
+const FORBIDDEN_FIELDS = ['evidence', 'confidence', 'proof_shot', 'km_check', 'km_note', 'not_found', 'lead_notes', 'must_show', 'reach']
+const PATH_LINE = /[A-Za-z0-9_./-]+\.(?:ts|tsx|cjs|mjs|js|json|toml|sql|md|yml):[0-9]+/
+const inTests = (f) => /^tests\//.test(rel(f))
+const secFile = path.join(SITE, 'security.json')
+if (!fs.existsSync(secFile)) secProblems.push('security.json is missing')
+else {
+  const sec = JSON.parse(read(secFile))
+  const walkKeys = (v, where) => {
+    if (Array.isArray(v)) v.forEach((x, i) => walkKeys(x, where + '[' + i + ']'))
+    else if (v && typeof v === 'object') Object.keys(v).forEach((k) => { if (FORBIDDEN_FIELDS.includes(k)) secProblems.push('forbidden field ' + k + ' at ' + where); walkKeys(v[k], where + '.' + k) })
+  }
+  walkKeys(sec, 'security.json')
+  Object.keys(sec).forEach((k) => { if (!['intro', 'groups', 'not_claimed', 'facts'].includes(k)) secProblems.push('unexpected top-level field ' + k) })
+  if (!bilingual(sec.intro)) secProblems.push('intro needs en and km')
+  if (!Array.isArray(sec.groups) || sec.groups.length === 0) secProblems.push('no groups')
+  else sec.groups.forEach((g, gi) => {
+    Object.keys(g).forEach((k) => { if (!['title', 'claims'].includes(k)) secProblems.push('group ' + gi + ' field ' + k) })
+    if (!bilingual(g.title)) secProblems.push('group ' + gi + ' title')
+    g.claims.forEach((c, ci) => {
+      Object.keys(c).forEach((k) => { if (!['claim', 'based_on'].includes(k)) secProblems.push('claim ' + gi + '.' + ci + ' field ' + k) })
+      if (!bilingual(c.claim) || !bilingual(c.based_on)) secProblems.push('claim ' + gi + '.' + ci + ' needs claim and based_on in en and km')
+    })
+  })
+  if (!Array.isArray(sec.not_claimed) || sec.not_claimed.length === 0) secProblems.push('what we do not claim is empty')
+  else sec.not_claimed.forEach((n, i) => { if (!bilingual(n)) secProblems.push('not claimed ' + i) })
+  if (!Array.isArray(sec.facts)) secProblems.push('facts')
+  else sec.facts.forEach((f, i) => {
+    Object.keys(f).forEach((k) => { if (!['value', 'en', 'km'].includes(k)) secProblems.push('fact ' + i + ' field ' + k) })
+    if (!nonEmpty(f.value) || !bilingual(f)) secProblems.push('fact ' + i)
+  })
+}
+textFiles.forEach((f) => {
+  if (inTests(f)) return
+  const text = read(f)
+  if (PATH_LINE.test(text)) secProblems.push(rel(f) + ' has text that looks like a source file and line number')
+  FORBIDDEN_FIELDS.forEach((k) => { if (new RegExp('["\'"]' + k + '["\'"]\\s*:').test(text)) secProblems.push(rel(f) + ' has the field name ' + k) })
+})
+check('security: only the reviewed fields are published, no evidence, confidence, proof or source line text, not-claimed list present', secProblems)
+
+const aboutProblems = []
+if (!('about' in plans)) aboutProblems.push('plans.json needs an about entry (null until filled)')
+else if (plans.about !== null) {
+  const a = plans.about
+  if (!nonEmpty(a.name) || !bilingual(a.role) || !bilingual(a.bio)) aboutProblems.push('about name, role and bio')
+  if (!(a.photo === null || nonEmpty(a.photo))) aboutProblems.push('about photo')
+  if (!Array.isArray(a.projects)) aboutProblems.push('about projects')
+  else a.projects.forEach((p, i) => { if (!nonEmpty(p.name) || !bilingual(p.what)) aboutProblems.push('about project ' + i) })
+  if (a.first_client !== null && !(a.first_client && nonEmpty(a.first_client.name) && bilingual(a.first_client.note))) aboutProblems.push('about first_client')
+}
+const indexHtml = read(path.join(SITE, 'index.html'))
+if (!/<section[^>]*id="about"[^>]*hidden/.test(indexHtml)) aboutProblems.push('about section must start hidden')
+check('about: the slot exists, is null or complete, and the section starts hidden', aboutProblems)
 
 const pageProblems = []
 htmlFiles.forEach((f) => {

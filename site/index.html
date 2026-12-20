@@ -21,6 +21,7 @@
       <ul class="menu">
         <li><a href="index.html" aria-current="page" data-i18n="nav_intro">Introduction</a></li>
         <li><a href="pricing.html" data-i18n="nav_plans">Plans and prices</a></li>
+        <li><a href="security.html" data-i18n="nav_security">Security</a></li>
       </ul>
     </nav>
     <div class="langs" role="group" data-i18n-aria="lang_label" aria-label="Language">
@@ -45,10 +46,10 @@
       <div class="hero-visual">
         <div class="frame rise">
           <div class="frame-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-          <img src="img/till-desktop-en.png" data-pic="hero-main" width="1366" height="800" alt="The till on a computer, with three items in the cart and the total." data-i18n-alt="alt1">
+          <div class="crop" data-crop><img data-pic="hero-main" width="1366" height="800" alt="The dashboard on a computer, with sales figures." data-i18n-alt="alt_dash"></div>
         </div>
         <div class="phone rise rise-late">
-          <img src="img/till-phone-en.png" data-pic="hero-phone" width="390" height="844" alt="The till on a phone, with one item in the cart." data-i18n-alt="alt2">
+          <img data-pic="hero-phone" width="390" height="844" alt="The till on a phone, with three items in the cart, the total and the Complete Sale button." data-i18n-alt="alt2">
         </div>
       </div>
     </div>
@@ -106,13 +107,8 @@
   <section class="section dark" id="safety" data-guide="h_safe" aria-labelledby="h-safe">
     <div class="wrap">
       <h2 id="h-safe" data-i18n="h_safe">Safety</h2>
-      <ul class="safety">
-        <li><span class="ico" data-icon="shield"></span><span data-i18n="s1">A new device needs an administrator to approve it before staff can sign in.</span></li>
-        <li><span class="ico" data-icon="key"></span><span data-i18n="s2">Two-step sign-in with an authenticator app, if you turn it on.</span></li>
-        <li><span class="ico" data-icon="log"></span><span data-i18n="s3">An audit log shows who did what, and when.</span></li>
-        <li><span class="ico" data-icon="undo"></span><span data-i18n="s4">Undo reverses many recent changes, such as stock and sale edits.</span></li>
-        <li><span class="ico" data-icon="backup"></span><span data-i18n="s5">An administrator can take a backup at any time.</span></li>
-      </ul>
+      <ul class="safety" id="safety-list"></ul>
+      <p class="safety-more"><a class="btn btn-light" href="security.html" data-i18n="safe_more">How secure is it, and based on what?</a></p>
     </div>
   </section>
 
@@ -121,6 +117,11 @@
     <ul class="receipts" id="plan-row"></ul>
     <p data-plans-error class="muted"></p>
     <p class="center"><a class="btn" href="pricing.html" data-i18n="plans_link">Compare plans and prices</a></p>
+  </section>
+
+  <section class="section wrap about" id="about" data-guide="g_about" aria-labelledby="h-about" hidden>
+    <h2 id="h-about"></h2>
+    <div class="about-card" id="about-card"></div>
   </section>
 
   <section class="closing" aria-labelledby="h-closing">
