@@ -25,7 +25,8 @@ pinned by number in the test; reclassifying one is an edit to that list.
 
 ## Shared migrations from 0270 on
 
-They are `SCHEMA` or `GENERIC-DATA`. `CLIENT-SPECIFIC-DATA` is refused outright from 0270.
+They are `SCHEMA` or `GENERIC-DATA`. `CLIENT-SPECIFIC-DATA` is refused from 0270 unless the entry carries a
+`clientPolicy` line naming the owner ruling the file forces on every database. Only 0310 does (below).
 
 To add a migration, add the file and its manifest entry in the same commit. The test prints the exact
 entry to paste (name, sha256, class, reason) when one is missing. Once merged, the bytes are frozen:
@@ -39,8 +40,10 @@ or later:
 | Rule | Refuses |
 |---|---|
 | `literal-id` | An integer literal of 1000 or more in a WHERE, ON, HAVING, WHEN, an IN list, a BETWEEN or a VALUES list of a data statement. |
-| `pinned-id` | An id column (`id`, `*_id`) compared with `=` or `IN` to a literal id of any size. 0164 and 0183 pin ids below 1000. Added beyond the 1000 threshold: it fires on none of the 191 legacy files that are not client-specific. |
-| `literal-rows` | An INSERT whose rows are literals (VALUES, or a FROM-less SELECT), or another write that carries two or more literal rows, also inside a CTE or a UNION ALL. Stricter than "multi-row": 0030 seeds one row, an organization. `settings` and `system_flags` may take several default keys in one insert-if-absent statement. |
+| `pinned-id` | An id column (`id`, `*_id`) compared with `=` or `IN` to a literal id of any size, however it is written: `42 = id`, `id = 0x2A`, `id = '42'`, `CASE id WHEN 41 ...`. 0164 and 0183 pin ids below 1000. |
+| `literal-rows` | An INSERT whose rows are literals (VALUES, or a FROM-less SELECT), or another write that carries two or more literal rows, also inside a CTE or a UNION ALL. Stricter than "multi-row": 0030 seeds one row, an organization. Also counted as rows: a `json_each` / `json_tree` over a literal JSON text, the literal rows of all statements that fill one table the file created (a staged table copied into a real one; a guard row computed from the database does not count), and VALUES or FROM-less rows in a trigger body (rows built from `NEW` / `OLD` do not count), in a `SCHEMA` file too. `system_flags` may take several constants in one insert-if-absent statement. |
+| `identity-literal` | A name, phone, e-mail, barcode, SKU or label column (`name`, `*_name`, `phone`, `email`, `barcode`, `sku`, `label`, `nickname`) compared with, or set to, a string literal in a data write or a trigger body: a row picked or written by its name. Catalog lookups (`sqlite_master`, `pragma_*`) and tables the file created are not checked. |
+| `settings-value` | A write to `settings` that carries a string value: a client's own configuration. A default every client must have is exempted line by line with its reason. `system_flags` (internal fences) is not covered. |
 | `unconditional-write` | UPDATE or DELETE with no WHERE (or `WHERE 1`), `REPLACE INTO`, `INSERT OR REPLACE`, `ON CONFLICT DO UPDATE` with no WHERE. A backfill needs a real predicate such as `WHERE col IS NULL`. |
 | `check-literal-id` | A CHECK in CREATE TABLE or ALTER that names a literal id (`col = 16951`, `col IN (...)`). Bounds such as `<= 65536` are fine. |
 | `denylist` | Any literal from the client deny-list anywhere in the file, comments included. |
@@ -51,14 +54,33 @@ finding. Triggers, views and indexes are schema: only `pinned-id` is checked in 
 pinned data), because their bodies legitimately carry large numeric bounds.
 
 **What the lint cannot see.** A policy rewrite with an honest-looking WHERE passes every rule:
-0072, 0099, 0110, 0111, 0117, 0166 and 0178 all do, and the test pins them as the seven the lint is
-blind to. The class gate and the review of each reason line are the other half. A `GENERIC-DATA`
+0110, 0111, 0117 and 0178 all do, and the test pins them as the four the lint is blind to
+(the identity-literal rule now sees 0072, 0099 and 0166). The class gate and the review of each reason line are the other half. A `GENERIC-DATA`
 reason has to say why the statement is correct on a database that is not the client the file was written for.
 
-**Exemptions.** A file numbered 270 or later may list `exemptions: [{ "rule": "...", "reason": "..." }]`
-in its manifest entry, for example the singleton settings row whose id is 1 on every client. The reason
-must be at least 20 characters, `denylist` and `class-understated` cannot be exempted, and an exemption
-silences only its own rule. Five files written before the lint existed carry one, each with its reason in the manifest: 0308, 0310 and 0323 (a `system_flags` bookkeeping upsert), 0313 (guard ceilings, not ids) and 0317 (the singleton token row, id 1). The test pins that list and fails if an exemption silences nothing.
+**Exemptions.** A file numbered 270 or later may list `exemptions: [{ "rule": "...", "lines": [n, ...], "reason": "..." }]`
+in its manifest entry, for example the singleton settings row whose id is 1 on every client. It covers the
+named rule on the named lines only: the same rule on another line, or another rule on that line, still fails,
+and an exemption with no `lines`, or for a line that carries no such finding, fails the test. The reason
+must be at least 20 characters and `denylist` and `class-understated` cannot be exempted. Five files written before the lint existed carry one, each with its reason in the manifest: 0308 line 85, 0310 lines 38 and 75, 0323 line 20 (a `system_flags` bookkeeping upsert), 0313 lines 97 to 112 (guard ceilings, not ids) and 0317 lines 28, 34 and 41 (the singleton token row, id 1). The test pins those files and lines.
+
+**0310 forces a role policy.** `0310_dashboard_for_staff_roles.sql` is classed `CLIENT-SPECIFIC-DATA`
+(with `clientPolicy`) because it is not a default: on every manager and employee role it sets
+`dashboard` to true (even where the client stored false) and sets an employee's `dashboard_export` to false
+(overwriting an explicit true). Only `sales:view_courier_cost` and a manager's `dashboard_export` are written
+where absent. It reflects the first client's owner ruling of Nov 2026. A new client gets no effect from it:
+a database provisioned from the baseline reaches 0310 with no roles, so it changes nothing, and the runtime then seeds the same
+values from `lib/roleDefaults.ts` as that client's own starting point. An already populated second client that
+has not applied 0310 yet has its staff Dashboard settings forced at its next migrate, so confirm with that
+client's owner before its next deploy.
+
+**0313 aborts a large database.** `0313_cost_4dp_repair.sql` stops with an error, and so stops the deploy, when more
+than 500 products or more than 5000 lots or cost entries need rounding to 4 decimals. It is a no-op on a clean or
+empty database. A new client provisioned from the baseline reaches 0313 with empty `products`, `product_batches` and
+`product_cost_entries`, so it passes; `provision-database.mjs` refuses any database that is not empty and
+prints the check. An existing populated client above the ceilings must first round its costs in smaller
+batches by its own per-account repair (outside this repository, with the same pre and post counts) and then
+apply the migration. The file is applied and frozen, so the ceilings cannot be raised here.
 
 **Deny-list.** Names of other clients must never be committed. The lint reads them at run time from
 `BOS_CLIENT_DENYLIST` (comma or newline separated) or from `cloudflare/scripts/.client-denylist.local`
@@ -88,7 +110,7 @@ a ledger stamp, and then only the migrations numbered 0270 and later run on it.
 4. Stamp `d1_migrations` with the 215 file names 0001 to 0269, in file order.
 5. Verify the `sqlite_master` fingerprint equals the baseline's, the ledger count is 215, and every
    business table is empty.
-6. `wrangler d1 migrations apply` now sees 0270 and later as the only pending files: the 42 files 0270 to 0336 (29 SCHEMA, 13 GENERIC-DATA, all client-neutral by the lint) and anything newer. They write the generic rows listed in `test-migration-fresh-chain-rows-pure.cjs` (six `system_flags` keys and the count-population stamp).
+6. `wrangler d1 migrations apply` now sees 0270 and later as the only pending files: the 42 files 0270 to 0336 (29 SCHEMA, 12 GENERIC-DATA, and 0310 which forces a role policy but changes nothing on an empty `roles` table; all pass the lint) and anything newer. They write the generic rows listed in `test-migration-fresh-chain-rows-pure.cjs` (six `system_flags` keys and the count-population stamp).
 
 Locally, one command does 3 to 5 and refuses anything but an empty database:
 

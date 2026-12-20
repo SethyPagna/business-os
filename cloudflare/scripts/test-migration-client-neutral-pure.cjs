@@ -53,16 +53,18 @@ check('the legacy class split is pinned: 137 SCHEMA, 57 GENERIC-DATA, 21 CLIENT-
   assert.equal(count('SCHEMA'), 137)
   assert.equal(count('GENERIC-DATA'), 57)
   assert.equal(count('CLIENT-SPECIFIC-DATA'), 21)
-  const client = manifest.migrations.filter((m) => m.class === 'CLIENT-SPECIFIC-DATA').map((m) => m.name.slice(0, 4))
+  const client = legacyEntries.filter((m) => m.class === 'CLIENT-SPECIFIC-DATA').map((m) => m.name.slice(0, 4))
   assert.deepEqual(client, CLIENT_SPECIFIC, 'reclassifying a legacy migration is a decision: edit this list in the same commit and say why')
 })
 
-check('no file from 0270 on is CLIENT-SPECIFIC-DATA, and the 42 files written before the lint existed are classified and linted', () => {
+check('from 0270 on only 0310 is CLIENT-SPECIFIC-DATA (it forces a role policy), and the 42 files written before the lint existed are classified and linted', () => {
   assert.equal(lateEntries.length, 42)
-  assert.ok(lateEntries.every((m) => m.class !== 'CLIENT-SPECIFIC-DATA'))
+  assert.deepEqual(lateEntries.filter((m) => m.class === 'CLIENT-SPECIFIC-DATA').map((m) => m.name.slice(0, 4)), ['0310'], 'a new forced client policy is a decision: edit this list in the same commit and say why')
+  const policy = lateEntries.find((m) => m.name.startsWith('0310'))
+  assert.ok(policy.clientPolicy && /FORCES/.test(policy.reason), 'the reason says the file forces the policy and clientPolicy names the ruling')
   const count = (cls) => lateEntries.filter((m) => m.class === cls).length
   assert.equal(count('SCHEMA'), 29)
-  assert.equal(count('GENERIC-DATA'), 13)
+  assert.equal(count('GENERIC-DATA'), 12)
 })
 
 // D1 and workerd refuse a compound SELECT of more than 5 terms; better-sqlite3 allows 500, so a longer one passes every
@@ -74,7 +76,7 @@ function compoundTerms(tokens) {
   let most = 1
   for (const tk of tokens) {
     if (tk.t === 'p' && tk.v === '(') { depth += 1; unions.set(depth, 0) } else if (tk.t === 'p' && tk.v === ')') depth -= 1
-    else if (tk.t === 'word' && tk.u === 'UNION') { const n = (unions.get(depth) || 0) + 1; unions.set(depth, n); most = Math.max(most, n + 1) }
+    else if (tk.t === 'word' && (tk.u === 'UNION' || tk.u === 'EXCEPT' || tk.u === 'INTERSECT')) { const n = (unions.get(depth) || 0) + 1; unions.set(depth, n); most = Math.max(most, n + 1) }
   }
   return most
 }
@@ -83,18 +85,27 @@ check('no statement of any migration has a compound SELECT over D1\'s 5-term cap
   const six = Array.from({ length: 6 }, (_, i) => `SELECT ${i} AS n`).join(' UNION ALL ')
   assert.equal(Math.max(...splitStatements(`INSERT INTO t (n) SELECT n FROM (${six});`).map((s) => compoundTerms(s.tokens))), 6)
   assert.equal(Math.max(...splitStatements(`SELECT 1 UNION ALL SELECT 2;`).map((s) => compoundTerms(s.tokens))), 2)
+  const sixExcept = Array.from({ length: 6 }, (_, i) => `SELECT ${i} AS n`).join(' EXCEPT ')
+  assert.equal(Math.max(...splitStatements(`SELECT n FROM (${sixExcept});`).map((s) => compoundTerms(s.tokens))), 6, 'EXCEPT and INTERSECT count toward the cap too')
   const over = []
   for (const [name, bytes] of files) for (const st of splitStatements(bytes.toString('utf8'))) if (compoundTerms(st.tokens) > D1_COMPOUND_SELECT_CAP) over.push(`${name}:${st.line}`)
   assert.deepEqual(over, [], 'a compound SELECT of more than 5 terms stops every new D1 database')
 })
 
-check('the known exceptions in 0270+ are exactly five files, each for one rule and each with a reason', () => {
-  const exempt = Object.fromEntries(lateEntries.filter((m) => m.exemptions && m.exemptions.length).map((m) => [m.name.slice(0, 4), m.exemptions.map((x) => x.rule)]))
-  assert.deepEqual(exempt, { '0308': ['unconditional-write'], '0310': ['unconditional-write'], '0313': ['literal-id'], '0317': ['pinned-id'], '0323': ['unconditional-write'] }, 'a new exemption is a decision: add it here in the same commit and say why')
+check('the known exceptions in 0270+ are exactly five files and these lines, each for one rule and each with a reason', () => {
+  const exempt = Object.fromEntries(lateEntries.filter((m) => m.exemptions && m.exemptions.length).map((m) => [m.name.slice(0, 4), m.exemptions.map((x) => `${x.rule}@${x.lines.join(',')}`)]))
+  assert.deepEqual(exempt, {
+    '0308': ['unconditional-write@85'],
+    '0310': ['unconditional-write@38,75'],
+    '0313': ['literal-id@97,101,104,109,112'],
+    '0317': ['pinned-id@28,34,41'],
+    '0323': ['unconditional-write@20'],
+  }, 'a new exemption is a decision: add it here in the same commit and say why')
   for (const m of lateEntries) {
     const bare = lintMigration({ name: m.name, sql: files.get(m.name).toString('utf8'), cls: m.class })
-    const rules = [...new Set(bare.map((v) => v.rule))].sort()
-    assert.deepEqual(rules, (m.exemptions || []).map((x) => x.rule).sort(), `${m.name}: an exemption must silence a real finding and every finding must be exempted`)
+    const found = [...new Set(bare.map((v) => `${v.rule}@${v.line}`))].sort()
+    const exempted = (m.exemptions || []).flatMap((x) => x.lines.map((n) => `${x.rule}@${n}`)).sort()
+    assert.deepEqual(found, exempted, `${m.name}: an exemption must silence a real finding on its own line and every finding must be exempted`)
   }
 })
 
@@ -155,25 +166,33 @@ check('manifest controls: the class must tell the truth about whether rows are w
   assert.match(verifyManifest({ ...m, migrations: [{ ...m.migrations[0], class: 'GENERIC-DATA' }, m.migrations[1]] }, body).join('\n'), /0001_a\.sql: class GENERIC-DATA but the file writes no rows/)
 })
 
-check('manifest controls: from 0270 on, CLIENT-SPECIFIC-DATA is refused outright', () => {
+check('manifest controls: from 0270 on, CLIENT-SPECIFIC-DATA is refused unless the entry names the client policy it forces', () => {
   const { manifest: m, body } = sample({ '0270_x.sql': Buffer.from('UPDATE a SET n = n WHERE n IS NULL;\n') })
   const refused = { ...m, migrations: m.migrations.map((e) => (e.name === '0270_x.sql' ? { ...e, class: 'CLIENT-SPECIFIC-DATA' } : e)) }
   assert.match(verifyManifest(refused, body).join('\n'), /0270_x\.sql: shared migrations numbered 270\+ must be SCHEMA or GENERIC-DATA/)
+  const declared = { ...m, migrations: m.migrations.map((e) => (e.name === '0270_x.sql' ? { ...e, class: 'CLIENT-SPECIFIC-DATA', clientPolicy: 'the first client owner ruling of a fixture date' } : e)) }
+  assert.deepEqual(verifyManifest(declared, body), [])
   assert.deepEqual(verifyManifest(m, body), [], 'the same file classified GENERIC-DATA is fine')
 })
 
 check('manifest controls: a 0270+ file that breaks a rule is refused with the line and the rule, and a reasoned exemption silences only that rule', () => {
-  const sql = 'UPDATE suppliers SET name = \'x\' WHERE id = 38;\nUPDATE products SET cost_price_usd = 0;\n'
+  const sql = 'UPDATE suppliers SET note = \'x\' WHERE id = 38;\nUPDATE products SET cost_price_usd = 0;\n'
   const { manifest: m, body } = sample({ '0270_x.sql': Buffer.from(sql) })
   const problems = verifyManifest(m, body)
   assert.ok(problems.some((p) => /0270_x\.sql:1 \[pinned-id\]/.test(p)), problems.join('\n'))
   assert.ok(problems.some((p) => /0270_x\.sql:2 \[unconditional-write\]/.test(p)), problems.join('\n'))
-  const exempt = (rule, reason) => ({ ...m, migrations: m.migrations.map((e) => (e.name === '0270_x.sql' ? { ...e, exemptions: [{ rule, reason }] } : e)) })
+  const exempt = (rule, reason, lines = [1]) => ({ ...m, migrations: m.migrations.map((e) => (e.name === '0270_x.sql' ? { ...e, exemptions: [{ rule, lines, reason }] } : e)) })
   const after = verifyManifest(exempt('pinned-id', 'the singleton settings row has id 1 on every client'), body)
   assert.ok(!after.some((p) => /\[pinned-id\]/.test(p)) && after.some((p) => /\[unconditional-write\]/.test(p)))
   assert.match(verifyManifest(exempt('pinned-id', 'because'), body).join('\n'), /needs a reason of at least 20 characters/)
   assert.match(verifyManifest(exempt('denylist', 'a long enough reason for this'), body).join('\n'), /unknown or non-exemptable rule "denylist"/)
-  const early = { ...m, migrations: m.migrations.map((e) => (e.name === '0001_a.sql' ? { ...e, exemptions: [{ rule: 'pinned-id', reason: 'a long enough reason for this' }] } : e)) }
+  // line-level: the same rule on another line is still refused, a whole-rule exemption is refused, a line with no finding is stale
+  assert.ok(verifyManifest(exempt('pinned-id', 'the singleton settings row has id 1 on every client', [2]), body).some((p) => /0270_x\.sql:1 \[pinned-id\]/.test(p)), 'an exemption for line 2 does not cover line 1')
+  assert.match(verifyManifest(exempt('pinned-id', 'the singleton settings row has id 1 on every client', [2]), body).join('\n'), /covers line 2, which has no such finding/)
+  const wholeRule = { ...m, migrations: m.migrations.map((e) => (e.name === '0270_x.sql' ? { ...e, exemptions: [{ rule: 'pinned-id', reason: 'the singleton settings row has id 1 on every client' }] } : e)) }
+  assert.match(verifyManifest(wholeRule, body).join('\n'), /must name the exact lines it covers/)
+  assert.ok(verifyManifest(wholeRule, body).some((p) => /0270_x\.sql:1 \[pinned-id\]/.test(p)), 'a whole-rule exemption silences nothing')
+  const early = { ...m, migrations: m.migrations.map((e) => (e.name === '0001_a.sql' ? { ...e, exemptions: [{ rule: 'pinned-id', lines: [1], reason: 'a long enough reason for this' }] } : e)) }
   assert.match(verifyManifest(early, body).join('\n'), /exemptions are only for files numbered 270 or later/)
 })
 
@@ -190,10 +209,10 @@ const MUST_REFUSE = [
   ['literal-id', 'a threshold in WHERE', "UPDATE products SET is_active = 0 WHERE stock_quantity > 5000;", ['literal-id']],
   ['literal-id', 'a BETWEEN bound', 'DELETE FROM fees WHERE amount_khr BETWEEN 100 AND 250000;', ['literal-id']],
   ['literal-id', 'an IN list', "UPDATE sales SET note = 'x' WHERE total_khr IN (1000, 2000, 3000);", ['literal-id']],
-  ['literal-id', 'a VALUES list', "INSERT INTO settings (key, value) VALUES ('daily_cap', 20000) ON CONFLICT(key) DO NOTHING;", ['literal-id']],
+  ['literal-id', 'a VALUES list', "INSERT INTO price_tiers (code, cap) VALUES ('a', 20000), ('b', 30000);", ['literal-id', 'literal-rows']],
   ['literal-id', 'the 2nd branch of an OR', "UPDATE products SET is_active = 0 WHERE is_active = 1 OR cost_price_usd = 12345;", ['literal-id']],
   // pinned-id: an id column compared to a literal, any size
-  ['pinned-id', 'id = 38 (below 1000)', "UPDATE suppliers SET name = 'Merged' WHERE id = 38;", ['pinned-id']],
+  ['pinned-id', 'id = 38 (below 1000)', "UPDATE suppliers SET note = 'Merged' WHERE id = 38;", ['pinned-id']],
   ['pinned-id', 'an *_id IN list', 'DELETE FROM sale_items WHERE sale_id IN (315, 531);', ['pinned-id']],
   ['pinned-id', 'a SET to a literal branch id', "UPDATE sales SET branch_id = 2 WHERE status = 'x';", ['pinned-id']],
   ['pinned-id', 'a guard trigger that names two sale ids', "CREATE TRIGGER sale_lock BEFORE UPDATE ON sale_items WHEN NEW.sale_id IN (315, 531) BEGIN SELECT RAISE(ABORT, 'locked'); END;", ['pinned-id']],
@@ -208,9 +227,21 @@ const MUST_REFUSE = [
   ['unconditional-write', 'UPDATE with no WHERE', 'UPDATE products SET cost_price_usd = 0;', ['unconditional-write']],
   ['unconditional-write', 'DELETE with no WHERE', 'DELETE FROM fees;', ['unconditional-write']],
   ['unconditional-write', 'a tautology WHERE', 'UPDATE products SET cost_price_usd = 0 WHERE 1 = 1;', ['unconditional-write']],
-  ['unconditional-write', 'INSERT OR REPLACE', "INSERT OR REPLACE INTO settings (key, value) VALUES ('k', 'v');", ['unconditional-write']],
-  ['unconditional-write', 'REPLACE INTO', "REPLACE INTO settings (key, value) VALUES ('k', 'v');", ['unconditional-write']],
-  ['unconditional-write', 'an upsert that overwrites (the 0179 / 0251 shape)', "INSERT INTO settings (key, value) VALUES ('loyalty_points_enabled', 'false') ON CONFLICT(key) DO UPDATE SET value = excluded.value;", ['unconditional-write']],
+  ['unconditional-write', 'INSERT OR REPLACE', "INSERT OR REPLACE INTO system_flags (key, value) VALUES ('k', 'v');", ['unconditional-write']],
+  ['unconditional-write', 'REPLACE INTO', "REPLACE INTO system_flags (key, value) VALUES ('k', 'v');", ['unconditional-write']],
+  ['unconditional-write', 'an upsert that overwrites (the 0179 / 0251 shape)', "INSERT INTO settings (key, value) VALUES ('loyalty_points_enabled', 'false') ON CONFLICT(key) DO UPDATE SET value = excluded.value;", ['settings-value', 'unconditional-write']],
+  // the review's bypasses (S2): each shape below passed the lint before its rule existed
+  ['literal-rows', 'client rows inline as a JSON text (json_each over a literal)', "INSERT INTO customers (name, phone) SELECT json_extract(value, '$.n'), json_extract(value, '$.p') FROM json_each('[{\"n\":\"A\",\"p\":\"1\"},{\"n\":\"B\",\"p\":\"2\"}]');", ['literal-rows']],
+  ['literal-rows', 'a staged table filled one row per statement, then copied', "CREATE TABLE stage_0270 (n TEXT); INSERT INTO stage_0270 VALUES ('a'); INSERT INTO stage_0270 VALUES ('b'); INSERT INTO customers (name) SELECT n FROM stage_0270;", ['literal-rows']],
+  ['literal-rows', 'a trigger body with literal rows, in a SCHEMA file', "CREATE TRIGGER t_rows AFTER INSERT ON a BEGIN INSERT INTO customers (note) VALUES ('x'), ('y'); END;", ['literal-rows'], 'SCHEMA'],
+  ['settings-value', 'business settings written as values', "INSERT OR IGNORE INTO settings (key, value) VALUES ('business_name', 'A Real Shop'), ('business_phone', '012');", ['settings-value']],
+  ['identity-literal', 'a row picked by a person name', "UPDATE customers SET phone = '012' WHERE name = 'A Person';", ['identity-literal']],
+  ['identity-literal', 'rows removed by barcode', "DELETE FROM products WHERE barcode IN ('1', '2');", ['identity-literal']],
+  ['identity-literal', 'a trigger body that names a person', "CREATE TRIGGER t_name AFTER INSERT ON a BEGIN UPDATE customers SET phone = '1' WHERE name = 'A'; END;", ['identity-literal'], 'SCHEMA'],
+  ['pinned-id', 'the operands swapped (42 = id)', "UPDATE customers SET note = 'x' WHERE 42 = id;", ['pinned-id']],
+  ['pinned-id', 'a hex id', "UPDATE customers SET note = 'x' WHERE id = 0x2A;", ['pinned-id']],
+  ['pinned-id', 'a quoted id', "UPDATE customers SET note = 'x' WHERE id = '42';", ['pinned-id']],
+  ['pinned-id', 'one CASE arm per pinned id', "UPDATE customers SET note = CASE id WHEN 41 THEN 'a' ELSE 'b' END WHERE note IS NULL;", ['pinned-id']],
   ['unconditional-write', 'an UPDATE with only a subquery WHERE', 'UPDATE products SET cost_price_usd = (SELECT 0 FROM branches WHERE id = branch_id);', ['unconditional-write']],
   // check-literal-id
   ['check-literal-id', 'a CHECK IN list of ids', 'CREATE TABLE r (sale_id INTEGER NOT NULL CHECK (sale_id IN (16951, 16952)));', ['check-literal-id']],
@@ -220,7 +251,11 @@ const MUST_REFUSE = [
 const MUST_PASS = [
   ['DDL with bounds in CHECK and a partial index above 1000', "CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT CHECK (length(body) <= 65536), qty INTEGER CHECK (qty BETWEEN 0 AND 1000000)); CREATE INDEX i ON t(body) WHERE qty > 1000; ALTER TABLE t ADD COLUMN c TEXT;"],
   ['a trigger with a CASE, an inner semicolon and a large bound', "CREATE TRIGGER trg AFTER INSERT ON t WHEN NEW.qty > 100000000000 BEGIN UPDATE t SET c = CASE WHEN NEW.qty > 5000 THEN 'a' ELSE 'b' END WHERE id = NEW.id; SELECT 1; END;"],
-  ['several default settings, insert-if-absent', "INSERT INTO settings (key, value, updated_at) VALUES ('a', '1', CURRENT_TIMESTAMP), ('b', '2', CURRENT_TIMESTAMP) ON CONFLICT(key) DO NOTHING;"],
+  ['several system flags, insert-if-absent', "INSERT INTO system_flags (key, value, updated_at) VALUES ('a', '1', CURRENT_TIMESTAMP), ('b', '2', CURRENT_TIMESTAMP) ON CONFLICT(key) DO NOTHING;"],
+  ['catalog guards that name a table or an index (sqlite_master, pragma_table_info)', "SELECT CASE WHEN (SELECT COUNT(*) FROM sqlite_master WHERE name IN ('a', 'b')) = 2 AND (SELECT COUNT(*) FROM pragma_table_info('t') WHERE name = 'c') = 1 THEN 1 ELSE json_extract('[]', '$[x_pre]') END;"],
+  ['guard rows computed from the database, many statements into a table the file created', "CREATE TABLE g_0270 (check_name TEXT, ok INTEGER); INSERT INTO g_0270 (check_name, ok) SELECT 'a', CASE WHEN (SELECT COUNT(*) FROM t) >= 0 THEN 1 ELSE 0 END; INSERT INTO g_0270 (check_name, ok) SELECT 'b', CASE WHEN (SELECT COUNT(*) FROM t) >= 0 THEN 1 ELSE 0 END; DROP TABLE g_0270;"],
+  ['a trigger body with one row built from NEW', "CREATE TRIGGER t_ok AFTER INSERT ON a BEGIN INSERT INTO log (kind, ref) VALUES ('a', NEW.id); END;"],
+  ['ids written as the ordinary comparison with zero and a bound', 'UPDATE customers SET note = NULL WHERE id > 0 AND id <> 0;'],
   ['a backfill with a rule predicate', 'UPDATE products SET name_key = lower(trim(name)) WHERE name_key IS NULL;'],
   ['a table rebuild', 'CREATE TABLE p_new (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO p_new (id, name) SELECT id, name FROM p; DROP TABLE p; ALTER TABLE p_new RENAME TO p;'],
   ['ids only in a comment and in a string', "-- repairs sale 16951 and id = 40124\nUPDATE sales SET note = 'order 16951' WHERE note = 'id = 40124';"],
@@ -234,10 +269,10 @@ const MUST_PASS = [
 
 check('positive controls: every rule has fixtures and each is refused for exactly that rule', () => {
   const covered = new Set(MUST_REFUSE.map(([rule]) => rule))
-  for (const rule of ['literal-id', 'pinned-id', 'literal-rows', 'unconditional-write', 'check-literal-id']) assert.ok(covered.has(rule), `no fixture for ${rule}`)
-  for (const [rule, label, sql, expected] of MUST_REFUSE) {
+  for (const rule of ['literal-id', 'pinned-id', 'literal-rows', 'unconditional-write', 'check-literal-id', 'identity-literal', 'settings-value']) assert.ok(covered.has(rule), `no fixture for ${rule}`)
+  for (const [rule, label, sql, expected, cls] of MUST_REFUSE) {
     assert.ok(RULES.includes(rule), `unknown rule ${rule}`)
-    assert.deepEqual(rulesOf(sql), expected, `${rule}: ${label} -> ${JSON.stringify(rulesOf(sql))}`)
+    assert.deepEqual(rulesOf(sql, { cls }), expected, `${rule}: ${label} -> ${JSON.stringify(rulesOf(sql, { cls }))}`)
   }
 })
 
@@ -249,7 +284,7 @@ check('deny-list controls: a listed literal is refused wherever it sits, an unli
   const sql = "-- for Acme Fixture Client only\nALTER TABLE t ADD COLUMN c TEXT;"
   assert.deepEqual(lint(sql), [])
   assert.deepEqual(rulesOf(sql, { denylist: ['acme fixture client'] }), ['denylist'])
-  assert.deepEqual(rulesOf("INSERT OR IGNORE INTO settings (key, value) VALUES ('shop', 'ACME FIXTURE CLIENT') ON CONFLICT(key) DO NOTHING;", { denylist: ['Acme Fixture Client'] }), ['denylist'])
+  assert.deepEqual(rulesOf("INSERT OR IGNORE INTO system_flags (key, value) VALUES ('shop', 'ACME FIXTURE CLIENT') ON CONFLICT(key) DO NOTHING;", { denylist: ['Acme Fixture Client'] }), ['denylist'])
   assert.deepEqual(lint(sql, { denylist: ['', 'ab', '  '] }), [], 'blank or 2-character entries never match')
 })
 
@@ -266,10 +301,12 @@ check('deny-list source: environment variable or a local file, empty by default,
 })
 
 check('exemption controls: an exemption silences its own rule and no other', () => {
-  const sql = "UPDATE suppliers SET name = 'x' WHERE id = 38;\nUPDATE products SET cost_price_usd = 0;"
+  const sql = "UPDATE suppliers SET note = 'x' WHERE id = 38;\nUPDATE products SET cost_price_usd = 0;"
   assert.deepEqual(rulesOf(sql), ['pinned-id', 'unconditional-write'])
-  assert.deepEqual(rulesOf(sql, { exemptions: [{ rule: 'pinned-id', reason: 'x' }] }), ['unconditional-write'])
-  assert.deepEqual(rulesOf(sql, { exemptions: [{ rule: 'literal-id', reason: 'x' }] }), ['pinned-id', 'unconditional-write'])
+  assert.deepEqual(rulesOf(sql, { exemptions: [{ rule: 'pinned-id', lines: [1], reason: 'x' }] }), ['unconditional-write'])
+  assert.deepEqual(rulesOf(sql, { exemptions: [{ rule: 'literal-id', lines: [1], reason: 'x' }] }), ['pinned-id', 'unconditional-write'])
+  assert.deepEqual(rulesOf(sql, { exemptions: [{ rule: 'pinned-id', lines: [2], reason: 'x' }] }), ['pinned-id', 'unconditional-write'], 'the right rule on the wrong line silences nothing')
+  assert.deepEqual(rulesOf(sql, { exemptions: [{ rule: 'pinned-id', reason: 'x' }] }), ['pinned-id', 'unconditional-write'], 'a whole-rule exemption silences nothing')
 })
 
 check('class control: a file declared SCHEMA that writes rows is refused as class-understated', () => {
@@ -294,43 +331,43 @@ const SKIPPED_BACKFILLS = ['0010', '0016', '0037', '0038', '0039', '0040', '0041
 // are the files that would contaminate a new client; every one that is NOT empty
 // below is refused if it were submitted today. Empty = the lint cannot see it.
 const EXPECTED_CLIENT = {
-  '0072': [],
-  '0099': [],
+  '0072': ['identity-literal'],
+  '0099': ['identity-literal'],
   '0103': ['literal-rows'],
   '0109': ['unconditional-write'],
   '0110': [],
   '0111': [],
   '0112': ['literal-id', 'pinned-id'],
   '0117': [],
-  '0153': ['literal-id', 'literal-rows', 'pinned-id'],
-  '0163': ['literal-id', 'pinned-id'],
-  '0164': ['pinned-id'],
-  '0165': ['literal-rows'],
-  '0166': [],
-  '0168': ['literal-id', 'literal-rows', 'pinned-id'],
-  '0173': ['literal-id', 'literal-rows', 'pinned-id'],
-  '0174': ['literal-id', 'literal-rows', 'pinned-id'],
+  '0153': ['identity-literal', 'literal-id', 'literal-rows', 'pinned-id'],
+  '0163': ['identity-literal', 'literal-id', 'pinned-id'],
+  '0164': ['identity-literal', 'pinned-id'],
+  '0165': ['identity-literal', 'literal-rows'],
+  '0166': ['identity-literal'],
+  '0168': ['identity-literal', 'literal-id', 'literal-rows', 'pinned-id'],
+  '0173': ['identity-literal', 'literal-id', 'literal-rows', 'pinned-id'],
+  '0174': ['identity-literal', 'literal-id', 'literal-rows', 'pinned-id'],
   '0176': ['literal-id', 'pinned-id'],
   '0178': [],
-  '0179': ['literal-rows', 'unconditional-write'],
-  '0183': ['literal-id', 'literal-rows'],
-  '0251': ['unconditional-write'],
+  '0179': ['literal-rows', 'settings-value', 'unconditional-write'],
+  '0183': ['identity-literal', 'literal-id', 'literal-rows'],
+  '0251': ['identity-literal', 'settings-value', 'unconditional-write'],
 }
 
-check('calibration: the lint refuses 14 of the 21 client-specific migrations and names the 7 policy rewrites it cannot see', () => {
+check('calibration: the lint refuses 17 of the 21 client-specific migrations and names the 4 policy rewrites it cannot see', () => {
   const got = {}
-  for (const entry of manifest.migrations) {
+  for (const entry of legacyEntries) {
     const number = entry.name.slice(0, 4)
     if (entry.class !== 'CLIENT-SPECIFIC-DATA') continue
     got[number] = rulesOf(files.get(entry.name).toString('utf8'), { cls: entry.class })
   }
   assert.deepEqual(got, EXPECTED_CLIENT)
   const blind = Object.keys(EXPECTED_CLIENT).filter((n) => EXPECTED_CLIENT[n].length === 0)
-  assert.deepEqual(blind, ['0072', '0099', '0110', '0111', '0117', '0166', '0178'])
-  assert.equal(Object.keys(EXPECTED_CLIENT).length - blind.length, 14)
+  assert.deepEqual(blind, ['0110', '0111', '0117', '0178'])
+  assert.equal(Object.keys(EXPECTED_CLIENT).length - blind.length, 17)
 })
 
-check('calibration: the SCHEMA and GENERIC-DATA files trip only the three known shapes (derived-column backfills without WHERE, pinned ids in 0145/0146 CHECKs, and 0030\'s one neutral default row)', () => {
+check('calibration: the SCHEMA and GENERIC-DATA files trip only the five known shapes (derived-column backfills without WHERE, pinned ids in 0145/0146 CHECKs, 0030\'s one neutral default row, 0118\'s two shift-policy defaults, 0235\'s migration marker)', () => {
   const got = {}
   for (const entry of legacyEntries) {
     if (entry.class === 'CLIENT-SPECIFIC-DATA') continue
@@ -342,11 +379,13 @@ check('calibration: the SCHEMA and GENERIC-DATA files trip only the three known 
   expected['0145'] = ['check-literal-id']
   expected['0146'] = ['check-literal-id']
   expected['0030'] = ['literal-rows']
+  expected['0118'] = ['settings-value']
+  expected['0235'] = ['identity-literal']
   assert.deepEqual(got, expected)
 })
 
 check('the rule list in the lint is the rule list the manifest tooling and the doc know', () => {
-  assert.deepEqual(RULES, ['literal-id', 'pinned-id', 'literal-rows', 'unconditional-write', 'check-literal-id', 'denylist', 'class-understated'])
+  assert.deepEqual(RULES, ['literal-id', 'pinned-id', 'literal-rows', 'unconditional-write', 'check-literal-id', 'denylist', 'class-understated', 'identity-literal', 'settings-value'])
   const doc = fs.readFileSync(path.join(__dirname, '..', '..', 'docs', 'setup', 'migrations-multi-client.md'), 'utf8')
   for (const rule of RULES) assert.ok(doc.includes(`\`${rule}\``), `docs/setup/migrations-multi-client.md does not describe the rule ${rule}`)
 })

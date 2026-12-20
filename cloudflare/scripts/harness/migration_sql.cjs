@@ -359,22 +359,83 @@ function predicateIntegerLiterals(tokens, min = 1000n) {
  */
 function pinnedIdComparisons(tokens) {
   const found = []
-  const isInt = (tk) => tk && tk.t === 'num' && /^[0-9]+$/.test(tk.v) && /[1-9]/.test(tk.v)
+  // A non-zero id written as a decimal, a hex number or a quoted decimal ('42' compares equal to 42 on an integer column).
+  const isInt = (tk) => tk && ((tk.t === 'num' && ((/^[0-9]+$/.test(tk.v) && /[1-9]/.test(tk.v)) || (/^0[xX][0-9a-fA-F]+$/.test(tk.v) && BigInt(tk.v) > 0n)))
+    || (tk.t === 'str' && /^\s*[0-9]+\s*$/.test(tk.v) && /[1-9]/.test(tk.v)))
+  const isIdCol = (tk) => tk && (tk.t === 'word' || tk.t === 'id') && /^(?:rowid|id|.+_id)$/i.test(tk.v)
+  const notCompare = (tk) => isPunct(tk, '<') || isPunct(tk, '>') || isPunct(tk, '!')
   for (let k = 0; k < tokens.length; k += 1) {
     const tk = tokens[k]
-    if ((tk.t !== 'word' && tk.t !== 'id') || !/^(?:rowid|id|.+_id)$/i.test(tk.v)) continue
+    // literal = id  (the operands swapped)
+    if (isInt(tk) && isPunct(tokens[k + 1], '=') && !notCompare(tokens[k - 1]) && !isPunct(tokens[k - 1], '=') && isIdCol(tokens[k + 2])) {
+      found.push({ column: tokens[k + 2].v, value: tk.v, line: tk.line })
+      continue
+    }
+    // CASE id WHEN 41 THEN ... : one arm per pinned row
+    if (isWord(tk, 'CASE') && isIdCol(tokens[k + 1]) && isWord(tokens[k + 2], 'WHEN') && isInt(tokens[k + 3])) {
+      found.push({ column: tokens[k + 1].v, value: tokens[k + 3].v, line: tk.line })
+      continue
+    }
+    if (!isIdCol(tk)) continue
     const next = tokens[k + 1]
-    if (isPunct(next, '=') && !isPunct(tokens[k - 1], '<') && !isPunct(tokens[k - 1], '>') && !isPunct(tokens[k - 1], '!') && isInt(tokens[k + 2])) {
+    if (isPunct(next, '=') && !notCompare(tokens[k - 1]) && isInt(tokens[k + 2])) {
       found.push({ column: tk.v, value: tokens[k + 2].v, line: tk.line })
     } else if (isWord(next, 'IN') && isPunct(tokens[k + 2], '(')) {
       const close = matchParen(tokens, k + 2)
       const inner = tokens.slice(k + 3, close)
-      const literalOnly = inner.every((x) => x.t === 'num' || isPunct(x, ',') || isPunct(x, '-'))
+      const literalOnly = inner.every((x) => x.t === 'num' || x.t === 'str' || isPunct(x, ',') || isPunct(x, '-'))
       const first = inner.find((x) => isInt(x))
       if (literalOnly && first) found.push({ column: tk.v, value: first.v, line: tk.line })
     }
   }
   return found
+}
+
+/** json_each / json_tree over a literal first argument: rows written inline as a JSON text. */
+function jsonLiteralSources(tokens) {
+  const found = []
+  for (let k = 0; k < tokens.length; k += 1) {
+    if (isWord(tokens[k], 'JSON_EACH', 'JSON_TREE') && isPunct(tokens[k + 1], '(') && tokens[k + 2] && tokens[k + 2].t === 'str') found.push({ line: tokens[k].line })
+  }
+  return found
+}
+
+/** A name, phone, e-mail, barcode, SKU or label column compared with, or set to, a string literal. */
+const IDENTITY_COLUMN = /^(?:.*_)?(?:name|username|phone|email|barcode|sku|label|nickname)$/i
+function identityLiterals(tokens) {
+  const found = []
+  const isCol = (tk) => tk && (tk.t === 'word' || tk.t === 'id') && IDENTITY_COLUMN.test(tk.v)
+  const isStr = (tk) => tk && tk.t === 'str'
+  for (let k = 0; k < tokens.length; k += 1) {
+    const tk = tokens[k]
+    if (isCol(tk)) {
+      const next = tokens[k + 1]
+      if (isPunct(next, '=') && !isPunct(tokens[k - 1], '<') && !isPunct(tokens[k - 1], '>') && !isPunct(tokens[k - 1], '!') && isStr(tokens[k + 2])) found.push({ column: tk.v, line: tk.line })
+      else if (isWord(next, 'LIKE', 'GLOB') && isStr(tokens[k + 2])) found.push({ column: tk.v, line: tk.line })
+      else if (isWord(next, 'IN') && isPunct(tokens[k + 2], '(') && isStr(tokens[k + 3])) found.push({ column: tk.v, line: tk.line })
+    } else if (isStr(tk) && isPunct(tokens[k + 1], '=') && isCol(tokens[k + 2])) found.push({ column: tokens[k + 2].v, line: tk.line })
+  }
+  return found
+}
+
+/** The statements inside a CREATE TRIGGER ... BEGIN ... END body, as { tokens, line, kind }. */
+function triggerBodyStatements(statement) {
+  const t = statement.tokens
+  const begin = t.findIndex((tk) => isWord(tk, 'BEGIN'))
+  if (begin < 0) return []
+  const out = []
+  let cur = []
+  let caseDepth = 0
+  const flush = () => { if (cur.length) out.push({ tokens: cur, line: cur[0].line, kind: classify(cur) }); cur = [] }
+  for (let k = begin + 1; k < t.length; k += 1) {
+    const tk = t[k]
+    if (isWord(tk, 'CASE')) caseDepth += 1
+    if (isWord(tk, 'END')) { if (caseDepth > 0) caseDepth -= 1; else break }
+    if (isPunct(tk, ';') && caseDepth === 0) { flush(); continue }
+    cur.push(tk)
+  }
+  flush()
+  return out
 }
 
 /** Integer literals at or above `min` inside any CHECK ( ... ) of the statement. */
@@ -419,6 +480,9 @@ module.exports = {
   createdTableName,
   predicateIntegerLiterals,
   pinnedIdComparisons,
+  jsonLiteralSources,
+  identityLiterals,
+  triggerBodyStatements,
   checkIntegerLiterals,
   matchParen,
   sha256,

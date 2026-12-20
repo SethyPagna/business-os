@@ -74,7 +74,12 @@ function localMode(file) {
   console.log(`stamped ${built.stampNames.length} migrations (${built.stampNames[0]} .. ${built.stampNames[built.stampNames.length - 1]})`)
   console.log(`rows: ${JSON.stringify(census)}`)
   console.log('next: the normal chain applies 0270 and later; client settings come from the client config, not from a migration.')
+  console.log(GUARD_NOTE)
 }
+
+// 0313 aborts the run above 500 products or 5000 lots or entries to round. It cannot trip here: this script
+// refuses any database that is not empty, so 0313 meets empty products, lots and cost entries.
+const GUARD_NOTE = 'note: 0313_cost_4dp_repair aborts above 500 products or 5000 lots or cost entries needing rounding; this database was empty, so it cannot trip. Load the first catalogue only after `migrations apply` has finished.'
 
 function remotePlan(database, config) {
   const w = `wrangler d1 execute ${database} --remote${config ? ` --config ${config}` : ''}`
@@ -105,7 +110,8 @@ Target database: ${database}${config ? `   config: ${config}` : '   (pass --conf
    ${w} --json --command "SELECT key, value FROM system_flags ORDER BY key"
    ${w} --json --command "SELECT (SELECT COUNT(*) FROM fees) fees, (SELECT COUNT(*) FROM organizations) organizations, (SELECT COUNT(*) FROM user_aliases) user_aliases, (SELECT COUNT(*) FROM customers) customers, (SELECT COUNT(*) FROM products) products, (SELECT COUNT(*) FROM sales) sales, (SELECT COUNT(*) FROM settings) settings"
 
-Then \`wrangler d1 migrations apply ${database} --remote\` applies 0270 and later only.`)
+Then \`wrangler d1 migrations apply ${database} --remote\` applies 0270 and later only.
+${GUARD_NOTE}`)
 }
 
 function verifySchemaJson(file) {

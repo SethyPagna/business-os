@@ -266,6 +266,7 @@ check('--remote prints a plan and runs nothing: the script imports no process or
   assert.match(result.stdout, /wrangler d1 execute client-two --remote --config wrangler\.client-two\.toml --file baseline\/schema-0269\.sql/)
   assert.match(result.stdout, /stamp the ledger with 215 migration names/)
   assert.match(result.stdout, /d1 migrations apply client-two --remote` applies 0270 and later only/)
+  assert.match(result.stdout, /0313_cost_4dp_repair aborts above 500 products or 5000 lots/, 'the plan says why 0313 cannot abort a new client')
   assert.equal(fs.readdirSync(tmp).includes('client-two'), false)
   assert.notEqual(run(PROVISION, ['--remote']).status, 0, '--remote without --database is refused')
 })

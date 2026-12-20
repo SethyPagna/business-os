@@ -22,6 +22,15 @@
 //   check-literal-id      a CHECK (...) that names a literal id (col = N, col IN (...)).
 //   denylist              a literal from the client deny-list anywhere in the file,
 //                         comments included (supplied at run time, never committed).
+//                         Literal rows are counted three more ways: a json_each / json_tree
+//                         over a literal JSON text, the literal rows of ALL statements that
+//                         fill one table this file created (a staged table copied into a
+//                         real one), and the VALUES / FROM-less rows inside a trigger body.
+//   identity-literal      a name, phone, e-mail, barcode, SKU or label column compared with,
+//                         or set to, a string literal: a row picked or written by its name.
+//   settings-value        a write to settings that carries a string value: one client's
+//                         own configuration choice. A default that every client must have is
+//                         exempted line by line, with the reason.
 //   class-understated     the file is declared SCHEMA but contains INSERT / UPDATE /
 //                         DELETE / REPLACE.
 //
@@ -30,9 +39,9 @@
 // GENERIC-DATA reason are the other half. Tables that are infrastructure rather
 // than client records are exempt where noted.
 
-const { sha256, migrationNumber, splitStatements, dmlShape, createdTableName, predicateIntegerLiterals, pinnedIdComparisons } = require('./migration_sql.cjs')
+const { sha256, migrationNumber, splitStatements, dmlShape, createdTableName, predicateIntegerLiterals, pinnedIdComparisons, jsonLiteralSources, identityLiterals, triggerBodyStatements } = require('./migration_sql.cjs')
 
-const RULES = ['literal-id', 'pinned-id', 'literal-rows', 'unconditional-write', 'check-literal-id', 'denylist', 'class-understated']
+const RULES = ['literal-id', 'pinned-id', 'literal-rows', 'unconditional-write', 'check-literal-id', 'denylist', 'class-understated', 'identity-literal', 'settings-value']
 
 // Never client records. FTS indexes, the migration ledger, rowid counters and
 // the system_flags fence are written by migrations on every client alike.
@@ -62,10 +71,12 @@ function matchClose(tokens, open) {
  * SELECT members of a compound (UNION) at any depth, plus -- for an INSERT --
  * its own FROM-less SELECT row source.
  */
-function literalRowCount(tokens, { insert = false } = {}) {
+function literalRowCount(tokens, { insert = false, noRowRefs = false } = {}) {
   let tuples = 0
   let members = 0
   let depthNow = 0
+  // noRowRefs (trigger bodies): a row built from NEW / OLD is computed, not a literal row.
+  const refsRow = (from, to) => noRowRefs && tokens.slice(from, to).some((x) => isWord(x, 'NEW', 'OLD'))
   for (let k = 0; k < tokens.length; k += 1) {
     const here = tokens[k]
     if (isPunct(here, '(')) depthNow += 1
@@ -73,8 +84,9 @@ function literalRowCount(tokens, { insert = false } = {}) {
     if (isWord(here, 'VALUES')) {
       let p = k + 1
       while (isPunct(tokens[p], '(')) {
-        tuples += 1
-        p = matchClose(tokens, p) + 1
+        const close = matchClose(tokens, p)
+        if (!refsRow(p, close)) tuples += 1
+        p = close + 1
         if (isPunct(tokens[p], ',')) p += 1
         else break
       }
@@ -83,14 +95,15 @@ function literalRowCount(tokens, { insert = false } = {}) {
     let depth = 0
     let hasFrom = false
     let inCompound = isWord(tokens[k - 1], 'ALL', 'UNION')
+    let end = tokens.length
     for (let m = k + 1; m < tokens.length; m += 1) {
       const t = tokens[m]
       if (isPunct(t, '(')) depth += 1
-      else if (isPunct(t, ')')) { if (depth === 0) break; depth -= 1 }
+      else if (isPunct(t, ')')) { if (depth === 0) { end = m; break } depth -= 1 }
       else if (depth === 0 && isWord(t, 'FROM')) hasFrom = true
-      else if (depth === 0 && isWord(t, 'UNION', 'EXCEPT', 'INTERSECT')) { inCompound = true; break }
+      else if (depth === 0 && isWord(t, 'UNION', 'EXCEPT', 'INTERSECT')) { inCompound = true; end = m; break }
     }
-    if (!hasFrom && (inCompound || (insert && depthNow === 0))) members += 1
+    if (!hasFrom && !refsRow(k, end) && (inCompound || (insert && depthNow === 0))) members += 1
   }
   return tuples + members
 }
@@ -129,6 +142,7 @@ function lintMigration({ name, sql, cls = null, exemptions = [], denylist = [] }
   const add = (rule, line, detail) => violations.push({ rule, line, detail })
   const statements = splitStatements(sql)
   const localTables = new Set()
+  const stagedRows = new Map()
   let hasWrite = false
 
   for (const st of statements) {
@@ -144,11 +158,34 @@ function lintMigration({ name, sql, cls = null, exemptions = [], denylist = [] }
     if (st.kind === 'create_trigger' || st.kind === 'create_view' || st.kind === 'create_index') {
       for (const hit of pinnedIdComparisons(st.tokens)) add('pinned-id', hit.line, `${hit.column} is pinned to the literal id ${hit.value} in ${st.kind.replace('create_', '')} DDL`)
     }
+    // A trigger body is DML the schema carries onto every client: literal rows in it are embedded data, in a SCHEMA file too.
+    if (st.kind === 'create_trigger') {
+      for (const unit of triggerBodyStatements(st)) {
+        const unitShape = dmlShape(unit)
+        if (!unitShape || !WRITE_KINDS.has(unitShape.verb)) continue
+        const rows = literalRowCount(unit.tokens, { insert: false, noRowRefs: true })
+        if (rows >= 2) add('literal-rows', unit.line, `trigger body: ${unitShape.verb} ${unitShape.table} carries ${rows} literal row(s)`)
+        for (const hit of jsonLiteralSources(unit.tokens)) add('literal-rows', hit.line, 'trigger body: json_each / json_tree over a literal JSON text carries rows inline')
+        for (const hit of identityLiterals(unit.tokens)) add('identity-literal', hit.line, `trigger body: ${hit.column} compared with or set to a string literal`)
+      }
+    }
     const shape = dmlShape(st)
     if (shape) hasWrite = true
     if (shape && !WRITE_KINDS.has(shape.verb)) continue
     const table = shape ? shape.table : null
     const infra = isInfrastructureTable(table)
+    if (LITERAL_KINDS.has(st.kind) && !infra) {
+      for (const hit of jsonLiteralSources(st.tokens)) add('literal-rows', hit.line, 'json_each / json_tree over a literal JSON text carries rows inline')
+      // A data write picked or filled by a name. Catalog lookups (sqlite_master, pragma_*) and a table this file made are not client rows.
+      const readsCatalog = st.tokens.some((tk) => tk.t === 'word' && /^(?:sqlite_master|sqlite_schema|pragma_\w+)$/i.test(tk.v))
+      if (shape && !localTables.has(table) && !readsCatalog) {
+        for (const hit of identityLiterals(st.tokens)) add('identity-literal', hit.line, `${hit.column} compared with or set to a string literal`)
+      }
+    }
+    if (shape && table === 'settings' && st.tokens.some((tk) => tk.t === 'str')) {
+      const settingsKeys = st.tokens.filter((tk) => tk.t === 'str').length
+      add('settings-value', st.line, `${shape.verb} settings writes ${settingsKeys} string literal(s): a client's own configuration`)
+    }
 
     if (LITERAL_KINDS.has(st.kind) && !infra) {
       for (const hit of pinnedIdComparisons(st.tokens)) add('pinned-id', hit.line, `${hit.column} is pinned to the literal id ${hit.value}`)
@@ -160,6 +197,15 @@ function lintMigration({ name, sql, cls = null, exemptions = [], denylist = [] }
       const single = shape.verb === 'insert' && !localTables.has(table)
       const rows = literalRowCount(st.tokens, { insert: single })
       if (rows >= (single ? 1 : 2)) add('literal-rows', st.line, `${shape.verb} ${table} carries ${rows} literal row(s)`)
+    }
+    // A table this file created may take one literal guard row in all: one row per statement, N statements, is N rows.
+    if (shape && shape.verb === 'insert' && localTables.has(table)) {
+      const before = stagedRows.get(table) || 0
+      // A guard row computes its verdict from the database (a sub-select); only rows made of literals count.
+      const computed = st.tokens.filter((tk) => isWord(tk, 'SELECT')).length > 1
+      const rows = computed ? 0 : literalRowCount(st.tokens, { insert: true })
+      stagedRows.set(table, before + rows)
+      if (before + rows >= 2 && rows < 2) add('literal-rows', st.line, `${table} (staged by this file): ${before + rows} literal rows so far across statements into a table this file created`)
     }
     // A table this very file created holds nothing a client wrote; FTS indexes and
     // rowid counters are rebuilt by every client alike. system_flags is checked.
@@ -184,8 +230,9 @@ function lintMigration({ name, sql, cls = null, exemptions = [], denylist = [] }
     if (at >= 0) add('denylist', lower.slice(0, at).split('\n').length, 'a literal from the client deny-list appears in the file')
   }
 
-  const exempt = new Set(exemptions.map((e) => e.rule))
-  return violations.filter((v) => !exempt.has(v.rule)).map((v) => ({ ...v, file: name }))
+  // An exemption names one rule and the exact lines it covers: a second finding of the same rule on another line still fails.
+  const exempt = (v) => exemptions.some((e) => e.rule === v.rule && Array.isArray(e.lines) && e.lines.includes(v.line))
+  return violations.filter((v) => !exempt(v)).map((v) => ({ ...v, file: name }))
 }
 
 /**
@@ -243,13 +290,23 @@ function verifyManifest(manifest, files, { denylist = [] } = {}) {
       if (exemptions.length) problems.push(`${e.name}: exemptions are only for files numbered ${manifest.lintFrom} or later`)
       continue
     }
-    if (e.class === 'CLIENT-SPECIFIC-DATA') problems.push(`${e.name}: shared migrations numbered ${manifest.lintFrom}+ must be SCHEMA or GENERIC-DATA; client data runs per account, outside this repo`)
+    // A shared file that FORCES one client's policy on every database is declared as such, with the ruling it carries.
+    if (e.class === 'CLIENT-SPECIFIC-DATA' && !(typeof e.clientPolicy === 'string' && e.clientPolicy.trim().length >= 20)) problems.push(`${e.name}: shared migrations numbered ${manifest.lintFrom}+ must be SCHEMA or GENERIC-DATA; client data runs per account, outside this repo`)
     for (const x of exemptions) {
       if (!RULES.includes(x.rule) || x.rule === 'denylist' || x.rule === 'class-understated') problems.push(`${e.name}: exemption for unknown or non-exemptable rule "${x.rule}"`)
       if (typeof x.reason !== 'string' || x.reason.trim().length < 20) problems.push(`${e.name}: exemption for ${x.rule} needs a reason of at least 20 characters`)
+      if (!Array.isArray(x.lines) || !x.lines.length || !x.lines.every((n) => Number.isInteger(n) && n > 0)) problems.push(`${e.name}: exemption for ${x.rule} must name the exact lines it covers ("lines": [n, ...]); a whole-rule exemption is not accepted`)
     }
-    for (const v of lintMigration({ name: e.name, sql, cls: e.class, exemptions: exemptions.filter((x) => x.rule !== 'denylist' && x.rule !== 'class-understated'), denylist })) {
+    const usable = exemptions.filter((x) => x.rule !== 'denylist' && x.rule !== 'class-understated')
+    for (const v of lintMigration({ name: e.name, sql, cls: e.class, exemptions: usable, denylist })) {
       problems.push(`${e.name}:${v.line} [${v.rule}] ${v.detail}`)
+    }
+    // A line that no longer carries a finding of its rule is a stale exemption (or a line number that drifted).
+    const raw = lintMigration({ name: e.name, sql, cls: e.class, exemptions: [], denylist: [] })
+    for (const x of usable) {
+      for (const n of Array.isArray(x.lines) ? x.lines : []) {
+        if (!raw.some((v) => v.rule === x.rule && v.line === n)) problems.push(`${e.name}: exemption for ${x.rule} covers line ${n}, which has no such finding`)
+      }
     }
   }
   return problems
