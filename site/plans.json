@@ -1,0 +1,103 @@
+{
+  "product": {
+    "name": "Business OS",
+    "tagline": {
+      "en": "One system for your shop: till, stock, sales and a website.",
+      "km": "ប្រព័ន្ធតែមួយសម្រាប់ហាងរបស់អ្នក៖ POS ស្តុក ការលក់ និងគេហទំព័រ។"
+    }
+  },
+  "contact": {
+    "telegram": null,
+    "phone": null,
+    "email": null
+  },
+  "currency": "USD",
+  "show_planned": true,
+  "plans": [
+    {
+      "key": "basic",
+      "name": "Basic",
+      "price_month": null,
+      "price_year": null,
+      "setup_fee": null,
+      "summary": {
+        "en": "Till, stock, shifts, reports and a public website.",
+        "km": "POS ស្តុក វេន របាយការណ៍ និងគេហទំព័រសាធារណៈ។"
+      }
+    },
+    {
+      "key": "pro",
+      "name": "Pro",
+      "price_month": null,
+      "price_year": null,
+      "setup_fee": null,
+      "summary": {
+        "en": "Adds loyalty points, Telegram, stock counts, imports and nightly backup.",
+        "km": "បន្ថែមពិន្ទុសមាជិក Telegram ការរាប់ស្តុក ការនាំចូល និងការបម្រុងទុករាល់យប់។"
+      }
+    },
+    {
+      "key": "max",
+      "name": "Max",
+      "price_month": null,
+      "price_year": null,
+      "setup_fee": null,
+      "summary": {
+        "en": "Adds a second branch, the website AI assistant and all reports.",
+        "km": "បន្ថែមសាខាទីពីរ ជំនួយការ AI លើគេហទំព័រ និងរបាយការណ៍ទាំងអស់។"
+      }
+    },
+    {
+      "key": "ultra",
+      "name": "Ultra",
+      "price_month": null,
+      "price_year": null,
+      "setup_fee": null,
+      "summary": {
+        "en": "Adds your own name and logo on the website, and we move your old data for you.",
+        "km": "បន្ថែមឈ្មោះ និងឡូហ្គោរបស់អ្នកលើគេហទំព័រ ហើយយើងផ្លាស់ទិន្នន័យចាស់ឱ្យអ្នក។"
+      }
+    }
+  ],
+  "every_plan": [
+    { "key": "till", "label": { "en": "Till and receipts", "km": "POS និងវិក្កយបត្រ" } },
+    { "key": "sales", "label": { "en": "Sales records", "km": "កំណត់ត្រាការលក់" } },
+    { "key": "returns", "label": { "en": "Returns", "km": "ការប្រគល់មកវិញ" } },
+    { "key": "shifts", "label": { "en": "Shifts and cash", "km": "វេន និងសាច់ប្រាក់" } },
+    { "key": "products", "label": { "en": "Products", "km": "ទំនិញ" } },
+    { "key": "stock", "label": { "en": "Stock", "km": "ស្តុក" } },
+    { "key": "expenses", "label": { "en": "Expenses", "km": "ចំណាយ" } },
+    { "key": "contacts", "label": { "en": "Customers, suppliers and delivery contacts", "km": "អតិថិជន អ្នកផ្គត់ផ្គង់ និងអ្នកដឹកជញ្ជូន" } },
+    { "key": "dashboard", "label": { "en": "Dashboard", "km": "ផ្ទាំងគ្រប់គ្រង" } },
+    { "key": "languages", "label": { "en": "English and Khmer", "km": "ភាសាអង់គ្លេស និងភាសាខ្មែរ" } },
+    { "key": "install", "label": { "en": "Install as an app on phone, tablet and computer", "km": "ដំឡើងជាកម្មវិធីលើទូរស័ព្ទ ថេប្លេត និងកុំព្យូទ័រ" } },
+    { "key": "safety", "label": { "en": "Device approval, two-step sign-in, audit log, Undo and manual backup", "km": "ការអនុម័តឧបករណ៍ ការចូលពីរជំហាន កំណត់ហេតុសកម្មភាព ត្រឡប់វិញ និងបម្រុងទុកដោយដៃ" } }
+  ],
+  "features": [
+    { "key": "website", "label": { "en": "Public website to browse: products, prices, search, filters", "km": "គេហទំព័រសាធារណៈសម្រាប់មើលទំនិញ តម្លៃ ស្វែងរក និងចម្រោះ" }, "from": "basic", "status": "built", "note": null },
+    { "key": "site_editor", "label": { "en": "Website editor: text, pictures, colours, policy pages", "km": "កម្មវិធីកែគេហទំព័រ៖ អត្ថបទ រូបភាព ពណ៌ និងទំព័រគោលការណ៍" }, "from": "basic", "status": "built", "note": null },
+    { "key": "reports_core", "label": { "en": "Core reports with CSV and print", "km": "របាយការណ៍សំខាន់ៗ ជាមួយ CSV និងការបោះពុម្ព" }, "from": "basic", "status": "built", "note": null },
+    { "key": "roles_builtin", "label": { "en": "Built-in roles: Administrator, Manager, Employee", "km": "តួនាទីមានស្រាប់៖ អ្នកគ្រប់គ្រងជាន់ខ្ពស់ អ្នកគ្រប់គ្រង បុគ្គលិក" }, "from": "basic", "status": "built", "note": null },
+
+    { "key": "accounts", "label": { "en": "Customer accounts on the website", "km": "គណនីអតិថិជននៅលើគេហទំព័រ" }, "from": "pro", "status": "partly", "note": { "en": "Sign-up is being finished.", "km": "ការចុះឈ្មោះកំពុងត្រូវបានបញ្ចប់។" } },
+    { "key": "loyalty", "label": { "en": "Loyalty points and promotions", "km": "ពិន្ទុសមាជិក និងប្រូម៉ូសិន" }, "from": "pro", "status": "partly", "note": { "en": "Points at the till; customers cannot see their points yet.", "km": "មានពិន្ទុនៅ POS ប៉ុន្តែអតិថិជនមិនទាន់មើលពិន្ទុរបស់ខ្លួនបានទេ។" } },
+    { "key": "telegram", "label": { "en": "Telegram messages and commands", "km": "សារ និងពាក្យបញ្ជា Telegram" }, "from": "pro", "status": "built", "note": null },
+    { "key": "inv_check", "label": { "en": "Inventory check, count tasks and approval", "km": "ការរាប់ស្តុក កិច្ចការរាប់ និងការអនុម័ត" }, "from": "pro", "status": "built", "note": null },
+    { "key": "roles_custom", "label": { "en": "Custom roles and review of new accounts", "km": "តួនាទីផ្ទាល់ខ្លួន និងការពិនិត្យគណនីថ្មី" }, "from": "pro", "status": "built", "note": null },
+    { "key": "import", "label": { "en": "Import from files: products, pictures, contacts, stock", "km": "នាំចូលពីឯកសារ៖ ទំនិញ រូបភាព ទំនាក់ទំនង និងស្តុក" }, "from": "pro", "status": "built", "note": null },
+    { "key": "backup_auto", "label": { "en": "Automatic nightly backup", "km": "បម្រុងទុកដោយស្វ័យប្រវត្តិរាល់យប់" }, "from": "pro", "status": "built", "note": null },
+
+    { "key": "online_orders", "label": { "en": "Online ordering from the website", "km": "ការបញ្ជាទិញតាមអ៊ីនធឺណិតពីគេហទំព័រ" }, "from": "max", "status": "planned", "note": null },
+    { "key": "branch2", "label": { "en": "Second branch and transfers", "km": "សាខាទីពីរ និងការផ្ទេរស្តុក" }, "from": "max", "status": "built", "note": null },
+    { "key": "ai", "label": { "en": "Website AI assistant", "km": "ជំនួយការ AI លើគេហទំព័រ" }, "from": "max", "status": "built", "note": null },
+    { "key": "gdrive", "label": { "en": "Google Drive copy of backups", "km": "ចម្លងការបម្រុងទុកទៅ Google Drive" }, "from": "max", "status": "built", "note": null },
+    { "key": "reports_all", "label": { "en": "All reports, Excel exports, statements", "km": "របាយការណ៍ទាំងអស់ ការនាំចេញ Excel និងសេចក្តីថ្លែងការណ៍គណនី" }, "from": "max", "status": "built", "note": null },
+    { "key": "import_history", "label": { "en": "Import of old sales history", "km": "នាំចូលប្រវត្តិការលក់ចាស់" }, "from": "max", "status": "built", "note": null },
+
+    { "key": "branches_more", "label": { "en": "More than two branches", "km": "សាខាច្រើនជាងពីរ" }, "from": "ultra", "status": "planned", "note": null },
+    { "key": "own_brand", "label": { "en": "Your own name, logo and domain on the website", "km": "ឈ្មោះ ឡូហ្គោ និងឈ្មោះដែនផ្ទាល់ខ្លួនលើគេហទំព័រ" }, "from": "ultra", "status": "partly", "note": { "en": "Name and logo today; own domain on request.", "km": "ឥឡូវមានឈ្មោះ និងឡូហ្គោ ឈ្មោះដែនផ្ទាល់ខ្លួនធ្វើតាមការស្នើសុំ។" } },
+    { "key": "instalments", "label": { "en": "Instalment payments", "km": "ការបង់រំលស់" }, "from": "ultra", "status": "planned", "note": null },
+    { "key": "online_pay", "label": { "en": "Online payment", "km": "ការទូទាត់តាមអ៊ីនធឺណិត" }, "from": "ultra", "status": "planned", "note": null },
+    { "key": "migration_service", "label": { "en": "Set-up and move of your old system's data, done for you", "km": "យើងដំឡើង និងផ្លាស់ទិន្នន័យពីប្រព័ន្ធចាស់របស់អ្នកឱ្យ" }, "from": "ultra", "status": "built", "note": null }
+  ]
+}

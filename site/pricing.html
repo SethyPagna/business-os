@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-i18n="title_pricing">Business OS: Plans and prices</title>
+<link rel="stylesheet" href="styles.css">
+<script src="site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="index.html" data-product-name>Business OS</a>
+    <nav data-i18n-aria="nav_label" aria-label="Main menu">
+      <ul class="menu">
+        <li><a href="index.html" data-i18n="nav_intro">Introduction</a></li>
+        <li><a href="pricing.html" aria-current="page" data-i18n="nav_plans">Plans and prices</a></li>
+      </ul>
+    </nav>
+    <div class="langs" role="group" data-i18n-aria="lang_label" aria-label="Language">
+      <button type="button" data-lang="en" aria-pressed="true">EN</button>
+      <button type="button" data-lang="km" aria-pressed="false" lang="km">ខ្មែរ</button>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero">
+    <div class="wrap">
+      <h1 data-i18n="p_h1">Plans and prices</h1>
+      <p class="lead" data-i18n="p_lead">Each plan includes everything in the plans before it.</p>
+    </div>
+  </section>
+
+  <section class="wrap block" aria-labelledby="h-cards">
+    <h2 id="h-cards" class="sr-only" data-i18n="h_plans">Plans</h2>
+    <ul class="plan-cards" id="plan-cards"></ul>
+    <p data-plans-error class="muted"></p>
+  </section>
+
+  <section class="wrap block" aria-labelledby="h-every">
+    <h2 id="h-every" data-i18n="p_every">In every plan</h2>
+    <ul class="ticks" id="every-list"></ul>
+  </section>
+
+  <section class="wrap block" aria-labelledby="h-compare">
+    <h2 id="h-compare" data-i18n="p_compare">Compare plans</h2>
+    <p class="muted hint" data-i18n="p_hint">Swipe the table sideways to see every plan.</p>
+    <p class="muted" id="planned-note" data-i18n="p_planned_note" hidden>Features marked Coming are not available yet.</p>
+    <div class="table-scroll" tabindex="0" role="region" data-i18n-aria="p_compare" aria-label="Compare plans">
+      <table id="compare"></table>
+    </div>
+    <p><a href="index.html" data-i18n="p_back">Back to the introduction</a></p>
+  </section>
+
+  <section class="wrap block" id="contact" aria-labelledby="h-contact" hidden>
+    <h2 id="h-contact" data-i18n="h_contact">Contact us</h2>
+    <ul class="contact-buttons"></ul>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <p><strong data-product-name>Business OS</strong></p>
+    <p data-i18n="footer_note">English and Khmer. Works on phone, tablet and computer.</p>
+  </div>
+</footer>
+</body>
+</html>
