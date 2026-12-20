@@ -1816,6 +1816,57 @@ const MemoIntegrationDoctorCard = memo(IntegrationDoctorCard)
 const MemoGoogleDriveSyncSection = memo(GoogleDriveSyncSection)
 const MemoBackupOverview = memo(BackupOverview)
 
+// A plan without Google Drive hides the whole section, but a connection stored earlier must stay removable.
+// Shows nothing when nothing is stored.
+function DriveRemovalOnly({ copy, notify, askToConfirm, active }: {
+  copy: CopyFn
+  notify: NotifyFn
+  askToConfirm: (options: Record<string, unknown>) => Promise<boolean>
+  active: boolean
+}) {
+  const [stored, setStored] = useState(false)
+  const [working, setWorking] = useState(false)
+  useEffect(() => {
+    if (!active) return undefined
+    let alive = true
+    withLoaderTimeout(() => getBackupApi().getGoogleDriveSyncStatus?.(), 'Drive sync status', DRIVE_SYNC_STATUS_TIMEOUT_MS)
+      .then((result) => { if (alive) setStored(!!(result?.item?.connected || result?.item?.hasClientSecret)) })
+      .catch(() => { if (alive) setStored(false) })
+    return () => { alive = false }
+  }, [active])
+  if (!stored) return null
+  const remove = async () => {
+    if (working) return
+    if (!(await askToConfirm({
+      title: copy('disconnect', 'Disconnect'),
+      message: copy('drive_sync_disconnect_confirm', 'Disconnect Google Drive sync from this app?'),
+      confirmLabel: copy('disconnect', 'Disconnect'),
+      cancelLabel: copy('cancel', 'Cancel'),
+      danger: true,
+    }))) return
+    setWorking(true)
+    try {
+      await withLoaderTimeout(() => getBackupApi().disconnectGoogleDriveSync?.(), 'Disconnect Google Drive sync', DRIVE_SYNC_ACTION_TIMEOUT_MS)
+      await withLoaderTimeout(() => getBackupApi().forgetGoogleDriveSyncCredentials?.({ confirm: true }), 'Forget Google Drive credentials', DRIVE_SYNC_ACTION_TIMEOUT_MS)
+      setStored(false)
+      notify(copy('drive_sync_disconnected', 'Google Drive disconnected'), 'success')
+    } catch (error) {
+      notify(`${copy('failed', 'Failed')}: ${getErrorMessage(error, copy('unknown_error', 'Unknown error'))}`, 'error')
+    } finally {
+      setWorking(false)
+    }
+  }
+  return (
+    <div className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between" data-testid="backup-drive-removal-only">
+      <p className="text-sm text-gray-600 dark:text-gray-300">{copy('plan_drive_remove_stored', 'Google Drive is not in your plan. A saved connection is still stored.')}</p>
+      <PathActionButton data-testid="backup-drive-removal" onClick={remove} disabled={working}>
+        <Link2Off className="h-4 w-4" />
+        {working ? copy('disconnecting', 'Disconnecting...') : copy('disconnect', 'Disconnect')}
+      </PathActionButton>
+    </div>
+  )
+}
+
 
 export default function Backup() {
   const { t, notify, hasPermission, hasFeature, user } = useApp()
@@ -2109,6 +2160,9 @@ export default function Backup() {
         />
         <JobProgressCard job={activeJob} copy={copy} onClear={() => setActiveJob(null)} onCancel={cancelActiveBackupJob} />
           {backupSection === 'all' ? <MemoBackupOverview copy={copy} onSelect={setBackupSection} driveInPlan={driveInPlan} /> : null}
+          {backupSection === 'all' && !driveInPlan && hasPermission('drive_credentials') ? (
+            <DriveRemovalOnly copy={copy} notify={notify} askToConfirm={askToConfirm as never} active={isActive} />
+          ) : null}
           {showBackupSection('doctor') ? (
           <MemoIntegrationDoctorCard copy={copy} notify={notify} active={isActive} driveInPlan={driveInPlan} autoBackupInPlan={autoBackupInPlan} />
           ) : null}

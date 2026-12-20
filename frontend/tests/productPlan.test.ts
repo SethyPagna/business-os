@@ -89,7 +89,14 @@ assert.match(settings, /\{productPlan\?\.explicit && showSettingsSection\('busin
 // Words: both packs, the one Khmer word for "plan", never the two rejected ones; the refusal code is restated by code.
 const en = JSON.parse(read('src/lang/en.json')) as Record<string, string>
 const km = JSON.parse(read('src/lang/km.json')) as Record<string, string>
-const NEW_KEYS = ['plan_feature_unavailable', 'settings_plan_line', 'settings_plan_contact', 'plan_tier_hint_paid_manual', 'export_backup_cloudflare_desc_manual']
+// Removal stays possible: a stored Drive connection or AI provider shows only a removal control, and nothing when none is stored.
+assert.match(backup, /backupSection === 'all' && !driveInPlan && hasPermission\('drive_credentials'\)/)
+assert.match(backup, /return \(\s*\n\s*<div className="card flex[^\n]*data-testid="backup-drive-removal-only"/)
+assert.match(backup, /if \(!stored\) return null/, 'nothing when nothing is stored')
+assert.match(files, /const canRemoveStoredProviders = hasPermission\('ai_providers'\) && !hasFeature\('ai'\)/)
+assert.match(files, /canRemoveStoredProviders && providers\.length > 0 \?/, 'nothing when no provider is stored')
+
+const NEW_KEYS = ['plan_drive_remove_stored', 'plan_ai_remove_stored', 'plan_feature_unavailable', 'settings_plan_line', 'settings_plan_contact', 'plan_tier_hint_paid_manual', 'export_backup_cloudflare_desc_manual']
 for (const key of NEW_KEYS) {
   assert.ok(en[key] && km[key], `${key} in both packs`)
   assert.equal(/គម្រោង|ផែនការ/.test(km[key]), false, `${key} avoids the rejected Khmer words`)

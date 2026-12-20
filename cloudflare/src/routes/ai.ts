@@ -28,10 +28,6 @@ import { planHasFeature, planRefusalBody } from '../lib/productPlan'
 
 const app = new Hono<{ Bindings: Env; Variables: { user: SessionUser } }>()
 app.use('*', requireAuth)
-app.use('*', async (c, next) => {
-  if (!planHasFeature(c.env, 'ai')) return c.json(planRefusalBody('ai'), 403)
-  return next()
-})
 // AI provider configs hold encrypted third-party API keys -- gate every
 // route here behind the separate `ai_providers` grant (owner, 21 Oct 2026: Settings Full is
 // main access only; migration 0270 granted it to every Settings Full holder). A permission system now exists in this
@@ -43,6 +39,13 @@ app.use('*', async (c, next) => {
 app.use('*', async (c, next) => {
   const user = c.get('user')
   if (!hasPermission(user, 'ai_providers')) return c.json({ error: 'You do not have permission to perform this action' }, 403)
+  return next()
+})
+// After sign-in and permission: the plan. Listing the stored providers and deleting one stay allowed on every plan, so a
+// shop that moves to a lower plan can still see and remove the API keys it stored.
+app.use('*', async (c, next) => {
+  const removalOrList = (c.req.method === 'GET' && c.req.path.endsWith('/providers')) || (c.req.method === 'DELETE' && /\/providers\/[^/]+$/.test(c.req.path))
+  if (!removalOrList && !planHasFeature(c.env, 'ai')) return c.json(planRefusalBody('ai'), 403)
   return next()
 })
 

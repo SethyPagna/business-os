@@ -27,8 +27,6 @@ export function planDisplayName(name: string): string {
   return name ? name.charAt(0).toUpperCase() + name.slice(1) : ''
 }
 
-export const PLAN_REFUSAL_CODE = 'plan_feature_unavailable'
-
 /** A section the plan does not include is never shown; anything pointing at it lands on the overview ('all'). */
 export function resolveBackupSection<T extends string>(section: T, driveAllowed: boolean): T | 'all' {
   return section === 'drive' && !driveAllowed ? 'all' : section

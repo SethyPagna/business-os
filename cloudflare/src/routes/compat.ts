@@ -911,11 +911,12 @@ app.get('/system/scale-migration/status', (c) => c.json({ item: null }))
 // existing R2 backup snapshot into Drive) vs. what's explicitly still out
 // of scope (a continuous bi-directional per-file mirror).
 const DRIVE_OAUTH_CALLBACK_PATH = '/system/drive-sync/oauth/callback'
-app.use('/system/drive-sync/*', async (c, next) => {
-  if (c.req.method === 'GET' && c.req.path.endsWith(DRIVE_OAUTH_CALLBACK_PATH)) return next()
-  if (!planHasFeature(c.env, 'gdrive')) return c.json(planRefusalBody('gdrive'), 403)
-  return next()
-})
+// Each Drive route checks sign-in (requireAuth) and its permission first, then this plan check. Status (so a screen
+// can tell whether a connection is still stored), disconnect and forget-credentials never call it: seeing and removing
+// a stored Google connection is allowed on every plan.
+function driveNotInPlan(c: any) {
+  return planHasFeature(c.env, 'gdrive') ? null : c.json(planRefusalBody('gdrive'), 403)
+}
 app.get('/system/drive-sync/status', requireAuth, async (c) => {
   const denied = denyUnless(c, 'backup', 'drive_credentials')
   if (denied) return denied
@@ -930,6 +931,8 @@ const DRIVE_SYNC_AUTHORITY_ERROR = { error: 'Only an administrator can connect o
 app.post('/system/drive-sync/preferences', requireAuth, async (c) => {
   const denied = denyUnless(c, 'drive_credentials')
   if (denied) return denied
+  const notInPlan = driveNotInPlan(c)
+  if (notInPlan) return notInPlan
   const body = (await c.req.json<Record<string, unknown>>().catch(() => ({}))) as Record<string, unknown>
   // updateDrivePreferences stores enabled='1' unless the body says
   // `enabled: false`, so anything else is an enable.
@@ -939,6 +942,8 @@ app.post('/system/drive-sync/preferences', requireAuth, async (c) => {
 app.post('/system/drive-sync/oauth/start', requireAuth, async (c) => {
   const denied = denyUnless(c, 'drive_credentials')
   if (denied) return denied
+  const notInPlan = driveNotInPlan(c)
+  if (notInPlan) return notInPlan
   if (!canAuthorizeDriveSync(c.get('user'))) return c.json(DRIVE_SYNC_AUTHORITY_ERROR, 403)
   const body = await c.req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>))
   const result = await buildDriveOauthStartUrl(c.env, {
@@ -1015,6 +1020,8 @@ app.post('/system/drive-sync/jobs', requireAuth, async (c) => {
   if (!isAdminControlUser(c.get('user'))) return c.json({ error: 'Only an administrator can export database backups.', code: 'admin_required' }, 403)
   const denied = denyUnless(c, 'backup', 'drive_credentials')
   if (denied) return denied
+  const notInPlan = driveNotInPlan(c)
+  if (notInPlan) return notInPlan
   try {
     const job = await enqueueDriveSyncJob(c.env, 'manual')
     return c.json({ job_id: job.id, item: job }, 202)
@@ -1040,6 +1047,8 @@ app.post('/system/drive-sync/restore-stage/jobs', requireAuth, async (c) => {
     await auditRefusedRestoreStage(c, 'restore_permission_required')
     return c.json({ error: 'You do not have permission to perform this action' }, 403)
   }
+  const notInPlan = driveNotInPlan(c)
+  if (notInPlan) return notInPlan
   try {
     const job = await enqueueDriveRestoreStageJob(c.env)
     await audit(c.env, Number(user?.id || 0), user?.username || null, 'create', 'backup', 'google-drive-restore-stage', {

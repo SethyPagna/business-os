@@ -43,7 +43,11 @@ function makeWorld({ plan, broken = false, tier = 'paid' }) {
   const overrides = {
     '../lib/db': { getDb: () => db },
     './db': { getDb: () => db },
-    '../lib/auth': { requireAuth: async (c, next) => { c.set('user', world.user); return next() } },
+    '../lib/auth': { requireAuth: async (c, next) => {
+      if (!world.user) return c.json({ success: false, error: 'Not authenticated', code: 'invalid_session' }, 401)
+      c.set('user', world.user)
+      return next()
+    } },
   }
   const cache = new Map()
   function load(rel) {
@@ -153,6 +157,7 @@ async function suite(make) {
     const url = route.path === '/system/drive-sync/oauth/callback' ? `${route.path}?code=abc&state=bad` : route.path
     return w.request(drive(w), route.method, url, route.method === 'GET' ? undefined : (DRIVE_BODIES[route.path] ?? {}))
   }
+  const DRIVE_ALWAYS_ALLOWED = new Set(['/system/drive-sync/status', '/system/drive-sync/disconnect', '/system/drive-sync/forget-credentials'])
   for (const route of DRIVE_ROUTES) {
     const label = `${route.method} ${route.path}`
     const base = shape(await callDrive(world.baseline, route))
@@ -161,6 +166,13 @@ async function suite(make) {
     }
     for (const name of ['basic', 'pro']) {
       const res = await callDrive(world[name], route)
+      if (DRIVE_ALWAYS_ALLOWED.has(route.path)) {
+        // Seeing and removing a stored Google connection is allowed on every plan.
+        assert.equal(res.status, base.status, `${label} ${name}: allowed, same status as the baseline`)
+        assert.ok(res.json?.item && typeof res.json.item === 'object', `${label} ${name}: answers with the connection status`)
+        assert.notEqual(res.json?.code, 'plan_feature_unavailable', `${label} ${name}`)
+        continue
+      }
       assert.equal(res.status, 403, `${label} ${name}`)
       if (route.path.endsWith('/oauth/callback')) {
         assert.match(res.text, /Google Drive is not part of your plan\./)
@@ -171,7 +183,29 @@ async function suite(make) {
     }
   }
   // The refused routes did no work: no settings written, no job row.
-  assert.equal(world.basic.raw.prepare("SELECT COUNT(*) AS n FROM settings WHERE key LIKE 'drive_sync_%'").get().n, 0)
+  // (Disconnect and forget-credentials do write: they clear the connection, which is allowed.) Nothing was switched on.
+  assert.equal(world.basic.raw.prepare("SELECT COUNT(*) AS n FROM settings WHERE key LIKE 'drive_sync_%' AND value IN ('1','true')").get().n, 0)
+  assert.equal(world.basic.raw.prepare("SELECT COUNT(*) AS n FROM settings WHERE key = 'drive_sync_enabled' AND value <> '0'").get().n, 0)
+
+  // Order of checks: sign-in first, then permission, then the plan. A signed-out request on a lower plan gets the same
+  // answer as on any plan; a signed-in user without the grant gets the permission refusal, not the plan one.
+  for (const route of DRIVE_ROUTES.filter((r) => !r.path.endsWith('/oauth/callback'))) {
+    const saved = world.basic.world.user
+    world.basic.world.user = null; world.unset.world.user = null
+    const anonBasic = shape(await callDrive(world.basic, route))
+    const anonUnset = shape(await callDrive(world.unset, route))
+    world.basic.world.user = saved; world.unset.world.user = saved
+    assert.equal(anonBasic.status, 401, `${route.method} ${route.path}: signed out on basic is not-signed-in`)
+    assert.deepEqual(anonBasic, anonUnset, `${route.method} ${route.path}: signed-out answer is the same on every plan`)
+    const cashier = { id: 906, username: 'cashier', permissions: '{}', role_code: null, role_permissions: null }
+    world.basic.world.user = cashier; world.unset.world.user = cashier
+    const denyBasic = shape(await callDrive(world.basic, route))
+    const denyUnset = shape(await callDrive(world.unset, route))
+    world.basic.world.user = saved; world.unset.world.user = saved
+    assert.equal(denyBasic.status, 403, `${route.method} ${route.path}: no grant`)
+    assert.deepEqual(denyBasic, denyUnset, `${route.method} ${route.path}: permission refusal comes before the plan one`)
+    assert.ok(!denyBasic.body.includes('plan_feature_unavailable'))
+  }
 
   // The public callback keeps its state token when the plan refuses it, and consumes it when the plan allows.
   const minted = await world.unset.request(drive(world.unset), 'POST', '/system/drive-sync/oauth/start', DRIVE_BODIES['/system/drive-sync/oauth/start'])
@@ -205,6 +239,7 @@ async function suite(make) {
   // ---- AI routes --------------------------------------------------------
   const ai = (w) => w.load('routes/ai.ts').default
   const aiPath = (p) => p.replace(':id', '1')
+  const AI_ALWAYS_ALLOWED = new Set(['GET /providers', 'DELETE /providers/:id'])
   for (const route of AI_ROUTES) {
     const label = `${route.method} ${route.path}`
     const call = (w) => w.request(ai(w), route.method, aiPath(route.path), route.method === 'GET' || route.method === 'DELETE' ? undefined : {})
@@ -212,9 +247,23 @@ async function suite(make) {
     for (const name of ['unset', 'blank', 'invalid', 'max', 'ultra']) assert.deepEqual(shape(await call(world[name])), base, `${label}: ${name}`)
     for (const name of ['basic', 'pro']) {
       const res = await call(world[name])
+      if (AI_ALWAYS_ALLOWED.has(label)) {
+        assert.deepEqual(shape(res), base, `${label} ${name}: listing and removing stored providers is allowed on every plan`)
+        continue
+      }
       assert.equal(res.status, 403, `${label} ${name}`)
       assert.deepEqual(res.json, REFUSAL('ai'), `${label} ${name}`)
     }
+    const saved = world.basic.world.user
+    world.basic.world.user = null; world.unset.world.user = null
+    const anonBasic = shape(await call(world.basic)); const anonUnset = shape(await call(world.unset))
+    const cashier = { id: 906, username: 'cashier', permissions: '{}', role_code: null, role_permissions: null }
+    world.basic.world.user = cashier; world.unset.world.user = cashier
+    const denyBasic = shape(await call(world.basic)); const denyUnset = shape(await call(world.unset))
+    world.basic.world.user = saved; world.unset.world.user = saved
+    assert.equal(anonBasic.status, 401, `${label}: signed out on basic`)
+    assert.deepEqual(anonBasic, anonUnset, `${label}: signed-out answer is the same on every plan`)
+    assert.deepEqual(denyBasic, denyUnset, `${label}: permission refusal comes before the plan one`)
   }
 
   // ---- website assistant: config, status, chat ---------------------------
@@ -347,13 +396,18 @@ async function suite(make) {
 
   // ---- the version readout and cron-health ------------------------------
   const runtime = (w) => w.load('routes/runtime.ts').default
-  for (const [name, expected] of [['unset', { name: 'ultra', explicit: false, invalid: false, features: { backup_auto: true, gdrive: true, ai: true } }],
-    ['basic', { name: 'basic', explicit: true, invalid: false, features: { backup_auto: false, gdrive: false, ai: false } }],
-    ['invalid', { name: 'ultra', explicit: false, invalid: true, features: { backup_auto: true, gdrive: true, ai: true } }]]) {
+  // The anonymous version readout never carries the plan, on any plan (staff read it from the bootstrap).
+  const versionBodies = {}
+  for (const name of ['unset', 'basic', 'invalid']) {
     const res = await world[name].request(runtime(world[name]), 'GET', '/version')
-    assert.deepEqual(res.json.productPlan, expected, `/version productPlan ${name}`)
+    assert.equal('productPlan' in res.json, false, `/version has no productPlan key (${name})`)
+    assert.equal('plan' in res.json, false, `/version has no plan key (${name})`)
     assert.equal(res.json.tier, 'paid')
+    versionBodies[name] = Object.keys(res.json).sort()
   }
+  const baselineVersion = Object.keys((await world.baseline.request(runtime(world.baseline), 'GET', '/version')).json).sort()
+  assert.deepEqual(versionBodies.basic, baselineVersion, '/version has exactly the keys it had before the plan existed')
+  assert.deepEqual(versionBodies.unset, baselineVersion)
   const iso = new Date().toISOString()
   const stepState = (ids) => JSON.stringify({ cursor: 0, resumeStreak: 0, version: 5, lastSlot: 1, updatedAt: iso,
     steps: Object.fromEntries(ids.map((id) => [id, { startedAt: iso, finishedAt: iso, okAt: iso, error: null, failures: 0, killed: 0, runs: 3 }])) })
@@ -429,7 +483,15 @@ check('completeness: every drive-sync and ai route is found and every one is req
   const gateAt = ai.indexOf("planHasFeature(c.env, 'ai')")
   assert.ok(gateAt > -1 && gateAt < ai.indexOf("app.get('/providers'"), 'the ai gate is registered before every route')
   const compat = routeSource('routes/compat.ts')
-  assert.ok(compat.indexOf("app.use('/system/drive-sync/*'") < compat.indexOf("app.get('/system/drive-sync/status'"), 'the drive gate is registered before the first drive route')
+  const handlerBody = (start) => compat.slice(compat.indexOf(start), compat.indexOf('\napp.', compat.indexOf(start) + 10))
+  for (const start of ["app.post('/system/drive-sync/preferences'", "app.post('/system/drive-sync/oauth/start'", "app.post('/system/drive-sync/jobs'", "app.post('/system/drive-sync/restore-stage/jobs'"]) {
+    const body = handlerBody(start)
+    assert.ok(body.includes('driveNotInPlan(c)'), `${start} checks the plan`)
+    assert.ok(body.indexOf('driveNotInPlan(c)') > Math.max(body.indexOf('denyUnless'), body.indexOf('hasPermission(')), `${start}: the plan is checked after the permission`)
+  }
+  for (const start of ["app.post('/system/drive-sync/disconnect'", "app.post('/system/drive-sync/forget-credentials'", "app.get('/system/drive-sync/status'"]) {
+    assert.ok(!handlerBody(start).includes('driveNotInPlan'), `${start} is never plan-gated`)
+  }
 })
 
 check('wiring: the rotation step and the queue pass the plan through', () => {
