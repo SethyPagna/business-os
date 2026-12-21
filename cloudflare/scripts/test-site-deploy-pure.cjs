@@ -289,6 +289,25 @@ async function main() {
     assert.ok(/did not serve this site within 180 seconds/.test(out.lines.join('\n')))
   })
 
+  await check('guard after: a page that answers 404 just after the deploy is asked again; a page that stays 404 still fails', async () => {
+    let rootCalls = 0
+    let asks = 0
+    const out = logger()
+    const late = { '.workers.dev/': () => { rootCalls += 1; return rootCalls < 3 ? reply(404, 'nf') : goodSite()['.workers.dev/'] } }
+    const code = await guard.runAfter(ENV, { fetch: fakeFetch(goodSite(late)), log: out.log, sleep: async () => { asks += 1 } })
+    assert.strictEqual(code, 0)
+    assert.strictEqual(rootCalls, 3)
+    assert.ok(asks >= 2)
+    assert.ok(!out.lines.some((l) => l.startsWith('FAIL')))
+    let stuckCalls = 0
+    const out2 = logger()
+    const stuck = { '/pricing.html': () => { stuckCalls += 1; return reply(404, 'nf') } }
+    const code2 = await guard.runAfter(ENV, { fetch: fakeFetch(goodSite(stuck)), log: out2.log, sleep: async () => {}, settleTries: 4 })
+    assert.strictEqual(code2, 1)
+    assert.strictEqual(stuckCalls, 4)
+    assert.strictEqual(out2.lines.filter((l) => l.startsWith('FAIL')).length, 1)
+  })
+
   await check('guard after: waits and retries until the marker appears, within 3 minutes', async () => {
     let calls = 0
     let t = 0

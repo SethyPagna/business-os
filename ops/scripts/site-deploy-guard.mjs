@@ -126,7 +126,7 @@ export async function runBefore(env, { fetch: fetchImpl = fetch, log = console.l
   return verdict.ok ? 0 : 1
 }
 
-export async function runAfter(env, { fetch: fetchImpl = fetch, log = console.log, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now, waitMs = 180000, everyMs = 5000 } = {}) {
+export async function runAfter(env, { fetch: fetchImpl = fetch, log = console.log, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now, waitMs = 180000, everyMs = 5000, settleTries = 12 } = {}) {
   const api = makeApi(env, fetchImpl)
   const sub = subdomainFrom(await api('/workers/subdomain'))
   const started = now()
@@ -143,11 +143,18 @@ export async function runAfter(env, { fetch: fetchImpl = fetch, log = console.lo
     log('FAIL the public address did not serve this site within ' + Math.round(waitMs / 1000) + ' seconds')
     return 1
   }
-  const responses = {}
-  for (const want of EXPECTED) {
-    try { responses[want.path] = await getPublic(fetchImpl, siteUrl(sub, want.path)) } catch (e) { responses[want.path] = null }
+  // A new deploy reaches Cloudflare's edge file by file: the marker can answer before the pages do
+  // (seen on the first deploy: / answered 404 for a few seconds). Ask again before calling it a miss.
+  let verdict = null
+  for (let attempt = 1; attempt <= settleTries; attempt += 1) {
+    const responses = {}
+    for (const want of EXPECTED) {
+      try { responses[want.path] = await getPublic(fetchImpl, siteUrl(sub, want.path)) } catch (e) { responses[want.path] = null }
+    }
+    verdict = verdictAfter(responses)
+    if (verdict.ok || attempt === settleTries) break
+    await sleep(everyMs)
   }
-  const verdict = verdictAfter(responses)
   log('Public address: ' + siteUrl(sub, '/'))
   verdict.lines.forEach((l) => log(l))
   return verdict.ok ? 0 : 1
