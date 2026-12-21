@@ -287,8 +287,8 @@ html.js .reveal.in { opacity: 1; transform: none; transition: opacity 0.3s ease,
 .plan-card .plan-sum { min-height: calc(3 * 1.5em); }
 html[lang="km"] .plan-card .plan-sum { min-height: calc(3 * 1.7em); }
 .plan-rows { display: grid; gap: var(--s-4); margin-top: var(--s-4); padding-top: var(--s-8); border-top: 1px solid var(--line); }
-.plan-row { display: flex; align-items: flex-start; gap: var(--s-8); min-height: 42px; }
-.plan-mark { flex: none; display: inline-grid; place-items: center; width: var(--icon); height: var(--icon); margin-top: var(--s-4); color: var(--accent); }
+.plan-row { display: flex; align-items: center; gap: var(--s-8); min-height: 42px; }
+.plan-mark { flex: none; display: inline-grid; place-items: center; width: var(--icon); height: var(--icon); color: var(--accent); }
 .plan-mark .svg { width: var(--icon); height: var(--icon); stroke-width: 2.2; }
 .plan-label { flex: 1; min-width: 0; }
 .plan-more-row { min-height: var(--ctl); align-items: center; }
@@ -348,6 +348,7 @@ html[lang="km"] .plan-card .plan-sum { min-height: calc(3 * 1.7em); }
   .cell-mark { display: inline; }
   .cmp th, .cmp td { padding: 0 var(--s-4); }
   .cmp th.col-feature { width: 36%; padding-left: var(--s-8); }
+  .feature-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; font-size: var(--t-12); line-height: 1.4; }
 }
 
 .closing { padding: var(--s-24) 0; }
