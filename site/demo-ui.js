@@ -46,7 +46,9 @@
     send: 'M21 3L10 14 M21 3l-7 18-4-7-7-4z',
     check: 'M5 12.5l4.5 4.5L19 7.5',
     help: 'M12 3a9 9 0 100 18 9 9 0 000-18z M9.5 9.5a2.5 2.5 0 114 2c-.9.6-1.5 1.1-1.5 2.2 M12 17h.01',
-    play: 'M8 5v14l11-7z'
+    play: 'M8 5v14l11-7z',
+    monitor: 'M3 5h18v11H3z M8 20h8 M12 16v4',
+    phone: 'M8 3h8a1 1 0 011 1v16a1 1 0 01-1 1H8a1 1 0 01-1-1V4a1 1 0 011-1z M11 18h2'
   }
 
   const ic = (name, cls) => {
@@ -95,7 +97,7 @@
   const seg = (items, current, onPick, label, extra) => {
     const box = h('div', { class: 'seg ' + (extra || ''), role: 'group', 'aria-label': label })
     items.forEach(([value, text, act, hint]) => {
-      const b = h('button', { type: 'button', 'aria-pressed': String(value === current), data: { act, hint }, on: { click: () => onPick(value) } }, text)
+      const b = h('button', { type: 'button', class: 'opt', 'aria-pressed': String(value === current), data: { act, hint }, on: { click: () => onPick(value) } }, text)
       b._v = value
       box.append(b)
     })

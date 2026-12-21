@@ -52,6 +52,7 @@
   let lastIdx = 0
   let opener = null
   let playing = false
+  let playingKey = null
 
   const lang = () => (document.documentElement.lang === 'km' ? 'km' : 'en')
   const raw = (key, l) => { const s = data.strings[key]; if (!s) throw new Error('demo string ' + key); return s[l || lang()] }
@@ -182,7 +183,7 @@
 
   const settleStage = () => {
     if (!el.stageBox) return
-    const bar = el.stageBox.querySelector('.stage-bar')
+    const bar = el.stageBox.querySelector('.stage-head')
     const off = headOffset()
     if (bar.getBoundingClientRect().top >= off - 2) return
     if (pinned()) { jumpTo(areaIdx(state.area)); return }
@@ -539,6 +540,7 @@
     cancelPlay()
     const mine = token
     playing = true
+    playingKey = area + '_' + act
     button.classList.add('playing')
     try {
       if (state.screen !== area && !(area === 'receipts' && act === 'size')) { await go(area, { keepPlay: true }) }
@@ -547,22 +549,38 @@
     } catch (e) {
       if (e && e.message !== 'cancel') console.warn(e.message)
     } finally {
-      if (mine === token) { ringOff(); button.classList.remove('playing'); playing = false }
+      if (mine === token) { ringOff(); playingKey = null; el.acts.querySelectorAll('.playing').forEach((b) => b.classList.remove('playing')); playing = false }
     }
   }
 
-  const paintAreas = () => {
-    el.chips.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.area === state.area)))
-    document.querySelectorAll('.area[data-area]').forEach((s) => s.classList.toggle('on', s.dataset.area === state.area))
+  const areaById = (id) => AREAS.find((a) => a.id === id)
+
+  const buildHead = () => {
+    const a = areaById(state.area)
+    el.headIco.replaceChildren(ic(a.icon))
+    el.headName.textContent = T('a_' + a.id)
+    el.headLine.textContent = T('l_' + a.id)
+    el.sideLine.textContent = T('l_' + a.id)
+    el.headPill.hidden = !a.pro
+    el.headPill.setAttribute('title', T('from_pro'))
+    el.headPill.setAttribute('aria-label', T('from_pro'))
+    el.headPill.firstChild.textContent = T('from_pro')
+    el.acts.replaceChildren(...a.acts.map((act) => h('button', { type: 'button', class: 'opt act' + (playingKey === a.id + '_' + act ? ' playing' : ''), data: { play: a.id + '_' + act }, on: { click: (e) => play(a.id, act, e.currentTarget) } }, ic('play'), h('span', { 'data-clamp': '' }, T('p_' + a.id + '_' + act)))))
+    el.headLine.setAttribute('data-clamp', '')
+    el.sideLine.setAttribute('data-clamp', '')
+    el.builtFor = a.id
+    if (window.BOSTip) window.BOSTip.mark()
   }
 
-  const areaBlock = (a) => h('div', { class: 'area' + (a.id === state.area ? ' on' : ''), data: { area: a.id }, role: 'group', 'aria-label': T('a_' + a.id) },
-    h('p', { class: 'area-line' }, h('span', { class: 'txt', title: T('l_' + a.id) }, T('l_' + a.id)), a.pro ? h('span', { class: 'pill' }, T('from_pro')) : null),
-    h('ul', { class: 'acts' }, a.acts.map((act) => h('li', null, h('button', { type: 'button', class: 'act', data: { play: a.id + '_' + act }, on: { click: (e) => play(a.id, act, e.currentTarget) } }, h('span', { class: 'pl' }, ic('play')), h('span', null, T('p_' + a.id + '_' + act)))))))
+  const paintAreas = () => {
+    if (el.builtFor !== state.area) buildHead()
+    el.tabs.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.area === state.area)))
+  }
 
   const buildAreas = () => {
-    el.chips.replaceChildren(...AREAS.map((a) => h('button', { type: 'button', 'aria-pressed': 'false', data: { area: a.id }, on: { click: () => select(a.id, { scroll: false }) } }, ic(a.icon), h('span', null, T('a_' + a.id)))))
-    el.areas.replaceChildren(...AREAS.map(areaBlock))
+    el.tabs.replaceChildren(...AREAS.map((a) => h('button', { type: 'button', class: 'opt', 'aria-pressed': 'false', data: { area: a.id }, on: { click: () => select(a.id, { scroll: false }) } }, ic(a.icon), h('span', null, T('t_' + a.id)))))
+    el.tabs.setAttribute('aria-label', T('areas_label'))
+    buildHead()
     paintAreas()
   }
 
@@ -572,9 +590,18 @@
     return Promise.resolve()
   }
 
+  const deviceLabel = (btn, icon, text) => { btn.replaceChildren(ic(icon), h('span', { class: 'opt-text' }, text)); btn.setAttribute('aria-label', text) }
+
+  const paintDeviceLabels = () => {
+    const [c, p] = el.devices.querySelectorAll('button')
+    deviceLabel(c, 'monitor', T('view_computer'))
+    deviceLabel(p, 'phone', T('view_phone'))
+  }
+
   const buildStage = () => {
     const devices = seg([['computer', T('view_computer'), 'dev-computer'], ['phone', T('view_phone'), 'dev-phone']], state.device, (v) => { state.device = v; paintDevice(); render() }, T('view_label'), 'devices')
     el.devices = devices
+    paintDeviceLabels()
     el.holder = h('div', { class: 'holder' })
     el.ring = h('div', { class: 'ring', 'aria-hidden': 'true' })
     el.bubble = h('div', { class: 'bubble', id: 'demo-bubble', role: 'tooltip', hidden: true }, h('span'), h('i'))
@@ -585,10 +612,18 @@
     const bar = state.device === 'computer' ? h('div', { class: 'frame-bar', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')) : h('div', { class: 'notch', 'aria-hidden': 'true' })
     el.deviceTop = bar
     el.device = h('div', { class: 'device' }, bar, el.screen)
-    el.hintBtn = h('button', { type: 'button', class: 'hint-toggle', 'aria-pressed': 'false', 'aria-label': T('hints_toggle'), data: { act: 'hints' }, on: { click: () => { state.hints = !state.hints; el.hintBtn.setAttribute('aria-pressed', String(state.hints)); hideBubble(); paintMarks() } } }, ic('help'), h('span', null, T('hints')))
+    el.hintBtn = h('button', { type: 'button', class: 'btn btn-quiet btn-icon hint-toggle', 'aria-pressed': 'false', 'aria-label': T('hints_toggle'), title: T('hints_toggle'), data: { act: 'hints' }, on: { click: () => { state.hints = !state.hints; el.hintBtn.setAttribute('aria-pressed', String(state.hints)); hideBubble(); paintMarks() } } }, ic('help'))
+    el.headIco = h('span', { class: 'stage-ico', 'aria-hidden': 'true' })
+    el.headName = h('h3', { class: 'stage-name' })
+    el.headLine = h('p', { class: 'stage-line' })
+    el.headPill = h('span', { class: 'pill', hidden: true }, h('span', { class: 'long' }), h('span', { class: 'short' }, 'Pro'))
+    el.sideLine = h('p', { class: 'stage-side-line' })
+    el.acts = h('div', { class: 'stage-acts', role: 'group' })
+    el.note = h('p', { class: 'stage-note' }, h('i', { 'aria-hidden': 'true' }), h('span', null, T('demo_tag')))
     el.stageBox = h('div', { class: 'stage', 'data-device': state.device },
-      h('div', { class: 'stage-bar' }, h('span', { class: 'demo-tag' }, h('i', { 'aria-hidden': 'true' }), T('demo_tag')), h('span', { class: 'grow' }), el.hintBtn, devices),
-      el.device)
+      h('div', { class: 'stage-head' }, el.headIco, el.headName, el.headLine, el.headPill, h('div', { class: 'stage-tools' }, devices, el.hintBtn)),
+      h('div', { class: 'stage-main' }, h('div', { class: 'stage-side' }, el.sideLine, el.acts), el.device),
+      el.note)
 
     el.screen.addEventListener('pointerover', (e) => { if (e.pointerType === 'mouse') { const t = e.target.closest ? e.target.closest('[data-hint]') : null; if (t && t !== hintEl) bubbleFor(t) } })
     el.screen.addEventListener('pointerout', (e) => { if (e.pointerType === 'mouse' && hintEl && !(e.relatedTarget && hintEl.contains(e.relatedTarget))) hideBubble() })
@@ -605,6 +640,7 @@
 
   const paintDevice = () => {
     el.stageBox.dataset.device = state.device
+    if (el.grid) el.grid.dataset.device = state.device
     el.devices.paint(state.device)
     const bar = state.device === 'computer' ? h('div', { class: 'frame-bar', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')) : h('div', { class: 'notch', 'aria-hidden': 'true' })
     el.deviceTop.replaceWith(bar)
@@ -614,14 +650,12 @@
   const retext = () => {
     window.clearTimeout(toastTimer)
     el.toast.classList.remove('on')
-    el.chips.setAttribute('aria-label', T('areas_label'))
-    el.areas.setAttribute('aria-label', T('areas_label'))
-    el.stageBox.querySelector('.demo-tag').lastChild.textContent = T('demo_tag')
+    el.note.lastChild.textContent = T('demo_tag')
     el.hintBtn.setAttribute('aria-label', T('hints_toggle'))
-    el.hintBtn.lastChild.textContent = T('hints')
+    el.hintBtn.setAttribute('title', T('hints_toggle'))
     el.devices.setAttribute('aria-label', T('view_label'))
-    el.devices.querySelectorAll('button')[0].textContent = T('view_computer')
-    el.devices.querySelectorAll('button')[1].textContent = T('view_phone')
+    paintDeviceLabels()
+    el.builtFor = null
     buildAreas()
     render()
   }
@@ -632,12 +666,12 @@
     today = day.today
     state.sales = core.buildSales(data, today, day.sec)
     state.receipt.id = state.sales.filter((s) => s.ago === 0).sort((a, b) => (a.time < b.time ? -1 : 1))[0].receipt
-    el.chips = h('div', { class: 'chips', role: 'group', 'aria-label': T('areas_label') })
-    el.areas = h('div', { class: 'areas', role: 'group', 'aria-label': T('areas_label') })
+    el.tabs = h('div', { class: 'seg area-tabs', role: 'group', 'aria-label': T('areas_label') })
     buildStage()
     el.sticky = h('div', { class: 'stage-sticky' }, el.stageBox)
     el.track = h('div', { class: 'try-track' }, el.sticky, h('div', { class: 'stretches', 'aria-hidden': 'true' }, STRETCH.map((k) => { const d = h('div', { class: 'stretch' }); d.style.height = (k * 100) + 'vh'; return d })))
-    mount.append(h('div', { class: 'try-grid' }, el.chips, el.areas, el.track))
+    el.grid = h('div', { class: 'try-grid', 'data-device': state.device }, el.tabs, el.track)
+    mount.append(el.grid)
     buildAreas()
     paintDevice()
     render()
@@ -657,7 +691,6 @@
     window.addEventListener('resize', () => { if (pinned()) lastIdx = idxAt(window.scrollY) })
     window.BOSDemo = {
       areas: AREAS.map((a) => ({ id: a.id, label: () => T('a_' + a.id) })),
-      block: (id) => areaBlock(AREAS.find((a) => a.id === id)),
       select: (id) => select(id, { scroll: true }),
       current: () => state.area
     }

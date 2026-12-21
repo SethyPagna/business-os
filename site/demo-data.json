@@ -2323,33 +2323,33 @@
    "src": "tour:till-search-scan"
   },
   "p_till_qty": {
-   "en": "Change a quantity",
-   "km": "ប្តូរចំនួន",
+   "en": "Quantity",
+   "km": "ចំនួន",
    "src": "tour:till-cart-lines"
   },
   "p_till_customer": {
-   "en": "Choose a customer",
-   "km": "ជ្រើសអតិថិជន",
+   "en": "Customer",
+   "km": "អតិថិជន",
    "src": "own (idea from tour:till-order-extras)"
   },
   "p_till_discount": {
-   "en": "Give a discount",
-   "km": "ដាក់បញ្ចុះតម្លៃ",
+   "en": "Discount",
+   "km": "បញ្ចុះតម្លៃ",
    "src": "own (idea from tour:till-order-extras)"
   },
   "p_till_complete": {
-   "en": "Complete the sale",
+   "en": "Complete sale",
    "km": "បញ្ចប់ការលក់",
    "src": "own"
   },
   "p_receipts_lang": {
-   "en": "English, Khmer or both",
-   "km": "ភាសាអង់គ្លេស ខ្មែរ ឬទាំងពីរ",
+   "en": "Language",
+   "km": "ភាសា",
    "src": "tour:receipts-view"
   },
   "p_receipts_size": {
-   "en": "Choose which lines print",
-   "km": "ជ្រើសជួរដែលត្រូវបោះពុម្ព",
+   "en": "Choose lines",
+   "km": "ជ្រើសជួរ",
    "src": "own (idea from tour:receipts-settings)"
   },
   "p_receipts_print": {
@@ -2358,59 +2358,84 @@
    "src": "tour:receipts-print-save"
   },
   "p_count_type": {
-   "en": "Type what you counted",
-   "km": "វាយចំនួនដែលអ្នករាប់បាន",
+   "en": "Type counts",
+   "km": "វាយចំនួនរាប់",
    "src": "tour:count-counting"
   },
   "p_count_match": {
-   "en": "Mark a row as matching",
-   "km": "សម្គាល់ជួរថាត្រូវនឹងស្តុក",
+   "en": "Mark match",
+   "km": "សម្គាល់ត្រូវគ្នា",
    "src": "own (idea from tour:count-counting)"
   },
   "p_count_submit": {
-   "en": "Submit the count",
-   "km": "ដាក់ស្នើចំនួនរាប់",
+   "en": "Submit count",
+   "km": "ដាក់ស្នើចំនួន",
    "src": "tour:count-counting"
   },
   "p_count_waiting": {
-   "en": "See what waits for approval",
-   "km": "មើលអ្វីដែលរង់ចាំការអនុម័ត",
+   "en": "Waiting",
+   "km": "រង់ចាំ",
    "src": "own (idea from tour:count-approval)"
   },
   "p_reports_range": {
-   "en": "Pick a period",
-   "km": "ជ្រើសរយៈពេល",
+   "en": "Period",
+   "km": "រយៈពេល",
    "src": "tour:reports-picker"
   },
   "p_reports_overview": {
-   "en": "See how the shop did",
-   "km": "មើលលទ្ធផលលក់របស់ហាង",
+   "en": "Overview",
+   "km": "សង្ខេប",
    "src": "own (idea from tour:reports-overview)"
   },
   "p_reports_receipts": {
-   "en": "See each receipt",
-   "km": "មើលតាមវិក្កយបត្រ",
+   "en": "By receipt",
+   "km": "តាមវិក្កយបត្រ",
    "src": "own (idea from tour:reports-receipts)"
   },
   "p_reports_methods": {
-   "en": "Group by payment method",
-   "km": "ដាក់ជាក្រុមតាមវិធីទូទាត់",
+   "en": "By payment",
+   "km": "តាមការទូទាត់",
    "src": "own (idea from tour:reports-cashiers-methods)"
   },
   "p_customers_search": {
-   "en": "Search by name or phone",
-   "km": "ស្វែងរកតាមឈ្មោះ ឬលេខទូរស័ព្ទ",
+   "en": "Search",
+   "km": "ស្វែងរក",
    "src": "own (idea from tour:contacts-customers)"
   },
   "p_customers_open": {
-   "en": "Open a customer",
+   "en": "Open customer",
    "km": "បើកអតិថិជន",
    "src": "tour:contacts-customer-detail"
   },
   "p_customers_add": {
-   "en": "Add a customer",
+   "en": "Add customer",
    "km": "បន្ថែមអតិថិជន",
    "src": "own"
+  },
+  "t_till": {
+   "en": "POS",
+   "km": "POS",
+   "src": "app:pos"
+  },
+  "t_receipts": {
+   "en": "Receipts",
+   "km": "វិក្កយបត្រ",
+   "src": "own"
+  },
+  "t_count": {
+   "en": "Count",
+   "km": "រាប់ស្តុក",
+   "src": "own"
+  },
+  "t_reports": {
+   "en": "Reports",
+   "km": "របាយការណ៍",
+   "src": "app:reports"
+  },
+  "t_customers": {
+   "en": "Customers",
+   "km": "អតិថិជន",
+   "src": "app:customers"
   },
   "h_search": {
    "en": "Type, or scan a barcode",

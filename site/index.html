@@ -26,17 +26,16 @@
   <div class="wrap bar">
     <a class="brand" href="index.html"><span class="brand-mark" data-icon="mark"></span><span data-product-name>Business OS</span></a>
     <nav class="nav" data-i18n-aria="nav_label" aria-label="Main menu">
-      <ul class="menu">
-        <li><a href="index.html" aria-current="page" data-i18n="nav_intro">Introduction</a></li>
-        <li><a href="pricing.html" data-i18n="nav_plans">Plans and prices</a></li>
-        <li><a href="security.html" data-i18n="nav_security">Security</a></li>
-      </ul>
+      <div class="seg" data-equal data-one-row>
+        <a class="opt" href="index.html" aria-current="page" data-i18n="nav_intro">Introduction</a>
+        <a class="opt" href="pricing.html" data-i18n="nav_plans">Plans</a>
+        <a class="opt" href="security.html" data-i18n="nav_security">Security</a>
+      </div>
     </nav>
-    <div class="langs" role="group" data-i18n-aria="lang_label" aria-label="Language">
-      <button type="button" data-lang="en" aria-pressed="true">EN</button>
-      <button type="button" data-lang="km" aria-pressed="false" lang="km">ខ្មែរ</button>
+    <div class="seg langs" role="group" data-i18n-aria="lang_label" aria-label="Language" data-equal data-one-row>
+      <button type="button" class="opt" data-lang="en" aria-pressed="true">EN</button>
+      <button type="button" class="opt" data-lang="km" aria-pressed="false" lang="km">ខ្មែរ</button>
     </div>
-    <a class="btn btn-small bar-cta" href="pricing.html" data-i18n="nav_plans">Plans and prices</a>
   </div>
 </header>
 <div class="here" id="here">
@@ -46,70 +45,76 @@
 </div>
 
 <main id="main">
-  <section class="hero" id="top" data-guide="g_top" aria-labelledby="h-top">
+  <section class="hero band" id="top" data-guide="g_top" aria-labelledby="h-top">
     <div class="wrap hero-row">
       <div class="hero-text">
-        <h1 id="h-top" data-product-name>Business OS</h1>
+        <h1 id="h-top" data-product-name data-one-row>Business OS</h1>
         <p class="lead" data-product-tagline>One system for your shop: till, stock, sales and reports.</p>
       </div>
-      <p class="hero-actions">
-        <a class="btn btn-light" href="pricing.html" data-i18n="hero_cta">See plans and prices</a>
-        <a class="btn btn-outline" href="#try" data-i18n="g_try">Try it</a>
-      </p>
+      <div class="hero-actions" data-equal data-one-row>
+        <a class="btn" href="pricing.html" data-i18n="hero_cta">See plans</a>
+        <a class="btn btn-sec" href="#try" data-i18n="g_try">Try it</a>
+      </div>
     </div>
   </section>
 
   <section class="try" id="try" data-guide="g_try" aria-labelledby="h-try">
     <h2 id="h-try" class="sr-only" data-i18n="g_try">Try it</h2>
-    <div class="wrap wide">
+    <div class="wrap rail-pad">
       <div id="demo"></div>
     </div>
   </section>
 
-  <section class="section wrap reveal" id="shops" data-guide="g_shops" aria-labelledby="h-shops" hidden>
-    <h2 id="h-shops" data-i18n="h_shops">Shops running on Business OS</h2>
-    <p class="muted" data-i18n="shops_line">Open a shop's website.</p>
-    <ul class="shops-list" id="shops-list"></ul>
-  </section>
-
-  <section class="section dark reveal" id="safety" data-guide="h_safe" aria-labelledby="h-safe">
-    <div class="wrap">
-      <h2 id="h-safe" data-i18n="h_safe">Safety</h2>
-      <ul class="safety" id="safety-list"></ul>
-      <p class="safety-more"><a class="btn btn-light" href="security.html" data-i18n="safe_more">How secure is it, and based on what?</a></p>
+  <section class="section reveal" id="shops" data-guide="g_shops" aria-labelledby="h-shops" hidden>
+    <div class="wrap rail-pad">
+      <h2 id="h-shops" data-i18n="h_shops" data-one-row>Shops running on Business OS</h2>
+      <p class="muted section-line" data-i18n="shops_line">Open a shop's website.</p>
+      <ul class="tile-grid shops-list" id="shops-list" data-equal></ul>
     </div>
   </section>
 
-  <section class="section wrap reveal" id="plans" data-guide="h_plans" aria-labelledby="h-plans">
-    <h2 id="h-plans" data-i18n="h_plans">Plans</h2>
-    <ul class="receipts" id="plan-row"></ul>
-    <p data-plans-error class="muted"></p>
-    <p class="center"><a class="btn" href="pricing.html" data-i18n="plans_link">Compare plans and prices</a></p>
+  <section class="section reveal" id="safety" data-guide="h_safe" aria-labelledby="h-safe">
+    <div class="wrap rail-pad">
+      <h2 id="h-safe" data-i18n="h_safe" data-one-row>Safety</h2>
+      <ul class="tile-grid safety" id="safety-list" data-equal></ul>
+      <p class="safety-more"><a class="btn btn-sec" href="security.html" data-i18n="safe_more">How secure is it, and based on what?</a></p>
+    </div>
   </section>
 
-  <section class="section wrap about reveal" id="about" data-guide="g_about" aria-labelledby="h-about" hidden>
-    <h2 id="h-about"></h2>
-    <div class="about-card" id="about-card"></div>
+  <section class="section reveal" id="plans" data-guide="h_plans" aria-labelledby="h-plans">
+    <div class="wrap rail-pad">
+      <h2 id="h-plans" data-i18n="h_plans" data-one-row>Plans</h2>
+      <ul class="tile-grid plan-tiles" id="plan-row" data-equal></ul>
+      <p data-plans-error class="muted"></p>
+      <p class="center"><a class="btn btn-sec" href="pricing.html" data-i18n="plans_link">Compare plans and prices</a></p>
+    </div>
   </section>
 
-  <section class="closing" aria-labelledby="h-closing">
+  <section class="section reveal" id="about" data-guide="g_about" aria-labelledby="h-about" hidden>
+    <div class="wrap rail-pad">
+      <h2 id="h-about" data-one-row></h2>
+      <div class="about-card card" id="about-card"></div>
+    </div>
+  </section>
+
+  <section class="closing band" aria-labelledby="h-closing">
     <div class="wrap">
-      <h2 id="h-closing" data-i18n="closing_h">See which plan fits your shop.</h2>
-      <p><a class="btn btn-light" href="pricing.html" data-i18n="hero_cta">See plans and prices</a></p>
-      <div data-contact="band" hidden>
-        <p class="closing-contact" data-i18n="h_contact">Contact us</p>
-        <ul class="contact-buttons"></ul>
+      <h2 id="h-closing" data-i18n="closing_h" data-one-row>Find the plan for your shop.</h2>
+      <div class="closing-actions">
+        <a class="btn" href="pricing.html" data-i18n="hero_cta">See plans</a>
+        <div data-contact="band" hidden>
+          <p class="sr-only" data-i18n="h_contact">Contact us</p>
+          <ul class="contact-buttons"></ul>
+        </div>
       </div>
     </div>
   </section>
 </main>
 
-<footer class="foot">
+<footer class="foot band">
   <div class="wrap foot-grid">
-    <div>
-      <p class="foot-brand"><span class="brand-mark" data-icon="mark"></span><strong data-product-name>Business OS</strong></p>
-      <p data-i18n="footer_note">English and Khmer. Works on phone, tablet and computer.</p>
-    </div>
+    <p class="foot-brand"><span class="brand-mark" data-icon="mark"></span><strong data-product-name data-one-row>Business OS</strong></p>
+    <p class="foot-note" data-i18n="footer_note" data-one-row>English and Khmer. On phone, tablet and computer.</p>
     <div data-contact="footer" hidden>
       <ul class="foot-contact"></ul>
     </div>

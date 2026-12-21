@@ -176,7 +176,7 @@ const areaIds = []
 const acts = {}
 for (const m of demoSrc.matchAll(/\{ id: '([a-z]+)', icon: '[a-z]+',(?: pro: true,)? acts: \[([^\]]+)\]/g)) { areaIds.push(m[1]); acts[m[1]] = m[2].split(',').map((s) => s.replace(/['\s]/g, '')) }
 areaIds.forEach((a) => { demoKeys.add('a_' + a); demoKeys.add('l_' + a); acts[a].forEach((x) => demoKeys.add('p_' + a + '_' + x)) })
-;['dashboard', 'pos', 'products', 'inventory', 'sales', 'contacts', 'receipt_settings', 'library', 'from_pro', 'hints', 'hints_toggle', 'toast_demo', 'rpt_overview', 'rpt_sales_list', 'rpt_payments', 'today', 'yesterday', 'last_7_days', 'last_30_days', 'this_month'].forEach((k) => demoKeys.add(k))
+;['dashboard', 'pos', 'products', 'inventory', 'sales', 'contacts', 'receipt_settings', 'library', 'from_pro', 'hints', 'hints_toggle', 'toast_demo', 'rpt_overview', 'rpt_sales_list', 'rpt_payments', 'today', 'yesterday', 'last_7_days', 'last_30_days', 'this_month', 't_till', 't_receipts', 't_count', 't_reports', 't_customers'].forEach((k) => demoKeys.add(k))
 if (/T\('m_' \+/.test(demoSrc)) ['m_cash', 'm_card', 'm_khqr'].forEach((k) => demoKeys.add(k))
 ;['demo', 'overview'].forEach((k) => demoKeys.delete(k))
 Array.from(demoKeys).forEach((k) => { if (k.endsWith('_')) demoKeys.delete(k) })
@@ -360,11 +360,49 @@ htmlFiles.forEach((f) => {
 const css = read(path.join(SITE, 'styles.css'))
 const demoCss = read(path.join(SITE, 'demo.css'))
 if (!/"Kantumruy Pro", "Noto Sans Khmer", "Khmer OS Battambang", "Leelawadee UI", system-ui, sans-serif/.test(css)) fontProblems.push('font stack')
-;['--ink: #0d1b2a', '--blue: #1657c9', '--blue-soft: #e8f0fd', '--surface: #f4f6fa', '--card: #ffffff', '--line: #dde3ec', '--muted: #51607a', '--ok: #1b7f4d', '--gold: #f2a900', '--paper: #fbfaf6', 'color-scheme: light'].forEach((tok) => { if (!css.includes(tok)) fontProblems.push('token ' + tok) })
+;['--bg:', '--surface:', '--surface-2:', '--ink:', '--ink-2:', '--ink-3:', '--line:', '--line-2:', '--accent:', '--accent-ink:', '--accent-soft:', '--on-accent:', '--band:', '--on-band:', '--r-control:', '--r-card:', '--r-round:', '--ctl: 40px', 'color-scheme: light'].forEach((tok) => { if (!css.includes(tok)) fontProblems.push('token ' + tok) })
+;['ink', 'gold', 'navy'].forEach((name) => { if (name !== 'ink' && !css.includes('html[data-theme="' + name + '"]')) fontProblems.push('theme ' + name) })
 for (const m of css.concat(demoCss).matchAll(/font-size:\s*([0-9.]+)rem/g)) if (parseFloat(m[1]) < 0.9) fontProblems.push('font-size under 0.9rem: ' + m[0])
 for (const m of demoCss.matchAll(/font-size:\s*([0-9.]+)px/g)) if (parseFloat(m[1]) < 11) fontProblems.push('stage text under 11px: ' + m[0])
 if (!/prefers-reduced-motion/.test(css) || !/prefers-reduced-motion/.test(demoCss)) fontProblems.push('both style sheets need a reduced-motion rule')
 check('fonts and tokens: Kantumruy Pro link on every page, only the two font hosts, design tokens, no small text, reduced motion handled', fontProblems)
+
+const systemProblems = []
+const stripComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '')
+const cssRules = (text) => Array.from(stripComments(text).matchAll(/([^{}]+)\{([^{}]*)\}/g)).map((m) => ({ sel: m[1].trim(), decls: m[2].split(';').map((d) => d.trim()).filter(Boolean).map((d) => { const i = d.indexOf(':'); return [d.slice(0, i).trim(), d.slice(i + 1).trim()] }) }))
+const isTokenBlock = (r) => r.decls.length > 0 && r.decls.every(([p]) => p.startsWith('--') || p === 'color-scheme')
+const COLOUR = /#[0-9a-f]{3,8}\b|\brgba?\(|\bhsla?\(|\b(white|black|red|green|blue|gray|grey|yellow|orange|purple|pink|silver|navy|gold)\b/i
+const PAGE_COLOUR_PROPS = /^(color|background|background-color|border|border-color|border-top|border-bottom|border-left|border-right|outline|outline-color|box-shadow|fill|stroke|text-decoration-color|caret-color|accent-color)$/
+cssRules(css).forEach((r) => {
+  if (isTokenBlock(r)) return
+  r.decls.forEach(([p, v]) => {
+    if (PAGE_COLOUR_PROPS.test(p) && COLOUR.test(v.replace(/var\([^)]*\)/g, ''))) systemProblems.push('colour outside a token block: ' + r.sel + ' { ' + p + ': ' + v + ' }')
+    if (/radius$/.test(p) && !/^(0|inherit|var\(--r-(control|card|round)\))( |$)/.test(v) && !/^(var\(--r-(control|card|round)\)|0)( (var\(--r-(control|card|round)\)|0))*$/.test(v)) systemProblems.push('radius not a token: ' + r.sel + ' ' + v)
+    if (p === 'font-size' && !/^(var\(--t-(12|14|16|20|28|display)\)|inherit|100%)$/.test(v)) systemProblems.push('font-size not a token: ' + r.sel + ' ' + v)
+    if (p === 'font-weight' && !/^(400|600|700|inherit)$/.test(v)) systemProblems.push('font-weight not 400, 600 or 700: ' + r.sel + ' ' + v)
+    if (/^(height|min-height|max-height)$/.test(p) && /(^|[\s>+~,])\.(btn|opt|seg)\b/.test(r.sel) && !/^(var\(--ctl\)|var\(--icon\)|auto|none|0|100%|inherit)$/.test(v) && !/\.device\b/.test(r.sel)) systemProblems.push('control sets its own height: ' + r.sel + ' ' + p + ': ' + v)
+  })
+})
+const baseCount = (cls) => cssRules(css).filter((r) => r.sel.split(',').some((s) => s.trim() === cls) && r.decls.some(([p]) => p === 'display')).length
+if (baseCount('.seg') !== 1) systemProblems.push('exactly one base .seg rule expected, found ' + baseCount('.seg'))
+if (baseCount('.opt') !== 1) systemProblems.push('exactly one base .opt rule expected, found ' + baseCount('.opt'))
+if (baseCount('.btn') !== 1) systemProblems.push('exactly one base .btn rule expected, found ' + baseCount('.btn'))
+htmlFiles.forEach((f) => {
+  const text = read(f)
+  if (!/\bdata-equal\b/.test(text) || !/\bdata-one-row\b/.test(text)) systemProblems.push(rel(f) + ' needs data-equal and data-one-row marks')
+})
+const tabKeys = ['till', 'receipts', 'count', 'reports', 'customers']
+tabKeys.forEach((k) => {
+  const s = demoData.strings['t_' + k]
+  if (!s) systemProblems.push('missing tab label t_' + k)
+  else if (s.en.length > 12 || s.km.length > 12) systemProblems.push('tab label too long: t_' + k)
+})
+Object.keys(demoData.strings).filter((k) => /^p_/.test(k)).forEach((k) => {
+  const s = demoData.strings[k]
+  if (s.en.length > 18) systemProblems.push('action label over 18 letters: ' + k + ' ' + s.en)
+  if (s.km.length > 20) systemProblems.push('action label over 20 characters: ' + k + ' ' + s.km)
+})
+check('design system: colours, radii, sizes and weights only through tokens; one button, option and switch; equal and one-row marks; short tab and action labels', systemProblems)
 
 const idProblems = []
 const RESERVED = /^(settings|sidebar|customize|upgrade|downloads|comment-.*)$/i
@@ -521,7 +559,7 @@ else {
   if (!/<link rel="stylesheet" href="\/styles\.css">/.test(text)) notFoundProblems.push('404.html loads styles.css by an absolute path')
   if (!/data-i18n="nf_h"/.test(text) || !/data-i18n="nf_back"/.test(text)) notFoundProblems.push('404.html needs its heading and the way back')
   if (!/<a class="btn" href="\/index\.html"[^>]*data-i18n="nf_back"/.test(text) || !/<main id="main" class="nf-main">/.test(text)) notFoundProblems.push('404.html button must lead to the introduction')
-  if (!/<header class="top">/.test(text) || !/<footer class="foot">/.test(text)) notFoundProblems.push('404.html needs the site header and footer')
+  if (!/<header class="top">/.test(text) || !/<footer class="foot band">/.test(text)) notFoundProblems.push('404.html needs the site header and footer')
   if (!STRINGS.en.nf_h || !STRINGS.km.nf_h) notFoundProblems.push('404 heading in both languages')
 }
 const idFile = path.join(SITE, 'site-id.txt')

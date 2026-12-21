@@ -6,7 +6,7 @@ const STRINGS = {
     skip_demo: 'Skip to the demo',
     nav_label: 'Main menu',
     nav_intro: 'Introduction',
-    nav_plans: 'Plans and prices',
+    nav_plans: 'Plans',
     nav_security: 'Security',
     lang_label: 'Language',
     title_index: '{name}: Introduction',
@@ -17,7 +17,7 @@ const STRINGS = {
     nf_text: 'The address may be wrong, or the page has moved.',
     nf_back: 'Back to the introduction',
 
-    hero_cta: 'See plans and prices',
+    hero_cta: 'See plans',
     guide_label: 'On this page',
     g_top: 'Start',
     g_try: 'Try it',
@@ -34,7 +34,7 @@ const STRINGS = {
     safe_more: 'How secure is it, and based on what?',
     h_plans: 'Plans',
     plans_link: 'Compare plans and prices',
-    closing_h: 'See which plan fits your shop.',
+    closing_h: 'Find the plan for your shop.',
 
     about_since: 'since {year}',
     about_first: 'First client',
@@ -47,7 +47,7 @@ const STRINGS = {
     s_not_h: 'What we do not claim',
     s_based: 'Based on',
     s_do: 'What the system does',
-    s_h1: 'Security: what we do, and what it rests on',
+    s_h1: 'What we do, and why',
 
     limits_h: 'Limits',
 
@@ -63,8 +63,7 @@ const STRINGS = {
     p_caption: 'Which features each plan includes',
     p_feature: 'Feature',
     p_planned_note: 'Features marked Coming are not available yet.',
-    adds_prev: 'Everything in {plan}, plus:',
-    every_line: 'and everything in every plan',
+    more_n: '+{n} more',
     group_from: 'From {plan}',
 
     ask_price: 'Ask for price',
@@ -75,14 +74,14 @@ const STRINGS = {
     included: 'Included',
     not_included: 'Not included',
     plans_unavailable: 'The plans could not be shown. Please try again.',
-    footer_note: 'English and Khmer. Works on phone, tablet and computer.'
+    footer_note: 'English and Khmer. On phone, tablet and computer.'
   },
   km: {
     skip: 'រំលងទៅមាតិកា',
     skip_demo: 'រំលងទៅការសាកល្បង',
     nav_label: 'ម៉ឺនុយមេ',
     nav_intro: 'ការណែនាំ',
-    nav_plans: 'កញ្ចប់ និងតម្លៃ',
+    nav_plans: 'កញ្ចប់',
     nav_security: 'សុវត្ថិភាព',
     lang_label: 'ភាសា',
     title_index: '{name}៖ ការណែនាំ',
@@ -93,7 +92,7 @@ const STRINGS = {
     nf_text: 'អាសយដ្ឋានអាចខុស ឬទំព័រនេះត្រូវបានផ្លាស់ទី។',
     nf_back: 'ត្រឡប់ទៅការណែនាំវិញ',
 
-    hero_cta: 'មើលកញ្ចប់ និងតម្លៃ',
+    hero_cta: 'មើលកញ្ចប់',
     guide_label: 'នៅលើទំព័រនេះ',
     g_top: 'ចាប់ផ្តើម',
     g_try: 'សាកល្បង',
@@ -110,7 +109,7 @@ const STRINGS = {
     safe_more: 'សុវត្ថិភាពប៉ុណ្ណា ហើយផ្អែកលើអ្វី?',
     h_plans: 'កញ្ចប់',
     plans_link: 'ប្រៀបធៀបកញ្ចប់ និងតម្លៃ',
-    closing_h: 'មើលកញ្ចប់ណាដែលសមនឹងហាងរបស់អ្នក។',
+    closing_h: 'រកកញ្ចប់ដែលសមនឹងហាងអ្នក។',
 
     about_since: 'ចាប់តាំងពី {year}',
     about_first: 'អតិថិជនដំបូង',
@@ -123,7 +122,7 @@ const STRINGS = {
     s_not_h: 'អ្វីដែលយើងមិនអះអាង',
     s_based: 'ផ្អែកលើ',
     s_do: 'អ្វីដែលប្រព័ន្ធធ្វើ',
-    s_h1: 'សុវត្ថិភាព៖ អ្វីដែលយើងធ្វើ និងអ្វីដែលវាពឹងផ្អែកលើ',
+    s_h1: 'អ្វីដែលយើងធ្វើ និងហេតុផល',
 
     limits_h: 'ដែនកំណត់',
 
@@ -139,8 +138,7 @@ const STRINGS = {
     p_caption: 'មុខងារដែលមានក្នុងកញ្ចប់នីមួយៗ',
     p_feature: 'មុខងារ',
     p_planned_note: 'មុខងារដែលមានស្លាក «នឹងមកដល់» មិនទាន់អាចប្រើបានទេ។',
-    adds_prev: 'ទាំងអស់ក្នុងកញ្ចប់ {plan} និងបន្ថែម៖',
-    every_line: 'និងអ្វីៗទាំងអស់ដែលមានក្នុងគ្រប់កញ្ចប់',
+    more_n: '+{n} ទៀត',
     group_from: 'ចាប់ពីកញ្ចប់ {plan}',
 
     ask_price: 'សូមសួរតម្លៃ',
@@ -151,7 +149,7 @@ const STRINGS = {
     included: 'មាន',
     not_included: 'មិនមាន',
     plans_unavailable: 'មិនអាចបង្ហាញកញ្ចប់បានទេ។ សូមសាកម្តងទៀត។',
-    footer_note: 'ភាសាអង់គ្លេស និងខ្មែរ។ ប្រើបានលើទូរស័ព្ទ ថេប្លេត និងកុំព្យូទ័រ។'
+    footer_note: 'ខ្មែរ និងអង់គ្លេស។ លើទូរស័ព្ទ ថេប្លេត កុំព្យូទ័រ។'
   }
 }
 
@@ -159,6 +157,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = { STRINGS 
 
 if (typeof document !== 'undefined') {
   const STORE_KEY = 'bos-site-lang'
+  const THEME_KEY = 'bos-site-theme'
   const ICONS = {
     receipt: 'M6 3h12v18l-3-2-3 2-3-2-3 2z M9 8h6 M9 12h6',
     sales: 'M4 20V4 M4 20h16 M8 16v-4 M12 16V8 M16 16v-6',
@@ -179,10 +178,12 @@ if (typeof document !== 'undefined') {
     chevD: 'M6 9l6 6 6-6'
   }
   const EVERY_ICON = { till: 'receipt', sales: 'sales', returns: 'returns', shifts: 'shifts', products: 'products', stock: 'stock', expenses: 'expenses', contacts: 'contacts', dashboard: 'dashboard', languages: 'globe', install: 'install', safety: 'shield' }
+  const THEMES = ['ink', 'gold', 'navy']
 
   let lang = 'en'
   let plansData = null
   let plansFailed = false
+  let planOn = 'basic'
 
   const KEEP = [['ប្រូ', 'ម៉ូ', 'សិន'], ['កុំ', 'ព្យូ', 'ទ័រ'], ['ថេ', 'ប្លេ', 'ត']]
   const breaks = (text) => KEEP.reduce((s, parts) => s.split(parts.join('')).join(parts.join('\u2060')), text.replace(/(និង|ឬ|សម្រាប់|ដែល)(?=[\u1780-\u17B3])/g, '$1\u200B'))
@@ -202,6 +203,14 @@ if (typeof document !== 'undefined') {
     if (text != null) node.textContent = text
     return node
   }
+
+  const clamped = (tag, cls, text) => {
+    const node = el(tag, cls, text)
+    node.setAttribute('data-clamp', '')
+    return node
+  }
+
+  const oneRow = (node) => { node.setAttribute('data-one-row', ''); return node }
 
   const parseSvg = (markup) => {
     const holder = document.createElement('span')
@@ -227,8 +236,6 @@ if (typeof document !== 'undefined') {
 
   const visibleFeatures = () => plansData.features.filter((f) => f.status !== 'planned' || plansData.show_planned)
 
-  const planIndex = (key) => plansData.plans.findIndex((p) => p.key === key)
-
   const detectLang = () => {
     let saved = null
     try { saved = localStorage.getItem(STORE_KEY) } catch (e) { saved = null }
@@ -237,22 +244,77 @@ if (typeof document !== 'undefined') {
     return nav.startsWith('km') ? 'km' : 'en'
   }
 
+  const tip = { box: null, owner: null }
+
+  const tipText = (node) => node.getAttribute('data-tip') || node.textContent.trim()
+
+  const isCut = (node) => (node.hasAttribute('data-tip') && tipText(node) !== node.textContent.trim()) || node.scrollHeight > node.clientHeight + 1 || node.scrollWidth > node.clientWidth + 1
+
+  const hideTip = () => {
+    if (tip.box) tip.box.hidden = true
+    tip.owner = null
+  }
+
+  const showTip = (node) => {
+    if (!isCut(node)) return
+    if (!tip.box) {
+      tip.box = el('div', 'tip')
+      tip.box.setAttribute('role', 'tooltip')
+      document.body.appendChild(tip.box)
+    }
+    tip.owner = node
+    tip.box.hidden = false
+    tip.box.textContent = tipText(node)
+    const r = node.getBoundingClientRect()
+    const w = tip.box.offsetWidth
+    const h = tip.box.offsetHeight
+    const left = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), window.innerWidth - w - 8)
+    const top = r.bottom + 6 + h > window.innerHeight ? Math.max(8, r.top - h - 6) : r.bottom + 6
+    tip.box.style.left = Math.round(left) + 'px'
+    tip.box.style.top = Math.round(top) + 'px'
+  }
+
+  const markClamps = () => {
+    document.querySelectorAll('[data-clamp]').forEach((node) => {
+      const cut = isCut(node)
+      if (cut) node.setAttribute('tabindex', '0')
+      else node.removeAttribute('tabindex')
+      node.toggleAttribute('data-cut', cut)
+    })
+  }
+
+  const initTips = () => {
+    const target = (e) => (e.target && e.target.closest ? e.target.closest('[data-clamp][data-cut], [data-tip]') : null)
+    document.addEventListener('pointerover', (e) => { if (e.pointerType === 'mouse') { const n = target(e); if (n) showTip(n) } })
+    document.addEventListener('pointerout', (e) => { if (e.pointerType === 'mouse' && tip.owner && !(e.relatedTarget && tip.owner.contains(e.relatedTarget))) hideTip() })
+    document.addEventListener('focusin', (e) => { const n = target(e); if (n) showTip(n); else hideTip() })
+    document.addEventListener('focusout', hideTip)
+    document.addEventListener('click', (e) => {
+      const n = target(e)
+      if (n && n !== tip.owner && e.target.closest && !e.target.closest('a, button')) showTip(n)
+      else if (!n) hideTip()
+    })
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideTip() })
+    window.addEventListener('scroll', hideTip, { passive: true })
+    window.BOSTip = { mark: markClamps }
+  }
+
   const priceBlock = (plan) => {
     const box = el('div', 'price')
     const lines = []
     if (plan.price_month != null) lines.push([money(plan.price_month), t('per_month')])
     if (plan.price_year != null) lines.push([money(plan.price_year), t('per_year')])
     if (!lines.length) {
-      box.appendChild(el('p', 'price-ask', t('ask_price')))
+      box.appendChild(oneRow(el('p', 'price-ask', t('ask_price'))))
     } else {
       lines.forEach(([amount, per]) => {
-        const p = el('p', 'price-line')
+        const p = oneRow(el('p', 'price-line'))
         p.appendChild(el('strong', 'price-amount', amount))
         p.appendChild(el('span', 'price-per', ' ' + per))
         box.appendChild(p)
       })
     }
-    if (plan.setup_fee != null) box.appendChild(el('p', 'price-setup', t('setup_fee') + ': ' + money(plan.setup_fee)))
+    if (plan.setup_fee != null) box.appendChild(oneRow(el('p', 'price-setup', t('setup_fee') + ': ' + money(plan.setup_fee))))
     return box
   }
 
@@ -266,60 +328,50 @@ if (typeof document !== 'undefined') {
     return typeof v === 'object' ? pick(v) : String(v)
   }
 
-  const receipt = (plan, withList) => {
-    const wrap = el('li', 'receipt')
-    const paper = el('div', 'receipt-paper')
-    paper.appendChild(el('h3', 'receipt-name', plan.name))
-    paper.appendChild(el('p', 'receipt-summary', pick(plan.summary)))
-    if (withList) {
-      const index = planIndex(plan.key)
-      const own = visibleFeatures().filter((f) => f.from === plan.key)
-      const built = own.filter((f) => f.status !== 'planned')
-      const planned = own.filter((f) => f.status === 'planned')
-      const list = el('ul', 'receipt-lines')
-      if (index > 0) list.appendChild(el('li', 'receipt-lead', t('adds_prev', { plan: plansData.plans[index - 1].name })))
-      built.forEach((f) => {
-        const li = el('li', 'receipt-line')
-        const text = el('span', 'receipt-text')
-        text.appendChild(el('span', 'receipt-label', pick(f.label)))
-        if (f.note) text.appendChild(el('span', 'receipt-note', pick(f.note)))
-        li.appendChild(text)
-        const tick = el('span', 'receipt-tick')
-        tick.setAttribute('role', 'img')
-        tick.setAttribute('aria-label', t('included'))
-        tick.appendChild(icon('check'))
-        li.appendChild(tick)
-        list.appendChild(li)
-      })
-      if (index === 0) list.appendChild(el('li', 'receipt-lead', t('every_line')))
-      paper.appendChild(list)
-      if (planned.length) {
-        const soon = el('ul', 'receipt-lines receipt-soon')
-        planned.forEach((f) => {
-          const li = el('li', 'receipt-line')
-          const text = el('span', 'receipt-text')
-          text.appendChild(el('span', 'receipt-label', pick(f.label)))
-          li.appendChild(text)
-          li.appendChild(comingTag())
-          soon.appendChild(li)
-        })
-        paper.appendChild(soon)
+  const planTile = (plan) => {
+    const li = el('li', 'card plan-tile')
+    li.appendChild(oneRow(el('h3', 'plan-name', plan.name)))
+    li.appendChild(clamped('p', 'plan-sum clamp-2', pick(plan.summary)))
+    li.appendChild(priceBlock(plan))
+    return li
+  }
+
+  const featureRows = (plan) => {
+    const own = visibleFeatures().filter((f) => f.from === plan.key)
+    return own.filter((f) => f.status !== 'planned').concat(own.filter((f) => f.status === 'planned'))
+  }
+
+  const planCard = (plan) => {
+    const li = el('li', 'card plan-card')
+    li.setAttribute('data-plan', plan.key)
+    li.appendChild(oneRow(el('h3', 'plan-name', plan.name)))
+    li.appendChild(clamped('p', 'plan-sum clamp-3', pick(plan.summary)))
+    li.appendChild(priceBlock(plan))
+    const rows = featureRows(plan)
+    const list = el('ul', 'plan-rows')
+    for (let i = 0; i < 4; i += 1) {
+      const f = rows[i]
+      const row = el('li', f ? 'plan-row' : 'plan-row blank')
+      if (f) {
+        const mark = el('span', 'plan-mark')
+        mark.appendChild(icon(f.status === 'planned' ? 'shifts' : 'check'))
+        mark.setAttribute('role', 'img')
+        mark.setAttribute('aria-label', f.status === 'planned' ? t('coming') : t('included'))
+        row.appendChild(mark)
+        row.appendChild(clamped('span', 'plan-label clamp-2', pick(f.label)))
+        if (f.status === 'planned') row.appendChild(comingTag())
       }
+      list.appendChild(row)
     }
-    if (withList && limitsList().length) {
-      const sizes = el('ul', 'receipt-lines receipt-limits')
-      sizes.appendChild(el('li', 'receipt-lead', t('limits_h')))
-      limitsList().forEach((limit) => {
-        const li = el('li', 'receipt-line')
-        li.appendChild(el('span', 'receipt-label', pick(limit.label)))
-        li.appendChild(el('strong', 'receipt-value', limitValue(limit, plan.key)))
-        sizes.appendChild(li)
-      })
-      paper.appendChild(sizes)
+    const more = el('li', 'plan-row plan-more-row' + (rows.length > 4 ? '' : ' blank'))
+    if (rows.length > 4) {
+      const a = el('a', 'btn btn-quiet plan-more', t('more_n', { n: rows.length - 4 }))
+      a.href = '#compare'
+      more.appendChild(a)
     }
-    paper.appendChild(priceBlock(plan))
-    wrap.appendChild(paper)
-    return wrap
+    list.appendChild(more)
+    li.appendChild(list)
+    return li
   }
 
   const renderNames = () => {
@@ -331,14 +383,29 @@ if (typeof document !== 'undefined') {
     const host = document.getElementById('plan-row')
     if (!host) return
     host.replaceChildren()
-    plansData.plans.forEach((plan) => host.appendChild(receipt(plan, false)))
+    plansData.plans.forEach((plan) => host.appendChild(planTile(plan)))
+  }
+
+  const paintPlanOn = () => {
+    document.querySelectorAll('#plan-cards > li').forEach((li) => li.toggleAttribute('data-on', li.getAttribute('data-plan') === planOn))
+    document.querySelectorAll('#plan-switch > button').forEach((b) => b.setAttribute('aria-pressed', String(b.getAttribute('data-plan') === planOn)))
   }
 
   const renderPlanCards = () => {
     const host = document.getElementById('plan-cards')
     if (!host) return
     host.replaceChildren()
-    plansData.plans.forEach((plan) => host.appendChild(receipt(plan, true)))
+    plansData.plans.forEach((plan) => host.appendChild(planCard(plan)))
+    const sw = document.getElementById('plan-switch')
+    sw.replaceChildren()
+    plansData.plans.forEach((plan) => {
+      const b = el('button', 'opt', plan.name)
+      b.type = 'button'
+      b.setAttribute('data-plan', plan.key)
+      b.addEventListener('click', () => { planOn = plan.key; paintPlanOn() })
+      sw.appendChild(b)
+    })
+    paintPlanOn()
   }
 
   const renderEvery = () => {
@@ -346,11 +413,11 @@ if (typeof document !== 'undefined') {
     if (!host) return
     host.replaceChildren()
     plansData.every_plan.forEach((item) => {
-      const li = el('li', 'every-item')
+      const li = el('li', 'card every-tile')
       const box = el('span', 'ico')
       box.appendChild(icon(EVERY_ICON[item.key] || 'check'))
       li.appendChild(box)
-      li.appendChild(el('span', null, pick(item.label)))
+      li.appendChild(clamped('span', 'tile-text clamp-3', pick(item.label)))
       host.appendChild(li)
     })
   }
@@ -359,6 +426,15 @@ if (typeof document !== 'undefined') {
     const span = el('span', 'tick')
     span.appendChild(icon('check'))
     return span
+  }
+
+  const labelCell = (label, note) => {
+    const th = el('th', 'col-feature')
+    th.scope = 'row'
+    const name = el('span', 'feature-name', label)
+    name.setAttribute('data-tip', note ? label + '. ' + note : label)
+    th.appendChild(name)
+    return th
   }
 
   const renderTable = () => {
@@ -389,10 +465,7 @@ if (typeof document !== 'undefined') {
       tbody.appendChild(label)
       limitsList().forEach((limit) => {
         const row = el('tr')
-        const th = el('th', 'col-feature')
-        th.scope = 'row'
-        th.appendChild(el('span', 'feature-name', pick(limit.label)))
-        row.appendChild(th)
+        row.appendChild(labelCell(pick(limit.label), null))
         plansData.plans.forEach((p) => row.appendChild(el('td', 'cell cell-limit', limitValue(limit, p.key))))
         tbody.appendChild(row)
       })
@@ -412,12 +485,7 @@ if (typeof document !== 'undefined') {
       tbody.appendChild(label)
       group.forEach((feature) => {
         const row = el('tr')
-        const th = el('th', 'col-feature')
-        th.scope = 'row'
-        th.appendChild(el('span', 'feature-name', pick(feature.label)))
-        if (feature.status === 'planned') th.appendChild(comingTag())
-        if (feature.note) th.appendChild(el('span', 'feature-note', pick(feature.note)))
-        row.appendChild(th)
+        row.appendChild(labelCell(pick(feature.label), feature.note ? pick(feature.note) : null))
         plansData.plans.forEach((p, i) => {
           const td = el('td', 'cell')
           if (i < start) {
@@ -458,7 +526,7 @@ if (typeof document !== 'undefined') {
       const list = box.querySelector('ul')
       list.replaceChildren()
       links.forEach(([href, label]) => {
-        const a = el('a', box.getAttribute('data-contact') === 'footer' ? 'foot-link' : 'btn btn-ghost', label)
+        const a = el('a', box.getAttribute('data-contact') === 'footer' ? 'foot-link' : 'btn btn-sec', label)
         a.href = href
         const li = el('li')
         li.appendChild(a)
@@ -476,9 +544,10 @@ if (typeof document !== 'undefined') {
     'Repeated wrong passwords make sign-in wait',
     'When an administrator rejects or removes a device',
     'Risky actions such as restoring a backup',
-    'An administrator can take a backup by hand at any time'
+    'An administrator can take a backup by hand at any time',
+    'Sign-in requests sent from other websites are refused'
   ]
-  const SAFE_ICONS = ['key', 'shield', 'shield', 'log', 'backup']
+  const SAFE_ICONS = ['key', 'shield', 'check', 'shield', 'backup', 'log']
 
   const renderSafety = () => {
     const list = document.getElementById('safety-list')
@@ -489,11 +558,11 @@ if (typeof document !== 'undefined') {
     SAFE_PICK.forEach((start, i) => {
       const claim = claims.find((c) => c.claim.en.indexOf(start) === 0)
       if (!claim) return
-      const li = el('li')
+      const li = el('li', 'card safety-tile')
       const ico = el('span', 'ico')
       ico.setAttribute('data-icon', SAFE_ICONS[i])
       li.appendChild(ico)
-      li.appendChild(el('span', null, pick(claim.claim)))
+      li.appendChild(clamped('span', 'tile-text clamp-3', pick(claim.claim)))
       list.appendChild(li)
     })
     injectIcons()
@@ -515,12 +584,13 @@ if (typeof document !== 'undefined') {
     securityData.groups.forEach((g, gi) => {
       const block = el('section', 'sec-group')
       block.id = 'group-' + gi
-      block.appendChild(el('h3', null, pick(g.title)))
+      block.appendChild(oneRow(el('h3', null, pick(g.title))))
+      const card = el('div', 'claim-card')
       const head = el('div', 'claim-head')
       head.setAttribute('aria-hidden', 'true')
       head.appendChild(el('span', null, t('s_do')))
       head.appendChild(el('span', null, t('s_based')))
-      block.appendChild(head)
+      card.appendChild(head)
       g.claims.forEach((c) => {
         const row = el('div', 'claim')
         const left = el('div', 'claim-do')
@@ -531,17 +601,19 @@ if (typeof document !== 'undefined') {
         right.appendChild(document.createTextNode(pick(c.based_on)))
         row.appendChild(left)
         row.appendChild(right)
-        block.appendChild(row)
+        card.appendChild(row)
       })
+      block.appendChild(card)
       groups.appendChild(block)
     })
     notList.replaceChildren()
     securityData.not_claimed.forEach((n) => notList.appendChild(el('li', null, pick(n))))
     strip.replaceChildren()
+    strip.setAttribute('data-count', String(securityData.facts.length))
     securityData.facts.forEach((f) => {
-      const li = el('li')
-      li.appendChild(el('span', 'num', f.value))
-      li.appendChild(el('span', 'num-text', pick(f)))
+      const li = el('li', 'card fact-tile')
+      li.appendChild(oneRow(el('span', 'num', f.value)))
+      li.appendChild(clamped('span', 'num-text clamp-4', pick(f)))
       strip.appendChild(li)
     })
   }
@@ -564,8 +636,8 @@ if (typeof document !== 'undefined') {
       const img = document.createElement('img')
       img.className = 'about-photo'
       img.src = 'img/' + about.photo
-      img.width = 88
-      img.height = 88
+      img.width = 64
+      img.height = 64
       img.alt = about.name
       img.loading = 'lazy'
       id.appendChild(img)
@@ -617,14 +689,14 @@ if (typeof document !== 'undefined') {
     section.hidden = shops.length === 0
     host.replaceChildren()
     shops.forEach((shop) => {
-      const li = el('li', 'shop-card')
+      const li = el('li', 'card shop-card')
       const id = el('div', 'shop-id')
       if (shop.picture) {
         const img = document.createElement('img')
         img.className = 'shop-pic'
         img.src = 'img/' + shop.picture
-        img.width = 56
-        img.height = 56
+        img.width = 48
+        img.height = 48
         img.alt = ''
         img.loading = 'lazy'
         id.appendChild(img)
@@ -634,11 +706,11 @@ if (typeof document !== 'undefined') {
         id.appendChild(init)
       }
       const who = el('div')
-      who.appendChild(el('h3', null, pick(shop.name)))
-      who.appendChild(el('p', 'shop-what', pick(shop.what)))
+      who.appendChild(oneRow(el('h3', null, pick(shop.name))))
+      who.appendChild(clamped('p', 'shop-what clamp-2', pick(shop.what)))
       id.appendChild(who)
       li.appendChild(id)
-      const a = el('a', 'btn')
+      const a = el('a', 'btn btn-sec')
       a.href = safeUrl(shop.url)
       a.target = '_blank'
       a.rel = 'noopener'
@@ -699,13 +771,23 @@ if (typeof document !== 'undefined') {
     }
   }
 
+  const placeRail = () => {
+    const root = document.documentElement
+    const pad = document.querySelector('main .rail-pad')
+    const topBar = document.querySelector('header.top')
+    const track = document.querySelector('.try-track')
+    if (pad) root.style.setProperty('--rail-left', Math.round(pad.getBoundingClientRect().left + (parseFloat(getComputedStyle(root).getPropertyValue('--gutter')) || 16)) + 'px')
+    if (topBar) {
+      const floor = topBar.offsetHeight + 8
+      root.style.setProperty('--rail-top', (track ? Math.max(floor, Math.round(track.getBoundingClientRect().top)) : floor) + 'px')
+    }
+  }
+
   const onScroll = () => {
     ticking = false
     const doc = document.documentElement
     const room = doc.scrollHeight - window.innerHeight
-    const track = document.querySelector('.try-track')
-    const topBar = document.querySelector('header.top')
-    if (track && topBar) document.documentElement.style.setProperty('--rail-top', Math.max(topBar.offsetHeight + 12, Math.round(track.getBoundingClientRect().top)) + 'px')
+    placeRail()
     const bar = document.getElementById('progress-bar')
     if (bar) bar.style.transform = 'scaleX(' + (room > 0 ? Math.min(1, Math.max(0, window.scrollY / room)) : 0) + ')'
     if (!railParts.length) return
@@ -729,7 +811,7 @@ if (typeof document !== 'undefined') {
       const p = Math.min(1, Math.max(0, (line - top) / Math.max(1, next - top)))
       y += p * (centre(anchors[index + 1]) - y)
     }
-    list.style.setProperty('--fill', Math.max(0, y - 17) + 'px')
+    list.style.setProperty('--fill', Math.max(0, y - 18) + 'px')
   }
 
   const queueScroll = () => {
@@ -751,7 +833,7 @@ if (typeof document !== 'undefined') {
       a.href = '#' + section.id
       a.setAttribute('data-id', section.id)
       a.appendChild(rd())
-      a.appendChild(el('span', null, t(section.getAttribute('data-guide'))))
+      a.appendChild(el('span', 'clamp-1', t(section.getAttribute('data-guide'))))
       a.addEventListener('click', closePill)
       li.appendChild(a)
       if (section.id === 'try' && window.BOSDemo) {
@@ -761,11 +843,10 @@ if (typeof document !== 'undefined') {
           b.type = 'button'
           b.setAttribute('data-area', area.id)
           b.appendChild(rd())
-          b.appendChild(el('span', null, area.label()))
+          b.appendChild(el('span', 'clamp-1', area.label()))
           b.addEventListener('click', () => { window.BOSDemo.select(area.id); closePill() })
           const item = el('li')
           item.appendChild(b)
-          if (window.BOSDemo.block) item.appendChild(window.BOSDemo.block(area.id))
           sub.appendChild(item)
         })
         li.appendChild(sub)
@@ -807,6 +888,32 @@ if (typeof document !== 'undefined') {
     items.forEach((n) => io.observe(n))
   }
 
+  const initThemePicker = () => {
+    const root = document.documentElement
+    if (!root.hasAttribute('data-theme-picker')) return
+    const box = el('div', 'theme-picker')
+    box.appendChild(el('span', null, 'Theme:'))
+    const seg = el('div', 'seg')
+    seg.setAttribute('role', 'group')
+    seg.setAttribute('aria-label', 'Theme')
+    const paint = () => seg.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.getAttribute('data-theme-pick') === (root.getAttribute('data-theme') || 'ink'))))
+    THEMES.forEach((name, i) => {
+      const b = el('button', 'opt', String(i + 1))
+      b.type = 'button'
+      b.setAttribute('data-theme-pick', name)
+      b.setAttribute('aria-label', 'Theme ' + (i + 1))
+      b.addEventListener('click', () => {
+        root.setAttribute('data-theme', name)
+        try { window.sessionStorage.setItem(THEME_KEY, name) } catch (e) { /* storage blocked: the choice lasts for this page */ }
+        paint()
+      })
+      seg.appendChild(b)
+    })
+    box.appendChild(seg)
+    document.body.appendChild(box)
+    paint()
+  }
+
   const renderPlans = () => {
     if (!plansData) return
     renderNames()
@@ -821,6 +928,7 @@ if (typeof document !== 'undefined') {
     renderAbout()
     renderShops()
     buildRail()
+    markClamps()
   }
 
   const applyText = () => {
@@ -844,6 +952,7 @@ if (typeof document !== 'undefined') {
     buildRail()
     window.dispatchEvent(new CustomEvent('bos-lang'))
     paintRail()
+    markClamps()
   }
 
   const asset = (name) => (document.documentElement.hasAttribute('data-root') ? '/' : '') + name
@@ -857,13 +966,15 @@ if (typeof document !== 'undefined') {
     applyText()
     initPill()
     initReveal()
+    initTips()
+    initThemePicker()
     buildRail()
-    window.addEventListener('bos-ready', buildRail)
+    window.addEventListener('bos-ready', () => { buildRail(); markClamps() })
     window.addEventListener('bos-area', (e) => { areaId = e.detail.id; paintRail(); queueScroll() })
     window.addEventListener('scroll', queueScroll, { passive: true })
-    window.addEventListener('resize', () => { syncHead(); queueScroll() })
+    window.addEventListener('resize', () => { syncHead(); queueScroll(); markClamps() })
     syncHead()
-    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { syncHead(); queueScroll() })
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { syncHead(); queueScroll(); markClamps() })
     fetch(asset('plans.json'))
       .then((r) => { if (!r.ok) throw new Error('plans'); return r.json() })
       .then((data) => { plansData = data; applyText(); renderPlans() })
@@ -871,7 +982,7 @@ if (typeof document !== 'undefined') {
     if (document.getElementById('safety-list') || document.getElementById('sec-root')) {
       fetch(asset('security.json'))
         .then((r) => { if (!r.ok) throw new Error('security'); return r.json() })
-        .then((data) => { securityData = data; renderSafety(); renderSecurityPage(); applyText(); buildRail() })
+        .then((data) => { securityData = data; renderSafety(); renderSecurityPage(); applyText(); buildRail(); markClamps() })
         .catch(() => { securityFailed = true; renderSecurityPage() })
     }
   }
