@@ -106,6 +106,10 @@ htmlFiles.forEach((f) => {
   const text = withoutFontLinks(read(f))
   for (const m of text.matchAll(/\b(?:src|href)="([^"]*)"/g)) {
     const v = m[1]
+    if (rel(f) === '404.html' && /^\/[a-z0-9._-]+$/i.test(v)) {
+      if (!fs.existsSync(path.join(SITE, v.slice(1)))) refProblems.push(rel(f) + ' missing ' + v)
+      continue
+    }
     if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|\/)/i.test(v) && !/^(?:mailto|tel):/i.test(v)) refProblems.push(rel(f) + ' ' + v)
     if (/^[a-z0-9._-]+(?:\/[a-z0-9._-]+)*(?:#.*)?$/i.test(v) && !v.startsWith('#')) {
       const target = path.join(path.dirname(f), v.split('#')[0])
@@ -272,7 +276,7 @@ allFiles.forEach((f) => { if (/\.png$/i.test(f)) markupProblems.push('old screen
 check('no numbered-pointer markup and no old screenshots remain', markupProblems)
 
 const railProblems = []
-htmlFiles.forEach((f) => {
+htmlFiles.filter((f) => rel(f) !== '404.html').forEach((f) => {
   const text = read(f)
   const name = rel(f)
   if (!/<nav class="rail" id="rail"/.test(text) || !/id="here-pill"/.test(text) || !/aria-expanded="false"/.test(text)) railProblems.push(name + ' needs the rail and the where-am-I pill')
@@ -348,7 +352,8 @@ htmlFiles.forEach((f) => {
   if (!text.includes('<link rel="preconnect" href="https://fonts.googleapis.com">')) fontProblems.push(name + ' preconnect googleapis')
   if (!text.includes('<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>')) fontProblems.push(name + ' preconnect gstatic')
   if (!/family=Kantumruy\+Pro:wght@400;500;600;700&amp;display=swap/.test(text)) fontProblems.push(name + ' font stylesheet link')
-  if (!text.includes("<script>document.documentElement.classList.add('js')</script>")) fontProblems.push(name + ' js class script')
+  const headSrc = name === '404.html' ? '/head.js' : 'head.js'
+  if (!text.includes('<script src="' + headSrc + '"></script>')) fontProblems.push(name + ' js class script')
   const hosts = new Set(Array.from(text.matchAll(/https?:\/\/([a-z0-9.-]+)/gi)).map((m) => m[1]))
   hosts.forEach((h) => { if (h !== 'fonts.googleapis.com' && h !== 'fonts.gstatic.com') fontProblems.push(name + ' external host ' + h) })
 })
@@ -446,7 +451,7 @@ htmlFiles.forEach((f) => {
   const text = read(f)
   const name = rel(f)
   if ((text.match(/<h1[\s>]/g) || []).length !== 1) pageProblems.push(name + ' needs exactly one h1')
-  if (!/<html lang="en">/.test(text)) pageProblems.push(name + ' html lang')
+  if (!/<html lang="en"(?: data-root)?>/.test(text)) pageProblems.push(name + ' html lang')
   if (!/<meta name="viewport"/.test(text)) pageProblems.push(name + ' viewport')
   for (const m of text.matchAll(/<img\b[^>]*>/g)) {
     const tag = m[0]
@@ -474,6 +479,54 @@ else {
 }
 check('demo sidebar and skip link: every item opens a screen, Library toasts, the demo skip link is second', navProblems)
 check('pages: one h1, alt text, sizes, language buttons, landmarks, scripts load in order', pageProblems)
+
+const policyProblems = []
+htmlFiles.forEach((f) => {
+  const text = read(f)
+  const name = rel(f)
+  const headEnd = text.indexOf('</head>')
+  const scripts = Array.from(text.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g))
+  scripts.forEach((m) => {
+    if (m[2].trim() !== '') policyProblems.push(name + ' has an inline script body')
+    if (!/\bsrc="/.test(m[1])) policyProblems.push(name + ' has a script without src')
+  })
+  const first = scripts[0]
+  const wantHead = name === '404.html' ? '/head.js' : 'head.js'
+  if (!first || first[1].trim() !== 'src="' + wantHead + '"' || first.index > headEnd) policyProblems.push(name + ' must load ' + wantHead + ' first in the head, with no defer or async')
+  if (/<style\b/i.test(text)) policyProblems.push(name + ' has an inline style element')
+  if (/\sstyle\s*=/i.test(text)) policyProblems.push(name + ' has a style attribute')
+  if (/\son[a-z]+\s*=/i.test(text.replace(/\bdata-[a-z-]+="[^"]*"/g, ''))) policyProblems.push(name + ' has an inline event handler')
+  if (/javascript:/i.test(text)) policyProblems.push(name + ' has a javascript: link')
+})
+codeFiles.filter((f) => /\.js$/i.test(f)).forEach((f) => {
+  const text = read(f)
+  const name = rel(f)
+  if (/\bstyle\s*=\s*\\?["']/.test(text)) policyProblems.push(name + ' builds a style attribute')
+  if (/setAttribute\(\s*['"]style['"]/.test(text) || /['"]style['"]\s*:/.test(text)) policyProblems.push(name + ' sets a style attribute')
+  if (/\beval\s*\(|new\s+Function\b|setTimeout\(\s*['"`]|setInterval\(\s*['"`]/.test(text)) policyProblems.push(name + ' uses eval, new Function or a string timer')
+  if (/javascript:/i.test(text)) policyProblems.push(name + ' has a javascript: link')
+  if (/<style\b/i.test(text)) policyProblems.push(name + ' builds a style element')
+  if (/\bon(?:click|input|change|load|error|submit|key\w*|pointer\w*)\s*=\s*\\?["']/i.test(text)) policyProblems.push(name + ' builds an inline event handler')
+})
+codeFiles.filter((f) => /\.css$/i.test(f)).forEach((f) => { if (/@import/i.test(read(f))) policyProblems.push(rel(f) + ' uses @import') })
+check('content policy: no inline script, style element or attribute, event handler, javascript: link or eval; head.js loads first on every page', policyProblems)
+
+const notFoundProblems = []
+const nf = path.join(SITE, '404.html')
+if (!fs.existsSync(nf)) notFoundProblems.push('404.html is missing')
+else {
+  const text = read(nf)
+  if (/demo[^"']*\.js/.test(text)) notFoundProblems.push('404.html must not load the demo scripts')
+  if (!/<script src="\/site\.js" defer><\/script>/.test(text)) notFoundProblems.push('404.html loads site.js by an absolute path')
+  if (!/<link rel="stylesheet" href="\/styles\.css">/.test(text)) notFoundProblems.push('404.html loads styles.css by an absolute path')
+  if (!/data-i18n="nf_h"/.test(text) || !/data-i18n="nf_back"/.test(text)) notFoundProblems.push('404.html needs its heading and the way back')
+  if (!/<a class="btn" href="\/index\.html"[^>]*data-i18n="nf_back"/.test(text) || !/<main id="main" class="nf-main">/.test(text)) notFoundProblems.push('404.html button must lead to the introduction')
+  if (!/<header class="top">/.test(text) || !/<footer class="foot">/.test(text)) notFoundProblems.push('404.html needs the site header and footer')
+  if (!STRINGS.en.nf_h || !STRINGS.km.nf_h) notFoundProblems.push('404 heading in both languages')
+}
+const idFile = path.join(SITE, 'site-id.txt')
+if (!fs.existsSync(idFile) || read(idFile).trim() !== 'business-os-home') notFoundProblems.push('site-id.txt must hold business-os-home')
+check('404 page and site-id.txt: page in the site look with a way back, no demo scripts; the deploy guard marker', notFoundProblems)
 
 if (failed) {
   console.log(failed + ' check group(s) failed')

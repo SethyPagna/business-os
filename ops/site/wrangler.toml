@@ -1,0 +1,11 @@
+# Static home page: a Worker that serves the files in site/ and runs no script.
+# Deploy only through .github/workflows/site-deploy.yml, always with --config.
+# The account comes from the CLOUDFLARE_ACCOUNT_ID environment variable.
+name = "home"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+[assets]
+directory = "../../site"
+not_found_handling = "404-page"

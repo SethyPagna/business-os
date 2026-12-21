@@ -76,7 +76,8 @@
     const defs = data.products.map((p) => '<linearGradient id="g-' + p.id + '" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="' + p.art.bg[0] + '"/><stop offset="1" stop-color="' + p.art.bg[1] + '"/></linearGradient>').join('')
     const symbols = data.products.map((p) => '<symbol id="art-' + p.id + '" viewBox="0 0 600 600"><rect width="600" height="600" fill="url(#g-' + p.id + ')"/><ellipse cx="300" cy="500" rx="170" ry="22" fill="#000" opacity="0.12"/>' + p.art.body + '</symbol>').join('')
     const holder = document.createElement('div')
-    holder.innerHTML = '<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>' + defs + '</defs>' + symbols + '</svg>'
+    holder.innerHTML = '<svg width="0" height="0" aria-hidden="true" focusable="false"><defs>' + defs + '</defs>' + symbols + '</svg>'
+    holder.firstChild.style.position = 'absolute'
     document.body.prepend(holder.firstChild)
   }
 

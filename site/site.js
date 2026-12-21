@@ -12,6 +12,10 @@ const STRINGS = {
     title_index: '{name}: Introduction',
     title_pricing: '{name}: Plans and prices',
     title_security: '{name}: Security',
+    title_404: '{name}: Page not found',
+    nf_h: 'Page not found',
+    nf_text: 'The address may be wrong, or the page has moved.',
+    nf_back: 'Back to the introduction',
 
     hero_cta: 'See plans and prices',
     guide_label: 'On this page',
@@ -84,6 +88,10 @@ const STRINGS = {
     title_index: '{name}៖ ការណែនាំ',
     title_pricing: '{name}៖ កញ្ចប់ និងតម្លៃ',
     title_security: '{name}៖ សុវត្ថិភាព',
+    title_404: '{name}៖ រកមិនឃើញទំព័រ',
+    nf_h: 'រកមិនឃើញទំព័រ',
+    nf_text: 'អាសយដ្ឋានអាចខុស ឬទំព័រនេះត្រូវបានផ្លាស់ទី។',
+    nf_back: 'ត្រឡប់ទៅការណែនាំវិញ',
 
     hero_cta: 'មើលកញ្ចប់ និងតម្លៃ',
     guide_label: 'នៅលើទំព័រនេះ',
@@ -838,6 +846,8 @@ if (typeof document !== 'undefined') {
     paintRail()
   }
 
+  const asset = (name) => (document.documentElement.hasAttribute('data-root') ? '/' : '') + name
+
   const start = () => {
     lang = detectLang()
     injectIcons()
@@ -854,12 +864,12 @@ if (typeof document !== 'undefined') {
     window.addEventListener('resize', () => { syncHead(); queueScroll() })
     syncHead()
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { syncHead(); queueScroll() })
-    fetch('plans.json')
+    fetch(asset('plans.json'))
       .then((r) => { if (!r.ok) throw new Error('plans'); return r.json() })
       .then((data) => { plansData = data; applyText(); renderPlans() })
       .catch(() => { plansFailed = true; applyText() })
     if (document.getElementById('safety-list') || document.getElementById('sec-root')) {
-      fetch('security.json')
+      fetch(asset('security.json'))
         .then((r) => { if (!r.ok) throw new Error('security'); return r.json() })
         .then((data) => { securityData = data; renderSafety(); renderSecurityPage(); applyText(); buildRail() })
         .catch(() => { securityFailed = true; renderSecurityPage() })
