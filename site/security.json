@@ -530,8 +530,8 @@
   "facts": [
     {
       "value": "2,798",
-      "en": "automated test files the release workflow runs (1,579 for the server, 1,219 for the app). They check how the program works; they are not a security audit.",
-      "km": "ឯកសារតេស្តស្វ័យប្រវត្តិ ដែលដំណើរការចេញកំណែដំណើរការ (១,៥៧៩ សម្រាប់ម៉ាស៊ីនមេ ១,២១៩ សម្រាប់កម្មវិធី)។ តេស្តទាំងនេះពិនិត្យថាកម្មវិធីដំណើរការត្រឹមត្រូវ មិនមែនជាសវនកម្មសន្តិសុខទេ។"
+      "en": "automated test files (1,579 server, 1,219 app). Not a security audit.",
+      "km": "ឯកសារតេស្តស្វ័យប្រវត្តិ (១,៥៧៩ ម៉ាស៊ីនមេ ១,២១៩ កម្មវិធី)។ មិនមែនជាសវនកម្មសន្តិសុខទេ។"
     },
     {
       "value": "3",
@@ -541,7 +541,7 @@
     {
       "value": "7",
       "en": "nightly backups kept when the shop runs on Cloudflare's paid plan",
-      "km": "ការបម្រុងទុករៀងរាល់យប់ ដែលរក្សាទុក ពេលហាងដំណើរការលើកញ្ចប់បង់ប្រាក់របស់ Cloudflare"
+      "km": "ការបម្រុងទុករៀងរាល់យប់ ដែលរក្សាទុក ពេលហាងប្រើកញ្ចប់បង់ប្រាក់ Cloudflare"
     },
     {
       "value": "2",

@@ -122,7 +122,7 @@ const STRINGS = {
     s_not_h: 'អ្វីដែលយើងមិនអះអាង',
     s_based: 'ផ្អែកលើ',
     s_do: 'អ្វីដែលប្រព័ន្ធធ្វើ',
-    s_h1: 'អ្វីដែលយើងធ្វើ និងហេតុផល',
+    s_h1: 'យើងធ្វើអ្វី និងហេតុអ្វី',
 
     limits_h: 'ដែនកំណត់',
 
@@ -331,7 +331,7 @@ if (typeof document !== 'undefined') {
   const planTile = (plan) => {
     const li = el('li', 'card plan-tile')
     li.appendChild(oneRow(el('h3', 'plan-name', plan.name)))
-    li.appendChild(clamped('p', 'plan-sum clamp-2', pick(plan.summary)))
+    li.appendChild(clamped('p', 'plan-sum clamp-3', pick(plan.summary)))
     li.appendChild(priceBlock(plan))
     return li
   }
@@ -543,11 +543,11 @@ if (typeof document !== 'undefined') {
     'Passwords are never stored as readable text',
     'Repeated wrong passwords make sign-in wait',
     'When an administrator rejects or removes a device',
-    'Risky actions such as restoring a backup',
+    'Each shop is set up as its own copy',
     'An administrator can take a backup by hand at any time',
-    'Sign-in requests sent from other websites are refused'
+    'Fields named like passwords, codes or keys are hidden'
   ]
-  const SAFE_ICONS = ['key', 'shield', 'check', 'shield', 'backup', 'log']
+  const SAFE_ICONS = ['key', 'shield', 'check', 'backup', 'install', 'log']
 
   const renderSafety = () => {
     const list = document.getElementById('safety-list')
@@ -562,7 +562,7 @@ if (typeof document !== 'undefined') {
       const ico = el('span', 'ico')
       ico.setAttribute('data-icon', SAFE_ICONS[i])
       li.appendChild(ico)
-      li.appendChild(clamped('span', 'tile-text clamp-3', pick(claim.claim)))
+      li.appendChild(clamped('span', 'tile-text clamp-4', pick(claim.claim)))
       list.appendChild(li)
     })
     injectIcons()
