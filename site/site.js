@@ -577,12 +577,12 @@ if (typeof document !== 'undefined') {
   let securityFailed = false
 
   const SAFE_PICK = [
-    'A new password must be long enough',
+    'Passwords are never stored as readable text',
     'Sign-in requests sent from other websites are refused',
-    'A role can allow a section yet switch off single actions',
+    'When an administrator rejects or removes a device',
     'Each shop is set up as its own copy',
     'An administrator can take a backup by hand at any time',
-    'The public website takes no payment'
+    'Repeated wrong passwords make sign-in wait'
   ]
   const SAFE_ICONS = ['key', 'globe', 'check', 'backup', 'install', 'shield']
 

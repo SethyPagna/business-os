@@ -461,7 +461,7 @@ html[lang="km"] .rp-paper { font-family: var(--font); line-height: 1.7; }
 .sheet-pill { min-height: 30px; padding: 0 10px; border: 1px solid var(--app-line-2); border-radius: var(--app-r); background: var(--app-card); color: var(--app-ink); font-size: 12px; font-weight: 600; cursor: pointer; }
 .sheet-pill[aria-pressed="true"] { border-color: var(--app-blue); background: var(--app-blue-soft); color: var(--app-blue); }
 .sheet-pill small { font-weight: 400; opacity: 0.75; }
-.sheet-add { width: 100%; margin-top: 10px; }
+.sheet-add { width: 100%; margin-top: 10px; padding-block: 6px; line-height: 1.35; }
 .sheet-add:disabled { opacity: 0.45; cursor: default; }
 
 .rec { display: grid; gap: 12px; }
