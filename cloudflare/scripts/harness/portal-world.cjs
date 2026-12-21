@@ -96,6 +96,7 @@ function openPortalWorld() {
       '../lib/imageAudit': { enqueueImageNormalization: async () => {} },
       '../lib/rateLimit': { checkRateLimit: async () => ({ allowed: true }), getClientIp: () => '127.0.0.1', getClientNetworkKey: () => '127.0.0.1', peekRateLimit: async () => ({ allowed: true, retryAfterSeconds: 0 }), recordRateLimitEvent: async () => {}, releaseRateLimitSlot: async () => {} },
       '../lib/planTier': { getPlanLimits: () => ({ portalAiDailyMax: 100, portalAiVisitorDailyMax: 10 }) },
+      '../lib/productPlan': { planHasFeature: () => true },
       '../lib/businessDateWindow': { BUSINESS_UTC_OFFSET_MINUTES: 420, businessToday: () => '2026-01-01' },
       '../lib/portalAbuseKey': loadReal('lib/portalAbuseKey.ts'),
       '../lib/safeLinkUrl': loadReal('lib/safeLinkUrl.ts'),

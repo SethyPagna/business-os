@@ -8416,5 +8416,12 @@
   "inventory_check_error_task_incomplete": "Something is left to count. The task is open again.",
   "inventory_check_error_task_waiting":"This task is waiting for approval. Only an approver can close it.",
   "inventory_check_error_task_counts_changed":"A count of this task changed after you opened it. Check the new figures and approve again.",
-  "inventory_check_error_task_not_waiting":"This task is not waiting for approval. Reload and try again."
+  "inventory_check_error_task_not_waiting":"This task is not waiting for approval. Reload and try again.",
+  "plan_feature_unavailable":"This feature is not part of your plan.",
+  "plan_drive_remove_stored":"Google Drive is not in your plan. A saved connection is still stored.",
+  "plan_ai_remove_stored":"The AI assistant is not in your plan. Saved AI keys are still stored.",
+  "settings_plan_line":"Plan: {name}",
+  "settings_plan_contact":"To change your plan, contact your provider.",
+  "plan_tier_hint_paid_manual":"Full import batches. Backups run when you start them.",
+  "export_backup_cloudflare_desc_manual":"Creates a full backup of your shop data: settings, users, stock, sales and returns, with what is needed to restore it."
 }

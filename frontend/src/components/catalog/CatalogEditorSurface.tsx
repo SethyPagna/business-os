@@ -456,7 +456,8 @@ function CatalogEditorSurfaceContent() {
     uploadDraftImage,
     uploadPromoItemMedia,
   } = useCatalogPageContext<CatalogEditorSurfaceContext>()
-  const { t, language } = useApp() as Pick<AppContextCoreValue, 't' | 'language'>
+  const { t, language, hasFeature } = useApp() as Pick<AppContextCoreValue, 't' | 'language' | 'hasFeature'>
+  const assistantAllowed = hasFeature('ai')
   const ed = useMemo(() => createEditorText(t, language), [t, language])
   const announcementIssues = portalAnnouncementIssues({ link: editorDraft.customer_portal_announcement_link, start: editorDraft.customer_portal_announcement_start, end: editorDraft.customer_portal_announcement_end })
   const linkInvalid = ed('web_editor_link_invalid', 'Use a full https:// link or a picture from this site.', 'សូមប្រើតំណ https:// ពេញលេញ ឬរូបភាពពីគេហទំព័រនេះ។')
@@ -1928,7 +1929,8 @@ function CatalogEditorSurfaceContent() {
           </div>
 
           <div id="portal-section-features" className={activeEditorSection === 'features' ? 'grid min-w-0 gap-4 rounded-2xl border border-slate-200 bg-slate-50 p-4' : 'hidden'} {...panel('features')}>
-            <div className="space-y-5">
+            {assistantAllowed ? (
+            <div className="space-y-5" data-testid="portal-assistant-settings">
               <HintLabel
                 className="text-sm font-semibold text-slate-900"
                 title={copy('portalAssistantSettings', 'AI assistant settings', 'ការកំណត់ជំនួយការ AI')}
@@ -1985,6 +1987,7 @@ function CatalogEditorSurfaceContent() {
               </div>
 
             </div>
+            ) : null}
 
             <div>
               <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-900">

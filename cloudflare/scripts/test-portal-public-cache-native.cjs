@@ -78,7 +78,7 @@ const portalRoute = loadReal('routes/portal.ts', {
   '../lib/audit': { audit: async () => {} },
   '../lib/promotionRulesSql': { loadActivePromotionRules: async () => [], productPromotedSql: () => '0', singleRuleAppliesSql: () => '0' },
   '../lib/rateLimit': { checkRateLimit: async () => ({ allowed: true }), getClientNetworkKey: () => '127.0.0.1', peekRateLimit: async () => ({ allowed: true, retryAfterSeconds: 0 }), recordRateLimitEvent: async () => {}, releaseRateLimitSlot: async () => {} },
-  '../lib/planTier': { getPlanLimits: () => ({ portalAiDailyMax: 100, portalAiVisitorDailyMax: 10 }) },
+  '../lib/planTier': { getPlanLimits: () => ({ portalAiDailyMax: 100, portalAiVisitorDailyMax: 10 }) }, '../lib/productPlan': { planHasFeature: () => true },
   '../lib/businessDateWindow': { BUSINESS_UTC_OFFSET_MINUTES: 420, businessToday: () => '2026-01-01' },
   '../lib/portalAbuseKey': { portalAbuseKey: async () => 'k' },
   '../lib/safeLinkUrl': loadReal('lib/safeLinkUrl.ts'),

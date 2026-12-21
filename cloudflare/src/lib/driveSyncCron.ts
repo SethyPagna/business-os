@@ -2,6 +2,8 @@
 // branch (src/index.ts wires the real ones). Import-free on purpose: nothing here touches D1, R2 or Drive itself.
 
 export type DriveSyncCronDeps = {
+  /** planHasFeature(env, 'gdrive'): when it answers false the step does nothing and reads nothing. */
+  inPlan?: () => boolean
   /** driveSyncScheduleDue: is the sync interval up? */
   scheduleDue: () => Promise<{ due: boolean; reason?: string }>
   /** driveSyncHasNewBackup: does R2 hold a finalized backup Drive has not been given? */
@@ -14,6 +16,7 @@ export type DriveSyncCronDeps = {
 }
 
 export async function runScheduledDriveSyncStep(deps: DriveSyncCronDeps): Promise<unknown> {
+  if (deps.inPlan && !deps.inPlan()) return { skipped: true, reason: 'drive-sync-not-in-plan', code: 'drive_sync_not_in_plan' }
   const schedule = await deps.scheduleDue()
   if (!schedule.due) return schedule
   // The backup is daily, the Drive interval is not: when Drive already holds the newest finalized backup there is

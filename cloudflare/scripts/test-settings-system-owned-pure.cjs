@@ -144,6 +144,7 @@ async function main() {
       '../lib/catalogText': { hasSuspiciousCatalogText: () => false },
       '../lib/buildStamp': { getBuildStamp: () => ({ builtAt: new Date(0).toISOString() }) },
       '../lib/planTier': { getPlanLimits: () => ({}), resolvePlanTier: () => 'paid' },
+      '../lib/productPlan': load('lib/productPlan.ts'),
       '../lib/cronRotation': cron,
       '../lib/cronStepIds': ids,
       // 6.0.1041: the read-switch routes added three imports; /cron-health never reaches them, and the switch module is the real one.

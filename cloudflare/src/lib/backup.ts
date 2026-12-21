@@ -2,6 +2,7 @@ import { countRawRows, executeRawRestoreStockTransaction, stockTransactionStatem
 import { restoreStockAuthority } from './maintenance'
 import type { Env } from '../index'
 import { getPlanLimits } from './planTier'
+import { planHasFeature } from './productPlan'
 import { scheduledBackupCoverageMs, scheduledBackupGate, scheduledBackupNightOf } from './backupSchedule'
 import { copyObject, listObjects } from './r2'
 import { streamBackupEvents } from './backupRestoreStream'
@@ -1551,6 +1552,15 @@ export async function maybeRunScheduledBackup(env: Env, nowMs: number = Date.now
       skipped: true,
       reason: 'scheduled-backup-unavailable-free',
       code: 'scheduled_backup_unavailable_free',
+      latest: newestFinalized ?? null,
+      retention,
+    }
+  }
+  if (!planHasFeature(env, 'backup_auto')) {
+    return {
+      skipped: true,
+      reason: 'scheduled-backup-not-in-plan',
+      code: 'scheduled_backup_not_in_plan',
       latest: newestFinalized ?? null,
       retention,
     }

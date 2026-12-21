@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { isAdminControlUser } from '../../utils/permissions.ts'
+import { planDisplayName, type ProductPlanSummary } from '../../utils/productPlan.ts'
 import { useApp as useAppHook } from '../../AppContext.tsx'
 import { BUSINESS_TIME_ZONE } from '../../constants.ts'
 import { fmtDayFirst, fmtTimezoneLabel } from '../../utils/formatters.ts'
@@ -102,6 +103,7 @@ interface AppContextValue {
   notify: NotifyFn
   deviceTimezone?: string
   getPermissionTier: (key: string) => string
+  productPlan: ProductPlanSummary | null
 }
 
 interface SettingsApi {
@@ -543,7 +545,7 @@ function stepUpRefusalText(error: unknown, t: (key: string) => string | undefine
 }
 
 export default function Settings() {
-  const { t, settings, saveSettings, loadSettings, user, notify, deviceTimezone, getPermissionTier } = useApp()
+  const { t, settings, saveSettings, loadSettings, user, notify, deviceTimezone, getPermissionTier, productPlan } = useApp()
   const { askToConfirm, askForPassword, confirmDialog } = useConfirmDialog(t)
   // Part 557: 'settings' is a view-tier section. A View-only grant can open
   // this page (reading settings is open to any signed-in user) but cannot
@@ -1303,6 +1305,12 @@ export default function Settings() {
           actionLabel={t('settings_section_show_again')}
           resetKey={settingsSection}
         >
+        {productPlan?.explicit && showSettingsSection('business') ? (
+          <div className="card px-4 py-3 text-sm" data-testid="settings-plan-line">
+            <div className="font-semibold text-gray-900 dark:text-white">{t('settings_plan_line').split('{name}').join(planDisplayName(productPlan.name))}</div>
+            <div className="mt-1 text-gray-500 dark:text-gray-400">{t('settings_plan_contact')}</div>
+          </div>
+        ) : null}
         {isAdmin && showSettingsSection('business') ? (
         <SettingsSection title={t('business_info')} defaultOpen>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
