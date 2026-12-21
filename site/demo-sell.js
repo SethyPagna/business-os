@@ -61,26 +61,33 @@
       const left = ctx.stock(pid)
       if (left - inCart <= 0) { ctx.toast('no_more'); return }
       const received = core.fmtDate(core.addDays(ctx.today, -21))
-      const qtyIn = h('input', { class: 'inp sheet-qty', type: 'text', inputmode: 'numeric', autocomplete: 'off', value: '1', 'aria-label': T('quantity'), data: { act: 'sheet-qty' },
-        on: { keydown: (e) => { if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && !/\d/.test(e.key)) e.preventDefault() }, input: (e) => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4) } } })
+      let picked = false
+      let listOpen = false
+      const lotText = h('span', { class: 'sheet-lotbtn-t' })
+      const lotBtn = h('button', { type: 'button', class: 'sheet-lotbtn', 'aria-expanded': 'false', data: { act: 'sheet-lot-open' }, on: { click: () => { listOpen = !listOpen; paintSheet() } } }, lotText, ic('chevD'))
+      const pill = h('button', { type: 'button', class: 'sheet-pill', 'aria-pressed': 'false', data: { act: 'sheet-lot' }, on: { click: () => { picked = true; listOpen = false; paintSheet() } } }, h('span', null, received), h('small', null, ' (' + (left - inCart) + ' ' + T('pcs') + ')'))
+      const pills = h('div', { class: 'sheet-pills', hidden: true }, pill)
+      const price = core.usd(core.cents(p.price))
+      const sell = h('button', { type: 'button', class: 'btn-blue sheet-add', data: { act: 'sheet-add' }, on: { click: () => { if (!picked) return; addItem(pid, from, 1); ctx.closeModal() } } })
+      const paintSheet = () => {
+        lotText.textContent = picked ? received + ' \u00B7 ' + (left - inCart) : T('lot_choose')
+        lotBtn.setAttribute('aria-expanded', String(listOpen))
+        pills.hidden = !listOpen
+        pill.setAttribute('aria-pressed', String(picked))
+        sell.disabled = !picked
+        sell.classList.toggle('dim', !picked)
+        sell.textContent = picked ? T('selling_price') + ' ' + price : T('lot_first')
+      }
       const body = h('div', { class: 'sheet' },
         h('div', { class: 'sheet-pic' }, art(pid)),
         h('div', { class: 'sheet-main' },
-          h('p', { class: 'sheet-price' }, core.usd(core.cents(p.price)), h('small', null, ' \u00B7 ' + core.riel(core.cents(p.price)))),
-          h('div', { class: 'sheet-lot', role: 'group', 'aria-label': T('shop') }, h('strong', null, T('shop')), h('span', null, T('received') + ' ' + received), h('span', { class: 'sheet-stock' }, T('stock') + ': ' + (left - inCart) + ' ' + T('pcs'))),
-          h('label', { class: 'sheet-q' }, h('span', null, T('quantity')), qtyIn)))
+          h('p', { class: 'sheet-price' }, price, h('small', null, ' \u00B7 ' + core.riel(core.cents(p.price)))),
+          h('div', { class: 'sheet-lot', role: 'group', 'aria-label': T('lot_title') }, h('strong', null, T('lot_title')), lotBtn, pills),
+          sell))
+      paintSheet()
       ctx.modal({
-        title: p.name, body, focus: qtyIn,
-        actions: [
-          { label: T('cancel'), act: 'sheet-cancel' },
-          { label: T('add'), act: 'sheet-add', primary: true, keep: true, run: () => {
-            const n = Number(qtyIn.value) || 0
-            if (n < 1) { qtyIn.focus({ preventScroll: true }); return false }
-            if (n > left - inCart) { qtyIn.value = String(left - inCart); ctx.toast('no_more'); return false }
-            addItem(pid, from, n)
-            return true
-          } }
-        ]
+        title: p.name, body, focus: lotBtn,
+        actions: [{ label: T('close'), act: 'sheet-cancel' }]
       })
     }
     const setQty = (pid, d) => {
@@ -241,7 +248,7 @@
 
   const methodName = (m) => ({ cash: 'Cash', card: 'Card', khqr: 'KHQR' }[m] || m)
 
-  const SWITCHES = [['date', 'show_date'], ['cashier', 'show_cashier'], ['customer', 'show_customer'], ['discount', 'show_discount'], ['footer', 'show_footer']]
+  const SWITCHES = [['date', 'show_date'], ['cashier', 'show_cashier'], ['rate', 'show_rate'], ['cname', 'show_cname'], ['cphone', 'show_cphone'], ['discount', 'show_discount']]
 
   const paper = (ctx, sale) => {
     const { S, T, core: c } = ctx
@@ -259,11 +266,14 @@
     const kids = [h('div', { class: 'rp-eq', 'aria-hidden': 'true' }, '============================')]
     kids.push(row(L('rc_no') + ':', sale.receipt))
     if (show.date) kids.push(row(L('rc_date') + ':', date))
-    if (show.cashier) kids.push(row(L('rc_cashier') + ':', h('span', null, ctx.data.cashier, ' ', h('small', null, '\u00B7 1 USD = ' + c.group(c.RATE) + '\u17DB'))))
+    if (show.cashier || show.rate) {
+      const rate = show.rate ? h('small', null, '1 USD = ' + c.group(c.RATE) + '\u17DB') : null
+      kids.push(row(show.cashier ? L('rc_cashier') + ':' : '', show.cashier ? h('span', null, ctx.data.cashier, rate ? ' \u00B7 ' : '', rate) : rate))
+    }
     kids.push(rule('dash'))
-    if (show.customer) {
-      kids.push(row(L('rc_customer') + ':', cust ? cust.name : ctx.raw('walk_in', lang === 'km' ? 'km' : 'en')))
-      if (cust) kids.push(row(L('rc_phone') + ':', cust.phone))
+    if (show.cname || (show.cphone && cust)) {
+      if (show.cname) kids.push(row(L('rc_customer') + ':', cust ? cust.name : ctx.raw('walk_in', lang === 'km' ? 'km' : 'en')))
+      if (show.cphone && cust) kids.push(row(L('rc_phone') + ':', cust.phone))
       kids.push(rule('dash'))
     }
     kids.push(h('div', { class: 'rp-head' }, h('span', null, 'Items (' + sale.lines.length + ')'), h('span', null, 'Qty'), h('span', null, 'Price'), h('span', null, 'Total')), rule('dash'))
@@ -277,12 +287,10 @@
     kids.push(rule('thick'), h('div', { class: 'rp-total' }, h('span', null, L('rc_total')), h('span', null, h('strong', null, c.usd(t.total)), h('small', null, c.riel(t.total)))), rule('thick'))
     if (sale.status === 'notpaid') kids.push(row(L('rc_notpaid'), c.usd(t.total), 'rp-sub'))
     else kids.push(row(L('rc_paid') + ': ' + methodName(sale.method), c.usd(t.total), 'rp-sub'))
-    if (show.footer) {
-      kids.push(h('div', { class: 'rp-foot' }, h('div', { 'aria-hidden': 'true' }, '----------------------------'),
-        lang !== 'en' ? h('p', { lang: 'km' }, ctx.raw('rc_thanks', 'km')) : null,
-        lang !== 'km' ? h('p', { lang: 'en' }, ctx.raw('rc_thanks', 'en')) : null,
-        h('div', { 'aria-hidden': 'true' }, '----------------------------')))
-    }
+    kids.push(h('div', { class: 'rp-foot' }, h('div', { 'aria-hidden': 'true' }, '----------------------------'),
+      lang !== 'en' ? h('p', { lang: 'km' }, ctx.raw('rc_thanks', 'km')) : null,
+      lang !== 'km' ? h('p', { lang: 'en' }, ctx.raw('rc_thanks', 'en')) : null,
+      h('div', { 'aria-hidden': 'true' }, '----------------------------')))
     return h('div', { class: 'rp-paper', 'aria-label': T('receipt') }, kids)
   }
 

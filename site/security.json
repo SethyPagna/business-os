@@ -236,12 +236,12 @@
         },
         {
           "claim": {
-            "en": "Fields named like passwords, codes or keys are hidden before a log entry is saved.",
-            "km": "វាលដែលមានឈ្មោះដូចពាក្យសម្ងាត់ កូដ ឬកូនសោ ត្រូវបានលាក់ មុនពេលរក្សាទុកកំណត់ត្រាក្នុងកំណត់ហេតុ។"
+            "en": "In the before and after values of a logged change, fields named like passwords, tokens or keys are left out or shown as hidden.",
+            "km": "ក្នុងតម្លៃមុន និងក្រោយនៃការផ្លាស់ប្តូរដែលបានកត់ត្រា វាលដែលមានឈ្មោះដូចពាក្យសម្ងាត់ តូខិន ឬកូនសោ ត្រូវលុបចេញ ឬបង្ហាញថាលាក់។"
           },
           "based_on": {
-            "en": "The check works by field name: such a value is replaced by a hidden marker. Very long values are shortened.",
-            "km": "ការពិនិត្យនេះធ្វើតាមឈ្មោះវាល៖ តម្លៃបែបនេះត្រូវជំនួសដោយសញ្ញាលាក់។ តម្លៃដែលវែងពេក ត្រូវកាត់ឱ្យខ្លី។"
+            "en": "The check works by field name, on those before and after values only. The free note saved with an entry is not filtered. Very long values are shortened.",
+            "km": "ការពិនិត្យនេះធ្វើតាមឈ្មោះវាល ហើយលើតែតម្លៃមុន និងក្រោយប៉ុណ្ណោះ។ កំណត់ចំណាំដែលរក្សាទុកជាមួយកំណត់ត្រា មិនត្រូវបានត្រង។ តម្លៃដែលវែងពេក ត្រូវកាត់ឱ្យខ្លី។"
           }
         },
         {
@@ -529,9 +529,9 @@
   ],
   "facts": [
     {
-      "value": "2,798",
-      "en": "automated test files run before each release (1,579 server, 1,219 app). Not a security audit.",
-      "km": "តេស្តស្វ័យប្រវត្តិមុនចេញកំណែ (១,៥៧៩ ម៉ាស៊ីនមេ ១,២១៩ កម្មវិធី)។ មិនមែនជាសវនកម្មសន្តិសុខ។"
+      "value": "2,700+",
+      "en": "automated test files, server and app. Not a security audit.",
+      "km": "ឯកសារតេស្តស្វ័យប្រវត្តិ ម៉ាស៊ីនមេ និងកម្មវិធី។ មិនមែនជាសវនកម្មសន្តិសុខ។"
     },
     {
       "value": "3",

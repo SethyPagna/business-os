@@ -31,7 +31,7 @@
     device: window.matchMedia('(max-width: 767px)').matches ? 'phone' : 'computer',
     hints: false,
     till: { cart: [], customer: null, discount: { type: 'pct', value: '' }, phoneTab: 'products', search: '', custOpen: false },
-    receipt: { id: null, lang: 'en', show: { date: true, cashier: true, customer: true, discount: true, footer: true } },
+    receipt: { id: null, lang: 'en', show: { date: true, cashier: true, rate: true, cname: true, cphone: true, discount: true } },
     count: { tab: 'all', entries: {}, waiting: {}, q: '', pop: null },
     reports: { range: 'today', view: 'overview' },
     customers: { q: '', open: null },
@@ -487,7 +487,7 @@
     counted: () => Object.keys(state.count.entries).length
   }
 
-  const addProduct = async (pid) => { await ops.tap('[data-act=tile-' + pid + ']'); await ops.tap('[data-act=sheet-add]'); await sleep(200) }
+  const addProduct = async (pid) => { await ops.tap('[data-act=tile-' + pid + ']'); await ops.tap('[data-act=sheet-lot-open]'); await ops.tap('[data-act=sheet-lot]'); await ops.tap('[data-act=sheet-add]'); await sleep(200) }
   const fillCart = async () => {
     await ops.tab('products')
     for (const pid of ['rose-serum', 'mint-balm', 'oat-soap']) if (!ops.inCart(pid)) await addProduct(pid)
@@ -505,7 +505,7 @@
     till_discount: async () => { await ops.go('till'); await fillCart(); await ops.tab('cart'); await ops.tap('[data-act=disc-pct]'); await ops.type('[data-act=disc-input]', '10') },
     till_complete: async () => { await ops.go('till'); await fillCart(); await ops.tab('cart'); if (!state.till.customer) { await ops.tap('[data-act=customer-open]'); await ops.tap('[data-act=cust-c1]') } await ops.tap('[data-act=complete]'); await ops.tap('[data-act=record]'); await sleep(500) },
     receipts_lang: async () => { await ops.go('receipts'); await ops.tap('[data-act=rc-km]'); await sleep(500); await ops.tap('[data-act=rc-both]'); await sleep(500); await ops.tap('[data-act=rc-en]') },
-    receipts_size: async () => { Object.keys(state.receipt.show).forEach((k) => { state.receipt.show[k] = true }); await ops.go('receiptsettings'); changed(); for (const k of ['date', 'cashier', 'customer', 'footer']) await ops.tap('[data-act=sw-' + k + ']') },
+    receipts_size: async () => { Object.keys(state.receipt.show).forEach((k) => { state.receipt.show[k] = true }); await ops.go('receiptsettings'); changed(); for (const k of ['date', 'rate', 'cphone']) await ops.tap('[data-act=sw-' + k + ']') },
     receipts_print: async () => { await ops.go('receipts'); await ops.tap('[data-act=rc-print]') },
     count_type: async () => { await ops.go('count'); await fillCount() },
     count_match: async () => { await ops.go('count'); await ops.tap('[data-act=ctab-all]'); await ops.tap('[data-act=st-oat-soap]'); await ops.tap('[data-act=match-oat-soap]') },

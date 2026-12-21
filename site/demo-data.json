@@ -2187,21 +2187,6 @@
    "km": "បន្ថែម",
    "src": "app:add"
   },
-  "quantity": {
-   "en": "Quantity",
-   "km": "ចំនួន",
-   "src": "app:quantity"
-  },
-  "shop": {
-   "en": "Shop",
-   "km": "ហាង",
-   "src": "app:shop"
-  },
-  "received": {
-   "en": "received",
-   "km": "បានទទួល",
-   "src": "app:received"
-  },
   "pay_row": {
    "en": "Payment",
    "km": "ការទូទាត់",
@@ -2213,34 +2198,59 @@
    "src": "own"
   },
   "show_date": {
-   "en": "Show Date",
-   "km": "បង្ហាញកាលបរិច្ឆេទ",
-   "src": "app:show_date"
+   "en": "Date",
+   "km": "កាលបរិច្ឆេទ",
+   "src": "app:date"
   },
   "show_cashier": {
-   "en": "Show Cashier",
-   "km": "បង្ហាញអ្នកគិតប្រាក់",
-   "src": "app:show_cashier"
+   "en": "Cashier",
+   "km": "អ្នកគិតប្រាក់",
+   "src": "app:cashier"
   },
-  "show_customer": {
-   "en": "Show Customer",
-   "km": "បង្ហាញអតិថិជន",
-   "src": "app:show_customer"
+  "show_rate": {
+   "en": "Exchange Rate (1 USD = ? KHR)",
+   "km": "អត្រាប្តូរ (1 USD = ? រៀល)",
+   "src": "app:exchange_rate"
+  },
+  "show_cname": {
+   "en": "Customer Name",
+   "km": "ឈ្មោះអតិថិជន",
+   "src": "app:customer_name"
+  },
+  "show_cphone": {
+   "en": "Customer Phone",
+   "km": "ទូរស័ព្ទអតិថិជន",
+   "src": "app:customer_phone"
   },
   "show_discount": {
-   "en": "Show Discount",
-   "km": "បង្ហាញការបញ្ចុះតម្លៃ",
-   "src": "app:show_discount"
-  },
-  "show_footer": {
-   "en": "Show Footer",
-   "km": "បង្ហាញសារបិទ",
-   "src": "app:show_footer"
+   "en": "Discount",
+   "km": "បញ្ចុះតម្លៃ",
+   "src": "app:discount"
   },
   "receipt_preview": {
-   "en": "Receipt Preview",
-   "km": "មើលវិក្កយបត្រ",
-   "src": "app:receipt_preview"
+   "en": "Live Preview",
+   "km": "មើលបានភ្លាម",
+   "src": "app:live_preview"
+  },
+  "lot_title": {
+   "en": "Received dates",
+   "km": "ថ្ងៃចូល",
+   "src": "app:batches"
+  },
+  "lot_choose": {
+   "en": "Choose a received date",
+   "km": "ជ្រើសរើសថ្ងៃចូល",
+   "src": "app:choose_received_date"
+  },
+  "lot_first": {
+   "en": "Pick a received date first",
+   "km": "ជ្រើសរើសថ្ងៃចូលជាមុនសិន",
+   "src": "app:pick_received_date_first"
+  },
+  "selling_price": {
+   "en": "Selling price",
+   "km": "តម្លៃលក់",
+   "src": "app:selling_price"
   },
   "m_cash": {
    "en": "Cash",

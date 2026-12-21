@@ -292,8 +292,8 @@
     {
       "key": "gdrive",
       "label": {
-        "en": "Google Drive copy of backup data (pictures not included)",
-        "km": "ចម្លងទិន្នន័យបម្រុងទុកទៅ Google Drive (មិនរួមរូបភាព)"
+        "en": "Google Drive backup copy, without pictures",
+        "km": "ចម្លងបម្រុងទុកទៅ Google Drive ដោយគ្មានរូបភាព"
       },
       "from": "max",
       "status": "built",

@@ -208,7 +208,7 @@ if (/\bTill\b/.test(JSON.stringify(Object.keys(demoData.strings).map((k) => demo
 ;['rc_full', 'rc_compact', 'rc_size', 'rc_note_full', 'rc_note_compact', 'h_compact', 'loyalty_points'].forEach((k) => { if (demoData.strings[k]) labelProblems.push('string ' + k + ' should be gone') })
 if (/rc-compact|rc-full|Compact/.test(demoSrc)) labelProblems.push('the demo still has a Full or Compact receipt button')
 if (/loyalty/i.test(demoSrc)) labelProblems.push('the customers table must not show loyalty points')
-;['receipt_settings', 'show_date', 'show_cashier', 'show_customer', 'show_discount', 'show_footer', 'receipt_preview', 'receipt_fields'].forEach((k) => { if (!demoData.strings[k] || !/^app:/.test(demoData.strings[k].src)) labelProblems.push(k + ' must be the app wording') })
+;['receipt_settings', 'show_date', 'show_cashier', 'show_rate', 'show_cname', 'show_cphone', 'show_discount', 'receipt_preview', 'receipt_fields', 'lot_title', 'lot_choose', 'lot_first', 'selling_price'].forEach((k) => { if (!demoData.strings[k] || !/^app:/.test(demoData.strings[k].src)) labelProblems.push(k + ' must be the app wording') })
 check('demo wording: the app words from the review table, POS not Till, no Compact button, no loyalty column', labelProblems)
 
 const core = require(path.join(SITE, 'demo-core.js'))
@@ -565,6 +565,34 @@ else {
 const idFile = path.join(SITE, 'site-id.txt')
 if (!fs.existsSync(idFile) || read(idFile).trim() !== 'business-os-home') notFoundProblems.push('site-id.txt must hold business-os-home')
 check('404 page and site-id.txt: page in the site look with a way back, no demo scripts; the deploy guard marker', notFoundProblems)
+
+const statusProblems = []
+const siteSrc = read(path.join(SITE, 'site.js'))
+plans.features.filter((f) => f.status !== 'built').forEach((f) => {
+  if (f.status === 'partly' && !bilingual(f.note)) statusProblems.push(f.key + ' is partly and needs a note in both languages')
+  if (f.status === 'planned' && f.note) statusProblems.push(f.key + ' is planned and has a note that nothing prints')
+})
+;['partly', 'coming', 'leg_partly', 'leg_coming', 'leg_included'].forEach((k) => { if (!nonEmpty(STRINGS.en[k]) || !nonEmpty(STRINGS.km[k])) statusProblems.push('string ' + k + ' in both languages') })
+if (!/half:/.test(siteSrc) || !/status === 'partly' \? 'half'/.test(siteSrc)) statusProblems.push('a partly feature needs its own mark')
+if ((siteSrc.match(/withNote\(/g) || []).length < 2) statusProblems.push('the note must be reachable by hover, focus and tap on the card row and in the table')
+if (/line-clamp/.test(read(path.join(SITE, 'styles.css')).split('.feature-name')[1] || '')) statusProblems.push('table labels must not be clamped')
+check('feature status: every feature that is not fully included has its own mark and word, and a note where plans.json has one, in both languages', statusProblems)
+
+const testCountProblems = []
+const stated = (() => {
+  const f = JSON.parse(read(path.join(SITE, 'security.json'))).facts[0]
+  return Number(String(f.value).replace(/[^\d]/g, ''))
+})()
+const repoRoot = path.resolve(SITE, '..')
+const serverTests = path.join(repoRoot, 'cloudflare', 'scripts')
+const appTests = path.join(repoRoot, 'frontend', 'tests')
+if (fs.existsSync(serverTests) && fs.existsSync(appTests)) {
+  const total = fs.readdirSync(serverTests).filter((n) => /^test-.*\.cjs$/.test(n)).length + fs.readdirSync(appTests).filter((n) => /\.test\.ts$/.test(n)).length
+  if (total < stated) testCountProblems.push('the page states ' + stated + ' test files but ' + total + ' exist')
+}
+if (!(stated >= 1000)) testCountProblems.push('the first fact must state a test-file floor')
+if (/run before each release|before each release/i.test(read(path.join(SITE, 'security.json')))) testCountProblems.push('the page must not say the tests run before each release')
+check('test-file fact: the number on the page is a floor the repository still reaches', testCountProblems)
 
 if (failed) {
   console.log(failed + ' check group(s) failed')

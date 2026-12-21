@@ -62,7 +62,11 @@ const STRINGS = {
     p_compare: 'Compare plans',
     p_caption: 'Which features each plan includes',
     p_feature: 'Feature',
-    p_planned_note: 'Features marked Coming are not available yet.',
+    leg_included: 'Included',
+    leg_partly: 'Partly: see note',
+    leg_coming: 'Coming: not yet',
+    plan_line: 'Each plan includes the plans before it.',
+    partly: 'Partly',
     more_n: '+{n} more',
     group_from: 'From {plan}',
 
@@ -137,7 +141,11 @@ const STRINGS = {
     p_compare: 'ប្រៀបធៀបកញ្ចប់',
     p_caption: 'មុខងារដែលមានក្នុងកញ្ចប់នីមួយៗ',
     p_feature: 'មុខងារ',
-    p_planned_note: 'មុខងារដែលមានស្លាក «នឹងមកដល់» មិនទាន់អាចប្រើបានទេ។',
+    leg_included: 'មាន',
+    leg_partly: 'មួយផ្នែក៖ មើលចំណាំ',
+    leg_coming: 'នឹងមកដល់៖ មិនទាន់មាន',
+    plan_line: 'កញ្ចប់នីមួយៗ មានមុខងារទាំងអស់របស់កញ្ចប់មុនៗ។',
+    partly: 'មួយផ្នែក',
     more_n: '+{n} ទៀត',
     group_from: 'ចាប់ពីកញ្ចប់ {plan}',
 
@@ -163,6 +171,7 @@ if (typeof document !== 'undefined') {
     sales: 'M4 20V4 M4 20h16 M8 16v-4 M12 16V8 M16 16v-6',
     returns: 'M3 12a9 9 0 109-9 9.75 9.75 0 00-6.74 2.74L3 8 M3 3v5h5',
     shifts: 'M12 3a9 9 0 100 18 9 9 0 000-18z M12 7v5l3 2',
+    half: 'M12 3a9 9 0 100 18 9 9 0 000-18z',
     products: 'M21 8l-9-5-9 5v8l9 5 9-5z M3 8l9 5 9-5 M12 13v8',
     stock: 'M12 3l9 5-9 5-9-5z M3 12l9 5 9-5 M3 16l9 5 9-5',
     expenses: 'M3 7a2 2 0 012-2h13v4 M3 7v11a2 2 0 002 2h15a1 1 0 001-1v-9a1 1 0 00-1-1H5a2 2 0 01-2-2 M16 14.5h.01',
@@ -218,7 +227,11 @@ if (typeof document !== 'undefined') {
     return holder.firstChild
   }
 
-  const icon = (name, cls) => parseSvg('<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false" class="svg ' + (cls || '') + '"><path d="' + ICONS[name] + '"/></svg>')
+  const icon = (name, cls) => parseSvg('<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false" class="svg ' + (cls || '') + '"><path d="' + ICONS[name] + '"/>' + (name === 'half' ? '<path class="fill" d="M12 3a9 9 0 010 18z"/>' : '') + '</svg>')
+
+  const markFor = (status) => icon(status === 'planned' ? 'shifts' : status === 'partly' ? 'half' : 'check')
+  const statusWord = (status) => (status === 'planned' ? t('coming') : status === 'partly' ? t('partly') : t('included'))
+  const withNote = (node, text) => { node.setAttribute('data-tip', text); node.setAttribute('tabindex', '0') }
 
   const markIcon = () => parseSvg('<svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true" class="mark"><rect width="32" height="32" rx="8"/><path d="M9 6h14v20l-3.5-2.3L16 26l-3.5-2.3L9 26z M12.5 14.5l2.5 2.5 4.5-5"/></svg>')
 
@@ -355,14 +368,15 @@ if (typeof document !== 'undefined') {
     const list = el('ul', 'plan-rows')
     rows.concat(fill).forEach((f) => {
       const row = el('li', 'plan-row')
-      const planned = f.status === 'planned'
+      const status = f.status === 'planned' || f.status === 'partly' ? f.status : 'built'
       const mark = el('span', 'plan-mark')
-      mark.appendChild(icon(planned ? 'shifts' : 'check'))
+      mark.appendChild(markFor(status))
       mark.setAttribute('role', 'img')
-      mark.setAttribute('aria-label', planned ? t('coming') : t('included'))
+      mark.setAttribute('aria-label', statusWord(status))
       row.appendChild(mark)
       row.appendChild(clamped('span', 'plan-label clamp-2', pick(f.label)))
-      if (planned) row.appendChild(comingTag())
+      if (status !== 'built') row.appendChild(el('span', 'tag', statusWord(status)))
+      if (f.note) withNote(row, pick(f.label) + '. ' + pick(f.note))
       list.appendChild(row)
     })
     const left = first ? every.length - fill.length : own.length - 4
@@ -435,7 +449,7 @@ if (typeof document !== 'undefined') {
     const th = el('th', 'col-feature')
     th.scope = 'row'
     const name = el('span', 'feature-name', label)
-    name.setAttribute('data-tip', note ? label + '. ' + note : label)
+    if (note) withNote(name, label + '. ' + note)
     th.appendChild(name)
     return th
   }
@@ -495,12 +509,15 @@ if (typeof document !== 'undefined') {
             td.textContent = '\u2013'
             td.setAttribute('aria-label', t('not_included'))
             td.classList.add('no')
-          } else if (feature.status === 'planned') {
-            td.setAttribute('aria-label', t('coming'))
-            td.appendChild(el('span', 'cell-tag', t('coming')))
-            const mark = el('span', 'cell-mark', '\u25CB')
-            mark.setAttribute('aria-hidden', 'true')
-            td.appendChild(mark)
+          } else if (feature.status === 'planned' || feature.status === 'partly') {
+            td.setAttribute('aria-label', statusWord(feature.status) + (feature.note ? '. ' + pick(feature.note) : ''))
+            const wrap = el('span', 'cell-wrap')
+            const mark = el('span', 'cell-mark')
+            mark.appendChild(markFor(feature.status))
+            wrap.appendChild(mark)
+            wrap.appendChild(el('span', 'cell-tag', statusWord(feature.status)))
+            td.appendChild(wrap)
+            if (feature.note) td.setAttribute('data-tip', pick(feature.label) + '. ' + pick(feature.note))
           } else {
             td.setAttribute('aria-label', t('included'))
             td.classList.add('yes')
@@ -516,7 +533,18 @@ if (typeof document !== 'undefined') {
 
   const renderPlannedNote = () => {
     const note = document.getElementById('planned-note')
-    if (note) note.hidden = !(plansData.show_planned && plansData.features.some((f) => f.status === 'planned'))
+    if (!note) return
+    note.replaceChildren()
+    ;[['built', t('leg_included')], ['partly', t('leg_partly')], ['planned', t('leg_coming')]].forEach(([status, word]) => {
+      if (status !== 'built' && !plansData.features.some((f) => f.status === status && (status !== 'planned' || plansData.show_planned))) return
+      const item = el('li', 'legend-item')
+      const mark = el('span', 'legend-mark')
+      mark.appendChild(markFor(status))
+      item.appendChild(mark)
+      item.appendChild(document.createTextNode(word))
+      note.appendChild(item)
+    })
+    note.hidden = note.children.length < 2
   }
 
   const renderContact = () => {
@@ -543,14 +571,14 @@ if (typeof document !== 'undefined') {
   let securityFailed = false
 
   const SAFE_PICK = [
-    'Passwords are never stored as readable text',
-    'Repeated wrong passwords make sign-in wait',
-    'When an administrator rejects or removes a device',
+    'A new password must be long enough',
+    'Sign-in requests sent from other websites are refused',
+    'A role can allow a section yet switch off single actions',
     'Each shop is set up as its own copy',
     'An administrator can take a backup by hand at any time',
-    'Fields named like passwords, codes or keys are hidden'
+    'The public website takes no payment'
   ]
-  const SAFE_ICONS = ['key', 'shield', 'check', 'backup', 'install', 'log']
+  const SAFE_ICONS = ['key', 'globe', 'check', 'backup', 'install', 'shield']
 
   const renderSafety = () => {
     const list = document.getElementById('safety-list')
