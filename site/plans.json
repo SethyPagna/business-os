@@ -112,6 +112,10 @@
     {
       "key": "contacts",
       "label": {
+        "en": "Customers and suppliers",
+        "km": "អតិថិជន និងអ្នកផ្គត់ផ្គង់"
+      },
+      "detail": {
         "en": "Customers, suppliers and delivery contacts",
         "km": "អតិថិជន អ្នកផ្គត់ផ្គង់ និងអ្នកដឹកជញ្ជូន"
       }
@@ -133,6 +137,10 @@
     {
       "key": "install",
       "label": {
+        "en": "Install as an app",
+        "km": "ដំឡើងជាកម្មវិធី"
+      },
+      "detail": {
         "en": "Install as an app on phone, tablet and computer",
         "km": "ដំឡើងជាកម្មវិធីលើទូរស័ព្ទ ថេប្លេត និងកុំព្យូទ័រ"
       }
@@ -140,6 +148,10 @@
     {
       "key": "safety",
       "label": {
+        "en": "Safety and Undo",
+        "km": "សុវត្ថិភាព និងត្រឡប់វិញ"
+      },
+      "detail": {
         "en": "Device approval, two-step sign-in, audit log, Undo and manual backup",
         "km": "ការអនុម័តឧបករណ៍ ការចូលពីរជំហាន កំណត់ហេតុសកម្មភាព ប៊ូតុង «ត្រឡប់វិញ» និងការបម្រុងទុកដោយដៃ"
       }

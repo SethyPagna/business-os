@@ -91,6 +91,7 @@
 
 .layer { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
 .ring { position: absolute; left: 0; top: 0; width: 0; height: 0; border: 3px solid var(--app-blue); border-radius: var(--app-r-card); box-shadow: 0 0 0 5px var(--app-ring-1); opacity: 0; transition: left 0.45s cubic-bezier(.3,.7,.2,1), top 0.45s cubic-bezier(.3,.7,.2,1), width 0.45s, height 0.45s, opacity 0.2s; }
+.ring.jump { transition: none; }
 .ring.on { opacity: 1; animation: ringpulse 1.2s ease-in-out infinite; }
 @keyframes ringpulse { 50% { box-shadow: 0 0 0 9px var(--app-ring-2); } }
 .marks { position: absolute; inset: 0; }
@@ -453,7 +454,9 @@ html[lang="km"] .rp-paper { font-family: var(--font); line-height: 1.7; }
 .sheet-lot { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--app-line); border-radius: var(--app-r-card); background: var(--app-fill); font-size: 12px; }
 .sheet-lot strong { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--app-ink-2); }
 .sheet-lotbtn { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 34px; padding: 0 10px; border: 1px solid var(--app-line-2); border-radius: var(--app-r); background: var(--app-card); color: var(--app-ink); font-size: 12px; font-weight: 600; text-align: start; cursor: pointer; }
+.sheet-lotbtn .ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.15s; }
 .sheet-lotbtn[aria-expanded="true"] .ic { transform: rotate(180deg); }
+.sheet-lotbtn-t { min-width: 0; }
 .sheet-pills { display: flex; flex-wrap: wrap; gap: 6px; }
 .sheet-pill { min-height: 30px; padding: 0 10px; border: 1px solid var(--app-line-2); border-radius: var(--app-r); background: var(--app-card); color: var(--app-ink); font-size: 12px; font-weight: 600; cursor: pointer; }
 .sheet-pill[aria-pressed="true"] { border-color: var(--app-blue); background: var(--app-blue-soft); color: var(--app-blue); }

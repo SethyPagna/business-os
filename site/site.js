@@ -43,6 +43,8 @@ const STRINGS = {
 
     sec_unavailable: 'The security details could not be shown. Please try again.',
     s_facts_h: 'In numbers',
+    s_tap: 'Tap a group to open it.',
+    s_items: '{n} items',
     s_not_lead: 'These are limits and open points. We list them so you can judge for yourself.',
     s_not_h: 'What we do not claim',
     s_based: 'Based on',
@@ -122,6 +124,8 @@ const STRINGS = {
 
     sec_unavailable: 'មិនអាចបង្ហាញព័ត៌មានសុវត្ថិភាពបានទេ។ សូមសាកម្តងទៀត។',
     s_facts_h: 'ជាតួលេខ',
+    s_tap: 'ចុចក្រុមមួយដើម្បីបើក។',
+    s_items: '{n} ចំណុច',
     s_not_lead: 'ទាំងនេះជាដែនកំណត់ និងចំណុចដែលនៅបើក។ យើងរាយបញ្ជីទុកឱ្យអ្នកវិនិច្ឆ័យដោយខ្លួនឯង។',
     s_not_h: 'អ្វីដែលយើងមិនអះអាង',
     s_based: 'ផ្អែកលើ',
@@ -434,7 +438,9 @@ if (typeof document !== 'undefined') {
       const box = el('span', 'ico')
       box.appendChild(icon(EVERY_ICON[item.key] || 'check'))
       li.appendChild(box)
-      li.appendChild(clamped('span', 'tile-text clamp-3', pick(item.label)))
+      const text = clamped('span', 'tile-text clamp-1', pick(item.label))
+      if (item.detail) text.setAttribute('data-tip', pick(item.detail))
+      li.appendChild(text)
       host.appendChild(li)
     })
   }
@@ -599,6 +605,31 @@ if (typeof document !== 'undefined') {
     injectIcons()
   }
 
+  const groupOpen = [true]
+  const narrowQuery = window.matchMedia('(max-width: 699px)')
+
+  const paintGroups = () => {
+    const narrow = narrowQuery.matches
+    document.querySelectorAll('.group-btn').forEach((b) => {
+      const gi = Number(b.getAttribute('data-group'))
+      const open = !!groupOpen[gi]
+      const card = document.getElementById('group-card-' + gi)
+      if (narrow) {
+        b.removeAttribute('role')
+        b.removeAttribute('tabindex')
+        b.setAttribute('aria-expanded', String(open))
+        b.setAttribute('aria-controls', 'group-card-' + gi)
+      } else {
+        b.setAttribute('role', 'presentation')
+        b.setAttribute('tabindex', '-1')
+        b.removeAttribute('aria-expanded')
+        b.removeAttribute('aria-controls')
+      }
+      if (card) card.hidden = narrow && !open
+    })
+  }
+  if (narrowQuery.addEventListener) narrowQuery.addEventListener('change', paintGroups)
+
   const renderSecurityPage = () => {
     const root = document.getElementById('sec-root')
     if (!root) return
@@ -615,8 +646,21 @@ if (typeof document !== 'undefined') {
     securityData.groups.forEach((g, gi) => {
       const block = el('section', 'sec-group')
       block.id = 'group-' + gi
-      block.appendChild(oneRow(el('h3', null, pick(g.title))))
+      const heading = el('h3')
+      const toggle = el('button', 'group-btn')
+      toggle.type = 'button'
+      toggle.setAttribute('data-group', String(gi))
+      toggle.appendChild(oneRow(el('span', 'group-name', pick(g.title))))
+      toggle.appendChild(el('span', 'group-count', t('s_items', { n: g.claims.length })))
+      const chev = el('span', 'group-chev')
+      chev.appendChild(icon('chevD'))
+      toggle.appendChild(chev)
+      heading.appendChild(toggle)
+      block.appendChild(heading)
       const card = el('div', 'claim-card')
+      card.id = 'group-card-' + gi
+      toggle.setAttribute('aria-controls', card.id)
+      toggle.addEventListener('click', () => { if (!narrowQuery.matches) return; groupOpen[gi] = !groupOpen[gi]; paintGroups() })
       const head = el('div', 'claim-head')
       head.setAttribute('aria-hidden', 'true')
       head.appendChild(el('span', null, t('s_do')))
@@ -637,6 +681,7 @@ if (typeof document !== 'undefined') {
       block.appendChild(card)
       groups.appendChild(block)
     })
+    paintGroups()
     notList.replaceChildren()
     securityData.not_claimed.forEach((n) => notList.appendChild(el('li', null, pick(n))))
     strip.replaceChildren()
@@ -782,15 +827,16 @@ if (typeof document !== 'undefined') {
   const paintRail = () => {
     const host = document.getElementById('rail')
     if (!host) return
+    const inStage = currentId === 'try' && !!host.querySelector('.rail-sub button[data-area="' + areaId + '"]')
     host.querySelectorAll('a[data-id]').forEach((a) => {
       const on = a.getAttribute('data-id') === currentId
-      if (on) a.setAttribute('aria-current', 'location')
+      if (on && !inStage) a.setAttribute('aria-current', 'location')
       else a.removeAttribute('aria-current')
       const li = a.parentNode
       li.classList.toggle('open', on && !!li.querySelector('.rail-sub'))
     })
     host.querySelectorAll('.rail-sub button').forEach((b) => {
-      if (b.getAttribute('data-area') === areaId) b.setAttribute('aria-current', 'true')
+      if (inStage && b.getAttribute('data-area') === areaId) b.setAttribute('aria-current', 'true')
       else b.removeAttribute('aria-current')
     })
     const text = document.querySelector('#here-pill .here-text')

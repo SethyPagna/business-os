@@ -24,11 +24,20 @@
   const mount = document.getElementById('demo')
   if (!mount) return
 
+  const DEVICE_KEY = 'bos-demo-device'
+  const chosenDevice = () => {
+    try {
+      const v = window.sessionStorage.getItem(DEVICE_KEY)
+      return v === 'computer' || v === 'phone' ? v : null
+    } catch (e) { return null }
+  }
+  const rememberDevice = (v) => { try { window.sessionStorage.setItem(DEVICE_KEY, v) } catch (e) { /* storage blocked: the choice lasts for this page */ } }
+
   const state = {
     lang: document.documentElement.lang === 'km' ? 'km' : 'en',
     area: 'till',
     screen: 'till',
-    device: window.matchMedia('(max-width: 767px)').matches ? 'phone' : 'computer',
+    device: chosenDevice() || (window.matchMedia('(min-width: 1100px)').matches ? 'computer' : 'phone'),
     hints: false,
     till: { cart: [], customer: null, discount: { type: 'pct', value: '' }, phoneTab: 'products', search: '', custOpen: false },
     receipt: { id: null, lang: 'en', show: { date: true, cashier: true, rate: true, cname: true, cphone: true, discount: true } },
@@ -86,6 +95,17 @@
     const sr = el.screen.getBoundingClientRect()
     const r = target.getBoundingClientRect()
     const ring = el.ring
+    const sheet = el.screen.querySelector('.modal-back')
+    if (sheet && !sheet.contains(target)) { ringOff(); return }
+    if (!ring.classList.contains('on')) {
+      ring.classList.add('jump')
+      ring.style.left = (r.left - sr.left - 5) + 'px'
+      ring.style.top = (r.top - sr.top - 5) + 'px'
+      ring.style.width = (r.width + 10) + 'px'
+      ring.style.height = (r.height + 10) + 'px'
+      void ring.offsetWidth
+      ring.classList.remove('jump')
+    }
     ring.style.left = (r.left - sr.left - 5) + 'px'
     ring.style.top = (r.top - sr.top - 5) + 'px'
     ring.style.width = (r.width + 10) + 'px'
@@ -109,6 +129,7 @@
   }
   const modal = (spec) => {
     closeModal()
+    ringOff()
     opener = document.activeElement
     const title = h('h4', { id: 'demo-modal-title' }, spec.title)
     const box = h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'demo-modal-title' }, title, spec.body,
@@ -459,6 +480,8 @@
       ringTo(n)
       await sleep(520)
       n.click()
+      const sheet = el.screen.querySelector('.modal-back')
+      if (sheet && !sheet.contains(n)) ringOff()
       await sleep(320)
     },
     type: async (sel, text) => {
@@ -599,7 +622,7 @@
   }
 
   const buildStage = () => {
-    const devices = seg([['computer', T('view_computer'), 'dev-computer'], ['phone', T('view_phone'), 'dev-phone']], state.device, (v) => { state.device = v; paintDevice(); render() }, T('view_label'), 'devices')
+    const devices = seg([['computer', T('view_computer'), 'dev-computer'], ['phone', T('view_phone'), 'dev-phone']], state.device, (v) => { state.device = v; rememberDevice(v); paintDevice(); render() }, T('view_label'), 'devices')
     el.devices = devices
     paintDeviceLabels()
     el.holder = h('div', { class: 'holder' })
