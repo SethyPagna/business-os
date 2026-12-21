@@ -530,8 +530,8 @@
   "facts": [
     {
       "value": "2,798",
-      "en": "automated test files (1,579 server, 1,219 app). Not a security audit.",
-      "km": "ឯកសារតេស្តស្វ័យប្រវត្តិ (១,៥៧៩ ម៉ាស៊ីនមេ ១,២១៩ កម្មវិធី)។ មិនមែនជាសវនកម្មសន្តិសុខទេ។"
+      "en": "automated test files run before each release (1,579 server, 1,219 app). Not a security audit.",
+      "km": "តេស្តស្វ័យប្រវត្តិមុនចេញកំណែ (១,៥៧៩ ម៉ាស៊ីនមេ ១,២១៩ កម្មវិធី)។ មិនមែនជាសវនកម្មសន្តិសុខ។"
     },
     {
       "value": "3",

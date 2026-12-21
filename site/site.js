@@ -47,7 +47,7 @@ const STRINGS = {
     s_not_h: 'What we do not claim',
     s_based: 'Based on',
     s_do: 'What the system does',
-    s_h1: 'What we do, and why',
+    s_h1: 'Security',
 
     limits_h: 'Limits',
 
@@ -122,7 +122,7 @@ const STRINGS = {
     s_not_h: 'អ្វីដែលយើងមិនអះអាង',
     s_based: 'ផ្អែកលើ',
     s_do: 'អ្វីដែលប្រព័ន្ធធ្វើ',
-    s_h1: 'យើងធ្វើអ្វី និងហេតុអ្វី',
+    s_h1: 'សុវត្ថិភាព',
 
     limits_h: 'ដែនកំណត់',
 
@@ -347,26 +347,29 @@ if (typeof document !== 'undefined') {
     li.appendChild(oneRow(el('h3', 'plan-name', plan.name)))
     li.appendChild(clamped('p', 'plan-sum clamp-3', pick(plan.summary)))
     li.appendChild(priceBlock(plan))
-    const rows = featureRows(plan)
+    const own = featureRows(plan)
+    const first = plansData.plans[0].key === plan.key
+    const every = first ? plansData.every_plan : []
+    const rows = own.slice(0, 4)
+    const fill = every.slice(0, 4 - rows.length)
     const list = el('ul', 'plan-rows')
-    for (let i = 0; i < 4; i += 1) {
-      const f = rows[i]
-      const row = el('li', f ? 'plan-row' : 'plan-row blank')
-      if (f) {
-        const mark = el('span', 'plan-mark')
-        mark.appendChild(icon(f.status === 'planned' ? 'shifts' : 'check'))
-        mark.setAttribute('role', 'img')
-        mark.setAttribute('aria-label', f.status === 'planned' ? t('coming') : t('included'))
-        row.appendChild(mark)
-        row.appendChild(clamped('span', 'plan-label clamp-2', pick(f.label)))
-        if (f.status === 'planned') row.appendChild(comingTag())
-      }
+    rows.concat(fill).forEach((f) => {
+      const row = el('li', 'plan-row')
+      const planned = f.status === 'planned'
+      const mark = el('span', 'plan-mark')
+      mark.appendChild(icon(planned ? 'shifts' : 'check'))
+      mark.setAttribute('role', 'img')
+      mark.setAttribute('aria-label', planned ? t('coming') : t('included'))
+      row.appendChild(mark)
+      row.appendChild(clamped('span', 'plan-label clamp-2', pick(f.label)))
+      if (planned) row.appendChild(comingTag())
       list.appendChild(row)
-    }
-    const more = el('li', 'plan-row plan-more-row' + (rows.length > 4 ? '' : ' blank'))
-    if (rows.length > 4) {
-      const a = el('a', 'btn btn-quiet plan-more', t('more_n', { n: rows.length - 4 }))
-      a.href = '#compare'
+    })
+    const left = first ? every.length - fill.length : own.length - 4
+    const more = el('li', 'plan-row plan-more-row')
+    if (left > 0) {
+      const a = el('a', 'btn btn-quiet plan-more', t('more_n', { n: left }))
+      a.href = first ? '#every' : '#compare'
       more.appendChild(a)
     }
     list.appendChild(more)
@@ -886,6 +889,13 @@ if (typeof document !== 'undefined') {
       entries.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target) } })
     }, { rootMargin: '0px 0px -6% 0px' })
     items.forEach((n) => io.observe(n))
+    revealVisible()
+  }
+
+  const revealVisible = () => {
+    document.querySelectorAll('.reveal:not(.in)').forEach((n) => {
+      if (n.getBoundingClientRect().top < window.innerHeight) n.classList.add('in', 'now')
+    })
   }
 
   const initThemePicker = () => {
@@ -929,6 +939,7 @@ if (typeof document !== 'undefined') {
     renderShops()
     buildRail()
     markClamps()
+    revealVisible()
   }
 
   const applyText = () => {
@@ -982,7 +993,7 @@ if (typeof document !== 'undefined') {
     if (document.getElementById('safety-list') || document.getElementById('sec-root')) {
       fetch(asset('security.json'))
         .then((r) => { if (!r.ok) throw new Error('security'); return r.json() })
-        .then((data) => { securityData = data; renderSafety(); renderSecurityPage(); applyText(); buildRail(); markClamps() })
+        .then((data) => { securityData = data; renderSafety(); renderSecurityPage(); applyText(); buildRail(); markClamps(); revealVisible() })
         .catch(() => { securityFailed = true; renderSecurityPage() })
     }
   }
