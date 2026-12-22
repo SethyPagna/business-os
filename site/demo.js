@@ -507,6 +507,16 @@
       }
       await sleep(260)
     },
+    pick: async (sel, value) => {
+      const n = await ops.find(sel)
+      reveal(n)
+      await sleep(120)
+      ringTo(n)
+      await sleep(620)
+      n.value = value
+      n.dispatchEvent(new Event('change', { bubbles: true }))
+      await sleep(420)
+    },
     clear: async (sel) => {
       const n = await ops.find(sel)
       if (!n.value) return
@@ -543,11 +553,11 @@
     count_submit: async () => { await ops.go('count'); if (!ops.counted()) await fillCount(); await ops.tap('[data-act=submit]'); await ops.tap('[data-act=review-submit]') },
     count_waiting: async () => { await ops.go('count'); if (!Object.keys(state.count.waiting).length) { if (!ops.counted()) await fillCount(); await ops.tap('[data-act=submit]'); await ops.tap('[data-act=review-submit]') } await ops.tap('[data-act=ctab-wait]') },
     reports_range: async () => { await ops.go('reports'); await ops.tap('[data-act=range-week]'); await ops.tap('[data-act=show]'); await sleep(400); await ops.tap('[data-act=range-month30]'); await ops.tap('[data-act=show]') },
-    reports_overview: async () => { await ops.go('reports'); await ops.tap('[data-act=range-today]'); await ops.tap('[data-act=show]'); await ops.tap('[data-act=view-overview]') },
-    reports_receipts: async () => { await ops.go('reports'); await ops.tap('[data-act=view-receipts]') },
-    reports_methods: async () => { await ops.go('reports'); await ops.tap('[data-act=view-methods]') },
+    reports_overview: async () => { await ops.go('reports'); await ops.tap('[data-act=range-today]'); await ops.tap('[data-act=show]'); await ops.pick('[data-act=view-select]', 'overview') },
+    reports_receipts: async () => { await ops.go('reports'); await ops.pick('[data-act=view-select]', 'receipts') },
+    reports_methods: async () => { await ops.go('reports'); if (state.reports.view === 'methods') await ops.pick('[data-act=view-select]', 'overview'); await ops.tap('[data-act=view-methods]') },
     customers_search: async () => { await ops.go('customers'); await ops.type('[data-act=cu-search]', 'sre') },
-    customers_open: async () => { await ops.go('customers'); await ops.clear('[data-act=cu-search]'); await ops.tap('[data-act=cu-c1]') },
+    customers_open: async () => { await ops.go('customers'); await ops.clear('[data-act=cu-search]'); await ops.tap('[data-act=cu-c1]'); await sleep(500); await ops.tap('[data-act=cd-purchases]') },
     customers_add: async () => { await ops.go('customers'); await ops.tap('[data-act=add-customer]'); await ops.type('[data-act=add-name]', 'Kunthea Pich'); await ops.tap('[data-act=add-save]') }
   }
 

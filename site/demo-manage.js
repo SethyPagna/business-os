@@ -5,6 +5,12 @@
   const core = root.BOSCore
   const screens = root.BOSScreens || (root.BOSScreens = {})
 
+  const pager = (ctx, total) => h('div', { class: 'pager pager-mid', 'aria-hidden': 'true' },
+    h('button', { type: 'button', tabindex: '-1', on: { click: () => ctx.toast('demo') } }, ic('chevL'), ctx.T('back')),
+    h('span', { class: 'pg-range' }, '1-' + total + ' / ' + total), h('span', { class: 'pg-box' }, '1'), h('span', null, '/ 1'),
+    h('button', { type: 'button', tabindex: '-1', on: { click: () => ctx.toast('demo') } }, ctx.T('next'), ic('chevR')))
+
+  const costsOf = (data) => { const out = {}; data.products.forEach((p) => { out[p.id] = core.cents(data.extra[p.id].cost) }); return out }
 
   const count = (ctx, host) => {
     const { S, T, data } = ctx
@@ -23,36 +29,55 @@
     }
 
     const makeRow = (p) => {
+      const ex = data.extra[p.id]
       const input = h('input', {
         class: 'cnt', type: 'text', inputmode: 'numeric', autocomplete: 'off', 'aria-label': T('count') + ': ' + p.name, data: { act: 'cnt-' + p.id, hint: p.id === 'clay-mask' ? 'h_cnt' : null },
         on: { keydown: (e) => { if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && !/\d/.test(e.key)) e.preventDefault() }, input: (e) => { const v = e.target.value.replace(/\D/g, '').slice(0, 5); e.target.value = v; setEntry(p.id, v === '' ? null : { val: v }) } }
       })
-      const stBtn = h('button', { type: 'button', class: 'stbtn', data: { act: 'st-' + p.id, hint: p.id === 'clay-mask' ? 'h_status' : null }, 'aria-haspopup': 'true', on: { click: () => { st.pop = st.pop === p.id ? null : p.id; paint() } } }, ic('check'))
-      const diff = h('span', { class: 'diff' })
+      const stBtn = h('button', { type: 'button', class: 'stbtn', data: { act: 'st-' + p.id, hint: p.id === 'clay-mask' ? 'h_status' : null }, 'aria-haspopup': 'dialog', on: { click: () => openPop(p, input) } })
       const nowPill = h('span', { class: 'now' })
-      const pop = h('div', { class: 'cpop', role: 'group', hidden: true },
-        h('button', { type: 'button', data: { act: 'match-' + p.id }, on: { click: () => setEntry(p.id, { match: true }) } }, ic('check'), ' ', T('matches')),
-        h('button', { type: 'button', class: 'clr', data: { act: 'clear-' + p.id }, on: { click: () => setEntry(p.id, null) } }, ic('x'), ' ', T('clear_count')))
+      const countedEl = h('span', { class: 'crow-counted' })
       const tag = h('span', { class: 'tag-wait' }, T('approval_pending'))
       const el = h('li', { class: 'crow', data: { pid: p.id } },
         h('span', { class: 'crow-art' }, art(p.id)),
-        h('div', { class: 'crow-main' }, h('strong', null, p.name), h('small', null, p.barcode + ' \u00B7 ' + p.category + ' \u00B7 ' + core.usd(core.cents(p.price))), tag),
+        h('div', { class: 'crow-main' }, h('strong', null, p.name),
+          h('small', null, p.barcode + ' \u00B7 ' + p.category + ' \u00B7 ', h('b', { class: 'price' }, core.usd(core.cents(p.price))), ' \u00B7 ', h('b', { class: 'cost' }, core.usd(core.cents(ex.cost)))), tag),
+        h('div', { class: 'crow-before' }),
         h('div', { class: 'crow-now' }, phone ? h('span', { class: 'lab' }, T('now')) : null, nowPill),
-        h('div', { class: 'crow-ctl' }, h('span', { class: 'st-wrap' }, stBtn, pop), input, diff))
-      return { el, input, stBtn, diff, nowPill, pop, tag }
+        h('div', { class: 'crow-cnt' }, countedEl),
+        h('div', { class: 'crow-ctl' }, h('span', { class: 'st-wrap' }, stBtn), input),
+        h('div', { class: 'crow-last' }))
+      return { el, input, stBtn, nowPill, tag, countedEl }
     }
 
-    const tabBtn = (key, labelKey, hint) => {
-      const n = h('span', { class: 'n' })
-      const b = h('button', { type: 'button', class: 'ctab', data: { act: 'ctab-' + key, hint }, on: { click: () => { st.tab = key; ctx.changed() } } }, T(labelKey), ' ', n)
-      return { b, n, key }
+    const openPop = (p, input) => {
+      const now = nowOf(p.id)
+      const c = countedOf(p.id)
+      const tool = (act, icon, label, run, cls) => h('button', { type: 'button', class: cls || '', data: { act }, on: { click: run } }, ic(icon), ' ', label)
+      const box = h('div', { class: 'winbox cpopw' },
+        h('div', { class: 'win-head' }, h('strong', null, T('c_open', { name: p.name })), h('button', { type: 'button', class: 'sh-x', 'aria-label': T('close'), data: { act: 'pop-close-' + p.id }, on: { click: () => ctx.closeModal() } }, ic('x'))),
+        h('div', { class: 'win-body' },
+          h('div', { class: 'cpop-tools' },
+            tool('match-' + p.id, 'check', T('matches'), () => { ctx.closeModal(); setEntry(p.id, { match: true }) }),
+            tool('differs-' + p.id, 'x', T('c_differs'), () => { ctx.closeModal(); input.focus({ preventScroll: true }) }),
+            st.entries[p.id] ? tool('clear-' + p.id, 'rotate', T('clear_count'), () => { ctx.closeModal(); setEntry(p.id, null) }, 'clr') : null),
+          h('div', { class: 'cpop-now' }, h('span', null, T('now')), h('strong', null, now + ' ' + T('pcs'))),
+          h('div', { class: 'cpop-total' }, h('span', null, T('c_total')), h('strong', null, (c == null ? now : c) + ' ' + T('pcs')))))
+      ctx.modal({ raw: box, label: p.name, cls: 'win-back', focus: box.querySelector('.cpop-tools button') })
     }
-    const tabs = [tabBtn('all', 'all'), tabBtn('not', 'not_checked'), tabBtn('wait', 'approval_pending')]
+
+    const tabBtn = (key, label, hint, showN) => {
+      const n = h('span', { class: 'n' })
+      const b = h('button', { type: 'button', class: 'ctab', data: { act: 'ctab-' + key, hint }, on: { click: () => { st.tab = key; ctx.changed() } } }, label, ' ', n)
+      return { b, n, key, showN }
+    }
+    const tabs = [tabBtn('all', T('all'), null, false), tabBtn('not', T('not_checked'), null, true), tabBtn('wait', T('approval_pending'), null, true)]
     const list = h('ul', { class: 'clist' })
     data.products.forEach((p) => { rowsEl[p.id] = makeRow(p); list.append(rowsEl[p.id].el) })
     const empty = h('p', { class: 'empty', hidden: true }, T('nothing_waiting'))
     const search = h('input', { class: 'inp', type: 'search', placeholder: T('search'), 'aria-label': T('search'), value: st.q, data: { act: 'csearch' }, on: { input: (e) => { st.q = e.target.value; paint() } } })
     const submit = h('button', { type: 'button', class: 'btn-send', data: { act: 'submit', hint: 'h_submit' }, on: { click: () => openReview() } }, ic('send'), ' ', T('submit'))
+    const group = h('div', { class: 'cgroup' }, h('strong', null, T('c_group_never').toUpperCase()), ' ', h('span', { class: 'gn' }), h('span', { class: 'grow' }), ic('chevD'))
 
     const openReview = () => {
       const ids = Object.keys(st.entries)
@@ -64,7 +89,7 @@
         return h('li', null, h('span', null, p.name), h('span', { class: 'rv' }, T('counted'), ' ', h('strong', null, String(c)), ' \u00B7 ', T('now'), ' ', ctx.stock(pid), d ? h('b', { class: d < 0 ? 'neg' : 'pos' }, ' ' + (d > 0 ? '+' : '\u2212') + Math.abs(d)) : null))
       }))
       ctx.modal({
-        title: T('submit'), body,
+        title: T('c_submit_title'), body,
         actions: [
           { label: T('cancel'), act: 'review-cancel' },
           { label: T('submit'), act: 'review-submit', primary: true, run: () => {
@@ -73,21 +98,24 @@
             st.pop = null
             st.tab = 'wait'
             ctx.changed()
-            ctx.toast('approval_pending')
+            ctx.toast('c_submitted')
           } }
         ]
       })
     }
 
-    const header = phone ? null : h('div', { class: 'chead' }, h('span', null, T('product')), h('span', null, T('now')), h('span', null, T('count')))
+    const header = phone ? null : h('div', { class: 'chead' }, h('span'), h('span', null, T('product')), h('span', null, T('c_before')), h('span', null, T('now')), h('span', null, T('counted')), h('span', null, T('count')), h('span', null, T('c_last')))
     const rootEl = h('div', { class: 'cnt-screen ' + (phone ? 'c-phone' : 'c-desk') },
       phone ? null : topTabs(ctx, ['inventory', 'count_sessions', 'count_tasks'], 'inventory'),
       h('div', { class: 'ctabs', role: 'group', 'aria-label': T('inventory') }, tabs.map((t) => t.b)),
-      h('div', { class: 'ctools' }, h('label', { class: 'inp-wrap' }, ic('search'), search),
+      h('div', { class: 'ctools' }, h('label', { class: 'inp-wrap' }, search),
         h('button', { type: 'button', class: 'ibtn', 'aria-label': T('scan'), tabindex: '-1', on: { click: () => ctx.toast('demo') } }, ic('scan')),
-        h('button', { type: 'button', class: 'ibtn', 'aria-label': T('filters'), tabindex: '-1', on: { click: () => ctx.toast('demo') } }, ic('filter')),
-        h('span', { class: 'grow' }), submit),
-      header, list, empty)
+        h('button', { type: 'button', class: 'ibtn brown', 'aria-label': T('filters'), tabindex: '-1', on: { click: () => ctx.toast('demo') } }, ic('filter'), h('span', { class: 'fbadge' }, '1')),
+        h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('more_actions'), tabindex: '-1', on: { click: () => ctx.toast('demo') } }, ic('dots')),
+        h('span', { class: 'grow' }),
+        phone ? null : h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('count'), tabindex: '-1', on: { click: () => ctx.toast('demo') } }, ic('cliplist'))),
+      h('div', { class: 'ctools2' }, h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('count'), tabindex: '-1', on: { click: () => ctx.toast('demo') } }, ic('list')), h('span', { class: 'grow' }), submit),
+      header, pager(ctx, data.products.length), group, list, empty, pager(ctx, data.products.length))
 
     const paint = () => {
       const q = st.q.trim().toLowerCase()
@@ -95,7 +123,7 @@
       data.products.forEach((p) => { const s = statusOf(p.id); if (s === 'not') nums.not += 1; if (s === 'wait') nums.wait += 1 })
       tabs.forEach((t) => {
         t.b.setAttribute('aria-pressed', String(st.tab === t.key))
-        t.n.textContent = String(nums[t.key])
+        t.n.textContent = t.showN ? String(nums[t.key]) : ''
         if (t._last != null && t._last !== nums[t.key]) { t.b.classList.remove('bump'); void t.b.offsetWidth; t.b.classList.add('bump') }
         t._last = nums[t.key]
       })
@@ -108,22 +136,21 @@
         if (show) shown += 1
         r.el.dataset.status = s
         const now = nowOf(p.id)
-        r.nowPill.textContent = now + ' ' + T('pcs')
+        r.nowPill.textContent = String(now)
+        r.nowPill.setAttribute('data-unit', T('pcs'))
         r.input.placeholder = String(now)
         const c = countedOf(p.id)
+        r.countedEl.textContent = c == null ? '' : String(c)
         if (document.activeElement !== r.input) r.input.value = c == null ? '' : String(c)
         r.input.readOnly = s === 'wait'
         r.input.classList.toggle('has', s !== 'not')
         r.stBtn.setAttribute('aria-label', T('status') + ': ' + p.name)
         r.stBtn.dataset.state = s === 'not' ? 'not' : c === now ? 'ok' : 'diff'
-        const d = c == null ? 0 : c - now
-        r.diff.textContent = c == null ? '' : d === 0 ? '\u2713' : (d > 0 ? '+' : '\u2212') + Math.abs(d)
-        r.diff.className = 'diff' + (c == null ? '' : d === 0 ? ' ok' : d < 0 ? ' neg' : ' pos')
         r.tag.hidden = s !== 'wait'
-        r.pop.hidden = st.pop !== p.id || s === 'wait'
-        r.pop.querySelector('.clr').hidden = !st.entries[p.id]
         r.stBtn.disabled = s === 'wait'
       })
+      group.hidden = st.tab !== 'all' || nums.not === 0
+      group.querySelector('.gn').textContent = String(nums.not)
       empty.hidden = shown !== 0
       empty.textContent = st.tab === 'wait' ? T('nothing_waiting') : T('no_match')
       const has = Object.keys(st.entries).length > 0
@@ -134,76 +161,104 @@
     return { refresh: paint }
   }
 
-  const rangeKeys = [['today', 'today', 'range-today'], ['yesterday', 'yesterday', 'range-yesterday'], ['week', 'last_7_days', 'range-week'], ['month30', 'last_30_days', 'range-month30'], ['month', 'this_month', 'range-month']]
+  const rangeKeys = [['alltime', 'all_time', 'range-alltime', false], ['today', 'today', 'range-today', true], ['yesterday', 'yesterday', 'range-yesterday', true], ['week', 'last_7_days', 'range-week', true], ['month30', 'last_30_days', 'range-month30', true], ['thisweek', 'this_week', 'range-thisweek', false], ['month', 'this_month', 'range-month', true], ['thisyear', 'this_year', 'range-thisyear', false], ['lastmonth', 'last_month', 'range-lastmonth', false]]
 
   const reports = (ctx, host) => {
-    const { S, T } = ctx
+    const { S, T, data } = ctx
     const st = S.reports
     const phone = ctx.phone
     const shown = S.shown
-    const rep = () => core.report(ctx.sales(), st.applied || st.range, ctx.today)
+    const costs = costsOf(data)
+    const rep = () => core.report(ctx.sales(), st.applied || st.range, ctx.today, costs)
 
     const rangeText = h('p', { class: 'daterange' })
     const chips = h('div', { class: 'rchips', role: 'group', 'aria-label': T('range') },
-      rangeKeys.map(([key, label, act]) => h('button', { type: 'button', data: { act, hint: key === 'week' ? 'h_range' : null }, on: { click: () => { st.range = key; ctx.changed() } } }, T(label))))
+      rangeKeys.map(([key, label, act, real]) => h('button', { type: 'button', data: { act, hint: key === 'week' ? 'h_range' : null }, on: { click: () => { if (!real) { ctx.toast('demo'); return } st.range = key; ctx.changed() } } }, T(label))))
     if (!st.applied) st.applied = st.range
-    const viewDefs = [['overview', 'rpt_overview', null], ['receipts', 'rpt_sales_list', 'n'], ['methods', 'rpt_payments', 'm']]
-    const viewBtns = viewDefs.map(([key, label]) => {
-      const n = h('span', { class: 'n' })
-      const b = h('button', { type: 'button', class: 'vchip', data: { act: 'view-' + key }, on: { click: () => { st.view = key; ctx.changed() } } }, T(label), ' ', n)
-      return { b, n, key }
-    })
-    const title = h('h3', { class: 'vtitle' })
+    const select = h('select', { class: 'vsel', 'aria-label': T('reports'), data: { act: 'view-select' }, on: { change: (e) => { st.view = e.target.value; ctx.changed() } } },
+      h('option', { value: 'overview' }, T('rpt_overview')), h('option', { value: 'receipts' }, T('rpt_sales_list')), h('option', { value: 'methods' }, T('rpt_payments')))
+    const mChip = h('button', { type: 'button', class: 'vchip', data: { act: 'view-methods' }, on: { click: () => { st.view = st.view === 'methods' ? 'overview' : 'methods'; ctx.changed() } } }, T('payment_methods'), ' ', h('span', { class: 'n' }))
+    const vchips = h('div', { class: 'vchips', role: 'group', 'aria-label': T('reports') }, mChip,
+      h('button', { type: 'button', class: 'vchip', on: { click: () => ctx.toast('demo') } }, T('by_reason'), ' ', h('span', { class: 'n' }, '0')),
+      h('button', { type: 'button', class: 'vchip', on: { click: () => ctx.toast('demo') } }, T('expenses'), ' \u00B7 ', T('by_type'), ' ', h('span', { class: 'n' }, '0')))
     const showBtn = h('button', { type: 'button', class: 'btn-blue', data: { act: 'show', hint: 'h_show' }, on: { click: () => { st.applied = st.range; paint(); body.classList.remove('flash'); void body.offsetWidth; body.classList.add('flash') } } }, ic('eye'), ' ', T('show'))
     const body = h('div', { class: 'rbody' })
 
-    const amt = (cls, key, cents, sign, strong, hint) => {
+    const info = () => h('span', { class: 'rinfo', 'aria-hidden': 'true' }, ic('info'))
+    const line = (key, cents, o) => {
       const v = h('span', { class: 'amt' })
       const k = 'ov-' + key
       tick(v, cents, core.usd, shown[k])
       shown[k] = cents
-      return h('tr', { class: cls + (strong ? ' strong' : ''), data: { row: key } }, h('th', { scope: 'row', tabindex: hint ? '0' : null, data: { hint } }, sign ? h('i', null, sign) : null, T('rpt_' + key)), h('td', null, v))
+      const label = T(o.label || 'rpt_' + key)
+      const detail = o.detail ? h('td', { class: 'rd' }, v) : h('td', { class: 'rd' })
+      let amount
+      if (o.detail) amount = h('td', null)
+      else if (o.pill) amount = h('td', null, h('span', { class: 'ppill' }, v))
+      else amount = h('td', null, v)
+      return h('tr', { class: o.strong ? 'strong' : '', data: { row: key } }, h('th', { scope: 'row', tabindex: o.hint ? '0' : null, data: { hint: o.hint } }, h('i', null, o.sign || ''), label, o.info ? info() : null), detail, amount)
     }
 
-    const overview = (r) => h('div', { class: 'ov' }, h('table', { class: 'rt' }, h('tbody', null,
-      amt('', 'total_sales', r.totalSales, '+'), amt('', 'item_discounts', r.itemDisc, '\u2212'), amt('', 'store_discounts', r.storeDisc, '\u2212'), amt('', 'membership_discounts', r.memberDisc, '\u2212'),
-      amt('', 'net_sales', r.net, '', true), amt('', 'refunds', r.refunds, '\u2212'), amt('', 'revenue', r.revenue, '', true, 'h_revenue'),
-      h('tr', { class: 'strong', data: { row: 'collected_total' } }, h('th', { scope: 'row', tabindex: '0', data: { hint: 'h_collected' } }, T('collected_total')), h('td', null, (() => { const v = h('span', { class: 'amt' }); tick(v, r.collected, core.usd, shown['ov-collected']); shown['ov-collected'] = r.collected; return v })())))))
+    const overview = (r) => {
+      const t = h('table', { class: 'rt ovt' },
+        h('thead', null, h('tr', null, h('th', { scope: 'col' }, T('rpt_line')), h('th', { scope: 'col', class: 'rd' }, T('rpt_detail')), h('th', { scope: 'col' }, T('rpt_amount')))),
+        h('tbody', null,
+          line('total_sales', r.totalSales, { sign: '+', detail: true, info: true }),
+          line('item_discounts', r.itemDisc, { sign: '\u2212', detail: true }),
+          line('store_discounts', r.storeDisc, { sign: '\u2212', detail: true }),
+          line('membership_discounts', r.memberDisc, { sign: '\u2212', detail: true }),
+          line('net_sales', r.net, { strong: true }),
+          line('refunds', r.refunds, { sign: '\u2212', detail: true }),
+          line('revenue', r.revenue, { strong: true, hint: 'h_revenue', info: true }),
+          line('collected_total', r.collected, { strong: true, hint: 'h_collected', label: 'collected_total', info: true }),
+          line('carried', r.revenue, { strong: true, label: 'rpt_carried', info: true }),
+          line('cogs', r.cogs, { sign: '\u2212', detail: true, label: 'rpt_cogs', info: true }),
+          line('deliv_in', 0, { sign: '+', detail: true, label: 'rpt_deliv_in', info: true }),
+          line('deliv_out', 0, { sign: '\u2212', detail: true, label: 'rpt_deliv_out', info: true }),
+          line('gross', r.profit, { strong: true, pill: true, label: 'rpt_gross', info: true }),
+          line('opex', 0, { sign: '\u2212', detail: true, label: 'rpt_opex', info: true }),
+          line('final', r.profit, { strong: true, label: 'rpt_final' })))
+      const cards = phone ? h('div', { class: 'rcards' }, [['revenue', r.revenue], ['collected_total', r.collected], ['est_profit', r.profit]].map(([k, v]) => h('div', { class: 'rcard2', data: { card: k } }, h('small', null, T(k)), h('strong', { class: 'mono' }, core.usd(v))))) : null
+      return h('div', { class: 'ov' }, cards, t)
+    }
 
-    const statusChip = (s) => h('span', { class: 'chip ' + (s.status === 'notpaid' ? 'warn' : 'ok') }, s.status === 'notpaid' ? T('not_paid') : T('completed'))
+    const statusText = (s) => (s.status === 'notpaid' ? T('not_paid') : T('completed'))
     const who = (s) => (s.cust ? ctx.customer(s.cust).name : T('walk_in'))
     const methodOf = (s) => (s.status === 'notpaid' ? '\u2013' : T('m_' + s.method))
     const receiptsView = (r) => {
       if (!r.rows.length) return h('p', { class: 'empty' }, T('no_sales'))
-      if (phone) return h('ul', { class: 'rlist' }, r.rows.map((s) => h('li', { data: { receipt: s.receipt }, class: s.own ? 'own' : '' }, h('div', null, h('strong', null, s.receipt), h('small', null, core.fmtDate(s.ymd) + ' ' + s.time.slice(0, 5) + ' \u00B7 ' + who(s) + ' \u00B7 ' + methodOf(s))), h('div', { class: 'r-end' }, h('b', null, core.usd(s.total)), statusChip(s)))))
-      return h('table', { class: 'rt rt-wide' },
-        h('thead', null, h('tr', null, ['receipt', 'date', 'customer', 'payment', 'status', 'revenue'].map((k, i) => h('th', { scope: 'col', class: i === 5 ? 'end' : '' }, T('rpt_' + k))))),
-        h('tbody', null, r.rows.map((s) => h('tr', { data: { receipt: s.receipt }, class: s.own ? 'own' : '' }, h('td', { class: 'mono' }, s.receipt), h('td', null, core.fmtDate(s.ymd) + ' ' + s.time.slice(0, 5)), h('td', null, who(s)), h('td', null, methodOf(s)), h('td', null, statusChip(s)), h('td', { class: 'end' }, core.usd(s.total))))))
+      const unpaid = r.unpaid
+      const summary = h('p', { class: 'rsum' }, [[T('sales'), String(r.count)], [T('revenue'), core.usd(r.revenue)], [T('rpt_refunds'), core.usd(0)], [T('not_paid'), core.usd(unpaid)], [T('collected_total'), core.usd(r.collected)], [T('rpt_gross'), core.usd(r.profit)]].map(([k, v], i) => h('span', null, i ? ' | ' : '', k + ' ', h('b', null, v))))
+      if (phone) return h('div', null, summary, h('ul', { class: 'rlist' }, r.rows.map((s) => h('li', { data: { receipt: s.receipt }, class: s.own ? 'own' : '' }, h('div', null, h('strong', null, s.receipt), h('small', null, core.fmtDate(s.ymd) + ' ' + s.time.slice(0, 5) + ' \u00B7 ' + who(s) + ' \u00B7 ' + methodOf(s))), h('div', { class: 'r-end' }, h('b', null, core.usd(s.total)), h('small', null, statusText(s)))))))
+      return h('div', null, summary, h('table', { class: 'rt rt-wide' },
+        h('thead', null, h('tr', null, ['rpt_receipt', 'rpt_date', 'rpt_customer', 'cashier', 'rpt_payment', 'rpt_status', 'rpt_refunds', 'rpt_revenue'].map((k, i) => h('th', { scope: 'col', class: i > 5 ? 'end' : '' }, T(k))))),
+        h('tbody', null, r.rows.map((s) => h('tr', { data: { receipt: s.receipt }, class: s.own ? 'own' : '' }, h('td', { class: 'mono' }, s.receipt), h('td', null, core.fmtDate(s.ymd) + ' ' + s.time.slice(0, 5)), h('td', null, who(s)), h('td', null, data.cashier), h('td', null, methodOf(s)), h('td', null, statusText(s)), h('td', { class: 'end' }, core.usd(0)), h('td', { class: 'end' }, core.usd(s.total)))),
+          h('tr', { class: 'strong' }, h('td', { colspan: '6' }, T('c_total')), h('td', { class: 'end' }, core.usd(0)), h('td', { class: 'end' }, core.usd(r.revenue))))))
     }
-    const methodsView = (r) => h('table', { class: 'rt' }, h('tbody', null,
-      r.methods.map((m) => h('tr', { data: { row: m.key } }, h('th', { scope: 'row' }, m.key === 'notpaid' ? T('not_paid') : T('m_' + m.key), h('small', null, ' \u00B7 ' + m.count)), h('td', null, core.usd(m.cents)))),
-      h('tr', { class: 'strong', data: { row: 'total' } }, h('th', { scope: 'row' }, T('revenue')), h('td', null, core.usd(r.revenue)))))
+    const methodsView = (r) => h('table', { class: 'rt rt-wide' },
+      h('thead', null, h('tr', null, [['rpt_payment', false], ['sales', true], ['rpt_revenue', true], ['collected_total', true]].map(([k, e]) => h('th', { scope: 'col', class: e ? 'end' : '' }, T(k))))),
+      h('tbody', null,
+        r.methods.map((m) => h('tr', { data: { row: m.key } }, h('th', { scope: 'row' }, m.key === 'notpaid' ? T('not_paid') : T('m_' + m.key)), h('td', { class: 'end' }, String(m.count)), h('td', { class: 'end' }, core.usd(m.cents)), h('td', { class: 'end' }, core.usd(m.key === 'notpaid' ? 0 : m.cents)))),
+        h('tr', { class: 'strong', data: { row: 'total' } }, h('th', { scope: 'row' }, T('c_total')), h('td', { class: 'end' }, String(r.count)), h('td', { class: 'end' }, core.usd(r.revenue)), h('td', { class: 'end' }, core.usd(r.collected)))))
 
     const paint = () => {
       const r = rep()
       rangeText.textContent = core.fmtDate(r.fromDate) + ' 00:00 \u2192 ' + core.fmtDate(r.toDate) + ' 23:59'
       chips.querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-pressed', String(rangeKeys[i][0] === st.range)))
-      viewBtns.forEach((v) => {
-        v.b.setAttribute('aria-pressed', String(v.key === st.view))
-        v.n.textContent = v.key === 'receipts' ? String(r.count) : v.key === 'methods' ? String(r.methods.filter((m) => m.count).length) : ''
-      })
-      title.textContent = T(viewDefs.find((v) => v[0] === st.view)[1])
+      select.value = st.view
+      mChip.setAttribute('aria-pressed', String(st.view === 'methods'))
+      mChip.querySelector('.n').textContent = String(r.methods.filter((m) => m.count).length)
       body.classList.toggle('stale', (st.applied || st.range) !== st.range)
       body.replaceChildren(st.view === 'overview' ? overview(r) : st.view === 'receipts' ? receiptsView(r) : methodsView(r))
     }
 
     const card = h('div', { class: 'rcard' },
-      h('div', { class: 'rhead' }, title, h('button', { type: 'button', class: 'ibtn', 'aria-label': T('filters'), tabindex: '-1', on: { click: () => ctx.toast('demo') } }, ic('filter')), showBtn, h('button', { type: 'button', class: 'ibtn', 'aria-label': T('more_actions'), tabindex: '-1', on: { click: () => ctx.toast('demo') } }, ic('dots'))),
+      h('div', { class: 'rhead' }, select, h('button', { type: 'button', class: 'ibtn', 'aria-label': T('filters'), tabindex: '-1', on: { click: () => ctx.toast('demo') } }, ic('filter')), showBtn, h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('more_actions'), tabindex: '-1', on: { click: () => ctx.toast('demo') } }, ic('dots'))),
       body)
     const rootEl = h('div', { class: 'rp ' + (phone ? 'r-phone' : 'r-desk') },
       phone ? null : topTabs(ctx, ['sales', 'returns', 'expenses', 'reports'], 'reports', { sales: 'sales' }),
       h('div', { class: 'rrange' }, rangeText, chips),
-      h('div', { class: 'vchips', role: 'group', 'aria-label': T('reports') }, viewBtns.map((v) => v.b)),
+      vchips,
       card)
     host.append(rootEl)
     paint()
@@ -216,32 +271,63 @@
     const phone = ctx.phone
     const norm = (s) => String(s).toLowerCase().replace(/[\s-]/g, '')
     const list = h('div', { class: 'cu-list' })
-    const detail = h('aside', { class: 'cu-detail', 'aria-label': T('customer'), hidden: true })
     const search = h('input', { class: 'inp', type: 'search', placeholder: T('cu_search'), 'aria-label': T('cu_search'), value: st.q, data: { act: 'cu-search', hint: 'h_csearch' }, on: { input: (e) => { st.q = e.target.value; paintList() } } })
+    const demoTap = () => ctx.toast('demo')
+    const added = (c) => core.fmtDate(c.fresh ? ctx.today : core.addDays(ctx.today, -2)) + ' 13:45'
 
-    const open = (id) => { st.open = id; ctx.changed() }
+    const win = (title, body, foot, label) => h('div', { class: 'winbox' },
+      h('div', { class: 'win-head' }, h('strong', null, title), h('button', { type: 'button', class: 'sh-x', 'aria-label': T('close'), data: { act: 'win-x' }, on: { click: () => ctx.closeModal() } }, ic('x'))),
+      h('div', { class: 'win-body' }, body), foot ? h('div', { class: 'win-foot' }, foot) : null, label ? null : null)
+
+    const purchases = (c) => {
+      const sales = ctx.sales().filter((s) => s.cust === c.id).sort((a, b) => (a.ago - b.ago) || (a.time < b.time ? 1 : -1))
+      const collected = sales.reduce((t, s) => t + (s.status === 'notpaid' ? 0 : s.total), 0)
+      const off = sales.reduce((t, s) => t + s.off, 0)
+      const tile = (k, v) => h('div', { class: 'ptile' }, h('small', null, k), h('strong', { class: 'mono' }, v))
+      const body = h('div', { class: 'pw' },
+        h('p', { class: 'daterange' }, core.fmtDate(core.addDays(ctx.today, -29)) + ' 00:00 \u2192 ' + core.fmtDate(ctx.today) + ' 23:59'),
+        h('div', { class: 'ptiles' }, tile(T('purchases'), String(sales.length)), tile(T('collected_total'), core.usd(collected)), tile(T('store_discount'), core.usd(off)), tile(T('membership_discount'), core.usd(0))),
+        sales.length ? h('table', { class: 'rt rt-wide cd-sales' },
+          h('thead', null, h('tr', null, [['rpt_receipt', 0], ['rpt_date', 0], ['branch', 0], ['rpt_status', 0], ['c_total', 1]].map(([k, e]) => h('th', { scope: 'col', class: e ? 'end' : '' }, T(k))))),
+          h('tbody', null, sales.map((s) => h('tr', { data: { receipt: s.receipt }, class: s.own ? 'own' : '' }, h('td', { class: 'mono' }, s.receipt), h('td', null, core.fmtDate(s.ymd) + ' ' + s.time.slice(0, 5)), h('td', null, T('shop')), h('td', null, s.status === 'notpaid' ? T('not_paid') : T('completed')), h('td', { class: 'end' }, core.usd(s.total)))))) : h('p', { class: 'empty' }, T('no_purchases')))
+      ctx.modal({ raw: win(T('purchases') + ' \u2014 ' + c.name, body, h('button', { type: 'button', class: 'btn-line', data: { act: 'cd-close' }, on: { click: () => ctx.closeModal() } }, T('close'))), label: T('purchases'), cls: 'win-back', focus: null })
+    }
+
+    const open = (id) => {
+      const c = ctx.customer(id)
+      const field = (k, v, cls) => h('div', { class: 'sd-row' }, h('span', { class: 'sd-l' }, T(k)), h('span', { class: 'sd-v ' + (cls || '') }, v))
+      const body = h('div', { class: 'cdet' }, field('name', c.name), field('membership', c.member, 'mono blue'), field('loyalty', String(c.points), 'blue'), field('phone_number', c.phone), field('email', '-'), field('gender', T('unspecified')), field('contact_options', '-'), field('added', added(c)))
+      const foot = [
+        h('button', { type: 'button', class: 'btn-blue', data: { act: 'cd-purchases' }, on: { click: () => purchases(c) } }, T('purchases')),
+        h('button', { type: 'button', class: 'btn-line', on: { click: demoTap } }, T('records')),
+        h('button', { type: 'button', class: 'btn-line', on: { click: demoTap } }, T('edit')),
+        h('button', { type: 'button', class: 'btn-line danger', on: { click: demoTap } }, T('delete')),
+        h('button', { type: 'button', class: 'btn-line', data: { act: 'cd-close' }, on: { click: () => ctx.closeModal() } }, T('close'))]
+      ctx.modal({ raw: win(c.name, body, foot), label: c.name, cls: 'win-back', focus: null })
+    }
+
     const addDialog = () => {
       const name = h('input', { class: 'inp', type: 'text', autocomplete: 'off', 'aria-label': T('name'), data: { act: 'add-name' } })
-      const phoneIn = h('input', { class: 'inp', type: 'text', inputmode: 'tel', autocomplete: 'off', 'aria-label': T('phone'), data: { act: 'add-phone' } })
+      const phoneIn = h('input', { class: 'inp', type: 'text', inputmode: 'tel', autocomplete: 'off', 'aria-label': T('phone_number'), data: { act: 'add-phone' } })
+      const emailIn = h('input', { class: 'inp', type: 'text', readonly: true, 'aria-label': T('email'), on: { focus: demoTap } })
+      const memIn = h('input', { class: 'inp', type: 'text', readonly: true, placeholder: T('membership_auto'), 'aria-label': T('membership_number') })
+      const genIn = h('input', { class: 'inp', type: 'text', readonly: true, value: T('unspecified'), 'aria-label': T('gender'), on: { focus: demoTap } })
+      const conIn = h('input', { class: 'inp', type: 'text', readonly: true, 'aria-label': T('contact_options'), on: { focus: demoTap } })
       const err = h('p', { class: 'err', hidden: true, role: 'alert' }, T('name_required'))
-      ctx.modal({
-        title: T('add_customer'), focus: name,
-        body: h('div', { class: 'form' }, h('label', null, h('span', null, T('name'), ' *'), name), h('label', null, h('span', null, T('phone')), phoneIn), err),
-        actions: [
-          { label: T('cancel'), act: 'add-cancel' },
-          { label: T('save'), act: 'add-save', primary: true, keep: true, run: () => {
-            const v = name.value.trim()
-            if (!v) { err.hidden = false; name.setAttribute('aria-invalid', 'true'); name.focus({ preventScroll: true }); return false }
-            const c = ctx.addCustomer(v, phoneIn.value.trim())
-            st.q = ''
-            st.open = c.id
-            ctx.changed()
-            return true
-          } }
-        ]
-      })
+      const lab = (k, el, star) => h('label', null, h('span', null, T(k) + (star ? ' *' : '')), el)
+      const body = h('div', { class: 'form' }, lab('name', name, true), lab('phone_number', phoneIn), lab('email', emailIn), lab('membership_number', memIn), lab('gender', genIn), lab('contact_options', conIn), err)
+      const save = () => {
+        const v = name.value.trim()
+        if (!v) { err.hidden = false; name.setAttribute('aria-invalid', 'true'); name.focus({ preventScroll: true }); return }
+        const c = ctx.addCustomer(v, phoneIn.value.trim())
+        c.fresh = true
+        st.q = ''
+        ctx.closeModal()
+        ctx.changed()
+      }
+      const foot = [h('button', { type: 'button', class: 'btn-blue grow', data: { act: 'add-save' }, on: { click: save } }, T('save')), h('button', { type: 'button', class: 'btn-line', data: { act: 'add-cancel' }, on: { click: () => ctx.closeModal() } }, T('cancel'))]
+      ctx.modal({ raw: win(T('add_customer'), body, foot), label: T('add_customer'), cls: 'win-back', focus: name })
     }
-    const initials = (n) => n.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w.charAt(0).toUpperCase()).join('')
 
     const paintList = () => {
       const q = norm(st.q)
@@ -250,50 +336,34 @@
       list.replaceChildren()
       if (!rows.length) { list.append(h('p', { class: 'empty' }, T('no_match'))); return }
       if (phone) {
-        list.append(h('ul', { class: 'cu-cards' }, rows.map((c) => h('li', null, h('button', { type: 'button', data: { act: 'cu-' + c.id, hint: null }, on: { click: () => open(c.id) } }, h('span', { class: 'av' }, initials(c.name)), h('span', { class: 'cu-main' }, h('strong', null, c.name), h('small', null, c.member + ' \u00B7 ' + c.phone)))))))
-      } else {
-        list.append(h('table', { class: 'rt cu-table' },
-          h('thead', null, h('tr', null, [['name', 'name'], ['membership', 'membership'], ['phone', 'phone']].map(([k, t]) => h('th', { scope: 'col' }, T(t))))),
-          h('tbody', null, rows.map((c, i) => h('tr', { class: st.open === c.id ? 'sel' : '', data: { cust: c.id } },
-            h('td', null, h('button', { type: 'button', class: 'rowbtn', 'aria-pressed': String(st.open === c.id), data: { act: 'cu-' + c.id, hint: i === 0 ? 'h_crow' : null }, on: { click: () => open(c.id) } }, h('span', { class: 'av' }, initials(c.name)), c.name)),
-            h('td', { class: 'mono' }, c.member), h('td', null, c.phone))))))
+        list.append(h('ul', { class: 'cu-cards' }, rows.map((c) => h('li', null, h('button', { type: 'button', data: { act: 'cu-' + c.id }, on: { click: () => open(c.id) } }, h('span', { class: 'av' }, c.name.charAt(0).toUpperCase()), h('span', { class: 'cu-main' }, h('strong', null, c.name), h('small', { class: 'blue mono' }, c.member + ' \u00B7 ' + c.points + ' pts'), h('small', null, c.phone)))))))
+        return
       }
-    }
-
-    const paintDetail = () => {
-      const c = st.open ? ctx.customer(st.open) : null
-      detail.hidden = !c
-      detail.replaceChildren()
-      if (!c) return
-      const sales = ctx.sales().filter((s) => s.cust === c.id).sort((a, b) => (a.ago - b.ago) || (a.time < b.time ? 1 : -1))
-      const collected = sales.reduce((t, s) => t + (s.status === 'notpaid' ? 0 : s.total), 0)
-      detail.append(
-        h('div', { class: 'cd-head' },
-          phone ? h('button', { type: 'button', class: 'ibtn', 'aria-label': T('back'), data: { act: 'cd-back' }, on: { click: () => open(null) } }, ic('chevL')) : null,
-          h('span', { class: 'av lg' }, initials(c.name)),
-          h('div', { class: 'cd-name' }, h('strong', null, c.name), h('small', null, c.member + ' \u00B7 ' + c.phone)),
-          phone ? null : h('button', { type: 'button', class: 'ibtn', 'aria-label': T('close'), data: { act: 'cd-close' }, on: { click: () => open(null) } }, ic('x'))),
-        h('h4', null, T('purchases')),
-        sales.length ? h('ul', { class: 'cd-sales' }, sales.map((s) => h('li', { data: { receipt: s.receipt }, class: s.own ? 'own' : '' },
-          h('div', null, h('strong', { class: 'mono' }, s.receipt), h('small', null, core.fmtDate(s.ymd) + ' ' + s.time.slice(0, 5))),
-          h('div', { class: 'r-end' }, h('b', null, core.usd(s.total)), h('span', { class: 'chip ' + (s.status === 'notpaid' ? 'warn' : 'ok') }, s.status === 'notpaid' ? T('not_paid') : T('completed')))))) : h('p', { class: 'empty' }, T('no_purchases')),
-        h('div', { class: 'cd-sum' }, h('span', null, T('collected_total')), h('strong', null, core.usd(collected))))
+      const year = core.ymdOf(new Date(Date.UTC(ctx.today.y, ctx.today.m - 1, ctx.today.d))).y
+      list.append(h('table', { class: 'rt cu-table' },
+        h('thead', null, h('tr', null, ['name', 'membership', 'loyalty', 'phone', 'email', 'gender', 'added', 'options'].map((k) => h('th', { scope: 'col' }, T(k))))),
+        h('tbody', null,
+          h('tr', { class: 'cu-year' }, h('td', { colspan: '8' }, h('strong', null, String(year)), ' ', h('span', { class: 'gn' }, String(rows.length)), h('button', { type: 'button', class: 'link-grey fold', 'aria-expanded': String(!st.fold), data: { act: 'cu-fold' }, on: { click: () => { st.fold = !st.fold; paintList() } } }, ic(st.fold ? 'chevR' : 'chevD'), ' ', T('collapse')))),
+          st.fold ? null : rows.map((c, i) => h('tr', { data: { cust: c.id } },
+            h('td', null, h('button', { type: 'button', class: 'rowbtn', data: { act: 'cu-' + c.id, hint: i === 0 ? 'h_crow' : null }, on: { click: () => open(c.id) } }, c.name)),
+            h('td', { class: 'mono blue' }, c.member), h('td', { class: 'blue' }, String(c.points)), h('td', null, c.phone), h('td', null, '-'), h('td', null, T('unspecified')), h('td', null, added(c)),
+            h('td', null, h('button', { type: 'button', class: 'ibtn dots', 'aria-label': T('options') + ': ' + c.name, on: { click: demoTap } }, ic('dots'))))))))
     }
 
     const rootEl = h('div', { class: 'cu ' + (phone ? 'cu-phone' : 'cu-desk') },
       phone ? null : topTabs(ctx, ['customers', 'suppliers', 'delivery', 'conflicts'], 'customers'),
       h('div', { class: 'cu-main' },
-        h('div', { class: 'cu-bar' }, h('label', { class: 'inp-wrap' }, ic('search'), search),
-          h('button', { type: 'button', class: 'btn-blue', data: { act: 'add-customer', hint: 'h_add' }, on: { click: addDialog } }, ic('plus'), ' ', T('add_customer'))),
-        h('div', { class: 'cu-body' }, list, detail)))
-    const paint = () => {
-      rootEl.classList.toggle('has-open', !!st.open)
-      paintList()
-      paintDetail()
-    }
+        phone ? null : h('div', { class: 'sub-tabs2', role: 'group' }, h('button', { type: 'button', 'aria-pressed': 'true' }, ic('list'), T('directory')), h('button', { type: 'button', tabindex: '-1', 'aria-pressed': 'false', on: { click: demoTap } }, ic('receiptd'), T('invoices'))),
+        h('div', { class: 'cu-acts' },
+          h('button', { type: 'button', class: 'btn-line', tabindex: '-1', on: { click: demoTap } }, ic('rotate'), ' ', T('history')),
+          h('button', { type: 'button', class: 'btn-line grow', tabindex: '-1', on: { click: demoTap } }, ic('list'), ' ', T('manage')),
+          h('button', { type: 'button', class: 'btn-blue grow', data: { act: 'add-customer', hint: 'h_add' }, on: { click: addDialog } }, ic('plus'), ' ', T('add_customer'))),
+        h('div', { class: 'cu-bar' }, h('label', { class: 'inp-wrap' }, search), h('button', { type: 'button', class: 'btn-line', tabindex: '-1', on: { click: demoTap } }, ic('filter'), ' ', T('filters'))),
+        pager(ctx, ctx.customers().length),
+        h('div', { class: 'cu-body' }, list)))
     host.append(rootEl)
-    paint()
-    return { refresh: paint }
+    paintList()
+    return { refresh: paintList }
   }
 
   screens.count = count

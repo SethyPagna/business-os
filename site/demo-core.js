@@ -102,7 +102,7 @@
 
   const hourOf = (time) => Number(time.slice(0, 2))
 
-  const report = (sales, range, today) => {
+  const report = (sales, range, today, costs) => {
     const [from, to] = rangeOf(range, today)
     const rows = sales.filter((s) => s.ago >= from && s.ago <= to)
       .sort((a, b) => (a.ago - b.ago) || (a.time < b.time ? 1 : -1))
@@ -113,6 +113,7 @@
     const unpaid = sum((s) => (s.status === 'notpaid' ? s.total : 0))
     const methods = METHODS.map((m) => ({ key: m, count: rows.filter((s) => s.status !== 'notpaid' && s.method === m).length, cents: sum((s) => (s.status !== 'notpaid' && s.method === m ? s.total : 0)) }))
     methods.push({ key: 'notpaid', count: rows.filter((s) => s.status === 'notpaid').length, cents: unpaid })
+    const cogs = costs ? sum((s) => s.lines.reduce((t, l) => t + l[1] * (costs[l[0]] || 0), 0)) : 0
     const single = from === to
     const slots = []
     if (single) for (let h = 8; h <= 20; h += 1) slots.push({ label: pad(h), cents: 0, hour: h })
@@ -125,6 +126,7 @@
       range, from, to, count: rows.length, rows,
       totalSales, itemDisc: 0, storeDisc: store, memberDisc: 0, net, refunds: 0,
       revenue: net, collected: net - unpaid, unpaid, methods, series: slots,
+      cogs, profit: net - cogs,
       fromDate: addDays(today, -to), toDate: addDays(today, -from)
     }
   }

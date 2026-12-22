@@ -234,6 +234,13 @@ core.RANGES.forEach((r) => {
   if (rep.revenue !== fromMethods) sumProblems.push(r + ' revenue differs from the payment methods')
   if (rep.collected !== rep.revenue - rep.unpaid) sumProblems.push(r + ' collected is not revenue minus not paid')
   if (rep.net !== rep.totalSales - rep.storeDisc) sumProblems.push(r + ' net sales')
+  const costs = {}
+  products.forEach((p) => { costs[p.id] = Math.round(demoData.extra[p.id].cost * 100) })
+  const priced = core.report(built, r, fixedToday, costs)
+  const byLine = priced.rows.reduce((t, s) => t + s.lines.reduce((q, l) => q + l[1] * costs[l[0]], 0), 0)
+  if (priced.cogs !== byLine || priced.cogs <= 0) sumProblems.push(r + ' cost of goods sold')
+  if (priced.profit !== priced.revenue - priced.cogs) sumProblems.push(r + ' total profit is not revenue minus cost of goods sold')
+  products.forEach((p) => { if (!(demoData.extra[p.id].cost > 0 && demoData.extra[p.id].cost < p.price)) sumProblems.push('cost of ' + p.id + ' must be below its price') })
   const want = demoData.check[r]
   if (!want) sumProblems.push('check block lacks ' + r)
   else if (want.count !== rep.count || want.total_sales !== rep.totalSales || want.store_discounts !== rep.storeDisc || want.net !== rep.net || want.revenue !== rep.revenue || want.collected !== rep.collected || want.unpaid !== rep.unpaid) sumProblems.push(r + ' differs from the recorded check numbers')
@@ -327,7 +334,7 @@ allCopy.forEach(([where, text]) => {
   if (/second branch/i.test(text)) copyProblems.push(where + ' says second branch')
   if (where.startsWith('km') && text.includes('គម្រោង')) copyProblems.push(where + ' uses គម្រោង')
   if (where.startsWith('km') && text.includes('ឆាប់ៗនេះ')) copyProblems.push(where + ' uses ឆាប់ៗនេះ')
-  if (/\bcost\b|profit/i.test(text) && where.startsWith('en demo')) copyProblems.push(where + ' shows cost or profit')
+  if (/\bcost\b|profit/i.test(text) && where.startsWith('en demo') && !/^en demo (rpt_|est_profit)/.test(where)) copyProblems.push(where + ' shows cost or profit')
 })
 const PLANNED_WORDS = {
   accounts: /customer accounts?/i,
