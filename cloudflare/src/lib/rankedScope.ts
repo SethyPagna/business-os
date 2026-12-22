@@ -1,5 +1,6 @@
 import { cacheKeyRequest, type CacheIdentity } from './cacheKey'
 import type { D1Compat } from './db'
+import { dayBoundSql } from './businessDateWindow'
 import type { FamilyGroupTotals } from './familyPagination'
 
 // The shared ranked scope of the Products list (INV-A S7, behind the read switch catalog_ranked_scope).
@@ -36,11 +37,11 @@ const utcDate = (text: string): number => Date.parse(`${text.replace(' ', 'T')}Z
 export async function nextPromotionEdge(db: D1Compat, now: Date = new Date()): Promise<string | null> {
   const params = { edgeNow: utcText(now) }
   const [products, rules] = await Promise.all([
-    db.prepare(`SELECT MIN(CASE WHEN datetime(discount_starts_at) > datetime(@edgeNow) THEN datetime(discount_starts_at) END) AS starts,
-        MIN(CASE WHEN datetime(discount_ends_at) > datetime(@edgeNow) THEN datetime(discount_ends_at) END) AS ends
+    db.prepare(`SELECT MIN(CASE WHEN ${dayBoundSql('discount_starts_at', 'start')} > datetime(@edgeNow) THEN ${dayBoundSql('discount_starts_at', 'start')} END) AS starts,
+        MIN(CASE WHEN ${dayBoundSql('discount_ends_at', 'over')} > datetime(@edgeNow) THEN ${dayBoundSql('discount_ends_at', 'over')} END) AS ends
       FROM products WHERE discount_enabled = 1`).get<{ starts: string | null; ends: string | null }>(params),
-    db.prepare(`SELECT MIN(CASE WHEN datetime(starts_at) > datetime(@edgeNow) THEN datetime(starts_at) END) AS starts,
-        MIN(CASE WHEN datetime(ends_at) > datetime(@edgeNow) THEN datetime(ends_at) END) AS ends
+    db.prepare(`SELECT MIN(CASE WHEN ${dayBoundSql('starts_at', 'start')} > datetime(@edgeNow) THEN ${dayBoundSql('starts_at', 'start')} END) AS starts,
+        MIN(CASE WHEN ${dayBoundSql('ends_at', 'over')} > datetime(@edgeNow) THEN ${dayBoundSql('ends_at', 'over')} END) AS ends
       FROM promotion_rules WHERE is_active = 1`).get<{ starts: string | null; ends: string | null }>(params),
   ])
   const edges = [products?.starts, products?.ends, rules?.starts, rules?.ends].filter((edge): edge is string => typeof edge === 'string' && edge.length > 0)

@@ -8,7 +8,7 @@ import { broadcast } from '../durable-objects/broadcastHub'
 import { getDb } from '../lib/db'
 import { ordinaryBusinessMaintenanceGuard, runOrdinaryBusinessWrite } from '../lib/businessMaintenanceGuard'
 import { hasColumn, tableColumnSet } from '../lib/schemaProbe'
-import { capturedPricingMetadata, capturePricingProduct, evaluateCapturedPricingPool, materializeCapturedPricingRow, parseSaleItemPricing, pricingRowsStatements, pricingSourceGuard, classifyPricingSourceConflict, SALE_STOCK_CHANGED_CODE, SALE_STOCK_CHANGED_ERROR, serializeSaleItemPricing, validateCapturedSaleBasket, SaleDiscountRefusedError, SaleItemPricingError, type CapturedPricingPool, type PricingSource } from '../lib/saleItemPricing'
+import { capturedPricingMetadata, capturePricingProduct, capturePricingRule, evaluateCapturedPricingPool, materializeCapturedPricingRow, parseSaleItemPricing, pricingRowsStatements, pricingSourceGuard, classifyPricingSourceConflict, SALE_STOCK_CHANGED_CODE, SALE_STOCK_CHANGED_ERROR, serializeSaleItemPricing, validateCapturedSaleBasket, SaleDiscountRefusedError, SaleItemPricingError, type CapturedPricingPool, type PricingSource } from '../lib/saleItemPricing'
 import { planHistoricalSaleLine, recordedHistoricalLineTotal, HistoricalSalePricingError } from '../lib/historicalSalePricing'
 import { normalizePromotionRule } from '../lib/promotionRules'
 import { resolveProductMergeLineage, ProductMergeLineageError, findSaleItemsRequiringIdentityReview } from '../lib/productMergeLineage'
@@ -1106,7 +1106,7 @@ app.post('/', async (c) => {
   if (capturedRules.some(rule => !rule)) return c.json({error:'Promotion configuration needs review.',code:'sale_item_pricing_invalid'},409)
   const pricingPool: CapturedPricingPool = {
     version:1,pool_key:crypto.randomUUID(),evaluation_time:new Date().toISOString(),exchange_rate:exchangeRate,
-    rules:capturedRules as CapturedPricingPool['rules'],
+    rules:(capturedRules as CapturedPricingPool['rules']).map(capturePricingRule),
     lines:normalized.map(item => {
       const product=productMap.get(item.product_id)
       if (!product || typeof item.client_line_key !== 'string' || !item.pricing_source)

@@ -1,7 +1,7 @@
 import { normalizePriceValue, priceText } from '../../utils/pricing.ts'
 import { divideMoney4, multiplyMoney4, percentageMoney4, roundMoney2, roundMoney4, sellingPriceCeilCent, settlementRounding4, subtractMoney4, sumMoney4 } from '../../utils/moneyPrecision.ts'
 import { evaluatePromotionPricing, evaluateCartPromotionAdjustments, type PromotionRule } from '../../utils/promotionRules.ts'
-import { capturePricingProduct, evaluateCapturedPricingPool, SaleDiscountRefusedError, type CapturedPricingPool, type ExactLinePricing, type PricingSource } from '../../utils/saleItemPricing.ts'
+import { capturePricingProduct, capturePricingRule,evaluateCapturedPricingPool, SaleDiscountRefusedError, type CapturedPricingPool, type ExactLinePricing, type PricingSource } from '../../utils/saleItemPricing.ts'
 import { buildProductGroups, compareProductsByNameBranchPriceBarcode } from '../../utils/productGrouping.ts'
 import type { ProductRecord as ProductGroupRecord } from '../../utils/productGrouping.ts'
 import { aggregateInitialOptions } from '../../utils/initials.ts'
@@ -600,7 +600,7 @@ export function quoteSaleCartLines(cart: readonly ProductRecord[], rules: readon
       ...(record.display_price_mode === 'selling' || record.display_price_mode === 'wholesale' ? { display_price_mode: record.display_price_mode as 'selling' | 'wholesale' } : {}),
       manual: { type: (record.manual_discount_type === 'percent' || record.manual_discount_type === 'fixed' ? record.manual_discount_type : 'none') as 'none' | 'percent' | 'fixed', value: Number(record.manual_discount_value ?? 0) } }
   })
-  const pool: CapturedPricingPool = { version: 1, pool_key: 'client-quote', evaluation_time: new Date(now instanceof Date ? now.getTime() : now).toISOString(), exchange_rate: exchangeRate, rules: [...rules], lines }
+  const pool: CapturedPricingPool = { version: 1, pool_key: 'client-quote', evaluation_time: new Date(now instanceof Date ? now.getTime() : now).toISOString(), exchange_rate: exchangeRate, rules: rules.map(capturePricingRule), lines }
   // A new basket: a fixed discount over a line's price is refused here, as the Worker will on save.
   const amounts = evaluateCapturedPricingPool(pool, Object.fromEntries(cart.map(item => [getCartLineId(item), Number((item as Record<string, unknown>).quantity)])), { refuseOversizedFixed: true })
   return new Map(lines.map(line => {

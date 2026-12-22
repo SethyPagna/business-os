@@ -1,6 +1,7 @@
 // See file-level porting notes above (create_file description) for what
 // changed vs backend/src/services/portalAi.ts.
 import { getDb } from './db'
+import { windowOpen } from './businessDateWindow'
 import { callChatProvider, getProviderMeta, parseJsonSafe } from './aiGateway'
 import { checkRateLimit } from './rateLimit'
 import type { Env } from '../index'
@@ -52,17 +53,7 @@ function isDiscountActive(product: AnyRow, nowMs: number): boolean {
   } else if (toNumber(product.discount_percent) <= 0) {
     return false
   }
-  const starts = trim(product.discount_starts_at)
-  const ends = trim(product.discount_ends_at)
-  if (starts) {
-    const startsMs = new Date(starts).getTime()
-    if (!Number.isNaN(startsMs) && startsMs > nowMs) return false
-  }
-  if (ends) {
-    const endsMs = new Date(ends).getTime()
-    if (!Number.isNaN(endsMs) && endsMs < nowMs) return false
-  }
-  return true
+  return windowOpen(product.discount_starts_at, product.discount_ends_at, nowMs)
 }
 
 function tokenize(value: unknown): string[] {
