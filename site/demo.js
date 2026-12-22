@@ -20,7 +20,10 @@
   const hereItem = (screen) => (screen === 'reports' ? 'sales' : screen === 'receipts' ? 'till' : screen)
   const PIN_QUERY = '(min-width: 1100px) and (min-height: 640px)'
   const STRETCH = [0.9, 0.6, 0.6, 0.6, 0.6]
-  const DESIGN_W = 780
+  const LAYOUT_W = 1000
+  const LAYOUT_H = 650
+  const MIN_SCALE = 0.6
+  const SCROLLBAR = 10
 
   const mount = document.getElementById('demo')
   if (!mount) return
@@ -94,24 +97,25 @@
   }
 
   const ringTo = (target) => {
+    const k = el.scale || 1
     const sr = el.screen.getBoundingClientRect()
     const r = target.getBoundingClientRect()
     const ring = el.ring
     const sheet = el.screen.querySelector('.modal-back')
     if (sheet && !sheet.contains(target)) { ringOff(); return }
+    const place = () => {
+      ring.style.left = ((r.left - sr.left) / k - 5) + 'px'
+      ring.style.top = ((r.top - sr.top) / k - 5) + 'px'
+      ring.style.width = (r.width / k + 10) + 'px'
+      ring.style.height = (r.height / k + 10) + 'px'
+    }
     if (!ring.classList.contains('on')) {
       ring.classList.add('jump')
-      ring.style.left = (r.left - sr.left - 5) + 'px'
-      ring.style.top = (r.top - sr.top - 5) + 'px'
-      ring.style.width = (r.width + 10) + 'px'
-      ring.style.height = (r.height + 10) + 'px'
+      place()
       void ring.offsetWidth
       ring.classList.remove('jump')
     }
-    ring.style.left = (r.left - sr.left - 5) + 'px'
-    ring.style.top = (r.top - sr.top - 5) + 'px'
-    ring.style.width = (r.width + 10) + 'px'
-    ring.style.height = (r.height + 10) + 'px'
+    place()
     ring.classList.add('on')
   }
   const ringOff = () => { if (el.ring) el.ring.classList.remove('on') }
@@ -119,15 +123,18 @@
   const toast = (key) => {
     el.toast.textContent = T(key === 'demo' ? 'toast_demo' : key)
     el.toast.classList.add('on')
+    centerFrame()
     window.clearTimeout(toastTimer)
     toastTimer = window.setTimeout(() => el.toast.classList.remove('on'), 2200)
   }
 
   const closeModal = () => {
     const m = el.screen.querySelector('.modal-back')
+    const wasReceipt = !!(m && m.classList.contains('rc-back'))
     if (m) m.remove()
     if (opener && document.contains(opener)) opener.focus({ preventScroll: true })
     opener = null
+    if (wasReceipt && state.screen === 'receipts') go('till', { keepPlay: true })
   }
   const modal = (spec) => {
     closeModal()
@@ -156,11 +163,16 @@
       if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus({ preventScroll: true }) } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus({ preventScroll: true }) }
     })
     el.screen.append(back)
+    if (!reduced() && !document.hidden) {
+      back.classList.add('anim')
+      window.setTimeout(() => back.classList.remove('anim'), 250)
+    }
+    centerFrame()
     ;(spec.focus || box.querySelector('button.btn-blue') || box.querySelector('button')).focus({ preventScroll: true })
   }
 
   const fly = (from, pid, target) => {
-    if (reduced() || !from || !target) return
+    if (reduced() || document.hidden || !from || !target) { if (current && current.bump) current.bump(); return }
     const a = from.getBoundingClientRect()
     const b = target.getBoundingClientRect()
     if (!a.width || !b.width) return
@@ -170,8 +182,12 @@
     const y0 = a.top + a.height / 2 - 22
     const x1 = b.left + b.width / 2 - 22
     const y1 = b.top + b.height / 2 - 22
-    const anim = dot.animate([{ transform: 'translate(' + x0 + 'px,' + y0 + 'px) scale(1)', opacity: 1 }, { transform: 'translate(' + x1 + 'px,' + y1 + 'px) scale(0.35)', opacity: 0.5 }], { duration: 460, easing: 'cubic-bezier(.4,0,.2,1)' })
-    anim.onfinish = () => { dot.remove(); if (current && current.bump) current.bump() }
+    const anim = dot.animate([{ transform: 'translate(' + x0 + 'px,' + y0 + 'px) scale(1)', opacity: 1 }, { transform: 'translate(' + x1 + 'px,' + y1 + 'px) scale(0.35)', opacity: 0.5 }], { duration: 240, easing: 'ease-in', fill: 'forwards' })
+    let gone = false
+    const done = () => { if (gone) return; gone = true; dot.remove(); if (current && current.bump) current.bump() }
+    anim.onfinish = done
+    anim.oncancel = done
+    window.setTimeout(done, 320)
   }
 
   const headOffset = () => {
@@ -242,7 +258,7 @@
     const t = core.cartTotals(st.cart, st.discount, data.products)
     const sale = {
       id: 'new' + state.sales.length, ago: 0, ymd: day.today, time, receipt: uniqueReceipt(day.today, time),
-      cust: st.customer, lines: st.cart.map((l) => [l.pid, l.qty]), disc: t.off ? { type: st.discount.type, value: st.discount.value } : null,
+      cust: st.customer, lines: st.cart.map((l) => [l.pid, l.qty, core.lineOffCents(l, data.products)]), disc: t.off ? { type: st.discount.type, value: st.discount.value } : null,
       method, status, gross: t.gross, off: t.off, total: t.total, own: true
     }
     state.sales.push(sale)
@@ -268,7 +284,7 @@
       h('p', { class: 'rec-desc' }, T('status_choose')),
       card('rec-completed', T('completed'), T('status_done_desc'), covers, T('status_short'), () => { closeModal(); finish('completed', st.pay.method) }),
       card('rec-notpaid', T('not_paid'), T('status_unpaid_desc'), !covers, T('status_paid_resolved'), () => { closeModal(); finish('notpaid', st.pay.method) }),
-      card('rec-delivery', T('awaiting_delivery'), T('status_deliv_desc'), covers, T('status_short'), () => toast('demo')))
+      card('rec-delivery', T('awaiting_delivery'), T('status_deliv_desc'), covers, T('status_short'), () => { closeModal(); finish('delivery', st.pay.method) }))
     modal({ raw: box, label: T('record_sale_as'), cls: 'rec-back', focus: box.querySelector('button.rec-card:not([disabled])') || box.querySelector('button') })
   }
 
@@ -289,13 +305,13 @@
     const other = () => { const b = document.querySelector('.bar [data-lang-toggle]'); if (b) b.click() }
     return h('nav', { class: 'app-side', 'aria-label': T('menu') },
       h('div', { class: 'side-top' },
-        h('span', { class: 'avatar' }, 'D'),
+        h('button', { type: 'button', class: 'avatar avatar-btn', 'aria-label': T('admin'), on: { click: () => toast('account_menu') } }, 'D'),
         h('span', { class: 'grow' }),
         h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('bell'), tabindex: '-1', on: { click: () => toast('demo') } }, ic('bell')),
         h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('dark'), tabindex: '-1', on: { click: () => toast('demo') } }, ic('moon')),
         h('button', { type: 'button', class: 'ibtn flat globe', 'aria-label': T('language'), on: { click: other } }, ic('globe'), h('b', null, lang() === 'km' ? 'KM' : 'EN'))),
       h('ul', { class: 'side-list' }, NAV.map(([label, icon, area]) => h('li', null, h('button', { type: 'button', class: 'side-item', 'aria-current': area && area === hereItem(state.screen) ? 'page' : null, data: { go: area }, on: { click: () => { if (!area) toast('demo'); else if (area !== hereItem(state.screen)) { go(area); settleStage() } } } }, ic(icon), h('span', null, T(label)))))),
-      h('div', { class: 'side-user' }, h('span', { class: 'avatar sm' }, 'D'), h('span', { class: 'grow' }, h('strong', null, data.cashier), h('small', null, T('admin'))), ic('chevU')))
+      h('button', { type: 'button', class: 'side-user', 'aria-label': T('admin'), on: { click: () => toast('account_menu') } }, h('span', { class: 'avatar sm' }, 'D'), h('span', { class: 'grow' }, h('strong', null, data.cashier), h('small', null, T('admin'))), ic('chevU')))
   }
 
   const phoneHeader = () => h('header', { class: 'ph-top' },
@@ -305,19 +321,60 @@
     h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('bell'), tabindex: '-1', on: { click: () => toast('demo') } }, ic('bell')),
     h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('dark'), tabindex: '-1', on: { click: () => toast('demo') } }, ic('moon')),
     h('button', { type: 'button', class: 'ibtn flat globe', 'aria-label': T('language'), on: { click: () => { const b = document.querySelector('.bar [data-lang-toggle]'); if (b) b.click() } } }, ic('globe'), h('b', null, lang() === 'km' ? 'KM' : 'EN')),
-    h('span', { class: 'avatar sm' }, 'D'))
+    h('button', { type: 'button', class: 'avatar sm avatar-btn', 'aria-label': T('admin'), on: { click: () => toast('account_menu') } }, 'D'))
 
-  const fit = () => {
-    const holder = el.holder
-    holder.style.cssText = ''
-    if (state.device !== 'computer') return
-    const w = el.device.clientWidth
-    if (w >= DESIGN_W || !w) return
-    const s = w / DESIGN_W
-    holder.style.width = DESIGN_W + 'px'
-    holder.style.height = (el.screen.clientHeight / s) + 'px'
-    holder.style.transform = 'scale(' + s + ')'
-    holder.style.transformOrigin = '0 0'
+  const fit = (again) => {
+    const wrap = el.devWrap
+    const box = el.devBox
+    const pan = el.devPan
+    const dev = el.device
+    if (!wrap || !box) return
+    if (state.device !== 'computer') {
+      wrap.style.height = ''
+      pan.style.cssText = ''
+      dev.style.cssText = ''
+      wrap.dataset.pan = '0'
+      el.scale = 1
+      return
+    }
+    wrap.style.height = ''
+    const bw = box.clientWidth || wrap.clientWidth
+    if (!bw) return
+    const s = Math.min(1, Math.max(MIN_SCALE, bw / LAYOUT_W))
+    const panning = LAYOUT_W * s > bw + 1
+    const bar = panning ? SCROLLBAR : 0
+    let lh = LAYOUT_H
+    if (pinned()) {
+      const bh = wrap.clientHeight - bar
+      lh = Math.max(380, Math.round(bh / s))
+    } else {
+      wrap.style.height = Math.round(LAYOUT_H * s + bar) + 'px'
+    }
+    el.scale = s
+    el.layoutH = lh
+    pan.style.width = Math.round(LAYOUT_W * s) + 'px'
+    pan.style.height = Math.round(lh * s) + 'px'
+    dev.style.width = LAYOUT_W + 'px'
+    dev.style.height = lh + 'px'
+    dev.style.transform = 'scale(' + s + ')'
+    wrap.dataset.pan = panning ? '1' : '0'
+    paintFade()
+    if (!again && pinned() && panning !== el.wasPanning) { el.wasPanning = panning; fit(true) }
+    el.wasPanning = panning
+  }
+
+  const paintFade = () => {
+    const box = el.devBox
+    if (!box || !el.devWrap) return
+    const more = box.scrollWidth - box.clientWidth - box.scrollLeft > 2
+    el.devWrap.dataset.more = more && el.devWrap.dataset.pan === '1' ? '1' : '0'
+  }
+
+  const centerFrame = () => {
+    const box = el.devBox
+    if (!box || state.device !== 'computer' || el.devWrap.dataset.pan !== '1') return
+    box.scrollLeft = Math.max(0, (box.scrollWidth - box.clientWidth) / 2)
+    paintFade()
   }
 
   const render = () => {
@@ -344,6 +401,7 @@
     const side = el.holder.querySelector('.app-side')
     if (side) side.querySelectorAll('.side-item').forEach((b) => { if (b.dataset.go) b.setAttribute('aria-current', b.dataset.go === hereItem(state.screen) ? 'page' : 'false'); else b.removeAttribute('aria-current') })
     hideBubble()
+    el.screen.querySelectorAll('[data-receipt]').forEach((r) => { r.setAttribute('tabindex', '0'); r.setAttribute('title', T('receipt')) })
     paintMarks()
   }
 
@@ -373,17 +431,18 @@
     const b = el.bubble
     b.firstChild.textContent = T(target.dataset.hint)
     b.hidden = false
+    const k = el.scale || 1
     const sr = el.screen.getBoundingClientRect()
     const r = target.getBoundingClientRect()
     b.style.left = '0px'
     b.style.top = '0px'
     const bw = b.offsetWidth
     const bh = b.offsetHeight
-    const cx = r.left + r.width / 2 - sr.left
-    let left = Math.min(Math.max(6, cx - bw / 2), sr.width - bw - 6)
-    let top = r.top - sr.top - bh - 10
+    const cx = (r.left + r.width / 2 - sr.left) / k
+    let left = Math.min(Math.max(6, cx - bw / 2), sr.width / k - bw - 6)
+    let top = (r.top - sr.top) / k - bh - 10
     let below = false
-    if (top < 6) { top = r.bottom - sr.top + 10; below = true }
+    if (top < 6) { top = (r.bottom - sr.top) / k + 10; below = true }
     b.style.left = left + 'px'
     b.style.top = top + 'px'
     b.classList.toggle('below', below)
@@ -413,25 +472,28 @@
   const paintMarks = () => {
     el.marks.replaceChildren()
     if (!state.hints) return
+    const k = el.scale || 1
     const sr = el.screen.getBoundingClientRect()
     const texts = textRects()
     const boxes = []
     const S = 22
     const free = (x, y) => {
-      if (x < 2 || y < 2 || x > sr.width - S - 2 || y > sr.height - S - 2) return false
-      const L = x + sr.left
-      const T0 = y + sr.top
-      const hit = (q) => L < q.right && L + S > q.left && T0 < q.bottom && T0 + S > q.top
+      if (x < 2 || y < 2 || x > sr.width / k - S - 2 || y > sr.height / k - S - 2) return false
+      const L = x * k + sr.left
+      const T0 = y * k + sr.top
+      const hit = (q) => L < q.right && L + S * k > q.left && T0 < q.bottom && T0 + S * k > q.top
       if (texts.some(hit)) return false
       return !boxes.some((b) => x < b[0] + S && x + S > b[0] && y < b[1] + S && y + S > b[1])
     }
     el.screen.querySelectorAll('.app [data-hint]').forEach((t) => {
       const r = t.getBoundingClientRect()
       if (!r.width || !r.height || r.bottom < sr.top || r.top > sr.bottom || r.right < sr.left || r.left > sr.right) return
-      const x0 = r.left - sr.left
-      const y0 = r.top - sr.top
-      const mid = y0 + (r.height - S) / 2
-      const spots = [[x0 - S - 2, mid], [x0, y0 - S - 2], [x0, y0 + r.height + 2], [x0 + r.width + 2, mid], [x0 + r.width - S, y0 - S - 2], [x0 + r.width - S, y0 + r.height + 2], [x0 - S - 2, y0 - S - 2], [x0 + r.width + 2, y0 - S - 2], [x0 - S - 2, y0 + r.height + 2], [x0 - S / 2, y0 - S / 2], [x0 + r.width - S / 2, y0 - S / 2], [x0 + 4, mid], [x0 + r.width - S - 4, mid]]
+      const x0 = (r.left - sr.left) / k
+      const y0 = (r.top - sr.top) / k
+      const rw = r.width / k
+      const rh = r.height / k
+      const mid = y0 + (rh - S) / 2
+      const spots = [[x0 - S - 2, mid], [x0, y0 - S - 2], [x0, y0 + rh + 2], [x0 + rw + 2, mid], [x0 + rw - S, y0 - S - 2], [x0 + rw - S, y0 + rh + 2], [x0 - S - 2, y0 - S - 2], [x0 + r.width + 2, y0 - S - 2], [x0 - S - 2, y0 + r.height + 2], [x0 - S / 2, y0 - S / 2], [x0 + r.width - S / 2, y0 - S / 2], [x0 + 4, mid], [x0 + r.width - S - 4, mid]]
       const at = spots.find((p) => free(p[0], p[1]))
       if (!at) return
       boxes.push(at)
@@ -449,12 +511,14 @@
       if (/(auto|scroll)/.test(cs.overflowY) && a.scrollHeight > a.clientHeight + 1) {
         const ar = a.getBoundingClientRect()
         const tr = target.getBoundingClientRect()
-        if (tr.top < ar.top || tr.bottom > ar.bottom) a.scrollTo({ top: a.scrollTop + tr.top - ar.top - ar.height / 3, behavior: reduced() ? 'auto' : 'smooth' })
+        const k = el.scale || 1
+        if (tr.top < ar.top || tr.bottom > ar.bottom) a.scrollTo({ top: a.scrollTop + (tr.top - ar.top - ar.height / 3) / k, behavior: reduced() ? 'auto' : 'smooth' })
       }
       if (/(auto|scroll)/.test(cs.overflowX) && a.scrollWidth > a.clientWidth + 1) {
         const ar = a.getBoundingClientRect()
         const tr = target.getBoundingClientRect()
-        if (tr.left < ar.left || tr.right > ar.right) a.scrollTo({ left: a.scrollLeft + tr.left - ar.left - 20, behavior: reduced() ? 'auto' : 'smooth' })
+        const k2 = el.scale || 1
+        if (tr.left < ar.left || tr.right > ar.right) a.scrollTo({ left: a.scrollLeft + (tr.left - ar.left) / k2 - 20, behavior: reduced() ? 'auto' : 'smooth' })
       }
       a = a.parentElement
     }
@@ -655,6 +719,11 @@
     const bar = state.device === 'computer' ? h('div', { class: 'frame-bar', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')) : h('div', { class: 'notch', 'aria-hidden': 'true' })
     el.deviceTop = bar
     el.device = h('div', { class: 'device' }, bar, el.screen)
+    el.devPan = h('div', { class: 'dev-pan' }, el.device)
+    el.devBox = h('div', { class: 'dev-box', tabindex: '-1' }, el.devPan)
+    el.devFade = h('i', { class: 'dev-fade', 'aria-hidden': 'true' })
+    el.devWrap = h('div', { class: 'dev-wrap', 'data-pan': '0', 'data-more': '0' }, el.devBox, el.devFade)
+    el.devBox.addEventListener('scroll', paintFade, { passive: true })
     el.hintBtn = h('button', { type: 'button', class: 'btn btn-quiet btn-icon hint-toggle', 'aria-pressed': 'false', 'aria-label': T('hints_toggle'), title: T('hints_toggle'), data: { act: 'hints' }, on: { click: () => { state.hints = !state.hints; el.hintBtn.setAttribute('aria-pressed', String(state.hints)); hideBubble(); paintMarks() } } }, ic('help'))
     el.headIco = h('span', { class: 'stage-ico', 'aria-hidden': 'true' })
     el.headName = h('h3', { class: 'stage-name' })
@@ -665,9 +734,24 @@
     el.note = h('p', { class: 'stage-note' }, h('i', { 'aria-hidden': 'true' }), h('span', null, T('demo_tag')))
     el.stageBox = h('div', { class: 'stage', 'data-device': state.device },
       h('div', { class: 'stage-head' }, el.headIco, el.headName, el.headLine, el.headPill, h('div', { class: 'stage-tools' }, devices, el.hintBtn)),
-      h('div', { class: 'stage-main' }, h('div', { class: 'stage-side' }, el.sideLine, el.acts), el.device),
+      h('div', { class: 'stage-main' }, h('div', { class: 'stage-side' }, el.sideLine, el.acts), el.devWrap),
       el.note)
 
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || !el.screen.querySelector('.modal-back')) return
+      const t = e.target
+      if (el.screen.contains(t)) return
+      if (t && t.matches && t.matches('input, textarea, select, [contenteditable]')) return
+      closeModal()
+    })
+    const openReceipt = (row) => {
+      const id = row.getAttribute('data-receipt')
+      if (!id || row.closest('.rc-back')) return
+      state.receipt.id = id
+      go('receipts')
+    }
+    el.screen.addEventListener('click', (e) => { const row = e.target.closest ? e.target.closest('[data-receipt]') : null; if (row && !e.target.closest('button, a, input, select')) openReceipt(row) })
+    el.screen.addEventListener('keydown', (e) => { if (e.key !== 'Enter' || !e.target.matches || !e.target.matches('[data-receipt]')) return; openReceipt(e.target) })
     el.screen.addEventListener('pointerover', (e) => { if (e.pointerType === 'mouse') { const t = e.target.closest ? e.target.closest('[data-hint]') : null; if (t && t !== hintEl) bubbleFor(t) } })
     el.screen.addEventListener('pointerout', (e) => { if (e.pointerType === 'mouse' && hintEl && !(e.relatedTarget && hintEl.contains(e.relatedTarget))) hideBubble() })
     el.screen.addEventListener('focusin', (e) => { const t = e.target.closest ? e.target.closest('[data-hint]') : null; if (t && t.matches(':focus-visible')) bubbleFor(t) })
@@ -677,8 +761,14 @@
     ;['wheel', 'touchstart', 'touchmove', 'pointerdown', 'keydown', 'mousedown'].forEach((ev) => document.addEventListener(ev, (e) => { if (e.isTrusted && token > 0 && playing) cancelPlay() }, { capture: true, passive: true }))
     el.screen.addEventListener('scroll', () => { hideBubble(); paintMarks() }, true)
     el.screen.addEventListener('animationend', () => { if (state.hints) paintMarks() }, true)
-    window.addEventListener('resize', () => { fit(); paintMarks() })
-    if ('ResizeObserver' in window) new ResizeObserver(() => { fit(); paintMarks() }).observe(el.device)
+    const stillIfHidden = () => el.stageBox.classList.toggle('still', document.hidden)
+    document.addEventListener('visibilitychange', stillIfHidden)
+    stillIfHidden()
+    const refit = () => { fit(); paintMarks() }
+    window.addEventListener('resize', refit)
+    window.addEventListener('orientationchange', () => window.setTimeout(refit, 60))
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(refit)
+    if ('ResizeObserver' in window) new ResizeObserver(refit).observe(el.devWrap)
   }
 
   const paintDevice = () => {
@@ -688,9 +778,17 @@
     const bar = state.device === 'computer' ? h('div', { class: 'frame-bar', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')) : h('div', { class: 'notch', 'aria-hidden': 'true' })
     el.deviceTop.replaceWith(bar)
     el.deviceTop = bar
+    fit()
   }
 
+  let yAtToggle = null
+  document.addEventListener('click', (e) => {
+    if (e.target.closest && e.target.closest('[data-lang-toggle]')) yAtToggle = window.scrollY
+  }, true)
+
   const retext = () => {
+    const keepY = yAtToggle
+    yAtToggle = null
     window.clearTimeout(toastTimer)
     el.toast.classList.remove('on')
     el.note.lastChild.textContent = T('demo_tag')
@@ -701,6 +799,11 @@
     el.builtFor = null
     buildAreas()
     render()
+    if (keepY != null) {
+      const back = () => { if (Math.abs(window.scrollY - keepY) > 2) window.scrollTo({ top: keepY, left: 0, behavior: 'instant' }) }
+      back()
+      window.requestAnimationFrame(() => { back(); window.setTimeout(back, 120) })
+    }
   }
 
   const init = () => {

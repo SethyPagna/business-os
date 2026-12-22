@@ -44,8 +44,8 @@
           h('small', { class: 'sub1' }, h('span', { class: 'sub-t' }, p.barcode + ' \u00B7 ' + p.category), h('span', { class: 'sub-f' }, ' \u00B7 '), h('b', { class: 'price' }, core.usd(core.cents(p.price))), h('span', { class: 'sub-f' }, ' \u00B7 '), h('b', { class: 'cost' }, core.usd(core.cents(ex.cost)))), tag),
         h('div', { class: 'crow-before' }),
         h('div', { class: 'crow-now' }, phone ? h('span', { class: 'lab' }, T('now')) : null, nowPill),
-        h('div', { class: 'crow-cnt' }, countedEl),
-        h('div', { class: 'crow-ctl' }, h('span', { class: 'st-wrap' }, stBtn), input),
+        phone ? h('div', { class: 'crow-cnt' }, countedEl) : h('div', { class: 'crow-cnt' }, countedEl, h('span', { class: 'st-wrap' }, stBtn)),
+        phone ? h('div', { class: 'crow-ctl' }, h('span', { class: 'st-wrap' }, stBtn), input) : h('div', { class: 'crow-ctl' }, input),
         h('div', { class: 'crow-last' }))
       return { el, input, stBtn, nowPill, tag, countedEl }
     }
@@ -126,6 +126,11 @@
         phone ? null : h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('count'), tabindex: '-1', on: { click: () => ctx.toast('demo') } }, ic('cliplist'))),
       h('div', { class: 'ctools2' }, h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('count'), tabindex: '-1', on: { click: () => ctx.toast('demo') } }, ic('list')), h('span', { class: 'grow' }), submit),
       header, pager(ctx, data.products.length), group, list, empty, pager(ctx, data.products.length))
+    if (header && 'ResizeObserver' in window) {
+      const gutter = () => { header.style.paddingInlineEnd = (12 + list.offsetWidth - list.clientWidth) + 'px' }
+      new ResizeObserver(gutter).observe(list)
+      window.setTimeout(gutter, 0)
+    }
 
     const paint = () => {
       const q = st.q.trim().toLowerCase()
@@ -240,7 +245,7 @@
       return h('div', { class: 'ov' }, t)
     }
 
-    const statusText = (s) => (s.status === 'notpaid' ? T('not_paid') : T('completed'))
+    const statusText = (s) => (s.status === 'notpaid' ? T('not_paid') : s.status === 'delivery' ? T('awaiting_delivery') : T('completed'))
     const who = (s) => (s.cust ? ctx.customer(s.cust).name : T('walk_in'))
     const methodOf = (s) => (s.status === 'notpaid' ? '\u2013' : T('m_' + s.method))
     const receiptsView = (r) => {
@@ -310,7 +315,7 @@
         h('div', { class: 'ptiles' }, tile(T('purchases'), String(sales.length)), tile(T('collected_total'), core.usd(collected)), tile(T('store_discount'), core.usd(off)), tile(T('membership_discount'), core.usd(0))),
         sales.length ? h('table', { class: 'rt rt-wide cd-sales' },
           h('thead', null, h('tr', null, [['rpt_receipt', 0], ['rpt_date', 0], ['branch', 0], ['rpt_status', 0], ['c_total', 1]].map(([k, e]) => h('th', { scope: 'col', class: e ? 'end' : '' }, T(k))))),
-          h('tbody', null, sales.map((s) => h('tr', { data: { receipt: s.receipt }, class: s.own ? 'own' : '' }, h('td', { class: 'mono' }, s.receipt), h('td', null, core.fmtDate(s.ymd) + ' ' + s.time.slice(0, 5)), h('td', null, T('shop')), h('td', null, h('span', { class: s.status === 'notpaid' ? 'st-pill warn' : 'st-pill ok' }, s.status === 'notpaid' ? T('not_paid') : T('completed'))), h('td', { class: 'end' }, core.usd(s.total)))))) : h('p', { class: 'empty' }, T('no_purchases')))
+          h('tbody', null, sales.map((s) => h('tr', { data: { receipt: s.receipt }, class: s.own ? 'own' : '' }, h('td', { class: 'mono' }, s.receipt), h('td', null, core.fmtDate(s.ymd) + ' ' + s.time.slice(0, 5)), h('td', null, T('shop')), h('td', null, h('span', { class: s.status === 'notpaid' ? 'st-pill warn' : 'st-pill ok' }, s.status === 'notpaid' ? T('not_paid') : s.status === 'delivery' ? T('awaiting_delivery') : T('completed'))), h('td', { class: 'end' }, core.usd(s.total)))))) : h('p', { class: 'empty' }, T('no_purchases')))
       ctx.modal({ raw: win(T('purchases') + ' -- ' + c.name, body, null), label: T('purchases'), cls: 'win-back', focus: null })
     }
 

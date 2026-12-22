@@ -37,7 +37,7 @@
       const products = {}
       const people = {}
       r.rows.forEach((s) => {
-        s.lines.forEach(([pid, qty]) => { products[pid] = (products[pid] || 0) + qty * core.priceOf(ctx.data.products, pid) })
+        s.lines.forEach(([pid, qty, off]) => { products[pid] = (products[pid] || 0) + qty * core.priceOf(ctx.data.products, pid) - (off || 0) })
         if (s.cust) people[s.cust] = (people[s.cust] || 0) + s.total
       })
       const recent = ctx.sales().slice().sort((a, b) => (a.ago - b.ago) || (a.time < b.time ? 1 : -1)).slice(0, 4)
@@ -91,7 +91,7 @@
     const { T } = ctx
     const body = h('div', { class: 'slist' })
     const methodOf = (s) => (s.status === 'notpaid' ? '\u2013' : T('m_' + s.method))
-    const statusChip = (s) => h('span', { class: 'chip ' + (s.status === 'notpaid' ? 'warn' : 'ok') }, s.status === 'notpaid' ? T('not_paid') : T('completed'))
+    const statusChip = (s) => h('span', { class: 'chip ' + (s.status === 'notpaid' ? 'warn' : 'ok') }, s.status === 'notpaid' ? T('not_paid') : s.status === 'delivery' ? T('awaiting_delivery') : T('completed'))
     const paint = () => {
       const rows = ctx.sales().filter((s) => s.ago === 0).sort((a, b) => (a.time < b.time ? 1 : -1))
       body.replaceChildren(h('p', { class: 'daterange' }, T('sales') + ' \u00B7 ' + T('today') + ' \u00B7 ' + rows.length),
