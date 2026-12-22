@@ -57,6 +57,7 @@
     receiptd: 'M6 3h12v18l-3-2-3 2-3-2-3 2z M14 9.5c-.4-.8-1.2-1-2-1-1 0-2 .4-2 1.3 0 2 4 1 4 3 0 .9-1 1.4-2 1.4-.9 0-1.6-.4-2-1',
     folderopen: 'M3 8a2 2 0 012-2h4l2 2h7a2 2 0 012 2v1 M3 19l2.5-8h15L18 19z',
     rotate: 'M4 12a8 8 0 0114-5.3 M18 3v4h-4 M20 12a8 8 0 01-14 5.3 M6 21v-4h4',
+    undo: 'M9 14L4 9l5-5 M4 9h10.5a5.5 5.5 0 010 11H11',
     handcoins: 'M3 15h4l3 2h5a2 2 0 000-4h-3 M7 15v5H3 M15 13l5-2 M14 8a3 3 0 106 0 3 3 0 00-6 0',
     barchart: 'M5 20V10 M12 20V4 M19 20v-7',
     truck: 'M3 6h11v10H3z M14 10h4l3 3v3h-7 M7 19a1.5 1.5 0 100-3 1.5 1.5 0 000 3 M17 19a1.5 1.5 0 100-3 1.5 1.5 0 000 3',
@@ -147,8 +148,15 @@
       document.removeEventListener('keydown', key, true)
     }
     const away = (e) => { if (!document.contains(wrap)) { close(); return } if (!wrap.contains(e.target)) close() }
-    const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); e.stopImmediatePropagation(); close(); trigger.focus({ preventScroll: true }) } }
-    const paint = () => { if (box) box.replaceChildren(...[].concat(build(close, paint))) }
+    const key = (e) => { if (!document.contains(wrap)) { close(); return } if (e.key === 'Escape') { e.stopPropagation(); e.stopImmediatePropagation(); close(); trigger.focus({ preventScroll: true }) } }
+    const paint = () => {
+      if (!box) return
+      const a = document.activeElement
+      const act = a && box.contains(a) && a.dataset ? a.dataset.act : null
+      box.replaceChildren(...[].concat(build(close, paint)))
+      const n = act ? box.querySelector('[data-act="' + act + '"]') : null
+      if (n) n.focus({ preventScroll: true })
+    }
     trigger.setAttribute('aria-haspopup', 'true')
     trigger.setAttribute('aria-expanded', 'false')
     trigger.addEventListener('click', () => {

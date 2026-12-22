@@ -258,22 +258,25 @@ built.forEach((s) => {
 if (new Set(built.map((s) => s.receipt)).size !== built.length) sumProblems.push('duplicate receipt numbers')
 core.RANGES.forEach((r) => {
   const rep = core.report(built, r, fixedToday)
-  const fromRows = rep.rows.reduce((t, s) => t + s.total, 0)
+  const fromRows = rep.rows.reduce((t, s) => t + core.saleMoney(s).net, 0)
   const fromSeries = rep.series.reduce((t, s) => t + s.cents, 0)
   const fromMethods = rep.methods.reduce((t, m) => t + m.cents, 0)
   if (rep.revenue !== fromRows) sumProblems.push(r + ' revenue differs from the receipts')
   if (rep.revenue !== fromSeries) sumProblems.push(r + ' revenue differs from the chart')
   if (rep.revenue !== fromMethods) sumProblems.push(r + ' revenue differs from the payment methods')
-  if (rep.collected !== rep.revenue - rep.unpaid) sumProblems.push(r + ' collected is not revenue minus not paid')
-  const paidOnly = rep.rows.reduce((q, s) => q + (s.status === 'notpaid' ? 0 : s.total), 0)
+  const fromCollected = rep.methods.reduce((t, m) => t + m.collected, 0)
+  if (rep.collected !== fromCollected) sumProblems.push(r + ' collected differs from the payment methods')
+  const wantCollected = rep.rows.reduce((q, s) => q + core.saleMoney(s).collected, 0)
+  if (rep.collected !== wantCollected) sumProblems.push(r + ' collected is not the money taken')
+  const paidOnly = rep.rows.reduce((q, s) => q + (s.status === 'notpaid' ? 0 : core.saleMoney(s).net), 0)
   if (rep.revenue - rep.unpaid !== paidOnly) sumProblems.push(r + ' revenue (paid only) is not the sum of the paid receipts')
-  if (rep.net !== rep.totalSales - rep.storeDisc) sumProblems.push(r + ' net sales')
+  if (rep.net !== rep.totalSales - rep.itemDisc - rep.storeDisc - rep.memberDisc + rep.floor) sumProblems.push(r + ' net sales')
   const costs = {}
   products.forEach((p) => { costs[p.id] = Math.round(demoData.extra[p.id].cost * 100) })
   const priced = core.report(built, r, fixedToday, costs)
   const byLine = priced.rows.reduce((t, s) => t + s.lines.reduce((q, l) => q + l[1] * costs[l[0]], 0), 0)
   if (priced.cogs !== byLine || priced.cogs <= 0) sumProblems.push(r + ' cost of goods sold')
-  if (priced.profit !== priced.revenue - priced.cogs) sumProblems.push(r + ' total profit is not revenue minus cost of goods sold')
+  if (priced.profit !== priced.revenue - priced.cogs + priced.deliv) sumProblems.push(r + ' total profit is not revenue minus cost of goods sold')
   products.forEach((p) => { if (!(demoData.extra[p.id].cost > 0 && demoData.extra[p.id].cost < p.price)) sumProblems.push('cost of ' + p.id + ' must be below its price') })
   const want = demoData.check[r]
   if (!want) sumProblems.push('check block lacks ' + r)
@@ -813,7 +816,12 @@ check('privacy page: at most 150 words, no hedge words, a date, in both language
 
 {
   const run = require('node:child_process').spawnSync(process.execPath, [path.join(__dirname, 'demo-core.test.cjs'), path.join(SITE, 'demo-core.js')], { encoding: 'utf8' })
-  check('demo behaviour: discount limits, riel conversion, report item discounts, year buckets', run.status === 0 ? [] : (run.stdout || '').split('\n').filter((l) => l.startsWith('FAIL')))
+  const out = String(run.stdout || '')
+  const problems = out.split('\n').filter((l) => l.startsWith('FAIL'))
+  if (run.error) problems.push('could not run: ' + run.error.message)
+  if (run.status !== 0) problems.push('exit code ' + run.status + (run.stderr ? ' ' + String(run.stderr).trim().split('\n')[0] : ''))
+  if (!out.includes('demo core checks passed')) problems.push('final line "demo core checks passed" missing')
+  check('demo behaviour: report totals, split payments, membership, delivery fee, line price, discount limits', problems)
 }
 if (failed) {
   console.log(failed + ' check group(s) failed')

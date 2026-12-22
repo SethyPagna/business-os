@@ -1,7 +1,7 @@
 'use strict'
 
 ;(function (root) {
-  const { h, ic, art, seg, reduced } = root.BOSUI
+  const { h, ic, art, seg, reduced, popover } = root.BOSUI
   const core = root.BOSCore
   const screens = root.BOSScreens
 
@@ -16,7 +16,8 @@
   const EXTRA = ['dashboard', 'products', 'sales']
   const AREA_OF = { receiptsettings: 'receipts' }
   const PHONE_TITLE = { receiptsettings: 'receipt_settings', till: 'pos', receipts: 'pos', count: 'inventory', reports: 'reports', customers: 'customers', dashboard: 'dashboard', products: 'products', sales: 'sales' }
-  const DEFAULT_SHOW = { name: true, address: true, phone: true, email: false, tax: true, number: true, date: true, cashier: true, payment: true, rate: true, cname: true, cphone: true, caddress: true, membership: true, subtotal: true, discount: true, tkhr: true }
+  const DEFAULT_SHOW = { name: true, address: true, phone: true, email: false, tax: true, number: true, date: true, cashier: true, payment: true, rate: true, cname: true, cphone: true, caddress: true, membership: true, dl_contact: true, dl_dname: true, dl_dphone: true, dl_addr: true, dl_fee: true, it_sku: false, it_qty: true, it_price: true, it_khr: false, it_disc: true, it_sep: true, subtotal: true, discount: true, tt_dkhr: false, tt_mem: true, tt_mkhr: false, tt_points: true, tt_tax: true, tt_deliv: true, tt_dvkhr: false, tkhr: true, tt_paid: true, tt_change: true }
+  const defaultTpl = () => ({ order: ['header', 'order_info', 'customer', 'delivery', 'items', 'subtotal', 'discount', 'tax', 'delivery_fee', 'total', 'payment', 'change', 'footer'], compact: false, abaName: '', abaNumber: '', abaImg: '', note: 'none', font: 'monospace', size: 12, contrast: 'normal', align: 'center', hsep: '=', fsep: '-', isep: '-', header: '', footer: '', dfooter: '', dvPos: 'totals', discPos: 'before_tax', qr: { on: false, portal: true, url: '', label: '', social: false, links: [] }, dark: false, paper: '80', margins: { top: '0', bottom: '0', left: '0', right: '0' } })
   const hereItem = (screen) => (screen === 'reports' ? 'sales' : screen === 'receipts' ? 'till' : screen)
   const PIN_QUERY = '(min-width: 1100px) and (min-height: 640px)'
   const STRETCH = [0.9, 0.6, 0.6, 0.6, 0.6]
@@ -44,7 +45,7 @@
     device: chosenDevice() || (window.matchMedia('(min-width: 1100px)').matches ? 'computer' : 'phone'),
     hints: false,
     till: { cart: [], customer: null, discount: { type: 'usd', value: '' }, phoneTab: 'products', search: '', custQ: '', custShow: true, loyalty: true, pays: [{ method: 'cash', usd: null, khr: '' }], chg: { usd: '', khr: '' } },
-    receipt: { id: null, lang: 'en', show: Object.assign({}, DEFAULT_SHOW) },
+    receipt: { id: null, lang: 'en', show: Object.assign({}, DEFAULT_SHOW), tpl: defaultTpl() },
     rsOpen: {},
     count: { tab: 'all', entries: {}, waiting: {}, q: '', pop: null },
     reports: { range: 'today', view: 'overview' },
@@ -277,8 +278,7 @@
     state.sales.push(sale)
     const cu = st.customer ? customerById(st.customer) : null
     if (cu) {
-      const earned = st.loyalty && status !== 'notpaid' ? t.total / 100 * core.POINTS_PER_USD : 0
-      cu.points = Math.max(0, Math.round((cu.points - (st.units || 0) * 100 + earned) * 100) / 100)
+      cu.points = core.pointsAfterSale(cu.points, st.units || 0, t.total, st.loyalty && status !== 'notpaid')
     }
     st.units = 0
     st.cart = []
@@ -295,6 +295,7 @@
   const record = () => {
     const st = state.till
     if (!st.cart.length) { toast('add_first'); return }
+    if (st.cart.some((l) => l.qty > stockOf(l.pid))) { toast('not_enough_stock'); return }
     const t = core.cartTotals(st.cart, st.discount, data.products)
     const covers = core.tenderOf(st.pays, t.total).covers
     const card = (act, label, desc, ok, why, run) => h('button', { type: 'button', class: 'rec-card', disabled: !ok, data: { act }, on: { click: run } },
@@ -321,6 +322,12 @@
     customers: customersAll, customer: customerById, sales: allSales
   })
 
+  const goPage = (label, area, close) => {
+    if (close) close()
+    if (!area) toast('msg_page', T(label))
+    else if (area !== hereItem(state.screen)) { go(area); settleStage() }
+  }
+
   const sidebar = (ctx) => {
     const other = () => { const b = document.querySelector('.bar [data-lang-toggle]'); if (b) b.click() }
     return h('nav', { class: 'app-side', 'aria-label': T('menu') },
@@ -329,12 +336,12 @@
         h('span', { class: 'grow' }),
         h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('bell'), tabindex: '-1', on: { click: () => toast('demo') } }, ic('bell')),
         h('button', { type: 'button', class: 'ibtn flat globe', 'aria-label': T('language'), on: { click: other } }, ic('globe'), h('b', null, lang() === 'km' ? 'KM' : 'EN'))),
-      h('ul', { class: 'side-list' }, NAV.map(([label, icon, area]) => h('li', null, h('button', { type: 'button', class: 'side-item', 'aria-current': area && area === hereItem(state.screen) ? 'page' : null, data: { go: area }, on: { click: () => { if (!area) toast('demo'); else if (area !== hereItem(state.screen)) { go(area); settleStage() } } } }, ic(icon), h('span', null, T(label)))))),
+      h('ul', { class: 'side-list' }, NAV.map(([label, icon, area]) => h('li', null, h('button', { type: 'button', class: 'side-item', 'aria-current': area && area === hereItem(state.screen) ? 'page' : null, data: { go: area }, on: { click: () => goPage(label, area) } }, ic(icon), h('span', null, T(label)))))),
       h('button', { type: 'button', class: 'side-user', 'aria-label': T('admin'), on: { click: () => toast('account_menu') } }, h('span', { class: 'avatar sm' }, 'D'), h('span', { class: 'grow' }, h('strong', null, data.cashier), h('small', null, T('admin'))), ic('chevU')))
   }
 
   const phoneHeader = () => h('header', { class: 'ph-top' },
-    h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('back'), on: { click: () => toast('demo') } }, ic('chevL')),
+    popover(h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('back'), data: { act: 'ph-pages' } }, ic('chevL')), (close) => [h('ul', { class: 'side-list' }, NAV.map(([label, icon, area]) => h('li', null, h('button', { type: 'button', class: 'side-item', 'aria-current': area && area === hereItem(state.screen) ? 'page' : null, data: { go: area }, on: { click: () => goPage(label, area, close) } }, ic(icon), h('span', null, T(label))))))], 'ph-pages'),
     h('strong', { class: 'ph-title' }, T(PHONE_TITLE[state.screen])),
     h('span', { class: 'grow' }),
     h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('bell'), tabindex: '-1', on: { click: () => toast('demo') } }, ic('bell')),
@@ -411,8 +418,14 @@
 
   const changed = () => {
     if (!current) return
+    const a = document.activeElement
+    const act = a && a !== document.body && a.dataset && el.screen.contains(a) ? a.dataset.act : null
     current.refresh()
     afterPaint()
+    if (act && (!document.activeElement || document.activeElement === document.body)) {
+      const n = el.screen.querySelector('[data-act="' + act + '"]') || (act.indexOf('order-close-') === 0 ? el.screen.querySelector('.order-chip[aria-pressed="true"]') : null)
+      if (n && !n.disabled) n.focus({ preventScroll: true })
+    }
   }
 
   const afterPaint = () => {

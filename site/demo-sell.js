@@ -160,6 +160,7 @@
         const l = lineNow()
         if (!l) return
         const raw = (field === 'usd' ? usdIn : khrIn).value.trim().replace(',', '.')
+        if (!raw) { showPrice(); return }
         if (!/^(\d+\.?\d*|\.\d+)$/.test(raw)) { ctx.toast('money_precision_unavailable'); showPrice(); return }
         const cents = field === 'usd' ? Math.ceil(Number(raw) * 100 - 1e-9) : Math.ceil(Number(raw) * 100 / core.RATE - 1e-9)
         if (l.ld && l.ld.type === 'usd' && l.ld.value && core.toCents(l.ld.value) > cents) { ctx.toast('sale_discount_exceeds_price', p.name); showPrice(); return }
@@ -172,15 +173,19 @@
         if (!l) return
         const cur = l.ld || { type: 'usd', value: '' }
         const next = Object.assign({}, cur, patch)
-        if (patch.value !== undefined && next.type === 'pct' && Number(next.value) > 100) next.value = '100'
+        if (next.type === 'pct' && Number(next.value) > 100) next.value = '100'
+        if (core.lineDiscBad(unit(), next)) {
+          ctx.toast('sale_discount_exceeds_price', p.name)
+          ldIn.value = cur.value
+          return
+        }
         l.ld = next
-        if (core.lineDiscBad(unit(), next)) ctx.toast('sale_discount_exceeds_price', p.name)
         ctx.changed()
       }
       const ldClear = h('button', { type: 'button', class: 'link-grey', hidden: true, data: { act: 'ld-clear-' + pid }, on: { click: () => { const l = lineNow(); if (l) { l.ld = null; ctx.changed() } } } }, T('clear'))
       const ldSave = h('small', { class: 'line-save' })
       const ldErr = h('p', { class: 'err disc-err', role: 'alert', hidden: true }, T('sale_discount_exceeds_price'))
-      const ldBtn = (type, label) => h('button', { type: 'button', 'aria-pressed': 'false', data: { act: 'ld-' + type + '-' + pid }, on: { click: () => setLd({ type }) } }, label)
+      const ldBtn = (type, label) => h('button', { type: 'button', 'aria-pressed': 'false', data: { act: 'ld-' + type + '-' + pid }, on: { click: () => { const l = lineNow(); setLd({ type, value: l && l.ld && l.ld.type === type ? l.ld.value : '' }) } } }, label)
       const ldSeg = h('div', { class: 'seg2', role: 'group', 'aria-label': T('discount') }, ldBtn('pct', '%'), ldBtn('usd', '$'))
       const ldIn = h('input', { class: 'mb-in', type: 'text', inputmode: 'decimal', placeholder: '0.00', 'aria-label': T('discount') + ': ' + p.name, data: { act: 'ldisc-' + pid }, on: { blur: () => { const l = lineNow(); ldIn.value = l && l.ld ? l.ld.value : '' }, input: (e) => { const v = e.target.value.replace(',', '.').replace(/[^\d.]/g, ''); setLd({ value: v }) } } })
       const ldPre = h('i', null, '$')
@@ -262,7 +267,7 @@
       const c = st.customer ? ctx.customer(st.customer) : null
       custHead.replaceChildren(h('strong', null, T('customer')), ' ', c ? h('span', { class: 'cust-pick' }, c.name) : h('span', { class: 'opt-note' }, '(' + T('optional') + ')'), h('span', { class: 'grow' }), showBtn,
         ...(c ? [h('button', { type: 'button', class: 'ibtn flat sm', 'aria-label': T('edit_customer'), data: { act: 'cust-edit' }, on: { click: () => customerDialog(ctx, c, () => ctx.changed()) } }, ic('pencil'))] : []),
-        h('button', { type: 'button', class: 'link-blue', data: { act: 'cust-new' }, on: { click: () => customerDialog(ctx, null, (n) => { st.customer = n.id; st.custQ = ''; ctx.changed() }) } }, T('add_new')))
+        h('button', { type: 'button', class: 'link-blue', data: { act: 'cust-new' }, on: { click: () => customerDialog(ctx, null, (n) => { st.customer = n.id; st.custQ = ''; ctx.changed(); const e = document.querySelector('.stage [data-act="cust-edit"]'); if (e) e.focus({ preventScroll: true }) }) } }, T('add_new')))
       showBtn.textContent = st.custShow ? T('hide') : T('show')
       custForm.hidden = !st.custShow
       if (document.activeElement !== custIn) custIn.value = c ? c.name : st.custQ
@@ -293,10 +298,7 @@
       memBox.replaceChildren()
       if (!c) { st.units = 0; st.discount.mem = 0 }
       if (c) {
-        const gross = core.cartTotals(st.cart, { type: 'pct', value: '' }, data.products).gross
-        const room = gross - core.discountCents(gross, st.discount)
-        const cap = Math.min(Math.floor(c.points / 100), Math.ceil(room / 100))
-        st.units = Math.max(0, Math.min(st.units || 0, cap))
+        st.units = core.redeemUnits(c.points, st.units)
         st.discount.mem = st.units * 100
       }
       if (!c) {
@@ -315,17 +317,14 @@
       loySw.setAttribute('aria-checked', String(!!st.loyalty))
     }
 
-    const discInput = h('input', { class: 'mb-in', type: 'text', inputmode: 'decimal', placeholder: '0.00', 'aria-label': T('discount'), value: st.discount.value, data: { act: 'disc-input' }, on: { input: (e) => { clampPct(e.target); st.discount.src = 'usd'; st.discount.raw = e.target.value; ctx.changed() } } })
-    const clampPct = (inp) => {
-      if (st.discount.type === 'pct' && Number(inp.value.replace(',', '.')) > 100) inp.value = '100'
-      return inp.value
-    }
+    const discInput = h('input', { class: 'mb-in', type: 'text', inputmode: 'decimal', placeholder: '0.00', 'aria-label': T('discount'), value: st.discount.value, data: { act: 'disc-input' }, on: { input: (e) => { if (st.discount.type === 'pct') st.discount.pct = e.target.value; else { st.discount.src = 'usd'; st.discount.raw = e.target.value } ctx.changed() } } })
     const discPre = h('i', null)
     const discKhr = h('input', { class: 'mb-in', type: 'text', inputmode: 'numeric', placeholder: '0', 'aria-label': T('discount') + ' \u17DB', data: { act: 'disc-khr' }, on: { input: (e) => { e.target.value = e.target.value.replace(/\D/g, ''); st.discount.src = 'khr'; st.discount.raw = e.target.value; ctx.changed() } } })
     const rawUsd = () => {
       const d = st.discount
+      if (d.type === 'pct') return d.pct == null ? '' : d.pct
       if (d.src === 'khr') return core.khrToUsd(d.raw)
-      return d.raw == null ? d.value : d.raw
+      return d.raw == null ? '' : d.raw
     }
     const discKhrBox = h('label', { class: 'mbox' }, discKhr, h('i', { class: 'sfx' }, '\u17DB'))
     const discErr = h('p', { class: 'err disc-err', role: 'alert', hidden: true }, T('disc_too_big'))
@@ -342,11 +341,7 @@
       h('button', { type: 'button', 'aria-pressed': 'false', data: { act: 'disc-pct', hint: 'h_discount' }, on: { click: () => setDiscType('pct') } }, '%'),
       h('button', { type: 'button', 'aria-pressed': 'true', data: { act: 'disc-usd' }, on: { click: () => setDiscType('usd') } }, '$'))
     const setDiscType = (v) => {
-      const d = st.discount
-      const keep = d.src === 'khr' && v === 'pct' ? '' : rawUsd()
-      d.type = v
-      d.src = 'usd'
-      d.raw = keep
+      st.discount.type = v
       ctx.changed()
     }
     const discRow = h('div', { class: 'disc-row2' }, discSeg, h('label', { class: 'mbox grow' }, discPre, discInput), discKhrBox)
@@ -586,9 +581,11 @@
           const s = view.sel
           head.textContent = dayOf(s) + ' \u00B7 ' + s.code
           bodyEl.replaceChildren(
-            h('button', { type: 'button', class: 'btn-line', data: { act: 'shift-back' }, on: { click: () => { view.sel = null; paintShift() } } }, ic('chevL'), ' ', T('back')),
+            h('button', { type: 'button', class: 'btn-line', data: { act: 'shift-back' }, on: { click: () => { view.last = view.sel.code; view.sel = null; paintShift() } } }, ic('chevL'), ' ', T('back')),
             card(s, true),
             h('section', null, h('strong', null, T('shift_amendments')), h('p', { class: 'sh-none' }, T('shift_no_amendments'))))
+          const back = bodyEl.querySelector('[data-act="shift-back"]')
+          if (back && document.contains(bodyEl)) back.focus({ preventScroll: true })
           return
         }
         head.textContent = T('shift_history')
@@ -603,6 +600,11 @@
           list.replaceChildren(...(hits.length ? hits.map((s) => h('button', { type: 'button', class: 'sh-row', data: { act: 'shift-' + s.code }, on: { click: () => { view.sel = s; paintShift() } } }, card(s, false))) : [h('p', { class: 'sh-none' }, T('shift_history_empty'))]))
         }
         paintRows()
+        if (view.last) {
+          const row = bodyEl.querySelector('[data-act="shift-' + view.last + '"]')
+          view.last = null
+          if (row && document.contains(bodyEl)) row.focus({ preventScroll: true })
+        }
       }
       const box = win(ctx, T('shift_history'), bodyEl, null)
       paintShift()
@@ -668,7 +670,7 @@
       discPre.textContent = st.discount.type === 'usd' ? '$' : '%'
       discKhrBox.hidden = st.discount.type !== 'usd'
       discNote.hidden = st.discount.type !== 'pct'
-      if (document.activeElement !== discInput) discInput.value = st.discount.src === 'khr' ? (st.discount.value ? String(Math.round(Number(st.discount.value) * 100) / 100) : '') : rawNow
+      if (document.activeElement !== discInput) discInput.value = st.discount.type === 'usd' && st.discount.src === 'khr' ? (st.discount.value ? String(Math.round(Number(st.discount.value) * 100) / 100) : '') : rawNow
       if (document.activeElement !== discKhr) discKhr.value = st.discount.src === 'khr' ? (st.discount.raw || '') : (st.discount.type === 'usd' && st.discount.value ? String(Math.round(Number(st.discount.value) * core.RATE)) : '')
       const n = st.cart.reduce((s, l) => s + l.qty, 0)
       badge.textContent = String(n)
@@ -683,10 +685,6 @@
   }
 
   let listSeq = 0
-  const STUB_ON = { dl_contact: 1, dl_dname: 1, dl_dphone: 1, dl_addr: 1, dl_fee: 1, it_qty: 1, it_price: 1, it_disc: 1, it_sep: 1, tt_mem: 1, tt_points: 1, tt_tax: 1, tt_deliv: 1, tt_paid: 1, tt_change: 1 }
-  const isOn = (show, key) => (Object.prototype.hasOwnProperty.call(show, key) ? !!show[key] : !!STUB_ON[key])
-  const isLive = (key) => Object.prototype.hasOwnProperty.call(DEFAULT_LIVE, key)
-  const DEFAULT_LIVE = { subtotal: 1, discount: 1, tkhr: 1 }
   const FIELDS = [
     ['g_header', [['name', 'f_business_name', 'd_business_name'], ['address', 'f_address', 'd_address'], ['phone', 'f_phone', 'd_phone'], ['email', 'f_email', 'd_email'], ['tax', 'f_tax_id', 'd_tax_id']]],
     ['g_order', [['number', 'f_receipt_number', 'd_receipt_number'], ['date', 'show_date', 'd_date'], ['cashier', 'show_cashier', 'd_cashier'], ['payment', 'f_payment_method', 'd_payment_method'], ['rate', 'show_rate', 'd_rate']]],
@@ -696,9 +694,41 @@
     ['g_totals', [['subtotal', 'l_tt_subtotal', 'x_tt_subtotal'], ['discount', 'show_discount', 'x_tt_discount'], ['tt_dkhr', 'l_tt_dkhr', 'x_tt_dkhr'], ['tt_mem', 'l_tt_mem', 'x_tt_mem'], ['tt_mkhr', 'l_tt_mkhr', 'x_tt_mkhr'], ['tt_points', 'l_tt_points', 'x_tt_points'], ['tt_tax', 'l_tt_tax', 'x_tt_tax'], ['tt_deliv', 'l_tt_deliv', 'x_tt_deliv'], ['tt_dvkhr', 'l_tt_dvkhr', 'x_tt_dvkhr'], ['tkhr', 'l_tt_tkhr', 'x_tt_tkhr'], ['tt_paid', 'l_tt_paid', 'x_tt_paid'], ['tt_change', 'l_tt_change', 'x_tt_change']]]
   ]
 
-  const paper = (ctx, sale) => {
+  const sampleSale = (ctx) => {
+    const { core: c, data } = ctx
+    const lines = [[data.products[0].id, 2, 50], [data.products[1].id, 1, 0]]
+    const day = c.shopDay(Date.now())
+    const tot = c.saleTotals({ lines, disc: { type: 'usd', value: '0.50', mem: 25 }, fee: 200 }, data.products)
+    const paid = tot.total + 500
+    return {
+      id: 'sample', ago: 0, ymd: day.today, time: '10:00:00', receipt: c.stamp(day.today, '10:00:00'), cust: null, lines,
+      method: 'cash', methods: ['cash'], pay: { usd: paid, khr: 0 }, chg: { usd: 500, khr: 0 }, status: 'completed',
+      gross: tot.gross, off: tot.off, mem: tot.mem, fee: tot.fee, total: tot.total, units: 0, own: false,
+      x: {
+        cust: { name: 'Sample Customer', phone: '+855 12 345 678', address: 'Phnom Penh, Cambodia', member: 'MB-00001' },
+        dv: { name: 'Delivery Contact', phone: '+855 17 000 001', addr: '123 Preview Street' },
+        ptsRed: 120
+      }
+    }
+  }
+
+  const qrArt = (seed) => {
+    const cells = []
+    for (let i = 0; i < 81; i += 1) {
+      const r = Math.floor(i / 9)
+      const k = i % 9
+      const corner = (r < 3 && k < 3) || (r < 3 && k > 5) || (r > 5 && k < 3)
+      cells.push(h('i', { class: corner || ((i * 7 + seed * 5 + r * k) % 3 === 0) ? 'on' : null }))
+    }
+    return h('div', { class: 'rp-qrart', 'aria-hidden': 'true' }, cells)
+  }
+
+  const paper = (ctx, sale, opt) => {
     const { S, T, core: c, data } = ctx
-    const { lang, show } = S.receipt
+    const rc = S.receipt
+    const { lang, show } = rc
+    const tpl = rc.tpl
+    const X = sale.x || {}
     const L = (k) => {
       const en = ctx.raw(k, 'en')
       const km = ctx.raw(k, 'km')
@@ -706,63 +736,170 @@
     }
     const row = (label, value, cls) => h('div', { class: 'rp-row ' + (cls || '') }, h('span', { class: 'rp-l' }, label), h('span', { class: 'rp-v' }, value))
     const rule = (ch) => h('div', { class: 'rp-rule rp-' + ch, 'aria-hidden': 'true' })
-    const cust = sale.cust ? ctx.customer(sale.cust) : null
+    const sepLine = (ch) => h('div', { class: 'rp-eq ' + ((ch || '-').slice(0, 1) === '=' ? 'e' : (ch || '-').slice(0, 1) === '-' ? 'd' : 'o'), 'aria-hidden': 'true' })
+    const khrLine = (cents) => h('div', { class: 'rp-row rp-khr' }, h('span', null), h('span', { class: 'rp-v' }, c.riel(cents)))
+    const cust = X.cust || (sale.cust ? ctx.customer(sale.cust) : null)
+    const dvc = X.dv || (sale.dv && sale.dv.rider ? { name: sale.dv.rider, phone: ((data.riders || []).find((r) => r.name === sale.dv.rider) || {}).phone || '', addr: '' } : null)
     const date = c.fmtDate(sale.ymd) + ' ' + sale.time.slice(0, 5)
     const t = { gross: sale.gross, off: sale.off - (sale.mem || 0), mem: sale.mem || 0, total: sale.total }
     const pd = sale.pay || { usd: sale.total, khr: 0 }
     const paidCents = pd.usd + Math.round(pd.khr * 100 / c.RATE)
     const methodText = (sale.methods || [sale.method]).map((m) => L('m_' + m)).join(' + ')
     const moneyOf = (usdC, khr) => (usdC > 0 ? h('span', null, c.usd(usdC), usdC > 0 && khr > 0 ? h('small', null, ' ' + c.group(khr) + '\u17DB') : null) : c.group(khr) + '\u17DB')
+    const ptsRed = sale.units ? sale.units * 100 : (X.ptsRed || 0)
+    const cols = ['name']
+    if (show.it_qty) cols.push('qty')
+    if (show.it_price) cols.push('price')
+    cols.push('total')
+    const grid = (el) => { el.style.gridTemplateColumns = '1fr' + cols.slice(1).map((k) => (k === 'qty' ? ' 34px' : k === 'price' ? ' 54px' : ' 58px')).join(''); return el }
+    const sec = {}
+    sec.header = () => {
+      const out = []
+      const head = []
+      if (tpl.header) head.push(h('div', { class: 'rp-name' }, tpl.header))
+      if (show.name) head.push(h('div', { class: 'rp-name' }, data.shop.name))
+      if (show.address) head.push(h('div', null, data.shop.address))
+      if (show.phone) head.push(h('div', null, data.shop.phone))
+      if (show.email) head.push(h('div', null, data.shop.email))
+      if (show.tax) head.push(h('div', null, L('rc_taxid') + ': ' + data.shop.tax))
+      if (head.length) { const hd = h('div', { class: 'rp-head0' }, head); hd.style.textAlign = tpl.align; out.push(hd) }
+      out.push(sepLine(tpl.hsep))
+      return out
+    }
+    sec.order_info = () => {
+      const out = []
+      if (show.number) out.push(row(L('rc_no') + ':', sale.receipt))
+      if (show.date) out.push(row(L('rc_date') + ':', date))
+      if (show.cashier || show.rate) {
+        const rate = show.rate ? h('small', null, '1 USD = ' + c.group(c.RATE) + '\u17DB') : null
+        out.push(row(show.cashier ? L('rc_cashier') + ':' : '', show.cashier ? h('span', null, data.cashier, rate ? ' \u00B7 ' : '', rate) : rate))
+      }
+      return out
+    }
+    sec.customer = () => {
+      if (!(show.cname || (cust && (show.cphone || show.caddress || show.membership)))) return []
+      const out = [rule('dash')]
+      if (show.cname) out.push(row(L('rc_customer') + ':', cust ? cust.name : ctx.raw('walk_in', lang === 'km' ? 'km' : 'en')))
+      if (show.cphone && cust) out.push(row(L('rc_phone') + ':', cust.phone))
+      if (show.caddress && cust && cust.address) out.push(row(L('rc_address') + ':', cust.address))
+      if (show.membership && cust && (cust.member || cust.member === '')) out.push(row(L('f_membership') + ':', h('span', { class: 'mono' }, cust.member)))
+      return out
+    }
+    sec.delivery = () => {
+      if (!dvc || !show.dl_contact) return []
+      const rows = []
+      if (show.dl_dname && dvc.name) rows.push(row(L('rc_driver'), dvc.name))
+      if (show.dl_dphone && dvc.phone) rows.push(row(L('rc_phone') + ':', dvc.phone))
+      if (show.dl_addr && dvc.addr) rows.push(row(L('rc_address') + ':', dvc.addr))
+      return rows.length ? [rule('dash')].concat(rows) : []
+    }
+    sec.items = () => {
+      const out = [rule('dash')]
+      const head = h('div', { class: 'rp-head' }, h('span', null, L('rc_items') + ' (' + sale.lines.length + ')'))
+      if (show.it_qty) head.append(h('span', null, ctx.raw('rc_qty', lang === 'en' ? 'en' : 'km')))
+      if (show.it_price) head.append(h('span', null, ctx.raw('rc_price', lang === 'en' ? 'en' : 'km')))
+      head.append(h('span', null, ctx.raw('rc_total', lang === 'en' ? 'en' : 'km')))
+      out.push(grid(head), rule('dash'))
+      sale.lines.forEach((l, i) => {
+        const p = data.products.find((x) => x.id === l[0])
+        const pr = c.saleUnit(l, data.products)
+        const net = pr * l[1] - (l[2] || 0)
+        if (i > 0 && show.it_sep) out.push(rule('sep'))
+        const line = h('div', { class: 'rp-item' }, h('span', null, (i + 1) + '. ' + p.name))
+        if (show.it_qty) line.append(h('span', null, String(l[1])))
+        if (show.it_price) line.append(h('span', null, c.usd(pr)))
+        line.append(h('span', null, c.usd(net)))
+        out.push(grid(line))
+        if (show.it_sku) out.push(h('div', { class: 'rp-subline' }, data.extra[l[0]].sku))
+        if (show.it_disc && l[2]) out.push(row(L('rc_itemdisc'), '\u2212' + c.usd(l[2]), 'rp-subline'))
+        if (show.it_khr) out.push(khrLine(net))
+      })
+      return out
+    }
+    sec.subtotal = () => (show.subtotal ? [row(L('rc_subtotal') + ':', c.usd(t.gross), 'rp-sub')] : [])
+    sec.discount = () => {
+      const out = []
+      if (t.off && show.discount) { out.push(row(L('rc_discount') + ':', '\u2212' + c.usd(t.off))); if (show.tt_dkhr) out.push(khrLine(t.off)) }
+      if (t.mem && show.tt_mem) { out.push(row(L('rc_memdisc'), '\u2212' + c.usd(t.mem), 'rp-mem')); if (show.tt_mkhr) out.push(khrLine(t.mem)) }
+      if (ptsRed && show.tt_points) out.push(row(L('rc_ptsred'), String(ptsRed)))
+      return out
+    }
+    sec.tax = () => (sale.tax && show.tt_tax ? [row(L('rc_taxline'), c.usd(sale.tax))] : [])
+    sec.delivery_fee = () => {
+      if (!sale.fee || !show.tt_deliv || !show.dl_fee) return []
+      const out = [row(L('rc_delivery') + ':', '+' + c.usd(sale.fee))]
+      if (show.tt_dvkhr) out.push(khrLine(sale.fee))
+      return out
+    }
+    sec.total = () => [rule('thick'), h('div', { class: 'rp-total' }, h('span', null, L('rc_total')), h('span', null, h('strong', null, c.usd(t.total)), show.tkhr ? h('small', null, c.riel(t.total)) : null)), rule('thick')]
+    sec.payment = () => {
+      const out = []
+      if (show.tt_paid && (pd.usd > 0 || pd.khr > 0) && !(sale.status === 'notpaid' && paidCents <= 0)) out.push(row(L('rc_paid') + (show.payment ? ': ' + methodText : ':'), moneyOf(pd.usd, pd.khr), 'rp-sub'))
+      if (sale.status === 'notpaid') out.push(row(paidCents > 0 ? L('rc_balance') : L('rc_notpaid'), c.usd(Math.max(0, t.total - paidCents)), 'rp-sub'))
+      return out
+    }
+    sec.change = () => {
+      const cg = sale.chg
+      return show.tt_change && cg && (cg.usd > 0 || cg.khr > 0) ? [row(L('rc_change'), moneyOf(cg.usd, cg.khr), 'rp-sub')] : []
+    }
+    sec.footer = () => {
+      const out = [sepLine(tpl.fsep)]
+      const msg = tpl.footer || tpl.dfooter
+      if (msg) out.push(h('p', null, msg))
+      else {
+        if (lang !== 'en') out.push(h('p', { lang: 'km' }, ctx.raw('rc_thanks', 'km')))
+        if (lang !== 'km') out.push(h('p', { lang: 'en' }, ctx.raw('rc_thanks', 'en')))
+      }
+      const q = tpl.qr
+      if (q.on) {
+        if (q.portal && q.url) out.push(h('div', { class: 'rp-qr' }, qrArt(1), h('small', null, q.label || ctx.raw('rc_qr_scan_shop',lang === 'km' ? 'km' : 'en'))))
+        if (q.social) q.links.filter((k) => k.url).forEach((k, i) => out.push(h('div', { class: 'rp-qr' }, qrArt(i + 2), h('small', null, k.label || k.url))))
+      }
+      out.push(sepLine(tpl.fsep))
+      return out
+    }
     const kids = []
-    const head = []
-    if (show.name) head.push(h('div', { class: 'rp-name' }, data.shop.name))
-    if (show.address) head.push(h('div', null, data.shop.address))
-    if (show.phone) head.push(h('div', null, data.shop.phone))
-    if (show.email) head.push(h('div', null, data.shop.email))
-    if (show.tax) head.push(h('div', null, L('rc_taxid') + ': ' + data.shop.tax))
-    if (head.length) kids.push(h('div', { class: 'rp-head0' }, head))
-    kids.push(h('div', { class: 'rp-eq', 'aria-hidden': 'true' }, '============================'))
-    if (show.number) kids.push(row(L('rc_no') + ':', sale.receipt))
-    if (show.date) kids.push(row(L('rc_date') + ':', date))
-    if (show.cashier || show.rate) {
-      const rate = show.rate ? h('small', null, '1 USD = ' + c.group(c.RATE) + '\u17DB') : null
-      kids.push(row(show.cashier ? L('rc_cashier') + ':' : '', show.cashier ? h('span', null, data.cashier, rate ? ' \u00B7 ' : '', rate) : rate))
-    }
-    kids.push(rule('dash'))
-    if (show.cname || (cust && (show.cphone || show.membership))) {
-      if (show.cname) kids.push(row(L('rc_customer') + ':', cust ? cust.name : ctx.raw('walk_in', lang === 'km' ? 'km' : 'en')))
-      if (show.cphone && cust) kids.push(row(L('rc_phone') + ':', cust.phone))
-      if (show.membership && cust) kids.push(row(L('f_membership') + ':', h('span', { class: 'mono' }, cust.member)))
-      kids.push(rule('dash'))
-    }
-    kids.push(h('div', { class: 'rp-head' }, h('span', null, L('rc_items') + ' (' + sale.lines.length + ')'), h('span', null, ctx.raw('rc_qty', lang === 'en' ? 'en' : 'km')), h('span', null, ctx.raw('rc_price', lang === 'en' ? 'en' : 'km')), h('span', null, ctx.raw('rc_total', lang === 'en' ? 'en' : 'km'))), rule('dash'))
-    sale.lines.forEach((l, i) => {
-      const p = data.products.find((x) => x.id === l[0])
-      const pr = c.saleUnit(l, data.products)
-      if (i > 0) kids.push(rule('sep'))
-      kids.push(h('div', { class: 'rp-item' }, h('span', null, (i + 1) + '. ' + p.name), h('span', null, String(l[1])), h('span', null, c.usd(pr)), h('span', null, c.usd(pr * l[1] - (l[2] || 0)))))
+    const order = tpl.dvPos === 'after_items' ? tpl.order.filter((k) => k !== 'delivery_fee').reduce((a, k) => a.concat(k === 'items' ? ['items', 'delivery_fee'] : [k]), []) : tpl.order
+    order.forEach((key) => {
+      if (key.indexOf('divider') === 0) kids.push(rule('dash'))
+      else if (sec[key]) kids.push(...sec[key]())
     })
-    if (show.subtotal) kids.push(row(L('rc_subtotal') + ':', c.usd(t.gross), 'rp-sub'))
-    if (t.off && show.discount) kids.push(row(L('rc_discount') + ':', '\u2212' + c.usd(t.off)))
-    if (t.mem && isOn(show, 'tt_mem')) kids.push(row(L('rc_memdisc'), '\u2212' + c.usd(t.mem), 'rp-mem'))
-    if (sale.units && isOn(show, 'tt_points')) kids.push(row(L('rc_ptsred'), String(sale.units * 100)))
-    kids.push(rule('thick'), h('div', { class: 'rp-total' }, h('span', null, L('rc_total')), h('span', null, h('strong', null, c.usd(t.total)), show.tkhr ? h('small', null, c.riel(t.total)) : null)), rule('thick'))
-    if (isOn(show, 'tt_paid') && (pd.usd > 0 || pd.khr > 0) && !(sale.status === 'notpaid' && paidCents <= 0)) kids.push(row(L('rc_paid') + (show.payment ? ': ' + methodText : ':'), moneyOf(pd.usd, pd.khr), 'rp-sub'))
-    if (sale.fee && isOn(show, 'tt_deliv')) kids.push(row(L('rc_delivery') + ':', '+' + c.usd(sale.fee)))
-    if (sale.status === 'notpaid') kids.push(row(paidCents > 0 ? L('rc_balance') : L('rc_notpaid'), c.usd(Math.max(0, t.total - paidCents)), 'rp-sub'))
-    const cg = sale.chg
-    if (isOn(show, 'tt_change') && cg && (cg.usd > 0 || cg.khr > 0)) kids.push(row(L('rc_change'), moneyOf(cg.usd, cg.khr), 'rp-sub'))
-    kids.push(h('div', { class: 'rp-foot' }, h('div', { 'aria-hidden': 'true' }, '----------------------------'),
-      lang !== 'en' ? h('p', { lang: 'km' }, ctx.raw('rc_thanks', 'km')) : null,
-      lang !== 'km' ? h('p', { lang: 'en' }, ctx.raw('rc_thanks', 'en')) : null,
-      h('div', { 'aria-hidden': 'true' }, '----------------------------')))
-    return h('div', { class: 'rp-paper', 'data-rl': lang, 'aria-label': T('receipt') }, kids)
+    const el = h('div', { class: 'rp-paper' + (tpl.contrast === 'maximum' ? ' rp-max' : '') + (tpl.dark ? ' rp-bold' : ''), 'data-rl': lang, 'aria-label': T('receipt') }, kids)
+    if (lang === 'en') el.style.fontFamily = tpl.font === 'sans' ? 'var(--font)' : tpl.font === 'serif' ? 'Georgia, "Times New Roman", serif' : ''
+    el.style.fontSize = tpl.size + 'px'
+    if (tpl.paper === '58') el.style.width = 'min(100%, 240px)'
+    return el
+  }
+
+  const compactPaper = (ctx, sale) => {
+    const { S, T, core: c, data } = ctx
+    const rc = S.receipt
+    const { lang } = rc
+    const tpl = rc.tpl
+    const X = sale.x || {}
+    const L = (k) => {
+      const en = ctx.raw(k, 'en')
+      const km = ctx.raw(k, 'km')
+      return lang === 'en' ? en : lang === 'km' ? km : km + ' / ' + en
+    }
+    const row = (label, value, cls) => h('div', { class: 'rp-row ' + (cls || '') }, h('span', { class: 'rp-l' }, label), h('span', { class: 'rp-v' }, value))
+    const cust = X.cust || (sale.cust ? ctx.customer(sale.cust) : null)
+    const kids = [h('div', { class: 'rp-head0' }, h('div', { class: 'rp-name' }, data.shop.name), h('div', null, data.shop.phone)), h('div', { class: 'rp-rule rp-dash', 'aria-hidden': 'true' }),
+      row(L('rc_date') + ':', c.fmtDate(sale.ymd) + ' ' + sale.time.slice(0, 5))]
+    if (cust && cust.phone) kids.push(row(L('rc_phone') + ':', cust.phone))
+    if (cust && cust.address) kids.push(row(L('rc_address') + ':', cust.address))
+    kids.push(h('div', { class: 'rp-rule rp-thick', 'aria-hidden': 'true' }), h('div', { class: 'rp-total' }, h('span', null, L('rc_total')), h('span', null, h('strong', null, c.usd(sale.total)), h('small', null, c.riel(sale.total)))), h('div', { class: 'rp-rule rp-thick', 'aria-hidden': 'true' }))
+    const tail = []
+    if (tpl.abaName || tpl.abaNumber) { tail.push(h('div', { class: 'rp-name' }, tpl.abaName || 'ABA')); if (tpl.abaNumber) tail.push(h('div', null, tpl.abaNumber)) }
+    if (tpl.note === 'received_payment') tail.push(h('div', { class: 'rp-name' }, L('rc_received')))
+    if (tail.length) kids.push(h('div', { class: 'rp-head0' }, tail))
+    return h('div', { class: 'rp-paper rp-compact', 'data-rl': lang, 'aria-label': T('receipt') }, kids)
   }
 
   let cleanPrev = null
   let pdfPending = false
-  const printReceipt = (ctx, stage) => {
-    const src = stage.querySelector('.rp-paper')
+  const printReceipt = (ctx, stage, srcEl) => {
+    const src = srcEl || stage.querySelector('.rp-paper')
     if (!src || !stage.isConnected || typeof window.print !== 'function') { ctx.toast('print_unavailable'); return }
     if (pdfPending) return
     if (cleanPrev) cleanPrev()
@@ -786,17 +923,17 @@
     cleanPrev = clean
     window.addEventListener('afterprint', clean)
     timer = window.setTimeout(clean, 20000)
-    try { window.print() } catch (e) { clean(); ctx.toast('print_unavailable'); return }
     document.addEventListener('pointerdown', clean, true)
     document.addEventListener('keydown', clean, true)
+    try { window.print() } catch (e) { clean(); ctx.toast('print_unavailable') }
   }
-  const pdfReceipt = (ctx, stage) => {
+  const pdfReceipt = (ctx, stage, srcs) => {
     if (pdfPending) return
     pdfPending = true
     ctx.toast('pdf_hint')
     window.setTimeout(() => {
       pdfPending = false
-      if (stage.isConnected) printReceipt(ctx, stage)
+      if (stage.isConnected) (srcs || [null]).forEach((s) => printReceipt(ctx, stage, s))
     }, 700)
   }
 
@@ -815,16 +952,18 @@
         const sm = n.children[1].querySelector('small')
         if (sm) out.push({ k: 'r', a: '', b: txt(sm) })
       } else if (cl.contains('rp-foot')) Array.from(n.children).forEach((d) => out.push(d.tagName === 'P' ? { k: 'c', a: txt(d) } : { k: 'rule', a: '-' }))
+      else if (n.tagName === 'P') out.push({ k: 'c', a: txt(n) })
+      else if (cl.contains('rp-qr')) out.push({ k: 'c', a: '[QR] ' + txt(n) })
     })
     return out
   }
 
-  const saveReceiptImage = (ctx, stage, id) => {
+  const saveReceiptImage = (ctx, stage, id, srcEl) => {
     const ready = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()
-    ready.then(() => drawReceiptImage(ctx, stage, id), () => drawReceiptImage(ctx, stage, id))
+    ready.then(() => drawReceiptImage(ctx, stage, id, srcEl), () => drawReceiptImage(ctx, stage, id, srcEl))
   }
-  const drawReceiptImage = (ctx, stage, id) => {
-    const src = stage.querySelector('.rp-paper')
+  const drawReceiptImage = (ctx, stage, id, srcEl) => {
+    const src = srcEl || stage.querySelector('.rp-paper')
     const canvas = document.createElement('canvas')
     const g = canvas.getContext ? canvas.getContext('2d') : null
     if (!src || !g || !canvas.toBlob) { ctx.toast('image_failed'); return }
@@ -875,13 +1014,29 @@
     const stage = h('div', { class: 'rc-stage' })
     const langBtns = [['en', 'english', 'rc-en'], ['km', 'khmer', 'rc-km'], ['both', 'both', 'rc-both']].map(([v, k, act]) => h('button', { type: 'button', 'aria-pressed': 'false', 'aria-label': T(k), data: { act, hint: v === 'en' ? 'h_rclang' : null }, on: { click: () => { rc.lang = v; ctx.changed() } } }, ctx.phone ? SHORT[v] : T(k)))
     const iconBtn = (act, icon, label, primary, run) => h('button', { type: 'button', class: primary ? 'rc-ib primary' : 'rc-ib', 'aria-label': label, data: { act }, on: { click: run } }, ic(icon), ctx.phone ? null : h('span', null, label))
+    const tplNow = rc.tpl
+    const widthMm = tplNow.paper === '58' ? 58 : tplNow.paper === '72' ? 72 : tplNow.paper === 'a4' ? 210 : tplNow.paper === 'letter' ? 216 : 80
+    const fullPaper = () => stage.querySelector('.rp-paper')
+    const compactOf = () => compactPaper(ctx, currentSale(ctx))
+    const srcsFor = (f) => (f === 'compact' ? [compactOf()] : f === 'all' ? [fullPaper(), compactOf()] : [fullPaper()])
+    const doPrint = (f) => srcsFor(f).forEach((x) => printReceipt(ctx, stage, x))
+    const doPdf = (f) => pdfReceipt(ctx, stage, srcsFor(f))
+    const doImg = (f) => srcsFor(f).forEach((x) => saveReceiptImage(ctx, stage, rc.id + (x.classList.contains('rp-compact') ? '-80x50' : ''), x))
+    const menu = (act, icon, label, primary, items) => popover(h('button', { type: 'button', class: primary ? 'rc-ib primary' : 'rc-ib', 'aria-label': label, data: { act } }, ic(icon), ctx.phone ? null : h('span', null, label), ctx.phone ? null : ic('chevD')), (close) => items.map(([v, text, run]) => h('button', { type: 'button', class: 'popm-opt', data: { act: act + '-' + v }, on: { click: () => { close(); run() } } }, text)), 'rc-menu')
     const bar = h('div', { class: 'rc-tool' },
       h('button', { type: 'button', class: 'rc-ib', 'aria-label': T('back'), data: { act: 'rc-back' }, on: { click: () => ctx.go('till').then(() => { const t = document.querySelector('.stage .tile'); if (t) t.focus({ preventScroll: true }) }) } }, ic('arrowL'), ctx.phone ? null : h('span', null, T('back'))),
       h('div', { class: 'rc-langs' }, langBtns),
+      h('button', { type: 'button', class: 'rc-ib rc-return', 'aria-label': T('rc_return'), data: { act: 'rc-return' }, on: { click: () => ctx.toast('msg_return') } }, ic('undo'), ctx.phone ? null : h('span', null, T('rc_return'))),
       h('span', { class: 'grow' }),
-      iconBtn('rc-print', 'print', T('print'), true, () => printReceipt(ctx, stage)),
-      iconBtn('rc-pdf', 'pdf', T('pdf'), false, () => pdfReceipt(ctx, stage)),
-      iconBtn('rc-img', 'imgdown', T('receipt_image'), false, () => saveReceiptImage(ctx, stage, rc.id)))
+      ...(rc.tpl.compact ? [
+        menu('rc-print', 'print', T('print'), true, [['all', T('rc_all'), () => doPrint('all')], ['compact', '80 \u00D7 50 mm', () => doPrint('compact')], ['full', T('rc_print_default') + ' \u00B7 ' + widthMm + ' mm', () => doPrint('full')]]),
+        menu('rc-pdf', 'pdf', T('pdf'), false, [['full', widthMm + ' mm', () => doPdf('full')], ['compact', '80 \u00D7 50 mm', () => doPdf('compact')], ['all', T('rc_all'), () => doPdf('all')]]),
+        menu('rc-img', 'imgdown', T('receipt_image'), false, [['full', widthMm + ' mm', () => doImg('full')], ['compact', '80 \u00D7 50 mm', () => doImg('compact')], ['all', T('rc_all'), () => doImg('all')]])
+      ] : [
+        iconBtn('rc-print', 'print', T('print'), true, () => doPrint('full')),
+        iconBtn('rc-pdf', 'pdf', T('pdf'), false, () => doPdf('full')),
+        iconBtn('rc-img', 'imgdown', T('receipt_image'), false, () => doImg('full'))
+      ]))
     const box = h('div', { class: ctx.phone ? 'rc-box rc-ph' : 'rc-box' }, bar, h('div', { class: 'rc-scroll' }, stage, h('p', { class: 'rc-note' }, ic('pdf'), T('pdf_note'))))
     const paint = () => {
       langBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(['en', 'km', 'both'][i] === rc.lang)))
@@ -894,37 +1049,153 @@
     return { refresh: () => { base.refresh(); paint() }, bump: base.bump }
   }
 
+  const ORDER_ITEMS = [
+    ['header', 'rc_receipt_section_header', 'rc_fo_desc_header'], ['order_info', 'rc_receipt_section_order', 'rc_fo_desc_order_info'],
+    ['customer', 'rc_receipt_section_customer', 'rc_fo_desc_customer'], ['delivery', 'rc_receipt_delivery', 'rc_fo_desc_delivery'],
+    ['items', 'rc_receipt_section_items', 'rc_fo_desc_items'], ['subtotal', 'subtotal', 'rc_fo_desc_subtotal'],
+    ['discount', 'discount', 'rc_fo_desc_discount'], ['tax', 'rc_tax', 'rc_fo_desc_tax'],
+    ['delivery_fee', 'rc_delivery_fees', 'rc_fo_desc_delivery_fee'], ['total', 'total', 'rc_fo_desc_total'],
+    ['payment', 'rc_amount_paid', 'rc_fo_desc_payment'], ['change', 'rc_change_word', 'rc_fo_desc_change'],
+    ['footer', 'rc_receipt_section_footer', 'rc_fo_desc_footer']
+  ]
+
   const receiptsettings = (ctx, host) => {
     const { S, T } = ctx
     const rc = S.receipt
+    const tpl = rc.tpl
     const open = S.rsOpen
-    const q = { v: '' }
+    const q = { v: '', order: '' }
     const preview = h('div', { class: 'rs-preview' })
-    const groups = h('div', { class: 'rs-groups' })
-    const tabs = [['receipt_fields', 'list'], ['rs_order', 'list'], ['rs_delivery', 'truck'], ['rs_style', 'palette'], ['rs_language', 'globe'], ['rs_footer', 'type'], ['rs_qr', 'qr'], ['print', 'print']]
-    const tabBar = h('div', { class: 'rs-tabs', role: 'group' }, tabs.map(([k, icon], i) => h('button', { type: 'button', 'aria-pressed': String(i === 0), tabindex: i ? '-1' : null, on: { click: () => { if (i) ctx.toast('demo') } } }, ic(icon), T(k))))
-    const saveBtn = h('button', { type: 'button', class: 'btn-blue rs-save', on: { click: () => ctx.toast('demo') } }, ic('save'), ' ', T('save'))
-    const search = h('input', { class: 'inp', type: 'text', placeholder: T('search_fields'), 'aria-label': T('search_fields'), data: { act: 'rs-search' }, on: { input: (e) => { q.v = e.target.value.trim().toLowerCase(); paintGroups() } } })
-    const paintGroups = () => {
-      groups.replaceChildren(...FIELDS.map(([gk, fields], gi) => {
+    const body = h('div', { class: 'rs-body' })
+    const paintPreview = () => {
+      preview.replaceChildren(paper(ctx, sampleSale(ctx)))
+    }
+    const swBtn = (act, label, desc, on, set) => h('button', { type: 'button', role: 'switch', class: 'sw2', 'aria-checked': String(!!on), data: { act }, on: { click: () => { set(!on); ctx.changed() } } },
+      h('span', { class: 'sw-track', 'aria-hidden': 'true' }, h('i')), h('span', { class: 'sw-text' }, h('b', null, label), desc ? h('small', null, desc) : null))
+    const cards = (act, options, current, set, cls) => h('div', { class: 'rs-cards ' + (cls || '') }, options.map(([v, label, desc]) => h('button', { type: 'button', class: 'rs-card', 'aria-pressed': String(current === v), data: { act: act + '-' + v }, on: { click: () => { set(v); ctx.changed() } } }, h('b', null, label), desc ? h('small', null, desc) : null)))
+    const group = (title, ...kids) => h('section', { class: 'rs-group' }, h('div', { class: 'rs-ghead' }, h('strong', null, title)), h('div', { class: 'rs-list' }, kids))
+    const textIn = (act, label, value, set, extra) => h('label', { class: 'rs-fld' }, h('span', null, label), h('input', Object.assign({ class: 'inp', type: 'text', autocomplete: 'off', value, data: { act }, on: { input: (e) => { set(e.target.value); paintPreview() } } }, extra || {})))
+    const note = (tone, text) => h('p', { class: 'rs-note rs-' + tone }, text)
+
+    const paintFields = () => {
+      const search = h('input', { class: 'inp', type: 'text', placeholder: T('search_fields'), 'aria-label': T('search_fields'), value: q.v, data: { act: 'rs-search' }, on: { input: (e) => { q.v = e.target.value.trim().toLowerCase(); list.replaceChildren(...build()); } } })
+      const list = h('div', { class: 'rs-groups' })
+      const build = () => FIELDS.map(([gk, fields], gi) => {
         const shown = fields.filter(([key, lk, dk]) => !q.v || (T(lk) + ' ' + T(dk)).toLowerCase().includes(q.v))
         if (!shown.length) return null
         const isOpen = open[gk] !== false
         return h('section', { class: 'rs-group' },
-          h('div', { class: 'rs-ghead' }, h('strong', null, T(gk)), h('button', { type: 'button', class: 'link-grey', 'aria-expanded': String(isOpen), data: { act: 'rs-fold-' + gi }, on: { click: () => { open[gk] = !isOpen; paintGroups() } } }, (isOpen ? T('hide') : T('show')) + ' ' + fields.length + ' ' + T('fields_plural'))),
-          isOpen ? h('div', { class: 'rs-list' }, shown.map(([key, lk, dk]) => h('button', { type: 'button', role: 'switch', class: 'sw2', 'aria-checked': String(isLive(key) || rc.show[key] !== undefined ? !!rc.show[key] : !!STUB_ON[key]), data: { act: 'sw-' + key }, on: { click: () => { if (!isLive(key) && rc.show[key] === undefined) { ctx.toast('demo'); return } rc.show[key] = !rc.show[key]; ctx.changed() } } }, h('span', { class: 'sw-track', 'aria-hidden': 'true' }, h('i')), h('span', { class: 'sw-text' }, h('b', null, T(lk)), h('small', null, T(dk)))))) : null)
-      }))
+          h('div', { class: 'rs-ghead' }, h('strong', null, T(gk)), h('button', { type: 'button', class: 'link-grey', 'aria-expanded': String(isOpen), data: { act: 'rs-fold-' + gi }, on: { click: () => { open[gk] = !isOpen; list.replaceChildren(...build()) } } }, (isOpen ? T('hide') : T('show')) + ' ' + fields.length + ' ' + T('fields_plural'))),
+          isOpen ? h('div', { class: 'rs-list' }, shown.map(([key, lk, dk]) => swBtn('sw-' + key, T(lk), T(dk), rc.show[key], (v) => { rc.show[key] = v }))) : null)
+      })
+      list.replaceChildren(...build())
+      return [search, list]
     }
+
+    const paintOrder = () => {
+      const label = (key) => { const it = ORDER_ITEMS.find((x) => x[0] === key); return it ? [T(it[1]), T(it[2])] : [T('rc_receipt_divider_label'), T('rc_fo_desc_divider')] }
+      const move = (i, d) => { const o = tpl.order; const j = i + d; if (j < 0 || j >= o.length) return; const x = o[i]; o[i] = o[j]; o[j] = x; ctx.changed() }
+      const addDivider = (at) => { tpl.divSeq = (tpl.divSeq || 0) + 1; tpl.order.splice(at, 0, 'divider_' + tpl.divSeq); ctx.changed() }
+      const search = h('input', { class: 'inp', type: 'text', placeholder: T('rc_receipt_search_sections_placeholder'), 'aria-label': T('rc_receipt_search_sections_placeholder'), value: q.order, data: { act: 'ro-search' }, on: { input: (e) => { q.order = e.target.value.trim().toLowerCase(); list.replaceChildren(...rows()) } } })
+      const rows = () => tpl.order.map((key, i) => {
+        const [lab, desc] = label(key)
+        if (q.order && !(lab + ' ' + desc).toLowerCase().includes(q.order)) return null
+        const isDiv = key.indexOf('divider') === 0
+        const ib = (act, icon, aria, run, dis) => h('button', { type: 'button', class: 'ibtn flat sm', 'aria-label': aria, title: aria, disabled: dis || null, data: { act: act + '-' + i }, on: { click: run } }, ic(icon))
+        return h('div', { class: 'ro-row' + (isDiv ? ' div' : '') }, h('span', { class: 'ro-txt' }, h('b', null, lab), h('small', null, desc)),
+          ib('ro-up', 'chevU', T('rc_moveUp'), () => move(i, -1), i === 0), ib('ro-down', 'chevD', T('rc_moveDown'), () => move(i, 1), i === tpl.order.length - 1),
+          ib('ro-add', 'plus', T('rc_insert_divider_below'), () => addDivider(i + 1)),
+          isDiv ? ib('ro-del', 'x', T('rc_remove_divider'), () => { tpl.order.splice(i, 1); ctx.changed() }) : null)
+      })
+      const list = h('div', { class: 'ro-list' }, rows())
+      return [group(T('rc_receipt_section_order_title'), h('p', { class: 'rs-hint' }, T('rc_receipt_order_drag_hint')), h('div', { class: 'rs-fld-row' }, search, h('button', { type: 'button', class: 'btn-line', data: { act: 'ro-adddiv' }, on: { click: () => addDivider(tpl.order.length) } }, ic('plus'), ' ', T('rc_receipt_add_divider'))), list)]
+    }
+
+    const paintDelivery = () => [
+      group(T('rc_delivery_on_receipt'), note('orange', T('rc_receipt_delivery')),
+        swBtn('rd-contact', T('rc_show_delivery_contact'), T('rc_rfd_delivery_show_contact'), rc.show.dl_contact, (v) => { rc.show.dl_contact = v }),
+        swBtn('rd-name', T('rc_show_delivery_driver_name'), T('rc_rfd_delivery_driver_name'), rc.show.dl_dname, (v) => { rc.show.dl_dname = v }),
+        swBtn('rd-phone', T('rc_show_delivery_driver_phone'), T('rc_rfd_delivery_driver_phone'), rc.show.dl_dphone, (v) => { rc.show.dl_dphone = v }),
+        swBtn('rd-addr', T('rc_show_delivery_address'), T('rc_rfd_delivery_show_address'), rc.show.dl_addr, (v) => { rc.show.dl_addr = v }),
+        swBtn('rd-fee', T('rc_show_delivery_fee'), T('rc_rfd_delivery_show_fee'), rc.show.dl_fee, (v) => { rc.show.dl_fee = v })),
+      group(T('rc_delivery_fee_position'), cards('rd-pos', [['totals', T('rc_totals_section'), T('rc_delivery_fee_position_totals_desc')], ['after_items', T('rc_delivery_fee_position_after'), T('rc_delivery_fee_position_after_desc')]], tpl.dvPos, (v) => { tpl.dvPos = v }, 'one')),
+      group(T('rc_discount_settings'), swBtn('rd-disc', T('rc_show_discount_receipt'), T('rc_rfd_show_discount'), rc.show.discount, (v) => { rc.show.discount = v }),
+        h('p', { class: 'rs-sub' }, T('rc_discount_position')),
+        cards('rd-dpos', [['before_tax', T('rc_discount_before_tax'), T('rc_discount_before_tax_desc')], ['after_subtotal', T('rc_discount_after_subtotal'), T('rc_discount_after_subtotal_desc')]], tpl.discPos, (v) => { tpl.discPos = v }, 'one'))
+    ]
+
+    const paintStyle = () => {
+      const size = h('input', { type: 'range', min: '9', max: '16', value: String(tpl.size), 'aria-label': T('rc_font_size_label'), data: { act: 'rst-size' }, on: { input: (e) => { tpl.size = Number(e.target.value); sizeLab.textContent = T('rc_font_size_label') + ': ' + tpl.size + 'px'; paintPreview() } } })
+      const sizeLab = h('div', { class: 'rs-sub' }, T('rc_font_size_label') + ': ' + tpl.size + 'px')
+      const sepIn = (act, label, key) => h('label', { class: 'rs-fld sm' }, h('span', null, label), h('input', { class: 'inp', type: 'text', maxlength: '1', value: tpl[key], data: { act }, on: { input: (e) => { tpl[key] = e.target.value.slice(0, 1) || '-'; paintPreview() } } }))
+      return [
+        group(T('rc_receipt_font'), h('div', { class: 'rs-sub' }, T('rc_font_family_label')), cards('rst-font', [['monospace', T('rc_font_monospace')], ['sans', T('rc_font_sans')], ['serif', T('rc_font_serif')]], tpl.font, (v) => { tpl.font = v }, 'three'),
+          sizeLab, size, h('div', { class: 'rs-sub' }, T('rc_receipt_text_contrast')), cards('rst-contrast', [['normal', T('rc_receipt_text_contrast_normal')], ['maximum', T('rc_receipt_text_contrast_maximum')]], tpl.contrast, (v) => { tpl.contrast = v }, 'two'), h('p', { class: 'rs-hint' }, T('rc_receipt_text_contrast_desc'))),
+        group(T('rc_header_alignment'), cards('rst-align', [['left', T('rc_align_left')], ['center', T('rc_align_center')], ['right', T('rc_align_right')]], tpl.align, (v) => { tpl.align = v }, 'three')),
+        group(T('rc_separator_chars'), h('div', { class: 'rs-fld-row' }, sepIn('rst-hsep', T('rc_header_separator'), 'hsep'), sepIn('rst-fsep', T('rc_footer_separator'), 'fsep'), sepIn('rst-isep', T('rc_separator'), 'isep')))
+      ]
+    }
+
+    const paintLang = () => [group(T('rc_receipt_language_title'), note('blue', T('rc_receipt_language_desc')),
+      cards('rl', [['en', T('english'), T('rc_receipt_language_en_desc')], ['km', T('khmer'), T('rc_receipt_language_km_desc')], ['both', T('both'), T('rc_receipt_language_both_desc')]], rc.lang, (v) => { rc.lang = v }, 'three'))]
+
+    const area = (act, value, set, rows) => h('textarea', { class: 'inp', rows: String(rows), value, data: { act }, on: { input: (e) => { set(e.target.value); paintPreview() } } })
+    const paintFooter = () => [
+      group(T('rc_footer_message_title'), h('label', { class: 'rs-fld' }, h('span', null, T('rc_custom_footer_text')), area('rf-custom', tpl.footer, (v) => { tpl.footer = v }, 3))),
+      group(T('rc_footer_message'), h('p', { class: 'rs-hint' }, T('rc_default_footer_hint')), area('rf-default', tpl.dfooter, (v) => { tpl.dfooter = v }, 2)),
+      group(T('rc_custom_header_text'), textIn('rf-header', T('rc_custom_header_text'), tpl.header, (v) => { tpl.header = v }, { placeholder: T('rc_custom_header_placeholder') }))
+    ]
+
+    const paintQr = () => {
+      const qr = tpl.qr
+      const out = [group(T('rc_receipt_qr_codes_title'), note('blue', T('rc_receipt_qr_codes_desc')), swBtn('rq-on', T('rc_show_qr_codes'), T('rc_rfd_show_qr_codes'), qr.on, (v) => { qr.on = v }))]
+      if (qr.on) {
+        out.push(group(T('rc_receipt_qr_portal_title'), swBtn('rq-portal', T('rc_show_qr_portal'), T('rc_rfd_show_qr_portal'), qr.portal, (v) => { qr.portal = v }),
+          qr.portal ? textIn('rq-url', T('rc_qr_portal_url_label'), qr.url, (v) => { qr.url = v }) : null,
+          qr.portal ? textIn('rq-label', T('rc_qr_portal_label_label'), qr.label, (v) => { qr.label = v }, { placeholder: T('rc_qr_scan_shop') }) : null,
+          qr.portal ? note('amber', T('rc_qr_public_url_safety_note')) : null))
+        out.push(group(T('rc_receipt_qr_social_title'), swBtn('rq-social', T('rc_show_qr_social'), T('rc_rfd_show_qr_social'), qr.social, (v) => { qr.social = v }),
+          qr.social ? (qr.links.length ? qr.links.map((k, i) => h('div', { class: 'rs-fld-row' }, textIn('rq-slabel-' + i, T('rc_qr_social_label_placeholder'), k.label, (v) => { k.label = v }), textIn('rq-surl-' + i, T('rc_qr_portal_url_label'), k.url, (v) => { k.url = v }),
+            h('button', { type: 'button', class: 'ibtn flat sm', 'aria-label': T('remove'), data: { act: 'rq-sdel-' + i }, on: { click: () => { qr.links.splice(i, 1); ctx.changed() } } }, ic('x')))) : [h('p', { class: 'rs-hint' }, T('rc_qr_no_social_links'))]) : null,
+          qr.social ? h('button', { type: 'button', class: 'btn-line', data: { act: 'rq-sadd' }, on: { click: () => { qr.links.push({ label: '', url: '' }); ctx.changed() } } }, ic('plus'), ' ', T('rc_qr_add_social_link')) : null))
+      }
+      out.push(group(T('rc_sales_receipt_title'), swBtn('rq-compact', T('rc_sales_receipt_enabled'), T('rc_sales_receipt_enabled_desc'), tpl.compact, (v) => { tpl.compact = v }),
+        tpl.compact ? textIn('rq-aba-name', T('rc_aba_account_name'), tpl.abaName, (v) => { tpl.abaName = v }) : null,
+        tpl.compact ? textIn('rq-aba-no', T('rc_aba_account_number'), tpl.abaNumber, (v) => { tpl.abaNumber = v }) : null,
+        tpl.compact ? textIn('rq-aba-img', T('rc_aba_qr_image'), tpl.abaImg, (v) => { tpl.abaImg = v }) : null,
+        tpl.compact ? h('label', { class: 'rs-fld' }, h('span', null, T('rc_payment_note')), cards('rq-note', [['none', T('rc_none')], ['received_payment', T('rc_received_payment')]], tpl.note, (v) => { tpl.note = v }, 'two')) : null))
+      return out
+    }
+
+    const paintPrint = () => {
+      const mg = (k, label) => h('label', { class: 'rs-fld sm' }, h('span', null, label), h('input', { class: 'inp', type: 'text', inputmode: 'decimal', value: String(tpl.margins[k]), data: { act: 'rp-m-' + k }, on: { input: (e) => { tpl.margins[k] = e.target.value.replace(/[^\d.]/g, '') } } }))
+      return [
+        group(T('rc_print_paper_size'), cards('rp-paper', [['58', T('rc_print_narrow_thermal')], ['80', T('rc_print_standard_thermal')], ['72', T('rc_print_medium_thermal')], ['a4', T('rc_print_standard_office')], ['letter', T('rc_print_us_standard')]], tpl.paper, (v) => { tpl.paper = v }, 'three')),
+        group(T('rc_print_margins'), h('div', { class: 'rs-fld-row' }, mg('top', T('rc_print_top')), mg('bottom', T('rc_print_bottom')), mg('left', T('rc_print_left')), mg('right', T('rc_print_right')))),
+        group(T('rc_print_dark_bold_title'), swBtn('rp-dark', T('rc_print_dark_bold_enabled'), T('rc_print_dark_bold_desc'), tpl.dark, (v) => { tpl.dark = v })),
+        group(T('rc_print_test_title'), h('p', { class: 'rs-hint' }, T('rc_print_test_desc_pdf')), h('button', { type: 'button', class: 'btn-line', data: { act: 'rp-test' }, on: { click: () => printReceipt(ctx, preview, paper(ctx, sampleSale(ctx))) } }, ic('pdf'), ' ', T('rc_open_test_pdf')), h('p', { class: 'rs-hint' }, T('rc_print_auto_save_note')))
+      ]
+    }
+
+    const TABS = [['receipt_fields', 'list', paintFields], ['rs_order', 'list', paintOrder], ['rs_delivery', 'truck', paintDelivery], ['rs_style', 'palette', paintStyle], ['rs_language', 'globe', paintLang], ['rs_footer', 'type', paintFooter], ['rs_qr', 'qr', paintQr], ['print', 'print', paintPrint]]
+    const tabBtns = TABS.map(([k, icon], i) => h('button', { type: 'button', 'aria-pressed': 'false', data: { act: 'rs-tab-' + i }, on: { click: () => { S.rsTab = i; ctx.changed() } } }, ic(icon), T(k)))
+    const tabBar = h('div', { class: 'rs-tabs', role: 'group' }, tabBtns)
+    const saveBtn = h('button', { type: 'button', class: 'btn-blue rs-save', data: { act: 'rs-save' }, on: { click: () => ctx.toast('msg_save_settings') } }, ic('save'), ' ', T('save'))
     const langBtns = [['en', 'english'], ['km', 'khmer'], ['both', 'both']].map(([v, k]) => h('button', { type: 'button', 'aria-pressed': 'false', data: { act: 'rs-lang-' + v }, on: { click: () => { rc.lang = v; ctx.changed() } } }, T(k)))
     const side = h('aside', { class: 'rs-side' }, h('div', { class: 'rs-shead' }, h('strong', null, ic('eye'), ' ', T('receipt_preview')), h('div', { class: 'rs-l3' }, langBtns)), preview)
-    const previewBtn = h('button', { type: 'button', class: 'btn-line rs-pbtn', data: { act: 'rs-preview' }, on: { click: () => ctx.modal({ raw: h('div', { class: 'rc-box' }, h('div', { class: 'rc-tool' }, h('strong', null, T('receipt_preview')), h('span', { class: 'grow' }), h('button', { type: 'button', class: 'rc-ib', 'aria-label': T('close'), on: { click: () => ctx.closeModal() } }, ic('x'))), h('div', { class: 'rc-scroll' }, h('div', { class: 'rc-stage' }, paper(ctx, currentSale(ctx))))), label: T('receipt_preview'), cls: 'rc-back' }) } }, ic('eye'), ' ', T('preview'))
+    const previewBtn = h('button', { type: 'button', class: 'btn-line rs-pbtn', data: { act: 'rs-preview' }, on: { click: () => ctx.modal({ raw: h('div', { class: 'rc-box' }, h('div', { class: 'rc-tool' }, h('strong', null, T('receipt_preview')), h('span', { class: 'grow' }), h('button', { type: 'button', class: 'rc-ib', 'aria-label': T('close'), on: { click: () => ctx.closeModal() } }, ic('x'))), h('div', { class: 'rc-scroll' }, h('div', { class: 'rc-stage' }, paper(ctx, sampleSale(ctx))))), label: T('receipt_preview'), cls: 'rc-back' }) } }, ic('eye'), ' ', T('preview'))
     const rootEl = h('div', { class: 'rs ' + (ctx.phone ? 'rs-phone' : 'rs-desk') },
-      h('div', { class: 'rs-main' }, h('div', { class: 'rs-top' }, tabBar, saveBtn), search, groups, ctx.phone ? previewBtn : null),
+      h('div', { class: 'rs-main' }, h('div', { class: 'rs-top' }, tabBar, saveBtn), body, ctx.phone ? previewBtn : null),
       ctx.phone ? null : side)
     const paint = () => {
-      langBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(['en', 'km', 'both'][i] === rc.lang)))
-      paintGroups()
-      preview.replaceChildren(paper(ctx, currentSale(ctx)))
+      const i = S.rsTab || 0
+      tabBtns.forEach((b, n) => { b.setAttribute('aria-pressed', String(n === i)); b.tabIndex = n === i ? 0 : -1 })
+      langBtns.forEach((b, n) => b.setAttribute('aria-pressed', String(['en', 'km', 'both'][n] === rc.lang)))
+      const active = document.activeElement
+      const keep = active && body.contains(active) && active.dataset ? active.dataset.act : null
+      body.replaceChildren(...[].concat(TABS[i][2]()).filter(Boolean))
+      if (keep) { const again = body.querySelector('[data-act="' + keep + '"]'); if (again) again.focus({ preventScroll: true }) }
+      paintPreview()
     }
     host.append(rootEl)
     paint()
