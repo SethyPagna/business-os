@@ -66,22 +66,44 @@
 </div>
 
 <main id="main">
-  <section class="hero band" id="top" data-guide="g_top" aria-labelledby="h-top">
-    <div class="wrap hero-row">
+  <section class="hero alt" id="top" data-guide="g_top" aria-labelledby="h-top">
+    <div class="wrap hero-grid">
       <div class="hero-text">
-        <h1 id="h-top" data-product-name data-one-row>Business OS</h1>
-        <p class="lead" data-product-tagline>One system for your shop: till, stock, sales and reports.</p>
+        <p class="hero-kicker" data-i18n="hero_kicker">For shops in Cambodia</p>
+        <h1 id="h-top" data-i18n="hero_h">Your whole shop on one screen.</h1>
+        <p class="lead" data-i18n="hero_line">Sell at the counter, keep stock right and see the day's money. In Khmer and English, on a phone or a computer.</p>
+        <div class="hero-actions" data-equal data-one-row>
+          <a class="btn" href="#try" data-i18n="try_demo">Try the demo</a>
+          <a class="btn btn-sec" href="pricing.html" data-i18n="hero_plans">See plans</a>
+        </div>
+        <ul class="hero-ticks">
+          <li><span class="ico" data-icon="check"></span><span data-i18n="tick_lang">Khmer and English</span></li>
+          <li><span class="ico" data-icon="check"></span><span data-i18n="tick_money">Dollars and riel</span></li>
+          <li><span class="ico" data-icon="check"></span><span data-i18n="tick_device">Phone and computer</span></li>
+        </ul>
       </div>
-      <div class="hero-actions" data-equal data-one-row>
-        <a class="btn" href="pricing.html" data-i18n="hero_cta">See plans</a>
-        <a class="btn btn-sec" href="#try" data-i18n="g_try">Try it</a>
-      </div>
+      <div class="hero-visual"><div class="pic" id="hero-pic" role="img" data-i18n-aria="hero_pic"></div></div>
     </div>
   </section>
 
-  <section class="try" id="try" data-guide="g_try" aria-labelledby="h-try">
-    <h2 id="h-try" class="sr-only" data-i18n="g_try">Try it</h2>
+  <section class="section" id="does" data-guide="g_claims" aria-labelledby="h-does">
     <div class="wrap rail-pad">
+      <h2 id="h-does" data-i18n="g_claims" data-one-row>What it does</h2>
+      <ul class="tile-grid does-grid" id="does-list" data-equal>
+        <li class="card does-card"><span class="ico" data-icon="receipt"></span><h3 id="does-sell" data-i18n="does_sell">Sell</h3><p data-i18n="does_sell_line">Tap products, take payment, print the receipt.</p><a class="does-more" href="#try" data-demo-area="till" aria-labelledby="see-sell does-sell"><span id="see-sell" data-i18n="does_see">See it</span></a></li>
+        <li class="card does-card"><span class="ico" data-icon="stock"></span><h3 id="does-stock" data-i18n="does_stock">Stock</h3><p data-i18n="does_stock_line">Stock goes down with each sale. Count it and fix differences.</p><a class="does-more" href="#try" data-demo-area="count" aria-labelledby="see-stock does-stock"><span id="see-stock" data-i18n="does_see">See it</span></a></li>
+        <li class="card does-card"><span class="ico" data-icon="sales"></span><h3 id="does-money" data-i18n="does_money">Money</h3><p data-i18n="does_money_line">See sales, expenses and estimated profit for any day.</p><a class="does-more" href="#try" data-demo-area="reports" aria-labelledby="see-money does-money"><span id="see-money" data-i18n="does_see">See it</span></a></li>
+        <li class="card does-card"><span class="ico" data-icon="contacts"></span><h3 id="does-cust" data-i18n="does_cust">Customers</h3><p data-i18n="does_cust_line">Keep each customer, what they bought and what they owe.</p><a class="does-more" href="#try" data-demo-area="customers" aria-labelledby="see-cust does-cust"><span id="see-cust" data-i18n="does_see">See it</span></a></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="try alt" id="try" data-guide="g_try" aria-labelledby="h-try">
+    <div class="wrap rail-pad">
+      <div class="try-head">
+        <h2 id="h-try" data-i18n="g_try" data-one-row>Try it</h2>
+        <p class="muted section-line" data-i18n="try_line">A sample shop. Press anything. Nothing is saved.</p>
+      </div>
       <div id="demo"></div>
     </div>
   </section>
@@ -94,7 +116,7 @@
     </div>
   </section>
 
-  <section class="section alt reveal" id="safety" data-guide="h_safe" aria-labelledby="h-safe">
+  <section class="section reveal" id="safety" data-guide="h_safe" aria-labelledby="h-safe">
     <div class="wrap rail-pad">
       <h2 id="h-safe" data-i18n="h_safe" data-one-row>Safety</h2>
       <ul class="tile-grid safety" id="safety-list" data-equal></ul>
@@ -102,7 +124,7 @@
     </div>
   </section>
 
-  <section class="section reveal" id="plans" data-guide="h_plans" aria-labelledby="h-plans">
+  <section class="section alt reveal" id="plans" data-guide="h_plans" aria-labelledby="h-plans">
     <div class="wrap rail-pad">
       <h2 id="h-plans" data-i18n="h_plans" data-one-row>Plans</h2>
       <ul class="tile-grid plan-tiles" id="plan-row" data-equal></ul>

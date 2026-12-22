@@ -279,7 +279,7 @@
   })
 
   const sidebar = (ctx) => {
-    const other = () => { const b = document.querySelector('.langs button[aria-pressed="false"]'); if (b) b.click() }
+    const other = () => { const b = document.querySelector('.bar [data-lang-toggle]'); if (b) b.click() }
     return h('nav', { class: 'app-side', 'aria-label': T('menu') },
       h('div', { class: 'side-top' },
         h('span', { class: 'avatar' }, 'BU'),
@@ -296,7 +296,7 @@
     h('span', { class: 'grow' }),
     h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('bell'), tabindex: '-1', on: { click: () => toast('demo') } }, ic('bell')),
     h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('dark'), tabindex: '-1', on: { click: () => toast('demo') } }, ic('moon')),
-    h('button', { type: 'button', class: 'ibtn flat globe', 'aria-label': T('language'), on: { click: () => { const b = document.querySelector('.langs button[aria-pressed="false"]'); if (b) b.click() } } }, ic('globe'), h('b', null, lang() === 'km' ? 'KM' : 'EN')),
+    h('button', { type: 'button', class: 'ibtn flat globe', 'aria-label': T('language'), on: { click: () => { const b = document.querySelector('.bar [data-lang-toggle]'); if (b) b.click() } } }, ic('globe'), h('b', null, lang() === 'km' ? 'KM' : 'EN')),
     h('span', { class: 'avatar sm' }, 'D'))
 
   const fit = () => {
@@ -712,6 +712,55 @@
       try { window.history.replaceState(null, '', '#' + sec.id) } catch (err) { /* sandboxed frame: the jump still worked */ }
     })
     window.addEventListener('resize', () => { if (pinned()) lastIdx = idxAt(window.scrollY) })
+    const pictures = []
+    const PIC_W = 680
+    const PIC_H = 430
+    const drawPicture = (box) => {
+      const keep = state.screen
+      state.screen = 'till'
+      const one = (device, width, height, scale) => {
+        const ps = JSON.parse(JSON.stringify(state))
+        ps.device = device
+        ps.till.cart = data.products.slice(0, 2).map((p, i) => ({ pid: p.id, qty: i === 0 ? 2 : 1 }))
+        ps.till.phoneTab = 'cart'
+        const phone = device === 'phone'
+        const ctx = Object.assign(makeCtx(), { S: ps, phone, lang: lang(), toast: () => {}, go: () => {}, changed: () => {}, record: () => {}, modal: () => {}, closeModal: () => {}, fly: () => {} })
+        const app = h('div', { class: 'app ' + (phone ? 'app-phone' : 'app-desk'), lang: lang() })
+        const body = h('div', { class: phone ? 'ph-body' : 'app-main' })
+        if (phone) app.append(phoneHeader(), body)
+        else app.append(sidebar(ctx), body)
+        const holder = h('div', { class: 'holder' }, app)
+        holder.style.width = width + 'px'
+        holder.style.height = height + 'px'
+        holder.style.transform = 'scale(' + scale + ')'
+        holder.style.transformOrigin = '0 0'
+        screens.till(ctx, body)
+        const screen = h('div', { class: 'screen' }, holder)
+        const top = phone ? h('div', { class: 'notch' }) : h('div', { class: 'frame-bar' }, h('i'), h('i'), h('i'))
+        return h('div', { class: 'device' }, top, screen)
+      }
+      const desk = h('div', { class: 'pic-desk' }, one('computer', 780, 430, 600 / 780))
+      const phone = h('div', { class: 'pic-phone' }, one('phone', 360, 764, 160 / 360))
+      state.screen = keep
+      const inner = h('div', { class: 'pic-inner' }, desk, phone)
+      box.replaceChildren(inner)
+      inner.setAttribute('inert', '')
+      inner.setAttribute('aria-hidden', 'true')
+      const fitPicture = () => {
+        const s = Math.min(1, box.clientWidth / PIC_W) || 1
+        inner.style.transform = 'scale(' + s + ')'
+        box.style.height = Math.round(PIC_H * s) + 'px'
+      }
+      fitPicture()
+      if (!pictures.includes(box)) {
+        pictures.push(box)
+        if ('ResizeObserver' in window) new ResizeObserver(fitPicture).observe(box)
+        else window.addEventListener('resize', fitPicture)
+      }
+    }
+    window.addEventListener('bos-lang', () => pictures.forEach(drawPicture))
+    const hero = document.getElementById('hero-pic')
+    if (hero) drawPicture(hero)
     window.BOSDemo = {
       areas: AREAS.map((a) => ({ id: a.id, label: () => T('a_' + a.id) })),
       select: (id) => select(id, { scroll: true }),

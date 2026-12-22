@@ -51,6 +51,24 @@ const STRINGS = {
     nf_back: 'Back to the introduction',
 
     hero_cta: 'See plans',
+    hero_plans: 'See plans',
+    hero_kicker: 'For shops in Cambodia',
+    hero_h: 'Your whole shop on one screen.',
+    hero_line: 'Sell at the counter, keep stock right and see the day\'s money. In Khmer and English, on a phone or a computer.',
+    tick_lang: 'Khmer and English',
+    tick_money: 'Dollars and riel',
+    tick_device: 'Phone and computer',
+    hero_pic: 'The till on a computer and on a phone, with two items in the cart',
+    does_sell: 'Sell',
+    does_sell_line: 'Tap products, take payment, print the receipt.',
+    does_stock: 'Stock',
+    does_stock_line: 'Stock goes down with each sale. Count it and fix differences.',
+    does_money: 'Money',
+    does_money_line: 'See sales, expenses and estimated profit for any day.',
+    does_cust: 'Customers',
+    does_cust_line: 'Keep each customer, what they bought and what they owe.',
+    does_see: 'See it',
+    try_line: 'A sample shop. Press anything. Nothing is saved.',
     guide_label: 'On this page',
     g_top: 'Start',
     g_try: 'Try it',
@@ -164,6 +182,24 @@ const STRINGS = {
     nf_back: 'ត្រឡប់ទៅការណែនាំវិញ',
 
     hero_cta: 'មើលកញ្ចប់',
+    hero_plans: 'មើលកញ្ចប់',
+    hero_kicker: 'សម្រាប់ហាងនៅកម្ពុជា',
+    hero_h: 'ហាងទាំងមូលរបស់អ្នក នៅលើអេក្រង់តែមួយ។',
+    hero_line: 'លក់នៅបញ្ជរ រក្សាស្តុកឱ្យត្រឹមត្រូវ ហើយមើលលុយប្រចាំថ្ងៃ។ មានភាសាខ្មែរ និងអង់គ្លេស លើទូរសព្ទ ឬកុំព្យូទ័រ។',
+    tick_lang: 'ភាសាខ្មែរ និងអង់គ្លេស',
+    tick_money: 'ដុល្លារ និងរៀល',
+    tick_device: 'ទូរសព្ទ និងកុំព្យូទ័រ',
+    hero_pic: 'ម៉ាស៊ីនគិតលុយលើកុំព្យូទ័រ និងលើទូរសព្ទ មានទំនិញពីរក្នុងកន្ត្រក',
+    does_sell: 'លក់',
+    does_sell_line: 'ចុចទំនិញ ទទួលការទូទាត់ បោះពុម្ពបង្កាន់ដៃ។',
+    does_stock: 'ស្តុក',
+    does_stock_line: 'ស្តុកថយចុះរាល់ពេលលក់។ រាប់ស្តុក ហើយកែភាពខុសគ្នា។',
+    does_money: 'លុយ',
+    does_money_line: 'មើលការលក់ ចំណាយ និងប្រាក់ចំណេញប៉ាន់ស្មាន សម្រាប់ថ្ងៃណាក៏បាន។',
+    does_cust: 'អតិថិជន',
+    does_cust_line: 'ទុកអតិថិជននីមួយៗ អ្វីដែលគេបានទិញ និងអ្វីដែលគេជំពាក់។',
+    does_see: 'មើលវា',
+    try_line: 'ហាងគំរូ។ ចុចអ្វីក៏បាន។ គ្មានអ្វីត្រូវបានរក្សាទុកទេ។',
     guide_label: 'នៅលើទំព័រនេះ',
     g_top: 'ចាប់ផ្តើម',
     g_try: 'សាកល្បង',
@@ -940,7 +976,7 @@ if (typeof document !== 'undefined') {
     const root = document.documentElement
     const pad = document.querySelector('main .rail-pad')
     const topBar = document.querySelector('header.top')
-    const track = document.querySelector('.try-track')
+    const track = document.getElementById('does') || document.querySelector('.try-track')
     if (pad) root.style.setProperty('--rail-left', Math.round(pad.getBoundingClientRect().left + (parseFloat(getComputedStyle(root).getPropertyValue('--gutter')) || 16)) + 'px')
     if (topBar) {
       const floor = topBar.offsetHeight + 8
@@ -1205,6 +1241,20 @@ if (typeof document !== 'undefined') {
     if (narrow.addEventListener) narrow.addEventListener('change', () => { if (!s.box.hidden) close(false) })
   }
 
+  const initDoes = () => {
+    document.querySelectorAll('[data-demo-area]').forEach((a) => {
+      a.addEventListener('click', (e) => {
+        if (!window.BOSDemo) return
+        e.preventDefault()
+        window.BOSDemo.select(a.getAttribute('data-demo-area'))
+        if (window.matchMedia('(min-width: 1100px) and (min-height: 640px)').matches) return
+        const sec = document.getElementById('try')
+        const margin = parseFloat(getComputedStyle(sec).scrollMarginTop) || 0
+        window.scrollTo({ top: Math.max(0, Math.round(sec.getBoundingClientRect().top + window.scrollY - margin)), left: 0, behavior: 'instant' })
+      })
+    })
+  }
+
   const renderBar = () => {
     document.querySelectorAll('[data-policies]').forEach((list) => {
       list.querySelectorAll('[data-terms]').forEach((n) => n.remove())
@@ -1278,6 +1328,7 @@ if (typeof document !== 'undefined') {
     applyText()
     initMenu()
     initSignin()
+    initDoes()
     initPill()
     initReveal()
     initTips()
