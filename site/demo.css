@@ -489,14 +489,14 @@ html[lang="km"] .rp-paper { font-family: var(--font); line-height: 1.7; }
 .sw[aria-checked="true"] .sw-track { background: var(--app-green); }
 .sw[aria-checked="true"] .sw-track i { transform: translateX(16px); }
 
-.pic-inner { position: absolute; left: 0; top: 0; width: 680px; height: 430px; transform-origin: 0 0; }
-.pic-desk { position: absolute; left: 0; top: 0; width: 600px; }
-.pic-phone { position: absolute; right: 0; bottom: 0; width: 176px; }
+.pic-inner { position: absolute; left: 0; top: 0; width: 720px; height: 470px; transform-origin: 0 0; }
+.pic-desk { position: absolute; left: 0; top: 30px; width: 516px; }
+.pic-phone { position: absolute; right: 0; bottom: 0; width: 196px; }
 .pic .device { display: block; flex: none; height: auto; }
-.pic .pic-desk .screen { height: 330px; }
+.pic .pic-desk .screen { height: 331px; }
 .pic .pic-phone .device { border: 0; border-radius: var(--app-r-bezel); padding: 8px 8px 9px; background: var(--app-bezel); box-shadow: var(--app-shadow-2); }
 .pic .pic-phone .notch { height: 6px; margin-bottom: 6px; }
-.pic .pic-phone .screen { height: 340px; border-radius: var(--app-r-bezel-screen); }
+.pic .pic-phone .screen { height: 382px; border-radius: var(--app-r-bezel-screen); }
 .pic .pic-desk .device { box-shadow: var(--app-shadow-2); }
 .app-side { width: 188px; padding: 8px 6px; gap: 4px; }
 .side-top { padding-bottom: 6px; }

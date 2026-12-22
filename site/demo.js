@@ -732,8 +732,8 @@
     })
     window.addEventListener('resize', () => { if (pinned()) lastIdx = idxAt(window.scrollY) })
     const pictures = []
-    const PIC_W = 680
-    const PIC_H = 430
+    const PIC_W = 720
+    const PIC_H = 470
     const drawPicture = (box) => {
       const keep = state.screen
       state.screen = 'till'
@@ -747,7 +747,7 @@
         const app = h('div', { class: 'app ' + (phone ? 'app-phone' : 'app-desk'), lang: lang() })
         const body = h('div', { class: phone ? 'ph-body' : 'app-main' })
         if (phone) app.append(phoneHeader(), body)
-        else app.append(sidebar(ctx), body)
+        else app.append(body)
         const holder = h('div', { class: 'holder' }, app)
         holder.style.width = width + 'px'
         holder.style.height = height + 'px'
@@ -758,8 +758,8 @@
         const top = phone ? h('div', { class: 'notch' }) : h('div', { class: 'frame-bar' }, h('i'), h('i'), h('i'))
         return h('div', { class: 'device' }, top, screen)
       }
-      const desk = h('div', { class: 'pic-desk' }, one('computer', 780, 430, 600 / 780))
-      const phone = h('div', { class: 'pic-phone' }, one('phone', 360, 764, 160 / 360))
+      const desk = h('div', { class: 'pic-desk' }, one('computer', 1120, 720, 0.46))
+      const phone = h('div', { class: 'pic-phone' }, one('phone', 360, 764, 0.5))
       state.screen = keep
       const inner = h('div', { class: 'pic-inner' }, desk, phone)
       box.replaceChildren(inner)
