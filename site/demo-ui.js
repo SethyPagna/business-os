@@ -156,18 +156,36 @@
       if (!box) return
       const a = document.activeElement
       const act = a && box.contains(a) && a.dataset ? a.dataset.act : null
-      box.replaceChildren(...[].concat(build(close, paint)))
+      box.replaceChildren(...[].concat(build(close, paint)).filter((x) => x != null && x !== false))
       const n = act ? box.querySelector('[data-act="' + act + '"]') : null
       if (n) n.focus({ preventScroll: true })
-      if (!box.classList.contains('above')) {
-        box.style.transform = ''
-        const sr = (wrap.closest('.app-main, .app, .stage') || document.body).getBoundingClientRect()
-        const r = box.getBoundingClientRect()
-        let dx = 0
-        if (r.left < sr.left + 4) dx = sr.left + 4 - r.left
-        else if (r.right > sr.right - 4) dx = sr.right - 4 - r.right
-        if (dx) box.style.transform = 'translateX(' + Math.round(dx) + 'px)'
+      box.style.transform = ''
+      box.style.maxWidth = ''
+      const scr = (wrap.closest('.screen') || document.body).getBoundingClientRect()
+      const main = wrap.closest('.app-main')
+      const mr = main ? main.getBoundingClientRect() : scr
+      const sr = { left: Math.max(scr.left, mr.left), right: Math.min(scr.right, mr.right), width: Math.min(scr.right, mr.right) - Math.max(scr.left, mr.left) }
+      let r = box.getBoundingClientRect()
+      const k = box.offsetWidth ? r.width / box.offsetWidth : 1
+      box.style.maxWidth = Math.max(120, Math.floor((sr.width - 8) / k)) + 'px'
+      box.style.maxHeight = ''
+      r = box.getBoundingClientRect()
+      box.style.top = ''
+      box.style.bottom = ''
+      let flip = box.classList.contains('above')
+      if (!flip && r.height > scr.bottom - r.top - 6 && scr.bottom - r.top - 6 < 160 && wrap.getBoundingClientRect().top - scr.top > scr.bottom - r.top) {
+        box.style.top = 'auto'
+        box.style.bottom = 'calc(100% + 4px)'
+        r = box.getBoundingClientRect()
+        flip = true
       }
+      const room = flip ? r.bottom - scr.top - 6 : scr.bottom - r.top - 6
+      if (r.height > room) { box.style.maxHeight = Math.max(80, Math.floor(room / k)) + 'px'; box.style.overflowY = 'auto' }
+      r = box.getBoundingClientRect()
+      let dx = 0
+      if (r.left < sr.left + 4) dx = sr.left + 4 - r.left
+      else if (r.right > sr.right - 4) dx = sr.right - 4 - r.right
+      if (dx) box.style.transform = 'translateX(calc(' + (box.classList.contains('above') ? '-50%' : '0px') + ' + ' + Math.round(dx / k) + 'px))'
     }
     trigger.setAttribute('aria-haspopup', 'true')
     trigger.setAttribute('aria-expanded', 'false')
@@ -206,9 +224,11 @@
       const v = name.value.trim()
       if (!v) { err.hidden = false; name.setAttribute('aria-invalid', 'true'); name.focus({ preventScroll: true }); return }
       let c = existing
+      const before = c ? ctx.snap(c) : null
       if (c) { c.name = v; c.phone = phoneIn.value.trim() || '\u2013' } else c = ctx.addCustomer(v, phoneIn.value.trim())
       c.email = emailIn.value.trim()
       c.gender = genIn.value
+      if (before) ctx.logEdit(c, before)
       ctx.closeModal()
       onSaved(c)
     }

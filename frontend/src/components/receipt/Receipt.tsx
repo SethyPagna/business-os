@@ -24,6 +24,7 @@ import {
   RECEIPT_ITEM_NUMERIC_FONT_EM,
   RECEIPT_ROW_GRID_TEMPLATE,
   receiptItemGridTemplate,
+  receiptSheetCardMaxWidth,
 } from '../../utils/receiptItemColumns.ts'
 import { promotionLabelText } from '../../utils/saleItemNameLayout.ts'
 import { customerDisplayName as displayCustomerName, isAnonymousCustomerIdentity } from '../../utils/customerIdentity.ts'
@@ -1036,6 +1037,7 @@ export default function Receipt({ sale, settings = {}, onClose, onReturn, return
     } else if (mode === 'pdf') {
       await printTools.downloadReceiptPdf(target, {
         ...qrHooks,
+        previewTranslate: t,
         title,
         fileName: title,
         printSettings: variantSettings,
@@ -1131,6 +1133,13 @@ export default function Receipt({ sale, settings = {}, onClose, onReturn, return
     boxSizing: 'border-box',
   })
   const shellStyle = shellStyleFor(receiptWidthMm)
+  // The one way a sheet is shown on screen, in the receipt window and in the
+  // settings preview: centred, the same card all round.
+  const sheetCard = (widthMm: number, sheet: ReactNode) => (
+    <div className="mx-auto rounded-[18px] border border-gray-200 bg-white p-2 shadow-[0_22px_48px_rgba(15,23,42,0.14)] dark:border-zinc-700 dark:bg-white" style={{ maxWidth: receiptSheetCardMaxWidth(widthMm) }}>
+      {sheet}
+    </div>
+  )
 
   if (_previewMode) {
     // Z4: enabling the 80x50 card must not REPLACE the full-receipt preview
@@ -1144,13 +1153,13 @@ export default function Receipt({ sale, settings = {}, onClose, onReturn, return
       return (
         <div>
           <p className="mb-1 text-center text-[11px] font-semibold uppercase tracking-wide text-gray-400">80 × 50 mm</p>
-          <div data-receipt-export-root="true" data-receipt-rendition="card" data-receipt-high-contrast={highContrastBold ? 'true' : 'false'} {...contrastAttrs} style={shellStyle}>{compactReceiptBlock}</div>
+          {sheetCard(receiptWidthMm, <div data-receipt-export-root="true" data-receipt-rendition="card" data-receipt-high-contrast={highContrastBold ? 'true' : 'false'} {...contrastAttrs} style={shellStyle}>{compactReceiptBlock}</div>)}
           <p className="mb-1 mt-4 text-center text-[11px] font-semibold uppercase tracking-wide text-gray-400">{fullReceiptWidthMm} mm</p>
-          <div data-receipt-export-root="true" data-receipt-rendition="full" data-receipt-high-contrast={highContrastBold ? 'true' : 'false'} {...contrastAttrs} style={shellStyleFor(fullReceiptWidthMm)}>{renderedSections}{qrBlock}</div>
+          {sheetCard(fullReceiptWidthMm, <div data-receipt-export-root="true" data-receipt-rendition="full" data-receipt-high-contrast={highContrastBold ? 'true' : 'false'} {...contrastAttrs} style={shellStyleFor(fullReceiptWidthMm)}>{renderedSections}{qrBlock}</div>)}
         </div>
       )
     }
-    return <div data-receipt-export-root="true" data-receipt-rendition="full" data-receipt-high-contrast={highContrastBold ? 'true' : 'false'} {...contrastAttrs} style={shellStyle}>{renderedSections}{qrBlock}</div>
+    return sheetCard(receiptWidthMm, <div data-receipt-export-root="true" data-receipt-rendition="full" data-receipt-high-contrast={highContrastBold ? 'true' : 'false'} {...contrastAttrs} style={shellStyle}>{renderedSections}{qrBlock}</div>)
   }
 
   return (
@@ -1161,9 +1170,10 @@ export default function Receipt({ sale, settings = {}, onClose, onReturn, return
           and dropped "Open PDF": the replacement here is Download PDF, a
           deterministic exact-size file rather than another print-preview
           alias. Below sm every
-          label collapses to its icon so the row stays a single line on a
-          320px phone; btn-primary/btn-secondary keep the 40px hit target. */}
-      <div className="flex flex-shrink-0 items-center gap-1.5 overflow-x-auto border-b border-gray-200 bg-white px-3 py-2 dark:border-zinc-700 dark:bg-zinc-800 sm:gap-2 sm:py-3">
+          label but Print's collapses to its icon. The row is narrower than the
+          screen (a 448px window on a desktop), so it wraps rather than cuts
+          (main.css, data-receipt-toolbar). */}
+      <div data-receipt-toolbar="" className="flex flex-shrink-0 items-center gap-1.5 overflow-x-auto border-b border-gray-200 bg-white px-3 py-2 dark:border-zinc-700 dark:bg-zinc-800 sm:gap-2 sm:py-3">
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
         <button
           type="button"
@@ -1248,7 +1258,7 @@ export default function Receipt({ sale, settings = {}, onClose, onReturn, return
               >
                 <span className="inline-flex min-w-0 items-center justify-center gap-1.5">
                   <Printer className="h-4 w-4 shrink-0" />
-                  <span className="hidden truncate sm:inline">{exportLabel('print', t?.('print') || 'Print', t?.('preparing_pdf') || 'Preparing PDF...')}</span>
+                  <span className="whitespace-nowrap">{exportLabel('print', t?.('print') || 'Print', t?.('preparing_pdf') || 'Preparing PDF...')}</span>
                   <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-80" />
                 </span>
               </button>
@@ -1270,7 +1280,7 @@ export default function Receipt({ sale, settings = {}, onClose, onReturn, return
         >
           <span className="inline-flex min-w-0 items-center justify-center gap-1.5">
             <Printer className="h-4 w-4 shrink-0" />
-            <span className="hidden truncate sm:inline">{exportLabel('print', t?.('print') || 'Print', t?.('preparing_pdf') || 'Preparing PDF...')}</span>
+            <span className="whitespace-nowrap">{exportLabel('print', t?.('print') || 'Print', t?.('preparing_pdf') || 'Preparing PDF...')}</span>
           </span>
         </button>
         )}
@@ -1343,25 +1353,23 @@ export default function Receipt({ sale, settings = {}, onClose, onReturn, return
             // labeled with the size its Print button uses.
             <>
               <p className="mb-1 text-center text-[11px] font-semibold uppercase tracking-wide text-gray-400">80 × 50 mm</p>
-              <div className="mx-auto rounded-[18px] border border-gray-200 bg-white p-2 shadow-[0_22px_48px_rgba(15,23,42,0.14)] dark:border-zinc-700 dark:bg-white" style={{ maxWidth: `calc(${receiptWidthMm}mm + 16px)` }}>
+              {sheetCard(receiptWidthMm, (
                 <div ref={compactPrintRef} data-receipt-export-root="true" data-receipt-high-contrast={highContrastBold ? 'true' : 'false'} {...contrastAttrs} style={shellStyle}>
                   {compactReceiptBlock}
                 </div>
-              </div>
+              ))}
               <p className="mb-1 mt-4 text-center text-[11px] font-semibold uppercase tracking-wide text-gray-400">{fullReceiptWidthMm} mm</p>
-              <div className="mx-auto rounded-[18px] border border-gray-200 bg-white p-2 shadow-[0_22px_48px_rgba(15,23,42,0.14)] dark:border-zinc-700 dark:bg-white" style={{ maxWidth: `calc(${fullReceiptWidthMm}mm + 16px)` }}>
+              {sheetCard(fullReceiptWidthMm, (
                 <div ref={printRef} data-receipt-export-root="true" data-receipt-high-contrast={highContrastBold ? 'true' : 'false'} {...contrastAttrs} style={shellStyleFor(fullReceiptWidthMm)}>
                   {renderedSections}{qrBlock}
                 </div>
-              </div>
+              ))}
             </>
-          ) : (
-            <div className="rounded-[18px] border border-gray-200 bg-white p-2 shadow-[0_22px_48px_rgba(15,23,42,0.14)] dark:border-zinc-700 dark:bg-white">
+          ) : sheetCard(receiptWidthMm, (
             <div ref={printRef} data-receipt-export-root="true" data-receipt-high-contrast={highContrastBold ? 'true' : 'false'} {...contrastAttrs} style={shellStyle}>
               {renderedSections}{qrBlock}
             </div>
-            </div>
-          )}
+          ))}
           <p className="mt-3 inline-flex w-full items-center justify-center gap-2 text-center text-xs text-gray-400">
             <FileText className="h-3.5 w-3.5" />
             {t?.('receipt_pdf_layout_note') || 'PDF export uses this exact receipt layout.'}

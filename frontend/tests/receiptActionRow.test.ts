@@ -77,8 +77,9 @@ await runTest('the row cannot overflow on small screens', () => {
   assert.ok(toolbarStart > 0, 'the toolbar keeps its single-row, scroll-safe container')
   const toolbar = receiptSource.slice(toolbarStart, receiptSource.indexOf('<div className="flex flex-1 justify-center overflow-auto p-4">'))
   assert.ok(toolbar.length > 0)
-  // Every action label collapses below sm; the icon and the 40px-class
-  // btn-primary/btn-secondary hit target stay.
+  // Every secondary label collapses below sm; the icon and the 40px-class
+  // btn-primary/btn-secondary hit target stay. Print, the main action, keeps
+  // its word (receiptScreenSheet.test.ts).
   const labels = toolbar.match(/<span className="[^"]*truncate[^"]*">/g) || []
   assert.ok(labels.length >= 4, `expected the Print/PDF/Image/Back labels, found ${labels.length}`)
   labels.forEach((label) => {

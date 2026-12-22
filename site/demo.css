@@ -284,13 +284,11 @@ html[lang="km"] .rp-paper { font-family: var(--font); line-height: 1.7; }
 .rp-paper.rc-in { animation: paperin 0.35s ease both; }
 @keyframes paperin { from { opacity: 0; transform: translateY(10px); } }
 .rp-eq, .rp-foot > div { text-align: center; overflow: hidden; white-space: nowrap; color: var(--app-paper-muted); }
+.rp-paper .rp-eq { font-family: "Courier New", Courier, monospace; font-size: 11px; max-width: 100%; }
 .rp-row { display: flex; justify-content: space-between; gap: 10px; }
 .rp-v { text-align: end; white-space: nowrap; flex: none; }
 .rp-l { min-width: 0; overflow-wrap: anywhere; }
 .rp-row.rp-cash .rp-v { white-space: normal; flex: 0 1 auto; }
-.rp-eq.e { height: 0; margin: 5px 0; border-top: 3px double var(--app-paper-muted); }
-.rp-eq.d { height: 0; margin: 5px 0; border-top: 2px dashed var(--app-paper-muted); }
-.rp-eq.o { height: 0; margin: 5px 0; border-top: 2px dotted var(--app-paper-muted); }
 .rp-v small { color: var(--app-paper-muted); }
 .rp-rule { margin: 5px 0; border-top: 1px dashed var(--app-rule); }
 .rp-rule.rp-thick { border-top: 2px solid var(--app-rule-strong); }
@@ -936,6 +934,7 @@ button.rinfo { display: inline-flex; align-items: center; margin-inline-start: 4
 .ctab .n, .vchip .n { color: var(--app-muted); font-weight: 400; }
 .ibtn.brown { position: relative; background: var(--app-amber-ink); border-color: var(--app-amber-ink); color: var(--app-card); }
 .ibtn.brown:hover { background: var(--app-amber-text); }
+.fbadge[hidden] { display: none; }
 .fbadge { position: absolute; right: -5px; top: -6px; display: grid; place-items: center; min-width: 16px; height: 16px; border-radius: var(--app-r-pill); background: var(--app-amber-text); color: var(--app-card); font-size: 11px; font-weight: 700; }
 .ctools { flex-wrap: nowrap; }
 .ctools .inp-wrap { max-width: 320px; }
@@ -1085,4 +1084,13 @@ button.rinfo { display: inline-flex; align-items: center; margin-inline-start: 4
   .holder, .ring, .toast, .cbar i, .tile, .sw-track, .sw-track i, .sw-lite, .sw-lite i, .rbody.stale { transition: none; }
   .modal-back, .modal, .line, .cpop, .cust-list, .cu-detail, .rbody.flash, .rp-paper.rc-in, .badge.bump, .ctab.bump, .ring.on { animation: none; }
   .tile:hover { transform: none; }
+}
+
+.cu-acts { flex-wrap: wrap; }
+.cu-acts .btn-blue { white-space: nowrap; }
+@media (max-width: 480px) {
+  .area-tabs { grid-template-columns: repeat(6, 1fr); grid-auto-flow: row; }
+  .area-tabs > .opt { grid-column: span 2; min-height: 44px; }
+  .area-tabs > .opt:nth-child(n+4) { grid-column: span 3; }
+  .area-tabs > .opt > span { overflow: visible; text-overflow: clip; white-space: nowrap; }
 }

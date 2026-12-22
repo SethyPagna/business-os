@@ -105,5 +105,25 @@ check('a percent line discount is taken from the typed price',
 const pctCap = safe(() => core.cartTotals([line('b', 1)], { type: 'pct', value: '150' }, products))
 check('a cart percent above 100 calculates as 100 and is not an error', pctCap.off === 368 && pctCap.total === 0 && core.discountTooBig(368, { type: 'pct', value: '150' }) === false, JSON.stringify(pctCap))
 
+const hist = safe(() => {
+  const hs = core.histNew()
+  core.histPush(hs, { kind: 'delete', cid: 'a', name: 'Del' })
+  core.histPush(hs, { kind: 'edit', cid: 'b', name: 'Edit' })
+  const log = []
+  log.push(core.histUndo(hs).kind, core.histUndo(hs).kind)
+  log.push(core.histRedo(hs).kind)
+  const afterRedo = core.histUndo(hs).kind
+  core.histRedo(hs)
+  core.histPush(hs, { kind: 'add', cid: 'c', name: 'New' })
+  return { log, afterRedo, redoLeft: hs.redo.length, undoNow: hs.undo.map((e) => e.kind), none: core.histRedo(hs), ids: hs.undo.map((e) => e.id) }
+})
+check('history keeps a redo stack like the real one: undo takes the newest done action, redo re-applies the one undone last, and Undo after a redo takes the redone action',
+  hist && hist.log && hist.log.join() === 'edit,delete,delete' && hist.afterRedo === 'delete', JSON.stringify(hist && hist.log))
+check('a new action clears what could be redone, and every entry keeps its own id',
+  hist && hist.undoNow && hist.redoLeft === 0 && hist.none === null && hist.undoNow.join() === 'delete,add' && new Set(hist.ids).size === 2, JSON.stringify(hist))
+const inv = safe(() => ({ a: core.invoiceOf(mixed), b: core.invoiceOf(part) }))
+check('the invoice list owes exactly what the report says is still owed (same rule for a Not Paid sale with a deposit)',
+  inv && inv.b && inv.b.owed === rec.owed && inv.a.owed === 0 && inv.b.state === 'owed' && inv.a.state === 'paid', JSON.stringify(inv))
+
 if (failed) { console.log(failed + ' demo core check(s) failed'); process.exit(1) }
 console.log('demo core checks passed')

@@ -736,7 +736,7 @@
     }
     const row = (label, value, cls) => h('div', { class: 'rp-row ' + (cls || '') }, h('span', { class: 'rp-l' }, label), h('span', { class: 'rp-v' }, value))
     const rule = (ch) => h('div', { class: 'rp-rule rp-' + ch, 'aria-hidden': 'true' })
-    const sepLine = (ch) => h('div', { class: 'rp-eq ' + ((ch || '-').slice(0, 1) === '=' ? 'e' : (ch || '-').slice(0, 1) === '-' ? 'd' : 'o'), 'aria-hidden': 'true' })
+    const sepLine = (ch) => h('div', { class: 'rp-eq', 'aria-hidden': 'true' }, (ch || '-').slice(0, 1).repeat(28))
     const khrLine = (cents) => h('div', { class: 'rp-row rp-khr' }, h('span', null), h('span', { class: 'rp-v' }, c.riel(cents)))
     const cust = X.cust || (sale.cust ? ctx.customer(sale.cust) : null)
     const dvc = X.dv || (sale.dv && sale.dv.rider ? { name: sale.dv.rider, phone: ((data.riders || []).find((r) => r.name === sale.dv.rider) || {}).phone || '', addr: '' } : null)
@@ -861,7 +861,7 @@
     const kids = []
     const order = tpl.dvPos === 'after_items' ? tpl.order.filter((k) => k !== 'delivery_fee').reduce((a, k) => a.concat(k === 'items' ? ['items', 'delivery_fee'] : [k]), []) : tpl.order
     order.forEach((key) => {
-      if (key.indexOf('divider') === 0) kids.push(rule('dash'))
+      if (key.indexOf('divider') === 0) kids.push(sepLine(tpl.isep))
       else if (sec[key]) kids.push(...sec[key]())
     })
     const el = h('div', { class: 'rp-paper' + (tpl.contrast === 'maximum' ? ' rp-max' : '') + (tpl.dark ? ' rp-bold' : ''), 'data-rl': lang, 'aria-label': T('receipt') }, kids)
@@ -933,8 +933,10 @@
     cleanPrev = finish
     window.addEventListener('afterprint', clean)
     timer = window.setTimeout(clean, 20000)
-    document.addEventListener('pointerdown', clean, true)
-    document.addEventListener('keydown', clean, true)
+    if (!done) {
+      document.addEventListener('pointerdown', clean, true)
+      document.addEventListener('keydown', clean, true)
+    }
     try { window.print() } catch (e) { finish(false); ctx.toast('print_unavailable') }
   }
   const printInTurn = (ctx, stage, srcs) => {
@@ -957,7 +959,7 @@
     const walk = (nodes) => Array.from(nodes).forEach((n) => {
       const cl = n.classList
       if (cl.contains('rp-head0')) Array.from(n.children).forEach((d, i) => out.push({ k: 'c', a: txt(d), bold: cl.contains('rp-head0') && d.classList.contains('rp-name') }))
-      else if (cl.contains('rp-eq')) out.push({ k: 'rule', a: cl.contains('e') ? '=' : '-' })
+      else if (cl.contains('rp-eq')) out.push({ k: 'c', a: txt(n) })
       else if (cl.contains('rp-row')) out.push({ k: 'r', a: txt(n.children[0]), b: txt(n.children[1]), sub: cl.contains('rp-subline') })
       else if (cl.contains('rp-rule')) out.push({ k: 'rule', a: cl.contains('rp-thick') ? '#' : '-' })
       else if (cl.contains('rp-head') || cl.contains('rp-item')) out.push({ k: 'i', cols: Array.from(n.children).map(txt), bold: cl.contains('rp-head') })
@@ -1119,7 +1121,7 @@
           h('div', { class: 'rs-ghead' }, h('strong', null, T(gk)), h('button', { type: 'button', class: 'link-grey', 'aria-expanded': String(isOpen), data: { act: 'rs-fold-' + gi }, on: { click: () => { open[gk] = !isOpen; list.replaceChildren(...build()) } } }, (isOpen ? T('hide') : T('show')) + ' ' + fields.length + ' ' + T('fields_plural'))),
           isOpen ? h('div', { class: 'rs-list' }, shown.map(([key, lk, dk]) => swBtn('sw-' + key, T(lk), T(dk), rc.show[key], (v) => { rc.show[key] = v }))) : null)
       })
-      list.replaceChildren(...build())
+      list.replaceChildren(...build().filter(Boolean))
       return [search, list]
     }
 

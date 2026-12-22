@@ -1051,6 +1051,16 @@ body:has([data-page-bg])      { background-color: var(--ui-page-bg) !important; 
 @media (min-width:480px) { .pos-product-grid { grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); gap:8px; } }
 @media (min-width:768px) { .pos-product-grid { grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px; } }
 
+/* Receipt window toolbar: wrap, never cut a button or its word. */
+[data-receipt-toolbar],
+[data-receipt-toolbar] > div {
+  flex-wrap: wrap;
+}
+[data-receipt-toolbar] button,
+[data-receipt-toolbar] > div:last-child > * {
+  flex-shrink: 0;
+}
+
 /* Receipt print */
 [data-receipt-high-contrast='true'],
 [data-receipt-high-contrast='true'] * {

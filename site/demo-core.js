@@ -245,7 +245,23 @@
   const redeemUnits = (points, want) => Math.max(0, Math.min(Math.floor(Number(want) || 0), Math.floor(points / 100)))
   const pointsAfterSale = (points, units, totalCents, earns) => Math.max(0, Math.round((points - units * 100 + (earns ? totalCents / 100 * POINTS_PER_USD : 0)) * 100) / 100)
   const khrToUsd = (khr) => { const n = Number(khr) || 0; return n ? (n / RATE).toFixed(4) : '' }
-  const core = { redeemUnits, pointsAfterSale, methodsOf, paidOf, saleMoney, khrToUsd, lineDiscBad, unitOf, saleUnit, tenderOf, POINTS_PER_USD, lineOffCents, rielCashValid, exactRielTender, tenderCovers, payableAfterPct, pointsBreakdown, pointsBalance, pts, RATE, METHODS, RANGES, pad, group, usd, riel, toCents, cents, ymdOf, addDays, phnomPenh, fmtDate, stamp, priceOf, discountCents, discountTooBig, tenderCents, shopDay, cartTotals, saleTotals, buildSales, rangeOf, report, stockNow, receiptNo }
+  const invoiceOf = (s) => {
+    const paid = s.status === 'notpaid' ? paidOf(s) : s.total
+    const owed = Math.max(0, s.total - paid)
+    return { paid, owed, state: owed > 0 ? 'owed' : paid > s.total ? 'balance' : 'paid' }
+  }
+  const histNew = () => ({ undo: [], redo: [], seq: 0 })
+  const histPush = (hs, e) => { hs.seq += 1; e.id = hs.seq; hs.undo.push(e); hs.redo = []; return e }
+  const histMove = (from, to, id) => {
+    const i = id == null ? from.length - 1 : from.findIndex((x) => x.id === id)
+    if (i < 0) return null
+    const e = from.splice(i, 1)[0]
+    to.push(e)
+    return e
+  }
+  const histUndo = (hs, id) => histMove(hs.undo, hs.redo, id)
+  const histRedo = (hs, id) => histMove(hs.redo, hs.undo, id)
+  const core = { invoiceOf, histNew, histPush, histUndo, histRedo, redeemUnits, pointsAfterSale, methodsOf, paidOf, saleMoney, khrToUsd, lineDiscBad, unitOf, saleUnit, tenderOf, POINTS_PER_USD, lineOffCents, rielCashValid, exactRielTender, tenderCovers, payableAfterPct, pointsBreakdown, pointsBalance, pts, RATE, METHODS, RANGES, pad, group, usd, riel, toCents, cents, ymdOf, addDays, phnomPenh, fmtDate, stamp, priceOf, discountCents, discountTooBig, tenderCents, shopDay, cartTotals, saleTotals, buildSales, rangeOf, report, stockNow, receiptNo }
   if (typeof module !== 'undefined' && module.exports) module.exports = core
   else root.BOSCore = core
 })(typeof window !== 'undefined' ? window : globalThis)

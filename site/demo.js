@@ -49,7 +49,7 @@
     rsOpen: {},
     count: { tab: 'all', entries: {}, waiting: {}, q: '', pop: null, cat: 'all', view: 'inv', sf: 'all', sw: false, sm: false, cols: { barcode: true, category: true, price: true } },
     reports: { range: 'today', view: 'overview' },
-    customers: { q: '', open: null, sort: 'desc', group: 'date', year: 'all', month: 'all', gender: 'all', log: [], recs: [], seq: 0, tab: 'dir', ic: 'all', ist: 'all' },
+    customers: { q: '', open: null, sort: 'desc', group: 'date', year: 'all', month: 'all', gender: 'all', hist: core.histNew(), recs: [], tab: 'dir', ic: 'all', ist: 'all' },
     dash: { range: 'week' },
     products: { q: '' },
     shown: {},
@@ -316,12 +316,21 @@
     const n = data.customers.length + state.added.length + 1
     const c = { id: 'x' + n, name, member: 'MB-' + String(n).padStart(5, '0'), phone: phone || '\u2013', points: 0 }
     state.added.unshift(c)
+    core.histPush(state.customers.hist, { kind: 'add', cid: c.id, name })
     return c
+  }
+  const stampNow = () => { const p = core.phnomPenh(Date.now()); return core.fmtDate(core.shopDay(Date.now()).today) + ' ' + core.pad(p.getUTCHours()) + ':' + core.pad(p.getUTCMinutes()) }
+  const custSnap = (c) => ({ name: c.name, phone: c.phone, email: c.email || '', gender: c.gender || '' })
+  const logEdit = (c, before) => {
+    const after = custSnap(c)
+    const changed = Object.keys(after).filter((f) => before[f] !== after[f])
+    changed.forEach((f) => state.customers.recs.push({ cid: c.id, field: f, from: before[f], to: after[f], when: stampNow() }))
+    if (changed.length) core.histPush(state.customers.hist, { kind: 'edit', cid: c.id, name: after.name, before, after })
   }
 
   const makeCtx = () => ({
     S: state, data, core, T, raw, phone: state.device === 'phone', lang: lang(), today,
-    stock: stockOf, toast, go: (a) => go(a), changed, record, modal, closeModal, fly, addCustomer,
+    stock: stockOf, toast, go: (a) => go(a), changed, record, modal, closeModal, fly, addCustomer, snap: custSnap, logEdit, stamp: stampNow,
     customers: customersAll, customer: customerById, forget: (id) => { if (state.gone.indexOf(id) === -1) state.gone.push(id) }, unforget: (id) => { const i = state.gone.indexOf(id); if (i !== -1) state.gone.splice(i, 1) }, sales: allSales
   })
 
@@ -933,8 +942,10 @@
       inner.setAttribute('inert', '')
       inner.setAttribute('aria-hidden', 'true')
       const fitPicture = () => {
+        const on = box.querySelector('.pic-inner')
+        if (!on) return
         const s = Math.min(1, box.clientWidth / PIC_W) || 1
-        inner.style.transform = 'scale(' + s + ')'
+        on.style.transform = 'scale(' + s + ')'
         box.style.height = Math.round(PIC_H * s) + 'px'
       }
       fitPicture()

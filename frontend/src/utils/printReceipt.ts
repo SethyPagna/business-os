@@ -7,7 +7,8 @@ import {
 import type { ReceiptPrintSettings } from '../types/receiptContracts'
 import { computeFixedSheetFit, computeImagePageSegments, computeImagePdfLayout, isSingleSheetPaperSize } from './receiptPdfLayout.ts'
 import { RECEIPT_ITEM_COLUMN_GAP_EM, RECEIPT_ROW_GRID_TEMPLATE, receiptItemGridTemplate } from './receiptItemColumns.ts'
-import { receiptLengthDiagnosticLine, receiptPreviewDiagnosticLines, receiptPreviewSettings, type ReceiptPreviewSettings, type ReceiptPreviewTranslate } from './receiptPreviewDiagnostics.ts'
+import { receiptPreviewScreenCss, receiptPrinterBandMm } from './receiptScreenSheet.ts'
+import { RECEIPT_PREVIEW_COPY, receiptLengthDiagnosticLine, receiptPreviewDiagnosticLines, receiptPreviewSettings, type ReceiptPreviewSettings, type ReceiptPreviewTranslate } from './receiptPreviewDiagnostics.ts'
 import { appFontFaceCss, openPrintPreviewWindow, printHtmlInHiddenFrame, waitForFrameAssets } from './printSurface.ts'
 // Bounded: every asset shares one deadline, and a missing one is left out
 // rather than holding or failing the print (see receiptAssetLoader.ts).
@@ -89,6 +90,8 @@ type PrintableReceiptLayout = {
   /** One physical card/label: the whole receipt has to land on this one page. */
   singleSheet: boolean
   previewSettings?: ReceiptPreviewSettings
+  /** On screen only: the printer's blank strip shown around the sheet. */
+  screenBandMm?: number
   // The owner's chosen fallback strategy for continuous-roll paper (see
   // ReceiptPrintSettings.pageSizeMode). Defaults to 'measured' so a caller
   // that builds a layout without this field (existing tests, a genuinely
@@ -1235,6 +1238,7 @@ async function createPrintableReceiptMarkup(content: ReceiptContent, qr: QrPrint
       // hostPrintSettings so the shown margins match what actually printed
       // (capped side margins in driver-forms mode, unchanged otherwise).
       previewSettings: receiptPreviewSettings(hostPrintSettings),
+      screenBandMm: receiptPrinterBandMm({ onPrinterPaper: printsOnDriverForms, rollWidthMm: getPaperWidthMm(printSettings), printWidthMm: widthMm }),
       pageSizeMode,
     }
   }, hostPrintSettings, { cardFromTopEdge: printsOnDriverForms && singleSheet })
@@ -1324,7 +1328,13 @@ export function buildPrintablePreviewDocument(layout: PrintableReceiptLayout, op
           page-break-inside: avoid;
         }`
   const title = options.title === '' ? '' : (options.title || 'Receipt')
-  const toolbarTitle = title || 'Receipt Preview'
+  // The heading is translated on screen only: the document title stays, it names
+  // the file a Save as PDF writes.
+  const word = (key: string, english: string) => {
+    const localized = options.previewTranslate?.(key)
+    return localized && localized !== key ? localized : english
+  }
+  const toolbarTitle = title ? title.replace(/^Receipt\b/, () => word('receipt', 'Receipt')) : word('receipt', 'Receipt')
   const note = options.note ? `<div class="receipt-note">${escapeHtml(options.note)}</div>` : ''
   const diagnostics = receiptPreviewDiagnosticLines(layout,
     layout.previewSettings || receiptPreviewSettings(options.printSettings || getPrintSettings()), options.previewTranslate)
@@ -1457,6 +1467,7 @@ export function buildPrintablePreviewDocument(layout: PrintableReceiptLayout, op
         overflow-wrap: anywhere;
         word-break: break-word;
       }
+      ${receiptPreviewScreenCss(layout.screenBandMm || 0)}
       @page {
         ${omitPageSize ? '' : `size: ${pageSizeCss};`}
         margin: 0;
@@ -1519,11 +1530,11 @@ export function buildPrintablePreviewDocument(layout: PrintableReceiptLayout, op
       <div class="receipt-toolbar">
         <div class="receipt-toolbar-copy">
           <h1 class="receipt-toolbar-title">${escapeHtml(toolbarTitle)}</h1>
-          <p class="receipt-toolbar-subtitle">Printable receipt preview. Use Print to print now or Save as PDF from your browser.</p>
+          <p class="receipt-toolbar-subtitle">${escapeHtml(word('receipt_print_window_hint', RECEIPT_PREVIEW_COPY.receipt_print_window_hint))}</p>
         </div>
         <div class="receipt-toolbar-actions">
-          <button type="button" data-receipt-action="print">Print</button>
-          <button type="button" data-receipt-action="close">Close</button>
+          <button type="button" data-receipt-action="print">${escapeHtml(word('print', 'Print'))}</button>
+          <button type="button" data-receipt-action="close">${escapeHtml(word('close', 'Close'))}</button>
         </div>
         <div class="receipt-print-diagnostics" data-receipt-print-diagnostics="true">${diagnostics}${lengthLine}</div>
       </div>
@@ -1964,6 +1975,11 @@ function extractReceiptLines(content: ReceiptContent): string[] {
   return lines.length ? lines : ['Receipt preview', 'Open the PDF after it downloads to view or print it.']
 }
 
+function pdfFallbackNote(options: ReceiptPrintOptions): string {
+  const localized = options.previewTranslate?.('receipt_pdf_preview_fallback')
+  return localized && localized !== 'receipt_pdf_preview_fallback' ? localized : 'PDF export was unavailable, so a printable receipt preview was opened instead.'
+}
+
 export async function downloadReceiptPdf(content: ReceiptContent, options: ReceiptPrintOptions = {}) {
   try {
     const blob = await createReceiptPdfBlob(content, options)
@@ -1978,7 +1994,7 @@ export async function downloadReceiptPdf(content: ReceiptContent, options: Recei
       await openPrintableReceiptPreview(content, {
         ...options,
         autoPrint: options.autoPrintOnPreviewFallback ?? true,
-        note: options.previewFallbackNote || 'PDF export could not be generated automatically, so a printable receipt preview was opened instead.',
+        note: options.previewFallbackNote || pdfFallbackNote(options),
       })
       return { blob: null, fileName: null, url: null, mode: 'preview-fallback' }
     }
@@ -2013,7 +2029,7 @@ export async function openReceiptPdf(content: ReceiptContent, options: ReceiptPr
       return openPrintableReceiptPreview(content, {
         ...options,
         autoPrint: false,
-        note: options.previewFallbackNote || 'PDF export could not be generated automatically, so a printable receipt preview was opened instead.',
+        note: options.previewFallbackNote || pdfFallbackNote(options),
       })
     }
     throw error
