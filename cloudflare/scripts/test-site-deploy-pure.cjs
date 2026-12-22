@@ -66,6 +66,7 @@ const goodSite = (over = {}) => ({
   [`.workers.dev/`]: reply(200, '<html>', GOOD_HEADERS),
   '/pricing.html': reply(200, '<html>'),
   '/security.html': reply(200, '<html>'),
+  '/privacy.html': reply(200, '<html>'),
   '/plans.json': reply(200, '{}'),
   '/tests/site.test.cjs': reply(404, 'nf'),
   '/README.md': reply(404, 'nf'),
@@ -262,7 +263,7 @@ async function main() {
     const code = await guard.runAfter(ENV, { fetch: fakeFetch(goodSite()), log: out.log, sleep: async () => {} })
     assert.strictEqual(code, 0)
     assert.ok(out.lines[0].startsWith('Public address: https://home.' + SUB + '.workers.dev/'), out.lines[0])
-    assert.strictEqual(out.lines.filter((l) => l.startsWith('ok  ')).length, 8)
+    assert.strictEqual(out.lines.filter((l) => l.startsWith('ok  ')).length, 9)
     assert.ok(!out.lines.some((l) => l.startsWith('FAIL')))
   })
 
@@ -273,6 +274,7 @@ async function main() {
       'pricing missing': { '/pricing.html': reply(404, 'x') },
       'plans.json missing': { '/plans.json': reply(404, 'x') },
       'security missing': { '/security.html': reply(500, 'x') },
+      'privacy missing': { '/privacy.html': reply(404, 'x') },
       'no csp': { '.workers.dev/': reply(200, '<html>', { 'x-robots-tag': 'noindex' }) },
       'no robots': { '.workers.dev/': reply(200, '<html>', { 'content-security-policy': "default-src 'none'" }) }
     }
