@@ -43,7 +43,7 @@ const STRINGS = {
     priv_4: 'The demo runs in your browser. Nothing you type in it leaves your device.',
     priv_5: 'Fonts load from Google Fonts, so Google receives the request for them, with your internet address and browser details.',
     priv_6: 'Cloudflare delivers the pages and processes each request to do so.',
-    priv_7: 'The shop address you type under Sign in is kept in your browser only and is sent nowhere. Pressing Open takes you to that address.',
+    priv_7: 'The shop address you open from Sign in is kept in this browser until you press Forget. This website sends it nowhere.',
     priv_date: 'Last changed: 22 December 2026',
     title_404: '{name}: Page not found',
     nf_h: 'Page not found',
@@ -121,6 +121,7 @@ const STRINGS = {
     grp_one: '1 feature',
     grp_n: '{n} features',
     grp_of: '{n} of {m}',
+    grp_of_partly: '{n} of {m} \u00B7 {p} partly',
     plan_line: 'Each plan includes the plans before it.',
     partly: 'Partly',
 
@@ -166,7 +167,7 @@ const STRINGS = {
     si_label: 'អាសយដ្ឋានហាង',
     si_note: 'អ្នកចូលគណនីនៅលើទំព័ររបស់ហាងអ្នកផ្ទាល់។',
     si_open: 'បើក',
-    si_forget: 'ភ្លេច',
+    si_forget: 'លុប',
     si_opens: 'នឹងបើក {url}',
     si_error: 'វាយអាសយដ្ឋានដូចជា shop.example.com',
     priv_1: 'គេហទំព័រនេះមិនប្រើខូគីទេ។ អ្វីដែលអ្នកវាយនៅលើគេហទំព័រនេះ មិនត្រូវបានផ្ញើមកយើងទេ។',
@@ -175,7 +176,7 @@ const STRINGS = {
     priv_4: 'ការសាកល្បងដំណើរការក្នុងកម្មវិធីរុករករបស់អ្នក។ អ្វីដែលអ្នកវាយចូល មិនចាកចេញពីឧបករណ៍របស់អ្នកទេ។',
     priv_5: 'ពុម្ពអក្សរផ្ទុកពី Google Fonts ដូច្នេះ Google ទទួលសំណើសុំពុម្ពអក្សរ រួមទាំងអាសយដ្ឋានអ៊ីនធឺណិត និងព័ត៌មានកម្មវិធីរុករករបស់អ្នក។',
     priv_6: 'Cloudflare ចែកចាយទំព័រទាំងនេះ ហើយដំណើរការរាល់សំណើដើម្បីចែកចាយ។',
-    priv_7: 'អាសយដ្ឋានហាងដែលអ្នកវាយក្នុង «ចូលគណនី» ត្រូវបានរក្សាទុកតែក្នុងកម្មវិធីរុករករបស់អ្នក ហើយមិនត្រូវបានផ្ញើទៅកន្លែងណាទេ។ ការចុច «បើក» នាំអ្នកទៅអាសយដ្ឋាននោះ។',
+    priv_7: 'អាសយដ្ឋានហាងដែលអ្នកបើកពី «ចូលគណនី» ត្រូវបានរក្សាទុកក្នុងកម្មវិធីរុករកនេះ រហូតដល់អ្នកចុច «លុប»។ គេហទំព័រនេះមិនផ្ញើវាទៅកន្លែងណាទេ។',
     priv_date: 'កែប្រែចុងក្រោយ៖ 22 ធ្នូ 2026',
     title_404: '{name}៖ រកមិនឃើញទំព័រ',
     nf_h: 'រកមិនឃើញទំព័រ',
@@ -253,6 +254,7 @@ const STRINGS = {
     grp_one: '1 មុខងារ',
     grp_n: '{n} មុខងារ',
     grp_of: '{n} ក្នុង {m}',
+    grp_of_partly: '{n} ក្នុង {m} \u00B7 {p} មួយផ្នែក',
     plan_line: 'កញ្ចប់នីមួយៗ មានមុខងារទាំងអស់របស់កញ្ចប់មុនៗ។',
     partly: 'មួយផ្នែក',
 
@@ -271,12 +273,11 @@ const parseShopAddress = (raw) => {
   const text = String(raw == null ? '' : raw).trim()
   if (!text || text.length > 120 || /\s/.test(text) || text.includes('@') || text.startsWith('//')) return null
   const scheme = 'https:' + '//'
-  let full = text
-  if (/^[a-z][a-z0-9+.-]*:/i.test(text)) {
-    if (text.slice(0, scheme.length).toLowerCase() !== scheme) return null
-  } else {
-    full = scheme + text
-  }
+  let rest = text
+  if (text.slice(0, scheme.length).toLowerCase() === scheme) rest = text.slice(scheme.length)
+  else if (/^[a-z][a-z0-9+.-]*:/i.test(text)) return null
+  if (rest.split(/[/?#]/)[0].includes(':')) return null
+  const full = scheme + rest
   let u
   try { u = new URL(full) } catch (e) { return null }
   if (u.protocol !== 'https:' || u.username || u.password) return null
@@ -573,7 +574,8 @@ if (typeof document !== 'undefined') {
       ico.appendChild(icon(group.icon))
       btn.appendChild(ico)
       btn.appendChild(el('span', 'group-name', pick(group.label)))
-      btn.appendChild(el('span', 'group-count', t('grp_of', { n: have, m: rows.length })))
+      const partly = rows.filter((f) => cellStatus(f, plan.key) === 'partly').length
+      btn.appendChild(el('span', 'group-count', partly ? t('grp_of_partly', { n: have, m: rows.length, p: partly }) : t('grp_of', { n: have, m: rows.length })))
       const chev = el('span', 'chev')
       chev.appendChild(icon('chevD'))
       btn.appendChild(chev)
@@ -761,7 +763,7 @@ if (typeof document !== 'undefined') {
 
   const SAFE_PICK = [
     'Passwords are stored only as one-way codes',
-    'The app is served over encrypted HTTPS',
+    'Shop addresses use HTTPS',
     'Rejecting or removing a device',
     'Each shop has its own copy',
     'An administrator can take a backup by hand',
@@ -1162,6 +1164,8 @@ if (typeof document !== 'undefined') {
   const setTheme = (name) => {
     if (name === 'dark') document.documentElement.setAttribute('data-theme', 'dark')
     else document.documentElement.removeAttribute('data-theme')
+    const scheme = document.querySelector('meta[name="color-scheme"]')
+    if (scheme) scheme.setAttribute('content', name === 'dark' ? 'dark' : 'light')
     try { localStorage.setItem(THEME_KEY, name) } catch (e) { /* storage blocked: the choice lasts for this page */ }
     paintTheme()
   }

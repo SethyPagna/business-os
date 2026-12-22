@@ -237,7 +237,7 @@ html.js .reveal.now { opacity: 1; transform: none; transition: none; }
 .hero-grid { display: grid; gap: var(--s-16); align-items: center; }
 .hero-text { display: grid; gap: var(--s-12); justify-items: start; min-width: 0; }
 .hero-kicker { font-size: var(--t-14); font-weight: 700; color: var(--accent-ink); }
-.hero h1 { font-size: var(--t-display); }
+.hero h1 { font-size: var(--t-display); text-wrap: balance; }
 .hero .lead { font-size: var(--t-16); color: var(--ink-2); max-width: 34rem; }
 .hero-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-12); width: 100%; max-width: 26rem; }
 .hero-actions .btn { width: 100%; }
@@ -346,10 +346,7 @@ html[lang="km"] .plan-card .plan-sum { min-height: calc(3 * 1.7em); }
 .plan-card { padding-bottom: var(--s-16); }
 .plan-card .plan-see { width: 100%; margin-top: auto; }
 .plan-switch { display: grid; width: 100%; margin: 0 0 var(--s-12); position: sticky; top: calc(var(--head-h) + var(--guide-h)); z-index: 5; background: var(--bg); }
-.plan-cards { --cols: 1; }
-@media (min-width: 700px) {
-  .plan-cards { --cols: 2; }
-}
+.plan-cards { --cols: 2; }
 @media (min-width: 900px) {
   .plan-switch { display: none; }
   .plan-cards { --cols: 4; }

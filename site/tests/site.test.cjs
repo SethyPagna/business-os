@@ -676,10 +676,10 @@ if (typeof plans.product.terms_ready !== 'boolean') barProblems.push('product.te
 if (!/terms_ready !== true/.test(siteSrc)) barProblems.push('Terms shows only when terms_ready is true')
 const { parseShopAddress } = require(path.join(SITE, 'site.js'))
 const S = 'https:' + '//'
-const BAD = ['http:' + '//x.com', 'x', 'a@b.com', S + 'user:pw@x.com', 'javascript:alert(1)', '//x.com', 'shop example.com', ' ', '', S, 'ftp:' + '//x.com', 'x.c0m1', '1.2.3.4', S + 'x.com@evil.com', '-a.example.com', 'a_b.example.com', 'data:text/html,hi', 'https:evil.com']
+const BAD = ['http:' + '//x.com', 'x', 'a@b.com', S + 'user:pw@x.com', 'javascript:alert(1)', '//x.com', 'shop example.com', ' ', '', S, 'ftp:' + '//x.com', 'x.c0m1', '1.2.3.4', S + 'x.com@evil.com', '-a.example.com', 'a_b.example.com', 'data:text/html,hi', 'https:evil.com', 'shop.example.com:8443', S + 'shop.example.com:8443/', S + 'shop.example.com:443/', 'shop.example.com:']
 BAD.forEach((s) => { if (parseShopAddress(s) !== null) barProblems.push('address "' + s + '" must be refused, got ' + parseShopAddress(s)) })
 const OK = S + 'shop.example.com/'
-const GOOD = [['shop.example.com', OK], [S + 'shop.example.com', OK], ['  Shop.Example.com ', OK], ['shop.example.com/path?x=1', OK], [S + 'shop.example.com:8443/a#b', OK], [S.toUpperCase() + 'shop.example.com', OK]]
+const GOOD = [['shop.example.com', OK], [S + 'shop.example.com', OK], ['  Shop.Example.com ', OK], ['shop.example.com/path?x=1', OK], [S.toUpperCase() + 'shop.example.com', OK]]
 GOOD.forEach(([s, want]) => { if (parseShopAddress(s) !== want) barProblems.push('address "' + s + '" should lead to ' + want + ', got ' + parseShopAddress(s)) })
 if (/location\.(?:search|hash)|URLSearchParams|document\.referrer/.test(siteSrc)) barProblems.push('the shop address must never be read from the link, query string or hash')
 if (!/window\.location\.href = url/.test(siteSrc) || (siteSrc.match(/location\.href\s*=/g) || []).length !== 1) barProblems.push('exactly one place sends the visitor away, and only with the parsed address')
@@ -723,7 +723,7 @@ else {
   jsAll.forEach(([, s]) => { for (const m of s.matchAll(/(?:local|session)Storage\.(?:get|set|remove)Item\(\s*(?:'([^']+)'|(\w+))/g)) keysUsed.add(m[1] || consts[m[2]] || '?' + m[2]) })
   const want = ['bos-demo-device', 'bos-site-lang', 'bos-site-shop', 'bos-site-theme']
   if (JSON.stringify([...keysUsed].sort()) !== JSON.stringify(want)) privProblems.push('storage keys in use are ' + [...keysUsed].sort().join(',') + ', the page names language, theme, demo view and shop address')
-  if (!/Nothing you type on this website is sent to us/.test(STRINGS.en.priv_1) || !/shop address/.test(STRINGS.en.priv_7) || !/browser only/.test(STRINGS.en.priv_7)) privProblems.push('priv_1 and priv_7 must state what the code does with typed text and the shop address')
+  if (!/Nothing you type on this website is sent to us/.test(STRINGS.en.priv_1) || !/shop address/.test(STRINGS.en.priv_7) || !/this browser until you press Forget/.test(STRINGS.en.priv_7)) privProblems.push('priv_1 and priv_7 must state what the code does with typed text and the shop address')
   const sentOut = jsAll.filter(([, s]) => /\blocation\.href\s*=|location\.assign|location\.replace|window\.open/.test(s)).map(([n]) => n)
   if (sentOut.join(',') !== 'site.js') privProblems.push('only site.js may send the visitor to another address, found ' + sentOut.join(','))
   if (!/language/.test(STRINGS.en.priv_3) || !/theme/.test(STRINGS.en.priv_3) || !/demo view/.test(STRINGS.en.priv_3)) privProblems.push('priv_3 must name the three things kept')
@@ -731,6 +731,13 @@ else {
   const csp = read(path.join(SITE, '_headers'))
   if (!/connect-src 'self'/.test(csp) || !/script-src 'self'/.test(csp)) privProblems.push('the policy must keep connect-src and script-src to the site itself')
 }
+const pinProblems = []
+const secText = read(secFile)
+;['Once a device has its signed cookie', 'without full access', 'shared limit', 'Shop addresses use HTTPS, and browsers are told to keep using it', 'On Pro and higher', 'On Max and higher', 'Undo cannot reverse creating returns'].forEach((s) => { if (!secText.includes(s)) pinProblems.push('security.json must keep "' + s + '"') })
+;['served over encrypted HTTPS', 'do not make shop staff wait', 'Non-administrator staff'].forEach((s) => { if (secText.includes(s)) pinProblems.push('security.json must not say "' + s + '"') })
+if (!/Shop addresses use HTTPS/.test(siteSrc) || /served over encrypted HTTPS/.test(siteSrc)) pinProblems.push('the introduction Safety tile must pick the HTTPS claim by its new first words')
+check('security wording pinned: the qualifiers added after the independent review cannot be shortened away again', pinProblems)
+
 check('privacy page: at most 150 words, no hedge words, a date, in both languages, and every statement matches the site code (no cookie, no form, no outgoing data, no outside script, three storage keys, only the font hosts)', privProblems)
 
 if (failed) {
