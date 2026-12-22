@@ -101,10 +101,10 @@
         h('div', { class: 'scan-list' }, data.products.map((p) => h('button', { type: 'button', class: 'btn-line', data: { act: 'cscan-' + p.id }, on: { click: () => { ctx.closeModal(); st.q = p.barcode; search.value = p.barcode; ctx.changed() } } }, h('span', { class: 'mono' }, p.barcode), ' ', p.name))))
       ctx.modal({ raw: win(ctx, T('scan_barcode'), body, null), label: T('scan_barcode'), cls: 'win-back', focus: null })
     }
-    const filterBtn = h('button', { type: 'button', class: 'ibtn brown', 'aria-label': T('filters'), data: { act: 'cfilter' } }, ic('filter'), h('span', { class: 'fbadge' }, '1'))
+    const filterBtn = h('button', { type: 'button', class: 'ibtn brown', 'aria-label': T('filters'), data: { act: 'cfilter' } }, ic('filter'), h('span', { class: 'fbadge', hidden: st.cat === 'all' }, '1'))
     const filterMenu = popover(filterBtn, (close, paintPop) => {
       const cats = data.products.map((p) => p.category).filter((c, i, a) => a.indexOf(c) === i)
-      return [popOptions(T('category'), [{ v: 'all', label: T('all'), on: st.cat === 'all' }].concat(cats.map((c) => ({ v: c, label: c, on: st.cat === c }))), (v) => { st.cat = v; ctx.changed(); paintPop() }, 'ccat')]
+      return [popOptions(T('category'), [{ v: 'all', label: T('all'), on: st.cat === 'all' }].concat(cats.map((c) => ({ v: c, label: c, on: st.cat === c }))), (v) => { st.cat = v; filterBtn.querySelector('.fbadge').hidden = v === 'all'; ctx.changed(); paintPop() }, 'ccat')]
     }, 'right')
     const submit = h('button', { type: 'button', class: 'btn-send', data: { act: 'submit', hint: 'h_submit' }, on: { click: () => openReview() } }, ic('send'), ' ', T('submit'))
     const group = h('div', { class: 'cgroup' }, h('strong', null, T('c_group_never').toUpperCase()), ' ', h('span', { class: 'gn' }), h('span', { class: 'grow' }), ic('chevD'))
@@ -282,7 +282,7 @@
     const filterBtn = h('button', { type: 'button', class: 'ibtn', 'aria-label': T('filters'), data: { act: 'rfilter' } }, ic('filter'))
     const filterMenu = popover(filterBtn, (close, paintPop) => [
       popOptions(T('rpt_payment'), [{ v: 'all', label: T('all'), on: st.fm === 'all' }].concat(core.METHODS.map((m) => ({ v: m, label: T('m_' + m), on: st.fm === m }))), (v) => { st.fm = v; ctx.changed(); paintPop() }, 'rfm'),
-      popOptions(T('rpt_status'), [['all', 'all'], ['completed', 'completed'], ['notpaid', 'not_paid']].map(([v, k]) => ({ v, label: T(k), on: st.fs === v })), (v) => { st.fs = v; ctx.changed(); paintPop() }, 'rfs')], 'right')
+      popOptions(T('rpt_status'), [['all', 'all'], ['completed', 'completed'], ['delivery', 'awaiting_delivery'], ['notpaid', 'not_paid']].map(([v, k]) => ({ v, label: T(k), on: st.fs === v })), (v) => { st.fs = v; ctx.changed(); paintPop() }, 'rfs')], 'right')
     const moreMenu = popover(h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('more_actions'), data: { act: 'rmore' } }, ic('dots')), (close) => [
       h('div', { class: 'popm-list' },
         [['rx-csv', 'download', 'export_csv', 'msg_export_csv'], ['rx-print', 'print', 'print', 'msg_print_report'], ['rx-xlsx', null, 'rpt_export_excel', 'msg_export_xlsx']].map(([act, icon, label, msg]) => h('button', { type: 'button', class: 'popm-item', data: { act }, on: { click: () => { close(); ctx.toast(msg) } } }, icon ? ic(icon) : null, ' ', T(label))))], 'right')
@@ -331,7 +331,7 @@
         return h('div', { class: 'ov' },
           grp('revenue', pl('+', 'rpt_total_sales', r.totalSales), pl('\u2212', 'rpt_item_discounts', r.itemDisc), pl('\u2212', 'rpt_store_discounts', r.storeDisc), pl('\u2212', 'rpt_membership_discounts', r.memberDisc), r.floor ? pl('+', 'rpt_net_sales_floor', r.floor) : null, gl(), pl('', 'rpt_net_sales', r.net, true), pl('\u2212', 'rpt_refunds', r.refunds), gl(), pl('', 'rpt_revenue', r.revenue, true, true)),
           grp('rpt_group_collected', gl(), pl('', 'collected_total', r.collected, true, true)),
-          grp('est_profit', gl(), pl('', 'rpt_carried', r.revenue, true, true), pl('\u2212', 'rpt_cogs', r.cogs, false, true), pl('+', 'rpt_deliv_in', r.deliv, false, true), pl('\u2212', 'rpt_deliv_out', 0, false, true), gl(), pl('', 'rpt_gross', r.profit, true, true), pl('\u2212', 'rpt_opex', 0, false, true), gl(), pl('', 'rpt_final', r.profit, true)))
+          grp('est_profit', gl(), pl('', 'rpt_carried', r.revenue, true, true), pl('\u2212', 'rpt_cogs', r.cogs, false, true), pl('+', 'rpt_deliv_in', r.deliv, false, true), pl('\u2212', 'rpt_deliv_out', 0, false, true), gl(), pl('', 'rpt_gross', r.profit, true, true), pl('\u2212', 'rpt_opex', 0, false, false), gl(), pl('', 'rpt_final', r.profit, true)))
       }
       return h('div', { class: 'ov' }, t)
     }
@@ -395,9 +395,9 @@
     const addedYmd = (c) => (c.fresh ? ctx.today : core.addDays(ctx.today, -2))
     const GENDERS = [['all', 'all'], ['m', 'g_male'], ['f', 'g_female'], ['o', 'cu_other'], ['', 'unspecified']]
     const genderLabel = (g) => T(g === 'm' ? 'g_male' : g === 'f' ? 'g_female' : g === 'o' ? 'cu_other' : 'unspecified')
-    const snap = (c) => ({ name: c.name, phone: c.phone, email: c.email || '', gender: c.gender || '' })
+    const snap = ctx.snap
     const FIELDS = [['name', 'name'], ['phone', 'phone'], ['email', 'email'], ['gender', 'gender']]
-    const stamp = () => core.fmtDate(ctx.today) + ' ' + new Date().toTimeString().slice(0, 5)
+    const stamp = ctx.stamp
     const setFields = (c, to) => {
       FIELDS.forEach(([f]) => { if ((c[f] || '') !== (to[f] || '')) { st.recs.push({ cid: c.id, field: f, from: c[f] || '', to: to[f] || '', when: stamp() }); c[f] = to[f] } })
     }
@@ -407,14 +407,13 @@
       else if (st.sort === 'asc') out = out.slice().reverse()
       return out
     }
-    const logAct = (e) => { st.log = st.log.filter((x) => !x.undone); st.seq += 1; e.id = st.seq; e.undone = false; st.log.push(e) }
+    const logAct = (e) => core.histPush(st.hist, e)
     const logLabel = (e) => T(e.kind === 'add' ? 'add_customer' : e.kind === 'edit' ? 'edit' : 'delete') + ' \u00B7 ' + e.name
     const applyEntry = (e, undo) => {
       const c = ctx.customer(e.cid)
       if (e.kind === 'add') { if (undo) ctx.forget(e.cid); else ctx.unforget(e.cid) }
       else if (e.kind === 'delete') { if (undo) ctx.unforget(e.cid); else ctx.forget(e.cid) }
       else if (c) setFields(c, undo ? e.before : e.after)
-      e.undone = !!undo
       paintList()
     }
 
@@ -443,26 +442,24 @@
       const body = h('div', { class: 'pw' }, mine.length ? h('ul', { class: 'rec-list' }, mine.map((r) => h('li', { data: { rec: r.field } }, h('strong', null, T(r.field)), h('small', null, ' ' + data.cashier + ' \u00B7 ' + r.when), h('div', { class: 'rec-chg' }, val(r.field, r.from), ' \u2192 ', h('b', null, val(r.field, r.to)))))) : h('p', { class: 'empty' }, T('cu_no_data')))
       ctx.modal({ raw: win(T('records') + ' \u00B7 ' + c.name, body, null), label: T('records'), cls: 'win-back', focus: null })
     }
+    const focusRow = (id) => window.setTimeout(() => {
+      if (document.querySelector('.screen .modal-back')) return
+      const n = document.querySelector('.screen ' + (id ? '[data-act="cu-' + id + '"]' : '.cu-table .rowbtn, .screen .cu-cards button')) || document.querySelector('.screen [data-act="cu-filter"]')
+      if (n) n.focus({ preventScroll: true })
+    }, 80)
     const editCust = (c) => {
-      const before = snap(c)
-      window.BOSUI.customerDialog(ctx, c, () => {
-        const after = snap(c)
-        const changed = FIELDS.filter(([f]) => before[f] !== after[f])
-        changed.forEach(([f]) => st.recs.push({ cid: c.id, field: f, from: before[f], to: after[f], when: stamp() }))
-        if (changed.length) logAct({ kind: 'edit', cid: c.id, name: after.name, before, after })
-        ctx.changed()
-      })
+      window.BOSUI.customerDialog(ctx, c, () => { ctx.changed(); focusRow(c.id) })
     }
     const delCust = (c) => ctx.modal({
       title: T('delete_customer'), body: h('p', { class: 'modal-p' }, T('confirm_delete')),
-      actions: [{ label: T('cancel'), act: 'del-cancel' }, { label: T('delete'), act: 'del-confirm', primary: true, run: () => { logAct({ kind: 'delete', cid: c.id, name: c.name }); ctx.forget(c.id); ctx.changed(); ctx.toast('customer_deleted') } }]
+      actions: [{ label: T('cancel'), act: 'del-cancel' }, { label: T('delete'), act: 'del-confirm', primary: true, run: () => { logAct({ kind: 'delete', cid: c.id, name: c.name }); ctx.forget(c.id); ctx.changed(); ctx.toast('customer_deleted'); focusRow(null) } }]
     })
 
     const open = (id) => {
       const c = ctx.customer(id)
       const pb = core.pointsBreakdown(c.points)
       const field = (k, v, cls) => h('div', { class: 'sd-row' }, h('span', { class: 'sd-l' }, T(k)), h('span', { class: 'sd-v ' + (cls || '') }, v))
-      const body = h('div', { class: 'cdet' }, field('name', c.name), field('membership', c.member), field('loyalty', core.pts(core.pointsBalance(pb))), ...[['pts_earned', 'earned'], ['pts_redeemed', 'redeemed'], ['pts_reward', 'rewarded'], ['pts_deducted', 'deducted']].map(([k, f]) => field(k, core.pts(pb[f]))), field('phone', c.phone), field('email', '-'), field('gender', T('unspecified')), field('contact_options', '-'), field('notes', '-'), field('added', added(c)))
+      const body = h('div', { class: 'cdet' }, field('name', c.name), field('membership', c.member), field('loyalty', core.pts(core.pointsBalance(pb))), ...[['pts_earned', 'earned'], ['pts_redeemed', 'redeemed'], ['pts_reward', 'rewarded'], ['pts_deducted', 'deducted']].map(([k, f]) => field(k, core.pts(pb[f]))), field('phone', c.phone), field('email', c.email || '-'), field('gender', genderLabel(c.gender || '')), field('contact_options', '-'), field('notes', '-'), field('added', added(c)))
       const foot = [
         h('button', { type: 'button', class: 'btn-line', data: { act: 'cd-purchases' }, on: { click: () => purchases(c) } }, T('purchases')),
         h('button', { type: 'button', class: 'btn-line', data: { act: 'cd-records' }, on: { click: () => records(c) } }, T('records')),
@@ -474,7 +471,7 @@
       ctx.modal({ raw: detBox, label: c.name, cls: 'win-back', focus: null })
     }
 
-    const addDialog = () => window.BOSUI.customerDialog(ctx, null, (c) => { c.fresh = true; st.q = ''; logAct({ kind: 'add', cid: c.id, name: c.name }); ctx.changed() })
+    const addDialog = () => window.BOSUI.customerDialog(ctx, null, (c) => { c.fresh = true; st.q = ''; ctx.changed() })
 
     const paintList = () => {
       const q = norm(st.q)
@@ -497,17 +494,17 @@
             h('td', null, popover(h('button', { type: 'button', class: 'ibtn dots', 'aria-label': T('options') + ': ' + c.name, data: { act: 'cu-opt-' + c.id } }, ic('dots')), (close) => [h('div', { class: 'popm-list' }, h('button', { type: 'button', class: 'popm-item', data: { act: 'cu-edit-' + c.id }, on: { click: () => { close(); editCust(c) } } }, ic('pencil'), ' ', T('edit')), h('button', { type: 'button', class: 'popm-item', data: { act: 'cu-del-' + c.id }, on: { click: () => { close(); delCust(c) } } }, T('delete')))], 'right')))))))
     }
 
-    const histRow = (e, kind) => h('button', { type: 'button', class: 'popm-item hist', data: { act: 'hist-' + kind + '-' + e.id }, on: { click: () => { applyEntry(e, kind === 'undo'); histMenu.paint() } } }, h('span', { class: 'grow' }, logLabel(e)), h('span', { class: 'hist-tag ' + kind }, T(kind === 'undo' ? 'cu_undo' : 'cu_redo')))
+    const histRow = (e, kind) => h('button', { type: 'button', class: 'popm-item hist', data: { act: 'hist-' + kind + '-' + e.id }, on: { click: () => { if (kind === 'undo') core.histUndo(st.hist, e.id); else core.histRedo(st.hist, e.id); applyEntry(e, kind === 'undo'); histMenu.paint() } } }, h('span', { class: 'grow' }, logLabel(e)), h('span', { class: 'hist-tag ' + kind }, T(kind === 'undo' ? 'cu_undo' : 'cu_redo')))
     const histMenu = popover(h('button', { type: 'button', class: 'btn-line', data: { act: 'cu-history' } }, ic('rotate'), ' ', T('history')), () => {
-      const undoable = st.log.filter((e) => !e.undone)
-      const redoable = st.log.filter((e) => e.undone)
+      const undoable = st.hist.undo
+      const redoable = st.hist.redo
       return [
         h('div', { class: 'hist-head' }, h('strong', null, T('history')),
-          h('button', { type: 'button', class: 'btn-line sm', disabled: undoable.length ? null : true, data: { act: 'hist-undo' }, on: { click: () => { const e = undoable[undoable.length - 1]; if (e) { applyEntry(e, true); histMenu.paint() } } } }, T('cu_undo')),
-          h('button', { type: 'button', class: 'btn-line sm', disabled: redoable.length ? null : true, data: { act: 'hist-redo' }, on: { click: () => { const e = redoable[redoable.length - 1]; if (e) { applyEntry(e, false); histMenu.paint() } } } }, T('cu_redo'))),
-        st.log.length ? null : h('p', { class: 'popm-p' }, T('cu_none_recent')),
+          h('button', { type: 'button', class: 'btn-line sm', disabled: undoable.length ? null : true, data: { act: 'hist-undo' }, on: { click: () => { const e = core.histUndo(st.hist); if (e) { applyEntry(e, true); histMenu.paint() } } } }, T('cu_undo')),
+          h('button', { type: 'button', class: 'btn-line sm', disabled: redoable.length ? null : true, data: { act: 'hist-redo' }, on: { click: () => { const e = core.histRedo(st.hist); if (e) { applyEntry(e, false); histMenu.paint() } } } }, T('cu_redo'))),
+        undoable.length || redoable.length ? null : h('p', { class: 'popm-p' }, T('cu_none_recent')),
         ...undoable.slice(-10).reverse().map((e) => histRow(e, 'undo')),
-        ...redoable.slice(-10).reverse().map((e) => histRow(e, 'redo'))]
+        ...redoable.slice(-10).reverse().map((e) => histRow(e, 'redo'))].filter(Boolean)
     }, 'hist')
     const historyMenu = histMenu
     const exportDialog = () => {
@@ -532,7 +529,7 @@
       return [
         popOptions(T('cu_sort'), [['desc', 'cu_newest'], ['asc', 'cu_oldest']].map(([v, k]) => ({ v, label: T(k), on: st.sort === v })), (v) => pick(() => { st.sort = v })(), 'cf-sort'),
         popOptions(T('cu_group'), [['date', T('cu_date')], ['name', T('cu_az')]].map(([v, label]) => ({ v, label, on: st.group === v })), (v) => pick(() => { st.group = v })(), 'cf-group'),
-        popOptions(T('cu_period'), [{ v: 'all', label: T('cu_alltime'), on: st.year === 'all' && st.month === 'all' }, { v: 'y', label: String(ctx.today.y), on: st.year !== 'all' && st.month === 'all' }].concat(months.map((m) => ({ v: 'm' + m, label: String(m).padStart(2, '0'), on: st.month === m }))), (v) => pick(() => { if (v === 'all') { st.year = 'all'; st.month = 'all' } else if (v === 'y') { st.year = ctx.today.y; st.month = 'all' } else { st.year = ctx.today.y; st.month = Number(v.slice(1)) } })(), 'cf-period'),
+        popOptions(T('cu_period'), [{ v: 'all', label: T('cu_alltime'), on: st.year === 'all' }, { v: 'y', label: String(ctx.today.y), on: st.year !== 'all' && st.month === 'all' }].concat(st.year === 'all' ? [] : months.map((m) => ({ v: 'm' + m, label: T('mon_' + m), on: st.month === m }))), (v) => pick(() => { if (v === 'all') { st.year = 'all'; st.month = 'all' } else if (v === 'y') { st.year = ctx.today.y; st.month = 'all' } else { st.month = st.month === Number(v.slice(1)) ? 'all' : Number(v.slice(1)) } })(), 'cf-period'),
         popOptions(T('gender'), GENDERS.map(([v, k]) => ({ v: v || 'u', label: T(k), on: st.gender === v })), (v) => pick(() => { st.gender = v === 'u' ? '' : v })(), 'cf-gender'),
         h('button', { type: 'button', class: 'btn-line sm', data: { act: 'cf-clear' }, on: { click: pick(() => { st.sort = 'desc'; st.group = 'date'; st.year = 'all'; st.month = 'all'; st.gender = 'all' }) } }, T('clear'))]
     }, 'cfm')
@@ -541,9 +538,7 @@
       h('button', { type: 'button', 'aria-pressed': 'false', data: { act: 'cu-invoices' }, on: { click: () => { st.tab = 'inv'; showTab() } } }, ic('receiptd'), T('invoices')))
     const invHost = h('div', { class: 'cu-inv', hidden: true })
     const ivRows = () => ctx.sales().filter((s) => s.cust).sort((a, b) => (a.ago - b.ago) || (a.time < b.time ? 1 : -1)).map((s) => {
-      const paid = s.status === 'notpaid' ? core.paidOf(s) : s.total
-      const owed = Math.max(0, s.total - paid)
-      return { s, paid, owed, state: owed > 0 ? 'owed' : paid > s.total ? 'balance' : 'paid' }
+      return Object.assign({ s }, core.invoiceOf(s))
     }).filter((r) => (st.ic === 'all' || r.s.cust === st.ic) && (st.ist === 'all' || r.state === st.ist))
     const paintInv = () => {
       const rows = ivRows()
