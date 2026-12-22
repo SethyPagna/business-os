@@ -174,9 +174,9 @@ for (const m of demoSrc.matchAll(/\bhint: '([a-z_]+)'/g)) demoKeys.add(m[1])
 for (const m of demoSrc.matchAll(/\[\s*'([a-z_]+)'\s*,\s*'(?:[a-z_]+|dash|pos|box|clip|cash|users|receipt|folder|null)'/g)) if (demoData.strings[m[1]]) demoKeys.add(m[1])
 const areaIds = []
 const acts = {}
-for (const m of demoSrc.matchAll(/\{ id: '([a-z]+)', icon: '[a-z]+',(?: pro: true,)? acts: \[([^\]]+)\]/g)) { areaIds.push(m[1]); acts[m[1]] = m[2].split(',').map((s) => s.replace(/['\s]/g, '')) }
+for (const m of demoSrc.matchAll(/\{ id: '([a-z]+)', icon: '[a-z]+',(?: (?:pro|loy): true,)? acts: \[([^\]]+)\]/g)) { areaIds.push(m[1]); acts[m[1]] = m[2].split(',').map((s) => s.replace(/['\s]/g, '')) }
 areaIds.forEach((a) => { demoKeys.add('a_' + a); demoKeys.add('l_' + a); acts[a].forEach((x) => demoKeys.add('p_' + a + '_' + x)) })
-;['dashboard', 'pos', 'products', 'inventory', 'sales', 'contacts', 'receipt_settings', 'library', 'from_pro', 'hints', 'hints_toggle', 'toast_demo', 'rpt_overview', 'rpt_sales_list', 'rpt_payments', 'today', 'yesterday', 'last_7_days', 'last_30_days', 'this_month', 't_till', 't_receipts', 't_count', 't_reports', 't_customers'].forEach((k) => demoKeys.add(k))
+;['dashboard', 'pos', 'products', 'inventory', 'sales', 'contacts', 'receipt_settings', 'library', 'from_pro', 'loyalty_pro', 'hints', 'hints_toggle', 'toast_demo', 'rpt_overview', 'rpt_sales_list', 'rpt_payments', 'today', 'yesterday', 'last_7_days', 'last_30_days', 'this_month', 't_till', 't_receipts', 't_count', 't_reports', 't_customers'].forEach((k) => demoKeys.add(k))
 if (/T\('m_' \+/.test(demoSrc)) ['m_cash', 'm_card', 'm_khqr'].forEach((k) => demoKeys.add(k))
 ;['demo', 'overview'].forEach((k) => demoKeys.delete(k))
 Array.from(demoKeys).forEach((k) => { if (k.endsWith('_')) demoKeys.delete(k) })
@@ -189,6 +189,8 @@ demoKeys.forEach((k) => {
 Object.keys(demoData.strings).forEach((k) => { if (!demoKeys.has(k) && !demoSrc.includes("'" + k + "'") && !/^rpt_|^rc_|^h_/.test(k)) demoProblems.push('demo string unused ' + k) })
 if (areaIds.length !== 5) demoProblems.push('demo needs 5 areas, found ' + areaIds.length)
 if (!/id: 'count', icon: 'clip', pro: true/.test(demoSrc)) demoProblems.push('the stock count area must carry the From Pro tag')
+if (!/id: 'till', icon: 'pos', loy: true/.test(demoSrc) || !/id: 'customers', icon: 'users', loy: true/.test(demoSrc)) demoProblems.push('POS and Customers must carry the Loyalty: from Pro tag')
+if (!demoData.strings.loyalty_pro || !/Pro/.test(demoData.strings.loyalty_pro.en) || !/Pro/.test(demoData.strings.loyalty_pro.km)) demoProblems.push('loyalty_pro must name Pro in both languages')
 check('demo: every label key used exists in both languages with a source; five areas; stock count says From Pro', [...new Set(demoProblems)])
 
 const labelProblems = []
@@ -209,6 +211,26 @@ if (/\bTill\b/.test(JSON.stringify(Object.keys(demoData.strings).map((k) => demo
 if (/rc-compact|rc-full|Compact/.test(demoSrc)) labelProblems.push('the demo still has a Full or Compact receipt button')
 ;['receipt_settings', 'show_date', 'show_cashier', 'show_rate', 'show_discount', 'show_cname', 'show_cphone', 'receipt_preview', 'receipt_fields', 'lot_title', 'lot_choose', 'lot_first', 'selling_price'].forEach((k) => { if (!demoData.strings[k] || !/^app:/.test(demoData.strings[k].src)) labelProblems.push(k + ' must be the app wording') })
 check('demo wording: the app words from the review table, POS not Till, no Compact button, no loyalty column', labelProblems)
+const chipProblems = []
+{
+  const css = read(path.join(SITE, 'demo.css'))
+  const vars = {}
+  for (const m of css.matchAll(/--(app-[a-z0-9-]+):\s*(#[0-9a-fA-F]{6})/g)) vars[m[1]] = m[2]
+  const lum = (hex) => {
+    const ch = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)))
+    return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2]
+  }
+  const ratio = (a, b) => { const x = lum(a); const y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) }
+  const rules = [...css.matchAll(/([^{}]*\.order-chip[^{}]*)\{([^}]*)\}/g)].filter((m) => !/\.badge/.test(m[1]))
+  const colors = rules.map((m) => (m[2].match(/(?:^|[;\s])color:\s*var\(--(app-[a-z0-9-]+)\)/) || [])[1]).filter(Boolean)
+  const backs = rules.map((m) => (m[2].match(/background:\s*var\(--(app-[a-z0-9-]+)\)/) || [])[1]).filter(Boolean)
+  const fg = vars[colors[colors.length - 1]]
+  const bg = vars[backs[backs.length - 1]]
+  if (!fg || !bg) chipProblems.push('the Order chip needs a resolvable text and background colour')
+  else if (ratio(fg, bg) < 4.5) chipProblems.push('the Order chip text is ' + ratio(fg, bg).toFixed(2) + ':1, needs 4.5:1')
+  if (!/\.app \.order-chip[^{]*\{[^}]*var\(--app-on-blue\)/.test(css)) chipProblems.push('the Order chip must win over the button text colour with .app .order-chip')
+}
+check('demo Order chip: white text on the system blue, at least 4.5:1 (the chip is one class everywhere it is drawn)', chipProblems)
 const headProblems = []
 {
   const src = read(path.join(SITE, 'demo-manage.js'))
@@ -259,9 +281,34 @@ core.RANGES.forEach((r) => {
 })
 demoData.customers.forEach((cu) => {
   const pb = core.pointsBreakdown(cu.points)
-  const back = Math.round((pb.earned + pb.rewarded - pb.redeemed - pb.deducted) * 100) / 100
-  if (back !== cu.points) sumProblems.push('points of ' + cu.id + ': earned + reward - redeemed - deducted is ' + back + ', not ' + cu.points)
+  if (pb.earned !== cu.points || pb.redeemed !== 0 || pb.rewarded !== 0 || pb.deducted !== 0) sumProblems.push('points of ' + cu.id + ': earned is the balance and the other three are 0 (portal.ts:2210, fixture 9.5 / 9.5 / 0 / 0 / 0)')
+  if (core.pointsBalance(pb) !== cu.points) sumProblems.push('points of ' + cu.id + ': max(0, earned - deducted - redeemed + rewarded) must equal the balance')
 })
+if (core.pts(311.35) !== '311.35' || core.pts(1234.5) !== '1,234.5' || core.pts(9.5) !== '9.5' || core.pts(0) !== '0') sumProblems.push('points are formatted like toLocaleString en-US with at most 2 decimals')
+{
+  const play = core.cartTotals([{ pid: demoData.products[5].id, qty: 1 }, { pid: demoData.products[2].id, qty: 1 }, { pid: demoData.products[3].id, qty: 1 }], { type: 'pct', value: '10' }, demoData.products)
+  if (play.gross !== 1945 || play.total !== 1751 || play.off !== 194 || core.riel(play.total) !== '70,040.00' + '\u17DB') sumProblems.push('the play cart at 10 % must show $17.51 and 70,040' + '\u17DB' + ' (got ' + core.usd(play.total) + ' ' + core.riel(play.total) + ')')
+  ;[[1945, 10, 1751], [1005, 5, 955], [1001, 50, 501], [999, 0, 999], [250, 100, 0], [333, 12.5, 291]].forEach(([g, p, want]) => {
+    if (core.payableAfterPct(g, String(p)) !== want) sumProblems.push('payable after ' + p + ' % of ' + g + ' must round half away from zero to ' + want)
+  })
+  built.filter((s) => s.disc && s.disc.type === 'pct').forEach((s) => {
+    const want = core.payableAfterPct(s.gross, s.disc.value)
+    if (s.total !== want || s.off !== s.gross - want) sumProblems.push('sale ' + s.receipt + ' discount does not follow the system rounding')
+  })
+}
+{
+  const cases = [[1751, true, 70000], [1751, false, 70040], [368, true, 14700], [1, true, 100], [1, false, 40], [1945, true, 77800]]
+  cases.forEach(([t, cash, want]) => {
+    const got = core.exactRielTender(t, cash)
+    if (got !== want) sumProblems.push('Exact riel for ' + t + ' cents (' + (cash ? 'cash' : 'other') + ') must be ' + want + ', got ' + got)
+    if (cash && got % 100 !== 0) sumProblems.push('a cash riel box never shows a value that is not whole 100 riel (' + got + ')')
+  })
+  products.forEach((p) => { const got = core.exactRielTender(Math.round(p.price * 100), true); if (got % 100 !== 0) sumProblems.push('Exact riel for ' + p.id + ' is not in hundreds') })
+  if (core.rielCashValid('14720') || !core.rielCashValid('14700') || !core.rielCashValid('')) sumProblems.push('riel cash is valid only in whole 100 riel')
+  if (!core.tenderCovers({ method: 'cash', usd: '', khr: '70000' }, 1751)) sumProblems.push('a cash riel tender short by under 100 riel covers the total')
+  if (core.tenderCovers({ method: 'cash', usd: '', khr: '69900' }, 1751)) sumProblems.push('a cash riel tender short by 100 riel or more does not cover the total')
+  if (core.tenderCovers({ method: 'cash', usd: '', khr: '70020' }, 1751)) sumProblems.push('a cash riel box not in hundreds is refused')
+}
 const weekRep = core.report(built, 'thisweek', fixedToday)
 const allRep = core.report(built, 'alltime', fixedToday)
 if (allRep.count !== built.length || allRep.revenue < weekRep.revenue) sumProblems.push('all time must hold every sale')

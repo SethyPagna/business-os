@@ -145,7 +145,7 @@
             qty,
             h('button', { type: 'button', 'aria-label': T('more') + ': ' + p.name, data: { act: 'qty-plus-' + pid, hint: idx === 0 ? 'h_qty' : null }, on: { click: () => setQty(pid, 1) } }, '+')),
           moneyBox('$', '', p.price.toFixed(2), 'price-' + pid),
-          moneyBox('', '\u17DB', core.group(Math.round(price * core.RATE / 100)), 'riel-' + pid)),
+          moneyBox('', '\u17DB', String(Math.round(price * core.RATE / 100)), 'riel-' + pid)),
         h('div', { class: 'line-disc' },
           h('span', null, T('discount')),
           h('div', { class: 'seg2' }, h('button', { type: 'button', on: { click: demoTap } }, '%'), h('button', { type: 'button', on: { click: demoTap } }, '$')),
@@ -182,18 +182,19 @@
     const custList = h('ul', { class: 'cust-list', role: 'listbox', 'aria-label': T('customer'), hidden: true })
     const phoneIn = h('input', { class: 'inp', type: 'text', readonly: true, placeholder: T('phone'), 'aria-label': T('phone'), on: { focus: demoTap } })
     const addrIn = h('input', { class: 'inp', type: 'text', readonly: true, placeholder: T('address'), 'aria-label': T('address'), on: { focus: demoTap } })
-    const custForm = h('div', { class: 'cust-form' }, h('div', { class: 'cust-search' }, custIn, custClear, custList), h('div', { class: 'cust-two' }, phoneIn, addrIn))
+    const custForm = h('div', { class: 'cust-form' }, h('div', { class: 'cust-search' }, custIn, custClear, custList), h('div', { class: 'cust-two', hidden: true }, phoneIn, addrIn))
     const showBtn = h('button', { type: 'button', class: 'link-grey', on: { click: () => { st.custShow = !st.custShow; ctx.changed() } } })
     const paintCust = () => {
       const c = st.customer ? ctx.customer(st.customer) : null
       custHead.replaceChildren(h('strong', null, T('customer')), ' ', c ? h('span', { class: 'cust-pick' }, c.name) : h('span', { class: 'opt-note' }, '(' + T('optional') + ')'), h('span', { class: 'grow' }), showBtn,
-        h('button', { type: 'button', class: 'ibtn flat sm', 'aria-label': T('edit_customer'), on: { click: demoTap } }, ic('pencil')),
+        ...(c ? [h('button', { type: 'button', class: 'ibtn flat sm', 'aria-label': T('edit_customer'), on: { click: demoTap } }, ic('pencil'))] : []),
         h('button', { type: 'button', class: 'link-blue', on: { click: demoTap } }, T('add_new')))
       showBtn.textContent = st.custShow ? T('hide') : T('show')
       custForm.hidden = !st.custShow
       if (document.activeElement !== custIn) custIn.value = c ? c.name : st.custQ
       custClear.hidden = !(c || st.custQ)
       phoneIn.value = c ? c.phone : ''
+      custForm.querySelector('.cust-two').hidden = !c
       const q = st.custQ.trim().toLowerCase().replace(/[\s-]/g, '')
       custList.replaceChildren()
       if (!c && q) {
@@ -262,23 +263,34 @@
       totR.textContent = '(' + core.riel(t.total) + ')'
     }
 
-    const payMethod = h('select', { class: 'pm-sel', 'aria-label': T('payment_methods'), data: { act: 'pay-method' }, on: { change: (e) => { st.pay.method = e.target.value; ctx.changed() } } }, core.METHODS.map((m) => h('option', { value: m }, T('m_' + m))))
+    const methodLabel = (m) => T('m_' + m)
+    const methodList = h('datalist', { id: 'demo-pay-methods' }, core.METHODS.map((m) => h('option', { value: methodLabel(m) })))
+    const payMethod = h('input', { class: 'inp pm-in', type: 'text', list: 'demo-pay-methods', autocomplete: 'off', placeholder: T('rpt_payment'), 'aria-label': T('rpt_payment'), data: { act: 'pay-method' }, on: { change: (e) => {
+      const hit = core.METHODS.find((m) => methodLabel(m).toLowerCase() === e.target.value.trim().toLowerCase())
+      if (hit) { st.pay.method = hit; if (hit === 'cash' && st.pay.khr) st.pay.khr = String(Math.floor(Number(st.pay.khr) / 100) * 100 || '') }
+      ctx.changed()
+    } } })
+    const payErr = h('p', { class: 'pay-err', role: 'alert', hidden: true }, T('riel_cash_error'))
     const payUsd = h('input', { class: 'mb-in', type: 'text', inputmode: 'decimal', placeholder: '0.00', 'aria-label': T('payment_methods') + ' $', data: { act: 'pay-usd' }, on: { input: (e) => { st.pay.usd = e.target.value; ctx.changed() } } })
     const payKhr = h('input', { class: 'mb-in', type: 'text', inputmode: 'numeric', placeholder: '0', 'aria-label': T('payment_methods') + ' \u17DB', data: { act: 'pay-khr' }, on: { input: (e) => { st.pay.khr = e.target.value.replace(/\D/g, ''); if (st.pay.usd == null) st.pay.usd = ''; ctx.changed() } } })
     const exact = (cur) => () => {
       const t = core.cartTotals(st.cart, st.discount, data.products).total
-      if (cur === 'usd') { st.pay.usd = (t / 100).toFixed(2); st.pay.khr = '' } else { st.pay.usd = ''; st.pay.khr = String(Math.round(t * core.RATE / 100)) }
+      if (cur === 'usd') { st.pay.usd = (t / 100).toFixed(2); st.pay.khr = '' } else { st.pay.usd = ''; st.pay.khr = String(core.exactRielTender(t, st.pay.method === 'cash')) }
       ctx.changed()
     }
     const payBlock = h('div', { class: 'pay' },
       h('div', { class: 'pay-head' }, h('strong', null, T('payment_methods')), h('button', { type: 'button', class: 'link-blue', on: { click: demoTap } }, '+ ' + T('add_payment_method'))),
-      h('div', { class: 'pay-row' }, payMethod, h('label', { class: 'mbox' }, h('i', null, '$'), payUsd), h('label', { class: 'mbox' }, payKhr, h('i', { class: 'sfx' }, '\u17DB')), h('button', { type: 'button', class: 'pay-x', 'aria-label': T('remove'), on: { click: demoTap } }, ic('x'))),
+      h('div', { class: 'pay-row' }, payMethod, methodList, h('label', { class: 'mbox' }, h('i', null, '$'), payUsd), h('label', { class: 'mbox' }, payKhr, h('i', { class: 'sfx' }, '\u17DB')), h('button', { type: 'button', class: 'pay-x', 'aria-label': T('remove'), on: { click: demoTap } }, ic('x'))),
+      payErr,
       h('div', { class: 'pay-exact' }, h('button', { type: 'button', data: { act: 'pay-exact-usd' }, on: { click: exact('usd') } }, T('exact') + ' $'), h('i'), h('button', { type: 'button', data: { act: 'pay-exact-khr' }, on: { click: exact('khr') } }, T('exact') + ' \u17DB')))
     const paintPay = () => {
       const t = core.cartTotals(st.cart, st.discount, data.products).total
-      payMethod.value = st.pay.method
+      if (document.activeElement !== payMethod) payMethod.value = methodLabel(st.pay.method)
       if (document.activeElement !== payUsd) payUsd.value = st.pay.usd == null ? (t ? (t / 100).toFixed(2) : '') : st.pay.usd
       if (document.activeElement !== payKhr) payKhr.value = st.pay.khr
+      const badKhr = st.pay.method === 'cash' && !core.rielCashValid(st.pay.khr)
+      payKhr.parentNode.classList.toggle('bad', badKhr)
+      payErr.hidden = !badKhr
     }
 
     const complete = h('button', { type: 'button', class: 'btn-go', data: { act: 'complete', hint: 'h_complete' }, on: { click: () => ctx.record() } }, T('complete_sale'))

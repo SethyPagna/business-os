@@ -6,11 +6,11 @@
   const screens = root.BOSScreens
 
   const AREAS = [
-    { id: 'till', icon: 'pos', acts: ['find', 'qty', 'customer', 'discount', 'complete'] },
+    { id: 'till', icon: 'pos', loy: true, acts: ['find', 'qty', 'customer', 'discount', 'complete'] },
     { id: 'receipts', icon: 'receipt', acts: ['lang', 'size', 'print'] },
     { id: 'count', icon: 'clip', pro: true, acts: ['type', 'match', 'submit', 'waiting'] },
     { id: 'reports', icon: 'cash', acts: ['range', 'overview', 'receipts', 'methods'] },
-    { id: 'customers', icon: 'users', acts: ['search', 'open', 'add'] }
+    { id: 'customers', icon: 'users', loy: true, acts: ['search', 'open', 'add'] }
   ]
   const NAV = [['dashboard', 'dash', 'dashboard'], ['notes', 'pencil', null], ['web_editor', 'bag', null], ['promotions', 'dash', null], ['pos', 'pos', 'till'], ['products', 'box', 'products'], ['inventory', 'cliplist', 'count'], ['branches', 'building', null], ['sales', 'cash', 'sales'], ['contacts', 'contact', 'customers'], ['review', 'clip', null], ['receipt_settings', 'receiptd', 'receiptsettings'], ['library', 'folderopen', null]]
   const EXTRA = ['dashboard', 'products', 'sales']
@@ -260,15 +260,15 @@
     const st = state.till
     if (!st.cart.length) { toast('add_first'); return }
     const t = core.cartTotals(st.cart, st.discount, data.products)
-    const covers = core.tenderCents(st.pay, t.total) >= t.total
+    const covers = core.tenderCovers(st.pay, t.total)
     const card = (act, label, desc, ok, why, run) => h('button', { type: 'button', class: 'rec-card', disabled: !ok, data: { act }, on: { click: run } },
       h('strong', null, label), h('small', null, ok ? desc : why))
     const box = h('div', { class: 'rec2' },
-      h('div', { class: 'rec-head' }, h('strong', null, T('record_sale_as')), h('button', { type: 'button', class: 'sh-x', 'aria-label': T('close'), data: { act: 'record-cancel' }, on: { click: () => closeModal() } }, ic('x'))),
+      h('div', { class: 'rec-head' }, h('strong', null, T('record_sale_as')), h('button', { type: 'button', class: 'link-grey', data: { act: 'record-cancel' }, on: { click: () => closeModal() } }, T('close'))),
       h('p', { class: 'rec-desc' }, T('status_choose')),
       card('rec-completed', T('completed'), T('status_done_desc'), covers, T('status_short'), () => { closeModal(); finish('completed', st.pay.method) }),
-      card('rec-delivery', T('awaiting_delivery'), T('status_deliv_desc'), covers, T('status_short'), () => toast('demo')),
-      card('rec-notpaid', T('not_paid'), T('status_unpaid_desc'), !covers, T('status_paid_resolved'), () => { closeModal(); finish('notpaid', st.pay.method) }))
+      card('rec-notpaid', T('not_paid'), T('status_unpaid_desc'), !covers, T('status_paid_resolved'), () => { closeModal(); finish('notpaid', st.pay.method) }),
+      card('rec-delivery', T('awaiting_delivery'), T('status_deliv_desc'), covers, T('status_short'), () => toast('demo')))
     modal({ raw: box, label: T('record_sale_as'), cls: 'rec-back', focus: box.querySelector('button.rec-card:not([disabled])') || box.querySelector('button') })
   }
 
@@ -603,10 +603,11 @@
     el.headName.textContent = T('a_' + a.id)
     el.headLine.textContent = T('l_' + a.id)
     el.sideLine.textContent = T('l_' + a.id)
-    el.headPill.hidden = !a.pro
-    el.headPill.setAttribute('title', T('from_pro'))
-    el.headPill.setAttribute('aria-label', T('from_pro'))
-    el.headPill.firstChild.textContent = T('from_pro')
+    const tagKey = a.pro ? 'from_pro' : 'loyalty_pro'
+    el.headPill.hidden = !(a.pro || a.loy)
+    el.headPill.setAttribute('title', T(tagKey))
+    el.headPill.setAttribute('aria-label', T(tagKey))
+    el.headPill.firstChild.textContent = T(tagKey)
     el.acts.replaceChildren(...a.acts.map((act) => h('button', { type: 'button', class: 'opt act' + (playingKey === a.id + '_' + act ? ' playing' : ''), data: { play: a.id + '_' + act }, on: { click: (e) => play(a.id, act, e.currentTarget) } }, ic('play'), h('span', { 'data-clamp': '' }, T('p_' + a.id + '_' + act)))))
     el.headLine.setAttribute('data-clamp', '')
     el.sideLine.setAttribute('data-clamp', '')

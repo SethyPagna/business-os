@@ -2247,6 +2247,8 @@
    "km": "ចាប់ពីកញ្ចប់ Pro",
    "src": "site"
   },
+  "riel_cash_error": { "en": "Cash riel must be whole 100៛ notes.", "km": "រៀលសាច់ប្រាក់ ត្រូវគត់ ១០០៛។", "src": "app:riel_cash_not_hundreds" },
+  "loyalty_pro": { "en": "Loyalty: from Pro", "km": "ពិន្ទុសមាជិក៖ ចាប់ពីកញ្ចប់ Pro", "src": "site: app:loyalty_points + from_pro" },
   "a_till": {
    "en": "POS",
    "km": "POS",
@@ -2702,6 +2704,15 @@
   "sunscreen": { "sku": "SKU-028", "cost": 4.1 }
  },
  "check": {
+  "alltime": {
+   "count": 73,
+   "total_sales": 164251,
+   "store_discounts": 2043,
+   "net": 162208,
+   "revenue": 162208,
+   "collected": 160958,
+   "unpaid": 1250
+  },
   "today": {
    "count": 5,
    "total_sales": 6336,
@@ -2738,24 +2749,6 @@
    "collected": 160958,
    "unpaid": 1250
   },
-  "month": {
-   "count": 50,
-   "total_sales": 99498,
-   "store_discounts": 1376,
-   "net": 98122,
-   "revenue": 98122,
-   "collected": 96872,
-   "unpaid": 1250
-  },
-  "alltime": {
-   "count": 73,
-   "total_sales": 164251,
-   "store_discounts": 2043,
-   "net": 162208,
-   "revenue": 162208,
-   "collected": 160958,
-   "unpaid": 1250
-  },
   "thisweek": {
    "count": 19,
    "total_sales": 32821,
@@ -2763,6 +2756,15 @@
    "net": 31717,
    "revenue": 31717,
    "collected": 30467,
+   "unpaid": 1250
+  },
+  "month": {
+   "count": 50,
+   "total_sales": 99498,
+   "store_discounts": 1376,
+   "net": 98122,
+   "revenue": 98122,
+   "collected": 96872,
    "unpaid": 1250
   },
   "thisyear": {
