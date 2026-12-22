@@ -131,5 +131,68 @@
 
   const topTabs = (ctx, keys, active, nav) => h('div', { class: 'top-tabs', role: 'group' }, keys.map((k) => h('button', { type: 'button', 'aria-pressed': String(k === active), tabindex: nav && nav[k] ? null : '-1', on: { click: () => { if (k === active) return; if (nav && nav[k]) ctx.go(nav[k]); else ctx.toast('demo') } } }, TAB_ICON[k] ? ic(TAB_ICON[k]) : null, ctx.T(k))))
 
-  root.BOSUI = { h, ic, art, tick, seg, reduced, topTabs, NS }
+  const win = (ctx, title, body, foot) => h('div', { class: 'winbox' },
+    h('div', { class: 'win-head' }, h('strong', null, title), h('button', { type: 'button', class: 'sh-x', 'aria-label': ctx.T('close'), data: { act: 'win-x' }, on: { click: () => ctx.closeModal() } }, ic('x'))),
+    h('div', { class: 'win-body' }, body), foot ? h('div', { class: 'win-foot' }, foot) : null)
+
+  const popover = (trigger, build, cls) => {
+    const wrap = h('span', { class: 'popw' }, trigger)
+    let box = null
+    const close = () => {
+      if (!box) return
+      box.remove()
+      box = null
+      trigger.setAttribute('aria-expanded', 'false')
+      document.removeEventListener('pointerdown', away, true)
+      document.removeEventListener('keydown', key, true)
+    }
+    const away = (e) => { if (!document.contains(wrap)) { close(); return } if (!wrap.contains(e.target)) close() }
+    const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); e.stopImmediatePropagation(); close(); trigger.focus({ preventScroll: true }) } }
+    const paint = () => { if (box) box.replaceChildren(...[].concat(build(close, paint))) }
+    trigger.setAttribute('aria-haspopup', 'true')
+    trigger.setAttribute('aria-expanded', 'false')
+    trigger.addEventListener('click', () => {
+      if (box) { close(); return }
+      box = h('div', { class: 'popm ' + (cls || ''), role: 'group' })
+      wrap.append(box)
+      trigger.setAttribute('aria-expanded', 'true')
+      paint()
+      document.addEventListener('pointerdown', away, true)
+      document.addEventListener('keydown', key, true)
+    })
+    wrap.close = close
+    wrap.paint = paint
+    return wrap
+  }
+
+  const popOptions = (title, options, onPick, act) => h('div', { class: 'popm-sec' },
+    h('strong', null, title),
+    h('div', { class: 'popm-opts' }, options.map((o) => h('button', { type: 'button', class: 'popm-opt', 'aria-pressed': String(!!o.on), data: { act: act + '-' + o.v }, on: { click: () => onPick(o.v) } }, o.label))))
+
+  const customerDialog = (ctx, existing, onSaved) => {
+    const T = ctx.T
+    const demoTap = () => ctx.toast('demo')
+    const name = h('input', { class: 'inp', type: 'text', autocomplete: 'off', 'aria-label': T('name'), value: existing ? existing.name : '', data: { act: 'add-name' } })
+    const phoneIn = h('input', { class: 'inp', type: 'text', inputmode: 'tel', autocomplete: 'off', 'aria-label': T('phone_number'), value: existing && existing.phone !== '\u2013' ? existing.phone : '', data: { act: 'add-phone' } })
+    const emailIn = h('input', { class: 'inp', type: 'text', readonly: true, 'aria-label': T('email'), on: { focus: demoTap } })
+    const memIn = h('input', { class: 'inp', type: 'text', readonly: true, value: existing ? existing.member : '', placeholder: T('membership_auto'), 'aria-label': T('membership_number') })
+    const genIn = h('input', { class: 'inp', type: 'text', readonly: true, value: T('unspecified'), 'aria-label': T('gender'), on: { focus: demoTap } })
+    const conIn = h('input', { class: 'inp', type: 'text', readonly: true, 'aria-label': T('contact_options'), on: { focus: demoTap } })
+    const err = h('p', { class: 'err', hidden: true, role: 'alert' }, T('name_required'))
+    const lab = (k, el, star) => h('label', null, h('span', null, T(k) + (star ? ' *' : '')), el)
+    const body = h('div', { class: 'form' }, lab('name', name, true), lab('phone_number', phoneIn), lab('email', emailIn), lab('membership_number', memIn), lab('gender', genIn), lab('contact_options', conIn), err)
+    const save = () => {
+      const v = name.value.trim()
+      if (!v) { err.hidden = false; name.setAttribute('aria-invalid', 'true'); name.focus({ preventScroll: true }); return }
+      let c = existing
+      if (c) { c.name = v; c.phone = phoneIn.value.trim() || '\u2013' } else c = ctx.addCustomer(v, phoneIn.value.trim())
+      ctx.closeModal()
+      onSaved(c)
+    }
+    const foot = [h('button', { type: 'button', class: 'btn-blue grow', data: { act: 'add-save' }, on: { click: save } }, T('save')), h('button', { type: 'button', class: 'btn-line', data: { act: 'add-cancel' }, on: { click: () => ctx.closeModal() } }, T('cancel'))]
+    const title = existing ? T('edit_customer_title') : T('add_customer')
+    ctx.modal({ raw: win(ctx, title, body, foot), label: title, cls: 'win-back', focus: name })
+  }
+
+  root.BOSUI = { h, ic, art, tick, seg, reduced, topTabs, NS, win, popover, popOptions, customerDialog }
 })(window)

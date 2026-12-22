@@ -37,7 +37,7 @@
       const products = {}
       const people = {}
       r.rows.forEach((s) => {
-        s.lines.forEach(([pid, qty, off]) => { products[pid] = (products[pid] || 0) + qty * core.priceOf(ctx.data.products, pid) - (off || 0) })
+        s.lines.forEach((l) => { products[l[0]] = (products[l[0]] || 0) + l[1] * core.saleUnit(l, ctx.data.products) - (l[2] || 0) })
         if (s.cust) people[s.cust] = (people[s.cust] || 0) + s.total
       })
       const recent = ctx.sales().slice().sort((a, b) => (a.ago - b.ago) || (a.time < b.time ? 1 : -1)).slice(0, 4)

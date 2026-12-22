@@ -1552,11 +1552,7 @@
    "km": "វេន",
    "src": "app:shift"
   },
-  "order_1": {
-   "en": "Order 1",
-   "km": "ការបញ្ជាទិញ 1",
-   "src": "screenshot:till-desktop-km"
-  },
+  "orders_max": { "en": "Six orders are open. Finish or close one first.", "km": "មានការបញ្ជាទិញបើកចំនួនប្រាំមួយ។ បញ្ចប់ ឬបិទមួយជាមុនសិន។", "src": "own" },
   "item_one": {
    "en": "{count} item",
    "km": "មុខទំនិញ {count}",
@@ -2081,11 +2077,6 @@
    "en": "Notification bell",
    "km": "កណ្តឹងការជូនដំណឹង",
    "src": "tour:app-bell"
-  },
-  "dark": {
-   "en": "Light or dark",
-   "km": "ភ្លឺ ឬងងឹត",
-   "src": "tour:app-navigation"
   },
   "demo_tag": {
    "en": "Demo with sample data",
@@ -2643,6 +2634,39 @@
   "pts_reward": { "en": "Reward points", "km": "Reward points", "src": "app:CustomersTab.tsx detail literal (English in both languages in the system)" },
   "pts_deducted": { "en": "Points deducted", "km": "Points deducted", "src": "app:CustomersTab.tsx detail literal (English in both languages in the system)" },
   "rpt_group_collected": { "en": "Collected", "km": "បានប្រមូល", "src": "app:rpt_collected_group" },
+  "rc_memdisc": { "en": "Membership discount:", "km": "បញ្ចុះតម្លៃសមាជិក:", "src": "app:receipt membershipDiscount" },
+  "rc_ptsred": { "en": "Points redeemed:", "km": "ពិន្ទុបានប្រើ:", "src": "app:receipt pointsRedeemed" },
+  "rc_balance": { "en": "Balance due:", "km": "នៅជំពាក់:", "src": "app:receipt balanceDue" },
+  "rc_change": { "en": "Change:", "km": "ប្រាក់អាប់:", "src": "app:receipt change" },
+  "change_given": { "en": "Change given", "km": "ប្រាក់អាប់ដែលឲ្យ", "src": "app:change_given" },
+  "use_computed": { "en": "Use computed", "km": "ប្រើតម្លៃគណនា", "src": "app:use_computed" },
+  "pos_cash_change": { "en": "Change (cash)", "km": "ប្រាក់អាប់ (សាច់ប្រាក់)", "src": "app:pos_cash_change" },
+  "change": { "en": "Change", "km": "ប្រាក់អាប់", "src": "app:change" },
+  "short": { "en": "short", "km": "ខ្វះ", "src": "app:short" },
+  "sale_discount_exceeds_price": { "en": "A fixed discount cannot be larger than the item price. Lower the discount or raise the price.", "km": "ការបញ្ចុះតម្លៃចំនួនថេរមិនអាចធំជាងតម្លៃទំនិញបានទេ។ សូមបន្ថយការបញ្ចុះតម្លៃ ឬបង្កើនតម្លៃ។", "src": "app:sale_discount_exceeds_price" },
+  "money_precision_unavailable": { "en": "Pricing update is not ready. Refresh, then try again.", "km": "ការធ្វើបច្ចុប្បន្នភាពតម្លៃមិនទាន់រួចរាល់ទេ។ សូមផ្ទុកទំព័រឡើងវិញ រួចព្យាយាមម្ដងទៀត។", "src": "app:money_precision_unavailable" },
+  "pos_order_n": {"en":"Order {n}","km":"ការបញ្ជាទិញ {n}","src":"app:pos_order_n"},
+  "scan_barcode": {"en":"Scan Barcode","km":"ស្កេនបាកូដ","src":"app:scan_barcode"},
+  "in_stock": {"en":"In Stock","km":"មានស្តុក","src":"app:in_stock"},
+  "healthy_stock": {"en":"Healthy","km":"ស្តុកល្អ","src":"app:healthy_stock"},
+  "low_stock": {"en":"Low Stock","km":"ស្តុកទាប","src":"app:low_stock"},
+  "out_of_stock": {"en":"Out of Stock","km":"អស់ស្តុក","src":"app:out_of_stock"},
+  "shift_history": {"en":"Shift history","km":"ប្រវត្តិវេន","src":"app:shift_history"},
+  "shift_search_placeholder": {"en":"Search cashier or ID","km":"ស្វែងរកអ្នកគិតប្រាក់ ឬលេខសម្គាល់","src":"app:shift_search_placeholder"},
+  "shift_history_own": {"en":"Your recorded shifts","km":"វេនដែលបានកត់ត្រារបស់អ្នក","src":"app:shift_history_own"},
+  "shift_open_time": {"en":"Open","km":"ម៉ោងបើក","src":"app:shift_open_time"},
+  "shift_close_time": {"en":"Close","km":"ម៉ោងបិទ","src":"app:shift_close_time"},
+  "shift_before": {"en":"Before","km":"មុន","src":"app:shift_before"},
+  "shift_recon_additional_cash": {"en":"Added cash","km":"សាច់ប្រាក់បន្ថែម","src":"app:shift_recon_additional_cash"},
+  "shift_after": {"en":"After","km":"ក្រោយ","src":"app:shift_after"},
+  "shift_status_closed": {"en":"Closed","km":"បានបិទ","src":"app:shift_status_closed"},
+  "shift_status_open": {"en":"Open","km":"កំពុងបើក","src":"app:shift_status_open"},
+  "shift_cash_breakdown": {"en":"Cash breakdown","km":"បំបែកសាច់ប្រាក់","src":"app:shift_cash_breakdown"},
+  "shift_amendments": {"en":"Amendment record","km":"កំណត់ត្រាការកែប្រែ","src":"app:shift_amendments"},
+  "shift_no_amendments": {"en":"No amendments recorded.","km":"មិនទាន់មានការកែប្រែដែលបានកត់ត្រាទេ។","src":"app:shift_no_amendments"},
+  "shift_history_empty": {"en":"No shifts recorded.","km":"មិនទាន់មានវេនដែលបានកត់ត្រាទេ។","src":"app:shift_history_empty"},
+  "scan_sample": {"en":"No camera here. Tap a sample barcode to scan it.","km":"គ្មានកាមេរ៉ានៅទីនេះទេ។ ចុចបាកូដគំរូដើម្បីស្កេន។","src":"own"},
+  "edit_customer_title": {"en":"Edit Customer","km":"កែអតិថិជន","src":"app:edit_customer"},
   "rc_items": { "en": "Items", "km": "ទំនិញ", "src": "app:items" },
   "rc_qty": { "en": "Qty", "km": "ចំនួន", "src": "app:qty_short" },
   "rc_price": { "en": "Price", "km": "តម្លៃ", "src": "app:price" },
@@ -2728,6 +2752,11 @@
   "d_caddress": { "en": "Customer address", "km": "អាសយដ្ឋានអតិថិជន", "src": "app:rfd_customer_address" },
   "d_membership": { "en": "Customer membership number", "km": "លេខសមាជិកអតិថិជន", "src": "app:rfd_customer_membership" }
  },
+ "shifts": [
+  { "ago": 0, "code": "SH-0003", "open": "08:02", "close": null, "before": [200000, 20], "added": [0, 0], "after": null },
+  { "ago": 1, "code": "SH-0002", "open": "08:00", "close": "20:05", "before": [200000, 20], "added": [40000, 0], "after": [1215000, 20] },
+  { "ago": 2, "code": "SH-0001", "open": "08:04", "close": "20:11", "before": [200000, 20], "added": [0, 0], "after": [980000, 20] }
+ ],
  "shop": { "name": "Sample Shop", "address": "12 Sample Street, Phnom Penh", "phone": "+855 12 345 678", "email": "hello@sample.example", "tax": "TAX-0000" },
  "extra": {
   "clay-mask": { "sku": "SKU-303", "cost": 1.4 },
