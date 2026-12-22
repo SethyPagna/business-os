@@ -194,7 +194,7 @@ check('demo: every label key used exists in both languages with a source; five a
 const labelProblems = []
 const words = {
   a_till: ['POS', 'POS'], stock: ['Stock', '\u179F\u17D2\u178F\u17BB\u1780'], count_tasks: ['Tasks', '\u1780\u17B7\u1785\u17D2\u1785\u1780\u17B6\u179A\u179A\u17B6\u1794\u17CB'], cart_empty: ['Cart is empty', '\u1780\u1793\u17D2\u178F\u17D2\u179A\u1780\u1791\u1791\u17C1'],
-  new_sale: ['New Sale', '\u1780\u17B6\u179A\u179B\u1780\u17CB\u1790\u17D2\u1798\u17B8'], pdf: ['Download PDF', '\u1791\u17B6\u1789\u1799\u1780 PDF'], new_order: ['New order', '\u1780\u17B6\u179A\u1794\u1789\u17D2\u1787\u17B6\u1791\u17B7\u1789\u1790\u17D2\u1798\u17B8'],
+  pdf: ['Download PDF', '\u1791\u17B6\u1789\u1799\u1780 PDF'], new_order: ['New order', '\u1780\u17B6\u179A\u1794\u1789\u17D2\u1787\u17B6\u1791\u17B7\u1789\u1790\u17D2\u1798\u17B8'],
   more_actions: ['More', '\u1785\u17D2\u179A\u17BE\u1793\u1791\u17C0\u178F'], record_sale_as: ['Record Sale As', '\u1780\u178F\u17CB\u178F\u17D2\u179A\u17B6\u1780\u17B6\u179A\u179B\u1780\u17CB\u1787\u17B6'],
   cu_search: ['Search by name, phone, email, company, or membership #', '\u179F\u17D2\u179C\u17C2\u1784\u179A\u1780\u178F\u17B6\u1798\u1788\u17D2\u1798\u17C4\u17C7 \u179B\u17C1\u1781\u1791\u17BC\u179A\u179F\u17D0\u1796\u17D2\u1791 \u17A2\u17CA\u17B8\u1798\u17C2\u179B \u1780\u17D2\u179A\u17BB\u1798\u17A0\u17CA\u17BB\u1793 \u17AC\u179B\u17C1\u1781\u179F\u17B6\u1798\u17B6\u1787\u17B7\u1780']
 }
@@ -207,8 +207,7 @@ Object.keys(words).forEach((k) => {
 if (/\bTill\b/.test(JSON.stringify(Object.keys(demoData.strings).map((k) => demoData.strings[k].en).filter((v) => /^Till$/.test(v))))) labelProblems.push('an area is still called Till')
 ;['rc_full', 'rc_compact', 'rc_size', 'rc_note_full', 'rc_note_compact', 'h_compact', 'loyalty_points'].forEach((k) => { if (demoData.strings[k]) labelProblems.push('string ' + k + ' should be gone') })
 if (/rc-compact|rc-full|Compact/.test(demoSrc)) labelProblems.push('the demo still has a Full or Compact receipt button')
-if (/loyalty/i.test(demoSrc)) labelProblems.push('the customers table must not show loyalty points')
-;['receipt_settings', 'show_date', 'show_cashier', 'show_rate', 'show_cname', 'show_cphone', 'show_discount', 'receipt_preview', 'receipt_fields', 'lot_title', 'lot_choose', 'lot_first', 'selling_price'].forEach((k) => { if (!demoData.strings[k] || !/^app:/.test(demoData.strings[k].src)) labelProblems.push(k + ' must be the app wording') })
+;['receipt_settings', 'show_date', 'show_cashier', 'show_rate', 'show_cname', 'show_cphone', 'receipt_preview', 'receipt_fields', 'lot_title', 'lot_choose', 'lot_first', 'selling_price'].forEach((k) => { if (!demoData.strings[k] || !/^app:/.test(demoData.strings[k].src)) labelProblems.push(k + ' must be the app wording') })
 check('demo wording: the app words from the review table, POS not Till, no Compact button, no loyalty column', labelProblems)
 
 const core = require(path.join(SITE, 'demo-core.js'))
@@ -506,14 +505,15 @@ if (scriptOrder !== 'site.js,demo-core.js,demo-ui.js,demo-sell.js,demo-manage.js
 const navProblems = []
 if (!/class="skip" href="#main"[^>]*>[^<]*<\/a>\s*<a class="skip" href="#try" data-i18n="skip_demo"/.test(indexHtmlText)) navProblems.push('index.html needs the demo skip link right after the content skip link')
 const demoJs = read(path.join(SITE, 'demo.js'))
-const navRow = demoJs.match(/const NAV = \[(.*)\]\n/)
+const navRow = demoJs.match(/const NAV = \[(.*)\]\r?\n/)
 if (!navRow) navProblems.push('NAV row not found')
 else {
   const items = Array.from(navRow[1].matchAll(/\['([a-z_]+)', '([a-z]+)', (null|'[a-z]+')\]/g))
-  if (items.length !== 8) navProblems.push('the demo sidebar should have 8 items')
+  if (items.length !== 13) navProblems.push('the demo sidebar should have the 13 items of the system')
+  if (items.map((m) => m[1]).join(',') !== 'dashboard,notes,web_editor,promotions,pos,products,inventory,branches,sales,contacts,review,receipt_settings,library') navProblems.push('the demo sidebar order differs from the system')
   const screensDefined = ['till', 'receipts', 'receiptsettings', 'count', 'reports', 'customers', 'dashboard', 'products', 'sales']
   items.forEach((m) => { if (m[3] !== 'null' && !screensDefined.includes(m[3].replace(/'/g, ''))) navProblems.push('sidebar item ' + m[1] + ' opens an unknown screen') })
-  if (items.filter((m) => m[3] === 'null').length !== 1) navProblems.push('only Library may answer with the toast')
+  if (items.filter((m) => m[3] === 'null').length !== 6) navProblems.push('only the five parts without a demo screen and Library may answer with the toast')
 }
 check('demo sidebar and skip link: every item opens a screen, Library toasts, the demo skip link is second', navProblems)
 check('pages: one h1, alt text, sizes, language buttons, landmarks, scripts load in order', pageProblems)

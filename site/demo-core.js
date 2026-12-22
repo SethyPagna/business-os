@@ -50,11 +50,14 @@
     const mins = first.map((s) => Number(s.time.slice(0, 2)) * 60 + Number(s.time.slice(3, 5)))
     const lo = Math.min.apply(null, mins)
     const hi = Math.max.apply(null, mins)
-    const to = Math.max(DAY_FROM + 60 * first.length, Math.min(DAY_TO, nowSec))
+    const fmt = (at) => pad(Math.floor(at / 3600)) + ':' + pad(Math.floor(at % 3600 / 60)) + ':' + pad(at % 60)
+    const keep = nowSec >= hi * 60 + 59
+    const from = Math.max(DAY_FROM, Math.min(lo * 60, nowSec - 1800))
+    const to = Math.min(DAY_TO, nowSec - 30)
     return (s) => {
       const m = Number(s.time.slice(0, 2)) * 60 + Number(s.time.slice(3, 5))
-      const at = DAY_FROM + Math.floor((m - lo) / Math.max(1, hi - lo) * (to - DAY_FROM - 30))
-      return pad(Math.floor(at / 3600)) + ':' + pad(Math.floor(at % 3600 / 60)) + ':' + pad(at % 60)
+      if (keep) return fmt(m * 60 + 11 + ((m * 7) % 40))
+      return fmt(from + Math.floor((m - lo) / Math.max(1, hi - lo) * (to - from)))
     }
   }
 
@@ -77,7 +80,12 @@
     })
   }
 
-  const discountTooBig = (gross, disc) => {
+  const tenderCents = (pay, total) => {
+    const usd = pay.usd == null ? total : toCents(pay.usd)
+    return usd + Math.round(Number(pay.khr || 0) * 100 / RATE)
+  }
+
+  const discountTooBig =(gross, disc) => {
     if (!disc || !disc.value) return false
     const raw = Number(String(disc.value).replace(',', '.'))
     if (!Number.isFinite(raw) || raw <= 0) return false
@@ -132,7 +140,7 @@
     return no
   }
 
-  const core = { RATE, METHODS, RANGES, pad, group, usd, riel, toCents, cents, ymdOf, addDays, phnomPenh, fmtDate, stamp, priceOf, discountCents, discountTooBig, shopDay, cartTotals, saleTotals, buildSales, rangeOf, report, stockNow, receiptNo }
+  const core = { RATE, METHODS, RANGES, pad, group, usd, riel, toCents, cents, ymdOf, addDays, phnomPenh, fmtDate, stamp, priceOf, discountCents, discountTooBig, tenderCents, shopDay, cartTotals, saleTotals, buildSales, rangeOf, report, stockNow, receiptNo }
   if (typeof module !== 'undefined' && module.exports) module.exports = core
   else root.BOSCore = core
 })(typeof window !== 'undefined' ? window : globalThis)
