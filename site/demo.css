@@ -667,7 +667,7 @@ html[lang="km"] .modal-back { line-height: 1.7; }
 .sheet-add.dim { background: var(--app-muted); border-color: var(--app-muted); opacity: 1; }
 
 .rec-back { padding: 10px; }
-.rec2 { display: grid; gap: 8px; padding: 0 14px 14px; }
+.modal.modal-raw.rec2 { display: grid; gap: 8px; padding: 0 14px 14px; }
 .rec-head { display: flex; align-items: center; justify-content: space-between; margin: 0 -14px 4px; padding: 14px; border-bottom: 1px solid var(--app-line); font-size: 14px; }
 .rec-head .link-grey { font-weight: 400; }
 .rec-desc { margin: 0; color: var(--app-muted); }
