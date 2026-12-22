@@ -140,17 +140,25 @@
       })
     }
 
+    const countTabs = () => {
+      const t = topTabs(ctx, ['inventory', 'count_sessions', 'count_tasks'], st.view === 'sess' ? 'count_sessions' : 'inventory', { inventory: 'count', count_sessions: 'count' })
+      const b = t.querySelectorAll('button')
+      b[0].addEventListener('click', () => { if (st.view !== 'inv') { st.view = 'inv'; ctx.go('count') } })
+      b[1].addEventListener('click', () => { if (st.view !== 'sess') { st.view = 'sess'; ctx.go('count') } })
+      return t
+    }
+    const sessToggle = () => h('button', { type: 'button', class: 'btn-line sm', 'aria-pressed': String(st.view === 'sess'), data: { act: 'csessions' }, on: { click: () => { st.view = st.view === 'sess' ? 'inv' : 'sess'; ctx.go('count') } } }, T('count_sessions'))
+    const colsMenu = popover(h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('cs_columns'), title: T('cs_columns'), data: { act: 'ccols' } }, ic('list')), () => [h('div', { class: 'popm-list' }, [['barcode', 'barcode'], ['category', 'category'], ['price', 'price']].map(([k, label]) => h('label', { class: 'popm-item chk' }, h('input', { type: 'checkbox', checked: !!st.cols[k], data: { act: 'ccol-' + k }, on: { change: (e) => { st.cols[k] = e.target.checked; paint() } } }), ' ', T(label))))], 'right')
     const header = phone ? null : h('div', { class: 'chead' }, h('span'), h('span', null, T('product')), h('span', null, T('c_before')), h('span', null, T('now')), h('span', null, T('counted')), h('span', null, T('count')), h('span', null, T('c_last')))
     const rootEl = h('div', { class: 'cnt-screen ' + (phone ? 'c-phone' : 'c-desk') },
-      phone ? null : topTabs(ctx, ['inventory', 'count_sessions', 'count_tasks'], 'inventory'),
+      phone ? null : countTabs(),
       h('div', { class: 'ctabs', role: 'group', 'aria-label': T('inventory') }, tabs.map((t) => t.b)),
       h('div', { class: 'ctools' }, h('label', { class: 'inp-wrap' }, search),
         h('button', { type: 'button', class: 'ibtn', 'aria-label': T('scan'), data: { act: 'cscan' }, on: { click: openScan } }, ic('scan')),
         filterMenu,
-        h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('more_actions'), data: { act: 'cmore' }, on: { click: () => ctx.toast('msg_count_more') } }, ic('dots')),
         h('span', { class: 'grow' }),
-        phone ? null : h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('count'), data: { act: 'csessions' }, on: { click: () => ctx.toast('msg_count_list') } }, ic('cliplist'))),
-      h('div', { class: 'ctools2' }, h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('count'), data: { act: 'clist-view' }, on: { click: () => ctx.toast('msg_count_list') } }, ic('list')), h('span', { class: 'grow' }), submit),
+        h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('cs_issue'), title: T('cs_issue'), data: { act: 'cissue' }, on: { click: () => ctx.toast('msg_count_issue') } }, ic('cliplist'))),
+      h('div', { class: 'ctools2' }, colsMenu, phone ? sessToggle() : null, h('span', { class: 'grow' }), submit),
       header, pager(ctx, data.products.length), group, list, empty)
     if (header && 'ResizeObserver' in window) {
       const gutter = () => { header.style.paddingInlineEnd = (12 + list.offsetWidth - list.clientWidth) + 'px' }
@@ -178,6 +186,10 @@
         const s = statusOf(p.id)
         const show = (st.tab === 'all' || st.tab === s) && (st.cat === 'all' || p.category === st.cat) && (!q || p.name.toLowerCase().includes(q) || p.barcode.includes(q))
         r.el.hidden = !show
+        const subT = r.el.querySelector('.sub-t')
+        subT.textContent = [st.cols.barcode ? p.barcode : '', st.cols.category ? p.category : ''].filter(Boolean).join(' \u00B7 ')
+        r.el.querySelector('.price').hidden = !st.cols.price
+        r.el.querySelector('.sub-f').hidden = !(subT.textContent && st.cols.price)
         if (show) shown += 1
         r.el.dataset.status = s
         const now = nowOf(p.id)
@@ -201,9 +213,48 @@
       const has = Object.keys(st.entries).length > 0
       submit.classList.toggle('dim', !has)
     }
-    host.append(rootEl)
-    paint()
-    return { refresh: paint }
+    const sessionsRoot = () => {
+      const total = data.products.length
+      const sheetOf = (n, diffIdx) => data.products.slice(0, n).map((p, i) => ({ p, counted: ctx.stock(p.id) + (i === diffIdx ? 1 : 0), now: ctx.stock(p.id) }))
+      const sessions = []
+      const waitIds = Object.keys(st.waiting)
+      if (waitIds.length) sessions.push({ id: 'you', open: false, approval: 'pending', ago: 0, time: '10:05', by: data.cashier, mine: true, sheet: waitIds.map((pid) => ({ p: data.products.find((x) => x.id === pid), counted: st.waiting[pid].counted, now: st.waiting[pid].now })), closed: '10:05' })
+      sessions.push({ id: 'open', open: true, approval: null, ago: 1, time: '15:20', by: data.cashier, mine: true, sheet: sheetOf(4, -1) })
+      sessions.push({ id: 'past', open: false, approval: 'approved', ago: 8, time: '16:40', by: T('cs_sample_staff'), mine: false, sheet: sheetOf(total, 2), closed: '17:15' })
+      sessions.forEach((s) => { s.checked = s.sheet.length; s.differs = s.sheet.filter((r) => r.counted !== r.now).length; s.done = s.checked - s.differs })
+      const shown = () => sessions.filter((s) => (st.sf === 'all' || (st.sf === 'open') === s.open) && (!st.sw || s.approval === 'pending') && (!st.sm || s.mine))
+      const dayOf = (s) => core.fmtDate(core.addDays(ctx.today, -s.ago)) + ' ' + s.time
+      const listEl = h('ul', { class: 'cs-list', 'aria-label': T('count_sessions') })
+      const chip = (act, label, on, run) => h('button', { type: 'button', class: 'cs-chip', 'aria-pressed': String(on), data: { act }, on: { click: run } }, label)
+      const chipsEl = h('div', { class: 'cs-chips', role: 'group' })
+      const openSheet = (s) => {
+        const body = h('div', { class: 'pw' }, h('p', { class: 'daterange' }, dayOf(s) + ' \u00B7 @' + s.by),
+          h('table', { class: 'rt rt-wide' }, h('thead', null, h('tr', null, [['product', 0], ['c_before', 1], ['counted', 1]].map(([k, e]) => h('th', { scope: 'col', class: e ? 'end' : '' }, T(k))))),
+            h('tbody', null, s.sheet.map((r) => h('tr', { data: { pid: r.p.id } }, h('td', null, r.p.name), h('td', { class: 'end' }, String(r.now)), h('td', { class: 'end' }, h('b', { class: r.counted !== r.now ? 'neg' : '' }, String(r.counted))))))))
+        ctx.modal({ raw: win(ctx, T('count_sessions') + ' \u00B7 ' + dayOf(s), body, null), label: T('count_sessions'), cls: 'win-back', focus: null })
+      }
+      const paintSess = () => {
+        chipsEl.replaceChildren(
+          ...[['all', 'all'], ['open', 'shift_status_open'], ['closed', 'shift_status_closed']].map(([v, k]) => chip('cs-f-' + v, T(k), st.sf === v, () => { st.sf = v; paintSess() })),
+          chip('cs-wait', T('approval_pending'), st.sw, () => { st.sw = !st.sw; paintSess() }),
+          chip('cs-mine', T('cs_mine'), st.sm, () => { st.sm = !st.sm; paintSess() }))
+        const rows = shown()
+        listEl.replaceChildren(...(rows.length ? rows.map((s) => h('li', { data: { session: s.id } }, h('button', { type: 'button', class: 'cs-row', data: { act: 'cs-open-' + s.id }, on: { click: () => openSheet(s) } },
+          h('span', { class: 'st-pill ' + (s.open ? 'ok' : 'warn') }, T(s.open ? 'shift_status_open' : 'shift_status_closed')),
+          s.approval ? h('span', { class: 'st-pill ' + (s.approval === 'pending' ? 'warn' : 'ok') }, T(s.approval === 'pending' ? 'approval_pending' : 'cs_approved')) : null,
+          h('strong', null, dayOf(s)), h('span', null, T('shop')), h('span', { class: 'cs-by' }, '@' + s.by),
+          h('span', { class: 'cs-n' }, s.checked + ' / ' + total), h('span', { class: 'cs-done' }, T('cs_done') + ' ' + s.done), h('span', { class: 'cs-diff' }, T('cs_differs') + ' ' + s.differs),
+          s.closed ? h('small', null, T('shift_status_closed') + ' ' + core.fmtDate(core.addDays(ctx.today, -s.ago)) + ' ' + s.closed) : null))) : [h('p', { class: 'empty' }, T('no_match'))]))
+      }
+      paintSess()
+      return h('div', { class: 'cnt-screen ' + (phone ? 'c-phone' : 'c-desk') },
+        phone ? null : countTabs(),
+        h('div', { class: 'ctools2' }, phone ? sessToggle() : null, h('p', { class: 'daterange' }, core.fmtDate(core.addDays(ctx.today, -29)) + ' 00:00 \u2192 ' + core.fmtDate(ctx.today) + ' 23:59')),
+        chipsEl, listEl)
+    }
+    host.append(st.view === 'sess' ? sessionsRoot() : rootEl)
+    if (st.view !== 'sess') paint()
+    return { refresh: st.view === 'sess' ? () => {} : paint }
   }
 
   const rangeKeys = [['alltime', 'all_time', 'range-alltime', true], ['today', 'today', 'range-today', true], ['yesterday', 'yesterday', 'range-yesterday', true], ['week', 'last_7_days', 'range-week', true], ['month30', 'last_30_days', 'range-month30', true], ['thisweek', 'this_week', 'range-thisweek', true], ['month', 'this_month', 'range-month', true], ['thisyear', 'this_year', 'range-thisyear', true], ['lastmonth', 'last_month', 'range-lastmonth', true]]
@@ -293,9 +344,10 @@
       const unpaid = r.unpaid
       const parts = [[null, String(r.count) + ' ' + (r.count === 1 ? T('rpt_sale_one') : T('sales')).toLowerCase()], [T('revenue'), core.usd(r.revenue)]]
       if (unpaid) parts.push([T('rpt_pending'), core.usd(unpaid)], [T('rpt_rev_paid'), core.usd(r.revenue - unpaid)])
+      if (r.owed) parts.push([T('not_paid_owed'), core.usd(r.owed)])
       parts.push([T('rpt_gross'), core.usd(r.profit) + (r.revenue ? ' (' + (r.profit / r.revenue * 100).toFixed(1) + '%)' : '')])
       const summary = h('p', { class: 'rsum' }, parts.map(([k, v], i) => h('span', null, i ? ' | ' : '', k ? k + ' ' : '', k ? h('b', null, v) : v)))
-      if (phone) return h('div', null, summary, h('ul', { class: 'rlist' }, r.rows.map((s) => h('li', { data: { receipt: s.receipt }, class: s.own ? 'own' : '' }, h('button', { type: 'button', class: 'rowbtn', 'aria-label': T('rpt_receipt') + ' ' + s.receipt, data: { act: 'open-' + s.receipt }, on: { click: () => openSale(s.receipt) } }, h('div', null, h('strong', null, s.receipt), h('small', null, core.fmtDate(s.ymd) + ' ' + s.time.slice(0, 5) + ' \u00B7 ' + who(s) + ' \u00B7 ' + methodOf(s))), h('div', { class: 'r-end' }, h('b', null, core.usd(s.total)), h('small', null, statusText(s))))))))
+      if (phone) return h('div', null, summary, h('ul', { class: 'rlist' }, r.rows.map((s) => h('li', { data: { receipt: s.receipt }, class: s.own ? 'own' : '' }, h('button', { type: 'button', class: 'rowbtn', 'aria-label': T('rpt_receipt') + ' ' + s.receipt, data: { act: 'open-' + s.receipt }, on: { click: () => openSale(s.receipt) } }, h('div', null, h('strong', null, s.receipt), h('small', null, core.fmtDate(s.ymd) + ' ' + s.time.slice(0, 5) + ' \u00B7 ' + who(s) + ' \u00B7 ' + methodOf(s))), h('div', { class: 'r-end' }, h('b', null, core.usd(core.saleMoney(s).net)), h('small', null, statusText(s))))))))
       return h('div', null, summary, h('table', { class: 'rt rt-wide' },
         h('thead', null, h('tr', null, ['rpt_receipt', 'rpt_date', 'rpt_customer', 'cashier', 'rpt_payment', 'rpt_status', 'rpt_refunds', 'rpt_revenue'].map((k, i) => h('th', { scope: 'col', class: i > 5 ? 'end' : '' }, T(k))))),
         h('tbody', null, r.rows.map((s) => h('tr', { data: { receipt: s.receipt }, class: (s.own ? 'own ' : '') + 'rowlink' }, h('td', { class: 'mono' }, h('button', { type: 'button', class: 'linkbtn', data: { act: 'open-' + s.receipt }, on: { click: () => openSale(s.receipt) } }, s.receipt)), h('td', null, core.fmtDate(s.ymd) + ' ' + s.time.slice(0, 5)), h('td', null, who(s)), h('td', null, data.cashier), h('td', null, methodOf(s)), h('td', null, statusText(s)), h('td', { class: 'end' }, core.usd(0)), h('td', { class: 'end' }, core.usd(core.saleMoney(s).net)))),
@@ -333,13 +385,38 @@
   }
 
   const customers = (ctx, host) => {
-    const { S, T } = ctx
+    const { S, T, data } = ctx
     const st = S.customers
     const phone = ctx.phone
     const norm = (s) => String(s).toLowerCase().replace(/[\s-]/g, '')
     const list = h('div', { class: 'cu-list' })
     const search = h('input', { class: 'inp', type: 'search', placeholder: T('cu_search'), 'aria-label': T('cu_search'), value: st.q, data: { act: 'cu-search', hint: 'h_csearch' }, on: { input: (e) => { st.q = e.target.value; paintList() } } })
     const added = (c) => core.fmtDate(c.fresh ? ctx.today : core.addDays(ctx.today, -2)) + ' 13:45'
+    const addedYmd = (c) => (c.fresh ? ctx.today : core.addDays(ctx.today, -2))
+    const GENDERS = [['all', 'all'], ['m', 'g_male'], ['f', 'g_female'], ['o', 'cu_other'], ['', 'unspecified']]
+    const genderLabel = (g) => T(g === 'm' ? 'g_male' : g === 'f' ? 'g_female' : g === 'o' ? 'cu_other' : 'unspecified')
+    const snap = (c) => ({ name: c.name, phone: c.phone, email: c.email || '', gender: c.gender || '' })
+    const FIELDS = [['name', 'name'], ['phone', 'phone'], ['email', 'email'], ['gender', 'gender']]
+    const stamp = () => core.fmtDate(ctx.today) + ' ' + new Date().toTimeString().slice(0, 5)
+    const setFields = (c, to) => {
+      FIELDS.forEach(([f]) => { if ((c[f] || '') !== (to[f] || '')) { st.recs.push({ cid: c.id, field: f, from: c[f] || '', to: to[f] || '', when: stamp() }); c[f] = to[f] } })
+    }
+    const arrange = (rows) => {
+      let out = rows.filter((c) => (st.gender === 'all' || (c.gender || '') === st.gender) && (st.year === 'all' || addedYmd(c).y === st.year) && (st.month === 'all' || addedYmd(c).m === st.month))
+      if (st.group === 'name') out = out.slice().sort((a, b) => String(a.name).localeCompare(String(b.name)))
+      else if (st.sort === 'asc') out = out.slice().reverse()
+      return out
+    }
+    const logAct = (e) => { st.log = st.log.filter((x) => !x.undone); st.seq += 1; e.id = st.seq; e.undone = false; st.log.push(e) }
+    const logLabel = (e) => T(e.kind === 'add' ? 'add_customer' : e.kind === 'edit' ? 'edit' : 'delete') + ' \u00B7 ' + e.name
+    const applyEntry = (e, undo) => {
+      const c = ctx.customer(e.cid)
+      if (e.kind === 'add') { if (undo) ctx.forget(e.cid); else ctx.unforget(e.cid) }
+      else if (e.kind === 'delete') { if (undo) ctx.unforget(e.cid); else ctx.forget(e.cid) }
+      else if (c) setFields(c, undo ? e.before : e.after)
+      e.undone = !!undo
+      paintList()
+    }
 
     const win = (title, body, foot, label) => h('div', { class: 'winbox' },
       h('div', { class: 'win-head' }, h('strong', null, title), h('button', { type: 'button', class: 'sh-x', 'aria-label': T('close'), data: { act: 'win-x' }, on: { click: () => ctx.closeModal() } }, ic('x'))),
@@ -360,10 +437,25 @@
       ctx.modal({ raw: win(T('purchases') + ' -- ' + c.name, body, null), label: T('purchases'), cls: 'win-back', focus: null })
     }
 
-    const editCust = (c) => window.BOSUI.customerDialog(ctx, c, () => { ctx.changed() })
+    const records = (c) => {
+      const mine = st.recs.filter((r) => r.cid === c.id).slice().reverse()
+      const val = (f, v) => (f === 'gender' ? genderLabel(v) : v || '\u2013')
+      const body = h('div', { class: 'pw' }, mine.length ? h('ul', { class: 'rec-list' }, mine.map((r) => h('li', { data: { rec: r.field } }, h('strong', null, T(r.field)), h('small', null, ' ' + data.cashier + ' \u00B7 ' + r.when), h('div', { class: 'rec-chg' }, val(r.field, r.from), ' \u2192 ', h('b', null, val(r.field, r.to)))))) : h('p', { class: 'empty' }, T('cu_no_data')))
+      ctx.modal({ raw: win(T('records') + ' \u00B7 ' + c.name, body, null), label: T('records'), cls: 'win-back', focus: null })
+    }
+    const editCust = (c) => {
+      const before = snap(c)
+      window.BOSUI.customerDialog(ctx, c, () => {
+        const after = snap(c)
+        const changed = FIELDS.filter(([f]) => before[f] !== after[f])
+        changed.forEach(([f]) => st.recs.push({ cid: c.id, field: f, from: before[f], to: after[f], when: stamp() }))
+        if (changed.length) logAct({ kind: 'edit', cid: c.id, name: after.name, before, after })
+        ctx.changed()
+      })
+    }
     const delCust = (c) => ctx.modal({
       title: T('delete_customer'), body: h('p', { class: 'modal-p' }, T('confirm_delete')),
-      actions: [{ label: T('cancel'), act: 'del-cancel' }, { label: T('delete'), act: 'del-confirm', primary: true, run: () => { ctx.forget(c.id); ctx.changed(); ctx.toast('customer_deleted') } }]
+      actions: [{ label: T('cancel'), act: 'del-cancel' }, { label: T('delete'), act: 'del-confirm', primary: true, run: () => { logAct({ kind: 'delete', cid: c.id, name: c.name }); ctx.forget(c.id); ctx.changed(); ctx.toast('customer_deleted') } }]
     })
 
     const open = (id) => {
@@ -373,7 +465,7 @@
       const body = h('div', { class: 'cdet' }, field('name', c.name), field('membership', c.member), field('loyalty', core.pts(core.pointsBalance(pb))), ...[['pts_earned', 'earned'], ['pts_redeemed', 'redeemed'], ['pts_reward', 'rewarded'], ['pts_deducted', 'deducted']].map(([k, f]) => field(k, core.pts(pb[f]))), field('phone', c.phone), field('email', '-'), field('gender', T('unspecified')), field('contact_options', '-'), field('notes', '-'), field('added', added(c)))
       const foot = [
         h('button', { type: 'button', class: 'btn-line', data: { act: 'cd-purchases' }, on: { click: () => purchases(c) } }, T('purchases')),
-        h('button', { type: 'button', class: 'btn-line', data: { act: 'cd-records' }, on: { click: () => ctx.toast('msg_cust_records') } }, T('records')),
+        h('button', { type: 'button', class: 'btn-line', data: { act: 'cd-records' }, on: { click: () => records(c) } }, T('records')),
         h('button', { type: 'button', class: 'btn-line', data: { act: 'cd-edit' }, on: { click: () => editCust(c) } }, T('edit')),
         h('button', { type: 'button', class: 'btn-line danger', data: { act: 'cd-delete' }, on: { click: () => delCust(c) } }, T('delete')),
         h('button', { type: 'button', class: 'btn-blue', data: { act: 'cd-close' }, on: { click: () => ctx.closeModal() } }, T('close'))]
@@ -382,12 +474,12 @@
       ctx.modal({ raw: detBox, label: c.name, cls: 'win-back', focus: null })
     }
 
-    const addDialog = () => window.BOSUI.customerDialog(ctx, null, (c) => { c.fresh = true; st.q = ''; ctx.changed() })
+    const addDialog = () => window.BOSUI.customerDialog(ctx, null, (c) => { c.fresh = true; st.q = ''; logAct({ kind: 'add', cid: c.id, name: c.name }); ctx.changed() })
 
     const paintList = () => {
       const q = norm(st.q)
       const all = ctx.customers()
-      const rows = all.filter((c) => !q || norm(c.name).includes(q) || norm(c.phone).includes(q) || norm(c.member).includes(q))
+      const rows = arrange(all.filter((c) => !q || norm(c.name).includes(q) || norm(c.phone).includes(q) || norm(c.member).includes(q)))
       list.replaceChildren()
       if (!rows.length) { list.append(h('p', { class: 'empty' }, T('no_match'))); return }
       if (phone) {
@@ -398,24 +490,100 @@
       list.append(h('table', { class: 'rt cu-table' },
         h('thead', null, h('tr', null, ['name', 'membership', 'loyalty', 'phone', 'email', 'gender', 'added', 'options'].map((k) => h('th', { scope: 'col' }, T(k))))),
         h('tbody', null,
-          h('tr', { class: 'cu-year' }, h('td', { colspan: '8' }, h('strong', null, String(year)), ' ', h('span', { class: 'gn' }, String(rows.length)), h('button', { type: 'button', class: 'link-grey fold', 'aria-expanded': String(!st.fold), data: { act: 'cu-fold' }, on: { click: () => { st.fold = !st.fold; paintList() } } }, ic(st.fold ? 'chevR' : 'chevD'), ' ', T('collapse')))),
+          h('tr', { class: 'cu-year' }, h('td', { colspan: '8' }, h('strong', null, st.group === 'name' ? 'A-Z' : String(year)), ' ', h('span', { class: 'gn' }, String(rows.length)), h('button', { type: 'button', class: 'link-grey fold', 'aria-expanded': String(!st.fold), data: { act: 'cu-fold' }, on: { click: () => { st.fold = !st.fold; paintList() } } }, ic(st.fold ? 'chevR' : 'chevD'), ' ', T('collapse')))),
           st.fold ? null : rows.map((c, i) => h('tr', { data: { cust: c.id } },
             h('td', null, h('button', { type: 'button', class: 'rowbtn', data: { act: 'cu-' + c.id, hint: i === 0 ? 'h_crow' : null }, on: { click: () => open(c.id) } }, c.name)),
-            h('td', { class: 'mono blue' }, c.member), h('td', { class: 'blue' }, core.pts(c.points)), h('td', null, c.phone), h('td', null, '-'), h('td', null, T('unspecified')), h('td', null, added(c)),
+            h('td', { class: 'mono blue' }, c.member), h('td', { class: 'blue' }, core.pts(c.points)), h('td', null, c.phone), h('td', null, c.email || '-'), h('td', null, genderLabel(c.gender || '')), h('td', null, added(c)),
             h('td', null, popover(h('button', { type: 'button', class: 'ibtn dots', 'aria-label': T('options') + ': ' + c.name, data: { act: 'cu-opt-' + c.id } }, ic('dots')), (close) => [h('div', { class: 'popm-list' }, h('button', { type: 'button', class: 'popm-item', data: { act: 'cu-edit-' + c.id }, on: { click: () => { close(); editCust(c) } } }, ic('pencil'), ' ', T('edit')), h('button', { type: 'button', class: 'popm-item', data: { act: 'cu-del-' + c.id }, on: { click: () => { close(); delCust(c) } } }, T('delete')))], 'right')))))))
     }
 
+    const histRow = (e, kind) => h('button', { type: 'button', class: 'popm-item hist', data: { act: 'hist-' + kind + '-' + e.id }, on: { click: () => { applyEntry(e, kind === 'undo'); histMenu.paint() } } }, h('span', { class: 'grow' }, logLabel(e)), h('span', { class: 'hist-tag ' + kind }, T(kind === 'undo' ? 'cu_undo' : 'cu_redo')))
+    const histMenu = popover(h('button', { type: 'button', class: 'btn-line', data: { act: 'cu-history' } }, ic('rotate'), ' ', T('history')), () => {
+      const undoable = st.log.filter((e) => !e.undone)
+      const redoable = st.log.filter((e) => e.undone)
+      return [
+        h('div', { class: 'hist-head' }, h('strong', null, T('history')),
+          h('button', { type: 'button', class: 'btn-line sm', disabled: undoable.length ? null : true, data: { act: 'hist-undo' }, on: { click: () => { const e = undoable[undoable.length - 1]; if (e) { applyEntry(e, true); histMenu.paint() } } } }, T('cu_undo')),
+          h('button', { type: 'button', class: 'btn-line sm', disabled: redoable.length ? null : true, data: { act: 'hist-redo' }, on: { click: () => { const e = redoable[redoable.length - 1]; if (e) { applyEntry(e, false); histMenu.paint() } } } }, T('cu_redo'))),
+        st.log.length ? null : h('p', { class: 'popm-p' }, T('cu_none_recent')),
+        ...undoable.slice(-10).reverse().map((e) => histRow(e, 'undo')),
+        ...redoable.slice(-10).reverse().map((e) => histRow(e, 'redo'))]
+    }, 'hist')
+    const historyMenu = histMenu
+    const exportDialog = () => {
+      const cols = [['name', 'name'], ['membership', 'membership'], ['phone', 'phone'], ['email', 'email'], ['gender', 'gender'], ['added', 'added']]
+      const on = {}
+      cols.forEach(([k]) => { on[k] = true })
+      const n = arrange(ctx.customers()).length
+      const boxes = cols.map(([k, label]) => h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: true, data: { act: 'ex-col-' + k }, on: { change: (e) => { on[k] = e.target.checked } } }), ' ', T(label)))
+      const fmt = (f) => h('button', { type: 'button', class: 'btn-line', data: { act: 'ex-' + f.toLowerCase() }, on: { click: () => { ctx.closeModal(); ctx.toast('msg_cust_export', f) } } }, f)
+      ctx.modal({ raw: win(T('cu_export'), h('div', { class: 'pw' }, h('div', { class: 'ex-cols' }, boxes)), [fmt('CSV'), fmt('Excel'), fmt('PDF')]), label: T('cu_export'), cls: 'win-back', focus: null })
+    }
+    const manageMenu = popover(h('button', { type: 'button', class: 'btn-line grow', data: { act: 'cu-manage' } }, ic('list'), ' ', T('manage')), (close) => [h('div', { class: 'popm-list' },
+      h('button', { type: 'button', class: 'popm-item', data: { act: 'mg-import' }, on: { click: () => { close(); ctx.toast('msg_cust_import') } } }, ic('download'), ' ', T('cu_import')),
+      h('button', { type: 'button', class: 'popm-item', data: { act: 'mg-gender' }, on: { click: () => { close(); ctx.toast('msg_cust_gender') } } }, ic('gear'), ' ', T('cu_gender_restore')),
+      h('button', { type: 'button', class: 'popm-item', data: { act: 'mg-export' }, on: { click: () => { close(); exportDialog() } } }, ic('send'), ' ', T('cu_export')))], 'hist')
+    const activeFilters = () => (st.sort !== 'desc' ? 1 : 0) + (st.group !== 'date' ? 1 : 0) + (st.year !== 'all' || st.month !== 'all' ? 1 : 0) + (st.gender !== 'all' ? 1 : 0)
+    const filterBtn = h('button', { type: 'button', class: 'btn-line', data: { act: 'cu-filter' } }, ic('filter'), ' ', T('filters'), h('span', { class: 'fbadge', hidden: true }, '0'))
+    const paintBadge = () => { const n = activeFilters(); const b = filterBtn.querySelector('.fbadge'); b.hidden = !n; b.textContent = String(n) }
+    const months = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    const filterMenu = popover(filterBtn, (close, paint) => {
+      const pick = (fn) => () => { fn(); paintList(); paintBadge(); paint() }
+      return [
+        popOptions(T('cu_sort'), [['desc', 'cu_newest'], ['asc', 'cu_oldest']].map(([v, k]) => ({ v, label: T(k), on: st.sort === v })), (v) => pick(() => { st.sort = v })(), 'cf-sort'),
+        popOptions(T('cu_group'), [['date', T('cu_date')], ['name', T('cu_az')]].map(([v, label]) => ({ v, label, on: st.group === v })), (v) => pick(() => { st.group = v })(), 'cf-group'),
+        popOptions(T('cu_period'), [{ v: 'all', label: T('cu_alltime'), on: st.year === 'all' && st.month === 'all' }, { v: 'y', label: String(ctx.today.y), on: st.year !== 'all' && st.month === 'all' }].concat(months.map((m) => ({ v: 'm' + m, label: String(m).padStart(2, '0'), on: st.month === m }))), (v) => pick(() => { if (v === 'all') { st.year = 'all'; st.month = 'all' } else if (v === 'y') { st.year = ctx.today.y; st.month = 'all' } else { st.year = ctx.today.y; st.month = Number(v.slice(1)) } })(), 'cf-period'),
+        popOptions(T('gender'), GENDERS.map(([v, k]) => ({ v: v || 'u', label: T(k), on: st.gender === v })), (v) => pick(() => { st.gender = v === 'u' ? '' : v })(), 'cf-gender'),
+        h('button', { type: 'button', class: 'btn-line sm', data: { act: 'cf-clear' }, on: { click: pick(() => { st.sort = 'desc'; st.group = 'date'; st.year = 'all'; st.month = 'all'; st.gender = 'all' }) } }, T('clear'))]
+    }, 'cfm')
+    const subTabs = h('div', { class: 'sub-tabs2', role: 'group' },
+      h('button', { type: 'button', 'aria-pressed': 'true', data: { act: 'cu-dir' }, on: { click: () => { st.tab = 'dir'; showTab() } } }, ic('list'), T('directory')),
+      h('button', { type: 'button', 'aria-pressed': 'false', data: { act: 'cu-invoices' }, on: { click: () => { st.tab = 'inv'; showTab() } } }, ic('receiptd'), T('invoices')))
+    const invHost = h('div', { class: 'cu-inv', hidden: true })
+    const ivRows = () => ctx.sales().filter((s) => s.cust).sort((a, b) => (a.ago - b.ago) || (a.time < b.time ? 1 : -1)).map((s) => {
+      const paid = s.status === 'notpaid' ? core.paidOf(s) : s.total
+      const owed = Math.max(0, s.total - paid)
+      return { s, paid, owed, state: owed > 0 ? 'owed' : paid > s.total ? 'balance' : 'paid' }
+    }).filter((r) => (st.ic === 'all' || r.s.cust === st.ic) && (st.ist === 'all' || r.state === st.ist))
+    const paintInv = () => {
+      const rows = ivRows()
+      const sum = (f) => rows.reduce((t, r) => t + f(r), 0)
+      const tile = (k, v) => h('div', { class: 'ptile' }, h('small', null, k), h('strong', { class: 'mono' }, v))
+      const custs = ctx.customers().filter((c) => ctx.sales().some((s) => s.cust === c.id))
+      const picker = popover(h('button', { type: 'button', class: 'btn-line', data: { act: 'iv-cust' } }, ic('users'), ' ', st.ic === 'all' ? T('iv_all_customers') : ctx.customer(st.ic).name), (close) => [popOptions(T('iv_customer'), [{ v: 'all', label: T('iv_all_customers'), on: st.ic === 'all' }].concat(custs.map((c) => ({ v: c.id, label: c.name, on: st.ic === c.id }))), (v) => { st.ic = v; close(); paintInv() }, 'iv-c')], 'cfm')
+      const stateChip = (v, label) => h('button', { type: 'button', class: 'cs-chip', 'aria-pressed': String(st.ist === v), data: { act: 'iv-s-' + v }, on: { click: () => { st.ist = v; paintInv() } } }, label)
+      const pill = (r) => h('span', { class: 'st-pill ' + (r.state === 'owed' ? 'warn' : 'ok') }, T(r.state === 'owed' ? 'iv_owed' : r.state === 'balance' ? 'iv_balance' : 'iv_paid'))
+      invHost.replaceChildren(
+        h('p', { class: 'daterange' }, core.fmtDate(core.addDays(ctx.today, -29)) + ' 00:00 \u2192 ' + core.fmtDate(ctx.today) + ' 23:59'),
+        h('div', { class: 'cs-chips', role: 'group' }, picker, stateChip('all', T('all')), stateChip('owed', T('iv_owed')), stateChip('balance', T('iv_balance')), stateChip('paid', T('iv_paid'))),
+        h('div', { class: 'ptiles' }, tile(T('invoices'), String(rows.length)), tile(T('iv_paid'), core.usd(sum((r) => r.paid))), tile(T('iv_owed'), core.usd(sum((r) => r.owed))), tile(T('iv_billed'), core.usd(sum((r) => r.s.total)))),
+        rows.length ? h('table', { class: 'rt rt-wide iv-table' },
+          h('thead', null, h('tr', null, [['iv_date', 0], ['iv_customer', 0], ['iv_no', 0], ['total', 1], ['iv_paid', 1], ['iv_owed', 1], ['iv_status', 0]].map(([k, e]) => h('th', { scope: 'col', class: e ? 'end' : '' }, T(k))))),
+          h('tbody', null, rows.map((r) => h('tr', { data: { receipt: r.s.receipt } },
+            h('td', null, core.fmtDate(r.s.ymd)), h('td', null, ctx.customer(r.s.cust).name),
+            h('td', { class: 'mono' }, h('button', { type: 'button', class: 'linkbtn', data: { act: 'iv-open-' + r.s.receipt }, on: { click: () => { ctx.S.receipt.id = r.s.receipt; ctx.go('receipts') } } }, r.s.receipt)),
+            h('td', { class: 'end' }, core.usd(r.s.total)), h('td', { class: 'end' }, core.usd(r.paid)), h('td', { class: 'end' }, core.usd(r.owed)), h('td', null, pill(r)))))) : h('p', { class: 'empty' }, T('iv_empty')))
+    }
     const rootEl = h('div', { class: 'cu ' + (phone ? 'cu-phone' : 'cu-desk') },
       phone ? null : topTabs(ctx, ['customers', 'suppliers', 'delivery', 'conflicts'], 'customers'),
       h('div', { class: 'cu-main' },
-        phone ? null : h('div', { class: 'sub-tabs2', role: 'group' }, h('button', { type: 'button', 'aria-pressed': 'true' }, ic('list'), T('directory')), h('button', { type: 'button', 'aria-pressed': 'false', data: { act: 'cu-invoices' }, on: { click: () => ctx.toast('msg_cust_invoices') } }, ic('receiptd'), T('invoices'))),
+        subTabs,
+        invHost,
         h('div', { class: 'cu-acts' },
-          h('button', { type: 'button', class: 'btn-line', data: { act: 'cu-history' }, on: { click: () => ctx.toast('msg_cust_history') } }, ic('rotate'), ' ', T('history')),
-          h('button', { type: 'button', class: 'btn-line grow', data: { act: 'cu-manage' }, on: { click: () => ctx.toast('msg_cust_manage') } }, ic('list'), ' ', T('manage')),
+          historyMenu,
+          manageMenu,
           h('button', { type: 'button', class: 'btn-blue grow', data: { act: 'add-customer', hint: 'h_add' }, on: { click: addDialog } }, ic('plus'), ' ', T('add_customer'))),
-        h('div', { class: 'cu-bar' }, h('label', { class: 'inp-wrap' }, search), h('button', { type: 'button', class: 'btn-line', data: { act: 'cu-filter' }, on: { click: () => ctx.toast('msg_cust_filter') } }, ic('filter'), ' ', T('filters'))),
+        h('div', { class: 'cu-bar' }, h('label', { class: 'inp-wrap' }, search), filterMenu),
         pager(ctx, ctx.customers().length),
         h('div', { class: 'cu-body' }, list)))
+    const dirParts = Array.from(rootEl.querySelector('.cu-main').children).filter((e) => !e.classList.contains('sub-tabs2') && e !== invHost)
+    const showTab = () => {
+      subTabs.querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-pressed', String((i === 0) === (st.tab === 'dir'))))
+      dirParts.forEach((e) => { e.hidden = st.tab !== 'dir' })
+      invHost.hidden = st.tab !== 'inv'
+      if (st.tab === 'inv') paintInv()
+    }
+    showTab()
     host.append(rootEl)
     paintList()
     return { refresh: paintList }

@@ -174,6 +174,7 @@
     trigger.addEventListener('click', () => {
       if (box) { close(); return }
       box = h('div', { class: 'popm ' + (cls || ''), role: 'group' })
+      box.addEventListener('click', () => { window.setTimeout(() => { if (document.activeElement === document.body && document.contains(trigger)) trigger.focus({ preventScroll: true }) }, 0) })
       wrap.append(box)
       trigger.setAttribute('aria-expanded', 'true')
       paint()

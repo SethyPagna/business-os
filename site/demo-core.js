@@ -195,6 +195,7 @@
     const net = totalSales - itemDisc - store - memberDisc + floor
     const unpaid = sum((s) => (s.status === 'notpaid' ? saleMoney(s).net : 0))
     const collected = sum((s) => saleMoney(s).collected)
+    const owed = sum((s) => (s.status === 'notpaid' ? Math.max(0, s.total - paidOf(s)) : 0))
     const keyOf = (s) => (s.status === 'notpaid' && paidOf(s) === 0 ? 'notpaid' : methodsOf(s).join('+'))
     const methods = METHODS.map((m) => ({ key: m, parts: [m] }))
     rows.forEach((s) => { const k = keyOf(s); if (!methods.some((m) => m.key === k)) methods.push({ key: k, parts: k.split('+') }) })
@@ -221,7 +222,7 @@
     return {
       range, from, to, count: rows.length, rows,
       totalSales, itemDisc, storeDisc: store, memberDisc, floor, net, refunds: 0,
-      revenue: net, collected, unpaid, methods, series: slots,
+      revenue: net, collected, unpaid, owed, methods, series: slots,
       cogs, deliv: sum((s) => s.fee || 0), profit: net - cogs + sum((s) => s.fee || 0),
       fromDate: addDays(today, -to), toDate: addDays(today, -from)
     }
