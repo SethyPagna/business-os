@@ -272,7 +272,7 @@
     const sale = {
       id: 'new' + state.sales.length, ago: 0, ymd: day.today, time, receipt: uniqueReceipt(day.today, time),
       cust: st.customer, lines: st.cart.map((l) => (l.price != null ? [l.pid, l.qty, core.lineOffCents(l, data.products), l.price] : [l.pid, l.qty, core.lineOffCents(l, data.products)])), disc: t.off ? { type: st.discount.type, value: st.discount.value, mem: st.discount.mem || 0 } : null,
-      method, methods, pay: { usd: tn.usd, khr: tn.khr }, chg, status, gross: t.gross, off: t.off, mem: t.mem, units: st.units || 0, total: t.total, own: true
+      method, methods, pay: { usd: tn.usd, khr: tn.khr }, chg, status, gross: t.gross, off: t.off, mem: t.mem, units: st.units || 0, fee: t.fee, dv: st.discount.dv && st.discount.dv.on ? { rider: st.discount.dv.rider, by: st.discount.dv.by } : null, total: t.total, own: true
     }
     state.sales.push(sale)
     const cu = st.customer ? customerById(st.customer) : null

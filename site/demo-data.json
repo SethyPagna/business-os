@@ -2698,6 +2698,15 @@
   "avail_units": { "en": "Available units", "km": "ឯកតាដែលអាចប្រើបាន", "src": "app:pos_membership_available_units" },
   "use_max": { "en": "Use max", "km": "ប្រើអតិបរមា", "src": "app:pos_membership_use_max" },
   "delivery_row": { "en": "Delivery", "km": "ការដឹកជញ្ជូន", "src": "app:pos_delivery" },
+  "rider_contact": { "en": "Rider / Contact", "km": "អ្នកដឹក / ទំនាក់ទំនង", "src": "app:rider_contact" },
+  "delivery_fee": { "en": "Delivery fee", "km": "ថ្លៃដឹក", "src": "app:delivery_fee" },
+  "fee_paid_by": { "en": "Fee Paid By", "km": "ថ្លៃបង់ដោយ", "src": "app:fee_paid_by" },
+  "fee_by_customer": { "en": "Customer", "km": "អតិថិជន", "src": "app:fee_by_customer" },
+  "fee_by_store": { "en": "Store", "km": "ហាង", "src": "app:fee_by_store" },
+  "added_to_total": { "en": "Added to total", "km": "បន្ថែមទៅសរុប", "src": "app:added_to_total" },
+  "absorbed_by_store": { "en": "Absorbed by store", "km": "ហាងទទួលខុសត្រូវ", "src": "app:absorbed_by_store" },
+  "search": { "en": "Search", "km": "ស្វែងរក", "src": "app:search" },
+  "rc_delivery": { "en": "Delivery Fee", "km": "ថ្លៃដឹក", "src": "app:receipt delivery" },
   "payment_methods": { "en": "Payment Methods", "km": "វិធីទូទាត់", "src": "app:payment_methods" },
   "add_payment_method": { "en": "Add payment method", "km": "បន្ថែមវិធីទូទាត់", "src": "app:add_payment_method" },
   "exact": { "en": "Exact", "km": "ចំនួនពិត", "src": "app:pos_exact_amount" },
@@ -2752,6 +2761,7 @@
   "d_caddress": { "en": "Customer address", "km": "អាសយដ្ឋានអតិថិជន", "src": "app:rfd_customer_address" },
   "d_membership": { "en": "Customer membership number", "km": "លេខសមាជិកអតិថិជន", "src": "app:rfd_customer_membership" }
  },
+ "riders": [ { "name": "Sample Rider A", "phone": "012 000 101" }, { "name": "Sample Rider B", "phone": "012 000 102" } ],
  "shifts": [
   { "ago": 0, "code": "SH-0003", "open": "08:02", "close": null, "before": [200000, 20], "added": [0, 0], "after": null },
   { "ago": 1, "code": "SH-0002", "open": "08:00", "close": "20:05", "before": [200000, 20], "added": [40000, 0], "after": [1215000, 20] },

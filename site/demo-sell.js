@@ -132,11 +132,6 @@
     const removeLine = (pid) => { st.cart = st.cart.filter((l) => l.pid !== pid); ctx.changed() }
     const demoTap = () => ctx.toast('demo')
 
-    const moneyBox = (prefix, suffix, value, act) => {
-      const inp = h('input', { class: 'mb-in', type: 'text', readonly: true, value, 'aria-label': prefix || suffix, data: { act }, on: { focus: demoTap } })
-      return h('label', { class: 'mbox' }, prefix ? h('i', null, prefix) : null, inp, suffix ? h('i', { class: 'sfx' }, suffix) : null)
-    }
-
     const makeLine = (pid, idx) => {
       const p = P(pid)
       const price = core.cents(p.price)
@@ -356,7 +351,46 @@
     }
     const discRow = h('div', { class: 'disc-row2' }, discSeg, h('label', { class: 'mbox grow' }, discPre, discInput), discKhrBox)
 
-    const deliverySw = h('button', { type: 'button', role: 'switch', class: 'sw-lite', 'aria-checked': 'false', 'aria-label': T('delivery_row'), on: { click: demoTap } }, h('i'))
+    const dvOf = () => { if (!st.discount.dv) st.discount.dv = { on: false, open: true, rider: '', fee: '', by: 'customer', cost: '' }; return st.discount.dv }
+    const deliverySw = h('button', { type: 'button', role: 'switch', class: 'sw-lite orange', 'aria-checked': 'false', 'aria-label': T('delivery_row'), data: { act: 'dv-switch' }, on: { click: () => { const d = dvOf(); d.on = !d.on; ctx.changed() } } }, h('i'))
+    const dvShow = h('button', { type: 'button', class: 'link-grey', data: { act: 'dv-show' }, on: { click: () => { const d = dvOf(); d.open = !d.open; ctx.changed() } } })
+    const dvChips = h('span', { class: 'dv-chips' })
+    const dvHead = h('div', { class: 'cart-sec row' }, h('strong', null, T('delivery_row')), dvChips, h('span', { class: 'grow' }), dvShow, deliverySw)
+    const dvSearch = h('input', { class: 'inp', type: 'text', autocomplete: 'off', placeholder: T('search') + '...', 'aria-label': T('rider_contact'), data: { act: 'dv-rider' }, on: { input: (e) => { dvOf().rider = e.target.value; dvDrop.open = true; ctx.changed() }, focus: () => { dvDrop.open = true; ctx.changed() } } })
+    const dvClear = h('button', { type: 'button', class: 'cust-clear', data: { act: 'dv-clear' }, on: { click: () => { dvOf().rider = ''; ctx.changed() } } }, T('clear'))
+    const dvDrop = { open: false }
+    const dvList = h('ul', { class: 'cust-list', role: 'listbox', 'aria-label': T('rider_contact'), hidden: true })
+    const dvFee = h('input', { class: 'mb-in', type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: '0.00', 'aria-label': T('delivery_fee'), data: { act: 'dv-fee' }, on: { input: (e) => { const v = e.target.value.replace(',', '.').replace(/[^\d.]/g, ''); e.target.value = v; dvOf().fee = v; ctx.changed() } } })
+    const dvBy = (by, label) => h('button', { type: 'button', 'aria-pressed': 'false', data: { act: 'dv-by-' + by }, on: { click: () => { dvOf().by = by; ctx.changed() } } }, label)
+    const dvSeg = h('div', { class: 'seg2', role: 'group', 'aria-label': T('fee_paid_by') }, dvBy('customer', T('fee_by_customer')), dvBy('store', T('fee_by_store')))
+    const dvNote = h('p', { class: 'dv-note' })
+    const dvPanel = h('div', { class: 'dv-panel' },
+      h('div', { class: 'dv-lab' }, h('span', null, T('rider_contact')), h('span', null, T('delivery_fee'))),
+      h('div', { class: 'dv-line' }, h('div', { class: 'cust-search' }, dvSearch, dvClear, dvList), h('label', { class: 'mbox dv-fee' }, h('i', null, '$'), dvFee)),
+      h('div', { class: 'dv-line' }, h('span', { class: 'dv-lab1' }, T('fee_paid_by')), dvSeg, null),
+      dvNote)
+    const feeCents = () => { const d = dvOf(); return d.on && d.by === 'customer' ? core.toCents(d.fee) : 0 }
+    const paintDv = () => {
+      const d = dvOf()
+      const fee = core.toCents(d.fee)
+      st.discount.fee = feeCents()
+      deliverySw.setAttribute('aria-checked', String(d.on))
+      dvShow.hidden = !d.on
+      dvShow.textContent = d.open ? T('hide') : T('show')
+      dvChips.replaceChildren(...(d.on && d.rider ? [h('span', { class: 'dv-chip' }, d.rider)] : []), ...(d.on && fee > 0 ? [h('span', { class: 'dv-chip ' + (d.by === 'customer' ? 'cus' : 'sto') }, core.usd(fee))] : []))
+      dvPanel.hidden = !(d.on && d.open) || st.view === 'products'
+      dvSeg.querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-pressed', String((i === 0 ? 'customer' : 'store') === d.by)))
+      if (document.activeElement !== dvSearch) dvSearch.value = d.rider
+      if (document.activeElement !== dvFee) dvFee.value = d.fee
+      dvClear.hidden = !d.rider
+      const q = d.rider.trim().toLowerCase()
+      const hits = (data.riders || []).filter((r) => !q || r.name.toLowerCase().includes(q) || r.phone.replace(/\s/g, '').includes(q.replace(/\s/g, '')))
+      dvList.replaceChildren(...hits.map((r) => h('li', { role: 'none' }, h('button', { type: 'button', role: 'option', data: { act: 'dv-pick-' + r.phone.replace(/\D/g, '') }, on: { click: () => { d.rider = r.name; dvDrop.open = false; ctx.changed() } } }, r.name, h('small', null, r.phone)))))
+      dvList.hidden = !(dvDrop.open && d.rider !== (hits[0] && hits[0].name) && hits.length > 0)
+      dvNote.hidden = fee <= 0
+      dvNote.textContent = fee > 0 ? core.usd(fee) + ' (' + core.riel(fee) + ') ' + T(d.by === 'customer' ? 'added_to_total' : 'absorbed_by_store') : ''
+      dvNote.className = 'dv-note ' + (d.by === 'customer' ? 'cus' : 'sto')
+    }
 
     const subV = h('span', null)
     const offV = h('span', null)
@@ -365,8 +399,12 @@
     const memRow = h('div', { class: 'tot-row off mem-off' }, h('span', null, T('membership_discount')), memV)
     const totV = h('strong', { class: 'tot-usd' })
     const totR = h('span', { class: 'tot-riel', data: { hint: 'h_riel' }, tabindex: '0' })
+    const feeRow = h('div', { class: 'tot-row dv-row' }, h('span', null, T('delivery_row')), h('span', null))
     const paintTotals = () => {
+      paintDv()
       const t = core.cartTotals(st.cart, st.discount, data.products)
+      feeRow.hidden = !t.fee
+      feeRow.lastChild.textContent = '+' + core.usd(t.fee)
       tick(subV, t.gross, core.usd)
       offRow.hidden = t.off - t.mem === 0
       tick(offV, t.off - t.mem, (c) => '\u2212' + core.usd(c))
@@ -586,9 +624,9 @@
       h('div', { class: 'cart-sec' }, custHead, custForm),
       h('div', { class: 'cart-sec' }, h('p', { class: 'lab' }, T('membership_h')), memBox, loyaltyRow),
       h('div', { class: 'cart-sec' }, h('p', { class: 'lab' }, T('discount')), discRow, discNote, discErr),
-      h('div', { class: 'cart-sec row' }, h('strong', null, T('delivery_row')), h('span', { class: 'grow' }), h('small', null, T('show')), deliverySw),
+      dvHead, dvPanel,
       h('div', { class: 'cart-sec tot' },
-        h('div', { class: 'tot-box' }, h('div', { class: 'tot-row' }, h('span', null, T('subtotal')), subV), offRow, memRow,
+        h('div', { class: 'tot-box' }, h('div', { class: 'tot-row' }, h('span', null, T('subtotal')), subV), offRow, memRow, feeRow,
           h('div', { class: 'tot-main' }, h('span', null, T('total')), h('div', { class: 'tot-vals' }, h('span', null, totV, ' ', totR)))),
         payBlock))
     const cartFoot = h('div', { class: 'cart-foot' },
@@ -710,6 +748,7 @@
     if (sale.units && isOn(show, 'tt_points')) kids.push(row(L('rc_ptsred'), String(sale.units * 100)))
     kids.push(rule('thick'), h('div', { class: 'rp-total' }, h('span', null, L('rc_total')), h('span', null, h('strong', null, c.usd(t.total)), show.tkhr ? h('small', null, c.riel(t.total)) : null)), rule('thick'))
     if (isOn(show, 'tt_paid') && (pd.usd > 0 || pd.khr > 0) && !(sale.status === 'notpaid' && paidCents <= 0)) kids.push(row(L('rc_paid') + (show.payment ? ': ' + methodText : ':'), moneyOf(pd.usd, pd.khr), 'rp-sub'))
+    if (sale.fee && isOn(show, 'tt_deliv')) kids.push(row(L('rc_delivery') + ':', '+' + c.usd(sale.fee)))
     if (sale.status === 'notpaid') kids.push(row(paidCents > 0 ? L('rc_balance') : L('rc_notpaid'), c.usd(Math.max(0, t.total - paidCents)), 'rp-sub'))
     const cg = sale.chg
     if (isOn(show, 'tt_change') && cg && (cg.usd > 0 || cg.khr > 0)) kids.push(row(L('rc_change'), moneyOf(cg.usd, cg.khr), 'rp-sub'))

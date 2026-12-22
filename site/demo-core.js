@@ -61,14 +61,16 @@
     const gross = lines.reduce((s, l) => s + l.qty * unitOf(l, products) - lineOffCents(l, products), 0)
     const p = offParts(gross, disc)
     const off = p.manual + p.mem
-    return { gross, off, mem: p.mem, total: gross - off, qty: lines.reduce((s, l) => s + l.qty, 0) }
+    const fee = Math.max(0, (disc && disc.fee) || 0)
+    return { gross, off, mem: p.mem, fee, total: gross - off + fee, qty: lines.reduce((s, l) => s + l.qty, 0) }
   }
 
   const saleTotals = (sale, products) => {
     const gross = sale.lines.reduce((s, l) => s + l[1] * saleUnit(l, products) - (l[2] || 0), 0)
     const p = offParts(gross, sale.disc)
     const off = p.manual + p.mem
-    return { gross, off, mem: p.mem, total: gross - off }
+    const fee = Math.max(0, sale.fee || 0)
+    return { gross, off, mem: p.mem, fee, total: gross - off + fee }
   }
 
   const DAY_FROM = 8 * 3600
@@ -104,8 +106,8 @@
       const moved = live && s.ago === 0
       const ymd = addDays(today, -s.ago)
       const time = moved ? place(s) : s.time + ':' + pad(7 + ((i * 11) % 50))
-      const totals = saleTotals({ lines: s.lines, disc: s.disc }, data.products)
-      return Object.assign({}, s, { ymd, time, receipt: stamp(ymd, time), gross: totals.gross, off: totals.off, mem: totals.mem, total: totals.total, own: false })
+      const totals = saleTotals({ lines: s.lines, disc: s.disc, fee: s.fee }, data.products)
+      return Object.assign({}, s, { ymd, time, receipt: stamp(ymd, time), gross: totals.gross, off: totals.off, mem: totals.mem, fee: totals.fee, total: totals.total, own: false })
     })
   }
 
