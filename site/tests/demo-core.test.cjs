@@ -59,6 +59,8 @@ check('a sale with a line discount, cart discount, membership, delivery fee and 
   && rec.net === 486 + 368 && rec.revenue === 486 + 368, JSON.stringify(rec && [rec.totalSales, rec.itemDisc, rec.storeDisc, rec.memberDisc, rec.net, rec.revenue]))
 check('collected counts the delivery fee on a paid sale and only the deposit on a Not Paid sale',
   rec && rec.collected === 686 + 150 && rec.unpaid === 368, JSON.stringify(rec && [rec.collected, rec.unpaid]))
+check('the amount still owed is the total less the deposit on a Not Paid sale, not the whole sale (Sales.tsx:2027 not_paid_owed)',
+  rec && rec.owed === 368 - 150 && rec.unpaid === 368, JSON.stringify(rec && [rec.owed, rec.unpaid]))
 check('every payment method row adds up to revenue and to collected, and a split payment is one row',
   rec && Array.isArray(rec.methods) && rec.methods.reduce((t, m) => t + m.cents, 0) === rec.revenue
   && rec.methods.reduce((t, m) => t + m.collected, 0) === rec.collected

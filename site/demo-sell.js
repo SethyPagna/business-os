@@ -130,7 +130,6 @@
       ctx.changed()
     }
     const removeLine = (pid) => { st.cart = st.cart.filter((l) => l.pid !== pid); ctx.changed() }
-    const demoTap = () => ctx.toast('demo')
 
     const makeLine = (pid, idx) => {
       const p = P(pid)
@@ -698,7 +697,7 @@
     const { core: c, data } = ctx
     const lines = [[data.products[0].id, 2, 50], [data.products[1].id, 1, 0]]
     const day = c.shopDay(Date.now())
-    const tot = c.saleTotals({ lines, disc: { type: 'usd', value: '0.50', mem: 25 }, fee: 200 }, data.products)
+    const tot = c.saleTotals({ lines, disc: { type: 'usd', value: '0.50', mem: 100 }, fee: 200 }, data.products)
     const paid = tot.total + 500
     return {
       id: 'sample', ago: 0, ymd: day.today, time: '10:00:00', receipt: c.stamp(day.today, '10:00:00'), cust: null, lines,
@@ -707,7 +706,7 @@
       x: {
         cust: { name: 'Sample Customer', phone: '+855 12 345 678', address: 'Phnom Penh, Cambodia', member: 'MB-00001' },
         dv: { name: 'Delivery Contact', phone: '+855 17 000 001', addr: '123 Preview Street' },
-        ptsRed: 120
+        ptsRed: 100
       }
     }
   }
@@ -723,6 +722,7 @@
     return h('div', { class: 'rp-qrart', 'aria-hidden': 'true' }, cells)
   }
 
+  const PAPER_MM = { 58: 58, 72: 72, 80: 80, a4: 210, letter: 216 }
   const paper = (ctx, sale, opt) => {
     const { S, T, core: c, data } = ctx
     const rc = S.receipt
@@ -856,7 +856,7 @@
         if (q.social) q.links.filter((k) => k.url).forEach((k, i) => out.push(h('div', { class: 'rp-qr' }, qrArt(i + 2), h('small', null, k.label || k.url))))
       }
       out.push(sepLine(tpl.fsep))
-      return out
+      return [h('div', { class: 'rp-foot' }, out)]
     }
     const kids = []
     const order = tpl.dvPos === 'after_items' ? tpl.order.filter((k) => k !== 'delivery_fee').reduce((a, k) => a.concat(k === 'items' ? ['items', 'delivery_fee'] : [k]), []) : tpl.order
@@ -867,7 +867,7 @@
     const el = h('div', { class: 'rp-paper' + (tpl.contrast === 'maximum' ? ' rp-max' : '') + (tpl.dark ? ' rp-bold' : ''), 'data-rl': lang, 'aria-label': T('receipt') }, kids)
     if (lang === 'en') el.style.fontFamily = tpl.font === 'sans' ? 'var(--font)' : tpl.font === 'serif' ? 'Georgia, "Times New Roman", serif' : ''
     el.style.fontSize = tpl.size + 'px'
-    if (tpl.paper === '58') el.style.width = 'min(100%, 240px)'
+    if (tpl.paper !== '80' && PAPER_MM[tpl.paper]) el.style.width = 'min(100%, ' + PAPER_MM[tpl.paper] + 'mm)'
     return el
   }
 
@@ -891,6 +891,7 @@
     kids.push(h('div', { class: 'rp-rule rp-thick', 'aria-hidden': 'true' }), h('div', { class: 'rp-total' }, h('span', null, L('rc_total')), h('span', null, h('strong', null, c.usd(sale.total)), h('small', null, c.riel(sale.total)))), h('div', { class: 'rp-rule rp-thick', 'aria-hidden': 'true' }))
     const tail = []
     if (tpl.abaName || tpl.abaNumber) { tail.push(h('div', { class: 'rp-name' }, tpl.abaName || 'ABA')); if (tpl.abaNumber) tail.push(h('div', null, tpl.abaNumber)) }
+    if (tpl.abaImg) tail.push(h('div', { class: 'rp-qr', role: 'img', 'aria-label': T('rc_aba_qr_image') }, qrArt(9)))
     if (tpl.note === 'received_payment') tail.push(h('div', { class: 'rp-name' }, L('rc_received')))
     if (tail.length) kids.push(h('div', { class: 'rp-head0' }, tail))
     return h('div', { class: 'rp-paper rp-compact', 'data-rl': lang, 'aria-label': T('receipt') }, kids)
@@ -898,19 +899,26 @@
 
   let cleanPrev = null
   let pdfPending = false
-  const printReceipt = (ctx, stage, srcEl) => {
+  const printReceipt = (ctx, stage, srcEl, done) => {
     const src = srcEl || stage.querySelector('.rp-paper')
     if (!src || !stage.isConnected || typeof window.print !== 'function') { ctx.toast('print_unavailable'); return }
     if (pdfPending) return
-    if (cleanPrev) cleanPrev()
+    if (cleanPrev) cleanPrev(false)
     const copy = src.cloneNode(true)
     copy.classList.remove('rc-in')
     const sheet = h('div', { id: 'demo-print-sheet', lang: ctx.lang }, copy)
+    const tplNow = ctx.S.receipt.tpl
+    if (!src.classList.contains('rp-compact')) {
+      const mg = tplNow.margins || {}
+      const mm = (v) => Math.max(0, Number.parseFloat(v) || 0) + 'mm'
+      sheet.style.padding = [mg.top, mg.right, mg.bottom, mg.left].map(mm).join(' ')
+      if (PAPER_MM[tplNow.paper]) copy.style.width = PAPER_MM[tplNow.paper] + 'mm'
+    }
     document.body.append(sheet)
     document.documentElement.classList.add('demo-printing')
     let cleaned = false
     let timer = 0
-    const clean = () => {
+    const finish = (runDone) => {
       if (cleaned) return
       cleaned = true
       window.clearTimeout(timer)
@@ -918,14 +926,20 @@
       document.removeEventListener('pointerdown', clean, true)
       document.removeEventListener('keydown', clean, true)
       sheet.remove()
-      if (cleanPrev === clean) { cleanPrev = null; document.documentElement.classList.remove('demo-printing') }
+      if (cleanPrev === finish) { cleanPrev = null; document.documentElement.classList.remove('demo-printing') }
+      if (runDone && done) done()
     }
-    cleanPrev = clean
+    const clean = () => finish(true)
+    cleanPrev = finish
     window.addEventListener('afterprint', clean)
     timer = window.setTimeout(clean, 20000)
     document.addEventListener('pointerdown', clean, true)
     document.addEventListener('keydown', clean, true)
-    try { window.print() } catch (e) { clean(); ctx.toast('print_unavailable') }
+    try { window.print() } catch (e) { finish(false); ctx.toast('print_unavailable') }
+  }
+  const printInTurn = (ctx, stage, srcs) => {
+    const next = (i) => { if (i < srcs.length && stage.isConnected) printReceipt(ctx, stage, srcs[i], () => next(i + 1)) }
+    next(0)
   }
   const pdfReceipt = (ctx, stage, srcs) => {
     if (pdfPending) return
@@ -933,40 +947,44 @@
     ctx.toast('pdf_hint')
     window.setTimeout(() => {
       pdfPending = false
-      if (stage.isConnected) (srcs || [null]).forEach((s) => printReceipt(ctx, stage, s))
+      if (stage.isConnected) printInTurn(ctx, stage, srcs || [null])
     }, 700)
   }
 
   const receiptLines = (src) => {
     const out = []
     const txt = (n) => (n ? n.textContent.trim() : '')
-    Array.from(src.children).forEach((n) => {
+    const walk = (nodes) => Array.from(nodes).forEach((n) => {
       const cl = n.classList
       if (cl.contains('rp-head0')) Array.from(n.children).forEach((d, i) => out.push({ k: 'c', a: txt(d), bold: cl.contains('rp-head0') && d.classList.contains('rp-name') }))
-      else if (cl.contains('rp-eq')) out.push({ k: 'rule', a: '=' })
-      else if (cl.contains('rp-row')) out.push({ k: 'r', a: txt(n.children[0]), b: txt(n.children[1]) })
+      else if (cl.contains('rp-eq')) out.push({ k: 'rule', a: cl.contains('e') ? '=' : '-' })
+      else if (cl.contains('rp-row')) out.push({ k: 'r', a: txt(n.children[0]), b: txt(n.children[1]), sub: cl.contains('rp-subline') })
       else if (cl.contains('rp-rule')) out.push({ k: 'rule', a: cl.contains('rp-thick') ? '#' : '-' })
       else if (cl.contains('rp-head') || cl.contains('rp-item')) out.push({ k: 'i', cols: Array.from(n.children).map(txt), bold: cl.contains('rp-head') })
       else if (cl.contains('rp-total')) {
         out.push({ k: 'r', a: txt(n.children[0]), b: txt(n.children[1].querySelector('strong')), bold: true })
         const sm = n.children[1].querySelector('small')
         if (sm) out.push({ k: 'r', a: '', b: txt(sm) })
-      } else if (cl.contains('rp-foot')) Array.from(n.children).forEach((d) => out.push(d.tagName === 'P' ? { k: 'c', a: txt(d) } : { k: 'rule', a: '-' }))
+      } else if (cl.contains('rp-foot')) walk(n.children)
+      else if (cl.contains('rp-subline')) out.push({ k: 'l', a: txt(n) })
       else if (n.tagName === 'P') out.push({ k: 'c', a: txt(n) })
       else if (cl.contains('rp-qr')) out.push({ k: 'c', a: '[QR] ' + txt(n) })
+      else if (txt(n)) out.push({ k: 'c', a: txt(n) })
     })
+    walk(src.children)
     return out
   }
 
-  const saveReceiptImage = (ctx, stage, id, srcEl) => {
+  const saveReceiptImage = (ctx, stage, id, srcEl, after) => {
     const ready = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()
-    ready.then(() => drawReceiptImage(ctx, stage, id, srcEl), () => drawReceiptImage(ctx, stage, id, srcEl))
+    ready.then(() => drawReceiptImage(ctx, stage, id, srcEl, after), () => drawReceiptImage(ctx, stage, id, srcEl, after))
   }
-  const drawReceiptImage = (ctx, stage, id, srcEl) => {
+  const drawReceiptImage = (ctx, stage, id, srcEl, after) => {
+    const next = () => { if (after) after() }
     const src = srcEl || stage.querySelector('.rp-paper')
     const canvas = document.createElement('canvas')
     const g = canvas.getContext ? canvas.getContext('2d') : null
-    if (!src || !g || !canvas.toBlob) { ctx.toast('image_failed'); return }
+    if (!src || !g || !canvas.toBlob) { ctx.toast('image_failed'); next(); return }
     const lines = receiptLines(src)
     const W = 660
     const pad = 36
@@ -983,16 +1001,17 @@
       const y = pad + i * lh + lh / 2
       g.font = (ln.bold ? '700 ' : '500 ') + '24px ' + mono
       if (ln.k === 'c') { g.textAlign = 'center'; g.fillText(ln.a, W / 2, y) }
+      else if (ln.k === 'l') { g.textAlign = 'left'; g.fillText(ln.a, pad + 20, y) }
       else if (ln.k === 'r') { g.textAlign = 'left'; g.fillText(ln.a, pad, y); g.textAlign = 'right'; g.fillText(ln.b, W - pad, y) }
       else if (ln.k === 'i') {
-        const xs = [pad, W - pad - 250, W - pad - 130, W - pad]
-        ln.cols.forEach((t, j) => { g.textAlign = j === 0 ? 'left' : 'right'; g.fillText(t, xs[j], y) })
+        const n = ln.cols.length
+        ln.cols.forEach((t, j) => { g.textAlign = j === 0 ? 'left' : 'right'; g.fillText(t, j === 0 ? pad : W - pad - (n - 1 - j) * 125, y) })
       } else if (ln.k === 'rule') {
         g.fillRect(pad, y - (ln.a === '#' ? 2 : 1), W - pad * 2, ln.a === '#' ? 4 : 2)
       }
     })
     canvas.toBlob((blob) => {
-      if (!blob) { ctx.toast('image_failed'); return }
+      if (!blob) { ctx.toast('image_failed'); next(); return }
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
@@ -1002,6 +1021,7 @@
       a.remove()
       window.setTimeout(() => URL.revokeObjectURL(url), 4000)
       ctx.toast('image_saved')
+      next()
     }, 'image/png')
   }
 
@@ -1016,13 +1036,20 @@
     const iconBtn = (act, icon, label, primary, run) => h('button', { type: 'button', class: primary ? 'rc-ib primary' : 'rc-ib', 'aria-label': label, data: { act }, on: { click: run } }, ic(icon), ctx.phone ? null : h('span', null, label))
     const tplNow = rc.tpl
     const widthMm = tplNow.paper === '58' ? 58 : tplNow.paper === '72' ? 72 : tplNow.paper === 'a4' ? 210 : tplNow.paper === 'letter' ? 216 : 80
-    const fullPaper = () => stage.querySelector('.rp-paper')
+    const fullPaper = () => stage.querySelector('.rp-paper:not(.rp-compact)')
     const compactOf = () => compactPaper(ctx, currentSale(ctx))
-    const srcsFor = (f) => (f === 'compact' ? [compactOf()] : f === 'all' ? [fullPaper(), compactOf()] : [fullPaper()])
-    const doPrint = (f) => srcsFor(f).forEach((x) => printReceipt(ctx, stage, x))
+    const srcsFor = (f) => (f === 'compact' ? [compactOf()] : f === 'all' ? [compactOf(), fullPaper()] : [fullPaper()])
+    const doPrint = (f) => printInTurn(ctx, stage, srcsFor(f))
     const doPdf = (f) => pdfReceipt(ctx, stage, srcsFor(f))
-    const doImg = (f) => srcsFor(f).forEach((x) => saveReceiptImage(ctx, stage, rc.id + (x.classList.contains('rp-compact') ? '-80x50' : ''), x))
-    const menu = (act, icon, label, primary, items) => popover(h('button', { type: 'button', class: primary ? 'rc-ib primary' : 'rc-ib', 'aria-label': label, data: { act } }, ic(icon), ctx.phone ? null : h('span', null, label), ctx.phone ? null : ic('chevD')), (close) => items.map(([v, text, run]) => h('button', { type: 'button', class: 'popm-opt', data: { act: act + '-' + v }, on: { click: () => { close(); run() } } }, text)), 'rc-menu')
+    const doImg = (f) => {
+      const list = srcsFor(f)
+      const one = (i) => { if (i < list.length) saveReceiptImage(ctx, stage, rc.id + (list[i].classList.contains('rp-compact') ? '-80x50' : ''), list[i], () => one(i + 1)) }
+      one(0)
+    }
+    const menu = (act, icon, label, primary, items) => {
+      const trig = h('button', { type: 'button', class: primary ? 'rc-ib primary' : 'rc-ib', 'aria-label': label, data: { act } }, ic(icon), ctx.phone ? null : h('span', null, label), ctx.phone ? null : ic('chevD'))
+      return popover(trig, (close) => items.map(([v, text, run]) => h('button', { type: 'button', class: 'popm-opt', data: { act: act + '-' + v }, on: { click: () => { close(); trig.focus({ preventScroll: true }); run() } } }, text)), 'rc-menu')
+    }
     const bar = h('div', { class: 'rc-tool' },
       h('button', { type: 'button', class: 'rc-ib', 'aria-label': T('back'), data: { act: 'rc-back' }, on: { click: () => ctx.go('till').then(() => { const t = document.querySelector('.stage .tile'); if (t) t.focus({ preventScroll: true }) }) } }, ic('arrowL'), ctx.phone ? null : h('span', null, T('back'))),
       h('div', { class: 'rc-langs' }, langBtns),
@@ -1042,12 +1069,14 @@
       langBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(['en', 'km', 'both'][i] === rc.lang)))
       const paperEl = paper(ctx, currentSale(ctx))
       paperEl.classList.add('rc-in')
-      stage.replaceChildren(paperEl)
+      stage.replaceChildren(rc.tpl.compact ? bothPapers(ctx, compactOf(), paperEl, widthMm) : paperEl)
     }
     ctx.modal({ raw: box, label: T('receipt'), cls: 'rc-back' })
     paint()
     return { refresh: () => { base.refresh(); paint() }, bump: base.bump }
   }
+
+  const bothPapers = (ctx, compact, full, mm) => h('div', { class: 'rc-both' }, h('p', { class: 'rc-size' }, '80 \u00D7 50 mm'), compact, h('p', { class: 'rc-size' }, mm + ' mm'), full)
 
   const ORDER_ITEMS = [
     ['header', 'rc_receipt_section_header', 'rc_fo_desc_header'], ['order_info', 'rc_receipt_section_order', 'rc_fo_desc_order_info'],
@@ -1068,7 +1097,9 @@
     const preview = h('div', { class: 'rs-preview' })
     const body = h('div', { class: 'rs-body' })
     const paintPreview = () => {
-      preview.replaceChildren(paper(ctx, sampleSale(ctx)))
+      const sample = sampleSale(ctx)
+      const full = paper(ctx, sample)
+      preview.replaceChildren(tpl.compact ? bothPapers(ctx, compactPaper(ctx, sample), full, PAPER_MM[tpl.paper] || 80) : full)
     }
     const swBtn = (act, label, desc, on, set) => h('button', { type: 'button', role: 'switch', class: 'sw2', 'aria-checked': String(!!on), data: { act }, on: { click: () => { set(!on); ctx.changed() } } },
       h('span', { class: 'sw-track', 'aria-hidden': 'true' }, h('i')), h('span', { class: 'sw-text' }, h('b', null, label), desc ? h('small', null, desc) : null))
@@ -1094,7 +1125,12 @@
 
     const paintOrder = () => {
       const label = (key) => { const it = ORDER_ITEMS.find((x) => x[0] === key); return it ? [T(it[1]), T(it[2])] : [T('rc_receipt_divider_label'), T('rc_fo_desc_divider')] }
-      const move = (i, d) => { const o = tpl.order; const j = i + d; if (j < 0 || j >= o.length) return; const x = o[i]; o[i] = o[j]; o[j] = x; ctx.changed() }
+      const move = (i, d) => {
+        const o = tpl.order; const j = i + d; if (j < 0 || j >= o.length) return
+        const x = o[i]; o[i] = o[j]; o[j] = x; ctx.changed()
+        const want = body.querySelector('[data-act="' + (d < 0 ? 'ro-up-' : 'ro-down-') + j + '"]:not(:disabled)') || body.querySelector('[data-act="' + (d < 0 ? 'ro-down-' : 'ro-up-') + j + '"]:not(:disabled)')
+        if (want) want.focus({ preventScroll: true })
+      }
       const addDivider = (at) => { tpl.divSeq = (tpl.divSeq || 0) + 1; tpl.order.splice(at, 0, 'divider_' + tpl.divSeq); ctx.changed() }
       const search = h('input', { class: 'inp', type: 'text', placeholder: T('rc_receipt_search_sections_placeholder'), 'aria-label': T('rc_receipt_search_sections_placeholder'), value: q.order, data: { act: 'ro-search' }, on: { input: (e) => { q.order = e.target.value.trim().toLowerCase(); list.replaceChildren(...rows()) } } })
       const rows = () => tpl.order.map((key, i) => {
@@ -1105,7 +1141,7 @@
         return h('div', { class: 'ro-row' + (isDiv ? ' div' : '') }, h('span', { class: 'ro-txt' }, h('b', null, lab), h('small', null, desc)),
           ib('ro-up', 'chevU', T('rc_moveUp'), () => move(i, -1), i === 0), ib('ro-down', 'chevD', T('rc_moveDown'), () => move(i, 1), i === tpl.order.length - 1),
           ib('ro-add', 'plus', T('rc_insert_divider_below'), () => addDivider(i + 1)),
-          isDiv ? ib('ro-del', 'x', T('rc_remove_divider'), () => { tpl.order.splice(i, 1); ctx.changed() }) : null)
+          isDiv ? ib('ro-del', 'x', T('rc_remove_divider'), () => { tpl.order.splice(i, 1); ctx.changed(); const f = body.querySelector('[data-act="ro-add-' + Math.min(i, tpl.order.length - 1) + '"]'); if (f) f.focus({ preventScroll: true }) }) : null)
       })
       const list = h('div', { class: 'ro-list' }, rows())
       return [group(T('rc_receipt_section_order_title'), h('p', { class: 'rs-hint' }, T('rc_receipt_order_drag_hint')), h('div', { class: 'rs-fld-row' }, search, h('button', { type: 'button', class: 'btn-line', data: { act: 'ro-adddiv' }, on: { click: () => addDivider(tpl.order.length) } }, ic('plus'), ' ', T('rc_receipt_add_divider'))), list)]
@@ -1179,7 +1215,16 @@
 
     const TABS = [['receipt_fields', 'list', paintFields], ['rs_order', 'list', paintOrder], ['rs_delivery', 'truck', paintDelivery], ['rs_style', 'palette', paintStyle], ['rs_language', 'globe', paintLang], ['rs_footer', 'type', paintFooter], ['rs_qr', 'qr', paintQr], ['print', 'print', paintPrint]]
     const tabBtns = TABS.map(([k, icon], i) => h('button', { type: 'button', 'aria-pressed': 'false', data: { act: 'rs-tab-' + i }, on: { click: () => { S.rsTab = i; ctx.changed() } } }, ic(icon), T(k)))
-    const tabBar = h('div', { class: 'rs-tabs', role: 'group' }, tabBtns)
+    const tabBar = h('div', { class: 'rs-tabs', role: 'group', on: { keydown: (e) => {
+      const at = tabBtns.indexOf(document.activeElement)
+      if (at < 0) return
+      const to = e.key === 'ArrowRight' ? (at + 1) % tabBtns.length : e.key === 'ArrowLeft' ? (at + tabBtns.length - 1) % tabBtns.length : e.key === 'Home' ? 0 : e.key === 'End' ? tabBtns.length - 1 : -1
+      if (to < 0) return
+      e.preventDefault()
+      tabBtns[to].focus({ preventScroll: true })
+      S.rsTab = to
+      ctx.changed()
+    } } }, tabBtns)
     const saveBtn = h('button', { type: 'button', class: 'btn-blue rs-save', data: { act: 'rs-save' }, on: { click: () => ctx.toast('msg_save_settings') } }, ic('save'), ' ', T('save'))
     const langBtns = [['en', 'english'], ['km', 'khmer'], ['both', 'both']].map(([v, k]) => h('button', { type: 'button', 'aria-pressed': 'false', data: { act: 'rs-lang-' + v }, on: { click: () => { rc.lang = v; ctx.changed() } } }, T(k)))
     const side = h('aside', { class: 'rs-side' }, h('div', { class: 'rs-shead' }, h('strong', null, ic('eye'), ' ', T('receipt_preview')), h('div', { class: 'rs-l3' }, langBtns)), preview)

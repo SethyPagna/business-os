@@ -176,7 +176,7 @@ const areaIds = []
 const acts = {}
 for (const m of demoSrc.matchAll(/\{ id: '([a-z]+)', icon: '[a-z]+',(?: (?:pro|loy): true,)? acts: \[([^\]]+)\]/g)) { areaIds.push(m[1]); acts[m[1]] = m[2].split(',').map((s) => s.replace(/['\s]/g, '')) }
 areaIds.forEach((a) => { demoKeys.add('a_' + a); demoKeys.add('l_' + a); acts[a].forEach((x) => demoKeys.add('p_' + a + '_' + x)) })
-;['dashboard', 'pos', 'products', 'inventory', 'sales', 'contacts', 'receipt_settings', 'library', 'from_pro', 'loyalty_pro', 'hints', 'hints_toggle', 'toast_demo', 'rpt_overview', 'rpt_sales_list', 'rpt_payments', 'today', 'yesterday', 'last_7_days', 'last_30_days', 'this_month', 't_till', 't_receipts', 't_count', 't_reports', 't_customers'].forEach((k) => demoKeys.add(k))
+;['dashboard', 'pos', 'products', 'inventory', 'sales', 'contacts', 'receipt_settings', 'library', 'from_pro', 'loyalty_pro', 'hints', 'hints_toggle', 'rpt_overview', 'rpt_sales_list', 'rpt_payments', 'today', 'yesterday', 'last_7_days', 'last_30_days', 'this_month', 't_till', 't_receipts', 't_count', 't_reports', 't_customers'].forEach((k) => demoKeys.add(k))
 if (/T\('m_' \+/.test(demoSrc)) ['m_cash', 'm_card', 'm_khqr'].forEach((k) => demoKeys.add(k))
 ;['demo', 'overview'].forEach((k) => demoKeys.delete(k))
 Array.from(demoKeys).forEach((k) => { if (k.endsWith('_')) demoKeys.delete(k) })

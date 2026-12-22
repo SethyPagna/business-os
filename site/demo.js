@@ -47,14 +47,15 @@
     till: { cart: [], customer: null, discount: { type: 'usd', value: '' }, phoneTab: 'products', search: '', custQ: '', custShow: true, loyalty: true, pays: [{ method: 'cash', usd: null, khr: '' }], chg: { usd: '', khr: '' } },
     receipt: { id: null, lang: 'en', show: Object.assign({}, DEFAULT_SHOW), tpl: defaultTpl() },
     rsOpen: {},
-    count: { tab: 'all', entries: {}, waiting: {}, q: '', pop: null },
+    count: { tab: 'all', entries: {}, waiting: {}, q: '', pop: null, cat: 'all', view: 'inv', sf: 'all', sw: false, sm: false, cols: { barcode: true, category: true, price: true } },
     reports: { range: 'today', view: 'overview' },
-    customers: { q: '', open: null },
+    customers: { q: '', open: null, sort: 'desc', group: 'date', year: 'all', month: 'all', gender: 'all', log: [], recs: [], seq: 0, tab: 'dir', ic: 'all', ist: 'all' },
     dash: { range: 'week' },
     products: { q: '' },
     shown: {},
     sales: [],
-    added: []
+    added: [],
+    gone: []
   }
 
   let data = null
@@ -67,6 +68,7 @@
   let lastIdx = 0
   let opener = null
   let playing = false
+  let playUndo = null
   let playingKey = null
 
   const lang = () => (document.documentElement.lang === 'km' ? 'km' : 'en')
@@ -82,8 +84,9 @@
   })
 
   const allSales = () => state.sales
-  const customersAll = () => state.added.concat(data.customers)
-  const customerById = (id) => customersAll().find((c) => c.id === id)
+  const customersEvery = () => state.added.concat(data.customers)
+  const customersAll = () => customersEvery().filter((c) => state.gone.indexOf(c.id) === -1)
+  const customerById = (id) => customersEvery().find((c) => c.id === id)
   const stockOf = (pid) => core.stockNow(data.products.find((p) => p.id === pid), state.sales)
 
   const el = {}
@@ -122,7 +125,7 @@
   const ringOff = () => { if (el.ring) el.ring.classList.remove('on') }
 
   const toast = (key, prefix) => {
-    el.toast.textContent = (prefix ? prefix + ': ' : '') + T(key === 'demo' ? 'toast_demo' : key)
+    el.toast.textContent = (prefix ? prefix + ': ' : '') + T(key)
     el.toast.classList.add('on')
     window.clearTimeout(toastTimer)
     toastTimer = window.setTimeout(() => el.toast.classList.remove('on'), 2200)
@@ -319,34 +322,44 @@
   const makeCtx = () => ({
     S: state, data, core, T, raw, phone: state.device === 'phone', lang: lang(), today,
     stock: stockOf, toast, go: (a) => go(a), changed, record, modal, closeModal, fly, addCustomer,
-    customers: customersAll, customer: customerById, sales: allSales
+    customers: customersAll, customer: customerById, forget: (id) => { if (state.gone.indexOf(id) === -1) state.gone.push(id) }, unforget: (id) => { const i = state.gone.indexOf(id); if (i !== -1) state.gone.splice(i, 1) }, sales: allSales
   })
 
-  const goPage = (label, area, close) => {
+  const goPage = (label, area, close, back) => {
     if (close) close()
-    if (!area) toast('msg_page', T(label))
-    else if (area !== hereItem(state.screen)) { go(area); settleStage() }
+    const refocus = () => { const t = back ? document.querySelector('.stage ' + back) : null; if (t) t.focus({ preventScroll: true }) }
+    if (!area) { toast('msg_page', T(label)); refocus() }
+    else if (area !== hereItem(state.screen)) { go(area).then(refocus); settleStage() }
+    else refocus()
   }
+
+  const acctMenu = (close) => [
+    h('button', { type: 'button', class: 'popm-item prof', 'aria-label': T('ac_profile'), data: { act: 'acct-profile' }, on: { click: () => { close(); toast('msg_profile') } } }, h('span', { class: 'avatar sm' }, 'D'), h('span', { class: 'grow' }, h('strong', null, data.cashier), h('small', null, T('admin')))),
+    h('button', { type: 'button', class: 'popm-item', data: { act: 'acct-settings' }, on: { click: () => goPage('ac_settings', null, close, '[data-act^="acct-"][aria-haspopup]') } }, ic('gear'), ' ', T('ac_settings')),
+    h('button', { type: 'button', class: 'popm-item', data: { act: 'acct-receipt' }, on: { click: () => goPage('receipt_settings', 'receiptsettings', close, '[data-act^="acct-"][aria-haspopup]') } }, ic('receipt'), ' ', T('receipt_settings')),
+    h('button', { type: 'button', class: 'popm-item tone-blue', data: { act: 'acct-update' }, on: { click: () => { close(); toast('msg_update') } } }, ic('rotate'), ' ', T('ac_update')),
+    h('button', { type: 'button', class: 'popm-item tone-red', data: { act: 'acct-logout' }, on: { click: () => { close(); toast('msg_logout') } } }, ic('logout'), ' ', T('ac_logout'))]
+  const bellMenu = () => popover(h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('bell'), data: { act: 'bell' } }, ic('bell')), () => [h('strong', null, T('notifications')), h('p', { class: 'popm-p' }, T('notification_all_clear'))], 'bellm')
 
   const sidebar = (ctx) => {
     const other = () => { const b = document.querySelector('.bar [data-lang-toggle]'); if (b) b.click() }
     return h('nav', { class: 'app-side', 'aria-label': T('menu') },
       h('div', { class: 'side-top' },
-        h('button', { type: 'button', class: 'avatar avatar-btn', 'aria-label': T('admin'), on: { click: () => toast('account_menu') } }, 'D'),
+        popover(h('button', { type: 'button', class: 'avatar avatar-btn', 'aria-label': T('admin'), data: { act: 'acct-top' } }, 'D'), acctMenu, 'acct'),
         h('span', { class: 'grow' }),
-        h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('bell'), tabindex: '-1', on: { click: () => toast('demo') } }, ic('bell')),
+        bellMenu(),
         h('button', { type: 'button', class: 'ibtn flat globe', 'aria-label': T('language'), on: { click: other } }, ic('globe'), h('b', null, lang() === 'km' ? 'KM' : 'EN'))),
       h('ul', { class: 'side-list' }, NAV.map(([label, icon, area]) => h('li', null, h('button', { type: 'button', class: 'side-item', 'aria-current': area && area === hereItem(state.screen) ? 'page' : null, data: { go: area }, on: { click: () => goPage(label, area) } }, ic(icon), h('span', null, T(label)))))),
-      h('button', { type: 'button', class: 'side-user', 'aria-label': T('admin'), on: { click: () => toast('account_menu') } }, h('span', { class: 'avatar sm' }, 'D'), h('span', { class: 'grow' }, h('strong', null, data.cashier), h('small', null, T('admin'))), ic('chevU')))
+      popover(h('button', { type: 'button', class: 'side-user', 'aria-label': T('admin'), data: { act: 'acct-side' } }, h('span', { class: 'avatar sm' }, 'D'), h('span', { class: 'grow' }, h('strong', null, data.cashier), h('small', null, T('admin'))), ic('chevU')), acctMenu, 'acct above-acct'))
   }
 
   const phoneHeader = () => h('header', { class: 'ph-top' },
-    popover(h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('back'), data: { act: 'ph-pages' } }, ic('chevL')), (close) => [h('ul', { class: 'side-list' }, NAV.map(([label, icon, area]) => h('li', null, h('button', { type: 'button', class: 'side-item', 'aria-current': area && area === hereItem(state.screen) ? 'page' : null, data: { go: area }, on: { click: () => goPage(label, area, close) } }, ic(icon), h('span', null, T(label))))))], 'ph-pages'),
+    popover(h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('back'), data: { act: 'ph-pages' } }, ic('chevL')), (close) => [h('ul', { class: 'side-list' }, NAV.map(([label, icon, area]) => h('li', null, h('button', { type: 'button', class: 'side-item', 'aria-current': area && area === hereItem(state.screen) ? 'page' : null, data: { go: area }, on: { click: () => goPage(label, area, close, '[data-act="ph-pages"]') } }, ic(icon), h('span', null, T(label))))))], 'ph-pages'),
     h('strong', { class: 'ph-title' }, T(PHONE_TITLE[state.screen])),
     h('span', { class: 'grow' }),
-    h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('bell'), tabindex: '-1', on: { click: () => toast('demo') } }, ic('bell')),
+    bellMenu(),
     h('button', { type: 'button', class: 'ibtn flat globe', 'aria-label': T('language'), on: { click: () => { const b = document.querySelector('.bar [data-lang-toggle]'); if (b) b.click() } } }, ic('globe'), h('b', null, lang() === 'km' ? 'KM' : 'EN')),
-    h('button', { type: 'button', class: 'avatar sm avatar-btn', 'aria-label': T('admin'), on: { click: () => toast('account_menu') } }, 'D'))
+    popover(h('button', { type: 'button', class: 'avatar sm avatar-btn', 'aria-label': T('admin'), data: { act: 'acct-top' } }, 'D'), acctMenu, 'acct'))
 
   const fit = (again) => {
     const wrap = el.devWrap
@@ -642,7 +655,7 @@
     till_discount: async () => { await ops.go('till'); await fillCart(); await ops.tab('cart'); await ops.tap('[data-act=disc-pct]'); await ops.type('[data-act=disc-input]', '10') },
     till_complete: async () => { await ops.go('till'); await fillCart(); await ops.tab('cart'); if (!state.till.customer) { await ops.type('[data-act=cust-search]', 'sre'); await ops.tap('[data-act=cust-c1]') } await ops.tap('[data-act=complete]'); await ops.tap('[data-act=rec-completed]'); await sleep(500) },
     receipts_lang: async () => { await ops.go('receipts'); await ops.tap('[data-act=rc-km]'); await sleep(500); await ops.tap('[data-act=rc-both]'); await sleep(500); await ops.tap('[data-act=rc-en]') },
-    receipts_size: async () => { Object.keys(state.receipt.show).forEach((k) => { state.receipt.show[k] = true }); await ops.go('receiptsettings'); changed(); for (const k of ['date', 'rate', 'cphone']) await ops.tap('[data-act=sw-' + k + ']') },
+    receipts_size: async () => { const before = Object.assign({}, state.receipt.show); playUndo = () => { state.receipt.show = before }; ;['date', 'rate', 'cphone'].forEach((k) => { state.receipt.show[k] = true }); await ops.go('receiptsettings'); changed(); for (const k of ['date', 'rate', 'cphone']) await ops.tap('[data-act=sw-' + k + ']') },
     receipts_print: async () => { await ops.go('receipts'); await ops.tap('[data-act=rc-print]') },
     count_type: async () => { await ops.go('count'); await fillCount() },
     count_match: async () => { await ops.go('count'); await ops.tap('[data-act=ctab-all]'); await ops.tap('[data-act=st-oat-soap]'); await ops.tap('[data-act=match-oat-soap]') },
@@ -686,13 +699,28 @@
     } catch (e) {
       if (e && e.message !== 'cancel') console.warn(e.message)
     } finally {
+      if (playUndo) { const undo = playUndo; playUndo = null; undo(); changed() }
       if (mine === token) { ringOff(); playingKey = null; el.acts.querySelectorAll('.playing').forEach((b) => b.classList.remove('playing')); playing = false }
     }
   }
 
   const areaById = (id) => AREAS.find((a) => a.id === id)
 
+  const headKey = () => (EXTRA.includes(state.screen) ? 'x-' + state.screen : state.area)
+  const buildHeadExtra = () => {
+    const NAVI = NAV.find((n) => n[2] === state.screen)
+    el.headIco.replaceChildren(ic(NAVI ? NAVI[1] : 'dash'))
+    el.headName.textContent = T(PHONE_TITLE[state.screen])
+    el.headLine.textContent = T('msg_head_screen')
+    el.sideLine.textContent = T('msg_head_screen')
+    el.headPill.hidden = true
+    el.pillRow.hidden = true
+    el.acts.replaceChildren()
+    el.builtFor = headKey()
+  }
+
   const buildHead = () => {
+    if (EXTRA.includes(state.screen)) { buildHeadExtra(); return }
     const a = areaById(state.area)
     el.headIco.replaceChildren(ic(a.icon))
     el.headName.textContent = T('a_' + a.id)
@@ -713,8 +741,8 @@
   }
 
   const paintAreas = () => {
-    if (el.builtFor !== state.area) buildHead()
-    el.tabs.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.area === state.area)))
+    if (el.builtFor !== headKey()) buildHead()
+    el.tabs.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(!EXTRA.includes(state.screen) && b.dataset.area === state.area)))
   }
 
   const buildAreas = () => {
