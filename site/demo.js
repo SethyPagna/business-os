@@ -12,10 +12,11 @@
     { id: 'reports', icon: 'cash', acts: ['range', 'overview', 'receipts', 'methods'] },
     { id: 'customers', icon: 'users', acts: ['search', 'open', 'add'] }
   ]
-  const NAV = [['dashboard', 'dash', 'dashboard'], ['pos', 'pos', 'till'], ['products', 'box', 'products'], ['inventory', 'clip', 'count'], ['sales', 'cash', 'sales'], ['contacts', 'users', 'customers'], ['receipt_settings', 'receipt', 'receiptsettings'], ['library', 'folder', null]]
+  const NAV = [['dashboard', 'dash', 'dashboard'], ['notes', 'pencil', null], ['web_editor', 'bag', null], ['promotions', 'dash', null], ['pos', 'pos', 'till'], ['products', 'box', 'products'], ['inventory', 'cliplist', 'count'], ['branches', 'building', null], ['sales', 'cash', 'sales'], ['contacts', 'contact', 'customers'], ['review', 'clip', null], ['receipt_settings', 'receiptd', 'receiptsettings'], ['library', 'folderopen', null]]
   const EXTRA = ['dashboard', 'products', 'sales']
   const AREA_OF = { receiptsettings: 'receipts' }
-  const PHONE_TITLE = { receiptsettings: 'receipt_settings', till: 'pos', receipts: 'receipt', count: 'inventory', reports: 'reports', customers: 'contacts', dashboard: 'dashboard', products: 'products', sales: 'sales' }
+  const PHONE_TITLE = { receiptsettings: 'receipt_settings', till: 'pos', receipts: 'pos', count: 'inventory', reports: 'reports', customers: 'customers', dashboard: 'dashboard', products: 'products', sales: 'sales' }
+  const DEFAULT_SHOW = { name: true, address: true, phone: true, email: false, tax: true, number: true, date: true, cashier: true, payment: true, rate: true, cname: true, cphone: true, caddress: true, membership: true, subtotal: true, discount: true, tkhr: true }
   const hereItem = (screen) => (screen === 'reports' ? 'sales' : screen === 'receipts' ? 'till' : screen)
   const PIN_QUERY = '(min-width: 1100px) and (min-height: 640px)'
   const STRETCH = [0.9, 0.6, 0.6, 0.6, 0.6]
@@ -39,8 +40,9 @@
     screen: 'till',
     device: chosenDevice() || (window.matchMedia('(min-width: 1100px)').matches ? 'computer' : 'phone'),
     hints: false,
-    till: { cart: [], customer: null, discount: { type: 'pct', value: '' }, phoneTab: 'products', search: '', custOpen: false },
-    receipt: { id: null, lang: 'en', show: { date: true, cashier: true, rate: true, cname: true, cphone: true, discount: true } },
+    till: { cart: [], customer: null, discount: { type: 'usd', value: '' }, phoneTab: 'products', search: '', custQ: '', custShow: true, loyalty: true, pay: { method: 'cash', usd: null, khr: '' } },
+    receipt: { id: null, lang: 'en', show: Object.assign({}, DEFAULT_SHOW) },
+    rsOpen: {},
     count: { tab: 'all', entries: {}, waiting: {}, q: '', pop: null },
     reports: { range: 'today', view: 'overview' },
     customers: { q: '', open: null },
@@ -131,10 +133,19 @@
     closeModal()
     ringOff()
     opener = document.activeElement
-    const title = h('h4', { id: 'demo-modal-title' }, spec.title)
-    const box = h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'demo-modal-title' }, title, spec.body,
-      h('div', { class: 'modal-actions' }, spec.actions.map((a) => h('button', { type: 'button', class: a.primary ? 'btn-blue' : 'btn-line', data: { act: a.act }, on: { click: () => { const res = a.run ? a.run() : undefined; if (res === false) return; closeModal() } } }, a.label))))
-    const back = h('div', { class: 'modal-back', on: { pointerdown: (e) => { if (e.target === back) closeModal() } } }, box)
+    let box
+    if (spec.raw) {
+      box = spec.raw
+      box.classList.add('modal', 'modal-raw')
+      box.setAttribute('role', 'dialog')
+      box.setAttribute('aria-modal', 'true')
+      box.setAttribute('aria-label', spec.label || '')
+    } else {
+      const title = h('h4', { id: 'demo-modal-title' }, spec.title)
+      box = h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'demo-modal-title' }, title, spec.body,
+        h('div', { class: 'modal-actions' }, spec.actions.map((a) => h('button', { type: 'button', class: a.primary ? 'btn-blue' : 'btn-line', data: { act: a.act }, on: { click: () => { const res = a.run ? a.run() : undefined; if (res === false) return; closeModal() } } }, a.label))))
+    }
+    const back = h('div', { class: 'modal-back ' + (spec.cls || ''), on: { pointerdown: (e) => { if (e.target === back) closeModal() } } }, box)
     back.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') { e.stopPropagation(); closeModal(); return }
       if (e.key !== 'Tab') return
@@ -226,7 +237,7 @@
     const now = Date.now()
     const pp = core.phnomPenh(now)
     const day = core.shopDay(now)
-    const sec = day.today.d !== core.ymdOf(pp).d ? day.sec : pp.getUTCHours() * 3600 + pp.getUTCMinutes() * 60 + pp.getUTCSeconds()
+    const sec = pp.getUTCHours() * 3600 + pp.getUTCMinutes() * 60 + pp.getUTCSeconds()
     const time = core.pad(Math.floor(sec / 3600)) + ':' + core.pad(Math.floor(sec % 3600 / 60)) + ':' + core.pad(sec % 60)
     const t = core.cartTotals(st.cart, st.discount, data.products)
     const sale = {
@@ -236,9 +247,10 @@
     }
     state.sales.push(sale)
     st.cart = []
-    st.discount = { type: 'pct', value: '' }
+    st.discount = { type: 'usd', value: '' }
     st.customer = null
-    st.custOpen = false
+    st.custQ = ''
+    st.pay = { method: 'cash', usd: null, khr: '' }
     state.receipt.id = sale.receipt
     go('receipts', { keepPlay: true })
     settleStage()
@@ -248,26 +260,21 @@
     const st = state.till
     if (!st.cart.length) { toast('add_first'); return }
     const t = core.cartTotals(st.cart, st.discount, data.products)
-    let status = 'completed'
-    let method = 'cash'
-    const stat = seg([['completed', T('completed'), 'rec-completed'], ['notpaid', T('not_paid'), 'rec-notpaid']], status, (v) => { status = v; paintRec() }, T('record_sale_as'), 'rec-seg')
-    const pay = seg(core.METHODS.map((m) => [m, T('m_' + m), 'rec-' + m]), method, (v) => { method = v; paintRec() }, T('pay_row'), 'rec-seg')
-    const payRow = h('div', { class: 'rec-row' }, h('span', { class: 'rec-lab' }, T('pay_row')), pay, h('strong', { class: 'rec-amt' }, core.usd(t.total)))
-    const paintRec = () => { stat.paint(status); pay.paint(method); payRow.hidden = status === 'notpaid' }
-    const body = h('div', { class: 'rec' }, stat, payRow, h('div', { class: 'rec-row rec-tot' }, h('span', { class: 'rec-lab' }, T('total')), h('span', null, h('strong', null, core.usd(t.total)), ' ', h('small', null, core.riel(t.total)))))
-    paintRec()
-    modal({
-      title: T('record_sale_as'), body,
-      actions: [
-        { label: T('cancel'), act: 'record-cancel' },
-        { label: T('record'), act: 'record', primary: true, run: () => { finish(status, method) } }
-      ]
-    })
+    const covers = core.tenderCents(st.pay, t.total) >= t.total
+    const card = (act, label, desc, ok, why, run) => h('button', { type: 'button', class: 'rec-card', disabled: !ok, data: { act }, on: { click: run } },
+      h('strong', null, label), h('small', null, ok ? desc : why))
+    const box = h('div', { class: 'rec2' },
+      h('div', { class: 'rec-head' }, h('strong', null, T('record_sale_as')), h('button', { type: 'button', class: 'sh-x', 'aria-label': T('close'), data: { act: 'record-cancel' }, on: { click: () => closeModal() } }, ic('x'))),
+      h('p', { class: 'rec-desc' }, T('status_choose')),
+      card('rec-completed', T('completed'), T('status_done_desc'), covers, T('status_short'), () => { closeModal(); finish('completed', st.pay.method) }),
+      card('rec-delivery', T('awaiting_delivery'), T('status_deliv_desc'), covers, T('status_short'), () => toast('demo')),
+      card('rec-notpaid', T('not_paid'), T('status_unpaid_desc'), !covers, T('status_paid_resolved'), () => { closeModal(); finish('notpaid', st.pay.method) }))
+    modal({ raw: box, label: T('record_sale_as'), cls: 'rec-back', focus: box.querySelector('button.rec-card:not([disabled])') || box.querySelector('button') })
   }
 
   const addCustomer = (name, phone) => {
     const n = data.customers.length + state.added.length + 1
-    const c = { id: 'x' + n, name, member: 'BO-' + String(n).padStart(4, '0'), phone: phone || '\u2013', points: 0 }
+    const c = { id: 'x' + n, name, member: 'MB-' + String(n).padStart(5, '0'), phone: phone || '\u2013', points: 0 }
     state.added.unshift(c)
     return c
   }
@@ -282,16 +289,17 @@
     const other = () => { const b = document.querySelector('.bar [data-lang-toggle]'); if (b) b.click() }
     return h('nav', { class: 'app-side', 'aria-label': T('menu') },
       h('div', { class: 'side-top' },
-        h('span', { class: 'avatar' }, 'BU'),
+        h('span', { class: 'avatar' }, 'D'),
+        h('span', { class: 'grow' }),
         h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('bell'), tabindex: '-1', on: { click: () => toast('demo') } }, ic('bell')),
         h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('dark'), tabindex: '-1', on: { click: () => toast('demo') } }, ic('moon')),
         h('button', { type: 'button', class: 'ibtn flat globe', 'aria-label': T('language'), on: { click: other } }, ic('globe'), h('b', null, lang() === 'km' ? 'KM' : 'EN'))),
       h('ul', { class: 'side-list' }, NAV.map(([label, icon, area]) => h('li', null, h('button', { type: 'button', class: 'side-item', 'aria-current': area && area === hereItem(state.screen) ? 'page' : null, data: { go: area }, on: { click: () => { if (!area) toast('demo'); else if (area !== hereItem(state.screen)) { go(area); settleStage() } } } }, ic(icon), h('span', null, T(label)))))),
-      h('div', { class: 'side-user' }, h('span', { class: 'avatar sm' }, 'D'), h('span', null, h('strong', null, data.cashier), h('small', null, T('admin')))))
+      h('div', { class: 'side-user' }, h('span', { class: 'avatar sm' }, 'D'), h('span', { class: 'grow' }, h('strong', null, data.cashier), h('small', null, T('admin'))), ic('chevU')))
   }
 
   const phoneHeader = () => h('header', { class: 'ph-top' },
-    h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('back'), on: { click: () => { if (state.screen !== 'till') { go('till'); settleStage() } else toast('demo') } } }, ic('chevL')),
+    h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('back'), on: { click: () => toast('demo') } }, ic('chevL')),
     h('strong', { class: 'ph-title' }, T(PHONE_TITLE[state.screen])),
     h('span', { class: 'grow' }),
     h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('bell'), tabindex: '-1', on: { click: () => toast('demo') } }, ic('bell')),
@@ -346,6 +354,7 @@
     if (!extra) state.area = AREA_OF[area] || area
     state.screen = area
     paintAreas()
+    if (!same) { window.clearTimeout(toastTimer); el.toast.classList.remove('on') }
     if (same) { render(); return Promise.resolve() }
     el.holder.classList.add('leaving')
     return new Promise((resolve) => {
@@ -499,6 +508,16 @@
       }
       await sleep(260)
     },
+    pick: async (sel, value) => {
+      const n = await ops.find(sel)
+      reveal(n)
+      await sleep(120)
+      ringTo(n)
+      await sleep(620)
+      n.value = value
+      n.dispatchEvent(new Event('change', { bubbles: true }))
+      await sleep(420)
+    },
     clear: async (sel) => {
       const n = await ops.find(sel)
       if (!n.value) return
@@ -524,9 +543,9 @@
   const PLAYS = {
     till_find: async () => { await ops.go('till'); await ops.tab('products'); await ops.type('[data-act=search]', 'rose'); await addProduct('rose-serum'); await ops.clear('[data-act=search]'); await addProduct('mint-balm') },
     till_qty: async () => { await ops.go('till'); await ops.tab('products'); if (!ops.inCart('rose-serum')) await addProduct('rose-serum'); await ops.tab('cart'); await ops.tap('[data-act=qty-plus-rose-serum]'); await ops.tap('[data-act=qty-plus-rose-serum]'); await ops.tap('[data-act=qty-minus-rose-serum]') },
-    till_customer: async () => { await ops.go('till'); await ops.tab('cart'); await ops.tap('[data-act=customer-open]'); await ops.tap('[data-act=cust-c1]') },
+    till_customer: async () => { await ops.go('till'); await ops.tab('cart'); await ops.type('[data-act=cust-search]', 'sre'); await ops.tap('[data-act=cust-c1]') },
     till_discount: async () => { await ops.go('till'); await fillCart(); await ops.tab('cart'); await ops.tap('[data-act=disc-pct]'); await ops.type('[data-act=disc-input]', '10') },
-    till_complete: async () => { await ops.go('till'); await fillCart(); await ops.tab('cart'); if (!state.till.customer) { await ops.tap('[data-act=customer-open]'); await ops.tap('[data-act=cust-c1]') } await ops.tap('[data-act=complete]'); await ops.tap('[data-act=record]'); await sleep(500) },
+    till_complete: async () => { await ops.go('till'); await fillCart(); await ops.tab('cart'); if (!state.till.customer) { await ops.type('[data-act=cust-search]', 'sre'); await ops.tap('[data-act=cust-c1]') } await ops.tap('[data-act=complete]'); await ops.tap('[data-act=rec-completed]'); await sleep(500) },
     receipts_lang: async () => { await ops.go('receipts'); await ops.tap('[data-act=rc-km]'); await sleep(500); await ops.tap('[data-act=rc-both]'); await sleep(500); await ops.tap('[data-act=rc-en]') },
     receipts_size: async () => { Object.keys(state.receipt.show).forEach((k) => { state.receipt.show[k] = true }); await ops.go('receiptsettings'); changed(); for (const k of ['date', 'rate', 'cphone']) await ops.tap('[data-act=sw-' + k + ']') },
     receipts_print: async () => { await ops.go('receipts'); await ops.tap('[data-act=rc-print]') },
@@ -535,11 +554,11 @@
     count_submit: async () => { await ops.go('count'); if (!ops.counted()) await fillCount(); await ops.tap('[data-act=submit]'); await ops.tap('[data-act=review-submit]') },
     count_waiting: async () => { await ops.go('count'); if (!Object.keys(state.count.waiting).length) { if (!ops.counted()) await fillCount(); await ops.tap('[data-act=submit]'); await ops.tap('[data-act=review-submit]') } await ops.tap('[data-act=ctab-wait]') },
     reports_range: async () => { await ops.go('reports'); await ops.tap('[data-act=range-week]'); await ops.tap('[data-act=show]'); await sleep(400); await ops.tap('[data-act=range-month30]'); await ops.tap('[data-act=show]') },
-    reports_overview: async () => { await ops.go('reports'); await ops.tap('[data-act=range-today]'); await ops.tap('[data-act=show]'); await ops.tap('[data-act=view-overview]') },
-    reports_receipts: async () => { await ops.go('reports'); await ops.tap('[data-act=view-receipts]') },
-    reports_methods: async () => { await ops.go('reports'); await ops.tap('[data-act=view-methods]') },
+    reports_overview: async () => { await ops.go('reports'); await ops.tap('[data-act=range-today]'); await ops.tap('[data-act=show]'); await ops.pick('[data-act=view-select]', 'overview') },
+    reports_receipts: async () => { await ops.go('reports'); await ops.pick('[data-act=view-select]', 'receipts') },
+    reports_methods: async () => { await ops.go('reports'); if (state.reports.view === 'methods') await ops.pick('[data-act=view-select]', 'overview'); await ops.tap('[data-act=view-methods]') },
     customers_search: async () => { await ops.go('customers'); await ops.type('[data-act=cu-search]', 'sre') },
-    customers_open: async () => { await ops.go('customers'); await ops.clear('[data-act=cu-search]'); await ops.tap('[data-act=cu-c1]') },
+    customers_open: async () => { await ops.go('customers'); await ops.clear('[data-act=cu-search]'); await ops.tap('[data-act=cu-c1]'); await sleep(500); await ops.tap('[data-act=cd-purchases]') },
     customers_add: async () => { await ops.go('customers'); await ops.tap('[data-act=add-customer]'); await ops.type('[data-act=add-name]', 'Kunthea Pich'); await ops.tap('[data-act=add-save]') }
   }
 

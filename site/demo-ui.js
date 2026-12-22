@@ -48,7 +48,29 @@
     help: 'M12 3a9 9 0 100 18 9 9 0 000-18z M9.5 9.5a2.5 2.5 0 114 2c-.9.6-1.5 1.1-1.5 2.2 M12 17h.01',
     play: 'M8 5v14l11-7z',
     monitor: 'M3 5h18v11H3z M8 20h8 M12 16v4',
-    phone: 'M8 3h8a1 1 0 011 1v16a1 1 0 01-1 1H8a1 1 0 01-1-1V4a1 1 0 011-1z M11 18h2'
+    phone: 'M8 3h8a1 1 0 011 1v16a1 1 0 01-1 1H8a1 1 0 01-1-1V4a1 1 0 011-1z M11 18h2',
+    pencil: 'M4 20l4-1 11-11-3-3L5 16z M14 7l3 3',
+    bag: 'M5 8h14l-1 12H6z M9 8V6a3 3 0 016 0v2',
+    building: 'M6 3h12v18H6z M9 7h2 M13 7h2 M9 11h2 M13 11h2 M10 21v-4h4v4',
+    contact: 'M5 3h14v18H5z M12 11a2.5 2.5 0 100-5 2.5 2.5 0 000 5 M8 17c0-2 2-3 4-3s4 1 4 3',
+    cliplist: 'M9 4h6v3H9z M7 5H6a1 1 0 00-1 1v14a1 1 0 001 1h12a1 1 0 001-1V6a1 1 0 00-1-1h-1 M9 12h6 M9 16h6',
+    receiptd: 'M6 3h12v18l-3-2-3 2-3-2-3 2z M14 9.5c-.4-.8-1.2-1-2-1-1 0-2 .4-2 1.3 0 2 4 1 4 3 0 .9-1 1.4-2 1.4-.9 0-1.6-.4-2-1',
+    folderopen: 'M3 8a2 2 0 012-2h4l2 2h7a2 2 0 012 2v1 M3 19l2.5-8h15L18 19z',
+    rotate: 'M4 12a8 8 0 0114-5.3 M18 3v4h-4 M20 12a8 8 0 01-14 5.3 M6 21v-4h4',
+    handcoins: 'M3 15h4l3 2h5a2 2 0 000-4h-3 M7 15v5H3 M15 13l5-2 M14 8a3 3 0 106 0 3 3 0 00-6 0',
+    barchart: 'M5 20V10 M12 20V4 M19 20v-7',
+    truck: 'M3 6h11v10H3z M14 10h4l3 3v3h-7 M7 19a1.5 1.5 0 100-3 1.5 1.5 0 000 3 M17 19a1.5 1.5 0 100-3 1.5 1.5 0 000 3',
+    tri: 'M12 4l9 16H3z M12 10v4 M12 17h.01',
+    info: 'M12 3a9 9 0 100 18 9 9 0 000-18z M12 11v5 M12 8h.01',
+    imgdown: 'M4 5h16v14H4z M4 16l5-5 4 4 3-3 4 4 M9 9h.01',
+    save: 'M5 4h12l2 2v14H5z M8 4v5h7V4 M8 20v-6h8v6',
+    chevU: 'M6 15l6-6 6 6',
+    chevR: 'M9 5l7 7-7 7',
+    arrowL: 'M19 12H5 M11 6l-6 6 6 6',
+    list: 'M8 6h12 M8 12h12 M8 18h12 M4 6h.01 M4 12h.01 M4 18h.01',
+    palette: 'M12 3a9 9 0 100 18c1.5 0 2-1 1.5-2s0-2 1.5-2h2a3 3 0 003-3A9 9 0 0012 3z M8 11h.01 M12 7h.01 M16 10h.01',
+    type: 'M5 6V4h14v2 M12 4v16 M9 20h6',
+    qr: 'M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h2v2h-2z M18 18h2v2h-2z M14 19h2'
   }
 
   const ic = (name, cls) => {
@@ -105,9 +127,9 @@
     return box
   }
 
-  const TAB_ICON = { inventory: 'box', count_sessions: 'clip', count_tasks: 'check', sales: 'cash', returns: 'receipt', expenses: 'cash', reports: 'dash', customers: 'users', suppliers: 'box', delivery: 'send', conflicts: 'help', products: 'box', dashboard: 'dash' }
+  const TAB_ICON = { sales: 'cash', returns: 'rotate', expenses: 'handcoins', reports: 'barchart', customers: 'users', suppliers: 'building', delivery: 'truck', conflicts: 'tri', products: 'box', dashboard: 'dash' }
 
-  const topTabs = (ctx, keys, active, nav) => h('div', { class: 'top-tabs', role: 'group' }, keys.map((k) => h('button', { type: 'button', 'aria-pressed': String(k === active), tabindex: nav && nav[k] ? null : '-1', on: { click: () => { if (k === active) return; if (nav && nav[k]) ctx.go(nav[k]); else ctx.toast('demo') } } }, ic(TAB_ICON[k] || 'dots'), ctx.T(k))))
+  const topTabs = (ctx, keys, active, nav) => h('div', { class: 'top-tabs', role: 'group' }, keys.map((k) => h('button', { type: 'button', 'aria-pressed': String(k === active), tabindex: nav && nav[k] ? null : '-1', on: { click: () => { if (k === active) return; if (nav && nav[k]) ctx.go(nav[k]); else ctx.toast('demo') } } }, TAB_ICON[k] ? ic(TAB_ICON[k]) : null, ctx.T(k))))
 
   root.BOSUI = { h, ic, art, tick, seg, reduced, topTabs, NS }
 })(window)

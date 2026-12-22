@@ -194,7 +194,7 @@ check('demo: every label key used exists in both languages with a source; five a
 const labelProblems = []
 const words = {
   a_till: ['POS', 'POS'], stock: ['Stock', '\u179F\u17D2\u178F\u17BB\u1780'], count_tasks: ['Tasks', '\u1780\u17B7\u1785\u17D2\u1785\u1780\u17B6\u179A\u179A\u17B6\u1794\u17CB'], cart_empty: ['Cart is empty', '\u1780\u1793\u17D2\u178F\u17D2\u179A\u1780\u1791\u1791\u17C1'],
-  new_sale: ['New Sale', '\u1780\u17B6\u179A\u179B\u1780\u17CB\u1790\u17D2\u1798\u17B8'], pdf: ['Download PDF', '\u1791\u17B6\u1789\u1799\u1780 PDF'], new_order: ['New order', '\u1780\u17B6\u179A\u1794\u1789\u17D2\u1787\u17B6\u1791\u17B7\u1789\u1790\u17D2\u1798\u17B8'],
+  pdf: ['Download PDF', '\u1791\u17B6\u1789\u1799\u1780 PDF'], new_order: ['New order', '\u1780\u17B6\u179A\u1794\u1789\u17D2\u1787\u17B6\u1791\u17B7\u1789\u1790\u17D2\u1798\u17B8'],
   more_actions: ['More', '\u1785\u17D2\u179A\u17BE\u1793\u1791\u17C0\u178F'], record_sale_as: ['Record Sale As', '\u1780\u178F\u17CB\u178F\u17D2\u179A\u17B6\u1780\u17B6\u179A\u179B\u1780\u17CB\u1787\u17B6'],
   cu_search: ['Search by name, phone, email, company, or membership #', '\u179F\u17D2\u179C\u17C2\u1784\u179A\u1780\u178F\u17B6\u1798\u1788\u17D2\u1798\u17C4\u17C7 \u179B\u17C1\u1781\u1791\u17BC\u179A\u179F\u17D0\u1796\u17D2\u1791 \u17A2\u17CA\u17B8\u1798\u17C2\u179B \u1780\u17D2\u179A\u17BB\u1798\u17A0\u17CA\u17BB\u1793 \u17AC\u179B\u17C1\u1781\u179F\u17B6\u1798\u17B6\u1787\u17B7\u1780']
 }
@@ -207,9 +207,18 @@ Object.keys(words).forEach((k) => {
 if (/\bTill\b/.test(JSON.stringify(Object.keys(demoData.strings).map((k) => demoData.strings[k].en).filter((v) => /^Till$/.test(v))))) labelProblems.push('an area is still called Till')
 ;['rc_full', 'rc_compact', 'rc_size', 'rc_note_full', 'rc_note_compact', 'h_compact', 'loyalty_points'].forEach((k) => { if (demoData.strings[k]) labelProblems.push('string ' + k + ' should be gone') })
 if (/rc-compact|rc-full|Compact/.test(demoSrc)) labelProblems.push('the demo still has a Full or Compact receipt button')
-if (/loyalty/i.test(demoSrc)) labelProblems.push('the customers table must not show loyalty points')
-;['receipt_settings', 'show_date', 'show_cashier', 'show_rate', 'show_cname', 'show_cphone', 'show_discount', 'receipt_preview', 'receipt_fields', 'lot_title', 'lot_choose', 'lot_first', 'selling_price'].forEach((k) => { if (!demoData.strings[k] || !/^app:/.test(demoData.strings[k].src)) labelProblems.push(k + ' must be the app wording') })
+;['receipt_settings', 'show_date', 'show_cashier', 'show_rate', 'show_discount', 'show_cname', 'show_cphone', 'receipt_preview', 'receipt_fields', 'lot_title', 'lot_choose', 'lot_first', 'selling_price'].forEach((k) => { if (!demoData.strings[k] || !/^app:/.test(demoData.strings[k].src)) labelProblems.push(k + ' must be the app wording') })
 check('demo wording: the app words from the review table, POS not Till, no Compact button, no loyalty column', labelProblems)
+const headProblems = []
+{
+  const src = read(path.join(SITE, 'demo-manage.js'))
+  const m = src.match(/cu-table' \},\s*h\('thead', null, h\('tr', null, \[([^\]]+)\]\.map/)
+  const keys = m ? m[1].split(',').map((x) => x.trim().replace(/'/g, '')) : []
+  const heads = keys.map((k) => demoData.strings[k] && demoData.strings[k].en.toUpperCase())
+  const REAL = ['NAME', 'MEMBERSHIP', 'LOYALTY POINTS', 'PHONE', 'EMAIL', 'GENDER', 'ADDED', 'OPTIONS']
+  if (JSON.stringify(heads) !== JSON.stringify(REAL)) headProblems.push('customers table heads are ' + JSON.stringify(heads))
+}
+check('demo customers table has exactly the real column heads in the real order', headProblems)
 
 const core = require(path.join(SITE, 'demo-core.js'))
 const sumProblems = []
@@ -234,11 +243,28 @@ core.RANGES.forEach((r) => {
   if (rep.revenue !== fromSeries) sumProblems.push(r + ' revenue differs from the chart')
   if (rep.revenue !== fromMethods) sumProblems.push(r + ' revenue differs from the payment methods')
   if (rep.collected !== rep.revenue - rep.unpaid) sumProblems.push(r + ' collected is not revenue minus not paid')
+  const paidOnly = rep.rows.reduce((q, s) => q + (s.status === 'notpaid' ? 0 : s.total), 0)
+  if (rep.revenue - rep.unpaid !== paidOnly) sumProblems.push(r + ' revenue (paid only) is not the sum of the paid receipts')
   if (rep.net !== rep.totalSales - rep.storeDisc) sumProblems.push(r + ' net sales')
+  const costs = {}
+  products.forEach((p) => { costs[p.id] = Math.round(demoData.extra[p.id].cost * 100) })
+  const priced = core.report(built, r, fixedToday, costs)
+  const byLine = priced.rows.reduce((t, s) => t + s.lines.reduce((q, l) => q + l[1] * costs[l[0]], 0), 0)
+  if (priced.cogs !== byLine || priced.cogs <= 0) sumProblems.push(r + ' cost of goods sold')
+  if (priced.profit !== priced.revenue - priced.cogs) sumProblems.push(r + ' total profit is not revenue minus cost of goods sold')
+  products.forEach((p) => { if (!(demoData.extra[p.id].cost > 0 && demoData.extra[p.id].cost < p.price)) sumProblems.push('cost of ' + p.id + ' must be below its price') })
   const want = demoData.check[r]
   if (!want) sumProblems.push('check block lacks ' + r)
   else if (want.count !== rep.count || want.total_sales !== rep.totalSales || want.store_discounts !== rep.storeDisc || want.net !== rep.net || want.revenue !== rep.revenue || want.collected !== rep.collected || want.unpaid !== rep.unpaid) sumProblems.push(r + ' differs from the recorded check numbers')
 })
+demoData.customers.forEach((cu) => {
+  const pb = core.pointsBreakdown(cu.points)
+  const back = Math.round((pb.earned + pb.rewarded - pb.redeemed - pb.deducted) * 100) / 100
+  if (back !== cu.points) sumProblems.push('points of ' + cu.id + ': earned + reward - redeemed - deducted is ' + back + ', not ' + cu.points)
+})
+const weekRep = core.report(built, 'thisweek', fixedToday)
+const allRep = core.report(built, 'alltime', fixedToday)
+if (allRep.count !== built.length || allRep.revenue < weekRep.revenue) sumProblems.push('all time must hold every sale')
 const todayRep = core.report(built, 'today', fixedToday)
 if (todayRep.count !== 5 || todayRep.unpaid <= 0) sumProblems.push('today needs 5 sales, one of them not paid')
 if (core.riel(125) !== '5,000.00' + '\u17DB') sumProblems.push('riel rate')
@@ -329,7 +355,7 @@ allCopy.forEach(([where, text]) => {
   if (/second branch/i.test(text)) copyProblems.push(where + ' says second branch')
   if (where.startsWith('km') && text.includes('គម្រោង')) copyProblems.push(where + ' uses គម្រោង')
   if (where.startsWith('km') && text.includes('ឆាប់ៗនេះ')) copyProblems.push(where + ' uses ឆាប់ៗនេះ')
-  if (/\bcost\b|profit/i.test(text) && where.startsWith('en demo')) copyProblems.push(where + ' shows cost or profit')
+  if (/\bcost\b|profit/i.test(text) && where.startsWith('en demo') && !/^en demo (rpt_|est_profit)/.test(where)) copyProblems.push(where + ' shows cost or profit')
 })
 const PLANNED_WORDS = {
   accounts: /customer accounts?/i,
@@ -530,14 +556,15 @@ if (scriptOrder !== 'site.js,demo-core.js,demo-ui.js,demo-sell.js,demo-manage.js
 const navProblems = []
 if (!/class="skip" href="#main"[^>]*>[^<]*<\/a>\s*<a class="skip" href="#try" data-i18n="skip_demo"/.test(indexHtmlText)) navProblems.push('index.html needs the demo skip link right after the content skip link')
 const demoJs = read(path.join(SITE, 'demo.js'))
-const navRow = demoJs.match(/const NAV = \[(.*)\]\n/)
+const navRow = demoJs.match(/const NAV = \[(.*)\]\r?\n/)
 if (!navRow) navProblems.push('NAV row not found')
 else {
   const items = Array.from(navRow[1].matchAll(/\['([a-z_]+)', '([a-z]+)', (null|'[a-z]+')\]/g))
-  if (items.length !== 8) navProblems.push('the demo sidebar should have 8 items')
+  if (items.length !== 13) navProblems.push('the demo sidebar should have the 13 items of the system')
+  if (items.map((m) => m[1]).join(',') !== 'dashboard,notes,web_editor,promotions,pos,products,inventory,branches,sales,contacts,review,receipt_settings,library') navProblems.push('the demo sidebar order differs from the system')
   const screensDefined = ['till', 'receipts', 'receiptsettings', 'count', 'reports', 'customers', 'dashboard', 'products', 'sales']
   items.forEach((m) => { if (m[3] !== 'null' && !screensDefined.includes(m[3].replace(/'/g, ''))) navProblems.push('sidebar item ' + m[1] + ' opens an unknown screen') })
-  if (items.filter((m) => m[3] === 'null').length !== 1) navProblems.push('only Library may answer with the toast')
+  if (items.filter((m) => m[3] === 'null').length !== 6) navProblems.push('only the five parts without a demo screen and Library may answer with the toast')
 }
 check('demo sidebar and skip link: every item opens a screen, Library toasts, the demo skip link is second', navProblems)
 check('pages: one h1, alt text, sizes, language buttons, landmarks, scripts load in order', pageProblems)

@@ -3,7 +3,7 @@
 ;(function (root) {
   const RATE = 4000
   const METHODS = ['cash', 'card', 'khqr']
-  const RANGES = ['today', 'yesterday', 'week', 'month30', 'month']
+  const RANGES = ['alltime', 'today', 'yesterday', 'week', 'month30', 'thisweek', 'month', 'thisyear', 'lastmonth']
 
   const pad = (n) => String(n).padStart(2, '0')
   const group = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
@@ -50,11 +50,14 @@
     const mins = first.map((s) => Number(s.time.slice(0, 2)) * 60 + Number(s.time.slice(3, 5)))
     const lo = Math.min.apply(null, mins)
     const hi = Math.max.apply(null, mins)
-    const to = Math.max(DAY_FROM + 60 * first.length, Math.min(DAY_TO, nowSec))
+    const fmt = (at) => pad(Math.floor(at / 3600)) + ':' + pad(Math.floor(at % 3600 / 60)) + ':' + pad(at % 60)
+    const keep = nowSec >= hi * 60 + 59
+    const from = Math.max(DAY_FROM, Math.min(lo * 60, nowSec - 1800))
+    const to = Math.min(DAY_TO, nowSec - 30)
     return (s) => {
       const m = Number(s.time.slice(0, 2)) * 60 + Number(s.time.slice(3, 5))
-      const at = DAY_FROM + Math.floor((m - lo) / Math.max(1, hi - lo) * (to - DAY_FROM - 30))
-      return pad(Math.floor(at / 3600)) + ':' + pad(Math.floor(at % 3600 / 60)) + ':' + pad(at % 60)
+      if (keep) return fmt(m * 60 + 11 + ((m * 7) % 40))
+      return fmt(from + Math.floor((m - lo) / Math.max(1, hi - lo) * (to - from)))
     }
   }
 
@@ -77,25 +80,40 @@
     })
   }
 
-  const discountTooBig = (gross, disc) => {
+  const tenderCents = (pay, total) => {
+    const usd = pay.usd == null ? total : toCents(pay.usd)
+    return usd + Math.round(Number(pay.khr || 0) * 100 / RATE)
+  }
+
+  const discountTooBig =(gross, disc) => {
     if (!disc || !disc.value) return false
     const raw = Number(String(disc.value).replace(',', '.'))
     if (!Number.isFinite(raw) || raw <= 0) return false
     return disc.type === 'pct' ? raw > 100 : Math.round(raw * 100) > gross
   }
 
-  const rangeOf = (range, today) => {
+  const daysIn = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate()
+  const rangeOf = (range, today, maxAgo) => {
+    if (range === 'alltime') return [0, maxAgo || 0]
     if (range === 'today') return [0, 0]
     if (range === 'yesterday') return [1, 1]
     if (range === 'week') return [0, 6]
     if (range === 'month30') return [0, 29]
+    if (range === 'thisweek') return [0, (new Date(Date.UTC(today.y, today.m - 1, today.d)).getUTCDay() + 6) % 7]
+    if (range === 'thisyear') return [0, Math.min(Math.round((Date.UTC(today.y, today.m - 1, today.d) - Date.UTC(today.y, 0, 1)) / 86400000), Math.max(maxAgo || 0, 0))]
+    if (range === 'lastmonth') {
+      const py = today.m === 1 ? today.y - 1 : today.y
+      const pm = today.m === 1 ? 12 : today.m - 1
+      return [today.d, today.d + daysIn(py, pm) - 1]
+    }
     return [0, today.d - 1]
   }
 
   const hourOf = (time) => Number(time.slice(0, 2))
 
-  const report = (sales, range, today) => {
-    const [from, to] = rangeOf(range, today)
+  const report = (sales, range, today, costs) => {
+    const maxAgo = sales.reduce((t, s) => Math.max(t, s.ago), 0)
+    const [from, to] = rangeOf(range, today, maxAgo)
     const rows = sales.filter((s) => s.ago >= from && s.ago <= to)
       .sort((a, b) => (a.ago - b.ago) || (a.time < b.time ? 1 : -1))
     const sum = (f) => rows.reduce((t, s) => t + f(s), 0)
@@ -105,6 +123,7 @@
     const unpaid = sum((s) => (s.status === 'notpaid' ? s.total : 0))
     const methods = METHODS.map((m) => ({ key: m, count: rows.filter((s) => s.status !== 'notpaid' && s.method === m).length, cents: sum((s) => (s.status !== 'notpaid' && s.method === m ? s.total : 0)) }))
     methods.push({ key: 'notpaid', count: rows.filter((s) => s.status === 'notpaid').length, cents: unpaid })
+    const cogs = costs ? sum((s) => s.lines.reduce((t, l) => t + l[1] * (costs[l[0]] || 0), 0)) : 0
     const single = from === to
     const slots = []
     if (single) for (let h = 8; h <= 20; h += 1) slots.push({ label: pad(h), cents: 0, hour: h })
@@ -117,6 +136,7 @@
       range, from, to, count: rows.length, rows,
       totalSales, itemDisc: 0, storeDisc: store, memberDisc: 0, net, refunds: 0,
       revenue: net, collected: net - unpaid, unpaid, methods, series: slots,
+      cogs, profit: net - cogs,
       fromDate: addDays(today, -to), toDate: addDays(today, -from)
     }
   }
@@ -132,7 +152,14 @@
     return no
   }
 
-  const core = { RATE, METHODS, RANGES, pad, group, usd, riel, toCents, cents, ymdOf, addDays, phnomPenh, fmtDate, stamp, priceOf, discountCents, discountTooBig, shopDay, cartTotals, saleTotals, buildSales, rangeOf, report, stockNow, receiptNo }
+  const pointsBreakdown = (points) => {
+    const rewarded = points >= 10 ? 5 : 0
+    const redeemed = Math.floor(points / 4)
+    const deducted = points >= 20 ? 2 : 0
+    const earned = Math.round((points + redeemed + deducted - rewarded) * 100) / 100
+    return { earned, redeemed, rewarded, deducted }
+  }
+  const core = { pointsBreakdown, RATE, METHODS, RANGES, pad, group, usd, riel, toCents, cents, ymdOf, addDays, phnomPenh, fmtDate, stamp, priceOf, discountCents, discountTooBig, tenderCents, shopDay, cartTotals, saleTotals, buildSales, rangeOf, report, stockNow, receiptNo }
   if (typeof module !== 'undefined' && module.exports) module.exports = core
   else root.BOSCore = core
 })(typeof window !== 'undefined' ? window : globalThis)
