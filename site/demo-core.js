@@ -35,14 +35,19 @@
     return Math.max(0, Math.min(gross, raw))
   }
 
+  const lineOffCents = (l, products) => {
+    const base = l.qty * priceOf(products, l.pid)
+    return l.ld && l.ld.value ? discountCents(base, l.ld) : 0
+  }
+
   const cartTotals = (lines, disc, products) => {
-    const gross = lines.reduce((s, l) => s + l.qty * priceOf(products, l.pid), 0)
+    const gross = lines.reduce((s, l) => s + l.qty * priceOf(products, l.pid) - lineOffCents(l, products), 0)
     const off = discountCents(gross, disc)
     return { gross, off, total: gross - off, qty: lines.reduce((s, l) => s + l.qty, 0) }
   }
 
   const saleTotals = (sale, products) => {
-    const gross = sale.lines.reduce((s, l) => s + l[1] * priceOf(products, l[0]), 0)
+    const gross = sale.lines.reduce((s, l) => s + l[1] * priceOf(products, l[0]) - (l[2] || 0), 0)
     const off = discountCents(gross, sale.disc)
     return { gross, off, total: gross - off }
   }
@@ -118,7 +123,7 @@
     if (range === 'week') return [0, 6]
     if (range === 'month30') return [0, 29]
     if (range === 'thisweek') return [0, (new Date(Date.UTC(today.y, today.m - 1, today.d)).getUTCDay() + 6) % 7]
-    if (range === 'thisyear') return [0, Math.min(Math.round((Date.UTC(today.y, today.m - 1, today.d) - Date.UTC(today.y, 0, 1)) / 86400000), Math.max(maxAgo || 0, 0))]
+    if (range === 'thisyear') return [0, Math.round((Date.UTC(today.y, today.m - 1, today.d) - Date.UTC(today.y, 0, 1)) / 86400000)]
     if (range === 'lastmonth') {
       const py = today.m === 1 ? today.y - 1 : today.y
       const pm = today.m === 1 ? 12 : today.m - 1
@@ -173,7 +178,7 @@
   const pointsBreakdown = (points) => ({ earned: points, redeemed: 0, rewarded: 0, deducted: 0 })
   const pointsBalance = (p) => Math.max(0, Math.round((p.earned - p.deducted - p.redeemed + p.rewarded) * 100) / 100)
   const pts = (n) => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 })
-  const core = { rielCashValid, exactRielTender, tenderCovers, payableAfterPct, pointsBreakdown, pointsBalance, pts, RATE, METHODS, RANGES, pad, group, usd, riel, toCents, cents, ymdOf, addDays, phnomPenh, fmtDate, stamp, priceOf, discountCents, discountTooBig, tenderCents, shopDay, cartTotals, saleTotals, buildSales, rangeOf, report, stockNow, receiptNo }
+  const core = { lineOffCents, rielCashValid, exactRielTender, tenderCovers, payableAfterPct, pointsBreakdown, pointsBalance, pts, RATE, METHODS, RANGES, pad, group, usd, riel, toCents, cents, ymdOf, addDays, phnomPenh, fmtDate, stamp, priceOf, discountCents, discountTooBig, tenderCents, shopDay, cartTotals, saleTotals, buildSales, rangeOf, report, stockNow, receiptNo }
   if (typeof module !== 'undefined' && module.exports) module.exports = core
   else root.BOSCore = core
 })(typeof window !== 'undefined' ? window : globalThis)

@@ -787,6 +787,30 @@ check('security wording pinned: the qualifiers added after the independent revie
 
 check('privacy page: at most 150 words, no hedge words, a date, in both languages, and every statement matches the site code (no cookie, no form, no outgoing data, no outside script, three storage keys, only the font hosts)', privProblems)
 
+{
+  const frameProblems = []
+  const dj = read(path.join(SITE, 'demo.js'))
+  const dc = read(path.join(SITE, 'demo.css'))
+  const ds = read(path.join(SITE, 'demo-sell.js'))
+  const dm = read(path.join(SITE, 'demo-manage.js'))
+  const lw = dj.match(/const LAYOUT_W = (\d+)/)
+  const ms = dj.match(/const MIN_SCALE = ([\d.]+)/)
+  if (!lw || Number(lw[1]) < 1000 || Number(lw[1]) > 1100) frameProblems.push('the Computer frame has one fixed layout width between 1000 and 1100')
+  if (!ms || Number(ms[1]) !== 0.6) frameProblems.push('the Computer frame never scales below 0.6')
+  if (!/Math\.min\(1, Math\.max\(MIN_SCALE, bw \/ LAYOUT_W\)\)/.test(dj)) frameProblems.push('scale = box width / layout width, capped at 1, floored at MIN_SCALE')
+  if (/DESIGN_W/.test(dj)) frameProblems.push('the old 780 reflow width must be gone')
+  if (!/\.dev-box \{[^}]*touch-action: pan-x pan-y/.test(dc)) frameProblems.push('the frame pans by touch inside the stage')
+  if (!/\.dev-fade/.test(dc) || !/data-more/.test(dj)) frameProblems.push('an edge fade shows there is more to pan to')
+  if (!/\.chead \{[^}]*var\(--ccols\)/.test(dc) || !/\.crow \{[^}]*var\(--ccols\)/.test(dc)) frameProblems.push('Stock count header and rows share one column template')
+  if (!/\.disc-row2 \.mbox[^{]*\{[^}]*min-width: \d+px/.test(dc) || !/\.mbox\[hidden\]/.test(dc)) frameProblems.push('the $ and riel discount boxes keep a minimum width and obey hidden')
+  if (!/@media print/.test(dc) || !/#demo-print-sheet/.test(dc) || !/window\.print\(\)/.test(ds) || !/print_unavailable/.test(ds)) frameProblems.push('Print prints the receipt alone and says so when printing is unavailable')
+  if (!/fill: 'forwards'/.test(dj) || !/window\.setTimeout\(done, \d+\)/.test(dj)) frameProblems.push('the add-to-cart thumbnail always ends and is removed')
+  if (!/\.modal-back\.anim/.test(dc) || !/classList\.remove\('anim'\)/.test(dj)) frameProblems.push('windows settle without relying on animation events')
+  if (!/lineOffCents/.test(ds) || !/ld-' \+ type/.test(ds)) frameProblems.push('the cart line has a working discount')
+  if (!/crow-cnt' \}, countedEl, h\('span', \{ class: 'st-wrap' \}/.test(dm)) frameProblems.push('the status circle sits under Counted and the box under Count')
+  check('demo frame: fixed layout width scaled to fit, panning below 0.6, shared count columns, discount boxes, print and save', frameProblems)
+}
+
 if (failed) {
   console.log(failed + ' check group(s) failed')
   process.exit(1)

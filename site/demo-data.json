@@ -2167,6 +2167,41 @@
    "km": "បន្ថែម",
    "src": "app:add"
   },
+  "disc_note_pct": {
+   "en": "Percent off the subtotal",
+   "km": "ភាគរយបញ្ចុះពីតម្លៃសរុបរង",
+   "src": "own"
+  },
+  "print_unavailable": {
+   "en": "Printing is not available in this browser",
+   "km": "កម្មវិធីរុករកនេះមិនអាចបោះពុម្ពបានទេ",
+   "src": "own"
+  },
+  "pdf_hint": {
+   "en": "In the print window, choose Save as PDF",
+   "km": "ក្នុងផ្ទាំងបោះពុម្ព សូមជ្រើស រក្សាទុកជា PDF",
+   "src": "own"
+  },
+  "image_failed": {
+   "en": "The picture could not be saved",
+   "km": "មិនអាចរក្សាទុករូបភាពបានទេ",
+   "src": "own"
+  },
+  "image_saved": {
+   "en": "Receipt picture saved",
+   "km": "បានរក្សាទុករូបភាពវិក្កយបត្រ",
+   "src": "own"
+  },
+  "account_menu": {
+   "en": "In your shop this opens your account: profile, language, theme and sign out",
+   "km": "ក្នុងហាងរបស់អ្នក នេះបើកគណនី៖ ព័ត៌មាន ភាសា រចនាប័ទ្ម និងចាកចេញ",
+   "src": "own"
+  },
+  "quantity": {
+   "en": "Quantity",
+   "km": "ចំនួន",
+   "src": "app:quantity"
+  },
   "disc_too_big": {
    "en": "Discount is more than the total",
    "km": "ការបញ្ចុះតម្លៃលើសពីសរុប",

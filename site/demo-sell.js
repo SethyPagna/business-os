@@ -130,10 +130,40 @@
     const makeLine = (pid, idx) => {
       const p = P(pid)
       const price = core.cents(p.price)
-      const qty = h('output', { class: 'q' })
+      const qty = h('input', { class: 'q qin', type: 'text', inputmode: 'numeric', autocomplete: 'off', 'aria-label': T('quantity') + ': ' + p.name, data: { act: 'qty-' + pid }, on: {
+        input: (e) => {
+          const v = e.target.value.replace(/\D/g, '').slice(0, 4)
+          e.target.value = v
+          const l = st.cart.find((x) => x.pid === pid)
+          if (!l || v === '') return
+          const n = Math.max(1, Math.min(Number(v), ctx.stock(pid)))
+          l.qty = n
+          if (String(n) !== v) e.target.value = String(n)
+          ctx.changed()
+        },
+        blur: (e) => { const l = st.cart.find((x) => x.pid === pid); if (l) e.target.value = String(l.qty) }
+      } })
       const total = h('strong', { class: 'lt' })
       const lr = h('span', { class: 'lr' })
       const lotEl = h('small', { class: 'line-lot' })
+      const lineNow = () => st.cart.find((x) => x.pid === pid)
+      const setLd = (patch) => {
+        const l = lineNow()
+        if (!l) return
+        const cur = l.ld || { type: 'usd', value: '' }
+        const next = Object.assign({}, cur, patch)
+        const bad = core.discountTooBig(l.qty * price, next)
+        ldBox.classList.toggle('bad', bad)
+        ldIn.setAttribute('aria-invalid', String(bad))
+        if (bad) next.value = cur.value
+        l.ld = next
+        ctx.changed()
+      }
+      const ldBtn = (type, label) => h('button', { type: 'button', 'aria-pressed': 'false', data: { act: 'ld-' + type + '-' + pid }, on: { click: () => setLd({ type }) } }, label)
+      const ldSeg = h('div', { class: 'seg2', role: 'group', 'aria-label': T('discount') }, ldBtn('pct', '%'), ldBtn('usd', '$'))
+      const ldIn = h('input', { class: 'mb-in', type: 'text', inputmode: 'decimal', placeholder: '0.00', 'aria-label': T('discount') + ': ' + p.name, data: { act: 'ldisc-' + pid }, on: { input: (e) => { const v = e.target.value.replace(',', '.').replace(/[^\d.]/g, ''); setLd({ value: v }) } } })
+      const ldPre = h('i', null, '$')
+      const ldBox = h('label', { class: 'mbox' }, ldPre, ldIn)
       const el = h('li', { class: 'line', data: { pid } },
         h('div', { class: 'line-top' },
           h('span', { class: 'line-name' }, p.name, lotEl),
@@ -148,12 +178,22 @@
           moneyBox('', '\u17DB', String(Math.round(price * core.RATE / 100)), 'riel-' + pid)),
         h('div', { class: 'line-disc' },
           h('span', null, T('discount')),
-          h('div', { class: 'seg2' }, h('button', { type: 'button', on: { click: demoTap } }, '%'), h('button', { type: 'button', on: { click: demoTap } }, '$')),
-          moneyBox('', '', '0.00', 'ldisc-' + pid)),
+          ldSeg,
+          ldBox),
         h('div', { class: 'line-sum' }, h('span', { class: 'line-lab' }, T('line')), h('div', null, total, lr)))
       return {
         el,
-        update: (l) => { qty.textContent = String(l.qty); lotEl.textContent = l.lot || ''; tick(total, l.qty * price, core.usd); lr.textContent = core.riel(l.qty * price) }
+        update: (l) => {
+          const net = l.qty * price - core.lineOffCents(l, data.products)
+          const ld = l.ld || { type: 'usd', value: '' }
+          if (document.activeElement !== qty) qty.value = String(l.qty)
+          lotEl.textContent = l.lot || ''
+          tick(total, net, core.usd)
+          lr.textContent = core.riel(net)
+          ldSeg.querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-pressed', String((i === 0 ? 'pct' : 'usd') === ld.type)))
+          ldPre.textContent = ld.type === 'pct' ? '%' : '$'
+          if (document.activeElement !== ldIn) ldIn.value = ld.value
+        }
       }
     }
 
@@ -228,11 +268,12 @@
       loySw.setAttribute('aria-checked', String(!!st.loyalty))
     }
 
-    const discInput = h('input', { class: 'mb-in', type: 'text', inputmode: 'decimal', placeholder: '0.00', 'aria-label': T('discount'), value: st.discount.value, data: { act: 'disc-input' }, on: { input: (e) => { if (!checkDisc(e.target.value)) st.discount.value = e.target.value; ctx.changed() } } })
+    const discInput = h('input', { class: 'mb-in', type: 'text', inputmode: 'decimal', placeholder: '0.00', 'aria-label': T('discount'), value: st.discount.value, data: { act: 'disc-input' }, on: { input: (e) => { st.discount.value = checkDisc(e.target.value) ? '' : e.target.value; ctx.changed() } } })
     const discPre = h('i', null)
     const discKhr = h('input', { class: 'mb-in', type: 'text', inputmode: 'numeric', placeholder: '0', 'aria-label': T('discount') + ' \u17DB', data: { act: 'disc-khr' }, on: { input: (e) => { const n = Number(e.target.value.replace(/\D/g, '')) || 0; const usd = n ? (n / core.RATE).toFixed(2) : ''; if (!checkDisc(usd)) st.discount.value = usd; ctx.changed() } } })
     const discKhrBox = h('label', { class: 'mbox' }, discKhr, h('i', { class: 'sfx' }, '\u17DB'))
     const discErr = h('p', { class: 'err disc-err', role: 'alert', hidden: true }, T('disc_too_big'))
+    const discNote = h('p', { class: 'disc-note' }, T('disc_note_pct'))
     const grossNow = () => core.cartTotals(st.cart, { type: 'pct', value: '' }, data.products).gross
     const checkDisc = (typed) => {
       const bad = core.discountTooBig(grossNow(), { type: st.discount.type, value: typed })
@@ -263,9 +304,11 @@
       totR.textContent = '(' + core.riel(t.total) + ')'
     }
 
+    const listId = 'demo-pay-methods' + (listSeq ? '-' + listSeq : '')
+    listSeq += 1
     const methodLabel = (m) => T('m_' + m)
-    const methodList = h('datalist', { id: 'demo-pay-methods' }, core.METHODS.map((m) => h('option', { value: methodLabel(m) })))
-    const payMethod = h('input', { class: 'inp pm-in', type: 'text', list: 'demo-pay-methods', autocomplete: 'off', placeholder: T('rpt_payment'), 'aria-label': T('rpt_payment'), data: { act: 'pay-method' }, on: { change: (e) => {
+    const methodList = h('datalist', { id: listId }, core.METHODS.map((m) => h('option', { value: methodLabel(m) })))
+    const payMethod = h('input', { class: 'inp pm-in', type: 'text', list: listId, autocomplete: 'off', placeholder: T('rpt_payment'), 'aria-label': T('rpt_payment'), data: { act: 'pay-method' }, on: { change: (e) => {
       const hit = core.METHODS.find((m) => methodLabel(m).toLowerCase() === e.target.value.trim().toLowerCase())
       if (hit) { st.pay.method = hit; if (hit === 'cash' && st.pay.khr) st.pay.khr = String(Math.floor(Number(st.pay.khr) / 100) * 100 || '') }
       ctx.changed()
@@ -318,7 +361,7 @@
       bar, list, empty,
       h('div', { class: 'cart-sec' }, custHead, custForm),
       h('div', { class: 'cart-sec' }, h('p', { class: 'lab' }, T('membership_h')), memBox, loyaltyRow),
-      h('div', { class: 'cart-sec' }, h('p', { class: 'lab' }, T('discount')), discRow, discErr),
+      h('div', { class: 'cart-sec' }, h('p', { class: 'lab' }, T('discount')), discRow, discNote, discErr),
       h('div', { class: 'cart-sec row' }, h('strong', null, T('delivery_row')), h('span', { class: 'grow' }), h('small', null, T('show')), deliverySw),
       h('div', { class: 'cart-sec tot' },
         h('div', { class: 'tot-box' }, h('div', { class: 'tot-row' }, h('span', null, T('subtotal')), subV), offRow,
@@ -358,6 +401,7 @@
       discSeg.querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-pressed', String((i === 0 ? 'pct' : 'usd') === st.discount.type)))
       discPre.textContent = st.discount.type === 'usd' ? '$' : '%'
       discKhrBox.hidden = st.discount.type !== 'usd'
+      discNote.hidden = st.discount.type !== 'pct'
       if (document.activeElement !== discInput) discInput.value = st.discount.value
       if (document.activeElement !== discKhr) discKhr.value = st.discount.type === 'usd' && st.discount.value ? String(Math.round(Number(st.discount.value) * core.RATE)) : ''
       const n = st.cart.reduce((s, l) => s + l.qty, 0)
@@ -374,6 +418,7 @@
     return { refresh: paint, bump: () => { const t = phone ? badge : inBadge; t.classList.remove('bump'); void t.offsetWidth; t.classList.add('bump') } }
   }
 
+  let listSeq = 0
   const STUB_ON = { dl_contact: 1, dl_dname: 1, dl_dphone: 1, dl_addr: 1, dl_fee: 1, it_qty: 1, it_price: 1, it_disc: 1, it_sep: 1, tt_mem: 1, tt_points: 1, tt_tax: 1, tt_deliv: 1, tt_paid: 1, tt_change: 1 }
   const isLive = (key) => Object.prototype.hasOwnProperty.call(DEFAULT_LIVE, key)
   const DEFAULT_LIVE = { subtotal: 1, discount: 1, tkhr: 1 }
@@ -426,7 +471,7 @@
       const p = data.products.find((x) => x.id === l[0])
       const pr = c.cents(p.price)
       if (i > 0) kids.push(rule('sep'))
-      kids.push(h('div', { class: 'rp-item' }, h('span', null, (i + 1) + '. ' + p.name), h('span', null, String(l[1])), h('span', null, c.usd(pr)), h('span', null, c.usd(pr * l[1]))))
+      kids.push(h('div', { class: 'rp-item' }, h('span', null, (i + 1) + '. ' + p.name), h('span', null, String(l[1])), h('span', null, c.usd(pr)), h('span', null, c.usd(pr * l[1] - (l[2] || 0)))))
     })
     if (show.subtotal) kids.push(row(L('rc_subtotal') + ':', c.usd(t.gross), 'rp-sub'))
     if (t.off && show.discount) kids.push(row(L('rc_discount') + ':', '\u2212' + c.usd(t.off)))
@@ -438,6 +483,90 @@
       lang !== 'km' ? h('p', { lang: 'en' }, ctx.raw('rc_thanks', 'en')) : null,
       h('div', { 'aria-hidden': 'true' }, '----------------------------')))
     return h('div', { class: 'rp-paper', 'data-rl': lang, 'aria-label': T('receipt') }, kids)
+  }
+
+  const printReceipt = (ctx, stage) => {
+    const src = stage.querySelector('.rp-paper')
+    if (!src || typeof window.print !== 'function') { ctx.toast('print_unavailable'); return }
+    const old = document.getElementById('demo-print-sheet')
+    if (old) old.remove()
+    const copy = src.cloneNode(true)
+    copy.classList.remove('rc-in')
+    const sheet = h('div', { id: 'demo-print-sheet', lang: ctx.lang }, copy)
+    document.body.append(sheet)
+    document.documentElement.classList.add('demo-printing')
+    let cleaned = false
+    const clean = () => {
+      if (cleaned) return
+      cleaned = true
+      window.removeEventListener('afterprint', clean)
+      sheet.remove()
+      document.documentElement.classList.remove('demo-printing')
+    }
+    window.addEventListener('afterprint', clean)
+    window.setTimeout(clean, 120000)
+    try { window.print() } catch (e) { clean(); ctx.toast('print_unavailable') }
+  }
+
+  const receiptLines = (src) => {
+    const out = []
+    const txt = (n) => (n ? n.textContent.trim() : '')
+    Array.from(src.children).forEach((n) => {
+      const cl = n.classList
+      if (cl.contains('rp-head0')) Array.from(n.children).forEach((d, i) => out.push({ k: 'c', a: txt(d), bold: cl.contains('rp-head0') && d.classList.contains('rp-name') }))
+      else if (cl.contains('rp-eq')) out.push({ k: 'rule', a: '=' })
+      else if (cl.contains('rp-row')) out.push({ k: 'r', a: txt(n.children[0]), b: txt(n.children[1]) })
+      else if (cl.contains('rp-rule')) out.push({ k: 'rule', a: cl.contains('rp-thick') ? '#' : '-' })
+      else if (cl.contains('rp-head') || cl.contains('rp-item')) out.push({ k: 'i', cols: Array.from(n.children).map(txt), bold: cl.contains('rp-head') })
+      else if (cl.contains('rp-total')) {
+        out.push({ k: 'r', a: txt(n.children[0]), b: txt(n.children[1].querySelector('strong')), bold: true })
+        const sm = n.children[1].querySelector('small')
+        if (sm) out.push({ k: 'r', a: '', b: txt(sm) })
+      } else if (cl.contains('rp-foot')) Array.from(n.children).forEach((d) => out.push(d.tagName === 'P' ? { k: 'c', a: txt(d) } : { k: 'rule', a: '-' }))
+    })
+    return out
+  }
+
+  const saveReceiptImage = (ctx, stage, id) => {
+    const src = stage.querySelector('.rp-paper')
+    const canvas = document.createElement('canvas')
+    const g = canvas.getContext ? canvas.getContext('2d') : null
+    if (!src || !g || !canvas.toBlob) { ctx.toast('image_failed'); return }
+    const lines = receiptLines(src)
+    const W = 660
+    const pad = 36
+    const lh = 34
+    canvas.width = W
+    canvas.height = pad * 2 + lines.length * lh
+    const mono = '"Courier New", Courier, "Noto Sans Khmer", "Khmer OS", monospace'
+    g.fillStyle = '#ffffff'
+    g.fillRect(0, 0, W, canvas.height)
+    g.fillStyle = '#111111'
+    g.textBaseline = 'middle'
+    lines.forEach((ln, i) => {
+      const y = pad + i * lh + lh / 2
+      g.font = (ln.bold ? '700 ' : '500 ') + '24px ' + mono
+      if (ln.k === 'c') { g.textAlign = 'center'; g.fillText(ln.a, W / 2, y) }
+      else if (ln.k === 'r') { g.textAlign = 'left'; g.fillText(ln.a, pad, y); g.textAlign = 'right'; g.fillText(ln.b, W - pad, y) }
+      else if (ln.k === 'i') {
+        const xs = [pad, W - pad - 250, W - pad - 130, W - pad]
+        ln.cols.forEach((t, j) => { g.textAlign = j === 0 ? 'left' : 'right'; g.fillText(t, xs[j], y) })
+      } else if (ln.k === 'rule') {
+        g.fillRect(pad, y - (ln.a === '#' ? 2 : 1), W - pad * 2, ln.a === '#' ? 4 : 2)
+      }
+    })
+    canvas.toBlob((blob) => {
+      if (!blob) { ctx.toast('image_failed'); return }
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = 'receipt-' + id + '.png'
+      document.body.append(a)
+      a.click()
+      a.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 4000)
+      ctx.toast('image_saved')
+    }, 'image/png')
   }
 
   const currentSale = (ctx) => ctx.sales().find((s) => s.receipt === ctx.S.receipt.id) || ctx.sales().slice().sort((a, b) => (a.ago - b.ago) || (a.time < b.time ? 1 : -1))[0]
@@ -453,9 +582,9 @@
       h('button', { type: 'button', class: 'rc-ib', 'aria-label': T('back'), data: { act: 'rc-back' }, on: { click: () => ctx.go('till') } }, ic('arrowL'), ctx.phone ? null : h('span', null, T('back'))),
       h('div', { class: 'rc-langs' }, langBtns),
       h('span', { class: 'grow' }),
-      iconBtn('rc-print', 'print', T('print'), true, () => ctx.toast('demo')),
-      iconBtn('rc-pdf', 'pdf', T('pdf'), false, () => ctx.toast('demo')),
-      iconBtn('rc-img', 'imgdown', T('receipt_image'), false, () => ctx.toast('demo')))
+      iconBtn('rc-print', 'print', T('print'), true, () => printReceipt(ctx, stage)),
+      iconBtn('rc-pdf', 'pdf', T('pdf'), false, () => { ctx.toast('pdf_hint'); window.setTimeout(() => printReceipt(ctx, stage), 700) }),
+      iconBtn('rc-img', 'imgdown', T('receipt_image'), false, () => saveReceiptImage(ctx, stage, rc.id)))
     const box = h('div', { class: ctx.phone ? 'rc-box rc-ph' : 'rc-box' }, bar, h('div', { class: 'rc-scroll' }, stage, h('p', { class: 'rc-note' }, ic('pdf'), T('pdf_note'))))
     const paint = () => {
       langBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(['en', 'km', 'both'][i] === rc.lang)))
