@@ -6596,7 +6596,7 @@ async function applyStockActionsContinuation(
         touched.push(...unitRows)
         delete stock.deferredRow
       } catch (error) {
-        if (error instanceof StockTransactionUnavailableError || error instanceof StockTransactionOutcomeUnknownError || isImportMaintenanceFenceError(error) || (typeof isRetryableD1Error === 'function' && isRetryableD1Error(error))) throw error
+        if (error instanceof StockTransactionUnavailableError || error instanceof StockTransactionOutcomeUnknownError || isImportMaintenanceFenceError(error) || (typeof isRetryableD1Error === 'function' && isRetryableD1Error(error)) || (error as { code?: unknown } | null)?.code === 'outcome_unknown') throw error
         if (error instanceof StockQueryBudgetDeferred) {
           if (budget.physicalBatches !== beforePhysical || stock.deferredRow !== record.row_number) {
             if (budget.physicalBatches === beforePhysical) stock.deferredRow = record.row_number

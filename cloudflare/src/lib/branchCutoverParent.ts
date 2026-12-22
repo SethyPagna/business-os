@@ -94,6 +94,8 @@ const RETRYABLE_D1_ERROR = /exceeded its CPU time limit|\[code: 7429\]|D1 DB is 
 export function isBranchCutoverRetryable(error: unknown): boolean {
   if (error instanceof BranchCutoverParentOutcomeUnknown || (error as { code?: unknown } | null)?.code === 'branch_cutover_child_outcome_unknown') return true
   for (let current: unknown = error, depth = 0; current && depth < 4; current = (current as { cause?: unknown }).cause, depth++) {
+    // Set only by the libSQL driver (lib/sql), whose texts the pattern above does not read.
+    if ((current as { code?: unknown }).code === 'outcome_unknown' || (current as { retryable?: unknown }).retryable === true) return true
     if (RETRYABLE_D1_ERROR.test(String((current as { message?: unknown }).message ?? current))) return true
   }
   return false

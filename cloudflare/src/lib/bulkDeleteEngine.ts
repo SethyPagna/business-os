@@ -412,6 +412,7 @@ export async function runBulkDeleteJob(env: Env, jobId: string): Promise<void> {
       // the redelivery works on the next chunk (or, after the last one, repeats the cache bump); if it had not,
       // the redelivery retries the same chunk. Either way each id is deleted and audited exactly once.
       if (isRetryableD1Error(error)) throw error
+      if ((error as { code?: unknown } | null)?.code === 'outcome_unknown') throw error // libSQL's lost answer (lib/sql)
       // A whole chunk failing is treated as those specific ids failing, not
       // the whole job -- record them and move on to the next chunk rather
       // than abandoning everything already-processed.

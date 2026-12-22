@@ -87,10 +87,17 @@ import './lib/buildShare'
 import { installReviewAlerts } from './lib/reviewAlert'
 import { PendingActionIdempotencyError } from './lib/pendingActions'
 import { d1DailyLimitBody } from './lib/d1DailyLimit'
+import { databaseBlockedBody } from './lib/d1DailyLimit'
 import { guardEnvDatabases } from './lib/db'
+// Also registers the DB_BACKEND selector that lib/db.ts reads.
+import { databaseBackendRefusal } from './lib/sql/selectBackend'
 
 export type Env = {
   DB: D1Database
+  // Missing or empty: env.DB is D1. Exactly `libsql`: Turso, with both secrets below. Anything else is refused (lib/sql/selectBackend.ts).
+  DB_BACKEND?: string
+  TURSO_DB_URL?: string
+  TURSO_AUTH_TOKEN?: string
   // Optional second D1 holding ONLY the bulk import STAGING tables
   // (import_job_rows, import_job_source_rows) -- see lib/db.ts's D1Compat
   // .staging field. When bound (production), getDb(env).staging points here so
@@ -230,6 +237,9 @@ export type Env = {
 
 const app = new Hono<{ Bindings: Env }>()
 
+// Before everything: unusable database settings (lib/sql/selectBackend.ts) refuse every request with a 503. Without DB_BACKEND it only reads that one field.
+app.use('*', async (c, next) => (c.env.DB_BACKEND && databaseBackendRefusal(c.env)) || next())
+
 // C3v2 A0: per-request D1/cache metrics (lib/requestMetrics.ts). First, so it
 // wraps every /api/* middleware and handler below; adds no I/O to the request.
 app.use('/api/*', requestMetricsMiddleware)
@@ -271,6 +281,8 @@ app.onError((error, c) => {
       'Retry-After': String(Math.max(1, Math.ceil((Date.parse(dailyLimit.resetsAt) - Date.now()) / 1000))),
     })
   }
+  const blocked = databaseBlockedBody(error)
+  if (blocked) return c.json(blocked, 503)
   const stockRefusal = productStockGuardError(error)
   if (stockRefusal) return c.json({ success: false, error: stockRefusal.message, code: stockRefusal.code }, 409)
   if (error instanceof PendingActionIdempotencyError) return c.json({ success: false, error: error.message, code: error.code }, 409)
@@ -752,6 +764,11 @@ export default {
   // own name off the batch itself.
   async queue(batch: MessageBatch<unknown>, rawEnv: Env): Promise<void> {
     const env = guardEnvDatabases(rawEnv)
+    if (rawEnv.DB_BACKEND && databaseBackendRefusal(rawEnv)) {
+      console.error('[queue] the database settings are unusable; the batch is retried')
+      batch.retryAll({ delaySeconds: 600 })
+      return
+    }
     if (batch.queue === 'business-os-import') {
       await handleImportQueue(batch as MessageBatch<{ jobId: string; kind: 'analyze' | 'apply' | 'bulk-delete' }>, env)
     } else if (batch.queue === 'business-os-import-dlq') {
@@ -800,6 +817,10 @@ export default {
   },
   async scheduled(controller: ScheduledController, rawEnv: Env, ctx: ExecutionContext): Promise<void> {
     const env = guardEnvDatabases(rawEnv)
+    if (rawEnv.DB_BACKEND && databaseBackendRefusal(rawEnv)) {
+      console.error('[scheduled] the database settings are unusable; nothing ran')
+      return
+    }
     ctx.waitUntil((async () => {
       // Restore maintenance: skip the whole tick. A scheduled backup taken
       // DURING a restore would snapshot the half-restored database as if it

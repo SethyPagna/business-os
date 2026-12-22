@@ -295,7 +295,7 @@ async function upload(buffer, name, type) {
 const doModule = loadTs('durable-objects/syncUploadSession.ts', {
   '../lib/fileAssets': fileAssets,
   '../lib/uploadSecurity': security,
-  '../lib/db': { getDb: () => dbShim },
+  '../lib/db': { getDb: () => dbShim, guardEnvDatabases: (env) => env },
   '../index': {},
 })
 

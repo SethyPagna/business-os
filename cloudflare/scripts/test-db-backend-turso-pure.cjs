@@ -1,0 +1,209 @@
+// With Turso selected, nothing reaches the D1 binding (scripts/harness/db_backend_world.cjs: env.DB is poisoned, the fake
+// Hrana server answers the global fetch over the same seeded data). Nothing here has met a real Turso.
+//
+// Checks, and the wrong implementation each rejects:
+//  1. The route set, the queue consumer, a cron tick and the upload Durable Object finish through Turso; the D1 binding is never
+//     used. Control: with the Durable Object's fix reverted it is.
+//  2. A lost answer to a committed stock write never saves it twice: the adjust says "retry the same line" and the retry finds it;
+//     the sale is answered with the one saved sale.
+//  3. Unusable settings refuse fetch, queue and cron with a 503 and never touch D1 or the network.
+//  4. No response, console line or error report carries the token, the address, the Authorization header or a bound value.
+// Run: node scripts/test-db-backend-turso-pure.cjs
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const { bootBackendWorld, ROOT, TURSO } = require('./harness/db_backend_world.cjs')
+const { routeSet } = require('./harness/db_backend_routes.cjs')
+const { writeShapes, resetSequence } = require('./read-budget/writes.cjs')
+
+const source = (rel) => fs.readFileSync(path.join(ROOT, 'src', rel), 'utf8').replace(/\r\n/g, '\n')
+const mutate = (rel, from, to) => {
+  const text = source(rel)
+  assert.equal(text.split(from).length, 2, `mutant anchor in ${rel}: ${from}`)
+  return { [rel]: text.replace(from, () => to) }
+}
+
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+
+async function durableUpload(world) {
+  const upload = world.durableUpload()
+  const call = (route, init = {}) => upload.fetch(new Request(`https://upload.test${route}`, { method: 'POST', ...init, headers: { 'x-upload-owner': '901', ...init.headers } }))
+  const sha256 = require('node:crypto').createHash('sha256').update(PNG).digest('hex')
+  const init = await call('/init', { body: JSON.stringify({ uploadId: 'proof-1', size: PNG.length, chunkCount: 1, sha256, fileName: 'proof.png', mime: 'image/png' }) })
+  assert.ok(init.ok, `init ${init.status} ${await init.clone().text()}`)
+  const chunk = await call('/chunk', { body: JSON.stringify({ chunk_index: 0, chunk_sha256: sha256, chunk: PNG.toString('base64') }) })
+  assert.ok(chunk.ok, `chunk ${chunk.status} ${await chunk.clone().text()}`)
+  return call('/complete')
+}
+
+async function entryPoints(sources) {
+  const world = await bootBackendWorld({ backend: 'turso', sources })
+  try {
+    const answers = await routeSet(world)
+    const before = world.server.stats.pipelines
+    await world.cron('*/5 * * * *')
+    assert.ok(world.server.stats.pipelines > before, 'the cron tick read Turso')
+    const beforeUpload = world.server.stats.pipelines
+    let uploaded
+    try { uploaded = await durableUpload(world) } catch (error) { uploaded = { ok: false, error } }
+    const assets = await world.all("SELECT COUNT(*) AS n FROM file_assets WHERE source = 'offline_sync'")
+    return { answers, poisoned: world.poisonedUses.length, pipelines: world.server.stats.pipelines, uploadPipelines: world.server.stats.pipelines - beforeUpload, uploaded: uploaded.ok, assets: assets[0].n, errors: world.errors }
+  } finally {
+    world.close()
+  }
+}
+
+/** Runs one of the read-budget write shapes, loses the answer of its stock batch after it committed, and hands back the measured request. */
+async function withLostAnswer(world, id) {
+  const shape = writeShapes().find((s) => s.id === id)
+  const prepared = await shape.prepare(world)
+  const realFetch = globalThis.fetch
+  let dropped = 0
+  globalThis.fetch = async (url, init) => {
+    if (dropped === 0 && String(init?.body).includes('stock_transaction_permit')) {
+      dropped += 1
+      world.server.next({ drop: 'after' })
+    }
+    return realFetch(url, init)
+  }
+  let sent
+  try {
+    const out = await shape.run(world, async (method, url, body) => { sent = { method, url, body }; sent.answer = await world.send(method, url, body); return sent.answer }, prepared)
+    sent.answer = out || sent.answer
+  } finally {
+    globalThis.fetch = realFetch
+  }
+  assert.equal(dropped, 1, `${id}: one stock batch lost its answer`)
+  return sent
+}
+
+async function lostAnswer() {
+  const world = await bootBackendWorld({ backend: 'turso' })
+  const real = console.error
+  console.error = () => {}
+  try {
+    resetSequence()
+    const count = async (sql, ...bind) => (await world.all(sql, ...bind))[0].n
+
+    const adjust = await withLostAnswer(world, 'w-adjust')
+    assert.equal(adjust.answer.status, 503, adjust.answer.text.slice(0, 300))
+    assert.equal(adjust.answer.json.code, 'stock_request_outcome_unknown')
+    assert.match(adjust.answer.json.error, /Retry the same line/)
+    const movements = () => count('SELECT COUNT(*) AS n FROM inventory_movements WHERE product_id = ?', adjust.body.productId)
+    const after = await movements()
+    const again = await world.send(adjust.method, adjust.url, adjust.body)
+    assert.equal(again.status, 200, again.text.slice(0, 300))
+    assert.equal(await movements(), after, 'the same request did not move the stock twice')
+
+    const sale = await withLostAnswer(world, 'w-sale-3-lines')
+    assert.equal(sale.answer.status, 200, sale.answer.text.slice(0, 300))
+    assert.equal(sale.answer.json.duplicate, true, 'the till is given the saved sale, not a second one')
+    assert.equal(await count('SELECT COUNT(*) AS n FROM sales WHERE client_request_id = ?', sale.body.client_request_id), 1)
+  } finally {
+    console.error = real
+    world.close()
+  }
+}
+
+const UNUSABLE = [
+  ['no token', { DB_BACKEND: 'libsql', TURSO_AUTH_TOKEN: undefined }],
+  ['a blank token', { DB_BACKEND: 'libsql', TURSO_AUTH_TOKEN: '  ' }],
+  ['no address', { DB_BACKEND: 'libsql', TURSO_DB_URL: '' }],
+  ['a foreign address', { DB_BACKEND: 'libsql', TURSO_DB_URL: 'https://turso.example.com' }],
+  ['a plain http address', { DB_BACKEND: 'libsql', TURSO_DB_URL: 'http://fake-database-fake-org.turso.io' }],
+  ['a misspelled backend', { DB_BACKEND: 'libSQL' }],
+  ['the word d1', { DB_BACKEND: 'd1' }],
+]
+
+async function refusals() {
+  for (const [label, change] of UNUSABLE) {
+    const world = await bootBackendWorld({ backend: 'turso', seed: false }).catch((error) => { throw new Error(`boot: ${error.message}`) })
+    try {
+      world.env = { ...world.env, ...change } // a new version of the Worker has a new env
+      const before = world.server.stats.pipelines
+      for (const url of ['/api/settings', '/api/products/search?query=a', '/health', '/']) {
+        const answer = await world.send('GET', url)
+        assert.equal(answer.status, 503, `${label}: ${url}`)
+        assert.equal(answer.json.code, 'database_backend_misconfigured')
+        assert.ok(!answer.text.includes(TURSO.token) && !answer.text.includes('turso'))
+      }
+      let retried = 0
+      await world.restart()
+      await world.worker.queue({ queue: 'business-os-import', messages: [], retryAll() { retried += 1 }, ackAll() {} }, world.env)
+      assert.equal(retried, 1, `${label}: the queue batch is retried, not consumed`)
+      await world.cron('*/5 * * * *')
+      const upload = await durableUpload(world).then((r) => r.status, () => 'threw')
+      assert.notEqual(upload, 200, `${label}: the Durable Object writes nothing`)
+      assert.equal(world.server.stats.pipelines, before, `${label}: nothing was sent`)
+      assert.deepEqual(world.poisonedUses, [], `${label}: D1 was not used`)
+    } finally {
+      world.close()
+    }
+  }
+}
+
+const NAME = 'Planted Customer Marker-4471'
+const LEAKS = [TURSO.token, 'fake-database-fake-org', `Bearer ${TURSO.token}`, NAME]
+
+async function noLeak() {
+  const world = await bootBackendWorld({ backend: 'turso', seed: false, env: { SENTRY_DSN: 'https://publickey@sentry.example.com/1' } })
+  const lines = []
+  const real = { log: console.log, warn: console.warn, error: console.error }
+  const realFetch = globalThis.fetch
+  try {
+    const reports = []
+    globalThis.fetch = async (url, init) => {
+      if (String(url?.url ?? url).includes('sentry')) { reports.push(String(init?.body ?? (await url.text?.()))); return new Response('{}') }
+      return realFetch(url, init)
+    }
+    for (const method of Object.keys(real)) console[method] = (...args) => { lines.push(args.map((a) => (a instanceof Error ? `${a.stack} ${JSON.stringify(a)}` : typeof a === 'string' ? a : JSON.stringify(a))).join(' ')) }
+    const echo = `SQLite error: cannot reach ${TURSO.url} with Bearer ${TURSO.token}`
+    const answers = []
+    for (let i = 0; i < 6; i += 1) {
+      world.server.next({ echo })
+      answers.push(await world.send('POST', '/api/customers', { name: NAME, phone: '012345678' }))
+      answers.push(await world.send('GET', '/api/customers?search=' + encodeURIComponent(NAME)))
+    }
+    for (const fault of [{ drop: 'before' }, { status: 500, body: echo }, { status: 403, body: `blocked ${echo}` }]) {
+      for (let i = 0; i < 4; i += 1) world.server.next(fault)
+      answers.push(await world.send('GET', '/api/customers'))
+    }
+    Object.assign(console, real)
+    assert.ok(answers.some((a) => a.status >= 500), 'the planted faults reached the requests')
+    assert.ok(lines.some((line) => line.includes('[redacted]')), 'a server text reached the log, scrubbed')
+    assert.ok(reports.length > 0, 'an error report was sent')
+    const seen = [...answers.map((a) => a.text), ...lines, ...reports]
+    for (const marker of LEAKS) assert.deepEqual(seen.filter((text) => text.includes(marker)).map((t) => t.slice(0, 400)).slice(0, 2), [], `leaked: ${marker.slice(0, 12)}`)
+    assert.ok(LEAKS.some((marker) => `x ${TURSO.token} y`.includes(marker)), 'positive control')
+  } finally {
+    Object.assign(console, real)
+    globalThis.fetch = realFetch
+    world.close()
+  }
+}
+
+async function main() {
+  const turso = await entryPoints({})
+  assert.equal(turso.poisoned, 0, 'the D1 binding was never used')
+  assert.equal(turso.uploaded, true, 'the Durable Object finished')
+  assert.equal(turso.assets, 1, 'its row is in Turso')
+  assert.ok(turso.uploadPipelines >= 2 && turso.pipelines > 150, `${turso.pipelines} requests to Turso`)
+  assert.deepEqual(turso.errors, [])
+  console.log(`PASS ${turso.answers.length} routes, a queue job, a cron tick and the Durable Object ran on Turso (${turso.pipelines} requests); D1 was never used`)
+
+  const reverted = await entryPoints(mutate('durable-objects/syncUploadSession.ts', 'getDb(guardEnvDatabases(this.env))', 'getDb(this.env)'))
+  assert.ok(reverted.poisoned > 0 && reverted.uploaded !== true && reverted.assets === 0, `control: ${JSON.stringify({ poisoned: reverted.poisoned, uploaded: reverted.uploaded })}`)
+  console.log('PASS with the Durable Object fix reverted the upload uses the D1 binding and is caught')
+
+  await lostAnswer()
+  console.log('PASS a lost answer to a stock write says "retry the same request", and the retry saves nothing twice')
+
+  await refusals()
+  console.log(`PASS ${UNUSABLE.length} unusable settings refuse every request with a 503; D1 and Turso are not touched`)
+
+  await noLeak()
+  console.log('PASS no response, log line or error report carries the token, the address, the header or a bound customer name')
+  console.log('\nall checks passed')
+}
+
+main().catch((error) => { console.error(error); process.exitCode = 1 })

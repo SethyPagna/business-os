@@ -1,7 +1,7 @@
 import type { Env } from '../index'
 import { buildUniqueStoredName, sanitizeOriginalFileName } from '../lib/fileAssets'
 import { classifyUploadedBuffer, type DetectedUploadFormat } from '../lib/uploadSecurity'
-import { getDb } from '../lib/db'
+import { getDb, guardEnvDatabases } from '../lib/db'
 
 // RETIRED: no route reaches this class any more (the /api/sync/files/chunks/*
 // routes were removed). It stays exported and bound until a wrangler
@@ -220,7 +220,8 @@ export class SyncUploadSession {
 
     await this.env.ASSETS.put(objectKey, total, { httpMetadata: { contentType: mimeType } })
 
-    const db = getDb(this.env)
+    // Guarded here: a Durable Object gets the raw env, so without this it would keep writing to D1 after a move.
+    const db = getDb(guardEnvDatabases(this.env))
     const insert = await db.prepare(`
       INSERT INTO file_assets (
         original_name, stored_name, public_path, mime_type, media_type, byte_size,

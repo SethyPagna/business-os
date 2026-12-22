@@ -1,0 +1,87 @@
+import { type SqlDriver, type Stmt, type StmtResult, isWriteSql, toSqlValue } from './driver'
+import { SqlError } from './errors'
+
+// The D1Database surface the Worker uses (prepare/bind/first/all/run, batch), answered by a SqlDriver, so no call site changes
+// when the database does. `exec`, `raw`, `dump` and `withSession` have no caller in src and are refused.
+
+const QUOTED = /'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|--[^\r\n]*|\/\*[\s\S]*?\*\//g
+
+/** Read-only only when nothing about the text says otherwise: anything unrecognised, and a second statement after `;`, is a write. */
+export function isReadOnlySql(sql: string): boolean {
+  return !isWriteSql(sql) && !/;\s*\S/.test(sql.replace(QUOTED, ' '))
+}
+
+/** D1 returns a blob as a number array. */
+function d1Rows(rows: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  for (const row of rows) {
+    for (const key in row) {
+      const value = row[key]
+      if (value instanceof Uint8Array) row[key] = Array.from(value)
+    }
+  }
+  return rows
+}
+
+function d1Result({ rows, meta }: StmtResult): D1Result<Record<string, unknown>> {
+  return {
+    success: true,
+    results: d1Rows(rows as Array<Record<string, unknown>>),
+    meta: {
+      changes: meta.changes,
+      last_row_id: meta.lastRowId ?? 0,
+      rows_read: meta.rowsRead ?? 0,
+      rows_written: meta.rowsWritten ?? 0,
+      duration: meta.durationMs ?? 0,
+      served_by_region: 'libsql',
+      served_by_primary: true,
+      changed_db: meta.changes > 0,
+      size_after: 0,
+    },
+  } as D1Result<Record<string, unknown>>
+}
+
+const unsupported = (name: string) => (): never => {
+  throw new Error(`The database method ${name} is not supported on this backend`)
+}
+
+export function createD1Facade(driver: SqlDriver): D1Database {
+  const statement = (sql: string, args: Stmt['args']) => {
+    const one: Stmt = { sql, args }
+    const execute = async (): Promise<D1Result<Record<string, unknown>>> => {
+      const [outcome] = await driver.independent([one])
+      if (outcome instanceof SqlError) throw outcome
+      return d1Result(outcome)
+    }
+    return {
+      facadeStatement: one,
+      bind: (...values: unknown[]) => statement(sql, values.map(toSqlValue)),
+      all: execute,
+      run: execute,
+      async first(column?: string) {
+        const row = (await execute()).results[0]
+        if (!row) return null
+        return column === undefined ? row : (row[column] ?? null)
+      },
+      raw: unsupported('raw'),
+    }
+  }
+  return {
+    prepare: (sql: string) => statement(sql, []),
+    async batch(statements: D1PreparedStatement[]) {
+      const stmts = statements.map((item) => (item as unknown as { facadeStatement: Stmt }).facadeStatement)
+      const out = await driver.atomic(stmts, { readOnly: stmts.every((one) => isReadOnlySql(one.sql)) })
+      return out.map(d1Result)
+    },
+    exec: unsupported('exec'),
+    dump: unsupported('dump'),
+    withSession: unsupported('withSession'),
+  } as unknown as D1Database
+}
+
+/** A database that refuses every use with `error`, for a deployment whose database settings are unusable. */
+export function createRefusingD1(error: () => Error): D1Database {
+  const refuse = (): never => {
+    throw error()
+  }
+  return { prepare: refuse, batch: async () => refuse(), exec: async () => refuse(), dump: async () => refuse(), withSession: refuse } as unknown as D1Database
+}
