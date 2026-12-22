@@ -122,6 +122,7 @@ import { captureOfflineSaleOwner, frozenSaleOwnerStillCurrent, normalizeOfflineS
 import { useSaleMoneyCapability } from '../sales/useSaleMoneyCapability.ts'
 import { saleSecurityFingerprint } from '../sales/saleSettlementConfig.ts'
 import { canonicalSaleReceipt, frozenSaleCheckoutBody, SaleCheckoutRecoveryRequiredError } from '../../utils/saleMoneyV1.ts'
+import { redeemPointsUnit, redeemUnitValueKhr, redeemUnitValueUsdLegacy, redeemUnitValueUsdV1 } from '../../utils/pointsRedemptionRule.ts'
 import { divideMoney4, multiplyMoney4, nativeChangeAmounts, roundMoney2, roundMoney4, sellingPriceCeilCent, sellingPriceDivideCeilCent } from '../../utils/moneyPrecision.ts'
 const Receipt = lazyRetry(() => import('../receipt/Receipt'), 'pos-receipt')
 const ImageGalleryLightbox = lazyRetry(() => import('../shared/ImageGalleryLightbox'), 'pos-image-gallery-lightbox')
@@ -1370,16 +1371,13 @@ export default function POS() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [settings.pos_wholesale_auto_enabled, settings.pos_wholesale_auto_min_qty],
   )
-  const redeemPointsStep = Math.max(1, parseInt(asText(settings.customer_portal_redeem_points || '100'), 10) || 100)
+  const redeemPointsStep = redeemPointsUnit(settings.customer_portal_redeem_points)
   // Cents precision, NOT whole dollars (Part-77, money audit): the old
   // Math.round here turned a configured $0.50-per-step into $1 (double the
   // redemption value) and $0.25 into $0 -- the member's points were still
   // burned (membership_points_redeemed is sent regardless) for a $0 discount.
-  const redeemValueUsdStep = moneyVersion === 1
-    ? (() => { try { return parsePosInternalAmount(settings.customer_portal_redeem_value_usd ?? '1') } catch { return NaN } })()
-    : Math.max(0, Math.round((parseFloat(asText(settings.customer_portal_redeem_value_usd || '1')) || 1) * 100) / 100)
-  const rawRedeemValueKhrStep = Math.max(0, Math.round(parseFloat(asText(settings.customer_portal_redeem_value_khr || String(exchangeRate))) || exchangeRate))
-  const redeemValueKhrStep = rawRedeemValueKhrStep === 0 ? 0 : Math.max(1000, Math.ceil(rawRedeemValueKhrStep / 1000) * 1000)
+  const redeemValueUsdStep = moneyVersion === 1 ? redeemUnitValueUsdV1(settings.customer_portal_redeem_value_usd) : redeemUnitValueUsdLegacy(settings.customer_portal_redeem_value_usd)
+  const redeemValueKhrStep = redeemUnitValueKhr(settings.customer_portal_redeem_value_khr, exchangeRate)
   // Change (money handed back to the customer) converts at its OWN exchange
   // rate, separate from the main rate used for everything else -- the same way
   // loyalty redemption has its own rate (business rule, Aug 31 2026). Falls

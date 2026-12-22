@@ -1,5 +1,6 @@
 import { executeStockTransaction, stockTransactionStatementCount } from '../lib/stockTransaction'
 import { loyaltyAccrualSql, loyaltyPointsEnabled as isLoyaltyEnabled } from '../lib/loyaltyEligibility'
+import { checkPointsDiscount } from '../lib/pointsRedemptionRule'
 import { productStockGuardError, productStockGuardStatement } from '../lib/productStockGuard'
 import { Hono, type Context } from 'hono'
 import { acquisitionCostResponses, canViewAcquisitionCosts } from '../lib/acquisitionCostAccess'
@@ -794,8 +795,13 @@ app.post('/', async (c) => {
       .prepare(`SELECT id, product_id, quantity_remaining FROM damaged_stock_lots WHERE id IN (${chunk.map(() => '?').join(',')})`)
       .all<{ id: number; product_id: number; quantity_remaining: number }>(chunk)))
     : null
+  const redeemSettingsNeeded = ([body.membership_points_redeemed, body.membership_discount_usd, body.membership_discount_khr] as unknown[])
+    .some(value => value != null && value !== '' && Number(value) !== 0)
+  const redeemSettingKeysSql = redeemSettingsNeeded
+    ? ",'customer_portal_redeem_points','customer_portal_redeem_value_usd','customer_portal_redeem_value_khr'"
+    : ''
   const rateSettingRowsRead = readStarted(db.prepare(
-    `SELECT key,value FROM settings WHERE key IN ('exchange_rate','change_exchange_rate','${PAYMENT_METHOD_KINDS_SETTING}') UNION ALL ${currentShiftProbeSql()}`,
+    `SELECT key,value FROM settings WHERE key IN ('exchange_rate','change_exchange_rate','${PAYMENT_METHOD_KINDS_SETTING}'${redeemSettingKeysSql}) UNION ALL ${currentShiftProbeSql()}`,
   ).all<{ key: string; value: string }>({ shiftBranchId: saleHeaderBranchId, shiftUserId: user.id }))
   const customerRead = body.customer_id
     ? readStarted(db.prepare('SELECT id, name, membership_number, is_anonymous, phone, address FROM customers WHERE id = ?').get<{ id: number; name: string | null; membership_number: string | null; is_anonymous: number; phone: string | null; address: string | null }>([body.customer_id]))
@@ -1050,10 +1056,19 @@ app.post('/', async (c) => {
   // The owner's membership-points master switch (user, Sep 4 2026), read as a
   // SETTING and never from the request -- a stale till that still shows the
   // points panel must not be able to accrue or spend against a programme the
-  // shop has switched off. Absent = on, matching buildPortalConfig's default.
+  // shop has switched off. Absent = off, as loyaltyPointsEnabled reads it.
   const loyaltyEnabledRow = await loyaltyEnabledRowRead
   const loyaltyPointsEnabled = isLoyaltyEnabled(loyaltyEnabledRow?.value)
   let redemptionGuard: Awaited<ReturnType<typeof preparePointsRedemption>> | null = null
+  const pointsDiscountRefusalOf = (pointsRedeemed: number) => {
+    const refusal = checkPointsDiscount({
+      pointsRedeemed, discountUsd: membershipDiscountUsd, discountKhr: membershipDiscountKhr, exchangeRate,
+      unitPointsSetting: rateSettings.customer_portal_redeem_points,
+      unitValueUsdSetting: rateSettings.customer_portal_redeem_value_usd,
+      unitValueKhrSetting: rateSettings.customer_portal_redeem_value_khr,
+    })
+    return refusal ? { error: refusal.message, code: refusal.code } : null
+  }
 
   if (membershipPointsRedeemed > 0) {
     if (!customer) {
@@ -1065,6 +1080,8 @@ app.post('/', async (c) => {
     if (!loyaltyPointsEnabled) {
       return c.json({ error: 'Membership points are turned off in Settings, so points cannot be redeemed.' }, 400)
     }
+    const pointsDiscountRefusal = pointsDiscountRefusalOf(membershipPointsRedeemed)
+    if (pointsDiscountRefusal) return c.json(pointsDiscountRefusal, 400)
     try {
       redemptionGuard = await preparePointsRedemption(db, customer.id, membershipPointsRedeemed)
     } catch (error) {
@@ -1074,6 +1091,8 @@ app.post('/', async (c) => {
       throw error
     }
   } else {
+    const pointsDiscountRefusal = pointsDiscountRefusalOf(0)
+    if (pointsDiscountRefusal) return c.json(pointsDiscountRefusal, 400)
     membershipDiscountUsd = 0
     membershipDiscountKhr = 0
   }
