@@ -58,6 +58,8 @@
     folderopen: 'M3 8a2 2 0 012-2h4l2 2h7a2 2 0 012 2v1 M3 19l2.5-8h15L18 19z',
     rotate: 'M4 12a8 8 0 0114-5.3 M18 3v4h-4 M20 12a8 8 0 01-14 5.3 M6 21v-4h4',
     undo: 'M9 14L4 9l5-5 M4 9h10.5a5.5 5.5 0 010 11H11',
+    gear: 'M12 15a3 3 0 100-6 3 3 0 000 6z M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z',
+    logout: 'M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4 M16 17l5-5-5-5 M21 12H9',
     download: 'M12 4v11 M7 11l5 5 5-5 M5 20h14',
     handcoins: 'M3 15h4l3 2h5a2 2 0 000-4h-3 M7 15v5H3 M15 13l5-2 M14 8a3 3 0 106 0 3 3 0 00-6 0',
     barchart: 'M5 20V10 M12 20V4 M19 20v-7',
@@ -131,7 +133,7 @@
 
   const TAB_ICON = { sales: 'cash', returns: 'rotate', expenses: 'handcoins', reports: 'barchart', customers: 'users', suppliers: 'building', delivery: 'truck', conflicts: 'tri', products: 'box', dashboard: 'dash' }
 
-  const topTabs = (ctx, keys, active, nav) => h('div', { class: 'top-tabs', role: 'group' }, keys.map((k) => h('button', { type: 'button', 'aria-pressed': String(k === active), tabindex: nav && nav[k] ? null : '-1', on: { click: () => { if (k === active) return; if (nav && nav[k]) ctx.go(nav[k]); else ctx.toast('demo') } } }, TAB_ICON[k] ? ic(TAB_ICON[k]) : null, ctx.T(k))))
+  const topTabs = (ctx, keys, active, nav) => h('div', { class: 'top-tabs', role: 'group' }, keys.map((k) => h('button', { type: 'button', 'aria-pressed': String(k === active), tabindex: nav && nav[k] ? null : '-1', on: { click: () => { if (k === active) return; if (nav && nav[k]) ctx.go(nav[k]); else ctx.toast('msg_page', ctx.T(k)) } } }, TAB_ICON[k] ? ic(TAB_ICON[k]) : null, ctx.T(k))))
 
   const win = (ctx, title, body, foot) => h('div', { class: 'winbox' },
     h('div', { class: 'win-head' }, h('strong', null, title), h('button', { type: 'button', class: 'sh-x', 'aria-label': ctx.T('close'), data: { act: 'win-x' }, on: { click: () => ctx.closeModal() } }, ic('x'))),
@@ -189,13 +191,13 @@
 
   const customerDialog = (ctx, existing, onSaved) => {
     const T = ctx.T
-    const demoTap = () => ctx.toast('demo')
     const name = h('input', { class: 'inp', type: 'text', autocomplete: 'off', 'aria-label': T('name'), value: existing ? existing.name : '', data: { act: 'add-name' } })
     const phoneIn = h('input', { class: 'inp', type: 'text', inputmode: 'tel', autocomplete: 'off', 'aria-label': T('phone_number'), value: existing && existing.phone !== '\u2013' ? existing.phone : '', data: { act: 'add-phone' } })
-    const emailIn = h('input', { class: 'inp', type: 'text', readonly: true, 'aria-label': T('email'), on: { focus: demoTap } })
+    const emailIn = h('input', { class: 'inp', type: 'text', inputmode: 'email', autocomplete: 'off', 'aria-label': T('email'), value: existing && existing.email ? existing.email : '', data: { act: 'add-email' } })
     const memIn = h('input', { class: 'inp', type: 'text', readonly: true, value: existing ? existing.member : '', placeholder: T('membership_auto'), 'aria-label': T('membership_number') })
-    const genIn = h('input', { class: 'inp', type: 'text', readonly: true, value: T('unspecified'), 'aria-label': T('gender'), on: { focus: demoTap } })
-    const conIn = h('input', { class: 'inp', type: 'text', readonly: true, 'aria-label': T('contact_options'), on: { focus: demoTap } })
+    const genIn = h('select', { class: 'inp', 'aria-label': T('gender'), data: { act: 'add-gender' } }, [['', 'unspecified'], ['m', 'g_male'], ['f', 'g_female']].map(([v, k]) => h('option', { value: v }, T(k))))
+    genIn.value = existing && existing.gender ? existing.gender : ''
+    const conIn = h('input', { class: 'inp', type: 'text', readonly: true, 'aria-label': T('contact_options'), data: { act: 'add-contact' }, on: { focus: () => ctx.toast('msg_cust_contact') } })
     const err = h('p', { class: 'err', hidden: true, role: 'alert' }, T('name_required'))
     const lab = (k, el, star) => h('label', null, h('span', null, T(k) + (star ? ' *' : '')), el)
     const body = h('div', { class: 'form' }, lab('name', name, true), lab('phone_number', phoneIn), lab('email', emailIn), lab('membership_number', memIn), lab('gender', genIn), lab('contact_options', conIn), err)
@@ -204,6 +206,8 @@
       if (!v) { err.hidden = false; name.setAttribute('aria-invalid', 'true'); name.focus({ preventScroll: true }); return }
       let c = existing
       if (c) { c.name = v; c.phone = phoneIn.value.trim() || '\u2013' } else c = ctx.addCustomer(v, phoneIn.value.trim())
+      c.email = emailIn.value.trim()
+      c.gender = genIn.value
       ctx.closeModal()
       onSaved(c)
     }

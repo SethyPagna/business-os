@@ -1643,6 +1643,20 @@
   "confirm_delete": { "en": "Are you sure you want to delete this?", "km": "តើអ្នកពិតជាចង់លុបនេះ?", "src": "app:confirm_delete" },
   "delete_customer": { "en": "Delete customer", "km": "លុបអតិថិជន", "src": "app:delete_customer" },
   "customer_deleted": { "en": "Customer deleted", "km": "បានលុបអតិថិជន", "src": "app:customer_deleted" },
+  "notifications": { "en": "Notifications", "km": "ការជូនដំណឹង", "src": "app:notifications" },
+  "notification_all_clear": { "en": "Everything looks calm right now", "km": "មិនមានការជូនដំណឹងសំខាន់នៅពេលនេះទេ", "src": "app:notification_all_clear" },
+  "ac_profile": { "en": "Profile", "km": "ប្រវត្តិរូប", "src": "app:profile" },
+  "ac_settings": { "en": "Settings", "km": "ការកំណត់", "src": "app:settings" },
+  "ac_update": { "en": "Refresh / check for update", "km": "ផ្ទុកឡើងវិញ / ពិនិត្យមើលកំណែថ្មី", "src": "app:refresh_app" },
+  "ac_logout": { "en": "Logout", "km": "ចាកចេញ", "src": "app:logout" },
+  "g_male": { "en": "Male", "km": "ប្រុស", "src": "app:male" },
+  "g_female": { "en": "Female", "km": "ស្រី", "src": "app:female" },
+  "msg_profile": { "en": "In your shop this opens your profile: photo, name and password.", "km": "នៅក្នុងហាងរបស់អ្នក វាបើកប្រវត្តិរូបរបស់អ្នក៖ រូបថត ឈ្មោះ និងពាក្យសម្ងាត់។", "src": "own" },
+  "msg_update": { "en": "In your shop this checks for a newer version and reloads the app.", "km": "នៅក្នុងហាងរបស់អ្នក វាពិនិត្យរកកំណែថ្មី ហើយផ្ទុកកម្មវិធីឡើងវិញ។", "src": "own" },
+  "msg_logout": { "en": "In your shop this signs you out and returns to the sign-in page.", "km": "នៅក្នុងហាងរបស់អ្នក វាចាកចេញ ហើយត្រឡប់ទៅទំព័រចូលវិញ។", "src": "own" },
+  "msg_cust_contact": { "en": "In your shop you tick how this customer likes to be contacted.", "km": "នៅក្នុងហាងរបស់អ្នក អ្នកធីកវិធីដែលអតិថិជននេះចូលចិត្តឱ្យទាក់ទង។", "src": "own" },
+  "msg_product_open": { "en": "In your shop this opens the product so you can edit it.", "km": "នៅក្នុងហាងរបស់អ្នក វាបើកផលិតផលដើម្បីឱ្យអ្នកកែវា។", "src": "own" },
+  "msg_head_screen": { "en": "This screen is part of your shop. Pick one of the five areas above to try it.", "km": "អេក្រង់នេះជាផ្នែកមួយនៃហាងរបស់អ្នក។ ជ្រើសផ្នែកមួយក្នុងប្រាំខាងលើដើម្បីសាកល្បង។", "src": "own" },
   "not_enough_stock": { "en": "Not enough stock", "km": "ស្តុកមិនគ្រប់", "src": "app:not_enough_stock" },
   "add_first": {
    "en": "Add a product first",
@@ -2110,11 +2124,6 @@
    "km": "សាកល្បង ជាមួយទិន្នន័យគំរូ",
    "src": "own"
   },
-  "toast_demo": {
-   "en": "Demo: nothing is saved",
-   "km": "សាកល្បង៖ មិនរក្សាទុកទេ",
-   "src": "own"
-  },
   "view_label": {
    "en": "Show on",
    "km": "មើលលើ",
@@ -2208,11 +2217,6 @@
   "image_saved": {
    "en": "Receipt picture saved",
    "km": "បានរក្សាទុករូបភាពវិក្កយបត្រ",
-   "src": "own"
-  },
-  "account_menu": {
-   "en": "In your shop this opens your account: profile, language, theme and sign out",
-   "km": "ក្នុងហាងរបស់អ្នក នេះបើកគណនី៖ ព័ត៌មាន ភាសា រចនាប័ទ្ម និងចាកចេញ",
    "src": "own"
   },
   "quantity": {

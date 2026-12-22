@@ -130,7 +130,6 @@
       ctx.changed()
     }
     const removeLine = (pid) => { st.cart = st.cart.filter((l) => l.pid !== pid); ctx.changed() }
-    const demoTap = () => ctx.toast('demo')
 
     const makeLine = (pid, idx) => {
       const p = P(pid)

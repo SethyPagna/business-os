@@ -220,7 +220,7 @@
 
     const rangeText = h('p', { class: 'daterange' })
     const chips = h('div', { class: 'rchips', role: 'group', 'aria-label': T('range') },
-      rangeKeys.map(([key, label, act, real]) => h('button', { type: 'button', data: { act, hint: key === 'week' ? 'h_range' : null }, on: { click: () => { if (!real) { ctx.toast('demo'); return } st.range = key; ctx.changed() } } }, T(label))))
+      rangeKeys.map(([key, label, act, real]) => h('button', { type: 'button', data: { act, hint: key === 'week' ? 'h_range' : null }, on: { click: () => { st.range = key; ctx.changed() } } }, T(label))))
     if (!st.applied) st.applied = st.range
     const select = h('select', { class: 'vsel', 'aria-label': T('reports'), data: { act: 'view-select' }, on: { change: (e) => { st.view = e.target.value; ctx.changed() } } },
       h('option', { value: 'overview' }, T('rpt_overview')), h('option', { value: 'receipts' }, T('rpt_sales_list')), h('option', { value: 'methods' }, T('rpt_payments')))
@@ -339,7 +339,6 @@
     const norm = (s) => String(s).toLowerCase().replace(/[\s-]/g, '')
     const list = h('div', { class: 'cu-list' })
     const search = h('input', { class: 'inp', type: 'search', placeholder: T('cu_search'), 'aria-label': T('cu_search'), value: st.q, data: { act: 'cu-search', hint: 'h_csearch' }, on: { input: (e) => { st.q = e.target.value; paintList() } } })
-    const demoTap = () => ctx.toast('demo')
     const added = (c) => core.fmtDate(c.fresh ? ctx.today : core.addDays(ctx.today, -2)) + ' 13:45'
 
     const win = (title, body, foot, label) => h('div', { class: 'winbox' },

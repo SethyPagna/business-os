@@ -124,7 +124,7 @@
   const ringOff = () => { if (el.ring) el.ring.classList.remove('on') }
 
   const toast = (key, prefix) => {
-    el.toast.textContent = (prefix ? prefix + ': ' : '') + T(key === 'demo' ? 'toast_demo' : key)
+    el.toast.textContent = (prefix ? prefix + ': ' : '') + T(key)
     el.toast.classList.add('on')
     window.clearTimeout(toastTimer)
     toastTimer = window.setTimeout(() => el.toast.classList.remove('on'), 2200)
@@ -330,25 +330,33 @@
     else if (area !== hereItem(state.screen)) { go(area); settleStage() }
   }
 
+  const acctMenu = (close) => [
+    h('button', { type: 'button', class: 'popm-item prof', 'aria-label': T('ac_profile'), data: { act: 'acct-profile' }, on: { click: () => { close(); toast('msg_profile') } } }, h('span', { class: 'avatar sm' }, 'D'), h('span', { class: 'grow' }, h('strong', null, data.cashier), h('small', null, T('admin')))),
+    h('button', { type: 'button', class: 'popm-item', data: { act: 'acct-settings' }, on: { click: () => goPage('ac_settings', null, close) } }, ic('gear'), ' ', T('ac_settings')),
+    h('button', { type: 'button', class: 'popm-item', data: { act: 'acct-receipt' }, on: { click: () => goPage('receipt_settings', 'receiptsettings', close) } }, ic('receipt'), ' ', T('receipt_settings')),
+    h('button', { type: 'button', class: 'popm-item tone-blue', data: { act: 'acct-update' }, on: { click: () => { close(); toast('msg_update') } } }, ic('rotate'), ' ', T('ac_update')),
+    h('button', { type: 'button', class: 'popm-item tone-red', data: { act: 'acct-logout' }, on: { click: () => { close(); toast('msg_logout') } } }, ic('logout'), ' ', T('ac_logout'))]
+  const bellMenu = () => popover(h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('bell'), data: { act: 'bell' } }, ic('bell')), () => [h('strong', null, T('notifications')), h('p', { class: 'popm-p' }, T('notification_all_clear'))], 'bellm')
+
   const sidebar = (ctx) => {
     const other = () => { const b = document.querySelector('.bar [data-lang-toggle]'); if (b) b.click() }
     return h('nav', { class: 'app-side', 'aria-label': T('menu') },
       h('div', { class: 'side-top' },
-        h('button', { type: 'button', class: 'avatar avatar-btn', 'aria-label': T('admin'), on: { click: () => toast('account_menu') } }, 'D'),
+        popover(h('button', { type: 'button', class: 'avatar avatar-btn', 'aria-label': T('admin'), data: { act: 'acct-top' } }, 'D'), acctMenu, 'acct'),
         h('span', { class: 'grow' }),
-        h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('bell'), tabindex: '-1', on: { click: () => toast('demo') } }, ic('bell')),
+        bellMenu(),
         h('button', { type: 'button', class: 'ibtn flat globe', 'aria-label': T('language'), on: { click: other } }, ic('globe'), h('b', null, lang() === 'km' ? 'KM' : 'EN'))),
       h('ul', { class: 'side-list' }, NAV.map(([label, icon, area]) => h('li', null, h('button', { type: 'button', class: 'side-item', 'aria-current': area && area === hereItem(state.screen) ? 'page' : null, data: { go: area }, on: { click: () => goPage(label, area) } }, ic(icon), h('span', null, T(label)))))),
-      h('button', { type: 'button', class: 'side-user', 'aria-label': T('admin'), on: { click: () => toast('account_menu') } }, h('span', { class: 'avatar sm' }, 'D'), h('span', { class: 'grow' }, h('strong', null, data.cashier), h('small', null, T('admin'))), ic('chevU')))
+      popover(h('button', { type: 'button', class: 'side-user', 'aria-label': T('admin'), data: { act: 'acct-side' } }, h('span', { class: 'avatar sm' }, 'D'), h('span', { class: 'grow' }, h('strong', null, data.cashier), h('small', null, T('admin'))), ic('chevU')), acctMenu, 'acct above-acct'))
   }
 
   const phoneHeader = () => h('header', { class: 'ph-top' },
     popover(h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('back'), data: { act: 'ph-pages' } }, ic('chevL')), (close) => [h('ul', { class: 'side-list' }, NAV.map(([label, icon, area]) => h('li', null, h('button', { type: 'button', class: 'side-item', 'aria-current': area && area === hereItem(state.screen) ? 'page' : null, data: { go: area }, on: { click: () => goPage(label, area, close) } }, ic(icon), h('span', null, T(label))))))], 'ph-pages'),
     h('strong', { class: 'ph-title' }, T(PHONE_TITLE[state.screen])),
     h('span', { class: 'grow' }),
-    h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('bell'), tabindex: '-1', on: { click: () => toast('demo') } }, ic('bell')),
+    bellMenu(),
     h('button', { type: 'button', class: 'ibtn flat globe', 'aria-label': T('language'), on: { click: () => { const b = document.querySelector('.bar [data-lang-toggle]'); if (b) b.click() } } }, ic('globe'), h('b', null, lang() === 'km' ? 'KM' : 'EN')),
-    h('button', { type: 'button', class: 'avatar sm avatar-btn', 'aria-label': T('admin'), on: { click: () => toast('account_menu') } }, 'D'))
+    popover(h('button', { type: 'button', class: 'avatar sm avatar-btn', 'aria-label': T('admin'), data: { act: 'acct-top' } }, 'D'), acctMenu, 'acct'))
 
   const fit = (again) => {
     const wrap = el.devWrap
@@ -694,7 +702,21 @@
 
   const areaById = (id) => AREAS.find((a) => a.id === id)
 
+  const headKey = () => (EXTRA.includes(state.screen) ? 'x-' + state.screen : state.area)
+  const buildHeadExtra = () => {
+    const NAVI = NAV.find((n) => n[2] === state.screen)
+    el.headIco.replaceChildren(ic(NAVI ? NAVI[1] : 'dash'))
+    el.headName.textContent = T(PHONE_TITLE[state.screen])
+    el.headLine.textContent = T('msg_head_screen')
+    el.sideLine.textContent = T('msg_head_screen')
+    el.headPill.hidden = true
+    el.pillRow.hidden = true
+    el.acts.replaceChildren()
+    el.builtFor = headKey()
+  }
+
   const buildHead = () => {
+    if (EXTRA.includes(state.screen)) { buildHeadExtra(); return }
     const a = areaById(state.area)
     el.headIco.replaceChildren(ic(a.icon))
     el.headName.textContent = T('a_' + a.id)
@@ -715,8 +737,8 @@
   }
 
   const paintAreas = () => {
-    if (el.builtFor !== state.area) buildHead()
-    el.tabs.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.area === state.area)))
+    if (el.builtFor !== headKey()) buildHead()
+    el.tabs.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(!EXTRA.includes(state.screen) && b.dataset.area === state.area)))
   }
 
   const buildAreas = () => {
