@@ -312,7 +312,8 @@ const everyDemoKeys = ['a_till', 'a_receipts', 'a_reports', 'a_customers', 'l_ti
 everyDemoKeys.forEach((k) => {
   ;['en', 'km'].forEach((l) => NOT_IN_EVERY_PLAN[l].forEach((re) => { if (re.test(demoData.strings[k][l])) everyPlanProblems.push(l + ' ' + k + ' mentions ' + re) }))
 })
-if (!STRINGS.en.group_from.includes('{plan}') || !STRINGS.km.group_from.includes('{plan}')) everyPlanProblems.push('group_from needs {plan}')
+;['grp_n', 'grp_of'].forEach((k) => { if (!STRINGS.en[k].includes('{n}') || !STRINGS.km[k].includes('{n}')) everyPlanProblems.push(k + ' needs {n}') })
+if (!STRINGS.en.grp_of.includes('{m}') || !STRINGS.km.grp_of.includes('{m}')) everyPlanProblems.push('grp_of needs {m}')
 if (!/Pro/.test(demoData.strings.from_pro.en) || !/Pro/.test(demoData.strings.from_pro.km)) everyPlanProblems.push('from_pro must name Pro')
 check('wording: every-plan areas mention nothing from a higher plan; stock count says From Pro', everyPlanProblems)
 
@@ -341,7 +342,7 @@ const PLANNED_WORDS = {
 plans.features.filter((f) => f.status === 'planned').forEach((f) => {
   if (!PLANNED_WORDS[f.key]) copyProblems.push('planned feature ' + f.key + ' has no summary word check')
   else plans.plans.forEach((p) => { if (PLANNED_WORDS[f.key].test(p.summary.en)) copyProblems.push('summary ' + p.key + ' names planned feature ' + f.key) })
-  if (f.note) copyProblems.push('planned feature ' + f.key + ' still has a note')
+  if (f.note && /\b(now|available|today|ready)\b/i.test(f.note.en)) copyProblems.push('planned feature ' + f.key + ' has a note that sounds available')
 })
 check('copy: no statements, no second branch, no គម្រោង, no cost or profit in the demo, no planned feature in a plan summary', copyProblems)
 
@@ -411,7 +412,7 @@ check('design system: colours, radii, sizes and weights only through tokens; one
 
 const idProblems = []
 const RESERVED = /^(settings|sidebar|customize|upgrade|downloads|comment-.*)$/i
-const NEEDED = { 'index.html': ['top', 'try', 'safety', 'plans'], 'pricing.html': ['cards', 'every', 'compare'], 'security.html': ['claims', 'not-claimed', 'numbers'] }
+const NEEDED = { 'index.html': ['top', 'try', 'safety', 'plans'], 'pricing.html': ['cards', 'compare'], 'security.html': ['claims', 'not-claimed', 'numbers'] }
 htmlFiles.forEach((f) => {
   const text = read(f)
   const ids = Array.from(text.matchAll(/\sid="([^"]+)"/g)).map((m) => m[1])
@@ -579,13 +580,35 @@ const statusProblems = []
 const siteSrc = read(path.join(SITE, 'site.js'))
 plans.features.filter((f) => f.status !== 'built').forEach((f) => {
   if (f.status === 'partly' && !bilingual(f.note)) statusProblems.push(f.key + ' is partly and needs a note in both languages')
-  if (f.status === 'planned' && f.note) statusProblems.push(f.key + ' is planned and has a note that nothing prints')
+  if (f.status === 'planned' && f.note && !bilingual(f.note)) statusProblems.push(f.key + ' has a note that needs both languages')
 })
-;['partly', 'coming', 'leg_partly', 'leg_coming', 'leg_included'].forEach((k) => { if (!nonEmpty(STRINGS.en[k]) || !nonEmpty(STRINGS.km[k])) statusProblems.push('string ' + k + ' in both languages') })
+;['partly', 'coming', 'leg_partly', 'leg_coming', 'leg_included', 'leg_no'].forEach((k) => { if (!nonEmpty(STRINGS.en[k]) || !nonEmpty(STRINGS.km[k])) statusProblems.push('string ' + k + ' in both languages') })
 if (!/half:/.test(siteSrc) || !/status === 'partly' \? 'half'/.test(siteSrc)) statusProblems.push('a partly feature needs its own mark')
 if ((siteSrc.match(/withNote\(/g) || []).length < 2) statusProblems.push('the note must be reachable by hover, focus and tap on the card row and in the table')
 if (/line-clamp/.test(read(path.join(SITE, 'styles.css')).split('.feature-name')[1] || '')) statusProblems.push('table labels must not be clamped')
 check('feature status: every feature that is not fully included has its own mark and word, and a note where plans.json has one, in both languages', statusProblems)
+
+const groupProblems = []
+const groupKeys = (plans.groups || []).map((g) => g.key)
+const WANT_GROUPS = ['selling', 'stock', 'money', 'customers', 'website', 'messages', 'safety', 'setup']
+if (JSON.stringify(groupKeys) !== JSON.stringify(WANT_GROUPS)) groupProblems.push('groups must be, in order: ' + WANT_GROUPS.join(', '))
+;(plans.groups || []).forEach((g) => { if (!bilingual(g.label) || !g.icon) groupProblems.push('group ' + g.key + ' needs a label in both languages and an icon') })
+const everyItem = plans.every_plan.concat(plans.features)
+if (everyItem.length !== 34 || plans.every_plan.length !== 12 || plans.features.length !== 22) groupProblems.push('expected 12 every-plan items and 22 features, found ' + plans.every_plan.length + ' and ' + plans.features.length)
+const seenKeys = new Set()
+everyItem.forEach((f) => {
+  if (seenKeys.has(f.key)) groupProblems.push('item ' + f.key + ' appears twice')
+  seenKeys.add(f.key)
+  if (!groupKeys.includes(f.group)) groupProblems.push('item ' + f.key + ' has no valid group')
+  const words = f.label.en.trim().split(/\s+/).length
+  if (words > 6) groupProblems.push('label of ' + f.key + ' has ' + words + ' words, the limit is 6')
+  if (!bilingual(f.label)) groupProblems.push('label of ' + f.key + ' needs both languages')
+})
+groupKeys.forEach((k) => { if (!everyItem.some((f) => f.group === k)) groupProblems.push('group ' + k + ' is empty') })
+if (!/groupRows\(group\)/.test(siteSrc) || !/data-closed/.test(siteSrc) || !/aria-expanded/.test(siteSrc)) groupProblems.push('the table needs closable groups built from groupRows')
+if (/featureRows|renderEvery/.test(siteSrc)) groupProblems.push('the old card rows and In every plan tiles must be gone')
+if (/id="every"|every-list/.test(read(path.join(SITE, 'pricing.html')))) groupProblems.push('pricing.html must not keep the In every plan section')
+check('plans by feature area: 8 groups in order, 34 items each in exactly one group, labels at most six words, both languages', groupProblems)
 
 const testCountProblems = []
 const stated = (() => {

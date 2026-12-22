@@ -60,9 +60,20 @@
       }
     }
   ],
+  "groups": [
+    { "key": "selling", "icon": "receipt", "label": { "en": "Selling", "km": "លក់" } },
+    { "key": "stock", "icon": "stock", "label": { "en": "Stock", "km": "ស្តុក" } },
+    { "key": "money", "icon": "sales", "label": { "en": "Money and reports", "km": "លុយ និងរបាយការណ៍" } },
+    { "key": "customers", "icon": "contacts", "label": { "en": "Customers", "km": "អតិថិជន" } },
+    { "key": "website", "icon": "globe", "label": { "en": "Website", "km": "គេហទំព័រ" } },
+    { "key": "messages", "icon": "chat", "label": { "en": "Messages", "km": "សារ" } },
+    { "key": "safety", "icon": "shield", "label": { "en": "Safety and backup", "km": "សុវត្ថិភាព និងការបម្រុងទុក" } },
+    { "key": "setup", "icon": "sliders", "label": { "en": "Set-up and languages", "km": "ការរៀបចំ និងភាសា" } }
+  ],
   "every_plan": [
     {
       "key": "till",
+      "group": "selling",
       "label": {
         "en": "Till and receipts",
         "km": "POS និងវិក្កយបត្រ"
@@ -70,6 +81,7 @@
     },
     {
       "key": "sales",
+      "group": "selling",
       "label": {
         "en": "Sales records",
         "km": "កំណត់ត្រាការលក់"
@@ -77,6 +89,7 @@
     },
     {
       "key": "returns",
+      "group": "selling",
       "label": {
         "en": "Returns",
         "km": "ការប្រគល់មកវិញ"
@@ -84,6 +97,7 @@
     },
     {
       "key": "shifts",
+      "group": "money",
       "label": {
         "en": "Shifts and cash",
         "km": "វេន និងសាច់ប្រាក់"
@@ -91,6 +105,7 @@
     },
     {
       "key": "products",
+      "group": "stock",
       "label": {
         "en": "Products",
         "km": "ផលិតផល"
@@ -98,6 +113,7 @@
     },
     {
       "key": "stock",
+      "group": "stock",
       "label": {
         "en": "Stock",
         "km": "ស្តុក"
@@ -105,6 +121,7 @@
     },
     {
       "key": "expenses",
+      "group": "money",
       "label": {
         "en": "Expenses",
         "km": "ចំណាយ"
@@ -112,6 +129,7 @@
     },
     {
       "key": "contacts",
+      "group": "customers",
       "label": {
         "en": "Customers and suppliers",
         "km": "អតិថិជន និងអ្នកផ្គត់ផ្គង់"
@@ -123,6 +141,7 @@
     },
     {
       "key": "dashboard",
+      "group": "money",
       "label": {
         "en": "Dashboard",
         "km": "ផ្ទាំងគ្រប់គ្រង"
@@ -130,6 +149,7 @@
     },
     {
       "key": "languages",
+      "group": "setup",
       "label": {
         "en": "English and Khmer",
         "km": "ភាសាអង់គ្លេស និងខ្មែរ"
@@ -137,6 +157,7 @@
     },
     {
       "key": "install",
+      "group": "setup",
       "label": {
         "en": "Install as an app",
         "km": "ដំឡើងជាកម្មវិធី"
@@ -148,6 +169,7 @@
     },
     {
       "key": "safety",
+      "group": "safety",
       "label": {
         "en": "Safety and Undo",
         "km": "សុវត្ថិភាព និងត្រឡប់វិញ"
@@ -161,26 +183,35 @@
   "features": [
     {
       "key": "website",
+      "group": "website",
       "label": {
-        "en": "Public website to browse: products, prices, search, filters",
-        "km": "គេហទំព័រសាធារណៈ៖ មើលផលិតផល តម្លៃ ស្វែងរក និងតម្រង"
+        "en": "Public website with products and prices",
+        "km": "គេហទំព័រសាធារណៈ មានផលិតផល និងតម្លៃ"
       },
       "from": "pro",
       "status": "built",
-      "note": null
+      "note": {
+        "en": "Visitors can browse products and prices, search and filter.",
+        "km": "អ្នកទស្សនាអាចមើលផលិតផល តម្លៃ ស្វែងរក និងតម្រង។"
+      }
     },
     {
       "key": "site_editor",
+      "group": "website",
       "label": {
-        "en": "Website editor: text, pictures, posts, contact details",
-        "km": "កម្មវិធីកែសម្រួលគេហទំព័រ៖ អត្ថបទ រូបភាព ការប្រកាស និងព័ត៌មានទំនាក់ទំនង"
+        "en": "Website editor",
+        "km": "កម្មវិធីកែសម្រួលគេហទំព័រ"
       },
       "from": "pro",
       "status": "built",
-      "note": null
+      "note": {
+        "en": "Edit text, pictures, posts and contact details.",
+        "km": "កែអត្ថបទ រូបភាព ការប្រកាស និងព័ត៌មានទំនាក់ទំនង។"
+      }
     },
     {
       "key": "reports_core",
+      "group": "money",
       "label": {
         "en": "Core reports with CSV and print",
         "km": "របាយការណ៍សំខាន់ៗ ជាមួយ CSV និងការបោះពុម្ព"
@@ -191,16 +222,21 @@
     },
     {
       "key": "roles_builtin",
+      "group": "safety",
       "label": {
-        "en": "Built-in roles: Administrator, Manager, Employee",
-        "km": "តួនាទីមានស្រាប់៖ អ្នកគ្រប់គ្រងជាន់ខ្ពស់ អ្នកគ្រប់គ្រង បុគ្គលិក"
+        "en": "Three built-in roles",
+        "km": "តួនាទីមានស្រាប់បី"
       },
       "from": "basic",
       "status": "built",
-      "note": null
+      "note": {
+        "en": "Administrator, Manager and Employee.",
+        "km": "អ្នកគ្រប់គ្រងជាន់ខ្ពស់ អ្នកគ្រប់គ្រង និងបុគ្គលិក។"
+      }
     },
     {
       "key": "accounts",
+      "group": "customers",
       "label": {
         "en": "Customer accounts on the website",
         "km": "គណនីអតិថិជននៅលើគេហទំព័រ"
@@ -211,6 +247,7 @@
     },
     {
       "key": "loyalty",
+      "group": "customers",
       "label": {
         "en": "Loyalty points and promotions",
         "km": "ពិន្ទុសមាជិក និងប្រូម៉ូសិន"
@@ -224,6 +261,7 @@
     },
     {
       "key": "telegram",
+      "group": "messages",
       "label": {
         "en": "Telegram messages and commands",
         "km": "សារ និងពាក្យបញ្ជា Telegram"
@@ -234,6 +272,7 @@
     },
     {
       "key": "inv_check",
+      "group": "stock",
       "label": {
         "en": "Inventory check, count tasks and approval",
         "km": "ការរាប់ស្តុក កិច្ចការរាប់ និងការអនុម័តការរាប់"
@@ -244,26 +283,35 @@
     },
     {
       "key": "roles_custom",
+      "group": "safety",
       "label": {
-        "en": "Custom roles and approval of staff changes",
-        "km": "តួនាទីកំណត់ផ្ទាល់ខ្លួន និងការអនុម័តការកែប្រែរបស់បុគ្គលិក"
+        "en": "Custom roles and approvals",
+        "km": "តួនាទីផ្ទាល់ខ្លួន និងការអនុម័ត"
       },
       "from": "pro",
       "status": "built",
-      "note": null
+      "note": {
+        "en": "Custom roles, and approval of staff changes.",
+        "km": "តួនាទីកំណត់ផ្ទាល់ខ្លួន និងការអនុម័តការកែប្រែរបស់បុគ្គលិក។"
+      }
     },
     {
       "key": "import",
+      "group": "setup",
       "label": {
-        "en": "Import from files: products, pictures, contacts, stock",
-        "km": "នាំចូលពីឯកសារ៖ ផលិតផល រូបភាព ទំនាក់ទំនង និងស្តុក"
+        "en": "Import from files",
+        "km": "នាំចូលពីឯកសារ"
       },
       "from": "pro",
       "status": "built",
-      "note": null
+      "note": {
+        "en": "Products, pictures, contacts and stock.",
+        "km": "ផលិតផល រូបភាព ទំនាក់ទំនង និងស្តុក។"
+      }
     },
     {
       "key": "backup_auto",
+      "group": "safety",
       "label": {
         "en": "Automatic nightly backup",
         "km": "បម្រុងទុកដោយស្វ័យប្រវត្តិរាល់យប់"
@@ -274,6 +322,7 @@
     },
     {
       "key": "online_orders",
+      "group": "website",
       "label": {
         "en": "Online ordering from the website",
         "km": "ការបញ្ជាទិញតាមអ៊ីនធឺណិតពីគេហទំព័រ"
@@ -284,6 +333,7 @@
     },
     {
       "key": "branch2",
+      "group": "stock",
       "label": {
         "en": "Warehouse and stock transfers",
         "km": "ឃ្លាំង និងការផ្ទេរស្តុករវាងហាង និងឃ្លាំង"
@@ -294,6 +344,7 @@
     },
     {
       "key": "ai",
+      "group": "website",
       "label": {
         "en": "Website AI assistant",
         "km": "ជំនួយការ AI លើគេហទំព័រ"
@@ -304,6 +355,7 @@
     },
     {
       "key": "gdrive",
+      "group": "safety",
       "label": {
         "en": "Google Drive backup copy, without pictures",
         "km": "ចម្លងបម្រុងទុកទៅ Google Drive ដោយគ្មានរូបភាព"
@@ -314,6 +366,7 @@
     },
     {
       "key": "reports_all",
+      "group": "money",
       "label": {
         "en": "All reports, with Excel export",
         "km": "របាយការណ៍ទាំងអស់ និងការនាំចេញជា Excel"
@@ -324,6 +377,7 @@
     },
     {
       "key": "import_history",
+      "group": "setup",
       "label": {
         "en": "Import of old sales history",
         "km": "នាំចូលប្រវត្តិការលក់ចាស់"
@@ -334,6 +388,7 @@
     },
     {
       "key": "branches_more",
+      "group": "stock",
       "label": {
         "en": "More than two branches",
         "km": "សាខាច្រើនជាងពីរ"
@@ -344,16 +399,21 @@
     },
     {
       "key": "own_brand",
+      "group": "website",
       "label": {
-        "en": "Your own name, icon and web address for the website and the app",
-        "km": "ឈ្មោះ រូបតំណាង និងអាសយដ្ឋានគេហទំព័រផ្ទាល់ខ្លួន សម្រាប់គេហទំព័រ និងកម្មវិធី"
+        "en": "Your own name, icon and address",
+        "km": "ឈ្មោះ រូបតំណាង និងអាសយដ្ឋានផ្ទាល់ខ្លួន"
       },
       "from": "ultra",
       "status": "planned",
-      "note": null
+      "note": {
+        "en": "Your own name, icon and web address for the website and the app.",
+        "km": "ឈ្មោះ រូបតំណាង និងអាសយដ្ឋានគេហទំព័រផ្ទាល់ខ្លួន សម្រាប់គេហទំព័រ និងកម្មវិធី"
+      }
     },
     {
       "key": "instalments",
+      "group": "selling",
       "label": {
         "en": "Instalment payments",
         "km": "ការបង់រំលស់"
@@ -364,6 +424,7 @@
     },
     {
       "key": "online_pay",
+      "group": "selling",
       "label": {
         "en": "Online payment",
         "km": "ការទូទាត់តាមអ៊ីនធឺណិត"
@@ -374,13 +435,17 @@
     },
     {
       "key": "migration_service",
+      "group": "setup",
       "label": {
-        "en": "Move of your old system's data, done for you",
-        "km": "យើងផ្ទេរទិន្នន័យពីប្រព័ន្ធចាស់ឱ្យអ្នក"
+        "en": "Old data moved for you",
+        "km": "ផ្ទេរទិន្នន័យចាស់ឱ្យអ្នក"
       },
       "from": "ultra",
       "status": "built",
-      "note": null
+      "note": {
+        "en": "Move of your old system's data, done for you.",
+        "km": "យើងផ្ទេរទិន្នន័យពីប្រព័ន្ធចាស់ឱ្យអ្នក"
+      }
     }
   ],
   "limits": [],

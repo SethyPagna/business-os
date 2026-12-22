@@ -111,17 +111,19 @@ const STRINGS = {
 
     p_h1: 'Plans and prices',
     p_lead: 'Each plan includes everything in the plans before it.',
-    p_every: 'In every plan',
-    p_compare: 'Compare plans',
+    p_compare: 'What you get',
     p_caption: 'Which features each plan includes',
     p_feature: 'Feature',
     leg_included: 'Included',
-    leg_partly: 'Partly: see note',
-    leg_coming: 'Coming: not yet',
+    leg_partly: 'Partly',
+    leg_coming: 'Coming',
+    leg_no: 'Not in this plan',
+    plan_see: 'See what is in it',
+    grp_one: '1 feature',
+    grp_n: '{n} features',
+    grp_of: '{n} of {m}',
     plan_line: 'Each plan includes the plans before it.',
     partly: 'Partly',
-    more_n: '+{n} more',
-    group_from: 'From {plan}',
 
     ask_price: 'Ask for price',
     per_month: 'per month',
@@ -242,17 +244,19 @@ const STRINGS = {
 
     p_h1: 'កញ្ចប់ និងតម្លៃ',
     p_lead: 'កញ្ចប់នីមួយៗ មានមុខងារទាំងអស់របស់កញ្ចប់មុនៗ។',
-    p_every: 'មានក្នុងគ្រប់កញ្ចប់',
-    p_compare: 'ប្រៀបធៀបកញ្ចប់',
+    p_compare: 'អ្វីដែលអ្នកទទួលបាន',
     p_caption: 'មុខងារដែលមានក្នុងកញ្ចប់នីមួយៗ',
     p_feature: 'មុខងារ',
     leg_included: 'មាន',
-    leg_partly: 'មួយផ្នែក៖ មើលចំណាំ',
-    leg_coming: 'នឹងមកដល់៖ មិនទាន់មាន',
+    leg_partly: 'មួយផ្នែក',
+    leg_coming: 'នឹងមកដល់',
+    leg_no: 'មិនមានក្នុងកញ្ចប់នេះ',
+    plan_see: 'មើលអ្វីដែលមាន',
+    grp_one: '1 មុខងារ',
+    grp_n: '{n} មុខងារ',
+    grp_of: '{n} ក្នុង {m}',
     plan_line: 'កញ្ចប់នីមួយៗ មានមុខងារទាំងអស់របស់កញ្ចប់មុនៗ។',
     partly: 'មួយផ្នែក',
-    more_n: '+{n} ទៀត',
-    group_from: 'ចាប់ពីកញ្ចប់ {plan}',
 
     ask_price: 'សូមសួរតម្លៃ',
     per_month: 'ក្នុងមួយខែ',
@@ -313,14 +317,16 @@ if (typeof document !== 'undefined') {
     moon: 'M20 14.5A8.5 8.5 0 019.5 4 8.5 8.5 0 1020 14.5z',
     sun: 'M12 8a4 4 0 100 8 4 4 0 000-8z M12 2v2 M12 20v2 M4.9 4.9l1.4 1.4 M17.7 17.7l1.4 1.4 M2 12h2 M20 12h2 M4.9 19.1l1.4-1.4 M17.7 6.3l1.4-1.4',
     menu: 'M4 7h16 M4 12h16 M4 17h16',
-    close: 'M6 6l12 12 M18 6L6 18'
+    close: 'M6 6l12 12 M18 6L6 18',
+    chat: 'M4 5h16v11H9l-5 4z',
+    sliders: 'M4 7h9 M17 7h3 M4 17h3 M11 17h9 M13 5v4 M7 15v4'
   }
-  const EVERY_ICON = { till: 'receipt', sales: 'sales', returns: 'returns', shifts: 'shifts', products: 'products', stock: 'stock', expenses: 'expenses', contacts: 'contacts', dashboard: 'dashboard', languages: 'globe', install: 'install', safety: 'shield' }
 
   let lang = 'en'
   let plansData = null
   let plansFailed = false
   let planOn = 'basic'
+  let planLit = null
 
   const KEEP = [['ប្រូ', 'ម៉ូ', 'សិន'], ['កុំ', 'ព្យូ', 'ទ័រ'], ['ថេ', 'ប្លេ', 'ត']]
   const breaks = (text) => KEEP.reduce((s, parts) => s.split(parts.join('')).join(parts.join('\u2060')), text.replace(/(និង|ឬ|សម្រាប់|ដែល)(?=[\u1780-\u17B3])/g, '$1\u200B'))
@@ -477,45 +483,18 @@ if (typeof document !== 'undefined') {
     return li
   }
 
-  const featureRows = (plan) => {
-    const own = visibleFeatures().filter((f) => f.from === plan.key)
-    return own.filter((f) => f.status !== 'planned').concat(own.filter((f) => f.status === 'planned'))
-  }
-
   const planCard = (plan) => {
     const li = el('li', 'card plan-card')
     li.setAttribute('data-plan', plan.key)
     li.appendChild(oneRow(el('h3', 'plan-name', plan.name)))
     li.appendChild(clamped('p', 'plan-sum clamp-3', pick(plan.summary)))
     li.appendChild(priceBlock(plan))
-    const own = featureRows(plan)
-    const first = plansData.plans[0].key === plan.key
-    const every = first ? plansData.every_plan : []
-    const rows = own.slice(0, 4)
-    const fill = every.slice(0, 4 - rows.length)
-    const list = el('ul', 'plan-rows')
-    rows.concat(fill).forEach((f) => {
-      const row = el('li', 'plan-row')
-      const status = f.status === 'planned' || f.status === 'partly' ? f.status : 'built'
-      const mark = el('span', 'plan-mark')
-      mark.appendChild(markFor(status))
-      mark.setAttribute('role', 'img')
-      mark.setAttribute('aria-label', statusWord(status))
-      row.appendChild(mark)
-      row.appendChild(clamped('span', 'plan-label clamp-2', pick(f.label)))
-      if (status !== 'built') row.appendChild(el('span', 'tag', statusWord(status)))
-      if (f.note) withNote(row, pick(f.label) + '. ' + pick(f.note))
-      list.appendChild(row)
-    })
-    const left = first ? every.length - fill.length : own.length - 4
-    const more = el('li', 'plan-row plan-more-row')
-    if (left > 0) {
-      const a = el('a', 'btn btn-quiet plan-more', t('more_n', { n: left }))
-      a.href = first ? '#every' : '#compare'
-      more.appendChild(a)
-    }
-    list.appendChild(more)
-    li.appendChild(list)
+    const a = el('a', 'btn btn-sec plan-see', t('plan_see'))
+    a.href = '#compare'
+    a.setAttribute('data-plan-see', plan.key)
+    a.setAttribute('aria-label', t('plan_see') + ': ' + plan.name)
+    a.addEventListener('click', () => { planOn = plan.key; planLit = plan.key; paintPlanOn() })
+    li.appendChild(a)
     return li
   }
 
@@ -531,9 +510,24 @@ if (typeof document !== 'undefined') {
     plansData.plans.forEach((plan) => host.appendChild(planTile(plan)))
   }
 
+  const planIndex = (key) => plansData.plans.findIndex((p) => p.key === key)
+
+  const groupRows = (group) => {
+    const every = plansData.every_plan.filter((f) => f.group === group.key).map((f) => ({ label: f.label, note: f.detail || null, from: plansData.plans[0].key, status: 'built' }))
+    const own = visibleFeatures().filter((f) => f.group === group.key).slice().sort((a, b) => planIndex(a.from) - planIndex(b.from))
+    return every.concat(own)
+  }
+
+  const cellStatus = (feature, planKey) => (planIndex(planKey) < planIndex(feature.from) ? 'no' : (feature.status === 'planned' || feature.status === 'partly' ? feature.status : 'built'))
+
+  const closedGroups = new Set()
+  const phoneOpen = new Set(['selling'])
+
   const paintPlanOn = () => {
-    document.querySelectorAll('#plan-cards > li').forEach((li) => li.toggleAttribute('data-on', li.getAttribute('data-plan') === planOn))
     document.querySelectorAll('#plan-switch > button').forEach((b) => b.setAttribute('aria-pressed', String(b.getAttribute('data-plan') === planOn)))
+    const table = document.getElementById('compare-table')
+    if (table) { if (planLit) table.setAttribute('data-lit', planLit); else table.removeAttribute('data-lit') }
+    renderPhoneGroups()
   }
 
   const renderPlanCards = () => {
@@ -542,30 +536,74 @@ if (typeof document !== 'undefined') {
     host.replaceChildren()
     plansData.plans.forEach((plan) => host.appendChild(planCard(plan)))
     const sw = document.getElementById('plan-switch')
+    if (!sw) return
     sw.replaceChildren()
     plansData.plans.forEach((plan) => {
       const b = el('button', 'opt', plan.name)
       b.type = 'button'
       b.setAttribute('data-plan', plan.key)
-      b.addEventListener('click', () => { planOn = plan.key; paintPlanOn() })
+      b.addEventListener('click', () => { planOn = plan.key; planLit = plan.key; paintPlanOn() })
       sw.appendChild(b)
     })
     paintPlanOn()
   }
 
-  const renderEvery = () => {
-    const host = document.getElementById('every-list')
-    if (!host) return
+  const groupCountWord = (n) => (n === 1 ? t('grp_one') : t('grp_n', { n }))
+
+  const phoneMark = (status) => {
+    if (status === 'no') return el('span', 'pg-no', '\u2013')
+    if (status === 'built') return tickCell()
+    return el('span', 'cell-tag', statusWord(status))
+  }
+
+  const renderPhoneGroups = () => {
+    const host = document.getElementById('plan-groups')
+    if (!host || !plansData) return
     host.replaceChildren()
-    plansData.every_plan.forEach((item) => {
-      const li = el('li', 'card every-tile')
-      const box = el('span', 'ico')
-      box.appendChild(icon(EVERY_ICON[item.key] || 'check'))
-      li.appendChild(box)
-      const text = clamped('span', 'tile-text clamp-1', pick(item.label))
-      if (item.detail) text.setAttribute('data-tip', pick(item.detail))
-      li.appendChild(text)
-      host.appendChild(li)
+    const plan = plansData.plans.find((p) => p.key === planOn) || plansData.plans[0]
+    plansData.groups.forEach((group) => {
+      const rows = groupRows(group)
+      const have = rows.filter((f) => cellStatus(f, plan.key) === 'built').length
+      const open = phoneOpen.has(group.key)
+      const box = el('div', 'pg')
+      const btn = el('button', 'pg-btn')
+      btn.type = 'button'
+      btn.id = 'pg-btn-' + group.key
+      btn.setAttribute('aria-expanded', String(open))
+      btn.setAttribute('aria-controls', 'pg-list-' + group.key)
+      const ico = el('span', 'ico')
+      ico.appendChild(icon(group.icon))
+      btn.appendChild(ico)
+      btn.appendChild(el('span', 'group-name', pick(group.label)))
+      btn.appendChild(el('span', 'group-count', t('grp_of', { n: have, m: rows.length })))
+      const chev = el('span', 'chev')
+      chev.appendChild(icon('chevD'))
+      btn.appendChild(chev)
+      btn.addEventListener('click', () => {
+        if (phoneOpen.has(group.key)) phoneOpen.delete(group.key); else phoneOpen.add(group.key)
+        renderPhoneGroups()
+        const again = document.getElementById('pg-btn-' + group.key)
+        if (again) again.focus()
+      })
+      box.appendChild(btn)
+      if (open) {
+        const list = el('ul', 'pg-list')
+        list.id = 'pg-list-' + group.key
+        list.setAttribute('aria-labelledby', btn.id)
+        rows.forEach((f) => {
+          const status = cellStatus(f, plan.key)
+          const row = el('li', 'pg-row')
+          const name = el('span', 'feature-name', pick(f.label))
+          if (f.note) withNote(name, pick(f.label) + '. ' + pick(f.note))
+          row.appendChild(name)
+          const mark = phoneMark(status)
+          row.appendChild(mark)
+          row.setAttribute('aria-label', pick(f.label) + ': ' + (status === 'no' ? t('not_included') : statusWord(status)) + (f.note && status !== 'built' ? '. ' + pick(f.note) : ''))
+          list.appendChild(row)
+        })
+        box.appendChild(list)
+      }
+      host.appendChild(box)
     })
   }
 
@@ -595,6 +633,7 @@ if (typeof document !== 'undefined') {
     head.appendChild(corner)
     plansData.plans.forEach((plan) => {
       const th = el('th', 'col-plan', plan.name)
+      th.setAttribute('data-plan', plan.key)
       th.scope = 'col'
       head.appendChild(th)
     })
@@ -619,33 +658,53 @@ if (typeof document !== 'undefined') {
       host.appendChild(tbody)
     }
 
-    const features = visibleFeatures()
-    plansData.plans.forEach((plan, start) => {
-      const group = features.filter((f) => f.from === plan.key)
-      if (!group.length) return
+    plansData.groups.forEach((group) => {
+      const rows = groupRows(group)
       const tbody = el('tbody')
-      const label = el('tr', 'group')
-      const gh = el('th', null, t('group_from', { plan: plan.name }))
+      tbody.setAttribute('data-group', group.key)
+      if (closedGroups.has(group.key)) tbody.setAttribute('data-closed', '')
+      const label = el('tr', 'group-row')
+      const gh = el('th')
       gh.scope = 'rowgroup'
       gh.colSpan = plansData.plans.length + 1
+      const btn = el('button', 'group-toggle')
+      btn.type = 'button'
+      btn.setAttribute('aria-expanded', String(!closedGroups.has(group.key)))
+      const ico = el('span', 'ico')
+      ico.appendChild(icon(group.icon))
+      btn.appendChild(ico)
+      btn.appendChild(el('span', 'group-name', pick(group.label)))
+      btn.appendChild(el('span', 'group-count', groupCountWord(rows.length)))
+      const chev = el('span', 'chev')
+      chev.appendChild(icon('chevD'))
+      btn.appendChild(chev)
+      btn.addEventListener('click', () => {
+        const closed = !closedGroups.has(group.key)
+        if (closed) closedGroups.add(group.key); else closedGroups.delete(group.key)
+        tbody.toggleAttribute('data-closed', closed)
+        btn.setAttribute('aria-expanded', String(!closed))
+      })
+      gh.appendChild(btn)
       label.appendChild(gh)
       tbody.appendChild(label)
-      group.forEach((feature) => {
+      rows.forEach((feature) => {
         const row = el('tr')
         row.appendChild(labelCell(pick(feature.label), feature.note ? pick(feature.note) : null))
-        plansData.plans.forEach((p, i) => {
+        plansData.plans.forEach((p) => {
+          const status = cellStatus(feature, p.key)
           const td = el('td', 'cell')
-          if (i < start) {
+          td.setAttribute('data-plan', p.key)
+          if (status === 'no') {
             td.textContent = '\u2013'
             td.setAttribute('aria-label', t('not_included'))
             td.classList.add('no')
-          } else if (feature.status === 'planned' || feature.status === 'partly') {
-            td.setAttribute('aria-label', statusWord(feature.status) + (feature.note ? '. ' + pick(feature.note) : ''))
+          } else if (status === 'planned' || status === 'partly') {
+            td.setAttribute('aria-label', statusWord(status) + (feature.note ? '. ' + pick(feature.note) : ''))
             const wrap = el('span', 'cell-wrap')
             const mark = el('span', 'cell-mark')
-            mark.appendChild(markFor(feature.status))
+            mark.appendChild(markFor(status))
             wrap.appendChild(mark)
-            wrap.appendChild(el('span', 'cell-tag', statusWord(feature.status)))
+            wrap.appendChild(el('span', 'cell-tag', statusWord(status)))
             td.appendChild(wrap)
             if (feature.note) td.setAttribute('data-tip', pick(feature.label) + '. ' + pick(feature.note))
           } else {
@@ -659,17 +718,19 @@ if (typeof document !== 'undefined') {
       })
       host.appendChild(tbody)
     })
+    paintPlanOn()
   }
 
   const renderPlannedNote = () => {
     const note = document.getElementById('planned-note')
     if (!note) return
     note.replaceChildren()
-    ;[['built', t('leg_included')], ['partly', t('leg_partly')], ['planned', t('leg_coming')]].forEach(([status, word]) => {
-      if (status !== 'built' && !plansData.features.some((f) => f.status === status && (status !== 'planned' || plansData.show_planned))) return
+    ;[['built', t('leg_included')], ['partly', t('leg_partly')], ['planned', t('leg_coming')], ['no', t('leg_no')]].forEach(([status, word]) => {
+      if (status !== 'built' && status !== 'no' && !plansData.features.some((f) => f.status === status && (status !== 'planned' || plansData.show_planned))) return
       const item = el('li', 'legend-item')
       const mark = el('span', 'legend-mark')
-      mark.appendChild(markFor(status))
+      if (status === 'no') mark.textContent = '\u2013'
+      else mark.appendChild(markFor(status))
       item.appendChild(mark)
       item.appendChild(document.createTextNode(word))
       note.appendChild(item)
@@ -1274,7 +1335,6 @@ if (typeof document !== 'undefined') {
     renderBar()
     renderPlanRow()
     renderPlanCards()
-    renderEvery()
     renderTable()
     renderPlannedNote()
     renderContact()

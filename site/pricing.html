@@ -68,23 +68,17 @@
   <section class="section alt tight-top" id="cards" data-guide="h_plans" aria-labelledby="h-cards">
     <div class="wrap rail-pad">
       <h2 id="h-cards" class="sr-only" data-i18n="h_plans">Plans</h2>
-      <div class="seg plan-switch" id="plan-switch" role="group" data-i18n-aria="h_plans" aria-label="Plans" data-equal data-one-row></div>
       <ul class="tile-grid plan-cards" id="plan-cards" data-equal></ul>
       <p data-plans-error class="muted"></p>
     </div>
   </section>
 
-  <section class="section reveal" id="every" data-guide="p_every" aria-labelledby="h-every">
+  <section class="section reveal" id="compare" data-guide="p_compare" aria-labelledby="h-compare">
     <div class="wrap rail-pad">
-      <h2 id="h-every" data-i18n="p_every" data-one-row>In every plan</h2>
-      <ul class="tile-grid every" id="every-list" data-equal></ul>
-    </div>
-  </section>
-
-  <section class="section alt reveal" id="compare" data-guide="p_compare" aria-labelledby="h-compare">
-    <div class="wrap rail-pad">
-      <h2 id="h-compare" data-i18n="p_compare" data-one-row>Compare plans</h2>
-      <ul class="legend" id="planned-note" hidden></ul>
+      <h2 id="h-compare" data-i18n="p_compare" data-one-row>What you get</h2>
+      <ul class="legend" id="planned-note" data-one-row hidden></ul>
+      <div class="seg plan-switch" id="plan-switch" role="group" data-i18n-aria="h_plans" aria-label="Plans" data-equal data-one-row></div>
+      <div class="pgroups" id="plan-groups"></div>
       <div class="table-scroll">
         <table class="cmp" id="compare-table"></table>
       </div>
