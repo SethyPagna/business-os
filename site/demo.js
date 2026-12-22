@@ -43,7 +43,7 @@
     screen: 'till',
     device: chosenDevice() || (window.matchMedia('(min-width: 1100px)').matches ? 'computer' : 'phone'),
     hints: false,
-    till: { cart: [], customer: null, discount: { type: 'usd', value: '' }, phoneTab: 'products', search: '', custQ: '', custShow: true, loyalty: true, pay: { method: 'cash', usd: null, khr: '' } },
+    till: { cart: [], customer: null, discount: { type: 'usd', value: '' }, phoneTab: 'products', search: '', custQ: '', custShow: true, loyalty: true, pays: [{ method: 'cash', usd: null, khr: '' }], chg: { usd: '', khr: '' } },
     receipt: { id: null, lang: 'en', show: Object.assign({}, DEFAULT_SHOW) },
     rsOpen: {},
     count: { tab: 'all', entries: {}, waiting: {}, q: '', pop: null },
@@ -120,21 +120,30 @@
   }
   const ringOff = () => { if (el.ring) el.ring.classList.remove('on') }
 
-  const toast = (key) => {
-    el.toast.textContent = T(key === 'demo' ? 'toast_demo' : key)
+  const toast = (key, prefix) => {
+    el.toast.textContent = (prefix ? prefix + ': ' : '') + T(key === 'demo' ? 'toast_demo' : key)
     el.toast.classList.add('on')
-    centerFrame()
     window.clearTimeout(toastTimer)
     toastTimer = window.setTimeout(() => el.toast.classList.remove('on'), 2200)
   }
 
-  const closeModal = () => {
+  let lastFocus = null
+  document.addEventListener('focusin', (e) => { if (el.screen && el.screen.contains(e.target) && !e.target.closest('.modal-back')) lastFocus = e.target })
+  const closeModal = (silent) => {
     const m = el.screen.querySelector('.modal-back')
     const wasReceipt = !!(m && m.classList.contains('rc-back'))
     if (m) m.remove()
-    if (opener && document.contains(opener)) opener.focus({ preventScroll: true })
+    if (m && !silent) {
+      const back = [opener, lastFocus].find((n) => n && n !== document.body && document.contains(n)) || el.screen.querySelector('.tile')
+      if (back) back.focus({ preventScroll: true })
+    }
     opener = null
-    if (wasReceipt && state.screen === 'receipts') go('till', { keepPlay: true })
+    if (wasReceipt && !silent && state.screen === 'receipts') {
+      go('till', { keepPlay: true }).then(() => {
+        const t = el.screen.querySelector('.tile')
+        if (t && (!document.activeElement || document.activeElement === document.body)) t.focus({ preventScroll: true })
+      })
+    }
   }
   const modal = (spec) => {
     closeModal()
@@ -256,17 +265,28 @@
     const sec = pp.getUTCHours() * 3600 + pp.getUTCMinutes() * 60 + pp.getUTCSeconds()
     const time = core.pad(Math.floor(sec / 3600)) + ':' + core.pad(Math.floor(sec % 3600 / 60)) + ':' + core.pad(sec % 60)
     const t = core.cartTotals(st.cart, st.discount, data.products)
+    const tn = core.tenderOf(st.pays, t.total)
+    const typed = st.chg.usd !== '' || st.chg.khr !== ''
+    const chg = tn.covers ? { usd: typed ? core.toCents(st.chg.usd) : tn.chg, khr: typed ? Number(st.chg.khr || 0) : tn.chgKhr } : { usd: 0, khr: 0 }
+    const methods = st.pays.map((p) => p.method).filter((m, i, a) => a.indexOf(m) === i)
     const sale = {
       id: 'new' + state.sales.length, ago: 0, ymd: day.today, time, receipt: uniqueReceipt(day.today, time),
-      cust: st.customer, lines: st.cart.map((l) => [l.pid, l.qty, core.lineOffCents(l, data.products)]), disc: t.off ? { type: st.discount.type, value: st.discount.value } : null,
-      method, status, gross: t.gross, off: t.off, total: t.total, own: true
+      cust: st.customer, lines: st.cart.map((l) => (l.price != null ? [l.pid, l.qty, core.lineOffCents(l, data.products), l.price] : [l.pid, l.qty, core.lineOffCents(l, data.products)])), disc: t.off ? { type: st.discount.type, value: st.discount.value, mem: st.discount.mem || 0 } : null,
+      method, methods, pay: { usd: tn.usd, khr: tn.khr }, chg, status, gross: t.gross, off: t.off, mem: t.mem, units: st.units || 0, total: t.total, own: true
     }
     state.sales.push(sale)
+    const cu = st.customer ? customerById(st.customer) : null
+    if (cu) {
+      const earned = st.loyalty && status !== 'notpaid' ? t.total / 100 * core.POINTS_PER_USD : 0
+      cu.points = Math.max(0, Math.round((cu.points - (st.units || 0) * 100 + earned) * 100) / 100)
+    }
+    st.units = 0
     st.cart = []
     st.discount = { type: 'usd', value: '' }
     st.customer = null
     st.custQ = ''
-    st.pay = { method: 'cash', usd: null, khr: '' }
+    st.pays = [{ method: 'cash', usd: null, khr: '' }]
+    st.chg = { usd: '', khr: '' }
     state.receipt.id = sale.receipt
     go('receipts', { keepPlay: true })
     settleStage()
@@ -276,15 +296,15 @@
     const st = state.till
     if (!st.cart.length) { toast('add_first'); return }
     const t = core.cartTotals(st.cart, st.discount, data.products)
-    const covers = core.tenderCovers(st.pay, t.total)
+    const covers = core.tenderOf(st.pays, t.total).covers
     const card = (act, label, desc, ok, why, run) => h('button', { type: 'button', class: 'rec-card', disabled: !ok, data: { act }, on: { click: run } },
       h('strong', null, label), h('small', null, ok ? desc : why))
     const box = h('div', { class: 'rec2' },
       h('div', { class: 'rec-head' }, h('strong', null, T('record_sale_as')), h('button', { type: 'button', class: 'link-grey', data: { act: 'record-cancel' }, on: { click: () => closeModal() } }, T('close'))),
       h('p', { class: 'rec-desc' }, T('status_choose')),
-      card('rec-completed', T('completed'), T('status_done_desc'), covers, T('status_short'), () => { closeModal(); finish('completed', st.pay.method) }),
-      card('rec-notpaid', T('not_paid'), T('status_unpaid_desc'), !covers, T('status_paid_resolved'), () => { closeModal(); finish('notpaid', st.pay.method) }),
-      card('rec-delivery', T('awaiting_delivery'), T('status_deliv_desc'), covers, T('status_short'), () => { closeModal(); finish('delivery', st.pay.method) }))
+      card('rec-completed', T('completed'), T('status_done_desc'), covers, T('status_short'), () => { closeModal(); finish('completed', st.pays[0].method) }),
+      card('rec-notpaid', T('not_paid'), T('status_unpaid_desc'), !covers, T('status_paid_resolved'), () => { closeModal(); finish('notpaid', st.pays[0].method) }),
+      card('rec-delivery', T('awaiting_delivery'), T('status_deliv_desc'), covers, T('status_short'), () => { closeModal(); finish('delivery', st.pays[0].method) }))
     modal({ raw: box, label: T('record_sale_as'), cls: 'rec-back', focus: box.querySelector('button.rec-card:not([disabled])') || box.querySelector('button') })
   }
 
@@ -308,7 +328,6 @@
         h('button', { type: 'button', class: 'avatar avatar-btn', 'aria-label': T('admin'), on: { click: () => toast('account_menu') } }, 'D'),
         h('span', { class: 'grow' }),
         h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('bell'), tabindex: '-1', on: { click: () => toast('demo') } }, ic('bell')),
-        h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('dark'), tabindex: '-1', on: { click: () => toast('demo') } }, ic('moon')),
         h('button', { type: 'button', class: 'ibtn flat globe', 'aria-label': T('language'), on: { click: other } }, ic('globe'), h('b', null, lang() === 'km' ? 'KM' : 'EN'))),
       h('ul', { class: 'side-list' }, NAV.map(([label, icon, area]) => h('li', null, h('button', { type: 'button', class: 'side-item', 'aria-current': area && area === hereItem(state.screen) ? 'page' : null, data: { go: area }, on: { click: () => { if (!area) toast('demo'); else if (area !== hereItem(state.screen)) { go(area); settleStage() } } } }, ic(icon), h('span', null, T(label)))))),
       h('button', { type: 'button', class: 'side-user', 'aria-label': T('admin'), on: { click: () => toast('account_menu') } }, h('span', { class: 'avatar sm' }, 'D'), h('span', { class: 'grow' }, h('strong', null, data.cashier), h('small', null, T('admin'))), ic('chevU')))
@@ -319,7 +338,6 @@
     h('strong', { class: 'ph-title' }, T(PHONE_TITLE[state.screen])),
     h('span', { class: 'grow' }),
     h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('bell'), tabindex: '-1', on: { click: () => toast('demo') } }, ic('bell')),
-    h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('dark'), tabindex: '-1', on: { click: () => toast('demo') } }, ic('moon')),
     h('button', { type: 'button', class: 'ibtn flat globe', 'aria-label': T('language'), on: { click: () => { const b = document.querySelector('.bar [data-lang-toggle]'); if (b) b.click() } } }, ic('globe'), h('b', null, lang() === 'km' ? 'KM' : 'EN')),
     h('button', { type: 'button', class: 'avatar sm avatar-btn', 'aria-label': T('admin'), on: { click: () => toast('account_menu') } }, 'D'))
 
@@ -378,7 +396,7 @@
   }
 
   const render = () => {
-    closeModal()
+    closeModal(true)
     el.holder.replaceChildren()
     const ctx = makeCtx()
     const app = h('div', { class: 'app ' + (ctx.phone ? 'app-phone' : 'app-desk'), lang: lang() })
@@ -493,7 +511,7 @@
       const rw = r.width / k
       const rh = r.height / k
       const mid = y0 + (rh - S) / 2
-      const spots = [[x0 - S - 2, mid], [x0, y0 - S - 2], [x0, y0 + rh + 2], [x0 + rw + 2, mid], [x0 + rw - S, y0 - S - 2], [x0 + rw - S, y0 + rh + 2], [x0 - S - 2, y0 - S - 2], [x0 + r.width + 2, y0 - S - 2], [x0 - S - 2, y0 + r.height + 2], [x0 - S / 2, y0 - S / 2], [x0 + r.width - S / 2, y0 - S / 2], [x0 + 4, mid], [x0 + r.width - S - 4, mid]]
+      const spots = [[x0 - S - 2, mid], [x0, y0 - S - 2], [x0, y0 + rh + 2], [x0 + rw + 2, mid], [x0 + rw - S, y0 - S - 2], [x0 + rw - S, y0 + rh + 2], [x0 - S - 2, y0 - S - 2], [x0 + rw + 2, y0 - S - 2], [x0 - S - 2, y0 + rh + 2], [x0 - S / 2, y0 - S / 2], [x0 + rw - S / 2, y0 - S / 2], [x0 + 4, mid], [x0 + rw - S - 4, mid]]
       const at = spots.find((p) => free(p[0], p[1]))
       if (!at) return
       boxes.push(at)
@@ -672,6 +690,8 @@
     el.headPill.setAttribute('title', T(tagKey))
     el.headPill.setAttribute('aria-label', T(tagKey))
     el.headPill.firstChild.textContent = T(tagKey)
+    el.pillRow.hidden = !(a.pro || a.loy)
+    el.pillRow.firstChild.textContent = T(tagKey)
     el.acts.replaceChildren(...a.acts.map((act) => h('button', { type: 'button', class: 'opt act' + (playingKey === a.id + '_' + act ? ' playing' : ''), data: { play: a.id + '_' + act }, on: { click: (e) => play(a.id, act, e.currentTarget) } }, ic('play'), h('span', { 'data-clamp': '' }, T('p_' + a.id + '_' + act)))))
     el.headLine.setAttribute('data-clamp', '')
     el.sideLine.setAttribute('data-clamp', '')
@@ -729,11 +749,13 @@
     el.headName = h('h3', { class: 'stage-name' })
     el.headLine = h('p', { class: 'stage-line' })
     el.headPill = h('span', { class: 'pill', hidden: true }, h('span', { class: 'long' }), h('span', { class: 'short' }, 'Pro'))
+    el.pillRow = h('p', { class: 'stage-pillrow', hidden: true }, h('span', { class: 'pill' }))
     el.sideLine = h('p', { class: 'stage-side-line' })
     el.acts = h('div', { class: 'stage-acts', role: 'group' })
     el.note = h('p', { class: 'stage-note' }, h('i', { 'aria-hidden': 'true' }), h('span', null, T('demo_tag')))
     el.stageBox = h('div', { class: 'stage', 'data-device': state.device },
       h('div', { class: 'stage-head' }, el.headIco, el.headName, el.headLine, el.headPill, h('div', { class: 'stage-tools' }, devices, el.hintBtn)),
+      el.pillRow,
       h('div', { class: 'stage-main' }, h('div', { class: 'stage-side' }, el.sideLine, el.acts), el.devWrap),
       el.note)
 

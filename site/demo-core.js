@@ -35,21 +35,40 @@
     return Math.max(0, Math.min(gross, raw))
   }
 
+  const unitOf = (l, products) => (l.price != null ? l.price : priceOf(products, l.pid))
+  const saleUnit = (l, products) => (l[3] != null ? l[3] : priceOf(products, l[0]))
+  const lineDiscBad = (unit, ld) => {
+    if (!ld || !ld.value) return false
+    const raw = Number(String(ld.value).replace(',', '.'))
+    if (!Number.isFinite(raw) || raw <= 0) return false
+    return ld.type === 'pct' ? raw > 100 : Math.round(raw * 100) > unit
+  }
   const lineOffCents = (l, products) => {
-    const base = l.qty * priceOf(products, l.pid)
-    return l.ld && l.ld.value ? discountCents(base, l.ld) : 0
+    if (!(l.ld && l.ld.value)) return 0
+    const unit = unitOf(l, products)
+    if (lineDiscBad(unit, l.ld)) return 0
+    return l.qty * Math.min(unit, discountCents(unit, l.ld))
   }
 
+  const offParts = (gross, disc) => {
+    const manual = Math.min(gross, discountCents(gross, disc))
+    const mem = Math.min(gross - manual, Math.max(0, (disc && disc.mem) || 0))
+    return { manual, mem }
+  }
+  const POINTS_PER_USD = 1
+
   const cartTotals = (lines, disc, products) => {
-    const gross = lines.reduce((s, l) => s + l.qty * priceOf(products, l.pid) - lineOffCents(l, products), 0)
-    const off = discountCents(gross, disc)
-    return { gross, off, total: gross - off, qty: lines.reduce((s, l) => s + l.qty, 0) }
+    const gross = lines.reduce((s, l) => s + l.qty * unitOf(l, products) - lineOffCents(l, products), 0)
+    const p = offParts(gross, disc)
+    const off = p.manual + p.mem
+    return { gross, off, mem: p.mem, total: gross - off, qty: lines.reduce((s, l) => s + l.qty, 0) }
   }
 
   const saleTotals = (sale, products) => {
-    const gross = sale.lines.reduce((s, l) => s + l[1] * priceOf(products, l[0]) - (l[2] || 0), 0)
-    const off = discountCents(gross, sale.disc)
-    return { gross, off, total: gross - off }
+    const gross = sale.lines.reduce((s, l) => s + l[1] * saleUnit(l, products) - (l[2] || 0), 0)
+    const p = offParts(gross, sale.disc)
+    const off = p.manual + p.mem
+    return { gross, off, mem: p.mem, total: gross - off }
   }
 
   const DAY_FROM = 8 * 3600
@@ -86,7 +105,7 @@
       const ymd = addDays(today, -s.ago)
       const time = moved ? place(s) : s.time + ':' + pad(7 + ((i * 11) % 50))
       const totals = saleTotals({ lines: s.lines, disc: s.disc }, data.products)
-      return Object.assign({}, s, { ymd, time, receipt: stamp(ymd, time), gross: totals.gross, off: totals.off, total: totals.total, own: false })
+      return Object.assign({}, s, { ymd, time, receipt: stamp(ymd, time), gross: totals.gross, off: totals.off, mem: totals.mem, total: totals.total, own: false })
     })
   }
 
@@ -95,6 +114,18 @@
     return usd + Math.round(Number(pay.khr || 0) * 100 / RATE)
   }
 
+  const tenderOf = (pays, total) => {
+    let usd = 0
+    let khr = 0
+    pays.forEach((p, i) => { usd += p.usd == null ? (i === 0 ? total : 0) : toCents(p.usd); khr += Number(p.khr || 0) })
+    const paid = usd + Math.round(khr * 100 / RATE)
+    const bad = pays.some((p) => p.method === 'cash' && !rielCashValid(p.khr))
+    const short = total - paid
+    const covers = !bad && (short <= 0 || (khr > 0 && short * RATE / 100 < 100))
+    const chg = covers && paid > total ? paid - total : 0
+    const chgKhr = Math.round(chg * RATE / 100)
+    return { usd, khr, paid, bad, short: Math.max(0, short), covers, chg, chgKhr, cashChgKhr: Math.floor(chgKhr / 100) * 100 }
+  }
   const rielCashValid = (khr) => khr === '' || khr == null || (/^\d+$/.test(String(khr)) && Number(khr) % 100 === 0)
   const exactRielTender = (total, isCash) => {
     const khr = Math.round(total * RATE / 100)
@@ -140,24 +171,30 @@
     const rows = sales.filter((s) => s.ago >= from && s.ago <= to)
       .sort((a, b) => (a.ago - b.ago) || (a.time < b.time ? 1 : -1))
     const sum = (f) => rows.reduce((t, s) => t + f(s), 0)
-    const totalSales = sum((s) => s.gross)
+    const itemOf = (s) => s.lines.reduce((t, l) => t + (l[2] || 0), 0)
+    const itemDisc = sum(itemOf)
+    const totalSales = sum((s) => s.gross) + itemDisc
     const store = sum((s) => s.off)
-    const net = totalSales - store
+    const net = totalSales - itemDisc - store
     const unpaid = sum((s) => (s.status === 'notpaid' ? s.total : 0))
     const methods = METHODS.map((m) => ({ key: m, count: rows.filter((s) => s.status !== 'notpaid' && s.method === m).length, cents: sum((s) => (s.status !== 'notpaid' && s.method === m ? s.total : 0)) }))
     methods.push({ key: 'notpaid', count: rows.filter((s) => s.status === 'notpaid').length, cents: unpaid })
     const cogs = costs ? sum((s) => s.lines.reduce((t, l) => t + l[1] * (costs[l[0]] || 0), 0)) : 0
     const single = from === to
+    const byMonth = to - from > 92
     const slots = []
-    if (single) for (let h = 8; h <= 20; h += 1) slots.push({ label: pad(h), cents: 0, hour: h })
+    const monthKey = (ymd) => ymd.y * 12 + ymd.m
+    if (byMonth) {
+      for (let k = monthKey(addDays(today, -to)); k <= monthKey(addDays(today, -from)); k += 1) slots.push({ label: pad(((k - 1) % 12) + 1), cents: 0, month: k })
+    } else if (single) for (let h = 8; h <= 20; h += 1) slots.push({ label: pad(h), cents: 0, hour: h })
     else for (let a = to; a >= from; a -= 1) slots.push({ label: String(addDays(today, -a).d), cents: 0, ago: a })
     rows.forEach((s) => {
-      const slot = single ? slots.find((x) => x.hour === Math.min(20, Math.max(8, hourOf(s.time)))) : slots.find((x) => x.ago === s.ago)
+      const slot = byMonth ? slots.find((x) => x.month === monthKey(s.ymd)) : single ? slots.find((x) => x.hour === Math.min(20, Math.max(8, hourOf(s.time)))) : slots.find((x) => x.ago === s.ago)
       if (slot) slot.cents += s.total
     })
     return {
       range, from, to, count: rows.length, rows,
-      totalSales, itemDisc: 0, storeDisc: store, memberDisc: 0, net, refunds: 0,
+      totalSales, itemDisc, storeDisc: store, memberDisc: 0, net, refunds: 0,
       revenue: net, collected: net - unpaid, unpaid, methods, series: slots,
       cogs, profit: net - cogs,
       fromDate: addDays(today, -to), toDate: addDays(today, -from)
@@ -178,7 +215,8 @@
   const pointsBreakdown = (points) => ({ earned: points, redeemed: 0, rewarded: 0, deducted: 0 })
   const pointsBalance = (p) => Math.max(0, Math.round((p.earned - p.deducted - p.redeemed + p.rewarded) * 100) / 100)
   const pts = (n) => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 })
-  const core = { lineOffCents, rielCashValid, exactRielTender, tenderCovers, payableAfterPct, pointsBreakdown, pointsBalance, pts, RATE, METHODS, RANGES, pad, group, usd, riel, toCents, cents, ymdOf, addDays, phnomPenh, fmtDate, stamp, priceOf, discountCents, discountTooBig, tenderCents, shopDay, cartTotals, saleTotals, buildSales, rangeOf, report, stockNow, receiptNo }
+  const khrToUsd = (khr) => { const n = Number(khr) || 0; return n ? (n / RATE).toFixed(4) : '' }
+  const core = { khrToUsd, lineDiscBad, unitOf, saleUnit, tenderOf, POINTS_PER_USD, lineOffCents, rielCashValid, exactRielTender, tenderCovers, payableAfterPct, pointsBreakdown, pointsBalance, pts, RATE, METHODS, RANGES, pad, group, usd, riel, toCents, cents, ymdOf, addDays, phnomPenh, fmtDate, stamp, priceOf, discountCents, discountTooBig, tenderCents, shopDay, cartTotals, saleTotals, buildSales, rangeOf, report, stockNow, receiptNo }
   if (typeof module !== 'undefined' && module.exports) module.exports = core
   else root.BOSCore = core
 })(typeof window !== 'undefined' ? window : globalThis)

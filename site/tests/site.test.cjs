@@ -811,6 +811,10 @@ check('privacy page: at most 150 words, no hedge words, a date, in both language
   check('demo frame: fixed layout width scaled to fit, panning below 0.6, shared count columns, discount boxes, print and save', frameProblems)
 }
 
+{
+  const run = require('node:child_process').spawnSync(process.execPath, [path.join(__dirname, 'demo-core.test.cjs'), path.join(SITE, 'demo-core.js')], { encoding: 'utf8' })
+  check('demo behaviour: discount limits, riel conversion, report item discounts, year buckets', run.status === 0 ? [] : (run.stdout || '').split('\n').filter((l) => l.startsWith('FAIL')))
+}
 if (failed) {
   console.log(failed + ' check group(s) failed')
   process.exit(1)

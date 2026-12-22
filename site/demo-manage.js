@@ -88,6 +88,12 @@
     const search = h('input', { class: 'inp', type: 'search', placeholder: T('search'), 'aria-label': T('search'), value: st.q, data: { act: 'csearch' }, on: { input: (e) => { st.q = e.target.value; paint() } } })
     const submit = h('button', { type: 'button', class: 'btn-send', data: { act: 'submit', hint: 'h_submit' }, on: { click: () => openReview() } }, ic('send'), ' ', T('submit'))
     const group = h('div', { class: 'cgroup' }, h('strong', null, T('c_group_never').toUpperCase()), ' ', h('span', { class: 'gn' }), h('span', { class: 'grow' }), ic('chevD'))
+    group.setAttribute('role', 'button')
+    group.setAttribute('tabindex', '0')
+    group.dataset.act = 'cgroup'
+    const toggleGroup = () => { st.collapsed = !st.collapsed; list.hidden = !!st.collapsed; group.setAttribute('aria-expanded', String(!st.collapsed)) }
+    group.addEventListener('click', toggleGroup)
+    group.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleGroup() } })
 
     const openReview = () => {
       const ids = Object.keys(st.entries)
@@ -128,11 +134,15 @@
       header, pager(ctx, data.products.length), group, list, empty, pager(ctx, data.products.length))
     if (header && 'ResizeObserver' in window) {
       const gutter = () => { header.style.paddingInlineEnd = (12 + list.offsetWidth - list.clientWidth) + 'px' }
-      new ResizeObserver(gutter).observe(list)
+      if (root.__cntRO) root.__cntRO.disconnect()
+      root.__cntRO = new ResizeObserver(gutter)
+      root.__cntRO.observe(list)
       window.setTimeout(gutter, 0)
     }
 
     const paint = () => {
+      list.hidden = !!st.collapsed
+      group.setAttribute('aria-expanded', String(!st.collapsed))
       const q = st.q.trim().toLowerCase()
       const nums = { all: data.products.length, not: 0, wait: 0 }
       data.products.forEach((p) => { const s = statusOf(p.id); if (s === 'not') nums.not += 1; if (s === 'wait') nums.wait += 1 })
@@ -335,28 +345,7 @@
       ctx.modal({ raw: detBox, label: c.name, cls: 'win-back', focus: null })
     }
 
-    const addDialog = () => {
-      const name = h('input', { class: 'inp', type: 'text', autocomplete: 'off', 'aria-label': T('name'), data: { act: 'add-name' } })
-      const phoneIn = h('input', { class: 'inp', type: 'text', inputmode: 'tel', autocomplete: 'off', 'aria-label': T('phone_number'), data: { act: 'add-phone' } })
-      const emailIn = h('input', { class: 'inp', type: 'text', readonly: true, 'aria-label': T('email'), on: { focus: demoTap } })
-      const memIn = h('input', { class: 'inp', type: 'text', readonly: true, placeholder: T('membership_auto'), 'aria-label': T('membership_number') })
-      const genIn = h('input', { class: 'inp', type: 'text', readonly: true, value: T('unspecified'), 'aria-label': T('gender'), on: { focus: demoTap } })
-      const conIn = h('input', { class: 'inp', type: 'text', readonly: true, 'aria-label': T('contact_options'), on: { focus: demoTap } })
-      const err = h('p', { class: 'err', hidden: true, role: 'alert' }, T('name_required'))
-      const lab = (k, el, star) => h('label', null, h('span', null, T(k) + (star ? ' *' : '')), el)
-      const body = h('div', { class: 'form' }, lab('name', name, true), lab('phone_number', phoneIn), lab('email', emailIn), lab('membership_number', memIn), lab('gender', genIn), lab('contact_options', conIn), err)
-      const save = () => {
-        const v = name.value.trim()
-        if (!v) { err.hidden = false; name.setAttribute('aria-invalid', 'true'); name.focus({ preventScroll: true }); return }
-        const c = ctx.addCustomer(v, phoneIn.value.trim())
-        c.fresh = true
-        st.q = ''
-        ctx.closeModal()
-        ctx.changed()
-      }
-      const foot = [h('button', { type: 'button', class: 'btn-blue grow', data: { act: 'add-save' }, on: { click: save } }, T('save')), h('button', { type: 'button', class: 'btn-line', data: { act: 'add-cancel' }, on: { click: () => ctx.closeModal() } }, T('cancel'))]
-      ctx.modal({ raw: win(T('add_customer'), body, foot), label: T('add_customer'), cls: 'win-back', focus: name })
-    }
+    const addDialog = () => window.BOSUI.customerDialog(ctx, null, (c) => { c.fresh = true; st.q = ''; ctx.changed() })
 
     const paintList = () => {
       const q = norm(st.q)
