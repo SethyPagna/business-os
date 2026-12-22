@@ -186,7 +186,7 @@ demoKeys.forEach((k) => {
   if (!s) demoProblems.push('demo string missing ' + k)
   else if (!nonEmpty(s.en) || !nonEmpty(s.km) || !nonEmpty(s.src)) demoProblems.push('demo string ' + k + ' needs en, km and src')
 })
-Object.keys(demoData.strings).forEach((k) => { if (!demoKeys.has(k) && !demoSrc.includes("'" + k + "'") && !/^rpt_|^rc_|^h_/.test(k)) demoProblems.push('demo string unused ' + k) })
+Object.keys(demoData.strings).forEach((k) => { if (!demoKeys.has(k) && !demoSrc.includes("'" + k + "'") && !/^rpt_|^rc_|^h_|^mon_(1[0-2]|[1-9])$/.test(k)) demoProblems.push('demo string unused ' + k) })
 if (areaIds.length !== 5) demoProblems.push('demo needs 5 areas, found ' + areaIds.length)
 if (!/id: 'count', icon: 'clip', pro: true/.test(demoSrc)) demoProblems.push('the stock count area must carry the From Pro tag')
 if (!/id: 'till', icon: 'pos', loy: true/.test(demoSrc) || !/id: 'customers', icon: 'users', loy: true/.test(demoSrc)) demoProblems.push('POS and Customers must carry the Loyalty: from Pro tag')
