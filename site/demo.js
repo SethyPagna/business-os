@@ -278,8 +278,7 @@
     state.sales.push(sale)
     const cu = st.customer ? customerById(st.customer) : null
     if (cu) {
-      const earned = st.loyalty && status !== 'notpaid' ? t.total / 100 * core.POINTS_PER_USD : 0
-      cu.points = Math.max(0, Math.round((cu.points - (st.units || 0) * 100 + earned) * 100) / 100)
+      cu.points = core.pointsAfterSale(cu.points, st.units || 0, t.total, st.loyalty && status !== 'notpaid')
     }
     st.units = 0
     st.cart = []
@@ -296,6 +295,7 @@
   const record = () => {
     const st = state.till
     if (!st.cart.length) { toast('add_first'); return }
+    if (st.cart.some((l) => l.qty > stockOf(l.pid))) { toast('not_enough_stock'); return }
     const t = core.cartTotals(st.cart, st.discount, data.products)
     const covers = core.tenderOf(st.pays, t.total).covers
     const card = (act, label, desc, ok, why, run) => h('button', { type: 'button', class: 'rec-card', disabled: !ok, data: { act }, on: { click: run } },
@@ -418,8 +418,14 @@
 
   const changed = () => {
     if (!current) return
+    const a = document.activeElement
+    const act = a && a !== document.body && a.dataset && el.screen.contains(a) ? a.dataset.act : null
     current.refresh()
     afterPaint()
+    if (act && (!document.activeElement || document.activeElement === document.body)) {
+      const n = el.screen.querySelector('[data-act="' + act + '"]') || (act.indexOf('order-close-') === 0 ? el.screen.querySelector('.order-chip[aria-pressed="true"]') : null)
+      if (n && !n.disabled) n.focus({ preventScroll: true })
+    }
   }
 
   const afterPaint = () => {

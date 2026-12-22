@@ -148,8 +148,15 @@
       document.removeEventListener('keydown', key, true)
     }
     const away = (e) => { if (!document.contains(wrap)) { close(); return } if (!wrap.contains(e.target)) close() }
-    const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); e.stopImmediatePropagation(); close(); trigger.focus({ preventScroll: true }) } }
-    const paint = () => { if (box) box.replaceChildren(...[].concat(build(close, paint))) }
+    const key = (e) => { if (!document.contains(wrap)) { close(); return } if (e.key === 'Escape') { e.stopPropagation(); e.stopImmediatePropagation(); close(); trigger.focus({ preventScroll: true }) } }
+    const paint = () => {
+      if (!box) return
+      const a = document.activeElement
+      const act = a && box.contains(a) && a.dataset ? a.dataset.act : null
+      box.replaceChildren(...[].concat(build(close, paint)))
+      const n = act ? box.querySelector('[data-act="' + act + '"]') : null
+      if (n) n.focus({ preventScroll: true })
+    }
     trigger.setAttribute('aria-haspopup', 'true')
     trigger.setAttribute('aria-expanded', 'false')
     trigger.addEventListener('click', () => {

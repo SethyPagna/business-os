@@ -52,7 +52,7 @@
 
   const offParts = (gross, disc) => {
     const manual = Math.min(gross, discountCents(gross, disc))
-    const mem = Math.min(gross - manual, Math.max(0, (disc && disc.mem) || 0))
+    const mem = Math.max(0, (disc && disc.mem) || 0)
     return { manual, mem }
   }
   const POINTS_PER_USD = 1
@@ -62,7 +62,7 @@
     const p = offParts(gross, disc)
     const off = p.manual + p.mem
     const fee = Math.max(0, (disc && disc.fee) || 0)
-    return { gross, off, mem: p.mem, fee, total: gross - off + fee, qty: lines.reduce((s, l) => s + l.qty, 0) }
+    return { gross, off, mem: p.mem, fee, total: Math.max(0, gross - off) + fee, qty: lines.reduce((s, l) => s + l.qty, 0) }
   }
 
   const saleTotals = (sale, products) => {
@@ -70,7 +70,7 @@
     const p = offParts(gross, sale.disc)
     const off = p.manual + p.mem
     const fee = Math.max(0, sale.fee || 0)
-    return { gross, off, mem: p.mem, fee, total: gross - off + fee }
+    return { gross, off, mem: p.mem, fee, total: Math.max(0, gross - off) + fee }
   }
 
   const DAY_FROM = 8 * 3600
@@ -145,7 +145,7 @@
     if (!disc || !disc.value) return false
     const raw = Number(String(disc.value).replace(',', '.'))
     if (!Number.isFinite(raw) || raw <= 0) return false
-    return disc.type === 'pct' ? raw > 100 : Math.round(raw * 100) > gross
+    return disc.type === 'pct' ? false : Math.round(raw * 100) > gross
   }
 
   const daysIn = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate()
@@ -167,20 +167,44 @@
 
   const hourOf = (time) => Number(time.slice(0, 2))
 
+  const methodsOf = (s) => (s.methods && s.methods.length ? s.methods : [s.method])
+  const paidOf = (s) => {
+    if (!s.pay) return s.status === 'notpaid' ? 0 : s.total
+    return Math.min(s.total, (s.pay.usd || 0) + Math.round(Number(s.pay.khr || 0) * 100 / RATE))
+  }
+  const saleMoney = (s) => {
+    const item = s.lines.reduce((t, l) => t + (l[2] || 0), 0)
+    const mem = Math.min(s.mem || 0, s.off)
+    const store = s.off - mem
+    const fee = s.fee || 0
+    const net = Math.max(0, s.gross - s.off)
+    return { item, mem, store, fee, net, floor: net - (s.gross - s.off), collected: s.status === 'notpaid' ? paidOf(s) : s.total }
+  }
+
   const report = (sales, range, today, costs) => {
     const maxAgo = sales.reduce((t, s) => Math.max(t, s.ago), 0)
     const [from, to] = rangeOf(range, today, maxAgo)
     const rows = sales.filter((s) => s.ago >= from && s.ago <= to)
       .sort((a, b) => (a.ago - b.ago) || (a.time < b.time ? 1 : -1))
     const sum = (f) => rows.reduce((t, s) => t + f(s), 0)
-    const itemOf = (s) => s.lines.reduce((t, l) => t + (l[2] || 0), 0)
-    const itemDisc = sum(itemOf)
+    const itemDisc = sum((s) => saleMoney(s).item)
     const totalSales = sum((s) => s.gross) + itemDisc
-    const store = sum((s) => s.off)
-    const net = totalSales - itemDisc - store
-    const unpaid = sum((s) => (s.status === 'notpaid' ? s.total : 0))
-    const methods = METHODS.map((m) => ({ key: m, count: rows.filter((s) => s.status !== 'notpaid' && s.method === m).length, cents: sum((s) => (s.status !== 'notpaid' && s.method === m ? s.total : 0)) }))
-    methods.push({ key: 'notpaid', count: rows.filter((s) => s.status === 'notpaid').length, cents: unpaid })
+    const store = sum((s) => saleMoney(s).store)
+    const memberDisc = sum((s) => saleMoney(s).mem)
+    const floor = sum((s) => saleMoney(s).floor)
+    const net = totalSales - itemDisc - store - memberDisc + floor
+    const unpaid = sum((s) => (s.status === 'notpaid' ? saleMoney(s).net : 0))
+    const collected = sum((s) => saleMoney(s).collected)
+    const keyOf = (s) => (s.status === 'notpaid' && paidOf(s) === 0 ? 'notpaid' : methodsOf(s).join('+'))
+    const methods = METHODS.map((m) => ({ key: m, parts: [m] }))
+    rows.forEach((s) => { const k = keyOf(s); if (!methods.some((m) => m.key === k)) methods.push({ key: k, parts: k.split('+') }) })
+    if (!methods.some((m) => m.key === 'notpaid')) methods.push({ key: 'notpaid', parts: [] })
+    methods.forEach((m) => {
+      const mine = rows.filter((s) => keyOf(s) === m.key)
+      m.count = mine.length
+      m.cents = mine.reduce((t, s) => t + saleMoney(s).net, 0)
+      m.collected = mine.reduce((t, s) => t + saleMoney(s).collected, 0)
+    })
     const cogs = costs ? sum((s) => s.lines.reduce((t, l) => t + l[1] * (costs[l[0]] || 0), 0)) : 0
     const single = from === to
     const byMonth = to - from > 92
@@ -192,13 +216,13 @@
     else for (let a = to; a >= from; a -= 1) slots.push({ label: String(addDays(today, -a).d), cents: 0, ago: a })
     rows.forEach((s) => {
       const slot = byMonth ? slots.find((x) => x.month === monthKey(s.ymd)) : single ? slots.find((x) => x.hour === Math.min(20, Math.max(8, hourOf(s.time)))) : slots.find((x) => x.ago === s.ago)
-      if (slot) slot.cents += s.total
+      if (slot) slot.cents += saleMoney(s).net
     })
     return {
       range, from, to, count: rows.length, rows,
-      totalSales, itemDisc, storeDisc: store, memberDisc: 0, net, refunds: 0,
-      revenue: net, collected: net - unpaid, unpaid, methods, series: slots,
-      cogs, profit: net - cogs,
+      totalSales, itemDisc, storeDisc: store, memberDisc, floor, net, refunds: 0,
+      revenue: net, collected, unpaid, methods, series: slots,
+      cogs, deliv: sum((s) => s.fee || 0), profit: net - cogs + sum((s) => s.fee || 0),
       fromDate: addDays(today, -to), toDate: addDays(today, -from)
     }
   }
@@ -217,8 +241,10 @@
   const pointsBreakdown = (points) => ({ earned: points, redeemed: 0, rewarded: 0, deducted: 0 })
   const pointsBalance = (p) => Math.max(0, Math.round((p.earned - p.deducted - p.redeemed + p.rewarded) * 100) / 100)
   const pts = (n) => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 })
+  const redeemUnits = (points, want) => Math.max(0, Math.min(Math.floor(Number(want) || 0), Math.floor(points / 100)))
+  const pointsAfterSale = (points, units, totalCents, earns) => Math.max(0, Math.round((points - units * 100 + (earns ? totalCents / 100 * POINTS_PER_USD : 0)) * 100) / 100)
   const khrToUsd = (khr) => { const n = Number(khr) || 0; return n ? (n / RATE).toFixed(4) : '' }
-  const core = { khrToUsd, lineDiscBad, unitOf, saleUnit, tenderOf, POINTS_PER_USD, lineOffCents, rielCashValid, exactRielTender, tenderCovers, payableAfterPct, pointsBreakdown, pointsBalance, pts, RATE, METHODS, RANGES, pad, group, usd, riel, toCents, cents, ymdOf, addDays, phnomPenh, fmtDate, stamp, priceOf, discountCents, discountTooBig, tenderCents, shopDay, cartTotals, saleTotals, buildSales, rangeOf, report, stockNow, receiptNo }
+  const core = { redeemUnits, pointsAfterSale, methodsOf, paidOf, saleMoney, khrToUsd, lineDiscBad, unitOf, saleUnit, tenderOf, POINTS_PER_USD, lineOffCents, rielCashValid, exactRielTender, tenderCovers, payableAfterPct, pointsBreakdown, pointsBalance, pts, RATE, METHODS, RANGES, pad, group, usd, riel, toCents, cents, ymdOf, addDays, phnomPenh, fmtDate, stamp, priceOf, discountCents, discountTooBig, tenderCents, shopDay, cartTotals, saleTotals, buildSales, rangeOf, report, stockNow, receiptNo }
   if (typeof module !== 'undefined' && module.exports) module.exports = core
   else root.BOSCore = core
 })(typeof window !== 'undefined' ? window : globalThis)

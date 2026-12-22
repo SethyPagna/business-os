@@ -90,7 +90,7 @@
   const sales = (ctx, host) => {
     const { T } = ctx
     const body = h('div', { class: 'slist' })
-    const methodOf = (s) => (s.status === 'notpaid' ? '\u2013' : T('m_' + s.method))
+    const methodOf = (s) => (s.status === 'notpaid' && core.paidOf(s) === 0 ? '\u2013' : core.methodsOf(s).map((m) => T('m_' + m)).join(' + '))
     const statusChip = (s) => h('span', { class: 'chip ' + (s.status === 'notpaid' ? 'warn' : 'ok') }, s.status === 'notpaid' ? T('not_paid') : s.status === 'delivery' ? T('awaiting_delivery') : T('completed'))
     const paint = () => {
       const rows = ctx.sales().filter((s) => s.ago === 0).sort((a, b) => (a.time < b.time ? 1 : -1))

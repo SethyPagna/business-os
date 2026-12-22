@@ -160,6 +160,7 @@
         const l = lineNow()
         if (!l) return
         const raw = (field === 'usd' ? usdIn : khrIn).value.trim().replace(',', '.')
+        if (!raw) { showPrice(); return }
         if (!/^(\d+\.?\d*|\.\d+)$/.test(raw)) { ctx.toast('money_precision_unavailable'); showPrice(); return }
         const cents = field === 'usd' ? Math.ceil(Number(raw) * 100 - 1e-9) : Math.ceil(Number(raw) * 100 / core.RATE - 1e-9)
         if (l.ld && l.ld.type === 'usd' && l.ld.value && core.toCents(l.ld.value) > cents) { ctx.toast('sale_discount_exceeds_price', p.name); showPrice(); return }
@@ -172,15 +173,19 @@
         if (!l) return
         const cur = l.ld || { type: 'usd', value: '' }
         const next = Object.assign({}, cur, patch)
-        if (patch.value !== undefined && next.type === 'pct' && Number(next.value) > 100) next.value = '100'
+        if (next.type === 'pct' && Number(next.value) > 100) next.value = '100'
+        if (core.lineDiscBad(unit(), next)) {
+          ctx.toast('sale_discount_exceeds_price', p.name)
+          ldIn.value = cur.value
+          return
+        }
         l.ld = next
-        if (core.lineDiscBad(unit(), next)) ctx.toast('sale_discount_exceeds_price', p.name)
         ctx.changed()
       }
       const ldClear = h('button', { type: 'button', class: 'link-grey', hidden: true, data: { act: 'ld-clear-' + pid }, on: { click: () => { const l = lineNow(); if (l) { l.ld = null; ctx.changed() } } } }, T('clear'))
       const ldSave = h('small', { class: 'line-save' })
       const ldErr = h('p', { class: 'err disc-err', role: 'alert', hidden: true }, T('sale_discount_exceeds_price'))
-      const ldBtn = (type, label) => h('button', { type: 'button', 'aria-pressed': 'false', data: { act: 'ld-' + type + '-' + pid }, on: { click: () => setLd({ type }) } }, label)
+      const ldBtn = (type, label) => h('button', { type: 'button', 'aria-pressed': 'false', data: { act: 'ld-' + type + '-' + pid }, on: { click: () => { const l = lineNow(); setLd({ type, value: l && l.ld && l.ld.type === type ? l.ld.value : '' }) } } }, label)
       const ldSeg = h('div', { class: 'seg2', role: 'group', 'aria-label': T('discount') }, ldBtn('pct', '%'), ldBtn('usd', '$'))
       const ldIn = h('input', { class: 'mb-in', type: 'text', inputmode: 'decimal', placeholder: '0.00', 'aria-label': T('discount') + ': ' + p.name, data: { act: 'ldisc-' + pid }, on: { blur: () => { const l = lineNow(); ldIn.value = l && l.ld ? l.ld.value : '' }, input: (e) => { const v = e.target.value.replace(',', '.').replace(/[^\d.]/g, ''); setLd({ value: v }) } } })
       const ldPre = h('i', null, '$')
@@ -262,7 +267,7 @@
       const c = st.customer ? ctx.customer(st.customer) : null
       custHead.replaceChildren(h('strong', null, T('customer')), ' ', c ? h('span', { class: 'cust-pick' }, c.name) : h('span', { class: 'opt-note' }, '(' + T('optional') + ')'), h('span', { class: 'grow' }), showBtn,
         ...(c ? [h('button', { type: 'button', class: 'ibtn flat sm', 'aria-label': T('edit_customer'), data: { act: 'cust-edit' }, on: { click: () => customerDialog(ctx, c, () => ctx.changed()) } }, ic('pencil'))] : []),
-        h('button', { type: 'button', class: 'link-blue', data: { act: 'cust-new' }, on: { click: () => customerDialog(ctx, null, (n) => { st.customer = n.id; st.custQ = ''; ctx.changed() }) } }, T('add_new')))
+        h('button', { type: 'button', class: 'link-blue', data: { act: 'cust-new' }, on: { click: () => customerDialog(ctx, null, (n) => { st.customer = n.id; st.custQ = ''; ctx.changed(); const e = document.querySelector('.stage [data-act="cust-edit"]'); if (e) e.focus({ preventScroll: true }) }) } }, T('add_new')))
       showBtn.textContent = st.custShow ? T('hide') : T('show')
       custForm.hidden = !st.custShow
       if (document.activeElement !== custIn) custIn.value = c ? c.name : st.custQ
@@ -293,10 +298,7 @@
       memBox.replaceChildren()
       if (!c) { st.units = 0; st.discount.mem = 0 }
       if (c) {
-        const gross = core.cartTotals(st.cart, { type: 'pct', value: '' }, data.products).gross
-        const room = gross - core.discountCents(gross, st.discount)
-        const cap = Math.min(Math.floor(c.points / 100), Math.ceil(room / 100))
-        st.units = Math.max(0, Math.min(st.units || 0, cap))
+        st.units = core.redeemUnits(c.points, st.units)
         st.discount.mem = st.units * 100
       }
       if (!c) {
@@ -315,17 +317,14 @@
       loySw.setAttribute('aria-checked', String(!!st.loyalty))
     }
 
-    const discInput = h('input', { class: 'mb-in', type: 'text', inputmode: 'decimal', placeholder: '0.00', 'aria-label': T('discount'), value: st.discount.value, data: { act: 'disc-input' }, on: { input: (e) => { clampPct(e.target); st.discount.src = 'usd'; st.discount.raw = e.target.value; ctx.changed() } } })
-    const clampPct = (inp) => {
-      if (st.discount.type === 'pct' && Number(inp.value.replace(',', '.')) > 100) inp.value = '100'
-      return inp.value
-    }
+    const discInput = h('input', { class: 'mb-in', type: 'text', inputmode: 'decimal', placeholder: '0.00', 'aria-label': T('discount'), value: st.discount.value, data: { act: 'disc-input' }, on: { input: (e) => { if (st.discount.type === 'pct') st.discount.pct = e.target.value; else { st.discount.src = 'usd'; st.discount.raw = e.target.value } ctx.changed() } } })
     const discPre = h('i', null)
     const discKhr = h('input', { class: 'mb-in', type: 'text', inputmode: 'numeric', placeholder: '0', 'aria-label': T('discount') + ' \u17DB', data: { act: 'disc-khr' }, on: { input: (e) => { e.target.value = e.target.value.replace(/\D/g, ''); st.discount.src = 'khr'; st.discount.raw = e.target.value; ctx.changed() } } })
     const rawUsd = () => {
       const d = st.discount
+      if (d.type === 'pct') return d.pct == null ? '' : d.pct
       if (d.src === 'khr') return core.khrToUsd(d.raw)
-      return d.raw == null ? d.value : d.raw
+      return d.raw == null ? '' : d.raw
     }
     const discKhrBox = h('label', { class: 'mbox' }, discKhr, h('i', { class: 'sfx' }, '\u17DB'))
     const discErr = h('p', { class: 'err disc-err', role: 'alert', hidden: true }, T('disc_too_big'))
@@ -342,11 +341,7 @@
       h('button', { type: 'button', 'aria-pressed': 'false', data: { act: 'disc-pct', hint: 'h_discount' }, on: { click: () => setDiscType('pct') } }, '%'),
       h('button', { type: 'button', 'aria-pressed': 'true', data: { act: 'disc-usd' }, on: { click: () => setDiscType('usd') } }, '$'))
     const setDiscType = (v) => {
-      const d = st.discount
-      const keep = d.src === 'khr' && v === 'pct' ? '' : rawUsd()
-      d.type = v
-      d.src = 'usd'
-      d.raw = keep
+      st.discount.type = v
       ctx.changed()
     }
     const discRow = h('div', { class: 'disc-row2' }, discSeg, h('label', { class: 'mbox grow' }, discPre, discInput), discKhrBox)
@@ -586,9 +581,11 @@
           const s = view.sel
           head.textContent = dayOf(s) + ' \u00B7 ' + s.code
           bodyEl.replaceChildren(
-            h('button', { type: 'button', class: 'btn-line', data: { act: 'shift-back' }, on: { click: () => { view.sel = null; paintShift() } } }, ic('chevL'), ' ', T('back')),
+            h('button', { type: 'button', class: 'btn-line', data: { act: 'shift-back' }, on: { click: () => { view.last = view.sel.code; view.sel = null; paintShift() } } }, ic('chevL'), ' ', T('back')),
             card(s, true),
             h('section', null, h('strong', null, T('shift_amendments')), h('p', { class: 'sh-none' }, T('shift_no_amendments'))))
+          const back = bodyEl.querySelector('[data-act="shift-back"]')
+          if (back && document.contains(bodyEl)) back.focus({ preventScroll: true })
           return
         }
         head.textContent = T('shift_history')
@@ -603,6 +600,11 @@
           list.replaceChildren(...(hits.length ? hits.map((s) => h('button', { type: 'button', class: 'sh-row', data: { act: 'shift-' + s.code }, on: { click: () => { view.sel = s; paintShift() } } }, card(s, false))) : [h('p', { class: 'sh-none' }, T('shift_history_empty'))]))
         }
         paintRows()
+        if (view.last) {
+          const row = bodyEl.querySelector('[data-act="shift-' + view.last + '"]')
+          view.last = null
+          if (row && document.contains(bodyEl)) row.focus({ preventScroll: true })
+        }
       }
       const box = win(ctx, T('shift_history'), bodyEl, null)
       paintShift()
@@ -668,7 +670,7 @@
       discPre.textContent = st.discount.type === 'usd' ? '$' : '%'
       discKhrBox.hidden = st.discount.type !== 'usd'
       discNote.hidden = st.discount.type !== 'pct'
-      if (document.activeElement !== discInput) discInput.value = st.discount.src === 'khr' ? (st.discount.value ? String(Math.round(Number(st.discount.value) * 100) / 100) : '') : rawNow
+      if (document.activeElement !== discInput) discInput.value = st.discount.type === 'usd' && st.discount.src === 'khr' ? (st.discount.value ? String(Math.round(Number(st.discount.value) * 100) / 100) : '') : rawNow
       if (document.activeElement !== discKhr) discKhr.value = st.discount.src === 'khr' ? (st.discount.raw || '') : (st.discount.type === 'usd' && st.discount.value ? String(Math.round(Number(st.discount.value) * core.RATE)) : '')
       const n = st.cart.reduce((s, l) => s + l.qty, 0)
       badge.textContent = String(n)
@@ -921,9 +923,9 @@
     cleanPrev = clean
     window.addEventListener('afterprint', clean)
     timer = window.setTimeout(clean, 20000)
-    try { window.print() } catch (e) { clean(); ctx.toast('print_unavailable'); return }
     document.addEventListener('pointerdown', clean, true)
     document.addEventListener('keydown', clean, true)
+    try { window.print() } catch (e) { clean(); ctx.toast('print_unavailable') }
   }
   const pdfReceipt = (ctx, stage, srcs) => {
     if (pdfPending) return

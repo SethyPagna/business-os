@@ -1618,6 +1618,7 @@
    "km": "មិនអាចលើសស្តុកបានទេ",
    "src": "own"
   },
+  "not_enough_stock": { "en": "Not enough stock", "km": "ស្តុកមិនគ្រប់", "src": "app:not_enough_stock" },
   "add_first": {
    "en": "Add a product first",
    "km": "ដាក់ផលិតផលជាមុនសិន",
@@ -1903,6 +1904,7 @@
    "km": "បញ្ចុះតម្លៃសមាជិក",
    "src": "app:rpt_membership_discounts"
   },
+  "rpt_net_sales_floor": { "en": "Discounts beyond receipt value", "km": "បញ្ចុះតម្លៃលើសតម្លៃវិក្កយបត្រ", "src": "app:rpt_net_sales_floor" },
   "rpt_net_sales": {
    "en": "Net sales",
    "km": "ការលក់សុទ្ធ",

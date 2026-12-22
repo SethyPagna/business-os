@@ -45,5 +45,63 @@ check('This Year is bucketed by month, not by day',
   year && Array.isArray(year.series) && year.series.length === 12 && year.series.reduce((t, s) => t + s.cents, 0) === 1104,
   year && year.series ? year.series.length + ' buckets' : String(year))
 
+const mixed = (() => {
+  const sp = core.saleTotals({ lines: [['b', 2, 100]], disc: { type: 'usd', value: '0.50', mem: 100 }, fee: 200 }, products)
+  return Object.assign({ ago: 0, ymd: core.addDays(ymd, 0), time: '10:00:00', status: 'completed', method: 'cash', methods: ['cash', 'card'], pay: { usd: sp.total, khr: 0 }, lines: [['b', 2, 100]], disc: { type: 'usd', value: '0.50', mem: 100 } }, sp, { fee: 200 })
+})()
+const part = (() => {
+  const sp = core.saleTotals({ lines: [['b', 1, 0]], disc: null, fee: 0 }, products)
+  return Object.assign({ ago: 0, ymd: core.addDays(ymd, 0), time: '11:00:00', status: 'notpaid', method: 'cash', methods: ['cash'], pay: { usd: 150, khr: 0 }, lines: [['b', 1, 0]], disc: null }, sp)
+})()
+const rec = safe(() => core.report([mixed, part], 'today', ymd, null))
+check('a sale with a line discount, cart discount, membership, delivery fee and two payments reconciles',
+  rec && rec.totalSales === 1104 && rec.itemDisc === 100 && rec.storeDisc === 50 && rec.memberDisc === 100
+  && rec.net === 486 + 368 && rec.revenue === 486 + 368, JSON.stringify(rec && [rec.totalSales, rec.itemDisc, rec.storeDisc, rec.memberDisc, rec.net, rec.revenue]))
+check('collected counts the delivery fee on a paid sale and only the deposit on a Not Paid sale',
+  rec && rec.collected === 686 + 150 && rec.unpaid === 368, JSON.stringify(rec && [rec.collected, rec.unpaid]))
+check('every payment method row adds up to revenue and to collected, and a split payment is one row',
+  rec && Array.isArray(rec.methods) && rec.methods.reduce((t, m) => t + m.cents, 0) === rec.revenue
+  && rec.methods.reduce((t, m) => t + m.collected, 0) === rec.collected
+  && rec.methods.some((m) => m.key === 'cash+card' && m.cents === 486 && m.collected === 686)
+  && rec.methods.some((m) => m.key === 'cash' && m.cents === 368 && m.collected === 150), JSON.stringify(rec && rec.methods))
+check('the chart adds up to revenue, which leaves the delivery fee out',
+  rec && rec.series.reduce((t, s) => t + s.cents, 0) === rec.revenue)
+check('the delivery fee the customer paid is a profit term, not revenue', rec && rec.deliv === 200 && rec.profit === rec.revenue + 200, JSON.stringify(rec && [rec.deliv, rec.profit]))
+const over = core.saleTotals({ lines: [['b', 1, 0]], disc: { type: 'usd', value: '', mem: 500 }, fee: 0 }, products)
+const overRep = safe(() => core.report([Object.assign({ ago: 0, ymd, time: '09:00:00', status: 'completed', method: 'cash', lines: [['b', 1, 0]], disc: null }, over)], 'today', ymd, null))
+check('a membership discount larger than the receipt is floored at zero and the floor is shown, so net sales still add up',
+  over.total === 0 && overRep && overRep.net === 0 && overRep.floor === 132 && overRep.totalSales - overRep.itemDisc - overRep.storeDisc - overRep.memberDisc + overRep.floor === overRep.net,
+  JSON.stringify(overRep && [overRep.net, overRep.floor]))
+
+const pay = (method, usd, khr) => ({ method, usd, khr: khr || '' })
+const t1 = safe(() => core.tenderOf([pay('cash', '4.00'), pay('card', '3.00')], 686))
+check('split payment: two methods add up and the change is the excess', t1.paid === 700 && t1.covers === true && t1.chg === 14, JSON.stringify(t1))
+const t2 = safe(() => core.tenderOf([pay('cash', '2.00')], 686))
+check('a payment below the total does not cover it and reports what is short', t2.covers === false && t2.short === 486, JSON.stringify(t2))
+const t3 = safe(() => core.tenderOf([pay('cash', '6.00', '4000')], 686))
+check('dollars plus riel are summed at the rate and the change comes back in whole 100 riel for cash', t3.paid === 700 && t3.chg === 14 && t3.chgKhr === 560 && t3.cashChgKhr === 500, JSON.stringify(t3))
+const t4 = safe(() => core.tenderOf([pay('cash', '', '150')], 686))
+check('cash riel must be a multiple of 100', t4.bad === true && t4.covers === false, JSON.stringify(t4))
+
+check('membership units are capped by the points balance only, not by the receipt',
+  safe(() => core.redeemUnits(950, 5)) === 5 && safe(() => core.redeemUnits(950, 99)) === 9 && safe(() => core.redeemUnits(50, 3)) === 0 && safe(() => core.redeemUnits(950, -2)) === 0)
+check('a redeemed unit spends 100 points and the sale earns one point per dollar, none when Not Paid',
+  safe(() => core.pointsAfterSale(950, 3, 368, true)) === 653.68 && safe(() => core.pointsAfterSale(950, 3, 368, false)) === 650)
+const memo = safe(() => core.cartTotals([line('b', 1)], { type: 'usd', value: '', mem: 500 }, products))
+check('units worth more than the receipt discount the full amount and the payable total stops at zero', memo.off === 500 && memo.mem === 500 && memo.total === 0, JSON.stringify(memo))
+
+const fee = safe(() => core.cartTotals([line('b', 1)], { type: 'usd', value: '', fee: 250 }, products))
+check('a customer-paid delivery fee is added to the total and is not part of the discount base', fee.fee === 250 && fee.total === 618 && fee.gross === 368 && fee.off === 0, JSON.stringify(fee))
+const fee2 = safe(() => core.saleTotals({ lines: [['b', 1, 0]], disc: { type: 'pct', value: '50' }, fee: 100 }, products))
+check('a saved sale keeps the fee on top of its discounted total', fee2.total === 184 + 100 && fee2.fee === 100, JSON.stringify(fee2))
+
+check('line price: a typed price replaces the list price, a saved price is read back, a missing one falls back',
+  core.unitOf({ pid: 'b', price: 300 }, products) === 300 && core.unitOf({ pid: 'b' }, products) === 368
+  && core.saleUnit(['b', 1, 0, 300], products) === 300 && core.saleUnit(['b', 1, 0], products) === 368)
+check('a percent line discount is taken from the typed price',
+  safe(() => core.lineOffCents({ pid: 'b', qty: 2, price: 300, ld: { type: 'pct', value: '10' } }, products)) === 60)
+const pctCap = safe(() => core.cartTotals([line('b', 1)], { type: 'pct', value: '150' }, products))
+check('a cart percent above 100 calculates as 100 and is not an error', pctCap.off === 368 && pctCap.total === 0 && core.discountTooBig(368, { type: 'pct', value: '150' }) === false, JSON.stringify(pctCap))
+
 if (failed) { console.log(failed + ' demo core check(s) failed'); process.exit(1) }
 console.log('demo core checks passed')
