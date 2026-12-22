@@ -109,6 +109,11 @@ if (/target|_blank/.test(marketBlock)) linkProblems.push('the Marketplace link o
   if (/<a[^>]*data-create|<form\b/.test(s)) linkProblems.push(name + ' Create shop is a button that opens the box, never a link or a form')
 })
 if (!/const initCreate/.test(siteJsText) || !/e\.key === 'Escape'/.test(siteJsText.slice(siteJsText.indexOf('const initCreate'), siteJsText.indexOf('const initDoes')))) linkProblems.push('the Create shop box closes on Escape')
+const indexHtml = read(path.join(SITE, 'index.html'))
+const heroBlock = indexHtml.slice(indexHtml.indexOf('<section class="hero'), indexHtml.indexOf('</section>', indexHtml.indexOf('<section class="hero')))
+const closingBlock = indexHtml.slice(indexHtml.indexOf('<section class="closing'), indexHtml.indexOf('</section>', indexHtml.indexOf('<section class="closing')))
+if (!/href="pricing\.html" data-i18n="hero_plans"/.test(heroBlock) || /data-create/.test(heroBlock)) linkProblems.push('the hero keeps See plans and has no Create shop until sign-up exists')
+if (!/data-create/.test(closingBlock) || !/href="pricing\.html" data-i18n="hero_cta"/.test(closingBlock)) linkProblems.push('the closing section holds See plans and Create shop side by side')
 const STR = require(path.join(SITE, 'site.js')).STRINGS
 ;['create_shop', 'cr_title', 'cr_line', 'cr_close', 'nav_market'].forEach((k) => { if (!nonEmpty(STR.en[k]) || !nonEmpty(STR.km[k])) linkProblems.push('string ' + k + ' in both languages') })
 if (STR.en.cr_title !== 'Create your shop' || STR.en.cr_line !== 'Online sign-up opens soon.') linkProblems.push('the Create shop box wording')

@@ -11,7 +11,9 @@
 // Needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in the environment. Neither value is ever printed.
 // The pure parts are exported so tests can run them without the network.
 
-import { pathToFileURL } from 'node:url'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 export const WORKER_NAME = 'flexos'
 export const SITE_MARKER = 'flexos-site'
@@ -45,8 +47,18 @@ export const FORWARD_EXPECTED = [
 export const REQUIRED_HEADERS = ['content-security-policy', 'x-robots-tag']
 
 export const TARGETS = {
-  site: { name: WORKER_NAME, marker: SITE_MARKER, accepted: [SITE_MARKER], expected: EXPECTED, refusal: REFUSAL, redirects: false },
-  forward: { name: FORWARD_WORKER_NAME, marker: FORWARD_MARKER, accepted: [FORWARD_MARKER, OLD_SITE_MARKER], expected: FORWARD_EXPECTED, refusal: FORWARD_REFUSAL, redirects: true }
+  site: { name: WORKER_NAME, marker: SITE_MARKER, accepted: [SITE_MARKER], expected: EXPECTED, refusal: REFUSAL, redirects: false, indexFile: '../../site/index.html' },
+  forward: { name: FORWARD_WORKER_NAME, marker: FORWARD_MARKER, accepted: [FORWARD_MARKER, OLD_SITE_MARKER], expected: FORWARD_EXPECTED, refusal: FORWARD_REFUSAL, redirects: true, indexFile: '../site-forward/index.html' }
+}
+export const SITE_FIRST = 'Deploy the site first: the FlexOS address does not serve the home page yet, so the old address has nowhere to forward to. Nothing was changed.'
+export const SUBDOMAIN_MISMATCH = 'The forwarding pages point to the workers.dev address of another account subdomain than this account has. Nothing was changed.'
+
+export function sha256(text) {
+  return createHash('sha256').update(Buffer.from(String(text), 'utf8')).digest('hex')
+}
+
+export function localIndexText(target = 'site') {
+  return readFileSync(fileURLToPath(new URL(targetOf(target).indexFile, import.meta.url)), 'utf8')
 }
 
 export class GuardError extends Error {}
@@ -154,10 +166,29 @@ async function getPublic(fetchImpl, url) {
   return { status: res.status, headers, text: await res.text() }
 }
 
-export async function runBefore(env, { fetch: fetchImpl = fetch, log = console.log, target = 'site' } = {}) {
+export async function runBefore(env, { fetch: fetchImpl = fetch, log = console.log, target = 'site', forwardHost = FORWARD_TARGET_HOST } = {}) {
   const t = targetOf(target)
   const api = makeApi(env, fetchImpl)
   const sub = subdomainFrom(await api('/workers/subdomain'))
+  if (t.redirects) {
+    // The forwarding pages name the FlexOS address in their own text. Before home is replaced, that address must be this account's,
+    // and it must already serve the site: otherwise every visitor of the old address would land on an error.
+    if (`${WORKER_NAME}.${sub}.workers.dev` !== forwardHost) {
+      log(SUBDOMAIN_MISMATCH)
+      return 1
+    }
+    let live = false
+    try {
+      const got = await getPublic(fetchImpl, siteUrl(sub, '/site-id.txt', 'site'))
+      live = markerMatches(got.status, got.text, 'site')
+    } catch (e) {
+      live = false
+    }
+    if (!live) {
+      log(SITE_FIRST)
+      return 1
+    }
+  }
   const exists = workerExists(await api(`/workers/scripts/${t.name}/settings`))
   let markerStatus = 0
   let markerBody = ''
@@ -175,22 +206,31 @@ export async function runBefore(env, { fetch: fetchImpl = fetch, log = console.l
   return verdict.ok ? 0 : 1
 }
 
-export async function runAfter(env, { fetch: fetchImpl = fetch, log = console.log, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now, waitMs = 180000, everyMs = 5000, settleTries = 12, target = 'site' } = {}) {
+export async function runAfter(env, { fetch: fetchImpl = fetch, log = console.log, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now, waitMs = 180000, everyMs = 5000, settleTries = 12, target = 'site', indexText = null } = {}) {
   const t = targetOf(target)
   const api = makeApi(env, fetchImpl)
   const sub = subdomainFrom(await api('/workers/subdomain'))
+  // The marker is a fixed word, so it also matches the previous deploy. What proves this commit is live is the checked-out index.html.
+  const wantHash = sha256(indexText === null ? localIndexText(target) : indexText)
   const started = now()
   let live = false
+  let markerSeen = false
   for (;;) {
     try {
       const got = await getPublic(fetchImpl, siteUrl(sub, '/site-id.txt', target))
-      if (got.status === 200 && got.text.trim() === t.marker) { live = true; break }
+      if (got.status === 200 && got.text.trim() === t.marker) {
+        markerSeen = true
+        const root = await getPublic(fetchImpl, siteUrl(sub, '/', target))
+        if (root.status === 200 && sha256(root.text) === wantHash) { live = true; break }
+      }
     } catch (e) { /* not reachable yet */ }
     if (now() - started >= waitMs) break
     await sleep(everyMs)
   }
   if (!live) {
-    log('FAIL the public address did not serve this site within ' + Math.round(waitMs / 1000) + ' seconds')
+    log(markerSeen
+      ? 'FAIL the public address serves this site, but not the index.html of this commit, within ' + Math.round(waitMs / 1000) + ' seconds'
+      : 'FAIL the public address did not serve this site within ' + Math.round(waitMs / 1000) + ' seconds')
     return 1
   }
   // A new deploy reaches Cloudflare's edge file by file: the marker can answer before the pages do

@@ -74,6 +74,8 @@ const goodSite = (over = {}) => ({
 })
 
 const FWD_HOST = 'flexos.' + SUB + '.workers.dev'
+const SITE_ROOT_TEXT = '<html>'
+const FWD_ROOT_TEXT = `<meta http-equiv="refresh" content="0; url=https://${FWD_HOST}/">`
 const forwardPage = (p) => reply(200, `<meta http-equiv="refresh" content="0; url=https://${FWD_HOST}${p}">`, p === '/' ? GOOD_HEADERS : {})
 const goodForward = (over = {}) => ({
   '/workers/subdomain': SUB_OK,
@@ -208,7 +210,13 @@ function headerProblems(text) {
 }
 
 async function main() {
-  const guard = await import(pathToFileURL(path.join(ROOT, 'ops', 'scripts', 'site-deploy-guard.mjs')).href)
+  const mod = await import(pathToFileURL(path.join(ROOT, 'ops', 'scripts', 'site-deploy-guard.mjs')).href)
+  // The fake public address serves a fixed index page, so the runs get that text to compare with, and the forward address of the fake account.
+  const guard = {
+    ...mod,
+    runBefore: (env, o = {}) => mod.runBefore(env, { forwardHost: FWD_HOST, ...o }),
+    runAfter: (env, o = {}) => mod.runAfter(env, { indexText: o.target === 'forward' ? FWD_ROOT_TEXT : SITE_ROOT_TEXT, ...o })
+  }
 
   await check('guard: the address is flexos.<subdomain>.workers.dev (home for the forwarding target) and only a plain subdomain is accepted', () => {
     assert.strictEqual(guard.siteUrl('abc-1', '/site-id.txt'), 'https://flexos.abc-1.workers.dev/site-id.txt')
@@ -260,23 +268,60 @@ async function main() {
     assert.ok(!seen.some((s) => /scripts\/home\//.test(s.url)), 'the site target never asks about the name home')
   })
 
+  // routes for a forward "before" run: the site marker answers on the flexos address, homeMarker on the old address
+  const fwdRoutes = (settings, homeMarker, siteMarker = reply(200, 'flexos-site\n')) => ({
+    '/workers/subdomain': SUB_OK,
+    '/workers/scripts/home/settings': settings,
+    '/site-id.txt': (u) => (u.startsWith('https://flexos.') ? siteMarker : homeMarker)
+  })
+
   await check('guard before: with target forward the name home is read; the old home page is replaced, an unrelated Worker is refused', async () => {
     const seen = []
     const out = logger()
-    const ok = await guard.runBefore(ENV, { target: 'forward', fetch: fakeFetch({ '/workers/subdomain': SUB_OK, '/workers/scripts/home/settings': EXISTS, '/site-id.txt': reply(200, 'business-os-home\n') }, seen), log: out.log })
+    const ok = await guard.runBefore(ENV, { target: 'forward', fetch: fakeFetch(fwdRoutes(EXISTS, reply(200, 'business-os-home\n')), seen), log: out.log })
     assert.strictEqual(ok, 0)
     assert.ok(seen.some((s) => s.url === 'https://home.' + SUB + '.workers.dev/site-id.txt'))
-    const again = await guard.runBefore(ENV, { target: 'forward', fetch: fakeFetch({ '/workers/subdomain': SUB_OK, '/workers/scripts/home/settings': EXISTS, '/site-id.txt': reply(200, 'flexos-forward\n') }), log: () => {} })
+    const again = await guard.runBefore(ENV, { target: 'forward', fetch: fakeFetch(fwdRoutes(EXISTS, reply(200, 'flexos-forward\n'))), log: () => {} })
     assert.strictEqual(again, 0)
     for (const marker of [reply(200, 'flexos-site'), reply(200, 'someone else'), reply(404, 'nf'), new Error('down')]) {
       const o = logger()
-      const code = await guard.runBefore(ENV, { target: 'forward', fetch: fakeFetch({ '/workers/subdomain': SUB_OK, '/workers/scripts/home/settings': EXISTS, '/site-id.txt': marker }), log: o.log })
+      const code = await guard.runBefore(ENV, { target: 'forward', fetch: fakeFetch(fwdRoutes(EXISTS, marker)), log: o.log })
       assert.strictEqual(code, 1)
       assert.deepStrictEqual(o.lines, ['A Worker named home already exists in this account and is neither the old home page nor the forwarding site. Nothing was changed.'])
     }
     const first = logger()
-    assert.strictEqual(await guard.runBefore(ENV, { target: 'forward', fetch: fakeFetch({ '/workers/subdomain': SUB_OK, '/workers/scripts/home/settings': MISSING }), log: first.log }), 0)
+    assert.strictEqual(await guard.runBefore(ENV, { target: 'forward', fetch: fakeFetch(fwdRoutes(MISSING, reply(404, 'nf'))), log: first.log }), 0)
     assert.deepStrictEqual(first.lines, ['first deploy'])
+  })
+
+  await check('guard before (forward): refused with "Deploy the site first" while the flexos address does not serve flexos-site; nothing about home is read', async () => {
+    for (const siteMarker of [reply(404, 'nf'), reply(200, 'something else'), reply(200, 'business-os-home\n'), reply(200, 'flexos-forward\n'), reply(500, 'x'), new Error('dns')]) {
+      const o = logger()
+      const seen = []
+      const code = await guard.runBefore(ENV, { target: 'forward', fetch: fakeFetch(fwdRoutes(EXISTS, reply(200, 'business-os-home\n'), siteMarker), seen), log: o.log })
+      assert.strictEqual(code, 1)
+      assert.deepStrictEqual(o.lines, [guard.SITE_FIRST])
+      assert.ok(/^Deploy the site first/.test(o.lines[0]))
+      assert.ok(!seen.some((s) => /scripts\/home\//.test(s.url)), 'the Worker home is not even looked at')
+    }
+    assert.strictEqual(await guard.runBefore(ENV, { target: 'site', fetch: fakeFetch({ '/workers/subdomain': SUB_OK, '/workers/scripts/flexos/settings': MISSING }), log: () => {} }), 0, 'the site target never asks for the forward precondition')
+  })
+
+  await check('guard before (forward): the account subdomain must match the address written in the forwarding pages, checked before home is read', async () => {
+    assert.strictEqual(mod.FORWARD_TARGET_HOST, 'flexos.khshop.workers.dev')
+    for (const [host, ok] of [[FWD_HOST, true], ['flexos.khshop.workers.dev', false], ['flexos.other.workers.dev', false]]) {
+      const o = logger()
+      const seen = []
+      const code = await mod.runBefore(ENV, { target: 'forward', forwardHost: host, fetch: fakeFetch(fwdRoutes(EXISTS, reply(200, 'business-os-home\n')), seen), log: o.log })
+      assert.strictEqual(code, ok ? 0 : 1, host)
+      if (!ok) {
+        assert.deepStrictEqual(o.lines, [guard.SUBDOMAIN_MISMATCH])
+        assert.ok(!seen.some((s) => /scripts\/home\//.test(s.url) || /site-id/.test(s.url)), 'refused before anything else is read')
+      }
+    }
+    // with no override the real constant is used: the fake account (example-sub) is not khshop
+    const real = await mod.runBefore(ENV, { target: 'forward', fetch: fakeFetch(fwdRoutes(EXISTS, reply(200, 'business-os-home\n'))), log: () => {} })
+    assert.strictEqual(real, 1)
   })
 
   await check('guard before: no Worker named flexos prints first deploy and exits 0', async () => {
@@ -380,7 +425,7 @@ async function main() {
     const late = { '.workers.dev/': () => { rootCalls += 1; return rootCalls < 3 ? reply(404, 'nf') : goodSite()['.workers.dev/'] } }
     const code = await guard.runAfter(ENV, { fetch: fakeFetch(goodSite(late)), log: out.log, sleep: async () => { asks += 1 } })
     assert.strictEqual(code, 0)
-    assert.strictEqual(rootCalls, 3)
+    assert.strictEqual(rootCalls, 4, 'two misses, the hash read that goes live, then the settle read')
     assert.ok(asks >= 2)
     assert.ok(!out.lines.some((l) => l.startsWith('FAIL')))
     let stuckCalls = 0
@@ -402,6 +447,33 @@ async function main() {
     })
     assert.strictEqual(code, 0)
     assert.ok(calls >= 4 && t <= 180000)
+  })
+
+  await check('guard after: the live index.html must be the one of the checked-out ref (hash), for both targets; an old deploy is waited out, never accepted', async () => {
+    for (const target of ['site', 'forward']) {
+      const good = target === 'site' ? goodSite : goodForward
+      const root = target === 'site' ? SITE_ROOT_TEXT : FWD_ROOT_TEXT
+      // the previous deploy still answers with the right marker but old files
+      let t = 0
+      const out = logger()
+      const stale = await guard.runAfter(ENV, { target, fetch: fakeFetch(good({ '.workers.dev/': reply(200, 'OLD INDEX', GOOD_HEADERS) })), log: out.log, sleep: async () => { t += 5000 }, now: () => t })
+      assert.strictEqual(stale, 1, target)
+      assert.ok(/not the index\.html of this commit/.test(out.lines.join('\n')), target)
+      // the new files arrive after a few asks
+      let asks = 0
+      let t2 = 0
+      const out2 = logger()
+      const late = { '.workers.dev/': () => { asks += 1; return asks < 4 ? reply(200, 'OLD INDEX', GOOD_HEADERS) : reply(200, root, GOOD_HEADERS) } }
+      const fresh = await guard.runAfter(ENV, { target, fetch: fakeFetch(good(late)), log: out2.log, sleep: async (ms) => { t2 += ms }, now: () => t2 })
+      assert.strictEqual(fresh, 0, target)
+      assert.ok(asks >= 4 && t2 <= 180000, target)
+      // a change of one character is a different hash
+      assert.notStrictEqual(mod.sha256(root), mod.sha256(root + ' '))
+      assert.strictEqual(mod.sha256('é'), mod.sha256(Buffer.from('é', 'utf8').toString('utf8')))
+    }
+    // by default the guard compares with the real file of the target
+    assert.strictEqual(mod.localIndexText('site'), fs.readFileSync(path.join(ROOT, 'site', 'index.html'), 'utf8'))
+    assert.strictEqual(mod.localIndexText('forward'), fs.readFileSync(path.join(ROOT, 'ops', 'site-forward', 'index.html'), 'utf8'))
   })
 
   await check('guard: a missing or unknown mode is refused by the command line', () => {

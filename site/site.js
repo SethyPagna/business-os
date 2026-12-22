@@ -54,6 +54,7 @@ const STRINGS = {
     nf_back: 'Back to the introduction',
 
     hero_cta: 'See plans',
+    hero_plans: 'See plans',
     hero_kicker: 'For shops in Cambodia',
     hero_h: 'Your whole shop on one screen.',
     hero_line: 'Sell at the counter, keep stock right and see the day\'s money. In Khmer and English, on a phone or a computer.',
@@ -189,6 +190,7 @@ const STRINGS = {
     nf_back: 'ត្រឡប់ទៅការណែនាំវិញ',
 
     hero_cta: 'មើលកញ្ចប់',
+    hero_plans: 'មើលកញ្ចប់',
     hero_kicker: 'សម្រាប់ហាងនៅកម្ពុជា',
     hero_h: 'ហាងទាំងមូលរបស់អ្នក នៅលើអេក្រង់តែមួយ។',
     hero_line: 'លក់នៅបញ្ជរ រក្សាស្តុកឱ្យត្រឹមត្រូវ ហើយមើលលុយប្រចាំថ្ងៃ។ មានភាសាខ្មែរ និងអង់គ្លេស លើទូរសព្ទ ឬកុំព្យូទ័រ។',
@@ -1205,7 +1207,7 @@ if (typeof document !== 'undefined') {
       e.preventDefault()
       items[next].focus()
     })
-    const wide = window.matchMedia('(min-width: 1200px)')
+    const wide = window.matchMedia('(min-width: 920px)')
     if (wide.addEventListener) wide.addEventListener('change', (e) => { if (e.matches) setMenu(false) })
     paintMenu()
   }
@@ -1241,7 +1243,7 @@ if (typeof document !== 'undefined') {
   const initSignin = () => {
     const s = signin()
     if (!s.box || !s.input) return
-    const narrow = window.matchMedia('(max-width: 1199px)')
+    const narrow = window.matchMedia('(max-width: 919px)')
     let from = null
     const place = (trigger) => {
       const slot = narrow.matches ? document.querySelector('.signin-slot') : null
@@ -1277,7 +1279,16 @@ if (typeof document !== 'undefined') {
       s.input.focus()
     })
     s.box.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(true) } })
-    document.addEventListener('pointerdown', (e) => { if (!s.box.hidden && !s.box.contains(e.target) && !s.triggers.some((b) => b.contains(e.target))) close(false) })
+    document.addEventListener('pointerdown', (e) => {
+      if (s.box.hidden || s.box.contains(e.target) || s.triggers.some((b) => b.contains(e.target))) return
+      const opener = from
+      close(false)
+      setTimeout(() => {
+        if (document.activeElement && document.activeElement !== document.body) return
+        const back = opener && opener.getClientRects().length ? opener : document.getElementById('menu-btn')
+        if (back) back.focus()
+      }, 0)
+    })
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !s.box.hidden) close(true) })
     if (narrow.addEventListener) narrow.addEventListener('change', () => { if (!s.box.hidden) close(false) })
   }
@@ -1309,7 +1320,15 @@ if (typeof document !== 'undefined') {
       if (e.key === 'Tab') { e.preventDefault(); close.focus() }
     })
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !box.hidden) hide(true) })
-    document.addEventListener('pointerdown', (e) => { if (!box.hidden && !box.contains(e.target) && !triggers.some((b) => b.contains(e.target))) hide(false) })
+    document.addEventListener('pointerdown', (e) => {
+      if (box.hidden || box.contains(e.target) || triggers.some((b) => b.contains(e.target))) return
+      hide(false)
+      setTimeout(() => {
+        if (document.activeElement && document.activeElement !== document.body) return
+        const back = from && from.getClientRects().length ? from : document.getElementById('menu-btn')
+        if (back) back.focus()
+      }, 0)
+    })
   }
 
   const initDoes = () => {
