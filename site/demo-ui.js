@@ -168,6 +168,19 @@
       let r = box.getBoundingClientRect()
       const k = box.offsetWidth ? r.width / box.offsetWidth : 1
       box.style.maxWidth = Math.max(120, Math.floor((sr.width - 8) / k)) + 'px'
+      box.style.maxHeight = ''
+      r = box.getBoundingClientRect()
+      box.style.top = ''
+      box.style.bottom = ''
+      let flip = box.classList.contains('above')
+      if (!flip && r.height > scr.bottom - r.top - 6 && scr.bottom - r.top - 6 < 160 && wrap.getBoundingClientRect().top - scr.top > scr.bottom - r.top) {
+        box.style.top = 'auto'
+        box.style.bottom = 'calc(100% + 4px)'
+        r = box.getBoundingClientRect()
+        flip = true
+      }
+      const room = flip ? r.bottom - scr.top - 6 : scr.bottom - r.top - 6
+      if (r.height > room) { box.style.maxHeight = Math.max(80, Math.floor(room / k)) + 'px'; box.style.overflowY = 'auto' }
       r = box.getBoundingClientRect()
       let dx = 0
       if (r.left < sr.left + 4) dx = sr.left + 4 - r.left
