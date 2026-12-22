@@ -96,10 +96,9 @@ const STRINGS = {
     s_facts_h: 'In numbers',
     s_tap: 'Tap a group to open it.',
     s_items: '{n} items',
-    s_not_lead: 'These are limits and open points. We list them so you can judge for yourself.',
-    s_not_h: 'What we do not claim',
-    s_based: 'Based on',
-    s_do: 'What the system does',
+    s_not_lead: 'Limits and open points, listed so you can judge.',
+    s_not_h: 'What is not claimed',
+    s_how: 'How',
     s_h1: 'Security',
 
     limits_h: 'Limits',
@@ -229,10 +228,9 @@ const STRINGS = {
     s_facts_h: 'ជាតួលេខ',
     s_tap: 'ចុចក្រុមមួយដើម្បីបើក។',
     s_items: '{n} ចំណុច',
-    s_not_lead: 'ទាំងនេះជាដែនកំណត់ និងចំណុចដែលនៅបើក។ យើងរាយបញ្ជីទុកឱ្យអ្នកវិនិច្ឆ័យដោយខ្លួនឯង។',
-    s_not_h: 'អ្វីដែលយើងមិនអះអាង',
-    s_based: 'ផ្អែកលើ',
-    s_do: 'អ្វីដែលប្រព័ន្ធធ្វើ',
+    s_not_lead: 'ដែនកំណត់ និងចំណុចនៅបើក ដែលរាយទុកឱ្យអ្នកវិនិច្ឆ័យ។',
+    s_not_h: 'អ្វីដែលមិនអះអាង',
+    s_how: 'របៀប',
     s_h1: 'សុវត្ថិភាព',
 
     limits_h: 'ដែនកំណត់',
@@ -762,11 +760,11 @@ if (typeof document !== 'undefined') {
   let securityFailed = false
 
   const SAFE_PICK = [
-    'Passwords are never stored as readable text',
-    'The app is served over an encrypted (HTTPS) connection',
-    'When an administrator rejects or removes a device',
-    'Each shop is set up as its own copy',
-    'An administrator can take a backup by hand at any time',
+    'Passwords are stored only as one-way codes',
+    'The app is served over encrypted HTTPS',
+    'Rejecting or removing a device',
+    'Each shop has its own copy',
+    'An administrator can take a backup by hand',
     'Repeated wrong passwords make sign-in wait'
   ]
   const SAFE_ICONS = ['key', 'globe', 'check', 'backup', 'install', 'shield']
@@ -791,7 +789,7 @@ if (typeof document !== 'undefined') {
   }
 
   const groupOpen = [true]
-  const narrowQuery = window.matchMedia('(max-width: 699px)')
+  const narrowQuery = window.matchMedia('(max-width: 899px)')
 
   const paintGroups = () => {
     const narrow = narrowQuery.matches
@@ -846,21 +844,16 @@ if (typeof document !== 'undefined') {
       card.id = 'group-card-' + gi
       toggle.setAttribute('aria-controls', card.id)
       toggle.addEventListener('click', () => { if (!narrowQuery.matches) return; groupOpen[gi] = !groupOpen[gi]; paintGroups() })
-      const head = el('div', 'claim-head')
-      head.setAttribute('aria-hidden', 'true')
-      head.appendChild(el('span', null, t('s_do')))
-      head.appendChild(el('span', null, t('s_based')))
-      card.appendChild(head)
       g.claims.forEach((c) => {
-        const row = el('div', 'claim')
-        const left = el('div', 'claim-do')
-        left.appendChild(el('span', 'claim-label', t('s_do')))
-        left.appendChild(document.createTextNode(pick(c.claim)))
-        const right = el('div', 'claim-based')
-        right.appendChild(el('span', 'claim-label', t('s_based')))
-        right.appendChild(document.createTextNode(pick(c.based_on)))
-        row.appendChild(left)
-        row.appendChild(right)
+        const row = el('details', 'claim')
+        const sum = el('summary')
+        sum.appendChild(el('span', 'claim-do', pick(c.claim)))
+        const tag = el('span', 'how-tag')
+        tag.appendChild(el('span', null, t('s_how')))
+        tag.appendChild(icon('chevD'))
+        sum.appendChild(tag)
+        row.appendChild(sum)
+        row.appendChild(el('p', 'how-text', pick(c.how)))
         card.appendChild(row)
       })
       block.appendChild(card)

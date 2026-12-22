@@ -457,12 +457,26 @@ else {
     Object.keys(g).forEach((k) => { if (!['title', 'claims'].includes(k)) secProblems.push('group ' + gi + ' field ' + k) })
     if (!bilingual(g.title)) secProblems.push('group ' + gi + ' title')
     g.claims.forEach((c, ci) => {
-      Object.keys(c).forEach((k) => { if (!['claim', 'based_on'].includes(k)) secProblems.push('claim ' + gi + '.' + ci + ' field ' + k) })
-      if (!bilingual(c.claim) || !bilingual(c.based_on)) secProblems.push('claim ' + gi + '.' + ci + ' needs claim and based_on in en and km')
+      Object.keys(c).forEach((k) => { if (!['claim', 'how'].includes(k)) secProblems.push('claim ' + gi + '.' + ci + ' field ' + k) })
+      if (!bilingual(c.claim) || !bilingual(c.how)) secProblems.push('claim ' + gi + '.' + ci + ' needs claim and how in en and km')
+      else {
+        const cw = c.claim.en.trim().split(/\s+/).length
+        const hw = c.how.en.trim().split(/\s+/).length
+        if (cw > 14) secProblems.push('claim ' + gi + '.' + ci + ' has ' + cw + ' words, the limit is 14')
+        if (hw > 30) secProblems.push('how ' + gi + '.' + ci + ' has ' + hw + ' words, the limit is 30')
+      }
     })
   })
   if (!Array.isArray(sec.not_claimed) || sec.not_claimed.length === 0) secProblems.push('what we do not claim is empty')
-  else sec.not_claimed.forEach((n, i) => { if (!bilingual(n)) secProblems.push('not claimed ' + i) })
+  else sec.not_claimed.forEach((n, i) => {
+    if (!bilingual(n)) secProblems.push('not claimed ' + i)
+    else if (n.en.trim().split(/\s+/).length > 10) secProblems.push('not claimed ' + i + ' has more than 10 words')
+  })
+  const wc = (s) => s.trim().split(/\s+/).length
+  const shownWords = wc(sec.intro.en) + sec.groups.reduce((n, g) => n + wc(g.title.en) + g.claims.reduce((m, c) => m + wc(c.claim.en), 0), 0) + sec.not_claimed.reduce((n, x) => n + wc(x.en), 0) + sec.facts.reduce((n, f) => n + wc(f.en) + 1, 0)
+  if (shownWords > 900) secProblems.push('the security page shows ' + shownWords + ' English words with every How closed; the limit is 900 (45% of 2,446 before, with room for headings)')
+  if (!/details/.test(siteJsText) || !/s_how/.test(siteJsText)) secProblems.push('each claim needs a How disclosure')
+  if (!/matchMedia\('\(max-width: 899px\)'\)/.test(siteJsText)) secProblems.push('the security groups tap-to-open breakpoint must be 900px')
   if (!Array.isArray(sec.facts)) secProblems.push('facts')
   else sec.facts.forEach((f, i) => {
     Object.keys(f).forEach((k) => { if (!['value', 'en', 'km'].includes(k)) secProblems.push('fact ' + i + ' field ' + k) })

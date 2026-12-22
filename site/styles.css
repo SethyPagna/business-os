@@ -385,7 +385,7 @@ html[lang="km"] .plan-card .plan-sum { min-height: calc(3 * 1.7em); }
 .group-toggle .ico { width: 28px; height: 28px; background: var(--surface); }
 .group-toggle .ico .svg { width: 16px; height: 16px; }
 .group-toggle .group-name { flex: 1; min-width: 0; }
-.group-toggle .group-count { color: var(--ink-2); font-weight: 600; }
+.group-toggle .group-count { display: inline; color: var(--ink-2); font-weight: 600; white-space: nowrap; }
 .group-toggle .chev { display: inline-grid; transition: transform 0.15s ease; }
 .group-toggle .chev .svg { width: 18px; height: 18px; }
 .group-toggle[aria-expanded="false"] .chev { transform: rotate(-90deg); }
@@ -399,7 +399,7 @@ html[lang="km"] .plan-card .plan-sum { min-height: calc(3 * 1.7em); }
 .pg-btn .ico { width: 32px; height: 32px; }
 .pg-btn .ico .svg { width: 18px; height: 18px; }
 .pg-btn .group-name { flex: 1; min-width: 0; }
-.pg-btn .group-count { color: var(--ink-2); font-size: var(--t-14); font-weight: 600; }
+.pg-btn .group-count { display: inline; color: var(--ink-2); font-size: var(--t-14); font-weight: 600; white-space: nowrap; }
 .pg-btn .chev { display: inline-grid; transition: transform 0.15s ease; }
 .pg-btn[aria-expanded="true"] .chev { transform: rotate(180deg); }
 .pg-list { display: grid; border-top: 1px solid var(--line); }
@@ -479,14 +479,16 @@ html[lang="km"] .plan-card .plan-sum { min-height: calc(3 * 1.7em); }
 .sec-head .lead { color: var(--ink-2); margin-top: var(--s-4); max-width: 46rem; }
 .nf-main { min-height: 50vh; }
 .nf-back { margin-top: var(--s-16); }
-.sec-group { margin-top: var(--s-16); }
+#sec-groups { display: block; }
+#sec-groups > .sec-group:last-child { margin-bottom: 0; }
+.sec-group { margin-top: 0; break-inside: avoid; margin-bottom: var(--s-16); }
 .sec-group h3 { margin-bottom: var(--s-8); }
 .group-btn { display: flex; align-items: center; gap: var(--s-8); width: 100%; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: default; }
 .group-count, .group-chev, .sec-tap { display: none; }
 .group-name { min-width: 0; }
-@media (max-width: 699px) {
+@media (max-width: 899px) {
   .sec-tap { display: block; margin: 0 0 var(--s-8); color: var(--ink-2); font-size: var(--t-14); }
-  .sec-group { margin-top: var(--s-8); }
+  .sec-group { margin-bottom: var(--s-8); }
   .sec-group h3 { margin-bottom: 0; }
   .group-btn { min-height: 44px; padding: 0 var(--s-12); border: 1px solid var(--line-2); border-radius: var(--r-control); background: var(--surface); cursor: pointer; }
   .group-btn[aria-expanded="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-ink); }
@@ -498,18 +500,25 @@ html[lang="km"] .plan-card .plan-sum { min-height: calc(3 * 1.7em); }
   .sec-group .claim-card { margin-top: var(--s-8); }
 }
 .claim-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); box-shadow: var(--shadow-card); }
-.claim-head, .claim { display: grid; gap: var(--s-4) var(--s-24); grid-template-columns: minmax(0, 1fr); align-items: start; }
-.claim-head { display: none; padding: var(--s-8) var(--s-16); font-weight: 700; color: var(--ink-2); border-bottom: 1px solid var(--line); }
-.claim { padding: var(--s-12) var(--s-16); border-top: 1px solid var(--line); }
-.claim-card > .claim:first-of-type { border-top: 0; }
-.claim-head + .claim { border-top: 0; }
-.claim-do { font-weight: 600; }
-.claim-based { color: var(--ink-2); }
-.claim-label { display: block; margin-bottom: var(--s-4); font-size: var(--t-12); font-weight: 700; color: var(--accent-ink); }
-.not-list { display: grid; gap: var(--s-8); }
-.not-list li { padding: var(--s-12) var(--s-16); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); }
+.claim { padding: 0 var(--s-16); border-top: 1px solid var(--line); }
+.claim-card > .claim:first-child { border-top: 0; }
+.claim summary { display: flex; align-items: center; justify-content: space-between; gap: var(--s-12); min-height: 48px; padding: var(--s-8) 0; cursor: pointer; list-style: none; }
+.claim summary::-webkit-details-marker { display: none; }
+.claim-do { min-width: 0; font-weight: 600; }
+.how-tag { display: inline-flex; flex: none; align-items: center; gap: var(--s-4); color: var(--accent-ink); font-size: var(--t-14); font-weight: 600; }
+.how-tag .svg { width: 16px; height: 16px; transition: transform 0.15s ease; }
+.claim[open] .how-tag .svg { transform: rotate(180deg); }
+.how-text { margin: 0 0 var(--s-8); padding: var(--s-8) var(--s-12); border-radius: var(--r-control); background: var(--surface-2); color: var(--ink-2); font-size: var(--t-14); }
+.sec-not .muted { margin-bottom: var(--s-12); }
+.not-list { display: grid; gap: 0; grid-template-columns: minmax(0, 1fr); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); overflow: hidden; }
+.not-list li { padding: var(--s-4) var(--s-12); border-top: 1px solid var(--line); font-size: var(--t-14); line-height: 1.35; }
+.not-list li:first-child { border-top: 0; }
 .num-strip { --cols: 1; }
 .fact-tile { display: flex; flex-direction: column; gap: var(--s-4); }
+@media (max-width: 699px) {
+  .fact-tile { flex-direction: row; align-items: center; gap: var(--s-12); padding: var(--s-8) var(--s-12); }
+  .fact-tile .num { flex: none; min-width: 72px; }
+}
 .num-strip .num { font-size: var(--t-28); font-weight: 700; line-height: 1.2; color: var(--accent); font-variant-numeric: tabular-nums; }
 .num-strip .num-text { color: var(--ink-2); }
 
@@ -523,9 +532,9 @@ html[lang="km"] .plan-card .plan-sum { min-height: calc(3 * 1.7em); }
 @media (min-width: 700px) {
   .safety { --cols: 2; }
   .shops-list { --cols: 2; }
-  .claim-head, .claim { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .claim-head { display: grid; }
-  .claim-label { display: none; }
+  .not-list { grid-template-columns: repeat(2, minmax(0, 1fr)); background: none; border: 0; border-radius: 0; gap: var(--s-8); overflow: visible; }
+  .not-list li { padding: var(--s-8) var(--s-12); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-control); }
+  .not-list li:first-child { border-top: 1px solid var(--line); }
   .about-card { grid-template-columns: 18rem 1fr; }
   .closing .wrap { grid-template-columns: 1fr auto; }
   .foot-cols { grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: var(--s-24); }
@@ -537,12 +546,15 @@ html[lang="km"] .plan-card .plan-sum { min-height: calc(3 * 1.7em); }
 }
 
 @media (min-width: 900px) {
+  #sec-groups { column-count: 2; column-gap: var(--s-16); }
+  .num-strip { --cols: 5; }
+  .num-strip .fact-tile, .num-strip[data-count="5"] .fact-tile:nth-child(n) { grid-column: auto; }
   .hero-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-24); }
   .hero .wrap { padding-top: var(--s-40); padding-bottom: var(--s-40); }
   .does-grid { --cols: 4; }
 }
 
-@media (min-width: 700px) and (max-width: 1099px) {
+@media (min-width: 700px) and (max-width: 899px) {
   .num-strip { --cols: 4; }
   .num-strip[data-count="5"] .fact-tile:nth-child(4) { grid-column: span 2; }
   .num-strip[data-count="5"] .fact-tile:nth-child(5) { grid-column: 2 / span 2; }
