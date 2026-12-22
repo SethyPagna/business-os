@@ -23,10 +23,15 @@
   const priceOf = (products, pid) => cents(products.find((p) => p.id === pid).price)
   const cents = (v) => Math.round(v * 100)
 
+  const payableAfterPct = (gross, pctValue) => {
+    const hundredths = Math.round(Math.min(Math.max(Number(String(pctValue).replace(',', '.')) || 0, 0), 100) * 100)
+    return Math.floor((gross * (10000 - hundredths) + 5000) / 10000)
+  }
+
   const discountCents = (gross, disc) => {
     if (!disc || !disc.value) return 0
     const v = toCents(disc.value)
-    const raw = disc.type === 'pct' ? Math.round(gross * Math.min(Number(String(disc.value).replace(',', '.')) || 0, 100) / 100) : v
+    const raw = disc.type === 'pct' ? gross - payableAfterPct(gross, disc.value) : v
     return Math.max(0, Math.min(gross, raw))
   }
 
@@ -83,6 +88,19 @@
   const tenderCents = (pay, total) => {
     const usd = pay.usd == null ? total : toCents(pay.usd)
     return usd + Math.round(Number(pay.khr || 0) * 100 / RATE)
+  }
+
+  const rielCashValid = (khr) => khr === '' || khr == null || (/^\d+$/.test(String(khr)) && Number(khr) % 100 === 0)
+  const exactRielTender = (total, isCash) => {
+    const khr = Math.round(total * RATE / 100)
+    if (!isCash) return khr
+    return Math.floor(khr / 100) * 100 || Math.ceil(khr / 100) * 100
+  }
+  const tenderCovers = (pay, total) => {
+    if (pay.method === 'cash' && !rielCashValid(pay.khr)) return false
+    const short = total - tenderCents(pay, total)
+    if (short <= 0) return true
+    return Number(pay.khr || 0) > 0 && short * RATE / 100 < 100
   }
 
   const discountTooBig =(gross, disc) => {
@@ -152,14 +170,10 @@
     return no
   }
 
-  const pointsBreakdown = (points) => {
-    const rewarded = points >= 10 ? 5 : 0
-    const redeemed = Math.floor(points / 4)
-    const deducted = points >= 20 ? 2 : 0
-    const earned = Math.round((points + redeemed + deducted - rewarded) * 100) / 100
-    return { earned, redeemed, rewarded, deducted }
-  }
-  const core = { pointsBreakdown, RATE, METHODS, RANGES, pad, group, usd, riel, toCents, cents, ymdOf, addDays, phnomPenh, fmtDate, stamp, priceOf, discountCents, discountTooBig, tenderCents, shopDay, cartTotals, saleTotals, buildSales, rangeOf, report, stockNow, receiptNo }
+  const pointsBreakdown = (points) => ({ earned: points, redeemed: 0, rewarded: 0, deducted: 0 })
+  const pointsBalance = (p) => Math.max(0, Math.round((p.earned - p.deducted - p.redeemed + p.rewarded) * 100) / 100)
+  const pts = (n) => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 })
+  const core = { rielCashValid, exactRielTender, tenderCovers, payableAfterPct, pointsBreakdown, pointsBalance, pts, RATE, METHODS, RANGES, pad, group, usd, riel, toCents, cents, ymdOf, addDays, phnomPenh, fmtDate, stamp, priceOf, discountCents, discountTooBig, tenderCents, shopDay, cartTotals, saleTotals, buildSales, rangeOf, report, stockNow, receiptNo }
   if (typeof module !== 'undefined' && module.exports) module.exports = core
   else root.BOSCore = core
 })(typeof window !== 'undefined' ? window : globalThis)

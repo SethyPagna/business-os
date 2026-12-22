@@ -187,7 +187,7 @@
     if (!st.applied) st.applied = st.range
     const select = h('select', { class: 'vsel', 'aria-label': T('reports'), data: { act: 'view-select' }, on: { change: (e) => { st.view = e.target.value; ctx.changed() } } },
       h('option', { value: 'overview' }, T('rpt_overview')), h('option', { value: 'receipts' }, T('rpt_sales_list')), h('option', { value: 'methods' }, T('rpt_payments')))
-    const mChip = h('button', { type: 'button', class: 'vchip', data: { act: 'view-methods' }, on: { click: () => { st.view = st.view === 'methods' ? 'overview' : 'methods'; ctx.changed() } } }, T('payment_methods'), ' ', h('span', { class: 'n' }))
+    const mChip = h('button', { type: 'button', class: 'vchip', data: { act: 'view-methods' }, on: { click: () => { st.view = st.view === 'methods' ? 'overview' : 'methods'; ctx.changed() } } }, T('rpt_payments'), ' ', h('span', { class: 'n' }))
     const vchips = h('div', { class: 'vchips', role: 'group', 'aria-label': T('reports') }, mChip,
       h('button', { type: 'button', class: 'vchip', on: { click: () => ctx.toast('demo') } }, T('by_reason'), ' ', h('span', { class: 'n' }, '0')),
       h('button', { type: 'button', class: 'vchip', on: { click: () => ctx.toast('demo') } }, T('expenses'), ' \u00B7 ', T('by_type'), ' ', h('span', { class: 'n' }, '0')))
@@ -310,22 +310,24 @@
         h('div', { class: 'ptiles' }, tile(T('purchases'), String(sales.length)), tile(T('collected_total'), core.usd(collected)), tile(T('store_discount'), core.usd(off)), tile(T('membership_discount'), core.usd(0))),
         sales.length ? h('table', { class: 'rt rt-wide cd-sales' },
           h('thead', null, h('tr', null, [['rpt_receipt', 0], ['rpt_date', 0], ['branch', 0], ['rpt_status', 0], ['c_total', 1]].map(([k, e]) => h('th', { scope: 'col', class: e ? 'end' : '' }, T(k))))),
-          h('tbody', null, sales.map((s) => h('tr', { data: { receipt: s.receipt }, class: s.own ? 'own' : '' }, h('td', { class: 'mono' }, s.receipt), h('td', null, core.fmtDate(s.ymd) + ' ' + s.time.slice(0, 5)), h('td', null, T('shop')), h('td', null, s.status === 'notpaid' ? T('not_paid') : T('completed')), h('td', { class: 'end' }, core.usd(s.total)))))) : h('p', { class: 'empty' }, T('no_purchases')))
-      ctx.modal({ raw: win(T('purchases') + ' \u2014 ' + c.name, body, h('button', { type: 'button', class: 'btn-line', data: { act: 'cd-close' }, on: { click: () => ctx.closeModal() } }, T('close'))), label: T('purchases'), cls: 'win-back', focus: null })
+          h('tbody', null, sales.map((s) => h('tr', { data: { receipt: s.receipt }, class: s.own ? 'own' : '' }, h('td', { class: 'mono' }, s.receipt), h('td', null, core.fmtDate(s.ymd) + ' ' + s.time.slice(0, 5)), h('td', null, T('shop')), h('td', null, h('span', { class: s.status === 'notpaid' ? 'st-pill warn' : 'st-pill ok' }, s.status === 'notpaid' ? T('not_paid') : T('completed'))), h('td', { class: 'end' }, core.usd(s.total)))))) : h('p', { class: 'empty' }, T('no_purchases')))
+      ctx.modal({ raw: win(T('purchases') + ' -- ' + c.name, body, null), label: T('purchases'), cls: 'win-back', focus: null })
     }
 
     const open = (id) => {
       const c = ctx.customer(id)
       const pb = core.pointsBreakdown(c.points)
       const field = (k, v, cls) => h('div', { class: 'sd-row' }, h('span', { class: 'sd-l' }, T(k)), h('span', { class: 'sd-v ' + (cls || '') }, v))
-      const body = h('div', { class: 'cdet' }, field('name', c.name), field('membership', c.member, 'mono blue'), field('loyalty', String(c.points), 'blue'), ...[['pts_earned', 'earned'], ['pts_redeemed', 'redeemed'], ['pts_reward', 'rewarded'], ['pts_deducted', 'deducted']].map(([k, f]) => field(k, String(pb[f]))), field('phone_number', c.phone), field('email', '-'), field('gender', T('unspecified')), field('contact_options', '-'), field('added', added(c)))
+      const body = h('div', { class: 'cdet' }, field('name', c.name), field('membership', c.member), field('loyalty', core.pts(core.pointsBalance(pb))), ...[['pts_earned', 'earned'], ['pts_redeemed', 'redeemed'], ['pts_reward', 'rewarded'], ['pts_deducted', 'deducted']].map(([k, f]) => field(k, core.pts(pb[f]))), field('phone', c.phone), field('email', '-'), field('gender', T('unspecified')), field('contact_options', '-'), field('notes', '-'), field('added', added(c)))
       const foot = [
-        h('button', { type: 'button', class: 'btn-blue', data: { act: 'cd-purchases' }, on: { click: () => purchases(c) } }, T('purchases')),
+        h('button', { type: 'button', class: 'btn-line', data: { act: 'cd-purchases' }, on: { click: () => purchases(c) } }, T('purchases')),
         h('button', { type: 'button', class: 'btn-line', on: { click: demoTap } }, T('records')),
         h('button', { type: 'button', class: 'btn-line', on: { click: demoTap } }, T('edit')),
         h('button', { type: 'button', class: 'btn-line danger', on: { click: demoTap } }, T('delete')),
-        h('button', { type: 'button', class: 'btn-line', data: { act: 'cd-close' }, on: { click: () => ctx.closeModal() } }, T('close'))]
-      ctx.modal({ raw: win(c.name, body, foot), label: c.name, cls: 'win-back', focus: null })
+        h('button', { type: 'button', class: 'btn-blue', data: { act: 'cd-close' }, on: { click: () => ctx.closeModal() } }, T('close'))]
+      const detBox = win(c.name, body, foot)
+      detBox.querySelector('.win-foot').classList.add('foot-row')
+      ctx.modal({ raw: detBox, label: c.name, cls: 'win-back', focus: null })
     }
 
     const addDialog = () => {
@@ -358,7 +360,7 @@
       list.replaceChildren()
       if (!rows.length) { list.append(h('p', { class: 'empty' }, T('no_match'))); return }
       if (phone) {
-        list.append(h('ul', { class: 'cu-cards' }, rows.map((c) => h('li', null, h('button', { type: 'button', data: { act: 'cu-' + c.id }, on: { click: () => open(c.id) } }, h('span', { class: 'av' }, c.name.charAt(0).toUpperCase()), h('span', { class: 'cu-main' }, h('strong', null, c.name), h('small', { class: 'blue mono' }, c.member + ' \u00B7 ' + c.points + ' pts'), h('small', null, c.phone)))))))
+        list.append(h('ul', { class: 'cu-cards' }, rows.map((c) => h('li', null, h('button', { type: 'button', data: { act: 'cu-' + c.id }, on: { click: () => open(c.id) } }, h('span', { class: 'av' }, c.name.charAt(0).toUpperCase()), h('span', { class: 'cu-main' }, h('strong', null, c.name), h('small', { class: 'blue mono' }, c.member + ' \u00B7 ' + core.pts(c.points) + ' pts'), h('small', null, c.phone)))))))
         return
       }
       const year = core.ymdOf(new Date(Date.UTC(ctx.today.y, ctx.today.m - 1, ctx.today.d))).y
@@ -368,7 +370,7 @@
           h('tr', { class: 'cu-year' }, h('td', { colspan: '8' }, h('strong', null, String(year)), ' ', h('span', { class: 'gn' }, String(rows.length)), h('button', { type: 'button', class: 'link-grey fold', 'aria-expanded': String(!st.fold), data: { act: 'cu-fold' }, on: { click: () => { st.fold = !st.fold; paintList() } } }, ic(st.fold ? 'chevR' : 'chevD'), ' ', T('collapse')))),
           st.fold ? null : rows.map((c, i) => h('tr', { data: { cust: c.id } },
             h('td', null, h('button', { type: 'button', class: 'rowbtn', data: { act: 'cu-' + c.id, hint: i === 0 ? 'h_crow' : null }, on: { click: () => open(c.id) } }, c.name)),
-            h('td', { class: 'mono blue' }, c.member), h('td', { class: 'blue' }, String(c.points)), h('td', null, c.phone), h('td', null, '-'), h('td', null, T('unspecified')), h('td', null, added(c)),
+            h('td', { class: 'mono blue' }, c.member), h('td', { class: 'blue' }, core.pts(c.points)), h('td', null, c.phone), h('td', null, '-'), h('td', null, T('unspecified')), h('td', null, added(c)),
             h('td', null, h('button', { type: 'button', class: 'ibtn dots', 'aria-label': T('options') + ': ' + c.name, on: { click: demoTap } }, ic('dots'))))))))
     }
 
