@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>FlexOS Plans</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body data-page="signin">
+<header><strong>FlexOS Plans</strong><button type="button" id="lang">ខ្មែរ</button></header>
+<main>
+<h1 data-t="signin_title">Sign in</h1>
+<form id="signin" method="post">
+<label><span data-t="username">User name</span><input name="username" autocomplete="username" autocapitalize="none" required maxlength="64"></label>
+<label><span data-t="password">Password</span><input name="password" type="password" autocomplete="current-password" required maxlength="200"></label>
+<label id="code-field"><span data-t="code">Six-digit code</span><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required></label>
+<label id="recovery-field" hidden><span data-t="recovery">Recovery code</span><input name="recoveryCode" autocomplete="off" autocapitalize="characters" maxlength="40"></label>
+<button type="submit" data-t="signin_title">Sign in</button>
+<button type="button" id="use-recovery" class="link" data-t="use_recovery">Use a recovery code</button>
+<p id="message" role="alert"></p>
+</form>
+</main>
+</body>
+</html>

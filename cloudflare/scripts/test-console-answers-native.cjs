@@ -1,0 +1,144 @@
+// Every console answer: the security headers, no exception text, pages with no inline or
+// third-party code, an audit log nothing removes, both languages complete, and the processor
+// time of a sign-in. Run: node scripts/test-console-answers-native.cjs
+'use strict'
+const assert = require('node:assert/strict')
+const nodeCrypto = require('node:crypto')
+const fs = require('node:fs')
+const path = require('node:path')
+const { createConsole, suite, ROOT } = require('../console/test/harness.cjs')
+
+const { check, mutant, run } = suite()
+const INDEX = 'console/src/index.ts'
+const read = (...parts) => fs.readFileSync(path.join(ROOT, 'console', ...parts), 'utf8')
+
+async function headersEverywhere(options) {
+  const t = createConsole(options)
+  const b = t.browser()
+  const seen = [await b.get('/setup')]
+  await t.setup()
+  seen.push(await t.signIn(b))
+  for (const url of ['/', '/signin', '/home', '/setup', '/app.js', '/app.css', '/console-id.txt', '/api/me', '/no-such-page']) seen.push(await b.get(url))
+  seen.push(await b.post('/api/signin', {}), await b.post('/api/signin', {}, { headers: { Origin: 'https://evil.example' } }))
+  seen.push(await b.request('POST', '/api/signin', { body: '{' }), await b.request('DELETE', '/api/me'))
+  seen.push(await t.browser().get('/api/me'))
+  t.log.failOn = /FROM owner_account/
+  seen.push(await b.get('/api/me'))
+  t.env.CONSOLE_LIMITER = { limit: async () => ({ success: false }) }
+  seen.push(await b.get('/api/me'))
+  for (const res of seen) {
+    const csp = res.headers.get('content-security-policy') || ''
+    assert.ok(csp.includes("default-src 'none'") && csp.includes("script-src 'self'") && csp.includes("style-src 'self'"), `csp on ${res.status}`)
+    assert.ok(csp.includes("frame-ancestors 'none'") && !csp.includes('unsafe') && !csp.includes('http'))
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff')
+    assert.equal(res.headers.get('referrer-policy'), 'same-origin')
+    assert.equal(res.headers.get('cache-control'), 'no-store')
+    assert.equal(res.headers.get('x-robots-tag'), 'noindex')
+    assert.ok(res.headers.get('permissions-policy').includes('camera=()'))
+    assert.ok(/max-age=\d{7,}/.test(res.headers.get('strict-transport-security')))
+    assert.equal(res.headers.get('access-control-allow-origin'), null)
+  }
+  assert.deepEqual([...new Set(seen.map((r) => r.status))].sort(), [200, 302, 400, 401, 403, 404, 429, 500])
+}
+check('every answer carries the security headers', headersEverywhere)
+mutant('no-store is dropped', { file: INDEX, find: "'Cache-Control': 'no-store',", replace: '' }, headersEverywhere)
+mutant('headers are skipped on refusals', { file: INDEX, find: '  for (const [name, value] of Object.entries(SECURITY_HEADERS))', replace: '  if (response.status === 200) for (const [name, value] of Object.entries(SECURITY_HEADERS))' }, headersEverywhere)
+
+async function errorsSayNothing(options) {
+  const t = createConsole(options)
+  await t.setup()
+  const b = t.browser()
+  t.log.failOn = /FROM owner_account/
+  const res = await t.signIn(b)
+  assert.equal(res.status, 500)
+  assert.deepEqual(Object.keys(res.body).sort(), ['code', 'requestId'])
+  assert.equal(res.body.code, 'server_error')
+  t.log.failOn = null
+  const malformed = await b.request('POST', '/api/signin', { body: '{"username":' })
+  assert.deepEqual(Object.keys(malformed.body).sort(), ['code', 'requestId'])
+  const big = await b.request('POST', '/api/signin', { body: JSON.stringify({ x: 'x'.repeat(9000) }) })
+  assert.equal(big.status, 413)
+  const form = await b.request('POST', '/api/signin', { body: 'a=b', headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })
+  assert.equal(form.status, 415)
+}
+check('errors answer a short code and a request id only', errorsSayNothing)
+mutant('the exception message is returned', { file: INDEX, find: "return refuse(context, 500, 'server_error')", replace: "return refuse(context, 500, 'server_error', { error: String(error) })" }, errorsSayNothing)
+
+async function pagesAreOwnCode() {
+  for (const name of ['signin.html', 'setup.html', 'home.html']) {
+    const html = read('public', name)
+    assert.ok(!/<script(?![^>]*\bsrc="\/app\.js")/.test(html), `${name}: inline or other script`)
+    assert.ok(!/\son[a-z]+=|\sstyle=|<style|javascript:/i.test(html), `${name}: inline handler or style`)
+    assert.ok(!/(src|href|action)="(https?:)?\/\//.test(html), `${name}: third-party address`)
+    for (const form of html.match(/<form[^>]*>/g) || []) assert.ok(form.includes('method="post"'), 'a form must never put a password in the address')
+  }
+  const code = read('public', 'app.js') + read('public', 'app.css')
+  assert.ok(!/https?:\/\/|innerHTML|eval\(|@import|url\(/.test(code))
+}
+check('pages load only their own script and style', pagesAreOwnCode)
+
+async function bothLanguages() {
+  const source = read('public', 'app.js')
+  const table = new Function(`${source.slice(source.indexOf('const TEXT'), source.indexOf('let language'))}; return TEXT`)()
+  assert.deepEqual(Object.keys(table.km).sort(), Object.keys(table.en).sort())
+  for (const [key, value] of Object.entries(table.km)) assert.ok(/[ក-៿]/.test(value), `no Khmer in ${key}`)
+  const used = [...(read('public', 'signin.html') + read('public', 'setup.html') + read('public', 'home.html')).matchAll(/data-t="([a-z_]+)"/g)].map((m) => m[1])
+  for (const key of used) assert.ok(table.en[key], `missing text ${key}`)
+  const codes = ['signin_failed', 'too_many_attempts', 'setup_code_wrong', 'code_wrong', 'setup_expired', 'username_invalid',
+    'password_too_short', 'password_edge_whitespace', 'password_too_long', 'password_known_leaked']
+  for (const key of codes) assert.ok(table.en[key], `no words for ${key}`)
+}
+check('every text exists in English and Khmer', bothLanguages)
+
+async function auditOnlyGrows() {
+  const dir = path.join(ROOT, 'console', 'src')
+  const sources = fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n')
+  assert.ok(!/(DELETE\s+FROM|UPDATE|DROP\s+TABLE|REPLACE\s+INTO)\s+audit_log/i.test(sources))
+}
+check('no code path edits or deletes the audit log', auditOnlyGrows)
+
+// Workers refuses to start a script that draws random values while its modules load.
+async function startsInWorkers(options) {
+  const real = crypto.getRandomValues
+  let drawn = 0
+  crypto.getRandomValues = (array) => { drawn += 1; return real.call(crypto, array) }
+  try {
+    createConsole({ ...options, env: { APP_ENCRYPTION_KEY: 'a'.repeat(64), PASSWORD_PEPPER: 'b'.repeat(64), SETUP_CODE: 'c'.repeat(32) } })
+  } finally {
+    crypto.getRandomValues = real
+  }
+  assert.equal(drawn, 0)
+}
+check('nothing random runs while the Worker loads', startsInWorkers)
+mutant('a secret is generated at module scope', { file: 'console/src/signin.ts', find: "const DUMMY_TOTP_SECRET = 'A'.repeat(32)", replace: 'const DUMMY_TOTP_SECRET = String(crypto.getRandomValues(new Uint8Array(1)))' }, startsInWorkers)
+
+// Node's clock, not workerd's: a comparison figure for the 10 ms budget, printed for the report.
+async function processorTime() {
+  const t = createConsole()
+  await t.setup()
+  const { hashPassword, verifySignInPassword } = t.load('src/lib/passwordHash.ts')
+  const { verifyTotpStep } = t.load('src/lib/totp.ts')
+  const { decryptSecret } = t.load('src/lib/secretCrypto.ts')
+  const stored = t.rows('SELECT password_hash, totp_secret FROM owner_account')[0]
+  assert.ok(stored.password_hash.startsWith('$pbkdf2-sha256$i=10000$p=1$'))
+  const measure = async (rounds, fn) => {
+    await fn()
+    const before = process.cpuUsage()
+    for (let i = 0; i < rounds; i += 1) await fn()
+    const used = process.cpuUsage(before)
+    return (used.user + used.system) / 1000 / rounds
+  }
+  const check = await measure(200, async () => {
+    await verifySignInPassword(t.owner.password, stored.password_hash, t.env)
+    await verifyTotpStep(await decryptSecret(stored.totp_secret, t.env.APP_ENCRYPTION_KEY), '000000', 1)
+  })
+  const hash = await measure(100, () => hashPassword(t.owner.password, t.env))
+  const whole = await measure(50, async () => { assert.equal((await t.signIn(t.browser())).status, 200) })
+  const code = await measure(200, async () => verifyTotpStep(await decryptSecret(stored.totp_secret, t.env.APP_ENCRYPTION_KEY), '000000', 1))
+  const derive = await measure(200, () => nodeCrypto.pbkdf2Sync(t.owner.password, 'salt-for-timing', 10000, 32, 'sha256'))
+  process.stdout.write(`cpu ms per call: PBKDF2 10000 alone ${derive.toFixed(2)}, password hash ${hash.toFixed(2)}, code check ${code.toFixed(2)}, password + code check ${check.toFixed(2)}, whole sign-in request with in-process database ${whole.toFixed(2)}\n`)
+  assert.ok(check < 10, `password and code check took ${check} ms`)
+}
+check('the sign-in work fits the processor budget', processorTime)
+
+run()

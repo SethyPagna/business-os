@@ -1,0 +1,13 @@
+body { font-family: system-ui, "Noto Sans Khmer", sans-serif; margin: 0; color: #111; background: #fff; line-height: 1.6; }
+header { display: flex; justify-content: space-between; align-items: center; padding: 0.5rem 1rem; border-bottom: 1px solid #ddd; }
+main { max-width: 22rem; margin: 0 auto; padding: 1rem; }
+h1 { font-size: 1.25rem; }
+label { display: block; margin-bottom: 0.75rem; }
+label span { display: block; }
+input { box-sizing: border-box; width: 100%; padding: 0.5rem; font: inherit; border: 1px solid #888; border-radius: 4px; }
+button { font: inherit; padding: 0.4rem 1rem; border: 1px solid #333; border-radius: 4px; background: #fff; cursor: pointer; }
+button[type="submit"] { width: 100%; background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
+button.link { border: 0; padding: 0.5rem 0; text-decoration: underline; }
+code { font-size: 1.1rem; overflow-wrap: anywhere; }
+#message { color: #b91c1c; }
+[hidden] { display: none !important; }

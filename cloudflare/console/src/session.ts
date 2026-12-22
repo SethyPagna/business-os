@@ -1,0 +1,104 @@
+import type { Next } from 'hono'
+import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
+import { getDb } from '../../src/lib/db'
+import { signDeviceCookieValue, verifyDeviceCookieValue } from '../../src/lib/deviceCookie'
+import { decryptSecret } from '../../src/lib/secretCrypto'
+import { verifyTotpStep } from '../../src/lib/totp'
+import { auditStatement } from './audit'
+import { constantTimeEqual, randomHex, sha256Hex } from './crypto'
+import { admit, attemptFor } from './limits'
+import { clientIp, network, refuse, shopEnv, type ConsoleContext } from './env'
+
+export const SESSION_COOKIE = '__Host-flexos_console'
+export const DEVICE_COOKIE = '__Host-flexos_console_dev'
+export const SESSION_MAX_MS = 12 * 60 * 60 * 1000
+export const SESSION_IDLE_MS = 60 * 60 * 1000
+export const TOKEN_HEADER = 'X-Console-Token'
+export const CODE_HEADER = 'X-Console-Code'
+export const TOTP_WINDOW = 1
+
+const COOKIE_FLAGS = { httpOnly: true, secure: true, sameSite: 'Strict', path: '/' } as const
+
+export function readSessionToken(c: ConsoleContext): string | null {
+  const token = getCookie(c, SESSION_COOKIE)
+  return token && /^[a-f0-9]{64}$/.test(token) ? token : null
+}
+
+// The token header's value follows from the session token, which page script cannot read.
+export const csrfToken = (token: string): Promise<string> => sha256Hex(`csrf:${token}`)
+
+export function newSessionToken(): string {
+  return randomHex(32)
+}
+
+export function setSessionCookie(c: ConsoleContext, token: string): void {
+  setCookie(c, SESSION_COOKIE, token, { ...COOKIE_FLAGS, maxAge: SESSION_MAX_MS / 1000 })
+}
+
+export function clearSessionCookie(c: ConsoleContext): void {
+  deleteCookie(c, SESSION_COOKIE, COOKIE_FLAGS)
+}
+
+export function knownDevice(c: ConsoleContext): Promise<string | null> {
+  return verifyDeviceCookieValue(shopEnv(c.env), getCookie(c, DEVICE_COOKIE))
+}
+
+// Only moves the browser to its own guessing allowance. Password and code are still asked every time.
+export async function pinDevice(c: ConsoleContext, deviceId: string | null): Promise<void> {
+  const value = await signDeviceCookieValue(shopEnv(c.env), deviceId || randomHex(16))
+  if (value) setCookie(c, DEVICE_COOKIE, value, { ...COOKIE_FLAGS, maxAge: 399 * 24 * 60 * 60 })
+}
+
+async function loadSession(c: ConsoleContext) {
+  const token = readSessionToken(c)
+  if (!token) return null
+  const row = await getDb(c.env).prepare('SELECT id, created_at, last_used_at FROM sessions WHERE token_hash = @hash')
+    .get<{ id: number; created_at: number; last_used_at: number }>({ hash: await sha256Hex(token) })
+  if (!row) return null
+  const now = Date.now()
+  if (now - row.created_at >= SESSION_MAX_MS || now - row.last_used_at >= SESSION_IDLE_MS) return null
+  return { id: row.id, token }
+}
+
+// GET only reads. A POST must also carry the session's own token header.
+export async function requireSession(c: ConsoleContext, next: Next) {
+  const session = await loadSession(c)
+  if (!session) return refuse(c, 401, 'signed_out')
+  if (c.req.method !== 'GET') {
+    const sent = c.req.header(TOKEN_HEADER) || ''
+    if (!constantTimeEqual(sent, await csrfToken(session.token))) return refuse(c, 403, 'token_refused')
+  }
+  c.set('session', session)
+  return next()
+}
+
+// For a route that must ask for the six-digit code again (publish, assign, link). Returns the
+// refusal to answer with, or null once a fresh code has been accepted and spent.
+export async function requireRecentCode(c: ConsoleContext): Promise<Response | null> {
+  const code = (c.req.header(CODE_HEADER) || '').trim()
+  if (!/^\d{6}$/.test(code)) return refuse(c, 403, 'code_required')
+  const db = getDb(c.env)
+  const owner = await db.prepare('SELECT totp_secret FROM owner_account WHERE id = 1').get<{ totp_secret: string }>()
+  if (!owner) return refuse(c, 403, 'code_required')
+  const from = { ip: clientIp(c), network: network(c), deviceId: await knownDevice(c) }
+  const admission = await admit(c.env, attemptFor('code', 'owner', from))
+  if (!admission.ok) return refuse(c, 429, 'too_many_attempts', { retryAfterSeconds: admission.retryAfterSeconds })
+  const step = await verifyTotpStep(await decryptSecret(owner.totp_secret, c.env.APP_ENCRYPTION_KEY), code, TOTP_WINDOW)
+  // The compare-and-set spends the code: of two requests carrying it, one changes no row.
+  const spent = step === null ? 0 : (await db.prepare('UPDATE owner_account SET last_totp_step = @step WHERE id = 1 AND last_totp_step < @step').run({ step })).changes
+  if (!spent) {
+    await admission.fail(from.network)
+    return refuse(c, 403, 'code_wrong')
+  }
+  await admission.succeed()
+  return null
+}
+
+export async function endSession(c: ConsoleContext, everywhere: boolean): Promise<void> {
+  const { id } = c.get('session')
+  await getDb(c.env).batchOnce([
+    everywhere ? { sql: 'DELETE FROM sessions' } : { sql: 'DELETE FROM sessions WHERE id = @id', params: { id } },
+    auditStatement(everywhere ? 'signout_everywhere' : 'signout', network(c)),
+  ])
+  clearSessionCookie(c)
+}
