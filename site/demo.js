@@ -47,14 +47,15 @@
     till: { cart: [], customer: null, discount: { type: 'usd', value: '' }, phoneTab: 'products', search: '', custQ: '', custShow: true, loyalty: true, pays: [{ method: 'cash', usd: null, khr: '' }], chg: { usd: '', khr: '' } },
     receipt: { id: null, lang: 'en', show: Object.assign({}, DEFAULT_SHOW), tpl: defaultTpl() },
     rsOpen: {},
-    count: { tab: 'all', entries: {}, waiting: {}, q: '', pop: null },
+    count: { tab: 'all', entries: {}, waiting: {}, q: '', pop: null, cat: 'all' },
     reports: { range: 'today', view: 'overview' },
     customers: { q: '', open: null },
     dash: { range: 'week' },
     products: { q: '' },
     shown: {},
     sales: [],
-    added: []
+    added: [],
+    gone: []
   }
 
   let data = null
@@ -82,8 +83,9 @@
   })
 
   const allSales = () => state.sales
-  const customersAll = () => state.added.concat(data.customers)
-  const customerById = (id) => customersAll().find((c) => c.id === id)
+  const customersEvery = () => state.added.concat(data.customers)
+  const customersAll = () => customersEvery().filter((c) => state.gone.indexOf(c.id) === -1)
+  const customerById = (id) => customersEvery().find((c) => c.id === id)
   const stockOf = (pid) => core.stockNow(data.products.find((p) => p.id === pid), state.sales)
 
   const el = {}
@@ -319,7 +321,7 @@
   const makeCtx = () => ({
     S: state, data, core, T, raw, phone: state.device === 'phone', lang: lang(), today,
     stock: stockOf, toast, go: (a) => go(a), changed, record, modal, closeModal, fly, addCustomer,
-    customers: customersAll, customer: customerById, sales: allSales
+    customers: customersAll, customer: customerById, forget: (id) => { if (state.gone.indexOf(id) === -1) state.gone.push(id) }, sales: allSales
   })
 
   const goPage = (label, area, close) => {
