@@ -207,8 +207,18 @@ Object.keys(words).forEach((k) => {
 if (/\bTill\b/.test(JSON.stringify(Object.keys(demoData.strings).map((k) => demoData.strings[k].en).filter((v) => /^Till$/.test(v))))) labelProblems.push('an area is still called Till')
 ;['rc_full', 'rc_compact', 'rc_size', 'rc_note_full', 'rc_note_compact', 'h_compact', 'loyalty_points'].forEach((k) => { if (demoData.strings[k]) labelProblems.push('string ' + k + ' should be gone') })
 if (/rc-compact|rc-full|Compact/.test(demoSrc)) labelProblems.push('the demo still has a Full or Compact receipt button')
-;['receipt_settings', 'show_date', 'show_cashier', 'show_rate', 'show_cname', 'show_cphone', 'receipt_preview', 'receipt_fields', 'lot_title', 'lot_choose', 'lot_first', 'selling_price'].forEach((k) => { if (!demoData.strings[k] || !/^app:/.test(demoData.strings[k].src)) labelProblems.push(k + ' must be the app wording') })
+;['receipt_settings', 'show_date', 'show_cashier', 'show_rate', 'show_discount', 'show_cname', 'show_cphone', 'receipt_preview', 'receipt_fields', 'lot_title', 'lot_choose', 'lot_first', 'selling_price'].forEach((k) => { if (!demoData.strings[k] || !/^app:/.test(demoData.strings[k].src)) labelProblems.push(k + ' must be the app wording') })
 check('demo wording: the app words from the review table, POS not Till, no Compact button, no loyalty column', labelProblems)
+const headProblems = []
+{
+  const src = read(path.join(SITE, 'demo-manage.js'))
+  const m = src.match(/cu-table' \},\s*h\('thead', null, h\('tr', null, \[([^\]]+)\]\.map/)
+  const keys = m ? m[1].split(',').map((x) => x.trim().replace(/'/g, '')) : []
+  const heads = keys.map((k) => demoData.strings[k] && demoData.strings[k].en.toUpperCase())
+  const REAL = ['NAME', 'MEMBERSHIP', 'LOYALTY POINTS', 'PHONE', 'EMAIL', 'GENDER', 'ADDED', 'OPTIONS']
+  if (JSON.stringify(heads) !== JSON.stringify(REAL)) headProblems.push('customers table heads are ' + JSON.stringify(heads))
+}
+check('demo customers table has exactly the real column heads in the real order', headProblems)
 
 const core = require(path.join(SITE, 'demo-core.js'))
 const sumProblems = []
@@ -233,6 +243,8 @@ core.RANGES.forEach((r) => {
   if (rep.revenue !== fromSeries) sumProblems.push(r + ' revenue differs from the chart')
   if (rep.revenue !== fromMethods) sumProblems.push(r + ' revenue differs from the payment methods')
   if (rep.collected !== rep.revenue - rep.unpaid) sumProblems.push(r + ' collected is not revenue minus not paid')
+  const paidOnly = rep.rows.reduce((q, s) => q + (s.status === 'notpaid' ? 0 : s.total), 0)
+  if (rep.revenue - rep.unpaid !== paidOnly) sumProblems.push(r + ' revenue (paid only) is not the sum of the paid receipts')
   if (rep.net !== rep.totalSales - rep.storeDisc) sumProblems.push(r + ' net sales')
   const costs = {}
   products.forEach((p) => { costs[p.id] = Math.round(demoData.extra[p.id].cost * 100) })
@@ -245,6 +257,14 @@ core.RANGES.forEach((r) => {
   if (!want) sumProblems.push('check block lacks ' + r)
   else if (want.count !== rep.count || want.total_sales !== rep.totalSales || want.store_discounts !== rep.storeDisc || want.net !== rep.net || want.revenue !== rep.revenue || want.collected !== rep.collected || want.unpaid !== rep.unpaid) sumProblems.push(r + ' differs from the recorded check numbers')
 })
+demoData.customers.forEach((cu) => {
+  const pb = core.pointsBreakdown(cu.points)
+  const back = Math.round((pb.earned + pb.rewarded - pb.redeemed - pb.deducted) * 100) / 100
+  if (back !== cu.points) sumProblems.push('points of ' + cu.id + ': earned + reward - redeemed - deducted is ' + back + ', not ' + cu.points)
+})
+const weekRep = core.report(built, 'thisweek', fixedToday)
+const allRep = core.report(built, 'alltime', fixedToday)
+if (allRep.count !== built.length || allRep.revenue < weekRep.revenue) sumProblems.push('all time must hold every sale')
 const todayRep = core.report(built, 'today', fixedToday)
 if (todayRep.count !== 5 || todayRep.unpaid <= 0) sumProblems.push('today needs 5 sales, one of them not paid')
 if (core.riel(125) !== '5,000.00' + '\u17DB') sumProblems.push('riel rate')

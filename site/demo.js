@@ -15,8 +15,8 @@
   const NAV = [['dashboard', 'dash', 'dashboard'], ['notes', 'pencil', null], ['web_editor', 'bag', null], ['promotions', 'dash', null], ['pos', 'pos', 'till'], ['products', 'box', 'products'], ['inventory', 'cliplist', 'count'], ['branches', 'building', null], ['sales', 'cash', 'sales'], ['contacts', 'contact', 'customers'], ['review', 'clip', null], ['receipt_settings', 'receiptd', 'receiptsettings'], ['library', 'folderopen', null]]
   const EXTRA = ['dashboard', 'products', 'sales']
   const AREA_OF = { receiptsettings: 'receipts' }
-  const PHONE_TITLE = { receiptsettings: 'receipt_settings', till: 'pos', receipts: 'pos', count: 'inventory', reports: 'sales', customers: 'customers', dashboard: 'dashboard', products: 'products', sales: 'sales' }
-  const DEFAULT_SHOW = { name: true, address: true, phone: true, email: false, tax: true, number: true, date: true, cashier: true, payment: true, rate: true, cname: true, cphone: true, caddress: true, membership: true }
+  const PHONE_TITLE = { receiptsettings: 'receipt_settings', till: 'pos', receipts: 'pos', count: 'inventory', reports: 'reports', customers: 'customers', dashboard: 'dashboard', products: 'products', sales: 'sales' }
+  const DEFAULT_SHOW = { name: true, address: true, phone: true, email: false, tax: true, number: true, date: true, cashier: true, payment: true, rate: true, cname: true, cphone: true, caddress: true, membership: true, subtotal: true, discount: true, tkhr: true }
   const hereItem = (screen) => (screen === 'reports' ? 'sales' : screen === 'receipts' ? 'till' : screen)
   const PIN_QUERY = '(min-width: 1100px) and (min-height: 640px)'
   const STRETCH = [0.9, 0.6, 0.6, 0.6, 0.6]
@@ -354,6 +354,7 @@
     if (!extra) state.area = AREA_OF[area] || area
     state.screen = area
     paintAreas()
+    if (!same) { window.clearTimeout(toastTimer); el.toast.classList.remove('on') }
     if (same) { render(); return Promise.resolve() }
     el.holder.classList.add('leaving')
     return new Promise((resolve) => {

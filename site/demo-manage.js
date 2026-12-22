@@ -41,7 +41,7 @@
       const el = h('li', { class: 'crow', data: { pid: p.id } },
         h('span', { class: 'crow-art' }, art(p.id)),
         h('div', { class: 'crow-main' }, h('strong', null, p.name),
-          h('small', null, p.barcode + ' \u00B7 ' + p.category + ' \u00B7 ', h('b', { class: 'price' }, core.usd(core.cents(p.price))), ' \u00B7 ', h('b', { class: 'cost' }, core.usd(core.cents(ex.cost)))), tag),
+          h('small', { class: 'sub1' }, h('span', { class: 'sub-t' }, p.barcode + ' \u00B7 ' + p.category), h('span', { class: 'sub-f' }, ' \u00B7 '), h('b', { class: 'price' }, core.usd(core.cents(p.price))), h('span', { class: 'sub-f' }, ' \u00B7 '), h('b', { class: 'cost' }, core.usd(core.cents(ex.cost)))), tag),
         h('div', { class: 'crow-before' }),
         h('div', { class: 'crow-now' }, phone ? h('span', { class: 'lab' }, T('now')) : null, nowPill),
         h('div', { class: 'crow-cnt' }, countedEl),
@@ -54,6 +54,15 @@
       const now = nowOf(p.id)
       const c = countedOf(p.id)
       const tool = (act, icon, label, run, cls) => h('button', { type: 'button', class: cls || '', data: { act }, on: { click: run } }, ic(icon), ' ', label)
+      const newer = Math.min(now, Math.max(3, Math.floor(now / 4)))
+      const lotsSeen = [{ date: core.fmtDate(core.addDays(ctx.today, -84)), seen: now - newer }, { date: core.fmtDate(core.addDays(ctx.today, -21)), seen: newer }]
+      const totalVal = h('strong', null, '\u2014')
+      const lotInputs = lotsSeen.map((l, n) => h('input', { class: 'inp lot-in', type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: String(l.seen), 'aria-label': l.date, data: { act: 'lot-' + p.id + '-' + (n + 1) }, on: { input: () => {
+        const vals = lotInputs.map((x) => x.value.trim())
+        totalVal.textContent = vals.every((v) => /^\d+$/.test(v)) ? String(vals.reduce((a, v) => a + Number(v), 0)) : '\u2014'
+      } } }))
+      const lotRows = h('div', { class: 'cpop-lots' }, lotsSeen.map((l, n) => h('div', { class: 'cpop-lot' }, h('strong', null, l.date), h('span', { class: 'seen' }, String(l.seen)), lotInputs[n])))
+      const totalRow = h('div', { class: 'cpop-total' }, h('span', null, T('c_total')), totalVal)
       const box = h('div', { class: 'winbox cpopw' },
         h('div', { class: 'win-head' }, h('strong', null, T('c_open', { name: p.name })), h('button', { type: 'button', class: 'sh-x', 'aria-label': T('close'), data: { act: 'pop-close-' + p.id }, on: { click: () => ctx.closeModal() } }, ic('x'))),
         h('div', { class: 'win-body' },
@@ -62,7 +71,8 @@
             tool('differs-' + p.id, 'x', T('c_differs'), () => { ctx.closeModal(); input.focus({ preventScroll: true }) }),
             st.entries[p.id] ? tool('clear-' + p.id, 'rotate', T('clear_count'), () => { ctx.closeModal(); setEntry(p.id, null) }, 'clr') : null),
           h('div', { class: 'cpop-now' }, h('span', null, T('now')), h('strong', null, now + ' ' + T('pcs'))),
-          h('div', { class: 'cpop-total' }, h('span', null, T('c_total')), h('strong', null, (c == null ? now : c) + ' ' + T('pcs')))))
+          lotRows,
+          totalRow))
       ctx.modal({ raw: box, label: p.name, cls: 'win-back', focus: box.querySelector('.cpop-tools button') })
     }
 
@@ -161,7 +171,7 @@
     return { refresh: paint }
   }
 
-  const rangeKeys = [['alltime', 'all_time', 'range-alltime', false], ['today', 'today', 'range-today', true], ['yesterday', 'yesterday', 'range-yesterday', true], ['week', 'last_7_days', 'range-week', true], ['month30', 'last_30_days', 'range-month30', true], ['thisweek', 'this_week', 'range-thisweek', false], ['month', 'this_month', 'range-month', true], ['thisyear', 'this_year', 'range-thisyear', false], ['lastmonth', 'last_month', 'range-lastmonth', false]]
+  const rangeKeys = [['alltime', 'all_time', 'range-alltime', true], ['today', 'today', 'range-today', true], ['yesterday', 'yesterday', 'range-yesterday', true], ['week', 'last_7_days', 'range-week', true], ['month30', 'last_30_days', 'range-month30', true], ['thisweek', 'this_week', 'range-thisweek', true], ['month', 'this_month', 'range-month', true], ['thisyear', 'this_year', 'range-thisyear', true], ['lastmonth', 'last_month', 'range-lastmonth', true]]
 
   const reports = (ctx, host) => {
     const { S, T, data } = ctx
@@ -191,7 +201,7 @@
       tick(v, cents, core.usd, shown[k])
       shown[k] = cents
       const label = T(o.label || 'rpt_' + key)
-      const detail = o.detail ? h('td', { class: 'rd' }, v) : h('td', { class: 'rd' })
+      const detail = o.detail ? h('td', { class: 'dtl' }, v) : h('td', { class: 'dtl' })
       let amount
       if (o.detail) amount = h('td', null)
       else if (o.pill) amount = h('td', null, h('span', { class: 'ppill' }, v))
@@ -201,7 +211,7 @@
 
     const overview = (r) => {
       const t = h('table', { class: 'rt ovt' },
-        h('thead', null, h('tr', null, h('th', { scope: 'col' }, T('rpt_line')), h('th', { scope: 'col', class: 'rd' }, T('rpt_detail')), h('th', { scope: 'col' }, T('rpt_amount')))),
+        h('thead', null, h('tr', null, h('th', { scope: 'col' }, T('rpt_line')), h('th', { scope: 'col', class: 'dtl' }, T('rpt_detail')), h('th', { scope: 'col' }, T('rpt_amount')))),
         h('tbody', null,
           line('total_sales', r.totalSales, { sign: '+', detail: true, info: true }),
           line('item_discounts', r.itemDisc, { sign: '\u2212', detail: true }),
@@ -218,8 +228,16 @@
           line('gross', r.profit, { strong: true, pill: true, label: 'rpt_gross', info: true }),
           line('opex', 0, { sign: '\u2212', detail: true, label: 'rpt_opex', info: true }),
           line('final', r.profit, { strong: true, label: 'rpt_final' })))
-      const cards = phone ? h('div', { class: 'rcards' }, [['revenue', r.revenue], ['collected_total', r.collected], ['est_profit', r.profit]].map(([k, v]) => h('div', { class: 'rcard2', data: { card: k } }, h('small', null, T(k)), h('strong', { class: 'mono' }, core.usd(v))))) : null
-      return h('div', { class: 'ov' }, cards, t)
+      if (phone) {
+        const pl = (sign, label, cents, strong, info) => h('div', { class: 'pl' + (strong ? ' strong' : '') }, h('span', null, sign ? sign + ' ' : '', T(label), info ? h('span', { class: 'rinfo' }, ic('info')) : null), h('span', { class: 'mono' }, core.usd(cents)))
+        const gl = () => h('hr', { class: 'pl-rule' })
+        const grp = (title, ...kids) => h('section', { class: 'pgroup' }, h('strong', { class: 'pg-t' }, T(title)), kids)
+        return h('div', { class: 'ov' },
+          grp('revenue', pl('+', 'rpt_total_sales', r.totalSales), pl('\u2212', 'rpt_item_discounts', r.itemDisc), pl('\u2212', 'rpt_store_discounts', r.storeDisc), pl('\u2212', 'rpt_membership_discounts', r.memberDisc), gl(), pl('', 'rpt_net_sales', r.net, true), pl('\u2212', 'rpt_refunds', r.refunds), gl(), pl('', 'rpt_revenue', r.revenue, true, true)),
+          grp('rpt_group_collected', gl(), pl('', 'collected_total', r.collected, true, true)),
+          grp('est_profit', gl(), pl('', 'rpt_carried', r.revenue, true, true), pl('\u2212', 'rpt_cogs', r.cogs, false, true), pl('+', 'rpt_deliv_in', 0, false, true), pl('\u2212', 'rpt_deliv_out', 0, false, true), gl(), pl('', 'rpt_gross', r.profit, true, true), pl('\u2212', 'rpt_opex', 0, false, true), gl(), pl('', 'rpt_final', r.profit, true)))
+      }
+      return h('div', { class: 'ov' }, t)
     }
 
     const statusText = (s) => (s.status === 'notpaid' ? T('not_paid') : T('completed'))
@@ -228,7 +246,10 @@
     const receiptsView = (r) => {
       if (!r.rows.length) return h('p', { class: 'empty' }, T('no_sales'))
       const unpaid = r.unpaid
-      const summary = h('p', { class: 'rsum' }, [[T('sales'), String(r.count)], [T('revenue'), core.usd(r.revenue)], [T('rpt_refunds'), core.usd(0)], [T('not_paid'), core.usd(unpaid)], [T('collected_total'), core.usd(r.collected)], [T('rpt_gross'), core.usd(r.profit)]].map(([k, v], i) => h('span', null, i ? ' | ' : '', k + ' ', h('b', null, v))))
+      const parts = [[null, String(r.count) + ' ' + (r.count === 1 ? T('rpt_sale_one') : T('sales')).toLowerCase()], [T('revenue'), core.usd(r.revenue)]]
+      if (unpaid) parts.push([T('rpt_pending'), core.usd(unpaid)], [T('rpt_rev_paid'), core.usd(r.revenue - unpaid)])
+      parts.push([T('rpt_gross'), core.usd(r.profit) + (r.revenue ? ' (' + (r.profit / r.revenue * 100).toFixed(1) + '%)' : '')])
+      const summary = h('p', { class: 'rsum' }, parts.map(([k, v], i) => h('span', null, i ? ' | ' : '', k ? k + ' ' : '', k ? h('b', null, v) : v)))
       if (phone) return h('div', null, summary, h('ul', { class: 'rlist' }, r.rows.map((s) => h('li', { data: { receipt: s.receipt }, class: s.own ? 'own' : '' }, h('div', null, h('strong', null, s.receipt), h('small', null, core.fmtDate(s.ymd) + ' ' + s.time.slice(0, 5) + ' \u00B7 ' + who(s) + ' \u00B7 ' + methodOf(s))), h('div', { class: 'r-end' }, h('b', null, core.usd(s.total)), h('small', null, statusText(s)))))))
       return h('div', null, summary, h('table', { class: 'rt rt-wide' },
         h('thead', null, h('tr', null, ['rpt_receipt', 'rpt_date', 'rpt_customer', 'cashier', 'rpt_payment', 'rpt_status', 'rpt_refunds', 'rpt_revenue'].map((k, i) => h('th', { scope: 'col', class: i > 5 ? 'end' : '' }, T(k))))),
@@ -295,8 +316,9 @@
 
     const open = (id) => {
       const c = ctx.customer(id)
+      const pb = core.pointsBreakdown(c.points)
       const field = (k, v, cls) => h('div', { class: 'sd-row' }, h('span', { class: 'sd-l' }, T(k)), h('span', { class: 'sd-v ' + (cls || '') }, v))
-      const body = h('div', { class: 'cdet' }, field('name', c.name), field('membership', c.member, 'mono blue'), field('loyalty', String(c.points), 'blue'), field('phone_number', c.phone), field('email', '-'), field('gender', T('unspecified')), field('contact_options', '-'), field('added', added(c)))
+      const body = h('div', { class: 'cdet' }, field('name', c.name), field('membership', c.member, 'mono blue'), field('loyalty', String(c.points), 'blue'), ...[['pts_earned', 'earned'], ['pts_redeemed', 'redeemed'], ['pts_reward', 'rewarded'], ['pts_deducted', 'deducted']].map(([k, f]) => field(k, String(pb[f]))), field('phone_number', c.phone), field('email', '-'), field('gender', T('unspecified')), field('contact_options', '-'), field('added', added(c)))
       const foot = [
         h('button', { type: 'button', class: 'btn-blue', data: { act: 'cd-purchases' }, on: { click: () => purchases(c) } }, T('purchases')),
         h('button', { type: 'button', class: 'btn-line', on: { click: demoTap } }, T('records')),

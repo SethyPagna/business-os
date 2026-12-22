@@ -362,10 +362,16 @@
     return { refresh: paint, bump: () => { const t = phone ? badge : inBadge; t.classList.remove('bump'); void t.offsetWidth; t.classList.add('bump') } }
   }
 
+  const STUB_ON = { dl_contact: 1, dl_dname: 1, dl_dphone: 1, dl_addr: 1, dl_fee: 1, it_qty: 1, it_price: 1, it_disc: 1, it_sep: 1, tt_mem: 1, tt_points: 1, tt_tax: 1, tt_deliv: 1, tt_paid: 1, tt_change: 1 }
+  const isLive = (key) => Object.prototype.hasOwnProperty.call(DEFAULT_LIVE, key)
+  const DEFAULT_LIVE = { subtotal: 1, discount: 1, tkhr: 1 }
   const FIELDS = [
     ['g_header', [['name', 'f_business_name', 'd_business_name'], ['address', 'f_address', 'd_address'], ['phone', 'f_phone', 'd_phone'], ['email', 'f_email', 'd_email'], ['tax', 'f_tax_id', 'd_tax_id']]],
     ['g_order', [['number', 'f_receipt_number', 'd_receipt_number'], ['date', 'show_date', 'd_date'], ['cashier', 'show_cashier', 'd_cashier'], ['payment', 'f_payment_method', 'd_payment_method'], ['rate', 'show_rate', 'd_rate']]],
-    ['g_customer', [['cname', 'show_cname', 'd_cname'], ['cphone', 'show_cphone', 'd_cphone'], ['caddress', 'f_customer_address', 'd_caddress'], ['membership', 'f_membership', 'd_membership']]]
+    ['g_customer', [['cname', 'show_cname', 'd_cname'], ['cphone', 'show_cphone', 'd_cphone'], ['caddress', 'f_customer_address', 'd_caddress'], ['membership', 'f_membership', 'd_membership']]],
+    ['g_delivery', [['dl_contact', 'l_dl_contact', 'x_dl_contact'], ['dl_dname', 'l_dl_dname', 'x_dl_dname'], ['dl_dphone', 'l_dl_dphone', 'x_dl_dphone'], ['dl_addr', 'l_dl_addr', 'x_dl_addr'], ['dl_fee', 'l_dl_fee', 'x_dl_fee']]],
+    ['g_items', [['it_sku', 'l_it_sku', 'x_it_sku'], ['it_qty', 'l_it_qty', 'x_it_qty'], ['it_price', 'l_it_price', 'x_it_price'], ['it_khr', 'l_it_khr', 'x_it_khr'], ['it_disc', 'l_it_disc', 'x_it_disc'], ['it_sep', 'l_it_sep', 'x_it_sep']]],
+    ['g_totals', [['subtotal', 'l_tt_subtotal', 'x_tt_subtotal'], ['discount', 'show_discount', 'x_tt_discount'], ['tt_dkhr', 'l_tt_dkhr', 'x_tt_dkhr'], ['tt_mem', 'l_tt_mem', 'x_tt_mem'], ['tt_mkhr', 'l_tt_mkhr', 'x_tt_mkhr'], ['tt_points', 'l_tt_points', 'x_tt_points'], ['tt_tax', 'l_tt_tax', 'x_tt_tax'], ['tt_deliv', 'l_tt_deliv', 'x_tt_deliv'], ['tt_dvkhr', 'l_tt_dvkhr', 'x_tt_dvkhr'], ['tkhr', 'l_tt_tkhr', 'x_tt_tkhr'], ['tt_paid', 'l_tt_paid', 'x_tt_paid'], ['tt_change', 'l_tt_change', 'x_tt_change']]]
   ]
 
   const paper = (ctx, sale) => {
@@ -410,9 +416,9 @@
       if (i > 0) kids.push(rule('sep'))
       kids.push(h('div', { class: 'rp-item' }, h('span', null, (i + 1) + '. ' + p.name), h('span', null, String(l[1])), h('span', null, c.usd(pr)), h('span', null, c.usd(pr * l[1]))))
     })
-    kids.push(row(L('rc_subtotal') + ':', c.usd(t.gross), 'rp-sub'))
-    if (t.off) kids.push(row(L('rc_discount') + ':', '\u2212' + c.usd(t.off)))
-    kids.push(rule('thick'), h('div', { class: 'rp-total' }, h('span', null, L('rc_total')), h('span', null, h('strong', null, c.usd(t.total)), h('small', null, c.riel(t.total)))), rule('thick'))
+    if (show.subtotal) kids.push(row(L('rc_subtotal') + ':', c.usd(t.gross), 'rp-sub'))
+    if (t.off && show.discount) kids.push(row(L('rc_discount') + ':', '\u2212' + c.usd(t.off)))
+    kids.push(rule('thick'), h('div', { class: 'rp-total' }, h('span', null, L('rc_total')), h('span', null, h('strong', null, c.usd(t.total)), show.tkhr ? h('small', null, c.riel(t.total)) : null)), rule('thick'))
     if (sale.status === 'notpaid') kids.push(row(L('rc_notpaid'), c.usd(t.total), 'rp-sub'))
     else if (show.payment) kids.push(row(L('rc_paid') + ': ' + methodName(ctx, sale.method), c.usd(t.total), 'rp-sub'))
     kids.push(h('div', { class: 'rp-foot' }, h('div', { 'aria-hidden': 'true' }, '----------------------------'),
@@ -468,7 +474,7 @@
         const isOpen = open[gk] !== false
         return h('section', { class: 'rs-group' },
           h('div', { class: 'rs-ghead' }, h('strong', null, T(gk)), h('button', { type: 'button', class: 'link-grey', 'aria-expanded': String(isOpen), data: { act: 'rs-fold-' + gi }, on: { click: () => { open[gk] = !isOpen; paintGroups() } } }, (isOpen ? T('hide') : T('show')) + ' ' + fields.length + ' ' + T('fields_plural'))),
-          isOpen ? h('div', { class: 'rs-list' }, shown.map(([key, lk, dk]) => h('button', { type: 'button', role: 'switch', class: 'sw2', 'aria-checked': String(!!rc.show[key]), data: { act: 'sw-' + key }, on: { click: () => { rc.show[key] = !rc.show[key]; ctx.changed() } } }, h('span', { class: 'sw-track', 'aria-hidden': 'true' }, h('i')), h('span', { class: 'sw-text' }, h('b', null, T(lk)), h('small', null, T(dk)))))) : null)
+          isOpen ? h('div', { class: 'rs-list' }, shown.map(([key, lk, dk]) => h('button', { type: 'button', role: 'switch', class: 'sw2', 'aria-checked': String(isLive(key) || rc.show[key] !== undefined ? !!rc.show[key] : !!STUB_ON[key]), data: { act: 'sw-' + key }, on: { click: () => { if (!isLive(key) && rc.show[key] === undefined) { ctx.toast('demo'); return } rc.show[key] = !rc.show[key]; ctx.changed() } } }, h('span', { class: 'sw-track', 'aria-hidden': 'true' }, h('i')), h('span', { class: 'sw-text' }, h('b', null, T(lk)), h('small', null, T(dk)))))) : null)
       }))
     }
     const langBtns = [['en', 'english'], ['km', 'khmer'], ['both', 'both']].map(([v, k]) => h('button', { type: 'button', 'aria-pressed': 'false', data: { act: 'rs-lang-' + v }, on: { click: () => { rc.lang = v; ctx.changed() } } }, T(k)))
