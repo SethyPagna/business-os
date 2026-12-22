@@ -434,12 +434,9 @@ htmlFiles.forEach((f) => {
 const css = read(path.join(SITE, 'styles.css'))
 const demoCss = read(path.join(SITE, 'demo.css'))
 if (!/"Kantumruy Pro", "Noto Sans Khmer", "Khmer OS Battambang", "Leelawadee UI", system-ui, sans-serif/.test(css)) fontProblems.push('font stack')
-;['--bg:', '--surface:', '--surface-2:', '--ink:', '--ink-2:', '--ink-3:', '--line:', '--line-2:', '--accent:', '--accent-ink:', '--accent-soft:', '--on-accent:', '--band:', '--on-band:', '--band-hover:', '--r-control:', '--r-card:', '--r-round:', '--ctl: 40px', 'color-scheme: light', 'color-scheme: dark'].forEach((tok) => { if (!css.includes(tok)) fontProblems.push('token ' + tok) })
-if (!css.includes('html[data-theme="dark"]')) fontProblems.push('theme dark')
-;['gold', 'navy', 'ink'].forEach((name) => { if (css.includes('html[data-theme="' + name + '"]')) fontProblems.push('retired theme ' + name) })
-const darkBlock = (css.match(/html\[data-theme="dark"\]\s*\{([^}]*)\}/) || [])[1] || ''
+;['--bg:', '--surface:', '--surface-2:', '--ink:', '--ink-2:', '--ink-3:', '--line:', '--line-2:', '--accent:', '--accent-ink:', '--accent-soft:', '--on-accent:', '--band:', '--on-band:', '--band-hover:', '--r-control:', '--r-card:', '--r-round:', '--ctl: 40px', 'color-scheme: light'].forEach((tok) => { if (!css.includes(tok)) fontProblems.push('token ' + tok) })
 const rootBlock = (css.match(/:root\s*\{([^}]*)\}/) || [])[1] || ''
-;['--bg', '--surface', '--surface-2', '--ink', '--ink-2', '--ink-3', '--line', '--line-2', '--line-3', '--accent', '--accent-ink', '--accent-soft', '--on-accent', '--band', '--on-band', '--on-band-2', '--band-hover', '--shadow-card', '--shadow-raised'].forEach((tok) => { if (!new RegExp(tok + ':').test(darkBlock)) fontProblems.push('dark theme lacks ' + tok); if (!new RegExp(tok + ':').test(rootBlock)) fontProblems.push('light theme lacks ' + tok) })
+;['--bg', '--surface', '--surface-2', '--ink', '--ink-2', '--ink-3', '--line', '--line-2', '--line-3', '--accent', '--accent-ink', '--accent-soft', '--on-accent', '--band', '--on-band', '--on-band-2', '--band-hover', '--shadow-card', '--shadow-raised'].forEach((tok) => { if (!new RegExp(tok + ':').test(rootBlock)) fontProblems.push('light theme lacks ' + tok) })
 for (const m of css.concat(demoCss).matchAll(/font-size:\s*([0-9.]+)rem/g)) if (parseFloat(m[1]) < 0.9) fontProblems.push('font-size under 0.9rem: ' + m[0])
 for (const m of demoCss.matchAll(/font-size:\s*([0-9.]+)px/g)) if (parseFloat(m[1]) < 11) fontProblems.push('stage text under 11px: ' + m[0])
 if (!/prefers-reduced-motion/.test(css) || !/prefers-reduced-motion/.test(demoCss)) fontProblems.push('both style sheets need a reduced-motion rule')
@@ -589,7 +586,8 @@ htmlFiles.forEach((f) => {
     if (!/\balt="[^"]*"/.test(tag)) pageProblems.push(name + ' img without alt')
     if (!/\bwidth="\d+"/.test(tag) || !/\bheight="\d+"/.test(tag)) pageProblems.push(name + ' img without width and height')
   }
-  if (!/data-lang-toggle/.test(text) || !/data-theme-toggle/.test(text) || /data-lang="/.test(text)) pageProblems.push(name + ' needs one language button and one theme button')
+  if (!/data-lang-toggle/.test(text) || /data-lang="/.test(text)) pageProblems.push(name + ' needs the language button')
+  if (/data-theme|theme-toggle|color-scheme" content="(?!light")/.test(text)) pageProblems.push(name + ' must have no theme attribute or button and a light color-scheme')
   if (!/<a class="btn bar-try" href="(?:\/?index\.html)?#try"/.test(text)) pageProblems.push(name + ' needs the Try the demo button in the bar')
   if (!/id="menu-btn"[^>]*aria-expanded="false"[^>]*aria-controls="menu-panel"/.test(text) || !/id="menu-panel" hidden/.test(text)) pageProblems.push(name + ' needs the phone menu button and panel')
   if (/class="seg\b[^"]*"[^>]*>\s*<a class="opt"/.test(text)) pageProblems.push(name + ' still has the boxed menu')
@@ -716,8 +714,10 @@ check('test-file fact: the number on the page is a floor the repository still re
 
 const barProblems = []
 const headJs = read(path.join(SITE, 'head.js'))
-if (!/bos-site-theme/.test(headJs) || !/'dark'/.test(headJs) || /picker|gold|navy/.test(headJs)) barProblems.push('head.js must apply only the saved dark theme before first paint')
-if (/theme-picker|data-theme-picker|THEMES|initThemePicker/.test(siteSrc + css + htmlFiles.map(read).join(''))) barProblems.push('the preview theme picker must be gone')
+if (/theme|dark|localStorage/i.test(headJs)) barProblems.push('head.js must only add the js class')
+if (/data-theme|theme-toggle|prefers-color-scheme|isDark|setTheme|paintTheme|THEME_KEY|theme_to_/.test(siteSrc + css + htmlFiles.map(read).join(''))) barProblems.push('no theme attribute, toggle, string or media query may remain on the pages')
+if (!/removeItem\('bos-site-theme'\)/.test(siteSrc) || /getItem\('bos-site-theme'\)|setItem\('bos-site-theme'/.test(siteSrc)) barProblems.push('the old theme key is removed once on load and never read or written')
+if (/theme_to_|moon|sun:/.test(JSON.stringify(STRINGS)) || /\bmoon\b|\bsun:/.test(siteSrc)) barProblems.push('no theme strings or icons in site.js')
 if ('sign_in_url' in plans.product) barProblems.push('product.sign_in_url is no longer used')
 if (typeof plans.product.terms_ready !== 'boolean') barProblems.push('product.terms_ready must be true or false')
 if (!/terms_ready !== true/.test(siteSrc)) barProblems.push('Terms shows only when terms_ready is true')
@@ -737,10 +737,10 @@ htmlFiles.forEach((f) => {
 })
 ;['si_title', 'si_line', 'si_label', 'si_note', 'si_open', 'si_forget', 'si_opens', 'si_error'].forEach((k) => { if (!nonEmpty(STRINGS.en[k]) || !nonEmpty(STRINGS.km[k])) barProblems.push('string ' + k) })
 if (!STRINGS.en.si_opens.includes('{url}') || !STRINGS.km.si_opens.includes('{url}')) barProblems.push('si_opens needs {url}')
-;['lang_other', 'lang_short', 'lang_aria', 'theme_to_dark', 'theme_to_light', 'menu_open', 'menu_close'].forEach((k) => { if (!nonEmpty(STRINGS.en[k]) || !nonEmpty(STRINGS.km[k])) barProblems.push('string ' + k) })
+;['lang_other', 'lang_short', 'lang_aria', 'menu_open', 'menu_close'].forEach((k) => { if (!nonEmpty(STRINGS.en[k]) || !nonEmpty(STRINGS.km[k])) barProblems.push('string ' + k) })
 if (STRINGS.en.lang_other !== '\u1781\u17D2\u1798\u17C2\u179A' || STRINGS.km.lang_other !== 'English') barProblems.push('the language button must name the other language')
 if (!/\.quiet\s*\{[^}]*border:\s*0/.test(css) || !/\.nav a\s*\{[^}]*border:\s*0/.test(css)) barProblems.push('bar controls have no border')
-check('top bar and theme: one language button and one theme button that alternate, quiet controls, Sign in and Terms only when set, dark theme kept in the browser and applied by head.js, picker gone', barProblems)
+check('top bar: one language button that alternates, quiet controls, Sign in and Terms only when set, light only (no theme button, attribute, string, icon or stored key)', barProblems)
 
 const privProblems = []
 const privFile = path.join(SITE, 'privacy.html')
@@ -767,13 +767,13 @@ else {
   const consts = {}
   jsAll.forEach(([, s]) => { for (const m of s.matchAll(/const (\w+)\s*=\s*'(bos-[a-z-]+)'/g)) consts[m[1]] = m[2] })
   const keysUsed = new Set()
-  jsAll.forEach(([, s]) => { for (const m of s.matchAll(/(?:local|session)Storage\.(?:get|set|remove)Item\(\s*(?:'([^']+)'|(\w+))/g)) keysUsed.add(m[1] || consts[m[2]] || '?' + m[2]) })
-  const want = ['bos-demo-device', 'bos-site-lang', 'bos-site-shop', 'bos-site-theme']
-  if (JSON.stringify([...keysUsed].sort()) !== JSON.stringify(want)) privProblems.push('storage keys in use are ' + [...keysUsed].sort().join(',') + ', the page names language, theme, demo view and shop address')
+  jsAll.forEach(([, s]) => { for (const m of s.matchAll(/(?:local|session)Storage\.(?:get|set)Item\(\s*(?:'([^']+)'|(\w+))/g)) keysUsed.add(m[1] || consts[m[2]] || '?' + m[2]) })
+  const want = ['bos-demo-device', 'bos-site-lang', 'bos-site-shop']
+  if (JSON.stringify([...keysUsed].sort()) !== JSON.stringify(want)) privProblems.push('storage keys in use are ' + [...keysUsed].sort().join(',') + ', the page names language, demo view and shop address')
   if (!/Nothing you type on this website is sent to us/.test(STRINGS.en.priv_1) || !/shop address/.test(STRINGS.en.priv_7) || !/this browser until you press Forget/.test(STRINGS.en.priv_7)) privProblems.push('priv_1 and priv_7 must state what the code does with typed text and the shop address')
   const sentOut = jsAll.filter(([, s]) => /\blocation\.href\s*=|location\.assign|location\.replace|window\.open/.test(s)).map(([n]) => n)
   if (sentOut.join(',') !== 'site.js') privProblems.push('only site.js may send the visitor to another address, found ' + sentOut.join(','))
-  if (!/language/.test(STRINGS.en.priv_3) || !/theme/.test(STRINGS.en.priv_3) || !/demo view/.test(STRINGS.en.priv_3)) privProblems.push('priv_3 must name the three things kept')
+  if (!/language/.test(STRINGS.en.priv_3) || /theme/i.test(STRINGS.en.priv_3 + STRINGS.en.priv_7) || !/demo view/.test(STRINGS.en.priv_3)) privProblems.push('priv_3 must name the two things kept besides the shop address, and no theme')
   if (!/fonts\.googleapis\.com/.test(text) || !/Google Fonts/.test(STRINGS.en.priv_5)) privProblems.push('the font statement needs the font link it describes')
   const csp = read(path.join(SITE, '_headers'))
   if (!/connect-src 'self'/.test(csp) || !/script-src 'self'/.test(csp)) privProblems.push('the policy must keep connect-src and script-src to the site itself')

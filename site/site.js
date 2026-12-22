@@ -11,8 +11,6 @@ const STRINGS = {
     lang_other: 'ខ្មែរ',
     lang_short: 'ខ្មែរ',
     lang_aria: 'Change language to Khmer',
-    theme_to_dark: 'Switch to dark theme',
-    theme_to_light: 'Switch to light theme',
     menu_open: 'Open the menu',
     menu_close: 'Close the menu',
     sign_in: 'Sign in',
@@ -39,7 +37,7 @@ const STRINGS = {
     si_error: 'Type an address like shop.example.com',
     priv_1: 'This website uses no cookies. Nothing you type on this website is sent to us.',
     priv_2: 'It has no visitor statistics and no tracking scripts.',
-    priv_3: 'The language, theme and demo view you choose are kept in your browser. They are not sent anywhere.',
+    priv_3: 'The language and demo view you choose are kept in your browser. They are not sent anywhere.',
     priv_4: 'The demo runs in your browser. Nothing you type in it leaves your device.',
     priv_5: 'Fonts load from Google Fonts, so Google receives the request for them, with your internet address and browser details.',
     priv_6: 'Cloudflare delivers the pages and processes each request to do so.',
@@ -144,8 +142,6 @@ const STRINGS = {
     lang_other: 'English',
     lang_short: 'EN',
     lang_aria: 'ប្តូរទៅភាសាអង់គ្លេស',
-    theme_to_dark: 'ប្តូរទៅពណ៌ងងឹត',
-    theme_to_light: 'ប្តូរទៅពណ៌ភ្លឺ',
     menu_open: 'បើកម៉ឺនុយ',
     menu_close: 'បិទម៉ឺនុយ',
     sign_in: 'ចូលគណនី',
@@ -172,7 +168,7 @@ const STRINGS = {
     si_error: 'វាយអាសយដ្ឋានដូចជា shop.example.com',
     priv_1: 'គេហទំព័រនេះមិនប្រើខូគីទេ។ អ្វីដែលអ្នកវាយនៅលើគេហទំព័រនេះ មិនត្រូវបានផ្ញើមកយើងទេ។',
     priv_2: 'គ្មានស្ថិតិអ្នកទស្សនា និងគ្មានកូដតាមដានទេ។',
-    priv_3: 'ភាសា ពណ៌ និងទិដ្ឋភាពសាកល្បង ដែលអ្នកជ្រើស ត្រូវបានរក្សាទុកក្នុងកម្មវិធីរុករករបស់អ្នក។ វាមិនត្រូវបានផ្ញើទៅកន្លែងណាទេ។',
+    priv_3: 'ភាសា និងទិដ្ឋភាពសាកល្បង ដែលអ្នកជ្រើស ត្រូវបានរក្សាទុកក្នុងកម្មវិធីរុករករបស់អ្នក។ វាមិនត្រូវបានផ្ញើទៅកន្លែងណាទេ។',
     priv_4: 'ការសាកល្បងដំណើរការក្នុងកម្មវិធីរុករករបស់អ្នក។ អ្វីដែលអ្នកវាយចូល មិនចាកចេញពីឧបករណ៍របស់អ្នកទេ។',
     priv_5: 'ពុម្ពអក្សរផ្ទុកពី Google Fonts ដូច្នេះ Google ទទួលសំណើសុំពុម្ពអក្សរ រួមទាំងអាសយដ្ឋានអ៊ីនធឺណិត និងព័ត៌មានកម្មវិធីរុករករបស់អ្នក។',
     priv_6: 'Cloudflare ចែកចាយទំព័រទាំងនេះ ហើយដំណើរការរាល់សំណើដើម្បីចែកចាយ។',
@@ -292,7 +288,6 @@ if (typeof module !== 'undefined' && module.exports) module.exports = { STRINGS,
 
 if (typeof document !== 'undefined') {
   const STORE_KEY = 'bos-site-lang'
-  const THEME_KEY = 'bos-site-theme'
   const SHOP_KEY = 'bos-site-shop'
   const ICONS = {
     receipt: 'M6 3h12v18l-3-2-3 2-3-2-3 2z M9 8h6 M9 12h6',
@@ -313,8 +308,6 @@ if (typeof document !== 'undefined') {
     backup: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6 M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6',
     check: 'M5 12.5l4.5 4.5L19 7.5',
     chevD: 'M6 9l6 6 6-6',
-    moon: 'M20 14.5A8.5 8.5 0 019.5 4 8.5 8.5 0 1020 14.5z',
-    sun: 'M12 8a4 4 0 100 8 4 4 0 000-8z M12 2v2 M12 20v2 M4.9 4.9l1.4 1.4 M17.7 17.7l1.4 1.4 M2 12h2 M20 12h2 M4.9 19.1l1.4-1.4 M17.7 6.3l1.4-1.4',
     menu: 'M4 7h16 M4 12h16 M4 17h16',
     close: 'M6 6l12 12 M18 6L6 18',
     chat: 'M4 5h16v11H9l-5 4z',
@@ -1152,24 +1145,6 @@ if (typeof document !== 'undefined') {
     })
   }
 
-  const isDark = () => document.documentElement.getAttribute('data-theme') === 'dark'
-
-  const paintTheme = () => {
-    document.querySelectorAll('[data-theme-toggle]').forEach((b) => {
-      b.replaceChildren(icon(isDark() ? 'sun' : 'moon'))
-      b.setAttribute('aria-label', isDark() ? t('theme_to_light') : t('theme_to_dark'))
-    })
-  }
-
-  const setTheme = (name) => {
-    if (name === 'dark') document.documentElement.setAttribute('data-theme', 'dark')
-    else document.documentElement.removeAttribute('data-theme')
-    const scheme = document.querySelector('meta[name="color-scheme"]')
-    if (scheme) scheme.setAttribute('content', name === 'dark' ? 'dark' : 'light')
-    try { localStorage.setItem(THEME_KEY, name) } catch (e) { /* storage blocked: the choice lasts for this page */ }
-    paintTheme()
-  }
-
   const paintLang = () => {
     const other = lang === 'en' ? 'km' : 'en'
     document.querySelectorAll('[data-lang-toggle]').forEach((b) => {
@@ -1352,7 +1327,6 @@ if (typeof document !== 'undefined') {
     })
     document.querySelectorAll('[data-i18n-aria]').forEach((n) => { n.setAttribute('aria-label', t(n.getAttribute('data-i18n-aria'))) })
     paintLang()
-    paintTheme()
     paintMenu()
     if (document.getElementById('signin-opens')) paintSignin(false)
     const title = document.querySelector('title[data-i18n]')
@@ -1374,13 +1348,11 @@ if (typeof document !== 'undefined') {
   const asset = (name) => (document.documentElement.hasAttribute('data-root') ? '/' : '') + name
 
   const start = () => {
+    try { localStorage.removeItem('bos-site-theme') } catch (e) { /* storage blocked: nothing was kept */ }
     lang = detectLang()
     injectIcons()
     document.querySelectorAll('[data-lang-toggle]').forEach((b) => {
       b.addEventListener('click', () => setLang(lang === 'en' ? 'km' : 'en'))
-    })
-    document.querySelectorAll('[data-theme-toggle]').forEach((b) => {
-      b.addEventListener('click', () => setTheme(isDark() ? 'light' : 'dark'))
     })
     applyText()
     initMenu()
