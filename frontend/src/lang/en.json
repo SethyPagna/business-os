@@ -1854,6 +1854,7 @@
   "date_from": "From Date",
   "date_only": "date",
   "date_time_range": "Date & time range",
+  "date_window_reversed": "The end date is before the start date.",
   "date_to": "To Date",
   "dated_count_mapping_body": "Match each field this import needs to a column in your file. Fields marked required must be mapped; optional ones can be left as \"-- none --\".",
   "dated_reconciliation_suggestion_body": "These {count} products (e.g. \"{name}\") appear on more than one date at the same branch. If you're recording repeated stock counts over time, the Dated Stock Reconciliation import handles that better -- it works out what changed between counts instead of overwriting stock in place.",
