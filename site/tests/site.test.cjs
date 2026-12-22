@@ -92,7 +92,39 @@ if (!/<section[^>]*id="shops"[^>]*hidden/.test(indexHtmlText)) shopProblems.push
 const siteJsText = read(path.join(SITE, 'site.js'))
 if (!/noopener/.test(siteJsText) || !/_blank/.test(siteJsText)) shopProblems.push('shop links open in a new tab with rel noopener')
 if (!/section\.hidden = shops\.length === 0/.test(siteJsText)) shopProblems.push('the shops section must stay hidden while the list is empty')
+if (!plans.shops.some((s) => s.url === 'https:' + '//bm.khshop.workers.dev/' && s.name.en === 'BM Shop')) shopProblems.push('BM Shop must be listed with its address')
+if (!/a\.rel = 'noopener'/.test(siteJsText) || /\.href = (?!safeUrl)/.test(siteJsText.slice(siteJsText.indexOf('const renderShops'), siteJsText.indexOf('let railParts')))) shopProblems.push('shop links need rel noopener and only an https address')
 check('shops: an array (empty until filled), each entry an https address with name and what in en and km, hidden while empty', shopProblems)
+
+const linkProblems = []
+if (!plans.links || typeof plans.links.marketplace !== 'string') linkProblems.push('plans.json needs links.marketplace (empty string while there is no address)')
+else if (plans.links.marketplace !== '' && !/^https:\/\//.test(plans.links.marketplace)) linkProblems.push('links.marketplace must be empty or an https address')
+if (!/const renderMarket/.test(siteJsText) || !/safeUrl\(plansData && plansData\.links && plansData\.links\.marketplace\)/.test(siteJsText) || !/if \(!url\) return/.test(siteJsText)) linkProblems.push('the Marketplace link is drawn only from a safe https links.marketplace')
+const marketBlock = siteJsText.slice(siteJsText.indexOf('const renderMarket'), siteJsText.indexOf('const renderBar'))
+if (/target|_blank/.test(marketBlock)) linkProblems.push('the Marketplace link opens in the same tab')
+;['index.html', 'pricing.html', 'security.html', 'privacy.html', '404.html'].forEach((name) => {
+  const s = read(path.join(SITE, name))
+  if (!/id="create-box" role="dialog" aria-labelledby="create-title" hidden/.test(s) || !/id="create-close"/.test(s)) linkProblems.push(name + ' needs the Create shop box')
+  if ((s.match(/data-create aria-haspopup="dialog" aria-expanded="false" aria-controls="create-box"/g) || []).length !== (name === 'index.html' ? 3 : 2)) linkProblems.push(name + ' needs Create shop in the bar and the phone menu' + (name === 'index.html' ? ' and the hero' : ''))
+  if (/<a[^>]*data-create|<form\b/.test(s)) linkProblems.push(name + ' Create shop is a button that opens the box, never a link or a form')
+})
+if (!/const initCreate/.test(siteJsText) || !/e\.key === 'Escape'/.test(siteJsText.slice(siteJsText.indexOf('const initCreate'), siteJsText.indexOf('const initDoes')))) linkProblems.push('the Create shop box closes on Escape')
+const STR = require(path.join(SITE, 'site.js')).STRINGS
+;['create_shop', 'cr_title', 'cr_line', 'cr_close', 'nav_market'].forEach((k) => { if (!nonEmpty(STR.en[k]) || !nonEmpty(STR.km[k])) linkProblems.push('string ' + k + ' in both languages') })
+if (STR.en.cr_title !== 'Create your shop' || STR.en.cr_line !== 'Online sign-up opens soon.') linkProblems.push('the Create shop box wording')
+check('links: Create shop box on every page, Marketplace only from an https links.marketplace and in the same tab, BM Shop listed', linkProblems)
+
+const nameProblems = []
+const servedFiles = []
+const walkServed = (dir) => fs.readdirSync(dir, { withFileTypes: true }).forEach((e) => {
+  const p = path.join(dir, e.name)
+  if (e.isDirectory()) { if (e.name !== 'tests') walkServed(p) } else if (!['README.md', '.assetsignore'].includes(e.name)) servedFiles.push(p)
+})
+walkServed(SITE)
+servedFiles.forEach((f) => { if (/business[\s\u00a0_-]*os/i.test(read(f))) nameProblems.push(path.relative(SITE, f) + ' still says the old name') })
+if (plans.product.name !== 'FlexOS') nameProblems.push('product.name must be FlexOS')
+if (!/'FlexOS'/.test(siteJsText)) nameProblems.push('the fallback name in site.js must be FlexOS')
+check('name: FlexOS everywhere, the old name in no file that is served', nameProblems)
 
 const urlProblems = []
 codeFiles.concat(allFiles.filter((f) => /\.cjs$/i.test(f))).forEach((f) => {
@@ -662,7 +694,7 @@ else {
   if (!STRINGS.en.nf_h || !STRINGS.km.nf_h) notFoundProblems.push('404 heading in both languages')
 }
 const idFile = path.join(SITE, 'site-id.txt')
-if (!fs.existsSync(idFile) || read(idFile).trim() !== 'business-os-home') notFoundProblems.push('site-id.txt must hold business-os-home')
+if (!fs.existsSync(idFile) || read(idFile).trim() !== 'flexos-site') notFoundProblems.push('site-id.txt must hold flexos-site')
 check('404 page and site-id.txt: page in the site look with a way back, no demo scripts; the deploy guard marker', notFoundProblems)
 
 const statusProblems = []

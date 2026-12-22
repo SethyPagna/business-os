@@ -8,12 +8,17 @@ const STRINGS = {
     nav_intro: 'Introduction',
     nav_plans: 'Plans',
     nav_security: 'Security',
+    nav_market: 'Marketplace',
     lang_other: 'ខ្មែរ',
     lang_short: 'ខ្មែរ',
     lang_aria: 'Change language to Khmer',
     menu_open: 'Open the menu',
     menu_close: 'Close the menu',
     sign_in: 'Sign in',
+    create_shop: 'Create shop',
+    cr_title: 'Create your shop',
+    cr_line: 'Online sign-up opens soon.',
+    cr_close: 'Close',
     try_demo: 'Try the demo',
     title_index: '{name}: Introduction',
     title_pricing: '{name}: Plans and prices',
@@ -49,7 +54,6 @@ const STRINGS = {
     nf_back: 'Back to the introduction',
 
     hero_cta: 'See plans',
-    hero_plans: 'See plans',
     hero_kicker: 'For shops in Cambodia',
     hero_h: 'Your whole shop on one screen.',
     hero_line: 'Sell at the counter, keep stock right and see the day\'s money. In Khmer and English, on a phone or a computer.',
@@ -139,12 +143,17 @@ const STRINGS = {
     nav_intro: 'ការណែនាំ',
     nav_plans: 'កញ្ចប់',
     nav_security: 'សុវត្ថិភាព',
+    nav_market: 'ទីផ្សារ',
     lang_other: 'English',
     lang_short: 'EN',
     lang_aria: 'ប្តូរទៅភាសាអង់គ្លេស',
     menu_open: 'បើកម៉ឺនុយ',
     menu_close: 'បិទម៉ឺនុយ',
     sign_in: 'ចូលគណនី',
+    create_shop: 'បង្កើតហាង',
+    cr_title: 'បង្កើតហាងរបស់អ្នក',
+    cr_line: 'ការចុះឈ្មោះតាមអនឡាញនឹងបើកឆាប់ៗ។',
+    cr_close: 'បិទ',
     try_demo: 'សាកល្បងគំរូ',
     title_index: '{name}៖ ការណែនាំ',
     title_pricing: '{name}៖ កញ្ចប់ និងតម្លៃ',
@@ -180,7 +189,6 @@ const STRINGS = {
     nf_back: 'ត្រឡប់ទៅការណែនាំវិញ',
 
     hero_cta: 'មើលកញ្ចប់',
-    hero_plans: 'មើលកញ្ចប់',
     hero_kicker: 'សម្រាប់ហាងនៅកម្ពុជា',
     hero_h: 'ហាងទាំងមូលរបស់អ្នក នៅលើអេក្រង់តែមួយ។',
     hero_line: 'លក់នៅបញ្ជរ រក្សាស្តុកឱ្យត្រឹមត្រូវ ហើយមើលលុយប្រចាំថ្ងៃ។ មានភាសាខ្មែរ និងអង់គ្លេស លើទូរសព្ទ ឬកុំព្យូទ័រ។',
@@ -324,7 +332,7 @@ if (typeof document !== 'undefined') {
   const breaks = (text) => KEEP.reduce((s, parts) => s.split(parts.join('')).join(parts.join('\u2060')), text.replace(/(និង|ឬ|សម្រាប់|ដែល)(?=[\u1780-\u17B3])/g, '$1\u200B'))
 
   const t = (key, vars) => {
-    const name = plansData ? plansData.product.name : 'Business OS'
+    const name = plansData ? plansData.product.name : 'FlexOS'
     let text = String(STRINGS[lang][key]).replace('{name}', name)
     if (vars) Object.keys(vars).forEach((k) => { text = text.replace('{' + k + '}', vars[k]) })
     return lang === 'km' ? breaks(text) : text
@@ -1197,7 +1205,7 @@ if (typeof document !== 'undefined') {
       e.preventDefault()
       items[next].focus()
     })
-    const wide = window.matchMedia('(min-width: 700px)')
+    const wide = window.matchMedia('(min-width: 1200px)')
     if (wide.addEventListener) wide.addEventListener('change', (e) => { if (e.matches) setMenu(false) })
     paintMenu()
   }
@@ -1233,7 +1241,7 @@ if (typeof document !== 'undefined') {
   const initSignin = () => {
     const s = signin()
     if (!s.box || !s.input) return
-    const narrow = window.matchMedia('(max-width: 699px)')
+    const narrow = window.matchMedia('(max-width: 1199px)')
     let from = null
     const place = (trigger) => {
       const slot = narrow.matches ? document.querySelector('.signin-slot') : null
@@ -1274,6 +1282,36 @@ if (typeof document !== 'undefined') {
     if (narrow.addEventListener) narrow.addEventListener('change', () => { if (!s.box.hidden) close(false) })
   }
 
+  const initCreate = () => {
+    const box = document.getElementById('create-box')
+    const close = document.getElementById('create-close')
+    if (!box || !close) return
+    const triggers = Array.from(document.querySelectorAll('[data-create]'))
+    let from = null
+    const hide = (back) => {
+      box.hidden = true
+      triggers.forEach((b) => b.setAttribute('aria-expanded', 'false'))
+      if (!back) return
+      const target = from && from.getClientRects().length ? from : document.getElementById('menu-btn')
+      if (target) target.focus()
+    }
+    const show = (trigger) => {
+      from = trigger
+      if (trigger.closest('.menu-panel')) setMenu(false)
+      box.hidden = false
+      triggers.forEach((b) => b.setAttribute('aria-expanded', 'true'))
+      close.focus()
+    }
+    triggers.forEach((b) => b.addEventListener('click', () => { if (box.hidden) show(b); else hide(true) }))
+    close.addEventListener('click', () => hide(true))
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.stopPropagation(); hide(true) }
+      if (e.key === 'Tab') { e.preventDefault(); close.focus() }
+    })
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !box.hidden) hide(true) })
+    document.addEventListener('pointerdown', (e) => { if (!box.hidden && !box.contains(e.target) && !triggers.some((b) => b.contains(e.target))) hide(false) })
+  }
+
   const initDoes = () => {
     document.querySelectorAll('[data-demo-area]').forEach((a) => {
       a.addEventListener('click', (e) => {
@@ -1288,7 +1326,27 @@ if (typeof document !== 'undefined') {
     })
   }
 
+  const renderMarket = () => {
+    document.querySelectorAll('[data-market]').forEach((n) => n.remove())
+    const url = safeUrl(plansData && plansData.links && plansData.links.marketplace)
+    if (!url) return
+    const link = () => {
+      const a = el('a', null, t('nav_market'))
+      a.href = url
+      a.setAttribute('data-i18n', 'nav_market')
+      return a
+    }
+    const nav = document.querySelector('.nav')
+    if (nav) { const a = link(); a.setAttribute('data-market', ''); nav.appendChild(a) }
+    const menu = document.querySelector('.menu-list')
+    const slot = document.querySelector('.menu-list .signin-slot')
+    if (menu && slot) { const li = el('li'); li.setAttribute('data-market', ''); li.appendChild(link()); menu.insertBefore(li, slot) }
+    const foot = document.querySelector('.foot-col:not([data-contact]) ul:not([data-policies])')
+    if (foot) { const li = el('li'); li.setAttribute('data-market', ''); li.appendChild(link()); foot.appendChild(li) }
+  }
+
   const renderBar = () => {
+    renderMarket()
     document.querySelectorAll('[data-policies]').forEach((list) => {
       list.querySelectorAll('[data-terms]').forEach((n) => n.remove())
       if (!plansData || plansData.product.terms_ready !== true) return
@@ -1357,6 +1415,7 @@ if (typeof document !== 'undefined') {
     applyText()
     initMenu()
     initSignin()
+    initCreate()
     initDoes()
     initPill()
     initReveal()

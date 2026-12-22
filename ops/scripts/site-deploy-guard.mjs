@@ -1,20 +1,30 @@
 #!/usr/bin/env node
-// Guard around the static home page deploy (.github/workflows/site-deploy.yml).
+// Guard around the static site deploys (.github/workflows/site-deploy.yml). Two targets:
+//   site     the FlexOS home page (site/) on the Worker named "flexos".
+//   forward  the script-free forwarding pages (ops/site-forward/) on the old Worker name "home".
 //
-//   before  Refuses to go on when a Worker named "home" already exists in the account and is not this site, so the
+//   before  Refuses to go on when a Worker with the target's name already exists in the account and is not this site, so the
 //           deploy can never overwrite someone else's Worker. Reads only; changes nothing.
 //   after   Waits for the public address to serve this site, then checks the files that must and must not be public.
 //
+// Usage: site-deploy-guard.mjs before|after [site|forward]   (default site)
 // Needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in the environment. Neither value is ever printed.
 // The pure parts are exported so tests can run them without the network.
 
 import { pathToFileURL } from 'node:url'
 
-export const WORKER_NAME = 'home'
-export const SITE_MARKER = 'business-os-home'
+export const WORKER_NAME = 'flexos'
+export const SITE_MARKER = 'flexos-site'
+export const FORWARD_WORKER_NAME = 'home'
+export const FORWARD_MARKER = 'flexos-forward'
+// The id the home page carried while it lived on the name "home". The forwarding deploy may replace that site, and only that site.
+export const OLD_SITE_MARKER = 'business-os-home'
+// The one place that names the address the old name forwards to: the FlexOS Worker on this account's workers.dev subdomain.
+export const FORWARD_TARGET_HOST = 'flexos.khshop.workers.dev'
 export const API = 'https://api.cloudflare.com/client/v4'
 export const MISSING_WORKER_CODE = 10007
-export const REFUSAL = 'A Worker named home already exists in this account and is not this site. Nothing was changed.'
+export const REFUSAL = 'A Worker named flexos already exists in this account and is not this site. Nothing was changed.'
+export const FORWARD_REFUSAL = 'A Worker named home already exists in this account and is neither the old home page nor the forwarding site. Nothing was changed.'
 
 export const EXPECTED = [
   { path: '/', status: 200 },
@@ -25,9 +35,27 @@ export const EXPECTED = [
   { path: '/tests/site.test.cjs', status: 404 },
   { path: '/README.md', status: 404 }
 ]
+export const FORWARD_EXPECTED = [
+  { path: '/', status: 200 },
+  { path: '/pricing.html', status: 200 },
+  { path: '/security.html', status: 200 },
+  { path: '/privacy.html', status: 200 },
+  { path: '/no-such-page', status: 404 }
+]
 export const REQUIRED_HEADERS = ['content-security-policy', 'x-robots-tag']
 
+export const TARGETS = {
+  site: { name: WORKER_NAME, marker: SITE_MARKER, accepted: [SITE_MARKER], expected: EXPECTED, refusal: REFUSAL, redirects: false },
+  forward: { name: FORWARD_WORKER_NAME, marker: FORWARD_MARKER, accepted: [FORWARD_MARKER, OLD_SITE_MARKER], expected: FORWARD_EXPECTED, refusal: FORWARD_REFUSAL, redirects: true }
+}
+
 export class GuardError extends Error {}
+
+export function targetOf(name = 'site') {
+  const target = TARGETS[name]
+  if (!target) throw new GuardError('Unknown target ' + String(name) + '. Use site or forward.')
+  return target
+}
 
 export function subdomainFrom(response) {
   const sub = response && response.status === 200 && response.json && response.json.result ? response.json.result.subdomain : null
@@ -37,8 +65,8 @@ export function subdomainFrom(response) {
   return sub
 }
 
-export function siteUrl(sub, path = '/') {
-  return `https://${WORKER_NAME}.${sub}.workers.dev${path}`
+export function siteUrl(sub, path = '/', target = 'site') {
+  return `https://${targetOf(target).name}.${sub}.workers.dev${path}`
 }
 
 export function apiErrorCodes(json) {
@@ -51,21 +79,35 @@ export function workerExists(response) {
   throw new GuardError('Could not tell whether the Worker exists (status ' + (response ? response.status : 'none') + '). Nothing was changed.')
 }
 
-export function markerMatches(status, body) {
-  return status === 200 && typeof body === 'string' && body.trim() === SITE_MARKER
+export function markerMatches(status, body, target = 'site') {
+  return status === 200 && typeof body === 'string' && targetOf(target).accepted.includes(body.trim())
 }
 
-export function verdictBefore({ exists, markerStatus, markerBody }) {
+export function verdictBefore({ exists, markerStatus, markerBody }, target = 'site') {
+  const t = targetOf(target)
   if (!exists) return { ok: true, line: 'first deploy' }
-  if (markerMatches(markerStatus, markerBody)) return { ok: true, line: 'The Worker named home is this site: updating it.' }
-  return { ok: false, line: REFUSAL }
+  if (markerMatches(markerStatus, markerBody, target)) return { ok: true, line: `The Worker named ${t.name} is this site: updating it.` }
+  return { ok: false, line: t.refusal }
 }
 
-// responses: { '/path': { status, headers: { name: value } } } with lower-case header names.
-export function verdictAfter(responses, base = '') {
+// The forwarding pages must point at the FlexOS address of this account: the page for path P holds a refresh to base + P.
+export function forwardProblems(responses, base) {
+  const problems = []
+  for (const path of ['/', '/pricing.html', '/security.html', '/privacy.html']) {
+    const got = responses[path]
+    const want = `content="0; url=${base}${path === '/' ? '/' : path}"`
+    if (!got || typeof got.text !== 'string' || !got.text.includes(want)) problems.push(`${path} does not forward to ${base}${path}`)
+  }
+  return problems
+}
+
+// responses: { '/path': { status, headers: { name: value }, text } } with lower-case header names.
+// base: for the forward target, the address the pages must forward to (https://flexos.<subdomain>.workers.dev).
+export function verdictAfter(responses, base = '', target = 'site') {
+  const t = targetOf(target)
   const lines = []
   let ok = true
-  for (const want of EXPECTED) {
+  for (const want of t.expected) {
     const got = responses[want.path]
     const good = !!got && got.status === want.status
     if (!good) ok = false
@@ -76,6 +118,11 @@ export function verdictAfter(responses, base = '') {
     const good = !!root && !!root.headers && typeof root.headers[name] === 'string' && root.headers[name].length > 0
     if (!good) ok = false
     lines.push(`${good ? 'ok  ' : 'FAIL'} / carries the ${name} header`)
+  }
+  if (t.redirects) {
+    const bad = forwardProblems(responses, base)
+    if (bad.length) ok = false
+    lines.push(bad.length ? 'FAIL ' + bad.join('; ') : 'ok   every page forwards to ' + base)
   }
   return { ok, lines, base }
 }
@@ -107,35 +154,37 @@ async function getPublic(fetchImpl, url) {
   return { status: res.status, headers, text: await res.text() }
 }
 
-export async function runBefore(env, { fetch: fetchImpl = fetch, log = console.log } = {}) {
+export async function runBefore(env, { fetch: fetchImpl = fetch, log = console.log, target = 'site' } = {}) {
+  const t = targetOf(target)
   const api = makeApi(env, fetchImpl)
   const sub = subdomainFrom(await api('/workers/subdomain'))
-  const exists = workerExists(await api(`/workers/scripts/${WORKER_NAME}/settings`))
+  const exists = workerExists(await api(`/workers/scripts/${t.name}/settings`))
   let markerStatus = 0
   let markerBody = ''
   if (exists) {
     try {
-      const got = await getPublic(fetchImpl, siteUrl(sub, '/site-id.txt'))
+      const got = await getPublic(fetchImpl, siteUrl(sub, '/site-id.txt', target))
       markerStatus = got.status
       markerBody = got.text
     } catch (e) {
       markerStatus = 0
     }
   }
-  const verdict = verdictBefore({ exists, markerStatus, markerBody })
+  const verdict = verdictBefore({ exists, markerStatus, markerBody }, target)
   log(verdict.line)
   return verdict.ok ? 0 : 1
 }
 
-export async function runAfter(env, { fetch: fetchImpl = fetch, log = console.log, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now, waitMs = 180000, everyMs = 5000, settleTries = 12 } = {}) {
+export async function runAfter(env, { fetch: fetchImpl = fetch, log = console.log, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now, waitMs = 180000, everyMs = 5000, settleTries = 12, target = 'site' } = {}) {
+  const t = targetOf(target)
   const api = makeApi(env, fetchImpl)
   const sub = subdomainFrom(await api('/workers/subdomain'))
   const started = now()
   let live = false
   for (;;) {
     try {
-      const got = await getPublic(fetchImpl, siteUrl(sub, '/site-id.txt'))
-      if (markerMatches(got.status, got.text)) { live = true; break }
+      const got = await getPublic(fetchImpl, siteUrl(sub, '/site-id.txt', target))
+      if (got.status === 200 && got.text.trim() === t.marker) { live = true; break }
     } catch (e) { /* not reachable yet */ }
     if (now() - started >= waitMs) break
     await sleep(everyMs)
@@ -147,16 +196,17 @@ export async function runAfter(env, { fetch: fetchImpl = fetch, log = console.lo
   // A new deploy reaches Cloudflare's edge file by file: the marker can answer before the pages do
   // (seen on the first deploy: / answered 404 for a few seconds). Ask again before calling it a miss.
   let verdict = null
+  const forwardBase = 'https://' + WORKER_NAME + '.' + sub + '.workers.dev'
   for (let attempt = 1; attempt <= settleTries; attempt += 1) {
     const responses = {}
-    for (const want of EXPECTED) {
-      try { responses[want.path] = await getPublic(fetchImpl, siteUrl(sub, want.path)) } catch (e) { responses[want.path] = null }
+    for (const want of t.expected) {
+      try { responses[want.path] = await getPublic(fetchImpl, siteUrl(sub, want.path, target)) } catch (e) { responses[want.path] = null }
     }
-    verdict = verdictAfter(responses)
+    verdict = verdictAfter(responses, t.redirects ? forwardBase : '', target)
     if (verdict.ok || attempt === settleTries) break
     await sleep(everyMs)
   }
-  log('Public address: ' + siteUrl(sub, '/'))
+  log('Public address: ' + siteUrl(sub, '/', target))
   verdict.lines.forEach((l) => log(l))
   return verdict.ok ? 0 : 1
 }
@@ -164,9 +214,11 @@ export async function runAfter(env, { fetch: fetchImpl = fetch, log = console.lo
 async function main() {
   const mode = process.argv[2]
   try {
-    if (mode === 'before') return await runBefore(process.env)
-    if (mode === 'after') return await runAfter(process.env)
-    console.error('Usage: site-deploy-guard.mjs before|after')
+    const target = process.argv[3] || 'site'
+    targetOf(target)
+    if (mode === 'before') return await runBefore(process.env, { target })
+    if (mode === 'after') return await runAfter(process.env, { target })
+    console.error('Usage: site-deploy-guard.mjs before|after [site|forward]')
     return 2
   } catch (e) {
     console.error(e instanceof GuardError ? e.message : 'The guard stopped on an unexpected error (' + (e && e.name ? e.name : 'Error') + '). Nothing was changed.')

@@ -1,6 +1,6 @@
 {
   "product": {
-    "name": "Business OS",
+    "name": "FlexOS",
     "terms_ready": false,
     "tagline": {
       "en": "One system for your shop: till, stock, sales and reports.",
@@ -449,6 +449,16 @@
     }
   ],
   "limits": [],
-  "shops": [],
+  "links": {
+    "marketplace": ""
+  },
+  "shops": [
+    {
+      "name": { "en": "BM Shop", "km": "BM Shop" },
+      "what": { "en": "Online shop", "km": "ហាងអនឡាញ" },
+      "url": "https://bm.khshop.workers.dev/",
+      "picture": null
+    }
+  ],
   "about": null
 }

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light">
-<title data-i18n="title_security">Business OS: Security</title>
+<title data-i18n="title_security">FlexOS: Security</title>
 <script src="head.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -16,7 +16,7 @@
 <a class="skip" href="#main" data-i18n="skip">Skip to content</a>
 <header class="top">
   <div class="wrap bar">
-    <a class="brand" href="index.html"><span class="brand-mark" data-icon="mark"></span><span data-product-name>Business OS</span></a>
+    <a class="brand" href="index.html"><span class="brand-mark" data-icon="mark"></span><span data-product-name>FlexOS</span></a>
     <nav class="nav" data-i18n-aria="nav_label" aria-label="Main menu">
       <a href="index.html" data-i18n="nav_intro">Introduction</a>
       <a href="pricing.html" data-i18n="nav_plans">Plans</a>
@@ -25,6 +25,7 @@
     <div class="bar-tools">
       <button type="button" class="quiet" data-lang-toggle><span data-icon="globe"></span><span class="lang-long"></span><span class="lang-short"></span></button>
       <button type="button" class="quiet bar-signin" data-signin aria-haspopup="dialog" aria-expanded="false" aria-controls="signin-box" data-i18n="sign_in">Sign in</button>
+      <button type="button" class="btn btn-sec bar-create" data-create aria-haspopup="dialog" aria-expanded="false" aria-controls="create-box" data-i18n="create_shop">Create shop</button>
       <a class="btn bar-try" href="index.html#try" data-i18n="try_demo">Try the demo</a>
       <button type="button" class="quiet quiet-icon bar-menu" id="menu-btn" aria-expanded="false" aria-controls="menu-panel" data-menu-toggle></button>
     </div>
@@ -36,6 +37,7 @@
         <li><a href="pricing.html" data-i18n="nav_plans">Plans</a></li>
         <li><a href="security.html" aria-current="page" data-i18n="nav_security">Security</a></li>
         <li class="signin-slot"><button type="button" class="signin-item" data-signin aria-haspopup="dialog" aria-expanded="false" aria-controls="signin-box" data-i18n="sign_in">Sign in</button></li>
+        <li><button type="button" class="signin-item create-item" data-create aria-haspopup="dialog" aria-expanded="false" aria-controls="create-box" data-i18n="create_shop">Create shop</button></li>
         <li><a class="btn" href="index.html#try" data-i18n="try_demo">Try the demo</a></li>
       </ul>
     </div>
@@ -48,6 +50,11 @@
     <p class="signin-opens" id="signin-opens" aria-live="polite"></p>
     <p class="signin-note" data-i18n="si_note">You sign in on your shop's own page.</p>
     <div class="signin-acts"><button type="button" class="btn" id="signin-open" data-i18n="si_open">Open</button><button type="button" class="quiet signin-forget" id="signin-forget" data-i18n="si_forget" hidden>Forget</button></div>
+  </div>
+  <div class="signin-box create-box" id="create-box" role="dialog" aria-labelledby="create-title" hidden>
+    <p class="signin-title" id="create-title" data-i18n="cr_title">Create your shop</p>
+    <p class="signin-line" data-i18n="cr_line">Online sign-up opens soon.</p>
+    <div class="signin-acts"><button type="button" class="btn" id="create-close" data-i18n="cr_close">Close</button></div>
   </div>
 </header>
 <div class="here" id="here">
@@ -92,7 +99,7 @@
   <div class="wrap">
     <div class="foot-cols">
       <div class="foot-col foot-about">
-        <p class="foot-brand"><span class="brand-mark" data-icon="mark"></span><strong data-product-name data-one-row>Business OS</strong></p>
+        <p class="foot-brand"><span class="brand-mark" data-icon="mark"></span><strong data-product-name data-one-row>FlexOS</strong></p>
         <p class="foot-line" data-i18n="foot_line">Shop system: till, stock, sales and reports.</p>
       </div>
       <nav class="foot-col" data-i18n-aria="foot_product" aria-label="Product">
@@ -117,7 +124,7 @@
       </div>
     </div>
     <div class="foot-bottom">
-      <p class="foot-copy" data-i18n="foot_copy">© 2026 Business OS</p>
+      <p class="foot-copy" data-i18n="foot_copy">© 2026 FlexOS</p>
       <div class="foot-tools">
         <button type="button" class="quiet" data-lang-toggle><span data-icon="globe"></span><span class="lang-long"></span></button>
       </div>

@@ -1,13 +1,17 @@
-# Puts the static home page (site/) on its public address: a Cloudflare Worker named
-# "home" that serves files only and runs no script, at https://home.<account subdomain>.workers.dev.
+# Puts the static FlexOS home page (site/) on its public address: a Cloudflare Worker named
+# "flexos" that serves files only and runs no script, at https://flexos.<account subdomain>.workers.dev.
+# With target forward it instead deploys the script-free forwarding pages (ops/site-forward/) on the old
+# Worker name "home", so the old address sends visitors to the new one.
 #
 # Runs ONLY when someone presses "Run workflow", and refuses to start unless the confirm box
 # holds the word site-deploy. It uses the secrets of the `bm` environment (the account the
 # site lives in) and touches nothing else: no D1 database, no R2 bucket, no other Worker,
 # no secret, no route and no domain. ops/scripts/site-deploy-guard.mjs stops the run when a
-# Worker named home already exists and is not this site, and checks the public address
-# afterwards (the files that must be public, the files that must not, the security headers).
-# Settings live in ops/site/wrangler.toml; site/_headers and site/.assetsignore ship with the site.
+# Worker with the target's name already exists and is not this site (the forwarding deploy may replace
+# only the old home page), and checks the public address afterwards (the files that must be public, the
+# files that must not, the security headers).
+# Settings live in ops/site/wrangler.toml and ops/site-forward/wrangler.toml; site/_headers and
+# site/.assetsignore ship with the site, ops/site-forward/_headers with the forwarding pages.
 name: Site deploy
 
 on:
@@ -22,6 +26,14 @@ on:
         description: Type site-deploy to confirm
         required: true
         type: string
+      target:
+        description: What to deploy (site is the FlexOS home page, forward is the redirect pages on the old name home)
+        required: true
+        default: site
+        type: choice
+        options:
+          - site
+          - forward
 
 permissions:
   contents: read
@@ -52,8 +64,9 @@ jobs:
           }
 
   deploy:
-    name: Deploy the home page
+    name: Deploy the FlexOS home page
     needs: gate
+    if: ${{ inputs.target == 'site' }}
     runs-on: ubuntu-latest
     environment: bm
     timeout-minutes: 15
@@ -72,7 +85,7 @@ jobs:
       - name: Check the site files
         run: node site/tests/site.test.cjs
 
-      - name: Check that the name home is free or already this site
+      - name: Check that the name flexos is free or already this site
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -94,3 +107,48 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node ops/scripts/site-deploy-guard.mjs after
+
+  deploy-forward:
+    name: Deploy the forwarding pages on the old name home
+    needs: gate
+    if: ${{ inputs.target == 'forward' }}
+    runs-on: ubuntu-latest
+    environment: bm
+    timeout-minutes: 15
+    steps:
+      - name: Check out the chosen ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Check the forwarding files
+        run: node cloudflare/scripts/test-site-deploy-pure.cjs
+
+      - name: Check that the name home is the old home page, the forwarding pages, or free
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node ops/scripts/site-deploy-guard.mjs before forward
+
+      - name: Install the pinned wrangler
+        working-directory: cloudflare
+        run: npm ci --no-audit --no-fund
+
+      - name: Deploy the forwarding Worker
+        working-directory: cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy --config ../ops/site-forward/wrangler.toml
+
+      - name: Check the old address
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node ops/scripts/site-deploy-guard.mjs after forward
