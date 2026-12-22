@@ -47,6 +47,7 @@ import { ALL_PHONE_FIELDS_SENT, UNDO_PHONE_HIDDEN_FALLBACK, undoNeedsHiddenPhone
 import { undoNeedsHiddenValue } from '../../utils/hiddenValueUndo.ts'
 import { readContactDuplicateDecisionError, resolveContactDuplicateSyncError, type ContactDuplicateMatch } from './contactDuplicates'
 import { contactWriteAccess, isContactFormAllowed } from './contactWriteAccess.ts'
+import { contactBulkKeptMessage, customerRowShowsHistory, isContactHistoryRefusal, localizeContactHistoryRefusal } from './deliveryRefusal'
 import { effectivePermissions, type PermissionUser } from '../../utils/permissions.ts'
 import { useSavingGate } from '../../utils/useSavingGate.ts'
 
@@ -665,9 +666,14 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
     isUndoRestore: true,
   }), [user?.id, user?.name])
 
-  const runCustomerMutation = useCallback(async (loader: () => unknown | Promise<unknown>, label: string): Promise<CustomerMutationResult> => (
-    await withLoaderTimeout(loader, label, CUSTOMER_MUTATION_TIMEOUT_MS) as CustomerMutationResult
-  ), [])
+  const runCustomerMutation = useCallback(async (loader: () => unknown | Promise<unknown>, label: string): Promise<CustomerMutationResult> => {
+    try {
+      return await withLoaderTimeout(loader, label, CUSTOMER_MUTATION_TIMEOUT_MS) as CustomerMutationResult
+    } catch (error) {
+      // Every delete (button, bulk, undo of an add, redo of a delete) passes here.
+      throw localizeContactHistoryRefusal(error, (key, fallback) => tr(t, key, fallback), 'customer_has_history')
+    }
+  }, [t])
 
   const clearLoadWatchdog = useCallback(() => {
     if (loadWatchdogRef.current != null) {
@@ -968,9 +974,10 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
 
   const handleBulkDelete = async () => {
     if (!canBulkContactsRef.current || !selectedIds.size || !beginSingleAction(bulkDeleteInFlightRef, { blocked: bulkActionBusy })) return
+    const withHistory = buildSelectedSnapshots(customers, [...selectedIds]).filter(customerRowShowsHistory).length
     if (!(await askToConfirm({
       title: tr(t, 'confirm_delete_customers', 'Delete selected customers?'),
-      items: [{ label: tr(t, 'selected', 'Selected'), value: selectedIds.size }],
+      items: [{ label: tr(t, 'selected', 'Selected'), value: selectedIds.size }, ...(withHistory ? [{ label: tr(t, 'contact_bulk_has_history', 'Has history, kept'), value: withHistory }] : [])],
       confirmLabel: tr(t, 'delete', 'Delete'),
       danger: true,
     }))) {
@@ -1031,7 +1038,10 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
           },
         })
       }
-      if (failedIds.length) {
+      const keptNames = deleteRun.failures.filter((entry) => isContactHistoryRefusal(entry.error)).map((entry) => String(snapshotById.get(Number(entry.item))?.name || `#${entry.item}`))
+      if (keptNames.length) {
+        notify(contactBulkKeptMessage((key, fallback) => tr(t, key, fallback), deletedCount, failedIds.length, keptNames), 'warning')
+      } else if (failedIds.length) {
         notify(`Deleted ${deletedCount} customer(s), ${failedIds.length} failed`, 'warning')
       } else {
         notify(`${deletedCount} ${tr(t, 'deleted', 'deleted')}`)
@@ -1334,7 +1344,7 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
                 )}
               </td>
               <td className="px-2 py-1.5 text-right" onClick={(event) => event.stopPropagation()}>
-                <ThreeDotMenu onDetails={() => { setSelected(customerRow); setModal('detail') }} onEdit={canEditContact ? () => { setSelected(customerRow); setModal('form') } : undefined} onDelete={canDeleteContact ? () => handleDelete(customerRow) : undefined} />
+                <ThreeDotMenu onDetails={() => { setSelected(customerRow); setModal('detail') }} onEdit={canEditContact ? () => { setSelected(customerRow); setModal('form') } : undefined} onDelete={canDeleteContact && !customerRowShowsHistory(customerRow) ? () => handleDelete(customerRow) : undefined} />
               </td>
             </tr>
           )
@@ -1493,7 +1503,7 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
             [tr(t, 'col_added', 'Added'), fmtDateTime24(selected.created_at)],
           ]}
           onEdit={canEditContact ? () => setModal('form') : undefined}
-          onDelete={canDeleteContact ? () => handleDelete(selected) : undefined}
+          onDelete={canDeleteContact && !customerRowShowsHistory(selected) ? () => handleDelete(selected) : undefined}
           onClose={() => { setModal(null); setSelected(null) }}
           t={t}
           extraButtons={[

@@ -74,6 +74,65 @@ export async function deleteDeliveryContactUnlessUsed(db: D1Compat, id: number, 
   return { deleted: true }
 }
 
+// Customers and suppliers follow the same rule (owner rule: history is never deleted). A restored contact gets a new id,
+// so a deleted one's sales, returns, points, lots, invoices and website account would point at nothing for good.
+export const CONTACT_HAS_HISTORY_CODE = 'contact_has_history'
+const CONTACT_HISTORY_MARKER = 'contact_history_in_use'
+
+export type HistoryContactTable = 'customers' | 'suppliers'
+
+// [table, id column, indexed condition]. Indexed tables are probed per contact and stop at the first row. The two tables
+// with no index on the column (returns for a customer, share submissions) are read once per check, whatever the ids.
+const CONTACT_HISTORY_PROBES: Record<HistoryContactTable, { indexed: Array<[string, string, string?]>; scanned: Array<[string, string]> }> = {
+  customers: {
+    indexed: [['sales', 'customer_id'], ['loyalty_point_adjustments', 'customer_id'], ['portal_accounts', 'contact_id'], ['customer_receivables', 'customer_id']],
+    scanned: [['returns', 'customer_id'], ['customer_share_submissions', 'customer_id']],
+  },
+  suppliers: {
+    // A supplier return never carries a sale_id, so that index narrows the read to the returns without a sale.
+    indexed: [['product_batches', 'supplier_id'], ['supplier_invoices', 'supplier_id'], ['returns', 'supplier_id', 'sale_id IS NULL AND ']],
+    scanned: [],
+  },
+}
+
+const CHECKED_IDS_SQL = `SELECT CAST(value AS INTEGER) FROM json_each(@ids)`
+
+// Aborts the batch it sits in when any of the ids has history.
+export function buildContactHistoryGuard(table: HistoryContactTable, ids: number[]): Statement {
+  const probes = CONTACT_HISTORY_PROBES[table]
+  const named = [...probes.indexed, ...probes.scanned]
+    .map(([from, column, narrow = '']) => `EXISTS (SELECT 1 FROM ${from} WHERE ${narrow}${column} IN (${CHECKED_IDS_SQL}))`)
+    .join(' OR ')
+  return {
+    sql: `SELECT CASE WHEN ${named}
+      THEN json_extract('[]', '$[${CONTACT_HISTORY_MARKER}]') ELSE 1 END AS contact_history_guard`,
+    params: { ids: JSON.stringify(ids) },
+  }
+}
+
+export function isContactHasHistoryError(error: unknown): boolean {
+  return String(error instanceof Error ? error.message : error).includes(CONTACT_HISTORY_MARKER)
+}
+
+// Which of the ids have history, in one read.
+export async function loadContactsWithHistory(db: D1Compat, table: HistoryContactTable, ids: number[]): Promise<Set<number>> {
+  if (!ids.length) return new Set()
+  const probes = CONTACT_HISTORY_PROBES[table]
+  const named = [
+    ...probes.indexed.map(([from, column, narrow = '']) => `EXISTS (SELECT 1 FROM ${from} WHERE ${narrow}${column} = c.id)`),
+    ...probes.scanned.map(([from, column]) => `c.id IN (SELECT ${column} FROM ${from} WHERE ${column} IS NOT NULL)`),
+  ].join(' OR ')
+  const rows = await db.prepare(`WITH c(id) AS (${CHECKED_IDS_SQL}) SELECT id FROM c WHERE ${named}`)
+    .all<{ id: number }>({ ids: JSON.stringify(ids) })
+  return new Set(rows.map((row) => Number(row.id)))
+}
+
+export function contactHasHistoryBody(table: HistoryContactTable, name: unknown) {
+  const label = String(name || '').trim() || (table === 'customers' ? 'This customer' : 'This supplier')
+  const history = table === 'customers' ? 'sales, returns, points or a website account' : 'stock received, returns or invoices'
+  return { error: `${label} has ${history}, so it can't be deleted. If it's a duplicate, merge it in Conflicts.`, code: CONTACT_HAS_HISTORY_CODE }
+}
+
 // reset-section "Delivery contacts": clears every delivery person no sale or fee names. Named ones stay, so no sale or
 // fee is left pointing at a missing id; the rest of the table is what remains after this runs (the kept count).
 export const RESET_UNUSED_DELIVERY_CONTACTS_SQL = `DELETE FROM delivery_contacts
