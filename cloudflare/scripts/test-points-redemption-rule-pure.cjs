@@ -91,4 +91,17 @@ for (const refusal of ['membership_discount_without_points', 'membership_points_
   assert.ok(sample && sample.message.length < 80 && !/undefined|NaN/.test(sample.message), refusal + ' has a short plain message')
 }
 
+// A point value of zero or empty is worth nothing: no discount in either currency, whichever copy is asked.
+for (const copy of copies) {
+  for (const unitValueUsdSetting of ['', '  ', '0', 0, '0.00']) {
+    for (const unitValueKhrSetting of ['', '5000']) {
+      const worthless = { ...settings, unitValueUsdSetting, unitValueKhrSetting, pointsRedeemed: 20 }
+      const label = JSON.stringify([unitValueUsdSetting, unitValueKhrSetting])
+      assert.equal(code(copy.checkPointsDiscount({ ...worthless, discountUsd: 1, discountKhr: 0 })), 'membership_discount_above_points_value', 'usd ' + label)
+      assert.equal(code(copy.checkPointsDiscount({ ...worthless, discountUsd: 0, discountKhr: 1000 })), 'membership_discount_above_points_value', 'khr ' + label)
+      assert.equal(copy.checkPointsDiscount({ ...worthless, discountUsd: 0, discountKhr: 0 }), null, 'no discount ' + label)
+    }
+  }
+}
+
 console.log('PASS points redemption rule: twins identical, unit arithmetic equals the till oracle, rule cases')

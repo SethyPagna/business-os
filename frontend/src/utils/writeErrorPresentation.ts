@@ -33,7 +33,7 @@ const SCREEN_PRESENTED_REFUSALS: ReadonlySet<string> = new Set(['shift_required_
 // tests/writeBannerOwnRefusal.test.ts). Only the POS sale create ('sales:create') shows them; the Sales edit, add-items, status and bulk writes
 // can answer the same codes without restating them, so they keep the bar.
 const POS_SALE_CREATE_CHANNEL = 'sales:create'
-const POS_SALE_CREATE_REFUSALS: ReadonlySet<string> = new Set(['delivery_contact_missing', 'customer_state_conflict', 'insufficient_payment_for_status', 'sale_payment_rows_mismatch', 'riel_cash_not_hundreds', 'sale_discount_exceeds_price', 'sale_discount_exceeds_subtotal', 'insufficient_stock_for_item'])
+const POS_SALE_CREATE_REFUSALS: ReadonlySet<string> = new Set(['delivery_contact_missing', 'customer_state_conflict', 'insufficient_payment_for_status', 'sale_payment_rows_mismatch', 'riel_cash_not_hundreds', 'sale_discount_exceeds_price', 'sale_discount_exceeds_subtotal', 'insufficient_stock_for_item', 'membership_discount_without_points', 'membership_points_not_whole_units', 'membership_discount_above_points_value'])
 
 export function writeRefusalHasOwnMessage(error: WriteErrorDetail | null | undefined): boolean {
   if (typeof error?.code !== 'string') return false

@@ -16,6 +16,14 @@ function readBound(value: unknown): { day: string; instant: number | null } | nu
   return day ? { day, instant: null } : null
 }
 
+/** An import review row carries this refusal as "code: English"; show the pack sentence instead. Other messages pass through. */
+export function importRowMessage(message: unknown, t: (key: string) => unknown): string {
+  const text = String(message ?? '')
+  if (!text.startsWith(`${DATE_WINDOW_REVERSED_CODE}:`)) return text
+  const translated = t(DATE_WINDOW_REVERSED_CODE)
+  return typeof translated === 'string' && translated && translated !== DATE_WINDOW_REVERSED_CODE ? translated : DATE_WINDOW_REVERSED_MESSAGE
+}
+
 /** False when either side is blank or unreadable: that is refused elsewhere. */
 export function dateWindowReversed(start: unknown, end: unknown): boolean {
   const from = readBound(start)

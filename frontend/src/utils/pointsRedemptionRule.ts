@@ -66,14 +66,15 @@ export function checkPointsDiscount(input: PointsDiscountInput): PointsDiscountR
     return { code: 'membership_points_not_whole_units', message: `Points must be spent in steps of ${unit}. Nothing was recorded.` }
   }
   const units = pointsRedeemed / unit
-  // Both readings of the setting are honoured so a till on either reading is never refused.
-  const usdReadings = [redeemUnitValueUsdV1(input.unitValueUsdSetting), redeemUnitValueUsdLegacy(input.unitValueUsdSetting)].filter(Number.isFinite)
-  const unitUsd = Math.max(...usdReadings)
+  // A value set to zero or empty is worth nothing in either currency; the older reading would call it $1. Otherwise the larger reading is honoured.
+  const current = redeemUnitValueUsdV1(input.unitValueUsdSetting)
+  const worthless = current === 0
+  const unitUsd = worthless ? 0 : Math.max(...[current, redeemUnitValueUsdLegacy(input.unitValueUsdSetting)].filter(Number.isFinite))
   const maxUsd = units * unitUsd
   if (discountUsd > maxUsd + POINTS_DISCOUNT_USD_TOLERANCE) {
     return { code: 'membership_discount_above_points_value', message: 'The points discount is more than these points are worth. Nothing was recorded.' }
   }
-  const maxKhr = Math.max(units * redeemUnitValueKhr(input.unitValueKhrSetting, exchangeRate), discountUsd * exchangeRate)
+  const maxKhr = worthless ? 0 : Math.max(units * redeemUnitValueKhr(input.unitValueKhrSetting, exchangeRate), discountUsd * exchangeRate)
   if (discountKhr > maxKhr + POINTS_DISCOUNT_KHR_TOLERANCE) {
     return { code: 'membership_discount_above_points_value', message: 'The points discount is more than these points are worth. Nothing was recorded.' }
   }

@@ -218,7 +218,7 @@ export default function ManagePromotionsModal({ onClose, productOptions = [] }: 
     // http(s) or a site-relative path. Checked here so the author is told
     // what is wrong with their link instead of getting a bare 400 back.
     if (form.link_type === 'url' && !isSafeLinkUrl(form.link_url)) return copy('strip_link_url_invalid', 'Use a link that starts with https:// or a page path that starts with /.')
-    if (form.starts_at && form.ends_at && form.starts_at > form.ends_at) return copy('endDateAfterStart', 'End date must be after start date')
+    if (form.starts_at && form.ends_at && form.starts_at > form.ends_at) return copy('date_window_reversed', 'The end date is before the start date.')
     return null
   }
 
