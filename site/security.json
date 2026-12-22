@@ -216,7 +216,7 @@
     { "en": "Uploaded pictures and videos open for anyone with the link.", "km": "រូបភាព និងវីដេអូដែលផ្ទុកឡើង បើកបានសម្រាប់អ្នកណាមានតំណ។" },
     { "en": "It also depends on strong passwords and who is administrator.", "km": "វាក៏អាស្រ័យលើពាក្យសម្ងាត់ខ្លាំង និងអ្នកណាជាអ្នកគ្រប់គ្រងជាន់ខ្ពស់។" },
     { "en": "New passwords are not checked against leaked-password lists.", "km": "ពាក្យសម្ងាត់ថ្មីមិនត្រូវបានផ្ទៀងជាមួយបញ្ជីពាក្យសម្ងាត់ដែលធ្លាប់លេចធ្លាយទេ។" },
-    { "en": "No online payment; Business OS does not move money.", "km": "គ្មានការទូទាត់អនឡាញ ហើយ Business OS មិនផ្ទេរប្រាក់ទេ។" },
+    { "en": "No online payment; FlexOS does not move money.", "km": "គ្មានការទូទាត់អនឡាញ ហើយ FlexOS មិនផ្ទេរប្រាក់ទេ។" },
     { "en": "Undo cannot reverse creating returns, shift actions, expense deletes, imports.", "km": "ប៊ូតុង «ត្រឡប់វិញ» មិនអាចត្រឡប់ការបង្កើតការប្រគល់មកវិញ សកម្មភាពវេនការងារ ការលុបចំណាយ ការនាំចូលទេ។" },
     { "en": "Cloudflare and Google security and uptime are not claimed.", "km": "មិនអះអាងអំពីសន្តិសុខ និងដំណើរការរបស់ Cloudflare និង Google ទេ។" },
     { "en": "Chat questions reach an outside AI service, handling unclaimed.", "km": "សំណួរជជែកទៅដល់សេវា AI ខាងក្រៅ ហើយមិនអះអាងអំពីការប្រើរបស់វាទេ។" },

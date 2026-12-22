@@ -1,7 +1,7 @@
-# Static home page: a Worker that serves the files in site/ and runs no script.
+# Static FlexOS home page: a Worker that serves the files in site/ and runs no script.
 # Deploy only through .github/workflows/site-deploy.yml, always with --config.
 # The account comes from the CLOUDFLARE_ACCOUNT_ID environment variable.
-name = "home"
+name = "flexos"
 compatibility_date = "2026-12-01"
 workers_dev = true
 preview_urls = false
