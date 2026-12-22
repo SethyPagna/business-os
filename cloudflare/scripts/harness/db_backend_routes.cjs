@@ -47,4 +47,17 @@ async function routeSet(world) {
   return answers
 }
 
-module.exports = { routeSet }
+/** A backup export and a whole restore of it, on a world booted without the large seed (the built-in admin signs the restore). */
+async function backupRestore(world) {
+  const sale = (number) => world.db.prepare('INSERT INTO sales (receipt_number, total_usd) VALUES (?, 5)').bind(number).run()
+  await sale('RESTORE-BEFORE')
+  const exported = await world.send('POST', '/api/backups', { type: 'export-cloudflare' })
+  assert.equal(exported.status, 200, `export: ${exported.text.slice(0, 300)}`)
+  await sale('RESTORE-AFTER')
+  const restored = await world.send('POST', '/api/backups', { type: 'import-folder', sourceDir: exported.json.item.result.packageId, currentPassword: world.adminPassword })
+  assert.equal(restored.status, 200, `restore: ${restored.text.slice(0, 300)}`)
+  assert.deepEqual((await world.all('SELECT receipt_number FROM sales ORDER BY 1')).map((r) => r.receipt_number), ['RESTORE-BEFORE'])
+  return restored.json.item.result.restore.summary.rowCount
+}
+
+module.exports = { routeSet, backupRestore }

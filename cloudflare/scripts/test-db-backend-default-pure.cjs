@@ -16,7 +16,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const ts = require('typescript')
 const { bootBackendWorld, ROOT } = require('./harness/db_backend_world.cjs')
-const { routeSet } = require('./harness/db_backend_routes.cjs')
+const { routeSet, backupRestore } = require('./harness/db_backend_routes.cjs')
 
 const SRC = path.join(ROOT, 'src')
 const REPO = path.join(ROOT, '..')
@@ -50,10 +50,10 @@ function sameWrapperCheck(sources) {
 /** Times of day move between two runs (SQLite's own clock), so they are compared as their shape. */
 const steady = (log) => JSON.stringify(log).replace(/\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?/g, 'TIME').replace(/\b\d{13}\b/g, 'EPOCH')
 
-async function record(sources) {
-  const world = await bootBackendWorld({ backend: 'd1', sources })
+async function record(sources, seed = true) {
+  const world = await bootBackendWorld({ backend: 'd1', sources, seed })
   try {
-    const answers = await routeSet(world)
+    const answers = seed ? await routeSet(world) : [['backup and restore', await backupRestore(world)]]
     return { answers, log: world.log.map(steady), pipelines: world.fetched.filter((url) => url.includes('/pipeline')), errors: world.errors }
   } finally {
     world.close()
@@ -101,6 +101,11 @@ async function main() {
   const base = await record(baseSources())
   sameRecording(current, base)
   console.log(`PASS ${current.log.length} database calls over ${current.answers.length} routes and a queue job are identical, and none goes to a pipeline`)
+
+  const restored = await record({}, false)
+  assert.ok(restored.log.length > 100, `${restored.log.length} database calls in the backup and restore`)
+  sameRecording(restored, await record(baseSources(), false))
+  console.log(`PASS ${restored.log.length} database calls of a backup export and a restore are identical`)
 
   const defaultsToTurso = {
     ...mutate('lib/db.ts', SELECTION, SELECTION.replace(' && (target as { DB_BACKEND?: unknown }).DB_BACKEND', '')),

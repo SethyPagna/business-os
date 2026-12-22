@@ -13,7 +13,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const { bootBackendWorld, ROOT, TURSO } = require('./harness/db_backend_world.cjs')
-const { routeSet } = require('./harness/db_backend_routes.cjs')
+const { routeSet, backupRestore } = require('./harness/db_backend_routes.cjs')
 const { writeShapes, resetSequence } = require('./read-budget/writes.cjs')
 
 const source = (rel) => fs.readFileSync(path.join(ROOT, 'src', rel), 'utf8').replace(/\r\n/g, '\n')
@@ -194,6 +194,15 @@ async function main() {
   const reverted = await entryPoints(mutate('durable-objects/syncUploadSession.ts', 'getDb(guardEnvDatabases(this.env))', 'getDb(this.env)'))
   assert.ok(reverted.poisoned > 0 && reverted.uploaded !== true && reverted.assets === 0, `control: ${JSON.stringify({ poisoned: reverted.poisoned, uploaded: reverted.uploaded })}`)
   console.log('PASS with the Durable Object fix reverted the upload uses the D1 binding and is caught')
+
+  const restoreWorld = await bootBackendWorld({ backend: 'turso', seed: false })
+  try {
+    const rows = await backupRestore(restoreWorld)
+    assert.deepEqual([restoreWorld.poisonedUses, restoreWorld.errors], [[], []])
+    console.log(`PASS a backup export and a restore of ${rows} rows ran on Turso; D1 was never used`)
+  } finally {
+    restoreWorld.close()
+  }
 
   await lostAnswer()
   console.log('PASS a lost answer to a stock write says "retry the same request", and the retry saves nothing twice')
