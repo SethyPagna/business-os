@@ -12,6 +12,19 @@ const { check, mutant, run } = suite()
 const INDEX = 'console/src/index.ts'
 const read = (...parts) => fs.readFileSync(path.join(ROOT, 'console', ...parts), 'utf8')
 
+// For the checks that read files: the same scenario over one file with a fault put into it.
+const faulty = (file, find, replace) => (...parts) => {
+  const text = read(...parts)
+  if (parts.join('/') !== file) return text
+  assert.ok(text.includes(find), `mutant text not found in ${file}: ${find}`)
+  return text.replace(find, replace)
+}
+const faultCaught = (name, scenario, file, find, replace) => check(`red when ${name}`, async () => {
+  const source = faulty(file, find, replace)
+  assert.ok(read(...file.split('/')).includes(find), `mutant text not found in ${file}`)
+  await assert.rejects(async () => scenario({ source }), assert.AssertionError)
+})
+
 async function headersEverywhere(options) {
   const t = createConsole(options)
   const b = t.browser()
@@ -64,9 +77,9 @@ async function errorsSayNothing(options) {
 check('errors answer a short code and a request id only', errorsSayNothing)
 mutant('the exception message is returned', { file: INDEX, find: "return refuse(context, 500, 'server_error')", replace: "return refuse(context, 500, 'server_error', { error: String(error) })" }, errorsSayNothing)
 
-async function pagesAreOwnCode() {
+async function pagesAreOwnCode({ source: from = read }) {
   for (const name of ['signin.html', 'setup.html', 'home.html']) {
-    const html = read('public', name)
+    const html = from('public', name)
     assert.ok(!/<script(?![^>]*\bsrc="\/app\.js")/.test(html), `${name}: inline or other script`)
     assert.ok(!/\son[a-z]+=|\sstyle=|<style|javascript:/i.test(html), `${name}: inline handler or style`)
     assert.ok(!/(src|href|action)="(https?:)?\/\//.test(html), `${name}: third-party address`)
@@ -76,9 +89,11 @@ async function pagesAreOwnCode() {
   assert.ok(!/https?:\/\/|innerHTML|eval\(|@import|url\(/.test(code))
 }
 check('pages load only their own script and style', pagesAreOwnCode)
+faultCaught('a page takes a third-party script', pagesAreOwnCode, 'public/signin.html', '<script src="/app.js" defer></script>', '<script src="https://cdn.example/x.js"></script>')
+faultCaught('a form would send a password in the address', pagesAreOwnCode, 'public/setup.html', '<form id="start" method="post">', '<form id="start">')
 
-async function bothLanguages() {
-  const source = read('public', 'app.js')
+async function bothLanguages({ source: from = read }) {
+  const source = from('public', 'app.js')
   const table = new Function(`${source.slice(source.indexOf('const TEXT'), source.indexOf('let language'))}; return TEXT`)()
   assert.deepEqual(Object.keys(table.km).sort(), Object.keys(table.en).sort())
   for (const [key, value] of Object.entries(table.km)) assert.ok(/[ក-៿]/.test(value), `no Khmer in ${key}`)
@@ -89,13 +104,15 @@ async function bothLanguages() {
   for (const key of codes) assert.ok(table.en[key], `no words for ${key}`)
 }
 check('every text exists in English and Khmer', bothLanguages)
+faultCaught('a Khmer text is missing', bothLanguages, 'public/app.js', "setup_code_wrong: 'កូដរៀបចំមិនត្រឹមត្រូវ។', ", '')
 
-async function auditOnlyGrows() {
+async function auditOnlyGrows({ source: from = read }) {
   const dir = path.join(ROOT, 'console', 'src')
-  const sources = fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n')
+  const sources = fs.readdirSync(dir).map((f) => from('src', f)).join('\n')
   assert.ok(!/(DELETE\s+FROM|UPDATE|DROP\s+TABLE|REPLACE\s+INTO)\s+audit_log/i.test(sources))
 }
 check('no code path edits or deletes the audit log', auditOnlyGrows)
+faultCaught('a route clears the audit log', auditOnlyGrows, 'src/session.ts', "{ sql: 'DELETE FROM sessions' }", "{ sql: 'DELETE FROM audit_log' }")
 
 // Workers refuses to start a script that draws random values while its modules load.
 async function startsInWorkers(options) {
@@ -113,14 +130,14 @@ check('nothing random runs while the Worker loads', startsInWorkers)
 mutant('a secret is generated at module scope', { file: 'console/src/signin.ts', find: "const DUMMY_TOTP_SECRET = 'A'.repeat(32)", replace: 'const DUMMY_TOTP_SECRET = String(crypto.getRandomValues(new Uint8Array(1)))' }, startsInWorkers)
 
 // Node's clock, not workerd's: a comparison figure for the 10 ms budget, printed for the report.
-async function processorTime() {
-  const t = createConsole()
+async function processorTime(options) {
+  const t = createConsole(options)
   await t.setup()
   const { hashPassword, verifySignInPassword } = t.load('src/lib/passwordHash.ts')
   const { verifyTotpStep } = t.load('src/lib/totp.ts')
   const { decryptSecret } = t.load('src/lib/secretCrypto.ts')
   const stored = t.rows('SELECT password_hash, totp_secret FROM owner_account')[0]
-  assert.ok(stored.password_hash.startsWith('$pbkdf2-sha256$i=10000$p=1$'))
+  assert.ok(stored.password_hash.startsWith('$pbkdf2-sha256$i=10000$p=1$'), 'rounds raised past what fits 10 ms')
   const measure = async (rounds, fn) => {
     await fn()
     const before = process.cpuUsage()
@@ -140,5 +157,6 @@ async function processorTime() {
   assert.ok(check < 10, `password and code check took ${check} ms`)
 }
 check('the sign-in work fits the processor budget', processorTime)
+mutant('the hashing rounds are raised', { file: 'src/lib/passwordHash.ts', find: 'PASSWORD_HASH_ITERATIONS = 10_000', replace: 'PASSWORD_HASH_ITERATIONS = 100_000' }, processorTime)
 
 run()
