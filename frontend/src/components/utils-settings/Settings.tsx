@@ -618,7 +618,7 @@ export default function Settings() {
   const typographyPreview = previewLanguage === 'km'
     ? {
         eyebrow: 'Khmer',
-        title: 'លាង កូស្មេធីក',
+        title: 'ឈ្មោះហាងរបស់អ្នក',
         sidebar: 'ម៉ឺនុយចំហៀង',
         section: 'ចំណងជើងផ្នែក',
         body: 'ទំព័រផលិតផល បង្កាន់ដៃ និងការកំណត់ នឹងប្រើពុម្ពអក្សរ និងទំហំអក្សរនេះ។',
@@ -626,7 +626,7 @@ export default function Settings() {
       }
     : {
         eyebrow: 'English',
-        title: 'Leang Cosmetics',
+        title: String(settings.business_name || '').trim() || 'Shop name',
         sidebar: 'Sidebar item',
         section: 'Section heading',
         body: 'Products, receipts, settings, and forms will use this font family and size scale.',
