@@ -21,6 +21,8 @@
 // Mutation hook: SQL_DRIVER_DIR points the loaders at another copy of src/lib/sql.
 // Run: node scripts/test-sql-libsql-contract-pure.cjs
 const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
 const { libsqlBackend, TOKEN, DB_URL } = require('./harness/sql_libsql_backend.cjs')
 const { runContract } = require('./harness/sql_driver_contract.cjs')
 const { createFakeHranaServer } = require('./harness/fake_hrana_server.cjs')
@@ -150,7 +152,88 @@ async function readOnlyWireCheck(backend) {
   assert.deepEqual(begins, ['BEGIN DEFERRED', 'BEGIN IMMEDIATE', 'BEGIN IMMEDIATE'], 'readOnly picks the deferred BEGIN, the default stays IMMEDIATE')
 }
 
+/** The whole contract through one protocol version, against a server that answers only that version. */
+async function protocolCheck(protocol, server = { versions: [protocol] }) {
+  const backend = libsqlBackend({ server, driverOptions: { protocol } })
+  const lines = []
+  const { passed } = await runContract(backend, { log: (line) => lines.push(line) })
+  assert.ok(passed >= 20, `${passed} checks ran on ${protocol}`)
+  assert.ok(backend.server.stats.pipelines > 20 && backend.server.stats.bodies.length > 20)
+  await backend.close()
+  return passed
+}
+
+/** A batch the caller marked read-only must answer while another connection holds the write lock; a default batch must not. */
+async function readOnlyTakesNoLockCheck(backend) {
+  const reads = [{ sql: 'SELECT 1 AS n', args: [] }]
+  const release = backend.server.holdWriteLock()
+  try {
+    const held = await backend.driver.atomic(reads, { readOnly: true }).then((out) => out[0].rows, (error) => `refused: ${error.code}`)
+    assert.deepEqual(held, [{ n: 1 }], 'a read-only batch takes no write lock')
+    await assert.rejects(backend.driver.atomic(reads), (error) => isSqlError(error) && error.code === 'busy' && error.retryable === true)
+  } finally {
+    release()
+  }
+}
+
+/** The loader sends no foreign_keys=ON, so a child row may arrive before its parent; the app driver refuses the same row. */
+async function loaderCheck() {
+  const schema = 'CREATE TABLE p(id INTEGER PRIMARY KEY); CREATE TABLE ch(id INTEGER PRIMARY KEY, pid INTEGER REFERENCES p(id))'
+  const orphan = (pid) => ({ sql: 'INSERT INTO ch(pid) VALUES (?)', args: [pid] })
+  const server = createFakeHranaServer({ token: TOKEN })
+  server.db.exec(schema)
+  const config = { url: DB_URL, authToken: TOKEN, fetch: server.fetch }
+  const loader = loadLibsql().createLibsqlLoader(config)
+  await loader.atomic([orphan(1)])
+  const [single] = await loader.independent([orphan(2)])
+  assert.ok(!isSqlError(single), 'the loader writes a child before its parent')
+  assert.ok(server.stats.bodies.length === 2 && server.stats.bodies.every((body) => !JSON.stringify(body).includes('foreign_keys=ON') && body.requests[0].batch.steps[0].stmt.sql === 'PRAGMA foreign_keys=OFF'), 'the loader never sends foreign_keys=ON')
+  const [refusedRow] = await createLibsqlDriver(config).independent([orphan(3)])
+  assert.ok(isSqlError(refusedRow) && refusedRow.code === 'constraint', 'the app driver still refuses an orphan')
+  server.close()
+  const refusing = createFakeHranaServer({ token: TOKEN, failPragma: true })
+  refusing.db.exec(schema)
+  await assert.rejects(loadLibsql().createLibsqlLoader({ ...config, fetch: refusing.fetch }).atomic([orphan(4)]), isSqlError)
+  assert.equal(Number(refusing.db.prepare('SELECT count(*) AS n FROM ch').get().n), 0, 'a refused pragma runs nothing')
+  refusing.close()
+}
+
+const LOADER_NAMES = /\b(?:createLibsqlLoader|independentBatchRequest|atomicBatchRequest)\b/
+const LOADER_ALLOWED = new Set(['lib/sql/libsqlDriver.ts', 'lib/sql/hrana.ts', 'lib/dbCopy.ts'])
+const loaderOffenders = (files) => files.filter(([name, text]) => !LOADER_ALLOWED.has(name) && LOADER_NAMES.test(text)).map(([name]) => name)
+
+function sourceFiles(root, prefix = '') {
+  return fs.readdirSync(path.join(root, prefix), { withFileTypes: true }).flatMap((entry) => {
+    const name = prefix ? `${prefix}/${entry.name}` : entry.name
+    return entry.isDirectory() ? sourceFiles(root, name) : /\.(?:ts|tsx|js|mjs|cjs)$/.test(entry.name) ? [[name, fs.readFileSync(path.join(root, name), 'utf8')]] : []
+  })
+}
+
+function loaderSweep() {
+  const files = sourceFiles(path.join(__dirname, '../src'))
+  assert.ok(files.length > 200 && files.some(([name]) => name === 'lib/sql/libsqlDriver.ts'), 'the sweep reads the whole of src')
+  assert.deepEqual(loaderOffenders(files), [], 'only the copy tool may use the loader')
+  assert.deepEqual(loaderOffenders([['routes/sales.ts', 'const d = createLibsqlLoader(config)'], ['lib/db.ts', "atomicBatchRequest(s, false, false)"], ['lib/dbCopy.ts', 'createLibsqlLoader(c)']]), ['routes/sales.ts', 'lib/db.ts'], 'positive control: a planted app call is found')
+}
+
 async function main() {
+  for (const protocol of ['v3', 'v2']) console.log(`PASS the contract passed ${await protocolCheck(protocol)} checks on a server that answers only ${protocol}`)
+  await assert.rejects(protocolCheck('v2', { versions: ['v3'] }))
+  assert.throws(() => createLibsqlDriver({ url: DB_URL, authToken: TOKEN, fetch: () => {}, protocol: 'v1' }), /protocol must be v2 or v3/)
+  console.log('PASS a v2 driver against a v3-only server is refused, and an unknown protocol is refused at construction')
+
+  const locked = libsqlBackend()
+  await readOnlyTakesNoLockCheck(locked)
+  const real = locked.driver
+  locked.driver = { ...real, atomic: (stmts) => real.atomic(stmts) }
+  await assert.rejects(readOnlyTakesNoLockCheck(locked), (error) => error.name === 'AssertionError' && /takes no write lock/.test(error.message))
+  await locked.close()
+  console.log('PASS a read-only batch answers while the write lock is held; a driver that ignores the option is refused')
+
+  await loaderCheck()
+  loaderSweep()
+  console.log('PASS the loader sends no foreign_keys=ON and nothing in src but the copy tool may call it')
+
   const backend = libsqlBackend()
   const { passed } = await runContract(backend, { log: (line) => checkNames.push(line.replace(/^PASS [^:]*: /, '')) })
   assert.ok(passed >= 20, `${passed} checks ran`)
@@ -259,7 +342,7 @@ async function main() {
   const answer = async (response) => response.json()
 
   assert.equal((await send(server, { baton: null, requests: [closeRequest] }, 'wrong')).status, 401)
-  assert.equal((await server.fetch('https://x.test/v2/pipeline', { method: 'POST', headers: { Authorization: `Bearer ${TOKEN}` }, body: '{}' })).status, 404)
+  assert.equal((await server.fetch('https://x.test/v1/pipeline', { method: 'POST', headers: { Authorization: `Bearer ${TOKEN}` }, body: '{}' })).status, 404)
   assert.equal((await server.fetch('https://x.test/v3/pipeline', { method: 'GET', headers: { Authorization: `Bearer ${TOKEN}` } })).status, 405)
 
   const conditions = await answer(await send(server, { baton: null, requests: [{ type: 'batch', batch: { steps: [

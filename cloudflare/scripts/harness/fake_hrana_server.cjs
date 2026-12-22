@@ -47,9 +47,12 @@ function hranaError(error) {
 }
 
 /** options: token, ignoreConditions (the positive control: every step runs whatever its condition says), failPragma (the server
- * refuses PRAGMA foreign_keys with an error answer), skipCommit (a broken server answers a COMMIT step as skipped without running it). */
-function createFakeHranaServer({ token = 'fake-hrana-token', ignoreConditions = false, failPragma = false, skipCommit = false } = {}) {
+ * refuses PRAGMA foreign_keys with an error answer), skipCommit (a broken server answers a COMMIT step as skipped without running it),
+ * versions (the pipeline protocols this server answers; any other path is 404). Hrana 2 has no `is_autocommit` condition. */
+function createFakeHranaServer({ token = 'fake-hrana-token', ignoreConditions = false, failPragma = false, skipCommit = false, versions = ['v3', 'v2'] } = {}) {
   const db = new DatabaseSync(':memory:')
+  let writeLocks = 0
+  let protocol = 'v3'
   const streams = new Map()
   const faults = []
   const stats = { pipelines: 0, bodies: [], authorizations: [], applied: 0 }
@@ -71,6 +74,8 @@ function createFakeHranaServer({ token = 'fake-hrana-token', ignoreConditions = 
   function execute(stmt) {
     const started = performance.now()
     if (failPragma && /^\s*PRAGMA\s+foreign_keys/i.test(stmt.sql)) throw Object.assign(new Error('not authorized'), { errcode: 23 })
+    // MODEL of another connection holding SQLite's write lock: taking it (BEGIN IMMEDIATE, or a write) answers busy, reading does not.
+    if (writeLocks > 0 && /^\s*(?:BEGIN\s+(?:IMMEDIATE|EXCLUSIVE)|insert|update|delete|replace)\b/i.test(stmt.sql)) throw Object.assign(new Error('database is locked'), { errcode: 5 })
     const statement = db.prepare(stmt.sql)
     const args = (stmt.args || []).map(toBinding)
     statement.setReadBigInts(true)
@@ -108,7 +113,9 @@ function createFakeHranaServer({ token = 'fake-hrana-token', ignoreConditions = 
       case 'not': return !holds(condition.cond, results, errors, upTo)
       case 'and': return condition.conds.every((c) => holds(c, results, errors, upTo))
       case 'or': return condition.conds.some((c) => holds(c, results, errors, upTo))
-      case 'is_autocommit': return !db.isTransaction
+      case 'is_autocommit':
+        if (protocol === 'v2') throw new Error('unknown condition is_autocommit (Hrana 3 only)')
+        return !db.isTransaction
       default: throw new Error(`unknown condition ${condition.type}`)
     }
   }
@@ -176,11 +183,18 @@ function createFakeHranaServer({ token = 'fake-hrana-token', ignoreConditions = 
     /** The next request meets this fault once: { drop: 'before' | 'after' } | { status, body } | { malformed: true } | { echo: text } (an error answer whose message is that text). */
     next(fault) { faults.push(fault) },
     openStreams: () => streams.size,
+    /** Holds the write lock as a second connection would; returns the release. */
+    holdWriteLock() {
+      writeLocks += 1
+      return () => { writeLocks -= 1 }
+    },
     async fetch(url, init = {}) {
       const headers = Object.fromEntries(Object.entries(init.headers || {}).map(([key, value]) => [key.toLowerCase(), value]))
       stats.pipelines += 1
       stats.authorizations.push(headers.authorization)
-      if (!String(url).endsWith('/v3/pipeline')) return json(404, { error: 'not found' })
+      const version = /\/(v\d+)\/pipeline$/.exec(String(url))?.[1]
+      if (!version || !versions.includes(version)) return json(404, { error: 'not found' })
+      protocol = version
       if (init.method !== 'POST') return json(405, { error: 'method not allowed' })
       if (headers.authorization !== `Bearer ${token}`) return json(401, { error: 'unauthorized' })
       const fault = faults.shift()

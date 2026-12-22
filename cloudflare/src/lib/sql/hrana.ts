@@ -1,6 +1,6 @@
 import type { SqlValue } from './driver'
 
-// Hrana v3 over HTTP: POST <base>/v3/pipeline. Shapes follow the Hrana 3 spec (sqld docs/HRANA_3_SPEC.md).
+// Hrana over HTTP: POST <base>/v3/pipeline (or /v2/pipeline; the shapes used here are the same in both). Shapes follow the Hrana 3 spec (sqld docs/HRANA_3_SPEC.md).
 
 export type HranaValue =
   | { type: 'null' }
@@ -153,8 +153,8 @@ type EncodedStmt = { sql: string; args: readonly SqlValue[] }
 
 const step = (sql: string, args: readonly SqlValue[], condition?: HranaCond): HranaBatchStep => (condition ? { stmt: hranaStmt(sql, args), condition } : { stmt: hranaStmt(sql, args) })
 
-/** Step 0 of every batch is PRAGMA foreign_keys=ON and every later step runs only if it succeeded: a refused pragma leaves the whole batch unrun. */
-const pragmaFirst = (): HranaBatchStep => step(FOREIGN_KEYS_ON, [])
+/** Step 0 of every batch is PRAGMA foreign_keys=ON and every later step runs only if it succeeded: a refused pragma leaves the whole batch unrun. The copy loader switches them OFF instead, because it loads rows before their parents. */
+const pragmaFirst = (foreignKeys: boolean): HranaBatchStep => step(foreignKeys ? FOREIGN_KEYS_ON : 'PRAGMA foreign_keys=OFF', [])
 const pragmaDone: HranaCond = { type: 'ok', step: 0 }
 
 /** Where the first caller statement sits in the step list of each batch kind. */
@@ -162,16 +162,16 @@ export const INDEPENDENT_FIRST_STATEMENT = 1
 export const ATOMIC_FIRST_STATEMENT = 2
 
 /** No transaction: step 0 is the pragma, step i is statement i-1, each conditioned only on the pragma, so one failure leaves the others alone. */
-export function independentBatchRequest(stmts: ReadonlyArray<EncodedStmt>): HranaRequest {
-  return { type: 'batch', batch: { steps: [pragmaFirst(), ...stmts.map((one) => step(one.sql, one.args, pragmaDone))] } }
+export function independentBatchRequest(stmts: ReadonlyArray<EncodedStmt>, foreignKeys = true): HranaRequest {
+  return { type: 'batch', batch: { steps: [pragmaFirst(foreignKeys), ...stmts.map((one) => step(one.sql, one.args, pragmaDone))] } }
 }
 
 /** Step 0 pragma, step 1 BEGIN IMMEDIATE (BEGIN DEFERRED when `readOnly`: no write lock), step i+2 is statement i, each conditioned on the step before it, COMMIT on the last, and ROLLBACK when BEGIN ran and COMMIT did not succeed. */
-export function atomicBatchRequest(stmts: ReadonlyArray<EncodedStmt>, readOnly = false): HranaRequest {
+export function atomicBatchRequest(stmts: ReadonlyArray<EncodedStmt>, readOnly = false, foreignKeys = true): HranaRequest {
   const count = stmts.length
   const begin = 1
   const commit = count + 2
-  const steps: HranaBatchStep[] = [pragmaFirst(), step(readOnly ? 'BEGIN DEFERRED' : 'BEGIN IMMEDIATE', [], pragmaDone)]
+  const steps: HranaBatchStep[] = [pragmaFirst(foreignKeys), step(readOnly ? 'BEGIN DEFERRED' : 'BEGIN IMMEDIATE', [], pragmaDone)]
   stmts.forEach((one, index) => steps.push(step(one.sql, one.args, { type: 'ok', step: begin + index })))
   steps.push(step('COMMIT', [], { type: 'ok', step: commit - 1 }))
   steps.push(step('ROLLBACK', [], { type: 'and', conds: [{ type: 'ok', step: begin }, { type: 'not', cond: { type: 'ok', step: commit } }] }))

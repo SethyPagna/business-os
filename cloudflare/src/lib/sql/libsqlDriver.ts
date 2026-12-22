@@ -27,6 +27,8 @@ export interface LibsqlConfig {
   location?: string
   /** How long one request may take before it is given up as dropped. Default `LIBSQL_DEFAULT_TIMEOUT_MS`; a request that ran out of time is `outcome_unknown` for a write and a retryable `network` error for a read. */
   timeoutMs?: number
+  /** Which pipeline endpoint to call. Default `v3`; `v2` is the documented fallback. */
+  protocol?: 'v2' | 'v3'
 }
 
 /** Ten seconds: far above a Singapore round trip plus the largest chunked write the app sends, and well under the Worker's own request budget, so a hung connection is cut off instead of holding the request. */
@@ -77,13 +79,23 @@ const sameFailure = (error: SqlError): Failure => ({ forWrite: error, forRead: e
 type Sent = { ok: HranaPipelineResponse } | { failed: Failure }
 
 export function createLibsqlDriver(config: LibsqlConfig): SqlDriver {
-  const { authToken, location = 'unknown', timeoutMs = LIBSQL_DEFAULT_TIMEOUT_MS } = config
+  return connect(config, true)
+}
+
+/** For the database copy tool only: foreign keys are OFF, so rows can arrive before their parents. No app path may call it (scripts/test-sql-libsql-contract-pure.cjs sweeps). */
+export function createLibsqlLoader(config: LibsqlConfig): SqlDriver {
+  return connect(config, false)
+}
+
+function connect(config: LibsqlConfig, foreignKeys: boolean): SqlDriver {
+  const { authToken, location = 'unknown', timeoutMs = LIBSQL_DEFAULT_TIMEOUT_MS, protocol = 'v3' } = config
+  if (protocol !== 'v2' && protocol !== 'v3') throw new Error('libsql protocol must be v2 or v3')
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error('libsql timeoutMs must be a positive number of milliseconds')
   const doFetch = config.fetch
   const base = config.url.replace(/^libsql:\/\//i, 'https://').replace(/\/+$/, '')
   if (!/^https?:\/\//i.test(base)) throw new Error('libsql url must start with libsql://, https:// or http://')
   const secrets = [authToken, config.url, base, base.replace(/^https?:\/\//i, '')].filter((secret) => secret.length > 0)
-  const endpoint = `${base}/v3/pipeline`
+  const endpoint = `${base}/${protocol}/pipeline`
   const servedBy = `libsql:${location}`
 
   const scrub = (text: string): string => secrets.reduce((clean, secret) => clean.split(secret).join('[redacted]'), text)
@@ -186,7 +198,7 @@ export function createLibsqlDriver(config: LibsqlConfig): SqlDriver {
         for (const index of sendable) out[index] = failure(index)
         return out
       }
-      const sent = await send([independentBatchRequest(encoded)])
+      const sent = await send([independentBatchRequest(encoded, foreignKeys)])
       if ('failed' in sent) return failAll((index) => (isWriteSql(stmts[index].sql) ? sent.failed.forWrite : sent.failed.forRead))
       const answer = batchOf(sent.ok.results[0])
       if (answer instanceof SqlError) return failAll(() => answer)
@@ -219,7 +231,7 @@ export function createLibsqlDriver(config: LibsqlConfig): SqlDriver {
         }
       })
       const writes = stmts.some((one) => isWriteSql(one.sql))
-      const sent = await send([atomicBatchRequest(encoded, options?.readOnly === true)])
+      const sent = await send([atomicBatchRequest(encoded, options?.readOnly === true, foreignKeys)])
       if ('failed' in sent) throw writes ? sent.failed.forWrite : sent.failed.forRead
       const answer = batchOf(sent.ok.results[0])
       if (answer instanceof SqlError) throw answer
