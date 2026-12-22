@@ -144,6 +144,7 @@ async function main() {
   const portalImagePrivacy = load('lib/portalImagePrivacy.ts')
   const portal = load('routes/portal.ts', {
     '../lib/loyaltyEligibility': load('lib/loyaltyEligibility.ts'),
+    '../lib/productPlan': { planHasFeature: () => true },
     '../lib/requestBodyGuard': guard, '../lib/auth': auth,
     '../lib/portalAbuseKey': { portalAbuseKey: async () => 'unit-portal-abuse-key' },
     '../lib/portalImagePrivacy': portalImagePrivacy,
@@ -225,6 +226,8 @@ async function main() {
     './lib/apiCacheHygiene': load('lib/apiCacheHygiene.ts'),
     './lib/readSwitches': load('lib/readSwitches.ts', { './db': { getDb() { throw new Error('no database in this test') } }, './analytics': { recordAnalytics() {} } }),
     './lib/reviewAlert': { installReviewAlerts() {} },
+    // The daily allowance governor's /api middleware is `next()` with the switch off; it must not throw here.
+    './lib/readBudgetAdmission': { readBudgetAdmission: async (_c, next) => next(), governorAllowsBackground: async () => true },
     './lib/requestBodyGuard': guard, './lib/auth': auth, './lib/permissions': permissions,
     './lib/coreInvariantsGate': { ensureCoreDataInvariantsForRequest: async () => { calls.bootstrap++ } },
     './lib/maintenance': { isMaintenanceGatedRequest: () => true, getMaintenance: async () => { calls.maintenance++; return null } },

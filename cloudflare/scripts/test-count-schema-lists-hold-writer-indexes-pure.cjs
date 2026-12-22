@@ -16,6 +16,8 @@ const path = require('node:path')
 const root = path.join(__dirname, '..')
 // The auto-close is appended to the batch of every count writer, so the indexes of THIS module are needed by all of them (the approvals indexes of the other modules only by the writers that reach approvals).
 const WRITER_SOURCES = ['src/lib/inventoryCheckTasks.ts']
+// The list reader names only these two (its other hints are on tables the lists already build): they count like a writer's, so every schema list that builds the count tables holds their migration.
+const READER_INDEXES = { 'src/lib/inventoryCheckProducts.ts': ['inventory_check_items_done_pb', 'inventory_check_items_done_p'] }
 const COUNT_TABLES = '0259_inventory_check_sessions.sql'
 // Lists of migration file names that build no schema: ONE list each, identified by its file and its exact file names (the fixture that writes empty files with these names to test the deploy guard; it runs no migration).
 // The exact list must still exist, so a stale entry fails, and any other list in the same file is scanned like every other.
@@ -66,7 +68,10 @@ const scriptFiles = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMa
 let passed = 0
 const check = (name, run) => { run(); passed++; console.log(`PASS ${name}`) }
 
-const named = new Set(WRITER_SOURCES.flatMap(source => indexesNamed(fs.readFileSync(path.join(root, source), 'utf8'))))
+const named = new Set([
+  ...WRITER_SOURCES.flatMap(source => indexesNamed(fs.readFileSync(path.join(root, source), 'utf8'))),
+  ...Object.entries(READER_INDEXES).flatMap(([source, indexes]) => indexes.filter(index => indexesNamed(fs.readFileSync(path.join(root, source), 'utf8')).includes(index))),
+])
 const required = [...new Set([...named].flatMap(index => { const files = createdBy(index); assert.equal(files.length, 1, `${index} is created by exactly one migration: ${files}`); return files }))].sort()
 
 const lists = []
@@ -76,8 +81,12 @@ for (const full of scriptFiles(__dirname)) {
 }
 
 check('every index a count writer names in INDEXED BY is created by one migration, and the three of this feature are among them', () => {
-  for (const index of ['inventory_check_sessions_kind_task', 'inventory_check_sessions_open_task', 'inventory_check_sessions_task_board', 'inventory_check_items_product_latest']) assert.ok(named.has(index), `${index} is named by a writer`)
-  assert.deepEqual(required.filter(file => /^03(18|19)_/.test(file)), ['0318_inventory_check_task_index.sql', '0319_inventory_check_open_task_index.sql'])
+  for (const index of ['inventory_check_sessions_kind_task', 'inventory_check_sessions_open_task', 'inventory_check_sessions_task_board', 'inventory_check_items_product_latest', 'inventory_check_items_done_pb', 'inventory_check_items_done_p']) assert.ok(named.has(index), `${index} is named by a writer`)
+  assert.deepEqual(required.filter(file => /^03(18|19|32)_/.test(file)), ['0318_inventory_check_task_index.sql', '0319_inventory_check_open_task_index.sql', '0332_inventory_check_items_done_indexes.sql'])
+})
+
+check('the two done/issue indexes of the list reader are created by exactly one migration, 0332 (a reader names them once T3-1 lands)', () => {
+  for (const index of ['inventory_check_items_done_pb', 'inventory_check_items_done_p']) assert.deepEqual(createdBy(index), ['0332_inventory_check_items_done_indexes.sql'], index)
 })
 
 check('the scan finds the lists (the six that broke in round 3 among them) and every list about the count tables holds all of the required migrations', () => {

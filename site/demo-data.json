@@ -1,0 +1,3080 @@
+{
+ "cashier": "Dara",
+ "rate": 4000,
+ "today_check": "2026-12-20",
+ "products": [
+  {
+   "id": "clay-mask",
+   "name": "Clay Mask",
+   "price": 3.68,
+   "stock": 500,
+   "barcode": "8852000000303",
+   "category": "Skincare",
+   "art": {
+    "bg": [
+     "#f3e6d8",
+     "#e6cfb6"
+    ],
+    "body": "<rect x=\"170\" y=\"190\" width=\"260\" height=\"290\" rx=\"40\" fill=\"#b9824f\"/><rect x=\"160\" y=\"140\" width=\"280\" height=\"70\" rx=\"22\" fill=\"#6b4a2f\"/><rect x=\"195\" y=\"215\" width=\"40\" height=\"240\" rx=\"20\" fill=\"#fff\" opacity=\"0.2\"/><circle cx=\"320\" cy=\"340\" r=\"62\" fill=\"#f6ead9\"/><circle cx=\"320\" cy=\"340\" r=\"36\" fill=\"#d9b48a\"/>"
+   }
+  },
+  {
+   "id": "herbal-shampoo",
+   "name": "Herbal Shampoo",
+   "price": 6.25,
+   "stock": 18,
+   "barcode": "8850000000035",
+   "category": "Hair",
+   "art": {
+    "bg": [
+     "#e1f2d8",
+     "#c3e4b2"
+    ],
+    "body": "<rect x=\"262\" y=\"70\" width=\"90\" height=\"26\" rx=\"10\" fill=\"#2f6b3a\"/><rect x=\"332\" y=\"82\" width=\"70\" height=\"14\" rx=\"7\" fill=\"#2f6b3a\"/><rect x=\"276\" y=\"96\" width=\"46\" height=\"60\" fill=\"#3f8a4c\"/><rect x=\"180\" y=\"150\" width=\"240\" height=\"350\" rx=\"48\" fill=\"#58b36a\"/><rect x=\"200\" y=\"170\" width=\"38\" height=\"310\" rx=\"19\" fill=\"#fff\" opacity=\"0.25\"/><rect x=\"225\" y=\"270\" width=\"170\" height=\"150\" rx=\"16\" fill=\"#fff\" opacity=\"0.92\"/><path d=\"M310 300 C 280 330 290 380 310 395 C 330 380 340 330 310 300 Z\" fill=\"#58b36a\"/>"
+   }
+  },
+  {
+   "id": "mint-balm",
+   "name": "Mint Balm",
+   "price": 4.75,
+   "stock": 494,
+   "barcode": "8852000000302",
+   "category": "Skincare",
+   "art": {
+    "bg": [
+     "#dff5ec",
+     "#bfe9d8"
+    ],
+    "body": "<ellipse cx=\"300\" cy=\"400\" rx=\"170\" ry=\"48\" fill=\"#2f9c78\"/><rect x=\"130\" y=\"320\" width=\"340\" height=\"80\" fill=\"#38b58b\"/><ellipse cx=\"300\" cy=\"320\" rx=\"170\" ry=\"48\" fill=\"#4fcaa0\"/><ellipse cx=\"300\" cy=\"320\" rx=\"130\" ry=\"32\" fill=\"#e8fbf4\"/><ellipse cx=\"300\" cy=\"318\" rx=\"60\" ry=\"14\" fill=\"#38b58b\" opacity=\"0.5\"/>"
+   }
+  },
+  {
+   "id": "oat-soap",
+   "name": "Oat Soap",
+   "price": 2.2,
+   "stock": 496,
+   "barcode": "8852000000304",
+   "category": "Skincare",
+   "art": {
+    "bg": [
+     "#f7efd0",
+     "#eddca0"
+    ],
+    "body": "<g transform=\"rotate(-12 300 330)\"><rect x=\"140\" y=\"250\" width=\"320\" height=\"170\" rx=\"46\" fill=\"#d8b46a\"/><rect x=\"160\" y=\"262\" width=\"280\" height=\"60\" rx=\"30\" fill=\"#fff\" opacity=\"0.25\"/><circle cx=\"250\" cy=\"355\" r=\"9\" fill=\"#a8803c\"/><circle cx=\"320\" cy=\"340\" r=\"9\" fill=\"#a8803c\"/><circle cx=\"380\" cy=\"372\" r=\"9\" fill=\"#a8803c\"/><circle cx=\"205\" cy=\"330\" r=\"7\" fill=\"#a8803c\"/></g>"
+   }
+  },
+  {
+   "id": "lip-balm",
+   "name": "Rose Lip Balm",
+   "price": 3.5,
+   "stock": 40,
+   "barcode": "8850000000011",
+   "category": "Lips",
+   "art": {
+    "bg": [
+     "#fbe0ef",
+     "#f4bddb"
+    ],
+    "body": "<rect x=\"245\" y=\"120\" width=\"110\" height=\"130\" rx=\"18\" fill=\"#d6477f\"/><path d=\"M255 130 L300 90 L345 130 Z\" fill=\"#ff7aa8\"/><rect x=\"225\" y=\"240\" width=\"150\" height=\"250\" rx=\"24\" fill=\"#f6f0f2\"/><rect x=\"225\" y=\"240\" width=\"150\" height=\"46\" rx=\"16\" fill=\"#b8bcc4\"/><rect x=\"245\" y=\"330\" width=\"110\" height=\"60\" rx=\"10\" fill=\"#d6477f\" opacity=\"0.9\"/>"
+   }
+  },
+  {
+   "id": "rose-serum",
+   "name": "Rose Serum",
+   "price": 12.5,
+   "stock": 596,
+   "barcode": "8852000000301",
+   "category": "Skincare",
+   "art": {
+    "bg": [
+     "#fde2e8",
+     "#f9c5d1"
+    ],
+    "body": "<rect x=\"268\" y=\"110\" width=\"64\" height=\"70\" rx=\"10\" fill=\"#3b2a30\"/><rect x=\"288\" y=\"60\" width=\"24\" height=\"60\" rx=\"6\" fill=\"#5a4048\"/><rect x=\"195\" y=\"170\" width=\"210\" height=\"330\" rx=\"34\" fill=\"#e9798f\"/><rect x=\"215\" y=\"190\" width=\"40\" height=\"290\" rx=\"20\" fill=\"#fff\" opacity=\"0.28\"/><rect x=\"235\" y=\"290\" width=\"150\" height=\"110\" rx=\"12\" fill=\"#fff\" opacity=\"0.92\"/><rect x=\"255\" y=\"315\" width=\"110\" height=\"12\" rx=\"6\" fill=\"#e9798f\"/><rect x=\"255\" y=\"345\" width=\"70\" height=\"10\" rx=\"5\" fill=\"#f2b2bf\"/>"
+   }
+  },
+  {
+   "id": "sunscreen",
+   "name": "Sunscreen SPF50",
+   "price": 9.9,
+   "stock": 25,
+   "barcode": "8850000000028",
+   "category": "Sun care",
+   "art": {
+    "bg": [
+     "#fff0c4",
+     "#ffd98a"
+    ],
+    "body": "<path d=\"M195 150 L405 150 L392 470 Q300 500 208 470 Z\" fill=\"#f59f2d\"/><rect x=\"195\" y=\"120\" width=\"210\" height=\"44\" rx=\"10\" fill=\"#2e5a8a\"/><rect x=\"215\" y=\"170\" width=\"34\" height=\"280\" rx=\"17\" fill=\"#fff\" opacity=\"0.28\"/><circle cx=\"310\" cy=\"300\" r=\"52\" fill=\"#fff6d6\"/><g stroke=\"#f59f2d\" stroke-width=\"9\" stroke-linecap=\"round\"><path d=\"M310 218 V236\"/><path d=\"M310 364 V382\"/><path d=\"M228 300 H246\"/><path d=\"M374 300 H392\"/><path d=\"M252 242 L264 254\"/><path d=\"M356 346 L368 358\"/><path d=\"M368 242 L356 254\"/><path d=\"M264 346 L252 358\"/></g>"
+   }
+  }
+ ],
+ "customers": [
+  {
+   "id": "c6",
+   "name": "Rithy Sam",
+   "member": "MB-00006",
+   "phone": "012 555 005",
+   "points": 0
+  },
+  {
+   "id": "c5",
+   "name": "Bopha Ly",
+   "member": "MB-00005",
+   "phone": "012 555 004",
+   "points": 0
+  },
+  {
+   "id": "c4",
+   "name": "Chenda Kim",
+   "member": "MB-00004",
+   "phone": "012 555 003",
+   "points": 0
+  },
+  {
+   "id": "c3",
+   "name": "Vanna Heng",
+   "member": "MB-00003",
+   "phone": "012 555 002",
+   "points": 0
+  },
+  {
+   "id": "c2",
+   "name": "Sophea Lim",
+   "member": "MB-00002",
+   "phone": "012 555 001",
+   "points": 9.5
+  },
+  {
+   "id": "c1",
+   "name": "Sreymom Chan",
+   "member": "MB-00001",
+   "phone": "012 000 111",
+   "points": 311.35
+  }
+ ],
+ "sales": [
+  {
+   "ago": 0,
+   "time": "09:12",
+   "cust": "c1",
+   "lines": [
+    [
+     "rose-serum",
+     1
+    ],
+    [
+     "mint-balm",
+     1
+    ],
+    [
+     "oat-soap",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 0,
+   "time": "10:40",
+   "cust": null,
+   "lines": [
+    [
+     "clay-mask",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 0,
+   "time": "11:25",
+   "cust": "c2",
+   "lines": [
+    [
+     "sunscreen",
+     1
+    ],
+    [
+     "lip-balm",
+     1
+    ]
+   ],
+   "disc": {
+    "type": "usd",
+    "value": "1.40"
+   },
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 0,
+   "time": "12:05",
+   "cust": null,
+   "lines": [
+    [
+     "herbal-shampoo",
+     1
+    ],
+    [
+     "oat-soap",
+     2
+    ]
+   ],
+   "disc": {
+    "type": "pct",
+    "value": "5"
+   },
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 0,
+   "time": "13:30",
+   "cust": "c5",
+   "lines": [
+    [
+     "rose-serum",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "notpaid"
+  },
+  {
+   "ago": 1,
+   "time": "09:48",
+   "cust": "c3",
+   "lines": [
+    [
+     "clay-mask",
+     1
+    ],
+    [
+     "mint-balm",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "card",
+   "status": "completed"
+  },
+  {
+   "ago": 1,
+   "time": "11:10",
+   "cust": null,
+   "lines": [
+    [
+     "oat-soap",
+     3
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 1,
+   "time": "14:25",
+   "cust": "c1",
+   "lines": [
+    [
+     "sunscreen",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 1,
+   "time": "16:40",
+   "cust": "c4",
+   "lines": [
+    [
+     "rose-serum",
+     2
+    ],
+    [
+     "lip-balm",
+     1
+    ]
+   ],
+   "disc": {
+    "type": "pct",
+    "value": "10"
+   },
+   "method": "card",
+   "status": "completed"
+  },
+  {
+   "ago": 1,
+   "time": "18:05",
+   "cust": null,
+   "lines": [
+    [
+     "herbal-shampoo",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 2,
+   "time": "10:45",
+   "cust": "c1",
+   "lines": [
+    [
+     "rose-serum",
+     1
+    ],
+    [
+     "sunscreen",
+     3
+    ]
+   ],
+   "disc": {
+    "type": "pct",
+    "value": "5"
+   },
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 2,
+   "time": "12:51",
+   "cust": null,
+   "lines": [
+    [
+     "herbal-shampoo",
+     3
+    ],
+    [
+     "clay-mask",
+     3
+    ],
+    [
+     "oat-soap",
+     2
+    ]
+   ],
+   "disc": {
+    "type": "pct",
+    "value": "10"
+   },
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 2,
+   "time": "19:28",
+   "cust": "c3",
+   "lines": [
+    [
+     "sunscreen",
+     2
+    ],
+    [
+     "oat-soap",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 3,
+   "time": "16:35",
+   "cust": "c4",
+   "lines": [
+    [
+     "clay-mask",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "card",
+   "status": "completed"
+  },
+  {
+   "ago": 4,
+   "time": "10:11",
+   "cust": "c3",
+   "lines": [
+    [
+     "sunscreen",
+     1
+    ],
+    [
+     "mint-balm",
+     1
+    ]
+   ],
+   "disc": {
+    "type": "pct",
+    "value": "5"
+   },
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 4,
+   "time": "13:25",
+   "cust": "c1",
+   "lines": [
+    [
+     "sunscreen",
+     2
+    ],
+    [
+     "mint-balm",
+     2
+    ],
+    [
+     "rose-serum",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 5,
+   "time": "14:45",
+   "cust": "c3",
+   "lines": [
+    [
+     "herbal-shampoo",
+     3
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 5,
+   "time": "16:47",
+   "cust": "c2",
+   "lines": [
+    [
+     "lip-balm",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 6,
+   "time": "15:03",
+   "cust": "c1",
+   "lines": [
+    [
+     "lip-balm",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 7,
+   "time": "10:44",
+   "cust": "c1",
+   "lines": [
+    [
+     "clay-mask",
+     1
+    ],
+    [
+     "sunscreen",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 7,
+   "time": "14:25",
+   "cust": null,
+   "lines": [
+    [
+     "oat-soap",
+     3
+    ]
+   ],
+   "disc": null,
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 7,
+   "time": "14:39",
+   "cust": null,
+   "lines": [
+    [
+     "herbal-shampoo",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 8,
+   "time": "12:08",
+   "cust": "c1",
+   "lines": [
+    [
+     "sunscreen",
+     3
+    ],
+    [
+     "lip-balm",
+     2
+    ],
+    [
+     "rose-serum",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "card",
+   "status": "completed"
+  },
+  {
+   "ago": 8,
+   "time": "19:34",
+   "cust": null,
+   "lines": [
+    [
+     "lip-balm",
+     3
+    ],
+    [
+     "mint-balm",
+     2
+    ],
+    [
+     "sunscreen",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 9,
+   "time": "15:07",
+   "cust": "c4",
+   "lines": [
+    [
+     "rose-serum",
+     1
+    ],
+    [
+     "sunscreen",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 10,
+   "time": "08:54",
+   "cust": "c5",
+   "lines": [
+    [
+     "rose-serum",
+     3
+    ]
+   ],
+   "disc": null,
+   "method": "card",
+   "status": "completed"
+  },
+  {
+   "ago": 10,
+   "time": "13:01",
+   "cust": "c5",
+   "lines": [
+    [
+     "clay-mask",
+     3
+    ],
+    [
+     "mint-balm",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 10,
+   "time": "17:43",
+   "cust": "c6",
+   "lines": [
+    [
+     "rose-serum",
+     1
+    ]
+   ],
+   "disc": {
+    "type": "pct",
+    "value": "10"
+   },
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 11,
+   "time": "11:43",
+   "cust": "c5",
+   "lines": [
+    [
+     "rose-serum",
+     2
+    ],
+    [
+     "oat-soap",
+     1
+    ],
+    [
+     "mint-balm",
+     3
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 12,
+   "time": "14:11",
+   "cust": "c2",
+   "lines": [
+    [
+     "clay-mask",
+     3
+    ],
+    [
+     "oat-soap",
+     2
+    ],
+    [
+     "rose-serum",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 12,
+   "time": "14:12",
+   "cust": null,
+   "lines": [
+    [
+     "herbal-shampoo",
+     1
+    ],
+    [
+     "oat-soap",
+     3
+    ],
+    [
+     "clay-mask",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 12,
+   "time": "19:12",
+   "cust": "c5",
+   "lines": [
+    [
+     "oat-soap",
+     2
+    ]
+   ],
+   "disc": {
+    "type": "pct",
+    "value": "5"
+   },
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 13,
+   "time": "14:06",
+   "cust": "c5",
+   "lines": [
+    [
+     "clay-mask",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 13,
+   "time": "17:52",
+   "cust": null,
+   "lines": [
+    [
+     "mint-balm",
+     1
+    ],
+    [
+     "sunscreen",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 14,
+   "time": "08:39",
+   "cust": "c6",
+   "lines": [
+    [
+     "sunscreen",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 14,
+   "time": "08:54",
+   "cust": "c5",
+   "lines": [
+    [
+     "rose-serum",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 14,
+   "time": "15:04",
+   "cust": null,
+   "lines": [
+    [
+     "rose-serum",
+     2
+    ],
+    [
+     "sunscreen",
+     3
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 14,
+   "time": "18:18",
+   "cust": "c4",
+   "lines": [
+    [
+     "oat-soap",
+     2
+    ],
+    [
+     "mint-balm",
+     2
+    ],
+    [
+     "clay-mask",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 15,
+   "time": "08:21",
+   "cust": "c4",
+   "lines": [
+    [
+     "rose-serum",
+     1
+    ]
+   ],
+   "disc": {
+    "type": "pct",
+    "value": "10"
+   },
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 15,
+   "time": "19:02",
+   "cust": "c6",
+   "lines": [
+    [
+     "oat-soap",
+     1
+    ],
+    [
+     "sunscreen",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 16,
+   "time": "11:02",
+   "cust": "c3",
+   "lines": [
+    [
+     "oat-soap",
+     3
+    ],
+    [
+     "herbal-shampoo",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 16,
+   "time": "14:12",
+   "cust": "c6",
+   "lines": [
+    [
+     "herbal-shampoo",
+     2
+    ],
+    [
+     "rose-serum",
+     1
+    ],
+    [
+     "oat-soap",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "card",
+   "status": "completed"
+  },
+  {
+   "ago": 16,
+   "time": "14:15",
+   "cust": null,
+   "lines": [
+    [
+     "lip-balm",
+     2
+    ],
+    [
+     "herbal-shampoo",
+     2
+    ],
+    [
+     "clay-mask",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 16,
+   "time": "15:48",
+   "cust": null,
+   "lines": [
+    [
+     "oat-soap",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "card",
+   "status": "completed"
+  },
+  {
+   "ago": 17,
+   "time": "14:01",
+   "cust": "c5",
+   "lines": [
+    [
+     "herbal-shampoo",
+     1
+    ],
+    [
+     "oat-soap",
+     2
+    ],
+    [
+     "rose-serum",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "card",
+   "status": "completed"
+  },
+  {
+   "ago": 18,
+   "time": "08:24",
+   "cust": null,
+   "lines": [
+    [
+     "rose-serum",
+     2
+    ],
+    [
+     "lip-balm",
+     1
+    ],
+    [
+     "mint-balm",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 18,
+   "time": "09:40",
+   "cust": "c2",
+   "lines": [
+    [
+     "lip-balm",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 18,
+   "time": "18:02",
+   "cust": "c2",
+   "lines": [
+    [
+     "mint-balm",
+     3
+    ],
+    [
+     "oat-soap",
+     2
+    ],
+    [
+     "lip-balm",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 18,
+   "time": "18:51",
+   "cust": null,
+   "lines": [
+    [
+     "lip-balm",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "card",
+   "status": "completed"
+  },
+  {
+   "ago": 19,
+   "time": "11:01",
+   "cust": null,
+   "lines": [
+    [
+     "oat-soap",
+     1
+    ],
+    [
+     "mint-balm",
+     2
+    ],
+    [
+     "herbal-shampoo",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 20,
+   "time": "08:17",
+   "cust": "c5",
+   "lines": [
+    [
+     "oat-soap",
+     2
+    ],
+    [
+     "herbal-shampoo",
+     2
+    ],
+    [
+     "lip-balm",
+     3
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 20,
+   "time": "10:26",
+   "cust": null,
+   "lines": [
+    [
+     "mint-balm",
+     3
+    ],
+    [
+     "clay-mask",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 20,
+   "time": "11:46",
+   "cust": null,
+   "lines": [
+    [
+     "mint-balm",
+     2
+    ],
+    [
+     "rose-serum",
+     1
+    ]
+   ],
+   "disc": {
+    "type": "pct",
+    "value": "10"
+   },
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 20,
+   "time": "12:10",
+   "cust": null,
+   "lines": [
+    [
+     "mint-balm",
+     2
+    ],
+    [
+     "sunscreen",
+     2
+    ],
+    [
+     "oat-soap",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 21,
+   "time": "12:42",
+   "cust": "c5",
+   "lines": [
+    [
+     "mint-balm",
+     3
+    ],
+    [
+     "oat-soap",
+     3
+    ],
+    [
+     "herbal-shampoo",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 21,
+   "time": "17:19",
+   "cust": null,
+   "lines": [
+    [
+     "sunscreen",
+     1
+    ],
+    [
+     "mint-balm",
+     3
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 22,
+   "time": "08:34",
+   "cust": null,
+   "lines": [
+    [
+     "mint-balm",
+     2
+    ],
+    [
+     "clay-mask",
+     3
+    ]
+   ],
+   "disc": null,
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 22,
+   "time": "10:56",
+   "cust": "c1",
+   "lines": [
+    [
+     "sunscreen",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "card",
+   "status": "completed"
+  },
+  {
+   "ago": 22,
+   "time": "14:38",
+   "cust": null,
+   "lines": [
+    [
+     "clay-mask",
+     2
+    ],
+    [
+     "lip-balm",
+     2
+    ],
+    [
+     "mint-balm",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 22,
+   "time": "17:22",
+   "cust": null,
+   "lines": [
+    [
+     "herbal-shampoo",
+     1
+    ],
+    [
+     "sunscreen",
+     2
+    ],
+    [
+     "rose-serum",
+     3
+    ]
+   ],
+   "disc": null,
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 23,
+   "time": "08:05",
+   "cust": null,
+   "lines": [
+    [
+     "herbal-shampoo",
+     2
+    ]
+   ],
+   "disc": {
+    "type": "pct",
+    "value": "10"
+   },
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 23,
+   "time": "13:32",
+   "cust": "c2",
+   "lines": [
+    [
+     "mint-balm",
+     3
+    ],
+    [
+     "rose-serum",
+     2
+    ],
+    [
+     "sunscreen",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 23,
+   "time": "15:31",
+   "cust": "c2",
+   "lines": [
+    [
+     "lip-balm",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 24,
+   "time": "13:32",
+   "cust": "c1",
+   "lines": [
+    [
+     "oat-soap",
+     3
+    ],
+    [
+     "sunscreen",
+     2
+    ]
+   ],
+   "disc": null,
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 24,
+   "time": "13:53",
+   "cust": "c2",
+   "lines": [
+    [
+     "rose-serum",
+     3
+    ],
+    [
+     "herbal-shampoo",
+     3
+    ],
+    [
+     "lip-balm",
+     3
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 25,
+   "time": "08:37",
+   "cust": null,
+   "lines": [
+    [
+     "mint-balm",
+     2
+    ],
+    [
+     "rose-serum",
+     3
+    ],
+    [
+     "sunscreen",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 25,
+   "time": "12:41",
+   "cust": null,
+   "lines": [
+    [
+     "lip-balm",
+     3
+    ]
+   ],
+   "disc": null,
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 25,
+   "time": "18:21",
+   "cust": "c2",
+   "lines": [
+    [
+     "rose-serum",
+     2
+    ],
+    [
+     "clay-mask",
+     2
+    ],
+    [
+     "lip-balm",
+     2
+    ]
+   ],
+   "disc": {
+    "type": "pct",
+    "value": "5"
+   },
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 26,
+   "time": "14:36",
+   "cust": "c5",
+   "lines": [
+    [
+     "herbal-shampoo",
+     3
+    ]
+   ],
+   "disc": null,
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 27,
+   "time": "14:27",
+   "cust": "c1",
+   "lines": [
+    [
+     "herbal-shampoo",
+     2
+    ]
+   ],
+   "disc": {
+    "type": "pct",
+    "value": "10"
+   },
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 28,
+   "time": "09:51",
+   "cust": "c1",
+   "lines": [
+    [
+     "clay-mask",
+     2
+    ],
+    [
+     "herbal-shampoo",
+     3
+    ]
+   ],
+   "disc": null,
+   "method": "cash",
+   "status": "completed"
+  },
+  {
+   "ago": 29,
+   "time": "08:30",
+   "cust": "c4",
+   "lines": [
+    [
+     "clay-mask",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "khqr",
+   "status": "completed"
+  },
+  {
+   "ago": 29,
+   "time": "09:48",
+   "cust": "c4",
+   "lines": [
+    [
+     "rose-serum",
+     3
+    ],
+    [
+     "herbal-shampoo",
+     2
+    ],
+    [
+     "mint-balm",
+     1
+    ]
+   ],
+   "disc": null,
+   "method": "card",
+   "status": "completed"
+  }
+ ],
+ "strings": {
+  "pos": {
+   "en": "POS",
+   "km": "POS",
+   "src": "app:pos"
+  },
+  "products": {
+   "en": "Products",
+   "km": "ផលិតផល",
+   "src": "app:products"
+  },
+  "cart": {
+   "en": "Cart",
+   "km": "កន្ត្រក",
+   "src": "app:cart"
+  },
+  "customer": {
+   "en": "Customer",
+   "km": "អតិថិជន",
+   "src": "app:customer"
+  },
+  "walk_in": {
+   "en": "General",
+   "km": "អតិថិជនទូទៅ",
+   "src": "app:walk_in"
+  },
+  "discount": {
+   "en": "Discount",
+   "km": "បញ្ចុះតម្លៃ",
+   "src": "app:discount"
+  },
+  "subtotal": {
+   "en": "Subtotal",
+   "km": "សរុបរង",
+   "src": "app:subtotal"
+  },
+  "total": {
+   "en": "Total",
+   "km": "សរុប",
+   "src": "app:total"
+  },
+  "complete_sale": {
+   "en": "Complete Sale",
+   "km": "បញ្ចប់ការលក់",
+   "src": "app:complete_sale"
+  },
+  "clear_cart": {
+   "en": "Clear Cart",
+   "km": "សម្អាតកន្ត្រក",
+   "src": "app:clear_cart"
+  },
+  "shift": {
+   "en": "Shift",
+   "km": "វេន",
+   "src": "app:shift"
+  },
+  "orders_max": { "en": "Six orders are open. Finish or close one first.", "km": "មានការបញ្ជាទិញបើកចំនួនប្រាំមួយ។ បញ្ចប់ ឬបិទមួយជាមុនសិន។", "src": "own" },
+  "item_one": {
+   "en": "{count} item",
+   "km": "មុខទំនិញ {count}",
+   "src": "app:pos_item_line"
+  },
+  "item_many": {
+   "en": "{count} items",
+   "km": "មុខទំនិញ {count}",
+   "src": "app:pos_item_lines"
+  },
+  "total_qty": {
+   "en": "Total quantity: {quantity}",
+   "km": "បរិមាណសរុប៖ {quantity}",
+   "src": "app:pos_total_quantity"
+  },
+  "pcs": {
+   "en": "pcs",
+   "km": "pcs",
+   "src": "screenshot:till-desktop-km"
+  },
+  "filters": {
+   "en": "Filters",
+   "km": "តម្រង",
+   "src": "app:filters"
+  },
+  "scan": {
+   "en": "Scan",
+   "km": "ស្កេន",
+   "src": "tour:till-search-scan"
+  },
+  "remove": {
+   "en": "Remove",
+   "km": "ដកចេញ",
+   "src": "tour:till-cart-lines"
+  },
+  "less": {
+   "en": "Fewer",
+   "km": "បន្ថយ",
+   "src": "own"
+  },
+  "more": {
+   "en": "More",
+   "km": "បន្ថែម",
+   "src": "own"
+  },
+  "new_order": {
+   "en": "New order",
+   "km": "ការបញ្ជាទិញថ្មី",
+   "src": "app:pos_new_order_tab"
+  },
+  "cart_empty": {
+   "en": "Cart is empty",
+   "km": "កន្ត្រកទទេ",
+   "src": "app:cart_empty"
+  },
+  "no_match": {
+   "en": "No matching rows.",
+   "km": "គ្មានជួរដេកត្រូវគ្នាទេ។",
+   "src": "app:no_matching_rows"
+  },
+  "no_more": {
+   "en": "No more in stock",
+   "km": "មិនអាចលើសស្តុកបានទេ",
+   "src": "own"
+  },
+  "rpt_hint_total_sales": { "en": "Value of every non-cancelled sale before line and invoice discounts.", "km": "តម្លៃនៃការលក់ទាំងអស់ដែលមិនបានលុបចោល មុនដកការបញ្ចុះតម្លៃលើទំនិញ និងវិក្កយបត្រ។", "src": "app:rpt_hint_total_sales" },
+  "rpt_hint_revenue": { "en": "Revenue = recognized net sales − customer refunds. Tax and delivery fees are excluded.", "km": "ចំណូល = ការលក់សុទ្ធដែលបានទទួលស្គាល់ − ប្រាក់សងអតិថិជន។ មិនរាប់ពន្ធ និងថ្លៃដឹក។", "src": "app:rpt_hint_revenue" },
+  "rpt_hint_collected": { "en": "Money actually taken: paid sales with their tax and delivery, plus amounts paid on Not Paid sales, less cash refunds. This is not a payment-event cash-flow ledger.", "km": "ប្រាក់ដែលបានទទួលពិតប្រាកដ៖ ការលក់បានបង់ រួមពន្ធ និងថ្លៃដឹក បូកប្រាក់បានបង់លើការលក់ជាប្រាក់ជំពាក់ ដកប្រាក់សងត្រឡប់។ នេះមិនមែនជាបញ្ជីលំហូរសាច់ប្រាក់តាមពេលទូទាត់ទេ។", "src": "app:rpt_hint_collected" },
+  "rpt_hint_revenue_carried": { "en": "The revenue line repeated, so the first input of the profit calculation is on screen beside the figures taken off it.", "km": "បន្ទាត់ចំណូលដដែល ដើម្បីឱ្យតួលេខចាប់ផ្តើមនៃការគណនាប្រាក់ចំណេញនៅលើអេក្រង់ ជាមួយតួលេខដែលត្រូវដកចេញ។", "src": "app:rpt_hint_revenue_carried" },
+  "rpt_hint_cogs": { "en": "Cost snapshots of the items sold, less the cost of goods a return put back on the sellable shelf. Lines without a cost snapshot are unknown and left out; the total is marked partial.", "km": "ថ្លៃដើមកត់ត្រានៃទំនិញដែលបានលក់ ដកថ្លៃដើមនៃទំនិញដែលការប្រគល់វិញបានដាក់ត្រឡប់លើធ្នើលក់។ បន្ទាត់គ្មានថ្លៃដើមកត់ត្រា ជាថ្លៃដើមមិនស្គាល់ ហើយមិនរាប់បញ្ចូល ចំនួនសរុបត្រូវបានសម្គាល់ថាមិនពេញលេញ។", "src": "app:rpt_hint_cogs" },
+  "rpt_hint_delivery_collected": { "en": "Customer-billed delivery fees, including Not Paid sales. This is revenue, not cash received. Waived fees are excluded.", "km": "ថ្លៃដឹកគិតលើអតិថិជន រួមទាំងការលក់ជាប្រាក់ជំពាក់។ នេះជាចំណូល មិនមែនសាច់ប្រាក់ទទួលបានទេ។ មិនរាប់ថ្លៃដែលបានលើកលែង។", "src": "app:rpt_hint_delivery_collected" },
+  "rpt_hint_delivery_paid": { "en": "The actual delivery cost paid to the driver and recorded on recognized sales. This is the cost itself, not a residual.", "km": "ថ្លៃដឹកដើមដែលបានបង់ឱ្យអ្នកដឹក និងកត់ត្រាលើការលក់ដែលទទួលស្គាល់។ នេះជាថ្លៃដើមផ្ទាល់ មិនមែនតួលេខសល់ទេ។", "src": "app:rpt_hint_delivery_paid" },
+  "rpt_hint_gross_profit": { "en": "Revenue − cost of goods sold + delivery fees charged − actual delivery cost. Includes Not Paid sales; operating expenses are separate.", "km": "ចំណូល − ថ្លៃដើមទំនិញលក់ + ថ្លៃដឹកគិតពីអតិថិជន − ថ្លៃដឹកដើម។ រួមបញ្ចូលការលក់ជាប្រាក់ជំពាក់; ចំណាយប្រតិបត្តិការត្រូវដកដោយឡែក។", "src": "app:rpt_hint_gross_profit" },
+  "rpt_empty_hint": { "en": "Nothing matches the selected dates and filters.", "km": "គ្មានទិន្នន័យត្រូវនឹងកាលបរិច្ឆេទ និងតម្រងដែលបានជ្រើស។", "src": "app:rpt_empty_hint" },
+  "rpt_export_excel": { "en": "Export Excel", "km": "នាំចេញ Excel", "src": "app:rpt_export_excel" },
+  "export_csv": { "en": "Export CSV", "km": "នាំចេញ CSV", "src": "app:export_csv" },
+  "msg_export_csv": { "en": "In your shop this saves the report as a CSV file.", "km": "នៅក្នុងហាងរបស់អ្នក វារក្សាទុករបាយការណ៍ជាឯកសារ CSV។", "src": "own" },
+  "msg_export_xlsx": { "en": "In your shop this saves the report as an Excel file.", "km": "នៅក្នុងហាងរបស់អ្នក វារក្សាទុករបាយការណ៍ជាឯកសារ Excel។", "src": "own" },
+  "msg_print_report": { "en": "In your shop this prints the report.", "km": "នៅក្នុងហាងរបស់អ្នក វាបោះពុម្ពរបាយការណ៍។", "src": "own" },
+  "page": { "en": "Page", "km": "ទំព័រ", "src": "app:page" },
+  "confirm_delete": { "en": "Are you sure you want to delete this?", "km": "តើអ្នកពិតជាចង់លុបនេះ?", "src": "app:confirm_delete" },
+  "delete_customer": { "en": "Delete customer", "km": "លុបអតិថិជន", "src": "app:delete_customer" },
+  "customer_deleted": { "en": "Customer deleted", "km": "បានលុបអតិថិជន", "src": "app:customer_deleted" },
+  "notifications": { "en": "Notifications", "km": "ការជូនដំណឹង", "src": "app:notifications" },
+  "notification_all_clear": { "en": "Everything looks calm right now", "km": "មិនមានការជូនដំណឹងសំខាន់នៅពេលនេះទេ", "src": "app:notification_all_clear" },
+  "ac_profile": { "en": "Profile", "km": "ប្រវត្តិរូប", "src": "app:profile" },
+  "ac_settings": { "en": "Settings", "km": "ការកំណត់", "src": "app:settings" },
+  "ac_update": { "en": "Refresh / check for update", "km": "ផ្ទុកឡើងវិញ / ពិនិត្យមើលកំណែថ្មី", "src": "app:refresh_app" },
+  "ac_logout": { "en": "Logout", "km": "ចាកចេញ", "src": "app:logout" },
+  "g_male": { "en": "Male", "km": "ប្រុស", "src": "app:male" },
+  "g_female": { "en": "Female", "km": "ស្រី", "src": "app:female" },
+  "msg_profile": { "en": "In your shop this opens your profile: photo, name and password.", "km": "នៅក្នុងហាងរបស់អ្នក វាបើកប្រវត្តិរូបរបស់អ្នក៖ រូបថត ឈ្មោះ និងពាក្យសម្ងាត់។", "src": "own" },
+  "msg_update": { "en": "In your shop this checks for a newer version and reloads the app.", "km": "នៅក្នុងហាងរបស់អ្នក វាពិនិត្យរកកំណែថ្មី ហើយផ្ទុកកម្មវិធីឡើងវិញ។", "src": "own" },
+  "msg_logout": { "en": "In your shop this signs you out and returns to the sign-in page.", "km": "នៅក្នុងហាងរបស់អ្នក វាចាកចេញ ហើយត្រឡប់ទៅទំព័រចូលវិញ។", "src": "own" },
+  "msg_cust_contact": { "en": "In your shop you tick how this customer likes to be contacted.", "km": "នៅក្នុងហាងរបស់អ្នក អ្នកធីកវិធីដែលអតិថិជននេះចូលចិត្តឱ្យទាក់ទង។", "src": "own" },
+  "msg_product_open": { "en": "In your shop this opens the product so you can edit it.", "km": "នៅក្នុងហាងរបស់អ្នក វាបើកផលិតផលដើម្បីឱ្យអ្នកកែវា។", "src": "own" },
+  "msg_head_screen": { "en": "This screen is part of your shop. Pick one of the five areas above to try it.", "km": "អេក្រង់នេះជាផ្នែកមួយនៃហាងរបស់អ្នក។ ជ្រើសផ្នែកមួយក្នុងប្រាំខាងលើដើម្បីសាកល្បង។", "src": "own" },
+  "not_paid_owed": { "en": "Still owed", "km": "ប្រាក់នៅជំពាក់", "src": "app:not_paid_owed" },
+  "cu_undo": { "en": "Undo", "km": "ត្រឡប់វិញ", "src": "app:undo" },
+  "cu_redo": { "en": "Redo", "km": "ធ្វើឡើងវិញ", "src": "app:redo" },
+  "cu_none_recent": { "en": "No recent actions yet.", "km": "មិនទាន់មានសកម្មភាពថ្មីៗទេ។", "src": "app:no_recent_actions" },
+  "cu_import": { "en": "Import", "km": "នាំចូល", "src": "app:import_contacts" },
+  "cu_gender_restore": { "en": "Restore customer gender", "km": "ស្ដារភេទអតិថិជន", "src": "app:customer_gender_restore" },
+  "cu_export": { "en": "Export", "km": "នាំចេញ", "src": "app:export" },
+  "cu_newest": { "en": "Newest first", "km": "ថ្មីបំផុតមុន", "src": "app:newest_first" },
+  "cu_oldest": { "en": "Oldest first", "km": "ចាស់បំផុតមុន", "src": "app:oldest_first" },
+  "cu_sort": { "en": "Sort", "km": "តម្រៀប", "src": "app:sort" },
+  "cu_group": { "en": "Group by", "km": "ដាក់ជាក្រុមតាម", "src": "app:group_by" },
+  "cu_period": { "en": "Period", "km": "រយៈពេល", "src": "app:period" },
+  "cu_alltime": { "en": "All time", "km": "គ្រប់ពេលវេលា", "src": "app:all_time" },
+  "mon_1": { "en": "Jan", "km": "មករា", "src": "own" },
+  "mon_2": { "en": "Feb", "km": "កុម្ភៈ", "src": "own" },
+  "mon_3": { "en": "Mar", "km": "មីនា", "src": "own" },
+  "mon_4": { "en": "Apr", "km": "មេសា", "src": "own" },
+  "mon_5": { "en": "May", "km": "ឧសភា", "src": "own" },
+  "mon_6": { "en": "Jun", "km": "មិថុនា", "src": "own" },
+  "mon_7": { "en": "Jul", "km": "កក្កដា", "src": "own" },
+  "mon_8": { "en": "Aug", "km": "សីហា", "src": "own" },
+  "mon_9": { "en": "Sep", "km": "កញ្ញា", "src": "own" },
+  "mon_10": { "en": "Oct", "km": "តុលា", "src": "own" },
+  "mon_11": { "en": "Nov", "km": "វិច្ឆិកា", "src": "own" },
+  "mon_12": { "en": "Dec", "km": "ធ្នូ", "src": "own" },
+  "cu_other": { "en": "Other", "km": "ផ្សេងទៀត", "src": "app:other" },
+  "cu_date": { "en": "Date", "km": "កាលបរិច្ឆេទ", "src": "app:date" },
+  "cu_no_data": { "en": "No data found", "km": "រកមិនឃើញទិន្នន័យ", "src": "app:no_data" },
+  "cu_az": { "en": "A-Z / ខ្មែរ", "km": "A-Z / ខ្មែរ", "src": "own" },
+  "msg_cust_import": { "en": "In your shop this opens the contact import: you choose a file of customers and check it before anything is added. The demo cannot read your files.", "km": "នៅក្នុងហាងរបស់អ្នក វាបើកការនាំចូលទំនាក់ទំនង៖ អ្នកជ្រើសឯកសារអតិថិជន ហើយពិនិត្យមុនពេលបន្ថែម។ ការសាកល្បងមិនអាចអានឯកសាររបស់អ្នកបានទេ។", "src": "own" },
+  "msg_cust_gender": { "en": "In your shop this restores customer gender from an approved file, one safe chunk at a time. It changes gender only.", "km": "នៅក្នុងហាងរបស់អ្នក វាស្ដារភេទអតិថិជនពីឯកសារដែលបានអនុម័ត ម្ដងមួយផ្នែកដោយសុវត្ថិភាព។ វាផ្លាស់ប្ដូរតែភេទប៉ុណ្ណោះ។", "src": "own" },
+  "msg_cust_export": { "en": "In your shop this saves the customers shown as a file with the columns you ticked. The demo cannot save files.", "km": "នៅក្នុងហាងរបស់អ្នក វារក្សាទុកអតិថិជនដែលបានបង្ហាញជាឯកសារ តាមជួរដែលអ្នកធីក។ ការសាកល្បងមិនអាចរក្សាទុកឯកសារបានទេ។", "src": "own" },
+  "cs_mine": { "en": "Mine", "km": "របស់ខ្ញុំ", "src": "app:inventory_check_filter_creator_mine" },
+  "cs_approved": { "en": "Approved", "km": "បានអនុម័ត", "src": "app:inventory_check_approval_approved" },
+  "cs_done": { "en": "Done", "km": "រួចរាល់", "src": "app:inventory_check_done" },
+  "cs_differs": { "en": "Differs", "km": "ខុសពីស្តុក", "src": "app:inventory_check_issue" },
+  "cs_columns": { "en": "Columns", "km": "ជួរឈរ", "src": "app:columns" },
+  "cs_issue": { "en": "Issue", "km": "ចាត់ឱ្យរាប់", "src": "app:inventory_check_task_issue" },
+  "msg_count_issue": { "en": "In your shop this hands a count task to a staff member for the products you pick, so they count them on their own phone.", "km": "នៅក្នុងហាងរបស់អ្នក វាប្រគល់កិច្ចការរាប់ស្តុកដល់បុគ្គលិកសម្រាប់ផលិតផលដែលអ្នកជ្រើស ដើម្បីឱ្យគេរាប់នៅលើទូរសព្ទរបស់គេ។", "src": "own" },
+  "cs_sample_staff": { "en": "Sample Staff", "km": "បុគ្គលិកគំរូ", "src": "own" },
+  "iv_owed": { "en": "Owed", "km": "ជំពាក់", "src": "app:ar_outstanding" },
+  "iv_balance": { "en": "Customer balance", "km": "សមតុល្យអតិថិជន", "src": "app:ar_overpaid" },
+  "iv_billed": { "en": "Total billed", "km": "សរុបវិក្កយបត្រ", "src": "app:ar_total_billed" },
+  "iv_paid": { "en": "Paid", "km": "បានបង់", "src": "app:paid" },
+  "iv_date": { "en": "Invoice date", "km": "កាលបរិច្ឆេទវិក្កយបត្រ", "src": "app:invoice_date" },
+  "iv_no": { "en": "Invoice #", "km": "លេខវិក្កយបត្រ", "src": "app:invoice_no" },
+  "iv_customer": { "en": "Customer", "km": "អតិថិជន", "src": "app:customer" },
+  "iv_all_customers": { "en": "All customers", "km": "អតិថិជនទាំងអស់", "src": "app:all_customers" },
+  "iv_empty": { "en": "No customer receivables match these filters.", "km": "គ្មានបំណុលអតិថិជនត្រូវនឹងតម្រងទាំងនេះទេ។", "src": "app:ar_invoices_empty" },
+  "iv_status": { "en": "Status", "km": "ស្ថានភាព", "src": "app:status" },
+  "not_enough_stock": { "en": "Not enough stock", "km": "ស្តុកមិនគ្រប់", "src": "app:not_enough_stock" },
+  "add_first": {
+   "en": "Add a product first",
+   "km": "ដាក់ផលិតផលជាមុនសិន",
+   "src": "own"
+  },
+  "receipt": {
+   "en": "Receipt",
+   "km": "វិក្កយបត្រ",
+   "src": "app:receipt"
+  },
+  "english": {
+   "en": "English",
+   "km": "អង់គ្លេស",
+   "src": "app:english"
+  },
+  "khmer": {
+   "en": "Khmer",
+   "km": "ខ្មែរ",
+   "src": "app:khmer"
+  },
+  "both": {
+   "en": "Both",
+   "km": "ទាំងពីរ",
+   "src": "app:both"
+  },
+  "language": {
+   "en": "Language",
+   "km": "ភាសា",
+   "src": "app:language"
+  },
+  "print": {
+   "en": "Print",
+   "km": "បោះពុម្ព",
+   "src": "app:print"
+  },
+  "pdf": {
+   "en": "Download PDF",
+   "km": "ទាញយក PDF",
+   "src": "app:download_pdf"
+  },
+  "rc_no": {
+   "en": "Receipt #",
+   "km": "លេខបង្កាន់ដៃ",
+   "src": "screenshot:receipt-full-km"
+  },
+  "rc_date": {
+   "en": "Date",
+   "km": "កាលបរិច្ឆេទ",
+   "src": "screenshot:receipt-full-km"
+  },
+  "rc_cashier": {
+   "en": "Cashier",
+   "km": "អ្នកគិតលុយ",
+   "src": "screenshot:receipt-full-km"
+  },
+  "rc_customer": {
+   "en": "Customer",
+   "km": "អតិថិជន",
+   "src": "screenshot:receipt-full-km"
+  },
+  "rc_phone": {
+   "en": "Phone",
+   "km": "ទូរស័ព្ទ",
+   "src": "screenshot:receipt-full-km"
+  },
+  "rc_subtotal": {
+   "en": "Subtotal",
+   "km": "សរុបរង",
+   "src": "screenshot:receipt-full-km"
+  },
+  "rc_total": {
+   "en": "TOTAL",
+   "km": "សរុប",
+   "src": "screenshot:receipt-full-km"
+  },
+  "rc_paid": {
+   "en": "Paid",
+   "km": "បានបង់",
+   "src": "screenshot:receipt-full-km"
+  },
+  "rc_discount": {
+   "en": "Discount",
+   "km": "បញ្ចុះតម្លៃ",
+   "src": "app:discount"
+  },
+  "rc_notpaid": {
+   "en": "Not Paid",
+   "km": "ប្រាក់ជំពាក់",
+   "src": "app:rpt_pending_credit"
+  },
+  "rc_thanks": {
+   "en": "Thank you for your patronage!",
+   "km": "សូមអរគុណសម្រាប់ការទិញទំនិញ!",
+   "src": "screenshot:receipt-full-km"
+  },
+  "inventory": {
+   "en": "Inventory",
+   "km": "ស្តុក",
+   "src": "app:inventory"
+  },
+  "stock": {
+   "en": "Stock",
+   "km": "ស្តុក",
+   "src": "app:stock"
+  },
+  "count_sessions": {
+   "en": "Count sessions",
+   "km": "វគ្គរាប់ស្តុក",
+   "src": "app:inventory_check_sessions"
+  },
+  "count_tasks": {
+   "en": "Tasks",
+   "km": "កិច្ចការរាប់",
+   "src": "app:inventory_check_tasks"
+  },
+  "all": {
+   "en": "All",
+   "km": "ទាំងអស់",
+   "src": "app:all"
+  },
+  "not_checked": {
+   "en": "Not checked",
+   "km": "មិនទាន់ពិនិត្យ",
+   "src": "app:inventory_check_status_not_checked"
+  },
+  "approval_pending": {
+   "en": "Waiting for approval",
+   "km": "រង់ចាំការអនុម័ត",
+   "src": "app:inventory_check_approval_pending"
+  },
+  "submit": {
+   "en": "Submit",
+   "km": "ដាក់ស្នើ",
+   "src": "app:inventory_check_submit"
+  },
+  "now": {
+   "en": "Now",
+   "km": "បច្ចុប្បន្ន",
+   "src": "app:inventory_check_now"
+  },
+  "counted": {
+   "en": "Counted",
+   "km": "បានរាប់",
+   "src": "app:inventory_check_counted"
+  },
+  "count": {
+   "en": "Count",
+   "km": "ចំនួនរាប់",
+   "src": "app:inventory_check_count"
+  },
+  "matches": {
+   "en": "Matches stock",
+   "km": "ត្រូវនឹងស្តុក",
+   "src": "app:inventory_check_popover_matches"
+  },
+  "clear_count": {
+   "en": "Clear this count",
+   "km": "សម្អាតការរាប់នេះ",
+   "src": "app:inventory_check_popover_clear"
+  },
+  "product": {
+   "en": "Product",
+   "km": "ផលិតផល",
+   "src": "app:product"
+  },
+  "search": {
+   "en": "Search",
+   "km": "ស្វែងរក",
+   "src": "app:search"
+  },
+  "status": {
+   "en": "Status",
+   "km": "ស្ថានភាព",
+   "src": "app:status"
+  },
+  "cancel": {
+   "en": "Cancel",
+   "km": "បោះបង់",
+   "src": "app:cancel"
+  },
+  "nothing_waiting": {
+   "en": "Nothing is waiting",
+   "km": "គ្មានអ្វីរង់ចាំទេ",
+   "src": "own"
+  },
+  "count_first": {
+   "en": "Count a product first",
+   "km": "រាប់ផលិតផលមួយជាមុនសិន",
+   "src": "own"
+  },
+  "reports": {
+   "en": "Reports",
+   "km": "របាយការណ៍",
+   "src": "app:reports"
+  },
+  "sales": {
+   "en": "Sales",
+   "km": "ការលក់",
+   "src": "app:sales"
+  },
+  "returns": {
+   "en": "Returns",
+   "km": "ការប្រគល់មកវិញ",
+   "src": "app:returns"
+  },
+  "expenses": {
+   "en": "Expenses",
+   "km": "ចំណាយ",
+   "src": "app:fees"
+  },
+  "today": {
+   "en": "Today",
+   "km": "ថ្ងៃនេះ",
+   "src": "app:today"
+  },
+  "yesterday": {
+   "en": "Yesterday",
+   "km": "ម្សិលមិញ",
+   "src": "app:yesterday"
+  },
+  "last_7_days": {
+   "en": "Last 7 days",
+   "km": "៧ ថ្ងៃចុងក្រោយ",
+   "src": "app:last_7_days"
+  },
+  "last_30_days": {
+   "en": "Last 30 days",
+   "km": "៣០ ថ្ងៃចុងក្រោយ",
+   "src": "app:last_30_days"
+  },
+  "this_month": {
+   "en": "This Month",
+   "km": "ខែនេះ",
+   "src": "app:this_month"
+  },
+  "range": {
+   "en": "Period",
+   "km": "រយៈពេល",
+   "src": "tour:dashboard-range"
+  },
+  "rpt_overview": {
+   "en": "Overview (all)",
+   "km": "ទិដ្ឋភាពទូទៅ (ទាំងអស់)",
+   "src": "app:rpt_overview"
+  },
+  "rpt_sales_list": {
+   "en": "Each receipt",
+   "km": "តាមវិក្កយបត្រ",
+   "src": "app:rpt_sales_list"
+  },
+  "rpt_payments": {
+   "en": "Payment methods",
+   "km": "វិធីទូទាត់",
+   "src": "app:rpt_payments"
+  },
+  "show": {
+   "en": "Show",
+   "km": "បង្ហាញ",
+   "src": "app:show"
+  },
+  "revenue": {
+   "en": "Revenue",
+   "km": "ចំណូល",
+   "src": "app:revenue"
+  },
+  "rpt_total_sales": {
+   "en": "Total sales",
+   "km": "ការលក់សរុប",
+   "src": "app:rpt_total_sales"
+  },
+  "rpt_item_discounts": {
+   "en": "Item discounts",
+   "km": "ការបញ្ចុះតម្លៃលើទំនិញ",
+   "src": "app:rpt_item_discounts"
+  },
+  "rpt_store_discounts": {
+   "en": "Store discounts",
+   "km": "បញ្ចុះតម្លៃហាង",
+   "src": "app:rpt_store_discounts"
+  },
+  "rpt_membership_discounts": {
+   "en": "Membership discounts",
+   "km": "បញ្ចុះតម្លៃសមាជិក",
+   "src": "app:rpt_membership_discounts"
+  },
+  "rpt_net_sales_floor": { "en": "Discounts beyond receipt value", "km": "បញ្ចុះតម្លៃលើសតម្លៃវិក្កយបត្រ", "src": "app:rpt_net_sales_floor" },
+  "rpt_net_sales": {
+   "en": "Net sales",
+   "km": "ការលក់សុទ្ធ",
+   "src": "app:rpt_net_sales"
+  },
+  "rpt_refunds": {
+   "en": "Refunds",
+   "km": "ការសងប្រាក់",
+   "src": "app:refunds"
+  },
+  "rpt_revenue": {
+   "en": "Revenue",
+   "km": "ចំណូល",
+   "src": "app:revenue"
+  },
+  "collected_total": {
+   "en": "Collected total",
+   "km": "សរុបបានប្រមូល",
+   "src": "app:collected_total"
+  },
+  "rpt_receipt": {
+   "en": "Receipt",
+   "km": "វិក្កយបត្រ",
+   "src": "app:receipt"
+  },
+  "rpt_date": {
+   "en": "Date",
+   "km": "កាលបរិច្ឆេទ",
+   "src": "app:date"
+  },
+  "rpt_customer": {
+   "en": "Customer",
+   "km": "អតិថិជន",
+   "src": "app:customer"
+  },
+  "rpt_payment": {
+   "en": "Payment Method",
+   "km": "វិធីទូទាត់",
+   "src": "app:payment_method"
+  },
+  "rpt_status": {
+   "en": "Status",
+   "km": "ស្ថានភាព",
+   "src": "app:status"
+  },
+  "not_paid": {
+   "en": "⏳ Not Paid",
+   "km": "⏳ ប្រាក់ជំពាក់",
+   "src": "app:status_awaiting_payment"
+  },
+  "completed": {
+   "en": "Completed",
+   "km": "បានបញ្ចប់",
+   "src": "app:completed"
+  },
+  "no_sales": {
+   "en": "No sales in this period",
+   "km": "គ្មានការលក់ក្នុងរយៈពេលនេះ",
+   "src": "own"
+  },
+  "more_actions": {
+   "en": "More",
+   "km": "ច្រើនទៀត",
+   "src": "app:more"
+  },
+  "customers": {
+   "en": "Customers",
+   "km": "អតិថិជន",
+   "src": "app:customers"
+  },
+  "suppliers": {
+   "en": "Suppliers",
+   "km": "អ្នកផ្គត់ផ្គង់",
+   "src": "app:suppliers"
+  },
+  "delivery": {
+   "en": "Delivery",
+   "km": "ការដឹកជញ្ជូន",
+   "src": "app:delivery"
+  },
+  "conflicts": {
+   "en": "Conflicts",
+   "km": "ទំនាស់ទិន្នន័យ",
+   "src": "app:conflicts"
+  },
+  "contacts": {
+   "en": "Contacts",
+   "km": "ទំនាក់ទំនង",
+   "src": "app:contacts"
+  },
+  "add_customer": {
+   "en": "Add Customer",
+   "km": "បន្ថែមអតិថិជន",
+   "src": "app:add_customer"
+  },
+  "name": {
+   "en": "Name",
+   "km": "ឈ្មោះ",
+   "src": "app:name"
+  },
+  "phone": {
+   "en": "Phone",
+   "km": "ទូរស័ព្ទ",
+   "src": "app:phone"
+  },
+  "membership": {
+   "en": "Membership",
+   "km": "សមាជិកភាព",
+   "src": "app:membership"
+  },
+  "purchases": {
+   "en": "Purchases",
+   "km": "ការទិញ",
+   "src": "app:customer_purchases"
+  },
+  "close": {
+   "en": "Close",
+   "km": "បិទ",
+   "src": "app:close"
+  },
+  "back": {
+   "en": "Back",
+   "km": "ត្រឡប់",
+   "src": "app:back"
+  },
+  "save": {
+   "en": "Save",
+   "km": "រក្សាទុក",
+   "src": "app:save"
+  },
+  "cu_search": {
+   "en": "Search by name, phone, email, company, or membership #",
+   "km": "ស្វែងរកតាមឈ្មោះ លេខទូរស័ព្ទ អ៊ីមែល ក្រុមហ៊ុន ឬលេខសមាជិក",
+   "src": "app:search_customers_placeholder"
+  },
+  "name_required": {
+   "en": "Enter a name",
+   "km": "សូមបញ្ចូលឈ្មោះ",
+   "src": "own"
+  },
+  "no_purchases": {
+   "en": "No purchases yet",
+   "km": "មិនទាន់មានការទិញ",
+   "src": "own"
+  },
+  "dashboard": {
+   "en": "Dashboard",
+   "km": "ផ្ទាំងគ្រប់គ្រង",
+   "src": "app:dashboard"
+  },
+  "receipt_settings": {
+   "en": "Receipt Settings",
+   "km": "ការកំណត់វិក្កយបត្រ",
+   "src": "app:receipt_settings"
+  },
+  "library": {
+   "en": "Library",
+   "km": "បណ្ណាល័យ",
+   "src": "app:library"
+  },
+  "admin": {
+   "en": "Admin",
+   "km": "Admin",
+   "src": "screenshot:till-desktop-km"
+  },
+  "menu": {
+   "en": "Menu",
+   "km": "ម៉ឺនុយ",
+   "src": "tour:app-navigation"
+  },
+  "bell": {
+   "en": "Notification bell",
+   "km": "កណ្តឹងការជូនដំណឹង",
+   "src": "tour:app-bell"
+  },
+  "demo_tag": {
+   "en": "Demo with sample data",
+   "km": "សាកល្បង ជាមួយទិន្នន័យគំរូ",
+   "src": "own"
+  },
+  "view_label": {
+   "en": "Show on",
+   "km": "មើលលើ",
+   "src": "site"
+  },
+  "view_computer": {
+   "en": "Computer",
+   "km": "កុំព្យូទ័រ",
+   "src": "site"
+  },
+  "view_phone": {
+   "en": "Phone",
+   "km": "ទូរស័ព្ទ",
+   "src": "site"
+  },
+  "hints": {
+   "en": "Hints",
+   "km": "ជំនួយ",
+   "src": "own"
+  },
+  "hints_toggle": {
+   "en": "Show hints",
+   "km": "បង្ហាញជំនួយ",
+   "src": "own"
+  },
+  "areas_label": {
+   "en": "What you can do",
+   "km": "អ្វីដែលអ្នកអាចធ្វើបាន",
+   "src": "site"
+  },
+  "top_products": {
+   "en": "Top Products",
+   "km": "ទំនិញលក់ដាច់",
+   "src": "app:top_products"
+  },
+  "top_customers": {
+   "en": "Top Customers",
+   "km": "អតិថិជនកំពូល",
+   "src": "app:top_customers"
+  },
+  "revenue_flow": {
+   "en": "Revenue Flow",
+   "km": "លំហូរចំណូល",
+   "src": "app:revenue_flow"
+  },
+  "price": {
+   "en": "Price",
+   "km": "តម្លៃ",
+   "src": "app:price"
+  },
+  "recent_sales": {
+   "en": "Recent sales",
+   "km": "ការលក់ថ្មីៗ",
+   "src": "own"
+  },
+  "h_revenue": {
+   "en": "A sale awaiting payment counts in revenue",
+   "km": "ការលក់ដែលរង់ចាំការបង់ប្រាក់ រាប់ក្នុងចំណូល",
+   "src": "tour:reports-overview"
+  },
+  "record_sale_as": {
+   "en": "Record Sale As",
+   "km": "កត់ត្រាការលក់ជា",
+   "src": "app:record_sale_as"
+  },
+  "add": {
+   "en": "Add",
+   "km": "បន្ថែម",
+   "src": "app:add"
+  },
+  "disc_note_pct": {
+   "en": "Percent off the subtotal",
+   "km": "ភាគរយបញ្ចុះពីតម្លៃសរុបរង",
+   "src": "own"
+  },
+  "print_unavailable": {
+   "en": "Printing is not available in this browser",
+   "km": "កម្មវិធីរុករកនេះមិនអាចបោះពុម្ពបានទេ",
+   "src": "own"
+  },
+  "pdf_hint": {
+   "en": "In the print window, choose Save as PDF",
+   "km": "ក្នុងផ្ទាំងបោះពុម្ព សូមជ្រើស រក្សាទុកជា PDF",
+   "src": "own"
+  },
+  "image_failed": {
+   "en": "The picture could not be saved",
+   "km": "មិនអាចរក្សាទុករូបភាពបានទេ",
+   "src": "own"
+  },
+  "image_saved": {
+   "en": "Receipt picture saved",
+   "km": "បានរក្សាទុករូបភាពវិក្កយបត្រ",
+   "src": "own"
+  },
+  "quantity": {
+   "en": "Quantity",
+   "km": "ចំនួន",
+   "src": "app:quantity"
+  },
+  "disc_too_big": {
+   "en": "Discount is more than the total",
+   "km": "ការបញ្ចុះតម្លៃលើសពីសរុប",
+   "src": "own"
+  },
+  "show_date": {
+   "en": "Date",
+   "km": "កាលបរិច្ឆេទ",
+   "src": "app:date"
+  },
+  "show_cashier": {
+   "en": "Cashier",
+   "km": "អ្នកគិតប្រាក់",
+   "src": "app:cashier"
+  },
+  "show_rate": {
+   "en": "Exchange Rate (1 USD = ? KHR)",
+   "km": "អត្រាប្តូរ (1 USD = ? រៀល)",
+   "src": "app:exchange_rate"
+  },
+  "show_cname": {
+   "en": "Customer Name",
+   "km": "ឈ្មោះអតិថិជន",
+   "src": "app:customer_name"
+  },
+  "show_cphone": {
+   "en": "Customer Phone",
+   "km": "ទូរស័ព្ទអតិថិជន",
+   "src": "app:customer_phone"
+  },
+  "receipt_preview": {
+   "en": "Live Preview",
+   "km": "មើលបានភ្លាម",
+   "src": "app:live_preview"
+  },
+  "lot_title": {
+   "en": "Received dates",
+   "km": "ថ្ងៃចូល",
+   "src": "app:batches"
+  },
+  "lot_choose": {
+   "en": "Choose a received date",
+   "km": "ជ្រើសរើសថ្ងៃចូល",
+   "src": "app:choose_received_date"
+  },
+  "lot_first": {
+   "en": "Pick a received date first",
+   "km": "ជ្រើសរើសថ្ងៃចូលជាមុនសិន",
+   "src": "app:pick_received_date_first"
+  },
+  "selling_price": {
+   "en": "Selling price",
+   "km": "តម្លៃលក់",
+   "src": "app:selling_price"
+  },
+  "m_cash": {
+   "en": "Cash",
+   "km": "សាច់ប្រាក់",
+   "src": "app:cash"
+  },
+  "m_card": {
+   "en": "Card",
+   "km": "កាត",
+   "src": "app:card"
+  },
+  "m_khqr": {
+   "en": "KHQR",
+   "km": "KHQR",
+   "src": "own"
+  },
+  "receipt_fields": {
+   "en": "Fields",
+   "km": "ព័ត៌មាន",
+   "src": "app:receipt_fields"
+  },
+  "from_pro": {
+   "en": "From Pro",
+   "km": "ចាប់ពីកញ្ចប់ Pro",
+   "src": "site"
+  },
+  "riel_cash_error": { "en": "Cash riel must be whole 100៛ notes.", "km": "រៀលសាច់ប្រាក់ ត្រូវគត់ ១០០៛។", "src": "app:riel_cash_not_hundreds" },
+  "loyalty_pro": { "en": "Loyalty: from Pro", "km": "ពិន្ទុសមាជិក៖ ចាប់ពីកញ្ចប់ Pro", "src": "site: app:loyalty_points + from_pro" },
+  "a_till": {
+   "en": "POS",
+   "km": "POS",
+   "src": "app:pos"
+  },
+  "a_receipts": {
+   "en": "Receipts",
+   "km": "វិក្កយបត្រ",
+   "src": "own"
+  },
+  "a_count": {
+   "en": "Stock count",
+   "km": "ការរាប់ស្តុក",
+   "src": "tour:count-counting"
+  },
+  "a_reports": {
+   "en": "Reports",
+   "km": "របាយការណ៍",
+   "src": "app:reports"
+  },
+  "a_customers": {
+   "en": "Customers",
+   "km": "អតិថិជន",
+   "src": "app:customers"
+  },
+  "l_till": {
+   "en": "Add items, then complete the sale.",
+   "km": "ដាក់ទំនិញចូលកន្ត្រក រួចបញ្ចប់ការលក់។",
+   "src": "site"
+  },
+  "l_receipts": {
+   "en": "A receipt after every sale, in English, Khmer or both.",
+   "km": "វិក្កយបត្របន្ទាប់ពីការលក់រាល់ដង ជាភាសាអង់គ្លេស ខ្មែរ ឬទាំងពីរ។",
+   "src": "own (idea from tour:receipts-view)"
+  },
+  "l_count": {
+   "en": "Count what is on the shelf, then send it for approval.",
+   "km": "រាប់ទំនិញលើធ្នើ រួចដាក់ស្នើឱ្យអនុម័ត។",
+   "src": "own (idea from tour:count-counting)"
+  },
+  "l_reports": {
+   "en": "Sales, discounts and money taken, for any period.",
+   "km": "ការលក់ ការបញ្ចុះតម្លៃ និងប្រាក់ដែលបានទទួល សម្រាប់រយៈពេលណាក៏បាន។",
+   "src": "own (idea from tour:reports-overview)"
+  },
+  "l_customers": {
+   "en": "Your customers in one place, with their history.",
+   "km": "អតិថិជនទាំងអស់នៅកន្លែងតែមួយ ជាមួយប្រវត្តិទិញ។",
+   "src": "own (idea from tour:contacts-customers)"
+  },
+  "p_till_find": {
+   "en": "Find products",
+   "km": "រកផលិតផល",
+   "src": "tour:till-search-scan"
+  },
+  "p_till_qty": {
+   "en": "Quantity",
+   "km": "ចំនួន",
+   "src": "tour:till-cart-lines"
+  },
+  "p_till_customer": {
+   "en": "Customer",
+   "km": "អតិថិជន",
+   "src": "own (idea from tour:till-order-extras)"
+  },
+  "p_till_discount": {
+   "en": "Discount",
+   "km": "បញ្ចុះតម្លៃ",
+   "src": "own (idea from tour:till-order-extras)"
+  },
+  "p_till_complete": {
+   "en": "Complete sale",
+   "km": "បញ្ចប់ការលក់",
+   "src": "own"
+  },
+  "p_receipts_lang": {
+   "en": "Language",
+   "km": "ភាសា",
+   "src": "tour:receipts-view"
+  },
+  "p_receipts_size": {
+   "en": "Choose lines",
+   "km": "ជ្រើសជួរ",
+   "src": "own (idea from tour:receipts-settings)"
+  },
+  "p_receipts_print": {
+   "en": "Print or save",
+   "km": "បោះពុម្ព ឬរក្សាទុក",
+   "src": "tour:receipts-print-save"
+  },
+  "p_count_type": {
+   "en": "Type counts",
+   "km": "វាយចំនួនរាប់",
+   "src": "tour:count-counting"
+  },
+  "p_count_match": {
+   "en": "Mark match",
+   "km": "សម្គាល់ត្រូវគ្នា",
+   "src": "own (idea from tour:count-counting)"
+  },
+  "p_count_submit": {
+   "en": "Submit count",
+   "km": "ដាក់ស្នើចំនួន",
+   "src": "tour:count-counting"
+  },
+  "p_count_waiting": {
+   "en": "Waiting",
+   "km": "រង់ចាំ",
+   "src": "own (idea from tour:count-approval)"
+  },
+  "p_reports_range": {
+   "en": "Period",
+   "km": "រយៈពេល",
+   "src": "tour:reports-picker"
+  },
+  "p_reports_overview": {
+   "en": "Overview",
+   "km": "សង្ខេប",
+   "src": "own (idea from tour:reports-overview)"
+  },
+  "p_reports_receipts": {
+   "en": "By receipt",
+   "km": "តាមវិក្កយបត្រ",
+   "src": "own (idea from tour:reports-receipts)"
+  },
+  "p_reports_methods": {
+   "en": "By payment",
+   "km": "តាមការទូទាត់",
+   "src": "own (idea from tour:reports-cashiers-methods)"
+  },
+  "p_customers_search": {
+   "en": "Search",
+   "km": "ស្វែងរក",
+   "src": "own (idea from tour:contacts-customers)"
+  },
+  "p_customers_open": {
+   "en": "Open customer",
+   "km": "បើកអតិថិជន",
+   "src": "tour:contacts-customer-detail"
+  },
+  "p_customers_add": {
+   "en": "Add customer",
+   "km": "បន្ថែមអតិថិជន",
+   "src": "own"
+  },
+  "t_till": {
+   "en": "POS",
+   "km": "POS",
+   "src": "app:pos"
+  },
+  "t_receipts": {
+   "en": "Receipts",
+   "km": "វិក្កយបត្រ",
+   "src": "own"
+  },
+  "t_count": {
+   "en": "Count",
+   "km": "រាប់ស្តុក",
+   "src": "own"
+  },
+  "t_reports": {
+   "en": "Reports",
+   "km": "របាយការណ៍",
+   "src": "app:reports"
+  },
+  "t_customers": {
+   "en": "Customers",
+   "km": "អតិថិជន",
+   "src": "app:customers"
+  },
+  "h_search": {
+   "en": "Type, or scan a barcode",
+   "km": "វាយ ឬស្កេនបាកូដ",
+   "src": "tour:till-search-scan"
+  },
+  "h_stock": {
+   "en": "Each product shows its stock",
+   "km": "ផលិតផលនីមួយៗបង្ហាញស្តុក",
+   "src": "tour:till-search-scan"
+  },
+  "h_qty": {
+   "en": "Cannot go above the stock",
+   "km": "មិនអាចលើសស្តុកបានទេ",
+   "src": "own (idea from tour:till-cart-lines)"
+  },
+  "h_customer": {
+   "en": "General is the default",
+   "km": "អតិថិជនទូទៅគឺលំនាំដើម",
+   "src": "own (idea from tour:till-order-extras)"
+  },
+  "h_discount": {
+   "en": "A percent or a dollar amount",
+   "km": "ភាគរយ ឬទឹកប្រាក់ដុល្លារ",
+   "src": "tour:till-order-extras"
+  },
+  "h_riel": {
+   "en": "Total in dollars and riel",
+   "km": "សរុបជាដុល្លារ និងរៀល",
+   "src": "tour:till-order-extras"
+  },
+  "h_complete": {
+   "en": "Stock comes off at once",
+   "km": "ស្តុកត្រូវកាត់ភ្លាម",
+   "src": "tour:till-checkout"
+  },
+  "h_rclang": {
+   "en": "Switch the receipt language",
+   "km": "ប្តូរភាសាវិក្កយបត្រ",
+   "src": "tour:receipts-view"
+  },
+  "h_cnt": {
+   "en": "Nothing is sent until you press Submit",
+   "km": "គ្មានអ្វីត្រូវផ្ញើទេ រហូតដល់អ្នកចុច «ដាក់ស្នើ»",
+   "src": "own (idea from tour:count-counting)"
+  },
+  "h_status": {
+   "en": "Tap to mark Matches stock",
+   "km": "ចុចដើម្បីសម្គាល់ «ត្រូវនឹងស្តុក»",
+   "src": "own (idea from tour:count-counting)"
+  },
+  "h_submit": {
+   "en": "Each count waits for approval",
+   "km": "ការរាប់នីមួយៗរង់ចាំការអនុម័ត",
+   "src": "tour:count-approval"
+  },
+  "h_range": {
+   "en": "Tap a quick range",
+   "km": "ជ្រើសរយៈពេលរហ័ស",
+   "src": "own (idea from tour:reports-picker)"
+  },
+  "h_show": {
+   "en": "Press Show to see the report",
+   "km": "ចុច «បង្ហាញ» ដើម្បីមើលរបាយការណ៍",
+   "src": "own (idea from tour:reports-picker)"
+  },
+  "h_collected": {
+   "en": "Money taken; Not Paid left out",
+   "km": "ប្រាក់ដែលបានទទួល មិនរាប់ប្រាក់ជំពាក់",
+   "src": "own (idea from tour:reports-overview)"
+  },
+  "h_csearch": {
+   "en": "Name, phone or membership number",
+   "km": "ឈ្មោះ លេខទូរស័ព្ទ ឬលេខសមាជិក",
+   "src": "own (idea from tour:contacts-customers)"
+  },
+  "h_crow": {
+   "en": "Open to see purchases",
+   "km": "បើកមើលការទិញ",
+   "src": "own (idea from tour:contacts-customer-detail)"
+  },
+  "h_add": {
+   "en": "Only the name is required",
+   "km": "តម្រូវតែឈ្មោះប៉ុណ្ណោះ",
+   "src": "tour:contacts-customers"
+  },
+  "c_before": { "en": "Before", "km": "ស្តុកពីមុន", "src": "app:before_qty" },
+  "c_last": { "en": "Last checked", "km": "ពិនិត្យចុងក្រោយ", "src": "app:inventory_check_last_checked" },
+  "c_group_never": { "en": "Never checked", "km": "មិនទាន់ធ្លាប់ពិនិត្យ", "src": "app:inventory_check_group_never" },
+  "c_open": { "en": "Check and count: {name}", "km": "ពិនិត្យ និងរាប់៖ {name}", "src": "app:inventory_check_open_count" },
+  "c_differs": { "en": "Does not match: enter what you counted", "km": "មិនត្រូវ៖ បញ្ចូលចំនួនដែលអ្នករាប់បាន", "src": "app:inventory_check_popover_differs" },
+  "c_submit_title": { "en": "Submit these counts?", "km": "ដាក់ស្នើការរាប់ទាំងនេះ?", "src": "app:inventory_check_submit_review_title" },
+  "c_submitted": { "en": "Counts submitted. Waiting for approval.", "km": "បានដាក់ស្នើការរាប់។ កំពុងរង់ចាំការអនុម័ត។", "src": "app:inventory_check_submitted_waiting" },
+  "c_total": { "en": "Total", "km": "សរុប", "src": "app:inventory_check_popover_total" },
+  "all_time": { "en": "All time", "km": "គ្រប់ពេលវេលា", "src": "app:all_time" },
+  "this_week": { "en": "This Week", "km": "សប្ដាហ៍នេះ", "src": "app:this_week" },
+  "this_year": { "en": "This Year", "km": "ឆ្នាំនេះ", "src": "app:this_year" },
+  "last_month": { "en": "Last month", "km": "ខែមុន", "src": "app:last_month" },
+  "by_reason": { "en": "By reason", "km": "តាមមូលហេតុ", "src": "app:by_reason" },
+  "by_type": { "en": "By type", "km": "តាមប្រភេទ", "src": "app:by_type" },
+  "rpt_line": { "en": "Line", "km": "ធាតុ", "src": "app:rpt_line" },
+  "rpt_detail": { "en": "Detail", "km": "លម្អិត", "src": "app:rpt_detail" },
+  "rpt_amount": { "en": "Amount", "km": "ចំនួនទឹកប្រាក់", "src": "app:amount" },
+  "rpt_carried": { "en": "Revenue (from above)", "km": "ចំណូល (ពីខាងលើ)", "src": "app:rpt_revenue_carried" },
+  "rpt_cogs": { "en": "COGS", "km": "ថ្លៃដើមទំនិញលក់", "src": "app:cogs" },
+  "rpt_deliv_in": { "en": "Delivery fee charged", "km": "ថ្លៃដឹកគិតពីអតិថិជន", "src": "app:rpt_delivery_collected" },
+  "rpt_deliv_out": { "en": "Actual delivery cost", "km": "ថ្លៃដឹកដើម", "src": "app:rpt_delivery_paid" },
+  "rpt_gross": { "en": "Total profit", "km": "ចំណេញសរុប", "src": "app:rpt_gross_profit" },
+  "rpt_opex": { "en": "Operating expenses", "km": "ចំណាយប្រតិបត្តិការ", "src": "app:rpt_operating_expenses" },
+  "rpt_final": { "en": "Final Profit", "km": "ប្រាក់ចំណេញចុងក្រោយ", "src": "app:rpt_total_profit" },
+  "est_profit": { "en": "Estimated profit", "km": "ចំណេញប៉ាន់ស្មាន", "src": "app:est_profit" },
+  "cashier": { "en": "Cashier", "km": "អ្នកគិតប្រាក់", "src": "app:cashier" },
+  "directory": { "en": "Directory", "km": "បញ្ជីអតិថិជន", "src": "app:customer_directory" },
+  "invoices": { "en": "Invoices", "km": "វិក្កយបត្រ", "src": "app:invoices" },
+  "history": { "en": "History", "km": "ប្រវត្តិ", "src": "app:history" },
+  "manage": { "en": "Manage", "km": "គ្រប់គ្រង", "src": "app:manage" },
+  "loyalty": { "en": "Loyalty Points", "km": "ពិន្ទុសមាជិក", "src": "app:loyalty_points" },
+  "email": { "en": "Email", "km": "អ៊ីមែល", "src": "app:email" },
+  "gender": { "en": "Gender", "km": "ភេទ", "src": "app:gender" },
+  "added": { "en": "Added", "km": "បានបន្ថែម", "src": "app:col_added" },
+  "options": { "en": "Options", "km": "ជម្រើស", "src": "app:options" },
+  "unspecified": { "en": "Unspecified", "km": "មិនបានបញ្ជាក់", "src": "app:unspecified" },
+  "collapse": { "en": "Collapse", "km": "បង្រួម", "src": "app:collapse" },
+  "records": { "en": "Records", "km": "កំណត់ត្រា", "src": "app:sale_records" },
+  "edit": { "en": "Edit", "km": "កែ", "src": "app:edit" },
+  "delete": { "en": "Delete", "km": "លុប", "src": "app:delete" },
+  "phone_number": { "en": "Phone Number", "km": "លេខទូរស័ព្ទ", "src": "app:phone_number" },
+  "membership_number": { "en": "Membership number", "km": "លេខសមាជិក", "src": "app:membership_number" },
+  "membership_auto": { "en": "Assigned on save", "km": "ផ្តល់ពេលរក្សាទុក", "src": "app:membership_number_auto" },
+  "contact_options": { "en": "Contact Options", "km": "ជម្រើសទំនាក់ទំនង", "src": "app:resolve_contact_options" },
+  "store_discount": { "en": "Store discount", "km": "បញ្ចុះតម្លៃហាង", "src": "app:store_discount" },
+  "membership_discount": { "en": "Membership Discount", "km": "បញ្ចុះតម្លៃសមាជិក", "src": "app:membership_discount" },
+  "shop": { "en": "Shop", "km": "ហាង", "src": "app:shop" },
+  "l_dl_contact": { "en": "Delivery Contact", "km": "ទំនាក់ទំនងការដឹកជញ្ជូន", "src": "app:delivery_contact" },
+  "x_dl_contact": { "en": "Recipient name & phone", "km": "ឈ្មោះ និងទូរស័ព្ទអ្នកទទួល", "src": "app:rfd_delivery_contact" },
+  "l_dl_dname": { "en": "Show Driver Name", "km": "បង្ហាញឈ្មោះអ្នកដឹកជញ្ជូន", "src": "app:show_delivery_driver_name" },
+  "x_dl_dname": { "en": "Driver/rider name on receipt", "km": "បង្ហាញឈ្មោះអ្នកដឹក/រត់កង់លើបង្កាន់ដៃ", "src": "app:rfd_delivery_driver_name" },
+  "l_dl_dphone": { "en": "Show Driver Phone", "km": "បង្ហាញលេខទូរស័ព្ទអ្នកដឹកជញ្ជូន", "src": "app:show_delivery_driver_phone" },
+  "x_dl_dphone": { "en": "Driver/rider phone number on receipt", "km": "បង្ហាញលេខទូរស័ព្ទអ្នកដឹក/រត់កង់លើបង្កាន់ដៃ", "src": "app:rfd_delivery_driver_phone" },
+  "l_dl_addr": { "en": "Show Delivery Address", "km": "បង្ហាញអាសយដ្ឋានដឹក", "src": "app:show_delivery_address" },
+  "x_dl_addr": { "en": "Delivery destination", "km": "គោលដៅដឹកជញ្ជូន", "src": "app:rfd_delivery_address" },
+  "l_dl_fee": { "en": "Show Delivery Fee", "km": "បង្ហាញថ្លៃដឹក", "src": "app:show_delivery_fee" },
+  "x_dl_fee": { "en": "Show delivery fee on receipt", "km": "បង្ហាញថ្លៃដឹកលើវិក្កយបត្រ", "src": "app:rfd_delivery_fee" },
+  "l_it_sku": { "en": "Item SKU", "km": "លេខកូដទំនិញ", "src": "app:item_sku" },
+  "x_it_sku": { "en": "Product SKU/code per line", "km": "លេខកូដ/SKU ក្នុងមួយជួរ", "src": "app:rfd_item_sku" },
+  "l_it_qty": { "en": "Quantity", "km": "បរិមាណ", "src": "app:item_qty" },
+  "x_it_qty": { "en": "Qty multiplier (e.g. 2x)", "km": "ចំនួន (ឧ. 2×)", "src": "app:rfd_item_qty" },
+  "l_it_price": { "en": "Unit Price", "km": "តម្លៃក្នុងមួយឯកតា", "src": "app:item_unit_price" },
+  "x_it_price": { "en": "Price per unit", "km": "តម្លៃក្នុងមួយឯកតា", "src": "app:rfd_item_unit_price" },
+  "l_it_khr": { "en": "Price in KHR", "km": "តម្លៃជារៀល", "src": "app:item_khr" },
+  "x_it_khr": { "en": "Secondary KHR price per item", "km": "តម្លៃ KHR បន្ថែមក្នុងមួយទំនិញ", "src": "app:rfd_item_khr" },
+  "l_it_disc": { "en": "Per-Item Discount", "km": "បញ្ចុះតម្លៃក្នុងមួយទំនិញ", "src": "app:item_discount" },
+  "x_it_disc": { "en": "Show original price + savings when a product-level discount was applied", "km": "បង្ហាញតម្លៃមុនបញ្ចុះតម្លៃ និងសន្សំបានពេលមានការបញ្ចុះតម្លៃលើទំនិញ", "src": "app:rfd_item_discount" },
+  "l_it_sep": { "en": "Item Separator", "km": "បន្ទាត់បំបែកទំនិញ", "src": "app:item_separator" },
+  "x_it_sep": { "en": "Line between items", "km": "បន្ទាត់បំបែករវាងទំនិញ", "src": "app:rfd_item_separator" },
+  "l_tt_subtotal": { "en": "Subtotal", "km": "សរុបរង", "src": "app:subtotal" },
+  "x_tt_subtotal": { "en": "Sum before discounts/tax", "km": "ចំនួនមុនការបញ្ចុះ/ពន្ធ", "src": "app:rfd_subtotal" },
+  "x_tt_discount": { "en": "Applied discount amount", "km": "ចំនួនបញ្ចុះតម្លៃ", "src": "app:rfd_discount" },
+  "l_tt_dkhr": { "en": "Discount in KHR", "km": "បញ្ចុះតម្លៃ (រៀល)", "src": "app:discount_khr" },
+  "x_tt_dkhr": { "en": "Secondary KHR amount under discount", "km": "ចំនួនរៀលបន្ទាប់បន្សំនៅក្រោមការបញ្ចុះតម្លៃ", "src": "app:rfd_discount_khr" },
+  "l_tt_mem": { "en": "Membership Discount", "km": "បញ្ចុះតម្លៃសមាជិកភាព", "src": "app:membership_discount_field" },
+  "x_tt_mem": { "en": "Discount earned from membership tier", "km": "បញ្ចុះតម្លៃទទួលបានពីកម្រិតសមាជិកភាព", "src": "app:rfd_membership_discount" },
+  "l_tt_mkhr": { "en": "Membership Discount in KHR", "km": "បញ្ចុះតម្លៃសមាជិក (រៀល)", "src": "app:membership_discount_khr" },
+  "x_tt_mkhr": { "en": "Secondary KHR amount under membership discount", "km": "ចំនួនរៀលបន្ទាប់បន្សំនៅក្រោមបញ្ចុះតម្លៃសមាជិក", "src": "app:rfd_membership_discount_khr" },
+  "l_tt_points": { "en": "Membership Points Redeemed", "km": "ពិន្ទុសមាជិកភាពប្រើប្រាស់", "src": "app:membership_points_field" },
+  "x_tt_points": { "en": "Points redeemed on this sale", "km": "ពិន្ទុដែលបានប្រើប្រាស់លើការលក់នេះ", "src": "app:rfd_membership_points" },
+  "l_tt_tax": { "en": "Tax", "km": "ពន្ធ", "src": "app:tax" },
+  "x_tt_tax": { "en": "Tax amount line", "km": "ជួរចំនួនពន្ធ", "src": "app:rfd_tax" },
+  "l_tt_deliv": { "en": "Delivery fee row", "km": "ជួរថ្លៃដឹក", "src": "app:delivery_fee_row" },
+  "x_tt_deliv": { "en": "Delivery fee in totals", "km": "ថ្លៃដឹកក្នុងផ្នែកសរុប", "src": "app:rfd_delivery_fee_row" },
+  "l_tt_dvkhr": { "en": "Delivery fee (KHR)", "km": "ថ្លៃដឹក (រៀល)", "src": "app:delivery_khr" },
+  "x_tt_dvkhr": { "en": "Secondary KHR amount under delivery fee", "km": "ចំនួនរៀលបន្ទាប់បន្សំនៅក្រោមថ្លៃដឹក", "src": "app:rfd_delivery_khr" },
+  "l_tt_tkhr": { "en": "Total in KHR", "km": "សរុបជារៀល", "src": "app:total_khr" },
+  "x_tt_tkhr": { "en": "KHR equivalent of total", "km": "ចំនួនស្មើ KHR", "src": "app:rfd_total_khr" },
+  "l_tt_paid": { "en": "Amount Paid", "km": "ចំនួនទូទាត់", "src": "app:amount_paid" },
+  "x_tt_paid": { "en": "Amount customer tendered", "km": "ចំនួនអតិថិជនបានបង់", "src": "app:rfd_amount_paid" },
+  "l_tt_change": { "en": "Change", "km": "ប្រាក់អាប់", "src": "app:change" },
+  "x_tt_change": { "en": "Change given back", "km": "ប្រាក់អាប់ដែលបានជូន", "src": "app:rfd_change" },
+  "g_delivery": { "en": "Delivery", "km": "ការដឹកជញ្ជូន", "src": "app:receipt_delivery" },
+  "g_items": { "en": "Line Items", "km": "ទំនិញ", "src": "app:receipt_section_items" },
+  "g_totals": { "en": "Totals & Payment", "km": "សរុប & ការទូទាត់", "src": "app:receipt_section_totals" },
+  "show_discount": { "en": "Discount", "km": "បញ្ចុះតម្លៃ", "src": "app:discount" },
+  "rpt_pending": { "en": "Not Paid", "km": "ប្រាក់ជំពាក់", "src": "app:rpt_pending_credit" },
+  "rpt_rev_paid": { "en": "Revenue (paid only)", "km": "ចំណូល (បានបង់)", "src": "app:revenue_paid_only" },
+  "rpt_sale_one": { "en": "Sale", "km": "លក់", "src": "app:sale" },
+  "pts_earned": { "en": "Points earned", "km": "Points earned", "src": "app:CustomersTab.tsx detail literal (English in both languages in the system)" },
+  "pts_redeemed": { "en": "Points redeemed", "km": "Points redeemed", "src": "app:CustomersTab.tsx detail literal (English in both languages in the system)" },
+  "pts_reward": { "en": "Reward points", "km": "Reward points", "src": "app:CustomersTab.tsx detail literal (English in both languages in the system)" },
+  "pts_deducted": { "en": "Points deducted", "km": "Points deducted", "src": "app:CustomersTab.tsx detail literal (English in both languages in the system)" },
+  "rpt_group_collected": { "en": "Collected", "km": "បានប្រមូល", "src": "app:rpt_collected_group" },
+  "rc_memdisc": { "en": "Membership discount:", "km": "បញ្ចុះតម្លៃសមាជិក:", "src": "app:receipt membershipDiscount" },
+  "rc_ptsred": { "en": "Points redeemed:", "km": "ពិន្ទុបានប្រើ:", "src": "app:receipt pointsRedeemed" },
+  "rc_balance": { "en": "Balance due:", "km": "នៅជំពាក់:", "src": "app:receipt balanceDue" },
+  "rc_change": { "en": "Change:", "km": "ប្រាក់អាប់:", "src": "app:receipt change" },
+  "change_given": { "en": "Change given", "km": "ប្រាក់អាប់ដែលឲ្យ", "src": "app:change_given" },
+  "use_computed": { "en": "Use computed", "km": "ប្រើតម្លៃគណនា", "src": "app:use_computed" },
+  "pos_cash_change": { "en": "Change (cash)", "km": "ប្រាក់អាប់ (សាច់ប្រាក់)", "src": "app:pos_cash_change" },
+  "change": { "en": "Change", "km": "ប្រាក់អាប់", "src": "app:change" },
+  "short": { "en": "short", "km": "ខ្វះ", "src": "app:short" },
+  "sale_discount_exceeds_price": { "en": "A fixed discount cannot be larger than the item price. Lower the discount or raise the price.", "km": "ការបញ្ចុះតម្លៃចំនួនថេរមិនអាចធំជាងតម្លៃទំនិញបានទេ។ សូមបន្ថយការបញ្ចុះតម្លៃ ឬបង្កើនតម្លៃ។", "src": "app:sale_discount_exceeds_price" },
+  "money_precision_unavailable": { "en": "Pricing update is not ready. Refresh, then try again.", "km": "ការធ្វើបច្ចុប្បន្នភាពតម្លៃមិនទាន់រួចរាល់ទេ។ សូមផ្ទុកទំព័រឡើងវិញ រួចព្យាយាមម្ដងទៀត។", "src": "app:money_precision_unavailable" },
+  "pos_order_n": {"en":"Order {n}","km":"ការបញ្ជាទិញ {n}","src":"app:pos_order_n"},
+  "scan_barcode": {"en":"Scan Barcode","km":"ស្កេនបាកូដ","src":"app:scan_barcode"},
+  "in_stock": {"en":"In Stock","km":"មានស្តុក","src":"app:in_stock"},
+  "healthy_stock": {"en":"Healthy","km":"ស្តុកល្អ","src":"app:healthy_stock"},
+  "low_stock": {"en":"Low Stock","km":"ស្តុកទាប","src":"app:low_stock"},
+  "out_of_stock": {"en":"Out of Stock","km":"អស់ស្តុក","src":"app:out_of_stock"},
+  "shift_history": {"en":"Shift history","km":"ប្រវត្តិវេន","src":"app:shift_history"},
+  "shift_search_placeholder": {"en":"Search cashier or ID","km":"ស្វែងរកអ្នកគិតប្រាក់ ឬលេខសម្គាល់","src":"app:shift_search_placeholder"},
+  "shift_history_own": {"en":"Your recorded shifts","km":"វេនដែលបានកត់ត្រារបស់អ្នក","src":"app:shift_history_own"},
+  "shift_open_time": {"en":"Open","km":"ម៉ោងបើក","src":"app:shift_open_time"},
+  "shift_close_time": {"en":"Close","km":"ម៉ោងបិទ","src":"app:shift_close_time"},
+  "shift_before": {"en":"Before","km":"មុន","src":"app:shift_before"},
+  "shift_recon_additional_cash": {"en":"Added cash","km":"សាច់ប្រាក់បន្ថែម","src":"app:shift_recon_additional_cash"},
+  "shift_after": {"en":"After","km":"ក្រោយ","src":"app:shift_after"},
+  "shift_status_closed": {"en":"Closed","km":"បានបិទ","src":"app:shift_status_closed"},
+  "shift_status_open": {"en":"Open","km":"កំពុងបើក","src":"app:shift_status_open"},
+  "shift_cash_breakdown": {"en":"Cash breakdown","km":"បំបែកសាច់ប្រាក់","src":"app:shift_cash_breakdown"},
+  "shift_amendments": {"en":"Amendment record","km":"កំណត់ត្រាការកែប្រែ","src":"app:shift_amendments"},
+  "shift_no_amendments": {"en":"No amendments recorded.","km":"មិនទាន់មានការកែប្រែដែលបានកត់ត្រាទេ។","src":"app:shift_no_amendments"},
+  "shift_history_empty": {"en":"No shifts recorded.","km":"មិនទាន់មានវេនដែលបានកត់ត្រាទេ។","src":"app:shift_history_empty"},
+  "scan_sample": {"en":"No camera here. Tap a sample barcode to scan it.","km":"គ្មានកាមេរ៉ានៅទីនេះទេ។ ចុចបាកូដគំរូដើម្បីស្កេន។","src":"own"},
+  "edit_customer_title": {"en":"Edit Customer","km":"កែអតិថិជន","src":"app:edit_customer"},
+  "rc_items": { "en": "Items", "km": "ទំនិញ", "src": "app:items" },
+  "rc_qty": { "en": "Qty", "km": "ចំនួន", "src": "app:qty_short" },
+  "rc_price": { "en": "Price", "km": "តម្លៃ", "src": "app:price" },
+  "rc_taxid": { "en": "Tax ID", "km": "លេខពន្ធ", "src": "app:tax_id" },
+  "line": { "en": "Line", "km": "សំណុឺ", "src": "app:line" },
+  "edit_customer": { "en": "Edit Customer", "km": "កែអតិថិជន", "src": "app:edit_customer" },
+  "member_hint": { "en": "About membership discount", "km": "អំពីបញ្ចុះតម្លៃសមាជិក", "src": "app:POS.tsx posCopy About membership discount" },
+  "notes": { "en": "Notes", "km": "កំណត់ចំណាំ", "src": "app:notes" },
+  "web_editor": { "en": "Website Editor", "km": "កម្មវិធីកែសម្រួលគេហទំព័រ", "src": "app:web_editor_page_title" },
+  "promotions": { "en": "Promotions", "km": "ប្រូម៉ូសិន", "src": "app:promotions" },
+  "branches": { "en": "Branches", "km": "សាខា", "src": "app:branches" },
+  "review": { "en": "Review & Logs", "km": "ពិនិត្យ និងកំណត់ហេតុ", "src": "app:review" },
+  "next": { "en": "Next", "km": "បន្ទាប់", "src": "app:next" },
+  "details": { "en": "Details", "km": "លម្អិត", "src": "app:details" },
+  "tap_product_to_add": { "en": "Tap a product to add it to cart", "km": "ចុចលើផលិតផលដើម្បីបន្ថែម", "src": "app:tap_product_to_add" },
+  "hide": { "en": "Hide", "km": "លាក់", "src": "app:hide" },
+  "add_new": { "en": "+ Add New", "km": "+ បន្ថែមថ្មី", "src": "app:add_new" },
+  "optional": { "en": "Optional", "km": "ស្រេចចិត្ត", "src": "app:optional" },
+  "search_customer": { "en": "Search by name or phone...", "km": "ស្វែងរកតាមឈ្មោះ ឬ ទូរស័ព្ទ...", "src": "app:search_customer" },
+  "clear": { "en": "Clear", "km": "សម្អាត", "src": "app:clear" },
+  "address": { "en": "Address", "km": "អាសយដ្ឋាន", "src": "app:address" },
+  "membership_h": { "en": "Membership discount", "km": "បញ្ចុះតម្លៃសមាជិក", "src": "app:POS.tsx posCopy Membership discount" },
+  "member_select": { "en": "Select a member to apply", "km": "ជ្រើសសមាជិកដើម្បីអនុវត្ត", "src": "app:POS.tsx posCopy Select a member to apply" },
+  "loyalty_count": { "en": "Count loyalty points", "km": "គិតពិន្ទុសមាជិក", "src": "app:POS.tsx posCopy Count loyalty points" },
+  "units": { "en": "Units", "km": "ឯកតា", "src": "app:pos_membership_redeem_units" },
+  "balance": { "en": "Balance", "km": "សមតុល្យ", "src": "app:balance" },
+  "one_unit": { "en": "1 unit", "km": "1 ឯកតា", "src": "app:pos_membership_one_unit" },
+  "points": { "en": "points", "km": "ពិន្ទុ", "src": "app:points" },
+  "avail_units": { "en": "Available units", "km": "ឯកតាដែលអាចប្រើបាន", "src": "app:pos_membership_available_units" },
+  "use_max": { "en": "Use max", "km": "ប្រើអតិបរមា", "src": "app:pos_membership_use_max" },
+  "delivery_row": { "en": "Delivery", "km": "ការដឹកជញ្ជូន", "src": "app:pos_delivery" },
+  "rider_contact": { "en": "Rider / Contact", "km": "អ្នកដឹក / ទំនាក់ទំនង", "src": "app:rider_contact" },
+  "delivery_fee": { "en": "Delivery fee", "km": "ថ្លៃដឹក", "src": "app:delivery_fee" },
+  "fee_paid_by": { "en": "Fee Paid By", "km": "ថ្លៃបង់ដោយ", "src": "app:fee_paid_by" },
+  "fee_by_customer": { "en": "Customer", "km": "អតិថិជន", "src": "app:fee_by_customer" },
+  "fee_by_store": { "en": "Store", "km": "ហាង", "src": "app:fee_by_store" },
+  "added_to_total": { "en": "Added to total", "km": "បន្ថែមទៅសរុប", "src": "app:added_to_total" },
+  "absorbed_by_store": { "en": "Absorbed by store", "km": "ហាងទទួលខុសត្រូវ", "src": "app:absorbed_by_store" },
+  "search": { "en": "Search", "km": "ស្វែងរក", "src": "app:search" },
+  "msg_page": { "en": "In your shop this opens the full page.", "km": "នៅក្នុងហាងរបស់អ្នក វាបើកទំព័រពេញលេញ។", "src": "own" },
+  "rc_delivery": { "en": "Delivery Fee", "km": "ថ្លៃដឹក", "src": "app:receipt delivery" },
+  "rc_receipt_section_order_title": { "en": "Receipt Section Order", "km": "លំដាប់ផ្នែកវិក្កយបត្រ", "src": "app:receipt_section_order_title" },
+  "rc_receipt_section_header": { "en": "Business Header", "km": "ក្បាលរបស់វិក្កយបត្រ", "src": "app:receipt_section_header" },
+  "rc_receipt_section_order": { "en": "Order Information", "km": "ព័ត៌មានការបញ្ជាទិញ", "src": "app:receipt_section_order" },
+  "rc_receipt_section_customer": { "en": "Customer Information", "km": "ព័ត៌មានអតិថិជន", "src": "app:receipt_section_customer" },
+  "rc_receipt_delivery": { "en": "Delivery", "km": "ការដឹកជញ្ជូន", "src": "app:receipt_delivery" },
+  "rc_receipt_section_items": { "en": "Line Items", "km": "ទំនិញ", "src": "app:receipt_section_items" },
+  "rc_tax": { "en": "Tax", "km": "ពន្ធ", "src": "app:tax" },
+  "rc_delivery_fees": { "en": "Delivery fees", "km": "ថ្លៃដឹក", "src": "app:delivery_fees" },
+  "rc_amount_paid": { "en": "Amount Paid", "km": "ចំនួនទូទាត់", "src": "app:amount_paid" },
+  "rc_change_word": { "en": "Change", "km": "ប្រាក់អាប់", "src": "app:change" },
+  "rc_receipt_section_footer": { "en": "Footer Message", "km": "សារបិទ", "src": "app:receipt_section_footer" },
+  "rc_fo_desc_header": { "en": "Logo, name, address, and phone", "km": "រូបសញ្ញា ឈ្មោះ អាសយដ្ឋាន និងលេខទូរស័ព្ទ", "src": "app:fo_desc_header" },
+  "rc_fo_desc_order_info": { "en": "Receipt number, date, cashier, and payment", "km": "លេខវិក្កយបត្រ កាលបរិច្ឆេទ អ្នកគិតលុយ និងការទូទាត់", "src": "app:fo_desc_order_info" },
+  "rc_fo_desc_customer": { "en": "Customer name, phone, and address", "km": "ឈ្មោះ លេខទូរស័ព្ទ និងអាសយដ្ឋានអតិថិជន", "src": "app:fo_desc_customer" },
+  "rc_fo_desc_delivery": { "en": "Delivery contact, address, and notes", "km": "ទំនាក់ទំនង អាសយដ្ឋាន និងចំណាំដឹកជញ្ជូន", "src": "app:fo_desc_delivery" },
+  "rc_fo_desc_items": { "en": "Purchased products and quantities", "km": "ទំនិញ និងបរិមាណដែលបានទិញ", "src": "app:fo_desc_items" },
+  "rc_fo_desc_subtotal": { "en": "Sum before adjustments", "km": "ផលបូកមុនកែសម្រួល", "src": "app:fo_desc_subtotal" },
+  "rc_fo_desc_discount": { "en": "Applied discount lines", "km": "ជួរបញ្ចុះតម្លៃដែលបានអនុវត្ត", "src": "app:fo_desc_discount" },
+  "rc_fo_desc_tax": { "en": "Tax amount", "km": "ចំនួនពន្ធ", "src": "app:fo_desc_tax" },
+  "rc_fo_desc_delivery_fee": { "en": "Delivery fee expense", "km": "ចំណាយថ្លៃដឹក", "src": "app:fo_desc_delivery_fee" },
+  "rc_fo_desc_total": { "en": "Grand total", "km": "សរុបទាំងអស់", "src": "app:fo_desc_total" },
+  "rc_fo_desc_payment": { "en": "Tendered amount and change", "km": "ចំនួនប្រាក់ដែលបានបង់ និងប្រាក់អាប់", "src": "app:fo_desc_payment" },
+  "rc_fo_desc_change": { "en": "Change returned to customer", "km": "ប្រាក់អាប់ត្រូវសងទៅអតិថិជន", "src": "app:fo_desc_change" },
+  "rc_fo_desc_footer": { "en": "Closing text and separators", "km": "អត្ថបទបញ្ចប់ និងបន្ទាត់ខណ្ឌចែក", "src": "app:fo_desc_footer" },
+  "rc_receipt_divider_label": { "en": "── divider line ──", "km": "── បន្ទាត់បំបែក ──", "src": "app:receipt_divider_label" },
+  "rc_fo_desc_divider": { "en": "Visual separator line on the receipt", "km": "បន្ទាត់បំបែកនៅលើបង្កាន់ដៃ", "src": "app:fo_desc_divider" },
+  "rc_receipt_add_divider": { "en": "+ Divider", "km": "+ បន្ទាត់បំបែក", "src": "app:receipt_add_divider" },
+  "rc_receipt_order_drag_hint": { "en": "🖐️ Drag rows to reorder receipt sections. Use ↑↓ arrows or drag. Insert divider lines anywhere to visually separate sections on the receipt.", "km": "🖐 អូសជួរដើម្បីរៀបលំដាប់ផ្នែករបស់វិក្កយបត្រ។ ប្រើព្រួញ ↑↓ ឬអូស។ បន្ថែមបន្ទាត់បំបែកនៅកន្លែងណាក៏បាន។", "src": "app:receipt_order_drag_hint" },
+  "rc_receipt_search_sections_placeholder": { "en": "🔍 Search sections…", "km": "🔍 ស្វែងរកផ្នែក…", "src": "app:receipt_search_sections_placeholder" },
+  "rc_insert_divider_below": { "en": "Insert divider below", "km": "បញ្ចូលបំបែកខាងក្រោម", "src": "app:insert_divider_below" },
+  "rc_moveDown": { "en": "Down", "km": "ចុះក្រោម", "src": "app:moveDown" },
+  "rc_moveUp": { "en": "Up", "km": "ឡើងលើ", "src": "app:moveUp" },
+  "rc_remove_divider": { "en": "Remove divider", "km": "លុបបន្ទាត់បំបែក", "src": "app:remove_divider" },
+  "rc_delivery_on_receipt": { "en": "🚚 Delivery on Receipt", "km": "🚚 ការដឹកជញ្ជូននៅលើវិក្កយបត្រ", "src": "app:delivery_on_receipt" },
+  "rc_show_delivery_contact": { "en": "Show Delivery Contact", "km": "បង្ហាញទំនាក់ទំនងដឹក", "src": "app:show_delivery_contact" },
+  "rc_rfd_delivery_show_contact": { "en": "Recipient name and phone on receipt", "km": "ឈ្មោះ និងទូរស័ព្ទអ្នកទទួលនៅលើវិក្កយបត្រ", "src": "app:rfd_delivery_show_contact" },
+  "rc_show_delivery_driver_name": { "en": "Show Driver Name", "km": "បង្ហាញឈ្មោះអ្នកដឹកជញ្ជូន", "src": "app:show_delivery_driver_name" },
+  "rc_rfd_delivery_driver_name": { "en": "Driver/rider name on receipt", "km": "បង្ហាញឈ្មោះអ្នកដឹក/រត់កង់លើបង្កាន់ដៃ", "src": "app:rfd_delivery_driver_name" },
+  "rc_show_delivery_driver_phone": { "en": "Show Driver Phone", "km": "បង្ហាញលេខទូរស័ព្ទអ្នកដឹកជញ្ជូន", "src": "app:show_delivery_driver_phone" },
+  "rc_rfd_delivery_driver_phone": { "en": "Driver/rider phone number on receipt", "km": "បង្ហាញលេខទូរស័ព្ទអ្នកដឹក/រត់កង់លើបង្កាន់ដៃ", "src": "app:rfd_delivery_driver_phone" },
+  "rc_show_delivery_address": { "en": "Show Delivery Address", "km": "បង្ហាញអាសយដ្ឋានដឹក", "src": "app:show_delivery_address" },
+  "rc_rfd_delivery_show_address": { "en": "Destination address on receipt", "km": "អាសយដ្ឋានគោលដៅនៅលើវិក្កយបត្រ", "src": "app:rfd_delivery_show_address" },
+  "rc_show_delivery_fee": { "en": "Show Delivery Fee", "km": "បង្ហាញថ្លៃដឹក", "src": "app:show_delivery_fee" },
+  "rc_rfd_delivery_show_fee": { "en": "Delivery fee line in totals", "km": "ជួរថ្លៃដឹកក្នុងផ្នែកសរុប", "src": "app:rfd_delivery_show_fee" },
+  "rc_delivery_fee_position": { "en": "Delivery Fee Position", "km": "ទីតាំងថ្លៃដឹក", "src": "app:delivery_fee_position" },
+  "rc_totals_section": { "en": "In Totals Section", "km": "ក្នុងផ្នែកសរុប", "src": "app:totals_section" },
+  "rc_delivery_fee_position_totals_desc": { "en": "Delivery fee shown inside the totals section", "km": "បង្ហាញក្នុងផ្នែកចំនួនសរុប (សរុបរង ការបញ្ចុះតម្លៃ និងពន្ធ — ណែនាំ)", "src": "app:delivery_fee_position_totals_desc" },
+  "rc_delivery_fee_position_after": { "en": "After items", "km": "ក្រោយបញ្ជីទំនិញ", "src": "app:delivery_fee_position_after" },
+  "rc_delivery_fee_position_after_desc": { "en": "Delivery fee shown after the items, before totals", "km": "បង្ហាញក្រោយបញ្ជីទំនិញ មុនចំនួនសរុប", "src": "app:delivery_fee_position_after_desc" },
+  "rc_discount_settings": { "en": "🏷️ Discount Settings", "km": "🏷 ការកំណត់បញ្ចុះតម្លៃ", "src": "app:discount_settings" },
+  "rc_show_discount_receipt": { "en": "Show Discount on Receipt", "km": "បង្ហាញការបញ្ចុះតម្លៃ", "src": "app:show_discount_receipt" },
+  "rc_rfd_show_discount": { "en": "Show when a discount was applied", "km": "បង្ហាញជួរបញ្ចុះតម្លៃនៅពេលមានការបញ្ចុះ", "src": "app:rfd_show_discount" },
+  "rc_discount_position": { "en": "Discount Position", "km": "ទីតាំងការបញ្ចុះតម្លៃ", "src": "app:discount_position" },
+  "rc_discount_before_tax": { "en": "Before Tax", "km": "មុនពន្ធ", "src": "app:discount_before_tax" },
+  "rc_discount_before_tax_desc": { "en": "Discount → Tax → Total (standard)", "km": "បញ្ចុះ → ពន្ធ → សរុប (ស្ដង់ដារ)", "src": "app:discount_before_tax_desc" },
+  "rc_discount_after_subtotal": { "en": "After Subtotal", "km": "ក្រោយ Subtotal", "src": "app:discount_after_subtotal" },
+  "rc_discount_after_subtotal_desc": { "en": "Subtotal → Discount → Tax → Total", "km": "សរុបរង → បញ្ចុះ → ពន្ធ → សរុប", "src": "app:discount_after_subtotal_desc" },
+  "rc_receipt_font": { "en": "Receipt Font", "km": "ពុម្ពអក្សរ", "src": "app:receipt_font" },
+  "rc_font_family_label": { "en": "Font Family", "km": "ប្រភេទពុម្ពអក្សរ", "src": "app:font_family_label" },
+  "rc_font_monospace": { "en": "Monospace", "km": "ទទឹងអក្សរស្មើគ្នា (Monospace)", "src": "app:font_monospace" },
+  "rc_font_sans": { "en": "Sans-serif", "km": "គ្មានជើងអក្សរ (Sans-serif)", "src": "app:font_sans" },
+  "rc_font_serif": { "en": "Serif", "km": "មានជើងអក្សរ (Serif)", "src": "app:font_serif" },
+  "rc_font_size_label": { "en": "Font Size", "km": "ទំហំពុម្ពអក្សរ", "src": "app:font_size_label" },
+  "rc_receipt_text_contrast": { "en": "Text Contrast", "km": "កម្រិតពណ៌អក្សរ", "src": "app:receipt_text_contrast" },
+  "rc_receipt_text_contrast_desc": { "en": "Maximum renders every receipt text node in pure black, without changing font size or weight.", "km": "កម្រិតអតិបរមាបង្ហាញអក្សរទាំងអស់លើបង្កាន់ដៃជាពណ៌ខ្មៅសុទ្ធ ដោយមិនប្ដូរទំហំ ឬកម្រាស់អក្សរ។", "src": "app:receipt_text_contrast_desc" },
+  "rc_receipt_text_contrast_normal": { "en": "Normal", "km": "ធម្មតា", "src": "app:receipt_text_contrast_normal" },
+  "rc_receipt_text_contrast_maximum": { "en": "Maximum black", "km": "ខ្មៅអតិបរមា", "src": "app:receipt_text_contrast_maximum" },
+  "rc_header_alignment": { "en": "Header Alignment", "km": "ការតម្រឹមក្បាល", "src": "app:header_alignment" },
+  "rc_align_left": { "en": "Left", "km": "ឆ្វេង", "src": "app:align_left" },
+  "rc_align_center": { "en": "Center", "km": "កណ្តាល", "src": "app:align_center" },
+  "rc_align_right": { "en": "Right", "km": "ស្តាំ", "src": "app:align_right" },
+  "rc_separator_chars": { "en": "Separator Characters", "km": "តួអក្សរខ្សែបំបែក", "src": "app:separator_chars" },
+  "rc_header_separator": { "en": "Header Separator", "km": "ខ្សែបំបែកក្បាល", "src": "app:header_separator" },
+  "rc_footer_separator": { "en": "Footer Separator", "km": "ខ្សែបំបែកជើង", "src": "app:footer_separator" },
+  "rc_separator": { "en": "Separator", "km": "ខ្សែបំបែក", "src": "app:separator" },
+  "rc_receipt_language_title": { "en": "Receipt Language", "km": "ភាសាវិក្កយបត្រ", "src": "app:receipt_language_title" },
+  "rc_receipt_language_desc": { "en": "Controls the language used for receipt labels and field names", "km": "កំណត់ភាសាលំនាំដើមសម្រាប់ការបោះពុម្ពវិក្កយបត្រ", "src": "app:receipt_language_desc" },
+  "rc_receipt_language_en_desc": { "en": "English only", "km": "តែអង់គ្លេសប៉ុណ្ណោះ", "src": "app:receipt_language_en_desc" },
+  "rc_receipt_language_km_desc": { "en": "Khmer only", "km": "តែខ្មែរប៉ុណ្ណោះ", "src": "app:receipt_language_km_desc" },
+  "rc_receipt_language_both_desc": { "en": "Bilingual EN + KH", "km": "ពីរភាសា ខ្មែរ + អង់គ្លេស", "src": "app:receipt_language_both_desc" },
+  "rc_footer_message_title": { "en": "Footer Message", "km": "សារជើង", "src": "app:footer_message_title" },
+  "rc_custom_footer_text": { "en": "Custom Footer Text", "km": "អត្ថបទជើងផ្ទាល់ខ្លួន", "src": "app:custom_footer_text" },
+  "rc_footer_message": { "en": "Receipt Footer Message", "km": "សារបិទចុងវិក្កយបត្រ", "src": "app:footer_message" },
+  "rc_default_footer_hint": { "en": "Used whenever a receipt has no custom footer text set above.", "km": "ប្រើនៅពេលវិក្កយបត្រគ្មានអត្ថបទជើងផ្ទាល់ខ្លួនកំណត់ខាងលើ។", "src": "app:default_footer_hint" },
+  "rc_default_footer_placeholder": { "en": "Thank you!", "km": "សូមអរគុណ!", "src": "app:default_footer_placeholder" },
+  "rc_custom_header_text": { "en": "Custom Header Text", "km": "អត្ថបទក្បាលផ្ទាល់ខ្លួន", "src": "app:custom_header_text" },
+  "rc_custom_header_placeholder": { "en": "e.g. ** OFFICIAL RECEIPT **", "km": "ឧ. ** វិក្កយបត្រផ្លូវការ **", "src": "app:custom_header_placeholder" },
+  "rc_receipt_qr_codes_title": { "en": "QR Codes on Receipt", "km": "កូដ QR នៅលើវិក្កយបត្រ", "src": "app:receipt_qr_codes_title" },
+  "rc_show_qr_codes": { "en": "Show QR codes on receipt", "km": "បង្ហាញកូដ QR លើវិក្កយបត្រ", "src": "app:show_qr_codes" },
+  "rc_rfd_show_qr_codes": { "en": "Add scannable QR codes to the bottom of every printed and PDF receipt", "km": "បន្ថែមកូដ QR ដែលអាចស្កេនបានទៅផ្នែកខាងក្រោមនៃវិក្កយបត្រដែលបោះពុម្ព និង PDF", "src": "app:rfd_show_qr_codes" },
+  "rc_receipt_qr_codes_desc": { "en": "Add scannable QR codes to the bottom of every printed and PDF receipt, linking customers to your online shop or social pages.", "km": "បន្ថែមកូដ QR ដែលអាចស្កេនបានទៅផ្នែកខាងក្រោមនៃវិក្កយបត្រដែលបោះពុម្ព និង PDF ដើម្បីភ្ជាប់អតិថិជនទៅហាងអនឡាញ ឬបណ្ដាញសង្គមរបស់អ្នក។", "src": "app:receipt_qr_codes_desc" },
+  "rc_receipt_qr_portal_title": { "en": "Online Shop / Website Link", "km": "តំណហាងអនឡាញ / គេហទំព័រ", "src": "app:receipt_qr_portal_title" },
+  "rc_show_qr_portal": { "en": "Show shop link QR code", "km": "បង្ហាញកូដ QR តំណហាង", "src": "app:show_qr_portal" },
+  "rc_rfd_show_qr_portal": { "en": "Show a QR code linking to your public website", "km": "បង្ហាញកូដ QR ភ្ជាប់ទៅគេហទំព័រសាធារណៈរបស់អ្នក", "src": "app:rfd_show_qr_portal" },
+  "rc_qr_portal_url_label": { "en": "Public website URL", "km": "URL គេហទំព័រសាធារណៈ", "src": "app:qr_portal_url_label" },
+  "rc_qr_portal_label_label": { "en": "Label shown under the QR code", "km": "ស្លាកបង្ហាញនៅក្រោមកូដ QR", "src": "app:qr_portal_label_label" },
+  "rc_qr_scan_shop": { "en": "Shop Online", "km": "ទិញទំនិញអនឡាញ", "src": "app:qr_scan_shop" },
+  "rc_receipt_qr_social_title": { "en": "Social Links", "km": "តំណបណ្ដាញសង្គម", "src": "app:receipt_qr_social_title" },
+  "rc_show_qr_social": { "en": "Show social link QR codes", "km": "បង្ហាញកូដ QR បណ្ដាញសង្គម", "src": "app:show_qr_social" },
+  "rc_rfd_show_qr_social": { "en": "Show QR codes for your enabled social links", "km": "បង្ហាញកូដ QR សម្រាប់តំណបណ្ដាញសង្គមដែលបានបើក", "src": "app:rfd_show_qr_social" },
+  "rc_qr_no_social_links": { "en": "No social links added yet.", "km": "មិនទាន់មានតំណបណ្ដាញសង្គមទេ។", "src": "app:qr_no_social_links" },
+  "rc_qr_add_social_link": { "en": "Add social link", "km": "បន្ថែមតំណបណ្ដាញសង្គម", "src": "app:qr_add_social_link" },
+  "rc_sales_receipt_title": { "en": "80 × 50mm ABA Sales Receipt", "km": "វិក្កយបត្រលក់ ABA 80 × 50mm", "src": "app:sales_receipt_title" },
+  "rc_sales_receipt_enabled": { "en": "Use compact 80 × 50mm sales receipt", "km": "ប្រើវិក្កយបត្រ 80 × 50mm", "src": "app:sales_receipt_enabled" },
+  "rc_sales_receipt_enabled_desc": { "en": "Shows shop and customer details, total, ABA payment details, and an optional payment note.", "km": "បង្ហាញព័ត៌មានហាង អតិថិជន សរុប ព័ត៌មានទូទាត់ ABA និងកំណត់ចំណាំទូទាត់ (ស្រេចចិត្ត)។", "src": "own" },
+  "rc_aba_account_name": { "en": "ABA account name", "km": "ឈ្មោះគណនី ABA", "src": "app:aba_account_name" },
+  "rc_aba_account_number": { "en": "ABA account number", "km": "លេខគណនី ABA", "src": "app:aba_account_number" },
+  "rc_aba_qr_image": { "en": "ABA QR image URL", "km": "តំណរូប QR ABA", "src": "app:aba_qr_image" },
+  "rc_print_paper_size": { "en": "Paper Size", "km": "ទំហំក្រដាស", "src": "app:print_paper_size" },
+  "rc_print_narrow_thermal": { "en": "Narrow thermal", "km": "ក្រដាសកម្ដៅតូច", "src": "app:print_narrow_thermal" },
+  "rc_print_standard_thermal": { "en": "Standard thermal", "km": "ក្រដាសកម្ដៅស្តង់ដារ", "src": "app:print_standard_thermal" },
+  "rc_print_medium_thermal": { "en": "Medium thermal", "km": "ក្រដាសកម្ដៅមធ្យម", "src": "app:print_medium_thermal" },
+  "rc_print_standard_office": { "en": "Standard office", "km": "ការិយាល័យស្តង់ដារ", "src": "app:print_standard_office" },
+  "rc_print_us_standard": { "en": "US standard", "km": "ស្តង់ដារ US", "src": "app:print_us_standard" },
+  "rc_print_margins": { "en": "Margins (mm)", "km": "គែម (មម)", "src": "app:print_margins" },
+  "rc_print_top": { "en": "Top", "km": "ខាងលើ", "src": "app:print_top" },
+  "rc_print_bottom": { "en": "Bottom", "km": "ខាងក្រោម", "src": "app:print_bottom" },
+  "rc_print_left": { "en": "Left", "km": "ខាងឆ្វេង", "src": "app:print_left" },
+  "rc_print_right": { "en": "Right", "km": "ខាងស្តាំ", "src": "app:print_right" },
+  "rc_print_dark_bold_title": { "en": "Receipt Text Darkness", "km": "ភាពច្បាស់នៃអក្សរវិក្កយបត្រ", "src": "app:print_dark_bold_title" },
+  "rc_print_dark_bold_enabled": { "en": "Dark print enabled", "km": "បានបើកការបោះពុម្ពខ្មៅក្រាស់", "src": "app:print_dark_bold_enabled" },
+  "rc_print_dark_bold_desc": { "en": "Print every receipt label and value in solid black at bold weight for faint thermal printers.", "km": "បោះពុម្ពអក្សរ និងលេខទាំងអស់ជាពណ៌ខ្មៅសុទ្ធ និងអក្សរដិត ដើម្បីអានច្បាស់នៅពេលម៉ាស៊ីនបោះពុម្ពចេញទឹកថ្នាំស្រាល។", "src": "app:print_dark_bold_desc" },
+  "rc_print_test_title": { "en": "Test Print", "km": "បោះពុម្ពសាកល្បង", "src": "app:print_test_title" },
+  "rc_print_test_desc_pdf": { "en": "Generate a sample PDF to verify sizing, margins, and readability.", "km": "បង្កើត PDF គំរូ ដើម្បីពិនិត្យទំហំ គែម និងភាពងាយស្រួលអាន។", "src": "app:print_test_desc_pdf" },
+  "rc_open_test_pdf": { "en": "Open Test PDF", "km": "បើក PDF សាកល្បង", "src": "app:open_test_pdf" },
+  "rc_print_auto_save_note": { "en": "🖨️ Settings saved automatically and applied every time you print from POS or Sales.", "km": "🖨 ការកំណត់ត្រូវបានរក្សាទុកដោយស្វ័យប្រវត្តិ ហើយត្រូវបានអនុវត្តរាល់ពេលបោះពុម្ព។", "src": "app:print_auto_save_note" },
+  "rc_return": { "en": "Return", "km": "ការប្រគល់មកវិញ", "src": "app:return" },
+  "rc_all": { "en": "All", "km": "ទាំងអស់", "src": "app:all" },
+  "rc_print_default": { "en": "Default", "km": "លំនាំដើម", "src": "app:print_default" },
+  "rc_none": { "en": "None", "km": "គ្មាន", "src": "app:none" },
+  "rc_received_payment": { "en": "Received payment", "km": "បានទទួលប្រាក់", "src": "app:received_payment" },
+  "rc_payment_note": { "en": "Payment note", "km": "កំណត់ចំណាំការទូទាត់", "src": "app:payment_note" },
+  "rc_qr_public_url_safety_note": { "en": "Only ever put your public, customer-facing link here. Never paste an admin/staff login link — anyone who scans the receipt can open it.", "km": "សូមប្រើតែតំណសាធារណៈសម្រាប់អតិថិជននៅទីនេះ។ កុំបិទភ្ជាប់តំណចូលគណនីគ្រប់គ្រង/បុគ្គលិកឡើយ — អ្នកណាស្កេនវិក្កយបត្របានអាចបើកវាបាន។", "src": "app:qr_public_url_safety_note" },
+  "rc_qr_social_label_placeholder": { "en": "Label (e.g. Facebook Page)", "km": "ស្លាក (ឧ. ទំព័រ Facebook)", "src": "app:qr_social_label_placeholder" },
+  "rc_receipt_image_short": { "en": "Image", "km": "រូបភាព", "src": "app:receipt_image_short" },
+  "rc_driver": { "en": "Delivery:", "km": "ដឹកជញ្ជូន:", "src": "app:receipt driver" },
+  "rc_address": { "en": "Address", "km": "អាសយដ្ឋាន", "src": "app:receipt address" },
+  "rc_taxline": { "en": "Tax:", "km": "ពន្ធ:", "src": "app:receipt tax" },
+  "rc_itemdisc": { "en": "Item Discount:", "km": "សរុបបញ្ចុះលើទំនិញ:", "src": "app:receipt itemDiscount" },
+  "rc_received": { "en": "Received payment", "km": "បានទទួលប្រាក់", "src": "app:receipt receivedPayment" },
+  "msg_return": { "en": "In your shop this opens the return screen for this sale.", "km": "នៅក្នុងហាងរបស់អ្នក វាបើកអេក្រង់ត្រឡប់ទំនិញសម្រាប់ការលក់នេះ។", "src": "own" },
+  "msg_save_settings": { "en": "In your shop this saves the receipt settings for every till.", "km": "នៅក្នុងហាងរបស់អ្នក វារក្សាទុកការកំណត់វិក្កយបត្រសម្រាប់គ្រប់ម៉ាស៊ីនលក់។", "src": "own" },
+  "payment_methods": { "en": "Payment Methods", "km": "វិធីទូទាត់", "src": "app:payment_methods" },
+  "add_payment_method": { "en": "Add payment method", "km": "បន្ថែមវិធីទូទាត់", "src": "app:add_payment_method" },
+  "exact": { "en": "Exact", "km": "ចំនួនពិត", "src": "app:pos_exact_amount" },
+  "stock_effect": { "en": "Stock effect by status", "km": "ផលប៉ះពាល់ស្តុកតាមស្ថានភាព", "src": "app:status_stock_effect_cue" },
+  "awaiting_delivery": { "en": "🚚 Awaiting Delivery", "km": "🚚 រង់ចាំការដឹកជញ្ជូន", "src": "app:status_awaiting_delivery" },
+  "status_choose": { "en": "Choose how this sale is being processed. This will appear in Sales history.", "km": "ជ្រើសរើសរបៀបដំណើរការការលក់នេះ។ វានឹងបង្ហាញក្នុងប្រវត្តិការលក់។", "src": "app:pos_status_choose_desc" },
+  "status_done_desc": { "en": "Payment received — stock deducted now", "km": "ទទួលបានការទូទាត់ — ស្តុកត្រូវបានកាត់ភ្លាម", "src": "app:pos_status_completed_desc" },
+  "status_unpaid_desc": { "en": "Not Paid — stock deducted", "km": "ប្រាក់ជំពាក់ — ស្តុកត្រូវបានកាត់", "src": "app:pos_status_awaiting_payment_desc" },
+  "status_deliv_desc": { "en": "Paid, not yet delivered — stock deducted", "km": "បានទូទាត់ ការដឹកជញ្ជូននៅមិនទាន់ — ស្តុកត្រូវបានកាត់", "src": "app:pos_status_awaiting_delivery_desc" },
+  "status_short": { "en": "Amount paid is less than total", "km": "ចំនួនទូទាត់មិនគ្រប់", "src": "app:insufficient_amount" },
+  "status_paid_resolved": { "en": "This sale is already paid in full, so it cannot be recorded as Not Paid.", "km": "ការលក់នេះបានទូទាត់គ្រប់ចំនួនរួចហើយ ដូច្នេះមិនអាចកត់ត្រាជា ប្រាក់ជំពាក់ បានទេ។", "src": "app:pos_status_paid_resolved_desc" },
+  "category": { "en": "Category", "km": "ប្រភេទ", "src": "app:category" },
+  "supplier": { "en": "Supplier", "km": "អ្នកផ្គត់ផ្គង់", "src": "app:supplier" },
+  "barcode": { "en": "Barcode", "km": "បាកូដ", "src": "app:barcode" },
+  "no_supplier": { "en": "No supplier", "km": "គ្មានអ្នកផ្គត់ផ្គង់", "src": "app:no_supplier_recorded" },
+  "branch": { "en": "Branch", "km": "សាខា", "src": "app:branch" },
+  "receipt_image": { "en": "Image", "km": "រូបភាព", "src": "app:receipt_image_short" },
+  "pdf_note": { "en": "PDF export uses this exact receipt layout.", "km": "ការនាំចេញជា PDF ប្រើប្លង់បង្កាន់ដៃនេះដូចគ្នា។", "src": "app:receipt_pdf_layout_note" },
+  "rs_order": { "en": "Section Order", "km": "លំដាប់ផ្នែក", "src": "app:receipt_order" },
+  "rs_delivery": { "en": "Delivery", "km": "ការដឹកជញ្ជូន", "src": "app:receipt_delivery" },
+  "rs_style": { "en": "Style", "km": "រចនាប័ទ្ម", "src": "app:receipt_style" },
+  "rs_language": { "en": "Language", "km": "ភាសា", "src": "app:receipt_language" },
+  "rs_footer": { "en": "Footer", "km": "ជើង", "src": "app:receipt_footer_tab" },
+  "rs_qr": { "en": "QR Codes", "km": "កូដ QR", "src": "app:receipt_qr_codes_tab" },
+  "search_fields": { "en": "Search fields…", "km": "ស្វែងរកវាល…", "src": "app:search_fields_placeholder" },
+  "fields_plural": { "en": "fields", "km": "វាល", "src": "app:fields_plural" },
+  "preview": { "en": "Preview", "km": "មើលជាមុន", "src": "app:preview" },
+  "g_header": { "en": "Business Header", "km": "ក្បាលរបស់វិក្កយបត្រ", "src": "app:receipt_section_header" },
+  "g_order": { "en": "Order Information", "km": "ព័ត៌មានការបញ្ជាទិញ", "src": "app:receipt_section_order" },
+  "g_customer": { "en": "Customer Information", "km": "ព័ត៌មានអតិថិជន", "src": "app:receipt_section_customer" },
+  "f_business_name": { "en": "Business Name", "km": "ឈ្មោះអាជីវកម្ម", "src": "app:business_name" },
+  "f_address": { "en": "Address", "km": "អាសយដ្ឋាន", "src": "app:address" },
+  "f_phone": { "en": "Phone", "km": "ទូរស័ព្ទ", "src": "app:phone" },
+  "f_email": { "en": "Email", "km": "អ៊ីមែល", "src": "app:email" },
+  "f_tax_id": { "en": "Tax ID", "km": "លេខពន្ធ", "src": "app:tax_id" },
+  "f_receipt_number": { "en": "Receipt #", "km": "លេខវិក្កយបត្រ", "src": "app:receipt_number" },
+  "f_payment_method": { "en": "Payment Method", "km": "វិធីទូទាត់", "src": "app:payment_method" },
+  "f_customer_address": { "en": "Customer Address", "km": "អាសយដ្ឋានអតិថិជន", "src": "app:customer_address" },
+  "f_membership": { "en": "Membership ID", "km": "លេខសមាជិក", "src": "app:customer_membership_id" },
+  "d_business_name": { "en": "Company name at top of receipt", "km": "ឈ្មោះក្រុមហ៊ុននៅផ្នែកខាងលើ", "src": "app:rfd_business_name" },
+  "d_address": { "en": "Business address", "km": "អាសយដ្ឋានអាជីវកម្ម", "src": "app:rfd_address" },
+  "d_phone": { "en": "Business phone number", "km": "លេខទូរស័ព្ទអាជីវកម្ម", "src": "app:rfd_phone" },
+  "d_email": { "en": "Business email address", "km": "អ៊ីមែលអាជីវកម្ម", "src": "app:rfd_email" },
+  "d_tax_id": { "en": "Tax or business ID", "km": "លេខអត្តសញ្ញាណពន្ធ ឬអាជីវកម្ម", "src": "app:rfd_tax_id" },
+  "d_receipt_number": { "en": "Unique receipt ID", "km": "លេខសម្គាល់វិក្កយបត្រ", "src": "app:rfd_receipt_number" },
+  "d_date": { "en": "Transaction date/time", "km": "កាលបរិច្ឆេទ/ពេលវេលាប្រតិបត្តិការ", "src": "app:rfd_date" },
+  "d_cashier": { "en": "Staff member name", "km": "ឈ្មោះបុគ្គលិក", "src": "app:rfd_cashier" },
+  "d_payment_method": { "en": "Cash, Card, etc.", "km": "សាច់ប្រាក់ ប័ណ្ណ ។ល។", "src": "app:rfd_payment_method" },
+  "d_rate": { "en": "USD → KHR exchange rate", "km": "អត្រាប្ដូរ USD → KHR", "src": "app:rfd_exchange_rate" },
+  "d_cname": { "en": "Customer name on receipt", "km": "ឈ្មោះអតិថិជននៅលើវិក្កយបត្រ", "src": "app:rfd_customer_name" },
+  "d_cphone": { "en": "Customer phone number", "km": "លេខទូរស័ព្ទអតិថិជន", "src": "app:rfd_customer_phone" },
+  "d_caddress": { "en": "Customer address", "km": "អាសយដ្ឋានអតិថិជន", "src": "app:rfd_customer_address" },
+  "d_membership": { "en": "Customer membership number", "km": "លេខសមាជិកអតិថិជន", "src": "app:rfd_customer_membership" }
+ },
+ "riders": [ { "name": "Sample Rider A", "phone": "012 000 101" }, { "name": "Sample Rider B", "phone": "012 000 102" } ],
+ "shifts": [
+  { "ago": 0, "code": "SH-0003", "open": "08:02", "close": null, "before": [200000, 20], "added": [0, 0], "after": null },
+  { "ago": 1, "code": "SH-0002", "open": "08:00", "close": "20:05", "before": [200000, 20], "added": [40000, 0], "after": [1215000, 20] },
+  { "ago": 2, "code": "SH-0001", "open": "08:04", "close": "20:11", "before": [200000, 20], "added": [0, 0], "after": [980000, 20] }
+ ],
+ "shop": { "name": "Sample Shop", "address": "12 Sample Street, Phnom Penh", "phone": "+855 12 345 678", "email": "hello@sample.example", "tax": "TAX-0000" },
+ "extra": {
+  "clay-mask": { "sku": "SKU-303", "cost": 1.4 },
+  "herbal-shampoo": { "sku": "SKU-035", "cost": 2.6 },
+  "mint-balm": { "sku": "SKU-302", "cost": 1.9 },
+  "oat-soap": { "sku": "SKU-304", "cost": 0.8 },
+  "lip-balm": { "sku": "SKU-011", "cost": 1.35 },
+  "rose-serum": { "sku": "SKU-301", "cost": 5 },
+  "sunscreen": { "sku": "SKU-028", "cost": 4.1 }
+ },
+ "check": {
+  "alltime": {
+   "count": 73,
+   "total_sales": 164251,
+   "store_discounts": 2043,
+   "net": 162208,
+   "revenue": 162208,
+   "collected": 160958,
+   "unpaid": 1250
+  },
+  "today": {
+   "count": 5,
+   "total_sales": 6336,
+   "store_discounts": 193,
+   "net": 6143,
+   "revenue": 6143,
+   "collected": 4893,
+   "unpaid": 1250
+  },
+  "yesterday": {
+   "count": 5,
+   "total_sales": 8058,
+   "store_discounts": 285,
+   "net": 7773,
+   "revenue": 7773,
+   "collected": 7773,
+   "unpaid": 0
+  },
+  "week": {
+   "count": 19,
+   "total_sales": 32821,
+   "store_discounts": 1104,
+   "net": 31717,
+   "revenue": 31717,
+   "collected": 30467,
+   "unpaid": 1250
+  },
+  "month30": {
+   "count": 73,
+   "total_sales": 164251,
+   "store_discounts": 2043,
+   "net": 162208,
+   "revenue": 162208,
+   "collected": 160958,
+   "unpaid": 1250
+  },
+  "thisweek": {
+   "count": 19,
+   "total_sales": 32821,
+   "store_discounts": 1104,
+   "net": 31717,
+   "revenue": 31717,
+   "collected": 30467,
+   "unpaid": 1250
+  },
+  "month": {
+   "count": 50,
+   "total_sales": 99498,
+   "store_discounts": 1376,
+   "net": 98122,
+   "revenue": 98122,
+   "collected": 96872,
+   "unpaid": 1250
+  },
+  "thisyear": {
+   "count": 73,
+   "total_sales": 164251,
+   "store_discounts": 2043,
+   "net": 162208,
+   "revenue": 162208,
+   "collected": 160958,
+   "unpaid": 1250
+  },
+  "lastmonth": {
+   "count": 23,
+   "total_sales": 64753,
+   "store_discounts": 667,
+   "net": 64086,
+   "revenue": 64086,
+   "collected": 64086,
+   "unpaid": 0
+  }
+ }
+}

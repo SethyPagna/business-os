@@ -13,12 +13,12 @@
    "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
   ],
   [
-   "db037dbffe31",
-   "SELECT MIN(trim(p.category)) AS name FROM products p WHERE p.is_active = 1 AND trim(COALESCE(p.category, '')) "
+   "ef3a9e9b7501",
+   "SELECT MIN(trim(p.category)) AS name FROM products p INDEXED BY idx_products_portal_categories WHERE p.is_acti"
   ],
   [
-   "518f44a75004",
-   "SELECT MIN(trim(p.brand)) AS name FROM products p WHERE p.is_active = 1 AND trim(COALESCE(p.brand, '')) <> '' "
+   "7c90787650fa",
+   "SELECT MIN(trim(p.brand)) AS name FROM products p INDEXED BY idx_products_portal_brands WHERE p.is_active = 1 "
   ],
   [
    "80225ea4e345",

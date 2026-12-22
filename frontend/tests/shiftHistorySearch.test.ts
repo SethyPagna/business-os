@@ -92,6 +92,7 @@ function mount(source = MODAL, rows: Row[] = ROWS) {
     if (id.includes('formatters')) return require('../src/utils/formatters.ts')
     if (id.includes('utils/permissions')) return require('../src/utils/permissions.ts')
     if (id.includes('shiftLateClose')) return require('../src/components/shifts/shiftLateClose.ts')
+    if (id.includes('shiftPeopleModel')) return require('../src/components/shifts/shiftPeopleModel.ts')
     if (id.includes('shared/Modal')) return { __esModule: true, default: 'Modal' }
     if (id.includes('PaginationControls')) return { __esModule: true, default: 'Pager', DEFAULT_PAGE_SIZE: PAGE_SIZE }
     if (id.includes('SearchInput')) return { __esModule: true, default: 'SearchInput' }
@@ -101,6 +102,7 @@ function mount(source = MODAL, rows: Row[] = ROWS) {
     if (id.includes('ShiftCountFields')) return { __esModule: true, default: 'CountPair', ShiftSubmitRow: 'SubmitRow', shiftCountBlockerKey: (key: string) => key }
     if (id.includes('shiftTransport')) return {
       ...transport,
+      listShiftPeople: async () => ({ people: [], scope: 'own', has_more: false }),
       listShifts: async (input: any) => { listCalls.push(input); return serve(input) },
       fetchShiftHistory: async (shiftId: number) => { const row = closed(rows.find((entry) => entry.id === shiftId)!); return { shift: row, segments: [row], amendments: [] } },
       pendingShiftMutation: () => null,

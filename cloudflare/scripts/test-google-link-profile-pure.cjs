@@ -58,6 +58,7 @@ const ctx = { waitUntil(p) { p?.catch?.(() => {}) }, passThroughOnException() {}
 const usersRoute = load('routes/users.ts', {
   '../lib/roleDefaults': load('lib/roleDefaults.ts'),
   hono: require('hono'),
+  '../lib/offlineSaleOwnership': load('lib/offlineSaleOwnership.ts'),
   '../lib/passwordHash': passwordHashStub,
   '../lib/imageAudit': { enqueueImageNormalization: noop },
   '../lib/db': { getDb: (env) => env.DB },
@@ -92,6 +93,7 @@ function sessionFromCookie(c) {
 const authRoute = load('routes/auth.ts', {
   '../lib/readSwitches': { readDataEpoch: async () => null, epochTag: async () => null }, // 6.0.1048: /bootstrap announces the data epoch
   hono: require('hono'),
+  '../lib/offlineSaleOwnership': load('lib/offlineSaleOwnership.ts'),
   '../lib/passwordHash': passwordHashStub,
   '../lib/failedSignInCost': failedSignInCostStub,
   '../lib/requestBodyGuard': credentialGuardPassThrough,
@@ -117,6 +119,7 @@ const authRoute = load('routes/auth.ts', {
   '../lib/totp': { generateTotpSecret: () => 'S', verifyTotp: async () => false },
   '../lib/permissions': require('./harness/permissions_stub.cjs').permissionsWith({ isAdminControlUser: () => false }),
   '../lib/planTier': { resolvePlanTier: () => 'pro' },
+  '../lib/productPlan': { productPlanSummary: () => ({}) },
   '../lib/rateLimit': { checkRateLimit: async () => ({ allowed: true }), peekRateLimit: async () => ({ allowed: true, retryAfterSeconds: 0 }), recordRateLimitEvent: async () => {}, getClientIp: () => '127.0.0.1' },
   '../lib/currentPasswordGuard': { CURRENT_PASSWORD_RATE_LIMITED_ERROR: 'Too many wrong current-password attempts. Please try again later.', verifyCurrentPassword: async (_c, _who, plain, hash) => (hash === `hash:${plain}` ? { ok: true } : { ok: false, rateLimited: false }) },
   '../lib/passwordPolicy': { passwordTooShort: () => false, passwordMinLengthError: () => '', passwordKnownLeaked: () => false, setPasswordMustChange: async () => {} },

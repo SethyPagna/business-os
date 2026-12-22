@@ -52,9 +52,11 @@ const app = createInvApp({
         VALUES(?,?,?,?,?,?,'{}','2026-11-01T00:00:00.000Z','2026-11-01T00:00:00.000Z')`).run([id, org, branch, by, `Count ${id}`, status])
       const item = (sid, product, branch, state, counted, baseline, reason, by, at) => raw.prepare(`INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,reason,revision,updated_by,updated_at)
         VALUES(?,?,?,?,?,'{}',?,?,?,1,?,?)`).run([sid, product, branch, JSON.stringify({ id: product, name: `P${product}` }), baseline, state, counted, reason, by, at])
-      session('sA', null, 1, 72, 'open'); session('sB', null, 1, 71, 'closed'); session('sC', null, 2, 71, 'closed'); session('sF', 2, 1, 71, 'closed'); session('sP', null, 1, 72, 'open')
-      item('sA', 100, 1, 'done', 5, 5, null, 72, '2026-11-01T01:00:00.000Z')
-      item('sA', 101, 1, 'issue', 2, 3, 'Two on shelf', 72, '2026-11-01T02:00:00.000Z')
+      session('sA', null, 1, 72, 'open'); session('sB', null, 1, 71, 'closed'); session('sC', null, 2, 71, 'closed'); session('sF', 2, 1, 71, 'closed'); session('sP', null, 1, 72, 'closed')
+      // 19 Dec 2026: only a CLOSED (submitted) session decides the latest count a person sees; sA stays open for 103's unstarted line, so the counts of 100 and 101 sit in a closed session sD.
+      session('sD', null, 1, 72, 'closed')
+      item('sD', 100, 1, 'done', 5, 5, null, 72, '2026-11-01T01:00:00.000Z')
+      item('sD', 101, 1, 'issue', 2, 3, 'Two on shelf', 72, '2026-11-01T02:00:00.000Z')
       item('sA', 103, 1, 'unstarted', null, 10, null, null, null)
       item('sB', 101, 1, 'done', 3, 3, null, 71, '2026-11-02T01:00:00.000Z') // newer than sA's issue: the latest of 101 is done
       item('sB', 102, 1, 'issue', 1, 3, 'Damaged box', 71, '2026-11-02T02:00:00.000Z')
@@ -400,8 +402,8 @@ const ledger = /recorded_ordinary_quantity|ordinary_totals|stock_schema_epoch|in
   const coded = await app.get('/api/inventory-checks/list?branchId=1&query=CODE990001')
   app.setUser(U.admin)
   check('row 14: a retired product owning the code does not block the blind code lookup; the active product with that code is found', coded.status === 200 && (coded.json.items || []).map(item => item.id).join(',') === '991', JSON.stringify({ s: coded.status, ids: (coded.json.items || []).map(item => item.id) }))
-  // Last, because history rows cannot be deleted. Submitted on 3 Nov (waiting), observed again on 13 Nov in another open session: the latest count is the newer session, the waiting request is still the older one.
-  app.raw.exec(`INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,scope_json,started_at,updated_at) VALUES('sLater',NULL,1,72,'Later','open','{}','2026-11-13T00:00:00.000Z','2026-11-13T00:00:00.000Z');
+  // Last, because history rows cannot be deleted. Submitted on 3 Nov (waiting), counted again on 13 Nov in another session, CLOSED (an open one is a draft and is never the latest, 19 Dec 2026): the latest count is the newer session, the waiting request is still the older one.
+  app.raw.exec(`INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,scope_json,started_at,updated_at) VALUES('sLater',NULL,1,72,'Later','closed','{}','2026-11-13T00:00:00.000Z','2026-11-13T00:00:00.000Z');
     INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,revision,updated_by,updated_at) VALUES('sLater',106,1,'{"id":106,"name":"P106"}',10,'{}','done',9,1,72,'2026-11-13T01:00:00.000Z')`)
   {
     const later = (await overlayLib.readInventoryOverlay(app.env, U.checker, { branchId: 1, ids: [106], pendingAvailable: true }))[0]

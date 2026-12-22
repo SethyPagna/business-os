@@ -84,6 +84,7 @@ function bootstrapRoute(rewrite) {
     '../lib/settingsSensitive': settingsSensitive,
     '../lib/settingsVisibility': settingsVisibility,
     '../lib/planTier': { resolvePlanTier: () => 'paid' },
+    '../lib/productPlan': { productPlanSummary: () => ({}) },
     // The device lane gates employees' /bootstrap through these two. The real requiresDeviceApproval runs (it only asks isAdminControlUser);
     // adoptSessionDeviceCookie is stubbed because its first line returns when the env has no APP_ENCRYPTION_KEY, which is this harness's env, so it reads nothing.
     '../lib/deviceTrust': deviceTrust,

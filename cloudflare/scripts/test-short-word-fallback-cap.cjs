@@ -19,11 +19,11 @@ function seedFixture(raw, seed) {
 // applies the REAL migrations (same engine D1 runs on, via better-sqlite3)
 // and the REAL current buildShortWordFallbackClause (not a hand-copied
 // replica), and confirms:
-//   1. A pathological single-letter query no longer requires scanning/
-//      returning an unbounded result set -- it's capped at 500 rows.
+//   1. A pathological single-letter query returns EVERY matching product:
+//      the leaf used to end in LIMIT 500 and silently dropped the rest, so
+//      it is exact now (its cost is measured by the read-budget shapes).
 //   2. A real, narrow short-word match (a fused "100ml" style token,
-//      exactly the case this fallback exists for) is completely
-//      unaffected by the cap -- same rows returned as before the fix.
+//      exactly the case this fallback exists for) still finds its rows.
 //
 // Run: node scripts/test-short-word-fallback-cap.cjs
 // Requires better-sqlite3 (installed --no-save; test-only, see
@@ -113,20 +113,22 @@ check('a bare single-letter query still builds a valid, real fallback clause (no
   assert.ok(clause, 'expected a non-empty clause for a 1-character word')
 })
 
-check('the fallback clause is now a bounded, capped subquery -- not a raw inline boolean', () => {
-  assert.match(clause, /^p\.id IN \(SELECT id FROM products p WHERE p\.is_active = 1 AND \(.*\) LIMIT 500\)$/)
+check('the fallback clause is a non-correlated subquery with NO cap (a LIMIT would drop matches silently)', () => {
+  assert.match(clause, /^p\.id IN \(SELECT id FROM products p WHERE p\.is_active = 1 AND \(.*\)\)$/)
+  assert.doesNotMatch(clause, /LIMIT/i)
 })
 
-check('the pathological single-letter query executes without error and returns AT MOST 500 rows (the real production crash, now bounded)', () => {
+check('the pathological single-letter query returns EVERY product that holds the letter (more than the old cap of 500)', () => {
   const start = Date.now()
   const found = db.prepare(`SELECT id, name FROM products p WHERE ${clause}`).all(params)
   const elapsedMs = Date.now() - start
-  assert.ok(found.length <= 500, `expected <= 500 rows, got ${found.length}`)
-  assert.ok(found.length > 0, 'expected at least some real matches for the letter "m"')
+  const truth = db.prepare("SELECT COUNT(*) AS n FROM products p WHERE p.is_active = 1 AND (p.name LIKE '%m%' OR p.unit LIKE '%m%')").get().n
+  assert.ok(truth > 500, `the fixture has ${truth} matching products, over the old cap`)
+  assert.equal(found.length, truth, `expected all ${truth} matches, got ${found.length}`)
   console.log(`  (bare "m" query returned ${found.length} rows in ${elapsedMs}ms against a 5,003-row catalog)`)
 })
 
-check('every row the capped query returns is a genuine match (the cap narrows quantity, never correctness)', () => {
+check('every row the query returns is a genuine match', () => {
   const found = db.prepare(`SELECT id, name, unit FROM products p WHERE ${clause}`).all(params)
   for (const row of found) {
     const haystack = `${row.name} ${row.unit}`.toLowerCase()
@@ -134,7 +136,7 @@ check('every row the capped query returns is a genuine match (the cap narrows qu
   }
 })
 
-check('a real narrow short-word match ("ml" fragment inside a fused token) is completely unaffected by the cap', () => {
+check('a real narrow short-word match ("ml" fragment inside a fused token) finds its products', () => {
   const mlParams = {}
   const mlGroups = tokenizeSearchTermGroups('ml', 6, 8)
   const mlClause = buildShortWordFallbackClause(mlGroups, 'AND', ['p.name', 'p.unit'], mlParams, 'shortw')
@@ -142,7 +144,7 @@ check('a real narrow short-word match ("ml" fragment inside a fused token) is co
   const names = found.map((r) => r.name)
   assert.ok(names.includes('Fenty Setting Spray 100ml'), 'expected the 100ml product to match "ml"')
   assert.ok(names.includes('Rare Beauty Primer 30ml'), 'expected the 30ml product to match "ml"')
-  assert.ok(found.length < 500, 'a real narrow match should be far under the cap, confirming the cap never engages for the legitimate case')
+  assert.ok(found.length < 500, 'a real narrow match stays narrow')
 })
 
 check('a real shade-code fragment ("110C" catalog convention, single-letter tail) still matches via the fallback', () => {

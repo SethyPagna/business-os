@@ -38,10 +38,10 @@ runCase('the header has no chip row and the page has no floating chat buttons: C
   }
   const surface = read('CatalogPreviewSurface.tsx')
   const dock = read('PortalDock.tsx')
-  assert.match(surface, /<PortalDock[\s\S]*?contactEntries=\{contactEntries\}/, 'the surface hands the entries to the dock')
-  assert.match(dock, /<PortalContactMenu[\s\S]*?entries=\{contactEntries\}/, 'the dock Contact button opens the menu')
+  assert.match(surface, /<PortalHeaderControls[\s\S]*?contactChannels=\{contactChannels\}/, 'the surface hands the channels to the header controls')
+  assert.match(dock, /<ContactPanelContent channels=\{contactChannels\}/, 'the header Contact button opens the panel')
   assert.match(dock, /data-portal-contact-trigger=""/)
-  assert.doesNotMatch(surface, /data-portal-contact-trigger=""|<PortalContactMenu/, 'the header holds no Contact button')
+  assert.doesNotMatch(surface, /data-portal-contact-trigger=""|<PortalContactMenu/, 'the surface draws no Contact button of its own: one entry point, in the header controls')
 })
 
 runCase('every page and sheet builds its contact data through the one builder', () => {
@@ -52,7 +52,7 @@ runCase('every page and sheet builds its contact data through the one builder', 
     assert.match(source, /const socialLinks = portalContactFooterLinks\(portalFooterAccounts\(accountEntries, contactEntries, /, `${file}: the footer takes its names from the same account entries`)
     assert.doesNotMatch(source, /socialIconByKey|contactIconByKey|socialAccentByKey|const headerLinks/, `${file} still builds its own icon/header lists`)
     assert.doesNotMatch(source, /deriveMessengerLink|deriveWhatsappLink|resolveMessengerLink/, `${file} still normalises contact links itself`)
-    assert.match(source, /contactEntries=\{contactEntries\}/, `${file} hands the entries to the surface`)
+    assert.match(source, /contactChannels=\{contactChannels\}/, `${file} hands the channels to the surface`)
   }
   const page = read('PublicCatalogPage.tsx')
   assert.doesNotMatch(page, /socialGroups=\{socialGroups\}/, 'the surface takes no social groups')

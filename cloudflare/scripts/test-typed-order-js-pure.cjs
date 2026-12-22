@@ -39,7 +39,8 @@ const MUTANTS = {
   'keys-lower-cased': (t) => seam(t, 'const k = String(row.k), r = Number(row.r)', 'const k = String(row.k).toLowerCase(), r = Number(row.r)'),
   'tie-ignored': (t) => seam(t, 'if (a.t === b.t && a.pr === b.pr && a.r === b.r) return null', ''),
   'rank-not-checked': (t) => seam(t, 'if (!Number.isInteger(r) || r <= 0 || !Number.isFinite(t)) return null', ''),
-  'eligible-ignores-restricted': (t) => seam(t, 'return !read.restricted && read.seekPageRead', 'return read.seekPageRead'),
+  'eligible-ignores-restricted': (t) => seam(t, 'return !read.restricted && read.rankedIdCount > 0', 'return read.rankedIdCount > 0'),
+  'eligible-only-from-300-ids': (t) => seam(t, 'read.rankedIdCount > 0', 'read.rankedIdCount >= 300'),
   'eligible-ignores-image-only': (t) => seam(t, '&& !read.imageOnly && !read.byId', '&& !read.byId'),
   'eligible-ignores-by-id': (t) => seam(t, '&& !read.imageOnly && !read.byId', '&& !read.imageOnly'),
   'eligible-any-order': (t) => seam(t, '&& read.orderSql.startsWith(TYPED_ORDER_PREFIX)', ''),
@@ -83,12 +84,12 @@ function run(mod, label) {
   })
   check('no rows, no families', () => assert.deepEqual(orderRankedIdFamilies([]), []))
 
-  const base = { restricted: false, seekPageRead: true, rankedIdCount: 400, imageOnly: false, byId: false, orderSql: `${TYPED_ORDER_PREFIX}, family_name ASC` }
+  const base = { restricted: false, rankedIdCount: 400, imageOnly: false, byId: false, orderSql: `${TYPED_ORDER_PREFIX}, family_name ASC` }
   check('eligible: an unrestricted ranked-id seek-page read with the typed order', () => assert.equal(typedOrderEligible(base), true))
   check('skipped for a restricted read (Inventory Check keeps the ranked scope)', () => assert.equal(typedOrderEligible({ ...base, restricted: true }), false))
   check('skipped for imageOnly', () => assert.equal(typedOrderEligible({ ...base, imageOnly: true }), false))
   check('skipped for byId', () => assert.equal(typedOrderEligible({ ...base, byId: true }), false))
-  check('skipped below the seek-page threshold (short lists keep the one-batch statements)', () => assert.equal(typedOrderEligible({ ...base, seekPageRead: false }), false))
+  check('eligible for a list of any length, down to one id', () => { for (const rankedIdCount of [1, 2, 10, 30, 100, 299, 300, 1500]) assert.equal(typedOrderEligible({ ...base, rankedIdCount }), true, String(rankedIdCount)) })
   check('skipped without ranked ids', () => assert.equal(typedOrderEligible({ ...base, rankedIdCount: 0 }), false))
   check('skipped when the order string differs', () => {
     for (const orderSql of ['family_name ASC', 'match_tier ASC, match_rank ASC, family_name ASC', 'family_promoted DESC, match_tier ASC, match_rank ASC', 'match_tier ASC, family_promoted DESC, family_name ASC']) {
@@ -170,7 +171,7 @@ console.log('PASS the ranked-id order keys are tier ASC, promoted DESC, rank ASC
   assert.ok(Object.hasOwn(params, 'rankIdList') && Object.hasOwn(params, 'rankCsv'))
   const member = query.rankedIdDriver.csvMemberWhereSql
   assert.ok(member.startsWith(query.activeWhereSql + ' AND ('), 'same visibility term as familyMemberWhereSql')
-  assert.ok(member.includes("instr(@rankCsv, ',' || p.id || ',') > 0") && member.includes("instr(@rankCsv, ',' || p.parent_id || ',') > 0") && /EXISTS \(SELECT 1 FROM products listed WHERE listed\.parent_id = p\.id AND instr\(@rankCsv, ',' \|\| listed\.id \|\| ','\) > 0\)/.test(member),
+  assert.ok(member.includes("instr(@rankCsv, ',' || p.id || ',') > 0") && member.includes("instr(@rankCsv, ',' || p.parent_id || ',') > 0") && /EXISTS \(SELECT 1 FROM products listed INDEXED BY idx_products_parent_pg WHERE listed\.parent_id = p\.id AND instr\(@rankCsv, ',' \|\| listed\.id \|\| ','\) > 0\)/.test(member),
     'the three member terms: the row is listed, its parent is, it is the parent of a listed row')
   assert.ok(!/json_each/.test(member), 'no IN-list over the whole id list')
   const prefixed = {}

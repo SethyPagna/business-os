@@ -1,6 +1,6 @@
 // INV S6 (VERIFY-INV-B N2, audit G14): a direct Set closes the Issue it fixes, in the SAME atomic batch as the Set.
 //
-// A product's latest count (the newest done/issue item at the branch, as lib/inventoryCheckList.ts reads it) that is an Issue is closed by a Set when, AFTER the Set's own quantity statements:
+// A product's latest count (the newest done/issue item at the branch, drafts in open sessions included: the one reader that is not closed-only) that is an Issue is closed by a Set when, AFTER the Set's own quantity statements:
 //   - every recorded line of that count matches stock (a count per received date: each date's quantity at the branch; a branch-total line: the branch quantity; an older product-level
 //     count with no lines: the branch quantity), so a partial Set of a two-date Issue leaves the Issue open;
 //   - no count of the product waits for approval (a Set never replaces a colleague's pending count).
@@ -23,6 +23,7 @@ const EPS = '0.000000001'
 const I = 'inventory_check_items'
 
 // The product's newest done/issue item at the branch inside the actor's organization (the same order the Issues filter uses).
+// On purpose NOT closed-only, unlike every list reader: a Set must see an issue marked in a session that is still open (stock safety).
 export const LATEST = `SELECT i.session_id AS session_id, i.state AS state, i.counted_quantity AS counted, s.scope_json AS scope_json
   FROM inventory_check_sessions s JOIN inventory_check_items i ON i.session_id=s.id AND i.branch_id=s.branch_id
   WHERE s.organization_id IS @organization AND s.branch_id=@branch AND i.product_id=@product AND i.state IN ('done','issue')
@@ -54,7 +55,7 @@ function taskStatements(params: Record<string, unknown>): { statements: Statemen
     key: params.key as string, hash: params.hash as string, now: params.now as string })
   // The ids of the tasks that closed, from the events the auto-close wrote (this request's own prefix, this time).
   return { statements: autoCloseTaskStatements().statements.map(({ sql }) => ({ sql, params: shared })),
-    ids: `SELECT e.session_id FROM inventory_check_events e WHERE e.actor_id=@actorId AND e.request_id>=@tcFrom AND e.request_id<@tcTo AND e.request_hash=@hash AND e.action='close' AND e.created_at=@now` }
+    ids: `SELECT e.session_id FROM inventory_check_events e WHERE e.actor_id=@actorId AND e.request_id>=@tcFrom AND e.request_id<@tcTo AND e.request_hash=@hash AND e.action='observe' AND e.created_at=@now` }
 }
 function eventStatements(params: Record<string, unknown>, note: string, keySql = '@key'): Statement[] {
   const present = 'EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@sid)'
@@ -75,7 +76,7 @@ export function closeIssueStatements(args: SetCloseArgs, now = new Date().toISOS
   return [
     { sql: `INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,revision,scope_json,started_at,updated_at,closed_at)
       SELECT @sid,@organization,@branch,@actor,@title,'closed',0,
-        json_object('membership','${SET_CLOSE_MEMBERSHIP}','operation',${options.operationSql ?? '@operation'},'closes',(SELECT session_id FROM (${LATEST}))${restore ? ",'restore',1" : ''}),@now,@now,@now WHERE ${CLOSABLE}`, params },
+        json_object('membership','${SET_CLOSE_MEMBERSHIP}','operation',${options.operationSql ?? '@operation'},'closes',(SELECT COALESCE(json_extract(scope_json,'$.reopens'),session_id) FROM (${LATEST}))${restore ? ",'restore',1" : ''}),@now,@now,@now WHERE ${CLOSABLE}`, params },
     { sql: `INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,reason,revision,updated_by,updated_at)
       SELECT @sid,@product,@branch,json_object('name',p.name,'image_path',p.image_path,'unit',p.unit,'parent_id',p.parent_id,'is_group',p.is_group),${BRANCH_NOW},
         json_object('quantity',${BRANCH_NOW},'operation',@operation),'done',${BRANCH_NOW},NULL,1,@actor,@now
@@ -138,11 +139,11 @@ export function plainSetCloseStatements(args: Omit<SetCloseArgs, 'operation' | '
       CASE WHEN EXISTS(${tasks.ids}) THEN json_set(response_json,'$.closed_tasks',json((SELECT json_group_array(session_id) FROM (${tasks.ids})))) ELSE response_json END,
       '$.issue_closed',json(CASE WHEN EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@sid) THEN 'true' ELSE 'false' END))
     WHERE actor_id=@actor AND request_id=@receiptRequest AND completed_at IS NOT NULL`, params: { ...params, ...(tasks.statements[0].params as Record<string, unknown>), receiptRequest: args.requestId } }]
-  // statements: 0 the session (issue closed when it landed), 1 its item, 2-3 its events, 4.. the auto-close (closedAt 2 within it)
+  // statements: 0 the session (issue closed when it landed), 1 its item, 2-3 its events, 4.. the auto-wait (closedAt 1 within it)
   const answer = (results: Array<{ meta?: { changes?: number }; results?: unknown[] }> | undefined): Record<string, unknown> => {
     const tail = (results ?? []).slice(-statements.length)
     if (tail.length !== statements.length) return {}
-    const closed = (tail[6]?.results ?? []).map((row) => String((row as { id: unknown }).id))
+    const closed = (tail[5]?.results ?? []).map((row) => String((row as { id: unknown }).id))
     return { issue_closed: Number(tail[0]?.meta?.changes ?? 0) > 0, ...(closed.length ? { closed_tasks: closed } : {}) }
   }
   return { statements, trailing, answer }

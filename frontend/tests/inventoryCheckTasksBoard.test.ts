@@ -55,7 +55,7 @@ for (const language of ['en', 'km'] as const) {
     assert.equal(hasAction(surface, 't2', 'release'), viewer !== 'employee', `${where}: an employee cannot hand back someone else's pickup`)
     assert.equal(hasAction(surface, 't1', 'close'), viewer !== 'employee', `${where}: Close task only for an issuer`)
     assert.equal(hasAction(surface, 't1', 'release'), false, `${where}: nothing to hand back on a free task`)
-    assert.equal(surface.findAll(node => node.getAttribute('data-task-action') !== null && taskRowOf(surface, 't6').contains(node)).length, 0, `${where}: a closed task has no actions`)
+    assert.equal(surface.findAll(node => node.getAttribute('data-task-action') !== null && node.getAttribute('data-task-action') !== 'details' && taskRowOf(surface, 't6').contains(node)).length, 0, `${where}: a closed task has no actions (the details icon is not an action on the task)`)
     assert.equal(surface.findAll(node => node.getAttribute('data-task-issue') !== null).length, viewer === 'employee' ? 0 : 1, `${where}: the labelled Issue button only for an issuer`)
     if (viewer !== 'employee') assert.ok(surface.find(node => node.getAttribute('data-task-issue') !== null, 'Issue').textContent.includes(words.inventory_check_task_issue))
     // Pick up is the one labelled action of a row; Hand back and Close are icons named by their tooltip
@@ -70,9 +70,12 @@ world.language = 'en'; world.user = viewerUser('neither'); world.board = boardFo
 for (const anchor of ['tasks', 'issues']) {
   open(anchor)
   const surface = await world.mount()
-  assert.equal(surface.findAll(node => node.tagName === 'BUTTON' && node.textContent === pack('en').inventory_check_tasks).length, 0, `neither (#${anchor}): no Tasks chip`)
-  assert.equal(surface.button(pack('en').inventory).getAttribute('aria-pressed'), 'true', `neither (#${anchor}): the link lands on Inventory`)
-  assert.equal(world.count('tasks'), 0, `neither (#${anchor}): the board is never read`)
+  // Owner rule of 4 Dec 2026 (D2): every account that can view the page sees the board; every action flag the Worker sends is false for it.
+  assert.equal(surface.findAll(node => node.tagName === 'BUTTON' && node.textContent === pack('en').inventory_check_tasks).length, 1, `view-only (#${anchor}): the Tasks chip is there`)
+  assert.equal(surface.button(pack('en').inventory_check_tasks).getAttribute('aria-pressed'), 'true', `view-only (#${anchor}): the link lands on Tasks`)
+  assert.ok(world.count('tasks') >= 1, `view-only (#${anchor}): the board is read`)
+  assert.ok(surface.findAll(node => node.getAttribute('data-inventory-check-task') !== null).length >= 5, `view-only (#${anchor}): the tasks are listed`)
+  assert.equal(surface.findAll(node => (node.getAttribute('data-task-action') !== null && node.getAttribute('data-task-action') !== 'details') || node.getAttribute('data-task-issue') !== null).length, 0, `view-only (#${anchor}): no action is offered`)
   await surface.unmount()
 }
 
@@ -156,7 +159,7 @@ for (const language of ['en', 'km'] as const) {
   world.failures.sessionItems = [pickupRow('c1', 'closed'), pickupRow('c2', 'closed'), pickupRow('o1', 'open')]
   open('sessions')
   surface = await world.mount()
-  const sessionRow = (id: string) => surface.find(node => node.getAttribute('data-inventory-check-session') === `p-${id}`, `session row ${id}`).textContent
+  const sessionRow = (id: string) => surface.find(node => node.getAttribute('data-inventory-check-task-group') === id, `task row ${id}`).textContent
   assert.ok(sessionRow('c1').includes(closedText), `${language}: the sessions list reads "${closedText}" for a closed task`)
   assert.ok(sessionRow('c2').includes(liveText) && !sessionRow('c2').includes(closedText), `${language}: and "${liveText}", never at close, for a legacy closed one (no flag)`)
   assert.ok(sessionRow('o1').includes(liveText) && !sessionRow('o1').includes(closedText), `${language}: and "${liveText}" for an open one`)

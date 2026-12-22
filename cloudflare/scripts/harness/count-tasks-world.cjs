@@ -15,9 +15,9 @@ const LOTTED = [130, 131, 132, 133] // two received dates each at both branches
 const FAMILY = { header: 200, children: [201, 202] }
 const INACTIVE = [140, 141]
 const batchesOf = (p) => [p * 10 + 1, p * 10 + 2] // 1301,1302 ...
-function buildWorld(sourceEdits = {}) {
+function buildWorld(sourceEdits = {}, extraUsers = {}) {
   const app = createInvApp({
-    users: JSON.parse(JSON.stringify(USERS)), sourceEdits, // each world gets its own users: a scenario that edits permissions never leaks into the next
+    users: JSON.parse(JSON.stringify({ ...USERS, ...extraUsers })), sourceEdits, // each world gets its own users: a scenario that edits permissions never leaks into the next
     mount: {
       '/api/products': 'routes/products.ts', '/api/inventory-checks/products': 'routes/inventoryCheckProducts.ts', '/api/inventory-checks': 'routes/inventoryChecks.ts',
       '/api/inventory': 'routes/inventory.ts', '/api/batches': 'routes/batches.ts', '/api/action-history': 'routes/actionHistory.ts',

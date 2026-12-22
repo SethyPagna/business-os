@@ -1,7 +1,8 @@
-import { executeRawRestoreStockTransaction, stockTransactionStatementCount } from './stockTransaction'
+import { countRawRows, executeRawRestoreStockTransaction, stockTransactionStatementCount } from './stockTransaction'
 import { restoreStockAuthority } from './maintenance'
 import type { Env } from '../index'
 import { getPlanLimits } from './planTier'
+import { planHasFeature } from './productPlan'
 import { scheduledBackupCoverageMs, scheduledBackupGate, scheduledBackupNightOf } from './backupSchedule'
 import { copyObject, listObjects } from './r2'
 import { streamBackupEvents } from './backupRestoreStream'
@@ -152,6 +153,7 @@ export function selectAssetsToCopy(
 // idempotency),
 // sales_daily_totals (0308 -- derived: one cache row per business date that the recompute cron rebuilds from the sales tables; a restore rotates the
 // data epoch, which makes every stored day unservable until it is recomputed, so restoring an old copy of it could only ever be wrong),
+// the five sales_day_* tables (0333 -- the same stored days as rows, derived from sales_daily_totals.payload by the same cron step: excluded for the same reason),
 // system_flags (0089 -- the restore MAINTENANCE flag lives there precisely
 // so the restore that sets it cannot delete it; backing it up would restore
 // a stale "maintenance on" state), and the per-custom-table data tables
@@ -366,8 +368,11 @@ const PERMISSION_EXTRAS_CHUNK = 80
 async function materializeRestoredPermissionExtras(env: Env, restoreToken: string, source: string): Promise<number> {
   // Loaded on demand: only a restore of a pre-0270 backup runs it, and every other caller of this module never needs it.
   const { materializePermissionExtras } = await import('./permissionExtras')
-  const roles = (await env.DB.prepare('SELECT id, code, permissions FROM roles').all<{ id: number; code: string | null; permissions: string | null }>()).results || []
-  const users = (await env.DB.prepare('SELECT id, role_id, permissions FROM users').all<{ id: number; role_id: number | null; permissions: string | null }>()).results || []
+  const roleRows = await env.DB.prepare('SELECT id, code, permissions FROM roles').all<{ id: number; code: string | null; permissions: string | null }>()
+  const userRows = await env.DB.prepare('SELECT id, role_id, permissions FROM users').all<{ id: number; role_id: number | null; permissions: string | null }>()
+  countRawRows([roleRows, userRows])
+  const roles = roleRows.results || []
+  const users = userRows.results || []
   const plan = materializePermissionExtras(roles, users)
   const statements: D1PreparedStatement[] = [
     ...plan.roles.map((row) => env.DB.prepare("UPDATE roles SET permissions = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?").bind(row.permissions, row.id)),
@@ -377,6 +382,22 @@ async function materializeRestoredPermissionExtras(env: Env, restoreToken: strin
     await executeRawRestoreStockTransaction(env.DB, statements.slice(i, i + PERMISSION_EXTRAS_CHUNK), await restoreStockAuthority(env, restoreToken, source))
   }
   return statements.length
+}
+
+// Migration 0336 gave every account the one organisation (and its default group). A backup taken before it holds those accounts with none, and the migration
+// never reruns, so the restore applies the same two guarded statements (the text of migration 0336, pinned equal by test-backup-restore-account-organization-pure)
+// right after the rows are inserted. Count rows a backup holds under no organisation are not touched here: their immutability triggers forbid the change.
+export const ACCOUNT_ORGANIZATION_MIGRATION = 336
+export const RESTORED_ACCOUNT_ORGANIZATION_SQL = [
+  `UPDATE users SET organization_id = (SELECT id FROM organizations)
+  WHERE organization_id IS NULL AND (SELECT COUNT(*) FROM organizations) = 1`,
+  `UPDATE users SET organization_group_id = (SELECT g.id FROM organization_groups g WHERE g.organization_id = (SELECT id FROM organizations) AND g.is_active = 1 ORDER BY g.is_default DESC, g.id ASC LIMIT 1)
+  WHERE organization_group_id IS NULL AND (SELECT COUNT(*) FROM organizations) = 1
+    AND EXISTS (SELECT 1 FROM organization_groups g WHERE g.organization_id = (SELECT id FROM organizations) AND g.is_active = 1)`,
+] as const
+
+async function assignRestoredAccountsOrganization(env: Env, restoreToken: string, source: string): Promise<void> {
+  await executeRawRestoreStockTransaction(env.DB, RESTORED_ACCOUNT_ORGANIZATION_SQL.map((sql) => env.DB.prepare(sql)), await restoreStockAuthority(env, restoreToken, source))
 }
 
 // Message shape sent to (and read back from) BACKUP_QUEUE. Kept minimal --
@@ -486,11 +507,13 @@ function qid(id: string): string {
 async function presentTableNames(env: Env, tables: readonly string[]): Promise<Set<string>> {
   if (!tables.length) return new Set()
   const result = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (SELECT value FROM json_each(?))").bind(JSON.stringify(tables)).all<{ name: string }>()
+  countRawRows(result)
   return new Set((result.results || []).map((row) => row.name))
 }
 
 async function tableColumns(env: Env, table: string): Promise<string[]> {
   const result = await env.DB.prepare(`PRAGMA table_info(${qid(table)})`).all<{ name: string }>()
+  countRawRows(result)
   return (result.results || []).map((row) => row.name).filter(Boolean)
 }
 
@@ -499,6 +522,7 @@ async function captureRowidUpperBounds(env: Env, tables: readonly string[]): Pro
   const results = await env.DB.batch<{ upper: number | null }>(
     tables.map((table) => env.DB.prepare(`SELECT MAX(rowid) AS upper FROM ${qid(table)}`)),
   )
+  countRawRows(results)
   if (results.length !== tables.length) throw new Error('Incomplete backup row bounds')
   return new Map(tables.map((table, index) => {
     const rows = results[index].results
@@ -1002,6 +1026,7 @@ async function writeBackupDocument(
           ? env.DB.prepare(`${select} WHERE rowid <= ? ORDER BY rowid LIMIT ?`).bind(upper, TABLE_PAGE_SIZE)
           : env.DB.prepare(`${select} WHERE rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?`).bind(after, upper, TABLE_PAGE_SIZE)
         const page = await statement.all<Record<string, unknown>>()
+        countRawRows(page)
         const rows = page.results || []
         if (!rows.length) break
         for (const row of rows) {
@@ -1531,6 +1556,15 @@ export async function maybeRunScheduledBackup(env: Env, nowMs: number = Date.now
       retention,
     }
   }
+  if (!planHasFeature(env, 'backup_auto')) {
+    return {
+      skipped: true,
+      reason: 'scheduled-backup-not-in-plan',
+      code: 'scheduled_backup_not_in_plan',
+      latest: newestFinalized ?? null,
+      retention,
+    }
+  }
   if (activeCopyMs && nowMs - activeCopyMs < STALE_BACKUP_MS) {
     // incomplete: the visit is fine but tonight's backup is not finished, so the lane must not count the night as done.
     return { skipped: true, reason: 'backup-in-progress', incomplete: true, pollOnly: true, latest: activeCopy, retention }
@@ -1739,6 +1773,7 @@ async function discoverRestoreSchema(env: Env): Promise<RestoreSchema> {
     ORDER BY m.name, f.id, f.seq
     LIMIT ${MAX_RESTORE_SCHEMA_ROWS + 1}
   `).bind(JSON.stringify([...BACKUP_TABLES, 'd1_migrations'])).all<RestoreSchemaRow>()
+  countRawRows(result)
   const references = result.results || []
   if (references.length > MAX_RESTORE_SCHEMA_ROWS) throw new Error('Restore schema exceeds the safe discovery limit; no database rows have been changed.')
   return { tables: new Set(references.map(row => row.table_name)), references, hasCostReview: references.some(row => row.has_cost_review === 1) }
@@ -2158,6 +2193,9 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
       && (backupMigrationNumber == null || backupMigrationNumber < PERMISSION_EXTRAS_MIGRATION)
       ? await materializeRestoredPermissionExtras(env, restoreToken || '', source)
       : 0
+    if (orderedTables.includes('users') && (backupMigrationNumber == null || backupMigrationNumber < ACCOUNT_ORGANIZATION_MIGRATION)) {
+      await assignRestoredAccountsOrganization(env, restoreToken || '', source)
+    }
     await onProgress?.({ phase: 'assets' })
 
     // Restore whichever asset bytes this backup actually copied (best-effort;

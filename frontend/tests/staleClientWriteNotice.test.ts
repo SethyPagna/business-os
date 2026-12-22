@@ -99,8 +99,9 @@ assert.match(
 )
 // ...and it points at the update path that actually exists on this tip: the
 // AppUpdateBanner's "Restart now" control.
-assert.match(appSource, /function AppUpdateBanner/, 'the top-row update bar must exist for the message to reference it')
-assert.match(appSource, /t\('restart_now'\)/, "the top-row update bar's action must still be restart_now")
+const bannerSource = read('src/components/shared/AppUpdateBanner.tsx')
+assert.match(bannerSource, /function AppUpdateBanner/, 'the top-row update bar must exist for the message to reference it')
+assert.match(bannerSource, /translateOr\(t, 'restart_now'/, "the top-row update bar's action must still be restart_now")
 assert.doesNotMatch(appSource, /\(operation: \{error\.channel\}\)/, 'the banner must not expose an internal operation channel')
 
 // ---------------------------------------------------------------------------

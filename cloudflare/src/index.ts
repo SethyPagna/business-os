@@ -51,6 +51,7 @@ import { deliverTelegramShiftOverview, deliverTelegramShiftReport, drainDueTeleg
 import { maybeRunScheduledBackup } from './lib/backup'
 import { pickHeavyStepIndex, scheduledBackupNightOf } from './lib/backupSchedule'
 import { getPlanLimits } from './lib/planTier'
+import { planHasFeature } from './lib/productPlan'
 import { driveSyncHasNewBackup, driveSyncScheduleDue, recordDriveSyncError } from './lib/googleDrive'
 import { checkDriveSyncAuthorizer } from './lib/driveSyncAuthority'
 import { enqueueDriveSyncJob } from './lib/driveSyncQueue'
@@ -69,6 +70,8 @@ import { broadcastHubStub } from './durable-objects/broadcastHub'
 import { originGuard } from './lib/originGuard'
 import { isBlockedOnStorefrontHost } from './lib/publicHostGate'
 import { requestMetricsMiddleware, runBackground } from './lib/requestMetrics'
+import './lib/readBudgetCount'
+import { governorAllowsBackground, readBudgetAdmission } from './lib/readBudgetAdmission'
 import { apiCacheHygiene } from './lib/apiCacheHygiene'
 import { readDataEpoch, readSwitchHeader } from './lib/readSwitches'
 import { callCountingMiddleware } from './lib/callCounting'
@@ -161,6 +164,9 @@ export type Env = {
   // an unset value must never be treated as 'free', and why the tier is
   // never inferred from which bindings happen to be present.
   PLAN_TIER?: 'free' | 'paid'
+  // The sellable product plan (basic, pro, max, ultra), read only by lib/productPlan.ts.
+  // Unset means ultra, so a deployment without it behaves as it always did.
+  PRODUCT_PLAN?: string
   // Milliseconds a rotation of the data epoch waits before a maintenance hold is released (lib/dataEpoch.ts). Test worlds only.
   EPOCH_SETTLE_MS?: string
   // Slug (or public_id) of the one organization this deployment serves --
@@ -529,6 +535,9 @@ app.use('/api/*', async (c, next) => {
   return next()
 })
 
+// The daily allowance governor (lib/readBudgetAdmission.ts): with the read switch `governor` off this is `next()`; in shadow it records; in on a paused class is 429.
+app.use('/api/*', readBudgetAdmission)
+
 // Preserve the existing unauthenticated/backup-permission responses without
 // consuming their bodies here (routes/backups.ts alone reads the restore type of POST /api/backups, within the same small limit, to record a
 // refused restore). These are control envelopes, never backup contents.
@@ -677,6 +686,7 @@ export function cronRotationSteps(env: Env, label: (name: string, step: () => Pr
   const step = (id: string, run: () => Promise<unknown>, minIntervalMs?: number): RotationStep => ({ id, run: label(id, run), ...(minIntervalMs ? { minIntervalMs } : {}) })
   return [
     step('drive-sync', () => runScheduledDriveSyncStep({
+      inPlan: () => planHasFeature(env, 'gdrive'),
       scheduleDue: () => driveSyncScheduleDue(env),
       hasNewBackup: () => driveSyncHasNewBackup(env),
       authorize: () => checkDriveSyncAuthorizer(env),
@@ -691,8 +701,9 @@ export function cronRotationSteps(env: Env, label: (name: string, step: () => Pr
     ...EPHEMERAL_RETENTION_GROUPS.map((group) => step(`ephemeral-retention:${group}`, () => maybeRunScheduledEphemeralRetention(env, group))),
     // The stored daily sales totals (read switch `sales_daily`; OFF answers { skipped } after one switch read): recompute the dirty past days, then the nightly
     // reconcile against the raw records, which quarantines and alerts on a mismatch. Last in the rotation: both are optional to the business.
-    step('sales-daily-recompute', () => runSalesDailyRecompute(env)),
-    step('sales-daily-reconcile', () => runSalesDailyReconcile(env), getPlanLimits(env).salesDailyReconcileMinIntervalSeconds * 1000),
+    // The only background extras the daily allowance governor pauses so far (lib/readBudgetAdmission.ts governorAllowsBackground, the 70% stage).
+    step('sales-daily-recompute', async () => ((await governorAllowsBackground(env)) ? runSalesDailyRecompute(env) : { skipped: 'daily-limit' })),
+    step('sales-daily-reconcile', async () => ((await governorAllowsBackground(env)) ? runSalesDailyReconcile(env) : { skipped: 'daily-limit' }), getPlanLimits(env).salesDailyReconcileMinIntervalSeconds * 1000),
   ]
 }
 

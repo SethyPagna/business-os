@@ -11,15 +11,16 @@ import { resolvePlanTier, type PlanTier } from './planTier'
 //                      so a task can always be opened; over it the issue is refused 400 inventory_check_task_too_many with the total.
 //   maxOpenTasks       the most OPEN tasks one branch may have. It is BOTH the cap on ISSUING only (a task issued while a branch has this many open is refused 409 inventory_check_task_limit with the open count). The Tasks list shows EVERY open task: a take-back
 //                      reopens a task and is never refused by this cap, so a branch can hold more than maxOpenTasks open (the list is bounded by history, not by the cap).
-//   tasksClosedShown   the most recently CLOSED tasks it adds after them.
+//   tasksClosedShown   the most recently CLOSED tasks one page of the board adds after them.
+//   taskEventsShown    the newest events the details of one task list.
 //
 // Why this is not in planTier.ts with the other limits: it was written as its own module while the kernel fingerprint hashed the whole limit tables. The sales-daily kernel fingerprint (scripts/sales-daily-kernel-pin.json) hashes only the plan-limit keys that kernel code reads
 // (today readSwitchMemoSeconds), so these three numbers, which no sales figure reads, can move into PlanLimits without a kernel version bump; that move is its own lane.
-export type InventoryCheckTaskLimits = { maxProducts: number; maxOpenTasks: number; tasksClosedShown: number }
+export type InventoryCheckTaskLimits = { maxProducts: number; maxOpenTasks: number; tasksClosedShown: number; taskEventsShown: number }
 
 export const INVENTORY_CHECK_TASK_LIMITS_BY_TIER: Record<PlanTier, InventoryCheckTaskLimits> = {
-  paid: { maxProducts: 300, maxOpenTasks: 30, tasksClosedShown: 5 },
-  free: { maxProducts: 100, maxOpenTasks: 10, tasksClosedShown: 5 },
+  paid: { maxProducts: 300, maxOpenTasks: 30, tasksClosedShown: 5, taskEventsShown: 20 },
+  free: { maxProducts: 100, maxOpenTasks: 10, tasksClosedShown: 5, taskEventsShown: 20 },
 }
 
 export function getInventoryCheckTaskLimits(env: Env): InventoryCheckTaskLimits {

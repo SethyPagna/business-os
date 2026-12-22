@@ -45,7 +45,7 @@ function kit({ redirect = false, narrow = false } = {}) {
     w, ic, boardRuns,
     issue: async (products, branchId = 1) => { await sleep(4); const r = await ic('admin', 'POST', '/tasks', { branchId, requestId: w.rid('iss'), productIds: products }); assert.equal(r.status, 201, JSON.stringify(r.json)); return r.json.item.id },
     task: async (id, branch = 1) => (await ic('admin', 'GET', `/tasks?branchId=${branch}`)).json.items.find((item) => item.id === id),
-    status: (id) => w.row('SELECT status FROM inventory_check_sessions WHERE id=?', id).status,
+    status: (id) => w.row("SELECT CASE WHEN status='open' AND approval_state='waiting' THEN 'waiting' ELSE status END AS status FROM inventory_check_sessions WHERE id=?", id).status,
     /** A lot count that differs (counted 2, seen 3), rejected: its difference stays until a Set closes it. */
     lotDiffers: async (product = 130) => {
       await sleep(4)
@@ -93,8 +93,8 @@ async function warm(k, t, branch = 1) {
 }
 async function closedOnTheBoard(k, t, set) {
   assert.equal(set.status, 200, JSON.stringify(set.json)); assert.equal(set.json.issue_closed, true, JSON.stringify(set.json))
-  assert.equal(k.status(t), 'closed', 'the task closed in the database')
-  assert.equal((await k.task(t)).status, 'closed', 'and the warm board of its branch shows it closed on the next read')
+  assert.equal(k.status(t), 'waiting', 'the task waits for approval in the database')
+  assert.equal((await k.task(t)).approval_state, 'waiting', 'and the warm board of its branch shows it waiting on the next read')
 }
 
 async function main() {
@@ -151,7 +151,7 @@ async function main() {
     const k = kit(), t = await k.issue([100, 101, 102])
     await k.deactivate(102)
     for (const p of [100, 101]) { const s = await k.ic('emp1', 'POST', '/submissions', { branchId: 1, requestId: k.w.rid('sub'), lines: [{ productId: p, countedQuantity: 10, seenQuantity: 10 }] }); assert.equal(s.status, 201, JSON.stringify(s.json)); await sleep(4) }
-    assert.equal(k.status(t), 'closed', 'the last countable product closed the task')
+    assert.equal(k.status(t), 'waiting', 'the last countable product made the task wait'); const ok = await k.ic('admin', 'POST', `/tasks/${t}/approve`, { requestId: k.w.rid('apr') }); assert.equal(ok.status, 200, JSON.stringify(ok.json))
     const event = JSON.parse(k.w.row("SELECT after_json FROM inventory_check_events WHERE session_id=? AND action='close' ORDER BY id DESC LIMIT 1", t).after_json)
     assert.deepEqual([event.total, event.done, event.removed], [2, 2, 1], 'the close event records one removed product')
     const shown = await k.task(t); assert.deepEqual([shown.total, shown.done, shown.removed], [2, 2, 1])

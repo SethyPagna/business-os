@@ -250,6 +250,8 @@ export type PlanLimits = {
   integrityProductsPerRequest: number
   // Most open earlier-day shifts the "forgotten shifts" list returns (GET /api/shifts?forgotten=1).
   forgottenShiftListMax: number
+  // Most people (accounts with shifts) the Shift history opening list returns (GET /api/shifts/people); a longer list answers has_more.
+  shiftPeopleListMax: number
 
   stockInLinesPerRequest: number
 
@@ -319,14 +321,20 @@ export type PlanLimits = {
   readSwitchMemoSeconds: number
 
   // lib/salesDailyTotals.ts + lib/salesDailyCron.ts (read switch `sales_daily`): the stored daily sales totals. One recompute visit claims at most
-  // salesDailyRecomputeDaysPerRun dirty past days (one claim batch, one kernel read for them all, one commit batch: the calls do not grow with the
-  // days, the rows read do). The nightly reconcile re-derives the last salesDailyReconcileRecentDays days and a rotating slice of
+  // salesDailyRecomputeDaysPerRun dirty past days, ONE DAY AT A TIME: a day costs its claim, its kernel reads (salesDailyKernelQueriesPerDay, measured 15) and ONE commit batch (D1 counts
+  // a db.batch as one query), so a visit makes 2 + 17 x days calls. Free's 50 calls less the reserve of 6 would allow 2 days, but Free's 7 ms CPU budget does not: a production-density day (19 sales, 46 lines =
+  // 65 source rows) is estimated at 3.55 ms to recompute and 5.5 ms to reconcile, so Free's cap is 1 (a day of 64 rows or fewer would fit twice, one of 65 does not). The nightly reconcile re-derives the last salesDailyReconcileRecentDays days and a rotating slice of
   // salesDailyReconcileOlderDaysPerRun older days from the raw records and compares; it runs at most once per salesDailyReconcileMinIntervalSeconds.
   // salesDailyAlertListedDays is how many differing days one owner alert names. salesDailyRebuildMaxDays bounds one POST /api/system/sales-daily/rebuild
   // range (each day it marks is a row written). Free keeps the slices small: its Worker has 10 ms of CPU and the kernel runs in the isolate.
   salesDailyRecomputeDaysPerRun: number
   salesDailyReconcileRecentDays: number
   salesDailyReconcileOlderDaysPerRun: number
+  /** The most dirty days a stored-totals reader reads live beside the clean ones before the request takes the raw path. */
+  salesDailyLiveDirtyDaysMax: number
+  /** GET /api/sales/daily-report: the days it answers when the request names no start, and the most days one request may span (more is refused, never cut). */
+  dailyReportDefaultDays: number
+  dailyReportMaxDays: number
   salesDailyReconcileMinIntervalSeconds: number
   salesDailyAlertListedDays: number
   salesDailyRebuildMaxDays: number
@@ -339,6 +347,10 @@ export type PlanLimits = {
   // salesDailyStepCpuBudgetMs of the isolate's CPU (Free 7 of its 10 ms), salesDailyStepWallBudgetMs of wall time, and the D1 queries left under d1QueriesPerInvocation
   // after salesDailyQueryReserve. A day's estimate is salesDailyCpuMsPerDayFixed + salesDailyCpuMsPerSourceRow x the rows it read (twice the measured per-sale cost, one sale
   // per row, to leave room for the per-sale facts, the JSON and the encode that the floor does not time) and salesDailyKernelQueriesPerDay + the step's own statements.
+  // On top of that per source row: salesDailyRowBuildCpuMsPerSourceRow for building the day's stored rows from its payload (the recompute's commit and the reconcile's comparison both do it) and
+  // salesDailyRowCompareCpuMsPerSourceRow for comparing them with the stored rows (the reconcile only). Measured 2 Dec 2026 on laptop Node, median of 20, at 19 sales / 65 source rows: 0.75 to
+  // 1.2 ms to build, 0.9 to 1.5 ms to compare (about 0.012 to 0.018 and 0.014 to 0.022 ms per source row), roughly flat at 4 times the density because they follow the stored rows, not the sales;
+  // the constants are twice the quiet-machine figure, charged per source row, so a dense day is over-charged (fewer days a visit, never a killed visit).
   // The first day of a visit always runs (progress); a day too heavy for the plan on its own is the known limit, named in the report.
   // A shadow run (the stored path computed beside the raw one and compared) needs spare reads and CPU: Paid only, never on Free (owner: shadow on Paid before 30 Nov).
   salesDailyShadowAllowed: boolean
@@ -351,8 +363,24 @@ export type PlanLimits = {
   salesDailyStepWallBudgetMs: number
   salesDailyCpuMsPerSourceRow: number
   salesDailyCpuMsPerDayFixed: number
+  salesDailyRowBuildCpuMsPerSourceRow: number
+  salesDailyRowCompareCpuMsPerSourceRow: number
   salesDailyKernelQueriesPerDay: number
   salesDailyQueryReserve: number
+
+  // lib/catalogCardStore.ts (read switch `catalog_cards`, migration 0334): the public catalogue ranking store. A recompute visit rewrites at most catalogCardRecomputeFamiliesPerRun
+  // families in ONE batch (a family is either fully the old version or fully the new). The first fill and every refill walk the families in chunks of catalogCardFillFamiliesPerBatch
+  // (one batch each, the cursor moves in the same batch) after clearing the old rows (at most catalogCardClearRowsPerBatch of each table at a time, cut to a quarter of the smaller
+  // write cap: Free 100, Paid 1,000); a visit stops BEFORE a batch whose largest possible write would pass catalogCardFillWritesPerVisit, or the day's tally (written inside each
+  // batch; Cloudflare's write allowance resets at 00:00 UTC) would pass catalogCardFillWritesPerDay, or when it has used all D1 calls but catalogCardQueryReserve of
+  // d1QueriesPerInvocation (Free 45 of 50). The hard bounds are the CATALOG_CARD_* constants in catalogCardStore.ts. A claim not committed within catalogCardClaimStaleSeconds is opened again.
+  catalogCardRecomputeFamiliesPerRun: number
+  catalogCardFillFamiliesPerBatch: number
+  catalogCardClearRowsPerBatch: number
+  catalogCardFillWritesPerVisit: number
+  catalogCardFillWritesPerDay: number
+  catalogCardQueryReserve: number
+  catalogCardClaimStaleSeconds: number
 
   // lib/buildShare.ts: how a request that finds costly shared work already being done by another request waits for it instead of doing
   // it again (storefront builds, the Dashboard overview, the core-data check, the stock-session column probe). The first request sets a
@@ -421,6 +449,8 @@ export type PlanLimits = {
   // routes/inventoryChecks.ts GET /overlay: the most product ids ONE overlay request reads count entries, pending marks and last movements for (a window is
   // a page plus the prefetch pages after it). Above it the request is refused 400, so the statements stay bounded by a number the client was told.
   inventoryOverlayMaxRows: number
+  // routes/inventoryChecks.ts GET /sales-figures: the most product ids ONE request reads the optional sales columns for (a page of the list); above it the request is refused 400. The ledger read is one statement over a json id list.
+  inventoryCheckSalesFigureMaxIds: number
 
   // lib/inventoryCheckSessions.ts createInventoryCheckLotSubmission (INV-B S5; behind the read switch `ic_lot_counts`): the most received-date lines ONE count submission
   // carries across all its products (a branch-total line counts as one). Above it the submission is refused 400 `inventory_check_too_many_lines`. The number is sent to the page
@@ -517,6 +547,26 @@ export type PlanLimits = {
   // CPU-heavy routes have to be bounded by rows, bytes or page size.
   d1QueriesPerInvocation: number
 
+  // The daily allowance governor (lib/readBudget.ts), owner 2 Nov 2026: percentages of d1DailyRowsRead and d1DailyRowsWritten at which the day turns
+  // amber (background extras stop, admins told), red (big reports, long ranges, exports and the stock-check sort pause) and black (only selling,
+  // payments, returns, shifts, sign-in, receipts, POS lookups and stock receiving work). The same on both tiers; Paid has no wall, so it only reports.
+  governorAmberPercent: number
+  governorRedPercent: number
+  governorBlackPercent: number
+  // Rows counted by this Worker are written to quota_usage when this many are pending, or when this many seconds have passed since the last flush.
+  governorFlushRows: number
+  governorFlushSeconds: number
+  // A flush runs only when the invocation has attempted at most this many D1 calls (of d1QueriesPerInvocation), so it can never be the call that breaks a request.
+  governorFlushMaxCalls: number
+  // How long an isolate trusts the zone it last learned before one extra read may refresh it.
+  governorZoneRefreshSeconds: number
+  // A governor flush or refresh that has been "running" longer than this is treated as gone (the invocation that started it was torn down), so one lost promise cannot stop the isolate counting for good.
+  governorHoldSeconds: number
+  // A report, list or movement history whose date range is missing or longer than this many days is a "long range": it pauses at the red stage.
+  governorLongRangeDays: number
+  // Whether the governor in `on` mode may refuse requests and pause background jobs. Paid has no daily wall, so it only reports.
+  governorEnforces: boolean
+
   // ---- Storefront AI assistant (G38 P0) ----------------------------------
 
   // routes/portal.ts POST /ai/chat daily budget: chats per business day
@@ -565,6 +615,7 @@ const PAID_LIMITS: PlanLimits = deepFreeze({
   integritySalesPerRequest: 15000,
   integrityProductsPerRequest: 16000,
   forgottenShiftListMax: 200,
+  shiftPeopleListMax: 200,
   stockInLinesPerRequest: 24,
   stockInLinesPerRequestByCalls: 24,
   callCountingSwitchApplies: false,
@@ -578,6 +629,9 @@ const PAID_LIMITS: PlanLimits = deepFreeze({
   salesDailyRecomputeDaysPerRun: 30,
   salesDailyReconcileRecentDays: 7,
   salesDailyReconcileOlderDaysPerRun: 30,
+  salesDailyLiveDirtyDaysMax: 92,
+  dailyReportDefaultDays: 31,
+  dailyReportMaxDays: 1000,
   salesDailyReconcileMinIntervalSeconds: 20 * 60 * 60,
   salesDailyAlertListedDays: 3,
   salesDailyRebuildMaxDays: 4000,
@@ -590,8 +644,17 @@ const PAID_LIMITS: PlanLimits = deepFreeze({
   salesDailyStepWallBudgetMs: 60_000,
   salesDailyCpuMsPerSourceRow: 0.025,
   salesDailyCpuMsPerDayFixed: 0.3,
-  salesDailyKernelQueriesPerDay: 10,
+  salesDailyRowBuildCpuMsPerSourceRow: 0.025,
+  salesDailyRowCompareCpuMsPerSourceRow: 0.03,
+  salesDailyKernelQueriesPerDay: 15,
   salesDailyQueryReserve: 6,
+  catalogCardRecomputeFamiliesPerRun: 2000,
+  catalogCardFillFamiliesPerBatch: 500,
+  catalogCardClearRowsPerBatch: 5000,
+  catalogCardFillWritesPerVisit: 80000,
+  catalogCardFillWritesPerDay: 200000,
+  catalogCardQueryReserve: 5,
+  catalogCardClaimStaleSeconds: 300,
   buildSharePollMs: 50,
   buildShareWaitMs: 1000,
   buildShareStaleMs: 3000,
@@ -602,6 +665,7 @@ const PAID_LIMITS: PlanLimits = deepFreeze({
   expenseReportFoldUnboundedWindows: true,
   productListLotsPerRow: 50,
   inventoryOverlayMaxRows: 300,
+  inventoryCheckSalesFigureMaxIds: 100,
   inventoryCheckLotLinesPerSubmission: 1_600,
   inventoryCheckProductsPerSubmission: 500,
   inventoryCheckLotLinesPerProduct: 100,
@@ -618,6 +682,16 @@ const PAID_LIMITS: PlanLimits = deepFreeze({
   d1DailyRowsWritten: 1_666_000,
   d1MaxDatabaseBytes: 10 * 1024 * 1024 * 1024,
   d1QueriesPerInvocation: 1000,
+  governorAmberPercent: 70,
+  governorRedPercent: 85,
+  governorBlackPercent: 95,
+  governorFlushRows: 20_000,
+  governorFlushSeconds: 60,
+  governorFlushMaxCalls: 900,
+  governorEnforces: false,
+  governorLongRangeDays: 31,
+  governorZoneRefreshSeconds: 30,
+  governorHoldSeconds: 30,
   portalAiDailyMax: 300,
   portalAiVisitorDailyMax: 30,
 })
@@ -649,6 +723,7 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   integritySalesPerRequest: 7000,
   integrityProductsPerRequest: 7000,
   forgottenShiftListMax: 50,
+  shiftPeopleListMax: 200,
   stockInLinesPerRequest: 1,
   stockInLinesPerRequestByCalls: 2,
   callCountingSwitchApplies: true,
@@ -659,9 +734,12 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   dashboardStockOverviewCacheSeconds: 300,
   dashboardOverviewMaxAgeSeconds: 300,
   readSwitchMemoSeconds: 15,
-  salesDailyRecomputeDaysPerRun: 3,
+  salesDailyRecomputeDaysPerRun: 1,
   salesDailyReconcileRecentDays: 7,
-  salesDailyReconcileOlderDaysPerRun: 3,
+  salesDailyReconcileOlderDaysPerRun: 10,
+  salesDailyLiveDirtyDaysMax: 6,
+  dailyReportDefaultDays: 31,
+  dailyReportMaxDays: 62, // two months: measured against 44 sales a day (read-budget world) it reads about 76,000 rows in 30 calls; 92 days would pass 113,000. More sales per day shrink it: shape sales-daily-report-at-the-free-maximum
   salesDailyReconcileMinIntervalSeconds: 20 * 60 * 60,
   salesDailyAlertListedDays: 3,
   salesDailyRebuildMaxDays: 1000,
@@ -674,8 +752,17 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   salesDailyStepWallBudgetMs: 20_000,
   salesDailyCpuMsPerSourceRow: 0.025,
   salesDailyCpuMsPerDayFixed: 0.3,
-  salesDailyKernelQueriesPerDay: 10,
+  salesDailyRowBuildCpuMsPerSourceRow: 0.025,
+  salesDailyRowCompareCpuMsPerSourceRow: 0.03,
+  salesDailyKernelQueriesPerDay: 15,
   salesDailyQueryReserve: 6,
+  catalogCardRecomputeFamiliesPerRun: 200,
+  catalogCardFillFamiliesPerBatch: 100,
+  catalogCardClearRowsPerBatch: 500,
+  catalogCardFillWritesPerVisit: 8000,
+  catalogCardFillWritesPerDay: 20000,
+  catalogCardQueryReserve: 5,
+  catalogCardClaimStaleSeconds: 300,
   buildSharePollMs: 100,
   buildShareWaitMs: 2000,
   buildShareStaleMs: 5000,
@@ -686,6 +773,7 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   expenseReportFoldUnboundedWindows: false,
   productListLotsPerRow: 20,
   inventoryOverlayMaxRows: 150,
+  inventoryCheckSalesFigureMaxIds: 100,
   inventoryCheckLotLinesPerSubmission: 400,
   inventoryCheckProductsPerSubmission: 40,
   inventoryCheckLotLinesPerProduct: 50,
@@ -702,6 +790,16 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   d1DailyRowsWritten: 100_000,
   d1MaxDatabaseBytes: 500 * 1024 * 1024,
   d1QueriesPerInvocation: 50,
+  governorAmberPercent: 70,
+  governorRedPercent: 85,
+  governorBlackPercent: 95,
+  governorFlushRows: 20_000,
+  governorFlushSeconds: 60,
+  governorFlushMaxCalls: 45,
+  governorEnforces: true,
+  governorLongRangeDays: 31,
+  governorZoneRefreshSeconds: 30,
+  governorHoldSeconds: 30,
   portalAiDailyMax: 100,
   portalAiVisitorDailyMax: 10,
 })

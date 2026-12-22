@@ -17,6 +17,7 @@ import type { LucideIcon } from 'lucide-react'
 import { useIsPageActive } from '../shared/pageActivity'
 import { clampPage } from '../shared/PaginationControls'
 import { isBrokenLocalizedString, useApp, useSync } from '../../app/AppContextCore.tsx'
+import { withoutAssistantSettings } from '../../utils/productPlan.ts'
 import {
   beginTrackedRequest,
   invalidateTrackedRequest,
@@ -256,6 +257,7 @@ type UploadAction = {
 }
 type CatalogAppContext = {
   hasPermission: (permission: string) => boolean
+  hasFeature: (key: string) => boolean
   navigateTo: (page: string) => void
   saveSettings: (settings: Record<string, unknown>, options?: unknown) => Promise<unknown> | unknown
   notify: (message: string, type?: string) => void
@@ -1220,7 +1222,8 @@ const DEFAULT_CONFIG = {
 
 /** Main portal page component: editor mode (staff) and public mode (customers). */
 export default function CatalogPage({ publicView = false }: { publicView?: boolean }) {
-  const { hasPermission, navigateTo, saveSettings, notify, theme, toggleTheme, user, t, language: appLanguage } = useApp() as CatalogAppContext
+  const { hasPermission, hasFeature, navigateTo, saveSettings, notify, theme, toggleTheme, user, t, language: appLanguage } = useApp() as CatalogAppContext
+  const assistantAllowed = hasFeature('ai')
   const { syncChannel } = useSync() as CatalogSyncContext
   const editorPageActive = useIsPageActive('catalog')
   const isPageActive = publicView || editorPageActive
@@ -1385,10 +1388,10 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
   // The editor renders if the user can manage ANY portal area; each section +
   // the save below then self-gate on the specific area.
   const canEdit = canEditConfig || canEditPosts || canEditFaq || canEditAbout
-  const previewConfig = useMemo(
-    () => (canEdit ? applyDraft(config, editorDraft) : config),
-    [canEdit, config, editorDraft]
-  )
+  const previewConfig = useMemo(() => {
+    const merged = canEdit ? applyDraft(config, editorDraft) : config
+    return assistantAllowed ? merged : { ...merged, aiEnabled: false }
+  }, [assistantAllowed, canEdit, config, editorDraft])
   useEffect(() => {
     setActiveTab((current) => resolvePortalActiveTab(previewConfig, null, current))
   }, [previewConfig])
@@ -1653,7 +1656,7 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
   ) {
     try {
       // The provider list is behind its own grant (ai_providers); asking without it is a certain 403.
-      if (hasPermission('ai_providers')) {
+      if (hasPermission('ai_providers') && assistantAllowed) {
         const providers = await withLoaderTimeout(
           () => getCatalogApi().getAiProviders(),
           'Portal AI providers',
@@ -2566,7 +2569,7 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
         !editorDraft.customer_portal_show_catalog
         && !editorDraft.customer_portal_show_about
         && !editorDraft.customer_portal_show_faq
-        && !editorDraft.customer_portal_ai_enabled
+        && !(assistantAllowed && editorDraft.customer_portal_ai_enabled)
       ) {
         return refuseSave('portalVisibilityRequired', 'Enable at least one customer section before saving the website.', 'customer_portal_show_catalog')
       }
@@ -2784,10 +2787,10 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
       // one after it loaded; a change to blank is named in clearKeys, since
       // the Worker otherwise keeps a blank for them as stored.
       const privateAiChanges = privateAiSaveChanges(privateAi)
-      const savePayload = Object.fromEntries(
+      const savePayload = withoutAssistantSettings(Object.fromEntries(
         Object.entries({ ...fullSavePayload, ...privateAiChanges.updates }).filter(([key]) => canWriteSettingKey(key, hasPermission))
           .filter(([key]) => isLoadedOrEditedKey(key, staffSettingsRef.current, editedKeysRef.current)),
-      )
+      ), assistantAllowed)
       const clearKeys = privateAiChanges.clearKeys.filter((key) => Object.prototype.hasOwnProperty.call(savePayload, key))
       const result = await saveSettings(savePayload, { baselineSettings, clearKeys }) as LegacyCatalogRecord
       if (result?.conflict) {
@@ -3019,7 +3022,7 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
   const addressFact = businessFacts.find((item) => item.key === 'address')
   // Same builder as the live page, so the editor preview shows the same names, the same chat rows and the same account rows.
   const socialBuilt = buildPortalSocialFromConfig(displayConfig, activeCopyLanguage)
-  const { chat: contactEntries, accounts: accountEntries } = buildPortalContactEntries({
+  const { chat: contactEntries, accounts: accountEntries, channels: contactChannels } = buildPortalContactEntries({
     social: socialBuilt.social,
     contact: socialBuilt.contact,
     phone: businessFacts.find((item) => item.key === 'phone')?.value,
@@ -3515,7 +3518,7 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
         activeTab={activeTab}
         setActiveTab={handlePortalTabChange}
         publicPortalNavRef={publicPortalNavRef as RefObject<HTMLElement>}
-        contactEntries={contactEntries}
+        contactChannels={contactChannels}
         catalogSection={renderCatalogSection()}
         secondaryTabSection={renderSecondaryTabSection()}
         footer={<PortalFooter copy={copy} businessName={displayConfig.businessName} legalName={displayConfig.businessLegalName} registrationNumber={displayConfig.businessRegistrationNumber} address={displayConfig.businessAddress} phone={displayConfig.businessPhone} email={displayConfig.businessEmail} socialLinks={socialLinks} />}

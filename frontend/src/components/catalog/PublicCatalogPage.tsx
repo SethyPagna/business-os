@@ -335,6 +335,50 @@ function getPortalTabs(config: PortalConfig, copy: CopyFunction): PortalTab[] {
   return items.filter(Boolean) as PortalTab[]
 }
 
+// The address carries the section (#about, #products, #faq, #assistant, #my-list, #saved) so a reload, a shared link and Back land on the same section.
+const SECTION_HASH: Record<string, string> = { about: 'about', products: 'products', faq: 'faq', ai: 'assistant' }
+function readSectionHash(): { tab: string; list: PortalListSegment | null } {
+  const raw = typeof window === 'undefined' ? '' : window.location.hash.replace(/^#/, '').toLowerCase()
+  if (raw === 'my-list') return { tab: '', list: 'list' }
+  if (raw === 'saved') return { tab: '', list: 'saved' }
+  return { tab: Object.keys(SECTION_HASH).find((key) => SECTION_HASH[key] === raw) || '', list: null }
+}
+
+const LIST_RESTORE_MAX_MS = 1000
+const LIST_RESTORE_TOLERANCE_PX = 2
+const LIST_RESTORE_TAKEOVER_EVENTS = ['wheel', 'touchstart', 'pointerdown', 'keydown', 'pagehide'] as const
+// Back from the list page puts the visitor where they were. The page may not have its height back by the next frame (a slow phone), and a scroll
+// past the end clamps, so it tries again every frame until the position holds, the visitor scrolls, touches or presses a key, the page is hidden,
+// or about a second has passed. Returns the function that stops it.
+function restoreScrollAfterList(top: number, opener: HTMLElement | null): () => void {
+  const started = performance.now()
+  let frame = 0
+  let focused = false
+  const stop = () => {
+    window.cancelAnimationFrame(frame)
+    for (const name of LIST_RESTORE_TAKEOVER_EVENTS) window.removeEventListener(name, stop, true)
+  }
+  if (top > 0) for (const name of LIST_RESTORE_TAKEOVER_EVENTS) window.addEventListener(name, stop, { capture: true, passive: true })
+  const step = () => {
+    if (focused && performance.now() - started >= LIST_RESTORE_MAX_MS) {
+      stop()
+      return
+    }
+    window.scrollTo(0, top)
+    if (!focused) {
+      focused = true
+      if (opener?.isConnected) opener.focus({ preventScroll: true })
+    }
+    if (top <= 0 || Math.abs((window.scrollY || 0) - top) <= LIST_RESTORE_TOLERANCE_PX || performance.now() - started >= LIST_RESTORE_MAX_MS) {
+      stop()
+      return
+    }
+    frame = window.requestAnimationFrame(step)
+  }
+  frame = window.requestAnimationFrame(step)
+  return stop
+}
+
 function resolvePortalActiveTab(config: PortalConfig, copy: CopyFunction, current = ''): string {
   const tabs = getPortalTabs(config, copy)
   return tabs.some((item) => item.key === current) ? current : (tabs[0]?.key || 'products')
@@ -485,7 +529,10 @@ export default function PublicCatalogPage() {
   // Default landing tab is About (user request): leangbeauty.com opens on the
   // store's About page. resolvePortalActiveTab falls back to the first visible
   // tab if About is turned off in config.
-  const [activeTab, setActiveTab] = useState(() => resolvePortalActiveTab({ ...DEFAULT_PUBLIC_CONFIG, ...paintConfigRef.current } as PortalConfig, (_key, fallback = '') => fallback, 'about'))
+  const initialHashRef = useRef<ReturnType<typeof readSectionHash> | null>(null)
+  if (initialHashRef.current === null) initialHashRef.current = readSectionHash()
+  const pendingHashTabRef = useRef(initialHashRef.current.tab)
+  const [activeTab, setActiveTab] = useState(() => resolvePortalActiveTab({ ...DEFAULT_PUBLIC_CONFIG, ...paintConfigRef.current } as PortalConfig, (_key, fallback = '') => fallback, initialHashRef.current?.tab || 'about'))
   const [search, setSearch] = useState('')
   // G37: the storefront search asked the server on every keystroke; 250 ms
   // of quiet first (the input itself still updates immediately).
@@ -551,23 +598,58 @@ export default function PublicCatalogPage() {
   // Back returns the visitor to where they were (the tab, and how far down the page they had scrolled). Tabs themselves are plain state.
   const [listView, setListView] = useState<PortalListSegment | null>(null)
   const listEntryPushedRef = useRef(false)
+  const listClosingRef = useRef(false)
+  const listCloseTimerRef = useRef(0)
+  const listOpenAfterCloseRef = useRef<PortalListSegment | null>(null)
+  const openListRef = useRef<(segment: PortalListSegment) => void>(() => undefined)
+  // True from the history.back() that closeListView issues until the first popstate after it. The close timer settles the page when that Back
+  // is slow; it then lands on the earlier section's address and the chosen section's address is written back over it. A Back the visitor
+  // presses is a later popstate and is left alone.
+  const ownBackPendingRef = useRef(false)
+  const keepChosenSectionRef = useRef<() => void>(() => undefined)
   const listOpenerRef = useRef<HTMLElement | null>(null)
   const listReturnScrollRef = useRef(0)
+  const listRestoreStopRef = useRef<() => void>(() => undefined)
   const listImages = usePortalListImages()
+  const settleListClose = () => {
+    listClosingRef.current = false
+    window.clearTimeout(listCloseTimerRef.current)
+    const pending = listOpenAfterCloseRef.current
+    listOpenAfterCloseRef.current = null
+    if (pending) window.setTimeout(() => openListRef.current(pending), 0)
+  }
+  const settleListCloseRef = useRef(settleListClose)
+  settleListCloseRef.current = settleListClose
   useEffect(() => {
     const onPopState = () => {
-      if (!listEntryPushedRef.current) return
+      listRestoreStopRef.current()
+      const ownBack = ownBackPendingRef.current
+      ownBackPendingRef.current = false
+      if (!listEntryPushedRef.current) {
+        if (ownBack) keepChosenSectionRef.current()
+        return
+      }
+      followAddressRef.current()
       listEntryPushedRef.current = false
       setListView(null)
+      settleListCloseRef.current()
       const opener = listOpenerRef.current
       const top = listReturnScrollRef.current
-      window.requestAnimationFrame(() => {
-        window.scrollTo(0, top)
-        if (opener?.isConnected) opener.focus({ preventScroll: true })
-      })
+      listRestoreStopRef.current()
+      listRestoreStopRef.current = restoreScrollAfterList(top, opener)
     }
+    // A visitor who leaves before the page's own Back ran and returns through the back-forward cache must not have one later Back swallowed.
+    const clearOwnBack = () => { ownBackPendingRef.current = false }
+    const onPageShow = (event: PageTransitionEvent) => { if (event.persisted) clearOwnBack() }
     window.addEventListener('popstate', onPopState)
-    return () => window.removeEventListener('popstate', onPopState)
+    window.addEventListener('pageshow', onPageShow)
+    window.addEventListener('pagehide', clearOwnBack)
+    return () => {
+      listRestoreStopRef.current()
+      window.removeEventListener('popstate', onPopState)
+      window.removeEventListener('pageshow', onPageShow)
+      window.removeEventListener('pagehide', clearOwnBack)
+    }
   }, [])
   const [bucketCopyState, setBucketCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
   const [scrollButtonsVisible, setScrollButtonsVisible] = useState(false)
@@ -766,7 +848,8 @@ export default function PublicCatalogPage() {
         const nextConfig = normalizeConfigPayload(payload)
         setConfig(nextConfig)
         setRealConfigInHand(true)
-        setActiveTab((tab) => resolvePortalActiveTab(nextConfig, copy, tab))
+        setActiveTab((tab) => resolvePortalActiveTab(nextConfig, copy, pendingHashTabRef.current || tab))
+        pendingHashTabRef.current = ''
       },
       onBootstrap: (payload) => {
         const next = normalizeBootstrapPayload(payload)
@@ -798,7 +881,8 @@ export default function PublicCatalogPage() {
         setCategories(next.categories)
         setBrands(next.brands)
         setBranches(next.branches)
-        setActiveTab((tab) => resolvePortalActiveTab(next.config, copy, tab))
+        setActiveTab((tab) => resolvePortalActiveTab(next.config, copy, pendingHashTabRef.current || tab))
+        pendingHashTabRef.current = ''
         skipNextProductSearchRef.current = bootstrapMatchesViewer
         setLoading(false)
       },
@@ -994,7 +1078,7 @@ export default function PublicCatalogPage() {
   // name (never the platform word when a name is known, never a leading "@"). Chat entries (Phone, Messenger, Telegram, WhatsApp) and account entries
   // (Facebook, Instagram, TikTok, Telegram channel, Website) are two lists; the footer drops what the screen already shows (portalFooterAccounts).
   const socialBuilt = buildPortalSocialFromConfig(displayConfig, pageLanguage)
-  const { chat: contactEntries, accounts: accountEntries } = buildPortalContactEntries({
+  const { chat: contactEntries, accounts: accountEntries, channels: contactChannels } = buildPortalContactEntries({
     social: socialBuilt.social,
     contact: socialBuilt.contact,
     phone: businessFacts.find((item) => item.key === 'phone')?.value,
@@ -1346,7 +1430,12 @@ export default function PublicCatalogPage() {
   }
 
   const openListView = (segment: PortalListSegment) => {
+    if (listClosingRef.current) {
+      listOpenAfterCloseRef.current = segment
+      return
+    }
     if (!listEntryPushedRef.current) {
+      listRestoreStopRef.current()
       listOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
       listReturnScrollRef.current = Math.max(window.scrollY || 0, 0)
       window.history.pushState({ ...(window.history.state || {}), portalListView: true }, '', window.location.href)
@@ -1361,14 +1450,66 @@ export default function PublicCatalogPage() {
       setListView(null)
       return
     }
+    if (listClosingRef.current) return
     if (!restoreScroll) listReturnScrollRef.current = 0
+    listClosingRef.current = true
+    ownBackPendingRef.current = true
     window.history.back()
-    window.setTimeout(() => {
-      if (!listEntryPushedRef.current) return
-      listEntryPushedRef.current = false
-      setListView(null)
+    listCloseTimerRef.current = window.setTimeout(() => {
+      if (listEntryPushedRef.current) {
+        listEntryPushedRef.current = false
+        setListView(null)
+      }
+      settleListCloseRef.current()
     }, 400)
   }
+  openListRef.current = openListView
+
+  useEffect(() => {
+    const initialList = initialHashRef.current?.list
+    if (initialList) openListView(initialList)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  useEffect(() => {
+    const hash = listView === 'list' ? 'my-list' : listView === 'saved' ? 'saved' : (SECTION_HASH[activeTab] || '')
+    if (!hash || window.location.hash === `#${hash}`) return
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}#${hash}`)
+  }, [activeTab, listView])
+
+  // A link to another section followed or pasted while the page is open (the address changed, the page did not reload). Our own replaceState
+  // never fires this, and Back out of the list page is ignored while closeListView is still settling. A hash that names no section (the skip
+  // link's, any other fragment) is ignored: the visitor stays where they are.
+  const followAddressRef = useRef<() => void>(() => undefined)
+  followAddressRef.current = () => {
+    if (listClosingRef.current) return
+    const target = readSectionHash()
+    if (!target.tab && !target.list) return
+    if (target.list) {
+      if (listView !== target.list) openListView(target.list)
+      return
+    }
+    const nextTab = resolvePortalActiveTab(displayConfig, copy, target.tab)
+    if (listView) {
+      listEntryPushedRef.current = false
+      setListView(null)
+    }
+    if (nextTab !== activeTab) {
+      setActiveTab(nextTab)
+      listRestoreStopRef.current()
+      window.scrollTo(0, 0)
+    }
+    const wanted = SECTION_HASH[nextTab]
+    if (wanted && window.location.hash !== `#${wanted}`) window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}#${wanted}`)
+  }
+  keepChosenSectionRef.current = () => {
+    const wanted = SECTION_HASH[activeTab]
+    if (wanted && window.location.hash !== `#${wanted}`) window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}#${wanted}`)
+  }
+  useEffect(() => {
+    const onHashChange = () => followAddressRef.current()
+    window.addEventListener('hashchange', onHashChange)
+    return () => window.removeEventListener('hashchange', onHashChange)
+  }, [])
 
   const listPage = listView ? (
     <PortalListPage
@@ -1525,10 +1666,9 @@ export default function PublicCatalogPage() {
       onOpenList={() => openListView('list')}
       listCount={bucket.count}
       listPage={listPage}
+      listSegment={listView}
       accountSignedIn={!!portalAccount.account}
-      accountName={portalAccount.account?.name}
-      dockHidden={accountOpen || !!portalAccount.consentRenewal}
-      contactEntries={contactEntries}
+      contactChannels={contactChannels}
       publicPortalNavRef={publicPortalNavRef as RefObject<HTMLElement>}
       catalogSection={!loadFailed && activeTab === 'products' ? catalogSection : null}
       secondaryTabSection={loadFailed ? loadFailedPanel : secondaryTabSection}

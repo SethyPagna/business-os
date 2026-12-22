@@ -393,8 +393,8 @@ test.describe('P2 first paint: no default look, no saved copy, bounded failure',
 
   test('P2-3c the header has no social row to wait for, so the section tabs do not move when the shop arrives', async ({ page }) => {
     // CATCHES: a header that grows when the config lands (the old 56 px social row pushed the tabs and the card under it down by that much:
-    // 0.0486 of the 0.05 budget on its own). The contact channels now sit behind the bottom-right dock (below 1888 px its one round menu
-    // button), so the header has no row to hold a place for; a row or a placeholder coming back, or a header that changes height on a phone, fails here.
+    // 0.0486 of the 0.05 budget on its own). The contact channels now sit behind the Contact button in the header's own top row (the
+    // bottom-right dock is gone), so the header has no second row to hold a place for; a row or a placeholder coming back, or a header that changes height on a phone, fails here.
     let release: () => void = () => {}
     const gate = new Promise<void>((resolve) => { release = resolve })
     await routeStorefrontConfig(page, { patch: REAL_SHOP, gate })
@@ -406,7 +406,8 @@ test.describe('P2 first paint: no default look, no saved copy, bounded failure',
     const pending = await tabsTop()
     release()
     await expect(page.getByRole('heading', { level: 2, name: REAL_SHOP.businessName })).toBeVisible({ timeout: 20_000 })
-    await expect(page.locator('[data-portal-dock-button="menu"]'), 'the dock\'s one round button is there below 1888 px (the Contact panel is behind it)').toBeVisible()
+    await expect(page.locator('header.portal-header-shell [data-portal-header-button="contact"]'), 'the header Contact button arrives with the config (the Contact panel is behind it)').toBeVisible()
+    await expect(page.locator('[data-portal-dock], [data-portal-dock-button]'), 'no floating dock arrives with the config').toHaveCount(0)
     await expect(page.locator('[data-portal-social-skeleton], [data-portal-social-row]')).toHaveCount(0)
     const landed = await tabsTop()
     // The header holds only the shop name, so no icon row arrives with the config at any width. From the sm width the name line may still

@@ -3,8 +3,8 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { bootWorld, runShape, lastStatements, explain } = require('./world.cjs')
-const { getShapes } = require('./shapes.cjs')
-const { writeShapes, measureWrite } = require('./writes.cjs')
+const { getShapes, worldGroups } = require('./shapes.cjs')
+const { writeShapes, measureWrite, waitingCount } = require('./writes.cjs')
 
 const { BUDGETS_FILE, FREE_CALL_LIMIT, loadBudgets, today, roundUp, callsLimit, passOf, liveProblems } = require('./budgets.cjs')
 
@@ -27,6 +27,15 @@ async function ensureCheckId(world) {
   const r = await world.send('POST', '/api/inventory-checks/sessions', { branchId: 1, title: 'Budget count', productIds: ids, scope: {}, requestId: 'budget-check-1' })
   world.state = { ...world.state, checkId: r.json?.item?.id || 'none' }
   return world.state.checkId
+}
+
+// A count a counter submitted that waits for approval (the shapes that read what an approver reads: its detail, its units, the list's waiting filter).
+async function ensureWaitingId(world) {
+  if (world.state?.waitingId) return world.state.waitingId
+  let made
+  try { made = await waitingCount(world, { offset: 1350, counting: true, fixStock: false }) } finally { await world.restoreSwitches() }
+  world.state = { ...world.state, waitingId: made.id }
+  return made.id
 }
 
 async function ensureStockKey(world) {
@@ -62,15 +71,33 @@ async function ensureLedgerCursor(world) {
 }
 
 // The ids the GET shapes name exist before anything is measured, so the order of shapes never changes the data.
-async function prepareWorld(world) {
+async function prepareWorld(world, { salesDays = false } = {}) {
   await ensureCheckId(world)
   await ensureStockKey(world)
+  if (salesDays) await fillSalesDays(world)
+}
+
+// Opt-in: only a shape marked `salesDays: true` is measured in a world where this ran, and such a shape never shares a world with another (worldGroups), so no other shape's
+// rows, statements or plans can move. The real recompute (world.cjs /__budget/sales-daily-fill) stores every past day, with the switch sales_daily on for the step alone.
+async function fillSalesDays(world) {
+  await world.addSwitches(['sales_daily'])
+  await world.restart()
+  const r = await world.send('POST', '/__budget/sales-daily-fill', undefined, { deadlineMs: 900000 })
+  await world.restoreSwitches()
+  await world.restart()
+  if (r.status !== 200 || r.json?.result?.more || r.json?.result?.skipped) throw new Error('sales days fill: ' + r.status + ' ' + String(r.text).slice(0, 300))
+  const [dirty] = await world.all("SELECT COUNT(*) AS n FROM sales_daily_totals WHERE business_date <> '' AND state <> 0 AND business_date < ?", world.ctx.today)
+  if (dirty.n) throw new Error(`sales days fill: ${dirty.n} past days are still dirty after ${r.json.rounds} rounds`)
+  const [stored] = await world.all('SELECT COUNT(*) AS n FROM sales_day_money')
+  if (!stored.n) throw new Error('sales days fill: no stored day rows')
+  world.salesDaysRounds = r.json.rounds
 }
 
 // Placeholders are resolved before the isolate restarts, so the measured request is the first on a fresh isolate.
 async function resolveUrl(world, url) {
   let out = url
   if (out.includes('{{checkId}}')) out = out.replaceAll('{{checkId}}', await ensureCheckId(world))
+  if (out.includes('{{waitingId}}')) out = out.replaceAll('{{waitingId}}', await ensureWaitingId(world))
   if (out.includes('{{stockKey}}')) out = out.replaceAll('{{stockKey}}', encodeURIComponent(await ensureStockKey(world)))
   if (out.includes('{{feeCursor}}')) out = out.replaceAll('{{feeCursor}}', await ensureFeeCursor(world))
   if (out.includes('{{ledgerCursor}}')) out = out.replaceAll('{{ledgerCursor}}', await ensureLedgerCursor(world))
@@ -84,13 +111,28 @@ const clearSwitches = (world) => world.restoreSwitches()
 const withSwitches = (names, url, without = []) => ({ prepare: (world) => world.addSwitches(names, { without }), run: async (world, send) => { try { return await send('GET', url) } finally { await clearSwitches(world) } } })
 
 async function measureGet(world, shape, { cold = true, statements = false, fingerprints = false } = {}) {
+  if (shape.needsWaiting && !world.state?.waitingId) {
+    // The fixture signs a counter in and swaps the stored switches around its own requests: a fresh isolate and the admin session again, so the measured request meets the pass's switches.
+    await ensureWaitingId(world)
+    await world.restart(); await world.login()
+  }
   const url = await resolveUrl(world, shape.url)
   const probe = { method: 'GET', url, anon: shape.anon, ...(shape.switches || shape.without ? withSwitches(shape.switches || [], url, shape.without || []) : {}) }
   const out = { url }
-  if (cold) out.cold = await runShape(world, probe, { cold: true })
-  out.warm = await runShape(world, probe, { cold: false, fingerprints })
-  if (statements) out.statements = await lastStatements(world)
+  if (shape.dirtyDays) await dirtyPastDays(world, shape.dirtyDays)
+  try {
+    if (cold) out.cold = await runShape(world, probe, { cold: true })
+    out.warm = await runShape(world, probe, { cold: false, fingerprints })
+    if (statements) out.statements = await lastStatements(world)
+  } finally { if (shape.dirtyDays) await fillSalesDays(world) }
   return out
+}
+
+// The n latest past days with a stored row go dirty (as an edit of one of their sales does); the real recompute stores them again afterwards.
+async function dirtyPastDays(world, n) {
+  const days = (await world.all("SELECT business_date AS d FROM sales_daily_totals WHERE business_date <> '' AND business_date < ? ORDER BY business_date DESC LIMIT ?", world.ctx.today, n)).map((r) => r.d)
+  if (days.length !== n) throw new Error(`sales days: ${days.length} stored past days, ${n} wanted`)
+  await world.db.prepare(`UPDATE sales_daily_totals SET state = 1 WHERE business_date IN (${days.map(() => '?').join(',')})`).bind(...days).run()
 }
 
 const codeOf = (r) => r.code || (r.status >= 400 ? 'http_' + r.status : undefined)
@@ -144,18 +186,27 @@ function switchFence() {
 }
 
 // `analyzeDb: false` runs the warm-only (analyze) measurement without the ANALYZE statistics: the switch memo test needs the shapes to be fast. `observe(shape, measurement)` sees every measured shape.
-async function runGetPass({ partIndex, analyze = false, analyzeDb = analyze, label, observe }) {
+async function runGetPass(opts) {
   const budgets = loadBudgets()
   const byId = new Map(budgets.shapes.map((e) => [e.id, e]))
-  const world = await bootWorld({ tier: passOf(budgets, 'free').tier, switches: getSwitches(budgets) })
   const reds = []
+  let n = 0
+  for (const salesDays of worldGroups((s) => (opts.partIndex === undefined || part(s.id) === opts.partIndex) && only(s.id))) n += await runGetGroup(opts, budgets, byId, reds, salesDays)
+  console.log(`${opts.label}: ${n} shapes measured, ${reds.length} over budget`)
+  for (const line of reds) console.error('RED ' + line)
+  if (reds.length) process.exitCode = 1
+  return reds
+}
+
+async function runGetGroup({ partIndex, analyze = false, analyzeDb = analyze, observe }, budgets, byId, reds, salesDays) {
+  const world = await bootWorld({ tier: passOf(budgets, 'free').tier, switches: getSwitches(budgets) })
   const fence = switchFence()
   let n = 0
   try {
-    await prepareWorld(world)
+    await prepareWorld(world, { salesDays })
     if (analyzeDb) await world.analyze()
     if (analyze) { await world.restart(); await world.login() }
-    const shapes = getShapes(world.ctx).filter((s) => (partIndex === undefined || part(s.id) === partIndex) && only(s.id))
+    const shapes = getShapes(world.ctx).filter((s) => (partIndex === undefined || part(s.id) === partIndex) && only(s.id) && Boolean(s.salesDays) === salesDays)
     for (const shape of shapes) {
       const entry = byId.get(shape.id)
       if (!entry) { reds.push(`${shape.id}: no budget in budgets.json`); continue }
@@ -172,10 +223,7 @@ async function runGetPass({ partIndex, analyze = false, analyzeDb = analyze, lab
       if (problems.length) reds.push(`${shape.id} (${entry.route}): ${problems.join('; ')}`)
     }
   } finally { await world.dispose() }
-  console.log(`${label}: ${n} shapes measured, ${reds.length} over budget`)
-  for (const line of reds) console.error('RED ' + line)
-  if (reds.length) process.exitCode = 1
-  return reds
+  return n
 }
 
 // The live pass: every GET shape once, cold, in the state production runs in (budgets.json passes.live: tier, stored switches). It enforces the calls of one request
@@ -190,7 +238,8 @@ async function runLivePass({ partIndex, label, observe }) {
   let n = 0
   try {
     await prepareWorld(world)
-    const shapes = getShapes(world.ctx).filter((s) => (partIndex === undefined || part(s.id) === partIndex) && only(s.id))
+    // The stored-sales-day shapes need their own filled world and carry their calls in the Free pass (cold calls, with today + 2 live days); this pass keeps the plain world.
+    const shapes = getShapes(world.ctx).filter((s) => (partIndex === undefined || part(s.id) === partIndex) && only(s.id) && !s.salesDays)
     for (const shape of shapes) {
       const entry = byId.get(shape.id)
       if (!entry) { reds.push(`${shape.id}: no budget in budgets.json`); continue }

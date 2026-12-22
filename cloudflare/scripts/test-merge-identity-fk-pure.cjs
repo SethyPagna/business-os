@@ -197,7 +197,11 @@ const EXCLUDED = new Map([
   ['catalog_cost_repair_0195_backup.product_id', 'provenance: backup of migration 0195 (cost before/after per product; its recovery key)'],
   ['sale_cost_repair_0200.product_id', 'provenance: backup of held migration 0200 (sale line cost before/after; recovery keys on sale_item_id)'],
   ['stock_crossing_alerts.product_id', 'provenance: alert log of which product crossed a threshold; its claim keys embed the id'],
+  ['sales_day_product.product_id', 'DERIVED stored sales day (0333): the fold re-points sale_items, the 0308 triggers dirty every touched day, and a dirty day is rewritten by the cron under the keeper id before any read (pinned by the real-fold check below)'],
   ['product_cost_mirror_0269.product_id', 'provenance: repair ledger of migration 0269 (purchase_price twin before/after per product)'],
+  ['catalog_card_families.family_key', 'DERIVED public catalogue ranking store (0334): the key names a product group (name key, or id: + product id for a blank name); product writers do not mark the store yet, so after a fold the keys are rewritten only by a recompute or a refill from products; nothing reads the store as a link'],
+  ['catalog_card_segments.family_key', 'DERIVED public catalogue ranking store (0334): same rule as catalog_card_families.family_key'],
+  ['catalog_card_dirty.family_key', 'DERIVED mark of a family to recompute (0334): consumed by the recompute, which derives the family from products under its current key'],
   // The ask said the merge moves EVERY linked record, stock_session_members
   // included. It is excluded instead because the column is the replay DRIVER
   // and not a link: reparenting it would compare the keeper's rows against a
@@ -257,6 +261,9 @@ async function fkSweep() {
         if (jsonIdList) found.set(`${name}.${jsonIdList[1]}`, file)
         const parentLink = line.match(/^\s*(parent_id)\s+INTEGER/i)
         if (parentLink && name === 'products') found.set(`${name}.${parentLink[1]}`, file)
+        // 0334: a family key is the name key of a product group, or 'id:' || product id for a row with no name, so it names products.
+        const familyKey = line.match(/^\s*(family_key)\s+TEXT/i)
+        if (familyKey) found.set(`${name}.${familyKey[1]}`, file)
       }
     }
   }
@@ -335,10 +342,15 @@ async function main() {
 
   await check('each exclusion is documented at the list itself, not only in this test', () => {
     const listStart = appliersSrc.indexOf('export const MERGE_REPARENT_TABLES')
-    const doc = appliersSrc.slice(Math.max(0, listStart - 4000), listStart)
+    const above = appliersSrc.slice(0, listStart).split(/\r?\n/)
+    if (above[above.length - 1] === '') above.pop()
+    let first = above.length
+    while (first > 0 && above[first - 1].startsWith('//')) first -= 1
+    const doc = above.slice(first)
+    assert.ok(doc.length > 40, `the comment block above the list is found whole (${doc.length} lines)`)
     for (const key of EXCLUDED.keys()) {
       const table = key.split('.')[0]
-      assert.ok(doc.includes(table), `${table} is excluded from the reparent walk with no reason recorded at the list`)
+      assert.ok(doc.some((line) => new RegExp(`^//\\s{3}(?=\\S).*\\b${table}\\b`).test(line)), `${table} is excluded from the reparent walk with no entry line recorded at the list`)
     }
   })
 
@@ -350,6 +362,58 @@ async function main() {
       assert.ok(reparented.has(`${table}.product_id`), `${table} must be relinked onto the survivor`)
     }
     assert.ok(reparented.has('promotions.link_product_id'))
+  })
+
+  // sales_day_product.product_id is excluded as DERIVED. That is only true if the merge dirties every day it touches, so the REAL fold and the REAL undo run here against
+  // stored days and the REAL kernel (scripts/test-sales-daily-live-reads-pure.cjs holds the same rule for the other writers).
+  await check('DISCRIMINATING: the real fold and its undo dirty exactly the stored days whose lines they move, and no clean day changes', async () => {
+    const { createLoader } = require('./harness/sales-daily-load.cjs')
+    const kernel = createLoader(new Map([[path.normalize(path.join(SRC, 'lib/db.ts')), { getDb: (e) => e.DB }]])).src('lib/salesDailyKernel.ts').getSalesDailyKernel()
+    const DAYS = ['2026-11-08', '2026-11-09', '2026-11-10']
+    const world = (dropMarkTriggers) => {
+      const live = seed()
+      const statementOf = (sql) => {
+        const stmt = live.prepare(sql)
+        return { get: async (p) => stmt.get(p), all: async (p) => stmt.all(p) || [], run: async (p) => { const r = stmt.run(p); return { changes: r.meta?.changes ?? 0, lastInsertRowid: Number(r.meta?.last_row_id ?? 0) } } }
+      }
+      const env = { DB: { prepare: statementOf, batch: (items) => live.batch(items) }, Business_OS_Analytics: { writeDataPoint() {} } }
+      const newSale = (day, productIds) => {
+        const sale = live.prepare('INSERT INTO sales (receipt_number, client_request_id, loyalty_accrual, branch_id, branch_name, subtotal_usd, total_usd, amount_paid_usd, created_at) VALUES (?, ?, 0, 1, ?, 10, 10, 10, ?)')
+          .run([`R-${day}`, `req-${day}`, 'shop', `${day}T03:00:00.000Z`]).meta.last_row_id
+        for (const productId of productIds) live.prepare('INSERT INTO sale_items (sale_id, product_id, product_name, quantity, total_usd, cost_price_usd) VALUES (?, ?, ?, 1, 5, 2)').run([sale, productId, 'Zero Twin'])
+      }
+      newSale(DAYS[0], [DUP]); newSale(DAYS[1], [KEEPER]); newSale(DAYS[2], [DUP, KEEPER])
+      if (dropMarkTriggers) for (const name of ['sales_daily_mark_revision_insert', 'sales_daily_mark_revision_update']) live.db.exec(`DROP TRIGGER ${name}`)
+      const payloads = async () => { const computed = await kernel.computeDays(env, DAYS); return DAYS.map((day) => JSON.stringify(computed.get(day).payload)) }
+      const dirty = () => DAYS.filter((day) => live.db.prepare('SELECT state FROM sales_daily_totals WHERE business_date = ?').get(day).state !== 0)
+      const clean = () => live.db.exec('UPDATE sales_daily_totals SET state = 0')
+      return { live, payloads, dirty, clean }
+    }
+    const merge = (live) => {
+      const { mod, adapter, undoAppliers } = loadProductsRoute(live)
+      return { fold: () => mod.foldDuplicateProductInto({}, adapter, { id: 1, name: 'tester' }, { id: KEEPER, name: 'Zero Twin' }, { id: DUP, name: 'Zero Twin', image_path: null }, new Map([[1, 'shop'], [2, 'warehouse']]), 'fk test merge'), undoAppliers }
+    }
+    const w = world(false)
+    const before = await w.payloads()
+    w.clean()
+    const { fold, undoAppliers } = merge(w.live)
+    const { reversal } = await fold()
+    const merged = await w.payloads()
+    const marked = (days) => days.every((day) => w.dirty().includes(day))
+    assert.ok(marked([DAYS[0], DAYS[2]]), 'the fold dirties every day of a line it moved (the day of the keeper-only sale may be marked too: the fold rewrites the keeper lines name snapshot)')
+    assert.notEqual(merged[0], before[0], 'control: the merge really changes the stored facts of a touched day')
+    assert.equal(merged[1], before[1], 'a day the merge did not touch is byte-identical')
+    w.clean()
+    const { snapshotId } = await undoAppliers.recordMergeUndoSnapshot({}, { id: 1, name: 'tester' }, reversal)
+    await undoAppliers.resolveUndoApplier({ applier: 'product.merge', snapshot_id: snapshotId }).run({ applier: 'product.merge', snapshot_id: snapshotId }, { env: {}, user: { id: 1, name: 'tester' }, direction: 'undo' })
+    assert.ok(marked([DAYS[0], DAYS[2]]), 'the undo dirties the same days')
+    assert.deepEqual(await w.payloads(), before, 'after the undo every day recomputes to its original bytes')
+    const mutant = world(true)
+    const mutantBefore = await mutant.payloads()
+    mutant.clean()
+    await merge(mutant.live).fold()
+    const mutantAfter = await mutant.payloads()
+    assert.ok(DAYS.some((day, index) => mutantAfter[index] !== mutantBefore[index] && !mutant.dirty().includes(day)), 'MUTANT: with the revision mark triggers dropped a changed day stays clean, so the assertions above would fail')
   })
 
   // ---- 1b. The two links that are NOT integer product FKs -----------------

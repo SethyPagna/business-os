@@ -34,6 +34,7 @@ const portal = load('routes/portal.ts', {
   '../lib/anonymousCustomer': anonymousCustomer,
   '../lib/safeLinkUrl': load('lib/safeLinkUrl.ts'),
   '../lib/portalText': load('lib/portalText.ts'),
+  '../lib/productPlan': { planHasFeature: () => true },
 })
 const permissionsModule = load('lib/permissions.ts')
 // Since 6.0.888 points are computed only while the programme is on; the cases below that read balances switch it on.

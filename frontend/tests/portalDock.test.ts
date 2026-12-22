@@ -162,23 +162,22 @@ check('hidden: the dock draws nothing while a sheet is open', () => {
   assert.notEqual(renderDock('en', { hidden: false }), '')
 })
 
-check('the surface mounts the dock for the live page only, and hides it behind every sheet', () => {
+check('the surface no longer floats a dock: Contact, Saved, Account, Language and Theme are the header controls (owner, 4 Dec 2026)', () => {
   const surface = read('components/catalog/CatalogPreviewSurface.tsx')
-  assert.match(surface, /<PortalDock\s+placement=\{publicView \? 'viewport' : 'frame'\}/, 'the live page gets the fixed dock; the Website Editor preview gets the frame dock')
-  assert.match(surface, /hidden=\{dockHidden \|\| Boolean\(productGalleryView\.open \|\| portalImageView\.open \|\| productDetailView\?\.open\)\}/)
-  const page = read('components/catalog/PublicCatalogPage.tsx')
-  assert.match(page, /dockHidden=\{accountOpen \|\| !!portalAccount\.consentRenewal\}/)
+  assert.doesNotMatch(surface, /<PortalDock\b/, 'no floating dock on the live page or in the preview')
+  assert.match(surface, /<PortalHeaderControls\s+copy=\{copy\}/)
   const dock = read('components/catalog/PortalDock.tsx')
   assert.match(dock, /fixed bottom-\[calc\(1rem\+env\(safe-area-inset-bottom\)\)\] right-\[calc\(1rem\+env\(safe-area-inset-right\)\)\] z-\[55\]/, 'bottom-right, above the home bar, under the sheets (z-60) and the lightbox (z-90)')
   assert.match(read('components/catalog/PortalSheet.tsx'), /fixed inset-0 z-\[60\]/, 'control: the sheets really are at z-60')
 })
 
-check('the header holds none of the six controls and nothing at the top is sticky or fixed', () => {
+check('the header row carries the controls through one component and nothing at the top is sticky or fixed', () => {
   const surface = read('components/catalog/CatalogPreviewSurface.tsx')
   const header = surface.slice(surface.indexOf('<header className="portal-header-shell'), surface.indexOf('<nav'))
   const dockSource = read('components/catalog/PortalDock.tsx')
+  assert.match(header, /<PortalHeaderControls\b/, 'the controls sit in the header row')
   for (const icon of ['Heart', 'ClipboardList', 'User', 'Globe', 'Moon', 'MessageCircle']) {
-    assert.doesNotMatch(header, new RegExp('<' + icon + '\\b'), icon + ' left the header')
+    assert.doesNotMatch(header, new RegExp('<' + icon + '\\b'), icon + ' is drawn by the component, not inline')
   }
   // control: the same icons are found in the dock file (Heart, User, Globe, Moon, MessageCircle); the old list clipboard became the shop bag
   for (const icon of ['Heart', 'User', 'Globe', 'Moon', 'MessageCircle', 'ShoppingBag']) assert.match(dockSource, new RegExp('\\b' + icon + '\\b'), icon + ' is in the dock')
@@ -217,7 +216,7 @@ check('every dock menu hands focus back to its opener on close (Esc included, fr
   const dock = read('components/catalog/PortalDock.tsx')
   const contact = read('components/catalog/PortalContactMenu.tsx')
   // LazyPortalMenu swaps the trigger node when it closes, so PortalMenu's own focus() lands on a removed button: the wrapper refocuses the live one.
-  assert.equal((dock.match(/<FocusReturnMenu/g) || []).length, 2, 'the phone menu and the wide Language menu')
+  assert.equal((dock.match(/<FocusReturnMenu/g) || []).length, 5, 'the phone menu, the wide Language menu, and the header Contact, Language and More menus')
   assert.doesNotMatch(dock, /<LazyPortalMenu/, 'control: a bare LazyPortalMenu in the dock would lose focus on close')
   const refocuses = (source: string) => ['export function FocusReturnMenu', 'window.requestAnimationFrame(() => window.requestAnimationFrame', 'resolveContactFocusTarget<HTMLElement>', 'target?.focus'].every((part) => source.includes(part))
   assert.ok(refocuses(contact), 'the wrapper refocuses the live trigger after the trigger swap')

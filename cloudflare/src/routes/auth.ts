@@ -6,11 +6,13 @@ import { createSession, currentSessionReissueSource, lengthensSession, reissueSe
 import type { SessionUser } from '../lib/auth'
 import { issuePasswordResetLink, consumePasswordResetLink, normalizeEmail, isEmailConfigured } from '../lib/verification'
 import { audit } from '../lib/audit'
+import { storedOrganizationStillOwns } from '../lib/offlineSaleOwnership'
 import { encryptSecret, decryptSecret, MissingEncryptionKeyError } from '../lib/secretCrypto'
 import { generateTotpSecret, verifyTotpStep } from '../lib/totp'
 import { isOtpStepReplayed, markOtpStepUsed } from '../lib/otpReplay'
 import { isAdminControlUser } from '../lib/permissions'
 import { resolvePlanTier } from '../lib/planTier'
+import { productPlanSummary } from '../lib/productPlan'
 import { checkRateLimit, clientNetworkKey, getClientIp, peekRateLimit, recordRateLimitEvent, releaseRateLimitSlot } from '../lib/rateLimit'
 import { newPasswordProblem, newPasswordProblemError, passwordKnownLeaked, setPasswordMustChange, KNOWN_LEAKED_PASSWORD_CODE, KNOWN_LEAKED_PASSWORD_ERROR } from '../lib/passwordPolicy'
 import { CURRENT_PASSWORD_RATE_LIMITED_ERROR, verifyCurrentPassword } from '../lib/currentPasswordGuard'
@@ -568,7 +570,7 @@ app.post('/logout', async (c) => {
       c.header('Clear-Site-Data', CLEAR_HTTP_CACHE)
       return c.json({ error: 'Not authenticated', code: 'invalid_session' }, 401)
     }
-    if (user.id !== expectedActor || (user.organization_id ?? null) !== expectedOrg) {
+    if (user.id !== expectedActor || !storedOrganizationStillOwns(expectedOrg, user.organization_id ?? null)) {
       return c.json({ error: 'The signed-in account changed. This sign-out did not change it.', code: 'signout_actor_changed' }, 409)
     }
   }
@@ -638,6 +640,7 @@ app.get('/bootstrap', async (c) => {
         // without a second round trip. See lib/planTier.ts.
         plan: resolvePlanTier(c.env),
       },
+      plan: productPlanSummary(c.env),
     },
   })
 })

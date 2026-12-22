@@ -1,0 +1,232 @@
+{
+  "intro": {
+    "en": "What the system does to protect a shop's information. No outside audit is claimed.",
+    "km": "អ្វីដែលប្រព័ន្ធធ្វើដើម្បីការពារព័ត៌មានរបស់ហាង។ មិនអះអាងថាមានសវនកម្មពីខាងក្រៅទេ។"
+  },
+  "groups": [
+    {
+      "title": { "en": "Signing in", "km": "ការចូលគណនី" },
+      "claims": [
+        {
+          "claim": { "en": "Passwords are stored only as one-way codes, never as readable text.", "km": "ពាក្យសម្ងាត់ត្រូវរក្សាទុកជាកូដមួយទិសដៅតែប៉ុណ្ណោះ មិនមែនជាអក្សរដែលអានបានទេ។" },
+          "how": { "en": "A standard one-way method (PBKDF2) is used. A copied code can only be guessed at, so long passwords matter.", "km": "ប្រើវិធីមួយទិសដៅស្តង់ដារ (PBKDF2)។ កូដដែលចម្លងបាន អាចត្រឹមតែសាកទាយ ដូច្នេះពាក្យសម្ងាត់វែងសំខាន់។" }
+        },
+        {
+          "claim": { "en": "A shop's server can mix an optional secret key into password codes.", "km": "ម៉ាស៊ីនមេរបស់ហាងអាចលាយកូនសោសម្ងាត់ជម្រើសមួយ ចូលក្នុងកូដពាក្យសម្ងាត់។" },
+          "how": { "en": "The key is an optional server setting kept outside the database and backups. Without it, passwords are still one-way codes.", "km": "កូនសោជាការកំណត់ម៉ាស៊ីនមេជម្រើស រក្សាទុកក្រៅមូលដ្ឋានទិន្នន័យ និងការបម្រុងទុក។ បើគ្មានវា ពាក្យសម្ងាត់នៅតែជាកូដមួយទិសដៅ។" }
+        },
+        {
+          "claim": { "en": "New passwords must be long enough, with no space at either end.", "km": "ពាក្យសម្ងាត់ថ្មីត្រូវវែងគ្រប់គ្រាន់ ហើយមិនមានដកឃ្លានៅចុងណាមួយទេ។" },
+          "how": { "en": "Checked on the server when an account is made, or a password is changed or reset. Older passwords work until changed.", "km": "ម៉ាស៊ីនមេពិនិត្យពេលបង្កើតគណនី ប្តូរ ឬកំណត់ឡើងវិញ។ ពាក្យសម្ងាត់ចាស់ប្រើបាន រហូតដល់ប្តូរ។" }
+        },
+        {
+          "claim": { "en": "Sign-in uses a random cookie code; the server stores only a one-way version.", "km": "ការចូលគណនីប្រើកូដចៃដន្យក្នុង cookie ហើយម៉ាស៊ីនមេរក្សាទុកតែកំណែមួយទិសដៅ។" },
+          "how": { "en": "Someone who read the database could not sign in with the stored codes. Scripts on the page cannot read the cookie.", "km": "អ្នកដែលអានមូលដ្ឋានទិន្នន័យបាន ក៏មិនអាចប្រើកូដដែលរក្សាទុកដើម្បីចូលគណនីបានដែរ។ ស្គ្រីបលើទំព័រមិនអាចអាន cookie នេះបានទេ។" }
+        },
+        {
+          "claim": { "en": "Repeated wrong passwords make sign-in wait, longer each time, up to a limit.", "km": "ពាក្យសម្ងាត់ខុសច្រើនដង ធ្វើឱ្យការចូលគណនីត្រូវរង់ចាំ កាន់តែយូរម្តងៗ រហូតដល់ដែនកំណត់។" },
+          "how": { "en": "The wait is counted per network, so a few wrong guesses from another network do not make staff wait. Each account has a shared limit, which heavy guessing can reach.", "km": "ការរង់ចាំរាប់តាមបណ្តាញនីមួយៗ ដូច្នេះការទាយខុសបន្តិចបន្តួចពីបណ្តាញផ្សេង មិនធ្វើឱ្យបុគ្គលិកត្រូវរង់ចាំទេ។ គណនីនីមួយៗក៏មានដែនកំណត់រួមមួយដែរ ដែលការទាយច្រើនពេកអាចដល់។" }
+        },
+        {
+          "claim": { "en": "Sign-in requests sent from other websites are refused.", "km": "សំណើចូលគណនីដែលផ្ញើពីគេហទំព័រផ្សេង ត្រូវបានបដិសេធ។" },
+          "how": { "en": "The server accepts sign-in and password-reset requests only when they come from its own pages in the expected format.", "km": "ម៉ាស៊ីនមេទទួលសំណើចូលគណនី និងសំណើកំណត់ពាក្យសម្ងាត់ឡើងវិញ តែពេលវាមកពីទំព័ររបស់ខ្លួន ក្នុងទម្រង់ដែលត្រឹមត្រូវប៉ុណ្ណោះ។" }
+        },
+        {
+          "claim": { "en": "With two-step sign-in on, a password alone is not enough.", "km": "នៅពេលបើកការចូលពីរជំហាន ពាក្យសម្ងាត់តែម្យ៉ាងមិនគ្រប់គ្រាន់ទេ។" },
+          "how": { "en": "After a correct password the server asks for a standard time-based code. It is optional: each person turns it on.", "km": "បន្ទាប់ពីពាក្យសម្ងាត់ត្រឹមត្រូវ ម៉ាស៊ីនមេសុំកូដតាមពេលវេលាស្តង់ដារ។ វាមិនបង្ខំទេ៖ ម្នាក់ៗត្រូវបើកដោយខ្លួនឯង។" }
+        },
+        {
+          "claim": { "en": "The authenticator secret is stored encrypted, and a used code cannot be reused.", "km": "សោសម្ងាត់កម្មវិធីផ្ទៀងផ្ទាត់ត្រូវរក្សាទុកអ៊ិនគ្រីប ហើយកូដដែលបានប្រើរួច មិនអាចប្រើម្តងទៀតបានទេ។" },
+          "how": { "en": "The encryption key is a server setting; without it, two-step sign-in setup is refused. Older set-ups stay unencrypted until redone.", "km": "កូនសោអ៊ិនគ្រីបជាការកំណត់ម៉ាស៊ីនមេ។ បើគ្មានវា ការរៀបចំការចូលពីរជំហានត្រូវបានបដិសេធ។ ការរៀបចំចាស់នៅមិនទាន់អ៊ិនគ្រីប រហូតដល់រៀបចំម្តងទៀត។" }
+        },
+        {
+          "claim": { "en": "Password changes, resets and switching an account off end its other sign-ins.", "km": "ការប្តូរ ឬកំណត់ពាក្យសម្ងាត់ឡើងវិញ និងការបិទគណនី បញ្ចប់ការចូលគណនីផ្សេងទៀតរបស់គណនីនោះ។" },
+          "how": { "en": "Sign-ins are kept on the server and marked as ended, so an old cookie stops working at once.", "km": "ការចូលគណនីត្រូវរក្សាទុកនៅម៉ាស៊ីនមេ ហើយត្រូវសម្គាល់ថាបានបញ្ចប់ ដូច្នេះ cookie ចាស់ឈប់ដំណើរការភ្លាមៗ។" }
+        }
+      ]
+    },
+    {
+      "title": { "en": "Devices", "km": "ឧបករណ៍" },
+      "claims": [
+        {
+          "claim": { "en": "Staff without full access need administrator approval to sign in on a new device.", "km": "បុគ្គលិកដែលគ្មានសិទ្ធិពេញលេញ ត្រូវការការអនុម័តពីអ្នកគ្រប់គ្រងជាន់ខ្ពស់ ដើម្បីចូលលើឧបករណ៍ថ្មី។" },
+          "how": { "en": "After the right password, an unknown device waits until an administrator approves it or marks it as a shop device.", "km": "ក្រោយពាក្យសម្ងាត់ត្រឹមត្រូវ ឧបករណ៍មិនស្គាល់ត្រូវរង់ចាំ រហូតដល់អ្នកគ្រប់គ្រងជាន់ខ្ពស់អនុម័ត ឬកំណត់ជាឧបករណ៍របស់ហាង។" }
+        },
+        {
+          "claim": { "en": "Once a device has its signed cookie, a copied number is not trusted.", "km": "នៅពេលឧបករណ៍មាន cookie ចុះហត្ថលេខារបស់វាហើយ លេខដែលចម្លងមិនត្រូវបានទុកចិត្តទេ។" },
+          "how": { "en": "Once a device has its signed cookie, its number copied into another browser is not trusted; it is treated as a new device and waits for approval.", "km": "នៅពេលឧបករណ៍មាន cookie ចុះហត្ថលេខារបស់វាហើយ លេខរបស់វាដែលចម្លងទៅកម្មវិធីរុករកផ្សេង មិនត្រូវបានទុកចិត្តទេ ហើយត្រូវចាត់ទុកជាឧបករណ៍ថ្មីដែលរង់ចាំការអនុម័ត។" }
+        },
+        {
+          "claim": { "en": "Each staff account can hold only a set number of approved devices.", "km": "គណនីបុគ្គលិកនីមួយៗអាចមានឧបករណ៍ដែលបានអនុម័តតែចំនួនកំណត់ប៉ុណ្ណោះ។" },
+          "how": { "en": "The server enforces the limit when an administrator approves a device, and the screen shows how many are in use.", "km": "ម៉ាស៊ីនមេអនុវត្តដែនកំណត់នេះ ពេលអ្នកគ្រប់គ្រងជាន់ខ្ពស់អនុម័តឧបករណ៍ ហើយអេក្រង់បង្ហាញចំនួនដែលកំពុងប្រើ។" }
+        },
+        {
+          "claim": { "en": "Rejecting or removing a device ends that person's sign-ins on it at once.", "km": "ការបដិសេធ ឬដកឧបករណ៍ចេញ បញ្ចប់ការចូលគណនីរបស់អ្នកនោះលើឧបករណ៍នោះភ្លាមៗ។" },
+          "how": { "en": "Every live sign-in for that account and device ends. An administrator can also end one sign-in, or all of a person's.", "km": "ការចូលគណនីដែលកំពុងដំណើរការទាំងអស់ ដែលភ្ជាប់នឹងគណនី និងឧបករណ៍នោះ ត្រូវបញ្ចប់។ អ្នកគ្រប់គ្រងជាន់ខ្ពស់ក៏អាចបញ្ចប់ការចូលមួយ ឬទាំងអស់របស់មនុស្សម្នាក់បានដែរ។" }
+        }
+      ]
+    },
+    {
+      "title": { "en": "Who can do what", "km": "អ្នកណាអាចធ្វើអ្វីបាន" },
+      "claims": [
+        {
+          "claim": { "en": "Three built-in roles; administrators can add more.", "km": "មានតួនាទីមានស្រាប់បី ហើយអ្នកគ្រប់គ្រងជាន់ខ្ពស់អាចបន្ថែមបាន។" },
+          "how": { "en": "Administrator, Manager, Employee. Each role lists the sections and actions allowed; a person can get more or fewer permissions than their role.", "km": "អ្នកគ្រប់គ្រងជាន់ខ្ពស់ អ្នកគ្រប់គ្រង បុគ្គលិក។ តួនាទីនីមួយៗរាយផ្នែក និងសកម្មភាពដែលអនុញ្ញាត។ មនុស្សម្នាក់អាចទទួលសិទ្ធិច្រើនជាង ឬតិចជាងតួនាទីរបស់ខ្លួន។" }
+        },
+        {
+          "claim": { "en": "For most actions the server checks permission itself, not just the screen.", "km": "សម្រាប់សកម្មភាពភាគច្រើន ម៉ាស៊ីនមេពិនិត្យសិទ្ធិដោយខ្លួនឯង មិនមែនតែលើអេក្រង់ទេ។" },
+          "how": { "en": "The check runs on each request. A few views, such as the file library list, are open to anyone signed in.", "km": "ការពិនិត្យដំណើរការលើគ្រប់សំណើ។ ទំព័រមើលមួយចំនួន ដូចជាបញ្ជីបណ្ណាល័យឯកសារ បើកឱ្យអ្នកដែលបានចូលគណនីទាំងអស់។" }
+        },
+        {
+          "claim": { "en": "A role can allow a section but switch off single actions, such as delete.", "km": "តួនាទីអាចអនុញ្ញាតផ្នែកមួយ ប៉ុន្តែបិទសកម្មភាពនីមួយៗ ដូចជាការលុប។" },
+          "how": { "en": "A switched-off action is refused by the server even when the person has full access to the section.", "km": "សកម្មភាពដែលបានបិទ ត្រូវម៉ាស៊ីនមេបដិសេធ ទោះបីអ្នកនោះមានសិទ្ធិពេញលេញលើផ្នែកនោះក៏ដោយ។" }
+        },
+        {
+          "claim": { "en": "In some sections, a person set to Review can only send changes for approval.", "km": "ក្នុងផ្នែកខ្លះ អ្នកដែលកំណត់ត្រឹម «ពិនិត្យ» អាចត្រឹមតែផ្ញើការផ្លាស់ប្តូរឱ្យគេអនុម័ត។" },
+          "how": { "en": "The change is saved as a request and applied only on approval. Nobody can approve their own request.", "km": "ការផ្លាស់ប្តូរត្រូវរក្សាទុកជាសំណើ ហើយអនុវត្តតែពេលត្រូវបានអនុម័ត។ គ្មាននរណាអាចអនុម័តសំណើរបស់ខ្លួនឯងបានទេ។" }
+        },
+        {
+          "claim": { "en": "Only administrators and full-access users manage users, roles, devices and manual backups.", "km": "មានតែអ្នកគ្រប់គ្រងជាន់ខ្ពស់ និងអ្នកមានសិទ្ធិពេញលេញ ដែលគ្រប់គ្រងអ្នកប្រើ តួនាទី ឧបករណ៍ និងការបម្រុងទុកដោយដៃ។" },
+          "how": { "en": "The server refuses these requests from everyone else, whatever else their role allows.", "km": "ម៉ាស៊ីនមេបដិសេធសំណើទាំងនេះពីអ្នកផ្សេងទៀតទាំងអស់ ទោះតួនាទីរបស់ពួកគេមានសិទ្ធិផ្សេងអ្វីក៏ដោយ។" }
+        },
+        {
+          "claim": { "en": "Risky actions such as restoring a backup ask for your password again.", "km": "សកម្មភាពមានហានិភ័យ ដូចជាការស្តារការបម្រុងទុក តម្រូវឱ្យវាយពាក្យសម្ងាត់ម្តងទៀត។" },
+          "how": { "en": "Someone at an unattended signed-in screen cannot run them without the password. Restoring and resetting data are limited to the built-in administrator.", "km": "អ្នកនៅអេក្រង់ដែលចូលគណនីហើយគ្មានអ្នកមើល មិនអាចធ្វើសកម្មភាពទាំងនេះបានទេ បើគ្មានពាក្យសម្ងាត់។ ការស្តារ និងការកំណត់ទិន្នន័យឡើងវិញ ត្រូវកំណត់សម្រាប់តែគណនីអ្នកគ្រប់គ្រងជាន់ខ្ពស់ដើម។" }
+        }
+      ]
+    },
+    {
+      "title": { "en": "A record of changes", "km": "កំណត់ត្រានៃការផ្លាស់ប្តូរ" },
+      "claims": [
+        {
+          "claim": { "en": "Sales, stock, user and settings changes are logged; a failed log can go unreported.", "km": "ការផ្លាស់ប្តូរលើការលក់ ស្តុក អ្នកប្រើ និងការកំណត់ ត្រូវកត់ត្រា ប៉ុន្តែកំណត់ត្រាដែលរក្សាទុកមិនបាន អាចមិនត្រូវបានរាយការណ៍។" },
+          "how": { "en": "Each entry says who, what and when. A restore is not reported done until its record is saved.", "km": "កំណត់ត្រានីមួយៗប្រាប់ថា នរណា ធ្វើអ្វី និងពេលណា។ ការស្តារមិនត្រូវបានរាយការណ៍ថាបានបញ្ចប់ រហូតដល់កំណត់ត្រារបស់វាត្រូវបានរក្សាទុក។" }
+        },
+        {
+          "claim": { "en": "Fields named like passwords, tokens or keys are hidden in change logs.", "km": "វាលដែលមានឈ្មោះដូចពាក្យសម្ងាត់ តូខិន ឬកូនសោ ត្រូវលាក់ក្នុងកំណត់ហេតុការផ្លាស់ប្តូរ។" },
+          "how": { "en": "Works by field name on before and after values only. The free note on an entry is not filtered.", "km": "ធ្វើតាមឈ្មោះវាល លើតម្លៃមុន និងក្រោយប៉ុណ្ណោះ។ កំណត់ចំណាំដែលរក្សាទុកជាមួយកំណត់ត្រា មិនត្រូវបានត្រងទេ។" }
+        },
+        {
+          "claim": { "en": "Sales, money, stock and staff-account entries are kept; others are removed later.", "km": "កំណត់ត្រាលក់ លុយ ស្តុក និងគណនីបុគ្គលិក ត្រូវរក្សាទុក ចំណែកផ្សេងទៀតត្រូវលុបនៅពេលក្រោយ។" },
+          "how": { "en": "A daily clean-up removes only older entries of the other kinds. An administrator can lengthen the period with their password, not shorten it below a minimum.", "km": "ការសម្អាតប្រចាំថ្ងៃ លុបតែកំណត់ត្រាចាស់នៃប្រភេទផ្សេងទៀត។ អ្នកគ្រប់គ្រងជាន់ខ្ពស់អាចពន្យាររយៈពេលដោយវាយពាក្យសម្ងាត់ ប៉ុន្តែមិនអាចខ្លីជាងអប្បបរមាទេ។" }
+        },
+        {
+          "claim": { "en": "Undo can reverse many recent changes, and the reversal is recorded.", "km": "ប៊ូតុង «ត្រឡប់វិញ» អាចត្រឡប់ការផ្លាស់ប្តូរថ្មីៗជាច្រើន ហើយការត្រឡប់ត្រូវបានកត់ត្រា។" },
+          "how": { "en": "Only listed kinds of change can be undone, and history is kept for a limited time, so only recent changes can be reversed.", "km": "មានតែប្រភេទការផ្លាស់ប្តូរដែលមានក្នុងបញ្ជីប៉ុណ្ណោះ ដែលអាចត្រឡប់វិញបាន ហើយប្រវត្តិត្រូវរក្សាទុកក្នុងរយៈពេលកំណត់ ដូច្នេះអាចត្រឡប់បានតែការផ្លាស់ប្តូរថ្មីៗ។" }
+        }
+      ]
+    },
+    {
+      "title": { "en": "Your data", "km": "ទិន្នន័យរបស់អ្នក" },
+      "claims": [
+        {
+          "claim": { "en": "Each shop has its own copy of the system, database and file storage.", "km": "ហាងនីមួយៗមានប្រព័ន្ធ មូលដ្ឋានទិន្នន័យ និងកន្លែងផ្ទុកឯកសារផ្ទាល់ខ្លួន។" },
+          "how": { "en": "Shops are kept apart by how each is set up, not by a check inside the program.", "km": "ហាងត្រូវបានញែកដាច់ពីគ្នាដោយរបៀបដំឡើងនីមួយៗ មិនមែនដោយការពិនិត្យក្នុងកម្មវិធីទេ។" }
+        },
+        {
+          "claim": { "en": "An administrator can take a backup by hand; the newest two are kept.", "km": "អ្នកគ្រប់គ្រងជាន់ខ្ពស់អាចបម្រុងទុកដោយដៃ ហើយរក្សាទុកពីរថ្មីបំផុត។" },
+          "how": { "en": "Saved in the shop's own Cloudflare file storage, in the same hosting account as the live data. Older ones are removed automatically.", "km": "ការបម្រុងទុកត្រូវរក្សាទុកក្នុងកន្លែងផ្ទុកឯកសាររបស់ហាងលើ Cloudflare ក្នុងគណនីម៉ាស៊ីនមេតែមួយជាមួយទិន្នន័យដែលកំពុងប្រើ។ ការបម្រុងទុកដោយដៃចាស់ៗ ត្រូវលុបដោយស្វ័យប្រវត្តិ។" }
+        },
+        {
+          "claim": { "en": "On Pro and higher, a nightly backup runs; the newest seven are kept.", "km": "លើកញ្ចប់ Pro ឬខ្ពស់ជាងនេះ ការបម្រុងទុករត់រាល់យប់ ហើយរក្សាទុកប្រាំពីរថ្មីបំផុត។" },
+          "how": { "en": "One backup per business day after closing time, on Cloudflare's paid plan. On Cloudflare's free plan this schedule is off; only manual backups are made.", "km": "ការងារតាមកាលវិភាគ ចាប់ផ្តើមការបម្រុងទុកមួយដងក្នុងមួយថ្ងៃលក់ ក្រោយម៉ោងបិទហាង លើកញ្ចប់បង់ប្រាក់របស់ Cloudflare។ លើកញ្ចប់ឥតគិតថ្លៃរបស់ Cloudflare កាលវិភាគនេះត្រូវបិទ ហើយមានតែការបម្រុងទុកដោយដៃប៉ុណ្ណោះ។" }
+        },
+        {
+          "claim": { "en": "Backups hold records and pictures; sign-ins, device approvals and server keys are left out.", "km": "ការបម្រុងទុកមានកំណត់ត្រា និងរូបភាព ចំណែកការចូលគណនី ការអនុម័តឧបករណ៍ និងកូនសោម៉ាស៊ីនមេ មិនមានក្នុងនោះទេ។" },
+          "how": { "en": "Records first, pictures in stages (a new backup may still be copying). Staff accounts with password codes are included; some rebuildable data is not.", "km": "កំណត់ត្រាចម្លងមុន រូបភាពជាដំណាក់កាល (ការបម្រុងទុកថ្មីអាចនៅកំពុងចម្លង)។ គណនីបុគ្គលិកជាមួយកូដពាក្យសម្ងាត់ត្រូវរួមបញ្ចូល ហើយទិន្នន័យដែលអាចបង្កើតឡើងវិញខ្លះមិនរួមទេ។" }
+        },
+        {
+          "claim": { "en": "On Max and higher, an administrator can connect Google Drive to keep copies.", "km": "លើកញ្ចប់ Max ឬខ្ពស់ជាងនេះ អ្នកគ្រប់គ្រងជាន់ខ្ពស់អាចភ្ជាប់ Google Drive ដើម្បីរក្សាច្បាប់ចម្លង។" },
+          "how": { "en": "Only the records file is uploaded, into an app-made folder, newest copies only. It is not encrypted; the Google connection details are.", "km": "មានតែឯកសារកំណត់ត្រាប៉ុណ្ណោះផ្ទុកឡើង ទៅក្នុងថតដែលកម្មវិធីបង្កើត ហើយរក្សាទុកតែច្បាប់ចម្លងថ្មីៗ។ ឯកសារនោះមិនត្រូវបានអ៊ិនគ្រីបទេ ចំណែកព័ត៌មានភ្ជាប់ Google ត្រូវបានអ៊ិនគ្រីប។" }
+        },
+        {
+          "claim": { "en": "Restoring a backup needs the built-in administrator's password, and changes pause meanwhile.", "km": "ការស្តារការបម្រុងទុក ត្រូវការពាក្យសម្ងាត់របស់អ្នកគ្រប់គ្រងជាន់ខ្ពស់ដើម ហើយការផ្លាស់ប្តូរត្រូវផ្អាកក្នុងពេលនោះ។" },
+          "how": { "en": "A maintenance hold blocks changes during the restore, and a restore is refused while an import is running. The restore is recorded in the log.", "km": "ការផ្អាកសម្រាប់ថែទាំ រារាំងការផ្លាស់ប្តូរពេលកំពុងស្តារ ហើយការស្តារត្រូវបដិសេធ ពេលកំពុងនាំចូលទិន្នន័យ។ ការស្តារត្រូវកត់ក្នុងកំណត់ហេតុសកម្មភាព។" }
+        },
+        {
+          "claim": { "en": "Uploaded pictures are checked by content, and ones hiding page code are refused.", "km": "រូបភាពដែលផ្ទុកឡើងត្រូវពិនិត្យតាមខ្លឹមសារ ហើយរូបភាពដែលលាក់កូដទំព័រត្រូវបដិសេធ។" },
+          "how": { "en": "Only picture and video files are accepted. Stored files are sent back in a restricted way, so a bad file cannot run scripts on shop pages.", "km": "ទទួលតែឯកសាររូបភាព និងវីដេអូប៉ុណ្ណោះ។ ឯកសារដែលរក្សាទុក ត្រូវផ្ញើត្រឡប់ក្នុងរបៀបកំហិត ដូច្នេះឯកសារមិនល្អមិនអាចដំណើរការស្គ្រីបលើទំព័ររបស់ហាងបានទេ។" }
+        }
+      ]
+    },
+    {
+      "title": { "en": "Connection and hosting", "km": "ការតភ្ជាប់ និងម៉ាស៊ីនមេ" },
+      "claims": [
+        {
+          "claim": { "en": "Shop addresses use HTTPS, and browsers are told to keep using it.", "km": "អាសយដ្ឋានហាងប្រើ HTTPS ហើយកម្មវិធីរុករកត្រូវបានប្រាប់ឱ្យបន្តប្រើវា។" },
+          "how": { "en": "The app runs on Cloudflare at the shop's own web addresses. Browsers are told to keep using HTTPS there, and the sign-in cookie is sent only over HTTPS.", "km": "កម្មវិធីដំណើរការលើ Cloudflare នៅអាសយដ្ឋានគេហទំព័ររបស់ហាងផ្ទាល់។ កម្មវិធីរុករកត្រូវបានប្រាប់ឱ្យបន្តប្រើ HTTPS នៅទីនោះ ហើយ cookie ការចូលគណនីត្រូវផ្ញើតែតាម HTTPS ប៉ុណ្ណោះ។" }
+        },
+        {
+          "claim": { "en": "Pages block framing by other sites; a stricter script rule is not enforced yet.", "km": "ទំព័រការពារកុំឱ្យគេហទំព័រផ្សេងដាក់វាក្នុងស៊ុម ប៉ុន្តែច្បាប់ស្គ្រីបតឹងរ៉ឹងជាងនេះ មិនទាន់បង្ខំនៅឡើយទេ។" },
+          "how": { "en": "The stricter rule is not enforced because a page still has an inline script. Breaks show only as browser warnings.", "km": "ច្បាប់តឹងរ៉ឹងមិនទាន់បង្ខំ ព្រោះទំព័រនៅមានស្គ្រីបសរសេរក្នុងខ្លួន។ ការបំពានបង្ហាញតែជាការព្រមានក្នុងកម្មវិធីរុករកប៉ុណ្ណោះ។" }
+        },
+        {
+          "claim": { "en": "Changes sent from another website's pages are refused.", "km": "ការផ្លាស់ប្តូរដែលផ្ញើពីទំព័រគេហទំព័រផ្សេង ត្រូវបានបដិសេធ។" },
+          "how": { "en": "Before any work is done, the server checks that a change sent from a browser comes from the app's own address.", "km": "មុនធ្វើការងារអ្វីមួយ ម៉ាស៊ីនមេពិនិត្យថា ការផ្លាស់ប្តូរដែលផ្ញើពីកម្មវិធីរុករក មកពីអាសយដ្ឋានរបស់កម្មវិធីខ្លួនឯង។" }
+        }
+      ]
+    },
+    {
+      "title": { "en": "The public website", "km": "គេហទំព័រសាធារណៈ" },
+      "claims": [
+        {
+          "claim": { "en": "The public address does not serve staff server functions or staff data.", "km": "អាសយដ្ឋានសាធារណៈមិនបម្រើមុខងារម៉ាស៊ីនមេរបស់បុគ្គលិក ឬទិន្នន័យបុគ្គលិកទេ។" },
+          "how": { "en": "Only the website's own functions and an automatic error report answer there. Anything else gets a plain not-found reply, including disguised paths.", "km": "នៅអាសយដ្ឋានសាធារណៈ មានតែមុខងាររបស់គេហទំព័រ និងរបាយការណ៍កំហុសស្វ័យប្រវត្តិ ដែលឆ្លើយតប។ អ្វីផ្សេងទៀតទទួលចម្លើយថា «រកមិនឃើញ» រួមទាំងផ្លូវទំព័រដែលបន្លំ។" }
+        },
+        {
+          "claim": { "en": "The public website takes no payment; visitors send the shop a list.", "km": "គេហទំព័រសាធារណៈមិនទទួលការទូទាត់ទេ អ្នកទស្សនាផ្ញើបញ្ជីទៅហាង។" },
+          "how": { "en": "The page tells visitors they cannot pay on the site, and there is no step where a payment is entered or sent.", "km": "ទំព័រប្រាប់អ្នកទស្សនាថា មិនអាចបង់ប្រាក់លើគេហទំព័របានទេ ហើយគេហទំព័រគ្មានជំហានណាសម្រាប់បញ្ចូល ឬផ្ញើការទូទាត់ឡើយ។" }
+        },
+        {
+          "claim": { "en": "Visitors can browse, and join, save lists, send screenshots or chat when allowed.", "km": "អ្នកទស្សនាអាចរកមើល ហើយចូលជាសមាជិក រក្សាបញ្ជី ផ្ញើរូបថតអេក្រង់ ឬជជែក នៅពេលអនុញ្ញាត។" },
+          "how": { "en": "Apart from an automatic error report, these are all the public address accepts, each with request limits. No payments or staff data.", "km": "ក្រៅពីរបាយការណ៍កំហុសស្វ័យប្រវត្តិ ទាំងនេះជាអ្វីតែមួយគត់ដែលអាសយដ្ឋានសាធារណៈទទួល ហើយនីមួយៗមានដែនកំណត់សំណើ។ គ្មានការទូទាត់ ឬទិន្នន័យបុគ្គលិកទេ។" }
+        },
+        {
+          "claim": { "en": "Member passwords use the same one-way method; sign-up and sign-in have request limits.", "km": "ពាក្យសម្ងាត់សមាជិកប្រើវិធីមួយទិសដៅដូចគ្នា ហើយការចុះឈ្មោះ និងចូលគណនីមានដែនកំណត់សំណើ។" },
+          "how": { "en": "Repeated failures cause a wait, counted by network and by phone number. New member sign-ups stay off until the shop turns them on.", "km": "ការខុសច្រើនដងបណ្តាលឱ្យត្រូវរង់ចាំ ដោយរាប់តាមបណ្តាញ និងតាមលេខទូរស័ព្ទ។ ការចុះឈ្មោះសមាជិកថ្មី នៅបិទ រហូតដល់ហាងបើកវា។" }
+        }
+      ]
+    },
+    {
+      "title": { "en": "How changes are released", "km": "របៀបចេញកំណែថ្មី" },
+      "claims": [
+        {
+          "claim": { "en": "Releases through the release workflow run all test files first; a failure stops it.", "km": "ការចេញកំណែតាមដំណើរការចេញកំណែ ដំណើរការឯកសារតេស្តទាំងអស់មុន ហើយបរាជ័យណាមួយបញ្ឈប់វា។" },
+          "how": { "en": "It also runs type checks, a language check and a build before touching the live shop. The tests check behaviour; they are not a security audit.", "km": "វាក៏ដំណើរការការពិនិត្យប្រភេទកូដ ការពិនិត្យភាសា និងការបង្កើតកម្មវិធី មុនប៉ះពាល់ហាងផ្ទាល់។ តេស្តពិនិត្យការដំណើរការ មិនមែនជាសវនកម្មសន្តិសុខទេ។" }
+        },
+        {
+          "claim": { "en": "The release workflow starts only by hand, after a typed confirmation word.", "km": "ដំណើរការចេញកំណែចាប់ផ្តើមដោយដៃតែប៉ុណ្ណោះ ក្រោយវាយពាក្យបញ្ជាក់។" },
+          "how": { "en": "The workflow has no automatic trigger. It checks the typed word exactly, letter for letter, and stops if it differs.", "km": "ដំណើរការនេះ គ្មានការចាប់ផ្តើមដោយស្វ័យប្រវត្តិទេ។ វាពិនិត្យពាក្យដែលវាយ ឱ្យត្រូវគ្រប់អក្សរ ហើយឈប់ បើខុសគ្នា។" }
+        },
+        {
+          "claim": { "en": "By default, a restore point and database updates come before publishing.", "km": "តាមលំនាំដើម ចំណុចស្តារ និងការកែប្រែមូលដ្ឋានទិន្នន័យ មកមុនការចេញផ្សាយ។" },
+          "how": { "en": "The steps run in order: tests, restore point, database updates, publish, live check. Database updates can be switched off for one run.", "km": "ជំហានដំណើរការតាមលំដាប់៖ តេស្ត ចំណុចស្តារ ការកែប្រែមូលដ្ឋានទិន្នន័យ ការចេញផ្សាយ និងការពិនិត្យលើប្រព័ន្ធផ្ទាល់។ ការកែប្រែមូលដ្ឋានទិន្នន័យ អាចបិទបានសម្រាប់ការចេញម្តង។" }
+        }
+      ]
+    }
+  ],
+  "not_claimed": [
+    { "en": "No outside security audit, penetration test or certificate.", "km": "គ្មានសវនកម្មសន្តិសុខខាងក្រៅ ការសាកល្បងវាយលុក ឬវិញ្ញាបនបត្រទេ។" },
+    { "en": "Two-step sign-in is optional, even for administrators.", "km": "ការចូលពីរជំហានមិនបង្ខំទេ សូម្បីតែសម្រាប់អ្នកគ្រប់គ្រងជាន់ខ្ពស់។" },
+    { "en": "Administrators and full-access users sign in on any device unapproved.", "km": "អ្នកគ្រប់គ្រងជាន់ខ្ពស់ និងអ្នកមានសិទ្ធិពេញលេញ ចូលលើឧបករណ៍ណាក៏បាន ដោយមិនអនុម័ត។" },
+    { "en": "Sign-ins last very long by default; no shop-wide limit.", "km": "ការចូលគណនីនៅយូរណាស់តាមលំនាំដើម ហើយហាងមិនអាចកំណត់ដែនកំណត់តែមួយបានទេ។" },
+    { "en": "Backups are unencrypted and share the live data's Cloudflare account.", "km": "ការបម្រុងទុកមិនអ៊ិនគ្រីប ហើយនៅក្នុងគណនី Cloudflare ដូចទិន្នន័យដែលកំពុងប្រើ។" },
+    { "en": "The Google Drive copy includes staff accounts and password codes.", "km": "ច្បាប់ចម្លងលើ Google Drive មានគណនីបុគ្គលិក និងកូដពាក្យសម្ងាត់របស់ពួកគេ។" },
+    { "en": "The change log is not tamper-proof; old entries get cleared.", "km": "កំណត់ហេតុការផ្លាស់ប្តូរមិនការពារពីការកែប្រែទេ ហើយកំណត់ត្រាចាស់ត្រូវបានលុប។" },
+    { "en": "Uploaded pictures and videos open for anyone with the link.", "km": "រូបភាព និងវីដេអូដែលផ្ទុកឡើង បើកបានសម្រាប់អ្នកណាមានតំណ។" },
+    { "en": "It also depends on strong passwords and who is administrator.", "km": "វាក៏អាស្រ័យលើពាក្យសម្ងាត់ខ្លាំង និងអ្នកណាជាអ្នកគ្រប់គ្រងជាន់ខ្ពស់។" },
+    { "en": "New passwords are not checked against leaked-password lists.", "km": "ពាក្យសម្ងាត់ថ្មីមិនត្រូវបានផ្ទៀងជាមួយបញ្ជីពាក្យសម្ងាត់ដែលធ្លាប់លេចធ្លាយទេ។" },
+    { "en": "No online payment; FlexOS does not move money.", "km": "គ្មានការទូទាត់អនឡាញ ហើយ FlexOS មិនផ្ទេរប្រាក់ទេ។" },
+    { "en": "Undo cannot reverse creating returns, shift actions, expense deletes, imports.", "km": "ប៊ូតុង «ត្រឡប់វិញ» មិនអាចត្រឡប់ការបង្កើតការប្រគល់មកវិញ សកម្មភាពវេនការងារ ការលុបចំណាយ ការនាំចូលទេ។" },
+    { "en": "Cloudflare and Google security and uptime are not claimed.", "km": "មិនអះអាងអំពីសន្តិសុខ និងដំណើរការរបស់ Cloudflare និង Google ទេ។" },
+    { "en": "Chat questions reach an outside AI service, handling unclaimed.", "km": "សំណួរជជែកទៅដល់សេវា AI ខាងក្រៅ ហើយមិនអះអាងអំពីការប្រើរបស់វាទេ។" },
+    { "en": "No claim to meet any particular data-protection law.", "km": "មិនអះអាងថាគោរពតាមច្បាប់ការពារទិន្នន័យជាក់លាក់ណាមួយទេ។" }
+  ],
+  "facts": [
+    { "value": "2,700+", "en": "automated test files. Not a security audit.", "km": "ឯកសារតេស្តស្វ័យប្រវត្តិ។ មិនមែនជាសវនកម្មសន្តិសុខ។" },
+    { "value": "3", "en": "built-in roles: Administrator, Manager, Employee", "km": "តួនាទីមានស្រាប់៖ អ្នកគ្រប់គ្រងជាន់ខ្ពស់ អ្នកគ្រប់គ្រង បុគ្គលិក" },
+    { "value": "7", "en": "nightly backups kept, on Pro and higher with Cloudflare paid", "km": "ការបម្រុងទុករាល់យប់ លើ Pro ឬខ្ពស់ជាង ពេល Cloudflare បង់ប្រាក់" },
+    { "value": "2", "en": "newest manual backups kept", "km": "ការបម្រុងទុកដោយដៃចុងក្រោយ ដែលត្រូវរក្សាទុក" },
+    { "value": "10", "en": "newest backup copies kept on Google Drive, Max and higher", "km": "ច្បាប់ចម្លងបម្រុងទុកចុងក្រោយលើ Google Drive លើ Max ឬខ្ពស់ជាង" }
+  ]
+}

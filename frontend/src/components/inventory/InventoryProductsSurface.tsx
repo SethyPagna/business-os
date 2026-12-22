@@ -1,5 +1,6 @@
 import ProductNameRail from '../shared/ProductNameRail'
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, useMemo, useState, type ReactNode } from 'react'
+import { defaultInventoryColumns, inventoryTableMinWidthRem } from './config/inventoryTableColumns.ts'
 import ExternalLink from 'lucide-react/dist/esm/icons/external-link.js'
 import PaginationControls, { TopPager } from '../shared/PaginationControls.tsx'
 import { buildProductGroups } from '../../utils/productGrouping.ts'
@@ -14,6 +15,7 @@ import { useApp } from '../../app/AppContextCore.tsx'
 import { useTwinDismissals } from '../shared/useTwinDismissalsLoader.ts'
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
 import type { PermissionUser } from '../../utils/permissions.ts'
+import type { InventoryColumn } from './config/inventoryTableColumns.ts'
 
 export type InventoryProductRow = Record<string, any> & {
   id?: number | string
@@ -35,6 +37,10 @@ export type InventoryProductRow = Record<string, any> & {
   cogs_usd?: number | null
   cogs_khr?: number | null
   profit_usd?: number | null
+  store_discount_usd?: number | null
+  store_discount_khr?: number | null
+  membership_discount_usd?: number | null
+  membership_discount_khr?: number | null
 }
 
 export type InventoryProductsPayload = {
@@ -78,6 +84,7 @@ export function inventoryMoney(value: unknown): number | null {
 }
 
 type InventoryMetric = 'display_quantity' | 'stock_value_usd' | 'stock_value_khr' | 'qty_sold' | 'revenue_usd' | 'revenue_khr' | 'cogs_usd' | 'cogs_khr' | 'profit_usd'
+  | 'store_discount_usd' | 'store_discount_khr' | 'membership_discount_usd' | 'membership_discount_khr'
 
 /** Merge server-scoped real rows, not the canonical display row's inherited lead metrics. */
 export function mergedInventoryMetric(product: InventoryProductRow, items: InventoryProductRow[], field: InventoryMetric): number | null {
@@ -111,6 +118,39 @@ export function scopedProductValue(product: InventoryProductRow, items: Inventor
   return members.length ? total : null
 }
 
+// Header weight and the red/green column tints match ProductsListSurface / SalesListSurface.
+const HEADER_TONE = {
+  none: '',
+  red: 'col-highlight-red text-red-600 dark:text-red-400',
+  green: 'col-highlight-green text-green-600 dark:text-green-400',
+  blue: 'text-blue-600 dark:text-blue-400',
+} as const
+
+const PHONE_TONE = {
+  none: '',
+  red: 'text-red-600 dark:text-red-400',
+  green: 'text-green-600 dark:text-green-400',
+  blue: 'text-blue-600 dark:text-blue-400',
+} as const
+
+const CELL_CLASS: Record<InventoryColumn['key'], string> = {
+  barcode: 'px-3 py-1.5 font-mono text-slate-500',
+  quantity: 'px-3 py-1.5 text-right font-semibold',
+  branches: 'min-w-28 px-3 py-1.5 text-[11px]',
+  cost: 'col-highlight-red px-3 py-1.5',
+  price: 'col-highlight-green px-3 py-1.5',
+  stockValue: 'px-3 py-1.5',
+  netSold: 'px-3 py-1.5 text-right tabular-nums',
+  revenue: 'px-3 py-1.5',
+  cogs: 'px-3 py-1.5',
+  profit: 'px-3 py-1.5',
+  storeDiscount: 'px-3 py-1.5',
+  membershipDiscount: 'px-3 py-1.5',
+}
+
+// On a phone these three have fixed places in the card (quantity pill, barcode line, branch lines); every other column is a row of the detail list.
+const PHONE_HEAD_KEYS: ReadonlySet<string> = new Set(['barcode', 'quantity', 'branches'])
+
 type Props = InventoryProductsPayload & {
   loading: boolean
   error: string | null
@@ -128,15 +168,20 @@ type Props = InventoryProductsPayload & {
   t: (key: string) => string | undefined
   /** False while the Inventory page is kept mounted but not shown: the waiting tags are not read then. */
   active?: boolean
+  /** The data columns to draw, in order (the page owns the choice because it decides what the request asks for). */
+  columns?: InventoryColumn[]
+  /** The shared "Columns" button; drawn once above the list so it also works on a phone. */
+  columnChooser?: ReactNode
 }
 
 export default function InventoryProductsSurface({
   items, total, page, pageSize, loading, error, branchFilter,
   onPageChange, onPageSizeChange, onOpenDetail, onOpenInCatalogue, onAdjust, fmtUSD, fmtKHR,
-  serverStats, statsLoading, statsError, t, active = true,
+  columns: chosenColumns, columnChooser, serverStats, statsLoading, statsError, t, active = true,
 }: Props) {
   const { user, can } = useApp() as { user: PermissionUser; can: (page: string, action?: string) => boolean }
   const canViewCosts = canViewAcquisitionCosts(user)
+  const columns = chosenColumns ?? defaultInventoryColumns({ canViewCosts })
   // A "Keep both" ruling takes the Duplicate tag off the pair (utils/productTwinDismissals.ts), so the groups are rebuilt when the loaded rulings change.
   const twinDismissals = useTwinDismissals()
   const groups = useMemo(() => groupInventoryProducts(items), [items, twinDismissals])
@@ -145,7 +190,8 @@ export default function InventoryProductsSurface({
   // against that row's own product id, the same record View details/Adjust target.
   const [costFloatProduct, setCostFloatProduct] = useState<{ id: number | string; name?: string } | null>(null)
   const toggle = (key: string) => setCollapsed((old) => { const next = new Set(old); if (next.has(key)) next.delete(key); else next.add(key); return next })
-  const columnCount = 11
+  const columnCount = columns.length + 1
+  const shown = (key: string) => columns.some((column) => column.key === key)
   const metric = (product: InventoryProductRow, field: InventoryMetric) => mergedInventoryMetric(product, items, field)
   const quantity = (product: InventoryProductRow) => metric(product, 'display_quantity') ?? scopedProductQuantity(product, branchFilter)
   // The quantity figure IS the state pill (owner, 15 Nov 2026). Every real product record is its own
@@ -245,6 +291,24 @@ export default function InventoryProductsSurface({
       </div>
     </details>
   }
+  // Every figure comes through metric(): an absent one (the page was read without it, or is being re-read) is null, drawn as the empty mark, never as 0.
+  const columnCell = (key: InventoryColumn['key'], product: InventoryProductRow): ReactNode => {
+    switch (key) {
+      case 'barcode': return product.barcode || '—'
+      case 'quantity': return stockQty(product)
+      case 'branches': return branchLines(product)
+      case 'cost': return costCell(product)
+      case 'price': return money(product.selling_price_usd, product.selling_price_khr, priceTone)
+      case 'stockValue': return money(metric(product, 'stock_value_usd'), metric(product, 'stock_value_khr'))
+      case 'netSold': return metric(product, 'qty_sold') ?? '—'
+      case 'revenue': return money(metric(product, 'revenue_usd'), metric(product, 'revenue_khr'))
+      case 'cogs': return money(metric(product, 'cogs_usd'), metric(product, 'cogs_khr'))
+      case 'profit': return money(metric(product, 'profit_usd'), null, profitTone(metric(product, 'profit_usd')))
+      case 'storeDiscount': return money(metric(product, 'store_discount_usd'), metric(product, 'store_discount_khr'))
+      case 'membershipDiscount': return money(metric(product, 'membership_discount_usd'), metric(product, 'membership_discount_khr'))
+    }
+  }
+  const phoneRows = columns.filter((column) => !PHONE_HEAD_KEYS.has(column.key))
   const summaryFields = [['total_products', 'products'], ['in_stock', 'in_stock'], ['low_stock', 'low_stock'], ['out_of_stock', 'out_of_stock'], ['stock_value_usd', 'stock_val']] as const
 
   const pager = (
@@ -256,27 +320,19 @@ export default function InventoryProductsSurface({
       <PendingReviewSync active={active} />
       <div className="flex flex-wrap gap-x-4 gap-y-1 rounded-lg border border-slate-200 p-2 text-xs dark:border-slate-700" aria-busy={statsLoading}>
         {summaryFields.map(([field, label]) => <div key={field}>{t(label) || label}: <strong>{statsLoading ? '…' : inventoryMoney(serverStats?.[field]) === null ? '—' : field === 'stock_value_usd' ? fmtUSD(Number(serverStats?.[field])) : Number(serverStats?.[field])}</strong></div>)}
+        {columnChooser ? <div className="ml-auto" data-inventory-column-chooser="">{columnChooser}</div> : null}
       </div>
       {statsError ? <p role="alert" className="text-xs text-red-600">{statsError}</p> : null}
       <div className="flex justify-center"><TopPager>{pager}</TopPager></div>
       <div className="card hidden max-w-full overflow-x-auto md:block">
-        <table className="w-full border-collapse text-xs" style={{ minWidth: 680 }}>
+        <table className="w-full border-collapse text-xs" style={{ minWidth: `${inventoryTableMinWidthRem(columns)}rem` }}>
           {/* Header weight and the red/green column tints match
               ProductsListSurface / SalesListSurface exactly -- this table used
               to be the one dense list with unweighted, uncoloured headers. */}
           <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:bg-slate-800/80 dark:text-slate-400">
             <tr>
               <th className="px-3 py-1.5 text-left">{t('product') || 'Product'}</th>
-              <th className="px-3 py-1.5 text-left">{t('barcode') || 'Barcode'}</th>
-              <th className="px-3 py-1.5 text-right">{t('quantity') || 'Quantity'}</th>
-              <th className="px-3 py-1.5 text-left">{t('branches') || 'Branches'}</th>
-              <th className="col-highlight-red px-3 py-1.5 text-right text-red-600 dark:text-red-400">{t('cost') || 'Cost'}</th>
-              <th className="col-highlight-green px-3 py-1.5 text-right text-green-600 dark:text-green-400">{t('price') || 'Price'}</th>
-              <th className="px-3 py-1.5 text-right">{t('stock_val') || 'Stock value'}</th>
-              <th className="px-3 py-1.5 text-right">{t('net_sold') || 'Net sold'}</th>
-              <th className="px-3 py-1.5 text-right">{t('revenue') || 'Revenue'}</th>
-              <th className="px-3 py-1.5 text-right">{t('cogs') || 'COGS'}</th>
-              <th className="px-3 py-1.5 text-right text-blue-600 dark:text-blue-400">{t('profit') || 'Profit'}</th>
+              {columns.map((column) => <th key={column.key} className={`${HEADER_TONE[column.tone || 'none']} px-3 py-1.5 ${column.align === 'right' ? 'text-right' : 'text-left'}`}>{t(column.label) || column.fallback}</th>)}
             </tr>
           </thead>
           <tbody>
@@ -299,16 +355,7 @@ export default function InventoryProductsSurface({
                     {/* Product names wrap into two lines; the shared rail keeps the remaining text reachable. */}
                     {/* "Waiting for review" tag: in this cell's 12px start gutter, out of the flow; `relative` is on the cell with or without a tag. */}
                     <td className="relative max-w-[18rem] px-3 py-1.5"><PendingReviewTag section="products" entityType="product" ids={product.__mergedProductIds || [product.id]} className="left-px top-1" /><div className="flex min-w-0 items-start gap-1"><div className="min-w-0 flex-1"><div className="flex min-w-0 items-center gap-1 font-medium text-slate-800 dark:text-slate-100"><span className="min-w-0 flex-1"><ProductNameRail name={String((product.name || '—') ?? '')} /></span>{twinTag(product)}</div><div className="truncate text-[10px] text-slate-400">{[product.brand, product.category].filter(Boolean).join(' · ')}</div></div>{productMenu(product)}</div></td>
-                    <td className="px-3 py-1.5 font-mono text-slate-500">{product.barcode || '—'}</td>
-                    <td className="px-3 py-1.5 text-right font-semibold">{stockQty(product)}</td>
-                    <td className="min-w-28 px-3 py-1.5 text-[11px]">{branchLines(product)}</td>
-                    <td className="col-highlight-red px-3 py-1.5">{costCell(product)}</td>
-                    <td className="col-highlight-green px-3 py-1.5">{money(product.selling_price_usd, product.selling_price_khr, priceTone)}</td>
-                    <td className="px-3 py-1.5">{money(metric(product, 'stock_value_usd'), metric(product, 'stock_value_khr'))}</td>
-                    <td className="px-3 py-1.5 text-right tabular-nums">{metric(product, 'qty_sold') ?? '—'}</td>
-                    <td className="px-3 py-1.5">{money(metric(product, 'revenue_usd'), metric(product, 'revenue_khr'))}</td>
-                    <td className="px-3 py-1.5">{money(metric(product, 'cogs_usd'), metric(product, 'cogs_khr'))}</td>
-                    <td className="px-3 py-1.5">{money(metric(product, 'profit_usd'), null, profitTone(metric(product, 'profit_usd')))}</td>
+                    {columns.map((column) => <td key={column.key} className={CELL_CLASS[column.key]}>{columnCell(column.key, product)}</td>)}
                   </tr>
                 ))}
               </Fragment>
@@ -327,20 +374,17 @@ export default function InventoryProductsSurface({
                 {!collapsed.has(group.key) && group.rows.map((product) => <div key={String(product.id)} className="card relative min-w-0 p-2 text-sm">
                   <PendingReviewTag section="products" entityType="product" ids={product.__mergedProductIds || [product.id]} className="-left-px top-1" />
                   {/* Product names wrap into two lines; the shared rail keeps the remaining text reachable. */}
-                  <div className="flex min-w-0 items-start justify-between gap-2"><span className="min-w-0 font-medium"><ProductNameRail name={String((product.name || '—') ?? '')} /></span><strong>{stockQty(product)}</strong></div>
+                  <div className="flex min-w-0 items-start justify-between gap-2"><span className="min-w-0 font-medium"><ProductNameRail name={String((product.name || '—') ?? '')} /></span>{shown('quantity') ? <strong>{stockQty(product)}</strong> : null}</div>
                   {/* Barcode only -- the SKU half of this line went with the column. */}
-                  <p className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11px] text-slate-500"><span className="min-w-0 break-all">{product.barcode || '—'}</span>{twinTag(product)}</p>
-                  <div className="my-1 text-xs">{branchLines(product)}</div>
+                  <p className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11px] text-slate-500">{shown('barcode') ? <span className="min-w-0 break-all">{product.barcode || '—'}</span> : null}{twinTag(product)}</p>
+                  {shown('branches') ? <div className="my-1 text-xs">{branchLines(product)}</div> : null}
                   {/* Same colour language as the desktop columns, so a value
                       does not change meaning when the layout does. */}
                   <dl className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-xs">
-                    <dt className="text-red-600 dark:text-red-400">{t('cost') || 'Cost'}</dt><dd>{costCell(product)}</dd>
-                    <dt className="text-green-600 dark:text-green-400">{t('price') || 'Price'}</dt><dd>{money(product.selling_price_usd, product.selling_price_khr, priceTone)}</dd>
-                    <dt>{t('stock_val') || 'Stock value'}</dt><dd>{money(metric(product, 'stock_value_usd'), metric(product, 'stock_value_khr'))}</dd>
-                    <dt>{t('net_sold') || 'Net sold'}</dt><dd className="text-right font-semibold tabular-nums">{metric(product, 'qty_sold') ?? '—'}</dd>
-                    <dt>{t('revenue') || 'Revenue'}</dt><dd>{money(metric(product, 'revenue_usd'), metric(product, 'revenue_khr'))}</dd>
-                    <dt>{t('cogs') || 'COGS'}</dt><dd>{money(metric(product, 'cogs_usd'), metric(product, 'cogs_khr'))}</dd>
-                    <dt className="text-blue-600 dark:text-blue-400">{t('profit') || 'Profit'}</dt><dd>{money(metric(product, 'profit_usd'), null, profitTone(metric(product, 'profit_usd')))}</dd>
+                    {phoneRows.map((column) => <Fragment key={column.key}>
+                      <dt className={PHONE_TONE[column.tone || 'none']}>{t(column.label) || column.fallback}</dt>
+                      <dd className={column.key === 'netSold' ? 'text-right font-semibold tabular-nums' : undefined}>{columnCell(column.key, product)}</dd>
+                    </Fragment>)}
                   </dl>
                   {mobileActions(product)}
                 </div>)}

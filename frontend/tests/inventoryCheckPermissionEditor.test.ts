@@ -79,7 +79,7 @@ try {
   assert.ok(within(approveSwitch(), section()), 'it sits on the count sessions row')
   assert.equal(surface.findAll(node => node.getAttribute('data-perm-grant') === 'inventory_check_approve' && within(node, moduleRow('inventory'))).length, 0, 'and not on Inventory')
   assert.equal(approveSwitch().getAttribute('aria-checked'), 'false', 'counting plus the stock field do not imply approving')
-  assert.match(approveSwitch().getAttribute('title') ?? '', /Approve counts.*Also needs Adjust/, 'its tooltip names the other right it needs')
+  assert.match(approveSwitch().getAttribute('title') ?? '', /Approve counts.*Setting stock also needs Adjust/, 'its tooltip names the other right setting stock needs')
   await surface.click(approveSwitch())
   assert.deepEqual(changed, { inventory: true, inventory_checks: true, inventory_check_show_stock: true, inventory_check_approve: true }, 'turning it on writes only that key')
   assert.equal(getInventoryCheckAccess({ permissions: JSON.stringify(changed) }).canCheck, true)

@@ -2,11 +2,44 @@
 
 *Read it every session. State only: narrative goes to the [session log](docs/history/session-log.md). Never put customer names, phone numbers or other personal data in this file or any tracked file.*
 
-**Contents:** [Status](#status-snapshot--21-nov-2026-0916-cambodia-utc7) · [Fixed in 10a](#fixed-in-deploy-10a-translation-defect) · [Deploy 10](#deploy-10-history) · [Lanes](#current-status) · [Owner questions](#open-owner-questions) · [Release process](#release-process) · [Golden Rules](#golden-rules) · [Queue](#queue) — elsewhere: [owner decisions](docs/owner-decisions.md) · [queue details](docs/queue-details.md) · [releases, holds, history](docs/history/releases.md) · [session log](docs/history/session-log.md)
+**Contents:** [Status](#status-snapshot--8-dec-2026-cambodia-utc7) · [Earlier snapshot](#earlier-snapshot--21-nov-2026-0916-cambodia-utc7-history) · [Fixed in 10a](#fixed-in-deploy-10a-translation-defect) · [Deploy 10](#deploy-10-history) · [Lanes](#current-status) · [Owner questions](#open-owner-questions) · [Release process](#release-process) · [Golden Rules](#golden-rules) · [Queue](#queue) — elsewhere: [owner decisions](docs/owner-decisions.md) · [queue details](docs/queue-details.md) · [releases, holds, history](docs/history/releases.md) · [session log](docs/history/session-log.md)
 
 Ending a session: update the Status snapshot, Current status and Queue here, reserve versions in the private version register, and write narrative to `docs/history/session-log.md`. Superseded snapshots move to the session log.
 
-## Status snapshot — 21 Nov 2026, 09:16 (Cambodia, UTC+7)
+## Status snapshot — 8 Dec 2026 (Cambodia, UTC+7)
+
+*Written 8 Dec 2026 from the lead's release record and checked against `git log` for every commit below. The repository proves each commit and its date. It does not prove release times, switch states or gate run numbers: those are marked "not confirmed here" where nothing in the repository shows them.*
+
+- **Production IS deploy 25:** `cbc93b553db312c93d11a272fc7d1ce07131101e` (6.0.3441), `main`, released 8 Dec 2026 at about 04:48 Cambodia time. It holds the count-task changes: a short task number (T-n), half-done counts that survive Back, a fully counted task that waits for approval, an administrator who approves and is then asked to confirm setting stock through the existing Set quantity path (per received date or branch total), task details, and tasks visible to every account that can open Inventory. Migration `0335_count_task_number_and_approval.sql` is applied: 256 migrations applied in total. Gate run, review and secrets-scan ids of this release: not confirmed here.
+- **The last four deploys** (every sha checked with `git cat-file -t`: all are commits, and the first three are ancestors of deploy 25):
+
+| deploy | commit | released (Cambodia) | what it held | migrations |
+| --- | --- | --- | --- | --- |
+| 25 | `cbc93b553db312c93d11a272fc7d1ce07131101e` (6.0.3441) | 8 Dec 2026, about 04:48 | count tasks, as above | 0335 |
+| 24 | `2667ff70dc8a6c80e0dabd82ada71f3ac8b5ef04` (6.0.3430) | 8 Dec 2026, about 03:45 | public website header: Saved, Account, Language and Theme in the top row; section links with icons, the current section highlighted, My List among them; Contact with Visit and Message per account; no card behind the header; opening a section keeps the shop-name row | none |
+| 23 | `00928076c848633d0f20a0c3067577d61976941b` (6.0.3377) | 4 Dec 2026, about 22:38 | optional sales columns on the Inventory page list (Net sold, Revenue, COGS, Profit; off by default; 30, 90 or 365 days) | 0334 `catalog_card_store` (new tables, its switch off) |
+| 22 | `fc611a0fc8402e6187bd426acbeeebd282c92216` (6.0.3350) | 3 Dec 2026 (time not confirmed here) | migrations 0324 to 0333; the read switch `report_atomic_long` was turned on that day | 0324 to 0333 |
+
+- **Read switches ON in production:** `report_atomic`, `report_atomic_long`, `ic_simple`, `ic_wired`, `ic_lot_counts`, `catalog_ranked_scope`. All others are off, among them `inventory_seek`, `sales_daily`, `catalog_cards` and `ic_fix_stock`. The switch states are read from production by the lead, not from this repository: not confirmed here.
+- **Every release passes:** the full release tests (`gate.yml`) green on the exact commit, an independent review and a secrets scan. Migrations apply before the Worker. At most two deploys per Cambodia date.
+- **Standing goal:** fit the Cloudflare Free plan. Every read shape reads at most 90,000 rows by 20 Dec 2026.
+- **Work in progress on 8 Dec, not released:**
+  - count-task follow-ups: Worker guards and cache, and Telegram alerts for "waiting for approval" and "approved";
+  - screen follow-ups: the sign-in update bar wording, the Tasks row details and two website nits;
+  - review of the supplier-filter read (`lane/f29-l1-ledger-filters`);
+  - a design for short searches and a public search limit.
+- **Releases between deploy 10a and deploy 22.** The history shows these commits for them; a compose or merge commit names a deploy but does not prove which commit went live. For every deploy not listed here, and for the live commit of every deploy listed, provenance is not recorded in the repository.
+  - Deploy 11: composed 21 Nov as `1fdacee43`, `64c2d668a`, `30c008251`, `beee89090` (lot-insert guard, bell catch-up, small website fixes, legal hedge scan). Live commit: provenance not recorded in the repository.
+  - Deploy 12: composed 21 Nov, last compose commit `27ccac698`. Live commit: provenance not recorded in the repository.
+  - Deploy 13: named by `05f10c547` (24 Nov, "merge main (deploy 13)"). Live commit: provenance not recorded in the repository.
+  - Deploy 16: composed 25 Nov as `0534f1cd7`, `33d3c77fa`, `c8b5386e7`, `dfc3cd852` onto deploy 15. Live commits of deploys 15 and 16: provenance not recorded in the repository.
+  - Deploy 21: composed 30 Nov as `c179801b5` and `d7662d6bc`. Live commit: provenance not recorded in the repository.
+  - Deploys 14, 17, 18, 19 and 20: no commit in the history names them; provenance not recorded in the repository.
+- **Standing limits and roles** of 21 Nov (the Plan tier, standing limits and roles bullets of the earlier snapshot below) stay in force unless a later owner decision changes them.
+
+## Earlier snapshot — 21 Nov 2026, 09:16 (Cambodia, UTC+7), history
+
+*Superseded 8 Dec 2026 by the snapshot above. Kept as written; "production" and "today" below mean 21 Nov.*
 
 - **Production IS deploy 10a:** `8f8912099bddaaa623c855141ea9ef3b0d9f0bad` (6.0.2857), live since 21 Nov 09:12 Cambodia time. Deploy run 44854252098 on exact-sha gate 44850487796 (green, 14 of 14 jobs); independent delta and security review: GO. `/api/runtime/version` shows revision `8f8912099bdd`, tier paid. Migrations: 242 applied, last 0319 (deploy 10 and 10a added none). `main` is that commit on the public and the private repository. Both deploy slots of Cambodia date 21 Nov are used: no further deploy today.
 - **Deploy 10 (history):** `ba3666906ad34b9c2f50183ed904f961c7abe8cd` (6.0.2835), live 21 Nov 07:09 to 09:12 Cambodia time; deploy run 44841500388 on exact-sha gate 44836347688 (green, 14 of 14 jobs). It is the rollback target for 10a if the live checks ever fail.
@@ -78,6 +111,8 @@ Nine read-only d1-export runs (44842077061 to 44844269887), all exit 0 and clean
 **Conditions from the reviews, none blocking.** The rollback workflow has no storage-binding check: it must exist before the old bucket is expired, and never roll back to a Worker older than `0ecf871d` after the expire. No lint yet refuses a writing BEFORE trigger (needed before the next trigger migration; 0320 only drops one).
 
 ## Current status
+
+*8 Dec 2026: the rows below are the claims of 21 Nov and are not re-checked. Deploys 11 to 25 have gone out since; which lane went into which deploy is not recorded here. Read each row against `git log` before relying on it.*
 
 States: built · review · gate · ready (gate green and review GO) · live. Lanes already live are in the [release history](docs/history/releases.md) and in the deploy 10 list above; the compose lanes of 10 and 10a and the merged lanes are released.
 
@@ -256,6 +291,8 @@ When two points seem to conflict, correctness wins, then the order above. A chan
 ## Queue
 
 ### Next, in order
+
+*8 Dec 2026: superseded as a plan. Items 1 to 3 below date from 21 Nov: deploy 10a and deploy 11 are long past and production is deploy 25 (see the status snapshot). The next free migration number is not 0321 any more: 0335 is applied. Items are kept as written for their detail; check each against `git log` first.*
 
 1. **Deploy 10a: live** (21 Nov 09:12). Done; no item left here. The live check was done by the lead on the real site (see the section above). A check against real phones is open (owner question 16).
 2. **Production steps after deploy 10:** the refund-credit census ran once after `main` was fast-forwarded and returned 0 rows, so no repair is needed; the old-bucket retire sequence (plan, reference query must be 0, expire, next day delete the bucket, then the R2 inventory), where expire waits for the rollback safety check in item 3E; switch `dash_overview_5m` ON (the owner allowed a 5-minute-old overview, 27 Oct) and keep the report_atomic shadow.

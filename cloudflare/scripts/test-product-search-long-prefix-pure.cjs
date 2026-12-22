@@ -57,6 +57,7 @@ function freshDb() {
     '0018_products_fts.sql',
     '0019_products_fts_code.sql',
     '0021_products_fts_name_trigram.sql',
+    '0049_product_search_compact_columns_index.sql',
   ]) db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrations', migration), 'utf8'))
   return db
 }

@@ -7,6 +7,8 @@
 // newest done/issue item (organization, session branch and chosen branch honoured), the day is UTC+7, "never" and "no category" last, ties by lowercased name then family key.
 // Mutants M1-M12 are planted in the library source and must each be caught.
 //
+// Three files share this body so that none runs longer than the release runner's per-file limit (one file took about 440 s): ORACLE_PART picks the part.
+//   this file (default part `real`): the real-code oracle matrix and the refusals     test-inventory-check-grouped-oracle-mutants-a-native.cjs: M1-M11, M13, M14     ...-mutants-b-native.cjs: M12
 // Run: node scripts/test-inventory-check-grouped-oracle-native.cjs
 const assert = require('node:assert/strict')
 const { bundle, bundleMutated, buildWorld: buildFreshWorld, adapter } = require('./harness/ic-grouped-world.cjs')
@@ -75,14 +77,18 @@ async function main() {
     return compared
   }
 
+  const part = process.env.ORACLE_PART || 'real'
+  const PART_MUTANTS = { 'mutants-a': ['M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M11', 'M13', 'M14'], 'mutants-b': ['M12'] } // M12 (the 403 rule) is only caught after the five worlds of the matrix, about 150 s on its own; the others stop at their first diverging world
+  assert.ok(part === 'real' || PART_MUTANTS[part], `ORACLE_PART must be real, mutants-a or mutants-b, not ${part}`)
   const only = process.env.ONLY_MUTANTS ? process.env.ONLY_MUTANTS.split(',') : null
-  if (!only) await check('real code: grouped pages equal the oracle on every world, scope and pager (G1-G4, G6)', async () => {
+  const partMutants = only || PART_MUTANTS[part] || []
+  if (!only && part === 'real') await check('real code: grouped pages equal the oracle on every world, scope and pager (G1-G4, G6)', async () => {
     let compared = 0
-    for (let seed = 1; seed <= 5; seed++) compared += await runWorld(real, seed)
+    for (let seed = 1; seed <= 5; seed++) { const t0 = Date.now(); const n = await runWorld(real, seed); compared += n; console.log(`  seed ${seed}: ${n} rows compared in ${Math.round((Date.now() - t0) / 1000)} s`) }
     assert.ok(compared > 1500, `${compared} rows compared`)
   })
 
-  if (!only) await check('refusals: sort beside groupBy, a session, a bad value, and category without the grant', async () => {
+  if (!only && part === 'real') await check('refusals: sort beside groupBy, a session, a bad value, and category without the grant', async () => {
     const { db } = buildWorld(3)
     const run = (user, query, check = {}) => real.readInventoryCheckProductsSimple(adapter(db), user, query, { lowStock, check: { organizationId: 1, viewerId: user.id, canSeeStaffIdentity: () => true, ...check } })
     const refused = async (promise, status, code, parameter) => assert.rejects(promise, e => { assert.equal(e.status, status); assert.equal(e.code, code); assert.equal(e.parameter, parameter); return true })
@@ -95,28 +101,33 @@ async function main() {
   })
 
   const MUTANTS = {
-    M1: ['inventoryCheckGrouping.ts', ['MAX(i.updated_at)', 'MIN(i.updated_at)']],
-    M2: ['inventoryCheckGrouping.ts', ['AND s.organization_id IS @checkOrg', 'AND 1=1']],
-    M3: ['inventoryCheckGrouping.ts', [' AND s.branch_id=i.branch_id)`', ')`']],
-    M4: ['inventoryCheckGrouping.ts', ["i.state IN ('done','issue')", "i.state IN ('done','issue','unstarted')"]],
+    // The list reads each product's newest finished item once, in its cohort (latestSeekSql); the oracle's date is the newest of those.
+    M1: ['inventoryCheckProducts.ts', ['ORDER BY i.updated_at DESC,i.session_id DESC LIMIT 1)`\nconst LATEST_PACKED_SQL', 'ORDER BY i.updated_at ASC,i.session_id ASC LIMIT 1)`\nconst LATEST_PACKED_SQL']],
+    M2: ['inventoryCheckProducts.ts', ["FROM inventory_check_sessions WHERE status='closed' AND organization_id IS @checkOrg AND ${setRecordVisibleSql('inventory_check_sessions')})\n      ORDER BY i.updated_at DESC", "FROM inventory_check_sessions WHERE status='closed' AND ${setRecordVisibleSql('inventory_check_sessions')})\n      ORDER BY i.updated_at DESC"]],
+    M3: ['inventoryCheckProducts.ts', ['AND (i.session_id,i.branch_id) IN (SELECT id,branch_id FROM inventory_check_sessions', 'AND (i.session_id) IN (SELECT id FROM inventory_check_sessions']],
+    M4: ['inventoryCheckProducts.ts', ["AND i.state IN ('done','issue') AND (i.session_id", "AND i.state IN ('done','issue','unstarted') AND (i.session_id"]],
     M5: ['inventoryCheckGrouping.ts', ["export const BUSINESS_DAY_SHIFT = '+7 hours'", "export const BUSINESS_DAY_SHIFT = '+0 hours'"]],
     M6: ['inventoryCheckGrouping.ts', ["rankingOrder: '(family_num_sort IS NULL) ASC,family_num_sort DESC", "rankingOrder: '(family_num_sort IS NULL) DESC,family_num_sort DESC"]],
-    M7: ['familyPagination.ts', ['FROM families)` : `SELECT family_root_id, ROW_NUMBER()', 'FROM families) WHERE family_rank > @__familyOffset AND family_rank <= @__familyOffsetEnd` : `SELECT family_root_id, ROW_NUMBER()']],
+    // The list reads its page on the seek path (f29b4): the grouped page cut loses its offset, so every page repeats page 1.
+    M7: ['familyPagination.ts', ['LIMIT @__familyPageSize OFFSET @__familyOffset) f', 'LIMIT @__familyPageSize) f']],
     M8: ['inventoryCheckProducts.ts', ['checkable: true, matches_filters: true, ...by ? { group_key: row.group_key } : {} })', "checkable: true, matches_filters: true, ...by ? { group_key: row.check_at ? 'd:' + dayOfRow(row.check_at) : 'never' } : {} })"]],
-    M9: ['familyPagination.ts', ['FROM (SELECT *, ROW_NUMBER() OVER (ORDER BY ${familyOrderSql}, family_root_id ASC) AS family_rank FROM families)` : `SELECT', 'FROM (SELECT *, ROW_NUMBER() OVER (ORDER BY ${familyOrderSql}) AS family_rank FROM families)` : `SELECT']],
+    M9: ['familyPagination.ts', ['ORDER BY ${familyOrderSql}, family_root_id ASC LIMIT @__familyPageSize OFFSET @__familyOffset) f', 'ORDER BY ${familyOrderSql} LIMIT @__familyPageSize OFFSET @__familyOffset) f']],
     M10: ['inventoryCheckGrouping.ts', ["rankingOrder: '(family_num_sort IS NULL) ASC,family_num_sort DESC,family_name ASC'", "rankingOrder: 'family_name ASC,(family_num_sort IS NULL) ASC,family_num_sort DESC'"]],
     M11: ['inventoryCheckGrouping.ts', ["`NULLIF(lower(trim(COALESCE(${alias}.category,''))),'')`", "`NULLIF(COALESCE(${alias}.category,''),'')`"]],
+    // The group-row form: a group's first rank is its last minus its families (off by one), and the groups run in key order instead of the family ranking.
+    M13: ['familyPagination.ts', ['g.__group_last - g.__group_families + 1 AS __group_first', 'g.__group_last - g.__group_families AS __group_first']],
+    M14: ['familyPagination.ts', ['(ORDER BY ${groupRows.groupOrderSql}, __group_key ROWS UNBOUNDED PRECEDING)', '(ORDER BY __group_key ROWS UNBOUNDED PRECEDING)']],
     M12: ['inventoryCheckAccess.ts', ["    if (result.groupBy === 'category') requireField('category', 'groupBy')\n", '']],
   }
   const files = { 'inventoryCheckGrouping.ts': 'inventoryCheckProducts.ts', 'familyPagination.ts': 'inventoryCheckProducts.ts', 'inventoryCheckProducts.ts': 'inventoryCheckProducts.ts', 'inventoryCheckAccess.ts': 'inventoryCheckProducts.ts' }
-  await check('mutants M1-M12 are each caught by the oracle', async () => {
+  if (partMutants.length) await check(`mutants ${partMutants.join(', ')} are each caught by the oracle`, async () => {
     const caught = {}
     for (const [id, [file, pair]] of Object.entries(MUTANTS)) {
-      if (only && !only.includes(id)) continue
+      if (!partMutants.includes(id)) continue
+      const startedAt = Date.now()
       const edits = { [file]: [pair] }
       // M9 drops the family-key tie-break from the ranking AND from the page order (the ranking alone is hidden by GROUP BY's own key order).
-      const wrapperTail = String.fromCharCode(10) + '      const result = await schemaBatch(db, [statements[0], { ...statements[1], sql: wrappedPageSql }, { sql: branchesSql'
-      if (id === 'M9') edits['inventoryCheckProducts.ts'] = [['__page.__family_root_id ASC,${IC_PAGE_INTRA_ORDER_SQL}`' + wrapperTail, '${IC_PAGE_INTRA_ORDER_SQL}`' + wrapperTail]]
+      if (id === 'M9') edits['inventoryCheckProducts.ts'] = [["'family_num_sort')},__page.__family_root_id ASC,${IC_PAGE_INTRA_ORDER_SQL}`,", "'family_num_sort')},${IC_PAGE_INTRA_ORDER_SQL}`,"]]
       if (id === 'M8') edits[file] = [[...pair], ["const invalid = (parameter: string)", "const dayOfRow = (at: unknown) => String(at).slice(0, 10)\nconst invalid = (parameter: string)"]]
       const api = await bundleMutated(files[file], edits)
       let failure = null
@@ -126,7 +137,9 @@ async function main() {
         if (id === 'M12') await api.readInventoryCheckProductsSimple(adapter(buildWorld(3).db), noCategory, { groupBy: 'category' }, { lowStock, check: { organizationId: 1, viewerId: 3, canSeeStaffIdentity: () => true } }).then(() => assert.fail('category read without the grant'), e => assert.equal(e.status, 403, `M12 answered ${e.status} ${e.code}`))
       } catch (error) { failure = error }
       caught[id] = !!failure
+      console.log(`  ${id} ${failure ? 'caught' : 'SURVIVED'} in ${Math.round((Date.now() - startedAt) / 1000)} s`)
     }
+    assert.deepEqual(Object.keys(caught).sort(), [...partMutants].sort(), 'every mutant of this part must have run')
     const survived = Object.entries(caught).filter(([, hit]) => !hit).map(([id]) => id)
     assert.deepEqual(survived, [], `mutants that survived: ${survived.join(', ')}`)
   })

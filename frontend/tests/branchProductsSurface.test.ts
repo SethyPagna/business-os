@@ -4,6 +4,7 @@ import test from 'node:test'
 import { createRequire } from 'node:module'
 import { transformSync } from 'esbuild'
 import { buildInventoryProductsSearchParams } from '../src/components/inventory/inventoryProductsQuery.ts'
+import { INVENTORY_COLUMNS } from '../src/components/inventory/config/inventoryTableColumns.ts'
 
 const inventory = fs.readFileSync(new URL('../src/components/inventory/Inventory.tsx', import.meta.url), 'utf8')
 const surface = fs.readFileSync(new URL('../src/components/inventory/InventoryProductsSurface.tsx', import.meta.url), 'utf8')
@@ -24,8 +25,8 @@ test('product search has an independent tracked lifecycle and branch-scoped quer
   // N10: the params object moved into the pure buildInventoryProductsSearchParams
   // helper (tested behaviourally below) so the date mapping is provable; the
   // call site now hands it branch/query/page/pageSize AND the shared range.
-  assert.match(inventory, /searchInventoryProducts\(\{\s*\.\.\.buildInventoryProductsSearchParams\(\{[\s\S]{0,400}branchFilter,[\s\S]{0,300}query: deferredSearch,[\s\S]{0,200}page: productsPage,[\s\S]{0,120}pageSize: productsPageSize,[\s\S]{0,120}range: stripRange,[\s\S]{0,40}\}\),\s*\.\.\.rankedSearchOverride\(productSearchParamsKey\)/)
-  assert.match(inventory, /\[branchFilter, deferredSearch, isActive, needsProductsData, productSearchParamsKey, productsPage, productsPageSize, productsScope, searchMode, stripRange\.endDate, stripRange\.startDate, stripRange\.endTime, stripRange\.startTime, tr\]/)
+  assert.match(inventory, /searchInventoryProducts\(\{\s*\.\.\.buildInventoryProductsSearchParams\(\{[\s\S]{0,400}branchFilter,[\s\S]{0,300}query: deferredSearch,[\s\S]{0,200}page: productsPage,[\s\S]{0,120}pageSize: productsPageSize,[\s\S]{0,120}range: salesRange,[\s\S]{0,80}\}\),\s*\.\.\.rankedSearchOverride\(productSearchParamsKey\)/)
+  assert.match(inventory, /\[branchFilter, deferredSearch, isActive, needsProductsData, productSearchParamsKey, productsPage, productsPageSize, productsScope, salesFigures, salesRange\.endDate, salesRange\.startDate, salesRange\.endTime, salesRange\.startTime, searchMode, tr\]/)
   assert.doesNotMatch(inventory, /settleLoaderMap\([\s\S]{0,700}searchInventoryProducts/)
 })
 
@@ -36,7 +37,7 @@ test('product search has an independent tracked lifecycle and branch-scoped quer
 // These cases fail on the old inline params object, which had no date keys at
 // all, and on a both-or-nothing implementation that drops a half-open range.
 test('the products search params carry the shared range verbatim and omit it when blank', () => {
-  const base = { branchFilter: 'all', query: '', searchMode: 'and', page: 1, pageSize: 20 }
+  const base = { branchFilter: 'all', query: '', searchMode: 'and', page: 1, pageSize: 20, salesFigures: true }
   const blank = buildInventoryProductsSearchParams({ ...base, range: { startDate: '', endDate: '' } })
   assert.ok(!('startDate' in blank), 'a blank range must not send an empty startDate')
   assert.ok(!('endDate' in blank), 'a blank range must not send an empty endDate')
@@ -75,10 +76,10 @@ test('scope changes reset paging and stale responses cannot replace the latest r
   resolveOld(['stale branch'])
   await first
   assert.deepEqual(rows, ['new branch'])
-  assert.match(inventory, /useEffect\(\(\) => \{\s*setProductsPage\(1\)\s*\}, \[branchFilter, deferredSearch, searchMode, stripRange\.endDate, stripRange\.startDate, stripRange\.endTime, stripRange\.startTime\]\)/)
+  assert.match(inventory, /useEffect\(\(\) => \{\s*setProductsPage\(1\)\s*\}, \[branchFilter, deferredSearch, searchMode, salesRange\.endDate, salesRange\.startDate, salesRange\.endTime, salesRange\.startTime\]\)/)
   // The cached page is keyed by scope; without the range in the key a
   // date change would keep showing the previous window's money columns.
-  assert.match(inventory, /const productsScope = JSON\.stringify\(\[inventoryStatsScope, productsPage, productsPageSize, stripRange\.startDate, stripRange\.endDate, stripRange\.startTime, stripRange\.endTime\]\)/)
+  assert.match(inventory, /const productsScope = JSON\.stringify\(\[inventoryStatsScope, productsPage, productsPageSize, salesFigures, salesRange\.startDate, salesRange\.endDate, salesRange\.startTime, salesRange\.endTime\]\)/)
 })
 
 test('compact grouped rows expose scoped quantity, barcode, detail popup and canonical link without SKU', () => {
@@ -89,8 +90,8 @@ test('compact grouped rows expose scoped quantity, barcode, detail popup and can
   // has no such column), so this outlier column and its mobile line go.
   assert.doesNotMatch(surface, /t\('sku'\)/)
   assert.doesNotMatch(surface, /product\.sku/)
-  assert.match(surface, /const columnCount = 11/)
-  assert.match(surface, /t\('barcode'\)/)
+  assert.match(surface, /const columnCount = columns\.length \+ 1/)
+  assert.ok(INVENTORY_COLUMNS.some((column) => column.label === 'barcode'))
   assert.match(surface, /onClick=\{\(\) => onOpenDetail\(row\)\}/)
   assert.match(surface, /onOpenInCatalogue\(product\)/)
   assert.match(inventory, /setDetailProduct/)
@@ -105,6 +106,7 @@ const module = { exports: {} as Record<string, any> }
 const compiled = transformSync(surface, { loader: 'tsx', format: 'cjs', jsx: 'automatic' }).code
 new Function('require', 'module', 'exports', compiled)((id: string) => {
   if (id === 'react' || id === 'react/jsx-runtime') return require(id)
+  if (id.includes('inventoryTableColumns')) return require('../src/components/inventory/config/inventoryTableColumns.ts')
   if (id.includes('productGrouping')) return require('../src/utils/productGrouping.ts')
   if (id.includes('unmergedTwinHint')) return { unmergedTwinHint: () => '' }
   if (id.includes('useTwinDismissalsLoader')) return { useTwinDismissals: () => new Set() }
@@ -132,7 +134,7 @@ test('real shared grouping keeps every duplicate record as its own row with its 
   assert.equal(api.scopedProductValue(group.rows[1], group.items, 'all'), 28, 'its own quantity times its own cost')
   assert.equal(api.scopedProductValue({ id: 3 }, [{ id: 3, branch_stock: [{ branch_id: 1, quantity: 2 }] }], '1'), null)
 })
-const props = { items: rows, total: 1, page: 1, pageSize: 20, totalPages: 1, branchFilter: '1', loading: false, error: null, serverStats: { total_products: 999, stock_value_usd: 12345 }, statsLoading: false, t: (key: string) => key, fmtUSD: (value: number) => `$${value}`, fmtKHR: (value: number) => `${value}KHR`, onPageChange: () => {}, onPageSizeChange: () => {}, onOpenDetail: () => {}, onOpenInCatalogue: () => {} }
+const props = { columns: [...INVENTORY_COLUMNS], items: rows, total: 1, page: 1, pageSize: 20, totalPages: 1, branchFilter: '1', loading: false, error: null, serverStats: { total_products: 999, stock_value_usd: 12345 }, statsLoading: false, t: (key: string) => key, fmtUSD: (value: number) => `$${value}`, fmtKHR: (value: number) => `${value}KHR`, onPageChange: () => {}, onPageSizeChange: () => {}, onOpenDetail: () => {}, onOpenInCatalogue: () => {} }
 test('actual surface restores existing-data columns, server totals, expand and gated raw-id actions', () => {
   const html = render(React.createElement(api.default, props))
   for (const label of ['cost', 'price', 'stock_val', 'branches', 'barcode']) assert.ok(html.includes(label), `${label} column should stay`)
@@ -147,12 +149,12 @@ test('actual surface restores existing-data columns, server totals, expand and g
   const withAdjust = render(React.createElement(api.default, { ...props, onAdjust: () => {} }))
   assert.ok(withAdjust.includes('adjust_stock'))
   assert.ok(withAdjust.includes('data-inventory-product-menu'), 'desktop product cell keeps a compact reachable action menu')
-  assert.equal((html.match(/<th /g) || []).length, 11, 'desktop header drops the dedicated Actions column')
+  assert.equal((html.match(/<th /g) || []).length, INVENTORY_COLUMNS.length + 1, 'desktop header drops the dedicated Actions column')
   const dataRows = Array.from(html.matchAll(/<tr class="[^"]*hover:bg-blue[^"]*">([\s\S]*?)<\/tr>/g) as Iterable<RegExpMatchArray>)
   assert.equal(dataRows.length, 2, 'two unmerged duplicates render two desktop product rows')
   const firstDataRow = dataRows[0]
   assert.ok(firstDataRow, 'the desktop row is available for cell-count parity')
-  assert.equal((firstDataRow[1].match(/<td /g) || []).length, 11, 'each product row aligns with the 11-column header')
+  assert.equal((firstDataRow[1].match(/<td /g) || []).length, INVENTORY_COLUMNS.length + 1, 'each product row aligns with the header')
 })
 test('real loading/error/empty render paths and absent metrics never fake financial zero', () => {
   assert.ok(render(React.createElement(api.default, { ...props, loading: true })).includes('animate-pulse'))

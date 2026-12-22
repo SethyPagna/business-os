@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { acquisitionCostResponses, canViewAcquisitionCosts, canEditAcquisitionCosts, isAcquisitionCostImport } from '../lib/acquisitionCostAccess'
 import { enqueueImageNormalization } from '../lib/imageAudit'
 import { getDb } from '../lib/db'
+import { countRawRows } from '../lib/stockTransaction'
 import { getImportFencedDb, isImportMaintenanceFenceError } from '../lib/importMaintenanceFence'
 import { requireAuth, type SessionUser } from '../lib/auth'
 import { hasPermission, hasAnyPermission, isActionBlocked, getActionTier } from '../lib/permissions'
@@ -501,6 +502,7 @@ app.get('/', async (c) => {
     WHERE j.type IN (${placeholders})
     ORDER BY j.created_at DESC LIMIT ?
   `).bind(...types, limit).all<Record<string, unknown>>()
+  countRawRows(rows)
   return c.json({ success: true, jobs: (rows.results || []).map(serializeJob) })
 })
 

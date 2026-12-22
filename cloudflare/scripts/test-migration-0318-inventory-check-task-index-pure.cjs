@@ -17,8 +17,9 @@ const migration = '0318_inventory_check_task_index.sql'
 const sql = fs.readFileSync(path.join(directory, migration), 'utf8')
 assert.equal(sql.includes('\r'), false, 'the migration is LF-only')
 assert.equal(/WITHOUT ROWID/i.test(sql), false, 'a table without rowid breaks backups; this adds only an index')
+// the Worker reads the columns of migration 0335 (task number, approval), applied last as in production
 const files = fs.readdirSync(directory).filter(file => file.endsWith('.sql') && file < migration).sort()
-const chain = () => { const db = new DatabaseSync(':memory:'); for (const file of files) db.exec(fs.readFileSync(path.join(directory, file), 'utf8')); return db }
+const chain = () => { const db = new DatabaseSync(':memory:'); for (const file of files) db.exec(fs.readFileSync(path.join(directory, file), 'utf8')); db.exec(fs.readFileSync(path.join(directory, '0335_count_task_number_and_approval.sql'), 'utf8')); return db }
 const plan = (db, statement, params) => { const prepared = db.prepare(`EXPLAIN QUERY PLAN ${statement}`); prepared.setAllowUnknownNamedParameters(true); return prepared.all(params).map(row => row.detail).join(' | ') }
 const NAME = 'inventory_check_sessions_kind_task'
 

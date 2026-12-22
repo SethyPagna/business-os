@@ -99,6 +99,7 @@ import {
 import { buildProductSearchTerms } from '../../utils/searchTerms.ts'
 import { matchesSearchTermGroups } from '../../utils/searchMatch.ts'
 import { findScanHit } from '../../utils/scanExactHit.ts'
+import { posSearchDebounceMs } from '../../utils/posSearchDebounce.ts'
 import { useTwinDismissals } from '../shared/useTwinDismissalsLoader.ts'
 import { classifyScanMiss } from '../../utils/scanMiss.ts'
 import { posCustomerSearchRequest } from './posCustomerSearch.ts'
@@ -117,7 +118,7 @@ import { contactDisplayAddress, deliveryDisplayAddress } from '../contacts/conta
 import { filterSelectableCustomerRows, isAnonymousCustomerIdentity, isSelectableCustomerIdentity, resolveSelectableCustomerById } from '../../utils/customerIdentity.ts'
 import type { BatchSelection } from '../../api/batchesTransport.ts'
 import { captureActorReadScope, isActorReadScopeCurrent, assertActorSessionDispatchAllowed } from '../../api/actorReadScope.ts'
-import { captureOfflineSaleOwner, normalizeOfflineSaleOwner, offlineSaleOwnersMatch, stampOfflineSaleOwner, OFFLINE_OWNER_REVIEW_MESSAGE } from '../../api/offlineQueueOwnership.ts'
+import { captureOfflineSaleOwner, frozenSaleOwnerStillCurrent, normalizeOfflineSaleOwner, organizationAssignedSince, stampOfflineSaleOwner, OFFLINE_OWNER_REVIEW_MESSAGE } from '../../api/offlineQueueOwnership.ts'
 import { useSaleMoneyCapability } from '../sales/useSaleMoneyCapability.ts'
 import { saleSecurityFingerprint } from '../sales/saleSettlementConfig.ts'
 import { canonicalSaleReceipt, frozenSaleCheckoutBody, SaleCheckoutRecoveryRequiredError } from '../../utils/saleMoneyV1.ts'
@@ -662,8 +663,8 @@ async function createPosSale(payload: Record<string, unknown>, scope = captureAc
 
 function assertPosCheckoutOwner(payload: Record<string, unknown> | undefined, user: AppContextValue['user']): void {
   const owner = normalizeOfflineSaleOwner(payload?.offline_owner)
-  if (!owner || owner.actor_id !== Number(user?.id) || owner.organization_id !== (user?.organization_id ?? null)
-    || !offlineSaleOwnersMatch(owner, captureOfflineSaleOwner())) throw new Error(OFFLINE_OWNER_REVIEW_MESSAGE)
+  if (!owner || owner.actor_id !== Number(user?.id) || !organizationAssignedSince(owner.organization_id, user?.organization_id ?? null)
+    || !frozenSaleOwnerStillCurrent(owner, captureOfflineSaleOwner())) throw new Error(OFFLINE_OWNER_REVIEW_MESSAGE)
 }
 
 function normalizeOrder(order: Partial<PosOrder> = {}, fallbackIndex = 1): PosOrder {
@@ -1384,7 +1385,7 @@ export default function POS() {
   // loyalty redemption has its own rate (business rule, Aug 31 2026). Falls
   // back to the main rate until an admin sets change_exchange_rate in Settings.
   const changeExchangeRate = resolveChangeExchangeRate(settings.change_exchange_rate, exchangeRate)
-  const debouncedProductSearch = useDebouncedValue(search, 180)
+  const debouncedProductSearch = useDebouncedValue(search, posSearchDebounceMs(search, pendingScanRef.current))
   // G37: the typed text is matched on this device by the shared search core
   // and sent as ranked ids; the server text search stays the fallback.
   const searchIndexGeneration = useProductSearchIndex(isActive)
@@ -2261,7 +2262,7 @@ export default function POS() {
   }
 
 // Product filter: comma-separated terms, AND/OR mode (same as Products page)
-  // Built from `debouncedProductSearch` (180ms, the same value that drives
+  // Built from `debouncedProductSearch` (350ms, the same value that drives
   // loadCatalogData's server fetch below), not a per-keystroke
   // `useDeferredValue` -- previously this re-narrowed the currently loaded
   // grid on every keystroke, so typing visibly shrank the product list one
@@ -2391,7 +2392,7 @@ export default function POS() {
       // same "instant feedback between debounce ticks" re-filter pattern as
       // Products.tsx's filterProductsForPage: `searchTerms` reacts to
       // `deferredSearch` (near-immediate) while the server re-fetch waits on
-      // `debouncedProductSearch` (180ms), so typing narrows the *last
+      // `debouncedProductSearch` (350ms), so typing narrows the *last
       // fetched page* right away instead of waiting on the next round-trip.
       // It can only ever narrow what the server already returned, never add
       // back a product the server didn't send for this page/query -- so it

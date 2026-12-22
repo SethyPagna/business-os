@@ -23,6 +23,7 @@ const read = (rel: string): string => fs.readFileSync(path.join(here, '..', rel)
 const index = read('src/index.tsx')
 const appUpdate = read('src/utils/appUpdate.ts')
 const app = read('src/App.tsx')
+const banner = read('src/components/shared/AppUpdateBanner.tsx')
 const sidebar = read('src/components/navigation/Sidebar.tsx')
 
 // 1. The live registration must be handed to a watcher, not checked once and
@@ -77,9 +78,10 @@ assert.doesNotMatch(
 
 // 6. One restart path, shared by the top bar and the manual menu item, so the
 //    unsaved-work guard cannot drift apart between them.
-assert.match(app, /restartIntoLatestApp/, 'the top-bar prompt must restart through the shared path')
+assert.match(banner, /restartIntoLatestApp/, 'the top-bar prompt must restart through the shared path')
 assert.match(sidebar, /restartIntoLatestApp/, 'the manual menu item must use the same shared path')
-assert.match(app, /function AppUpdateBanner\(/, 'the top-bar update prompt must exist')
+assert.match(banner, /function AppUpdateBanner\(/, 'the top-bar update prompt must exist')
+assert.match(app, /import AppUpdateBanner from '\.\/components\/shared\/AppUpdateBanner\.tsx'/, 'the shell must mount the update prompt')
 
 // 7. The shared restart must keep guarding unfinished work before it reloads.
 assert.match(appUpdate, /hasDirtyWork\(\)/, 'restart must refuse to discard unfinished work')

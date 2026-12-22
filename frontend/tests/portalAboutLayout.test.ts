@@ -64,7 +64,7 @@ run('the cover fills a box of its own ratio and never letterboxes: object-cover,
   assert.match(cover, /\{ aspectRatio: String\(ratio\), \['--cover-ratio' as string\]: String\(ratio\) \}/, 'a square or tall picture keeps its own ratio')
   assert.match(cover, /max-w-\[min\(100%,460px,calc\(60\*var\(--app-vh\)\*var\(--cover-ratio\)\)\)\]/, 'its box is never wider than 460 px or taller than 60vh')
   assert.match(cover, /md:w-\[460px\] md:max-w-\[45%\]/, 'the two-column hero keeps the picture in its own column')
-  assert.match(about, /twoColumn \? 'md:flex md:items-center md:gap-8 md:p-6' : ''/, 'from md the text sits beside a square or tall picture')
+  assert.match(about, /twoColumn \? 'md:flex md:items-center md:gap-8' : ''/, 'from md the text sits beside a square or tall picture')
   assert.match(about, /const twoColumn = hasCover && coverShapeNow === 'tall'/)
 })
 
@@ -90,7 +90,7 @@ run('the wrapper is gone: flat surfaces on the page, no Contact button in the he
   assert.doesNotMatch(about, /bg-white\/90 backdrop-blur-sm/, 'the old translucent plate over the photo is gone')
   assert.match(about, /<section className="space-y-4 py-4 sm:py-5">/)
   assert.match(about, /flex items-start gap-3 pt-4 sm:gap-4/, 'the row holding the name has no negative margin, so the name sits below the banner')
-  assert.match(about, /hasCover \? '' : '-mt-11 sm:-mt-14'/, 'only the round logo overlaps the gradient banner edge')
+  assert.match(about, /hasCover \? '' : '-mt-11 sm:-mt-14 border-4 border-\[#f4f1ea\] dark:border-\[#0b0b0c\]'/, 'only the round logo overlaps the gradient banner edge')
   assert.doesNotMatch(about.slice(0, about.indexOf('function FaqSkeleton')), /PortalContactButton|onOpenContact/, 'the header Contact is the one entry point on About')
   assert.match(tabs, /<PortalContactRows inline entries=\{contactEntries\}/, 'the FAQ shows the chat rows itself, where its Contact button was')
 })

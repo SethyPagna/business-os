@@ -27,6 +27,7 @@ import { buildInClause, chunkForBinding } from '../lib/sqlBinding'
 import type { D1Compat } from '../lib/db'
 import { INTRA_FAMILY_NAME_BARCODE_SQL, paginateProductFamilies } from '../lib/familyPagination'
 import { getFamilyStockStats } from '../lib/familyStockStats'
+import { readSwitch } from '../lib/readSwitches'
 import { loadLowStockConfig, lowStockThresholdSql, type LowStockConfig } from '../lib/lowStockSettings'
 import { requireAuth, type SessionUser } from '../lib/auth'
 import { getActionTier } from '../lib/permissions'
@@ -930,6 +931,7 @@ app.get('/:id/stock', async (c) => {
   const branchId = Number.parseInt(id, 10)
   const page = normalizePositiveInt(c.req.query('page'), 1, { min: 1, max: 100000 })
   const pageSize = normalizePositiveInt(c.req.query('pageSize') || c.req.query('page_size'), 20, { min: 1, max: 100 })
+  const seek = await readSwitch(c.env, 'inventory_seek')
   const lowStock = await loadLowStockConfig(c.env)
   const { where, params, stockState, matchRankSql, rankCteSql, matchTierSql } = buildBranchStockWhere(c, branchId, lowStock)
   const whereSql = `WHERE ${where.join(' AND ')}`
@@ -965,8 +967,9 @@ app.get('/:id/stock', async (c) => {
       whereSql: summaryWhereSql,
       params: summaryWhere.params,
       qtyExpr: 'COALESCE(bs.quantity, 0)',
+      positiveUnitCostSql: seek ? positiveUnitCostSql : undefined,
     }),
-    db.prepare(`
+    seek ? Promise.resolve(undefined) : db.prepare(`
       SELECT
         SUM(CASE WHEN COALESCE(bs.quantity, 0) > 0 THEN 1 ELSE 0 END) AS positive_products,
         COALESCE(SUM(CASE WHEN COALESCE(bs.quantity, 0) > 0 AND ${positiveUnitCostSql} IS NOT NULL THEN bs.quantity * ${positiveUnitCostSql} END), 0) AS positive_value_usd,
@@ -976,18 +979,20 @@ app.get('/:id/stock', async (c) => {
       ${summaryWhereSql}
     `).get(summaryWhere.params),
   ])
+  // ON, the "has any stock" figures come out of the family stats statement (same rows, one pass); OFF, from their own statement.
+  const positive = (seek ? familyStats : positiveRow) as Record<string, unknown> | undefined
   const summary = {
     total_products: familyStats.total_products,
     in_stock_products: familyStats.in_stock,
     healthy_products: familyStats.healthy,
     low_stock_products: familyStats.low_stock,
     out_of_stock_products: familyStats.out_of_stock,
-    positive_products: Number((positiveRow as Record<string, unknown>)?.positive_products || 0),
-    positive_value_usd: Number((positiveRow as Record<string, unknown>)?.positive_value_usd || 0),
+    positive_products: Number(positive?.positive_products || 0),
+    positive_value_usd: Number(positive?.positive_value_usd || 0),
     total_value_usd: familyStats.stock_value_usd,
     stock_value_unknown_products: familyStats.stock_value_unknown_products,
     stock_value_unknown_quantity: familyStats.stock_value_unknown_quantity,
-    positive_stock_value_unknown_products: Number((positiveRow as Record<string, unknown>)?.positive_stock_value_unknown_products || 0),
+    positive_stock_value_unknown_products: Number(positive?.positive_stock_value_unknown_products || 0),
   }
 
   // Grouped products (parent_id families) are treated as a single unit for
@@ -1013,6 +1018,9 @@ app.get('/:id/stock', async (c) => {
     matchRankSql,
     rankCteSql,
     matchTierSql,
+    // A list with no typed text is read by the seek page (one ranking pass, a keyed fetch of the rows) with its family lookups spelled as index seeks. Typed text keeps the default statements.
+    seekPage: seek && !matchRankSql && !rankCteSql && !matchTierSql,
+    parentSeek: seek && !matchRankSql && !rankCteSql && !matchTierSql,
   })
 
   return c.json({

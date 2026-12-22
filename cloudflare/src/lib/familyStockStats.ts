@@ -57,6 +57,9 @@ export interface FamilyStockStatsOptions {
   // SQL expression for a row's quantity, e.g. 'COALESCE(p.stock_quantity, 0)'
   // or a branch-scoped 'COALESCE(selected_bs.quantity, 0)'.
   qtyExpr: string
+  // The branch stock list's "has any stock" figures (positive_products, positive_value_usd, positive_stock_value_unknown_products) read from the same matched rows,
+  // instead of a second statement over the same population. The SQL is the unit cost of a row (references `p.` only).
+  positiveUnitCostSql?: string
 }
 
 export interface FamilyStockStats {
@@ -73,6 +76,10 @@ export interface FamilyStockStats {
   // cost only" and these two say how much of the shelf it leaves out.
   stock_value_unknown_products: number
   stock_value_unknown_quantity: number
+  // Only with positiveUnitCostSql.
+  positive_products?: number
+  positive_value_usd?: number
+  positive_stock_value_unknown_products?: number
 }
 
 export type FamilyStockAlertState = 'low' | 'out'
@@ -99,13 +106,22 @@ export interface FamilyStockAlertPage {
 }
 
 export async function getFamilyStockStats(opts: FamilyStockStatsOptions): Promise<FamilyStockStats> {
-  const { db, joinSql, whereSql, params, qtyExpr, lowStock } = opts
+  const { db, joinSql, whereSql, params, qtyExpr, lowStock, positiveUnitCostSql } = opts
+  const positiveColumn = positiveUnitCostSql ? `,\n        ${positiveUnitCostSql} AS positive_unit_cost` : ''
+  const positiveSelect = positiveUnitCostSql ? ', MAX(pos.positive_products) AS positive_products, MAX(pos.positive_value_usd) AS positive_value_usd, MAX(pos.positive_stock_value_unknown_products) AS positive_stock_value_unknown_products' : ''
+  const positiveFrom = positiveUnitCostSql ? `, (
+      SELECT
+        SUM(CASE WHEN qty > 0 THEN 1 ELSE 0 END) AS positive_products,
+        COALESCE(SUM(CASE WHEN qty > 0 AND positive_unit_cost IS NOT NULL THEN qty * positive_unit_cost END), 0) AS positive_value_usd,
+        SUM(CASE WHEN qty > 0 AND positive_unit_cost IS NULL THEN 1 ELSE 0 END) AS positive_stock_value_unknown_products
+      FROM matched
+    ) pos` : ''
   // Alerts off yields '-1' here, so `qty <= low_threshold` matches nothing and
   // `qty > low_threshold` matches everything: the low_stock bucket empties into
   // healthy without this query growing a branch, and out_of_stock is untouched.
   const lowThresholdSql = lowStockThresholdSql(lowStock, 'p.low_stock_threshold')
   const row = await db.prepare(`
-    WITH matched AS (
+    WITH matched AS ${positiveUnitCostSql ? 'MATERIALIZED ' : ''}(
       SELECT
         ${FAMILY_ROOT_KEY_SQL} AS family_root_id,
         COALESCE(p.is_group, 0) AS is_group,
@@ -114,7 +130,7 @@ export async function getFamilyStockStats(opts: FamilyStockStatsOptions): Promis
         COALESCE(p.out_of_stock_threshold, 0) AS out_threshold,
         ${lowThresholdSql} AS low_threshold,
         p.cost_price_usd AS unit_cost_usd,
-        p.cost_price_khr AS unit_cost_khr
+        p.cost_price_khr AS unit_cost_khr${positiveColumn}
       FROM products p
       LEFT JOIN products parent ON parent.id = p.parent_id
       ${joinSql}
@@ -165,8 +181,8 @@ export async function getFamilyStockStats(opts: FamilyStockStatsOptions): Promis
       COALESCE(SUM(value_usd), 0) AS stock_value_usd,
       COALESCE(SUM(value_khr), 0) AS stock_value_khr,
       COALESCE(SUM(unknown_products), 0) AS stock_value_unknown_products,
-      COALESCE(SUM(unknown_quantity), 0) AS stock_value_unknown_quantity
-    FROM family_agg
+      COALESCE(SUM(unknown_quantity), 0) AS stock_value_unknown_quantity${positiveSelect}
+    FROM family_agg${positiveFrom}
   `).get<Record<string, number>>(params)
 
   return {
@@ -180,6 +196,11 @@ export async function getFamilyStockStats(opts: FamilyStockStatsOptions): Promis
     stock_value_khr: Number(row?.stock_value_khr || 0),
     stock_value_unknown_products: Number(row?.stock_value_unknown_products || 0),
     stock_value_unknown_quantity: Number(row?.stock_value_unknown_quantity || 0),
+    ...(positiveUnitCostSql ? {
+      positive_products: Number(row?.positive_products || 0),
+      positive_value_usd: Number(row?.positive_value_usd || 0),
+      positive_stock_value_unknown_products: Number(row?.positive_stock_value_unknown_products || 0),
+    } : {}),
   }
 }
 

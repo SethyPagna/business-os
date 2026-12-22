@@ -29,9 +29,9 @@ import { persistClientImageVariants } from '../lib/imageVariantStore'
 import { sanitizeMediaList } from '../lib/media'
 import { buildInClause, chunkForBinding, selectInChunks } from '../lib/sqlBinding'
 import { readStockLedgerKeyset } from '../lib/stockLedgerKeyset'
-import { attachBeforeQty, buildStockLedgerQuery, decodeStockLedgerCursor, ledgerLeanTotals, loadMovementStockBalances, movementBalanceFields, type MovementStockBalance, type StockLedgerView } from '../lib/stockLedgerQuery'
+import { attachBeforeQty, buildStockLedgerQuery, decodeStockLedgerCursor, ledgerLeanTotals, ledgerPageFromEnd, loadMovementStockBalances, movementBalanceFields, type MovementStockBalance, type StockLedgerView } from '../lib/stockLedgerQuery'
 import { laterOpenSets, type LaterOpenSet } from '../lib/stockRevertEffect'
-import { buildStockInSessionListQuery, parseStockInSessionKey, stockInSessionKeyCountSql, stockInSessionKeyPageSql, stockInSessionLineParams, stockInSessionLinesSql, stockInSessionPageQuery, STOCK_RECEIPT_TYPE_SQL } from '../lib/stockInSessionsQuery'
+import { buildStockInSessionListQuery, parseStockInSessionKey, readStockInSessionsPage, stockInSessionKeyCountSql, stockInSessionLineParams, stockInSessionLinesSql, STOCK_RECEIPT_TYPE_SQL } from '../lib/stockInSessionsQuery'
 import { getProductSalesBreakdown, productLedgerGroups } from '../lib/productSalesLedger'
 import { businessToday, localRangeClockError, localDateExpr, localMonthExpr } from '../lib/businessDateWindow'
 import { isPublicImageFormat, UNSUPPORTED_IMAGE_MESSAGE, validateUploadedBuffer, type DetectedUploadFormat } from '../lib/uploadSecurity'
@@ -122,7 +122,7 @@ import {
   compactSearchText,
   normalizeSearchText,
 } from '../lib/searchMatch'
-import { buildFamilyRelevanceOrderSql, buildProductSearchQuery, parseRankedIds } from '../lib/productSearchQuery'
+import { buildFamilyRelevanceOrderSql, buildProductSearchQuery, parseRankedIds, searchCandidateRead } from '../lib/productSearchQuery'
 import { omitUnchangedProductImageFields, productImageFieldsChanged, productImageFieldsChangedResolved, resolveProductImageFields, ProductImageAssetError } from '../lib/productImagePermission'
 import type { Env } from '../index'
 import type { ReviewAlertHook } from '../lib/reviewAlert'
@@ -242,6 +242,13 @@ app.use('*', async (c, next) => {
 // enough that a normal restock-in-progress product doesn't show up as a
 // deletion candidate the day after it happens to hit 0.
 const DEFAULT_ZERO_QTY_THRESHOLD_DAYS = 30
+
+// The rest of productHasStockSql() for a list that already holds only products whose stock_quantity cache is 0, grouped over `branch_stock bs`: no non-zero
+// branch row, no non-zero lot (the non-zero lot rows come from the partial index of migration 0330, so the lots are read once, not per product), no damaged lot.
+const ZERO_QUANTITY_NO_STOCK_HAVING_SQL = `COUNT(CASE WHEN bs.quantity <> 0 THEN 1 END) = 0
+  AND p.id NOT IN (SELECT pb.variant_product_id FROM product_batches pb WHERE pb.variant_product_id IS NOT NULL
+    AND pb.id IN (SELECT bbs.batch_id FROM branch_batch_stock bbs INDEXED BY idx_branch_batch_stock_nonzero WHERE bbs.quantity <> 0))
+  AND NOT EXISTS (SELECT 1 FROM damaged_stock_lots dl WHERE dl.product_id = p.id AND dl.quantity_remaining <> 0)`
 
 function clampInt(value: unknown, fallback: number, min: number, max: number): number {
   const n = Number.parseInt(String(value ?? ''), 10)
@@ -1132,9 +1139,9 @@ async function searchProductsPayload(env: Env, query: Record<string, string>, op
   const grouped = options.grouping ? groupingPlan(options.grouping.by, Object.hasOwn(params, 'branchId'), 'p') : undefined
   if (options.grouping) params.checkOrg = options.grouping.checkOrg
   // The keyed page fetch pays for itself on catalogue-wide reads and on long ranked-id lists. A by-id read or a short
-  // ranked-id hydration (the till's per-keystroke lookup) is already tiny, and the extra CTEs cost it 4-8 ms of SQL
-  // time (lab medians: 8 ids 2 -> 7 ms, 60 ids 4 -> 9 ms, 300 ids 13 vs 16 ms, 1,500 ids 130 vs 120 ms), so it keeps
-  // the default statements below SEEK_PAGE_MIN_RANKED_IDS.
+  // ranked-id hydration is already tiny, and the extra CTEs cost it 4-8 ms of SQL time (lab medians: 8 ids 2 -> 7 ms,
+  // 60 ids 4 -> 9 ms, 300 ids 13 vs 16 ms, 1,500 ids 130 vs 120 ms), so with products_typed_order_js OFF it keeps
+  // the default statements below SEEK_PAGE_MIN_RANKED_IDS. With it ON a typed list of any length takes the lean read below.
   const rankedIdCount = parseRankedIds(query.rankIds, query.rankTiers)?.ids.length ?? 0
   const seekPageRead = !Object.hasOwn(params, 'byId0') && (rankedIdCount === 0 || rankedIdCount >= SEEK_PAGE_MIN_RANKED_IDS)
   const promotedRankSql = options.imageOnly || grouped ? undefined : `CASE WHEN ${productPromotedSql(promotionRules, params)} THEN 1 ELSE 0 END`
@@ -1236,12 +1243,16 @@ async function searchProductsPayload(env: Env, query: Record<string, string>, op
   }
   // catalog_ranked_scope: the ranking of the page's WINDOW comes from the shared cache (one ranking serves every page of the window and both pages that read this scope), and
   // only the page's rows are read, by key. The same families, order, rows and total as the seek-page statement; a read that is not a seek-page read keeps its own path.
-  // products_typed_order_js: a typed ranked-id read (the till's keystroke, 300 ids or more) orders its families in the Worker (paginateRankedIdFamilies); every other read, and any read whose
+  // products_typed_order_js: a typed ranked-id read (the till's keystroke, any length) orders its families in the Worker (paginateRankedIdFamilies); every other read, and any read whose
   // order is not the one that function proves, keeps the statement it always ran. A restricted read (Inventory Check) keeps the ranked scope.
-  const typedOrderRead = rankedIdDriver && typedOrderEligible({ restricted: Boolean(options.ranked), seekPageRead, rankedIdCount, imageOnly: Boolean(options.imageOnly), byId: Object.hasOwn(params, 'byId0'), orderSql: effectiveFamilyOrderSql })
+  const typedOrderRead = rankedIdDriver && typedOrderEligible({ restricted: Boolean(options.ranked), rankedIdCount, imageOnly: Boolean(options.imageOnly), byId: Object.hasOwn(params, 'byId0'), orderSql: effectiveFamilyOrderSql })
     ? typedOrderDrivenRead(where, rankedIdDriver) : undefined
   const typedOrdered = typedOrderRead && await readSwitch(env, 'products_typed_order_js')
-    ? await paginateRankedIdFamilies<Record<string, unknown>>(familyOptions, typedOrderRead) : null
+    ? await paginateRankedIdFamilies<Record<string, unknown>>(familyOptions, typedOrderRead).catch((error: unknown) => {
+      // A failed lean read must not stop the till: null runs the statement the read always ran. Logged without ids.
+      console.error('[products] typed order read failed, using the default statement', { ids: rankedIdCount, error: error instanceof Error ? `${error.name}: ${error.message.slice(0, 200)}` : 'non-error throw' })
+      return null
+    }) : null
   if (grouped && !(options.ranked && seekPageRead)) throw new Error('a grouped read needs the ranked scope and the keyed page read')
   const paged: { items: Array<Record<string, unknown>>; total: number; totalPages: number; groups?: FamilyGroupTotals[] } = typedOrdered ?? (options.ranked && seekPageRead
     ? await paginateRankedFamilies(familyOptions, options.ranked)
@@ -1548,17 +1559,6 @@ function buildSearchFilters(query: Record<string, string>, lowStock: LowStockCon
   where.push(...checkTermsOf(options, hasSearchTerm))
 
   return { where, joins, params, stockExpr, matchRankSql, rankCteSql, matchTierSql, titleOnly, hasSearchTerm, familyMemberWhereSql, rankedIdDriver: searchQuery.rankedIdDriver, candidates: searchQuery.candidates, searchWhereClause }
-}
-
-// The candidate form of a search read, or undefined when the statement must keep the predicate form: the search has no candidate list, the WHERE does not carry the search term exactly
-// once (the term is replaced by 1 = 1, so anything else would change the match set), or the rank the list carries is not present exactly when the predicate form's is (the family order is
-// built from that fact).
-export function searchCandidateRead(filters: { candidates?: { idsSql: string; matchRankSql?: string }; searchWhereClause?: string; matchRankSql?: string }, where: readonly string[]): { idsSql: string; matchRankSql?: string; where: string[] } | undefined {
-  const { candidates, searchWhereClause } = filters
-  if (!candidates || !searchWhereClause) return undefined
-  if (where.filter((term) => term === searchWhereClause).length !== 1) return undefined
-  if (Boolean(candidates.matchRankSql) !== Boolean(filters.matchRankSql)) return undefined
-  return { idsSql: candidates.idsSql, matchRankSql: candidates.matchRankSql, where: where.map((term) => (term === searchWhereClause ? '1 = 1' : term)) }
 }
 
 function isProductSearchIndexUnavailable(error: unknown): boolean {
@@ -2272,20 +2272,8 @@ app.get('/stock-in-sessions', async (c) => {
   const paging = { limit: pageSize, offset: (page - 1) * pageSize }
   const searching = Boolean(String(c.req.query('search') || '').trim())
   let sessions: Record<string, unknown>[] | null = null
-  if (!searching) {
-    // No search: the page's keys and the total come from a narrow read, and only those sessions are grouped with their full lines.
-    const keys = await db.prepare(stockInSessionKeyPageSql()).all<{ session_key: string; total: number }>(paging)
-    const plan = keys.length ? stockInSessionPageQuery(keys.map((key) => key.session_key)) : null
-    if (plan) {
-      const grouped = await db.prepare(plan.groupedSql).all<Record<string, unknown>>(plan.params)
-      const byKey = new Map(grouped.map((row) => [String(row.session_key), row]))
-      if (byKey.size === keys.length && keys.every((key) => byKey.has(key.session_key))) {
-        sessions = keys.map((key) => ({ ...byKey.get(key.session_key), total: key.total }))
-      }
-    } else if (!keys.length) {
-      sessions = []
-    }
-  }
+  // No search: the page's keys and the total come from a narrow read, and only those sessions are grouped with their full lines.
+  if (!searching) sessions = await readStockInSessionsPage(db, paging)
   if (!sessions) {
     sessions = await db.prepare(`
       SELECT grouped.*, COUNT(*) OVER () AS total
@@ -2415,6 +2403,7 @@ app.get('/stock-ledger', async (c) => {
   // endpoint for a chosen date range -- 10x fewer round trips per export,
   // still bounded. Interactive views keep asking for 25-100.
   const pageSize = Math.min(keyset ? getPlanLimits(c.env).stockLedgerExportPageRows : 1000, Math.max(1, Number(query.pageSize) || 50))
+  const filterSets = await readSwitch(c.env, 'ledger_filter_sets')
   const ledger = buildStockLedgerQuery({
     view: String(query.view || 'all') as StockLedgerView,
     productId: Number(query.productId) || 0,
@@ -2426,7 +2415,7 @@ app.get('/stock-ledger', async (c) => {
     search: String(query.search || ''),
     supplierId: Number(query.supplierId) || 0,
     movementId: Number(query.movementId) || 0,
-  })
+  }, { filterSets })
 
   const db = getDb(c.env)
   if (keyset) {
@@ -2436,8 +2425,13 @@ app.get('/stock-ledger', async (c) => {
   }
   const viewName = ['all', 'in', 'out'].includes(String(query.view || '')) ? String(query.view) : 'all'
   // Part 553: the In vs Out counts and totals come over the base filters (the view chip ignored); one scan of the movements alone answers them and the view's count.
-  const rows = await db.prepare(ledger.rowsSql).all<Record<string, unknown>>({ ...ledger.params, limit: pageSize, offset: (page - 1) * pageSize })
-  const totals = ledgerLeanTotals(await db.prepare(ledger.leanSummarySql).get<Record<string, number>>(ledger.params), viewName)
+  const readTotals = async () => ledgerLeanTotals(await db.prepare(ledger.leanSummarySql).get<Record<string, number>>(ledger.params), viewName)
+  const offset = (page - 1) * pageSize
+  // An In / Out page nearer the oldest end is counted from there (2 reads per entry passed), which needs the view's count first: same rows, same order.
+  const early = ledger.rowsSqlFromEnd === null ? null : await readTotals()
+  const fromEnd = early !== null && ledgerPageFromEnd(early.total, offset, pageSize)
+  const rows = await db.prepare(fromEnd ? ledger.rowsSqlFromEnd! : ledger.rowsSql).all<Record<string, unknown>>({ ...ledger.params, limit: pageSize, offset, ...(fromEnd ? { total: early!.total } : {}) })
+  const totals = early ?? await readTotals()
   return c.json({ items: attachBeforeQty(rows || []), total: totals.total, page, pageSize, totalPages: Math.max(1, Math.ceil(totals.total / pageSize)), view: viewName, summary: totals.summary })
 })
 
@@ -10708,9 +10702,9 @@ app.get('/zero-quantity-candidates', async (c) => {
         (SELECT MAX(created_at) FROM inventory_movements im WHERE im.product_id = p.id) AS lastMovementAt
       FROM products p
       LEFT JOIN branch_stock bs ON bs.product_id = p.id
-      WHERE p.is_active = 1 AND COALESCE(p.is_group, 0) = 0
+      WHERE p.is_active = 1 AND COALESCE(p.is_group, 0) = 0 AND COALESCE(p.stock_quantity, 0) = 0
       GROUP BY p.id
-      HAVING NOT ${productHasStockSql()}
+      HAVING ${ZERO_QUANTITY_NO_STOCK_HAVING_SQL}
     `)
     .all<{
       id: number

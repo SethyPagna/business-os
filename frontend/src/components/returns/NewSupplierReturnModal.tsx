@@ -3,6 +3,7 @@ import { knownCost, costTotal } from '../../utils/costDisplay.ts'
 import { canViewAcquisitionCosts, canEditAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
 import Check from 'lucide-react/dist/esm/icons/check.js'
 import Loader2 from 'lucide-react/dist/esm/icons/loader-2.js'
+import { effectivePermissions } from '../../utils/permissions.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useApp as useAppHook } from '../../AppContext.tsx'
 import {
@@ -167,7 +168,8 @@ async function loadSupplierReturnSetup(): Promise<[BranchRow[], SupplierRow[]]> 
   ]
 }
 
-async function loadSupplierReturnInventory(branchId: string): Promise<InventoryProductRow[]> {
+async function loadSupplierReturnInventory(branchId: string, canViewInventory: boolean): Promise<InventoryProductRow[]> {
+  if (!canViewInventory) return []
   const { getInventorySummary } = await loadInventoryTransport()
   const rows = await getInventorySummary({ branchId: Number(branchId) })
   return (rows || []) as InventoryProductRow[]
@@ -182,6 +184,7 @@ export default function NewSupplierReturnModal({ onClose, onSuccess, notify, fmt
   const { user, t } = useApp()
   const canViewCosts = canViewAcquisitionCosts(user)
   const canPriceReturn = canViewCosts && canEditAcquisitionCosts(user)
+  const canViewInventory = effectivePermissions(user).can('inventory', 'view')
   const tr = (key: string, fallback: string): string => {
     const value = t?.(key)
     return value && value !== key ? value : fallback
@@ -307,7 +310,7 @@ export default function NewSupplierReturnModal({ onClose, onSuccess, notify, fmt
     async function loadInventory() {
       try {
         const rows = await withLoaderTimeout(
-          () => loadSupplierReturnInventory(branchId),
+          () => loadSupplierReturnInventory(branchId, canViewInventory),
           'Supplier return inventory',
           SUPPLIER_RETURN_INVENTORY_TIMEOUT_MS,
         )
@@ -327,7 +330,7 @@ export default function NewSupplierReturnModal({ onClose, onSuccess, notify, fmt
     return () => {
       invalidateTrackedRequest(inventoryRequestRef)
     }
-  }, [branchId]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [branchId, canViewInventory]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // This picker reads the whole branch inventory in one unpaged, unsearched
   // call (loadSupplierReturnInventory -> GET /api/inventory/summary, which
@@ -528,7 +531,7 @@ export default function NewSupplierReturnModal({ onClose, onSuccess, notify, fmt
             {loading || loadingProducts ? (
               <div className="p-2"><Skeleton variant="table" rows={4} /></div>
             ) : filteredProducts.length === 0 ? (
-              <div className="px-3 py-5 text-center text-xs leading-relaxed text-gray-400">{tr('no_data', 'No data')}</div>
+              <div className="px-3 py-5 text-center text-xs leading-relaxed text-gray-400">{canViewInventory ? tr('no_data', 'No data') : tr('supplier_return_needs_inventory_view', 'You need Inventory view to pick products.')}</div>
             ) : (
               <ul>
                 {filteredProducts.map((product) => {

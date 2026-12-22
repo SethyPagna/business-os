@@ -10,7 +10,7 @@ import { tasksFixtureSource } from './inventoryCheckTasksBrowserFixture.ts'
 //   bars         the Issue bar and the task bar each stay ONE row (also at 360)
 //   Khmer        a Khmer line box and no vertical clipping
 //   dialogs      the issue, pickup and hand-back reviews sit inside the safe area at 375 with the notch and home bar present
-//   idle         ten minutes of browser time on the board: no request
+//   idle         ten minutes of browser time on the board: only its own 30 s board re-read
 const packs = Object.fromEntries(['en', 'km'].map(lang => [lang, JSON.parse(readFileSync(new URL(`../src/lang/${lang}.json`, import.meta.url), 'utf8')) as Record<string, string>]))
 const INSET = { top: 47, bottom: 34 }
 const browser = await launchResolveFixture('inventory-check-tasks-layout', tasksFixtureSource)
@@ -95,7 +95,7 @@ const openTask = async (width: number, lang: string, role: string, task: string,
   await browser.waitFor('task view', async () => await browser.evaluate(`document.querySelector('[data-inventory-check-task-bar]') && document.querySelector('[data-inventory-check-row]') ? true : null`))
 }
 
-await browser.run('PASS count tasks layout: board rows 2 lines on a phone / 1 from lg, no overflow, 44px targets, one-row bars, Khmer room, review dialogs in the safe area, nothing polls', async () => {
+await browser.run('PASS count tasks layout: board rows 2 lines on a phone / 1 from lg, no overflow, 44px targets, one-row bars, Khmer room, review dialogs in the safe area, the board re-reads only every 30 s', async () => {
   // A failing combination is recorded and the rest still run, so one pass shows every defect.
   const failures: string[] = []
   const combos = [360, 375, 1280].flatMap(width => ['en', 'km'].flatMap(lang => ['admin', 'employee'].map(role => ({ width, lang, role }))))
@@ -107,9 +107,11 @@ await browser.run('PASS count tasks layout: board rows 2 lines on a phone / 1 fr
     assert.equal(await browser.evaluate<number>(`document.querySelectorAll('[data-inventory-check-task]').length`), 3, `${where}: three tasks`)
     const rows = await browser.evaluate<Array<{ id: string; lines: number; wraps: string[]; height: number }>>(`(() => { const lines = ${linesOf}; return [...document.querySelectorAll('[data-inventory-check-task] [data-task-open]')].map(row => ({ id: row.parentElement.getAttribute('data-inventory-check-task'), ...lines(row), height: row.getBoundingClientRect().height })) })()`)
     for (const row of rows) {
-      assert.equal(row.lines, phone ? 2 : 1, `${where}: task ${row.id} is ${phone ? 2 : 1} line(s) (${JSON.stringify(row)})`)
+      // owner-approved 4 Dec: below xl the row may wrap, so a phone row is two or three lines (title, actions, then the facts line); from xl it stays one
+      if (phone) assert.ok(row.lines >= 2 && row.lines <= 3, `${where}: task ${row.id} is 2 or 3 lines (${JSON.stringify(row)})`)
+      else assert.equal(row.lines, 1, `${where}: task ${row.id} is 1 line (${JSON.stringify(row)})`)
       assert.deepEqual(row.wraps, [], `${where}: task ${row.id}: no cell wraps inside itself`)
-      assert.ok(row.height >= min - 0.5, `${where}: task ${row.id} is a ${min}px target (${row.height})`)
+      assert.ok(row.height >= min - 0.5,`${where}: task ${row.id} is a ${min}px target (${row.height})`)
     }
     await tapTargets(`${where} board`, '[data-inventory-check-tasks] button, [data-inventory-check-tasks-header] button', min)
     assert.ok(await browser.evaluate<boolean>(`document.querySelector('[data-inventory-check-task="t1"] [data-task-action="pickup"]') !== null`), `${where}: Pick up on the free task`)
@@ -138,12 +140,17 @@ await browser.run('PASS count tasks layout: board rows 2 lines on a phone / 1 fr
     await browser.open(width, `lang=${lang}&role=${role}&section=tasks&board=closed`, `document.querySelector('[data-inventory-check-task="t4"]')`, 700)
     await noOverflow(`${where} closed board`)
     assert.equal(await browser.evaluate<number>(`document.querySelectorAll('[data-inventory-check-task]').length`), 4, `${where}: three tasks and the closed one`)
-    const closedRows = await browser.evaluate<Array<{ id: string; lines: number; wraps: string[]; text: string }>>(`(() => { const lines = ${linesOf}; return [...document.querySelectorAll('[data-inventory-check-task] [data-task-open]')].map(row => ({ id: row.parentElement.getAttribute('data-inventory-check-task'), ...lines(row), text: row.querySelector('[data-task-progress]').textContent })) })()`)
+    const closedRows = await browser.evaluate<Array<{ id: string; lines: number; wraps: string[]; text: string }>>(`(() => { const lines = ${linesOf}; return [...document.querySelectorAll('[data-inventory-check-task] [data-task-open]')].map(row => ({ id: row.parentElement.getAttribute('data-inventory-check-task'), ...lines(row), text: row.querySelector('[data-task-progress]').getAttribute('aria-label'), shown: row.querySelector('[data-task-progress]').innerText.trim(), title: row.querySelector('[data-task-progress]').getAttribute('title') })) })()`)
     for (const row of closedRows) {
-      assert.equal(row.lines, phone ? 2 : 1, `${where}: task ${row.id} is ${phone ? 2 : 1} line(s) (${JSON.stringify(row)})`)
-      assert.deepEqual(row.wraps, [], `${where}: task ${row.id}: no cell wraps inside itself`)
+      if (phone) assert.ok(row.lines >= 2 && row.lines <= 3, `${where}: task ${row.id} is 2 or 3 lines (${JSON.stringify(row)})`)
+      else assert.equal(row.lines, 1, `${where}: task ${row.id} is 1 line (${JSON.stringify(row)})`)
+      assert.deepEqual(row.wraps, [], `${where}: task ${row.id}: no cell wraps inside itself (${JSON.stringify(row.wraps)})`)
     }
     assert.equal(closedRows.find(row => row.id === 't4')?.text, pack.inventory_check_task_progress_closed.replace('{done}', '300').replace('{total}', '300'), `${where}: the closed row reads its frozen figures`)
+    // owner ruling 7 Dec: from xl the cell shows the compact figure only; the full sentence stays its accessible text and its hover title
+    const closedT4 = closedRows.find(row => row.id === 't4') as unknown as { shown: string; title: string; text: string }
+    assert.equal(closedT4.shown, phone ? closedT4.text : '300/300', `${where}: the visible figure of the closed row (${JSON.stringify(closedT4)})`)
+    assert.equal(closedT4.title, closedT4.text, `${where}: the hover title is the full sentence`)
 
     // ---- Issue mode (admin only): the Issue bar, the pick boxes and the name beside them ----
     if (role === 'admin') {
@@ -200,7 +207,7 @@ await browser.run('PASS count tasks layout: board rows 2 lines on a phone / 1 fr
   assert.deepEqual(failures, [], 'every layout check held')
 })
 
-/** Ten minutes of virtual browser time (the timers really run) with the board shown: the request log must not grow. */
+/** Ten minutes of virtual browser time (the timers really run) with the board shown: only the board's own 30 s re-read may grow the request log. */
 async function idleTenMinutes(page: ResolveBrowser) {
   const before = await page.evaluate<string[]>(`window.__calls.slice()`)
   assert.ok(before.some(call => call.includes('/api/inventory-checks/tasks')), 'the board was read once when it opened')
@@ -210,5 +217,9 @@ async function idleTenMinutes(page: ResolveBrowser) {
   assert.ok(waited)
   await page.send('Emulation.setVirtualTimePolicy', { policy: 'advance' })
   const after = await page.evaluate<string[]>(`window.__calls.slice()`)
-  assert.deepEqual(after, before, 'ten minutes idle on the board: zero requests')
+  // owner rule 4 Dec: the visible board re-reads itself every 30 s (20 reads in ten minutes) and nothing else is asked
+  const added = after.slice(before.length)
+  assert.deepEqual(after.slice(0, before.length), before, 'the earlier requests are untouched')
+  assert.ok(added.every(call => call.includes('/api/inventory-checks/tasks')), `ten minutes idle on the board ask only for the board (${[...new Set(added)].join(', ')})`)
+  assert.ok(added.length >= 19 && added.length <= 21, `one board read per 30 s while visible, ${added.length} in ten minutes`)
 }

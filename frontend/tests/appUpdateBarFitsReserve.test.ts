@@ -6,7 +6,7 @@ import { APP_UPDATE_BAR_HEIGHT_REM } from '../src/utils/mobileNavChrome.ts'
 // so its last 4 px lay over the header, the sidebar and the page's first row. Its own padding plus its tallest child
 // (the dismiss button) must equal the reserve exactly.
 
-const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+const app = readFileSync(new URL('../src/components/shared/AppUpdateBanner.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 
 let failed = 0
 function runTest(name: string, fn: () => void): void {
@@ -15,7 +15,7 @@ function runTest(name: string, fn: () => void): void {
 
 const REM_PER_UNIT = 0.25
 function barRem(source: string): { padding: number; button: number; minHeight: number } {
-  const start = source.indexOf('function AppUpdateBanner(')
+  const start = source.indexOf('export default function AppUpdateBanner(')
   const fn = source.slice(start, source.indexOf('\n}\n', start))
   const root = fn.match(/role="alert"[\s\S]*?className="([^"]*)"/)
   assert.ok(root, 'the bar root class')
@@ -24,7 +24,7 @@ function barRem(source: string): { padding: number; button: number; minHeight: n
   const pt = cls.find((c) => /^pt-\[calc\([\d.]+rem\+env\(safe-area-inset-top\)\)\]$/.test(c))
   const min = cls.find((c) => /^min-h-\[calc\([\d.]+rem\+env\(safe-area-inset-top\)\)\]$/.test(c))
   assert.ok(pb && pt && min, 'pb, pt and min-h are literal')
-  const button = fn.match(/aria-label=\{t\('dismiss_notification'\)[\s\S]*?className="[^"]*\bh-(\d+)\b/)
+  const button = fn.match(/aria-label=\{translateOr\(t, 'dismiss_notification'[\s\S]*?className="[^"]*\bh-(\d+)\b/)
   assert.ok(button, 'the dismiss button height')
   return {
     padding: Number(pb.slice(3)) * REM_PER_UNIT + Number((pt.match(/calc\(([\d.]+)rem/) as RegExpMatchArray)[1]),
@@ -58,7 +58,7 @@ runTest('mutant: the restart button sized by padding and line height again is ca
 })
 
 runTest('the shell still reserves the same 3rem', () => {
-  assert.match(app, /appUpdate \? 'pt-\[calc\(3rem\+env\(safe-area-inset-top\)\)\]'/)
+  assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /appUpdate \? 'pt-\[calc\(3rem\+env\(safe-area-inset-top\)\)\]'/)
 })
 
 runTest('mutant: the old 0.5rem padding is caught', () => {

@@ -250,7 +250,7 @@ async function main() {
   sqlite.prepare("UPDATE settings SET value='shop_wide' WHERE key='shift_scope_mode'").run()
   sqlite.prepare(`INSERT INTO shift_sessions
     (shift_code,scope_mode,user_id,user_name,branch_id,branch_name,business_date,opened_at,opening_float_usd,opening_float_khr)
-    VALUES ('S-SHOP','shop_wide',8,'Shop opener',1,'Canonical Shop',date(datetime('now','-1 minutes'),'+7 hours'),datetime('now','-1 minutes'),9,9000)`).run()
+    VALUES ('S-SHOP','shop_wide',8,'Shop opener',1,'Canonical Shop',date(max(datetime('now','-1 minutes'), datetime(date('now','+7 hours'),'-7 hours','+1 seconds')),'+7 hours'),max(datetime('now','-1 minutes'), datetime(date('now','+7 hours'),'-7 hours','+1 seconds')),9,9000)`).run()
   // shift_scope_mode=shop_wide is honoured on the READ side too: the shift
   // belongs to the branch, so the branch's staff may see it.
   const shopWideList = await call('GET', '/?branch_id=1')

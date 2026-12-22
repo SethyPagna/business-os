@@ -12,6 +12,7 @@ import type { PromotionRule } from '../../utils/promotionRules.ts'
 import { finiteQuantity, signedDelta } from './InventoryCheckCountEditor.tsx'
 import { COST_KEYS, costFact, PRICE_KEYS, priceFacts } from './inventoryPriceFacts.ts'
 import { STOCK_THRESHOLD_KEYS } from './inventoryStockFacts.ts'
+import { DEFAULT_COUNT_NOTE, momentOf } from './inventoryCheckStatus.ts'
 
 type Props = {
   product: InventoryCheckProduct
@@ -43,7 +44,7 @@ const STATE_LABELS = {
   done: ['inventory_check_done', 'Done'],
   issue: ['inventory_check_issue', 'Differs'],
 } as const
-const LIST_LABELS = { not_checked: ['inventory_check_status_not_checked', 'Not checked'], in_check: ['inventory_check_status_in_check', 'In check'], ok: ['inventory_check_status_ok', 'Checked OK'], issue: ['inventory_check_issue', 'Differs'] } as const
+const LIST_LABELS = { not_checked: ['inventory_check_status_not_checked', 'Not checked'], in_check: ['inventory_check_status_in_check', 'In check'], waiting: ['inventory_check_approval_pending', 'Waiting for approval'], checked: ['', ''] } as const
 
 /** The fields of the Inventory row that ProductDetailModal reads, in the shape it reads them. Only what the viewer's grants left on the row crosses: nothing is guessed, nothing is re-read. */
 export function detailRecord(product: InventoryCheckProduct, fields: InventoryCheckAccess['fields']): Record<string, unknown> {
@@ -84,11 +85,14 @@ export default function InventoryCheckDetail({ product, observation, unavailable
   const tr = useCallback((key: string, fallback: string) => { const value = t(key); return value && value !== key ? value : fallback }, [t])
   const now = fields.stock && finiteQuantity(product.quantity) ? product.quantity : null
   const start = fields.stock && observation && finiteQuantity(observation.baseline_quantity) ? observation.baseline_quantity : null
-  const counted = observation ? (finiteQuantity(observation.counted_quantity) ? observation.counted_quantity : null) : (finiteQuantity(product.check_counted_quantity) ? product.check_counted_quantity : null)
+  const moment = !observation ? momentOf(product.check_status, product.check_approval) : null
+  // The list's rows: Counted only while the count waits (against Before, the stock it was made against); Before only once it is checked.
+  const before = fields.stock && finiteQuantity(product.check_before) ? product.check_before : null
+  const counted = observation ? (finiteQuantity(observation.counted_quantity) ? observation.counted_quantity : null) : (moment === 'waiting' && finiteQuantity(product.check_counted_quantity) ? product.check_counted_quantity : null)
   const received = String(product.latest_received_at ?? '').match(/^\d{4}-\d{2}-\d{2}/)?.[0]
   const amber = 'text-amber-700 dark:text-amber-300'
   const state = observation?.state
-  const listStatus = !observation ? product.check_status : undefined
+  const listStatus = moment
   const lastBy = product.check_by ? `@${product.check_by}` : ''
   // A promotion the product's own discount does not make (a rule's): the modal draws only the product's own, so this is the one price row Inventory adds, with the same rose tone.
   const row = product as unknown as Record<string, unknown>
@@ -98,9 +102,10 @@ export default function InventoryCheckDetail({ product, observation, unavailable
     start !== null ? [tr('inventory_check_starting_stock', 'Starting stock'), start] : null,
     start !== null && now !== null ? [tr('inventory_check_difference', 'Difference'), <span key="difference" className={now !== start ? amber : undefined}>{signedDelta(now - start)}</span>] : null,
     fields.stock && finiteQuantity(product.damaged_quantity) ? [tr('inventory_check_held', 'Held'), product.damaged_quantity] : null,
-    counted !== null ? [tr('inventory_check_counted', 'Counted'), now !== null && counted !== now ? <span key="counted">{counted} <span className={amber}>({signedDelta(counted - now)})</span></span> : counted] : null,
+    counted !== null ? [tr('inventory_check_counted', 'Counted'), !observation && before !== null && counted !== before ? <span key="counted">{counted} <span className={amber}>({signedDelta(counted - before)})</span></span> : observation && now !== null && counted !== now ? <span key="counted">{counted} <span className={amber}>({signedDelta(counted - now)})</span></span> : counted] : null,
+    listStatus === 'checked' && before !== null ? [tr('before_qty', 'Before'), before] : null,
     state ? [tr('inventory_check_state', 'Check status'), <span key="state">{tr(STATE_LABELS[state][0], STATE_LABELS[state][1])}{state === 'issue' && observation?.reason ? <> · <span className={amber}>{observation.reason}</span></> : null}</span>] : null,
-    listStatus ? [tr('inventory_check_state', 'Check status'), <span key="status">{tr(LIST_LABELS[listStatus][0], LIST_LABELS[listStatus][1])}{listStatus === 'issue' && product.check_note ? <> · <span className={amber}>{product.check_note}</span></> : null}</span>] : null,
+    listStatus && listStatus !== 'checked' ? [tr('inventory_check_state', 'Check status'), <span key="status">{tr(LIST_LABELS[listStatus][0], LIST_LABELS[listStatus][1])}{listStatus === 'waiting' && product.check_note && product.check_note !== DEFAULT_COUNT_NOTE ? <> · {product.check_note}</> : null}</span>] : null,
     listStatus && product.check_at ? [tr('inventory_check_last_checked', 'Last checked'), [lastBy, fmtDateTime24(product.check_at)].filter(Boolean).join(' · ')] : null,
     // The overlay already computes the last recorded stock movement; until now nothing showed it. Only for a viewer who sees stock.
     fields.stock && product.last_change_at ? [tr('inventory_check_last_change', 'Last stock change'), fmtDateTime24(product.last_change_at)] : null,

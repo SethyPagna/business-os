@@ -196,5 +196,15 @@ SELECT
     'sales_daily_totals', (SELECT COUNT(*) FROM sales_daily_totals),
     'telegram_shift_report_sends', (SELECT COUNT(*) FROM telegram_shift_report_sends),
     'cost_4dp_repair_0313', (SELECT COUNT(*) FROM cost_4dp_repair_0313),
-    'inventory_population_token', (SELECT COUNT(*) FROM inventory_population_token)
+    'inventory_population_token', (SELECT COUNT(*) FROM inventory_population_token),
+    'sales_day_money', (SELECT COUNT(*) FROM sales_day_money),
+    'sales_day_group', (SELECT COUNT(*) FROM sales_day_group),
+    'sales_day_product', (SELECT COUNT(*) FROM sales_day_product),
+    'sales_day_remainder', (SELECT COUNT(*) FROM sales_day_remainder),
+    'sales_day_row', (SELECT COUNT(*) FROM sales_day_row),
+    'catalog_card_families', (SELECT COUNT(*) FROM catalog_card_families),
+    'catalog_card_segments', (SELECT COUNT(*) FROM catalog_card_segments),
+    'catalog_card_groups', (SELECT COUNT(*) FROM catalog_card_groups),
+    'catalog_card_rail', (SELECT COUNT(*) FROM catalog_card_rail),
+    'catalog_card_dirty', (SELECT COUNT(*) FROM catalog_card_dirty)
   ) AS rows_11;

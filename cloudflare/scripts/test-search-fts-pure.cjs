@@ -69,6 +69,7 @@ function freshDb() {
   const migration0019 = fs.readFileSync(path.join(__dirname, '..', 'migrations', '0019_products_fts_code.sql'), 'utf8')
   db.exec(migration0018)
   db.exec(migration0019)
+  db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrations', '0049_product_search_compact_columns_index.sql'), 'utf8'))
   return db
 }
 

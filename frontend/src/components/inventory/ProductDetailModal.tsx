@@ -13,6 +13,8 @@ import { calculateProductDiscount, priceText } from '../../utils/pricing.ts'
 import { getVisibleProductBatches, isDepletedLot, mergeBranchLots } from '../../utils/productBatches.ts'
 import { fmtDateOnly } from '../../utils/formatters'
 import { getProductBatches, type ProductBatch } from '../../api/batchesTransport.ts'
+import { getInventoryProductSalesFigures, type InventoryProductSalesFigures } from '../../api/inventoryTransport.ts'
+import { rowHasSalesFigures, type InventorySalesFiguresScope } from './inventoryProductsQuery.ts'
 import { captureActorReadScope, isActorReadScopeCurrent } from '../../api/actorReadScope.ts'
 import { batchDisplayLabel } from '../../utils/batchLabel.ts'
 import { useLowStockConfig } from '../../AppContext'
@@ -78,8 +80,13 @@ interface InventoryProduct {
   [key: string]: unknown
 }
 
+// A row of a list read without sales figures reads its own figures when the window opens, under the list's branch and date window.
+type FiguresRead = { key: string; figures: InventoryProductSalesFigures } | { key: string; error: string }
+
 interface ProductDetailModalProps {
   product?: InventoryProduct | null
+  /** Branch and date window of the list the row came from; null when that window is invalid (the Performance block then shows its error). */
+  salesScope?: InventorySalesFiguresScope | null
   onClose: () => void
   // Both optional: Inventory.tsx passes undefined for whichever the
   // signed-in role's permission tier cannot perform, and an omitted
@@ -98,7 +105,7 @@ function getBranchStockKey(branchStock: BranchStockEntry, index: number): string
   return String(branchStock.branch_id ?? `${branchStock.branch_name || 'branch'}-${index}`)
 }
 
-export default function ProductDetailModal({ product: p, onClose, onAdjust, onTransfer, onViewHistory, onManageBatches, fmtUSD, fmtKHR, t }: ProductDetailModalProps) {
+export default function ProductDetailModal({ product: p, salesScope, onClose, onAdjust, onTransfer, onViewHistory, onManageBatches, fmtUSD, fmtKHR, t }: ProductDetailModalProps) {
   const T = (key: string, fallback: string): string => (typeof t === 'function' ? t(key) : fallback) || fallback
   // Hooks run before the early return (Rules of Hooks): the lowstock lane
   // added this component's first hook below `if (!p) return null`, which was
@@ -150,6 +157,30 @@ export default function ProductDetailModal({ product: p, onClose, onAdjust, onTr
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lotReadKey])
+  const rowHasFigures = rowHasSalesFigures(p)
+  const scopeKey = salesScope === null ? 'invalid' : JSON.stringify(salesScope ?? {})
+  const [figuresReloadKey, setFiguresReloadKey] = useState(0)
+  const figuresReadKey = `${productId}|${scopeKey}|${figuresReloadKey}`
+  const [figuresRead, setFiguresRead] = useState<FiguresRead | null>(null)
+  const readsFigures = productId > 0 && !rowHasFigures && salesScope !== null
+  useEffect(() => {
+    if (!readsFigures) return undefined
+    const controller = new AbortController()
+    const scope = captureActorReadScope('inventory')
+    const stale = () => controller.signal.aborted || !isActorReadScopeCurrent(scope, false)
+    getInventoryProductSalesFigures(productId, salesScope ?? {}, controller.signal)
+      .then((answer) => {
+        if (stale()) return
+        if (!answer || Number(answer.id) !== productId || !rowHasSalesFigures(answer)) throw new Error('')
+        setFiguresRead({ key: figuresReadKey, figures: answer })
+      })
+      .catch((error: unknown) => {
+        if (stale()) return
+        setFiguresRead({ key: figuresReadKey, error: error instanceof Error ? error.message : '' })
+      })
+    return () => controller.abort()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readsFigures, figuresReadKey])
   if (!p) return null
 
   const costPriceUsd = productCost(p, 'usd')
@@ -171,7 +202,13 @@ export default function ProductDetailModal({ product: p, onClose, onAdjust, onTr
   // threshold, so a product the list and the bell call "out" could be yellow here. The state now
   // comes from the one shared rule (stockLevelState) and the figure itself is the tinted pill.
   const stockLevel = stockLevelState(stockQuantity, p, lowStockConfig)
-  const profit = Math.max(0, p.revenue_usd || 0) - Math.max(0, p.cogs_usd || 0)
+  const currentFiguresRead = figuresRead && figuresRead.key === figuresReadKey ? figuresRead : null
+  const figures: InventoryProduct | InventoryProductSalesFigures | null = rowHasFigures ? p : currentFiguresRead && 'figures' in currentFiguresRead ? currentFiguresRead.figures : null
+  const figuresError = rowHasFigures ? null : salesScope === null ? '' : currentFiguresRead && 'error' in currentFiguresRead ? currentFiguresRead.error : null
+  const figuresLoading = readsFigures && currentFiguresRead == null
+  const figureCogs = canViewCosts && typeof figures?.cogs_usd === 'number' ? Math.max(0, figures.cogs_usd) : null
+  const figureRevenue = Math.max(0, Number(figures?.revenue_usd) || 0)
+  const profit = figureRevenue - (figureCogs ?? 0)
   const stockValueUsd = stockQuantity <= 0 ? 0 : costPriceUsd === null ? null : stockQuantity * costPriceUsd
   const marginUsd = costPriceUsd === null || sellingPriceUsd <= 0 ? null : sellingPriceUsd - costPriceUsd
   const marginPct = marginUsd === null ? null : (marginUsd / sellingPriceUsd) * 100
@@ -353,22 +390,39 @@ export default function ProductDetailModal({ product: p, onClose, onAdjust, onTr
             ))}
           </div>
 
-          {(Number(p.qty_sold || 0) > 0 || Number(p.revenue_usd || 0) > 0) ? (
-            <div>
+          {(figuresLoading || figuresError != null || (figures && (Number(figures.qty_sold || 0) > 0 || Number(figures.revenue_usd || 0) > 0))) ? (
+            <div data-detail-performance="true">
               <div className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500">{T('performance', 'Performance')} ({T('net_of_returns', 'net of returns')})</div>
-              <div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
-                {[
-                  { value: Math.max(0, p.qty_sold || 0), label: T('net_sold', 'Net Sold'), className: 'text-blue-600', bg: 'bg-blue-50 dark:bg-blue-900/20' },
-                  { value: fmtUSD(Math.max(0, p.revenue_usd || 0)), label: T('revenue', 'Revenue'), className: 'text-green-600', bg: 'bg-green-50 dark:bg-green-900/20' },
-                  ...(canViewCosts ? [{ value: fmtUSD(Math.max(0, p.cogs_usd || 0)), label: T('cogs', 'COGS'), className: 'text-orange-600', bg: 'bg-orange-50 dark:bg-orange-900/20' }] : []),
-                  ...(canViewCosts ? [{ value: fmtUSD(profit), label: T('profit', 'Profit'), className: profit >= 0 ? 'text-purple-600' : 'text-red-600', bg: 'bg-purple-50 dark:bg-purple-900/20' }] : []),
-                ].map((item) => (
-                  <div key={item.label} className={`${item.bg} rounded-xl px-2 py-2`}>
-                    <div className={`text-xs font-bold ${item.className}`}>{item.value}</div>
-                    <div className="text-[10px] text-gray-500">{item.label}</div>
-                  </div>
-                ))}
-              </div>
+              {figuresError != null ? (
+                <div role="alert" className="flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/20 dark:text-red-300">
+                  <span className="min-w-0 flex-1 leading-relaxed">{figuresError || T('failed_to_load_data', 'Failed to load data')}</span>
+                  <button
+                    type="button"
+                    className={toolbarIconButtonClassName}
+                    onClick={() => { setFiguresRead(null); setFiguresReloadKey((key) => key + 1) }}
+                    aria-label={T('retry', 'Retry')}
+                    title={T('retry', 'Retry')}
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                  </button>
+                </div>
+              ) : figuresLoading || !figures ? (
+                <div className="rounded-xl bg-gray-50 px-3 py-2 text-center text-xs leading-relaxed text-gray-400 dark:bg-gray-800/40">{T('loading', 'Loading...')}</div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
+                  {[
+                    { value: Math.max(0, Number(figures.qty_sold) || 0), label: T('net_sold', 'Net Sold'), className: 'text-blue-600', bg: 'bg-blue-50 dark:bg-blue-900/20' },
+                    { value: fmtUSD(figureRevenue), label: T('revenue', 'Revenue'), className: 'text-green-600', bg: 'bg-green-50 dark:bg-green-900/20' },
+                    ...(figureCogs !== null ? [{ value: fmtUSD(figureCogs), label: T('cogs', 'COGS'), className: 'text-orange-600', bg: 'bg-orange-50 dark:bg-orange-900/20' }] : []),
+                    ...(figureCogs !== null ? [{ value: fmtUSD(profit), label: T('profit', 'Profit'), className: profit >= 0 ? 'text-purple-600' : 'text-red-600', bg: 'bg-purple-50 dark:bg-purple-900/20' }] : []),
+                  ].map((item) => (
+                    <div key={item.label} className={`${item.bg} rounded-xl px-2 py-2`}>
+                      <div className={`text-xs font-bold ${item.className}`}>{item.value}</div>
+                      <div className="text-[10px] text-gray-500">{item.label}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           ) : null}
 

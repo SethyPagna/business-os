@@ -42,7 +42,7 @@ const ADMIN = 900003, COUNTER = 900001, BLIND = 900002, FOREIGN = 900004
 function reset() {
   db?.close(); db = new DatabaseSync(':memory:')
   for (const sql of loadAll({ through: 242 })) db.exec(sql)
-  for (const file of ['0259_inventory_check_sessions.sql', '0285_inventory_check_items_latest.sql', '0318_inventory_check_task_index.sql', '0319_inventory_check_open_task_index.sql']) db.exec(fs.readFileSync(path.join(__dirname, '../migrations', file), 'utf8'))
+  for (const file of ['0259_inventory_check_sessions.sql', '0285_inventory_check_items_latest.sql', '0318_inventory_check_task_index.sql', '0319_inventory_check_open_task_index.sql', '0332_inventory_check_items_done_indexes.sql', '0335_count_task_number_and_approval.sql']) db.exec(fs.readFileSync(path.join(__dirname, '../migrations', file), 'utf8'))
   const full = { inventory: false, inventory_checks: true, inventory_check_show_stock: true, inventory_check_show_barcode: true, inventory_check_show_brand: true, inventory_check_show_category: true,
     inventory_check_show_received: true, inventory_check_show_sales: true, inventory_check_show_customers: true, inventory_check_show_price: true, contacts: true }
   db.prepare('INSERT INTO roles(id,name,code,permissions) VALUES(900001,?,?,?),(900002,?,?,?)').run('Counter', 'employee', JSON.stringify({ ...full, inventory_checks_check: true }),
@@ -69,6 +69,10 @@ function reset() {
   session('own', 1, 1, COUNTER, 'open'); session('foreign', 2, 1, FOREIGN, 'open')
   session('legacy', 1, 1, ADMIN, 'closed', JSON.stringify({ startDate: '2026-10-01', endDate: '2026-10-19', sortBy: 'qty_sold', customerRanking: '1', membership: 'visible_page', searchFields: 'name' }))
   item('own', 910001, 1, 'issue', 2, 'Two on shelf', COUNTER, '2026-10-20T01:00:00.000Z'); item('own', 910002, 1, 'done', 5, null, COUNTER, '2026-10-20T01:00:00.000Z'); item('own', 910003, 1, 'unstarted', null, null, null, null)
+  session('own-sub', 1, 1, COUNTER, 'closed')
+  item('own-sub', 910001, 1, 'issue', 2, 'Two on shelf', COUNTER, '2026-10-20T01:00:00.000Z'); item('own-sub', 910002, 1, 'done', 5, null, COUNTER, '2026-10-20T01:00:00.000Z')
+  session('draft-issue', 1, 1, COUNTER, 'open')
+  item('draft-issue', 910005, 1, 'issue', 1, 'Draft shortage', COUNTER, '2026-10-22T01:00:00.000Z')
   item('foreign', 910004, 1, 'issue', 1, 'Foreign issue', FOREIGN, '2026-10-21T01:00:00.000Z')
   item('legacy', 910005, 1, 'done', 5, null, ADMIN, '2026-10-05T01:00:00.000Z'); item('legacy', 910006, 1, 'issue', 3, 'Legacy issue', ADMIN, '2026-10-05T02:00:00.000Z')
   readHook = null; queries = []
@@ -146,6 +150,7 @@ async function main() {
       assert.equal(read.body.total, 25); assert.equal(read.body.totalPages, 1)
       for (const key of ['stats', 'rankings', 'issues']) assert.equal(Object.hasOwn(read.body, key), false, key)
       assert.deepEqual(read.body.summary, { in_check: 1, ok: 2, issue: 2, not_checked: 20, total: 25 })
+      assert.equal(read.body.items.find(row => row.id === 910005).check_status, 'ok', 'a draft issue in an open session does not beat the closed done')
       const text = JSON.stringify(read.body)
       for (const word of ['qty_sold', 'customer_count', 'unique_customer_count', 'selling_price', 'cost_price', 'wholesale', 'cost_needs_review']) assert.equal(text.includes(word), false, `${word} for ${actor}`)
     }
@@ -256,7 +261,7 @@ async function main() {
     reset(); setSwitch(ON)
     const first = await products('branchId=1&pageSize=10'), step = await products('branchId=1&pageSize=10&page=2&summary=0')
     const text = read => read.queries.join('\n')
-    assert.ok(text(first).includes('open_check') && !text(step).includes('obs AS MATERIALIZED'))
+    for (const cte of ['__agg AS MATERIALIZED', '__opn AS MATERIALIZED']) assert.ok(text(first).includes(cte) && !text(step).includes(cte.slice(0, 8)), `${cte}: the check counts and facets are read by page 1 and by no page step`)
     for (const word of ['sale_items', 'FROM sales', 'customers', 'buyers', 'ledger AS']) { assert.equal(text(first).includes(word), false, word); assert.equal(text(step).includes(word), false, word) }
     assert.equal(step.body.total, first.body.total)
     setSwitch(undefined)

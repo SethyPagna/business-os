@@ -62,14 +62,12 @@ check('the panel holds only chat entries, in the order Phone, Messenger, Telegra
   assert.deepEqual(accounts.map((entry) => entry.platform), ['facebook', 'instagram', 'telegram', 'website'])
 })
 
-check('accounts never reach the panel: the dock, the page and the surface hand it only the chat list', () => {
+check('the header Contact panel is built by the one builder as channels (page link and direct message per platform); the page never passes the raw account list as chat', () => {
   const page = read('components/catalog/PublicCatalogPage.tsx')
-  assert.match(page, /const \{ chat: contactEntries, accounts: accountEntries \} = buildPortalContactEntries\(/)
-  const surfaceCall = /<CatalogPreviewSurface[\s\S]*?contactEntries=\{contactEntries\}/.exec(page)
-  assert.ok(surfaceCall, 'the surface (and so the dock) gets contactEntries = the chat list')
+  assert.match(page, /const \{ chat: contactEntries, accounts: accountEntries, channels: contactChannels \} = buildPortalContactEntries\(/)
+  assert.ok(/<CatalogPreviewSurface[\s\S]*?contactChannels=\{contactChannels\}/.exec(page), 'the surface gets the channels')
   assert.doesNotMatch(page, /contactEntries=\{accountEntries\}|entries=\{accountEntries\}/, 'no account list is ever passed as chat entries')
-  assert.match(read('components/catalog/PortalDock.tsx'), /<PortalContactMenu\s+entries=\{contactEntries\}/)
-  assert.match(read('components/catalog/PortalContactMenu.tsx'), /chat entries only/, 'the panel documents that it is chat only')
+  assert.match(read('components/catalog/PortalDock.tsx'), /<ContactPanelContent channels=\{contactChannels\}/)
   // control: a deliberately wrong page would match the forbidden pattern
   assert.match('<Dock contactEntries={accountEntries} />', /contactEntries=\{accountEntries\}/)
 })

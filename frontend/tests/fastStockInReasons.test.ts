@@ -109,7 +109,7 @@ runTest('the Stock Session has ONE reason control, fed by the saved-reason catal
   // The catalog fetch + type filter + { id, label } mapping lives in ONE
   // place; no surface keeps its own copy of it.
   assert.equal((loader.match(/item\?\.type === type/g) || []).length, 1, 'the adjust-type filter is written once')
-  assert.match(loader, /export function useSavedStockReasons\(type = 'adjust'\)/, 'adjust is the default catalog')
+  assert.match(loader, /export function useSavedStockReasons\(type = 'adjust', enabled = true\)/, 'adjust is the default catalog')
   for (const surface of [modal, lineEntry]) {
     assert.doesNotMatch(surface, /getInventoryReasons\(\)/, 'no surface re-implements the catalog read')
     // The line entry maps the catalog into suggestion OPTIONS (data); no surface renders its own chip/list markup from it.

@@ -33,6 +33,8 @@ async function fixture(context: BrowserContext) {
       return route.continue()
     }
     state.reads.push(url)
+    // The history popup reads its people level first; "own" opens it straight on the list this spec drives.
+    if (url.pathname === '/api/shifts/people') return route.fulfill({ json: { people: [], scope: 'own', has_more: false } })
     if (url.pathname === '/api/shifts') {
       const size = Number(url.searchParams.get('page_size') || 20)
       const page = Math.min(Math.max(1, Number(url.searchParams.get('page') || 1)), Math.max(1, Math.ceil(state.total / size)))

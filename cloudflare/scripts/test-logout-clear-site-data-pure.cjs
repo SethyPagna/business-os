@@ -34,12 +34,17 @@ function loadAuthRoute(dependencies, rewrite = (source) => source) {
   return module.exports.default
 }
 
+const ownershipFile = path.join(__dirname, '..', 'src', 'lib', 'offlineSaleOwnership.ts')
+const ownership = { exports: {} }
+new Function('module', 'exports', ts.transpileModule(fs.readFileSync(ownershipFile, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }, fileName: ownershipFile }).outputText)(ownership, ownership.exports)
+
 const SIGNED_IN = { id: 7, organization_id: 3 }
 
 function logoutAs(rewrite) {
   let sessionUser = null
   const revoked = []
   const route = loadAuthRoute({
+    '../lib/offlineSaleOwnership': ownership.exports,
     '../lib/auth': {
       getSessionUser: async () => sessionUser,
       revokeSession: async () => { revoked.push(sessionUser && sessionUser.id) },

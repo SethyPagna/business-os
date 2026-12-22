@@ -40,6 +40,7 @@ function load(groupingSource = read('utils/productGrouping.ts'), surfaceSource =
     throw new Error(`unexpected require ${id}`)
   })
   const surface = compile(surfaceSource, (id) => {
+    if (id.includes('inventoryTableColumns')) return require('../src/components/inventory/config/inventoryTableColumns.ts')
     if (id.includes('productGrouping')) return grouping
     if (id.includes('costDisplay')) return require('../src/utils/costDisplay.ts')
     if (id.includes('acquisitionCostAccess')) return require('../src/utils/acquisitionCostAccess.ts')

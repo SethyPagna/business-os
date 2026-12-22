@@ -62,6 +62,10 @@ export type InventoryCheckProduct = {
   check_difference?: number | null
   check_set_to?: number | null
   check_seen_quantity?: number | null
+  /** ic_wired rows: the approval of the latest count (looked through a Set's record): waiting, approved, or null for an old count (shown as checked). */
+  check_approval?: 'waiting' | 'approved' | null
+  /** ic_wired rows, stock viewers only: the stock recorded when the latest count was made. */
+  check_before?: number | null
   last_change_at?: string | null
   /** ic_wired rows with received dates: the dates this branch holds, oldest expiry first. */
   lot_rows?: InventoryCheckLotRow[]
@@ -84,6 +88,9 @@ export type InventoryCheckLotRow = { batchId: number; receivedAt: string | null;
 export type InventoryCheckLotsAnswer = { productId: number; branchId: number; lots: InventoryCheckLotRow[]; more?: true }
 
 export type InventoryCheckListStatus = 'not_checked' | 'in_check' | 'ok' | 'issue'
+
+/** The moment a product row is in, read from its latest count: never counted, waiting for approval, or checked. `in_check` is the session view's open count. */
+export type InventoryCheckListMoment = 'not_checked' | 'in_check' | 'waiting' | 'checked'
 
 export type InventoryCheckTranslator = (key: string) => string | null | undefined
 

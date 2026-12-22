@@ -288,7 +288,7 @@ const check = async (name, fn) => { await fn(); passed += 1; console.log(`PASS $
 
   // ---- the route glue ---------------------------------------------------------------------------------------------------------------------------------------------------
   const glueFor = (patches = []) => {
-    let text = sources('src/routes/products.ts')
+    let text = sources('src/lib/productSearchQuery.ts')
     const start = text.indexOf('export function searchCandidateRead'), end = text.indexOf('\n}\n', start) + 3
     assert.ok(start > 0 && end > start, 'searchCandidateRead found')
     let fn = text.slice(start, end).replace('export function', 'function')
@@ -309,14 +309,14 @@ const check = async (name, fn) => { await fn(); passed += 1; console.log(`PASS $
     ]
   }
   await check('ROUTE GLUE: searchCandidateRead replaces exactly one search term and refuses a missing term, a doubled term, a missing source and a rank that differs', async () => {
-    assert.deepEqual(glueCases(glueFor()), ['{"idsSql":"SELECT 1","matchRankSql":"r","where":["a","1 = 1","b"]}', 'undefined', 'undefined', 'undefined', 'undefined', 'undefined', 'undefined'])
+    assert.deepEqual(glueCases(glueFor()), ['{"idsSql":"SELECT 1","matchRankSql":"r","where":["a","1 = 1","b"],"memberWhere":["a","S","b"]}', 'undefined', 'undefined', 'undefined', 'undefined', 'undefined', 'undefined'])
   })
 
   // ---- mutants ----------------------------------------------------------------------------------------------------------------------------------------------------------
   const MUTANTS = [
     // (A plain drop of the terminal key is unobservable here: the grouped input already arrives in key order and SQLite sorts stably, so the reversed key is the mutant that can be caught.)
     ['reversed terminal tie-break of the page ranking', [{ file: 'src/lib/familyPagination.ts', from: 'ORDER BY ${familyOrderSql}, family_root_id ASC\n      LIMIT @__familyPageSize', to: 'ORDER BY ${familyOrderSql}, family_root_id DESC\n      LIMIT @__familyPageSize' }]],
-    ['miscounted total', [{ file: 'src/lib/familyPagination.ts', from: 'SELECT *, COUNT(*) OVER () AS family_total', to: 'SELECT *, COUNT(*) OVER () + 1 AS family_total' }]],
+    ['miscounted total', [{ file: 'src/lib/familyPagination.ts', from: "'SELECT *, COUNT(*) OVER () AS family_total'}\n      FROM families", to: "'SELECT *, COUNT(*) OVER () + 1 AS family_total'}\n      FROM families" }]],
     ['wrong count on a page past the end', [{ file: 'src/lib/familyPagination.ts', from: '${countCtes} SELECT COUNT(*) AS count FROM families', to: '${countCtes} SELECT COUNT(*) + 1 AS count FROM families', count: 2 }]],
     ['dropped code-trigram source', [{ file: 'src/lib/productSearchQuery.ts', from: "sources.push(`SELECT rowid AS id, NULL AS r FROM products_fts_code WHERE products_fts_code MATCH @${prefix}codeQuery${ftsMatch ? ` AND${skippingFtsIds('rowid', `${prefix}ftsQuery`)}` : ''}`)", to: '' }]],
     ['dropped name-trigram source', [{ file: 'src/lib/productSearchQuery.ts', from: "sources.push(`SELECT rowid AS id, NULL AS r FROM products_fts_name_trigram WHERE products_fts_name_trigram MATCH @${prefix}nameCodeQuery${ftsMatch ? ` AND${skippingFtsIds('rowid', `${prefix}ftsQuery`)}` : ''}`)", to: '' }]],

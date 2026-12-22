@@ -111,7 +111,7 @@ async function mount(permissions: Record<string, boolean> = FIELDS) {
 const withLots = (row: Row): Row => ({ ...row, lots: [
   { id: 7, received_at: '2026-10-01', branches: [{ branch_id: 1, quantity: 5 }] }, { id: 9, received_at: '2026-10-09', branches: [{ branch_id: 1, quantity: 3 }] }] })
 const capabilities = { fixStock: true, approveCounts: false, lotCounts: true, directSet: true }
-const answerOf = (summary = { ok: 2, issue: 1, pending: 1, not_checked: 5, total: 8 }) => listBody([withLots(productRow(12, 'Dated product', 8))], { capabilities, summary })
+const answerOf = (summary = { ok: 2, issue: 1, pending: 1, waiting: 1, not_checked: 5, total: 8 }) => listBody([withLots(productRow(12, 'Dated product', 8))], { capabilities, summary })
 const exact = (surface: Awaited<ReturnType<typeof mount>>, text: string) => surface.findAll(node => node.tagName === 'BUTTON' && node.textContent === text)
 const inside = (surface: Awaited<ReturnType<typeof mount>>, attribute: string) => surface.find(node => node.getAttribute(attribute) !== null, attribute)
 const rowOf = (surface: Awaited<ReturnType<typeof mount>>, id: string) => surface.find(node => node.getAttribute('data-inventory-check-row') === id, 'row ' + id)
@@ -161,11 +161,11 @@ try {
     const surface = await mount()
     const rail = inside(surface, 'data-inventory-check-status-rail')
     const labels = rail.querySelectorAll('button').map(node => node.textContent)
-    assert.deepEqual(labels, ['all', 'Not checked5', 'Checked OK2', 'Differs1', 'Waiting for approval1'], 'every status in ONE rail, with how many are in it')
+    assert.deepEqual(labels, ['all', 'Not checked5', 'Waiting for approval1'], 'every status in ONE rail, with how many are in it')
     assert.ok(String(rail.getAttribute('class') ?? '').includes('chip-rail'), 'the shared rail: it scrolls sideways and never wraps')
     const before = lists.length
-    await surface.click(surface.button('Differs', rail))
-    assert.ok(lists.length > before && lists.at(-1)!.get('checkState') === 'issue', 'a tap on a status asks the list for it')
+    await surface.click(surface.button('Waiting for approval', rail))
+    assert.ok(lists.length > before && lists.at(-1)!.get('checkState') === 'waiting', 'a tap on a status asks the list for it')
     await surface.unmount()
   }
   // ---- the page reads nothing for batches: drawing the list asks for none; opening a row asks for that one product's, in one request ----
@@ -610,7 +610,7 @@ try {
   }
   // ---- audit G12: a status the server refuses is dropped once; G13: one status choice on the page ----
   {
-    listAnswer = async query => { if (query.get('checkState') === 'pending') throw await realRefusal({ error: 'inventory_check_invalid_query', code: 'inventory_check_invalid_query', parameter: 'checkState' }); return answerOf() }
+    listAnswer = async query => { if (query.get('checkState') === 'pending') throw await realRefusal({ error: 'inventory_check_invalid_query', code: 'inventory_check_invalid_query', parameter: 'checkState' }); return answerOf({ ok: 2, issue: 1, pending: 1, not_checked: 5, total: 8 } as never) }
     const surface = await mount()
     await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === 'filters', 'Filters trigger'))
     assert.ok(surface.findAll(node => node.getAttribute('data-filter-menu-section') === 'sort').length > 0, 'the Filters menu is open (the control: its Sort section is there)')
@@ -631,7 +631,7 @@ try {
   {
     adjusts.length = 0; submissions.length = 0
     listAnswer = () => listBody([withLots(productRow(12, 'Dated product', 8)), productRow(13, 'Second product', 3)], { capabilities, summary: { ok: 0, issue: 1, not_checked: 1, total: 2 } })
-    seedOverlay = new Map([[12, { product_id: 12, last_change_at: null, check: { state: 'issue', counted_quantity: 4, seen_quantity: 5, note: 'short', at: '2026-11-02T01:00:00.000Z', session_id: 'sess-1', revision: 1 } }]])
+    seedOverlay = new Map([[12, { product_id: 12, last_change_at: null, check: { state: 'issue', counted_quantity: 4, seen_quantity: 5, note: 'short', at: '2026-11-02T01:00:00.000Z', session_id: 'sess-1', revision: 1, approval: 'waiting' } }]])
     const surface = await mount()
     await openCount(surface, '12')
     await surface.type(dateInput(surface, 7), '4')
@@ -656,14 +656,14 @@ try {
     await new Promise(resolve => setTimeout(resolve, 20))
     assert.equal(surface.findAll(node => node.getAttribute('data-inventory-check-changed-elsewhere') !== null).length, 1, 'G8: another row changed elsewhere still shows the hint (the control)')
     assert.equal(submissions.length, 0, 'N2: the client never sends a second request after a Set')
-    assert.equal(surface.findAll(node => node.getAttribute('data-check-list-status') === 'issue').length, 1, 'N2: without issue_closed the row stays an Issue (the writer did not close it: a date still differs, or a count waits)')
+    assert.equal(surface.findAll(node => node.getAttribute('data-differed') !== null).length, 1, 'N2: without issue_closed the row stays an Issue (the writer did not close it: a date still differs, or a count waits)')
     await surface.type(dateInput(surface, 9), '2')
     adjustAnswer = payload => ({ productId: 12, branchId: 1, batchId: payload.batchId, before: { lotQuantity: 3, branchQuantity: 7 }, after: { lotQuantity: 2, branchQuantity: 6 }, issue_closed: true })
     await surface.click(setButton(surface))
     await surface.click(exact(surface, 'Set').at(-1)!)
     await new Promise(resolve => setTimeout(resolve, 40))
     assert.equal(submissions.length, 0, 'still no second request')
-    assert.equal(surface.findAll(node => node.getAttribute('data-check-list-status') === 'issue').length, 0, 'N2: the row leaves Issues because the writer said issue_closed, with nothing read')
+    assert.equal(surface.findAll(node => node.getAttribute('data-differed') !== null).length, 0, 'N2: the row leaves Issues because the writer said issue_closed, with nothing read')
     await surface.unmount()
   }
   // ---- a product holding more batches than one count may carry says so; units on no received date show read-only ----
@@ -695,7 +695,7 @@ try {
     if (sortSection.querySelectorAll('[role="option"]').length === 0) await surface.click(surface.button(/./, sortSection))
     assert.equal(sortOption().length, 0, 'no date order while All is chosen')
     await surface.click(trigger())
-    await surface.click(surface.button('Checked OK', inside(surface, 'data-inventory-check-status-rail')))
+    await surface.click(surface.button('Waiting for approval', inside(surface, 'data-inventory-check-status-rail')))
     await surface.click(trigger())
     sortSection = surface.find(node => node.getAttribute('data-filter-menu-section') === 'sort', 'sort section')
     if (sortSection.querySelectorAll('[role="option"]').length === 0) await surface.click(surface.button(/./, sortSection))

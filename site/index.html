@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title data-i18n="title_index">FlexOS: Introduction</title>
+<script src="head.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Kantumruy+Pro:wght@400;500;600;700&amp;display=swap">
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="demo.css">
+<script src="site.js" defer></script>
+<script src="demo-core.js" defer></script>
+<script src="demo-ui.js" defer></script>
+<script src="demo-sell.js" defer></script>
+<script src="demo-manage.js" defer></script>
+<script src="demo-views.js" defer></script>
+<script src="demo.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+<a class="skip" href="#try" data-i18n="skip_demo">Skip to the demo</a>
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="index.html"><span class="brand-mark" data-icon="mark"></span><span data-product-name>FlexOS</span></a>
+    <nav class="nav" data-i18n-aria="nav_label" aria-label="Main menu">
+      <a href="index.html" aria-current="page" data-i18n="nav_intro">Introduction</a>
+      <a href="pricing.html" data-i18n="nav_plans">Plans</a>
+      <a href="security.html" data-i18n="nav_security">Security</a>
+    </nav>
+    <div class="bar-tools">
+      <button type="button" class="quiet" data-lang-toggle><span data-icon="globe"></span><span class="lang-long"></span><span class="lang-short"></span></button>
+      <button type="button" class="quiet bar-signin" data-signin aria-haspopup="dialog" aria-expanded="false" aria-controls="signin-box" data-i18n="sign_in">Sign in</button>
+      <button type="button" class="btn btn-sec bar-create" data-create aria-haspopup="dialog" aria-expanded="false" aria-controls="create-box" data-i18n="create_shop">Create shop</button>
+      <a class="btn bar-try" href="#try" data-i18n="try_demo">Try the demo</a>
+      <button type="button" class="quiet quiet-icon bar-menu" id="menu-btn" aria-expanded="false" aria-controls="menu-panel" data-menu-toggle></button>
+    </div>
+  </div>
+  <div class="menu-panel" id="menu-panel" hidden>
+    <div class="wrap">
+      <ul class="menu-list">
+        <li><a href="index.html" aria-current="page" data-i18n="nav_intro">Introduction</a></li>
+        <li><a href="pricing.html" data-i18n="nav_plans">Plans</a></li>
+        <li><a href="security.html" data-i18n="nav_security">Security</a></li>
+        <li class="signin-slot"><button type="button" class="signin-item" data-signin aria-haspopup="dialog" aria-expanded="false" aria-controls="signin-box" data-i18n="sign_in">Sign in</button></li>
+        <li><button type="button" class="signin-item create-item" data-create aria-haspopup="dialog" aria-expanded="false" aria-controls="create-box" data-i18n="create_shop">Create shop</button></li>
+        <li><a class="btn" href="#try" data-i18n="try_demo">Try the demo</a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="signin-box" id="signin-box" role="dialog" aria-labelledby="signin-title" hidden>
+    <p class="signin-title" id="signin-title" data-i18n="si_title">Sign in to your shop</p>
+    <p class="signin-line" data-i18n="si_line">Each shop has its own address. Type yours.</p>
+    <label class="signin-label" for="signin-input" data-i18n="si_label">Shop address</label>
+    <input class="signin-input" id="signin-input" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="shop.example.com" maxlength="120">
+    <p class="signin-opens" id="signin-opens" aria-live="polite"></p>
+    <p class="signin-note" data-i18n="si_note">You sign in on your shop's own page.</p>
+    <div class="signin-acts"><button type="button" class="btn" id="signin-open" data-i18n="si_open">Open</button><button type="button" class="quiet signin-forget" id="signin-forget" data-i18n="si_forget" hidden>Forget</button></div>
+  </div>
+  <div class="signin-box create-box" id="create-box" role="dialog" aria-labelledby="create-title" hidden>
+    <p class="signin-title" id="create-title" data-i18n="cr_title">Create your shop</p>
+    <p class="signin-line" data-i18n="cr_line">Online sign-up opens soon.</p>
+    <div class="signin-acts"><button type="button" class="btn" id="create-close" data-i18n="cr_close">Close</button></div>
+  </div>
+</header>
+<div class="here" id="here">
+  <button type="button" class="here-pill" id="here-pill" aria-expanded="false" aria-controls="rail"><span class="here-dot" aria-hidden="true"></span><span class="here-text"></span><span data-icon="chevD"></span></button>
+  <div class="here-line" aria-hidden="true"><span id="progress-bar"></span></div>
+  <nav class="rail" id="rail" data-i18n-aria="guide_label" aria-label="On this page"><ul class="rail-list"></ul></nav>
+</div>
+
+<main id="main">
+  <section class="hero alt" id="top" data-guide="g_top" aria-labelledby="h-top">
+    <div class="wrap hero-grid">
+      <div class="hero-text">
+        <p class="hero-kicker" data-i18n="hero_kicker">For shops in Cambodia</p>
+        <h1 id="h-top" data-i18n="hero_h">Your whole shop on one screen.</h1>
+        <p class="lead" data-i18n="hero_line">Sell at the counter, keep stock right and see the day's money. In Khmer and English, on a phone or a computer.</p>
+        <div class="hero-actions" data-equal data-one-row>
+          <a class="btn" href="#try" data-i18n="try_demo">Try the demo</a>
+          <a class="btn btn-sec" href="pricing.html" data-i18n="hero_plans">See plans</a>
+        </div>
+        <ul class="hero-ticks">
+          <li><span class="ico" data-icon="check"></span><span data-i18n="tick_lang">Khmer and English</span></li>
+          <li><span class="ico" data-icon="check"></span><span data-i18n="tick_money">Dollars and riel</span></li>
+          <li><span class="ico" data-icon="check"></span><span data-i18n="tick_device">Phone and computer</span></li>
+        </ul>
+      </div>
+      <div class="hero-visual"><div class="pic" id="hero-pic" role="img" data-i18n-aria="hero_pic"></div></div>
+    </div>
+  </section>
+
+  <section class="section" id="does" data-guide="g_claims" aria-labelledby="h-does">
+    <div class="wrap rail-pad">
+      <h2 id="h-does" data-i18n="g_claims" data-one-row>What it does</h2>
+      <ul class="tile-grid does-grid" id="does-list" data-equal>
+        <li class="card does-card"><span class="ico" data-icon="receipt"></span><h3 id="does-sell" data-i18n="does_sell">Sell</h3><p data-i18n="does_sell_line">Tap products, take payment, print the receipt.</p><a class="does-more" href="#try" data-demo-area="till" aria-labelledby="see-sell does-sell"><span id="see-sell" data-i18n="does_see">See it</span></a></li>
+        <li class="card does-card"><span class="ico" data-icon="stock"></span><h3 id="does-stock" data-i18n="does_stock">Stock</h3><p data-i18n="does_stock_line">Stock goes down with each sale. Count it and fix differences.</p><a class="does-more" href="#try" data-demo-area="count" aria-labelledby="see-stock does-stock"><span id="see-stock" data-i18n="does_see">See it</span></a></li>
+        <li class="card does-card"><span class="ico" data-icon="sales"></span><h3 id="does-money" data-i18n="does_money">Money</h3><p data-i18n="does_money_line">See sales, expenses and estimated profit for any day.</p><a class="does-more" href="#try" data-demo-area="reports" aria-labelledby="see-money does-money"><span id="see-money" data-i18n="does_see">See it</span></a></li>
+        <li class="card does-card"><span class="ico" data-icon="contacts"></span><h3 id="does-cust" data-i18n="does_cust">Customers</h3><p data-i18n="does_cust_line">Keep each customer, what they bought and what they owe.</p><a class="does-more" href="#try" data-demo-area="customers" aria-labelledby="see-cust does-cust"><span id="see-cust" data-i18n="does_see">See it</span></a></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="try alt" id="try" data-guide="g_try" aria-labelledby="h-try">
+    <div class="wrap rail-pad">
+      <div class="try-head">
+        <h2 id="h-try" data-i18n="g_try" data-one-row>Try it</h2>
+        <p class="muted section-line" data-i18n="try_line">A sample shop. Press anything. Nothing is saved.</p>
+      </div>
+      <div id="demo"></div>
+    </div>
+  </section>
+
+  <section class="section reveal" id="shops" data-guide="g_shops" aria-labelledby="h-shops" hidden>
+    <div class="wrap rail-pad">
+      <h2 id="h-shops" data-i18n="h_shops" data-one-row>Shops running on FlexOS</h2>
+      <p class="muted section-line" data-i18n="shops_line">Open a shop's website.</p>
+      <ul class="tile-grid shops-list" id="shops-list" data-equal></ul>
+    </div>
+  </section>
+
+  <section class="section reveal" id="safety" data-guide="h_safe" aria-labelledby="h-safe">
+    <div class="wrap rail-pad">
+      <h2 id="h-safe" data-i18n="h_safe" data-one-row>Safety</h2>
+      <ul class="tile-grid safety" id="safety-list" data-equal></ul>
+      <p class="safety-more"><a class="btn btn-sec" href="security.html" data-i18n="safe_more">How secure is it, and based on what?</a></p>
+    </div>
+  </section>
+
+  <section class="section alt reveal" id="plans" data-guide="h_plans" aria-labelledby="h-plans">
+    <div class="wrap rail-pad">
+      <h2 id="h-plans" data-i18n="h_plans" data-one-row>Plans</h2>
+      <ul class="tile-grid plan-tiles" id="plan-row" data-equal></ul>
+      <p class="plan-line" data-i18n="plan_line">Each plan includes the plans before it.</p>
+      <p data-plans-error class="muted"></p>
+      <p class="center"><a class="btn btn-sec" href="pricing.html" data-i18n="plans_link">Compare plans and prices</a></p>
+    </div>
+  </section>
+
+  <section class="section reveal" id="about" data-guide="g_about" aria-labelledby="h-about" hidden>
+    <div class="wrap rail-pad">
+      <h2 id="h-about" data-one-row></h2>
+      <div class="about-card card" id="about-card"></div>
+    </div>
+  </section>
+
+  <section class="closing" aria-labelledby="h-closing">
+    <div class="wrap">
+      <h2 id="h-closing" data-i18n="closing_h" data-one-row>Find the plan for your shop.</h2>
+      <div class="closing-actions">
+        <a class="btn" href="pricing.html" data-i18n="hero_cta">See plans</a>
+        <button type="button" class="btn btn-sec" data-create aria-haspopup="dialog" aria-expanded="false" aria-controls="create-box" data-i18n="create_shop">Create shop</button>
+        <div data-contact="band" hidden>
+          <p class="sr-only" data-i18n="h_contact">Contact us</p>
+          <ul class="contact-buttons"></ul>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="foot band">
+  <div class="wrap">
+    <div class="foot-cols">
+      <div class="foot-col foot-about">
+        <p class="foot-brand"><span class="brand-mark" data-icon="mark"></span><strong data-product-name data-one-row>FlexOS</strong></p>
+        <p class="foot-line" data-i18n="foot_line">Shop system: till, stock, sales and reports.</p>
+      </div>
+      <nav class="foot-col" data-i18n-aria="foot_product" aria-label="Product">
+        <h2 class="foot-h" data-i18n="foot_product">Product</h2>
+        <ul>
+          <li><a href="index.html" data-i18n="nav_intro">Introduction</a></li>
+          <li><a href="pricing.html" data-i18n="nav_plans">Plans</a></li>
+          <li><a href="security.html" data-i18n="nav_security">Security</a></li>
+          <li><a href="#try" data-i18n="try_demo">Try the demo</a></li>
+        </ul>
+      </nav>
+      <nav class="foot-col" data-i18n-aria="foot_policies" aria-label="Policies">
+        <h2 class="foot-h" data-i18n="foot_policies">Policies</h2>
+        <ul data-policies>
+          <li><a href="privacy.html" data-i18n="foot_privacy">Privacy</a></li>
+          <li><a href="security.html" data-i18n="nav_security">Security</a></li>
+        </ul>
+      </nav>
+      <div class="foot-col" data-contact="footer" hidden>
+        <h2 class="foot-h" data-i18n="h_contact">Contact us</h2>
+        <ul class="foot-contact"></ul>
+      </div>
+    </div>
+    <div class="foot-bottom">
+      <p class="foot-copy" data-i18n="foot_copy">© 2026 FlexOS</p>
+      <div class="foot-tools">
+        <button type="button" class="quiet" data-lang-toggle><span data-icon="globe"></span><span class="lang-long"></span></button>
+      </div>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

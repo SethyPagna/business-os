@@ -711,6 +711,36 @@ export async function listForgottenShifts(filters: { branchId?: number | null } 
   return result
 }
 
+/** One account with shifts, as GET /api/shifts/people names it: its status, its last shift and how many shift records it has. */
+export type ShiftPersonStatus = 'open' | 'left_open' | 'closed'
+export type ShiftPerson = {
+  user_id: number
+  user_name: string | null
+  status: ShiftPersonStatus
+  shift_count: number
+  last: {
+    id: number
+    business_date: string
+    opened_at: string
+    closed_at: string | null
+    cancelled_at: string | null
+    branch_id: number | null
+    branch_name: string | null
+    branch_active: boolean
+  }
+}
+export type ShiftPeopleResult = { people: ShiftPerson[]; scope: 'all' | 'own'; has_more: boolean }
+
+/** The opening level of Shift history: one row per account with a shift the caller may see. */
+export async function listShiftPeople(filters: { branchId?: number | null } = {}, options: { fresh?: boolean } = {}): Promise<ShiftPeopleResult> {
+  const query = queryString({ branch_id: filters.branchId })
+  const channel = `shifts:people:${query}`
+  if (options.fresh) cacheInvalidate(channel)
+  const result = await route<ShiftPeopleResult>(channel, () => apiFetch('GET', `/api/shifts/people${query}`), null)
+  if (!result) throw new Error('Could not read shift people')
+  return result
+}
+
 export type AmendShiftInput = {
   actorId?: number | string
   expectedRevision: number

@@ -923,7 +923,7 @@ export function buildHybridMatchClause(
       // their own, and this function's whole purpose is letting each word
       // in a group resolve via whichever branch actually works for it.
       const brandClause = word.length >= 2
-        ? buildCompactColumnMatchClause(word, 'p.brand_compact', params, `${paramPrefix}_${groupIndex}_${wordIndex}_brand`, true, productVisibilitySql)
+        ? buildBrandCompactLeaf(word, params, `${paramPrefix}_${groupIndex}_${wordIndex}_brand`, productVisibilitySql)
         : undefined
       if (word.length < 3) return brandClause ? `(${ftsClause} OR ${brandClause})` : `(${ftsClause})`
       const triParam = `${paramPrefix}_${groupIndex}_${wordIndex}_tri`
@@ -1028,21 +1028,24 @@ export function buildHybridMatchClause(
 // substring check against a long free-text name/description field is
 // what produces the "Self"/"Shelf" false-positive risk noted above, and
 // this fix doesn't extend that risk anywhere it doesn't already exist.
-// Bounded via the same LIMIT pattern buildShortWordFallbackClause already
-// established (SQLite can stop scanning brand once it has enough
-// candidate ids, so a catalog-wide compact-brand scan stays cheap and
-// bounded regardless of table size) -- see that function's own comment
-// for the real D1 CPU-limit incident this pattern exists to prevent.
-function buildCompactColumnMatchClause(
+// Exact, not capped: the distinct brand_compact values are walked through
+// their index (one MIN() seek per brand), the typed word is matched against
+// those values only, and the products of the matching values are read back
+// through the same index. The cost is the number of brands plus the number
+// of products that match, never a scan of every product per word.
+const BRAND_COMPACT_INDEX = 'idx_products_brand_compact'
+
+function buildBrandCompactLeaf(
   word: string,
-  columnExpr: string,
   params: Record<string, unknown>,
   paramKey: string,
-  alreadyNormalized = false,
-  productVisibilitySql = 'p.is_active = 1',
+  productVisibilitySql: string,
 ): string {
-  const match = buildBoundSubstringClause(word, [compactHaystackSql(columnExpr, alreadyNormalized)], params, paramKey)
-  return `p.id IN (SELECT id FROM products p WHERE ${productVisibilitySql} AND ${match} LIMIT 200)`
+  const match = buildBoundSubstringClause(word, [compactHaystackSql('v', true)], params, paramKey)
+  const nextBrand = (condition: string) => `(SELECT MIN(brand_compact) FROM products INDEXED BY ${BRAND_COMPACT_INDEX} WHERE ${condition})`
+  return `p.id IN (WITH RECURSIVE brand_walk(v) AS (SELECT ${nextBrand('brand_compact IS NOT NULL')} UNION ALL SELECT ${nextBrand('brand_compact > brand_walk.v')} FROM brand_walk WHERE brand_walk.v IS NOT NULL), `
+    + `brand_hit AS MATERIALIZED (SELECT v FROM brand_walk WHERE v IS NOT NULL AND ${match}) `
+    + `SELECT p.id FROM brand_hit CROSS JOIN products p INDEXED BY ${BRAND_COMPACT_INDEX} ON p.brand_compact = brand_hit.v WHERE ${productVisibilitySql})`
 }
 
 // Standalone top-level clause for the common single-word case (buildHybrid
@@ -1064,7 +1067,7 @@ export function buildCompactBrandMatchClause(
     .map((words) => words.filter((word) => word.length >= 2))
     .filter((words) => words.length > 0)
     .map((words) => {
-      const wordClauses = words.map((word) => buildCompactColumnMatchClause(word, 'p.brand_compact', params, `${paramKeyBase}_${idx++}`, true, productVisibilitySql))
+      const wordClauses = words.map((word) => buildBrandCompactLeaf(word, params, `${paramKeyBase}_${idx++}`, productVisibilitySql))
       return wordClauses.length > 1 ? `(${wordClauses.join(' AND ')})` : wordClauses[0]
     })
   if (!groupExprs.length) return undefined
@@ -1098,8 +1101,9 @@ export function buildCompactBrandMatchClause(
 // search already works via the exact paths above and never needs to pay
 // this extra scan; only a genuinely long typed query reaches this at all,
 // which is the rare case, not the common one (see this file's own header
-// on keeping the common case cheap). Bounded via the same LIMIT 200
-// pattern as every other fallback above for the same reason.
+// on keeping the common case cheap). Exact, not capped: the scan runs once
+// per statement and used to end in LIMIT 200 with no ORDER BY, which
+// dropped matches silently.
 export function buildPartialWordMatchClause(
   groups: readonly string[][],
   mode: 'AND' | 'OR' | string,
@@ -1121,7 +1125,7 @@ export function buildPartialWordMatchClause(
       const match = buildBoundSubstringClause(word, normalizedCols, params, key)
       return `(CASE WHEN (${match}) THEN 1 ELSE 0 END)`
     })
-    return `p.id IN (SELECT id FROM products p WHERE ${productVisibilitySql} AND (${hitTerms.join(' + ')}) >= ${threshold} LIMIT 200)`
+    return `p.id IN (SELECT id FROM products p WHERE ${productVisibilitySql} AND (${hitTerms.join(' + ')}) >= ${threshold})`
   })
   const joiner = mode === 'OR' ? ' OR ' : ' AND '
   return groupExprs.length > 1 ? groupExprs.map((expr) => `(${expr})`).join(joiner) : groupExprs[0]
@@ -1179,16 +1183,13 @@ export function buildPartialWordMatchClause(
 // letter) -- so the "cheap-looking" LIKE scan feeds thousands of rows into
 // the caller's already-expensive family-grouping/pagination query on top,
 // which is what actually exhausts the CPU budget.
-// Fix: cap the candidate set at the source with its own bounded, non-
-// correlated subquery (`LIMIT 500`) instead of inlining the raw LIKE
-// boolean directly into the outer WHERE. SQLite can stop scanning as soon
-// as it finds 500 matches (no ORDER BY forcing a full pass), so this
-// turns an unbounded worst-case scan into a bounded one. Zero behavior
-// change for the legitimate case this fallback exists for (a real
-// shade-code/unit fragment match has far fewer than 500 hits, so the
-// LIMIT never actually engages) -- only changes the pathological
-// "1-2 characters matches half the catalog" case, which is exactly the
-// one that crashed D1.
+// The scan runs once per statement, in its own non-correlated subquery, so
+// its cost is one pass over the products. That subquery used to end in
+// `LIMIT 500` with no ORDER BY: it stopped at an arbitrary 500 matches, so
+// a 1-2 character word that more products hold got a truncated list, total
+// and letter rail. It is exact now (no cap): the cost of the "1-2
+// characters matches half the catalog" case is measured by the read-budget
+// shapes, not hidden by dropping matches.
 export function buildShortWordFallbackClause(
   groups: readonly string[][],
   mode: 'AND' | 'OR' | string,
@@ -1211,7 +1212,7 @@ export function buildShortWordFallbackClause(
   // subquery's own 'p' is a fresh, non-correlated scope (a plain lookup,
   // not referencing the outer row), so it can safely reuse the same alias
   // name the way the FTS/trigram IN-subqueries above it already do.
-  return `p.id IN (SELECT id FROM products p WHERE ${productVisibilitySql} AND (${combined}) LIMIT 500)`
+  return `p.id IN (SELECT id FROM products p WHERE ${productVisibilitySql} AND (${combined}))`
 }
 
 export function buildLikeAliasClause(

@@ -53,7 +53,8 @@ try {
     const clause = legacy.buildShortWordFallbackClause(groups, mode, ['p.name', 'p.unit'], params, 'shortw')
     return { query, mode, ids: db.prepare(`SELECT id FROM products p WHERE ${clause} ORDER BY id`).all(params).map(row => row.id) }
   }))
-  assert.equal(references[0].ids.length, 500)
+  assert.equal(references[0].ids.length, db.prepare("SELECT COUNT(*) AS n FROM products WHERE lower(name) LIKE '%m%' OR lower(COALESCE(unit, '')) LIKE '%m%'").get().n, 'the short-word leaf returns every match (no cap)')
+  assert.ok(references[0].ids.length > 500, 'the fixture holds more matches than the old cap of 500')
   db.exec(paymentSchema)
   db.prepare('INSERT INTO sales VALUES(1,?,?,?,?,?,?,?)').run('R-1', 'José', 'កម្ពុជា', '0123', 'Shop', 'ABA + Cash', null)
   db.prepare('INSERT INTO sales VALUES(2,?,?,?,?,?,?,?)').run('R-2', null, null, null, null, 'ABA', '[{"method":"ABA"},{"method":"Cash"}]')

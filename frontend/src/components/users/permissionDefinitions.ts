@@ -327,11 +327,11 @@ export const PERMISSION_SECTIONS: PermissionSection[] = [
         sensitivity: 'normal' as const,
         ...(['price', 'sales', 'customers', 'cost'].includes(field) ? { retired: true } : {}),
       })),
-      // Approving a submitted count sets stock, so it is its own grant (admin by default), never implied by counting. The server also needs the stock field and Adjust at Full.
+      // Approving checks a submitted count or task and changes no stock, so it is its own grant (admin by default), never implied by counting. Setting stock is a second step that needs Adjust.
       {
         key: 'inventory_check_approve', tKey: 'perm_inventory_check_approve', label: 'Approve counts', sensitivity: 'high', extraOf: 'inventory_checks',
         shortTKey: 'perm_short_approve_counts', short: 'Approve counts',
-        hintTKey: 'perm_hint_approve_counts', hint: 'Applies what a count found to stock. Also needs Adjust / receive stock at Full.',
+        hintTKey: 'perm_hint_approve_counts', hint: 'Checks submitted counts and tasks. Setting stock also needs Adjust.',
       },
       // Issuing count tasks (owner, 18 Nov 2026): an admin chooses which products are counted, closes a task and hands back a pickup. Off unless granted; it never implies counting.
       // Picking a task up and counting it is the action Tasks of the sessions row (on for everyone who can count), so a role can have either without the other.

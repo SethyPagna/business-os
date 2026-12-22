@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
-import { ADMIN_ORIGIN, collectPageHealth, expectNoRuntimeErrors } from './support/harness'
+import fs from 'node:fs'
+import { ADMIN_ORIGIN, collectPageHealth, expectNoRuntimeErrors, seedDeviceSettings } from './support/harness'
 
 /**
  * pwa-update.spec.ts -- the "Restart now" bar, end to end, against the REAL
@@ -153,6 +154,69 @@ async function readCachedShellGeneration(page: Page): Promise<number> {
 async function letTheAppPoll(page: Page): Promise<void> {
   await page.clock.fastForward('16:00')
 }
+
+const RAW_KEY = /^[a-z0-9]+(_[a-z0-9]+)+$/
+const packs = {
+  en: JSON.parse(fs.readFileSync(new URL('../src/lang/en.json', import.meta.url), 'utf8')) as Record<string, string>,
+  km: JSON.parse(fs.readFileSync(new URL('../src/lang/km.json', import.meta.url), 'utf8')) as Record<string, string>,
+}
+
+/** Every visible text line and accessible name on the page that is a raw key or the bare name of a pack key. */
+async function rawKeysOnPage(page: Page): Promise<string[]> {
+  const shown = await page.evaluate(() => {
+    const lines = document.body.innerText.split('\n').map((line) => line.trim()).filter(Boolean)
+    const names = [...document.querySelectorAll('[aria-label],[title],[placeholder]')]
+      .flatMap((el) => [el.getAttribute('aria-label'), el.getAttribute('title'), el.getAttribute('placeholder')])
+      .filter((value): value is string => !!value)
+    return [...lines, ...names]
+  })
+  return shown.filter((text) => RAW_KEY.test(text) || text in packs.en || text in packs.km)
+}
+
+test.describe('the update bar and the sign-in screen before the language pack arrives', () => {
+  test.use({ serviceWorkers: 'block' })
+
+  // English is not a case here: its words are built into the app, so the pack
+  // arriving changes nothing and the case could never fail. Khmer is the case:
+  // before its pack lands, only the bar's English fallback keeps it readable.
+  test("km: real words at once, the pack's words once it lands", async ({ page }, testInfo) => {
+    let requests = 0
+    let releasePack: () => void = () => {}
+    const packReleased = new Promise<void>((resolve) => { releasePack = resolve })
+    await page.route(/\/assets\/lang-km-[^/]+\.js(\?.*)?$/, async (route) => {
+      requests += 1
+      await packReleased
+      await route.continue()
+    })
+    try {
+      await seedDeviceSettings(page.context(), ADMIN_ORIGIN, { language: 'km' })
+      await page.goto(`${ADMIN_ORIGIN}/`, { waitUntil: 'domcontentloaded' })
+      // The app opens without the pack only after its own startup wait ends,
+      // so the sign-in field showing while the pack is held is the no-pack moment.
+      await expect(page.locator(USERNAME_FIELD)).toBeVisible({ timeout: 30_000 })
+      expect(requests, 'the Khmer pack was asked for and is being held').toBeGreaterThan(0)
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('sync:app-update-available', { detail: { version: 'business-os-app-shell-e2e-newer-build' } })))
+
+      const bar = page.locator('[role="alert"]').filter({ has: page.getByRole('button') }).first()
+      await expect(bar).toBeVisible()
+      await expect(bar).toContainText('A new version is ready.')
+      await expect(bar.getByRole('button', { name: 'Restart now' })).toBeVisible()
+      await expect(page.getByText('Password', { exact: true }).first()).toBeVisible()
+      expect(await rawKeysOnPage(page), 'no raw key before the pack arrives').toEqual([])
+      const shotsDir = process.env.E2E_SHOTS_DIR
+      if (shotsDir) await page.screenshot({ path: `${shotsDir}/signin-update-bar-km-pack-held-${testInfo.project.name}.png` })
+
+      releasePack()
+      await expect(bar).toContainText(packs.km.app_update_ready, { timeout: 20_000 })
+      await expect(bar.getByRole('button', { name: packs.km.restart_now })).toBeVisible()
+      await expect(page.getByText(packs.km.password, { exact: true }).first()).toBeVisible()
+      expect(await rawKeysOnPage(page), 'no raw key after the pack arrives').toEqual([])
+      if (shotsDir) await page.screenshot({ path: `${shotsDir}/signin-update-bar-km-pack-arrived-${testInfo.project.name}.png` })
+    } finally {
+      releasePack()
+    }
+  })
+})
 
 test.describe('pwa update bar', () => {
   test('a first install never nags', async ({ page }) => {

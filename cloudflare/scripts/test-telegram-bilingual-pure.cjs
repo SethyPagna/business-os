@@ -220,6 +220,7 @@ const SENSE_EXEMPT = {
   // បាន) is what the sample keeps, not that key's "ស្ថានភាពបានផ្លាស់ប្ដូរ".
   // The label's Khmer is unchanged from before this rename.
   'Status updated': 'owner\'s 25 Sep 2026 sample keeps ស្ថានភាពផ្លាស់ប្ដូរ, not km.json status_updated\'s ស្ថានភាពបានផ្លាស់ប្ដូរ',
+  Next: 'the count-task alert row names its one next step, so the release review wants ជំហានបន្ទាប់ (next step); km.json next is the generic បន្ទាប់ (next page)',
 }
 
 const divergent = []
@@ -284,9 +285,10 @@ const REVIEW_PHRASE_PACK_KEYS = {
   'Delete expense': 'perm_act_fees_delete',
   'Edit branch': 'perm_act_branches_edit',
   'Count approval': 'inventory_check_approval',
+  'Count task': 'inventory_check_tasks',
 }
 assert.deepEqual(Object.keys(lang.TELEGRAM_REVIEW_REQUEST_PHRASES).sort(),
-  [...Object.keys(REVIEW_PHRASE_PACK_KEYS), 'Edit stock reasons', 'Confirm conflict'].sort(), 'exactly eight request phrases')
+  [...Object.keys(REVIEW_PHRASE_PACK_KEYS), 'Edit stock reasons', 'Confirm conflict'].sort(), 'exactly nine request phrases')
 for (const [english, key] of Object.entries(REVIEW_PHRASE_PACK_KEYS)) {
   assert.ok(kmPack[key], `${key} must exist in km.json`)
   assert.equal(lang.TELEGRAM_REVIEW_REQUEST_PHRASES[english], kmPack[key], `request phrase "${english}" must say what km.json ${key} says`)
@@ -370,7 +372,7 @@ assert.ok(scanned.length >= 20, `expected to scan real label sites, found ${scan
 // The review alerts compose their rows in lib/reviewAlert.ts: the scan must really have read it, or a label added there
 // later would ship English-only without this test noticing.
 assert.deepEqual([...new Set(scanned.filter(([rel]) => rel === 'src/lib/reviewAlert.ts').map(([, name]) => name))].sort(),
-  ['By', 'Lines', 'Merged', 'Reason', 'Request', 'Requested by'], 'the scan found the six rows the review alerts emit (Lines: a count approval that ended with rejected lines)')
+  ['Approved by', 'Branch', 'By', 'Counted by', 'Lines', 'Merged', 'Next', 'Products', 'Reason', 'Request', 'Requested by'], 'the scan found the eleven rows the review alerts emit (Lines: a count approval that ended with rejected lines; the rest of the new ones: a count task)')
 console.log(`PASS coverage: all ${new Set(scanned.map(([, name]) => name)).size} emitted line labels resolve in the dictionary`)
 
 // --- 4. composed event payloads: both languages on every labelled line ------

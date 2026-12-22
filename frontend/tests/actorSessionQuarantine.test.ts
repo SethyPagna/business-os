@@ -21,6 +21,7 @@ Object.assign(globalThis, { window: {
 const scope = await import('../src/api/actorReadScope.ts')
 const signout = await import('../src/api/unresolvedSignout.ts')
 const http = await import('../src/api/http.ts')
+const { isSameReconciledActor } = await import('../src/utils/actorOrganization.ts')
 http.setSyncServerUrl('https://quarantine.test')
 function deferred<T>() { let resolve!: (v: T) => void; const promise = new Promise<T>((r) => { resolve = r }); return { resolve, promise } }
 const flush = () => new Promise<void>((r) => setImmediate(r))
@@ -70,7 +71,7 @@ try {
   const code = ts.transpileModule(block, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText
   function harness(response: Promise<any>) {
     const env: any = {
-      ...scope, ...signout, user: { id: 1, permissions: { sales: true } }, publicMode: false, effects: [], applied: [], flushed: 0,
+      ...scope, ...signout, isSameReconciledActor, user: { id: 1, permissions: { sales: true } }, publicMode: false, effects: [], applied: [], flushed: 0,
       useRef: (current: unknown) => ({ current }),
       useEffect: (fn: () => unknown) => { env.effects.push(fn) },
       flushPendingWorkDrafts: () => { env.flushed++ }, disconnectWS: () => {}, resumeWS: () => {}, startHealthCheck: () => {},

@@ -75,6 +75,38 @@ function workDraftIdentity(baseKey: string) {
   return { organizationId, userId, cleanBase }
 }
 
+const SCOPED_DRAFT_PREFIX = 'businessos_draft_v2_'
+const SCOPED_DRAFT_AUTHORITY_END = '%22%5D_'
+
+/** An account stored without an organisation is keyed 'default'. When it gets one (migration 0336), its unsent drafts move to the new key,
+ *  or they would sit unseen under the old one. A draft already under the new key is never overwritten. */
+export function adoptOrganizationForWorkDrafts(userId: unknown, organizationId: unknown): number {
+  const user = String(userId ?? '').replace(/[^a-z0-9_-]+/gi, '_')
+  const organization = String(organizationId ?? '').replace(/[^a-z0-9_-]+/gi, '_')
+  if (!user || !organization || organization === 'default') return 0
+  let moved = 0
+  try {
+    const keys: string[] = []
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index)
+      if (key?.startsWith(SCOPED_DRAFT_PREFIX)) keys.push(key)
+    }
+    for (const key of keys) {
+      const end = key.indexOf(SCOPED_DRAFT_AUTHORITY_END, SCOPED_DRAFT_PREFIX.length)
+      if (end < 0) continue
+      const authority = (() => { try { return JSON.parse(decodeURIComponent(key.slice(SCOPED_DRAFT_PREFIX.length, end + 6))) as unknown } catch { return null } })()
+      if (!Array.isArray(authority) || authority.length !== 4 || authority[2] !== 'default' || authority[3] !== user) continue
+      const target = `${SCOPED_DRAFT_PREFIX}${encodeURIComponent(JSON.stringify([authority[0], authority[1], organization, user]))}${key.slice(end + 6)}`
+      if (localStorage.getItem(target) !== null) continue
+      const value = localStorage.getItem(key)
+      if (value === null) continue
+      localStorage.setItem(target, value)
+      if (localStorage.getItem(target) === value) { localStorage.removeItem(key); moved += 1 }
+    }
+  } catch { /* storage blocked or full: the drafts stay where they are */ }
+  return moved
+}
+
 export function hasUnscopedWorkDraft(baseKey: string): boolean {
   const { organizationId, userId, cleanBase } = workDraftIdentity(baseKey)
   try { return localStorage.getItem(`businessos_draft_${organizationId}_${userId}_${cleanBase}`) !== null } catch { return false }

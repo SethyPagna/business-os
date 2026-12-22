@@ -13,12 +13,12 @@
    "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'"
   ],
   [
-   "db037dbffe31",
-   "SELECT MIN(trim(p.category)) AS name FROM products p WHERE p.is_active = 1 AND trim(COALESCE(p.category, '')) "
+   "ef3a9e9b7501",
+   "SELECT MIN(trim(p.category)) AS name FROM products p INDEXED BY idx_products_portal_categories WHERE p.is_acti"
   ],
   [
-   "518f44a75004",
-   "SELECT MIN(trim(p.brand)) AS name FROM products p WHERE p.is_active = 1 AND trim(COALESCE(p.brand, '')) <> '' "
+   "7c90787650fa",
+   "SELECT MIN(trim(p.brand)) AS name FROM products p INDEXED BY idx_products_portal_brands WHERE p.is_active = 1 "
   ],
   [
    "80225ea4e345",
@@ -33,15 +33,11 @@
    "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
   ],
   [
-   "050867904864",
-   "B| WITH matched AS ( SELECT p.id, p.name, p.category, p.brand, p.categories, p.brands, p.unit, p.description, "
+   "810e1ee8f84d",
+   "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
   ],
   [
-   "eef94f6f789f",
-   "B| WITH matched AS ( SELECT p.id, p.name, p.category, p.brand, p.categories, p.brands, p.unit, p.description, "
-  ],
-  [
-   "c16c2d486cff",
+   "4eea64e76aeb",
    "SELECT upper(substr(trim(p.brand), 1, 1)) AS value, COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p.id "
   ],
   [
@@ -57,8 +53,8 @@
    "SELECT id FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
   ],
   [
-   "ddbf2e8ca970",
-   "SELECT key, value FROM settings WHERE key IN ('customer_portal_stock_threshold_mode', 'customer_portal_low_sto"
+   "3bb2eac81cd9",
+   "SELECT key, value FROM settings WHERE key IN ('customer_portal_show_stock_status', 'customer_portal_stock_thre"
   ],
   [
    "df590ccbdddd",

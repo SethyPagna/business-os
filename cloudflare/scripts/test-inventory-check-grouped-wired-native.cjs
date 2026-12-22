@@ -88,7 +88,7 @@ async function runWorld(app, seed) {
   const dated = new Set(expectedRead(app.raw.db, nameRows, 'checked', 1, 1, 1, 1000, { wired: true }).items.filter(i => i.group_key !== 'never').map(i => i.id))
   const fresh = nameRows.find(r => !dated.has(r.id))
   if (fresh) {
-    const session = app.raw.db.prepare('SELECT id FROM inventory_check_sessions WHERE organization_id = 1 AND branch_id = 1 LIMIT 1').get()
+    const session = app.raw.db.prepare('SELECT id FROM inventory_check_sessions WHERE organization_id = 1 AND branch_id = 1 AND status = \'closed\' LIMIT 1').get()
     if (session) {
       const had = app.raw.db.prepare('SELECT 1 AS x FROM inventory_check_items WHERE session_id = ? AND product_id = ? AND branch_id = 1').get(session.id, fresh.id)
       if (!had) {
@@ -119,7 +119,7 @@ async function searchIsFlat(app) {
       app.raw.db.prepare('INSERT INTO branch_stock(product_id,branch_id,quantity) VALUES(?,1,5)').run(id)
     }
   })
-  app.raw.db.prepare("INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,revision,scope_json,started_at,updated_at) VALUES('sTwin',1,1,1,'Twin','open',0,'{}','2026-10-19T01:00:00.000Z','2026-10-20T01:00:00.000Z')").run()
+  app.raw.db.prepare("INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,revision,scope_json,started_at,updated_at) VALUES('sTwin',1,1,1,'Twin','closed',0,'{}','2026-10-19T01:00:00.000Z','2026-10-20T01:00:00.000Z')").run()
   const item = app.raw.db.prepare("INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,reason,updated_by,updated_at) VALUES('sTwin',?,1,'{}',5,'{}','done',5,NULL,2,?)")
   item.run(5001, '2026-11-01T05:00:00.000Z'); item.run(5002, '2026-11-14T05:00:00.000Z'); item.run(5012, '2026-11-13T05:00:00.000Z')
   await app.load('lib/cache.ts').bumpVersion(app.env, 'inventory_checks')

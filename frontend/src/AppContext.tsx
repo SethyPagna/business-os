@@ -28,7 +28,8 @@ import { authErrorDetail } from './utils/authErrorText.ts'
 import { getAuthStorage } from './utils/authStorage.ts'
 import { watchConnection, type ConnectionWatch } from './utils/connectionWatch.ts'
 import { getDirtyWork, hasDirtyWork, type DirtyWorkEntry } from './utils/dirtyWork.ts'
-import { flushPendingWorkDrafts } from './utils/workDrafts.ts'
+import { adoptOrganizationForWorkDrafts, flushPendingWorkDrafts } from './utils/workDrafts.ts'
+import { isSameReconciledActor, organizationNewlyAssigned } from './utils/actorOrganization.ts'
 import { keepUnresolvedPosCheckouts } from './utils/posUnresolvedCheckout.ts'
 import { effectivePermissions, type PermissionTier } from './utils/permissions.ts'
 import { getInventoryCheckAccess } from './utils/inventoryCheckAccess.ts'
@@ -63,6 +64,8 @@ import {
   type AppContextCoreValue,
   type SyncContextCoreValue,
 } from './app/AppContextCore.tsx'
+
+import { planAllowsFeature, readProductPlan, type ProductPlanSummary } from './utils/productPlan.ts'
 
 export { isBrokenLocalizedString, useApp, useLowStockConfig, useSync, useT }
 
@@ -224,6 +227,8 @@ type AppContextValue = {
   getPermissions: () => Record<string, boolean>
   getPermissionTier: (key: string) => PermissionTier
   hasPermission: (key: string) => boolean
+  hasFeature: (key: string) => boolean
+  productPlan: ProductPlanSummary | null
   /** Per-action gate -- see AppContext's own can() comment and utils/permissionActions.ts. */
   can: (permissionKey: string, actionKey: string) => boolean
   khrSymbol: string
@@ -302,6 +307,7 @@ const CORE_ENGLISH_PACK: TranslationPack = {
   all_statuses: 'All Statuses',
   all_users: 'All Users',
   analytics: 'Analytics',
+  app_update_ready: 'A new version is ready.',
   apply: 'Apply',
   audit_log: 'Audit Log',
   backup: 'Backup',
@@ -324,6 +330,7 @@ const CORE_ENGLISH_PACK: TranslationPack = {
   dashboard: 'Dashboard',
   delete: 'Delete',
   details: 'Details',
+  dismiss_notification: 'Dismiss notification',
   done: 'Done',
   edit: 'Edit',
   error: 'Error',
@@ -349,6 +356,7 @@ const CORE_ENGLISH_PACK: TranslationPack = {
   offline_mode_ready_sync: 'Server is online. Review retained sales in their original account before recovery.',
   offline_saving_blocked_title: 'No connection — saving is blocked',
   page: 'Page',
+  password: 'Password',
   pending: 'pending',
   point_of_sale: 'POS',
   pos_delivery: 'Delivery',
@@ -361,11 +369,14 @@ const CORE_ENGLISH_PACK: TranslationPack = {
   quantity: 'Quantity',
   receipt_settings: 'Receipt Settings',
   redo: 'Redo',
+  restart_now: 'Restart now',
+  restarting_app: 'Restarting...',
   returns: 'Returns',
   revenue: 'Revenue',
   revenue_header: 'Revenue',
   sales: 'Sales',
   save: 'Save',
+  save_or_discard_before_update: 'Save or discard your unfinished work before updating the app.',
   search: 'Search',
   select_all: 'Select all',
   selling_price_label: 'Selling price',
@@ -725,6 +736,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
     return readStoredUser()
   })
   const [settings,            setSettings]            = useState<AppSettings>({})
+  const [productPlan,         setProductPlan]         = useState<ProductPlanSummary | null>(null)
   // From the device record, not 'en': starting on 'en' rendered a Khmer
   // device in English until loadSettings ran, even with its pack in memory.
   const [language,            setLanguage]            = useState(readStoredUiLanguage)
@@ -1024,6 +1036,9 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
     )
 
     setSettings(mergedSettings)
+    // The offline, invalid-session and recovery fallbacks carry no system block: keep the plan already known rather than reading it as "everything allowed".
+    const bootstrapPlan = readProductPlan(safePayload?.system)
+    if (bootstrapPlan) setProductPlan(bootstrapPlan)
     if (mergedSettings.login_session_duration) {
       writeStoredSessionDuration(mergedSettings.login_session_duration)
     }
@@ -1044,6 +1059,10 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
       const expiryTime = Number.isFinite(storedExpiry) && storedExpiry > Date.now()
         ? storedExpiry
         : computeSessionExpiryMs(sessionDuration, safePayload.sessionExpiresAt || '')
+      const storedBefore = readStoredUser()
+      if (organizationNewlyAssigned(storedBefore, nextUser)) {
+        adoptOrganizationForWorkDrafts(nextUser.id, nextUser.organization_id)
+      }
       persistAuthState({ user: nextUser, expiryTime, sessionDuration })
       setUser(nextUser)
       getAppApi().ensureSessionRecoveryListeners?.()
@@ -1174,9 +1193,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
         const payload = await readActorSessionRecoveryBootstrap() as BootstrapPayload
         if (disposed || request !== running || marker !== actorSessionReconciliationMarker()) return
         const nextUser = payload?.user
-        const sameActor = !!user?.id && String(nextUser?.id) === String(user.id)
-          && String(nextUser?.organization_id || nextUser?.organization_slug || '') === String(user.organization_id || user.organization_slug || '')
-        if (!sameActor) { setActorSessionQuarantineStatus('different-account'); return }
+        if (!isSameReconciledActor(user, nextUser)) { setActorSessionQuarantineStatus('different-account'); return }
         if (shouldResetForRuntimeChange(readStoredRuntimeDescriptor(), buildRuntimeDescriptorFromBootstrap(payload))) {
           setActorSessionQuarantineStatus('reload-required'); return
         }
@@ -2810,6 +2827,8 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
   // render forcing every context consumer to re-render. Every field below
   // is already stable (useCallback/useState setter/primitive) except
   // `settings`, which is its own useState value.
+  const hasFeature = useCallback((key: string) => planAllowsFeature(productPlan, key), [productPlan])
+
   const appValue: AppContextValue = useMemo(() => ({
     user, login, logout, persistAuthenticatedUser,
     authReady, signInEpoch,
@@ -2820,7 +2839,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
     toggleTheme, toggleLanguage,
     notify, notification,
     writeConflict, dismissWriteConflict, reloadWriteConflict, dismissNotification,
-    hasPermission, canAccessPage, getPermissions, getPermissionTier, can,
+    hasPermission, hasFeature, productPlan, canAccessPage, getPermissions, getPermissionTier, can,
     formatPrice, fmtUSD, fmtKHR,
     usdSymbol, khrSymbol, displayCurrency, exchangeRate,
     usdToKhr, khrToUsd,
@@ -2840,7 +2859,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
     toggleTheme, toggleLanguage,
     notify, notification,
     writeConflict, dismissWriteConflict, reloadWriteConflict, dismissNotification,
-    hasPermission, canAccessPage, getPermissions, getPermissionTier, can,
+    hasPermission, hasFeature, productPlan, canAccessPage, getPermissions, getPermissionTier, can,
     formatPrice, fmtUSD, fmtKHR,
     usdSymbol, khrSymbol, displayCurrency, exchangeRate,
     usdToKhr, khrToUsd,

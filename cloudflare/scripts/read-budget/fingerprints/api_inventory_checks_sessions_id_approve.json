@@ -1,0 +1,80 @@
+{
+ "w-inventory-check-count-approve": [
+  [
+   "6fc52fae201c",
+   "WITH org AS ( SELECT id FROM organizations WHERE (public_id = ?1 OR slug = ?2) AND name = ?3 AND is_active = 1"
+  ],
+  [
+   "f575f147f46b",
+   "SELECT value AS flag, CASE WHEN json_valid(value) THEN CASE WHEN json_extract(value, '$.status') = 'verified' "
+  ],
+  [
+   "ed5837fc77e4",
+   "SELECT value FROM system_flags WHERE key = ?"
+  ],
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "3d0de332b3d9",
+   "SELECT u.id,u.username,u.name,u.organization_id,u.role_id,u.permissions,u.is_active, r.code AS role_code,r.per"
+  ],
+  [
+   "f75d32afc326",
+   "SELECT type, name FROM sqlite_master WHERE name IN (SELECT value FROM json_each(?1))"
+  ],
+  [
+   "b9c940983876",
+   "SELECT * FROM inventory_check_events WHERE actor_id=?1 AND request_id=?2"
+  ],
+  [
+   "7e2e3b5e03a5",
+   "SELECT * FROM inventory_check_sessions WHERE id=?1 AND organization_id IS ?2"
+  ],
+  [
+   "144f554bef20",
+   "B| SELECT CASE WHEN EXISTS(SELECT 1 FROM users u LEFT JOIN roles r ON r.id=u.role_id WHERE u.id=?1 AND u.is_ac"
+  ],
+  [
+   "0025b8477929",
+   "B| SELECT CASE WHEN ?1 IS NULL OR EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=?2 AND organization_i"
+  ],
+  [
+   "870886ce1298",
+   "B| SELECT CASE WHEN EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=?1 AND organization_id IS ?2 AND st"
+  ],
+  [
+   "8d8f32003d96",
+   "B| SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM inventory_check_sessions t WHERE t.id=?1 AND t.organization_id IS"
+  ],
+  [
+   "243199091c54",
+   "B| UPDATE inventory_check_sessions SET approval_state='approved',approved_by=?1,approved_by_name=?2,approved_a"
+  ],
+  [
+   "abd22447352e",
+   "B| SELECT CASE WHEN changes()=1 THEN 1 ELSE json_extract('[]','$[inventory_check_count_not_waiting]') END"
+  ],
+  [
+   "adb75dd3242f",
+   "B| INSERT INTO inventory_check_events(session_id,product_id,actor_id,actor_name,action,request_id,request_hash"
+  ],
+  [
+   "b9c940983876",
+   "SELECT * FROM inventory_check_events WHERE actor_id=?1 AND request_id=?2"
+  ],
+  [
+   "e64bb7daf2f1",
+   "SELECT key, value FROM settings WHERE key IN (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+  ],
+  [
+   "d5a7bcc37603",
+   "SELECT key, value FROM system_flags WHERE key IN (?1, ?2)"
+  ],
+  [
+   "14f7288fdd70",
+   "INSERT INTO quota_usage (resource, window_key, used, updated_at) VALUES (?1, ?2, ?3, CURRENT_TIMESTAMP) ON CON"
+  ]
+ ]
+}

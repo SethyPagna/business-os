@@ -26,8 +26,8 @@ export function getHubDestinations(page: string, access: HubAccess): HubDestinat
   ] : page === 'inventory' ? [
     ['products', 'inventory', 'Inventory', inventoryChecks],
     ['sessions', 'inventory_check_sessions', 'Sessions', inventoryChecks],
-    // Tasks: picking up and counting them (the Tasks action with the count grant), or issuing them (the Issue extra with the count grant). Mirrors InventoryCheckAccess.canWorkTasks / canIssueTasks.
-    ['tasks', 'inventory_check_tasks', 'Tasks', inventoryChecks && act('inventory_checks', 'check') && (act('inventory_checks', 'tasks') || access.hasPermission('inventory_check_issue'))],
+    // Tasks: every account that can view the Inventory page sees the board (owner, 4 Dec 2026); the action buttons stay behind their own grants.
+    ['tasks', 'inventory_check_tasks', 'Tasks', inventoryChecks],
   ] : page === 'sales' ? [
     ['sales', 'sales', 'Sales', can('sales')],
     ['returns', 'returns', 'Returns', can('returns')],

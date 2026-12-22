@@ -1,5 +1,5 @@
 import { isActorSessionQuarantined } from '../api/actorReadScope.ts'
-import { captureOfflineSaleOwner, normalizeOfflineSaleOwner, offlineSaleOwnersMatch, type OfflineSaleOwner } from '../api/offlineQueueOwnership.ts'
+import { captureOfflineSaleOwner, frozenSaleOwnerStillCurrent, normalizeOfflineSaleOwner, type OfflineSaleOwner } from '../api/offlineQueueOwnership.ts'
 import { inspectPosOrdersRecord } from './posOrdersSchema.ts'
 
 // A POS checkout whose request was sent with no confirmed answer yet. A
@@ -65,9 +65,14 @@ export function restoreUnresolvedPosCheckouts(user: TillUser, tillScope: string)
   let owner: OfflineSaleOwner
   try { owner = captureOfflineSaleOwner() } catch { return }
   if (owner.actor_id !== Number(user.id) || owner.organization_id !== (user.organization_id ?? null)) return
-  const key = recordKey(owner)
+  // A checkout kept before the account had an organisation sits under the key of no organisation (organizationAssignedSince).
+  const keys = owner.organization_id === null ? [recordKey(owner)] : [recordKey(owner), recordKey({ ...owner, organization_id: null })]
+  for (const key of keys) restoreKeptCheckouts(local, owner, key, tillScope)
+}
+
+function restoreKeptCheckouts(local: Storage, owner: OfflineSaleOwner, key: string, tillScope: string): void {
   try {
-    const kept = orders(local.getItem(key)).filter((order) => pendingId(order) && offlineSaleOwnersMatch(order.checkoutPayload?.offline_owner, owner))
+    const kept = orders(local.getItem(key)).filter((order) => pendingId(order) && frozenSaleOwnerStillCurrent(order.checkoutPayload?.offline_owner, owner))
     if (!kept.length) { local.removeItem(key); return }
     const ordersKey = `${ORDERS_PREFIX}${tillScope}`
     const session = store('session')

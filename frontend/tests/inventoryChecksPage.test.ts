@@ -477,7 +477,7 @@ try {
   await paging.click(arrow('next')); assert.equal(lastPage(), 2)
   assert.equal(productRequests.at(-1)?.summary, 0, 'a page step inside the same scope asks the server to skip them')
   await paging.click(paging.button('Stats'))
-  assert.ok(paging.text().includes('Not checked17') && paging.text().includes('Checked OK5'), 'and the page keeps the counts it already had')
+  assert.ok(paging.text().includes('Not checked17') && !paging.text().includes('Checked OK'), 'and the page keeps the counts it already had')
   await paging.click(arrow('next')); assert.equal(lastPage(), 3)
   assert.equal(propsOf(arrow('next')).disabled, true, 'Next is disabled on the last page')
   assert.equal(propsOf(arrow('back')).disabled, false)
@@ -512,23 +512,23 @@ try {
   assert.equal(strip.findAll(node => node.tagName === 'BUTTON' && /top_products|top_customers/.test(`${node.getAttribute('aria-label') ?? ''}${node.textContent}`)).length, 0, 'there are no ranking controls')
   await strip.click(strip.button('Stats'))
   const stripText = strip.text()
-  assert.ok(stripText.includes('In check2') && stripText.includes('Checked OK5') && stripText.includes('Differs1') && stripText.includes('Not checked17'), 'the summary is the check counts: in this check, checked OK, issues, not yet checked')
+  assert.ok(stripText.includes('In check2') && stripText.includes('Not checked17') && !stripText.includes('Checked OK') && !stripText.includes('Differs'), 'the summary is the check counts: in this check, not yet checked (no Checked OK or Differs card)')
   assert.ok(!/Sold|Customers|Top products|Total products|Stock quantity/.test(stripText), 'and nothing about sales')
   await strip.unmount()
 
   productOverride = [
     { ...product, check_status: 'ok', check_counted_quantity: 8, check_by: 'amy', check_at: '2026-10-30 08:15:00' },
-    { ...product, id: 13, name: 'Second product', check_status: 'issue', check_counted_quantity: 3, check_note: 'Two boxes crushed', check_by: 'ben', check_at: '2026-10-31 09:00:00' },
+    { ...product, id: 13, name: 'Second product', check_status: 'issue', check_approval: 'waiting', check_counted_quantity: 3, check_note: 'Two boxes crushed', check_by: 'ben', check_at: '2026-10-31 09:00:00' },
     { ...product, id: 14, name: 'Third product', check_status: 'not_checked' },
   ]
   const listed = await mount()
   const rowText = (id: number) => listed.find(node => node.getAttribute('data-inventory-check-row') === String(id), `row ${id}`).textContent
   // The status is an ICON now (14 Nov): its words are its tooltip, and the date of the count sits beside it.
   const statusWords = (id: number) => listed.find(node => node.getAttribute('data-check-status-kind') !== null && listed.find(row => row.getAttribute('data-inventory-check-row') === String(id), `row ${id}`).contains(node), `status ${id}`).getAttribute('title') ?? ''
-  assert.ok(statusWords(12).startsWith('Checked OK') && rowText(12).includes('Counted 8') && rowText(12).includes(`@amy · ${fmtDateTime24('2026-10-30 08:15:00')}`), 'a checked product reads its status, counted quantity and who checked it when: ' + rowText(12))
-  assert.ok(statusWords(13).startsWith('Differs') && rowText(13).includes('Counted 3') && rowText(13).includes('Two boxes crushed') && rowText(13).includes('@ben'), 'an issue adds its note: ' + rowText(13))
-  assert.ok(statusWords(14).startsWith('Not checked') && !rowText(14).includes('Counted') && !rowText(14).includes('@'), 'a product nobody checked has no count and no checker: ' + rowText(14))
-  assert.ok(listed.text().includes('Last checked') && listed.text().includes('Status'), 'the pinned header names the new columns')
+  assert.ok(!rowText(12).includes('Checked OK') && !rowText(12).includes('Counted') && rowText(12).includes(`@amy · ${fmtDateTime24('2026-10-30 08:15:00')}`), 'a checked product shows who checked it when, and no status word or Counted: ' + rowText(12))
+  assert.ok(statusWords(13).startsWith('Waiting for approval') && rowText(13).includes('Counted 3') && rowText(13).includes('Two boxes crushed') && rowText(13).includes('@ben') && !rowText(13).includes('Differs'), 'a waiting count shows Counted and its note: ' + rowText(13))
+  assert.ok(statusWords(14).startsWith('Check and count') && !rowText(14).includes('Counted') && !rowText(14).includes('@'), 'a product nobody checked has no count and no checker: ' + rowText(14))
+  assert.ok(listed.text().includes('Last checked') && listed.text().includes('Counted') && !listed.text().includes('Status'), 'the pinned header names the columns, with no Status column')
   await listed.unmount()
   productOverride = null
 
@@ -589,7 +589,7 @@ try {
     { productId: 14, countedQuantity: 9, seenQuantity: 9, checked: true },
   ], 'every picked product with its count, the stock the person saw, whether it was marked checked, and the note of a difference')
   assert.deepEqual([saves.length, creates.length], [savesBefore, createsBefore], 'no session is opened and no observation saved: the list submits once')
-  assert.deepEqual(notices.at(-1), ['Counts submitted', 'success'])
+  assert.deepEqual(notices.at(-1), ['Counts submitted. Waiting for approval.', 'success'])
   assert.equal(selectedText(), '', 'the counts that were sent are cleared')
   assert.equal(noWork(), 0, 'and the guard is released')
 
@@ -614,7 +614,8 @@ try {
   submitFailure = 'stale'
   await counting.click(barAction('submit')); await confirmInDialog(counting, 'Submit')
   assert.ok(counting.text().includes('Stock changed after you counted'), 'the person is told why')
-  assert.equal((inside(14, 'data-check-count') as unknown as { value: string }).value, '', 'a checked mark is withdrawn with its count')
+  // Owner rule of 4 Dec (D7) replaced "the mark is withdrawn": the figure stays and the new stock is shown beside it for the counter to confirm.
+  assert.equal((inside(14, 'data-check-count') as unknown as { value: string }).value, '9', 'the typed figure stays; nothing is blanked')
   assert.equal((inside(13, 'data-check-count') as unknown as { value: string }).value, '5', 'an ordinary count is kept')
   assert.equal(selectedText(), '2 counted', 'both rows stay picked')
   submitFailure = 'known'
@@ -633,7 +634,9 @@ try {
   submitFailure = 'staleNamed'
   await counting.click(barAction('submit')); await confirmInDialog(counting, 'Submit')
   assert.ok(counting.text().includes('Stock changed after you counted'), 'the named stale count is explained')
-  assert.equal((inside(13, 'data-check-count') as unknown as { value: string }).value, '', 'the count of the product the server named is withdrawn')
+  // Owner rule of 4 Dec (D7): the named figure stays, flagged with the stock now beside it; Submit is blocked until the counter confirms or changes it.
+  assert.equal((inside(13, 'data-check-count') as unknown as { value: string }).value, '5', 'the figure of the product the server named stays')
+  assert.ok(counting.text().includes('Stock now'), 'the stock now is shown beside the named figure')
   assert.equal((inside(14, 'data-check-count') as unknown as { value: string }).value, '9', 'a product the server did not name keeps its count')
   assert.equal(selectedText(), '2 counted', 'both rows stay picked')
   submitFailure = 'none'
@@ -682,7 +685,7 @@ try {
   app.user = { ...app.user, id: 10, permissions: { inventory: true, inventory_checks: true, 'inventory_checks:check': false, ...COUNT_FIELDS } }
   const reader = await mount()
   assert.equal(reader.findAll(node => node.getAttribute('data-check-select') !== null || node.getAttribute('data-check-count') !== null || node.getAttribute('data-selection-action') !== null || node.getAttribute('data-check-select-all') !== null).length, 0, 'no check boxes, count inputs or Submit without the right to count')
-  assert.ok(reader.text().includes('Test variant') && reader.text().includes('Status'), 'the list itself is still there: ' + reader.text().slice(0, 300))
+  assert.ok(reader.text().includes('Test variant') && reader.text().includes('Last checked'), 'the list itself is still there: ' + reader.text().slice(0, 300))
   await reader.unmount()
   productOverride = null
   app.user = { ...app.user, id: 7, permissions: { inventory: true, inventory_checks: true, ...COUNT_FIELDS } }
@@ -956,6 +959,21 @@ try {
   await openSession(unaware)
   assert.equal(unaware.findAll(node => node.getAttribute('data-inventory-check-approval') !== null).length, 0, 'no approval in the answer, no panel')
   await unaware.unmount()
+  // R2: an old open session that was closed is stored waiting and has no submission scope; its approver still gets the Approve button
+  selected = { ...savedSession, status: 'closed', scope: {}, review: { state: 'waiting', can_approve: true } } as typeof selected
+  window.history.replaceState(null, '', '/inventory#hub:inventory:products')
+  const oldOpen = await mount()
+  await openSession(oldOpen)
+  const bar = oldOpen.find(node => node.getAttribute('data-count-approval') === 'waiting', 'approval bar of a closed old open count')
+  assert.ok(bar.textContent.includes('Approve'), 'R2: a waiting count with no submission scope shows Approve to the person who may approve it')
+  await oldOpen.unmount()
+  selected = { ...selected, review: { state: 'waiting', can_approve: false } } as typeof selected
+  window.history.replaceState(null, '', '/inventory#hub:inventory:products')
+  const noRight = await mount()
+  await openSession(noRight)
+  const noButton = noRight.find(node => node.getAttribute('data-count-approval') === 'waiting', 'bar without button')
+  assert.equal(noButton.querySelectorAll('button').length, 0, 'and no button for a person who may not approve it')
+  await noRight.unmount()
   selected = savedSession; memberOverride = null
   app.user = { ...app.user, id: 7, role_code: 'employee', permissions: { inventory: true, inventory_checks: true, ...COUNT_FIELDS } }
 

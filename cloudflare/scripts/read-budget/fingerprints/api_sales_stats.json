@@ -290,5 +290,797 @@
    "88d815527646",
    "SELECT matched_sale.id FROM sales matched_sale LEFT JOIN customers c ON c.id=matched_sale.customer_id WHERE 1="
   ]
+ ],
+ "sales-stats-stored-1d": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "9d58aa10b960",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
+  ],
+  [
+   "e0c4e788f89b",
+   "SELECT key, value FROM system_flags WHERE key IN ('data_epoch', 'sales_daily_coverage', 'sales_daily_quarantin"
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "3d5fc8b8e6f2",
+   "SELECT s.id,s.sale_status,s.status_before_return,s.subtotal_usd,s.discount_usd,s.membership_discount_usd,s.tax"
+  ],
+  [
+   "6e1eb7e5eb04",
+   "SELECT s.id FROM sales s WHERE date(s.created_at, '+7 hours') >= ?1 AND s.created_at >= date(?1, '-1 day') AND"
+  ],
+  [
+   "5c62affa00d6",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+  ],
+  [
+   "d6663d4f3d0f",
+   "SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,ri."
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "3d5fc8b8e6f2",
+   "SELECT s.id,s.sale_status,s.status_before_return,s.subtotal_usd,s.discount_usd,s.membership_discount_usd,s.tax"
+  ],
+  [
+   "6e1eb7e5eb04",
+   "SELECT s.id FROM sales s WHERE date(s.created_at, '+7 hours') >= ?1 AND s.created_at >= date(?1, '-1 day') AND"
+  ],
+  [
+   "5c62affa00d6",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+  ],
+  [
+   "d6663d4f3d0f",
+   "SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,ri."
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ]
+ ],
+ "sales-stats-stored-7d": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "9d58aa10b960",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
+  ],
+  [
+   "e0c4e788f89b",
+   "SELECT key, value FROM system_flags WHERE key IN ('data_epoch', 'sales_daily_coverage', 'sales_daily_quarantin"
+  ],
+  [
+   "9e6f4e019a33",
+   "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "4c5c15dd61d7",
+   "SELECT s.id,s.sale_status,s.status_before_return,s.subtotal_usd,s.discount_usd,s.membership_discount_usd,s.tax"
+  ],
+  [
+   "89d2200bacc8",
+   "SELECT s.id FROM sales s WHERE date(s.created_at, '+7 hours') >= ?1 AND s.created_at >= date(?1, '-1 day') AND"
+  ],
+  [
+   "93bb331a8b50",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+  ],
+  [
+   "0c312ffc2b25",
+   "SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,ri."
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "4c5c15dd61d7",
+   "SELECT s.id,s.sale_status,s.status_before_return,s.subtotal_usd,s.discount_usd,s.membership_discount_usd,s.tax"
+  ],
+  [
+   "89d2200bacc8",
+   "SELECT s.id FROM sales s WHERE date(s.created_at, '+7 hours') >= ?1 AND s.created_at >= date(?1, '-1 day') AND"
+  ],
+  [
+   "93bb331a8b50",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+  ],
+  [
+   "0c312ffc2b25",
+   "SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,ri."
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "26bdfa6fa213",
+   "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
+  ]
+ ],
+ "sales-stats-stored-30d": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "9d58aa10b960",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
+  ],
+  [
+   "e0c4e788f89b",
+   "SELECT key, value FROM system_flags WHERE key IN ('data_epoch', 'sales_daily_coverage', 'sales_daily_quarantin"
+  ],
+  [
+   "9e6f4e019a33",
+   "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "4c5c15dd61d7",
+   "SELECT s.id,s.sale_status,s.status_before_return,s.subtotal_usd,s.discount_usd,s.membership_discount_usd,s.tax"
+  ],
+  [
+   "89d2200bacc8",
+   "SELECT s.id FROM sales s WHERE date(s.created_at, '+7 hours') >= ?1 AND s.created_at >= date(?1, '-1 day') AND"
+  ],
+  [
+   "93bb331a8b50",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+  ],
+  [
+   "0c312ffc2b25",
+   "SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,ri."
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "4c5c15dd61d7",
+   "SELECT s.id,s.sale_status,s.status_before_return,s.subtotal_usd,s.discount_usd,s.membership_discount_usd,s.tax"
+  ],
+  [
+   "89d2200bacc8",
+   "SELECT s.id FROM sales s WHERE date(s.created_at, '+7 hours') >= ?1 AND s.created_at >= date(?1, '-1 day') AND"
+  ],
+  [
+   "93bb331a8b50",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+  ],
+  [
+   "0c312ffc2b25",
+   "SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,ri."
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "26bdfa6fa213",
+   "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
+  ]
+ ],
+ "sales-stats-stored-90d": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "9d58aa10b960",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
+  ],
+  [
+   "e0c4e788f89b",
+   "SELECT key, value FROM system_flags WHERE key IN ('data_epoch', 'sales_daily_coverage', 'sales_daily_quarantin"
+  ],
+  [
+   "9e6f4e019a33",
+   "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "4c5c15dd61d7",
+   "SELECT s.id,s.sale_status,s.status_before_return,s.subtotal_usd,s.discount_usd,s.membership_discount_usd,s.tax"
+  ],
+  [
+   "89d2200bacc8",
+   "SELECT s.id FROM sales s WHERE date(s.created_at, '+7 hours') >= ?1 AND s.created_at >= date(?1, '-1 day') AND"
+  ],
+  [
+   "93bb331a8b50",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+  ],
+  [
+   "0c312ffc2b25",
+   "SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,ri."
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "4c5c15dd61d7",
+   "SELECT s.id,s.sale_status,s.status_before_return,s.subtotal_usd,s.discount_usd,s.membership_discount_usd,s.tax"
+  ],
+  [
+   "89d2200bacc8",
+   "SELECT s.id FROM sales s WHERE date(s.created_at, '+7 hours') >= ?1 AND s.created_at >= date(?1, '-1 day') AND"
+  ],
+  [
+   "93bb331a8b50",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+  ],
+  [
+   "0c312ffc2b25",
+   "SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,ri."
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "26bdfa6fa213",
+   "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
+  ]
+ ],
+ "sales-stats-stored-365d": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "9d58aa10b960",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
+  ],
+  [
+   "e0c4e788f89b",
+   "SELECT key, value FROM system_flags WHERE key IN ('data_epoch', 'sales_daily_coverage', 'sales_daily_quarantin"
+  ],
+  [
+   "9e6f4e019a33",
+   "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "4c5c15dd61d7",
+   "SELECT s.id,s.sale_status,s.status_before_return,s.subtotal_usd,s.discount_usd,s.membership_discount_usd,s.tax"
+  ],
+  [
+   "89d2200bacc8",
+   "SELECT s.id FROM sales s WHERE date(s.created_at, '+7 hours') >= ?1 AND s.created_at >= date(?1, '-1 day') AND"
+  ],
+  [
+   "93bb331a8b50",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+  ],
+  [
+   "0c312ffc2b25",
+   "SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,ri."
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "4c5c15dd61d7",
+   "SELECT s.id,s.sale_status,s.status_before_return,s.subtotal_usd,s.discount_usd,s.membership_discount_usd,s.tax"
+  ],
+  [
+   "89d2200bacc8",
+   "SELECT s.id FROM sales s WHERE date(s.created_at, '+7 hours') >= ?1 AND s.created_at >= date(?1, '-1 day') AND"
+  ],
+  [
+   "93bb331a8b50",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+  ],
+  [
+   "0c312ffc2b25",
+   "SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,ri."
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "26bdfa6fa213",
+   "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
+  ]
+ ],
+ "sales-stats-stored-2-dirty-days-7d": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "9d58aa10b960",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
+  ],
+  [
+   "e0c4e788f89b",
+   "SELECT key, value FROM system_flags WHERE key IN ('data_epoch', 'sales_daily_coverage', 'sales_daily_quarantin"
+  ],
+  [
+   "9e6f4e019a33",
+   "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "4c5c15dd61d7",
+   "SELECT s.id,s.sale_status,s.status_before_return,s.subtotal_usd,s.discount_usd,s.membership_discount_usd,s.tax"
+  ],
+  [
+   "89d2200bacc8",
+   "SELECT s.id FROM sales s WHERE date(s.created_at, '+7 hours') >= ?1 AND s.created_at >= date(?1, '-1 day') AND"
+  ],
+  [
+   "93bb331a8b50",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+  ],
+  [
+   "0c312ffc2b25",
+   "SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,ri."
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "4c5c15dd61d7",
+   "SELECT s.id,s.sale_status,s.status_before_return,s.subtotal_usd,s.discount_usd,s.membership_discount_usd,s.tax"
+  ],
+  [
+   "89d2200bacc8",
+   "SELECT s.id FROM sales s WHERE date(s.created_at, '+7 hours') >= ?1 AND s.created_at >= date(?1, '-1 day') AND"
+  ],
+  [
+   "93bb331a8b50",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+  ],
+  [
+   "0c312ffc2b25",
+   "SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,ri."
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "26bdfa6fa213",
+   "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
+  ]
+ ],
+ "sales-stats-stored-2-dirty-days-365d": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "9d58aa10b960",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
+  ],
+  [
+   "e0c4e788f89b",
+   "SELECT key, value FROM system_flags WHERE key IN ('data_epoch', 'sales_daily_coverage', 'sales_daily_quarantin"
+  ],
+  [
+   "9e6f4e019a33",
+   "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "4c5c15dd61d7",
+   "SELECT s.id,s.sale_status,s.status_before_return,s.subtotal_usd,s.discount_usd,s.membership_discount_usd,s.tax"
+  ],
+  [
+   "89d2200bacc8",
+   "SELECT s.id FROM sales s WHERE date(s.created_at, '+7 hours') >= ?1 AND s.created_at >= date(?1, '-1 day') AND"
+  ],
+  [
+   "93bb331a8b50",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+  ],
+  [
+   "0c312ffc2b25",
+   "SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,ri."
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "4c5c15dd61d7",
+   "SELECT s.id,s.sale_status,s.status_before_return,s.subtotal_usd,s.discount_usd,s.membership_discount_usd,s.tax"
+  ],
+  [
+   "89d2200bacc8",
+   "SELECT s.id FROM sales s WHERE date(s.created_at, '+7 hours') >= ?1 AND s.created_at >= date(?1, '-1 day') AND"
+  ],
+  [
+   "93bb331a8b50",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+  ],
+  [
+   "0c312ffc2b25",
+   "SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,ri."
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "26bdfa6fa213",
+   "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
+  ]
+ ],
+ "sales-stats-whole-day-1d": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "9d58aa10b960",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
+  ],
+  [
+   "0655a3775cfb",
+   "SELECT t.value AS table_name, p.name AS name FROM json_each(?1) t JOIN pragma_table_info(t.value) p ORDER BY t"
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "50c657ad6e90",
+   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
+  ],
+  [
+   "9675301483c0",
+   "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
+  ],
+  [
+   "5c62affa00d6",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+  ],
+  [
+   "d6663d4f3d0f",
+   "SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,ri."
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "50c657ad6e90",
+   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
+  ],
+  [
+   "9675301483c0",
+   "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
+  ],
+  [
+   "5c62affa00d6",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+  ],
+  [
+   "d6663d4f3d0f",
+   "SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,ri."
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ]
+ ],
+ "sales-stats-whole-day-7d": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "9d58aa10b960",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "50c657ad6e90",
+   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
+  ],
+  [
+   "9675301483c0",
+   "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
+  ],
+  [
+   "5c62affa00d6",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+  ],
+  [
+   "d6663d4f3d0f",
+   "SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,ri."
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "50c657ad6e90",
+   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
+  ],
+  [
+   "9675301483c0",
+   "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
+  ],
+  [
+   "5c62affa00d6",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+  ],
+  [
+   "d6663d4f3d0f",
+   "SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,ri."
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ]
+ ],
+ "sales-stats-whole-day-30d": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "9d58aa10b960",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "50c657ad6e90",
+   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
+  ],
+  [
+   "9675301483c0",
+   "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
+  ],
+  [
+   "5c62affa00d6",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+  ],
+  [
+   "d6663d4f3d0f",
+   "SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,ri."
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "50c657ad6e90",
+   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
+  ],
+  [
+   "9675301483c0",
+   "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
+  ],
+  [
+   "5c62affa00d6",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+  ],
+  [
+   "d6663d4f3d0f",
+   "SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,ri."
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ]
+ ],
+ "sales-stats-whole-day-90d": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "9d58aa10b960",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "50c657ad6e90",
+   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
+  ],
+  [
+   "50c657ad6e90",
+   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
+  ],
+  [
+   "9675301483c0",
+   "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
+  ],
+  [
+   "5c62affa00d6",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+  ],
+  [
+   "d6663d4f3d0f",
+   "SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,ri."
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "50c657ad6e90",
+   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
+  ],
+  [
+   "50c657ad6e90",
+   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
+  ],
+  [
+   "9675301483c0",
+   "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
+  ],
+  [
+   "5c62affa00d6",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+  ],
+  [
+   "d6663d4f3d0f",
+   "SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,ri."
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ]
+ ],
+ "sales-stats-whole-day-365d": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "9d58aa10b960",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "50c657ad6e90",
+   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
+  ],
+  [
+   "50c657ad6e90",
+   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
+  ],
+  [
+   "50c657ad6e90",
+   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
+  ],
+  [
+   "50c657ad6e90",
+   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
+  ],
+  [
+   "50c657ad6e90",
+   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
+  ],
+  [
+   "50c657ad6e90",
+   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
+  ],
+  [
+   "50c657ad6e90",
+   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
+  ],
+  [
+   "50c657ad6e90",
+   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
+  ],
+  [
+   "9675301483c0",
+   "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
+  ],
+  [
+   "5c62affa00d6",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+  ],
+  [
+   "d6663d4f3d0f",
+   "SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,ri."
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "50c657ad6e90",
+   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
+  ],
+  [
+   "50c657ad6e90",
+   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
+  ],
+  [
+   "50c657ad6e90",
+   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
+  ],
+  [
+   "50c657ad6e90",
+   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
+  ],
+  [
+   "50c657ad6e90",
+   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
+  ],
+  [
+   "50c657ad6e90",
+   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
+  ],
+  [
+   "50c657ad6e90",
+   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
+  ],
+  [
+   "50c657ad6e90",
+   "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
+  ],
+  [
+   "9675301483c0",
+   "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
+  ],
+  [
+   "5c62affa00d6",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+  ],
+  [
+   "d6663d4f3d0f",
+   "SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,ri."
+  ],
+  [
+   "51360b2bda23",
+   "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ]
  ]
 }

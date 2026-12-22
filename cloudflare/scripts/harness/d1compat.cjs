@@ -31,6 +31,19 @@ function extractParamNames(sql) {
   return names
 }
 
+const D1_MAX_BOUND_PARAMS = 100
+// lib/db.ts's translate() tokenizer, kept identical (test-harness-bound-params-pure.cjs compares the two): it skips strings, quoted identifiers and comments, and binds each DISTINCT @name once.
+const NAMED_PARAM_TOKENS = /'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|--[^\r\n]*|\/\*[\s\S]*?\*\/|@(\w+)|(\?\d*)/g
+
+function boundParamCount(sql, params) {
+  if (Array.isArray(params)) return params.length
+  const names = new Set()
+  for (const token of String(sql).matchAll(NAMED_PARAM_TOKENS)) if (token[1] !== undefined) names.add(token[1])
+  return names.size
+}
+
+const isNamedParams = (value) => value !== null && typeof value === 'object' && !ArrayBuffer.isView(value) && !(value instanceof ArrayBuffer)
+
 class Stmt {
   constructor(db, sql) {
     this.db = db
@@ -39,8 +52,11 @@ class Stmt {
     this._params = undefined
     this._paramNames = extractParamNames(this.sql)
   }
-  bind(params) {
-    this._params = params
+  // D1's bind(a, b, c) binds positionally; lib/db.ts's wrapper also takes one array or one @name object.
+  bind(...args) {
+    const [first] = args
+    const single = args.length === 1 && (Array.isArray(first) || isNamedParams(first))
+    this._params = single ? first : args.length === 0 || (args.length === 1 && first === undefined) ? undefined : args
     return this
   }
   _filter(params) {
@@ -65,6 +81,9 @@ class Stmt {
   // separate arguments, not as an array, hence the spread below.
   _args(params) {
     const p = params ?? this._params ?? {}
+    // D1 refuses a statement that binds more than 100 values.
+    const bound = boundParamCount(this.sql, p)
+    if (bound > D1_MAX_BOUND_PARAMS) throw new Error(`too many SQL variables: ${bound} bound, D1 allows ${D1_MAX_BOUND_PARAMS}`)
     return Array.isArray(p) ? p : [this._filter(p)]
   }
   all(params) {
@@ -169,4 +188,4 @@ function openDb(migrationSqls) {
   return new D1Compat(raw)
 }
 
-module.exports = { openDb, D1Compat }
+module.exports = { openDb, D1Compat, boundParamCount, NAMED_PARAM_TOKENS, D1_MAX_BOUND_PARAMS }

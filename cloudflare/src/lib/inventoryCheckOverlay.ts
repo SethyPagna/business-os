@@ -3,6 +3,7 @@ import type { SessionUser } from './auth'
 import { getDb } from './db'
 import { getInventoryCheckAccess, InventoryCheckQueryError } from './inventoryCheckAccess'
 import { canSeeStaffIdentity, waitingLineSql } from './inventoryCheckSessions'
+import { setRecordVisibleSql } from './inventoryCheckSetRecord'
 import { getPlanLimits } from './planTier'
 import { POPULATION_TOKEN_SQL, populationTokenOf } from './inventoryCheckList'
 
@@ -21,23 +22,27 @@ import { POPULATION_TOKEN_SQL, populationTokenOf } from './inventoryCheckList'
 // updated_at is the time the product was COUNTED (the "checked at" the row shows) and updated_by the person who counted: nothing writes either but a count (the approval flip changes the state only),
 // so the latest count by this column is the most recent count, an approval of an older one never makes it the newer one, and "by" agrees with "at". The same column as the date chips (lib/inventoryCheckList.ts).
 export const COUNT_ENTRIES_SQL = `SELECT i.product_id AS product_id, i.state AS state, i.counted_quantity AS counted_quantity, i.baseline_quantity AS baseline_quantity, i.reason AS reason,
-    i.updated_by AS updated_by, i.updated_at AS updated_at, i.session_id AS session_id, i.revision AS revision, s.created_by AS created_by, u.username AS by_name
+    i.updated_by AS updated_by, i.updated_at AS updated_at, i.session_id AS session_id, i.revision AS revision, s.created_by AS created_by, u.username AS by_name,
+    CASE WHEN c.session_id IS NULL THEN s.approval_state ELSE cs.approval_state END AS approval_state,
+    COALESCE(c.baseline_quantity, i.baseline_quantity) AS before_quantity
   FROM json_each(@ids) wanted
   JOIN inventory_check_items i ON i.product_id = wanted.value AND i.branch_id = @branchId AND i.session_id = (
     SELECT x.session_id FROM inventory_check_items x JOIN inventory_check_sessions sx ON sx.id = x.session_id
-    WHERE x.product_id = wanted.value AND x.branch_id = @branchId AND x.state IN ('done', 'issue') AND sx.organization_id IS @organization AND sx.branch_id = x.branch_id
+    WHERE x.product_id = wanted.value AND x.branch_id = @branchId AND x.state IN ('done', 'issue') AND sx.status = 'closed' AND ${setRecordVisibleSql('sx')} AND sx.organization_id IS @organization AND sx.branch_id = x.branch_id
     ORDER BY x.updated_at DESC, x.session_id DESC LIMIT 1)
   JOIN inventory_check_sessions s ON s.id = i.session_id
-  LEFT JOIN users u ON u.id = i.updated_by`
+  LEFT JOIN users u ON u.id = i.updated_by
+  LEFT JOIN inventory_check_items c ON c.session_id = COALESCE(json_extract(s.scope_json,'$.closes'), json_extract(s.scope_json,'$.reopens')) AND c.product_id = i.product_id AND c.branch_id = i.branch_id
+  LEFT JOIN inventory_check_sessions cs ON cs.id = c.session_id`
 // One waiting line per product (queue-first), so a product has one waiting session: the one holding its request, not necessarily the one it was counted in last.
 const PENDING_LINES_SQL = `SELECT DISTINCT i.product_id AS product_id, a.session_id AS session_id FROM inventory_check_approvals a JOIN inventory_check_items i ON i.session_id = a.session_id
   WHERE a.organization_id IS @organization AND i.branch_id = @branchId AND i.product_id IN (SELECT value FROM json_each(@ids)) AND ${waitingLineSql('a', 'i')}`
 // ic_lot_counts: the received-date lines of the SAME latest session, by the table's primary key (session, product, batch) through its product index -- at most the lines a count may carry.
-const LOT_LINES_SQL = `SELECT l.product_id AS product_id, l.batch_id AS batch_id, l.scope AS scope, l.counted_quantity AS counted_quantity, l.seen_quantity AS seen_quantity
+export const LOT_LINES_SQL =`SELECT l.product_id AS product_id, l.batch_id AS batch_id, l.scope AS scope, l.counted_quantity AS counted_quantity, l.seen_quantity AS seen_quantity
   FROM json_each(@ids) wanted
   JOIN inventory_check_lot_lines l ON l.product_id = wanted.value AND l.branch_id = @branchId AND l.session_id = (
     SELECT x.session_id FROM inventory_check_items x JOIN inventory_check_sessions sx ON sx.id = x.session_id
-    WHERE x.product_id = wanted.value AND x.branch_id = @branchId AND x.state IN ('done', 'issue') AND sx.organization_id IS @organization AND sx.branch_id = x.branch_id
+    WHERE x.product_id = wanted.value AND x.branch_id = @branchId AND x.state IN ('done', 'issue') AND sx.status = 'closed' AND ${setRecordVisibleSql('sx')} AND sx.organization_id IS @organization AND sx.branch_id = x.branch_id
     ORDER BY x.updated_at DESC, x.session_id DESC LIMIT 1)
   ORDER BY l.product_id, l.batch_id`
 export const LAST_CHANGE_SQL = `WITH newest AS (
@@ -51,13 +56,17 @@ export const LAST_CHANGE_SQL = `WITH newest AS (
   FROM newest WHERE newest.day IS NOT NULL`
 
 type CountRow = { product_id: number; state: string; counted_quantity: number | null; baseline_quantity: number | null; reason: string | null; updated_by: number | null; updated_at: string | null
-  session_id: string; revision: number; created_by: number; by_name: string | null }
+  session_id: string; revision: number; created_by: number; by_name: string | null; approval_state: string | null; before_quantity: number | null }
 
 export type OverlayEntry = {
   product_id: number
   /** The latest recorded movement of the product (text as stored), or null when it has none. */
   last_change_at: string | null
-  check?: { state: 'ok' | 'issue'; counted_quantity?: number; seen_quantity?: number; note: string | null; by?: string; at: string | null; session_id: string; revision: number
+  check?: { state: 'ok' | 'issue'; counted_quantity?: number; seen_quantity?: number;
+    /** The approval of the latest count (looked through a Set-made record): waiting, approved, or null for an old count. */
+    approval: 'waiting' | 'approved' | null
+    /** The stock recorded when the count was made (of the count a Set closed or reopened, when the latest record is a Set's); stock viewers only. */
+    before_quantity?: number; note: string | null; by?: string; at: string | null; session_id: string; revision: number
     /** ic_lot_counts: what was typed per received date in that session (batch_id 0 = the branch total). */
     lots?: Array<{ batch_id: number; scope: 'lot' | 'branch'; counted: number; seen?: number }> }
   pending?: true
@@ -111,7 +120,8 @@ export async function readInventoryOverlay(env: Env, user: SessionUser, request:
     const entry: OverlayEntry = { product_id: id, last_change_at: lastChange.get(id) ?? null }
     if (row) {
       const byId = row.updated_by == null ? null : Number(row.updated_by)
-      entry.check = { state: row.state === 'issue' ? 'issue' : 'ok', note: row.reason ?? null, at: row.updated_at ?? null, session_id: row.session_id, revision: Number(row.revision),
+      entry.check = { state: row.state === 'issue' ? 'issue' : 'ok', approval: row.approval_state === 'waiting' ? 'waiting' : row.approval_state === 'approved' ? 'approved' : null, note: row.reason ?? null,
+        ...(access.fields.stock && row.before_quantity != null ? { before_quantity: Number(row.before_quantity) } : {}), at: row.updated_at ?? null, session_id: row.session_id, revision: Number(row.revision),
         // The counted figure follows the stock field or the session's creator (as the Issues list always did); the figure seen when counting is stock.
         ...(row.counted_quantity != null && (access.fields.stock || Number(row.created_by) === user.id) ? { counted_quantity: Number(row.counted_quantity) } : {}),
         ...(access.fields.stock && row.baseline_quantity != null ? { seen_quantity: Number(row.baseline_quantity) } : {}),

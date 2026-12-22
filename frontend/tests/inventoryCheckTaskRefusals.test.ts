@@ -64,7 +64,7 @@ assert.ok(taskRefusalSentence(tk, { code: 'inventory_check_task_picked_up', pick
 // ---- the retired and the new keys ----
 for (const key of ['inventory_check_issues_empty', 'inventory_check_discard_counts_title', 'inventory_check_discard_counts_message', 'inventory_check_open_session']) assert.ok(!(key in en) && !(key in km), `${key} is retired from both packs`)
 for (const key of ['inventory_check_task_issue_review_title', 'inventory_check_task_pickup_review_title', 'inventory_check_task_release_review_title', 'inventory_check_task_close_review_title', 'inventory_check_task_issued', 'inventory_check_task_scope_needed', 'inventory_check_task_nothing_to_count',
-  'inventory_check_task_removed', 'inventory_check_task_done_closed', 'inventory_check_task_handed_back', 'inventory_check_task_release_discards', 'inventory_check_draft_restored', 'inventory_check_draft_dropped']) packs(key)
+  'inventory_check_task_removed', 'inventory_check_task_done_waiting','inventory_check_task_handed_back', 'inventory_check_task_release_discards', 'inventory_check_draft_restored', 'inventory_check_draft_dropped']) packs(key)
 assert.ok(!('inventory_check_task_already_open' in en) && !('inventory_check_task_already_open' in km), 'the "already in an open task" row has no source (lead ruling R1): its key is not added')
 
 // ---- names, progress, reviews ----
@@ -96,4 +96,6 @@ assert.deepEqual(taskScopeOf(new Set([9, 3, 5]), { query: 'x', filters: { brand:
 assert.deepEqual(taskScopeOf(new Set(), { query: ' ', filters: { brand: 'Dior', category: '', stockState: '', checkState: 'issue', checkedOn: '' } }), { filters: { brand: 'Dior', checkState: 'issue' } }, 'empties are dropped')
 assert.equal(taskScopeOf(new Set(), { query: '', filters: { brand: '', category: '' } }), null, 'nothing picked and no filter: nothing to issue')
 assert.equal(filterScopeText(t, 'serum', { brand: 'Dior' }), 'Search: serum · Brand: Dior')
+assert.equal(REFUSAL_MESSAGES.inventory_check_task_waiting?.key, 'inventory_check_error_task_waiting', 'Close by hand on a waiting task by someone who cannot approve it (409) says why in plain words')
+assert.equal(REFUSAL_MESSAGES.inventory_check_task_incomplete?.key, 'inventory_check_error_task_incomplete', 'Approve answered 409 incomplete (something is left to count) says so in plain words')
 console.log('inventoryCheckTaskRefusals passed: every task code the Worker raises says why in both packs, with figures where it has them')

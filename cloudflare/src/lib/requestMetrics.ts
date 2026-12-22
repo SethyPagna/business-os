@@ -336,6 +336,20 @@ function writeDatapoint(env: Env | undefined, point: MetricsDatapoint): void {
 
 const store = new AsyncLocalStorage<RequestMetrics>()
 
+// Whoever must see a request's final row counts (lib/readBudget.ts, the daily allowance governor) registers here instead of being imported: a new import in
+// this file breaks every pure loader. Called once per request after the seal and once per background run; it adds no I/O and a throwing listener changes nothing.
+export type SealListener = (acc: RequestMetrics, env: Env | undefined, waitUntil?: (promise: Promise<unknown>) => void) => void
+const sealListeners = new Set<SealListener>()
+export function addSealListener(listener: SealListener): () => void {
+  sealListeners.add(listener)
+  return () => { sealListeners.delete(listener) }
+}
+function notifySealed(acc: RequestMetrics, env: Env | undefined, waitUntil?: (promise: Promise<unknown>) => void): void {
+  for (const listener of sealListeners) {
+    try { listener(acc, env, waitUntil) } catch { /* an observer never fails a request */ }
+  }
+}
+
 // The hook db.ts and cache.ts look up by Symbol.for(REQUEST_METRICS_HOOK_KEY).
 // Every entry swallows its own errors: it runs inside a database call.
 export type RequestMetricsHook = {
@@ -364,8 +378,13 @@ export function requestMetricsOf(c: Context): RequestMetrics | undefined {
   try { return (c as unknown as { get(key: string): unknown }).get(CONTEXT_KEY) as RequestMetrics | undefined } catch { return undefined }
 }
 
+function waitUntilOf(c: MetricsContext): ((promise: Promise<unknown>) => void) | undefined {
+  try { const ctx = c.executionCtx; return ctx ? (promise) => ctx.waitUntil(promise) : undefined } catch { return undefined }
+}
+
 type MetricsContext = {
   env: Env
+  executionCtx?: { waitUntil(promise: Promise<unknown>): void }
   req: { method: string; routePath: string; query?: () => RequestQuery }
   res: Response
   get(key: string): unknown
@@ -392,6 +411,7 @@ export function createRequestMetricsMiddleware(options: RequestMetricsOptions = 
     try { c.set(CONTEXT_KEY, acc) } catch { /* the accumulator still works through the store */ }
     await store.run(acc, () => next())
     acc.sealed = true
+    notifySealed(acc, c.env, waitUntilOf(c))
     try {
       const state = cacheStateOf(acc)
       // Authenticated routes only: requireAuth is the one place `user` is set.
@@ -438,6 +458,7 @@ export async function runBackground<T>(env: Env | undefined, label: string, fn: 
     throw error
   } finally {
     acc.sealed = true
+    notifySealed(acc, env)
     writeDatapoint(env, {
       kind: 'bg',
       template: `bg:${String(label).replace(/[^a-z0-9:_-]/gi, '_').slice(0, 80)}`,

@@ -2304,6 +2304,17 @@ export async function readSalesHeaderTotals(
   }
 }
 
+/** The EXACT money bucket (not yet rounded) of a plain window, read exactly as readSalesHeaderTotals reads it (same snapshot, same legacy/atomic routing, header rows only).
+ * The stored-days header reader merges it with stored days for the days it must compute live. */
+export async function readSalesHeaderExactBucket(env: Env, f: SalesFilters): Promise<ReportExactBucket> {
+  const options: SalesReportReadOptions = { headerOnly: true }
+  const snapshot = await routeReportRead(env, 'totals',
+    () => readSalesReportSnapshotLegacy(env, f, false, undefined, options),
+    () => readSalesReportTotalsAtomicSnapshot(env, f, false, undefined, options),
+    { compare: false })
+  return snapshotBucket(snapshot)
+}
+
 async function readSalesReportTotalsRouted(
   env: Env,
   f: SalesFilters & { contactId?: number | string | null },
@@ -2320,6 +2331,22 @@ async function readSalesReportTotalsRouted(
     () => readSalesReportTotalsAtomic(env, f, includeDeliveryFees, scalarScope, options))
 }
 
+async function readSalesReportTotalsAtomicSnapshot(
+  env: Env,
+  f: SalesFilters & { contactId?: number | string | null },
+  includeDeliveryFees: boolean,
+  scalarScope: SalesReportScalarScope | undefined,
+  options: SalesReportReadOptions,
+): Promise<SalesReportSnapshot> {
+  validateReportReadOptions(options)
+  const capturedScope = captureSalesReportScalarScope(scalarScope)
+  const eligible = reportAtomicFiltersEligible(f) && (scalarScope === undefined
+    || (capturedScope !== null && reportAtomicScopeProvenanceEligible(scalarScope, capturedScope)))
+  return eligible
+    ? await readSalesReportAtomicTotalsSnapshot(env, f, includeDeliveryFees, capturedScope, options, 'totals')
+    : await readSalesReportCapturedSnapshot(env, f, includeDeliveryFees, capturedScope, options, 'totals')
+}
+
 async function readSalesReportTotalsAtomic(
   env: Env,
   f: SalesFilters & { contactId?: number | string | null },
@@ -2327,13 +2354,7 @@ async function readSalesReportTotalsAtomic(
   scalarScope: SalesReportScalarScope | undefined,
   options: SalesReportReadOptions,
 ): Promise<SalesReportTotalsResult> {
-  validateReportReadOptions(options)
-  const capturedScope = captureSalesReportScalarScope(scalarScope)
-  const eligible = reportAtomicFiltersEligible(f) && (scalarScope === undefined
-    || (capturedScope !== null && reportAtomicScopeProvenanceEligible(scalarScope, capturedScope)))
-  const snapshot = eligible
-    ? await readSalesReportAtomicTotalsSnapshot(env, f, includeDeliveryFees, capturedScope, options, 'totals')
-    : await readSalesReportCapturedSnapshot(env, f, includeDeliveryFees, capturedScope, options, 'totals')
+  const snapshot = await readSalesReportTotalsAtomicSnapshot(env, f, includeDeliveryFees, scalarScope, options)
   return {
     totals: salesTotalsFromSnapshot(snapshot), sale_count: snapshot.sales.length, cancelled_count: snapshot.voidSales.length,
     precision_mode: snapshot.precision_mode, row_count: snapshot.row_count,
@@ -2772,7 +2793,11 @@ function exactReportTotals(bucket: ReportExactBucket, snapshot: SalesReportSnaps
 /** Reuse the canonical reducer when one caller needs several views of the
  * same verified snapshot. No second read and no parallel report formula. */
 export function salesTotalsFromSnapshot(snapshot: SalesReportSnapshot, places = 2): SalesTotals {
-  return exactReportTotals(aggregateReportSnapshot(snapshot, () => '').get('') || reportBucket(), snapshot, places)
+  return exactReportTotals(snapshotBucket(snapshot), snapshot, places)
+}
+
+function snapshotBucket(snapshot: SalesReportSnapshot): ReportExactBucket {
+  return aggregateReportSnapshot(snapshot, () => '').get('') || reportBucket()
 }
 
 export async function getBusinessSummarySalesRows(env: Env, f: SalesFilters): Promise<Array<Record<string, unknown>>> {
@@ -4380,4 +4405,11 @@ export async function getBusinessSummaryDayRows(env: Env, f: SalesFilters): Prom
     return attachReportDiagnostic({ date, ...totals }, reportMoneyDiagnostic(totals)!)
   }).sort((a, b) => a.date.localeCompare(b.date))
 }
+
+// The kernel's per-sale facts and finishing steps that lib/salesDailyPayload.ts stores and re-finishes; exported unchanged, nothing here is new logic.
+export {
+  REPORT_EXACT_KEYS, aggregateReportSnapshot, allocateUnits, attachReportDiagnostic, exactReportTotals, groupedRowsFromSnapshot, num, periodKeyFor, productRanking, productRevenueGroups,
+  reportBucket, reportGroupIdentity, reportMoney, reportQuantity, reportSaleFacts, revenueFirst, salesPeriodRowsFromSnapshot, toUnits,
+}
+export type { ProductRevenueGroup, ReportExactBucket, ReportExactKey, ReportSaleFacts, ReportScalarRow }
 

@@ -4,6 +4,8 @@ export type CoverShape = 'wide' | 'tall'
 
 /** A picture this much wider than tall runs as a full-width banner. */
 export const COVER_WIDE_FROM = 1.6
+/** A picture whose width and height differ by no more than this share counts as square. */
+export const COVER_SQUARE_TOLERANCE = 0.04
 /** A banner never grows taller than this, however wide the screen. */
 export const COVER_BANNER_MAX_PX = 520
 

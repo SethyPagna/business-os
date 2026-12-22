@@ -5,6 +5,9 @@ import type { InventoryCheckFilters } from './InventoryCheckControls.tsx'
 import { describeCountScope } from './inventoryCheckScopeText.ts'
 
 type Translator = (key: string) => string | null | undefined
+
+/** The wide date and time; the year goes when it is the current one, which frees room for the title beside the device-counts chip. */
+export const wideDateTime = (raw: Parameters<typeof fmtDateTime24>[0], thisYear = new Date().getFullYear()) => fmtDateTime24(raw).replace(/^(\d\d\/\d\d)\/(\d{4}) /, (whole, day: string, year: string) => Number(year) === thisYear ? `${day} ` : whole)
 const label = (t: Translator, key: string, fallback: string) => { const value = t(key); return value && value !== key ? value : fallback }
 const emptyFilters: InventoryCheckFilters = { branchId: '', stockState: '', checkState: '', checkedOn: '', brand: '', category: '', sortBy: 'name', sortDirection: 'asc', group: '' }
 
@@ -16,6 +19,25 @@ export function filterScopeText(t: Translator, query: string, filters: Partial<I
 }
 
 /** The row's name: its title when it has one, else "dd/mm/yyyy · what it holds", built in the viewer's language (like a count session's name). */
+/** The short id a task is known by: T-12. Empty for a task the Worker has not numbered. */
+export function taskNumberText(task: { task_no?: number | null }): string {
+  const number = task.task_no
+  return typeof number === 'number' && Number.isSafeInteger(number) && number > 0 ? `T-${number}` : ''
+}
+
+/** What a submission answer says about its task: 'waiting' (the new Worker: the count completed it and it waits for approval), 'closed' (an older Worker that closed it itself), or null. */
+export function taskSubmitOutcome(answer: unknown): 'waiting' | 'closed' | null {
+  const task = (answer as { task?: { waiting?: unknown; closed?: unknown } } | null | undefined)?.task
+  if (task?.waiting === true) return 'waiting'
+  return task?.closed === true ? 'closed' : null
+}
+
+/** "3 counts on this device": typed counts of a task that are not submitted. */
+export function deviceCountsText(t: Translator, count: number): string {
+  const text = t('inventory_check_task_device_counts')
+  return (text && text !== 'inventory_check_task_device_counts' ? text : '{count} counts on this device').replace('{count}', String(count))
+}
+
 export function taskName(t: Translator, task: Pick<InventoryCheckTask, 'title' | 'issued_at' | 'selection' | 'total'>): string {
   if (task.title && task.title.trim()) return task.title.trim()
   const selection = task.selection
@@ -107,7 +129,7 @@ export function taskScopeOf(picks: ReadonlySet<number>, list: { query: string; f
 
 type ReviewItem = { label: string; value: string | number }
 export type TaskReview = { title: string; message?: string; items: ReviewItem[]; note?: string; confirmLabel: string; danger?: boolean }
-type Counts = Pick<InventoryCheckTask, 'title' | 'issued_at' | 'selection' | 'total' | 'done' | 'status' | 'picked_up_by'>
+type Counts = Pick<InventoryCheckTask, 'title' | 'issued_at' | 'selection' | 'total' | 'done' | 'status' | 'picked_up_by' | 'task_no'>
 
 /**
  * The shared review's content for a task action: every row is known before it opens, so it is drawn whole from the first paint.
@@ -119,7 +141,7 @@ export function taskReview(t: Translator, kind: 'pickup' | 'close' | 'release', 
   const discards = kind === 'release' && draftCount > 0
   if (discards) items.push({ label: label(t, 'inventory_check_counts_in_progress', 'Counts not submitted'), value: draftCount })
   items.push({ label: label(t, 'branch', 'Branch'), value: branchName || '—' })
-  const name = taskName(t, task), picker = (kind === 'close' || kind === 'release') && task.picked_up_by ? pickerText(t, task.picked_up_by) : ''
+  const name = [taskNumberText(task), taskName(t, task)].filter(Boolean).join(' · '), picker = (kind === 'close' || kind === 'release') && task.picked_up_by ? pickerText(t, task.picked_up_by) : ''
   const base = discards
     ? { message: label(t, 'inventory_check_task_release_discards', 'Your typed counts for this task will be discarded.'), items, note: [name, picker].filter(Boolean).join(' · ') }
     : { message: name, items, ...(picker ? { note: picker } : {}) }

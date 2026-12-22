@@ -18,7 +18,7 @@ for (const path of ['components/shared/BackgroundImportTracker.tsx', 'components
   assert.ok(layers.every(layer => layer < advisoryLayer), 'advisories remain above ordinary shell widgets')
 }
 assert.match(app, /className="fixed[^\n]*z-\[1100\] pointer-events-none flex/, 'action toasts retain their existing layer')
-assert.match(app, /className="fixed inset-x-0 top-0 z-\[1500\]/, 'update/restart alert retains its existing layer')
+assert.match(read('components/shared/AppUpdateBanner.tsx'), /className="fixed inset-x-0 top-0 z-\[1500\]/, 'update/restart alert retains its existing layer')
 assert.ok(Number(modalLayers[1]) < 1100 && advisoryLayer < 1100)
 assert.match(app, /BOTTOM_STACK_CLEARS_NAV_CLASS = 'bottom-\[calc\(3\.55rem\+env\(safe-area-inset-bottom\)\)\]'/)
 assert.match(app, /bottomStackClass\(BOTTOM_STACK_CLEARS_SAFE_AREA_CLASS\)/, 'login advisory uses the shared stack')

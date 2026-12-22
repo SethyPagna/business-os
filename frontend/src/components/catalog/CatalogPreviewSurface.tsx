@@ -3,13 +3,14 @@ import type { ComponentType, Dispatch, ReactNode, RefObject, SetStateAction } fr
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import ArrowDown from 'lucide-react/dist/esm/icons/arrow-down.js'
 import ArrowUp from 'lucide-react/dist/esm/icons/arrow-up.js'
-import PortalDock from './PortalDock.tsx'
+import ListChecks from 'lucide-react/dist/esm/icons/list-checks.js'
+import { PortalHeaderControls } from './PortalDock.tsx'
 import CatalogProductImage from './catalogImages'
 import { PortalNavSearchSlotContext } from './portalNavSearchSlot.ts'
 import type { ProductDetailViewState } from './ProductDetailFlyout'
 import type { PortalFooterProps } from './legal/LegalPages.tsx'
 import { PUBLIC_STOREFRONT_LANGUAGE_OPTIONS, type PortalLanguageOption } from './portalLanguageOptions.ts'
-import type { PortalContactEntry } from './portalSocialLinks.ts'
+import type { PortalContactChannel } from './portalSocialLinks.ts'
 import PortalAnnouncementStrip from './PortalAnnouncementStrip.tsx'
 import type { PortalAnnouncement } from './portalAnnouncement.ts'
 import '../../styles/public-portal.css'
@@ -83,22 +84,19 @@ type CatalogPreviewSurfaceProps = {
   activeTab: string
   setActiveTab: (key: string) => void
   publicPortalNavRef: RefObject<HTMLElement>
-  // The bottom-right dock's Account, Saved and List (public storefront only). Wired by PublicCatalogPage; the admin editor preview
-  // (CatalogPage.tsx) renders no dock, so it omits them.
+  // The header's Account, Saved and My List (public storefront only). Wired by PublicCatalogPage; the staff preview omits them.
   onOpenAccount?: () => void
   onOpenWishlist?: () => void
   wishlistCount?: number
-  // The dock's Shop button opens the List page. `listPage` is the full Saved/List page: while it is set it replaces the tab content and no tab is current.
+  // My List opens the list page. `listPage` is the full Saved/List page: while it is set it replaces the tab content and no section is current.
   onOpenList?: () => void
   listCount?: number
   listPage?: ReactNode
+  /** Which half of the list page is open; only 'list' marks the My List link current. */
+  listSegment?: 'list' | 'saved' | null
   accountSignedIn?: boolean
-  /** The signed-in name: the Account row of the phone menu shows it. */
-  accountName?: string
-  /** A sheet that lives outside this surface (the account sheet, the consent prompt) is open: the dock steps out of the way. */
-  dockHidden?: boolean
-  // Every way to reach the shop (buildPortalContactEntries): the dock's Contact panel. None: no Contact button.
-  contactEntries?: readonly PortalContactEntry[]
+  // Every way to reach the shop (buildPortalContactEntries().channels): the header's Contact panel. None: no Contact button.
+  contactChannels?: readonly PortalContactChannel[]
   catalogSection: ReactNode
   secondaryTabSection: ReactNode
   // N45 legal lane: the storefront <footer> (business details, quick links,
@@ -152,6 +150,10 @@ const SCROLL_BUTTON_CLASS = 'inline-flex h-10 w-10 items-center justify-center r
 // The strip runs under the page gutters (the page container's own px-4 / sm:px-6 / lg:px-10 / xl:px-14).
 const NAV_FULL_BLEED_CLASS = '-mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-10 lg:px-10 xl:-mx-14 xl:px-14'
 
+const MY_LIST_NAV_KEY = 'my-list'
+// A header sitting this close to the page top counts as the page top (the announcement bar above it stays visible).
+const PAGE_TOP_ZONE_PX = 240
+
 const FilePickerModal = lazyRetry(async () => ({
   default: (await import('../files/FilePickerModal')).default as ComponentType<FilePickerModalProps>,
 }), 'catalog-preview-file-picker-modal')
@@ -178,10 +180,9 @@ export default function CatalogPreviewSurface({
   onOpenList,
   listCount = 0,
   listPage = null,
+  listSegment = null,
   accountSignedIn = false,
-  accountName,
-  dockHidden = false,
-  contactEntries = [],
+  contactChannels = [],
   catalogSection,
   secondaryTabSection,
   footer,
@@ -218,6 +219,15 @@ export default function CatalogPreviewSurface({
   const [searchSlotElement, setSearchSlotElement] = useState<HTMLElement | null>(null)
   const searchSlot = useMemo(() => ({ expected: publicView, element: searchSlotElement }), [publicView, searchSlotElement])
 
+  // My List sits in the section row between Products and FAQ (owner, 4 Dec 2026) wherever the page can open it.
+  const navItems = useMemo(() => {
+    if (!onOpenList) return portalTabs
+    const myList = { key: MY_LIST_NAV_KEY, label: copy('bucketTitle', 'My List'), icon: ListChecks }
+    const after = portalTabs.findIndex((tab) => tab.key === 'products')
+    const at = after >= 0 ? after + 1 : portalTabs.findIndex((tab) => tab.key === 'faq')
+    return at >= 0 ? [...portalTabs.slice(0, at), myList, ...portalTabs.slice(at)] : [...portalTabs, myList]
+  }, [portalTabs, onOpenList, copy])
+
   // A tab strip that scrolls fades the edge that hides more tabs; the active tab is kept in view.
   const tabScrollRef = useRef<HTMLDivElement | null>(null)
   const [tabFade, setTabFade] = useState({ start: false, end: false })
@@ -250,13 +260,19 @@ export default function CatalogPreviewSurface({
   // mounted (public page and admin preview alike) -- one source, no drift.
   // A footer jump always lands at the top of the section, so unlike a nav
   // click it scrolls even when the tab is already active.
-  const handleFooterQuickLink = (key: string) => {
-    if (key !== activeTab) setActiveTab(key)
+  // A section always starts BELOW the shop-name row: the target is the header's own top (the page's first screen when the header sits within it), never the tab strip under it.
+  const scrollToSectionStart = useCallback(() => {
     if (typeof window === 'undefined') return
     window.requestAnimationFrame(() => {
-      const target = publicPortalNavRef?.current || previewSectionRef?.current
-      target?.scrollIntoView({ block: 'start' })
+      const header = previewSectionRef?.current?.querySelector('header.portal-header-shell')
+      if (!header) return
+      const absoluteTop = Math.max(0, window.scrollY + header.getBoundingClientRect().top)
+      window.scrollTo({ top: absoluteTop < PAGE_TOP_ZONE_PX ? 0 : absoluteTop, behavior: 'auto' })
     })
+  }, [])
+  const handleFooterQuickLink = (key: string) => {
+    if (key !== activeTab || listPage) setActiveTab(key)
+    scrollToSectionStart()
   }
   const lightboxLabels = {
     prev: copy('prevImage', 'Previous image'),
@@ -272,23 +288,12 @@ export default function CatalogPreviewSurface({
     : footer
 
   const handlePortalTabClick = (key: string) => {
-    if (key === activeTab) return
+    if (key === activeTab && !listPage) {
+      if (publicView) scrollToSectionStart()
+      return
+    }
     setActiveTab(key)
-    if (!publicView || typeof window === 'undefined') return
-    window.requestAnimationFrame(() => {
-      const target = publicPortalNavRef?.current || previewSectionRef?.current
-      if (!target) return
-      const rect = target.getBoundingClientRect()
-      const mobileViewport = window.innerWidth < 640
-      if (mobileViewport) {
-        const topPadding = 4
-        const bottomPadding = Math.min(96, Math.round(window.innerHeight * 0.18))
-        const alreadyInView = rect.top >= topPadding && rect.bottom <= window.innerHeight - bottomPadding
-        if (alreadyInView) return
-      }
-      const top = Math.max(0, window.scrollY + rect.top - (window.innerWidth >= 640 ? 12 : 4))
-      window.scrollTo({ top, behavior: 'auto' })
-    })
+    if (publicView) scrollToSectionStart()
   }
 
   return (
@@ -380,10 +385,9 @@ export default function CatalogPreviewSurface({
                 </button>
               </div>
             ) : null}
-            {/* The header is the shop name and nothing else (owner, 21 Nov 2026): Contact, List, Saved, Account, Language and Theme live in the
-                bottom-right dock. It has no surface of its own and, like the tab strip under it, scrolls away with the page. The name wraps to
-                two lines on a phone rather than being cut, and its column keeps room for those two lines (at the Khmer line height) from the
-                first paint, so the tabs under the header do not move when the shop's name arrives. */}
+            {/* The shop name with Contact, Saved, Account, Language and Theme beside it. No surface of its own: it scrolls away with the page like
+                the tab strip. The name wraps to two lines on a phone, and its column keeps room for two lines (Khmer height) from the first
+                paint, so the tabs under it do not move when the name arrives. */}
             <header className="portal-header-shell">
               <div className="flex items-center gap-2 px-1 py-2 sm:py-3">
                 <div className="flex min-h-[3.25rem] min-w-0 flex-1 flex-col justify-center sm:block sm:min-h-0">
@@ -412,6 +416,21 @@ export default function CatalogPreviewSurface({
                     </div>
                   ) : null}
                 </div>
+                <PortalHeaderControls
+                  copy={copy}
+                  darkMode={darkMode}
+                  contactChannels={contactChannels}
+                  onOpenAccount={onOpenAccount}
+                  accountSignedIn={accountSignedIn}
+                  onOpenWishlist={onOpenWishlist}
+                  wishlistCount={wishlistCount}
+                  languageEnabled={Boolean(displayConfig.translateWidgetEnabled)}
+                  languageOptions={languageOptions}
+                  activeLanguage={pageLanguageChoice ?? pageLanguage}
+                  changePageLanguage={changePageLanguage}
+                  toggleTheme={toggleTheme}
+                  siteControls={publicView}
+                />
               </div>
               {/* The live region is always there so its text is announced when it appears; empty, it takes no room. */}
               <p role="status" className={languageNotice ? 'px-1 pb-2 text-right text-xs leading-6 text-stone-700 dark:text-neutral-300' : 'sr-only'}>{languageNotice || ''}</p>
@@ -435,23 +454,25 @@ export default function CatalogPreviewSurface({
                     className="portal-nav-scroll w-full min-w-0 overflow-x-auto overflow-y-hidden lg:w-auto lg:flex-1"
                   >
                     <div className="portal-nav-track flex w-max min-w-full flex-nowrap items-center gap-6 px-1">
-                      {portalTabs.map((item) => {
+                      {navItems.map((item) => {
                         const Icon = item.icon
-                        const selected = !listPage && activeTab === item.key
+                        const selected = item.key === MY_LIST_NAV_KEY ? Boolean(listPage) && listSegment !== 'saved' : !listPage && activeTab === item.key
                         return (
                           <button
                             key={item.key}
                             type="button"
-                            className={`inline-flex min-h-11 min-w-max shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 text-xs font-medium tracking-wide transition sm:text-sm ${
+                            data-portal-nav-item={item.key}
+                            className={`inline-flex min-h-11 min-w-max shrink-0 items-center gap-1.5 whitespace-nowrap border-b-[3px] text-xs tracking-wide transition sm:text-sm ${
                               selected
-                                ? 'portal-nav-tab-active border-[#23201b] text-[#23201b] dark:border-neutral-100 dark:text-neutral-100'
-                                : 'border-transparent text-stone-600 hover:text-[#23201b] dark:text-neutral-400 dark:hover:text-neutral-200'
+                                ? 'portal-nav-tab-active border-[#23201b] font-semibold text-[#23201b] dark:border-neutral-100 dark:text-neutral-100'
+                                : 'border-transparent font-medium text-stone-600 hover:text-[#23201b] dark:text-neutral-400 dark:hover:text-neutral-200'
                             }`}
-                            onClick={() => handlePortalTabClick(item.key)}
+                            onClick={() => (item.key === MY_LIST_NAV_KEY ? (selected ? undefined : onOpenList?.()) : handlePortalTabClick(item.key))}
                             aria-current={selected ? 'page' : undefined}
                           >
-                            <Icon className="h-4 w-4 sm:hidden" />
+                            <Icon className="h-4 w-4 shrink-0" />
                             <span className="whitespace-nowrap">{item.label}</span>
+                            {item.key === MY_LIST_NAV_KEY && listCount > 0 ? <span translate="no" className="notranslate rounded-full bg-rose-700 px-1.5 text-[11px] font-bold leading-5 text-white">{listCount}</span> : null}
                           </button>
                         )
                       })}
@@ -516,26 +537,6 @@ export default function CatalogPreviewSurface({
           </button>
         </div>
       ) : null}
-      <PortalDock
-        placement={publicView ? 'viewport' : 'frame'}
-        copy={copy}
-        darkMode={darkMode}
-        hidden={dockHidden || Boolean(productGalleryView.open || portalImageView.open || productDetailView?.open)}
-        contactEntries={contactEntries}
-        onOpenAccount={onOpenAccount}
-        accountSignedIn={accountSignedIn}
-        accountName={accountName}
-        onOpenList={onOpenList}
-        onOpenWishlist={onOpenWishlist}
-        listCount={listCount}
-        wishlistCount={wishlistCount}
-        languageEnabled={Boolean(displayConfig.translateWidgetEnabled)}
-        languageOptions={languageOptions}
-        activeLanguage={pageLanguageChoice ?? pageLanguage}
-        changePageLanguage={changePageLanguage}
-        toggleTheme={toggleTheme}
-      />
-
       <Suspense fallback={null}>
         {productGalleryView.open && productGalleryView.items.length ? (
           <ImageGalleryLightbox

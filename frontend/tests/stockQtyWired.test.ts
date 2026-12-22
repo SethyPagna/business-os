@@ -31,7 +31,7 @@ for (const { file, uses } of wired) {
 
 // The list renders the figure only through the pill (desktop cell and phone card), never bare.
 const list = read('components/inventory/InventoryProductsSurface.tsx')
-assert.equal((list.match(/\{stockQty\(product\)\}/g) || []).length, 2, 'desktop cell and phone card both use the pill')
+assert.equal((list.match(/\bstockQty\(product\)/g) || []).length, 2, 'desktop cell and phone card both use the pill')
 assert.ok(!/>\{quantity\(product\)\}</.test(list), 'no bare quantity(product) is printed any more')
 // No folded rows (owner, 16 Nov 2026): the pill takes the row's own figure and product, never a family of members.
 assert.ok(!list.includes('members=') && !list.includes('stockGroupLevel'), 'the list passes no family members to the pill')

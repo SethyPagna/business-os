@@ -1,4 +1,4 @@
-import { executeStockTransaction, executeRawStockTransaction, StockTransactionUnavailableError, StockTransactionOutcomeUnknownError } from './stockTransaction'
+import { countRawRows, executeStockTransaction, executeRawStockTransaction, StockTransactionUnavailableError, StockTransactionOutcomeUnknownError } from './stockTransaction'
 import { assertProductStatusInput, assertProductsActive, productStockGuardError, productStockGuardStatement } from './productStockGuard'
 // Shared product row-write helpers -- extracted from routes/products.ts
 // (part 152) so lib/reviewApply.ts's Products appliers can replay an
@@ -45,6 +45,12 @@ export class ProductMoneyWriteError extends Error {
 // D1 parses with expression depth 100 and a chained AND costs about three levels
 // per term, so a whole product row's equality guard is joined as a balanced tree.
 // Kept local: this lib is loaded on its own by pure-source tests.
+async function runCounted(statement: D1PreparedStatement): Promise<D1Result> {
+  const result = await statement.run()
+  countRawRows(result)
+  return result
+}
+
 function joinBalanced(terms: readonly string[]): string {
   if (terms.length === 1) return terms[0]
   const middle = Math.ceil(terms.length / 2)
@@ -360,7 +366,7 @@ export async function insertRow(env: Env, table: string, body: Record<string, un
     .bind(...keys.map((key) => payload[key]))
   const result = ['products', 'product_batches', 'branch_stock', 'branch_batch_stock', 'damaged_stock_lots'].includes(table)
     ? (await executeRawStockTransaction(env.DB, [statement]))[0]
-    : await statement.run()
+    : await runCounted(statement)
   return result.meta?.last_row_id
 }
 
@@ -518,7 +524,7 @@ export async function updateRow(env: Env, table: string, id: string | number, bo
   const statement = env.DB.prepare(updateSql).bind(...updateParams)
   const writesAcquisitionCost = table === 'products' && keys.some(key => ['cost_price_usd', 'cost_price_khr', 'purchase_price_usd', 'purchase_price_khr'].includes(key))
   const dispatch = (statements: D1PreparedStatement[]) => writesAcquisitionCost
-    ? executeRawStockTransaction(env.DB, statements) : env.DB.batch(statements)
+    ? executeRawStockTransaction(env.DB, statements) : (async () => { const batchResults = await env.DB.batch(statements); countRawRows(batchResults); return batchResults })()
   // This option is server-owned, never body metadata. Preserve the existing
   // full money preimage guard before recording an override or its baseline.
   if (costOverrideActor && (!moneyPlan || table !== 'products')) invalidMoneyPlan()
@@ -614,7 +620,7 @@ export async function updateRow(env: Env, table: string, id: string | number, bo
       throw error
     }
   } else result = nativeStockGuard ? (await dispatch([nativeStockGuard, statement]))[1]
-    : writesAcquisitionCost ? (await dispatch([statement]))[0] : await statement.run()
+    : writesAcquisitionCost ? (await dispatch([statement]))[0] : await runCounted(statement)
   if (moneyPlan && !result.meta?.changes) throw new ProductMoneyWriteError('product_money_state_conflict', 'The product changed after the price plan was prepared. Submit a new edit.')
   return result.meta?.changes || 0
 }

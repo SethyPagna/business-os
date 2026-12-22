@@ -19,7 +19,7 @@
 // A missing table means "maintenance cannot be on", which is true there.
 
 import type { Env } from '../index'
-import { executeRawStockTransaction, executeRawRestoreStockTransaction, type RestoreStockAuthority } from './stockTransaction'
+import { countRawRows, executeRawStockTransaction, executeRawRestoreStockTransaction, type RestoreStockAuthority } from './stockTransaction'
 
 export const MAINTENANCE_FLAG_KEY = 'maintenance'
 
@@ -219,6 +219,7 @@ export async function endMaintenance(env: Env, token: string | null, options: { 
     hook?.rawD1Start?.(1)
     const result = await env.DB.prepare('DELETE FROM system_flags WHERE key = ? AND value = ?')
       .bind(MAINTENANCE_FLAG_KEY, row.value).run()
+    countRawRows(result)
     return Number(result.meta.changes ?? 0) > 0
   } catch {
     return false

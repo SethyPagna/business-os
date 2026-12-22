@@ -230,7 +230,6 @@ for (const boundary of ['clean', 'already-dirty', 'claim', 'cache']) test(`actua
   }
 })
 
-const banner = app.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'AppUpdateBanner')!
 const sidebar = ts.createSourceFile('Sidebar.tsx', fs.readFileSync(new URL('../src/components/navigation/Sidebar.tsx', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
 let manualUpdate = ''
 function findManual(node: ts.Node) {
@@ -243,8 +242,8 @@ const mounted = (await build({ stdin: { contents: `
 import React, {useState} from 'react'; import {createRoot} from 'react-dom/client'; import {createPortal} from 'react-dom';
 import {restartIntoLatestApp, setAppUpdateUnsavedWorkNotice} from './src/utils/appUpdate.ts';
 import {registerDirtyWork} from './src/utils/dirtyWork.ts';
-const t = key => globalThis.dictionary[key]; const useApp = () => ({t});
-${banner.getText(app)}
+import AppUpdateBanner from './src/components/shared/AppUpdateBanner.tsx';
+const t = key => globalThis.dictionary[key];
 const ${manualUpdate};
 globalThis.runManualUpdate = runAppUpdate;
 globalThis.dirty = false; globalThis.reloads = 0;
@@ -252,6 +251,8 @@ registerDirtyWork({key:'mounted-draft',pageId:'products',label:'draft',isDirty:(
 setAppUpdateUnsavedWorkNotice(message => {document.querySelector('#notice').textContent=message});
 createRoot(document.querySelector('#root')).render(<AppUpdateBanner update={{version:'new'}} onDismiss={()=>{}}/>);
 `, resolveDir: frontend, loader: 'tsx' }, bundle: true, write: false, platform: 'browser', format: 'iife', plugins: [{ name: 'browser-optional-api-adapter', setup(build) {
+  build.onResolve({ filter: /[\\/]AppContext\.tsx$/ }, () => ({ path: 'app-context-stub', namespace: 'stub' }))
+  build.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const useApp = () => ({ t: (key) => globalThis.dictionary[key] || key })', loader: 'js' }))
   build.onLoad({ filter: /[\\/]utils[\\/]appUpdate\.ts$/ }, args => ({ contents: `const window = globalThis.fixtureWindow; const navigator = globalThis.fixtureNavigator;\n${fs.readFileSync(args.path, 'utf8')}`, loader: 'ts' }))
 } }] })).outputFiles![0].text
 

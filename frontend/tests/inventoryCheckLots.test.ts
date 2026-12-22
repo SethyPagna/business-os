@@ -173,12 +173,15 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.deepEqual(lots(s).map(node => node.getAttribute('data-popover-lot')), ['7', '9'], 'the popover lists them, a count box on each')
   }],
   ['after a reload each batch still shows what the latest count typed on it (counted per date comes back from the overlay); a viewer who may not read counts sees none', async () => {
-    const withLines = { ...rowProduct, check_status: 'issue', check_lines: [{ batch_id: 7, scope: 'lot', counted: 4, seen: 5 }, { batch_id: 9, scope: 'lot', counted: 3, seen: 3 }] } as InventoryCheckProduct
+    const withLines = { ...rowProduct, check_status: 'issue', check_approval: 'waiting', check_lines: [{ batch_id: 7, scope: 'lot', counted: 4, seen: 5 }, { batch_id: 9, scope: 'lot', counted: 3, seen: 3 }] } as InventoryCheckProduct
     const s = await mount({ products: [withLines] })
     await openPopover(s)
     const recorded = s.findAll(node => node.getAttribute('data-popover-lot-recorded') !== null).map(node => node.textContent.replace(/\s+/g, ' ').trim())
     assert.equal(recorded.length, 2, 'both batches show their counted figure')
     assert.deepEqual(recorded.map(text => text.split(' ').pop()), ['4', '3'])
+    const checked = await mount({ products: [{ ...withLines, check_approval: 'approved' } as InventoryCheckProduct] })
+    await openPopover(checked)
+    assert.equal(checked.findAll(node => node.getAttribute('data-popover-lot-recorded') !== null).length, 0, 'once the count is checked the per-date hints are gone: only a waiting count shows them')
     const blind = await mount({ products: [withLines], canViewCounts: false })
     await openPopover(blind)
     assert.equal(lots(blind).length, 2)

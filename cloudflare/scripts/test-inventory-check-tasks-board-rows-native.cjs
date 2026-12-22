@@ -88,7 +88,7 @@ async function main() {
       if (deactivated) await stock('UPDATE products SET is_active=0 WHERE id>290')
       return out
     }
-    const args = (x) => ({ org: x.org, branchId: x.b, closedShown: 5 })
+    const args = (x) => ({ org: x.org, branchId: x.b, closedShown: 5, closedOffset: 0, closedEnd: 5 })
     const decode = (f) => tasks.decodeTaskFigures(f)
 
     // ---- the closed part alone (P2.1) ------------------------------------------------------------------------------------------------------------------------

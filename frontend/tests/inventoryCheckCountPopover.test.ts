@@ -11,13 +11,15 @@ import type { InventoryCheckLotRow, InventoryCheckLotsAnswer, InventoryCheckProd
 const kinds = (input: Parameters<typeof rowStatusKind>[0]) => rowStatusKind(input)
 assert.equal(kinds({ recorded: 'not_checked' }), 'not_checked')
 assert.equal(kinds({ recorded: 'in_check' }), 'in_check')
-assert.equal(kinds({ recorded: 'ok' }), 'ok')
-assert.equal(kinds({ recorded: 'issue' }), 'issue')
+assert.equal(kinds({ recorded: 'ok' }), 'checked', 'no Checked OK on the list: a recorded count is checked')
+assert.equal(kinds({ recorded: 'issue' }), 'checked', 'no Differs on the list either')
+assert.equal(kinds({ recorded: 'issue', approval: 'waiting' }), 'waiting', 'a count whose approval waits is a waiting row')
+assert.equal(kinds({ recorded: 'ok', approval: 'approved' }), 'checked')
 assert.equal(kinds({ recorded: 'issue', pending: true }), 'pending', 'a count waiting for an approver wears the pending icon')
 assert.equal(kinds({ recorded: undefined }), null, 'no recorded status (a heading, no branch): no icon at all')
 assert.equal(kinds({ recorded: 'garbage' }), null)
-assert.equal(kinds({ recorded: 'ok', draft: undefined }), 'ok', 'no draft: nothing is ticked, the recorded status shows')
-assert.equal(kinds({ recorded: 'ok', draft: { selected: false, count: '5' }, stock: 5 }), 'ok', 'an unpicked draft is not an answer')
+assert.equal(kinds({ recorded: 'ok', draft: undefined }), 'checked', 'no draft: nothing is ticked, the recorded moment shows')
+assert.equal(kinds({ recorded: 'ok', draft: { selected: false, count: '5' }, stock: 5 }), 'checked', 'an unpicked draft is not an answer')
 assert.equal(kinds({ recorded: 'not_checked', draft: { selected: true, count: '5' }, stock: 5 }), 'draft_ok', 'typed = stock: matches')
 assert.equal(kinds({ recorded: 'not_checked', draft: { selected: true, count: '4' }, stock: 5 }), 'draft_issue', 'typed ≠ stock: differs')
 assert.equal(kinds({ recorded: 'not_checked', draft: { selected: true, count: '' }, stock: 5 }), 'draft_empty', '"does not match" answered, count still to enter')
@@ -26,8 +28,8 @@ assert.equal(kinds({ recorded: 'issue', pending: true, draft: { selected: true, 
 assert.equal(kinds({ recorded: 'ok', draft: { selected: true, count: '', lots: { 7: { count: '3', seen: 3 }, 8: { count: '2', seen: 4 } } }, stock: 7 }), 'draft_issue', 'per batch: measured on the batches typed (3+2 against 3+4), not the branch total')
 assert.equal(kinds({ recorded: 'ok', draft: { selected: true, count: '', lots: { 7: { count: '3', seen: 3 } } }, stock: 7 }), 'draft_ok', 'counting one of two batches, correctly, is not a shortage')
 assert.equal(kinds({ recorded: 'ok', draft: { selected: true, count: '', lots: { 7: { count: 'x', seen: 3 } } }, stock: 3 }), 'draft_empty', 'an invalid figure is still to be entered')
-assert.deepEqual(Object.keys(ROW_STATUS_WORDS).sort(), ['draft_counted', 'draft_empty', 'draft_issue', 'draft_ok', 'in_check', 'issue', 'not_checked', 'ok', 'pending'], 'every kind has words')
-assert.ok(isDraftKind('draft_ok') && !isDraftKind('ok') && !isDraftKind('pending'))
+assert.deepEqual(Object.keys(ROW_STATUS_WORDS).sort(), ['draft_counted', 'draft_empty', 'draft_issue', 'draft_ok', 'in_check', 'not_checked', 'pending', 'waiting'], 'every kind with words has them; a checked row has none')
+assert.ok(isDraftKind('draft_ok') && !isDraftKind('checked') && !isDraftKind('pending'))
 // Both language packs name every kind and every popover word (no English in km.json).
 const pack = (name: string) => JSON.parse(readFileSync(new URL(`../src/lang/${name}.json`, import.meta.url), 'utf8')) as Record<string, string>
 const en = pack('en'), km = pack('km')
@@ -88,7 +90,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.equal(popoverOpen(s), false)
     assert.equal(s.findAll(node => node.getAttribute('data-selected') !== null).length, 0, 'nothing is ticked by default')
     assert.equal(statusButton(s, 701).getAttribute('data-check-status-kind'), 'not_checked', 'the grey dotted circle')
-    assert.equal(statusButton(s, 702).getAttribute('data-check-status-kind'), 'ok', 'the green check')
+    assert.equal(statusButton(s, 702).getAttribute('data-check-status-kind'), 'checked', 'a checked row wears the same grey dotted circle: no green check')
   }],
   ['opening the status icon reads that one product’s batches in ONE request, and shows them from the first paint: received date, identity, stock now, a count box each', async () => {
     loads.length = 0
@@ -254,14 +256,14 @@ const cases: Array<[string, () => Promise<void>]> = [
   }],
   // ---- F (review F6): the header says the status in words (a tooltip does not show on touch); the row itself stays icon-only. ----
   ['the popover header prints the status word; the row shows no status text', async () => {
-    const s = await mount({ products: [{ id: 901, name: 'Zed', quantity: 5, check_status: 'issue' }, { id: 902, name: 'Yam', quantity: 5, check_status: 'ok' }], lotCounts: false })
-    assert.ok(!/Differs|Checked OK/.test(statusButton(s, 901).textContent), 'the status button holds only its icon')
+    const s = await mount({ products: [{ id: 901, name: 'Zed', quantity: 5, check_status: 'issue', check_approval: 'waiting' }, { id: 902, name: 'Yam', quantity: 5, check_status: 'ok', check_approval: 'approved' }], lotCounts: false })
+    assert.ok(!/Differs|Checked OK|Waiting/.test(statusButton(s, 901).textContent), 'the status button holds only its icon')
     await open(s, 901)
-    assert.equal(flat(inPopover(s, 'data-popover-status-word')[0]), 'Differs', 'the word of the recorded status')
+    assert.equal(flat(inPopover(s, 'data-popover-status-word')[0]), 'Waiting for approval', 'a waiting count says so in the header')
     await s.click(action(s, 'close'))
-    await s.render({ ...base, products: [{ id: 902, name: 'Yam', quantity: 5, check_status: 'ok' }], lotCounts: false })
+    await s.render({ ...base, products: [{ id: 902, name: 'Yam', quantity: 5, check_status: 'ok', check_approval: 'approved' }], lotCounts: false })
     await open(s, 902)
-    assert.equal(flat(inPopover(s, 'data-popover-status-word')[0]), 'Checked OK')
+    assert.equal(inPopover(s, 'data-popover-status-word').length, 0, 'a checked or not counted row: the product name only, no status word')
   }],
   // ---- E (review F7): a blind count has its own icon; a waiting count keeps its recorded status readable in the header. ----
   ['a count typed by a viewer who sees no stock wears its own icon, not the green check of matches stock; a pending row names the status recorded before it', async () => {
@@ -272,7 +274,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     await blind.unmount(); live.pop()
     const s = await mount({ products: [{ id: 952, name: 'P', quantity: 5, check_status: 'issue', check_pending: true }], lotCounts: false })
     await open(s, 952)
-    assert.equal(flat(inPopover(s, 'data-popover-status-word')[0]), 'Waiting for approval · Differs', 'the pending word with the recorded status behind it')
+    assert.equal(flat(inPopover(s, 'data-popover-status-word')[0]), 'Waiting for approval', 'the pending word alone: the recorded Differs is no longer a word')
   }],
   // ---- H (round 2b): the per-batch entries are their own chunk, requested only when ic_lot_counts is on (a till without it never downloads them). ----
   ['the per-batch entries load lazily and only when lot counts are on', async () => {
@@ -303,8 +305,8 @@ const cases: Array<[string, () => Promise<void>]> = [
     const s = await mount({ products: items, lotCounts: false, drafts: { 806: draft('5'), 807: draft('3'), 808: draft('') } })
     const glyph = (id: number) => { const button = statusButton(s, id); const svg = button.querySelectorAll('svg')[0]; return { kind: button.getAttribute('data-check-status-kind'), svg: ' ' + (svg?.getAttribute('class') ?? '') + ' ', ring: (button.getAttribute('class') ?? '').includes('ring-2 ring-blue-300') } }
     const expected: Array<[number, string, string, string, boolean]> = [
-      [801, 'not_checked', 'lucide-circle-dashed', 'text-gray-400', false], [802, 'in_check', 'lucide-clock', 'text-sky-600', false], [803, 'ok', 'lucide-check', 'text-emerald-600', false],
-      [804, 'issue', 'lucide-x', 'text-red-600', false], [805, 'pending', 'lucide-hourglass', 'text-amber-600', false],
+      [801, 'not_checked', 'lucide-circle-dashed', 'text-gray-400', false], [802, 'in_check', 'lucide-clock', 'text-sky-600', false], [803, 'checked', 'lucide-circle-dashed', 'text-gray-400', false],
+      [804, 'checked', 'lucide-circle-dashed', 'text-gray-400', false], [805, 'pending', 'lucide-hourglass', 'text-amber-600', false],
       [806, 'draft_ok', 'lucide-check', 'text-emerald-600', true], [807, 'draft_issue', 'lucide-x', 'text-red-600', true], [808, 'draft_empty', 'lucide-x', 'text-red-600', true],
     ]
     for (const [id, kind, icon, tone, ring] of expected) {

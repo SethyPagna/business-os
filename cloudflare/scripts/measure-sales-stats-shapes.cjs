@@ -79,7 +79,7 @@ async function run(switches) {
       'strip continuous 30d': `/api/sales/stats-strip?${w(29, 0)}&createdFrom=${enc(from(29))}&createdTo=${enc(from(-1))}`,
       'strip continuous 120d': `/api/sales/stats-strip?${w(119, 0)}&createdFrom=${enc(from(119))}&createdTo=${enc(from(-1))}`,
       'strip continuous 1d': `/api/sales/stats-strip?${w(0, 0)}&createdFrom=${enc(from(0))}&createdTo=${enc(from(-1))}`,
-      'daily-report': `/api/sales/daily-report?date=${day(ctx, 0)}`,
+      'daily-report': `/api/sales/daily-report?${w(364, 0)}`,
       'dashboard today': `/api/dashboard/startup?${w(0, 0)}&granularity=day`,
       'reports overview 30d': `/api/reports/overview?${w(29, 0)}`,
     }

@@ -72,7 +72,7 @@ async function main() {
     const args = { src: 'write-session', task: null, organization: 1, branchId: 1, actorId: 5, actorName: 'u5', key: 'request-key-0001', hash: 'h', now: '2026-11-20T00:00:00.000Z' }
     const autoParams = tasks.autoCloseParams(args)
     const planOf = async (sql) => plan(`${sql}`, autoParams)
-    const [closeEvents, pickupEvents, closeTasks, closePickups] = await Promise.all(auto.statements.map((statement) => planOf(statement.sql)))
+    const [closeEvents, closeTasks] = await Promise.all(auto.statements.map((statement) => planOf(statement.sql)))
     // The candidates are the OPEN tasks of the organization at the branch: a seek of the partial index of migration 0319 (it holds only open sessions), then, for each, one primary-key seek of its item per product the write
     // made final. No closed task, no old session, no never-counted item of a product is ever read, however long the history.
     const OPEN = 'inventory_check_sessions_open_task'
@@ -83,10 +83,9 @@ async function main() {
     assert.doesNotMatch(closeEvents, /inventory_check_sessions_kind_task/, `the history index is not used: ${closeEvents}`)
     assert.doesNotMatch(closeEvents, /inventory_check_items_product_latest \(product_id=\? AND branch_id=\? AND updated_at=\?\)|updated_at IS NULL|updated_at=\?\)/, `the never-counted seek of the old design is gone: ${closeEvents}`)
     assert.doesNotMatch(closeEvents, /SCAN t\b/, `no scan of the sessions: ${closeEvents}`)
-    for (const [name, text] of [['task update', closeTasks], ['pickup events', pickupEvents], ['pickup update', closePickups]]) {
+    for (const [name, text] of [['task update', closeTasks]]) {
       assert.match(text, /sqlite_autoindex_inventory_check_events_1 \(actor_id=\? AND request_id>\? AND request_id<\?\)/, `${name} finds the events by this request's key range, not by a scan: ${text}`)
     }
-    assert.match(pickupEvents, /inventory_check_sessions_kind_task \(organization_id=\? AND <expr>=\? AND <expr>=\?\)/, `the pickups of a closed task by the 0318 index: ${pickupEvents}`)
     console.log('PLAN candidates:', closeEvents)
     // the cap guard and the board's open read, on the same index
     const capSql = `SELECT (${tasks.OPEN_TASK_COUNT_SQL}) AS n`
@@ -181,10 +180,10 @@ async function main() {
 
     // ---- the board's CLOSED list: rows read at 10, 100 and 1,000 closed tasks at one branch, with the history of the other branches and the old sessions already in the table ----------------------------
     // THE MUTANT is the closed list as it was before the task index (it seeks the 0318 index by organization and kind, so it reads every task the organization ever made, on every branch).
-    const closedSql = /closed_t AS \(([\s\S]*?LIMIT @closedShown)\)/.exec(listSql)[1]
+    const closedSql = /closed_t AS \(([\s\S]*?LIMIT @closedShown OFFSET @closedOffset)\)/.exec(listSql)[1]
     const oldClosedSql = closedSql.replace('INDEXED BY inventory_check_sessions_task_board', 'INDEXED BY inventory_check_sessions_kind_task'), oldListSql = listSql.replace('INDEXED BY inventory_check_sessions_task_board', 'INDEXED BY inventory_check_sessions_kind_task')
     assert.ok(oldClosedSql !== closedSql && oldListSql !== listSql, 'the mutant anchor: the closed list names the task index')
-    const boardArgs = { org: 1, branchId: 7, shown: 30, closedShown: 5 }, closedArgs = { org: 1, branchId: 7, closedShown: 5 }, TASK = '{"membership":"task"}'
+    const boardArgs = { org: 1, branchId: 7, shown: 30, closedShown: 5, closedOffset: 0, closedEnd: 5 }, closedArgs = { org: 1, branchId: 7, closedShown: 5, closedOffset: 0 }, TASK = '{"membership":"task"}'
     const twice = async (sql, params) => { await exec(sql, params); return Number((await exec(sql, params)).meta.rows_read) }
     await exec("INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,revision,scope_json,started_at,updated_at) WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<3) SELECT 'b7-open-'||i,1,7,1,'','open',0,@scope,@at,@at FROM n", { scope: TASK, at })
     await exec("INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json) WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<3) SELECT 'b7-open-'||i,i,7,'{}',NULL,'{}' FROM n")
@@ -226,7 +225,7 @@ async function main() {
     assert.equal((await exec('SELECT COUNT(*) AS n FROM inventory_check_events')).results[0].n, 0, 'the worst case closes nothing: the last product of every task is not counted')
     const worstAll = await measureAll()
     const quiet = await read(auto.statements[0], { ...autoParams, src: 'no-such-session' })
-    const closedRead = Number((await exec(auto.statements[2].sql, autoParams)).meta.rows_read)
+    const closedRead = Number((await exec(auto.statements[1].sql, autoParams)).meta.rows_read)
     console.log(`     worst case: 30 open tasks x 300 products, a write of 40 products, ${200 + 400 + 400 + 200 + 2} history sessions: statement 1 ${worstEvents} rows, the four statements ${worstAll}; a write that counted nothing ${quiet}; the task update with no events ${closedRead}`)
     const openTasks = 30, products = 300, written = 40
     // the cap x (the products of a task x about 3.3 rows: an item, its 0285 entry, the session of the count + one primary-key seek of the item per written product x 2)

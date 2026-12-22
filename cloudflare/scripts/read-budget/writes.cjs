@@ -117,10 +117,31 @@ function returnOf(n, offset, saleLines = 10) {
 // A counter submits two counts of 0 (an approved device, as every non-administrator needs: nobody approves their own count) and the administrator approves the
 // session once. `counting` false = the pass's call_counting switch is taken away for this request (the Free plan before it is turned on); true = as the pass has it.
 // `lots`: the count is typed per received date (ic_lot_counts, INV S6): each line is one received date, which the approval Sets from what the count found (the writer computes the target).
-function approvalStep({ id, label, offset, counting, lots: dated = false }) {
+function approvalStep({ id, label, offset, counting, lots: dated = false, fixStock = true }) {
   return { id, label, method: 'POST', url: '/api/inventory-checks/sessions/:id/approval',
-    prepare: async (world) => {
-      await world.addSwitches(dated ? ['ic_simple', 'ic_fix_stock', 'ic_lot_counts'] : ['ic_simple', 'ic_fix_stock'], counting ? {} : { without: ['call_counting'] })
+    prepare: (world) => waitingCount(world, { offset, counting, dated, fixStock }),
+    run: async (world, send, prepared) => {
+      try { return await send('POST', '/api/inventory-checks/sessions/' + prepared.id + '/approval', { decision: 'approve', requestId: prepared.request }) }
+      finally { await world.restoreSwitches() }
+    } }
+}
+
+// The approval of a submitted count that no open task owns (owner, 10 Dec 2026): the same waiting count, approved through POST /sessions/:id/approve.
+function approveCountStep({ id, label, offset }) {
+  const base = approvalStep({ id, label, offset, counting: true, fixStock: false })
+  return { ...base, url: '/api/inventory-checks/sessions/:id/approve',
+    run: async (world, send, prepared) => {
+      // The page sends the revision its dialog opened with (expectedRevision): the batch then carries one more guard.
+      const [{ revision }] = await world.all('SELECT revision FROM inventory_check_sessions WHERE id = ?', prepared.id)
+      try { return await send('POST', '/api/inventory-checks/sessions/' + prepared.id + '/approve', { requestId: prepared.request, expectedRevision: revision }) }
+      finally { await world.restoreSwitches() }
+    } }
+}
+
+// A counter submits a count of two lines; it waits for approval. Used as the fixture of the approval shapes and of the GET shapes that read a waiting count (restoreSwitches is the caller's).
+async function waitingCount(world, { offset, counting, dated = false, fixStock = true }) {
+      const names = ['ic_simple', ...(fixStock ? ['ic_fix_stock'] : []), ...(dated ? ['ic_lot_counts'] : [])]
+      await world.addSwitches(names, counting ? {} : { without: ['call_counting'] })
       // The switches are memoized per isolate for 15 s: the counter's submission below must meet the row just written.
       await world.restart()
       const rows = await lots(world, 2, offset)
@@ -136,11 +157,6 @@ function approvalStep({ id, label, offset, counting, lots: dated = false }) {
       const made = await world.send('POST', '/api/inventory-checks/submissions', { branchId: 1, requestId: key('approval-submit'), lines }, { cookie: login.setCookie.split(';')[0] })
       if (made.status !== 201) throw new Error('approval fixture: submission answered ' + made.status)
       return { id: made.json.item.id, request: key('approval') }
-    },
-    run: async (world, send, prepared) => {
-      try { return await send('POST', '/api/inventory-checks/sessions/' + prepared.id + '/approval', { decision: 'approve', requestId: prepared.request }) }
-      finally { await world.restoreSwitches() }
-    } }
 }
 
 // One decision on one line of a waiting count (migration 0316): the approver rejects one of the count's two lines. It moves no stock: ONE guarded batch writes the decision, the session's time and one audit
@@ -344,6 +360,7 @@ function writeShapes() {
     // an approval applies ONE stock line (a lowering Set), records it and answers. The second is the same request under the write pass's own config, call_counting
     // ON (P1.1): the commit's cap becomes stockInLinesPerRequestByCalls (2 on Free), so one request applies both lines and finishes the approval.
     approvalStep({ id: 'w-inventory-check-approval-step', label: 'POST /api/inventory-checks/sessions/:id/approval 2 lines (ic_fix_stock, first line)', offset: 1100, counting: false }),
+    approveCountStep({ id: 'w-inventory-check-count-approve', label: 'POST /api/inventory-checks/sessions/:id/approve a waiting count of 2 lines (ic_fix_stock)', offset: 1300 }),
     approvalLine({ id: 'w-inventory-check-approval-line', label: 'POST /api/inventory-checks/sessions/:id/approval/lines reject one of 2 lines (ic_fix_stock)', offset: 1250 }),
     approvalStep({ id: 'w-inventory-check-approval-step-counted', label: 'POST /api/inventory-checks/sessions/:id/approval 2 lines (ic_fix_stock, call_counting ON, both lines)', offset: 1150, counting: true }),
     // INV S6: the same two-line step with the count typed per received date (ic_lot_counts): each line is one received date Set from what the count found, no stock ledger read.
@@ -420,6 +437,8 @@ function shiftClose() {
     },
     // The admin is exempt from shifts by default; the fixture turns that off for the request and puts the settings back so no later shape sees a shift rule.
     run: async (world, send, shift) => {
+      // Each request's pinned clock advances from the pin by the time that request has taken, so the open stamped the pin plus its own latency (97 ms seen): the close starts a minute later, never before it.
+      world.clockMs += 60000
       try { return await send('POST', `/api/shifts/${shift.id}/close`, { client_request_id: key('shift-close'), expected_revision: shift.revision, closing_counted_usd: 100, closing_counted_khr: 41000 }) }
       finally { world.clockMs = null; await world.db.prepare("DELETE FROM settings WHERE key IN ('telegram_chat_id','telegram_automation_enabled','shift_admin_exempt')").run() }
     } }
@@ -438,4 +457,4 @@ async function measureWrite(world, shape, { fingerprints = false } = {}) {
 // Request ids come from one counter, so two worlds that run the same shapes in the same order send the same ids.
 const resetSequence = () => { sequence = 0 }
 
-module.exports = { shiftCloseInstant, writeShapes, measureWrite, rowCounts, lots, resetSequence, returnOf }
+module.exports = { shiftCloseInstant, writeShapes, measureWrite, rowCounts, lots, resetSequence, returnOf, waitingCount }

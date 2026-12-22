@@ -25,6 +25,7 @@ import { runQueuedDriveRestoreStage, runQueuedDriveSync, type DriveSyncQueueMess
 import { normalizeStoredImage } from './lib/imageAudit'
 import { registerInlineImportRunner, type ImportQueueMessage } from './lib/queueDispatch'
 import { purgeImportIncomingFiles } from './lib/importIncomingFiles'
+import { planHasFeature } from './lib/productPlan'
 
 type ImportJobMessage = ImportQueueMessage
 type MediaJobMessage = { assetKey: string; kind: 'optimize-video' | 'optimize-image' }
@@ -237,6 +238,11 @@ export async function handleMediaQueue(batch: MessageBatch<MediaJobMessage>, env
 // as handleImportQueue/handleMediaQueue above.
 export async function handleBackupQueue(batch: MessageBatch<BackupQueueMessage | DriveSyncQueueMessage>, env: Env): Promise<void> {
   for (const message of batch.messages) {
+    if ((message.body.kind === 'drive-sync' || message.body.kind === 'drive-restore-stage') && !planHasFeature(env, 'gdrive')) {
+      console.log(`[backup-queue] ${message.body.kind} acknowledged without work: Google Drive is not part of this plan`)
+      message.ack()
+      continue
+    }
     try {
       if (message.body.kind === 'drive-sync') {
         await runQueuedDriveSync(env, message.body.jobId)

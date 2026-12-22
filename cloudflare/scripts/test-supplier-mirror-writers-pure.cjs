@@ -68,22 +68,23 @@ const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'supplier-mirror-'))
 try {
   execSync(
     `npx tsc "${path.join(cloudflareRoot, 'src', 'lib', 'stockRevert.ts')}" "${path.join(cloudflareRoot, 'src', 'lib', 'stockActionCommit.ts')}" ` +
-      `--outDir "${tmpDir}" --rootDir "${path.join(cloudflareRoot, 'src', 'lib')}" ` +
+      `--outDir "${tmpDir}" --rootDir "${path.join(cloudflareRoot, 'src')}" ` +
       `--module commonjs --target es2022 --moduleResolution node --esModuleInterop --skipLibCheck --noEmitOnError false${ignoreConfigFlag}`,
     { cwd: cloudflareRoot, stdio: 'pipe' },
   )
 } catch (err) {
   // Cloudflare-only TYPES make the standalone compile exit non-zero; the
   // emitted JS is still correct (see test-stock-revert-pure.cjs).
-  if (!fs.existsSync(path.join(tmpDir, 'stockRevert.js')) || !fs.existsSync(path.join(tmpDir, 'stockActionCommit.js'))) {
+  if (!fs.existsSync(path.join(tmpDir, 'lib', 'stockRevert.js')) || !fs.existsSync(path.join(tmpDir, 'lib', 'stockActionCommit.js'))) {
     console.error('tsc did not emit the writers:', String(err && err.stdout || err))
     throw err
   }
 }
-const stockRevert = require(path.join(tmpDir, 'stockRevert.js'))
-const productBatches = require(path.join(tmpDir, 'productBatches.js'))
-const stockActionCommit = require(path.join(tmpDir, 'stockActionCommit.js'))
-const { executeStockTransaction } = require(path.join(tmpDir, 'stockTransaction.js'))
+process.on('exit', () => fs.rmSync(tmpDir, { recursive: true, force: true }))
+const stockRevert = require(path.join(tmpDir, 'lib', 'stockRevert.js'))
+const productBatches = require(path.join(tmpDir, 'lib', 'productBatches.js'))
+const stockActionCommit = require(path.join(tmpDir, 'lib', 'stockActionCommit.js'))
+const { executeStockTransaction } = require(path.join(tmpDir, 'lib', 'stockTransaction.js'))
 ok(typeof stockRevert.applyMovementRevert === 'function' && typeof productBatches.receiveBatchStock === 'function'
   && typeof stockActionCommit.applyUnifiedStockAdd === 'function', 'real writers compiled')
 

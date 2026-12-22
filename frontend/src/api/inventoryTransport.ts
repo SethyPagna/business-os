@@ -74,6 +74,38 @@ export function searchInventoryProducts(params: QueryParams = {}): Promise<unkno
   return routeCachedInventoryQuery(cacheKey, appendQuery('/api/inventory/products/search', query), 'inventory:search')
 }
 
+export type InventoryProductSalesFigures = {
+  id: number
+  qty_sold: number
+  revenue_usd: number
+  revenue_khr: number
+  cogs_usd?: number
+  cogs_khr?: number
+  cogs_unknown_lines?: number
+  profit_usd?: number
+  store_discount_usd: number
+  store_discount_khr: number
+  membership_discount_usd: number
+  membership_discount_khr: number
+}
+
+/**
+ * One product's sales figures for the details window of a list read without them
+ * (GET /api/inventory/products/:id/sales-figures). The key carries the product and the branch and date
+ * window, because route()'s cache is keyed by the channel alone. No local fallback: a failure must reach
+ * the window as an error, never as zeros.
+ */
+export function getInventoryProductSalesFigures(productId: string | number, params: QueryParams = {}, signal?: AbortSignal): Promise<InventoryProductSalesFigures | null> {
+  const id = Math.trunc(Number(productId))
+  const query = buildQueryString(params)
+  return route<InventoryProductSalesFigures>(
+    `inventory:product-sales-figures:${id}:${query}`,
+    (routeSignal?: AbortSignal) => apiFetch('GET', appendQuery(`/api/inventory/products/${id}/sales-figures`, query), undefined, undefined, { signal: routeSignal ?? signal }),
+    undefined,
+    { raceLocalFallback: false, signal },
+  )
+}
+
 export function getInventoryBootstrap(params: QueryParams = {}): Promise<unknown> {
   const query = buildQueryString(params)
   const cacheKey = `inventory:bootstrap:v1:${query}`

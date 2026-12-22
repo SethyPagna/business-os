@@ -32,7 +32,7 @@ const check = async (name, run) => { await run(); passed++; console.log(`PASS ${
 function fixture() {
   const db = new DatabaseSync(':memory:')
   for (const sql of loadAll({ through: 242 })) db.exec(sql)
-  for (const file of ['0259_inventory_check_sessions.sql', '0285_inventory_check_items_latest.sql', '0318_inventory_check_task_index.sql', '0319_inventory_check_open_task_index.sql']) db.exec(fs.readFileSync(path.join(__dirname, '../migrations', file), 'utf8'))
+  for (const file of ['0259_inventory_check_sessions.sql', '0285_inventory_check_items_latest.sql', '0318_inventory_check_task_index.sql', '0319_inventory_check_open_task_index.sql', '0332_inventory_check_items_done_indexes.sql', '0335_count_task_number_and_approval.sql']) db.exec(fs.readFileSync(path.join(__dirname, '../migrations', file), 'utf8'))
   db.exec(`INSERT OR IGNORE INTO branches(id,name,is_active) VALUES(1,'Synthetic one',1),(2,'Synthetic two',1),(3,'Synthetic closed',0);
     INSERT INTO users(id,username,name,password,organization_id) VALUES(1,'admin-one','Admin One','unused',1),(2,'counter-two','Counter Two','unused',1),
       (3,'counter-three','Counter Three','unused',1),(5,'counter-five','Counter Five','unused',1),(9,'foreign-nine','Foreign Nine','unused',2)`)
@@ -64,11 +64,14 @@ const item = (db, sessionId, product, branch, state, count, reason, at, by) =>
     .run(sessionId, product, branch, state, count, reason, by ?? null, at ?? null)
 // Every check situation the status rule has to separate (organization 1, branch 1 unless said otherwise).
 function seedChecks(db) {
-  session(db, 's-open', 1, 1, 2, 'open'); session(db, 's-old', 1, 1, 3, 'closed'); session(db, 's-foreign', 2, 1, 9, 'open'); session(db, 's-branch2', 1, 2, 2, 'open')
+  session(db, 's-open', 1, 1, 2, 'open'); session(db, 's-old', 1, 1, 3, 'closed'); session(db, 's-foreign', 2, 1, 9, 'closed'); session(db, 's-branch2', 1, 2, 2, 'closed')
   session(db, 'a-session', 1, 1, 2, 'closed'); session(db, 'b-session', 1, 1, 2, 'closed')
   item(db, 's-old', 100, 1, 'issue', 41, 'Older shortage', '2026-10-10T01:00:00.000Z', 3)        // 100: an older issue ...
-  item(db, 's-open', 100, 1, 'done', 50, null, '2026-10-20T01:00:00.000Z', 2)                      // ... then a newer ok -> ok
-  item(db, 's-open', 101, 1, 'issue', 3, 'Counted three', '2026-10-20T02:00:00.000Z', 3)          // 101: issue
+  session(db, 's-ok', 1, 1, 2, 'closed')
+  item(db, 's-ok', 100, 1, 'done', 50, null, '2026-10-20T01:00:00.000Z', 2)                        // ... then a newer ok in a CLOSED session -> ok
+  item(db, 's-open', 100, 1, 'done', 50, null, '2026-10-20T01:00:00.000Z', 2)                      // (the same line inside the open session, for the session view)
+  item(db, 's-open', 101, 1, 'issue', 3, 'Counted three', '2026-10-20T02:00:00.000Z', 3)          // 101: issue, as seen inside the open session ...
+  item(db, 's-ok', 101, 1, 'issue', 3, 'Counted three', '2026-10-20T02:00:00.000Z', 3)            // ... and as the submitted (closed) count the list reads
   item(db, 's-open', 102, 1, 'unstarted', null, null, null, null)                                  // 102: unstarted in an OPEN session -> in_check
   item(db, 's-old', 103, 1, 'unstarted', null, null, null, null)                                   // 103: unstarted in a CLOSED session -> not_checked
   item(db, 's-foreign', 104, 1, 'issue', 9, 'Foreign issue', '2026-10-21T01:00:00.000Z', 9)       // 104: only another organization checked it -> not_checked
@@ -92,7 +95,9 @@ const simpleRead = async (db, query = {}, user = admin, check = {}, extra = {}) 
   const before = db.prepare('SELECT total_changes() AS n').get().n
   const result = await api.readInventoryCheckProductsSimple(proxy, user, query, { lowStock, check: { organizationId: 1, viewerId: user.id, canSeeStaffIdentity: staff(user), ...check }, ...extra })
   assert.equal(db.prepare('SELECT total_changes() AS n').get().n, before, 'the read performs no writes')
-  assert.equal(proxy.calls, 1, 'one snapshot batch')
+  // The page statement carries the summary on its rows; only a list with no row on the asked page (no match, or past the end) asks for the summary, and for the family count, again.
+  if (result.items.length) assert.equal(proxy.calls, 1, 'one snapshot batch')
+  else assert.ok(proxy.calls <= 3, 'an empty page reads the summary and the count in at most two more batches')
   return { result, proxy }
 }
 const oldRead = async (db, query = {}, user = admin) => api.readInventoryCheckProducts(adapter(db), user, query, { lowStock })
@@ -186,13 +191,27 @@ async function main() {
     assert.notEqual(branch1[104], 'issue', 'a rule ignoring the organization would say issue')
   })
 
+  await check('a newer done in an OPEN session (a draft) does not beat the older closed issue; the reader without the closed rule says ok', async () => {
+    const db = fixture(); seedChecks(db)
+    item(db, 's-old', 112, 1, 'issue', 4, 'Older shortage', '2026-10-10T01:00:00.000Z', 3)
+    item(db, 's-open', 112, 1, 'done', 5, null, '2026-10-20T03:00:00.000Z', 2)
+    assert.equal(statusById((await simpleRead(db, { branchId: '1', pageSize: '100' })).result)[112], 'issue', 'the draft decides nothing')
+    const source = fs.readFileSync(path.join(__dirname, '../src/lib/inventoryCheckProducts.ts'), 'utf8')
+    const loosened = source.replace("WHERE status='closed' AND organization_id IS @checkOrg", 'WHERE organization_id IS @checkOrg').replace("AND s.status='closed' AND ${setRecordVisibleSql('s')} AND ${checkScopeSql(branchScoped)}) WHERE rn=1", 'AND ${checkScopeSql(branchScoped)}) WHERE rn=1')
+    assert.notEqual(loosened, source, 'the mutation applied')
+    const code = buildSync({ stdin: { contents: loosened, resolveDir: path.join(__dirname, '../src/lib'), loader: 'ts', sourcefile: 'inventoryCheckProducts.ts' }, bundle: true, platform: 'node', format: 'cjs', write: false, target: 'es2022', external: ['cloudflare:*'] }).outputFiles[0].text
+    const loaded = { exports: {} }; new Function('require', 'module', 'exports', code)(require, loaded, loaded.exports)
+    const mutated = (await loaded.exports.readInventoryCheckProductsSimple(adapter(db), admin, { branchId: '1', pageSize: '100' }, { lowStock, check: { organizationId: 1, viewerId: admin.id, canSeeStaffIdentity: staff(admin) } }))
+    assert.equal(statusById(mutated)[112], 'ok', 'without the closed rule the draft would win')
+  })
+
   await check('row facts: note, count, who and when, with the count and name gates', async () => {
     const db = fixture(); seedChecks(db)
     const byId = async (user, check) => Object.fromEntries(rows((await simpleRead(db, { branchId: '1', pageSize: '100' }, user, check)).result).map(row => [row.id, row]))
     const asAdmin = await byId(admin)
     assert.equal(asAdmin[101].check_note, 'Counted three'); assert.equal(asAdmin[101].check_counted_quantity, 3)
     assert.equal(asAdmin[101].check_by, 'counter-three'); assert.equal(asAdmin[101].check_at, '2026-10-20T02:00:00.000Z')
-    assert.equal(asAdmin[101].check_session_id, 's-open'); assert.equal(asAdmin[101].check_branch_id, 1)
+    assert.equal(asAdmin[101].check_session_id, 's-ok'); assert.equal(asAdmin[101].check_branch_id, 1)
     assert.equal(asAdmin[100].check_note, null); assert.equal(asAdmin[100].check_counted_quantity, 50)
     assert.equal(asAdmin[201].check_status, 'not_checked'); assert.equal(asAdmin[201].check_by, undefined)
     // Without the stock field the count is shown only for a session the viewer created (s-open belongs to user 2, user 3 created s-old).
@@ -236,10 +255,11 @@ async function main() {
     const step = await simpleRead(db, { branchId: '1', pageSize: '10', page: '2', summary: '0' })
     assert.ok(first.result.summary && first.result.facets)
     assert.equal(Object.hasOwn(step.result, 'summary'), false); assert.equal(Object.hasOwn(step.result, 'facets'), false)
-    assert.equal(first.proxy.statements - step.proxy.statements, 1)
+    assert.equal(first.proxy.statements, step.proxy.statements, 'the summary rides on the page statement (f29b4)')
+    assert.ok(first.proxy.sql.some(sql => sql.includes('__summary AS')) && !step.proxy.sql.some(sql => sql.includes('__summary')), 'only the first page carries the summary')
     assert.equal(step.result.total, first.result.total); assert.equal(step.result.totalPages, first.result.totalPages); assert.equal(step.result.page, 2)
     assert.ok(first.result.totalPages >= 3 && step.result.items.length > 0)
-    const summaryStatements = step.proxy.sql.filter(sql => sql.includes('open_check') && sql.includes('obs AS'))
+    const summaryStatements = step.proxy.sql.filter(sql => sql.includes('__st AS') || sql.includes('__agg AS'))
     assert.equal(summaryStatements.length, 0, 'no check-count statement on a page step')
     assert.ok(step.result.items.every(row => row.id === 110 || row.check_status), 'rows still carry their status on a page step')
   })
