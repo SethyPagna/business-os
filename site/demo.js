@@ -319,7 +319,7 @@
     core.histPush(state.customers.hist, { kind: 'add', cid: c.id, name })
     return c
   }
-  const stampNow = () => { const p = core.phnomPenh(Date.now()); return core.fmtDate(core.ymdOf(p)) + ' ' + core.pad(p.getUTCHours()) + ':' + core.pad(p.getUTCMinutes()) }
+  const stampNow = () => { const p = core.phnomPenh(Date.now()); return core.fmtDate(core.shopDay(Date.now()).today) + ' ' + core.pad(p.getUTCHours()) + ':' + core.pad(p.getUTCMinutes()) }
   const custSnap = (c) => ({ name: c.name, phone: c.phone, email: c.email || '', gender: c.gender || '' })
   const logEdit = (c, before) => {
     const after = custSnap(c)
@@ -942,8 +942,10 @@
       inner.setAttribute('inert', '')
       inner.setAttribute('aria-hidden', 'true')
       const fitPicture = () => {
+        const on = box.querySelector('.pic-inner')
+        if (!on) return
         const s = Math.min(1, box.clientWidth / PIC_W) || 1
-        inner.style.transform = 'scale(' + s + ')'
+        on.style.transform = 'scale(' + s + ')'
         box.style.height = Math.round(PIC_H * s) + 'px'
       }
       fitPicture()
