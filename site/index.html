@@ -26,16 +26,37 @@
   <div class="wrap bar">
     <a class="brand" href="index.html"><span class="brand-mark" data-icon="mark"></span><span data-product-name>Business OS</span></a>
     <nav class="nav" data-i18n-aria="nav_label" aria-label="Main menu">
-      <div class="seg" data-equal data-one-row>
-        <a class="opt" href="index.html" aria-current="page" data-i18n="nav_intro">Introduction</a>
-        <a class="opt" href="pricing.html" data-i18n="nav_plans">Plans</a>
-        <a class="opt" href="security.html" data-i18n="nav_security">Security</a>
-      </div>
+      <a href="index.html" aria-current="page" data-i18n="nav_intro">Introduction</a>
+      <a href="pricing.html" data-i18n="nav_plans">Plans</a>
+      <a href="security.html" data-i18n="nav_security">Security</a>
     </nav>
-    <div class="seg langs" role="group" data-i18n-aria="lang_label" aria-label="Language" data-equal data-one-row>
-      <button type="button" class="opt" data-lang="en" aria-pressed="true">EN</button>
-      <button type="button" class="opt" data-lang="km" aria-pressed="false" lang="km">ខ្មែរ</button>
+    <div class="bar-tools">
+      <button type="button" class="quiet" data-lang-toggle><span data-icon="globe"></span><span class="lang-long"></span><span class="lang-short"></span></button>
+      <button type="button" class="quiet quiet-icon" data-theme-toggle></button>
+      <button type="button" class="quiet bar-signin" data-signin aria-haspopup="dialog" aria-expanded="false" aria-controls="signin-box" data-i18n="sign_in">Sign in</button>
+      <a class="btn bar-try" href="#try" data-i18n="try_demo">Try the demo</a>
+      <button type="button" class="quiet quiet-icon bar-menu" id="menu-btn" aria-expanded="false" aria-controls="menu-panel" data-menu-toggle></button>
     </div>
+  </div>
+  <div class="menu-panel" id="menu-panel" hidden>
+    <div class="wrap">
+      <ul class="menu-list">
+        <li><a href="index.html" aria-current="page" data-i18n="nav_intro">Introduction</a></li>
+        <li><a href="pricing.html" data-i18n="nav_plans">Plans</a></li>
+        <li><a href="security.html" data-i18n="nav_security">Security</a></li>
+        <li class="signin-slot"><button type="button" class="signin-item" data-signin aria-haspopup="dialog" aria-expanded="false" aria-controls="signin-box" data-i18n="sign_in">Sign in</button></li>
+        <li><a class="btn" href="#try" data-i18n="try_demo">Try the demo</a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="signin-box" id="signin-box" role="dialog" aria-labelledby="signin-title" hidden>
+    <p class="signin-title" id="signin-title" data-i18n="si_title">Sign in to your shop</p>
+    <p class="signin-line" data-i18n="si_line">Each shop has its own address. Type yours.</p>
+    <label class="signin-label" for="signin-input" data-i18n="si_label">Shop address</label>
+    <input class="signin-input" id="signin-input" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="shop.example.com" maxlength="120">
+    <p class="signin-opens" id="signin-opens" aria-live="polite"></p>
+    <p class="signin-note" data-i18n="si_note">You sign in on your shop's own page.</p>
+    <div class="signin-acts"><button type="button" class="btn" id="signin-open" data-i18n="si_open">Open</button><button type="button" class="quiet signin-forget" id="signin-forget" data-i18n="si_forget" hidden>Forget</button></div>
   </div>
 </header>
 <div class="here" id="here">
@@ -73,7 +94,7 @@
     </div>
   </section>
 
-  <section class="section reveal" id="safety" data-guide="h_safe" aria-labelledby="h-safe">
+  <section class="section alt reveal" id="safety" data-guide="h_safe" aria-labelledby="h-safe">
     <div class="wrap rail-pad">
       <h2 id="h-safe" data-i18n="h_safe" data-one-row>Safety</h2>
       <ul class="tile-grid safety" id="safety-list" data-equal></ul>
@@ -98,7 +119,7 @@
     </div>
   </section>
 
-  <section class="closing band" aria-labelledby="h-closing">
+  <section class="closing" aria-labelledby="h-closing">
     <div class="wrap">
       <h2 id="h-closing" data-i18n="closing_h" data-one-row>Find the plan for your shop.</h2>
       <div class="closing-actions">
@@ -113,11 +134,39 @@
 </main>
 
 <footer class="foot band">
-  <div class="wrap foot-grid">
-    <p class="foot-brand"><span class="brand-mark" data-icon="mark"></span><strong data-product-name data-one-row>Business OS</strong></p>
-    <p class="foot-note" data-i18n="footer_note" data-one-row>English and Khmer. On phone, tablet and computer.</p>
-    <div data-contact="footer" hidden>
-      <ul class="foot-contact"></ul>
+  <div class="wrap">
+    <div class="foot-cols">
+      <div class="foot-col foot-about">
+        <p class="foot-brand"><span class="brand-mark" data-icon="mark"></span><strong data-product-name data-one-row>Business OS</strong></p>
+        <p class="foot-line" data-i18n="foot_line">Shop system: till, stock, sales and reports.</p>
+      </div>
+      <nav class="foot-col" data-i18n-aria="foot_product" aria-label="Product">
+        <h2 class="foot-h" data-i18n="foot_product">Product</h2>
+        <ul>
+          <li><a href="index.html" data-i18n="nav_intro">Introduction</a></li>
+          <li><a href="pricing.html" data-i18n="nav_plans">Plans</a></li>
+          <li><a href="security.html" data-i18n="nav_security">Security</a></li>
+          <li><a href="#try" data-i18n="try_demo">Try the demo</a></li>
+        </ul>
+      </nav>
+      <nav class="foot-col" data-i18n-aria="foot_policies" aria-label="Policies">
+        <h2 class="foot-h" data-i18n="foot_policies">Policies</h2>
+        <ul data-policies>
+          <li><a href="privacy.html" data-i18n="foot_privacy">Privacy</a></li>
+          <li><a href="security.html" data-i18n="nav_security">Security</a></li>
+        </ul>
+      </nav>
+      <div class="foot-col" data-contact="footer" hidden>
+        <h2 class="foot-h" data-i18n="h_contact">Contact us</h2>
+        <ul class="foot-contact"></ul>
+      </div>
+    </div>
+    <div class="foot-bottom">
+      <p class="foot-copy" data-i18n="foot_copy">© 2026 Business OS</p>
+      <div class="foot-tools">
+        <button type="button" class="quiet" data-lang-toggle><span data-icon="globe"></span><span class="lang-long"></span></button>
+        <button type="button" class="quiet quiet-icon" data-theme-toggle></button>
+      </div>
     </div>
   </div>
 </footer>

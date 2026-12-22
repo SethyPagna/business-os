@@ -1,6 +1,7 @@
 {
   "product": {
     "name": "Business OS",
+    "terms_ready": false,
     "tagline": {
       "en": "One system for your shop: till, stock, sales and reports.",
       "km": "ប្រព័ន្ធតែមួយសម្រាប់ហាងរបស់អ្នក៖ POS ស្តុក ការលក់ និងរបាយការណ៍។"

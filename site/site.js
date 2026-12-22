@@ -8,10 +8,43 @@ const STRINGS = {
     nav_intro: 'Introduction',
     nav_plans: 'Plans',
     nav_security: 'Security',
-    lang_label: 'Language',
+    lang_other: 'ខ្មែរ',
+    lang_short: 'ខ្មែរ',
+    lang_aria: 'Change language to Khmer',
+    theme_to_dark: 'Switch to dark theme',
+    theme_to_light: 'Switch to light theme',
+    menu_open: 'Open the menu',
+    menu_close: 'Close the menu',
+    sign_in: 'Sign in',
+    try_demo: 'Try the demo',
     title_index: '{name}: Introduction',
     title_pricing: '{name}: Plans and prices',
     title_security: '{name}: Security',
+    title_privacy: '{name}: Privacy',
+    foot_line: 'Shop system: till, stock, sales and reports.',
+    foot_product: 'Product',
+    foot_policies: 'Policies',
+    foot_privacy: 'Privacy',
+    foot_terms: 'Terms',
+    foot_copy: '© 2026 {name}',
+    priv_h1: 'Privacy',
+    priv_lead: 'This covers this website only. A shop\'s own system has its own terms.',
+    si_title: 'Sign in to your shop',
+    si_line: 'Each shop has its own address. Type yours.',
+    si_label: 'Shop address',
+    si_note: 'You sign in on your shop\'s own page.',
+    si_open: 'Open',
+    si_forget: 'Forget',
+    si_opens: 'Opens {url}',
+    si_error: 'Type an address like shop.example.com',
+    priv_1: 'This website uses no cookies. Nothing you type on this website is sent to us.',
+    priv_2: 'It has no visitor statistics and no tracking scripts.',
+    priv_3: 'The language, theme and demo view you choose are kept in your browser. They are not sent anywhere.',
+    priv_4: 'The demo runs in your browser. Nothing you type in it leaves your device.',
+    priv_5: 'Fonts load from Google Fonts, so Google receives the request for them, with your internet address and browser details.',
+    priv_6: 'Cloudflare delivers the pages and processes each request to do so.',
+    priv_7: 'The shop address you type under Sign in is kept in your browser only and is sent nowhere. Pressing Open takes you to that address.',
+    priv_date: 'Last changed: 22 December 2026',
     title_404: '{name}: Page not found',
     nf_h: 'Page not found',
     nf_text: 'The address may be wrong, or the page has moved.',
@@ -79,8 +112,7 @@ const STRINGS = {
     coming: 'Coming',
     included: 'Included',
     not_included: 'Not included',
-    plans_unavailable: 'The plans could not be shown. Please try again.',
-    footer_note: 'English and Khmer. On phone, tablet and computer.'
+    plans_unavailable: 'The plans could not be shown. Please try again.'
   },
   km: {
     skip: 'រំលងទៅមាតិកា',
@@ -89,10 +121,43 @@ const STRINGS = {
     nav_intro: 'ការណែនាំ',
     nav_plans: 'កញ្ចប់',
     nav_security: 'សុវត្ថិភាព',
-    lang_label: 'ភាសា',
+    lang_other: 'English',
+    lang_short: 'EN',
+    lang_aria: 'ប្តូរទៅភាសាអង់គ្លេស',
+    theme_to_dark: 'ប្តូរទៅពណ៌ងងឹត',
+    theme_to_light: 'ប្តូរទៅពណ៌ភ្លឺ',
+    menu_open: 'បើកម៉ឺនុយ',
+    menu_close: 'បិទម៉ឺនុយ',
+    sign_in: 'ចូលគណនី',
+    try_demo: 'សាកល្បងគំរូ',
     title_index: '{name}៖ ការណែនាំ',
     title_pricing: '{name}៖ កញ្ចប់ និងតម្លៃ',
     title_security: '{name}៖ សុវត្ថិភាព',
+    title_privacy: '{name}៖ ភាពឯកជន',
+    foot_line: 'ប្រព័ន្ធហាង៖ POS ស្តុក ការលក់ និងរបាយការណ៍។',
+    foot_product: 'ប្រព័ន្ធ',
+    foot_policies: 'គោលការណ៍',
+    foot_privacy: 'ភាពឯកជន',
+    foot_terms: 'លក្ខខណ្ឌ',
+    foot_copy: '© 2026 {name}',
+    priv_h1: 'ភាពឯកជន',
+    priv_lead: 'ទំព័រនេះសម្រាប់តែគេហទំព័រនេះប៉ុណ្ណោះ។ ប្រព័ន្ធរបស់ហាងមួយៗ មានលក្ខខណ្ឌផ្ទាល់ខ្លួន។',
+    si_title: 'ចូលទៅហាងរបស់អ្នក',
+    si_line: 'ហាងនីមួយៗមានអាសយដ្ឋានផ្ទាល់ខ្លួន។ វាយអាសយដ្ឋានរបស់អ្នក។',
+    si_label: 'អាសយដ្ឋានហាង',
+    si_note: 'អ្នកចូលគណនីនៅលើទំព័ររបស់ហាងអ្នកផ្ទាល់។',
+    si_open: 'បើក',
+    si_forget: 'ភ្លេច',
+    si_opens: 'នឹងបើក {url}',
+    si_error: 'វាយអាសយដ្ឋានដូចជា shop.example.com',
+    priv_1: 'គេហទំព័រនេះមិនប្រើខូគីទេ។ អ្វីដែលអ្នកវាយនៅលើគេហទំព័រនេះ មិនត្រូវបានផ្ញើមកយើងទេ។',
+    priv_2: 'គ្មានស្ថិតិអ្នកទស្សនា និងគ្មានកូដតាមដានទេ។',
+    priv_3: 'ភាសា ពណ៌ និងទិដ្ឋភាពសាកល្បង ដែលអ្នកជ្រើស ត្រូវបានរក្សាទុកក្នុងកម្មវិធីរុករករបស់អ្នក។ វាមិនត្រូវបានផ្ញើទៅកន្លែងណាទេ។',
+    priv_4: 'ការសាកល្បងដំណើរការក្នុងកម្មវិធីរុករករបស់អ្នក។ អ្វីដែលអ្នកវាយចូល មិនចាកចេញពីឧបករណ៍របស់អ្នកទេ។',
+    priv_5: 'ពុម្ពអក្សរផ្ទុកពី Google Fonts ដូច្នេះ Google ទទួលសំណើសុំពុម្ពអក្សរ រួមទាំងអាសយដ្ឋានអ៊ីនធឺណិត និងព័ត៌មានកម្មវិធីរុករករបស់អ្នក។',
+    priv_6: 'Cloudflare ចែកចាយទំព័រទាំងនេះ ហើយដំណើរការរាល់សំណើដើម្បីចែកចាយ។',
+    priv_7: 'អាសយដ្ឋានហាងដែលអ្នកវាយក្នុង «ចូលគណនី» ត្រូវបានរក្សាទុកតែក្នុងកម្មវិធីរុករករបស់អ្នក ហើយមិនត្រូវបានផ្ញើទៅកន្លែងណាទេ។ ការចុច «បើក» នាំអ្នកទៅអាសយដ្ឋាននោះ។',
+    priv_date: 'កែប្រែចុងក្រោយ៖ 22 ធ្នូ 2026',
     title_404: '{name}៖ រកមិនឃើញទំព័រ',
     nf_h: 'រកមិនឃើញទំព័រ',
     nf_text: 'អាសយដ្ឋានអាចខុស ឬទំព័រនេះត្រូវបានផ្លាស់ទី។',
@@ -160,16 +225,36 @@ const STRINGS = {
     coming: 'នឹងមកដល់',
     included: 'មាន',
     not_included: 'មិនមាន',
-    plans_unavailable: 'មិនអាចបង្ហាញកញ្ចប់បានទេ។ សូមសាកម្តងទៀត។',
-    footer_note: 'ខ្មែរ និងអង់គ្លេស។ លើទូរស័ព្ទ ថេប្លេត កុំព្យូទ័រ។'
+    plans_unavailable: 'មិនអាចបង្ហាញកញ្ចប់បានទេ។ សូមសាកម្តងទៀត។'
   }
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { STRINGS }
+const parseShopAddress = (raw) => {
+  const text = String(raw == null ? '' : raw).trim()
+  if (!text || text.length > 120 || /\s/.test(text) || text.includes('@') || text.startsWith('//')) return null
+  const scheme = 'https:' + '//'
+  let full = text
+  if (/^[a-z][a-z0-9+.-]*:/i.test(text)) {
+    if (text.slice(0, scheme.length).toLowerCase() !== scheme) return null
+  } else {
+    full = scheme + text
+  }
+  let u
+  try { u = new URL(full) } catch (e) { return null }
+  if (u.protocol !== 'https:' || u.username || u.password) return null
+  const host = u.hostname.toLowerCase()
+  const labels = host.split('.')
+  const last = labels[labels.length - 1]
+  if (labels.length < 2 || !labels.every((l) => /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(l)) || !/^(?:[a-z]{2,}|xn--[a-z0-9-]+)$/.test(last)) return null
+  return scheme + host + '/'
+}
+
+if (typeof module !== 'undefined' && module.exports) module.exports = { STRINGS, parseShopAddress }
 
 if (typeof document !== 'undefined') {
   const STORE_KEY = 'bos-site-lang'
   const THEME_KEY = 'bos-site-theme'
+  const SHOP_KEY = 'bos-site-shop'
   const ICONS = {
     receipt: 'M6 3h12v18l-3-2-3 2-3-2-3 2z M9 8h6 M9 12h6',
     sales: 'M4 20V4 M4 20h16 M8 16v-4 M12 16V8 M16 16v-6',
@@ -188,10 +273,13 @@ if (typeof document !== 'undefined') {
     log: 'M7 3h8l4 4v14H7z M15 3v4h4 M10 12h6 M10 16h6',
     backup: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6 M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6',
     check: 'M5 12.5l4.5 4.5L19 7.5',
-    chevD: 'M6 9l6 6 6-6'
+    chevD: 'M6 9l6 6 6-6',
+    moon: 'M20 14.5A8.5 8.5 0 019.5 4 8.5 8.5 0 1020 14.5z',
+    sun: 'M12 8a4 4 0 100 8 4 4 0 000-8z M12 2v2 M12 20v2 M4.9 4.9l1.4 1.4 M17.7 17.7l1.4 1.4 M2 12h2 M20 12h2 M4.9 19.1l1.4-1.4 M17.7 6.3l1.4-1.4',
+    menu: 'M4 7h16 M4 12h16 M4 17h16',
+    close: 'M6 6l12 12 M18 6L6 18'
   }
   const EVERY_ICON = { till: 'receipt', sales: 'sales', returns: 'returns', shifts: 'shifts', products: 'products', stock: 'stock', expenses: 'expenses', contacts: 'contacts', dashboard: 'dashboard', languages: 'globe', install: 'install', safety: 'shield' }
-  const THEMES = ['ink', 'gold', 'navy']
 
   let lang = 'en'
   let plansData = null
@@ -578,7 +666,7 @@ if (typeof document !== 'undefined') {
 
   const SAFE_PICK = [
     'Passwords are never stored as readable text',
-    'Sign-in requests sent from other websites are refused',
+    'The app is served over an encrypted (HTTPS) connection',
     'When an administrator rejects or removes a device',
     'Each shop is set up as its own copy',
     'An administrator can take a backup by hand at any time',
@@ -972,35 +1060,168 @@ if (typeof document !== 'undefined') {
     })
   }
 
-  const initThemePicker = () => {
-    const root = document.documentElement
-    if (!root.hasAttribute('data-theme-picker')) return
-    const box = el('div', 'theme-picker')
-    box.appendChild(el('span', null, 'Theme:'))
-    const seg = el('div', 'seg')
-    seg.setAttribute('role', 'group')
-    seg.setAttribute('aria-label', 'Theme')
-    const paint = () => seg.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.getAttribute('data-theme-pick') === (root.getAttribute('data-theme') || 'ink'))))
-    THEMES.forEach((name, i) => {
-      const b = el('button', 'opt', String(i + 1))
-      b.type = 'button'
-      b.setAttribute('data-theme-pick', name)
-      b.setAttribute('aria-label', 'Theme ' + (i + 1))
-      b.addEventListener('click', () => {
-        root.setAttribute('data-theme', name)
-        try { window.sessionStorage.setItem(THEME_KEY, name) } catch (e) { /* storage blocked: the choice lasts for this page */ }
-        paint()
-      })
-      seg.appendChild(b)
+  const isDark = () => document.documentElement.getAttribute('data-theme') === 'dark'
+
+  const paintTheme = () => {
+    document.querySelectorAll('[data-theme-toggle]').forEach((b) => {
+      b.replaceChildren(icon(isDark() ? 'sun' : 'moon'))
+      b.setAttribute('aria-label', isDark() ? t('theme_to_light') : t('theme_to_dark'))
     })
-    box.appendChild(seg)
-    document.body.appendChild(box)
-    paint()
+  }
+
+  const setTheme = (name) => {
+    if (name === 'dark') document.documentElement.setAttribute('data-theme', 'dark')
+    else document.documentElement.removeAttribute('data-theme')
+    try { localStorage.setItem(THEME_KEY, name) } catch (e) { /* storage blocked: the choice lasts for this page */ }
+    paintTheme()
+  }
+
+  const paintLang = () => {
+    const other = lang === 'en' ? 'km' : 'en'
+    document.querySelectorAll('[data-lang-toggle]').forEach((b) => {
+      b.setAttribute('aria-label', t('lang_aria'))
+      const long = b.querySelector('.lang-long')
+      const short = b.querySelector('.lang-short')
+      if (long) { long.textContent = t('lang_other'); long.setAttribute('lang', other) }
+      if (short) { short.textContent = t('lang_short'); short.setAttribute('lang', other) }
+    })
+  }
+
+  const menuState = () => {
+    const btn = document.getElementById('menu-btn')
+    const panel = document.getElementById('menu-panel')
+    return { btn, panel }
+  }
+
+  const paintMenu = () => {
+    const { btn, panel } = menuState()
+    if (!btn || !panel) return
+    const open = !panel.hidden
+    btn.replaceChildren(icon(open ? 'close' : 'menu'))
+    btn.setAttribute('aria-label', open ? t('menu_close') : t('menu_open'))
+    btn.setAttribute('aria-expanded', String(open))
+  }
+
+  const setMenu = (open) => {
+    const { panel } = menuState()
+    if (!panel) return
+    panel.hidden = !open
+    paintMenu()
+  }
+
+  const initMenu = () => {
+    const { btn, panel } = menuState()
+    if (!btn || !panel) return
+    btn.addEventListener('click', () => {
+      setMenu(panel.hidden)
+      if (!panel.hidden) { const first = panel.querySelector('a:not([hidden])'); if (first) first.focus() }
+    })
+    panel.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('a')) setMenu(false) })
+    document.addEventListener('pointerdown', (e) => { if (!panel.hidden && !panel.contains(e.target) && !btn.contains(e.target)) setMenu(false) })
+    document.addEventListener('keydown', (e) => {
+      if (panel.hidden) return
+      if (e.key === 'Escape') { setMenu(false); btn.focus(); return }
+      if (e.key !== 'Tab') return
+      const items = [btn].concat(Array.from(panel.querySelectorAll('a, button, input')).filter((a) => !a.hidden && !a.closest('[hidden]')))
+      const at = items.indexOf(document.activeElement)
+      const next = e.shiftKey ? (at <= 0 ? items.length - 1 : at - 1) : (at === items.length - 1 ? 0 : at + 1)
+      e.preventDefault()
+      items[next].focus()
+    })
+    const wide = window.matchMedia('(min-width: 700px)')
+    if (wide.addEventListener) wide.addEventListener('change', (e) => { if (e.matches) setMenu(false) })
+    paintMenu()
+  }
+
+  const signin = () => ({
+    box: document.getElementById('signin-box'),
+    input: document.getElementById('signin-input'),
+    opens: document.getElementById('signin-opens'),
+    open: document.getElementById('signin-open'),
+    forget: document.getElementById('signin-forget'),
+    triggers: Array.from(document.querySelectorAll('[data-signin]'))
+  })
+
+  const shopFromInput = () => parseShopAddress(signin().input.value)
+
+  const paintSignin = (showError) => {
+    const s = signin()
+    const url = shopFromInput()
+    s.opens.textContent = url ? t('si_opens', { url: url.replace(/\/$/, '') }) : (showError ? t('si_error') : '')
+    s.opens.classList.toggle('bad', !url && !!showError)
+    let saved = null
+    try { saved = localStorage.getItem(SHOP_KEY) } catch (e) { saved = null }
+    s.forget.hidden = !saved
+  }
+
+  const goShop = () => {
+    const url = shopFromInput()
+    if (!url) { paintSignin(true); signin().input.focus(); return }
+    try { localStorage.setItem(SHOP_KEY, new URL(url).hostname) } catch (e) { /* storage blocked: the address is not kept */ }
+    window.location.href = url
+  }
+
+  const initSignin = () => {
+    const s = signin()
+    if (!s.box || !s.input) return
+    const narrow = window.matchMedia('(max-width: 699px)')
+    let from = null
+    const place = (trigger) => {
+      const slot = narrow.matches ? document.querySelector('.signin-slot') : null
+      if (slot) slot.appendChild(s.box)
+      else document.querySelector('.top').appendChild(s.box)
+      s.box.classList.toggle('in-menu', !!slot)
+      from = narrow.matches ? document.querySelector('.signin-item') : document.querySelector('.bar-signin')
+      if (trigger && !narrow.matches) from = trigger
+    }
+    const close = (back) => {
+      s.box.hidden = true
+      s.triggers.forEach((b) => b.setAttribute('aria-expanded', 'false'))
+      if (back && from) from.focus()
+    }
+    const open = (trigger) => {
+      place(trigger)
+      let saved = null
+      try { saved = localStorage.getItem(SHOP_KEY) } catch (e) { saved = null }
+      s.input.value = saved && parseShopAddress(saved) ? saved : ''
+      s.box.hidden = false
+      s.triggers.forEach((b) => b.setAttribute('aria-expanded', 'true'))
+      paintSignin(false)
+      s.input.focus()
+    }
+    s.triggers.forEach((b) => b.addEventListener('click', () => { if (s.box.hidden) open(b); else close(true) }))
+    s.input.addEventListener('input', () => paintSignin(false))
+    s.input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); goShop() } })
+    s.open.addEventListener('click', goShop)
+    s.forget.addEventListener('click', () => {
+      try { localStorage.removeItem(SHOP_KEY) } catch (e) { /* storage blocked: nothing was kept */ }
+      s.input.value = ''
+      paintSignin(false)
+      s.input.focus()
+    })
+    s.box.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(true) } })
+    document.addEventListener('pointerdown', (e) => { if (!s.box.hidden && !s.box.contains(e.target) && !s.triggers.some((b) => b.contains(e.target))) close(false) })
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !s.box.hidden) close(true) })
+    if (narrow.addEventListener) narrow.addEventListener('change', () => { if (!s.box.hidden) close(false) })
+  }
+
+  const renderBar = () => {
+    document.querySelectorAll('[data-policies]').forEach((list) => {
+      list.querySelectorAll('[data-terms]').forEach((n) => n.remove())
+      if (!plansData || plansData.product.terms_ready !== true) return
+      const li = el('li')
+      li.setAttribute('data-terms', '')
+      const a = el('a', null, t('foot_terms'))
+      a.href = 'terms.html'
+      li.appendChild(a)
+      list.appendChild(li)
+    })
   }
 
   const renderPlans = () => {
     if (!plansData) return
     renderNames()
+    renderBar()
     renderPlanRow()
     renderPlanCards()
     renderEvery()
@@ -1023,7 +1244,10 @@ if (typeof document !== 'undefined') {
       n.textContent = t(n.getAttribute('data-i18n'), plan ? { plan } : null)
     })
     document.querySelectorAll('[data-i18n-aria]').forEach((n) => { n.setAttribute('aria-label', t(n.getAttribute('data-i18n-aria'))) })
-    document.querySelectorAll('[data-lang]').forEach((b) => { b.setAttribute('aria-pressed', String(b.getAttribute('data-lang') === lang)) })
+    paintLang()
+    paintTheme()
+    paintMenu()
+    if (document.getElementById('signin-opens')) paintSignin(false)
     const title = document.querySelector('title[data-i18n]')
     if (title) document.title = t(title.getAttribute('data-i18n'))
     if (plansFailed) document.querySelectorAll('[data-plans-error]').forEach((n) => { n.textContent = t('plans_unavailable') })
@@ -1045,14 +1269,18 @@ if (typeof document !== 'undefined') {
   const start = () => {
     lang = detectLang()
     injectIcons()
-    document.querySelectorAll('[data-lang]').forEach((b) => {
-      b.addEventListener('click', () => setLang(b.getAttribute('data-lang')))
+    document.querySelectorAll('[data-lang-toggle]').forEach((b) => {
+      b.addEventListener('click', () => setLang(lang === 'en' ? 'km' : 'en'))
+    })
+    document.querySelectorAll('[data-theme-toggle]').forEach((b) => {
+      b.addEventListener('click', () => setTheme(isDark() ? 'light' : 'dark'))
     })
     applyText()
+    initMenu()
+    initSignin()
     initPill()
     initReveal()
     initTips()
-    initThemePicker()
     buildRail()
     window.addEventListener('bos-ready', () => { buildRail(); markClamps() })
     window.addEventListener('bos-area', (e) => { areaId = e.detail.id; paintRail(); queueScroll() })
