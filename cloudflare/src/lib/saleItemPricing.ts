@@ -417,7 +417,8 @@ export async function classifyPricingSourceConflict(
   db: { prepare(sql: string): { get(params?: Record<string,unknown>): Promise<unknown> } }, products: readonly Record<string,unknown>[], activeRules: readonly Record<string,unknown>[],
 ): Promise<'pricing' | 'stock' | null> {
   try {
-    const priced=products.map(row=>capturePricingProduct(row))
+    // The pricing column names, with the stored values: a captured date bound is rewritten and would always differ.
+    const priced=products.map(row=>Object.fromEntries(Object.keys(capturePricingProduct(row)).map(field=>[field,row[field]])))
     const row=await db.prepare(`SELECT CASE
         WHEN ${capturedRowsConflict(priced,'products','pricing_columns')} OR ${capturedRowsConflict(activeRules,'promotion_rules','pricing_rules')}
           OR (SELECT COUNT(*) FROM promotion_rules WHERE is_active=1)<>@pricing_rule_count THEN 'pricing'
