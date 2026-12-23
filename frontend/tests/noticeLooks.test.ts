@@ -120,5 +120,22 @@ runTest('a standing connection notice never claims a save was lost', () => {
   }
 })
 
+runTest('a short notice keeps the fact the reader needs, and stays true', () => {
+  const needed: Record<string, [RegExp, string]> = {
+    read_budget_reserved_banner: [/Sales, payments, returns work/, 'ប្រគល់មកវិញ'],
+    read_budget_shed_banner: [/stock check paused/, 'ពិនិត្យស្តុក'],
+    delivery_contact_has_sales: [/can't delete\. If duplicate, merge/, 'លុបមិនបាន។ បើស្ទួន'],
+    d1_daily_limit_banner: [/Nothing saves until 07:00/, 'រក្សាទុកមិនបាន'],
+    contact_undo_phone_hidden: [/Nothing changed\. Edit it directly/, 'គ្មានអ្វីប្ដូរ'],
+    cannot_manage_admin_account: [/^Can't change other admin accounts$/, 'មិនអាចកែ'],
+    database_backend_misconfigured: [/Contact admin/, 'អ្នកគ្រប់គ្រង'],
+    device_wait_stopped: [/Admin must approve/, 'អ្នកគ្រប់គ្រង'],
+  }
+  for (const [key, [english, khmer]] of Object.entries(needed)) {
+    assert.match(packEn[key], english, key)
+    assert.ok(packKm[key].includes(khmer), key)
+  }
+})
+
 if (failed > 0) { console.error(`${failed} failed`); process.exit(1) }
 console.log('noticeLooks: all passed')

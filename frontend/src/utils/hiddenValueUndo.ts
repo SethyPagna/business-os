@@ -10,7 +10,7 @@
 // "***" or digits ("call *** later", "ref 4471") is not a mask.
 
 /** The reason shown to the person (pack key `contact_undo_phone_hidden`, en and km). */
-export const UNDO_HIDDEN_VALUE_FALLBACK = "Can't undo: saved value is incomplete (***)."
+export const UNDO_HIDDEN_VALUE_FALLBACK = "Can't undo: saved value is incomplete (***). Nothing changed. Edit it directly."
 
 const MASK = '(?:\\*\\*\\*|\\d{1,3} \\*\\*\\* \\d{1,3})'
 const WHOLE_MASK = new RegExp(`^${MASK}$`)

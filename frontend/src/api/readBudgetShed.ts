@@ -17,8 +17,8 @@ export const READ_BUDGET_BANNER_KEYS = {
   [READ_BUDGET_RESERVED_CODE]: 'read_budget_reserved_banner',
 } as const
 export const READ_BUDGET_BANNER_MESSAGES = {
-  [READ_BUDGET_SHED_CODE]: 'Reports paused until {time}',
-  [READ_BUDGET_RESERVED_CODE]: 'Selling only until {time}',
+  [READ_BUDGET_SHED_CODE]: 'Big reports, stock check paused until {time}',
+  [READ_BUDGET_RESERVED_CODE]: 'Limited until {time}. Sales, payments, returns work.',
 } as const
 
 const DEFAULT_RETRY_SECONDS = 60

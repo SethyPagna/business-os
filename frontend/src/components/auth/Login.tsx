@@ -1532,7 +1532,7 @@ export default function Login() {
               </div>
             ) : deviceWaitStopped ? (
               <div role="status" className="ui-notice is-warn">
-                {tr('device_wait_stopped', 'Checking stopped. Tap Check again.')}
+                {tr('device_wait_stopped', 'Checking stopped. Admin must approve, then tap Check again.')}
               </div>
             ) : deviceTicket ? (
               <p className="text-center text-xs text-gray-500 dark:text-gray-400">
