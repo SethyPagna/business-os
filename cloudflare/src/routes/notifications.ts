@@ -113,7 +113,7 @@ type NotificationItem = {
   labelParams?: Record<string, unknown>
   meta: string
   // The panel renders `meta` from the language packs when `metaKey` names an
-  // entry in NotificationCenter.tsx's ITEM_META_COPY, and falls back to the
+  // entry in the frontend's components/shared/notificationCopy.ts, and falls back to the
   // English `meta` above when it does not (an older cached bundle, or a row
   // this route has no copy entry for). Keeping both is what lets the wording
   // change without breaking a client that has not reloaded.
@@ -133,7 +133,7 @@ type NotificationSection = {
   pageId: string
   count: number
   summary: string
-  /** As `metaKey`/`metaParams` above, against SECTION_SUMMARY_COPY. */
+  /** As `metaKey`/`metaParams` above. */
   summaryKey?: string
   summaryParams?: Record<string, unknown>
   items: NotificationItem[]
