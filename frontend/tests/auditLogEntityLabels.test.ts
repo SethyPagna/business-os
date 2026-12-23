@@ -323,5 +323,11 @@ test('the Audit Log page names actions and record types from the shared vocabula
   assert.match(line, /\{row\.before\}[\s\S]{0,200}\{row\.after\}/)
 })
 
+test('the sign-in wait row is named in both languages', () => {
+  assert.equal(auditActionLabel('login_locked', label), 'Sign-in locked')
+  assert.equal(auditActionLabel('login_locked', labelKm), km.audit_login_locked)
+  assert.match(km.audit_login_locked, /[ក-៿]/)
+})
+
 if (failed) { console.error(`${failed} audit entity label case(s) failed`); process.exit(1) }
 console.log('audit log entity labels: all cases pass')

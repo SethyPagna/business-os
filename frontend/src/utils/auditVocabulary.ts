@@ -41,6 +41,8 @@ export const AUDIT_ACTION_LABELS: Record<string, [string, string]> = {
   delete: ['delete', 'Delete'],
   sale: ['sale', 'Sale'],
   login: ['login', 'Login'],
+  // The wait that starts after repeated wrong passwords or codes (routes/auth.ts).
+  login_locked: ['audit_login_locked', 'Sign-in locked'],
   logout: ['logout', 'Logout'],
   stock_add: ['stock_in', 'Stock Add'],
   stock_remove: ['stock_out', 'Stock Remove'],

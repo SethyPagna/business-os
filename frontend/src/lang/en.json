@@ -17,6 +17,7 @@
   "admin_control_setting_required": "Only an administrator can change this setting. Nothing was changed.",
   "dedicated_setting_endpoint_required": "This setting can only be changed from its own field. Nothing was changed.",
   "step_up_refused": "Protected action refused",
+  "audit_login_locked": "Sign-in locked",
   "reset_confirm_required": "Type the exact reset phrase to confirm. No data was changed.",
   "reset_acknowledgement_required": "Acknowledge the reset warning before confirming. No data was changed.",
   "current_password_required": "Enter your current password to confirm. No data was changed.",
