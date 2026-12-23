@@ -78,6 +78,17 @@ jobs:
           TURSO_TEST_AUTH_TOKEN: ${{ secrets.TURSO_TEST_AUTH_TOKEN }}
         run: node scripts/test-sql-parity-behaviour.cjs
 
+      - name: Error shapes (v3 and v2)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: cloudflare
+        env:
+          PARITY_TARGET: real
+          PARITY_D1: miniflare
+          PARITY_RESULTS_DIR: ${{ runner.temp }}/parity
+          TURSO_TEST_DB_URL: ${{ secrets.TURSO_TEST_DB_URL }}
+          TURSO_TEST_AUTH_TOKEN: ${{ secrets.TURSO_TEST_AUTH_TOKEN }}
+        run: node scripts/test-sql-parity-errors.cjs
+
       - name: Turso limits and times
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: cloudflare
