@@ -137,5 +137,13 @@ runTest('a short notice keeps the fact the reader needs, and stays true', () => 
   }
 })
 
+runTest('the bell shows the whole alert name, wrapped, never cut', () => {
+  const bell = whole('components/shared/NotificationCenter.tsx')
+  const label = bell.match(/<span className="([^"]*)">\{item\.displayLabel\}<\/span>/)?.[1]
+  assert.ok(label, 'the bell row label')
+  assert.match(label, /\bbreak-words\b/)
+  assert.doesNotMatch(label, /\b(?:truncate|line-clamp-\d|whitespace-nowrap|overflow-hidden)\b/)
+})
+
 if (failed > 0) { console.error(`${failed} failed`); process.exit(1) }
 console.log('noticeLooks: all passed')

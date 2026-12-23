@@ -1382,7 +1382,7 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
                                 )
                               })()}
                               <span className="min-w-0 flex-1">
-                                <span className="block truncate text-sm font-medium text-slate-800 dark:text-slate-100">{item.displayLabel}</span>
+                                <span className="block break-words text-sm font-medium text-slate-800 dark:text-slate-100">{item.displayLabel}</span>
                                 <span className="block text-xs text-slate-500 dark:text-slate-400">{item.displayMeta}</span>
                               </span>
                               {(item.tone === 'danger' || item.tone === 'warning') && section.id !== 'imports' && item.kind !== 'import_job' ? (
