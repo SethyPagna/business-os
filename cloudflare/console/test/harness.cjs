@@ -195,7 +195,7 @@ function createConsole(options = {}) {
   // Moves every limiter clock back, as waiting would.
   function wait(minutes) {
     db.exec(`UPDATE login_lockouts SET locked_until = strftime('%Y-%m-%dT%H:%M:%fZ', locked_until, '-${minutes} minutes') WHERE locked_until IS NOT NULL`)
-    db.exec(`UPDATE rate_limit_events SET created_at = strftime('%Y-%m-%d %H:%M:%f', created_at, '-${minutes} minutes')`)
+    db.exec(`UPDATE rate_counters SET window_start = window_start - ${minutes * 60000}`)
   }
 
   return { db, env, log, load, app, owner, rows, browser, setup, signIn, freshStep, wait, totp: (o) => totp(owner.secret, o), wrongCode: () => wrongCode(owner.secret), headers }

@@ -75,7 +75,7 @@ export async function signIn(c: ConsoleContext, body: Record<string, unknown>) {
       ? { sql: 'UPDATE recovery_codes SET used_at = @at WHERE code_hash = @proof AND used_at IS NULL', params: { at: new Date(now).toISOString(), proof: recoveryHash } }
       : { sql: 'UPDATE owner_account SET last_totp_step = @proof WHERE id = 1 AND last_totp_step < @proof', params: { proof: step } },
     { sql: 'DELETE FROM sessions WHERE token_hash = @old OR created_at < @dead', params: { old: old ? await sha256Hex(old) : '', dead: now - SESSION_MAX_MS } },
-    { sql: "DELETE FROM rate_limit_events WHERE created_at < datetime('now', '-1 day')" },
+    { sql: 'DELETE FROM rate_counters WHERE window_start < @dead', params: { dead: now - 24 * 60 * 60 * 1000 } },
     { sql: "DELETE FROM login_lockouts WHERE updated_at < datetime('now', '-1 day')" },
   ])
   if (!Number(results[0]?.meta?.changes)) {

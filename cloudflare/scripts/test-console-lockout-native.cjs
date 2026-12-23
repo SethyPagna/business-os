@@ -64,9 +64,7 @@ mutant('there is no network allowance', { file: LIMITS, find: 'max: NETWORK_MAX,
 
 async function globalCeiling(options) {
   const t = await ready(options)
-  for (let i = 0; i < 200; i += 1) {
-    t.db.prepare("INSERT INTO rate_limit_events (bucket, client_key, created_at) VALUES ('console:signin:global', 'all', strftime('%Y-%m-%d %H:%M:%f', 'now'))").run()
-  }
+  t.db.prepare("INSERT INTO rate_counters (bucket, client_key, window_start, count) VALUES ('console:signin:global', 'all', ?, 60)").run(Date.now())
   assert.equal((await fail(t, '192.0.2.77', {})).status, 429)
 }
 check('one ceiling covers all unknown browsers', globalCeiling)
@@ -103,12 +101,37 @@ async function refusalsAreCheap(options) {
 }
 check('a refused caller writes nothing, and a flood reads nothing', refusalsAreCheap)
 mutant('the edge limit is not asked', { file: 'console/src/index.ts', find: 'if (!allowed) return', replace: 'if (false) return' }, refusalsAreCheap)
-mutant('the slot is written before the lock is read', { file: LIMITS, find: '  const lock = await getLoginLockoutState', replace: "  for (const gate of attempt.gates) await checkRateLimit(shop, gate.bucket, gate.key, 1000, gate.windowMs)\n  const lock = await getLoginLockoutState" }, refusalsAreCheap)
+mutant('the slot is written before the lock is read', { file: LIMITS, find: '  const lock = await getLoginLockoutState', replace: "  for (const gate of attempt.gates) await takeSlot(env, { ...gate, max: 1000 })\n  const lock = await getLoginLockoutState" }, refusalsAreCheap)
+
+// The rows a count over one bucket and key has to read, whichever table holds the counts.
+function rowsBehind(t, bucket) {
+  const table = t.rows("SELECT name FROM sqlite_master WHERE name IN ('rate_counters', 'rate_limit_events')")[0].name
+  return t.rows(`SELECT COUNT(*) AS n FROM ${table} WHERE bucket = ?`, bucket)[0].n
+}
+
+async function fullCeilingIsCheapToRefuse(options) {
+  const t = await ready(options)
+  let at = 0
+  for (const batch of [25, 25, 10]) {
+    for (let i = 0; i < batch; i += 1) assert.equal((await fail(t, `198.51.100.${at += 1}`)).status, 401)
+    t.wait(16)
+  }
+  assert.equal(rowsBehind(t, 'console:signin:global'), 1, 'one row holds the whole count')
+  t.log.length = 0
+  assert.equal((await fail(t, '192.0.2.99', {})).status, 429)
+  assert.ok(t.log.length <= 5, t.log.join('\n'))
+  assert.deepEqual(t.log.filter((sql) => WRITES.test(sql)), [])
+  for (const sql of t.log) {
+    const plan = t.rows(`EXPLAIN QUERY PLAN ${sql}`, ...Array((sql.match(/\?/g) || []).length).fill(1)).map((r) => r.detail).join('; ')
+    assert.ok(!/^SCAN|; SCAN/.test(plan), `${sql} -> ${plan}`)
+  }
+}
+check('the ceiling keeps one row per bucket and a refusal reads a handful', fullCeilingIsCheapToRefuse)
 
 async function successCostsNoAllowance(options) {
   const t = await ready(options)
   for (let i = 0; i < 25; i += 1) assert.equal((await t.signIn(t.browser('203.0.113.90'))).status, 200)
-  assert.equal(t.rows('SELECT * FROM rate_limit_events').length, 0)
+  assert.equal(t.rows('SELECT * FROM rate_counters WHERE count > 0').length, 0)
 }
 check('successful sign-ins spend nothing', successCostsNoAllowance)
 mutant('slots are kept after success', { file: LIMITS, find: 'succeed: async () => {\n      await release()', replace: 'succeed: async () => {' }, successCostsNoAllowance)
@@ -130,6 +153,6 @@ async function setupGuessing(options) {
 }
 check('setup guesses lock the guessing network only, with a bounded number of writes', setupGuessing)
 mutant('setup has no wait', { file: 'console/src/setup.ts', find: 'if (wait) return', replace: 'if (false) return' }, setupGuessing)
-mutant('setup writes without a budget', { file: LIMITS, find: 'if (!budget.allowed) return', replace: 'if (false) return' }, setupGuessing)
+mutant('setup writes without a budget', { file: LIMITS, find: 'if (budget === null) return', replace: 'if (false) return' }, setupGuessing)
 
 run()

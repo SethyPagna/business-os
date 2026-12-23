@@ -1,6 +1,6 @@
-import { checkRateLimit, peekRateLimit, releaseRateLimitSlot } from '../../src/lib/rateLimit'
 import { clearLoginLockout, getLoginLockoutState, perNetworkLockoutKey, recordFailedLogin } from '../../src/lib/loginLockout'
 import { auditStatement } from './audit'
+import { giveSlotBack, retryAfter, takeSlot, type Gate } from './counters'
 import { getDb } from '../../src/lib/db'
 import { shopEnv, type ConsoleEnv } from './env'
 
@@ -10,11 +10,10 @@ export const WINDOW_MS = 15 * 60 * 1000
 export const NETWORK_MAX = 20
 export const ACCOUNT_MAX = 30
 export const DEVICE_MAX = 20
-export const GLOBAL_MAX = 200
+export const GLOBAL_MAX = 60
 export const GLOBAL_WINDOW_MS = 60 * 60 * 1000
 export const SETUP_RECORD_MAX = 50
 
-type Gate = { bucket: string; key: string; max: number; windowMs: number }
 export type Attempt = { lockoutKey: string; gates: Gate[] }
 
 export function attemptFor(kind: 'signin' | 'code', name: string, from: { ip: string; network: string; deviceId: string | null }): Attempt {
@@ -44,21 +43,21 @@ export async function admit(env: ConsoleEnv, attempt: Attempt): Promise<Admissio
   const lock = await getLoginLockoutState(shop, attempt.lockoutKey)
   if (lock.locked) return { ok: false, retryAfterSeconds: lock.retryAfterSeconds }
   for (const gate of attempt.gates) {
-    const state = await peekRateLimit(shop, gate.bucket, gate.key, gate.max, gate.windowMs)
-    if (!state.allowed) return { ok: false, retryAfterSeconds: state.retryAfterSeconds }
+    const wait = await retryAfter(env, gate)
+    if (wait) return { ok: false, retryAfterSeconds: wait }
   }
   // Reserved before the check is made, so parallel guesses cannot all pass the last slot.
-  const taken: Array<{ gate: Gate; slot?: string }> = []
+  const taken: Array<{ gate: Gate; slot: number }> = []
   const release = async () => {
-    for (const { gate, slot } of taken) await releaseRateLimitSlot(shop, gate.bucket, gate.key, slot)
+    for (const { gate, slot } of taken) await giveSlotBack(env, gate, slot)
   }
   for (const gate of attempt.gates) {
-    const state = await checkRateLimit(shop, gate.bucket, gate.key, gate.max, gate.windowMs)
-    if (!state.allowed) {
+    const slot = await takeSlot(env, gate)
+    if (slot === null) {
       await release()
-      return { ok: false, retryAfterSeconds: state.retryAfterSeconds }
+      return { ok: false, retryAfterSeconds: Math.ceil(gate.windowMs / 1000) }
     }
-    taken.push({ gate, slot: state.slot })
+    taken.push({ gate, slot })
   }
   return {
     ok: true,
@@ -84,8 +83,8 @@ export async function setupLock(env: ConsoleEnv, ip: string): Promise<number> {
 
 export async function setupFailed(env: ConsoleEnv, ip: string, network: string): Promise<void> {
   const shop = shopEnv(env)
-  const budget = await checkRateLimit(shop, 'console:setup:global', 'all', SETUP_RECORD_MAX, GLOBAL_WINDOW_MS)
-  if (!budget.allowed) return
+  const budget = await takeSlot(env, { bucket: 'console:setup:global', key: 'all', max: SETUP_RECORD_MAX, windowMs: GLOBAL_WINDOW_MS })
+  if (budget === null) return
   const state = await recordFailedLogin(shop, perNetworkLockoutKey('setup', ip))
   const statements = [auditStatement('setup_fail', network)]
   if (state.locked) statements.push(auditStatement('lockout', network))

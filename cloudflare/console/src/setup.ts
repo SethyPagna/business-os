@@ -87,7 +87,7 @@ export async function setupConfirm(c: ConsoleContext, body: Record<string, unkno
       ...hashes.map((hash) => ({ sql: 'INSERT INTO recovery_codes (code_hash) VALUES (@hash)', params: { hash } })),
       { sql: 'DELETE FROM sessions' },
       { sql: 'DELETE FROM login_lockouts' },
-      { sql: 'DELETE FROM rate_limit_events' },
+      { sql: 'DELETE FROM rate_counters' },
       auditStatement('setup', network(c)),
     ])
   } catch (error) {

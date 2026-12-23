@@ -30,15 +30,18 @@ CREATE TABLE audit_log (
   detail TEXT
 );
 
--- Same shapes as the shop's tables: the shared limiter and lockout modules read them.
-CREATE TABLE rate_limit_events (
+-- Guessing limits: one row per bucket and key, so a full limit costs one row to read.
+-- window_start is milliseconds since 1970.
+CREATE TABLE rate_counters (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   bucket TEXT NOT NULL,
   client_key TEXT NOT NULL,
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  window_start INTEGER NOT NULL,
+  count INTEGER NOT NULL,
+  UNIQUE (bucket, client_key)
 );
-CREATE INDEX idx_rate_limit_events_lookup ON rate_limit_events (bucket, client_key, created_at);
 
+-- Same shape as the shop's table: the shared lockout module reads it.
 CREATE TABLE login_lockouts (
   username TEXT PRIMARY KEY,
   failed_count INTEGER NOT NULL DEFAULT 0,

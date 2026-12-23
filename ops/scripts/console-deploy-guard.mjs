@@ -23,7 +23,7 @@ export const SECRET_NAMES = ['APP_ENCRYPTION_KEY', 'PASSWORD_PEPPER']
 // The one account the console lives in, as its workers.dev subdomain. Secrets for another account are refused.
 export const EXPECTED_SUBDOMAIN = 'khshop'
 // Every table the console's migrations make; a database holding anything else is somebody else's.
-export const CONSOLE_TABLES = ['owner_account', 'recovery_codes', 'sessions', 'audit_log', 'rate_limit_events', 'login_lockouts', 'setup_marks']
+export const CONSOLE_TABLES = ['owner_account', 'recovery_codes', 'sessions', 'audit_log', 'rate_counters', 'login_lockouts', 'setup_marks']
 const SYSTEM_TABLES = ['d1_migrations', '_cf_KV', '_cf_METADATA', 'sqlite_sequence']
 export const API = 'https://api.cloudflare.com/client/v4'
 const MISSING_WORKER_CODE = 10007
