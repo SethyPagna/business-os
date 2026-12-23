@@ -216,7 +216,98 @@ function loaderSweep() {
   assert.deepEqual(loaderOffenders([['routes/sales.ts', 'const d = createLibsqlLoader(config)'], ['lib/db.ts', "atomicBatchRequest(s, false, false)"], ['lib/dbCopy.ts', 'createLibsqlLoader(c)']]), ['routes/sales.ts', 'lib/db.ts'], 'positive control: a planted app call is found')
 }
 
+/** lib/db.ts alone (its one import is a re-export no check here uses), for D1Compat over the facade. */
+function loadDb() {
+  const ts = require('typescript')
+  const source = fs.readFileSync(path.join(__dirname, '../src/lib/db.ts'), 'utf8')
+  const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+  const mod = { exports: {} }
+  new Function('require', 'module', 'exports', js)(() => ({}), mod, mod.exports)
+  return mod.exports
+}
+
+function loadFacade() {
+  const ts = require('typescript')
+  const source = fs.readFileSync(path.join(__dirname, '../src/lib/sql/d1Facade.ts'), 'utf8')
+  const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+  const mod = { exports: {} }
+  const base = loadLibsql()
+  new Function('require', 'module', 'exports', js)(() => base, mod, mod.exports)
+  return mod.exports
+}
+
+/** A COMMIT that failed is definite only if the ROLLBACK after it succeeded: otherwise the transaction ended some other way and may have committed. */
+async function failedCommitCheck() {
+  const { D1Compat } = loadDb()
+  const { createD1Facade } = loadFacade()
+  const commitFails = (commitError, rollbackError) => (steps) => {
+    const results = Array.from({ length: steps }, () => okStmt)
+    const errors = new Array(steps).fill(null)
+    results[steps - 2] = null
+    errors[steps - 2] = commitError
+    if (rollbackError) {
+      results[steps - 1] = null
+      errors[steps - 1] = rollbackError
+    }
+    return batchAnswer(results, errors)
+  }
+  const gone = { message: 'SQLite error: cannot rollback - no transaction is active', code: 'SQLITE_ERROR' }
+  const busy = { message: 'SQLite error: database is locked', code: 'SQLITE_BUSY' }
+  const send = async (make) => {
+    let sends = 0
+    const driver = createLibsqlDriver({ url: DB_URL, authToken: TOKEN, fetch: (url, init) => { sends += 1; return crafted(make)(url, init) } })
+    const error = await new D1Compat(createD1Facade(driver)).batch([{ sql: 'INSERT INTO c_plain(v) VALUES (?)', params: ['x'] }]).then(() => null, (failure) => failure)
+    return { sends, error }
+  }
+  for (const [label, commitError] of [['busy', busy], ['unnamed', { message: 'commit failed', code: null }]]) {
+    const { sends, error } = await send(commitFails(commitError, gone))
+    assert.equal(error.code, 'outcome_unknown', `F1 ${label}: a failed COMMIT with no transaction left is not a definite failure`)
+    assert.equal(sends, 1, `F1 ${label}: the write is sent once`)
+  }
+  const rolledBack = await send(commitFails(busy, null))
+  assert.deepEqual([rolledBack.error.code, rolledBack.sends], ['busy', 2], 'a rolled-back busy COMMIT is still definite and retried once')
+  const violated = await send(commitFails({ message: 'SQLite error: FOREIGN KEY constraint failed', code: 'SQLITE_CONSTRAINT_FOREIGNKEY' }, null))
+  assert.equal(violated.error.code, 'constraint')
+}
+
+/** An error that does not prove the write did not run is outcome_unknown. */
+async function unprovenFailureCheck() {
+  const server = createFakeHranaServer({ token: TOKEN })
+  server.db.exec(plainSchema[0])
+  const driver = createLibsqlDriver({ url: DB_URL, authToken: TOKEN, fetch: server.fetch })
+  const outcomes = async (fault, sql) => {
+    const stmt = { sql, args: [] }
+    server.next(fault)
+    const [one] = await driver.independent([stmt])
+    server.next(fault)
+    const all = await driver.atomic([stmt]).then(() => null, (error) => error)
+    return [one, all]
+  }
+  const write = "INSERT INTO c_plain(v) VALUES ('never')"
+  const unproven = [
+    { echo: 'stream expired', code: 'STREAM_EXPIRED' }, { echo: 'response too large', code: 'RESPONSE_TOO_LARGE' }, { echo: 'the request was blocked' },
+    { echo: 'internal', code: 'INTERNAL' }, { status: 408 }, { status: 499 }, { status: 500 }, { status: 502, body: '<p>blocked by the proxy</p>' }, { status: 503, body: 'quota' },
+  ]
+  for (const fault of unproven) {
+    for (const error of await outcomes(fault, write)) assert.equal(error.code, 'outcome_unknown', `F2 ${JSON.stringify(fault)} gave ${error.code}`)
+    for (const error of await outcomes(fault, 'SELECT 1 AS n')) assert.ok(error.code !== 'outcome_unknown', `a read is never outcome_unknown: ${JSON.stringify(fault)}`)
+  }
+  for (const [fault, code] of [[{ echo: 'x', code: 'BLOCKED' }, 'quota_blocked'], [{ status: 403, body: 'blocked' }, 'quota_blocked'], [{ echo: 'SQLite error: database is locked', code: 'SQLITE_BUSY' }, 'busy'], [{ status: 429 }, 'busy'], [{ status: 401 }, 'unknown']]) {
+    for (const error of await outcomes(fault, write)) assert.equal(error.code, code, `a definite answer stays definite: ${JSON.stringify(fault)}`)
+  }
+  const stepFails = createLibsqlDriver({ url: DB_URL, authToken: TOKEN, fetch: crafted((steps) => batchAnswer([okStmt, null].slice(0, steps), [null, { message: 'upstream gave up', code: null }])) })
+  const [step] = await stepFails.independent([{ sql: write, args: [] }])
+  assert.equal(step.code, 'outcome_unknown', 'an unnamed failure of a single write proves nothing')
+  assert.equal(Number(server.db.prepare('SELECT count(*) AS n FROM c_plain').get().n), 0)
+  server.close()
+}
+
 async function main() {
+  await failedCommitCheck()
+  console.log('PASS a failed COMMIT is definite only when the ROLLBACK after it succeeded, and is not sent again otherwise')
+  await unprovenFailureCheck()
+  console.log('PASS an error that does not prove nothing happened is outcome_unknown for a write')
+
   for (const protocol of ['v3', 'v2']) console.log(`PASS the contract passed ${await protocolCheck(protocol)} checks on a server that answers only ${protocol}`)
   await assert.rejects(protocolCheck('v2', { versions: ['v3'] }))
   assert.throws(() => createLibsqlDriver({ url: DB_URL, authToken: TOKEN, fetch: () => {}, protocol: 'v1' }), /protocol must be v2 or v3/)

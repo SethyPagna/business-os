@@ -119,12 +119,20 @@ function connect(config: LibsqlConfig, foreignKeys: boolean): SqlDriver {
   }
 
   const refused = (status: number, body: string): Failure => {
+    // A timed-out request or a server failure may arrive after the write ran, whatever its page says.
+    if (status >= 500 || status === 408 || status === 499) return dropped(`HTTP ${status}`)
     const text = scrub(body).slice(0, 300)
     if (QUOTA_BODY.test(text)) return sameFailure(new SqlError({ code: 'quota_blocked', retryable: false, raw: `libsql: the database is blocked (HTTP ${status}) ${text}`.trim() }))
     if (status === 429) return sameFailure(new SqlError({ code: 'busy', retryable: true, raw: 'libsql: the database refused the request for now (HTTP 429)' }))
     if (status === 413) return sameFailure(new SqlError({ code: 'too_large', retryable: false, raw: 'libsql: the request is too large (HTTP 413)' }))
-    if (status >= 500) return dropped(`HTTP ${status}`)
     return sameFailure(new SqlError({ code: 'unknown', retryable: false, raw: `libsql: the request was refused (HTTP ${status})` }))
+  }
+
+  // Only an SQLite result or a quota block says a failed write did not run.
+  const answered = (error: HranaError, write: boolean): SqlError => {
+    const code = error.code ?? ''
+    if (!write || code.startsWith('SQLITE_') || code === 'BLOCKED') return fromHrana(error)
+    return dropped('the server reported an error without saying whether the statement ran').forWrite
   }
 
   async function send(requests: HranaRequest[]): Promise<Sent> {
@@ -166,9 +174,9 @@ function connect(config: LibsqlConfig, foreignKeys: boolean): SqlDriver {
 
   const toResult = (result: HranaStmtResult): StmtResult => ({ rows: decodeRows(result), meta: meta(result) })
 
-  const batchOf = (answer: HranaPipelineResult): HranaBatchResult | SqlError => {
-    if (answer.type === 'error') return fromHrana(answer.error)
-    return answer.response.type === 'batch' ? answer.response.result : new SqlError({ code: 'unknown', retryable: false, raw: 'libsql: a batch request got another kind of answer' })
+  const batchOf = (answer: HranaPipelineResult, write: boolean): HranaBatchResult | SqlError => {
+    if (answer.type === 'error') return answered(answer.error, write)
+    return answer.response.type === 'batch' ? answer.response.result : undecodable(write)
   }
 
   /** The foreign-key pragma is step 0 and gates every other step, so a refusal means nothing ran: a definite failure. */
@@ -200,8 +208,9 @@ function connect(config: LibsqlConfig, foreignKeys: boolean): SqlDriver {
       }
       const sent = await send([independentBatchRequest(encoded, foreignKeys)])
       if ('failed' in sent) return failAll((index) => (isWriteSql(stmts[index].sql) ? sent.failed.forWrite : sent.failed.forRead))
-      const answer = batchOf(sent.ok.results[0])
-      if (answer instanceof SqlError) return failAll(() => answer)
+      const first = sent.ok.results[0]
+      const answer = batchOf(first, false)
+      if (answer instanceof SqlError) return failAll((index) => batchOf(first, isWriteSql(stmts[index].sql)) as SqlError)
       if (answer.step_results.length !== sendable.length + INDEPENDENT_FIRST_STATEMENT) return failAll((index) => undecodable(isWriteSql(stmts[index].sql)))
       const prelude = pragmaFailure(answer)
       if (prelude) return failAll(() => prelude)
@@ -209,7 +218,7 @@ function connect(config: LibsqlConfig, foreignKeys: boolean): SqlDriver {
         const slot = INDEPENDENT_FIRST_STATEMENT + position
         const failure = answer.step_errors[slot]
         if (failure) {
-          out[index] = fromHrana(failure)
+          out[index] = answered(failure, isWriteSql(stmts[index].sql))
           return
         }
         try {
@@ -233,7 +242,7 @@ function connect(config: LibsqlConfig, foreignKeys: boolean): SqlDriver {
       const writes = stmts.some((one) => isWriteSql(one.sql))
       const sent = await send([atomicBatchRequest(encoded, options?.readOnly === true, foreignKeys)])
       if ('failed' in sent) throw writes ? sent.failed.forWrite : sent.failed.forRead
-      const answer = batchOf(sent.ok.results[0])
+      const answer = batchOf(sent.ok.results[0], writes)
       if (answer instanceof SqlError) throw answer
       const { step_results: stepResults, step_errors: stepErrors } = answer
       const count = stmts.length
@@ -241,12 +250,15 @@ function connect(config: LibsqlConfig, foreignKeys: boolean): SqlDriver {
       if (stepResults.length !== count + 4) throw undecodable(writes)
       const prelude = pragmaFailure(answer)
       if (prelude) throw prelude
+      const rolledBack = stepResults[commit + 1] !== null && stepErrors[commit + 1] === null
       for (let slot = 1; slot <= commit; slot += 1) {
         const failure = stepErrors[slot]
-        if (failure) throw fromHrana(failure, slot >= ATOMIC_FIRST_STATEMENT && slot < commit ? slot - ATOMIC_FIRST_STATEMENT : undefined)
+        if (!failure) continue
+        // A failed COMMIT that left no transaction to roll back may have committed.
+        if (slot === commit && !rolledBack) throw undecodable(writes)
+        throw fromHrana(failure, slot >= ATOMIC_FIRST_STATEMENT && slot < commit ? slot - ATOMIC_FIRST_STATEMENT : undefined)
       }
       if (stepResults[commit] === null) {
-        const rolledBack = stepResults[commit + 1] !== null && stepErrors[commit + 1] === null
         throw rolledBack ? new SqlError({ code: 'unknown', retryable: false, raw: 'libsql: the server skipped the commit step; the batch was rolled back and nothing was saved' }) : undecodable(writes)
       }
       try {
