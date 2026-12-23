@@ -244,7 +244,9 @@
     const checked = (it) => (it.on ? !!it.on() : choice && it.v === current)
     const buttons = items.map((it) => h('button', { type: 'button', class: btn, data: Object.assign({ act: it.act, hint: it.hint }, it.data), on: { click: () => choose(it, false) } }, face(it, it.text)))
     const row = h('div', { class: 'fold-row', role: 'group', 'aria-label': o.label }, buttons)
-    const probe = h('div', { class: 'fold-probe', 'aria-hidden': 'true' }, items.map((it) => h('span', { class: btn }, face(it, it.text))))
+    // The second set is what the row looks like with the short texts, which have no icon.
+    const shorts = items.some((it) => it.short) ? items.map((it) => h('span', { class: btn }, h('span', { class: 'fold-t' }, it.short || it.text), count(it))) : []
+    const probe = h('div', { class: 'fold-probe', 'aria-hidden': 'true' }, items.map((it) => h('span', { class: btn }, face(it, it.text))), shorts)
     const more = h('button', { class: 'ibtn fold-more', type: 'button', data: { act: o.act + '-more' } }, ic('dots'))
     const hidden = () => (pick ? items.map((it, i) => i).filter((i) => pick.indexOf(i) === -1) : [])
 
@@ -266,6 +268,7 @@
           const v = String(it.n())
           b.querySelector('.n').textContent = v
           probe.children[i].querySelector('.n').textContent = v
+          if (shorts.length) shorts[i].querySelector('.n').textContent = v
         }
       })
       const onCount = hidden().map((i) => items[i]).concat(extras).filter((it) => it.on && it.on()).length
@@ -278,18 +281,25 @@
     const fit = () => {
       const avail = box.clientWidth
       if (!avail) return
-      const w = items.length ? 1 + Math.max(...Array.from(probe.children, (c) => c.offsetWidth)) : 0
-      const n = root.BOSCore.foldCount(avail, w, 4, moreW, items.length, extras.length > 0)
-      const short = n === 1 && w > avail - moreW - 4
+      const widths = Array.from(probe.children, (c) => 1 + c.offsetWidth)
+      const full = widths.slice(0, items.length)
+      const cuts = shorts.length ? widths.slice(items.length) : null
+      const { short, n } = root.BOSCore.foldMode(avail, full, cuts, 4, moreW, extras.length > 0)
+      const w = Math.max(0, ...((short && cuts) || full))
       box.classList.toggle('is-short', short)
       buttons.forEach((b, i) => {
         const it = items[i]
         const cut = short && it.short
         b.querySelector('.fold-t').textContent = cut ? it.short : it.text
-        if (cut) b.setAttribute('aria-label', it.text + (it.n ? ' ' + it.n() : ''))
-        else b.removeAttribute('aria-label')
+        if (cut) {
+          b.setAttribute('aria-label', it.text + (it.n ? ' ' + it.n() : ''))
+          b.setAttribute('title', it.text)
+        } else {
+          b.removeAttribute('aria-label')
+          b.removeAttribute('title')
+        }
       })
-      row.style.gridTemplateColumns = 'repeat(' + n + ', ' + (o.fill || short ? 'minmax(0, 1fr)' : w + 'px') + ')'
+      row.style.gridTemplateColumns = 'repeat(' + Math.max(1, n) + ', ' + (o.fill || (short && n === 1) ? 'minmax(0, 1fr)' : w + 'px') + ')'
       const next = root.BOSCore.foldPick(items.length, n, items.findIndex((it) => it.v === current && !it.on))
       if (pick && next.join() === pick.join()) return
       const focused = document.activeElement

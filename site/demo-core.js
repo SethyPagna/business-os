@@ -267,13 +267,24 @@
     if (!always && count * w + (count - 1) * gap <= avail) return count
     return Math.max(1, Math.min(count, Math.floor((avail - moreW) / (w + gap))))
   }
+  // Short texts are tried before anything folds. The selection is not an input, so choosing never flickers.
+  const foldMode = (room, full, short, gap, moreW, always) => {
+    const count = full.length
+    if (!count) return { short: false, n: 0 }
+    const fits = (list) => count * Math.max(...list) + (count - 1) * gap + (always ? moreW + gap : 0) <= room
+    if (fits(full)) return { short: false, n: count }
+    if (short && fits(short)) return { short: true, n: count }
+    const w = Math.max(...full)
+    const n = foldCount(room, w, gap, moreW, count, always)
+    return { short: n === 1 && w > room - moreW - gap, n }
+  }
   // Which ones show: the first n, but the selected one always shows, in the last place.
   const foldPick = (count, n, sel) => {
     const out = Array.from({ length: Math.min(n, count) }, (_, i) => i)
     if (sel >= out.length && sel < count) out[out.length - 1] = sel
     return out
   }
-  const core = { foldCount, foldPick, invoiceOf, histNew, histPush, histUndo, histRedo, redeemUnits, pointsAfterSale, methodsOf, paidOf, saleMoney, khrToUsd, lineDiscBad, unitOf, saleUnit, tenderOf, POINTS_PER_USD, lineOffCents, rielCashValid, exactRielTender, tenderCovers, payableAfterPct, pointsBreakdown, pointsBalance, pts, RATE, METHODS, RANGES, pad, group, usd, riel, toCents, cents, ymdOf, addDays, phnomPenh, fmtDate, stamp, priceOf, discountCents, discountTooBig, tenderCents, shopDay, cartTotals, saleTotals, buildSales, rangeOf, report, stockNow, receiptNo }
+  const core = { foldCount, foldMode, foldPick, invoiceOf, histNew, histPush, histUndo, histRedo, redeemUnits, pointsAfterSale, methodsOf, paidOf, saleMoney, khrToUsd, lineDiscBad, unitOf, saleUnit, tenderOf, POINTS_PER_USD, lineOffCents, rielCashValid, exactRielTender, tenderCovers, payableAfterPct, pointsBreakdown, pointsBalance, pts, RATE, METHODS, RANGES, pad, group, usd, riel, toCents, cents, ymdOf, addDays, phnomPenh, fmtDate, stamp, priceOf, discountCents, discountTooBig, tenderCents, shopDay, cartTotals, saleTotals, buildSales, rangeOf, report, stockNow, receiptNo }
   if (typeof module !== 'undefined' && module.exports) module.exports = core
   else root.BOSCore = core
 })(typeof window !== 'undefined' ? window : globalThis)

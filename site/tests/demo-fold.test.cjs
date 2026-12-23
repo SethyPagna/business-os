@@ -161,12 +161,13 @@ const fakeDom = () => {
     click () { (this.on.click || []).slice().forEach((f) => f({})) }
     focus () { doc.activeElement = this }
     getBoundingClientRect () { return { left: 0, top: 0, right: 100, bottom: 100, width: 100, height: 100 } }
-    get offsetWidth () { return this.parentNode && this.parentNode.classList.contains('fold-probe') ? 80 : 100 }
+    get offsetWidth () { return this.parentNode && this.parentNode.classList.contains('fold-probe') ? doc.faceWidth(this) : 100 }
     get clientWidth () { return this.classList.contains('fold') ? this.w : 100 }
   }
   const doc = new El('document')
   doc.body = new El('body')
   doc.activeElement = doc.body
+  doc.faceWidth = () => 80
   doc.documentElement = { clientWidth: 800 }
   doc.createElement = (t) => new El(t)
   doc.createElementNS = (ns, t) => new El(t)
@@ -243,6 +244,51 @@ const runRows = () => {
   assert.strictEqual(other.button('x').getAttribute('aria-label'), null)
 }
 check('foldRow: fold, open, choose, Escape, focus, data-fold, one menu', runRows)
+
+// Three items: full widest 160, short widest 80.
+const FULL = [81, 81, 161]
+const SHORTS = [81, 81, 81]
+check('foldMode: all fit at full text', () => assert.deepStrictEqual(core.foldMode(600, FULL, SHORTS, 4, 36, false), { short: false, n: 3 }))
+check('foldMode: all fit only when short', () => assert.deepStrictEqual(core.foldMode(300, FULL, SHORTS, 4, 36, false), { short: true, n: 3 }))
+check('foldMode: not even short, so it folds with full texts', () => assert.deepStrictEqual(core.foldMode(220, FULL, SHORTS, 4, 36, false), { short: false, n: foldCount(220, 161, 4, 36, 3, false) }))
+check('foldMode: no short texts behaves as before', () => {
+  for (let room = 40; room < 600; room += 7) {
+    const n = foldCount(room, 161, 4, 36, 3, false)
+    const out = core.foldMode(room, FULL, null, 4, 36, false)
+    assert.strictEqual(out.n, n, 'room ' + room)
+    assert.strictEqual(out.short, n === 1 && 161 > room - 40, 'room ' + room)
+  }
+})
+check('foldMode: extras keep the "..." room', () => assert.deepStrictEqual(core.foldMode(260, FULL, SHORTS, 4, 36, true), { short: false, n: 1 }))
+check('foldMode: no items', () => assert.deepStrictEqual(core.foldMode(100, [], null, 4, 36, true), { short: false, n: 0 }))
+
+check('foldRow: short texts are tried before anything folds, whatever is selected', () => {
+  const doc = global.document
+  doc.faceWidth = (el) => (el.textContent.length > 10 ? 160 : 80)
+  const row = window.BOSUI.foldRow({ label: 'Status', more: 'More', onText: '{n} on', act: 's', current: 'all', onPick: () => {},
+    items: [{ v: 'all', text: 'All', act: 's-all' }, { v: 'not', text: 'Not', act: 's-not' }, { v: 'wait', text: 'Waiting for approval', short: 'Waiting', act: 's-wait' }] })
+  doc.body.append(row)
+  const texts = () => row.querySelector('.fold-row').children.map((b) => b.textContent)
+  row.w = 300
+  for (const sel of ['all', 'not', 'wait']) {
+    row.paint(sel)
+    assert.deepStrictEqual(texts(), ['All', 'Not', 'Waiting'], sel)
+    assert.ok(row.classList.contains('is-short'), sel)
+    assert.strictEqual(row.querySelector('.fold-more').parentNode.hidden, true, sel)
+  }
+  assert.strictEqual(row.button('wait').getAttribute('aria-label'), 'Waiting for approval')
+  assert.strictEqual(row.button('wait').getAttribute('title'), 'Waiting for approval')
+  row.w = 600
+  row.paint()
+  assert.deepStrictEqual(texts(), ['All', 'Not', 'Waiting for approval'])
+  assert.ok(!row.classList.contains('is-short'))
+  assert.strictEqual(row.button('wait').getAttribute('title'), null)
+  row.w = 220
+  row.paint('all')
+  assert.ok(!row.classList.contains('is-short'))
+  assert.strictEqual(row.querySelector('.fold-more').parentNode.hidden, false)
+  doc.faceWidth = () => 80
+})
 
 check('a guided play opens "..." before it presses a folded item', () => {
   const src = read('demo.js')
