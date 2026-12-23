@@ -1,0 +1,29 @@
+name: libsql-smoke
+
+on:
+  push:
+    branches:
+      - lane/turso-smoke-20261224
+
+permissions:
+  contents: read
+
+concurrency:
+  group: libsql-smoke
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    name: One read and one write on the empty test database
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Smoke
+        env:
+          TURSO_TEST_DB_URL: ${{ secrets.TURSO_TEST_DB_URL }}
+          TURSO_TEST_AUTH_TOKEN: ${{ secrets.TURSO_TEST_AUTH_TOKEN }}
+        run: node cloudflare/scripts/libsql-smoke.cjs
