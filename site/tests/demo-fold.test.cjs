@@ -99,6 +99,29 @@ check('only foldRow makes an element with class fold', () => {
   assert.deepStrictEqual(made, ['demo-ui.js'])
 })
 
+// Fixes from the browser review of the phone view.
+const bodyOf = (sel) => rules.filter((r) => r.sel.split(',').some((s) => s.trim() === sel)).map((r) => r.body).join(';')
+check('no rule lets .cs-chips scroll sideways', () => assert.deepStrictEqual(naming('cs-chips').filter(scrolls).map((r) => r.sel), []))
+check('the invoice state filters are a fold row', () => assert.ok(/act: 'iv-s',/.test(read('demo-manage.js'))))
+check('on the phone the dashboard, products and sales screens have a fixed height, so they scroll', () => {
+  for (const cls of ['dash', 'prod', 'sl']) assert.ok(/(^|[;\s])height:\s*100%/.test(bodyOf('.app-phone .' + cls)), cls)
+})
+check('the report select offers every report view', () => {
+  const src = read('demo-manage.js')
+  const views = ['overview', 'receipts'].concat(src.match(/const VIEWS = \[([^\]]*)\]/)[1].match(/[a-z]+/g))
+  const offered = [...src.matchAll(/h\('option', \{ value: '([a-z]+)' \}/g)].map((m) => m[1])
+  assert.deepStrictEqual(offered.sort(), views.sort())
+})
+check('the customer search text fits the box', () => assert.ok(strings.cu_search.en.length <= 22, strings.cu_search.en))
+check('the points labels are Khmer where the system has Khmer', () => {
+  for (const k of ['pts_earned', 'pts_redeemed', 'pts_reward']) assert.notStrictEqual(strings[k].km, strings[k].en, k)
+})
+check('the message bubble has no pill shape and takes its text width', () => {
+  const body = bodyOf('.toast')
+  assert.ok(!/border-radius:\s*var\(--app-r-pill\)/.test(body))
+  assert.ok(/(^|[;\s])width:\s*max-content/.test(body))
+})
+
 // A small DOM: enough to run foldRow and its popover. Every item face is 80 px, a row button 100 px.
 const fakeDom = () => {
   class El {
