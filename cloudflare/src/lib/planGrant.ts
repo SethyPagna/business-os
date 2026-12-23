@@ -1,6 +1,6 @@
 // A connected shop's grant: its own short list of features and limits, stored
 // in the system_flags row 'plan_grant' and read by lib/planPrime.ts.
-// "Connected" means PLAN_CONSOLE_URL is set; without it the row is never read.
+// "Connected" means PLAN_CONSOLE_URL is an https address; otherwise the row is never read.
 
 import type { Env } from '../index'
 
@@ -21,7 +21,12 @@ export type PlanGrant = {
   readonly comes_with: Readonly<Record<string, string>>
 }
 
-export const planConnected = (env: Env): boolean => !!String((env as Env | null | undefined)?.PLAN_CONSOLE_URL ?? '').trim()
+// The one test of "connected". Anything but an https address ('off', 'none', an http one) leaves the shop unconnected.
+export function planConnected(env: Env): boolean {
+  const raw = String((env as Env | null | undefined)?.PLAN_CONSOLE_URL ?? '').trim()
+  if (!/^https:\/\//i.test(raw)) return false
+  try { return !!new URL(raw).hostname } catch { return false }
+}
 
 type Row = Record<string, unknown>
 const isRow = (v: unknown): v is Row => !!v && typeof v === 'object' && !Array.isArray(v)

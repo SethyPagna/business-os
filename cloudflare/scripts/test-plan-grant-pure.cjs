@@ -100,6 +100,26 @@ check('not connected: primePlan and loadPlanGrant run no statement at all', asyn
   assert.equal(w.switches.SWITCH_ROWS_SQL, OLD_SQL)
 })
 
+check('only an https address connects a shop', async () => {
+  flag('plan_grant', grant({ features: { ai: false, gdrive: false, backup_auto: false } }))
+  for (const PLAN_CONSOLE_URL of ['off', 'false', '0', 'none', 'true', 'https', 'https://', 'http://console.example.test', 'console.example.test', 'https:console.example.test', 'https://two words', 0, false]) {
+    const w = isolate()
+    const env = { PLAN_CONSOLE_URL }
+    await w.read(env)
+    assert.equal(w.grants.planConnected(env), false, String(PLAN_CONSOLE_URL))
+    assert.deepEqual(w.statements, [], String(PLAN_CONSOLE_URL))
+    assert.deepEqual(has(w, env), [true, true, true], String(PLAN_CONSOLE_URL))
+  }
+  const { planConnected } = isolate().grants
+  for (const PLAN_CONSOLE_URL of [CONSOLE, ' https://console.example.test/ ', 'HTTPS://console.example.test']) assert.equal(planConnected({ PLAN_CONSOLE_URL }), true, PLAN_CONSOLE_URL)
+})
+
+check('no Worker config in the repository connects a shop', async () => {
+  for (const file of ['wrangler.toml', 'wrangler.free.toml']) {
+    assert.ok(!fs.readFileSync(path.join(__dirname, '..', file), 'utf8').includes('PLAN_CONSOLE_URL'), file)
+  }
+})
+
 check('connected: one statement per memo period, of the one grant row', async () => {
   flag('plan_grant', grant())
   const w = isolate()
