@@ -1,0 +1,540 @@
+// The database copy tool: D1 to Turso, and Turso back to a fresh D1. The only caller of the libSQL loader.
+//
+// All progress lives in one row of `_copy_job` in the database being written, so the old database is not changed by a
+// running job. Every write is one batch that first checks the row's sequence number: two runners, or a write whose answer
+// was lost, can never load the same rows twice. Each source row is read twice: once to copy it and once to prove the source
+// did not change; the target is read once against the same fingerprint.
+//
+// Rows carry passwords, keys and customer data. A failure records only the phase, table, page number and a fixed code, and
+// nothing here logs a value, a statement, a database message, the address or the token.
+
+import type { SqlDriver, Stmt, StmtResult } from './sql/driver'
+import { toSqlValue } from './sql/driver'
+import { SqlError } from './sql/errors'
+import { createD1Driver } from './sql/d1Driver'
+import { createLibsqlDriver, createLibsqlLoader } from './sql/libsqlDriver'
+import { readDatabaseBackend, type BackendEnv } from './sql/selectBackend'
+import {
+  COPY_JOB_TABLE, COPY_PAGE_BYTES, COPY_PAGE_ROWS, COPY_PAGE_ROWS_MAX, CopyRefusal, EMPTY_HASH,
+  chainHash, chunkRows, collapseSql, insertStmt, loadOrder, pageRows, pageSql, planSchema, quoteIdent, ridColumnFor,
+  type MasterRow, type SchemaPlan, type TableClass,
+} from './dbCopyCore'
+
+export { CopyRefusal }
+
+export type CopyDirection = 'to-turso' | 'to-d1'
+
+export interface CopyEnv extends BackendEnv {
+  DB?: D1Database
+  IMPORT_DB?: D1Database
+  /** A fresh, empty D1 database bound only for the way back from Turso. */
+  DB_COPY_TARGET?: D1Database
+}
+
+export interface CopyEnds {
+  direction: CopyDirection
+  source: SqlDriver
+  target: SqlDriver
+}
+
+export interface TableProgress {
+  cls: TableClass
+  virtual: boolean
+  columns?: string[]
+  rid?: string
+  limit?: number
+  cursor: string | null
+  rows: number
+  pages: number
+  /** Source rows this job has read from the table, as the source database counts them. */
+  rowsRead: number
+  hash: string
+  shapeAt?: number
+  shapeDone?: boolean
+  check?: { cursor: string | null; rows: number; targetRows: number; source: string; target: string }
+  verified?: boolean
+}
+
+export interface SearchCheck { table: string; term: number; source: number; target: number; same: boolean }
+export interface CopyFailure { phase: string; table: string | null; page: number; code: string }
+
+export interface CopyJob {
+  id: string
+  direction: CopyDirection
+  state: 'running' | 'verified' | 'failed' | 'aborted'
+  phase: 'schema' | 'rows' | 'finish' | 'verify' | 'done'
+  pageRows: number
+  searchTerms: string[]
+  order: string[]
+  tables: Record<string, TableProgress>
+  at: number
+  step: number
+  warnings: string[]
+  search: SearchCheck[]
+  failure: CopyFailure | null
+}
+
+export type CopyOutcome = 'more' | 'verified' | 'failed' | 'aborted' | 'stale' | 'gone'
+
+const stmt = (sql: string, args: unknown[] = []): Stmt => ({ sql, args: args.map(toSqlValue) })
+
+const INTERNAL_TABLE = /^(?:sqlite_|_cf_|_litestream|libsql_)/i
+const MASTER_SQL = 'SELECT type, name, tbl_name, sql FROM sqlite_master'
+/** Worth another try later: the cursor has not moved past anything that was not committed. */
+const TRANSIENT = new Set(['busy', 'network', 'outcome_unknown', 'overloaded'])
+/** The copy and the source disagree: only a new, empty target can answer that. */
+const VERDICTS = new Set(['source_changed', 'target_differs', 'schema_differs', 'foreign_key_differs', 'search_differs', 'sequence_differs'])
+const MAX_SEARCH_TERMS = 10
+const MAX_SEARCH_TERM = 64
+const SEARCH_LIMIT = 1000
+
+/** D1 always enforces foreign keys; this puts the check at the end of each batch. */
+function deferredForeignKeys(driver: SqlDriver): SqlDriver {
+  return {
+    kind: driver.kind,
+    independent: (stmts, options) => driver.independent(stmts, options),
+    atomic: async (stmts, options) => (await driver.atomic([stmt('PRAGMA defer_foreign_keys = ON'), ...stmts], options)).slice(1),
+  }
+}
+
+/**
+ * The two databases of one direction. The Turso address and key are read straight from the secrets the backend switch uses
+ * (lib/sql/selectBackend.ts checks their shape); a missing or malformed one refuses without saying anything about it.
+ * IMPORT_DB is never a side: it stays on D1.
+ */
+export function copyEnds(env: CopyEnv, direction: CopyDirection, fetcher: typeof fetch = (input, init) => fetch(input, init)): CopyEnds {
+  const turso = readDatabaseBackend({ DB_BACKEND: 'libsql', TURSO_DB_URL: env.TURSO_DB_URL, TURSO_AUTH_TOKEN: env.TURSO_AUTH_TOKEN, TURSO_PROTOCOL: env.TURSO_PROTOCOL })
+  if (turso.kind !== 'libsql') throw new CopyRefusal('turso_settings')
+  const config = { url: turso.url, authToken: turso.authToken, protocol: turso.protocol, fetch: fetcher }
+  if (direction === 'to-turso') {
+    // With DB_BACKEND set, env.DB already is Turso: there is nothing older to copy from.
+    if (env.DB_BACKEND || !env.DB) throw new CopyRefusal('source_not_d1')
+    return { direction, source: createD1Driver(env.DB), target: createLibsqlLoader(config) }
+  }
+  if (direction !== 'to-d1') throw new CopyRefusal('direction')
+  if (env.DB_BACKEND !== 'libsql') throw new CopyRefusal('source_not_turso')
+  const target = env.DB_COPY_TARGET
+  if (!target) throw new CopyRefusal('no_target_database')
+  if (target === env.IMPORT_DB || target === env.DB) throw new CopyRefusal('target_not_allowed')
+  return { direction, source: createLibsqlDriver(config), target: deferredForeignKeys(createD1Driver(target)) }
+}
+
+async function query(driver: SqlDriver, sql: string, args: unknown[] = []): Promise<StmtResult> {
+  const [result] = await driver.independent([stmt(sql, args)])
+  if (result instanceof SqlError) throw result
+  return result
+}
+
+const rowsOf = async <T>(driver: SqlDriver, sql: string, args: unknown[] = []): Promise<T[]> => (await query(driver, sql, args)).rows as unknown as T[]
+
+/** The job row, read from the database being written; null when this database holds no such job. */
+export async function readCopyJob(driver: SqlDriver, jobId: string): Promise<{ seq: number; job: CopyJob } | null> {
+  const found = await rowsOf<{ name: string }>(driver, "SELECT name FROM sqlite_master WHERE type='table' AND name=?", [COPY_JOB_TABLE])
+  if (!found.length) return null
+  const rows = await rowsOf<{ seq: number; data: string }>(driver, `SELECT seq, data FROM ${COPY_JOB_TABLE} WHERE id=?`, [jobId])
+  return rows.length ? { seq: Number(rows[0].seq), job: JSON.parse(rows[0].data) as CopyJob } : null
+}
+
+function searchTermsOf(value: unknown): string[] {
+  if (value === undefined) return []
+  if (!Array.isArray(value) || value.length > MAX_SEARCH_TERMS || value.some((term) => typeof term !== 'string' || !term || term.length > MAX_SEARCH_TERM)) throw new CopyRefusal('search_terms')
+  return value as string[]
+}
+
+/** Starts a job on an empty target. The same job id on its own target answers the job that is there; anything else in the target refuses. */
+export async function createCopyJob(ends: CopyEnds, input: { jobId: string; pageRows?: unknown; searchTerms?: unknown }): Promise<CopyJob> {
+  const pageRowsAsked = input.pageRows === undefined ? COPY_PAGE_ROWS : input.pageRows
+  if (!Number.isInteger(pageRowsAsked) || (pageRowsAsked as number) < 1 || (pageRowsAsked as number) > COPY_PAGE_ROWS_MAX) throw new CopyRefusal('page_rows')
+  const searchTerms = searchTermsOf(input.searchTerms)
+  const objects = (await rowsOf<{ name: string }>(ends.target, 'SELECT name FROM sqlite_master')).filter((row) => !INTERNAL_TABLE.test(row.name))
+  if (objects.length) {
+    const own = await readCopyJob(ends.target, input.jobId)
+    if (own && own.job.direction === ends.direction) return own.job
+    throw new CopyRefusal('target_not_empty')
+  }
+  const job: CopyJob = {
+    id: input.jobId, direction: ends.direction, state: 'running', phase: 'schema', pageRows: pageRowsAsked as number, searchTerms,
+    order: [], tables: {}, at: 0, step: 0, warnings: [], search: [], failure: null,
+  }
+  await ends.target.atomic([
+    stmt(`CREATE TABLE ${COPY_JOB_TABLE}(id TEXT PRIMARY KEY, seq INTEGER NOT NULL, data TEXT NOT NULL)`),
+    stmt(`INSERT INTO ${COPY_JOB_TABLE}(id, seq, data) VALUES(?, 0, ?)`, [job.id, JSON.stringify(job)]),
+  ])
+  return job
+}
+
+async function writeJob(target: SqlDriver, seq: number, job: CopyJob, stmts: Stmt[] = []): Promise<void> {
+  await target.atomic([
+    stmt(`SELECT CASE WHEN (SELECT seq FROM ${COPY_JOB_TABLE} WHERE id=?)=? THEN 1 ELSE json_extract('[1]','$[copy_cursor_moved]') END`, [job.id, seq]),
+    ...stmts,
+    stmt(`UPDATE ${COPY_JOB_TABLE} SET seq=seq+1, data=? WHERE id=?`, [JSON.stringify(job), job.id]),
+  ])
+}
+
+const movedOn = (error: unknown): boolean => error instanceof SqlError && error.guardCode === 'copy_cursor_moved'
+
+const codeOf = (error: unknown): string => (error instanceof CopyRefusal || error instanceof SqlError ? error.code : 'internal')
+
+interface PragmaColumn { name: string; type: string; notnull: number; dflt_value: string | null; pk: number; hidden: number }
+interface PragmaIndex { name: string; unique: number; partial: number; origin: string }
+
+class Run {
+  calls = 0
+  private job!: CopyJob
+  private seq = 0
+  private source: SqlDriver
+  private target: SqlDriver
+
+  constructor(ends: CopyEnds) {
+    const counted = (driver: SqlDriver): SqlDriver => ({
+      kind: driver.kind,
+      independent: (stmts, options) => { this.calls += 1; return driver.independent(stmts, options) },
+      atomic: (stmts, options) => { this.calls += 1; return driver.atomic(stmts, options) },
+    })
+    this.source = counted(ends.source)
+    this.target = counted(ends.target)
+  }
+
+  private async commit(stmts: Stmt[] = []): Promise<void> {
+    await writeJob(this.target, this.seq, this.job, stmts)
+    this.seq += 1
+  }
+
+  /** Writes while the old database is being read must be refused: the lock the job was started under has to be there still. */
+  private async requireLock(): Promise<void> {
+    const rows = await rowsOf<{ value: string }>(this.source, "SELECT value FROM system_flags WHERE key='maintenance'")
+    let flag: { mode?: unknown; jobId?: unknown } | null = null
+    try { flag = rows.length ? JSON.parse(rows[0].value) : null } catch { flag = null }
+    if (flag?.mode !== 'database-move' || flag.jobId !== this.job.id) throw new CopyRefusal('lock_missing')
+  }
+
+  /** Works until the job ends or `budget` database calls are used; at least one unit of work each time. */
+  async run(jobId: string, budget: number): Promise<CopyOutcome> {
+    const found = await readCopyJob(this.target, jobId)
+    if (!found) return 'gone'
+    this.job = found.job
+    this.seq = found.seq
+    if (this.job.state !== 'running') return this.job.state
+    try {
+      await this.requireLock()
+      do {
+        await this.advance()
+      } while (this.job.state === 'running' && this.calls < budget)
+      return this.job.state === 'running' ? 'more' : this.job.state
+    } catch (error) {
+      if (movedOn(error)) return 'stale'
+      if (error instanceof SqlError && TRANSIENT.has(error.code)) throw error
+      return this.fail(jobId, error)
+    }
+  }
+
+  private async fail(jobId: string, error: unknown): Promise<CopyOutcome> {
+    const table = error instanceof CopyRefusal && error.table ? error.table : this.tableAt()
+    const committed = await readCopyJob(this.target, jobId)
+    if (!committed) return 'gone'
+    committed.job.state = 'failed'
+    committed.job.failure = { phase: committed.job.phase, table, page: table ? committed.job.tables[table]?.pages ?? 0 : 0, code: codeOf(error) }
+    await writeJob(this.target, committed.seq, committed.job)
+    return 'failed'
+  }
+
+  private tableAt(): string | null {
+    return this.job.phase === 'rows' || this.job.phase === 'verify' ? this.job.order[this.job.at] ?? null : null
+  }
+
+  private async plan(driver: SqlDriver): Promise<SchemaPlan> {
+    return planSchema(await rowsOf<MasterRow>(driver, MASTER_SQL))
+  }
+
+  private advance(): Promise<void> {
+    switch (this.job.phase) {
+      case 'schema': return this.createSchema()
+      case 'rows': return this.copyRows()
+      case 'finish': return this.finish()
+      case 'verify': return this.verify()
+      default: throw new CopyRefusal('phase')
+    }
+  }
+
+  private async createSchema(): Promise<void> {
+    const plan = await this.plan(this.source)
+    const tables = [...plan.tables.filter((table) => !table.virtual), ...plan.tables.filter((table) => table.virtual)]
+    const byName = new Map(tables.map((table) => [table.name, table]))
+    this.job.order = [...loadOrder(tables.filter((table) => !table.virtual)), ...tables.filter((table) => table.virtual).map((table) => table.name)]
+    for (const name of this.job.order) {
+      const table = byName.get(name)!
+      this.job.tables[name] = { cls: table.cls, virtual: table.virtual, cursor: null, rows: 0, pages: 0, rowsRead: 0, hash: EMPTY_HASH }
+    }
+    this.job.phase = 'rows'
+    this.job.at = 0
+    await this.commit(tables.map((table) => stmt(table.sql)))
+  }
+
+  private async columnsOf(name: string): Promise<{ columns: string[]; rid: string }> {
+    const found = await rowsOf<PragmaColumn>(this.source, `PRAGMA table_xinfo(${quoteIdent(name)})`)
+    if (found.some((column) => Number(column.hidden) > 1)) throw new CopyRefusal('generated_columns_unsupported', name)
+    const columns = found.filter((column) => Number(column.hidden) === 0).map((column) => column.name)
+    return { columns, rid: ridColumnFor(columns) }
+  }
+
+  private limitFor(progress: TableProgress): number {
+    return Math.min(progress.limit ?? this.job.pageRows, this.job.pageRows)
+  }
+
+  private async copyRows(): Promise<void> {
+    while (this.job.at < this.job.order.length && this.job.tables[this.job.order[this.job.at]].cls !== 'copy') this.job.at += 1
+    const name = this.job.order[this.job.at]
+    if (name === undefined) {
+      this.job.phase = 'finish'
+      this.job.step = 0
+      return this.commit()
+    }
+    const progress = this.job.tables[name]
+    if (!progress.columns) Object.assign(progress, await this.columnsOf(name))
+    const columns = progress.columns!
+    const rid = progress.rid!
+    const asked = this.limitFor(progress)
+    const page = await query(this.source, pageSql(name, columns, rid, progress.cursor, asked))
+    progress.rowsRead += page.meta.rowsRead ?? page.rows.length
+    const rows = pageRows(page.rows, columns.length, name)
+    if (!rows.length) {
+      this.job.at += 1
+      return this.commit()
+    }
+    progress.limit = Math.max(1, Math.min(this.job.pageRows, Math.floor((COPY_PAGE_BYTES * rows.length) / rows.reduce((sum, row) => sum + row.bytes, 0))))
+    const chunks = chunkRows(rows, this.job.pageRows)
+    for (const [index, chunk] of chunks.entries()) {
+      const inserts = chunk.map((row) => insertStmt(name, rid, columns, row))
+      for (const row of chunk) progress.hash = chainHash(progress.hash, row)
+      progress.cursor = chunk[chunk.length - 1].rid
+      progress.rows += chunk.length
+      progress.pages += 1
+      if (index === chunks.length - 1 && rows.length < asked) this.job.at += 1
+      await this.commit(inserts)
+    }
+  }
+
+  /** Indexes, views, the next automatic ids, the search indexes and, last, the triggers, so none fires while rows load. */
+  private async finish(): Promise<void> {
+    const plan = await this.plan(this.source)
+    const steps: Array<() => Promise<Stmt[]>> = [
+      ...[...plan.indexes, ...plan.views].map((object) => async () => [stmt(object.sql)]),
+      async () => this.sequence(),
+      ...plan.tables.filter((table) => table.cls === 'rebuild').map((table) => async () => [stmt(`INSERT INTO ${quoteIdent(table.name)}(${quoteIdent(table.name)}) VALUES('rebuild')`)]),
+      async () => plan.triggers.map((trigger) => stmt(trigger.sql)),
+    ]
+    const step = steps[this.job.step]
+    const stmts = step ? await step() : []
+    this.job.step += 1
+    if (this.job.step >= steps.length) {
+      this.job.phase = 'verify'
+      this.job.at = 0
+      this.job.step = 0
+    }
+    await this.commit(stmts)
+  }
+
+  private async readSequence(driver: SqlDriver): Promise<Array<[string, string]> | null> {
+    const has = await rowsOf<{ name: string }>(driver, "SELECT name FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'")
+    if (!has.length) return []
+    try {
+      const rows = await rowsOf<{ name: string; seq: string }>(driver, 'SELECT name, CAST(seq AS TEXT) AS seq FROM sqlite_sequence ORDER BY name')
+      return rows.filter((row) => row.name !== COPY_JOB_TABLE).map((row) => [row.name, row.seq])
+    } catch (error) {
+      if (error instanceof SqlError && TRANSIENT.has(error.code)) throw error
+      return null
+    }
+  }
+
+  private async sequence(): Promise<Stmt[]> {
+    const rows = await this.readSequence(this.source)
+    if (rows === null) {
+      this.job.warnings.push('sequence_unreadable')
+      return []
+    }
+    if (!rows.length) return []
+    if (rows.some(([, seq]) => !/^\d{1,19}$/.test(seq))) throw new CopyRefusal('row_malformed', 'sqlite_sequence')
+    return [stmt('DELETE FROM sqlite_sequence'), ...rows.map(([name, seq]) => stmt(`INSERT INTO sqlite_sequence(name, seq) VALUES(?, ${seq})`, [name]))]
+  }
+
+  private async verify(): Promise<void> {
+    const name = this.job.order[this.job.at]
+    if (name === undefined) return this.verifyWhole()
+    const progress = this.job.tables[name]
+    if (!progress.virtual && !progress.shapeDone) return this.verifyShape(name, progress)
+    if (progress.cls === 'copy') return this.verifyRows(name, progress)
+    if (progress.cls === 'skip') {
+      const [count] = await rowsOf<{ n: number }>(this.target, `SELECT COUNT(*) AS n FROM ${quoteIdent(name)}`)
+      if (Number(count.n) !== 0) throw new CopyRefusal('target_differs', name)
+    }
+    progress.verified = true
+    this.job.at += 1
+    return this.commit()
+  }
+
+  private async shapeOf(driver: SqlDriver, sql: string): Promise<string> {
+    const rows = await rowsOf<Record<string, unknown>>(driver, sql)
+    // `seq` is only the order an engine lists indexes and foreign keys in; column and key positions (cid, seqno) stay.
+    return JSON.stringify(rows.map((row) => JSON.stringify(Object.keys(row).sort().filter((key) => key !== 'seq').map((key) => [key, row[key]]))).sort())
+  }
+
+  private async sameShape(name: string, sql: string): Promise<void> {
+    if (await this.shapeOf(this.source, sql) !== await this.shapeOf(this.target, sql)) throw new CopyRefusal('schema_differs', name)
+  }
+
+  /** Columns and foreign keys first, then one index per call, by structure: the stored text may be written another way. */
+  private async verifyShape(name: string, progress: TableProgress): Promise<void> {
+    const table = quoteIdent(name)
+    if (progress.shapeAt === undefined) {
+      await this.sameShape(name, `PRAGMA table_xinfo(${table})`)
+      await this.sameShape(name, `PRAGMA foreign_key_list(${table})`)
+      await this.sameShape(name, `PRAGMA index_list(${table})`)
+      progress.shapeAt = 0
+      return this.commit()
+    }
+    const indexes = (await rowsOf<PragmaIndex>(this.source, `PRAGMA index_list(${table})`)).map((index) => index.name).sort()
+    const index = indexes[progress.shapeAt]
+    if (index !== undefined) await this.sameShape(name, `PRAGMA index_xinfo(${quoteIdent(index)})`)
+    progress.shapeAt += 1
+    if (progress.shapeAt >= indexes.length) progress.shapeDone = true
+    return this.commit()
+  }
+
+  private async verifyRows(name: string, progress: TableProgress): Promise<void> {
+    const columns = progress.columns ?? (await this.columnsOf(name)).columns
+    const rid = progress.rid ?? ridColumnFor(columns)
+    const check = progress.check ?? (progress.check = { cursor: null, rows: 0, targetRows: 0, source: EMPTY_HASH, target: EMPTY_HASH })
+    const asked = this.limitFor(progress)
+    const sql = pageSql(name, columns, rid, check.cursor, asked)
+    const read = await query(this.source, sql)
+    progress.rowsRead += read.meta.rowsRead ?? read.rows.length
+    const source = pageRows(read.rows, columns.length, name)
+    const target = pageRows((await query(this.target, sql)).rows, columns.length, name)
+    for (const row of source) check.source = chainHash(check.source, row)
+    for (const row of target) check.target = chainHash(check.target, row)
+    check.rows += source.length
+    check.targetRows += target.length
+    if (source.length) check.cursor = source[source.length - 1].rid
+    if (source.length < asked) {
+      if (check.source !== progress.hash || check.rows !== progress.rows) throw new CopyRefusal('source_changed', name)
+      if (check.target !== progress.hash || check.targetRows !== progress.rows) throw new CopyRefusal('target_differs', name)
+      progress.verified = true
+      this.job.at += 1
+    } else if (check.source !== check.target) {
+      throw new CopyRefusal('target_differs', name)
+    }
+    return this.commit()
+  }
+
+  /** What no single table shows: every object by name, next ids, foreign keys and the operator's search terms. */
+  private async verifyWhole(): Promise<void> {
+    if (this.job.step === 0) await this.compareObjects()
+    else if (this.job.step === 1) await this.compareSequenceAndKeys()
+    else {
+      const searched = Object.keys(this.job.tables).filter((name) => this.job.tables[name].virtual).sort()
+      const at = this.job.step - 2
+      if (at >= searched.length * this.job.searchTerms.length) {
+        const differs = this.job.search.find((check) => !check.same)
+        if (differs) throw new CopyRefusal('search_differs', differs.table)
+        this.job.state = 'verified'
+        this.job.phase = 'done'
+        return this.commit()
+      }
+      await this.compareSearch(searched[at % searched.length], Math.floor(at / searched.length))
+    }
+    this.job.step += 1
+    return this.commit()
+  }
+
+  private async compareObjects(): Promise<void> {
+    const source = await this.plan(this.source)
+    const target = await this.plan(this.target)
+    const warn = (code: string) => { if (!this.job.warnings.includes(code)) this.job.warnings.push(code) }
+    const same = (a: Array<{ name: string }>, b: Array<{ name: string }>) => JSON.stringify(a.map((one) => one.name)) === JSON.stringify(b.map((one) => one.name))
+    for (const kind of ['tables', 'indexes', 'views', 'triggers'] as const) {
+      if (!same(source[kind], target[kind])) {
+        const there = new Set(target[kind].map((one) => one.name))
+        throw new CopyRefusal('schema_differs', source[kind].find((one) => !there.has(one.name))?.name ?? null)
+      }
+      source[kind].forEach((one, index) => {
+        const other = target[kind][index]
+        if (collapseSql(one.sql) === collapseSql(other.sql)) return
+        const virtual = 'virtual' in one && one.virtual
+        // A table's columns and an index's columns were compared by structure; only a partial index's condition is text alone.
+        if (virtual || kind === 'views' || kind === 'triggers' || (kind === 'indexes' && /\bWHERE\b/i.test(one.sql))) throw new CopyRefusal('schema_differs', one.name)
+        warn(kind === 'tables' ? 'table_text_differs' : 'index_text_differs')
+      })
+    }
+  }
+
+  private async compareSequenceAndKeys(): Promise<void> {
+    const source = await this.readSequence(this.source)
+    const target = await this.readSequence(this.target)
+    if (source !== null && JSON.stringify(source) !== JSON.stringify(target)) throw new CopyRefusal('sequence_differs', 'sqlite_sequence')
+    const broken = await this.shapeOf(this.target, 'PRAGMA foreign_key_check')
+    // The source is asked only when the target has a broken reference: the check reads every row.
+    if (broken !== '[]' && broken !== await this.shapeOf(this.source, 'PRAGMA foreign_key_check')) throw new CopyRefusal('foreign_key_differs')
+  }
+
+  private async compareSearch(table: string, term: number): Promise<void> {
+    const name = quoteIdent(table)
+    const sql = `SELECT rowid AS id FROM ${name} WHERE ${name} MATCH ? ORDER BY rank, rowid LIMIT ${SEARCH_LIMIT}`
+    const match = `"${this.job.searchTerms[term].replace(/"/g, '""')}"`
+    const source = (await rowsOf<{ id: number }>(this.source, sql, [match])).map((row) => row.id)
+    const target = (await rowsOf<{ id: number }>(this.target, sql, [match])).map((row) => row.id)
+    this.job.search.push({ table, term, source: source.length, target: target.length, same: JSON.stringify(source) === JSON.stringify(target) })
+  }
+}
+
+/** One invocation's share of the job. A transient database error is thrown (the message is retried); any other failure is recorded on the job. */
+export async function runCopyStep(ends: CopyEnds, jobId: string, budget: number): Promise<CopyOutcome> {
+  return new Run(ends).run(jobId, budget)
+}
+
+async function change(ends: CopyEnds, jobId: string, apply: (job: CopyJob) => void): Promise<CopyJob> {
+  const found = await readCopyJob(ends.target, jobId)
+  if (!found) throw new CopyRefusal('unknown_job')
+  apply(found.job)
+  await writeJob(ends.target, found.seq, found.job)
+  return found.job
+}
+
+/** Continues a running or interrupted job. A failed comparison cannot be resumed. */
+export function resumeCopyJob(ends: CopyEnds, jobId: string): Promise<CopyJob> {
+  return change(ends, jobId, (job) => {
+    if (job.state === 'verified' || job.state === 'aborted') throw new CopyRefusal('job_finished')
+    if (job.failure && VERDICTS.has(job.failure.code)) throw new CopyRefusal('job_needs_new_target')
+    job.state = 'running'
+    job.failure = null
+  })
+}
+
+/** Compares everything again, from the first table: for the rehearsal's controls and for a last look before the switch. */
+export function reverifyCopyJob(ends: CopyEnds, jobId: string): Promise<CopyJob> {
+  return change(ends, jobId, (job) => {
+    if (job.state === 'aborted' || (job.phase !== 'verify' && job.phase !== 'done')) throw new CopyRefusal('job_not_copied')
+    Object.assign(job, { state: 'running', phase: 'verify', at: 0, step: 0, search: [], failure: null })
+    for (const progress of Object.values(job.tables)) {
+      delete progress.check
+      delete progress.shapeAt
+      delete progress.shapeDone
+      delete progress.verified
+    }
+  })
+}
+
+export function abortCopyJob(ends: CopyEnds, jobId: string): Promise<CopyJob> {
+  return change(ends, jobId, (job) => { job.state = 'aborted' })
+}
+
+/** What may leave the server: names of tables, counts and fixed codes. The search terms and every row stay behind. */
+export function copySummary(job: CopyJob): Record<string, unknown> {
+  return {
+    jobId: job.id, direction: job.direction, state: job.state, phase: job.phase, pageRows: job.pageRows, failure: job.failure,
+    warnings: job.warnings, search: job.search,
+    tables: job.order.map((name) => {
+      const progress = job.tables[name]
+      return { name, class: progress.cls, rows: progress.rows, pages: progress.pages, rowsRead: progress.rowsRead, verified: progress.verified === true }
+    }),
+  }
+}
