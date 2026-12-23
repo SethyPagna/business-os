@@ -31,6 +31,7 @@ export async function cashShiftRefusalOutcome(recover: (requestId: string) => Pr
  *  - riel_cash_not_hundreds (400): riel cash must be whole 100-riel notes.
  *  - sale_discount_exceeds_price / sale_discount_exceeds_subtotal (400): a discount over the price or the subtotal.
  *  - insufficient_stock_for_item (409): an item is short of stock, answered before any write; the cashier must change the cart, and a new request is minted after the receipt check.
+ *  - membership_discount_without_points / membership_points_not_whole_units / membership_discount_above_points_value (400): the points discount no longer fits the point settings.
  * Left frozen on purpose: sale_stock_changed, receipt_number_conflict and stock_conflict (a plain resend can succeed), sale_pricing_quote_conflict
  * (has its own price review), money_precision_review_needed, sale_created_at_too_old and idempotency_conflict (kept for the owner), shift_required_for_cash
  * (its own release below), and every 5xx, timeout (408, 429, loader_timeout) or network loss, whose outcome is unknown.
@@ -44,6 +45,9 @@ export const DEFINITIVE_SALE_REFUSAL_CODES: readonly string[] = [
   'sale_discount_exceeds_price',
   'sale_discount_exceeds_subtotal',
   'insufficient_stock_for_item',
+  'membership_discount_without_points',
+  'membership_points_not_whole_units',
+  'membership_discount_above_points_value',
 ]
 
 /** 'shift' for the R40 cash-shift refusal (the shift gate must re-read), 'definitive' for a listed refusal, 'none' for anything whose outcome is unknown. */

@@ -67,6 +67,7 @@ import { stockReceiptGateCode, stockReceiptGateMessage, appendReceiptNotes, FREE
 import type { Env } from '../index'
 import { productSupplierChanged } from './productSupplierGate'
 import { productDiscountChanged } from './productDiscountGate'
+import { DATE_WINDOW_REVERSED_CODE, DATE_WINDOW_REVERSED_MESSAGE, dateWindowReversed } from './productDiscountGate'
 import { getDb, getImportFencedDb, isImportMaintenanceFenceError, isRetryableD1Error, type D1Compat } from './db'
 import { purgeImportIncomingFiles } from './importIncomingFiles'
 import { freePlanRefusalSuffix, getPlanLimits } from './planTier'
@@ -1949,6 +1950,10 @@ export async function classifyProducts(
     const costWasBlank = costUsd === null && costKhr === null
     if (!name) {
       results.push({ rowNumber: row._rowNumber, action: 'error', identifier: sku || barcode || null, existingId: null, message: 'Missing required field: name', changes: {}, data: row })
+      continue
+    }
+    if (dateWindowReversed(str(row.discount_starts_at), str(row.discount_ends_at))) {
+      results.push({ rowNumber: row._rowNumber, action: 'error', code: DATE_WINDOW_REVERSED_CODE, identifier: sku || barcode || name, existingId: null, message: `${DATE_WINDOW_REVERSED_CODE}: ${DATE_WINDOW_REVERSED_MESSAGE}`, changes: {}, data: row })
       continue
     }
     // '||' inside a category/brand CSV cell means "this product is in

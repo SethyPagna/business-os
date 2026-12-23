@@ -3,6 +3,7 @@
 // no route or caller opts into policy 1 merely by importing this module.
 
 import { addMoney4, divideMoney4, multiplyMoney4, percentageMoney4, percentageProductMoney4, roundMoney4, sellingPriceCeilCent, subtractMoney4, sumProductsMoney4, sumProductsPercentageMoney4 } from './moneyPrecision'
+import { windowOpen } from './businessDateWindow'
 
 export type PromotionRuleType =
   | 'quantity_save'    // buy >= X items, save $Y off the line
@@ -131,22 +132,6 @@ export function normalizePromotionRule(row: Record<string, unknown> | null | und
     ends_at: normText(row.ends_at) || null,
     is_active: !(row.is_active === 0 || row.is_active === false),
   }
-}
-
-// Window semantics MATCH isProductDiscountActive (utils/pricing.ts): a
-// date-only bound parses as UTC midnight, so an end date expires at the
-// START of that day -- the pre-existing per-product rule, kept identical
-// on purpose rather than introducing a second calendar convention.
-function windowOpen(startsAt: string | null, endsAt: string | null, nowMs: number): boolean {
-  if (startsAt) {
-    const t = new Date(startsAt).getTime()
-    if (!Number.isNaN(t) && t > nowMs) return false
-  }
-  if (endsAt) {
-    const t = new Date(endsAt).getTime()
-    if (!Number.isNaN(t) && t < nowMs) return false
-  }
-  return true
 }
 
 function nowMsOf(now: Date | string | number): number {

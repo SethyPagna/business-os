@@ -90,7 +90,7 @@ assert.match(pos, /<div role="alert" className="text-red-600">\{pricingRefusalTe
 
 // 8. Parity with the Worker: identical evaluator body and the same refusal in the historical kernel.
 const worker = read('../../cloudflare/src/lib/saleItemPricing.ts'), front = read('../src/utils/saleItemPricing.ts')
-const body = (source: string) => source.split('/** Guard the exact authorized SELECT * capture')[0].replace(/from '\.\/(moneyPrecision|promotionRules)(?:\.ts)?'/g, "from './$1'").trim()
+const body = (source: string) => source.split('/** Guard the exact authorized SELECT * capture')[0].replace(/from '\.\/(moneyPrecision|promotionRules|businessDateWindow)(?:\.ts)?'/g, "from './$1'").replace("from './businessTimeBounds.ts'", "from './businessDateWindow'").trim()
 assert.equal(body(front), body(worker), 'evaluator, refusal classes and receipt allocation are byte-identical')
 const workerHistorical = read('../../cloudflare/src/lib/historicalSalePricing.ts').replace(/from '\.\/(\w+)'/g, "from './$1.ts'"), frontHistorical = read('../src/utils/historicalSalePricing.ts')
 assert.equal(frontHistorical, workerHistorical, 'historical kernel is identical apart from import suffixes')

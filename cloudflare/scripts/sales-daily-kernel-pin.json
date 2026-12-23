@@ -1,6 +1,6 @@
 {
- "version": 13,
- "aggregate": "f0e843dd440aa95534d5",
+ "version": 14,
+ "aggregate": "7d2b446199884b0dfd1b",
  "history": [
   {
    "version": 1,
@@ -53,6 +53,10 @@
   {
    "version": 13,
    "aggregate": "f0e843dd440aa95534d5"
+  },
+  {
+   "version": 14,
+   "aggregate": "7d2b446199884b0dfd1b"
   }
  ],
  "files": {
@@ -70,6 +74,12 @@
     "function localRangeClockError": "d2a44c33f9e8a10b242c",
     "const BUSINESS_TZ_FORWARD": "31773feb856f8ff57e86",
     "const BUSINESS_TZ_BACK": "d05f8b7ffc2ea6661f41",
+    "const DATE_ONLY": "cd7a45d35ff70eb53931",
+    "const BUSINESS_OFFSET": "8f3f6796f2a8a1a0d881",
+    "function explicitWindowBound": "a354c1ba6c18f3884efd",
+    "function legacyWindowBound": "891ed65153dff91226af",
+    "function windowOpen": "9b3642faf0eed59c320e",
+    "function dayBoundSql": "0742a67e4899c7fcbe03",
     "function localDateExpr": "f80c497d71fbbe66f89b",
     "function localHourExpr": "0fb96961c1434e03566e",
     "function localTimeExpr": "339499801cd2ce44bd1f",
@@ -198,7 +208,7 @@
    }
   },
   "src/lib/promotionRules.ts": {
-   "imports": "78f7a8f535775294ac45",
+   "imports": "3e9ba95fccf725135e98",
    "decls": {
     "const RULE_TYPES": "76905789148b6e2abe2e",
     "const LABEL_STYLES": "97f4fe97f0dcb72d984c",
@@ -211,7 +221,6 @@
     "function normText": "47993656e54f77019730",
     "function lowerKey": "2862351e86b125eb8b44",
     "function normalizePromotionRule": "3ce3df55735782f19a67",
-    "function windowOpen": "601754bb5aa93613a49a",
     "function nowMsOf": "26c63188273d97831c00",
     "function isRuleActive": "cd9bc2ca765651accba0",
     "function fieldMatches": "fe9c37161e293f8a2ad4",
@@ -351,14 +360,16 @@
    }
   },
   "src/lib/saleItemPricing.ts": {
-   "imports": "6975c3d5704249c11d4b",
+   "imports": "3e3fdd21c462a5b38554",
    "decls": {
     "const SALE_ITEM_PRICING_VERSION": "ac42c10e5d28a59b89e4",
     "const MAX_PRICING_LINES": "589ea63ea5ab15acbcdd",
     "const MAX_PRICING_RULES": "28a54be96e3b9167467a",
     "const MAX_PRICING_UNITS": "a03ae07f5aedb5f9d86f",
     "const MAX_PRICING_SNAPSHOT_BYTES": "7a978596785bf0942e36",
-    "function capturePricingProduct": "0c20cec6d102b898f41c",
+    "function capturePricingProduct": "bd274ead61a0e331b1dc",
+    "function capturePricingRule": "800523068ac26682c055",
+    "function legacyBounds": "d9dffff5566c5813f101",
     "class SaleItemPricingError": "7253cddabe200a595d65",
     "class SaleDiscountRefusedError": "88f4c9f9c54a78df96f8",
     "function invalid": "07a4449645b0e6b2cd2d",
@@ -366,7 +377,7 @@
     "function nonnegative": "f89c02ceb7dbab04883f",
     "function canonical": "9cb976995b4708f74570",
     "function canonicalUsdProduct": "a58c64c60cf91a62afcd",
-    "function evaluateCapturedPricingPool": "247c09356cd63c948f90",
+    "function evaluateCapturedPricingPool": "dce9993a1b0086c926ec",
     "function serializeSaleItemPricing": "f6a1d55bef06665d97bf",
     "const parseMemo": "ca35791ffe5270493575",
     "function memoized": "d29aea2fe2c9a90a6b3f",
@@ -382,7 +393,7 @@
     "function capturedRowsConflict": "a3594cc221ea8e8527f3",
     "const SALE_STOCK_CHANGED_ERROR": "95c597553b956f8294d3",
     "const SALE_STOCK_CHANGED_CODE": "68ff207dec845097ce47",
-    "function classifyPricingSourceConflict": "bc6d91aef42ac5786bac",
+    "function classifyPricingSourceConflict": "db13d4f7dedc4a6b796a",
     "function pricingRowsStatement": "6f646bcef3c0f3232670",
     "function pricingRowsStatements": "4b66c064bc07fe31af35",
     "function projectPricingRows": "eaed975498ceb335725c",
@@ -777,7 +788,7 @@
    "imports": "ddbb1aad1044e3da0b79",
    "decls": {
     "const SALES_DAILY_SWITCH": "20bc7a43ec6fa430f24a",
-    "const SALES_DAILY_KERNEL_VERSION": "1df2e8a7a71288e2e1c9",
+    "const SALES_DAILY_KERNEL_VERSION": "f004e7d5bb44e56a8b75",
     "const SALES_DAILY_PAYLOAD_VERSION": "054cea0f7338ae2977dc",
     "const SALES_DAILY_COVERAGE_KEY": "86f292c8431c54431371",
     "const SALES_DAILY_QUARANTINE_KEY": "f0c5320628edd96f8d89",

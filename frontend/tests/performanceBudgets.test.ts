@@ -135,6 +135,10 @@ const CATALOG_PRODUCTS_D1_BELL_GROWTH_BYTES = 520
 // = 982,397 B / 31 chunks, with the guard 984,169 B / 31): signed-in marker, session-answer gate, storage listener, script removal with one reload. Same pattern as 6.0.1048:
 // the baseline above stays, and the ceiling is the old one plus what this client code really weighs (about 800 B of headroom).
 const CATALOG_PRODUCTS_TRANSLATE_GUARD_GROWTH_BYTES = 1_772
+// Shop-day discount windows (6.0.3675): 1,122 bytes and no chunk, by per-module minified size: utils/businessTimeBounds +813 (shared-formatters: date-only bounds as
+// shop-day instants), utils/saleItemPricing +540 (sales-read-api: captures written as instants, older captures read as before), less utils/pricing 117 and
+// utils/promotionRules 114 that now share the one window rule. The storefront prices with these, so none of it can load on demand.
+const CATALOG_PRODUCTS_SHOP_DAY_GROWTH_BYTES = 1_122
 const CATALOG_PRODUCTS_BASELINE_CHUNKS = 28
 const PUBLIC_PRELOAD_BASELINE_CHUNKS = 36
 const BUDGET_TOLERANCE = 1.10
@@ -156,8 +160,8 @@ await runTest('the catalog-products closure stays within +10% of its measured ba
     'no chunk of the catalog-products closure carries the Expenses report endpoint',
   )
   assert.ok(
-    bytes <= CATALOG_PRODUCTS_BASELINE_BYTES * BUDGET_TOLERANCE + CATALOG_PRODUCTS_P07_GROWTH_BYTES + CATALOG_PRODUCTS_B4_GROWTH_BYTES + CATALOG_PRODUCTS_D1_GROWTH_BYTES + CATALOG_PRODUCTS_D1_BELL_GROWTH_BYTES + CATALOG_PRODUCTS_TRANSLATE_GUARD_GROWTH_BYTES,
-    `catalog-products closure grew past +10% of the ${CATALOG_PRODUCTS_BASELINE_BYTES}-byte baseline plus the ${CATALOG_PRODUCTS_P07_GROWTH_BYTES} bytes of 6.0.1048, the ${CATALOG_PRODUCTS_B4_GROWTH_BYTES} bytes of B4, the ${CATALOG_PRODUCTS_D1_GROWTH_BYTES} bytes of the D1 audit and the ${CATALOG_PRODUCTS_TRANSLATE_GUARD_GROWTH_BYTES} bytes of the Translate guard: ${bytes} bytes (${chunks} chunks) -- update the baseline deliberately if this growth is expected, do not just raise the tolerance`,
+    bytes <= CATALOG_PRODUCTS_BASELINE_BYTES * BUDGET_TOLERANCE + CATALOG_PRODUCTS_P07_GROWTH_BYTES + CATALOG_PRODUCTS_B4_GROWTH_BYTES + CATALOG_PRODUCTS_D1_GROWTH_BYTES + CATALOG_PRODUCTS_D1_BELL_GROWTH_BYTES + CATALOG_PRODUCTS_TRANSLATE_GUARD_GROWTH_BYTES + CATALOG_PRODUCTS_SHOP_DAY_GROWTH_BYTES,
+    `catalog-products closure grew past +10% of the ${CATALOG_PRODUCTS_BASELINE_BYTES}-byte baseline plus the ${CATALOG_PRODUCTS_P07_GROWTH_BYTES} bytes of 6.0.1048, the ${CATALOG_PRODUCTS_B4_GROWTH_BYTES} bytes of B4, the ${CATALOG_PRODUCTS_D1_GROWTH_BYTES} bytes of the D1 audit, the ${CATALOG_PRODUCTS_TRANSLATE_GUARD_GROWTH_BYTES} bytes of the Translate guard and the ${CATALOG_PRODUCTS_SHOP_DAY_GROWTH_BYTES} bytes of the shop-day windows: ${bytes} bytes (${chunks} chunks) -- update the baseline deliberately if this growth is expected, do not just raise the tolerance`,
   )
   assert.ok(
     chunks <= Math.ceil(CATALOG_PRODUCTS_BASELINE_CHUNKS * BUDGET_TOLERANCE),

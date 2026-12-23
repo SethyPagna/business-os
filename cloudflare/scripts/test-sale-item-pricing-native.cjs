@@ -6,13 +6,13 @@ const ts = require('typescript')
 const { DatabaseSync } = require('node:sqlite')
 const cache = new Map()
 function load(name) {
-  assert.ok(['saleItemPricing','moneyPrecision','promotionRules'].includes(name))
+  assert.ok(['saleItemPricing','moneyPrecision','promotionRules','businessDateWindow'].includes(name))
   if (cache.has(name)) return cache.get(name)
   const file = path.resolve(__dirname,`../src/lib/${name}.ts`)
   const code = ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
   const module = {exports:{}}
   new Function('module','exports','require',code)(module,module.exports,request => {
-    assert.ok(/^\.\/(moneyPrecision|promotionRules)$/.test(request))
+    assert.ok(/^\.\/(moneyPrecision|promotionRules|businessDateWindow)$/.test(request))
     return load(request.slice(2))
   })
   cache.set(name,module.exports); return module.exports

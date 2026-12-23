@@ -65,8 +65,10 @@ const salesStatus = compile('salesStatus.ts')
 const stockTransaction = compile('stockTransaction.ts')
 const moneyPrecision = compile('moneyPrecision.ts')
 const saleMoneyPrecision = compile('saleMoneyPrecision.ts', { './moneyPrecision': moneyPrecision })
-const promotionRules = compile('promotionRules.ts', { './moneyPrecision': moneyPrecision })
+const windowRules = compile('businessDateWindow.ts')
+const promotionRules = compile('promotionRules.ts', { './moneyPrecision': moneyPrecision, './businessDateWindow': windowRules })
 const saleItemPricing = compile('saleItemPricing.ts', {
+  './businessDateWindow': windowRules,
   './moneyPrecision': moneyPrecision,
   './promotionRules': promotionRules,
 })

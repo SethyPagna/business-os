@@ -61,6 +61,15 @@ assert.throws(() => sqlite.prepare("INSERT INTO products(name) VALUES('unadmitte
   assert.equal(await classify(run('UPDATE promotion_rules SET is_active=0'), run('UPDATE promotion_rules SET is_active=1')), 'pricing', 'a promotion rule switched off in the window: pricing')
   assert.equal(await classify(run("INSERT INTO promotion_rules (title, rule_type, percent_off, scope_type, product_ids, is_active) VALUES ('New', 'percent_off', 5, 'products', '[2]', 1)")), 'pricing', 'a new active rule in the window: pricing')
 
+  // A dated discount: the capture rewrites date-only bounds, which must not read as a change of the stored column.
+  for (const [starts, ends] of [["'2026-12-01'", "'2026-12-31'"], ['NULL', "'2026-12-31'"], ["'2026-12-01'", 'NULL'], ["''", "''"]]) {
+    const dated = `UPDATE products SET discount_enabled=1, discount_type='percent', discount_percent=10, discount_starts_at=${starts}, discount_ends_at=${ends} WHERE id=1`
+    seedStockFixture(sqlite, run(dated))
+    assert.equal(await classify(() => {}), null, `dates ${starts}..${ends}, nothing changed: null`)
+    assert.equal(await classify(() => seedStockFixture(sqlite, run('UPDATE products SET stock_quantity=stock_quantity-1 WHERE id=1'))), 'stock', `dates ${starts}..${ends}, only stock moved: stock`)
+    assert.equal(await classify(() => seedStockFixture(sqlite, run("UPDATE products SET discount_ends_at='2027-01-31' WHERE id=1"))), 'pricing', `dates ${starts}..${ends}, the end date moved: pricing`)
+  }
+
   console.log('PASS pricing-source conflict classification: a stock-only movement is "stock", any pricing change stays "pricing"')
 }
 main().catch((error) => { console.error(error); process.exitCode = 1 })
