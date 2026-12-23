@@ -46,8 +46,11 @@ const TYPE = /datatype mismatch/i
 const ENGINE_PREFIX = /^\s*SQLite (?:error|failure):\s*/i
 
 // The statement itself was refused. Busy, locked, I/O, full and internal failures are not here: the server can give them while its own
-// commit is still waiting, and the write can land.
-const REJECTED_CODE = /^SQLITE_(?:ERROR|CONSTRAINT|MISMATCH|TOOBIG|RANGE|AUTH)(?:_[A-Z]+)?$/
+// commit is still waiting, and the write can land. SQL_PARSE_ERROR and SQL_INPUT_ERROR are answered before the statement runs:
+// the server could not read the text, or SQLite refused to prepare it.
+const REJECTED_CODE = /^(?:SQL_(?:PARSE|INPUT)_ERROR|SQLITE_(?:ERROR|CONSTRAINT|MISMATCH|TOOBIG|RANGE|AUTH)(?:_[A-Z]+)?)$/
+// SQLITE_UNKNOWN is the server's catch-all, so under it only these refusals to prepare a statement are definite.
+const REJECTED_UNKNOWN = /^SQLite error: (?:no such (?:table|column): |cannot (?:UPDATE|INSERT into) generated column )/
 // A write sent alone commits by itself and nothing can prove it did not; inside a transaction the ROLLBACK can. PRAGMAs stay outside one.
 const commitsAlone = (sql: string): boolean => isWriteSql(sql) && !/^\s*pragma\b/i.test(sql)
 
@@ -139,7 +142,7 @@ function connect(config: LibsqlConfig, foreignKeys: boolean): SqlDriver {
   // Only a rejected statement or a quota block says a failed write did not run.
   const answered = (error: HranaError, write: boolean): SqlError => {
     const code = error.code ?? ''
-    if (!write || code === 'BLOCKED' || REJECTED_CODE.test(code)) return fromHrana(error)
+    if (!write || code === 'BLOCKED' || REJECTED_CODE.test(code) || (code === 'SQLITE_UNKNOWN' && REJECTED_UNKNOWN.test(error.message))) return fromHrana(error)
     return dropped('the server reported an error without saying whether the statement ran').forWrite
   }
 

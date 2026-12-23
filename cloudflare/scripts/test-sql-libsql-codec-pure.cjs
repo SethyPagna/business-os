@@ -325,6 +325,55 @@ async function main() {
     assert.match(out[0].raw, /contract_guard_code/)
   })
 
+  // Codes and wording as the real server sent them (libsql parity run, 23 Dec 2026).
+  await check('a write the server refused before it could run keeps its class; any other SQLITE_UNKNOWN stays outcome_unknown', async () => {
+    const definite = [
+      ['SQL_PARSE_ERROR', 'SQL string could not be parsed: near ID, "Some(\\"SELEC\\")": syntax error at (1, 6)', 'syntax_schema'],
+      ['SQL_PARSE_ERROR', 'SQL not allowed statement: PRAGMA user_version = 0', 'unknown'],
+      ['SQL_INPUT_ERROR', 'SQLite input error: table t already exists (at offset 13)', 'unknown'],
+      ['SQL_INPUT_ERROR', 'SQLite input error: no such function: no_such_function (at offset 62)', 'syntax_schema'],
+      ['SQL_INPUT_ERROR', 'SQLite input error: too many SQL variables (at offset 65553)', 'too_large'],
+      ['SQLITE_UNKNOWN', 'SQLite error: no such table: t_missing', 'syntax_schema'],
+      ['SQLITE_UNKNOWN', 'SQLite error: no such column: missing', 'syntax_schema'],
+      ['SQLITE_UNKNOWN', 'SQLite error: cannot UPDATE generated column "g"', 'unknown'],
+      ['SQLITE_UNKNOWN', 'SQLite error: cannot INSERT into generated column "g"', 'unknown'],
+    ]
+    const uncertain = [
+      ['SQLITE_UNKNOWN', 'SQLite error: integer overflow'],
+      ['SQLITE_UNKNOWN', 'SQLite error: interrupted after no such table: t'],
+      ['SQLITE_UNKNOWN', 'SQLite error: cannot commit: no such savepoint'],
+      ['SQLITE_UNKNOWN', 'no such table: t'],
+      ['SQLITE_BUSY', 'SQLite error: database is locked'],
+      ['SQLITE_IOERR', 'SQLite error: no such table: t'],
+      ['SQLITE_FULL', 'SQLite error: database or disk is full'],
+      ['INTERNAL', 'SQLite error: no such table: t'],
+      [null, 'SQLite error: no such table: t'],
+    ]
+    const answerTo = async (code, message) => {
+      const { fetch } = scripted(() => failing([{ code, message }, { code, message }]))
+      return driverOn(fetch).independent([insert(), insert()])
+    }
+    for (const [code, message, kind] of definite) {
+      for (const one of await answerTo(code, message)) assert.equal(one.code, kind, `${code} ${message}`)
+    }
+    for (const [code, message] of uncertain) {
+      for (const one of await answerTo(code, message)) assert.equal(one.code, 'outcome_unknown', `${code} ${message}`)
+    }
+  })
+
+  await check('the listed SQLITE_UNKNOWN shapes are refusals SQLite gives while preparing, before anything runs', async () => {
+    const { DatabaseSync } = require('node:sqlite')
+    const db = new DatabaseSync(':memory:')
+    db.exec('CREATE TABLE t(c INTEGER, g INTEGER GENERATED ALWAYS AS (c * 2) VIRTUAL)')
+    for (const [sql, pattern] of [
+      ['INSERT INTO t_missing VALUES (1)', /^no such table: /],
+      ['UPDATE t SET missing = 1', /^no such column: /],
+      ['UPDATE t SET g = 1', /^cannot UPDATE generated column /],
+      ['INSERT INTO t(g) VALUES (1)', /^cannot INSERT into generated column /],
+    ]) assert.throws(() => db.prepare(sql), (error) => pattern.test(error.message), sql)
+    db.close()
+  })
+
   await check('atomic failures: the failing statement index is named; a failed BEGIN or COMMIT names none; trailing rollback errors are ignored', async () => {
     const ok = statementResult()
     const failAt = (step, message, code) => {
