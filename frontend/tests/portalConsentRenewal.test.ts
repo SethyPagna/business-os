@@ -45,7 +45,7 @@ function loadHook() {
   }
   const mod = { exports: {} as Record<string, unknown> }
   new Function('require', 'module', 'exports', bundle.outputFiles[0].text)((id: string) => { assert.equal(id, 'react'); return reactStub }, mod, mod.exports)
-  const usePortalAccount = mod.exports.usePortalAccount as (b: unknown, w: unknown) => Record<string, (...a: unknown[]) => Promise<boolean>> & Json
+  const usePortalAccount = mod.exports.usePortalAccount as (b: unknown, w: unknown, copy: unknown) => Record<string, (...a: unknown[]) => Promise<boolean>> & Json
   const bucket = { items: [], setAll() {} }
   const wishlist = { items: [], setAll() {} }
   const khmer = (key: string, fallback = '', fallbackKm = fallback) => resolveStorefrontCopy('km', (k: string) => k, key, fallback, fallbackKm)
