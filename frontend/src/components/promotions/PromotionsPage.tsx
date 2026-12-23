@@ -575,7 +575,7 @@ export default function PromotionsPage() {
             {rulesLoading ? (
               <p className="py-6 text-center text-sm text-gray-400">{t('loading') || 'Loading'}...</p>
             ) : rulesError ? (
-              <p className="py-6 text-center text-sm text-red-600">{rulesError}</p>
+              <p role="alert" className="ui-error text-center">{rulesError}</p>
             ) : rules.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-gray-200 py-10 text-center dark:border-gray-800">
                 <BadgePercent className="mx-auto mb-2 h-8 w-8 text-gray-300 dark:text-gray-600" />

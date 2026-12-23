@@ -205,9 +205,10 @@ function bothLanguages() {
   const text = load('lib/sql/databaseText.ts')
   const bodies = [load('lib/d1DailyLimit.ts').databaseBlockedBody(new SqlError({ code: 'quota_blocked', retryable: false, raw: 'x' })), load('lib/sql/selectBackend.ts').BACKEND_REFUSED_BODY, text.DATABASE_ERROR_BODY, text.UNKNOWN_OUTCOME_BODY]
   for (const { code, error } of bodies) {
-    assert.equal(en[code], error, `${code}: the English pack holds the Worker's sentence`)
-    assert.ok(km[code] && /[ក-៿]/.test(km[code]), `${code}: Khmer`)
-    assert.match(restate, new RegExp(`\\b${code}: '${code}'`), `${code}: restated by the page`)
+    const key = new RegExp(`\\b${code}: '([a-z_]+)'`).exec(restate)?.[1]
+    assert.ok(key, `${code}: restated by the page`)
+    assert.equal(en[key], error, `${code}: the English pack holds the Worker's sentence under ${key}`)
+    assert.ok(km[key] && /[ក-៿]/.test(km[key]), `${code}: Khmer under ${key}`)
   }
 }
 

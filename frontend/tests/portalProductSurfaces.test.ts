@@ -23,9 +23,9 @@ const catalogDir = path.join(here, '..', 'src', 'components', 'catalog')
 const read = (name: string) => fs.readFileSync(path.join(catalogDir, name), 'utf8').replace(/\r\n/g, '\n')
 
 // 1. The field line. Tailwind stone-500 / neutral-500 are the first steps that reach 3:1 against the
-//    ivory page (#f4f1ea), the white card and the dark ground; stone-400 / neutral-600, the draft
+//    white page, the white card and the dark ground; stone-400 / neutral-600, the draft
 //    colours, do not, and this is the assertion that tells them apart.
-const IVORY = '#f4f1ea'
+const IVORY = '#ffffff' // the light page
 const WHITE = '#ffffff'
 const DARK_GROUND = '#0b0b0c'
 const DARK_CARD = '#171717'
@@ -167,5 +167,18 @@ for (const file of fs.readdirSync(catalogDir).filter((name) => name.endsWith('.t
 assert.match(products, /notranslate block w-full break-words text-left \$\{compactCatalogCards \? 'text-\[13px\]' : 'text-\[15px\]'\} font-medium/, 'the card name button keeps its size and left alignment')
 assert.match(products, /notranslate break-words \$\{compactCatalogCards \? 'text-\[13px\]' : 'text-\[15px\]'\} font-medium/, 'the preview card name keeps its size and wraps')
 assert.ok(GLUED_CONDITIONAL_CLASS.test("`break-words text-left${compact ? 'text-[13px]' : 'text-[15px]'} font-medium`"), 'control: the rule sees the defect it guards against')
+
+// 10. The same defect anywhere in the app, whatever the condition looks like (quotes, === and parentheses included): inside a
+//     className template, a branch glued to the class before it (`sm:py-1${x === v ? 'bg-blue-600' : ''}`) styles nothing.
+const gluedClassNames = (source: string): string[] => (source.match(/className=\{`[^`]*`\}/g) || []).flatMap((template) =>
+  [...template.matchAll(/[A-Za-z0-9\])]\$\{[^{}]*?\?\s*'([^']*)'\s*:\s*'([^']*)'\}/g)]
+    .filter((match) => [match[1], match[2]].some((branch) => branch !== '' && !/^[ \-]/.test(branch)))
+    .map((match) => match[0]))
+const srcDir = new URL('../src/', import.meta.url)
+for (const file of fs.readdirSync(srcDir, { recursive: true }).map(String).filter((name) => name.endsWith('.tsx'))) {
+  assert.deepEqual(gluedClassNames(fs.readFileSync(new URL(file.replace(/\\/g, '/'), srcDir), 'utf8')), [], `${file}: a conditional class needs a space before it`)
+}
+assert.equal(gluedClassNames("<b className={`px-2 sm:py-1${(a || '100') === v ? 'bg-blue-600 text-white' : 'bg-gray-100'}`} />").length, 1, 'control: a condition with quotes and === is seen')
+assert.equal(gluedClassNames("<b className={`px-2 sm:py-1 ${v ? 'bg-blue-600' : 'bg-gray-100'} w${v ? '' : ' h-1'}`} />").length, 0, 'control: a spaced branch is fine')
 
 console.log('PASS products surfaces are solid, the field line clears 3:1, the helper line is gone')

@@ -140,7 +140,7 @@ export function ReturnLegacyLockPanel({ ret, onClose, fmtUSD, notify, onConverte
           <span>{T('return_legacy_lock_reason', 'This return was recorded under older money rules. Update its money details to edit it.')}</span>
         </p>
         <div className="mb-3 flex justify-between text-sm"><span>{T('refund', 'Refund')}</span><span>{fmtUSD(Number(ret.total_refund_usd) || 0)}</span></div>
-        {refusal ? <p className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-200" role="alert">{refusal}</p> : null}
+        {refusal ? <p className="ui-error mb-3" role="alert">{refusal}</p> : null}
         {access === 'convert' ? (
           <button type="button" className="btn-primary inline-flex w-full items-center justify-center gap-1.5" disabled={busy}
             onClick={() => { void startConvert([Number(ret.id)]).then(setRefusal) }} title={T('return_convert_title', 'Update money details')}>

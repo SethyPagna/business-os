@@ -104,7 +104,7 @@ await runTest('a read_budget_shed answer is a typed "paused until 07:00" error a
   for (const error of [first, second]) {
     assert.equal(error.status, 429)
     assert.equal(error.code, 'read_budget_shed')
-    assert.equal(error.message, 'Paused until 07:00 to keep selling running.')
+    assert.equal(error.message, 'Paused until 07:00')
     assert.equal(error.pausedUntilText, '07:00')
     assert.equal(error.retryAfterSeconds, 90)
     assert.equal(error.transientGateway, false)
@@ -139,7 +139,7 @@ await runTest('the identical GET is not sent again before Retry-After; another U
     assert.equal(held.code, 'read_budget_shed')
     assert.equal(held.status, 429)
     assert.equal(held.retryAfterSeconds, 60, 'the wait left, not the first answer')
-    assert.equal(held.message, 'Paused until 07:00 to keep selling running.')
+    assert.equal(held.message, 'Paused until 07:00')
     reply(page, 200, { ok: true })
     assert.deepEqual(await apiFetch('GET', '/api/reports/profit?from=2026-10-01', undefined, 2000), { ok: true }, 'another query is its own request')
     advance(61_000)
@@ -163,7 +163,7 @@ await runTest('a refused write (black zone, not selling) says it was not saved, 
   const error: any = await route('products:edit', () => apiFetch('PUT', '/api/products/1', { name: 'x' }, 2000), null, true).then(() => null, (e) => e)
   assert.equal(error.code, 'read_budget_reserved')
   assert.equal(error.outcome, 'not_dispatched')
-  assert.equal(error.message, 'Paused until 07:00 to keep selling running.')
+  assert.equal(error.message, 'Paused until 07:00')
   assert.equal(page.sent.includes('GET /health'), false)
   assert.deepEqual(shedEvents(page), [true])
   assert.deepEqual(loudEvents(page).filter((event) => event.type !== 'sync:error'), [])
@@ -252,7 +252,7 @@ await runTest('Khmer: the typed error is restated from the pack with the time ke
       throw new Error(`unexpected import ${request}`)
     })
     const restate = mod.exports.restateForeignBodyError as (error: Error) => Promise<Error>
-    const error = await restate(Object.assign(new Error('Paused until 07:00 to keep selling running.'), { messageKey: 'read_budget_paused', pausedUntilText: '07:00' }))
+    const error = await restate(Object.assign(new Error('Paused until 07:00'), { messageKey: 'read_budget_paused', pausedUntilText: '07:00' }))
     assert.equal(error.message, KM.read_budget_paused.split('{time}').join('07:00'))
     assert.doesNotMatch(error.message, /{time}/)
     const other = await restate(Object.assign(new Error('Server unavailable. Please try again.'), { messageKey: 'server_error_page' }))
@@ -268,7 +268,7 @@ await runTest('both packs carry the three sentences with the time slot; Khmer is
     assert.doesNotMatch(KM[key].split('{time}').join(''), /[A-Za-z]/, key)
     assert.ok(KM[key].length <= EN[key].length * 1.6, `${key}: Khmer is about the English length`)
   }
-  assert.equal(EN.read_budget_paused, 'Paused until {time} to keep selling running.')
+  assert.equal(EN.read_budget_paused, 'Paused until {time}')
 })
 
 await runTest('App mounts one banner that follows the transport event and gives way to the database-limit bar', () => {

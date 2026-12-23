@@ -86,10 +86,10 @@ export const DATABASE_MESSAGE_KEYS: Readonly<Record<string, string>> = {
   database_backend_misconfigured: 'database_backend_misconfigured',
   database_error: 'database_error',
   // Many Worker sentences share this code; only the one that is the pack's word for word is restated.
-  write_outcome_unknown: 'write_outcome_unknown',
+  write_outcome_unknown: 'write_outcome_unknown_bar',
 }
 
-const UNKNOWN_OUTCOME_SENTENCE = 'The request did not finish. Its result may be unknown. Check the record before trying again.'
+const UNKNOWN_OUTCOME_SENTENCE = 'Result unknown. Check the record first.'
 
 async function kmPackValue(key: string): Promise<string | null> {
   try {

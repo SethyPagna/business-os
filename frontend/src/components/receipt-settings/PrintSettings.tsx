@@ -538,13 +538,13 @@ export default function PrintSettings({ t: tProp, previewTargetRef = null, setti
           <input id="print-scale-slider" name="print_scale" autoComplete="off" className="flex-1" type="range" min="50" max="150" step="5" value={ps.scale || '100'} onChange={(event) => setValue('scale', event.target.value)} />
           <span className="w-12 text-right text-sm font-bold text-gray-700 dark:text-gray-300">{ps.scale || 100}%</span>
         </div>
-        <div className="mt-2 flex flex-wrap gap-2">
+        <div className="mt-2 grid grid-cols-5 gap-2 sm:flex">
           {['75', '90', '100', '110', '125'].map((value) => (
             <button
               key={value}
               type="button"
               onClick={() => setValue('scale', value)}
-              className={`rounded-lg px-2.5 py-1 text-xs font-medium ${(ps.scale || '100') === value ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400'}`}
+              className={`min-h-11 rounded-lg px-1 text-xs font-medium sm:min-h-0 sm:px-2.5 sm:py-1 ${(ps.scale || '100') === value ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400'}`}
             >
               {value}%
             </button>
@@ -554,10 +554,11 @@ export default function PrintSettings({ t: tProp, previewTargetRef = null, setti
 
       <Section icon={TestTube2} title={T('print_test_title', 'Test Print')}>
         <p className="mb-3 text-xs text-gray-500">{T('print_test_desc_pdf', 'Generate a sample PDF to verify sizing, margins, and readability.')}</p>
-        <div className="flex flex-wrap gap-2">
+        {/* One per row on a phone, never a ragged second row. */}
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
           <button
             type="button"
-            className="btn-primary flex items-center gap-2 text-sm"
+            className="btn-primary flex min-h-11 items-center justify-center gap-2 text-sm"
             disabled={testBusy !== ''}
             onClick={() => runTestExport('open-pdf', T('pdf_preview_failed', 'PDF preview failed'), (hooks) => openReceiptPdf(getPreviewSource(), {
               ...hooks,
@@ -573,7 +574,7 @@ export default function PrintSettings({ t: tProp, previewTargetRef = null, setti
           </button>
           <button
             type="button"
-            className="btn-secondary flex items-center gap-2 text-sm"
+            className="btn-secondary flex min-h-11 items-center justify-center gap-2 text-sm"
             disabled={testBusy !== ''}
             onClick={() => runTestExport('download-pdf', T('pdf_download_failed', 'PDF download failed'), (hooks) => downloadReceiptPdf(getPreviewSource(), {
               ...hooks,

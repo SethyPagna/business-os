@@ -56,9 +56,8 @@ export function getNotificationKind(type: unknown): NotificationVariant {
 }
 
 export function getNotificationColor(type: unknown): string {
-  if (type === 'success') return 'bg-green-600'
-  if (type === 'error') return 'bg-red-600'
-  if (type === 'warning') return 'bg-yellow-600'
-  if (type === 'info') return 'bg-blue-600'
-  return 'bg-gray-800'
+  if (type === 'success') return 'is-ok'
+  if (type === 'error') return 'is-error'
+  if (type === 'warning') return 'is-warn'
+  return 'is-info'
 }

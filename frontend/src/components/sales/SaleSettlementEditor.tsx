@@ -146,7 +146,7 @@ export default function SaleSettlementEditor({ rows, configuredMethods, exchange
                   value={row.khr}
                   onChange={(event) => patchRow(row.id, { khr: event.target.value })}
                 />
-                {settlementRowRielCashInvalid(row, allowRecordedEdits, methodKinds) ? <span className="mt-1 block font-medium text-red-600 dark:text-red-400" role="alert" data-riel-cash-error>{translate('riel_cash_not_hundreds', 'Cash riel must be whole 100៛ notes.', 'រៀលសាច់ប្រាក់ ត្រូវគត់ ១០០៛។')}</span> : null}
+                {settlementRowRielCashInvalid(row, allowRecordedEdits, methodKinds) ? <span className="ui-error-field mt-1 block" role="alert" data-riel-cash-error>{translate('riel_cash_not_hundreds', 'Cash riel must be whole 100៛ notes.', 'រៀលសាច់ប្រាក់ ត្រូវគត់ ១០០៛។')}</span> : null}
               </label>
             </div>
           </div>
@@ -160,7 +160,7 @@ export default function SaleSettlementEditor({ rows, configuredMethods, exchange
         <div className="flex items-center justify-between gap-3"><dt>{remaining > 0 ? translate('outstanding_balance', 'Outstanding', 'នៅជំពាក់') : translate('change', 'Change', 'ប្រាក់អាប់')}</dt><dd className={`text-right font-semibold ${remaining > 0 ? 'text-red-600' : 'text-emerald-700 dark:text-emerald-300'}`}>{balanceText}</dd></div>
       </dl>
       {cashShift && settlementTakesCash(rows, methodKinds, allowRecordedEdits) ? <SettlementCashShiftNote rows={rows} cashShift={cashShift} onBlockedChange={onCashShiftBlockedChange ?? noop} /> : null}
-      {error || reviewError ? <p className="mt-2 text-xs font-medium leading-relaxed text-red-600 dark:text-red-400" role="alert">{error || reviewError}</p> : null}
+      {error || reviewError ? <p className="ui-error mt-2" role="alert">{error || reviewError}</p> : null}
     </div>
   )
 }

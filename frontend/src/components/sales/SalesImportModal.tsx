@@ -330,7 +330,7 @@ export default function SalesImportModal({ onClose, onDone }: ImportModalProps) 
               {result.duplicates ? `, ${tr('duplicates_skipped_count', 'skipped {count} duplicate(s)', 'បានរំលងស្ទួន {count}').replace('{count}', String(result.duplicates))}` : ''}
             </div>
             {result.errors?.length ? (
-              <div className="mt-2 space-y-1 text-xs text-red-600 dark:text-red-400">
+              <div className="ui-error mt-2 space-y-1">
                 {result.errors.map((message, index) => <div key={`${message}-${index}`}>{message}</div>)}
               </div>
             ) : null}

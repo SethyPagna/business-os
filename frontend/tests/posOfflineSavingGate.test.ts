@@ -264,7 +264,7 @@ try {
     assert.doesNotMatch(packs.en.offline_mode_active, /saved on this device|will sync|sync when/i, 'the banner no longer promises offline saving')
     const core = context.slice(context.indexOf('CORE_ENGLISH_PACK'), context.indexOf('CORE_ENGLISH_PACK') + 12000)
     assert.ok(core.includes(`offline_mode_active: '${packs.en.offline_mode_active}'`), 'the first-paint English pack carries the same sentence as en.json')
-    assert.ok(core.includes(`offline_saving_blocked_title: '${packs.en.offline_saving_blocked_title}'`), 'and the same title')
+    assert.ok(core.includes(`offline_saving_blocked_title: ${JSON.stringify(packs.en.offline_saving_blocked_title)}`), 'and the same title')
     assert.doesNotMatch(core, /sales are saved on this device and will sync/)
     const banner = appSource.slice(appSource.indexOf('function OfflineModeBanner'), appSource.indexOf('function OfflineModeBanner') + 6000)
     assert.match(banner, /offline \? \(t\('offline_saving_blocked_title'\)/, 'the offline banner title says saving is blocked')

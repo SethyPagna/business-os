@@ -66,7 +66,7 @@ const SCANNER_MESSAGE = new RegExp([
   'Another app is using the camera',
   'Point the camera at a barcode',
   'Requesting camera access',
-  'Unable to start camera scanning',
+  'Camera not started',
 ].join('|'))
 
 async function openPosScanner(page: Parameters<typeof signIn>[0]) {

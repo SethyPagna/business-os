@@ -60,7 +60,7 @@ app.onError((error,c) => {
   const status = error instanceof InventoryCheckSessionError ? error.status : 'status' in error && typeof error.status === 'number' && [400,403,409,503].includes(error.status) ? error.status as 400|403|409|503 : 503
   const own = 'code' in error && typeof error.code === 'string' ? error.code : 'inventory_check_unavailable'
   // The other backend's error has a driver code this page does not know.
-  if (error.name === 'SqlError' && own === 'quota_blocked') return c.json({ code: 'database_usage_limit', error: 'The database usage limit was reached. Nothing can be saved until it is raised.' }, 503)
+  if (error.name === 'SqlError' && own === 'quota_blocked') return c.json({ code: 'database_usage_limit', error: 'Database limit reached. Nothing can be saved.' }, 503)
   const code = error.name !== 'SqlError' ? own : own === 'outcome_unknown' ? 'inventory_check_outcome_unknown' : 'inventory_check_unavailable'
   const details = error instanceof InventoryCheckSessionError && error.details ? error.details : error instanceof InventoryCheckQueryError ? { parameter: error.parameter } : {}
   return c.json({ ...details, error: code, code, ...(code === 'inventory_check_outcome_unknown' || code === SAVED_REFRESH_CODE ? { outcome: 'unknown' } : {}) }, status)

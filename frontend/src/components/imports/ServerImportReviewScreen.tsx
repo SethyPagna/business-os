@@ -256,7 +256,7 @@ export default function ServerImportReviewScreen({ jobId, label, source, t, noti
         ) : <div className="p-8 text-center text-sm text-slate-500">{tr('no_matching_rows', 'No matching rows.')}</div>}
       </div>
       <div className="flex justify-center">{pager}</div>
-      {jobError ? <p className="text-xs text-red-600 dark:text-red-400">{jobError}</p> : null}
+      {jobError ? <p role="alert" className="ui-error-field">{jobError}</p> : null}
       <div className="flex justify-end gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
         <button type="button" className="btn-secondary" disabled={approving} onClick={() => void onReviewLater()}>{tr('review_later', 'Review later')}</button>
         <button type="button" className="btn-primary" disabled={approving || loadingRows} onClick={() => void confirm()}>{approving ? tr('approving', 'Approving…') : tr('confirm_import', 'Confirm & import')}</button>

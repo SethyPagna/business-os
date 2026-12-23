@@ -437,7 +437,7 @@ async function printedRendition(page: Page, html: string, renditions: Record<'ca
 /** Pick one item of the sale receipt's Print menu (Receipt.tsx). */
 const printMenuItem = (page: Page, printMenu: ReturnType<Page['getByRole']>, name: string) => async () => {
   await printMenu.click()
-  await page.locator('[data-portal-menu-content]').getByRole('button', { name, exact: true }).click()
+  await page.locator('[data-portal-menu-content]').getByRole('menuitem', { name, exact: true }).click()
 }
 
 function expectHealthy(harness: Harness): void {

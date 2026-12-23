@@ -5,8 +5,8 @@ import { E2E_ACCOUNTS, signIn } from './support/session'
 /**
  * admin-alert-pin.spec.ts -- pop-ups for real bell alerts, pinned in the bell until resolved.
  *
- * Covers (frontend/src/components/shared/notificationAlerts.ts + NotificationCenter.tsx): the first load pops ONE "N alerts need attention";
- * a new real alert pops once for 10 s and then stays pinned in the bell; the same answer again changes nothing; an alert that left and
+ * Covers (frontend/src/components/shared/notificationAlerts.ts + NotificationCenter.tsx): the first load pops ONE "N alerts";
+ * a new real alert pops its label once for 10 s and then stays pinned in the bell; the same answer again changes nothing; an alert that left and
  * stayed away pops again when it returns; a failed read (500 or dropped request) resolves nothing (round-4 review S4); an informational
  * item never pops. Until now only tests/adminNotifyPin.test.ts pinned this, on a fake clock and a fake React.
  *
@@ -43,7 +43,7 @@ const A4 = stock('low-4', 'warning', 'Shea Butter', 'Low stock (2)')
 const NEW = stock('out-5', 'danger', 'Camellia Serum', 'Out of stock')
 const INFO: Item = { id: 'portal-7', tone: 'info', label: 'Sokha Chan', meta: 'Pending review', kind: 'portal_pending_review', pageId: 'catalog' }
 const SALE: Item = { id: 'pay-41', tone: 'warning', label: 'R-000041', meta: 'Awaiting payment', kind: 'sales_awaiting_payment', pageId: 'sales' }
-// Four at once: more than three new alerts in one load collapse into the single "N alerts need attention" pop-up.
+// Four at once: two or more new alerts in one load collapse into the single "N alerts" pop-up.
 const BASE = [A1, A2, A3, A4]
 
 /** A real Worker answer: it always carries generatedAt, and leaves a section out when it has no items. */
@@ -62,7 +62,7 @@ const asksFresh = (section: string) => new RegExp(`[?&]fresh=${section}(?:&|$)`)
 
 // Every pop-up the stack draws is a [data-toast-type] node (App.tsx Notification). Only alert text counts, so an unrelated notice
 // (say a connection note after a dropped request) can never make a "no pop-up" or "one pop-up" assertion lie.
-const alertToasts = (page: Page) => page.locator('[data-toast-type]').filter({ hasText: /need attention|stock|Pending review/ })
+const alertToasts = (page: Page) => page.locator('[data-toast-type]').filter({ hasText: /\d+ alerts|Rose Water Toner|Jasmine Soap|Argan Hair Oil|Shea Butter|Camellia Serum|Sokha Chan|R-000041/ })
 const bellButton = (page: Page) => page.getByRole('button', { name: 'Notifications', exact: true })
 const rowOf = (page: Page, id: string) => page.locator(`[data-notification-item-id="${id}"]`)
 const panel = (page: Page) => page.locator('[data-notification-as-of]')
@@ -109,7 +109,7 @@ async function bellShows(page: Page, present: Item[], absent: Item[] = []): Prom
   await handled(page, armedBefore)
 }
 
-/** Signed-in admin on a clean device whose first bell read is `first` (BASE: four real alerts): one "N alerts need attention" pop-up, then the clock is paused. */
+/** Signed-in admin on a clean device whose first bell read is `first` (BASE: four real alerts): one "N alerts" pop-up, then the clock is paused. */
 async function openApp(page: Page, first: Reply = answer(BASE), alerts = 4): Promise<Bell> {
   const bell: Bell = { reply: first, answered: 0, asked: [] }
   await page.clock.install()
@@ -137,7 +137,7 @@ async function openApp(page: Page, first: Reply = answer(BASE), alerts = 4): Pro
   // The bell mounts late after sign-in (App.tsx useDeferredNotificationCenterMount); bell news wakes it at once, as a push would.
   await page.evaluate(() => window.dispatchEvent(new Event('notification:activity')))
   await expect(alertToasts(page)).toHaveCount(1)
-  await expect(alertToasts(page)).toContainText(`${alerts} alerts need attention`)
+  await expect(alertToasts(page)).toContainText(`${alerts} alerts`)
   await page.clock.pauseAt(Date.now() + 5_000)
   return bell
 }
@@ -149,11 +149,11 @@ async function ownWrite(page: Page, method: string, args: unknown[]): Promise<vo
 }
 
 test.describe('admin alerts: pop-up once, pinned in the bell until resolved', () => {
-  test('first load with existing alerts: one "N alerts need attention" pop-up, all listed in the bell', async ({ page }) => {
+  test('first load with existing alerts: one "N alerts" pop-up, all listed in the bell', async ({ page }) => {
     // CATCHES: one pop-up per alert (a wall of four) or none at all on first load; alerts missing from the bell.
     await openApp(page)
     await expect(alertToasts(page)).toHaveCount(1)
-    await expect(alertToasts(page)).toHaveText(/4 alerts need attention/)
+    await expect(alertToasts(page)).toHaveText(/4 alerts/)
     await bellShows(page, BASE)
   })
 
@@ -163,7 +163,8 @@ test.describe('admin alerts: pop-up once, pinned in the bell until resolved', ()
     await readAgain(page, bell, answer([...BASE, NEW]))
     const popup = alertToasts(page)
     await expect(popup).toHaveCount(1)
-    await expect(popup).toContainText('Camellia Serum: Out of stock')
+    await expect(popup).toContainText('Camellia Serum')
+    await expect(popup, 'the detail is read in the bell').not.toContainText('Out of stock')
     await page.clock.runFor(9_500)
     await expect(popup, 'still up just before 10 s').toHaveCount(1)
     await page.clock.runFor(600)
@@ -197,7 +198,7 @@ test.describe('admin alerts: pop-up once, pinned in the bell until resolved', ()
     await expect(alertToasts(page)).toHaveCount(0)
     await readAgain(page, bell, answer(BASE))
     await expect(alertToasts(page)).toHaveCount(1)
-    await expect(alertToasts(page)).toContainText('Rose Water Toner: Out of stock')
+    await expect(alertToasts(page)).toContainText('Rose Water Toner')
     await bellShows(page, BASE)
   })
 

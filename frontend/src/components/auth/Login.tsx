@@ -597,7 +597,7 @@ export default function Login() {
         if (callbackResult.deviceApprovalRequired) {
           startDeviceWait(callbackResult.deviceTicket)
           setError(callbackResult.deviceStatus === 'rejected'
-            ? tr('device_rejected', callbackResult.error || 'This device was denied access by an administrator.')
+            ? tr('device_rejected', callbackResult.error || 'Device blocked by admin')
             : '')
           return
         }
@@ -657,7 +657,7 @@ export default function Login() {
         if (result?.deviceApprovalRequired) {
           startDeviceWait(result.deviceTicket)
           setError(result.deviceStatus === 'rejected'
-            ? tr('device_rejected', result.error || 'This device was denied access by an administrator.')
+            ? tr('device_rejected', result.error || 'Device blocked by admin')
             : '')
           return
         }
@@ -723,11 +723,11 @@ export default function Login() {
       try {
         const answer = await authApi.getDeviceApprovalStatus(deviceTicket)
         if (answer?.status === 'approved') onDeviceApproved()
-        else if (answer?.status === 'rejected') setError(tr('device_rejected', 'This device was denied access by an administrator.'))
+        else if (answer?.status === 'rejected') setError(tr('device_rejected', 'Device blocked by admin'))
         else if (answer?.status === 'pending') setError(tr('device_still_waiting', 'Still waiting for an administrator to approve this device.'))
         else { setDeviceTicket(''); setDeviceWaitStopped(true) }
       } catch (checkError) {
-        setError(getErrorMessage(checkError, tr('login_failed_try_again', 'Login failed. Please try again.')))
+        setError(getErrorMessage(checkError, tr('login_failed_try_again', 'Login failed. Try again.')))
       } finally {
         setLoading(false)
       }
@@ -746,7 +746,7 @@ export default function Login() {
       fetchStatus: async () => (await authApi.getDeviceApprovalStatus?.(deviceTicket))?.status,
       onApproved: onDeviceApproved,
       onStopped: (reason) => {
-        if (reason === 'rejected') setError(tr('device_rejected', 'This device was denied access by an administrator.'))
+        if (reason === 'rejected') setError(tr('device_rejected', 'Device blocked by admin'))
         else { setDeviceTicket(''); setDeviceWaitStopped(true) }
       },
     })
@@ -760,7 +760,7 @@ export default function Login() {
     if (loginSubmitInFlightRef.current) return
     const resolvedOrganization = String(organizationId || organizationSearch || '').trim()
     if (!resolvedOrganization) {
-      setError(tr('enter_organization_first', 'Please choose your organization first.'))
+      setError(tr('enter_organization_first', 'Choose your organization'))
       return
     }
     setError('')
@@ -775,7 +775,7 @@ export default function Login() {
       if (result?.deviceApprovalRequired) {
         startDeviceWait(result.deviceTicket)
         setError(result.deviceStatus === 'rejected'
-          ? tr('device_rejected', result.error || 'This device was denied access by an administrator.')
+          ? tr('device_rejected', result.error || 'Device blocked by admin')
           : '')
         return
       }
@@ -788,12 +788,12 @@ export default function Login() {
       }
       // The server's code, translated (I18N-4); its English only when there is none.
       if (!result?.success) {
-        setError(localizeAuthError(result, tr, tr('login_failed_try_again', 'Login failed. Please try again.')))
+        setError(localizeAuthError(result, tr, tr('login_failed_try_again', 'Login failed. Try again.')))
         return
       }
       void requestPasswordSaveAfterSignIn(result, password)
     } catch (loginError) {
-      setError(localizeAuthError(loginError, tr, tr('login_failed_try_again', 'Login failed. Please try again.')))
+      setError(localizeAuthError(loginError, tr, tr('login_failed_try_again', 'Login failed. Try again.')))
     } finally {
       loginSubmitInFlightRef.current = false
       setLoading(false)
@@ -807,7 +807,7 @@ export default function Login() {
     event.preventDefault()
     if (otpVerifyInFlightRef.current) return
     if (!otp.trim()) {
-      setError(tr('enter_6_digit_code', 'Please enter the 6-digit code'))
+      setError(tr('enter_6_digit_code', 'Enter the 6-digit code'))
       return
     }
     setError('')
@@ -832,7 +832,7 @@ export default function Login() {
         // pending-approval screen as the password step's answer.
         startDeviceWait(verifyResult.deviceTicket)
         setError(verifyResult.deviceStatus === 'rejected'
-          ? tr('device_rejected', verifyResult.error || 'This device was denied access by an administrator.')
+          ? tr('device_rejected', verifyResult.error || 'Device blocked by admin')
           : '')
       } else if (verifyResult?.success && verifyResult?.user) {
         await persistAuthenticatedUser(verifyResult.user, sessionDuration, verifyResult.sessionExpiresAt || '')
@@ -856,7 +856,7 @@ export default function Login() {
   const handleResetWithEmail = async () => {
     if (passwordResetActionRef.current) return
     const resolvedOrganization = String(organizationId || organizationSearch || '').trim()
-    if (!resolvedOrganization) return setError(tr('enter_organization_first', 'Please choose your organization first.'))
+    if (!resolvedOrganization) return setError(tr('enter_organization_first', 'Choose your organization'))
     if (!resetIdentifier.trim()) return setError(tr('enter_username_email_first', 'Enter your username, name, email, or phone first.'))
 
     setError('')
@@ -870,12 +870,12 @@ export default function Login() {
         redirectTo,
       }), 'Email password reset')
       if (result?.success === false) {
-        setError(result.error || tr('email_reset_failed', 'Failed to send password reset email.'))
+        setError(result.error || tr('email_reset_failed', 'Reset email not sent'))
         return
       }
       setResetInfo(result?.message || tr('email_reset_sent', 'If this account can receive recovery email, reset instructions have been sent.'))
     } catch (resetError) {
-      setError(getErrorMessage(resetError, tr('email_reset_failed', 'Failed to send password reset email.')))
+      setError(getErrorMessage(resetError, tr('email_reset_failed', 'Reset email not sent')))
     } finally {
       passwordResetActionRef.current = false
       setLoading(false)
@@ -901,12 +901,12 @@ export default function Login() {
         newPassword: resetNewPassword,
       }), 'Complete email password reset')
       if (result?.success === false) {
-        setError(resetFailureMessage(result, tr, tr('email_reset_complete_failed', 'Failed to update password from recovery email.')))
+        setError(resetFailureMessage(result, tr, tr('email_reset_complete_failed', 'Password not updated')))
         return
       }
       showSignInWithNewPassword(String(result?.username || resetIdentifier || username).trim(), resetNewPassword)
     } catch (resetError) {
-      setError(resetFailureMessage(resetError, tr, tr('email_reset_complete_failed', 'Failed to update password from recovery email.')))
+      setError(resetFailureMessage(resetError, tr, tr('email_reset_complete_failed', 'Password not updated')))
     } finally {
       passwordResetActionRef.current = false
       setLoading(false)
@@ -917,7 +917,7 @@ export default function Login() {
     if (oauthStartInFlightRef.current) return
     const resolvedOrganization = String(organizationId || organizationSearch || '').trim()
     if (!resolvedOrganization) {
-      setError(tr('enter_organization_first', 'Please choose your organization first.'))
+      setError(tr('enter_organization_first', 'Choose your organization'))
       return
     }
     setError('')
@@ -948,13 +948,13 @@ export default function Login() {
       }), 'Start OAuth sign-in')
       if (result?.success === false || !result?.url) {
         clearPendingOauthLogin()
-        setError(result?.error || tr('oauth_start_failed', 'Unable to start sign-in with provider.'))
+        setError(result?.error || tr('oauth_start_failed', 'Sign-in not started'))
         return
       }
       window.location.assign(result.url)
     } catch (oauthError) {
       clearPendingOauthLogin()
-      setError(getErrorMessage(oauthError, tr('oauth_start_failed', 'Unable to start sign-in with provider.')))
+      setError(getErrorMessage(oauthError, tr('oauth_start_failed', 'Sign-in not started')))
     } finally {
       oauthStartInFlightRef.current = false
       setOauthLoading('')
@@ -1212,8 +1212,8 @@ export default function Login() {
             )}
 
             {organizationBootstrapFailed ? (
-              <div className="flex items-center justify-between gap-2 text-xs text-amber-700 dark:text-amber-300" role="status">
-                <span>{tr('organization', 'Organization')}: {tr('connection_failed', 'Connection Failed')}</span>
+              <div className="ui-notice is-warn justify-between text-xs" role="status">
+                <span className="ui-notice-text">{tr('organization', 'Organization')}: {tr('connection_failed', 'Connection Failed')}</span>
                 <button type="button" className="shrink-0 font-semibold underline" onClick={() => setOrganizationBootstrapAttempt((attempt) => attempt + 1)}>
                   {tr('retry', 'Retry')}
                 </button>
@@ -1271,8 +1271,8 @@ export default function Login() {
               </div>
             </div>
 
-            {signInNotice ? <div role="status" className="rounded-xl bg-green-50 p-3 text-sm text-green-700 dark:bg-green-900/20 dark:text-green-300">{signInNotice}</div> : null}
-            {error ? <div className="rounded-xl bg-red-50 p-3 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">{error}</div> : null}
+            {signInNotice ? <div role="status" className="ui-notice is-ok">{signInNotice}</div> : null}
+            {error ? <div role="alert" className="ui-error">{error}</div> : null}
 
             <button className="btn-primary h-11 w-full" type="submit" disabled={loading}>
               {loading ? (
@@ -1348,7 +1348,7 @@ export default function Login() {
             </div>
 
             {resetInfo ? <div className="rounded-lg border border-green-100 bg-green-50/90 p-3 text-sm text-green-700 dark:border-green-900/40 dark:bg-green-900/20 dark:text-green-300">{resetInfo}</div> : null}
-            {error ? <div className="rounded-xl bg-red-50 p-3 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">{error}</div> : null}
+            {error ? <div role="alert" className="ui-error">{error}</div> : null}
 
             <button className="btn-primary h-10 w-full text-sm" type="submit" disabled={loading}>
               {loading ? tr('sending_reset_email', 'Sending reset email...') : tr('send_reset_email', 'Send reset email')}
@@ -1398,7 +1398,7 @@ export default function Login() {
             </div>
 
             {resetInfo ? <div className="rounded-lg border border-green-100 bg-green-50/90 p-3 text-sm text-green-700 dark:border-green-900/40 dark:bg-green-900/20 dark:text-green-300">{resetInfo}</div> : null}
-            {error ? <div className="rounded-xl bg-red-50 p-3 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">{error}</div> : null}
+            {error ? <div role="alert" className="ui-error">{error}</div> : null}
 
             <button className="btn-primary h-10 w-full text-sm" type="submit" disabled={loading}>
               {loading ? tr('reset_admin_request_sending', 'Sending request...') : tr('reset_admin_request_send', 'Send request')}
@@ -1428,7 +1428,7 @@ export default function Login() {
               disabled={loading}
             />
 
-            {error ? <div className="rounded-xl bg-red-50 p-3 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">{error}</div> : null}
+            {error ? <div role="alert" className="ui-error">{error}</div> : null}
 
             <button className="btn-primary h-10 w-full text-sm" type="submit" disabled={loading}>
               {loading ? tr('updating_password', 'Updating password...') : tr('save_new_password', 'Save new password')}
@@ -1470,7 +1470,7 @@ export default function Login() {
               />
             </div>
 
-            {error ? <div className="rounded-xl bg-red-50 p-3 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">{error}</div> : null}
+            {error ? <div role="alert" className="ui-error">{error}</div> : null}
 
             <button className="btn-primary w-full py-3 text-base" type="submit" disabled={loading}>
               {loading ? (
@@ -1525,14 +1525,14 @@ export default function Login() {
               </p>
             </div>
 
-            {error ? <div className="rounded-xl bg-red-50 p-3 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">{error}</div> : null}
+            {error ? <div role="alert" className="ui-error">{error}</div> : null}
             {deviceApproved ? (
-              <div className="rounded-xl bg-green-50 p-3 text-sm text-green-700 dark:bg-green-900/20 dark:text-green-400">
-                {tr('device_approved_sign_in_again', 'This device was approved. Sign in again to continue.')}
+              <div role="status" className="ui-notice is-ok">
+                {tr('device_approved_sign_in_again', 'Device approved. Sign in again.')}
               </div>
             ) : deviceWaitStopped ? (
-              <div className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-900/20 dark:text-amber-300">
-                {tr('device_wait_stopped', 'We stopped checking automatically. Tap Check again, or ask an administrator to approve this device.')}
+              <div role="status" className="ui-notice is-warn">
+                {tr('device_wait_stopped', 'Checking stopped. Admin must approve, then tap Check again.')}
               </div>
             ) : deviceTicket ? (
               <p className="text-center text-xs text-gray-500 dark:text-gray-400">

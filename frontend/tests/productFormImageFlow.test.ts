@@ -445,7 +445,10 @@ try {
 
     // The inline alert has room for Khmer lines.
     const alertText = surface.find((node) => node.getAttribute('role') === 'alert' && node.textContent.includes(words.image_upload_failed), 'the failed-upload alert')
-    assert.ok(classesOf(alertText.className).includes('leading-relaxed'), `${lang}: the alert uses leading-relaxed so Khmer is not clipped`)
+    // The shared error look carries the Khmer line height, so no utility on the element may set another.
+    assert.match(css, /body\.lang-km \.ui-error, body\.lang-km \.ui-error-field, body\.lang-km \.ui-notice \{ line-height: var\(--km-line-height, 1\.6\); \}/, 'the error look has the Khmer line height')
+    assert.ok(classesOf(alertText.className).includes('ui-error'), `${lang}: the alert uses the shared error look so Khmer is not clipped`)
+    assert.ok(!classesOf(alertText.className).some((name) => /^(leading-|truncate$|line-clamp|whitespace-nowrap)/.test(name)), `${lang}: nothing on the alert overrides it`)
 
     // Save refuses, says why, and sends the person to the tile that offers Retry and Remove, even from another tab.
     await surface.click(surface.button(words.pricing))
@@ -454,7 +457,8 @@ try {
     assert.deepEqual(saved, [], `${lang}: Save does not write while a photo is failed`)
     const refusal = surface.findAll((node) => node.getAttribute('role') === 'alert' && node.textContent === words.image_failed_before_save)
     assert.equal(refusal.length, 1, `${lang}: one inline alert explains the refusal in the pack language (${words.image_failed_before_save})`)
-    assert.ok(classesOf(refusal[0].className).includes('leading-relaxed'), `${lang}: the refusal uses leading-relaxed`)
+    assert.ok(classesOf(refusal[0].className).includes('ui-error'), `${lang}: the refusal uses the shared error look`)
+    assert.ok(!classesOf(refusal[0].className).some((name) => /^(leading-|truncate$|line-clamp|whitespace-nowrap)/.test(name)), `${lang}: nothing on the refusal overrides it`)
     assert.ok(tile(surface, 'failed'), `${lang}: the form went back to the tab with the failed photo`)
     assert.equal(document.activeElement, surface.button(words.retry, tile(surface, 'failed')), `${lang}: focus lands on Retry, the way through`)
     assert.equal(surface.findAll((node) => node.getAttribute('role') === 'dialog' && node.textContent.includes(words.label_selling_price)).length, 0, `${lang}: no save review opened`)

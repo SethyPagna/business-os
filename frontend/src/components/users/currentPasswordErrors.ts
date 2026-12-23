@@ -17,5 +17,5 @@ export function isCurrentPasswordRateLimited(value: unknown): boolean {
 
 export function currentPasswordRateLimitMessage(value: unknown, tr: (key: string, fallback: string) => string): string | null {
   if (!isCurrentPasswordRateLimited(value)) return null
-  return tr('current_password_rate_limited', 'Too many wrong current-password attempts. Wait 15 minutes, then try again.')
+  return tr('current_password_rate_limited', 'Too many tries. Wait 15 minutes.')
 }

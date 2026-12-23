@@ -532,7 +532,7 @@ export default function DateTimeRangePicker({
             </div>
           ) : null}
 
-          {rangeInvalid ? <p role="alert" className="mt-2 text-sm text-red-700 dark:text-red-300">
+          {rangeInvalid ? <p role="alert" className="ui-error mt-2">
             {rangeInvalid === 'dates' ? t('please_select_start_end_dates') : <>{t('end_date') || 'End date'} / {t('end_time') || 'End time'} ≥ {t('start_date') || 'Start date'} / {t('start_time') || 'Start time'}</>}
           </p> : null}
 

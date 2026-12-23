@@ -1508,7 +1508,7 @@ export default function FastStockInModal({
           )}
         </div>
 
-        {ownerDiffers ? <p role="alert" className="border-t border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 sm:px-4 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">{ownerChangedText()}</p> : null}
+        {ownerDiffers ? <p role="alert" className="ui-error mx-3 my-1 sm:mx-4">{ownerChangedText()}</p> : null}
         <StockSessionFooter
           tr={tr}
           onBack={goBack}

@@ -21,7 +21,7 @@ function run(name: string, test: () => void): void {
 
 // Tailwind steps used by the field recipe.
 const HEX: Record<string, string> = { 'stone-400': '#a8a29e', 'stone-500': '#78716c', 'neutral-500': '#737373', 'neutral-600': '#525252' }
-const IVORY = '#f4f1ea'
+const IVORY = '#ffffff' // the light page
 const WHITE = '#ffffff'
 const DARK_PAGE = '#0b0b0c'
 const DARK_CARD = '#171717'

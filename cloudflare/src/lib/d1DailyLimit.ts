@@ -32,7 +32,7 @@ export type DatabaseBlockedBody = { success: false; code: 'database_usage_limit'
 export function databaseBlockedBody(error: unknown): DatabaseBlockedBody | null {
   for (let depth = 0, current: unknown = error; current != null && depth < 4; depth += 1) {
     if ((current as { code?: unknown }).code === 'quota_blocked') {
-      return { success: false, code: 'database_usage_limit', error: 'The database usage limit was reached. Nothing can be saved until it is raised.' }
+      return { success: false, code: 'database_usage_limit', error: 'Database limit reached. Nothing can be saved.' }
     }
     current = (current as { cause?: unknown }).cause
   }

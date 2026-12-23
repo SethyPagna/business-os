@@ -15,6 +15,8 @@ import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js'
 import Truck from 'lucide-react/dist/esm/icons/truck.js'
 import Type from 'lucide-react/dist/esm/icons/type.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
+import MoreHorizontal from 'lucide-react/dist/esm/icons/more-horizontal.js'
+import ActionListMenu from '../receipt/ActionListMenu.tsx'
 import ErrorBoundary from './ErrorBoundary'
 import { useApp } from '../../AppContext.tsx'
 import { DEFAULT_TEMPLATE, RECEIPT_LANGUAGE_OPTIONS } from './constants'
@@ -437,7 +439,7 @@ export default function ReceiptSettings() {
           <div className="flex flex-shrink-0 items-center gap-1.5 pb-3">
             <button
               onClick={() => setPreviewOpen(true)}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700 shadow-sm transition-colors hover:border-blue-400 hover:bg-blue-50/60 hover:text-blue-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-blue-500 dark:hover:bg-slate-700/80 dark:hover:text-blue-300 sm:hidden"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700 shadow-sm transition-colors hover:border-blue-400 hover:bg-blue-50/60 hover:text-blue-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-blue-500 dark:hover:bg-slate-700/80 dark:hover:text-blue-300 lg:hidden"
               title={t('preview') || 'Preview'}
               aria-label={t('preview') || 'Preview'}
             >
@@ -446,7 +448,7 @@ export default function ReceiptSettings() {
             <button
               onClick={handleSave}
               disabled={saving}
-              className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-blue-700 bg-blue-600 px-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 hover:border-blue-800 disabled:cursor-not-allowed disabled:opacity-60 sm:px-3.5"
+              className="inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-xl lg:h-9 lg:min-w-0 border border-blue-700 bg-blue-600 px-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 hover:border-blue-800 disabled:cursor-not-allowed disabled:opacity-60 sm:px-3.5"
               title={saving ? (t('saving') || 'Saving...') : (t('save') || 'Save')}
               aria-label={saving ? (t('saving') || 'Saving...') : (t('save') || 'Save')}
             >
@@ -650,21 +652,27 @@ export default function ReceiptSettings() {
       {previewOpen && (
         <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/50 lg:hidden sm:items-center" onClick={() => setPreviewOpen(false)}>
           <div className="bg-gray-100 dark:bg-gray-900 rounded-t-2xl sm:rounded-2xl w-full sm:w-96 max-h-modal-85 flex flex-col pb-[env(safe-area-inset-bottom)] sm:pb-0" onClick={e => e.stopPropagation()}>
-            <div className="p-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
-              <h2 className="flex items-center gap-2 text-sm font-semibold text-gray-800 dark:text-white">
-                <Eye className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-                {t('live_preview')}
+            <div className="p-2 pl-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between gap-2">
+              <h2 className="flex min-w-0 items-center gap-2 text-sm font-semibold leading-relaxed text-gray-800 dark:text-white">
+                <Eye className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
+                {t('preview') || 'Preview'}
               </h2>
-              <div className="flex items-center gap-2">
-                <div className="flex gap-1">
-                  {RECEIPT_LANGUAGE_OPTIONS.map((option) => (
-                    <button key={option.value} onClick={() => setT('receipt_language', option.value)}
-                      className={`px-2 py-0.5 text-xs rounded font-medium ${(tpl.receipt_language || 'en') === option.value ? 'bg-blue-600 text-white' : 'bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-300'}`}>
-                      {t(option.labelKey) || option.label}
-                    </button>
-                  ))}
-                </div>
-                <button type="button" onClick={() => setPreviewOpen(false)} className="flex h-8 w-8 items-center justify-center text-gray-400 hover:text-gray-700 dark:hover:text-white" aria-label={t('close_preview') || 'Close preview'}><X className="h-4 w-4" /></button>
+              <div className="flex shrink-0 items-center gap-1">
+                <ActionListMenu
+                  label={t('more') || 'More'}
+                  className="btn-secondary inline-flex h-11 w-11 items-center justify-center p-0"
+                  groups={[{
+                    heading: t('language') || 'Language',
+                    items: RECEIPT_LANGUAGE_OPTIONS.map((option) => ({
+                      label: t(option.labelKey) || option.label,
+                      checked: (tpl.receipt_language || 'en') === option.value,
+                      onSelect: () => setT('receipt_language', option.value),
+                    })),
+                  }]}
+                >
+                  <MoreHorizontal className="h-5 w-5" />
+                </ActionListMenu>
+                <button type="button" onClick={() => setPreviewOpen(false)} className="flex h-11 w-11 items-center justify-center text-gray-400 hover:text-gray-700 dark:hover:text-white" aria-label={t('close_preview') || 'Close preview'}><X className="h-5 w-5" /></button>
               </div>
             </div>
             <div ref={previewTargetRef} className="min-h-0 flex-1 overflow-auto overscroll-contain p-4">

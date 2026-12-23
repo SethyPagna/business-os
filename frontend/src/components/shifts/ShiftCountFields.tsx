@@ -98,7 +98,7 @@ export default function ShiftCountPair({ label, usd, khr, onUsd, onKhr, usdLabel
           <span className={suffixClass} aria-hidden="true">USD</span>
         </span>
       </div>
-      {rielInvalid ? <p className="mt-1 text-right text-[11px] font-medium text-red-600 dark:text-red-400" role="alert" data-riel-cash-error>{t('riel_cash_not_hundreds')}</p> : null}
+      {rielInvalid ? <p className="ui-error-field mt-1 text-right" role="alert" data-riel-cash-error>{t('riel_cash_not_hundreds')}</p> : null}
       <p className="mt-1 text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">{hint ?? t('shift_blank_count_hint')}</p>
     </div>
   )

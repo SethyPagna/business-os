@@ -87,7 +87,7 @@ export default function CancelSaleFields({ value, onChange, disabled = false, wi
             <input className="input w-full text-sm" disabled={disabled} type="number" min="0" step="any" inputMode="decimal" placeholder="USD" aria-label="USD" value={value.cancel_fee_usd} onChange={(event) => onChange({ cancel_fee_usd: event.target.value })} />
             <input className="input w-full text-sm" disabled={disabled} type="number" min="0" step="100" inputMode="numeric" placeholder="KHR" aria-label="KHR" aria-invalid={cancelFeeRielInvalid(value) || undefined} value={value.cancel_fee_khr} onChange={(event) => onChange({ cancel_fee_khr: event.target.value })} />
           </div>
-          {cancelFeeRielInvalid(value) ? <p className="text-right text-xs font-medium text-red-600 dark:text-red-400" role="alert" data-riel-cash-error>{tr('riel_cash_not_hundreds', 'Cash riel must be whole 100៛ notes.')}</p> : null}
+          {cancelFeeRielInvalid(value) ? <p className="ui-error-field text-right" role="alert" data-riel-cash-error>{tr('riel_cash_not_hundreds', 'Cash riel must be whole 100៛ notes.')}</p> : null}
           <input
             className="input w-full text-sm"
             disabled={disabled}
