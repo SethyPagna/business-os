@@ -863,6 +863,39 @@ check('privacy page: at most 150 words, no hedge words, a date, in both language
   if (!out.includes('demo core checks passed')) problems.push('final line "demo core checks passed" missing')
   check('demo behaviour: report totals, split payments, membership, delivery fee, line price, discount limits', problems)
 }
+
+{
+  const problems = []
+  const demoCss = read(path.join(SITE, 'demo.css'))
+  const siteCss = read(path.join(SITE, 'styles.css'))
+  for (const step of [4, 8, 12, 16, 24]) if (!new RegExp('--s-' + step + ':\\s*' + step + 'px;').test(siteCss)) problems.push('styles.css lacks --s-' + step + ': ' + step + 'px')
+  const exceptions = new Set(['.bubble i|-5px', '.inp-wrap .inp|34px', '.cust-search .inp:not(:placeholder-shown)|52px', '.sd-sub|116px'])
+  const seen = new Set()
+  const plain = demoCss.replace(/\/\*[\s\S]*?\*\//g, '')
+  for (const rule of plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const selector = rule[1].trim()
+    for (const decl of rule[2].split(';')) {
+      const m = decl.match(/^\s*((?:margin|padding)(?:-[a-z-]+)?|gap|row-gap|column-gap)\s*:\s*(.+?)\s*$/)
+      if (!m) continue
+      const rest = m[2].replace(/var\(--s-(4|8|12|16|24)\)/g, '').replace(/!important/g, '')
+      for (const value of rest.match(/-?\d*\.?\d+(px|rem|em|pt)\b/g) || []) {
+        if (value === '1px' || value === '2px') continue
+        if (exceptions.has(selector + '|' + value)) { seen.add(selector + '|' + value); continue }
+        problems.push(selector + ' { ' + m[1] + ': ' + m[2] + ' } is off the spacing scale')
+      }
+    }
+  }
+  for (const e of exceptions) if (!seen.has(e)) problems.push('spacing exception no longer used: ' + e)
+  if (!/--app-field:\s*36px;/.test(demoCss) || !/--app-field-sm:\s*32px;/.test(demoCss)) problems.push('the field height must be 36px and the lone small button 32px')
+  const heightOf = (selector) => {
+    const hit = [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((r) => r[1].trim() === selector).map((r) => (r[2].match(/(?:^|;)\s*(?:min-)?height:\s*([^;]+)/) || [])[1]).filter(Boolean)
+    return hit.length ? hit[hit.length - 1].trim() : ''
+  }
+  for (const selector of ['.ibtn', '.inp', '.btn-line, .btn-blue, .btn-go, .btn-send', '.mbox', '.cnt', '.stbtn', '.vsel', '.cust-btn']) {
+    if (heightOf(selector) !== 'var(--app-field)') problems.push(selector + ' height is ' + (heightOf(selector) || 'not set') + ', not the one field height')
+  }
+  check('demo spacing: one scale (4, 8, 12, 16, 24) with listed exceptions, one field height', problems)
+}
 if (failed) {
   console.log(failed + ' check group(s) failed')
   process.exit(1)

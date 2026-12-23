@@ -69,7 +69,7 @@
     const paint = () => {
       const q = st.q.trim().toLowerCase()
       const rows = ctx.data.products.filter((p) => !q || (p.name + ' ' + p.barcode + ' ' + p.category).toLowerCase().includes(q))
-      list.replaceChildren(h('table', { class: 'rt pr-table' },
+      list.replaceChildren(h('div', { class: 'rt-scroll' }, h('table', { class: 'rt pr-table' },
         h('thead', null, h('tr', null, h('th', { scope: 'col' }, T('product')), h('th', { scope: 'col' }, T('price')), h('th', { scope: 'col' }, T('stock')))),
         h('tbody', null, rows.map((p) => {
           const n = ctx.stock(p.id)
@@ -77,7 +77,7 @@
             h('td', null, h('button', { type: 'button', class: 'pr-name rowbtn', data: { act: 'pr-' + p.id }, on: { click: () => ctx.toast('msg_product_open') } }, h('span', { class: 'pr-art' }, art(p.id)), h('span', null, h('strong', null, p.name), h('small', null, p.category)))),
             h('td', null, core.usd(core.cents(p.price))),
             h('td', null, h('span', { class: 'pill' + (n < 50 ? ' low' : '') }, n + ' pcs')))
-        }))))
+        })))))
     }
     host.append(h('div', { class: 'prod' },
       ctx.phone ? null : h('div', { class: 'top-tabs' }, h('button', { type: 'button', 'aria-pressed': 'true' }, T('products'))),
@@ -95,10 +95,10 @@
     const paint = () => {
       const rows = ctx.sales().filter((s) => s.ago === 0).sort((a, b) => (a.time < b.time ? 1 : -1))
       body.replaceChildren(h('p', { class: 'daterange' }, T('sales') + ' \u00B7 ' + T('today') + ' \u00B7 ' + rows.length),
-        h('table', { class: 'rt rt-wide' },
+        h('div', { class: 'rt-scroll' }, h('table', { class: 'rt rt-wide' },
           h('thead', null, h('tr', null, ['receipt', 'date', 'customer', 'payment', 'status', 'revenue'].map((k, i) => h('th', { scope: 'col', class: i === 5 ? 'end' : '' }, T('rpt_' + k))))),
           h('tbody', null, rows.map((s) => h('tr', { class: s.own ? 'own' : '', data: { receipt: s.receipt } },
-            h('td', { class: 'mono' }, h('button', { type: 'button', class: 'linkbtn', data: { act: 'open-' + s.receipt }, on: { click: () => { ctx.S.receipt.id = s.receipt; ctx.go('receipts') } } }, s.receipt)), h('td', null, core.fmtDate(s.ymd) + ' ' + s.time.slice(0, 5)), h('td', null, s.cust ? ctx.customer(s.cust).name : T('walk_in')), h('td', null, methodOf(s)), h('td', null, statusChip(s)), h('td', { class: 'end' }, core.usd(s.total)))))))
+            h('td', { class: 'mono' }, h('button', { type: 'button', class: 'linkbtn', data: { act: 'open-' + s.receipt }, on: { click: () => { ctx.S.receipt.id = s.receipt; ctx.go('receipts') } } }, s.receipt)), h('td', null, core.fmtDate(s.ymd) + ' ' + s.time.slice(0, 5)), h('td', null, s.cust ? ctx.customer(s.cust).name : T('walk_in')), h('td', null, methodOf(s)), h('td', null, statusChip(s)), h('td', { class: 'end' }, core.usd(s.total))))))))
     }
     host.append(h('div', { class: 'sl' },
       ctx.phone ? null : topTabs(ctx, ['sales', 'returns', 'expenses', 'reports'], 'sales', { reports: 'reports' }),

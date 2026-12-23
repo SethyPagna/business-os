@@ -351,7 +351,7 @@
       return h('div', null, summary, h('table', { class: 'rt rt-wide' },
         h('thead', null, h('tr', null, ['rpt_receipt', 'rpt_date', 'rpt_customer', 'cashier', 'rpt_payment', 'rpt_status', 'rpt_refunds', 'rpt_revenue'].map((k, i) => h('th', { scope: 'col', class: i > 5 ? 'end' : '' }, T(k))))),
         h('tbody', null, r.rows.map((s) => h('tr', { data: { receipt: s.receipt }, class: (s.own ? 'own ' : '') + 'rowlink' }, h('td', { class: 'mono' }, h('button', { type: 'button', class: 'linkbtn', data: { act: 'open-' + s.receipt }, on: { click: () => openSale(s.receipt) } }, s.receipt)), h('td', null, core.fmtDate(s.ymd) + ' ' + s.time.slice(0, 5)), h('td', null, who(s)), h('td', null, data.cashier), h('td', null, methodOf(s)), h('td', null, statusText(s)), h('td', { class: 'end' }, core.usd(0)), h('td', { class: 'end' }, core.usd(core.saleMoney(s).net)))),
-          h('tr', { class: 'strong' }, h('td', { colspan: '6' }, T('c_total')), h('td', { class: 'end' }, core.usd(0)), h('td', { class: 'end' }, core.usd(r.revenue))))))
+          h('tr', { class: 'strong' }, h('td', null, T('c_total')), ['', '', '', '', ''].map(() => h('td', null)), h('td', { class: 'end' }, core.usd(0)), h('td', { class: 'end' }, core.usd(r.revenue))))))
     }
     const methodsView = (r) => h('table', { class: 'rt rt-wide' },
       h('thead', null, h('tr', null, [['rpt_payment', false], ['sales', true], ['rpt_revenue', true], ['collected_total', true]].map(([k, e]) => h('th', { scope: 'col', class: e ? 'end' : '' }, T(k))))),
@@ -430,9 +430,9 @@
       const body = h('div', { class: 'pw' },
         h('p', { class: 'daterange' }, core.fmtDate(core.addDays(ctx.today, -29)) + ' 00:00 \u2192 ' + core.fmtDate(ctx.today) + ' 23:59'),
         h('div', { class: 'ptiles' }, tile(T('purchases'), String(sales.length)), tile(T('collected_total'), core.usd(collected)), tile(T('store_discount'), core.usd(off)), tile(T('membership_discount'), core.usd(memOff))),
-        sales.length ? h('table', { class: 'rt rt-wide cd-sales' },
+        sales.length ? h('div', { class: 'rt-scroll' }, h('table', { class: 'rt rt-wide cd-sales' },
           h('thead', null, h('tr', null, [['rpt_receipt', 0], ['rpt_date', 0], ['branch', 0], ['rpt_status', 0], ['c_total', 1]].map(([k, e]) => h('th', { scope: 'col', class: e ? 'end' : '' }, T(k))))),
-          h('tbody', null, sales.map((s) => h('tr', { data: { receipt: s.receipt }, class: s.own ? 'own' : '' }, h('td', { class: 'mono' }, s.receipt), h('td', null, core.fmtDate(s.ymd) + ' ' + s.time.slice(0, 5)), h('td', null, T('shop')), h('td', null, h('span', { class: s.status === 'notpaid' ? 'st-pill warn' : 'st-pill ok' }, s.status === 'notpaid' ? T('not_paid') : s.status === 'delivery' ? T('awaiting_delivery') : T('completed'))), h('td', { class: 'end' }, core.usd(s.total)))))) : h('p', { class: 'empty' }, T('no_purchases')))
+          h('tbody', null, sales.map((s) => h('tr', { data: { receipt: s.receipt }, class: s.own ? 'own' : '' }, h('td', { class: 'mono' }, s.receipt), h('td', null, core.fmtDate(s.ymd) + ' ' + s.time.slice(0, 5)), h('td', null, T('shop')), h('td', null, h('span', { class: s.status === 'notpaid' ? 'st-pill warn' : 'st-pill ok' }, s.status === 'notpaid' ? T('not_paid') : s.status === 'delivery' ? T('awaiting_delivery') : T('completed'))), h('td', { class: 'end' }, core.usd(s.total))))))) : h('p', { class: 'empty' }, T('no_purchases')))
       ctx.modal({ raw: win(T('purchases') + ' -- ' + c.name, body, null), label: T('purchases'), cls: 'win-back', focus: null })
     }
 
@@ -552,12 +552,12 @@
         h('p', { class: 'daterange' }, core.fmtDate(core.addDays(ctx.today, -29)) + ' 00:00 \u2192 ' + core.fmtDate(ctx.today) + ' 23:59'),
         h('div', { class: 'cs-chips', role: 'group' }, picker, stateChip('all', T('all')), stateChip('owed', T('iv_owed')), stateChip('balance', T('iv_balance')), stateChip('paid', T('iv_paid'))),
         h('div', { class: 'ptiles' }, tile(T('invoices'), String(rows.length)), tile(T('iv_paid'), core.usd(sum((r) => r.paid))), tile(T('iv_owed'), core.usd(sum((r) => r.owed))), tile(T('iv_billed'), core.usd(sum((r) => r.s.total)))),
-        rows.length ? h('table', { class: 'rt rt-wide iv-table' },
+        rows.length ? h('div', { class: 'rt-scroll' }, h('table', { class: 'rt rt-wide iv-table' },
           h('thead', null, h('tr', null, [['iv_date', 0], ['iv_customer', 0], ['iv_no', 0], ['total', 1], ['iv_paid', 1], ['iv_owed', 1], ['iv_status', 0]].map(([k, e]) => h('th', { scope: 'col', class: e ? 'end' : '' }, T(k))))),
           h('tbody', null, rows.map((r) => h('tr', { data: { receipt: r.s.receipt } },
             h('td', null, core.fmtDate(r.s.ymd)), h('td', null, ctx.customer(r.s.cust).name),
             h('td', { class: 'mono' }, h('button', { type: 'button', class: 'linkbtn', data: { act: 'iv-open-' + r.s.receipt }, on: { click: () => { ctx.S.receipt.id = r.s.receipt; ctx.go('receipts') } } }, r.s.receipt)),
-            h('td', { class: 'end' }, core.usd(r.s.total)), h('td', { class: 'end' }, core.usd(r.paid)), h('td', { class: 'end' }, core.usd(r.owed)), h('td', null, pill(r)))))) : h('p', { class: 'empty' }, T('iv_empty')))
+            h('td', { class: 'end' }, core.usd(r.s.total)), h('td', { class: 'end' }, core.usd(r.paid)), h('td', { class: 'end' }, core.usd(r.owed)), h('td', null, pill(r))))))) : h('p', { class: 'empty' }, T('iv_empty')))
     }
     const rootEl = h('div', { class: 'cu ' + (phone ? 'cu-phone' : 'cu-desk') },
       phone ? null : topTabs(ctx, ['customers', 'suppliers', 'delivery', 'conflicts'], 'customers'),
