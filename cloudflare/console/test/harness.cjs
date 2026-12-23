@@ -149,7 +149,7 @@ function createConsole(options = {}) {
     CONSOLE_LIMITER: { limit: async () => ({ success: true }) },
     APP_ENCRYPTION_KEY: crypto.randomBytes(32).toString('hex'),
     PASSWORD_PEPPER: crypto.randomBytes(32).toString('hex'),
-    SETUP_CODE: crypto.randomBytes(24).toString('base64url'),
+    SETUP_CODE: crypto.randomBytes(24).toString('hex'),
     ...(options.env || {}),
   }
   const owner = { username: 'owner', password: `pw-${crypto.randomBytes(9).toString('base64url')}`, secret: '', recovery: [] }

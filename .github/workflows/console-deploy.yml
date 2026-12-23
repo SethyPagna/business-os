@@ -11,9 +11,10 @@
 # Before the first run: an empty D1 database named flexos-console must exist in that account.
 # Before SETUP_CODE is set: send a few sign-ins and read their processor time in the Worker's logs. With no
 # account they do the same hashing work, and the Free limit is 10 ms. The tests only measure it in Node.
-# For the owner, once deployed: make SETUP_CODE with a password manager's generator, 32 characters or
-# more and no spaces (a phrase is refused, and /setup stays closed). Delete the secret after setup, and set
-# a new one only to reset a lost sign-in (that also ends all sessions and any lock strangers caused).
+# For the owner, once deployed: SETUP_CODE must be 32 or more hexadecimal characters (0-9, a-f), made
+# at random; anything else leaves /setup closed. In PowerShell this makes one: [guid]::NewGuid().ToString('N')
+# Delete the secret after setup, and set a new one only to reset a lost sign-in (that also ends all
+# sessions and any lock strangers caused).
 name: Console deploy
 
 on:

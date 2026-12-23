@@ -13,10 +13,30 @@ import { pinDevice, TOTP_WINDOW } from './session'
 export const SETUP_CODE_MIN_LENGTH = 32
 export const SETUP_CODE_MIN_DISTINCT = 10
 
+const repeatsOneBlock = (value: string): boolean => {
+  for (let size = 1; size <= value.length / 2; size += 1) {
+    if ([...value].every((char, i) => i < size || char === value[i - size])) return true
+  }
+  return false
+}
+
+// Eight or more in a row, as in 01234567 or fedcba98. Chance in random hex is negligible.
+const countsUpOrDown = (value: string): boolean => {
+  let up = 1
+  let down = 1
+  for (let i = 1; i < value.length; i += 1) {
+    const step = value.charCodeAt(i) - value.charCodeAt(i - 1)
+    up = step === 1 ? up + 1 : 1
+    down = step === -1 ? down + 1 : 1
+    if (up >= 8 || down >= 8) return true
+  }
+  return false
+}
+
 // The write budget leaves setup guesses without a per-network lock once it is spent, so only a
-// code that looks generated opens setup: long, without spaces, not a few characters repeated.
+// code that looks generated opens setup: 32 or more hex characters, neither repeated nor counted.
 export const usableSetupCode = (secret: string): boolean =>
-  secret.length >= SETUP_CODE_MIN_LENGTH && !/\s/.test(secret) && new Set(secret).size >= SETUP_CODE_MIN_DISTINCT
+  secret.length >= SETUP_CODE_MIN_LENGTH && /^[0-9a-f]+$/i.test(secret) && new Set(secret).size >= SETUP_CODE_MIN_DISTINCT && !repeatsOneBlock(secret) && !countsUpOrDown(secret)
 const PENDING_MS = 15 * 60 * 1000
 const RECOVERY_CODES = 8
 

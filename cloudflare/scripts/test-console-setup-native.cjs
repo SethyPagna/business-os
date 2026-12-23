@@ -46,7 +46,7 @@ async function newCodeReplacesSignIn(options) {
   assert.equal((await t.signIn(b)).status, 200)
   const oldPassword = t.owner.password
   const oldCodes = [...t.owner.recovery]
-  t.env.SETUP_CODE = 'a-brand-new-setup-code-0123456789'
+  t.env.SETUP_CODE = '9b1e4f70c2a8d5361f0e7a4c9d2b8e63'
   t.owner.password = 'replacement-password-9'
   await t.setup()
   assert.equal((await b.get('/api/me')).status, 401, 'old sessions ended')
@@ -58,11 +58,16 @@ async function newCodeReplacesSignIn(options) {
 
 // Once the write budget is spent a network cannot be locked, so the code itself must be unguessable.
 async function guessableCodesStayClosed(options) {
-  for (const SETUP_CODE of ['abcdefghij1234567890', 'my shop plans are the best plans in town', 'a'.repeat(40), 'abababababababababababababababab', '12345678123456781234567812345678']) {
+  for (const SETUP_CODE of [
+    'abcdefghij1234567890', 'my shop plans are the best plans in town', 'a'.repeat(40), 'abababababababababababababababab', '12345678123456781234567812345678',
+    // Long, unspaced and varied, yet made up: a phrase, digits over again, a hex alphabet in order.
+    'my-shop-plans-are-the-best-plans-in-town', '0123456789012345678901234567890123456789', '0123456789abcdef0123456789abcdef',
+    '9f8e0123456789ab4c6d1a2b3c5e7f90', '9c3e7a1f5b2d9c3e7a1f5b2d9c3e7a1f5b2d', '11223131221332131221312213321312', 'Vx7#qLp2!mZr9@wKt4$nHc8%bYd3&gFs6', '3f9c1a7b5e2d8046c9a1b7f3e5d2048',
+  ]) {
     const t = createConsole({ ...options, env: { SETUP_CODE } })
     assert.equal((await t.browser().get('/setup')).status, 404, SETUP_CODE)
   }
-  for (const SETUP_CODE of ['3f9c1a7b5e2d8046c9a1b7f3e5d20486', 'Vx7#qLp2!mZr9@wKt4$nHc8%bYd3&gFs6']) {
+  for (const SETUP_CODE of ['3f9c1a7b5e2d8046c9a1b7f3e5d20486', '7D2B9E41F0A6C3B85D1E9A7C4F02B6D8', '550e8400e29b41d4a716446655440000']) {
     const t = createConsole({ ...options, env: { SETUP_CODE } })
     assert.equal((await t.browser().get('/setup')).status, 200, SETUP_CODE)
   }
@@ -71,8 +76,10 @@ async function guessableCodesStayClosed(options) {
 check('setup is 404 without a usable SETUP_CODE', closedWithoutSecret)
 check('setup stays closed for a short, spaced or repetitive code', guessableCodesStayClosed)
 mutant('the secret length is not required', { file: SETUP, find: 'secret.length >= SETUP_CODE_MIN_LENGTH && ', replace: '' }, guessableCodesStayClosed)
-mutant('spaces are accepted', { file: SETUP, find: '!/\\s/.test(secret) && ', replace: '' }, guessableCodesStayClosed)
+mutant('any characters are accepted', { file: SETUP, find: '/^[0-9a-f]+$/i.test(secret) && ', replace: '' }, guessableCodesStayClosed)
 mutant('repetitive codes are accepted', { file: SETUP, find: ' && new Set(secret).size >= SETUP_CODE_MIN_DISTINCT', replace: '' }, guessableCodesStayClosed)
+mutant('a block repeated is accepted', { file: SETUP, find: ' && !repeatsOneBlock(secret)', replace: '' }, guessableCodesStayClosed)
+mutant('a counted run is accepted', { file: SETUP, find: ' && !countsUpOrDown(secret)', replace: '' }, guessableCodesStayClosed)
 
 check('a wrong setup code is refused', wrongSetupCode)
 mutant('the code is not compared', { file: SETUP, find: 'if (!constantTimeEqual(', replace: 'if (false && !constantTimeEqual(' }, wrongSetupCode)
@@ -133,12 +140,28 @@ async function guessablePasswords(options) {
     assert.equal(res.status, 400, password)
     assert.match(res.body.code, /^password_(too_short|known_leaked)$/, password)
   }
-  for (const password of ['river-lamp-ticket-92', 'ទឹកទន្លេ-ភ្លើង-៩២-ឆ្មា']) {
+  for (const password of ['river-lamp-ticket-92', 'ទឹកទន្លេ-ភ្លើង-៩២-ឆ្មា', 'Zx9!mQ2#vB7k4Lp', 'correct-horse-battery-staple']) {
     assert.equal((await start(password)).status, 200, password)
   }
 }
 check('a console password is 14 characters or more, not a common one, without the user name', guessablePasswords)
 mutant('the console rules are skipped', { file: SETUP, find: 'if (weak) return', replace: 'if (false) return' }, guessablePasswords)
+
+// Keyboard rows and columns, the alphabet, a common word with a letter or two left, and shop names.
+async function patternPasswords(options) {
+  const t = createConsole(options)
+  const b = t.browser()
+  for (const password of ['1qaz2wsx3edc4rfv', 'abcdefghijklmn', 'asdfghjkl12345', 'Password1234567a', 'passw0rd123456', '1q2w3e4r5t6y7u',
+    'leangcosmetics1', 'khshopkhshop12', 'P@ssw0rd-2026!', 'zyxwvutsrqponm', 'mnbvcxz-123456']) {
+    const res = await b.post('/api/setup/start', { setupCode: t.env.SETUP_CODE, username: 'owner', password })
+    assert.equal(res.status, 400, password)
+    assert.equal(res.body.code, 'password_known_leaked', password)
+  }
+}
+check('keyboard walks, the alphabet, padded common words and shop names are refused', patternPasswords)
+const RULES = 'console/src/passwordRules.ts'
+mutant('a few letters left over are enough', { file: RULES, find: '<= MAX_LEFTOVER_LETTERS', replace: '<= 0' }, patternPasswords)
+mutant('keyboard rows are not seen', { file: RULES, find: 'let letters = withoutRuns(lower', replace: 'let letters = String(lower' }, patternPasswords)
 
 async function needsMachineSecrets(options) {
   for (const env of [{ PASSWORD_PEPPER: undefined }, { APP_ENCRYPTION_KEY: undefined }]) {

@@ -155,7 +155,7 @@ async function resetDuringSignIn(options) {
     t.log.hold = {
       on: /INSERT INTO sessions/,
       fn: async () => {
-        t.env.SETUP_CODE = `${useRecovery ? 'second' : 'first'}-new-setup-code-0123456789abcdef`
+        t.env.SETUP_CODE = useRecovery ? '5a0d9c3e71b48f26d9a3c70e1b8f4a52' : 'b37f10a9c6e24d85f1c0a7e39b2d6c48'
         t.owner.password = `replacement-password-${useRecovery ? 2 : 1}`
         await t.setup(t.browser('192.0.2.1'))
         t.db.exec('UPDATE owner_account SET last_totp_step = 0')

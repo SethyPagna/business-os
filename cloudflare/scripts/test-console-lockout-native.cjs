@@ -153,7 +153,7 @@ async function oldCookieEarnsNothing(options) {
       const again = await t.signIn(mine)
       assert.equal((await mine.post('/api/signout-all', {}, { headers: { 'X-Console-Token': again.body.token } })).status, 200)
     } else {
-      t.env.SETUP_CODE = 'a-second-setup-code-0123456789abcdef'
+      t.env.SETUP_CODE = 'c4a19f3e7b2d860a5e1c9d47f6038b2a'
       await t.setup(t.browser('192.0.2.2'))
       await lockNetwork()
     }

@@ -173,7 +173,7 @@ async function resetDuringFreshCode(options) {
   t.log.hold = {
     on: /SET last_totp_step = \?/,
     fn: async () => {
-      t.env.SETUP_CODE = 'a-new-setup-code-0123456789abcdef'
+      t.env.SETUP_CODE = 'e8c1b6a94f20d7355a8c2e0b91d46f7c'
       await t.setup(t.browser('192.0.2.1'))
       t.db.exec('UPDATE owner_account SET last_totp_step = 0')
     },
