@@ -4,7 +4,7 @@ import { decryptSecret } from '../../src/lib/secretCrypto'
 import { verifyTotpStep } from '../../src/lib/totp'
 import { auditStatement } from './audit'
 import { normalizeRecoveryCode, recoveryCodeHash, sha256Hex } from './crypto'
-import { admit, attemptFor } from './limits'
+import { admit, attemptFor, recoveryAttempt } from './limits'
 import { clientIp, network, refuse, type ConsoleContext } from './env'
 import {
   TOTP_WINDOW, csrfToken, knownDevice, newSessionToken, pinDevice, readSessionToken, setSessionCookie, SESSION_MAX_MS,
@@ -29,10 +29,28 @@ export async function signIn(c: ConsoleContext, body: Record<string, unknown>) {
   }
 
   const from = { ip: clientIp(c), network: network(c), deviceId: await knownDevice(c) }
-  const admission = await admit(c.env, attemptFor(username, from))
-  if (!admission.ok) return refuse(c, 429, 'too_many_attempts', { retryAfterSeconds: admission.retryAfterSeconds })
-
   const db = getDb(c.env)
+  const recoveryHash = useRecovery ? await recoveryCodeHash(recovery!) : ''
+  const unusedRecovery = () => db.prepare('SELECT id FROM recovery_codes WHERE code_hash = @hash AND used_at IS NULL').get({ hash: recoveryHash })
+  let admission = await admit(c.env, attemptFor(username, from))
+  // Set when an unused recovery code gets past full shared limits. A wrong try is then still told
+  // to wait, so the answer does not say whether the code was right.
+  let heldFor = 0
+  if (!admission.ok && useRecovery && !from.deviceId && (await unusedRecovery())) {
+    const own = await admit(c.env, recoveryAttempt(username, from, recoveryHash))
+    if (own.ok) {
+      heldFor = admission.retryAfterSeconds
+      admission = own
+    }
+  }
+  if (!admission.ok) return refuse(c, 429, 'too_many_attempts', { retryAfterSeconds: admission.retryAfterSeconds })
+  const { fail, succeed } = admission
+  const refuseSignIn = async () => {
+    await fail(from.network, useRecovery ? 'recovery' : null)
+    if (heldFor) return refuse(c, 429, 'too_many_attempts', { retryAfterSeconds: heldFor })
+    return refuse(c, 401, 'signin_failed')
+  }
+
   const owner = await db.prepare('SELECT username, password_hash, totp_secret, last_totp_step, browser_generation FROM owner_account WHERE id = 1').get<Owner>()
 
   // Every check runs whether or not the name matches: same work, same answer, same timing.
@@ -41,21 +59,16 @@ export async function signIn(c: ConsoleContext, body: Record<string, unknown>) {
   else await spendDummyPasswordVerify(password, c.env)
 
   let step: number | null = null
-  let recoveryHash = ''
   let secondOk = false
   if (useRecovery) {
-    recoveryHash = await recoveryCodeHash(recovery!)
-    secondOk = !!(await db.prepare('SELECT id FROM recovery_codes WHERE code_hash = @hash AND used_at IS NULL').get({ hash: recoveryHash }))
+    secondOk = !!(await unusedRecovery())
   } else {
     const secret = owner ? await decryptSecret(owner.totp_secret, c.env.APP_ENCRYPTION_KEY) : DUMMY_TOTP_SECRET
     step = await verifyTotpStep(secret, code, TOTP_WINDOW)
     secondOk = step !== null && !!owner && step > owner.last_totp_step
   }
 
-  if (!owner || owner.username.toLowerCase() !== username || !passwordOk || !secondOk) {
-    await admission.fail(from.network)
-    return refuse(c, 401, 'signin_failed')
-  }
+  if (!owner || owner.username.toLowerCase() !== username || !passwordOk || !secondOk) return refuseSignIn()
 
   const token = newSessionToken()
   const now = Date.now()
@@ -84,12 +97,9 @@ export async function signIn(c: ConsoleContext, body: Record<string, unknown>) {
     { sql: 'DELETE FROM rate_counters WHERE window_start < @dead', params: { dead: now - 24 * 60 * 60 * 1000 } },
     { sql: "DELETE FROM login_lockouts WHERE updated_at < datetime('now', '-1 day')" },
   ])
-  if (!Number(results[0]?.meta?.changes)) {
-    await admission.fail(from.network)
-    return refuse(c, 401, 'signin_failed')
-  }
+  if (!Number(results[0]?.meta?.changes)) return refuseSignIn()
 
-  await admission.succeed()
+  await succeed()
   setSessionCookie(c, token)
   await pinDevice(c, from.deviceId, owner.browser_generation)
   return c.json({ ok: true, token: await csrfToken(token) })

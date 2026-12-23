@@ -188,6 +188,100 @@ async function successCostsNoAllowance(options) {
 check('successful sign-ins spend nothing', successCostsNoAllowance)
 mutant('slots are kept after success', { file: LIMITS, find: 'succeed: async () => {\n      await release()', replace: 'succeed: async () => {' }, successCostsNoAllowance)
 
+// Strangers have used up every shared allowance: the hour, the day and the owner's name.
+function fillShared(t) {
+  const put = t.db.prepare(`INSERT INTO rate_counters (bucket, client_key, window_start, count) VALUES (?, ?, ?, ?)
+    ON CONFLICT(bucket, client_key) DO UPDATE SET window_start = excluded.window_start, count = excluded.count`)
+  for (const [bucket, key, count] of [['console:signin:global', 'all', 60], ['console:signin:day', 'all', 100], ['console:signin:account', 'owner', 30]]) {
+    put.run(bucket, key, Date.now(), count)
+  }
+}
+const sharedCounts = (t) => t.rows("SELECT bucket, count FROM rate_counters WHERE bucket IN ('console:signin:global', 'console:signin:day', 'console:signin:account') ORDER BY bucket")
+
+async function recoveryPassesFullCeilings(options) {
+  const t = createConsole(options)
+  const mine = t.browser('203.0.113.60')
+  await t.setup(mine)
+  fillShared(t)
+  assert.equal((await t.signIn(t.browser('192.0.2.10'))).status, 429, 'password and code still wait')
+  const before = sharedCounts(t)
+  assert.equal((await t.signIn(t.browser('192.0.2.11'), { recoveryCode: t.owner.recovery[0] })).status, 200)
+  assert.deepEqual(sharedCounts(t), before, 'it takes nothing from the shared allowance')
+  // Sign out everywhere makes the owner's own browser a stranger again.
+  t.freshStep()
+  const signed = await t.signIn(mine, { recoveryCode: t.owner.recovery[1] })
+  assert.equal(signed.status, 200)
+  assert.equal((await mine.post('/api/signout-all', {}, { headers: { 'X-Console-Token': signed.body.token } })).status, 200)
+  assert.equal((await t.signIn(mine, { recoveryCode: t.owner.recovery[2] })).status, 200)
+}
+check('a right recovery code gets a new browser in while strangers hold every shared limit', recoveryPassesFullCeilings)
+mutant('recovery waits with everyone else', { file: 'console/src/signin.ts', find: 'if (!admission.ok && useRecovery', replace: 'if (false && useRecovery' }, recoveryPassesFullCeilings)
+
+async function recoveryWorksOnce(options) {
+  const t = await ready(options)
+  fillShared(t)
+  const [code] = t.owner.recovery
+  assert.equal((await t.signIn(t.browser('192.0.2.12'), { recoveryCode: code })).status, 200)
+  assert.equal((await t.signIn(t.browser('192.0.2.13'), { recoveryCode: code })).status, 429)
+  t.wait(24 * 60 + 1)
+  assert.equal((await t.signIn(t.browser('192.0.2.14'), { recoveryCode: code })).status, 401)
+}
+check('a used recovery code is worth nothing', recoveryWorksOnce)
+
+// A full ceiling must answer a right code with a wrong password exactly as it answers a made-up code.
+async function fullCeilingTellsNothing(options) {
+  const t = await ready(options)
+  fillShared(t)
+  const live = await t.signIn(t.browser('192.0.2.15'), { recoveryCode: t.owner.recovery[0], ...BAD })
+  t.log.length = 0
+  const made = await t.signIn(t.browser('192.0.2.16'), { recoveryCode: 'AAAA-AAAA-AAAA-AAAA' })
+  assert.deepEqual(t.log.filter((sql) => WRITES.test(sql)), [], 'a made-up code writes nothing')
+  assert.ok(t.log.length <= 6, t.log.join('\n'))
+  for (const res of [live, made]) {
+    assert.equal(res.status, 429)
+    assert.deepEqual(Object.keys(res.body).sort(), ['code', 'requestId', 'retryAfterSeconds'])
+    assert.equal(res.body.code, 'too_many_attempts')
+  }
+  assert.ok(Math.abs(live.body.retryAfterSeconds - made.body.retryAfterSeconds) <= 1)
+  assert.deepEqual(t.rows("SELECT detail FROM audit_log WHERE event = 'signin_fail'").map((r) => r.detail), ['recovery'])
+}
+check('while the limits are full a right code with a wrong password looks like a made-up code', fullCeilingTellsNothing)
+mutant('the difference is answered', { file: 'console/src/signin.ts', find: 'if (heldFor) return', replace: 'if (false) return' }, fullCeilingTellsNothing)
+
+async function eachRecoveryCodeHasFewTries(options) {
+  const t = await ready(options)
+  fillShared(t)
+  const [first, second] = t.owner.recovery
+  for (let i = 0; i < 5; i += 1) assert.equal((await t.signIn(t.browser(`198.51.100.${i}`), { recoveryCode: first, ...BAD })).status, 429)
+  t.log.length = 0
+  assert.equal((await t.signIn(t.browser('192.0.2.17'), { recoveryCode: first })).status, 429, 'this code is spent for today')
+  assert.deepEqual(t.log.filter((sql) => WRITES.test(sql)), [])
+  assert.equal(t.rows("SELECT * FROM audit_log WHERE event = 'signin_fail' AND detail = 'recovery'").length, 5)
+  assert.equal((await t.signIn(t.browser('192.0.2.18'), { recoveryCode: second })).status, 200, 'another code is not')
+  assert.equal(t.rows("SELECT * FROM audit_log WHERE event = 'recovery_used'").length, 1)
+  assert.equal(t.rows("SELECT * FROM audit_log WHERE event = 'signin_ok' AND detail = 'recovery'").length, 1)
+  assert.ok(!t.rows('SELECT * FROM rate_counters').some((row) => row.client_key.includes(first.replace(/-/g, ''))), 'no code is stored in the clear')
+}
+check('each recovery code allows five tries a day past the shared limits, all audited', eachRecoveryCodeHasFewTries)
+mutant('a code may be tried for ever', { file: LIMITS, find: 'max: RECOVERY_MAX,', replace: 'max: 1000000,' }, eachRecoveryCodeHasFewTries)
+
+async function recoveryStillWaitsForItsNetwork(options) {
+  const t = await ready(options)
+  for (let i = 0; i < 6; i += 1) await fail(t, '203.0.113.61')
+  assert.equal((await t.signIn(t.browser('203.0.113.61'), { recoveryCode: t.owner.recovery[0] })).status, 429)
+  fillShared(t)
+  assert.equal((await t.signIn(t.browser('203.0.113.61'), { recoveryCode: t.owner.recovery[0] })).status, 429)
+}
+check('a recovery code does not lift the wait on its own network', recoveryStillWaitsForItsNetwork)
+mutant('the recovery path has its own lock', { file: LIMITS, find: 'lockoutKey: perNetworkLockoutKey(`signin:${name}`, from.ip),\n    gates: [\n      networkGate', replace: 'lockoutKey: `recovery:${codeHash}`,\n    gates: [\n      networkGate' }, recoveryStillWaitsForItsNetwork)
+
+async function madeUpRecoveryCodesAreCapped(options) {
+  const t = await ready(options)
+  for (let i = 0; i < 30; i += 1) assert.equal((await t.signIn(t.browser(`198.51.100.${i}`), { recoveryCode: 'AAAA-AAAA-AAAA-AAAA' })).status, 401)
+  assert.equal((await t.signIn(t.browser('192.0.2.19'), { recoveryCode: 'BBBB-BBBB-BBBB-BBBB' })).status, 429)
+}
+check('made-up recovery codes are stopped by the shared limits, as before', madeUpRecoveryCodesAreCapped)
+
 async function setupGuessing(options) {
   const t = createConsole(options)
   const guess = (ip, setupCode) => t.browser(ip).post('/api/setup/start', { setupCode, username: 'owner', password: t.owner.password })

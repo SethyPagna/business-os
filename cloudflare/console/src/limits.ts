@@ -15,8 +15,23 @@ export const GLOBAL_WINDOW_MS = 60 * 60 * 1000
 export const DAY_MAX = 100
 export const DAY_WINDOW_MS = 24 * 60 * 60 * 1000
 export const SETUP_RECORD_MAX = 50
+export const RECOVERY_MAX = 5
 
 export type Attempt = { lockoutKey: string; gates: Gate[] }
+
+const networkGate = (from: { network: string }): Gate => ({ bucket: 'console:signin:network', key: from.network, max: NETWORK_MAX, windowMs: WINDOW_MS })
+
+// For an unused recovery code only, once the shared limits are full: strangers cannot keep its
+// holder out. The network's wait still applies, and each code has a few tries a day of its own.
+export function recoveryAttempt(name: string, from: { ip: string; network: string }, codeHash: string): Attempt {
+  return {
+    lockoutKey: perNetworkLockoutKey(`signin:${name}`, from.ip),
+    gates: [
+      networkGate(from),
+      { bucket: 'console:signin:recovery', key: codeHash, max: RECOVERY_MAX, windowMs: DAY_WINDOW_MS },
+    ],
+  }
+}
 
 export function attemptFor(name: string, from: { ip: string; network: string; deviceId: string | null }): Attempt {
   if (from.deviceId) {
@@ -30,7 +45,7 @@ export function attemptFor(name: string, from: { ip: string; network: string; de
     gates: [
       { bucket: 'console:signin:global', key: 'all', max: GLOBAL_MAX, windowMs: GLOBAL_WINDOW_MS },
       { bucket: 'console:signin:day', key: 'all', max: DAY_MAX, windowMs: DAY_WINDOW_MS },
-      { bucket: 'console:signin:network', key: from.network, max: NETWORK_MAX, windowMs: WINDOW_MS },
+      networkGate(from),
       { bucket: 'console:signin:account', key: name, max: ACCOUNT_MAX, windowMs: WINDOW_MS },
     ],
   }
@@ -38,7 +53,7 @@ export function attemptFor(name: string, from: { ip: string; network: string; de
 
 export type Admission =
   | { ok: false; retryAfterSeconds: number }
-  | { ok: true; fail: (network: string) => Promise<void>; succeed: () => Promise<void> }
+  | { ok: true; fail: (network: string, detail?: string | null) => Promise<void>; succeed: () => Promise<void> }
 
 // Refusals come from reads only, so a locked-out caller cannot spend the daily write allowance.
 export async function admit(env: ConsoleEnv, attempt: Attempt): Promise<Admission> {
@@ -64,10 +79,10 @@ export async function admit(env: ConsoleEnv, attempt: Attempt): Promise<Admissio
   }
   return {
     ok: true,
-    fail: async (network) => {
+    fail: async (network, detail = null) => {
       const state = await recordFailedLogin(shop, attempt.lockoutKey)
       const statements = [
-        auditStatement('signin_fail', network),
+        auditStatement('signin_fail', network, detail),
         { sql: 'UPDATE owner_account SET failed_tries = failed_tries + 1 WHERE id = 1', params: {} },
       ]
       if (state.locked) statements.push(auditStatement('lockout', network))
