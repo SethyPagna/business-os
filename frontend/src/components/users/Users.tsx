@@ -478,7 +478,7 @@ function PasswordHandover({ tr, name, password, onDone }: { tr: Translate; name:
     const copied = await copyPasswordToClipboard(password)
     setCopyNotice(copied
       ? tr('new_password_copied', 'New password copied to clipboard.')
-      : tr('new_password_copy_failed', 'Could not copy automatically. Select the new password field and copy it before leaving.'))
+      : tr('new_password_copy_failed', 'Not copied. Copy the new password first.'))
   }
   return (
     <div className="space-y-3">
@@ -724,7 +724,7 @@ export default function Users() {
       } catch (error) {
         if (!isTrackedRequestCurrent(rolesRequestRef, requestId)) return
         if (tab === 'roles') {
-          notify(getErrorMessage(error, tr('roles_load_failed', 'Failed to load roles')), 'warning')
+          notify(getErrorMessage(error, tr('roles_load_failed', 'Roles not loaded')), 'warning')
         }
       } finally {
         if (!isTrackedRequestCurrent(rolesRequestRef, requestId)) return
@@ -777,19 +777,19 @@ export default function Users() {
         else if (!loadedOnceRef.current) setUsers([])
         if (nextUsers === null) {
           const firstError = usersResult[0]?.status === 'rejected' ? usersResult[0].reason : null
-          throw new Error(getErrorMessage(firstError, tr('users_load_failed', 'Failed to load users')))
+          throw new Error(getErrorMessage(firstError, tr('users_load_failed', 'Users not loaded')))
         }
 
         loadedOnceRef.current = true
         setLoadError(null)
       } catch (error) {
         if (!isTrackedRequestCurrent(loadRequestRef, requestId)) return
-        const nextMessage = getErrorMessage(error, tr('users_load_failed', 'Failed to load users'))
+        const nextMessage = getErrorMessage(error, tr('users_load_failed', 'Users not loaded'))
         if (!loadedOnceRef.current) {
           setLoadError(nextMessage)
           notify(nextMessage, 'error')
         } else {
-          const refreshMessage = tr('users_refresh_failed', 'Unable to refresh users right now. Showing the latest loaded data.')
+          const refreshMessage = tr('users_refresh_failed', 'Not refreshed. Showing last loaded.')
         setLoadError((current) => current || refreshMessage)
         notify(refreshMessage, 'warning')
       }
@@ -1208,7 +1208,7 @@ export default function Users() {
     writeWorkDraft(roleAuthority.draftKey, roleForm)
     // Storage can be full or blocked and the write is silent: a chip with no draft behind it would lose the work.
     if (stableSnapshot(readWorkDraft<RoleFormState>(roleAuthority.draftKey)?.data) !== stableSnapshot(roleForm)) {
-      notify(tr('unable_to_minimize', 'Unable to minimize this edit.'), 'error')
+      notify(tr('unable_to_minimize', 'Not minimized'), 'error')
       return
     }
     const name = roleForm.name.trim()
@@ -1239,14 +1239,14 @@ export default function Users() {
     if (!canManage) return refuse(tr('access_denied', 'Access denied'))
     if (roleModalOpenRef.current) return refuse(tr('role_draft_open_first', 'Close or minimize the open role first.'))
     const draft = entry.draftKey ? readWorkDraft<Partial<RoleFormState>>(entry.draftKey)?.data : undefined
-    if (!draft || typeof draft.name !== 'string') return refuse(tr('failed_to_load_data', 'Failed to load data'))
+    if (!draft || typeof draft.name !== 'string') return refuse(tr('failed_to_load_data', 'Not loaded'))
     const roleId = entry.payload?.roleId
     let role: RoleRecord | null = null
     if (roleId !== null && roleId !== undefined) {
       try {
         role = normalizeRoles(await getUsersApi().getRoles()).find((candidate) => String(candidate.id) === String(roleId)) ?? null
       } catch {
-        return refuse(tr('roles_load_failed', 'Failed to load roles'))
+        return refuse(tr('roles_load_failed', 'Roles not loaded'))
       }
       if (!role) return refuse(tr('role_not_found', 'Role not found'))
       if (role.is_system) return refuse(tr('system_role_edit_locked', 'System roles cannot be edited here.'))

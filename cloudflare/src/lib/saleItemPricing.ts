@@ -1,4 +1,5 @@
 import { divideMoney4, multiplyMoney4, percentageMoney4, roundMoney4, sellingPriceCeilCent, subtractMoney4, sumMoney4 } from './moneyPrecision'
+import { explicitWindowBound, legacyWindowBound } from './businessDateWindow'
 import { evaluateCartPromotionAdjustments, type PromotionRule } from './promotionRules'
 
 /** Pure server-owned capture evaluator. Routes must supply authorized captured
@@ -58,7 +59,23 @@ export function capturePricingProduct(row: Record<string,unknown>): Record<strin
   const fields=['id','category','categories','brand','brands','selling_price_usd','selling_price_khr','wholesale_price_usd',
     'discount_enabled','discount_type','discount_percent','discount_amount_usd','discount_amount_khr','discount_starts_at','discount_ends_at',
     'discount_label','discount_badge_color']
-  return Object.fromEntries(fields.filter(field=>Object.prototype.hasOwnProperty.call(row,field)).map(field=>[field,row[field]]))
+  // A new capture stores date-only discount bounds as explicit instants, so it is never read as an older one.
+  return Object.fromEntries(fields.filter(field=>Object.prototype.hasOwnProperty.call(row,field)).map(field=>[field,
+    field==='discount_starts_at' ? explicitWindowBound(row[field],false) : field==='discount_ends_at' ? explicitWindowBound(row[field],true) : row[field]]))
+}
+
+/** The captured form of a live promotion rule. */
+export function capturePricingRule<T extends {starts_at?:string|null;ends_at?:string|null}>(rule: T): T {
+  return {...rule,starts_at:explicitWindowBound(rule.starts_at,false),ends_at:explicitWindowBound(rule.ends_at,true)}
+}
+
+/** A pool captured before date-only bounds meant a whole business day keeps the reading it was priced with. */
+function legacyBounds(line: CapturedPricingPool['lines'][number]): CapturedPricingPool['lines'][number] {
+  const product = line.product
+  if (!product || typeof product !== 'object') return line
+  return {...line,product:{...product,
+    ...('discount_starts_at' in product ? {discount_starts_at:legacyWindowBound(product.discount_starts_at)} : {}),
+    ...('discount_ends_at' in product ? {discount_ends_at:legacyWindowBound(product.discount_ends_at)} : {})}}
 }
 
 export class SaleItemPricingError extends Error {
@@ -153,7 +170,7 @@ export function evaluateCapturedPricingPool(pool: CapturedPricingPool, quantitie
     nonnegative(line.manual.value)
     if (line.manual.type === 'fixed') canonical(line.manual.value)
     if ((line.manual.type === 'none' && line.manual.value !== 0) || (line.manual.type === 'percent' && line.manual.value > 100)) invalid()
-    return { line_id: line.line_key, product: canonicalUsdProduct(line,rate), quantity }
+    return { line_id: line.line_key, product: canonicalUsdProduct(legacyBounds(line),rate), quantity }
   })
   if (Object.keys(quantities).length !== seen.size || Object.keys(quantities).some(k => !seen.has(k))) invalid()
   const ruleIds = new Set<number>()
@@ -166,7 +183,7 @@ export function evaluateCapturedPricingPool(pool: CapturedPricingPool, quantitie
     if (rule.percent_off > 100 || rule.min_quantity > MAX_PRICING_UNITS || !Array.isArray(rule.product_ids) || rule.product_ids.length > 10_000) invalid()
     const save = rule.save_usd || (rule.save_khr ? divideMoney4(rule.save_khr,rate) : 0)
     const spend = rule.min_spend_usd || (rule.min_spend_khr ? divideMoney4(rule.min_spend_khr,rate) : 0)
-    return { ...rule, save_usd:save, save_khr:multiplyMoney4(save,rate), min_spend_usd:spend, min_spend_khr:multiplyMoney4(spend,rate) }
+    return { ...rule, starts_at:legacyWindowBound(rule.starts_at), ends_at:legacyWindowBound(rule.ends_at), save_usd:save, save_khr:multiplyMoney4(save,rate), min_spend_usd:spend, min_spend_khr:multiplyMoney4(spend,rate) }
   })
   const promotions = evaluateCartPromotionAdjustments(prepared.filter((_,i) => lines[i].source === 'promotion'),rules,rate,pool.evaluation_time,1)
   const result = new Map<string, ExactLinePricing>()
@@ -400,7 +417,8 @@ export async function classifyPricingSourceConflict(
   db: { prepare(sql: string): { get(params?: Record<string,unknown>): Promise<unknown> } }, products: readonly Record<string,unknown>[], activeRules: readonly Record<string,unknown>[],
 ): Promise<'pricing' | 'stock' | null> {
   try {
-    const priced=products.map(row=>capturePricingProduct(row))
+    // The pricing column names, with the stored values: a captured date bound is rewritten and would always differ.
+    const priced=products.map(row=>Object.fromEntries(Object.keys(capturePricingProduct(row)).map(field=>[field,row[field]])))
     const row=await db.prepare(`SELECT CASE
         WHEN ${capturedRowsConflict(priced,'products','pricing_columns')} OR ${capturedRowsConflict(activeRules,'promotion_rules','pricing_rules')}
           OR (SELECT COUNT(*) FROM promotion_rules WHERE is_active=1)<>@pricing_rule_count THEN 'pricing'

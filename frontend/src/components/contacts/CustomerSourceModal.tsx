@@ -71,7 +71,7 @@ export default function CustomerSourceModal({ customerId = null, source, t, noti
     return (
       <Modal title={tr(t, 'edit_customer', 'Edit Customer')} onClose={onClose} unsavedChanges="read-only" size="sm">
         {loadError
-          ? <div role="alert" className="text-sm text-red-600">{loadError}</div>
+          ? <div role="alert" className="ui-error">{loadError}</div>
           : <p role="status" className="text-sm text-gray-500">{tr(t, 'loading', 'Loading...')}</p>}
       </Modal>
     )

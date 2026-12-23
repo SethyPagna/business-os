@@ -37,6 +37,8 @@ const actual = new Set(['schemaObjectProbe','loyaltyEligibility','businessMainte
   // saleMoneySchemaReady/readStripMoneyRows now delegate to; no imports of
   // its own, so it is loaded for real rather than stubbed.
   'schemaProbe',
+  // The points-discount rule POST /sales applies, and the money kernel it reads.
+  'pointsRedemptionRule','moneyPrecision',
 ])
 function load(rel) {
   if (cache.has(rel)) return cache.get(rel).exports

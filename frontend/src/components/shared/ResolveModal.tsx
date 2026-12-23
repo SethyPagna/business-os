@@ -435,7 +435,7 @@ export default function ResolveModal<P, T>({ title, adapter, onClose, onApplied,
             onDisposition={dispose}
           />
         ) : phase === 'failed' ? (
-          <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-200">
+          <div role="alert" className="ui-error">
             <p className="font-medium">{failureText}</p>
             {failure?.detail ? <p className="mt-1 break-words text-xs">{failure.detail}</p> : null}
             <button type="button" className="btn-secondary mt-2" onClick={retry}>{tr('retry', 'Retry')}</button>
@@ -450,7 +450,7 @@ export default function ResolveModal<P, T>({ title, adapter, onClose, onApplied,
         {phase !== 'done' && phase !== 'failed' ? (
           <div className="sticky bottom-0 -mx-3 -mb-3 space-y-2 border-t border-gray-200 bg-white px-3 pb-3 pt-3 dark:border-gray-700 dark:bg-gray-800 sm:-mx-4 sm:-mb-4 sm:px-4 sm:pb-4">
             {failure && data !== null ? (
-              <div role="alert" data-resolve-failure={failure.refused ? 'refused' : failure.kind} className="text-xs text-red-700 dark:text-red-300">
+              <div role="alert" data-resolve-failure={failure.refused ? 'refused' : failure.kind} className="ui-error">
                 <p className="font-medium">{failureText}</p>
                 {failure.detail ? <p className="break-words">{failure.detail}</p> : null}
                 {failure.kind === 'load' ? <button type="button" className="btn-secondary mt-1" onClick={retry}>{tr('retry', 'Retry')}</button> : null}

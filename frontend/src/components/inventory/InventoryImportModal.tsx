@@ -367,7 +367,7 @@ export default function InventoryImportModal({ onClose, onDone }: ImportModalPro
               {tr('imported_rows_count', 'Imported {count} row(s)', 'បាននាំចូល {count} ជួរ').replace('{count}', String(result.imported))}
             </div>
             {result.errors?.length ? (
-              <div className="mt-2 space-y-1 text-xs text-red-600 dark:text-red-400">
+              <div className="ui-error mt-2 space-y-1">
                 {result.errors.map((message, index) => <div key={`${message}-${index}`}>{message}</div>)}
               </div>
             ) : null}

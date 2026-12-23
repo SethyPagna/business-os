@@ -110,7 +110,7 @@ export default function LegacyDeletedSalesSection() {
       })
       .catch((err: unknown) => {
         if (!aliveRef.current || requestRef.current !== requestId) return
-        setError(err instanceof Error ? err.message : tr('legacy_deleted_sales_failed', 'Failed to load the deleted-sale ledger'))
+        setError(err instanceof Error ? err.message : tr('legacy_deleted_sales_failed', 'Deleted sales not loaded'))
       })
       .finally(() => {
         if (aliveRef.current && requestRef.current === requestId) setLoading(false)

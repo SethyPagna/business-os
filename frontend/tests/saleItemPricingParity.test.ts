@@ -10,7 +10,7 @@ import { canonicalSaleReceipt, SaleMoneyUnavailableError } from '../src/utils/sa
 const here = path.dirname(fileURLToPath(import.meta.url))
 const backendFile = process.env.SALE_ITEM_PRICING_BACKEND_SOURCE || path.resolve(here, '../../cloudflare/src/lib/saleItemPricing.ts')
 const frontendFile = path.resolve(here, '../src/utils/saleItemPricing.ts')
-const pureBody = (source: string) => source.split('/** Guard the exact authorized SELECT * capture')[0].replace(/from '\.\/(moneyPrecision|promotionRules)(?:\.ts)?'/g, "from './$1'").replace(/\r/g, '').trim()
+const pureBody = (source: string) => source.split('/** Guard the exact authorized SELECT * capture')[0].replace(/from '\.\/(moneyPrecision|promotionRules|businessDateWindow)(?:\.ts)?'/g, "from './$1'").replace("from './businessTimeBounds.ts'", "from './businessDateWindow'").replace(/\r/g, '').trim()
 assert.equal(pureBody(fs.readFileSync(frontendFile, 'utf8')), pureBody(fs.readFileSync(backendFile, 'utf8')), 'pure math/snapshot body is identical; only import suffix and backend SQL guard differ')
 const module = { exports: {} as typeof frontend }
 new Function('module', 'exports', buildSync({ entryPoints: [backendFile], bundle: true, platform: 'node', format: 'cjs', write: false }).outputFiles[0].text)(module, module.exports)

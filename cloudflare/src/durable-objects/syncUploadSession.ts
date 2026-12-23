@@ -1,7 +1,8 @@
 import type { Env } from '../index'
 import { buildUniqueStoredName, sanitizeOriginalFileName } from '../lib/fileAssets'
 import { classifyUploadedBuffer, type DetectedUploadFormat } from '../lib/uploadSecurity'
-import { getDb } from '../lib/db'
+import { getDb, guardEnvDatabases } from '../lib/db'
+import { UNKNOWN_OUTCOME_BODY } from '../lib/sql/databaseText'
 
 // RETIRED: no route reaches this class any more (the /api/sync/files/chunks/*
 // routes were removed). It stays exported and bound until a wrangler
@@ -220,7 +221,13 @@ export class SyncUploadSession {
 
     await this.env.ASSETS.put(objectKey, total, { httpMetadata: { contentType: mimeType } })
 
-    const db = getDb(this.env)
+    // Guarded here: a Durable Object gets the raw env, so without this it would keep writing to D1 after a move.
+    const db = getDb(guardEnvDatabases(this.env))
+    // This isolate is outside the request scope of lib/sql/lostAnswers.ts, so it reports its own lost write.
+    const unknownIfLost = (error: unknown): Response => {
+      if ((error as { code?: unknown } | null)?.code !== 'outcome_unknown') throw error
+      return jsonResponse({ success: false, ...UNKNOWN_OUTCOME_BODY, outcome: 'unknown' }, 503)
+    }
     const insert = await db.prepare(`
       INSERT INTO file_assets (
         original_name, stored_name, public_path, mime_type, media_type, byte_size,
@@ -235,7 +242,8 @@ export class SyncUploadSession {
       media_type: mediaType,
       byte_size: total.byteLength,
       optimization_status: mediaType === 'image' ? 'not_applicable_no_sharp' : 'not_applicable',
-    })
+    }).catch(unknownIfLost)
+    if (insert instanceof Response) return insert
     const asset = await db.prepare('SELECT * FROM file_assets WHERE id = ?').get([insert.lastInsertRowid])
 
     // Free the staged chunks now that the file is durably in R2 + D1 --

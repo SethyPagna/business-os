@@ -27,6 +27,32 @@
 // compared exactly; the start/end text is compared exactly too. The one tolerance is the product form's
 // own rounding: keepStoredDiscountRendering drops an amount that is only the 4-decimal rendering of the
 // stored one, so the stored value is kept and nothing is written.
+// Date order: a promotion or discount cannot end before it starts; the same day is allowed. Mirrored by
+// frontend/src/utils/dateWindowOrder.ts (test-date-window-order-pure.cjs). This module stays import-free.
+export const DATE_WINDOW_REVERSED_CODE = 'date_window_reversed'
+export const DATE_WINDOW_REVERSED_MESSAGE = 'The end date is before the start date.'
+
+function readBound(value: unknown): { day: string; instant: number | null } | null {
+  const text = typeof value === 'string' ? value.trim() : ''
+  const iso = /^(\d{4})-(\d{2})-(\d{2})([T ]\d.*)?$/.exec(text)
+  if (iso && iso[4]) {
+    const instant = Date.parse(text.replace(' ', 'T'))
+    return Number.isNaN(instant) ? null : { day: text.slice(0, 10), instant }
+  }
+  const typed = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text)
+  const day = iso ? text : typed ? `${typed[3]}-${typed[2].padStart(2, '0')}-${typed[1].padStart(2, '0')}` : null
+  return day ? { day, instant: null } : null
+}
+
+/** False when either side is blank or unreadable: that is refused elsewhere. */
+export function dateWindowReversed(start: unknown, end: unknown): boolean {
+  const from = readBound(start)
+  const to = readBound(end)
+  if (!from || !to) return false
+  if (from.instant != null && to.instant != null) return to.instant < from.instant
+  return to.day < from.day
+}
+
 export const PRODUCT_DISCOUNT_PRICE_FIELDS = [
   'discount_enabled', 'discount_type', 'discount_percent', 'discount_amount_usd', 'discount_amount_khr',
   'discount_starts_at', 'discount_ends_at',
@@ -146,6 +172,26 @@ export function normalizeProductDiscountBody(body: Row): DiscountRefusal | null 
   }
   Object.assign(body, next)
   return null
+}
+
+const has = (row: Row, field: string) => Object.prototype.hasOwnProperty.call(row, field)
+
+/** True when only the stored row can tell whether this body leaves a reversed discount window. */
+export function productDiscountWindowNeedsStored(body: Row): boolean {
+  const written = DISCOUNT_WINDOW_FIELDS.filter((field) => has(body, field)).length
+  return written === 1 || (written === 2 && dateWindowReversed(body.discount_starts_at, body.discount_ends_at))
+}
+
+/**
+ * The refusal when the written dates, over the stored ones, end before they start. A reversed window
+ * sent back exactly as stored is not a new write, so editing another field of that product still works.
+ */
+export function productDiscountWindowRefusal(stored: Row | null | undefined, body: Row): { code: string; error: string; field: string } | null {
+  if (!DISCOUNT_WINDOW_FIELDS.some((field) => has(body, field))) return null
+  const next = DISCOUNT_WINDOW_FIELDS.map((field) => has(body, field) ? body[field] : stored?.[field])
+  if (!dateWindowReversed(next[0], next[1])) return null
+  const unchanged = !!stored && DISCOUNT_WINDOW_FIELDS.every((field, index) => (next[index] ?? '') === (stored[field] ?? ''))
+  return unchanged ? null : { code: DATE_WINDOW_REVERSED_CODE, error: DATE_WINDOW_REVERSED_MESSAGE, field: 'discount_ends_at' }
 }
 
 /** The shared writer's guard (productWrites.cleanPayload): canonical in place, or a coded 400 error. */

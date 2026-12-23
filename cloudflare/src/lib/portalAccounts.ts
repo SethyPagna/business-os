@@ -118,7 +118,7 @@ export async function ensurePortalMemberCode(env: Env, accountId: number, mint: 
       if (!row) return null
       if (row.member_code) return row.member_code
       const code = mint()
-      const result = await db.prepare('UPDATE portal_accounts SET member_code = @code WHERE id = @id AND member_code IS NULL').run({ code, id: accountId })
+      const result = await db.prepare(`UPDATE portal_accounts SET member_code = @code WHERE id = @id AND member_code IS NULL${env.DATABASE_COPY_OPERATOR_TOKEN || env.DB_BACKEND ? " AND NOT EXISTS (SELECT 1 FROM system_flags WHERE key = 'maintenance' AND CASE WHEN json_valid(value) THEN json_extract(value, '$.mode') END = 'database-move')" : ''}`).run({ code, id: accountId })
       if (Number(result.changes || 0) > 0) {
         await bumpVersions(env, ['customers']).catch(() => {})
         return code
@@ -157,11 +157,13 @@ export type SigninResult =
 // One deliberately non-committal message for every "we can't verify you as an
 // existing customer" branch (unknown id / phone mismatch / already claimed) so
 // none of them becomes an existence oracle for a membership id or phone.
-const EXISTING_REMINDER =
-  'If you have previously bought from Leang Cosmetics/Leang Beauty, please contact us for your membership ID — your phone number must match. Just a reminder.'
+const existingReminder = (shopName: string) =>
+  `If you have previously bought from ${shopName || 'this shop'}, please contact us for your membership ID — your phone number must match. Just a reminder.`
 
-function existingReject(): SignupResult {
-  return { ok: false, status: 409, error: EXISTING_REMINDER, code: 'verification_failed', abuse: true }
+async function existingReject(env: Env): Promise<SignupResult> {
+  const row = await getDb(env).prepare("SELECT value FROM settings WHERE key = 'business_name'").get<{ value: string }>()
+  const shopName = String(row?.value || '').trim()
+  return { ok: false, status: 409, error: existingReminder(shopName), code: 'verification_failed', abuse: true }
 }
 
 // One membership-number authority for the whole app: lib/membershipNumber.ts
@@ -260,16 +262,16 @@ export async function signupPortalAccount(env: Env, input: SignupInput): Promise
     const customer = await db.prepare(
       'SELECT id, name, phone, address, is_anonymous FROM customers WHERE lower(trim(membership_number)) = lower(trim(@m)) LIMIT 1',
     ).get<{ id: number; name: string | null; phone: string | null; address: string | null; is_anonymous: number }>({ m: membershipId })
-    if (!customer || isAnonymousCustomer(customer)) return existingReject()
+    if (!customer || isAnonymousCustomer(customer)) return existingReject(env)
     const phoneMatches = collectContactPhones(customer).some((raw) => canonicalizePhone(raw) === canonical)
-    if (!phoneMatches) return existingReject()
+    if (!phoneMatches) return existingReject(env)
     return claimAccount(env, { membershipId, name, canonical, passwordHash, contactId: customer.id, consentLocale: String(input.consentLocale || 'und').slice(0, 16) })
   }
 
   // New-customer path: the phone must be absent from customers entirely — if
   // it is already a customer, they are an existing buyer and must use the id.
   const existing = await findCustomerByCanonicalPhone(env, canonical)
-  if (existing) return existingReject()
+  if (existing) return existingReject(env)
 
   const newMembershipId = await generateMembershipId(env)
   return claimAccount(env, { membershipId: newMembershipId, name, canonical, passwordHash, contactId: null, createContact: true, consentLocale: String(input.consentLocale || 'und').slice(0, 16) })
@@ -370,7 +372,7 @@ async function claimAccount(
       if (args.contactId != null) {
         const guardedContact = await db.prepare('SELECT is_anonymous FROM customers WHERE id = @id LIMIT 1')
           .get<{ is_anonymous: number | null }>({ id: args.contactId })
-        if (isAnonymousCustomer(guardedContact)) return existingReject()
+        if (isAnonymousCustomer(guardedContact)) return existingReject(env)
       }
       if (!/UNIQUE constraint failed/i.test(message)) throw error
       // Only a collision on an id WE minted (createContact === true) may
@@ -378,7 +380,7 @@ async function claimAccount(
       // loop's own bound (maxAttempts) is what stops it, and an id supplied
       // by the caller always falls through to existingReject() below on its
       // very first (and only, maxAttempts === 1) failure.
-      if (!(args.createContact === true && isMembershipCollision(error))) return existingReject()
+      if (!(args.createContact === true && isMembershipCollision(error))) return existingReject(env)
       lastError = error
       membershipId = await mintMembershipNumber(db)
     }

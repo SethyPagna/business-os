@@ -55,7 +55,7 @@ function refuseDirtyRestart(options: RestartAppOptions): boolean {
   if (hasDirtyWork()) {
     flushPendingWorkDrafts()
     const message = options.unsavedWorkMessage
-      || 'Save or discard your unfinished work before updating the app.'
+      || 'Save or discard work first'
     if (unsavedWorkNotice) {
       unsavedWorkNotice(message)
     } else {

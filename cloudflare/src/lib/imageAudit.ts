@@ -46,6 +46,8 @@ const IMAGE_KEY_RE = /\.(jpe?g|png|webp|avif|gif|bmp|tiff?)$/i
 function buildFileAssetMetadataStatement(
   key: string,
   fields: { byteSize: number; contentType?: string | null; optimized?: boolean; provider?: string | null },
+  /** This deployment can run a database move: the write then changes nothing while one holds the lock. */
+  movable = false,
 ): { sql: string; params: Record<string, unknown> } | null {
   if (!key.startsWith('uploads/')) return null
   const storedName = key.slice('uploads/'.length)
@@ -61,7 +63,7 @@ function buildFileAssetMetadataStatement(
         optimization_status = CASE WHEN @optimized = 1 THEN 'optimized' ELSE optimization_status END,
         optimization_note = CASE WHEN @optimized = 1 THEN @optimizationNote ELSE optimization_note END,
         updated_at = CURRENT_TIMESTAMP
-      WHERE stored_name = @storedName OR public_path = @publicPath
+      WHERE ${movable ? "(stored_name = @storedName OR public_path = @publicPath) AND NOT EXISTS (SELECT 1 FROM system_flags WHERE key = 'maintenance' AND CASE WHEN json_valid(value) THEN json_extract(value, '$.mode') END = 'database-move')" : 'stored_name = @storedName OR public_path = @publicPath'}
     `,
     params: {
       byteSize: Math.max(0, Number(fields.byteSize) || 0),
@@ -273,10 +275,13 @@ export type NormalizeOutcome = 'optimized' | 'skipped' | 'failed' | 'missing' | 
 export async function normalizeStoredImage(env: Env, key: string): Promise<NormalizeOutcome> {
   if (!IMAGE_KEY_RE.test(String(key || ''))) return 'not_image'
   const db = getDb(env)
+  const movable = Boolean(env.DATABASE_COPY_OPERATOR_TOKEN || env.DB_BACKEND)
   const buildUpsert = (fields: { byteSize: number; status: string; reason?: string | null; provider?: string | null; originalSize?: number | null; optimized?: boolean }): { sql: string; params: Record<string, unknown> } => ({
     sql: `
       INSERT INTO image_audit (key, byte_size, status, reason, provider, original_size, optimized_at, checked_at)
-      VALUES (@key, @byteSize, @status, @reason, @provider, @originalSize, ${fields.optimized ? 'CURRENT_TIMESTAMP' : 'NULL'}, CURRENT_TIMESTAMP)
+      ${movable
+        ? `SELECT @key, @byteSize, @status, @reason, @provider, @originalSize, ${fields.optimized ? 'CURRENT_TIMESTAMP' : 'NULL'}, CURRENT_TIMESTAMP WHERE NOT EXISTS (SELECT 1 FROM system_flags WHERE key = 'maintenance' AND CASE WHEN json_valid(value) THEN json_extract(value, '$.mode') END = 'database-move')`
+        : `VALUES (@key, @byteSize, @status, @reason, @provider, @originalSize, ${fields.optimized ? 'CURRENT_TIMESTAMP' : 'NULL'}, CURRENT_TIMESTAMP)`}
       ON CONFLICT(key) DO UPDATE SET
         byte_size = @byteSize, status = @status, reason = @reason,
         provider = COALESCE(@provider, image_audit.provider),
@@ -297,7 +302,7 @@ export async function normalizeStoredImage(env: Env, key: string): Promise<Norma
   ) => {
     const statements = [buildUpsert(fields)]
     if (fileAssetFields) {
-      const fileAssetStatement = buildFileAssetMetadataStatement(key, fileAssetFields)
+      const fileAssetStatement = buildFileAssetMetadataStatement(key, fileAssetFields, movable)
       if (fileAssetStatement) statements.push(fileAssetStatement)
     }
     return db.batch(statements)

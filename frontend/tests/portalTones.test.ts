@@ -1,6 +1,6 @@
 // Storefront dock lane, D4 (owner A61, 21 Nov 2026: "for light mode, many things can use better border and cards, like combinations of color
 // instead of pure white"). Three surface tones plus borders, defined once and used everywhere:
-//   page   warm sand #f4f1ea;  card  white + border-stone-300 + soft shadow;  inset  #faf6ef + #e3d9c8 border;  band  #f6ece0 with the dark ink.
+//   page   white (owner, 23 Dec 2026);  card  white + border-stone-300 + soft shadow;  inset  #faf6ef + #e3d9c8 border;  band  #f6ece0 with the dark ink.
 // Pins: the recipes carry the audited token hexes; every pair of near tones has a border between them; every text/background pair on the new
 // tones clears WCAG AA (portalContrast.ts); the consumers use the recipes (no pure white-on-white segment track, notice or panel left).
 // Each pin has a control: the same scan on a deliberately wrong recipe must fail.
@@ -33,10 +33,10 @@ const hasBorder = (recipe: string) => /(?:^|\s)border(?:\s|$)/.test(recipe) && /
 // Two tones closer than this need a line between them to read as two functions.
 const NEEDS_LINE_BELOW = 1.15
 
-check('the three tones and the page are four different colours, and the tokens are the owner\'s values', () => {
-  assert.deepEqual([light.ground, light.card, light.inset, light.insetLine, light.band], ['#f4f1ea', '#ffffff', '#faf6ef', '#e3d9c8', '#f6ece0'])
-  const fills = [light.ground, light.card, light.inset, light.band]
-  assert.equal(new Set(fills).size, 4)
+check('the three tones differ, the page is white like the card, and the tokens are the owner\'s values', () => {
+  assert.deepEqual([light.ground, light.card, light.inset, light.insetLine, light.band], ['#ffffff', '#ffffff', '#faf6ef', '#e3d9c8', '#f6ece0'])
+  const fills = [light.card, light.inset, light.band]
+  assert.equal(new Set(fills).size, 3)
   // control: two identical tones would be flagged
   assert.equal(new Set([light.card, '#ffffff']).size, 1)
 })

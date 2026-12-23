@@ -40,7 +40,7 @@ export default function ReturnReasonManagerModal({ onClose, onChanged, notify, t
       const response = await getReturnReasonPresets() as ReturnReasonPresetResponse
       setPresets(resolveReturnReasonPresets(response, fallback))
     } catch (error) {
-      notify(error instanceof Error ? error.message : tr('return_reason_load_failed', 'Failed to load saved return reasons'), 'error')
+      notify(error instanceof Error ? error.message : tr('return_reason_load_failed', 'Reasons not loaded'), 'error')
     } finally {
       setLoading(false)
     }
@@ -56,7 +56,7 @@ export default function ReturnReasonManagerModal({ onClose, onChanged, notify, t
       notify(successMessage, 'success')
       onChanged?.()
     } catch (error) {
-      notify(error instanceof Error ? error.message : tr('return_reason_save_failed', 'Failed to save return reasons'), 'error')
+      notify(error instanceof Error ? error.message : tr('return_reason_save_failed', 'Reasons not saved'), 'error')
     } finally {
       setSaving(false)
     }
@@ -113,7 +113,7 @@ export default function ReturnReasonManagerModal({ onClose, onChanged, notify, t
       onChanged?.()
       return true
     } catch (error) {
-      notify(error instanceof Error ? error.message : tr('return_reason_rename_failed', 'Failed to rename return reason'), 'error')
+      notify(error instanceof Error ? error.message : tr('return_reason_rename_failed', 'Reason not renamed'), 'error')
       return false
     } finally {
       setSaving(false)

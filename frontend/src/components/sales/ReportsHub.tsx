@@ -253,7 +253,7 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
     if (!view) return ''
     try { reportQueryParams(filters, view); return '' } catch {
       return !filters.startDate || !filters.endDate
-        ? trh('please_select_start_end_dates', 'Please select start and end dates')
+        ? trh('please_select_start_end_dates', 'Pick both dates')
         : `${trh('end_date', 'End date')} / ${trh('end_time', 'End time')} ≥ ${trh('start_date', 'Start date')} / ${trh('start_time', 'Start time')}`
     }
   }, [filters, view, trh])

@@ -2404,8 +2404,9 @@ export type ShiftOverviewDeliveryResult = 'sent' | 'skipped' | 'taken' | 'not-du
 export async function deliverTelegramShiftOverview(env: Env, key: string, nowMs: number = Date.now()): Promise<ShiftOverviewDeliveryResult> {
   const db = getDb(env)
   const now = new Date(nowMs).toISOString()
+  // Not claimed while the database is being moved: the row stays pending and is sent afterwards.
   const claimed = await db.prepare(`UPDATE telegram_scheduled_sends SET status = 'sending', claimed_at = @now, attempts = attempts + 1
-    WHERE send_key = @key AND status = 'pending' AND due_at <= @now`).run({ key, now })
+    WHERE send_key = @key AND status = 'pending' AND due_at <= @now${env.DATABASE_COPY_OPERATOR_TOKEN || env.DB_BACKEND ? " AND NOT EXISTS (SELECT 1 FROM system_flags WHERE key = 'maintenance' AND CASE WHEN json_valid(value) THEN json_extract(value, '$.mode') END = 'database-move')" : ''}`).run({ key, now })
   if (!claimed.changes) {
     const row = await db.prepare('SELECT status FROM telegram_scheduled_sends WHERE send_key = @key').get<{ status: string }>({ key })
     return row?.status === 'pending' ? 'not-due' : 'taken'
@@ -2596,7 +2597,7 @@ export async function deliverTelegramShiftReport(env: Env, key: string, nowMs: n
   const db = getDb(env)
   const now = new Date(nowMs).toISOString()
   const claimed = await db.prepare(`UPDATE telegram_shift_report_sends SET status = 'sending', claimed_at = @now, attempts = attempts + 1
-    WHERE send_key = @key AND status = 'pending' AND due_at <= @now RETURNING shift_id, payload_json`).get<{ shift_id: number; payload_json: string }>({ key, now })
+    WHERE send_key = @key AND status = 'pending' AND due_at <= @now${env.DATABASE_COPY_OPERATOR_TOKEN || env.DB_BACKEND ? " AND NOT EXISTS (SELECT 1 FROM system_flags WHERE key = 'maintenance' AND CASE WHEN json_valid(value) THEN json_extract(value, '$.mode') END = 'database-move')" : ''} RETURNING shift_id, payload_json`).get<{ shift_id: number; payload_json: string }>({ key, now })
   if (!claimed) return 'taken'
   const settle = (status: string, error: string | null, extra = '') => db.prepare(
     `UPDATE telegram_shift_report_sends SET status = @status, last_error = @error${extra} WHERE send_key = @key AND status = 'sending'`,

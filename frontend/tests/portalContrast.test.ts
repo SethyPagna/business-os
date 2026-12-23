@@ -123,15 +123,14 @@ runTest('every storefront text/background pair clears its AA threshold', () => {
   assert.deepEqual(failures, [])
 })
 
-runTest('both page grounds are the ones buildPortalBackground paints: ivory and near-black, never white', () => {
-  assert.equal(PORTAL_LIGHT_SURFACE, '#f4f1ea')
+runTest('both page grounds are the ones buildPortalBackground paints: white and near-black', () => {
+  assert.equal(PORTAL_LIGHT_SURFACE, '#ffffff')
   assert.equal(PORTAL_LIGHT_SURFACE, PORTAL_TOKENS.light.ground, 'the TS ground is the --portal-ground token')
   assert.equal(PORTAL_LIGHT_CARD, PORTAL_TOKENS.light.card)
-  assert.notEqual(PORTAL_LIGHT_SURFACE, PORTAL_LIGHT_CARD, 'the page and the white card are told apart')
   assert.equal(PORTAL_DARK_SURFACE, '#0b0b0c')
   const publicPage = read('PublicCatalogPage.tsx')
   assert.match(publicPage, /return darkMode \? PORTAL_DARK_SURFACE : PORTAL_LIGHT_SURFACE/, 'buildPortalBackground paints the two grounds')
-  assert.doesNotMatch(publicPage, /return darkMode \? '#0b0b0c' : '#ffffff'/, 'and no longer paints a white page')
+  assert.doesNotMatch(publicPage, /return darkMode \? '#0b0b0c' : '#ffffff'/, 'from the constants, not a literal')
   assert.match(read('CatalogPage.tsx'), /theme === 'dark' \? PORTAL_DARK_SURFACE : PORTAL_LIGHT_SURFACE/, 'the admin preview paints the same page')
 })
 
@@ -406,10 +405,10 @@ runTest('the design tokens in public-portal.css equal the audited PORTAL_TOKENS'
   }
 })
 
-runTest('the brand tokens are the owner-specified values and the ivory matches admin chrome', () => {
+runTest('the brand tokens are the owner-specified values; the storefront is white, admin chrome stays ivory', () => {
   assert.equal(PORTAL_TOKENS.light.ink, '#23201b')
   assert.equal(PORTAL_TOKENS.light.brass, '#9c7a3c')
-  assert.equal(PORTAL_TOKENS.light.ground, '#f4f1ea')
+  assert.equal(PORTAL_TOKENS.light.ground, '#ffffff')
   assert.equal(PORTAL_TOKENS.light.card, '#ffffff')
   const navChrome = fs.readFileSync(path.join(here, '..', 'src', 'components', 'navigation', 'nav-chrome.css'), 'utf8')
   assert.match(navChrome, /--nav-ground: #f4f1ea/)

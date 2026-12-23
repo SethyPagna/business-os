@@ -11,14 +11,14 @@ export const READ_BUDGET_SHED_CODE = 'read_budget_shed'
 export const READ_BUDGET_RESERVED_CODE = 'read_budget_reserved'
 export const READ_BUDGET_EVENT = 'server:read-budget'
 export const READ_BUDGET_PAUSED_KEY = 'read_budget_paused'
-export const READ_BUDGET_PAUSED_MESSAGE = 'Paused until {time} to keep selling running.'
+export const READ_BUDGET_PAUSED_MESSAGE = 'Paused until {time}'
 export const READ_BUDGET_BANNER_KEYS = {
   [READ_BUDGET_SHED_CODE]: 'read_budget_shed_banner',
   [READ_BUDGET_RESERVED_CODE]: 'read_budget_reserved_banner',
 } as const
 export const READ_BUDGET_BANNER_MESSAGES = {
-  [READ_BUDGET_SHED_CODE]: 'Big reports and the stock check are paused until {time} to keep selling running.',
-  [READ_BUDGET_RESERVED_CODE]: 'Only selling, payments, returns and sign-in work until {time}.',
+  [READ_BUDGET_SHED_CODE]: 'Big reports, stock check paused until {time}',
+  [READ_BUDGET_RESERVED_CODE]: 'Limited until {time}. Sales, payments, returns work.',
 } as const
 
 const DEFAULT_RETRY_SECONDS = 60
@@ -55,6 +55,11 @@ export function businessClockText(at: number): string {
 
 export function readBudgetSentence(template: string, timeText: string): string {
   return template.split('{time}').join(timeText)
+}
+
+/** A failure line that is only the pause sentence reads as a warning, not an error: it ends by itself. */
+export function loadErrorClass(message: unknown): 'ui-error' | 'ui-notice is-warn pr-3' {
+  return pause && String(message ?? '').includes(pause.timeText) ? 'ui-notice is-warn pr-3' : 'ui-error'
 }
 
 const requestKey = (method: string, path: string) => `${method.toUpperCase()} ${path}`

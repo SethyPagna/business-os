@@ -402,7 +402,7 @@ export default function DatedStockReconciliationModal({ onClose, onDone, t, prod
   return (
     <Modal title={T('dated_stock_reconciliation_title', 'Dated Stock Reconciliation')} onClose={onClose} size="lg" draggable unsavedChanges={{ dirty: Boolean(csvText) }}>
       {error ? (
-        <div className="mb-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700 dark:border-red-900/40 dark:bg-red-950/30 dark:text-red-300">
+        <div className="ui-error mb-4 flex items-start gap-2">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{error}</span>
         </div>
@@ -546,7 +546,7 @@ export default function DatedStockReconciliationModal({ onClose, onDone, t, prod
                       </div>
                       <div className="mb-2 text-slate-500 dark:text-slate-400">{reasonLabel(row.reason)}</div>
                       {noAction ? (
-                        <div className="flex items-center gap-1.5 text-red-600 dark:text-red-400">
+                        <div className="ui-error-field flex items-center gap-1.5">
                           <AlertTriangle className="h-3.5 w-3.5" />
                           {T('dated_count_fix_source_data', 'This row needs the source data fixed and re-uploaded -- it will show as an error.')}
                         </div>

@@ -160,7 +160,11 @@ try {
     await page.click(page.button(km.save, open))
     const alert = dialogFor(page, km.session_duration_password_title)!.querySelector('[role=alert]')
     assert.equal(alert?.textContent, km.current_password_incorrect)
-    assert.match(alert!.className, /leading-relaxed/, 'Khmer needs the relaxed line height')
+    // The shared error look carries the relaxed Khmer line height.
+    assert.match(alert!.className, /(^| )ui-error( |$)/, 'the reason uses the shared error look')
+    assert.doesNotMatch(alert!.className, /leading-|truncate|line-clamp|whitespace-nowrap/)
+    const css = readFileSync(new URL('../src/styles/main.css', import.meta.url), 'utf8')
+    assert.match(css, /body\.lang-km \.ui-error, body\.lang-km \.ui-error-field, body\.lang-km \.ui-notice \{ line-height: var\(--km-line-height, 1\.6\); \}/, 'Khmer needs the relaxed line height')
     for (const label of [km.save, km.cancel]) assert.match(page.button(label, dialogFor(page, km.session_duration_password_title)!).className, /break-words/, `${label} wraps instead of clipping`)
     await page.click(page.button(km.cancel, dialogFor(page, km.session_duration_password_title)!))
   })

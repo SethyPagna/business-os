@@ -146,8 +146,9 @@ insertPayoutSale.run(23, '2026-09-07 03:30:00', 'completed', 9, 11, 'ABA', 0, 0,
 assert.equal(sql.prepare('SELECT delivery_actual_cost_khr AS khr FROM sales WHERE id = 22').get().khr, 6_000,
   'the fixture carries the riel twin the writer stores')
 const reportMoneyPrecision = load('lib/reportMoneyPrecision.ts', { './moneyPrecision': moneyPrecision })
-const promotionRules = load('lib/promotionRules.ts', { './moneyPrecision': moneyPrecision })
-const saleItemPricing = load('lib/saleItemPricing.ts', { './moneyPrecision': moneyPrecision, './promotionRules': promotionRules })
+const windowRules = load('lib/businessDateWindow.ts')
+const promotionRules = load('lib/promotionRules.ts', { './moneyPrecision': moneyPrecision, './businessDateWindow': windowRules })
+const saleItemPricing = load('lib/saleItemPricing.ts', { './moneyPrecision': moneyPrecision, './promotionRules': promotionRules, './businessDateWindow': windowRules })
 const saleMoneyPrecision = load('lib/saleMoneyPrecision.ts', { './moneyPrecision': moneyPrecision })
 const refundMoneyPrecision = load('lib/refundMoneyPrecision.ts', { './moneyPrecision': moneyPrecision, './saleMoneyPrecision': saleMoneyPrecision })
 const customerReturnEntitlement = load('lib/customerReturnEntitlement.ts', { './moneyPrecision': moneyPrecision, './refundMoneyPrecision': refundMoneyPrecision, './saleItemPricing': saleItemPricing, './saleMoneyPrecision': saleMoneyPrecision })

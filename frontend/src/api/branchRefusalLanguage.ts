@@ -29,6 +29,7 @@ export const RESTATED_REFUSAL_KEYS: Readonly<Record<string, string>> = {
   bulk_delete_queue_unavailable: 'bulk_delete_queue_unavailable',
   bulk_delete_queue_resume_required: 'bulk_delete_queue_resume_required',
   product_has_stock: 'product_has_stock',
+  date_window_reversed: 'date_window_reversed',
   repair_integrity_restore_permission_required: 'repair_integrity_restore_permission_required',
   product_status_unsupported: 'product_status_unsupported',
   product_replacement_incomplete: 'product_replacement_incomplete',
@@ -79,6 +80,18 @@ export const RESTATED_REFUSAL_KEYS: Readonly<Record<string, string>> = {
   branch_retired_damaged_stock: 'branch_retired_damaged_stock',
 }
 
+// The database's own refusals (cloudflare/src/lib/sql/databaseText.ts, selectBackend.ts, d1DailyLimit.ts, maintenance.ts).
+export const DATABASE_MESSAGE_KEYS: Readonly<Record<string, string>> = {
+  database_move_in_progress: 'database_move_in_progress',
+  database_usage_limit: 'database_usage_limit',
+  database_backend_misconfigured: 'database_backend_misconfigured',
+  database_error: 'database_error',
+  // Many Worker sentences share this code; only the one that is the pack's word for word is restated.
+  write_outcome_unknown: 'write_outcome_unknown_bar',
+}
+
+const UNKNOWN_OUTCOME_SENTENCE = 'Result unknown. Check the record first.'
+
 async function kmPackValue(key: string): Promise<string | null> {
   try {
     const language = typeof document !== 'undefined' ? String(document.documentElement?.getAttribute('lang') || '').trim().toLowerCase() : ''
@@ -110,12 +123,15 @@ export async function restateRedirectDeclined<T extends Error>(error: T, branchN
 
 export async function restateBranchRefusal<T extends Error & { code?: unknown }>(error: T): Promise<T> {
   const code = typeof error?.code === 'string' ? error.code : ''
-  if (!code || !Object.prototype.hasOwnProperty.call(RESTATED_REFUSAL_KEYS, code)) return error
+  const keys = Object.prototype.hasOwnProperty.call(RESTATED_REFUSAL_KEYS, code) ? RESTATED_REFUSAL_KEYS
+    : Object.prototype.hasOwnProperty.call(DATABASE_MESSAGE_KEYS, code) ? DATABASE_MESSAGE_KEYS : null
+  if (!keys) return error
   try {
     const language = typeof document !== 'undefined' ? String(document.documentElement?.getAttribute('lang') || '').trim().toLowerCase() : ''
     if (!language.startsWith('km')) return error
     const pack = (await import('../lang/km.json')).default as Record<string, unknown>
-    const value = pack[RESTATED_REFUSAL_KEYS[code]]
+    if (code === 'write_outcome_unknown' && error.message !== UNKNOWN_OUTCOME_SENTENCE) return error
+    const value = pack[keys[code]]
     if (typeof value === 'string' && value.trim()) error.message = value
   } catch {
     // Keep the Worker's English.

@@ -4,7 +4,7 @@ import { E2E_ACCOUNTS, gotoAdminPage, signIn } from './support/session'
 
 // Owner rule (offline mode cancelled, 26 Sep 2026): no connection = a global banner + blocked saving, no queue, and every
 // blocking state has a way through. This drives the REAL built app against the fixture server:
-//   - a plain connection drop shows "No connection — saving is blocked" within a few seconds and clears when it returns;
+//   - a plain connection drop shows the "no connection, can't save" banner within a few seconds and clears when it returns;
 //   - when the browser's navigator.onLine is wrong but /health answers, the gate clears (Check connection, or by itself);
 //   - a failing /health probe blocks even though the browser says online, and the cart is never lost.
 test.use({ serviceWorkers: 'block' })
@@ -14,7 +14,7 @@ const products = JSON.parse(fs.readFileSync(new URL('./fixtures/admin-products.j
 const ACCOUNT = E2E_ACCOUNTS.cashierA
 const product = products[0]
 const line = { ...product, cart_line_id: `${product.id}:selling:2:0:D0:1:abcde`, quantity: 1, price_mode: 'selling', branch_id: 2 }
-const BANNER = 'No connection — saving is blocked'
+const BANNER: string = JSON.parse(fs.readFileSync(new URL('../src/lang/en.json', import.meta.url), 'utf8')).offline_saving_blocked_title
 
 async function openPosWithCart(page: Page): Promise<void> {
   await signIn(page, ACCOUNT)

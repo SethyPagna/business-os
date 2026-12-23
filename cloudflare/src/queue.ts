@@ -26,6 +26,7 @@ import { normalizeStoredImage } from './lib/imageAudit'
 import { registerInlineImportRunner, type ImportQueueMessage } from './lib/queueDispatch'
 import { purgeImportIncomingFiles } from './lib/importIncomingFiles'
 import { planHasFeature } from './lib/productPlan'
+import type { DatabaseCopyMessage } from './lib/dbCopy'
 
 type ImportJobMessage = ImportQueueMessage
 type MediaJobMessage = { assetKey: string; kind: 'optimize-video' | 'optimize-image' }
@@ -236,8 +237,23 @@ export async function handleMediaQueue(batch: MessageBatch<MediaJobMessage>, env
 // scripts/test-backup-pure.cjs; it never reparses the large DB manifest.
 // this consumer is just the queue-delivery plumbing around it, same shape
 // as handleImportQueue/handleMediaQueue above.
-export async function handleBackupQueue(batch: MessageBatch<BackupQueueMessage | DriveSyncQueueMessage>, env: Env): Promise<void> {
+export async function handleBackupQueue(batch: MessageBatch<BackupQueueMessage | DriveSyncQueueMessage | DatabaseCopyMessage>, env: Env): Promise<void> {
   for (const message of batch.messages) {
+    // The database copy (lib/dbCopy.ts) rides this queue too. Its errors carry row values, so only a code is logged.
+    if (message.body.kind === 'database-copy') {
+      try {
+        // Loaded on demand: only a move ever needs it.
+        const { runCopyMessage } = await import('./lib/dbCopy')
+        await runCopyMessage(env, message.body)
+        message.ack()
+      } catch (error) {
+        console.error('[database-copy] step will be retried', message.body.jobId, (error as { code?: unknown } | null)?.code ?? 'internal')
+        // Longer each time, to outlast a short outage. Past the last one `status` reports the job stalled and `resume`
+        // queues it again (lib/dbCopy.ts COPY_STALLED_MS).
+        message.retry({ delaySeconds: [30, 120][message.attempts - 1] ?? 600 })
+      }
+      continue
+    }
     if ((message.body.kind === 'drive-sync' || message.body.kind === 'drive-restore-stage') && !planHasFeature(env, 'gdrive')) {
       console.log(`[backup-queue] ${message.body.kind} acknowledged without work: Google Drive is not part of this plan`)
       message.ack()

@@ -51,7 +51,7 @@ const actual = new Set(['stockTransaction','loyaltyEligibility','businessDateWin
   'productMergeLineage', 'saleMutationHeaderQuote', 'reportMoneyPrecision',
   // Shared per-isolate PRAGMA table_info() memoization saleMoneySchemaReady
   // now delegates to; no imports of its own, so it is loaded for real.
-  'schemaProbe',
+  'schemaProbe', 'pointsRedemptionRule',
 ])
 function load(rel) {
   if (cache.has(rel)) return cache.get(rel).exports

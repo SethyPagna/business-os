@@ -35,6 +35,12 @@ Module._load = function patchedLoad(request, parent, isMain) {
     },
   }
   if (request === './rateLimit') return { checkRateLimit: async () => ({ allowed: true }) }
+  if (request === './businessDateWindow') {
+    const real = { exports: {} }
+    const code = ts.transpileModule(fs.readFileSync(path.join(path.dirname(sourcePath), 'businessDateWindow.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText
+    new Function('exports', 'module', code)(real.exports, real)
+    return real.exports
+  }
   return originalLoad.call(this, request, parent, isMain)
 }
 const moduleObj = { exports: {} }

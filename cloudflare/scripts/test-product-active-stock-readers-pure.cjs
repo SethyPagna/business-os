@@ -59,7 +59,7 @@ async function main() {
     ...deps, ...load('./dashboardStockOverview'), dateRange: () => ({}), DASHBOARD_INSIGHT_LIST_LIMIT: 300,
   })
   assert.equal((await insights.dashboardInsightList({}, {}, 'expiring_products')).items.length, 5)
-  const notifications = functionsFrom('routes/notifications.ts', ['buildInventorySection', 'buildExpirySection'], {
+  const notifications = functionsFrom('routes/notifications.ts', ['buildInventorySection', 'buildExpirySection', 'formatDateDmy'], {
     ...deps, joinSummary: items => items.filter(Boolean).join(', '),
   })
   assert.equal((await notifications.buildInventorySection({}, lowStock, 20)).count, 5)

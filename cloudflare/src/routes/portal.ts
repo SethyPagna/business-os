@@ -11,7 +11,7 @@ import { hasPermission } from '../lib/permissions'
 import { audit } from '../lib/audit'
 import { checkRateLimit, getClientNetworkKey, peekRateLimit, recordRateLimitEvent, releaseRateLimitSlot } from '../lib/rateLimit'
 import { getPlanLimits } from '../lib/planTier'
-import { BUSINESS_UTC_OFFSET_MINUTES, businessToday } from '../lib/businessDateWindow'
+import { BUSINESS_UTC_OFFSET_MINUTES, businessToday, dayBoundSql, explicitWindowBound } from '../lib/businessDateWindow'
 import { portalAbuseKey } from '../lib/portalAbuseKey'
 import { normalizePortalUploadPath, normalizeSafeLinkUrl } from '../lib/safeLinkUrl'
 import { AUTOMATIC_PORTAL_LANGUAGE, capPortalText, isPrivateStorefrontFieldName, normalizePortalImageAlt, plainText, portalAnnouncementConfig, portalLanguageCode, PORTAL_TRANSLATED_COLLECTION_NAMES, type PortalTranslatedCollectionName } from '../lib/portalText'
@@ -455,7 +455,8 @@ export function buildPortalConfig(settings: SettingsMap, env: Env) {
   const languageSetting = portalLanguageCode(settings.customer_portal_language) || AUTOMATIC_PORTAL_LANGUAGE
 
   return {
-    businessName: settings.business_name || 'Leang Cosmetics',
+    // Empty when the shop has not typed its name: each reader shows its own neutral wording.
+    businessName: settings.business_name || '',
     businessPhone: settings.business_phone || '',
     businessEmail: settings.business_email || '',
     businessAddress: settings.business_address || '',
@@ -626,7 +627,7 @@ export function buildPortalConfig(settings: SettingsMap, env: Env) {
     showContactWhatsapp: normalizeBoolean(settings.customer_portal_show_contact_whatsapp, false),
     showContactPhone: normalizeBoolean(settings.customer_portal_show_contact_phone, false),
     showContactInstagram: normalizeBoolean(settings.customer_portal_show_contact_instagram, true),
-    title: settings.customer_portal_title || settings.business_name || 'Leang Cosmetics',
+    title: settings.customer_portal_title || settings.business_name || '',
     intro: settings.customer_portal_intro || '',
     heroGradientStart: settings.customer_portal_hero_gradient_start || '#0f172a',
     heroGradientMid: settings.customer_portal_hero_gradient_mid || '#14532d',
@@ -1325,8 +1326,10 @@ export function secondsUntilNextWindowEdge(rows: ReadonlyArray<{ starts_at?: unk
     for (const value of [row.starts_at, row.ends_at]) {
       const text = String(value ?? '').trim()
       if (!text) continue
-      for (const candidate of [text, text.slice(0, 10)]) {
-        const at = new Date(candidate).getTime()
+      // A date-only bound changes state at the business day's start and when that day is over.
+      const day = text.slice(0, 10)
+      for (const candidate of [text, day, explicitWindowBound(day, false), explicitWindowBound(day, true)]) {
+        const at = new Date(candidate ?? '').getTime()
         if (Number.isFinite(at) && at > nowMs && at < next) next = at
       }
     }
@@ -2140,8 +2143,8 @@ app.get('/promotions', (c) => servePortalPublic(c, 'promotions', false, async ()
     FROM promotions p
     LEFT JOIN products pr ON pr.id = p.link_product_id AND p.link_type = 'product' AND pr.is_active = 1
     WHERE p.is_active = 1
-      AND (p.starts_at IS NULL OR p.starts_at <= @now)
-      AND (p.ends_at IS NULL OR p.ends_at >= @now)
+      AND (p.starts_at IS NULL OR ${dayBoundSql('p.starts_at', 'start', '%Y-%m-%dT%H:%M:%fZ')} <= @now)
+      AND (p.ends_at IS NULL OR ${dayBoundSql('p.ends_at', 'end', '%Y-%m-%dT%H:%M:%fZ')} >= @now)
     ORDER BY p.sort_order ASC, p.id ASC
   `).all({ now: nowIso })
   const items = (Array.isArray(rows) ? rows : []).map((row) => ({

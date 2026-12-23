@@ -147,7 +147,7 @@ export async function adoptSessionDeviceCookie<E extends { Bindings: Env }>(c: C
     UPDATE trusted_devices SET cookie_bound_at = CURRENT_TIMESTAMP
     WHERE user_id = @user_id AND status = 'approved' AND cookie_bound_at IS NULL
       AND device_id = (SELECT device_id FROM user_sessions WHERE token_hash = @token_hash AND user_id = @user_id AND revoked_at IS NULL)
-      AND NOT EXISTS (SELECT 1 FROM trusted_devices o WHERE o.device_id = trusted_devices.device_id AND o.user_id <> trusted_devices.user_id AND o.cookie_bound_at IS NOT NULL)
+      AND NOT EXISTS (SELECT 1 FROM trusted_devices o WHERE o.device_id = trusted_devices.device_id AND o.user_id <> trusted_devices.user_id AND o.cookie_bound_at IS NOT NULL)${c.env.DATABASE_COPY_OPERATOR_TOKEN || c.env.DB_BACKEND ? " AND NOT EXISTS (SELECT 1 FROM system_flags WHERE key = 'maintenance' AND CASE WHEN json_valid(value) THEN json_extract(value, '$.mode') END = 'database-move')" : ''}
     RETURNING device_id
   `).get<{ device_id: string }>({ user_id: userId, token_hash: await sha256Hex(token) })
   if (bound?.device_id && isValidDeviceId(bound.device_id)) await pinDeviceCookie(c, bound.device_id)

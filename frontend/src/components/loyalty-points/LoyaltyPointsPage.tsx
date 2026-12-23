@@ -100,6 +100,7 @@ type AppContextValue = {
   language: string
   fmtUSD: (value: number | string | null | undefined) => string
   fmtKHR: (value: number | string | null | undefined) => string
+  hasPermission: (key: string) => boolean
 }
 
 const useApp = useAppHook as () => AppContextValue
@@ -310,7 +311,7 @@ async function submitPortalReview(id: string | number, payload: Record<string, u
 }
 
 export default function LoyaltyPointsPage() {
-  const { settings, saveSettings, notify, t, language, fmtUSD, fmtKHR, user } = useApp()
+  const { settings, saveSettings, notify, t, language, fmtUSD, fmtKHR, user, hasPermission } = useApp()
   // G2: this component renders inside the Promotions page now, so its
   // load/refresh lifecycle keys on that page's activity.
   const isActive = useIsPageActive('promotions')
@@ -359,18 +360,22 @@ export default function LoyaltyPointsPage() {
   // resends the SAME id and the Worker replays instead of adding the points twice.
   const awardIdentityRef = useRef<IntentIdentityRef<string>['current']>(null)
   const sectionStorageKey = 'business-os:loyalty:section'
-  const showLoyaltySection = (sectionId: Exclude<LoyaltySection, 'all'>): boolean => loyaltySection === 'all' || loyaltySection === sectionId
+  // The photo-review queue and its decisions need the customer_portal permission on the Worker.
+  const canReviewSubmissions = hasPermission('customer_portal')
+  const visibleSection: LoyaltySection = loyaltySection === 'review' && !canReviewSubmissions ? 'all' : loyaltySection
+  const showLoyaltySection = (sectionId: Exclude<LoyaltySection, 'all'>): boolean =>
+    (sectionId !== 'review' || canReviewSubmissions) && (visibleSection === 'all' || visibleSection === sectionId)
   const globalCopy = useCallback((key: string, fallback: string): string => {
     const translated = t?.(key)
     return translated && translated !== key ? translated : fallback
   }, [t])
   const loyaltySectionOptions = useMemo(() => (
-    LOYALTY_SECTION_OPTIONS.map((option) => ({
+    LOYALTY_SECTION_OPTIONS.filter((option) => option.value !== 'review' || canReviewSubmissions).map((option) => ({
       value: option.value,
       label: globalCopy(`loyalty_${option.labelKey}`, option.label),
       hint: globalCopy(`loyalty_${option.hintKey}`, option.hint),
     }))
-  ), [globalCopy])
+  ), [globalCopy, canReviewSubmissions])
 
   useEffect(() => {
     setForm({
@@ -442,13 +447,13 @@ export default function LoyaltyPointsPage() {
     }
 
     void loadCustomerPoints()
-    void loadReviewItems()
+    if (canReviewSubmissions) void loadReviewItems()
     return () => {
       invalidateTrackedRequest(customerPointsRequestRef)
       invalidateTrackedRequest(lookupRequestRef)
       invalidateTrackedRequest(reviewRequestRef)
     }
-  }, [isActive, loadCustomerPoints, loadReviewItems])
+  }, [isActive, canReviewSubmissions, loadCustomerPoints, loadReviewItems])
 
   async function handleReviewSubmission(item: ReviewSubmissionItem, status: string): Promise<void> {
     if (!beginSingleAction(reviewSavingRef, { blocked: reviewSavingId != null, value: item.id })) return
@@ -515,7 +520,8 @@ export default function LoyaltyPointsPage() {
         customer_portal_show_point_value: form.customer_portal_show_point_value ? 'true' : 'false',
         customer_portal_membership_info_text: form.customer_portal_membership_info_text || '',
         customer_portal_submission_reward_points: String(rewardPoints),
-        loyalty_points_enabled: form.loyalty_points_enabled ? 'true' : 'false',
+        // The loyalty switch is administrator-only on the Worker, so only an administrator's save carries it.
+        ...(isAdminControlUser(user) ? { loyalty_points_enabled: form.loyalty_points_enabled ? 'true' : 'false' } : {}),
       })
       // saveSettings answers a failed write (after its own error toast) instead
       // of throwing; "saved" is only said when the write landed.
@@ -600,7 +606,7 @@ export default function LoyaltyPointsPage() {
         <SectionSwitcher
           label={globalCopy('loyalty', 'Loyalty')}
           options={loyaltySectionOptions}
-          value={loyaltySection}
+          value={visibleSection}
           onChange={(value) => setLoyaltySection(normalizeLoyaltySection(value))}
           storageKey={sectionStorageKey}
         />
@@ -876,7 +882,7 @@ export default function LoyaltyPointsPage() {
               </div>
 
               {lookupError ? (
-                <div className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900/40 dark:bg-red-900/20 dark:text-red-300">
+                <div className="ui-error mt-3">
                   {lookupError}
                 </div>
               ) : null}
@@ -919,6 +925,7 @@ export default function LoyaltyPointsPage() {
                     </div>
                   </div>
 
+                  {isAdminControlUser(user) ? (
                   <div className="rounded-2xl border border-blue-200 bg-blue-50 p-4 dark:border-blue-900/50 dark:bg-blue-950/20">
                     <div className="text-sm font-semibold text-blue-950 dark:text-blue-100">{copy('addPoints', 'Add points')}</div>
                     <div className="mt-3 grid gap-2 sm:grid-cols-[150px_minmax(0,1fr)_auto]">
@@ -928,6 +935,7 @@ export default function LoyaltyPointsPage() {
                     </div>
                     <label htmlFor="loyalty-manual-points-note" className="mt-2 block text-xs text-blue-700 dark:text-blue-300">{copy('pointNote', 'Reason / note')}</label>
                   </div>
+                  ) : null}
                 </div>
               ) : null}
             </section>

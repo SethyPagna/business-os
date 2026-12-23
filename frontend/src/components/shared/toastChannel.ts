@@ -18,6 +18,11 @@ export type ToastRequest = {
   duration: number
   // Set on a bell-item pop-up: activating it opens the bell on that item.
   onActivate?: () => void
+  // Only one pop-up of a group is on screen: a new one replaces it.
+  group?: string
+  alertCount?: number
+  // Drawn on a single line, cut with an ellipsis; the full text is elsewhere (the bell).
+  oneLine?: boolean
 }
 
 export type StackToast = ToastRequest & { key: string }
@@ -68,6 +73,7 @@ export function emitToast(request: ToastRequest): void {
   // An empty message would draw a blank pop-up: ignore it, add nothing and start no clock.
   if (typeof request.message !== 'string' || !request.message.trim()) return
   const ms = lifetime(request.type, request.duration)
+  if (request.group) for (const old of stack) if (old.group === request.group) dismissToast(old.key)
   const same = stack.find((toast) => toast.message === request.message && toast.type === request.type)
   if (same) {
     const clock = clocks.get(same.key)

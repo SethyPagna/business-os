@@ -317,8 +317,7 @@ await check('the staff host keeps its own wording and never names the shop app',
   await scenario({ userAgent: UA.iosSafari, hostname: ADMIN_HOST }, async (s) => {
     await s.arm()
     const band = await s.mountBand()
-    assert.match(band.text(), /Install app/)
-    assert.match(band.text(), /Add it to your Home Screen in 3 steps\./)
+    assert.match(band.text(), /Add to Home Screen/)
     assert.doesNotMatch(band.text(), /Leang Cosmetics/)
   })
 })
@@ -348,7 +347,7 @@ await check('a browser that cannot install: the staff app says where to install 
     await scenario({ userAgent, hostname: ADMIN_HOST }, async (s) => {
       await s.arm()
       const band = await s.mountBand()
-      assert.match(band.text(), /Open this page in Chrome or Safari to install\./, userAgent)
+      assert.match(band.text(), /Use Chrome to install/, userAgent)
       assert.equal(hasButtonWithText(band, 'Install'), false, 'nothing to press')
       await band.click(closeButton(band))
       assert.equal(band.text(), '')

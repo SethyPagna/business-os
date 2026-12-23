@@ -61,6 +61,8 @@ export type LoginLockoutState = {
   locked: boolean
   failedCount: number
   retryAfterSeconds: number
+  /** Set by getLoginLockoutState only, while the database is being moved: every sign-in step refuses. */
+  moving?: true
 }
 
 // A route that checks or feeds more than one key (the typed identifier AND
@@ -78,14 +80,20 @@ export function worstLockoutState(...states: LoginLockoutState[]): LoginLockoutS
 // account never even reaches the password compare.
 export async function getLoginLockoutState(env: Env, username: string): Promise<LoginLockoutState> {
   const db = getDb(env)
-  const row = await db.prepare(`
+  // A database can be moving only where a move can be run (lib/maintenance.ts). There the read always answers one row, so an
+  // unknown account is refused exactly as a known one is; everywhere else it is the statement it always was.
+  const row = await db.prepare(env.DATABASE_COPY_OPERATOR_TOKEN || env.DB_BACKEND ? `
+    SELECT l.failed_count, l.locked_until,
+      EXISTS (SELECT 1 FROM system_flags WHERE key = 'maintenance' AND CASE WHEN json_valid(value) THEN json_extract(value, '$.mode') END = 'database-move') AS moving
+    FROM (SELECT 1) LEFT JOIN login_lockouts l ON l.username = ?
+  ` : `
     SELECT failed_count, locked_until FROM login_lockouts WHERE username = ?
-  `).get<{ failed_count: number; locked_until: string | null }>([lockoutKey(username)])
-  if (!row || !row.locked_until) return { locked: false, failedCount: row?.failed_count || 0, retryAfterSeconds: 0 }
-
-  const remainingMs = new Date(row.locked_until).getTime() - Date.now()
-  if (remainingMs <= 0) return { locked: false, failedCount: row.failed_count, retryAfterSeconds: 0 }
-  return { locked: true, failedCount: row.failed_count, retryAfterSeconds: Math.ceil(remainingMs / 1000) }
+  `).get<{ failed_count: number | null; locked_until: string | null; moving?: number }>([lockoutKey(username)])
+  const failedCount = Number(row?.failed_count || 0)
+  const moving = Number(row?.moving) === 1 ? { moving: true as const } : {}
+  const remainingMs = row?.locked_until ? new Date(row.locked_until).getTime() - Date.now() : 0
+  if (remainingMs <= 0) return { locked: false, failedCount, retryAfterSeconds: 0, ...moving }
+  return { locked: true, failedCount, retryAfterSeconds: Math.ceil(remainingMs / 1000), ...moving }
 }
 
 // Call on every failed login (bad password or unknown username -- unknown

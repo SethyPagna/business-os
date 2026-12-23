@@ -86,8 +86,10 @@ const batchCode = loadReal('lib/batchCode.ts')
 const sqlBinding = loadReal('lib/sqlBinding.ts')
 const moneyPrecision = loadReal('lib/moneyPrecision.ts')
 const saleMoneyPrecision = loadReal('lib/saleMoneyPrecision.ts', { './moneyPrecision': moneyPrecision })
-const promotionRules = loadReal('lib/promotionRules.ts', { './moneyPrecision': moneyPrecision })
+const windowRules = loadReal('lib/businessDateWindow.ts')
+const promotionRules = loadReal('lib/promotionRules.ts', { './moneyPrecision': moneyPrecision, './businessDateWindow': windowRules })
 const saleItemPricing = loadReal('lib/saleItemPricing.ts', {
+  './businessDateWindow': windowRules,
   './moneyPrecision': moneyPrecision,
   './promotionRules': promotionRules,
 })

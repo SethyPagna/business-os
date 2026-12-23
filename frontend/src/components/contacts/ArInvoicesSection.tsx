@@ -142,7 +142,7 @@ export default function ArInvoicesSection({ t }: ArInvoicesSectionProps) {
       })
       .catch((err: unknown) => {
         if (!aliveRef.current || requestRef.current !== requestId) return
-        setError(err instanceof Error ? err.message : tr('ar_invoices_failed', 'Failed to load the customer AR ledger'))
+        setError(err instanceof Error ? err.message : tr('ar_invoices_failed', 'Customer balances not loaded'))
       })
       .finally(() => {
         if (aliveRef.current && requestRef.current === requestId) setLoading(false)
@@ -185,7 +185,7 @@ export default function ArInvoicesSection({ t }: ArInvoicesSectionProps) {
 
   const changeRange = (range: ContinuousRange) => {
     try { invoiceRangeParams(range) } catch {
-      notify(tr('please_select_start_end_dates', 'Please select start and end dates'), 'warning')
+      notify(tr('please_select_start_end_dates', 'Pick both dates'), 'warning')
       return
     }
     changeFilter(() => {

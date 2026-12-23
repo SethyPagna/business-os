@@ -12,7 +12,7 @@ export function describeTaggedLotsLoadFailure(
   error: unknown,
   tr: (key: string, fallbackEn?: string, fallbackKm?: string) => string,
 ): string {
-  const base = tr('stock_tagged_load_failed', 'Failed to load tagged stock')
+  const base = tr('stock_tagged_load_failed', 'Tagged stock not loaded')
   const status = Number((error as { status?: unknown } | null)?.status) || 0
   const detail = error instanceof Error ? error.message : ''
   if (status === 403) return `${base} — ${tr('permission_denied', 'You no longer have permission for this action.')}`

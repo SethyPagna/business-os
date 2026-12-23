@@ -17,6 +17,7 @@ export function receiptPreviewSettings(settings: Partial<ReceiptPrintSettings> =
 export type ReceiptPreviewSettings = ReturnType<typeof receiptPreviewSettings>
 
 export const RECEIPT_PREVIEW_COPY = {
+  receipt_print_window_hint: 'Tap Print to print or to save as PDF.',
   receipt_preview_requested_paper: 'Requested paper',
   receipt_preview_dialog_paper: 'length set by the paper chosen in the print dialog',
   receipt_preview_dialog_paper_hint: 'In the print dialog, choose the longest paper once (e.g. 72 × 800 mm) and keep Margins and Scale at Default. Chrome remembers it, and the printer stops and cuts at the end of the receipt.',

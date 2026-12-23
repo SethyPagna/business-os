@@ -68,7 +68,7 @@ export default function ProductHistoryPreviewModal({ state, onClose, onRetry, on
         <div className="py-8 text-center text-sm text-gray-400">{T('loading', 'Loading...')}</div>
       ) : error ? (
         <div className="py-6 text-center">
-          <p className="text-sm text-red-500">{error}</p>
+          <p role="alert" className="ui-error">{error}</p>
           <button
             type="button"
             onClick={() => onRetry(product)}

@@ -42,10 +42,10 @@ export const PORTAL_INK_ON_LIGHT = '#0f172a'
 /** Ink used on dark surfaces. */
 export const PORTAL_INK_ON_DARK = '#ffffff'
 
-/** The two page grounds the storefront paints (buildPortalBackground): ivory, and the near-black. */
-export const PORTAL_LIGHT_SURFACE = '#f4f1ea'
+/** The two page grounds the storefront paints (buildPortalBackground): white, and the near-black. */
+export const PORTAL_LIGHT_SURFACE = '#ffffff'
 export const PORTAL_DARK_SURFACE = '#0b0b0c'
-/** The card, sheet and menu surface that sits on the light page ground (the page is ivory, the card is white). */
+/** The card, sheet and menu surface: white like the page, told apart by its border and shadow. */
 export const PORTAL_LIGHT_CARD = '#ffffff'
 /** The field line (stone-500; stone-400 is only 2.5:1 on white) must reach 3:1 against the page and the card (WCAG 1.4.11). */
 export const PORTAL_FIELD_LINE_LIGHT = '#78716c'
@@ -58,7 +58,7 @@ export const PORTAL_FIELD_LINE_LIGHT = '#78716c'
 export const PORTAL_TOKENS = {
   // inset = the quiet tint of a secondary block (filter panel, details card rows, segment track, contact rows, notices); insetLine = its border;
   // band = a section header band or an active state (owner A61, 21 Nov 2026: tones and borders, not white on white).
-  light: { ink: '#23201b', ground: '#f4f1ea', card: '#ffffff', brass: '#9c7a3c', brassText: '#7a5c22', onInk: '#f4f1ea', inset: '#faf6ef', insetLine: '#e3d9c8', band: '#f6ece0' },
+  light: { ink: '#23201b', ground: '#ffffff', card: '#ffffff', brass: '#9c7a3c', brassText: '#7a5c22', onInk: '#ffffff', inset: '#faf6ef', insetLine: '#e3d9c8', band: '#f6ece0' },
   dark: { ink: '#f5f1e8', ground: '#0b0b0c', card: '#171717', brass: '#d6b56b', brassText: '#e3c887', onInk: '#23201b', inset: '#262626', insetLine: '#404040', band: '#404040' },
 } as const
 

@@ -985,12 +985,12 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps) {
         currentPassword,
       }), 'Start sign-in provider', PROFILE_OAUTH_START_TIMEOUT_MS)
       if (result?.success === false || !result?.url) {
-        notify(connectPasswordMessage(result) || result?.error || tr('oauth_start_failed', 'Unable to start sign-in with provider.'), 'error')
+        notify(connectPasswordMessage(result) || result?.error || tr('oauth_start_failed', 'Sign-in not started'), 'error')
         return
       }
       window.location.assign(result.url)
     } catch (error) {
-      notify(connectPasswordMessage(error) || getErrorMessage(error, tr('oauth_start_failed', 'Unable to start sign-in with provider.')), 'error')
+      notify(connectPasswordMessage(error) || getErrorMessage(error, tr('oauth_start_failed', 'Sign-in not started')), 'error')
     } finally {
       oauthRequestInFlightRef.current = false
       setOauthConnecting('')
@@ -1014,7 +1014,7 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps) {
         PROFILE_OAUTH_DISCONNECT_TIMEOUT_MS,
       )
       if (result?.success === false) {
-        notify(currentPasswordRateLimitMessage(result, tr) || result.error || tr('identity_unlink_failed', 'Failed to disconnect sign-in method.'), 'error')
+        notify(currentPasswordRateLimitMessage(result, tr) || result.error || tr('identity_unlink_failed', 'Sign-in method not removed'), 'error')
         return
       }
       if (result?.methods) {
@@ -1035,7 +1035,7 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps) {
         label: tr('identity_unlinked_success', 'Sign-in method disconnected.'),
       })
     } catch (error) {
-      notify(currentPasswordRateLimitMessage(error, tr) || getErrorMessage(error, tr('identity_unlink_failed', 'Failed to disconnect sign-in method.')), 'error')
+      notify(currentPasswordRateLimitMessage(error, tr) || getErrorMessage(error, tr('identity_unlink_failed', 'Sign-in method not removed')), 'error')
     } finally {
       setDisconnectingProvider('')
     }
@@ -1051,7 +1051,7 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps) {
     event.target.value = ''
     if (!file) return
     if (!file.type.startsWith('image/')) {
-      notify(tr('choose_image_file', 'Please choose an image file'), 'error')
+      notify(tr('choose_image_file', 'Choose an image'), 'error')
       return
     }
     try {
@@ -1063,7 +1063,7 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps) {
       setAvatarViewerOpen(false)
       openAvatarEditor(objectUrl)
     } catch (error) {
-      notify(getErrorMessage(error, tr('choose_image_file', 'Please choose an image file')), 'error')
+      notify(getErrorMessage(error, tr('choose_image_file', 'Choose an image')), 'error')
     }
   }
 

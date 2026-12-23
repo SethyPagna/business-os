@@ -41,7 +41,8 @@ import { getSessionUser } from './lib/auth'
 import { hasPermission, isAdminControlUser } from './lib/permissions'
 import { admitRequestBody, SMALL_BODY_BYTES, MIGRATION_FINALIZE_BODY_BYTES, smallBodyAccess } from './lib/requestBodyGuard'
 import { ensureCoreDataInvariantsForRequest } from './lib/coreInvariantsGate'
-import { getMaintenance, isBranchCutoverOperatorPath, isMaintenanceGatedRequest } from './lib/maintenance'
+import { DATABASE_MOVE_REFUSAL, getMaintenance, isBranchCutoverOperatorPath, isDatabaseCopyOperatorPath, isMaintenanceGatedRequest } from './lib/maintenance'
+import databaseCopyOperatorRoute from './routes/dbCopyOperator'
 import { stockTransactionRefusal } from './lib/stockTransaction'
 import branchCutoverOperatorRoute from './routes/branchCutoverOperator'
 import { reportError } from './lib/errorReporting'
@@ -88,10 +89,20 @@ import './lib/buildShare'
 import { installReviewAlerts } from './lib/reviewAlert'
 import { PendingActionIdempotencyError } from './lib/pendingActions'
 import { d1DailyLimitBody } from './lib/d1DailyLimit'
+import { databaseBlockedBody } from './lib/d1DailyLimit'
 import { guardEnvDatabases } from './lib/db'
+// Also registers the DB_BACKEND selector that lib/db.ts reads.
+import { databaseBackendRefusal } from './lib/sql/selectBackend'
+import { hideDatabaseText } from './lib/sql/databaseText'
+import { unknownOutcomeAnswer } from './lib/sql/lostAnswers'
 
 export type Env = {
   DB: D1Database
+  // Missing or empty: env.DB is D1. Exactly `libsql`: Turso, with both secrets below. Anything else is refused (lib/sql/selectBackend.ts).
+  DB_BACKEND?: string
+  TURSO_DB_URL?: string
+  TURSO_AUTH_TOKEN?: string
+  TURSO_PROTOCOL?: string
   // Optional second D1 holding ONLY the bulk import STAGING tables
   // (import_job_rows, import_job_source_rows) -- see lib/db.ts's D1Compat
   // .staging field. When bound (production), getDb(env).staging points here so
@@ -157,6 +168,11 @@ export type Env = {
   // Secret (wrangler secret put BRANCH_CUTOVER_OPERATOR_TOKEN, 32+ characters) that switches on the branch-cutover
   // operator endpoints (routes/branchCutoverOperator.ts). Absent or shorter: the endpoints answer 404.
   BRANCH_CUTOVER_OPERATOR_TOKEN?: string
+  // Secret (32+ characters) that switches on the database copy operator endpoints (routes/dbCopyOperator.ts). Absent or
+  // shorter: they answer 404.
+  DATABASE_COPY_OPERATOR_TOKEN?: string
+  // A fresh, empty D1 database, bound only while copying back from Turso (lib/dbCopy.ts).
+  DB_COPY_TARGET?: D1Database
   BUSINESS_OS_ADMIN_URL: string
   // Which Workers plan this deployment runs on: 'paid' (wrangler.toml) or
   // 'free' (wrangler.free.toml). Read ONLY by lib/planTier.ts, which turns
@@ -237,6 +253,19 @@ export type Env = {
 
 const app = new Hono<{ Bindings: Env }>()
 
+// Before everything: unusable database settings (lib/sql/selectBackend.ts) refuse every request with a 503. On the other
+// backend a failure after a lost write is "outcome unknown" (lib/sql/lostAnswers.ts) and no answer carries database text
+// (lib/sql/databaseText.ts). Without DB_BACKEND it only reads that one field.
+app.use('*', async (c, next) => {
+  if (!c.env.DB_BACKEND) return next()
+  const refusal = databaseBackendRefusal(c.env)
+  if (refusal) return refusal
+  const unknown = await unknownOutcomeAnswer(c.req.method, c.req.path, c.req.header('cf-ray') || crypto.randomUUID(), next, () => c.res, () => c.req.json())
+  if (unknown) c.res = unknown
+  const hidden = await hideDatabaseText(c.res)
+  if (hidden) c.res = hidden
+})
+
 // C3v2 A0: per-request D1/cache metrics (lib/requestMetrics.ts). First, so it
 // wraps every /api/* middleware and handler below; adds no I/O to the request.
 app.use('/api/*', requestMetricsMiddleware)
@@ -278,6 +307,8 @@ app.onError((error, c) => {
       'Retry-After': String(Math.max(1, Math.ceil((Date.parse(dailyLimit.resetsAt) - Date.now()) / 1000))),
     })
   }
+  const blocked = databaseBlockedBody(error)
+  if (blocked) return c.json(blocked, 503)
   const stockRefusal = productStockGuardError(error)
   if (stockRefusal) return c.json({ success: false, error: stockRefusal.message, code: stockRefusal.code }, 409)
   if (error instanceof PendingActionIdempotencyError) return c.json({ success: false, error: error.message, code: error.code }, 409)
@@ -526,13 +557,17 @@ app.use('/api/*', async (c, next) => {
   if (isMaintenanceGatedRequest(c.req.method, c.req.path, 'branch-cutover')) {
     const maintenance = await getMaintenance(c.env)
     const operatorStep = maintenance?.mode === 'branch-cutover' && isBranchCutoverOperatorPath(c.req.path)
-    if (maintenance && !operatorStep && isMaintenanceGatedRequest(c.req.method, c.req.path, maintenance.mode)) {
+    const copyStep = maintenance?.mode === 'database-move' && isDatabaseCopyOperatorPath(c.req.path)
+    if (maintenance && !operatorStep && isMaintenanceGatedRequest(c.req.method, c.req.path, maintenance.mode) && !copyStep) {
       // X-BOS-Epoch rides on this answer too (readSwitchHeader reads the memo): make sure the memo has the epoch, one shared statement per period.
       await readDataEpoch(c.env)
       return c.json({
         error: maintenance.mode === 'restore'
           ? 'A backup restore is in progress. The system is read-only until it finishes.'
-          : 'Maintenance is in progress. The system is read-only until it finishes.',
+          : maintenance.mode === 'database-move'
+            ? DATABASE_MOVE_REFUSAL.error
+            : 'Maintenance is in progress. The system is read-only until it finishes.',
+        ...(maintenance.mode === 'database-move' ? { code: DATABASE_MOVE_REFUSAL.code } : {}),
         maintenance: maintenance.mode === 'restore'
           ? { mode: maintenance.mode, phase: maintenance.phase, startedAt: maintenance.startedAt }
           : { mode: maintenance.mode },
@@ -640,6 +675,7 @@ app.get('/uploads/*', async (c) => {
 })
 
 app.route('/api/internal/branch-cutover', branchCutoverOperatorRoute)
+app.route('/api/internal/database-copy', databaseCopyOperatorRoute)
 app.route('/api/settings', settingsRoute)
 app.route('/api/products', productsRoute)
 app.route('/api/products', productCostRoute)
@@ -761,6 +797,14 @@ export default {
   // own name off the batch itself.
   async queue(batch: MessageBatch<unknown>, rawEnv: Env): Promise<void> {
     const env = guardEnvDatabases(rawEnv)
+    if (rawEnv.DB_BACKEND && databaseBackendRefusal(rawEnv)) {
+      console.error('[queue] the database settings are unusable; the batch is retried')
+      // Every refusal uses up one of the queue's few retries, so the wait grows (to the 12-hour maximum). After a bad
+      // setting is corrected, jobs still "queued" may need queuing again.
+      const attempts = Math.max(1, ...batch.messages.map((message) => message.attempts || 1))
+      batch.retryAll({ delaySeconds: Math.min(43200, 600 * 4 ** (attempts - 1)) })
+      return
+    }
     await loadPlanGrant(env)
     if (batch.queue === 'business-os-import') {
       await handleImportQueue(batch as MessageBatch<{ jobId: string; kind: 'analyze' | 'apply' | 'bulk-delete' }>, env)
@@ -810,6 +854,10 @@ export default {
   },
   async scheduled(controller: ScheduledController, rawEnv: Env, ctx: ExecutionContext): Promise<void> {
     const env = guardEnvDatabases(rawEnv)
+    if (rawEnv.DB_BACKEND && databaseBackendRefusal(rawEnv)) {
+      console.error('[scheduled] the database settings are unusable; nothing ran')
+      return
+    }
     ctx.waitUntil((async () => {
       // Restore maintenance: skip the whole tick. A scheduled backup taken
       // DURING a restore would snapshot the half-restored database as if it

@@ -379,8 +379,8 @@ export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLates
           </div>
         ) : null}
         {conflicted ? (
-          <div role="alert" data-return-edit-conflict="" className="mx-4 mt-4 flex items-start justify-between gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800 dark:border-red-800 dark:bg-red-900/20 dark:text-red-200">
-            <span>{T('write_conflict_older_version', 'Your screen was holding an older version of this {entityLower}.').replace('{entityLower}', T('return', 'return').toLowerCase())}</span>
+          <div role="alert" data-return-edit-conflict="" className="ui-error mx-4 mt-4 flex items-start justify-between gap-2">
+            <span>{T('write_conflict_older_version', 'Changed on another device.').replace('{entityLower}', T('return', 'return').toLowerCase())}</span>
             {onReloadLatest ? <button type="button" disabled={submitting} onClick={onReloadLatest} className="shrink-0 rounded border border-red-300 px-2 py-1 font-semibold dark:border-red-700">{T('write_conflict_reload_latest', 'Reload latest')}</button> : null}
           </div>
         ) : null}
@@ -523,7 +523,7 @@ export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLates
 
           {/* Summary */}
           {keepsNoLine ? (
-            <div role="alert" data-return-edit-empty="" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800 dark:border-red-800 dark:bg-red-900/20 dark:text-red-200">
+            <div role="alert" data-return-edit-empty="" className="ui-error">
               {emptyEditText}
             </div>
           ) : (

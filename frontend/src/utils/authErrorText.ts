@@ -14,18 +14,19 @@
 export type AuthErrorTranslate = (key: string, fallback: string) => string
 
 export const AUTH_ERROR_KEYS = {
-  credentials_required: ['auth_error_credentials_required', 'Enter your username and password.'],
-  invalid_credentials: ['auth_error_invalid_credentials', 'Invalid username or password.'],
-  login_rate_limited_network: ['auth_error_login_rate_limited_network', 'Too many sign-in attempts from this network. Please try again later.'],
-  login_rate_limited_account: ['auth_error_login_rate_limited_account', 'Too many sign-in attempts for this account. Please try again later.'],
-  login_locked: ['auth_error_login_locked', 'Too many failed sign-in attempts. Please wait {seconds} seconds and try again.'],
-  device_rejected: ['device_rejected', 'This device was denied access by an administrator.'],
-  otp_unavailable: ['auth_error_otp_unavailable', 'Two-factor authentication is unavailable for this account. Please contact an administrator.'],
-  otp_code_required: ['enter_6_digit_code', 'Please enter the 6-digit code'],
-  otp_rate_limited_network: ['auth_error_otp_rate_limited_network', 'Too many code attempts from this network. Please try again later.'],
-  otp_rate_limited_account: ['auth_error_otp_rate_limited_account', 'Too many code attempts for this account. Please try again later.'],
-  otp_challenge_expired: ['auth_error_otp_challenge_expired', 'Your sign-in step expired. Please enter your password again.'],
-  otp_invalid: ['auth_error_otp_invalid', 'Invalid code. Enter the current code and make sure your device uses automatic date and time.'],
+  credentials_required: ['auth_error_credentials_required', 'Username and password required'],
+  invalid_credentials: ['auth_error_invalid_credentials', 'Wrong username or password'],
+  login_rate_limited_network: ['auth_error_login_rate_limited_network', 'Too many tries. Try later.'],
+  login_rate_limited_account: ['auth_error_login_rate_limited_account', 'Too many tries on this account.'],
+  login_locked: ['auth_error_login_locked', 'Locked. Wait {seconds}s.'],
+  device_rejected: ['device_rejected', 'Device blocked by admin'],
+  otp_unavailable: ['auth_error_otp_unavailable', 'Two-factor unavailable. Ask admin.'],
+  otp_code_required: ['enter_6_digit_code', 'Enter the 6-digit code'],
+  otp_rate_limited_network: ['auth_error_otp_rate_limited_network', 'Too many codes. Try later.'],
+  otp_rate_limited_account: ['auth_error_otp_rate_limited_account', 'Too many codes for this account.'],
+  otp_challenge_expired: ['auth_error_otp_challenge_expired', 'Step expired. Enter password again.'],
+  otp_invalid: ['auth_error_otp_invalid', 'Wrong code. Check phone time.'],
+  database_move_in_progress: ['database_move_in_progress', 'Database is moving. Try again in a few minutes.'],
 } as const satisfies Record<string, readonly [string, string]>
 
 export type AuthErrorCode = keyof typeof AUTH_ERROR_KEYS
