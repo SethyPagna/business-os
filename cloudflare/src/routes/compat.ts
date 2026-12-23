@@ -776,7 +776,8 @@ async function runIntegrationDoctor(c: any, deep: boolean) {
   if (denied) return denied
   let ok = true
 
-  const database: Record<string, unknown> = { ok: true, status: 'ok', message: 'Cloudflare D1 is reachable.' }
+  // Read here and not from lib/sql: many tests load this route with their own list of modules.
+  const database: Record<string, unknown> = { ok: true, status: 'ok', message: c.env.DB_BACKEND === 'libsql' ? 'The database is reachable.' : 'Cloudflare D1 is reachable.' }
   try {
     await c.env.DB.prepare('SELECT 1 AS ok').first()
   } catch (error) {
@@ -784,7 +785,7 @@ async function runIntegrationDoctor(c: any, deep: boolean) {
     database.ok = false
     database.status = 'needs_attention'
     console.error('[integration-doctor] D1 query failed', error)
-    database.message = 'D1 query failed'
+    database.message = c.env.DB_BACKEND === 'libsql' ? 'Database query failed' : 'D1 query failed'
   }
 
   const objectStorage: Record<string, unknown> = { driver: 'r2', ok: true, status: 'ok', message: 'R2 (ASSETS) bucket is bound.' }
@@ -841,7 +842,7 @@ async function runIntegrationDoctor(c: any, deep: boolean) {
   // DuckDB/Parquet has no equivalent in a Workers isolate (no native modules,
   // no filesystem) -- this deployment never uses it, so report that plainly
   // instead of the old Postgres-era pass/fail semantics.
-  const analytics = { ok: true, status: 'not_applicable', message: 'Not used on Cloudflare Workers; queries run directly against D1.' }
+  const analytics = { ok: true, status: 'not_applicable', message: c.env.DB_BACKEND === 'libsql' ? 'Not used on Cloudflare Workers; queries run directly against the database.' : 'Not used on Cloudflare Workers; queries run directly against D1.' }
 
   let googleDrive: Record<string, unknown>
   if (!planHasFeature(c.env, 'gdrive')) {
@@ -904,7 +905,7 @@ app.post('/system/browse-dir', requireAuth, (c) => c.json(NOT_APPLICABLE_CLOUD, 
 app.post('/system/open-path', requireAuth, (c) => c.json(NOT_APPLICABLE_CLOUD, 410))
 app.post('/system/pick-folder', requireAuth, (c) => c.json(NOT_APPLICABLE_CLOUD, 410))
 
-app.get('/system/data-path', (c) => c.json({ runtime: 'cloudflare-workers', dataPath: 'Cloudflare D1/R2' }))
+app.get('/system/data-path', (c) => c.json({ runtime: 'cloudflare-workers', dataPath: c.env.DB_BACKEND === 'libsql' ? 'Turso and Cloudflare R2' : 'Cloudflare D1/R2' }))
 app.get('/system/scale-migration/status', (c) => c.json({ item: null }))
 // Real Google Drive OAuth + one-way backup push -- see lib/googleDrive.ts
 // for exactly what's implemented (connect/disconnect/status + pushing the

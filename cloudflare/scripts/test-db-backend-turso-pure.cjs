@@ -40,6 +40,8 @@ async function entryPoints(sources) {
   const world = await bootBackendWorld({ backend: 'turso', sources })
   try {
     const answers = await routeSet(world)
+    const doctor = await world.send('GET', '/api/system/integration-doctor')
+    assert.ok(doctor.status === 200 && doctor.text.includes('The database is reachable.') && !doctor.text.includes('D1'), `the integration check names no other database: ${doctor.status} ${doctor.text.slice(0, 300)}`)
     const before = world.server.stats.pipelines
     await world.cron('*/5 * * * *')
     assert.ok(world.server.stats.pipelines > before, 'the cron tick read Turso')
