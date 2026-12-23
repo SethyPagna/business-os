@@ -1796,6 +1796,10 @@ body[data-density='spacious'] th, body[data-density='spacious'] td { padding-top
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 .chip-rail-item > svg { flex: none; }
+/* What a folded row hides: the same buttons are offered in its "..." list (shared/kit/railFold.ts). */
+[data-folded] { display: none !important; }
+/* Rows that fold are tapped, not clicked: a 40px target. */
+@media (max-width: 1023.98px) { :where(.chip-rail) { --chip-rail-h: 2.5rem; } }
 .chip-rail-badge {
   display: inline-flex;
   flex: none;

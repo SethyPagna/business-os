@@ -64,7 +64,8 @@ export function useDialogKeyboard(
         return
       }
       if (event.key === 'Escape') {
-        if (document.querySelector('[data-app-select-menu="true"]') || (!promptShowing && hints.length)) return
+        // An open select or "..." list owns this Escape: it closes itself, the dialog stays.
+        if (document.querySelector('[data-app-select-menu="true"], [data-portal-menu-content]') || (!promptShowing && hints.length)) return
         event.preventDefault()
         if (promptShowing) dismissPrompt()
         else close()
