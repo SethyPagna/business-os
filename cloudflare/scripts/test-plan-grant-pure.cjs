@@ -448,11 +448,14 @@ check('the request, queue and cron entry points load the grant', async () => {
 })
 
 async function main() {
+  // Node ends quietly with exit 0 when a check never settles, so the run counts as failed until the last check is done.
+  process.exitCode = 1
   let failed = 0
   for (const t of tests) {
     try { await t.fn(); console.log(`PASS ${t.name}`) } catch (error) { failed += 1; console.log(`FAIL ${t.name}\n  ${String(error.stack || error.message).split('\n').slice(0, 8).join('\n  ')}`) }
   }
   if (failed) { console.log(`test-plan-grant-pure.cjs FAILED (${failed})`); process.exit(1) }
+  process.exitCode = 0
   console.log(`test-plan-grant-pure.cjs: ${tests.length} checks passed`)
 }
 main()
