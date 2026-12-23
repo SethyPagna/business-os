@@ -417,6 +417,88 @@ async function lostAuditRowLeavesATrace() {
   }
 }
 
+/**
+ * P2-2: the first write arrives late. The first request matching `write` is held back and its answer lost; the page does what the
+ * answer says (sends the same request again on "retry the same request"); then the held write reaches the database.
+ */
+async function lateFirstWrite({ shape: id, method, url, body, write, count }) {
+  const world = await bootBackendWorld({ backend: 'turso' })
+  const real = { error: console.error, warn: console.warn }
+  const realFetch = globalThis.fetch
+  console.error = console.warn = () => {}
+  try {
+    resetSequence()
+    const shape = id && writeShapes().find((s) => s.id === id)
+    const prepared = shape?.prepare ? await shape.prepare(world) : undefined
+    let held = null
+    globalThis.fetch = async (to, init) => {
+      if (held === null && write.test(String(init?.body).replace(/\\[nrt]/g, ' ').replace(/\s+/g, ' '))) {
+        held = [to, init]
+        throw new TypeError('fetch failed')
+      }
+      return realFetch(to, init)
+    }
+    // Inside send, because a shape may undo its setup as soon as send returns.
+    let first = null
+    let toldToRetry = false
+    const send = async (m, u, b) => {
+      const answer = await world.send(m, u, b)
+      if (held && !first) {
+        first = answer
+        toldToRetry = answer.json?.action === 'retry_same_request' || /Retry the same line/.test(answer.text)
+        if (toldToRetry) await world.send(m, u, b)
+        await realFetch(...held)
+      }
+      return answer
+    }
+    const payload = typeof body === 'function' ? await body(world) : body
+    const counted = () => world.all(typeof count === 'function' ? count(payload) : count).then((rows) => Number(rows[0].n))
+    const before = await counted()
+    if (shape) await shape.run(world, send, prepared)
+    else await send(method, url, payload)
+    assert.ok(first, `${id || url}: a write was held back and the request answered`)
+    return { first, toldToRetry, added: (await counted()) - before }
+  } finally {
+    globalThis.fetch = realFetch
+    Object.assign(console, real)
+    world.close()
+  }
+}
+
+const rows = (table) => `SELECT COUNT(*) AS n FROM ${table}`
+const twoStocked = async (world) => (await world.all('SELECT product_id FROM branch_stock WHERE branch_id = 1 AND quantity > 2 ORDER BY product_id LIMIT 2')).map((row) => row.product_id)
+// Grows by one for each unit that left the source row.
+const movedOut = (payload) => `SELECT -quantity AS n FROM branch_stock WHERE branch_id = 1 AND product_id = ${Number(payload.sourceProductId)}`
+
+// No unique key or in-batch guard recognises the id (or there is none), so the page must not be told to send these again.
+const NOT_RECOGNISED = [
+  { name: 'customer without a phone', method: 'POST', url: '/api/customers', body: { name: 'Late Customer', client_request_id: 'late-customer-0001' }, write: /INSERT INTO customers\b/, count: rows("customers WHERE name = 'Late Customer'") },
+  { name: 'delivery contact', method: 'POST', url: '/api/delivery-contacts', body: { name: 'Late Driver', client_request_id: 'late-driver-0001' }, write: /INSERT INTO delivery_contacts\b/, count: rows("delivery_contacts WHERE name = 'Late Driver'") },
+  { name: 'stock move between rows', method: 'POST', url: '/api/inventory/move-row', body: async (world) => { const [a, b] = await twoStocked(world); return { sourceProductId: a, destinationProductId: b, branchId: 1, quantity: 1, reason: 'late', client_request_id: 'late-move-row-0001' } }, write: /stock_transaction_permit/, count: movedOut },
+]
+// Recognised inside the write itself: the retry is offered, and the late write saves nothing more.
+const RECOGNISED = [
+  { shape: 'w-sale-3-lines', write: /INSERT INTO sales\b/, count: rows('sales') },
+  { shape: 'w-return-3-lines', write: /INSERT INTO returns\b/, count: rows('returns') },
+  { shape: 'w-fee', write: /INSERT INTO fees\b/, count: rows('fees') },
+  { shape: 'w-transfer-bulk-5-lines', write: /INSERT INTO transfer_operation_receipts\b/, count: rows('stock_transfers'), once: 5 },
+  { shape: 'w-adjust', write: /stock_transaction_permit/, count: rows('inventory_movements') },
+]
+
+async function lateFirstWrites() {
+  const wrong = []
+  for (const place of NOT_RECOGNISED) {
+    const { first, toldToRetry, added } = await lateFirstWrite(place)
+    if (toldToRetry || added > 1 || !/outcome_unknown|unknown_outcome/.test(String(first.json?.code))) wrong.push(`${place.name}: told to retry ${toldToRetry}, ${added} rows, ${first.status} ${first.text.slice(0, 160)}`)
+  }
+  assert.deepEqual(wrong, [], 'P2-2: a write the server cannot recognise is never offered for retry')
+  for (const place of RECOGNISED) {
+    const { first, toldToRetry, added } = await lateFirstWrite(place)
+    assert.ok(toldToRetry, `${place.shape}: the retry is offered (${first.status} ${first.text.slice(0, 200)})`)
+    assert.equal(added, place.once || 1, `${place.shape}: the retry and the late write save the request once`)
+  }
+}
+
 /** The upload Durable Object is its own isolate, outside the request's scope, and writes the file row itself. */
 async function lostAnswerInUpload() {
   const world = await bootBackendWorld({ backend: 'turso', seed: false })
@@ -477,6 +559,9 @@ async function main() {
 
   await lostAuditRowLeavesATrace()
   console.log('PASS a lost audit row is logged with the request id and no customer data; the request still succeeds')
+
+  await lateFirstWrites()
+  console.log('PASS a write that arrives late saves once: the retry is offered only where the server recognises it')
 
   await lostAnswerInUpload()
   console.log('PASS a lost answer in the upload Durable Object is reported as unknown')

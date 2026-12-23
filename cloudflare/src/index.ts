@@ -247,7 +247,7 @@ app.use('*', async (c, next) => {
   if (!c.env.DB_BACKEND) return next()
   const refusal = databaseBackendRefusal(c.env)
   if (refusal) return refusal
-  const unknown = await unknownOutcomeAnswer(c.req.method, c.req.header('cf-ray') || crypto.randomUUID(), next, () => c.res, () => c.req.json())
+  const unknown = await unknownOutcomeAnswer(c.req.method, c.req.path, c.req.header('cf-ray') || crypto.randomUUID(), next, () => c.res, () => c.req.json())
   if (unknown) c.res = unknown
   const hidden = await hideDatabaseText(c.res)
   if (hidden) c.res = hidden
