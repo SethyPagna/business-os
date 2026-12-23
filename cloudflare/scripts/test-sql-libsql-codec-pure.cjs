@@ -374,6 +374,20 @@ async function main() {
     db.close()
   })
 
+  await check('class of a refusal as the real server words it: an unfinished statement is syntax_schema; a name in the text is never a quota block', async () => {
+    const cases = [
+      ['SQL_PARSE_ERROR', 'SQL string could not be parsed: unexpected end of input at (1, 59)', 'syntax_schema'],
+      ['SQL_INPUT_ERROR', 'SQLite input error: no such column: blocked (at offset 7)', 'syntax_schema'],
+      ['SQL_PARSE_ERROR', 'SQL string could not be parsed: near ID, "Some(\\"quota\\")": syntax error at (1, 8)', 'syntax_schema'],
+      ['SQLITE_UNKNOWN', 'SQLite error: no such table: blocked', 'syntax_schema'],
+    ]
+    for (const [code, message, kind] of cases) {
+      const { fetch } = scripted(() => failing([{ code, message }]))
+      const [one] = await driverOn(fetch).independent([select()])
+      assert.equal(one.code, kind, `${code} ${message}`)
+    }
+  })
+
   await check('atomic failures: the failing statement index is named; a failed BEGIN or COMMIT names none; trailing rollback errors are ignored', async () => {
     const ok = statementResult()
     const failAt = (step, message, code) => {

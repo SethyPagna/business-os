@@ -41,7 +41,7 @@ export const LIBSQL_DEFAULT_TIMEOUT_MS = 10_000
 const SERVER_TEXT_MARK = 'libsql: '
 const QUOTA_BODY = /\bblocked\b|quota|exceeded .*(?:rows|reads|writes|storage)/i
 const TOO_LARGE = /too many SQL variables|variable number must be between|Expression tree is too large|statement too long|string or blob too big|too large/i
-const SYNTAX_SCHEMA = /no such (?:table|column|function)|syntax error|ambiguous column|incomplete input|bad JSON path/i
+const SYNTAX_SCHEMA = /no such (?:table|column|function)|syntax error|ambiguous column|incomplete input|unexpected end of input|bad JSON path/i
 const TYPE = /datatype mismatch/i
 const ENGINE_PREFIX = /^\s*SQLite (?:error|failure):\s*/i
 
@@ -69,7 +69,8 @@ function guardOf(message: string, code: string): string | undefined {
 }
 
 function codeOf(message: string, code: string, guardCode: string | undefined): SqlErrorCode {
-  if (code === 'BLOCKED' || (!code.startsWith('SQLITE_') && QUOTA_BODY.test(message))) return 'quota_blocked'
+  // A statement's own refusal repeats names from its text, so a column called "blocked" is not a quota block.
+  if (code === 'BLOCKED' || (!/^SQL(?:ITE)?_/.test(code) && QUOTA_BODY.test(message))) return 'quota_blocked'
   if (code === 'SQLITE_BUSY' || code === 'SQLITE_LOCKED' || /database is (?:locked|busy)/i.test(message)) return 'busy'
   if (guardCode !== undefined) return 'guard'
   if (TOO_LARGE.test(message)) return 'too_large'
