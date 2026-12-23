@@ -129,6 +129,40 @@ async function fullCeilingIsCheapToRefuse(options) {
 }
 check('the ceiling keeps one row per bucket and a refusal reads a handful', fullCeilingIsCheapToRefuse)
 
+const DEVICE = '__Host-flexos_console_dev'
+
+// A copy of the owner's known-browser cookie, then the owner withdraws it.
+async function oldCookieEarnsNothing(options) {
+  for (const withdraw of ['signout-all', 'setup']) {
+    const t = createConsole(options)
+    const mine = t.browser('203.0.113.72')
+    await t.setup(mine)
+    const signed = await t.signIn(mine)
+    assert.equal(signed.status, 200)
+    const cookie = signed.cookies.find((c) => c.startsWith(`${DEVICE}=`))
+    assert.ok(cookie.includes(`Max-Age=${90 * 24 * 60 * 60}`), cookie)
+    const stolen = () => {
+      const b = t.browser('203.0.113.73')
+      b.jar.set(DEVICE, cookie.slice(DEVICE.length + 1).split(';')[0])
+      return b
+    }
+    const lockNetwork = async () => { for (let i = 0; i < 8; i += 1) await fail(t, '203.0.113.73') }
+    await lockNetwork()
+    assert.equal((await t.signIn(stolen())).status, 200, 'the copy works until withdrawn')
+    if (withdraw === 'signout-all') {
+      const again = await t.signIn(mine)
+      assert.equal((await mine.post('/api/signout-all', {}, { headers: { 'X-Console-Token': again.body.token } })).status, 200)
+    } else {
+      t.env.SETUP_CODE = 'a-second-setup-code-0123456789abcdef'
+      await t.setup(t.browser('192.0.2.2'))
+      await lockNetwork()
+    }
+    assert.equal((await t.signIn(stolen())).status, 429, `after ${withdraw} the copy is a stranger`)
+  }
+}
+check('the known-browser cookie is withdrawn by sign out everywhere and by a new setup', oldCookieEarnsNothing)
+mutant('the generation is not compared', { file: 'console/src/session.ts', find: 'Number(match[1]) !== owner.browser_generation', replace: 'false' }, oldCookieEarnsNothing)
+
 async function perDay(options) {
   const t = createConsole(options)
   const mine = t.browser('203.0.113.71')

@@ -7,6 +7,8 @@ CREATE TABLE owner_account (
   last_totp_step INTEGER NOT NULL DEFAULT 0,
   -- Wrong sign-in tries since the last sign-in, shown to the owner.
   failed_tries INTEGER NOT NULL DEFAULT 0,
+  -- Raised to withdraw every known-browser cookie.
+  browser_generation INTEGER NOT NULL DEFAULT 1,
   updated_at TEXT NOT NULL
 );
 

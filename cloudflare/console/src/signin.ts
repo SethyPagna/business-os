@@ -10,7 +10,7 @@ import {
   TOTP_WINDOW, csrfToken, knownDevice, newSessionToken, pinDevice, readSessionToken, setSessionCookie, SESSION_MAX_MS,
 } from './session'
 
-type Owner = { username: string; password_hash: string; totp_secret: string; last_totp_step: number }
+type Owner = { username: string; password_hash: string; totp_secret: string; last_totp_step: number; browser_generation: number }
 
 const text = (value: unknown, max: number): string => (typeof value === 'string' && value.length <= max ? value : '')
 
@@ -33,7 +33,7 @@ export async function signIn(c: ConsoleContext, body: Record<string, unknown>) {
   if (!admission.ok) return refuse(c, 429, 'too_many_attempts', { retryAfterSeconds: admission.retryAfterSeconds })
 
   const db = getDb(c.env)
-  const owner = await db.prepare('SELECT username, password_hash, totp_secret, last_totp_step FROM owner_account WHERE id = 1').get<Owner>()
+  const owner = await db.prepare('SELECT username, password_hash, totp_secret, last_totp_step, browser_generation FROM owner_account WHERE id = 1').get<Owner>()
 
   // Every check runs whether or not the name matches: same work, same answer, same timing.
   let passwordOk = false
@@ -91,6 +91,6 @@ export async function signIn(c: ConsoleContext, body: Record<string, unknown>) {
 
   await admission.succeed()
   setSessionCookie(c, token)
-  await pinDevice(c, from.deviceId)
+  await pinDevice(c, from.deviceId, owner.browser_generation)
   return c.json({ ok: true, token: await csrfToken(token) })
 }

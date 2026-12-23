@@ -16,6 +16,7 @@ export const TOKEN_HEADER = 'X-Console-Token'
 export const CODE_HEADER = 'X-Console-Code'
 export const TOTP_WINDOW = 1
 export const WRONG_CODES_PER_SESSION = 5
+export const DEVICE_MAX_AGE_SECONDS = 90 * 24 * 60 * 60
 
 const COOKIE_FLAGS = { httpOnly: true, secure: true, sameSite: 'Strict', path: '/' } as const
 
@@ -39,14 +40,21 @@ export function clearSessionCookie(c: ConsoleContext): void {
   deleteCookie(c, SESSION_COOKIE, COOKIE_FLAGS)
 }
 
-export function knownDevice(c: ConsoleContext): Promise<string | null> {
-  return verifyDeviceCookieValue(shopEnv(c.env), getCookie(c, DEVICE_COOKIE))
+// The signed value carries the owner's browser generation; "sign out everywhere" and a new setup
+// raise it, so every cookie given out before them stops counting.
+export async function knownDevice(c: ConsoleContext): Promise<string | null> {
+  const signed = await verifyDeviceCookieValue(shopEnv(c.env), getCookie(c, DEVICE_COOKIE))
+  const match = signed ? /^g(\d+)-([a-f0-9]{32})$/.exec(signed) : null
+  if (!match) return null
+  const owner = await getDb(c.env).prepare('SELECT browser_generation FROM owner_account WHERE id = 1').get<{ browser_generation: number }>()
+  if (!owner || Number(match[1]) !== owner.browser_generation) return null
+  return match[2]
 }
 
 // Only moves the browser to its own guessing allowance. Password and code are still asked every time.
-export async function pinDevice(c: ConsoleContext, deviceId: string | null): Promise<void> {
-  const value = await signDeviceCookieValue(shopEnv(c.env), deviceId || randomHex(16))
-  if (value) setCookie(c, DEVICE_COOKIE, value, { ...COOKIE_FLAGS, maxAge: 399 * 24 * 60 * 60 })
+export async function pinDevice(c: ConsoleContext, deviceId: string | null, generation: number): Promise<void> {
+  const value = await signDeviceCookieValue(shopEnv(c.env), `g${generation}-${deviceId || randomHex(16)}`)
+  if (value) setCookie(c, DEVICE_COOKIE, value, { ...COOKIE_FLAGS, maxAge: DEVICE_MAX_AGE_SECONDS })
 }
 
 async function loadSession(c: ConsoleContext) {
@@ -108,7 +116,9 @@ export async function endSession(c: ConsoleContext, everywhere: boolean): Promis
   const { id } = c.get('session')
   await getDb(c.env).batchOnce([
     everywhere ? { sql: 'DELETE FROM sessions' } : { sql: 'DELETE FROM sessions WHERE id = @id', params: { id } },
+    ...(everywhere ? [{ sql: 'UPDATE owner_account SET browser_generation = browser_generation + 1 WHERE id = 1' }] : []),
     auditStatement(everywhere ? 'signout_everywhere' : 'signout', network(c)),
   ])
   clearSessionCookie(c)
+  if (everywhere) deleteCookie(c, DEVICE_COOKIE, COOKIE_FLAGS)
 }

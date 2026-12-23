@@ -80,7 +80,7 @@ export async function setupConfirm(c: ConsoleContext, body: Record<string, unkno
       {
         sql: `INSERT INTO owner_account (id, username, password_hash, totp_secret, last_totp_step, updated_at)
           VALUES (1, @username, @passwordHash, @secret, @step, @at)
-          ON CONFLICT(id) DO UPDATE SET username = @username, password_hash = @passwordHash, totp_secret = @secret, last_totp_step = @step, failed_tries = 0, updated_at = @at`,
+          ON CONFLICT(id) DO UPDATE SET username = @username, password_hash = @passwordHash, totp_secret = @secret, last_totp_step = @step, failed_tries = 0, browser_generation = browser_generation + 1, updated_at = @at`,
         params: { username: pending.username, passwordHash: pending.passwordHash, secret: await encryptSecret(pending.secret, c.env.APP_ENCRYPTION_KEY), step, at },
       },
       { sql: 'DELETE FROM recovery_codes' },
@@ -94,6 +94,7 @@ export async function setupConfirm(c: ConsoleContext, body: Record<string, unkno
     if (/UNIQUE constraint/i.test(String((error as Error)?.message))) return refuse(c, 404, 'not_found')
     throw error
   }
-  await pinDevice(c, null)
+  const owner = await getDb(c.env).prepare('SELECT browser_generation FROM owner_account WHERE id = 1').get<{ browser_generation: number }>()
+  await pinDevice(c, null, owner!.browser_generation)
   return c.json({ recoveryCodes: codes })
 }
