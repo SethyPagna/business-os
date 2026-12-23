@@ -2100,7 +2100,7 @@ function CatalogEditorSurfaceContent() {
               <HintLabel
                 className="text-sm font-semibold text-sky-900"
                 title={copy('portalMembershipSettings', 'Membership settings')}
-                hint={copy('pointsPageHint', 'Point earning rules, redemption values, customer point notes, and reward-point defaults are managed in Loyalty Points so the Website Editor can stay focused on customer-facing content.')}
+                hint={copy('pointsPageHint', 'Point rules are set in Loyalty Points.')}
               />
                 <button type="button" className="btn-secondary mt-2 text-sm" onClick={() => navigateTo('loyalty_points')}>
                   {copy('openPointsPage', 'Open Loyalty Points', 'បើកពិន្ទុសមាជិក')}
@@ -2128,7 +2128,7 @@ function CatalogEditorSurfaceContent() {
               <HintLabel
                 className="text-sm font-semibold text-sky-900"
                 title={copy('reviewQueue', 'Review queue')}
-                hint={copy('reviewQueueMovedHint', 'Approving, rejecting, and awarding points for customer share submissions now happens in Loyalty Points, alongside the rest of the points rules.')}
+                hint={copy('reviewQueueMovedHint', 'Customer shares are approved in Loyalty Points.')}
               />
               <button type="button" className="btn-secondary mt-2 text-sm" onClick={() => navigateTo('loyalty_points')}>
                 {copy('openPointsPage', 'Open Loyalty Points', 'បើកពិន្ទុសមាជិក')}
