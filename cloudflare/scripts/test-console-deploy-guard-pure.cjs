@@ -6,6 +6,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { spawnSync } = require('node:child_process')
 const { pathToFileURL } = require('node:url')
+const { offMainReaches, SHAPES } = require('./workflow-main-check.cjs')
 
 const ROOT = path.join(__dirname, '..', '..')
 const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8').replace(/\r\n/g, '\n')
@@ -176,10 +177,12 @@ async function main() {
   })
 
   const workflowText = read('.github', 'workflows', 'console-deploy.yml')
+  const deployJob = (yml) => yml.slice(yml.indexOf('\n  deploy:\n'))
   const workflow = (yml) => {
     const on = yml.slice(yml.indexOf('\non:\n'), yml.indexOf('\npermissions:'))
     assert.ok(on.includes('workflow_dispatch:') && !/^ {2}(push|pull_request|schedule):/m.test(on))
-    assert.ok(on.includes('ref:'))
+    // Nothing to choose: the run deploys the commit of main it was started from.
+    assert.ok(!on.includes('ref:') && !yml.includes('inputs.ref'), 'no ref can be chosen')
     assert.ok(yml.includes('environment: bm') && yml.includes("'refs/heads/main'") && yml.includes('needs: gate'))
     const wrangler = yml.split('\n').filter((l) => /run: npx wrangler /.test(l))
     assert.equal(wrangler.length, 2)
@@ -187,25 +190,29 @@ async function main() {
     assert.ok(yml.indexOf('d1 migrations apply') < yml.indexOf('wrangler deploy'))
     assert.ok(yml.indexOf('guard.mjs before') < yml.indexOf('d1 migrations apply'))
     assert.ok(!/SETUP_CODE:|secrets\.SETUP_CODE|secret put/.test(yml))
-    // Only a commit already on main may run, and it is refused before any of its packages or code run.
-    const ancestor = yml.indexOf('git merge-base --is-ancestor HEAD origin/main')
-    assert.ok(ancestor > 0 && ancestor < yml.indexOf('npm ci'))
-    const release = yml.slice(yml.indexOf('path: release') - 200, yml.indexOf('path: release') + 200)
-    assert.ok(release.includes('ref: ${{ inputs.ref }}') && release.includes('fetch-depth: 0'), 'the chosen ref is checked out with full history')
-    const kit = /path: kit\n[\s\S]{0,200}/.exec(yml)?.[0] || ''
-    assert.ok(yml.includes('ref: ${{ github.sha }}') && kit.includes('/ops/scripts/console-deploy-guard.mjs'))
+    assert.equal(yml.split('actions/checkout@').length, 2, 'one checkout')
+    assert.match(yml, /uses: actions\/checkout@v4\n {8}with:\n {10}ref: \$\{\{ github\.sha \}\}\n {10}persist-credentials: false\n/)
     const guardRuns = yml.split('\n').filter((l) => /run:.*console-deploy-guard\.mjs/.test(l))
     assert.equal(guardRuns.length, 3)
-    for (const line of guardRuns) assert.match(line, /node kit\/ops\/scripts\/console-deploy-guard\.mjs/)
-    assert.ok(guardRuns[0].includes('before release/cloudflare/console/wrangler.toml'))
+    assert.ok(guardRuns[0].includes('node ops/scripts/console-deploy-guard.mjs before cloudflare/console/wrangler.toml'))
   }
   check('the workflow is manual, protected, from main, always names the console config and migrates first', () => workflow(workflowText))
+  check('a branch or tag named origin/main cannot put a commit that is not on main into the run', () => {
+    for (const shape of SHAPES) assert.equal(offMainReaches(deployJob(workflowText), shape), false, shape)
+  })
+  check('red when the run takes a chosen ref and asks git for "origin/main"', () => {
+    const old = [
+      '', '  deploy:', '    steps:',
+      '      - uses: actions/checkout@v4', '        with:', '          ref: ${{ inputs.ref }}',
+      '      - run: git merge-base --is-ancestor HEAD origin/main || exit 1', '',
+    ].join('\n')
+    for (const shape of SHAPES) assert.equal(offMainReaches(old, shape), true, shape)
+  })
   for (const [name, find, replace] of [
     ['the config flag is dropped from the deploy', 'wrangler deploy --config console/wrangler.toml', 'wrangler deploy'],
     ['the main branch is not required', "'refs/heads/main'", "'refs/heads/x'"],
     ['a push would deploy', '  workflow_dispatch:\n', '  push:\n  workflow_dispatch:\n'],
-    ['a commit off main is accepted', 'git merge-base --is-ancestor HEAD origin/main', 'git log -1'],
-    ['the guard runs from the chosen ref', 'node kit/ops/scripts/console-deploy-guard.mjs before', 'node release/ops/scripts/console-deploy-guard.mjs before'],
+    ['a chosen ref is checked out', 'ref: ${{ github.sha }}', 'ref: ${{ inputs.ref }}'],
   ]) {
     check(`red when ${name}`, () => {
       assert.ok(workflowText.includes(find))
