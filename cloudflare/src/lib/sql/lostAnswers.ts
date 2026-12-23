@@ -2,6 +2,7 @@
 // So a refused or failed answer to a request that lost one is replaced by "outcome unknown", at every route.
 
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { withReadTrips } from './coalesce'
 import { UNKNOWN_OUTCOME_BODY } from './databaseText'
 
 const scope = new AsyncLocalStorage<{ lost: boolean; id: string }>()
@@ -42,7 +43,8 @@ const RECOGNISES_ITS_ID = new RegExp(`^(?:${[
 /** Runs a request; the answer to send instead of its own, or null to keep it. */
 export async function unknownOutcomeAnswer(method: string, path: string, requestId: string, run: () => Promise<void>, answer: () => Response, requestBody: () => Promise<unknown>): Promise<Response | null> {
   const request = { lost: false, id: requestId }
-  await scope.run(request, run)
+  // The request's reads also share trips from here (coalesce.ts).
+  await withReadTrips(() => scope.run(request, run))
   const response = answer()
   if (!request.lost || response.status < 400 || method === 'GET' || method === 'HEAD') return null
   const own = (await response.clone().json().catch(() => null)) as { code?: unknown; action?: unknown } | null

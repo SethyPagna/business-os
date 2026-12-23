@@ -1,3 +1,4 @@
+import { coalesceReads } from './coalesce'
 import { createD1Facade, createRefusingD1 } from './d1Facade'
 import { createLibsqlDriver } from './libsqlDriver'
 
@@ -71,7 +72,7 @@ function selectedDatabase(env: BackendEnv): D1Database {
   if (known) return known
   const backend = readDatabaseBackend(env)
   const database = backend.kind === 'libsql'
-    ? createD1Facade(createLibsqlDriver({ url: backend.url, authToken: backend.authToken, protocol: backend.protocol, fetch:(input, init) => fetch(input, init) }))
+    ? createD1Facade(coalesceReads(createLibsqlDriver({ url: backend.url, authToken: backend.authToken, protocol: backend.protocol, fetch:(input, init) => fetch(input, init) })))
     : createRefusingD1(() => new DatabaseBackendRefusedError())
   selected.set(env, database)
   return database
