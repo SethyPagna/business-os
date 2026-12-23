@@ -214,7 +214,8 @@ for (const route of ['/login', '/otp/verify', '/oauth/start', '/password-reset/*
   app.use(route, async (c, next) => {
     const limiter = c.env.AUTH_LIMITER
     if (limiter && await edgeRateLimited(limiter, clientNetworkKey(attemptSource(getClientIp(c.req.raw), await signedDeviceId(c))))) {
-      return c.json({ error: 'Too many login attempts from this network. Please try again later.', code: 'login_rate_limited_network' }, 429)
+      // The binding only says yes or no; its window is one minute.
+      return c.json({ error: 'Too many tries. Try again in 1 minute.', code: 'login_rate_limited_network', retryAfterSeconds: 60 }, 429)
     }
     await next()
   })
@@ -237,7 +238,7 @@ app.post('/login', async (c) => {
   // through the per-user bucket for many different usernames in parallel.
   const ipLimit = await checkRateLimit(c.env, 'auth:login_ip', network, LOGIN_IP_LIMIT_MAX, LOGIN_IP_LIMIT_WINDOW_MS)
   if (!ipLimit.allowed) {
-    return c.json({ error: 'Too many login attempts from this network. Please try again later.', code: 'login_rate_limited_network' }, 429)
+    return c.json({ error: 'Too many login attempts from this network. Please try again later.', code: 'login_rate_limited_network', retryAfterSeconds: ipLimit.retryAfterSeconds }, 429)
   }
 
   // Persistent, escalating per-username lockout (see lib/loginLockout.ts) --
@@ -317,7 +318,7 @@ app.post('/login', async (c) => {
   const userLimitKey = `user:${body.username.trim().toLowerCase()}@${network}`
   const userLimit = await peekRateLimit(c.env, 'auth:login_user', userLimitKey, LOGIN_USER_LIMIT_MAX, LOGIN_USER_LIMIT_WINDOW_MS)
   if (!userLimit.allowed) {
-    return c.json({ error: 'Too many login attempts for this account. Please try again later.', code: 'login_rate_limited_account' }, 429)
+    return c.json({ error: 'Too many login attempts for this account. Please try again later.', code: 'login_rate_limited_account', retryAfterSeconds: userLimit.retryAfterSeconds }, 429)
   }
 
   // P2-1: the typed-identifier bucket and lockout above give every alias of
@@ -332,11 +333,11 @@ app.post('/login', async (c) => {
   if (user && resolvedLockoutKey && accountLimitKey && accountWideKey) {
     const accountWide = await peekRateLimit(c.env, 'auth:login_account', accountWideKey, LOGIN_ACCOUNT_WIDE_MAX, LOGIN_ACCOUNT_WIDE_WINDOW_MS)
     if (!accountWide.allowed) {
-      return c.json({ error: 'Too many login attempts for this account. Please try again later.', code: 'login_rate_limited_account' }, 429)
+      return c.json({ error: 'Too many login attempts for this account. Please try again later.', code: 'login_rate_limited_account', retryAfterSeconds: accountWide.retryAfterSeconds }, 429)
     }
     const accountLimit = await peekRateLimit(c.env, 'auth:login_user', accountLimitKey, LOGIN_USER_LIMIT_MAX, LOGIN_USER_LIMIT_WINDOW_MS)
     if (!accountLimit.allowed) {
-      return c.json({ error: 'Too many login attempts for this account. Please try again later.', code: 'login_rate_limited_account' }, 429)
+      return c.json({ error: 'Too many login attempts for this account. Please try again later.', code: 'login_rate_limited_account', retryAfterSeconds: accountLimit.retryAfterSeconds }, 429)
     }
     const accountLockout = await getLoginLockoutState(c.env, resolvedLockoutKey)
     if (accountLockout.locked) {
@@ -853,7 +854,7 @@ app.post('/otp/verify', async (c) => {
   const ip = getClientIp(c.req.raw)
   const countedAs = attemptSource(ip, await signedDeviceId(c))
   const ipLimit = await checkRateLimit(c.env, 'auth:otp_ip', clientNetworkKey(countedAs), OTP_IP_LIMIT_MAX, OTP_IP_LIMIT_WINDOW_MS)
-  if (!ipLimit.allowed) return c.json({ error: 'Too many OTP attempts from this network.', code: 'otp_rate_limited_network' }, 429)
+  if (!ipLimit.allowed) return c.json({ error: 'Too many OTP attempts from this network.', code: 'otp_rate_limited_network', retryAfterSeconds: ipLimit.retryAfterSeconds }, 429)
 
   // The first factor must have run, recently, for THIS user -- checked
   // before any DB read so an unbound caller learns nothing (same generic
@@ -865,7 +866,7 @@ app.post('/otp/verify', async (c) => {
   // challenge (one who passed the password step). Spent before the challenge
   // check, ten forged calls naming a user id blocked that user's second factor.
   const userLimit = await checkRateLimit(c.env, 'auth:otp', `user:${body.userId}`, OTP_LIMIT_MAX, OTP_LIMIT_WINDOW_MS)
-  if (!userLimit.allowed) return c.json({ error: 'Too many OTP attempts.', code: 'otp_rate_limited_account' }, 429)
+  if (!userLimit.allowed) return c.json({ error: 'Too many OTP attempts.', code: 'otp_rate_limited_account', retryAfterSeconds: userLimit.retryAfterSeconds }, 429)
 
   const db = getDb(c.env)
   const user = await db.prepare(`

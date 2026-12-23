@@ -88,6 +88,18 @@ function accountMessage(copy: CopyFn, which: 'unavailable' | 'incomplete' | 'gen
   return copy('portalAccountGenericError', 'Something went wrong. Please try again.', 'មានបញ្ហា។ សូមព្យាយាមម្ដងទៀត។')
 }
 
+// The sentence for a refused sign-in, sign-up or renewal. "Too many tries" is worded here with its wait.
+function refusalMessage(copy: CopyFn, error: unknown): string {
+  const code = readPortalErrorCode(error)
+  const seconds = Number((error as { retryAfterSeconds?: unknown } | null)?.retryAfterSeconds)
+  if ((code === 'rate_limited' || code === 'locked') && seconds > 0) {
+    const minutes = Math.ceil(seconds / 60)
+    if (minutes <= 1) return copy('tooManyTriesMinute', 'Too many tries. Try again in 1 minute.', 'សាកច្រើនដងពេក។ រង់ចាំ 1 នាទី។')
+    return copy('tooManyTriesMinutes', 'Too many tries. Try again in {minutes} minutes.', 'សាកច្រើនដងពេក។ រង់ចាំ {minutes} នាទី។').split('{minutes}').join(String(minutes))
+  }
+  return error instanceof Error ? error.message : accountMessage(copy, 'generic')
+}
+
 export function usePortalAccount(bucket: BucketLike, wishlist: WishlistLike, copy: CopyFn) {
   // The latest copy(), read when an error is worded, so the callbacks below stay stable across a language change.
   const copyRef = useRef(copy)
@@ -258,7 +270,7 @@ export function usePortalAccount(bucket: BucketLike, wishlist: WishlistLike, cop
     } catch (err) {
       const code = readPortalErrorCode(err)
       if (absentBefore && !accountRef.current && isDefiniteRefusal(err) && code !== CONSENT_RENEWAL_CODE) clearSignedIn(written)
-      setError(err instanceof Error ? err.message : accountMessage(copyRef.current, 'generic'))
+      setError(refusalMessage(copyRef.current, err))
       setErrorCode(code)
       return false
     } finally {
@@ -284,7 +296,7 @@ export function usePortalAccount(bucket: BucketLike, wishlist: WishlistLike, cop
       await hydrate()
       return true
     } catch (err) {
-      setError(err instanceof Error ? err.message : accountMessage(copyRef.current, 'generic'))
+      setError(refusalMessage(copyRef.current, err))
       setErrorCode(readPortalErrorCode(err))
       return false
     } finally {

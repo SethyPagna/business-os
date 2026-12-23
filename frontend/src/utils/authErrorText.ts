@@ -13,17 +13,22 @@
 
 export type AuthErrorTranslate = (key: string, fallback: string) => string
 
+// Every "too many" refusal says the wait. It carries retryAfterSeconds; one minute or less has its own sentence.
+const TOO_MANY = ['auth_error_too_many_minutes', 'Too many tries. Try again in {minutes} minutes.'] as const
+export const TOO_MANY_ONE_MINUTE = ['auth_error_too_many_minute', 'Too many tries. Try again in 1 minute.'] as const
+
 export const AUTH_ERROR_KEYS = {
   credentials_required: ['auth_error_credentials_required', 'Username and password required'],
   invalid_credentials: ['auth_error_invalid_credentials', 'Wrong username or password'],
-  login_rate_limited_network: ['auth_error_login_rate_limited_network', 'Too many tries. Try later.'],
-  login_rate_limited_account: ['auth_error_login_rate_limited_account', 'Too many tries on this account.'],
+  login_rate_limited_network: TOO_MANY,
+  login_rate_limited_account: TOO_MANY,
+  device_status_rate_limited: TOO_MANY,
   login_locked: ['auth_error_login_locked', 'Locked. Wait {seconds}s.'],
   device_rejected: ['device_rejected', 'Device blocked by admin'],
   otp_unavailable: ['auth_error_otp_unavailable', 'Two-factor unavailable. Ask admin.'],
   otp_code_required: ['enter_6_digit_code', 'Enter the 6-digit code'],
-  otp_rate_limited_network: ['auth_error_otp_rate_limited_network', 'Too many codes. Try later.'],
-  otp_rate_limited_account: ['auth_error_otp_rate_limited_account', 'Too many codes for this account.'],
+  otp_rate_limited_network: TOO_MANY,
+  otp_rate_limited_account: TOO_MANY,
   otp_challenge_expired: ['auth_error_otp_challenge_expired', 'Step expired. Enter password again.'],
   otp_invalid: ['auth_error_otp_invalid', 'Wrong code. Check phone time.'],
   oauth_failed: ['oauth_signin_failed', 'Sign-in with provider failed.'],
@@ -61,9 +66,13 @@ export function localizeAuthError(value: unknown, tr: AuthErrorTranslate, fallba
   if (!entry) return serverText || fallback
   const [key, english] = entry
   const text = tr(key, english)
-  if (!text.includes('{seconds}')) return text
-  // A lockout answer always carries its wait; without one, the server's own
-  // sentence (which states it) beats a sentence with a hole in it.
+  const inMinutes = text.includes('{minutes}')
+  if (!inMinutes && !text.includes('{seconds}')) return text
+  // A limited answer always carries its wait; without one, the server's own
+  // sentence beats a sentence with a hole in it.
   if (retryAfterSeconds === undefined) return serverText || fallback
-  return text.split('{seconds}').join(String(retryAfterSeconds))
+  if (!inMinutes) return text.split('{seconds}').join(String(retryAfterSeconds))
+  const minutes = Math.ceil(retryAfterSeconds / 60)
+  if (minutes <= 1) return tr(...TOO_MANY_ONE_MINUTE)
+  return text.split('{minutes}').join(String(minutes))
 }

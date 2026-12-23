@@ -48,7 +48,8 @@ function loadHook() {
   const usePortalAccount = mod.exports.usePortalAccount as (b: unknown, w: unknown) => Record<string, (...a: unknown[]) => Promise<boolean>> & Json
   const bucket = { items: [], setAll() {} }
   const wishlist = { items: [], setAll() {} }
-  const render = () => { cursor = 0; const out = usePortalAccount(bucket, wishlist); rendered = true; return out }
+  const khmer = (key: string, fallback = '', fallbackKm = fallback) => resolveStorefrontCopy('km', (k: string) => k, key, fallback, fallbackKm)
+  const render = () => { cursor = 0; const out = usePortalAccount(bucket, wishlist, khmer); rendered = true; return out }
   const mount = async () => { const first = render(); for (const effect of mountEffects) await effect(); await new Promise((r) => setTimeout(r, 20)); return first }
   return { render, mount }
 }
@@ -260,6 +261,30 @@ await check('the page mounts the prompt from hook state only, and sign-in sends 
   assert.match(page, /onClose=\{portalAccount\.dismissConsentRenewal\}/)
   const section = fs.readFileSync(path.join(SRC, 'components/catalog/CatalogAccountSection.tsx'), 'utf8').replace(/\r\n/g, '\n')
   assert.match(section, /await signIn\(\{[^}]*\.\.\.signupConsentFields\(consent, consentLocale\)/)
+})
+
+// ---- 4. too many tries: the storefront says the wait, in the shopper's language -
+await check('a limited sign-in, sign-up or renewal says the wait in Khmer', async () => {
+  const cases = [
+    { code: 'rate_limited', retryAfterSeconds: 60, shown: 'សាកច្រើនដងពេក។ រង់ចាំ 1 នាទី។' },
+    { code: 'rate_limited', retryAfterSeconds: 900, shown: 'សាកច្រើនដងពេក។ រង់ចាំ 15 នាទី។' },
+    { code: 'locked', retryAfterSeconds: 1750, shown: 'សាកច្រើនដងពេក។ រង់ចាំ 30 នាទី។' },
+  ]
+  for (const { code, retryAfterSeconds, shown } of cases) {
+    const limited = { status: 429, body: { error: 'Too many attempts.', code, retryAfterSeconds } }
+    await withServer({ '/auth/signin': limited, '/auth/signup': limited, '/account/consent/renew': limited, '/auth/me': ME_428 }, async () => {
+      const hook = loadHook()
+      await hook.mount()
+      for (const act of ['signIn', 'signUp', 'renewConsent']) {
+        assert.equal(await hook.render()[act](TICK), false)
+        const state = hook.render()
+        assert.equal(state.error, shown, `${act} ${code} ${retryAfterSeconds}`)
+        assert.equal(state.errorCode, code)
+      }
+    })
+  }
+  const english = (key: string, fallback = '') => resolveStorefrontCopy('en', (k: string) => k, key, fallback)
+  assert.equal(english('tooManyTriesMinute', 'Too many tries. Try again in 1 minute.'), 'Too many tries. Try again in 1 minute.')
 })
 
 console.log(`\n${passed} passed`)

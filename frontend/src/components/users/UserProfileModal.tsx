@@ -23,6 +23,7 @@ import ShiftHistoryPanel from '../shifts/ShiftHistoryPanel.tsx'
 import { UserAvatarImage } from './UserAvatar.tsx'
 import { createAvatarRemoveFlow, profileAvatarEventDetail, uploadAndAttachAvatar } from './avatarFlow.ts'
 import { currentPasswordRateLimitMessage, wrongCurrentPasswordMessage } from './currentPasswordErrors.ts'
+import { localizeAuthError } from '../../utils/authErrorText.ts'
 import { settingsSaveSucceeded } from '../../utils/settingsSave.ts'
 import { sessionDurationRefusalMessage, SESSION_DURATION_PASSWORD_REQUIRED, type SessionDurationOutcome, type SessionDurationRefusal } from '../../utils/sessionDurationChange.ts'
 import SessionDurationPasswordDialog from './SessionDurationPasswordDialog.tsx'
@@ -989,12 +990,12 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps) {
         currentPassword,
       }), 'Start sign-in provider', PROFILE_OAUTH_START_TIMEOUT_MS)
       if (result?.success === false || !result?.url) {
-        notify(connectPasswordMessage(result) || result?.error || tr('oauth_start_failed', 'Sign-in not started'), 'error')
+        notify(connectPasswordMessage(result) || localizeAuthError(result, tr, tr('oauth_start_failed', 'Sign-in not started')), 'error')
         return
       }
       window.location.assign(result.url)
     } catch (error) {
-      notify(connectPasswordMessage(error) || getErrorMessage(error, tr('oauth_start_failed', 'Sign-in not started')), 'error')
+      notify(connectPasswordMessage(error) || localizeAuthError(error, tr, tr('oauth_start_failed', 'Sign-in not started')), 'error')
     } finally {
       oauthRequestInFlightRef.current = false
       setOauthConnecting('')

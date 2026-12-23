@@ -106,7 +106,7 @@ const shown = {
   locked: evaluate(loginFailureText, 'result', lockedResult),
   rejected: evaluate(loginFailureText, 'result', loginResult(createApiError(403, { error: 'This device was denied access by an administrator. Contact your admin if this is unexpected.', code: 'device_rejected', deviceStatus: 'rejected' }, ''))),
   bare: evaluate(loginFailureText, 'result', { success: false }),
-  loginThrow: evaluate(loginThrowText, loginThrowName, createApiError(429, { error: 'Too many login attempts from this network. Please try again later.', code: 'login_rate_limited_network' }, '')),
+  loginThrow: evaluate(loginThrowText, loginThrowName, createApiError(429, { error: 'Too many login attempts from this network. Please try again later.', code: 'login_rate_limited_network', retryAfterSeconds: 900 }, '')),
   otpWrong: evaluate(otpThrowText, otpThrowName, createApiError(401, { error: 'Invalid OTP code. Enter the current code and make sure your authenticator device uses automatic date and time.', code: 'otp_invalid', failedAttempts: 1 }, '')),
   otpExpired: evaluate(otpThrowText, otpThrowName, createApiError(401, { error: 'Your sign-in step expired. Please enter your password again.', code: 'otp_challenge_expired' }, '')),
   otpLocked: evaluate(otpThrowText, otpThrowName, createApiError(429, { error: 'Too many failed login attempts. Please wait 300 seconds and try again.', code: 'login_locked', locked: true, retryAfterSeconds: 300 }, '')),
@@ -162,5 +162,29 @@ const callbackRefusals = find(login, (n): n is ts.IfStatement => ts.isIfStatemen
 assert.equal(callbackRefusals.length, 1, 'Login.tsx: the failed callback branch')
 const callbackText = evaluate(setErrorArg(callbackRefusals[0].thenStatement), 'callbackResult', { status: 'error', code: 'oauth_failed', error: 'Google sign-in failed. Please try again.' })
 assert.equal(callbackText, km.oauth_signin_failed)
+
+// --- "too many tries" says the wait, in Khmer, on every screen that can get it
+const limited = { error: 'Too many tries. Try again in 1 minute.', code: 'login_rate_limited_network', retryAfterSeconds: 60 }
+assert.equal(localizeAuthError!(limited, trKm, 'x'), km.auth_error_too_many_minute)
+assert.equal(localizeAuthError!({ ...limited, retryAfterSeconds: 873 }, trKm, 'x'), km.auth_error_too_many_minutes.replace('{minutes}', '15'))
+assert.equal(localizeAuthError!({ ...limited, retryAfterSeconds: 30 }, (_k, f) => f, 'x'), 'Too many tries. Try again in 1 minute.')
+assert.equal(helper!.TOO_MANY_ONE_MINUTE[1], en.auth_error_too_many_minute)
+assert.match(km.auth_error_too_many_minute, KHMER)
+
+// Every setError that words a thrown error or a refused answer, per handler.
+for (const [name, refusals] of [['handleResetWithEmail', 2], ['handleStartOauth', 2], ['handleRequestAdminReset', 2], ['checkDeviceNow', 1]] as const) {
+  const calls = find(handler(name), (n): n is ts.CallExpression => ts.isCallExpression(n) && n.expression.getText(login) === 'setError')
+    .map((call) => js(`(${call.arguments[0].getText(login)})`).trim().replace(/;$/, ''))
+    .filter((text) => /\b(result|resetError|oauthError|requestError|checkError)\b/.test(text))
+  assert.equal(calls.length, refusals, `${name}: refusal messages`)
+  for (const expression of calls) {
+    const variable = /\b(result|resetError|oauthError|requestError|checkError)\b/.exec(expression)![1]
+    const value = variable === 'result' ? { success: false, ...limited } : createApiError(429, limited, '')
+    assert.equal(evaluate(expression, variable, value), km.auth_error_too_many_minute, `${name}: ${expression}`)
+  }
+}
+const profile = read('../src/components/users/UserProfileModal.tsx')
+const linkStart = profile.slice(profile.indexOf('const handleStartOauthLink'), profile.indexOf('const handleDisconnectOauthProvider'))
+assert.equal([...linkStart.matchAll(/localizeAuthError\((result|error), tr,/g)].length, 2, 'My Profile: connecting Google says it too')
 
 console.log(`authErrorText: ${Object.keys(shown).length} screen answers in Khmer; ${workerCodes.size} Worker codes mapped`)

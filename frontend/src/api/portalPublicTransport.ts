@@ -149,9 +149,10 @@ async function portalAuthRequest(path: string, method: 'GET' | 'POST' | 'PUT', b
   })
   const json = await readJsonObject(res)
   if (!res.ok) {
-    const error = new Error(String(json.error || `Request failed: ${res.status}`)) as Error & { status?: number; code?: unknown }
+    const error = new Error(String(json.error || `Request failed: ${res.status}`)) as Error & { status?: number; code?: unknown; retryAfterSeconds?: unknown }
     error.status = res.status
     error.code = json.code
+    error.retryAfterSeconds = json.retryAfterSeconds
     throw error
   }
   return json

@@ -727,7 +727,7 @@ export default function Login() {
         else if (answer?.status === 'pending') setError(tr('device_still_waiting', 'Still waiting for an administrator to approve this device.'))
         else { setDeviceTicket(''); setDeviceWaitStopped(true) }
       } catch (checkError) {
-        setError(getErrorMessage(checkError, tr('login_failed_try_again', 'Login failed. Try again.')))
+        setError(localizeAuthError(checkError, tr, tr('login_failed_try_again', 'Login failed. Try again.')))
       } finally {
         setLoading(false)
       }
@@ -870,12 +870,12 @@ export default function Login() {
         redirectTo,
       }), 'Email password reset')
       if (result?.success === false) {
-        setError(result.error || tr('email_reset_failed', 'Reset email not sent'))
+        setError(localizeAuthError(result, tr, tr('email_reset_failed', 'Reset email not sent')))
         return
       }
       setResetInfo(result?.message || tr('email_reset_sent', 'If this account can receive recovery email, reset instructions have been sent.'))
     } catch (resetError) {
-      setError(getErrorMessage(resetError, tr('email_reset_failed', 'Reset email not sent')))
+      setError(localizeAuthError(resetError, tr, tr('email_reset_failed', 'Reset email not sent')))
     } finally {
       passwordResetActionRef.current = false
       setLoading(false)
@@ -948,13 +948,13 @@ export default function Login() {
       }), 'Start OAuth sign-in')
       if (result?.success === false || !result?.url) {
         clearPendingOauthLogin()
-        setError(result?.error || tr('oauth_start_failed', 'Sign-in not started'))
+        setError(localizeAuthError(result, tr, tr('oauth_start_failed', 'Sign-in not started')))
         return
       }
       window.location.assign(result.url)
     } catch (oauthError) {
       clearPendingOauthLogin()
-      setError(getErrorMessage(oauthError, tr('oauth_start_failed', 'Sign-in not started')))
+      setError(localizeAuthError(oauthError, tr, tr('oauth_start_failed', 'Sign-in not started')))
     } finally {
       oauthStartInFlightRef.current = false
       setOauthLoading('')
@@ -1010,12 +1010,12 @@ export default function Login() {
         'Admin password reset request',
       ) as PasswordResetResult | null
       if (result?.success === false) {
-        setError(result.error || tr('reset_admin_request_failed', 'Could not send the request. Try again.'))
+        setError(localizeAuthError(result, tr, tr('reset_admin_request_failed', 'Could not send the request. Try again.')))
         return
       }
       setResetInfo(tr('reset_admin_request_sent', 'If this account exists, an administrator has been asked to reset its password. Ask them to open Users.'))
     } catch (requestError) {
-      setError(getErrorMessage(requestError, tr('reset_admin_request_failed', 'Could not send the request. Try again.')))
+      setError(localizeAuthError(requestError, tr, tr('reset_admin_request_failed', 'Could not send the request. Try again.')))
     } finally {
       passwordResetActionRef.current = false
       setLoading(false)

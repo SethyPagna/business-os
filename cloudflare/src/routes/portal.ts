@@ -2453,7 +2453,7 @@ for (const route of ['/auth/signup', '/auth/signin']) {
   app.use(route, async (c, next) => {
     const limiter = c.env.AUTH_LIMITER
     if (limiter && await edgeRateLimited(limiter, `portal:${getClientNetworkKey(c.req.raw)}`)) {
-      return c.json({ error: 'Too many attempts. Try again in 60 seconds.', code: 'rate_limited' }, 429)
+      return c.json({ error: 'Too many attempts. Try again in 60 seconds.', code: 'rate_limited', retryAfterSeconds: 60 }, 429)
     }
     await next()
   })
@@ -2466,7 +2466,7 @@ app.post('/auth/signup', async (c) => {
   const ipWindow = await checkRateLimit(c.env, 'portal:signup:ip', ipKey, 30, 15 * 60 * 1000)
   if (!ipWindow.allowed) {
     c.header('Retry-After', String(ipWindow.retryAfterSeconds))
-    return c.json({ error: `Too many attempts. Try again in ${ipWindow.retryAfterSeconds} seconds.`, code: 'rate_limited' }, 429)
+    return c.json({ error: `Too many attempts. Try again in ${ipWindow.retryAfterSeconds} seconds.`, code: 'rate_limited', retryAfterSeconds: ipWindow.retryAfterSeconds }, 429)
   }
   // Checked before the body is read or any customer is looked up, so a
   // paused sign-up answers the same for every phone and writes nothing.
@@ -2476,7 +2476,7 @@ app.post('/auth/signup', async (c) => {
   const lock = await getPortalLockoutState(c.env, 'signup', ipKey)
   if (lock.locked) {
     c.header('Retry-After', String(lock.retryAfterSeconds))
-    return c.json({ error: `Too many sign-up attempts. Please wait about ${Math.ceil(lock.retryAfterSeconds / 60)} minutes, or contact us.`, code: 'locked' }, 429)
+    return c.json({ error: `Too many sign-up attempts. Please wait about ${Math.ceil(lock.retryAfterSeconds / 60)} minutes, or contact us.`, code: 'locked', retryAfterSeconds: lock.retryAfterSeconds }, 429)
   }
 
   const body = await c.req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>))
@@ -2508,7 +2508,7 @@ export const PORTAL_SIGNIN_PHONE_WIDE_WINDOW_MS = 30 * 60 * 1000
 
 function portalSigninLocked(c: Context<{ Bindings: Env; Variables: { user: SessionUser } }>, retryAfterSeconds: number) {
   c.header('Retry-After', String(retryAfterSeconds))
-  return c.json({ error: `Too many sign-in attempts. Please wait ${Math.ceil(retryAfterSeconds / 60)} minutes, or contact us.`, code: 'locked' }, 429)
+  return c.json({ error: `Too many sign-in attempts. Please wait ${Math.ceil(retryAfterSeconds / 60)} minutes, or contact us.`, code: 'locked', retryAfterSeconds }, 429)
 }
 
 app.post('/auth/signin', async (c) => {
@@ -2519,7 +2519,7 @@ app.post('/auth/signin', async (c) => {
   const ipWindow = await checkRateLimit(c.env, 'portal:signin:ip', ipKey, 40, 15 * 60 * 1000)
   if (!ipWindow.allowed) {
     c.header('Retry-After', String(ipWindow.retryAfterSeconds))
-    return c.json({ error: `Too many attempts. Try again in ${ipWindow.retryAfterSeconds} seconds.`, code: 'rate_limited' }, 429)
+    return c.json({ error: `Too many attempts. Try again in ${ipWindow.retryAfterSeconds} seconds.`, code: 'rate_limited', retryAfterSeconds: ipWindow.retryAfterSeconds }, 429)
   }
   const canonicalPhone = canonicalizePhone(body.phone)
   const lockKey = canonicalPhone
@@ -2572,7 +2572,7 @@ app.post('/account/consent/renew', async (c) => {
   const rate = await checkRateLimit(c.env, 'portal:consent-renew', key, 12, 15 * 60 * 1000)
   if (!rate.allowed) {
     c.header('Retry-After', String(rate.retryAfterSeconds))
-    return c.json({ error: `Too many requests. Try again in ${rate.retryAfterSeconds} seconds.`, code: 'rate_limited' }, 429)
+    return c.json({ error: `Too many requests. Try again in ${rate.retryAfterSeconds} seconds.`, code: 'rate_limited', retryAfterSeconds: rate.retryAfterSeconds }, 429)
   }
   const state = await getPortalAccountState(c)
   if (state.status === 'unauthenticated') return c.json({ error: 'Not signed in', code: 'portal_unauthenticated' }, 401)

@@ -206,6 +206,8 @@ const PORTAL_TEXT_BY_LANGUAGE: Partial<Record<PortalLanguage, PortalTextMap>> = 
     portalAccountUnavailable: 'គណនីមិនអាចប្រើបានពេលនេះទេ។',
     portalAccountIncomplete: 'ចម្លើយគណនីមិនពេញលេញ។ សូមព្យាយាមម្ដងទៀត។',
     portalAccountGenericError: 'មានបញ្ហា។ សូមព្យាយាមម្ដងទៀត។',
+    tooManyTriesMinute: 'សាកច្រើនដងពេក។ រង់ចាំ 1 នាទី។',
+    tooManyTriesMinutes: 'សាកច្រើនដងពេក។ រង់ចាំ {minutes} នាទី។',
     portalSegmentList: 'បញ្ជី',
     listEmptyLine: 'បញ្ជីរបស់អ្នកនៅទទេ។',
     savedEmptyLine: 'មិនទាន់មានអ្វីរក្សាទុកទេ។',
