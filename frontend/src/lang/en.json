@@ -7657,7 +7657,7 @@
   "ios_install_step_web_app": "Keep Open as Web App on, then tap Add.",
   "install_shop_band": "Install Leang Cosmetics",
   "install_staff_ios": "Add to Home Screen",
-  "install_staff_elsewhere": "Open in Chrome to install",
+  "install_staff_elsewhere": "Use Chrome to install",
   "stock_import_over_tier_cap": "This stock file has more rows than one import can check against a single live-stock snapshot. Split it into smaller files and import them one after another.",
   "import_preflight_partial": "Only the first rows of this file were checked here. The whole file is still checked when the import itself runs.",
   "catalog_integrity_partial": "Only part of the catalogue was scanned. Products past the limit were not checked, so this result is not a clean bill of health for the whole catalogue.",

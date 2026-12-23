@@ -29,7 +29,7 @@ const surfaces: Array<[string, string]> = [
   ['read budget bar', whole('components/server/ReadBudgetBanner.tsx')],
   ['saving blocked note', between(read('components/shared/SavingBlockedNote.tsx'), 'export default function SavingBlockedNote(', '\n}\n')],
   ['pending outcome notice', whole('components/shared/PendingOutcomeNotice.tsx')],
-  ['staff install bar', between(read('components/shared/InstallPromptBand.tsx'), 'if (staffApp) {', '\n  return (\n    <div\n')],
+  ['staff install bar', between(read('components/shared/InstallPromptBand.tsx'), "{staffApp ? <span", ' : (')],
   ['forced password change', whole('components/auth/ForcedPasswordChange.tsx')],
 ]
 const login = whole('components/auth/Login.tsx')

@@ -1,6 +1,5 @@
 import { useRef, useState } from 'react'
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
-import WifiOff from 'lucide-react/dist/esm/icons/wifi-off.js'
 import { useApp } from '../../AppContext'
 
 type ConnectionContext = {
@@ -44,7 +43,6 @@ export default function SavingBlockedNote({ id, text, className = '', textClassN
   if (!text) return null
   return (
     <div className={`ui-notice is-warn ${className}`}>
-      <WifiOff aria-hidden="true" />
       <p id={id} role="status" className={`ui-notice-text text-xs leading-relaxed ${textClassName}`}>{text}</p>
       <CheckConnectionButton />
     </div>
