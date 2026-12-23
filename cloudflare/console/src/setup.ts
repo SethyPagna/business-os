@@ -6,6 +6,7 @@ import { generateTotpSecret, verifyTotpStep } from '../../src/lib/totp'
 import { auditStatement } from './audit'
 import { constantTimeEqual, newRecoveryCode, normalizeRecoveryCode, recoveryCodeHash, sha256Hex } from './crypto'
 import { setupFailed, setupLock } from './limits'
+import { consolePasswordProblem } from './passwordRules'
 import { clientIp, network, refuse, type ConsoleContext, type ConsoleEnv } from './env'
 import { pinDevice, TOTP_WINDOW } from './session'
 
@@ -52,7 +53,9 @@ export async function setupStart(c: ConsoleContext, body: Record<string, unknown
   if (!/^[A-Za-z0-9._-]{3,64}$/.test(username)) return refuse(c, 400, 'username_invalid')
   const problem = newPasswordProblem(password)
   if (problem) return refuse(c, 400, problem)
-  if (password.toLowerCase() === username.toLowerCase() || password === text(body.setupCode, 200).trim()) return refuse(c, 400, 'password_known_leaked')
+  const weak = consolePasswordProblem(password, username)
+  if (weak) return refuse(c, 400, weak)
+  if (password === text(body.setupCode, 200).trim()) return refuse(c, 400, 'password_known_leaked')
   if (await passwordKnownLeaked(password, c.env)) return refuse(c, 400, 'password_known_leaked')
 
   // Nothing is stored until the authenticator is proven: the browser carries this sealed copy.

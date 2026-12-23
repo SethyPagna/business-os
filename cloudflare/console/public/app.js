@@ -3,7 +3,7 @@ const TEXT = {
   en: {
     signin_title: 'Sign in', username: 'User name', password: 'Password', code: 'Six-digit code', recovery: 'Recovery code',
     use_recovery: 'Use a recovery code', use_code: 'Use the six-digit code', setup_title: 'Make your account',
-    setup_code: 'Setup code from Cloudflare', new_password: 'Password (10 characters or more)', next: 'Next',
+    setup_code: 'Setup code from Cloudflare', new_password: 'Password (14 characters or more)', next: 'Next',
     add_key: 'Add this key to your authenticator app.', open_app: 'Open the authenticator app', finish: 'Finish',
     save_codes: 'Save these recovery codes now. They are shown only once. Each works one time.',
     next_code: 'To sign in, wait for the next code in your app.', signed_in_as: 'Signed in as', signout: 'Sign out',
@@ -17,7 +17,7 @@ const TEXT = {
   km: {
     signin_title: 'ចូលគណនី', username: 'ឈ្មោះអ្នកប្រើ', password: 'ពាក្យសម្ងាត់', code: 'លេខកូដ ៦ ខ្ទង់', recovery: 'កូដសង្គ្រោះ',
     use_recovery: 'ប្រើកូដសង្គ្រោះ', use_code: 'ប្រើលេខកូដ ៦ ខ្ទង់', setup_title: 'បង្កើតគណនីរបស់អ្នក',
-    setup_code: 'កូដរៀបចំពី Cloudflare', new_password: 'ពាក្យសម្ងាត់ (១០ តួ ឬច្រើនជាងនេះ)', next: 'បន្ទាប់',
+    setup_code: 'កូដរៀបចំពី Cloudflare', new_password: 'ពាក្យសម្ងាត់ (១៤ តួ ឬច្រើនជាងនេះ)', next: 'បន្ទាប់',
     add_key: 'បញ្ចូលសោនេះទៅក្នុងកម្មវិធីផ្ទៀងផ្ទាត់របស់អ្នក។', open_app: 'បើកកម្មវិធីផ្ទៀងផ្ទាត់', finish: 'បញ្ចប់',
     save_codes: 'រក្សាទុកកូដសង្គ្រោះទាំងនេះឥឡូវនេះ។ វាបង្ហាញតែម្ដងគត់។ កូដនីមួយៗប្រើបានម្ដង។',
     next_code: 'ដើម្បីចូលគណនី សូមរង់ចាំលេខកូដបន្ទាប់ក្នុងកម្មវិធី។', signed_in_as: 'បានចូលជា', signout: 'ចាកចេញ',

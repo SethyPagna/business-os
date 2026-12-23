@@ -124,6 +124,22 @@ async function weakPassword(options) {
 check('weak passwords are refused', weakPassword)
 mutant('the password policy is skipped', { file: SETUP, find: 'if (problem) return', replace: 'if (false) return' }, weakPassword)
 
+async function guessablePasswords(options) {
+  const t = createConsole(options)
+  const b = t.browser()
+  const start = (password, username = 'owner') => b.post('/api/setup/start', { setupCode: t.env.SETUP_CODE, username, password })
+  for (const password of ['password123', '1234567890', 'Zx9!mQ2#vB7k4', '12345678901234', 'password123456', 'Password!2026!!', 'qwertyuiop-qwerty-1', 'aaaaaaaaaaaaaaaaaaaa', 'adminadmin-123456', 'the-Owner-shop-4471', 'Sokha-shop-4471-x']) {
+    const res = await start(password, password.startsWith('Sokha') ? 'sokha' : 'owner')
+    assert.equal(res.status, 400, password)
+    assert.match(res.body.code, /^password_(too_short|known_leaked)$/, password)
+  }
+  for (const password of ['river-lamp-ticket-92', 'ទឹកទន្លេ-ភ្លើង-៩២-ឆ្មា']) {
+    assert.equal((await start(password)).status, 200, password)
+  }
+}
+check('a console password is 14 characters or more, not a common one, without the user name', guessablePasswords)
+mutant('the console rules are skipped', { file: SETUP, find: 'if (weak) return', replace: 'if (false) return' }, guessablePasswords)
+
 async function needsMachineSecrets(options) {
   for (const env of [{ PASSWORD_PEPPER: undefined }, { APP_ENCRYPTION_KEY: undefined }]) {
     const t = createConsole({ ...options, env })
