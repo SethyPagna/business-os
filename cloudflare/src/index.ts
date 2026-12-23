@@ -549,9 +549,9 @@ app.use('/api/*', async (c, next) => {
 app.use('/api/*', async (c, next) => {
   if (isMaintenanceGatedRequest(c.req.method, c.req.path, 'branch-cutover')) {
     const maintenance = await getMaintenance(c.env)
-    const operatorStep = (maintenance?.mode === 'branch-cutover' && isBranchCutoverOperatorPath(c.req.path))
-      || (maintenance?.mode === 'database-move' && isDatabaseCopyOperatorPath(c.req.path))
-    if (maintenance && !operatorStep && isMaintenanceGatedRequest(c.req.method, c.req.path, maintenance.mode)) {
+    const operatorStep = maintenance?.mode === 'branch-cutover' && isBranchCutoverOperatorPath(c.req.path)
+    const copyStep = maintenance?.mode === 'database-move' && isDatabaseCopyOperatorPath(c.req.path)
+    if (maintenance && !operatorStep && isMaintenanceGatedRequest(c.req.method, c.req.path, maintenance.mode) && !copyStep) {
       // X-BOS-Epoch rides on this answer too (readSwitchHeader reads the memo): make sure the memo has the epoch, one shared statement per period.
       await readDataEpoch(c.env)
       return c.json({
