@@ -144,6 +144,32 @@ async function noAccountOracle(options) {
 check('an unknown name gets the same answer and the same work', noAccountOracle)
 mutant('an unknown name answers early', { file: SIGNIN, find: '  // Every check runs whether', replace: "  if (!owner || owner.username.toLowerCase() !== username) return refuse(c, 401, 'signin_failed')\n  // Every check runs whether" }, noAccountOracle)
 
+// A new setup lands between a sign-in's checks and its batch: the old sign-in must get nothing.
+async function resetDuringSignIn(options) {
+  const t = await ready(options)
+  const thief = t.browser('198.51.100.66')
+  for (const useRecovery of [false, true]) {
+    const stolen = { username: t.owner.username, password: t.owner.password }
+    t.freshStep()
+    const fields = useRecovery ? { ...stolen, recoveryCode: t.owner.recovery[0] } : { ...stolen, code: t.totp(1) }
+    t.log.hold = {
+      on: /INSERT INTO sessions/,
+      fn: async () => {
+        t.env.SETUP_CODE = `${useRecovery ? 'second' : 'first'}-new-setup-code-0123456789abcdef`
+        t.owner.password = `replacement-password-${useRecovery ? 2 : 1}`
+        await t.setup(t.browser('192.0.2.1'))
+        t.db.exec('UPDATE owner_account SET last_totp_step = 0')
+      },
+    }
+    const res = await thief.post('/api/signin', fields)
+    assert.equal(t.log.hold, null, 'the sign-in reached its batch')
+    assert.equal(res.status, 401, res.text)
+    assert.equal(t.rows('SELECT * FROM sessions').length, 0)
+  }
+}
+check('a sign-in that started before a reset gets no session', resetDuringSignIn)
+mutant('the batch does not check it is still the same account', { file: SIGNIN, find: 'password_hash = @seen', replace: '@seen IS @seen' }, resetDuringSignIn)
+
 async function rotates(options) {
   const t = await ready(options)
   const b = t.browser()

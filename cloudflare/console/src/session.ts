@@ -84,8 +84,9 @@ export async function requireRecentCode(c: ConsoleContext): Promise<Response | n
   const admission = await admit(c.env, attemptFor('code', 'owner', from))
   if (!admission.ok) return refuse(c, 429, 'too_many_attempts', { retryAfterSeconds: admission.retryAfterSeconds })
   const step = await verifyTotpStep(await decryptSecret(owner.totp_secret, c.env.APP_ENCRYPTION_KEY), code, TOTP_WINDOW)
-  // The compare-and-set spends the code: of two requests carrying it, one changes no row.
-  const spent = step === null ? 0 : (await db.prepare('UPDATE owner_account SET last_totp_step = @step WHERE id = 1 AND last_totp_step < @step').run({ step })).changes
+  // The compare-and-set spends the code: of two requests carrying it, one changes no row. It also
+  // changes none if a setup has replaced the key since it was read.
+  const spent = step === null ? 0 : (await db.prepare('UPDATE owner_account SET last_totp_step = @step WHERE id = 1 AND last_totp_step < @step AND totp_secret = @seen').run({ step, seen: owner.totp_secret })).changes
   if (!spent) {
     await admission.fail(from.network)
     return refuse(c, 403, 'code_wrong')

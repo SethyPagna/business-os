@@ -138,4 +138,28 @@ check('requireRecentCode asks a fresh code, once, with limited guesses', freshCo
 mutant('a code is not spent', { file: SESSION, find: 'AND last_totp_step < @step', replace: '' }, freshCode)
 mutant('code guesses are not counted', { file: SESSION, find: 'await admission.fail(from.network)', replace: '' }, freshCode)
 
+async function resetDuringFreshCode(options) {
+  const { t, b, header } = await signedIn(options)
+  const { requireSession, requireRecentCode } = t.load(SESSION)
+  const later = new Hono()
+  later.post('/publish', requireSession, async (c) => (await requireRecentCode(c)) || c.json({ ok: true }))
+  const thief = t.browser('203.0.113.10', later)
+  for (const [k, v] of b.jar) thief.jar.set(k, v)
+  t.freshStep()
+  const code = t.totp(1)
+  t.log.hold = {
+    on: /SET last_totp_step = \?/,
+    fn: async () => {
+      t.env.SETUP_CODE = 'a-new-setup-code-0123456789abcdef'
+      await t.setup(t.browser('192.0.2.1'))
+      t.db.exec('UPDATE owner_account SET last_totp_step = 0')
+    },
+  }
+  const res = await thief.post('/publish', {}, { headers: { ...header.headers, 'X-Console-Code': code } })
+  assert.equal(t.log.hold, null, 'the request reached its write')
+  assert.notEqual(res.status, 200, res.text)
+}
+check('a fresh code checked before a reset is refused after it', resetDuringFreshCode)
+mutant('the spend does not check it is still the same key', { file: SESSION, find: 'AND totp_secret = @seen', replace: 'AND @seen IS @seen' }, resetDuringFreshCode)
+
 run()

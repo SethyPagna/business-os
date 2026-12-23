@@ -24,16 +24,24 @@ function fakeD1(db, log) {
     const info = statement.run(...values)
     return { success: true, results: [], meta: { changes: Number(info.changes), last_row_id: Number(info.lastInsertRowid) } }
   }
+  // log.hold = { on: /sql/, fn }: runs fn once, just before the first matching write or query.
+  const hold = async (sql) => {
+    if (!log.hold || !log.hold.on.test(sql)) return
+    const { fn } = log.hold
+    log.hold = null
+    await fn()
+  }
   const prepare = (sql) => ({
     bind: (...values) => ({
       sql, values,
-      all: async () => run(sql, values),
-      run: async () => run(sql, values),
+      all: async () => { await hold(sql); return run(sql, values) },
+      run: async () => { await hold(sql); return run(sql, values) },
     }),
   })
   return {
     prepare,
     batch: async (statements) => {
+      await hold(statements.map((s) => s.sql).join('\n'))
       db.exec('BEGIN IMMEDIATE')
       try {
         const results = statements.map((s) => run(s.sql, s.values))

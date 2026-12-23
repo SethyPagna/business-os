@@ -60,10 +60,15 @@ export async function signIn(c: ConsoleContext, body: Record<string, unknown>) {
   const token = newSessionToken()
   const now = Date.now()
   const old = readSessionToken(c)
-  // True only while the code is still unspent, so a second use racing this one changes nothing.
-  const unspent = useRecovery
+  // True only while the code is still unspent, so a second use racing this one changes nothing,
+  // and while the account is the one checked above: a setup finishing in between gets a new hash.
+  const proof = useRecovery
     ? { sql: 'EXISTS (SELECT 1 FROM recovery_codes WHERE code_hash = @proof AND used_at IS NULL)', params: { proof: recoveryHash } }
     : { sql: 'EXISTS (SELECT 1 FROM owner_account WHERE id = 1 AND last_totp_step < @proof)', params: { proof: step } }
+  const unspent = {
+    sql: `${proof.sql} AND EXISTS (SELECT 1 FROM owner_account WHERE id = 1 AND password_hash = @seen)`,
+    params: { ...proof.params, seen: owner.password_hash },
+  }
   const results = await db.batchOnce([
     {
       sql: `INSERT INTO sessions (token_hash, created_at, last_used_at) SELECT @hash, @now, @now WHERE ${unspent.sql}`,
@@ -73,7 +78,7 @@ export async function signIn(c: ConsoleContext, body: Record<string, unknown>) {
     ...(useRecovery ? [auditStatement('recovery_used', from.network, null, unspent)] : []),
     useRecovery
       ? { sql: 'UPDATE recovery_codes SET used_at = @at WHERE code_hash = @proof AND used_at IS NULL', params: { at: new Date(now).toISOString(), proof: recoveryHash } }
-      : { sql: 'UPDATE owner_account SET last_totp_step = @proof WHERE id = 1 AND last_totp_step < @proof', params: { proof: step } },
+      : { sql: 'UPDATE owner_account SET last_totp_step = @proof WHERE id = 1 AND last_totp_step < @proof AND password_hash = @seen', params: { proof: step, seen: owner.password_hash } },
     { sql: 'DELETE FROM sessions WHERE token_hash = @old OR created_at < @dead', params: { old: old ? await sha256Hex(old) : '', dead: now - SESSION_MAX_MS } },
     { sql: 'DELETE FROM rate_counters WHERE window_start < @dead', params: { dead: now - 24 * 60 * 60 * 1000 } },
     { sql: "DELETE FROM login_lockouts WHERE updated_at < datetime('now', '-1 day')" },
