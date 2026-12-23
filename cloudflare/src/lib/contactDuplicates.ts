@@ -208,6 +208,27 @@ export function contactNameKeys(value: unknown): { nameKey: string; nameKeyNfd: 
   return { nameKey, nameKeyNfd: nameKey.normalize('NFD') }
 }
 
+// R1-11: finds the contact this same person just created with these same values, so a repeated Save (lost answer, second tap, two requests at once)
+// is answered with it instead of adding another. Only for a create with no phone, which has nothing else to guard it. It never judges two people by
+// name: another staff member, a later moment or any different field creates a second contact. Contacts have no branch, so none is compared.
+export function contactRepeatCreateQuery(
+  table: ContactDuplicateTable,
+  entity: string,
+  actorId: number,
+  row: Record<string, unknown>,
+  seconds: number,
+): ContactDuplicateGuardStatement {
+  const { nameKey, nameKeyNfd } = contactNameKeys(row.name)
+  const fields = Object.keys(row).filter((column) => column !== 'name')
+  return {
+    sql: `SELECT c.id FROM audit_logs AS a CROSS JOIN ${table} AS c ON c.id = CAST(a.entity_id AS INTEGER)
+      WHERE a.user_id = @repeatActor AND a.created_at > datetime('now', '-${seconds} seconds') AND a.action = 'create' AND a.entity = @repeatEntity
+        AND ${contactNameSql('c.name')} IN (@repeatName, @repeatNameNfd)${fields.map((column) => ` AND c.${column} IS @${column}`).join('')}
+      ORDER BY a.id DESC LIMIT 1`,
+    params: { ...Object.fromEntries(fields.map((column) => [column, row[column]])), repeatActor: actorId, repeatEntity: entity, repeatName: nameKey, repeatNameNfd: nameKeyNfd },
+  }
+}
+
 // Phone identity uses the account system's canonical key. Besides ignoring
 // display separators, this folds Cambodia's 855 country code to the local
 // 0-leading form, so +855 12 345 678 and 012 345 678 cannot become two

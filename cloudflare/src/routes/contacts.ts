@@ -28,6 +28,7 @@ import {
   contactDuplicateWriteGuardStatement,
   contactNameKeys,
   contactNameSql,
+  contactRepeatCreateQuery,
   buildContactDuplicateReview,
   parseContactDuplicateCreateSeparateDecision,
   contactDuplicateDecisionMatches,
@@ -1713,11 +1714,13 @@ function registerContactRoutes(config: ContactConfig) {
         duplicate_candidate_fingerprint: duplicateDecision.decision.fingerprint,
       } : {}),
     }
-    // A till or sale add is recorded in the same batch as the customer row, so it
+    // With no phone there is nothing to stop a repeated Save from adding a second copy (see contactRepeatCreateQuery). An undo restore replays on purpose.
+    const repeatActor = !duplicateDecision.phones.length && !duplicateDecision.decision && body.isUndoRestore !== true ? Number(user?.id) || 0 : 0
+    // A till or sale add, and an add the repeat check reads back, is recorded in the same batch as the row, so it
     // cannot exist without its audit row; every other add keeps the best-effort
     // audit written after the commit.
-    const createAuditInBatch = salesSource.source
-      ? buildAuditStatement(user?.id ?? null, actorSnapshot(user), 'create', config.entity, null, createAuditDetails, undefined, { entityIdFromLastInsert: true })
+    const createAuditInBatch = salesSource.source || repeatActor
+      ? buildAuditStatement(user?.id ?? null, actorSnapshot(user), 'create', config.entity, null, createAuditDetails, undefined, { entityIdFromLastInsert: true, onlyAfterChange: repeatActor > 0 })
       : null
 
     // Customers only. A number staff typed in wins (after a reuse check);
@@ -1763,14 +1766,26 @@ function registerContactRoutes(config: ContactConfig) {
 
     const runContactInsert = async () => {
       const columns = Object.keys(payload)
+      const values = columns.map((col) => `@${col}`).join(', ')
+      // A minted membership number differs on every attempt, so it is no part of what makes two saves the same.
+      const sameAs = mintMembership ? Object.fromEntries(Object.entries(payload).filter(([column]) => column !== 'membership_number')) : payload
+      // The check and the insert are one statement, so two requests at once cannot both write.
+      const repeat = repeatActor ? contactRepeatCreateQuery(config.table, config.entity, repeatActor, sameAs, 10) : null
       const insert = {
         sql: `INSERT INTO ${config.table} (${columns.join(', ')}, updated_at)
-          VALUES (${columns.map((col) => `@${col}`).join(', ')}, CURRENT_TIMESTAMP)`,
-        params: payload,
+          ${repeat ? `SELECT ${values}, CURRENT_TIMESTAMP WHERE NOT EXISTS (${repeat.sql})` : `VALUES (${values}, CURRENT_TIMESTAMP)`}`,
+        params: repeat ? { ...payload, ...repeat.params } : payload,
       }
       if (!duplicateGuard && !createAuditInBatch) return db.prepare(insert.sql).run(insert.params)
       const results = await db.batch([...(duplicateGuard ? [duplicateGuard] : []), insert, ...(createAuditInBatch ? [createAuditInBatch] : [])])
       const meta = results[duplicateGuard ? 1 : 0]?.meta
+      if (repeat && !Number(meta?.changes ?? 0)) {
+        // Wider than the insert's window, so the row it just saw cannot age out between the two reads.
+        const lookup = contactRepeatCreateQuery(config.table, config.entity, repeatActor, sameAs, 60)
+        const first = await db.prepare(lookup.sql).get<{ id: number }>(lookup.params)
+        if (first) return { changes: 0, lastInsertRowid: Number(first.id) }
+        throw new Error('contact repeat create: the first record could not be read back')
+      }
       return { changes: Number(meta?.changes ?? 0), lastInsertRowid: Number(meta?.last_row_id ?? 0) }
     }
     let result: { changes: number; lastInsertRowid: number }
