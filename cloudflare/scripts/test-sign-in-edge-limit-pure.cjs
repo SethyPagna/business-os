@@ -10,6 +10,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const { createAuthHarness } = require('./harness/load_auth_route.cjs')
+const { createPortalHarness } = require('./harness/load_portal_auth_route.cjs')
 
 const ROUTES = [
   ['/login', { username: 'cashier', password: 'right-password' }],
@@ -69,6 +70,48 @@ async function main() {
     for (let i = 0; i <= LIMIT; i++) await h.request('/oauth/start', 'POST', { mode: 'login' }, { ip: '198.51.100.1' })
     const other = await h.request('/login', 'POST', { username: 'cashier', password: 'right-password' }, { ip: '198.51.100.2' })
     assert.equal(other.status, 200, JSON.stringify(other.body))
+  })
+
+  const PORTAL_ROUTES = [
+    ['/auth/signup', { name: 'Visitor', phone: '012 888 222', password: 'visitor-pass', consent: true }],
+    ['/auth/signin', { identifier: 'Visitor', phone: '012 888 222', password: 'visitor-pass', consent: true }],
+  ]
+  const shopWifi = { ip: '198.51.100.9' }
+
+  for (const [route, body] of PORTAL_ROUTES) {
+    await check(`storefront ${route}: the 31st call in a minute is 429 with no database work`, async () => {
+      const h = createPortalHarness({ env: { AUTH_LIMITER: countingLimiter() } })
+      // A new phone each time, so the 10-failure lockout behind the edge count never trips.
+      for (let i = 0; i < LIMIT; i++) {
+        const res = await h.request(route, 'POST', { ...body, phone: `012 700 ${100 + i}` })
+        assert.notEqual(res.status, 429, `call ${i + 1}: ${JSON.stringify(res.body)}`)
+      }
+      const statements = []
+      const prepare = h.raw.prepare
+      h.raw.prepare = (sql) => { statements.push(sql); return prepare.call(h.raw, sql) }
+      const res = await h.request(route, 'POST', body)
+      assert.equal(res.status, 429, JSON.stringify(res.body))
+      assert.equal(res.body.code, 'rate_limited')
+      assert.equal(statements.length, 0)
+    })
+  }
+
+  await check('customers on the shop network do not use up the staff count', async () => {
+    const limiter = countingLimiter()
+    const shop = createPortalHarness({ env: { AUTH_LIMITER: limiter } })
+    for (let i = 0; i <= LIMIT; i++) await shop.request('/auth/signin', 'POST', PORTAL_ROUTES[1][1], shopWifi)
+    const { h } = harness(limiter)
+    const staff = await h.request('/login', 'POST', { username: 'cashier', password: 'right-password' }, shopWifi)
+    assert.equal(staff.status, 200, JSON.stringify(staff.body))
+  })
+
+  await check('staff tries on the shop network do not use up the customer count', async () => {
+    const limiter = countingLimiter()
+    const { h } = harness(limiter)
+    for (let i = 0; i <= LIMIT; i++) await h.request('/oauth/start', 'POST', { mode: 'login' }, shopWifi)
+    const shop = createPortalHarness({ env: { AUTH_LIMITER: limiter } })
+    const customer = await shop.request('/auth/signin', 'POST', PORTAL_ROUTES[1][1], shopWifi)
+    assert.notEqual(customer.status, 429, JSON.stringify(customer.body))
   })
 
   await check('without the binding, and when the binding fails, sign-in works', async () => {

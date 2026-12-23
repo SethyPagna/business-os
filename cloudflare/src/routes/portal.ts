@@ -2447,11 +2447,12 @@ app.use('/auth/*', requireJsonSameOriginCredentialPost)
 app.use('/account/*', requireJsonSameOriginCredentialPost)
 app.use('/submissions', requireJsonSameOriginCredentialPost)
 
-// Counted at the edge before any D1 work, so a flood of sign-ups or sign-ins cannot spend the day's reads.
+// Counted at the edge before any D1 work, so a flood of sign-ups or sign-ins cannot spend the day's reads. The prefix
+// keeps customers on the shop Wi-Fi from using up the staff's count, and the reverse.
 for (const route of ['/auth/signup', '/auth/signin']) {
   app.use(route, async (c, next) => {
     const limiter = c.env.AUTH_LIMITER
-    if (limiter && await edgeRateLimited(limiter, getClientNetworkKey(c.req.raw))) {
+    if (limiter && await edgeRateLimited(limiter, `portal:${getClientNetworkKey(c.req.raw)}`)) {
       return c.json({ error: 'Too many attempts. Try again in 60 seconds.', code: 'rate_limited' }, 429)
     }
     await next()
