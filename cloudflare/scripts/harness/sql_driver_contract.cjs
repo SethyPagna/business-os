@@ -26,12 +26,19 @@ const insertItem = (code, qty = 1) => ({ sql: 'INSERT INTO c_items(code, qty) VA
 const itemCodes = async (backend) => (await backend.raw('SELECT code FROM c_items ORDER BY code')).map((row) => row.code)
 const bytesOf = (value) => (value instanceof Uint8Array ? [...value] : Array.isArray(value) ? value : null)
 
-async function runContract(backend, { log = console.log } = {}) {
+// With `onFailure` a failed check is reported there and the next one still runs; without it the first failure throws.
+async function runContract(backend, { log = console.log, onFailure } = {}) {
   const { isSqlError } = loadSqlDriver()
   const { driver, facts } = backend
   let passed = 0
   const check = async (name, fn) => {
-    await fn()
+    try {
+      await fn()
+    } catch (error) {
+      if (!onFailure) throw error
+      onFailure(name, error)
+      return
+    }
     passed++
     log(`PASS ${backend.name}: ${name}`)
   }

@@ -1,6 +1,5 @@
 // The SqlDriver contract suite on a real Turso database, over Hrana v3 and v2 (design 2026-12-24, slice 3).
-// Stand-in by default; see scripts/harness/sql_parity_run.cjs. The suite stops at its first failing check, so a failure
-// names the last check that passed and the checks after it have no answer on that protocol.
+// Stand-in by default; see scripts/harness/sql_parity_run.cjs. Every check runs; each failed one is its own finding.
 // Run: node scripts/test-sql-parity-contract.cjs
 const { runSuite, safe } = require('./harness/sql_parity_run.cjs')
 const { libsqlRealBackend } = require('./harness/sql_libsql_backend.cjs')
@@ -26,14 +25,17 @@ runSuite('sql-parity-contract', async ({ target, report, prefix }) => {
     await report.item(`contract-${protocol}`, async () => {
       const backend = libsqlRealBackend({ target, prefix: `${prefix}${protocol}_`, protocol })
       const passed = []
-      try {
-        await runContract(backend, { log: (line) => passed.push(line.replace(/^PASS [^:]*: /, '')) })
-      } catch (error) {
-        report.difference(`contract-${protocol}`, { note: safe(`stopped after ${passed.length} checks; last passed: "${passed.at(-1) || 'none'}"; then: ${error.message}`).slice(0, 700), passed })
-        return
-      }
-      if (passed.length < MINIMUM_CHECKS) throw new Error(`only ${passed.length} contract checks ran`)
-      report.same(`contract-${protocol}`, { note: `${passed.length} contract checks passed`, passed })
+      let failed = 0
+      await runContract(backend, {
+        log: (line) => passed.push(line.replace(/^PASS [^:]*: /, '')),
+        onFailure: (name, error) => {
+          failed += 1
+          report.difference(`contract-${protocol}: ${name}`, { note: safe(error.message).slice(0, 700) })
+        },
+      })
+      const ran = passed.length + failed
+      if (ran < MINIMUM_CHECKS) throw new Error(`only ${ran} contract checks ran`)
+      report.measured(`contract-${protocol}`, `${ran} contract checks ran: ${passed.length} passed, ${failed} failed`, { passed })
     })
   }
 })
