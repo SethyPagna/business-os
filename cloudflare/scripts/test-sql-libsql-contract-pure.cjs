@@ -292,7 +292,7 @@ async function unprovenFailureCheck() {
     for (const error of await outcomes(fault, write)) assert.equal(error.code, 'outcome_unknown', `F2 ${JSON.stringify(fault)} gave ${error.code}`)
     for (const error of await outcomes(fault, 'SELECT 1 AS n')) assert.ok(error.code !== 'outcome_unknown', `a read is never outcome_unknown: ${JSON.stringify(fault)}`)
   }
-  for (const [fault, code] of [[{ echo: 'x', code: 'BLOCKED' }, 'quota_blocked'], [{ status: 403, body: 'blocked' }, 'quota_blocked'], [{ echo: 'SQLite error: database is locked', code: 'SQLITE_BUSY' }, 'busy'], [{ status: 429 }, 'busy'], [{ status: 401 }, 'unknown']]) {
+  for (const [fault, code] of [[{ echo: 'x', code: 'BLOCKED' }, 'quota_blocked'], [{ status: 403, body: 'blocked' }, 'quota_blocked'], [{ echo: 'SQLite error: database is locked', code: 'SQLITE_BUSY' }, 'outcome_unknown'], [{ echo: 'SQLite error: near "x": syntax error', code: 'SQLITE_ERROR' }, 'syntax_schema'], [{ status: 429 }, 'busy'], [{ status: 401 }, 'unknown']]) {
     for (const error of await outcomes(fault, write)) assert.equal(error.code, code, `a definite answer stays definite: ${JSON.stringify(fault)}`)
   }
   const stepFails = createLibsqlDriver({ url: DB_URL, authToken: TOKEN, fetch: crafted((steps) => batchAnswer([okStmt, null].slice(0, steps), [null, { message: 'upstream gave up', code: null }])) })
@@ -300,6 +300,57 @@ async function unprovenFailureCheck() {
   assert.equal(step.code, 'outcome_unknown', 'an unnamed failure of a single write proves nothing')
   assert.equal(Number(server.db.prepare('SELECT count(*) AS n FROM c_plain').get().n), 0)
   server.close()
+}
+
+/**
+ * P2-3: the server applies a single write, then answers that its commit failed (it was waiting for storage, or storage failed).
+ * Nothing proves the write did not land, so it is unknown and sent once.
+ */
+const commitFailsAfterLanding = (server, failure) => {
+  let sends = 0
+  const fetch = async (url, init) => {
+    sends += 1
+    const response = await server.fetch(url, init)
+    const answer = await response.json()
+    const steps = JSON.parse(init.body).requests[0].batch.steps
+    const { step_results: results, step_errors: errors } = answer.results[0].response.result
+    if (/^BEGIN/.test(steps[1].stmt.sql)) {
+      results[steps.length - 2] = null
+      errors[steps.length - 2] = failure
+      results[steps.length - 1] = null
+      errors[steps.length - 1] = { message: 'SQLite error: cannot rollback - no transaction is active', code: 'SQLITE_ERROR' }
+    } else {
+      results[1] = null
+      errors[1] = failure
+    }
+    return Response.json(answer)
+  }
+  return { fetch, sends: () => sends }
+}
+
+async function singleWriteCheck() {
+  const { createD1Facade } = loadFacade()
+  const wrong = []
+  for (const code of ['SQLITE_BUSY', 'SQLITE_IOERR_WRITE', 'SQLITE_FULL', 'SQLITE_INTERNAL']) {
+    const server = createFakeHranaServer({ token: TOKEN })
+    server.db.exec(plainSchema[0])
+    const landed = commitFailsAfterLanding(server, { message: `SQLite error: ${code}`, code })
+    const facade = createD1Facade(createLibsqlDriver({ url: DB_URL, authToken: TOKEN, fetch: landed.fetch }))
+    const error = await facade.prepare('INSERT INTO c_plain(v) VALUES (?)').bind(code).run().then(() => null, (failure) => failure)
+    const rows = Number(server.db.prepare('SELECT count(*) AS n FROM c_plain').get().n)
+    if (error?.code !== 'outcome_unknown' || landed.sends() !== 1 || rows !== 1) wrong.push(`${code}: ${error?.code}, sent ${landed.sends()}, rows ${rows}`)
+    server.close()
+  }
+  assert.deepEqual(wrong, [], 'P2-3: a single write that may have landed is unknown and not sent again')
+
+  const locked = createFakeHranaServer({ token: TOKEN })
+  locked.db.exec(plainSchema[0])
+  const release = locked.holdWriteLock()
+  setTimeout(release, 120)
+  const facade = createD1Facade(createLibsqlDriver({ url: DB_URL, authToken: TOKEN, fetch: locked.fetch }))
+  await facade.prepare('INSERT INTO c_plain(v) VALUES (?)').bind('waited').run()
+  assert.deepEqual(locked.db.prepare('SELECT v FROM c_plain').all().map((row) => row.v), ['waited'], 'a write the lock refused before it began still waits its turn')
+  locked.close()
 }
 
 /** F17: the request body carries shop data, so it is never followed to a host that was not checked; the answer proves nothing. */
@@ -317,6 +368,8 @@ async function main() {
   console.log('PASS a redirect is not followed and leaves a write unknown')
   await failedCommitCheck()
   console.log('PASS a failed COMMIT is definite only when the ROLLBACK after it succeeded, and is not sent again otherwise')
+  await singleWriteCheck()
+  console.log('PASS a single write follows the batch rule: unknown unless nothing can have been written; a refused lock still waits')
   await unprovenFailureCheck()
   console.log('PASS an error that does not prove nothing happened is outcome_unknown for a write')
 

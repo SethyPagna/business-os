@@ -45,6 +45,12 @@ const SYNTAX_SCHEMA = /no such (?:table|column|function)|syntax error|ambiguous 
 const TYPE = /datatype mismatch/i
 const ENGINE_PREFIX = /^\s*SQLite (?:error|failure):\s*/i
 
+// The statement itself was refused. Busy, locked, I/O, full and internal failures are not here: the server can give them while its own
+// commit is still waiting, and the write can land.
+const REJECTED_CODE = /^SQLITE_(?:ERROR|CONSTRAINT|MISMATCH|TOOBIG|RANGE|AUTH)(?:_[A-Z]+)?$/
+// A write sent alone commits by itself and nothing can prove it did not; inside a transaction the ROLLBACK can. PRAGMAs stay outside one.
+const commitsAlone = (sql: string): boolean => isWriteSql(sql) && !/^\s*pragma\b/i.test(sql)
+
 function raisedText(message: string): string {
   return message.replace(ENGINE_PREFIX, '').replace(/^[`'"]+|[`'"]+$/g, '').trim()
 }
@@ -130,10 +136,10 @@ function connect(config: LibsqlConfig, foreignKeys: boolean): SqlDriver {
     return sameFailure(new SqlError({ code: 'unknown', retryable: false, raw: `libsql: the request was refused (HTTP ${status})` }))
   }
 
-  // Only an SQLite result or a quota block says a failed write did not run.
+  // Only a rejected statement or a quota block says a failed write did not run.
   const answered = (error: HranaError, write: boolean): SqlError => {
     const code = error.code ?? ''
-    if (!write || code.startsWith('SQLITE_') || code === 'BLOCKED') return fromHrana(error)
+    if (!write || code === 'BLOCKED' || REJECTED_CODE.test(code)) return fromHrana(error)
     return dropped('the server reported an error without saying whether the statement ran').forWrite
   }
 
@@ -193,9 +199,17 @@ function connect(config: LibsqlConfig, foreignKeys: boolean): SqlDriver {
 
   const refusal = (error: unknown): SqlError => (error instanceof SqlError ? error : new SqlError({ code: 'type', retryable: false, raw: scrub(String(error)) }))
 
-  return {
+  const driver: SqlDriver = {
     kind: 'libsql',
     async independent(stmts) {
+      if (stmts.length === 1 && commitsAlone(stmts[0].sql)) {
+        try {
+          return await driver.atomic(stmts)
+        } catch (error) {
+          if (error instanceof SqlError) return [error]
+          throw error
+        }
+      }
       const out: Array<StmtResult | SqlError> = new Array(stmts.length)
       const sendable: number[] = []
       const encoded: Array<{ sql: string; args: SqlValue[] }> = []
@@ -274,4 +288,5 @@ function connect(config: LibsqlConfig, foreignKeys: boolean): SqlDriver {
       }
     },
   }
+  return driver
 }
