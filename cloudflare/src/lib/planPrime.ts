@@ -25,7 +25,7 @@ export async function loadPlanGrant(env: Env, now: number = Date.now()): Promise
   if (readAt !== null && now - readAt >= 0 && now - readAt < limits.readSwitchMemoSeconds * 1000) return
   if (planGrantKnown() && reading !== null && now - reading < limits.buildShareStaleMs) return
   const seen = answered
-  await shareWork<unknown>(env,'plan-grant', () => readGrant(env, now), () => (answered > seen ? true : undefined))
+  await shareWork<unknown>(env, 'plan-grant', () => readGrant(env, now), () => (answered > seen ? true : undefined))
 }
 
 async function readGrant(env: Env, now: number): Promise<void> {
