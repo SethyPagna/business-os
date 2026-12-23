@@ -696,7 +696,7 @@ app.post('/', async (c) => {
   const saleWriteKey = clientRequestId || `server:${crypto.randomUUID()}`
 
   if (!Array.isArray(body.items) || body.items.length === 0) {
-    return c.json({ error: 'Sale items required' }, 400)
+    return c.json({ error: 'Add items to the sale first.', code: 'sale_items_required' }, 400)
   }
 
   // Cashier-selectable at checkout (POS.tsx's "Awaiting Payment" / "Awaiting
@@ -1072,13 +1072,13 @@ app.post('/', async (c) => {
 
   if (membershipPointsRedeemed > 0) {
     if (!customer) {
-      return c.json({ error: 'A membership customer is required to redeem points' }, 400)
+      return c.json({ error: 'Choose a customer to use points.', code: 'sale_points_customer_required' }, 400)
     }
     // Refused, not silently ignored. Dropping the redemption would charge the
     // customer the FULL total while the cashier's screen still showed the
     // discount -- a money difference at the counter is worse than an error.
     if (!loyaltyPointsEnabled) {
-      return c.json({ error: 'Membership points are turned off in Settings, so points cannot be redeemed.' }, 400)
+      return c.json({ error: 'Points are off in Settings. Not saved.', code: 'sale_points_off' }, 400)
     }
     const pointsDiscountRefusal = pointsDiscountRefusalOf(membershipPointsRedeemed)
     if (pointsDiscountRefusal) return c.json(pointsDiscountRefusal, 400)
@@ -2354,7 +2354,7 @@ app.patch('/:id/status', async (c) => {
   // units the caller explicitly said not to touch.
   const skipStockRequested = body.skip_stock === true || String(body.skip_stock ?? '') === 'true'
   if (skipStockRequested && !isAdminControlUser(user)) {
-    return c.json({ error: 'Administrator access required to change a sale status without touching stock.' }, 403)
+    return c.json({ error: 'Only an admin can change status without stock.', code: 'sale_status_no_stock_admin_only' }, 403)
   }
 
   if (!saleStatus || !VALID_SALE_STATUSES.includes(saleStatus)) {
@@ -2516,7 +2516,7 @@ app.patch('/:id/status', async (c) => {
     }
     cancelNote = String(body.cancel_note || '').trim() || null
     if (cancelReason === 'other' && !cancelNote) {
-      return c.json({ error: 'The "Other" reason needs a note saying what happened.' }, 400)
+      return c.json({ error: 'Add a note for "Other".', code: 'sale_reason_note_required' }, 400)
     }
     cancelFeeUsd = round2(Math.max(0, Number(body.cancel_fee_usd) || 0))
     cancelFeeKhr = Math.max(0, Math.round(Number(body.cancel_fee_khr) || 0))
@@ -2707,7 +2707,7 @@ app.patch('/:id/status', async (c) => {
     const isDeferredPaymentSettle = paymentFromStatus === 'awaiting_payment'
       && (saleStatus === 'completed' || saleStatus === 'awaiting_delivery')
     if (!isDeferredPaymentSettle) {
-      return c.json({ error: 'Payment can only be recorded when completing a Not Paid sale.' }, 400)
+      return c.json({ error: 'Payment is only for completing a Not Paid sale.', code: 'sale_payment_only_not_paid' }, 400)
     }
     const paymentCorrectionRequested = body.replace_existing_payment === true
     if (paymentCorrectionRequested) {
@@ -2717,7 +2717,7 @@ app.patch('/:id/status', async (c) => {
       }
     }
     if ((body.notes !== undefined && !emptySettlementNote) || skipStockRequested) {
-      return c.json({ error: 'Settle payment separately from notes or stock overrides.' }, 400)
+      return c.json({ error: 'Save the payment on its own.', code: 'sale_payment_separately' }, 400)
     }
     const settingRows = await db.prepare(`
       SELECT key,value FROM settings WHERE key IN ('change_exchange_rate','pos_payment_methods','${PAYMENT_METHOD_KINDS_SETTING}') UNION ALL ${currentShiftProbeSql()}
@@ -3582,10 +3582,10 @@ app.post('/:id/items', async (c) => {
   if (!await saleMoneySchemaReady(db)) return c.json({ error: 'Sale precision schema is not ready.', code: 'money_precision_schema_not_ready' },503)
 
   const rawItems = Array.isArray(body.items) ? body.items : []
-  if (!rawItems.length) return c.json({ error: 'Sale items required' }, 400)
+  if (!rawItems.length) return c.json({ error: 'Add items to the sale first.', code: 'sale_items_required' }, 400)
   // Bounded so one request cannot build a D1 batch of unbounded size; the
   // POS cart itself is the place for a large order.
-  if (rawItems.length > 50) return c.json({ error: 'Add at most 50 lines at a time.' }, 400)
+  if (rawItems.length > 50) return c.json({ error: 'Add up to 50 lines at a time.', code: 'sale_lines_limit' }, 400)
 
   const sale = await db.prepare('SELECT s.*,COALESCE((SELECT revision FROM sale_write_revisions WHERE sale_id=s.id),0) AS write_revision FROM sales s WHERE s.id = ?').get<Record<string, unknown> & {
     id: number
@@ -4578,7 +4578,7 @@ app.post('/:id/amendments', async (c) => {
     if (!deliveryGuard.ok) return c.json({ error: deliveryGuard.error }, 400)
     const contactId = body.delivery_contact_id
     if (typeof contactId !== 'number' || !Number.isSafeInteger(contactId) || contactId <= 0) {
-      return c.json({ error: 'Choose a delivery driver for this sale.' }, 400)
+      return c.json({ error: 'Choose a delivery driver for this sale.', code: 'delivery_driver_required' }, 400)
     }
     const contactRow = await db.prepare(`
       SELECT id,name,phone,address,area,COALESCE(NULLIF(TRIM(address),''),area) AS delivery_address
@@ -4589,11 +4589,11 @@ app.post('/:id/amendments', async (c) => {
 
     const feeRaw = body.delivery_fee_usd
     if (typeof feeRaw !== 'number' && typeof feeRaw !== 'string') {
-      return c.json({ error: 'Delivery amount must be a number.' }, 400)
+      return c.json({ error: 'Delivery amount must be a number.', code: 'delivery_amount_invalid' }, 400)
     }
     const costRaw = body.delivery_actual_cost_usd
     if (costRaw !== null && costRaw !== undefined && typeof costRaw !== 'number' && typeof costRaw !== 'string') {
-      return c.json({ error: 'Delivery amount must be a number.' }, 400)
+      return c.json({ error: 'Delivery amount must be a number.', code: 'delivery_amount_invalid' }, 400)
     }
     const feeParsed = parseDeliveryAmountUsd(feeRaw,1)
     if (!feeParsed.ok) return c.json({ error: DELIVERY_AMOUNT_ERROR_MESSAGES[feeParsed.code] }, 400)
@@ -4770,7 +4770,7 @@ app.post('/:id/amendments', async (c) => {
       stamp: mutationStamp,
     })
     if (!deliveryAmountChanged(costPlan.costBeforeUsd, costPlan.costAfterUsd,1)) {
-      return c.json({ error: 'That is already the actual delivery cost on this sale.' }, 400)
+      return c.json({ error: 'That is already the actual delivery cost.', code: 'delivery_cost_unchanged' }, 400)
     }
     const money = {
       subtotalUsd: moneyBeforeSnapshot.subtotal_usd,
@@ -4878,7 +4878,7 @@ app.post('/:id/amendments', async (c) => {
     }
     const feePlan = planDeliveryFeeChange({ moneyPrecisionVersion:1, saleId, sale, newFeeUsd: feeParsed.usd, exchangeRate, newPaidBy })
     if (feePlan.feeDeltaUsd === 0 && !feePlan.payerChanged) {
-      return c.json({ error: 'That is already the delivery fee on this sale.' }, 400)
+      return c.json({ error: 'That is already the delivery fee.', code: 'delivery_fee_unchanged' }, 400)
     }
     // A fee correction changes no line, so the taxable base is unchanged and
     // planAmendedTax emits no write -- but it is still asked, so the response
@@ -4988,7 +4988,7 @@ app.post('/:id/amendments', async (c) => {
 
   // ---- Every other kind acts on ONE existing line. ----
   const lineId = Number(body.sale_item_id)
-  if (!Number.isFinite(lineId) || lineId <= 0) return c.json({ error: 'Which line is being amended?' }, 400)
+  if (!Number.isFinite(lineId) || lineId <= 0) return c.json({ error: 'Choose a line first.', code: 'sale_line_required' }, 400)
   const line = await db.prepare(`
     SELECT id, product_id, product_name, quantity, applied_price_usd, applied_price_khr,
       cost_price_usd, cost_price_khr, branch_id, base_price_usd, base_price_khr,
@@ -4997,7 +4997,7 @@ app.post('/:id/amendments', async (c) => {
       total_usd, total_khr
     FROM sale_items WHERE id = ? AND sale_id = ?
   `).get<{ id: number; product_id: number | null; product_name: string | null; quantity: number; applied_price_usd: number; applied_price_khr: number; cost_price_usd: number; cost_price_khr: number; branch_id: number | null; base_price_usd?: number; base_price_khr?: number; product_discount_usd?: number; product_discount_khr?: number; manual_discount_type?: string | null; manual_discount_value?: number; manual_discount_usd?: number; manual_discount_khr?: number; price_mode?: string | null; total_usd?: number; total_khr?: number }>([lineId, saleId])
-  if (!line) return c.json({ error: 'That line is not on this sale.' }, 404)
+  if (!line) return c.json({ error: 'That line is not on this sale.', code: 'sale_line_not_found' }, 404)
   if (Number(line.branch_id) !== saleHeaderBranchId) {
     return c.json(SALE_BRANCH_MISMATCH_BODY, 400)
   }
@@ -5108,7 +5108,7 @@ app.post('/:id/amendments', async (c) => {
     const exactNextQuantity=kind==='line_quantity_increased'?subtractDecimalSum(currentQuantity,[-enteredQuantity]):kind==='line_quantity_decreased'?subtractDecimalSum(currentQuantity,[enteredQuantity]):String(enteredQuantity)
     const nextQty=Number(exactNextQuantity)
     if (subtractDecimalSum(nextQty,[exactNextQuantity])!=='0') throw new SaleItemPricingError()
-    if (!Number.isFinite(nextQty) || nextQty<=0) return c.json({error:'Use Remove when a line should be taken off the sale.'},400)
+    if (!Number.isFinite(nextQty) || nextQty<=0) return c.json({error:'Use Remove to take a line off.',code:'sale_use_remove'},400)
     const quantityChanged=nextQty!==currentQuantity
     quantities[target.line_key]=nextQty
     if (body.selling_price_input_usd!==undefined) {
@@ -5156,7 +5156,7 @@ app.post('/:id/amendments', async (c) => {
         })
       } else {
         const removed = Math.abs(quantityDelta)
-        if (removed >= currentQuantity) return c.json({ error: 'Use Remove when a line should be taken off the sale.' }, 400)
+        if (removed >= currentQuantity) return c.json({ error: 'Use Remove to take a line off.', code: 'sale_use_remove' }, 400)
         quantityPlan = planLineQuantityDecrease({
           moneyPrecisionVersion: 1,
           saleId, sale, line: workingLine, removedQuantity: removed, allocations, exchangeRate,
@@ -5194,7 +5194,7 @@ app.post('/:id/amendments', async (c) => {
   const needsLots = kind === 'line_quantity_increased' && !isLineUpdate
   if (needsLots) {
     const requested = Math.max(0, Number(body.quantity) || 0)
-    if (!(requested > 0)) return c.json({ error: 'How many more units?' }, 400)
+    if (!(requested > 0)) return c.json({ error: 'Enter how many to add.', code: 'sale_units_add_required' }, 400)
     const lots = line.branch_id
       ? (await readFifoLotAvailabilityForCart(db, [{ productId: Number(line.product_id), branchId: line.branch_id }])).get(`${line.product_id}:${line.branch_id}`) || []
       : []
@@ -5231,7 +5231,7 @@ app.post('/:id/amendments', async (c) => {
   // --- decrease / remove, and the remove half of a replace ---
   if (kind === 'line_removed' || kind === 'line_replaced') {
     const requested = Number(line.quantity) || 0
-    if (!(requested > 0)) return c.json({ error: 'How many units are coming off?' }, 400)
+    if (!(requested > 0)) return c.json({ error: 'Enter how many to remove.', code: 'sale_units_remove_required' }, 400)
     if (requested > (Number(line.quantity) || 0)) {
       return c.json({ error: `This line only has ${line.quantity}.` }, 400)
     }
@@ -5268,8 +5268,8 @@ app.post('/:id/amendments', async (c) => {
       (body.replacement && typeof body.replacement === 'object') ? body.replacement : {quantity:0}
     const productId = Number(replacement.product_id)
     const quantity = Math.max(0, Number(replacement.quantity) || 0)
-    if (!Number.isFinite(productId) || productId <= 0) return c.json({ error: 'Which product is replacing it?' }, 400)
-    if (!(quantity > 0)) return c.json({ error: 'How many of the replacement?' }, 400)
+    if (!Number.isFinite(productId) || productId <= 0) return c.json({ error: 'Choose the replacement product.', code: 'sale_replacement_required' }, 400)
+    if (!(quantity > 0)) return c.json({ error: 'Enter the replacement quantity.', code: 'sale_replacement_qty_required' }, 400)
 
     const product = await db.prepare('SELECT * FROM products WHERE id = ?')
       .get<Record<string,unknown> & { id: number; name: string; selling_price_usd: number; cost_price_usd: number; cost_price_khr: number }>([productId])
