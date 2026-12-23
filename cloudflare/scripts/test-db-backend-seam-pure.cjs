@@ -190,6 +190,13 @@ function blockedBody() {
   assert.match(source('index.ts'), /const blocked = databaseBlockedBody\(error\)\s*\n\s*if \(blocked\) return c\.json\(blocked, 503\)/, 'app.onError answers it')
 }
 
+/** F3: a SqlError has a lowercase code like an application refusal, but its text is the database's: it is never stored or shown as one. */
+function authoredFailures() {
+  const { authoredFailureMessage } = load('lib/failureText.ts')
+  assert.equal(authoredFailureMessage(new SqlError({ code: 'unknown', retryable: false, raw: 'a server sentence nobody has seen' })), null)
+  assert.equal(authoredFailureMessage(Object.assign(new Error('Stock changed. Reload and try again.'), { code: 'stock_changed' })), 'Stock changed. Reload and try again.')
+}
+
 /** Every message the other backend can answer with exists in both languages, word for word in English, and the page restates it. */
 function bothLanguages() {
   const pack = (name) => JSON.parse(fs.readFileSync(path.join(ROOT, '..', 'frontend', 'src', 'lang', `${name}.json`), 'utf8'))
@@ -205,6 +212,8 @@ function bothLanguages() {
 }
 
 async function main() {
+  authoredFailures()
+  console.log('PASS a database error is never read as an authored failure message')
   bothLanguages()
   console.log('PASS each database message exists in English and Khmer and the page restates it')
   await protocolAndCounts()
