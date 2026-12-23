@@ -71,7 +71,7 @@ assert.ok(buckets.length >= 2, 'fixture spans several pages')
 
 // 1. Not ready yet: the pickers keep the server text search.
 assert.equal(searchProductIndex('Blush Palette'), null)
-assert.deepEqual(productSearchRequest('Blush Palette').params, { query: 'Blush Palette' })
+assert.deepEqual(productSearchRequest('Blush Palette').params, { query: 'Blush Palette', searchFallback: 'unready' })
 
 // 2. First load: page 0, then every other occupied bucket.
 await ensureProductSearchIndex()
@@ -84,7 +84,7 @@ const request = productSearchRequest('Blush Palette')
 assert.equal(request.params.rankIds.split(',').length, blush.total)
 assert.equal(request.params.rankTiers.length, blush.total)
 assert.deepEqual(rankedIdParams(blush, 3).rankIds.split(',').map(Number), blush.hits.slice(0, 3).map((hit) => hit.id))
-assert.deepEqual(productSearchRequest('zzzz').params, { query: 'zzzz' }, 'nothing found: the server is asked')
+assert.deepEqual(productSearchRequest('zzzz').params, { query: 'zzzz', searchFallback: 'empty' }, 'nothing found: the server is asked, and says why')
 assert.deepEqual(productSearchRequest('   ').params, {})
 assert.ok(stored, 'the index is stored for the next session')
 
@@ -136,6 +136,6 @@ denied = true
 await ensureProductSearchIndex()
 assert.equal(productSearchIndexStatus(), 'unavailable')
 assert.equal(searchProductIndex('Blush Palette'), null)
-assert.deepEqual(productSearchRequest('Blush Palette').params, { query: 'Blush Palette' })
+assert.deepEqual(productSearchRequest('Blush Palette').params, { query: 'Blush Palette', searchFallback: 'unready' })
 
 console.log('PASS productSearchIndex')

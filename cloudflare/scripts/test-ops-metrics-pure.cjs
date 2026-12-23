@@ -151,7 +151,7 @@ function fakeAnalytics(answers) {
     assert.ok(shapes.includes('substring(blob6, 7, 13) AS shape'), 'request-shapes.sql groups by the 13 characters after shape=')
     assert.ok(!/\bif\(blob6 LIKE/.test(shapes) && !/multiIf/.test(shapes), 'no label list of nested if() or multiIf in the SQL')
     const shapeOf = (blob6) => metrics.mergeShapeRows([{ route: 'r', method: 'GET', shape: blob6.slice(6, 6 + 13), cache: 'miss', requests: 1 }])[0].shape
-    const emitted = [...new Set(['default', 'filter', 'text', 'barcode', 'ids', 'rank_le20', 'rank_lt300', 'rank_le1500', 'rank_gt1500',
+    const emitted = [...new Set(['default', 'filter', 'text', 'barcode', 'ids', 'rank_le20', 'rank_lt300', 'rank_le1500', 'rank_gt1500', 'text_empty', 'text_unready',
       rm.salesStatsShape({}), rm.salesStatsShape({ startDate: 'a', endDate: 'a' }), rm.salesStatsShape({ startDate: 'a', endDate: 'b' }), rm.salesStatsShape({ q: 'x' }),
       rm.customersShape({ fields: 'sales_picker' }), rm.customersShape({ fields: 'sales_picker', q: 'x' }), rm.customersShape({}), rm.customersShape({ q: 'x' }),
       ...[{}, { category: 'x' }, { query: 'x' }, { query: '123456' }, { ids: '1' }, { rankIds: '1' }, { rankIds: Array(21).fill(1).join(',') }, { rankIds: Array(300).fill(1).join(',') }, { rankIds: Array(1501).fill(1).join(',') }].map((q) => rm.productsSearchShape(q))])]

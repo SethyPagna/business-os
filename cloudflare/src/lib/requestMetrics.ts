@@ -208,7 +208,9 @@ const idCount = (value: string | undefined): number => (value ? value.split(',')
 
 // Query parameters that page, sort, shape the payload or ride along with a search: they never make a request a filtered one.
 const STRUCTURAL_QUERY_NAMES = new Set(['page', 'pagesize', 'page_size', 'limit', 'offset', 'cursor', 'sort', 'sortby', 'order', 'include', 'metadata', 'surface', 'branchid',
-  'branch_id', 'fields', 'v', '_', 'ranktiers', 'searchmode', 'search_mode', 'searchfields', 'search_fields'])
+  'branch_id', 'fields', 'v', '_', 'ranktiers', 'searchmode', 'search_mode', 'searchfields', 'search_fields', 'searchfallback'])
+// Why the till asked the server for a typed text (frontend api/productSearchIndex.ts): its own index found nothing, or was not ready.
+const SEARCH_FALLBACK_SHAPES: Readonly<Record<string, string>> = Object.freeze({ empty: 'text_empty', unready: 'text_unready' })
 const SEARCH_TEXT_NAMES = ['query', 'q', 'search']
 const BARCODE_TEXT = /^[0-9]{6,}$/
 
@@ -225,7 +227,11 @@ export function productsSearchShape(query: RequestQuery): string {
   if (present(query.rankIds)) return rankedShape(idCount(query.rankIds))
   if (present(query.ids) || present(query.id)) return 'ids'
   const text = searchTextOf(query)
-  if (text) return BARCODE_TEXT.test(text) ? 'barcode' : 'text'
+  if (text) {
+    if (BARCODE_TEXT.test(text)) return 'barcode'
+    const why = String(query.searchFallback ?? '')
+    return Object.prototype.hasOwnProperty.call(SEARCH_FALLBACK_SHAPES, why) ? SEARCH_FALLBACK_SHAPES[why] : 'text'
+  }
   const filtered = Object.keys(query).some((name) => !STRUCTURAL_QUERY_NAMES.has(name.toLowerCase()) && present(query[name]))
   return filtered ? 'filter' : 'default'
 }

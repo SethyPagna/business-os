@@ -380,7 +380,8 @@ export function productSearchRequest(query: string, options: SearchOptions = {})
   const text = String(query || '').trim()
   if (!text) return { params: {}, result: null }
   const result = searchProductIndex(text, options)
-  if (!result || !result.total) return { params: { query: text }, result }
+  // searchFallback only labels the request for the server's metrics: no index on this device yet, or it found nothing.
+  if (!result || !result.total) return { params: { query: text, searchFallback: result ? 'empty' : 'unready' }, result }
   return { params: rankedIdParams(result), result }
 }
 
