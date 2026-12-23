@@ -82,12 +82,13 @@ function localMode(file) {
 const GUARD_NOTE = 'note: 0313_cost_4dp_repair aborts above 500 products or 5000 lots or cost entries needing rounding; this database was empty, so it cannot trip. Load the first catalogue only after `migrations apply` has finished.'
 
 function remotePlan(database, config) {
-  const w = `wrangler d1 execute ${database} --remote${config ? ` --config ${config}` : ''}`
+  const target = `--remote${config ? ` --config ${config}` : ''}`
+  const w = `wrangler d1 execute ${database} ${target}`
   const rel = path.relative(path.join(root, 'cloudflare'), baselineFile).replace(/\\/g, '/')
   const names = base.chainFiles({ through })
   console.log(`PLAN ONLY. Nothing below has been run.
 Steps marked WRITE change the database and need the owner's explicit approval; READ steps are SELECT-only.
-Run wrangler through the approved ops path from the cloudflare/ directory (the wrapper adds the credentials);
+Run the D1 commands through the approved ops path from the cloudflare/ directory (the wrapper adds the credentials);
 run the node commands from the repo root.
 Target database: ${database}${config ? `   config: ${config}` : '   (pass --config for the client\'s own account)'}
 
@@ -110,7 +111,7 @@ Target database: ${database}${config ? `   config: ${config}` : '   (pass --conf
    ${w} --json --command "SELECT key, value FROM system_flags ORDER BY key"
    ${w} --json --command "SELECT (SELECT COUNT(*) FROM fees) fees, (SELECT COUNT(*) FROM organizations) organizations, (SELECT COUNT(*) FROM user_aliases) user_aliases, (SELECT COUNT(*) FROM customers) customers, (SELECT COUNT(*) FROM products) products, (SELECT COUNT(*) FROM sales) sales, (SELECT COUNT(*) FROM settings) settings"
 
-Then \`wrangler d1 migrations apply ${database} --remote\` applies 0270 and later only.
+Then \`wrangler d1 migrations apply ${database} ${target}\` applies 0270 and later only.${config ? '' : '\nNo --config was given: that command uses the config file of the folder it is run in.'}
 ${GUARD_NOTE}`)
 }
 
