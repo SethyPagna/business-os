@@ -6682,6 +6682,11 @@ export const HISTORICAL_SALES_IMPORT_CONCURRENCY = 12
 // progress bar needs).
 export function isD1CpuLimitError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error || '')
+  // The other backend says it by code. An unknown outcome is never split: the first half could apply twice.
+  if (error instanceof Error && error.name === 'SqlError') {
+    const code = (error as { code?: unknown }).code
+    return code === 'too_large' || (code !== 'outcome_unknown' && /tim(?:ed?)?[ -]?out|SQLITE_INTERRUPT|interrupted/i.test(message))
+  }
   return /CPU time limit|D1_ERROR/i.test(message)
 }
 

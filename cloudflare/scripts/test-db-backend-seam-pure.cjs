@@ -65,6 +65,17 @@ async function unknownOutcome() {
     assert.equal(rethrows(new Error('D1_ERROR: Network connection lost')), true, `${rel}: the D1 rule is kept`)
   }
 
+  // Product merge must stop, not list the case as refused and go on, when its write may have committed.
+  const products = source('routes/products.ts')
+  const merge = products.slice(products.indexOf('function isProductMergeInfrastructureError'), products.indexOf('function productMergeInterruptionMessage'))
+  const mergeModule = { exports: {} }
+  new Function('module', transpile(`${merge}\nmodule.exports = isProductMergeInfrastructureError`))(mergeModule)
+  const stops = mergeModule.exports
+  for (const error of [lost, busy, (await refusalFor(lost)).thrown]) assert.equal(stops(error), true, `merge stops on ${error.code}`)
+  assert.equal(stops(definite), false, 'a definite refusal is one case, not an interruption')
+  assert.equal(stops(d1Constraint), true, 'the D1 rule is kept')
+  assert.equal(stops(new stock.StockTransactionOutcomeUnknownError()), false, 'D1 decides as before')
+
   const cutover = source('lib/branchCutoverParent.ts')
   const start = cutover.indexOf('const RETRYABLE_D1_ERROR')
   const end = cutover.indexOf('/** An error this code raised before')

@@ -6320,6 +6320,9 @@ export function shouldPauseProductMergeBeforeGroup(input: {
 }
 
 function isProductMergeInfrastructureError(error: unknown): boolean {
+  // The other backend's lost answer or busy database says so by field; its text holds none of D1's words.
+  const failure = error as { name?: unknown; code?: unknown; retryable?: unknown; lostAnswer?: unknown } | null
+  if (failure?.lostAnswer === true || (failure?.name === 'SqlError' && (failure.code === 'outcome_unknown' || failure.retryable === true))) return true
   return /D1 DB is overloaded|Requests queued for too long|database is locked|network|timeout|timed out|too many requests|busy|reset|ECONNRESET|fetch failed|internal error|D1_ERROR/i
     .test(error instanceof Error ? error.message : String(error))
 }
