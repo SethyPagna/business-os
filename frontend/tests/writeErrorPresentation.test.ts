@@ -25,7 +25,12 @@ for (const pack of [en, km]) {
   const noVersion = presentWriteError({ code: 'expected_updated_at_required' }, translate(pack))
   assert.equal(noVersion.detail, pack.write_failed_app_out_of_date)
   assert.equal(noVersion.title, pack.write_failed_title)
+  // The bar itself asks for the action: it shows the words and offers Restart now without a tap.
+  assert.equal(noVersion.barText, pack.write_failed_app_out_of_date_bar)
+  assert.equal(noVersion.restart, true)
 }
+assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /presentation\.restart \? \(\s*<button[\s\S]*?restartIntoLatestApp[\s\S]*?btn-primary[\s\S]*?'restart_now'/, 'a filled Restart now button sits in the bar')
+assert.notEqual(presentWriteError({ code: 'validation_failed' }, translate(en)).restart, true)
 
 const rejectedKhmer = presentWriteError({ code: 'validation_failed' }, translate(km))
 assert.equal(rejectedKhmer.detail, km.write_rejected_details)

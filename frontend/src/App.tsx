@@ -36,7 +36,9 @@ import PullToRefreshIndicator from './components/shared/PullToRefreshIndicator.t
 import { usePullToRefresh } from './components/shared/usePullToRefresh.ts'
 import { STORAGE_KEYS } from './constants.ts'
 import { refreshAppData } from './utils/appRefresh.ts'
-import { optionalAppOperation, setAppUpdateUnsavedWorkNotice } from './utils/appUpdate.ts'
+import { optionalAppOperation, restartIntoLatestApp, setAppUpdateUnsavedWorkNotice } from './utils/appUpdate.ts'
+import { translateOr } from './utils/translationFallback.ts'
+import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import AppUpdateBanner from './components/shared/AppUpdateBanner.tsx'
 import { NEWER_RECORD_EVENT, takeNewerRecordNotices } from './utils/persistedRecordSchema.ts'
 import { reportClientCrash } from './utils/clientCrashReport.ts'
@@ -1251,7 +1253,15 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
     <div className="ui-notice is-error is-bar relative z-[200] shrink-0" role="alert">
       <AlertCircle aria-hidden="true" />
       <span className="ui-notice-text">{presentation.barText}</span>
-      <InfoHint className="shrink-0" label={presentation.title} text={presentation.detail} />
+      {presentation.restart ? (
+        <button
+          type="button"
+          onClick={() => { void restartIntoLatestApp({ unsavedWorkMessage: translateOr(t, 'save_or_discard_before_update', 'Save or discard work first') }) }}
+          className="h-9 ui-notice-btn btn-primary text-sm"
+        >
+          <RefreshCw aria-hidden="true" />{translateOr(t, 'restart_now', 'Restart now')}
+        </button>
+      ) : <InfoHint className="shrink-0" label={presentation.title} text={presentation.detail} />}
       {canViewDetails ? (
         <button onClick={onGoToServer} type="button" className="ui-notice-btn"><Eye aria-hidden="true" />{t('view')}</button>
       ) : null}
