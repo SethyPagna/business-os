@@ -197,6 +197,12 @@ async function main() {
     assert.ok(guardRuns[0].includes('node ops/scripts/console-deploy-guard.mjs before cloudflare/console/wrangler.toml'))
   }
   check('the workflow is manual, protected, from main, always names the console config and migrates first', () => workflow(workflowText))
+  // What no line of the workflow can enforce, because an edited copy on a branch would drop it.
+  check('the workflow tells the owner what only GitHub and the deployed Worker can settle', () => {
+    const notes = workflowText.split('\nname:')[0]
+    assert.ok(/Environments, bm[^.]*limited to (the branch )?main/.test(notes.replace(/\n# /g, ' ')), 'the environment rule')
+    assert.ok(/processor time/.test(notes) && /10 ms/.test(notes), 'the processor time measurement')
+  })
   check('a branch or tag named origin/main cannot put a commit that is not on main into the run', () => {
     for (const shape of SHAPES) assert.equal(offMainReaches(deployJob(workflowText), shape), false, shape)
   })

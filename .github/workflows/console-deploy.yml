@@ -9,8 +9,13 @@
 # the name is free or already the console. It makes APP_ENCRYPTION_KEY and PASSWORD_PEPPER only when the
 # Worker lacks them and never prints them. SETUP_CODE is never set here: only the owner adds it, by hand.
 # Before the first run: an empty D1 database named flexos-console must exist in that account.
-# Before SETUP_CODE is set: send a few sign-ins and read their processor time in the Worker's logs. With no
-# account they do the same hashing work, and the Free limit is 10 ms. The tests only measure it in Node.
+# Also before the first run, for the repository owner: GitHub, Settings, Environments, bm, deployment
+# branches and tags limited to the branch main, with a required reviewer, and no repository-level copy of
+# the two Cloudflare secrets. An edited copy of this file on a branch could drop every check in it.
+# Before SETUP_CODE is set: send about 20 sign-ins, each with a different made-up user name, and read the
+# processor time of those answered 401 in the Worker's logs. With no account they do the same hashing
+# work. The Free limit is 10 ms; pass at 8 ms or less, and read the first real sign-in too. No test
+# measures this: Node on a build machine is not a Worker.
 # For the owner, once deployed: SETUP_CODE must be 32 or more hexadecimal characters (0-9, a-f), made
 # at random; anything else leaves /setup closed. In PowerShell this makes one: [guid]::NewGuid().ToString('N')
 # Delete the secret after setup, and set a new one only to reset a lost sign-in (that also ends all
