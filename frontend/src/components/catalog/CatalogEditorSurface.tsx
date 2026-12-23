@@ -303,7 +303,7 @@ function withinColumns(value: DraftPrimitive, [min, max]: ColumnRange): string {
 
 // One role=alert line under a field a refused Save named.
 function FieldAlert({ id, message }: { id: string; message: string }) {
-  return message ? <p id={`${id}-error`} role="alert" className="mt-1 rounded-2xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{message}</p> : null
+  return message ? <p id={`${id}-error`} role="alert" className="ui-error-field mt-1">{message}</p> : null
 }
 
 // The field itself, or for a picture (no text input when links are refused) the first control in its picker.
@@ -1434,8 +1434,8 @@ function CatalogEditorSurfaceContent() {
                     </div>
                   </div>
                   <p className="mt-2 text-xs text-slate-500">{copy('announcementBarDaysHint', 'Both days are included, in Cambodia time. The preview shows the message whatever the days say.')}</p>
-                  {announcementIssues.link ? <p role="alert" data-testid="portal-announcement-link-issue" className="mt-1 text-xs font-medium text-rose-700">{copy('announcementBarLinkInvalid', 'The link must start with http:// or https:// and have no spaces.')}</p> : null}
-                  {announcementIssues.range ? <p role="alert" data-testid="portal-announcement-range-issue" className="mt-1 text-xs font-medium text-rose-700">{copy('announcementBarRangeInvalid', 'The end day is before the start day.')}</p> : null}
+                  {announcementIssues.link ? <p role="alert" data-testid="portal-announcement-link-issue" className="ui-error-field mt-1">{copy('announcementBarLinkInvalid', 'The link must start with http:// or https:// and have no spaces.')}</p> : null}
+                  {announcementIssues.range ? <p role="alert" data-testid="portal-announcement-range-issue" className="ui-error-field mt-1">{copy('announcementBarRangeInvalid', 'The end day is before the start day.')}</p> : null}
                 </div>
               ) : null}
               {/* Announcement strip (owner, 6 Oct 2026): the Worker admits posts & promos, portal config or Settings
@@ -1602,7 +1602,7 @@ function CatalogEditorSurfaceContent() {
                               aria-describedby={linkRefused(`promo_items[${index}].linkUrl`, item.linkUrl) ? `portal-promo-link-${item.id}-error` : undefined}
                             />
                             {linkRefused(`promo_items[${index}].linkUrl`, item.linkUrl) ? (
-                              <p id={`portal-promo-link-${item.id}-error`} role="alert" className="mt-1 rounded-2xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{linkInvalid}</p>
+                              <p id={`portal-promo-link-${item.id}-error`} role="alert" className="ui-error-field mt-1">{linkInvalid}</p>
                             ) : null}
                           </div>
                         </div>
@@ -1795,7 +1795,7 @@ function CatalogEditorSurfaceContent() {
                         <label htmlFor={`portal-about-block-media-${block.id}`} className="block text-sm font-medium text-slate-700">{block.type === 'video' ? copy('videoUrl', 'Video URL') : copy('imageUrl', 'Image URL')}</label>
                         <input id={`portal-about-block-media-${block.id}`} className="input" value={block.mediaUrl || ''} placeholder={block.type === 'video' ? 'https://...' : 'https://... or upload below'} aria-invalid={linkRefused(`about_blocks[${index}].mediaUrl`, block.mediaUrl)} aria-describedby={linkRefused(`about_blocks[${index}].mediaUrl`, block.mediaUrl) ? `portal-about-block-media-${block.id}-error` : undefined} onChange={(event) => updateAboutBlock(block.id, 'mediaUrl', event.target.value)} />
                         {linkRefused(`about_blocks[${index}].mediaUrl`, block.mediaUrl) ? (
-                          <p id={`portal-about-block-media-${block.id}-error`} role="alert" className="rounded-2xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{linkInvalid}</p>
+                          <p id={`portal-about-block-media-${block.id}-error`} role="alert" className="ui-error-field">{linkInvalid}</p>
                         ) : null}
                         <div className="flex flex-wrap gap-2">
                           <button type="button" className="btn-secondary text-sm" onClick={() => uploadAboutBlockMedia(block.id)} disabled={blockUpload.status === 'uploading'}>
@@ -1841,7 +1841,7 @@ function CatalogEditorSurfaceContent() {
                           </div>
                         ) : null}
                         {blockUpload.error ? (
-                          <div className="rounded-2xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                          <div role="alert" className="ui-error-field">
                             {blockUpload.error}
                           </div>
                         ) : null}

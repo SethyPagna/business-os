@@ -20,7 +20,7 @@ export type WriteErrorPresentation = {
 
 type RejectionDetail = readonly [key: string, fallback: string]
 
-const GENERIC_REJECTION_DETAIL: RejectionDetail = ['write_rejected_details', 'Open View for the reason.']
+const GENERIC_REJECTION_DETAIL: RejectionDetail = ['write_rejected_details', 'Not saved. Check the details, then try again.']
 
 // Keyed by the Worker's refusal code (cloudflare/src/routes/settings.ts).
 const REJECTION_DETAILS: ReadonlyMap<string, RejectionDetail> = new Map<string, RejectionDetail>([
