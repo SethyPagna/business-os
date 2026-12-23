@@ -441,7 +441,7 @@ function AssetPreviewModal({ asset, onClose, canManage, notify, filesApi, onRewi
         <div className="rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-700">
           <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Used by</div>
           {usageError ? (
-            <div className="text-xs font-medium text-red-500">{usageError}</div>
+            <div className="ui-error-field">{usageError}</div>
           ) : !usage ? (
             <div className="text-xs text-slate-400">Loading usage…</div>
           ) : referenceCount === 0 && promotionReferences.length === 0 && usage.settings.length === 0 ? (

@@ -289,7 +289,7 @@ function ProductServerImportReviewBody({ jobId, jobRevision, t, notify, onApprov
       })}</tbody></table> : <div className="p-8 text-center text-sm text-slate-500">No matching rows.</div>}
     </div>
     <div className="flex justify-center">{pager}</div>
-    {jobError ? <p className="text-xs text-red-600 dark:text-red-400">{jobError}</p> : null}
+    {jobError ? <p role="alert" className="ui-error-field">{jobError}</p> : null}
     <div className="sticky bottom-0 -mx-5 -mb-5 flex justify-end gap-2 border-t border-slate-100 bg-white px-5 pb-5 pt-3 dark:border-slate-800 dark:bg-slate-900"><button type="button" className="btn-secondary" disabled={approving} onClick={() => void onReviewLater()}>Review later</button><button type="button" className="btn-primary" disabled={!canEditCosts || approving || loadingRows || unresolved > 0} onClick={() => void confirm()}>{approving ? 'Approving…' : 'Confirm & import'}</button></div>
   </div>
 }

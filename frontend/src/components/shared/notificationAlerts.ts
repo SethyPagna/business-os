@@ -1,4 +1,6 @@
-import { emitToast, NOTIFICATION_ALERT_MS, NOTIFICATION_MAX_VISIBLE } from './toastChannel.ts'
+import { emitToast, getToastStack, NOTIFICATION_ALERT_MS } from './toastChannel.ts'
+
+export const ALERT_TOAST_GROUP = 'bell-alert'
 
 // Device-local memory of which bell items already popped up, kept apart from the bell's seen memory
 // (notif_seen_alert_times_v1) so a pop-up does not clear the badge. One memory per signed-in user.
@@ -78,12 +80,12 @@ export function isAnnounceableTone(tone: unknown): boolean {
 export type AlertPopupPlan<T> =
   | { kind: 'none' }
   | { kind: 'each'; items: T[] }
-  | { kind: 'many'; count: number }
+  | { kind: 'many'; count: number; items: T[] }
 
-// Up to three get a pop-up each; more than three collapse into one "N alerts need attention", N being what popped in this load.
+// One new alert keeps its own pop-up; two or more become one "N alerts".
 export function planAlertPopups<T>(fresh: T[]): AlertPopupPlan<T> {
   if (!fresh.length) return { kind: 'none' }
-  if (fresh.length > NOTIFICATION_MAX_VISIBLE) return { kind: 'many', count: fresh.length }
+  if (fresh.length > 1) return { kind: 'many', count: fresh.length, items: fresh }
   return { kind: 'each', items: fresh }
 }
 
@@ -216,16 +218,23 @@ type PopUpText<T> = {
   open: (item: T | null) => void
 }
 
-// Every bell-item pop-up lasts the alert time; a danger is an error pop-up, a warning is a warning pop-up.
+// At most one alert pop-up is on screen: a new one takes the old one's place and counts what it still covered.
+// Every bell-item pop-up lasts the alert time; any danger makes it an error pop-up, otherwise a warning.
 export function popUpAlerts<T extends AlertCandidate>(plan: AlertPopupPlan<T>, text: PopUpText<T>): void {
-  if (plan.kind === 'many') {
-    emitToast({ message: text.manyMessage(plan.count), type: 'warning', duration: NOTIFICATION_ALERT_MS, onActivate: () => text.open(null) })
-    return
-  }
-  if (plan.kind !== 'each') return
-  for (const item of plan.items) {
-    emitToast({ message: text.itemMessage(item), type: toastTypeForTone(item.tone), duration: NOTIFICATION_ALERT_MS, onActivate: () => text.open(item) })
-  }
+  if (plan.kind === 'none') return
+  const showing = getToastStack().find((toast) => toast.group === ALERT_TOAST_GROUP)
+  const total = (showing?.alertCount || 0) + plan.items.length
+  const single = total === 1 ? plan.items[0] : null
+  const danger = showing?.type === 'error' || plan.items.some((item) => item.tone === 'danger')
+  emitToast({
+    message: single ? text.itemMessage(single) : text.manyMessage(total),
+    type: single ? toastTypeForTone(single.tone) : danger ? 'error' : 'warning',
+    duration: NOTIFICATION_ALERT_MS,
+    group: ALERT_TOAST_GROUP,
+    alertCount: total,
+    oneLine: true,
+    onActivate: () => text.open(single),
+  })
 }
 
 export function alertStoreKey(userId: unknown): string {

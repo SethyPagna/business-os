@@ -371,7 +371,7 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
                 />
               </div>
             ) : null}
-            {error && <div className="text-red-600 text-sm bg-red-50 dark:bg-red-900/20 rounded-lg p-2">{error}</div>}
+            {error && <div role="alert" className="ui-error">{error}</div>}
             <div className="grid grid-cols-2 gap-2">
               <button type="submit" className="btn-primary min-w-0 px-2 text-xs" disabled={loading || !password || (otpCurrentlyEnabled && currentCode.length !== 6)}>
                 {tr('continue') || 'Continue'}
@@ -386,7 +386,7 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
         {step === 'loading' && <div className="py-8 text-center text-gray-400">{tr('loading') || 'Loading...'}</div>}
 
         {step === 'error' && (
-          <div className="text-red-600 bg-red-50 dark:bg-red-900/20 rounded-lg p-3">{error}</div>
+          <div role="alert" className="ui-error">{error}</div>
         )}
 
         {step === 'scan' && (
@@ -442,7 +442,7 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
                 autoFocus
               />
             </div>
-            {error && <div className="text-red-600 text-sm bg-red-50 dark:bg-red-900/20 rounded-lg p-2">{error}</div>}
+            {error && <div role="alert" className="ui-error">{error}</div>}
             <div className="grid grid-cols-2 gap-2">
               <button type="button" className="btn-primary min-w-0 px-2 text-xs" onClick={handleConfirm} disabled={loading || code.length !== 6}>
                 {loading ? (tr('verifying') || 'Verifying...') : (tr('confirm_enable') || 'Confirm & Enable')}
@@ -501,7 +501,7 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
                 />
               </div>
             ) : null}
-            {error && <div className="text-red-600 text-sm bg-red-50 dark:bg-red-900/20 rounded-lg p-2">{error}</div>}
+            {error && <div role="alert" className="ui-error">{error}</div>}
             <div className="grid grid-cols-2 gap-2">
               <button type="button" className="btn-danger min-w-0 px-2 text-xs" onClick={mode === 'recover' ? handleRecoveryReset : handleDisable} disabled={loading || !password || (mode === 'recover' && recoveryConfirmation.trim().toUpperCase() !== 'RESET 2FA')}>
                 {loading

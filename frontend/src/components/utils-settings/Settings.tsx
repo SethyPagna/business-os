@@ -1223,7 +1223,7 @@ export default function Settings() {
       </div>
 
       {saveError ? (
-        <div role="alert" className="mx-auto mb-4 max-w-[96rem] rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm leading-relaxed text-red-800 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-100">
+        <div role="alert" className="ui-error mx-auto mb-4 max-w-[96rem]">
           {saveError}
         </div>
       ) : null}

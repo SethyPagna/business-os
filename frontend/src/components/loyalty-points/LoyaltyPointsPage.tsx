@@ -882,7 +882,7 @@ export default function LoyaltyPointsPage() {
               </div>
 
               {lookupError ? (
-                <div className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900/40 dark:bg-red-900/20 dark:text-red-300">
+                <div className="ui-error mt-3">
                   {lookupError}
                 </div>
               ) : null}

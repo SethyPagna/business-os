@@ -315,7 +315,7 @@ export default function ProductsImageOnlyView() {
       setAnsweredSearch(debouncedSearch)
     } catch (error) {
       if (requestIdRef.current !== requestId) return
-      setLoadError(getErrorMessage(error, t('load_failed') || 'Failed to load products'))
+      setLoadError(getErrorMessage(error, t('load_failed') || 'Not loaded'))
     } finally {
       if (requestIdRef.current === requestId) setLoading(false)
     }
@@ -476,7 +476,7 @@ export default function ProductsImageOnlyView() {
       <div className="mb-3 flex justify-center"><TopPager>{pager}</TopPager></div>
       {loadError ? (
         <div className="flex flex-col items-center justify-center gap-3 p-8">
-          <p className="text-red-600 dark:text-red-400">{loadError}</p>
+          <p role="alert" className="ui-error">{loadError}</p>
           <button type="button" className="btn-primary" onClick={load}>{t('retry') || 'Retry'}</button>
         </div>
       ) : (
@@ -639,8 +639,8 @@ export default function ProductsImageOnlyView() {
                 {photo?.status === 'failed' ? (
                   // Inline, never a native popup: the reason, the way to try the same photo again, and the way to
                   // give it up. The line wraps and grows with the text, so Khmer is not clipped.
-                  <div className="flex basis-full items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 dark:border-red-900/40 dark:bg-red-950/30">
-                    <p role="alert" className="min-w-0 flex-1 break-words text-xs leading-relaxed text-red-700 dark:text-red-300">{photo.error}</p>
+                  <div className="ui-error flex basis-full items-start gap-2">
+                    <p role="alert" className="min-w-0 flex-1 break-words leading-relaxed">{photo.error}</p>
                     {/* Icon-only 44 px targets (owner button policy); the words are the tooltip and the aria-label. */}
                     <button
                       type="button"

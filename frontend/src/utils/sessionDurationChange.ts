@@ -76,7 +76,7 @@ export function sessionDurationRefusalMessage(refusal: SessionDurationRefusal, t
     case 'incorrect_password':
       return tr('current_password_incorrect', 'The current password is not correct.')
     case 'current_password_rate_limited':
-      return tr('current_password_rate_limited', 'Too many wrong current-password attempts. Wait 15 minutes, then try again.')
+      return tr('current_password_rate_limited', 'Too many tries. Wait 15 minutes.')
     case SESSION_DURATION_CONFLICT:
     case 'invalid_session':
       return tr('session_duration_changed_elsewhere', 'Changed from another window — reload to continue')

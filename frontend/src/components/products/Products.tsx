@@ -1,4 +1,5 @@
 import type { MergeCostReview } from '../../api/productWriteTransport.ts'
+import { loadErrorClass } from '../../api/readBudgetShed.ts'
 import { priceText } from '../../utils/pricing.ts'
 import ProductNameRail from '../shared/ProductNameRail'
 import { localizeBranchRuleError } from '../../api/branchRuleErrors.ts'
@@ -2186,7 +2187,7 @@ function ProductsFullEditor() {
         }
 
         if (!result.hasAnySuccess) {
-          throw new Error(getFirstLoaderError(result.errors, tr('products_load_failed', 'Failed to load products')))
+          throw new Error(getFirstLoaderError(result.errors, tr('products_load_failed', 'Products not loaded')))
         }
         loadedOnceRef.current = true
         setLoadError(null)
@@ -2196,12 +2197,12 @@ function ProductsFullEditor() {
         }
       } catch (e) {
         if (!isTrackedRequestCurrent(loadRequestRef, requestId)) return
-        const nextMessage = getErrorMessage(e, tr('products_load_failed', 'Failed to load products'))
+        const nextMessage = getErrorMessage(e, tr('products_load_failed', 'Products not loaded'))
         if (!loadedOnceRef.current) {
           setLoadError(nextMessage)
           notify(nextMessage, 'error')
         } else if (!silent) {
-          notify(tr('products_refresh_failed', 'Unable to refresh products right now. Showing the latest loaded data.'), 'warning')
+          notify(tr('products_refresh_failed', 'Not refreshed. Showing last loaded.'), 'warning')
         }
       } finally {
         if (loadWatchdogRef.current !== null) window.clearTimeout(loadWatchdogRef.current)
@@ -5145,7 +5146,7 @@ function ProductsFullEditor() {
   if (loadError && !loading && !products.length && !categories.length && !units.length && !branches.length) return (
     <div className="flex-1 flex flex-col items-center justify-center gap-4 p-8">
       <div className="text-4xl">!</div>
-      <p className="text-red-600 dark:text-red-400 font-medium">{loadError}</p>
+      <p role="alert" className={loadErrorClass(loadError)}>{loadError}</p>
       <button type="button" onClick={() => load(false)} className="btn-primary">Retry</button>
     </div>
   )
@@ -5996,7 +5997,7 @@ function ProductsFullEditor() {
                 const productId = Number(detail?.productId || modalProduct.id || 0)
                 const draftKey = String(detail?.draftKey || '')
                 if (!productId || !draftKey) {
-                  notify(tr('unable_to_minimize', 'Unable to minimize this edit.', 'មិនអាចបង្រួមការកែប្រែនេះបានទេ។'), 'error')
+                  notify(tr('unable_to_minimize', 'Not minimized', 'មិនអាចបង្រួមការកែប្រែនេះបានទេ។'), 'error')
                   return
                 }
                 minimizeWork({

@@ -295,7 +295,7 @@ export default function DuplicatesTab({ t, notify, active = true, includeSupplie
       setClusters(result)
       setLoaded(true)
     } catch {
-      notify(t('could_not_load_duplicates') || 'Could not load conflicts', 'error')
+      notify(t('could_not_load_duplicates') || 'Conflicts not loaded', 'error')
     } finally {
       setLoading(false)
     }

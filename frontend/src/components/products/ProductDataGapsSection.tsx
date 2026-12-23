@@ -143,7 +143,7 @@ export default function ProductDataGapsSection({ t, notify, onPreviewProduct, re
       </div>
 
       {state.status === 'error' ? (
-        <div role="alert" data-product-data-gap-error className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-rose-200 px-4 py-6 text-sm text-rose-700 dark:border-rose-900/50 dark:text-rose-300">
+        <div role="alert" data-product-data-gap-error className="ui-error flex items-center justify-center gap-2 py-4">
           <span>{t('product_data_gaps_load_failed') || 'Could not load these products'}</span>
           <button type="button" onClick={() => void pagerRef.current?.retry()} title={t('retry') || 'Retry'} aria-label={t('retry') || 'Retry'}
             className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10">

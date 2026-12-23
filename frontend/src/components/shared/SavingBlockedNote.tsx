@@ -42,8 +42,8 @@ export function CheckConnectionButton({ className = '' }: { className?: string }
 export default function SavingBlockedNote({ id, text, className = '', textClassName = '' }: { id?: string; text: string; className?: string; textClassName?: string }) {
   if (!text) return null
   return (
-    <div className={`flex items-start gap-2 text-amber-700 dark:text-amber-300 ${className}`}>
-      <p id={id} role="status" className={`min-w-0 flex-1 text-xs leading-relaxed ${textClassName}`}>{text}</p>
+    <div className={`ui-notice is-warn ${className}`}>
+      <p id={id} role="status" className={`ui-notice-text text-xs leading-relaxed ${textClassName}`}>{text}</p>
       <CheckConnectionButton />
     </div>
   )

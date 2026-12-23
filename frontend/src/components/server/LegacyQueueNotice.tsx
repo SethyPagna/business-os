@@ -189,12 +189,12 @@ export default function LegacyQueueNotice({ recordCount, storagePersisted, onClo
         <p>{t('legacy_queue_intro')}</p>
         {/* Only a browser that refused persistent storage can evict these rows; null (not asked yet) stays silent. */}
         {storagePersisted === false ? (
-          <div className="flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-amber-900 dark:bg-amber-950/40 dark:text-amber-100">
-            <span className="min-w-0 flex-1 break-words font-semibold">{t('storage_eviction_title')}</span>
+          <div className="ui-notice is-warn">
+            <span className="ui-notice-text">{t('storage_eviction_title')}</span>
             <InfoHint className="shrink-0" label={t('storage_eviction_title')} text={t('storage_eviction_detail')} />
           </div>
         ) : null}
-        {loadError ? <p className="rounded-lg bg-red-50 px-3 py-2 text-red-700 dark:bg-red-950/40 dark:text-red-200">{loadError}</p> : null}
+        {loadError ? <p role="alert" className="ui-error">{loadError}</p> : null}
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-semibold">{t('legacy_queue_own_count')}: {ownTotal}</span>
           <div className="ml-auto flex items-center gap-2">
@@ -227,8 +227,8 @@ export default function LegacyQueueNotice({ recordCount, storagePersisted, onClo
                     <span className={`shrink-0 rounded px-1 ${item.status === 'failed' ? 'bg-red-100 text-red-700' : 'bg-blue-100 text-blue-700'}`}>{statusLabel(item.status)}</span>
                     <span className="min-w-0 flex-1 truncate">{item.entity_name || ''}</span>
                   </div>
-                  {keptReason ? <p className="break-words pb-1 text-xs leading-relaxed text-red-600 dark:text-red-400">{keptReason}</p>
-                    : item.error ? <p className="break-words pb-1 text-xs leading-relaxed text-red-600 dark:text-red-400">{item.error}</p> : null}
+                  {keptReason ? <p className="ui-error-field mb-1">{keptReason}</p>
+                    : item.error ? <p className="ui-error-field mb-1">{item.error}</p> : null}
                 </li>
               )
             })}

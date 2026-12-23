@@ -45,7 +45,7 @@ export default function SaleCustomerNameModal({ currentName, currentPhone, pendi
           {onRetryPending ? <button type="button" className="btn-secondary" disabled={busy} onClick={onRetryPending}>{translate('sale_bulk_retry', 'Retry original request')}</button> : null}
           {onDiscardPending ? <button type="button" className="btn-secondary" disabled={busy} onClick={onDiscardPending}>{translate('sale_bulk_discard', 'Discard retry')}</button> : null}
         </div> : null}
-        {error ? <div role="alert" className="text-sm text-red-600">{error}</div> : null}
+        {error ? <div role="alert" className="ui-error">{error}</div> : null}
         <div className="flex gap-2 border-t pt-3 dark:border-gray-700">
           <button type="button" className="btn-primary flex-1" disabled={busy || pendingOutcome || !dirty} onClick={() => { void submit() }}>{busy ? translate('saving', 'Saving...') : translate('save', 'Save')}</button>
           <button type="button" className="btn-secondary" disabled={busy} onClick={onClose}>{translate('cancel', 'Cancel')}</button>

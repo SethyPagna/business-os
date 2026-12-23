@@ -1630,7 +1630,7 @@ function ProductFormContent({
               </p>
             )}
             {failedImageMessages.length ? (
-              <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs leading-relaxed text-red-700 dark:border-red-900/40 dark:bg-red-950/30 dark:text-red-300">
+              <p role="alert" className="ui-error">
                 {failedImageMessages.join(' ')}
               </p>
             ) : null}
@@ -2274,7 +2274,7 @@ function ProductFormContent({
       <div className="sticky bottom-0 -mx-5 -mb-5 mt-6 flex flex-col gap-3 border-t border-gray-200 bg-white px-5 pb-5 pt-4 dark:border-gray-700 dark:bg-gray-800">
         {/* Why Save or Minimize was refused (refuseWhileAPhotoFailed); here because this bar shows on every tab. */}
         {failedPhotoRefusals > 0 && firstFailedImageId ? (
-          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm leading-relaxed text-red-700 dark:border-red-900/40 dark:bg-red-950/30 dark:text-red-300">
+          <p role="alert" className="ui-error">
             {tr('image_failed_before_save', 'A photo didn\'t upload — Retry or remove it first', 'រូបភាពមួយមិនបានផ្ទុកឡើងទេ — សូមព្យាយាមម្ដងទៀត ឬលុបវាសិន')}
           </p>
         ) : null}

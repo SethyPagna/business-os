@@ -33,9 +33,9 @@ function barRem(source: string): { padding: number; button: number; minHeight: n
   }
 }
 
-runTest('padding + dismiss button equals the 3rem the shell reserves, so the bar is exactly as tall as its reserve', () => {
+runTest('padding + dismiss button equals the 2.5rem (40px) the shell reserves, so the bar is exactly as tall as its reserve', () => {
   const { padding, button, minHeight } = barRem(app)
-  assert.equal(APP_UPDATE_BAR_HEIGHT_REM, 3)
+  assert.equal(APP_UPDATE_BAR_HEIGHT_REM, 2.5)
   assert.equal(minHeight, APP_UPDATE_BAR_HEIGHT_REM, 'min-h is the reserve')
   assert.equal(padding + button, APP_UPDATE_BAR_HEIGHT_REM, `${padding}rem padding + ${button}rem button`)
 })
@@ -53,22 +53,23 @@ runTest('the restart button has a fixed height no taller than the dismiss button
 })
 
 runTest('mutant: the restart button sized by padding and line height again is caught', () => {
-  const mutated = app.replace('className="h-9 rounded-lg bg-white px-3 text-sm', 'className="rounded-lg bg-white px-3 py-1.5 text-sm')
+  const mutated = app.replace('className="h-9 ui-notice-btn btn-primary text-sm', 'className="ui-notice-btn btn-primary text-sm py-1.5')
   assert.equal(restartButtonClass(mutated).includes('h-9'), false)
 })
 
-runTest('the shell still reserves the same 3rem', () => {
-  assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /appUpdate \? 'pt-\[calc\(3rem\+env\(safe-area-inset-top\)\)\]'/)
+runTest('the shell still reserves the same 2.5rem', () => {
+  assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /appUpdate \? 'pt-\[calc\(2\.5rem\+env\(safe-area-inset-top\)\)\]'/)
 })
 
 runTest('mutant: the old 0.5rem padding is caught', () => {
-  const mutated = app.replace('pb-1.5 pt-[calc(0.375rem+env(safe-area-inset-top))]', 'pb-2 pt-[calc(0.5rem+env(safe-area-inset-top))]')
+  const mutated = app.replace('pb-0.5 pt-[calc(0.125rem+env(safe-area-inset-top))]', 'pb-2 pt-[calc(0.5rem+env(safe-area-inset-top))]')
   const { padding, button } = barRem(mutated)
   assert.notEqual(padding + button, APP_UPDATE_BAR_HEIGHT_REM)
 })
 
 runTest('mutant: a taller dismiss button is caught', () => {
-  const mutated = app.replace('flex h-9 w-9 items-center justify-center rounded-full text-xl', 'flex h-12 w-12 items-center justify-center rounded-full text-xl')
+  assert.ok(app.includes('flex h-9 w-9 items-center justify-center rounded-full text-xl'))
+  const mutated = app.replace('flex h-9 w-9 items-center justify-center rounded-full text-xl','flex h-12 w-12 items-center justify-center rounded-full text-xl')
   const { padding, button } = barRem(mutated)
   assert.notEqual(padding + button, APP_UPDATE_BAR_HEIGHT_REM)
 })

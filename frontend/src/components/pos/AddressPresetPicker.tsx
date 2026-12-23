@@ -72,7 +72,7 @@ export default function AddressPresetPicker({ actorKey, currentAddress, previous
       setCanManage(response.can_manage === true)
     } catch (loadError) {
       if (requestRef.current !== requestId || !isActorReadScopeCurrent(actorScope, false)) return
-      setError(loadError instanceof Error ? loadError.message : tr('address_preset_load_failed', 'Failed to load saved address options.'))
+      setError(loadError instanceof Error ? loadError.message : tr('address_preset_load_failed', 'Addresses not loaded'))
     } finally {
       if (requestRef.current === requestId && isActorReadScopeCurrent(actorScope, false)) setLoading(false)
     }
@@ -110,7 +110,7 @@ export default function AddressPresetPicker({ actorKey, currentAddress, previous
       const conflict = saveError && typeof saveError === 'object' && (saveError as { code?: unknown }).code === 'write_conflict'
       setError(conflict
         ? tr('address_preset_conflict', 'Saved addresses changed on another device. Reload before saving again.')
-        : saveError instanceof Error ? saveError.message : tr('address_preset_save_failed', 'Failed to save address options.'))
+        : saveError instanceof Error ? saveError.message : tr('address_preset_save_failed', 'Addresses not saved'))
       return false
     } finally {
       if (requestRef.current === requestId && isActorReadScopeCurrent(actorScope, false)) setSaving(false)
@@ -171,7 +171,7 @@ export default function AddressPresetPicker({ actorKey, currentAddress, previous
         </label>
 
         {error ? (
-          <div role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-950/30 dark:text-rose-300">
+          <div role="alert" className="ui-error">
             <div className="break-words">{error}</div>
             <button type="button" className="mt-1 font-semibold underline" disabled={loading || saving} onClick={() => void load()}>{tr('address_preset_reload', 'Reload')}</button>
           </div>

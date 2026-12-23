@@ -459,7 +459,7 @@ await check('the iOS band is one Download + Install button that opens the drawn 
   for (const [language, install, close] of [['en', 'Install', 'Dismiss notification'], ['km', 'ដំឡើង', 'បិទការជូនដំណឹង']] as const) {
     const html = await renderBand({ userAgent: USER_AGENTS.iphoneSafari, maxTouchPoints: 5 }, language)
     const text = visibleText(html)
-    assert.ok(text.includes(String(readPack(language).ios_install_hint)), `${language}: the band says what the sheet will show`)
+    assert.ok(text.includes(String(readPack(language).install_staff_ios)), `${language}: the band says what the sheet will show`)
     assert.doesNotMatch(text, /Share|ចែករំលែក|•••/, `${language}: the long Share/••• sentence moved into the sheet, where it is drawn`)
     assert.doesNotMatch(text, OFFLINE_OR_STAFF_NAMES, `${language}: no offline promise (owner cancelled offline mode)`)
     const labelled = buttons(html).filter(({ inner }) => visibleText(inner) !== '')
@@ -475,7 +475,7 @@ await check('a browser that cannot install gets a one-line hint and no Install b
   for (const userAgent of [USER_AGENTS.iphoneInstagram, USER_AGENTS.iphoneOpera, USER_AGENTS.androidWebView]) {
     for (const [language, close] of [['en', 'Dismiss notification'], ['km', 'បិទការជូនដំណឹង']] as const) {
       const html = await renderBand({ userAgent, maxTouchPoints: 5 }, language)
-      const hint = String(readPack(language).install_open_elsewhere_hint)
+      const hint = String(readPack(language).install_staff_elsewhere)
       assert.ok(visibleText(html).includes(hint), `${language}: ${userAgent} reads the hint`)
       assert.equal(buttons(html).filter(({ inner }) => visibleText(inner) !== '').length, 0, 'nothing to press: the only button is the icon-only close')
       assertIconOnlyButtonsNamedByTooltip(html, close)
@@ -536,6 +536,8 @@ const INSTALL_PACK_KEYS = [
   'ios_install_chip_add',
   'ios_install_step_web_app',
   'install_shop_band',
+  'install_staff_ios',
+  'install_staff_elsewhere',
 ]
 const RETIRED_INSTALL_KEYS = ['install_shop_ios_hint', 'install_shop_detail']
 
@@ -606,7 +608,7 @@ async function renderStaffBand(hostname: string, language: Language, page = 'das
 await check('the staff band shows the pack text on the admin host and nothing on the shop host', async () => {
   for (const language of ['en', 'km'] as const) {
     const html = await renderStaffBand('admin.leangbeauty.com', language)
-    assert.ok(visibleText(html).includes(String(readPack(language).ios_install_hint)), `${language}: the admin host shows the band in the UI language`)
+    assert.ok(visibleText(html).includes(String(readPack(language).install_staff_ios)), `${language}: the admin host shows the band in the UI language`)
   }
   assert.equal(await renderStaffBand('leangbeauty.com', 'en'), '', 'staff signing in on the shop host must not install a shop-named app')
 })

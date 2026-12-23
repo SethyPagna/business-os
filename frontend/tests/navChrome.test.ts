@@ -57,12 +57,12 @@ const LAYER_ANCHOR = '{moreOpen ? (\n        <>'
 
 runTest('the chrome offset answers all four (update bar x auto-hidden header) states', () => {
   assert.equal(MOBILE_HEADER_HEIGHT_REM, 4)
-  assert.equal(APP_UPDATE_BAR_HEIGHT_REM, 3)
+  assert.equal(APP_UPDATE_BAR_HEIGHT_REM, 2.5)
   const v = (headerVisible: boolean, appUpdateVisible: boolean) =>
     mobileChromeViewportOffset({ headerVisible, appUpdateVisible })
   assert.equal(v(true, false), 'calc(4rem + env(safe-area-inset-top))')
-  assert.equal(v(true, true), 'calc(7rem + env(safe-area-inset-top))')
-  assert.equal(v(false, true), 'calc(3rem + env(safe-area-inset-top))')
+  assert.equal(v(true, true), 'calc(6.5rem + env(safe-area-inset-top))')
+  assert.equal(v(false, true), 'calc(2.5rem + env(safe-area-inset-top))')
   // Both bars gone: the layer still clears the notch, and only the notch.
   assert.equal(v(false, false), 'env(safe-area-inset-top)')
 })
