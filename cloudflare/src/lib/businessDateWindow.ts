@@ -47,6 +47,52 @@ export const BUSINESS_TZ_FORWARD = '+7 hours'
 /** SQLite datetime modifier that shifts a local wall-clock instant back to UTC. */
 export const BUSINESS_TZ_BACK = '-7 hours'
 
+// Promotion and discount windows. A date-only bound is a whole day of the business calendar: a start
+// begins at 00:00 and an end lasts until that day is over; a bound that carries a time keeps its meaning.
+// Sales captured before this rule hold date-only text that meant UTC midnight, so the captured-pool
+// evaluator reads them through legacyWindowBound.
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
+const BUSINESS_OFFSET = `+${String(Math.floor(BUSINESS_UTC_OFFSET_MINUTES / 60)).padStart(2, '0')}:${String(BUSINESS_UTC_OFFSET_MINUTES % 60).padStart(2, '0')}`
+
+export function explicitWindowBound(value: unknown, end: boolean): string | null {
+  const text = String(value ?? '').trim()
+  if (!text) return null
+  return DATE_ONLY.test(text) ? `${text}T${end ? '23:59:59.999' : '00:00:00'}${BUSINESS_OFFSET}` : text
+}
+
+export function legacyWindowBound<T>(value: T): T | string {
+  const text = typeof value === 'string' ? value.trim() : ''
+  return DATE_ONLY.test(text) ? `${text}T00:00:00Z` : value
+}
+
+export function windowOpen(startsAt: unknown, endsAt: unknown, nowMs: number): boolean {
+  const starts = explicitWindowBound(startsAt, false)
+  const ends = explicitWindowBound(endsAt, true)
+  if (starts) {
+    const t = new Date(starts).getTime()
+    if (!Number.isNaN(t) && t > nowMs) return false
+  }
+  if (ends) {
+    const t = new Date(ends).getTime()
+    if (!Number.isNaN(t) && t < nowMs) return false
+  }
+  return true
+}
+
+/**
+ * A promotion or discount bound column as the UTC instant it means: a date-only value is a whole
+ * business day (promotionRules.ts windowOpen), anything else keeps its meaning. `start` is its first
+ * instant, `end` the last one inside it, `over` the first one after it.
+ */
+export function dayBoundSql(col: string, bound: 'start' | 'end' | 'over', format = 'datetime'): string {
+  const shift = bound === 'start' ? `'${BUSINESS_TZ_BACK}'`
+    : bound === 'over' ? `'+1 day', '${BUSINESS_TZ_BACK}'`
+      : `'+1 day', '${BUSINESS_TZ_BACK}', '${format === 'datetime' ? '-1 seconds' : '-0.001 seconds'}'`
+  const shifted = format === 'datetime' ? `datetime(trim(${col}), ${shift})` : `strftime('${format}', trim(${col}), ${shift})`
+  const kept = format === 'datetime' ? `datetime(${col})` : col
+  return `CASE WHEN trim(${col}) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' THEN ${shifted} ELSE ${kept} END`
+}
+
 /** Local (UTC+7) calendar date of a UTC timestamp column, e.g. for GROUP BY. */
 export function localDateExpr(col: string): string {
   return `date(${col}, '${BUSINESS_TZ_FORWARD}')`

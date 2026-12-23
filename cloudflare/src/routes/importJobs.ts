@@ -28,6 +28,7 @@ import { getPlanLimits, resolvePlanTier } from '../lib/planTier'
 import { PRODUCT_SUPPLIER_REFUSAL } from '../lib/productSupplierGate'
 import { PRODUCT_DISCOUNT_PRICE_REFUSAL } from '../lib/productDiscountGate'
 import { dispatchImportWork } from '../lib/queueDispatch'
+import { hideDatabaseTextInCsv } from '../lib/sql/databaseText'
 
 const app = new Hono<{ Bindings: Env; Variables: { user: SessionUser } }>()
 app.use('*', requireAuth)
@@ -1756,7 +1757,8 @@ app.get('/:id/errors.csv', async (c) => {
   const denied = await requireImportPermission(c as any, job)
   if (denied) return denied
   // The error messages quote the number a row matched; without the full-phone permission they read masked, as in the JSON views.
-  const rawCsv = await buildErrorsCsv(c.env, id)
+  const stored = await buildErrorsCsv(c.env, id)
+  const rawCsv = (c.env as { DB_BACKEND?: unknown }).DB_BACKEND ? hideDatabaseTextInCsv(stored) : stored
   const csv = canSeeFullPhones(c.get('user')) ? rawCsv : maskQuotedPhones(rawCsv)
   // BOM: errors.csv is opened in Excel, whose codepage guess without one
   // turns the Khmer product names inside error messages into '?' (the same

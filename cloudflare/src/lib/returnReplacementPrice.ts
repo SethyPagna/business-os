@@ -3,7 +3,7 @@ import { MoneyPrecisionError, sellingPriceCeilCent } from './moneyPrecision'
 import { hasAnyPermission, type PermissionUser } from './permissions'
 import { normalizePromotionRule } from './promotionRules'
 import type { ReturnedSoldLine } from './returnsStock'
-import { capturePricingProduct, evaluateCapturedPricingPool, SaleItemPricingError, type CapturedPricingPool } from './saleItemPricing'
+import { capturePricingProduct, capturePricingRule,evaluateCapturedPricingPool, SaleItemPricingError, type CapturedPricingPool } from './saleItemPricing'
 import { selectInChunks } from './sqlBinding'
 
 // What a return's replacement line may be priced at. A replacement is an ordinary sale line, so the price follows
@@ -127,7 +127,7 @@ async function promotionUnitPrices(db: D1Compat, lines: readonly ReplacementPric
   try {
     const pool: CapturedPricingPool = {
       version: 1, pool_key: crypto.randomUUID(), evaluation_time: new Date().toISOString(), exchange_rate: exchangeRate,
-      rules: rules as CapturedPricingPool['rules'],
+      rules: (rules as CapturedPricingPool['rules']).map(capturePricingRule),
       lines: lines.map((line, index) => {
         const row = byId.get(line.productId)
         if (!row) throw new SaleItemPricingError()

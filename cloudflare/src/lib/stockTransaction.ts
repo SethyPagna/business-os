@@ -53,6 +53,8 @@ async function execute<T>(businessCount: number, dispatch: () => Promise<T[]>): 
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     if (message.includes('$[stock_schema_unavailable]')) throw new StockTransactionUnavailableError()
+    // Set only by the libSQL driver (lib/sql): the batch was sent and no answer came back.
+    if ((error as { code?: unknown } | null)?.code === 'outcome_unknown') throw Object.assign(new StockTransactionOutcomeUnknownError(), { lostAnswer: true })
     throw error
   }
   if (!Array.isArray(results) || results.length !== stockTransactionStatementCount(businessCount)) {

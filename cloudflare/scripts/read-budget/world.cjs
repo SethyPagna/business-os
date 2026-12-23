@@ -42,6 +42,10 @@ class BudgetDate extends RealDate {
   static now() { return clockNow() }
 }
 globalThis.Date = BudgetDate;
+// A request may carry x-budget-uuid (8 hex digits): every id crypto.randomUUID makes for it starts with them. A range read over one session's rows steps one row
+// further when another session's id sorts after it, so a fixture that leaves two sessions pins their order, or its shapes' counts change from run to run.
+// crypto.randomUUID is replaced for such a request only: every other request, and every test that sends no header, runs with the real one.
+const realUUID = crypto.randomUUID;
 function patchCache() {
   if (cachePatched) return; cachePatched = true;
   const c = caches.default; const realMatch = c.match.bind(c);
@@ -129,9 +133,12 @@ export default { ...worker, async fetch(request, env, ctx) {
   forceMiss = request.headers.get('x-budget-miss') === '1';
   const pinned = Number(request.headers.get('x-budget-clock'));
   clock = Number.isFinite(pinned) && pinned > 0 ? { ms: pinned, real: RealDate.now() } : null;
+  const uuidStart = /^[0-9a-f]{8}$/.exec(request.headers.get('x-budget-uuid') || '')?.[0];
+  if (uuidStart) crypto.randomUUID = () => uuidStart + realUUID.call(crypto).slice(8);
   const { counter, result, error } = await counted((c) => worker.fetch(request, w, c));
   forceMiss = false;
   clock = null;
+  if (uuidStart) crypto.randomUUID = realUUID;
   const h = { 'x-d1-calls': String(counter.calls), 'x-d1-statements': String(counter.statements), 'x-d1-rr': String(counter.rr), 'x-d1-rw': String(counter.rw), 'x-d1-bgerr': counter.bgError ? encodeURIComponent(counter.bgError.slice(0, 200)) : '' };
   if (error) return new Response('WRAPPER ' + String(error && error.stack || error), { status: 599, headers: h });
   const body = await result.arrayBuffer();
@@ -310,7 +317,7 @@ async function bootWorld({ tier = 'free', seedVariant = 'base', persistDir, seed
   const clockHeader = () => (world.clockMs != null ? world.clockMs : fakeStart != null ? fakeStart + (Date.now() - realStart) : null)
   world.send = async (method, url, body, opts = {}) => {
     const cookie = opts.cookie === undefined ? world.cookie : opts.cookie
-    const init = { method, headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin', origin: ORIGIN, ...(cookie ? { cookie } : {}), ...(opts.miss ? { 'x-budget-miss': '1' } : {}), ...(clockOf(opts) ? { 'x-budget-clock': String(clockOf(opts)) } : {}) },
+    const init = { method, headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin', origin: ORIGIN, ...(cookie ? { cookie } : {}), ...(opts.miss ? { 'x-budget-miss': '1' } : {}), ...(clockOf(opts) ? { 'x-budget-clock': String(clockOf(opts)) } : {}), ...(world.uuidStart ? { 'x-budget-uuid': world.uuidStart } : {}) },
       ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }) }
     const started = Date.now()
     let timer

@@ -58,6 +58,11 @@ Module._load = function patchedLoad(request, parent, isMain) {
     providerCanUseWebResearch: () => false,
   }
   if (request === './rateLimit') return { checkRateLimit: async () => ({ allowed: true }) }
+  if (request === './businessDateWindow') {
+    const real = { exports: {} }
+    new Function('exports', 'module', transpile('lib/businessDateWindow.ts').outputText)(real.exports, real)
+    return real.exports
+  }
   return originalLoad.call(this, request, parent, isMain)
 }
 const portalAiModuleObj = { exports: {} }

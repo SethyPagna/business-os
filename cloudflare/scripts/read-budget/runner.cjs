@@ -21,10 +21,16 @@ const getSwitches = (budgets) => (process.env.READ_BUDGET_SWITCHES === 'off' ? u
 const PARTS = 3
 const part = (id) => [...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % PARTS
 
+// The waiting count's id sorts after the open count's, the order the pinned rows of the waiting-count shapes were measured in.
+const CHECK_ID_START = '00000000'
+const WAITING_ID_START = 'ffffffff'
+
 async function ensureCheckId(world) {
   if (world.state?.checkId) return world.state.checkId
   const ids = (await world.all('SELECT id FROM products WHERE is_active=1 ORDER BY id LIMIT 20')).map((r) => r.id)
-  const r = await world.send('POST', '/api/inventory-checks/sessions', { branchId: 1, title: 'Budget count', productIds: ids, scope: {}, requestId: 'budget-check-1' })
+  world.uuidStart = CHECK_ID_START
+  let r
+  try { r = await world.send('POST', '/api/inventory-checks/sessions', { branchId: 1, title: 'Budget count', productIds: ids, scope: {}, requestId: 'budget-check-1' }) } finally { world.uuidStart = undefined }
   world.state = { ...world.state, checkId: r.json?.item?.id || 'none' }
   return world.state.checkId
 }
@@ -33,7 +39,8 @@ async function ensureCheckId(world) {
 async function ensureWaitingId(world) {
   if (world.state?.waitingId) return world.state.waitingId
   let made
-  try { made = await waitingCount(world, { offset: 1350, counting: true, fixStock: false }) } finally { await world.restoreSwitches() }
+  world.uuidStart = WAITING_ID_START
+  try { made = await waitingCount(world, { offset: 1350, counting: true, fixStock: false }) } finally { world.uuidStart = undefined; await world.restoreSwitches() }
   world.state = { ...world.state, waitingId: made.id }
   return made.id
 }

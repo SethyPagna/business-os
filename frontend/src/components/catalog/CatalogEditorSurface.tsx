@@ -471,7 +471,7 @@ function CatalogEditorSurfaceContent() {
   // Until the server's stored values arrive, the fields show nothing and are
   // locked, so nothing can be typed over a value the editor has not seen.
   const privateAiLocked = privateAiStatus !== 'loaded'
-  const privateAiNotice = privateAiStatus === 'failed' ? copy('failed_to_load_data', 'Failed to load data') : copy('loading', 'Loading...')
+  const privateAiNotice = privateAiStatus === 'failed' ? copy('failed_to_load_data', 'Not loaded') : copy('loading', 'Loading...')
   // The seller-identity fields the public site's legal pages print, named
   // in the words of their own inputs below so the owner never has to guess
   // which of the five is empty. This summary is the ONLY place the gap is
@@ -1718,7 +1718,8 @@ function CatalogEditorSurfaceContent() {
                 onChange={(event) => setDraft('customer_portal_about_content', event.target.value)}
               />
               <p className="mt-1 text-xs leading-5 text-slate-500">
-                {copy('aboutNoTranslateHint', 'If a visitor translates this page with their browser, words in double square brackets stay exactly as written, for example [[Leang Cosmetics]].')}
+                {copy('aboutNoTranslateHint', 'If a visitor translates this page with their browser, words in double square brackets stay exactly as written, for example [[{name}]].')
+                  .replace('{name}', String(editorDraft.business_name || previewConfig.businessName || '').trim() || ed('web_editor_shop_name', 'Shop name', 'ឈ្មោះហាង'))}
               </p>
             </div>
 

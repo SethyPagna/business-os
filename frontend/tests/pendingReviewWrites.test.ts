@@ -18,6 +18,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import test from 'node:test'
+import { DATE_WINDOW_REVERSED_MESSAGE, dateWindowReversed } from '../src/utils/dateWindowOrder.ts'
 
 const ts = createRequire(new URL('../../cloudflare/package.json', import.meta.url))('typescript')
 const read = (file: string): string => readFileSync(new URL(file, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
@@ -63,6 +64,7 @@ async function saveDiscountWith(answer: () => Promise<unknown>, language: 'en' |
   const calls: Array<[string, ...unknown[]]> = []
   const pack = packs[language]
   const run = load(source, 'saveDiscount', {
+    dateWindowReversed, DATE_WINDOW_REVERSED_MESSAGE,
     canManageDiscounts: true,
     discountDraft: draft,
     savingDiscount: false,

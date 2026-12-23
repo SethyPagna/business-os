@@ -16,7 +16,7 @@
       {"id":"settings-payment-methods-impact","cold_calls":85,"reason":"The payment-method impact count walks the sales report call by call while report_atomic and report_atomic_long are OFF live (ops run 42681892423); the free pass measures 17. Fixed by the same flip (confirmed by that measurement only), then remove this entry."}
     ]}
   },
-  "reasons": {"count-tasks-pinned":"the count-task routes (docs/contracts/inventory-check-tasks-20261119.md): D1 calls and table rows written are pinned per route by scripts/test-inventory-check-tasks-native.cjs (scenario budget) over the real routes in an in-memory database; rows READ are not measured in this Miniflare world yet, and the plans that bound them are pinned by scripts/test-migration-0318-inventory-check-task-index-pure.cjs","static-or-document":"served assets or documents; no D1 read","write-not-measured":"a write route with no measured shape yet; the slice that changes it adds one","get-not-in-shapes":"a GET with no shape yet: OAuth callback, job poll, download, duplicate check"},
+  "reasons": {"count-tasks-pinned":"the count-task routes (docs/contracts/inventory-check-tasks-20261119.md): D1 calls and table rows written are pinned per route by scripts/test-inventory-check-tasks-native.cjs (scenario budget) over the real routes in an in-memory database; rows READ are not measured in this Miniflare world yet, and the plans that bound them are pinned by scripts/test-migration-0318-inventory-check-task-index-pure.cjs","static-or-document":"served assets or documents; no D1 read","write-not-measured":"a write route with no measured shape yet; the slice that changes it adds one","operator-database-move":"the one-time database move, called by the operator with a secret, a handful of times: job row, lock row and one user; the copy itself runs in the queue within the per-invocation call limit (scripts/test-db-copy-engine-pure.cjs)","get-not-in-shapes":"a GET with no shape yet: OAuth callback, job poll, download, duplicate check"},
   "exemptions": [
     {"method":"GET","route":"/admin/*","class":"N","reason":"static-or-document"},
     {"method":"GET","route":"/admin","class":"N","reason":"static-or-document"},
@@ -128,6 +128,7 @@
     {"method":"DELETE","route":"/api/import-jobs/:id","class":"N","reason":"write-not-measured"},
     {"method":"POST","route":"/api/import-jobs","class":"N","reason":"write-not-measured"},
     {"method":"POST","route":"/api/internal/branch-cutover/:action","class":"N","reason":"write-not-measured"},
+    {"method":"POST","route":"/api/internal/database-copy/:action","class":"P","reason":"operator-database-move"},
     {"method":"GET","route":"/api/inventory-checks/tasks","class":"N","reason":"count-tasks-pinned"},
     {"method":"POST","route":"/api/inventory-checks/tasks","class":"N","reason":"count-tasks-pinned"},
     {"method":"POST","route":"/api/inventory-checks/tasks/:id/pickup","class":"N","reason":"count-tasks-pinned"},

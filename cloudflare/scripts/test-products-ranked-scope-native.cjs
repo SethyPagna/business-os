@@ -108,7 +108,7 @@ async function answer(on, shape) {
   let m = app.mark()
   await app.get(url('page=1&pageSize=10&sort=name_asc'))
   const rankingsOf = (mk) => app.since(mk).filter((sql) => /SELECT family_root_id FROM families ORDER BY/.test(sql)).length
-  const edgeScans = (mk) => app.since(mk).filter((sql) => /datetime\(discount_starts_at\) > datetime/.test(sql)).length
+  const edgeScans = (mk) => app.since(mk).filter((sql) => /datetime\(discount_starts_at\) END > datetime/.test(sql)).length
   check('the first read of a scope ranks once', rankingsOf(m) === 1)
   const rankingSql = app.since(m).find((sql) => /SELECT family_root_id FROM families ORDER BY/.test(sql))
   // Tied families (the two blank-named roots) come out of the GROUP BY in key order on this plan, so the order alone cannot tell a missing tie-break; the statement must carry it, as the seek-page statement does.

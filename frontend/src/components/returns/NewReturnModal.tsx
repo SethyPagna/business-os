@@ -1179,7 +1179,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
       unsavedChanges={{ dirty: returnDirty }}
     >
       <div className="space-y-3">
-        {pendingError && <p role="alert" className="text-sm text-red-600">{T('return_v1_storage_failed', 'The original return request could not be saved safely. No new request was sent.')}</p>}
+        {pendingError && <p role="alert" className="ui-error">{T('return_v1_storage_failed', 'The original return request could not be saved safely. No new request was sent.')}</p>}
 
         {/* The modal opens on real content: the receipt search, and under it
             the items of whichever sale gets picked. Finding the sale is the

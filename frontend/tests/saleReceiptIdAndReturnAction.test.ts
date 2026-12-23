@@ -161,7 +161,7 @@ assert.match(printReceipt, /overflow-wrap: anywhere;\s*\n\s*word-break: break-wo
 
 // The receipt view's own Return action, same gate, same guard.
 assert.match(receipt, /onReturn\?: \(\) => void/, 'the receipt view must accept the Return action')
-assert.match(receipt, /disabled=\{returnDisabledReason !== ''\}/, 'the receipt view Return button obeys the same block reason')
+assert.match(receipt, /onSelect: onReturn,\s*disabled: returnDisabledReason !== '',/, 'the receipt view Return row obeys the same block reason')
 assert.match(sales, /onReturn=\{canAddReturn \? \(\) => \{ setSelectedSale\(null\); startReturnForSale\(selectedSale\) \} : undefined\}/, 'the receipt view is wired behind the same grant')
 assert.match(sales, /returnDisabledReason=\{returnBlockedReasonFor\(selectedSale\)\}/, 'the receipt view is wired to the same guard')
 

@@ -1551,7 +1551,7 @@ export default function SaleDetailModal({
         className="input w-full text-sm"
       />
       {deliveryContactsLoading ? <div className="text-[11px] text-gray-400">{t('loading') || 'Loading…'}</div> : null}
-      {deliveryContactsError ? <div role="alert" className="text-[11px] font-medium text-red-600 dark:text-red-400">{deliveryContactsError}</div> : null}
+      {deliveryContactsError ? <div role="alert" className="ui-error-field">{deliveryContactsError}</div> : null}
       {!deliveryContactsLoading && !deliveryContactsError ? (
         <div className="max-h-36 space-y-1 overflow-y-auto">
           {deliveryOptions.map((option) => (
@@ -2050,7 +2050,7 @@ export default function SaleDetailModal({
                         <button type="button" disabled={amendSaving} onClick={stageDeliveryAddition} className="rounded bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
                           {translateOr('amend_apply', 'Apply', 'អនុវត្ត')}
                         </button>
-                        {amendMutationError && !amendConfirm ? <div role="alert" className="text-[11px] font-medium text-red-600 dark:text-red-400">{amendMutationError}</div> : null}
+                        {amendMutationError && !amendConfirm ? <div role="alert" className="ui-error-field">{amendMutationError}</div> : null}
                       </div>
                     ) : null}
                   </div>
@@ -2094,7 +2094,7 @@ export default function SaleDetailModal({
                         {canAmendDeliveryMoney ? <button type="button" disabled={amendSaving} onClick={() => { amendDraftRef.current = captureLineDraft(); setActualCostText(actualCostUsd === null ? '' : String(actualCostUsd)); setActualCostEditing(true); setAmendMutationError('') }} className="min-h-10 shrink-0 rounded px-1 text-xs font-semibold text-blue-700 dark:text-blue-300">{t('edit') || 'Edit'}</button> : null}
                       </>}
                     </div>
-                    {amendMutationError && actualCostEditing && !amendConfirm ? <p role="alert" className="text-xs text-red-600">{amendMutationError}</p> : null}
+                    {amendMutationError && actualCostEditing && !amendConfirm ? <p role="alert" className="ui-error-field">{amendMutationError}</p> : null}
                   </div>
                 ) : null}
                 {/* The note the cashier typed at checkout. It used to be a
@@ -2298,7 +2298,7 @@ export default function SaleDetailModal({
                               <input id={`amend-discount-${lineId}`} aria-label={t('discount') || 'Discount'} type="number" min="0" step="0.01" inputMode="decimal" disabled={amendSaving} value={amendDiscountText} onChange={(event) => { if (!amendDiscountType) setAmendDiscountType('fixed'); setAmendDiscountText(event.target.value) }} style={{ width: saleEditorInputWidth(amendDiscountText) }} className="h-7 min-w-10 rounded border border-amber-300 bg-white px-1 py-0.5 text-right text-[11px] dark:border-amber-700 dark:bg-gray-800" />
                               <button type="button" disabled={amendSaving} aria-label={translateOr('clear_discount', 'Clear discount', 'លុបការបញ្ចុះតម្លៃ')} onClick={() => { setAmendDiscountType(null); setAmendDiscountText('0') }} className="rounded px-1 py-0.5">×</button>
                             </div>
-                          </div>{editorRefusal ? <p role="alert" data-sale-line-discount-refusal="" className="ml-auto mt-0.5 max-w-[16rem] whitespace-normal text-right text-[10px] font-medium text-red-600 dark:text-red-400">{editorRefusal}</p> : null}</> : <span className="inline-flex items-baseline gap-1">{unknownRecordedUnit ? '—' : fmtUSD(displayPrice)}{!unknownRecordedUnit && !unknownRecordedTotal && displayDiscount > 0 ? <span className="text-[10px] text-amber-700 dark:text-amber-400" title={String(item.product_discount_label || '')}>(-{fmtUSD(displayDiscount)}{promotionLabel ? ` ${promotionLabel}` : ''})</span> : null}</span>}
+                          </div>{editorRefusal ? <p role="alert" data-sale-line-discount-refusal="" className="ui-error-field ml-auto mt-0.5 max-w-[16rem] whitespace-normal text-right">{editorRefusal}</p> : null}</> : <span className="inline-flex items-baseline gap-1">{unknownRecordedUnit ? '—' : fmtUSD(displayPrice)}{!unknownRecordedUnit && !unknownRecordedTotal && displayDiscount > 0 ? <span className="text-[10px] text-amber-700 dark:text-amber-400" title={String(item.product_discount_label || '')}>(-{fmtUSD(displayDiscount)}{promotionLabel ? ` ${promotionLabel}` : ''})</span> : null}</span>}
                         </td>
                         <td data-sale-line-total="" className="whitespace-nowrap px-1.5 py-1.5 text-right align-top text-[11px] font-semibold tabular-nums sm:px-2">{unknownRecordedTotal && !preview ? '—' : fmtUSD(displayTotal)}</td>
                         <td data-sale-line-edit="" className="whitespace-nowrap px-1.5 py-1.5 text-right align-top sm:px-2">
@@ -2365,7 +2365,7 @@ export default function SaleDetailModal({
                                   <div className="mt-1 text-[11px] text-gray-400">{t('loading') || 'Loading'}</div>
                                 ) : null}
                                 {addSearchError ? (
-                                  <div role="alert" className="mt-1.5 flex items-start justify-between gap-2 rounded border border-red-200 bg-red-50 px-2 py-1.5 text-[11px] text-red-700 dark:border-red-900 dark:bg-red-950/20 dark:text-red-300">
+                                  <div role="alert" className="ui-error mt-1.5 flex items-start justify-between gap-2">
                                     <span className="min-w-0 flex-1 break-words">{addSearchError}</span>
                                     <button type="button" disabled={addSearching || addLoadingMore} onClick={retryAddProductSearch} className="min-h-7 shrink-0 rounded px-1.5 font-semibold underline underline-offset-2">{t('retry') || 'Retry'}</button>
                                   </div>
@@ -2421,7 +2421,7 @@ export default function SaleDetailModal({
                                 ) : null}
                               </div>
                             ) : null}
-                            {amendMutationError && !amendConfirm && amendMutationError !== editorRefusal ? <p role="alert" data-sale-line-edit-error="" className="mt-1 text-[11px] font-medium text-red-600 dark:text-red-400">{amendMutationError}</p> : null}
+                            {amendMutationError && !amendConfirm && amendMutationError !== editorRefusal ? <p role="alert" data-sale-line-edit-error="" className="ui-error-field mt-1">{amendMutationError}</p> : null}
                             </div>
                           </td>
                         </tr>
@@ -2558,7 +2558,7 @@ export default function SaleDetailModal({
                             The editor stays open and the typed value stays put:
                             a failed action keeps the form. */}
                         {amendMutationError && !amendConfirm ? (
-                          <p role="alert" className="mt-1 text-right text-[11px] font-medium text-red-600 dark:text-red-400">{amendMutationError}</p>
+                          <p role="alert" className="ui-error-field mt-1 text-right">{amendMutationError}</p>
                         ) : null}
                       </td>
                     </tr>
@@ -2684,7 +2684,7 @@ export default function SaleDetailModal({
                 <p className="mt-2 text-xs text-gray-400">{t('loading') || 'Loading'}</p>
               ) : null}
               {addSearchError ? (
-                <div role="alert" className="mt-2 flex items-start justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-2.5 py-2 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/20 dark:text-red-300">
+                <div role="alert" className="ui-error mt-2 flex items-start justify-between gap-2">
                   <span className="min-w-0 flex-1 break-words">{addSearchError}</span>
                   <button type="button" disabled={addSearching || addLoadingMore} onClick={retryAddProductSearch} className="min-h-8 shrink-0 rounded px-2 font-semibold underline underline-offset-2">{t('retry') || 'Retry'}</button>
                 </div>
@@ -2803,7 +2803,7 @@ export default function SaleDetailModal({
                           </button>
                         </div>
                         {addStockMoves && (line.stockQuantity <= 0 || line.quantity > line.stockQuantity) ? (
-                          <p role="alert" className="mt-1 text-[11px] font-medium text-red-600 dark:text-red-400">
+                          <p role="alert" className="ui-error-field mt-1">
                             {`${t('error') || 'Error'}: ${line.stockQuantity <= 0 ? t('no_stock_in_branch') : t('not_enough_stock')}`}
                           </p>
                         ) : null}
@@ -2845,7 +2845,7 @@ export default function SaleDetailModal({
                   >
                     {addSaving ? (t('loading') || 'Saving') : (translateOr('add_items_submit', 'Add to sale', 'បន្ថែមទៅការលក់'))}
                   </button>
-                  {addMutationError && !addConfirmOpen ? <p role="alert" className="mt-1 text-[11px] font-medium text-red-600 dark:text-red-400">{addMutationError}</p> : null}
+                  {addMutationError && !addConfirmOpen ? <p role="alert" className="ui-error-field mt-1">{addMutationError}</p> : null}
                 </>
               )}
             </section>

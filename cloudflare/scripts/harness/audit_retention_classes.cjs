@@ -264,6 +264,10 @@ const ROWS = [
   ['backup', 'restore', KEPT],
   ['backup', 'update', PURGED],
   ['backup', 'maintenance_release_failed', PURGED],
+  // The database move. Not in the delete predicate's kept list (that needs a migration), so they follow the setting.
+  ['system', 'database_move_begin', PURGED],
+  ['system', 'database_move_unlock', PURGED],
+  ['system', 'database_move_abort', PURGED],
   ['backup', 'drive_connect', PURGED],
   ['backup', 'drive_disconnect', PURGED],
   ['audit_log', 'audit_log_retention_auto_delete', PURGED],

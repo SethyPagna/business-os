@@ -1014,6 +1014,26 @@ assert.strictEqual(isD1CpuLimitError(new Error('Network request failed')), false
   console.log('PASS runD1BatchInChunks still propagates a genuine (non-CPU-budget) D1 error')
 }
 
+// The other backend's errors carry a code instead of D1's wording: a chunk that is too large or ran out of transaction
+// time is halved, and a lost answer never is (the first half could apply twice).
+{
+  const sqlError = (code, message) => Object.assign(new Error(message), { name: 'SqlError', code })
+  const run = async (error) => {
+    const sizes = []
+    const fakeDb = { batch: async (statements) => { sizes.push(statements.length); if (statements.length > 1) throw error; return [{ success: true }] } }
+    const statements = [{ sql: 'x', params: {} }, { sql: 'y', params: {} }]
+    const failure = await runD1BatchInChunks(fakeDb, statements, 2).then(() => null, (thrown) => thrown)
+    return { sizes, failure }
+  }
+  for (const error of [sqlError('too_large', 'libsql: the request is too large (HTTP 413)'), sqlError('unknown', 'SQLite error: Transaction timed-out')]) {
+    assert.deepStrictEqual(await run(error), { sizes: [2, 1, 1], failure: null }, `split on ${error.code}`)
+  }
+  for (const error of [sqlError('outcome_unknown', 'the wait limit passed; the transaction timed out, too large'), sqlError('constraint', 'SQLite error: UNIQUE constraint failed: t.v')]) {
+    assert.deepStrictEqual(await run(error), { sizes: [2], failure: error }, `never split on ${error.code}`)
+  }
+  console.log('PASS a chunk too large or out of transaction time on the other backend is halved; an unknown outcome is not')
+}
+
 // This is the actual bug from the report: the job's OWN failure-recording
 // write also throws (simulating D1 being momentarily unavailable right
 // after the CPU-limit reset). Before the fix, this left the job stuck at

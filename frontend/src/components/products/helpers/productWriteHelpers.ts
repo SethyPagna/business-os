@@ -2,6 +2,8 @@ import { editableMoneyValue, normalizeInternalMoney, normalizePriceValue } from 
 import { addMoney4 } from '../../../utils/moneyPrecision.ts'
 import { knownCost } from '../../../utils/costDisplay.ts'
 import { normalizeProductGallery } from './productGalleryHelpers.ts'
+import { createClientRequestId } from '../../../api/requestIds.ts'
+import { runConcurrentTasks } from '../../../utils/bulkOps.ts'
 
 type StockAdjustmentType = 'add' | 'remove'
 
@@ -332,6 +334,28 @@ export function recordedTransferReplay(transfers: readonly RecordedStockTransfer
     .map((entry) => direction === 'undo'
       ? { productId: entry.productId, fromBranchId: entry.toBranchId, toBranchId: entry.fromBranchId, quantity: entry.quantity }
       : { ...entry })
+}
+
+const replayRounds = new WeakMap<object, { base: string; direction: 'undo' | 'redo'; round: number }>()
+
+// One request id per recorded line and round. Tapping Undo (or Redo) again after a half failure resends the same ids, so
+// the Worker answers the lines it already applied from its receipt instead of applying them twice. The round moves only
+// when the direction changes, so Undo -> Redo -> Undo writes each time.
+export async function sendRecordedReplay<TLine>(
+  record: object,
+  direction: 'undo' | 'redo',
+  lines: TLine[],
+  send: (line: TLine, clientRequestId: string) => Promise<unknown>,
+): Promise<void> {
+  const state = replayRounds.get(record) || { base: createClientRequestId('replay'), direction, round: 1 }
+  if (state.direction !== direction) {
+    state.direction = direction
+    state.round += 1
+  }
+  replayRounds.set(record, state)
+  const prefix = `${state.base}_${state.round}`
+  const run = await runConcurrentTasks(lines, (line: TLine, index: number) => send(line, `${prefix}_${index}`))
+  if (run.failures.length) throw (run.failures[0]?.error || new Error('Failed to replay the stock change'))
 }
 
 function clearStockUnitCost(cost: unknown, purchase: unknown): number | null {

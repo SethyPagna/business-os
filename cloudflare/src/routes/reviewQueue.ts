@@ -28,6 +28,7 @@ import { actorSnapshot } from '../lib/actorSnapshot'
 import { getDb } from '../lib/db'
 import { reviewApprovalPermissionError } from '../lib/reviewApprovalPermission'
 import { normalizeProductDiscountBody, ProductDiscountInputError } from '../lib/productDiscountGate'
+import { DATE_WINDOW_REVERSED_CODE, DATE_WINDOW_REVERSED_MESSAGE, dateWindowReversed } from '../lib/productDiscountGate'
 import { assertBranchExpectedState, BranchEditConflictError, BranchApprovalReceiptError } from '../lib/branchWrites'
 import type { BranchIdentitySnapshot } from '../lib/canonicalBranchIdentity'
 
@@ -192,6 +193,12 @@ app.post('/:id/resubmit', async (c) => {
       if (nextPayload && typeof nextPayload === 'object' && !Array.isArray(nextPayload)) {
         const invalidDiscount = normalizeProductDiscountBody(nextPayload as Record<string, unknown>)
         if (invalidDiscount) return c.json(invalidDiscount, 400)
+        // Approval does not re-run the edit route's date order check, so an edited payload is checked here.
+        const { discount_starts_at: from, discount_ends_at: to } = nextPayload as Record<string, unknown>
+        const previous = oldPayload as Record<string, unknown> | null
+        if (dateWindowReversed(from, to) && ((previous?.discount_starts_at ?? null) !== from || (previous?.discount_ends_at ?? null) !== to)) {
+          return c.json({ error: DATE_WINDOW_REVERSED_MESSAGE, code: DATE_WINDOW_REVERSED_CODE }, 400)
+        }
         payloadJson = JSON.stringify(nextPayload)
       }
     }

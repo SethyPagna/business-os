@@ -1,0 +1,508 @@
+'use strict'
+// The database copy through the REAL Worker: operator route, write lock, queue, switch and unlock.
+// Checks, and what each rejects:
+//  1. The route is off without its secret and refuses a missing or wrong token (an open endpoint).
+//  2. Missing Turso settings refuse the start and lock nothing.
+//  3. begin locks the old database: a staff write gets the plain refusal with its code, in both language packs; operator calls
+//     pass; new sign-ins are refused; a cron tick does nothing.
+//  4. The queue carries the job to "verified" in bounded shares, on the Free plan's call budget, without touching IMPORT_DB.
+//  5. unlock is refused on the old database and abort on the new one; after the switch the lock is lifted on Turso only,
+//     writes work there, and the old database stays locked.
+//  6. abort before the switch lifts the lock and stops the job.
+//  7. No answer or log line carries the address or the token, also when Turso answers with them in an error.
+// Run: node scripts/test-db-copy-operator-pure.cjs
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const util = require('node:util')
+const { DatabaseSync } = require('node:sqlite')
+const { bootBackendWorld, d1Over, ORIGIN, TURSO, ROOT } = require('./harness/db_backend_world.cjs')
+
+const OPERATOR = 'operator-token-for-the-copy-0123456789abcdef'
+const lines = []
+for (const name of ['log', 'warn', 'error', 'info', 'debug']) {
+  const real = console[name].bind(console)
+  console[name] = (...args) => { const line = util.format(...args); lines.push(line); if (line.startsWith('PASS') || line === '\nOK') real(line) }
+}
+const answers = []
+
+const pack = (language) => JSON.parse(fs.readFileSync(path.join(ROOT, '..', 'frontend', 'src', 'lang', `${language}.json`), 'utf8'))
+
+async function boot(env = {}) {
+  const world = await bootBackendWorld({
+    seed: false,
+    env: { PLAN_TIER: 'free', DATABASE_COPY_OPERATOR_TOKEN: OPERATOR, TURSO_DB_URL: TURSO.url, TURSO_AUTH_TOKEN: TURSO.token, ...env },
+  })
+  world.data.exec("UPDATE users SET must_change_password = 0 WHERE username = 'admin'")
+  world.actorId = world.data.prepare("SELECT id FROM users WHERE username = 'admin'").get().id
+  world.operator = async (action, body, token = OPERATOR) => {
+    const response = await world.request(new Request(`${ORIGIN}/api/internal/database-copy/${action}`, {
+      method: 'POST', headers: { 'content-type': 'application/json', ...(token === null ? {} : { 'x-database-copy-token': token }) }, body: JSON.stringify(body ?? {}),
+    }))
+    const text = await response.text()
+    answers.push(text)
+    let json = null
+    try { json = JSON.parse(text) } catch { /* not JSON */ }
+    return { status: response.status, json }
+  }
+  world.lockOf = (db) => db.prepare("SELECT value FROM system_flags WHERE key = 'maintenance'").get()?.value
+  return world
+}
+
+/** Delivers copy messages until none is left; answers how many there were and the most database calls one made. */
+async function drain(world) {
+  let delivered = 0
+  let most = 0
+  for (;;) {
+    const at = world.queued.findIndex((message) => message.body.kind === 'database-copy')
+    if (at < 0) return { delivered, most }
+    const [message] = world.queued.splice(at, 1)
+    const before = world.log.length + world.fetched.length
+    await world.queue(message.queue, [message.body])
+    most = Math.max(most, world.log.length + world.fetched.length - before)
+    delivered += 1
+    assert.ok(delivered < 5000, 'the job never finished')
+  }
+}
+
+const write = (world, name) => world.send('POST', '/api/units', { name })
+
+/** Past the wait `unlock` demands after the lock, then everything is compared again. */
+async function lateVerify(world, jobId) {
+  const clock = Date.now
+  Date.now = () => clock() + 17 * 60000
+  assert.equal((await world.operator('verify', { jobId })).status, 200)
+  await drain(world)
+}
+
+async function guard() {
+  const off = await boot({ DATABASE_COPY_OPERATOR_TOKEN: undefined })
+  assert.equal((await off.operator('status', {})).status, 404)
+  off.close()
+  const short = await boot({ DATABASE_COPY_OPERATOR_TOKEN: 'short' })
+  assert.equal((await short.operator('status', {}, 'short')).status, 404)
+  short.close()
+  const world = await boot()
+  assert.equal((await world.operator('begin', {}, null)).status, 401)
+  assert.equal((await world.operator('begin', {}, `${OPERATOR}x`)).status, 401)
+  assert.equal((await world.operator('drop', {})).status, 404)
+  assert.deepEqual((await world.operator('begin', { direction: 'to-turso', actorId: 999999 })).json.refusal, 'actor_not_permitted')
+  assert.equal(world.lockOf(world.data), undefined)
+  world.close()
+  console.log('PASS off without the secret; a missing or wrong token is refused')
+
+  for (const patch of [{ TURSO_DB_URL: undefined }, { TURSO_AUTH_TOKEN: '' }, { TURSO_DB_URL: 'https://elsewhere.example.com' }]) {
+    const bare = await boot(patch)
+    const answer = await bare.operator('begin', { direction: 'to-turso', actorId: bare.actorId })
+    assert.deepEqual([answer.status, answer.json.refusal], [409, 'turso_settings'])
+    assert.equal(bare.lockOf(bare.data), undefined, 'nothing was locked')
+    assert.equal(bare.fetched.length, 0)
+    bare.close()
+  }
+  console.log('PASS missing or malformed Turso settings refuse the start and lock nothing')
+}
+
+async function move() {
+  const world = await boot()
+  assert.equal((await write(world, 'before')).status < 300, true, 'control: the write works before the lock')
+  const begun = await world.operator('begin', { direction: 'to-turso', actorId: world.actorId, searchTerms: ['Cream'] })
+  assert.equal(begun.status, 200, JSON.stringify(begun.json))
+  const jobId = begun.json.jobId
+  assert.ok(world.lockOf(world.data).includes(jobId))
+
+  const refused = await write(world, 'during')
+  assert.deepEqual([refused.status, refused.json.code], [503, 'database_move_in_progress'])
+  const en = pack('en')
+  const km = pack('km')
+  assert.equal(refused.json.error, en.database_move_in_progress)
+  assert.match(km.database_move_in_progress, /[ក-៿]/)
+  assert.equal((await world.operator('status', { jobId })).status, 200, 'operator calls pass the lock')
+  const signIn = await world.send('POST', '/api/auth/login', { username: 'admin', password: 'wrong-password-on-purpose' }, { cookie: null })
+  assert.deepEqual([signIn.status, signIn.json.code], [503, 'database_move_in_progress'], 'no new sign-in while the database moves')
+  const again = await world.operator('begin', { direction: 'to-turso', actorId: world.actorId })
+  assert.deepEqual([again.json.refusal, again.json.jobId], ['move_already_started', jobId])
+  const queuedBefore = world.queued.length
+  await world.cron('*/5 * * * *')
+  assert.equal(world.queued.length, queuedBefore)
+  console.log('PASS the lock refuses staff writes and sign-in with a plain message in both languages; operator calls pass')
+
+  const importDb = world.env.IMPORT_DB
+  world.env.IMPORT_DB = new Proxy({}, { get: (target, prop) => {
+    if (typeof prop === 'symbol' || prop === 'then') return undefined
+    throw new Error('IMPORT_DB was used')
+  } })
+  const { delivered, most } = await drain(world)
+  world.env.IMPORT_DB = importDb
+  const status = await world.operator('status', { jobId })
+  assert.equal(status.json.state, 'verified', JSON.stringify(status.json.failure))
+  assert.ok(delivered > 10, `${delivered} messages`)
+  // Half of Free's 50, plus the unit of work in hand when the share ran out.
+  assert.ok(most <= 25 + 8, `one message made ${most} database calls`)
+  console.log(`PASS verified over ${delivered} queue messages, at most ${most} database calls each, IMPORT_DB untouched`)
+
+  assert.deepEqual((await world.operator('unlock', { jobId, actorId: world.actorId })).json.refusal, 'not_the_new_database')
+  assert.ok(world.lockOf(world.data), 'the old database stays locked')
+  assert.ok(world.lockOf(world.server.db).includes(jobId), 'the new one starts locked')
+
+  await lateVerify(world, jobId)
+  // The switch release: the same settings plus DB_BACKEND.
+  world.env = { ...world.env, DB_BACKEND: 'libsql' }
+  await world.restart()
+  const locked = await write(world, 'locked-on-turso')
+  assert.deepEqual([locked.status, locked.json.code], [503, 'database_move_in_progress'])
+  assert.equal((await world.operator('status', { jobId })).json.state, 'verified', 'status reads the job from the database in use')
+  assert.deepEqual((await world.operator('abort', { jobId, actorId: world.actorId })).json.refusal, 'not_the_old_database')
+  const unlocked = await world.operator('unlock', { jobId, actorId: world.actorId })
+  assert.equal(unlocked.status, 200, JSON.stringify(unlocked.json))
+  assert.equal(world.lockOf(world.server.db), undefined)
+  // Sessions are not copied: everyone signs in again, with the password that travelled.
+  assert.equal((await write(world, 'old-session')).status, 401)
+  const again2 = await world.send('POST', '/api/auth/login', { username: 'admin', password: world.adminPassword }, { cookie: null })
+  assert.equal(again2.status, 200, again2.text)
+  world.cookie = again2.setCookie.split(';')[0]
+  const written = await write(world, 'after-the-move')
+  assert.ok(written.status < 300, `${written.status} ${written.text}`)
+  assert.equal(world.server.db.prepare("SELECT count(*) AS n FROM units WHERE name = 'after-the-move'").get().n, 1)
+  assert.equal(world.data.prepare("SELECT count(*) AS n FROM units WHERE name = 'after-the-move'").get().n, 0)
+  assert.ok(world.lockOf(world.data).includes(jobId), 'the old database stays locked for good')
+  assert.equal(world.server.db.prepare("SELECT count(*) AS n FROM audit_logs WHERE action IN ('database_move_begin','database_move_unlock')").get().n, 2)
+
+  // Going back: a fresh D1 bound as DB_COPY_TARGET, never IMPORT_DB, then a release without DB_BACKEND that uses it.
+  const actorId = world.actorId
+  const onTurso = world.env
+  world.env = { ...onTurso, DB_COPY_TARGET: onTurso.IMPORT_DB }
+  assert.deepEqual((await world.operator('begin', { direction: 'to-d1', actorId })).json.refusal, 'target_not_allowed')
+  assert.equal(world.lockOf(world.server.db), undefined)
+  const fresh = new DatabaseSync(':memory:')
+  fresh.exec('PRAGMA foreign_keys = ON')
+  const freshD1 = d1Over(fresh)
+  world.env = { ...onTurso, DB_COPY_TARGET: freshD1 }
+  const backBegun = await world.operator('begin', { direction: 'to-d1', actorId })
+  assert.equal(backBegun.status, 200, JSON.stringify(backBegun.json))
+  const backId = backBegun.json.jobId
+  assert.equal((await write(world, 'during-the-way-back')).status, 503)
+  await drain(world)
+  await lateVerify(world, backId)
+  const backStatus = await world.operator('status', { jobId: backId })
+  assert.equal(backStatus.json.state, 'verified', JSON.stringify(backStatus.json.failure))
+  world.env = { ...onTurso, DB: freshD1, DB_BACKEND: undefined }
+  await world.restart()
+  const backUnlocked = await world.operator('unlock', { jobId: backId, actorId })
+  assert.equal(backUnlocked.status, 200, JSON.stringify(backUnlocked.json))
+  assert.equal(world.lockOf(fresh), undefined)
+  assert.ok(world.lockOf(world.server.db).includes(backId), 'Turso stays locked')
+  assert.equal(fresh.prepare("SELECT count(*) AS n FROM units WHERE name = 'after-the-move'").get().n, 1)
+  world.close()
+  console.log('PASS unlock only on the new database, abort only on the old one; writes go to Turso and the old database stays locked')
+}
+
+async function aborted() {
+  const world = await boot()
+  const jobId = (await world.operator('begin', { direction: 'to-turso', actorId: world.actorId })).json.jobId
+  const [first] = world.queued.splice(world.queued.findIndex((message) => message.body.kind === 'database-copy'), 1)
+  await world.queue(first.queue, [first.body])
+  const answer = await world.operator('abort', { jobId, actorId: world.actorId })
+  assert.deepEqual([answer.status, answer.json.jobStopped], [200, true], JSON.stringify(answer.json))
+  assert.equal(world.lockOf(world.data), undefined)
+  assert.ok((await write(world, 'after-abort')).status < 300)
+  const applied = world.server.stats.bodies.length
+  const { delivered } = await drain(world)
+  assert.ok(delivered >= 1 && world.server.stats.bodies.length - applied <= 3 * delivered, 'a message already queued finds the job aborted and writes nothing')
+  assert.equal((await world.operator('status', { jobId, direction: 'to-turso' })).json.state, 'aborted')
+  assert.deepEqual((await world.operator('resume', { jobId, direction: 'to-turso' })).json.refusal, 'job_finished')
+  world.close()
+  console.log('PASS abort before the switch lifts the lock and stops the job')
+}
+
+const unreachable = (world) => {
+  const real = world.server.fetch
+  world.server.fetch = async () => { throw new Error('connection refused') }
+  return () => { world.server.fetch = real }
+}
+const refusalOf = async (world, action, body) => (await world.operator(action, body)).json.refusal
+
+async function verified() {
+  const world = await boot()
+  const jobId = (await world.operator('begin', { direction: 'to-turso', actorId: world.actorId })).json.jobId
+  await drain(world)
+  await lateVerify(world, jobId)
+  assert.equal((await world.operator('status', { jobId, direction: 'to-turso' })).json.state, 'verified')
+  return { world, jobId, onD1: world.env }
+}
+async function switched(world, onD1) {
+  world.env = { ...onD1, DB_BACKEND: 'libsql' }
+  await world.restart()
+}
+
+/** A lock lifted while sales could be missing from the copy must never be followed by an unlock of that copy. */
+async function abortedWhileUnreachable() {
+  const { world, jobId, onD1 } = await verified()
+  const restore = unreachable(world)
+  const answer = await world.operator('abort', { jobId, actorId: world.actorId })
+  restore()
+  assert.deepEqual([answer.status, answer.json.jobStopped], [200, false], JSON.stringify(answer.json))
+  assert.ok((await write(world, 'sold-after-abort')).status < 300)
+  await switched(world, onD1)
+  assert.equal(await refusalOf(world, 'unlock', { jobId, actorId: world.actorId }), 'old_database_unlocked')
+  assert.ok(world.lockOf(world.server.db).includes(jobId), 'the copy stays locked')
+  world.close()
+  console.log('PASS an abort while Turso was unreachable leaves a copy that can never be opened')
+}
+
+/** Once the shop is live on Turso, nothing opens the old database again. */
+async function abortAfterGoLive() {
+  const { world, jobId, onD1 } = await verified()
+  await switched(world, onD1)
+  assert.equal((await world.operator('unlock', { jobId, actorId: world.actorId })).status, 200)
+  assert.equal(await refusalOf(world, 'unlock', { jobId, actorId: world.actorId }), 'not_locked', 'a second unlock')
+  world.env = onD1
+  await world.restart()
+  assert.equal(await refusalOf(world, 'abort', { jobId, actorId: world.actorId }), 'target_is_live')
+  const restore = unreachable(world)
+  assert.equal(await refusalOf(world, 'abort', { jobId, actorId: world.actorId }), 'target_unreadable', 'also with Turso unreachable')
+  restore()
+  assert.ok(world.lockOf(world.data).includes(jobId), 'the old database stays locked')
+  assert.equal((await write(world, 'after-rollback')).status, 503)
+  world.close()
+  console.log('PASS after go-live the old database cannot be aborted back open, reachable or not')
+}
+
+async function forbiddenMoves() {
+  const { world, jobId, onD1 } = await verified()
+  assert.equal(await refusalOf(world, 'resume', { jobId, direction: 'to-turso' }), 'job_finished', 'resume a verified job')
+  assert.equal(await refusalOf(world, 'abort', { jobId: 'another-job-0001', actorId: world.actorId }), 'not_locked', 'abort another job')
+  assert.equal(await refusalOf(world, 'unlock', { jobId, actorId: world.actorId }), 'not_the_new_database', 'unlock the old database')
+  await switched(world, onD1)
+  assert.equal(await refusalOf(world, 'abort', { jobId, actorId: world.actorId }), 'not_the_old_database', 'abort the new database')
+  const oldBinding = world.env.DB
+  world.env = { ...world.env, DB: { prepare() { throw new Error('D1 is gone') }, batch() { throw new Error('D1 is gone') } } }
+  assert.equal(await refusalOf(world, 'unlock', { jobId, actorId: world.actorId }), 'old_database_unreachable', 'the old lock cannot be read')
+  assert.ok(world.lockOf(world.server.db).includes(jobId))
+  world.env = { ...world.env, DB: oldBinding }
+  assert.equal((await world.operator('unlock', { jobId, actorId: world.actorId })).status, 200, 'control: unlocks once the old lock can be read')
+  world.close()
+  console.log('PASS every forbidden move is refused')
+}
+
+/** Turso answers `survive` more requests and then stops. */
+function dieAfter(world, survive) {
+  const real = world.server.fetch
+  let seen = 0
+  world.server.fetch = async (...args) => {
+    seen += 1
+    if (seen > survive) throw new Error('connection refused')
+    return real(...args)
+  }
+  return { died: () => seen > survive, restore: () => { world.server.fetch = real } }
+}
+
+/** `unlock` cut off after each of Turso's answers: the shop can still go back, or the move completed. Never neither, never both. */
+async function unlockCutOff() {
+  let cut = 0
+  for (;; cut += 1) {
+    const { world, jobId, onD1 } = await verified()
+    const act = { jobId, actorId: world.actorId }
+    await switched(world, onD1)
+    const turso = dieAfter(world, cut)
+    await world.operator('unlock', act)
+    if (!turso.died()) { turso.restore(); world.close(); break }
+    world.env = onD1
+    await world.restart()
+    const offline = (await world.operator('abort', act)).json
+    if (!offline.ok) assert.ok(['target_unreadable', 'target_is_live'].includes(offline.refusal), `cut ${cut}: ${offline.refusal}`)
+    turso.restore()
+    const opened = !world.lockOf(world.server.db)
+    assert.ok(!(opened && offline.ok), `cut ${cut}: both databases take writes`)
+    const answer = offline.ok ? offline : (await world.operator('abort', act)).json
+    if (opened) {
+      assert.equal(answer.refusal, 'target_is_live', `cut ${cut}`)
+      assert.ok(world.lockOf(world.data).includes(jobId), `cut ${cut}`)
+    } else {
+      assert.equal(answer.ok, true, `cut ${cut}: neither database can be opened (${answer.refusal})`)
+      assert.equal(world.lockOf(world.data), undefined, `cut ${cut}`)
+      await switched(world, onD1)
+      assert.ok(['not_verified', 'old_database_unlocked'].includes(await refusalOf(world, 'unlock', act)), `cut ${cut}: the copy must stay shut`)
+      assert.ok(world.lockOf(world.server.db).includes(jobId), `cut ${cut}`)
+    }
+    world.close()
+
+    const second = await verified()
+    const again = { jobId: second.jobId, actorId: second.world.actorId }
+    await switched(second.world, second.onD1)
+    const outage = dieAfter(second.world, cut)
+    await second.world.operator('unlock', again)
+    outage.restore()
+    const done = !second.world.lockOf(second.world.server.db)
+    const retry = (await second.world.operator('unlock', again)).json
+    assert.equal(done ? retry.refusal === 'not_locked' : retry.ok, true, `cut ${cut}: unlock cannot finish (${retry.refusal})`)
+    assert.equal(second.world.lockOf(second.world.server.db), undefined)
+    second.world.close()
+  }
+  assert.ok(cut >= 5, `control: only ${cut} places to cut`)
+  console.log(`PASS unlock cut off at each of ${cut} places leaves a way back or a finished move`)
+}
+
+/** An `abort` that lands between the mark and the lift, from a copy of the old release still running. */
+async function abortDuringUnlock() {
+  const { world, jobId, onD1 } = await verified()
+  const act = { jobId, actorId: world.actorId }
+  await switched(world, onD1)
+  const onTurso = world.env
+  const real = world.server.fetch
+  let answer = null
+  let started = false
+  world.server.fetch = async (...args) => {
+    if (!started && world.data.prepare("SELECT 1 FROM system_flags WHERE key = 'database_move_live'").get()) {
+      started = true
+      world.env = onD1
+      answer = (await world.operator('abort', act)).json
+      world.env = onTurso
+    }
+    return real(...args)
+  }
+  const unlocked = (await world.operator('unlock', act)).json
+  world.server.fetch = real
+  assert.equal(answer?.ok, true, `control: the abort ran in between (${answer?.refusal})`)
+  assert.equal(world.lockOf(world.data), undefined)
+  assert.equal(unlocked.refusal, 'not_locked', 'the copy of an aborted move was opened')
+  assert.ok(world.lockOf(world.server.db).includes(jobId))
+  world.close()
+  console.log('PASS an abort during unlock never leaves both databases open')
+}
+
+/** A cron step that began before `begin` makes its last write after the copy was verified. */
+async function cronStepFromBeforeTheLock() {
+  const world = await boot()
+  const db = world.env.DB
+  let release
+  let reached
+  const gate = new Promise((resolve) => { release = resolve })
+  const stepEnded = new Promise((resolve) => { reached = resolve })
+  const held = (statement) => ({ ...statement, bind: (...values) => held(statement.bind(...values)), run: async () => { reached(); await gate; return statement.run() } })
+  world.env = { ...world.env, DB: { ...db, prepare: (sql) => (/^\s*UPDATE settings SET value/.test(sql) ? held(db.prepare(sql)) : db.prepare(sql)) } }
+  const tick = world.cron('*/15 * * * *')
+  await stepEnded
+  const jobId = (await world.operator('begin', { direction: 'to-turso', actorId: world.actorId })).json.jobId
+  await drain(world)
+  const status = async () => (await world.operator('status', { jobId, direction: 'to-turso' })).json
+  assert.equal((await status()).state, 'verified')
+  release()
+  await tick
+  const progress = (database) => database.prepare("SELECT value FROM settings WHERE key = 'cron_rotation_state'").get()?.value
+  assert.notEqual(progress(world.data), progress(world.server.db), 'control: the step wrote after "verified"')
+
+  const onD1 = world.env
+  await switched(world, onD1)
+  assert.equal(await refusalOf(world, 'unlock', { jobId, actorId: world.actorId }), 'verify_again', 'a copy checked while such a step could still be running was opened')
+  world.env = onD1
+  await world.restart()
+  await lateVerify(world, jobId)
+  const after = await status()
+  assert.deepEqual([after.state, after.failure?.code], ['failed', 'source_changed'], 'the late write is found')
+  assert.equal((await world.operator('abort', { jobId, actorId: world.actorId })).status, 200)
+  world.close()
+  console.log('PASS a write by a step from before the lock is found, and the copy checked too soon stays shut')
+}
+
+/** A Turso outage longer than every retry: the message is dropped, the job says so, and `resume` finishes it. */
+async function outage() {
+  const world = await boot()
+  const jobId = (await world.operator('begin', { direction: 'to-turso', actorId: world.actorId })).json.jobId
+  const [message] = world.queued.splice(world.queued.findIndex((one) => one.body.kind === 'database-copy'), 1)
+  const restore = unreachable(world)
+  world.retries.length = 0
+  for (let attempt = 1; attempt <= 4; attempt += 1) await world.queue(message.queue, [message.body], attempt)
+  restore()
+  assert.deepEqual(world.retries.map((retry) => retry.delaySeconds), [30, 120, 600, 600], 'the waits reach past a short outage')
+  const status = async () => (await world.operator('status', { jobId, direction: 'to-turso' })).json
+  assert.equal((await status()).state, 'running', 'control: still waiting for its retries')
+  const clock = Date.now
+  Date.now = () => clock() + 21 * 60000
+  try { assert.equal((await status()).state, 'stalled') } finally { Date.now = clock }
+  assert.ok((await status()).progressAt, 'and when it last moved')
+  assert.ok(world.lockOf(world.data).includes(jobId), 'nothing is unlocked by itself')
+  assert.equal((await world.operator('resume', { jobId, direction: 'to-turso' })).status, 200)
+  await drain(world)
+  assert.equal((await status()).state, 'verified')
+  world.close()
+  console.log('PASS an outage past every retry shows as stalled and resume finishes the job')
+}
+
+/** Only a verified copy unlocks, only a named user who may restore backups acts, and the cache marker moves. */
+async function gates() {
+  const world = await boot()
+  world.data.exec("INSERT INTO users(username, name, password, is_active, permissions, organization_id, must_change_password) SELECT 'clerk', 'Clerk', password, 1, '{}', organization_id, 0 FROM users WHERE username = 'admin'")
+  const clerk = world.data.prepare("SELECT id FROM users WHERE username = 'clerk'").get().id
+  assert.equal(await refusalOf(world, 'begin', { direction: 'to-turso', actorId: clerk }), 'actor_not_permitted')
+  assert.equal(world.lockOf(world.data), undefined, 'nothing locked')
+  const jobId = (await world.operator('begin', { direction: 'to-turso', actorId: world.actorId })).json.jobId
+  assert.equal(await refusalOf(world, 'abort', { jobId, actorId: clerk }), 'actor_not_permitted')
+  const onD1 = world.env
+  await drain(world)
+  const clock = Date.now
+  Date.now = () => clock() + 17 * 60000
+  assert.equal((await world.operator('verify', { jobId, direction: 'to-turso' })).status, 200)
+  await switched(world, onD1)
+  assert.equal(await refusalOf(world, 'unlock', { jobId, actorId: world.actorId }), 'not_verified', 'a copy being checked again')
+  world.env = onD1
+  await world.restart()
+  await drain(world)
+  await switched(world, onD1)
+  assert.equal(await refusalOf(world, 'unlock', { jobId, actorId: clerk }), 'actor_not_permitted')
+  const lock = world.server.db.prepare("SELECT value FROM system_flags WHERE key = 'maintenance'").get().value
+  const setLock = (value) => {
+    world.server.db.exec("INSERT OR REPLACE INTO system_flags(key, value) VALUES ('stock_transaction_permit', 'legacy-separate-pool-v1')")
+    world.server.db.prepare("UPDATE system_flags SET value = ? WHERE key = 'maintenance'").run(value)
+    world.server.db.exec("DELETE FROM system_flags WHERE key = 'stock_transaction_permit'")
+  }
+  setLock(lock.replace(jobId, 'another-job-0001'))
+  assert.equal(await refusalOf(world, 'unlock', { jobId, actorId: world.actorId }), 'not_locked', 'the lock of another job')
+  setLock(lock)
+  const marker = () => world.server.db.prepare("SELECT value FROM system_flags WHERE key = 'data_epoch'").get()?.value
+  const before = marker()
+  assert.equal((await world.operator('unlock', { jobId, actorId: world.actorId })).status, 200)
+  assert.notEqual(marker(), before, 'nothing cached from before the move is served')
+  world.close()
+  console.log('PASS unlock needs a verified copy, its own lock and a permitted user, and moves the cache marker')
+}
+
+async function secrets() {
+  const world = await boot()
+  const echo = `SQLite error: no such table: ${TURSO.token} ${TURSO.url}`
+  // The first request to Turso is the look at whether the target is empty.
+  world.server.next({ echo })
+  const failed = await world.operator('begin', { direction: 'to-turso', actorId: world.actorId })
+  assert.notEqual(failed.status, 200)
+  assert.equal(world.lockOf(world.data), undefined, 'a start that fails leaves no lock')
+  const jobId = (await world.operator('begin', { direction: 'to-turso', actorId: world.actorId })).json.jobId
+  for (let i = 0; i < 4; i += 1) {
+    const at = world.queued.findIndex((message) => message.body.kind === 'database-copy')
+    const [message] = world.queued.splice(at, 1)
+    world.server.next(i === 2 ? { status: 401, body: echo } : { echo, code: i === 3 ? 'SQLITE_CONSTRAINT' : null })
+    await world.queue(message.queue, [message.body])
+    if (!world.queued.some((queued) => queued.body.kind === 'database-copy')) await world.operator('resume', { jobId, direction: 'to-turso' })
+  }
+  await world.operator('status', { jobId, direction: 'to-turso' })
+  await world.operator('status', { jobId: 'no-such-job-1', direction: 'to-turso' })
+  world.close()
+  const shown = JSON.stringify([answers, lines])
+  for (const secret of [TURSO.token, 'fake-database-fake-org', OPERATOR]) assert.ok(!shown.includes(secret), `${secret} leaked`)
+  assert.ok(lines.some((line) => line.includes('[database-copy]')), 'control: the failures were logged')
+  console.log('PASS no answer and no log line carries the address or either token')
+}
+
+;(async () => {
+  await guard()
+  await move()
+  await aborted()
+  await abortedWhileUnreachable()
+  await abortAfterGoLive()
+  await forbiddenMoves()
+  await unlockCutOff()
+  await abortDuringUnlock()
+  await cronStepFromBeforeTheLock()
+  await outage()
+  await gates()
+  await secrets()
+  console.log('\nOK')
+})().catch((error) => { process.stderr.write(`${util.inspect(error)}\n${lines.slice(-20).join('\n')}\n`); process.exitCode = 1 })

@@ -26,6 +26,19 @@ export function nextUtcMidnight(now: Date = new Date()): string {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString()
 }
 
+export type DatabaseBlockedBody = { success: false; code: 'database_usage_limit'; error: string }
+
+/** Turso stops a database at its monthly allowance (the libSQL driver's `quota_blocked`, through wrapped causes). No reset time: the month's end or an upgrade lifts it. */
+export function databaseBlockedBody(error: unknown): DatabaseBlockedBody | null {
+  for (let depth = 0, current: unknown = error; current != null && depth < 4; depth += 1) {
+    if ((current as { code?: unknown }).code === 'quota_blocked') {
+      return { success: false, code: 'database_usage_limit', error: 'Database limit reached. Nothing can be saved.' }
+    }
+    current = (current as { cause?: unknown }).cause
+  }
+  return null
+}
+
 export function d1DailyLimitBody(error: unknown, now: Date = new Date()): D1DailyLimitBody | null {
   const limit = d1DailyLimitOf(error)
   return limit ? { success: false, code: 'd1_daily_limit', limit, resetsAt: nextUtcMidnight(now) } : null

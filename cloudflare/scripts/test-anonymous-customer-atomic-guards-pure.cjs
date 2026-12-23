@@ -99,7 +99,8 @@ function seedPair() {
 const contactsSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', 'contacts.ts'), 'utf8')
 for (const required of [
   /statements\.push\(anonymousCustomerGuardStatement\(id\)\)/,
-  /db\.batch\(\[\s*anonymousCustomerGuardStatement\(id\),\s*\{ sql: 'DELETE FROM customers/,
+  // The history guard (lib/contactDeleteGuard.ts) sits in the same batch, between this guard and the delete.
+  /db\.batch\(\[\s*anonymousCustomerGuardStatement\(id\),\s*buildContactHistoryGuard\('customers', \[Number\(id\)\]\),\s*\{ sql: 'DELETE FROM customers/,
   /anonymousCustomerGuardStatement\(targetId, 'targetId'\)/,
   /anonymousCustomerGuardStatement\(customerId\)/,
 ]) assert.match(contactsSource, required)

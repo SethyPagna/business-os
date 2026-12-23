@@ -195,8 +195,10 @@ const actorSnapshotKernel = loadReal('lib/actorSnapshot.ts')
 const branchRolesKernel = loadReal('lib/branchRoles.ts')
 const anonymousCustomerKernel = loadReal('lib/anonymousCustomer.ts')
 const moneyPrecisionKernel = loadReal('lib/moneyPrecision.ts')
-const promotionRulesKernel = loadReal('lib/promotionRules.ts', { './moneyPrecision': moneyPrecisionKernel })
+const businessDateWindowKernel = loadReal('lib/businessDateWindow.ts')
+const promotionRulesKernel = loadReal('lib/promotionRules.ts', { './moneyPrecision': moneyPrecisionKernel, './businessDateWindow': businessDateWindowKernel })
 const saleItemPricingKernel = loadReal('lib/saleItemPricing.ts', {
+  './businessDateWindow': businessDateWindowKernel,
   './moneyPrecision': moneyPrecisionKernel, './promotionRules': promotionRulesKernel,
 })
 const productMergeLineageKernel = loadReal('lib/productMergeLineage.ts')

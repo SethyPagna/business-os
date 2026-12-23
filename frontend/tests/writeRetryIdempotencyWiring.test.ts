@@ -177,7 +177,8 @@ await runTest('loyalty add: a timed-out or lost award keeps its id; only a commi
   const member = { customer: { id: 42, name: 'Sokha', membership_number: 'M-42' }, points: { balance: 120 } }
   const page = await harness.mount({
     component: 'components/loyalty-points/LoyaltyPointsPage.tsx',
-    app: adminApp({ page: 'promotions', notify: recordNotices(notices) }),
+    // The award form is shown to administrators only, the same people POST /customers/:id/points accepts.
+    app: adminApp({ page: 'promotions', notify: recordNotices(notices), user: { ...operator, role_code: 'admin', permissions: {} } }),
     doubles: {
       'api/contactsTransport.ts': { getCustomerPointSummaries: async () => [] },
       'api/portalTransport.ts': { lookupPortalMembership: async () => member, getPortalSubmissionsForReview: async () => [] },

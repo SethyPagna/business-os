@@ -349,7 +349,7 @@ export default function ProductDuplicatesTab({ t, notify, canRemoveProduct, onMe
       setClusters(Array.isArray(result?.clusters) ? result.clusters : [])
       setLoaded(true)
     } catch {
-      notify(t('could_not_load_duplicates') || 'Could not load conflicts', 'error')
+      notify(t('could_not_load_duplicates') || 'Conflicts not loaded', 'error')
     } finally {
       setLoading(false)
     }

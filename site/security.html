@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title data-i18n="title_security">FlexOS: Security</title>
+<script src="head.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Kantumruy+Pro:wght@400;500;600;700&amp;display=swap">
+<link rel="stylesheet" href="styles.css">
+<script src="site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="index.html"><span class="brand-mark" data-icon="mark"></span><span data-product-name>FlexOS</span></a>
+    <nav class="nav" data-i18n-aria="nav_label" aria-label="Main menu">
+      <a href="index.html" data-i18n="nav_intro">Introduction</a>
+      <a href="pricing.html" data-i18n="nav_plans">Plans</a>
+      <a href="security.html" aria-current="page" data-i18n="nav_security">Security</a>
+    </nav>
+    <div class="bar-tools">
+      <button type="button" class="quiet" data-lang-toggle><span data-icon="globe"></span><span class="lang-long"></span><span class="lang-short"></span></button>
+      <button type="button" class="quiet bar-signin" data-signin aria-haspopup="dialog" aria-expanded="false" aria-controls="signin-box" data-i18n="sign_in">Sign in</button>
+      <button type="button" class="btn btn-sec bar-create" data-create aria-haspopup="dialog" aria-expanded="false" aria-controls="create-box" data-i18n="create_shop">Create shop</button>
+      <a class="btn bar-try" href="index.html#try" data-i18n="try_demo">Try the demo</a>
+      <button type="button" class="quiet quiet-icon bar-menu" id="menu-btn" aria-expanded="false" aria-controls="menu-panel" data-menu-toggle></button>
+    </div>
+  </div>
+  <div class="menu-panel" id="menu-panel" hidden>
+    <div class="wrap">
+      <ul class="menu-list">
+        <li><a href="index.html" data-i18n="nav_intro">Introduction</a></li>
+        <li><a href="pricing.html" data-i18n="nav_plans">Plans</a></li>
+        <li><a href="security.html" aria-current="page" data-i18n="nav_security">Security</a></li>
+        <li class="signin-slot"><button type="button" class="signin-item" data-signin aria-haspopup="dialog" aria-expanded="false" aria-controls="signin-box" data-i18n="sign_in">Sign in</button></li>
+        <li><button type="button" class="signin-item create-item" data-create aria-haspopup="dialog" aria-expanded="false" aria-controls="create-box" data-i18n="create_shop">Create shop</button></li>
+        <li><a class="btn" href="index.html#try" data-i18n="try_demo">Try the demo</a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="signin-box" id="signin-box" role="dialog" aria-labelledby="signin-title" hidden>
+    <p class="signin-title" id="signin-title" data-i18n="si_title">Sign in to your shop</p>
+    <p class="signin-line" data-i18n="si_line">Each shop has its own address. Type yours.</p>
+    <label class="signin-label" for="signin-input" data-i18n="si_label">Shop address</label>
+    <input class="signin-input" id="signin-input" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="shop.example.com" maxlength="120">
+    <p class="signin-opens" id="signin-opens" aria-live="polite"></p>
+    <p class="signin-note" data-i18n="si_note">You sign in on your shop's own page.</p>
+    <div class="signin-acts"><button type="button" class="btn" id="signin-open" data-i18n="si_open">Open</button><button type="button" class="quiet signin-forget" id="signin-forget" data-i18n="si_forget" hidden>Forget</button></div>
+  </div>
+  <div class="signin-box create-box" id="create-box" role="dialog" aria-labelledby="create-title" hidden>
+    <p class="signin-title" id="create-title" data-i18n="cr_title">Create your shop</p>
+    <p class="signin-line" data-i18n="cr_line">Online sign-up opens soon.</p>
+    <div class="signin-acts"><button type="button" class="btn" id="create-close" data-i18n="cr_close">Close</button></div>
+  </div>
+</header>
+<div class="here" id="here">
+  <button type="button" class="here-pill" id="here-pill" aria-expanded="false" aria-controls="rail"><span class="here-dot" aria-hidden="true"></span><span class="here-text"></span><span data-icon="chevD"></span></button>
+  <div class="here-line" aria-hidden="true"><span id="progress-bar"></span></div>
+  <nav class="rail" id="rail" data-i18n-aria="guide_label" aria-label="On this page"><ul class="rail-list"></ul></nav>
+</div>
+
+<main id="main">
+  <div class="wrap rail-pad sec-head">
+    <h1 data-i18n="s_h1" data-one-row>Security</h1>
+    <p class="lead" id="sec-intro"></p>
+  </div>
+
+  <div id="sec-root">
+    <section class="section alt tight-top reveal" id="claims" data-guide="g_claims" aria-labelledby="h-claims">
+      <div class="wrap rail-pad">
+        <h2 id="h-claims" data-i18n="g_claims" data-one-row>What it does</h2>
+        <p class="sec-tap" data-i18n="s_tap">Tap a group to open it.</p>
+        <div id="sec-groups"></div>
+      </div>
+    </section>
+
+    <section class="section sec-not reveal" id="not-claimed" data-guide="s_not_h" aria-labelledby="h-not">
+      <div class="wrap rail-pad">
+        <h2 id="h-not" data-i18n="s_not_h" data-one-row>What is not claimed</h2>
+        <p class="muted" data-i18n="s_not_lead">Limits and open points, listed so you can judge.</p>
+        <ul class="not-list" id="sec-not-list"></ul>
+      </div>
+    </section>
+
+    <section class="section alt reveal" id="numbers" data-guide="s_facts_h" aria-labelledby="h-numbers">
+      <div class="wrap rail-pad">
+        <h2 id="h-numbers" data-i18n="s_facts_h" data-one-row>In numbers</h2>
+        <ul class="tile-grid num-strip" id="sec-facts" data-equal></ul>
+      </div>
+    </section>
+  </div>
+</main>
+
+<footer class="foot band">
+  <div class="wrap">
+    <div class="foot-cols">
+      <div class="foot-col foot-about">
+        <p class="foot-brand"><span class="brand-mark" data-icon="mark"></span><strong data-product-name data-one-row>FlexOS</strong></p>
+        <p class="foot-line" data-i18n="foot_line">Shop system: till, stock, sales and reports.</p>
+      </div>
+      <nav class="foot-col" data-i18n-aria="foot_product" aria-label="Product">
+        <h2 class="foot-h" data-i18n="foot_product">Product</h2>
+        <ul>
+          <li><a href="index.html" data-i18n="nav_intro">Introduction</a></li>
+          <li><a href="pricing.html" data-i18n="nav_plans">Plans</a></li>
+          <li><a href="security.html" data-i18n="nav_security">Security</a></li>
+          <li><a href="index.html#try" data-i18n="try_demo">Try the demo</a></li>
+        </ul>
+      </nav>
+      <nav class="foot-col" data-i18n-aria="foot_policies" aria-label="Policies">
+        <h2 class="foot-h" data-i18n="foot_policies">Policies</h2>
+        <ul data-policies>
+          <li><a href="privacy.html" data-i18n="foot_privacy">Privacy</a></li>
+          <li><a href="security.html" data-i18n="nav_security">Security</a></li>
+        </ul>
+      </nav>
+      <div class="foot-col" data-contact="footer" hidden>
+        <h2 class="foot-h" data-i18n="h_contact">Contact us</h2>
+        <ul class="foot-contact"></ul>
+      </div>
+    </div>
+    <div class="foot-bottom">
+      <p class="foot-copy" data-i18n="foot_copy">© 2026 FlexOS</p>
+      <div class="foot-tools">
+        <button type="button" class="quiet" data-lang-toggle><span data-icon="globe"></span><span class="lang-long"></span></button>
+      </div>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

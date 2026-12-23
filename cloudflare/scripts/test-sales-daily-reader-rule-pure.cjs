@@ -12,6 +12,10 @@ const ts = require('typescript')
 const { createLoader, SRC } = require('./harness/sales-daily-load.cjs')
 
 const STORE = 'src/lib/salesDailyRowStore.ts'
+// The database copy's list of table names, classed for copying: it moves whole tables as bytes and reads no stored day.
+// Only a literal holding no SQL is let through there.
+const COPY_CLASSES = 'src/lib/dbCopyCore.ts'
+const SQL_WORD = /\b(?:SELECT|FROM|INSERT|UPDATE|DELETE|JOIN)\b/i
 const TABLE = /\bsales_day_(?:money|group|product|remainder|row)\b/
 const ANY_TABLE = /\bsales_day_/
 const HELPER_CALL = /\bsalesDayRowsReadable(?:AnyDay)?\(/
@@ -42,7 +46,7 @@ function lint(files) {
         if (name === 'commitStatement') violations.push(`${file.path}: commitStatement( outside the row store`)
       }
       const literal = ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)
-      if (literal && ANY_TABLE.test(node.text)) {
+      if (literal && ANY_TABLE.test(node.text) && !(file.path === COPY_CLASSES && !SQL_WORD.test(node.text))) {
         if (inRoutes) violations.push(`${file.path}: a route names a sales_day_ table`)
         else if (TABLE.test(node.text)) {
           let top = node
@@ -73,7 +77,8 @@ const planted = {
   'a route naming a table even through the helper': [{ path: 'src/routes/plantedRoute.ts', text: good.text }, /a route names a sales_day_ table/],
   'the helper without the global gate': [{ path: 'src/lib/plantedNoGate.ts', text: "import { salesDayRowsReadable } from './salesDailyRowStore'\nexport const q = () => `SELECT * FROM sales_day_row WHERE ${salesDayRowsReadable('business_date')}`\n" }, /without salesDailyRowReadsOpen/],
   'the all-history helper without the global gate': [{ path: 'src/lib/plantedAnyDayNoGate.ts', text: "import { salesDayRowsReadableAnyDay } from './salesDailyRowStore'\nexport const q = () => `SELECT * FROM sales_day_row WHERE ${salesDayRowsReadableAnyDay('business_date')}`\n" }, /without salesDailyRowReadsOpen/],
-  'a commit statement outside the store': [{ path: 'src/lib/plantedCommit.ts', text: "import { commitStatement } from './salesDailyTotals'\nexport const s = (c: any) => commitStatement(c, 1)\n" }, /commitStatement\( outside the row store/],
+  'a statement over a table in the copy classes file': [{ path: COPY_CLASSES, text: "export const q = 'SELECT * FROM sales_day_money'\n" }, /outside a statement built through/],
+  'a commit statement outside the store':[{ path: 'src/lib/plantedCommit.ts', text: "import { commitStatement } from './salesDailyTotals'\nexport const s = (c: any) => commitStatement(c, 1)\n" }, /commitStatement\( outside the row store/],
 }
 
 check('a source that follows the rule is clean (negative control)', () => assert.deepEqual(lint([...real, good]), []))

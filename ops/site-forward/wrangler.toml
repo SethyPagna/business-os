@@ -1,0 +1,12 @@
+# Forwarding pages for the old address: a Worker named "home" that serves a few tiny pages and runs no script.
+# Each page sends the visitor to the same page on the FlexOS address. Deploy only through
+# .github/workflows/site-deploy.yml (target: forward), always with --config.
+# The account comes from the CLOUDFLARE_ACCOUNT_ID environment variable.
+name = "home"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+[assets]
+directory = "."
+not_found_handling = "404-page"

@@ -549,7 +549,7 @@ function CarryOverCloseFields({ form, secondary, mustClose = false }: { form: Ca
 
       {/* The opener's blocking modal has no toast to rely on: a refusal stays on screen, with who can still close it. */}
       {mustClose && form.failure ? (
-        <p role="alert" className="text-xs leading-relaxed text-red-700 dark:text-red-300">{form.failure} {t('shift_must_close_ask_admin')}</p>
+        <p role="alert" className="ui-error">{form.failure} {t('shift_must_close_ask_admin')}</p>
       ) : null}
 
       {/* Close writes; the secondary (the opener's way out of POS) only leaves

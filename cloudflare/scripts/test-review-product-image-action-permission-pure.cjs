@@ -182,6 +182,7 @@ function loadReviewApply(state, updateChanges = 1) {
     '../durable-objects/broadcastHub': { broadcast: async () => {} },
     './cache': { bumpVersion: async () => {} },
     './productWrites': productWrites,
+    './productDiscountGate': loadTs('lib/productDiscountGate.ts'),
     // The approved create-fold (owner ruling 16) has its own native test; no case here queues a twin.
     './createFold': { foldCreateIntoExisting: async () => { throw new Error('createFold is not part of this test') }, foldCreateWithStockInWrite: async () => { throw new Error('createFold is not part of this test') } },
     './branchWrites': { branchUpdateStatements: () => [] },

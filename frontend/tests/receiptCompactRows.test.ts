@@ -85,6 +85,7 @@ function loadReceiptComponent(source: string): unknown {
     if (id.includes('receipt-settings/template')) return require('../src/components/receipt-settings/template.ts')
     if (id.includes('receiptAppliedConfig')) return require('../src/utils/receiptAppliedConfig.ts')
     if (id.includes('receiptTextContrast')) return require('../src/utils/receiptTextContrast.ts')
+    if (id.includes('receiptToolbarFold')) return require('../src/components/receipt/receiptToolbarFold.ts')
     if (id.includes('receiptItemColumns')) return require('../src/utils/receiptItemColumns.ts')
     // Real: it caps the promotion named beside the item name. Stubbed away,
     // the whole line throws (see promotionLabelCap.test.ts).

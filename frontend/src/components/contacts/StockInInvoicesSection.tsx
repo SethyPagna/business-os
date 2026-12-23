@@ -52,7 +52,7 @@ export default function StockInInvoicesSection({ t }: StockInInvoicesSectionProp
   const { data, loading, error, lineCache, detailGroup, closeGroup, openGroup, loadLines } = useStockInInvoiceReport({
     branchId, supplierKey, fromDate, toDate, page, pageSize, refreshToken,
     actorKey: JSON.stringify(user ?? null), setPage,
-    errorText: tr('stock_in_invoices_failed', 'Failed to load the stock-in invoice report'),
+    errorText: tr('stock_in_invoices_failed', 'Stock-in report not loaded'),
   })
 
   const totals = data?.totals || {}
