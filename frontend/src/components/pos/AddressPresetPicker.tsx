@@ -171,7 +171,7 @@ export default function AddressPresetPicker({ actorKey, currentAddress, previous
         </label>
 
         {error ? (
-          <div role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-950/30 dark:text-rose-300">
+          <div role="alert" className="ui-error">
             <div className="break-words">{error}</div>
             <button type="button" className="mt-1 font-semibold underline" disabled={loading || saving} onClick={() => void load()}>{tr('address_preset_reload', 'Reload')}</button>
           </div>

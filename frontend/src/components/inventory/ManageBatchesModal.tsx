@@ -346,7 +346,7 @@ export default function ManageBatchesModal({
                 {dayLoading ? (
                   <div className="py-6 text-center text-sm text-gray-400">{t('loading') || 'Loading...'}</div>
                 ) : dayError ? (
-                  <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">{dayError}</div>
+                  <div className="ui-error">{dayError}</div>
                 ) : dayMovements.length === 0 ? (
                   <div className="py-6 text-center text-sm text-gray-400">{tr('no_movements_that_day', 'No recorded movements on this day for this branch.', 'គ្មានចលនាស្តុកដែលបានកត់ត្រានៅថ្ងៃនេះសម្រាប់សាខានេះទេ។')}</div>
                 ) : dayMovements.map((movement, index) => {
@@ -395,7 +395,7 @@ export default function ManageBatchesModal({
           ) : loading ? (
             <div className="py-8 text-center text-sm text-gray-400">{t('loading') || 'Loading...'}</div>
           ) : loadError ? (
-            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">{loadError}</div>
+            <div className="ui-error">{loadError}</div>
           ) : batches.length === 0 ? (
             <div className="py-8 text-center text-sm text-gray-400">{tr('no_batches_for_branch', 'No received dates for this branch')}</div>
           ) : orderLotsOnHandFirst(sortLotsForDisplay(batches), (batch) => batch.quantity).map((batch) => {

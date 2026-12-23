@@ -3817,7 +3817,7 @@ export default function POS() {
                     t('refreshing') || 'Refreshing...'
                   ) : catalogLoadError ? (
                     <div className="flex flex-col items-center gap-2">
-                      <p className="text-red-500 font-medium">{catalogLoadError}</p>
+                      <p role="alert" className="ui-error">{catalogLoadError}</p>
                       <button
                         type="button"
                         onClick={() => void loadCatalogData('POS catalog retry', { forceMetadata: true })}
@@ -4135,7 +4135,7 @@ export default function POS() {
                   ) : membershipLoading ? (
                     <p className="text-xs text-emerald-700">{t('pos_membership_checking_points')}</p>
                   ) : membershipError ? (
-                    <p className="text-xs text-red-600">{membershipError}</p>
+                    <p role="alert" className="ui-error-field">{membershipError}</p>
                   ) : (
                     <div className="space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -4322,7 +4322,7 @@ export default function POS() {
             <div className="border-t border-gray-200 dark:border-gray-700 px-3 pt-3 pb-2 space-y-3">
               {/* Order summary */}
               <div className="bg-gray-50 dark:bg-gray-700/50 rounded-xl p-2.5 space-y-1 text-xs">
-                {moneyVersion === 1 && v1Basket.error && active.cart.length > 0 ? <div role="alert" className="text-red-600">{pricingRefusalText(v1Basket.error)}</div> : null}
+                {moneyVersion === 1 && v1Basket.error && active.cart.length > 0 ? <div role="alert" className="ui-error">{pricingRefusalText(v1Basket.error)}</div> : null}
                 <div className="flex justify-between text-gray-500"><span>{t('subtotal')}</span><span>{fmtUSD(subtotalUsd)}</span></div>
                 {discUsd > 0 && <div className="flex justify-between text-red-500"><span>{t('discount')}</span><span>-{fmtUSD(discUsd)}</span></div>}
                 {membershipDiscUsd > 0 && <div className="flex justify-between text-emerald-600"><span>{posCopy('Membership discount', 'បញ្ចុះតម្លៃសមាជិក')}</span><span>-{fmtUSD(membershipDiscUsd)}</span></div>}
@@ -4386,7 +4386,7 @@ export default function POS() {
                       {/* Compact button, LEGIBLE icon — it was an h-8 box
                           drawing a text-xs '×' (huge button, tiny icon). */}
                       <button type="button" className="flex h-7 w-7 items-center justify-center self-center rounded text-lg leading-none text-red-500 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-red-900/20" disabled={activePaymentDetails.length === 1} onClick={() => updatePaymentDetails((details) => details.filter((entry) => entry.id !== detail.id))} aria-label={`${t('remove') || 'Remove'} ${detail.method || index + 1}`}>×</button>
-                      {rielCashInvalidIds.has(detail.id) ? <p className="col-span-4 text-right text-xs font-medium text-red-600 dark:text-red-400" role="alert" data-riel-cash-error>{t('riel_cash_not_hundreds')}</p> : null}
+                      {rielCashInvalidIds.has(detail.id) ? <p className="ui-error-field col-span-4 text-right" role="alert" data-riel-cash-error>{t('riel_cash_not_hundreds')}</p> : null}
                     </div>
                   ))}
                 </div>

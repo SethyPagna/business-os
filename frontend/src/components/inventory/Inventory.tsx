@@ -2229,8 +2229,8 @@ ${inventoryFeesFormulaText}`,
       {pendingTransfer ? <p className="mt-1 break-words text-sm">{pendingTransfer.context.productName} · {String(pendingTransfer.requests[0].body.fromBranchId)} → {String(pendingTransfer.requests[0].body.toBranchId)} · {String(pendingTransfer.requests[0].body.quantity)} · {String(pendingTransfer.requests[0].body.reason)}</p> : null}
       {/* A refused run shows its reason read from the run, so it survives a
           reload and is translated even when the Worker sent plain English. */}
-      {refusedInventoryTransfer ? <p className="mt-1 text-sm text-red-700 dark:text-red-300">{tr('transfer_run_refused_reason', 'Reason: {reason}').replace('{reason}', localizeTransferRefusal(refusedInventoryTransfer.refusal, (key) => tr(key, '')))}</p> : <>
-      {transferRetryError ? <p className="mt-1 text-sm text-red-700 dark:text-red-300">{transferRetryError}</p> : null}
+      {refusedInventoryTransfer ? <p className="ui-error mt-1">{tr('transfer_run_refused_reason', 'Reason: {reason}').replace('{reason}', localizeTransferRefusal(refusedInventoryTransfer.refusal, (key) => tr(key, '')))}</p> : <>
+      {transferRetryError ? <p className="ui-error mt-1">{transferRetryError}</p> : null}
       </>}
       {pendingTransfer ? <div className="mt-2 flex flex-wrap gap-2">
         {refusedInventoryTransfer && refusedInventoryTransfer.context.kind === 'submit' ? (
@@ -2247,7 +2247,7 @@ ${inventoryFeesFormulaText}`,
       <div className="flex-1 flex flex-col items-center justify-center gap-4 p-8">
         {transferRetryPanel}
         <div className="text-4xl">!</div>
-        <p className="text-center font-medium text-red-600 dark:text-red-400">{loadError}</p>
+        <p role="alert" className="ui-error text-center">{loadError}</p>
         <button type="button" onClick={() => load(false)} className="btn-primary">
           {t('retry') || 'Retry'}
         </button>

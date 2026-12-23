@@ -5145,7 +5145,7 @@ function ProductsFullEditor() {
   if (loadError && !loading && !products.length && !categories.length && !units.length && !branches.length) return (
     <div className="flex-1 flex flex-col items-center justify-center gap-4 p-8">
       <div className="text-4xl">!</div>
-      <p className="text-red-600 dark:text-red-400 font-medium">{loadError}</p>
+      <p role="alert" className="ui-error">{loadError}</p>
       <button type="button" onClick={() => load(false)} className="btn-primary">Retry</button>
     </div>
   )

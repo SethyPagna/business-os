@@ -404,14 +404,14 @@ function CheckRow({ product, observation, pending, error, header, adornment, fro
     {!header && observation?.lot_lines?.length ? <p data-check-lot-lines className="mt-1 flex flex-wrap gap-x-3 text-xs leading-relaxed tabular-nums text-gray-600 lg:pl-12 dark:text-gray-300">
       {observation.lot_lines.map(line => <span key={line.batch_id}>{line.scope === 'branch' ? tr('inventory_check_branch_total', 'Branch total') : tr('inventory_check_lot_received', 'Received {date}').replace('{date}', line.received_at ? fmtDateOnly(line.received_at) : '—')}: <strong>{line.counted}</strong>{typeof line.seen === 'number' ? ` / ${line.seen}` : ''}</span>)}
     </p> : null}
-    {failure ? <div className="mt-1 flex min-w-0 items-center gap-2 text-xs text-red-700 dark:text-red-300">
+    {failure ? <div className="ui-error-field mt-1 flex min-w-0 items-center gap-2">
       <p role="alert" className="min-w-0 break-words leading-relaxed">{failure}</p>
       {!draft && retryable && canCheck ? <button type="button" disabled={busy} aria-label={retryLabel} title={retryLabel} className={rowIconButton} onClick={() => { void save(retryable.patch, retryable.revision, retryable.via ?? 'tick') }}><RotateCcw className="h-4 w-4" aria-hidden="true" /></button> : null}
     </div> : null}
     {draft && canCheck && !header ? <InventoryCheckCountEditor productName={product.name} groupLabel={`${issueLabel}: ${product.name}`} countId={`inventory-check-count-${product.id}`} reasonId={`inventory-check-reason-${product.id}`}
       count={draft.count} reason={draft.reason} stock={product.quantity} canViewStock={canViewStock} canViewCounts={canViewCounts} suggestions={reasonSuggestions} busy={busy} failed={!!failure} focus={draft.focus} t={t}
       onCount={value => setDraft({ ...draft, count: value })} onReason={value => setDraft({ ...draft, reason: value })} onSubmit={submitDraft} onCancel={closeEditor} /> : null}
-    {validationError ? <p role="alert" className="mt-1 break-words text-xs leading-relaxed text-red-700 dark:text-red-300">{validationError}</p> : null}
+    {validationError ? <p role="alert" className="ui-error-field mt-1">{validationError}</p> : null}
   </li>
 }
 

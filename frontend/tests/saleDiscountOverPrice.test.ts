@@ -86,7 +86,7 @@ const pos = read('../src/components/pos/POS.tsx')
 assert.equal((pos.match(/catch \(error\) \{ refusal = error; return item \}/g) || []).length, 2, 'price edit and discount edit both keep the line and surface the refusal')
 assert.equal((pos.match(/if \(refusal\) \{ notify\(pricingRefusalText\(refusal\), 'error'\); return \}/g) || []).length, 2)
 assert.match(pos, /throw pricedCart\.error \?\? new Error\('money_precision_unavailable'\)/, 'the basket keeps the refusal code instead of flattening it')
-assert.match(pos, /<div role="alert" className="text-red-600">\{pricingRefusalText\(v1Basket\.error\)\}<\/div>/)
+assert.match(pos, /<div role="alert" className="ui-error">\{pricingRefusalText\(v1Basket\.error\)\}<\/div>/)
 
 // 8. Parity with the Worker: identical evaluator body and the same refusal in the historical kernel.
 const worker = read('../../cloudflare/src/lib/saleItemPricing.ts'), front = read('../src/utils/saleItemPricing.ts')

@@ -398,7 +398,7 @@ function DashboardInsightListBody<T>({ state, translateOr, renderRow, emptyLabel
   emptyLabel: string
 }) {
   if (state?.error) {
-    return <div className="px-4 py-6 text-center text-sm text-red-500">{state.error}</div>
+    return <div role="alert" className="ui-error mx-4 my-4 text-center">{state.error}</div>
   }
   if (!state || (state.loading && state.items.length === 0)) {
     return <div className="px-4 py-6 text-center text-sm text-gray-400">{translateOr('loading', 'Loading...')}</div>
