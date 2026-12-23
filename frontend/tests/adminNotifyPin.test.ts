@@ -358,7 +358,7 @@ const loadAt = (store: ReturnType<typeof memoryStore>, at: number, extra: Partia
 {
   const store = memoryStore()
   const first = loadAt(store, 1_000_000)
-  assert.deepEqual(first.items.map((i: any) => i.id), ['out-1', 'pay-2'], 'a danger and a warning pop; info and success never do; one pop-up per id')
+  assert.deepEqual(first.items.map((i: any) => i.id), ['out-1', 'pay-2'], 'a danger and a warning are new; info and success never are; each id once')
   assert.deepEqual(Object.keys(store.backing.times).sort(), ['out-1', 'pay-2'], 'marked as shown before anything is emitted')
   assert.equal(loadAt(store, 1_000_000 + 60_000).kind, 'none', 'not again on the next load')
   assert.equal(loadAt(store, 1_000_000 + 11 * 60_000).kind, 'none', 'nor after the old repeat interval: it stays quiet while unresolved')
@@ -367,38 +367,51 @@ const loadAt = (store: ReturnType<typeof memoryStore>, at: number, extra: Partia
   // An item the bell already showed (its seen memory) does not pop; the security skip list is honoured.
   assert.deepEqual(loadAt(memoryStore(), 5, { seenTimes: { 'out-1': 4 } }).items.map((i: any) => i.id), ['pay-2'])
   assert.deepEqual(loadAt(memoryStore(), 5, { skipIds: new Set(['pay-2']) }).items.map((i: any) => i.id), ['out-1'])
-  // More than three new items in one load collapse into one pop-up; N is what popped in this load.
+  // Collapsing rule: none -> nothing, one -> its own pop-up, two or more -> one "N alerts"; N is what is new in this load.
   const many = ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id, tone: 'warning' }))
-  assert.deepEqual(loadAt(memoryStore(), 5, { items: many }), { kind: 'many', count: 5 })
-  assert.equal(loadAt(memoryStore(), 5, { items: many.slice(0, 3) }).kind, 'each')
+  assert.deepEqual(loadAt(memoryStore(), 5, { items: [] }), { kind: 'none' })
+  assert.equal(loadAt(memoryStore(), 5, { items: many.slice(0, 1) }).kind, 'each')
+  for (const n of [2, 3, 5]) assert.equal(loadAt(memoryStore(), 5, { items: many.slice(0, n) }).count, n)
+  assert.equal(loadAt(memoryStore(), 5, { items: many.slice(0, 3) }).kind, 'many')
   // While the bell panel is open (or the bell is hidden or unavailable) nothing pops and nothing is marked shown;
   // the item pops when it can.
   const blocked = memoryStore()
   assert.deepEqual(loadAt(blocked, 7, { blocked: true }), { kind: 'none' })
   assert.deepEqual(blocked.backing.times, {})
-  assert.equal(loadAt(blocked, 8).kind, 'each')
+  assert.equal(loadAt(blocked, 8).kind, 'many')
 }
 assert.match(centerSource, /const blocked = !visibilityActive \|\| open \|\| !!summary\.unavailable/, 'the bell passes its open, hidden and unavailable state in')
 assert.match(centerSource, /store: browserAlertStore\(user\?\.id\)/)
 assert.doesNotMatch(centerSource, /realertMinutes \* 60000, seenSecurityIds/, 'the Settings repeat interval no longer re-pops anything')
 assert.doesNotMatch(read('src/components/shared/notificationAlerts.ts'), /realert/i)
 
-// The popped alert's request: ten seconds, danger as an error and warning as a warning, View opens the bell on the item.
+// The popped alert's request: one line, ten seconds, danger as an error and warning as a warning, View opens the bell.
+// There is never more than one alert pop-up: a second load replaces it and counts both.
 {
   reset()
   const opened: unknown[] = []
-  popUpAlerts({ kind: 'each', items: [{ id: 'out-1', tone: 'danger' }, { id: 'pay-2', tone: 'warning' }] }, {
-    itemMessage: (item) => `text of ${item.id}`,
-    manyMessage: (count) => `${count} need attention`,
-    open: (item) => opened.push(item?.id ?? null),
-  })
-  popUpAlerts({ kind: 'many', count: 7 }, { itemMessage: () => '', manyMessage: (count) => `${count} need attention`, open: (item) => opened.push(item?.id ?? null) })
-  const seen: any[] = [...channel.getToastStack()]
-  assert.deepEqual(seen.map((r) => [r.message, r.type, r.duration]), [
-    ['text of out-1', 'error', 10000], ['text of pay-2', 'warning', 10000], ['7 need attention', 'warning', 10000],
-  ])
-  seen.forEach((r) => r.onActivate())
-  assert.deepEqual(opened, ['out-1', 'pay-2', null])
+  const text = {
+    itemMessage: (item: { id: string }) => `text of ${item.id}`,
+    manyMessage: (count: number) => `${count} alerts`,
+    open: (item: { id: string } | null) => opened.push(item?.id ?? null),
+  }
+  const stack = () => channel.getToastStack().map((r: any) => [r.message, r.type, r.duration, r.oneLine])
+  popUpAlerts({ kind: 'each', items: [{ id: 'pay-2', tone: 'warning' }] }, text)
+  assert.deepEqual(stack(), [['text of pay-2', 'warning', 10000, true]])
+  channel.getToastStack()[0].onActivate?.()
+  popUpAlerts({ kind: 'none' }, text)
+  assert.equal(channel.getToastStack().length, 1, 'no new alert: nothing changes')
+  popUpAlerts({ kind: 'each', items: [{ id: 'out-1', tone: 'danger' }] }, text)
+  assert.deepEqual(stack(), [['2 alerts', 'error', 10000, true]], 'one alert pop-up only, counting both, error if any is danger')
+  channel.getToastStack()[0].onActivate?.()
+  emitToast({ message: 'Saved', type: 'success', duration: 3500 })
+  popUpAlerts({ kind: 'many', count: 3, items: [{ id: 'a', tone: 'warning' }, { id: 'b', tone: 'warning' }, { id: 'c', tone: 'warning' }] }, text)
+  assert.deepEqual(channel.getToastStack().map((r: any) => r.message), ['Saved', '5 alerts'], 'an ordinary message is left alone')
+  assert.equal(timers.size, 2, 'the replaced pop-up leaves no timer behind')
+  assert.deepEqual(opened, ['pay-2', null])
+  reset()
+  popUpAlerts({ kind: 'many', count: 3, items: [{ id: 'a', tone: 'warning' }, { id: 'b', tone: 'warning' }, { id: 'c', tone: 'warning' }] }, text)
+  assert.deepEqual(stack(), [['3 alerts', 'warning', 10000, true]])
   // A bell-item pop-up on the real stack lasts exactly ten seconds.
   reset()
   const s = new Screen()
@@ -573,7 +586,7 @@ assert.match(centerSource, /const \{ displayLabel, displayMeta \} = itemText\(it
     for (let n = 0; n < 15; n++) seed['gone' + n] = { at: 2000 + n, section: 'inv', absentSince: 1500 + n, resolved: true }
     store.backing.times = seed
     const fresh = Array.from({ length: 3 }, (_, n) => ({ id: 'new' + n, tone: 'warning' }))
-    assert.equal(announce({ items: fresh, now: T0, store, sections: [{ id: 'inv', complete: false }] }).kind, 'each')
+    assert.equal(announce({ items: fresh, now: T0, store, sections: [{ id: 'inv', complete: false }] }).kind, 'many')
     const kept = Object.keys(store.backing.times)
     assert.equal(kept.length, 1000)
     assert.ok(kept.includes('old-live'), 'the oldest unresolved entry outlives newer resolved markers')
@@ -1105,7 +1118,7 @@ const find = (node: any, test: (el: any) => boolean, found: any[] = []): any[] =
     for (const key of ['toast_type_success', 'toast_type_error', 'toast_type_warning', 'toast_type_info', 'notification_pinned_hint', 'notification_alerts_need_attention']) assert.ok(packs[lang][key], `${lang} ${key}`)
     assert.match(packs[lang].notification_alerts_need_attention, /\{count\}/)
   }
-  assert.equal(packs.km.notification_alerts_need_attention, 'មានការជូនដំណឹង {count} ត្រូវដោះស្រាយ')
+  assert.equal(packs.km.notification_alerts_need_attention, 'ការជូនដំណឹង {count}')
   for (const key of ['toast_type_success', 'toast_type_error', 'toast_type_warning', 'toast_type_info']) assert.match(packs.km[key], /[ក-៿]/)
 }
 

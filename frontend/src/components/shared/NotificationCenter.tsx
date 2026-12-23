@@ -326,12 +326,32 @@ const ITEM_META_COPY: Record<string, LocalizedCopy> = {
     km: ({ platform }) => `កំពុងរង់ចាំពិនិត្យ • ${platform}`,
   },
   notification_device_pending: {
-    en: ({ username }) => `Sign-in for ${username} • awaiting admin approval`,
-    km: ({ username }) => `ការចូលរបស់ ${username} • កំពុងរង់ចាំអ្នកគ្រប់គ្រងអនុម័ត`,
+    en: ({ username }) => `Approve new sign-in: ${username}`,
+    km: ({ username }) => `អនុម័តការចូលថ្មី៖ ${username}`,
   },
   notification_device_new_country: {
-    en: ({ previousCountry, newCountry }) => `Sign-in moved from ${previousCountry || 'an unknown country'} to ${newCountry || 'an unknown country'} • already-approved device`,
-    km: ({ previousCountry, newCountry }) => `ការចូលបានផ្លាស់ពី ${previousCountry || 'ប្រទេសមិនស្គាល់'} ទៅ ${newCountry || 'ប្រទេសមិនស្គាល់'} • ឧបករណ៍ដែលបានអនុម័តរួច`,
+    en: ({ previousCountry, newCountry }) => `New country: ${newCountry || 'unknown'}, was ${previousCountry || 'unknown'}`,
+    km: ({ previousCountry, newCountry }) => `ប្រទេសថ្មី ${newCountry || 'មិនស្គាល់'} (មុន ${previousCountry || 'មិនស្គាល់'})`,
+  },
+  notification_supplier_credit_overdue: {
+    en: ({ days, dueDate }) => `Overdue ${days} day${Number(days) === 1 ? '' : 's'} • ${dueDate}`,
+    km: ({ days, dueDate }) => `ហួស ${days} ថ្ងៃ • ${dueDate}`,
+  },
+  notification_supplier_credit_due: {
+    en: ({ days, dueDate }) => `Due in ${days} day${Number(days) === 1 ? '' : 's'} • ${dueDate}`,
+    km: ({ days, dueDate }) => `ត្រូវបង់ក្នុង ${days} ថ្ងៃ • ${dueDate}`,
+  },
+  notification_import_warnings: {
+    en: ({ count }) => `${count} warning${Number(count) === 1 ? '' : 's'} to check`,
+    km: ({ count }) => `ការព្រមាន ${count} ត្រូវពិនិត្យ`,
+  },
+  notification_drive_off_meta: {
+    en: () => 'No off-site copy. Connect in Backup.',
+    km: () => 'គ្មានច្បាប់ចម្លងក្រៅ។ ភ្ជាប់នៅ «បម្រុងទុក»។',
+  },
+  notification_drive_sync_off_meta: {
+    en: () => 'No off-site copy',
+    km: () => 'គ្មានច្បាប់ចម្លងក្រៅ',
   },
   notification_backup_missing_meta: {
     en: ({ hours }) => `No new backup for ${hours} h`,
@@ -995,15 +1015,15 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
 
   const realertMinutes = Math.max(1, Number(summary.preferences?.realertMinutes) || 10)
 
-  // A warning or danger bell item this device has not announced pops up once, in full, for ten seconds (an
+  // A warning or danger bell item this device has not announced pops up once, label only, for ten seconds (an
   // alert pop-up is never stored anywhere), and never again while it stays unresolved: the badge carries it
-  // from then on. More than three new ones in one load become a single "N alerts need attention".
+  // from then on. There is at most one alert pop-up on screen; several new alerts become one "N alerts".
   useEffect(() => {
     const blocked = !visibilityActive || open || !!summary.unavailable || !pageVisible
     const rows = (summary.sections || []).flatMap((section) => (section.items || []).map((item) => ({ item, sectionId: section.id })))
     // An alert that left a fully listed section is forgotten after it stayed away for the repeat interval, so one that
     // comes back later pops again. A cut-down (truncated) section, a section the summary lacks, and a failed or
-    // unavailable summary (blocked above) change nothing.
+    // unavailable summary (blocked above) change nothing. A failed read is not loaded, so it raises nothing.
     const plan = announceFreshAlerts({
       rows: rows.map((row) => ({ item: row.item, sectionId: row.sectionId })),
       sections: (summary.sections || []).map((section) => ({ id: section.id, complete: isSectionComplete(section) })),
@@ -1021,9 +1041,9 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
     popUpAlerts(plan, {
       itemMessage: (item) => {
         const { displayLabel, displayMeta } = itemText(item)
-        return [displayLabel, displayMeta].filter(Boolean).join(': ')
+        return displayLabel || displayMeta
       },
-      manyMessage: (count) => formatCopy('notification_alerts_need_attention', { count }, `${count} alerts need attention`, `មានការជូនដំណឹង ${count} ត្រូវដោះស្រាយ`),
+      manyMessage: (count) => formatCopy('notification_alerts_need_attention', { count }, `${count} alerts`, `ការជូនដំណឹង ${count}`),
       open: (item) => {
         setToneFilter('all')
         setNotificationSearch('')

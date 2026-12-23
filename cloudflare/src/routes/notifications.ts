@@ -369,6 +369,7 @@ async function buildInventorySection(env: Env, config: LowStockConfig, itemLimit
         tone: 'danger' as const,
         label: product.name,
         meta: 'Out of stock',
+        metaKey: 'notification_inventory_out_of_stock',
         kind: 'inventory_out_of_stock',
         pageId: 'inventory',
         anchor: `product-${product.id}`,
@@ -378,6 +379,8 @@ async function buildInventorySection(env: Env, config: LowStockConfig, itemLimit
         tone: 'warning' as const,
         label: product.name,
         meta: `Low stock (${Number(product.stock_quantity || 0)})`,
+        metaKey: 'notification_inventory_low_stock',
+        metaParams: { quantity: Number(product.stock_quantity || 0) },
         kind: 'inventory_low_stock',
         pageId: 'inventory',
         anchor: `product-${product.id}`,
@@ -444,6 +447,8 @@ async function buildExpirySection(env: Env, days: number): Promise<NotificationS
       meta: daysLeft < 0
         ? `Expired ${Math.abs(daysLeft)} day${Math.abs(daysLeft) === 1 ? '' : 's'} ago`
         : `Expires in ${daysLeft} day${daysLeft === 1 ? '' : 's'}`,
+      metaKey: daysLeft < 0 ? 'notification_product_expired' : 'notification_product_expiring',
+      metaParams: { days: Math.abs(daysLeft), expiryDate: formatDateDmy(product.expiry_date) },
       kind: daysLeft < 0 ? 'product_expired' : 'product_expiring',
       tone: daysLeft < 0 ? 'danger' as const : 'warning' as const,
       pageId: 'products',
@@ -502,8 +507,10 @@ async function buildSupplierCreditSection(env: Env, days: number): Promise<Notif
       id: `supplier-credit-${row.id}`,
       label: `${who} — ${row.product_name}${row.lot_code ? ` (${row.lot_code})` : ''}`,
       meta: daysLeft < 0
-        ? `Overdue ${Math.abs(daysLeft)} day${Math.abs(daysLeft) === 1 ? '' : 's'} — due ${formatDateDmy(row.credit_due_date)}`
-        : `Due in ${daysLeft} day${daysLeft === 1 ? '' : 's'} (${formatDateDmy(row.credit_due_date)})`,
+        ? `Overdue ${Math.abs(daysLeft)} day${Math.abs(daysLeft) === 1 ? '' : 's'} - ${formatDateDmy(row.credit_due_date)}`
+        : `Due in ${daysLeft} day${daysLeft === 1 ? '' : 's'} - ${formatDateDmy(row.credit_due_date)}`,
+      metaKey: daysLeft < 0 ? 'notification_supplier_credit_overdue' : 'notification_supplier_credit_due',
+      metaParams: { days: Math.abs(daysLeft), dueDate: formatDateDmy(row.credit_due_date) },
       kind: daysLeft < 0 ? 'supplier_credit_overdue' : 'supplier_credit_due',
       tone: daysLeft < 0 ? 'danger' as const : 'warning' as const,
       pageId: 'inventory',
@@ -667,6 +674,8 @@ async function buildLoyaltySection(env: Env, threshold: number, statementsUsed: 
       tone: 'success' as const,
       label: nameMap.get(customer.id) || `Customer #${customer.id}`,
       meta: `${customer.balance} points`,
+      metaKey: 'notification_loyalty_points_balance',
+      metaParams: { balance: customer.balance },
       kind: 'loyalty_points_balance',
       pageId: 'loyalty_points',
     })),
@@ -698,6 +707,15 @@ function importPermissionForType(type: string): string {
 // user's permitted import types.
 type ImportWarningRow = { id: string; type: string; status: string; warning_count: number; created_at: string; finished_at: string | null }
 
+const IMPORT_LABELS: Record<string, string> = {
+  products: 'Product import',
+  inventory: 'Stock import',
+  sales: 'Sales import',
+  customers: 'Customer import',
+  suppliers: 'Supplier import',
+  delivery_contacts: 'Delivery import',
+}
+
 // The rows are the same for everyone (the per-user permission filter runs after, in importsSectionFor), so they are what the plan-lifetime cache stores.
 async function readImportWarningRows(env: Env): Promise<ImportWarningRow[]> {
   const db = getDb(env)
@@ -722,14 +740,21 @@ function importsSectionFor(rows: ImportWarningRow[], user: SessionUser): Notific
     pageId: 'dashboard',
     count: visible.length,
     summary: `${visible.length} recent import${visible.length === 1 ? '' : 's'} with warnings to review`,
-    items: visible.slice(0, 20).map((job) => ({
-      id: `import-${job.id}`,
-      tone: job.status === 'completed_with_errors' ? 'danger' as const : 'warning' as const,
-      label: `${String(job.type || 'products').replaceAll('_', ' ')} import`,
-      meta: `${job.warning_count} warning${job.warning_count === 1 ? '' : 's'}${SUMMARY_SEPARATOR}review before trusting the result`,
-      kind: 'import_warnings',
-      pageId: 'dashboard',
-    })),
+    items: visible.slice(0, 20).map((job) => {
+      const type = String(job.type || 'products').trim().toLowerCase()
+      const named = IMPORT_LABELS[type]
+      return {
+        id: `import-${job.id}`,
+        tone: job.status === 'completed_with_errors' ? 'danger' as const : 'warning' as const,
+        label: named || `${type.replaceAll('_', ' ')} import`,
+        ...(named ? { labelKey: `notification_import_${type}` } : {}),
+        meta: `${job.warning_count} warning${job.warning_count === 1 ? '' : 's'} to check`,
+        metaKey: 'notification_import_warnings',
+        metaParams: { count: job.warning_count },
+        kind: 'import_warnings',
+        pageId: 'dashboard',
+      }
+    }),
   }
 }
 
@@ -754,6 +779,8 @@ async function buildPortalSection(env: Env): Promise<NotificationSection | null>
       tone: 'info' as const,
       label: entry.customer_name || entry.membership_number || `Submission #${entry.id}`,
       meta: entry.platform ? `Pending review${SUMMARY_SEPARATOR}${entry.platform}` : 'Pending review',
+      metaKey: entry.platform ? 'notification_portal_pending_review_platform' : 'notification_portal_pending_review',
+      metaParams: { platform: entry.platform || '' },
       kind: 'portal_pending_review',
       pageId: 'catalog',
     })),
@@ -774,16 +801,20 @@ function buildSystemSection(driveSyncEnabled: boolean, driveSyncConnected: boole
     ? {
         id: 'system-drive-sync',
         tone: 'warning' as const,
-        label: 'Google Drive backup is NOT connected',
-        meta: 'Only the R2 copies exist. Open Backup settings and connect Google Drive to start the off-site mirror (keeps the last 10).',
+        label: 'Drive backup off',
+        labelKey: 'notification_drive_off',
+        meta: 'No off-site copy. Connect in Backup.',
+        metaKey: 'notification_drive_off_meta',
         kind: 'system_drive_sync_connect',
         pageId: 'backup',
       }
     : {
         id: 'system-drive-sync',
         tone: 'warning' as const,
-        label: 'Google Drive sync is turned off',
-        meta: 'Drive is connected but sync is disabled -- no new backups are mirrored off-site.',
+        label: 'Drive sync off',
+        labelKey: 'notification_drive_sync_off',
+        meta: 'No off-site copy',
+        metaKey: 'notification_drive_sync_off_meta',
         kind: 'system_drive_sync_disabled',
         pageId: 'backup',
       }
@@ -810,7 +841,7 @@ function buildSystemSection(driveSyncEnabled: boolean, driveSyncConnected: boole
     pageId: 'backup',
     count: items.length,
     summary: missingItem ? 'Backup needs attention' : 'Google Drive backup needs attention',
-    ...(missingItem ? { summaryKey: 'notification_system_backup_summary' } : {}),
+    summaryKey: 'notification_system_backup_summary',
     items,
     enabledKey: 'notifications_system_enabled',
   }
@@ -853,8 +884,8 @@ async function buildDeviceApprovalSection(env: Env): Promise<NotificationSection
     return {
       id: `device-country-${entry.id}`,
       tone: 'warning' as const,
-      label: parsed.deviceName || `Device for user #${entry.user_id ?? '?'}`,
-      meta: `Sign-in moved from ${parsed.previousCountry || 'an unknown country'} to ${parsed.newCountry || 'an unknown country'}${SUMMARY_SEPARATOR}already-approved device`,
+      label: parsed.deviceName || `User #${entry.user_id ?? '?'} device`,
+      meta: `New country: ${parsed.newCountry || 'unknown'}, was ${parsed.previousCountry || 'unknown'}`,
       metaKey: 'notification_device_new_country',
       metaParams: { previousCountry: parsed.previousCountry || '', newCountry: parsed.newCountry || '' },
       kind: 'security_device_new_country',
@@ -869,8 +900,8 @@ async function buildDeviceApprovalSection(env: Env): Promise<NotificationSection
     ...rows.map((entry) => ({
       id: `device-${entry.id}`,
       tone: 'warning' as const,
-      label: entry.device_name || `New device for ${entry.user_name || entry.username}`,
-      meta: `Sign-in for ${entry.username}${SUMMARY_SEPARATOR}awaiting admin approval`,
+      label: entry.device_name || entry.user_name || entry.username,
+      meta: `Approve new sign-in: ${entry.username}`,
       metaKey: 'notification_device_pending',
       metaParams: { username: entry.username },
       kind: 'security_device_pending',

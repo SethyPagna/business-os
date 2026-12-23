@@ -1194,7 +1194,7 @@ function Notification({ notification, onDismiss, appUpdateVisible = false, heade
                 className={`ui-notice ${getNotificationColor(toast.type)} shadow-xl fade-in pointer-events-none`}
               >
                 <ToastIcon kind={kind} />
-                <span className="ui-notice-text py-1 text-left">{toast.message}</span>
+                <span className={`ui-notice-text py-1 text-left${toast.oneLine ? ' truncate' : ''}`}>{toast.message}</span>
                 {toast.onActivate ? (
                   <button
                     type="button"
