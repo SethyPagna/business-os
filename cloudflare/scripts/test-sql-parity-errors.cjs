@@ -1,8 +1,8 @@
 // The shape of every refusal: the HTTP status, error code and message the server really sends, where in the answer they
 // arrive, and the class the driver gives them, beside D1's class. Over v3 and v2, each statement alone, inside an
 // independent batch, and at the first and a later step of an atomic batch. No statement here changes anything.
-// A class outside `want` is a driver finding on the real database. On the stand-in it is only noted: the fake server's
-// codes and wording are guesses, so they cannot fail the release gate.
+// A class outside `want` fails the run, on the stand-in too: it words its refusals as the real server does
+// (harness/sql_real_server_shapes.cjs).
 // Run: node scripts/test-sql-parity-errors.cjs
 const fs = require('node:fs')
 const path = require('node:path')
@@ -166,7 +166,6 @@ runSuite('sql-parity-errors', async ({ target, report, prefix: p }) => {
           const line = `server ${row.serverCode} "${String(row.serverMessage).slice(0, 110)}" | driver ${classes('driver')} | want ${one.want.join(' or ')} | D1 ${row.d1Class}${one.raised === undefined ? '' : ` | guard text ${JSON.stringify(row.guardCode)}`}`
           const detail = { statements: [one.statement.sql.slice(0, 200)], row, modes }
           if (!wrong.length) report.measured(`${one.name} (${protocol})`, line, detail)
-          else if (!target.real) report.measured(`${one.name} (${protocol})`, `WRONG on the stand-in in ${wrong.join(', ')}: ${line}`, detail)
           else report.difference(`${one.name} (${protocol})`, { ...detail, note: `wrong in ${wrong.join(', ')}: ${line}`, d1: row.d1Class, turso: row.driverClass })
         })
       }

@@ -546,7 +546,7 @@ async function main() {
   const { step_results: stepResults, step_errors: stepErrors } = conditions.results[0].response.result
   assert.deepEqual(stepResults.map((one) => one !== null), [true, false, false, true, true, true, false, true], 'ok / error / not / and / or / is_autocommit')
   assert.deepEqual(stepErrors.map((one) => one !== null), [false, true, false, false, false, false, false, false], 'only the failing step has an error; a skipped step has neither')
-  assert.equal(stepErrors[1].code, 'SQLITE_ERROR')
+  assert.equal(stepErrors[1].code, 'SQLITE_UNKNOWN')
   assert.match(stepErrors[1].message, /no such table/)
   const forward = await answer(await send(server, { baton: null, requests: [{ type: 'batch', batch: { steps: [{ stmt: { sql: 'SELECT 1', args: [], want_rows: true }, condition: { type: 'ok', step: 0 } }] } }, closeRequest] }))
   assert.equal(forward.results[0].type, 'error', 'a condition may only look at an earlier step')
@@ -570,7 +570,7 @@ async function main() {
   assert.equal(off.results[0].type, 'ok', 'foreign keys start OFF on every stream')
   const on = await answer(await send(server, { baton: null, requests: [exec('PRAGMA foreign_keys=ON'), orphan('405'), closeRequest] }))
   assert.equal(on.results[1].type, 'error')
-  assert.equal(on.results[1].error.code, 'SQLITE_CONSTRAINT_FOREIGNKEY')
+  assert.equal(on.results[1].error.code, 'SQLITE_CONSTRAINT')
   const again = await answer(await send(server, { baton: null, requests: [orphan('406'), closeRequest] }))
   assert.equal(again.results[0].type, 'ok', 'the next stream is OFF again')
   const inTxn = await answer(await send(server, { baton: null, requests: [exec('BEGIN IMMEDIATE'), exec('PRAGMA foreign_keys=ON'), orphan('407'), exec('ROLLBACK'), closeRequest] }))
