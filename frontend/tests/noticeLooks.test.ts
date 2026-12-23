@@ -97,7 +97,7 @@ runTest('a paused report reads as a warning, not an error', () => {
     assert.match(read(path), /loadErrorClass\(/, path)
   }
   const shed = read('api/readBudgetShed.ts')
-  assert.match(shed, /includes\(pause\.timeText\) \? 'ui-notice is-warn' : 'ui-error'/)
+  assert.match(shed, /includes\(pause\.timeText\) \? 'ui-notice is-warn pr-3' : 'ui-error'/)
   assert.doesNotMatch(read('components/sales/reports/ReportFrame.tsx'), /ui-danger/)
 })
 
