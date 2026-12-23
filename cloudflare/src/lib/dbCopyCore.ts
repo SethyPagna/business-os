@@ -159,8 +159,11 @@ const valueExpr = (column: string): string => {
 }
 
 /** One keyset page: a b-tree seek plus `limit` rows, never an OFFSET. */
-/** Rows that are only a cache of the build in front of the database: not copied, and not compared. */
-const NOT_COPIED_ROWS: Readonly<Record<string, string>> = { system_flags: "key <> 'core_invariants_build'" }
+/** The mark `unlock` leaves on the database being left (lib/dbCopy.ts). */
+export const MOVE_LIVE_KEY = 'database_move_live'
+
+/** Rows that are not copied or compared: the start-up check's per-build cache, and the mark left on an old database. */
+const NOT_COPIED_ROWS: Readonly<Record<string, string>> = { system_flags: `key NOT IN ('core_invariants_build', '${MOVE_LIVE_KEY}')` }
 
 function rowFilter(table: string, rid: string, after: string | null): string {
   const parts = [...(after === null ? [] : [`${rid} > ${after}`]), ...(NOT_COPIED_ROWS[table] ? [NOT_COPIED_ROWS[table]] : [])]

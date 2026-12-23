@@ -204,6 +204,75 @@ async function aborted() {
   console.log('PASS abort before the switch lifts the lock and stops the job')
 }
 
+const unreachable = (world) => {
+  const real = world.server.fetch
+  world.server.fetch = async () => { throw new Error('connection refused') }
+  return () => { world.server.fetch = real }
+}
+const refusalOf = async (world, action, body) => (await world.operator(action, body)).json.refusal
+
+async function verified() {
+  const world = await boot()
+  const jobId = (await world.operator('begin', { direction: 'to-turso', actorId: world.actorId })).json.jobId
+  await drain(world)
+  assert.equal((await world.operator('status', { jobId, direction: 'to-turso' })).json.state, 'verified')
+  return { world, jobId, onD1: world.env }
+}
+async function switched(world, onD1) {
+  world.env = { ...onD1, DB_BACKEND: 'libsql' }
+  await world.restart()
+}
+
+/** A lock lifted while sales could be missing from the copy must never be followed by an unlock of that copy. */
+async function abortedWhileUnreachable() {
+  const { world, jobId, onD1 } = await verified()
+  const restore = unreachable(world)
+  const answer = await world.operator('abort', { jobId, actorId: world.actorId })
+  restore()
+  assert.deepEqual([answer.status, answer.json.jobStopped], [200, false], JSON.stringify(answer.json))
+  assert.ok((await write(world, 'sold-after-abort')).status < 300)
+  await switched(world, onD1)
+  assert.equal(await refusalOf(world, 'unlock', { jobId, actorId: world.actorId }), 'old_database_unlocked')
+  assert.ok(world.lockOf(world.server.db).includes(jobId), 'the copy stays locked')
+  world.close()
+  console.log('PASS an abort while Turso was unreachable leaves a copy that can never be opened')
+}
+
+/** Once the shop is live on Turso, nothing opens the old database again. */
+async function abortAfterGoLive() {
+  const { world, jobId, onD1 } = await verified()
+  await switched(world, onD1)
+  assert.equal((await world.operator('unlock', { jobId, actorId: world.actorId })).status, 200)
+  assert.equal(await refusalOf(world, 'unlock', { jobId, actorId: world.actorId }), 'not_locked', 'a second unlock')
+  world.env = onD1
+  await world.restart()
+  assert.equal(await refusalOf(world, 'abort', { jobId, actorId: world.actorId }), 'target_is_live')
+  const restore = unreachable(world)
+  assert.equal(await refusalOf(world, 'abort', { jobId, actorId: world.actorId }), 'target_is_live', 'also with Turso unreachable')
+  restore()
+  assert.ok(world.lockOf(world.data).includes(jobId), 'the old database stays locked')
+  assert.equal((await write(world, 'after-rollback')).status, 503)
+  world.close()
+  console.log('PASS after go-live the old database cannot be aborted back open, reachable or not')
+}
+
+async function forbiddenMoves() {
+  const { world, jobId, onD1 } = await verified()
+  assert.equal(await refusalOf(world, 'resume', { jobId, direction: 'to-turso' }), 'job_finished', 'resume a verified job')
+  assert.equal(await refusalOf(world, 'abort', { jobId: 'another-job-0001', actorId: world.actorId }), 'not_locked', 'abort another job')
+  assert.equal(await refusalOf(world, 'unlock', { jobId, actorId: world.actorId }), 'not_the_new_database', 'unlock the old database')
+  await switched(world, onD1)
+  assert.equal(await refusalOf(world, 'abort', { jobId, actorId: world.actorId }), 'not_the_old_database', 'abort the new database')
+  const oldBinding = world.env.DB
+  world.env = { ...world.env, DB: { prepare() { throw new Error('D1 is gone') }, batch() { throw new Error('D1 is gone') } } }
+  assert.equal(await refusalOf(world, 'unlock', { jobId, actorId: world.actorId }), 'old_database_unreachable', 'the old lock cannot be read')
+  assert.ok(world.lockOf(world.server.db).includes(jobId))
+  world.env = { ...world.env, DB: oldBinding }
+  assert.equal((await world.operator('unlock', { jobId, actorId: world.actorId })).status, 200, 'control: unlocks once the old lock can be read')
+  world.close()
+  console.log('PASS every forbidden move is refused')
+}
+
 async function secrets() {
   const world = await boot()
   const echo = `SQLite error: no such table: ${TURSO.token} ${TURSO.url}`
@@ -233,6 +302,9 @@ async function secrets() {
   await guard()
   await move()
   await aborted()
+  await abortedWhileUnreachable()
+  await abortAfterGoLive()
+  await forbiddenMoves()
   await secrets()
   console.log('\nOK')
 })().catch((error) => { process.stderr.write(`${util.inspect(error)}\n${lines.slice(-20).join('\n')}\n`); process.exitCode = 1 })

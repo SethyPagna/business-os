@@ -216,6 +216,22 @@ async function skippedTables() {
   cache.server.close()
   console.log('PASS the start-up check row written during verify changes nothing')
 
+  // The lock lifted while one long run is under way (an abort that could not reach Turso): the run must not end "verified".
+  const lifted = world()
+  await started(lifted)
+  await toVerify(lifted)
+  const answer = lifted.server.fetch.bind(lifted.server)
+  lifted.server.fetch = (url, init) => {
+    // Lifted only after every table has been compared, so no table comparison can be what stops the job.
+    if (String(init.body).includes('foreign_key_check')) lifted.data.exec("DELETE FROM system_flags WHERE key = 'maintenance'")
+    return answer(url, init)
+  }
+  const after = await lifted.core.runCopyStep(lifted.ends(), lifted.jobId, 100000)
+  lifted.server.fetch = answer
+  assert.deepEqual([after, (await jobOf(lifted)).failure?.code], ['failed', 'lock_missing'])
+  lifted.server.close()
+  console.log('PASS a lock lifted during a run stops the job before "verified"')
+
   const counted = world()
   await started(counted)
   await toVerify(counted)

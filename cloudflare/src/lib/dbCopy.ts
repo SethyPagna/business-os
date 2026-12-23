@@ -15,10 +15,10 @@ import { createD1Driver } from './sql/d1Driver'
 import { createLibsqlDriver, createLibsqlLoader } from './sql/libsqlDriver'
 import { readDatabaseBackend, type BackendEnv } from './sql/selectBackend'
 import { getPlanLimits } from './planTier'
-import { guardD1 } from './db'
+import { guardD1, previousD1 } from './db'
 import {
   COPY_JOB_TABLE, COPY_PAGE_BYTES, COPY_PAGE_ROWS, COPY_PAGE_ROWS_MAX, CopyRefusal, EMPTY_HASH,
-  chainHash, chunkRows, classOfTable, collapseSql, insertStmt, loadOrder, pageRows, pageSql, planSchema, quoteIdent, ridColumnFor,
+  MOVE_LIVE_KEY, chainHash, chunkRows, classOfTable,collapseSql, insertStmt, loadOrder, pageRows, pageSql, planSchema, quoteIdent, ridColumnFor,
   type MasterRow, type SchemaPlan, type TableClass,
 } from './dbCopyCore'
 
@@ -129,6 +129,37 @@ async function query(driver: SqlDriver, sql: string, args: unknown[] = []): Prom
 }
 
 const rowsOf = async <T>(driver: SqlDriver, sql: string, args: unknown[] = []): Promise<T[]> => (await query(driver, sql, args)).rows as unknown as T[]
+
+/**
+ * Records on the database being left that the copy is about to go live, in one statement that only succeeds while that
+ * database still holds this move's lock, so no sale can have been made on it since. `abort` never lifts a lock so marked.
+ */
+export async function leaveOldDatabase(env: CopyEnv, direction: CopyDirection, jobId: string, fetcher: typeof fetch = (input, init) => fetch(input, init)): Promise<void> {
+  let changes = 0
+  try {
+    let old: SqlDriver
+    if (direction === 'to-turso') {
+      const d1 = env.DB_BACKEND ? previousD1(env) : undefined
+      if (!d1) throw new CopyRefusal('old_database_unreachable')
+      old = createD1Driver(d1)
+    } else {
+      const turso = readDatabaseBackend({ DB_BACKEND: 'libsql', TURSO_DB_URL: env.TURSO_DB_URL, TURSO_AUTH_TOKEN: env.TURSO_AUTH_TOKEN, TURSO_PROTOCOL: env.TURSO_PROTOCOL })
+      if (turso.kind !== 'libsql') throw new CopyRefusal('old_database_unreachable')
+      old = createLibsqlDriver({ url: turso.url, authToken: turso.authToken, protocol: turso.protocol, fetch: fetcher })
+    }
+    const marked = await query(old, `INSERT OR REPLACE INTO system_flags (key, value, updated_at) SELECT '${MOVE_LIVE_KEY}', ?, CURRENT_TIMESTAMP
+      WHERE EXISTS (SELECT 1 FROM system_flags WHERE key = 'maintenance' AND CASE WHEN json_valid(value) THEN json_extract(value, '$.jobId') END = ?)`, [jobId, jobId])
+    changes = marked.meta.changes
+  } catch {
+    throw new CopyRefusal('old_database_unreachable')
+  }
+  if (!changes) throw new CopyRefusal('old_database_unlocked')
+}
+
+/** True on a database whose copy of this move went live (leaveOldDatabase). */
+export async function markedLive(driver: SqlDriver, jobId: string): Promise<boolean> {
+  return (await rowsOf(driver, `SELECT 1 AS live FROM system_flags WHERE key = '${MOVE_LIVE_KEY}' AND value = ?`, [jobId])).length > 0
+}
 
 /** The job row, read from the database being written; null when this database holds no such job. */
 export async function readCopyJob(driver: SqlDriver, jobId: string): Promise<{ seq: number; job: CopyJob } | null> {
@@ -443,6 +474,8 @@ class Run {
       if (at >= searched.length * this.job.searchTerms.length) {
         const differs = this.job.search.find((check) => !check.same)
         if (differs) throw new CopyRefusal('search_differs', differs.table)
+        // Read again: the lock can have been lifted during this run, and then the copy may already be behind.
+        await this.requireLock()
         this.job.state = 'verified'
         this.job.phase = 'done'
         return this.commit()
