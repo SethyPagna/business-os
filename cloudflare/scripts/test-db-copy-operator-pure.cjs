@@ -15,7 +15,8 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const util = require('node:util')
-const { bootBackendWorld, ORIGIN, TURSO, ROOT } = require('./harness/db_backend_world.cjs')
+const { DatabaseSync } = require('node:sqlite')
+const { bootBackendWorld, d1Over, ORIGIN, TURSO, ROOT } = require('./harness/db_backend_world.cjs')
 
 const OPERATOR = 'operator-token-for-the-copy-0123456789abcdef'
 const lines = []
@@ -157,6 +158,31 @@ async function move() {
   assert.equal(world.data.prepare("SELECT count(*) AS n FROM units WHERE name = 'after-the-move'").get().n, 0)
   assert.ok(world.lockOf(world.data).includes(jobId), 'the old database stays locked for good')
   assert.equal(world.server.db.prepare("SELECT count(*) AS n FROM audit_logs WHERE action IN ('database_move_begin','database_move_unlock')").get().n, 2)
+
+  // Going back: a fresh D1 bound as DB_COPY_TARGET, never IMPORT_DB, then a release without DB_BACKEND that uses it.
+  const actorId = world.actorId
+  const onTurso = world.env
+  world.env = { ...onTurso, DB_COPY_TARGET: onTurso.IMPORT_DB }
+  assert.deepEqual((await world.operator('begin', { direction: 'to-d1', actorId })).json.refusal, 'target_not_allowed')
+  assert.equal(world.lockOf(world.server.db), undefined)
+  const fresh = new DatabaseSync(':memory:')
+  fresh.exec('PRAGMA foreign_keys = ON')
+  const freshD1 = d1Over(fresh)
+  world.env = { ...onTurso, DB_COPY_TARGET: freshD1 }
+  const backBegun = await world.operator('begin', { direction: 'to-d1', actorId })
+  assert.equal(backBegun.status, 200, JSON.stringify(backBegun.json))
+  const backId = backBegun.json.jobId
+  assert.equal((await write(world, 'during-the-way-back')).status, 503)
+  await drain(world)
+  const backStatus = await world.operator('status', { jobId: backId })
+  assert.equal(backStatus.json.state, 'verified', JSON.stringify(backStatus.json.failure))
+  world.env = { ...onTurso, DB: freshD1, DB_BACKEND: undefined }
+  await world.restart()
+  const backUnlocked = await world.operator('unlock', { jobId: backId, actorId })
+  assert.equal(backUnlocked.status, 200, JSON.stringify(backUnlocked.json))
+  assert.equal(world.lockOf(fresh), undefined)
+  assert.ok(world.lockOf(world.server.db).includes(backId), 'Turso stays locked')
+  assert.equal(fresh.prepare("SELECT count(*) AS n FROM units WHERE name = 'after-the-move'").get().n, 1)
   world.close()
   console.log('PASS unlock only on the new database, abort only on the old one; writes go to Turso and the old database stays locked')
 }

@@ -15,6 +15,7 @@ import { createD1Driver } from './sql/d1Driver'
 import { createLibsqlDriver, createLibsqlLoader } from './sql/libsqlDriver'
 import { readDatabaseBackend, type BackendEnv } from './sql/selectBackend'
 import { getPlanLimits } from './planTier'
+import { guardD1 } from './db'
 import {
   COPY_JOB_TABLE, COPY_PAGE_BYTES, COPY_PAGE_ROWS, COPY_PAGE_ROWS_MAX, CopyRefusal, EMPTY_HASH,
   chainHash, chunkRows, collapseSql, insertStmt, loadOrder, pageRows, pageSql, planSchema, quoteIdent, ridColumnFor,
@@ -116,7 +117,8 @@ export function copyEnds(env: CopyEnv, direction: CopyDirection, fetcher: typeof
   if (env.DB_BACKEND !== 'libsql') throw new CopyRefusal('source_not_turso')
   const target = env.DB_COPY_TARGET
   if (!target) throw new CopyRefusal('no_target_database')
-  if (target === env.IMPORT_DB || target === env.DB) throw new CopyRefusal('target_not_allowed')
+  // The entry points hand out env.DB and env.IMPORT_DB wrapped (lib/db.ts), so the bindings are compared wrapped.
+  if (guardD1(target) === guardD1(env.IMPORT_DB) || guardD1(target) === guardD1(env.DB)) throw new CopyRefusal('target_not_allowed')
   return { direction, source: createLibsqlDriver(config), target: deferredForeignKeys(createD1Driver(target)) }
 }
 
@@ -183,6 +185,7 @@ class Run {
   calls = 0
   private job!: CopyJob
   private seq = 0
+  private cachedSourcePlan?: Promise<SchemaPlan>
   private source: SqlDriver
   private target: SqlDriver
 
@@ -247,6 +250,11 @@ class Run {
     return planSchema(await rowsOf<MasterRow>(driver, MASTER_SQL))
   }
 
+  /** Read once per invocation: the schema has some 900 objects and the old database bills each one. The lock keeps it still. */
+  private sourcePlan(): Promise<SchemaPlan> {
+    return this.cachedSourcePlan ??= this.plan(this.source)
+  }
+
   private advance(): Promise<void> {
     switch (this.job.phase) {
       case 'schema': return this.createSchema()
@@ -258,7 +266,7 @@ class Run {
   }
 
   private async createSchema(): Promise<void> {
-    const plan = await this.plan(this.source)
+    const plan = await this.sourcePlan()
     const tables = [...plan.tables.filter((table) => !table.virtual), ...plan.tables.filter((table) => table.virtual)]
     const byName = new Map(tables.map((table) => [table.name, table]))
     this.job.order = [...loadOrder(tables.filter((table) => !table.virtual)), ...tables.filter((table) => table.virtual).map((table) => table.name)]
@@ -317,7 +325,7 @@ class Run {
 
   /** Indexes, views, the next automatic ids, the search indexes and, last, the triggers, so none fires while rows load. */
   private async finish(): Promise<void> {
-    const plan = await this.plan(this.source)
+    const plan = await this.sourcePlan()
     const steps: Array<() => Promise<Stmt[]>> = [
       ...[...plan.indexes, ...plan.views].map((object) => async () => [stmt(object.sql)]),
       async () => this.sequence(),
@@ -448,7 +456,7 @@ class Run {
   }
 
   private async compareObjects(): Promise<void> {
-    const source = await this.plan(this.source)
+    const source = await this.sourcePlan()
     const target = await this.plan(this.target)
     const warn = (code: string) => { if (!this.job.warnings.includes(code)) this.job.warnings.push(code) }
     const same = (a: Array<{ name: string }>, b: Array<{ name: string }>) => JSON.stringify(a.map((one) => one.name)) === JSON.stringify(b.map((one) => one.name))
