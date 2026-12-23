@@ -92,4 +92,114 @@ check('a choice a later rule refuses is marked "needs a new choice" until chosen
   assert.equal(staff.className, '')
 })
 
+const SIGNED_OUT = { en: /Signed out\. Sign in, then save again\./, km: /បានចាកចេញ។ សូមចូលគណនី រួចរក្សាទុកម្ដងទៀត។/ }
+
+check('a read that fails for another reason than signed out shows an error and stays', async () => {
+  for (const url of ['/api/me', '/api/plans']) {
+    const { page } = await opened({ failing: { [url]: 500 } })
+    assert.deepEqual(page.redirects, [], url)
+    assert.match(page.message(), /It did not work/, url)
+  }
+  const stranger = createConsole()
+  const page = await openPlans(stranger.browser())
+  assert.deepEqual(page.redirects, ['/signin'])
+})
+
+check('an expired session keeps the unsaved value on screen; sign in, press Save', async () => {
+  for (const language of ['en', 'km']) {
+    const { t, b, page, box, stored } = await opened({ language })
+    const staff = language === 'en' ? box('staff', 'basic') : page.nodes().filter((node) => node.tag === 'input')[4]
+    t.db.exec('DELETE FROM sessions')
+    page.age(6 * 60 * 1000)
+    await page.enter(staff, '7')
+    assert.deepEqual(page.redirects, [], 'the page is not left')
+    assert.equal(staff.value, '7')
+    assert.match(page.message(), SIGNED_OUT[language])
+    await page.toggleLanguage()
+    const redrawn = page.nodes().filter((node) => node.tag === 'input' && node.value === '7')
+    assert.equal(redrawn.length, 1, 'a redraw keeps it too')
+    await page.toggleLanguage()
+    assert.equal((await t.signIn(b)).status, 200)
+    await page.press(language === 'en' ? 'Save' : 'រក្សាទុក')
+    assert.doesNotMatch(page.message(), SIGNED_OUT[language])
+    const plans = (await b.get('/api/plans')).body
+    assert.equal(plans.revision, 1)
+    assert.ok(plans.limits.some((limit) => limit.values.basic === 7))
+  }
+})
+
+check('thirty quick keystrokes make one save, after a short pause or on leaving the box', async () => {
+  const { page, box, stored } = await opened()
+  const products = box('products', 'basic')
+  for (let i = 0; i < 30; i += 1) page.type(products, String(1000 + i))
+  await page.settle()
+  assert.equal(page.saves().length, 0, 'nothing while typing')
+  await page.pass(600)
+  assert.equal(page.saves().length, 1)
+  await page.leave(products)
+  assert.equal(page.saves().length, 1, 'leaving sends nothing twice')
+  assert.equal(await stored('products', 'basic'), 1029)
+  page.type(products, '2000')
+  await page.leave(products)
+  await page.pass(600)
+  assert.equal(page.saves().length, 2, 'leaving sends at once, the pause adds no call')
+  assert.equal(await stored('products', 'basic'), 2000)
+})
+
+check('grouped, huge and Khmer numbers get the right words', async () => {
+  const { page, box, stored } = await opened()
+  const products = box('products', 'basic')
+  for (const [typed, words] of [['1,000', /Numbers only/], ['1 000', /Numbers only/], ['-1', /Numbers only/], ['1000000001', /too large/], ['10000000000', /too large/]]) {
+    await page.enter(products, typed)
+    assert.match(page.message(), words, typed)
+    assert.equal(products.value, '', typed)
+  }
+  assert.equal(page.saves().length, 0)
+  assert.ok(products.maxLength >= 11, 'a too long number can be typed and answered')
+  await page.enter(products, '1000000000')
+  assert.equal(await stored('products', 'basic'), 1000000000)
+  await page.enter(products, '០០៥០')
+  assert.equal(await stored('products', 'basic'), 50)
+  assert.equal(products.value, '50', 'the stored number is shown')
+})
+
+check('locked rows say why, limits say where to start, and the labels are plain', async () => {
+  const { page } = await opened()
+  const texts = () => page.nodes().filter((node) => ['small', 'h2', 'p'].includes(node.tag) && !node.hidden).map((node) => node.textContent)
+  for (const [words, gone] of [
+    [['Starts from plan', 'Fill from Basic upward.', 'In every plan', 'Warns only'], ['Only tells', 'Feature, from plan']],
+    [['ចាប់ពីកញ្ចប់', 'បំពេញចាប់ពី Basic ឡើងទៅ។', 'មាននៅគ្រប់កញ្ចប់', 'គ្រាន់តែព្រមាន'], ['គ្រាន់តែប្រាប់', 'មុខងារ ចាប់ពីកញ្ចប់']],
+  ]) {
+    for (const word of words) assert.ok(texts().includes(word), `${word} is shown`)
+    for (const word of gone) assert.ok(!texts().includes(word), `${word} is gone`)
+    await page.toggleLanguage()
+  }
+})
+
+check('closed setup is a sentence, not not_found', async () => {
+  const t = createConsole({ env: { SETUP_CODE: 'too-short' } })
+  const b = t.browser()
+  const res = await b.get('/setup')
+  assert.equal(res.status, 404)
+  assert.match(res.text, /<p data-t="setup_closed">Setup is closed\. Make a new setup code in Cloudflare\.<\/p>/)
+  const post = await b.post('/api/setup/start', { setupCode: 'too-short', username: 'owner', password: t.owner.password })
+  assert.deepEqual([post.status, post.body.code], [404, 'setup_closed'])
+  const script = (await b.get('/app.js')).text
+  assert.equal(script.match(/setup_closed: '/g)?.length, 2, 'the page knows the code in both languages')
+})
+
+check('a computer uses its width: plans side by side, features as rows in columns; 360px unchanged', async () => {
+  const { page } = await opened()
+  const columns = page.nodes().filter((node) => node.className === 'rows')
+  assert.ok(columns.length >= 5 && columns.every((node) => node.children.every((row) => row.className === 'row')))
+  const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'console', 'public', 'app.css'), 'utf8').replace(/\r\n/g, '\n')
+  const at = css.indexOf('@media (min-width: 48rem)')
+  assert.ok(at > 0, 'a computer width rule')
+  const wide = css.slice(at, css.indexOf('\n}', at))
+  assert.match(wide, /body\[data-page="plans"\] main \{ max-width: 64rem; \}/)
+  assert.match(wide, /\.rows \{ display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/)
+  assert.match(wide, /\.limit \{ display: grid; grid-template-columns: minmax\(0, 1fr\) minmax\(0, 30rem\)/)
+  assert.doesNotMatch(css.slice(0, at), /data-page="plans"|\.rows \{/, 'nothing changes below that width')
+})
+
 run()

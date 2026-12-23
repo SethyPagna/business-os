@@ -18,7 +18,7 @@ const TEXT = {
     only_tells: 'Only tells', saved: 'Saved.', draft_changed: 'Changed in another window. Loaded again.',
     change_refused: 'This change is not allowed.', limit_min: 'Must be 1 or more.', limit_order: 'A higher plan cannot have less.',
     limit_whole: 'Use a whole number, 0 or more.', needs: 'Another feature must be in the same plan:', base: 'This is in every plan.',
-    needs_choice: 'Needs a new choice',
+    needs_choice: 'Needs a new choice', signed_out: 'Signed out. Sign in, then save again.', save: 'Save',
   },
   km: {
     signin_title: 'ចូលគណនី', username: 'ឈ្មោះអ្នកប្រើ', password: 'ពាក្យសម្ងាត់', code: 'លេខកូដ ៦ ខ្ទង់', recovery: 'កូដសង្គ្រោះ',
@@ -38,13 +38,14 @@ const TEXT = {
     only_tells: 'គ្រាន់តែប្រាប់', saved: 'បានរក្សាទុក។', draft_changed: 'បានកែក្នុងផ្ទាំងផ្សេង។ បានផ្ទុកម្ដងទៀត។',
     change_refused: 'មិនអនុញ្ញាតឱ្យកែបែបនេះទេ។', limit_min: 'ត្រូវតែ ១ ឬច្រើនជាង។', limit_order: 'កញ្ចប់ខ្ពស់ជាង មិនអាចមានតិចជាងទេ។',
     limit_whole: 'ប្រើលេខគត់ ចាប់ពី ០ ឡើង។', needs: 'មុខងារមួយទៀតត្រូវនៅក្នុងកញ្ចប់ដូចគ្នា៖', base: 'មាននៅគ្រប់កញ្ចប់។',
-    needs_choice: 'ត្រូវជ្រើសរើសម្ដងទៀត',
+    needs_choice: 'ត្រូវជ្រើសរើសម្ដងទៀត', signed_out: 'បានចាកចេញ។ សូមចូលគណនី រួចរក្សាទុកម្ដងទៀត។', save: 'រក្សាទុក',
   },
 }
 
 let language = 'en'
 let messageKey = ''
 let messageAbout = () => ''
+let messageActions = () => []
 let redraw = () => {}
 try { if (localStorage.getItem('lang') === 'km') language = 'km' } catch (error) { /* private window */ }
 const byId = (id) => document.getElementById(id)
@@ -54,11 +55,13 @@ function draw() {
   for (const node of document.querySelectorAll('[data-t]')) node.textContent = TEXT[language][node.dataset.t]
   byId('lang').textContent = language === 'en' ? 'ខ្មែរ' : 'English'
   byId('message').textContent = messageKey ? `${TEXT[language][messageKey]} ${messageAbout()}`.trim() : ''
+  byId('message').append(...messageActions())
   byId('message').className = messageKey === 'saved' ? 'ok' : ''
 }
-function say(key, about = () => '') {
+function say(key, about = () => '', actions = () => []) {
   messageKey = key && !TEXT.en[key] ? 'failed' : key
   messageAbout = about
+  messageActions = actions
   draw()
 }
 byId('lang').addEventListener('click', () => {
@@ -78,13 +81,13 @@ async function call(path, body, token) {
 }
 
 // Keeps the session while the page is in use; an hour without use ends it.
-async function keepSignedIn(token) {
+async function keepSignedIn(token, signedOut = () => location.replace('/signin')) {
   let touched = 0
   const touch = async () => {
     if (Date.now() - touched < 5 * 60 * 1000) return
     touched = Date.now()
-    const result = await call('/api/session/touch', {}, token)
-    if (!result.ok) location.replace('/signin')
+    const result = await call('/api/session/touch', {}, token())
+    if (result.status === 401) signedOut()
   }
   for (const type of ['click', 'keydown']) document.addEventListener(type, touch)
   await touch()
@@ -164,12 +167,13 @@ const pages = {
 
   async home() {
     const me = await call('/api/me')
-    if (!me.ok) return location.replace('/signin')
+    if (me.status === 401) return location.replace('/signin')
+    if (!me.ok) return say('failed')
     byId('who').textContent = me.json.username
     byId('tries-count').textContent = String(me.json.failedTries)
     byId('tries').hidden = !me.json.failedTries
     const token = me.json.token
-    await keepSignedIn(token)
+    await keepSignedIn(() => token)
     for (const [id, path] of [['signout', '/api/signout'], ['signout-all', '/api/signout-all']]) {
       byId(id).addEventListener('click', async () => {
         const result = await call(path, {}, token)
@@ -181,8 +185,25 @@ const pages = {
 
   async plans() {
     const me = await call('/api/me')
-    if (!me.ok) return location.replace('/signin')
-    await keepSignedIn(me.json.token)
+    if (me.status === 401) return location.replace('/signin')
+    if (!me.ok) return say('failed')
+    let token = me.json.token
+    // Changes not saved because the session ended: they stay on screen until saved.
+    const unsaved = new Map()
+    const signInAgain = () => {
+      const link = make('a', '', TEXT[language].signin_title)
+      link.href = '/signin'
+      link.target = '_blank'
+      const again = make('button', '', TEXT[language].save)
+      again.type = 'button'
+      again.addEventListener('click', () => {
+        say('')
+        for (const [id, change] of [...unsaved]) save(id, change)
+      })
+      return [' ', link, ' ', again]
+    }
+    const signedOut = () => say('signed_out', () => '', signInAgain)
+    await keepSignedIn(() => token, signedOut)
     let data = null
     // One save at a time, each from the revision the one before it returned.
     let queue = Promise.resolve()
@@ -219,17 +240,30 @@ const pages = {
       queue = queue.then(async () => {
         // Waiting edits of a draft that was since reloaded would overwrite the other window's values.
         if (seen !== reloads) return
-        const result = await call('/api/plans/draft', { revision: data.revision, changes: [change] }, me.json.token)
+        const post = () => call('/api/plans/draft', { revision: data.revision, changes: [change] }, token)
+        let result = await post()
+        if (result.status === 401 || result.json.code === 'token_refused') {
+          // Signed in again in another tab: this page needs the new session's token.
+          const again = await call('/api/me')
+          if (again.ok) token = again.json.token
+          result = again.ok ? await post() : again
+        }
         if (result.ok) {
+          unsaved.delete(id)
           data = result.json
           showStored()
           return say('saved')
         }
-        if (result.status === 401) return location.replace('/signin')
+        if (result.status === 401) {
+          unsaved.set(id, change)
+          showStored()
+          return signedOut()
+        }
+        unsaved.delete(id)
         if (result.status === 409) {
           reloads += 1
-          await load()
-          return say('draft_changed')
+          if (await load()) say('draft_changed')
+          return
         }
         showStored()
         const problem = result.json.problem
@@ -258,7 +292,7 @@ const pages = {
       shows.set(id, () => {
         const stale = data.stale.includes(id)
         mark.hidden = none.hidden = !stale
-        select.value = stale ? '' : data.features.find((f) => f.key === feature.key).from
+        select.value = unsaved.get(id)?.from ?? (stale ? '' : data.features.find((f) => f.key === feature.key).from)
       })
       shows.get(id)()
       select.disabled = feature.kind === 'base'
@@ -286,7 +320,8 @@ const pages = {
         input.setAttribute('aria-label', `${word(limit.label)}, ${word(plan.name)}`)
         const id = `limit.${limit.key}.${plan.key}`
         shows.set(id, () => {
-          input.value = data.limits.find((l) => l.key === limit.key).values[plan.key] ?? ''
+          const kept = unsaved.get(id)
+          input.value = (kept ? kept.value : data.limits.find((l) => l.key === limit.key).values[plan.key]) ?? ''
           input.className = data.stale.includes(id) ? 'stale' : ''
           marks()
         })
@@ -319,9 +354,11 @@ const pages = {
     }
     const load = async () => {
       const result = await call('/api/plans')
-      if (!result.ok) return location.replace('/signin')
+      if (result.status === 401) return location.replace('/signin')
+      if (!result.ok) return say('failed')
       data = result.json
       render()
+      return true
     }
     redraw = () => { if (data) render() }
     await load()
