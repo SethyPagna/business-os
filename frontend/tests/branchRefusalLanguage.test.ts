@@ -235,8 +235,11 @@ await runTest('the restated codes match the Worker refusals and their language p
 
 await runTest('database refusals are restated in Khmer; another sentence under the unknown-outcome code is kept', async () => {
   uiLanguage = 'km'; packServed = KM
+  const serverText = read(FRONTEND, '..', 'cloudflare', 'src', 'lib', 'sql', 'databaseText.ts')
+  const serverUnknown = /UNKNOWN_OUTCOME_BODY = \{ code: 'write_outcome_unknown', error: '([^']+)' \}/.exec(serverText)?.[1]
+  assert.ok(serverUnknown, 'the Worker states the unknown-outcome sentence in databaseText.ts')
   for (const [code, key] of Object.entries(lang.DATABASE_MESSAGE_KEYS)) {
-    const error = refusal(code, EN[key], 503)
+    const error = refusal(code, code === 'write_outcome_unknown' ? serverUnknown : EN[key], 503)
     await lang.restateBranchRefusal(error)
     assert.equal(error.message, KM[key], code)
   }
