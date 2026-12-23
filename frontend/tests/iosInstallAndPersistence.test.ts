@@ -259,11 +259,16 @@ check('G10 appUpdate no longer uses window.alert', () => {
 check('G10 the restart still REFUSES while there is unfinished work', () => {
   // CATCHES "fixing" the alert by deleting the guard with it, which would let
   // a restart discard an in-progress sale.
-  assert.match(appUpdate, /if \(hasDirtyWork\(\)\) \{/, 'the dirty-work guard must survive')
+  const guard = 'if (!options.discardUnsaved && hasDirtyWork()) {'
+  assert.ok(appUpdate.includes(guard), 'the dirty-work guard must survive')
   assert.match(appUpdate, /flushPendingWorkDrafts\(\)/, 'drafts must still be flushed before refusing')
-  const at = appUpdate.indexOf('if (hasDirtyWork()) {')
+  const at = appUpdate.indexOf(guard)
   const branch = appUpdate.slice(at, appUpdate.indexOf('\n  }', at))
   assert.match(branch, /return true/, 'the shared refusal check must report dirty work; pwaRestartBoundaries executes its blocked result')
+  // CATCHES a second way past the guard: only the old-app bar's one question, answered yes, may skip it.
+  assert.equal(appUpdate.split('discardUnsaved: true').length - 1, 1, 'one place may skip the guard')
+  assert.match(appUpdate, /if \(!\(await askToLoseWork\(\)\)\) return 'blocked'\r?\n\s*return restartIntoLatestApp\(\{ discardUnsaved: true \}\)/, 'the guard is skipped only after the user agreed to lose the work')
+  assert.ok(!app.includes('discardUnsaved'), 'the shell never skips the guard itself')
 })
 
 check('G10 the refusal reaches the user through the shell notice, never silently', () => {

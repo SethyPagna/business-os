@@ -6,6 +6,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import ts from 'typescript'
 import { SRC, parseSource } from './storefrontCopyScan.ts'
+import { getPortalLanguageText } from '../src/components/catalog/portalLanguagePacks.ts'
+
+const IN_STOREFRONT = /[\\/]components[\\/]catalog[\\/]/
 
 type Pack = Record<string, string>
 // The same leaf-key flattening AppContext.tsx applies: the last one wins.
@@ -42,7 +45,9 @@ function differences(source: ts.SourceFile): Difference[] {
   const add = (node: ts.Node, key: string, english: string | null, khmer: string | null, callee: string) => {
     if (NOT_COPY.test(callee) || english === '' || khmer === '') return
     const enBad = english !== null && english !== en[key]
-    const kmBad = khmer !== null && km[key] !== undefined && hasKhmer(khmer) && khmer !== km[key]
+    // A storefront visitor's Khmer has one source, the storefront's own word list (storefrontKhmerPackAgreement.test.ts).
+    const wantKhmer = (IN_STOREFRONT.test(source.fileName) && !key.startsWith('portal_a11y_') && getPortalLanguageText('km', key)) || km[key]
+    const kmBad = khmer !== null && wantKhmer !== undefined && hasKhmer(khmer) && khmer !== wantKhmer
     if (enBad || kmBad) found.push({ key, line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1, english: enBad ? english : null })
   }
   const visit = (node: ts.Node) => {
