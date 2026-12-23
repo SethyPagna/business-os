@@ -265,7 +265,7 @@ await runTest('create and reset check the Worker\'s new-password rule on the cli
   }
 })
 
-await runTest('resetting another person\'s password: no current password, no username, other-user fields, then the hand-over panel (C19)', () => {
+await runTest('resetting another person\'s password: your own password only for an administrator, no username, other-user fields, then the hand-over panel (C19)', () => {
   const modal = between(usersCode, "{modal === 'resetPw' && selectedUser ? (", "{modal === 'editRole' ? (")
   assert.match(modal, /passwordHandover && sameUserId\(passwordHandover\.userId, selectedUser\.id\) \? \(\s*<PasswordHandover\b[\s\S]*?\) : isCurrentAccount\(selectedUser\) \? \(\s*<OwnPasswordChangeForm\b[\s\S]*?\) : \(\s*<AdminPasswordResetForm\b/)
   const admin = sliceFunction(usersCode, 'AdminPasswordResetForm')
