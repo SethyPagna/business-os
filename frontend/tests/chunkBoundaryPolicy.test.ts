@@ -77,6 +77,7 @@ const boundaries: Array<[string, string]> = [
   ['components/shared/documentScrollLock.ts', 'app-shell'],
   // The bell's announcer travels with the bell; the pop-up channel stays in app-shared because AppContext (and the storefront) import it.
   ['components/shared/notificationAlerts.ts', 'notification-center'],
+  ['components/shared/notificationCopy.ts', 'notification-center'],
   ['components/shared/toastChannel.ts', 'app-shared'],
   ['components/navigation/Sidebar.tsx', 'Sidebar'],
   ['utils/useDebouncedValue.ts', 'shared-ui'],
