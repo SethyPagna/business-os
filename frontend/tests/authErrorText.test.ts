@@ -157,4 +157,10 @@ for (const [code, [key, english]] of Object.entries(AUTH_ERROR_KEYS) as Array<[s
   assert.equal(en[key].includes('{seconds}'), (km[key] || '').includes('{seconds}'), `${code}: both packs agree on {seconds}`)
 }
 
+// --- a failed Google callback (a slow Google) is said in the screen's language
+const callbackRefusals = find(login, (n): n is ts.IfStatement => ts.isIfStatement(n) && n.expression.getText(login) === "callbackResult.status !== 'success'")
+assert.equal(callbackRefusals.length, 1, 'Login.tsx: the failed callback branch')
+const callbackText = evaluate(setErrorArg(callbackRefusals[0].thenStatement), 'callbackResult', { status: 'error', code: 'oauth_failed', error: 'Google sign-in failed. Please try again.' })
+assert.equal(callbackText, km.oauth_signin_failed)
+
 console.log(`authErrorText: ${Object.keys(shown).length} screen answers in Khmer; ${workerCodes.size} Worker codes mapped`)

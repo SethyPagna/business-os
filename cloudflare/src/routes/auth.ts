@@ -1478,11 +1478,12 @@ app.get('/oauth/callback', async (c) => {
   )
   const basePayload: Record<string, unknown> = { type: 'business-os-oauth', provider: 'google', mode: oauthMode, ts: Date.now() }
 
-  const fail = (status: 400 | 401 | 500, error: string, title = 'Google sign-in failed') =>
+  // A `code` lets the sign-in screen say it in the operator's language (frontend utils/authErrorText.ts).
+  const fail = (status: 400 | 401 | 500, error: string, code?: 'oauth_failed') =>
     c.html(buildOauthCallbackHtml({
-      payload: { ...basePayload, status: 'error', error },
+      payload: { ...basePayload, status: 'error', error, ...(code ? { code } : {}) },
       targetUrl: returnTarget.url,
-      title,
+      title: 'Google sign-in failed',
       message: error || `Please return to ${ADMIN_APP_NAME} and try again.`,
     }), status)
 
@@ -1492,13 +1493,14 @@ app.get('/oauth/callback', async (c) => {
   const pkce = matchGooglePkceVerifier(pkceCookie, stateResult.payload?.nonce)
   if (!pkce.success) return fail(400, pkce.error || 'Google sign-in failed.')
 
-  const tokenResult = await exchangeGoogleOauthCode(c.env, code, { codeVerifier: pkce.codeVerifier })
-  if (!tokenResult.success) return fail(401, tokenResult.error || 'Google sign-in failed.')
-
-  const userResult = await getGoogleUserFromTokens(tokenResult.tokens || {})
-  if (!userResult.success || !userResult.user) return fail(401, userResult.error || 'Google profile lookup failed.')
-
   try {
+    // Inside the try: a call that runs out of time must still end on this page, not as raw JSON.
+    const tokenResult = await exchangeGoogleOauthCode(c.env, code, { codeVerifier: pkce.codeVerifier })
+    if (!tokenResult.success) return fail(401, tokenResult.error || 'Google sign-in failed.')
+
+    const userResult = await getGoogleUserFromTokens(tokenResult.tokens || {})
+    if (!userResult.success || !userResult.user) return fail(401, userResult.error || 'Google profile lookup failed.')
+
     const db = getDb(c.env)
     const googleUser = userResult.user
     const googleSubject = googleUser.sub
@@ -1644,7 +1646,7 @@ app.get('/oauth/callback', async (c) => {
   } catch (error) {
     // The detail stays in the Worker log; the page the browser renders is generic.
     console.error('[auth] Google callback failed', error)
-    return fail(500, 'Google sign-in failed. Please try again.')
+    return fail(500, 'Google sign-in failed. Please try again.', 'oauth_failed')
   }
 })
 

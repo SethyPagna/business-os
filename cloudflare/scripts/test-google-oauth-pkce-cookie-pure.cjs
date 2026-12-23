@@ -113,8 +113,16 @@ const authRoute = load('routes/auth.ts', {
 // Google's two network steps. Everything else (state signing, the one-time
 // KV record, the cookie) is the real code.
 const realFetch = globalThis.fetch
+// Set to a URL fragment to make that Google call never answer: only its abort signal ends it.
+let slowGoogle = ''
 globalThis.fetch = async (url, init) => {
   const href = String(url)
+  if (slowGoogle && href.includes(slowGoogle)) {
+    return new Promise((_resolve, reject) => {
+      const waiting = setTimeout(() => reject(new Error('the call had no time limit')), 2000)
+      init.signal?.addEventListener('abort', () => { clearTimeout(waiting); reject(init.signal.reason) })
+    })
+  }
   if (href === 'https://oauth2.googleapis.com/token') {
     googleCalls.push({ kind: 'token', body: Object.fromEntries(new URLSearchParams(String(init.body))) })
     return new Response(JSON.stringify({ access_token: 'at' }), { status: 200, headers: { 'Content-Type': 'application/json' } })
@@ -277,6 +285,25 @@ async function check(name, fn) {
     assert.doesNotMatch(done.html, /no such table|users|SQLITE/i)
     assert.match(done.html, /Google sign-in failed/)
   })
+
+  for (const slow of ['oauth2.googleapis.com/token', 'openidconnect.googleapis.com/v1/userinfo']) {
+    await check(`a Google call that is too slow (${slow}) renders the sign-in failure page with a code`, async () => {
+      const started = await start('login')
+      const realTimeout = AbortSignal.timeout
+      AbortSignal.timeout = () => realTimeout.call(AbortSignal, 20)
+      const logged = console.error
+      console.error = () => {}
+      slowGoogle = slow
+      let done
+      try { done = await callback(started.state, { pkce: started.cookieValue }) } finally { slowGoogle = ''; AbortSignal.timeout = realTimeout; console.error = logged }
+      assert.match(done.html, /^<!doctype html>/, done.html)
+      const payload = googlePayload(done.html)
+      assert.equal(payload.status, 'error')
+      assert.equal(payload.code, 'oauth_failed')
+      assert.equal(payload.mode, 'login')
+      assert.deepEqual(sessionsCreated, [])
+    })
+  }
 
   await check('a callback WITHOUT the cookie is refused and the code is never redeemed', async () => {
     const started = await start('login')

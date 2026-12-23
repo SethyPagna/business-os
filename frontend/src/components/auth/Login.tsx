@@ -590,7 +590,7 @@ export default function Login() {
         clearCallbackUrl()
         if (!isTrackedRequestCurrent(oauthCallbackRequestRef, requestId)) return
         if (callbackResult.status !== 'success') {
-          setError(callbackResult.error || tr('oauth_signin_failed', 'Sign-in with provider failed.'))
+          setError(localizeAuthError(callbackResult, tr, tr('oauth_signin_failed', 'Sign-in with provider failed.')))
           return
         }
         adoptDeviceIdFromResponse(callbackResult)
