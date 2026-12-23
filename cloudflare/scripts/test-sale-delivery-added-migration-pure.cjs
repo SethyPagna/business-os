@@ -24,8 +24,9 @@ function compile(file, stubs = {}) {
 const salesStatus = compile('salesStatus.ts')
 const moneyPrecision = compile('moneyPrecision.ts')
 const saleMoneyPrecision = compile('saleMoneyPrecision.ts', { './moneyPrecision': moneyPrecision })
-const promotionRules = compile('promotionRules.ts', { './moneyPrecision': moneyPrecision })
-const saleItemPricing = compile('saleItemPricing.ts', { './moneyPrecision': moneyPrecision, './promotionRules': promotionRules })
+const windowRules = compile('businessDateWindow.ts')
+const promotionRules = compile('promotionRules.ts', { './moneyPrecision': moneyPrecision, './businessDateWindow': windowRules })
+const saleItemPricing = compile('saleItemPricing.ts', { './moneyPrecision': moneyPrecision, './promotionRules': promotionRules, './businessDateWindow': windowRules })
 const productBatches = compile('productBatches.ts', { './receivingBranch': compile('receivingBranch.ts'),
   './db': {},
   './batchCode': compile('batchCode.ts'), './businessDateWindow': compile('businessDateWindow.ts'),

@@ -83,6 +83,8 @@ const WORKER_SENTENCE_CODES: Record<string, [string, string] | [string, string, 
   product_import_stock_adjust_required: ['lib/importEngine.ts', 'product_import_stock_adjust_required', 403],
   // 6.0.951: a changed default price without products:price. The Khmer is short on purpose (owner, 22 Oct): the essence, not a translation.
   product_price_edit_required: ['lib/productDiscountGate.ts', 'product_price_edit_required', 403],
+  // 6.0.3704: a discount or promotion that ends before it starts (product form, stock session, review queue, website editor).
+  date_window_reversed: ['lib/productDiscountGate.ts', 'date_window_reversed', 400],
   // 6.0.1046: a phone that came back masked (the Worker's MASKED_PHONE_MESSAGE, word for word).
   masked_phone_input: ['lib/phoneWriteGuard.ts', 'masked_phone_input', 400],
   // 6.0.3602: the one refusal every plan-gated feature answers (planRefusalBody, always 403), word for word.

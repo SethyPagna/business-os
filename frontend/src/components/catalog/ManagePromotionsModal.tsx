@@ -12,6 +12,7 @@ import AppSelect from '../shared/AppSelect.tsx'
 import DateEntryInput from '../shared/DateEntryInput.tsx'
 import ConfirmDialog, { type ConfirmReviewItem } from '../shared/ConfirmDialog.tsx'
 import { fmtDateOnly } from '../../utils/formatters.ts'
+import { businessDayBoundIso, businessDayOfBound } from '../../utils/businessTimeBounds.ts'
 import { useApp } from '../../AppContext.tsx'
 import type { AppContextCoreValue } from '../../app/AppContextCore.tsx'
 import {
@@ -91,8 +92,8 @@ function toFormFields(promo: Promotion): EditableFields {
     badge_text: promo.badge_text || '',
     badge_color: promo.badge_color || '#dc2626',
     is_active: promo.is_active !== 0,
-    starts_at: promo.starts_at ? promo.starts_at.slice(0, 10) : '',
-    ends_at: promo.ends_at ? promo.ends_at.slice(0, 10) : '',
+    starts_at: businessDayOfBound(promo.starts_at),
+    ends_at: businessDayOfBound(promo.ends_at),
   }
 }
 
@@ -107,8 +108,8 @@ function toSavePayload(fields: EditableFields): Partial<Promotion> {
     badge_text: fields.badge_text.trim() || null,
     badge_color: fields.badge_color || null,
     is_active: fields.is_active ? 1 : 0,
-    starts_at: fields.starts_at ? new Date(fields.starts_at).toISOString() : null,
-    ends_at: fields.ends_at ? new Date(`${fields.ends_at}T23:59:59`).toISOString() : null,
+    starts_at: businessDayBoundIso(fields.starts_at, false),
+    ends_at: businessDayBoundIso(fields.ends_at, true),
   }
 }
 
@@ -217,7 +218,7 @@ export default function ManagePromotionsModal({ onClose, productOptions = [] }: 
     // http(s) or a site-relative path. Checked here so the author is told
     // what is wrong with their link instead of getting a bare 400 back.
     if (form.link_type === 'url' && !isSafeLinkUrl(form.link_url)) return copy('strip_link_url_invalid', 'Use a link that starts with https:// or a page path that starts with /.')
-    if (form.starts_at && form.ends_at && form.starts_at > form.ends_at) return copy('endDateAfterStart', 'End date must be after start date')
+    if (form.starts_at && form.ends_at && form.starts_at > form.ends_at) return copy('date_window_reversed', 'The end date is before the start date.')
     return null
   }
 
@@ -267,8 +268,8 @@ export default function ManagePromotionsModal({ onClose, productOptions = [] }: 
     ...(promo.badge_text ? [{ label: copy('badgeText', 'Badge text'), value: promo.badge_text }] : []),
     { label: copy('linksTo', 'Links to'), value: linkTarget(promo) || copy('noLink', 'No link') },
     { label: copy('status', 'Status'), value: promo.is_active ? copy('active', 'Active') : copy('hiddenBadge', 'Hidden') },
-    ...(promo.starts_at ? [{ label: copy('showFromAria', 'Show from'), value: fmtDateOnly(promo.starts_at) }] : []),
-    ...(promo.ends_at ? [{ label: copy('showUntilAria', 'Show until'), value: fmtDateOnly(promo.ends_at) }] : []),
+    ...(promo.starts_at ? [{ label: copy('showFromAria', 'Show from'), value: fmtDateOnly(businessDayOfBound(promo.starts_at)) }] : []),
+    ...(promo.ends_at ? [{ label: copy('showUntilAria', 'Show until'), value: fmtDateOnly(businessDayOfBound(promo.ends_at)) }] : []),
   ]
 
   const handleDelete = async () => {

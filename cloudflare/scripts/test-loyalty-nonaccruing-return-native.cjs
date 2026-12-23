@@ -59,7 +59,7 @@ async function main() {
         { sql: "INSERT OR IGNORE INTO roles(code,name,permissions) VALUES('admin','Administrator','{\"all\":true}')" },
         { sql: "INSERT INTO users(id,username,name,password,role_id,permissions,is_active) SELECT 71,'synthetic-scope','Scope admin','fixture',id,'{\"all\":true}',1 FROM roles WHERE code='admin' LIMIT 1" },
         { sql: 'INSERT INTO user_sessions(user_id,token_hash,created_at,expires_at,last_seen_at) VALUES(71,?,?,?,?)', params: [hash, new Date(Date.now() - 3600000).toISOString(), new Date(Date.now() + 86400000).toISOString(), new Date().toISOString()] },
-        ...Object.entries({ loyalty_points_enabled: 'true', customer_portal_points_basis: 'usd', customer_portal_points_per_usd: '1.5', notifications_loyalty_threshold: '14', customer_portal_redeem_points: '100', exchange_rate: '4000' })
+        ...Object.entries({ loyalty_points_enabled: 'true', customer_portal_points_basis: 'usd', customer_portal_points_per_usd: '1.5', notifications_loyalty_threshold: '14', customer_portal_redeem_points: '1', exchange_rate: '4000' })
           .map(([key, value]) => ({ sql: 'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', params: [key, value] })),
         { sql: "INSERT INTO customers(id,name,membership_number) VALUES(9902,'Synthetic nonaccruing witness','LC-9902')" },
         // S1 earns 10 x 1.5 = 15. S2 is a migrated old-system receipt (loyalty_accrual = 0): it earns nothing.

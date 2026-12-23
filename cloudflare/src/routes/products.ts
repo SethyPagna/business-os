@@ -6,7 +6,7 @@ import { executeStockTransaction, stockTransactionRefusal, stockTransactionState
 import { acquisitionCostResponses, canEditAcquisitionCosts, canViewAcquisitionCosts, hasCatalogCostWrite } from '../lib/acquisitionCostAccess'
 import { roundMoney4 } from '../lib/moneyPrecision'
 import { PRODUCT_SUPPLIER_REFUSAL, productSupplierChanged } from '../lib/productSupplierGate'
-import { PRODUCT_DISCOUNT_PRICE_FIELDS, PRODUCT_DISCOUNT_PRICE_REFUSAL, PRODUCT_DISCOUNT_SELECT, keepStoredDiscountRendering, normalizeProductDiscountBody, productDiscountChanged } from '../lib/productDiscountGate'
+import { PRODUCT_DISCOUNT_PRICE_FIELDS, PRODUCT_DISCOUNT_PRICE_REFUSAL, PRODUCT_DISCOUNT_SELECT, keepStoredDiscountRendering, normalizeProductDiscountBody, productDiscountChanged, productDiscountWindowNeedsStored, productDiscountWindowRefusal } from '../lib/productDiscountGate'
 import { enqueueImageNormalization } from '../lib/imageAudit'
 import { getDb } from '../lib/db'
 import { collectMergeProductIds, describeMergeFailure } from '../lib/mergeRouteLog'
@@ -2699,7 +2699,7 @@ app.post('/', async (c) => {
     return c.json({ error: 'Setting catalog costs needs Edit product costs.', code: 'product_cost_edit_required' }, 403)
   }
   // OPUS-H-1: the discount block is stored exactly as the price gate below compares it (lib/productDiscountGate.ts).
-  const invalidDiscount = normalizeProductDiscountBody(body)
+  const invalidDiscount = normalizeProductDiscountBody(body) || productDiscountWindowRefusal(null, body)
   if (invalidDiscount) return c.json(invalidDiscount, 400)
   try { await prepareProductMoneyWrite(c.env, body, null) } catch (error) {
     if (error instanceof ProductMoneyWriteError) return c.json({ error: error.message, code: error.code }, error.status as 400 | 409)
@@ -3027,6 +3027,11 @@ app.put('/:id', async (c) => {
   // OPUS-H-1: canonical before the money plan, the price gate, the review queue and the writer see it.
   const invalidDiscount = normalizeProductDiscountBody(body)
   if (invalidDiscount) return c.json(invalidDiscount, 400)
+  if (productDiscountWindowNeedsStored(body)) {
+    const storedWindow = await getDb(c.env).prepare('SELECT discount_starts_at, discount_ends_at FROM products WHERE id = @id').get<Record<string, unknown>>({ id })
+    const reversed = productDiscountWindowRefusal(storedWindow, body)
+    if (reversed) return c.json(reversed, 400)
+  }
 
   // Optimistic-concurrency guard, the same one every other editable entity
   // enforces (contacts/sales/branches/notes/... via conflictControl). The
@@ -3631,7 +3636,7 @@ app.post('/variant', async (c) => {
   if (hasCatalogCostWrite(body, user)) {
     return c.json({ error: 'Setting catalog costs needs Edit product costs.', code: 'product_cost_edit_required' }, 403)
   }
-  const invalidDiscount = normalizeProductDiscountBody(body)
+  const invalidDiscount = normalizeProductDiscountBody(body) || productDiscountWindowRefusal(null, body)
   if (invalidDiscount) return c.json(invalidDiscount, 400)
   try { await prepareProductMoneyWrite(c.env, body, null) } catch (error) {
     if (error instanceof ProductMoneyWriteError) return c.json({ error: error.message, code: error.code }, error.status as 400 | 409)

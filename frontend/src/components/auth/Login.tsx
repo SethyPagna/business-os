@@ -1183,7 +1183,7 @@ export default function Login() {
                     setOrganizationId('')
                     setOrganizationExpanded(true)
                   }}
-                  placeholder="LeangBeauty"
+                  placeholder={tr('web_editor_shop_name', 'Shop name')}
                   autoComplete="organization"
                 />
                 {organizationLoading ? (

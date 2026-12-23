@@ -35,6 +35,9 @@ const SALE_SUBMIT_REFUSAL_OWN_KEY: readonly string[] = [
   'customer_state_conflict',
   'insufficient_stock_for_item',
   'insufficient_payment_for_status',
+  'membership_discount_without_points',
+  'membership_points_not_whole_units',
+  'membership_discount_above_points_value',
 ]
 
 /**

@@ -10,12 +10,12 @@
 // SCOPE match (ids / category / brand, primary or multi-value column) and
 // the per-product discount condition, which must mirror the kernel's
 // productDiscountActive. Date comparison note: the discount window columns
-// hold either date-only or datetime strings; datetime(col) normalizes both
-// for comparison against @promoNow (UTC "now"), matching the kernel's
-// UTC-midnight reading of date-only bounds.
+// hold either date-only or datetime strings; dayBoundSql turns both into the
+// UTC instant compared against @promoNow, as the kernel reads them.
 
 import { normalizePromotionRule, isRuleActive, type PromotionRule } from './promotionRules'
 import type { D1Compat } from './db'
+import { dayBoundSql } from './businessDateWindow'
 
 export async function loadActivePromotionRules(db: D1Compat, now: Date = new Date()): Promise<PromotionRule[]> {
   const rows = await db.prepare(`
@@ -31,14 +31,16 @@ export async function loadActivePromotionRules(db: D1Compat, now: Date = new Dat
 // an open window.
 export function productDiscountActiveSql(params: Record<string, unknown>, now: Date = new Date()): string {
   params.promoNow = now.toISOString().replace('T', ' ').slice(0, 19)
+  const startsAt = dayBoundSql('p.discount_starts_at', 'start')
+  const endsAt = dayBoundSql('p.discount_ends_at', 'end')
   return `(
     p.discount_enabled = 1
     AND (
       (lower(COALESCE(p.discount_type, 'percent')) <> 'fixed' AND COALESCE(p.discount_percent, 0) > 0)
       OR (lower(COALESCE(p.discount_type, 'percent')) = 'fixed' AND (COALESCE(p.discount_amount_usd, 0) > 0 OR COALESCE(p.discount_amount_khr, 0) > 0))
     )
-    AND (COALESCE(trim(p.discount_starts_at), '') = '' OR datetime(p.discount_starts_at) <= datetime(@promoNow))
-    AND (COALESCE(trim(p.discount_ends_at), '') = '' OR datetime(p.discount_ends_at) >= datetime(@promoNow))
+    AND (COALESCE(trim(p.discount_starts_at), '') = '' OR ${startsAt} <= datetime(@promoNow))
+    AND (COALESCE(trim(p.discount_ends_at), '') = '' OR ${endsAt} >= datetime(@promoNow))
   )`
 }
 

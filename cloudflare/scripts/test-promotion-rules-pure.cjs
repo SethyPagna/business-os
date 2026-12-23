@@ -48,8 +48,9 @@ function loadReal(relPath, requireOverrides = {}) {
   return moduleObj.exports
 }
 
-const kernel = loadReal('lib/promotionRules.ts', { './moneyPrecision': loadReal('lib/moneyPrecision.ts') })
-const sqlSide = loadReal('lib/promotionRulesSql.ts', { './promotionRules': kernel, './db': {} })
+const businessDateWindow = loadReal('lib/businessDateWindow.ts')
+const kernel = loadReal('lib/promotionRules.ts', { './moneyPrecision': loadReal('lib/moneyPrecision.ts'), './businessDateWindow': businessDateWindow })
+const sqlSide = loadReal('lib/promotionRulesSql.ts', { './promotionRules': kernel, './businessDateWindow': businessDateWindow, './db': {} })
 
 let checks = 0
 const pass = (msg) => { checks++; console.log('PASS ' + msg) }

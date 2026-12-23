@@ -337,8 +337,11 @@ export default function ManageUnitsModal({ onClose, onReviewSelection, t }: Mana
       const newName = String(unit.name || '').trim()
       if (oldName && newName && oldName.toLowerCase() !== newName.toLowerCase()) {
         const impact = await getRenameImpact('unit', oldName, newName)
+        // The dialog is disabled while `saving`; saveInFlightRef still blocks a second save.
+        setSaving(false)
         const choice = await askRenameChoice({ kind: 'unit', from: oldName, to: newName, impact, choices: ['carry', 'copy'] })
         if (choice === 'cancel') return
+        setSaving(true)
         payload.cascade = choice === 'copy' ? 'copy' : 'carry'
       }
       const res = await runUnitMutation(() => getUnitApi().updateUnit(unit.id, payload), 'Update unit')

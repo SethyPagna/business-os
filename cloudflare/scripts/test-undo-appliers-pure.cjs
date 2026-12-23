@@ -115,8 +115,10 @@ function wrapDb(sqlite) {
 const actorSnapshotKernel = loadModule('lib/actorSnapshot.ts', require)
 const productMergeKernel = loadModule('lib/productMerge.ts', require)
 const productMergeLineageKernel = loadModule('lib/productMergeLineage.ts', require)
-const promotionRulesKernel = loadModule('lib/promotionRules.ts', require)
+const windowRulesKernel = loadModule('lib/businessDateWindow.ts', require)
+const promotionRulesKernel = loadModule('lib/promotionRules.ts', (id) => id === './businessDateWindow' ? windowRulesKernel : require(id))
 const saleItemPricingKernel = loadModule('lib/saleItemPricing.ts', (id) => {
+  if (id === './businessDateWindow') return windowRulesKernel
   if (id === './promotionRules') return promotionRulesKernel
   return require(id)
 })
