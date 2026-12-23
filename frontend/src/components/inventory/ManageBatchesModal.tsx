@@ -281,7 +281,7 @@ export default function ManageBatchesModal({
     try {
       const res = await deactivateBatch(batch.id)
       if (res?.success === false) {
-        notify((res as any)?.error || tr('deactivate_failed', 'Failed to deactivate'), 'error')
+        notify((res as any)?.error || tr('deactivate_failed', 'Not deactivated'), 'error')
         return
       }
       notify(tr('batch_deactivated', 'Received date deactivated'))
@@ -289,7 +289,7 @@ export default function ManageBatchesModal({
       await load()
       onChanged()
     } catch (e: unknown) {
-      notify(e instanceof Error ? e.message : tr('deactivate_failed', 'Failed to deactivate'), 'error')
+      notify(e instanceof Error ? e.message : tr('deactivate_failed', 'Not deactivated'), 'error')
     } finally {
       setSavingId(null)
     }

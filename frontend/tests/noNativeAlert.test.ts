@@ -75,10 +75,10 @@ runTest('no new native alert() anywhere in frontend/src, and the remaining list 
 runTest('the product import reports a CSV it cannot read in the operator language', () => {
   const source = fs.readFileSync(path.join(srcRoot, 'components/products/import/BulkImportModal.tsx'), 'utf8')
   assert.doesNotMatch(source, /Failed to analyze CSV: \$\{/, 'the English-only template is gone')
-  assert.match(source, /notify\(`\$\{T\('csv_analyze_failed', 'Failed to analyze CSV'\)\}: \$\{getErrorMessage\(error, T\('unknown_error', 'Unknown error'\)\)\}`, 'error'\)/)
+  assert.match(source, /notify\(`\$\{T\('csv_analyze_failed', 'CSV not read'\)\}: \$\{getErrorMessage\(error, T\('unknown_error', 'Unknown error'\)\)\}`, 'error'\)/)
   const en = JSON.parse(fs.readFileSync(path.join(srcRoot, 'lang', 'en.json'), 'utf8')) as Record<string, string>
   const km = JSON.parse(fs.readFileSync(path.join(srcRoot, 'lang', 'km.json'), 'utf8')) as Record<string, string>
-  assert.equal(en.csv_analyze_failed, 'Failed to analyze CSV')
+  assert.equal(en.csv_analyze_failed, 'CSV not read')
   assert.ok(km.csv_analyze_failed && /[ក-៿]/.test(km.csv_analyze_failed), 'km.json csv_analyze_failed is Khmer')
 })
 

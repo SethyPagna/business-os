@@ -835,7 +835,7 @@ function DeliveryTab({ t, notify, active = true, initialSearch }: DeliveryTabPro
           setLoadError(message)
           notify(message, 'error')
         } else {
-          const refreshMessage = tr('delivery_contacts_refresh_failed', 'Unable to refresh delivery contacts right now. Showing the latest loaded data.')
+          const refreshMessage = tr('delivery_contacts_refresh_failed', 'Not refreshed. Showing last loaded.')
           setLoadError((current) => current || refreshMessage)
           notify(refreshMessage, 'warning')
         }

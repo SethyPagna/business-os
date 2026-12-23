@@ -2187,7 +2187,7 @@ function ProductsFullEditor() {
         }
 
         if (!result.hasAnySuccess) {
-          throw new Error(getFirstLoaderError(result.errors, tr('products_load_failed', 'Failed to load products')))
+          throw new Error(getFirstLoaderError(result.errors, tr('products_load_failed', 'Products not loaded')))
         }
         loadedOnceRef.current = true
         setLoadError(null)
@@ -2197,12 +2197,12 @@ function ProductsFullEditor() {
         }
       } catch (e) {
         if (!isTrackedRequestCurrent(loadRequestRef, requestId)) return
-        const nextMessage = getErrorMessage(e, tr('products_load_failed', 'Failed to load products'))
+        const nextMessage = getErrorMessage(e, tr('products_load_failed', 'Products not loaded'))
         if (!loadedOnceRef.current) {
           setLoadError(nextMessage)
           notify(nextMessage, 'error')
         } else if (!silent) {
-          notify(tr('products_refresh_failed', 'Unable to refresh products right now. Showing the latest loaded data.'), 'warning')
+          notify(tr('products_refresh_failed', 'Not refreshed. Showing last loaded.'), 'warning')
         }
       } finally {
         if (loadWatchdogRef.current !== null) window.clearTimeout(loadWatchdogRef.current)
@@ -5997,7 +5997,7 @@ function ProductsFullEditor() {
                 const productId = Number(detail?.productId || modalProduct.id || 0)
                 const draftKey = String(detail?.draftKey || '')
                 if (!productId || !draftKey) {
-                  notify(tr('unable_to_minimize', 'Unable to minimize this edit.', 'មិនអាចបង្រួមការកែប្រែនេះបានទេ។'), 'error')
+                  notify(tr('unable_to_minimize', 'Not minimized', 'មិនអាចបង្រួមការកែប្រែនេះបានទេ។'), 'error')
                   return
                 }
                 minimizeWork({

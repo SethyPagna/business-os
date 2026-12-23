@@ -795,7 +795,7 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
     ? currentSalesStatsRead.value : null
   const salesStatsError = currentSalesStatsRead?.status === 'error'
     || (currentSalesStatsRead?.status === 'ready' && salesStats === null)
-    ? translateOr('sales_load_failed', 'Failed to load sales') : null
+    ? translateOr('sales_load_failed', 'Sales not loaded') : null
   const salesReadError = loadError || salesStatsError
 
   const clearLoadWatchdog = useCallback(() => {
@@ -884,7 +884,7 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
         if (!isCurrent()) { superseded = isOwnRequest() && !isLatestQuery(); return }
         console.error('[Sales] load failed:', getErrorMessage(error, 'Unknown sales load error'))
         if (!silent && !loadedOnceRef.current) {
-          setLoadError(getErrorMessage(error, translateOr('sales_load_failed', 'Failed to load sales')))
+          setLoadError(getErrorMessage(error, translateOr('sales_load_failed', 'Sales not loaded')))
         } else if (!silent) {
           setLoadError(translateOr('sales_refresh_failed', 'Sales could not refresh right now. Showing the latest loaded data.'))
         }
@@ -1474,7 +1474,7 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
             ? translateOr('riel_cash_not_hundreds', 'Cash riel must be whole 100៛ notes.', 'រៀលសាច់ប្រាក់ ត្រូវគត់ ១០០៛។')
           : code === 'customer_state_conflict'
             ? translateOr('customer_state_conflict', 'The selected customer changed before the sale was saved. Review the customer and try again.', 'អតិថិជនដែលបានជ្រើសបានផ្លាស់ប្តូរ មុនពេលរក្សាទុកការលក់។ សូមពិនិត្យអតិថិជន ហើយសាកល្បងម្ដងទៀត។')
-            : saleSubmitRefusalText(error, t) ?? saleInvalidRateMessage(error) ?? getErrorMessage(error, String(error || translateOr('sale_settlement_failed', 'Unable to record this payment. Review the sale and try again.', 'មិនអាចកត់ត្រាការទូទាត់នេះបានទេ។ សូមពិនិត្យការលក់ ហើយសាកល្បងម្ដងទៀត។')))
+            : saleSubmitRefusalText(error, t) ?? saleInvalidRateMessage(error) ?? getErrorMessage(error, String(error || translateOr('sale_settlement_failed', 'Payment not saved. Check the sale.', 'មិនអាចកត់ត្រាការទូទាត់នេះបានទេ។ សូមពិនិត្យការលក់ ហើយសាកល្បងម្ដងទៀត។')))
         return { settlementError: detail }
       }
       if (directMutationOutcomeIsUnknown(error) && attemptedRequest) {
@@ -1567,7 +1567,7 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
     // the pending one and no status write started meanwhile.
     if (currentPendingDirectStatus()?.entityId !== pending.entityId || statusActionRef.current.size > 0) return
     try { savePendingDirectStatus(pending.entityId, null) }
-    catch (error) { notify(getErrorMessage(error, translateOr('pending_status_retry_discard_failed', 'Unable to discard the pending retry.', 'មិនអាចបោះបង់ការព្យាយាមឡើងវិញដែលកំពុងរង់ចាំបានទេ។')), 'error') }
+    catch (error) { notify(getErrorMessage(error, translateOr('pending_status_retry_discard_failed', 'Retry not discarded', 'មិនអាចបោះបង់ការព្យាយាមឡើងវិញដែលកំពុងរង់ចាំបានទេ។')), 'error') }
   }
 
   // S4-24b: add product lines to a sale that already exists. The server does
@@ -2616,7 +2616,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
       setSaleCustomerPrompt((row) => row?.sale.id === sale.id ? { ...row, choices, loading: false, resultsQuery: normalizedSearch } : row)
     } catch (error) {
       if (!current() || searchVersion !== saleCustomerSearchVersionRef.current || controller.signal.aborted) return
-      setSaleCustomerPrompt((row) => row?.sale.id === sale.id ? { ...row, choices: [], loading: false, error: getErrorMessage(error, translateOr('sale_customer_choices_load_failed', 'Unable to search customers.')) } : row)
+      setSaleCustomerPrompt((row) => row?.sale.id === sale.id ? { ...row, choices: [], loading: false, error: getErrorMessage(error, translateOr('sale_customer_choices_load_failed', 'Customer search failed')) } : row)
     }
   }
   const openSaleCustomerEdit = (sale: SaleRecord) => {

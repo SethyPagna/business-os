@@ -36,36 +36,36 @@ function apiError(status: number, message: string): Error & { status: number } {
 
 runTest('a 403 names the permission problem, not the generic status code', () => {
   const message = describeTaggedLotsLoadFailure(apiError(403, 'Forbidden'), tr)
-  assert.match(message, /Failed to load tagged stock/)
+  assert.match(message, /Tagged stock not loaded/)
   assert.match(message, /You no longer have permission for this action\./)
   assert.doesNotMatch(message, /HTTP 403/, 'the permission-specific copy replaces the bare status code, not append to it')
 })
 
 runTest('a 5xx carries the status and the server\'s own message', () => {
   const message = describeTaggedLotsLoadFailure(apiError(500, 'D1_ERROR: too many SQL variables'), tr)
-  assert.match(message, /Failed to load tagged stock \(HTTP 500: D1_ERROR: too many SQL variables\)/)
+  assert.match(message, /Tagged stock not loaded \(HTTP 500: D1_ERROR: too many SQL variables\)/)
 })
 
 runTest('a status with no server message still names the status', () => {
   const message = describeTaggedLotsLoadFailure(apiError(502, ''), tr)
-  assert.equal(message, 'Failed to load tagged stock (HTTP 502)')
+  assert.equal(message, 'Tagged stock not loaded (HTTP 502)')
 })
 
 runTest('a dropped connection (no status at all) falls back to the error message', () => {
   const message = describeTaggedLotsLoadFailure(new TypeError('Failed to fetch'), tr)
-  assert.equal(message, 'Failed to load tagged stock: Failed to fetch')
+  assert.equal(message, 'Tagged stock not loaded: Failed to fetch')
 })
 
 runTest('a non-Error, non-status rejection still names the base failure', () => {
-  assert.equal(describeTaggedLotsLoadFailure('boom', tr), 'Failed to load tagged stock')
-  assert.equal(describeTaggedLotsLoadFailure(null, tr), 'Failed to load tagged stock')
-  assert.equal(describeTaggedLotsLoadFailure(undefined, tr), 'Failed to load tagged stock')
+  assert.equal(describeTaggedLotsLoadFailure('boom', tr), 'Tagged stock not loaded')
+  assert.equal(describeTaggedLotsLoadFailure(null, tr), 'Tagged stock not loaded')
+  assert.equal(describeTaggedLotsLoadFailure(undefined, tr), 'Tagged stock not loaded')
 })
 
 runTest('status 0 (never a real HTTP status) is treated as no status, not "HTTP 0"', () => {
   const message = describeTaggedLotsLoadFailure(apiError(0, 'aborted'), tr)
   assert.doesNotMatch(message, /HTTP 0/)
-  assert.equal(message, 'Failed to load tagged stock: aborted')
+  assert.equal(message, 'Tagged stock not loaded: aborted')
 })
 
 if (failed > 0) process.exitCode = 1

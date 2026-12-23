@@ -606,7 +606,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
         const errorMessage = error instanceof Error ? error.message : ''
         console.error('[Returns] load failed:', errorMessage || error)
         if (!silent && !loadedOnceRef.current) {
-          setLoadError(errorMessage || tr('returns_load_failed', 'Failed to load returns', 'មិនអាចផ្ទុកការបង្វិលត្រឡប់បានទេ'))
+          setLoadError(errorMessage || tr('returns_load_failed', 'Returns not loaded', 'មិនអាចផ្ទុកការបង្វិលត្រឡប់បានទេ'))
         } else if (!silent) {
           setLoadError(tr('returns_refresh_failed', 'Returns could not refresh right now. Showing the latest loaded data.', 'មិនអាចធ្វើបច្ចុប្បន្នភាពការបង្វិលត្រឡប់បានទេ។ កំពុងបង្ហាញទិន្នន័យចុងក្រោយដែលបានផ្ទុក។'))
         }
@@ -850,7 +850,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
     const returnId = Number(entry.payload?.returnId)
     if (!Number.isFinite(returnId) || returnId <= 0) {
       reparkDeniedRestore(entry)
-      notify(tr('failed_to_load_data', 'Failed to load data', 'មិនអាចផ្ទុកទិន្នន័យបានទេ'), 'warning')
+      notify(tr('failed_to_load_data', 'Not loaded', 'មិនអាចផ្ទុកទិន្នន័យបានទេ'), 'warning')
       return
     }
     await returnDetailRestoreRunnerRef.current!.restore<ReturnRow>({
@@ -872,7 +872,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
       },
       onFailure: () => {
         reparkDeniedRestore(entry)
-        notify(tr('failed_to_load_data', 'Failed to load data', 'មិនអាចផ្ទុកទិន្នន័យបានទេ'), 'warning')
+        notify(tr('failed_to_load_data', 'Not loaded', 'មិនអាចផ្ទុកទិន្នន័យបានទេ'), 'warning')
       },
       onInvalidate: (reason) => {
         // A newer restore has already installed its own pending entry, so it

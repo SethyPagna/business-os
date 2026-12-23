@@ -72,7 +72,7 @@ export default function AddressPresetPicker({ actorKey, currentAddress, previous
       setCanManage(response.can_manage === true)
     } catch (loadError) {
       if (requestRef.current !== requestId || !isActorReadScopeCurrent(actorScope, false)) return
-      setError(loadError instanceof Error ? loadError.message : tr('address_preset_load_failed', 'Failed to load saved address options.'))
+      setError(loadError instanceof Error ? loadError.message : tr('address_preset_load_failed', 'Addresses not loaded'))
     } finally {
       if (requestRef.current === requestId && isActorReadScopeCurrent(actorScope, false)) setLoading(false)
     }
@@ -110,7 +110,7 @@ export default function AddressPresetPicker({ actorKey, currentAddress, previous
       const conflict = saveError && typeof saveError === 'object' && (saveError as { code?: unknown }).code === 'write_conflict'
       setError(conflict
         ? tr('address_preset_conflict', 'Saved addresses changed on another device. Reload before saving again.')
-        : saveError instanceof Error ? saveError.message : tr('address_preset_save_failed', 'Failed to save address options.'))
+        : saveError instanceof Error ? saveError.message : tr('address_preset_save_failed', 'Addresses not saved'))
       return false
     } finally {
       if (requestRef.current === requestId && isActorReadScopeCurrent(actorScope, false)) setSaving(false)

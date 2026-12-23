@@ -276,7 +276,7 @@ export default function NewSupplierReturnModal({ onClose, onSuccess, notify, fmt
             error,
             setupWatchdogFired
               ? tr('supplier_return_setup_slow', 'Supplier return setup is taking too long. You can retry or close and reopen the form.')
-              : tr('failed_to_load_data', 'Failed to load data'),
+              : tr('failed_to_load_data', 'Not loaded'),
           ),
           setupWatchdogFired ? 'warning' : 'error',
         )
@@ -320,7 +320,7 @@ export default function NewSupplierReturnModal({ onClose, onSuccess, notify, fmt
         setProducts(next)
       } catch (error) {
         if (!aliveRef.current || !isTrackedRequestCurrent(inventoryRequestRef, requestId)) return
-        notify(getLoaderErrorMessage(error, tr('failed_to_load_data', 'Failed to load data')), 'error')
+        notify(getLoaderErrorMessage(error, tr('failed_to_load_data', 'Not loaded')), 'error')
       } finally {
         if (!aliveRef.current || !isTrackedRequestCurrent(inventoryRequestRef, requestId)) return
         setLoadingProducts(false)

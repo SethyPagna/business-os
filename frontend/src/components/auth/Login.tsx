@@ -807,7 +807,7 @@ export default function Login() {
     event.preventDefault()
     if (otpVerifyInFlightRef.current) return
     if (!otp.trim()) {
-      setError(tr('enter_6_digit_code', 'Please enter the 6-digit code'))
+      setError(tr('enter_6_digit_code', 'Enter the 6-digit code'))
       return
     }
     setError('')
@@ -870,12 +870,12 @@ export default function Login() {
         redirectTo,
       }), 'Email password reset')
       if (result?.success === false) {
-        setError(result.error || tr('email_reset_failed', 'Failed to send password reset email.'))
+        setError(result.error || tr('email_reset_failed', 'Reset email not sent'))
         return
       }
       setResetInfo(result?.message || tr('email_reset_sent', 'If this account can receive recovery email, reset instructions have been sent.'))
     } catch (resetError) {
-      setError(getErrorMessage(resetError, tr('email_reset_failed', 'Failed to send password reset email.')))
+      setError(getErrorMessage(resetError, tr('email_reset_failed', 'Reset email not sent')))
     } finally {
       passwordResetActionRef.current = false
       setLoading(false)
@@ -901,12 +901,12 @@ export default function Login() {
         newPassword: resetNewPassword,
       }), 'Complete email password reset')
       if (result?.success === false) {
-        setError(resetFailureMessage(result, tr, tr('email_reset_complete_failed', 'Failed to update password from recovery email.')))
+        setError(resetFailureMessage(result, tr, tr('email_reset_complete_failed', 'Password not updated')))
         return
       }
       showSignInWithNewPassword(String(result?.username || resetIdentifier || username).trim(), resetNewPassword)
     } catch (resetError) {
-      setError(resetFailureMessage(resetError, tr, tr('email_reset_complete_failed', 'Failed to update password from recovery email.')))
+      setError(resetFailureMessage(resetError, tr, tr('email_reset_complete_failed', 'Password not updated')))
     } finally {
       passwordResetActionRef.current = false
       setLoading(false)
@@ -948,13 +948,13 @@ export default function Login() {
       }), 'Start OAuth sign-in')
       if (result?.success === false || !result?.url) {
         clearPendingOauthLogin()
-        setError(result?.error || tr('oauth_start_failed', 'Unable to start sign-in with provider.'))
+        setError(result?.error || tr('oauth_start_failed', 'Sign-in not started'))
         return
       }
       window.location.assign(result.url)
     } catch (oauthError) {
       clearPendingOauthLogin()
-      setError(getErrorMessage(oauthError, tr('oauth_start_failed', 'Unable to start sign-in with provider.')))
+      setError(getErrorMessage(oauthError, tr('oauth_start_failed', 'Sign-in not started')))
     } finally {
       oauthStartInFlightRef.current = false
       setOauthLoading('')

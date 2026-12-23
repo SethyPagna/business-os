@@ -600,7 +600,7 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
     } catch (error) {
       if (!silent) {
         expandedSectionsRef.current.delete(sectionId)
-        notify(getErrorMessage(error) || tr('failed_to_load_data', 'Failed to load data', 'បរាជ័យក្នុងការផ្ទុកទិន្នន័យ'), 'error')
+        notify(getErrorMessage(error) || tr('failed_to_load_data', 'Not loaded', 'បរាជ័យក្នុងការផ្ទុកទិន្នន័យ'), 'error')
       }
     } finally {
       if (!silent && aliveRef.current) setLoadingMoreIds((current) => ({ ...current, [sectionId]: false }))
@@ -981,7 +981,7 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
       if (!settingsSaveSucceeded(result)) return
       void loadSummary(true)
     } catch (error) {
-      notify(getErrorMessage(error) || tr('notification_setting_update_failed', 'Failed to update notification setting', 'បរាជ័យក្នុងការកែប្រែការជូនដំណឹង'), 'error')
+      notify(getErrorMessage(error) || tr('notification_setting_update_failed', 'Setting not saved', 'បរាជ័យក្នុងការកែប្រែការជូនដំណឹង'), 'error')
     } finally {
       if (aliveRef.current) setSavingKey('')
     }

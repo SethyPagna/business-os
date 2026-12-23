@@ -836,7 +836,7 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
           setLoadError(message)
           notify(message, 'error')
         } else {
-          const refreshMessage = tr('suppliers_refresh_failed', 'Unable to refresh suppliers right now. Showing the latest loaded data.')
+          const refreshMessage = tr('suppliers_refresh_failed', 'Not refreshed. Showing last loaded.')
           setLoadError((current) => current || refreshMessage)
           notify(refreshMessage, 'warning')
         }

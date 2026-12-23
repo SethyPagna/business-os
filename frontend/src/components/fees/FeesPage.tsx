@@ -591,7 +591,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
       return true
     } catch {
       reparkDeniedRestore(entry)
-      notify(tr('failed_to_load_data', 'Failed to load data'), 'warning')
+      notify(tr('failed_to_load_data', 'Not loaded'), 'warning')
       return false
     }
   }, [canAddFee, canEditFee, notify, tr])
@@ -638,7 +638,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
       setFeeConflictId(null)
       setSelected((current) => current && current.id === id ? result.fee : current)
     } catch {
-      notify(tr('failed_to_load_data', 'Failed to load data'), 'warning')
+      notify(tr('failed_to_load_data', 'Not loaded'), 'warning')
     }
   }
 

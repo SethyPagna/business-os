@@ -21,7 +21,7 @@ export const AUTH_ERROR_KEYS = {
   login_locked: ['auth_error_login_locked', 'Locked. Wait {seconds}s.'],
   device_rejected: ['device_rejected', 'Device blocked by admin'],
   otp_unavailable: ['auth_error_otp_unavailable', 'Two-factor unavailable. Ask admin.'],
-  otp_code_required: ['enter_6_digit_code', 'Please enter the 6-digit code'],
+  otp_code_required: ['enter_6_digit_code', 'Enter the 6-digit code'],
   otp_rate_limited_network: ['auth_error_otp_rate_limited_network', 'Too many codes. Try later.'],
   otp_rate_limited_account: ['auth_error_otp_rate_limited_account', 'Too many codes for this account.'],
   otp_challenge_expired: ['auth_error_otp_challenge_expired', 'Step expired. Enter password again.'],

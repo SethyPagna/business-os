@@ -2176,7 +2176,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
           notify(t('identity_linked_success') || 'Sign-in method connected.', 'success')
           return
         }
-        notify(callbackResult.error || (t('identity_link_failed') || 'Failed to connect sign-in method.'), 'error')
+        notify(callbackResult.error || (t('identity_link_failed') || 'Sign-in method not connected'), 'error')
         return
       }
 
@@ -2235,13 +2235,13 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
           notify(t('identity_linked_success') || 'Sign-in method connected.', 'success')
           return
         }
-        notify(result?.error || (t('identity_link_failed') || 'Failed to connect sign-in method.'), 'error')
+        notify(result?.error || (t('identity_link_failed') || 'Sign-in method not connected'), 'error')
       } catch (error: unknown) {
         clearCallbackUrl()
         clearPendingLink()
         clearOauthCallbackResult()
         if (!cancelled) {
-          notify(getErrorMessage(error, t('identity_link_failed') || 'Failed to connect sign-in method.'), 'error')
+          notify(getErrorMessage(error, t('identity_link_failed') || 'Sign-in method not connected'), 'error')
         }
       }
     }

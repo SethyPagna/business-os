@@ -414,7 +414,7 @@ export default function Inventory({ hostSection, onHostSectionChange, embedded =
       setStripKernel(null)
       setStripCustomerReturns(null)
       setStripSupplierReturns(null)
-      notify(tr('failed_to_load_data', 'Failed to load data'), 'error')
+      notify(tr('failed_to_load_data', 'Not loaded'), 'error')
     } finally {
       if (stripRequestRef.current === requestId) setStripLoading(false)
     }
@@ -601,7 +601,7 @@ export default function Inventory({ hostSection, onHostSectionChange, embedded =
       setTransferRestoredDirty(true)
       setTransferForm(draft.form)
       setTransferModal(product)
-    } catch (error) { notify(error instanceof Error ? error.message : tr('failed_to_load_data', 'Failed to load data'), 'error') }
+    } catch (error) { notify(error instanceof Error ? error.message : tr('failed_to_load_data', 'Not loaded'), 'error') }
   }, [canTransferStock, user?.id, notify, tr])
   useEffect(() => {
     const pending = peekPendingRestore('inventory_transfer')
@@ -1201,7 +1201,7 @@ export default function Inventory({ hostSection, onHostSectionChange, embedded =
         product,
         movements: null,
         loading: false,
-        error: error instanceof Error ? error.message : tr('history_load_failed', 'Failed to load stock history'),
+        error: error instanceof Error ? error.message : tr('history_load_failed', 'History not loaded'),
       })
     }
   }, [tr])
@@ -1382,7 +1382,7 @@ export default function Inventory({ hostSection, onHostSectionChange, embedded =
       })
       setTransferModal(product)
     } catch (error) {
-      notify(error instanceof Error ? error.message : tr('failed_to_load_data', 'Failed to load data'), 'error')
+      notify(error instanceof Error ? error.message : tr('failed_to_load_data', 'Not loaded'), 'error')
     }
   }
 

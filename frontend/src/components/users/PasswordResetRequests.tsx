@@ -67,10 +67,10 @@ export default function PasswordResetRequests({ t, notify, refreshKey, onReset }
     try {
       const result = await getPasswordResetRequests() as { success?: boolean; requests?: PasswordResetRequestRecord[]; error?: string } | null
       if (!current()) return
-      if (result?.success === false || !Array.isArray(result?.requests)) throw new Error(result?.error || tr(t, 'failed_to_load_data', 'Failed to load data'))
+      if (result?.success === false || !Array.isArray(result?.requests)) throw new Error(result?.error || tr(t, 'failed_to_load_data', 'Not loaded'))
       setSnapshot({ ownerKey, rows: result.requests })
     } catch (error) {
-      if (current()) setReadState({ ownerKey, error: error instanceof Error ? error.message : tr(t, 'failed_to_load_data', 'Failed to load data') })
+      if (current()) setReadState({ ownerKey, error: error instanceof Error ? error.message : tr(t, 'failed_to_load_data', 'Not loaded') })
     }
   }, [ownerKey, ownsScope, t])
 

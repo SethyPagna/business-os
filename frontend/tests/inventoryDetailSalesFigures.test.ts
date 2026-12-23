@@ -141,7 +141,7 @@ try {
   const invalid = await mount(admin, listRow({ id: 12 }), null)
   await invalid.settle()
   assert.equal(calls.length, 0)
-  assert.ok(invalid.text().includes('Failed to load data') && !invalid.text().includes('Net Sold'), 'the error state, never zeros')
+  assert.ok(invalid.text().includes('Not loaded') && !invalid.text().includes('Net Sold'), 'the error state, never zeros')
   await invalid.unmount()
   console.log('PASS an invalid window shows the error state without a read')
 

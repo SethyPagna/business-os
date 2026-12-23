@@ -93,7 +93,7 @@ export default function SupplierPurchasesModal({ supplierId, supplierName, fetch
       })
       .catch((err: unknown) => {
         if (!aliveRef.current) return
-        setError(err instanceof Error ? err.message : tr('supplier_purchases_failed', 'Failed to load purchases'))
+        setError(err instanceof Error ? err.message : tr('supplier_purchases_failed', 'Purchases not loaded'))
       })
       .finally(() => {
         if (aliveRef.current) setLoading(false)

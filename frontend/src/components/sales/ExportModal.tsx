@@ -156,7 +156,7 @@ export default function ExportModal({ onClose, t, fmtUSD }: ExportModalProps) {
   const validateDates = (): ExportDates => {
     const dates = { start: range.startDate, end: range.endDate, startTime: range.startTime, endTime: range.endTime }
     if (!dates.start || !dates.end) {
-      throw new Error(tr('please_select_start_end_dates', 'Please select start and end dates'))
+      throw new Error(tr('please_select_start_end_dates', 'Pick both dates'))
     }
     return dates
   }

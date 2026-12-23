@@ -454,7 +454,7 @@ export default function ContactImportModal({ type, onClose, onDone }: ContactImp
       if (!response.ok) throw new Error(`Could not read ${asset?.original_name || path}`)
       await loadCsvText(await response.text(), asset?.original_name || path.split('/').pop() || 'contacts.csv')
     } catch (error) {
-      notify(getErrorMessage(error, tr('contacts_import_load_failed', 'Failed to load CSV from Files')), 'error')
+      notify(getErrorMessage(error, tr('contacts_import_load_failed', 'CSV not loaded')), 'error')
     }
   }
 
