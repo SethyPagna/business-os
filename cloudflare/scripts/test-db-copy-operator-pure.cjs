@@ -67,6 +67,14 @@ async function drain(world) {
 
 const write = (world, name) => world.send('POST', '/api/units', { name })
 
+/** Past the wait `unlock` demands after the lock, then everything is compared again. */
+async function lateVerify(world, jobId) {
+  const clock = Date.now
+  Date.now = () => clock() + 17 * 60000
+  assert.equal((await world.operator('verify', { jobId })).status, 200)
+  await drain(world)
+}
+
 async function guard() {
   const off = await boot({ DATABASE_COPY_OPERATOR_TOKEN: undefined })
   assert.equal((await off.operator('status', {})).status, 404)
@@ -136,6 +144,7 @@ async function move() {
   assert.ok(world.lockOf(world.data), 'the old database stays locked')
   assert.ok(world.lockOf(world.server.db).includes(jobId), 'the new one starts locked')
 
+  await lateVerify(world, jobId)
   // The switch release: the same settings plus DB_BACKEND.
   world.env = { ...world.env, DB_BACKEND: 'libsql' }
   await world.restart()
@@ -173,6 +182,7 @@ async function move() {
   const backId = backBegun.json.jobId
   assert.equal((await write(world, 'during-the-way-back')).status, 503)
   await drain(world)
+  await lateVerify(world, backId)
   const backStatus = await world.operator('status', { jobId: backId })
   assert.equal(backStatus.json.state, 'verified', JSON.stringify(backStatus.json.failure))
   world.env = { ...onTurso, DB: freshD1, DB_BACKEND: undefined }
@@ -215,6 +225,7 @@ async function verified() {
   const world = await boot()
   const jobId = (await world.operator('begin', { direction: 'to-turso', actorId: world.actorId })).json.jobId
   await drain(world)
+  await lateVerify(world, jobId)
   assert.equal((await world.operator('status', { jobId, direction: 'to-turso' })).json.state, 'verified')
   return { world, jobId, onD1: world.env }
 }
@@ -359,6 +370,40 @@ async function abortDuringUnlock() {
   console.log('PASS an abort during unlock never leaves both databases open')
 }
 
+/** A cron step that began before `begin` makes its last write after the copy was verified. */
+async function cronStepFromBeforeTheLock() {
+  const world = await boot()
+  const db = world.env.DB
+  let release
+  let reached
+  const gate = new Promise((resolve) => { release = resolve })
+  const stepEnded = new Promise((resolve) => { reached = resolve })
+  const held = (statement) => ({ ...statement, bind: (...values) => held(statement.bind(...values)), run: async () => { reached(); await gate; return statement.run() } })
+  world.env = { ...world.env, DB: { ...db, prepare: (sql) => (/^\s*UPDATE settings SET value/.test(sql) ? held(db.prepare(sql)) : db.prepare(sql)) } }
+  const tick = world.cron('*/15 * * * *')
+  await stepEnded
+  const jobId = (await world.operator('begin', { direction: 'to-turso', actorId: world.actorId })).json.jobId
+  await drain(world)
+  const status = async () => (await world.operator('status', { jobId, direction: 'to-turso' })).json
+  assert.equal((await status()).state, 'verified')
+  release()
+  await tick
+  const progress = (database) => database.prepare("SELECT value FROM settings WHERE key = 'cron_rotation_state'").get()?.value
+  assert.notEqual(progress(world.data), progress(world.server.db), 'control: the step wrote after "verified"')
+
+  const onD1 = world.env
+  await switched(world, onD1)
+  assert.equal(await refusalOf(world, 'unlock', { jobId, actorId: world.actorId }), 'verify_again', 'a copy checked while such a step could still be running was opened')
+  world.env = onD1
+  await world.restart()
+  await lateVerify(world, jobId)
+  const after = await status()
+  assert.deepEqual([after.state, after.failure?.code], ['failed', 'source_changed'], 'the late write is found')
+  assert.equal((await world.operator('abort', { jobId, actorId: world.actorId })).status, 200)
+  world.close()
+  console.log('PASS a write by a step from before the lock is found, and the copy checked too soon stays shut')
+}
+
 /** A Turso outage longer than every retry: the message is dropped, the job says so, and `resume` finishes it. */
 async function outage() {
   const world = await boot()
@@ -394,6 +439,8 @@ async function gates() {
   assert.equal(await refusalOf(world, 'abort', { jobId, actorId: clerk }), 'actor_not_permitted')
   const onD1 = world.env
   await drain(world)
+  const clock = Date.now
+  Date.now = () => clock() + 17 * 60000
   assert.equal((await world.operator('verify', { jobId, direction: 'to-turso' })).status, 200)
   await switched(world, onD1)
   assert.equal(await refusalOf(world, 'unlock', { jobId, actorId: world.actorId }), 'not_verified', 'a copy being checked again')
@@ -453,6 +500,7 @@ async function secrets() {
   await forbiddenMoves()
   await unlockCutOff()
   await abortDuringUnlock()
+  await cronStepFromBeforeTheLock()
   await outage()
   await gates()
   await secrets()

@@ -76,7 +76,15 @@ export interface CopyJob {
   failure: CopyFailure | null
   /** When the job was last written, epoch ms: a slow job moves, a dead one does not. */
   progressAt?: number
+  /** When the latest comparison started, epoch ms. */
+  verifyStartedAt?: number
 }
+
+/**
+ * A cron or queue invocation lives at most 15 minutes, and one that began before the lock may write to the old database
+ * until it ends. Only a comparison started this long after the lock is sure to see such a write.
+ */
+export const COPY_SETTLE_MS = 16 * 60_000
 
 export type CopyOutcome = 'more' | 'verified' | 'failed' | 'aborted' | 'stale' | 'gone'
 
@@ -402,6 +410,7 @@ class Run {
     this.job.step += 1
     if (this.job.step >= steps.length) {
       this.job.phase = 'verify'
+      this.job.verifyStartedAt = Date.now()
       this.job.at = 0
       this.job.step = 0
     }
@@ -587,7 +596,7 @@ export function resumeCopyJob(ends: CopyEnds, jobId: string): Promise<CopyJob> {
 export function reverifyCopyJob(ends: CopyEnds, jobId: string): Promise<CopyJob> {
   return change(ends, jobId, (job) => {
     if (job.state === 'aborted' || (job.phase !== 'verify' && job.phase !== 'done')) throw new CopyRefusal('job_not_copied')
-    Object.assign(job, { state: 'running', phase: 'verify', at: 0, step: 0, search: [], failure: null })
+    Object.assign(job, { state: 'running', phase: 'verify', verifyStartedAt: Date.now(), at: 0, step: 0, search: [], failure: null })
     for (const progress of Object.values(job.tables)) {
       delete progress.check
       delete progress.shapeAt

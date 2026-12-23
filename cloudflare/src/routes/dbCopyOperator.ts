@@ -8,7 +8,8 @@
 //   resume  queue an interrupted job again
 //   verify  compare everything again
 //   abort   on the OLD database: stop the job and lift the lock
-//   unlock  on the NEW database, after the switch release: change the data epoch and lift the lock
+//   unlock  on the NEW database, after the switch release: change the data epoch and lift the lock. Refused (verify_again)
+//           unless the latest comparison started at least 16 minutes after `begin`
 
 import { Hono } from 'hono'
 import type { Env } from '../index'
@@ -21,7 +22,7 @@ import { invalidateCachesAfterMaintenance } from '../lib/cache'
 import { rotateDataEpoch } from '../lib/dataEpoch'
 import { DATABASE_MOVE_JOB_ID, MaintenanceAdmissionConflictError, beginDatabaseMove, endDatabaseMove, getMaintenance } from '../lib/maintenance'
 import {
-  CopyRefusal, abortCopyJob, copyEnds, copySummary, createCopyJob, holdsMove, leaveOldDatabase, markedLive, readCopyJob, resumeCopyJob, reverifyCopyJob, unmarkLive,
+  COPY_SETTLE_MS, CopyRefusal, abortCopyJob, copyEnds, copySummary, createCopyJob, holdsMove, leaveOldDatabase, markedLive, readCopyJob, resumeCopyJob, reverifyCopyJob, unmarkLive,
   type CopyDirection, type CopyJob,
 } from '../lib/dbCopy'
 import { COPY_JOB_TABLE } from '../lib/dbCopyCore'
@@ -85,6 +86,8 @@ async function unlock(env: Env, jobId: string, body: Record<string, unknown>): P
   if (job.state !== 'verified') return refused('not_verified')
   const held = await getMaintenance(env)
   if (held?.mode !== 'database-move' || held.jobId !== jobId) return refused('not_locked')
+  // Run `verify` again: a step that began before the lock may have written after this comparison looked.
+  if (!((job.verifyStartedAt ?? 0) - Date.parse(held.startedAt) >= COPY_SETTLE_MS)) return refused('verify_again')
   // The cache marker moves before anything can be written: nothing cached from before the move is served afterwards.
   // It is also done before the old database is marked, so that a failure up to here leaves `abort` free.
   await rotateDataEpoch(env, { settle: true })
