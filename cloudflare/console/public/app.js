@@ -18,7 +18,7 @@ const TEXT = {
     only_tells: 'Warns only', fill_up: 'Fill from Basic upward.', in_every: 'In every plan',
     setup_closed: 'Setup is closed. Make a new setup code in Cloudflare.', saved: 'Saved.', draft_changed: 'Changed in another window. Loaded again.',
     change_refused: 'This change is not allowed.', limit_min: 'Must be 1 or more.', limit_order: 'A higher plan cannot have less.',
-    limit_whole: 'Use a whole number, 0 or more.', needs: 'Another feature must be in the same plan:', base: 'This is in every plan.',
+    limit_whole: 'Numbers only.', limit_big: 'The number is too large.', needs: 'Another feature must be in the same plan:', base: 'This is in every plan.',
     needs_choice: 'Needs a new choice', signed_out: 'Signed out. Sign in, then save again.', save: 'Save',
   },
   km: {
@@ -39,7 +39,7 @@ const TEXT = {
     only_tells: 'គ្រាន់តែព្រមាន', fill_up: 'បំពេញចាប់ពី Basic ឡើងទៅ។', in_every: 'មាននៅគ្រប់កញ្ចប់',
     setup_closed: 'ការរៀបចំបានបិទ។ សូមបង្កើតកូដរៀបចំថ្មីក្នុង Cloudflare។', saved: 'បានរក្សាទុក។', draft_changed: 'បានកែក្នុងផ្ទាំងផ្សេង។ បានផ្ទុកម្ដងទៀត។',
     change_refused: 'មិនអនុញ្ញាតឱ្យកែបែបនេះទេ។', limit_min: 'ត្រូវតែ ១ ឬច្រើនជាង។', limit_order: 'កញ្ចប់ខ្ពស់ជាង មិនអាចមានតិចជាងទេ។',
-    limit_whole: 'ប្រើលេខគត់ ចាប់ពី ០ ឡើង។', needs: 'មុខងារមួយទៀតត្រូវនៅក្នុងកញ្ចប់ដូចគ្នា៖', base: 'មាននៅគ្រប់កញ្ចប់។',
+    limit_whole: 'បញ្ចូលតែលេខប៉ុណ្ណោះ។', limit_big: 'លេខធំពេក។', needs: 'មុខងារមួយទៀតត្រូវនៅក្នុងកញ្ចប់ដូចគ្នា៖', base: 'មាននៅគ្រប់កញ្ចប់។',
     needs_choice: 'ត្រូវជ្រើសរើសម្ដងទៀត', signed_out: 'បានចាកចេញ។ សូមចូលគណនី រួចរក្សាទុកម្ដងទៀត។', save: 'រក្សាទុក',
   },
 }
@@ -332,7 +332,8 @@ const pages = {
         cell.append(make('span', '', word(plan.name)))
         const input = make('input')
         input.inputMode = 'numeric'
-        input.maxLength = 10
+        // Room for a too long number, so it is answered rather than silently cut.
+        input.maxLength = 16
         input.setAttribute('aria-label', `${word(limit.label)}, ${word(plan.name)}`)
         const id = `limit.${limit.key}.${plan.key}`
         shows.set(id, () => {
@@ -350,12 +351,14 @@ const pages = {
           if (!typing.has(id) && !resend) return
           // Khmer digits are digits too.
           const typed = input.value.trim().replace(/[០-៩]/g, (digit) => String(digit.charCodeAt(0) - 0x17e0))
-          if (!/^\d{0,9}$/.test(typed)) {
+          // The server takes plain whole numbers up to a thousand million; no grouping marks.
+          const wrong = !/^\d*$/.test(typed) ? 'limit_whole' : Number(typed) > 1e9 ? 'limit_big' : ''
+          if (wrong) {
             // Half typed may still become a number; say so only once the box is left.
             if (!leaving) return
             typing.delete(id)
             shows.get(id)()
-            return say('limit_whole')
+            return say(wrong)
           }
           typing.delete(id)
           const value = typed === '' ? null : Number(typed)
