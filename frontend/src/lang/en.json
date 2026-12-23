@@ -5352,7 +5352,7 @@
   "settings_shift_registration_title": "Shift registration",
   "settings_shift_scope_desc": "Choose whether each account opens its own shift or one shared branch shift covers the whole shop.",
   "settings_shift_scope_legend": "Shift scope",
-  "settings_write_conflict": "Settings changed on another device. Latest values have been reloaded.",
+  "settings_write_conflict": "Settings changed elsewhere. Latest loaded.",
   "settlement_credit": "Store balance",
   "settlement_method": "Settlement Method",
   "settlement_refund": "Refund",

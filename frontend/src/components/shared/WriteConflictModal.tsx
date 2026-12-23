@@ -160,7 +160,7 @@ export default function WriteConflictModal({ conflict, onClose, onReload }: Writ
   return (
     <Modal title={<span className="inline-flex min-w-0 items-center gap-2"><ConflictIcon aria-hidden="true" className={`h-4 w-4 shrink-0 ${CONFLICT_ICON_CLASS}`} /><span className="min-w-0">{tr('write_conflict_title', '{entity} changed elsewhere').replace('{entity}', entityLabel)}</span></span>} onClose={onClose} size="lg" unsavedChanges="read-only">
       <div className="space-y-5 text-sm text-gray-700 dark:text-gray-300">
-        <p className="ui-notice is-warn py-1">
+        <p className="ui-notice is-warn py-1 pr-3">
           {tr('write_conflict_older_version', 'Changed on another device.')} {tr('write_conflict_latest_loaded', 'Latest loaded.')}
         </p>
 

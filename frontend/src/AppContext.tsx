@@ -91,6 +91,11 @@ const APP_SESSION_DURATION_TIMEOUT_MS = 12000
 const DEFAULT_SESSION_DURATION = 'always'
 const INITIAL_SYNC_URL_PERSIST_DELAY_MS = 1500
 const INITIAL_SYNC_URL_PERSIST_IDLE_TIMEOUT_MS = 8000
+const CONFLICT_ENTITY_LABELS: Record<string, string> = {
+  settings: 'Settings', sale: 'Sale', return: 'Return', product: 'Product', fee: 'Expense', customer: 'Customer', supplier: 'Supplier',
+  delivery_contact: 'Delivery contact', branch: 'Branch', user: 'User', role: 'Role', category: 'Category',
+  ai_provider_config: 'AI provider', unit: 'Unit', 'file asset': 'File',
+}
 
 type TranslationPack = Record<string, string>
 type AppRecord = Record<string, unknown>
@@ -1393,60 +1398,16 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
       // themselves, so a generic "Item changed on another device" dialog over them would only contradict that.
       if (['fees:delete', 'review:approve'].includes(String(detail.channel || ''))) return
       const entity = String(detail.entity || '').trim().toLowerCase()
-      let message = detail.message || 'This item changed on another device. Refresh and try again.'
-      let entityLabel = 'Item'
+      const entityLabel = CONFLICT_ENTITY_LABELS[entity] || 'Item'
       if (entity === 'settings') {
-        message = t('settings_write_conflict') || 'Settings changed on another device. Review the latest values before saving again.'
-        entityLabel = 'Settings'
         const noticeId = Date.now()
-        setNotification({ message, type: 'warning', id: noticeId })
+        setNotification({ message: t('settings_write_conflict') || 'Settings changed elsewhere. Latest loaded.', type: 'warning', id: noticeId })
         window.setTimeout(() => {
           setNotification((current) => (current?.id === noticeId ? null : current))
         }, 8000)
         return
-      } else if (entity === 'sale') {
-        message = 'This sale changed on another device. Latest data is loading now.'
-        entityLabel = 'Sale'
-      } else if (entity === 'return') {
-        message = 'This return changed on another device. Latest data is loading now.'
-        entityLabel = 'Return'
-      } else if (entity === 'product') {
-        message = 'This product changed on another device. Latest data is loading now.'
-        entityLabel = 'Product'
-      } else if (entity === 'fee') {
-        message = 'This expense changed on another device. Latest data is loading now.'
-        entityLabel = 'Expense'
-      } else if (entity === 'customer') {
-        message = 'This customer changed on another device. Latest data is loading now.'
-        entityLabel = 'Customer'
-      } else if (entity === 'supplier') {
-        message = 'This supplier changed on another device. Latest data is loading now.'
-        entityLabel = 'Supplier'
-      } else if (entity === 'delivery_contact') {
-        message = 'This delivery contact changed on another device. Latest data is loading now.'
-        entityLabel = 'Delivery contact'
-      } else if (entity === 'branch') {
-        message = 'This branch changed on another device. Latest data is loading now.'
-        entityLabel = 'Branch'
-      } else if (entity === 'user') {
-        message = 'This user changed on another device. Latest data is loading now.'
-        entityLabel = 'User'
-      } else if (entity === 'role') {
-        message = 'This role changed on another device. Latest data is loading now.'
-        entityLabel = 'Role'
-      } else if (entity === 'category') {
-        message = 'This category changed on another device. Latest data is loading now.'
-        entityLabel = 'Category'
-      } else if (entity === 'ai_provider_config') {
-        message = 'This AI provider changed on another device. Latest data is loading now.'
-        entityLabel = 'AI provider'
-      } else if (entity === 'unit') {
-        message = 'This unit changed on another device. Latest data is loading now.'
-        entityLabel = 'Unit'
-      } else if (entity === 'file asset') {
-        message = 'This file changed on another device. Latest data is loading now.'
-        entityLabel = 'File'
       }
+      const message = t('write_conflict_older_version') || 'Changed on another device.'
       const noticeId = Date.now()
       setNotification({ message, type: 'error', id: noticeId })
       window.setTimeout(() => {
