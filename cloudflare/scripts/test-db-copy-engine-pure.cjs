@@ -205,6 +205,17 @@ async function skippedTables() {
   copied.server.close()
   console.log('PASS a write to a copied table during verify still fails the job')
 
+  // A new isolate of the old database may record its start-up check during a move: that row is a per-build cache.
+  const cache = world()
+  await started(cache)
+  await toVerify(cache)
+  cache.data.exec(`INSERT OR REPLACE INTO system_flags(key, value) VALUES ('core_invariants_build', '{"status":"verified"}')`)
+  const cached = await finished(cache)
+  assert.equal(cached.outcome, 'verified', JSON.stringify(cached.job.failure))
+  assert.equal(cache.target.prepare("SELECT count(*) AS n FROM system_flags WHERE key = 'core_invariants_build'").get().n, 0, 'the cache row is not copied')
+  cache.server.close()
+  console.log('PASS the start-up check row written during verify changes nothing')
+
   const counted = world()
   await started(counted)
   await toVerify(counted)

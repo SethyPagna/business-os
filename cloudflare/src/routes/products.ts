@@ -8351,9 +8351,9 @@ function productConflictActionReviewExpired(review: ProductConflictActionReviewR
   return review.status === 'expired' || (review.status === 'draft' && (!Number.isFinite(expires) || expires <= now))
 }
 
-async function expireProductConflictActionReview(db: ReturnType<typeof getDb>, review: ProductConflictActionReviewRow) {
+async function expireProductConflictActionReview(db: ReturnType<typeof getDb>, review: ProductConflictActionReviewRow, env: Env) {
   await db.prepare(`UPDATE product_conflict_action_reviews SET status='expired',updated_at=CURRENT_TIMESTAMP
-    WHERE id=@reviewId AND actor_id=@actorId AND status='draft'`).run({ reviewId: review.id, actorId: review.actor_id })
+    WHERE id=@reviewId AND actor_id=@actorId AND status='draft'${env.DATABASE_COPY_OPERATOR_TOKEN || env.DB_BACKEND ? " AND NOT EXISTS (SELECT 1 FROM system_flags WHERE key = 'maintenance' AND CASE WHEN json_valid(value) THEN json_extract(value, '$.mode') END = 'database-move')" : ''}`).run({ reviewId: review.id, actorId: review.actor_id })
 }
 
 async function readBoundedProductConflictActionDetails(db: ReturnType<typeof getDb>, ids: number[], lotIds: number[]) {
@@ -8584,7 +8584,7 @@ app.post('/possible-duplicates/merge-batch/preview', async (c) => {
       FROM product_conflict_action_reviews WHERE actor_id=@actorId AND request_id=@requestId`)
       .get<ProductConflictActionReviewRow>({ actorId: user.id, requestId: request.client_request_id })
     if (review && productConflictActionReviewExpired(review, now.getTime())) {
-      await expireProductConflictActionReview(db, review)
+      await expireProductConflictActionReview(db, review, c.env)
       return c.json({ success: false, code: 'review_expired', error: 'This conflict review expired. Start a new review with a new request id.' }, 410)
     }
     if (review && review.request_digest !== requestDigest) {
@@ -8681,7 +8681,7 @@ app.post('/possible-duplicates/merge-batch/reviews/:reviewId/finalize', async (c
     return c.json({ success: false, code: 'permission_denied', error: 'Product removal permission is required.' }, 403)
   }
   if (productConflictActionReviewExpired(review)) {
-    await expireProductConflictActionReview(db, review)
+    await expireProductConflictActionReview(db, review, c.env)
     return c.json({ success: false, code: 'review_expired', error: 'This conflict review expired. Start a new review.' }, 410)
   }
   const finalizeDigest = await productConflictSha256(request)
@@ -9848,7 +9848,7 @@ app.get('/possible-duplicates/merge-batch/reviews/:reviewId', async (c) => {
     return c.json({ success: false, code: 'permission_denied', error: 'You do not have permission to read this review.' }, 403)
   }
   if (productConflictActionReviewExpired(review)) {
-    await expireProductConflictActionReview(db, review)
+    await expireProductConflictActionReview(db, review, c.env)
     return c.json({ success: false, code: 'review_expired', error: 'This conflict review expired. Start a new review.' }, 410)
   }
   return c.json(await productConflictActionReviewResponse(db, review, cursor, limit))

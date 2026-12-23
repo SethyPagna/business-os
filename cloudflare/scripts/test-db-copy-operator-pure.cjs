@@ -4,7 +4,7 @@
 //  1. The route is off without its secret and refuses a missing or wrong token (an open endpoint).
 //  2. Missing Turso settings refuse the start and lock nothing.
 //  3. begin locks the old database: a staff write gets the plain refusal with its code, in both language packs; operator calls
-//     pass; sign-in stays open; a cron tick does nothing.
+//     pass; new sign-ins are refused; a cron tick does nothing.
 //  4. The queue carries the job to "verified" in bounded shares, on the Free plan's call budget, without touching IMPORT_DB.
 //  5. unlock is refused on the old database and abort on the new one; after the switch the lock is lifted on Turso only,
 //     writes work there, and the old database stays locked.
@@ -110,20 +110,19 @@ async function move() {
   assert.match(km.database_move_in_progress, /[ក-៿]/)
   assert.equal((await world.operator('status', { jobId })).status, 200, 'operator calls pass the lock')
   const signIn = await world.send('POST', '/api/auth/login', { username: 'admin', password: 'wrong-password-on-purpose' }, { cookie: null })
-  assert.notEqual(signIn.status, 503, 'sign-in is not locked')
+  assert.deepEqual([signIn.status, signIn.json.code], [503, 'database_move_in_progress'], 'no new sign-in while the database moves')
   const again = await world.operator('begin', { direction: 'to-turso', actorId: world.actorId })
   assert.deepEqual([again.json.refusal, again.json.jobId], ['move_already_started', jobId])
   const queuedBefore = world.queued.length
   await world.cron('*/5 * * * *')
   assert.equal(world.queued.length, queuedBefore)
-  console.log('PASS the lock refuses staff writes with a plain message in both languages; operator calls and sign-in pass')
+  console.log('PASS the lock refuses staff writes and sign-in with a plain message in both languages; operator calls pass')
 
   const importDb = world.env.IMPORT_DB
   world.env.IMPORT_DB = new Proxy({}, { get: (target, prop) => {
     if (typeof prop === 'symbol' || prop === 'then') return undefined
     throw new Error('IMPORT_DB was used')
   } })
-  // The failed sign-in above wrote to the old database after nothing had been copied, so the copy includes it.
   const { delivered, most } = await drain(world)
   world.env.IMPORT_DB = importDb
   const status = await world.operator('status', { jobId })

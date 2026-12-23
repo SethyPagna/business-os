@@ -159,11 +159,19 @@ const valueExpr = (column: string): string => {
 }
 
 /** One keyset page: a b-tree seek plus `limit` rows, never an OFFSET. */
+/** Rows that are only a cache of the build in front of the database: not copied, and not compared. */
+const NOT_COPIED_ROWS: Readonly<Record<string, string>> = { system_flags: "key <> 'core_invariants_build'" }
+
+function rowFilter(table: string, rid: string, after: string | null): string {
+  const parts = [...(after === null ? [] : [`${rid} > ${after}`]), ...(NOT_COPIED_ROWS[table] ? [NOT_COPIED_ROWS[table]] : [])]
+  return parts.length ? ` WHERE ${parts.join(' AND ')}` : ''
+}
+
 export function pageSql(table: string, columns: readonly string[], rid: string, after: string | null, limit: number): string {
   if (after !== null && !RID.test(after)) throw new CopyRefusal('keyset_invalid', table)
   if (!Number.isInteger(limit) || limit < 1 || limit > COPY_PAGE_ROWS_MAX) throw new CopyRefusal('page_limit_invalid', table)
   const select = columns.map((column, i) => `${valueExpr(column)} AS c${i}`).join(', ')
-  return `SELECT CAST(${rid} AS TEXT) AS r, ${select} FROM ${quoteIdent(table)}${after === null ? '' : ` WHERE ${rid} > ${after}`} ORDER BY ${rid} LIMIT ${limit}`
+  return `SELECT CAST(${rid} AS TEXT) AS r, ${select} FROM ${quoteIdent(table)}${rowFilter(table, rid, after)} ORDER BY ${rid} LIMIT ${limit}`
 }
 
 export interface PageRow { rid: string; values: string[]; bytes: number }

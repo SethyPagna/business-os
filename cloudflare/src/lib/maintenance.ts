@@ -85,7 +85,7 @@ export const DATABASE_MOVE_JOB_ID = /^[A-Za-z0-9_-]{8,64}$/
 /** What a write is told while the database is being moved; the app shows the Khmer text for this code. */
 export const DATABASE_MOVE_REFUSAL = {
   code: 'database_move_in_progress',
-  error: 'The database is being moved. Nothing can be saved until this finishes. Please try again later.',
+  error: 'Database is moving. Try again in a few minutes.',
 } as const
 
 function storedMode(raw: unknown): unknown {
