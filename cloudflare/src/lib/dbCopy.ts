@@ -18,8 +18,8 @@ import { getPlanLimits } from './planTier'
 import { guardD1, previousD1 } from './db'
 import {
   COPY_JOB_TABLE, COPY_PAGE_BYTES, COPY_PAGE_ROWS, COPY_PAGE_ROWS_MAX, CopyRefusal, EMPTY_HASH,
-  MOVE_LIVE_KEY, chainHash, chunkRows, classOfTable,collapseSql, insertStmt, loadOrder, pageRows, pageSql, planSchema, quoteIdent, ridColumnFor,
-  type MasterRow, type SchemaPlan, type TableClass,
+  MOVE_LIVE_KEY, chainHash, chunkRows, classOfTable,collapseSql, insertStmt, loadOrder, fitPage, pageRows, pageSql, planSchema, quoteIdent, ridColumnFor, sizeSql,
+  type MasterRow, type PageRow,type SchemaPlan, type TableClass,
 } from './dbCopyCore'
 
 export { CopyRefusal }
@@ -321,6 +321,19 @@ class Run {
     return Math.min(progress.limit ?? this.job.pageRows, this.job.pageRows)
   }
 
+  /** How many rows of the next page keep it inside the byte limit. */
+  private async sizePage(name: string, progress: TableProgress, columns: string[], rid: string, after: string | null, asked: number): Promise<{ rows: number; ended: boolean }> {
+    const look = await query(this.source, sizeSql(name, columns, rid, after, asked))
+    progress.rowsRead += look.meta.rowsRead ?? look.rows.length
+    return fitPage(look.rows as Array<{ b?: unknown }>, asked)
+  }
+
+  private async readPage(progress: TableProgress, sql: string, width: number, name: string): Promise<PageRow[]> {
+    const read = await query(this.source, sql)
+    progress.rowsRead += read.meta.rowsRead ?? read.rows.length
+    return pageRows(read.rows, width, name)
+  }
+
   private async copyRows(): Promise<void> {
     while (this.job.at < this.job.order.length && this.job.tables[this.job.order[this.job.at]].cls !== 'copy') this.job.at += 1
     const name = this.job.order[this.job.at]
@@ -334,9 +347,8 @@ class Run {
     const columns = progress.columns!
     const rid = progress.rid!
     const asked = this.limitFor(progress)
-    const page = await query(this.source, pageSql(name, columns, rid, progress.cursor, asked))
-    progress.rowsRead += page.meta.rowsRead ?? page.rows.length
-    const rows = pageRows(page.rows, columns.length, name)
+    const fit = await this.sizePage(name, progress, columns, rid, progress.cursor, asked)
+    const rows = fit.rows ? await this.readPage(progress, pageSql(name, columns, rid, progress.cursor, fit.rows), columns.length, name) : []
     if (!rows.length) {
       this.job.at += 1
       return this.commit()
@@ -349,7 +361,7 @@ class Run {
       progress.cursor = chunk[chunk.length - 1].rid
       progress.rows += chunk.length
       progress.pages += 1
-      if (index === chunks.length - 1 && rows.length < asked) this.job.at += 1
+      if (index === chunks.length - 1 && fit.ended) this.job.at += 1
       await this.commit(inserts)
     }
   }
@@ -443,17 +455,17 @@ class Run {
     const rid = progress.rid ?? ridColumnFor(columns)
     const check = progress.check ?? (progress.check = { cursor: null, rows: 0, targetRows: 0, source: EMPTY_HASH, target: EMPTY_HASH })
     const asked = this.limitFor(progress)
-    const sql = pageSql(name, columns, rid, check.cursor, asked)
-    const read = await query(this.source, sql)
-    progress.rowsRead += read.meta.rowsRead ?? read.rows.length
-    const source = pageRows(read.rows, columns.length, name)
-    const target = pageRows((await query(this.target, sql)).rows, columns.length, name)
+    const fit = await this.sizePage(name, progress, columns, rid, check.cursor, asked)
+    const source = fit.rows ? await this.readPage(progress, pageSql(name, columns, rid, check.cursor, fit.rows), columns.length, name) : []
+    // One row further at the end, so that a row only the new database holds is seen.
+    const limit = fit.ended ? Math.min(fit.rows + 1, COPY_PAGE_ROWS_MAX) : fit.rows
+    const target = pageRows((await query(this.target, pageSql(name, columns, rid, check.cursor, limit))).rows, columns.length, name)
     for (const row of source) check.source = chainHash(check.source, row)
     for (const row of target) check.target = chainHash(check.target, row)
     check.rows += source.length
     check.targetRows += target.length
     if (source.length) check.cursor = source[source.length - 1].rid
-    if (source.length < asked) {
+    if (fit.ended) {
       if (check.source !== progress.hash || check.rows !== progress.rows) throw new CopyRefusal('source_changed', name)
       if (check.target !== progress.hash || check.targetRows !== progress.rows) throw new CopyRefusal('target_differs', name)
       progress.verified = true

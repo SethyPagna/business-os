@@ -78,7 +78,7 @@ async function fullCopy() {
   for (const name of job.order) {
     if (job.tables[name].cls !== 'copy') { assert.equal(w.reads.get(name), undefined, `${name} is never read`); continue }
     assert.equal(w.reads.get(name) ?? 0, 2 * job.tables[name].rows, `${name}: each source row read twice`)
-    assert.equal(job.tables[name].rowsRead, 2 * job.tables[name].rows, `${name}: and the job reports it`)
+    assert.equal(job.tables[name].rowsRead, 4 * job.tables[name].rows, `${name}: and the job reports it, with the size look before each page`)
   }
   assert.equal(w.data.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name LIKE '%copy_job'").get().n, 0, 'the old database holds no job table')
   w.server.close()
@@ -231,6 +231,35 @@ async function skippedTables() {
   assert.deepEqual([after, (await jobOf(lifted)).failure?.code], ['failed', 'lock_missing'])
   lifted.server.close()
   console.log('PASS a lock lifted during a run stops the job before "verified"')
+
+  // Large rows: one share of the job stays inside the call budget and no answer carries more than the byte limit.
+  for (const kb of [100, 300]) {
+    const big = world()
+    big.data.exec("INSERT OR REPLACE INTO system_flags(key,value) VALUES('stock_transaction_permit','legacy-separate-pool-v1')")
+    const add = big.data.prepare("INSERT INTO undo_snapshots(kind,payload_json) VALUES('large',?)")
+    for (let i = 0; i < 200; i += 1) add.run('x'.repeat(kb * 1024))
+    big.data.exec("DELETE FROM system_flags WHERE key='stock_transaction_permit'")
+    let calls = 0; let most = 0; let bytes = 0
+    const counting = (driver) => ({ kind: driver.kind,
+      independent: async (stmts, options) => {
+        calls += 1
+        const answers = await driver.independent(stmts, options)
+        // Page answers only: the schema list is one answer whatever the rows.
+        for (const answer of answers) if (answer.rows[0]?.r !== undefined) bytes = Math.max(bytes, answer.rows.reduce((sum, row) => sum + Object.values(row).reduce((n, v) => n + (typeof v === 'string' ? v.length : 8), 0), 0))
+        return answers
+      },
+      atomic: (stmts, options) => { calls += 1; return driver.atomic(stmts, options) } })
+    const ends = () => { const real = big.ends(); return { ...real, source: counting(real.source), target: counting(real.target) } }
+    await big.core.createCopyJob(big.ends(), { jobId: big.jobId })
+    let outcome = 'more'
+    while (outcome === 'more') { calls = 0; outcome = await big.core.runCopyStep(ends(), big.jobId, 25); most = Math.max(most, calls) }
+    assert.equal(outcome, 'verified')
+    const limit = Math.max(kb, 256) * 1024 + 8192
+    assert.ok(most <= 40 && bytes <= limit, `${kb} KB rows: ${most} calls in one share, ${bytes} bytes in one answer`)
+    assert.equal(big.server.db.prepare("SELECT count(*) AS n FROM undo_snapshots WHERE kind='large'").get().n, 200)
+    big.server.close()
+  }
+  console.log('PASS 200 large rows: every share keeps the call budget and every answer the byte limit')
 
   const counted = world()
   await started(counted)

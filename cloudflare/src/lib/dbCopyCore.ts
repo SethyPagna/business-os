@@ -177,6 +177,28 @@ export function pageSql(table: string, columns: readonly string[], rid: string, 
   return `SELECT CAST(${rid} AS TEXT) AS r, ${select} FROM ${quoteIdent(table)}${rowFilter(table, rid, after)} ORDER BY ${rid} LIMIT ${limit}`
 }
 
+/** The sizes of the rows the next page would hold, read first so that the page itself is bounded in bytes. */
+export function sizeSql(table: string, columns: readonly string[], rid: string, after: string | null, limit: number): string {
+  if (after !== null && !RID.test(after)) throw new CopyRefusal('keyset_invalid', table)
+  const size = balancedSum(columns.map((column) => `coalesce(length(CAST(${quoteIdent(column)} AS BLOB)),0)`))
+  return `SELECT CAST(${rid} AS TEXT) AS k, ${size} AS b FROM ${quoteIdent(table)}${rowFilter(table, rid, after)} ORDER BY ${rid} LIMIT ${limit}`
+}
+
+/** How many of the sized rows one page takes (a row over the limit goes alone), and whether that reaches the table's end. */
+export function fitPage(sizes: ReadonlyArray<{ b?: unknown }>, asked: number): { rows: number; ended: boolean } {
+  let bytes = 0
+  let rows = 0
+  while (rows < sizes.length && (!rows || bytes + Number(sizes[rows].b) <= COPY_PAGE_BYTES)) bytes += Number(sizes[rows++].b)
+  return { rows, ended: sizes.length < asked && rows === sizes.length }
+}
+
+/** D1 limits how deep an expression may nest, and a table has many columns. */
+function balancedSum(terms: string[]): string {
+  if (terms.length === 1) return terms[0]
+  const half = terms.length >> 1
+  return `(${balancedSum(terms.slice(0, half))}+${balancedSum(terms.slice(half))})`
+}
+
 export interface PageRow { rid: string; values: string[]; bytes: number }
 
 export function pageRows(rows: ReadonlyArray<Record<string, unknown>>, width: number, table: string): PageRow[] {
