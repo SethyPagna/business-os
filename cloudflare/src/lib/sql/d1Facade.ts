@@ -59,18 +59,31 @@ function noteUnwritten<T>(error: T, statements: Stmt[]): T {
   return error
 }
 
-// D1 queues writers; here a second writer is told "busy", which proves nothing ran, so it waits its turn (about 1.5 seconds).
+// D1 queues writers; here a second writer is told "busy", which proves nothing ran, so it waits its turn (about 1.5 seconds of waits).
 const BUSY_WAITS_MS = [50, 100, 200, 400, 800]
+// One limit for all tries of a call, so a slow server cannot hold the request: no new try starts after the first figure, and every try is cut off at the second.
+const BUSY_RETRY_WINDOW_MS = 5_000
+const CALL_LIMIT_MS = 10_000
 const isBusy = (error: unknown): boolean => error instanceof SqlError && error.code === 'busy' && error.retryable
 
-async function waitingTurn<T>(run: () => Promise<T>, busy: (result: T) => boolean): Promise<T> {
+async function waitingTurn<T>(run: (timeoutMs: number) => Promise<T>, failureIn: (result: T) => unknown): Promise<T> {
+  const started = performance.now()
   for (let turn = 0; ; turn += 1) {
-    const last = turn >= BUSY_WAITS_MS.length
+    let failure: unknown
+    let finish: () => T
     try {
-      const result = await run()
-      if (last || !busy(result)) return result
+      const result = await run(CALL_LIMIT_MS - (performance.now() - started))
+      failure = failureIn(result)
+      finish = () => result
     } catch (error) {
-      if (last || !isBusy(error)) throw error
+      failure = error
+      finish = () => { throw error }
+    }
+    if (!isBusy(failure)) return finish()
+    if (turn >= BUSY_WAITS_MS.length || performance.now() - started + BUSY_WAITS_MS[turn] >= BUSY_RETRY_WINDOW_MS) {
+      // Read by lib/db.ts, which must not start a second round of the same wait.
+      Object.assign(failure as SqlError, { waited: true })
+      return finish()
     }
     await new Promise((resolve) => setTimeout(resolve, BUSY_WAITS_MS[turn]))
   }
@@ -93,7 +106,7 @@ export function createD1Facade(driver: SqlDriver): D1Database {
   const statement = (sql: string, args: Stmt['args']) => {
     const one: Stmt = { sql, args }
     const execute = async (): Promise<D1Result<Record<string, unknown>>> => {
-      const [outcome] = await waitingTurn(() => driver.independent([one]), ([first]) => isBusy(first))
+      const [outcome] = await waitingTurn((timeoutMs) => driver.independent([one], { timeoutMs }), ([first]) => first)
       if (outcome instanceof SqlError) throw noteUnwritten(outcome, [one])
       return result(outcome)
     }
@@ -115,7 +128,7 @@ export function createD1Facade(driver: SqlDriver): D1Database {
     async batch(statements: D1PreparedStatement[]) {
       const stmts = statements.map((item) => (item as unknown as { facadeStatement: Stmt }).facadeStatement)
       const options = { readOnly: stmts.every((one) => isReadOnlySql(one.sql)) }
-      const out = await waitingTurn(() => driver.atomic(stmts, options), () => false).catch((error) => { throw noteUnwritten(error, stmts) })
+      const out = await waitingTurn((timeoutMs) => driver.atomic(stmts, { ...options, timeoutMs }), () => undefined).catch((error) => { throw noteUnwritten(error, stmts) })
       return out.map(result)
     },
     exec: unsupported('exec'),

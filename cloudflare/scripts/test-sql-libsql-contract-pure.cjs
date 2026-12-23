@@ -353,6 +353,36 @@ async function singleWriteCheck() {
   locked.close()
 }
 
+/** P2-5: one call that keeps finding the database busy ends within one time limit and a few requests, with no second round. */
+async function busyLimitCheck() {
+  const { D1Compat } = loadDb()
+  const { createD1Facade } = loadFacade()
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  const attempt = async (make) => {
+    const server = createFakeHranaServer({ token: TOKEN })
+    server.db.exec(plainSchema[0])
+    const release = server.holdWriteLock()
+    let sends = 0
+    const driver = createLibsqlDriver({ url: DB_URL, authToken: TOKEN, fetch: (url, init) => make(server, (sends += 1), url, init) })
+    const started = performance.now()
+    const error = await new D1Compat(createD1Facade(driver)).prepare('INSERT INTO c_plain(v) VALUES (?)').run(['x']).then(() => null, (failure) => failure)
+    const ms = performance.now() - started
+    release()
+    server.close()
+    return { code: error?.code, sends, ms }
+  }
+  const quick = await attempt((server, n, url, init) => server.fetch(url, init))
+  assert.ok(quick.code === 'busy' && quick.sends <= 6, `P2-5: a busy call sends at most 6 requests, sent ${quick.sends} (${quick.code})`)
+  const slow = await attempt(async (server, n, url, init) => { await pause(2000); return server.fetch(url, init) })
+  assert.ok(slow.code === 'busy' && slow.ms < 8000 && slow.sends <= 4, `P2-5: a slow busy call gives up, took ${Math.round(slow.ms)} ms in ${slow.sends} requests (${slow.code})`)
+  const hung = await attempt(async (server, n, url, init) => {
+    if (n > 1) return hang(url, init)
+    await pause(2000)
+    return server.fetch(url, init)
+  })
+  assert.ok(hung.code === 'outcome_unknown' && hung.ms < 10_500, `P2-5: a try that hangs ends at the call's limit, took ${Math.round(hung.ms)} ms (${hung.code})`)
+}
+
 /** F17: the request body carries shop data, so it is never followed to a host that was not checked; the answer proves nothing. */
 async function redirectCheck() {
   const inits = []
@@ -372,6 +402,8 @@ async function main() {
   console.log('PASS a single write follows the batch rule: unknown unless nothing can have been written; a refused lock still waits')
   await unprovenFailureCheck()
   console.log('PASS an error that does not prove nothing happened is outcome_unknown for a write')
+  await busyLimitCheck()
+  console.log('PASS a busy call has one time limit and no second round')
 
   for (const protocol of ['v3', 'v2']) console.log(`PASS the contract passed ${await protocolCheck(protocol)} checks on a server that answers only ${protocol}`)
   await assert.rejects(protocolCheck('v2', { versions: ['v3'] }))

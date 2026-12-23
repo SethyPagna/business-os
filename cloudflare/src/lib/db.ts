@@ -110,7 +110,8 @@ async function withD1Retry<T>(run: () => Promise<T>): Promise<T> {
   try {
     return await run()
   } catch (error) {
-    if (!isRetryableD1Error(error)) throw error
+    // `waited`: the libSQL facade has already spent its whole wait on a busy database.
+    if (!isRetryableD1Error(error) || (error as { waited?: unknown } | null)?.waited === true) throw error
     await new Promise((resolve) => setTimeout(resolve, 200))
     return run()
   }

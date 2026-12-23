@@ -143,7 +143,7 @@ function connect(config: LibsqlConfig, foreignKeys: boolean): SqlDriver {
     return dropped('the server reported an error without saying whether the statement ran').forWrite
   }
 
-  async function send(requests: HranaRequest[]): Promise<Sent> {
+  async function send(requests: HranaRequest[], limitMs = timeoutMs): Promise<Sent> {
     const body = pipelineBody(requests)
     let response: Response
     try {
@@ -151,7 +151,7 @@ function connect(config: LibsqlConfig, foreignKeys: boolean): SqlDriver {
         method: 'POST',
         headers: { authorization: `Bearer ${authToken}`, 'content-type': 'application/json' },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(Math.max(1, Math.ceil(Math.min(timeoutMs, limitMs)))),
         // Never carry the body to a host that was not checked.
         redirect: 'manual',
       })
@@ -201,10 +201,10 @@ function connect(config: LibsqlConfig, foreignKeys: boolean): SqlDriver {
 
   const driver: SqlDriver = {
     kind: 'libsql',
-    async independent(stmts) {
+    async independent(stmts, options) {
       if (stmts.length === 1 && commitsAlone(stmts[0].sql)) {
         try {
-          return await driver.atomic(stmts)
+          return await driver.atomic(stmts, options)
         } catch (error) {
           if (error instanceof SqlError) return [error]
           throw error
@@ -226,7 +226,7 @@ function connect(config: LibsqlConfig, foreignKeys: boolean): SqlDriver {
         for (const index of sendable) out[index] = failure(index)
         return out
       }
-      const sent = await send([independentBatchRequest(encoded, foreignKeys)])
+      const sent = await send([independentBatchRequest(encoded, foreignKeys)], options?.timeoutMs)
       if ('failed' in sent) return failAll((index) => (isWriteSql(stmts[index].sql) ? sent.failed.forWrite : sent.failed.forRead))
       const first = sent.ok.results[0]
       const answer = batchOf(first, false)
@@ -260,7 +260,7 @@ function connect(config: LibsqlConfig, foreignKeys: boolean): SqlDriver {
         }
       })
       const writes = stmts.some((one) => isWriteSql(one.sql))
-      const sent = await send([atomicBatchRequest(encoded, options?.readOnly === true, foreignKeys)])
+      const sent = await send([atomicBatchRequest(encoded, options?.readOnly === true, foreignKeys)], options?.timeoutMs)
       if ('failed' in sent) throw writes ? sent.failed.forWrite : sent.failed.forRead
       const answer = batchOf(sent.ok.results[0], writes)
       if (answer instanceof SqlError) throw answer
