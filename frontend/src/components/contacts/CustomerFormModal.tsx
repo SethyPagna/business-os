@@ -164,6 +164,8 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
   // onSave once confirmed. The old exact-duplicate window.confirm() is folded
   // INTO the review dialog (danger note when an exact match exists) so there is
   // one on-brand confirmation instead of a native popup plus a save.
+  const nameMissing = !!localError && !String(form.name || '').trim()
+
   const handleSubmit = () => {
     if (saving) return
     if (savingBlockedText) return
@@ -171,6 +173,8 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
     const membershipNumber = String(form.membership_number || '').trim()
     if (!name) {
       setLocalError(tr(t, 'name_required', 'Name is required'))
+      // The field sits at the top of a long form; the error must be seen where it is.
+      document.getElementById('customer-form-name')?.focus()
       return
     }
     // A new customer has no number yet -- the server mints the next one in
@@ -239,7 +243,8 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
       <div className="space-y-3">
         <div>
           <label htmlFor="customer-form-name" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr(t, 'name', 'Name')} *</label>
-          <input id="customer-form-name" name="customer_name" autoComplete="name" className="input" value={form.name} onChange={(event) => setField('name', event.target.value)} autoFocus />
+          <input id="customer-form-name" name="customer_name" autoComplete="name" className="input" value={form.name} onChange={(event) => setField('name', event.target.value)} autoFocus aria-invalid={nameMissing || undefined} />
+          {nameMissing ? <p role="alert" className="ui-error-field mt-1">{localError}</p> : null}
         </div>
 
         {/* Phone comes right after the name -- it is the default/first piece
@@ -334,8 +339,8 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
           <textarea id="customer-form-notes" name="customer_notes" autoComplete="off" className="input resize-none" rows={2} value={form.notes || ''} onChange={(event) => setField('notes', event.target.value)} />
         </div>
 
-        {localError ? (
-          <div className="ui-error">
+        {localError && !nameMissing ? (
+          <div role="alert" className="ui-error">
             {localError}
           </div>
         ) : null}
