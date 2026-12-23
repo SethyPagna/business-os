@@ -91,6 +91,7 @@ import { databaseBlockedBody } from './lib/d1DailyLimit'
 import { guardEnvDatabases } from './lib/db'
 // Also registers the DB_BACKEND selector that lib/db.ts reads.
 import { databaseBackendRefusal } from './lib/sql/selectBackend'
+import { hideDatabaseText } from './lib/sql/databaseText'
 
 export type Env = {
   DB: D1Database
@@ -237,8 +238,16 @@ export type Env = {
 
 const app = new Hono<{ Bindings: Env }>()
 
-// Before everything: unusable database settings (lib/sql/selectBackend.ts) refuse every request with a 503. Without DB_BACKEND it only reads that one field.
-app.use('*', async (c, next) => (c.env.DB_BACKEND && databaseBackendRefusal(c.env)) || next())
+// Before everything: unusable database settings (lib/sql/selectBackend.ts) refuse every request with a 503, and on the
+// other backend no answer carries database text (lib/sql/databaseText.ts). Without DB_BACKEND it only reads that one field.
+app.use('*', async (c, next) => {
+  if (!c.env.DB_BACKEND) return next()
+  const refusal = databaseBackendRefusal(c.env)
+  if (refusal) return refusal
+  await next()
+  const hidden = await hideDatabaseText(c.res)
+  if (hidden) c.res = hidden
+})
 
 // C3v2 A0: per-request D1/cache metrics (lib/requestMetrics.ts). First, so it
 // wraps every /api/* middleware and handler below; adds no I/O to the request.

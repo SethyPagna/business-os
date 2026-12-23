@@ -182,7 +182,66 @@ async function noLeak() {
   }
 }
 
+const PLANTED = 'planted_internal_name'
+
+/** Answers every request whose body matches `pattern` with a database error that names a column. */
+function plantDatabaseError(world, pattern, message = `SQLite error: no such column: sales.${PLANTED}`) {
+  const realFetch = globalThis.fetch
+  let planted = 0
+  globalThis.fetch = async (url, init) => {
+    if (pattern.test(String(init?.body))) {
+      planted += 1
+      world.server.next({ echo: message, code: 'SQLITE_ERROR' })
+    }
+    return realFetch(url, init)
+  }
+  return () => {
+    globalThis.fetch = realFetch
+    return planted
+  }
+}
+
+/** F3: no answer to a signed-in user carries database text, from a live failure or from one stored earlier. */
+async function noDatabaseText() {
+  const world = await bootBackendWorld({ backend: 'turso', seed: false })
+  const real = console.error
+  console.error = () => {}
+  try {
+    const answers = []
+    const planted = async (pattern, method, url, body, message) => {
+      const stop = plantDatabaseError(world, pattern, message)
+      const answer = await world.send(method, url, body)
+      assert.ok(stop() > 0, `${url}: the database error reached the request`)
+      answers.push([url, answer])
+      return answer
+    }
+    const bulk = { client_request_id: 'planted-bulk-1', target_status: 'completed', items: [{ id: 1, expected_status: 'awaiting_payment', expected_updated_at: null }] }
+    await planted(/sale_bulk_operations/, 'POST', '/api/sales/bulk-status', bulk)
+    await planted(/bulk_delete_jobs/, 'POST', '/api/suppliers/bulk-delete-jobs', { ids: [1], reason: 'proof' }, `UNIQUE constraint failed: customers.${PLANTED}`)
+
+    const stored = `SQLite error: no such column: sales.${PLANTED}`
+    await world.db.prepare("INSERT INTO action_history(scope, label, status, last_error, created_by_id) VALUES('global', 'Planted', 'undoable', ?, 901)").bind(stored).run()
+    await world.db.prepare("INSERT INTO import_jobs(id, type, status, last_error) VALUES('planted-job', 'products', 'failed', ?)").bind(stored).run()
+    await world.db.prepare("INSERT INTO import_job_errors(job_id, row_number, file_name, code, message) VALUES('planted-job', 2, 'a.csv', 'row_failed', ?)").bind(stored).run()
+    for (const url of ['/api/action-history?all=1', '/api/import-jobs/planted-job', '/api/import-jobs/planted-job/errors.csv']) {
+      const answer = await world.send('GET', url)
+      assert.equal(answer.status, 200, `${url}: ${answer.text.slice(0, 200)}`)
+      answers.push([url, answer])
+    }
+    for (const [url, answer] of answers) {
+      assert.ok(!answer.text.includes(PLANTED) && !/SQLite|constraint failed|no such column/i.test(answer.text), `database text in the answer of ${url}: ${answer.text.slice(0, 300)}`)
+    }
+    assert.ok(answers.at(-1)[1].text.includes('row_failed'), 'the errors file still lists the row')
+  } finally {
+    console.error = real
+    world.close()
+  }
+}
+
 async function main() {
+  await noDatabaseText()
+  console.log('PASS no answer to a signed-in user carries database text, live or stored')
+
   const turso = await entryPoints({})
   assert.equal(turso.poisoned, 0, 'the D1 binding was never used')
   assert.equal(turso.uploaded, true, 'the Durable Object finished')
