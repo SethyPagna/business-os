@@ -126,6 +126,7 @@ const ROWS = [
   ['user', 'login_device_pending', PURGED],
   ['user', 'login_device_rejected', PURGED],
   ['user', 'login_known_leaked_password', PURGED],
+  ['user', 'login_locked', PURGED],
   ['user', 'reset_password', PURGED],
   ['user', 'password_reset', PURGED],
   ['user', 'password_reset_admin_requested', PURGED],
