@@ -388,6 +388,13 @@ async function main() {
     }
   })
 
+  await check('a trigger RAISE text is passed on unchanged apart from the engine prefix, quote marks included, as D1 passes it', async () => {
+    const texts = ['refused "b"', "it is 'closed'", '"a" refused', 'use `x`', '"wholly quoted"']
+    const { fetch } = scripted(() => failing(texts.map((text) => ({ message: `SQLite error: ${text}`, code: 'SQLITE_CONSTRAINT' }))))
+    const out = await driverOn(fetch).independent(texts.map(() => select()))
+    assert.deepEqual(out.map((one) => one.guardCode), texts)
+  })
+
   await check('atomic failures: the failing statement index is named; a failed BEGIN or COMMIT names none; trailing rollback errors are ignored', async () => {
     const ok = statementResult()
     const failAt = (step, message, code) => {

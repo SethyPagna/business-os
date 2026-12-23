@@ -55,7 +55,7 @@ const REJECTED_UNKNOWN = /^SQLite error: (?:no such (?:table|column): |cannot (?
 const commitsAlone = (sql: string): boolean => isWriteSql(sql) && !/^\s*pragma\b/i.test(sql)
 
 function raisedText(message: string): string {
-  return message.replace(ENGINE_PREFIX, '').replace(/^[`'"]+|[`'"]+$/g, '').trim()
+  return message.replace(ENGINE_PREFIX, '').trim()
 }
 
 /** The guard a statement raised: a `json_extract('[1]','$[code]')` path guard, or a `RAISE(ABORT, 'code')` trigger. libSQL gives the extended code in `code`; a bare SQLITE_CONSTRAINT with a message that is not "... constraint failed" is read as a RAISE too. */
