@@ -9,6 +9,7 @@ const assert = require('assert')
 const fs = require('fs')
 const path = require('path')
 const { pathToFileURL } = require('url')
+const { offMainReaches, SHAPES } = require('./workflow-main-check.cjs')
 
 const ROOT = path.resolve(__dirname, '..', '..')
 const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8').replace(/\r\n/g, '\n')
@@ -113,7 +114,9 @@ function deployJobProblems(job, label, wanted, firstCheck) {
   if (!/\n {4}runs-on: ubuntu-latest\n/.test(job)) p.push(label + ' runs on ubuntu-latest')
   if (!/\n {4}environment: bm\n/.test(job)) p.push(label + ' uses environment bm')
   if (!/\n {4}timeout-minutes: 15\n/.test(job)) p.push(label + ' timeout 15 minutes')
-  if (!/uses: actions\/checkout@v4\n {8}with:\n {10}ref: \$\{\{ inputs\.ref \}\}\n {10}persist-credentials: false\n/.test(job)) p.push(label + ' checkout of inputs.ref with persist-credentials: false')
+  if (!/uses: actions\/checkout@v4\n {8}with:\n {10}ref: \$\{\{ inputs\.ref \}\}\n {10}fetch-depth: 0\n {10}persist-credentials: false\n/.test(job)) p.push(label + ' checkout of inputs.ref with full history and persist-credentials: false')
+  const onMain = job.indexOf('run: git merge-base --is-ancestor HEAD ${{ github.sha }} || {')
+  if (onMain < 0 || onMain < job.indexOf('actions/checkout@v4') || onMain > job.indexOf('actions/setup-node@v4')) p.push(label + ': refuse a commit that is not on main before anything from the ref runs')
   if (!/uses: actions\/setup-node@v4\n {8}with:\n {10}node-version: 24\n/.test(job)) p.push(label + ' setup-node@v4 with Node 24')
   let at = -1
   wanted.forEach((cmd) => {
@@ -147,6 +150,7 @@ function workflowProblems(text) {
   if (!/runs-on: ubuntu-latest/.test(gate)) p.push('gate runs on ubuntu-latest')
   if (!/\[string\]::Equals\(\$env:CONFIRM, 'site-deploy', \[System\.StringComparison\]::Ordinal\)/.test(gate)) p.push('gate compares the confirm word ordinally with site-deploy')
   if (/\s-[ci]?(ne|eq|like|match)\b/i.test(gate)) p.push('gate uses a culture-aware operator')
+  if (!/DISPATCHED_FROM: \$\{\{ github\.ref \}\}/.test(gate) || !/\[string\]::Equals\(\$env:DISPATCHED_FROM, 'refs\/heads\/main', \[System\.StringComparison\]::Ordinal\)/.test(gate)) p.push('gate requires the run to be started from main')
   if (!/CONFIRM: \$\{\{ inputs\.confirm \}\}/.test(gate)) p.push('gate reads confirm through env')
   if (!/\n {6}target:\n {8}description: [^\n]*\n {8}required: true\n {8}default: site\n {8}type: choice\n {8}options:\n {10}- site\n {10}- forward\n/.test(text)) p.push('input target is a choice, site or forward, default site')
   const deploy = jobOf(text, 'deploy')
@@ -512,6 +516,31 @@ async function main() {
       'write permission': (t) => t.replace('contents: read', 'contents: write'),
       'cancel in progress': (t) => t.replace('cancel-in-progress: false', 'cancel-in-progress: true'),
       'timeout longer': (t) => t.replace('timeout-minutes: 15', 'timeout-minutes: 60')
+    }
+    for (const name of Object.keys(mutants)) {
+      const changed = mutants[name](WF_TEXT)
+      assert.notStrictEqual(changed, WF_TEXT, `mutant "${name}" changed nothing`)
+      assert.ok(workflowProblems(changed).length > 0, `mutant "${name}" was not caught`)
+    }
+  })
+
+  await check('workflow: neither deploy job lets a commit that is not on main run, whatever a branch or tag is called', () => {
+    for (const name of ['deploy', 'deploy-forward']) {
+      for (const shape of SHAPES) assert.strictEqual(offMainReaches(jobOf(WF_TEXT, name), shape), false, `${name} ${shape}`)
+    }
+  })
+
+  await check('workflow: the main checks are killed by their mutants', () => {
+    const job = jobOf(WF_TEXT, 'deploy')
+    for (const shape of SHAPES) {
+      assert.strictEqual(offMainReaches(job.replace('HEAD ${{ github.sha }}', 'HEAD origin/main'), shape), true, `origin/main by name, ${shape}`)
+      assert.strictEqual(offMainReaches(job.replace('git merge-base --is-ancestor', 'git log -1'), shape), true, `no check, ${shape}`)
+    }
+    const mutants = {
+      'main not required': (t) => t.replace("'refs/heads/main'", "'refs/heads/x'"),
+      'history not fetched': (t) => t.replace('          fetch-depth: 0\n', ''),
+      'site job has no check': (t) => t.replace('git merge-base --is-ancestor', 'git log -1'),
+      'forward job has no check': (t) => t.replace(/(deploy-forward:[\s\S]*?)git merge-base --is-ancestor/, '$1git log -1')
     }
     for (const name of Object.keys(mutants)) {
       const changed = mutants[name](WF_TEXT)

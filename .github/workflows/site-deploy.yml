@@ -3,8 +3,9 @@
 # With target forward it instead deploys the script-free forwarding pages (ops/site-forward/) on the old
 # Worker name "home", so the old address sends visitors to the new one.
 #
-# Runs ONLY when someone presses "Run workflow", and refuses to start unless the confirm box
-# holds the word site-deploy. It uses the secrets of the `bm` environment (the account the
+# Runs ONLY when someone presses "Run workflow" from main, and refuses to start unless the confirm box
+# holds the word site-deploy. The chosen ref must already be on main.
+# It uses the secrets of the `bm` environment (the account the
 # site lives in) and touches nothing else: no D1 database, no R2 bucket, no other Worker,
 # no secret, no route and no domain. ops/scripts/site-deploy-guard.mjs stops the run when a
 # Worker with the target's name already exists and is not this site (the forwarding deploy may replace
@@ -50,19 +51,24 @@ concurrency:
 # same ordinal check as ops.yml is used here.
 jobs:
   gate:
-    name: Check the confirm word
+    name: Check the confirm word and the branch
     runs-on: ubuntu-latest
     timeout-minutes: 5
     defaults:
       run:
         shell: pwsh
     steps:
-      - name: Check the confirm word
+      - name: Check the confirm word and the branch
         env:
           CONFIRM: ${{ inputs.confirm }}
+          DISPATCHED_FROM: ${{ github.ref }}
         run: |
           if (-not [string]::Equals($env:CONFIRM, 'site-deploy', [System.StringComparison]::Ordinal)) {
             Write-Output '::error::Type site-deploy in the confirm box to run this workflow.'
+            exit 1
+          }
+          if (-not [string]::Equals($env:DISPATCHED_FROM, 'refs/heads/main', [System.StringComparison]::Ordinal)) {
+            Write-Output '::error::Run this workflow from main.'
             exit 1
           }
 
@@ -78,7 +84,12 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
+          fetch-depth: 0
           persist-credentials: false
+
+      # Before anything from the ref runs: the deploy token only ever meets code that is on main.
+      - name: Refuse a commit that is not on main
+        run: git merge-base --is-ancestor HEAD ${{ github.sha }} || { echo '::error::That commit is not on main.'; exit 1; }
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -126,7 +137,11 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Refuse a commit that is not on main
+        run: git merge-base --is-ancestor HEAD ${{ github.sha }} || { echo '::error::That commit is not on main.'; exit 1; }
 
       - name: Set up Node
         uses: actions/setup-node@v4
