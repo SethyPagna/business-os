@@ -4,19 +4,21 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { UNKNOWN_OUTCOME_BODY } from './databaseText'
 
-const scope = new AsyncLocalStorage<{ lost: boolean }>()
+const scope = new AsyncLocalStorage<{ lost: boolean; id: string }>()
 
 // The facade calls this through a global hook, so it keeps its short import list for the tests that load it alone.
-;(globalThis as unknown as Record<symbol, () => void>)[Symbol.for('business-os.lost-answer.v1')] = () => {
+// It answers the request's id for the facade's log line.
+;(globalThis as unknown as Record<symbol, (code: string) => string | undefined>)[Symbol.for('business-os.lost-answer.v1')] = (code) => {
   const request = scope.getStore()
-  if (request) request.lost = true
+  if (request && code === 'outcome_unknown') request.lost = true
+  return request?.id
 }
 
 const SAYS_UNKNOWN = /outcome_unknown|unknown_outcome/
 
 /** Runs a request; the answer to send instead of its own, or null to keep it. */
-export async function unknownOutcomeAnswer(method: string, run: () => Promise<void>, answer: () => Response, requestBody: () => Promise<unknown>): Promise<Response | null> {
-  const request = { lost: false }
+export async function unknownOutcomeAnswer(method: string, requestId: string, run: () => Promise<void>, answer: () => Response, requestBody: () => Promise<unknown>): Promise<Response | null> {
+  const request = { lost: false, id: requestId }
   await scope.run(request, run)
   const response = answer()
   if (!request.lost || response.status < 400 || method === 'GET' || method === 'HEAD') return null

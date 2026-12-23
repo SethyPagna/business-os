@@ -40,9 +40,22 @@ function d1Result({ rows, meta }: StmtResult): D1Result<Record<string, unknown>>
   } as D1Result<Record<string, unknown>>
 }
 
-/** A write whose answer was lost is reported to the running request (lostAnswers.ts). */
-function noteLost<T>(error: T): T {
-  if ((error as { code?: unknown } | null)?.code === 'outcome_unknown') (globalThis as unknown as Record<symbol, (() => void) | undefined>)[Symbol.for('business-os.lost-answer.v1')]?.()
+const WRITTEN_TABLE = /\b(insert|replace|update|delete)\b(?:\s+or\s+\w+)?(?:\s+(?:into|from))?\s+["`[]?([A-Za-z_]\w*)/i
+
+/** Verb and table of each write, never a value: enough to find a missing audit row. */
+function writtenTables(statements: Stmt[]): string[] {
+  const named = statements.filter((one) => isWriteSql(one.sql)).map((one) => WRITTEN_TABLE.exec(one.sql)).map((found) => (found ? `${found[1].toLowerCase()} ${found[2]}` : 'other'))
+  return [...new Set(named)]
+}
+
+/** A write that was lost, or given up as busy, is logged (callers such as audit() swallow the error) and a lost one is reported to the running request (lostAnswers.ts). */
+function noteUnwritten<T>(error: T, statements: Stmt[]): T {
+  const outcome = (error as { code?: unknown } | null)?.code
+  if (outcome !== 'outcome_unknown' && outcome !== 'busy') return error
+  const writes = writtenTables(statements)
+  if (writes.length === 0) return error
+  const request = (globalThis as unknown as Record<symbol, ((code: string) => string | undefined) | undefined>)[Symbol.for('business-os.lost-answer.v1')]?.(outcome)
+  console.warn(JSON.stringify({ event: 'database_write_not_confirmed', request: request ?? null, outcome, writes }))
   return error
 }
 
@@ -81,7 +94,7 @@ export function createD1Facade(driver: SqlDriver): D1Database {
     const one: Stmt = { sql, args }
     const execute = async (): Promise<D1Result<Record<string, unknown>>> => {
       const [outcome] = await waitingTurn(() => driver.independent([one]), ([first]) => isBusy(first))
-      if (outcome instanceof SqlError) throw noteLost(outcome)
+      if (outcome instanceof SqlError) throw noteUnwritten(outcome, [one])
       return result(outcome)
     }
     return {
@@ -102,7 +115,7 @@ export function createD1Facade(driver: SqlDriver): D1Database {
     async batch(statements: D1PreparedStatement[]) {
       const stmts = statements.map((item) => (item as unknown as { facadeStatement: Stmt }).facadeStatement)
       const options = { readOnly: stmts.every((one) => isReadOnlySql(one.sql)) }
-      const out = await waitingTurn(() => driver.atomic(stmts, options), () => false).catch((error) => { throw noteLost(error) })
+      const out = await waitingTurn(() => driver.atomic(stmts, options), () => false).catch((error) => { throw noteUnwritten(error, stmts) })
       return out.map(result)
     },
     exec: unsupported('exec'),

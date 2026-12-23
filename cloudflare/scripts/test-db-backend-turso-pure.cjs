@@ -12,7 +12,7 @@
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
-const { bootBackendWorld, ROOT, TURSO } = require('./harness/db_backend_world.cjs')
+const { bootBackendWorld, ROOT, ORIGIN, TURSO } = require('./harness/db_backend_world.cjs')
 const { routeSet, backupRestore } = require('./harness/db_backend_routes.cjs')
 const { writeShapes, resetSequence } = require('./read-budget/writes.cjs')
 
@@ -383,6 +383,40 @@ async function lostAnswerEverywhere() {
   assert.deepEqual(wrong, [], 'a lost answer must be reported as unknown')
 }
 
+/** P2-4: audit() swallows its own error, so a lost audit row must be findable in the log, by request id, without customer data. */
+async function lostAuditRowLeavesATrace() {
+  const world = await bootBackendWorld({ backend: 'turso', seed: false })
+  const realFetch = globalThis.fetch
+  const real = { error: console.error, warn: console.warn, log: console.log }
+  const lines = []
+  try {
+    let lost = 0
+    globalThis.fetch = async (url, init) => {
+      if (/INSERT INTO audit_logs/.test(String(init?.body))) {
+        lost += 1
+        world.server.next({ drop: 'before' })
+      }
+      return realFetch(url, init)
+    }
+    for (const method of Object.keys(real)) console[method] = (...args) => { lines.push(args.map(String).join(' ')) }
+    const response = await world.request(new Request(`${ORIGIN}/api/suppliers`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin', origin: ORIGIN, cookie: world.cookie, 'cf-ray': 'trace-ray-7788' },
+      body: JSON.stringify({ name: NAME, phone: '012345678' }),
+    }))
+    Object.assign(console, real)
+    assert.equal(response.status, 200, 'the request of the user does not fail')
+    assert.equal(lost, 1, 'one audit row lost its answer')
+    const traces = lines.filter((line) => line.includes('database_write_not_confirmed'))
+    assert.equal(traces.length, 1, 'the lost audit row is logged once')
+    assert.deepEqual(JSON.parse(traces[0]), { event: 'database_write_not_confirmed', request: 'trace-ray-7788', outcome: 'outcome_unknown', writes: ['insert audit_logs'] })
+  } finally {
+    Object.assign(console, real)
+    globalThis.fetch = realFetch
+    world.close()
+  }
+}
+
 /** The upload Durable Object is its own isolate, outside the request's scope, and writes the file row itself. */
 async function lostAnswerInUpload() {
   const world = await bootBackendWorld({ backend: 'turso', seed: false })
@@ -440,6 +474,9 @@ async function inventoryCheckCodes() {
 async function main() {
   await inventoryCheckCodes()
   console.log('PASS the inventory check answers codes its page knows')
+
+  await lostAuditRowLeavesATrace()
+  console.log('PASS a lost audit row is logged with the request id and no customer data; the request still succeeds')
 
   await lostAnswerInUpload()
   console.log('PASS a lost answer in the upload Durable Object is reported as unknown')
