@@ -32,7 +32,7 @@ export default function ReadBudgetBanner() {
   const sentence = readBudgetSentence(translated && translated !== key ? translated : READ_BUDGET_BANNER_MESSAGES[pause.code], pause.timeText)
   const tone = pause.code === 'read_budget_reserved' ? 'is-error' : 'is-warn'
   return (
-    <div role="status" className={`ui-notice is-bar ${tone}`}>
+    <div role="status" className={`ui-notice is-bar w-full ${tone}`}>
       <AlertTriangle aria-hidden="true" />
       <span className="ui-notice-text">{sentence}</span>
     </div>

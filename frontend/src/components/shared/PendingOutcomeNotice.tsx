@@ -14,7 +14,7 @@ type PendingOutcomeNoticeProps = {
   onDiscard?: () => void
   /** Locks both icons while a retry or a save is running. */
   busy?: boolean
-  /** One line. Defaults to "Previous save unconfirmed. Retry or discard." */
+  /** One line. Defaults to "Save unconfirmed. Retry or discard." */
   message?: string
   /** The long explanation, kept behind an info icon instead of three lines of prose. */
   detail?: string
@@ -35,7 +35,7 @@ export default function PendingOutcomeNotice({ onRetry, onDiscard, busy = false,
   }
   const retryLabel = tr('retry_original_request', 'Retry original request')
   const discardLabel = tr('discard_retry', 'Discard retry')
-  const shortMessage = message ?? tr('write_pending_short', 'Previous save unconfirmed. Retry or discard.')
+  const shortMessage = message ?? tr('write_pending_short', 'Save unconfirmed. Retry or discard.')
   const buttonClass = 'inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg hover:bg-current/10 disabled:cursor-not-allowed disabled:opacity-50'
   return (
     <div role="status" className={`ui-notice is-warn min-w-0 ${className}`.trim()}>

@@ -1253,7 +1253,7 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
       <span className="ui-notice-text">{presentation.title}</span>
       <InfoHint className="shrink-0" label={presentation.title} text={presentation.detail} />
       {canViewDetails ? (
-        <button type="button" onClick={onGoToServer} className="ui-notice-btn"><Eye aria-hidden="true" />{t('view')}</button>
+        <button onClick={onGoToServer} type="button" className="ui-notice-btn"><Eye aria-hidden="true" />{t('view')}</button>
       ) : null}
       <button type="button" onClick={onDismiss} aria-label={t('close') || 'Close'} className="ui-notice-close">
         <X aria-hidden="true" />
@@ -1402,14 +1402,14 @@ function OfflineModeBanner({ canWriteToServer, syncUrl, transientOutage }: Offli
   const ready = !!syncUrl && canWriteToServer
   const reconnecting = offline && !!transientOutage
   const label = ready
-    ? (t('server_back_online') || 'Server is back online. You can keep working.')
+    ? (t('server_back_online') || 'Back online')
     : reconnecting
-      ? (t('server_tunnel_reconnecting') || 'Server/tunnel reconnecting. Cached data stays visible and read-only checks will refresh automatically.')
-      : (t('offline_mode_active') || 'Saving needs a connection. Your cart and drafts stay on this screen; nothing is saved until the connection returns.')
+      ? (t('server_tunnel_reconnecting') || 'Reconnecting. Saved data still shows.')
+      : (t('offline_mode_active') || 'Saving needs a connection. Cart and drafts stay here.')
   const statusSuffix = reconnecting && transientOutage?.status ? ` Status ${transientOutage.status}` : ''
   // App updates have their own top bar (AppUpdateBanner) and sidebar action;
   // this banner is only the connection: no connection = saving is blocked.
-  const title = reconnecting ? (t('server_reconnecting') || 'Server reconnecting') : offline ? (t('offline_saving_blocked_title') || 'No connection — saving is blocked') : t('offline_mode') || 'Offline mode'
+  const title = reconnecting ? (t('server_reconnecting') || 'Reconnecting. Not saved.') : offline ? (t('offline_saving_blocked_title') || 'No connection. Not saved.') : t('offline_mode') || 'Offline mode'
   const message = `${label}${statusSuffix}`
   const noticeFingerprint = persistentNoticeFingerprint(
     offline ? 'offline-outage' : 'offline-recovered',

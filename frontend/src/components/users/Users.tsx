@@ -478,7 +478,7 @@ function PasswordHandover({ tr, name, password, onDone }: { tr: Translate; name:
     const copied = await copyPasswordToClipboard(password)
     setCopyNotice(copied
       ? tr('new_password_copied', 'New password copied to clipboard.')
-      : tr('new_password_copy_failed', 'Could not copy automatically. Select the new password field and copy it before leaving.'))
+      : tr('new_password_copy_failed', 'Not copied. Copy the new password first.'))
   }
   return (
     <div className="space-y-3">

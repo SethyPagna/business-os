@@ -21,7 +21,7 @@ export default function AppUpdateBanner({ update, onDismiss }: AppUpdateBannerPr
     if (restarting) return
     setRestarting(true)
     const result = await restartIntoLatestApp({
-      unsavedWorkMessage: translateOr(t, 'save_or_discard_before_update', 'Save or discard your unfinished work before updating the app.'),
+      unsavedWorkMessage: translateOr(t, 'save_or_discard_before_update', 'Save or discard work first'),
     })
     if (result === 'blocked') setRestarting(false)
   }
@@ -35,7 +35,7 @@ export default function AppUpdateBanner({ update, onDismiss }: AppUpdateBannerPr
       <div className="mx-auto flex w-full max-w-[1680px] items-center justify-between gap-2">
         <span className="flex min-w-0 items-center gap-2">
           <Info className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span className="ui-notice-text">{translateOr(t, 'app_update_ready', 'A new version is ready.')}</span>
+          <span className="ui-notice-text">{translateOr(t, 'app_update_ready', 'New version ready')}</span>
         </span>
         <div className="flex shrink-0 items-center gap-1.5">
           <button

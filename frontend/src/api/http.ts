@@ -493,7 +493,7 @@ function foreignBodyError(status: number): { key: string; message: string } {
 export const D1_DAILY_LIMIT_CODE = 'd1_daily_limit'
 export const D1_DAILY_LIMIT_EVENT = 'server:d1-limit'
 export const D1_DAILY_LIMIT_KEY = 'd1_daily_limit_banner'
-export const D1_DAILY_LIMIT_MESSAGE = "Daily database limit reached — the app is read-only until 07:00. Sales can't be saved."
+export const D1_DAILY_LIMIT_MESSAGE = 'Daily limit. Read-only until 07:00.'
 const D1_LIMIT_RECHECK_MS = 60_000
 let _d1LimitActive = false
 let _d1LimitRecheck: ReturnType<typeof setTimeout> | null = null

@@ -158,7 +158,7 @@ export default function WriteConflictModal({ conflict, onClose, onReload }: Writ
   const fieldRows = getConflictFieldRows(conflict, tr)
 
   return (
-    <Modal title={<span className="inline-flex min-w-0 items-center gap-2"><ConflictIcon aria-hidden="true" className={`h-4 w-4 shrink-0 ${CONFLICT_ICON_CLASS}`} /><span className="min-w-0">{tr('write_conflict_title', '{entity} changed on another device').replace('{entity}', entityLabel)}</span></span>} onClose={onClose} size="lg" unsavedChanges="read-only">
+    <Modal title={<span className="inline-flex min-w-0 items-center gap-2"><ConflictIcon aria-hidden="true" className={`h-4 w-4 shrink-0 ${CONFLICT_ICON_CLASS}`} /><span className="min-w-0">{tr('write_conflict_title', '{entity} changed elsewhere').replace('{entity}', entityLabel)}</span></span>} onClose={onClose} size="lg" unsavedChanges="read-only">
       <div className="space-y-5 text-sm text-gray-700 dark:text-gray-300">
         <div className="ui-notice is-warn flex-col items-start py-2">
           <p className="font-semibold">

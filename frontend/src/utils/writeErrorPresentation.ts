@@ -16,7 +16,7 @@ export type WriteErrorPresentation = {
 
 type RejectionDetail = readonly [key: string, fallback: string]
 
-const GENERIC_REJECTION_DETAIL: RejectionDetail = ['write_rejected_details', 'The server did not accept this change. View details to check the reason.']
+const GENERIC_REJECTION_DETAIL: RejectionDetail = ['write_rejected_details', 'Open View for the reason.']
 
 // Keyed by the Worker's refusal code (cloudflare/src/routes/settings.ts).
 const REJECTION_DETAILS: ReadonlyMap<string, RejectionDetail> = new Map<string, RejectionDetail>([
@@ -64,10 +64,10 @@ export function presentWriteError(error: WriteErrorDetail, t: WriteErrorTranslat
   if (unknownOutcome) {
     const seconds = timeoutSeconds(error.timeoutMs)
     const fallback = seconds === null
-      ? 'The request did not finish. Its result may be unknown. Check the record before trying again.'
-      : `The request timed out after ${seconds}s. It may have been processed. Check the record before trying again.`
+      ? 'Check the record before retrying.'
+      : `Timed out (${seconds}s). Check the record.`
     return {
-      title: copy(t, 'write_outcome_unknown_title', 'Write result is unknown'),
+      title: copy(t, 'write_outcome_unknown_title', 'Result unknown'),
       detail: copy(t, seconds === null ? 'write_outcome_unknown' : 'write_outcome_unknown_timeout', fallback).replace('{seconds}', String(seconds ?? '')),
       unknownOutcome: true,
     }
@@ -78,23 +78,23 @@ export function presentWriteError(error: WriteErrorDetail, t: WriteErrorTranslat
   // come from an app build that predates the requirement, so both mean "reload the app".
   if (code === 'client_request_id_required' || code === 'expected_updated_at_required') {
     return {
-      title: copy(t, 'write_failed_title', 'Write failed'),
-      detail: copy(t, 'write_failed_app_out_of_date', 'This app is out of date. Restart or reload it, then try again.'),
+      title: copy(t, 'write_failed_title', 'Not saved'),
+      detail: copy(t, 'write_failed_app_out_of_date', 'Old app. Not saved. Tap Restart now.'),
       unknownOutcome: false,
     }
   }
 
   if (String(error.reason || '').startsWith('server_')) {
     return {
-      title: copy(t, 'write_blocked_title', 'Write blocked'),
-      detail: copy(t, 'write_server_unavailable', 'The server is unavailable. No new request was sent. Try again when it reconnects.'),
+      title: copy(t, 'write_blocked_title', 'Not sent'),
+      detail: copy(t, 'write_server_unavailable', 'Server unreachable. Retry when back.'),
       unknownOutcome: false,
     }
   }
 
   const [detailKey, detailFallback] = REJECTION_DETAILS.get(code) ?? GENERIC_REJECTION_DETAIL
   return {
-    title: copy(t, 'write_rejected_title', 'Write rejected'),
+    title: copy(t, 'write_rejected_title', 'Change refused'),
     detail: copy(t, detailKey, detailFallback),
     unknownOutcome: false,
   }

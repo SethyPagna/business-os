@@ -315,7 +315,7 @@ export default function ProductsImageOnlyView() {
       setAnsweredSearch(debouncedSearch)
     } catch (error) {
       if (requestIdRef.current !== requestId) return
-      setLoadError(getErrorMessage(error, t('load_failed') || 'Failed to load products'))
+      setLoadError(getErrorMessage(error, t('load_failed') || 'Products not loaded'))
     } finally {
       if (requestIdRef.current === requestId) setLoading(false)
     }

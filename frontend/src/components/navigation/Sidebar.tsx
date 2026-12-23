@@ -317,7 +317,7 @@ export default function Sidebar({ notificationSlot = null, desktopNotificationSl
   const [accountOpen, setAccountOpen] = useState(false)
   const runAppUpdate = () => {
     void restartIntoLatestApp({
-      unsavedWorkMessage: t('save_or_discard_before_update') || 'Save or discard your unfinished work before updating the app.',
+      unsavedWorkMessage: t('save_or_discard_before_update') || 'Save or discard work first',
     })
   }
   const installRoute = useSyncExternalStore(subscribeInstallOffer, installMenuRoute, noInstallRouteOutsideBrowser)

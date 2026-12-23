@@ -597,7 +597,7 @@ export default function Login() {
         if (callbackResult.deviceApprovalRequired) {
           startDeviceWait(callbackResult.deviceTicket)
           setError(callbackResult.deviceStatus === 'rejected'
-            ? tr('device_rejected', callbackResult.error || 'This device was denied access by an administrator.')
+            ? tr('device_rejected', callbackResult.error || 'Device blocked by admin')
             : '')
           return
         }
@@ -657,7 +657,7 @@ export default function Login() {
         if (result?.deviceApprovalRequired) {
           startDeviceWait(result.deviceTicket)
           setError(result.deviceStatus === 'rejected'
-            ? tr('device_rejected', result.error || 'This device was denied access by an administrator.')
+            ? tr('device_rejected', result.error || 'Device blocked by admin')
             : '')
           return
         }
@@ -723,11 +723,11 @@ export default function Login() {
       try {
         const answer = await authApi.getDeviceApprovalStatus(deviceTicket)
         if (answer?.status === 'approved') onDeviceApproved()
-        else if (answer?.status === 'rejected') setError(tr('device_rejected', 'This device was denied access by an administrator.'))
+        else if (answer?.status === 'rejected') setError(tr('device_rejected', 'Device blocked by admin'))
         else if (answer?.status === 'pending') setError(tr('device_still_waiting', 'Still waiting for an administrator to approve this device.'))
         else { setDeviceTicket(''); setDeviceWaitStopped(true) }
       } catch (checkError) {
-        setError(getErrorMessage(checkError, tr('login_failed_try_again', 'Login failed. Please try again.')))
+        setError(getErrorMessage(checkError, tr('login_failed_try_again', 'Login failed. Try again.')))
       } finally {
         setLoading(false)
       }
@@ -746,7 +746,7 @@ export default function Login() {
       fetchStatus: async () => (await authApi.getDeviceApprovalStatus?.(deviceTicket))?.status,
       onApproved: onDeviceApproved,
       onStopped: (reason) => {
-        if (reason === 'rejected') setError(tr('device_rejected', 'This device was denied access by an administrator.'))
+        if (reason === 'rejected') setError(tr('device_rejected', 'Device blocked by admin'))
         else { setDeviceTicket(''); setDeviceWaitStopped(true) }
       },
     })
@@ -760,7 +760,7 @@ export default function Login() {
     if (loginSubmitInFlightRef.current) return
     const resolvedOrganization = String(organizationId || organizationSearch || '').trim()
     if (!resolvedOrganization) {
-      setError(tr('enter_organization_first', 'Please choose your organization first.'))
+      setError(tr('enter_organization_first', 'Choose your organization'))
       return
     }
     setError('')
@@ -775,7 +775,7 @@ export default function Login() {
       if (result?.deviceApprovalRequired) {
         startDeviceWait(result.deviceTicket)
         setError(result.deviceStatus === 'rejected'
-          ? tr('device_rejected', result.error || 'This device was denied access by an administrator.')
+          ? tr('device_rejected', result.error || 'Device blocked by admin')
           : '')
         return
       }
@@ -788,12 +788,12 @@ export default function Login() {
       }
       // The server's code, translated (I18N-4); its English only when there is none.
       if (!result?.success) {
-        setError(localizeAuthError(result, tr, tr('login_failed_try_again', 'Login failed. Please try again.')))
+        setError(localizeAuthError(result, tr, tr('login_failed_try_again', 'Login failed. Try again.')))
         return
       }
       void requestPasswordSaveAfterSignIn(result, password)
     } catch (loginError) {
-      setError(localizeAuthError(loginError, tr, tr('login_failed_try_again', 'Login failed. Please try again.')))
+      setError(localizeAuthError(loginError, tr, tr('login_failed_try_again', 'Login failed. Try again.')))
     } finally {
       loginSubmitInFlightRef.current = false
       setLoading(false)
@@ -832,7 +832,7 @@ export default function Login() {
         // pending-approval screen as the password step's answer.
         startDeviceWait(verifyResult.deviceTicket)
         setError(verifyResult.deviceStatus === 'rejected'
-          ? tr('device_rejected', verifyResult.error || 'This device was denied access by an administrator.')
+          ? tr('device_rejected', verifyResult.error || 'Device blocked by admin')
           : '')
       } else if (verifyResult?.success && verifyResult?.user) {
         await persistAuthenticatedUser(verifyResult.user, sessionDuration, verifyResult.sessionExpiresAt || '')
@@ -856,7 +856,7 @@ export default function Login() {
   const handleResetWithEmail = async () => {
     if (passwordResetActionRef.current) return
     const resolvedOrganization = String(organizationId || organizationSearch || '').trim()
-    if (!resolvedOrganization) return setError(tr('enter_organization_first', 'Please choose your organization first.'))
+    if (!resolvedOrganization) return setError(tr('enter_organization_first', 'Choose your organization'))
     if (!resetIdentifier.trim()) return setError(tr('enter_username_email_first', 'Enter your username, name, email, or phone first.'))
 
     setError('')
@@ -917,7 +917,7 @@ export default function Login() {
     if (oauthStartInFlightRef.current) return
     const resolvedOrganization = String(organizationId || organizationSearch || '').trim()
     if (!resolvedOrganization) {
-      setError(tr('enter_organization_first', 'Please choose your organization first.'))
+      setError(tr('enter_organization_first', 'Choose your organization'))
       return
     }
     setError('')
@@ -1528,11 +1528,11 @@ export default function Login() {
             {error ? <div role="alert" className="ui-error">{error}</div> : null}
             {deviceApproved ? (
               <div role="status" className="ui-notice is-ok">
-                {tr('device_approved_sign_in_again', 'This device was approved. Sign in again to continue.')}
+                {tr('device_approved_sign_in_again', 'Device approved. Sign in again.')}
               </div>
             ) : deviceWaitStopped ? (
               <div role="status" className="ui-notice is-warn">
-                {tr('device_wait_stopped', 'We stopped checking automatically. Tap Check again, or ask an administrator to approve this device.')}
+                {tr('device_wait_stopped', 'Checking stopped. Tap Check again.')}
               </div>
             ) : deviceTicket ? (
               <p className="text-center text-xs text-gray-500 dark:text-gray-400">

@@ -20,7 +20,7 @@ export default function D1LimitBanner() {
   if (!active) return null
   const translated = t(D1_DAILY_LIMIT_KEY)
   return (
-    <div role="alert" className="ui-notice is-error is-bar">
+    <div role="alert" className="ui-notice is-error is-bar w-full">
       <AlertTriangle aria-hidden="true" />
       <span className="ui-notice-text">{translated && translated !== D1_DAILY_LIMIT_KEY ? translated : D1_DAILY_LIMIT_MESSAGE}</span>
     </div>

@@ -301,12 +301,12 @@ try {
 
   failRead = true
   const failed = await mount()
-  assert.ok(failed.text().includes('Could not load Inventory'))
+  assert.ok(failed.text().includes('Inventory not loaded'))
   assert.ok(!failed.text().includes('Test variant'), 'failed read never substitutes cached catalog rows')
   failRead = false
   const beforeRetry = productRequests.length
   await failed.click(failed.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === 'retry', 'load Retry'))
-  assert.ok(productRequests.length > beforeRetry && failed.text().includes('Test variant') && !failed.text().includes('Could not load Inventory'), 'the load error offers Retry, which re-reads and brings the rows back')
+  assert.ok(productRequests.length > beforeRetry && failed.text().includes('Test variant') && !failed.text().includes('Inventory not loaded'), 'the load error offers Retry, which re-reads and brings the rows back')
   await failed.unmount()
 
   const switching = await mount()
