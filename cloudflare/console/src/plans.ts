@@ -50,7 +50,34 @@ function withChoices(set: Choices): PlanDefinition {
       if (limit && order.includes(plan)) limit.values[plan] = value as number | null
     }
   }
-  return next as unknown as PlanDefinition
+  return withSummaries(next as unknown as PlanDefinition)
+}
+
+// The built features a plan adds: those whose lowest plan it is, as the picker shows them.
+const addedBy = (definition: PlanDefinition, plan: string) =>
+  definition.features.filter((f) => f.status !== 'planned' && definition.plans.find((p) => f.in.includes(p.key))?.key === plan)
+
+// The written summary of a plan stands while the plan adds what it added when it was written. Once a
+// choice moves a feature, the summary is listed from the features, so it promises nothing the plan lost.
+function withSummaries(definition: PlanDefinition): PlanDefinition {
+  const plans = definition.plans.map((plan, at) => {
+    const now = addedBy(definition, plan.key)
+    const written = addedBy(PLAN_DEFINITION, plan.key).map((f) => f.key)
+    if (now.map((f) => f.key).join() === written.join()) return plan
+    // The first plan's written text also covers what every plan has, so it is added to, not replaced.
+    const listed = at ? now : now.filter((f) => !written.includes(f.key))
+    const lower = definition.plans[at - 1]
+    const list = (lang: 'en' | 'km') => listed.map((f) => f.label[lang]).join(', ')
+    const summary = !at
+      ? listed.length
+        ? { en: `${plan.summary.en} Adds: ${list('en')}.`, km: `${plan.summary.km} បន្ថែម៖ ${list('km')}។` }
+        : plan.summary
+      : listed.length
+        ? { en: `Adds: ${list('en')}.`, km: `បន្ថែម៖ ${list('km')}។` }
+        : { en: `Everything in ${lower.name.en}.`, km: `មានអ្វីៗទាំងអស់ក្នុង ${lower.name.km}។` }
+    return { ...plan, summary }
+  })
+  return { ...definition, plans }
 }
 
 // Which choice to set aside for a broken rule: the one on the row it names, else the newest.
@@ -82,7 +109,7 @@ function view({ revision, definition, stale }: Draft) {
   return {
     revision,
     stale: Object.keys(stale),
-    plans: definition.plans.map((p) => ({ key: p.key, name: p.name })),
+    plans: definition.plans.map((p) => ({ key: p.key, name: p.name, summary: p.summary })),
     groups: definition.groups.map((g) => ({ key: g.key, label: g.label })),
     features: definition.features.map((f) => ({
       key: f.key, group: f.group, label: f.label, status: f.status, kind: f.kind,

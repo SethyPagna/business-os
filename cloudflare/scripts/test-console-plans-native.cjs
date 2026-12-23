@@ -202,6 +202,42 @@ async function stricterRuleBlocksNothingElse(options) {
 check('a choice a stricter rule refuses is marked and blocks no other save', stricterRuleBlocksNothingElse)
 mutant('a refused choice is not set aside', { file: PLANS, find: '    delete set[id]\n    definition', replace: '    break\n    definition' }, stricterRuleBlocksNothingElse)
 
+const summaryOf = (body, key) => body.plans.find((p) => p.key === key).summary
+
+async function summariesFollowThePicker(options) {
+  const { t, save, view } = await signedIn(options)
+  const seed = t.load('src/lib/planDefinition.generated.ts').PLAN_DEFINITION
+  const built = await view()
+  assert.deepEqual(built.plans.map((p) => p.summary), seed.plans.map((p) => p.summary), 'the written text while nothing moved')
+  const moved = await save(0, [from('telegram', 'max')])
+  assert.equal(moved.status, 200, moved.text)
+  for (const lang of ['en', 'km']) {
+    assert.doesNotMatch(summaryOf(moved.body, 'pro')[lang], /Telegram/, 'the lower plan no longer promises it')
+    assert.match(summaryOf(moved.body, 'max')[lang], /Telegram/)
+    assert.deepEqual(summaryOf(moved.body, 'basic'), summaryOf(built, 'basic'), 'an untouched plan keeps its text')
+  }
+  assert.match(summaryOf(moved.body, 'pro').en, /^Adds: .*Public website/)
+  assert.deepEqual(await view(), moved.body)
+  const back = await save(1, [from('telegram', 'pro')])
+  assert.deepEqual(back.body.plans, built.plans)
+}
+check('a plan summary never promises a feature the picker moved away', summariesFollowThePicker)
+
+// A later version with enough rows for 51 different changes.
+const MANY = Array.from({ length: 51 }, (_, i) => `{"key":"zz_${i}","group":"selling","in":["max","ultra"],"status":"built","kind":"switch","needs":[],"label":{"en":"N${i}","km":"ថ្មី${i}"},"note":null},`).join('')
+
+async function fiftyChangesAtMost(options) {
+  const { t, save } = await signedIn(options)
+  t.release({ file: SEED, find: '"features": [', replace: `"features": [${MANY}` })
+  const changes = Array.from({ length: 51 }, (_, i) => from(`zz_${i}`, 'pro'))
+  assert.equal((await save(0, changes)).status, 400, '51 different changes')
+  untouched(t)
+  const res = await save(0, changes.slice(1))
+  assert.equal(res.status, 200, res.text)
+}
+check('fifty changes are saved at once, fifty-one are not', fiftyChangesAtMost)
+mutant('there is no limit on the changes', { file: PLANS, find: ' || changes.length > MAX_CHANGES', replace: '' }, fiftyChangesAtMost)
+
 async function publishedNowhere(options) {
   const { b, save } = await signedIn(options)
   await save(0, [limit('staff', 'basic', 3)])
