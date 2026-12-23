@@ -150,13 +150,19 @@ async function processorTime(options) {
     await verifyTotpStep(await decryptSecret(stored.totp_secret, t.env.APP_ENCRYPTION_KEY), '000000', 1)
   })
   const hash = await measure(100, () => hashPassword(t.owner.password, t.env))
+  // One warm-up call plus 50 measured: the database time of all 51 is taken off their average.
+  t.log.ms = 0
   const whole = await measure(50, async () => { assert.equal((await t.signIn(t.browser())).status, 200) })
+  const database = t.log.ms / 51
+  const worker = whole - database
   const code = await measure(200, async () => verifyTotpStep(await decryptSecret(stored.totp_secret, t.env.APP_ENCRYPTION_KEY), '000000', 1))
   const derive = await measure(200, () => nodeCrypto.pbkdf2Sync(t.owner.password, 'salt-for-timing', 10000, 32, 'sha256'))
-  process.stdout.write(`cpu ms per call: PBKDF2 10000 alone ${derive.toFixed(2)}, password hash ${hash.toFixed(2)}, code check ${code.toFixed(2)}, password + code check ${check.toFixed(2)}, whole sign-in request with in-process database ${whole.toFixed(2)}\n`)
+  process.stdout.write(`cpu ms per call: PBKDF2 10000 alone ${derive.toFixed(2)}, password hash ${hash.toFixed(2)}, code check ${code.toFixed(2)}, password + code check ${check.toFixed(2)}, whole sign-in request with in-process database ${whole.toFixed(2)}, of which outside the database ${worker.toFixed(2)}\n`)
   assert.ok(check < 10, `password and code check took ${check} ms`)
+  assert.ok(worker < 10, `the sign-in request took ${worker} ms outside the database`)
 }
 check('the sign-in work fits the processor budget', processorTime)
+mutant('the rest of the sign-in request is slow', { file: 'console/src/signin.ts', find: '  const db = getDb(c.env)\n', replace: '  const db = getDb(c.env)\n  let spin = 0\n  for (let i = 0; i < 3e7; i += 1) spin += i\n  if (spin < 0) return refuse(c, 500, \'server_error\')\n' }, processorTime)
 mutant('the hashing rounds are raised', { file: 'src/lib/passwordHash.ts', find: 'PASSWORD_HASH_ITERATIONS = 10_000', replace: 'PASSWORD_HASH_ITERATIONS = 100_000' }, processorTime)
 
 run()

@@ -13,7 +13,16 @@ const ROOT = path.join(__dirname, '..', '..')
 const ORIGIN = 'https://flexos-console.example.test'
 
 function fakeD1(db, log) {
+  // log.ms: time spent inside the stand-in database, which a Worker's processor limit does not count.
   const run = (sql, values) => {
+    const at = performance.now()
+    try {
+      return execute(sql, values)
+    } finally {
+      log.ms = (log.ms || 0) + performance.now() - at
+    }
+  }
+  const execute = (sql, values) => {
     log.push(sql)
     if (log.failOn && log.failOn.test(sql)) throw new Error(`SQLITE_ERROR: secret internal detail near "${sql}"`)
     const statement = db.prepare(sql)
