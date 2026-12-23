@@ -1,0 +1,383 @@
+'use strict'
+// Change capture of the database move (src/lib/moveCapture.ts) on the migrated schema, node:sqlite behind a D1 double.
+// The oracle: after any write, every row that was added, changed or removed in any captured table has a (tbl, rowid)
+// entry in _move_log. Checks, and the wrong implementation each rejects (mutants of the module prove 2-6):
+//  1. planSchema does not see the move's own tables and triggers.
+//  2. Every captured table: insert, update, changed row number, delete.
+//  3. Every phase and apply_pass: refusal leaves nothing behind; the runner's writes are not logged.
+//  4. Upsert, ignored insert, OR REPLACE (the replaced row's number), cascades, set-null, restrict, the shop's own triggers.
+//  5. Install and remove cut off at every group, answer lost or never sent: no trigger without its tables.
+//  6. Removing leaves sqlite_master byte-equal.
+//  7. Source sweep: OR REPLACE only on the listed tables.
+// Run: node scripts/test-db-move-capture-pure.cjs
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const { d1Over } = require('./harness/db_backend_world.cjs')
+const { migrated, seed, permitted } = require('./harness/db_copy_world.cjs')
+const { loadMoveCapture: load } = require('./harness/move_capture_load.cjs')
+
+const ROOT = path.resolve(__dirname, '..')
+const REPLACE_EXPECTED = ['import_job_image_matches', 'import_job_image_renames', 'import_job_rows', 'import_job_source_rows', 'product_conflict_marks', 'settings', 'system_flags']
+
+const master = (db) => db.prepare('SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name').all().map((row) => ({ ...row }))
+const ordinaryTables = (db) => {
+  const rows = master(db).filter((row) => row.type === 'table')
+  const virtual = rows.filter((row) => /^\s*CREATE\s+VIRTUAL/i.test(row.sql)).map((row) => row.name)
+  return rows.map((row) => row.name).filter((name) => !/^(sqlite_|_move_)/.test(name) && !virtual.includes(name)
+    && !virtual.some((owner) => ['_data', '_idx', '_content', '_docsize', '_config'].some((suffix) => name === owner + suffix)))
+}
+const captured = (db) => ordinaryTables(db).filter((name) => name !== 'quota_usage')
+const log = (db) => db.prepare('SELECT tbl, rid FROM _move_log ORDER BY seq').all().map((row) => `${row.tbl}:${row.rid}`)
+const logAfter = (db, work) => {
+  const from = log(db).length
+  work()
+  return log(db).slice(from)
+}
+const snapshot = (db, tables) => {
+  const rows = new Map()
+  for (const table of tables) {
+    const columns = db.prepare(`PRAGMA table_info("${table}")`).all().map((c) => `quote("${c.name}")`).join(`||'|'||`)
+    for (const row of db.prepare(`SELECT rowid AS r, ${columns} AS v FROM "${table}"`).all()) rows.set(`${table}:${row.r}`, row.v)
+  }
+  return rows
+}
+
+/** Runs `work` and asserts the oracle; returns the keys that changed. */
+function noEscape(db, work, label) {
+  const tables = captured(db)
+  const before = snapshot(db, tables)
+  const added = new Set(logAfter(db, work))
+  const after = snapshot(db, tables)
+  const changed = [...new Set([...before.keys(), ...after.keys()])].filter((key) => before.get(key) !== after.get(key))
+  assert.deepEqual(changed.filter((key) => !added.has(key)), [], `${label}: rows changed without a log entry`)
+  return changed
+}
+
+const setRoute = (db, phase, hold = null, pass = 0) => db.prepare('UPDATE _move_route SET phase = ?, hold_until = ?, apply_pass = ? WHERE id = 1').run(phase, hold, pass)
+const now = (db) => db.prepare("SELECT unixepoch('now','subsec') AS t").get().t
+
+/** One row in a table, whatever its columns are: foreign keys and CHECK are off for this sweep, so only capture is tested. */
+function rowWriter(db, table) {
+  const columns = db.prepare(`PRAGMA table_xinfo("${table}")`).all().filter((c) => c.hidden === 0)
+  const value = (column, n) => (/INT/i.test(column.type) ? `${987000 + n}` : /REAL|FLOA|DOUB|NUM|DEC/i.test(column.type) ? `${n}.5` : /BLOB/i.test(column.type) ? `x'0${n}'` : `'{"zzmove":${n}}'`)
+  const rowidAlias = columns.filter((c) => c.pk).length === 1 && /^INTEGER$/i.test(columns.find((c) => c.pk).type) ? columns.find((c) => c.pk).name : null
+  const target = columns.find((c) => !c.pk) ?? columns[0]
+  return {
+    insert: () => db.exec(`INSERT INTO "${table}"(${columns.map((c) => `"${c.name}"`).join(',')}) VALUES(${columns.map((c) => value(c, 1)).join(',')})`),
+    update: () => db.exec(`UPDATE "${table}" SET "${target.name}" = ${value(target, 2)} WHERE ${rowidAlias ? `"${rowidAlias}"` : 'rowid'} IN (SELECT max(rowid) FROM "${table}")`),
+    renumber: () => db.exec(`UPDATE "${table}" SET ${rowidAlias ? `"${rowidAlias}"` : 'rowid'} = rowid + 1000 WHERE rowid IN (SELECT max(rowid) FROM "${table}")`),
+    remove: () => db.exec(`DELETE FROM "${table}" WHERE rowid IN (SELECT max(rowid) FROM "${table}")`),
+    lastRowid: () => db.prepare(`SELECT max(rowid) AS r FROM "${table}"`).get().r,
+  }
+}
+
+/** The migrated schema without the shop's triggers, so each write below touches one table only. */
+function bare() {
+  const db = migrated({ foreignKeys: false })
+  db.exec('PRAGMA ignore_check_constraints = ON')
+  for (const row of master(db).filter((one) => one.type === 'trigger')) db.exec(`DROP TRIGGER "${row.name}"`)
+  return db
+}
+
+async function installed(core, db, options = {}) {
+  const driver = core.createD1Driver(d1Over(db))
+  await core.installCapture(driver, { phase: 'live', gen: 1, ...options })
+  return driver
+}
+
+async function planIgnoresTheMove(core) {
+  const db = migrated()
+  const before = core.planSchema(master(db))
+  await installed(core, db)
+  assert.deepEqual(core.planSchema(master(db)), before, 'planSchema ignores _move_ objects')
+  console.log('PASS planSchema does not see the move')
+}
+
+async function everyTable(core) {
+  const db = bare()
+  const tables = captured(db)
+  assert.equal(tables.length, 174, 'tables captured (174 with d1_migrations, without quota_usage)')
+  const driver = await installed(core, db)
+  const triggers = master(db).filter((row) => row.type === 'trigger')
+  assert.equal(triggers.length, 174 * 3 + REPLACE_EXPECTED.length, 'three per table and one per replaced table')
+  assert.deepEqual(triggers.filter((row) => row.name.startsWith('_move_r_')).map((row) => row.tbl_name).sort(), REPLACE_EXPECTED)
+  assert.ok(triggers.every((row) => !row.sql.includes('\r')), 'trigger text is LF only')
+  assert.equal(await core.captureComplete(driver), true)
+  assert.equal(master(db).some((row) => row.tbl_name === 'quota_usage' && row.type === 'trigger'), false, 'quota_usage is not captured')
+  for (const table of tables) {
+    const one = rowWriter(db, table)
+    let entries = logAfter(db, one.insert)
+    const first = one.lastRowid()
+    assert.deepEqual(entries, [`${table}:${first}`], `${table}: insert`)
+    entries = logAfter(db, one.update)
+    assert.deepEqual(entries, [`${table}:${one.lastRowid()}`], `${table}: update`)
+    const old = one.lastRowid()
+    entries = logAfter(db, one.renumber)
+    assert.deepEqual(entries, [`${table}:${old}`, `${table}:${old + 1000}`], `${table}: changed row number logs both`)
+    entries = logAfter(db, one.remove)
+    assert.deepEqual(entries, [`${table}:${old + 1000}`], `${table}: delete`)
+  }
+  console.log(`PASS ${tables.length} tables: insert, update, changed row number, delete (${triggers.length} triggers)`)
+}
+
+async function everyPhase(core) {
+  const db = bare()
+  await installed(core, db)
+  const tables = captured(db)
+  const writers = tables.map((table) => [table, rowWriter(db, table)])
+  setRoute(db, 'live', null, 1)
+  for (const [, one] of writers) one.insert()
+  const PHASES = [
+    ['live', null, true], ['ready', null, true], ['holding', 'future', false], ['holding', 'past', true],
+    ['follower', null, false], ['left', null, false], ['returning', null, false],
+  ]
+  for (const [phase, hold, open] of PHASES) {
+    const until = hold === null ? null : now(db) + (hold === 'future' ? 3600 : -1)
+    setRoute(db, phase, until)
+    for (const [table, one] of writers) {
+      const probe = `${table} in ${phase}${hold ? ` (${hold})` : ''}`
+      const before = snapshot(db, [table])
+      if (!open) {
+        const at = log(db).length
+        for (const write of [one.update, one.renumber, one.remove]) assert.throws(write, /database_moved/, probe)
+        assert.deepEqual(snapshot(db, [table]), before, `${probe}: nothing changed`)
+        assert.equal(log(db).length, at, `${probe}: nothing logged`)
+      } else {
+        assert.equal(logAfter(db, one.update).length, 1, `${probe}: allowed and logged`)
+      }
+    }
+    for (const [table] of writers) {
+      const fresh = rowWriter(db, table)
+      if (!open) {
+        setRoute(db, phase, until, 1); fresh.remove(); setRoute(db, phase, until)
+        assert.throws(fresh.insert, /database_moved/, `${table}: insert in ${phase}`)
+        setRoute(db, phase, until, 1); fresh.insert(); setRoute(db, phase, until)
+      }
+    }
+    setRoute(db, phase, until, 1)
+    const at = log(db).length
+    for (const [, one] of writers) { one.update(); one.remove(); one.insert() }
+    assert.equal(log(db).length, at, `apply_pass in ${phase}: written, not logged`)
+  }
+  db.exec('PRAGMA ignore_check_constraints = OFF')
+  assert.throws(() => setRoute(db, 'holding', null), /constraint/i, 'holding needs an end')
+  assert.throws(() => setRoute(db, 'gone'), /constraint/i, 'unknown phase')
+  console.log(`PASS ${PHASES.length} phase cases on ${tables.length} tables; apply_pass writes are not logged`)
+}
+
+async function writeShapes(core) {
+  const db = seed(migrated())
+  await installed(core, db)
+  const q = (sql) => db.exec(sql)
+  const one = (sql) => db.prepare(sql).get()
+
+  noEscape(db, () => q("INSERT INTO settings(key, value) VALUES ('shape', '1')"), 'insert')
+  noEscape(db, () => q("INSERT INTO settings(key, value) VALUES ('shape', '2') ON CONFLICT(key) DO UPDATE SET value = excluded.value"), 'upsert')
+  assert.deepEqual(noEscape(db, () => q("INSERT OR IGNORE INTO categories(name) VALUES ('kept')"), 'ignored insert'), [])
+  assert.deepEqual(logAfter(db, () => q("INSERT OR IGNORE INTO categories(name) VALUES ('kept')")), [], 'an ignored insert logs nothing')
+
+  const REPLACES = {
+    settings: ["(key, value) VALUES ('r', '1')", "(key, value) VALUES ('r', '2')"],
+    system_flags: ["(key, value) VALUES ('r', '1')", "(key, value) VALUES ('r', '2')"],
+    product_conflict_marks: ["(product_id, mark, confirmed_barcode) VALUES (1, 'no_barcode', 'a')", "(product_id, mark, confirmed_barcode) VALUES (1, 'no_barcode', 'b')"],
+    import_job_image_matches: ["(job_id, row_number, image_path) VALUES ('j', 1, 'a')", "(job_id, row_number, image_path) VALUES ('j', 1, 'b')"],
+    import_job_image_renames: ["(job_id, file_id, new_name) VALUES ('j', 'f', 'a')", "(job_id, file_id, new_name) VALUES ('j', 'f', 'b')"],
+    import_job_rows: ["(job_id, phase, row_number, action, result_json) VALUES ('j', 'apply', 1, 'create', '{}')", "(job_id, phase, row_number, action, result_json) VALUES ('j', 'apply', 1, 'skip', '{}')"],
+    import_job_source_rows: ["(job_id, sequence, row_number, data_json) VALUES ('j', 0, 1, '{}')", "(job_id, sequence, row_number, data_json) VALUES ('j', 0, 2, '{}')"],
+  }
+  assert.deepEqual(Object.keys(REPLACES).sort(), REPLACE_EXPECTED)
+  db.exec('PRAGMA foreign_keys = OFF')
+  for (const [table, [first, second]] of Object.entries(REPLACES)) {
+    noEscape(db, () => q(`INSERT OR REPLACE INTO ${table}${first}`), `${table}: replace, new`)
+    // A row after it, so the replacement gets another row number than the row it deletes.
+    const old = one(`SELECT max(rowid) AS r FROM ${table}`).r
+    const other = table === 'product_conflict_marks' ? first.replace('VALUES (1,', 'VALUES (2,') : first.replace(/VALUES \('(r|j)'/, "VALUES ('other'")
+    q(`INSERT INTO ${table}${other}`)
+    const changed = noEscape(db, () => q(`INSERT OR REPLACE INTO ${table}${second}`), `${table}: replace, existing`)
+    assert.ok(changed.includes(`${table}:${old}`) && changed.length === 2, `${table}: the replaced row left and another arrived (${changed})`)
+  }
+  db.exec('PRAGMA foreign_keys = ON')
+
+  // Cascade, set null and restrict, as the schema declares them.
+  q("INSERT INTO users(id, username, name, password, permissions, is_active) VALUES (902, 'cascade', 'Cascade', 'x', '{}', 1)")
+  q("INSERT INTO user_notes(user_id, content) VALUES (902, 'a'), (902, 'b')")
+  const cascaded = noEscape(db, () => q('DELETE FROM users WHERE id = 902'), 'cascade')
+  assert.ok(cascaded.filter((key) => key.startsWith('user_notes:')).length === 2, `cascade removed the notes (${cascaded})`)
+
+  q("INSERT INTO action_history(id, scope, label) VALUES (501, 'global', 'x')")
+  q("INSERT INTO product_conflict_merge_runs(id, actor_id, request_id, request_digest, manifest_version, manifest_digest, request_json) VALUES ('run', 901, 'r', 'd', 1, 'm', '{}')")
+  q("INSERT INTO product_conflict_merge_run_cases(run_id, ordinal, case_key, keeper_product_id, merged_product_id, expected_state_digest, operation_id, action_history_id) VALUES ('run', 0, 'k', 2, 3, 'd', 'op', 501)")
+  const nulled = noEscape(db, () => q('DELETE FROM action_history WHERE id = 501'), 'set null')
+  assert.ok(nulled.some((key) => key.startsWith('product_conflict_merge_run_cases:')), `set null changed the child (${nulled})`)
+  noEscape(db, () => q("DELETE FROM product_conflict_merge_runs WHERE id = 'run'"), 'cascade from a text key')
+
+  q('PRAGMA foreign_keys = OFF')
+  q("INSERT INTO shift_sessions(id, shift_code, user_id, business_date, opened_at) VALUES (601, 'S-601', 901, '2026-12-24', '2026-12-24T01:00:00Z')")
+  q("INSERT INTO shift_session_amendments(shift_session_id, actor_user_id, reason, before_json, after_json) VALUES (601, 901, 'x', '{}', '{}')")
+  q('PRAGMA foreign_keys = ON')
+  const at = log(db).length
+  assert.throws(() => q('DELETE FROM shift_sessions WHERE id = 601'), /FOREIGN KEY|constraint|cannot/i, 'restrict refuses')
+  assert.equal(log(db).length, at, 'a refused delete logs nothing')
+
+  // The shop's own triggers: search text, catalog cards, cost and history rows written by one statement.
+  const stocked = (sql, label) => noEscape(db, () => permitted(db, () => q(sql)), label)
+  const nested = stocked("INSERT INTO products(id, name, name_key, name_normalized, barcode, sku, is_active) VALUES (700, 'Nested Cream', 'nested cream', 'nested cream', '885700', 'N-700', 1)", 'nested insert')
+  assert.ok(new Set(nested.map((key) => key.split(':')[0])).size > 2, `the insert touched tables behind the shop's triggers (${nested})`)
+  stocked("UPDATE products SET name = 'Nested Serum', name_key = 'nested serum', name_normalized = 'nested serum' WHERE id = 700", 'nested update')
+  stocked("INSERT INTO product_batches(id, variant_product_id, batch_key) VALUES (800, 700, 'L1')", 'lot insert')
+  stocked("INSERT INTO branches(id, name) VALUES (77, 'Capture branch')", 'branch insert')
+  stocked('INSERT INTO branch_batch_stock(batch_id, branch_id, quantity) VALUES (800, 77, 3)', 'lot stock')
+  stocked('DELETE FROM products WHERE id = 40', 'nested delete')
+  noEscape(db, () => q("UPDATE customers SET phone = '099 000 111', phone_normalized = '099000111' WHERE id = 3"), 'customer phone')
+  console.log('PASS upsert, ignored insert, OR REPLACE, cascade, set null, restrict, shop triggers: no write escapes')
+}
+
+/** Fails the n-th atomic call, before it reaches the database or after it committed (a lost answer). */
+function cutting(driver, at, lost) {
+  let calls = 0
+  return {
+    ...driver,
+    atomic: async (stmts, options) => {
+      calls += 1
+      if (calls !== at) return driver.atomic(stmts, options)
+      if (lost) await driver.atomic(stmts, options)
+      throw new Error('cut off')
+    },
+  }
+}
+
+function noTriggerWithoutTables(db, label) {
+  const rows = master(db)
+  const moveTriggers = rows.filter((row) => row.type === 'trigger' && row.name.startsWith('_move_'))
+  if (moveTriggers.length) {
+    assert.ok(rows.some((row) => row.name === '_move_route') && rows.some((row) => row.name === '_move_log'), `${label}: triggers without their tables`)
+    assert.equal(db.prepare('SELECT count(*) AS n FROM _move_route WHERE id = 1').get().n, 1, `${label}: route row`)
+  }
+  db.exec("INSERT INTO settings(key, value) VALUES ('probe', '1'); DELETE FROM settings WHERE key = 'probe'")
+  return moveTriggers.length
+}
+
+async function cutOff(core) {
+  const db = migrated()
+  const before = master(db)
+  const sequences = () => db.prepare('SELECT name, seq FROM sqlite_sequence ORDER BY name').all().map((row) => ({ ...row }))
+  const countersBefore = sequences()
+  const driver = core.createD1Driver(d1Over(db))
+  const options = { phase: 'live', gen: 1, tablesPerGroup: 20 }
+  let installCuts = 0
+  let removeCuts = 0
+  for (const lost of [false, true]) {
+    for (let at = 1; ; at += 1) {
+      let cut = false
+      try { await core.installCapture(cutting(driver, at, lost), options) } catch (error) { assert.match(String(error.raw ?? error.message), /cut off/); cut = true }
+      const count = noTriggerWithoutTables(db, `install cut ${at} lost=${lost}`)
+      if (!cut) break
+      installCuts += 1
+      assert.equal(await core.captureComplete(driver), count === 174 * 3 + 7, 'complete only when whole')
+      await core.installCapture(driver, options)
+      assert.equal(await core.captureComplete(driver), true, `install resumes after cut ${at}`)
+      await core.removeCapture(driver, options)
+      assert.deepEqual(master(db), before, 'schema byte-equal after removing')
+    }
+    for (let at = 1; ; at += 1) {
+      await core.installCapture(driver, options)
+      let cut = false
+      try { await core.removeCapture(cutting(driver, at, lost), options) } catch (error) { assert.match(String(error.raw ?? error.message), /cut off/); cut = true }
+      noTriggerWithoutTables(db, `remove cut ${at} lost=${lost}`)
+      await core.removeCapture(driver, options)
+      assert.deepEqual(master(db), before, `remove resumes after cut ${at}`)
+      assert.deepEqual(sequences(), countersBefore, 'no counter of the move stays')
+      if (!cut) break
+      removeCuts += 1
+    }
+  }
+  const groups = Math.ceil(174 / options.tablesPerGroup)
+  assert.equal(installCuts, 2 * (groups + 2), 'install: the tables transaction, the column read and every group was cut, both ways')
+  assert.equal(removeCuts, 2 * Math.ceil((174 * 3 + 7) / (options.tablesPerGroup * 3)), 'remove: every transaction was cut, both ways')
+  assert.equal(await core.captureComplete(driver), false, 'not complete after removal')
+  console.log(`PASS cut off at every group: install ${installCuts} cuts, remove ${removeCuts} cuts; schema byte-equal`)
+}
+
+async function repair(core) {
+  const db = migrated()
+  const driver = await installed(core, db)
+  setRoute(db, 'holding', now(db) + 3600)
+  await core.installCapture(driver, { phase: 'live', gen: 9 })
+  assert.deepEqual({ ...db.prepare('SELECT phase, gen FROM _move_route').get() }, { phase: 'holding', gen: 1 }, 'a second install keeps the route row')
+  db.exec('DROP TRIGGER _move_u_sales')
+  assert.equal(await core.captureComplete(driver), false, 'a missing trigger is seen')
+  db.exec('CREATE TRIGGER _move_u_sales AFTER UPDATE ON sales BEGIN SELECT 1; END')
+  assert.equal(await core.captureComplete(driver), false, 'a trigger with other text is seen')
+  await core.installCapture(driver, { phase: 'live', gen: 1 })
+  assert.equal(await core.captureComplete(driver), true, 'and replaced')
+  db.exec('CREATE TABLE added_later(id INTEGER PRIMARY KEY)')
+  assert.equal(await core.captureComplete(driver), false, 'a new table is not captured yet')
+  db.exec('DROP TABLE added_later; DELETE FROM _move_route')
+  assert.equal(await core.captureComplete(driver), false, 'no route row')
+  const entries = logAfter(db, () => db.exec("INSERT INTO settings(key, value) VALUES ('rowless', '1')"))
+  assert.equal(entries.length, 1, 'without a route row a write is still logged')
+  console.log('PASS a second install repairs and keeps the route; captureComplete sees gaps')
+}
+
+const REPLACE_USE = /\b(?:(?:INSERT|UPDATE)\s+OR\s+REPLACE(?:\s+INTO)?|REPLACE\s+INTO)\s+(\$\{|["`[]?\w+)/gi
+const stripComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:'"\\])\/\/[^\n]*/g, '$1')
+function replaceUses(files) {
+  const uses = []
+  for (const [name, text] of files) {
+    for (const match of stripComments(text).matchAll(REPLACE_USE)) {
+      const table = match[1].replace(/^["`[]/, '')
+      if (!/^INTO$/i.test(table)) uses.push({ name, table })
+    }
+  }
+  return uses
+}
+
+function sweep(core) {
+  const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? walk(path.join(dir, entry.name)) : entry.name.endsWith('.ts') ? [path.join(dir, entry.name)] : []))
+  const files = walk(path.join(ROOT, 'src')).map((file) => [path.relative(ROOT, file), fs.readFileSync(file, 'utf8')])
+  const listed = new Set(core.REPLACE_TABLES)
+  assert.deepEqual([...listed].sort(), REPLACE_EXPECTED)
+  const uses = replaceUses(files)
+  assert.ok(uses.some((use) => use.table === 'settings') && uses.length >= 8, 'the sweep reads the sources')
+  assert.deepEqual(uses.filter((use) => !listed.has(use.table)), [], 'OR REPLACE on a table without a before-insert trigger: add it to REPLACE_TABLES in src/lib/moveCapture.ts')
+  const planted = [['planted.ts', 'db.prepare(`INSERT OR REPLACE INTO sales(id) VALUES(1)`); db.prepare("UPDATE OR REPLACE roles SET a=1"); q(`replace into ${table} values(1)`)']]
+  assert.deepEqual(replaceUses(planted).map((use) => use.table), ['sales', 'roles', '${'], 'positive control')
+  const schema = master(migrated()).filter((row) => row.sql && /\bOR\s+REPLACE\b|\bREPLACE\s+INTO\b|ON\s+CONFLICT\s+REPLACE/i.test(row.sql))
+  assert.deepEqual(schema.map((row) => row.name), [], 'no table or trigger of the schema replaces rows')
+  console.log(`PASS OR REPLACE only on listed tables (${uses.length} statements)`)
+}
+
+/** Each broken module must fail the check named for it. */
+async function mutants() {
+  const cases = [
+    ['no before-insert trigger', [['for (const key of replaceKeys)', 'for (const key of [] as string[][])']], writeShapes],
+    ['old row number not logged', [['logRow(table, `NEW.${rid}`, `NEW.${rid}<>OLD.${rid}`)', "''"]], everyTable],
+    ['no refusal', [["RAISE(ABORT,'database_moved')", '1']], everyPhase],
+    ['runner writes logged', [['WHERE id=1),0)=0`', 'WHERE id=1),0)>=0`']], everyPhase],
+    ['tables dropped first', [['const groups = chunk(names, tablesPerGroup * 3)', "await driver.atomic(dropTables.map((sql) => stmt(sql)))\n  const groups = chunk(names, tablesPerGroup * 3)"]], cutOff],
+  ]
+  const quiet = console.log
+  for (const [name, mutations, check] of cases) {
+    const broken = load(mutations)
+    let failed = null
+    console.log = () => {}
+    try { await check(broken) } catch (error) { failed = error } finally { console.log = quiet }
+    assert.ok(failed, `mutant "${name}" passed ${check.name}`)
+    console.log(`PASS control: mutant "${name}" fails ${check.name}: ${String(failed.message).split('\n')[0].slice(0, 90)}`)
+  }
+}
+
+async function main() {
+  const core = load()
+  await planIgnoresTheMove(core)
+  await everyTable(core)
+  await everyPhase(core)
+  await writeShapes(core)
+  await cutOff(core)
+  await repair(core)
+  sweep(core)
+  await mutants()
+}
+
+main().catch((error) => { console.error(error); process.exitCode = 1 })

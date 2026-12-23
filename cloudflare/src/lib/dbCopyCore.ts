@@ -88,7 +88,7 @@ export interface SchemaPlan {
 }
 
 const SHADOWS = ['_data', '_idx', '_content', '_docsize', '_config']
-const INTERNAL = /^(?:sqlite_|_cf_|_copy_|_litestream|libsql_)/i
+const INTERNAL = /^(?:sqlite_|_cf_|_copy_|_move_|_litestream|libsql_)/i
 const IDENT = /^[A-Za-z_][A-Za-z0-9_$]{0,127}$/
 
 export function quoteIdent(name: string): string {
