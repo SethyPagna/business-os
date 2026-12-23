@@ -1,0 +1,98 @@
+# Contract tests of the Turso driver against the empty Turso TEST database, the only
+# place the secrets exist. Starts by hand, or on a push to the lane. Never for a pull
+# request. The tests make their own _parity_ tables, drop them, and print no address
+# and no key (cloudflare/scripts/test-libsql-parity-workflow-pure.cjs pins this file).
+name: libSQL parity
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'lane/turso-b4-**'
+
+permissions:
+  contents: read
+
+# One run at a time: every run drops the _parity_ tables it finds.
+concurrency:
+  group: libsql-parity-test-database
+  cancel-in-progress: false
+
+jobs:
+  parity:
+    name: Turso test database
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check that both secrets are set
+        env:
+          TURSO_TEST_DB_URL: ${{ secrets.TURSO_TEST_DB_URL }}
+          TURSO_TEST_AUTH_TOKEN: ${{ secrets.TURSO_TEST_AUTH_TOKEN }}
+        run: |
+          $missing = @()
+          if ([string]::IsNullOrWhiteSpace($env:TURSO_TEST_DB_URL)) { $missing += 'TURSO_TEST_DB_URL' }
+          if ([string]::IsNullOrWhiteSpace($env:TURSO_TEST_AUTH_TOKEN)) { $missing += 'TURSO_TEST_AUTH_TOKEN' }
+          if ($missing.Count) {
+            Write-Output "::error::Missing secret: $($missing -join ', ')"
+            exit 1
+          }
+
+      - name: Check out the commit
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: cloudflare/package-lock.json
+
+      - name: Install packages (cloudflare)
+        id: install
+        working-directory: cloudflare
+        run: npm ci --no-audit --no-fund
+
+      - name: Driver contract (v3 and v2)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: cloudflare
+        env:
+          PARITY_TARGET: real
+          PARITY_RESULTS_DIR: ${{ runner.temp }}/parity
+          TURSO_TEST_DB_URL: ${{ secrets.TURSO_TEST_DB_URL }}
+          TURSO_TEST_AUTH_TOKEN: ${{ secrets.TURSO_TEST_AUTH_TOKEN }}
+        run: node scripts/test-sql-parity-contract.cjs
+
+      - name: D1 against Turso
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: cloudflare
+        env:
+          PARITY_TARGET: real
+          PARITY_D1: miniflare
+          PARITY_RESULTS_DIR: ${{ runner.temp }}/parity
+          TURSO_TEST_DB_URL: ${{ secrets.TURSO_TEST_DB_URL }}
+          TURSO_TEST_AUTH_TOKEN: ${{ secrets.TURSO_TEST_AUTH_TOKEN }}
+        run: node scripts/test-sql-parity-behaviour.cjs
+
+      - name: Turso limits and times
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: cloudflare
+        env:
+          PARITY_TARGET: real
+          PARITY_RESULTS_DIR: ${{ runner.temp }}/parity
+          TURSO_TEST_DB_URL: ${{ secrets.TURSO_TEST_DB_URL }}
+          TURSO_TEST_AUTH_TOKEN: ${{ secrets.TURSO_TEST_AUTH_TOKEN }}
+        run: node scripts/test-sql-parity-limits.cjs
+
+      - name: Keep the results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: libsql-parity-results
+          path: ${{ runner.temp }}/parity
+          retention-days: 14
+          if-no-files-found: ignore
