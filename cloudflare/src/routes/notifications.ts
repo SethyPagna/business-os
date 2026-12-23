@@ -110,6 +110,7 @@ type NotificationItem = {
   label: string
   // The panel renders `label` from the language packs when `labelKey` names a pack entry, else the English `label`.
   labelKey?: string
+  labelParams?: Record<string, unknown>
   meta: string
   // The panel renders `meta` from the language packs when `metaKey` names an
   // entry in NotificationCenter.tsx's ITEM_META_COPY, and falls back to the
@@ -395,6 +396,8 @@ async function buildInventorySection(env: Env, config: LowStockConfig, itemLimit
       outCount ? `${outCount} out of stock` : null,
       lowCount ? `${lowCount} low stock` : null,
     ]),
+    summaryKey: 'notification_inventory_summary',
+    summaryParams: { outCount, lowCount },
     items,
     ...(items.length < count ? { itemsTotal: count, truncated: true } : {}),
     enabledKey: 'notifications_inventory_enabled',
@@ -465,6 +468,8 @@ async function buildExpirySection(env: Env, days: number): Promise<NotificationS
       expiredCount ? `${expiredCount} expired` : null,
       expiringCount ? `${expiringCount} expiring within ${days} days` : null,
     ]),
+    summaryKey: 'notification_expiry_summary',
+    summaryParams: { expiredCount, expiringCount, days },
     items,
     enabledKey: 'notifications_expiry_enabled',
   }
@@ -503,9 +508,11 @@ async function buildSupplierCreditSection(env: Env, days: number): Promise<Notif
     const daysLeft = Number(row.days_until_due || 0)
     if (daysLeft < 0) overdueCount += 1
     const who = row.supplier_name || 'supplier'
+    const product = `${row.product_name}${row.lot_code ? ` (${row.lot_code})` : ''}`
     return {
       id: `supplier-credit-${row.id}`,
-      label: `${who} — ${row.product_name}${row.lot_code ? ` (${row.lot_code})` : ''}`,
+      label: `${who} — ${product}`,
+      ...(row.supplier_name ? {} : { labelKey: 'notification_label_supplier_lot', labelParams: { product } }),
       meta: daysLeft < 0
         ? `Overdue ${Math.abs(daysLeft)} day${Math.abs(daysLeft) === 1 ? '' : 's'} - ${formatDateDmy(row.credit_due_date)}`
         : `Due in ${daysLeft} day${daysLeft === 1 ? '' : 's'} - ${formatDateDmy(row.credit_due_date)}`,
@@ -527,6 +534,8 @@ async function buildSupplierCreditSection(env: Env, days: number): Promise<Notif
       overdueCount ? `${overdueCount} overdue` : null,
       dueSoonCount ? `${dueSoonCount} due within ${days} days` : null,
     ]),
+    summaryKey: 'notification_supplier_credit_summary',
+    summaryParams: { overdueCount, dueCount: dueSoonCount, days },
     items,
     enabledKey: 'notifications_supplier_credit_enabled',
   }
@@ -553,6 +562,7 @@ async function buildSalesSection(env: Env): Promise<NotificationSection | null> 
       id: `pay-${sale.id}`,
       tone: 'warning' as const,
       label: sale.receipt_number || `Sale #${sale.id}`,
+      ...(sale.receipt_number ? {} : { labelKey: 'notification_label_sale', labelParams: { id: sale.id } }),
       meta: `Awaiting payment${SUMMARY_SEPARATOR}$${Number(sale.total_usd || 0).toFixed(2)}`,
       metaKey: 'notification_sales_awaiting_payment',
       metaParams: { totalUsd: Number(sale.total_usd || 0).toFixed(2) },
@@ -563,6 +573,7 @@ async function buildSalesSection(env: Env): Promise<NotificationSection | null> 
       id: `delivery-${sale.id}`,
       tone: 'info' as const,
       label: sale.receipt_number || `Sale #${sale.id}`,
+      ...(sale.receipt_number ? {} : { labelKey: 'notification_label_sale', labelParams: { id: sale.id } }),
       meta: `Awaiting delivery${SUMMARY_SEPARATOR}$${Number(sale.total_usd || 0).toFixed(2)}`,
       metaKey: 'notification_sales_awaiting_delivery',
       metaParams: { totalUsd: Number(sale.total_usd || 0).toFixed(2) },
@@ -669,10 +680,13 @@ async function buildLoyaltySection(env: Env, threshold: number, statementsUsed: 
     pageId: 'loyalty_points',
     count: matches.length,
     summary: `${matches.length} customer${matches.length === 1 ? '' : 's'} reached ${threshold}+ points`,
+    summaryKey: 'notification_loyalty_summary',
+    summaryParams: { count: matches.length, threshold },
     items: preview.map((customer) => ({
       id: `loyalty-${customer.id}`,
       tone: 'success' as const,
       label: nameMap.get(customer.id) || `Customer #${customer.id}`,
+      ...(nameMap.get(customer.id) ? {} : { labelKey: 'notification_label_customer', labelParams: { id: customer.id } }),
       meta: `${customer.balance} points`,
       metaKey: 'notification_loyalty_points_balance',
       metaParams: { balance: customer.balance },
@@ -740,6 +754,8 @@ function importsSectionFor(rows: ImportWarningRow[], user: SessionUser): Notific
     pageId: 'dashboard',
     count: visible.length,
     summary: `${visible.length} recent import${visible.length === 1 ? '' : 's'} with warnings to review`,
+    summaryKey: 'notification_imports_summary',
+    summaryParams: { count: visible.length },
     items: visible.slice(0, 20).map((job) => {
       const type = String(job.type || 'products').trim().toLowerCase()
       const named = IMPORT_LABELS[type]
@@ -747,7 +763,7 @@ function importsSectionFor(rows: ImportWarningRow[], user: SessionUser): Notific
         id: `import-${job.id}`,
         tone: job.status === 'completed_with_errors' ? 'danger' as const : 'warning' as const,
         label: named || `${type.replaceAll('_', ' ')} import`,
-        ...(named ? { labelKey: `notification_import_${type}` } : {}),
+        labelKey: named ? `notification_import_${type}` : 'notification_import_other',
         meta: `${job.warning_count} warning${job.warning_count === 1 ? '' : 's'} to check`,
         metaKey: 'notification_import_warnings',
         metaParams: { count: job.warning_count },
@@ -774,10 +790,13 @@ async function buildPortalSection(env: Env): Promise<NotificationSection | null>
     pageId: 'catalog',
     count: rows.length,
     summary: `${rows.length} pending customer submission${rows.length === 1 ? '' : 's'}`,
+    summaryKey: 'notification_portal_summary',
+    summaryParams: { count: rows.length },
     items: rows.map((entry) => ({
       id: `portal-${entry.id}`,
       tone: 'info' as const,
       label: entry.customer_name || entry.membership_number || `Submission #${entry.id}`,
+      ...(entry.customer_name || entry.membership_number ? {} : { labelKey: 'notification_label_submission', labelParams: { id: entry.id } }),
       meta: entry.platform ? `Pending review${SUMMARY_SEPARATOR}${entry.platform}` : 'Pending review',
       metaKey: entry.platform ? 'notification_portal_pending_review_platform' : 'notification_portal_pending_review',
       metaParams: { platform: entry.platform || '' },
@@ -885,6 +904,7 @@ async function buildDeviceApprovalSection(env: Env): Promise<NotificationSection
       id: `device-country-${entry.id}`,
       tone: 'warning' as const,
       label: parsed.deviceName || `User #${entry.user_id ?? '?'} device`,
+      ...(parsed.deviceName ? {} : { labelKey: 'notification_label_device', labelParams: { id: entry.user_id ?? '?' } }),
       meta: `New country: ${parsed.newCountry || 'unknown'}, was ${parsed.previousCountry || 'unknown'}`,
       metaKey: 'notification_device_new_country',
       metaParams: { previousCountry: parsed.previousCountry || '', newCountry: parsed.newCountry || '' },

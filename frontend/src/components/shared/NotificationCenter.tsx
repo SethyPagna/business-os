@@ -35,6 +35,7 @@ import { IMPORT_JOBS_SHARED_LIMIT, onImportJobPush } from '../../utils/importJob
 import AppSelect from './AppSelect'
 import PaginationControls from './PaginationControls'
 import { getStatusBadgeLabel } from '../sales/StatusBadge.tsx'
+import { createNotificationCopy, notificationLabel, SECTION_LABEL_KEYS, type CopyParams } from './notificationCopy.ts'
 import { settingsSaveSucceeded } from '../../utils/settingsSave.ts'
 import { usePageVisible } from '../../utils/usePageVisible.ts'
 
@@ -42,21 +43,13 @@ type Tone = 'danger' | 'warning' | 'success' | 'info'
 type ToneFilter = Tone | 'all'
 type VisibilityMode = 'always' | 'desktop' | 'mobile'
 type LabelTuple = [key: string, fallbackEn: string, fallbackKm: string]
-type CopyParams = Record<string, unknown>
-type TranslateFn = (key: string) => string
-// Most renderers are pure text; the ones that name a domain value (a sale
-// status) take the translator so they read the language packs instead of
-// keeping a second copy of the words.
-type LocalizedCopy = {
-  en: (params: CopyParams, t?: TranslateFn) => string
-  km: (params: CopyParams, t?: TranslateFn) => string
-}
 
 type NotificationItem = {
   id: string
   label?: string
   // A language-pack key for the label; the English `label` is the fallback for a client or row that has none.
   labelKey?: string
+  labelParams?: CopyParams
   meta?: string
   metaKey?: string
   metaParams?: CopyParams
@@ -221,17 +214,6 @@ const TONE_ICON_COMPONENT: Record<Tone, LucideIcon> = {
   info: Info,
 }
 
-const SECTION_LABEL_KEYS: Record<string, LabelTuple> = {
-  inventory: ['notification_inventory', 'Inventory', 'ស្តុកទំនិញ'],
-  sales: ['sales', 'Sales', 'ការលក់'],
-  loyalty: ['loyalty_points', 'Loyalty', 'ពិន្ទុស្មោះត្រង់'],
-  portal: ['customer_portal', 'Website Editor', 'កម្មវិធីកែសម្រួលគេហទំព័រ'],
-  system: ['system', 'System', 'ប្រព័ន្ធ'],
-  imports: ['notification_imports', 'Imports', 'ការនាំចូល'],
-}
-
-SECTION_LABEL_KEYS.expiry = ['notification_expiry_title', 'Product expiry', 'ផុតកំណត់ផលិតផល']
-
 const TONE_LABEL_KEYS: Record<Tone, LabelTuple> = {
   danger: ['status_danger', 'Danger', 'បន្ទាន់'],
   warning: ['status_warning', 'Warning', 'ប្រុងប្រយ័ត្ន'],
@@ -239,138 +221,7 @@ const TONE_LABEL_KEYS: Record<Tone, LabelTuple> = {
   info: ['status_info', 'Info', 'ព័ត៌មាន'],
 }
 
-const salesSummaryCopy = ({ awaitingPaymentCount, awaitingDeliveryCount }: CopyParams, t?: TranslateFn): string => [
-  awaitingPaymentCount ? `${awaitingPaymentCount} ${getStatusBadgeLabel('awaiting_payment', t)}` : null,
-  awaitingDeliveryCount ? `${awaitingDeliveryCount} ${getStatusBadgeLabel('awaiting_delivery', t)}` : null,
-].filter(Boolean).join(' • ')
-
-const SECTION_SUMMARY_COPY: Record<string, LocalizedCopy> = {
-  notification_inventory_summary: {
-    en: ({ outCount, lowCount }) => [outCount ? `${outCount} out of stock` : null, lowCount ? `${lowCount} low stock` : null].filter(Boolean).join(' • '),
-    km: ({ outCount, lowCount }) => [outCount ? `${outCount} អស់ស្តុក` : null, lowCount ? `${lowCount} ស្តុកទាប` : null].filter(Boolean).join(' • '),
-  },
-  // Sep 22 2026: this summary carried its own second copy of the sale status
-  // names and had drifted to the retired "awaiting payment" /
-  // "កំពុងរង់ចាំបង់ប្រាក់" wording after the rest of the app moved to
-  // Not Paid / ប្រាក់ជំពាក់. Both renderers now read the same pack keys the
-  // status badges read, through the badge helper that drops the decorative
-  // prefix, so these two words have one source of truth.
-  notification_sales_summary: {
-    en: salesSummaryCopy,
-    km: salesSummaryCopy,
-  },
-  notification_loyalty_summary: {
-    en: ({ count, threshold }) => `${count} customer${count === 1 ? '' : 's'} reached ${threshold}+ points`,
-    km: ({ count, threshold }) => `${count} អតិថិជនឈានដល់ ${threshold}+ ពិន្ទុ`,
-  },
-  notification_portal_summary: {
-    en: ({ count }) => `${count} pending customer submission${count === 1 ? '' : 's'}`,
-    km: ({ count }) => `${count} សំណើអតិថិជនកំពុងរង់ចាំ`,
-  },
-  notification_security_summary: {
-    en: ({ deviceCount, countryCount }) => [
-      Number(deviceCount) ? `${deviceCount} device${Number(deviceCount) === 1 ? '' : 's'} waiting for approval` : null,
-      Number(countryCount) ? `${countryCount} sign-in${Number(countryCount) === 1 ? '' : 's'} from a new country` : null,
-    ].filter(Boolean).join(', '),
-    km: ({ deviceCount, countryCount }) => [
-      Number(deviceCount) ? `ឧបករណ៍ ${deviceCount} កំពុងរង់ចាំការអនុម័ត` : null,
-      Number(countryCount) ? `ការចូលពីប្រទេសថ្មី ${countryCount}` : null,
-    ].filter(Boolean).join(', '),
-  },
-  notification_system_backup_summary: {
-    en: () => 'Backup needs attention',
-    km: () => 'ការបម្រុងទុកត្រូវការការយកចិត្តទុកដាក់',
-  },
-  notification_system_drive_sync_summary: {
-    en: () => 'Google Drive sync needs attention',
-    km: () => 'Google Drive sync ត្រូវការការយកចិត្តទុកដាក់',
-  },
-}
-
-SECTION_SUMMARY_COPY.notification_expiry_summary = {
-  en: ({ expiredCount, expiringCount, days }) => [expiredCount ? `${expiredCount} expired` : null, expiringCount ? `${expiringCount} expiring within ${days} days` : null].filter(Boolean).join(' • '),
-  km: ({ expiredCount, expiringCount, days }) => [expiredCount ? `${expiredCount} ផុតកំណត់` : null, expiringCount ? `${expiringCount} នឹងផុតកំណត់ក្នុង ${days} ថ្ងៃ` : null].filter(Boolean).join(' • '),
-}
-
-const ITEM_META_COPY: Record<string, LocalizedCopy> = {
-  notification_inventory_out_of_stock: {
-    en: () => 'Out of stock',
-    km: () => 'អស់ស្តុក',
-  },
-  notification_inventory_low_stock: {
-    en: ({ quantity }) => `Low stock (${quantity})`,
-    km: ({ quantity }) => `ស្តុកទាប (${quantity})`,
-  },
-  // Sep 23 2026: a third hand-written copy of the sale-status words lived
-  // here and had drifted too ("Awaiting payment" / "រង់ចាំបង់ប្រាក់"). Both
-  // renderers read the packs now, through the same helper the status badges
-  // use, so the bell row and the Sales row cannot disagree.
-  notification_sales_awaiting_payment: {
-    en: ({ totalUsd }, t) => `${getStatusBadgeLabel('awaiting_payment', t)} • $${totalUsd}`,
-    km: ({ totalUsd }, t) => `${getStatusBadgeLabel('awaiting_payment', t)} • $${totalUsd}`,
-  },
-  notification_sales_awaiting_delivery: {
-    en: ({ totalUsd }, t) => `${getStatusBadgeLabel('awaiting_delivery', t)} • $${totalUsd}`,
-    km: ({ totalUsd }, t) => `${getStatusBadgeLabel('awaiting_delivery', t)} • $${totalUsd}`,
-  },
-  notification_loyalty_points_balance: {
-    en: ({ balance }) => `${balance} points`,
-    km: ({ balance }) => `${balance} ពិន្ទុ`,
-  },
-  notification_portal_pending_review: {
-    en: () => 'Pending review',
-    km: () => 'កំពុងរង់ចាំពិនិត្យ',
-  },
-  notification_portal_pending_review_platform: {
-    en: ({ platform }) => `Pending review • ${platform}`,
-    km: ({ platform }) => `កំពុងរង់ចាំពិនិត្យ • ${platform}`,
-  },
-  notification_device_pending: {
-    en: ({ username }) => `Approve new sign-in: ${username}`,
-    km: ({ username }) => `អនុម័តការចូលថ្មី៖ ${username}`,
-  },
-  notification_device_new_country: {
-    en: ({ previousCountry, newCountry }) => `New country: ${newCountry || 'unknown'}, was ${previousCountry || 'unknown'}`,
-    km: ({ previousCountry, newCountry }) => `ប្រទេសថ្មី ${newCountry || 'មិនស្គាល់'} (មុន ${previousCountry || 'មិនស្គាល់'})`,
-  },
-  notification_supplier_credit_overdue: {
-    en: ({ days, dueDate }) => `Overdue ${days} day${Number(days) === 1 ? '' : 's'} • ${dueDate}`,
-    km: ({ days, dueDate }) => `ហួស ${days} ថ្ងៃ • ${dueDate}`,
-  },
-  notification_supplier_credit_due: {
-    en: ({ days, dueDate }) => `Due in ${days} day${Number(days) === 1 ? '' : 's'} • ${dueDate}`,
-    km: ({ days, dueDate }) => `ត្រូវបង់ក្នុង ${days} ថ្ងៃ • ${dueDate}`,
-  },
-  notification_import_warnings: {
-    en: ({ count }) => `${count} warning${Number(count) === 1 ? '' : 's'} to check`,
-    km: ({ count }) => `ការព្រមាន ${count} ត្រូវពិនិត្យ`,
-  },
-  notification_drive_off_meta: {
-    en: () => 'No off-site copy. Connect in Backup.',
-    km: () => 'គ្មានច្បាប់ចម្លងក្រៅ។ ភ្ជាប់នៅ «បម្រុងទុក»។',
-  },
-  notification_drive_sync_off_meta: {
-    en: () => 'No off-site copy',
-    km: () => 'គ្មានច្បាប់ចម្លងក្រៅ',
-  },
-  notification_backup_missing_meta: {
-    en: ({ hours }) => `No new backup for ${hours} h`,
-    km: ({ hours }) => `គ្មានការបម្រុងទុកថ្មី ${hours} ម៉ោង`,
-  },
-  notification_system_drive_sync_reconnect: {
-    en: () => 'Reconnect Google Drive to resume sync',
-    km: () => 'ភ្ជាប់ Google Drive ឡើងវិញដើម្បីបន្ត sync',
-  },
-}
-
-ITEM_META_COPY.notification_product_expired = {
-  en: ({ days, expiryDate }) => `Expired ${days} day${Number(days) === 1 ? '' : 's'} ago • ${expiryDate}`,
-  km: ({ days, expiryDate }) => `ផុតកំណត់ ${days} ថ្ងៃមុន • ${expiryDate}`,
-}
-ITEM_META_COPY.notification_product_expiring = {
-  en: ({ days, expiryDate }) => `Expires in ${days} day${Number(days) === 1 ? '' : 's'} • ${expiryDate}`,
-  km: ({ days, expiryDate }) => `នឹងផុតកំណត់ក្នុង ${days} ថ្ងៃ • ${expiryDate}`,
-}
+const NOTIFICATION_COPY = createNotificationCopy(getStatusBadgeLabel)
 
 function preferenceValue(key: string | undefined, settings: Record<string, unknown> = {}, fallback = true): boolean {
   if (!key) return fallback
@@ -749,10 +600,13 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
           const status = normalizeImportJobStatus(job)
           const failed = Number(job?.failed_rows || job?.summary?.failed || 0)
           const tone: Tone = status === 'failed' ? 'danger' : (status === 'completed_with_errors' || failed > 0) ? 'warning' : 'success'
+          const rawType = String(job?.type || '')
           return {
             id: `import-job-${job?.id}`,
             label: `${type.charAt(0).toUpperCase()}${type.slice(1)} import`,
+            labelKey: ['products', 'inventory', 'sales', 'customers', 'suppliers', 'delivery_contacts'].includes(rawType) ? `notification_import_${rawType}` : 'notification_import_other',
             meta: status.replaceAll('_', ' '),
+            metaKey: `notification_import_state_${status}`,
             tone,
             kind: 'import_job',
             importJobId: String(job?.id || ''),
@@ -861,28 +715,23 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
     }
   }, [])
 
-  const renderStructuredCopy = useCallback((key: string, params: CopyParams = {}, fallback = ''): string => {
-    const entry = SECTION_SUMMARY_COPY[key] || ITEM_META_COPY[key]
-    if (!entry) return fallback || ''
-    const renderer = isKhmer ? entry.km : entry.en
-    return typeof renderer === 'function' ? renderer(params || {}, t) : (fallback || '')
-  }, [isKhmer, t])
+  const renderStructuredCopy = useCallback((key: string, params: CopyParams = {}, fallback = ''): string => (
+    NOTIFICATION_COPY[key]?.(params || {}, t) || fallback || ''
+  ), [t])
 
   // The one place a row's title and detail are built: the bell rows and the bell-item pop-ups both use it.
   const itemText = useCallback((item: NotificationItem): { displayLabel: string; displayMeta: string } => ({
-    displayLabel: item.labelKey ? tr(item.labelKey, item.label || '') : (item.label || ''),
+    displayLabel: notificationLabel(t, item.labelKey, item.labelParams, item.label || ''),
     displayMeta: item.metaKey
       ? renderStructuredCopy(item.metaKey, item.metaParams, item.meta || '')
       : (item.meta || ''),
-  }), [renderStructuredCopy, tr])
+  }), [renderStructuredCopy, t])
 
   const normalizedNotificationSearch = notificationSearch.trim().toLowerCase()
 
   const effectiveSections = useMemo<EffectiveNotificationSection[]>(() => (
     ([...(summary.sections || []), ...(importJobsSection ? [importJobsSection] : [])]).map((section) => {
-      const displayLabel = SECTION_LABEL_KEYS[section.id]
-        ? tr(...SECTION_LABEL_KEYS[section.id])
-        : (section.label || '')
+      const displayLabel = notificationLabel(t, SECTION_LABEL_KEYS[section.id], undefined, section.label || '')
       const displaySummary = section.summaryKey
         ? renderStructuredCopy(section.summaryKey, section.summaryParams, section.summary || '')
         : (section.summary || '')
