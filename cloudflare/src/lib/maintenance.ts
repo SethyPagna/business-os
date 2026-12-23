@@ -219,14 +219,20 @@ export async function beginDatabaseMove(env: Env, input: { jobId: string; direct
   return state
 }
 
-/** Lifts the move's hold on the database env.DB is now, and only the hold of this job, and never once its copy went live. */
-export async function endDatabaseMove(env: Env, jobId: string): Promise<boolean> {
+/**
+ * Lifts the move's hold on the database env.DB is now, and only the hold of this job, and never once its copy went live.
+ * With `verifiedJobTable` (the new database), only while its copy job still reads verified: an `abort` stops the job first.
+ */
+export async function endDatabaseMove(env: Env, jobId: string, verifiedJobTable?: string): Promise<boolean> {
   const row = await env.DB.prepare('SELECT value FROM system_flags WHERE key = ?')
     .bind(MAINTENANCE_FLAG_KEY).first<{ value: string }>()
   const state = parseState(row?.value)
   if (!row || state?.mode !== 'database-move' || state.jobId !== jobId) return false
-  const result = await env.DB.prepare("DELETE FROM system_flags WHERE key = ? AND value = ? AND NOT EXISTS (SELECT 1 FROM system_flags WHERE key = 'database_move_live' AND value = ?)")
-    .bind(MAINTENANCE_FLAG_KEY, row.value, jobId).run()
+  const stillVerified = verifiedJobTable
+    ? ` AND EXISTS (SELECT 1 FROM ${verifiedJobTable} WHERE id = ? AND CASE WHEN json_valid(data) THEN json_extract(data, '$.state') END = 'verified')`
+    : ''
+  const result = await env.DB.prepare(`DELETE FROM system_flags WHERE key = ? AND value = ? AND NOT EXISTS (SELECT 1 FROM system_flags WHERE key = 'database_move_live' AND value = ?)${stillVerified}`)
+    .bind(MAINTENANCE_FLAG_KEY, row.value, jobId, ...(verifiedJobTable ? [jobId] : [])).run()
   countRawRows(result)
   return Number(result.meta.changes ?? 0) > 0
 }

@@ -248,7 +248,7 @@ async function abortAfterGoLive() {
   await world.restart()
   assert.equal(await refusalOf(world, 'abort', { jobId, actorId: world.actorId }), 'target_is_live')
   const restore = unreachable(world)
-  assert.equal(await refusalOf(world, 'abort', { jobId, actorId: world.actorId }), 'target_is_live', 'also with Turso unreachable')
+  assert.equal(await refusalOf(world, 'abort', { jobId, actorId: world.actorId }), 'target_unreadable', 'also with Turso unreachable')
   restore()
   assert.ok(world.lockOf(world.data).includes(jobId), 'the old database stays locked')
   assert.equal((await write(world, 'after-rollback')).status, 503)
@@ -271,6 +271,92 @@ async function forbiddenMoves() {
   assert.equal((await world.operator('unlock', { jobId, actorId: world.actorId })).status, 200, 'control: unlocks once the old lock can be read')
   world.close()
   console.log('PASS every forbidden move is refused')
+}
+
+/** Turso answers `survive` more requests and then stops. */
+function dieAfter(world, survive) {
+  const real = world.server.fetch
+  let seen = 0
+  world.server.fetch = async (...args) => {
+    seen += 1
+    if (seen > survive) throw new Error('connection refused')
+    return real(...args)
+  }
+  return { died: () => seen > survive, restore: () => { world.server.fetch = real } }
+}
+
+/** `unlock` cut off after each of Turso's answers: the shop can still go back, or the move completed. Never neither, never both. */
+async function unlockCutOff() {
+  let cut = 0
+  for (;; cut += 1) {
+    const { world, jobId, onD1 } = await verified()
+    const act = { jobId, actorId: world.actorId }
+    await switched(world, onD1)
+    const turso = dieAfter(world, cut)
+    await world.operator('unlock', act)
+    if (!turso.died()) { turso.restore(); world.close(); break }
+    world.env = onD1
+    await world.restart()
+    const offline = (await world.operator('abort', act)).json
+    if (!offline.ok) assert.ok(['target_unreadable', 'target_is_live'].includes(offline.refusal), `cut ${cut}: ${offline.refusal}`)
+    turso.restore()
+    const opened = !world.lockOf(world.server.db)
+    assert.ok(!(opened && offline.ok), `cut ${cut}: both databases take writes`)
+    const answer = offline.ok ? offline : (await world.operator('abort', act)).json
+    if (opened) {
+      assert.equal(answer.refusal, 'target_is_live', `cut ${cut}`)
+      assert.ok(world.lockOf(world.data).includes(jobId), `cut ${cut}`)
+    } else {
+      assert.equal(answer.ok, true, `cut ${cut}: neither database can be opened (${answer.refusal})`)
+      assert.equal(world.lockOf(world.data), undefined, `cut ${cut}`)
+      await switched(world, onD1)
+      assert.ok(['not_verified', 'old_database_unlocked'].includes(await refusalOf(world, 'unlock', act)), `cut ${cut}: the copy must stay shut`)
+      assert.ok(world.lockOf(world.server.db).includes(jobId), `cut ${cut}`)
+    }
+    world.close()
+
+    const second = await verified()
+    const again = { jobId: second.jobId, actorId: second.world.actorId }
+    await switched(second.world, second.onD1)
+    const outage = dieAfter(second.world, cut)
+    await second.world.operator('unlock', again)
+    outage.restore()
+    const done = !second.world.lockOf(second.world.server.db)
+    const retry = (await second.world.operator('unlock', again)).json
+    assert.equal(done ? retry.refusal === 'not_locked' : retry.ok, true, `cut ${cut}: unlock cannot finish (${retry.refusal})`)
+    assert.equal(second.world.lockOf(second.world.server.db), undefined)
+    second.world.close()
+  }
+  assert.ok(cut >= 5, `control: only ${cut} places to cut`)
+  console.log(`PASS unlock cut off at each of ${cut} places leaves a way back or a finished move`)
+}
+
+/** An `abort` that lands between the mark and the lift, from a copy of the old release still running. */
+async function abortDuringUnlock() {
+  const { world, jobId, onD1 } = await verified()
+  const act = { jobId, actorId: world.actorId }
+  await switched(world, onD1)
+  const onTurso = world.env
+  const real = world.server.fetch
+  let answer = null
+  let started = false
+  world.server.fetch = async (...args) => {
+    if (!started && world.data.prepare("SELECT 1 FROM system_flags WHERE key = 'database_move_live'").get()) {
+      started = true
+      world.env = onD1
+      answer = (await world.operator('abort', act)).json
+      world.env = onTurso
+    }
+    return real(...args)
+  }
+  const unlocked = (await world.operator('unlock', act)).json
+  world.server.fetch = real
+  assert.equal(answer?.ok, true, `control: the abort ran in between (${answer?.refusal})`)
+  assert.equal(world.lockOf(world.data), undefined)
+  assert.equal(unlocked.refusal, 'not_locked', 'the copy of an aborted move was opened')
+  assert.ok(world.lockOf(world.server.db).includes(jobId))
+  world.close()
+  console.log('PASS an abort during unlock never leaves both databases open')
 }
 
 /** A Turso outage longer than every retry: the message is dropped, the job says so, and `resume` finishes it. */
@@ -365,6 +451,8 @@ async function secrets() {
   await abortedWhileUnreachable()
   await abortAfterGoLive()
   await forbiddenMoves()
+  await unlockCutOff()
+  await abortDuringUnlock()
   await outage()
   await gates()
   await secrets()

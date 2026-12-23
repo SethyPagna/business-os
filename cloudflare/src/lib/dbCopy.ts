@@ -163,6 +163,16 @@ export async function markedLive(driver: SqlDriver, jobId: string): Promise<bool
   return (await rowsOf(driver, `SELECT 1 AS live FROM system_flags WHERE key = '${MOVE_LIVE_KEY}' AND value = ?`, [jobId])).length > 0
 }
 
+/** Takes the mark back, for an `abort` that has read the copy as never opened. */
+export async function unmarkLive(driver: SqlDriver, jobId: string): Promise<void> {
+  await query(driver, `DELETE FROM system_flags WHERE key = '${MOVE_LIVE_KEY}' AND value = ?`, [jobId])
+}
+
+/** True while the database still holds this move's lock, so nothing has written to it. */
+export async function holdsMove(driver: SqlDriver, jobId: string): Promise<boolean> {
+  return (await rowsOf(driver, "SELECT 1 AS held FROM system_flags WHERE key = 'maintenance' AND CASE WHEN json_valid(value) THEN json_extract(value, '$.jobId') END = ?", [jobId])).length > 0
+}
+
 /** null when the database has no such table. */
 async function rowsOrNoTable<R>(driver: SqlDriver, sql: string, args: unknown[] = []): Promise<R[] | null> {
   try {

@@ -21,9 +21,10 @@ import { invalidateCachesAfterMaintenance } from '../lib/cache'
 import { rotateDataEpoch } from '../lib/dataEpoch'
 import { DATABASE_MOVE_JOB_ID, MaintenanceAdmissionConflictError, beginDatabaseMove, endDatabaseMove, getMaintenance } from '../lib/maintenance'
 import {
-  CopyRefusal, abortCopyJob, copyEnds, copySummary, createCopyJob, leaveOldDatabase, markedLive, readCopyJob, resumeCopyJob, reverifyCopyJob,
+  CopyRefusal, abortCopyJob, copyEnds, copySummary, createCopyJob, holdsMove, leaveOldDatabase, markedLive, readCopyJob, resumeCopyJob, reverifyCopyJob, unmarkLive,
   type CopyDirection, type CopyJob,
 } from '../lib/dbCopy'
+import { COPY_JOB_TABLE } from '../lib/dbCopyCore'
 import { createD1Driver } from '../lib/sql/d1Driver'
 
 export const DATABASE_COPY_TOKEN_HEADER = 'x-database-copy-token'
@@ -84,11 +85,12 @@ async function unlock(env: Env, jobId: string, body: Record<string, unknown>): P
   if (job.state !== 'verified') return refused('not_verified')
   const held = await getMaintenance(env)
   if (held?.mode !== 'database-move' || held.jobId !== jobId) return refused('not_locked')
+  // The cache marker moves before anything can be written: nothing cached from before the move is served afterwards.
+  // It is also done before the old database is marked, so that a failure up to here leaves `abort` free.
+  await rotateDataEpoch(env, { settle: true })
   // Refused unless the old database still holds this move's lock: otherwise sales made on it could be missing here.
   await leaveOldDatabase(env, job.direction, jobId)
-  // The cache marker moves before anything can be written: nothing cached from before the move is served afterwards.
-  await rotateDataEpoch(env, { settle: true })
-  if (!await endDatabaseMove(env, jobId)) return refused('not_locked')
+  if (!await endDatabaseMove(env, jobId, COPY_JOB_TABLE)) return refused('not_locked')
   await invalidateCachesAfterMaintenance(env, 'database-move')
   await audit(env, actor.id, actor.username, 'database_move_unlock', 'system', jobId, { direction: job.direction })
   return { status: 200, body: { ok: true, jobId, unlocked: true } }
@@ -101,14 +103,29 @@ async function abort(env: Env, jobId: string, body: Record<string, unknown>): Pr
   if (await jobHere(env, jobId)) return refused('not_the_old_database')
   const held = await getMaintenance(env)
   if (held?.mode !== 'database-move' || held.jobId !== jobId) return refused('not_locked')
-  // Asked before the job on the other database is touched.
-  if (await markedLive(createD1Driver(env.DB), jobId)) return refused('target_is_live')
+  const old = createD1Driver(env.DB)
   let jobStopped = false
-  try {
-    await abortCopyJob(copyEnds(env, held.direction), jobId)
+  // Asked before the job on the other database is touched.
+  if (await markedLive(old, jobId)) {
+    // `unlock` marked this database. Its mark is taken back only when the copy is read as still locked, with its job
+    // stopped first so that no `unlock` can open it afterwards; a copy that cannot be read may be taking sales.
+    try {
+      const ends = copyEnds(env, held.direction)
+      if (!await holdsMove(ends.target, jobId)) return refused('target_is_live')
+      await abortCopyJob(ends, jobId)
+      if (!await holdsMove(ends.target, jobId)) return refused('target_is_live')
+    } catch {
+      return refused('target_unreadable')
+    }
+    await unmarkLive(old, jobId)
     jobStopped = true
-  } catch {
-    // The other database may be unreachable, which is a reason to abort. A runner stops by itself once the lock is gone.
+  } else {
+    try {
+      await abortCopyJob(copyEnds(env, held.direction), jobId)
+      jobStopped = true
+    } catch {
+      // The other database may be unreachable, which is a reason to abort. A runner stops by itself once the lock is gone.
+    }
   }
   // The only way left to fail: the mark `unlock` leaves here, so the copy is live and this database stays shut.
   if (!await endDatabaseMove(env, jobId)) return refused('target_is_live')
