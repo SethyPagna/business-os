@@ -80,7 +80,7 @@ for (const language of ['en', 'km']) {
       current: { id: 27, name: 'Old Shop', location: null, notes: 'Saved description', is_default: true, updated_at: '2026-10-03T00:00:00Z' },
       expectedUpdatedAt: '2026-10-03T00:00:00Z', actualUpdatedAt: null })
     assert(html.includes(messages.dismiss), 'Dismiss must use the selected language')
-    for (const key of ['write_conflict_title', 'write_conflict_older_version', 'write_conflict_background_refresh',
+    for (const key of ['write_conflict_title', 'write_conflict_older_version', 'write_conflict_latest_loaded',
       'write_conflict_expected_version', 'write_conflict_latest_version', 'write_conflict_comparison',
       'write_conflict_your_edit', 'write_conflict_current_saved', 'write_conflict_details', 'write_conflict_reload_latest',
       'description', 'yes', 'no', 'unknown', 'write_conflict_empty']) {

@@ -537,7 +537,7 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
     >
       {conflicted ? (
         <div role="alert" data-fee-edit-conflict="" className="ui-error flex items-start justify-between gap-2">
-          <span>{(t('write_conflict_older_version') || 'Your screen was holding an older version of this {entityLower}.').replace('{entityLower}', (t('expense') || 'expense').toLowerCase())}</span>
+          <span>{(t('write_conflict_older_version') || 'Changed on another device.').replace('{entityLower}', (t('expense') || 'expense').toLowerCase())}</span>
           {onReloadLatest ? <button type="button" disabled={saving} onClick={onReloadLatest} className="shrink-0 rounded border border-red-300 px-2 py-1 font-semibold dark:border-red-700">{t('write_conflict_reload_latest') || 'Reload latest'}</button> : null}
         </div>
       ) : null}

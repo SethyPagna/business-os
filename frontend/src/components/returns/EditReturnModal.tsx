@@ -380,7 +380,7 @@ export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLates
         ) : null}
         {conflicted ? (
           <div role="alert" data-return-edit-conflict="" className="ui-error mx-4 mt-4 flex items-start justify-between gap-2">
-            <span>{T('write_conflict_older_version', 'Your screen was holding an older version of this {entityLower}.').replace('{entityLower}', T('return', 'return').toLowerCase())}</span>
+            <span>{T('write_conflict_older_version', 'Changed on another device.').replace('{entityLower}', T('return', 'return').toLowerCase())}</span>
             {onReloadLatest ? <button type="button" disabled={submitting} onClick={onReloadLatest} className="shrink-0 rounded border border-red-300 px-2 py-1 font-semibold dark:border-red-700">{T('write_conflict_reload_latest', 'Reload latest')}</button> : null}
           </div>
         ) : null}
