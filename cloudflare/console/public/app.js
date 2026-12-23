@@ -232,11 +232,19 @@ const pages = {
     const shows = new Map()
     const edits = new Map()
     let reloads = 0
+    // Boxes typed in and not sent yet, which no answer may write over, and the value each is waiting on.
+    const typing = new Set()
+    const sent = new Map()
     const save = (id, change) => {
       const edit = (edits.get(id) || 0) + 1
       edits.set(id, edit)
+      sent.set(id, change.value)
       const seen = reloads
-      const showStored = () => { if (edits.get(id) === edit) shows.get(id)() }
+      const showStored = () => {
+        if (edits.get(id) !== edit) return
+        sent.delete(id)
+        if (!typing.has(id)) shows.get(id)()
+      }
       queue = queue.then(async () => {
         // Waiting edits of a draft that was since reloaded would overwrite the other window's values.
         if (seen !== reloads) return
@@ -262,6 +270,7 @@ const pages = {
         unsaved.delete(id)
         if (result.status === 409) {
           reloads += 1
+          sent.clear()
           if (await load()) say('draft_changed')
           return
         }
@@ -326,16 +335,37 @@ const pages = {
           marks()
         })
         shows.get(id)()
-        input.addEventListener('change', () => {
+        // Saved after a short pause in typing, and at once on leaving the box: one call per value.
+        let timer
+        const commit = (leaving) => {
+          clearTimeout(timer)
+          const resend = unsaved.has(id) && !sent.has(id)
+          if (!typing.has(id) && !resend) return
           // Khmer digits are digits too.
           const typed = input.value.trim().replace(/[០-៩]/g, (digit) => String(digit.charCodeAt(0) - 0x17e0))
           if (!/^\d{0,9}$/.test(typed)) {
+            // Half typed may still become a number; say so only once the box is left.
+            if (!leaving) return
+            typing.delete(id)
             shows.get(id)()
             return say('limit_whole')
           }
-          input.value = typed
-          save(id, { kind: 'limit', key: limit.key, plan: plan.key, value: typed === '' ? null : Number(typed) })
+          typing.delete(id)
+          const value = typed === '' ? null : Number(typed)
+          const waiting = sent.has(id) ? sent.get(id) : data.limits.find((l) => l.key === limit.key).values[plan.key] ?? null
+          if (value === waiting && !resend && !data.stale.includes(id)) {
+            if (!sent.has(id)) shows.get(id)()
+            return
+          }
+          save(id, { kind: 'limit', key: limit.key, plan: plan.key, value })
+        }
+        input.addEventListener('input', () => {
+          typing.add(id)
+          clearTimeout(timer)
+          timer = setTimeout(() => commit(false), 600)
         })
+        input.addEventListener('change', () => commit(true))
+        input.addEventListener('blur', () => commit(true))
         cell.append(input)
         cells.append(cell)
       }
