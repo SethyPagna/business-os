@@ -9,5 +9,23 @@ button { font: inherit; padding: 0.4rem 1rem; border: 1px solid #333; border-rad
 button[type="submit"] { width: 100%; background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
 button.link { border: 0; padding: 0.5rem 0; text-decoration: underline; }
 code { font-size: 1.1rem; overflow-wrap: anywhere; }
-#message { color: #b91c1c; }
+#message { color: #111; background: #fecaca; padding: 0.4rem 0.5rem; border-radius: 4px; }
 [hidden] { display: none !important; }
+
+/* The plan editor: one line a row, equal control sizes, nothing wraps at 360px. */
+h2 { font-size: 1rem; margin: 1rem 0 0.25rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+h3 { font-size: 0.85rem; margin: 0.75rem 0 0; color: #555; }
+.row { display: flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; border-bottom: 1px solid #eee; }
+button.name { flex: 1; min-width: 0; border: 0; padding: 0; text-align: left; font-size: 0.9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+button.name.open { white-space: normal; }
+.tag { white-space: nowrap; color: #555; }
+select { width: 5.5rem; height: 2.25rem; font: inherit; font-size: 0.9rem; border: 1px solid #888; border-radius: 4px; background: #fff; }
+.limit { border-bottom: 1px solid #eee; padding-bottom: 0.5rem; }
+.limit .row { border: 0; }
+.cells { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.5rem; }
+.cells label { margin: 0; min-width: 0; font-size: 0.8rem; }
+.cells span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cells input { height: 2.25rem; padding: 0 0.4rem; }
+#editor ~ #message { position: sticky; bottom: 0; margin: 0; }
+#message:empty { display: none; }
+#message.ok { background: #f3f4f6; }

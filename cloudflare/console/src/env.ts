@@ -22,6 +22,6 @@ export const clientIp = (c: ConsoleContext): string => getClientIp(c.req.raw)
 export const network = (c: ConsoleContext): string => clientNetworkKey(clientIp(c))
 
 // An error answer is a short code and a request id, never exception text.
-export function refuse(c: ConsoleContext, status: 400 | 401 | 403 | 404 | 413 | 415 | 429 | 500 | 503, code: string, extra: Record<string, unknown> = {}) {
+export function refuse(c: ConsoleContext, status: 400 | 401 | 403 | 404 | 409 | 413 | 415 | 422 | 429 | 500 | 503, code: string, extra: Record<string, unknown> = {}) {
   return c.json({ code, requestId: c.get('requestId'), ...extra }, status)
 }

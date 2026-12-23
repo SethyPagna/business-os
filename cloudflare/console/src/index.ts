@@ -2,6 +2,7 @@ import { Hono, type Next } from 'hono'
 import { getDb } from '../../src/lib/db'
 import { hasEncryptionKey } from '../../src/lib/secretCrypto'
 import { network, refuse, type ConsoleContext, type ConsoleEnv, type Session } from './env'
+import { planView, saveDraft } from './plans'
 import { signIn } from './signin'
 import { openSetupHash, setupConfirm, setupStart } from './setup'
 import { csrfToken, endSession, requireSession } from './session'
@@ -70,18 +71,16 @@ app.get('/', (c) => c.redirect('/signin', 302))
 app.get('/console-id.txt', (c) => c.text(WORKER_MARKER))
 app.get('/signin', (c) => asset(c, 'signin.html'))
 app.get('/home', (c) => asset(c, 'home.html'))
+app.get('/plans', (c) => asset(c, 'plans.html'))
 app.get('/setup', async (c) => ((await openSetupHash(c.env)) ? asset(c, 'setup.html') : refuse(c, 404, 'not_found')))
 app.get('/app.js', (c) => asset(c, 'app.js'))
 app.get('/app.css', (c) => asset(c, 'app.css'))
 
 type Handler = (c: ConsoleContext, body: Record<string, unknown>) => Promise<Response>
 
-// The routes a signed-out browser may post to. Both machine secrets must exist, or nothing is accepted.
-function open(handler: Handler) {
+// A route that takes a small JSON object.
+function json(handler: Handler) {
   return async (c: ConsoleContext) => {
-    if (!hasEncryptionKey(c.env.APP_ENCRYPTION_KEY) || String(c.env.PASSWORD_PEPPER || '').trim().length < 32) {
-      return refuse(c, 503, 'not_configured')
-    }
     if (!(c.req.header('content-type') || '').toLowerCase().startsWith('application/json')) return refuse(c, 415, 'bad_request')
     if (Number(c.req.header('content-length') || 0) > MAX_BODY_BYTES) return refuse(c, 413, 'bad_request')
     const raw = await c.req.text()
@@ -96,6 +95,20 @@ function open(handler: Handler) {
     return handler(c, body as Record<string, unknown>)
   }
 }
+
+// The routes a signed-out browser may post to. Both machine secrets must exist, or nothing is accepted.
+function open(handler: Handler) {
+  const accept = json(handler)
+  return async (c: ConsoleContext) => {
+    if (!hasEncryptionKey(c.env.APP_ENCRYPTION_KEY) || String(c.env.PASSWORD_PEPPER || '').trim().length < 32) {
+      return refuse(c, 503, 'not_configured')
+    }
+    return accept(c)
+  }
+}
+
+app.get('/api/plans', requireSession, planView)
+app.post('/api/plans/draft', requireSession, json(saveDraft))
 
 app.post('/api/signin', open(signIn))
 app.post('/api/setup/start', open(setupStart))

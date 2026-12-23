@@ -13,6 +13,11 @@ const TEXT = {
     username_invalid: 'User name: 3 or more letters or numbers, no spaces.', password_too_short: 'The password is too short.',
     password_edge_whitespace: 'The password cannot start or end with a space.', password_too_long: 'The password is too long.',
     password_known_leaked: 'This password is too easy to guess. Choose another.', failed: 'It did not work. Try again.',
+    home: 'Home', plans_link: 'Edit plans', plans_title: 'Plans', draft_note: 'Draft. Shops do not see it yet.',
+    from_plan: 'Feature, from plan', limits_title: 'Limits. Empty = no limit.', coming: 'Coming', partly: 'Partly',
+    only_tells: 'Only tells', saved: 'Saved.', draft_changed: 'Changed in another window. Loaded again.',
+    change_refused: 'This change is not allowed.', limit_min: 'Must be 1 or more.', limit_order: 'A higher plan cannot have less.',
+    limit_whole: 'Use a whole number, 0 or more.', needs: 'Another feature must be in the same plan:', base: 'This is in every plan.',
   },
   km: {
     signin_title: 'ចូលគណនី', username: 'ឈ្មោះអ្នកប្រើ', password: 'ពាក្យសម្ងាត់', code: 'លេខកូដ ៦ ខ្ទង់', recovery: 'កូដសង្គ្រោះ',
@@ -27,11 +32,18 @@ const TEXT = {
     username_invalid: 'ឈ្មោះអ្នកប្រើ៖ អក្សរឡាតាំង ឬលេខ ៣ តួឡើងទៅ គ្មានដកឃ្លា។', password_too_short: 'ពាក្យសម្ងាត់ខ្លីពេក។',
     password_edge_whitespace: 'ពាក្យសម្ងាត់មិនអាចចាប់ផ្ដើម ឬបញ្ចប់ដោយដកឃ្លាទេ។', password_too_long: 'ពាក្យសម្ងាត់វែងពេក។',
     password_known_leaked: 'ពាក្យសម្ងាត់នេះងាយទាយពេក។ សូមជ្រើសពាក្យផ្សេង។', failed: 'មិនបានជោគជ័យ។ សូមសាកម្ដងទៀត។',
+    home: 'ទំព័រដើម', plans_link: 'កែកញ្ចប់', plans_title: 'កញ្ចប់', draft_note: 'សេចក្ដីព្រាង។ ហាងមិនទាន់ឃើញទេ។',
+    from_plan: 'មុខងារ ចាប់ពីកញ្ចប់', limits_title: 'ចំនួនកំណត់។ ទទេ = គ្មានកំណត់។', coming: 'ឆាប់ៗ', partly: 'មួយផ្នែក',
+    only_tells: 'គ្រាន់តែប្រាប់', saved: 'បានរក្សាទុក។', draft_changed: 'បានកែក្នុងផ្ទាំងផ្សេង។ បានផ្ទុកម្ដងទៀត។',
+    change_refused: 'មិនអនុញ្ញាតឱ្យកែបែបនេះទេ។', limit_min: 'ត្រូវតែ ១ ឬច្រើនជាង។', limit_order: 'កញ្ចប់ខ្ពស់ជាង មិនអាចមានតិចជាងទេ។',
+    limit_whole: 'ប្រើលេខគត់ ចាប់ពី ០ ឡើង។', needs: 'មុខងារមួយទៀតត្រូវនៅក្នុងកញ្ចប់ដូចគ្នា៖', base: 'មាននៅគ្រប់កញ្ចប់។',
   },
 }
 
 let language = 'en'
 let messageKey = ''
+let messageAbout = () => ''
+let redraw = () => {}
 try { if (localStorage.getItem('lang') === 'km') language = 'km' } catch (error) { /* private window */ }
 const byId = (id) => document.getElementById(id)
 
@@ -39,16 +51,19 @@ function draw() {
   document.documentElement.lang = language
   for (const node of document.querySelectorAll('[data-t]')) node.textContent = TEXT[language][node.dataset.t]
   byId('lang').textContent = language === 'en' ? 'ខ្មែរ' : 'English'
-  byId('message').textContent = messageKey ? TEXT[language][messageKey] : ''
+  byId('message').textContent = messageKey ? `${TEXT[language][messageKey]} ${messageAbout()}`.trim() : ''
+  byId('message').className = messageKey === 'saved' ? 'ok' : ''
 }
-function say(key) {
+function say(key, about = () => '') {
   messageKey = key && !TEXT.en[key] ? 'failed' : key
+  messageAbout = about
   draw()
 }
 byId('lang').addEventListener('click', () => {
   language = language === 'en' ? 'km' : 'en'
   try { localStorage.setItem('lang', language) } catch (error) { /* private window */ }
   draw()
+  redraw()
 })
 
 async function call(path, body, token) {
@@ -57,7 +72,27 @@ async function call(path, body, token) {
   if (token) headers['X-Console-Token'] = token
   const response = await fetch(path, { method: body ? 'POST' : 'GET', headers, body: body ? JSON.stringify(body) : undefined })
   const json = await response.json().catch(() => ({}))
-  return { ok: response.ok, json }
+  return { ok: response.ok, status: response.status, json }
+}
+
+// Keeps the session while the page is in use; an hour without use ends it.
+async function keepSignedIn(token) {
+  let touched = 0
+  const touch = async () => {
+    if (Date.now() - touched < 5 * 60 * 1000) return
+    touched = Date.now()
+    const result = await call('/api/session/touch', {}, token)
+    if (!result.ok) location.replace('/signin')
+  }
+  for (const type of ['click', 'keydown']) document.addEventListener(type, touch)
+  await touch()
+}
+
+function make(tag, className, text) {
+  const node = document.createElement(tag)
+  if (className) node.className = className
+  if (text !== undefined) node.textContent = text
+  return node
 }
 
 function onSubmit(form, run) {
@@ -132,16 +167,7 @@ const pages = {
     byId('tries-count').textContent = String(me.json.failedTries)
     byId('tries').hidden = !me.json.failedTries
     const token = me.json.token
-    let touched = 0
-    // Keeps the session while the page is in use; an hour without use ends it.
-    const touch = async () => {
-      if (Date.now() - touched < 5 * 60 * 1000) return
-      touched = Date.now()
-      const result = await call('/api/session/touch', {}, token)
-      if (!result.ok) location.replace('/signin')
-    }
-    for (const type of ['click', 'keydown']) document.addEventListener(type, touch)
-    await touch()
+    await keepSignedIn(token)
     for (const [id, path] of [['signout', '/api/signout'], ['signout-all', '/api/signout-all']]) {
       byId(id).addEventListener('click', async () => {
         const result = await call(path, {}, token)
@@ -149,6 +175,125 @@ const pages = {
         else say(result.json.code)
       })
     }
+  },
+
+  async plans() {
+    const me = await call('/api/me')
+    if (!me.ok) return location.replace('/signin')
+    await keepSignedIn(me.json.token)
+    let data = null
+    // One save at a time, each from the revision the one before it returned.
+    let queue = Promise.resolve()
+    const word = (text) => text[language]
+    const planName = (key) => word(data.plans.find((p) => p.key === key).name)
+    const featureName = (key) => word(([...data.features, ...data.limits].find((f) => f.key === key) || { label: { en: key, km: key } }).label)
+
+    // A name is one line; pressing it shows all of it.
+    const nameButton = (text) => {
+      const button = make('button', 'name', text)
+      button.type = 'button'
+      button.title = text
+      button.addEventListener('click', () => button.classList.toggle('open'))
+      return button
+    }
+    const tag = (row, key) => { if (key) row.append(make('small', 'tag', TEXT[language][key])) }
+
+    const problemText = (problem) => () => [
+      problem.key && featureName(problem.key),
+      problem.other && `+ ${featureName(problem.other)}`,
+      problem.plan && `(${planName(problem.plan)})`,
+    ].filter(Boolean).join(' ')
+
+    const save = (change, undo) => {
+      queue = queue.then(async () => {
+        const result = await call('/api/plans/draft', { revision: data.revision, changes: [change] }, me.json.token)
+        if (result.ok) {
+          data = result.json
+          return say('saved')
+        }
+        if (result.status === 401) return location.replace('/signin')
+        if (result.status === 409) {
+          await load()
+          return say('draft_changed')
+        }
+        undo()
+        const problem = result.json.problem
+        if (!problem) return say(result.json.code)
+        say(TEXT.en[problem.reason] ? problem.reason : 'change_refused', problemText(problem))
+      }).catch(() => { undo(); say('failed') })
+    }
+
+    const featureRow = (feature) => {
+      const row = make('div', 'row')
+      row.append(nameButton(word(feature.label)))
+      tag(row, feature.status === 'planned' ? 'coming' : feature.status === 'partly' ? 'partly' : '')
+      const select = make('select')
+      select.setAttribute('aria-label', word(feature.label))
+      for (const plan of data.plans) {
+        const option = make('option', '', word(plan.name))
+        option.value = plan.key
+        select.append(option)
+      }
+      select.value = feature.from
+      select.disabled = feature.kind === 'base'
+      select.addEventListener('change', () => {
+        const was = data.features.find((f) => f.key === feature.key).from
+        save({ kind: 'feature', key: feature.key, from: select.value }, () => { select.value = was })
+      })
+      row.append(select)
+      return row
+    }
+
+    const limitRow = (limit) => {
+      const box = make('div', 'limit')
+      const head = make('div', 'row')
+      head.append(nameButton(word(limit.label) + (limit.unit === 'mb' ? ' (MB)' : '')))
+      tag(head, limit.mode === 'tell' ? 'only_tells' : '')
+      const cells = make('div', 'cells')
+      for (const plan of data.plans) {
+        const cell = make('label')
+        cell.append(make('span', '', word(plan.name)))
+        const input = make('input')
+        input.inputMode = 'numeric'
+        input.maxLength = 10
+        input.setAttribute('aria-label', `${word(limit.label)}, ${word(plan.name)}`)
+        input.value = limit.values[plan.key] ?? ''
+        input.addEventListener('change', () => {
+          const was = data.limits.find((l) => l.key === limit.key).values[plan.key] ?? ''
+          const undo = () => { input.value = was }
+          // Khmer digits are digits too.
+          const typed = input.value.trim().replace(/[០-៩]/g, (digit) => String(digit.charCodeAt(0) - 0x17e0))
+          if (!/^\d{0,9}$/.test(typed)) {
+            undo()
+            return say('limit_whole')
+          }
+          input.value = typed
+          save({ kind: 'limit', key: limit.key, plan: plan.key, value: typed === '' ? null : Number(typed) }, undo)
+        })
+        cell.append(input)
+        cells.append(cell)
+      }
+      box.append(head, cells)
+      return box
+    }
+
+    const render = () => {
+      const editor = byId('editor')
+      editor.replaceChildren(make('h2', '', TEXT[language].from_plan))
+      for (const group of data.groups) {
+        const features = data.features.filter((f) => f.group === group.key)
+        if (features.length) editor.append(make('h3', '', word(group.label)), ...features.map(featureRow))
+      }
+      editor.append(make('h2', '', TEXT[language].limits_title), ...data.limits.map(limitRow))
+    }
+    const load = async () => {
+      const result = await call('/api/plans')
+      if (!result.ok) return location.replace('/signin')
+      data = result.json
+      render()
+    }
+    redraw = () => { if (data) render() }
+    await load()
   },
 }
 
