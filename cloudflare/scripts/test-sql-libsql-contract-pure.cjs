@@ -302,7 +302,19 @@ async function unprovenFailureCheck() {
   server.close()
 }
 
+/** F17: the request body carries shop data, so it is never followed to a host that was not checked; the answer proves nothing. */
+async function redirectCheck() {
+  const inits = []
+  const driver = createLibsqlDriver({ url: DB_URL, authToken: TOKEN, fetch: async (url, init) => { inits.push(init); return new Response('', { status: 307, headers: { location: 'https://elsewhere.example.com/v3/pipeline' } }) } })
+  const [write, read] = await driver.independent([plainInsert('redirected'), { sql: 'SELECT 1 AS n', args: [] }])
+  assert.equal(write.code, 'outcome_unknown', 'F17: a redirected write is unknown')
+  assert.equal(read.code, 'network')
+  assert.ok(inits.length === 1 && inits[0].redirect === 'manual', 'redirects are not followed')
+}
+
 async function main() {
+  await redirectCheck()
+  console.log('PASS a redirect is not followed and leaves a write unknown')
   await failedCommitCheck()
   console.log('PASS a failed COMMIT is definite only when the ROLLBACK after it succeeded, and is not sent again otherwise')
   await unprovenFailureCheck()

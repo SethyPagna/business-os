@@ -9,9 +9,11 @@ export interface BackendEnv {
   DB_BACKEND?: unknown
   TURSO_DB_URL?: unknown
   TURSO_AUTH_TOKEN?: unknown
+  /** Optional: exactly `v2` or `v3`; unset keeps the driver's default. */
+  TURSO_PROTOCOL?: unknown
 }
 
-export type DatabaseBackend = { kind: 'd1' } | { kind: 'libsql'; url: string; authToken: string } | { kind: 'refused' }
+export type DatabaseBackend = { kind: 'd1' } | { kind: 'libsql'; url: string; authToken: string; protocol?: 'v2' | 'v3' } | { kind: 'refused' }
 
 export const BACKEND_REFUSED_BODY = {
   success: false,
@@ -50,7 +52,9 @@ export function readDatabaseBackend(env: BackendEnv): DatabaseBackend {
   if (!env.DB_BACKEND) return { kind: 'd1' }
   const url = text(env.TURSO_DB_URL)
   const authToken = text(env.TURSO_AUTH_TOKEN)
-  return env.DB_BACKEND === 'libsql' && TOKEN_TEXT.test(authToken) && isTursoUrl(url) ? { kind: 'libsql', url, authToken } : { kind: 'refused' }
+  const protocol = env.TURSO_PROTOCOL || undefined
+  if (protocol !== undefined && protocol !== 'v2' && protocol !== 'v3') return { kind: 'refused' }
+  return env.DB_BACKEND === 'libsql' && TOKEN_TEXT.test(authToken) && isTursoUrl(url) ? { kind: 'libsql', url, authToken, protocol } : { kind: 'refused' }
 }
 
 /** The 503 every entry point answers while the settings are unusable; null otherwise. */
@@ -67,7 +71,7 @@ function selectedDatabase(env: BackendEnv): D1Database {
   if (known) return known
   const backend = readDatabaseBackend(env)
   const database = backend.kind === 'libsql'
-    ? createD1Facade(createLibsqlDriver({ url: backend.url, authToken: backend.authToken, fetch: (input, init) => fetch(input, init) }))
+    ? createD1Facade(createLibsqlDriver({ url: backend.url, authToken: backend.authToken, protocol: backend.protocol, fetch:(input, init) => fetch(input, init) }))
     : createRefusingD1(() => new DatabaseBackendRefusedError())
   selected.set(env, database)
   return database

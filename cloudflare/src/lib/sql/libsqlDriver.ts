@@ -144,10 +144,14 @@ function connect(config: LibsqlConfig, foreignKeys: boolean): SqlDriver {
         headers: { authorization: `Bearer ${authToken}`, 'content-type': 'application/json' },
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(timeoutMs),
+        // Never carry the body to a host that was not checked.
+        redirect: 'manual',
       })
     } catch (error) {
       return { failed: dropped(error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError') ? 'the wait limit passed' : 'the connection could not be completed') }
     }
+    // The server saw the body before it redirected, so a redirect does not prove nothing ran.
+    if (response.status >= 300 && response.status < 400) return { failed: dropped('the server redirected the request') }
     if (!response.ok) {
       const text = await response.text().then((value) => value, () => '')
       return { failed: refused(response.status, text) }

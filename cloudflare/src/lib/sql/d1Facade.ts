@@ -68,12 +68,21 @@ const unsupported = (name: string) => (): never => {
 }
 
 export function createD1Facade(driver: SqlDriver): D1Database {
+  // D1's fields are numbers, so an unreported count reads 0; said once, or the usage figures would look like no use.
+  let saidNoCounts = false
+  const result = (outcome: StmtResult) => {
+    if (!saidNoCounts && (outcome.meta.rowsRead === null || outcome.meta.rowsWritten === null)) {
+      saidNoCounts = true
+      console.warn('[database] the server reported no row counts; the usage figures are incomplete')
+    }
+    return d1Result(outcome)
+  }
   const statement = (sql: string, args: Stmt['args']) => {
     const one: Stmt = { sql, args }
     const execute = async (): Promise<D1Result<Record<string, unknown>>> => {
       const [outcome] = await waitingTurn(() => driver.independent([one]), ([first]) => isBusy(first))
       if (outcome instanceof SqlError) throw noteLost(outcome)
-      return d1Result(outcome)
+      return result(outcome)
     }
     return {
       facadeStatement: one,
@@ -94,7 +103,7 @@ export function createD1Facade(driver: SqlDriver): D1Database {
       const stmts = statements.map((item) => (item as unknown as { facadeStatement: Stmt }).facadeStatement)
       const options = { readOnly: stmts.every((one) => isReadOnlySql(one.sql)) }
       const out = await waitingTurn(() => driver.atomic(stmts, options), () => false).catch((error) => { throw noteLost(error) })
-      return out.map(d1Result)
+      return out.map(result)
     },
     exec: unsupported('exec'),
     dump: unsupported('dump'),

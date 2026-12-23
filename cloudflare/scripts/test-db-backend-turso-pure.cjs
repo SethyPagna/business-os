@@ -364,7 +364,37 @@ function lostAnswerInImportJobs() {
   for (const guard of writers) assert.match(guard, /if \([^\n]*\.code === 'outcome_unknown'[^\n]*\) throw error/, 'an import job is not failed on a lost answer')
 }
 
+/** F9: the inventory check page knows its own codes, not the driver's. */
+async function inventoryCheckCodes() {
+  const world = await bootBackendWorld({ backend: 'turso', seed: false })
+  const real = console.error
+  console.error = () => {}
+  try {
+    for (const [message, code, expected] of [
+      [`SQLite error: no such column: sales.${PLANTED}`, 'SQLITE_ERROR', 'inventory_check_unavailable'],
+      ['the database is blocked', 'BLOCKED', 'database_usage_limit'],
+    ]) {
+      const realFetch = globalThis.fetch
+      globalThis.fetch = async (url, init) => {
+        if (/inventory_check/.test(String(init?.body))) world.server.next({ echo: message, code })
+        return realFetch(url, init)
+      }
+      const answer = await world.send('GET', '/api/inventory-checks/sessions')
+      globalThis.fetch = realFetch
+      assert.equal(answer.json?.code, expected, `${answer.status} ${answer.text.slice(0, 200)}`)
+      assert.equal(answer.status, 503)
+      if (code === 'BLOCKED') assert.equal(answer.json.error, require('../../frontend/src/lang/en.json').database_usage_limit)
+    }
+  } finally {
+    console.error = real
+    world.close()
+  }
+}
+
 async function main() {
+  await inventoryCheckCodes()
+  console.log('PASS the inventory check answers codes its page knows')
+
   await lostAnswerInUpload()
   console.log('PASS a lost answer in the upload Durable Object is reported as unknown')
   lostAnswerInImportJobs()

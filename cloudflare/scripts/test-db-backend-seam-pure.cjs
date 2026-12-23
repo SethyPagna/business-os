@@ -85,6 +85,35 @@ async function unknownOutcome() {
   assert.equal(mod.exports.isBranchCutoverRetryable(busy), true)
   assert.equal(mod.exports.isBranchCutoverRetryable(definite), false)
   assert.equal(mod.exports.isBranchCutoverRetryable(d1Constraint), false)
+  // A platform error on D1 that carries its own retryable field still decides by its text.
+  assert.equal(mod.exports.isBranchCutoverRetryable(Object.assign(new Error('D1_ERROR: no such table: x'), { retryable: true })), false, 'F15: D1 decides as before')
+}
+
+/** F11: the protocol is a setting, exactly v2 or v3; anything else is refused. F12: missing row counts are said, not silently zero. */
+async function protocolAndCounts() {
+  const { readDatabaseBackend } = load('lib/sql/selectBackend.ts')
+  const env = { DB_BACKEND: 'libsql', TURSO_DB_URL: 'libsql://a-b.turso.io', TURSO_AUTH_TOKEN: 'token' }
+  assert.equal(readDatabaseBackend(env).protocol, undefined, 'no setting keeps the driver default')
+  for (const protocol of ['v2', 'v3']) assert.equal(readDatabaseBackend({ ...env, TURSO_PROTOCOL: protocol }).protocol, protocol)
+  for (const protocol of ['V2', 'v4', '2', ' ']) assert.equal(readDatabaseBackend({ ...env, TURSO_PROTOCOL: protocol }).kind, 'refused', `protocol ${JSON.stringify(protocol)}`)
+  assert.match(source('lib/sql/selectBackend.ts'), /protocol: backend\.protocol/, 'the driver is given the protocol')
+
+  const { createD1Facade } = load('lib/sql/d1Facade.ts')
+  const answering = (rowsRead) => createD1Facade({ independent: async () => [{ rows: [], meta: { rowsRead, rowsWritten: rowsRead, durationMs: 1, changes: 0, lastRowId: null } }] })
+  const warned = []
+  const real = console.warn
+  console.warn = (...args) => warned.push(args.join(' '))
+  try {
+    await answering(3).prepare('SELECT 1').all()
+    assert.equal(warned.length, 0)
+    const silent = answering(null)
+    await silent.prepare('SELECT 1').all()
+    await silent.prepare('SELECT 1').all()
+  } finally {
+    console.warn = real
+  }
+  assert.equal(warned.length, 1, 'F12: missing counts are reported once')
+  assert.match(warned[0], /no row counts/)
 }
 
 async function retryRule() {
@@ -178,6 +207,8 @@ function bothLanguages() {
 async function main() {
   bothLanguages()
   console.log('PASS each database message exists in English and Khmer and the page restates it')
+  await protocolAndCounts()
+  console.log('PASS the protocol setting is v2 or v3 or nothing; missing row counts are reported')
   await unknownOutcome()
   console.log('PASS an unknown outcome is "retry the same request" or redelivery at every place; other errors decide as before')
   await retryRule()

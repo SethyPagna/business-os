@@ -100,6 +100,7 @@ export type Env = {
   DB_BACKEND?: string
   TURSO_DB_URL?: string
   TURSO_AUTH_TOKEN?: string
+  TURSO_PROTOCOL?: string
   // Optional second D1 holding ONLY the bulk import STAGING tables
   // (import_job_rows, import_job_source_rows) -- see lib/db.ts's D1Compat
   // .staging field. When bound (production), getDb(env).staging points here so
