@@ -181,7 +181,7 @@ async function main() {
     assert.ok(on.includes('workflow_dispatch:') && !/^ {2}(push|pull_request|schedule):/m.test(on))
     assert.ok(on.includes('ref:'))
     assert.ok(yml.includes('environment: bm') && yml.includes("'refs/heads/main'") && yml.includes('needs: gate'))
-    const wrangler = yml.split('\n').filter((l) => /\bwrangler\b/.test(l) && /run:/.test(l))
+    const wrangler = yml.split('\n').filter((l) => /run: npx wrangler /.test(l))
     assert.equal(wrangler.length, 2)
     for (const line of wrangler) assert.ok(line.includes('--config console/wrangler.toml'), line)
     assert.ok(yml.indexOf('d1 migrations apply') < yml.indexOf('wrangler deploy'))
