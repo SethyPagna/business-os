@@ -694,7 +694,7 @@
   "label_cost": "Cost price",
   "last_to_first": "Last–first",
   "lines_received": "line(s) received",
-  "load_failed": "Products not loaded",
+  "load_failed": "Not loaded",
   "lock_current_pricing": "Lock current pricing",
   "lot": "received date",
   "lots_without_cost": "without cost",

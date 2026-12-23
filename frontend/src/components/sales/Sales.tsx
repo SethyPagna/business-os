@@ -2809,7 +2809,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
     return (
       <div className="flex-1 flex flex-col items-center justify-center gap-4 p-8">
         <div className="text-4xl">!</div>
-        <p className="text-center font-medium text-red-600 dark:text-red-400">{loadError}</p>
+        <p role="alert" className="ui-error text-center">{loadError}</p>
         <button type="button" onClick={retrySalesReads} className="btn-primary">
           {t('retry') || 'Retry'}
         </button>
@@ -3022,7 +3022,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
         ) : null}
 
       {salesReadError && !loading ? (
-        <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">
+        <div role="alert" className="ui-error mb-3 flex flex-wrap items-center justify-between gap-2">
           <span>{salesReadError}</span>
           <button type="button" onClick={retrySalesReads} className="btn-secondary px-3 py-1 text-xs">
             {t('retry') || 'Retry'}

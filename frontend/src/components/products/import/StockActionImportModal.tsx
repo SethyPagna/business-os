@@ -335,7 +335,7 @@ export default function StockActionImportModal({ onClose, onDone, t, notify, top
             </div>
           ) : null}
 
-          {error ? <div className="text-sm text-red-600 dark:text-red-400">{error}</div> : null}
+          {error ? <div role="alert" className="ui-error">{error}</div> : null}
           {!canEditCosts ? <p role="status" className="text-xs text-amber-700 dark:text-amber-300">{tr('product_cost_import_required', 'This import format needs View and Edit product costs.')}</p> : null}
 
           <div className="flex gap-2">

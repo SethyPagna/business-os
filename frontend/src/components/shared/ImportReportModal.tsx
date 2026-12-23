@@ -187,7 +187,7 @@ export default function ImportReportModal({ jobId, onClose, title }: ImportRepor
           {t('import_report_loading')}
         </div>
       ) : error ? (
-        <div className="py-8 text-center text-red-600 dark:text-red-400 text-sm">{error}</div>
+        <div role="alert" className="ui-error my-4 text-center">{error}</div>
       ) : !report ? (
         <div className="py-8 text-center text-gray-500 dark:text-gray-400 text-sm">{t('import_report_unavailable')}</div>
       ) : (

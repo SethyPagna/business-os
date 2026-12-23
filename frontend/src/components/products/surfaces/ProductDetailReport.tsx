@@ -432,7 +432,7 @@ export default function ProductDetailReport({ productId, barcode, t, fmtUSD, lea
                   {drill === 'loading' || drill === undefined ? (
                     <p className="py-1 text-center text-gray-400">{tr('loading', 'Loading')}...</p>
                   ) : drill === 'error' ? (
-                    <p className="py-1 text-center text-red-500">{tr('load_failed', 'Failed to load')}</p>
+                    <p role="alert" className="ui-error-field text-center">{tr('load_failed', 'Not loaded')}</p>
                   ) : !drill.length ? (
                     <p className="py-1 text-center text-gray-400">{tr('no_data_found', 'No data found')}</p>
                   ) : drill.map((sale) => (
@@ -511,7 +511,7 @@ export default function ProductDetailReport({ productId, barcode, t, fmtUSD, lea
                 {drill === 'loading' || drill === undefined ? (
                   <p className="py-1 text-center text-gray-400">{tr('loading', 'Loading')}...</p>
                 ) : drill === 'error' ? (
-                  <p className="py-1 text-center text-red-500">{tr('load_failed', 'Failed to load')}</p>
+                  <p role="alert" className="ui-error-field text-center">{tr('load_failed', 'Not loaded')}</p>
                 ) : !drill.length ? (
                   <p className="py-1 text-center text-gray-400">{tr('no_data_found', 'No data found')}</p>
                 ) : drill.map((lot) => (
@@ -546,7 +546,7 @@ export default function ProductDetailReport({ productId, barcode, t, fmtUSD, lea
       <Pill section="movements" label={tr('stock_change_ledger', 'Stock Changes')} count={movementsTotal} loading={movementsLoading} />
       <Pill section="sales" label={tr('sales', 'Sales')} count={salesTxCount} loading={reportLoading} />
       <Pill section="suppliers" label={tr('suppliers', 'Suppliers')} count={suppliersCount} loading={reportLoading} />
-      {loadError ? <p className="basis-full rounded-lg bg-red-50 px-2.5 py-1.5 text-xs text-red-600 dark:bg-red-900/20 dark:text-red-300">{loadError}</p> : null}
+      {loadError ? <p role="alert" className="ui-error basis-full">{loadError}</p> : null}
 
       {active && typeof document !== 'undefined' ? createPortal((
         <div

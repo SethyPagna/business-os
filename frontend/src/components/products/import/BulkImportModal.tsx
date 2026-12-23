@@ -3075,7 +3075,7 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
           </div>
           {canViewCosts && Array.isArray(result.errors) && result.errors.length ? (
             <div>
-              <p className="mb-1 text-sm font-medium text-red-600">{T('errors_count', 'Errors ({n})').replace('{n}', String(result.errors.length))}</p>
+              <p className="ui-error mb-1">{T('errors_count', 'Errors ({n})').replace('{n}', String(result.errors.length))}</p>
               <div className="max-h-40 space-y-1 overflow-auto rounded-lg bg-red-50 p-3 text-xs text-red-600 dark:bg-red-900/20">
                 {result.errors.map((message, index) => <div key={index}>{message}</div>)}
               </div>

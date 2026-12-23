@@ -113,7 +113,7 @@ export default function PasswordResetRequests({ t, notify, refreshKey, onReset }
         <KeyRound className="h-4 w-4 shrink-0 text-primary-700 dark:text-primary-300" aria-hidden="true" />
         <span className="min-w-0 break-words">{tr(t, 'password_reset_requests_title', 'Password reset requests')}</span>
       </div>
-      {error ? <div role="alert" className="flex items-center gap-2 text-sm text-red-700 dark:text-red-300">
+      {error ? <div role="alert" className="ui-error flex items-center gap-2">
         <span className="min-w-0 flex-1 break-words">{error}</span>
         <button type="button" className="btn-secondary min-h-11 min-w-11 shrink-0" aria-label={tr(t, 'retry', 'Retry')} title={tr(t, 'retry', 'Retry')} onClick={() => { void load() }}><RefreshCw className="h-4 w-4" aria-hidden="true" /></button>
       </div> : null}

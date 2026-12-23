@@ -437,10 +437,10 @@ function DiagnosticsPanel({ syncUrl, syncConnected, active = true, initialDebugL
       </div>
 
       {writeErrors.length > 0 ? (
-        <div className="border-b border-red-200 bg-red-50 px-4 py-2 dark:bg-red-900/20">
-          <p className="mb-1 text-xs font-semibold text-red-700">Write blocked - data was not saved to the server:</p>
+        <div className="ui-error mx-4 my-2">
+          <p className="mb-1 text-xs font-semibold">Write blocked - data was not saved to the server:</p>
           {writeErrors.slice(0, 5).map((entry) => (
-            <p key={entry._id} className="truncate text-xs text-red-600">
+            <p key={entry._id} className="truncate text-xs">
               [{entry.ts?.slice(11, 19)}] <strong>{entry.channel}</strong>: {entry.error}
             </p>
           ))}

@@ -613,7 +613,7 @@ function JobProgressCard({ job, copy, onClear, onCancel }: JobProgressCardProps)
   const metrics = job.metrics || {}
   const elapsed = formatElapsed(job.started_at || job.created_at)
   return (
-    <div data-testid="backup-job-progress" className={`mt-4 rounded-2xl border p-4 text-sm ${failed ? 'border-red-200 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950/30 dark:text-red-200' : completed ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200' : 'border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-900/40 dark:bg-blue-900/20 dark:text-blue-100'}`}>
+    <div data-testid="backup-job-progress" className={`mt-4 rounded-2xl border p-4 text-sm ${failed ? 'ui-error' : completed ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200' : 'border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-900/40 dark:bg-blue-900/20 dark:text-blue-100'}`}>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <div className="font-semibold">{job.message || copy('job_running', 'Working...')}</div>

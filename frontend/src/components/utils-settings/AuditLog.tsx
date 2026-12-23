@@ -886,7 +886,7 @@ export default function AuditLog() {
             <p className="mb-1 text-sm font-semibold text-red-700 dark:text-red-300">
               {(t('error') || 'Error')}: {t('audit_log') || 'Audit Log'}
             </p>
-            <p className="mb-2 text-xs text-red-600 dark:text-red-400">{error}</p>
+            <p role="alert" className="ui-error mb-2">{error}</p>
             <button onClick={handleRefresh} className="text-xs font-medium text-red-600 hover:underline dark:text-red-400">
               {t('retry') || 'Try again'}
             </button>

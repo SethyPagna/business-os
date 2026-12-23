@@ -551,7 +551,7 @@ export default function ReviewQueue() {
             />
             <div className="mt-1 flex items-start gap-2">
               {rejectDraft.refusal ? (
-                <p role="alert" className="min-w-0 flex-1 text-xs leading-relaxed text-red-600 dark:text-red-300">{rejectDraft.refusal}</p>
+                <p role="alert" className="ui-error-field min-w-0 flex-1 leading-relaxed">{rejectDraft.refusal}</p>
               ) : null}
               <span
                 id="review-reject-reason-count"
