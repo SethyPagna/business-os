@@ -10,6 +10,8 @@ import { SqlError } from './sql/errors'
 
 export const MOVE_ROUTE_TABLE = '_move_route'
 export const MOVE_LOG_TABLE = '_move_log'
+/** Which row holds each unique key of a replaced table. */
+export const MOVE_KEY_TABLE = '_move_key'
 
 export type MovePhase = 'live' | 'holding' | 'left' | 'returning' | 'follower' | 'ready'
 
@@ -18,16 +20,17 @@ export const NOT_CAPTURED: readonly string[] = ['quota_usage']
 
 /**
  * Tables the code writes with INSERT OR REPLACE. The row it replaces goes without its delete trigger (recursive_triggers is
- * off), so its number is logged before the insert. The two import tables are here because db.staging is the main database
- * when there is no IMPORT_DB.
+ * off), so the triggers keep each unique key's row number in _move_key and log the old number from there. A before-insert
+ * trigger would also write when the insert is ignored, D1 counts trigger writes in meta.changes, and the lock claims read
+ * that. The two import tables are here because db.staging is the main database when there is no IMPORT_DB.
  */
 export const REPLACE_TABLES: readonly string[] = [
   'settings', 'system_flags', 'product_conflict_marks', 'import_job_image_matches', 'import_job_image_renames',
   'import_job_rows', 'import_job_source_rows',
 ]
 
-/** A unique key as its columns and their collations; the row number itself is always one more key. */
-export type ReplaceKey = Array<{ column: string; collation: string }>
+/** A unique key as its columns. */
+export type ReplaceKey = string[]
 
 export interface CaptureTrigger { name: string; table: string; sql: string }
 
@@ -47,9 +50,11 @@ const CREATE_TABLES = [
   pruned_upto INTEGER NOT NULL DEFAULT 0,
   CHECK(phase<>'holding' OR hold_until IS NOT NULL))`,
   `CREATE TABLE IF NOT EXISTS ${MOVE_LOG_TABLE}(seq INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT NOT NULL, rid INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS ${MOVE_KEY_TABLE}(tbl TEXT NOT NULL, keyno INTEGER NOT NULL, rid INTEGER NOT NULL, k TEXT, PRIMARY KEY(tbl,keyno,rid))`,
+  `CREATE INDEX IF NOT EXISTS _move_key_k ON ${MOVE_KEY_TABLE}(tbl,keyno,k)`,
 ]
 
-const dropTables = [`DROP TABLE IF EXISTS ${MOVE_LOG_TABLE}`, `DROP TABLE IF EXISTS ${MOVE_ROUTE_TABLE}`]
+const dropTables = [MOVE_KEY_TABLE, MOVE_LOG_TABLE, MOVE_ROUTE_TABLE].map((table) => `DROP TABLE IF EXISTS ${table}`)
 
 const REFUSE = `  SELECT RAISE(ABORT,'database_moved') WHERE EXISTS(SELECT 1 FROM ${MOVE_ROUTE_TABLE}
     WHERE id=1 AND apply_pass=0 AND (phase NOT IN ('live','ready','holding') OR (phase='holding' AND hold_until>unixepoch('now','subsec'))));`
@@ -60,28 +65,52 @@ const NOT_APPLYING = `COALESCE((SELECT apply_pass FROM ${MOVE_ROUTE_TABLE} WHERE
 const logRow = (table: string, rid: string, when?: string): string =>
   `  INSERT INTO ${MOVE_LOG_TABLE}(tbl,rid) SELECT '${table}', ${rid} WHERE ${when ? `${when} AND ` : ''}${NOT_APPLYING};`
 
-/** The triggers of one table, LF only. `replaceKeys` (a replaced table only) adds the before-insert trigger. */
+/** A key's value as one text; NULL when any part is NULL, which conflicts with nothing. */
+function keyText(row: '' | 'NEW.' | 'OLD.', key: ReplaceKey): string {
+  const columns = key.map((column) => `${row}${quoteIdent(column)}`)
+  return `CASE WHEN ${columns.map((column) => `${column} IS NULL`).join(' OR ')} THEN NULL ELSE ${columns.map((column) => `quote(${column})`).join("||','||")} END`
+}
+
+/**
+ * The _move_key upkeep of one key. It runs under apply_pass too; only the log line does not. A row that takes over a key
+ * logs the number that held it. An update that keeps key and row number writes nothing.
+ */
+function keyLines(table: string, rid: string, key: ReplaceKey, keyno: number, event: 'insert' | 'update' | 'delete'): string[] {
+  const own = `tbl='${table}' AND keyno=${keyno}`
+  const forget = (match: string) => `  DELETE FROM ${MOVE_KEY_TABLE} WHERE ${own} AND ${match};`
+  if (event === 'delete') return [forget(`rid=OLD.${rid}`)]
+  const next = keyText('NEW.', key)
+  const moved = event === 'update' ? `(NEW.${rid}<>OLD.${rid} OR (${next}) IS NOT (${keyText('OLD.', key)}))` : '1'
+  return [
+    ...(event === 'insert' ? [`  INSERT INTO ${MOVE_LOG_TABLE}(tbl,rid) SELECT '${table}', rid FROM ${MOVE_KEY_TABLE} WHERE ${own} AND k=(${next}) AND rid<>NEW.${rid} AND ${NOT_APPLYING};`] : []),
+    ...(event === 'update' ? [forget(`rid=OLD.${rid} AND ${moved}`)] : []),
+    forget(`rid=NEW.${rid} AND ${moved}`),
+    forget(`k=(${next}) AND ${moved}`),
+    `  INSERT INTO ${MOVE_KEY_TABLE}(tbl,keyno,rid,k) SELECT '${table}', ${keyno}, NEW.${rid}, ${next} WHERE ${moved};`,
+  ]
+}
+
+/** The triggers of one table, LF only. `replaceKeys` (a replaced table only) adds the key upkeep. */
 export function triggerSql(table: string, rid: string, replaceKeys?: ReplaceKey[]): CaptureTrigger[] {
   const on = quoteIdent(table)
   const trigger = (letter: string, when: string, lines: string[]): CaptureTrigger => {
     const name = `_move_${letter}_${table}`
     return { name, table, sql: [`CREATE TRIGGER ${quoteIdent(name)} ${when} ON ${on} BEGIN`, REFUSE, ...lines, 'END'].join('\n') }
   }
-  const triggers = [
-    trigger('i', 'AFTER INSERT', [logRow(table, `NEW.${rid}`)]),
-    trigger('u', 'AFTER UPDATE', [logRow(table, `OLD.${rid}`), logRow(table, `NEW.${rid}`, `NEW.${rid}<>OLD.${rid}`)]),
-    trigger('d', 'AFTER DELETE', [logRow(table, `OLD.${rid}`)]),
+  const keys = (event: 'insert' | 'update' | 'delete') => (replaceKeys ?? []).flatMap((key, keyno) => keyLines(table, rid, key, keyno, event))
+  return [
+    trigger('i', 'AFTER INSERT', [logRow(table, `NEW.${rid}`), ...keys('insert')]),
+    trigger('u', 'AFTER UPDATE', [logRow(table, `OLD.${rid}`), logRow(table, `NEW.${rid}`, `NEW.${rid}<>OLD.${rid}`), ...keys('update')]),
+    trigger('d', 'AFTER DELETE', [logRow(table, `OLD.${rid}`), ...keys('delete')]),
   ]
-  if (replaceKeys) {
-    // One statement per key, so that each is an index seek.
-    const replaced = (match: string) => `  INSERT INTO ${MOVE_LOG_TABLE}(tbl,rid) SELECT '${table}', ${rid} FROM ${on} WHERE ${match} AND ${NOT_APPLYING};`
-    const lines = [replaced(`${rid}=NEW.${rid}`)]
-    for (const key of replaceKeys) {
-      lines.push(replaced(key.map(({ column, collation }) => `${quoteIdent(column)}=NEW.${quoteIdent(column)} COLLATE ${collation}`).join(' AND ')))
-    }
-    triggers.push(trigger('r', 'BEFORE INSERT', lines))
-  }
-  return triggers
+}
+
+/** Fills _move_key from the rows a replaced table holds; runs in the transaction that creates its triggers. */
+function keySeed(table: string, rid: string, replaceKeys: ReplaceKey[]): string[] {
+  return [
+    `DELETE FROM ${MOVE_KEY_TABLE} WHERE tbl='${table}'`,
+    ...replaceKeys.map((key, keyno) => `INSERT INTO ${MOVE_KEY_TABLE}(tbl,keyno,rid,k) SELECT '${table}', ${keyno}, ${rid}, ${keyText('', key)} FROM ${quoteIdent(table)}`),
+  ]
 }
 
 async function rowsOf<R>(driver: SqlDriver, sql: string): Promise<R[]> {
@@ -100,22 +129,26 @@ async function replaceKeysOf(driver: SqlDriver, table: string): Promise<ReplaceK
   for (const index of indexes.sort((a, b) => (a.name < b.name ? -1 : 1))) {
     const columns = (await rowsOf<{ seqno: number; cid: number; name: string | null; coll: string; key: number }>(driver, `PRAGMA index_xinfo(${quoteIdent(index.name)})`))
       .filter((column) => Number(column.key) === 1)
-    if (columns.some((column) => column.name === null)) throw new CopyRefusal('replace_key_unsupported', table)
-    keys.push(columns.sort((a, b) => Number(a.seqno) - Number(b.seqno)).map((column) => ({ column: column.name as string, collation: quoteIdent(column.coll) })))
+    // Another collation or an expression would make _move_key miss a conflict.
+    if (columns.some((column) => column.name === null || column.coll !== 'BINARY')) throw new CopyRefusal('replace_key_unsupported', table)
+    keys.push(columns.sort((a, b) => Number(a.seqno) - Number(b.seqno)).map((column) => column.name as string))
   }
   return keys
 }
 
-/** Every trigger the database should have, for the tables it has now, in table order. */
-async function expectedTriggers(driver: SqlDriver, master: MasterRow[]): Promise<CaptureTrigger[]> {
+interface TableCapture { triggers: CaptureTrigger[]; seed: string[] }
+
+/** What the database should have, for the tables it has now, in table order. */
+async function expectedCapture(driver: SqlDriver, master: MasterRow[]): Promise<TableCapture[]> {
   const tables = planSchema(master).tables.filter((table) => !table.virtual && !NOT_CAPTURED.includes(table.name)).map((table) => table.name)
   const infos = await read(driver, tables.map((table) => `PRAGMA table_info(${quoteIdent(table)})`))
-  const triggers: CaptureTrigger[] = []
+  const capture: TableCapture[] = []
   for (const [i, table] of tables.entries()) {
     const rid = ridColumnFor(infos[i].rows.map((column) => String(column.name)))
-    triggers.push(...triggerSql(table, rid, REPLACE_TABLES.includes(table) ? await replaceKeysOf(driver, table) : undefined))
+    const keys = REPLACE_TABLES.includes(table) ? await replaceKeysOf(driver, table) : undefined
+    capture.push({ triggers: triggerSql(table, rid, keys), seed: keys ? keySeed(table, rid, keys) : [] })
   }
-  return triggers
+  return capture
 }
 
 const moveTriggers = (master: MasterRow[]) => new Map(master.filter((row) => row.type === 'trigger' && row.name.startsWith('_move_')).map((row) => [row.name, row]))
@@ -138,18 +171,18 @@ export async function installCapture(driver: SqlDriver, options: { phase: MovePh
   ])
   const master = await masterRows(driver)
   const present = moveTriggers(master)
-  const wanted = (await expectedTriggers(driver, master)).filter((one) => present.get(one.name)?.sql !== one.sql)
-  const byTable = new Map<string, CaptureTrigger[]>()
-  for (const one of wanted) byTable.set(one.table, [...(byTable.get(one.table) ?? []), one])
-  for (const group of chunk([...byTable.values()], tablesPerGroup)) {
-    await driver.atomic(group.flat().flatMap((one) => [
-      ...(present.has(one.name) ? [stmt(`DROP TRIGGER ${quoteIdent(one.name)}`)] : []),
-      stmt(one.sql),
-    ]))
+  const wanted = (await expectedCapture(driver, master))
+    .map(({ triggers, seed }) => ({ triggers: triggers.filter((one) => present.get(one.name)?.sql !== one.sql), seed }))
+    .filter(({ triggers }) => triggers.length)
+  for (const group of chunk(wanted, tablesPerGroup)) {
+    await driver.atomic(group.flatMap(({ triggers, seed }) => [
+      ...triggers.flatMap((one) => [...(present.has(one.name) ? [`DROP TRIGGER ${quoteIdent(one.name)}`] : []), one.sql]),
+      ...seed,
+    ]).map((sql) => stmt(sql)))
   }
 }
 
-/** Drops the triggers in groups, and the two tables in the same transaction as the last group. */
+/** Drops the triggers in groups, and the move's tables in the same transaction as the last group. */
 export async function removeCapture(driver: SqlDriver, options: { tablesPerGroup?: number } = {}): Promise<void> {
   const tablesPerGroup = options.tablesPerGroup ?? DEFAULT_TABLES_PER_GROUP
   const names = [...moveTriggers(await masterRows(driver)).keys()].sort()
@@ -160,12 +193,12 @@ export async function removeCapture(driver: SqlDriver, options: { tablesPerGroup
   await driver.atomic([...last.map(drop), ...dropTables].map((sql) => stmt(sql)))
 }
 
-/** True when the route row, the log and every trigger of every captured table are there, with the text this code writes. */
+/** True when the route row, the move's tables and every trigger of every captured table are there, with the text this code writes. */
 export async function captureComplete(driver: SqlDriver): Promise<boolean> {
   const master = await masterRows(driver)
   const tables = new Set(master.filter((row) => row.type === 'table').map((row) => row.name))
-  if (!tables.has(MOVE_ROUTE_TABLE) || !tables.has(MOVE_LOG_TABLE)) return false
+  if (![MOVE_ROUTE_TABLE, MOVE_LOG_TABLE, MOVE_KEY_TABLE].every((table) => tables.has(table))) return false
   if (!(await rowsOf(driver, `SELECT 1 AS present FROM ${MOVE_ROUTE_TABLE} WHERE id=1`)).length) return false
   const present = moveTriggers(master)
-  return (await expectedTriggers(driver, master)).every((one) => present.get(one.name)?.sql === one.sql)
+  return (await expectedCapture(driver, master)).every(({ triggers }) => triggers.every((one) => present.get(one.name)?.sql === one.sql))
 }
