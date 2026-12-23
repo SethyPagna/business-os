@@ -149,8 +149,8 @@ async function main() {
     console.log(`rows copied ${rows}; rows D1 billed for the table pages ${pageReads}; for everything the job asked ${total.rowsRead} in ${total.calls} calls`)
     console.log('table: rows / rows read')
     for (const [name, t] of read.slice(0, LARGE ? 40 : 8)) console.log(`  ${name}: ${t.rows} / ${t.rowsRead}`)
-    // Copy and verify each read a row twice: once for its size, which bounds the answer, and once for its values.
-    for (const [name, t] of read) assert.ok(t.rowsRead <= 4 * t.rows,`${name}: ${t.rowsRead} rows read for ${t.rows} rows`)
+    // The copy reads a row twice (its size, which bounds the answer, then its values); the check reads its values once.
+    for (const [name, t] of read) assert.ok(t.rowsRead <= 3 * t.rows,`${name}: ${t.rowsRead} rows read for ${t.rows} rows`)
     assert.equal(server.db.prepare("SELECT CAST(value AS TEXT) AS v FROM settings WHERE key='copy_int64'").get().v, '9223372036854775807')
     assert.equal(server.db.prepare("SELECT hex(value) AS h FROM settings WHERE key='copy_nul'").get().h, '610062')
 

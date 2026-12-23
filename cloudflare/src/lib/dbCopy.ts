@@ -2,8 +2,9 @@
 //
 // All progress lives in one row of `_copy_job` in the database being written, so the old database is not changed by a
 // running job. Every write is one batch that first checks the row's sequence number: two runners, or a write whose answer
-// was lost, can never load the same rows twice. Each source row is read twice: once to copy it and once to prove the source
-// did not change; the target is read once against the same fingerprint.
+// was lost, can never load the same rows twice. The values of each source row are read twice: once to copy them and once to
+// prove the source did not change; the target is read once against the same fingerprint. The source is also asked each row's
+// size before the copy, and the target before the check, to bound the answers.
 //
 // Rows carry passwords, keys and customer data. A failure records only the phase, table, page number and a fixed code, and
 // nothing here logs a value, a statement, a database message, the address or the token.
@@ -352,9 +353,9 @@ class Run {
   }
 
   /** How many rows of the next page keep it inside the byte limit. */
-  private async sizePage(name: string, progress: TableProgress, columns: string[], rid: string, after: string | null, asked: number): Promise<{ rows: number; ended: boolean }> {
-    const look = await query(this.source, sizeSql(name, columns, rid, after, asked))
-    progress.rowsRead += look.meta.rowsRead ?? look.rows.length
+  private async sizePage(side: SqlDriver, name: string, progress: TableProgress, columns: string[], rid: string, after: string | null, asked: number): Promise<{ rows: number; ended: boolean }> {
+    const look = await query(side, sizeSql(name, columns, rid, after, asked))
+    if (side === this.source) progress.rowsRead += look.meta.rowsRead ?? look.rows.length
     return fitPage(look.rows as Array<{ b?: unknown }>, asked)
   }
 
@@ -377,7 +378,7 @@ class Run {
     const columns = progress.columns!
     const rid = progress.rid!
     const asked = this.limitFor(progress)
-    const fit = await this.sizePage(name, progress, columns, rid, progress.cursor, asked)
+    const fit = await this.sizePage(this.source, name, progress, columns, rid, progress.cursor, asked)
     const rows = fit.rows ? await this.readPage(progress, pageSql(name, columns, rid, progress.cursor, fit.rows), columns.length, name) : []
     if (!rows.length) {
       this.job.at += 1
@@ -485,10 +486,11 @@ class Run {
     const rid = progress.rid ?? ridColumnFor(columns)
     const check = progress.check ?? (progress.check = { cursor: null, rows: 0, targetRows: 0, source: EMPTY_HASH, target: EMPTY_HASH })
     const asked = this.limitFor(progress)
-    const fit = await this.sizePage(name, progress, columns, rid, check.cursor, asked)
-    const source = fit.rows ? await this.readPage(progress, pageSql(name, columns, rid, check.cursor, fit.rows), columns.length, name) : []
-    // One row further at the end, so that a row only the new database holds is seen.
+    // Sized on the new database, whose rows are the same, so that the old one is read once here.
+    const fit = await this.sizePage(this.target, name, progress, columns, rid, check.cursor, asked)
+    // One row further at the end, on both sides, so that a row only one of them holds is seen.
     const limit = fit.ended ? Math.min(fit.rows + 1, COPY_PAGE_ROWS_MAX) : fit.rows
+    const source = await this.readPage(progress, pageSql(name, columns, rid, check.cursor, limit), columns.length, name)
     const target = pageRows((await query(this.target, pageSql(name, columns, rid, check.cursor, limit))).rows, columns.length, name)
     for (const row of source) check.source = chainHash(check.source, row)
     for (const row of target) check.target = chainHash(check.target, row)
@@ -496,8 +498,9 @@ class Run {
     check.targetRows += target.length
     if (source.length) check.cursor = source[source.length - 1].rid
     if (fit.ended) {
-      if (check.source !== progress.hash || check.rows !== progress.rows) throw new CopyRefusal('source_changed', name)
+      // The new database first: its sizes set how far the old one was read.
       if (check.target !== progress.hash || check.targetRows !== progress.rows) throw new CopyRefusal('target_differs', name)
+      if (check.source !== progress.hash || check.rows !== progress.rows) throw new CopyRefusal('source_changed', name)
       progress.verified = true
       this.job.at += 1
     } else if (check.source !== check.target) {

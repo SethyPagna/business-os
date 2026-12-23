@@ -78,7 +78,7 @@ async function fullCopy() {
   for (const name of job.order) {
     if (job.tables[name].cls !== 'copy') { assert.equal(w.reads.get(name), undefined, `${name} is never read`); continue }
     assert.equal(w.reads.get(name) ?? 0, 2 * job.tables[name].rows, `${name}: each source row read twice`)
-    assert.equal(job.tables[name].rowsRead, 4 * job.tables[name].rows, `${name}: and the job reports it, with the size look before each page`)
+    assert.equal(job.tables[name].rowsRead, 3 * job.tables[name].rows, `${name}: and the job reports it, with the size look before each copied page`)
   }
   assert.equal(w.data.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name LIKE '%copy_job'").get().n, 0, 'the old database holds no job table')
   w.server.close()
@@ -215,6 +215,17 @@ async function skippedTables() {
   assert.deepEqual([late.outcome, late.job.failure.code, late.job.failure.table], ['failed', 'source_changed', 'customers'])
   copied.server.close()
   console.log('PASS a write to a copied table during verify still fails the job')
+
+  // The check is sized on the new database, which does not hold a row added to the old one after the copy.
+  const appended = world()
+  await started(appended)
+  await toVerify(appended)
+  assert.ok((await jobOf(appended)).tables.customers.rows > 0, 'control: the table has rows')
+  appended.data.exec("INSERT INTO customers(name) VALUES ('added after the copy')")
+  const added = await finished(appended)
+  assert.deepEqual([added.outcome, added.job.failure?.code, added.job.failure?.table], ['failed', 'source_changed', 'customers'])
+  appended.server.close()
+  console.log('PASS a row added to the old database after the copy fails the job')
 
   // A new isolate of the old database may record its start-up check during a move: that row is a per-build cache.
   const cache = world()
