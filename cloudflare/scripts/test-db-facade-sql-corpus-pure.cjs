@@ -58,8 +58,13 @@ const DISGUISES = [
   'WITH a AS (SELECT 1) REPLACE INTO t(id) SELECT * FROM a',
   'VACUUM',
   'explain_nothing',
+  '/* a */ DELETE FROM sales /* b */ select 1',
+  '-- select\nDELETE FROM sales',
+  '/* never closed SELECT 1',
+  "/* x */ WITH a AS (SELECT replace(name,'a','b') FROM t) DELETE FROM t",
+  'WITH a AS (SELECT 1) REPLACE  INTO t SELECT * FROM a',
 ]
-const READS = ['SELECT 1', "select name FROM products WHERE name = 'delete from x'", 'WITH a AS (SELECT 1) SELECT * FROM a', 'EXPLAIN QUERY PLAN SELECT 1', "SELECT ';' AS s", 'SELECT 1;  ', 'SELECT updated_at, deleted_at FROM sales']
+const READS = ['SELECT 1', "select name FROM products WHERE name = 'delete from x'", 'WITH a AS (SELECT 1) SELECT * FROM a', 'EXPLAIN QUERY PLAN SELECT 1', "SELECT ';' AS s", 'SELECT 1;  ', 'SELECT updated_at, deleted_at FROM sales', '/* note */ SELECT 1', "-- note\n  /* more * stars **/ WITH a AS (SELECT 1) SELECT * FROM a", "WITH a AS (SELECT replace(name,'a','b') AS n FROM t) SELECT * FROM a"]
 
 const misread = (classify, texts) => texts.filter((text) => classify(text))
 
