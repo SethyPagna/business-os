@@ -222,7 +222,8 @@ async function bootBackendWorld({ backend = 'd1', seed = true, sources = {}, env
     try { json = JSON.parse(text) } catch { /* not JSON */ }
     return { status: response.status, json, text, setCookie: response.headers.get('set-cookie') }
   }
-  world.queue = (name, bodies) => settled(() => world.worker.queue({ queue: name, messages: bodies.map((body, i) => ({ id: `m${i}`, timestamp: new Date(), attempts: 1, body, ack() {}, retry() {} })), ackAll() {}, retryAll() {} }, world.env))
+  world.retries = []
+  world.queue = (name, bodies, attempts = 1) => settled(() => world.worker.queue({ queue: name, messages: bodies.map((body, i) => ({ id: `m${i}`, timestamp: new Date(), attempts, body, ack() {}, retry(options) { world.retries.push(options) } })), ackAll() {}, retryAll() {} }, world.env))
   world.cron = (cron) => settled((ctx) => world.worker.scheduled({ cron, scheduledTime: Date.now() }, world.env, ctx))
   world.durableUpload = () => new world.SyncUploadSession({ storage: durableStorage(), blockConcurrencyWhile: (fn) => fn() }, world.env)
 

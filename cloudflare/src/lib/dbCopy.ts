@@ -74,6 +74,8 @@ export interface CopyJob {
   warnings: string[]
   search: SearchCheck[]
   failure: CopyFailure | null
+  /** When the job was last written, epoch ms: a slow job moves, a dead one does not. */
+  progressAt?: number
 }
 
 export type CopyOutcome = 'more' | 'verified' | 'failed' | 'aborted' | 'stale' | 'gone'
@@ -188,7 +190,7 @@ export async function createCopyJob(ends: CopyEnds, input: { jobId: string; page
   }
   const job: CopyJob = {
     id: input.jobId, direction: ends.direction, state: 'running', phase: 'schema', pageRows: pageRowsAsked as number, searchTerms,
-    order: [], tables: {}, at: 0, step: 0, warnings: [], search: [], failure: null,
+    order: [], tables: {}, at: 0, step: 0, warnings: [], search: [], failure: null, progressAt: Date.now(),
   }
   await ends.target.atomic([
     stmt(`CREATE TABLE ${COPY_JOB_TABLE}(id TEXT PRIMARY KEY, seq INTEGER NOT NULL, data TEXT NOT NULL)`),
@@ -198,6 +200,7 @@ export async function createCopyJob(ends: CopyEnds, input: { jobId: string; page
 }
 
 async function writeJob(target: SqlDriver, seq: number, job: CopyJob, stmts: Stmt[] = []): Promise<void> {
+  job.progressAt = Date.now()
   await target.atomic([
     stmt(`SELECT CASE WHEN (SELECT seq FROM ${COPY_JOB_TABLE} WHERE id=?)=? THEN 1 ELSE json_extract('[1]','$[copy_cursor_moved]') END`, [job.id, seq]),
     ...stmts,
@@ -603,10 +606,14 @@ export async function runCopyMessage(env: CopyQueueEnv, message: DatabaseCopyMes
   return outcome
 }
 
+/** A running job that has not moved for this long has no message left (queue.ts waits less than this in all). */
+export const COPY_STALLED_MS = 20 * 60_000
+
 /** What may leave the server: names of tables, counts and fixed codes. The search terms and every row stay behind. */
 export function copySummary(job: CopyJob): Record<string, unknown> {
+  const stalled = job.state === 'running' && Date.now() - (job.progressAt ?? 0) > COPY_STALLED_MS
   return {
-    jobId: job.id, direction: job.direction, state: job.state, phase: job.phase, pageRows: job.pageRows, failure: job.failure,
+    jobId: job.id, direction: job.direction, state: stalled ? 'stalled' : job.state, progressAt: new Date(job.progressAt ?? 0).toISOString(), phase: job.phase, pageRows: job.pageRows, failure: job.failure,
     warnings: job.warnings, search: job.search,
     tables: job.order.map((name) => {
       const progress = job.tables[name]

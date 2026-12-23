@@ -273,6 +273,30 @@ async function forbiddenMoves() {
   console.log('PASS every forbidden move is refused')
 }
 
+/** A Turso outage longer than every retry: the message is dropped, the job says so, and `resume` finishes it. */
+async function outage() {
+  const world = await boot()
+  const jobId = (await world.operator('begin', { direction: 'to-turso', actorId: world.actorId })).json.jobId
+  const [message] = world.queued.splice(world.queued.findIndex((one) => one.body.kind === 'database-copy'), 1)
+  const restore = unreachable(world)
+  world.retries.length = 0
+  for (let attempt = 1; attempt <= 4; attempt += 1) await world.queue(message.queue, [message.body], attempt)
+  restore()
+  assert.deepEqual(world.retries.map((retry) => retry.delaySeconds), [30, 120, 600, 600], 'the waits reach past a short outage')
+  const status = async () => (await world.operator('status', { jobId, direction: 'to-turso' })).json
+  assert.equal((await status()).state, 'running', 'control: still waiting for its retries')
+  const clock = Date.now
+  Date.now = () => clock() + 21 * 60000
+  try { assert.equal((await status()).state, 'stalled') } finally { Date.now = clock }
+  assert.ok((await status()).progressAt, 'and when it last moved')
+  assert.ok(world.lockOf(world.data).includes(jobId), 'nothing is unlocked by itself')
+  assert.equal((await world.operator('resume', { jobId, direction: 'to-turso' })).status, 200)
+  await drain(world)
+  assert.equal((await status()).state, 'verified')
+  world.close()
+  console.log('PASS an outage past every retry shows as stalled and resume finishes the job')
+}
+
 async function secrets() {
   const world = await boot()
   const echo = `SQLite error: no such table: ${TURSO.token} ${TURSO.url}`
@@ -305,6 +329,7 @@ async function secrets() {
   await abortedWhileUnreachable()
   await abortAfterGoLive()
   await forbiddenMoves()
+  await outage()
   await secrets()
   console.log('\nOK')
 })().catch((error) => { process.stderr.write(`${util.inspect(error)}\n${lines.slice(-20).join('\n')}\n`); process.exitCode = 1 })

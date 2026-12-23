@@ -248,7 +248,9 @@ export async function handleBackupQueue(batch: MessageBatch<BackupQueueMessage |
         message.ack()
       } catch (error) {
         console.error('[database-copy] step will be retried', message.body.jobId, (error as { code?: unknown } | null)?.code ?? 'internal')
-        message.retry({ delaySeconds: 30 })
+        // Longer each time, to outlast a short outage. Past the last one `status` reports the job stalled and `resume`
+        // queues it again (lib/dbCopy.ts COPY_STALLED_MS).
+        message.retry({ delaySeconds: [30, 120][message.attempts - 1] ?? 600 })
       }
       continue
     }
