@@ -20,6 +20,11 @@ export const DATABASE_NAME = 'flexos-console'
 export const MARKER = 'flexos-console'
 export const PLACEHOLDER_ID = '00000000-0000-0000-0000-000000000000'
 export const SECRET_NAMES = ['APP_ENCRYPTION_KEY', 'PASSWORD_PEPPER']
+// The one account the console lives in, as its workers.dev subdomain. Secrets for another account are refused.
+export const EXPECTED_SUBDOMAIN = 'khshop'
+// Every table the console's migrations make; a database holding anything else is somebody else's.
+export const CONSOLE_TABLES = ['owner_account', 'recovery_codes', 'sessions', 'audit_log', 'rate_limit_events', 'login_lockouts', 'setup_marks']
+const SYSTEM_TABLES = ['d1_migrations', '_cf_KV', '_cf_METADATA', 'sqlite_sequence']
 export const API = 'https://api.cloudflare.com/client/v4'
 const MISSING_WORKER_CODE = 10007
 export const CONFIG_PATH = fileURLToPath(new URL('../../cloudflare/console/wrangler.toml', import.meta.url))
@@ -105,6 +110,7 @@ async function addressOf(api) {
   const res = await api('/workers/subdomain')
   const sub = res.status === 200 ? res.json?.result?.subdomain : null
   if (typeof sub !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/i.test(sub)) throw new GuardError('The account has no workers.dev subdomain, or it could not be read. Nothing was changed.')
+  if (sub !== EXPECTED_SUBDOMAIN) throw new GuardError('This is not the console\'s account: its workers.dev subdomain differs. Nothing was changed.')
   return `https://${WORKER_NAME}.${sub}.workers.dev`
 }
 
@@ -123,10 +129,11 @@ export async function runBefore(env, { fetch: fetchImpl = fetch, log = console.l
     throw new GuardError('The config is not the console\'s own. Nothing was changed.')
   }
   const api = makeApi(env, fetchImpl)
+  const address = await addressOf(api)
   if (await workerExists(api)) {
     let marker = ''
     try {
-      const got = await getPublic(fetchImpl, `${await addressOf(api)}/console-id.txt`)
+      const got = await getPublic(fetchImpl, `${address}/console-id.txt`)
       if (got.status === 200) marker = got.text.trim()
     } catch (e) { marker = '' }
     if (marker !== MARKER) throw new GuardError(`A Worker named ${WORKER_NAME} already exists in this account and does not answer as the console. Nothing was changed.`)
@@ -139,6 +146,12 @@ export async function runBefore(env, { fetch: fetchImpl = fetch, log = console.l
   const matches = found.json.result.filter((d) => d?.name === DATABASE_NAME && /^[0-9a-f-]{36}$/i.test(d.uuid || ''))
   if (matches.length !== 1) throw new GuardError(`Create one empty D1 database named ${DATABASE_NAME} in the Cloudflare page first. Nothing was changed.`)
   const id = matches[0].uuid
+  const listed = await api(`/d1/database/${id}/query`, { method: 'POST', body: { sql: "SELECT name FROM sqlite_master WHERE type = 'table'" } })
+  const rows = listed.json?.result?.[0]?.results
+  if (listed.status !== 200 || listed.json?.success !== true || !Array.isArray(rows)) throw new GuardError(`Could not read the tables of the database (status ${listed.status}). Nothing was changed.`)
+  const names = rows.map((row) => row?.name).filter((name) => !SYSTEM_TABLES.includes(name))
+  const ownTablesOnly = !names.length || (names.every((name) => CONSOLE_TABLES.includes(name)) && names.includes('owner_account') && names.includes('setup_marks'))
+  if (!ownTablesOnly) throw new GuardError(`The database named ${DATABASE_NAME} holds other data than the console's. Nothing was changed.`)
   const { lines, at, value } = databaseIdLine(config)
   if (value !== PLACEHOLDER_ID && value !== id) {
     throw new GuardError('The config names another database id than the database of that name. Nothing was changed.')
@@ -155,6 +168,7 @@ export async function runBefore(env, { fetch: fetchImpl = fetch, log = console.l
 
 export async function runSecrets(env, { fetch: fetchImpl = fetch, log = console.log, random = () => randomBytes(32).toString('hex') } = {}) {
   const api = makeApi(env, fetchImpl)
+  await addressOf(api)
   const list = await api(`/workers/scripts/${WORKER_NAME}/secrets`)
   // An unreadable list must never look like "no secrets": a new pepper or key would break the owner's sign-in.
   if (list.status !== 200 || !Array.isArray(list.json?.result)) throw new GuardError(`Could not list the secrets (status ${list.status}). Nothing was changed.`)

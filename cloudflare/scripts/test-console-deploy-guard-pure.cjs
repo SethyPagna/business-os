@@ -15,13 +15,14 @@ let failed = 0
 const queue = []
 const check = (name, fn) => queue.push({ name, fn })
 
-function fakeCloud({ worker = false, marker = 'flexos-console', databases = [{ name: 'flexos-console', uuid: ID }], secrets = [], secretStatus = 200 } = {}) {
+function fakeCloud({ worker = false, marker = 'flexos-console', databases = [{ name: 'flexos-console', uuid: ID }], secrets = [], secretStatus = 200, subdomain = 'khshop', tables = [], queryStatus = 200 } = {}) {
   const calls = []
   const answer = (status, body) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status })
   const fetchImpl = async (url, options = {}) => {
     calls.push({ url: String(url), method: options.method || 'GET', body: options.body })
     const u = String(url)
-    if (u.endsWith('/workers/subdomain')) return answer(200, { result: { subdomain: 'fake' } })
+    if (u.endsWith('/workers/subdomain')) return answer(200, { result: { subdomain } })
+    if (u.endsWith(`/d1/database/${ID}/query`)) return answer(queryStatus, { success: queryStatus === 200, result: [{ success: true, results: tables.map((name) => ({ name })) }] })
     if (u.endsWith('/settings')) return worker ? answer(200, {}) : answer(404, { errors: [{ code: 10007 }] })
     if (u.includes('/d1/database')) return answer(200, { result: databases })
     if (u.endsWith('/secrets') && options.method === 'PUT') return answer(200, {})
@@ -111,7 +112,32 @@ async function main() {
     const { code, written } = await before(cloud)
     assert.equal(code, 0)
     assert.ok(written.includes(`database_id = "${ID}"`) && !written.includes(guard.PLACEHOLDER_ID))
-    assert.ok(cloud.calls.every((c) => c.method === 'GET'))
+    for (const c of cloud.calls) assert.ok(c.method === 'GET' || (c.url.endsWith('/query') && /^SELECT /.test(JSON.parse(c.body).sql)), c.url)
+  })
+
+  const migrationTables = () => [...fs.readdirSync(path.join(ROOT, 'cloudflare', 'console', 'migrations'))
+    .map((f) => read('cloudflare', 'console', 'migrations', f)).join('\n').matchAll(/CREATE TABLE (\w+)/g)].map((m) => m[1])
+
+  guarded('before: another account is refused, whether the Worker exists or not', async () => {
+    for (const worker of [false, true]) {
+      await assert.rejects(before(fakeCloud({ worker, subdomain: 'someone-else' })), /is not the console's account/)
+    }
+    await assert.rejects(guard.runSecrets(ENV, { fetch: fakeCloud({ subdomain: 'someone-else' }).fetchImpl, log: quiet }), /is not the console's account/)
+  })
+
+  guarded('before: only an empty database or the console\'s own is accepted', async () => {
+    const own = [...migrationTables(), 'd1_migrations', '_cf_KV', 'sqlite_sequence']
+    assert.ok(own.includes('owner_account'))
+    assert.equal((await before(fakeCloud({ tables: ['_cf_KV'] }))).code, 0)
+    assert.equal((await before(fakeCloud({ tables: own }))).code, 0)
+    for (const tables of [['sales', 'products'], [...own, 'sales'], ['owner_account'], ['notes']]) {
+      await assert.rejects(before(fakeCloud({ tables })), /holds other data/, tables.join())
+    }
+    await assert.rejects(before(fakeCloud({ queryStatus: 500 })), /Could not read the tables/)
+  })
+
+  check('the guard knows every table the console migrations make', () => {
+    assert.deepEqual([...guard.CONSOLE_TABLES].sort(), migrationTables().sort())
   })
 
   guarded('before: a foreign Worker of that name, a missing database or a bad config stops the run', async () => {
@@ -170,6 +196,9 @@ async function main() {
   mutant('the marker of a same-named Worker is not checked', 'if (marker !== MARKER) throw', 'if (false) throw', scenarios['before: a foreign Worker of that name, a missing database or a bad config stops the run'])
   mutant('existing secrets are replaced', 'if (have.has(name)) {', 'if (false) {', scenarios['secrets: only missing ones are made, none replaced, none printed'])
   mutant('an unreadable secret list counts as empty', 'if (list.status !== 200 || !Array.isArray(list.json?.result)) throw', 'if (false) throw', scenarios['secrets: an unreadable list sets nothing'])
+
+  mutant('any account is accepted', 'if (sub !== EXPECTED_SUBDOMAIN) throw', 'if (false) throw', scenarios['before: another account is refused, whether the Worker exists or not'])
+  mutant('a database with other tables is accepted', 'if (!ownTablesOnly) throw', 'if (false) throw', scenarios['before: only an empty database or the console\'s own is accepted'])
 
   for (const { name, fn } of queue) {
     try {
