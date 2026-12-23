@@ -295,6 +295,8 @@ check('the order row, receipt row and section tabs do not wrap', () => {
   assert.deepStrictEqual(naming('rc-langs').filter((r) => /flex:\s*1 0 100%/.test(r.body)).map((r) => r.sel), [])
 })
 
+check('the fixed Dashboard and Products tab keeps its own style', () => assert.ok(/border/.test(bodyOf('.top-tabs > button'))))
+
 check('foldRow: a menu of extras only, with headings and a ticked choice that is not counted as "on"', () => {
   const doc = global.document
   let lang = 'en'

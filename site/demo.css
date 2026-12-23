@@ -312,6 +312,8 @@ html[lang="km"] .rp-paper { font-family: var(--font); line-height: 1.7; }
 
 .cnt-screen, .rp, .cu { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .top-tabs { display: flex; flex: none; padding: var(--s-8) var(--s-12); background: var(--app-card); border-bottom: 1px solid var(--app-line); }
+/* Dashboard and Products draw one fixed tab, not a fold row. */
+.top-tabs > button { min-height: var(--app-field-sm); padding: 0 var(--s-12); border: 1px solid var(--app-line); border-bottom: 2px solid var(--app-blue); border-radius: var(--app-r); background: var(--app-card); color: var(--app-amber-text); font-weight: 600; white-space: nowrap; }
 .top-tabs .fold .fold-b, .top-tabs .fold .fold-more { min-height: var(--app-field-sm); height: var(--app-field-sm); }
 .top-tabs .fold .fold-b { border-bottom-width: 2px; }
 .top-tabs .fold .fold-b[aria-pressed="true"] { border-color: var(--app-line); border-bottom-color: var(--app-blue); }
