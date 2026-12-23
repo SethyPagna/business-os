@@ -142,7 +142,9 @@ function createConsole(options = {}) {
   for (const sql of migrationSql()) db.exec(sql)
   const log = []
   const load = loader(options.mutate)
-  const app = load('console/src/index.ts').default
+  let app = load('console/src/index.ts').default
+  // A later version of the console over the same database and secrets.
+  const release = (mutate) => { app = loader([].concat(options.mutate || [], mutate))('console/src/index.ts').default }
   const env = {
     DB: fakeD1(db, log),
     ASSETS: assetBinding(),
@@ -157,7 +159,7 @@ function createConsole(options = {}) {
   const headers = () => load('console/src/index.ts').SECURITY_HEADERS
 
   // One browser: its own cookie jar and network address.
-  function browser(ip = '203.0.113.10', target = app) {
+  function browser(ip = '203.0.113.10', target) {
     const jar = new Map()
     async function request(method, url, { json, body, headers: extra = {}, rawCookie } = {}) {
       const sent = {
@@ -168,7 +170,7 @@ function createConsole(options = {}) {
         ...extra,
       }
       for (const key of Object.keys(sent)) if (sent[key] == null) delete sent[key]
-      const response = await target.request(`${ORIGIN}${url}`, {
+      const response = await (target || app).request(`${ORIGIN}${url}`, {
         method, headers: sent, body: body !== undefined ? body : json === undefined ? undefined : JSON.stringify(json),
       }, env)
       const cookies = response.headers.getSetCookie()
@@ -215,7 +217,7 @@ function createConsole(options = {}) {
     db.exec(`UPDATE rate_counters SET window_start = window_start - ${minutes * 60000}`)
   }
 
-  return { db, env, log, load, app, owner, rows, browser, setup, signIn, freshStep, wait, totp: (o) => totp(owner.secret, o), wrongCode: () => wrongCode(owner.secret), headers }
+  return { db, env, log, load, app, release, owner, rows, browser, setup, signIn, freshStep, wait, totp: (o) => totp(owner.secret, o), wrongCode: () => wrongCode(owner.secret), headers }
 }
 
 // check(): a scenario that must pass. mutant(): the same scenario must fail once a guard is broken.

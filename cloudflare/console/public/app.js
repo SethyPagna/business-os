@@ -18,6 +18,7 @@ const TEXT = {
     only_tells: 'Only tells', saved: 'Saved.', draft_changed: 'Changed in another window. Loaded again.',
     change_refused: 'This change is not allowed.', limit_min: 'Must be 1 or more.', limit_order: 'A higher plan cannot have less.',
     limit_whole: 'Use a whole number, 0 or more.', needs: 'Another feature must be in the same plan:', base: 'This is in every plan.',
+    needs_choice: 'Needs a new choice',
   },
   km: {
     signin_title: 'ចូលគណនី', username: 'ឈ្មោះអ្នកប្រើ', password: 'ពាក្យសម្ងាត់', code: 'លេខកូដ ៦ ខ្ទង់', recovery: 'កូដសង្គ្រោះ',
@@ -37,6 +38,7 @@ const TEXT = {
     only_tells: 'គ្រាន់តែប្រាប់', saved: 'បានរក្សាទុក។', draft_changed: 'បានកែក្នុងផ្ទាំងផ្សេង។ បានផ្ទុកម្ដងទៀត។',
     change_refused: 'មិនអនុញ្ញាតឱ្យកែបែបនេះទេ។', limit_min: 'ត្រូវតែ ១ ឬច្រើនជាង។', limit_order: 'កញ្ចប់ខ្ពស់ជាង មិនអាចមានតិចជាងទេ។',
     limit_whole: 'ប្រើលេខគត់ ចាប់ពី ០ ឡើង។', needs: 'មុខងារមួយទៀតត្រូវនៅក្នុងកញ្ចប់ដូចគ្នា៖', base: 'មាននៅគ្រប់កញ្ចប់។',
+    needs_choice: 'ត្រូវជ្រើសរើសម្ដងទៀត',
   },
 }
 
@@ -247,12 +249,21 @@ const pages = {
         option.value = plan.key
         select.append(option)
       }
-      const id = `feature.${feature.key}`
-      shows.set(id, () => { select.value = data.features.find((f) => f.key === feature.key).from })
+      const id = `feature.${feature.key}.from`
+      // A refused choice shows no plan until one is picked again.
+      const none = make('option', '', '—')
+      none.value = ''
+      select.append(none)
+      const mark = make('small', 'tag warn', TEXT[language].needs_choice)
+      shows.set(id, () => {
+        const stale = data.stale.includes(id)
+        mark.hidden = none.hidden = !stale
+        select.value = stale ? '' : data.features.find((f) => f.key === feature.key).from
+      })
       shows.get(id)()
       select.disabled = feature.kind === 'base'
       select.addEventListener('change', () => save(id, { kind: 'feature', key: feature.key, from: select.value }))
-      row.append(select)
+      row.append(mark, select)
       return row
     }
 
@@ -261,6 +272,10 @@ const pages = {
       const head = make('div', 'row')
       head.append(nameButton(word(limit.label) + (limit.unit === 'mb' ? ' (MB)' : '')))
       tag(head, limit.mode === 'tell' ? 'only_tells' : '')
+      const mark = make('small', 'tag warn', TEXT[language].needs_choice)
+      const marks = () => { mark.hidden = !data.stale.some((id) => id.startsWith(`limit.${limit.key}.`)) }
+      marks()
+      head.append(mark)
       const cells = make('div', 'cells')
       for (const plan of data.plans) {
         const cell = make('label')
@@ -270,7 +285,11 @@ const pages = {
         input.maxLength = 10
         input.setAttribute('aria-label', `${word(limit.label)}, ${word(plan.name)}`)
         const id = `limit.${limit.key}.${plan.key}`
-        shows.set(id, () => { input.value = data.limits.find((l) => l.key === limit.key).values[plan.key] ?? '' })
+        shows.set(id, () => {
+          input.value = data.limits.find((l) => l.key === limit.key).values[plan.key] ?? ''
+          input.className = data.stale.includes(id) ? 'stale' : ''
+          marks()
+        })
         shows.get(id)()
         input.addEventListener('change', () => {
           // Khmer digits are digits too.

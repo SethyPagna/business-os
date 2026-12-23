@@ -19,6 +19,8 @@ h3 { font-size: 0.85rem; margin: 0.75rem 0 0; color: #555; }
 button.name { flex: 1; min-width: 0; border: 0; padding: 0; text-align: left; font-size: 0.9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 button.name.open { white-space: normal; }
 .tag { white-space: nowrap; color: #555; }
+.tag.warn { color: #111; background: #fecaca; padding: 0 0.3rem; border-radius: 4px; }
+.cells input.stale { border-color: #b91c1c; background: #fecaca; }
 select { width: 5.5rem; height: 2.25rem; font: inherit; font-size: 0.9rem; border: 1px solid #888; border-radius: 4px; background: #fff; }
 .limit { border-bottom: 1px solid #eee; padding-bottom: 0.5rem; }
 .limit .row { border: 0; }

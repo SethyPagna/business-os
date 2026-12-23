@@ -74,4 +74,22 @@ check('after another window saved, waiting edits are dropped and the stored valu
   assert.match(page.message(), /another window/)
 })
 
+check('a choice a later rule refuses is marked "needs a new choice" until chosen again', async () => {
+  const t = createConsole()
+  const b = t.browser()
+  await t.setup(b)
+  const token = (await t.signIn(b)).body.token
+  const first = await b.post('/api/plans/draft', { revision: 0, changes: [{ kind: 'limit', key: 'staff', plan: 'basic', value: 3 }] }, { headers: { 'X-Console-Token': token } })
+  assert.equal(first.status, 200)
+  t.release({ file: 'src/lib/planDefinition.ts', find: '&& (v as number) < 1) bad', replace: "&& (v as number) < (key === 'staff' ? 5 : 1)) bad" })
+  const page = await openPlans(b)
+  const staff = page.control('Staff accounts, Basic')
+  const marks = () => page.nodes().filter((node) => node.className === 'tag warn' && !node.hidden).map((node) => node.textContent)
+  assert.deepEqual(marks(), ['Needs a new choice'])
+  assert.equal(staff.className, 'stale')
+  await page.enter(staff, '7')
+  assert.deepEqual(marks(), [])
+  assert.equal(staff.className, '')
+})
+
 run()

@@ -67,9 +67,8 @@ async function savedAndAudited(options) {
   const next = await save(1, [from('ai', 'pro')])
   assert.equal(next.body.revision, 2)
   assert.equal(fromOf(next.body, 'ai'), 'pro')
-  const stored = JSON.parse(draftRows(t)[0].content)
-  assert.deepEqual(stored.features.find((f) => f.key === 'ai').in, ['pro', 'max', 'ultra'])
-  assert.deepEqual(t.load('src/lib/planDefinition.ts').validatePlanDefinition(stored), [])
+  // Only what the owner changed is stored; the rest comes from the version that reads it.
+  assert.deepEqual(JSON.parse(draftRows(t)[0].content), { set: { 'limit.staff.basic': 3, 'feature.ai.from': 'pro' }, stale: {} })
   const [first, second] = auditRows(t)
   assert.equal(first.actor, 'owner')
   assert.ok(!Number.isNaN(Date.parse(first.at)))
@@ -163,6 +162,45 @@ async function badInputIsRefused(options) {
   untouched(t)
 }
 check('anything but a listed change to a known row is refused', badInputIsRefused)
+
+const SEED = 'src/lib/planDefinition.generated.ts'
+const NEW_FEATURE = '{"key":"zz_new","group":"selling","in":["max","ultra"],"status":"built","kind":"switch","needs":[],"label":{"en":"New thing","km":"ថ្មី"},"note":null},'
+// A later version whose rules want five staff accounts or more.
+const STRICTER = { file: 'src/lib/planDefinition.ts', find: '&& (v as number) < 1) bad', replace: "&& (v as number) < (key === 'staff' ? 5 : 1)) bad" }
+
+async function laterFeaturesArrive(options) {
+  const { t, save, view } = await signedIn(options)
+  await save(0, [limit('staff', 'basic', 3)])
+  t.release({ file: SEED, find: '"features": [', replace: `"features": [${NEW_FEATURE}` })
+  const body = await view()
+  assert.equal(body.features.find((f) => f.key === 'zz_new')?.from, 'max', 'a feature added later is in the draft')
+  assert.equal(limitsOf(body, 'staff').basic, 3, 'the owner\'s choice stays')
+  assert.deepEqual(body.stale, [])
+  const moved = await save(1, [from('zz_new', 'pro')])
+  assert.equal(moved.status, 200, moved.text)
+}
+check('a feature added to the built-in definition after a save appears in the draft', laterFeaturesArrive)
+
+async function stricterRuleBlocksNothingElse(options) {
+  const { t, save, view } = await signedIn(options)
+  await save(0, [limit('staff', 'basic', 3)])
+  t.release(STRICTER)
+  const body = await view()
+  assert.deepEqual(body.stale, ['limit.staff.basic'], 'the refused choice is marked')
+  assert.equal(limitsOf(body, 'staff').basic, null, 'and does not apply')
+  const other = await save(1, [limit('products', 'basic', 500)])
+  assert.equal(other.status, 200, other.text)
+  assert.deepEqual(other.body.stale, ['limit.staff.basic'])
+  assert.equal(JSON.parse(draftRows(t)[0].content).stale['limit.staff.basic'], 3, 'kept until chosen again')
+  // Choosing what is already shown is a new choice too.
+  const again = await save(2, [limit('staff', 'basic', null)])
+  assert.equal(again.status, 200, again.text)
+  assert.deepEqual([again.body.revision, again.body.stale], [3, []])
+  const last = auditRows(t).at(-1)
+  assert.deepEqual([JSON.parse(last.before_value), JSON.parse(last.after_value)], [{ 'limit.staff.basic': 3 }, { 'limit.staff.basic': null }])
+}
+check('a choice a stricter rule refuses is marked and blocks no other save', stricterRuleBlocksNothingElse)
+mutant('a refused choice is not set aside', { file: PLANS, find: '    delete set[id]\n    definition', replace: '    break\n    definition' }, stricterRuleBlocksNothingElse)
 
 async function publishedNowhere(options) {
   const { b, save } = await signedIn(options)
