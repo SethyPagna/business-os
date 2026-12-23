@@ -9,8 +9,8 @@ const { bootWorld, createReporter } = require('./harness/real_worker_world.cjs')
 
 // One memo period (paid plan, 5 s) and a little more.
 const nextMemoPeriod = () => new Promise((resolve) => setTimeout(resolve, 6000))
-const grant = (features) => JSON.stringify({
-  schema: 1, shop: 'bm', serial: 1, definition_version: 1, issued_at: '2026-12-22T09:00:00Z', full: false, enforcement: 'on',
+const grant = (features, serial = 1) => JSON.stringify({
+  schema: 1, shop: 'bm', serial, definition_version: 1, issued_at: '2026-12-22T09:00:00Z', full: false, enforcement: 'on',
   plan: { key: 'pro', name: { en: 'Pro', km: 'Pro' } }, features, limits: {}, comes_with: {},
 })
 const PUT = "INSERT OR REPLACE INTO system_flags (key, value) VALUES ('plan_grant', ?)"
@@ -36,7 +36,7 @@ async function main() {
       t.eq('ai', bootstrap.json?.system?.plan?.features?.ai, false)
     })
     await check('connected: a new grant is followed, a broken row changes nothing', async (t) => {
-      await shop.run(PUT, grant({ ai: true }))
+      await shop.run(PUT, grant({ ai: true }, 2))
       await nextMemoPeriod()
       t.eq('allowed again', (await shop.api('GET', '/api/ai/responses')).status, 200)
       await shop.run(PUT, 'not json')

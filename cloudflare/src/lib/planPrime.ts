@@ -20,7 +20,7 @@ export async function loadPlanGrant(env: Env, now: number = Date.now()): Promise
   if (readAt !== null && now - readAt >= 0 && now - readAt < getPlanLimits(env).readSwitchMemoSeconds * 1000) return
   try {
     const rows = await getDb(env).prepare(PLAN_GRANT_SQL).all<{ key: string; value: string }>({ key: PLAN_GRANT_KEY })
-    acceptPlanGrant(rows[0] ? String(rows[0].value ?? '') : null)
+    acceptPlanGrant(rows[0] ? String(rows[0].value ?? '') : null, String(env.PLAN_SHOP_ID ?? '').trim())
   } catch (error) {
     // The grant this isolate already holds stays.
     console.error('[plan] grant read failed', (error as Error)?.message || error)

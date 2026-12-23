@@ -172,6 +172,8 @@ export type Env = {
   PLAN_ENFORCEMENT?: string
   // Set only for a shop connected to the plan console; its stored grant then decides (lib/planGrant.ts).
   PLAN_CONSOLE_URL?: string
+  // This shop's id at the plan console. When set, a stored grant naming another shop is refused.
+  PLAN_SHOP_ID?: string
   // Milliseconds a rotation of the data epoch waits before a maintenance hold is released (lib/dataEpoch.ts). Test worlds only.
   EPOCH_SETTLE_MS?: string
   // Slug (or public_id) of the one organization this deployment serves --

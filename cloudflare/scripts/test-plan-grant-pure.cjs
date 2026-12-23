@@ -200,6 +200,55 @@ check('row gone or unreadable: the last grant stays; a newer good one replaces i
   assert.deepEqual(has(w, connected()), [true, false, true])
 })
 
+const logged = async (fn) => {
+  const lines = []
+  const { error } = console
+  console.error = (...a) => lines.push(a.join(' '))
+  try { await fn() } finally { console.error = error }
+  return lines.join('\n')
+}
+
+check('an older grant, or another shop\'s, never replaces the one held', async () => {
+  const held = grant({ serial: 9 })
+  flag('plan_grant', held)
+  const w = isolate()
+  await w.read(connected())
+  const open = { ai: true, gdrive: false }
+  const refused = [
+    ['another shop', grant({ shop: 'someone-else', serial: 10, issued_at: '2026-12-23T09:00:00Z', features: open }), /another shop/],
+    ['lower serial, same time', grant({ serial: 3, features: open }), /older/],
+    ['issued earlier', grant({ serial: 3, issued_at: '2026-12-01T09:00:00Z', features: open }), /older/],
+    ['issued earlier, higher serial', grant({ serial: 30, issued_at: '2026-12-01T09:00:00Z', features: open }), /older/],
+    ['same serial and time, other content', grant({ serial: 9, features: open }), /older/],
+  ]
+  for (const [label, row, reason] of refused) {
+    flag('plan_grant', row)
+    const text = await logged(() => w.read(connected()))
+    assert.deepEqual(has(w, connected()), [true, true, false], label)
+    assert.match(text, reason, label)
+    assert.ok(!text.includes('someone-else') && !text.includes('"'), `${label}: nothing from the row is logged`)
+  }
+  // The same row read again is not a refusal.
+  flag('plan_grant', held)
+  assert.equal(await logged(() => w.read(connected())), '')
+  // Issued later wins, also when a new link started the serial again.
+  flag('plan_grant', grant({ serial: 1, issued_at: '2026-12-24T09:00:00Z', features: open }))
+  await w.read(connected())
+  assert.deepEqual(has(w, connected()), [true, false, true])
+})
+
+check('PLAN_SHOP_ID: another shop\'s grant is refused even by an isolate that holds none', async () => {
+  flag('plan_grant', grant({ shop: 'someone-else', features: { ai: false } }))
+  const w = isolate()
+  const env = connected({ PLAN_SHOP_ID: 'bm' })
+  assert.match(await logged(() => w.read(env)), /another shop/)
+  assert.equal(w.grants.currentPlanGrant(), null)
+  assert.deepEqual(has(w, env), [true, true, true])
+  flag('plan_grant', grant())
+  await w.read(env)
+  assert.deepEqual(has(w, env), [true, true, false])
+})
+
 const quietly = async (fn) => {
   const { error, warn } = console
   console.error = console.warn = () => {}
@@ -280,7 +329,7 @@ check('grant shape: every field is checked, unknown fields are accepted', async 
   const { parsePlanGrant } = isolate().grants
   assert.equal(parsePlanGrant(JSON.stringify(grant({ later: 'field' }))).serial, 7)
   const bad = [
-    { schema: '1' }, { shop: '' }, { shop: 5 }, { issued_at: null }, { serial: -1 }, { serial: 1.5 }, { definition_version: '4' }, { full: 'yes' },
+    { schema: '1' }, { shop: '' }, { shop: 5 }, { issued_at: null }, { issued_at: 'yesterday' }, { serial: -1 }, { serial: 1.5 }, { definition_version: '4' }, { full: 'yes' },
     { enforcement: 'ON' }, { plan: null }, { plan: { key: '', name: GRANT.plan.name } }, { plan: { key: 'pro' } }, { plan: { key: 'pro', name: { en: 'Pro' } } },
     { features: null }, { features: { ai: 'no' } }, { limits: { staff: -1 } }, { limits: { staff: '5' } }, { limits: [] }, { comes_with: { ai: 1 } },
   ]
