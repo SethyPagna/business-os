@@ -275,6 +275,12 @@ await runTest('resetting another person\'s password: your own password only for 
   assert.equal((admin.match(/ActorPasswordField/g) || []).length, 1)
   assert.match(sliceConst(usersCode, 'handleResetPassword'), /const needsActorPassword = !ownAccount && !!selectedUser\.has_admin_access/)
   assert.match(sliceConst(usersCode, 'handleResetPassword'), /resetPassword\(selectedUser\.id, \{ newPassword, \.\.\.\(needsActorPassword \? \{ currentPassword \} : \{\}\), \.\.\.actor \}\)/)
+  // The server drops the person's Google sign-in on a reset, and the administrator reads that before Save.
+  assert.match(admin, /tr\('reset_removes_google_link', 'This also removes their Google sign-in\.'\)[\s\S]*<button\b/)
+  for (const pack of ['en', 'km']) {
+    const words = JSON.parse(fs.readFileSync(new URL(`../src/lang/${pack}.json`, import.meta.url), 'utf8')).reset_removes_google_link
+    assert.match(String(words), pack === 'km' ? /[ក-៿].*Google/ : /^This also removes their Google sign-in\.$/, `${pack}: reset_removes_google_link`)
+  }
   assert.match(firstNewPasswordFields(admin), /mode="other-user"/)
   assert.equal((admin.match(/<button\b/g) || []).length, 1, 'one main action')
   assert.match(admin, /<button type="button" className=\{MAIN_ACTION_BUTTON_CLASS\} title=\{tr\('change_password', 'Change password'\)\} disabled=\{passwordSaving\} onClick=\{onSave\}>\s*<KeyRound\b/)

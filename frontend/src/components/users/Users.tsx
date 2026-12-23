@@ -477,6 +477,7 @@ function AdminPasswordResetForm({ tr, target, form, setForm, passwordSaving, onS
         disabled={passwordSaving}
         inputClassName="input"
       />
+      <p className="text-xs text-gray-500 dark:text-gray-400">{tr('reset_removes_google_link', 'This also removes their Google sign-in.')}</p>
       <div className="flex justify-end">
         <button type="button" className={MAIN_ACTION_BUTTON_CLASS} title={tr('change_password', 'Change password')} disabled={passwordSaving} onClick={onSave}>
           <KeyRound className="h-4 w-4" aria-hidden="true" />
