@@ -269,7 +269,12 @@ await runTest('resetting another person\'s password: no current password, no use
   const modal = between(usersCode, "{modal === 'resetPw' && selectedUser ? (", "{modal === 'editRole' ? (")
   assert.match(modal, /passwordHandover && sameUserId\(passwordHandover\.userId, selectedUser\.id\) \? \(\s*<PasswordHandover\b[\s\S]*?\) : isCurrentAccount\(selectedUser\) \? \(\s*<OwnPasswordChangeForm\b[\s\S]*?\) : \(\s*<AdminPasswordResetForm\b/)
   const admin = sliceFunction(usersCode, 'AdminPasswordResetForm')
-  assert.doesNotMatch(admin, /<form\b|<input\b|autoFocus|current_password|name="username"/)
+  assert.doesNotMatch(admin, /<form\b|<input\b|autoFocus|name="username"/)
+  // Only another administrator's reset asks for your own password; a staff reset has no password field of yours.
+  assert.match(admin, /\{target\.has_admin_access \? \(\s*<ActorPasswordField\b/)
+  assert.equal((admin.match(/ActorPasswordField/g) || []).length, 1)
+  assert.match(sliceConst(usersCode, 'handleResetPassword'), /const needsActorPassword = !ownAccount && !!selectedUser\.has_admin_access/)
+  assert.match(sliceConst(usersCode, 'handleResetPassword'), /resetPassword\(selectedUser\.id, \{ newPassword, \.\.\.\(needsActorPassword \? \{ currentPassword \} : \{\}\), \.\.\.actor \}\)/)
   assert.match(firstNewPasswordFields(admin), /mode="other-user"/)
   assert.equal((admin.match(/<button\b/g) || []).length, 1, 'one main action')
   assert.match(admin, /<button type="button" className=\{MAIN_ACTION_BUTTON_CLASS\} title=\{tr\('change_password', 'Change password'\)\} disabled=\{passwordSaving\} onClick=\{onSave\}>\s*<KeyRound\b/)

@@ -61,7 +61,7 @@ import PasswordResetRequests from './PasswordResetRequests.tsx'
 import ShiftHistoryPanel from '../shifts/ShiftHistoryPanel.tsx'
 import { UserAvatarImage } from './UserAvatar.tsx'
 import { buildUserWritePayload, userEditReplayScope, type UserWritePayload } from './userWritePayload.ts'
-import { currentPasswordRateLimitMessage } from './currentPasswordErrors.ts'
+import { currentPasswordRateLimitMessage, wrongCurrentPasswordMessage } from './currentPasswordErrors.ts'
 import { lastAdminRequiredError, lastAdminRequiredMessage } from './lastAdminErrors.ts'
 import {
   changeUserPassword as changeUserPasswordRequest,
@@ -147,6 +147,7 @@ interface UserFormState {
   avatar_path: string
   password: string
   passwordConfirm: string
+  currentPassword: string
   role_id: EntityId | ''
   is_active: number
 }
@@ -287,6 +288,7 @@ const INITIAL_USER_FORM: UserFormState = {
   avatar_path: '',
   password: '',
   passwordConfirm: '',
+  currentPassword: '',
   role_id: '',
   is_active: 1,
 }
@@ -394,6 +396,17 @@ function passwordIdentity(user: UserRecord): PasswordIdentity {
   return { username: user.username, name: user.name, phone: user.phone || undefined }
 }
 
+// The signed-in administrator's own password: the Worker asks for it before an administrator's password reset and before
+// a change to your own sign-in email.
+function ActorPasswordField({ tr, value, onChange }: { tr: Translate; value: string; onChange: (value: string) => void }) {
+  return (
+    <div>
+      <label htmlFor="actor-current-password" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('your_current_password', 'Your current password')}</label>
+      <input id="actor-current-password" name="actor_current_password" type="password" autoComplete="current-password" className="input" value={value} onChange={(event) => onChange(event.target.value)} />
+    </div>
+  )
+}
+
 type PasswordEntryProps = {
   tr: Translate
   target: UserRecord
@@ -449,6 +462,9 @@ function OwnPasswordChangeForm({ tr, target, form, setForm, passwordSaving, onSa
 function AdminPasswordResetForm({ tr, target, form, setForm, passwordSaving, onSave }: PasswordEntryProps) {
   return (
     <div className="space-y-4">
+      {target.has_admin_access ? (
+        <ActorPasswordField tr={tr} value={form.currentPassword} onChange={(currentPassword) => setForm((prev) => ({ ...prev, currentPassword }))} />
+      ) : null}
       <NewPasswordFields
         tr={tr}
         idPrefix="reset-password"
@@ -951,6 +967,7 @@ export default function Users() {
       avatar_path: user.avatar_path || '',
       password: '',
       passwordConfirm: '',
+      currentPassword: '',
       role_id: user.role_id || '',
       is_active: user.is_active ? 1 : 0,
     })
@@ -1014,6 +1031,10 @@ export default function Users() {
       notify(tr('role_required_new_user', 'Choose a role for the new user'), 'error')
       return
     }
+    if (ownEmailChanged && !userForm.currentPassword) {
+      notify(tr('current_password_required', 'Enter your current password to confirm. No data was changed.'), 'error')
+      return
+    }
     // Part 563: everything validated -- open the review dialog. commitSaveUser
     // runs the actual create/update on confirm.
     setUserConfirmOpen(true)
@@ -1023,6 +1044,8 @@ export default function Users() {
   // the linked live records, 'record_only' renames only this account. Without
   // an explicit choice a rename is never sent.
   const userFormRenamesUser = Boolean(selectedUser) && String(selectedUser?.username || '').trim() !== userForm.username.trim()
+  const ownEmailChanged = !!selectedUser && isCurrentAccount(selectedUser)
+    && userForm.email.trim().toLowerCase() !== String(selectedUser.email || '').trim().toLowerCase()
 
   const commitSaveUser = async (renameScope?: 'carry' | 'record_only') => {
     const usernameChanged = userFormRenamesUser
@@ -1046,15 +1069,16 @@ export default function Users() {
       }
 
       const result = selectedUser
-        ? await runUserMutation(() => getUsersApi().updateUser(selectedUser.id, payload), 'Update user')
+        ? await runUserMutation(() => getUsersApi().updateUser(selectedUser.id, ownEmailChanged ? { ...payload, currentPassword: userForm.currentPassword } : payload), 'Update user')
         : await runUserMutation(() => getUsersApi().createUser({ ...payload, password: userForm.password }), 'Create user')
 
       if (result?.success === false) {
-        notify(newPasswordRefusalMessage(result, tr) || lastAdminRequiredMessage(result, tr) || result.error || 'Failed to save user', 'error')
+        notify(newPasswordRefusalMessage(result, tr) || lastAdminRequiredMessage(result, tr) || currentPasswordRateLimitMessage(result, tr) || wrongCurrentPasswordMessage(result, tr) || result.error || 'Failed to save user', 'error')
         return
       }
 
-      if (selectedUser) {
+      // No Undo for your own email change: replaying it would need your password again.
+      if (selectedUser && !ownEmailChanged) {
         const previousSnapshot = cloneHistorySnapshot(selectedUser)
         const nextSnapshot = cloneHistorySnapshot({ ...selectedUser, ...payload, id: selectedUser.id })
         // Undo and redo replay the rename scope this edit was made with.
@@ -1085,7 +1109,7 @@ export default function Users() {
       setUserForm(INITIAL_USER_FORM)
       await load()
     } catch (error) {
-      notify(newPasswordRefusalMessage(error, tr) || lastAdminRequiredMessage(error, tr) || getErrorMessage(error, 'Failed to save user'), 'error')
+      notify(newPasswordRefusalMessage(error, tr) || lastAdminRequiredMessage(error, tr) || currentPasswordRateLimitMessage(error, tr) || wrongCurrentPasswordMessage(error, tr) || getErrorMessage(error, 'Failed to save user'), 'error')
     } finally {
       finishSingleAction(saveUserInFlightRef)
       setSaving(false)
@@ -1126,6 +1150,11 @@ export default function Users() {
       notify(tr('current_password_required_change', 'Current password is required to change password'), 'error')
       return
     }
+    const needsActorPassword = !ownAccount && !!selectedUser.has_admin_access
+    if (needsActorPassword && !currentPassword) {
+      notify(tr('current_password_required', 'Enter your current password to confirm. No data was changed.'), 'error')
+      return
+    }
     if (!beginSingleAction(passwordInFlightRef, { blocked: passwordSaving })) return
 
     const targetId = selectedUser.id
@@ -1135,10 +1164,10 @@ export default function Users() {
       const actor = { userId: currentUser?.id, userName: currentUser?.name }
       const result = await runUserMutation(() => (ownAccount
         ? getUsersApi().changeUserPassword(selectedUser.id, { currentPassword, newPassword, ...actor })
-        : getUsersApi().resetPassword(selectedUser.id, { newPassword, ...actor })
+        : getUsersApi().resetPassword(selectedUser.id, { newPassword, ...(needsActorPassword ? { currentPassword } : {}), ...actor })
       ), ownAccount ? 'Change user password' : 'Reset user password')
       if (result?.success === false) {
-        notify(newPasswordRefusalMessage(result, tr) || currentPasswordRateLimitMessage(result, tr) || result.error || 'Failed to change password', 'error')
+        notify(newPasswordRefusalMessage(result, tr) || currentPasswordRateLimitMessage(result, tr) || wrongCurrentPasswordMessage(result, tr) || result.error || 'Failed to change password', 'error')
         return
       }
       if (ownAccount) {
@@ -1155,7 +1184,7 @@ export default function Users() {
       setPasswordForm(EMPTY_PASSWORD_FORM)
       setPasswordHandover({ userId: targetId, name: String(selectedUser.name || selectedUser.username || ''), password: newPassword })
     } catch (error) {
-      notify(newPasswordRefusalMessage(error, tr) || currentPasswordRateLimitMessage(error, tr) || getErrorMessage(error, 'Failed to change password'), 'error')
+      notify(newPasswordRefusalMessage(error, tr) || currentPasswordRateLimitMessage(error, tr) || wrongCurrentPasswordMessage(error, tr) || getErrorMessage(error, 'Failed to change password'), 'error')
     } finally {
       finishSingleAction(passwordInFlightRef)
       setPasswordSaving(false)
@@ -1761,6 +1790,9 @@ export default function Users() {
                 <input id="user-email" name="email" type="email" autoComplete="email" className="input" value={userForm.email} onChange={(e) => setUserForm((prev) => ({ ...prev, email: e.target.value }))} />
               </div>
             </div>
+            {ownEmailChanged ? (
+              <ActorPasswordField tr={tr} value={userForm.currentPassword} onChange={(currentPassword) => setUserForm((prev) => ({ ...prev, currentPassword }))} />
+            ) : null}
             <div>
               <label htmlFor="user-avatar" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('avatar_image', 'Avatar image')}</label>
               <input id="user-avatar" name="avatar_path" autoComplete="off" className="input" placeholder={tr('avatar_upload_note', 'Use My Profile to upload an image')} value={userForm.avatar_path} onChange={(e) => setUserForm((prev) => ({ ...prev, avatar_path: e.target.value }))} />

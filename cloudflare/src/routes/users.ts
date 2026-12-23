@@ -102,6 +102,20 @@ async function refuseWrongCurrentPassword(c: Ctx, userId: number | string, curre
   return c.json({ success: false, error: 'Current password is incorrect', code: 'incorrect_password' }, 400)
 }
 
+// The signed-in account re-enters its own password, so an unattended session is not enough on its own.
+async function refuseWithoutActorPassword(c: Ctx, body: Record<string, unknown>): Promise<Response | null> {
+  const actorId = c.get('user')?.id ?? 0
+  const currentPassword = String(body.currentPassword || '')
+  if (!currentPassword) return c.json({ success: false, error: 'Current password required', code: 'current_password_required' }, 400)
+  const row = await getDb(c.env).prepare('SELECT password FROM users WHERE id = @id').get<{ password: string }>({ id: actorId })
+  return refuseWrongCurrentPassword(c, actorId, currentPassword, String(row?.password || ''))
+}
+
+// The sign-in email is where a reset link goes, so changing your own counts as changing your password.
+function changesOwnEmail(actor: SessionUser, targetId: unknown, storedEmail: unknown, nextEmail: string | null): boolean {
+  return Number(actor?.id || 0) === Number(targetId || 0) && (String(storedEmail || '').trim().toLowerCase() || null) !== nextEmail
+}
+
 function conflictResult(error: unknown) {
   if (error instanceof WriteConflictError) return writeConflictResponse(error)
   return null
@@ -620,6 +634,10 @@ app.put('/users/:id', async (c) => {
   if (!canManageTarget(actor, existingSecurity)) return c.json({ success: false, error: 'Cannot modify another admin account' }, 403)
   const reserved = refuseReservedUsername(c, username, String(existing.username ?? ''))
   if (reserved) return reserved
+  if (changesOwnEmail(actor, id, existing.email, email)) {
+    const refused = await refuseWithoutActorPassword(c, body)
+    if (refused) return refused
+  }
 
   const name = String(body.name || username).trim()
   const phone = String(body.phone || '').trim() || null
@@ -750,6 +768,9 @@ app.put('/users/:id/profile', async (c) => {
     // Rate limited, 400 not 401 -- see refuseWrongCurrentPassword.
     const refused = await refuseWrongCurrentPassword(c, targetId, currentPassword, String(user.password || ''))
     if (refused) return refused
+  } else if (changesOwnEmail(actor, targetId, user.email, email)) {
+    const refused = await refuseWithoutActorPassword(c, body)
+    if (refused) return refused
   }
 
   const reserved = refuseReservedUsername(c, username, String(user.username ?? ''))
@@ -838,6 +859,9 @@ async function handlePasswordChange(c: Ctx, options: { requireCurrent: boolean; 
   if (options.requireSelf && Number(actor?.id || 0) !== Number(targetId || 0)) {
     return c.json({ success: false, error: 'Use the administrator password-reset action for another account' }, 403)
   }
+  if (options.requireAdminControl && Number(actor?.id || 0) === Number(targetId || 0)) {
+    return c.json({ success: false, error: 'Use Change password for your own account', code: 'use_change_password' }, 400)
+  }
   const targetSecurity = await getUserSecurityContext(c, targetId)
   if (!targetSecurity) return c.json({ success: false, error: 'User not found' }, 404)
   if (!canManageTarget(actor, targetSecurity)) return c.json({ success: false, error: 'Cannot manage another admin account' }, 403)
@@ -851,6 +875,10 @@ async function handlePasswordChange(c: Ctx, options: { requireCurrent: boolean; 
   if (!options.allowInactive && !user.is_active) return c.json({ success: false, error: 'User account is inactive' }, 400)
 
   const adminReset = options.requireAdminControl
+  if (adminReset && isAdminControlUser(targetSecurity)) {
+    const refused = await refuseWithoutActorPassword(c, body)
+    if (refused) return refused
+  }
   if (options.requireCurrent) {
     const currentPassword = String(body.currentPassword || '')
     if (!currentPassword) return c.json({ success: false, error: 'Current password required' }, 400)

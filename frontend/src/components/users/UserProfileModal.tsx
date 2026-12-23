@@ -22,7 +22,7 @@ import { changeOwnPassword } from '../auth/password/ownPasswordChange.ts'
 import ShiftHistoryPanel from '../shifts/ShiftHistoryPanel.tsx'
 import { UserAvatarImage } from './UserAvatar.tsx'
 import { createAvatarRemoveFlow, profileAvatarEventDetail, uploadAndAttachAvatar } from './avatarFlow.ts'
-import { currentPasswordRateLimitMessage } from './currentPasswordErrors.ts'
+import { currentPasswordRateLimitMessage, wrongCurrentPasswordMessage } from './currentPasswordErrors.ts'
 import { settingsSaveSucceeded } from '../../utils/settingsSave.ts'
 import { sessionDurationRefusalMessage, SESSION_DURATION_PASSWORD_REQUIRED, type SessionDurationOutcome, type SessionDurationRefusal } from '../../utils/sessionDurationChange.ts'
 import SessionDurationPasswordDialog from './SessionDurationPasswordDialog.tsx'
@@ -700,13 +700,17 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps) {
    */
   const profileUsernameChanged = String(user?.username || '').trim() !== String(profile?.username || '').trim()
 
+  // The sign-in email is where a reset link goes, so the Worker asks for your password even with the admin override.
+  const ownEmailChanged = canAdminOverride && !!savedProfile
+    && String(profile?.email || '').trim().toLowerCase() !== String(savedProfile.email || '').trim().toLowerCase()
+
   const handleProfileSave = async () => {
     if (savingProfile || saveProfileInFlightRef.current) return
     if (!profile?.name?.trim() || !profile?.username?.trim()) {
       notify(tr('name_username_required', 'Name and username are required'), 'error')
       return
     }
-    if (!canAdminOverride && !currentPassword.trim()) {
+    if ((!canAdminOverride || ownEmailChanged) && !currentPassword.trim()) {
       notify(tr('current_password_required_save', 'Current password is required to save account changes'), 'error')
       return
     }
@@ -742,14 +746,14 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps) {
         email: profile.email,
         avatar_path: profile.avatar_path,
         expectedUpdatedAt: profile.updated_at || undefined,
-        currentPassword: canAdminOverride ? undefined : currentPassword,
+        currentPassword: canAdminOverride && !ownEmailChanged ? undefined : currentPassword,
         adminOverride: canAdminOverride,
         userId,
         userName: user?.name,
         ...(usernameChanged && renameScope ? { __rename_cascade: renameScope } : {}),
       }), 'Save profile', PROFILE_SAVE_TIMEOUT_MS)
       if (result?.success === false) {
-        notify(currentPasswordRateLimitMessage(result, tr) || result.error || 'Failed to save profile', 'error')
+        notify(currentPasswordRateLimitMessage(result, tr) || wrongCurrentPasswordMessage(result, tr) || result.error || 'Failed to save profile', 'error')
         return
       }
       const { success: _success, ...nextUser } = result || {}
@@ -778,7 +782,7 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps) {
         label: tr('profile_updated', 'Profile updated'),
       })
     } catch (error) {
-      notify(currentPasswordRateLimitMessage(error, tr) || getErrorMessage(error, 'Failed to save profile'), 'error')
+      notify(currentPasswordRateLimitMessage(error, tr) || wrongCurrentPasswordMessage(error, tr) || getErrorMessage(error, 'Failed to save profile'), 'error')
     } finally {
       saveProfileInFlightRef.current = false
       setSavingProfile(false)
@@ -1261,6 +1265,12 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps) {
                     value={profile.email || ''}
                     onChange={(e) => setProfile((prev) => ({ ...prev, email: e.target.value }))}
                   />
+                  {ownEmailChanged ? (
+                    <div className="mt-2">
+                      <label htmlFor="profile-email-password" className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">{tr('your_current_password', 'Your current password')}</label>
+                      <input id="profile-email-password" name="current_password" type="password" autoComplete="current-password" className="input h-9 text-sm" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} />
+                    </div>
+                  ) : null}
                 </div>
               </div>
               <div className="flex justify-end">

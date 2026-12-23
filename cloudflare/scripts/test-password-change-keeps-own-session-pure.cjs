@@ -125,11 +125,12 @@ async function check(name, fn) {
     assert.deepEqual(live(), [11, 12], 'both cashier sessions revoked; owner sessions intact')
   })
 
-  await check('admin resetting their OWN password through reset-password keeps their current session', async () => {
+  await check('admin resetting their OWN password through reset-password is refused and signs nobody out', async () => {
     actor = { id: 1, username: 'owner', name: 'Owner', isAdmin: true }
     const res = await post('/users/1/reset-password', { newPassword: 'owner-new' }, 'owner-phone')
-    assert.equal(res.status, 200, await res.text())
-    assert.deepEqual(live(), [12, 21, 22])
+    assert.equal(res.status, 400)
+    assert.equal((await res.json()).code, 'use_change_password')
+    assert.deepEqual(live(), [11, 12, 21, 22])
   })
 
   await check('a wrong current password changes nothing and revokes nothing', async () => {
