@@ -151,8 +151,6 @@ async function verifierControls() {
     const names = Object.keys(lot)
     w.target.prepare(`INSERT INTO categories(${names.join(',')}) VALUES(${names.map(() => '?').join(',')})`).run(...names.map((n) => lot[n]))
   })
-  const sessions = w.target.prepare("SELECT seq FROM sqlite_sequence WHERE name='user_sessions'").get().seq
-  await reported('a skipped table with rows', 'target_differs', 'user_sessions', target("INSERT INTO user_sessions(user_id, token_hash, device_name, device_tz, expires_at, last_seen_at) VALUES (901,'x','d','t','2099','2026')"), target(`DELETE FROM user_sessions; UPDATE sqlite_sequence SET seq=${sessions} WHERE name='user_sessions'`))
   const index = w.target.prepare("SELECT name, tbl_name, sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL AND tbl_name='products' LIMIT 1").get()
   await reported('a dropped index', 'schema_differs', 'products', target(`DROP INDEX "${index.name}"`), target(index.sql))
   const trigger = w.target.prepare("SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name='products' LIMIT 1").get()
@@ -165,6 +163,56 @@ async function verifierControls() {
   await reported('a write on the old database during the copy', 'source_changed', 'customers',
     source("UPDATE customers SET name='changed' WHERE id=2"), source("UPDATE customers SET name='Customer 2 Cream' WHERE id=2"))
   w.server.close()
+}
+
+/** A row for any table, built from its own columns, so each skipped table can be written without knowing its shape. */
+function plantRow(db, table) {
+  const columns = db.prepare(`PRAGMA table_xinfo("${table}")`).all()
+  const needed = columns.filter((column) => Number(column.hidden) === 0 && !(column.pk && /int/i.test(column.type)) && (column.pk || (column.notnull && column.dflt_value === null)))
+  const values = needed.map((column) => (column.name === 'user_id' ? 901 : /int|real|num/i.test(column.type) ? 1 : `${table}-planted`))
+  db.prepare(`INSERT INTO "${table}"(${needed.map((column) => `"${column.name}"`).join(',')}) VALUES(${needed.map(() => '?').join(',')})`).run(...values)
+}
+
+const toVerify = async (w) => {
+  for (let step = 0; step < 6000; step += 1) {
+    if ((await jobOf(w)).phase === 'verify') return
+    assert.equal(await w.core.runCopyStep(w.ends(), w.jobId, 1), 'more')
+  }
+  throw new Error('never reached verify')
+}
+
+async function skippedTables() {
+  const w = world()
+  await started(w)
+  await toVerify(w)
+  const names = Object.entries((await jobOf(w)).tables).filter(([, progress]) => progress.cls === 'skip').map(([name]) => name)
+  assert.equal(names.length, 8, names.join())
+  const nextIds = () => w.data.prepare('SELECT name, seq FROM sqlite_sequence ORDER BY name').all().filter((row) => names.includes(row.name)).map((row) => `${row.name}=${row.seq}`).join()
+  const before = nextIds()
+  for (const name of names) plantRow(w.data, name)
+  assert.notEqual(nextIds(), before, 'control: the writes moved the next ids of skipped tables')
+  const { outcome, job } = await finished(w)
+  assert.equal(outcome, 'verified', JSON.stringify(job.failure))
+  w.server.close()
+  console.log(`PASS a write to each of the ${names.length} skipped tables during verify changes nothing`)
+
+  const copied = world()
+  await started(copied)
+  await toVerify(copied)
+  copied.data.exec("UPDATE customers SET name='written during verify' WHERE id=2")
+  const late = await finished(copied)
+  assert.deepEqual([late.outcome, late.job.failure.code, late.job.failure.table], ['failed', 'source_changed', 'customers'])
+  copied.server.close()
+  console.log('PASS a write to a copied table during verify still fails the job')
+
+  const counted = world()
+  await started(counted)
+  await toVerify(counted)
+  counted.data.exec("UPDATE sqlite_sequence SET seq=seq+5 WHERE name='categories'")
+  const moved = await finished(counted)
+  assert.deepEqual([moved.outcome, moved.job.failure.code], ['failed', 'sequence_differs'])
+  counted.server.close()
+  console.log('PASS a moved next id of a copied table during verify still fails the job')
 }
 
 async function redaction() {
@@ -267,6 +315,7 @@ async function wayBack() {
   await fullCopy()
   await interrupted()
   await verifierControls()
+  await skippedTables()
   await redaction()
   await refusals()
   await wayBack()

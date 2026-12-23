@@ -18,7 +18,7 @@ import { getPlanLimits } from './planTier'
 import { guardD1 } from './db'
 import {
   COPY_JOB_TABLE, COPY_PAGE_BYTES, COPY_PAGE_ROWS, COPY_PAGE_ROWS_MAX, CopyRefusal, EMPTY_HASH,
-  chainHash, chunkRows, collapseSql, insertStmt, loadOrder, pageRows, pageSql, planSchema, quoteIdent, ridColumnFor,
+  chainHash, chunkRows, classOfTable, collapseSql, insertStmt, loadOrder, pageRows, pageSql, planSchema, quoteIdent, ridColumnFor,
   type MasterRow, type SchemaPlan, type TableClass,
 } from './dbCopyCore'
 
@@ -371,18 +371,16 @@ class Run {
     if (name === undefined) return this.verifyWhole()
     const progress = this.job.tables[name]
     if (!progress.virtual && !progress.shapeDone) return this.verifyShape(name, progress)
+    // A skipped table's rows and next id are never compared: sign-ins and their limits keep writing them on the database in use.
     if (progress.cls === 'copy') return this.verifyRows(name, progress)
-    if (progress.cls === 'skip') {
-      const [count] = await rowsOf<{ n: number }>(this.target, `SELECT COUNT(*) AS n FROM ${quoteIdent(name)}`)
-      if (Number(count.n) !== 0) throw new CopyRefusal('target_differs', name)
-    }
     progress.verified = true
     this.job.at += 1
     return this.commit()
   }
 
-  private async shapeOf(driver: SqlDriver, sql: string): Promise<string> {
-    const rows = await rowsOf<Record<string, unknown>>(driver, sql)
+  private async shapeOf(driver: SqlDriver, sql: string, ignore?: (row: Record<string, unknown>) => boolean): Promise<string> {
+    const found = await rowsOf<Record<string, unknown>>(driver, sql)
+    const rows = ignore ? found.filter((row) => !ignore(row)) : found
     // `seq` is only the order an engine lists indexes and foreign keys in; column and key positions (cid, seqno) stay.
     return JSON.stringify(rows.map((row) => JSON.stringify(Object.keys(row).sort().filter((key) => key !== 'seq').map((key) => [key, row[key]]))).sort())
   }
@@ -477,12 +475,13 @@ class Run {
   }
 
   private async compareSequenceAndKeys(): Promise<void> {
-    const source = await this.readSequence(this.source)
-    const target = await this.readSequence(this.target)
-    if (source !== null && JSON.stringify(source) !== JSON.stringify(target)) throw new CopyRefusal('sequence_differs', 'sqlite_sequence')
-    const broken = await this.shapeOf(this.target, 'PRAGMA foreign_key_check')
+    const compared = (rows: Array<[string, string]> | null) => rows && JSON.stringify(rows.filter(([name]) => classOfTable(name) !== 'skip'))
+    const source = compared(await this.readSequence(this.source))
+    if (source !== null && source !== compared(await this.readSequence(this.target))) throw new CopyRefusal('sequence_differs', 'sqlite_sequence')
+    const skipped = (row: Record<string, unknown>) => classOfTable(String(row.table)) === 'skip'
+    const broken = await this.shapeOf(this.target, 'PRAGMA foreign_key_check', skipped)
     // The source is asked only when the target has a broken reference: the check reads every row.
-    if (broken !== '[]' && broken !== await this.shapeOf(this.source, 'PRAGMA foreign_key_check')) throw new CopyRefusal('foreign_key_differs')
+    if (broken !== '[]' && broken !== await this.shapeOf(this.source, 'PRAGMA foreign_key_check', skipped)) throw new CopyRefusal('foreign_key_differs')
   }
 
   private async compareSearch(table: string, term: number): Promise<void> {
