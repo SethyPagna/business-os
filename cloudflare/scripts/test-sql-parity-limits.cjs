@@ -12,6 +12,7 @@ const READS = 100
 const HOLD_SECONDS = [1, 3, 4.5, 6, 9]
 const IDLE_SECONDS = [8, 12]
 const COUNTED_PROBE_ROWS = 10_000
+const DDL_ROUNDS = 5
 
 const q = (sql, ...args) => ({ sql, args })
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -219,6 +220,24 @@ runSuite('sql-parity-limits', async ({ target, report, prefix: p }) => {
     const counted = target.meter.rowsRead - read
     if (counted >= COUNTED_PROBE_ROWS) return report.notMeasured('grow-run-time', `the server counts generated rows as rows read (${counted} for ${COUNTED_PROBE_ROWS}), so this ladder would break the run budget`)
     await ladder('grow-run-time', short([1_000_000, 4_000_000, 16_000_000, 64_000_000], [10_000]), (n) => [q(`${counter(n)} SELECT count(*) AS n FROM c`)])
+  })
+
+  // Here and not in the behaviour file: every trigger statement reads the schema, so the rounds are dear in rows read.
+  await report.item('trigger-ddl-time', async () => {
+    const tables = Array.from({ length: 15 }, (_, i) => `${p}busy${i}`)
+    const events = ['INSERT', 'UPDATE', 'DELETE']
+    const names = tables.flatMap((table) => events.map((event) => ({ name: `${table}_${event[0]}`, sql: `CREATE TRIGGER ${table}_${event[0]} AFTER ${event} ON ${table} BEGIN SELECT 1; END` })))
+    for (const table of tables) await target.raw(`CREATE TABLE ${table}(v INTEGER)`)
+    for (const one of names) await target.raw(one.sql)
+    const statements = [...names.map((one) => q(`DROP TRIGGER ${one.name}`)), ...names.map((one) => q(one.sql))]
+    const times = []
+    for (let round = 0; round < (target.real ? DDL_ROUNDS : 2); round += 1) {
+      const started = performance.now()
+      await driver.atomic(statements)
+      times.push(Math.round(performance.now() - started))
+    }
+    times.sort((a, b) => a - b)
+    report.measured('trigger-ddl-time', `drop and create ${names.length} triggers in one transaction, ${times.length} times: median ${times[Math.floor(times.length / 2)]} ms, max ${times.at(-1)} ms (design 11.5: no-go over 1000 ms)`, { milliseconds: times })
   })
 
   await report.item('cut-off-call', async () => {

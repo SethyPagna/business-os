@@ -6,6 +6,11 @@ name: libSQL parity
 
 on:
   workflow_dispatch:
+    inputs:
+      limits:
+        description: Also measure the Turso limits and times (about 50,000 rows read, 9,000 written)
+        type: boolean
+        default: false
   push:
     branches:
       - 'lane/turso-b4-**'
@@ -89,15 +94,29 @@ jobs:
           TURSO_TEST_AUTH_TOKEN: ${{ secrets.TURSO_TEST_AUTH_TOKEN }}
         run: node scripts/test-sql-parity-errors.cjs
 
+      # Measured numbers, not needed on every push: a manual start with `limits` ticked.
       - name: Turso limits and times
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && inputs.limits }}
         working-directory: cloudflare
         env:
+          PARITY_MAX_ROWS_READ: 100000
+          PARITY_MAX_ROWS_WRITTEN: 15000
           PARITY_TARGET: real
           PARITY_RESULTS_DIR: ${{ runner.temp }}/parity
           TURSO_TEST_DB_URL: ${{ secrets.TURSO_TEST_DB_URL }}
           TURSO_TEST_AUTH_TOKEN: ${{ secrets.TURSO_TEST_AUTH_TOKEN }}
         run: node scripts/test-sql-parity-limits.cjs
+
+      - name: Rows this run used
+        if: ${{ !cancelled() }}
+        run: |
+          $file = Join-Path $env:RUNNER_TEMP 'parity/run-totals.json'
+          if (Test-Path $file) {
+            $totals = Get-Content $file -Raw | ConvertFrom-Json
+            $line = "this run: rows read $($totals.rowsRead), rows written $($totals.rowsWritten)"
+            Write-Output $line
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $line -Encoding utf8
+          }
 
       - name: Keep the results
         if: ${{ !cancelled() }}

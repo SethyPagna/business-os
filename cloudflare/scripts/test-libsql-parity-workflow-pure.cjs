@@ -4,7 +4,9 @@
 const assert = require('node:assert/strict')
 const { spawnSync } = require('node:child_process')
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
+const run = require('./harness/sql_parity_run.cjs')
 
 const SCRIPTS = __dirname
 const ROOT = path.join(SCRIPTS, '../..')
@@ -104,7 +106,6 @@ check('the test files print only through safe()', () => {
 })
 
 check('safe() removes the address, its host and the key from any text', () => {
-  const run = require('./harness/sql_parity_run.cjs')
   const target = run.openTarget()
   const host = new URL(target.base).hostname
   const text = run.safe(`${target.url} ${target.base}/v3/pipeline getaddrinfo ENOTFOUND ${host} authorization: Bearer ${target.authToken} other-db.turso.io https://x.example/y eyJhbGciOi.eyJpZCI6.c2lnbmF0dXJl`)
@@ -121,5 +122,89 @@ check('a real run without the secrets stops at once, naming the names and no val
   assert.equal(other.status, 1)
   assert.equal(`${other.stdout}${other.stderr}`.trim(), 'TURSO_TEST_DB_URL is not a Turso database address')
 })
+
+const stepNamed = (name) => WORKFLOW.split(/\n {6}- name: /).find((one) => one.startsWith(`${name}\n`)) ?? ''
+
+check('a push never runs the limits step: only a manual start with the limits input, which is off by default', () => {
+  assert.match(topBlock(WORKFLOW, 'on'), /^ {2}workflow_dispatch:\n {4}inputs:\n {6}limits:\n(?: {8}.*\n)*? {8}type: boolean\n {8}default: false\n/m)
+  const limits = stepNamed('Turso limits and times')
+  assert.match(limits, /\n {8}if: \$\{\{ !cancelled\(\) && steps\.install\.outcome == 'success' && inputs\.limits \}\}\n/)
+  assert.equal((WORKFLOW.match(/inputs\.limits/g) || []).length, 1)
+})
+
+check('row caps: the defaults cover every step, only the limits step raises them', () => {
+  for (const name of ['Driver contract (v3 and v2)', 'D1 against Turso', 'Error shapes (v3 and v2)']) assert.doesNotMatch(stepNamed(name), /PARITY_MAX_ROWS/, name)
+  assert.match(stepNamed('Turso limits and times'), /\n {10}PARITY_MAX_ROWS_READ: 100000\n {10}PARITY_MAX_ROWS_WRITTEN: 15000\n/)
+  assert.deepEqual(run.capsFor(true, {}), { read: 20000, written: 4000 })
+  assert.deepEqual(run.capsFor(true, { PARITY_MAX_ROWS_READ: 'lots', PARITY_MAX_ROWS_WRITTEN: '0' }), { read: 20000, written: 4000 }, 'a value that is not a number never lifts a cap')
+  assert.deepEqual(run.capsFor(false, {}), { read: Infinity, written: Infinity })
+  assert.deepEqual(run.capsFor(false, { PARITY_MAX_ROWS_WRITTEN: '7' }), { read: Infinity, written: 7 })
+})
+
+check('the run ends with its row totals in the job summary', () => {
+  const totals = stepNamed('Rows this run used')
+  assert.match(totals, /\n {8}if: \$\{\{ !cancelled\(\) \}\}\n/)
+  assert.match(totals, /run-totals\.json/)
+  assert.match(totals, /rows read \$\(\$totals\.rowsRead\), rows written \$\(\$totals\.rowsWritten\)/)
+  assert.match(totals, /\$env:GITHUB_STEP_SUMMARY/)
+  assert.doesNotMatch(totals, /secrets|TURSO/)
+})
+
+/** Runs the error-shapes file on the stand-in with its own results folder and job summary. */
+function standInRun(folder, extra = {}) {
+  const summary = path.join(folder, 'summary.md')
+  const env = { ...process.env, PARITY_TARGET: '', PARITY_RESULTS_DIR: folder, GITHUB_STEP_SUMMARY: summary, ...extra }
+  const one = spawnSync(process.execPath, [path.join(SCRIPTS, 'test-sql-parity-errors.cjs')], { env, encoding: 'utf8' })
+  const results = JSON.parse(fs.readFileSync(path.join(folder, 'sql-parity-errors.json'), 'utf8'))
+  return { status: one.status, out: one.stdout, results, summary: fs.readFileSync(summary, 'utf8') }
+}
+
+const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'parity-caps-'))
+try {
+  check('a run that reaches its row cap stops as failed, says so, drops its tables and still writes its results', () => {
+    const capped = standInRun(folder, { PARITY_MAX_ROWS_READ: '5' })
+    assert.equal(capped.status, 1)
+    assert.match(capped.out, /^stopped: this run reached its row cap$/m)
+    assert.equal(capped.results.entries.find((one) => one.id === 'cleanup')?.note, 'no _parity_ object is left')
+    assert.ok(capped.results.entries.some((one) => one.id === 'row-cap' && one.status === 'ERROR'))
+    assert.ok(!capped.results.entries.some((one) => one.id === 'table'), 'nothing runs after the cap')
+    assert.match(capped.out, /^sql-parity-errors: rows read \d+, rows written \d+$/m)
+    assert.match(capped.summary, /^sql-parity-errors: rows read \d+, rows written \d+$/m)
+    for (const text of [capped.out, capped.summary]) assert.doesNotMatch(text, /turso\.io|libsql:\/\/|fake-hrana-token/)
+  })
+
+  check('the cap counts the whole run: the next file starts from what the earlier ones used', () => {
+    const used = JSON.parse(fs.readFileSync(path.join(folder, 'run-totals.json'), 'utf8'))
+    assert.ok(used.rowsRead >= 5)
+    const next = standInRun(folder, { PARITY_MAX_ROWS_READ: String(used.rowsRead) })
+    assert.equal(next.status, 1)
+    assert.ok(!next.results.entries.some((one) => /\(v[23]\)$/.test(one.id)), 'not one check ran')
+    assert.equal(next.results.entries.find((one) => one.id === 'cleanup')?.note, 'no _parity_ object is left')
+  })
+
+  check('an error nobody caught also drops the run tables and still writes the results', () => {
+    const code = `const { runSuite } = require(${JSON.stringify(path.join(SCRIPTS, HARNESS))})
+runSuite('sql-parity-broken', async ({ target, prefix }) => {
+  await target.raw('CREATE TABLE ' + prefix + 't(a)')
+  Promise.reject(new Error('nobody waits for this'))
+  await new Promise((resolve) => setTimeout(resolve, 2000))
+})`
+    const broken = fs.mkdtempSync(path.join(folder, 'broken-'))
+    const one = spawnSync(process.execPath, ['-e', code], { env: { ...process.env, PARITY_TARGET: '', PARITY_RESULTS_DIR: broken, GITHUB_STEP_SUMMARY: '' }, encoding: 'utf8' })
+    assert.equal(one.status, 1)
+    const results = JSON.parse(fs.readFileSync(path.join(broken, 'sql-parity-broken.json'), 'utf8'))
+    assert.equal(results.entries.find((entry) => entry.id === 'cleanup')?.note, 'no _parity_ object is left')
+  })
+
+  check('every answer in the result file says what it cost', () => {
+    const roomy = fs.mkdtempSync(path.join(folder, 'roomy-'))
+    const whole = standInRun(roomy)
+    assert.equal(whole.status, 0)
+    for (const one of whole.results.entries) assert.ok(Number.isInteger(one.rowsRead) && Number.isInteger(one.rowsWritten), one.id)
+    assert.equal(whole.results.entries.reduce((sum, one) => sum + one.rowsRead, 0), whole.results.totals.rowsRead)
+  })
+} finally {
+  fs.rmSync(folder, { recursive: true, force: true })
+}
 
 console.log(`\n${passed} checks passed`)

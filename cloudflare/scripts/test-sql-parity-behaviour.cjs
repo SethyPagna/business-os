@@ -8,8 +8,6 @@ const { shimBackend, miniflareBackend } = require('./harness/sql_driver_backends
 const { loadLibsql } = require('./harness/sql_libsql_load.cjs')
 const { loadFacade } = require('./harness/sql_parity_facade.cjs')
 
-const DDL_ROUNDS = 20
-
 const plain = (value) => JSON.parse(asJson(value))
 const q = (sql, ...args) => ({ sql, args })
 
@@ -283,23 +281,6 @@ runSuite('sql-parity-behaviour', async ({ target, report, prefix: p }) => {
       await compare('trigger-ddl-committed', [q(`DROP TRIGGER ${t}_ai`), q(`INSERT INTO ${t} VALUES (1)`), q(create), q(`INSERT INTO ${t} VALUES (2)`), q(`SELECT v FROM ${t}_log ORDER BY v`)], { mode: 'atomic' })
       await compare('trigger-ddl-rolled-back', [q(`DROP TRIGGER ${t}_ai`), q(`INSERT INTO ${t} VALUES (3)`), q(`INSERT INTO ${t}_missing VALUES (1)`)], { mode: 'atomic' })
       await compare('trigger-ddl-after-rollback', [present, q(`INSERT INTO ${t} VALUES (4)`), q(`SELECT v FROM ${t}_log ORDER BY v`)])
-    })
-
-    await report.item('trigger-ddl-time', async () => {
-      const tables = Array.from({ length: 15 }, (_, i) => `${p}busy${i}`)
-      const events = ['INSERT', 'UPDATE', 'DELETE']
-      const names = tables.flatMap((table) => events.map((event) => ({ name: `${table}_${event[0]}`, sql: `CREATE TRIGGER ${table}_${event[0]} AFTER ${event} ON ${table} BEGIN SELECT 1; END` })))
-      for (const table of tables) await target.raw(`CREATE TABLE ${table}(v INTEGER)`)
-      for (const one of names) await target.raw(one.sql)
-      const statements = [...names.map((one) => q(`DROP TRIGGER ${one.name}`)), ...names.map((one) => q(one.sql))]
-      const times = []
-      for (let round = 0; round < (target.real ? DDL_ROUNDS : 2); round += 1) {
-        const started = performance.now()
-        await sides.turso.atomic(statements)
-        times.push(Math.round(performance.now() - started))
-      }
-      times.sort((a, b) => a - b)
-      report.measured('trigger-ddl-time', `drop and create ${names.length} triggers in one transaction, ${times.length} times: median ${times[Math.floor(times.length / 2)]} ms, max ${times.at(-1)} ms (design 11.5: no-go over 1000 ms)`, { milliseconds: times })
     })
 
     await report.item('delete-parent-while-checks-postponed', async () => {

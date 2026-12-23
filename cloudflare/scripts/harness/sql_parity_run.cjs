@@ -29,6 +29,24 @@ const EXPECTED = {
   'second-writer-busy': 'design 10.4 G25: Turso answers busy to a second writer where D1 queues it; the facade waits and tries again',
 }
 
+// The Turso account is billed by the row, so a run on the real database stops at a cap. The count is kept across the files
+// of one run (run-totals.json in PARITY_RESULTS_DIR). The stand-in has no cap unless a test sets one.
+const DEFAULT_CAPS = { read: 20_000, written: 4_000 }
+const CAP_LINE = 'stopped: this run reached its row cap'
+
+function capsFor(real, env) {
+  const cap = (name, normal) => (Number(env[name]) > 0 ? Number(env[name]) : real ? normal : Infinity)
+  return { read: cap('PARITY_MAX_ROWS_READ', DEFAULT_CAPS.read), written: cap('PARITY_MAX_ROWS_WRITTEN', DEFAULT_CAPS.written) }
+}
+
+const totalsFile = () => (process.env.PARITY_RESULTS_DIR ? path.join(process.env.PARITY_RESULTS_DIR, 'run-totals.json') : null)
+
+/** What the earlier files of this run used. */
+function usedBefore() {
+  const file = totalsFile()
+  return file && fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { rowsRead: 0, rowsWritten: 0 }
+}
+
 const secrets = []
 /** Removes the address, its host, the key and anything shaped like either from a text. */
 function safe(text) {
@@ -48,8 +66,18 @@ function failNow(line) {
   process.exit(1)
 }
 
+/** Set by runSuite: drop the run's tables and write the results before leaving. */
+let abandon = null
+
 for (const event of ['uncaughtException', 'unhandledRejection']) {
-  process.on(event, (error) => failNow(`${event}: ${error && error.message ? error.message : error}`))
+  process.on(event, (error) => {
+    const line = `${event}: ${error && error.message ? error.message : error}`
+    if (!abandon) failNow(line)
+    const leave = abandon
+    abandon = null
+    say(line)
+    leave(line).finally(() => process.exit(1))
+  })
 }
 
 function readTarget() {
@@ -96,8 +124,17 @@ function openTarget() {
   const server = REAL ? null : createFakeHranaServer({ token: authToken })
   const transport = REAL ? (input, init) => fetch(input, init) : server.fetch
   const meter = { requests: 0, rowsRead: 0, rowsWritten: 0 }
+  const before = usedBefore()
+  const caps = capsFor(REAL, process.env)
+  const capState = { onCap: null, stopping: false }
 
   const metered = async (input, init) => {
+    // Before the request, not as a thrown error after it: the driver would read an error as a lost answer and go on.
+    if (!capState.stopping && (before.rowsRead + meter.rowsRead >= caps.read || before.rowsWritten + meter.rowsWritten >= caps.written)) {
+      capState.stopping = true
+      if (!capState.onCap) failNow(CAP_LINE)
+      await capState.onCap()
+    }
     meter.requests += 1
     const response = await transport(input, init)
     if (response.ok) {
@@ -165,6 +202,8 @@ function openTarget() {
     base,
     fetch: metered,
     meter,
+    before,
+    capState,
     stream,
     async raw(sql, args = []) {
       const body = await post(base, 'v2', { baton: null, requests: [execute(sql, args), { type: 'close' }] })
@@ -202,6 +241,8 @@ async function dropParityObjects(target) {
   for (let pass = 0; pass < 4; pass += 1) {
     left = (await target.raw(OWN_OBJECTS)).filter((one) => one.type !== 'index')
     if (!left.length) return []
+    // A table takes its triggers with it, and every DROP reads the schema: triggers are dropped only if they outlive the tables.
+    if (left.some((one) => one.type !== 'trigger')) left = left.filter((one) => one.type !== 'trigger')
     const connection = target.stream()
     try {
       await connection.exec('PRAGMA foreign_keys=OFF')
@@ -221,8 +262,15 @@ const asJson = (value) => JSON.stringify(value, (key, one) => (typeof one === 'b
 
 function createReport(suite, target) {
   const entries = []
+  const counted = { rowsRead: 0, rowsWritten: 0 }
+  /** What the server counted since the last answer: the cost of the check that gives this one. */
+  const cost = () => {
+    const spent = { rowsRead: target.meter.rowsRead - counted.rowsRead, rowsWritten: target.meter.rowsWritten - counted.rowsWritten }
+    Object.assign(counted, { rowsRead: target.meter.rowsRead, rowsWritten: target.meter.rowsWritten })
+    return spent
+  }
   const add = (id, status, detail) => {
-    const entry = { id, status, ...detail }
+    const entry = { id, status, ...detail, ...cost() }
     entries.push(entry)
     say(`${status.padEnd(19)} ${id}${detail.note ? ` | ${detail.note}` : ''}`)
     if (status === 'DIFFERENCE' || status === 'ERROR') say(`    ${asJson(detail).slice(0, 1500)}`)
@@ -245,6 +293,9 @@ function createReport(suite, target) {
         add(id, 'ERROR', { note: safe(error?.message || error).slice(0, 600), code: error?.code ?? null })
       }
     },
+    stopped(id, note) {
+      add(id, 'ERROR', { note })
+    },
     finish() {
       const { requests, rowsRead, rowsWritten } = target.meter
       say(`${suite}: ${requests} requests, server reported ${rowsRead} rows read and ${rowsWritten} rows written`)
@@ -257,6 +308,14 @@ function createReport(suite, target) {
         fs.mkdirSync(process.env.PARITY_RESULTS_DIR, { recursive: true })
         fs.writeFileSync(path.join(process.env.PARITY_RESULTS_DIR, `${suite}.json`), body)
       }
+      const used = { rowsRead: target.before.rowsRead + rowsRead, rowsWritten: target.before.rowsWritten + rowsWritten }
+      const line = `${suite}: rows read ${rowsRead}, rows written ${rowsWritten}`
+      say(line)
+      say(`this run so far: rows read ${used.rowsRead}, rows written ${used.rowsWritten}`)
+      if (totalsFile()) {
+        fs.writeFileSync(totalsFile(), JSON.stringify(used))
+        if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${safe(line)}\n\n`)
+      }
       if (failed) process.exitCode = 1
     },
   }
@@ -266,6 +325,28 @@ function createReport(suite, target) {
 async function runSuite(suite, body) {
   const target = openTarget()
   const report = createReport(suite, target)
+  /** Also after a failure or a row cap: the tables of a run never stay behind. The cap does not apply to it. */
+  const end = async () => {
+    target.capState.stopping = true
+    await report.item('cleanup', async () => {
+      const left = await dropParityObjects(target)
+      if (left.length) throw new Error(`not dropped: ${left.join(', ')}`)
+      report.measured('cleanup', 'no _parity_ object is left')
+    })
+    report.finish()
+    target.close()
+  }
+  target.capState.onCap = async () => {
+    say(CAP_LINE)
+    abandon = null
+    report.stopped('row-cap', CAP_LINE)
+    await end()
+    process.exit(1)
+  }
+  abandon = (line) => {
+    report.stopped('suite', safe(line))
+    return end()
+  }
   try {
     await refuseUsedDatabase(target)
     const stale = await dropParityObjects(target)
@@ -275,14 +356,9 @@ async function runSuite(suite, body) {
     report.entries.push({ id: 'suite', status: 'ERROR', note: safe(error?.message || error) })
     say(`ERROR suite stopped: ${error?.message || error}`)
   } finally {
-    await report.item('cleanup', async () => {
-      const left = await dropParityObjects(target)
-      if (left.length) throw new Error(`not dropped: ${left.join(', ')}`)
-      report.measured('cleanup', 'no _parity_ object is left')
-    })
-    report.finish()
-    target.close()
+    abandon = null
+    await end()
   }
 }
 
-module.exports = { REAL, EXPECTED, SECRET_NAMES, LIMIT_ROWS_READ, LIMIT_ROWS_WRITTEN, STAND_IN_TOKEN, STAND_IN_URL, safe, say, openTarget, runSuite, createReport, dropParityObjects, newPrefix, asJson }
+module.exports = { capsFor, REAL, EXPECTED, SECRET_NAMES, LIMIT_ROWS_READ, LIMIT_ROWS_WRITTEN, STAND_IN_TOKEN, STAND_IN_URL, safe, say, openTarget, runSuite, createReport, dropParityObjects, newPrefix, asJson }
