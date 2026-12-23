@@ -388,7 +388,10 @@ const pages = {
       editor.replaceChildren(make('h2', '', TEXT[language].from_plan))
       for (const group of data.groups) {
         const features = data.features.filter((f) => f.group === group.key)
-        if (features.length) editor.append(make('h3', '', word(group.label)), ...features.map(featureRow))
+        if (!features.length) continue
+        const rows = make('div', 'rows')
+        rows.append(...features.map(featureRow))
+        editor.append(make('h3', '', word(group.label)), rows)
       }
       editor.append(make('h2', '', TEXT[language].limits_title), make('p', 'note', TEXT[language].fill_up), ...data.limits.map(limitRow))
     }

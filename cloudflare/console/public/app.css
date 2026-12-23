@@ -29,6 +29,12 @@ select { width: 5.5rem; height: 2.25rem; font: inherit; font-size: 0.9rem; borde
 .cells label { margin: 0; min-width: 0; font-size: 0.8rem; }
 .cells span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cells input { height: 2.25rem; padding: 0 0.4rem; }
+/* A computer uses its width: features in two columns, each limit's name and its four plans on one line. */
+@media (min-width: 48rem) {
+  body[data-page="plans"] main { max-width: 64rem; }
+  .rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 2rem; }
+  .limit { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 30rem); column-gap: 2rem; align-items: center; }
+}
 #editor ~ #message { position: sticky; bottom: 0; margin: 0; }
 #message:empty { display: none; }
 #message.ok { background: #f3f4f6; }
