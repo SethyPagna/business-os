@@ -46,7 +46,7 @@ async function newCodeReplacesSignIn(options) {
   assert.equal((await t.signIn(b)).status, 200)
   const oldPassword = t.owner.password
   const oldCodes = [...t.owner.recovery]
-  t.env.SETUP_CODE = 'a-brand-new-setup-code-123456'
+  t.env.SETUP_CODE = 'a-brand-new-setup-code-0123456789'
   t.owner.password = 'replacement-password-9'
   await t.setup()
   assert.equal((await b.get('/api/me')).status, 401, 'old sessions ended')
@@ -56,8 +56,23 @@ async function newCodeReplacesSignIn(options) {
   assert.equal((await t.signIn(t.browser('198.51.100.3'))).status, 200)
 }
 
+// Once the write budget is spent a network cannot be locked, so the code itself must be unguessable.
+async function guessableCodesStayClosed(options) {
+  for (const SETUP_CODE of ['abcdefghij1234567890', 'my shop plans are the best plans in town', 'a'.repeat(40), 'abababababababababababababababab', '12345678123456781234567812345678']) {
+    const t = createConsole({ ...options, env: { SETUP_CODE } })
+    assert.equal((await t.browser().get('/setup')).status, 404, SETUP_CODE)
+  }
+  for (const SETUP_CODE of ['3f9c1a7b5e2d8046c9a1b7f3e5d20486', 'Vx7#qLp2!mZr9@wKt4$nHc8%bYd3&gFs6']) {
+    const t = createConsole({ ...options, env: { SETUP_CODE } })
+    assert.equal((await t.browser().get('/setup')).status, 200, SETUP_CODE)
+  }
+}
+
 check('setup is 404 without a usable SETUP_CODE', closedWithoutSecret)
-mutant('the secret length is not required', { file: SETUP, find: 'secret.length < SETUP_CODE_MIN_LENGTH', replace: '!secret && !env' }, closedWithoutSecret)
+check('setup stays closed for a short, spaced or repetitive code', guessableCodesStayClosed)
+mutant('the secret length is not required', { file: SETUP, find: 'secret.length >= SETUP_CODE_MIN_LENGTH && ', replace: '' }, guessableCodesStayClosed)
+mutant('spaces are accepted', { file: SETUP, find: '!/\\s/.test(secret) && ', replace: '' }, guessableCodesStayClosed)
+mutant('repetitive codes are accepted', { file: SETUP, find: ' && new Set(secret).size >= SETUP_CODE_MIN_DISTINCT', replace: '' }, guessableCodesStayClosed)
 
 check('a wrong setup code is refused', wrongSetupCode)
 mutant('the code is not compared', { file: SETUP, find: 'if (!constantTimeEqual(', replace: 'if (false && !constantTimeEqual(' }, wrongSetupCode)

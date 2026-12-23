@@ -9,17 +9,23 @@ import { setupFailed, setupLock } from './limits'
 import { clientIp, network, refuse, type ConsoleContext, type ConsoleEnv } from './env'
 import { pinDevice, TOTP_WINDOW } from './session'
 
-export const SETUP_CODE_MIN_LENGTH = 20
+export const SETUP_CODE_MIN_LENGTH = 32
+export const SETUP_CODE_MIN_DISTINCT = 10
+
+// The write budget leaves setup guesses without a per-network lock once it is spent, so only a
+// code that looks generated opens setup: long, without spaces, not a few characters repeated.
+export const usableSetupCode = (secret: string): boolean =>
+  secret.length >= SETUP_CODE_MIN_LENGTH && !/\s/.test(secret) && new Set(secret).size >= SETUP_CODE_MIN_DISTINCT
 const PENDING_MS = 15 * 60 * 1000
 const RECOVERY_CODES = 8
 
 const text = (value: unknown, max: number): string => (typeof value === 'string' && value.length <= max ? value : '')
 
 // The hash of the setup code while setup is open, otherwise null: no secret, a secret too
-// short to accept, or one that has already made an account.
+// easy to guess to accept, or one that has already made an account.
 export async function openSetupHash(env: ConsoleEnv): Promise<string | null> {
   const secret = String(env.SETUP_CODE || '').trim()
-  if (secret.length < SETUP_CODE_MIN_LENGTH) return null
+  if (!usableSetupCode(secret)) return null
   const hash = await sha256Hex(`setup:${secret}`)
   const used = await getDb(env).prepare('SELECT id FROM setup_marks WHERE code_hash = @hash').get({ hash })
   return used ? null : hash

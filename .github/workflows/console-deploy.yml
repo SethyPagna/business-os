@@ -9,6 +9,9 @@
 # the name is free or already the console. It makes APP_ENCRYPTION_KEY and PASSWORD_PEPPER only when the
 # Worker lacks them and never prints them. SETUP_CODE is never set here: only the owner adds it, by hand.
 # Before the first run: an empty D1 database named flexos-console must exist in that account.
+# For the owner, once deployed: make SETUP_CODE with a password manager's generator, 32 characters or
+# more and no spaces (a phrase is refused, and /setup stays closed). Delete the secret after setup, and set
+# a new one only to reset a lost sign-in (that also ends all sessions and any lock strangers caused).
 name: Console deploy
 
 on:
