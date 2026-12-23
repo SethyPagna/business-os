@@ -36,7 +36,8 @@ import PullToRefreshIndicator from './components/shared/PullToRefreshIndicator.t
 import { usePullToRefresh } from './components/shared/usePullToRefresh.ts'
 import { STORAGE_KEYS } from './constants.ts'
 import { refreshAppData } from './utils/appRefresh.ts'
-import { optionalAppOperation, restartIntoLatestApp, setAppUpdateUnsavedWorkNotice } from './utils/appUpdate.ts'
+import { optionalAppOperation, restartAskingOnce, setAppUpdateUnsavedWorkNotice } from './utils/appUpdate.ts'
+import { useConfirmDialog } from './components/shared/useConfirmDialog.tsx'
 import { translateOr } from './utils/translationFallback.ts'
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import AppUpdateBanner from './components/shared/AppUpdateBanner.tsx'
@@ -1236,9 +1237,34 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
   const { t, canAccessPage, user } = useApp()
   const locallyPresented = useSyncExternalStore(subscribeSyncProblemPresentation,
     () => hasLocalSyncProblemPresentation(error, user?.id), () => false)
-  if (!error) return null
-  const presentation = presentWriteError(error, t)
+  const presentation = error ? presentWriteError(error, t) : null
+  const raised = useDialogOpen(Boolean(presentation?.restart))
+  const [barHeight, setBarHeight] = useState(0)
+  const [restarting, setRestarting] = useState(false)
+  const pressedRef = useRef(false)
+  const { askToConfirm, confirmDialog } = useConfirmDialog(t)
+  if (!presentation) return null
   if (presentation.unknownOutcome && locallyPresented) return null
+  const restartNow = async () => {
+    if (pressedRef.current) return
+    pressedRef.current = true
+    setRestarting(true)
+    const result = await restartAskingOnce(async () => {
+      setRestarting(false)
+      const agreed = await askToConfirm({
+        title: translateOr(t, 'restart_unsaved_title', 'Restart?'),
+        message: translateOr(t, 'restart_unsaved_message', 'Unsaved work will be lost.'),
+        confirmLabel: translateOr(t, 'restart_unsaved_confirm', 'Restart'),
+        danger: true,
+      })
+      setRestarting(agreed)
+      return agreed
+    })
+    if (result === 'blocked') {
+      pressedRef.current = false
+      setRestarting(false)
+    }
+  }
   // navigateTo('server') (App.tsx's onGoToServer -> AppContext.tsx's
   // navigateTo) already silently no-ops for a user without the 'settings'
   // permission the Server Sync page requires (same gate PageSlot's render
@@ -1249,17 +1275,18 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
   // check already decided elsewhere for this page, not a new gate.
   const canViewDetails = canAccessPage('server')
 
-  return (
+  const bar = (
     <div className="ui-notice is-error is-bar relative z-[200] shrink-0" role="alert">
       <AlertCircle aria-hidden="true" />
       <span className="ui-notice-text">{presentation.barText}</span>
       {presentation.restart ? (
         <button
           type="button"
-          onClick={() => { void restartIntoLatestApp({ unsavedWorkMessage: translateOr(t, 'save_or_discard_before_update', 'Save or discard work first') }) }}
+          onClick={() => { void restartNow() }}
+          disabled={restarting}
           className="h-9 ui-notice-btn btn-primary text-sm"
         >
-          <RefreshCw aria-hidden="true" />{translateOr(t, 'restart_now', 'Restart now')}
+          {restarting ? translateOr(t, 'restarting_app', 'Restarting...') : <><RefreshCw aria-hidden="true" />{translateOr(t, 'restart_now', 'Restart now')}</>}
         </button>
       ) : <InfoHint className="shrink-0" label={presentation.title} text={presentation.detail} />}
       {canViewDetails ? (
@@ -1269,6 +1296,21 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
         <X aria-hidden="true" />
       </button>
     </div>
+  )
+
+  // An open dialog covers <main>. Over one, the old-app bar takes the top of the screen and every full-screen layer starts below it,
+  // so no dialog's close or save control is under the bar.
+  return (
+    <>
+      {raised ? createPortal(
+        <div ref={(node) => { if (node) setBarHeight(node.offsetHeight) }} className="pointer-events-auto fixed inset-x-0 top-0 z-[1500] bg-white pt-[env(safe-area-inset-top)] dark:bg-gray-900">
+          {bar}
+          <style>{`body .fixed.inset-0 { top: ${barHeight}px; } body .modal-panel-safe { max-height: calc(100 * var(--app-vh) - 1.5rem - ${barHeight}px - env(safe-area-inset-bottom, 0px) - var(--kb-inset, 0px)); }`}</style>
+        </div>,
+        document.body,
+      ) : bar}
+      {confirmDialog}
+    </>
   )
 }
 

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 // Owner, 24 Nov 2026: "the page is being blocked by top bar etc". The red write-error bar was `fixed` at top-16 (md:top-14)
 // over the first row of every page until dismissed. It now sits in the flow of <main> beside D1LimitBanner and
 // ReadBudgetBanner, so the page starts below it. Dismiss, "View details" (permission-gated) and presentWriteError stay.
+// The one exception, the old-app bar over an open dialog, is pinned in writeErrorPresentation.test.ts.
 
 const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 
@@ -18,7 +19,7 @@ const bannerFn = (source: string): string => {
   return source.slice(start, source.indexOf('\n}\n', start))
 }
 const rootClass = (fn: string): string => {
-  const match = fn.match(/return \(\s*<div className="([^"]*)"/)
+  const match = fn.match(/const bar = \(\s*<div className="([^"]*)"/)
   assert.ok(match, 'the banner has a root div with a literal class')
   return match[1]
 }
@@ -61,7 +62,7 @@ runTest('the phone <main> keeps its padding under the fixed header', () => {
 })
 
 runTest('mutant: the old fixed class is caught', () => {
-  const mutated = app.replace(/(function SyncErrorBanner[\s\S]*?return \(\s*<div className=")[^"]*"/, '$1fixed left-0 right-0 top-16 z-[200] bg-red-600 text-white px-4 py-2.5 flex items-start gap-3 shadow-lg md:top-14"')
+  const mutated = app.replace(/(function SyncErrorBanner[\s\S]*?const bar = \(\s*<div className=")[^"]*"/, '$1fixed left-0 right-0 top-16 z-[200] bg-red-600 text-white px-4 py-2.5 flex items-start gap-3 shadow-lg md:top-14"')
   assert.ok(rootClass(bannerFn(mutated)).split(/\s+/).includes('fixed'), 'the mutant is the old class, which the first test rejects')
 })
 

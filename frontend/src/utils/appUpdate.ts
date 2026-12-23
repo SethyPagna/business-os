@@ -5,6 +5,10 @@ export type RestartAppResult = 'blocked' | 'reloading'
 
 type RestartAppOptions = {
   unsavedWorkMessage?: string
+  /** Refuse without a notice: the caller asks its own question. */
+  quiet?: boolean
+  /** The user has agreed to lose unsaved work. */
+  discardUnsaved?: boolean
 }
 
 type UnsavedWorkNotice = (message: string) => void
@@ -52,8 +56,9 @@ export function setAppUpdateUnsavedWorkNotice(notice: UnsavedWorkNotice | null):
 }
 
 function refuseDirtyRestart(options: RestartAppOptions): boolean {
-  if (hasDirtyWork()) {
+  if (!options.discardUnsaved && hasDirtyWork()) {
     flushPendingWorkDrafts()
+    if (options.quiet) return true
     const message = options.unsavedWorkMessage
       || 'Save or discard work first'
     if (unsavedWorkNotice) {
@@ -80,6 +85,17 @@ export function restartIntoLatestApp(options: RestartAppOptions = {}): Promise<R
     return 'blocked'
   })
   return restartInFlight
+}
+
+// For an app too old to save: "save it first" cannot be followed, so unsaved work gets one question instead.
+export async function restartAskingOnce(askToLoseWork: () => Promise<boolean>): Promise<RestartAppResult> {
+  if (!hasDirtyWork()) {
+    const result = await restartIntoLatestApp({ quiet: true })
+    if (result !== 'blocked' || !hasDirtyWork()) return result
+  }
+  flushPendingWorkDrafts()
+  if (!(await askToLoseWork())) return 'blocked'
+  return restartIntoLatestApp({ discardUnsaved: true })
 }
 
 async function restart(options: RestartAppOptions): Promise<RestartAppResult> {
@@ -109,6 +125,8 @@ async function restart(options: RestartAppOptions): Promise<RestartAppResult> {
 
   if (refuseDirtyRestart(options)) return 'blocked'
   flushPendingWorkDrafts()
+  // The leave-page guard would ask a second time.
+  if (options.discardUnsaved) window.addEventListener('beforeunload', (event) => event.stopImmediatePropagation(), { capture: true, once: true })
   window.location.reload()
   return 'reloading'
 }

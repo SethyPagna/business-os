@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import vm from 'node:vm'
+import { buildSync } from 'esbuild'
 import { presentWriteError } from '../src/utils/writeErrorPresentation.ts'
 
 const en = JSON.parse(readFileSync(new URL('../src/lang/en.json', import.meta.url), 'utf8')) as Record<string, string>
@@ -29,7 +32,63 @@ for (const pack of [en, km]) {
   assert.equal(noVersion.barText, pack.write_failed_app_out_of_date_bar)
   assert.equal(noVersion.restart, true)
 }
-assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /presentation\.restart \? \(\s*<button[\s\S]*?restartIntoLatestApp[\s\S]*?btn-primary[\s\S]*?'restart_now'/, 'a filled Restart now button sits in the bar')
+assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /presentation\.restart \? \(\s*<button[\s\S]*?restartNow[\s\S]*?btn-primary[\s\S]*?'restart_now'/, 'a filled Restart now button sits in the bar')
+
+// The old app cannot save, so its bar never answers "Save or discard work first": unsaved work is asked about once, then restarted.
+{
+  const bundle = buildSync({ stdin: { contents: "export { restartAskingOnce, setAppUpdateUnsavedWorkNotice } from './src/utils/appUpdate.ts'; export { registerDirtyWork } from './src/utils/dirtyWork.ts'", resolveDir: fileURLToPath(new URL('../', import.meta.url)) }, bundle: true, write: false, platform: 'node', format: 'cjs' }).outputFiles[0].text
+  const run = async (dirtyAtPress: boolean, answer: boolean, dirtyDuringCheck = false) => {
+    let dirty = dirtyAtPress, asked = 0, reloads = 0, notices = 0
+    const unloadGuards: Array<{ handler: (event: { stopImmediatePropagation: () => void }) => void; options: { capture?: boolean } }> = []
+    const window = { location: { reload() { reloads++ } }, setTimeout, clearTimeout, addEventListener(type: string, handler: any, options: any) { if (type === 'beforeunload') unloadGuards.push({ handler, options }) } }
+    const navigator = { serviceWorker: { getRegistration: async () => { if (dirtyDuringCheck) dirty = true; return undefined } } }
+    const module = { exports: {} as any }
+    vm.runInNewContext(bundle, { module, exports: module.exports, window, navigator, document: { addEventListener() {} }, console, setTimeout, clearTimeout })
+    module.exports.setAppUpdateUnsavedWorkNotice(() => { notices++ })
+    module.exports.registerDirtyWork({ key: 'form', pageId: 'fees', label: 'form', isDirty: () => dirty })
+    const result = await module.exports.restartAskingOnce(async () => { asked++; return answer })
+    return { result, asked, reloads, notices, unloadGuards }
+  }
+  const clean = await run(false, false)
+  assert.deepEqual([clean.result, clean.asked, clean.reloads, clean.notices, clean.unloadGuards.length], ['reloading', 0, 1, 0, 0], 'nothing unsaved: restarts at once')
+  const kept = await run(true, false)
+  assert.deepEqual([kept.result, kept.asked, kept.reloads, kept.notices], ['blocked', 1, 0, 0], 'Cancel keeps the app open, with no second message')
+  for (const lost of [await run(true, true), await run(false, true, true)]) {
+    assert.deepEqual([lost.result, lost.asked, lost.reloads, lost.notices], ['reloading', 1, 1, 0], 'one question, then the restart')
+    assert.equal(lost.unloadGuards.length, 1, 'the browser does not ask a second time')
+    assert.equal(lost.unloadGuards[0].options.capture, true, 'it runs before the app\'s own leave-page guard')
+    let stopped = false
+    lost.unloadGuards[0].handler({ stopImmediatePropagation() { stopped = true } })
+    assert.equal(stopped, true)
+  }
+}
+
+// The bar stays above an open dialog, pushes dialogs below itself, and its button cannot be pressed twice.
+{
+  const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+  const banner = app.slice(app.indexOf('function SyncErrorBanner('), app.indexOf('\n}\n', app.indexOf('function SyncErrorBanner(')))
+  assert.match(banner, /const raised = useDialogOpen\(Boolean\(presentation\?\.restart\)\)/)
+  assert.match(banner, /raised \? createPortal\([\s\S]*?document\.body,?\s*\)/, 'over a dialog it leaves <main>')
+  assert.match(banner, /\.fixed\.inset-0 \{ top: \$\{barHeight\}px/, 'dialogs start under the bar, so their close and save controls stay uncovered')
+  const barLayer = Number(/fixed inset-x-0 top-0 z-\[(\d+)\]/.exec(banner)?.[1])
+  const source = new URL('../src/', import.meta.url)
+  const dialogLayers = (readdirSync(source, { recursive: true }) as string[])
+    .filter((file) => file.endsWith('.tsx') && !file.endsWith('AppUpdateBanner.tsx'))
+    .flatMap((file) => readFileSync(new URL(file.replace(/\\/g, '/'), source), 'utf8').split('\n'))
+    .filter((line) => /\bfixed inset-0\b/.test(line))
+    .flatMap((line) => [...line.matchAll(/z-\[(\d+)\]/g)].map((match) => Number(match[1])))
+  assert.ok(dialogLayers.length > 20, 'the scan found the dialog layers')
+  assert.ok(barLayer > Math.max(...dialogLayers), `the bar (${barLayer}) is above every dialog layer (${Math.max(...dialogLayers)})`)
+
+  assert.match(banner, /if \(pressedRef\.current\) return\s+pressedRef\.current = true\s+setRestarting\(true\)/)
+  assert.match(banner, /disabled=\{restarting\}/)
+  assert.match(banner, /restarting \? translateOr\(t, 'restarting_app', 'Restarting\.\.\.'\)/)
+  assert.doesNotMatch(banner, /save_or_discard_before_update/)
+  assert.match(banner, /askToConfirm\(\{[\s\S]*?'restart_unsaved_title'[\s\S]*?'restart_unsaved_message'[\s\S]*?'restart_unsaved_confirm'/)
+  for (const key of ['restart_unsaved_title', 'restart_unsaved_message', 'restart_unsaved_confirm']) {
+    assert.ok(en[key] && km[key] && /[ក-៿]/.test(km[key]), `${key} is a real pair`)
+  }
+}
 assert.notEqual(presentWriteError({ code: 'validation_failed' }, translate(en)).restart, true)
 
 const rejectedKhmer = presentWriteError({ code: 'validation_failed' }, translate(km))
