@@ -276,7 +276,8 @@
       items: rangeKeys.map(([key, label, act]) => ({ v: key, text: T(label), short: key === 'week' ? T('last_7_days_short') : key === 'month30' ? T('last_30_days_short') : null, act, hint: key === 'alltime' ? 'h_range' : null })) })
     if (!st.applied) st.applied = st.range
     const select = h('select', { class: 'vsel', 'aria-label': T('reports'), data: { act: 'view-select' }, on: { change: (e) => { st.view = e.target.value; ctx.changed() } } },
-      h('option', { value: 'overview' }, T('rpt_overview')), h('option', { value: 'receipts' }, T('rpt_sales_list')), h('option', { value: 'methods' }, T('rpt_payments')))
+      h('option', { value: 'overview' }, T('rpt_overview')), h('option', { value: 'receipts' }, T('rpt_sales_list')), h('option', { value: 'methods' }, T('rpt_payments')),
+      h('option', { value: 'reason' }, T('by_reason')), h('option', { value: 'expenses' }, T('expenses') + ' \u00B7 ' + T('by_type')))
     const VIEWS = ['methods', 'reason', 'expenses']
     const viewOf = () => (VIEWS.indexOf(st.view) === -1 ? null : st.view)
     let paidMethods = 0
@@ -368,7 +369,7 @@
       const r = rep()
       rangeText.textContent = spanText(ctx, r.fromDate, r.toDate)
       rangeRow.paint(st.range)
-      select.value = ['overview', 'receipts', 'methods'].indexOf(st.view) === -1 ? '' : st.view
+      select.value = st.view
       paidMethods = r.methods.filter((m) => m.count).length
       body.classList.toggle('stale', (st.applied || st.range) !== st.range)
       viewRow.paint(viewOf())
@@ -545,17 +546,33 @@
     const ivRows = () => ctx.sales().filter((s) => s.cust).sort((a, b) => (a.ago - b.ago) || (a.time < b.time ? 1 : -1)).map((s) => {
       return Object.assign({ s }, core.invoiceOf(s))
     }).filter((r) => (st.ic === 'all' || r.s.cust === st.ic) && (st.ist === 'all' || r.state === st.ist))
+    // Built once: a repaint only replaces the list below, so the pressed button keeps focus.
+    const ivWho = h('strong', { class: 'iv-who' })
+    const ivBody = h('div', { class: 'iv-body' })
+    const stateRow = foldRow({ label: T('iv_status'), more: T('more_actions'), onText: T('fold_on'), act: 'iv-s', fill: phone, current: st.ist, onPick: (v) => { st.ist = v; paintInv() },
+      items: [['all', 'all'], ['owed', 'iv_owed'], ['balance', 'iv_balance'], ['paid', 'iv_paid']].map(([v, k]) => ({ v, text: T(k), act: 'iv-s-' + v })) })
+    const pickBtn = h('button', { type: 'button', class: 'ibtn', data: { act: 'iv-cust' } }, ic('users'))
+    const picker = popover(pickBtn, (close) => {
+      const custs = ctx.customers().filter((c) => ctx.sales().some((s) => s.cust === c.id))
+      return [popOptions(T('iv_customer'), [{ v: 'all', label: T('iv_all_customers'), on: st.ic === 'all' }].concat(custs.map((c) => ({ v: c.id, label: c.name, on: st.ic === c.id }))), (v) => { st.ic = v; close(); pickBtn.focus({ preventScroll: true }); paintInv() }, 'iv-c')]
+    }, 'cfm')
+    invHost.append(
+      h('div', { class: 'iv-dates' }, h('p', { class: 'daterange' }, spanText(ctx, core.addDays(ctx.today, -29), ctx.today)), ivWho),
+      h('div', { class: 'iv-bar' }, stateRow, picker),
+      ivBody)
     const paintInv = () => {
       const rows = ivRows()
       const sum = (f) => rows.reduce((t, r) => t + f(r), 0)
       const tile = (k, v) => h('div', { class: 'ptile' }, h('small', null, k), h('strong', { class: 'mono' }, v))
-      const custs = ctx.customers().filter((c) => ctx.sales().some((s) => s.cust === c.id))
-      const picker = popover(h('button', { type: 'button', class: 'btn-line', data: { act: 'iv-cust' } }, ic('users'), ' ', st.ic === 'all' ? T('iv_all_customers') : ctx.customer(st.ic).name), (close) => [popOptions(T('iv_customer'), [{ v: 'all', label: T('iv_all_customers'), on: st.ic === 'all' }].concat(custs.map((c) => ({ v: c.id, label: c.name, on: st.ic === c.id }))), (v) => { st.ic = v; close(); paintInv() }, 'iv-c')], 'cfm')
-      const stateChip = (v, label) => h('button', { type: 'button', class: 'cs-chip', 'aria-pressed': String(st.ist === v), data: { act: 'iv-s-' + v }, on: { click: () => { st.ist = v; paintInv() } } }, label)
+      const who = st.ic === 'all' ? T('iv_all_customers') : ctx.customer(st.ic).name
+      const name = T('iv_customer') + ': ' + who
+      pickBtn.setAttribute('aria-label', name)
+      pickBtn.setAttribute('title', name)
+      pickBtn.classList.toggle('on', st.ic !== 'all')
+      ivWho.textContent = st.ic === 'all' ? '' : who
+      stateRow.paint(st.ist)
       const pill = (r) => h('span', { class: 'st-pill ' + (r.state === 'owed' ? 'warn' : 'ok') }, T(r.state === 'owed' ? 'iv_owed' : r.state === 'balance' ? 'iv_balance' : 'iv_paid'))
-      invHost.replaceChildren(
-        h('p', { class: 'daterange' }, spanText(ctx, core.addDays(ctx.today, -29), ctx.today)),
-        h('div', { class: 'cs-chips', role: 'group' }, picker, stateChip('all', T('all')), stateChip('owed', T('iv_owed')), stateChip('balance', T('iv_balance')), stateChip('paid', T('iv_paid'))),
+      ivBody.replaceChildren(
         h('div', { class: 'ptiles' }, tile(T('invoices'), String(rows.length)), tile(T('iv_paid'), core.usd(sum((r) => r.paid))), tile(T('iv_owed'), core.usd(sum((r) => r.owed))), tile(T('iv_billed'), core.usd(sum((r) => r.s.total)))),
         rows.length ? h('div', { class: 'rt-scroll' }, h('table', { class: 'rt rt-wide iv-table' },
           h('thead', null, h('tr', null, [['iv_date', 0], ['iv_customer', 0], ['iv_no', 0], ['total', 1], ['iv_paid', 1], ['iv_owed', 1], ['iv_status', 0]].map(([k, e]) => h('th', { scope: 'col', class: e ? 'end' : '' }, T(k))))),

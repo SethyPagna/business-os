@@ -355,10 +355,18 @@
     const conIn = h('input', { class: 'inp', type: 'text', readonly: true, 'aria-label': T('contact_options'), data: { act: 'add-contact' }, on: { focus: () => ctx.toast('msg_cust_contact') } })
     const err = h('p', { class: 'err', hidden: true, role: 'alert' }, T('name_required'))
     const lab = (k, el, star) => h('label', null, h('span', null, T(k) + (star ? ' *' : '')), el)
-    const body = h('div', { class: 'form' }, lab('name', name, true), lab('phone_number', phoneIn), lab('email', emailIn), lab('membership_number', memIn), lab('gender', genIn), lab('contact_options', conIn), err)
+    const body = h('div', { class: 'form' }, h('div', null, lab('name', name, true), err), lab('phone_number', phoneIn), lab('email', emailIn), lab('membership_number', memIn), lab('gender', genIn), lab('contact_options', conIn))
     const save = () => {
       const v = name.value.trim()
-      if (!v) { err.hidden = false; name.setAttribute('aria-invalid', 'true'); name.focus({ preventScroll: true }); return }
+      if (!v) {
+        err.hidden = false
+        name.setAttribute('aria-invalid', 'true')
+        name.classList.add('bad')
+        name.focus({ preventScroll: true })
+        // Name is the first field; scroll the window body, not the page.
+        body.parentNode.scrollTop = 0
+        return
+      }
       let c = existing
       const before = c ? ctx.snap(c) : null
       if (c) { c.name = v; c.phone = phoneIn.value.trim() || '\u2013' } else c = ctx.addCustomer(v, phoneIn.value.trim())

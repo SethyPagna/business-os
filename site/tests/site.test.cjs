@@ -238,13 +238,14 @@ const words = {
   a_till: ['POS', 'POS'], stock: ['Stock', '\u179F\u17D2\u178F\u17BB\u1780'], count_tasks: ['Tasks', '\u1780\u17B7\u1785\u17D2\u1785\u1780\u17B6\u179A\u179A\u17B6\u1794\u17CB'], cart_empty: ['Cart is empty', '\u1780\u1793\u17D2\u178F\u17D2\u179A\u1780\u1791\u1791\u17C1'],
   pdf: ['Download PDF', '\u1791\u17B6\u1789\u1799\u1780 PDF'], new_order: ['New order', '\u1780\u17B6\u179A\u1794\u1789\u17D2\u1787\u17B6\u1791\u17B7\u1789\u1790\u17D2\u1798\u17B8'],
   more_actions: ['More', '\u1785\u17D2\u179A\u17BE\u1793\u1791\u17C0\u178F'], record_sale_as: ['Record Sale As', '\u1780\u178F\u17CB\u178F\u17D2\u179A\u17B6\u1780\u17B6\u179A\u179B\u1780\u17CB\u1787\u17B6'],
-  cu_search: ['Search by name, phone, email, company, or membership #', '\u179F\u17D2\u179C\u17C2\u1784\u179A\u1780\u178F\u17B6\u1798\u1788\u17D2\u1798\u17C4\u17C7 \u179B\u17C1\u1781\u1791\u17BC\u179A\u179F\u17D0\u1796\u17D2\u1791 \u17A2\u17CA\u17B8\u1798\u17C2\u179B \u1780\u17D2\u179A\u17BB\u1798\u17A0\u17CA\u17BB\u1793 \u17AC\u179B\u17C1\u1781\u179F\u17B6\u1798\u17B6\u1787\u17B7\u1780']
+  // Shorter than the app's text on purpose: the long one is cut in the demo's search box.
+  cu_search: ['Search name or phone', 'ស្វែងរកឈ្មោះ ឬទូរស័ព្ទ']
 }
 Object.keys(words).forEach((k) => {
   const row = demoData.strings[k]
   if (!row) { labelProblems.push('missing ' + k); return }
   if (row.en !== words[k][0]) labelProblems.push(k + ' English is not the app word')
-  if (k !== 'cu_search' && row.km !== words[k][1]) labelProblems.push(k + ' Khmer is not the app word')
+  if (row.km !== words[k][1]) labelProblems.push(k + ' Khmer is not the app word')
 })
 if (/\bTill\b/.test(JSON.stringify(Object.keys(demoData.strings).map((k) => demoData.strings[k].en).filter((v) => /^Till$/.test(v))))) labelProblems.push('an area is still called Till')
 ;['rc_full', 'rc_compact', 'rc_size', 'rc_note_full', 'rc_note_compact', 'h_compact', 'loyalty_points'].forEach((k) => { if (demoData.strings[k]) labelProblems.push('string ' + k + ' should be gone') })
