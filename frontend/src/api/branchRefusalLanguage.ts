@@ -79,8 +79,9 @@ export const RESTATED_REFUSAL_KEYS: Readonly<Record<string, string>> = {
   branch_retired_damaged_stock: 'branch_retired_damaged_stock',
 }
 
-// The database's own refusals (cloudflare/src/lib/sql/databaseText.ts, selectBackend.ts, d1DailyLimit.ts).
+// The database's own refusals (cloudflare/src/lib/sql/databaseText.ts, selectBackend.ts, d1DailyLimit.ts, maintenance.ts).
 export const DATABASE_MESSAGE_KEYS: Readonly<Record<string, string>> = {
+  database_move_in_progress: 'database_move_in_progress',
   database_usage_limit: 'database_usage_limit',
   database_backend_misconfigured: 'database_backend_misconfigured',
   database_error: 'database_error',

@@ -14,6 +14,7 @@ import { SqlError } from './sql/errors'
 import { createD1Driver } from './sql/d1Driver'
 import { createLibsqlDriver, createLibsqlLoader } from './sql/libsqlDriver'
 import { readDatabaseBackend, type BackendEnv } from './sql/selectBackend'
+import { getPlanLimits } from './planTier'
 import {
   COPY_JOB_TABLE, COPY_PAGE_BYTES, COPY_PAGE_ROWS, COPY_PAGE_ROWS_MAX, CopyRefusal, EMPTY_HASH,
   chainHash, chunkRows, collapseSql, insertStmt, loadOrder, pageRows, pageSql, planSchema, quoteIdent, ridColumnFor,
@@ -525,6 +526,29 @@ export function reverifyCopyJob(ends: CopyEnds, jobId: string): Promise<CopyJob>
 
 export function abortCopyJob(ends: CopyEnds, jobId: string): Promise<CopyJob> {
   return change(ends, jobId, (job) => { job.state = 'aborted' })
+}
+
+export interface DatabaseCopyMessage { kind: 'database-copy'; jobId: string; direction: CopyDirection }
+
+export interface CopyQueueEnv extends CopyEnv {
+  BACKUP_QUEUE?: Queue
+  PLAN_TIER?: 'free' | 'paid'
+}
+
+/** Half of the calls one invocation may make (lib/planTier.ts); the rest is headroom, and the next message goes on. */
+export const copyStepBudget = (env: CopyQueueEnv): number => Math.floor(getPlanLimits(env as never).d1QueriesPerInvocation / 2)
+
+/** One queue message: one share of the job, then the next message. Throws only for an error worth a retry. */
+export async function runCopyMessage(env: CopyQueueEnv, message: DatabaseCopyMessage): Promise<CopyOutcome> {
+  let ends: CopyEnds
+  try { ends = copyEnds(env, message.direction) } catch (error) {
+    console.error('[database-copy] not started', message.jobId, codeOf(error))
+    return 'gone'
+  }
+  const outcome = await runCopyStep(ends, message.jobId, copyStepBudget(env))
+  if (outcome === 'more') await env.BACKUP_QUEUE!.send(message)
+  else if (outcome !== 'stale') console.log('[database-copy] ended', message.jobId, outcome)
+  return outcome
 }
 
 /** What may leave the server: names of tables, counts and fixed codes. The search terms and every row stay behind. */

@@ -2873,6 +2873,7 @@
   "database_usage_limit": "The database usage limit was reached. Nothing can be saved until it is raised.",
   "database_backend_misconfigured": "The database settings are incomplete, so nothing was read or saved. Please contact the administrator.",
   "database_error": "The database could not complete this request. Please try again.",
+  "database_move_in_progress": "The database is being moved. Nothing can be saved until this finishes. Please try again later.",
   "read_budget_paused": "Paused until {time} to keep selling running.",
   "read_budget_shed_banner": "Big reports and the stock check are paused until {time} to keep selling running.",
   "read_budget_reserved_banner": "Only selling, payments, returns and sign-in work until {time}.",
