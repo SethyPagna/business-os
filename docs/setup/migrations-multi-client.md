@@ -121,10 +121,12 @@ node ops/scripts/client/provision-database.mjs --local <file.sqlite>
 For a real D1 database the same script prints the plan and runs nothing:
 
 ```
-node ops/scripts/client/provision-database.mjs --remote --database <name> [--config <wrangler.toml>]
+node ops/scripts/client/provision-database.mjs --remote --database <name> --config <wrangler.toml>
 node ops/scripts/client/provision-database.mjs --emit-stamp-sql          # the stamp as SQL
 node ops/scripts/client/provision-database.mjs --verify-schema-json <f>  # compares a saved read-only export
 ```
+
+`--config` must name the client's own wrangler file: without it wrangler uses the folder's config, which points at a different account and database.
 
 Every step it prints is marked READ or WRITE. A WRITE is a production change and needs the owner's explicit
 approval in that account. The baseline goes in with `wrangler d1 execute --remote --file`, which uploads the

@@ -8,7 +8,7 @@
 //       chain and that no row exists beyond the seed allowlist. All or nothing.
 //       Refuses any database that is not empty.
 //
-//   node ops/scripts/client/provision-database.mjs --remote --database <name> [--config <wrangler.toml>]
+//   node ops/scripts/client/provision-database.mjs --remote --database <name> --config <wrangler.toml>
 //       PRINTS the exact commands. Executes nothing: this file imports no
 //       process-spawning or network module (a test pins that). Steps marked WRITE
 //       change the named database and need the owner's explicit approval; steps
@@ -82,7 +82,7 @@ function localMode(file) {
 const GUARD_NOTE = 'note: 0313_cost_4dp_repair aborts above 500 products or 5000 lots or cost entries needing rounding; this database was empty, so it cannot trip. Load the first catalogue only after `migrations apply` has finished.'
 
 function remotePlan(database, config) {
-  const target = `--remote${config ? ` --config ${config}` : ''}`
+  const target = `--remote --config ${config}`
   const w = `wrangler d1 execute ${database} ${target}`
   const rel = path.relative(path.join(root, 'cloudflare'), baselineFile).replace(/\\/g, '/')
   const names = base.chainFiles({ through })
@@ -90,7 +90,7 @@ function remotePlan(database, config) {
 Steps marked WRITE change the database and need the owner's explicit approval; READ steps are SELECT-only.
 Run the D1 commands through the approved ops path from the cloudflare/ directory (the wrapper adds the credentials);
 run the node commands from the repo root.
-Target database: ${database}${config ? `   config: ${config}` : '   (pass --config for the client\'s own account)'}
+Target database: ${database}   config: ${config}
 
 0. READ   the database must be empty (expect zero rows):
    ${w} --json --command "SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\'"
@@ -111,7 +111,7 @@ Target database: ${database}${config ? `   config: ${config}` : '   (pass --conf
    ${w} --json --command "SELECT key, value FROM system_flags ORDER BY key"
    ${w} --json --command "SELECT (SELECT COUNT(*) FROM fees) fees, (SELECT COUNT(*) FROM organizations) organizations, (SELECT COUNT(*) FROM user_aliases) user_aliases, (SELECT COUNT(*) FROM customers) customers, (SELECT COUNT(*) FROM products) products, (SELECT COUNT(*) FROM sales) sales, (SELECT COUNT(*) FROM settings) settings"
 
-Then \`wrangler d1 migrations apply ${database} ${target}\` applies 0270 and later only.${config ? '' : '\nNo --config was given: that command uses the config file of the folder it is run in.'}
+Then \`wrangler d1 migrations apply ${database} ${target}\` applies 0270 and later only.
 ${GUARD_NOTE}`)
 }
 
@@ -143,6 +143,8 @@ else if (arg('--verify-schema-json')) verifySchemaJson(arg('--verify-schema-json
 else if (has('--remote')) {
   const database = arg('--database')
   if (!database) die('--remote needs --database <name>')
-  remotePlan(database, arg('--config'))
+  const config = arg('--config')
+  if (!config || config.startsWith('--')) die('--remote needs --config <the client\'s wrangler file>: without it every command would use this folder\'s config, which belongs to another shop')
+  remotePlan(database, config)
 } else if (arg('--local')) localMode(path.resolve(arg('--local')))
-else die('usage: provision-database.mjs --local <file.sqlite> | --remote --database <name> [--config <toml>] | --emit-stamp-sql | --verify-schema-json <file>')
+else die('usage: provision-database.mjs --local <file.sqlite> | --remote --database <name> --config <wrangler.toml> | --emit-stamp-sql | --verify-schema-json <file>')
