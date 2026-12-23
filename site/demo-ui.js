@@ -133,7 +133,13 @@
 
   const TAB_ICON = { sales: 'cash', returns: 'rotate', expenses: 'handcoins', reports: 'barchart', customers: 'users', suppliers: 'building', delivery: 'truck', conflicts: 'tri', products: 'box', dashboard: 'dash' }
 
-  const topTabs = (ctx, keys, active, nav) => h('div', { class: 'top-tabs', role: 'group' }, keys.map((k) => h('button', { type: 'button', 'aria-pressed': String(k === active), tabindex: nav && nav[k] ? null : '-1', on: { click: () => { if (k === active) return; if (nav && nav[k]) ctx.go(nav[k]); else ctx.toast('msg_page', ctx.T(k)) } } }, TAB_ICON[k] ? ic(TAB_ICON[k]) : null, ctx.T(k))))
+  const topTabs = (ctx, keys, active, nav) => {
+    const row = foldRow({ label: ctx.T('sections_label'), more: ctx.T('more_actions'), onText: ctx.T('fold_on'), act: 'top', current: active,
+      items: keys.map((k) => ({ v: k, text: ctx.T(k), icon: TAB_ICON[k], act: 'top-' + k })),
+      onPick: (k) => { if (k === active) return; if (nav && nav[k]) ctx.go(nav[k]); else ctx.toast('msg_page', ctx.T(k)) } })
+    keys.forEach((k) => { if (!(nav && nav[k])) row.button(k).setAttribute('tabindex', '-1') })
+    return h('div', { class: 'top-tabs' }, row)
+  }
 
   const win = (ctx, title, body, foot) => h('div', { class: 'winbox' },
     h('div', { class: 'win-head' }, h('strong', null, title), h('button', { type: 'button', class: 'sh-x', 'aria-label': ctx.T('close'), data: { act: 'win-x' }, on: { click: () => ctx.closeModal() } }, ic('x'))),
@@ -141,6 +147,7 @@
 
   // One popover is open at a time, however it was opened.
   let openClose = null
+  const closeMenu = () => { if (openClose) openClose() }
   const popover = (trigger, build, cls, opt) => {
     const menu = !!(opt && opt.menu)
     const wrap = h('span', { class: 'popw' }, trigger)
@@ -241,7 +248,8 @@
     let pick = null
     const count = (it) => (it.n ? h('span', { class: 'n' }, String(it.n())) : null)
     const face = (it, text) => [it.icon ? ic(it.icon) : null, h('span', { class: 'fold-t' }, text), count(it)]
-    const checked = (it) => (it.on ? !!it.on() : choice && it.v === current)
+    // radio: a ticked choice among extras; unlike "on" it is never counted on the "..." button.
+    const checked = (it) => (it.radio ? !!it.radio() : it.on ? !!it.on() : choice && it.v === current)
     const buttons = items.map((it) => h('button', { type: 'button', class: btn, data: Object.assign({ act: it.act, hint: it.hint }, it.data), on: { click: () => choose(it, false) } }, face(it, it.text)))
     const row = h('div', { class: 'fold-row', role: 'group', 'aria-label': o.label }, buttons)
     // The second set is what the row looks like with the short texts, which have no icon.
@@ -251,7 +259,7 @@
     const hidden = () => (pick ? items.map((it, i) => i).filter((i) => pick.indexOf(i) === -1) : [])
 
     const menuItem = (it, extra) => {
-      const role = it.on ? 'menuitemcheckbox' : !extra && choice ? 'menuitemradio' : 'menuitem'
+      const role = it.on ? 'menuitemcheckbox' : it.radio || (!extra && choice) ? 'menuitemradio' : 'menuitem'
       const marked = role !== 'menuitem' && checked(it)
       return h('button', { type: 'button', class: 'popm-item' + (it.tone ? ' tone-' + it.tone : ''), role, 'aria-checked': role === 'menuitem' ? null : String(marked), data: Object.assign({ act: it.act }, it.data), on: { click: () => choose(it, true) } },
         it.icon ? ic(it.icon) : null, h('span', { class: 'grow' }, it.text), count(it), marked ? ic('check') : null)
@@ -328,15 +336,17 @@
         it.run()
         return
       }
+      const b = buttons[items.indexOf(it)]
+      // A menu choice presses the row button, so whoever listens to that button hears it too.
+      if (fromMenu && b) {
+        b.click()
+        if (box.isConnected) (inRow(b) ? b : more).focus({ preventScroll: true })
+        return
+      }
       if (it.run) it.run()
       else o.onPick(it.v)
-      if (!box.isConnected) return
       // The screen repaints the row with its own state; the choice may have toggled off.
-      paint()
-      if (!fromMenu) return
-      const b = buttons[items.indexOf(it)]
-      const to = b && inRow(b) ? b : more
-      to.focus({ preventScroll: true })
+      if (box.isConnected) paint()
     }
 
     box.paint = paint
@@ -391,5 +401,5 @@
     ctx.modal({ raw: win(ctx, title, body, foot), label: title, cls: 'win-back', focus: name })
   }
 
-  root.BOSUI = { h, ic, art, tick, seg, reduced, topTabs, NS, win, popover, popOptions, foldRow, customerDialog }
+  root.BOSUI = { h, ic, art, tick, seg, reduced, topTabs, NS, win, popover, popOptions, foldRow, closeMenu, customerDialog }
 })(window)

@@ -2200,6 +2200,16 @@
    "km": "បង្ហាញជំនួយ",
    "src": "own"
   },
+  "orders_label": {
+   "en": "Orders",
+   "km": "ការបញ្ជាទិញ",
+   "src": "own, km from app:pos_order_n"
+  },
+  "sections_label": {
+   "en": "Sections",
+   "km": "ផ្នែក",
+   "src": "app:sections"
+  },
   "areas_label": {
    "en": "What you can do",
    "km": "អ្វីដែលអ្នកអាចធ្វើបាន",

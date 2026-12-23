@@ -5,7 +5,6 @@
   const core = root.BOSCore
   const screens = root.BOSScreens || (root.BOSScreens = {})
 
-  const SHORT = { en: 'EN', km: 'KM', both: 'EN/KM' }
   const methodName = (ctx, m) => ctx.raw('m_' + m)
 
   const lotsOf = (ctx, pid) => {
@@ -553,15 +552,24 @@
       loadOrder(Math.min(i === st.cur ? Math.max(0, i - 1) : (i < st.cur ? st.cur - 1 : st.cur), st.orders.length - 1))
       ctx.changed()
     }
+    const orderQty = (i) => (i === st.cur ? st.cart : (st.orders[i].snap ? st.orders[i].snap.cart : [])).reduce((s, l) => s + l.qty, 0)
+    const closeName = () => T('close') + ' ' + T('pos_order_n', { n: st.cur + 1 })
+    const addBtn = h('button', { type: 'button', class: 'order-add', 'aria-label': T('new_order'), data: { act: 'order-add' }, on: { click: addOrder } }, ic('plus'))
+    const closeBtn = h('button', { type: 'button', class: 'otab-x', on: { click: () => closeOrder(st.cur) } }, ic('x'))
+    let orderRow = null
+    let orderCount = 0
+    // Rebuilt only when an order is added or closed, so an open menu and focus survive other repaints.
     const paintOrders = () => {
-      const nodes = st.orders.map((o, i) => {
-        const n = (i === st.cur ? st.cart : (o.snap ? o.snap.cart : [])).reduce((s, l) => s + l.qty, 0)
-        const on = i === st.cur
-        const chip = h('button', { type: 'button', class: 'order-chip' + (on ? '' : ' idle'), 'aria-pressed': String(on), data: { act: 'order-' + (i + 1) }, on: { click: () => switchOrder(i) } }, T('pos_order_n', { n: i + 1 }), ' ', h('span', { class: 'badge b-in', hidden: n === 0 }, String(n)))
-        return h('span', { class: 'otab' }, chip, st.orders.length > 1 ? h('button', { type: 'button', class: 'otab-x', 'aria-label': T('close') + ' ' + T('pos_order_n', { n: i + 1 }), data: { act: 'order-close-' + (i + 1) }, on: { click: () => closeOrder(i) } }, ic('x')) : null)
-      })
-      nodes.push(h('button', { type: 'button', class: 'order-add', 'aria-label': T('new_order'), data: { act: 'order-add' }, on: { click: addOrder } }, ic('plus')))
-      orderStrip.replaceChildren(...nodes)
+      closeBtn.setAttribute('aria-label', closeName())
+      closeBtn.setAttribute('data-act', 'order-close-' + (st.cur + 1))
+      if (orderCount === st.orders.length) { orderRow.paint(st.cur); return }
+      orderCount = st.orders.length
+      const many = orderCount > 1
+      const closeItem = many ? [{ get text () { return closeName() }, icon: 'x', act: 'order-close', run: () => closeOrder(st.cur) }] : []
+      orderRow = foldRow({ label: T('orders_label'), more: T('more_actions'), onText: T('fold_on'), act: 'orders', btn: 'order-chip', fill: phone, current: st.cur, onPick: switchOrder,
+        items: st.orders.map((o, i) => ({ v: i, text: T('pos_order_n', { n: i + 1 }), act: 'order-' + (i + 1), n: () => orderQty(i) || '' })),
+        extras: phone ? closeItem.concat({ text: T('shift'), icon: 'cash', act: 'shift', run: openShift }) : [] })
+      orderStrip.replaceChildren(...[orderRow, many && !phone ? closeBtn : null, addBtn].filter(Boolean))
     }
     const fmtPair = (pair) => core.group(pair[0]) + '\u17DB \u00B7 ' + core.usd(pair[1] * 100)
     const openShift = () => {
@@ -611,7 +619,7 @@
       ctx.modal({ raw: box, label: T('shift_history'), cls: 'win-back', focus: null })
     }
     const shiftBtn = h('button', { type: 'button', class: 'btn-line', data: { act: 'shift' }, on: { click: openShift } }, T('shift'))
-    const cartHead = h('div', { class: 'cart-head' }, orderStrip, shiftBtn)
+    const cartHead = h('div', { class: 'cart-head' }, orderStrip, phone ? null : shiftBtn)
     const subTabs = h('div', { class: 'sub-tabs', role: 'group' }, [['products', 'products'], ['all', 'all'], ['details', 'details']].map(([v, k]) => h('button', { type: 'button', 'aria-pressed': String(st.view === v), data: { act: 'view-' + v }, on: { click: () => { st.view = v; ctx.changed() } } }, T(k))))
     const paintView = () => {
       subTabs.querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-pressed', String(['products', 'all', 'details'][i] === st.view)))
@@ -681,7 +689,7 @@
     buildGrid()
     host.append(root0)
     paint()
-    return { refresh: paint, bump: () => { const t = phone ? badge : (orderStrip.querySelector('.order-chip[aria-pressed="true"] .badge') || badge); t.classList.remove('bump'); void t.offsetWidth; t.classList.add('bump') } }
+    return { refresh: paint, bump: () => { const t = phone ? badge : (orderStrip.querySelector('.order-chip[aria-pressed="true"] .n') || badge); t.classList.remove('bump'); void t.offsetWidth; t.classList.add('bump') } }
   }
 
   let listSeq = 0
@@ -1035,7 +1043,9 @@
     const rc = S.receipt
     const base = till(ctx, host)
     const stage = h('div', { class: 'rc-stage' })
-    const langBtns = [['en', 'english', 'rc-en'], ['km', 'khmer', 'rc-km'], ['both', 'both', 'rc-both']].map(([v, k, act]) => h('button', { type: 'button', 'aria-pressed': 'false', 'aria-label': T(k), data: { act, hint: v === 'en' ? 'h_rclang' : null }, on: { click: () => { rc.lang = v; ctx.changed() } } }, ctx.phone ? SHORT[v] : T(k)))
+    const LANGS = [['en', 'english', 'rc-en'], ['km', 'khmer', 'rc-km'], ['both', 'both', 'rc-both']]
+    const setLang = (v) => { rc.lang = v; ctx.changed() }
+    const langBtns = ctx.phone ? [] : LANGS.map(([v, k, act]) => h('button', { type: 'button', 'aria-pressed': 'false', 'aria-label': T(k), data: { act, hint: v === 'en' ? 'h_rclang' : null }, on: { click: () => setLang(v) } }, T(k)))
     const iconBtn = (act, icon, label, primary, run) => h('button', { type: 'button', class: primary ? 'rc-ib primary' : 'rc-ib', 'aria-label': label, data: { act }, on: { click: run } }, ic(icon), ctx.phone ? null : h('span', null, label))
     const tplNow = rc.tpl
     const widthMm = tplNow.paper === '58' ? 58 : tplNow.paper === '72' ? 72 : tplNow.paper === 'a4' ? 210 : tplNow.paper === 'letter' ? 216 : 80
@@ -1053,20 +1063,27 @@
       const trig = h('button', { type: 'button', class: primary ? 'rc-ib primary' : 'rc-ib', 'aria-label': label, data: { act } }, ic(icon), ctx.phone ? null : h('span', null, label), ctx.phone ? null : ic('chevD'))
       return popover(trig, (close) => items.map(([v, text, run]) => h('button', { type: 'button', class: 'popm-opt', data: { act: act + '-' + v }, on: { click: () => { close(); trig.focus({ preventScroll: true }); run() } } }, text)), 'rc-menu')
     }
-    const bar = h('div', { class: 'rc-tool' },
-      h('button', { type: 'button', class: 'rc-ib', 'aria-label': T('back'), data: { act: 'rc-back' }, on: { click: () => ctx.go('till').then(() => { const t = document.querySelector('.stage .tile'); if (t) t.focus({ preventScroll: true }) }) } }, ic('arrowL'), ctx.phone ? null : h('span', null, T('back'))),
+    const giveBack = () => ctx.toast('msg_return')
+    // Phone: the PDF sizes, the languages and Return live in "...".
+    const more = () => {
+      const pdfs = rc.tpl.compact ? [['full', widthMm + ' mm'], ['compact', '80 \u00D7 50 mm'], ['all', T('rc_all')]].map(([v, text], i) => ({ head: i ? null : T('pdf'), text, act: 'rc-pdf-' + v, run: () => doPdf(v) })) : [{ text: T('pdf'), icon: 'pdf', act: 'rc-pdf', run: () => doPdf('full') }]
+      const row = foldRow({ label: T('receipt'), more: T('more_actions'), onText: T('fold_on'), act: 'rc', items: [], extras: pdfs.concat(
+        LANGS.map(([v, k, act], i) => ({ head: i ? null : T('language'), text: T(k), act, radio: () => rc.lang === v, run: () => setLang(v) })),
+        { text: T('rc_return'), icon: 'undo', tone: 'return', act: 'rc-return', run: giveBack }) })
+      row.querySelector('.fold-more').setAttribute('data-hint', 'h_rclang')
+      return row
+    }
+    const printing = rc.tpl.compact ? menu('rc-print', 'print', T('print'), true, [['all', T('rc_all'), () => doPrint('all')], ['compact', '80 \u00D7 50 mm', () => doPrint('compact')], ['full', T('rc_print_default') + ' \u00B7 ' + widthMm + ' mm', () => doPrint('full')]]) : iconBtn('rc-print', 'print', T('print'), true, () => doPrint('full'))
+    const imaging = rc.tpl.compact ? menu('rc-img', 'imgdown', T('receipt_image'), false, [['full', widthMm + ' mm', () => doImg('full')], ['compact', '80 \u00D7 50 mm', () => doImg('compact')], ['all', T('rc_all'), () => doImg('all')]]) : iconBtn('rc-img', 'imgdown', T('receipt_image'), false, () => doImg('full'))
+    const pdfBtn = () => (rc.tpl.compact ? menu('rc-pdf', 'pdf', T('pdf'), false, [['full', widthMm + ' mm', () => doPdf('full')], ['compact', '80 \u00D7 50 mm', () => doPdf('compact')], ['all', T('rc_all'), () => doPdf('all')]]) : iconBtn('rc-pdf', 'pdf', T('pdf'), false, () => doPdf('full')))
+    const backBtn = h('button', { type: 'button', class: 'rc-ib', 'aria-label': T('back'), data: { act: 'rc-back' }, on: { click: () => ctx.go('till').then(() => { const t = document.querySelector('.stage .tile'); if (t) t.focus({ preventScroll: true }) }) } }, ic('arrowL'), ctx.phone ? null : h('span', null, T('back')))
+    const bar = h('div', { class: 'rc-tool' }, ctx.phone ? [backBtn, h('span', { class: 'grow' }), printing, imaging, more()] : [
+      backBtn,
       h('div', { class: 'rc-langs' }, langBtns),
-      h('button', { type: 'button', class: 'rc-ib rc-return', 'aria-label': T('rc_return'), data: { act: 'rc-return' }, on: { click: () => ctx.toast('msg_return') } }, ic('undo'), ctx.phone ? null : h('span', null, T('rc_return'))),
+      h('button', { type: 'button', class: 'rc-ib rc-return', 'aria-label': T('rc_return'), data: { act: 'rc-return' }, on: { click: giveBack } }, ic('undo'), h('span', null, T('rc_return'))),
       h('span', { class: 'grow' }),
-      ...(rc.tpl.compact ? [
-        menu('rc-print', 'print', T('print'), true, [['all', T('rc_all'), () => doPrint('all')], ['compact', '80 \u00D7 50 mm', () => doPrint('compact')], ['full', T('rc_print_default') + ' \u00B7 ' + widthMm + ' mm', () => doPrint('full')]]),
-        menu('rc-pdf', 'pdf', T('pdf'), false, [['full', widthMm + ' mm', () => doPdf('full')], ['compact', '80 \u00D7 50 mm', () => doPdf('compact')], ['all', T('rc_all'), () => doPdf('all')]]),
-        menu('rc-img', 'imgdown', T('receipt_image'), false, [['full', widthMm + ' mm', () => doImg('full')], ['compact', '80 \u00D7 50 mm', () => doImg('compact')], ['all', T('rc_all'), () => doImg('all')]])
-      ] : [
-        iconBtn('rc-print', 'print', T('print'), true, () => doPrint('full')),
-        iconBtn('rc-pdf', 'pdf', T('pdf'), false, () => doPdf('full')),
-        iconBtn('rc-img', 'imgdown', T('receipt_image'), false, () => doImg('full'))
-      ]))
+      printing, pdfBtn(), imaging
+    ])
     const box = h('div', { class: ctx.phone ? 'rc-box rc-ph' : 'rc-box' }, bar, h('div', { class: 'rc-scroll' }, stage, h('p', { class: 'rc-note' }, ic('pdf'), T('pdf_note'))))
     const paint = () => {
       langBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(['en', 'km', 'both'][i] === rc.lang)))

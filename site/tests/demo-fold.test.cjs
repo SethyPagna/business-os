@@ -64,7 +64,7 @@ const naming = (cls) => rules.filter((r) => new RegExp('\\.' + cls + '(?![\\w-])
 const scrolls = (r) => /(^|[;\s])overflow(-x)?:\s*(auto|scroll)/.test(r.body)
 
 check('converted rows never scroll sideways', () => {
-  for (const cls of ['ctabs', 'vchips', 'rchips', 'rs-tabs', 'fold', 'fold-row']) {
+  for (const cls of ['ctabs', 'vchips', 'rchips', 'rs-tabs', 'fold', 'fold-row', 'order-strip', 'cart-head', 'rc-tool', 'top-tabs']) {
     assert.deepStrictEqual(naming(cls).filter(scrolls).map((r) => r.sel), [], cls)
   }
 })
@@ -75,7 +75,7 @@ check('the session filters are a fold row, not a scrolling chip row', () => {
   assert.ok(/foldRow\(/.test(sess))
 })
 check('the converted rows are built with foldRow', () => {
-  for (const [file, stem] of [['demo.js', 'area'], ['demo.js', 'play'], ['demo-sell.js', 'rs-tab'], ['demo-manage.js', 'ctab'], ['demo-manage.js', 'cs'], ['demo-manage.js', 'range'], ['demo-manage.js', 'view'], ['demo-views.js', 'dash']]) {
+  for (const [file, stem] of [['demo.js', 'area'], ['demo.js', 'play'], ['demo-sell.js', 'rs-tab'], ['demo-manage.js', 'ctab'], ['demo-manage.js', 'cs'], ['demo-manage.js', 'range'], ['demo-manage.js', 'view'], ['demo-views.js', 'dash'], ['demo-sell.js', 'orders'], ['demo-sell.js', 'rc'], ['demo-ui.js', 'top']]) {
     assert.ok(new RegExp("act: '" + stem + "',").test(read(file)), file + ' ' + stem)
   }
 })
@@ -288,6 +288,91 @@ check('foldRow: short texts are tried before anything folds, whatever is selecte
   assert.ok(!row.classList.contains('is-short'))
   assert.strictEqual(row.querySelector('.fold-more').parentNode.hidden, false)
   doc.faceWidth = () => 80
+})
+
+check('the order row, receipt row and section tabs do not wrap', () => {
+  for (const cls of ['cart-head', 'order-strip', 'rc-tool', 'top-tabs']) assert.deepStrictEqual(naming(cls).filter((r) => /flex-wrap:\s*wrap/.test(r.body)).map((r) => r.sel), [], cls)
+  assert.deepStrictEqual(naming('rc-langs').filter((r) => /flex:\s*1 0 100%/.test(r.body)).map((r) => r.sel), [])
+})
+
+check('foldRow: a menu of extras only, with headings and a ticked choice that is not counted as "on"', () => {
+  const doc = global.document
+  let lang = 'en'
+  const row = window.BOSUI.foldRow({ label: 'Receipt', more: 'More', onText: '{n} on', act: 'r', items: [], extras: ['en', 'km'].map((v, i) => ({ head: i ? null : 'Language', text: v, act: 'r-' + v, radio: () => lang === v, run: () => { lang = v } })) })
+  doc.body.append(row)
+  row.w = 36
+  row.fit()
+  assert.strictEqual(row.getAttribute('data-fold'), 'r-en r-km')
+  const more = row.querySelector('.fold-more')
+  assert.strictEqual(more.parentNode.hidden, false)
+  more.click()
+  const item = (act) => row.querySelector('.fold-menu').querySelector('[data-act="' + act + '"]')
+  assert.strictEqual(row.querySelector('.fold-head').textContent, 'Language')
+  assert.strictEqual(item('r-en').getAttribute('role'), 'menuitemradio')
+  assert.strictEqual(item('r-en').getAttribute('aria-checked'), 'true')
+  item('r-km').click()
+  assert.strictEqual(lang, 'km')
+  assert.strictEqual(doc.activeElement, more)
+  assert.strictEqual(more.getAttribute('aria-label'), 'More: Receipt')
+  more.click()
+  assert.strictEqual(item('r-km').getAttribute('aria-checked'), 'true')
+  more.click()
+})
+
+check('foldRow: a choice made in the menu also reaches listeners on the row button', () => {
+  const doc = global.document
+  const heard = []
+  const row = window.BOSUI.foldRow({ label: 'Section', more: 'More', onText: '{n} on', act: 'q', current: 'a', onPick: () => {}, items: ['a', 'b', 'c'].map((v) => ({ v, text: v, act: 'q-' + v })) })
+  doc.body.append(row)
+  row.button('c').addEventListener('click', () => heard.push('c'))
+  row.w = 150
+  row.paint()
+  row.querySelector('.fold-more').click()
+  row.querySelector('.fold-menu').querySelector('[data-act="q-c"]').click()
+  assert.deepStrictEqual(heard, ['c'])
+})
+
+check('topTabs folds through foldRow and keeps its signature', () => {
+  const calls = []
+  const doc = global.document
+  const tabs = window.BOSUI.topTabs({ T: (k) => k, go: (a) => calls.push('go ' + a), toast: (k, v) => calls.push('toast ' + v) }, ['sales', 'returns', 'reports'], 'sales', { reports: 'reports' })
+  doc.body.append(tabs)
+  const row = tabs.querySelector('.fold')
+  assert.ok(row && !row.classList.contains('fill'))
+  row.w = 150
+  row.fit()
+  row.querySelector('.fold-more').click()
+  row.querySelector('.fold-menu').querySelector('[data-act="top-reports"]').click()
+  row.querySelector('.fold-more').click()
+  row.querySelector('.fold-menu').querySelector('[data-act="top-returns"]').click()
+  assert.deepStrictEqual(calls, ['go reports', 'toast returns'])
+  assert.strictEqual(row.button('sales').getAttribute('aria-pressed'), 'true')
+  assert.strictEqual(row.button('returns').getAttribute('tabindex'), '-1')
+})
+
+check('a cancelled guided play closes the open menu, a visitor using the menu keeps it', () => {
+  const src = read('demo.js')
+  const body = src.split('  const cancelPlay = ')[1].split(/\r?\n\r?\n {2}const ops/)[0]
+  let closed = 0
+  const make = (playing) => new Function('playing', 'playingKey', 'token', 'ringOff', 'unmarkPlaying', 'closeMenu', 'const cancelPlay = ' + body + '; return cancelPlay')(playing, 'k', 1, () => {}, () => {}, () => { closed += 1 })
+  make(false)()
+  assert.strictEqual(closed, 0, 'no play, nothing to close')
+  make(true)()
+  assert.strictEqual(closed, 1)
+  make(true)({ target: { closest: (s) => (s === '.popw' ? {} : null) } })
+  assert.strictEqual(closed, 1, 'a press inside the menu keeps it')
+  make(true)({ target: { closest: () => null } })
+  assert.strictEqual(closed, 2)
+
+  const doc = global.document
+  const row = window.BOSUI.foldRow({ label: 'L', more: 'More', onText: '{n} on', act: 'z', items: [], extras: [{ text: 'x', act: 'z-x', run: () => {} }] })
+  doc.body.append(row)
+  row.w = 36
+  row.fit()
+  row.querySelector('.fold-more').click()
+  assert.ok(row.querySelector('.fold-menu'))
+  window.BOSUI.closeMenu()
+  assert.strictEqual(row.querySelector('.fold-menu'), null)
 })
 
 check('a guided play opens "..." before it presses a folded item', () => {

@@ -1,7 +1,7 @@
 'use strict'
 
 ;(function (root) {
-  const { h, ic, art, seg, reduced, popover, foldRow } = root.BOSUI
+  const { h, ic, art, seg, reduced, popover, foldRow, closeMenu } = root.BOSUI
   const core = root.BOSCore
   const screens = root.BOSScreens
 
@@ -584,7 +584,9 @@
     if (el.playingBtn) el.playingBtn.classList.remove('playing')
     el.playingBtn = null
   }
-  const cancelPlay = () => {
+  const cancelPlay = (e) => {
+    // A play may have left "..." open; a press inside that menu is the visitor's own, so it stays.
+    if (playing && !(e && e.target && e.target.closest && e.target.closest('.popw'))) closeMenu()
     playing = false
     playingKey = null
     token += 1
@@ -859,8 +861,8 @@
     el.screen.addEventListener('focusin', (e) => { const t = e.target.closest ? e.target.closest('[data-hint]') : null; if (t && t.matches(':focus-visible')) bubbleFor(t) })
     el.screen.addEventListener('focusout', () => hideBubble())
     el.screen.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideBubble() })
-    el.screen.addEventListener('pointerdown', () => { cancelPlay(); if (state.hints) hideBubble() }, true)
-    ;['wheel', 'touchstart', 'touchmove', 'pointerdown', 'keydown', 'mousedown'].forEach((ev) => document.addEventListener(ev, (e) => { if (e.isTrusted && token > 0 && playing) cancelPlay() }, { capture: true, passive: true }))
+    el.screen.addEventListener('pointerdown', (e) => { cancelPlay(e); if (state.hints) hideBubble() }, true)
+    ;['wheel', 'touchstart', 'touchmove', 'pointerdown', 'keydown', 'mousedown'].forEach((ev) => document.addEventListener(ev, (e) => { if (e.isTrusted && token > 0 && playing) cancelPlay(e) }, { capture: true, passive: true }))
     el.screen.addEventListener('scroll', () => { hideBubble(); paintMarks() }, true)
     el.screen.addEventListener('animationend', () => { if (state.hints) paintMarks() }, true)
     const stillIfHidden = () => el.stageBox.classList.toggle('still', document.hidden)
