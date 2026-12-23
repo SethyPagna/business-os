@@ -17,6 +17,8 @@ import { RECEIPT_LANGUAGE_OPTIONS } from '../receipt-settings/constants'
 import { buildAppliedReceiptConfig, isReceiptCardPaper, receiptRenditionPrintSettings } from '../../utils/receiptAppliedConfig.ts'
 import ReceiptQrCodes, { ReceiptPaymentQr, normalizeQrSocialLinksForReceipt, type ReceiptQrEntry } from './ReceiptQrCodes.tsx'
 import ActionListMenu from './ActionListMenu.tsx'
+import { useReceiptToolbarLevel } from './receiptToolbarFold.ts'
+import InfoHint from '../shared/InfoHint.tsx'
 import { RECEIPT_CONTRAST_ATTR, normalizeReceiptTextContrast } from '../../utils/receiptTextContrast.ts'
 import { contactDisplayAddress, deliveryDisplayAddress } from '../contacts/contactOptionUtils.ts'
 import {
@@ -402,6 +404,11 @@ export default function Receipt({ sale, settings = {}, onClose, onReturn, return
   const [waitingForQr, setWaitingForQr] = useState(false)
   const exportAbortRef = useRef<AbortController | null>(null)
   useEffect(() => () => exportAbortRef.current?.abort(), [])
+  const returnText = returnLabel || t?.('return') || 'Return'
+  const { rowRef, level } = useReceiptToolbarLevel([
+    t?.('back'), t?.('print'), t?.('receipt_image_short'), t?.('english'), t?.('khmer'), t?.('both'),
+    compactSalesReceipt, onReturn ? returnText : '', returnDisabledReason !== '',
+  ].join('|'))
 
   useEffect(() => {
     if (_previewMode) setLang((tpl.receipt_language as LanguageMode) || 'en')
@@ -1154,13 +1161,29 @@ export default function Receipt({ sale, settings = {}, onClose, onReturn, return
     return sheetCard(receiptWidthMm, <div data-receipt-export-root="true" data-receipt-rendition="full" data-receipt-high-contrast={highContrastBold ? 'true' : 'false'} {...contrastAttrs} style={shellStyle}>{renderedSections}{qrBlock}</div>)
   }
 
+  // Drawn either in the row or in More, never both.
+  const languageChoices = RECEIPT_LANGUAGE_OPTIONS.map((option) => ({
+    value: option.value,
+    code: option.code,
+    label: t?.(option.labelKey) || option.label,
+    checked: lang === option.value,
+    onSelect: () => setLang(option.value),
+  }))
+  const pdfChoices = compactSalesReceipt
+    ? [
+        { label: `${fullReceiptWidthMm} mm`, onSelect: () => { void exportReceiptPdf('pdf', 'full') } },
+        { label: '80 × 50 mm', onSelect: () => { void exportReceiptPdf('pdf', 'compact') } },
+        { label: t?.('all') || 'All', onSelect: () => { void exportBothSeparately('pdf') } },
+      ]
+    : [{ label: t?.('download_pdf') || 'Download PDF', onSelect: () => { void exportReceiptPdf('pdf') } }]
+  const words = level <= 1
+
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-gray-100 dark:bg-zinc-900">
-      {/* One row at every width (owner, Dec 23 2026: the buttons went out of
-          bounds on small screens). Back on the left; Print keeps its word,
-          Image stays one tap away as an icon, and everything else is in the
-          More list: PDF, the receipt language and Return. */}
-      <div data-receipt-toolbar="" className="flex flex-shrink-0 items-center gap-1.5 border-b border-gray-200 bg-white px-2 py-2 dark:border-zinc-700 dark:bg-zinc-800 sm:gap-2 sm:px-3">
+      {/* One row at every width, folded by the room it has (owner, Dec 23
+          2026; receiptToolbarFold.ts). What fits is in the row; only what does
+          not is in More. Return stays with Back: both leave the screen. */}
+      <div ref={rowRef} data-receipt-toolbar="" data-receipt-toolbar-level={level} className={`flex flex-shrink-0 items-center border-b border-gray-200 bg-white py-2 dark:border-zinc-700 dark:bg-zinc-800 ${words ? 'gap-2 px-3' : 'gap-1.5 px-2'}`}>
         <div className="flex shrink-0 items-center">
           <button
             type="button"
@@ -1171,18 +1194,55 @@ export default function Receipt({ sale, settings = {}, onClose, onReturn, return
           >
             <span className="inline-flex items-center justify-center gap-1.5">
               <ArrowLeft className="h-4 w-4 shrink-0" />
-              <span className="hidden sm:inline">{t?.('back') || 'Back'}</span>
+              {words ? <span className="whitespace-nowrap">{t?.('back') || 'Back'}</span> : null}
             </span>
           </button>
         </div>
-        <div className="ml-auto flex min-w-0 items-center justify-end gap-1.5 sm:gap-2">
+        {level < 3 ? (
+          <div role="group" aria-label={t?.('language') || 'Language'} className="flex h-11 shrink-0 items-center rounded-lg bg-gray-100 px-0.5 ring-1 ring-inset ring-slate-300 dark:bg-zinc-700 dark:ring-slate-600">
+            {languageChoices.map((choice) => (
+              <button
+                key={choice.value}
+                type="button"
+                onClick={choice.onSelect}
+                aria-pressed={choice.checked}
+                aria-label={choice.label}
+                title={choice.label}
+                className="group flex h-11 min-w-11 items-center justify-center px-0.5"
+              >
+                <span className={`flex h-9 w-full items-center justify-center whitespace-nowrap rounded-md px-2 text-xs font-medium leading-normal ${choice.checked ? 'border border-blue-500 bg-white font-semibold text-blue-700 shadow-sm dark:bg-zinc-900 dark:text-blue-300' :'text-gray-600 group-hover:bg-gray-200 dark:text-gray-300 dark:group-hover:bg-zinc-600'}`}>
+                  {words ? choice.label : choice.code}
+                </span>
+              </button>
+            ))}
+          </div>
+        ) : null}
+        {onReturn && level === 0 ? (
+          <span className="inline-flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              className="btn-secondary h-11 justify-center px-3 py-0 text-sm text-orange-700 disabled:cursor-not-allowed disabled:opacity-50 dark:text-orange-300"
+              onClick={onReturn}
+              disabled={returnDisabledReason !== ''}
+              title={returnText}
+              aria-label={returnText}
+            >
+              <span className="inline-flex items-center justify-center gap-1.5">
+                <Undo2 className="h-4 w-4 shrink-0" />
+                <span className="whitespace-nowrap">{returnText}</span>
+              </span>
+            </button>
+            {returnDisabledReason ? <InfoHint text={returnDisabledReason} label={returnText} triggerClassName="inline-flex h-11 w-11 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700" /> : null}
+          </span>
+        ) : null}
+        <div className={`ml-auto flex shrink-0 items-center justify-end ${words ? 'gap-2' : 'gap-1.5'}`}>
           {compactSalesReceipt ? (
             // The 80x50 card and the full receipt are two print formats, so
             // Print asks which: All / 80×50 / Default. "All" prints the two as
             // separate files, never one combined print.
             <ActionListMenu
               label={t?.('print') || 'Print'}
-              className="btn-primary h-11 min-w-11 justify-center px-2.5 py-0 text-sm sm:px-3"
+              className={`btn-primary h-11 min-w-11 justify-center py-0 text-sm ${words ? 'px-3' : 'px-2.5'}`}
               disabled={pdfBusy !== ''}
               groups={[{ items: [
                 { label: t?.('all') || 'All', onSelect: () => { void exportBothSeparately('print') } },
@@ -1199,7 +1259,7 @@ export default function Receipt({ sale, settings = {}, onClose, onReturn, return
           ) : (
             <button
               type="button"
-              className="btn-primary h-11 min-w-11 justify-center px-2.5 py-0 text-sm sm:px-3"
+              className={`btn-primary h-11 min-w-11 justify-center py-0 text-sm ${words ? 'px-3' : 'px-2.5'}`}
               onClick={() => exportReceiptPdf('print')}
               disabled={pdfBusy !== ''}
               title={t?.('print') || 'Print'}
@@ -1211,10 +1271,40 @@ export default function Receipt({ sale, settings = {}, onClose, onReturn, return
               </span>
             </button>
           )}
+          {level === 0 ? (
+            compactSalesReceipt ? (
+              <ActionListMenu
+                label={t?.('download_pdf') || 'Download PDF'}
+                className="btn-secondary h-11 min-w-11 justify-center px-3 py-0 text-sm"
+                disabled={pdfBusy !== ''}
+                groups={[{ items: pdfChoices }]}
+              >
+                <span className="inline-flex items-center justify-center gap-1.5">
+                  <FileText className="h-4 w-4 shrink-0" />
+                  <span className="whitespace-nowrap">PDF</span>
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-80" />
+                </span>
+              </ActionListMenu>
+            ) : (
+              <button
+                type="button"
+                className="btn-secondary h-11 min-w-11 justify-center px-3 py-0 text-sm"
+                onClick={() => exportReceiptPdf('pdf')}
+                disabled={pdfBusy !== ''}
+                title={t?.('download_pdf') || 'Download PDF'}
+                aria-label={t?.('download_pdf') || 'Download PDF'}
+              >
+                <span className="inline-flex items-center justify-center gap-1.5">
+                  <FileText className="h-4 w-4 shrink-0" />
+                  <span className="whitespace-nowrap">PDF</span>
+                </span>
+              </button>
+            )
+          ) : null}
           {compactSalesReceipt ? (
             <ActionListMenu
               label={t?.('receipt_image_short') || 'Image'}
-              className="btn-secondary h-11 min-w-11 justify-center px-2.5 py-0 text-sm"
+              className={`btn-secondary h-11 min-w-11 justify-center py-0 text-sm ${words ? 'px-3' : 'px-2.5'}`}
               disabled={pdfBusy !== ''}
               groups={[{ items: [
                 { label: `${fullReceiptWidthMm} mm`, onSelect: () => { void exportReceiptPdf('image', 'full') } },
@@ -1224,13 +1314,14 @@ export default function Receipt({ sale, settings = {}, onClose, onReturn, return
             >
               <span className="inline-flex items-center justify-center gap-1.5">
                 <ImageDown className="h-4 w-4 shrink-0" />
-                <span className="hidden sm:inline">{t?.('receipt_image_short') || 'Image'}</span>
+                {words ? <span className="whitespace-nowrap">{t?.('receipt_image_short') || 'Image'}</span> : null}
+                {level === 0 ? <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-80" /> : null}
               </span>
             </ActionListMenu>
           ) : (
             <button
               type="button"
-              className="btn-secondary h-11 min-w-11 justify-center px-2.5 py-0 text-sm"
+              className={`btn-secondary h-11 min-w-11 justify-center py-0 text-sm ${words ? 'px-3' : 'px-2.5'}`}
               onClick={() => exportReceiptPdf('image')}
               disabled={pdfBusy !== ''}
               title={t?.('receipt_image_short') || 'Image'}
@@ -1238,45 +1329,33 @@ export default function Receipt({ sale, settings = {}, onClose, onReturn, return
             >
               <span className="inline-flex items-center justify-center gap-1.5">
                 <ImageDown className="h-4 w-4 shrink-0" />
-                <span className="hidden sm:inline">{t?.('receipt_image_short') || 'Image'}</span>
+                {words ? <span className="whitespace-nowrap">{t?.('receipt_image_short') || 'Image'}</span> : null}
               </span>
             </button>
           )}
-          <ActionListMenu
-            label={t?.('more') || 'More'}
-            className="btn-secondary inline-flex h-11 w-11 items-center justify-center p-0"
-            groups={[
-              {
-                heading: compactSalesReceipt ? (t?.('download_pdf') || 'Download PDF') : undefined,
-                items: (compactSalesReceipt
-                  ? [
-                      { label: `${fullReceiptWidthMm} mm`, onSelect: () => { void exportReceiptPdf('pdf', 'full') } },
-                      { label: '80 × 50 mm', onSelect: () => { void exportReceiptPdf('pdf', 'compact') } },
-                      { label: t?.('all') || 'All', onSelect: () => { void exportBothSeparately('pdf') } },
-                    ]
-                  : [{ label: t?.('download_pdf') || 'Download PDF', onSelect: () => { void exportReceiptPdf('pdf') } }]
-                ).map((item) => ({ ...item, icon: <FileText className="h-4 w-4" />, disabled: pdfBusy !== '' })),
-              },
-              {
-                heading: t?.('language') || 'Language',
-                items: RECEIPT_LANGUAGE_OPTIONS.map((option) => ({
-                  label: t?.(option.labelKey) || option.label,
-                  checked: lang === option.value,
-                  onSelect: () => setLang(option.value),
-                })),
-              },
-              ...(onReturn ? [{ items: [{
-                label: returnLabel || t?.('return') || 'Return',
-                icon: <Undo2 className="h-4 w-4" />,
-                tone: 'warning' as const,
-                onSelect: onReturn,
-                disabled: returnDisabledReason !== '',
-                note: returnDisabledReason || undefined,
-              }] }] : []),
-            ]}
-          >
-            <MoreHorizontal className="h-5 w-5" />
-          </ActionListMenu>
+          {level > 0 ? (
+            <ActionListMenu
+              label={t?.('more') || 'More'}
+              className="btn-secondary inline-flex h-11 w-11 items-center justify-center p-0"
+              groups={[
+                {
+                  heading: compactSalesReceipt ? (t?.('download_pdf') || 'Download PDF') : undefined,
+                  items: pdfChoices.map((item) => ({ ...item, icon: <FileText className="h-4 w-4" />, disabled: pdfBusy !== '' })),
+                },
+                ...(level === 3 ? [{ heading: t?.('language') || 'Language', items: languageChoices }] : []),
+                ...(onReturn ? [{ items: [{
+                  label: returnText,
+                  icon: <Undo2 className="h-4 w-4" />,
+                  tone: 'warning' as const,
+                  onSelect: onReturn,
+                  disabled: returnDisabledReason !== '',
+                  note: returnDisabledReason || undefined,
+                }] }] : []),
+              ]}
+            >
+              <MoreHorizontal className="h-5 w-5" />
+            </ActionListMenu>
+          ) : null}
         </div>
       </div>
 

@@ -1,5 +1,5 @@
 // The receipt's small-screen action list (owner, Dec 23 2026: the print options went out of bounds on small
-// screens). The row holds Back, Print, Image and More; everything else is one row each in the More list.
+// screens). What the row has no room for is one line each in the More list (receiptToolbarFold.ts).
 //
 // ActionList and ActionListMenu run here against stand-in React hooks, so a tap, a key and the close
 // are exercised on the real handlers. Positioning, Escape and the outside tap belong to PortalMenu.
@@ -115,23 +115,25 @@ test('closing from the list closes the menu and gives focus back to the opener',
   delete (globalThis as any).window
 })
 
-test('the receipt row keeps at most Back, Print, Image and More; the rest is in the list', () => {
+test('a control is in the row or in the list, never both, and every action stays wired', () => {
   const receipt = read('../src/components/receipt/Receipt.tsx')
-  const start = receipt.indexOf('<div data-receipt-toolbar=""')
+  const start = receipt.indexOf('<div ref={rowRef} data-receipt-toolbar=""')
   const row = receipt.slice(start, receipt.indexOf("{pdfBusy !== '' ? (", start))
   assert.ok(start > 0 && row.length > 0)
-  // Print and Image each have a plain form and an 80x50 list form; only one of the two is drawn.
-  assert.equal((row.match(/<button\b/g) || []).length, 3, 'Back, plain Print, plain Image')
-  assert.equal((row.match(/<ActionListMenu\b/g) || []).length, 3, 'card Print, card Image, More')
   assert.doesNotMatch(row, /flex-wrap|overflow-x-auto/, 'the row neither wraps nor scrolls')
-  assert.doesNotMatch(row, /\bh-(?:6|7|8|9|10)\b/, 'no control under 44 px')
-  // The same actions as the old row, each still reachable.
+  assert.doesNotMatch(row.replace(/<span className=\{`flex h-9[^\n]*/, ''), /\bh-(?:6|7|8|9|10)\b/, 'no control under 44 px')
+  assert.match(row, /\{level < 3 \? \(\s*<div role="group"/, 'the language is in the row above the phone level')
+  assert.match(row, /level === 3 \? \[\{ heading: [^\n]*items: languageChoices/, 'and in More only on a phone')
+  assert.match(row, /\{onReturn && level === 0 \? \(/, 'Return is in the row when everything fits')
+  assert.match(row, /\{level === 0 \? \(\s*compactSalesReceipt \?/, 'so is PDF')
+  assert.match(row, /\{level > 0 \? \(\s*<ActionListMenu\s+label=\{t\?\.\('more'\)/, 'no More when nothing is folded')
+  const wiring = receipt.slice(receipt.indexOf('const languageChoices'), receipt.indexOf("{pdfBusy !== '' ? ("))
   for (const call of [
     "exportReceiptPdf('print')", "exportReceiptPdf('print', 'compact')", "exportReceiptPdf('print', 'full')", "exportBothSeparately('print')",
     "exportReceiptPdf('image')", "exportReceiptPdf('image', 'compact')", "exportReceiptPdf('image', 'full')", "exportBothSeparately('image')",
     "exportReceiptPdf('pdf')", "exportReceiptPdf('pdf', 'compact')", "exportReceiptPdf('pdf', 'full')", "exportBothSeparately('pdf')",
-    'setLang(option.value)', 'onSelect: onReturn', 'onClick={onClose}',
-  ]) assert.ok(row.includes(call), `${call} is still wired`)
+    'setLang(option.value)', 'onSelect: onReturn', 'onClick={onReturn}', 'onClick={onClose}',
+  ]) assert.ok(wiring.includes(call), `${call} is still wired`)
 })
 
 test('the settings preview header keeps the language behind More', () => {

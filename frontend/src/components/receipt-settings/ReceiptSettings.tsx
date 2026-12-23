@@ -439,7 +439,7 @@ export default function ReceiptSettings() {
           <div className="flex flex-shrink-0 items-center gap-1.5 pb-3">
             <button
               onClick={() => setPreviewOpen(true)}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700 shadow-sm transition-colors hover:border-blue-400 hover:bg-blue-50/60 hover:text-blue-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-blue-500 dark:hover:bg-slate-700/80 dark:hover:text-blue-300 lg:hidden"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700 shadow-sm transition-colors hover:border-blue-400 hover:bg-blue-50/60 hover:text-blue-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-blue-500 dark:hover:bg-slate-700/80 dark:hover:text-blue-300 lg:hidden"
               title={t('preview') || 'Preview'}
               aria-label={t('preview') || 'Preview'}
             >
@@ -448,7 +448,7 @@ export default function ReceiptSettings() {
             <button
               onClick={handleSave}
               disabled={saving}
-              className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-blue-700 bg-blue-600 px-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 hover:border-blue-800 disabled:cursor-not-allowed disabled:opacity-60 sm:px-3.5"
+              className="inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-xl lg:h-9 lg:min-w-0 border border-blue-700 bg-blue-600 px-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 hover:border-blue-800 disabled:cursor-not-allowed disabled:opacity-60 sm:px-3.5"
               title={saving ? (t('saving') || 'Saving...') : (t('save') || 'Save')}
               aria-label={saving ? (t('saving') || 'Saving...') : (t('save') || 'Save')}
             >
