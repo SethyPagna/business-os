@@ -26,7 +26,9 @@ check('confirmation precedes initialization and encryption protects every produc
   assert.ok(workflow.indexOf('Initialize release record paths') < workflow.indexOf('Check out the release kit'))
   assert.ok(workflow.indexOf('Verify encrypted record protection') < workflow.indexOf('Record the release'))
   const originalSteps = original.slice(original.indexOf('      - name: Check out the release kit'))
-  assert.equal(workflow.slice(workflow.indexOf('      - name: Check out the release kit')), originalSteps)
+  // Added since: the database keys, used once the config says Turso (test-db-move-tools-pure.cjs checks which step gets which).
+  const steps = workflow.slice(workflow.indexOf('      - name: Check out the release kit'))
+  assert.equal(steps.replace(/^ {10}(TURSO_(?:DB_URL|CHECK_TOKEN|MIGRATE_TOKEN)): \$\{\{ secrets\.\1 \}\}\n/gm, ''), originalSteps)
 })
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'business-os-record paths-'))
 const files = []

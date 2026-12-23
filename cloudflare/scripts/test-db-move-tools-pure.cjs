@@ -1,0 +1,247 @@
+// The release kit and the ops tasks follow the database switch (ops/scripts/deploy-kit/libsql.cjs): with DB_BACKEND = "libsql" in
+// the config, nothing may run a wrangler command against the old D1 database `business-os`. Turso is the fake Hrana server.
+//
+// Checks, and the wrong implementation each rejects:
+//  1. Which database: no setting is D1; only "libsql" in [vars] is Turso; a typo, or the two plan configs disagreeing, stops.
+//  2. An ops task's wrangler command is answered by Turso in wrangler's own shape; time travel and other commands are refused;
+//     with no setting wrangler (a stand-in here) is started as before.
+//  3. A read never runs with a key that can write; a write batch is all or nothing.
+//  4. A database update whose third statement fails leaves no ledger row and no partial schema, and no later file runs.
+//  5. The release kit's production commands reach Turso or are refused, never `wrangler d1 ... business-os`; restores are refused.
+// Run: node scripts/test-db-move-tools-pure.cjs
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { pathToFileURL } = require('node:url')
+const { createFakeHranaServer } = require('./harness/fake_hrana_server.cjs')
+
+const REPO = path.resolve(__dirname, '..', '..')
+const libsql = require(path.join(REPO, 'ops/scripts/deploy-kit/libsql.cjs'))
+const lib = require(path.join(REPO, 'ops/scripts/deploy-kit/lib.cjs'))
+const ex = require(path.join(REPO, 'ops/scripts/deploy-kit/exec.cjs'))
+
+const jwt = (access) => ['h', Buffer.from(JSON.stringify({ a: access })).toString('base64url'), 's'].join('.')
+const CHECK = jwt('ro')
+const WRITE = jwt('rw')
+const URL_ = 'libsql://fake-database-fake-org.turso.io'
+const ENV = { TURSO_DB_URL: URL_, TURSO_CHECK_TOKEN: CHECK, TURSO_MIGRATE_TOKEN: WRITE }
+
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'db-move-tools-'))
+function configDir(name, paid, free = paid) {
+  const dir = path.join(temp, name, 'cloudflare')
+  fs.mkdirSync(path.join(dir, 'migrations'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'wrangler.toml'), paid)
+  fs.writeFileSync(path.join(dir, 'wrangler.free.toml'), free)
+  return dir
+}
+const TURSO_TOML = 'name = "business-os"\n[vars]\nPLAN_TIER = "paid"\nDB_BACKEND = "libsql"\n'
+const D1_TOML = 'name = "business-os"\n[vars]\nPLAN_TIER = "paid"\n# DB_BACKEND = "libsql"\n'
+
+/** Two fake servers would not share data, so one server accepts either key: the client's own refusal is what is under test. */
+function turso() {
+  const server = createFakeHranaServer({ token: WRITE })
+  const used = []
+  const fetchImpl = (url, init) => {
+    used.push(init.headers.authorization.slice('Bearer '.length))
+    return server.fetch(url, { ...init, headers: { ...init.headers, authorization: `Bearer ${WRITE}` } })
+  }
+  server.db.exec("CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE); INSERT INTO d1_migrations(name) VALUES ('0001_base.sql'); CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)")
+  const all = (sql) => server.db.prepare(sql).all().map((row) => ({ ...row }))
+  return { server, used, fetchImpl, all }
+}
+
+function which() {
+  assert.equal(libsql.backendOfToml(D1_TOML), 'd1')
+  assert.equal(libsql.backendOfToml(TURSO_TOML), 'libsql')
+  assert.equal(libsql.backendOfToml('[vars]\nDB_BACKEND = ""'), 'd1')
+  for (const bad of ['[vars]\nDB_BACKEND = "Libsql"', '[vars]\nDB_BACKEND = libsql', '[other]\nDB_BACKEND = "libsql"', 'DB_BACKEND = "libsql"']) assert.throws(() => libsql.backendOfToml(bad), /DB_BACKEND/, bad)
+  assert.throws(() => libsql.readBackend(configDir('split', TURSO_TOML, D1_TOML)), /different databases/)
+  for (const name of ['wrangler.toml', 'wrangler.free.toml']) assert.equal(libsql.backendOfToml(fs.readFileSync(path.join(REPO, 'cloudflare', name), 'utf8')), 'd1', `${name} is on D1 today`)
+}
+
+const exportArgs = (sql) => ['d1', 'execute', 'business-os', '--remote', '--json', '--command', sql]
+
+async function opsRunner() {
+  const common = await import(pathToFileURL(path.join(REPO, 'ops/scripts/ops-common.mjs')).href)
+  const exporter = await import(pathToFileURL(path.join(REPO, 'ops/scripts/ops-d1-export.mjs')).href)
+  const dir = configDir('turso', TURSO_TOML)
+  const db = turso()
+  db.server.db.exec("INSERT INTO t(v) VALUES ('a'), ('b')")
+  // The real wrangler is never started here: a stand-in prints what it was given, so a command that falls through reaches nothing.
+  const wranglerJs = path.join(temp, 'fake-wrangler.cjs')
+  fs.writeFileSync(wranglerJs, 'process.stdout.write(JSON.stringify(process.argv.slice(2)))')
+  const options = { backendDir: dir, databaseEnv: ENV, fetchImpl: db.fetchImpl, wranglerJs }
+
+  const onD1 = await common.runWrangler(exportArgs('SELECT 1'), { ...options, backendDir: configDir('d1', D1_TOML) })
+  assert.deepEqual(JSON.parse(onD1.stdout), exportArgs('SELECT 1'), 'with no setting wrangler is started as before')
+  assert.equal(db.used.length, 0)
+
+  const read = await common.runWrangler(exportArgs('SELECT id, v FROM t ORDER BY id'), options)
+  assert.equal(read.code, 0, read.stderr)
+  const verdict = exporter.interpretD1Output(read.stdout, { minRows: 2, maxRows: 2, expectZero: null })
+  assert.equal(verdict.ok, true, verdict.problems.join())
+  assert.deepEqual(verdict.rows, [{ id: 1, v: 'a' }, { id: 2, v: 'b' }])
+  assert.equal(verdict.meta.rows_read, 2)
+  assert.ok(verdict.meta.size_after > 0, 'the storage alarm still gets a size')
+  assert.deepEqual(db.used, [CHECK], 'a read uses the read-only key')
+
+  for (const args of [['d1', 'time-travel', 'info', 'business-os', '--json'], ['d1', 'export', 'business-os', '--remote'], ['d1', 'migrations', 'apply', 'business-os', '--remote']]) {
+    const refused = await common.runWrangler(args, options)
+    assert.equal(refused.code, 1, args.join(' '))
+    assert.match(refused.stderr, /old database/)
+  }
+  assert.equal(db.used.length, 1, 'a refused command reaches no database')
+
+  for (const args of [['d1', 'execute', 'business-os-import', '--remote'], ['deploy']]) assert.equal(libsql.touchesMainDatabase(args), false, 'only the main database moved')
+
+  const writable = await common.runWrangler(exportArgs('SELECT 1'), { ...options, databaseEnv: { ...ENV, TURSO_CHECK_TOKEN: WRITE } })
+  assert.equal(writable.code, 1)
+  assert.match(writable.stderr, /not a read-only key/)
+  const missing = await common.runWrangler(exportArgs('SELECT 1'), { ...options, databaseEnv: { TURSO_DB_URL: URL_ } })
+  assert.match(missing.stderr, /TURSO_CHECK_TOKEN is not set/)
+  const elsewhere = await common.runWrangler(exportArgs('SELECT 1'), { ...options, databaseEnv: { ...ENV, TURSO_DB_URL: 'https://turso.io.evil.example' } })
+  assert.match(elsewhere.stderr, /not a Turso address/)
+  assert.equal(db.used.length, 1)
+
+  // A guarded write batch: all or nothing, as `wrangler d1 execute --command` is.
+  const batch = "INSERT INTO t(v) VALUES ('c;d');\nUPDATE t SET v = 'z' WHERE id = 1;\nSELECT CASE WHEN changes() = 2 THEN 1 ELSE json_extract('[1]', '$[conflict]') END;"
+  const failed = await common.runWrangler(exportArgs(batch), options)
+  assert.equal(failed.code, 1)
+  assert.deepEqual(db.all('SELECT v FROM t ORDER BY id').map((r) => r.v), ['a', 'b'], 'nothing of a failed batch is kept')
+  const saved = await common.runWrangler(exportArgs(batch.replace('changes() = 2', 'changes() = 1')), options)
+  assert.equal(saved.code, 0, saved.stderr)
+  assert.equal(JSON.parse(saved.stdout).length, 3, 'one result set per statement')
+  assert.deepEqual(db.all('SELECT v FROM t ORDER BY id').map((r) => r.v), ['z', 'b', 'c;d'])
+  assert.equal(db.used.at(-1), WRITE)
+  db.server.close()
+}
+
+async function updates() {
+  const dir = path.join(temp, 'updates')
+  fs.mkdirSync(dir)
+  fs.writeFileSync(path.join(dir, '0001_base.sql'), 'CREATE TABLE never (id);')
+  fs.writeFileSync(path.join(dir, '0002_ok.sql'), 'CREATE TABLE two (id);\nCREATE TRIGGER two_t AFTER INSERT ON two BEGIN SELECT 1; SELECT 2; END;\n-- the last line is a comment')
+  fs.writeFileSync(path.join(dir, '0003_bad.sql'), 'CREATE TABLE three (id);\nALTER TABLE two ADD COLUMN v TEXT;\nINSERT INTO nowhere VALUES (1);\n')
+  fs.writeFileSync(path.join(dir, '0004_later.sql'), 'CREATE TABLE four (id);')
+  const db = turso()
+  const options = { dir, env: ENV, fetchImpl: db.fetchImpl }
+  assert.deepEqual(await libsql.pendingMigrations(options), ['0002_ok.sql', '0003_bad.sql', '0004_later.sql'])
+  const error = await libsql.applyMigrations(options).then(() => null, (e) => e)
+  assert.match(error.message, /0003_bad\.sql failed/)
+  assert.deepEqual(error.applied, ['0002_ok.sql'])
+  assert.deepEqual(db.all('SELECT name FROM d1_migrations ORDER BY name').map((r) => r.name), ['0001_base.sql', '0002_ok.sql'], 'no ledger row for the failed file')
+  const names = db.all("SELECT name FROM sqlite_master WHERE type IN ('table', 'trigger')").map((r) => r.name)
+  assert.ok(names.includes('two') && names.includes('two_t'))
+  assert.ok(!names.includes('three') && !names.includes('four') && !names.includes('never'), 'no partial schema')
+  assert.ok(!db.all('PRAGMA table_info(two)').some((c) => c.name === 'v'))
+
+  db.server.db.exec('DELETE FROM d1_migrations')
+  await assert.rejects(libsql.applyMigrations(options), /ledger on Turso is empty/)
+  db.server.close()
+}
+
+async function releaseKit() {
+  const dir = configDir('release', TURSO_TOML)
+  const releaseDir = path.dirname(dir)
+  fs.writeFileSync(path.join(dir, 'migrations', '0002_next.sql'), 'CREATE TABLE next (id);')
+  const db = turso()
+  const ctx = { releaseDir, repoRoot: REPO, authWrapper: '', ci: true, dryRun: false, databaseEnv: ENV, databaseFetch: db.fetchImpl }
+  const approval = { ok: true, gate: 'double' }
+  const run = (spec) => ex.runSpec(spec, ctx, approval, { capture: true })
+  assert.equal(ex.releaseBackend(ctx), 'libsql')
+
+  const list = await run(lib.commandCatalog.migrationsList('business-os'))
+  assert.deepEqual(lib.parseMigrationNames(list.out), ['0002_next.sql'])
+  const names = await run(lib.commandCatalog.migrationNames())
+  assert.deepEqual(lib.findKey(lib.parseWranglerJson(names.out), 'results'), [{ name: '0001_base.sql' }])
+  const counts = await run(lib.commandCatalog.counts('rowid'))
+  assert.equal(counts.code, 1, 'the fake database lacks the key tables, and the failure is reported, not invented')
+  assert.equal((await run(lib.commandCatalog.guardStageApply('unused.toml'))).code, 1, 'a ledger without the guard updates stops')
+  assert.equal((await run(lib.commandCatalog.migrationsApply('business-os'))).code, 0)
+  assert.deepEqual(lib.parseMigrationNames((await run(lib.commandCatalog.migrationsList('business-os'))).out), [])
+  for (const spec of [lib.commandCatalog.restoreDatabase('business-os', 'bookmark'), lib.commandCatalog.timeTravelInfo('business-os')]) {
+    const refused = await run(spec)
+    assert.equal(refused.code, 1, spec.id)
+    assert.match(refused.out, /old D1 database/)
+  }
+  db.server.close()
+
+  // Every production command of the catalogue, printed by a dry run: none hands the main database to wrangler.
+  const lines = []
+  const write = process.stdout.write.bind(process.stdout)
+  process.stdout.write = (text) => { lines.push(String(text)); return true }
+  try {
+    for (const spec of lib.sampleCatalog()) await ex.runSpec(spec, { ...ctx, dryRun: true }, approval)
+  } finally {
+    process.stdout.write = write
+  }
+  const oldDatabase = (line) => /wrangler(?:\.js)? d1 .*business-os(?![-\w])/.test(line) || /migrate:remote/.test(line)
+  assert.deepEqual(lines.filter(oldDatabase), [])
+  assert.ok(lines.some((line) => /on Turso: restore:business-os\b/.test(line)) && lines.some((line) => /d1 .*business-os-import/.test(line)), 'the import database stays on D1')
+
+  const before = []
+  process.stdout.write = (text) => { before.push(String(text)); return true }
+  try {
+    for (const spec of lib.sampleCatalog()) await ex.runSpec(spec, { ...ctx, databaseBackend: 'd1', dryRun: true }, approval)
+  } finally {
+    process.stdout.write = write
+  }
+  assert.ok(before.filter(oldDatabase).length > 5, 'control: on D1 the same commands go to wrangler')
+}
+
+/** The snapshot and rollback steps of release.cjs on a Turso release: no D1 time travel, no D1 restore. */
+async function releaseSteps() {
+  const { COMMANDS } = require(path.join(REPO, 'ops/scripts/deploy-kit/release.cjs'))
+  const run = async (name, extra = {}) => {
+    const lines = []
+    const write = process.stdout.write.bind(process.stdout)
+    process.stdout.write = (text) => { lines.push(String(text)); return true }
+    let ok
+    try {
+      ok = await COMMANDS[name]({ args: {}, dryRun: true, ci: false, sha: '0'.repeat(40), subject: 's', releaseDir: path.join(temp, 'none'), repoRoot: REPO, worktrees: [], records: temp, recordDir: '', state: {}, databaseBackend: 'libsql', ...extra })
+    } finally {
+      process.stdout.write = write
+    }
+    return { ok, text: lines.join('') }
+  }
+  const snapshot = await run('snapshot')
+  assert.equal(snapshot.ok, true)
+  assert.match(snapshot.text, /restore point business-os \(Turso\): \d{4}-/)
+  assert.doesNotMatch(snapshot.text, /time-travel (?:info|restore) business-os(?!-)/)
+  assert.match(snapshot.text, /time-travel restore business-os-import/)
+  const restore = await run('rollback', { args: { target: 'database', db: 'business-os', bookmark: 'b'.repeat(20) } })
+  assert.equal(restore.ok, false)
+  assert.match(restore.text, /STOP: business-os is on Turso/)
+  const d1 = await run('snapshot', { databaseBackend: 'd1' })
+  assert.match(d1.text, /time-travel restore business-os /, 'control: on D1 the restore command is printed')
+}
+
+function workflows() {
+  const read = (name) => fs.readFileSync(path.join(REPO, '.github', 'workflows', name), 'utf8')
+  const steps = (name) => read(name).split(/\n      - /)
+  const scripts = /node (?:kit\/)?ops\/scripts\/(?:ops-d1-export|ops-consistency|ops-d1-physical-export|ops-read-switch|ops-settings-upsert)\.mjs|release\.cjs (?:snapshot|live)\b|release\.cjs @kitArgs/
+  const database = [...steps('ops.yml'), ...steps('consistency-watch.yml'), ...steps('deploy.yml')].filter((step) => scripts.test(step))
+  assert.equal(database.length, 9)
+  for (const step of database) assert.ok(/TURSO_DB_URL: \$\{\{ secrets\.TURSO_DB_URL \}\}/.test(step) && /TURSO_CHECK_TOKEN/.test(step), step.split('\n')[0])
+  const checks = database.filter((step) => /ops-d1-export|ops-consistency|ops-d1-physical-export|release\.cjs (?:snapshot|live)\b/.test(step))
+  for (const step of checks) assert.ok(!/TURSO_MIGRATE_TOKEN/.test(step), `a check task is given no key that can write: ${step.split('\n')[0]}`)
+}
+
+async function main() {
+  which()
+  console.log('PASS D1 without the setting; Turso only for "libsql"; anything unclear stops')
+  await opsRunner()
+  console.log('PASS ops tasks reach Turso in wrangler\'s shape, refuse other D1 commands, read with a read-only key only')
+  await updates()
+  console.log('PASS a failed database update leaves no ledger row and no partial schema')
+  await releaseKit()
+  console.log('PASS no release command hands the old database to wrangler once on Turso')
+  await releaseSteps()
+  console.log('PASS the snapshot records a Turso restore point and a D1 restore is refused')
+  workflows()
+  console.log('PASS each database step gets the Turso keys, check steps only the read-only one')
+  console.log('\nall checks passed')
+}
+
+main().then(() => fs.rmSync(temp, { recursive: true, force: true }), (error) => { console.error(error); process.exitCode = 1 })

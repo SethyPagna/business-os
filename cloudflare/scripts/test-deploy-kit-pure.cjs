@@ -289,9 +289,9 @@ for (const [file, word] of [['deploy.yml', 'DEPLOY'], ['deploy-rollback.yml', 'R
     assert.ok(!/\s-[ci]?(ne|eq|like|notlike|match|notmatch)\b/i.test(confirmLines), `no culture-aware comparison operator on the confirm word: ${confirmLines}`)
     for (const [i, line] of y.split('\n').entries()) {
       if (/secrets\./.test(line)) {
-        assert.ok(/^\s+[A-Z_]+: \$\{\{ secrets\.(CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID) \}\}$/.test(line), `line ${i + 1}: secrets only via env: (${line.trim()})`)
+        assert.ok(/^\s+[A-Z_]+: \$\{\{ secrets\.(CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID|TURSO_DB_URL|TURSO_CHECK_TOKEN|TURSO_MIGRATE_TOKEN) \}\}$/.test(line), `line ${i + 1}: secrets only via env: (${line.trim()})`)
       }
-      assert.ok(!/(echo|Write-(Output|Host)|\bprint)\b.*(CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID|secrets\.)/i.test(line), `line ${i + 1} echoes a secret`)
+      assert.ok(!/(echo|Write-(Output|Host)|\bprint)\b.*(CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID|TURSO_\w+|secrets\.)/i.test(line), `line ${i + 1} echoes a secret`)
     }
     // Inputs reach shell commands only through env: (no ${{ inputs.x }} inside run: bodies).
     for (const block of y.split(/\n\s+- name: /).slice(1)) {

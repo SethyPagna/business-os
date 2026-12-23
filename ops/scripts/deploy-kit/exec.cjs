@@ -13,6 +13,7 @@ const path = require('path')
 const readline = require('readline')
 const { spawn, execFileSync } = require('child_process')
 const lib = require('./lib.cjs')
+const libsql = require('./libsql.cjs')
 
 // ------------------------------------------------------------------- log
 
@@ -195,8 +196,58 @@ function specInvocation(spec, ctx) {
   return { cmd: inner[0], args: inner[1], cwd: cfDir }
 }
 
+// The database the release's own config names. With no config file at all there is no Turso setting; an unclear one throws.
+function releaseBackend(ctx) {
+  if (ctx.databaseBackend) return ctx.databaseBackend
+  try {
+    return libsql.readBackend(path.join(ctx.releaseDir, 'cloudflare'))
+  } catch (error) {
+    if (error.code === 'ENOENT') return 'd1'
+    throw error
+  }
+}
+
+const touchesMain = (spec) => (spec.kind === 'wrangler' ? libsql.touchesMainDatabase(spec.args) : spec.id === `migrations-apply:${libsql.MAIN_DATABASE}`)
+
+// The same catalogue command on Turso: never wrangler, which would reach the old D1 database. Restores are refused.
+async function runOnTurso(spec, ctx) {
+  const options = { env: ctx.databaseEnv || process.env, fetchImpl: ctx.databaseFetch }
+  const dir = path.join(ctx.releaseDir, 'cloudflare', 'migrations')
+  try {
+    if (spec.kind === 'wrangler' && spec.args[1] === 'execute') {
+      const r = await libsql.executeAsWrangler(spec.args, options)
+      return { code: r.code, out: r.code === 0 ? r.stdout : r.stderr }
+    }
+    if (spec.id === `migrations-list:${libsql.MAIN_DATABASE}`) {
+      const names = await libsql.pendingMigrations({ dir, ...options })
+      return { code: 0, out: names.length ? `Migrations to be applied:\n${names.map((name) => `│ ${name} │`).join('\n')}\n` : 'No migrations to apply!\n' }
+    }
+    if (spec.id === `migrations-apply:${libsql.MAIN_DATABASE}`) {
+      const applied = await libsql.applyMigrations({ dir, ...options })
+      return { code: 0, out: applied.map((name) => `applied ${name}`).join('\n') }
+    }
+    // The copied database already holds the two guard files; nothing is staged on it.
+    if (spec.id === 'stock-guard-stage') {
+      const applied = new Set(await libsql.appliedMigrations(options))
+      if (lib.GUARD_MIGRATIONS.every((file) => applied.has(file.name))) return { code: 0, out: 'guard updates already applied' }
+      return { code: 1, out: 'The Turso database lacks a guard update; stop.' }
+    }
+    return { code: 1, out: 'Refused: the database is on Turso, so this command would act on the old D1 database.' }
+  } catch (error) {
+    return { code: 1, out: error instanceof libsql.TursoError ? error.message : 'The database call failed.' }
+  }
+}
+
 async function runSpec(spec, ctx, approval, opts = {}) {
   lib.assertApproved(spec, approval)
+  if (touchesMain(spec) && releaseBackend(ctx) === 'libsql') {
+    if (ctx.dryRun) {
+      log.say(`[dry-run] on Turso: ${spec.id}`)
+      return { code: 0, out: '', dry: true }
+    }
+    log.say(`$ on Turso: ${spec.id}`)
+    return runOnTurso(spec, ctx)
+  }
   const inv = specInvocation(spec, ctx)
   const shown = `(in ${inv.cwd}) ${displayCommand(inv.cmd, inv.args)}`
   if (ctx.dryRun) {
@@ -263,5 +314,5 @@ async function httpGet(url, ctx, { timeoutMs = 20000 } = {}) {
 
 module.exports = {
   log, ask, askDefault, confirm, runSpec, runLocal, npmLocal, npmInvocation, gitRead, httpGet,
-  specInvocation, displayCommand, spawnTee,
+  specInvocation, displayCommand, spawnTee, releaseBackend,
 }

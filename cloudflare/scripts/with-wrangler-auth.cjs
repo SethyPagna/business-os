@@ -59,6 +59,14 @@ if (commandArgs.length === 0) {
   process.exit(1)
 }
 
+// Once the config says the database is on Turso, a remote D1 command for it (migrate:remote, d1:shell:remote) would act on
+// the old database the shop moved from.
+if (commandArgs.includes('--remote') && commandArgs.includes('d1') && commandArgs.includes('business-os')
+  && require('../../ops/scripts/deploy-kit/libsql.cjs').readBackend(path.join(__dirname, '..')) === 'libsql') {
+  console.error('[with-wrangler-auth] Refused: business-os is on Turso, so this command would act on the old D1 database.')
+  process.exit(1)
+}
+
 const env = { ...process.env, ...loaded }
 let [cmd, ...args] = commandArgs
 

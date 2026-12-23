@@ -42,9 +42,9 @@ async function loadVariant(replacements = []) {
   const dir = path.join(SCRATCH, `v${variantCount += 1}`)
   const scripts = path.join(dir, 'ops', 'scripts')
   const worker = path.join(dir, 'ops', 'r2-copy-worker', 'src')
-  fs.mkdirSync(scripts, { recursive: true })
+  fs.mkdirSync(path.join(scripts, 'deploy-kit'), { recursive: true })
   fs.mkdirSync(worker, { recursive: true })
-  for (const f of ['ops-common.mjs', 'ops-crypto.mjs', 'ops-r2-lib.mjs']) fs.copyFileSync(path.join(ROOT, 'ops', 'scripts', f), path.join(scripts, f))
+  for (const f of ['ops-common.mjs', 'ops-crypto.mjs', 'ops-r2-lib.mjs', 'deploy-kit/libsql.cjs']) fs.copyFileSync(path.join(ROOT, 'ops', 'scripts', f), path.join(scripts, f))
   fs.copyFileSync(path.join(ROOT, 'ops', 'r2-copy-worker', 'src', 'core.mjs'), path.join(worker, 'core.mjs'))
   let text = read('ops', 'scripts', 'ops-r2-retire.mjs')
   for (const [from, to] of replacements) {

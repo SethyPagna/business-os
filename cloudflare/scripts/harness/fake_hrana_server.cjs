@@ -161,6 +161,11 @@ function createFakeHranaServer({ token = 'fake-hrana-token', ignoreConditions = 
       try {
         if (request.type === 'execute') return { type: 'ok', response: { type: 'execute', result: execute(request.stmt) } }
         if (request.type === 'batch') return { type: 'ok', response: { type: 'batch', result: batch(request.batch.steps) } }
+        // Runs the statements in order and stops at the first that fails, as sqlite3_exec does.
+        if (request.type === 'sequence') {
+          db.exec(request.sql)
+          return { type: 'ok', response: { type: 'sequence' } }
+        }
         if (request.type === 'close') {
           closed = true
           return { type: 'ok', response: { type: 'close' } }
