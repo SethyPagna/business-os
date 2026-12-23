@@ -419,5 +419,15 @@ await runTest('bulk job status strings translate by exact code without classifyi
   assert.ok(route.includes("code === 'bulk_delete_queue_unavailable'"), 'admission failure preserves the stable code')
 })
 
+await runTest('a refusal that quotes a reason or a figure uses the exact words the screen draws', () => {
+  const screen = (file: string) => read(FRONTEND, 'src', 'components', 'sales', file)
+  assert.ok(screen('CancelSaleFields.tsx').includes("['other', 'cancel_reason_other', 'Other']"), 'the cancel reason is drawn from cancel_reason_other')
+  assert.ok(screen('SaleDetailModal.tsx').includes("translateOr('delivery_actual_cost',"), 'the cost figure is labelled from delivery_actual_cost')
+  assert.ok(KM.sale_reason_note_required.includes(`«${KM.cancel_reason_other}»`), 'Khmer quotes the reason as listed')
+  assert.ok(EN.sale_reason_note_required.includes(`"${EN.cancel_reason_other}"`), 'English quotes the reason as listed')
+  assert.ok(KM.delivery_cost_unchanged.includes(KM.delivery_actual_cost), 'Khmer names the figure as labelled')
+  assert.ok(EN.delivery_cost_unchanged.toLowerCase().includes(EN.delivery_actual_cost.toLowerCase()), 'English names the figure as labelled')
+})
+
 if (failed) { console.error(`${failed} test(s) failed`); process.exit(1) }
 console.log('branch refusal language tests passed')
