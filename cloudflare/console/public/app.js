@@ -14,8 +14,9 @@ const TEXT = {
     password_edge_whitespace: 'The password cannot start or end with a space.', password_too_long: 'The password is too long.',
     password_known_leaked: 'This password is too easy to guess. Choose another.', failed: 'It did not work. Try again.',
     home: 'Home', plans_link: 'Edit plans', plans_title: 'Plans', draft_note: 'Draft. Shops do not see it yet.',
-    from_plan: 'Feature, from plan', limits_title: 'Limits. Empty = no limit.', coming: 'Coming', partly: 'Partly',
-    only_tells: 'Only tells', saved: 'Saved.', draft_changed: 'Changed in another window. Loaded again.',
+    from_plan: 'Starts from plan', limits_title: 'Limits. Empty = no limit.', coming: 'Coming', partly: 'Partly',
+    only_tells: 'Warns only', fill_up: 'Fill from Basic upward.', in_every: 'In every plan',
+    setup_closed: 'Setup is closed. Make a new setup code in Cloudflare.', saved: 'Saved.', draft_changed: 'Changed in another window. Loaded again.',
     change_refused: 'This change is not allowed.', limit_min: 'Must be 1 or more.', limit_order: 'A higher plan cannot have less.',
     limit_whole: 'Use a whole number, 0 or more.', needs: 'Another feature must be in the same plan:', base: 'This is in every plan.',
     needs_choice: 'Needs a new choice', signed_out: 'Signed out. Sign in, then save again.', save: 'Save',
@@ -34,8 +35,9 @@ const TEXT = {
     password_edge_whitespace: 'ពាក្យសម្ងាត់មិនអាចចាប់ផ្ដើម ឬបញ្ចប់ដោយដកឃ្លាទេ។', password_too_long: 'ពាក្យសម្ងាត់វែងពេក។',
     password_known_leaked: 'ពាក្យសម្ងាត់នេះងាយទាយពេក។ សូមជ្រើសពាក្យផ្សេង។', failed: 'មិនបានជោគជ័យ។ សូមសាកម្ដងទៀត។',
     home: 'ទំព័រដើម', plans_link: 'កែកញ្ចប់', plans_title: 'កញ្ចប់', draft_note: 'សេចក្ដីព្រាង។ ហាងមិនទាន់ឃើញទេ។',
-    from_plan: 'មុខងារ ចាប់ពីកញ្ចប់', limits_title: 'ចំនួនកំណត់។ ទទេ = គ្មានកំណត់។', coming: 'ឆាប់ៗ', partly: 'មួយផ្នែក',
-    only_tells: 'គ្រាន់តែប្រាប់', saved: 'បានរក្សាទុក។', draft_changed: 'បានកែក្នុងផ្ទាំងផ្សេង។ បានផ្ទុកម្ដងទៀត។',
+    from_plan: 'ចាប់ពីកញ្ចប់', limits_title: 'ចំនួនកំណត់។ ទទេ = គ្មានកំណត់។', coming: 'ឆាប់ៗ', partly: 'មួយផ្នែក',
+    only_tells: 'គ្រាន់តែព្រមាន', fill_up: 'បំពេញចាប់ពី Basic ឡើងទៅ។', in_every: 'មាននៅគ្រប់កញ្ចប់',
+    setup_closed: 'ការរៀបចំបានបិទ។ សូមបង្កើតកូដរៀបចំថ្មីក្នុង Cloudflare។', saved: 'បានរក្សាទុក។', draft_changed: 'បានកែក្នុងផ្ទាំងផ្សេង។ បានផ្ទុកម្ដងទៀត។',
     change_refused: 'មិនអនុញ្ញាតឱ្យកែបែបនេះទេ។', limit_min: 'ត្រូវតែ ១ ឬច្រើនជាង។', limit_order: 'កញ្ចប់ខ្ពស់ជាង មិនអាចមានតិចជាងទេ។',
     limit_whole: 'ប្រើលេខគត់ ចាប់ពី ០ ឡើង។', needs: 'មុខងារមួយទៀតត្រូវនៅក្នុងកញ្ចប់ដូចគ្នា៖', base: 'មាននៅគ្រប់កញ្ចប់។',
     needs_choice: 'ត្រូវជ្រើសរើសម្ដងទៀត', signed_out: 'បានចាកចេញ។ សូមចូលគណនី រួចរក្សាទុកម្ដងទៀត។', save: 'រក្សាទុក',
@@ -112,6 +114,9 @@ function onSubmit(form, run) {
 }
 
 const pages = {
+  // Only words, and the language button.
+  closed() {},
+
   signin() {
     const form = byId('signin')
     let recovery = false
@@ -285,6 +290,8 @@ const pages = {
       const row = make('div', 'row')
       row.append(nameButton(word(feature.label)))
       tag(row, feature.status === 'planned' ? 'coming' : feature.status === 'partly' ? 'partly' : '')
+      // Why this one cannot be moved.
+      tag(row, feature.kind === 'base' ? 'in_every' : '')
       const select = make('select')
       select.setAttribute('aria-label', word(feature.label))
       for (const plan of data.plans) {
@@ -380,7 +387,7 @@ const pages = {
         const features = data.features.filter((f) => f.group === group.key)
         if (features.length) editor.append(make('h3', '', word(group.label)), ...features.map(featureRow))
       }
-      editor.append(make('h2', '', TEXT[language].limits_title), ...data.limits.map(limitRow))
+      editor.append(make('h2', '', TEXT[language].limits_title), make('p', 'note', TEXT[language].fill_up), ...data.limits.map(limitRow))
     }
     const load = async () => {
       const result = await call('/api/plans')

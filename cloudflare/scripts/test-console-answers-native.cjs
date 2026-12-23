@@ -78,7 +78,7 @@ check('errors answer a short code and a request id only', errorsSayNothing)
 mutant('the exception message is returned', { file: INDEX, find: "return refuse(context, 500, 'server_error')", replace: "return refuse(context, 500, 'server_error', { error: String(error) })" }, errorsSayNothing)
 
 async function pagesAreOwnCode({ source: from = read }) {
-  for (const name of ['signin.html', 'setup.html', 'home.html', 'plans.html']) {
+  for (const name of ['signin.html', 'setup.html', 'home.html', 'plans.html', 'closed.html']) {
     const html = from('public', name)
     assert.ok(!/<script(?![^>]*\bsrc="\/app\.js")/.test(html), `${name}: inline or other script`)
     assert.ok(!/\son[a-z]+=|\sstyle=|<style|javascript:/i.test(html), `${name}: inline handler or style`)
@@ -97,7 +97,7 @@ async function bothLanguages({ source: from = read }) {
   const table = new Function(`${source.slice(source.indexOf('const TEXT'), source.indexOf('let language'))}; return TEXT`)()
   assert.deepEqual(Object.keys(table.km).sort(), Object.keys(table.en).sort())
   for (const [key, value] of Object.entries(table.km)) assert.ok(/[ក-៿]/.test(value), `no Khmer in ${key}`)
-  const used = [...(read('public', 'signin.html') + read('public', 'setup.html') + read('public', 'home.html') + read('public', 'plans.html')).matchAll(/data-t="([a-z_]+)"/g)].map((m) => m[1])
+  const used = [...(read('public', 'signin.html') + read('public', 'setup.html') + read('public', 'home.html') + read('public', 'plans.html') + read('public', 'closed.html')).matchAll(/data-t="([a-z_]+)"/g)].map((m) => m[1])
   for (const key of used) assert.ok(table.en[key], `missing text ${key}`)
   const codes = ['signin_failed', 'too_many_attempts', 'setup_code_wrong', 'code_wrong', 'setup_expired', 'username_invalid',
     'password_too_short', 'password_edge_whitespace', 'password_too_long', 'password_known_leaked',

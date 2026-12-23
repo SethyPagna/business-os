@@ -55,7 +55,7 @@ export async function openSetupHash(env: ConsoleEnv): Promise<string | null> {
 // Passes only the holder of the code; answers for everyone else.
 async function setupGate(c: ConsoleContext, body: Record<string, unknown>): Promise<{ hash: string } | { response: Response }> {
   const hash = await openSetupHash(c.env)
-  if (!hash) return { response: refuse(c, 404, 'not_found') }
+  if (!hash) return { response: refuse(c, 404, 'setup_closed') }
   const wait = await setupLock(c.env, clientIp(c))
   if (wait) return { response: refuse(c, 429, 'too_many_attempts', { retryAfterSeconds: wait }) }
   if (!constantTimeEqual(await sha256Hex(`setup:${text(body.setupCode, 200).trim()}`), hash)) {
@@ -120,7 +120,7 @@ export async function setupConfirm(c: ConsoleContext, body: Record<string, unkno
       auditStatement('setup', network(c)),
     ])
   } catch (error) {
-    if (/UNIQUE constraint/i.test(String((error as Error)?.message))) return refuse(c, 404, 'not_found')
+    if (/UNIQUE constraint/i.test(String((error as Error)?.message))) return refuse(c, 404, 'setup_closed')
     throw error
   }
   const owner = await getDb(c.env).prepare('SELECT browser_generation FROM owner_account WHERE id = 1').get<{ browser_generation: number }>()
