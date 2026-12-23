@@ -8,7 +8,7 @@
 //     the comparison is against that commit's sources instead (run once per change of the seam; the parent of the seam is
 //     df8a2bc1b).
 //  3. Controls: a mutant that defaults to Turso fails 1 and 2; a mutant that adds one statement fails 2.
-//  4. DB_BACKEND appears in no config, template or workflow other than the first client's two wrangler files (today: in none).
+//  4. DB_BACKEND appears in no config, template or workflow. The release that moves a client names its file here.
 // Run: node scripts/test-db-backend-default-pure.cjs
 const assert = require('node:assert/strict')
 const { execFileSync } = require('node:child_process')
@@ -128,7 +128,7 @@ async function main() {
   console.log('PASS a mutant that adds one statement is refused')
 
   configSweep()
-  console.log('PASS DB_BACKEND is in no config, template or workflow today; only the two wrangler files may hold it')
+  console.log('PASS DB_BACKEND is in no config, template or workflow')
   console.log('\nall checks passed')
 }
 
