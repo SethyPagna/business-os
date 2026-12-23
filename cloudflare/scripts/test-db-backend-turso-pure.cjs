@@ -285,6 +285,52 @@ async function noDatabaseText() {
   }
 }
 
+// Server wordings the filter has never been told about; the last one is invented here so no list of wordings can cover it.
+const UNKNOWN_WORDINGS = [
+  'SQL input error: table sales has no column named planted_x (at offset 25)',
+  'SQL string could not be parsed: near planted_x',
+  'Transaction timed-out planted_x',
+  'foreign key mismatch - "sale_items" referencing "planted_x"',
+  'misuse of aggregate: planted_x()',
+  'view planted_x is circularly defined',
+  'too many terms in compound SELECT planted_x',
+  'planted_x may not be modified',
+  'cannot start a transaction within a transaction planted_x',
+  'the pager of planted_x gave up',
+]
+
+/** P2-1: a server text of any wording is withheld; a refusal the application wrote travels as it does on D1. */
+async function noUnknownDatabaseText() {
+  const real = console.error
+  console.error = () => {}
+  const refusals = async (world) => [
+    await world.send('POST', '/api/customers', {}),
+    await world.send('POST', '/api/sales', { items: [] }),
+    await world.send('POST', '/api/auth/login', { username: 'nobody', password: 'x' }),
+  ].map((answer) => `${answer.status} ${answer.text}`)
+  try {
+    const d1 = await bootBackendWorld({ backend: 'd1', seed: false })
+    let onD1
+    try { onD1 = await refusals(d1) } finally { d1.close() }
+    const world = await bootBackendWorld({ backend: 'turso', seed: false })
+    try {
+      const shown = []
+      for (const message of UNKNOWN_WORDINGS) {
+        const stop = plantDatabaseError(world, /products/, message)
+        const answer = await world.send('GET', '/api/runtime/catalog-integrity')
+        assert.ok(stop() > 0, `the planted error reached the request: ${message}`)
+        if (answer.text.includes('planted_x')) shown.push(message)
+      }
+      assert.deepEqual(shown, [], 'server texts that reached the signed-in user')
+      assert.deepEqual(await refusals(world), onD1, "the application's own refusals are unchanged")
+    } finally {
+      world.close()
+    }
+  } finally {
+    console.error = real
+  }
+}
+
 /**
  * F4: the places a person waits on a write. Each loses the answer of the first write matching `write`, before the database
  * ran it, so the route's own re-read finds nothing: the worst case, because the write may still arrive.
@@ -401,6 +447,9 @@ async function main() {
   console.log('PASS an import job hands a lost answer back to the queue')
   await lostAnswerEverywhere()
   console.log(`PASS ${LOST_ANSWER_PLACES.length} places answer "outcome unknown" when a write's answer is lost`)
+
+  await noUnknownDatabaseText()
+  console.log('PASS a server text of unknown wording is withheld; application refusals are as on D1')
 
   await noDatabaseText()
   console.log('PASS no answer to a signed-in user carries database text, live or stored')

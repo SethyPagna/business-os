@@ -36,7 +36,9 @@ export const LIBSQL_DEFAULT_TIMEOUT_MS = 10_000
 
 // This driver never retries: `retryable` (true only for `busy` and `network`: the statement certainly did not commit, or it is a read) and `code` tell the caller what it may repeat.
 // The text it writes itself stays neutral: it never contains a word the app's text checks act on (network, timeout, reset, busy, ...); the kind carries the meaning.
-// Text that comes from the server passes through (scrubbed), because the guard parsers need it. This driver never sets `legacyTextRetry`.
+// Text that comes from the server passes through (scrubbed), because the guard parsers need it. It is marked with SERVER_TEXT_MARK, which
+// is how databaseText.ts keeps it out of answers whatever its wording. This driver never sets `legacyTextRetry`.
+const SERVER_TEXT_MARK = 'libsql: '
 const QUOTA_BODY = /\bblocked\b|quota|exceeded .*(?:rows|reads|writes|storage)/i
 const TOO_LARGE = /too many SQL variables|variable number must be between|Expression tree is too large|statement too long|string or blob too big|too large/i
 const SYNTAX_SCHEMA = /no such (?:table|column|function)|syntax error|ambiguous column|incomplete input|bad JSON path/i
@@ -105,7 +107,7 @@ function connect(config: LibsqlConfig, foreignKeys: boolean): SqlDriver {
     const code = error.code ?? ''
     const guardCode = guardOf(raw, code)
     const kind = codeOf(raw, code, guardCode)
-    return new SqlError({ code: kind, retryable: kind === 'busy', raw, guardCode, stepIndex })
+    return new SqlError({ code: kind, retryable: kind === 'busy', raw: `${SERVER_TEXT_MARK}${raw}`, guardCode, stepIndex })
   }
 
   const dropped = (detail: string): Failure => ({
