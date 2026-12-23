@@ -163,12 +163,21 @@ export async function markedLive(driver: SqlDriver, jobId: string): Promise<bool
   return (await rowsOf(driver, `SELECT 1 AS live FROM system_flags WHERE key = '${MOVE_LIVE_KEY}' AND value = ?`, [jobId])).length > 0
 }
 
+/** null when the database has no such table. */
+async function rowsOrNoTable<R>(driver: SqlDriver, sql: string, args: unknown[] = []): Promise<R[] | null> {
+  try {
+    return await rowsOf<R>(driver, sql, args)
+  } catch (error) {
+    if (error instanceof SqlError && /no such table/i.test(error.raw)) return null
+    throw error
+  }
+}
+
 /** The job row, read from the database being written; null when this database holds no such job. */
 export async function readCopyJob(driver: SqlDriver, jobId: string): Promise<{ seq: number; job: CopyJob } | null> {
-  const found = await rowsOf<{ name: string }>(driver, "SELECT name FROM sqlite_master WHERE type='table' AND name=?", [COPY_JOB_TABLE])
-  if (!found.length) return null
-  const rows = await rowsOf<{ seq: number; data: string }>(driver, `SELECT seq, data FROM ${COPY_JOB_TABLE} WHERE id=?`, [jobId])
-  return rows.length ? { seq: Number(rows[0].seq), job: JSON.parse(rows[0].data) as CopyJob } : null
+  // Asked of the table itself: a look in sqlite_master reads the whole schema on D1 each time.
+  const rows = await rowsOrNoTable<{ seq: number; data: string }>(driver, `SELECT seq, data FROM ${COPY_JOB_TABLE} WHERE id=?`, [jobId])
+  return rows?.length ? { seq: Number(rows[0].seq), job: JSON.parse(rows[0].data) as CopyJob } : null
 }
 
 function searchTermsOf(value: unknown): string[] {
@@ -390,10 +399,9 @@ class Run {
   }
 
   private async readSequence(driver: SqlDriver): Promise<Array<[string, string]> | null> {
-    const has = await rowsOf<{ name: string }>(driver, "SELECT name FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'")
-    if (!has.length) return []
     try {
-      const rows = await rowsOf<{ name: string; seq: string }>(driver, 'SELECT name, CAST(seq AS TEXT) AS seq FROM sqlite_sequence ORDER BY name')
+      const rows = await rowsOrNoTable<{ name: string; seq: string }>(driver, 'SELECT name, CAST(seq AS TEXT) AS seq FROM sqlite_sequence ORDER BY name')
+      if (!rows) return []
       return rows.filter((row) => row.name !== COPY_JOB_TABLE).map((row) => [row.name, row.seq])
     } catch (error) {
       if (error instanceof SqlError && TRANSIENT.has(error.code)) throw error

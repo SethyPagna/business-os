@@ -7,6 +7,9 @@
 module.exports = {
   'src/lib/backup.ts DYNAMIC delete': 'wholesale: backup restore clears every table of the backup set (DELETE FROM qid(table)) in RESTORE MODE, so no mark trigger runs -- the data epoch rotates at restore entry (routes/backups.ts) and before release: every stored day is old_epoch until the cron re-covers',
   'src/lib/backup.ts DYNAMIC insert': 'wholesale: backup restore re-inserts every table of the backup set (INSERT INTO qid(table)) in RESTORE MODE, so no mark trigger runs -- the data epoch rotates at restore entry and before release: every stored day is old_epoch until the cron re-covers',
+  'src/lib/dbCopy.ts DYNAMIC insert': 'no kernel table: the database copy writes its own job row (_copy_job) -- never names a kernel table',
+  'src/lib/dbCopy.ts DYNAMIC update': 'no kernel table: the database copy writes its own job row (_copy_job) -- never names a kernel table',
+  'src/lib/dbCopyCore.ts DYNAMIC insert': 'wholesale: the database copy inserts every table into an EMPTY database before its triggers exist, the stored days and their revision marks with the rows, under a lock that stops sales; unlock rotates the data epoch before anything is served, so every stored day is old_epoch until the cron re-covers',
   'src/lib/branchCutoverCapture.ts DYNAMIC update': 'edit: cutover label fill -- sales update through a dynamic table: revision trigger on the sale',
   'src/lib/branchWrites.ts DYNAMIC update': 'edit: branch rename -- sales update through a dynamic table: revision trigger on the sale',
   'src/lib/bulkDeleteEngine.ts DYNAMIC delete': 'no kernel table: bulk delete covers products and contacts only -- never names a kernel table',
