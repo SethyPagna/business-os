@@ -5478,7 +5478,7 @@ export async function runImportAnalyze(env: Env, jobId: string, queueLatencyMs?:
     `).run({ id: jobId, total, errored: byAction.error, warned, summary: JSON.stringify(summary) })
     console.log('[import-timing] analyze done', jobId, summary.timings.analyze)
   } catch (error) {
-    if (error instanceof StockTransactionUnavailableError || error instanceof StockTransactionOutcomeUnknownError || isImportMaintenanceFenceError(error)) throw error
+    if (error instanceof StockTransactionUnavailableError || error instanceof StockTransactionOutcomeUnknownError || isImportMaintenanceFenceError(error) || (error as { code?: unknown } | null)?.code === 'outcome_unknown') throw error
     await markJobFailed(db, jobId, (error as Error).message || 'Analyze failed')
     throw error
   } finally {
@@ -8045,7 +8045,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
   } catch (error) {
     const budget = (db as BudgetDb)[STOCK_QUERY_BUDGET]
     if (budget) budget.reserve = 2
-    if (error instanceof StockTransactionUnavailableError || error instanceof StockTransactionOutcomeUnknownError || isImportMaintenanceFenceError(error)) throw error
+    if (error instanceof StockTransactionUnavailableError || error instanceof StockTransactionOutcomeUnknownError || isImportMaintenanceFenceError(error) || (error as { code?: unknown } | null)?.code === 'outcome_unknown') throw error
     const stockError = productStockGuardError(error)
     const refusalCode = error && typeof error === 'object' && 'code' in error ? String(error.code) : ''
     const savedRefusal = ['stock_import_unit_over_tier_budget', 'stock_import_reconcile_over_tier_budget', 'import_queue_required'].includes(refusalCode)

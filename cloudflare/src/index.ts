@@ -92,6 +92,7 @@ import { guardEnvDatabases } from './lib/db'
 // Also registers the DB_BACKEND selector that lib/db.ts reads.
 import { databaseBackendRefusal } from './lib/sql/selectBackend'
 import { hideDatabaseText } from './lib/sql/databaseText'
+import { unknownOutcomeAnswer } from './lib/sql/lostAnswers'
 
 export type Env = {
   DB: D1Database
@@ -238,13 +239,15 @@ export type Env = {
 
 const app = new Hono<{ Bindings: Env }>()
 
-// Before everything: unusable database settings (lib/sql/selectBackend.ts) refuse every request with a 503, and on the
-// other backend no answer carries database text (lib/sql/databaseText.ts). Without DB_BACKEND it only reads that one field.
+// Before everything: unusable database settings (lib/sql/selectBackend.ts) refuse every request with a 503. On the other
+// backend a failure after a lost write is "outcome unknown" (lib/sql/lostAnswers.ts) and no answer carries database text
+// (lib/sql/databaseText.ts). Without DB_BACKEND it only reads that one field.
 app.use('*', async (c, next) => {
   if (!c.env.DB_BACKEND) return next()
   const refusal = databaseBackendRefusal(c.env)
   if (refusal) return refusal
-  await next()
+  const unknown = await unknownOutcomeAnswer(c.req.method, next, () => c.res, () => c.req.json())
+  if (unknown) c.res = unknown
   const hidden = await hideDatabaseText(c.res)
   if (hidden) c.res = hidden
 })

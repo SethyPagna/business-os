@@ -40,7 +40,13 @@ function d1Result({ rows, meta }: StmtResult): D1Result<Record<string, unknown>>
   } as D1Result<Record<string, unknown>>
 }
 
-const unsupported = (name: string) => (): never => {
+/** A write whose answer was lost is reported to the running request (lostAnswers.ts). */
+function noteLost<T>(error: T): T {
+  if ((error as { code?: unknown } | null)?.code === 'outcome_unknown') (globalThis as unknown as Record<symbol, (() => void) | undefined>)[Symbol.for('business-os.lost-answer.v1')]?.()
+  return error
+}
+
+const unsupported =(name: string) => (): never => {
   throw new Error(`The database method ${name} is not supported on this backend`)
 }
 
@@ -49,7 +55,7 @@ export function createD1Facade(driver: SqlDriver): D1Database {
     const one: Stmt = { sql, args }
     const execute = async (): Promise<D1Result<Record<string, unknown>>> => {
       const [outcome] = await driver.independent([one])
-      if (outcome instanceof SqlError) throw outcome
+      if (outcome instanceof SqlError) throw noteLost(outcome)
       return d1Result(outcome)
     }
     return {
@@ -69,7 +75,7 @@ export function createD1Facade(driver: SqlDriver): D1Database {
     prepare: (sql: string) => statement(sql, []),
     async batch(statements: D1PreparedStatement[]) {
       const stmts = statements.map((item) => (item as unknown as { facadeStatement: Stmt }).facadeStatement)
-      const out = await driver.atomic(stmts, { readOnly: stmts.every((one) => isReadOnlySql(one.sql)) })
+      const out = await driver.atomic(stmts, { readOnly: stmts.every((one) => isReadOnlySql(one.sql)) }).catch((error) => { throw noteLost(error) })
       return out.map(d1Result)
     },
     exec: unsupported('exec'),

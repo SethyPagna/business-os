@@ -238,7 +238,93 @@ async function noDatabaseText() {
   }
 }
 
+/**
+ * F4: the places a person waits on a write. Each loses the answer of the first write matching `write`, before the database
+ * ran it, so the route's own re-read finds nothing: the worst case, because the write may still arrive.
+ */
+const LOST_ANSWER_PLACES = [
+  { name: 'sale create', shape: 'w-sale-3-lines', write: /INSERT INTO sales\b/ },
+  { name: 'sale cancel', shape: 'w-sale-cancel-3-lines', write: /UPDATE sales\b/ },
+  { name: 'sale amendment', shape: 'w-sale-86-amend', write: /INSERT INTO sale_amendments\b|UPDATE sale_items\b/ },
+  { name: 'customer return with stock', shape: 'w-return-3-lines', write: /INSERT INTO returns\b/ },
+  { name: 'customer return without stock', shape: 'w-return-3-lines', write: /INSERT INTO returns\b/, body: (body) => ({ ...body, items: body.items.map((item) => ({ ...item, stock_action: 'none', return_to_stock: false })) }) },
+  { name: 'customer create', shape: 'w-customer-create', write: /INSERT INTO customers\b/ },
+  { name: 'expense create', shape: 'w-fee', write: /INSERT INTO fees\b/ },
+  { name: 'product price edit', shape: 'w-product-price-edit', write: /UPDATE [\\"]*products[\\"]* SET/ },
+  { name: 'stock adjust', shape: 'w-adjust', write: /stock_transaction_permit/ },
+  { name: 'role create', method: 'POST', url: '/api/roles', body: () => ({ name: 'Planted role', permissions: {} }), write: /INSERT INTO roles\b/ },
+]
+
+async function lostAnswerEverywhere() {
+  const real = { error: console.error, warn: console.warn }
+  const wrong = []
+  for (const place of LOST_ANSWER_PLACES) {
+    const world = await bootBackendWorld({ backend: 'turso' })
+    console.error = console.warn = () => {}
+    const realFetch = globalThis.fetch
+    try {
+      resetSequence()
+      const shape = place.shape && writeShapes().find((s) => s.id === place.shape)
+      if (place.shape) assert.ok(shape, place.shape)
+      const prepared = shape?.prepare ? await shape.prepare(world) : undefined
+      let lost = 0
+      globalThis.fetch = async (url, init) => {
+        const body = String(init?.body)
+        if (lost === 0 && place.write.test(body.replace(/\\[nrt]/g, ' ').replace(/\s+/g, ' '))) {
+          lost += 1
+          world.server.next({ drop: 'before' })
+        }
+        return realFetch(url, init)
+      }
+      let last
+      const send = async (method, url, body) => (last = await world.send(method, url, place.body && body !== undefined ? place.body(body) : body))
+      const answer = shape ? (await shape.run(world, send, prepared)) || last : await send(place.method, place.url, {})
+      if (lost !== 1) wrong.push(`${place.name}: no write matched (${answer.status} ${answer.text.slice(0, 200)})`)
+      else if (answer.status < 500 || !/outcome_unknown|unknown_outcome/.test(String(answer.json?.code)) || /nothing was saved|failed to record/i.test(answer.text)) wrong.push(`${place.name}: ${answer.status} ${answer.text.slice(0, 200)}`)
+    } finally {
+      globalThis.fetch = realFetch
+      Object.assign(console, real)
+      world.close()
+    }
+  }
+  assert.deepEqual(wrong, [], 'a lost answer must be reported as unknown')
+}
+
+/** The upload Durable Object is its own isolate, outside the request's scope, and writes the file row itself. */
+async function lostAnswerInUpload() {
+  const world = await bootBackendWorld({ backend: 'turso', seed: false })
+  const realFetch = globalThis.fetch
+  try {
+    globalThis.fetch = async (url, init) => {
+      if (/INSERT INTO file_assets/.test(String(init?.body))) world.server.next({ drop: 'before' })
+      return realFetch(url, init)
+    }
+    const answer = await durableUpload(world)
+    const text = await answer.text()
+    assert.equal(answer.status, 503, text.slice(0, 200))
+    assert.equal(JSON.parse(text).code, 'write_outcome_unknown')
+  } finally {
+    globalThis.fetch = realFetch
+    world.close()
+  }
+}
+
+/** The job writers outside a request: a lost answer is thrown back to the queue, never recorded as the job's failure. */
+function lostAnswerInImportJobs() {
+  const engine = source('lib/importEngine.ts')
+  const writers = [...engine.matchAll(/await markJobFailed\(db, jobId/g)].map((match) => engine.slice(0, match.index).split('} catch (error) {').at(-1))
+  assert.ok(writers.length >= 2, `${writers.length} job writers`)
+  for (const guard of writers) assert.match(guard, /if \([^\n]*\.code === 'outcome_unknown'[^\n]*\) throw error/, 'an import job is not failed on a lost answer')
+}
+
 async function main() {
+  await lostAnswerInUpload()
+  console.log('PASS a lost answer in the upload Durable Object is reported as unknown')
+  lostAnswerInImportJobs()
+  console.log('PASS an import job hands a lost answer back to the queue')
+  await lostAnswerEverywhere()
+  console.log(`PASS ${LOST_ANSWER_PLACES.length} places answer "outcome unknown" when a write's answer is lost`)
+
   await noDatabaseText()
   console.log('PASS no answer to a signed-in user carries database text, live or stored')
 
