@@ -32,7 +32,7 @@ let packServed: Record<string, string> = KM
 let packLoads = 0
 Object.assign(globalThis, { document: { documentElement: { getAttribute: (name: string) => (name === 'lang' ? uiLanguage : null) } } })
 
-function loadModule(): { restateBranchRefusal: (error: Error & { code?: unknown }) => Promise<Error & { code?: unknown }>; RESTATED_REFUSAL_KEYS: Record<string, string> } {
+function loadModule(): { restateBranchRefusal: (error: Error & { code?: unknown }) => Promise<Error & { code?: unknown }>; RESTATED_REFUSAL_KEYS: Record<string, string>; DATABASE_MESSAGE_KEYS: Record<string, string> } {
   const source = read(FRONTEND, 'src', 'api', 'branchRefusalLanguage.ts')
   // dynamic-import off: the pack's import() becomes require(), served below.
   const code = transformSync(source, { loader: 'ts', format: 'cjs', supported: { 'dynamic-import': false } }).code
@@ -229,6 +229,19 @@ await runTest('the restated codes match the Worker refusals and their language p
     assert.ok(EN[code] && KM[code] && EN[code] !== KM[code] && /[ក-៿]/.test(KM[code]), `${code} is a real pair`)
     assert.equal(BRANCH_RULE_CODE_KEYS[code], code, `branchRuleErrors maps ${code} too, for the surfaces that localize by t()`)
   }
+})
+
+await runTest('database refusals are restated in Khmer; another sentence under the unknown-outcome code is kept', async () => {
+  uiLanguage = 'km'; packServed = KM
+  for (const [code, key] of Object.entries(lang.DATABASE_MESSAGE_KEYS)) {
+    const error = refusal(code, EN[key], 503)
+    await lang.restateBranchRefusal(error)
+    assert.equal(error.message, KM[key], code)
+  }
+  const own = refusal('write_outcome_unknown', 'The expense could not be confirmed.', 503)
+  await lang.restateBranchRefusal(own)
+  assert.equal(own.message, 'The expense could not be confirmed.')
+  uiLanguage = 'en'
 })
 
 await runTest('stock admission and uncertain outcome retain distinct localized recovery messages', async () => {

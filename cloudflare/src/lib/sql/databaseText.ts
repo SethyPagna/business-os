@@ -8,7 +8,7 @@ const UNKNOWN_OUTCOME_TEXT = /may or may not have happened/
 /** Fields that carry a message. Names, notes and other data are never rewritten. */
 const MESSAGE_KEY = /^(?:errors?|messages?|code|reason|warnings?|failure|details?)$|_(?:error|message|reason)$|(?:Error|Message|Reason)s?$/
 
-export const DATABASE_ERROR_BODY = { code: 'database_error', error: 'The database could not do this. Nothing is shown here to protect your data.' } as const
+export const DATABASE_ERROR_BODY = { code: 'database_error', error: 'The database could not complete this request. Please try again.' } as const
 export const UNKNOWN_OUTCOME_BODY = { code: 'write_outcome_unknown', error: 'The request did not finish. Its result may be unknown. Check the record before trying again.' } as const
 
 const plain = (text: string): { code: string; error: string } => (UNKNOWN_OUTCOME_TEXT.test(text) ? UNKNOWN_OUTCOME_BODY : DATABASE_ERROR_BODY)

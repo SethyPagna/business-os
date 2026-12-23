@@ -46,7 +46,24 @@ function noteLost<T>(error: T): T {
   return error
 }
 
-const unsupported =(name: string) => (): never => {
+// D1 queues writers; here a second writer is told "busy", which proves nothing ran, so it waits its turn (about 1.5 seconds).
+const BUSY_WAITS_MS = [50, 100, 200, 400, 800]
+const isBusy = (error: unknown): boolean => error instanceof SqlError && error.code === 'busy' && error.retryable
+
+async function waitingTurn<T>(run: () => Promise<T>, busy: (result: T) => boolean): Promise<T> {
+  for (let turn = 0; ; turn += 1) {
+    const last = turn >= BUSY_WAITS_MS.length
+    try {
+      const result = await run()
+      if (last || !busy(result)) return result
+    } catch (error) {
+      if (last || !isBusy(error)) throw error
+    }
+    await new Promise((resolve) => setTimeout(resolve, BUSY_WAITS_MS[turn]))
+  }
+}
+
+const unsupported = (name: string) => (): never => {
   throw new Error(`The database method ${name} is not supported on this backend`)
 }
 
@@ -54,7 +71,7 @@ export function createD1Facade(driver: SqlDriver): D1Database {
   const statement = (sql: string, args: Stmt['args']) => {
     const one: Stmt = { sql, args }
     const execute = async (): Promise<D1Result<Record<string, unknown>>> => {
-      const [outcome] = await driver.independent([one])
+      const [outcome] = await waitingTurn(() => driver.independent([one]), ([first]) => isBusy(first))
       if (outcome instanceof SqlError) throw noteLost(outcome)
       return d1Result(outcome)
     }
@@ -75,7 +92,8 @@ export function createD1Facade(driver: SqlDriver): D1Database {
     prepare: (sql: string) => statement(sql, []),
     async batch(statements: D1PreparedStatement[]) {
       const stmts = statements.map((item) => (item as unknown as { facadeStatement: Stmt }).facadeStatement)
-      const out = await driver.atomic(stmts, { readOnly: stmts.every((one) => isReadOnlySql(one.sql)) }).catch((error) => { throw noteLost(error) })
+      const options = { readOnly: stmts.every((one) => isReadOnlySql(one.sql)) }
+      const out = await waitingTurn(() => driver.atomic(stmts, options), () => false).catch((error) => { throw noteLost(error) })
       return out.map(d1Result)
     },
     exec: unsupported('exec'),

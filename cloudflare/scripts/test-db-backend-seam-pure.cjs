@@ -161,7 +161,23 @@ function blockedBody() {
   assert.match(source('index.ts'), /const blocked = databaseBlockedBody\(error\)\s*\n\s*if \(blocked\) return c\.json\(blocked, 503\)/, 'app.onError answers it')
 }
 
+/** Every message the other backend can answer with exists in both languages, word for word in English, and the page restates it. */
+function bothLanguages() {
+  const pack = (name) => JSON.parse(fs.readFileSync(path.join(ROOT, '..', 'frontend', 'src', 'lang', `${name}.json`), 'utf8'))
+  const [en, km] = [pack('en'), pack('km')]
+  const restate = fs.readFileSync(path.join(ROOT, '..', 'frontend', 'src', 'api', 'branchRefusalLanguage.ts'), 'utf8')
+  const text = load('lib/sql/databaseText.ts')
+  const bodies = [load('lib/d1DailyLimit.ts').databaseBlockedBody(new SqlError({ code: 'quota_blocked', retryable: false, raw: 'x' })), load('lib/sql/selectBackend.ts').BACKEND_REFUSED_BODY, text.DATABASE_ERROR_BODY, text.UNKNOWN_OUTCOME_BODY]
+  for (const { code, error } of bodies) {
+    assert.equal(en[code], error, `${code}: the English pack holds the Worker's sentence`)
+    assert.ok(km[code] && /[ក-៿]/.test(km[code]), `${code}: Khmer`)
+    assert.match(restate, new RegExp(`\\b${code}: '${code}'`), `${code}: restated by the page`)
+  }
+}
+
 async function main() {
+  bothLanguages()
+  console.log('PASS each database message exists in English and Khmer and the page restates it')
   await unknownOutcome()
   console.log('PASS an unknown outcome is "retry the same request" or redelivery at every place; other errors decide as before')
   await retryRule()

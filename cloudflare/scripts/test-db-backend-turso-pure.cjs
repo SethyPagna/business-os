@@ -113,7 +113,21 @@ const UNUSABLE = [
   ['a plain http address', { DB_BACKEND: 'libsql', TURSO_DB_URL: 'http://fake-database-fake-org.turso.io' }],
   ['a misspelled backend', { DB_BACKEND: 'libSQL' }],
   ['the word d1', { DB_BACKEND: 'd1' }],
+  ['a token with a line break', { DB_BACKEND: 'libsql', TURSO_AUTH_TOKEN: 'fake-hrana\ntoken' }],
+  ['a token with its scheme', { DB_BACKEND: 'libsql', TURSO_AUTH_TOKEN: 'Bearer fake-hrana-token' }],
+  ['a quoted token', { DB_BACKEND: 'libsql', TURSO_AUTH_TOKEN: '"fake-hrana-token"' }],
+  ['an address with the pipeline path', { DB_BACKEND: 'libsql', TURSO_DB_URL: 'libsql://fake-database-fake-org.turso.io/v2/pipeline' }],
+  ['an address with a port', { DB_BACKEND: 'libsql', TURSO_DB_URL: 'libsql://fake-database-fake-org.turso.io:8080' }],
 ]
+
+/** F7: every refused delivery counts against the queue's retry limit, so the wait grows: a corrected setting still finds the message. */
+async function refusedQueueWaits(world) {
+  const delays = []
+  for (const attempts of [1, 2, 3, 4, 5]) {
+    await world.worker.queue({ queue: 'business-os-import', messages: [{ attempts }, { attempts: 1 }], retryAll(options) { delays.push(options.delaySeconds) }, ackAll() {} }, world.env)
+  }
+  assert.deepEqual(delays, [600, 2400, 9600, 38400, 43200])
+}
 
 async function refusals() {
   for (const [label, change] of UNUSABLE) {
@@ -131,12 +145,45 @@ async function refusals() {
       await world.restart()
       await world.worker.queue({ queue: 'business-os-import', messages: [], retryAll() { retried += 1 }, ackAll() {} }, world.env)
       assert.equal(retried, 1, `${label}: the queue batch is retried, not consumed`)
+      if (label === 'no token') await refusedQueueWaits(world)
       await world.cron('*/5 * * * *')
       const upload = await durableUpload(world).then((r) => r.status, () => 'threw')
       assert.notEqual(upload, 200, `${label}: the Durable Object writes nothing`)
       assert.equal(world.server.stats.pipelines, before, `${label}: nothing was sent`)
       assert.deepEqual(world.poisonedUses, [], `${label}: D1 was not used`)
     } finally {
+      world.close()
+    }
+  }
+}
+
+/**
+ * F13: D1 queues writers; here a second writer is answered "busy". The nearest proof without real Turso: another connection
+ * holds the write lock for half a second while two, then ten, sales arrive. Each must be saved once.
+ */
+async function simultaneousSales() {
+  for (const count of [2, 10]) {
+    const world = await bootBackendWorld({ backend: 'turso' })
+    const real = { error: console.error, warn: console.warn }
+    console.error = console.warn = () => {}
+    try {
+      resetSequence()
+      const shape = writeShapes().find((s) => s.id === 'w-sale-3-lines')
+      const prepared = shape.prepare ? await shape.prepare(world) : undefined
+      let sale
+      await shape.run(world, async (method, url, body) => { sale = { method, url, body }; return { status: 200, json: {}, text: '' } }, prepared)
+      const sales = () => world.all('SELECT COUNT(*) AS n FROM sales').then((rows) => rows[0].n)
+      const before = await sales()
+      const release = world.server.holdWriteLock()
+      setTimeout(release, 500)
+      const answers = await Promise.all(Array.from({ length: count }, (_, i) => world.send(sale.method, sale.url, { ...sale.body, client_request_id: `busy-${count}-${i}-0001` })))
+      // Sales of the same stock may refuse each other ("nothing was recorded, try again"), as on D1; busy may not fail one.
+      const saved = answers.filter((a) => a.status === 200).length
+      assert.deepEqual(answers.filter((a) => a.status !== 200 && a.json?.code !== 'sale_stock_changed').map((a) => `${a.status} ${a.text.slice(0, 200)}`), [], `${count} sales while the database is busy`)
+      assert.ok(saved >= 1, `${count} sales: at least one is saved`)
+      assert.equal(await sales() - before, saved, `${count} sales: each saved one once, no refused one`)
+    } finally {
+      Object.assign(console, real)
       world.close()
     }
   }
@@ -351,6 +398,9 @@ async function main() {
 
   await lostAnswer()
   console.log('PASS a lost answer to a stock write says "retry the same request", and the retry saves nothing twice')
+
+  await simultaneousSales()
+  console.log('PASS two and ten sales that find the database busy wait their turn; none is saved twice')
 
   await refusals()
   console.log(`PASS ${UNUSABLE.length} unusable settings refuse every request with a 503; D1 and Turso are not touched`)

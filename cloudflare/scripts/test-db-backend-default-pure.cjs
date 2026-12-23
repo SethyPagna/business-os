@@ -78,7 +78,8 @@ function baseSources() {
 }
 
 const SETTING = /\bDB_BACKEND\b/
-const ALLOWED = new Set(['cloudflare/wrangler.toml', 'cloudflare/wrangler.free.toml'])
+// No deployment config may set a backend today. The release that moves a client names its file here.
+const ALLOWED = new Set([])
 const CONFIG = /(?:\.(?:toml|jsonc?|ya?ml|env|vars|bat|cmd|ps1|sh)$)|(?:^|\/)\.(?:env|dev\.vars)[^/]*$|template|example/i
 const offenders = (files) => files.filter(([name, text]) => !ALLOWED.has(name) && SETTING.test(text)).map(([name]) => name)
 
@@ -87,7 +88,8 @@ function configSweep() {
     .split('\n').filter((name) => CONFIG.test(name) && !/(?:^|\/)(?:node_modules|dist)\//.test(name) && fs.existsSync(path.join(REPO, name)))
   assert.ok(names.includes('cloudflare/wrangler.toml') && names.includes('cloudflare/wrangler.free.toml') && names.some((n) => n.startsWith('.github/workflows/')), 'the sweep reads the config files')
   assert.deepEqual(offenders(names.map((name) => [name, fs.readFileSync(path.join(REPO, name), 'utf8')])), [])
-  assert.deepEqual(offenders([['cloudflare/wrangler.toml', 'DB_BACKEND = "libsql"'], ['ops/client.template.toml', 'DB_BACKEND = ""']]), ['ops/client.template.toml'], 'positive control')
+  const planted = ['cloudflare/wrangler.toml', 'cloudflare/wrangler.free.toml', 'ops/client.template.toml'].map((name) => [name, 'DB_BACKEND = "libsql"'])
+  assert.deepEqual(offenders([...planted, ['ops/other.toml', 'DB = "x"']]), planted.map(([name]) => name), 'positive control: a setting in any config file is found')
 }
 
 async function main() {

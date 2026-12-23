@@ -36,17 +36,21 @@ function isTursoUrl(url: string): boolean {
   try {
     const parsed = new URL(url.replace(/^libsql:/i, 'https:'))
     return parsed.hostname.endsWith('.turso.io') && !parsed.username && !parsed.password && !parsed.search && !parsed.hash
+      && !parsed.port && (parsed.pathname === '' || parsed.pathname === '/')
   } catch {
     return false
   }
 }
+
+/** A token as issued: no scheme, quotes, spaces or line breaks, which would fail only after a request. */
+const TOKEN_TEXT = /^[A-Za-z0-9._-]+$/
 
 /** `kind: 'd1'` only when DB_BACKEND is missing or empty. */
 export function readDatabaseBackend(env: BackendEnv): DatabaseBackend {
   if (!env.DB_BACKEND) return { kind: 'd1' }
   const url = text(env.TURSO_DB_URL)
   const authToken = text(env.TURSO_AUTH_TOKEN)
-  return env.DB_BACKEND === 'libsql' && authToken && isTursoUrl(url) ? { kind: 'libsql', url, authToken } : { kind: 'refused' }
+  return env.DB_BACKEND === 'libsql' && TOKEN_TEXT.test(authToken) && isTursoUrl(url) ? { kind: 'libsql', url, authToken } : { kind: 'refused' }
 }
 
 /** The 503 every entry point answers while the settings are unusable; null otherwise. */

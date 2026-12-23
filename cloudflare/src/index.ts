@@ -778,7 +778,10 @@ export default {
     const env = guardEnvDatabases(rawEnv)
     if (rawEnv.DB_BACKEND && databaseBackendRefusal(rawEnv)) {
       console.error('[queue] the database settings are unusable; the batch is retried')
-      batch.retryAll({ delaySeconds: 600 })
+      // Every refusal uses up one of the queue's few retries, so the wait grows (to the 12-hour maximum). After a bad
+      // setting is corrected, jobs still "queued" may need queuing again.
+      const attempts = Math.max(1, ...batch.messages.map((message) => message.attempts || 1))
+      batch.retryAll({ delaySeconds: Math.min(43200, 600 * 4 ** (attempts - 1)) })
       return
     }
     if (batch.queue === 'business-os-import') {
