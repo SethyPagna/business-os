@@ -204,23 +204,36 @@ const pages = {
       problem.plan && `(${planName(problem.plan)})`,
     ].filter(Boolean).join(' ')
 
-    const save = (change, undo) => {
+    // Each control, by the row it edits, and the number of its newest edit: only the newest one's answer
+    // may set the control, and it sets it to what is stored.
+    const shows = new Map()
+    const edits = new Map()
+    let reloads = 0
+    const save = (id, change) => {
+      const edit = (edits.get(id) || 0) + 1
+      edits.set(id, edit)
+      const seen = reloads
+      const showStored = () => { if (edits.get(id) === edit) shows.get(id)() }
       queue = queue.then(async () => {
+        // Waiting edits of a draft that was since reloaded would overwrite the other window's values.
+        if (seen !== reloads) return
         const result = await call('/api/plans/draft', { revision: data.revision, changes: [change] }, me.json.token)
         if (result.ok) {
           data = result.json
+          showStored()
           return say('saved')
         }
         if (result.status === 401) return location.replace('/signin')
         if (result.status === 409) {
+          reloads += 1
           await load()
           return say('draft_changed')
         }
-        undo()
+        showStored()
         const problem = result.json.problem
         if (!problem) return say(result.json.code)
         say(TEXT.en[problem.reason] ? problem.reason : 'change_refused', problemText(problem))
-      }).catch(() => { undo(); say('failed') })
+      }).catch(() => { showStored(); say('failed') })
     }
 
     const featureRow = (feature) => {
@@ -234,12 +247,11 @@ const pages = {
         option.value = plan.key
         select.append(option)
       }
-      select.value = feature.from
+      const id = `feature.${feature.key}`
+      shows.set(id, () => { select.value = data.features.find((f) => f.key === feature.key).from })
+      shows.get(id)()
       select.disabled = feature.kind === 'base'
-      select.addEventListener('change', () => {
-        const was = data.features.find((f) => f.key === feature.key).from
-        save({ kind: 'feature', key: feature.key, from: select.value }, () => { select.value = was })
-      })
+      select.addEventListener('change', () => save(id, { kind: 'feature', key: feature.key, from: select.value }))
       row.append(select)
       return row
     }
@@ -257,18 +269,18 @@ const pages = {
         input.inputMode = 'numeric'
         input.maxLength = 10
         input.setAttribute('aria-label', `${word(limit.label)}, ${word(plan.name)}`)
-        input.value = limit.values[plan.key] ?? ''
+        const id = `limit.${limit.key}.${plan.key}`
+        shows.set(id, () => { input.value = data.limits.find((l) => l.key === limit.key).values[plan.key] ?? '' })
+        shows.get(id)()
         input.addEventListener('change', () => {
-          const was = data.limits.find((l) => l.key === limit.key).values[plan.key] ?? ''
-          const undo = () => { input.value = was }
           // Khmer digits are digits too.
           const typed = input.value.trim().replace(/[០-៩]/g, (digit) => String(digit.charCodeAt(0) - 0x17e0))
           if (!/^\d{0,9}$/.test(typed)) {
-            undo()
+            shows.get(id)()
             return say('limit_whole')
           }
           input.value = typed
-          save({ kind: 'limit', key: limit.key, plan: plan.key, value: typed === '' ? null : Number(typed) }, undo)
+          save(id, { kind: 'limit', key: limit.key, plan: plan.key, value: typed === '' ? null : Number(typed) })
         })
         cell.append(input)
         cells.append(cell)
