@@ -53,7 +53,7 @@ runTest('the restart button has a fixed height no taller than the dismiss button
 })
 
 runTest('mutant: the restart button sized by padding and line height again is caught', () => {
-  const mutated = app.replace('className="h-9 ui-notice-btn text-sm', 'className="ui-notice-btn text-sm py-1.5')
+  const mutated = app.replace('className="h-9 ui-notice-btn btn-primary text-sm', 'className="ui-notice-btn btn-primary text-sm py-1.5')
   assert.equal(restartButtonClass(mutated).includes('h-9'), false)
 })
 

@@ -30,7 +30,7 @@ export default function AppUpdateBanner({ update, onDismiss }: AppUpdateBannerPr
     <div
       role="alert"
       aria-live="assertive"
-      className="fixed inset-x-0 top-0 z-[1500] ui-notice is-info rounded-none border-0 flex min-h-[calc(2.5rem+env(safe-area-inset-top))] w-full items-center px-[calc(0.75rem+env(safe-area-inset-left))] pb-0.5 pt-[calc(0.125rem+env(safe-area-inset-top))] shadow-md"
+      className="fixed inset-x-0 top-0 z-[1500] ui-notice is-update rounded-none flex min-h-[calc(2.5rem+env(safe-area-inset-top))] w-full items-center px-[calc(0.75rem+env(safe-area-inset-left))] pb-0.5 pt-[calc(0.125rem+env(safe-area-inset-top))] shadow-md"
     >
       <div className="mx-auto flex w-full max-w-[1680px] items-center justify-between gap-2">
         <span className="flex min-w-0 items-center gap-2">
@@ -42,7 +42,7 @@ export default function AppUpdateBanner({ update, onDismiss }: AppUpdateBannerPr
             type="button"
             onClick={() => { void restart() }}
             disabled={restarting}
-            className="h-9 ui-notice-btn text-sm disabled:cursor-wait disabled:opacity-70"
+            className="h-9 ui-notice-btn btn-primary text-sm"
           >
             {restarting
               ? translateOr(t, 'restarting_app', 'Restarting...')

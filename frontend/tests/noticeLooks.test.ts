@@ -101,5 +101,12 @@ runTest('a paused report reads as a warning, not an error', () => {
   assert.doesNotMatch(read('components/sales/reports/ReportFrame.tsx'), /ui-danger/)
 })
 
+runTest('the update bar is tinted and its Restart button is filled, so it is seen without looking for it', () => {
+  const bar = whole('components/shared/AppUpdateBanner.tsx')
+  assert.match(bar, /ui-notice is-update/)
+  assert.match(bar, /btn-primary/)
+  assert.match(read('styles/main.css'), /\.ui-notice\.is-update \{ background: #dbeafe;/)
+})
+
 if (failed > 0) { console.error(`${failed} failed`); process.exit(1) }
 console.log('noticeLooks: all passed')

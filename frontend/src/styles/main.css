@@ -686,6 +686,11 @@ body:has([data-page-bg])      { background-color: var(--ui-page-bg) !important; 
   .dark .ui-notice.is-warn > svg { color: #fbbf24; }
   .dark .ui-notice.is-error { background: #3b1414; color: #fef2f2; border-color: #7f1d1d; border-left-color: #f87171; }
   .dark .ui-notice.is-error > svg { color: #fca5a5; }
+  /* The new-version bar: information that asks for action, so a light blue tint and a filled button. */
+  .ui-notice.is-update { background: #dbeafe; border-width: 0 0 1px; border-color: #93c5fd; }
+  .ui-notice.is-update > div > span > svg { color: #1d4ed8; }
+  .dark .ui-notice.is-update { background: #172554; border-color: #1e40af; }
+  .dark .ui-notice.is-update > div > span > svg { color: #93c5fd; }
   .ui-notice > svg { width: 16px; height: 16px; flex-shrink: 0; }
   .ui-notice-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
   .ui-notice-btn {
