@@ -18,7 +18,7 @@ export type DatabaseBackend = { kind: 'd1' } | { kind: 'libsql'; url: string; au
 export const BACKEND_REFUSED_BODY = {
   success: false,
   code: 'database_backend_misconfigured',
-  error: 'The database settings are incomplete, so nothing was read or saved. Please contact the administrator.',
+  error: 'Database not set up. Nothing read or saved. Contact admin.',
 } as const
 
 export class DatabaseBackendRefusedError extends Error {
