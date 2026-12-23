@@ -471,7 +471,7 @@ function CatalogEditorSurfaceContent() {
   // Until the server's stored values arrive, the fields show nothing and are
   // locked, so nothing can be typed over a value the editor has not seen.
   const privateAiLocked = privateAiStatus !== 'loaded'
-  const privateAiNotice = privateAiStatus === 'failed' ? copy('failed_to_load_data', 'Failed to load data') : copy('loading', 'Loading...')
+  const privateAiNotice = privateAiStatus === 'failed' ? copy('failed_to_load_data', 'Not loaded') : copy('loading', 'Loading...')
   // The seller-identity fields the public site's legal pages print, named
   // in the words of their own inputs below so the owner never has to guess
   // which of the five is empty. This summary is the ONLY place the gap is

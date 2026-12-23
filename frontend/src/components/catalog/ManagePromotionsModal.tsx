@@ -156,7 +156,7 @@ export default function ManagePromotionsModal({ onClose, productOptions = [] }: 
       const rows = await getPromotions()
       if (aliveRef.current) setPromotions(Array.isArray(rows) ? rows : [])
     } catch (error) {
-      notify(getErrorMessage(error, copy('loadPromotionsFailed', 'Failed to load promotions')), 'error')
+      notify(getErrorMessage(error, copy('loadPromotionsFailed', 'Promotions not loaded')), 'error')
     } finally {
       if (aliveRef.current) setLoading(false)
     }
@@ -247,7 +247,7 @@ export default function ManagePromotionsModal({ onClose, productOptions = [] }: 
       cancelEdit()
       await loadPromotions()
     } catch (error) {
-      notify(getErrorMessage(error, copy('savePromotionFailed', 'Failed to save promotion')), 'error')
+      notify(getErrorMessage(error, copy('savePromotionFailed', 'Promotion not saved')), 'error')
     } finally {
       if (aliveRef.current) setSaving(false)
     }
@@ -282,7 +282,7 @@ export default function ManagePromotionsModal({ onClose, productOptions = [] }: 
       if (aliveRef.current) setPendingDelete(null)
       await loadPromotions()
     } catch (error) {
-      notify(getErrorMessage(error, copy('deletePromotionFailed', 'Failed to delete promotion')), 'error')
+      notify(getErrorMessage(error, copy('deletePromotionFailed', 'Promotion not deleted')), 'error')
     } finally {
       if (aliveRef.current) setDeleting(false)
     }
@@ -293,7 +293,7 @@ export default function ManagePromotionsModal({ onClose, productOptions = [] }: 
       await updatePromotion(promo.id, { ...promo, is_active: promo.is_active ? 0 : 1 }, promo.updated_at ?? null)
       await loadPromotions()
     } catch (error) {
-      notify(getErrorMessage(error, copy('updatePromotionFailed', 'Failed to update promotion')), 'error')
+      notify(getErrorMessage(error, copy('updatePromotionFailed', 'Promotion not updated')), 'error')
     }
   }
 
@@ -314,7 +314,7 @@ export default function ManagePromotionsModal({ onClose, productOptions = [] }: 
       if (Array.isArray(rows)) setPromotions(rows)
       else await loadPromotions()
     } catch (error) {
-      notify(getErrorMessage(error, copy('saveOrderFailed', 'Failed to save new order')), 'error')
+      notify(getErrorMessage(error, copy('saveOrderFailed', 'Order not saved')), 'error')
       await loadPromotions()
     } finally {
       if (aliveRef.current) setOrderSaving(false)
