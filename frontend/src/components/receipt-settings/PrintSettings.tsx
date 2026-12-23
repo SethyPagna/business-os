@@ -544,7 +544,7 @@ export default function PrintSettings({ t: tProp, previewTargetRef = null, setti
               key={value}
               type="button"
               onClick={() => setValue('scale', value)}
-              className={`min-h-11 rounded-lg px-1 text-xs font-medium sm:min-h-0 sm:px-2.5 sm:py-1${(ps.scale || '100') === value ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400'}`}
+              className={`min-h-11 rounded-lg px-1 text-xs font-medium sm:min-h-0 sm:px-2.5 sm:py-1 ${(ps.scale || '100') === value ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400'}`}
             >
               {value}%
             </button>
