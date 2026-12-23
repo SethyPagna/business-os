@@ -180,6 +180,47 @@ check('row gone or unreadable: the last grant stays; a newer good one replaces i
   assert.deepEqual(has(w, connected()), [true, false, true])
 })
 
+const quietly = async (fn) => {
+  const { error, warn } = console
+  console.error = console.warn = () => {}
+  try { return await fn() } finally { Object.assign(console, { error, warn }) }
+}
+const nothingRefused = async (w, env, label) => {
+  assert.deepEqual(has(w, env), [true, true, true], label)
+  assert.equal(w.plan.planEnforcement(env, 'ai'), 'off', label)
+  assert.equal(w.guard.planGate({ env, json: () => 'refused' }, 'ai'), null, label)
+  assert.equal(await w.guard.limitGate({ env, json: () => 'refused' }, 'staff', 1, async () => 1e9), null, label)
+  assert.equal(w.plan.productPlanSummary(env).features.backup_auto, true, label)
+}
+
+check('first read fails, nothing held: nothing is refused and the next request reads again', async () => {
+  flag('plan_grant', grant())
+  for (const PRODUCT_PLAN of ['basic', 'max', '', 'platinum']) {
+    const w = isolate()
+    const env = connected({ PRODUCT_PLAN })
+    w.state.fail = true
+    await quietly(() => w.at(env, 1000))
+    await quietly(() => nothingRefused(w, env, PRODUCT_PLAN))
+    // No memo of a failure: the very next request, well inside the period, asks again and gets the grant.
+    w.state.fail = false
+    await w.at(env, 1001)
+    assert.equal(w.statements.length, 2, PRODUCT_PLAN)
+    assert.deepEqual(has(w, env), [true, true, false], PRODUCT_PLAN)
+  }
+})
+
+check('first read finds an unusable row, nothing held: nothing is refused and the next request reads again', async () => {
+  for (const bad of ['not json', grant({ schema: 2 }), grant({ enforcement: 'maybe' })]) {
+    flag('plan_grant', bad)
+    const w = isolate()
+    const env = connected({ PRODUCT_PLAN: 'basic' })
+    await quietly(() => w.at(env, 1000))
+    await quietly(() => nothingRefused(w, env, JSON.stringify(bad).slice(0, 40)))
+    await quietly(() => w.at(env, 1001))
+    assert.equal(w.statements.length, 2)
+  }
+})
+
 check('no grant at all: PRODUCT_PLAN with the built-in definition, enforced', async () => {
   for (const [plan, expected] of [['basic', [false, false, false]], ['pro', [true, false, false]], ['ultra', [true, true, true]]]) {
     const w = isolate()
@@ -197,17 +238,14 @@ check('no grant at all: PRODUCT_PLAN with the built-in definition, enforced', as
   assert.deepEqual(has(down, connected({ PRODUCT_PLAN: 'ultra' })), [true, true, true])
 })
 
-check('no grant and no valid PRODUCT_PLAN: the lowest plan, never everything', async () => {
+check('no grant and no valid PRODUCT_PLAN: the plan is not known, nothing is refused', async () => {
   for (const PRODUCT_PLAN of ['', 'platinum']) {
     const w = isolate()
     const env = connected({ PRODUCT_PLAN })
-    const warn = console.warn
-    console.warn = () => {}
-    try {
+    await quietly(async () => {
       await w.read(env)
-      assert.deepEqual(has(w, env), [false, false, false], PRODUCT_PLAN)
-      assert.equal(w.plan.productPlanSummary(env).name, 'basic')
-    } finally { console.warn = warn }
+      await nothingRefused(w, env, PRODUCT_PLAN)
+    })
   }
 })
 

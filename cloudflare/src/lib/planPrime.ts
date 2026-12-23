@@ -6,7 +6,7 @@
 import type { Context, Next } from 'hono'
 import { getDb } from './db'
 import { getPlanLimits } from './planTier'
-import { acceptPlanGrant, PLAN_GRANT_KEY, planConnected } from './planGrant'
+import { acceptPlanGrant, PLAN_GRANT_KEY, planConnected, planGrantKnown } from './planGrant'
 import type { Env } from '../index'
 
 export const PLAN_GRANT_SQL = 'SELECT key, value FROM system_flags WHERE key = @key'
@@ -20,12 +20,13 @@ export async function loadPlanGrant(env: Env, now: number = Date.now()): Promise
   if (readAt !== null && now - readAt >= 0 && now - readAt < getPlanLimits(env).readSwitchMemoSeconds * 1000) return
   try {
     const rows = await getDb(env).prepare(PLAN_GRANT_SQL).all<{ key: string; value: string }>({ key: PLAN_GRANT_KEY })
-    acceptPlanGrant(rows[0]?.value ?? null)
+    acceptPlanGrant(rows[0] ? String(rows[0].value ?? '') : null)
   } catch (error) {
     // The grant this isolate already holds stays.
     console.error('[plan] grant read failed', (error as Error)?.message || error)
   }
-  readAt = now
+  // With nothing known yet, the next request reads again.
+  if (planGrantKnown()) readAt = now
 }
 
 export async function primePlan(c: Context, next: Next): Promise<void> {

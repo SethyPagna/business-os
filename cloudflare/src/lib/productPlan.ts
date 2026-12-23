@@ -20,7 +20,7 @@
 import type { Env } from '../index'
 import { PLAN_DEFINITION } from './planDefinition.generated'
 import { PLAN_GUARD_MAP, type PlanGuardEntry } from './planGuardMap'
-import { currentPlanGrant, planConnected, type PlanGrant } from './planGrant'
+import { currentPlanGrant, planConnected, planRowMissing, type PlanGrant } from './planGrant'
 
 export type ProductPlan = (typeof PLAN_DEFINITION)['plans'][number]['key']
 // Lowest first.
@@ -83,14 +83,15 @@ function configuredEnforcement(env: Env): PlanEnforcement {
 // A connected shop follows its grant (lib/planGrant.ts) and nothing else; the grant is never read otherwise.
 const grantOf = (env: Env): PlanGrant | null => (planConnected(env) ? currentPlanGrant() : null)
 
-// Without a grant: PRODUCT_PLAN. A connected shop that has no valid one gets the lowest plan, never everything.
-function deployPlan(env: Env): ProductPlan {
-  const resolved = resolveProductPlan(env)
-  return planConnected(env) && !resolved.explicit ? PRODUCT_PLANS[0] : resolved.plan
-}
+// A connected shop whose plan cannot be told: no grant held, and not the case of a shop with no stored grant whose
+// PRODUCT_PLAN stands in. Nothing is refused then: a failed read must not take away what the shop paid for.
+const planUnknown = (env: Env): boolean => planConnected(env) && !currentPlanGrant() && !(planRowMissing() && resolveProductPlan(env).explicit)
+
+// A connected shop that holds no grant: whatever it is refused rests on PRODUCT_PLAN alone.
+export const planWithoutGrant = (env: Env): boolean => planConnected(env) && !currentPlanGrant()
 
 export function planEnforcement(env: Env, key: string): PlanEnforcement {
-  if (planConnected(env)) return currentPlanGrant()?.enforcement ?? 'on'
+  if (planConnected(env)) return currentPlanGrant()?.enforcement ?? (planUnknown(env) ? 'off' : 'on')
   return GUARDS[key]?.fromPlanAlone ? 'on' : configuredEnforcement(env)
 }
 
@@ -100,8 +101,8 @@ export function planIncludes(env: Env, key: string): boolean {
   const grant = grantOf(env)
   if (grant) return grant.full || grant.features[key] !== false
   const feature = (PRODUCT_FEATURES as Record<string, ProductFeature>)[key]
-  if (!feature) return true
-  return rankOf(deployPlan(env)) >= rankOf(feature.plan)
+  if (!feature || planUnknown(env)) return true
+  return rankOf(resolveProductPlan(env).plan) >= rankOf(feature.plan)
 }
 
 export function planHasFeature(env: Env, key: string): boolean {
@@ -114,13 +115,14 @@ export function planLimit(env: Env, key: string): { max: number | null; mode: 'b
   if (grant) return { max: grant.full ? null : grant.limits[key] ?? null, mode: limit?.mode ?? 'block', enforcement: grant.enforcement }
   if (!limit) return null
   const values: Readonly<Record<string, number | null>> = limit.values
-  return { max: values[deployPlan(env)] ?? null, mode: limit.mode, enforcement: planConnected(env) ? 'on' : configuredEnforcement(env) }
+  const enforcement = planConnected(env) ? (planUnknown(env) ? 'off' : 'on') : configuredEnforcement(env)
+  return { max: planUnknown(env) ? null : values[resolveProductPlan(env).plan] ?? null, mode: limit.mode, enforcement }
 }
 
 export function productPlanSummary(env: Env): ProductPlanSummary {
   const resolved = resolveProductPlan(env)
   return {
-    name: grantOf(env)?.plan.key ?? deployPlan(env),
+    name: grantOf(env)?.plan.key ?? resolved.plan,
     explicit: planConnected(env) || resolved.explicit,
     invalid: resolved.invalid,
     features: {

@@ -350,6 +350,35 @@ async function suite(make) {
   const freeAndBasic = await runBackup(make({ plan: 'basic', tier: 'free' }))
   assert.equal(freeAndBasic.result.code, 'scheduled_backup_unavailable_free', 'the Cloudflare free-plan refusal keeps priority')
 
+  // A connected shop, its grant loaded as a cron tick does it.
+  async function connectedBackup({ row, fail = false }) {
+    const w = make({ plan: 'basic' })
+    const env = { PLAN_CONSOLE_URL: 'https://console.example.test' }
+    if (row) w.raw.prepare("INSERT INTO system_flags (key, value) VALUES ('plan_grant', @value)").run({ value: JSON.stringify(row) })
+    if (fail) w.raw.exec('ALTER TABLE system_flags RENAME TO system_flags_away')
+    const error = console.error
+    console.error = () => {}
+    try { await w.load('lib/planPrime.ts').loadPlanGrant({ ...w.env, ...env }) } finally { console.error = error }
+    if (fail) w.raw.exec('ALTER TABLE system_flags_away RENAME TO system_flags')
+    return runBackup(w, env)
+  }
+  const unread = await connectedBackup({ fail: true })
+  assert.equal(unread.took, 1, 'grant not readable: the backup is taken')
+  // No grant held, PRODUCT_PLAN below the feature: skipped, but the night is not counted as done.
+  const noRow = await connectedBackup({})
+  assert.equal(noRow.took, 0)
+  assert.equal(noRow.result.code, 'scheduled_backup_not_in_plan')
+  assert.equal(noRow.result.incomplete, true)
+  assert.equal(noRow.result.pollOnly, true)
+  // The grant says it is not included: an ordinary finished visit.
+  const granted = await connectedBackup({ row: {
+    schema: 1, shop: 'bm', serial: 1, definition_version: 1, issued_at: '2026-12-22T09:00:00Z', full: false, enforcement: 'on',
+    plan: { key: 'basic', name: { en: 'Basic', km: 'Basic' } }, features: { backup_auto: false }, limits: {}, comes_with: {},
+  } })
+  assert.equal(granted.took, 0)
+  assert.equal(granted.result.code, 'scheduled_backup_not_in_plan')
+  assert.equal(granted.result.incomplete, undefined)
+
   // ---- Drive queue messages and cron step --------------------------------
   const queue = (w) => w.load('queue.ts')
   async function runQueueMessage(w, kind) {

@@ -46,15 +46,25 @@ export function parsePlanGrant(raw: string | null | undefined): PlanGrant | null
 }
 
 let held: PlanGrant | null = null
+let rowMissing = false
 
-// Called after each successful read of the row. A missing or unreadable row never displaces the last good one.
+// Called after each successful read; raw is null when there is no row. A missing or unreadable row never displaces the last good grant.
 export function acceptPlanGrant(raw: string | null): void {
+  if (raw === null) { rowMissing = true; return }
   const next = parsePlanGrant(raw)
   if (next) held = next
+  else console.error('[plan] the stored grant is not usable')
 }
 
 export const currentPlanGrant = (): PlanGrant | null => held
 
+// A read found no row. With nothing held, a valid PRODUCT_PLAN then stands in.
+export const planRowMissing = (): boolean => rowMissing
+
+// False until some read has answered usably. A failed read or an unusable row is no answer.
+export const planGrantKnown = (): boolean => !!held || rowMissing
+
 export function __resetPlanGrantForTests(): void {
   held = null
+  rowMissing = false
 }
