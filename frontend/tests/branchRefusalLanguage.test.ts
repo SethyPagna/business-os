@@ -429,5 +429,12 @@ await runTest('a refusal that quotes a reason or a figure uses the exact words t
   assert.ok(EN.delivery_cost_unchanged.toLowerCase().includes(EN.delivery_actual_cost.toLowerCase()), 'English names the figure as labelled')
 })
 
+await runTest('the admin-only status refusal says stock is not moved, never that there is no stock', () => {
+  assert.match(EN.sale_status_no_stock_admin_only, /without moving stock\.$/)
+  const phrase = 'ដោយមិនផ្លាស់ប្ដូរស្តុក'
+  assert.ok(KM.dont_touch_stock_locked.includes(phrase), 'the status dialog itself says it this way')
+  assert.ok(KM.sale_status_no_stock_admin_only.includes(phrase))
+})
+
 if (failed) { console.error(`${failed} test(s) failed`); process.exit(1) }
 console.log('branch refusal language tests passed')

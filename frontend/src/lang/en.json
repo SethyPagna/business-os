@@ -7455,7 +7455,7 @@
   "sale_items_required": "Add items to the sale first.",
   "sale_points_customer_required": "Choose a customer to use points.",
   "sale_points_off": "Points are off in Settings. Not saved.",
-  "sale_status_no_stock_admin_only": "Only an admin can change status without stock.",
+  "sale_status_no_stock_admin_only": "Only an admin can change status without moving stock.",
   "sale_reason_note_required": "Add a note for \"Other\".",
   "sale_payment_only_not_paid": "Payment is only for completing a Not Paid sale.",
   "sale_payment_separately": "Save the payment on its own.",

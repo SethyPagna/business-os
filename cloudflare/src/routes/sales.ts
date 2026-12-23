@@ -2354,7 +2354,7 @@ app.patch('/:id/status', async (c) => {
   // units the caller explicitly said not to touch.
   const skipStockRequested = body.skip_stock === true || String(body.skip_stock ?? '') === 'true'
   if (skipStockRequested && !isAdminControlUser(user)) {
-    return c.json({ error: 'Only an admin can change status without stock.', code: 'sale_status_no_stock_admin_only' }, 403)
+    return c.json({ error: 'Only an admin can change status without moving stock.', code: 'sale_status_no_stock_admin_only' }, 403)
   }
 
   if (!saleStatus || !VALID_SALE_STATUSES.includes(saleStatus)) {
