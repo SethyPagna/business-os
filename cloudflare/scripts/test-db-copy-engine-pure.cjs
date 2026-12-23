@@ -155,6 +155,10 @@ async function verifierControls() {
   await reported('a dropped index', 'schema_differs', 'products', target(`DROP INDEX "${index.name}"`), target(index.sql))
   const trigger = w.target.prepare("SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name='products' LIMIT 1").get()
   await reported('a dropped trigger', 'schema_differs', trigger.name, target(`DROP TRIGGER "${trigger.name}"`), target(trigger.sql))
+  const body = w.target.prepare("SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name='products' LIMIT 1").get()
+  const changed = body.sql.replace(/\bBEGIN\b[\s\S]*\bEND\b/i, 'BEGIN SELECT 1; END')
+  assert.notEqual(changed, body.sql)
+  await reported('a changed trigger body', 'schema_differs', body.name, target(`DROP TRIGGER "${body.name}"; ${changed}`), target(`DROP TRIGGER "${body.name}"; ${body.sql}`))
   const next = w.target.prepare("SELECT seq FROM sqlite_sequence WHERE name='categories'").get().seq
   await reported('a lower next id', 'sequence_differs', 'sqlite_sequence', target(`UPDATE sqlite_sequence SET seq=${next - 1} WHERE name='categories'`), target(`UPDATE sqlite_sequence SET seq=${next} WHERE name='categories'`))
   await reported('a search index that differs', 'search_differs', 'products_fts',
@@ -179,6 +183,13 @@ const toVerify = async (w) => {
     assert.equal(await w.core.runCopyStep(w.ends(), w.jobId, 1), 'more')
   }
   throw new Error('never reached verify')
+}
+
+/** A child row whose parent is not there. */
+function orphan(db) {
+  db.exec('PRAGMA foreign_keys=OFF')
+  db.prepare('INSERT INTO user_notes(user_id) VALUES (999999)').run()
+  return db.prepare('PRAGMA foreign_key_check').all().length > 0
 }
 
 async function skippedTables() {
@@ -231,6 +242,33 @@ async function skippedTables() {
   assert.deepEqual([after, (await jobOf(lifted)).failure?.code], ['failed', 'lock_missing'])
   lifted.server.close()
   console.log('PASS a lock lifted during a run stops the job before "verified"')
+
+  // A broken reference that appears after every table was compared: only the foreign-key check can see it.
+  const broken = world()
+  await started(broken)
+  await toVerify(broken)
+  const reply = broken.server.fetch.bind(broken.server)
+  let orphaned = null
+  broken.server.fetch = (url, init) => {
+    if (!orphaned && String(init.body).includes('foreign_key_check')) orphaned = orphan(broken.target)
+    return reply(url, init)
+  }
+  const ended = await broken.core.runCopyStep(broken.ends(), broken.jobId, 100000)
+  broken.server.fetch = reply
+  assert.deepEqual([Boolean(orphaned), ended, (await jobOf(broken)).failure?.code], [true, 'failed', 'foreign_key_differs'])
+  broken.server.close()
+  console.log('PASS a broken reference in the new database (foreign_key_differs)')
+
+  // A lock that belongs to another move is no lock for this job.
+  const other = world()
+  await started(other)
+  other.data.exec("INSERT OR REPLACE INTO system_flags(key,value) VALUES('stock_transaction_permit','legacy-separate-pool-v1')")
+  other.data.exec(`UPDATE system_flags SET value = json_set(value, '$.jobId', 'another-job-0001') WHERE key = 'maintenance'`)
+  other.data.exec("DELETE FROM system_flags WHERE key='stock_transaction_permit'")
+  assert.equal(await other.core.runCopyStep(other.ends(), other.jobId, 1), 'failed')
+  assert.equal((await jobOf(other)).failure?.code, 'lock_missing')
+  other.server.close()
+  console.log('PASS the lock of another job stops the run')
 
   // Large rows: one share of the job stays inside the call budget and no answer carries more than the byte limit.
   for (const kb of [100, 300]) {

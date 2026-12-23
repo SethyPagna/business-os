@@ -297,6 +297,42 @@ async function outage() {
   console.log('PASS an outage past every retry shows as stalled and resume finishes the job')
 }
 
+/** Only a verified copy unlocks, only a named user who may restore backups acts, and the cache marker moves. */
+async function gates() {
+  const world = await boot()
+  world.data.exec("INSERT INTO users(username, name, password, is_active, permissions, organization_id, must_change_password) SELECT 'clerk', 'Clerk', password, 1, '{}', organization_id, 0 FROM users WHERE username = 'admin'")
+  const clerk = world.data.prepare("SELECT id FROM users WHERE username = 'clerk'").get().id
+  assert.equal(await refusalOf(world, 'begin', { direction: 'to-turso', actorId: clerk }), 'actor_not_permitted')
+  assert.equal(world.lockOf(world.data), undefined, 'nothing locked')
+  const jobId = (await world.operator('begin', { direction: 'to-turso', actorId: world.actorId })).json.jobId
+  assert.equal(await refusalOf(world, 'abort', { jobId, actorId: clerk }), 'actor_not_permitted')
+  const onD1 = world.env
+  await drain(world)
+  assert.equal((await world.operator('verify', { jobId, direction: 'to-turso' })).status, 200)
+  await switched(world, onD1)
+  assert.equal(await refusalOf(world, 'unlock', { jobId, actorId: world.actorId }), 'not_verified', 'a copy being checked again')
+  world.env = onD1
+  await world.restart()
+  await drain(world)
+  await switched(world, onD1)
+  assert.equal(await refusalOf(world, 'unlock', { jobId, actorId: clerk }), 'actor_not_permitted')
+  const lock = world.server.db.prepare("SELECT value FROM system_flags WHERE key = 'maintenance'").get().value
+  const setLock = (value) => {
+    world.server.db.exec("INSERT OR REPLACE INTO system_flags(key, value) VALUES ('stock_transaction_permit', 'legacy-separate-pool-v1')")
+    world.server.db.prepare("UPDATE system_flags SET value = ? WHERE key = 'maintenance'").run(value)
+    world.server.db.exec("DELETE FROM system_flags WHERE key = 'stock_transaction_permit'")
+  }
+  setLock(lock.replace(jobId, 'another-job-0001'))
+  assert.equal(await refusalOf(world, 'unlock', { jobId, actorId: world.actorId }), 'not_locked', 'the lock of another job')
+  setLock(lock)
+  const marker = () => world.server.db.prepare("SELECT value FROM system_flags WHERE key = 'data_epoch'").get()?.value
+  const before = marker()
+  assert.equal((await world.operator('unlock', { jobId, actorId: world.actorId })).status, 200)
+  assert.notEqual(marker(), before, 'nothing cached from before the move is served')
+  world.close()
+  console.log('PASS unlock needs a verified copy, its own lock and a permitted user, and moves the cache marker')
+}
+
 async function secrets() {
   const world = await boot()
   const echo = `SQLite error: no such table: ${TURSO.token} ${TURSO.url}`
@@ -330,6 +366,7 @@ async function secrets() {
   await abortAfterGoLive()
   await forbiddenMoves()
   await outage()
+  await gates()
   await secrets()
   console.log('\nOK')
 })().catch((error) => { process.stderr.write(`${util.inspect(error)}\n${lines.slice(-20).join('\n')}\n`); process.exitCode = 1 })
