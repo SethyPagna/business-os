@@ -108,5 +108,17 @@ runTest('the update bar is tinted and its Restart button is filled, so it is see
   assert.match(read('styles/main.css'), /\.ui-notice\.is-update \{ background: #dbeafe;/)
 })
 
+const packEn = JSON.parse(read('lang/en.json')) as Record<string, string>
+const packKm = JSON.parse(read('lang/km.json')) as Record<string, string>
+
+runTest('a standing connection notice never claims a save was lost', () => {
+  for (const key of ['offline_saving_blocked_title', 'server_reconnecting', 'pos_saving_needs_connection']) {
+    assert.match(packEn[key], /Can't save/, key)
+    assert.doesNotMatch(packEn[key], /Not saved/i, key)
+    assert.ok(packKm[key].includes('អាចរក្សាទុក'), key)
+    assert.ok(!packKm[key].includes('មិនបានរក្សាទុក'), key)
+  }
+})
+
 if (failed > 0) { console.error(`${failed} failed`); process.exit(1) }
 console.log('noticeLooks: all passed')

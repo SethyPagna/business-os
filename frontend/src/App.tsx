@@ -1409,7 +1409,7 @@ function OfflineModeBanner({ canWriteToServer, syncUrl, transientOutage }: Offli
   const statusSuffix = reconnecting && transientOutage?.status ? ` Status ${transientOutage.status}` : ''
   // App updates have their own top bar (AppUpdateBanner) and sidebar action;
   // this banner is only the connection: no connection = saving is blocked.
-  const title = reconnecting ? (t('server_reconnecting') || 'Reconnecting. Not saved.') : offline ? (t('offline_saving_blocked_title') || 'No connection. Not saved.') : t('offline_mode') || 'Offline mode'
+  const title = reconnecting ? (t('server_reconnecting') || "Reconnecting. Can't save yet.") : offline ? (t('offline_saving_blocked_title') || "No connection. Can't save.") : t('offline_mode') || 'Offline mode'
   const message = `${label}${statusSuffix}`
   const noticeFingerprint = persistentNoticeFingerprint(
     offline ? 'offline-outage' : 'offline-recovered',
