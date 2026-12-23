@@ -3,8 +3,9 @@
 #
 # Runs ONLY when someone presses "Run workflow" from main, and refuses to start unless the confirm box
 # holds the word console-deploy. It deploys the commit of main it was started from; no other ref can be
-# chosen. It uses the secrets of the `bm` environment (the account the console lives in) and touches
-# nothing else: no other Worker or database, no R2, no route and no domain.
+# chosen. It refuses a re-run, and a commit that is no longer the tip of main. It uses the secrets of the
+# `bm` environment (the account the console lives in) and touches nothing else: no other Worker or
+# database, no R2, no route and no domain.
 # ops/scripts/console-deploy-guard.mjs stops the run unless the config describes the console alone and
 # the name is free or already the console. It makes APP_ENCRYPTION_KEY and PASSWORD_PEPPER only when the
 # Worker lacks them and never prints them. SETUP_CODE is never set here: only the owner adds it, by hand.
@@ -46,6 +47,17 @@ jobs:
       run:
         shell: pwsh
     steps:
+      # GitHub's "Re-run" repeats an old run with its old commit, so it is refused here and in the deploy job.
+      - name: Refuse a re-run
+        shell: bash
+        env:
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          if [ "$RUN_ATTEMPT" != "1" ]; then
+            echo '::error::This is a re-run. Start a new run from main.'
+            exit 1
+          fi
+
       - name: Check the confirm word and the branch
         env:
           CONFIRM: ${{ inputs.confirm }}
@@ -67,6 +79,15 @@ jobs:
     environment: bm
     timeout-minutes: 15
     steps:
+      - name: Refuse a re-run
+        env:
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          if [ "$RUN_ATTEMPT" != "1" ]; then
+            echo '::error::This is a re-run. Start a new run from main.'
+            exit 1
+          fi
+
       # The commit of main the run was started from, and no other: the deploy token only ever meets
       # code that is on main. There is no ref to choose; to go back, revert on main and run again.
       - name: Check out this commit of main
@@ -74,6 +95,15 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+
+      # Asked of the repository now, after any wait for approval, not of the event that started the run.
+      - name: Refuse anything but the current tip of main
+        run: |
+          tip="$(git ls-remote origin refs/heads/main | awk '$2 == "refs/heads/main" { print $1 }')" || tip=''
+          if [ -z "$tip" ] || [ "$(git rev-parse HEAD)" != "$tip" ]; then
+            echo '::error::This is not the current tip of main. Start a new run from main.'
+            exit 1
+          fi
 
       - name: Set up Node
         uses: actions/setup-node@v4

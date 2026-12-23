@@ -6,7 +6,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { spawnSync } = require('node:child_process')
 const { pathToFileURL } = require('node:url')
-const { offMainReaches, SHAPES } = require('./workflow-main-check.cjs')
+const { runGuards } = require('./workflow-main-check.cjs')
 
 const ROOT = path.join(__dirname, '..', '..')
 const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8').replace(/\r\n/g, '\n')
@@ -203,17 +203,35 @@ async function main() {
     assert.ok(/Environments, bm[^.]*limited to (the branch )?main/.test(notes.replace(/\n# /g, ' ')), 'the environment rule')
     assert.ok(/processor time/.test(notes) && /10 ms/.test(notes), 'the processor time measurement')
   })
-  check('a branch or tag named origin/main cannot put a commit that is not on main into the run', () => {
-    for (const shape of SHAPES) assert.equal(offMainReaches(deployJob(workflowText), shape), false, shape)
-  })
-  check('red when the run takes a chosen ref and asks git for "origin/main"', () => {
-    const old = [
-      '', '  deploy:', '    steps:',
-      '      - uses: actions/checkout@v4', '        with:', '          ref: ${{ inputs.ref }}',
-      '      - run: git merge-base --is-ancestor HEAD origin/main || exit 1', '',
-    ].join('\n')
-    for (const shape of SHAPES) assert.equal(offMainReaches(old, shape), true, shape)
-  })
+  const gateJob = (yml) => yml.slice(yml.indexOf('\n  gate:\n'), yml.indexOf('\n  deploy:\n'))
+  // "Re-run failed jobs" repeats the deploy job without the gate, so each job asks for itself.
+  const noRerun = (yml) => {
+    for (const job of [gateJob(yml), deployJob(yml)]) {
+      assert.equal(runGuards(job, 'tip').passed, true)
+      assert.equal(runGuards(job, 'tip', { attempt: 2 }).passed, false, 'a re-run is refused')
+      assert.ok(job.indexOf('Start a new run') > 0 && job.indexOf('Start a new run') < job.indexOf('\n      - name: ', job.indexOf('- name: ') + 1), 'it is the first step')
+    }
+  }
+  check('a re-run of an old run is refused by the gate and again by the deploy job', () => noRerun(workflowText))
+  const onlyTip = (yml) => {
+    for (const state of ['moved', 'unreachable']) assert.equal(runGuards(deployJob(yml), state).passed, false, state)
+    for (const state of ['branch', 'tag']) {
+      const run = runGuards(deployJob(yml), state)
+      assert.ok(!run.passed || run.onTip, `a commit that is not on main got through (${state})`)
+    }
+  }
+  check('only the current tip of main is deployed, asked of the live repository', () => onlyTip(workflowText))
+  for (const [name, find, replace, scenario] of [
+    ['the re-run check is gone', /"\$RUN_ATTEMPT" != "1"/g, '"$RUN_ATTEMPT" = "x"', noRerun],
+    ['the tip is not compared', /"\$\(git rev-parse HEAD\)" != "\$tip"/, '"x" = "y"', onlyTip],
+    ['the event\'s commit is compared instead of the live tip', /tip="\$\([^\n]*/, 'tip="${{ github.sha }}"', onlyTip],
+  ]) {
+    check(`red when ${name}`, () => {
+      const changed = workflowText.replace(find, replace)
+      assert.notEqual(changed, workflowText)
+      assert.throws(() => scenario(changed), assert.AssertionError)
+    })
+  }
   for (const [name, find, replace] of [
     ['the config flag is dropped from the deploy', 'wrangler deploy --config console/wrangler.toml', 'wrangler deploy'],
     ['the main branch is not required', "'refs/heads/main'", "'refs/heads/x'"],
