@@ -45,6 +45,8 @@ export function parsePlanGrant(raw: string | null | undefined): PlanGrant | null
   if (!isRow(plan) || typeof plan.key !== 'string' || !plan.key) return null
   if (!isRow(plan.name) || typeof plan.name.en !== 'string' || typeof plan.name.km !== 'string') return null
   if (!every(g.features, (v) => typeof v === 'boolean')) return null
+  // A feature the grant does not name is included, so an empty list would give everything without saying so (`full` says so).
+  if (!g.full && !Object.keys(g.features as Row).length) return null
   if (!every(g.limits, (v) => v === null || isCount(v))) return null
   if (!every(g.comes_with, (v) => typeof v === 'string')) return null
   return g as unknown as PlanGrant
@@ -69,7 +71,7 @@ function refusalOf(next: PlanGrant, shopId: string): string | null {
 export function acceptPlanGrant(raw: string | null, shopId = ''): void {
   if (raw === null) { rowMissing = true; return }
   const next = parsePlanGrant(raw)
-  if (!next) return console.error('[plan] the stored grant is not usable')
+  if (!next) return console.error('[plan] the stored grant is not usable: it is not one this build reads, or it names no features')
   const refusal = refusalOf(next, shopId)
   if (refusal) console.error(`[plan] stored grant refused: ${refusal}`)
   else held = next

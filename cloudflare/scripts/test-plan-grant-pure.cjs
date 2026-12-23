@@ -344,6 +344,28 @@ check('first read finds an unusable row, nothing held: nothing is refused and th
   }
 })
 
+check('a grant that names no features is not a grant: reported, never "everything"', async () => {
+  const empty = grant({ serial: 8, features: {} })
+  flag('plan_grant', grant())
+  const w = isolate()
+  await w.read(connected())
+  flag('plan_grant', empty)
+  assert.match(await logged(() => w.read(connected())), /names no features/)
+  assert.deepEqual(has(w, connected()), [true, true, false], 'the held one stays')
+  assert.equal(w.grants.currentPlanGrant().serial, 7)
+  const cold = isolate()
+  const env = connected({ PRODUCT_PLAN: 'basic' })
+  assert.match(await logged(() => cold.at(env, 1000)), /names no features/)
+  assert.equal(cold.grants.currentPlanGrant(), null)
+  await quietly(() => nothingRefused(cold, env, 'nothing held'))
+  await quietly(() => cold.at(env, 1001))
+  assert.equal(cold.statements.length, 2, 'asked again on the next request')
+  // "Everything" is said with full, which needs no list.
+  flag('plan_grant', grant({ full: true, features: {} }))
+  await cold.read(env)
+  assert.equal(cold.grants.currentPlanGrant().full, true)
+})
+
 check('no grant at all: PRODUCT_PLAN with the built-in definition, enforced', async () => {
   for (const [plan, expected] of [['basic', [false, false, false]], ['pro', [true, false, false]], ['ultra', [true, true, true]]]) {
     const w = isolate()
