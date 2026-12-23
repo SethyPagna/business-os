@@ -13,45 +13,26 @@
 // to that list, so the catalog can describe the whole offer without any
 // screen or route pretending to enforce it.
 //
-// Runtime-dependency-free on purpose (type-only import below), like
-// planTier.ts: pure-test harnesses load this file directly, and reading the
-// plan can never perform I/O. The variable comes from wrangler [vars], so it
-// cannot change within an isolate's life and is cached after the first read.
+// No I/O, like planTier.ts: the plans and features are data compiled into the
+// Worker (generated from plans/definition.json), and the variable comes from
+// wrangler [vars], so it cannot change within an isolate's life and is cached
+// after the first read.
 
 import type { Env } from '../index'
+import { PLAN_DEFINITION } from './planDefinition.generated'
 
-export const PRODUCT_PLANS = ['basic', 'pro', 'max', 'ultra'] as const
-export type ProductPlan = (typeof PRODUCT_PLANS)[number]
+export type ProductPlan = (typeof PLAN_DEFINITION)['plans'][number]['key']
+// Lowest first.
+export const PRODUCT_PLANS: readonly ProductPlan[] = PLAN_DEFINITION.plans.map((plan) => plan.key)
 
 export type ProductFeatureStatus = 'built' | 'partly' | 'planned'
 export type ProductFeature = { plan: ProductPlan; status: ProductFeatureStatus }
+export type ProductFeatureKey = (typeof PLAN_DEFINITION)['features'][number]['key']
 
-export const PRODUCT_FEATURES = {
-  website: { plan: 'pro', status: 'built' },
-  site_editor: { plan: 'pro', status: 'built' },
-  reports_core: { plan: 'basic', status: 'built' },
-  roles_builtin: { plan: 'basic', status: 'built' },
-  accounts: { plan: 'pro', status: 'planned' },
-  loyalty: { plan: 'pro', status: 'partly' },
-  telegram: { plan: 'pro', status: 'built' },
-  inv_check: { plan: 'pro', status: 'built' },
-  roles_custom: { plan: 'pro', status: 'built' },
-  import: { plan: 'pro', status: 'built' },
-  backup_auto: { plan: 'pro', status: 'built' },
-  online_orders: { plan: 'max', status: 'planned' },
-  branch2: { plan: 'max', status: 'built' },
-  ai: { plan: 'max', status: 'built' },
-  gdrive: { plan: 'max', status: 'built' },
-  reports_all: { plan: 'max', status: 'built' },
-  import_history: { plan: 'max', status: 'built' },
-  branches_more: { plan: 'ultra', status: 'planned' },
-  own_brand: { plan: 'ultra', status: 'planned' },
-  instalments: { plan: 'ultra', status: 'planned' },
-  online_pay: { plan: 'ultra', status: 'planned' },
-  migration_service: { plan: 'ultra', status: 'built' },
-} as const satisfies Record<string, ProductFeature>
-
-export type ProductFeatureKey = keyof typeof PRODUCT_FEATURES
+export const PRODUCT_FEATURES = Object.fromEntries(PLAN_DEFINITION.features.map((feature) => [
+  feature.key,
+  { plan: PRODUCT_PLANS.find((plan) => (feature.in as readonly string[]).includes(plan)) as ProductPlan, status: feature.status },
+])) as Record<ProductFeatureKey, ProductFeature>
 
 export const ENFORCED_FEATURES = ['backup_auto', 'gdrive', 'ai'] as const satisfies readonly ProductFeatureKey[]
 export type EnforcedFeatureKey = (typeof ENFORCED_FEATURES)[number]
