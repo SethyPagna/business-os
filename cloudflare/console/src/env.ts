@@ -11,7 +11,7 @@ export type ConsoleEnv = {
   SETUP_CODE?: string
 }
 
-export type Session = { id: number; token: string }
+export type Session = { id: number; token: string; failedBefore: number }
 
 export type ConsoleContext = Context<{ Bindings: ConsoleEnv; Variables: { requestId: string; session: Session } }>
 

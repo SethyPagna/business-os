@@ -128,6 +128,23 @@ async function fullCeilingIsCheapToRefuse(options) {
 }
 check('the ceiling keeps one row per bucket and a refusal reads a handful', fullCeilingIsCheapToRefuse)
 
+async function perDay(options) {
+  const t = createConsole(options)
+  const mine = t.browser('203.0.113.71')
+  await t.setup(mine)
+  let at = 0
+  for (let round = 0; round < 4; round += 1) {
+    for (let i = 0; i < 25; i += 1) assert.equal((await fail(t, `198.51.100.${at += 1}`)).status, 401)
+    t.wait(61)
+  }
+  assert.equal((await fail(t, '192.0.2.88', {})).status, 429, 'an unknown browser waits, whatever the hour allows')
+  assert.equal((await t.signIn(mine)).status, 200, 'the known browser does not')
+  t.wait(24 * 60)
+  assert.equal((await fail(t, '192.0.2.88', {})).status, 200, 'the next day opens again')
+}
+check('unknown browsers share about a hundred wrong tries a day', perDay)
+mutant('there is no daily ceiling', { file: LIMITS, find: 'max: DAY_MAX,', replace: 'max: 1000000,' }, perDay)
+
 async function successCostsNoAllowance(options) {
   const t = await ready(options)
   for (let i = 0; i < 25; i += 1) assert.equal((await t.signIn(t.browser('203.0.113.90'))).status, 200)

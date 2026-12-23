@@ -102,8 +102,9 @@ app.post('/api/setup/start', open(setupStart))
 app.post('/api/setup/confirm', open(setupConfirm))
 
 app.get('/api/me', requireSession, async (c) => {
-  const owner = await getDb(c.env).prepare('SELECT username FROM owner_account WHERE id = 1').get<{ username: string }>()
-  return c.json({ username: owner?.username || '', token: await csrfToken(c.get('session').token) })
+  const owner = await getDb(c.env).prepare('SELECT username, failed_tries FROM owner_account WHERE id = 1').get<{ username: string; failed_tries: number }>()
+  const session = c.get('session')
+  return c.json({ username: owner?.username || '', failedTries: session.failedBefore + (owner?.failed_tries || 0), token: await csrfToken(session.token) })
 })
 
 // The page calls this while the owner is using it; one hour without it ends the session.

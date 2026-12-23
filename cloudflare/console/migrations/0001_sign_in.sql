@@ -5,6 +5,8 @@ CREATE TABLE owner_account (
   password_hash TEXT NOT NULL,
   totp_secret TEXT NOT NULL,
   last_totp_step INTEGER NOT NULL DEFAULT 0,
+  -- Wrong sign-in tries since the last sign-in, shown to the owner.
+  failed_tries INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL
 );
 
@@ -19,7 +21,9 @@ CREATE TABLE sessions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   token_hash TEXT NOT NULL UNIQUE,
   created_at INTEGER NOT NULL,
-  last_used_at INTEGER NOT NULL
+  last_used_at INTEGER NOT NULL,
+  -- owner_account.failed_tries as it stood when this session began.
+  failed_before INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE audit_log (

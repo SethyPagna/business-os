@@ -71,9 +71,10 @@ export async function signIn(c: ConsoleContext, body: Record<string, unknown>) {
   }
   const results = await db.batchOnce([
     {
-      sql: `INSERT INTO sessions (token_hash, created_at, last_used_at) SELECT @hash, @now, @now WHERE ${unspent.sql}`,
+      sql: `INSERT INTO sessions (token_hash, created_at, last_used_at, failed_before) SELECT @hash, @now, @now, (SELECT failed_tries FROM owner_account WHERE id = 1) WHERE ${unspent.sql}`,
       params: { hash: await sha256Hex(token), now, ...unspent.params },
     },
+    { sql: 'UPDATE owner_account SET failed_tries = 0 WHERE id = 1 AND EXISTS (SELECT 1 FROM sessions WHERE token_hash = @hash)', params: { hash: await sha256Hex(token) } },
     auditStatement('signin_ok', from.network, useRecovery ? 'recovery' : 'code', unspent),
     ...(useRecovery ? [auditStatement('recovery_used', from.network, null, unspent)] : []),
     useRecovery

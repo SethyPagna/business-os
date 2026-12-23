@@ -80,7 +80,7 @@ export async function setupConfirm(c: ConsoleContext, body: Record<string, unkno
       {
         sql: `INSERT INTO owner_account (id, username, password_hash, totp_secret, last_totp_step, updated_at)
           VALUES (1, @username, @passwordHash, @secret, @step, @at)
-          ON CONFLICT(id) DO UPDATE SET username = @username, password_hash = @passwordHash, totp_secret = @secret, last_totp_step = @step, updated_at = @at`,
+          ON CONFLICT(id) DO UPDATE SET username = @username, password_hash = @passwordHash, totp_secret = @secret, last_totp_step = @step, failed_tries = 0, updated_at = @at`,
         params: { username: pending.username, passwordHash: pending.passwordHash, secret: await encryptSecret(pending.secret, c.env.APP_ENCRYPTION_KEY), step, at },
       },
       { sql: 'DELETE FROM recovery_codes' },

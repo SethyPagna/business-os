@@ -170,6 +170,22 @@ async function resetDuringSignIn(options) {
 check('a sign-in that started before a reset gets no session', resetDuringSignIn)
 mutant('the batch does not check it is still the same account', { file: SIGNIN, find: 'password_hash = @seen', replace: '@seen IS @seen' }, resetDuringSignIn)
 
+async function wrongTriesAreShown(options) {
+  const t = await ready(options)
+  const b = t.browser()
+  await t.signIn(b)
+  assert.equal((await b.get('/api/me')).body.failedTries, 0)
+  for (let i = 0; i < 3; i += 1) await t.signIn(t.browser(`198.51.100.${i}`), { password: 'not-the-password-1' })
+  assert.equal((await b.get('/api/me')).body.failedTries, 3, 'tries during this session are shown')
+  await t.signIn(t.browser('198.51.100.7'), { password: 'not-the-password-1' })
+  await t.signIn(b)
+  assert.equal((await b.get('/api/me')).body.failedTries, 4, 'the next sign-in shows what happened since the last one')
+  await t.signIn(b)
+  assert.equal((await b.get('/api/me')).body.failedTries, 0, 'and then starts again')
+}
+check('the owner is told the wrong tries since the last sign-in', wrongTriesAreShown)
+mutant('wrong tries are not counted', { file: 'console/src/limits.ts', find: 'failed_tries = failed_tries + 1', replace: 'failed_tries = failed_tries' }, wrongTriesAreShown)
+
 async function rotates(options) {
   const t = await ready(options)
   const b = t.browser()

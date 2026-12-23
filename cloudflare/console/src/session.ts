@@ -52,12 +52,12 @@ export async function pinDevice(c: ConsoleContext, deviceId: string | null): Pro
 async function loadSession(c: ConsoleContext) {
   const token = readSessionToken(c)
   if (!token) return null
-  const row = await getDb(c.env).prepare('SELECT id, created_at, last_used_at FROM sessions WHERE token_hash = @hash')
-    .get<{ id: number; created_at: number; last_used_at: number }>({ hash: await sha256Hex(token) })
+  const row = await getDb(c.env).prepare('SELECT id, created_at, last_used_at, failed_before FROM sessions WHERE token_hash = @hash')
+    .get<{ id: number; created_at: number; last_used_at: number; failed_before: number }>({ hash: await sha256Hex(token) })
   if (!row) return null
   const now = Date.now()
   if (now - row.created_at >= SESSION_MAX_MS || now - row.last_used_at >= SESSION_IDLE_MS) return null
-  return { id: row.id, token }
+  return { id: row.id, token, failedBefore: row.failed_before }
 }
 
 // GET only reads. A POST must also carry the session's own token header.

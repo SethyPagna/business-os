@@ -12,6 +12,8 @@ export const ACCOUNT_MAX = 30
 export const DEVICE_MAX = 20
 export const GLOBAL_MAX = 60
 export const GLOBAL_WINDOW_MS = 60 * 60 * 1000
+export const DAY_MAX = 100
+export const DAY_WINDOW_MS = 24 * 60 * 60 * 1000
 export const SETUP_RECORD_MAX = 50
 
 export type Attempt = { lockoutKey: string; gates: Gate[] }
@@ -27,6 +29,7 @@ export function attemptFor(kind: 'signin' | 'code', name: string, from: { ip: st
     lockoutKey: perNetworkLockoutKey(`${kind}:${name}`, from.ip),
     gates: [
       { bucket: `console:${kind}:global`, key: 'all', max: GLOBAL_MAX, windowMs: GLOBAL_WINDOW_MS },
+      { bucket: `console:${kind}:day`, key: 'all', max: DAY_MAX, windowMs: DAY_WINDOW_MS },
       { bucket: `console:${kind}:network`, key: from.network, max: NETWORK_MAX, windowMs: WINDOW_MS },
       { bucket: `console:${kind}:account`, key: name, max: ACCOUNT_MAX, windowMs: WINDOW_MS },
     ],
@@ -63,7 +66,10 @@ export async function admit(env: ConsoleEnv, attempt: Attempt): Promise<Admissio
     ok: true,
     fail: async (network) => {
       const state = await recordFailedLogin(shop, attempt.lockoutKey)
-      const statements = [auditStatement(`${attempt.lockoutKey.split(':')[0]}_fail`, network)]
+      const statements = [
+        auditStatement(`${attempt.lockoutKey.split(':')[0]}_fail`, network),
+        { sql: 'UPDATE owner_account SET failed_tries = failed_tries + 1 WHERE id = 1', params: {} },
+      ]
       if (state.locked) statements.push(auditStatement('lockout', network))
       await getDb(env).batchOnce(statements)
     },

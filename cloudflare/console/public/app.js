@@ -7,7 +7,7 @@ const TEXT = {
     add_key: 'Add this key to your authenticator app.', open_app: 'Open the authenticator app', finish: 'Finish',
     save_codes: 'Save these recovery codes now. They are shown only once. Each works one time.',
     next_code: 'To sign in, wait for the next code in your app.', signed_in_as: 'Signed in as', signout: 'Sign out',
-    signout_all: 'Sign out everywhere',
+    signout_all: 'Sign out everywhere', failed_tries: 'Wrong sign-in tries since your last sign-in:',
     signin_failed: 'Wrong user name, password or code.', too_many_attempts: 'Too many tries. Wait, then try again.',
     setup_code_wrong: 'Wrong setup code.', code_wrong: 'Wrong code.', setup_expired: 'Time ran out. Start again.',
     username_invalid: 'User name: 3 or more letters or numbers, no spaces.', password_too_short: 'The password is too short.',
@@ -21,7 +21,7 @@ const TEXT = {
     add_key: 'បញ្ចូលសោនេះទៅក្នុងកម្មវិធីផ្ទៀងផ្ទាត់របស់អ្នក។', open_app: 'បើកកម្មវិធីផ្ទៀងផ្ទាត់', finish: 'បញ្ចប់',
     save_codes: 'រក្សាទុកកូដសង្គ្រោះទាំងនេះឥឡូវនេះ។ វាបង្ហាញតែម្ដងគត់។ កូដនីមួយៗប្រើបានម្ដង។',
     next_code: 'ដើម្បីចូលគណនី សូមរង់ចាំលេខកូដបន្ទាប់ក្នុងកម្មវិធី។', signed_in_as: 'បានចូលជា', signout: 'ចាកចេញ',
-    signout_all: 'ចាកចេញពីគ្រប់ឧបករណ៍',
+    signout_all: 'ចាកចេញពីគ្រប់ឧបករណ៍', failed_tries: 'ការចូលខុស ចាប់ពីអ្នកចូលលើកមុន៖',
     signin_failed: 'ឈ្មោះអ្នកប្រើ ពាក្យសម្ងាត់ ឬលេខកូដមិនត្រឹមត្រូវ។', too_many_attempts: 'ព្យាយាមច្រើនពេក។ រង់ចាំ រួចសាកម្ដងទៀត។',
     setup_code_wrong: 'កូដរៀបចំមិនត្រឹមត្រូវ។', code_wrong: 'លេខកូដមិនត្រឹមត្រូវ។', setup_expired: 'ហួសពេលហើយ។ សូមចាប់ផ្ដើមម្ដងទៀត។',
     username_invalid: 'ឈ្មោះអ្នកប្រើ៖ អក្សរឡាតាំង ឬលេខ ៣ តួឡើងទៅ គ្មានដកឃ្លា។', password_too_short: 'ពាក្យសម្ងាត់ខ្លីពេក។',
@@ -129,6 +129,8 @@ const pages = {
     const me = await call('/api/me')
     if (!me.ok) return location.replace('/signin')
     byId('who').textContent = me.json.username
+    byId('tries-count').textContent = String(me.json.failedTries)
+    byId('tries').hidden = !me.json.failedTries
     const token = me.json.token
     let touched = 0
     // Keeps the session while the page is in use; an hour without use ends it.
