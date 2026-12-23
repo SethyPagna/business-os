@@ -430,7 +430,7 @@ function CatalogAboutSection(props: CatalogAboutSectionProps) {
           <div className="flex items-start gap-3 pt-4 sm:gap-4">
             {showRoundLogo ? (
               <div
-                className={`flex shrink-0 items-center justify-center overflow-hidden rounded-full ${hasCover ? '' : '-mt-11 sm:-mt-14 border-4 border-[#f4f1ea] dark:border-[#0b0b0c]'}`}
+                className={`flex shrink-0 items-center justify-center overflow-hidden rounded-full ${hasCover ? '' : '-mt-11 sm:-mt-14 border-4 border-[#ffffff] dark:border-[#0b0b0c]'}`}
                 style={{ height: `${logoSizePx}px`, width: `${logoSizePx}px` }}
               >
                 {previewConfig.showLogo && versionedBusinessLogo ? (
@@ -742,7 +742,7 @@ const consentStore = (): Storage | null => {
 
 const CHIP = 'inline-flex min-h-10 items-center rounded-full border px-3.5 text-sm leading-6 transition'
 const CHIP_IDLE = 'border-stone-500 bg-white text-[#23201b] hover:border-[#7a5c22] dark:border-neutral-500 dark:bg-neutral-900 dark:text-neutral-100 dark:hover:border-amber-300'
-const CHIP_ACTIVE = 'border-[#23201b] bg-[#23201b] text-[#f4f1ea] dark:border-amber-300 dark:bg-amber-300 dark:text-neutral-900'
+const CHIP_ACTIVE = 'border-[#23201b] bg-[#23201b] text-[#ffffff] dark:border-amber-300 dark:bg-amber-300 dark:text-neutral-900'
 
 function AssistantStockBadge({ status, copy }: { status?: string; copy: CopyFn }) {
   if (!status) return null

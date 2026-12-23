@@ -23,9 +23,9 @@ const catalogDir = path.join(here, '..', 'src', 'components', 'catalog')
 const read = (name: string) => fs.readFileSync(path.join(catalogDir, name), 'utf8').replace(/\r\n/g, '\n')
 
 // 1. The field line. Tailwind stone-500 / neutral-500 are the first steps that reach 3:1 against the
-//    ivory page (#f4f1ea), the white card and the dark ground; stone-400 / neutral-600, the draft
+//    white page, the white card and the dark ground; stone-400 / neutral-600, the draft
 //    colours, do not, and this is the assertion that tells them apart.
-const IVORY = '#f4f1ea'
+const IVORY = '#ffffff' // the light page
 const WHITE = '#ffffff'
 const DARK_GROUND = '#0b0b0c'
 const DARK_CARD = '#171717'

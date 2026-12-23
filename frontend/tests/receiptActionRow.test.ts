@@ -56,35 +56,30 @@ await runTest('the retired open_pdf key is gone from BOTH language packs', () =>
   assert.ok(kmPack.open_test_pdf)
 })
 
-await runTest('the action row is mirrored: Back on the left, Print, PDF and Image on the right', () => {
-  const backIdx = receiptSource.indexOf('onClick={onClose}')
-  const printIdx = receiptSource.indexOf('<Printer className="h-4 w-4 shrink-0" />')
-  const pdfIdx = receiptSource.indexOf('<FileText className="h-4 w-4 shrink-0" />')
-  const imageIdx = receiptSource.indexOf('<ImageDown className="h-4 w-4 shrink-0" />')
-  assert.ok(backIdx > 0, 'the Back button must exist')
-  assert.ok(printIdx > 0, 'the Print action must exist')
-  assert.ok(pdfIdx > 0, 'the deterministic PDF action must exist')
-  assert.ok(imageIdx > 0, 'the Image action must exist')
-  assert.ok(backIdx < printIdx, 'Back must precede Print in the toolbar')
-  assert.ok(printIdx < pdfIdx, 'Print must precede PDF on the right side')
-  assert.ok(pdfIdx < imageIdx, 'PDF must precede Image on the right side')
-  assert.match(receiptSource, /className="ml-auto flex min-w-0 items-center justify-end gap-1\.5 sm:gap-2"/,
+// Dec 23 2026: the row folds by the room it has (receiptToolbarFold.ts); what does not fit goes to More.
+await runTest('the action row is mirrored: Back and options on the left, Print, PDF, Image and More on the right', () => {
+  const at = (text: string) => receiptSource.indexOf(text)
+  const order = [
+    'onClick={onClose}', 'languageChoices.map(', 'onClick={onReturn}', '<Printer className="h-4 w-4 shrink-0" />',
+    '<FileText className="h-4 w-4 shrink-0" />', '<ImageDown className="h-4 w-4 shrink-0" />', '<MoreHorizontal className="h-5 w-5" />',
+  ]
+  order.forEach((text, index) => {
+    assert.ok(at(text) > 0, `${text} is in the row`)
+    if (index) assert.ok(at(order[index - 1]) < at(text), `${order[index - 1]} comes before ${text}`)
+  })
+  assert.match(receiptSource, /className=\{`ml-auto flex shrink-0 items-center justify-end/,
     'the export actions must be pushed to the right edge of the row')
 })
 
 await runTest('the row cannot overflow on small screens', () => {
-  const toolbarStart = receiptSource.indexOf('flex flex-shrink-0 items-center gap-1.5 overflow-x-auto')
-  assert.ok(toolbarStart > 0, 'the toolbar keeps its single-row, scroll-safe container')
+  const toolbarStart = receiptSource.indexOf('<div ref={rowRef} data-receipt-toolbar=""')
+  assert.ok(toolbarStart > 0, 'the toolbar exists')
   const toolbar = receiptSource.slice(toolbarStart, receiptSource.indexOf('<div className="flex flex-1 justify-center overflow-auto p-4">'))
   assert.ok(toolbar.length > 0)
-  // Every secondary label collapses below sm; the icon and the 40px-class
-  // btn-primary/btn-secondary hit target stay. Print, the main action, keeps
-  // its word (receiptScreenSheet.test.ts).
-  const labels = toolbar.match(/<span className="[^"]*truncate[^"]*">/g) || []
-  assert.ok(labels.length >= 4, `expected the Print/PDF/Image/Back labels, found ${labels.length}`)
-  labels.forEach((label) => {
-    assert.match(label, /hidden [^"]*sm:inline/, `a toolbar label stays visible below sm: ${label}`)
-  })
+  // Back and Image keep only their icons when the row is narrow. Print, the main action, keeps its word
+  // (receiptScreenSheet.test.ts).
+  assert.equal((toolbar.match(/\{words \? <span className="whitespace-nowrap">/g) || []).length, 3, 'the Back and Image words fold away')
+  assert.doesNotMatch(toolbar, /\bsm:/, 'the row folds by its measured room, not by the screen width')
   assert.doesNotMatch(toolbar, /\bpx-4\b/, 'no oversized padding may widen the row below sm')
 })
 

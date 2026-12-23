@@ -32,7 +32,7 @@ function runTest(name: string, fn: () => void): void {
   }
 }
 
-const IVORY = '#f4f1ea'
+const IVORY = '#ffffff' // the label on the ink fill: white since 23 Dec 2026
 const CHARCOAL = '#23201b'
 const CHARCOAL_HOVER = '#3a352c'
 const IVORY_DARK = '#f5f1e8'
@@ -54,7 +54,7 @@ runTest('the consent Agree button uses the one storefront primary recipe, >= 4.5
   assert.ok(PORTAL_PRIMARY_BUTTON.includes(PORTAL_PRIMARY_COLORS), 'the button recipe carries the shared colours')
   assert.match(PORTAL_PRIMARY_BUTTON, /\bmin-h-11\b/, 'a 44 px target')
   assert.match(PORTAL_PRIMARY_COLORS, /(^| )bg-\[#23201b\]/)
-  assert.match(PORTAL_PRIMARY_COLORS, /(^| )text-\[#f4f1ea\]/)
+  assert.match(PORTAL_PRIMARY_COLORS, /(^| )text-\[#ffffff\]/)
   assert.match(PORTAL_PRIMARY_COLORS, /(^| )hover:bg-\[#3a352c\]/)
   assert.match(PORTAL_PRIMARY_COLORS, /dark:bg-\[#f5f1e8\]/)
   assert.match(PORTAL_PRIMARY_COLORS, /dark:text-\[#23201b\]/)

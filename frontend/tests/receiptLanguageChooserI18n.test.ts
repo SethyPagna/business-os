@@ -91,10 +91,10 @@ const settingsUses = (src.match(/RECEIPT_LANGUAGE_OPTIONS\.map\(/g) || []).lengt
 assert.equal(
   settingsUses,
   3,
-  `ReceiptSettings.tsx: RECEIPT_LANGUAGE_OPTIONS.map( must appear exactly 3 times (cards + two preview pill rows), found ${settingsUses}`,
+  `ReceiptSettings.tsx: RECEIPT_LANGUAGE_OPTIONS.map( must appear exactly 3 times (cards, desktop preview pills, phone preview list), found ${settingsUses}`,
 )
 assert.equal(
-  (src.match(/\{t\(option\.labelKey\) \|\| option\.label\}/g) || []).length,
+  (src.match(/t\(option\.labelKey\) \|\| option\.label/g) || []).length,
   3,
   'ReceiptSettings.tsx must label all three chooser rows through t(labelKey) || English fallback',
 )
@@ -106,20 +106,11 @@ assert.equal(
   1,
   'Receipt.tsx: the printable receipt switcher must render from RECEIPT_LANGUAGE_OPTIONS exactly once',
 )
-assert.ok(receipt.includes('onClick={() => setLang(option.value)}'), 'Receipt.tsx switcher must still call setLang with the option value')
-assert.ok(
-  receipt.includes('<span className="sm:hidden">{option.code}</span>'),
-  'Receipt.tsx switcher must show the short code below sm so the toolbar stays one line on a phone',
-)
-assert.ok(
-  receipt.includes('<span className="hidden sm:inline">{t?.(option.labelKey) || option.label}</span>'),
-  'Receipt.tsx switcher must show the keyed word from sm up',
-)
-assert.ok(
-  receipt.includes('aria-label={t?.(option.labelKey) || option.label}'),
-  'Receipt.tsx switcher must name each option by its keyed word for assistive tech',
-)
+// Dec 23 2026: the receipt view's switcher is a group in its More list, one keyed word per row, current ticked.
+assert.ok(receipt.includes('onSelect: () => setLang(option.value)'), 'Receipt.tsx switcher must still call setLang with the option value')
+assert.ok(receipt.includes('label: t?.(option.labelKey) || option.label,'), 'Receipt.tsx switcher must name each option by its keyed word')
+assert.ok(receipt.includes('checked: lang === option.value,'), 'Receipt.tsx switcher must show the current language')
 
 console.log(
-  'PASS receipt-language choosers (ReceiptSettings cards + preview pills, printable Receipt switcher) share one RECEIPT_LANGUAGE_OPTIONS constant: keyed labels with English fallbacks, real Khmer in km.json, short codes below sm on the receipt toolbar',
+  'PASS receipt-language choosers (ReceiptSettings cards + preview lists, printable Receipt list) share one RECEIPT_LANGUAGE_OPTIONS constant: keyed labels with English fallbacks, real Khmer in km.json',
 )
