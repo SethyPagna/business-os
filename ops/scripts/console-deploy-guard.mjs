@@ -8,7 +8,7 @@
 //            Worker does not have them. Their values are never printed. Existing ones are never replaced.
 //   after    Checks the public address.
 //
-// Usage: console-deploy-guard.mjs before|secrets|after
+// Usage: console-deploy-guard.mjs before|secrets|after [path to the console's wrangler.toml]
 // Needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in the environment. Neither value is ever printed.
 
 import { randomBytes } from 'node:crypto'
@@ -215,8 +215,10 @@ async function main() {
     console.error('Usage: console-deploy-guard.mjs before|secrets|after')
     return 2
   }
+  // The workflow runs this file from a checkout of main and names the config of the commit being deployed.
+  const configPath = process.argv[3] || CONFIG_PATH
   try {
-    return await run(process.env)
+    return await run(process.env, { readConfig: () => readFileSync(configPath, 'utf8'), writeConfig: (text) => writeFileSync(configPath, text) })
   } catch (e) {
     console.error(e instanceof GuardError ? e.message : 'The guard stopped on an unexpected error (' + (e && e.name ? e.name : 'Error') + ').')
     return 1

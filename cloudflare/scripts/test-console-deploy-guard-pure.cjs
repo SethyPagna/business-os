@@ -4,6 +4,7 @@
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
+const { spawnSync } = require('node:child_process')
 const { pathToFileURL } = require('node:url')
 
 const ROOT = path.join(__dirname, '..', '..')
@@ -167,6 +168,13 @@ async function main() {
     assert.equal(cloud.calls.filter((c) => c.method === 'PUT').length, 0)
   })
 
+  check('the guard checks the config file it is given', () => {
+    const env = { ...process.env, CLOUDFLARE_API_TOKEN: '', CLOUDFLARE_ACCOUNT_ID: '' }
+    const run = spawnSync(process.execPath, [path.join(ROOT, 'ops', 'scripts', 'console-deploy-guard.mjs'), 'before', path.join(ROOT, 'cloudflare', 'wrangler.toml')], { env, encoding: 'utf8' })
+    assert.equal(run.status, 1)
+    assert.match(run.stderr, /not the console's own/)
+  })
+
   const workflowText = read('.github', 'workflows', 'console-deploy.yml')
   const workflow = (yml) => {
     const on = yml.slice(yml.indexOf('\non:\n'), yml.indexOf('\npermissions:'))
@@ -179,12 +187,25 @@ async function main() {
     assert.ok(yml.indexOf('d1 migrations apply') < yml.indexOf('wrangler deploy'))
     assert.ok(yml.indexOf('guard.mjs before') < yml.indexOf('d1 migrations apply'))
     assert.ok(!/SETUP_CODE:|secrets\.SETUP_CODE|secret put/.test(yml))
+    // Only a commit already on main may run, and it is refused before any of its packages or code run.
+    const ancestor = yml.indexOf('git merge-base --is-ancestor HEAD origin/main')
+    assert.ok(ancestor > 0 && ancestor < yml.indexOf('npm ci'))
+    const release = yml.slice(yml.indexOf('path: release') - 200, yml.indexOf('path: release') + 200)
+    assert.ok(release.includes('ref: ${{ inputs.ref }}') && release.includes('fetch-depth: 0'), 'the chosen ref is checked out with full history')
+    const kit = /path: kit\n[\s\S]{0,200}/.exec(yml)?.[0] || ''
+    assert.ok(yml.includes('ref: ${{ github.sha }}') && kit.includes('/ops/scripts/console-deploy-guard.mjs'))
+    const guardRuns = yml.split('\n').filter((l) => /run:.*console-deploy-guard\.mjs/.test(l))
+    assert.equal(guardRuns.length, 3)
+    for (const line of guardRuns) assert.match(line, /node kit\/ops\/scripts\/console-deploy-guard\.mjs/)
+    assert.ok(guardRuns[0].includes('before release/cloudflare/console/wrangler.toml'))
   }
   check('the workflow is manual, protected, from main, always names the console config and migrates first', () => workflow(workflowText))
   for (const [name, find, replace] of [
     ['the config flag is dropped from the deploy', 'wrangler deploy --config console/wrangler.toml', 'wrangler deploy'],
     ['the main branch is not required', "'refs/heads/main'", "'refs/heads/x'"],
     ['a push would deploy', '  workflow_dispatch:\n', '  push:\n  workflow_dispatch:\n'],
+    ['a commit off main is accepted', 'git merge-base --is-ancestor HEAD origin/main', 'git log -1'],
+    ['the guard runs from the chosen ref', 'node kit/ops/scripts/console-deploy-guard.mjs before', 'node release/ops/scripts/console-deploy-guard.mjs before'],
   ]) {
     check(`red when ${name}`, () => {
       assert.ok(workflowText.includes(find))
