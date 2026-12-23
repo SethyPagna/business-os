@@ -199,7 +199,7 @@ test.describe('the update bar and the sign-in screen before the language pack ar
 
       const bar = page.locator('[role="alert"]').filter({ has: page.getByRole('button') }).first()
       await expect(bar).toBeVisible()
-      await expect(bar).toContainText('A new version is ready.')
+      await expect(bar).toContainText(packs.en.app_update_ready)
       await expect(bar.getByRole('button', { name: 'Restart now' })).toBeVisible()
       await expect(page.getByText('Password', { exact: true }).first()).toBeVisible()
       expect(await rawKeysOnPage(page), 'no raw key before the pack arrives').toEqual([])
@@ -260,7 +260,7 @@ test.describe('pwa update bar', () => {
 
     const bar = page.locator(UPDATE_BAR)
     await expect(bar).toBeVisible({ timeout: 30_000 })
-    await expect(bar).toContainText('A new version is ready.')
+    await expect(bar).toContainText(packs.en.app_update_ready)
     await expect(bar.getByRole('button', { name: 'Restart now' })).toBeVisible()
     // The owner's word for this bar is "full-width". Asserted geometrically,
     // because a centred card with the same text would satisfy every text
