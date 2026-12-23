@@ -96,9 +96,10 @@ runSuite('sql-parity-limits', async ({ target, report, prefix: p }) => {
       }
       const ms = Math.round(performance.now() - started)
       const [reader] = await driver.independent([q(`SELECT count(*) AS n FROM ${marks} WHERE tag = ?`, `holder-${mode}`)])
-      await holder.commit().catch(() => undefined)
+      // Whether the first writer could still commit says if the server ended its transaction to let the second one in.
+      const holderCommit = await holder.commit().then(() => 'accepted', (thrown) => safe(thrown.message))
       await holder.close()
-      const turso = { code: error?.code ?? 'accepted', retryable: error?.retryable ?? null, raw: error ? safe(error.raw) : null, ms, readWhileHeld: isSqlError(reader) ? reader.code : reader.rows[0].n }
+      const turso = { code: error?.code ?? 'accepted', retryable: error?.retryable ?? null, raw: error ? safe(error.raw) : null, ms, readWhileHeld: isSqlError(reader) ? reader.code : reader.rows[0].n, holderCommit, holderRowsSaved: await saved(`holder-${mode}`) }
       const detail = { statements: [statement.sql], d1: 'a second writer waits its turn and saves', turso }
       if (error?.code === 'busy' && error.retryable && (await saved(`second-${mode}`)) === 0) report.difference(`G25-second-writer-${mode}`, detail, 'second-writer-busy')
       else if (!error) report.measured(`G25-second-writer-${mode}`, `the server let the second writer wait ${ms} ms and saved it`, detail)
