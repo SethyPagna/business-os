@@ -7,6 +7,7 @@ import ImageDown from 'lucide-react/dist/esm/icons/image-down.js'
 import Printer from 'lucide-react/dist/esm/icons/printer.js'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import Undo2 from 'lucide-react/dist/esm/icons/undo-2.js'
+import MoreHorizontal from 'lucide-react/dist/esm/icons/more-horizontal.js'
 import { useApp as useAppHook } from '../../AppContext.tsx'
 import { fmtDateTime24 } from '../../utils/formatters.ts'
 import { receiptDeliveryFigures, receiptLineFigures, receiptLineSavingsUsd } from '../../utils/receiptLineMath'
@@ -15,8 +16,7 @@ import { parseReceiptTemplate } from '../receipt-settings/template'
 import { RECEIPT_LANGUAGE_OPTIONS } from '../receipt-settings/constants'
 import { buildAppliedReceiptConfig, isReceiptCardPaper, receiptRenditionPrintSettings } from '../../utils/receiptAppliedConfig.ts'
 import ReceiptQrCodes, { ReceiptPaymentQr, normalizeQrSocialLinksForReceipt, type ReceiptQrEntry } from './ReceiptQrCodes.tsx'
-import LazyPortalMenu from '../shared/LazyPortalMenu'
-import InfoHint from '../shared/InfoHint.tsx'
+import ActionListMenu from './ActionListMenu.tsx'
 import { RECEIPT_CONTRAST_ATTR, normalizeReceiptTextContrast } from '../../utils/receiptTextContrast.ts'
 import { contactDisplayAddress, deliveryDisplayAddress } from '../contacts/contactOptionUtils.ts'
 import {
@@ -151,8 +151,7 @@ interface ReceiptProps {
   onReturn?: () => void
   returnLabel?: string
   // Non-empty when the sale cannot be returned (cancelled / already fully
-  // returned) -- the button stays visible but inert, with the reason behind
-  // an InfoHint rather than as inline prose in this one-row toolbar.
+  // returned): the More list shows Return inert, with this reason under it.
   returnDisabledReason?: string
   _previewMode?: boolean
 }
@@ -1006,13 +1005,6 @@ export default function Receipt({ sale, settings = {}, onClose, onReturn, return
     if (message) notify?.(message, 'error')
   }
 
-  // The running export's control reads "Waiting for QR codes..." while the
-  // print is held for one, so a disabled button never looks like a hang.
-  const exportLabel = (mode: ReceiptExportMode, idle: string, busy: string): string => {
-    if (pdfBusy !== mode) return idle
-    return waitingForQr ? (t?.('receipt_qr_waiting') || 'Waiting for QR codes...') : busy
-  }
-
   const exportReceiptVariant = async (printTools: ReceiptPrintModule, mode: ReceiptExportMode, variant: ReceiptVariant, qrHooks: QrExportHooks, previewWindow?: Window | null) => {
     const target = variant === 'compact' ? compactPrintRef.current : printRef.current
     const variantSettings = variant === 'compact' ? compactPrintSettings : fullPrintSettings
@@ -1164,186 +1156,147 @@ export default function Receipt({ sale, settings = {}, onClose, onReturn, return
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-gray-100 dark:bg-zinc-900">
-      {/* ONE compact toolbar row (user, Aug 30: the buttons stacked into
-          multiple rows here, "not compact one row"). N9(b) + N4 (owner, Sep 6
-          2026) MIRRORED it -- Back on the LEFT, Print and Image on the RIGHT --
-          and dropped "Open PDF": the replacement here is Download PDF, a
-          deterministic exact-size file rather than another print-preview
-          alias. Below sm every
-          label but Print's collapses to its icon. The row is narrower than the
-          screen (a 448px window on a desktop), so it wraps rather than cuts
-          (main.css, data-receipt-toolbar). */}
-      <div data-receipt-toolbar="" className="flex flex-shrink-0 items-center gap-1.5 overflow-x-auto border-b border-gray-200 bg-white px-3 py-2 dark:border-zinc-700 dark:bg-zinc-800 sm:gap-2 sm:py-3">
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-        <button
-          type="button"
-          className="btn-secondary min-w-0 justify-center px-2.5 py-2 text-sm sm:px-3"
-          onClick={onClose}
-          title={t?.('back') || 'Back'}
-          aria-label={t?.('back') || 'Back'}
-        >
-          <span className="inline-flex min-w-0 items-center justify-center gap-1.5">
-            <ArrowLeft className="h-4 w-4 shrink-0" />
-            <span className="hidden truncate sm:inline">{t?.('back') || 'Back'}</span>
-          </span>
-        </button>
-        <div className="flex gap-1 rounded-lg bg-gray-100 p-1 dark:bg-zinc-700">
-          {RECEIPT_LANGUAGE_OPTIONS.map((option) => (
-            <button
-              key={option.value}
-              type="button"
-              onClick={() => setLang(option.value)}
-              aria-label={t?.(option.labelKey) || option.label}
-              title={t?.(option.labelKey) || option.label}
-              className={`whitespace-nowrap rounded-md px-1.5 py-1 text-xs font-medium transition-colors sm:px-2.5 ${lang === option.value ? 'bg-blue-600 text-white' : 'text-gray-500 hover:bg-gray-200 dark:text-gray-300 dark:hover:bg-zinc-600'}`}
-            >
-              <span className="sm:hidden">{option.code}</span>
-              <span className="hidden sm:inline">{t?.(option.labelKey) || option.label}</span>
-            </button>
-          ))}
-        </div>
-        {onReturn ? (
-          <span className="inline-flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              className="btn-secondary min-w-0 justify-center px-2.5 py-2 text-sm text-orange-700 disabled:cursor-not-allowed disabled:opacity-50 dark:text-orange-300 sm:px-3"
-              onClick={onReturn}
-              disabled={returnDisabledReason !== ''}
-              title={returnLabel || t?.('return') || 'Return'}
-              aria-label={returnLabel || t?.('return') || 'Return'}
-            >
-              <span className="inline-flex min-w-0 items-center justify-center gap-1.5">
-                <Undo2 className="h-4 w-4 shrink-0" />
-                <span className="hidden truncate sm:inline">{returnLabel || t?.('return') || 'Return'}</span>
-              </span>
-            </button>
-            {returnDisabledReason ? (
-              <InfoHint text={returnDisabledReason} label={returnLabel || t?.('return') || 'Return'} />
-            ) : null}
-          </span>
-        ) : null}
+      {/* One row at every width (owner, Dec 23 2026: the buttons went out of
+          bounds on small screens). Back on the left; Print keeps its word,
+          Image stays one tap away as an icon, and everything else is in the
+          More list: PDF, the receipt language and Return. */}
+      <div data-receipt-toolbar="" className="flex flex-shrink-0 items-center gap-1.5 border-b border-gray-200 bg-white px-2 py-2 dark:border-zinc-700 dark:bg-zinc-800 sm:gap-2 sm:px-3">
+        <div className="flex shrink-0 items-center">
+          <button
+            type="button"
+            className="btn-secondary h-11 min-w-11 justify-center px-2.5 py-0 text-sm"
+            onClick={onClose}
+            title={t?.('back') || 'Back'}
+            aria-label={t?.('back') || 'Back'}
+          >
+            <span className="inline-flex items-center justify-center gap-1.5">
+              <ArrowLeft className="h-4 w-4 shrink-0" />
+              <span className="hidden sm:inline">{t?.('back') || 'Back'}</span>
+            </span>
+          </button>
         </div>
         <div className="ml-auto flex min-w-0 items-center justify-end gap-1.5 sm:gap-2">
-        {waitingForQr ? (
-          // Only while an export is held for a QR (Q13): a slow payment QR is
-          // waited for up to 30 s, and the cashier may stop waiting instead.
-          // Always labelled, even on a phone: it is the one way out of the wait.
-          <span className="inline-flex shrink-0 items-center gap-1.5" role="status" aria-live="polite">
-            <span className="sr-only">{t?.('receipt_qr_waiting') || 'Waiting for QR codes...'}</span>
-            <button type="button" className="btn-secondary min-w-0 justify-center px-2.5 py-2 text-sm leading-normal sm:px-3" onClick={cancelQrWait}>
-              {t?.('cancel') || 'Cancel'}
+          {compactSalesReceipt ? (
+            // The 80x50 card and the full receipt are two print formats, so
+            // Print asks which: All / 80×50 / Default. "All" prints the two as
+            // separate files, never one combined print.
+            <ActionListMenu
+              label={t?.('print') || 'Print'}
+              className="btn-primary h-11 min-w-11 justify-center px-2.5 py-0 text-sm sm:px-3"
+              disabled={pdfBusy !== ''}
+              groups={[{ items: [
+                { label: t?.('all') || 'All', onSelect: () => { void exportBothSeparately('print') } },
+                { label: '80 × 50 mm', onSelect: () => { void exportReceiptPdf('print', 'compact') } },
+                { label: `${t?.('print_default') || 'Default'} · ${fullReceiptWidthMm} mm`, onSelect: () => { void exportReceiptPdf('print', 'full') } },
+              ] }]}
+            >
+              <span className="inline-flex items-center justify-center gap-1.5">
+                <Printer className="h-4 w-4 shrink-0" />
+                <span className="whitespace-nowrap">{t?.('print') || 'Print'}</span>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-80" />
+              </span>
+            </ActionListMenu>
+          ) : (
+            <button
+              type="button"
+              className="btn-primary h-11 min-w-11 justify-center px-2.5 py-0 text-sm sm:px-3"
+              onClick={() => exportReceiptPdf('print')}
+              disabled={pdfBusy !== ''}
+              title={t?.('print') || 'Print'}
+              aria-label={t?.('print') || 'Print'}
+            >
+              <span className="inline-flex items-center justify-center gap-1.5">
+                <Printer className="h-4 w-4 shrink-0" />
+                <span className="whitespace-nowrap">{t?.('print') || 'Print'}</span>
+              </span>
             </button>
-          </span>
-        ) : null}
-        {compactSalesReceipt ? (
-          // The 80x50 card and the full receipt are two print FORMATS. Rather
-          // than two dimension-labeled Print buttons (the old B5 layout),
-          // Print is ONE menu offering All / 80×50 / Default (user, Aug 29:
-          // "it should mention two options ... all, 80x50 and default").
-          // "All" opens the two as SEPARATE print files, never one combined
-          // print (printBothSeparately fires both windows together).
-          <LazyPortalMenu
-            align="auto"
-            compact
-            triggerWrapperClassName="min-w-0"
-            menuClassName="min-w-[11rem]"
-            trigger={(
-              <button
-                type="button"
-                className="btn-primary w-full min-w-0 justify-center px-2.5 py-2 text-sm sm:px-3"
-                disabled={pdfBusy !== ''}
-                aria-haspopup="true"
-                aria-label={t?.('print') || 'Print'}
-                title={t?.('print') || 'Print'}
-              >
-                <span className="inline-flex min-w-0 items-center justify-center gap-1.5">
-                  <Printer className="h-4 w-4 shrink-0" />
-                  <span className="whitespace-nowrap">{exportLabel('print', t?.('print') || 'Print', t?.('preparing_pdf') || 'Preparing PDF...')}</span>
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-80" />
-                </span>
-              </button>
-            )}
-            items={[
-              { label: t?.('all') || 'All', disabled: pdfBusy !== '', onClick: () => { void exportBothSeparately('print') } },
-              { label: '80 × 50 mm', disabled: pdfBusy !== '', onClick: () => { void exportReceiptPdf('print', 'compact') } },
-              { label: `${t?.('print_default') || 'Default'} · ${fullReceiptWidthMm} mm`, disabled: pdfBusy !== '', onClick: () => { void exportReceiptPdf('print', 'full') } },
+          )}
+          {compactSalesReceipt ? (
+            <ActionListMenu
+              label={t?.('receipt_image_short') || 'Image'}
+              className="btn-secondary h-11 min-w-11 justify-center px-2.5 py-0 text-sm"
+              disabled={pdfBusy !== ''}
+              groups={[{ items: [
+                { label: `${fullReceiptWidthMm} mm`, onSelect: () => { void exportReceiptPdf('image', 'full') } },
+                { label: '80 × 50 mm', onSelect: () => { void exportReceiptPdf('image', 'compact') } },
+                { label: t?.('all') || 'All', onSelect: () => { void exportBothSeparately('image') } },
+              ] }]}
+            >
+              <span className="inline-flex items-center justify-center gap-1.5">
+                <ImageDown className="h-4 w-4 shrink-0" />
+                <span className="hidden sm:inline">{t?.('receipt_image_short') || 'Image'}</span>
+              </span>
+            </ActionListMenu>
+          ) : (
+            <button
+              type="button"
+              className="btn-secondary h-11 min-w-11 justify-center px-2.5 py-0 text-sm"
+              onClick={() => exportReceiptPdf('image')}
+              disabled={pdfBusy !== ''}
+              title={t?.('receipt_image_short') || 'Image'}
+              aria-label={t?.('receipt_image_short') || 'Image'}
+            >
+              <span className="inline-flex items-center justify-center gap-1.5">
+                <ImageDown className="h-4 w-4 shrink-0" />
+                <span className="hidden sm:inline">{t?.('receipt_image_short') || 'Image'}</span>
+              </span>
+            </button>
+          )}
+          <ActionListMenu
+            label={t?.('more') || 'More'}
+            className="btn-secondary inline-flex h-11 w-11 items-center justify-center p-0"
+            groups={[
+              {
+                heading: compactSalesReceipt ? (t?.('download_pdf') || 'Download PDF') : undefined,
+                items: (compactSalesReceipt
+                  ? [
+                      { label: `${fullReceiptWidthMm} mm`, onSelect: () => { void exportReceiptPdf('pdf', 'full') } },
+                      { label: '80 × 50 mm', onSelect: () => { void exportReceiptPdf('pdf', 'compact') } },
+                      { label: t?.('all') || 'All', onSelect: () => { void exportBothSeparately('pdf') } },
+                    ]
+                  : [{ label: t?.('download_pdf') || 'Download PDF', onSelect: () => { void exportReceiptPdf('pdf') } }]
+                ).map((item) => ({ ...item, icon: <FileText className="h-4 w-4" />, disabled: pdfBusy !== '' })),
+              },
+              {
+                heading: t?.('language') || 'Language',
+                items: RECEIPT_LANGUAGE_OPTIONS.map((option) => ({
+                  label: t?.(option.labelKey) || option.label,
+                  checked: lang === option.value,
+                  onSelect: () => setLang(option.value),
+                })),
+              },
+              ...(onReturn ? [{ items: [{
+                label: returnLabel || t?.('return') || 'Return',
+                icon: <Undo2 className="h-4 w-4" />,
+                tone: 'warning' as const,
+                onSelect: onReturn,
+                disabled: returnDisabledReason !== '',
+                note: returnDisabledReason || undefined,
+              }] }] : []),
             ]}
-          />
-        ) : (
-        <button
-          type="button"
-          className="btn-primary min-w-0 justify-center px-2.5 py-2 text-sm sm:px-3"
-          onClick={() => exportReceiptPdf('print')}
-          disabled={pdfBusy !== ''}
-          title={t?.('print') || 'Print'}
-          aria-label={t?.('print') || 'Print'}
-        >
-          <span className="inline-flex min-w-0 items-center justify-center gap-1.5">
-            <Printer className="h-4 w-4 shrink-0" />
-            <span className="whitespace-nowrap">{exportLabel('print', t?.('print') || 'Print', t?.('preparing_pdf') || 'Preparing PDF...')}</span>
-          </span>
-        </button>
-        )}
-        {compactSalesReceipt ? (
-          <LazyPortalMenu
-            align="auto"
-            compact
-            triggerWrapperClassName="min-w-0"
-            menuClassName="min-w-[11rem]"
-            trigger={(
-              <button type="button" className="btn-secondary min-w-0 justify-center px-2.5 py-2 text-sm sm:px-3" disabled={pdfBusy !== ''} aria-haspopup="true" aria-label={t?.('download_pdf') || 'Download PDF'} title={t?.('download_pdf') || 'Download PDF'}>
-                <span className="inline-flex min-w-0 items-center justify-center gap-1.5"><FileText className="h-4 w-4 shrink-0" /><span className="hidden truncate sm:inline">{exportLabel('pdf', t?.('download_pdf') || 'Download PDF', t?.('preparing_pdf') || 'Preparing PDF...')}</span><ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-80" /></span>
-              </button>
-            )}
-            items={[
-              { label: `${fullReceiptWidthMm} mm`, disabled: pdfBusy !== '', onClick: () => { void exportReceiptPdf('pdf', 'full') } },
-              { label: '80 × 50 mm', disabled: pdfBusy !== '', onClick: () => { void exportReceiptPdf('pdf', 'compact') } },
-              { label: t?.('all') || 'All', disabled: pdfBusy !== '', onClick: () => { void exportBothSeparately('pdf') } },
-            ]}
-          />
-        ) : (
-          <button
-            type="button"
-            className="btn-secondary min-w-0 justify-center px-2.5 py-2 text-sm sm:px-3"
-            onClick={() => exportReceiptPdf('pdf')}
-            disabled={pdfBusy !== ''}
-            title={t?.('download_pdf') || 'Download PDF'}
-            aria-label={t?.('download_pdf') || 'Download PDF'}
           >
-            <span className="inline-flex min-w-0 items-center justify-center gap-1.5"><FileText className="h-4 w-4 shrink-0" /><span className="hidden truncate sm:inline">{exportLabel('pdf', t?.('download_pdf') || 'Download PDF', t?.('preparing_pdf') || 'Preparing PDF...')}</span></span>
-          </button>
-        )}
-        {compactSalesReceipt ? (
-          <LazyPortalMenu
-            align="auto"
-            compact
-            triggerWrapperClassName="min-w-0"
-            menuClassName="min-w-[11rem]"
-            trigger={(
-              <button type="button" className="btn-secondary min-w-0 justify-center px-2.5 py-2 text-sm sm:px-3" disabled={pdfBusy !== ''} aria-haspopup="true" aria-label={t?.('receipt_image_short') || 'Image'} title={t?.('receipt_image_short') || 'Image'}>
-                <span className="inline-flex min-w-0 items-center justify-center gap-1.5"><ImageDown className="h-4 w-4 shrink-0" /><span className="hidden truncate sm:inline">{exportLabel('image', t?.('receipt_image_short') || 'Image', t?.('saving_image') || 'Saving image...')}</span><ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-80" /></span>
-              </button>
-            )}
-            items={[
-              { label: `${fullReceiptWidthMm} mm`, disabled: pdfBusy !== '', onClick: () => { void exportReceiptPdf('image', 'full') } },
-              { label: '80 × 50 mm', disabled: pdfBusy !== '', onClick: () => { void exportReceiptPdf('image', 'compact') } },
-              { label: t?.('all') || 'All', disabled: pdfBusy !== '', onClick: () => { void exportBothSeparately('image') } },
-            ]}
-          />
-        ) : (
-          <button
-            type="button"
-            className="btn-secondary min-w-0 justify-center px-2.5 py-2 text-sm sm:px-3"
-            onClick={() => exportReceiptPdf('image')}
-            disabled={pdfBusy !== ''}
-            title={t?.('receipt_image_short') || 'Image'}
-            aria-label={t?.('receipt_image_short') || 'Image'}
-          >
-            <span className="inline-flex min-w-0 items-center justify-center gap-1.5"><ImageDown className="h-4 w-4 shrink-0" /><span className="hidden truncate sm:inline">{exportLabel('image', t?.('receipt_image_short') || 'Image', t?.('saving_image') || 'Saving image...')}</span></span>
-          </button>
-        )}
+            <MoreHorizontal className="h-5 w-5" />
+          </ActionListMenu>
         </div>
       </div>
+
+      {pdfBusy !== '' ? (
+        // Print and Image keep their own words while busy; this line says what
+        // is happening. A slow payment QR is waited for up to 30 s (Q13), and
+        // Cancel is the way out of that wait.
+        <div role="status" aria-live="polite" className="flex flex-shrink-0 flex-wrap items-center justify-center gap-2 bg-blue-50 px-3 py-1.5 text-sm leading-relaxed text-blue-800 dark:bg-blue-900/30 dark:text-blue-200">
+          <span>
+            {waitingForQr
+              ? (t?.('receipt_qr_waiting') || 'Waiting for QR codes...')
+              : pdfBusy === 'image' ? (t?.('saving_image') || 'Saving image...') : (t?.('preparing_pdf') || 'Preparing PDF...')}
+          </span>
+          {waitingForQr ? (
+            <button type="button" className="btn-secondary h-11 px-3 py-0 text-sm" onClick={cancelQrWait}>
+              {t?.('cancel') || 'Cancel'}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="flex flex-1 justify-center overflow-auto p-4">
         <div style={{ width: '100%', maxWidth: `calc(${Math.max(receiptWidthMm, compactSalesReceipt ? fullReceiptWidthMm : 0)}mm + 32px)` }}>

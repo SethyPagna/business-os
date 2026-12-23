@@ -40,7 +40,7 @@ const mainCss = fs.readFileSync(new URL('../src/styles/main.css', import.meta.ur
 assert.match(mainCss, /\[data-receipt-toolbar\],\s*\[data-receipt-toolbar\] > div \{\s*flex-wrap: wrap;/)
 const receipt = fs.readFileSync(new URL('../src/components/receipt/Receipt.tsx', import.meta.url), 'utf8')
 assert.match(receipt, /data-receipt-toolbar/)
-assert.equal(receipt.match(/<span className="whitespace-nowrap">\{exportLabel\('print'/g)?.length, 2)
+assert.equal(receipt.match(/<span className="whitespace-nowrap">\{t\?\.\('print'\) \|\| 'Print'\}<\/span>/g)?.length, 2)
 // Every sheet card on screen is the one shared card.
 assert.equal(receipt.match(/receiptSheetCardMaxWidth\(/g)?.length, 1)
 
