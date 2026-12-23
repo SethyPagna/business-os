@@ -160,11 +160,11 @@ export default function WriteConflictModal({ conflict, onClose, onReload }: Writ
   return (
     <Modal title={<span className="inline-flex min-w-0 items-center gap-2"><ConflictIcon aria-hidden="true" className={`h-4 w-4 shrink-0 ${CONFLICT_ICON_CLASS}`} /><span className="min-w-0">{tr('write_conflict_title', '{entity} changed on another device').replace('{entity}', entityLabel)}</span></span>} onClose={onClose} size="lg" unsavedChanges="read-only">
       <div className="space-y-5 text-sm text-gray-700 dark:text-gray-300">
-        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 dark:border-amber-900/60 dark:bg-amber-900/20">
-          <p className="font-semibold text-amber-800 dark:text-amber-300">
+        <div className="ui-notice is-warn flex-col items-start py-2">
+          <p className="font-semibold">
             {tr('write_conflict_older_version', 'Your screen was holding an older version of this {entityLower}.').replace('{entityLower}', entityLabel.toLowerCase())}
           </p>
-          <p className="mt-1 text-amber-700 dark:text-amber-200">
+          <p>
             {tr('write_conflict_background_refresh', 'We already refreshed the latest data in the background so you can review what won before trying again.')}
           </p>
         </div>

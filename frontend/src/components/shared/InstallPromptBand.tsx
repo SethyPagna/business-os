@@ -55,6 +55,35 @@ export default function InstallPromptBand({ translate }: { translate: InstallPro
     else void promptAppInstall()
   }
 
+  // The staff app's band is one row (owner A167); the shop keeps its own words and look below.
+  if (staffApp) {
+    const line = route === 'ios-share'
+      ? translate('install_staff_ios', 'Add to Home Screen', 'បន្ថែមទៅអេក្រង់ដើម')
+      : route === 'open-elsewhere'
+        ? translate('install_staff_elsewhere', 'Open in Chrome to install', 'បើក Chrome ដើម្បីដំឡើង')
+        : title
+    return (
+      <div ref={bandRef} className="ui-notice is-info pointer-events-auto w-full shadow-lg" role="status">
+        <img src={STAFF_APP_ICON} alt="" width={24} height={24} className="h-6 w-6 shrink-0 rounded-md" />
+        <span className="ui-notice-text">{line}</span>
+        {route === 'open-elsewhere' ? null : (
+          <button type="button" onClick={install} className="ui-notice-btn">
+            <Download aria-hidden="true" />
+            {translate('install_app_short', 'Install', 'ដំឡើង')}
+          </button>
+        )}
+        <button type="button" onClick={dismissInstallBand} aria-label={closeLabel} title={closeLabel} className="ui-notice-close">
+          <X aria-hidden="true" />
+        </button>
+        {iosStepsOpen ? (
+          <Suspense fallback={null}>
+            <IosInstallSteps translate={translate} onClose={() => setIosStepsOpen(false)} />
+          </Suspense>
+        ) : null}
+      </div>
+    )
+  }
+
   return (
     <div
       ref={bandRef}

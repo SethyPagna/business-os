@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+
+// Owner A167/A169: errors and notices use the shared look (never red text, never a yellow slab) and each entry bar is one line.
+
+const read = (path: string): string => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+
+let failed = 0
+function runTest(name: string, fn: () => void): void {
+  try { fn(); console.log(`PASS ${name}`) } catch (error) { failed += 1; console.error(`FAIL ${name}`); console.error(error) }
+}
+
+const between = (source: string, start: string, end: string): string => {
+  const from = source.indexOf(start)
+  assert.ok(from >= 0, `missing ${start}`)
+  const to = source.indexOf(end, from + start.length)
+  return source.slice(from, to < 0 ? source.length : to)
+}
+const whole = (path: string): string => read(path)
+const fn = (path: string, name: string): string => between(read(path), `function ${name}(`, '\n}\n')
+
+const app = 'App.tsx'
+const surfaces: Array<[string, string]> = [
+  ['sync error bar', fn(app, 'SyncErrorBanner')],
+  ['offline bar', fn(app, 'OfflineModeBanner')],
+  ['toast stack', between(read(app), 'function Notification(', 'createPortal(node')],
+  ['update bar', whole('components/shared/AppUpdateBanner.tsx')],
+  ['daily limit bar', whole('components/server/D1LimitBanner.tsx')],
+  ['read budget bar', whole('components/server/ReadBudgetBanner.tsx')],
+  ['saving blocked note', between(read('components/shared/SavingBlockedNote.tsx'), 'export default function SavingBlockedNote(', '\n}\n')],
+  ['pending outcome notice', whole('components/shared/PendingOutcomeNotice.tsx')],
+  ['staff install bar', between(read('components/shared/InstallPromptBand.tsx'), 'if (staffApp) {', '\n  return (\n    <div\n')],
+  ['forced password change', whole('components/auth/ForcedPasswordChange.tsx')],
+]
+const login = whole('components/auth/Login.tsx')
+
+const RED_OR_YELLOW = /\b(?:text|bg|border)-(?:red|rose|amber|yellow)-\d{2,3}/
+const usesShared = (source: string): boolean => /\bui-(?:notice|error)/.test(source) || /getNotificationColor\(/.test(source)
+const redOrYellow = (source: string): string | null => source.match(RED_OR_YELLOW)?.[0] ?? null
+
+for (const [name, source] of surfaces) {
+  runTest(`${name} uses the shared classes, no red or yellow utility colours`, () => {
+    assert.ok(usesShared(source), 'ui-notice / ui-error')
+    assert.equal(redOrYellow(source), null)
+  })
+}
+
+runTest('sign-in errors and notices use the shared classes', () => {
+  assert.equal((login.match(/\{error \? <div role="alert" className="ui-error">/g) ?? []).length, 6, 'every sign-in error line')
+  assert.doesNotMatch(login, /rounded-xl bg-(?:red|amber|green)-50/)
+  assert.doesNotMatch(login, /text-(?:red|rose)-\d/)
+})
+
+runTest('the toast colours are tones of the shared notice, not solid fills', () => {
+  const tones = fn('app/appShellUtils.ts', 'getNotificationColor')
+  assert.doesNotMatch(tones, /bg-/)
+  for (const tone of ['is-ok', 'is-error', 'is-warn', 'is-info']) assert.ok(tones.includes(tone), tone)
+})
+
+runTest('an error is dark text on a pale highlight, and a warning is not a yellow slab', () => {
+  const css = readFileSync(new URL('../src/styles/main.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+  const error = between(css, '.ui-error, .ui-error-field {', '}')
+  assert.match(error, /color: #111827;/)
+  assert.match(error, /border-left: 3px solid #dc2626;/)
+  const notice = between(css, '  .ui-notice {', '}')
+  assert.match(notice, /background: #ffffff;/)
+  assert.doesNotMatch(between(css, '.ui-notice.is-warn {', '}'), /background/)
+})
+
+// One line: one text element, and nothing that starts a second line.
+const secondLine = (source: string): string | null => {
+  const texts = (source.match(/className="ui-notice-text/g) ?? []).length
+  if (texts !== 1) return `${texts} text elements`
+  return source.match(/<p[\s>]|<br\s*\/?>|<div className="[^"]*\bmt-/)?.[0] ?? null
+}
+const bars = new Set(['sync error bar', 'offline bar', 'update bar', 'daily limit bar', 'read budget bar', 'staff install bar'])
+
+for (const [name, source] of surfaces) {
+  if (!bars.has(name)) continue
+  runTest(`${name} is one line`, () => assert.equal(secondLine(source), null))
+}
+
+runTest('mutant: red text or a yellow slab on a surface is caught', () => {
+  assert.notEqual(redOrYellow('<div className="bg-yellow-600 ui-notice">'), null)
+  assert.notEqual(redOrYellow('<p className="text-red-600">'), null)
+})
+
+runTest('mutant: a second line in a bar is caught', () => {
+  const [, bar] = surfaces[4]
+  assert.equal(secondLine(bar), null)
+  assert.notEqual(secondLine(bar.replace('</span>', '</span><p>more</p>')), null)
+  assert.notEqual(secondLine(bar.replace('</span>', '</span><span className="ui-notice-text">more</span>')), null)
+})
+
+if (failed > 0) { console.error(`${failed} failed`); process.exit(1) }
+console.log('noticeLooks: all passed')

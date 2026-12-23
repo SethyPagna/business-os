@@ -9,6 +9,11 @@ import ArrowDown from 'lucide-react/dist/esm/icons/arrow-down.js'
 import ArrowUp from 'lucide-react/dist/esm/icons/arrow-up.js'
 import Bell from 'lucide-react/dist/esm/icons/bell.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
+import AlertCircle from 'lucide-react/dist/esm/icons/alert-circle.js'
+import Eye from 'lucide-react/dist/esm/icons/eye.js'
+import Wifi from 'lucide-react/dist/esm/icons/wifi.js'
+import WifiOff from 'lucide-react/dist/esm/icons/wifi-off.js'
+import InfoHint from './components/shared/InfoHint.tsx'
 import { useApp as useAppHook } from './AppContext.tsx'
 import { NotesProvider } from './components/notes/NotesContext.tsx'
 import { limitForDialog, releaseHeldToasts, useDialogOpen, useNarrowViewport, useToastStack } from './app/useToastStack.ts'
@@ -1178,7 +1183,7 @@ function Notification({ notification, onDismiss, appUpdateVisible = false, heade
         <div
           ref={stackRef}
           style={{ '--toast-top': top.phone, '--toast-top-sm': top.sm, '--toast-top-md': top.tablet, '--toast-top-lg': top.desktop } as CSSProperties}
-          className="fixed right-3 top-[var(--toast-top)] sm:top-[var(--toast-top-sm)] md:right-5 md:top-[var(--toast-top-md)] lg:top-[var(--toast-top-lg)] z-[1100] pointer-events-none flex w-[min(24rem,calc(100vw-1.5rem))] flex-col gap-2"
+          className="fixed right-3 top-[var(--toast-top)] sm:top-[var(--toast-top-sm)] md:right-5 md:top-[var(--toast-top-md)] lg:top-[var(--toast-top-lg)] z-[1100] pointer-events-none flex w-[min(24rem,92vw)] flex-col gap-2"
         >
           {shown.map((toast) => {
             const kind = getNotificationKind(toast.type)
@@ -1186,17 +1191,17 @@ function Notification({ notification, onDismiss, appUpdateVisible = false, heade
               <div
                 key={toast.key}
                 data-toast-type={kind}
-                className={`${getNotificationColor(toast.type)} text-white pl-3 pr-2 py-3 rounded-xl shadow-2xl text-sm font-medium fade-in pointer-events-none flex items-start gap-2`}
+                className={`ui-notice ${getNotificationColor(toast.type)} shadow-xl fade-in pointer-events-none`}
               >
                 <ToastIcon kind={kind} />
-                <span className="min-w-0 flex-1 break-words text-left leading-relaxed">{toast.message}</span>
+                <span className="ui-notice-text py-1 text-left">{toast.message}</span>
                 {toast.onActivate ? (
                   <button
                     type="button"
                     tabIndex={dialogOpen ? -1 : undefined}
                     {...holdProps(toast.key, 'view')}
                     onClick={() => { toast.onActivate?.(); dismiss(toast.key) }}
-                    className={`${controlClass} -my-1 flex min-h-10 shrink-0 items-center gap-1 rounded-full bg-white/15 px-3 text-xs font-semibold leading-relaxed text-white hover:bg-white/25 transition-colors`}
+                    className={`${controlClass} -my-0.5 flex min-h-10 shrink-0 items-center gap-1 rounded-full border border-current/30 px-3 text-xs font-semibold leading-relaxed hover:bg-current/10 transition-colors`}
                   >
                     <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M4 1.5L8.5 6L4 10.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
                     {t('view')}
@@ -1209,7 +1214,7 @@ function Notification({ notification, onDismiss, appUpdateVisible = false, heade
                   aria-label={t('dismiss_notification')}
                   {...holdProps(toast.key, 'dismiss')}
                   onClick={(event) => dismissToast(toast, event)}
-                  className={`${controlClass} -my-2 -mr-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-full leading-none text-white/80 hover:text-white hover:bg-white/15 transition-colors`}
+                  className={`${controlClass} -my-0.5 -mr-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-full leading-none text-gray-500 hover:bg-current/10 dark:text-gray-300 transition-colors`}
                 >
                   <svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
                     <path d="M1 1L13 13M13 1L1 13" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
@@ -1243,25 +1248,16 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
   const canViewDetails = canAccessPage('server')
 
   return (
-    <div className="relative z-[200] flex shrink-0 items-start gap-3 bg-red-600 px-4 py-2.5 text-white shadow-lg">
-      <span className="text-lg flex-shrink-0">!</span>
-      <div className="flex-1 min-w-0">
-        <span className="font-semibold text-sm">{presentation.title}</span>
-        <span className="text-sm opacity-90">{presentation.detail}</span>
-      </div>
-      <div className="flex items-center gap-2 flex-shrink-0">
-        {canViewDetails ? (
-          <button onClick={onGoToServer} className="text-xs underline opacity-90 hover:opacity-100 whitespace-nowrap">{t('view_details')}</button>
-        ) : null}
-        <button
-          type="button"
-          onClick={onDismiss}
-          aria-label={t('close') || 'Close'}
-          className="shrink-0 rounded-full p-1 leading-none text-white/80 hover:text-white hover:bg-white/15 transition-colors"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
-      </div>
+    <div className="ui-notice is-error is-bar relative z-[200] shrink-0" role="alert">
+      <AlertCircle aria-hidden="true" />
+      <span className="ui-notice-text">{presentation.title}</span>
+      <InfoHint className="shrink-0" label={presentation.title} text={presentation.detail} />
+      {canViewDetails ? (
+        <button type="button" onClick={onGoToServer} className="ui-notice-btn"><Eye aria-hidden="true" />{t('view')}</button>
+      ) : null}
+      <button type="button" onClick={onDismiss} aria-label={t('close') || 'Close'} className="ui-notice-close">
+        <X aria-hidden="true" />
+      </button>
     </div>
   )
 }
@@ -1379,7 +1375,6 @@ function GlobalScrollControls({ mobileBottomNavVisible }: { mobileBottomNavVisib
 function OfflineModeBanner({ canWriteToServer, syncUrl, transientOutage }: OfflineModeBannerProps) {
   const { t } = useApp()
   const [showRecovered, setShowRecovered] = useState(false)
-  const [showVerboseMessage, setShowVerboseMessage] = useState(false)
   const [dismissedNotice, setDismissedNotice] = useState('')
   const [outageEpoch, setOutageEpoch] = useState(0)
   const priorOfflineRef = useRef(false)
@@ -1414,12 +1409,8 @@ function OfflineModeBanner({ canWriteToServer, syncUrl, transientOutage }: Offli
   const statusSuffix = reconnecting && transientOutage?.status ? ` Status ${transientOutage.status}` : ''
   // App updates have their own top bar (AppUpdateBanner) and sidebar action;
   // this banner is only the connection: no connection = saving is blocked.
-  const toneClass = ready
-    ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200'
-    : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-300'
   const title = reconnecting ? (t('server_reconnecting') || 'Server reconnecting') : offline ? (t('offline_saving_blocked_title') || 'No connection — saving is blocked') : t('offline_mode') || 'Offline mode'
   const message = `${label}${statusSuffix}`
-  const shouldShowVerboseImmediately = offline
   const noticeFingerprint = persistentNoticeFingerprint(
     offline ? 'offline-outage' : 'offline-recovered',
     offline ? transientOutage : { reason: 'recovered' },
@@ -1434,51 +1425,21 @@ function OfflineModeBanner({ canWriteToServer, syncUrl, transientOutage }: Offli
     priorOfflineRef.current = offline
   }, [offline])
 
-  useEffect(() => {
-    if (!offline && !ready && !showRecovered) {
-      setShowVerboseMessage(false)
-      return undefined
-    }
-    if (shouldShowVerboseImmediately) {
-      setShowVerboseMessage(true)
-      return undefined
-    }
-    setShowVerboseMessage(false)
-    const timer = window.setTimeout(() => setShowVerboseMessage(true), 1400)
-    return () => window.clearTimeout(timer)
-  }, [offline, ready, showRecovered, shouldShowVerboseImmediately])
-
   if (!offline && !showRecovered) return null
   if (!shouldRenderPersistentNotice(noticeFingerprint, dismissedNotice, false)) return null
 
   return (
-    <div className={`pointer-events-none fixed left-1/2 top-16 z-[1100] ${showVerboseMessage ? 'w-[min(calc(100vw-1rem),56rem)]' : 'w-[min(calc(100vw-1rem),24rem)]'} -translate-x-1/2 px-2 md:top-[4.25rem]`}>
-      <div className={`pointer-events-auto rounded-2xl border px-3 py-2 text-xs shadow-lg backdrop-blur-sm ${toneClass}`}>
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-              <strong className="shrink-0">{title}</strong>
-              {!showVerboseMessage ? (
-                <span className="rounded-full border border-current/20 px-2 py-0.5 text-[11px] font-medium opacity-80">
-                  {ready ? (t('status_ready') || 'Ready') : (t('status_active') || 'Active')}
-                </span>
-              ) : null}
-            </div>
-            {showVerboseMessage ? (
-              <div className="mt-1 text-[11px] leading-4 opacity-90">
-                {message}
-              </div>
-            ) : null}
-          </div>
-          <button type="button" onClick={() => setDismissedNotice(noticeFingerprint)}
-            aria-label={t('dismiss_notification') || 'Dismiss notification'}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-lg leading-none opacity-70 hover:bg-current/10 hover:opacity-100">
-            <span aria-hidden="true">×</span>
-          </button>
-          <div className="flex shrink-0 items-center gap-2">
-            {offline ? <CheckConnectionButton /> : null}
-          </div>
-        </div>
+    <div className="pointer-events-none fixed left-1/2 top-16 z-[1100] w-[min(calc(100vw-1rem),24rem)] -translate-x-1/2 md:top-[4.25rem]">
+      <div role="status" className={`ui-notice pointer-events-auto shadow-lg ${ready ? 'is-ok' : 'is-warn'}`}>
+        {ready ? <Wifi aria-hidden="true" /> : <WifiOff aria-hidden="true" />}
+        <span className="ui-notice-text">{ready ? label : title}</span>
+        {offline ? <InfoHint className="shrink-0" label={title} text={message} /> : null}
+        {offline ? <CheckConnectionButton /> : null}
+        <button type="button" onClick={() => setDismissedNotice(noticeFingerprint)}
+          aria-label={t('dismiss_notification') || 'Dismiss notification'}
+          className="ui-notice-close">
+          <X aria-hidden="true" />
+        </button>
       </div>
     </div>
   )
@@ -2074,7 +2035,7 @@ export default function App() {
   }
 
   return (
-    <div id="app-root" className={`flex h-screen flex-col overflow-hidden bg-gray-50 dark:bg-gray-900 ${appUpdate ? 'pt-[calc(3rem+env(safe-area-inset-top))]' : ''}`}>
+    <div id="app-root" className={`flex h-screen flex-col overflow-hidden bg-gray-50 dark:bg-gray-900 ${appUpdate ? 'pt-[calc(2.5rem+env(safe-area-inset-top))]' : ''}`}>
       <AppUpdateBanner update={appUpdate} onDismiss={clearAppUpdate} />
       {/* Desktop's standalone top bar (logo, business name, notification
           bell, theme/language toggles in their own h-14 row above the

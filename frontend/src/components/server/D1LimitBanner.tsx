@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle.js'
 import { useApp as useAppHook } from '../../app/AppContextCore.tsx'
 import { D1_DAILY_LIMIT_EVENT, D1_DAILY_LIMIT_KEY, D1_DAILY_LIMIT_MESSAGE, isD1DailyLimitActive } from '../../api/http.ts'
 
@@ -19,8 +20,9 @@ export default function D1LimitBanner() {
   if (!active) return null
   const translated = t(D1_DAILY_LIMIT_KEY)
   return (
-    <div role="alert" className="w-full shrink-0 border-b border-red-300 bg-red-50 px-3 py-2 text-center text-sm font-medium leading-6 text-red-900 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200">
-      {translated && translated !== D1_DAILY_LIMIT_KEY ? translated : D1_DAILY_LIMIT_MESSAGE}
+    <div role="alert" className="ui-notice is-error is-bar">
+      <AlertTriangle aria-hidden="true" />
+      <span className="ui-notice-text">{translated && translated !== D1_DAILY_LIMIT_KEY ? translated : D1_DAILY_LIMIT_MESSAGE}</span>
     </div>
   )
 }

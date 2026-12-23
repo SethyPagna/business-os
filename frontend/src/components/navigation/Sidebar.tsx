@@ -621,7 +621,7 @@ export default function Sidebar({ notificationSlot = null, desktopNotificationSl
           only the header-vs-layer relationship changes here. */}
       <header
         data-bos-mobile-header={inline ? 'inline' : 'sections'}
-        className={`bos-nav-chrome bos-nav-topbar fixed left-0 right-0 z-50 flex items-center justify-between transition-[transform,top] duration-300 ease-in-out md:hidden ${inline ? 'pl-[calc(0.25rem+env(safe-area-inset-left))] pr-[calc(0.25rem+env(safe-area-inset-right))]' : 'pl-[calc(1rem+env(safe-area-inset-left))] pr-[calc(1rem+env(safe-area-inset-right))]'} ${appUpdateVisible ? 'top-[calc(3rem+env(safe-area-inset-top))] h-16 pt-0' : 'top-0 h-[calc(4rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)]'} ${mobileHeaderVisible ? 'translate-y-0' : '-translate-y-full'}`}
+        className={`bos-nav-chrome bos-nav-topbar fixed left-0 right-0 z-50 flex items-center justify-between transition-[transform,top] duration-300 ease-in-out md:hidden ${inline ? 'pl-[calc(0.25rem+env(safe-area-inset-left))] pr-[calc(0.25rem+env(safe-area-inset-right))]' : 'pl-[calc(1rem+env(safe-area-inset-left))] pr-[calc(1rem+env(safe-area-inset-right))]'} ${appUpdateVisible ? 'top-[calc(2.5rem+env(safe-area-inset-top))] h-16 pt-0' : 'top-0 h-[calc(4rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)]'} ${mobileHeaderVisible ? 'translate-y-0' : '-translate-y-full'}`}
       >
         {inline ? (
           <div className="flex min-w-0 flex-1 items-center gap-1">

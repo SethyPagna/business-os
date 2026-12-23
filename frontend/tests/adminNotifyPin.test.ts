@@ -825,9 +825,9 @@ assert.match(centerSource, /const \{ displayLabel, displayMeta \} = itemText\(it
 // F1: where the stack sits, and what it does while a dialog is open.
 // ---------------------------------------------------------------------------------------------------------
 assert.equal(toastStackTop({ headerPresent: true, appUpdateVisible: false }).phone, 'calc(4.75rem + env(safe-area-inset-top))')
-assert.equal(toastStackTop({ headerPresent: true, appUpdateVisible: true }).phone, 'calc(7.75rem + env(safe-area-inset-top))')
+assert.equal(toastStackTop({ headerPresent: true, appUpdateVisible: true }).phone, 'calc(7.25rem + env(safe-area-inset-top))')
 assert.equal(toastStackTop({ headerPresent: false, appUpdateVisible: false }).phone, 'calc(0.75rem + env(safe-area-inset-top))')
-assert.equal(toastStackTop({ headerPresent: false, appUpdateVisible: true }).tablet, 'calc(4.25rem + env(safe-area-inset-top))')
+assert.equal(toastStackTop({ headerPresent: false, appUpdateVisible: true }).tablet, 'calc(3.75rem + env(safe-area-inset-top))')
 assert.equal(toastStackTop({ headerPresent: true, appUpdateVisible: false }).tablet, '1.25rem')
 // It starts below the very edge the top bar ends at (the same source of truth the bar and the page padding use).
 for (const appUpdateVisible of [false, true]) {
@@ -941,7 +941,7 @@ const find = (node: any, test: (el: any) => boolean, found: any[] = []): any[] =
   assert.match(html, /pointer-events-auto[^"]*min-h-10/)
   assert.doesNotMatch(html.slice(html.indexOf('data-toast-type')), /role=|aria-live/, 'the visible pop-up carries no live-region attributes')
   assert.doesNotMatch(html, /truncate|line-clamp|text-ellipsis|overflow-hidden/, 'full text, never cut')
-  assert.match(html, /w-\[min\(24rem,calc\(100vw-1\.5rem\)\)\]/)
+  assert.match(html, /w-\[min\(24rem,92vw\)\]/)
   assert.match(html, /--toast-top:calc\(4\.75rem \+ env\(safe-area-inset-top\)\)/)
   // F1: a dialog is open, so every control is display-only and below 768 px only one pop-up shows.
   const open = render({ dialogOpen: true, narrow: true, visible: [toast('t1', 'newest', 'error', { onActivate: () => {} }), toast('t2', 'older'), toast('t3', 'oldest')] })
@@ -953,7 +953,7 @@ const find = (node: any, test: (el: any) => boolean, found: any[] = []): any[] =
   const wide = render({ dialogOpen: true, narrow: false, visible: [toast('t1', 'a'), toast('t2', 'b')] })
   assert.equal((wide.match(/data-toast-type/g) || []).length, 2)
   // The update bar and a phone top bar move the stack down.
-  assert.match(render({ visible: [toast('t1', 'x')] }, { appUpdateVisible: true }), /--toast-top:calc\(7\.75rem \+ env\(safe-area-inset-top\)\)/)
+  assert.match(render({ visible: [toast('t1', 'x')] }, { appUpdateVisible: true }), /--toast-top:calc\(7\.25rem \+ env\(safe-area-inset-top\)\)/)
   assert.match(render({ visible: [toast('t1', 'x')] }, { headerPresent: false }), /--toast-top:calc\(0\.75rem \+ env\(safe-area-inset-top\)\)/)
   // N2: the signed-out screens start the stack under the sign-in toggles, from the shared constant.
   const authHtml = render({ visible: [toast('t1', 'x')] }, { authScreen: true, headerPresent: false })

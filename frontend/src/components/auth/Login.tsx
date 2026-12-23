@@ -1212,8 +1212,8 @@ export default function Login() {
             )}
 
             {organizationBootstrapFailed ? (
-              <div className="flex items-center justify-between gap-2 text-xs text-amber-700 dark:text-amber-300" role="status">
-                <span>{tr('organization', 'Organization')}: {tr('connection_failed', 'Connection Failed')}</span>
+              <div className="ui-notice is-warn justify-between text-xs" role="status">
+                <span className="ui-notice-text">{tr('organization', 'Organization')}: {tr('connection_failed', 'Connection Failed')}</span>
                 <button type="button" className="shrink-0 font-semibold underline" onClick={() => setOrganizationBootstrapAttempt((attempt) => attempt + 1)}>
                   {tr('retry', 'Retry')}
                 </button>
@@ -1271,8 +1271,8 @@ export default function Login() {
               </div>
             </div>
 
-            {signInNotice ? <div role="status" className="rounded-xl bg-green-50 p-3 text-sm text-green-700 dark:bg-green-900/20 dark:text-green-300">{signInNotice}</div> : null}
-            {error ? <div className="rounded-xl bg-red-50 p-3 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">{error}</div> : null}
+            {signInNotice ? <div role="status" className="ui-notice is-ok">{signInNotice}</div> : null}
+            {error ? <div role="alert" className="ui-error">{error}</div> : null}
 
             <button className="btn-primary h-11 w-full" type="submit" disabled={loading}>
               {loading ? (
@@ -1348,7 +1348,7 @@ export default function Login() {
             </div>
 
             {resetInfo ? <div className="rounded-lg border border-green-100 bg-green-50/90 p-3 text-sm text-green-700 dark:border-green-900/40 dark:bg-green-900/20 dark:text-green-300">{resetInfo}</div> : null}
-            {error ? <div className="rounded-xl bg-red-50 p-3 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">{error}</div> : null}
+            {error ? <div role="alert" className="ui-error">{error}</div> : null}
 
             <button className="btn-primary h-10 w-full text-sm" type="submit" disabled={loading}>
               {loading ? tr('sending_reset_email', 'Sending reset email...') : tr('send_reset_email', 'Send reset email')}
@@ -1398,7 +1398,7 @@ export default function Login() {
             </div>
 
             {resetInfo ? <div className="rounded-lg border border-green-100 bg-green-50/90 p-3 text-sm text-green-700 dark:border-green-900/40 dark:bg-green-900/20 dark:text-green-300">{resetInfo}</div> : null}
-            {error ? <div className="rounded-xl bg-red-50 p-3 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">{error}</div> : null}
+            {error ? <div role="alert" className="ui-error">{error}</div> : null}
 
             <button className="btn-primary h-10 w-full text-sm" type="submit" disabled={loading}>
               {loading ? tr('reset_admin_request_sending', 'Sending request...') : tr('reset_admin_request_send', 'Send request')}
@@ -1428,7 +1428,7 @@ export default function Login() {
               disabled={loading}
             />
 
-            {error ? <div className="rounded-xl bg-red-50 p-3 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">{error}</div> : null}
+            {error ? <div role="alert" className="ui-error">{error}</div> : null}
 
             <button className="btn-primary h-10 w-full text-sm" type="submit" disabled={loading}>
               {loading ? tr('updating_password', 'Updating password...') : tr('save_new_password', 'Save new password')}
@@ -1470,7 +1470,7 @@ export default function Login() {
               />
             </div>
 
-            {error ? <div className="rounded-xl bg-red-50 p-3 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">{error}</div> : null}
+            {error ? <div role="alert" className="ui-error">{error}</div> : null}
 
             <button className="btn-primary w-full py-3 text-base" type="submit" disabled={loading}>
               {loading ? (
@@ -1525,13 +1525,13 @@ export default function Login() {
               </p>
             </div>
 
-            {error ? <div className="rounded-xl bg-red-50 p-3 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">{error}</div> : null}
+            {error ? <div role="alert" className="ui-error">{error}</div> : null}
             {deviceApproved ? (
-              <div className="rounded-xl bg-green-50 p-3 text-sm text-green-700 dark:bg-green-900/20 dark:text-green-400">
+              <div role="status" className="ui-notice is-ok">
                 {tr('device_approved_sign_in_again', 'This device was approved. Sign in again to continue.')}
               </div>
             ) : deviceWaitStopped ? (
-              <div className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-900/20 dark:text-amber-300">
+              <div role="status" className="ui-notice is-warn">
                 {tr('device_wait_stopped', 'We stopped checking automatically. Tap Check again, or ask an administrator to approve this device.')}
               </div>
             ) : deviceTicket ? (
