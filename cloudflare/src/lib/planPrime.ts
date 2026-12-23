@@ -1,0 +1,34 @@
+// Loads a connected shop's grant before the code that asks about its plan,
+// which asks synchronously. A shop with no console address runs nothing here.
+// Not part of the read-switch statement: lib/readSwitches.ts is in the stored
+// daily totals' kernel, where any change re-computes every stored day.
+
+import type { Context, Next } from 'hono'
+import { getDb } from './db'
+import { getPlanLimits } from './planTier'
+import { acceptPlanGrant, PLAN_GRANT_KEY, planConnected } from './planGrant'
+import type { Env } from '../index'
+
+export const PLAN_GRANT_SQL = 'SELECT key, value FROM system_flags WHERE key = @key'
+
+let readAt: number | null = null
+
+// The row is read once per memo period of this isolate. Only the finished result is shared between requests, never
+// a pending read: a promise belongs to the request that made it.
+export async function loadPlanGrant(env: Env, now: number = Date.now()): Promise<void> {
+  if (!planConnected(env)) return
+  if (readAt !== null && now - readAt >= 0 && now - readAt < getPlanLimits(env).readSwitchMemoSeconds * 1000) return
+  try {
+    const rows = await getDb(env).prepare(PLAN_GRANT_SQL).all<{ key: string; value: string }>({ key: PLAN_GRANT_KEY })
+    acceptPlanGrant(rows[0]?.value ?? null)
+  } catch (error) {
+    // The grant this isolate already holds stays.
+    console.error('[plan] grant read failed', (error as Error)?.message || error)
+  }
+  readAt = now
+}
+
+export async function primePlan(c: Context, next: Next): Promise<void> {
+  await loadPlanGrant(c.env as Env)
+  await next()
+}
