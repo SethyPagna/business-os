@@ -24,7 +24,7 @@ function isolate() {
     prepare(sql) {
       statements.push(sql)
       const run = () => { if (state.fail) throw new Error('D1 down'); return raw.prepare(sql) }
-      return { all: async (p) => run().all(p), get: async (p) => run().get(p) }
+      return { all: async (p) => { await state.hold; return run().all(p) }, get: async (p) => run().get(p) }
     },
   }
   const cache = new Map()
@@ -136,6 +136,60 @@ check('connected: one statement per memo period, of the one grant row', async ()
     await one.at(env, 1000 + period)
     assert.equal(one.statements.length, 2, `${env.PLAN_TIER}: read again after the period`)
   }
+})
+
+// Holds every read open until released.
+function holdReads(w) {
+  let release
+  w.state.hold = new Promise((resolve) => { release = resolve })
+  return () => { w.state.hold = undefined; release() }
+}
+const crowd = (w, env, now) => Array.from({ length: 10 }, () => w.at(env, now).then(() => has(w, env)))
+
+check('requests arriving together share one read, cold and after the memo ends', async () => {
+  flag('plan_grant', grant())
+  const w = isolate()
+  let release = holdReads(w)
+  const cold = crowd(w, connected(), 1000)
+  release()
+  for (const answer of await Promise.all(cold)) assert.deepEqual(answer, [true, true, false], 'every waiter has the grant')
+  assert.equal(w.statements.length, 1)
+  flag('plan_grant', grant({ serial: 8, features: { ai: true } }))
+  release = holdReads(w)
+  const warm = crowd(w, connected(), 100_000)
+  // All but the one reading answer at once from the grant in hand.
+  for (const answer of await Promise.all(warm.slice(1))) assert.deepEqual(answer, [true, true, false])
+  release()
+  assert.deepEqual(await warm[0], [true, true, true])
+  assert.equal(w.statements.length, 2)
+})
+
+check('requests arriving together share one failed read; the next one reads again', async () => {
+  const w = isolate()
+  const env = connected({ PRODUCT_PLAN: 'basic' })
+  w.state.fail = true
+  const release = holdReads(w)
+  await quietly(async () => {
+    const cold = crowd(w, env, 1000)
+    release()
+    for (const answer of await Promise.all(cold)) assert.deepEqual(answer, [true, true, true])
+    assert.equal(w.statements.length, 1)
+    await w.at(env, 1001)
+  })
+  assert.equal(w.statements.length, 2)
+})
+
+check('a read that never settles holds no other request for good', async () => {
+  flag('plan_grant', grant())
+  const w = isolate()
+  w.state.hold = new Promise(() => {})
+  w.at(connected(), 1000)
+  w.state.hold = undefined
+  let timer
+  const waited = await Promise.race([w.at(connected(), 1001).then(() => true), new Promise((resolve) => { timer = setTimeout(resolve, 8000, false) })])
+  clearTimeout(timer)
+  assert.equal(waited, true)
+  assert.deepEqual(has(w, connected()), [true, true, false])
 })
 
 check('connected, grant good: it decides, whatever PRODUCT_PLAN says', async () => {
