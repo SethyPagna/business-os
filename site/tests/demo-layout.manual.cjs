@@ -37,7 +37,7 @@ const STATES = [
   ['till', [['area', 'till'], ['phone', 'tab-products']]],
   ['till-filter', ['filter']],
   ['till-scan', [['esc'], 'scan']],
-  ['till-shift', [['esc'], 'shift']],
+  ['till-shift', [['esc'], ['phone', 'tab-cart'], 'shift']],
   ['till-sheet', [['esc'], ['phone', 'tab-products'], 'tile-rose-serum']],
   ['till-cart', ['sheet-lot-open', 'sheet-lot', 'sheet-add', ['phone', 'tab-cart']]],
   ['till-record', [['fill', 'disc-input', '1'], 'pay-exact-usd', 'complete']],
@@ -47,7 +47,7 @@ const STATES = [
   ['receipt-style', ['rs-tab-3']],
   ['count', [['esc'], ['area', 'count']]],
   ['count-review', [['fill', 'cnt-clay-mask', '498'], 'submit']],
-  ['count-sessions', ['review-submit', ['computer', '.top-tabs button:nth-child(2)'], ['phone', 'csessions']]],
+  ['count-sessions', ['review-submit', ['computer', 'top-count_sessions'], ['phone', 'csessions']]],
   ['reports', [['esc'], ['area', 'reports']]],
   ['reports-receipts', [['view', 'receipts']]],
   ['reports-methods', [['view', 'methods']]],
@@ -66,7 +66,12 @@ const FOLDS = [
   ['area', []],
   ['play', []],
   ['ctab', [['area', 'count']]],
-  ['cs', [['area', 'count'], ['computer', '.top-tabs button:nth-child(2)'], ['phone', 'csessions']]],
+  ['cs', [['area', 'count'], ['computer', 'top-count_sessions'], ['phone', 'csessions']]],
+  // Optional third and fourth entries: the menu item to press, and the only view that has the row.
+  ['orders', [['area', 'till'], ['phone', 'tab-cart'], 'order-add', 'order-add', 'order-add'], '[role="menuitemradio"]'],
+  ['rc', [['area', 'receipts']], '[data-act="rc-km"]', 'phone'],
+  // The Computer layout is 1000 wide at every stage width, so the section tabs may all fit.
+  ['top', [['area', 'count']], null, 'computer'],
   ['range', [['area', 'reports']]],
   ['view', [['area', 'reports']]],
   ['rs-tab', ['acct-top', 'acct-receipt']],
@@ -197,9 +202,9 @@ const main = async () => {
         }
         for (const p of await page.evaluate(problems)) if (!found.has(p)) found.set(p, where + ' ' + state)
       }
-      for (const [stem, actions] of FOLDS) {
+      for (const [stem, actions, item, only] of FOLDS) {
         // From 1100 px up the "Watch it" buttons are not a fold row.
-        if (stem === 'play' && w >= 1100) continue
+        if ((stem === 'play' && w >= 1100) || (only && only !== dev)) continue
         try {
           await fresh()
           for (const a of actions) await act(page, dev, a)
@@ -207,7 +212,7 @@ const main = async () => {
           if (!(await more.count())) throw new Error('no menu button')
           if (!(await more.isVisible())) { console.log('  all fits, no menu: ' + stem + ' ' + where); continue }
           await press(page, more, stem + ' menu')
-          await press(page, page.locator('.fold-menu [role^="menuitem"]').first(), stem + ' menu item')
+          await press(page, page.locator('.fold-menu ' + (item || '[role^="menuitem"]')).first(), stem + ' menu item')
           await page.waitForTimeout(250)
           if (await page.locator('.fold-menu').count()) found.set('menu stays open after a choice: ' + stem, where)
           for (const p of await page.evaluate(problems)) if (!found.has(p)) found.set(p, where + ' menu ' + stem)
