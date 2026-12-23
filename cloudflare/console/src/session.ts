@@ -6,8 +6,7 @@ import { decryptSecret } from '../../src/lib/secretCrypto'
 import { verifyTotpStep } from '../../src/lib/totp'
 import { auditStatement } from './audit'
 import { constantTimeEqual, randomHex, sha256Hex } from './crypto'
-import { admit, attemptFor } from './limits'
-import { clientIp, network, refuse, shopEnv, type ConsoleContext } from './env'
+import { network, refuse, shopEnv, type ConsoleContext } from './env'
 
 export const SESSION_COOKIE = '__Host-flexos_console'
 export const DEVICE_COOKIE = '__Host-flexos_console_dev'
@@ -16,6 +15,7 @@ export const SESSION_IDLE_MS = 60 * 60 * 1000
 export const TOKEN_HEADER = 'X-Console-Token'
 export const CODE_HEADER = 'X-Console-Code'
 export const TOTP_WINDOW = 1
+export const WRONG_CODES_PER_SESSION = 5
 
 const COOKIE_FLAGS = { httpOnly: true, secure: true, sameSite: 'Strict', path: '/' } as const
 
@@ -80,18 +80,27 @@ export async function requireRecentCode(c: ConsoleContext): Promise<Response | n
   const db = getDb(c.env)
   const owner = await db.prepare('SELECT totp_secret FROM owner_account WHERE id = 1').get<{ totp_secret: string }>()
   if (!owner) return refuse(c, 403, 'code_required')
-  const from = { ip: clientIp(c), network: network(c), deviceId: await knownDevice(c) }
-  const admission = await admit(c.env, attemptFor('code', 'owner', from))
-  if (!admission.ok) return refuse(c, 429, 'too_many_attempts', { retryAfterSeconds: admission.retryAfterSeconds })
+  // Counted against the session, whatever the browser or network sends, and before the check, so
+  // parallel guesses cannot pass the last one.
+  const { id } = c.get('session')
+  const counted = await db.prepare('UPDATE sessions SET wrong_codes = wrong_codes + 1 WHERE id = @id AND wrong_codes < @max RETURNING wrong_codes')
+    .get<{ wrong_codes: number }>({ id, max: WRONG_CODES_PER_SESSION })
+  if (!counted) return refuse(c, 401, 'signed_out')
   const step = await verifyTotpStep(await decryptSecret(owner.totp_secret, c.env.APP_ENCRYPTION_KEY), code, TOTP_WINDOW)
   // The compare-and-set spends the code: of two requests carrying it, one changes no row. It also
   // changes none if a setup has replaced the key since it was read.
   const spent = step === null ? 0 : (await db.prepare('UPDATE owner_account SET last_totp_step = @step WHERE id = 1 AND last_totp_step < @step AND totp_secret = @seen').run({ step, seen: owner.totp_secret })).changes
   if (!spent) {
-    await admission.fail(from.network)
-    return refuse(c, 403, 'code_wrong')
+    const ended = counted.wrong_codes >= WRONG_CODES_PER_SESSION
+    await db.batchOnce([
+      auditStatement('code_fail', network(c)),
+      ...(ended ? [{ sql: 'DELETE FROM sessions WHERE id = @id', params: { id } }, auditStatement('session_ended_wrong_codes', network(c))] : []),
+    ])
+    if (!ended) return refuse(c, 403, 'code_wrong')
+    clearSessionCookie(c)
+    return refuse(c, 401, 'signed_out')
   }
-  await admission.succeed()
+  await db.prepare('UPDATE sessions SET wrong_codes = wrong_codes - 1 WHERE id = @id').run({ id })
   return null
 }
 

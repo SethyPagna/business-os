@@ -23,7 +23,8 @@ async function perNetwork(options) {
   for (let i = 0; i < 6; i += 1) assert.equal((await fail(t, '203.0.113.50')).status, 401)
   const locked = await fail(t, '203.0.113.50', {})
   assert.equal(locked.status, 429, 'the right password waits too')
-  assert.ok(locked.body.retryAfterSeconds > 0 && locked.body.retryAfterSeconds <= 30)
+  // 30 s, rounded up across the database's clock and this one.
+  assert.ok(locked.body.retryAfterSeconds > 0 && locked.body.retryAfterSeconds <= 31)
   assert.equal((await fail(t, '198.51.100.20', {})).status, 200, 'another network is not locked')
   assert.ok(t.rows("SELECT * FROM audit_log WHERE event = 'lockout'").length >= 1)
   t.wait(20)

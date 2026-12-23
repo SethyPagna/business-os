@@ -23,7 +23,9 @@ CREATE TABLE sessions (
   created_at INTEGER NOT NULL,
   last_used_at INTEGER NOT NULL,
   -- owner_account.failed_tries as it stood when this session began.
-  failed_before INTEGER NOT NULL DEFAULT 0
+  failed_before INTEGER NOT NULL DEFAULT 0,
+  -- Wrong six-digit codes on publish-like routes; the fifth ends the session.
+  wrong_codes INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE audit_log (

@@ -29,7 +29,7 @@ export async function signIn(c: ConsoleContext, body: Record<string, unknown>) {
   }
 
   const from = { ip: clientIp(c), network: network(c), deviceId: await knownDevice(c) }
-  const admission = await admit(c.env, attemptFor('signin', username, from))
+  const admission = await admit(c.env, attemptFor(username, from))
   if (!admission.ok) return refuse(c, 429, 'too_many_attempts', { retryAfterSeconds: admission.retryAfterSeconds })
 
   const db = getDb(c.env)

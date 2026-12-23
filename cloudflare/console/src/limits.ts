@@ -18,20 +18,20 @@ export const SETUP_RECORD_MAX = 50
 
 export type Attempt = { lockoutKey: string; gates: Gate[] }
 
-export function attemptFor(kind: 'signin' | 'code', name: string, from: { ip: string; network: string; deviceId: string | null }): Attempt {
+export function attemptFor(name: string, from: { ip: string; network: string; deviceId: string | null }): Attempt {
   if (from.deviceId) {
     return {
-      lockoutKey: `${kind}:${name}@dev:${from.deviceId}`,
-      gates: [{ bucket: `console:${kind}:device`, key: from.deviceId, max: DEVICE_MAX, windowMs: WINDOW_MS }],
+      lockoutKey: `signin:${name}@dev:${from.deviceId}`,
+      gates: [{ bucket: 'console:signin:device', key: from.deviceId, max: DEVICE_MAX, windowMs: WINDOW_MS }],
     }
   }
   return {
-    lockoutKey: perNetworkLockoutKey(`${kind}:${name}`, from.ip),
+    lockoutKey: perNetworkLockoutKey(`signin:${name}`, from.ip),
     gates: [
-      { bucket: `console:${kind}:global`, key: 'all', max: GLOBAL_MAX, windowMs: GLOBAL_WINDOW_MS },
-      { bucket: `console:${kind}:day`, key: 'all', max: DAY_MAX, windowMs: DAY_WINDOW_MS },
-      { bucket: `console:${kind}:network`, key: from.network, max: NETWORK_MAX, windowMs: WINDOW_MS },
-      { bucket: `console:${kind}:account`, key: name, max: ACCOUNT_MAX, windowMs: WINDOW_MS },
+      { bucket: 'console:signin:global', key: 'all', max: GLOBAL_MAX, windowMs: GLOBAL_WINDOW_MS },
+      { bucket: 'console:signin:day', key: 'all', max: DAY_MAX, windowMs: DAY_WINDOW_MS },
+      { bucket: 'console:signin:network', key: from.network, max: NETWORK_MAX, windowMs: WINDOW_MS },
+      { bucket: 'console:signin:account', key: name, max: ACCOUNT_MAX, windowMs: WINDOW_MS },
     ],
   }
 }
@@ -67,7 +67,7 @@ export async function admit(env: ConsoleEnv, attempt: Attempt): Promise<Admissio
     fail: async (network) => {
       const state = await recordFailedLogin(shop, attempt.lockoutKey)
       const statements = [
-        auditStatement(`${attempt.lockoutKey.split(':')[0]}_fail`, network),
+        auditStatement('signin_fail', network),
         { sql: 'UPDATE owner_account SET failed_tries = failed_tries + 1 WHERE id = 1', params: {} },
       ]
       if (state.locked) statements.push(auditStatement('lockout', network))
