@@ -1,7 +1,7 @@
 'use strict'
 
 ;(function (root) {
-  const { h, ic, art, tick, win, popover, popOptions, customerDialog } = root.BOSUI
+  const { h, ic, art, tick, win, popover, popOptions, foldRow, customerDialog } = root.BOSUI
   const core = root.BOSCore
   const screens = root.BOSScreens || (root.BOSScreens = {})
 
@@ -1216,27 +1216,32 @@
     }
 
     const TABS = [['receipt_fields', 'list', paintFields], ['rs_order', 'list', paintOrder], ['rs_delivery', 'truck', paintDelivery], ['rs_style', 'palette', paintStyle], ['rs_language', 'globe', paintLang], ['rs_footer', 'type', paintFooter], ['rs_qr', 'qr', paintQr], ['print', 'print', paintPrint]]
-    const tabBtns = TABS.map(([k, icon], i) => h('button', { type: 'button', 'aria-pressed': 'false', data: { act: 'rs-tab-' + i }, on: { click: () => { S.rsTab = i; ctx.changed() } } }, ic(icon), T(k)))
-    const tabBar = h('div', { class: 'rs-tabs', role: 'group', on: { keydown: (e) => {
-      const at = tabBtns.indexOf(document.activeElement)
+    const tabRow = foldRow({ label: T('receipt_settings'), more: T('more_actions'), onText: T('fold_on'), act: 'rs-tab', fill: true, current: S.rsTab || 0, onPick: (i) => { S.rsTab = i; ctx.changed() },
+      items: TABS.map(([k, icon], i) => ({ v: i, text: T(k), icon, act: 'rs-tab-' + i })) })
+    const tabBtns = TABS.map((t, i) => tabRow.button(i))
+    tabRow.addEventListener('keydown', (e) => {
+      const seen = tabBtns.filter((b) => b.parentNode && b.parentNode.classList.contains('fold-row'))
+      const at = seen.indexOf(document.activeElement)
       if (at < 0) return
-      const to = e.key === 'ArrowRight' ? (at + 1) % tabBtns.length : e.key === 'ArrowLeft' ? (at + tabBtns.length - 1) % tabBtns.length : e.key === 'Home' ? 0 : e.key === 'End' ? tabBtns.length - 1 : -1
+      const to = e.key === 'ArrowRight' ? (at + 1) % seen.length : e.key === 'ArrowLeft' ? (at + seen.length - 1) % seen.length : e.key === 'Home' ? 0 : e.key === 'End' ? seen.length - 1 : -1
       if (to < 0) return
       e.preventDefault()
-      tabBtns[to].focus({ preventScroll: true })
-      S.rsTab = to
+      const next = seen[to]
+      next.focus({ preventScroll: true })
+      S.rsTab = tabBtns.indexOf(next)
       ctx.changed()
-    } } }, tabBtns)
+    })
     const saveBtn = h('button', { type: 'button', class: 'btn-blue rs-save', data: { act: 'rs-save' }, on: { click: () => ctx.toast('msg_save_settings') } }, ic('save'), ' ', T('save'))
     const langBtns = [['en', 'english'], ['km', 'khmer'], ['both', 'both']].map(([v, k]) => h('button', { type: 'button', 'aria-pressed': 'false', data: { act: 'rs-lang-' + v }, on: { click: () => { rc.lang = v; ctx.changed() } } }, T(k)))
     const side = h('aside', { class: 'rs-side' }, h('div', { class: 'rs-shead' }, h('strong', null, ic('eye'), ' ', T('receipt_preview')), h('div', { class: 'rs-l3' }, langBtns)), preview)
     const previewBtn = h('button', { type: 'button', class: 'btn-line rs-pbtn', data: { act: 'rs-preview' }, on: { click: () => ctx.modal({ raw: h('div', { class: 'rc-box' }, h('div', { class: 'rc-tool' }, h('strong', null, T('receipt_preview')), h('span', { class: 'grow' }), h('button', { type: 'button', class: 'rc-ib', 'aria-label': T('close'), on: { click: () => ctx.closeModal() } }, ic('x'))), h('div', { class: 'rc-scroll' }, h('div', { class: 'rc-stage' }, paper(ctx, sampleSale(ctx))))), label: T('receipt_preview'), cls: 'rc-back' }) } }, ic('eye'), ' ', T('preview'))
     const rootEl = h('div', { class: 'rs ' + (ctx.phone ? 'rs-phone' : 'rs-desk') },
-      h('div', { class: 'rs-main' }, h('div', { class: 'rs-top' }, tabBar, saveBtn), body, ctx.phone ? previewBtn : null),
+      h('div', { class: 'rs-main' }, h('div', { class: 'rs-top' }, tabRow, ctx.phone ? null : saveBtn), ctx.phone ? h('div', { class: 'rs-two' }, previewBtn, saveBtn) : null, body),
       ctx.phone ? null : side)
     const paint = () => {
       const i = S.rsTab || 0
-      tabBtns.forEach((b, n) => { b.setAttribute('aria-pressed', String(n === i)); b.tabIndex = n === i ? 0 : -1 })
+      tabRow.paint(i)
+      tabBtns.forEach((b, n) => { b.tabIndex = n === i ? 0 : -1 })
       langBtns.forEach((b, n) => b.setAttribute('aria-pressed', String(['en', 'km', 'both'][n] === rc.lang)))
       const active = document.activeElement
       const keep = active && body.contains(active) && active.dataset ? active.dataset.act : null

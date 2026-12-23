@@ -1,7 +1,7 @@
 'use strict'
 
 ;(function (root) {
-  const { h, ic, art, seg, reduced, popover } = root.BOSUI
+  const { h, ic, art, seg, reduced, popover, foldRow } = root.BOSUI
   const core = root.BOSCore
   const screens = root.BOSScreens
 
@@ -20,6 +20,7 @@
   const defaultTpl = () => ({ order: ['header', 'order_info', 'customer', 'delivery', 'items', 'subtotal', 'discount', 'tax', 'delivery_fee', 'total', 'payment', 'change', 'footer'], compact: false, abaName: '', abaNumber: '', abaImg: '', note: 'none', font: 'monospace', size: 12, contrast: 'normal', align: 'center', hsep: '=', fsep: '-', isep: '-', header: '', footer: '', dfooter: '', dvPos: 'totals', discPos: 'before_tax', qr: { on: false, portal: true, url: '', label: '', social: false, links: [] }, dark: false, paper: '80', margins: { top: '0', bottom: '0', left: '0', right: '0' } })
   const hereItem = (screen) => (screen === 'reports' ? 'sales' : screen === 'receipts' ? 'till' : screen)
   const PIN_QUERY = '(min-width: 1100px) and (min-height: 640px)'
+  const WIDE_QUERY = '(min-width: 1100px)'
   const STRETCH = [0.9, 0.6, 0.6, 0.6, 0.6]
   const LAYOUT_W = 1000
   const LAYOUT_H = 650
@@ -455,6 +456,7 @@
     if (side) side.querySelectorAll('.side-item').forEach((b) => { if (b.dataset.go) b.setAttribute('aria-current', b.dataset.go === hereItem(state.screen) ? 'page' : 'false'); else b.removeAttribute('aria-current') })
     hideBubble()
     el.screen.querySelectorAll('[data-receipt]').forEach((r) => { r.setAttribute('tabindex', '0'); r.setAttribute('title', T('receipt')) })
+    el.screen.querySelectorAll('.fold').forEach((f) => f.fit())
     paintMarks()
   }
 
@@ -577,11 +579,16 @@
     }
   }
 
+  // A folded "Watch it" button is not in the page, so it is remembered.
+  const unmarkPlaying = () => {
+    if (el.playingBtn) el.playingBtn.classList.remove('playing')
+    el.playingBtn = null
+  }
   const cancelPlay = () => {
     playing = false
     token += 1
     ringOff()
-    document.querySelectorAll('.act.playing').forEach((b) => b.classList.remove('playing'))
+    unmarkPlaying()
   }
 
   const ops = {
@@ -600,6 +607,9 @@
       await ops.tap('[data-act=tab-' + name + ']')
     },
     tap: async (sel) => {
+      const act = sel.match(/^\[data-act=([\w-]+)\]$/)
+      const fold = act && !el.screen.querySelector(sel) ? el.screen.querySelector('.fold[data-fold~="' + act[1] + '"]') : null
+      if (fold) await ops.tap('[data-act=' + fold.querySelector('.fold-more').dataset.act + ']')
       const n = await ops.find(sel)
       reveal(n)
       await sleep(120)
@@ -700,6 +710,7 @@
     const mine = token
     playing = true
     playingKey = area + '_' + act
+    el.playingBtn = button
     button.classList.add('playing')
     try {
       if (state.screen !== area && !(area === 'receipts' && act === 'size')) { await go(area, { keepPlay: true }) }
@@ -709,7 +720,7 @@
       if (e && e.message !== 'cancel') console.warn(e.message)
     } finally {
       if (playUndo) { const undo = playUndo; playUndo = null; undo(); changed() }
-      if (mine === token) { ringOff(); playingKey = null; el.acts.querySelectorAll('.playing').forEach((b) => b.classList.remove('playing')); playing = false }
+      if (mine === token) { ringOff(); playingKey = null; unmarkPlaying(); playing = false }
     }
   }
 
@@ -728,6 +739,23 @@
     el.builtFor = headKey()
   }
 
+  // Wide screens have room for every "Watch it" button; narrower ones fold them into "...".
+  const buildActs = (a) => {
+    const wide = window.matchMedia(WIDE_QUERY).matches
+    const label = (act) => T('p_' + a.id + '_' + act)
+    el.acts.classList.toggle('folds', !wide)
+    if (wide) {
+      el.acts.replaceChildren(...a.acts.map((act) => h('button', { type: 'button', class: 'opt act', data: { play: a.id + '_' + act }, on: { click: (e) => play(a.id, act, e.currentTarget) } }, ic('play'), h('span', { 'data-clamp': '' }, label(act)))))
+    } else {
+      const now = a.acts.find((act) => playingKey === a.id + '_' + act)
+      const row = foldRow({ label: T('a_' + a.id), more: T('more_actions'), onText: T('fold_on'), act: 'play', btn: 'opt', fill: true, current: now || null,
+        items: a.acts.map((act) => ({ v: act, text: label(act), icon: 'play', act: 'play-' + act, data: { play: a.id + '_' + act }, run: () => { row.paint(act); play(a.id, act, row.button(act)) } })) })
+      el.acts.replaceChildren(row)
+    }
+    const on = el.acts.querySelector('[data-play="' + playingKey + '"]')
+    if (on) { on.classList.add('playing'); el.playingBtn = on }
+  }
+
   const buildHead = () => {
     if (EXTRA.includes(state.screen)) { buildHeadExtra(); return }
     const a = areaById(state.area)
@@ -742,7 +770,7 @@
     el.headPill.firstChild.textContent = T(tagKey)
     el.pillRow.hidden = !(a.pro || a.loy)
     el.pillRow.firstChild.textContent = T(tagKey)
-    el.acts.replaceChildren(...a.acts.map((act) => h('button', { type: 'button', class: 'opt act' + (playingKey === a.id + '_' + act ? ' playing' : ''), data: { play: a.id + '_' + act }, on: { click: (e) => play(a.id, act, e.currentTarget) } }, ic('play'), h('span', { 'data-clamp': '' }, T('p_' + a.id + '_' + act)))))
+    buildActs(a)
     el.headLine.setAttribute('data-clamp', '')
     el.sideLine.setAttribute('data-clamp', '')
     el.builtFor = a.id
@@ -751,12 +779,13 @@
 
   const paintAreas = () => {
     if (el.builtFor !== headKey()) buildHead()
-    el.tabs.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(!EXTRA.includes(state.screen) && b.dataset.area === state.area)))
+    el.areaRow.paint(EXTRA.includes(state.screen) ? null : state.area)
   }
 
   const buildAreas = () => {
-    el.tabs.replaceChildren(...AREAS.map((a) => h('button', { type: 'button', class: 'opt', 'aria-pressed': 'false', data: { area: a.id }, on: { click: () => select(a.id, { scroll: false }) } }, ic(a.icon), h('span', null, T('t_' + a.id)))))
-    el.tabs.setAttribute('aria-label', T('areas_label'))
+    el.areaRow = foldRow({ label: T('areas_label'), more: T('more_actions'), onText: T('fold_on'), act: 'area', btn: 'opt', fill: true, moreW: 44, current: state.area, onPick: (id) => select(id, { scroll: false }),
+      items: AREAS.map((a) => ({ v: a.id, text: T('t_' + a.id), icon: a.icon, act: 'area-' + a.id, data: { area: a.id } })) })
+    el.tabs.replaceChildren(el.areaRow)
     buildHead()
     paintAreas()
   }
@@ -836,7 +865,8 @@
     const stillIfHidden = () => el.stageBox.classList.toggle('still', document.hidden)
     document.addEventListener('visibilitychange', stillIfHidden)
     stillIfHidden()
-    const refit = () => { fit(); paintMarks() }
+    const refit = () => { fit(); mount.querySelectorAll('.fold').forEach((f) => f.fit()); paintMarks() }
+    window.matchMedia(WIDE_QUERY).addEventListener('change', () => { el.builtFor = null; paintAreas() })
     window.addEventListener('resize', refit)
     window.addEventListener('orientationchange', () => window.setTimeout(refit, 60))
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(refit)
@@ -884,7 +914,7 @@
     today = day.today
     state.sales = core.buildSales(data, today, day.sec)
     state.receipt.id = state.sales.filter((s) => s.ago === 0).sort((a, b) => (a.time < b.time ? -1 : 1))[0].receipt
-    el.tabs = h('div', { class: 'seg area-tabs', role: 'group', 'aria-label': T('areas_label') })
+    el.tabs = h('div', { class: 'area-tabs' })
     buildStage()
     el.sticky = h('div', { class: 'stage-sticky' }, el.stageBox)
     el.track = h('div', { class: 'try-track' }, el.sticky, h('div', { class: 'stretches', 'aria-hidden': 'true' }, STRETCH.map((k) => { const d = h('div', { class: 'stretch' }); d.style.height = (k * 100) + 'vh'; return d })))

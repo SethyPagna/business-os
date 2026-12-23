@@ -865,9 +865,19 @@ check('privacy page: at most 150 words, no hedge words, a date, in both language
 }
 
 {
+  const run = require('node:child_process').spawnSync(process.execPath, [path.join(__dirname, 'demo-fold.test.cjs')], { encoding: 'utf8' })
+  const out = String(run.stdout || '')
+  const problems = out.split('\n').filter((l) => l.startsWith('FAIL'))
+  if (run.error) problems.push('could not run: ' + run.error.message)
+  if (run.status !== 0) problems.push('exit code ' + run.status + (run.stderr ? ' ' + String(run.stderr).trim().split('\n')[0] : ''))
+  if (!out.includes('demo fold checks passed')) problems.push('final line "demo fold checks passed" missing')
+  check('demo rows: what does not fit folds into a "..." menu, and no converted row scrolls or wraps', problems)
+}
+
+{
   const problems = []
   const demoCss = read(path.join(SITE, 'demo.css'))
-  const siteCss = read(path.join(SITE, 'styles.css'))
+  const siteCss =read(path.join(SITE, 'styles.css'))
   for (const step of [4, 8, 12, 16, 24]) if (!new RegExp('--s-' + step + ':\\s*' + step + 'px;').test(siteCss)) problems.push('styles.css lacks --s-' + step + ': ' + step + 'px')
   const exceptions = new Set(['.bubble i|-5px', '.inp-wrap .inp|34px', '.cust-search .inp:not(:placeholder-shown)|52px', '.sd-sub|116px', '.sh-body .sd-sub|96px'])
   const seen = new Set()

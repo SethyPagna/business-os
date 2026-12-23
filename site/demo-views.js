@@ -1,7 +1,7 @@
 'use strict'
 
 ;(function (root) {
-  const { h, ic, art, topTabs } = root.BOSUI
+  const { h, ic, art, topTabs, foldRow } = root.BOSUI
   const core = root.BOSCore
   const screens = root.BOSScreens || (root.BOSScreens = {})
 
@@ -20,8 +20,8 @@
     const st = S.dash
     const rep = () => core.report(ctx.sales(), st.range, ctx.today)
 
-    const chips = h('div', { class: 'rchips', role: 'group', 'aria-label': T('range') },
-      RANGES.map(([key, label, act]) => h('button', { type: 'button', data: { act }, on: { click: () => { st.range = key; ctx.changed() } } }, T(label))))
+    const rangeRow = foldRow({ label: T('range'), more: T('more_actions'), onText: T('fold_on'), act: 'dash', fill: true, current: st.range, onPick: (v) => { st.range = v; ctx.changed() },
+      items: RANGES.map(([key, label, act]) => ({ v: key, text: T(label), act })) })
     const body = h('div', { class: 'dbody' })
 
     const chart = (r) => {
@@ -33,7 +33,7 @@
 
     const paint = () => {
       const r = rep()
-      chips.querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-pressed', String(RANGES[i][0] === st.range)))
+      rangeRow.paint(st.range)
       const products = {}
       const people = {}
       r.rows.forEach((s) => {
@@ -54,7 +54,7 @@
 
     host.append(h('div', { class: 'dash' },
       ctx.phone ? null : h('div', { class: 'top-tabs' }, h('button', { type: 'button', 'aria-pressed': 'true' }, T('dashboard'))),
-      h('div', { class: 'rrange' }, h('span'), chips),
+      h('div', { class: 'rrange' }, h('span'), h('div', { class: 'r-line' }, rangeRow)),
       body))
     paint()
     return { refresh: paint }

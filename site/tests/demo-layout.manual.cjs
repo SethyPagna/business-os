@@ -2,7 +2,8 @@
 // Manual check, not part of the automatic tests: it needs Playwright with Chromium already installed.
 // node site/tests/demo-layout.manual.cjs [widths] [languages] [views]   e.g. 320,375 en,km phone,computer
 // PW_PKG may name a package.json whose node_modules holds playwright.
-// Fails on sideways scroll, header tools outside the card, cut button text, a wrapped number or a console error.
+// Fails on sideways scroll (of the page or inside the demo), header tools outside the card, cut button text,
+// unequal or wrapped buttons of one row, a wrapped number or a console error. Presses are real pointer presses.
 const http = require('node:http')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -57,13 +58,22 @@ const STATES = [
 ]
 
 const click = async (page, sel) => {
-  const found = await page.evaluate((s) => {
-    const n = document.querySelector('.stage .screen ' + (/^[\w-]+$/.test(s) ? '[data-act="' + s + '"]' : s))
-    if (n) n.click()
-    return !!n
-  }, sel)
-  if (!found) throw new Error('no control ' + sel)
+  const isAct = /^[\w-]+$/.test(sel)
+  const target = page.locator('.stage .screen ' + (isAct ? '[data-act="' + sel + '"]' : sel)).first()
+  if (!(await target.count()) && isAct) {
+    const more = page.locator('.stage .screen .fold[data-fold~="' + sel + '"] .fold-more').first()
+    if (await more.count()) await more.click()
+  }
+  if (!(await target.count())) throw new Error('no control ' + sel)
+  await target.click()
   await page.waitForTimeout(150)
+}
+
+const openArea = async (page, id) => {
+  await page.locator('#try').scrollIntoViewIfNeeded()
+  const shown = page.locator('[data-area="' + id + '"]:visible').first()
+  if (!(await shown.count())) await page.locator('.area-tabs .fold-more').click()
+  await shown.click()
 }
 
 const act = async (page, dev, a) => {
@@ -71,7 +81,7 @@ const act = async (page, dev, a) => {
   const [verb, x, y] = a
   if (verb === 'phone') return dev === 'phone' ? click(page, x) : null
   if (verb === 'esc') await page.keyboard.press('Escape')
-  if (verb === 'area') await page.evaluate((id) => document.querySelector('[data-area="' + id + '"]').click(), x)
+  if (verb === 'area') await openArea(page, x)
   if (verb === 'nav') { if (dev === 'phone') await click(page, 'ph-pages'); await click(page, '.side-item[data-go="' + x + '"]') }
   if (verb === 'fill') await page.evaluate(([id, v]) => { const i = document.querySelector('.stage .screen [data-act="' + id + '"]'); i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })) }, [x, y])
   if (verb === 'view') {
@@ -88,7 +98,18 @@ const problems = () => {
   if (document.documentElement.scrollWidth > document.documentElement.clientWidth + 1) out.push('the page scrolls sideways')
   const head = document.querySelector('.stage-head')
   for (const e of head.querySelectorAll('.stage-tools button')) if (e.getBoundingClientRect().right > head.getBoundingClientRect().right + 1) out.push('header tool outside the card: ' + name(e))
-  for (const e of document.querySelectorAll('.stage .screen button, .stage .screen strong, .stage .screen .mono')) {
+  // The Computer frame (.dev-box) pans on purpose under 600 px of room.
+  for (const e of document.querySelectorAll('.stage .screen *, .stage-acts, .area-tabs')) {
+    if (/(auto|scroll)/.test(getComputedStyle(e).overflowX) && e.scrollWidth > e.clientWidth + 1) out.push('scrolls sideways: ' + name(e))
+  }
+  for (const set of document.querySelectorAll('.fold-row, .rs-two')) {
+    const boxes = [...set.children].map((c) => c.getBoundingClientRect()).filter((r) => r.width)
+    const differs = (k) => boxes.some((r) => Math.abs(r[k] - boxes[0][k]) > 1)
+    const label = (set.getAttribute('aria-label') || name(set))
+    if (differs('width') || differs('height')) out.push('unequal buttons: ' + label)
+    if (differs('top')) out.push('row on a second line: ' + label)
+  }
+  for (const e of document.querySelectorAll('.stage .screen button, .stage .screen strong, .stage .screen .mono, .stage-acts button, .area-tabs button')) {
     if (!e.offsetParent || !e.clientWidth) continue
     if (e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).textOverflow !== 'ellipsis') out.push('cut text: ' + name(e) + ' ' + e.textContent.slice(0, 30))
     if (!/^[\d\s\-/:.$]+$/.test(e.textContent.trim())) continue
@@ -118,7 +139,10 @@ const main = async () => {
       page.on('console', (m) => { if (m.type() === 'error') found.set('console error: ' + m.text(), where) })
       await page.goto(new URL('http:' + '//127.0.0.1:' + srv.address().port + '/').href)
       await page.waitForSelector('.stage .app')
-      await page.evaluate((d) => { window.print = () => {}; const b = document.querySelector('[data-act="dev-' + d + '"]'); if (b.getAttribute('aria-pressed') !== 'true') b.click() }, dev)
+      page.setDefaultTimeout(5000)
+      await page.evaluate(() => { window.print = () => {} })
+      const devBtn = page.locator('[data-act="dev-' + dev + '"]')
+      if (await devBtn.getAttribute('aria-pressed') !== 'true') await devBtn.click()
       await page.evaluate(() => document.fonts.ready.then(() => 1))
       for (const [state, actions] of STATES) {
         try {

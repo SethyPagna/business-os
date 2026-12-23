@@ -261,7 +261,19 @@
   }
   const histUndo = (hs, id) => histMove(hs.undo, hs.redo, id)
   const histRedo = (hs, id) => histMove(hs.redo, hs.undo, id)
-  const core = { invoiceOf, histNew, histPush, histUndo, histRedo, redeemUnits, pointsAfterSale, methodsOf, paidOf, saleMoney, khrToUsd, lineDiscBad, unitOf, saleUnit, tenderOf, POINTS_PER_USD, lineOffCents, rielCashValid, exactRielTender, tenderCovers, payableAfterPct, pointsBreakdown, pointsBalance, pts, RATE, METHODS, RANGES, pad, group, usd, riel, toCents, cents, ymdOf, addDays, phnomPenh, fmtDate, stamp, priceOf, discountCents, discountTooBig, tenderCents, shopDay, cartTotals, saleTotals, buildSales, rangeOf, report, stockNow, receiptNo }
+  // How many equal items show. w = widest item. always = the menu has entries of its own.
+  const foldCount = (avail, w, gap, moreW, count, always) => {
+    if (!count) return 0
+    if (!always && count * w + (count - 1) * gap <= avail) return count
+    return Math.max(1, Math.min(count, Math.floor((avail - moreW) / (w + gap))))
+  }
+  // Which ones show: the first n, but the selected one always shows, in the last place.
+  const foldPick = (count, n, sel) => {
+    const out = Array.from({ length: Math.min(n, count) }, (_, i) => i)
+    if (sel >= out.length && sel < count) out[out.length - 1] = sel
+    return out
+  }
+  const core = { foldCount, foldPick, invoiceOf,histNew, histPush, histUndo, histRedo, redeemUnits, pointsAfterSale, methodsOf, paidOf, saleMoney, khrToUsd, lineDiscBad, unitOf, saleUnit, tenderOf, POINTS_PER_USD, lineOffCents, rielCashValid, exactRielTender, tenderCovers, payableAfterPct, pointsBreakdown, pointsBalance, pts, RATE, METHODS, RANGES, pad, group, usd, riel, toCents, cents, ymdOf, addDays, phnomPenh, fmtDate, stamp, priceOf, discountCents, discountTooBig, tenderCents, shopDay, cartTotals, saleTotals, buildSales, rangeOf, report, stockNow, receiptNo }
   if (typeof module !== 'undefined' && module.exports) module.exports = core
   else root.BOSCore = core
 })(typeof window !== 'undefined' ? window : globalThis)

@@ -139,7 +139,8 @@
     h('div', { class: 'win-head' }, h('strong', null, title), h('button', { type: 'button', class: 'sh-x', 'aria-label': ctx.T('close'), data: { act: 'win-x' }, on: { click: () => ctx.closeModal() } }, ic('x'))),
     h('div', { class: 'win-body' }, body), foot ? h('div', { class: 'win-foot' }, foot) : null)
 
-  const popover = (trigger, build, cls) => {
+  const popover = (trigger, build, cls, opt) => {
+    const menu = !!(opt && opt.menu)
     const wrap = h('span', { class: 'popw' }, trigger)
     let box = null
     const close = () => {
@@ -151,7 +152,19 @@
       document.removeEventListener('keydown', key, true)
     }
     const away = (e) => { if (!document.contains(wrap)) { close(); return } if (!wrap.contains(e.target)) close() }
-    const key = (e) => { if (!document.contains(wrap)) { close(); return } if (e.key === 'Escape') { e.stopPropagation(); e.stopImmediatePropagation(); close(); trigger.focus({ preventScroll: true }) } }
+    const key = (e) => {
+      if (!document.contains(wrap)) { close(); return }
+      if (e.key === 'Escape') { e.stopPropagation(); e.stopImmediatePropagation(); close(); trigger.focus({ preventScroll: true }); return }
+      if (!menu || !box || !wrap.contains(document.activeElement)) return
+      const list = Array.from(box.querySelectorAll('[role^="menuitem"]:not(:disabled)'))
+      const at = list.indexOf(document.activeElement)
+      const last = list.length - 1
+      const to = e.key === 'ArrowDown' ? (at < last ? at + 1 : 0) : e.key === 'ArrowUp' ? (at > 0 ? at - 1 : last) : e.key === 'Home' ? 0 : e.key === 'End' ? last : null
+      if (to == null && e.key !== 'Tab') return
+      e.preventDefault()
+      e.stopPropagation()
+      if (to == null) { close(); trigger.focus({ preventScroll: true }) } else if (list[to]) list[to].focus({ preventScroll: true })
+    }
     const paint = () => {
       if (!box) return
       const a = document.activeElement
@@ -161,7 +174,9 @@
       if (n) n.focus({ preventScroll: true })
       box.style.transform = ''
       box.style.maxWidth = ''
-      const scr = (wrap.closest('.screen') || document.body).getBoundingClientRect()
+      const screen = wrap.closest('.screen')
+      const vw = document.documentElement.clientWidth
+      const scr = screen ? screen.getBoundingClientRect() : { left: 0, top: 0, right: vw, bottom: window.innerHeight, width: vw }
       const main = wrap.closest('.app-main')
       const mr = main ? main.getBoundingClientRect() : scr
       const sr = { left: Math.max(scr.left, mr.left), right: Math.min(scr.right, mr.right), width: Math.min(scr.right, mr.right) - Math.max(scr.left, mr.left) }
@@ -187,24 +202,133 @@
       else if (r.right > sr.right - 4) dx = sr.right - 4 - r.right
       if (dx) box.style.transform = 'translateX(calc(' + (box.classList.contains('above') ? '-50%' : '0px') + ' + ' + Math.round(dx / k) + 'px))'
     }
-    trigger.setAttribute('aria-haspopup', 'true')
+    trigger.setAttribute('aria-haspopup', menu ? 'menu' : 'true')
     trigger.setAttribute('aria-expanded', 'false')
     trigger.addEventListener('click', () => {
       if (box) { close(); return }
-      box = h('div', { class: 'popm ' + (cls || ''), role: 'group' })
+      box = h('div', { class: 'popm ' + (cls || ''), role: menu ? 'menu' : 'group', 'aria-label': menu ? opt.label : null })
       box.addEventListener('click', () => { window.setTimeout(() => { if (document.activeElement === document.body && document.contains(trigger)) trigger.focus({ preventScroll: true }) }, 0) })
       wrap.append(box)
       trigger.setAttribute('aria-expanded', 'true')
       paint()
       document.addEventListener('pointerdown', away, true)
       document.addEventListener('keydown', key, true)
+      if (menu) {
+        const first = box.querySelector('[aria-checked="true"]') || box.querySelector('[role^="menuitem"]:not(:disabled)')
+        if (first) first.focus({ preventScroll: true })
+      }
     })
     wrap.close = close
     wrap.paint = paint
     return wrap
   }
 
-  const popOptions = (title, options, onPick, act) => h('div', { class: 'popm-sec' },
+  const foldWatch = 'ResizeObserver' in root ? new root.ResizeObserver((entries) => entries.forEach((e) => { if (e.target.isConnected) e.target.fit(); else foldWatch.unobserve(e.target) })) : null
+
+  // A row of equal buttons; what does not fit goes into a "..." menu.
+  const foldRow = (o) => {
+    const items = o.items || []
+    const extras = o.extras || []
+    const btn = o.btn || 'fold-b'
+    const moreW = o.moreW || 36
+    const choice = typeof o.onPick === 'function'
+    let current = o.current
+    let pick = null
+    const count = (it) => (it.n ? h('span', { class: 'n' }, String(it.n())) : null)
+    const face = (it, text) => [it.icon ? ic(it.icon) : null, h('span', { class: 'fold-t' }, text), count(it)]
+    const checked = (it) => (it.on ? !!it.on() : choice && it.v === current)
+    const buttons = items.map((it) => h('button', { type: 'button', class: btn, data: Object.assign({ act: it.act, hint: it.hint }, it.data), on: { click: () => choose(it, false) } }, face(it, it.text)))
+    const row = h('div', { class: 'fold-row', role: 'group', 'aria-label': o.label }, buttons)
+    const probe = h('div', { class: 'fold-probe', 'aria-hidden': 'true' }, items.map((it) => h('span', { class: btn }, face(it, it.text))))
+    const more = h('button', { class: 'ibtn fold-more', type: 'button', data: { act: o.act + '-more' } }, ic('dots'))
+    const hidden = () => (pick ? items.map((it, i) => i).filter((i) => pick.indexOf(i) === -1) : [])
+
+    const menuItem = (it, extra) => {
+      const role = it.on ? 'menuitemcheckbox' : !extra && choice ? 'menuitemradio' : 'menuitem'
+      const marked = role !== 'menuitem' && checked(it)
+      return h('button', { type: 'button', class: 'popm-item' + (it.tone ? ' tone-' + it.tone : ''), role, 'aria-checked': role === 'menuitem' ? null : String(marked), data: Object.assign({ act: it.act }, it.data), on: { click: () => choose(it, true) } },
+        it.icon ? ic(it.icon) : null, h('span', { class: 'grow' }, it.text), count(it), marked ? ic('check') : null)
+    }
+    const pop = popover(more, () => hidden().map((i) => menuItem(items[i], false)).concat(extras.flatMap((x) => [x.head ? h('div', { class: 'fold-head' }, x.head) : null, menuItem(x, true)])), 'fold-menu', { menu: true, label: o.label })
+    const box = h('div', { class: 'fold' + (o.fill ? ' fill' : ''), 'data-fold': '' }, row, pop, probe)
+    const inRow = (el) => el.parentNode === row
+
+    const marks = () => {
+      items.forEach((it, i) => {
+        const b = buttons[i]
+        if (it.on || choice) b.setAttribute('aria-pressed', String(checked(it)))
+        if (it.n) {
+          const v = String(it.n())
+          b.querySelector('.n').textContent = v
+          probe.children[i].querySelector('.n').textContent = v
+        }
+      })
+      const onCount = hidden().map((i) => items[i]).concat(extras).filter((it) => it.on && it.on()).length
+      const name = o.more + ': ' + o.label + (onCount ? ', ' + o.onText.replace('{n}', onCount) : '')
+      more.setAttribute('aria-label', name)
+      more.setAttribute('title', name)
+      more.classList.toggle('on', onCount > 0)
+    }
+
+    const fit = () => {
+      const avail = box.clientWidth
+      if (!avail) return
+      const w = items.length ? 1 + Math.max(...Array.from(probe.children, (c) => c.offsetWidth)) : 0
+      const n = root.BOSCore.foldCount(avail, w, 4, moreW, items.length, extras.length > 0)
+      const short = n === 1 && w > avail - moreW - 4
+      box.classList.toggle('is-short', short)
+      buttons.forEach((b, i) => { b.querySelector('.fold-t').textContent = short && items[i].short ? items[i].short : items[i].text })
+      row.style.gridTemplateColumns = 'repeat(' + n + ', ' + (o.fill || short ? 'minmax(0, 1fr)' : w + 'px') + ')'
+      const next = root.BOSCore.foldPick(items.length, n, items.findIndex((it) => it.v === current && !it.on))
+      if (pick && next.join() === pick.join()) return
+      const focused = document.activeElement
+      const had = box.contains(focused) && focused !== more
+      pop.close()
+      pick = next
+      row.replaceChildren(...pick.map((i) => buttons[i]))
+      pop.hidden = pick.length === items.length && !extras.length
+      box.setAttribute('data-fold', hidden().map((i) => items[i].act).concat(extras.map((x) => x.act)).join(' '))
+      marks()
+      if (had) (focused.isConnected && row.contains(focused) ? focused : more).focus({ preventScroll: true })
+    }
+
+    const paint = (cur) => {
+      if (cur !== undefined) current = cur
+      marks()
+      fit()
+    }
+
+    const choose = (it, fromMenu) => {
+      const action = !it.on && (!choice || extras.indexOf(it) !== -1)
+      if (fromMenu) pop.close()
+      if (action) {
+        if (fromMenu) more.focus({ preventScroll: true })
+        it.run()
+        return
+      }
+      if (it.run) it.run()
+      else o.onPick(it.v)
+      if (!box.isConnected) return
+      // The screen repaints the row with its own state; the choice may have toggled off.
+      paint()
+      if (!fromMenu) return
+      const b = buttons[items.indexOf(it)]
+      const to = b && inRow(b) ? b : more
+      to.focus({ preventScroll: true })
+    }
+
+    box.paint = paint
+    box.fit = fit
+    box.button = (v) => buttons[items.findIndex((it) => it.v === v)]
+    box.acts = items.concat(extras).map((it) => it.act)
+    pop.hidden = !extras.length
+    row.style.gridTemplateColumns = 'repeat(' + Math.max(1, items.length) + ', minmax(0, 1fr))'
+    marks()
+    if (foldWatch) foldWatch.observe(box)
+    return box
+  }
+
+  const popOptions =(title, options, onPick, act) => h('div', { class: 'popm-sec' },
     h('strong', null, title),
     h('div', { class: 'popm-opts' }, options.map((o) => h('button', { type: 'button', class: 'popm-opt', 'aria-pressed': String(!!o.on), data: { act: act + '-' + o.v }, on: { click: () => onPick(o.v) } }, o.label))))
 
@@ -237,5 +361,5 @@
     ctx.modal({ raw: win(ctx, title, body, foot), label: title, cls: 'win-back', focus: name })
   }
 
-  root.BOSUI = { h, ic, art, tick, seg, reduced, topTabs, NS, win, popover, popOptions, customerDialog }
+  root.BOSUI = { h, ic, art, tick, seg, reduced, topTabs, NS, win, popover, popOptions, foldRow, customerDialog }
 })(window)

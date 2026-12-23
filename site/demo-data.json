@@ -2052,6 +2052,11 @@
    "km": "ច្រើនទៀត",
    "src": "app:more"
   },
+  "fold_on": {
+   "en": "{n} on",
+   "km": "បើក {n}",
+   "src": "own, km draft"
+  },
   "customers": {
    "en": "Customers",
    "km": "អតិថិជន",
