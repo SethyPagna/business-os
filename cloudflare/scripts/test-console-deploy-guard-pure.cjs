@@ -86,9 +86,25 @@ async function main() {
 
   const before = async (cloud, text = config) => {
     let written = null
-    const code = await guard.runBefore(ENV, { fetch: cloud.fetchImpl, log: quiet, readConfig: () => text, writeConfig: (t) => { written = t } })
+    const code = await guard.runBefore(ENV, { fetch: cloud.fetchImpl, log: quiet, readConfig: () => written ?? text, writeConfig: (t) => { written = t } })
     return { code, written }
   }
+
+  const SHOP_ID = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+  const idLine = `database_id = "${guard.PLACEHOLDER_ID}"`
+  guarded('before: only the placeholder or the looked-up id may be the database, comments do not count', async () => {
+    assert.ok(config.includes(idLine))
+    for (const text of [
+      config.replace(idLine, `# ${idLine}\ndatabase_id = "${SHOP_ID}"`),
+      config.replace(idLine, `# database_id = "${ID}"\ndatabase_id = "${SHOP_ID}"`),
+      config.replace(idLine, `database_id = "${SHOP_ID}"`),
+      config.replace(idLine, `database_id = "${SHOP_ID}" # ${idLine}`),
+    ]) {
+      await assert.rejects(before(fakeCloud(), text), /names another database id/, text.slice(-300))
+    }
+    const { written } = await before(fakeCloud(), config.replace(idLine, `# was ${idLine}\n${idLine}`))
+    assert.ok(written.includes(`\ndatabase_id = "${ID}"`) && written.includes(`# was ${idLine}`))
+  })
 
   check('before: first deploy writes the database id and changes nothing in the account', async () => {
     const cloud = fakeCloud()

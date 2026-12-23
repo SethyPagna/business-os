@@ -69,6 +69,14 @@ export function configProblems(text) {
   return problems
 }
 
+// The one active (not commented out) database_id line: its index and the value between the quotes.
+function databaseIdLine(text) {
+  const lines = String(text).split('\n')
+  const at = lines.findIndex((line) => /^\s*database_id\s*=/.test(line))
+  const value = /^\s*database_id\s*=\s*"([^"]*)"\s*$/.exec(lines[at] || '')?.[1]
+  return { lines, at, value }
+}
+
 function makeApi(env, fetchImpl) {
   const token = env.CLOUDFLARE_API_TOKEN
   const account = env.CLOUDFLARE_ACCOUNT_ID
@@ -131,10 +139,16 @@ export async function runBefore(env, { fetch: fetchImpl = fetch, log = console.l
   const matches = found.json.result.filter((d) => d?.name === DATABASE_NAME && /^[0-9a-f-]{36}$/i.test(d.uuid || ''))
   if (matches.length !== 1) throw new GuardError(`Create one empty D1 database named ${DATABASE_NAME} in the Cloudflare page first. Nothing was changed.`)
   const id = matches[0].uuid
-  if (!config.includes(`database_id = "${PLACEHOLDER_ID}"`) && !config.includes(`database_id = "${id}"`)) {
+  const { lines, at, value } = databaseIdLine(config)
+  if (value !== PLACEHOLDER_ID && value !== id) {
     throw new GuardError('The config names another database id than the database of that name. Nothing was changed.')
   }
-  writeConfig(config.replace(PLACEHOLDER_ID, id))
+  lines[at] = lines[at].replace(`"${value}"`, `"${id}"`)
+  writeConfig(lines.join('\n'))
+  const written = readConfig()
+  if (configProblems(written).length || databaseIdLine(written).value !== id) {
+    throw new GuardError('The written config does not name the database of that name. The run stops here.')
+  }
   log('The database is there.')
   return 0
 }
