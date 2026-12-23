@@ -596,7 +596,7 @@ app.post('/users', async (c) => {
       is_active: body.is_active == null ? 1 : body.is_active,
     })
     const createdId = result.lastInsertRowid
-    await audit(c.env, actor?.id ?? null, actor?.name ?? null, 'create', 'user', createdId, { username, name, roleId })
+    await audit(c.env, actor?.id ?? null, actor?.name ?? null, 'create', 'user', createdId, { username, name, roleId, permissions: normalizePermissionMap(body.permissions) })
     c.executionCtx.waitUntil(broadcast(c.env, 'users', { action: 'create', id: createdId }))
     return c.json({ success: true, id: createdId })
   } catch (error) {
@@ -888,7 +888,8 @@ async function handlePasswordChange(c: Ctx, options: { requireCurrent: boolean; 
   }
 
   const hash = await hashPassword(newPassword, c.env)
-  await db.prepare('UPDATE users SET password = @password, updated_at = CURRENT_TIMESTAMP WHERE id = @id').run({ password: hash, id: targetId })
+  // An administrator's reset also drops the linked Google sign-in: whoever had the account may have linked their own.
+  await db.prepare(`UPDATE users SET password = @password, updated_at = CURRENT_TIMESTAMP${adminReset ? ', google_subject = NULL, google_email = NULL, google_email_verified = 0, google_linked_at = NULL' : ''} WHERE id = @id`).run({ password: hash, id: targetId })
   // A new password that is not publicly known ends a forced change.
   await setPasswordMustChange(db, targetId, false)
   // An administrator's reset answers any pending "ask an administrator"
@@ -1059,7 +1060,7 @@ app.post('/roles', async (c) => {
     const result = await db.prepare('INSERT INTO roles (name, code, is_system, permissions) VALUES (@name, NULL, 0, @permissions)').run({
       name, permissions: JSON.stringify(normalizePermissionMap(body.permissions)),
     })
-    await audit(c.env, actor?.id ?? null, actor?.name ?? null, 'create', 'role', result.lastInsertRowid, { name })
+    await audit(c.env, actor?.id ?? null, actor?.name ?? null, 'create', 'role', result.lastInsertRowid, { name, permissions: normalizePermissionMap(body.permissions) })
     c.executionCtx.waitUntil(broadcast(c.env, 'roles', { action: 'create', id: result.lastInsertRowid }))
     return c.json({ success: true, id: result.lastInsertRowid })
   } catch (_error) {
@@ -1173,8 +1174,8 @@ app.delete('/roles/:id', async (c) => {
   if (!isAdminControlUser(actor)) return c.json({ success: false, error: 'No permission' }, 403)
   const id = c.req.param('id')
   const db = getDb(c.env)
-  const existingRole = await db.prepare('SELECT id, code, is_system, updated_at FROM roles WHERE id = @id').get<{
-    id: number; code: string | null; is_system: number; updated_at: string | null
+  const existingRole = await db.prepare('SELECT id, name, permissions, code, is_system, updated_at FROM roles WHERE id = @id').get<{
+    id: number; name: string; permissions: string | null; code: string | null; is_system: number; updated_at: string | null
   }>({ id })
   if (!existingRole) return c.json({ success: false, error: 'Role not found' }, 404)
   // The client sends the version it holds in the JSON body (apiFetch sends a
@@ -1195,7 +1196,7 @@ app.delete('/roles/:id', async (c) => {
   const assignedUsers = await db.prepare('SELECT COUNT(*) AS n FROM users WHERE role_id = @id AND deleted_at IS NULL').get<{ n: number }>({ id })
   if (Number(assignedUsers?.n || 0) > 0) return c.json({ success: false, error: 'Role still has assigned users' }, 400)
   await db.prepare('DELETE FROM roles WHERE id = @id').run({ id })
-  await audit(c.env, actor?.id ?? null, actor?.name ?? null, 'delete', 'role', id)
+  await audit(c.env, actor?.id ?? null, actor?.name ?? null, 'delete', 'role', id, { name: existingRole.name, permissions: parseJsonSafe(existingRole.permissions) })
   c.executionCtx.waitUntil(broadcast(c.env, 'roles', { action: 'delete', id }))
   return c.json({ success: true })
 })

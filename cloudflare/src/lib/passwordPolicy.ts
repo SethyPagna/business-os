@@ -81,8 +81,18 @@ function isLocalDevRuntime(env: unknown): boolean {
   return !revision || revision === 'dev'
 }
 
-export async function passwordKnownLeaked(password: unknown, env: unknown): Promise<boolean> {
+// The first guesses of any attacker, long enough to pass the length rule. Refused when a password is chosen; someone who
+// already has one is not forced to change it at sign-in.
+const COMMON_PASSWORDS: ReadonlySet<string> = new Set([
+  'password123', 'password1234', 'password12', 'passw0rd123', 'password!!', '1234567890', '12345678910', '123456789012',
+  '0123456789', '1234567891', '9876543210', '123123123123', '1111111111', '0000000000', 'qwertyuiop', 'qwerty12345',
+  'qwerty123456', '1q2w3e4r5t', '1qaz2wsx3edc', 'iloveyou123', 'welcome123', 'letmein1234', 'changeme123',
+  'administrator', 'football123', 'sunshine123', 'princess123', 'cambodia123', 'khmer123456',
+])
+
+export async function passwordKnownLeaked(password: unknown, env: unknown, use: 'new' | 'sign-in' = 'new'): Promise<boolean> {
   const raw = String(password ?? '')
+  if (use === 'new' && COMMON_PASSWORDS.has(raw.trim().toLowerCase())) return true
   // Every known entry is 8-12 characters; skip hashing anything else.
   const candidates = (raw === raw.trim() ? [raw] : [raw, raw.trim()]).filter((value) => value.length >= 8 && value.length <= 12)
   if (!candidates.length) return false

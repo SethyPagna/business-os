@@ -160,6 +160,9 @@ export type Env = {
   // wrangler.toml [[ratelimits]]: per-network limit on cold storefront searches
   // (routes/portal.ts). Optional: absent means only the per-isolate cap applies.
   PORTAL_SEARCH_LIMITER?: RateLimit
+  // wrangler.toml [[ratelimits]]: per-network limit on the signed-out sign-in routes. Optional: absent means only the
+  // D1 limits apply.
+  AUTH_LIMITER?: RateLimit
   // wrangler.toml [version_metadata]: the deployed version's id keys the
   // storefront's edge cache entries. Optional: absent (local, tests) reads 'dev'.
   CF_VERSION_METADATA?: WorkerVersionMetadata

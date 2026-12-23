@@ -9,7 +9,7 @@ import { admitRequestBody, SMALL_BODY_BYTES, PORTAL_SCREENSHOT_BODY_BYTES, requi
 import { requireAuth, type SessionUser } from '../lib/auth'
 import { hasPermission } from '../lib/permissions'
 import { audit } from '../lib/audit'
-import { checkRateLimit, getClientNetworkKey, peekRateLimit, recordRateLimitEvent, releaseRateLimitSlot } from '../lib/rateLimit'
+import { checkRateLimit, edgeRateLimited, getClientNetworkKey, peekRateLimit, recordRateLimitEvent, releaseRateLimitSlot } from '../lib/rateLimit'
 import { getPlanLimits } from '../lib/planTier'
 import { BUSINESS_UTC_OFFSET_MINUTES, businessToday, dayBoundSql, explicitWindowBound } from '../lib/businessDateWindow'
 import { portalAbuseKey } from '../lib/portalAbuseKey'
@@ -2446,6 +2446,17 @@ async function loadAccountProfile(env: Env, accountId: number) {
 app.use('/auth/*', requireJsonSameOriginCredentialPost)
 app.use('/account/*', requireJsonSameOriginCredentialPost)
 app.use('/submissions', requireJsonSameOriginCredentialPost)
+
+// Counted at the edge before any D1 work, so a flood of sign-ups or sign-ins cannot spend the day's reads.
+for (const route of ['/auth/signup', '/auth/signin']) {
+  app.use(route, async (c, next) => {
+    const limiter = c.env.AUTH_LIMITER
+    if (limiter && await edgeRateLimited(limiter, getClientNetworkKey(c.req.raw))) {
+      return c.json({ error: 'Too many attempts. Try again in 60 seconds.', code: 'rate_limited' }, 429)
+    }
+    await next()
+  })
+}
 
 app.post('/auth/signup', async (c) => {
   const ip = getClientNetworkKey(c.req.raw)

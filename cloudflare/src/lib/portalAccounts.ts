@@ -6,7 +6,7 @@ import { getDb } from './db'
 import { bumpVersions } from './cache'
 import { canonicalizePhone } from './phone'
 import { formatPhoneP8, collectContactPhones, contactDuplicateWriteGuardStatement } from './contactDuplicates'
-import { passwordMinLengthError, passwordTooShort } from './passwordPolicy'
+import { KNOWN_LEAKED_PASSWORD_CODE, KNOWN_LEAKED_PASSWORD_ERROR, passwordKnownLeaked, passwordMinLengthError, passwordTooShort } from './passwordPolicy'
 import { customerIsProfileSql, customerProfileMutationGuardSql, isAnonymousCustomer } from './anonymousCustomer'
 import type { Env } from '../index'
 
@@ -253,6 +253,9 @@ export async function signupPortalAccount(env: Env, input: SignupInput): Promise
   // is both the login identifier here and the commonest password there is.
   if (passwordTooShort(password)) {
     return { ok: false, status: 400, error: passwordMinLengthError(), code: 'password_weak', abuse: false }
+  }
+  if (await passwordKnownLeaked(password, env)) {
+    return { ok: false, status: 400, error: KNOWN_LEAKED_PASSWORD_ERROR, code: KNOWN_LEAKED_PASSWORD_CODE, abuse: false }
   }
   const passwordHash = await hashPassword(password, env)
 

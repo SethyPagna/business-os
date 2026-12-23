@@ -28,6 +28,7 @@ const REQUEST_LIMIT_PER_USER = 3 // max links issued per user per window
 const REQUEST_LIMIT_PER_IP = 8 // max links issued per IP per window (any user)
 const REQUEST_WINDOW_MS = 15 * 60 * 1000
 const PASSWORD_RESET_LINK_PURPOSE = 'password_reset_link'
+const OUTBOUND_TIMEOUT_MS = 8000
 
 async function hashToken(token: string): Promise<string> {
   const data = new TextEncoder().encode(token)
@@ -75,6 +76,7 @@ async function sendRecoveryEmail(env: Env, toEmail: string, link: string): Promi
 
   try {
     const response = await fetch('https://api.resend.com/emails', {
+      signal: AbortSignal.timeout(OUTBOUND_TIMEOUT_MS),
       method: 'POST',
       headers: {
         Authorization: `Bearer ${env.RESEND_API_KEY}`,

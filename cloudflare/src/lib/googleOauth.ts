@@ -17,6 +17,7 @@ import type { Env } from '../index'
 const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth'
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
 const GOOGLE_USERINFO_URL = 'https://openidconnect.googleapis.com/v1/userinfo'
+const OUTBOUND_TIMEOUT_MS = 8000
 export const CALLBACK_PATH = '/api/auth/oauth/callback'
 export const OAUTH_STATE_TTL_SECONDS = 10 * 60
 const OAUTH_STATE_MAX_FUTURE_SKEW_MS = 60 * 1000
@@ -317,6 +318,7 @@ export async function exchangeGoogleOauthCode(
   body.set('redirect_uri', getPrimaryRedirectUri(env))
   body.set('code_verifier', trim(pkce.codeVerifier))
   const response = await fetch(GOOGLE_TOKEN_URL, {
+    signal: AbortSignal.timeout(OUTBOUND_TIMEOUT_MS),
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body,
@@ -331,7 +333,7 @@ export async function exchangeGoogleOauthCode(
 export async function getGoogleUserFromTokens(tokens: Record<string, unknown>): Promise<{ success: boolean; error?: string; user?: GoogleOauthUser }> {
   const accessToken = trim(tokens.access_token)
   if (!accessToken) return { success: false, error: 'Google access token is missing.' }
-  const response = await fetch(GOOGLE_USERINFO_URL, { headers: { Authorization: `Bearer ${accessToken}` } })
+  const response = await fetch(GOOGLE_USERINFO_URL, { signal: AbortSignal.timeout(OUTBOUND_TIMEOUT_MS), headers: { Authorization: `Bearer ${accessToken}` } })
   const user = await response.json().catch(() => ({} as Record<string, unknown>)) as Record<string, unknown>
   if (!response.ok || !user.sub) return { success: false, error: String(user.error_description || user.error || 'Google user lookup failed.') }
   return {

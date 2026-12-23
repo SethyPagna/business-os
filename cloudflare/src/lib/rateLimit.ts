@@ -109,6 +109,17 @@ export async function recordRateLimitEvent(env: Env, bucket: string, clientKey: 
   `).run({ bucket, clientKey, createdAt: sqliteUtcTimestamp(Date.now()) })
 }
 
+// The edge counter (wrangler [[ratelimits]]: no D1, no KV) in front of the signed-out sign-in routes. It is a guard,
+// not a dependency: its outage must not stop anyone signing in.
+export async function edgeRateLimited(limiter: RateLimit, key: string): Promise<boolean> {
+  try {
+    return !(await limiter.limit({ key })).success
+  } catch (error) {
+    console.error('[sign-in] rate limiter unavailable', error)
+    return false
+  }
+}
+
 // CF-Connecting-IP only: Cloudflare's edge sets it on every request, and a
 // client cannot. X-Forwarded-For is whatever the caller typed, so falling
 // back to it let one script choose a fresh rate-limit key per request

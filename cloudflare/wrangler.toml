@@ -203,6 +203,13 @@ name = "PORTAL_SEARCH_LIMITER"
 namespace_id = "1001"
 simple = { limit = 30, period = 60 }
 
+# Per-network limit on the signed-out sign-in routes (routes/auth.ts, portal sign-up and sign-in): counted at the edge
+# before any D1 or KV work. A till with a signed device cookie counts for itself.
+[[ratelimits]]
+name = "AUTH_LIMITER"
+namespace_id = "1002"
+simple = { limit = 30, period = 60 }
+
 # The deployed version's id, folded into the storefront's edge cache keys so a
 # new build never reads entries an older build stored.
 [version_metadata]

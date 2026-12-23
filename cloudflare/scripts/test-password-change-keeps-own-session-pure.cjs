@@ -39,7 +39,8 @@ const SCHEMA = `
   CREATE TABLE users (
     id INTEGER PRIMARY KEY, username TEXT NOT NULL, name TEXT, password TEXT,
     permissions TEXT DEFAULT '{}', role_id INTEGER, is_active INTEGER DEFAULT 1,
-    deleted_at TEXT, updated_at TEXT
+    deleted_at TEXT, updated_at TEXT,
+    google_subject TEXT, google_email TEXT, google_email_verified INTEGER DEFAULT 0, google_linked_at TEXT
   );
   CREATE TABLE user_sessions (
     id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, token_hash TEXT NOT NULL, revoked_at TEXT

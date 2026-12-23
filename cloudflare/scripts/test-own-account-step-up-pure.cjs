@@ -25,20 +25,22 @@ function load(rel, overrides = {}) {
 }
 
 const SCHEMA = `
-  CREATE TABLE roles (id INTEGER PRIMARY KEY, name TEXT, permissions TEXT DEFAULT '{}', code TEXT, is_system INTEGER DEFAULT 0);
-  CREATE TABLE organizations (id INTEGER PRIMARY KEY, name TEXT, slug TEXT, public_id TEXT);
-  CREATE TABLE organization_groups (id INTEGER PRIMARY KEY, name TEXT, slug TEXT);
+  CREATE TABLE roles (id INTEGER PRIMARY KEY, name TEXT, permissions TEXT DEFAULT '{}', code TEXT, is_system INTEGER DEFAULT 0, updated_at TEXT);
+  CREATE TABLE organizations (id INTEGER PRIMARY KEY, name TEXT, slug TEXT, public_id TEXT, is_active INTEGER DEFAULT 1);
+  CREATE TABLE organization_groups (id INTEGER PRIMARY KEY, organization_id INTEGER, name TEXT, slug TEXT, is_default INTEGER DEFAULT 0, is_active INTEGER DEFAULT 1);
   CREATE TABLE users (
     id INTEGER PRIMARY KEY, username TEXT NOT NULL, name TEXT, password TEXT, organization_id INTEGER, organization_group_id INTEGER,
     phone TEXT, phone_lookup TEXT, phone_verified INTEGER DEFAULT 0, email TEXT, email_verified INTEGER DEFAULT 0, avatar_path TEXT,
     permissions TEXT DEFAULT '{}', role_id INTEGER, otp_enabled INTEGER DEFAULT 0, is_active INTEGER DEFAULT 1,
-    deleted_at TEXT, created_at TEXT, updated_at TEXT
+    deleted_at TEXT, created_at TEXT, updated_at TEXT,
+    google_subject TEXT, google_email TEXT, google_email_verified INTEGER DEFAULT 0, google_linked_at TEXT
   );
 `
 
 let db
 let actor
 let verifications
+let auditRows = []
 const isAdmin = (u) => u?.isAdmin === true || u?.role_code === 'admin'
 const usersRoute = load('routes/users.ts', {
   '../lib/roleDefaults': load('lib/roleDefaults.ts'),
@@ -49,7 +51,7 @@ const usersRoute = load('routes/users.ts', {
   '../lib/userIdentity': { buildUserRenameStatements: () => [] },
   '../lib/adminControlGuard': { planAdminControlWrite: async () => ({ guard: { sql: 'SELECT 1', params: {} } }), isAdminControlGuardAbort: () => false, lastAdminRequiredBody: () => ({}) },
   '../lib/auth': { requireAuth: async (c, next) => { c.set('user', actor); return next() }, revokeUserSessions: async () => {} },
-  '../lib/audit': { changedFields: () => null, auditChangeColumns: () => ({}), audit: async () => {} },
+  '../lib/audit': { changedFields: () => null, auditChangeColumns: () => ({}), audit: async (_env, ...args) => { auditRows.push(args) } },
   '../lib/permissions': require('./harness/permissions_stub.cjs').permissionsWith({ isAdminControlUser: isAdmin }),
   '../lib/conflictControl': { assertUpdatedAtMatch: () => {}, getExpectedUpdatedAt: () => null, writeConflictResponse: () => ({}), WriteConflictError: class {} },
   '../durable-objects/broadcastHub': { broadcast: async () => {} },
@@ -79,6 +81,7 @@ function reset() {
     (3,'second','Second','hash:second-pw','second@example.com',1,1)`)
   actor = OWNER
   verifications = []
+  auditRows = []
 }
 
 async function send(method, url, body) {
@@ -117,6 +120,14 @@ async function check(name, fn) {
     assert.equal(res.status, 200, res.text)
     assert.equal(userRow(3).password, 'hash:second-new-pass')
     assert.deepEqual(verifications, [{ actorId: 1, targetId: 1 }], "the miss allowance is the actor's own sign-in")
+  })
+
+  await check("an administrator's reset removes the linked Google sign-in", async () => {
+    db.exec("UPDATE users SET google_subject = 'sub-2', google_email_verified = 1, google_linked_at = CURRENT_TIMESTAMP WHERE id = 2")
+    const res = await send('POST', '/users/2/reset-password', { newPassword: 'cashier-new-pass' })
+    assert.equal(res.status, 200, res.text)
+    const row = db.prepare('SELECT google_subject, google_email_verified, google_linked_at FROM users WHERE id = 2').get({})
+    assert.deepEqual([row.google_subject, row.google_email_verified, row.google_linked_at], [null, 0, null])
   })
 
   await check('resetting a staff account still needs no password', async () => {
@@ -159,6 +170,24 @@ async function check(name, fn) {
     const res = await send('PUT', '/users/2', { username: 'cashier', name: 'Cashier', role_id: 2, email: 'other@example.com' })
     assert.equal(res.status, 200, res.text)
     assert.deepEqual(verifications, [])
+  })
+
+  await check('the log says what a new user, a new role and a deleted role were granted', async () => {
+    const lastDetails = (action, entity) => auditRows.filter((row) => row[2] === action && row[3] === entity).at(-1)?.[5]
+    const role = await send('POST', '/roles', { name: 'Helper', permissions: { pos: true, all: false } })
+    assert.equal(role.status, 200, role.text)
+    assert.deepEqual(lastDetails('create', 'role'), { name: 'Helper', permissions: { pos: true, all: false } })
+    // The in-memory adapter answers inserts in D1's raw shape, so the id is read back.
+    const roleId = db.prepare("SELECT id FROM roles WHERE name = 'Helper'").get({}).id
+
+    const user = await send('POST', '/users', { username: 'new-till', password: 'a-long-password', role_id: roleId, permissions: { sales: true } })
+    assert.equal(user.status, 200, user.text)
+    assert.deepEqual(lastDetails('create', 'user'), { username: 'new-till', name: 'new-till', roleId, permissions: { sales: true } })
+
+    db.exec(`UPDATE users SET deleted_at = CURRENT_TIMESTAMP WHERE role_id = ${roleId}`)
+    const removed = await send('DELETE', `/roles/${roleId}`, {})
+    assert.equal(removed.status, 200, removed.text)
+    assert.deepEqual(lastDetails('delete', 'role'), { name: 'Helper', permissions: { pos: true, all: false } })
   })
 
   if (failures) { console.error(`${failures} failing`); process.exit(1) }

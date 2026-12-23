@@ -120,8 +120,9 @@ await check('source lock: /otp/verify gates in the right order -- challenge, loc
   assert.ok(challengeAt < userSelectAt, 'the challenge check must run before any DB read')
   // S-auth4d: the lockout keys are the account's, scoped to this network, and
   // the per-user allowance is spent only after the challenge check.
-  assert.ok(body.includes('const usernameLockoutKey = perNetworkLockoutKey(user.username, ip)'), 'the username lockout key is scoped to the network')
-  assert.ok(body.includes('const accountLockoutKey = perNetworkLockoutKey(userIdLockoutKey(user.id), ip)'), 'the account-id lockout key is scoped to the network')
+  assert.ok(body.includes('const countedAs = attemptSource(ip, await signedDeviceId(c))'), 'a known device counts for itself, anything else by its network')
+  assert.ok(body.includes('const usernameLockoutKey = perNetworkLockoutKey(user.username, countedAs)'), 'the username lockout key is scoped to where the attempt came from')
+  assert.ok(body.includes('const accountLockoutKey = perNetworkLockoutKey(userIdLockoutKey(user.id), countedAs)'), 'the account-id lockout key is scoped to where the attempt came from')
   const userLimitAt = body.indexOf("checkRateLimit(c.env, 'auth:otp', `user:${body.userId}`")
   assert.ok(userLimitAt > challengeAt, 'forged calls without a live challenge must not spend the per-user allowance')
   assert.ok(lockoutCheckAt < verifyAt, 'a locked account must not get a code compare')

@@ -59,6 +59,7 @@ const SCHEMA = `
     email TEXT, email_verified INTEGER DEFAULT 0, avatar_path TEXT, role_id INTEGER,
     permissions TEXT DEFAULT '{}', otp_enabled INTEGER DEFAULT 0, is_active INTEGER DEFAULT 1,
     must_change_password INTEGER DEFAULT 0,
+    google_subject TEXT, google_email TEXT, google_email_verified INTEGER DEFAULT 0, google_linked_at TEXT,
     deleted_at TEXT, created_at TEXT, updated_at TEXT
   );
   CREATE TABLE password_reset_requests (id INTEGER PRIMARY KEY, user_id INTEGER, status TEXT, resolved_by INTEGER, resolved_at TEXT);

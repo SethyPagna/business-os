@@ -13,7 +13,7 @@ import { isOtpStepReplayed, markOtpStepUsed } from '../lib/otpReplay'
 import { isAdminControlUser } from '../lib/permissions'
 import { resolvePlanTier } from '../lib/planTier'
 import { productPlanSummary } from '../lib/productPlan'
-import { checkRateLimit, clientNetworkKey, getClientIp, peekRateLimit, recordRateLimitEvent, releaseRateLimitSlot } from '../lib/rateLimit'
+import { checkRateLimit, clientNetworkKey, edgeRateLimited, getClientIp, peekRateLimit, recordRateLimitEvent, releaseRateLimitSlot } from '../lib/rateLimit'
 import { newPasswordProblem, newPasswordProblemError, passwordKnownLeaked, setPasswordMustChange, KNOWN_LEAKED_PASSWORD_CODE, KNOWN_LEAKED_PASSWORD_ERROR } from '../lib/passwordPolicy'
 import { CURRENT_PASSWORD_RATE_LIMITED_ERROR, verifyCurrentPassword } from '../lib/currentPasswordGuard'
 import { settingsVisibleTo } from '../lib/settingsVisibility'
@@ -21,9 +21,9 @@ import { requireJsonSameOriginCredentialPost } from '../lib/requestBodyGuard'
 // The OTP login-challenge binding -- see lib/otpChallenge.ts's comment for
 // the Part-77 finding it closes.
 import { issueOtpChallenge, isLiveOtpChallenge, consumeOtpChallenge } from '../lib/otpChallenge'
-import { recordFailedLogin, getLoginLockoutState, clearLoginLockout, userIdLockoutKey, worstLockoutState, perNetworkLockoutKey } from '../lib/loginLockout'
+import { recordFailedLogin, getLoginLockoutState, clearLoginLockout, userIdLockoutKey, worstLockoutState, perNetworkLockoutKey, FIRST_WAITING_FAILURE } from '../lib/loginLockout'
 import { requiresDeviceApproval, checkDeviceTrust, type DeviceTrustWaitUntil } from '../lib/deviceTrust'
-import { adoptSessionDeviceCookie, isCookieVerifiedDevice, issueDeviceTicket, pinDeviceAfterGate, readDeviceTicket, resolveDeviceId } from '../lib/deviceCookie'
+import { adoptSessionDeviceCookie, attemptSource, isCookieVerifiedDevice, issueDeviceTicket, pinDeviceAfterGate, readDeviceTicket, resolveDeviceId, signedDeviceId } from '../lib/deviceCookie'
 import {
   buildGoogleOauthStartUrl,
   exchangeGoogleOauthCode,
@@ -43,6 +43,10 @@ import type { Env } from '../index'
 // The request's waitUntil for work the response must not wait on; undefined where no ExecutionContext exists (tests).
 function requestWaitUntil(c: { executionCtx: { waitUntil(work: Promise<unknown>): void } }): DeviceTrustWaitUntil | undefined {
   try { const ctx = c.executionCtx; return (work) => ctx.waitUntil(work) } catch { return undefined }
+}
+
+async function auditFirstWait(env: Env, user: { id: number; username: string }): Promise<void> {
+  await audit(env, user.id, user.username, 'login_locked', 'user', user.id, { username: user.username })
 }
 
 const app = new Hono<{ Bindings: Env; Variables: { user: SessionUser } }>()
@@ -204,6 +208,18 @@ app.use('/password-reset/*', requireJsonSameOriginCredentialPost)
 app.use('/oauth/start', requireJsonSameOriginCredentialPost)
 app.use('/device-status', requireJsonSameOriginCredentialPost)
 
+// Refused before any D1 or KV work. A known till counts for itself (see attemptSource). Device status has its own
+// limit and costs nothing without a signed ticket.
+for (const route of ['/login', '/otp/verify', '/oauth/start', '/password-reset/*']) {
+  app.use(route, async (c, next) => {
+    const limiter = c.env.AUTH_LIMITER
+    if (limiter && await edgeRateLimited(limiter, clientNetworkKey(attemptSource(getClientIp(c.req.raw), await signedDeviceId(c))))) {
+      return c.json({ error: 'Too many login attempts from this network. Please try again later.', code: 'login_rate_limited_network' }, 429)
+    }
+    await next()
+  })
+}
+
 app.post('/login', async (c) => {
   const body = await c.req.json<{ username: string; password: string; sessionDuration?: string; deviceName?: string; deviceId?: string; deviceTz?: string }>()
   if (!body.username || !body.password) {
@@ -211,7 +227,9 @@ app.post('/login', async (c) => {
   }
 
   const ip = getClientIp(c.req.raw)
-  const network = clientNetworkKey(ip)
+  const knownDevice = await signedDeviceId(c)
+  const countedAs = attemptSource(ip, knownDevice)
+  const network = clientNetworkKey(countedAs)
 
   // Checked before touching the DB for credentials so a saturated bucket
   // can't be worked around by varying the username -- the per-IP limit
@@ -227,7 +245,7 @@ app.post('/login', async (c) => {
   // since that window resets on its own and doesn't escalate the wait.
   // Checked before the DB credential lookup for the same reason as the IP
   // limit above -- a locked account shouldn't get a password compare at all.
-  const typedLockoutKey = perNetworkLockoutKey(body.username, ip)
+  const typedLockoutKey = perNetworkLockoutKey(body.username, countedAs)
   const lockoutState = await getLoginLockoutState(c.env, typedLockoutKey)
   if (lockoutState.locked) {
     return c.json({
@@ -307,9 +325,10 @@ app.post('/login', async (c) => {
   // allowance, so rotating aliases multiplied the guesses. Once the account
   // is resolved, the same limiter and lockout are ALSO keyed on its id,
   // which every alias shares. The answers are the same shapes as above.
-  const resolvedLockoutKey = user ? perNetworkLockoutKey(userIdLockoutKey(user.id), ip) : null
+  const resolvedLockoutKey = user ? perNetworkLockoutKey(userIdLockoutKey(user.id), countedAs) : null
   const accountLimitKey = user ? `uid:${user.id}@${network}` : null
-  const accountWideKey = user ? `uid:${user.id}` : null
+  // Known devices share their own ceiling: strangers cannot fill it, and many signed cookies cannot escape one.
+  const accountWideKey = user ? `uid:${user.id}${knownDevice ? ':known-device' : ''}` : null
   if (user && resolvedLockoutKey && accountLimitKey && accountWideKey) {
     const accountWide = await peekRateLimit(c.env, 'auth:login_account', accountWideKey, LOGIN_ACCOUNT_WIDE_MAX, LOGIN_ACCOUNT_WIDE_WINDOW_MS)
     if (!accountWide.allowed) {
@@ -346,9 +365,9 @@ app.post('/login', async (c) => {
     if (accountLimitKey) await recordRateLimitEvent(c.env, 'auth:login_user', accountLimitKey)
     if (accountWideKey) await recordRateLimitEvent(c.env, 'auth:login_account', accountWideKey)
     const typedFailure = await recordFailedLogin(c.env, typedLockoutKey)
-    const failure = resolvedLockoutKey
-      ? worstLockoutState(typedFailure, await recordFailedLogin(c.env, resolvedLockoutKey))
-      : typedFailure
+    const accountFailure = resolvedLockoutKey ? await recordFailedLogin(c.env, resolvedLockoutKey) : null
+    const failure = accountFailure ? worstLockoutState(typedFailure, accountFailure) : typedFailure
+    if (user && accountFailure?.failedCount === FIRST_WAITING_FAILURE) await auditFirstWait(c.env, user)
     if (failure.locked) {
       return c.json({
         error: `Too many failed login attempts. Please wait ${failure.retryAfterSeconds} seconds and try again.`,
@@ -391,7 +410,7 @@ app.post('/login', async (c) => {
   // marked must_change_password, and requireAuth then refuses everything but
   // the self password change. Checked here, the one place the plaintext
   // exists. The password itself is never logged or audited.
-  const signedInWithLeakedPassword = await passwordKnownLeaked(body.password, c.env)
+  const signedInWithLeakedPassword = await passwordKnownLeaked(body.password, c.env, 'sign-in')
   if (signedInWithLeakedPassword) {
     await setPasswordMustChange(getDb(c.env), user.id, true)
     await audit(c.env, user.id, user.username, 'login_known_leaked_password', 'user', user.id, { mustChangePassword: true })
@@ -407,7 +426,8 @@ app.post('/login', async (c) => {
   // an account with no second factor. The OTP code itself has its own,
   // separate rate limiting (OTP_LIMIT_MAX/OTP_IP_LIMIT_MAX below).
   await clearLoginLockout(c.env, typedLockoutKey)
-  if (resolvedLockoutKey) await clearLoginLockout(c.env, resolvedLockoutKey)
+  // With a second factor the account count stays until the code is right, or retyping the password would reset the wait.
+  if (resolvedLockoutKey && !user.otp_enabled) await clearLoginLockout(c.env, resolvedLockoutKey)
 
   // Device-approval gate -- every non-administrator role must be approved
   // once per device. Administrator-control accounts remain able to manage
@@ -488,6 +508,7 @@ app.post('/login', async (c) => {
     ip: c.req.header('cf-connecting-ip') || undefined,
   })
   setSessionCookie(c, session.token, session.expiresAt)
+  await audit(c.env, user.id, user.username, 'login', 'user', user.id, { username: user.username, method: 'password' })
 
   return c.json({
     success: true,
@@ -664,21 +685,23 @@ app.post('/password-reset/email', async (c) => {
   const identifier = String(body.identifier || '').trim()
   if (!identifier) return c.json(GENERIC_RESET_REQUEST_RESPONSE)
 
-  const db = getDb(c.env)
-  const user = await db.prepare(`
-    SELECT id, email FROM users
-    WHERE (lower(username) = lower(@identifier) OR lower(email) = lower(@identifier))
-      AND deleted_at IS NULL AND is_active = 1
-    LIMIT 1
-  `).get<{ id: number; email: string | null }>({ identifier })
-
   const connectingIp = c.req.header('cf-connecting-ip')
   const requesterIp = connectingIp ? clientNetworkKey(connectingIp) : null
-  if (user?.email) {
-    await issuePasswordResetLink(c.env, user.id, normalizeEmail(user.email), String(body.redirectTo || ''), requesterIp)
+  // Looked up and sent after the answer: waiting for the email call would show which accounts exist by timing.
+  const send = async () => {
+    const user = await getDb(c.env).prepare(`
+      SELECT id, email FROM users
+      WHERE (lower(username) = lower(@identifier) OR lower(email) = lower(@identifier))
+        AND deleted_at IS NULL AND is_active = 1
+      LIMIT 1
+    `).get<{ id: number; email: string | null }>({ identifier })
     // Deliberately not branching on { issued, sent } here -- see comment
     // above on why the response can't vary with account/rate-limit state.
+    if (user?.email) await issuePasswordResetLink(c.env, user.id, normalizeEmail(user.email), String(body.redirectTo || ''), requesterIp)
   }
+  const waitUntil = requestWaitUntil(c)
+  if (waitUntil) waitUntil(send().catch((error) => console.error('[auth] password reset email failed', error)))
+  else await send()
 
   return c.json(GENERIC_RESET_REQUEST_RESPONSE)
 })
@@ -769,7 +792,8 @@ app.post('/password-reset/complete', async (c) => {
   if (!user) return c.json({ success: false, error: 'Account no longer available' }, 400)
 
   const passwordHash = await hashPassword(newPassword, c.env)
-  await db.prepare('UPDATE users SET password = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run([passwordHash, user.id])
+  // A reset also drops the linked Google sign-in: whoever had the account may have linked their own.
+  await db.prepare('UPDATE users SET password = ?, google_subject = NULL, google_email = NULL, google_email_verified = 0, google_linked_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run([passwordHash, user.id])
   await setPasswordMustChange(db, user.id, false)
   // Reset means "I may have lost control of this account" -- every
   // existing session (including any an attacker holds) should stop working.
@@ -827,7 +851,8 @@ app.post('/otp/verify', async (c) => {
   if (!body.userId || !body.token) return c.json({ error: 'userId and token required', code: 'otp_code_required' }, 400)
 
   const ip = getClientIp(c.req.raw)
-  const ipLimit = await checkRateLimit(c.env, 'auth:otp_ip', clientNetworkKey(ip), OTP_IP_LIMIT_MAX, OTP_IP_LIMIT_WINDOW_MS)
+  const countedAs = attemptSource(ip, await signedDeviceId(c))
+  const ipLimit = await checkRateLimit(c.env, 'auth:otp_ip', clientNetworkKey(countedAs), OTP_IP_LIMIT_MAX, OTP_IP_LIMIT_WINDOW_MS)
   if (!ipLimit.allowed) return c.json({ error: 'Too many OTP attempts from this network.', code: 'otp_rate_limited_network' }, 429)
 
   // The first factor must have run, recently, for THIS user -- checked
@@ -856,8 +881,8 @@ app.post('/otp/verify', async (c) => {
   // counts like a wrong password, and a locked account waits here too. Also
   // keyed on the account id (P2-1), the key every sign-in alias shares. Both
   // are scoped to this network like /login (S-auth4d).
-  const usernameLockoutKey = perNetworkLockoutKey(user.username, ip)
-  const accountLockoutKey = perNetworkLockoutKey(userIdLockoutKey(user.id), ip)
+  const usernameLockoutKey = perNetworkLockoutKey(user.username, countedAs)
+  const accountLockoutKey = perNetworkLockoutKey(userIdLockoutKey(user.id), countedAs)
   const lockoutState = worstLockoutState(
     await getLoginLockoutState(c.env, usernameLockoutKey),
     await getLoginLockoutState(c.env, accountLockoutKey),
@@ -878,10 +903,10 @@ app.post('/otp/verify', async (c) => {
   const matchedStep = await verifyTotpStep(otpSecret, String(body.token || ''))
   const verified = matchedStep !== null && !(await isOtpStepReplayed(c.env, user.id, matchedStep))
   if (!verified) {
-    const failure = worstLockoutState(
-      await recordFailedLogin(c.env, usernameLockoutKey),
-      await recordFailedLogin(c.env, accountLockoutKey),
-    )
+    const usernameFailure = await recordFailedLogin(c.env, usernameLockoutKey)
+    const accountFailure = await recordFailedLogin(c.env, accountLockoutKey)
+    const failure = worstLockoutState(usernameFailure, accountFailure)
+    if (accountFailure.failedCount === FIRST_WAITING_FAILURE) await auditFirstWait(c.env, user)
     if (failure.locked) {
       return c.json({
         error: `Too many failed login attempts. Please wait ${failure.retryAfterSeconds} seconds and try again.`,

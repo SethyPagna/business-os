@@ -18,6 +18,8 @@ import type { Env } from '../index'
 // wait on every failure while still locked, per "increments every time
 // until successful".
 const FREE_ATTEMPTS = 5
+// The failure that starts a wait. The count only clears on success, so it happens once per episode: the audit log's row.
+export const FIRST_WAITING_FAILURE = FREE_ATTEMPTS + 1
 const LOCKOUT_BASE_SECONDS = 30
 const LOCKOUT_MAX_SECONDS = 30 * 60
 

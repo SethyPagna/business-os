@@ -191,7 +191,7 @@ const authRoute = load('routes/auth.ts', {
     worstLockoutState: (...states) => states[0] || { locked: false },
   },
   '../lib/deviceTrust': { requiresDeviceApproval: () => false, checkDeviceTrust: async () => ({ status: 'approved' }) },
-  '../lib/deviceCookie': { resolveDeviceId: async (_c, _userId, bodyId) => bodyId },
+  '../lib/deviceCookie': { resolveDeviceId: async (_c, _userId, bodyId) => bodyId, signedDeviceId: async () => null, attemptSource: (ip) => ip },
   '../lib/otpReplay': { isOtpStepReplayed: async () => false, markOtpStepUsed: noop },
   '../lib/googleOauth': {},
   '../index': {},

@@ -68,6 +68,17 @@ export async function verifyDeviceCookieValue(env: Env, raw: string | null | und
   return valid ? deviceId : null
 }
 
+// The device id this browser proves with its signed cookie, or null. No database read.
+export async function signedDeviceId<E extends { Bindings: Env }>(c: Context<E>): Promise<string | null> {
+  return verifyDeviceCookieValue(c.env, getCookie(c, DEVICE_COOKIE_NAME))
+}
+
+// What sign-in attempts are counted against: a browser this shop signed in before counts for itself, so a stranger on the
+// shop's network cannot stop the tills signing in; anything else counts by its network address.
+export function attemptSource(ip: string, deviceId: string | null): string {
+  return deviceId ? `device:${deviceId}` : ip
+}
+
 export async function pinDeviceCookie<E extends { Bindings: Env }>(c: Context<E>, deviceId: string): Promise<void> {
   const value = await signDeviceCookieValue(c.env, deviceId)
   if (!value) return
