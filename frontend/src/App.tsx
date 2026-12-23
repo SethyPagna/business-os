@@ -1250,7 +1250,7 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
   return (
     <div className="ui-notice is-error is-bar relative z-[200] shrink-0" role="alert">
       <AlertCircle aria-hidden="true" />
-      <span className="ui-notice-text">{presentation.title}</span>
+      <span className="ui-notice-text">{presentation.barText}</span>
       <InfoHint className="shrink-0" label={presentation.title} text={presentation.detail} />
       {canViewDetails ? (
         <button onClick={onGoToServer} type="button" className="ui-notice-btn"><Eye aria-hidden="true" />{t('view')}</button>

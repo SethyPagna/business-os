@@ -12,6 +12,8 @@ export type WriteErrorPresentation = {
   title: string
   detail: string
   unknownOutcome: boolean
+  /** The one line the global bar draws without a tap: an unknown save must say to check before saving again. */
+  barText: string
 }
 
 type RejectionDetail = readonly [key: string, fallback: string]
@@ -70,6 +72,7 @@ export function presentWriteError(error: WriteErrorDetail, t: WriteErrorTranslat
       title: copy(t, 'write_outcome_unknown_title', 'Result unknown'),
       detail: copy(t, seconds === null ? 'write_outcome_unknown' : 'write_outcome_unknown_timeout', fallback).replace('{seconds}', String(seconds ?? '')),
       unknownOutcome: true,
+      barText: copy(t, 'write_outcome_unknown_bar', 'Result unknown. Check the record first.'),
     }
   }
 
@@ -77,25 +80,31 @@ export function presentWriteError(error: WriteErrorDetail, t: WriteErrorTranslat
   // promotion edit that omits the version it read (expected_updated_at). Both can only
   // come from an app build that predates the requirement, so both mean "reload the app".
   if (code === 'client_request_id_required' || code === 'expected_updated_at_required') {
+    const title = copy(t, 'write_failed_title', 'Not saved')
     return {
-      title: copy(t, 'write_failed_title', 'Not saved'),
+      title,
       detail: copy(t, 'write_failed_app_out_of_date', 'Old app. Not saved. Tap Restart now.'),
       unknownOutcome: false,
+      barText: title,
     }
   }
 
   if (String(error.reason || '').startsWith('server_')) {
+    const title = copy(t, 'write_blocked_title', 'Not sent')
     return {
-      title: copy(t, 'write_blocked_title', 'Not sent'),
+      title,
       detail: copy(t, 'write_server_unavailable', 'Server unreachable. Retry when back.'),
       unknownOutcome: false,
+      barText: title,
     }
   }
 
   const [detailKey, detailFallback] = REJECTION_DETAILS.get(code) ?? GENERIC_REJECTION_DETAIL
+  const title = copy(t, 'write_rejected_title', 'Change refused')
   return {
-    title: copy(t, 'write_rejected_title', 'Change refused'),
+    title,
     detail: copy(t, detailKey, detailFallback),
     unknownOutcome: false,
+    barText: title,
   }
 }

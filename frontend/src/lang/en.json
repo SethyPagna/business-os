@@ -4558,6 +4558,7 @@
   "write_failed_title": "Not saved",
   "write_blocked_title": "Not sent",
   "write_outcome_unknown_title": "Result unknown",
+  "write_outcome_unknown_bar": "Result unknown. Check the record first.",
   "write_outcome_unknown_timeout": "Timed out ({seconds}s). Check the record.",
   "write_outcome_unknown": "Check the record before retrying.",
   "write_server_unavailable": "Server unreachable. Retry when back.",

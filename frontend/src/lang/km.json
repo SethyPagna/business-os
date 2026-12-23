@@ -4554,6 +4554,7 @@
   "write_failed_title": "មិនបានរក្សាទុក",
   "write_blocked_title": "មិនបានផ្ញើ",
   "write_outcome_unknown_title": "មិនដឹងលទ្ធផល",
+  "write_outcome_unknown_bar": "មិនដឹងលទ្ធផល។ ពិនិត្យកំណត់ត្រាសិន។",
   "write_outcome_unknown_timeout": "អស់ពេល ({seconds} វិ.)។ ពិនិត្យកំណត់ត្រា។",
   "write_outcome_unknown": "ពិនិត្យកំណត់ត្រា មុនសាកម្ដងទៀត។",
   "write_server_unavailable": "ម៉ាស៊ីនមេមិនឆ្លើយ។ សាកពេលភ្ជាប់វិញ។",
