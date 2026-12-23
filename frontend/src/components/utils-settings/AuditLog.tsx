@@ -880,13 +880,13 @@ export default function AuditLog() {
       </div>
 
       {error ? (
-        <div className="mb-4 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 dark:border-red-800 dark:bg-red-900/20">
+        <div className="ui-error mb-4 flex items-start gap-3">
           <ClipboardList className="mt-0.5 h-5 w-5 flex-shrink-0 text-red-500" />
           <div className="flex-1">
-            <p className="mb-1 text-sm font-semibold text-red-700 dark:text-red-300">
+            <p className="mb-1 text-sm font-semibold">
               {(t('error') || 'Error')}: {t('audit_log') || 'Audit Log'}
             </p>
-            <p role="alert" className="ui-error mb-2">{error}</p>
+            <p role="alert" className="mb-2">{error}</p>
             <button onClick={handleRefresh} className="text-xs font-medium text-red-600 hover:underline dark:text-red-400">
               {t('retry') || 'Try again'}
             </button>

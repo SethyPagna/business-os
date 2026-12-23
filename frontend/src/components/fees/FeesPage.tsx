@@ -946,7 +946,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
       </div>
 
       {loadError ? (
-        <div className="mb-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-600 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+        <div className="ui-error mb-3">
           {loadError}
           <button type="button" className="ml-2 inline-flex h-8 w-8 items-center justify-center rounded-full align-middle hover:bg-red-100 dark:hover:bg-red-900/40" onClick={() => load()} aria-label={tr('try_again', 'Try again')} title={tr('try_again', 'Try again')}>
             <RefreshCw className="h-4 w-4" aria-hidden="true" />

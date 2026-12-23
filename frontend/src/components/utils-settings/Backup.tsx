@@ -1691,7 +1691,7 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
       ) : null}
 
       {status?.lastError ? (
-        <div className="mt-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600 dark:border-red-800 dark:bg-red-950/30 dark:text-red-300">
+        <div className="ui-error mt-3">
           {status.lastError}
         </div>
       ) : null}

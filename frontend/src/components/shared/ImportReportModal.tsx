@@ -257,13 +257,13 @@ export default function ImportReportModal({ jobId, onClose, title }: ImportRepor
           )}
 
           {errors.length > 0 && (
-            <div className="rounded-xl border border-red-200 dark:border-red-900/40 bg-red-50 dark:bg-red-900/10 p-4">
-              <div className="text-red-800 dark:text-red-300 font-semibold text-sm mb-2">
+            <div className="ui-error">
+              <div className="font-semibold mb-2">
                 {t('import_report_errors_heading').replace('{n}', String(report?.errorCount ?? errors.length))}
               </div>
               <div className="max-h-56 overflow-y-auto space-y-1.5">
                 {errors.map((row, idx) => (
-                  <div key={row.id ?? idx} className="text-xs text-red-900 dark:text-red-200 font-mono">
+                  <div key={row.id ?? idx} className="text-xs font-mono">
                     {row.row_number != null ? `Row ${row.row_number}: ` : ''}{localizeBranchRuleError(row, t)}
                   </div>
                 ))}
