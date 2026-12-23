@@ -167,6 +167,8 @@ export type Env = {
   // The sellable product plan (basic, pro, max, ultra), read only by lib/productPlan.ts.
   // Unset means ultra, so a deployment without it behaves as it always did.
   PRODUCT_PLAN?: string
+  // 'on' or 'watch' extends the plan to the features PRODUCT_PLAN alone does not refuse (lib/planGuardMap.ts).
+  PLAN_ENFORCEMENT?: string
   // Milliseconds a rotation of the data epoch waits before a maintenance hold is released (lib/dataEpoch.ts). Test worlds only.
   EPOCH_SETTLE_MS?: string
   // Slug (or public_id) of the one organization this deployment serves --

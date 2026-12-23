@@ -10,7 +10,8 @@ import { enqueueDriveRestoreStageJob, enqueueDriveSyncJob } from '../lib/driveSy
 import { canAuthorizeDriveSync } from '../lib/driveSyncAuthority'
 import { hasPermission, hasAnyPermission, isAdminControlUser, getActionTier, type PermissionUser } from '../lib/permissions'
 import { getPlanLimits, resolvePlanTier } from '../lib/planTier'
-import { planHasFeature, planRefusalBody } from '../lib/productPlan'
+import { planGate } from '../lib/planGuard'
+import { planHasFeature } from '../lib/productPlan'
 import { readAllQuotas } from '../lib/quotaGuard'
 import { audit, auditRefusalOnce, buildAuditLogRetentionDeleteSql } from '../lib/audit'
 import { decodeAuditCursor } from '../lib/auditLogQuery'
@@ -915,7 +916,7 @@ const DRIVE_OAUTH_CALLBACK_PATH = '/system/drive-sync/oauth/callback'
 // can tell whether a connection is still stored), disconnect and forget-credentials never call it: seeing and removing
 // a stored Google connection is allowed on every plan.
 function driveNotInPlan(c: any) {
-  return planHasFeature(c.env, 'gdrive') ? null : c.json(planRefusalBody('gdrive'), 403)
+  return planGate(c, 'gdrive')
 }
 app.get('/system/drive-sync/status', requireAuth, async (c) => {
   const denied = denyUnless(c, 'backup', 'drive_credentials')
@@ -970,7 +971,7 @@ function driveOauthCallbackHtml({ targetUrl, message, status }: { targetUrl: str
 }
 
 app.get(DRIVE_OAUTH_CALLBACK_PATH, async (c) => {
-  if (!planHasFeature(c.env, 'gdrive')) {
+  if (planGate(c, 'gdrive')) {
     const notInPlanTarget = `${c.env.BUSINESS_OS_ADMIN_URL.replace(/\/$/, '')}/?settings=integrations`
     return c.html(driveOauthCallbackHtml({ targetUrl: notInPlanTarget, message: 'Google Drive is not part of your plan.', status: 'error' }), 403)
   }

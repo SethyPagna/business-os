@@ -480,7 +480,7 @@ check('completeness: every drive-sync and ai route is found and every one is req
     'DELETE /providers/:id', 'GET /providers', 'GET /responses', 'POST /providers', 'POST /providers/:id/test', 'PUT /providers/:id',
   ])
   const ai = routeSource('routes/ai.ts')
-  const gateAt = ai.indexOf("planHasFeature(c.env, 'ai')")
+  const gateAt = ai.indexOf("planGate(c, 'ai')")
   assert.ok(gateAt > -1 && gateAt < ai.indexOf("app.get('/providers'"), 'the ai gate is registered before every route')
   const compat = routeSource('routes/compat.ts')
   const handlerBody = (start) => compat.slice(compat.indexOf(start), compat.indexOf('\napp.', compat.indexOf(start) + 10))
