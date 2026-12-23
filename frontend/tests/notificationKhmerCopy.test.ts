@@ -68,3 +68,8 @@ assert.deepEqual(Object.keys(copy).sort(), [...new Set([...rendered, ...UNSENT])
 assert.deepEqual(englishLeft('អស់ Out of stock'), ['Out', 'of', 'stock'], 'control: English left behind is seen')
 
 console.log('PASS every bell alert kind renders in Khmer with no English left')
+
+// The website editor's button names the points page as the menu does, with no English left.
+assert.equal((km as any).openPointsPage, `បើក${km.loyalty_points}`)
+assert.ok(read('../src/lang/km.json').includes(`      "openPointsPage": "បើក${km.loyalty_points}",`), 'the editor block says the same')
+console.log('PASS the points page button is Khmer')
