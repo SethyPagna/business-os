@@ -1741,8 +1741,13 @@ export async function readProductSearchList(c: Context<{ Bindings: Env; Variable
       }
     } catch { versions = edgeVersions = unsafeVersionToken() }
     const limits = getPlanLimits(c.env)
+    // ranking_hour: the Products ranking is kept an hour instead of the plan's figure. Only the order is kept (prices and stock are read by key), and every writer of
+    // what the order or a filter reads moves the products or promotions version (scripts/test-products-r1-switches-pure.cjs).
+    // A stock or issue filter keeps the plan's figure (its membership moves with more writers), and a promotion boundary still ends the entry (lib/rankedScope.ts).
+    const anHour = !options.grouping && !restricted && !productSearchMembershipReadsStock(query) && await readSwitch(c.env, 'ranking_hour')
+    const ttlSeconds = anHour ? Math.max(3_600, limits.productListCacheSeconds) : limits.productListCacheSeconds
     const rankedPayload = await searchRestrictedProductsWithIndexFallback(c.env, query, { restrictIdsJson: options.restrictIdsJson, excludeIdsJson: options.excludeIdsJson, leafOnly: options.leafOnly, grouping: options.grouping,
-      ranked: { ctx: c.executionCtx, request: keyRequest, versions, edgeVersions, identity: cacheIdentity(c), ttlSeconds: limits.productListCacheSeconds } })
+      ranked: { ctx: c.executionCtx, request: keyRequest, versions, edgeVersions, identity: cacheIdentity(c), ttlSeconds } })
     const [taggedRanked, lotsRanked] = await Promise.all([attachFoldedTaggedLots(c.env, user, include, rankedPayload, options.taggedLotsAdmitted === true), attachLotRows(c.env, user, include, rankedPayload, options.lotsAdmitted === true)])
     return lotsRanked === rankedPayload ? taggedRanked : { ...taggedRanked, items: lotsRanked.items }
   }
