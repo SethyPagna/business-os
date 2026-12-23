@@ -128,6 +128,18 @@ await runTest('return money and supplier refusals carry the Worker sentence as E
   uiLanguage = 'en'
 })
 
+await runTest('each sales refusal is one Worker response: its sentence, its code and its fixed status', () => {
+  const sales = read(WORKER, 'routes', 'sales.ts')
+  const entries = Object.entries(WORKER_SENTENCE_CODES).filter(([, [file]]) => file === 'routes/sales.ts')
+  assert.equal(entries.length, 19)
+  for (const [code, [, , status]] of entries) {
+    const sites = [...sales.matchAll(new RegExp(`code: '${code}'[^{}]*\\}, ?(\\d{3})\\)`, 'g'))]
+    assert.ok(sites.length > 0, code + ' is answered by the Worker')
+    for (const site of sites) assert.equal(Number(site[1]), status, code + ' is answered with its status')
+    assert.ok(sales.includes(`error: '${EN[code]}', code: '${code}'`), code + ' is sent with the pack English')
+  }
+})
+
 await runTest('the failed-save and price-floor texts are the Worker fixed sentences, with the response status and code beside them', () => {
   const returns = read(WORKER, 'routes', 'returns.ts')
   assert.ok(returns.includes(`unexpectedFailureBody('returns', error, '${EN.supplier_return_failed}', 'supplier_return_failed'), 500)`), 'POST /returns/supplier answers a failed save with the fixed text, 500, detail to the log')

@@ -62,7 +62,9 @@ for (const id of ['security', 'inventory', 'expiry', 'supplier_credit', 'sales',
 
 assert.equal(copy.notification_inventory_summary({ outCount: 1, lowCount: 0 }, translator(en)), '1 out of stock')
 assert.equal(copy.notification_security_summary({ deviceCount: 1, countryCount: 2 }, translator(en)), '1 device to approve, 2 new-country sign-ins')
-assert.equal(copy.notification_meta_missing_control, undefined)
+// Carried over from the bell's old tables; no Worker route sends these two.
+const UNSENT = ['notification_system_drive_sync_reconnect', 'notification_system_drive_sync_summary']
+assert.deepEqual(Object.keys(copy).sort(), [...new Set([...rendered, ...UNSENT])].sort(), 'no other renderer is left that the Worker or the import rows never name')
 assert.deepEqual(englishLeft('អស់ Out of stock'), ['Out', 'of', 'stock'], 'control: English left behind is seen')
 
 console.log('PASS every bell alert kind renders in Khmer with no English left')
