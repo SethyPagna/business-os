@@ -44,9 +44,9 @@ async function totp(base32) {
   return String((hmac.readUInt32BE(offset) & 0x7fffffff) % 1000000).padStart(6, '0')
 }
 
-async function boot(sources) {
+async function boot(sources, env = {}) {
   // A move can be held only where one can be run: the operator secret is set, as on the night.
-  const world = await bootBackendWorld({ seed: false, sources, env: { APP_ENCRYPTION_KEY: 'd'.repeat(64), DATABASE_COPY_OPERATOR_TOKEN: 'operator-token-for-the-hold-0123456789abcd' } })
+  const world = await bootBackendWorld({ seed: false, sources, env: { APP_ENCRYPTION_KEY: 'd'.repeat(64), DATABASE_COPY_OPERATOR_TOKEN: 'operator-token-for-the-hold-0123456789abcd', ...env } })
   world.data.exec("UPDATE users SET must_change_password = 0 WHERE username = 'admin'")
   world.adminId = world.data.prepare("SELECT id FROM users WHERE username = 'admin'").get().id
   return world
@@ -179,8 +179,8 @@ async function signInAndCredentials(sources) {
   world.close()
 }
 
-async function background(sources) {
-  const world = await boot(sources)
+/** A signed-in cashier and everything a read or a queued message would write about: the background writers' work. */
+async function backgroundFixtures(world) {
   const cashier = await addStaff(world, { id: 4001, username: 'cashier_move' })
   world.data.prepare("INSERT INTO trusted_devices(user_id, device_id, device_name, status) VALUES (4001, 'device-cashier_move-0001', 'Till', 'approved')").run()
   const account = Number(world.data.prepare("INSERT INTO portal_accounts(membership_id, name, phone, password_hash, consent_version, consent_at, age_confirmed_at) VALUES ('LC-00001', 'Shopper', '012000111', 'x', ?, datetime('now'), datetime('now')) RETURNING id").get(portalConsentVersion()).id)
@@ -191,6 +191,29 @@ async function background(sources) {
   world.data.prepare("INSERT INTO telegram_shift_report_sends(send_key, shift_id, payload_json, due_at, dispatch, created_at) VALUES ('report-queued', 1, '{}', '2000-01-01T00:00:00.000Z', 'fallback', '2000-01-01T00:00:00.000Z')").run()
   await world.env.ASSETS.put('uploads/tiny.png', new Uint8Array([137, 80, 78, 71]))
   world.data.exec("DELETE FROM system_flags WHERE key = 'core_invariants_build'")
+  return { cashier, account }
+}
+
+const backgroundWork = async (world, cashier) => {
+  await world.queue('business-os-backup-assets', [{ kind: 'telegram-shift-overview', key: 'overview-queued' }])
+  await world.queue('business-os-backup-assets', [{ kind: 'telegram-shift-report', key: 'report-queued' }])
+  await world.queue('business-os-media', [{ kind: 'optimize-image', assetKey: 'uploads/tiny.png' }])
+  await world.send('GET', '/api/auth/me', undefined, { cookie: cashier })
+  await world.request(new Request(`${ORIGIN}/api/portal/auth/me`, { headers: { cookie: 'bos_portal=portal-token' } }))
+}
+
+function assertBackgroundWrote(world, account) {
+  const status = (table, key) => world.data.prepare(`SELECT status FROM ${table} WHERE send_key = ?`).get(key).status
+  assert.notEqual(status('telegram_scheduled_sends', 'overview-queued'), 'pending')
+  assert.notEqual(status('telegram_shift_report_sends', 'report-queued'), 'pending')
+  assert.ok(world.data.prepare("SELECT cookie_bound_at FROM trusted_devices WHERE user_id = 4001").get().cookie_bound_at, 'the device was bound')
+  assert.ok(world.data.prepare('SELECT member_code FROM portal_accounts WHERE id = ?').get(account).member_code, 'the member code was minted')
+  assert.ok(world.data.prepare("SELECT 1 FROM image_audit WHERE key = 'uploads/tiny.png'").get(), 'the image was recorded')
+}
+
+async function background(sources) {
+  const world = await boot(sources)
+  const { cashier, account } = await backgroundFixtures(world)
   lock(world.data)
   const before = copied(world.data)
 
@@ -225,19 +248,73 @@ async function background(sources) {
   await check('control: without the lock the same work writes', async () => {
     unlock(world.data)
     await world.restart()
-    await world.queue('business-os-backup-assets', [{ kind: 'telegram-shift-overview', key: 'overview-queued' }])
-    await world.queue('business-os-backup-assets', [{ kind: 'telegram-shift-report', key: 'report-queued' }])
-    await world.queue('business-os-media', [{ kind: 'optimize-image', assetKey: 'uploads/tiny.png' }])
-    await world.send('GET', '/api/auth/me', undefined, { cookie: cashier })
-    await world.request(new Request(`${ORIGIN}/api/portal/auth/me`, { headers: { cookie: 'bos_portal=portal-token' } }))
-    const status = (table, key) => world.data.prepare(`SELECT status FROM ${table} WHERE send_key = ?`).get(key).status
-    assert.notEqual(status('telegram_scheduled_sends', 'overview-queued'), 'pending')
-    assert.notEqual(status('telegram_shift_report_sends', 'report-queued'), 'pending')
-    assert.ok(world.data.prepare("SELECT cookie_bound_at FROM trusted_devices WHERE user_id = 4001").get().cookie_bound_at, 'the device was bound')
-    assert.ok(world.data.prepare('SELECT member_code FROM portal_accounts WHERE id = ?').get(account).member_code, 'the member code was minted')
-    assert.ok(world.data.prepare("SELECT 1 FROM image_audit WHERE key = 'uploads/tiny.png'").get(), 'the image was recorded')
+    await backgroundWork(world, cashier)
+    assertBackgroundWrote(world, account)
   })
   world.close()
+}
+
+// Today's production has neither setting. [answer status, database calls] of each guarded path there.
+const SWITCHED_OFF = {
+  'staff sign-in': [200, 13],
+  'staff sign-in, wrong password': [401, 12],
+  'staff sign-in, unknown name': [401, 7],
+  'customer sign-in': [401, 6],
+  'admin reset request': [200, 5],
+  'email reset': [200, 1],
+  'reset complete': [400, 1],
+  'device adoption': [200, 2],
+  'staff write': [200, 5],
+  'member code': [200, 6],
+  'telegram overview': [null, 4],
+  'telegram report': [null, 3],
+  'image step': [null, 1],
+}
+
+/** With neither setting, no guard asks about a move, sends a call of its own or changes an answer. */
+async function switchedOff(sources) {
+  const off = () => boot(sources, { DATABASE_COPY_OPERATOR_TOKEN: undefined, PORTAL_ABUSE_HMAC_SECRET: 'p'.repeat(48) })
+  const asked = (world) => world.log.flatMap((entry) => (entry.kind === 'batch' ? entry.statements : [entry])).filter((statement) => statement.sql.includes('database-move')).map((statement) => statement.sql.trim().split('\n')[0])
+
+  await check('switched off: each guarded path makes the calls and gives the answers it did before the guards', async () => {
+    const world = await off()
+    const { cashier } = await backgroundFixtures(world)
+    const got = {}
+    const count = async (label, work) => {
+      const from = world.log.length
+      const answer = await work()
+      got[label] = [answer?.status ?? null, world.log.length - from]
+    }
+    const post = (url, body, cookie = null) => world.send('POST', url, body, { cookie })
+    await count('staff sign-in', () => post('/api/auth/login', { username: 'admin', password: world.adminPassword }))
+    await count('staff sign-in, wrong password', () => post('/api/auth/login', { username: 'admin', password: 'wrong-password-on-purpose' }))
+    await count('staff sign-in, unknown name', () => post('/api/auth/login', { username: 'nobody-at-all', password: 'wrong-password-on-purpose' }))
+    await count('customer sign-in', () => post('/api/portal/auth/signin', { phone: '012000111', password: 'wrong-password' }))
+    await count('admin reset request', () => post('/api/auth/password-reset/admin-request', { identifier: 'admin' }))
+    await count('email reset', () => post('/api/auth/password-reset/email', { identifier: 'admin' }))
+    await count('reset complete', () => post('/api/auth/password-reset/complete', { accessToken: 'no-such-token', newPassword: 'A-Brand-New-Pass-2027' }))
+    await count('device adoption', () => world.send('GET', '/api/auth/me', undefined, { cookie: cashier }))
+    await count('staff write', () => post('/api/auth/session-duration', { sessionDuration: '1d' }, cashier))
+    await count('member code', () => world.request(new Request(`${ORIGIN}/api/portal/auth/me`, { headers: { cookie: 'bos_portal=portal-token' } })))
+    await count('telegram overview', () => world.queue('business-os-backup-assets', [{ kind: 'telegram-shift-overview', key: 'overview-queued' }]))
+    await count('telegram report', () => world.queue('business-os-backup-assets', [{ kind: 'telegram-shift-report', key: 'report-queued' }]))
+    await count('image step', () => world.queue('business-os-media', [{ kind: 'optimize-image', assetKey: 'uploads/tiny.png' }]))
+    console.log(`PASS switched off: ${JSON.stringify(got)}`)
+    assert.deepEqual(asked(world), [], 'a guard asked about a move')
+    assert.deepEqual(got, SWITCHED_OFF)
+    world.close()
+  })
+  // A lock can be left in a database (a restore to a moment during a move): without the settings it stops no sign-in or background write.
+  await check('switched off: sign-in and the background writers ignore a lock left in the database', async () => {
+    const world = await off()
+    const { cashier, account } = await backgroundFixtures(world)
+    lock(world.data)
+    const answer = await world.send('POST', '/api/auth/login', { username: 'admin', password: world.adminPassword }, { cookie: null })
+    assert.equal(answer.status, 200, answer.text)
+    await backgroundWork(world, cashier)
+    assertBackgroundWrote(world, account)
+    world.close()
+  })
 }
 
 function portalConsentVersion() {
@@ -271,6 +348,7 @@ async function callCounts(sources) {
   const sources = sourcesAt(process.env.HOLD_SOURCES)
   await signInAndCredentials(sources)
   await background(sources)
+  await switchedOff(sources)
   if (process.env.HOLD_CALLS_BASE) {
     await check('with no lock, the same database calls as before', async () => {
       const now = await callCounts({})
