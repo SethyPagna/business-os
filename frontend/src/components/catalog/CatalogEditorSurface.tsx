@@ -1156,7 +1156,7 @@ function CatalogEditorSurfaceContent() {
                   />
                 </div>
                 <div>
-                    <label htmlFor="portal-refresh-seconds" className="block text-sm font-medium text-slate-700">{copy('refreshSeconds', 'Public refresh interval (seconds)', 'ចន្លោះពេលស្រស់ថ្មីសាធារណៈ (វិនាទី)')}</label>
+                    <label htmlFor="portal-refresh-seconds" className="block text-sm font-medium text-slate-700">{copy('refreshSeconds', 'Public refresh interval (seconds)', 'ចន្លោះពេលផ្ទុកឡើងវិញសាធារណៈ (វិនាទី)')}</label>
                   <input id="portal-refresh-seconds" name="customer_portal_refresh_seconds" className="input" type="number" min="5" max="120" step="1" value={editorDraft.customer_portal_refresh_seconds || '20'} onChange={(event) => setDraft('customer_portal_refresh_seconds', event.target.value)} />
                 </div>
                 <label htmlFor="portal-grid-auto" className="col-span-full flex min-h-11 min-w-0 items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
@@ -1726,7 +1726,7 @@ function CatalogEditorSurfaceContent() {
             <div className="rounded-2xl border border-slate-200 bg-white p-4">
               <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                 <div>
-                  <HintLabel className="text-sm font-semibold text-slate-900" title={copy('aboutBlocks', 'About blocks')} hint={copy('aboutBlocksHint', 'Add text, image, and video sections, then move them into the order you want customers to see.')} />
+                  <HintLabel className="text-sm font-semibold text-slate-900" title={copy('aboutBlocks', 'About blocks')} hint={copy('aboutBlocksHint', 'Mix text, images, and video blocks to tell the business story.')} />
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -1864,7 +1864,7 @@ function CatalogEditorSurfaceContent() {
                   </article>
                 )) : (
                   <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-6 text-sm text-slate-500">
-                    {copy('aboutEmpty', 'Add your first About block to build a richer page with reorderable text, images, and video.')}
+                    {copy('aboutEmpty', 'Add your first block to describe the business, products, or services customers should know about.')}
                   </div>
                 )}
               </div>
@@ -1949,19 +1949,19 @@ function CatalogEditorSurfaceContent() {
                   <input id="portal-ai-title" className="input mt-1" value={editorDraft.customer_portal_ai_title || ''} onChange={(event) => setDraft('customer_portal_ai_title', event.target.value)} />
                 </div>
                 <div>
-                  <label htmlFor="portal-ai-provider" className="block text-sm font-medium text-slate-700">{copy('assistantProvider', 'AI provider entry', 'AI provider')}</label>
+                  <label htmlFor="portal-ai-provider" className="block text-sm font-medium text-slate-700">{copy('assistantProvider', 'AI provider', 'AI provider')}</label>
                   <AppSelect
                     id="portal-ai-provider"
                     value={editorDraft.customer_portal_ai_provider_id || ''}
                     onChange={(nextValue) => setDraft('customer_portal_ai_provider_id', nextValue)}
-                    ariaLabel={copy('assistantProvider', 'AI provider entry', 'AI provider')}
+                    ariaLabel={copy('assistantProvider', 'AI provider', 'AI provider')}
                     className="mt-1 w-full"
                     buttonClassName="h-10 w-full"
                     menuClassName="min-w-[18rem]"
                     disabled={privateAiLocked}
                     options={toAiProviderOptions(
                       aiProviders,
-                      copy('assistantProviderAuto', 'Automatic (best available)', 'ស្វ័យប្រវត្តិ (ល្អបំផុតដែលមាន)'),
+                      copy('assistantProviderAuto', 'Automatic (best available)', 'ប្រើអ្នកផ្តល់សេវាសកម្មដោយស្វ័យប្រវត្តិ'),
                       copy('noModel', 'No model'),
                     )}
                   />
@@ -2103,7 +2103,7 @@ function CatalogEditorSurfaceContent() {
                 hint={copy('pointsPageHint', 'Point earning rules, redemption values, customer point notes, and reward-point defaults are managed in Loyalty Points so the Website Editor can stay focused on customer-facing content.')}
               />
                 <button type="button" className="btn-secondary mt-2 text-sm" onClick={() => navigateTo('loyalty_points')}>
-                  {copy('openPointsPage', 'Open Loyalty Points', 'បើកទំព័រពិន្ទុស្មោះត្រង់')}
+                  {copy('openPointsPage', 'Open Loyalty Points', 'បើក Loyalty Points')}
                 </button>
             </div>
 
@@ -2131,7 +2131,7 @@ function CatalogEditorSurfaceContent() {
                 hint={copy('reviewQueueMovedHint', 'Approving, rejecting, and awarding points for customer share submissions now happens in Loyalty Points, alongside the rest of the points rules.')}
               />
               <button type="button" className="btn-secondary mt-2 text-sm" onClick={() => navigateTo('loyalty_points')}>
-                {copy('openPointsPage', 'Open Loyalty Points', 'បើកទំព័រពិន្ទុស្មោះត្រង់')}
+                {copy('openPointsPage', 'Open Loyalty Points', 'បើក Loyalty Points')}
               </button>
             </div>
           </div>

@@ -1802,7 +1802,7 @@ function ProductsFullEditor() {
       if (!draft) {
         markRestoreHandled('stock_adjust')
         if (draftKey) clearWorkDraft(draftKey)
-        notify(tr('load_failed', 'This saved draft is no longer available.', 'សេចក្តីព្រាងដែលបានរក្សាទុកនេះលែងមានទៀតហើយ។'), 'error')
+        notify(tr('saved_draft_gone', 'Saved draft is gone.', 'សេចក្ដីព្រាងនេះលែងមានហើយ។'), 'error')
         return
       }
       if (stockSessionHasItems()) {
@@ -5997,7 +5997,7 @@ function ProductsFullEditor() {
                 const productId = Number(detail?.productId || modalProduct.id || 0)
                 const draftKey = String(detail?.draftKey || '')
                 if (!productId || !draftKey) {
-                  notify(tr('unable_to_minimize', 'Not minimized', 'មិនអាចបង្រួមការកែប្រែនេះបានទេ។'), 'error')
+                  notify(tr('unable_to_minimize', 'Not minimized', 'មិនបានបង្រួម'), 'error')
                   return
                 }
                 minimizeWork({

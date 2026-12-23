@@ -451,7 +451,7 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
     } catch (error) {
       if (!silent) {
         expandedSectionsRef.current.delete(sectionId)
-        notify(getErrorMessage(error) || tr('failed_to_load_data', 'Not loaded', 'បរាជ័យក្នុងការផ្ទុកទិន្នន័យ'), 'error')
+        notify(getErrorMessage(error) || tr('failed_to_load_data', 'Not loaded', 'មិនបានផ្ទុក'), 'error')
       }
     } finally {
       if (!silent && aliveRef.current) setLoadingMoreIds((current) => ({ ...current, [sectionId]: false }))
@@ -830,7 +830,7 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
       if (!settingsSaveSucceeded(result)) return
       void loadSummary(true)
     } catch (error) {
-      notify(getErrorMessage(error) || tr('notification_setting_update_failed', 'Setting not saved', 'បរាជ័យក្នុងការកែប្រែការជូនដំណឹង'), 'error')
+      notify(getErrorMessage(error) || tr('notification_setting_update_failed', 'Setting not saved', 'មិនបានរក្សាទុក'), 'error')
     } finally {
       if (aliveRef.current) setSavingKey('')
     }
@@ -1143,11 +1143,11 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
                 })}
               </div>
               <label className="flex items-center gap-2 text-[11px] font-medium text-slate-500 dark:text-slate-300">
-                {tr('per_page', 'Per page', 'ក្នុងមួយទំព័រ')}
+                {tr('per_page', 'per page', 'ក្នុងមួយទំព័រ')}
                 <AppSelect
                   value={itemLimit}
                   onChange={(nextValue) => setItemLimit(Number(nextValue) || 20)}
-                  ariaLabel={tr('per_page', 'Per page', 'ក្នុងមួយទំព័រ')}
+                  ariaLabel={tr('per_page', 'per page', 'ក្នុងមួយទំព័រ')}
                   className="h-8 w-16"
                   buttonClassName="h-8 w-16 rounded-lg px-2 py-1 text-xs shadow-none"
                   menuClassName="min-w-[4rem]"
@@ -1199,7 +1199,7 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
                             disabled={savingKey === section.enabledKey}
                             onChange={() => toggleSectionPreference(section)}
                           />
-                          {tr('on', 'On', 'បើក')}
+                          {tr('on', 'on', 'បើក')}
                         </label>
                       ) : null}
                     </div>
@@ -1249,7 +1249,7 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
                             </button>
                           ))}
                         </div>
-                        <div className="mt-2 flex justify-center"><PaginationControls compact rangeAsPageSize page={section.page} pageSize={itemLimit} totalItems={section.filteredItemCount} label={tr('notifications', 'notifications', 'ការជូនដំណឹង')} t={(key) => tr(key, key, key)} onPageChange={(nextPage) => setSectionPages((current) => ({ ...current, [section.id]: nextPage }))} /></div>
+                        <div className="mt-2 flex justify-center"><PaginationControls compact rangeAsPageSize page={section.page} pageSize={itemLimit} totalItems={section.filteredItemCount} label={tr('notifications', 'Notifications','ការជូនដំណឹង')} t={(key) => tr(key, key, key)} onPageChange={(nextPage) => setSectionPages((current) => ({ ...current, [section.id]: nextPage }))} /></div>
                         {section.truncated && !fullSectionItems[section.id] && section.unloadedCount > 0 ? (
                           <div className="mt-2 flex justify-center">
                             <button

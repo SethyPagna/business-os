@@ -749,7 +749,7 @@ function AssistantStockBadge({ status, copy }: { status?: string; copy: CopyFn }
   const [label, tone] = status === 'out_of_stock'
     ? [copy('outOfStock', 'Out of Stock', 'អស់ស្តុក'), 'text-rose-700 dark:text-rose-300']
     : status === 'low_stock'
-      ? [copy('lowStock', 'Low Stock', 'ស្តុកតិច'), 'text-amber-800 dark:text-amber-300']
+      ? [copy('lowStock', 'Low Stock', 'ស្តុកទាប'), 'text-amber-800 dark:text-amber-300']
       : [copy('inStock', 'In Stock', 'មានស្តុក'), 'text-emerald-700 dark:text-emerald-300']
   return (
     <span className={`inline-flex items-center gap-1.5 rounded-full border border-stone-300 bg-white px-2.5 py-0.5 text-xs font-semibold leading-5 dark:border-neutral-700 dark:bg-neutral-900 ${tone}`}>
@@ -988,13 +988,13 @@ function CatalogAiSection(props: CatalogAiSectionProps) {
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
-                <label htmlFor="portal-assistant-brand" className={labelClass}>{copy('assistantBrand', 'Preferred brand', 'ម៉ាកដែលចូលចិត្ត')}</label>
+                <label htmlFor="portal-assistant-brand" className={labelClass}>{copy('assistantBrand', 'Preferred brand', 'ម៉ាកដែលចង់បាន')}</label>
                 <AppSelect
                   id="portal-assistant-brand"
                   name="portal_assistant_brand"
                   value={assistantProfile.brand}
                   onChange={(nextValue) => setAssistantProfile((current) => ({ ...current, brand: nextValue }))}
-                  ariaLabel={copy('assistantBrand', 'Preferred brand', 'ម៉ាកដែលចូលចិត្ត')}
+                  ariaLabel={copy('assistantBrand', 'Preferred brand', 'ម៉ាកដែលចង់បាន')}
                   className="mt-1 w-full"
                   buttonClassName="h-10 w-full"
                   menuClassName="min-w-[12rem]"
@@ -1002,13 +1002,13 @@ function CatalogAiSection(props: CatalogAiSectionProps) {
                 />
               </div>
               <div>
-                <label htmlFor="portal-assistant-shopping-for" className={labelClass}>{copy('assistantShoppingFor', 'Shopping for', 'កំពុងរកទិញ')}</label>
+                <label htmlFor="portal-assistant-shopping-for" className={labelClass}>{copy('assistantShoppingFor', 'Shopping for', 'កំពុងទិញសម្រាប់')}</label>
                 <AppSelect
                   id="portal-assistant-shopping-for"
                   name="portal_assistant_shopping_for"
                   value={assistantProfile.shoppingFor}
                   onChange={(nextValue) => setAssistantProfile((current) => ({ ...current, shoppingFor: nextValue }))}
-                  ariaLabel={copy('assistantShoppingFor', 'Shopping for', 'កំពុងរកទិញ')}
+                  ariaLabel={copy('assistantShoppingFor', 'Shopping for', 'កំពុងទិញសម្រាប់')}
                   className="mt-1 w-full"
                   buttonClassName="h-10 w-full"
                   menuClassName="min-w-[12rem]"
@@ -1017,7 +1017,7 @@ function CatalogAiSection(props: CatalogAiSectionProps) {
               </div>
               <div>
                 <label htmlFor="portal-assistant-goal" className={labelClass}>{copy('assistantGoal', 'Goal / use case', 'គោលដៅ / ការប្រើប្រាស់')}</label>
-                <input id="portal-assistant-goal" name="portal_assistant_goal" autoComplete="off" className={`mt-1 h-10 w-full rounded-xl px-3 text-sm ${FIELD}`} maxLength={180} value={assistantProfile.goal} onChange={(event) => setAssistantProfile((current) => ({ ...current, goal: event.target.value }))} placeholder={copy('assistantGoalPlaceholder', 'Daily use, brightening, long wear...', 'ប្រើរាល់ថ្ងៃ ធ្វើឲ្យស្បែកភ្លឺ ឬជាប់បានយូរ...')} />
+                <input id="portal-assistant-goal" name="portal_assistant_goal" autoComplete="off" className={`mt-1 h-10 w-full rounded-xl px-3 text-sm ${FIELD}`} maxLength={180} value={assistantProfile.goal} onChange={(event) => setAssistantProfile((current) => ({ ...current, goal: event.target.value }))} placeholder={copy('assistantGoalPlaceholder', 'Daily use, brightening, long wear...', 'ប្រើរាល់ថ្ងៃ បំប៉នឲ្យភ្លឺ ឬជាប់បានយូរ...')} />
               </div>
               <div>
                 <label htmlFor="portal-assistant-concerns" className={labelClass}>{copy('assistantConcerns', 'Skin concerns', 'បញ្ហាស្បែក')}</label>
