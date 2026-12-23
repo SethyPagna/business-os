@@ -3,7 +3,9 @@
 // node site/tests/demo-layout.manual.cjs [widths] [languages] [views]   e.g. 320,375 en,km phone,computer
 // PW_PKG may name a package.json whose node_modules holds playwright.
 // Fails on sideways scroll (of the page or inside the demo), header tools outside the card, cut button text,
-// unequal or wrapped buttons of one row, a wrapped number or a console error. Presses are real pointer presses.
+// unequal or wrapped buttons of one row, a wrapped number, a screen taller than a box that cannot scroll,
+// or a console error. Every press is the real pointer at the control's centre; a hidden or covered control fails.
+// After the walk it opens one "..." menu in each row that folds and presses one item.
 const http = require('node:http')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -45,6 +47,7 @@ const STATES = [
   ['receipt-style', ['rs-tab-3']],
   ['count', [['esc'], ['area', 'count']]],
   ['count-review', [['fill', 'cnt-clay-mask', '498'], 'submit']],
+  ['count-sessions', ['review-submit', ['computer', '.top-tabs button:nth-child(2)'], ['phone', 'csessions']]],
   ['reports', [['esc'], ['area', 'reports']]],
   ['reports-receipts', [['view', 'receipts']]],
   ['reports-methods', [['view', 'methods']]],
@@ -52,34 +55,69 @@ const STATES = [
   ['customers-window', ['cu-c1']],
   ['customers-purchases', ['cd-purchases']],
   ['customers-invoices', [['esc'], 'cu-invoices']],
+  ['invoices-customer', ['iv-cust', '.popm [data-act^="iv-c-c"]']],
   ['dashboard', [['nav', 'dashboard']]],
   ['products', [['nav', 'products']]],
   ['sales', [['nav', 'sales']]]
 ]
+
+// Rows that fold, and how to reach each from a fresh page.
+const FOLDS = [
+  ['area', []],
+  ['play', []],
+  ['ctab', [['area', 'count']]],
+  ['cs', [['area', 'count'], ['computer', '.top-tabs button:nth-child(2)'], ['phone', 'csessions']]],
+  ['range', [['area', 'reports']]],
+  ['view', [['area', 'reports']]],
+  ['rs-tab', ['acct-top', 'acct-receipt']],
+  ['dash', [['nav', 'dashboard']]],
+  ['iv-s', [['area', 'customers'], 'cu-invoices']]
+]
+
+// A real pointer press at the centre. A script click would also "work" on a hidden or covered control.
+const press = async (page, target, what) => {
+  await target.waitFor({ state: 'visible' })
+  await target.scrollIntoViewIfNeeded()
+  if (!(await target.isEnabled())) throw new Error('disabled: ' + what)
+  let at = null
+  for (let i = 0; i < 30 && !at; i += 1) {
+    if (i) await page.waitForTimeout(100)
+    at = await target.evaluate((n) => {
+      const r = n.getBoundingClientRect()
+      const x = r.left + r.width / 2
+      const y = r.top + r.height / 2
+      const hit = document.elementFromPoint(x, y)
+      return hit && (n === hit || n.contains(hit)) ? { x, y } : null
+    })
+  }
+  if (!at) throw new Error('not visible or covered: ' + what)
+  await page.mouse.click(at.x, at.y)
+}
 
 const click = async (page, sel) => {
   const isAct = /^[\w-]+$/.test(sel)
   const target = page.locator('.stage .screen ' + (isAct ? '[data-act="' + sel + '"]' : sel)).first()
   if (!(await target.count()) && isAct) {
     const more = page.locator('.stage .screen .fold[data-fold~="' + sel + '"] .fold-more').first()
-    if (await more.count()) await more.click()
+    if (await more.count()) await press(page, more, 'the menu that holds ' + sel)
   }
   if (!(await target.count())) throw new Error('no control ' + sel)
-  await target.click()
+  await press(page, target, sel)
   await page.waitForTimeout(150)
 }
 
 const openArea = async (page, id) => {
   await page.locator('#try').scrollIntoViewIfNeeded()
   const shown = page.locator('[data-area="' + id + '"]:visible').first()
-  if (!(await shown.count())) await page.locator('.area-tabs .fold-more').click()
-  await shown.click()
+  if (!(await shown.count())) await press(page, page.locator('.area-tabs .fold-more'), 'the area menu')
+  await press(page, shown, 'area ' + id)
 }
 
 const act = async (page, dev, a) => {
   if (typeof a === 'string') return click(page, a)
   const [verb, x, y] = a
   if (verb === 'phone') return dev === 'phone' ? click(page, x) : null
+  if (verb === 'computer') return dev === 'computer' ? click(page, x) : null
   if (verb === 'esc') await page.keyboard.press('Escape')
   if (verb === 'area') await openArea(page, x)
   if (verb === 'nav') { if (dev === 'phone') await click(page, 'ph-pages'); await click(page, '.side-item[data-go="' + x + '"]') }
@@ -101,6 +139,9 @@ const problems = () => {
   // The Computer frame (.dev-box) pans on purpose under 600 px of room.
   for (const e of document.querySelectorAll('.stage .screen *, .stage-acts, .area-tabs')) {
     if (/(auto|scroll)/.test(getComputedStyle(e).overflowX) && e.scrollWidth > e.clientWidth + 1) out.push('scrolls sideways: ' + name(e))
+  }
+  for (const e of document.querySelectorAll('.stage .screen .app-main, .stage .screen .ph-body, .stage .screen .dash, .stage .screen .prod, .stage .screen .sl, .stage .screen .cnt-screen, .stage .screen .cu-inv')) {
+    if (e.offsetParent && e.scrollHeight > e.clientHeight + 1 && !/(auto|scroll)/.test(getComputedStyle(e).overflowY)) out.push('taller than its box, which cannot scroll: ' + name(e))
   }
   for (const set of document.querySelectorAll('.fold-row, .rs-two')) {
     const boxes = [...set.children].map((c) => c.getBoundingClientRect()).filter((r) => r.width)
@@ -137,13 +178,16 @@ const main = async () => {
       const page = await ctx.newPage()
       page.on('pageerror', (e) => found.set('page error: ' + e.message, where))
       page.on('console', (m) => { if (m.type() === 'error') found.set('console error: ' + m.text(), where) })
-      await page.goto(new URL('http:' + '//127.0.0.1:' + srv.address().port + '/').href)
-      await page.waitForSelector('.stage .app')
       page.setDefaultTimeout(5000)
-      await page.evaluate(() => { window.print = () => {} })
-      const devBtn = page.locator('[data-act="dev-' + dev + '"]')
-      if (await devBtn.getAttribute('aria-pressed') !== 'true') await devBtn.click()
-      await page.evaluate(() => document.fonts.ready.then(() => 1))
+      const fresh = async () => {
+        await page.goto(new URL('http:' + '//127.0.0.1:' + srv.address().port + '/').href)
+        await page.waitForSelector('.stage .app')
+        await page.evaluate(() => { window.print = () => {} })
+        const devBtn = page.locator('[data-act="dev-' + dev + '"]')
+        if (await devBtn.getAttribute('aria-pressed') !== 'true') await press(page, devBtn, 'view ' + dev)
+        await page.evaluate(() => document.fonts.ready.then(() => 1))
+      }
+      await fresh()
       for (const [state, actions] of STATES) {
         try {
           for (const a of actions) await act(page, dev, a)
@@ -152,6 +196,24 @@ const main = async () => {
           continue
         }
         for (const p of await page.evaluate(problems)) if (!found.has(p)) found.set(p, where + ' ' + state)
+      }
+      for (const [stem, actions] of FOLDS) {
+        // From 1100 px up the "Watch it" buttons are not a fold row.
+        if (stem === 'play' && w >= 1100) continue
+        try {
+          await fresh()
+          for (const a of actions) await act(page, dev, a)
+          const more = page.locator('[data-act="' + stem + '-more"]').first()
+          if (!(await more.count())) throw new Error('no menu button')
+          if (!(await more.isVisible())) { console.log('  all fits, no menu: ' + stem + ' ' + where); continue }
+          await press(page, more, stem + ' menu')
+          await press(page, page.locator('.fold-menu [role^="menuitem"]').first(), stem + ' menu item')
+          await page.waitForTimeout(250)
+          if (await page.locator('.fold-menu').count()) found.set('menu stays open after a choice: ' + stem, where)
+          for (const p of await page.evaluate(problems)) if (!found.has(p)) found.set(p, where + ' menu ' + stem)
+        } catch (e) {
+          found.set('could not use the menu of ' + stem + ': ' + e.message.split('\n')[0], where)
+        }
       }
       console.log('checked ' + where)
       await ctx.close()
