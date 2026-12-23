@@ -1069,6 +1069,8 @@ function manualChunks(id: string): string | undefined {
     if (normalized.includes('/src/components/shared/NotificationCenter.tsx')) return 'notification-center'
     // Only the bell imports the announcer (which items pop up, and the memory of what did). Under the catch-all it rode app-shared, which the storefront loads.
     if (normalized.endsWith('/src/components/shared/notificationAlerts.ts')) return 'notification-center'
+    // The bell's words: only the bell imports them.
+    if (normalized.endsWith('/src/components/shared/notificationCopy.ts')) return 'notification-center'
     if (normalized.includes('/src/components/shared/BackgroundImportTracker.tsx')) return 'background-import-tracker'
     // ImportReportModal is imported by both BackgroundImportTracker (its own
     // chunk, above) and Dashboard.tsx (the 'dashboard' route chunk) -- two
