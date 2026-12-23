@@ -586,6 +586,7 @@
   }
   const cancelPlay = () => {
     playing = false
+    playingKey = null
     token += 1
     ringOff()
     unmarkPlaying()

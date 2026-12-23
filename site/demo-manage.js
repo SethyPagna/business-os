@@ -84,8 +84,10 @@
 
     const nums = { all: data.products.length, not: 0, wait: 0 }
     const tabRow = foldRow({ label: T('inventory'), more: T('more_actions'), onText: T('fold_on'), act: 'ctab', fill: phone, current: st.tab, onPick: (v) => { st.tab = v; ctx.changed() },
-      items: [['all', 'all'], ['not', 'not_checked'], ['wait', 'approval_pending']].map(([key, k]) => ({ v: key, text: T(k), act: 'ctab-' + key, n: key === 'all' ? null : () => nums[key] })) })
+      items: [['all', 'all'], ['not', 'not_checked'], ['wait', 'approval_pending']].map(([key, k]) => ({ v: key, text: T(k), short: key === 'wait' ? T('approval_pending_short') : null, act: 'ctab-' + key, n: key === 'all' ? null : () => nums[key] })) })
     const tabs = ['all', 'not', 'wait'].map((key) => ({ key }))
+    // Without this the bump plays again when a folded button returns to the row.
+    tabs.forEach((t) => tabRow.button(t.key).addEventListener('animationend', (e) => e.currentTarget.classList.remove('bump')))
     const list = h('ul', { class: 'clist' })
     data.products.forEach((p) => { rowsEl[p.id] = makeRow(p); list.append(rowsEl[p.id].el) })
     const pageEnd = pager(ctx, data.products.length)
@@ -271,7 +273,7 @@
 
     const rangeText = h('p', { class: 'daterange' })
     const rangeRow = foldRow({ label: T('range'), more: T('more_actions'), onText: T('fold_on'), act: 'range', fill: phone, current: st.range, onPick: (v) => { st.range = v; ctx.changed() },
-      items: rangeKeys.map(([key, label, act]) => ({ v: key, text: T(label), act, hint: key === 'week' ? 'h_range' : null })) })
+      items: rangeKeys.map(([key, label, act]) => ({ v: key, text: T(label), short: key === 'week' ? T('last_7_days_short') : key === 'month30' ? T('last_30_days_short') : null, act, hint: key === 'alltime' ? 'h_range' : null })) })
     if (!st.applied) st.applied = st.range
     const select = h('select', { class: 'vsel', 'aria-label': T('reports'), data: { act: 'view-select' }, on: { change: (e) => { st.view = e.target.value; ctx.changed() } } },
       h('option', { value: 'overview' }, T('rpt_overview')), h('option', { value: 'receipts' }, T('rpt_sales_list')), h('option', { value: 'methods' }, T('rpt_payments')))

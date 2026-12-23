@@ -273,7 +273,7 @@
     if (sel >= out.length && sel < count) out[out.length - 1] = sel
     return out
   }
-  const core = { foldCount, foldPick, invoiceOf,histNew, histPush, histUndo, histRedo, redeemUnits, pointsAfterSale, methodsOf, paidOf, saleMoney, khrToUsd, lineDiscBad, unitOf, saleUnit, tenderOf, POINTS_PER_USD, lineOffCents, rielCashValid, exactRielTender, tenderCovers, payableAfterPct, pointsBreakdown, pointsBalance, pts, RATE, METHODS, RANGES, pad, group, usd, riel, toCents, cents, ymdOf, addDays, phnomPenh, fmtDate, stamp, priceOf, discountCents, discountTooBig, tenderCents, shopDay, cartTotals, saleTotals, buildSales, rangeOf, report, stockNow, receiptNo }
+  const core = { foldCount, foldPick, invoiceOf, histNew, histPush, histUndo, histRedo, redeemUnits, pointsAfterSale, methodsOf, paidOf, saleMoney, khrToUsd, lineDiscBad, unitOf, saleUnit, tenderOf, POINTS_PER_USD, lineOffCents, rielCashValid, exactRielTender, tenderCovers, payableAfterPct, pointsBreakdown, pointsBalance, pts, RATE, METHODS, RANGES, pad, group, usd, riel, toCents, cents, ymdOf, addDays, phnomPenh, fmtDate, stamp, priceOf, discountCents, discountTooBig, tenderCents, shopDay, cartTotals, saleTotals, buildSales, rangeOf, report, stockNow, receiptNo }
   if (typeof module !== 'undefined' && module.exports) module.exports = core
   else root.BOSCore = core
 })(typeof window !== 'undefined' ? window : globalThis)

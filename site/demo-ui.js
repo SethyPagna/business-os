@@ -139,12 +139,15 @@
     h('div', { class: 'win-head' }, h('strong', null, title), h('button', { type: 'button', class: 'sh-x', 'aria-label': ctx.T('close'), data: { act: 'win-x' }, on: { click: () => ctx.closeModal() } }, ic('x'))),
     h('div', { class: 'win-body' }, body), foot ? h('div', { class: 'win-foot' }, foot) : null)
 
+  // One popover is open at a time, however it was opened.
+  let openClose = null
   const popover = (trigger, build, cls, opt) => {
     const menu = !!(opt && opt.menu)
     const wrap = h('span', { class: 'popw' }, trigger)
     let box = null
     const close = () => {
       if (!box) return
+      if (openClose === close) openClose = null
       box.remove()
       box = null
       trigger.setAttribute('aria-expanded', 'false')
@@ -206,6 +209,8 @@
     trigger.setAttribute('aria-expanded', 'false')
     trigger.addEventListener('click', () => {
       if (box) { close(); return }
+      if (openClose) openClose()
+      openClose = close
       box = h('div', { class: 'popm ' + (cls || ''), role: menu ? 'menu' : 'group', 'aria-label': menu ? opt.label : null })
       box.addEventListener('click', () => { window.setTimeout(() => { if (document.activeElement === document.body && document.contains(trigger)) trigger.focus({ preventScroll: true }) }, 0) })
       wrap.append(box)
@@ -277,19 +282,26 @@
       const n = root.BOSCore.foldCount(avail, w, 4, moreW, items.length, extras.length > 0)
       const short = n === 1 && w > avail - moreW - 4
       box.classList.toggle('is-short', short)
-      buttons.forEach((b, i) => { b.querySelector('.fold-t').textContent = short && items[i].short ? items[i].short : items[i].text })
+      buttons.forEach((b, i) => {
+        const it = items[i]
+        const cut = short && it.short
+        b.querySelector('.fold-t').textContent = cut ? it.short : it.text
+        if (cut) b.setAttribute('aria-label', it.text + (it.n ? ' ' + it.n() : ''))
+        else b.removeAttribute('aria-label')
+      })
       row.style.gridTemplateColumns = 'repeat(' + n + ', ' + (o.fill || short ? 'minmax(0, 1fr)' : w + 'px') + ')'
       const next = root.BOSCore.foldPick(items.length, n, items.findIndex((it) => it.v === current && !it.on))
       if (pick && next.join() === pick.join()) return
       const focused = document.activeElement
-      const had = box.contains(focused) && focused !== more
+      const had = box.contains(focused)
       pop.close()
       pick = next
       row.replaceChildren(...pick.map((i) => buttons[i]))
       pop.hidden = pick.length === items.length && !extras.length
       box.setAttribute('data-fold', hidden().map((i) => items[i].act).concat(extras.map((x) => x.act)).join(' '))
       marks()
-      if (had) (focused.isConnected && row.contains(focused) ? focused : more).focus({ preventScroll: true })
+      // A "..." that is now hidden cannot take focus.
+      if (had) (focused.isConnected && row.contains(focused) ? focused : pop.hidden ? row.children[0] : more).focus({ preventScroll: true })
     }
 
     const paint = (cur) => {
@@ -300,7 +312,7 @@
 
     const choose = (it, fromMenu) => {
       const action = !it.on && (!choice || extras.indexOf(it) !== -1)
-      if (fromMenu) pop.close()
+      pop.close()
       if (action) {
         if (fromMenu) more.focus({ preventScroll: true })
         it.run()
@@ -328,7 +340,7 @@
     return box
   }
 
-  const popOptions =(title, options, onPick, act) => h('div', { class: 'popm-sec' },
+  const popOptions = (title, options, onPick, act) => h('div', { class: 'popm-sec' },
     h('strong', null, title),
     h('div', { class: 'popm-opts' }, options.map((o) => h('button', { type: 'button', class: 'popm-opt', 'aria-pressed': String(!!o.on), data: { act: act + '-' + o.v }, on: { click: () => onPick(o.v) } }, o.label))))
 

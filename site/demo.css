@@ -96,6 +96,8 @@
 .ring { position: absolute; left: 0; top: 0; width: 0; height: 0; border: 3px solid var(--app-blue); border-radius: var(--app-r-card); box-shadow: 0 0 0 5px var(--app-ring-1); opacity: 0; transition: left 0.45s cubic-bezier(.3,.7,.2,1), top 0.45s cubic-bezier(.3,.7,.2,1), width 0.45s, height 0.45s, opacity 0.2s; }
 .ring.jump { transition: none; }
 .ring.on { opacity: 1; animation: ringpulse 1.2s ease-in-out infinite; }
+/* The ring must show over an open menu. */
+.layer:has(.ring.on) { z-index: 31; }
 @keyframes ringpulse { 50% { box-shadow: 0 0 0 9px var(--app-ring-2); } }
 .marks { position: absolute; inset: 0; }
 .hmark { position: absolute; width: 22px; height: 22px; padding: 0; border: 2px solid var(--app-card); border-radius: var(--app-r-pill); background: var(--app-blue); color: var(--app-card); font: 700 13px/1 var(--font); pointer-events: auto; cursor: pointer; box-shadow: var(--app-shadow-mark); }
@@ -1148,6 +1150,9 @@ html[lang="km"] .act > span, html[lang="km"] .area-tabs .fold .opt > span, html[
 .fold .fold-b .n { color: var(--app-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
 .fold .fold-b .n:empty { display: none; }
 .fold .fold-more { flex: none; width: var(--app-field); min-width: var(--app-field); padding: 0; }
+/* A press area larger than the drawn button. */
+.fold-more { position: relative; }
+.fold-more::after { content: ""; position: absolute; inset: -2px; }
 .fold > .popw[hidden] { display: none; }
 .fold .ic { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .fold.is-short .fold-row .ic { display: none; }
@@ -1157,6 +1162,7 @@ html[lang="km"] .act > span, html[lang="km"] .area-tabs .fold .opt > span, html[
 .fold-head { padding: var(--s-4) var(--s-8) 0; color: var(--app-muted); font-size: 12px; font-weight: 600; }
 .fold-probe { position: absolute; left: 0; top: 0; width: 0; height: 0; overflow: hidden; visibility: hidden; pointer-events: none; }
 .fold-probe > * { position: absolute; width: max-content; }
+.fold-probe .opt { font-weight: 700; }
 .cs-fold { display: flex; padding: var(--s-8) var(--s-12); }
 .area-tabs { grid-template-columns: minmax(0, 1fr); }
 .area-tabs .fold .opt { flex-direction: column; gap: 0; height: auto; min-height: 44px; padding: 0 var(--s-4); font-size: 12px; line-height: 1.2; }
@@ -1164,4 +1170,4 @@ html[lang="km"] .act > span, html[lang="km"] .area-tabs .fold .opt > span, html[
 .stage-acts.folds { display: flex; overflow: visible; -webkit-mask-image: none; mask-image: none; scroll-snap-type: none; }
 .stage-acts .fold .opt { min-width: 0; padding: 0 var(--s-8); }
 .stage-acts .fold .fold-more { height: var(--ctl); }
-.stage-acts .fold .opt .ic { fill: currentColor; stroke: none; }
+.stage-acts .fold .opt .ic, .stage-acts .fold-menu .popm-item .ic { fill: currentColor; stroke: none; }

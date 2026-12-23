@@ -1831,6 +1831,7 @@
    "km": "រង់ចាំការអនុម័ត",
    "src": "app:inventory_check_approval_pending"
   },
+  "approval_pending_short": { "en": "Waiting", "km": "រង់ចាំ", "src": "own, short form of app:inventory_check_approval_pending, km draft" },
   "submit": {
    "en": "Submit",
    "km": "ដាក់ស្នើ",
@@ -1931,6 +1932,8 @@
    "km": "៣០ ថ្ងៃចុងក្រោយ",
    "src": "app:last_30_days"
   },
+  "last_7_days_short": { "en": "7 days", "km": "៧ ថ្ងៃ", "src": "own, short form of app:last_7_days, km draft" },
+  "last_30_days_short": { "en": "30 days", "km": "៣០ ថ្ងៃ", "src": "own, short form of app:last_30_days, km draft" },
   "this_month": {
    "en": "This Month",
    "km": "ខែនេះ",
@@ -2054,7 +2057,7 @@
   },
   "fold_on": {
    "en": "{n} on",
-   "km": "បើក {n}",
+   "km": "បានជ្រើសរើស {n}",
    "src": "own, km draft"
   },
   "customers": {

@@ -554,8 +554,6 @@ html[lang="km"] .plan-card .plan-sum { min-height: calc(3 * 1.7em); }
 .try-grid { display: grid; gap: var(--s-8); min-width: 0; }
 .try-grid > * { min-width: 0; }
 .area-tabs { display: grid; width: 100%; }
-.area-tabs > .opt { flex-direction: column; gap: 0; padding: 0; font-size: var(--t-12); line-height: 1.2; }
-.area-tabs > .opt > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 
 .stage { container-type: inline-size; display: grid; gap: var(--s-8); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); box-shadow: var(--shadow-raised); padding: var(--s-12); --screen-h: clamp(440px, calc(100svh - 260px), 660px); --phone-h: clamp(460px, calc(100svh - 250px), 700px); }
 .stage-head { display: flex; align-items: center; gap: var(--s-8); height: 44px; min-width: 0; }

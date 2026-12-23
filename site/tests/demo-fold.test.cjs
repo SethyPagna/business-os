@@ -9,13 +9,19 @@ const core = require(path.join(SITE, 'demo-core.js'))
 const read = (f) => fs.readFileSync(path.join(SITE, f), 'utf8')
 
 let failed = 0
+const pending = []
+const passed = (name) => console.log('ok   ' + name)
+const failure = (name) => (e) => {
+  failed += 1
+  console.log('FAIL ' + name + ': ' + String(e.message).split('\n')[0])
+}
 const check = (name, fn) => {
   try {
-    fn()
-    console.log('ok   ' + name)
+    const out = fn()
+    if (out) pending.push(out.then(() => passed(name), failure(name)))
+    else passed(name)
   } catch (e) {
-    failed += 1
-    console.log('FAIL ' + name + ': ' + String(e.message).split('\n')[0])
+    failure(name)(e)
   }
 }
 
@@ -78,9 +84,163 @@ check('the old area picker grid and "Watch it" wrap rules are gone', () => {
   assert.ok(!/repeat\(6, 1fr\)/.test(css))
   assert.ok(!/\.stage-side \.stage-acts > \.opt/.test(css))
 })
+check('foldCount never exceeds the number of items', () => assert.strictEqual(foldCount(1000, 80, 4, 36, 4, true), 4))
+check('lines beside a row neither scroll sideways nor wrap', () => {
+  for (const cls of ['r-line', 'cs-fold']) assert.deepStrictEqual(naming(cls).filter(scrolls).map((r) => r.sel), [], cls)
+  assert.deepStrictEqual(naming('stage-acts').filter((r) => /\.folds/.test(r.sel) && scrolls(r)).map((r) => r.sel), [])
+  assert.deepStrictEqual(naming('rhead').filter((r) => /flex-wrap:\s*wrap/.test(r.body)).map((r) => r.sel), [])
+})
+check('foldRow measures without getBoundingClientRect', () => {
+  const fit = ui.split('const fit = () => {')[1].split('const paint = (cur)')[0]
+  assert.ok(!/getBoundingClientRect/.test(fit))
+})
+check('only foldRow makes an element with class fold', () => {
+  const made = ['demo-ui.js', 'demo.js', 'demo-sell.js', 'demo-manage.js', 'demo-views.js'].flatMap((f) => (read(f).match(/class(Name)?: 'fold['\s]|classList\.add\('fold'\)/g) || []).map(() => f))
+  assert.deepStrictEqual(made, ['demo-ui.js'])
+})
 
-if (failed) {
-  console.log(failed + ' fold check(s) failed')
-  process.exit(1)
+// A small DOM: enough to run foldRow and its popover. Every item face is 80 px, a row button 100 px.
+const fakeDom = () => {
+  class El {
+    constructor (tag) { this.tag = tag; this.childNodes = []; this.parentNode = null; this.attrs = {}; this.on = {}; this.style = {}; this.hidden = false; this.w = 0; this.nodeType = 1 }
+    get children () { return this.childNodes.filter((c) => c instanceof El) }
+    setAttribute (k, v) { this.attrs[k] = String(v) }
+    getAttribute (k) { return k in this.attrs ? this.attrs[k] : null }
+    removeAttribute (k) { delete this.attrs[k] }
+    get className () { return this.attrs.class || '' }
+    set className (v) { this.attrs.class = v }
+    get dataset () { const o = {}; Object.keys(this.attrs).forEach((k) => { if (k.startsWith('data-')) o[k.slice(5)] = this.attrs[k] }); return o }
+    get classList () {
+      const list = () => this.className.split(' ').filter(Boolean)
+      const toggle = (c, f) => { const want = f === undefined ? !list().includes(c) : f; this.className = list().filter((x) => x !== c).concat(want ? [c] : []).join(' ') }
+      return { contains: (c) => list().includes(c), add: (c) => toggle(c, true), remove: (c) => toggle(c, false), toggle }
+    }
+    get textContent () { return this.childNodes.map((c) => c.textContent).join('') }
+    set textContent (v) { this.childNodes = [{ textContent: v }] }
+    append (...k) { k.forEach((c) => { if (c.parentNode) c.parentNode.childNodes.splice(c.parentNode.childNodes.indexOf(c), 1); c.parentNode = this; this.childNodes.push(c) }) }
+    appendChild (c) { this.append(c) }
+    replaceChildren (...k) { this.childNodes.forEach((c) => { c.parentNode = null; if (c.contains && c.contains(doc.activeElement)) doc.activeElement = doc.body }); this.childNodes = []; this.append(...k) }
+    remove () { if (this.contains(doc.activeElement)) doc.activeElement = doc.body; const p = this.parentNode; if (p) { p.childNodes.splice(p.childNodes.indexOf(this), 1); this.parentNode = null } }
+    contains (n) { for (let x = n; x; x = x.parentNode) if (x === this) return true; return false }
+    get isConnected () { return doc.body.contains(this) }
+    matches (s) {
+      return s.split(',').some((part) => {
+        const cls = part.match(/\.[\w-]+/g) || []
+        const attr = [...part.matchAll(/\[([\w-]+)(\^?=)"([^"]*)"\]/g)]
+        return cls.every((c) => this.classList.contains(c.slice(1))) && attr.every(([, k, op, v]) => (op === '=' ? this.getAttribute(k) === v : String(this.getAttribute(k)).startsWith(v)))
+      })
+    }
+    querySelectorAll (s) { const out = []; const walk = (n) => n.children.forEach((c) => { if (c.matches(s.replace(':not(:disabled)', ''))) out.push(c); walk(c) }); walk(this); return out }
+    querySelector (s) { return this.querySelectorAll(s)[0] || null }
+    closest () { return null }
+    addEventListener (t, f) { (this.on[t] = this.on[t] || []).push(f) }
+    removeEventListener (t, f) { this.on[t] = (this.on[t] || []).filter((x) => x !== f) }
+    click () { (this.on.click || []).slice().forEach((f) => f({})) }
+    focus () { doc.activeElement = this }
+    getBoundingClientRect () { return { left: 0, top: 0, right: 100, bottom: 100, width: 100, height: 100 } }
+    get offsetWidth () { return this.parentNode && this.parentNode.classList.contains('fold-probe') ? 80 : 100 }
+    get clientWidth () { return this.classList.contains('fold') ? this.w : 100 }
+  }
+  const doc = new El('document')
+  doc.body = new El('body')
+  doc.activeElement = doc.body
+  doc.documentElement = { clientWidth: 800 }
+  doc.createElement = (t) => new El(t)
+  doc.createElementNS = (ns, t) => new El(t)
+  doc.createTextNode = (t) => ({ textContent: t, parentNode: null })
+  doc.contains = (n) => doc.body.contains(n)
+  global.document = doc
+  global.window = { innerHeight: 600, setTimeout: (f) => f(), BOSCore: core }
+  require(path.join(SITE, 'demo-ui.js'))
+  return doc
 }
-console.log('demo fold checks passed')
+
+const runRows = () => {
+  const doc = fakeDom()
+  const { foldRow } = window.BOSUI
+  const press = (key) => (doc.on.keydown || []).slice().forEach((f) => f({ key, preventDefault () {}, stopPropagation () {}, stopImmediatePropagation () {} }))
+  let cur = 'a'
+  let mine = false
+  const row = foldRow({ label: 'Status', more: 'More', onText: '{n} on', act: 't', current: cur, fill: true,
+    onPick: (v) => { cur = v; row.paint(cur) },
+    items: ['a', 'b', 'c', 'd'].map((v) => ({ v, text: v.toUpperCase(), act: 't-' + v })).concat({ v: 'mine', text: 'Mine', act: 't-mine', on: () => mine, run: () => { mine = !mine; row.paint(cur) } }) })
+  doc.body.append(row)
+  const shown = () => row.querySelector('.fold-row').children.map((b) => b.dataset.act)
+  const more = row.querySelector('.fold-more')
+  const item = (act) => row.querySelector('.fold-menu').querySelector('[data-act="' + act + '"]')
+
+  row.w = 210
+  row.paint(cur)
+  assert.deepStrictEqual(shown(), ['t-a', 't-b'])
+  assert.strictEqual(row.getAttribute('data-fold'), 't-c t-d t-mine')
+  assert.strictEqual(more.getAttribute('aria-label'), 'More: Status')
+  more.click()
+  assert.strictEqual(item('t-c').getAttribute('role'), 'menuitemradio')
+  assert.strictEqual(item('t-mine').getAttribute('role'), 'menuitemcheckbox')
+  item('t-d').click()
+  assert.deepStrictEqual(shown(), ['t-a', 't-d'])
+  assert.strictEqual(doc.activeElement, row.button('d'))
+  assert.strictEqual(row.querySelector('.fold-menu'), null)
+  more.click()
+  item('t-mine').click()
+  assert.strictEqual(more.getAttribute('aria-label'), 'More: Status, 1 on')
+
+  more.click()
+  press('Escape')
+  assert.strictEqual(row.querySelector('.fold-menu'), null, 'Escape closes')
+  assert.strictEqual(doc.activeElement, more, 'Escape gives focus back')
+
+  // A row button pressed without a pointer closes the open menu.
+  more.click()
+  row.button('d').click()
+  assert.strictEqual(row.querySelector('.fold-menu'), null, 'a row press closes the menu')
+
+  // Two menus opened by script: only the last one stays.
+  const other = foldRow({ label: 'Play', more: 'More', onText: '{n} on', act: 'p', current: null, fill: true, items: ['x', 'y', 'z'].map((v) => ({ v, text: v, short: v + '.', act: 'p-' + v, run: () => {} })) })
+  doc.body.append(other)
+  other.w = 120
+  other.paint()
+  more.click()
+  other.querySelector('.fold-more').click()
+  assert.strictEqual(row.querySelector('.fold-menu'), null, 'one menu at a time')
+
+  // The row grows until everything fits while its menu is open: focus goes to a row button, not the hidden "...".
+  other.w = 600
+  other.fit()
+  assert.strictEqual(other.querySelector('.fold-more').parentNode.hidden, true)
+  assert.strictEqual(doc.activeElement, other.button('x'), 'focus is not left on a hidden button')
+
+  // Too narrow for one full label: the short text shows, the full one stays the name.
+  other.w = 100
+  other.fit()
+  assert.strictEqual(other.button('x').textContent, 'x.')
+  assert.strictEqual(other.button('x').getAttribute('aria-label'), 'x')
+  other.w = 600
+  other.fit()
+  assert.strictEqual(other.button('x').getAttribute('aria-label'), null)
+}
+check('foldRow: fold, open, choose, Escape, focus, data-fold, one menu', runRows)
+
+check('a guided play opens "..." before it presses a folded item', () => {
+  const src = read('demo.js')
+  const tap = 'async (sel) => {' + src.split('    tap: async (sel) => {')[1].split(/\r?\n {4}type: async/)[0].replace(/\}\s*,\s*$/, '}')
+  const pressed = []
+  const node = (name) => ({ click: () => pressed.push(name), contains: () => false, dataset: { act: name } })
+  const more = node('range-more')
+  const fold = { querySelector: () => more }
+  let open = false
+  const el = { screen: { querySelector: (s) => (s === '.fold[data-fold~="range-week"]' ? fold : s === '[data-act=range-more]' ? more : s === '[data-act=range-week]' && open ? node('range-week') : null) } }
+  more.click = () => { open = true; pressed.push('range-more') }
+  const ops = { find: async (s) => el.screen.querySelector(s) }
+  const run = new Function('el', 'ops', 'reveal', 'sleep', 'ringTo', 'ringOff', 'return ' + tap)(el, ops, () => {}, () => Promise.resolve(), () => {}, () => {})
+  ops.tap = run
+  return run('[data-act=range-week]').then(() => assert.deepStrictEqual(pressed, ['range-more', 'range-week']))
+})
+
+Promise.all(pending).then(() => {
+  if (failed) {
+    console.log(failed + ' fold check(s) failed')
+    process.exit(1)
+  }
+  console.log('demo fold checks passed')
+})
