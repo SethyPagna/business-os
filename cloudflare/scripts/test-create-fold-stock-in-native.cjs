@@ -631,12 +631,13 @@ async function mainBody() {
         (await H.q1('SELECT COUNT(*) n FROM inventory_movements WHERE product_id=?', made.id)).n, (await H.q1("SELECT COUNT(*) n FROM audit_logs WHERE action='fold' AND CAST(entity_id AS INTEGER)=?", made.id)).n], [1, 4, 1, 0])
     })
 
-    await check('F13', 'the same request id with a DIFFERENT product (changed intent) is a new create, not a replay', 'medium', async (t) => {
+    await check('F13', 'the same request id with a DIFFERENT product (changed intent) is refused: neither a replay nor a second stock-in', 'medium', async (t) => {
       const n = ++seq
       const id = requestId()
       const a = await H.api('POST', '/api/products', { name: 'CF Intent A ' + n, barcode: '88970' + String(n).padStart(8, '0'), stock_quantity: 2, branch_id: LC, client_request_id: id }, { as: 'manager' })
       const b = await H.api('POST', '/api/products', { name: 'CF Intent B ' + n, barcode: '88980' + String(n).padStart(8, '0'), stock_quantity: 2, branch_id: LC, client_request_id: id }, { as: 'manager' })
-      t.eq('both answered 200 and are different products', [a.status, b.status, a.body.id !== b.body.id, b.body.replayed], [200, 200, true, undefined])
+      t.eq('the first is created, the second is refused', [a.status, b.status, b.body.code], [200, 409, 'idempotency_conflict'])
+      t.eq('the second product does not exist', (await H.q1('SELECT COUNT(*) AS n FROM products WHERE name=?', 'CF Intent B ' + n)).n, 0)
     })
 
     await check('F9', 'control: a fold with NO starting quantity behaves as before (200, barcode cleaned, no lot, no movement, no request id needed)', 'control', async (t) => {
@@ -754,7 +755,7 @@ async function mainBody() {
 
     await check('R7', 'control: approving a queued create of a NEW product still creates it whole (the fold is only for a create that matches)', 'control', async (t) => {
       const n = ++seq
-      const fresh = { name: 'CF Approved New ' + n, barcode: '88800' + String(n).padStart(8, '0'), stock_quantity: 4, branch_id: LC }
+      const fresh = { name: 'CF Approved New ' + n, barcode: '88800' + String(n).padStart(8, '0'), stock_quantity: 4, branch_id: LC, client_request_id: requestId() }
       const queued = await H.api('POST', '/api/products', fresh, { as: 'reviewtier' })
       t.eq('queued', queued.status, 202)
       const r = await approve(queued.body.pendingActionId)

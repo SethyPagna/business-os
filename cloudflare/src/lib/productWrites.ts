@@ -27,7 +27,7 @@ import {
 } from './branchRedirectWrite'
 import { pendingActionApprovalStatements, type PendingActionRow, type ReviewPendingActionInput } from './pendingActions'
 import { buildAuditStatement } from './audit'
-import { completedStockMutationReceiptStatement } from './stockMutationReceipt'
+import { completedStockMutationReceiptStatement, normalizeStockMutationRequestId } from './stockMutationReceipt'
 import { canonicalProductDiscountColumns } from './productDiscountGate'
 import { explicitCostReviewConfirmationStatements } from './productCostReview'
 
@@ -406,6 +406,30 @@ export async function productCreateDestination(env: Env, body: Record<string, un
   return { branchId: landing.effectBranchId, quantity, landing }
 }
 
+/**
+ * The product an earlier attempt of this request created, or 409 when that attempt asked for another name, branch or
+ * opening quantity. Branch and quantity come from the create's own audit row, which later stock actions do not change.
+ */
+async function firstCreateOfRequest(
+  db: ReturnType<typeof getDb>, key: string, asked: { name: string; branchId: number | null; quantity: number },
+): Promise<Record<string, unknown> | null> {
+  const row = await db.prepare(`SELECT p.*,
+      (SELECT a.details FROM audit_logs a WHERE a.entity='product_batch' AND a.entity_id=(SELECT CAST(b.id AS TEXT) FROM product_batches b
+          WHERE b.variant_product_id=p.id AND b.batch_key='initial:'||p.id)
+        AND a.action='batch_receive' AND instr(a.details,'"product_create":true')>0 ORDER BY a.id LIMIT 1) AS first_receive,
+      (SELECT s.branch_id FROM branch_batch_stock s JOIN product_batches b ON b.id=s.batch_id
+        WHERE b.variant_product_id=p.id AND b.batch_key='initial:'||p.id ORDER BY s.rowid LIMIT 1) AS first_branch
+    FROM products p WHERE p.client_request_id=@key AND p.client_request_id<>''`).get<Record<string, unknown>>({ key })
+  if (!row) return null
+  const { first_receive: receive, first_branch: firstBranch, ...product } = row
+  const received = receive ? JSON.parse(String(receive)) as { branch_id: number; quantity: number } : null
+  if (String(product.name ?? '') !== asked.name || Number(received?.quantity ?? 0) !== asked.quantity
+    || Number(received?.branch_id ?? firstBranch ?? 0) !== Number(asked.branchId ?? 0)) {
+    throw new ProductCreateError('idempotency_conflict', 'This request was already used for different details, so nothing was changed. Check the record before trying again.', 409)
+  }
+  return product
+}
+
 export async function createProductWithInitialStock(
   env: Env, body: Record<string, unknown>, required: Record<string, unknown>, maxImages = MAX_IMAGES_PER_PRODUCT,
   approval?: { row: PendingActionRow; reviewer: ReviewPendingActionInput },
@@ -420,7 +444,10 @@ export async function createProductWithInitialStock(
   const db = getDb(env)
   const { branchId, quantity, landing } = await productCreateDestination(env, body, redirectTarget)
   const gallery = 'image_gallery' in body ? validateProductImageGallery(body.image_gallery, maxImages) : null
-  const key = `product-create:${crypto.randomUUID()}`
+  // With the caller's request id the key repeats, and products.client_request_id is unique: a second attempt of the same
+  // request fails as a whole batch, before it can add the stock again. An approval has its own once-only guard.
+  const requestId = !approval && actor?.id != null ? normalizeStockMutationRequestId(body.client_request_id) : null
+  const key = `product-create:${requestId ? `${actor!.id}:${requestId}` : crypto.randomUUID()}`
   const params = { key, branchId, quantity, lotCode: dateToBatchCode(businessToday()) }
   const statements: Array<{ sql: string; params?: import('./db').BindParams }> = [
     planInsertRow('products', body, await tableColumns(env, 'products'), { ...required, is_active: 1, stock_quantity: quantity, client_request_id: key }),
@@ -474,6 +501,13 @@ export async function createProductWithInitialStock(
   let results
   try { results = await executeStockTransaction(db, addressedStatements(landing, statements), 'once') } catch (error) {
     if (error instanceof StockTransactionUnavailableError || error instanceof StockTransactionOutcomeUnknownError) throw error
+    if (requestId && /UNIQUE constraint failed: products\.client_request_id/i.test(error instanceof Error ? error.message : String(error))) {
+      const first = await firstCreateOfRequest(db, key, { name: String(required.name ?? body.name ?? '').trim(), branchId, quantity })
+      if (first) {
+        if (gallery) first.image_gallery = gallery
+        return { item: first, id: Number(first.id) }
+      }
+    }
     const stockError = productStockGuardError(error)
     if (stockError) throw stockError
     if (isReceivingBranchError(error)) throw new ReceivingBranchError()

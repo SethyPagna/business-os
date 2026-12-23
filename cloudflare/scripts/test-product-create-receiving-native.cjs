@@ -120,7 +120,7 @@ async function run(){
  const started=new Date().toISOString().slice(0,10)
  let res=await request(products,'POST','/',{name:'Atomic direct',branch_id:2,stock_quantity:5,cost_price_usd:1.2345,client_request_id:'untrusted',id:9000,image_gallery:['https://example.invalid/a','https://example.invalid/b']})
  assert.equal(res.status,200,JSON.stringify(res));const id=res.body.id
- assert.notEqual(id,9000);assert.match(res.body.item.client_request_id,/^product-create:/);assert.notEqual(res.body.item.client_request_id,'untrusted')
+ assert.notEqual(id,9000);assert.equal(res.body.item.client_request_id,'product-create:1:untrusted')
  assert.deepEqual(raw.prepare('SELECT branch_id,quantity FROM branch_stock WHERE product_id=? ORDER BY branch_id').all(id).map(r=>({...r})),[{branch_id:2,quantity:5},{branch_id:3,quantity:0}])
  const lot=raw.prepare('SELECT * FROM product_batches WHERE variant_product_id=?').get(id)
  assert.equal(lot.batch_key,`initial:${id}`);assert.equal(lot.batch_number,1);assert.equal(lot.received_at.slice(0,10),started)
@@ -138,7 +138,7 @@ async function run(){
  for(const url of ['/','/variant']) {
   let expected
   beforeBatch=()=>{raw.exec('UPDATE branches SET is_active=0 WHERE id=2');expected=snapshot()}
-  res=await request(products,'POST',url,{name:`Raced ${url}`,branch_id:2,stock_quantity:8,image_gallery:['https://example.invalid/race']})
+  res=await request(products,'POST',url,{name:`Raced ${url}`,branch_id:2,stock_quantity:8,image_gallery:['https://example.invalid/race'],client_request_id:`raced-create-${url.length}`})
   assert.equal(res.status,409,JSON.stringify(res));assert.equal(snapshot(),expected);raw.exec('UPDATE branches SET is_active=1 WHERE id=2')
  }
  pass('batch-time retirement rolls back complete native tables for direct and variant')
@@ -148,11 +148,11 @@ async function run(){
   assert.equal(raw.prepare('SELECT COUNT(*) n FROM branch_stock WHERE product_id=?').get(res.body.id).n,0)
   assert.equal(raw.prepare('SELECT COUNT(*) n FROM product_batches WHERE variant_product_id=?').get(res.body.id).n,1)
  }
- const zeroBefore=snapshot();res=await request(products,'POST','/',{name:'Positive no active',stock_quantity:1});assert.equal(res.status,409);assert.equal(snapshot(),zeroBefore)
+ const zeroBefore=snapshot();res=await request(products,'POST','/',{name:'Positive no active',stock_quantity:1,client_request_id:'positive-no-active'});assert.equal(res.status,409);assert.equal(snapshot(),zeroBefore)
  raw.exec('UPDATE branches SET is_active=1 WHERE id IN(2,3)')
  pass('zero-stock no-active catalog remains supported; positive fallback fails closed')
  const reviewUser={id:2,username:'requester',name:'Requester',permissions:JSON.stringify({products:'review'})}
- async function queue(name){const result=await request(products,'POST','/',{name,branch_id:2,stock_quantity:4},reviewUser);assert.equal(result.status,202,JSON.stringify(result));return result.body.pendingActionId}
+ async function queue(name){const result=await request(products,'POST','/',{name,branch_id:2,stock_quantity:4,client_request_id:`queued-${name.replaceAll(' ','-')}`},reviewUser);assert.equal(result.status,202,JSON.stringify(result));return result.body.pendingActionId}
  let pending=await queue('Queued successful');const beforeCount=count('products')
  res=await request(reviews,'POST',`/${pending}/approve`,{});assert.equal(res.status,200,JSON.stringify(res));assert.equal(count('products'),beforeCount+1)
  assert.equal(raw.prepare('SELECT status FROM pending_actions WHERE id=?').get(pending).status,'approved')
@@ -173,12 +173,12 @@ async function run(){
  res=await request(reviews,'POST',`/${pending}/approve`,{});assert.equal(res.status,409,JSON.stringify(res));assert.equal(snapshot(),expected);raw.exec('UPDATE branches SET is_active=1 WHERE id=2')
  pass('approval retirement race rolls back pending approved mark too')
  beforeBatch=()=>{seedStockFixture(raw, () => raw.exec("INSERT INTO system_flags(key,value) VALUES('maintenance','{}')"));expected=snapshot()}
- res=await request(products,'POST','/',{name:'Maintenance race',branch_id:2,stock_quantity:1});assert.equal(res.status,503);assert.equal(res.body.code,'stock_schema_unavailable');assert.equal(res.body.action,'reload_required');assert.equal(snapshot(),expected);assert.equal(raw.prepare("SELECT value FROM system_flags WHERE key='maintenance'").get().value,'{}');assert.equal(raw.prepare("SELECT COUNT(*) n FROM system_flags WHERE key='stock_transaction_permit'").get().n,0);assert.notEqual(res.body.code,'product_create_outcome_unknown');raw.exec("DELETE FROM system_flags WHERE key='maintenance'")
+ res=await request(products,'POST','/',{name:'Maintenance race',branch_id:2,stock_quantity:1,client_request_id:'maintenance-race'});assert.equal(res.status,503);assert.equal(res.body.code,'stock_schema_unavailable');assert.equal(res.body.action,'reload_required');assert.equal(snapshot(),expected);assert.equal(raw.prepare("SELECT value FROM system_flags WHERE key='maintenance'").get().value,'{}');assert.equal(raw.prepare("SELECT COUNT(*) n FROM system_flags WHERE key='stock_transaction_permit'").get().n,0);assert.notEqual(res.body.code,'product_create_outcome_unknown');raw.exec("DELETE FROM system_flags WHERE key='maintenance'")
  pass('maintenance assertion rolls back whole batch and is not mislabeled uncertain')
  raw.exec("CREATE TRIGGER fixture_gallery_refusal BEFORE INSERT ON product_images BEGIN SELECT RAISE(ABORT,'CHECK constraint failed: fixture_gallery'); END")
- expected=snapshot();res=await request(products,'POST','/',{name:'Gallery refusal',branch_id:2,stock_quantity:2,image_gallery:['https://example.invalid/refuse']});assert.equal(res.status,500);assert.equal(snapshot(),expected);assert.notEqual(res.body.code,'product_create_outcome_unknown');raw.exec('DROP TRIGGER fixture_gallery_refusal')
+ expected=snapshot();res=await request(products,'POST','/',{name:'Gallery refusal',branch_id:2,stock_quantity:2,image_gallery:['https://example.invalid/refuse'],client_request_id:'gallery-refusal'});assert.equal(res.status,500);assert.equal(snapshot(),expected);assert.notEqual(res.body.code,'product_create_outcome_unknown');raw.exec('DROP TRIGGER fixture_gallery_refusal')
  pass('deterministic gallery constraint leaves no partial product and no unknown-outcome misclassification')
- let attempts=batchCount;loseAck=true;res=await request(products,'POST','/',{name:'Lost direct ack',branch_id:2,stock_quantity:2})
+ let attempts=batchCount;loseAck=true;res=await request(products,'POST','/',{name:'Lost direct ack',branch_id:2,stock_quantity:2,client_request_id:'lost-direct-ack'})
  assert.equal(res.status,503,JSON.stringify(res));assert.equal(res.body.code,'product_create_outcome_unknown');assert.equal(res.body.outcome,'unknown');assert.equal(res.body.action,'refresh_before_create');assert.equal(batchCount,attempts+1);assert.equal(raw.prepare("SELECT COUNT(*) n FROM products WHERE name='Lost direct ack'").get().n,1)
  pass('actual direct postcommit lost acknowledgement is single-attempt503 with durable product, not false rollback')
  pending=await queue('Lost approval ack');attempts=batchCount;loseAck=true;res=await request(reviews,'POST',`/${pending}/approve`,{})
@@ -190,9 +190,9 @@ async function run(){
  loseAck=true;res=await request(products,'POST','/variant',replayBody);assert.equal(res.status,503)
  res=await request(products,'POST','/variant',replayBody);assert.equal(res.status,200,JSON.stringify(res))
  const variantDuplicates=raw.prepare("SELECT id,client_request_id FROM products WHERE name='Same key variant' ORDER BY id").all()
- assert.equal(variantDuplicates.length,2);assert.notEqual(variantDuplicates[0].client_request_id,variantDuplicates[1].client_request_id)
- assert.equal(raw.prepare("SELECT SUM(bs.quantity) AS n FROM branch_stock bs JOIN products p ON p.id=bs.product_id WHERE p.name='Same key variant'").get().n,6)
- pass('negative replay contract: identical variant client key after lost acknowledgement creates TWO products')
+ assert.equal(variantDuplicates.length,1);assert.equal(res.body.id,variantDuplicates[0].id);assert.equal(variantDuplicates[0].client_request_id,'product-create:1:same-client-create-key')
+ assert.equal(raw.prepare("SELECT SUM(bs.quantity) AS n FROM branch_stock bs JOIN products p ON p.id=bs.product_id WHERE p.name='Same key variant'").get().n,3)
+ pass('identical variant client key after lost acknowledgement answers the first product; stock added once')
  const directReplay={name:'Same key direct',branch_id:2,stock_quantity:3,client_request_id:'same-direct-create-key'}
  loseAck=true;res=await request(products,'POST','/',directReplay);assert.equal(res.status,503)
  const directOriginal=raw.prepare("SELECT id FROM products WHERE name='Same key direct'").get().id
@@ -205,8 +205,9 @@ async function run(){
  // CUTOVER-LR: disabled destination with another active branch -> redirect required, not a flat inactive refusal.
  res=await request(products,'POST','/',directReplay);assert.equal(res.status,409);assert.equal(res.body.code,'branch_redirect_required')
  raw.exec('UPDATE branches SET is_active=1 WHERE id=2')
- res=await request(products,'POST','/',{...directReplay,name:'Changed intent same direct key'});assert.equal(res.status,200,JSON.stringify(res));assert.notEqual(res.body.id,directOriginal)
- pass('direct repeated key replays the create (no second stock-in), refuses retired destination, and accepts changed intent')
+ res=await request(products,'POST','/',{...directReplay,name:'Changed intent same direct key'});assert.equal(res.status,409,JSON.stringify(res));assert.equal(res.body.code,'idempotency_conflict')
+ assert.equal(raw.prepare("SELECT COUNT(*) n FROM products WHERE name='Changed intent same direct key'").get().n,0)
+ pass('direct repeated key replays the create (no second stock-in), refuses retired destination, and refuses changed intent')
  console.log('COMPLETE 15 native groups at SQLite expression depth100; no runtime service')
  database.close?.()
 }

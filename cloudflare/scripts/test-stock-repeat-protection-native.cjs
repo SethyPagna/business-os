@@ -1,0 +1,226 @@
+'use strict'
+// Three stock writers must add stock once when the same request arrives twice: POST /api/products/variant, POST /api/products
+// with starting stock, and POST /api/inventory/move-row. The real Worker runs under Miniflare (harness/real_worker_world.cjs).
+// Only the in-memory bundle gets two test switches in front of the write batch: test_delay_ms holds every request, test_stall
+// holds the first request that names it, so a repeat overtakes it and it lands late.
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const ts = require('typescript')
+const { bootWorld, createReporter } = require('./harness/real_worker_world.cjs')
+
+const HOLD = `{ const b = body as any, g = globalThis as any
+    if (b.test_delay_ms) await new Promise((r) => setTimeout(r, Number(b.test_delay_ms)))
+    if (b.test_stall && !g['stall:' + b.test_stall]) { g['stall:' + b.test_stall] = 1; await new Promise((r) => setTimeout(r, 2500)) } }
+  `
+// move-row also gets test_stall_read, ahead of its stock reads: that late attempt then reads the stock after the repeat moved it.
+const HOLD_READ = `{ const b = body as any, g = globalThis as any
+    if (b.test_stall_read && !g['read:' + b.test_stall_read]) { g['read:' + b.test_stall_read] = 1; await new Promise((r) => setTimeout(r, 2500)) } }
+  `
+const ANCHORS = {
+  'lib/productWrites.ts': [[/\n  let results\n  try \{ results = await executeStockTransaction/, HOLD]],
+  'routes/inventory.ts': [
+    [/\n[ \t]*const sourceLots = await listBatchesForProduct\(db, sourceProductId, branchId/, HOLD_READ],
+    [/\n[ \t]*(\/\/ The receipt completes[^\n]*\n[^\n]*\n[^\n]*\n[^\n]*\n)?[ \t]*try \{\n([ \t]*atomicMark[^\n]*\n)?[ \t]*await executeStockTransaction\(db, addressedStatements\(landing, \[\n[ \t]*receivingBranchAssertion\(branchId\),\n[ \t]*\.\.\.removal\.statements/, HOLD],
+  ],
+}
+function holdBeforeBatch(file, source) {
+  if (!ANCHORS[file]) return source
+  let text = source.replace(/\r\n/g, '\n')
+  // Negative control: without the receipt mark in the move's batch, the late attempt must be seen moving again.
+  if (process.env.REPEAT_MUTANT === 'no-move-mark' && file === 'routes/inventory.ts') {
+    assert.equal(text.split('\n      mark,\n').length, 2, 'mutant anchor')
+    text = text.replace('\n      mark,\n', '\n')
+  }
+  for (const [anchor, hold] of ANCHORS[file]) {
+    const found = text.match(new RegExp(anchor, 'g'))
+    assert.equal(found && found.length, 1, `hold anchor in ${file}`)
+    text = text.replace(anchor, (match) => `\n  ${hold}${match}`)
+  }
+  return text
+}
+
+// The body the Add variant form really posts: its own handleSave, run with the network call captured.
+async function variantPageBody(fields) {
+  const file = path.resolve(__dirname, '../../frontend/src/components/products/forms/VariantFormModal.tsx')
+  const tree = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+  let handler = null
+  const visit = (node) => {
+    if (ts.isVariableDeclaration(node) && node.name.getText(tree) === 'handleSave') handler = node.initializer.getText(tree)
+    ts.forEachChild(node, visit)
+  }
+  visit(tree)
+  assert.ok(handler, 'VariantFormModal handleSave')
+  const js = ts.transpileModule(`const save = ${handler}; return save;`, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText
+  let sent = null
+  const scope = {
+    saving: false, saveInFlightRef: { current: false }, requestIdRef: { current: '' },
+    beginSingleAction: () => true, finishSingleAction: () => {}, setErr: () => {}, setSaving: () => {}, tr: (_k, text) => text,
+    canEditCosts: false, isValidCostInput: () => true, user: { id: 1, name: 'admin' }, parent: { name: fields.name },
+    form: { sku: '', barcode: '', description: '', supplier: '', cost_price_usd: '', cost_price_khr: '', selling_price_usd: '4', selling_price_khr: '0', wholesale_price_usd: '0', wholesale_price_khr: '0', unit: 'pcs', category: '', ...fields },
+    createClientRequestId: (prefix) => `${prefix}_${require('node:crypto').randomUUID()}`,
+    runVariantMutation: (loader) => loader(), getProductVariantApi: () => ({ createProductVariant: async (body) => { sent = body; return { success: true, id: 1 } } }),
+    omitUnauthorizedCatalogCosts: (value) => value, normalizePriceValue: (value) => value, parseNumericInput: Number,
+    costInputToPayload: (value) => (value === '' ? null : Number(value)), notify: () => {}, onDone: () => {}, extractHistoryResultId: () => 1,
+    getErrorMessage: (error) => String(error),
+  }
+  await new Function(...Object.keys(scope), js)(...Object.values(scope))()
+  assert.ok(sent, 'the form sent a request')
+  return JSON.parse(JSON.stringify(sent))
+}
+
+const d1 = (response) => {
+  const header = response.headers.get('server-timing') || ''
+  return { calls: Number((header.match(/d1n;desc="(\d+)"/) || [])[1]), statements: Number((header.match(/ q=(\d+)"/) || [])[1]) }
+}
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+async function main() {
+  const world = await bootWorld({ adminPassword: 'Repeat-Test-Pass-1', transformSources: holdBeforeBatch })
+  const { check, finish } = createReporter()
+  try {
+    await world.run("INSERT INTO branches (name, is_active, is_default) VALUES ('Second Branch', 1, 0)")
+    const branches = await world.query('SELECT id FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id')
+    const [main_, other] = [branches[0].id, branches[1].id]
+    const variant = (body) => world.api('POST', '/api/products/variant', body)
+    const create = (body) => world.api('POST', '/api/products', body)
+    const move = (body) => world.api('POST', '/api/inventory/move-row', body)
+    const named = async (name) => (await world.first('SELECT COUNT(*) AS n FROM products WHERE name = ?', name)).n
+    const stockOf = async (name) => (await world.first('SELECT COALESCE(SUM(s.quantity), 0) AS n FROM branch_stock s JOIN products p ON p.id = s.product_id WHERE p.name = ?', name)).n
+    const lotsOf = async (name) => (await world.first('SELECT COALESCE(SUM(s.quantity), 0) AS n FROM branch_batch_stock s JOIN product_batches b ON b.id = s.batch_id JOIN products p ON p.id = b.variant_product_id WHERE p.name = ?', name)).n
+    const receivedOf = async (name) => (await world.first("SELECT COALESCE(SUM(m.quantity), 0) AS n FROM inventory_movements m JOIN products p ON p.id = m.product_id WHERE p.name = ? AND m.movement_type = 'add'", name)).n
+    const once = async (t, name, quantity) => {
+      t.eq(`${name}: products`, await named(name), 1)
+      t.eq(`${name}: branch stock`, await stockOf(name), quantity)
+      t.eq(`${name}: lot stock`, await lotsOf(name), quantity)
+      t.eq(`${name}: received`, await receivedOf(name), quantity)
+    }
+    const sameAnswer = (t, answers) => {
+      for (const [index, answer] of answers.entries()) t.ok(`answer ${index + 1} is the first product`, answer.status === 200 && answer.json?.success === true && answer.json?.id === answers[0].json?.id && answer.json?.item?.id === answers[0].json?.id, { status: answer.status, body: answer.text.slice(0, 200) })
+    }
+
+    await create({ name: 'Warm Up', stock_quantity: 1, branch_id: main_, client_request_id: 'warm_up_request' })
+    const plain = await create({ name: 'Count Direct', stock_quantity: 3, branch_id: main_, client_request_id: 'count_direct_request' })
+    const plainVariant = await variant({ name: 'Count Variant', stock_quantity: 3, branch_id: main_, client_request_id: 'count_variant_request' })
+    console.log(`D1 per normal create: POST / calls=${d1(plain).calls} statements=${d1(plain).statements}; POST /variant calls=${d1(plainVariant).calls} statements=${d1(plainVariant).statements}`)
+
+    for (const [label, send] of [['POST /variant', variant], ['POST /products', create]]) {
+      const tag = label === 'POST /variant' ? 'v' : 'd'
+      await check(`${label}: the same request twice adds stock once`, async (t) => {
+        const body = { name: `Twice ${tag}`, stock_quantity: 5, branch_id: main_, client_request_id: `twice_${tag}_request`, image_gallery: [] }
+        const first = await send(body)
+        sameAnswer(t, [first, await send(body)])
+        await once(t, body.name, 5)
+      })
+      await check(`${label}: five at once add stock once`, async (t) => {
+        const body = { name: `Five ${tag}`, stock_quantity: 4, branch_id: main_, client_request_id: `five_${tag}_request`, test_delay_ms: 400 }
+        sameAnswer(t, await Promise.all(Array.from({ length: 5 }, () => send(body))))
+        await once(t, body.name, 4)
+      })
+      await check(`${label}: a first attempt that lands late adds nothing`, async (t) => {
+        const body = { name: `Late ${tag}`, stock_quantity: 6, branch_id: main_, client_request_id: `late_${tag}_request`, test_stall: `late_${tag}` }
+        const first = send(body)
+        await pause(700)
+        const second = await send(body)
+        sameAnswer(t, [second, await first])
+        await once(t, body.name, 6)
+      })
+      await check(`${label}: the same id with another name, branch or quantity answers 409`, async (t) => {
+        const body = { name: `Other ${tag}`, stock_quantity: 2, branch_id: main_, client_request_id: `other_${tag}_request` }
+        t.eq('first', (await send(body)).status, 200)
+        for (const [what, change] of [['name', { name: `Other ${tag} renamed` }], ['branch', { branch_id: other }], ['quantity', { stock_quantity: 9 }], ['quantity 0', { stock_quantity: 0, name: `Other ${tag} zero` }]]) {
+          const answer = await send({ ...body, ...change })
+          t.eq(`${what}: status`, answer.status, 409)
+          t.eq(`${what}: code`, answer.json?.code, 'idempotency_conflict')
+        }
+        await once(t, body.name, 2)
+        t.eq('no other product', await named(`Other ${tag} renamed`) + await named(`Other ${tag} zero`), 0)
+      })
+    }
+
+    await check('POST /variant without starting stock: a repeat makes one product', async (t) => {
+      const body = { name: 'Empty v', stock_quantity: 0, branch_id: main_, client_request_id: 'empty_v_request' }
+      const first = await variant(body)
+      sameAnswer(t, [first, await variant(body)])
+      t.eq('products', await named(body.name), 1)
+    })
+    await check('POST /variant: the body the Add variant form posts, sent twice, adds stock once', async (t) => {
+      const body = await variantPageBody({ name: 'Page Variant', stock_quantity: '7', branch_id: main_ })
+      const first = await variant(body)
+      sameAnswer(t, [first, await variant(body)])
+      await once(t, 'Page Variant', 7)
+    })
+    await check('POST /products: starting stock without a usable request id is refused and writes nothing', async (t) => {
+      for (const [extra, code] of [[{}, 'client_request_id_required'], [{ client_request_id: '' }, 'client_request_id_required'], [{ client_request_id: 'no' }, 'invalid_client_request_id']]) {
+        const answer = await create({ name: 'No Id', stock_quantity: 3, branch_id: main_, ...extra })
+        t.eq('status', answer.status, 400)
+        t.eq('code', answer.json?.code, code)
+      }
+      t.eq('products', await named('No Id'), 0)
+      t.eq('no stock, no id', (await create({ name: 'No Id No Stock', stock_quantity: 0, branch_id: main_ })).status, 200)
+    })
+
+    const pair = async (tag) => {
+      const source = await variant({ name: `Move From ${tag}`, stock_quantity: 10, branch_id: main_, client_request_id: `move_from_${tag}` })
+      const target = await variant({ name: `Move To ${tag}`, stock_quantity: 0, branch_id: main_, client_request_id: `move_to_${tag}` })
+      return { sourceProductId: source.json.id, destinationProductId: target.json.id, quantity: 2, branchId: main_, reason: 'repeat test' }
+    }
+    const moved = async (t, tag, quantity) => {
+      t.eq(`${tag}: source`, await stockOf(`Move From ${tag}`), 10 - quantity)
+      t.eq(`${tag}: destination`, await stockOf(`Move To ${tag}`), quantity)
+      t.eq(`${tag}: destination lots`, await lotsOf(`Move To ${tag}`), quantity)
+      t.eq(`${tag}: move movements`, (await world.first("SELECT COUNT(*) AS n FROM inventory_movements m JOIN products p ON p.id = m.product_id WHERE p.name IN (?, ?) AND m.movement_type IN ('move_out', 'move_in')", `Move From ${tag}`, `Move To ${tag}`)).n, quantity ? 2 : 0)
+    }
+    await check('move-row: a request id is required', async (t) => {
+      const body = await pair('noid')
+      const answer = await move(body)
+      t.eq('status', answer.status, 400)
+      t.eq('code', answer.json?.code, 'client_request_id_required')
+      await moved(t, 'noid', 0)
+    })
+    await check('move-row: the same request twice moves once', async (t) => {
+      const body = { ...(await pair('twice')), client_request_id: 'move_twice_request' }
+      const first = await move(body)
+      const second = await move(body)
+      t.eq('statuses', [first.status, second.status], [200, 200])
+      t.eq('second is the stored answer', second.json, { ...first.json, replayed: true })
+      await moved(t, 'twice', 2)
+    })
+    await check('move-row: five at once move once', async (t) => {
+      const body = { ...(await pair('five')), client_request_id: 'move_five_request', test_delay_ms: 400 }
+      const answers = await Promise.all(Array.from({ length: 5 }, () => move(body)))
+      t.ok('one or more succeeded', answers.some((a) => a.status === 200))
+      for (const answer of answers) t.ok('200 or still running', answer.status === 200 || answer.json?.code === 'stock_request_in_flight', answer.text.slice(0, 200))
+      await moved(t, 'five', 2)
+    })
+    for (const [tag, field] of [['late', 'test_stall'], ['slow', 'test_stall_read']]) {
+      await check(`move-row: a first attempt that lands late moves nothing more (${field})`, async (t) => {
+        const body = { ...(await pair(tag)), client_request_id: `move_${tag}_request`, [field]: `move_${tag}` }
+        const first = move(body)
+        await pause(700)
+        await world.run("UPDATE stock_mutation_receipts SET created_at = datetime('now', '-10 minutes') WHERE request_id = ?", body.client_request_id)
+        t.eq('repeat takes the stale claim over', (await move(body)).status, 200)
+        const late = await first
+        t.ok('late attempt is not a second success', late.status !== 200, { status: late.status, body: late.text.slice(0, 200) })
+        await moved(t, tag, 2)
+      })
+    }
+    await check('move-row: the same id for other details or another action is refused', async (t) => {
+      const body = { ...(await pair('other')), client_request_id: 'move_other_request' }
+      t.eq('first', (await move(body)).status, 200)
+      const changed = await move({ ...body, quantity: 3 })
+      t.eq('other quantity', [changed.status, changed.json?.code], [409, 'idempotency_conflict'])
+      const adjust = { productId: body.sourceProductId, type: 'remove', quantity: 1, branchId: main_, reason: 'repeat test', client_request_id: 'move_other_request' }
+      const asAdjust = await world.api('POST', '/api/inventory/adjust', adjust)
+      t.eq('a move id used for an adjustment', [asAdjust.status, asAdjust.json?.code], [409, 'idempotency_conflict'])
+      t.eq('adjust', (await world.api('POST', '/api/inventory/adjust', { ...adjust, client_request_id: 'adjust_first_request' })).status, 200)
+      const asMove = await move({ ...body, client_request_id: 'adjust_first_request' })
+      t.eq('an adjustment id used for a move', [asMove.status, asMove.json?.code], [409, 'idempotency_conflict'])
+      t.eq('source', await stockOf('Move From other'), 10 - 2 - 1)
+      t.eq('destination', await stockOf('Move To other'), 2)
+    })
+  } finally { await world.dispose() }
+  finish('stock repeat protection')
+}
+
+main().catch((error) => { console.error(error); process.exitCode = 1 })

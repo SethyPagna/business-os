@@ -207,7 +207,7 @@ export function completedStockMutationReceiptStatement(
 }
 
 /** Accept only a stable, bounded id. */
-function normalizeStockMutationRequestId(value: unknown): string | null {
+export function normalizeStockMutationRequestId(value: unknown): string | null {
   if (typeof value !== 'string') return null
   const trimmed = value.trim()
   return STOCK_MUTATION_REQUEST_ID.test(trimmed) ? trimmed : null
@@ -445,7 +445,7 @@ async function releaseStockMutation(db: D1Compat, actorId: number, requestId: st
 // Machine-readable codes. The frontend maps all four to a translated sentence
 // (utils/stockAdjustOutcome.ts's stockRequestFailureEntry + the en/km packs);
 // the English text here is the fallback for a direct API caller.
-const STOCK_MUTATION_INVALID_ID = {
+export const STOCK_MUTATION_INVALID_ID = {
   error: 'client_request_id must be 8-120 characters of letters, digits, "-" or "_".',
   code: 'invalid_client_request_id',
 }
