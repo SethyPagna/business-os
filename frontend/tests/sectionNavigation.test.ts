@@ -16,10 +16,11 @@ assert.match(sectionSwitcher, /value = 'all'/)
 assert.match(sectionSwitcher, /localStorage/)
 assert.match(sectionSwitcher, /All/)
 assert.match(sectionSwitcher, /section-switcher max-w-full min-w-0/, 'the switcher should stay viewport bounded')
-assert.match(sectionSwitcher, /flex min-w-0 flex-wrap/, 'section buttons should wrap instead of scrolling sideways')
-assert.doesNotMatch(sectionSwitcher, /overflow-x-auto|whitespace-nowrap rounded-lg|min-w-max/, 'compact section navigation should not require horizontal scrolling')
+// Owner, 23 Dec 2026: one row on a narrow screen with the rest in "..."; a desktop still wraps.
+assert.match(sectionSwitcher, /flex min-w-0 flex-nowrap [^"]*lg:flex-wrap/, 'section buttons should fold instead of scrolling sideways')
+assert.match(sectionSwitcher, /useRailFold\(''\)/, 'what does not fit folds into "..."')
+assert.doesNotMatch(sectionSwitcher, /overflow-x-auto|min-w-max/, 'compact section navigation should not require horizontal scrolling')
 assert.match(sectionSwitcher, /min-h-11/, 'section buttons should meet the 44px compact touch-target minimum')
-assert.match(sectionSwitcher, /break-words/, 'long and Khmer labels should wrap')
 
 for (const [name, source] of [
   ['Inventory', inventory],

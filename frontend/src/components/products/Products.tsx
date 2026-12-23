@@ -5198,7 +5198,7 @@ function ProductsFullEditor() {
             getHubDestinations('products'), so this row and that sheet can
             never offer different sections. */}
         {layeredSectionNav || productSectionTabs.length <= 1 ? null : (
-          <div className="w-full min-w-0 max-w-full sm:w-auto sm:flex-1">
+          <div className="w-full min-w-0 max-w-full sm:w-auto sm:min-w-[20rem] sm:flex-1 lg:min-w-0">
             <ChipRail label={tr('product_sections', 'Product sections')} className="hub-section-pills chip-rail-tall">
               {productSectionTabs.map((section) => {
                 const isActive = activeProductSection === section.id

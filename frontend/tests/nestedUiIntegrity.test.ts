@@ -72,7 +72,9 @@ assert.match(pageHeader, /max-w-full/, 'shared page actions must be bounded by t
 
 const sectionSwitcher = read('components/shared/SectionSwitcher.tsx')
 assert.match(sectionSwitcher, /section-switcher max-w-full min-w-0/, 'shared section switcher must be viewport bounded')
-assert.match(sectionSwitcher, /flex min-w-0 flex-wrap/, 'shared section switcher must wrap without horizontal scrolling')
+// Owner, 23 Dec 2026: one row on a narrow screen with the rest in "..."; a desktop still wraps.
+assert.match(sectionSwitcher, /flex min-w-0 flex-nowrap [^"]*lg:flex-wrap/, 'shared section switcher must not scroll sideways')
+assert.match(sectionSwitcher, /useRailFold\(''\)/, 'what does not fit folds into "..."')
 
 const pagination = read('components/shared/PaginationControls.tsx')
 // Owner 14 Nov: one dense pager row on a phone. Back/Next keep their word from 400px up; below

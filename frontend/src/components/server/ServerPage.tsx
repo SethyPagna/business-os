@@ -10,6 +10,8 @@ import Wifi from 'lucide-react/dist/esm/icons/wifi.js'
 import WifiOff from 'lucide-react/dist/esm/icons/wifi-off.js'
 import { isBrokenLocalizedString as isBrokenLocalizedStringHook, useApp as useAppHook, useSync as useSyncHook } from '../../AppContext.tsx'
 import PageHeader from '../shared/PageHeader'
+import RailMore from '../shared/kit/RailMore.tsx'
+import { useRailFold } from '../shared/kit/railFold.ts'
 import ReadSwitchesPanel from './ReadSwitchesPanel'
 import { isAdminControlUser, type PermissionUser } from '../../utils/permissions.ts'
 import { useIsPageActive } from '../shared/pageActivity'
@@ -340,6 +342,7 @@ function DiagnosticsPanel({ syncUrl, syncConnected, active = true, initialDebugL
   const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null)
   const [writeErrors, setWriteErrors] = useState<WriteErrorEntry[]>([])
   const [tab, setTab] = useState<DiagnosticsTab>('client')
+  const tabRow = useRailFold('')
   const [autoRefresh, setAutoRefresh] = useState(true)
   const mounted = useRef(true)
   const serverLogRequestRef = useRef(0)
@@ -431,7 +434,7 @@ function DiagnosticsPanel({ syncUrl, syncConnected, active = true, initialDebugL
             />
             {copy('auto', 'Auto', 'ស្វ័យប្រវត្តិ')}
           </label>
-          <button onClick={fetchServerLog} className="text-xs text-blue-600 hover:underline">{copy('refresh', 'Refresh', 'ស្រស់ថ្មី')}</button>
+          <button onClick={fetchServerLog} className="min-h-10 shrink-0 whitespace-nowrap text-xs text-blue-600 hover:underline sm:min-h-0">{copy('refresh', 'Refresh', 'ស្រស់ថ្មី')}</button>
           <button onClick={() => { getServerApi().clearCallLog?.(); setClientLog([]) }} className="text-xs text-gray-400 hover:text-red-500">{copy('clear', 'Clear', 'សម្អាត')}</button>
         </div>
       </div>
@@ -448,7 +451,7 @@ function DiagnosticsPanel({ syncUrl, syncConnected, active = true, initialDebugL
         </div>
       ) : null}
 
-      <div className="flex border-b border-gray-200 dark:border-gray-700">
+      <div ref={tabRow.rowRef} className="flex min-w-0 border-b border-gray-200 dark:border-gray-700">
         {[
           { id: 'client', label: `${copy('client', 'Client', 'ឧបករណ៍')} (${clientLog.length})` },
           { id: 'server', label: `${copy('server', 'Server', 'ម៉ាស៊ីនមេ')} (${serverLog.length})`, disabled: !syncUrl },
@@ -459,11 +462,13 @@ function DiagnosticsPanel({ syncUrl, syncConnected, active = true, initialDebugL
             key={id}
             disabled={!!disabled}
             onClick={() => setTab(id as DiagnosticsTab)}
-            className={`border-b-2 px-4 py-2 text-xs font-medium ${tab === id ? 'border-blue-500 text-blue-600' : 'border-transparent text-gray-500'} ${disabled ? 'cursor-not-allowed opacity-40' : ''}`}
+            aria-pressed={tab === id}
+            className={`min-h-10 shrink-0 whitespace-nowrap border-b-2 px-4 py-2 text-xs font-medium sm:min-h-0 ${tab === id ? 'border-blue-500 text-blue-600' : 'border-transparent text-gray-500'} ${disabled ? 'cursor-not-allowed opacity-40' : ''}`}
           >
             {label}
           </button>
         ))}
+        {tabRow.folds ? <RailMore moreRef={tabRow.moreRef} hidden={tabRow.hidden} className="inline-flex h-10 min-w-10 items-center justify-center text-gray-500" /> : null}
       </div>
 
       <div className="overflow-y-auto bg-white dark:bg-gray-900" style={{ maxHeight: 280 }}>

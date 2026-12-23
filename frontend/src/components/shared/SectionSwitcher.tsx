@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
+import RailMore from './kit/RailMore.tsx'
+import { useRailFold } from './kit/railFold.ts'
 
 type SectionOption = {
   value: string
@@ -42,6 +44,7 @@ export default function SectionSwitcher({
   }, [options])
   const [internalValue, setInternalValue] = useState(() => readStoredSection(storageKey, value || 'all'))
   const activeValue = onChange ? value : internalValue
+  const { rowRef, moreRef, hidden, folds } = useRailFold('')
 
   useEffect(() => {
     if (!storageKey || typeof window === 'undefined') return
@@ -70,13 +73,13 @@ export default function SectionSwitcher({
 
   return (
     <div className={`section-switcher max-w-full min-w-0 pb-1 ${className}`}>
-      <div className="flex min-w-0 flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 text-xs shadow-sm dark:border-slate-700 dark:bg-slate-900">
-        {label ? <span className="w-full px-2 py-1 font-semibold text-slate-400 dark:text-slate-500 sm:w-auto">{label}</span> : null}
+      <div ref={rowRef} className="flex min-w-0 flex-nowrap items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 text-xs shadow-sm dark:border-slate-700 dark:bg-slate-900 lg:flex-wrap">
+        {label ? <span data-rail-label="" className="sr-only font-semibold text-slate-400 dark:text-slate-500 lg:not-sr-only lg:w-auto lg:px-2 lg:py-1">{label}</span> : null}
         {safeOptions.map((option) => (
           <button
             key={option.value}
             type="button"
-            className={`min-h-11 min-w-0 flex-1 basis-[calc(50%_-_0.25rem)] break-words rounded-lg px-3 py-2 text-center font-semibold leading-snug transition sm:min-h-8 sm:flex-none sm:basis-auto sm:whitespace-nowrap sm:py-0 ${activeValue === option.value ? 'bg-slate-950 text-white dark:bg-white dark:text-slate-950' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'}`}
+            className={`min-h-11 flex-auto whitespace-nowrap lg:flex-none rounded-lg px-3 py-2 text-center font-semibold leading-snug transition sm:min-h-10 sm:py-0 lg:min-h-8 ${activeValue === option.value ? 'bg-slate-950 text-white dark:bg-white dark:text-slate-950' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'}`}
             title={option.hint || (typeof option.label === 'string' ? option.label : undefined)}
             aria-pressed={activeValue === option.value}
             onClick={() => selectValue(option.value)}
@@ -84,6 +87,7 @@ export default function SectionSwitcher({
             {option.label}
           </button>
         ))}
+        {folds ? <RailMore moreRef={moreRef} hidden={hidden} className="inline-flex h-11 min-w-11 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 sm:h-10" /> : null}
       </div>
     </div>
   )
