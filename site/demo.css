@@ -157,6 +157,7 @@ html[lang="km"] .app { line-height: 1.7; }
 .side-top { display: flex; align-items: center; gap: 2px; padding-bottom: var(--s-8); border-bottom: 1px solid var(--app-line); }
 .avatar { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: var(--app-r-pill); background: var(--app-blue); color: var(--app-card); font-weight: 700; font-size: 12px; flex: none; }
 .avatar.sm { width: 26px; height: 26px; font-size: 12px; }
+.avatar.avatar-btn { color: var(--app-card); }
 .ibtn { display: inline-grid; place-items: center; min-width: var(--app-field); height: var(--app-field); padding: 0 var(--s-8); border: 1px solid var(--app-line); border-radius: var(--app-r); background: var(--app-card); color: var(--app-ink-2); cursor: pointer; transition: background-color 0.15s, transform 0.1s; }
 .ibtn:hover { background: var(--app-fill); }
 .ibtn:active { transform: scale(0.94); }
@@ -403,7 +404,8 @@ html[lang="km"] .rp-paper { font-family: var(--font); line-height: 1.7; }
 .chip.warn { background: var(--app-amber-soft); color: var(--app-amber-text); }
 .rlist { display: grid; gap: var(--s-8); grid-template-columns: minmax(0, 1fr); }
 .rlist li { display: flex; justify-content: space-between; gap: var(--s-8); padding: var(--s-8); border: 1px solid var(--app-line); border-radius: var(--app-r-card); }
-.rlist li > .rowbtn > div:first-child { display: flex; flex-direction: column; min-width: 0; text-align: start; }
+.rlist li > .rowbtn { flex: 1; flex-wrap: wrap; min-width: 0; }
+.rlist li > .rowbtn > div:first-child { display: flex; flex-direction: column; text-align: start; }
 .rlist .own { background: var(--app-blue-tint); border-color: var(--app-blue-line); }
 .r-end { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: none; }
 .r-phone .rrange { padding: var(--s-8) var(--s-12) 2px; }
@@ -699,6 +701,7 @@ html[lang="km"] .modal-back { line-height: 1.7; }
 .rec-list { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--s-8); }
 .rec-list li { padding: var(--s-8) var(--s-12); border: 1px solid var(--app-line); border-radius: var(--app-r); }
 .rec-chg { margin-top: 2px; overflow-wrap: anywhere; }
+.rec-chg > b { display: block; }
 .ex-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--s-8); }
 .rc-both { display: grid; justify-items: center; gap: var(--s-8); width: 100%; }
 .rc-size { margin: var(--s-8) 0 0; color: var(--app-muted); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
@@ -858,7 +861,7 @@ button.rinfo { display: inline-flex; align-items: center; margin-inline-start: v
 .rp-l { color: var(--app-paper-muted); }
 .rp-item { font-weight: 600; }
 .app-phone ~ .modal-back .rp-paper, .rc-ph .rp-paper { padding: var(--s-12) var(--s-8); }
-.rc-ph .rp-head, .rc-ph .rp-item { grid-template-columns: minmax(0, 1fr) 28px 48px 52px; }
+.rc-ph .rp-head, .rc-ph .rp-item { grid-template-columns: minmax(0, 1fr) 24px 48px 52px; }
 
 .rs-desk { flex-direction: row; padding: 0; gap: 0; }
 .rs-main { flex: 1; min-width: 0; min-height: 0; overflow: auto; padding: var(--s-12); display: flex; flex-direction: column; gap: var(--s-12); }
@@ -993,7 +996,8 @@ button.rinfo { display: inline-flex; align-items: center; margin-inline-start: v
 .c-phone .ctools { flex-wrap: wrap; }
 .c-phone .ctools .inp-wrap { max-width: none; flex: 1 1 100%; }
 .c-phone .cgroup { margin: 0 var(--s-12); }
-.c-phone .ctools2 { flex-wrap: wrap; }
+.c-phone .ctools2 { gap: var(--s-4); }
+.c-phone .ctools2 .btn-line.sm, .c-phone .ctools2 .btn-send { padding: 0 var(--s-8); }
 
 .rrange { align-items: stretch; flex-direction: column; flex-wrap: nowrap; padding: var(--s-12) var(--s-12) var(--s-4); gap: var(--s-8); }
 .daterange { display: inline-block; align-self: flex-start; padding: var(--s-8) var(--s-12); border: 1px solid var(--app-blue-line); border-radius: var(--app-r); background: var(--app-blue-tint); color: var(--app-blue); font-size: 13px; }
@@ -1110,8 +1114,29 @@ button.rinfo { display: inline-flex; align-items: center; margin-inline-start: v
 .tl-phone .tl-search { gap: var(--s-4); }
 .rc-ph .rc-langs { order: 1; flex: 1 0 100%; }
 .rc-ph .rc-langs button { flex: 1; }
-.rc-ph .rp-l { flex: 0 0 auto; max-width: 60%; }
-.rc-ph .rp-row > .rp-v { flex: 1 1 auto; white-space: normal; }
+.rp-row.rp-wrap .rp-l { flex: none; }
+.rp-row.rp-wrap .rp-v { flex: 0 1 auto; white-space: normal; }
+.app-phone .ph-top .ibtn.flat { min-width: 28px; padding: 0 2px; }
+.app-phone .ph-top .ibtn.globe { flex: none; }
+.app-phone .ph-top .avatar.sm { width: 30px; height: 30px; }
+.c-phone .ctools2 .btn-line.sm { white-space: nowrap; }
+.c-phone .ctools2 .btn-send { font-size: 12px; }
+.app-phone .pr-table { font-size: 12px; }
+.app-phone .dash .rchips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); font-size: 12px; }
+.app-phone .dash .rchips button { padding: 0 var(--s-4); }
+.app-phone .rchips, .r-phone .rchips { display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.app-phone .rchips button, .r-phone .rchips button { flex: 1 0 auto; }
+.app-phone .cs-chips { display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.app-phone .cs-chips > * { flex: none; }
+.app-phone .ph-title { font-size: 13px; white-space: nowrap; }
+.app-phone .ph-top { padding-inline: var(--s-4); }
+.app-phone .pr-table th, .app-phone .pr-table td { padding: var(--s-8) var(--s-4); }
+.app-phone .pr-name { gap: var(--s-8); }
+.app-phone .pr-art { width: 32px; height: 32px; }
+.sh-body .sd-row { grid-template-columns: 88px minmax(0, 1fr); }
+.sh-body .sd-sub { padding-inline-start: 96px; }
+.rlist .rowbtn strong, .rt-scroll .linkbtn, .rt-scroll td.mono, .rt-scroll td:nth-child(-n+2):not(:has(.pr-name)), .review .rv b { white-space: nowrap; }
+@container (max-width: 370px) { .stage-head, .stage-tools { gap: var(--s-4); } .stage-head .stage-name { font-size: 15px; } }
 .screen:has(.app-phone) .cdet .sd-row { grid-template-columns: minmax(0, 88px) minmax(0, 1fr); padding-inline: var(--s-8); }
 .app-phone .pm-in { width: auto; flex: 1 0 100%; }
 .app-phone .pay-row { flex-wrap: wrap; }

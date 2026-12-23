@@ -772,7 +772,7 @@
       if (show.date) out.push(row(L('rc_date') + ':', date))
       if (show.cashier || show.rate) {
         const rate = show.rate ? h('small', null, '1 USD = ' + c.group(c.RATE) + '\u17DB') : null
-        out.push(row(show.cashier ? L('rc_cashier') + ':' : '', show.cashier ? h('span', null, data.cashier, rate ? ' \u00B7 ' : '', rate) : rate))
+        out.push(row(show.cashier ? L('rc_cashier') + ':' : '', show.cashier ? h('span', null, data.cashier, rate ? ' \u00B7 ' : '', rate) : rate, 'rp-wrap'))
       }
       return out
     }
