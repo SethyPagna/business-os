@@ -45,4 +45,41 @@ function libsqlBackend({ server: serverOptions = {}, wrapFetch = (fetch) => fetc
   }
 }
 
-module.exports = { libsqlBackend, LIBSQL_FACTS, TOKEN, DB_URL }
+// A real server (or anything that answers like one) as a contract backend. `target` is openTarget() of sql_parity_run.cjs.
+// The suite names its tables c_...; here each gets the run's prefix on the way out and loses it on the way back, so the run
+// touches only its own tables and the suite stays as it is. Foreign keys are on per batch, as the driver sets them.
+const CONTRACT_NAMES = /\bc_(?=(?:items|log|plain|values|guarded|items_ai|guard_bi|parent|child|norowid|dup_a|dup_b|no_such_table|missing)\b)/g
+
+function libsqlRealBackend({ target, prefix, protocol = 'v3' }) {
+  let dropAfter = false
+  const prefixed = (sql) => sql.replace(CONTRACT_NAMES, `${prefix}c_`)
+  const renaming = async (input, init) => {
+    const body = JSON.parse(init.body)
+    for (const request of body.requests) {
+      for (const one of request.batch ? request.batch.steps : [request]) {
+        if (one.stmt) one.stmt.sql = prefixed(one.stmt.sql)
+      }
+    }
+    const response = await target.fetch(input, { ...init, body: JSON.stringify(body) })
+    const text = (await response.text()).split(prefix).join('')
+    if (dropAfter) {
+      dropAfter = false
+      throw new TypeError('fetch failed')
+    }
+    return new Response(text, { status: response.status, headers: { 'content-type': 'application/json' } })
+  }
+  return {
+    name: `libSQL driver over ${protocol}`,
+    kind: 'libsql-server',
+    foreignKeys: true,
+    driver: target.driver({ protocol, fetch: renaming }),
+    /** The server gets the next request and answers it; the driver never sees the answer. */
+    dropNext() { dropAfter = true },
+    async setup(sqls) { for (const sql of sqls) await target.raw(prefixed(sql)) },
+    async raw(sql, args = []) { return target.raw(prefixed(sql), args) },
+    facts: { ...LIBSQL_FACTS },
+    async close() {},
+  }
+}
+
+module.exports = { libsqlBackend, libsqlRealBackend, LIBSQL_FACTS, TOKEN, DB_URL }
