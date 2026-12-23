@@ -73,10 +73,7 @@ export function emitToast(request: ToastRequest): void {
   // An empty message would draw a blank pop-up: ignore it, add nothing and start no clock.
   if (typeof request.message !== 'string' || !request.message.trim()) return
   const ms = lifetime(request.type, request.duration)
-  if (request.group) {
-    for (const toast of stack.filter((item) => item.group === request.group)) stopClock(toast.key)
-    stack = stack.filter((item) => item.group !== request.group)
-  }
+  if (request.group) for (const old of stack) if (old.group === request.group) dismissToast(old.key)
   const same = stack.find((toast) => toast.message === request.message && toast.type === request.type)
   if (same) {
     const clock = clocks.get(same.key)

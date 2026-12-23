@@ -57,6 +57,11 @@ export function readBudgetSentence(template: string, timeText: string): string {
   return template.split('{time}').join(timeText)
 }
 
+/** A failure line that is only the pause sentence reads as a warning, not an error: it ends by itself. */
+export function loadErrorClass(message: unknown): 'ui-error' | 'ui-notice is-warn' {
+  return pause && String(message ?? '').includes(pause.timeText) ? 'ui-notice is-warn' : 'ui-error'
+}
+
 const requestKey = (method: string, path: string) => `${method.toUpperCase()} ${path}`
 
 function announce(): void {

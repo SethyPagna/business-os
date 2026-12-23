@@ -11,6 +11,7 @@ import Unlock from 'lucide-react/dist/esm/icons/unlock.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import { useApp, type AppContextCoreValue } from '../../app/AppContextCore.tsx'
 import { claimSyncProblemPresentation } from '../../utils/syncProblemLifecycle.ts'
+import { loadErrorClass } from '../../api/readBudgetShed.ts'
 import { captureActorReadScope, captureActorWriteIdentity, isActorReadScopeCurrent, isActorWriteIdentityCurrent } from '../../api/actorReadScope.ts'
 import { captureInventoryCheckWriteScope, changeInventoryCheckSession, createInventoryCheckSession, readInventoryCheckHistory, readInventoryCheckList, readInventoryCheckLots, readInventoryCheckOverlay, readInventoryCheckProducts, readInventoryCheckSession, readInventoryCheckSessions, saveInventoryCheckObservation, submitInventoryCheckCounts, type InventoryCheckApproval, type InventoryCheckSession, type InventoryCheckSessionItem, type InventoryCheckTask } from '../../api/inventoryChecksTransport.ts'
 import type { QueryParams } from '../../api/query.ts'
@@ -1543,7 +1544,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
           <span className="min-w-0 break-words">{tr('inventory_check_changed_elsewhere', 'Changed on another device. Tap to refresh.')} ({changedIds.length})</span>
           <button type="button" className="btn-secondary inline-flex min-h-8 shrink-0 items-center gap-1 px-2 text-xs" disabled={controlsLocked} onClick={() => { void refreshChanged(changedIds) }}><RotateCcw className="h-4 w-4" aria-hidden="true" />{t('refresh')}</button>
         </div> : null}
-        {error || sessionError ? <div role="alert" className="ui-error flex items-center justify-between gap-2">
+        {error || sessionError ? <div role="alert" className={`${loadErrorClass(error || sessionError)} flex items-center justify-between gap-2`}>
           <span className="min-w-0 break-words">{error || sessionError}</span>
           <IconAction label={t('retry')} onClick={reloadAll}><RotateCcw className="h-4 w-4" aria-hidden="true" /></IconAction>
         </div> : null}

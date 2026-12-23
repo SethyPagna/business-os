@@ -1,4 +1,5 @@
 import type { MergeCostReview } from '../../api/productWriteTransport.ts'
+import { loadErrorClass } from '../../api/readBudgetShed.ts'
 import { priceText } from '../../utils/pricing.ts'
 import ProductNameRail from '../shared/ProductNameRail'
 import { localizeBranchRuleError } from '../../api/branchRuleErrors.ts'
@@ -5145,7 +5146,7 @@ function ProductsFullEditor() {
   if (loadError && !loading && !products.length && !categories.length && !units.length && !branches.length) return (
     <div className="flex-1 flex flex-col items-center justify-center gap-4 p-8">
       <div className="text-4xl">!</div>
-      <p role="alert" className="ui-error">{loadError}</p>
+      <p role="alert" className={loadErrorClass(loadError)}>{loadError}</p>
       <button type="button" onClick={() => load(false)} className="btn-primary">Retry</button>
     </div>
   )

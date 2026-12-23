@@ -1,6 +1,7 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
 import { lazyRetry } from '../../utils/lazyImport.ts'
+import { loadErrorClass } from '../../api/readBudgetShed.ts'
 import { canViewAcquisitionCosts, canEditAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
 import { formatSupplierCostTotal } from '../../utils/costDisplay.ts'
 import { customerDisplayName } from '../../utils/customerIdentity.ts'
@@ -1647,7 +1648,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center gap-4 p-8">
         <div className="text-4xl">!</div>
-        <p role="alert" className="ui-error text-center">{loadError}</p>
+        <p role="alert" className={`${loadErrorClass(loadError)} text-center`}>{loadError}</p>
         <button type="button" onClick={() => loadReturns(false)} className="btn-primary">
           {t('retry') || 'Retry'}
         </button>

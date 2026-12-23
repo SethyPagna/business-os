@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import { Button, SectionHeader } from '../../shared/kit'
 import ChipRail from '../../shared/kit/ChipRail.tsx'
+import { loadErrorClass } from '../../../api/readBudgetShed.ts'
 
 export interface ReportFrameProps {
   title: ReactNode
@@ -58,7 +59,7 @@ export default function ReportFrame({ title, titleControl, menuAction, secondary
         </p>
       ) : null}
       {error ? (
-        <div className="flex items-center gap-2 rounded-[var(--ui-radius)] border border-[var(--ui-line)] bg-[var(--ui-surface-2)] px-3 py-2 text-[length:var(--ui-size-meta)] text-[var(--ui-danger)]">
+        <div className={`${loadErrorClass(error)} flex items-center gap-2`}>
           {/* An error message is prose, not a name: it WRAPS (grow down, the
               app's rule for space) instead of losing its tail to an ellipsis.
               A truncated failure reason is the one string a user has to read

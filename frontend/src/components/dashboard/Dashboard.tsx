@@ -2,6 +2,7 @@ import { Suspense, useState, useEffect, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import type { ReactNode } from 'react'
 import { lazyRetry } from '../../utils/lazyImport.ts'
+import { loadErrorClass } from '../../api/readBudgetShed.ts'
 import { isBrokenLocalizedString as isBrokenLocalizedStringHook, useApp as useAppHook, useLowStockConfig, useSync as useSyncHook } from '../../AppContext.tsx'
 import { effectiveLowStockThreshold } from '../../utils/lowStockSettings.ts'
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
@@ -398,7 +399,7 @@ function DashboardInsightListBody<T>({ state, translateOr, renderRow, emptyLabel
   emptyLabel: string
 }) {
   if (state?.error) {
-    return <div role="alert" className="ui-error mx-4 my-4 text-center">{state.error}</div>
+    return <div role="alert" className={`${loadErrorClass(state.error)} mx-4 my-4 text-center`}>{state.error}</div>
   }
   if (!state || (state.loading && state.items.length === 0)) {
     return <div className="px-4 py-6 text-center text-sm text-gray-400">{translateOr('loading', 'Loading...')}</div>

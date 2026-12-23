@@ -1,6 +1,7 @@
 import { Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import type { ComponentProps } from 'react'
 import { toggleMultiValue, isMultiActive } from '../../utils/multiSelect'
+import { loadErrorClass } from '../../api/readBudgetShed.ts'
 import { useDebouncedValue } from '../../utils/useDebouncedValue.ts'
 import Download from 'lucide-react/dist/esm/icons/download.js'
 import Settings2 from 'lucide-react/dist/esm/icons/settings-2.js'
@@ -2809,7 +2810,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
     return (
       <div className="flex-1 flex flex-col items-center justify-center gap-4 p-8">
         <div className="text-4xl">!</div>
-        <p role="alert" className="ui-error text-center">{loadError}</p>
+        <p role="alert" className={`${loadErrorClass(loadError)} text-center`}>{loadError}</p>
         <button type="button" onClick={retrySalesReads} className="btn-primary">
           {t('retry') || 'Retry'}
         </button>

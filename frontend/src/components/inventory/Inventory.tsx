@@ -1,4 +1,5 @@
 import { todayStr } from '../../utils/dateHelpers.ts'
+import { loadErrorClass } from '../../api/readBudgetShed.ts'
 // Main Inventory page sub-components imported from sibling files.
 
 import { Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react'
@@ -2247,7 +2248,7 @@ ${inventoryFeesFormulaText}`,
       <div className="flex-1 flex flex-col items-center justify-center gap-4 p-8">
         {transferRetryPanel}
         <div className="text-4xl">!</div>
-        <p role="alert" className="ui-error text-center">{loadError}</p>
+        <p role="alert" className={`${loadErrorClass(loadError)} text-center`}>{loadError}</p>
         <button type="button" onClick={() => load(false)} className="btn-primary">
           {t('retry') || 'Retry'}
         </button>

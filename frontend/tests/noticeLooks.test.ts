@@ -92,5 +92,14 @@ runTest('mutant: a second line in a bar is caught', () => {
   assert.notEqual(secondLine(bar.replace('</span>', '</span><span className="ui-notice-text">more</span>')), null)
 })
 
+runTest('a paused report reads as a warning, not an error', () => {
+  for (const path of ['components/sales/Sales.tsx', 'components/returns/Returns.tsx', 'components/products/Products.tsx', 'components/inventory/Inventory.tsx', 'components/dashboard/Dashboard.tsx', 'components/inventory/InventoryChecksPage.tsx', 'components/sales/reports/ReportFrame.tsx']) {
+    assert.match(read(path), /loadErrorClass\(/, path)
+  }
+  const shed = read('api/readBudgetShed.ts')
+  assert.match(shed, /includes\(pause\.timeText\) \? 'ui-notice is-warn' : 'ui-error'/)
+  assert.doesNotMatch(read('components/sales/reports/ReportFrame.tsx'), /ui-danger/)
+})
+
 if (failed > 0) { console.error(`${failed} failed`); process.exit(1) }
 console.log('noticeLooks: all passed')
