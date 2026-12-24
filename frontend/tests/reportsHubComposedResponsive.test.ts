@@ -153,7 +153,8 @@ try {
     assert.ok(geometry.selectedScroll >= geometry.selectedClient, `${width}px ${lang} selected label remains horizontally reachable without ellipsis clipping`)
 
     const externalPresets = await evaluate<number>(`document.querySelectorAll('[data-reports-hub] [data-reports-presets] .chip-rail-item').length`)
-    assert.equal(externalPresets, STATS_PRESETS.length, `${width}px ${lang} renders exactly one canonical preset rail`)
+    // +1: below 1024 px the row ends in its "..." button, which lists the presets that do not fit.
+    assert.equal(externalPresets, STATS_PRESETS.length + 1, `${width}px ${lang} renders exactly one canonical preset rail`)
     assert.equal(await evaluate<number>(`document.querySelectorAll('[data-reports-hub] [data-reports-presets]').length`), 1, `${width}px ${lang} and only one`)
     await evaluate(`document.querySelector('[data-date-range-trigger-values]').closest('button').click()`)
     const panel = await waitFor(async () => await evaluate<any>(`(() => { const p=document.querySelector('[data-date-time-range-panel]'); if(!p)return null; const r=p.getBoundingClientRect(); return { left:r.left,right:r.right,top:r.top,bottom:r.bottom,client:p.clientHeight,scroll:p.scrollHeight,overflow:getComputedStyle(p).overflowY,innerPresets:p.querySelectorAll('[data-date-time-range-presets] button').length } })()`))
@@ -177,12 +178,14 @@ try {
     assert.equal(trigger.page, trigger.viewport, `${width}px ${lang} page stays within the viewport`)
     assert.equal(trigger.startTop, trigger.endTop, `${width}px ${lang} date endpoints share one row`)
     assert.match(trigger.text, /\d{2}\/\d{2}\/\d{4}/)
-    const rail = await evaluate<any>(`(() => { const rail=document.querySelector('[data-reports-hub] [data-chip-rail]'); rail.scrollLeft=rail.scrollWidth; const right=rail.scrollLeft; rail.scrollLeft=0; return {count:rail.children.length,right,left:rail.scrollLeft,wrap:getComputedStyle(rail).flexWrap,tops:[...rail.children].map(c=>c.getBoundingClientRect().top)} })()`)
+    const rail = await evaluate<any>(`(() => { const rail=document.querySelector('[data-reports-hub] [data-chip-rail]'); rail.scrollLeft=rail.scrollWidth; const right=rail.scrollLeft; rail.scrollLeft=0; const shown=[...rail.children].filter(c=>c.getClientRects().length); return {count:rail.querySelectorAll('.chip-rail-item:not([aria-haspopup])').length,folded:rail.querySelectorAll(':scope > .chip-rail-item[data-folded]').length,more:shown.filter(c=>c.matches('[data-rail-more]')).length,right,left:rail.scrollLeft,wrap:getComputedStyle(rail).flexWrap,tops:shown.map(c=>c.getBoundingClientRect().top)} })()`)
     assert.equal(rail.count, STATS_PRESETS.length)
     assert.equal(rail.wrap, 'nowrap')
     assert.equal(new Set(rail.tops).size, 1)
     assert.equal(rail.left, 0)
-    if (width === 360) assert.ok(rail.right > 0, `${lang} presets scroll both ways`)
+    // On a phone what does not fit is folded into "..." (23 Dec 2026), so there is nothing to scroll to.
+    if (width === 360) assert.ok(rail.right === 0 && rail.folded > 0 && rail.more === 1, `${lang} nothing is off-screen: what does not fit is behind "..."`)
+    else assert.ok(rail.folded === 0 && rail.more === 0, `${lang} a desktop keeps every preset in the row`)
     if (screenshotDirectory) {
       const shot = await send('Page.captureScreenshot', { format: 'png' })
       fs.writeFileSync(path.join(screenshotDirectory, `reports-${lang}-${width}x800-closed.png`), Buffer.from(shot.data, 'base64'))

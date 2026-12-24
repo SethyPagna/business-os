@@ -28,7 +28,7 @@ test('the date presets stay on one line at 360 px and the rest are one tap away'
 
 test('inside a window the "..." list works without closing the date picker or the window', async ({ page, context }) => {
   await openKhmerPhone(page, context, '/sales')
-  await page.locator('button[aria-label]').filter({ has: page.locator('svg.lucide-download') }).first().click()
+  await page.getByRole('button', { name: km.export || 'Export', exact: true }).first().click()
   await page.locator('[data-portal-menu-content]').getByText(km.export_detailed_sales_report || 'Detailed sales report').click()
   const dialog = page.getByRole('dialog').first()
   await dialog.locator('[data-date-range-trigger-values]').click()
