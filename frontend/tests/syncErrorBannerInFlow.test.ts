@@ -35,7 +35,20 @@ runTest('the bar is not positioned over the page: no fixed, no top offset', () =
   assert.equal(cls.some((c) => /^(md:)?top-/.test(c)), false, 'no top offset')
   assert.ok(cls.includes('relative'), 'relative so its z-index still holds')
   assert.ok(cls.includes('shrink-0'), 'a flex child that is never squeezed')
-  assert.ok(cls.includes('z-[200]'))
+  assert.ok(cls.includes('z-[1030]'))
+})
+
+// On a phone the import tracker, the bell panel and the notes float open near the top, right where the bar is.
+runTest('the bar is above the three floating panels and below every window', () => {
+  const layer = Number(/(?:^| )z-\[(\d+)\](?: |$)/.exec(rootClass(bannerFn(app)))?.[1])
+  const read = (file: string) => readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8')
+  for (const file of ['components/shared/BackgroundImportTracker.tsx', 'components/shared/NotificationCenter.tsx', 'components/shared/NotesWidget.tsx']) {
+    const floats = [...read(file).matchAll(/className=[^\n]*?\bfixed\b[^\n]*?\bz-\[(\d+)\]/g)].map((match) => Number(match[1]))
+    assert.ok(floats.length > 0, `${file}: its floating layer is found`)
+    assert.ok(layer > Math.max(...floats), `the bar (${layer}) is above ${file} (${Math.max(...floats)})`)
+  }
+  // The lowest full-screen window layer (the Dashboard's, 1040); over one the bar leaves <main> for the top of the screen anyway.
+  assert.ok(layer < Number(/\bfixed inset-0[^\n]*?\bz-\[(1040)\]/.exec(read('components/dashboard/Dashboard.tsx'))?.[1]), 'still below the windows')
 })
 
 runTest('the bar is rendered inside <main>, right after the two other in-flow banners, and nowhere else', () => {
