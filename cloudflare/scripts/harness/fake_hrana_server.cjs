@@ -173,7 +173,7 @@ function createFakeHranaServer({ token = 'fake-hrana-token', ignoreConditions = 
   return {
     db,
     stats,
-    /** The next request meets this fault once: { drop: 'before' | 'after' } | { status, body } | { malformed: true } | { echo: text } (an error answer whose message is that text). */
+    /** The next request meets this fault once: { hang: true } | { drop: 'before' | 'after' } | { status, body } | { malformed: true } | { echo: text } (an error answer whose message is that text). */
     next(fault) { faults.push(fault) },
     openStreams: () => streams.size,
     /** Holds the write lock as a second connection would; returns the release. */
@@ -192,6 +192,11 @@ function createFakeHranaServer({ token = 'fake-hrana-token', ignoreConditions = 
       if (headers.authorization !== `Bearer ${token}`) return json(401, { error: 'unauthorized' })
       const fault = faults.shift()
       if (fault && fault.drop === 'before') throw new TypeError('fetch failed')
+      // Never answers: the request ends only when its own time limit aborts it.
+      if (fault && fault.hang) {
+        const alive = setInterval(() => {}, 20)
+        await new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason))).finally(() => clearInterval(alive))
+      }
       if (fault && fault.status) return new Response(fault.body ?? '', { status: fault.status })
       let body
       try {

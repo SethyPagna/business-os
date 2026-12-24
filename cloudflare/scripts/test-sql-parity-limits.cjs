@@ -251,7 +251,8 @@ runSuite('sql-parity-limits', async ({ target, report, prefix: p }) => {
     for (const part of [0.5, 0.75, 0.95]) {
       const limit = Math.max(1, Math.round(spread(times).medianMs * part))
       const tag = `cut-${part}`
-      const [out] = await driver.independent([mark(tag)], { timeoutMs: limit })
+      // Cut off on purpose, and known to be one row: not charged as the worst case.
+      const [out] = await target.sized({ read: 10, written: 10 }, () => driver.independent([mark(tag)], { timeoutMs: limit }))
       await sleep(seconds(2))
       outcomes.push({ limitMs: limit, code: isSqlError(out) ? out.code : 'accepted', savedRows: await saved(tag) })
     }

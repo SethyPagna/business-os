@@ -113,7 +113,7 @@ jobs:
           $file = Join-Path $env:RUNNER_TEMP 'parity/run-totals.json'
           if (Test-Path $file) {
             $totals = Get-Content $file -Raw | ConvertFrom-Json
-            $line = "this run: rows read $($totals.rowsRead), rows written $($totals.rowsWritten)"
+            $line = "this run: rows read $($totals.rowsRead), rows written $($totals.rowsWritten); requests without row numbers $($totals.chargedRequests), charged as $($totals.chargedRead) read and $($totals.chargedWritten) written"
             Write-Output $line
             Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $line -Encoding utf8
           }

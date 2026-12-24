@@ -39,6 +39,12 @@ function capsFor(real, env) {
   return { read: cap('PARITY_MAX_ROWS_READ', DEFAULT_CAPS.read), written: cap('PARITY_MAX_ROWS_WRITTEN', DEFAULT_CAPS.written) }
 }
 
+// A request that was cut off, or answered without row numbers, may still have been billed. It counts toward the cap as the
+// largest single request the recorded runs show (23 Dec 2026): 10,001 rows read (the limits file's generated-row probe) and
+// 5,000 rows written (its grow-rows-written ladder). A caller that knows its request is small says so with target.sized().
+const WORST_CASE = { read: 10_000, written: 5_000 }
+const NO_ROWS = { rowsRead: 0, rowsWritten: 0, chargedRequests: 0, chargedRead: 0, chargedWritten: 0 }
+
 const totalsFile = () => (process.env.PARITY_RESULTS_DIR ? path.join(process.env.PARITY_RESULTS_DIR, 'run-totals.json') : null)
 
 const isCount = (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0
@@ -47,14 +53,14 @@ const BAD_TOTALS = 'stopped: run-totals.json does not hold the rows this run use
 /** What the earlier files of this run used. No file means no earlier file; any other bad content stops the run. */
 function usedBefore() {
   const file = totalsFile()
-  if (!file || !fs.existsSync(file)) return { rowsRead: 0, rowsWritten: 0 }
+  if (!file || !fs.existsSync(file)) return { ...NO_ROWS }
   let used = null
   try {
     used = JSON.parse(fs.readFileSync(file, 'utf8'))
   } catch {
     failNow(BAD_TOTALS)
   }
-  if (!isCount(used?.rowsRead) || !isCount(used?.rowsWritten)) failNow(BAD_TOTALS)
+  if (!Object.keys(NO_ROWS).every((key) => isCount(used?.[key]))) failNow(BAD_TOTALS)
   return used
 }
 
@@ -119,6 +125,32 @@ const decodeCell = (cell) => {
   return cell.value
 }
 
+/** False only for a request that carries no statement (closing a stream). */
+function holdsStatement(body) {
+  try {
+    return JSON.parse(body).requests.some((one) => one.type !== 'close')
+  } catch {
+    return true
+  }
+}
+
+/** Adds the rows an answer reports to `meter`. False when the answer does not give numbers for everything that ran. */
+function countRows(meter, body) {
+  let numbered = 0
+  let unnumbered = 0
+  for (const one of Array.isArray(body?.results) ? body.results : []) {
+    const result = one.response?.result
+    for (const step of result?.step_results || [result]) {
+      if (!step) continue
+      if (isCount(step.rows_read) && isCount(step.rows_written)) numbered += 1
+      else unnumbered += 1
+      if (isCount(step.rows_read)) meter.rowsRead += step.rows_read
+      if (isCount(step.rows_written)) meter.rowsWritten += step.rows_written
+    }
+  }
+  return numbered > 0 && unnumbered === 0
+}
+
 class ServerError extends Error {
   constructor(message, code, status) {
     super(safe(message))
@@ -134,30 +166,38 @@ function openTarget() {
   secrets.push(authToken, url, base, base.replace(/^https:\/\//i, ''), base.replace(/^https:\/\//i, '').split('.')[0])
   const server = REAL ? null : createFakeHranaServer({ token: authToken })
   const transport = REAL ? (input, init) => fetch(input, init) : server.fetch
-  const meter = { requests: 0, rowsRead: 0, rowsWritten: 0 }
+  const meter = { requests: 0, ...NO_ROWS }
   const before = usedBefore()
   const caps = capsFor(REAL, process.env)
   const capState = { onCap: null, stopping: false }
+  let size = WORST_CASE
+  const charge = () => {
+    meter.chargedRequests += 1
+    meter.chargedRead += size.read
+    meter.chargedWritten += size.written
+  }
+  const spentRead = () => before.rowsRead + before.chargedRead + meter.rowsRead + meter.chargedRead
+  const spentWritten = () => before.rowsWritten + before.chargedWritten + meter.rowsWritten + meter.chargedWritten
 
   const metered = async (input, init) => {
     // Before the request, not as a thrown error after it: the driver would read an error as a lost answer and go on.
-    if (!capState.stopping && (before.rowsRead + meter.rowsRead >= caps.read || before.rowsWritten + meter.rowsWritten >= caps.written)) {
+    if (!capState.stopping && (spentRead() >= caps.read || spentWritten() >= caps.written)) {
       capState.stopping = true
       if (!capState.onCap) failNow(CAP_LINE)
       await capState.onCap()
     }
     meter.requests += 1
-    const response = await transport(input, init)
-    if (response.ok) {
-      const body = await response.clone().json().catch(() => null)
-      for (const one of body?.results || []) {
-        const result = one.response?.result
-        for (const step of result?.step_results || [result]) {
-          meter.rowsRead += step?.rows_read || 0
-          meter.rowsWritten += step?.rows_written || 0
-        }
-      }
+    const runs = holdsStatement(init?.body)
+    let response
+    try {
+      response = await transport(input, init)
+    } catch (error) {
+      if (runs) charge()
+      throw error
     }
+    const counted = response.ok && countRows(meter, await response.clone().json().catch(() => null))
+    // 401 and 404 turn the request away before any statement.
+    if (!counted && runs && response.status !== 401 && response.status !== 404) charge()
     return response
   }
 
@@ -216,6 +256,15 @@ function openTarget() {
     before,
     capState,
     stream,
+    /** While `fn` runs, an uncounted request is charged this much instead of the worst case. */
+    async sized(rows, fn) {
+      size = rows
+      try {
+        return await fn()
+      } finally {
+        size = WORST_CASE
+      }
+    },
     async raw(sql, args = []) {
       const body = await post(base, 'v2', { baton: null, requests: [execute(sql, args), { type: 'close' }] })
       return answerOf(body.results[0]).rows
@@ -308,21 +357,22 @@ function createReport(suite, target) {
       add(id, 'ERROR', { note })
     },
     finish() {
-      const { requests, rowsRead, rowsWritten } = target.meter
+      const { requests, rowsRead, rowsWritten, chargedRequests, chargedRead, chargedWritten } = target.meter
       say(`${suite}: ${requests} requests, server reported ${rowsRead} rows read and ${rowsWritten} rows written`)
+      if (chargedRequests) say(`${suite}: ${chargedRequests} requests with no row numbers, charged as ${chargedRead} rows read and ${chargedWritten} written (not in the counts above)`)
       if (rowsRead > LIMIT_ROWS_READ || rowsWritten > LIMIT_ROWS_WRITTEN) add('budget', 'ERROR', { note: `over the run budget of ${LIMIT_ROWS_READ} read / ${LIMIT_ROWS_WRITTEN} written` })
       const count = (status) => entries.filter((one) => one.status === status).length
       const failed = count('DIFFERENCE') + count('ERROR')
       say(`${suite} on ${target.real ? 'the REAL test database' : 'the STAND-IN (fake server; says nothing about Turso)'}: ${entries.length} answers, ${count('same')} same, ${count('measured')} measured, ${count('expected-difference')} expected differences, ${count('not-measured')} not measured, ${failed} failing`)
       if (process.env.PARITY_RESULTS_DIR) {
-        const body = safe(asJson({ suite, target: target.real ? 'real' : 'stand-in', node: process.version, totals: { requests, rowsRead, rowsWritten }, entries }))
+        const body = safe(asJson({ suite, target: target.real ? 'real' : 'stand-in', node: process.version, totals: { requests, rowsRead, rowsWritten, chargedRequests, chargedRead, chargedWritten }, entries }))
         fs.mkdirSync(process.env.PARITY_RESULTS_DIR, { recursive: true })
         fs.writeFileSync(path.join(process.env.PARITY_RESULTS_DIR, `${suite}.json`), body)
       }
-      const used = { rowsRead: target.before.rowsRead + rowsRead, rowsWritten: target.before.rowsWritten + rowsWritten }
-      const line = `${suite}: rows read ${rowsRead}, rows written ${rowsWritten}`
+      const used = Object.fromEntries(Object.keys(NO_ROWS).map((key) => [key, target.before[key] + target.meter[key]]))
+      const line = `${suite}: rows read ${rowsRead}, rows written ${rowsWritten}${chargedRequests ? `, ${chargedRequests} requests charged without row numbers` : ''}`
       say(line)
-      say(`this run so far: rows read ${used.rowsRead}, rows written ${used.rowsWritten}`)
+      say(`this run so far: rows read ${used.rowsRead}, rows written ${used.rowsWritten}, requests charged without row numbers ${used.chargedRequests}`)
       if (totalsFile()) {
         fs.writeFileSync(totalsFile(), JSON.stringify(used))
         if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${safe(line)}\n\n`)

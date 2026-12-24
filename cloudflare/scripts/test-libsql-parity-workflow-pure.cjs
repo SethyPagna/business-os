@@ -225,6 +225,57 @@ runSuite('sql-parity-one', async ({ target }) => { console.log('body reached'); 
     }
   })
 
+  /** Runs `body` as a suite on the stand-in and returns what its meter and its results file say at the end. */
+  const meterAfter = (body, extra = {}) => {
+    const at = fs.mkdtempSync(path.join(folder, 'meter-'))
+    const code = `const { runSuite } = require(${JSON.stringify(path.join(SCRIPTS, HARNESS))})
+runSuite('sql-parity-meter', async ({ target, prefix }) => {
+  const q = (sql) => ({ sql, args: [] })
+  await target.raw('CREATE TABLE ' + prefix + 't(a)')
+  const insert = q('INSERT INTO ' + prefix + 't VALUES (1)')
+  const before = { ...target.meter }
+  ${body}
+  const spent = Object.fromEntries(['chargedRequests', 'chargedRead', 'chargedWritten'].map((key) => [key, target.meter[key] - before[key]]))
+  console.log('spent ' + JSON.stringify(spent))
+})`
+    const one = spawnSync(process.execPath, ['-e', code], { env: { ...process.env, PARITY_TARGET: '', PARITY_RESULTS_DIR: at, GITHUB_STEP_SUMMARY: '', ...extra }, encoding: 'utf8' })
+    const results = JSON.parse(fs.readFileSync(path.join(at, 'sql-parity-meter.json'), 'utf8'))
+    const spent = /^spent (.*)$/m.exec(one.stdout)
+    return { status: one.status, out: one.stdout, results, totals: JSON.parse(fs.readFileSync(path.join(at, 'run-totals.json'), 'utf8')), spent: spent ? JSON.parse(spent[1]) : null }
+  }
+  const charged = (requests) => ({ chargedRequests: requests, chargedRead: requests * 10_000, chargedWritten: requests * 5_000 })
+
+  check('a request that timed out, was cut, or answered without row numbers is charged the worst case', () => {
+    const noNumbers = JSON.stringify({ baton: null, base_url: null, results: [{ type: 'ok', response: { type: 'execute', result: { cols: [], rows: [], affected_row_count: 0 } } }] })
+    const faults = {
+      'timed out': '{ hang: true }',
+      'connection lost after it ran': "{ drop: 'after' }",
+      'not JSON': '{ malformed: true }',
+      'server failure': "{ status: 502, body: 'Bad Gateway' }",
+      'an answer with no row numbers': `{ status: 200, body: ${JSON.stringify(noNumbers)} }`,
+    }
+    for (const [name, fault] of Object.entries(faults)) {
+      const one = meterAfter(`target.server.next(${fault})\n  await target.driver({ timeoutMs: 40 }).independent([insert])`)
+      assert.deepEqual(one.spent, charged(1), name)
+      assert.equal(one.results.totals.chargedRequests, 1, name)
+      assert.equal(one.totals.chargedRead, 10_000, `${name}: the next file starts from it`)
+      assert.match(one.out, /1 requests with no row numbers, charged as 10000 rows read and 5000 written/, name)
+    }
+    const clean = meterAfter('await target.driver().independent([insert])')
+    assert.deepEqual(clean.spent, charged(0), 'an answered request is not charged')
+    const unsent = meterAfter("target.server.next({ status: 401 })\n  await target.driver().independent([insert])\n  const one = target.stream()\n  await one.exec('SELECT 1')\n  await one.close()")
+    assert.deepEqual(unsent.spent, charged(0), 'a rejected key ran nothing, and closing a stream holds no statement')
+  })
+
+  check('a charged request counts toward the cap, and a caller that knows its size can say so', () => {
+    const capped = meterAfter("target.server.next({ drop: 'after' })\n  await target.driver().independent([insert])\n  await target.raw('SELECT 1')\n  console.log('went on')", { PARITY_MAX_ROWS_WRITTEN: '5000' })
+    assert.equal(capped.status, 1)
+    assert.match(capped.out, /^stopped: this run reached its row cap$/m)
+    assert.doesNotMatch(capped.out, /went on/)
+    const known = meterAfter("target.server.next({ drop: 'after' })\n  await target.sized({ read: 10, written: 2 }, () => target.driver().independent([insert]))\n  target.server.next({ drop: 'after' })\n  await target.driver().independent([insert])")
+    assert.deepEqual(known.spent, { chargedRequests: 2, chargedRead: 10_010, chargedWritten: 5_002 }, 'the stated size holds only inside its own call')
+  })
+
   check('every answer in the result file says what it cost', () => {
     const roomy = fs.mkdtempSync(path.join(folder, 'roomy-'))
     const whole = standInRun(roomy)
