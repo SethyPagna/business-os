@@ -20,7 +20,7 @@ export type InventoryCheckLotEntriesProps = {
   /** The row carries its stocked dates in full and they are current: drawn at the first paint, nothing is read. Otherwise they are read once (one request, this product) when this mounts. */
   carried: boolean
   loadLots: (product: InventoryCheckProduct, signal: AbortSignal) => Promise<InventoryCheckLotsAnswer>
-  /** The counted dates, whenever they become known or change (a Set): the popover's Matches stock and Total box work from them. */
+  /** The counted dates, whenever they become known or change (a Set): the popover's Total box works from them. */
   onDates: (rows: InventoryCheckLotRow[]) => void
   draftLots: LotDraft | undefined
   canViewCounts: boolean
@@ -74,7 +74,7 @@ export default function InventoryCheckLotEntries({ product, carried, loadLots, o
     return () => abort.abort()
   }, [product.id])
   useEffect(() => { if (lots.state === 'ready') onDates(lots.rows) }, [lots])
-  // A direct Set changed what one date holds. A date that holds stock is a counted date; one Set to 0 holds none, so it leaves the counted dates ("Matches stock" must never write a 0 against 0 line for it)
+  // A direct Set changed what one date holds. A date that holds stock is a counted date; one Set to 0 holds none, so it leaves the counted dates (no 0 against 0 line is ever written for it)
   // and waits behind the empty dates, and a date Set up from empty joins the counted ones.
   function setLotQuantity(row: InventoryCheckLotRow, quantity: number) {
     const moved: InventoryCheckLotRow = { ...row, quantity }

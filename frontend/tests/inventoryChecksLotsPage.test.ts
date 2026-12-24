@@ -124,6 +124,13 @@ const rowCount = (surface: Awaited<ReturnType<typeof mount>>, id: string) => sur
 const rowInput = (surface: Awaited<ReturnType<typeof mount>>, id: string) => surface.find(node => node.getAttribute('data-check-count') !== null && rowOf(surface, id).contains(node), 'row count ' + id)
 const setButton = (surface: Awaited<ReturnType<typeof mount>>) => surface.find(node => node.getAttribute('data-popover-action') === 'set-lot', 'Set button')
 const lotLine = (surface: Awaited<ReturnType<typeof mount>>, batch: number) => surface.find(node => node.getAttribute('data-popover-lot') === String(batch), `lot ${batch}`)
+// The open popover's counting, as a person does it: every stocked entry (never an empty date) takes the stock it shows; "differs" is a typed figure erased again.
+const openEntries = (surface: Awaited<ReturnType<typeof mount>>) => {
+  const empty = surface.findAll(node => node.getAttribute('data-popover-lot-empty') !== null)
+  return surface.findAll(node => node.getAttribute('data-popover-count') !== null && !empty.some(line => line.contains(node)))
+}
+const typeStock = async (surface: Awaited<ReturnType<typeof mount>>) => { for (const entry of openEntries(surface)) await surface.type(entry, entry.getAttribute('placeholder') ?? '') }
+const typeThenErase = async (surface: Awaited<ReturnType<typeof mount>>) => { const [entry] = openEntries(surface); await surface.type(entry, '1'); await surface.type(entry, '') }
 
 try {
   // ---- N2 (review 14 Nov round 2): the per-date entries chunk fails to load. It goes first: the chunk is still unloaded, so the fault is real. The page, its rows and every unsubmitted count survive, the person is
@@ -249,16 +256,16 @@ try {
     assert.deepEqual({ ...(submissions[0].lines as Array<Record<string, unknown>>)[1] }, { productId: 13, countedQuantity: 4, seenQuantity: 4, checked: false })
     await surface.unmount()
   }
-  // ---- "matches stock" on a batched product fills every batch with its own stock; one tick, one dated line per batch ----
+  // ---- the stock typed into every date of a batched product: one dated line per batch ----
   {
     submissions.length = 0
     listAnswer = () => answerOf()
     const surface = await mount()
     await openCount(surface, '12')
-    await surface.click(surface.find(node => node.getAttribute('data-popover-action') === 'matches', 'matches'))
+    await typeStock(surface)
     assert.equal((dateInput(surface, 7) as unknown as { value: string }).value, '5'); assert.equal((dateInput(surface, 9) as unknown as { value: string }).value, '3')
     assert.equal(rowCount(surface, '12').value, '8')
-    assert.equal(statusButton(surface, '12').getAttribute('data-check-status-kind'), 'draft_ok', 'the green check, not submitted yet')
+    assert.equal(statusButton(surface, '12').getAttribute('data-check-status-kind'), 'draft_ok', 'a matching count, not submitted yet')
     await closeCount(surface)
     await surface.click(surface.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit'))
     await surface.click(exact(surface, 'Submit').at(-1)!)
@@ -270,7 +277,7 @@ try {
   {
     const three = () => listBody([withLots(productRow(12, 'Dated one', 8)), withLots(productRow(14, 'Dated two', 8)), withLots(productRow(16, 'Dated three', 8))], { capabilities: { ...capabilities, lotLinesPerSubmission: 4 }, summary: { ok: 0, issue: 0, not_checked: 3, total: 3 } })
     const matchAll = async (surface: Awaited<ReturnType<typeof mount>>) => {
-      for (const id of ['12', '14', '16']) { await openCount(surface, id); await surface.click(surface.find(node => node.getAttribute('data-popover-action') === 'matches', 'matches')); await closeCount(surface) }
+      for (const id of ['12', '14', '16']) { await openCount(surface, id); await typeStock(surface); await closeCount(surface) }
     }
     const submitNow = async (surface: Awaited<ReturnType<typeof mount>>) => {
       await surface.click(surface.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit'))
@@ -293,7 +300,7 @@ try {
     submissions.length = 0
     listAnswer = () => listBody([withLots(productRow(12, 'Dated one', 8))], { capabilities: { ...capabilities, lotLinesPerSubmission: 1 }, summary: { ok: 0, issue: 0, not_checked: 1, total: 1 } })
     const tight = await mount()
-    await openCount(tight, '12'); await tight.click(tight.find(node => node.getAttribute('data-popover-action') === 'matches', 'matches')); await closeCount(tight)
+    await openCount(tight, '12'); await typeStock(tight); await closeCount(tight)
     await tight.click(tight.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit'))
     assert.equal(submissions.length, 0, 'nothing is sent that the server would refuse')
     assert.ok(tight.findAll(node => node.getAttribute('role') === 'alert').some(node => node.textContent.includes('larger than one submission can carry')), 'and the person is told in words')
@@ -303,7 +310,7 @@ try {
     submissions.length = 0
     listAnswer = () => answerOf()
     const refused = await mount()
-    await openCount(refused, '12'); await refused.click(refused.find(node => node.getAttribute('data-popover-action') === 'matches', 'matches')); await closeCount(refused)
+    await openCount(refused, '12'); await typeStock(refused); await closeCount(refused)
     submitAnswer = () => { throw realRefusalSync }
     realRefusalSync = await realRefusal({ error: 'inventory_check_too_many_lines', code: 'inventory_check_too_many_lines' })
     await submitNow(refused)
@@ -344,7 +351,7 @@ try {
     const second = await mount()
     await openCount(second, '12')
     await second.click(second.find(node => node.getAttribute('data-popover-action') === 'toggle-empty', 'empty toggle'))
-    await second.click(second.find(node => node.getAttribute('data-popover-action') === 'matches', 'matches'))
+    await typeStock(second)
     await closeCount(second)
     await second.click(second.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit'))
     await second.click(exact(second, 'Submit').at(-1)!)
@@ -395,7 +402,7 @@ try {
     // B2: "Does not match" per batch, then the page mark: still waiting for its count, never all-matching
     listAnswer = dated; submissions.length = 0
     surface = await mount()
-    await openCount(surface, '12'); await surface.click(surface.find(node => node.getAttribute('data-popover-action') === 'differs', 'differs')); await closeCount(surface)
+    await openCount(surface, '12'); await typeThenErase(surface); await closeCount(surface)
     await markPage(surface)
     assert.equal(rowCount(surface, '12').value, '', 'B2: the row still waits for the count the person found')
     assert.notEqual(statusButton(surface, '12').getAttribute('data-check-status-kind'), 'draft_ok', 'B2: not marked matching')
@@ -410,7 +417,7 @@ try {
     // B4: plain mode (lot counts off): "Does not match", then the page mark
     listAnswer = () => listBody([productRow(13, 'Plain', 4), productRow(14, 'Plain two', 6)], { capabilities: { fixStock: true, approveCounts: false }, summary: { ok: 0, issue: 0, not_checked: 2, total: 2 } }); submissions.length = 0
     surface = await mount()
-    await openCount(surface, '13'); await surface.click(surface.find(node => node.getAttribute('data-popover-action') === 'differs', 'differs')); await closeCount(surface)
+    await openCount(surface, '13'); await typeThenErase(surface); await closeCount(surface)
     await markPage(surface)
     assert.equal(rowCount(surface, '13').value, '', 'B4: the answered row still waits for its count')
     assert.equal(rowCount(surface, '14').value, '6', 'B4: an untouched row is still marked by the page mark')
@@ -439,10 +446,10 @@ try {
     await openCount(surface, '12')
     assert.deepEqual(lotReads, [[12, 1]], 'a row changed on another device reads /lots once when its popover opens')
     assert.equal(surface.findAll(node => node.getAttribute('data-popover-lot') === '11').length, 1, 'and shows the date that arrived there')
-    await surface.click(surface.find(node => node.getAttribute('data-popover-action') === 'matches', 'matches'))
+    await typeStock(surface)
     await closeCount(surface)
     await submitNow(surface)
-    assert.deepEqual(sent(), [[12, [[7, 5, 5], [9, 3, 3], [11, 4, 4]]]], 'Matches stock counted every date the server holds')
+    assert.deepEqual(sent(), [[12, [[7, 5, 5], [9, 3, 3], [11, 4, 4]]]], 'every date the server holds was counted')
     await surface.unmount()
     // the popover read is remembered: the next open of the same row reads nothing more
     listAnswer = dated; lotReads.length = 0
@@ -528,9 +535,9 @@ try {
     assert.deepEqual(lotIds(), ['9'], 'the date Set to 0 left the counted dates')
     const toggle = surface.find(node => node.getAttribute('data-popover-action') === 'toggle-empty', 'empty toggle')
     assert.ok(toggle.textContent.includes('(2)'), 'it waits behind the empty dates beside the one that was already empty')
-    await surface.click(surface.find(node => node.getAttribute('data-popover-action') === 'matches', 'matches'))
+    await typeStock(surface)
     await closeCount(surface)
-    await surface.click(surface.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit')); await surface.click(exact(surface, 'Submit').at(-1)!); await new Promise(resolve => setTimeout(resolve, 20))
+    await surface.click(surface.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit'));await surface.click(exact(surface, 'Submit').at(-1)!); await new Promise(resolve => setTimeout(resolve, 20))
     assert.deepEqual((submissions.at(-1)?.lines as Array<Record<string, unknown>>).map(shape), [[12, [[9, 3, 3]]]], 'Matches stock wrote only the date that holds stock: no 0 against 0 line')
     await surface.unmount()
     // reverse: an empty date Set up to a figure joins the counted dates

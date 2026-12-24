@@ -35,7 +35,7 @@ import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
 import { SALES_COLUMNS, type SalesColumnKey, type SalesDays } from './config/inventoryCheckSalesColumns.ts'
 import { useMeasureSalesFold, useSalesFolded } from './useInventoryCheckSalesFold.ts'
 
-/** What a person has entered on one row of the list but not yet submitted. `checked`: the count was filled from Now by the row's check button. */
+/** What a person has entered on one row of the list but not yet submitted. `checked`: the count was filled from Now by the page's mark button. */
 export type ListDraft = { selected: boolean; count: string; checked: boolean; note: string; /** Counts typed per received date (ic_lot_counts); the row's count is their sum. */ lots?: LotDraft; /** The stocked received dates the row listed when a date was last typed on it (so Submit can check, on any page, that none was left out). */ stocked?: readonly StockedDate[]; /** The server refused this count because the stock moved after it was typed: the figure stays and the counter confirms it against the stock now. */ stockMoved?: boolean }
 export type ListDrafts = Readonly<Record<string, ListDraft | undefined>>
 
@@ -158,9 +158,7 @@ export type InventoryCheckListRowsProps = {
   lotCounts?: boolean
   loadLots?: (product: InventoryCheckProduct, signal: AbortSignal) => Promise<InventoryCheckLotsAnswer>
   onLotCount?: (product: InventoryCheckProduct, row: InventoryCheckLotRow, value: string) => void
-  /** The popover's quick answers: matches stock (the batches given are filled with their stock, else the total), does not match, clear. */
-  onMatches?: (product: InventoryCheckProduct, rows?: InventoryCheckLotRow[]) => void
-  onDiffers?: (product: InventoryCheckProduct) => void
+  /** The popover's Reset. */
   onClear?: (product: InventoryCheckProduct) => void
   /** Full stock adjusters: a Set button beside a typed batch count that differs from stock. Resolves the batch's quantity afterwards (set, or the figure found when stock had moved), null when nothing changed. */
   onLotSet?: (product: InventoryCheckProduct, row: InventoryCheckLotRow, value: string) => Promise<number | null>
@@ -197,11 +195,11 @@ function statusIconOf(kind: RowStatusKind): { Icon: typeof Check; tone: string }
   }
 }
 
-function ListRow({ product, draft, adornment, refusal, columns, sales, countable, copy, scanHit, onAdvance, selecting, locked = false, canViewStock, canViewCounts, priceText, promotionRules, exchangeRate = 4100, costText, onOpenCost, t, onOpenProduct, picks, onPick, onCount, onNote, onConfirmMoved, onCountEntered, lotCounts = false, loadLots, onLotCount, onLotSet, onMatches, onDiffers, onClear }: RowProps) {
+function ListRow({ product, draft, adornment, refusal, columns, sales, countable, copy, scanHit, onAdvance, selecting, locked = false, canViewStock, canViewCounts, priceText, promotionRules, exchangeRate = 4100, costText, onOpenCost, t, onOpenProduct, picks, onPick, onCount, onNote, onConfirmMoved, onCountEntered, lotCounts = false, loadLots, onLotCount, onLotSet, onClear }: RowProps) {
   const tr = makeTr(t)
   const id = String(product.id)
   const counting = selecting && countable
-  // Nothing is ticked by default: a row has a draft only after a person typed a count, said "matches stock" or "does not match".
+  // Nothing is ticked by default: a row has a draft only after a person typed a count or used the page's mark button.
   const selected = counting && draft?.selected === true
   const entry = parseCount(draft?.count ?? '')
   const stockKnown = canViewStock && finiteQuantity(product.quantity)
@@ -263,7 +261,7 @@ function ListRow({ product, draft, adornment, refusal, columns, sales, countable
   const statusNode = kind === null || !counting ? null : <PortalMenu align="auto" menuClassName="!rounded-xl" closeOnContentClick={false} onOutsidePress={swallowDismissClick}
       trigger={<button ref={statusRef} type="button" data-check-action="status" data-check-status-kind={kind} aria-label={openLabel} title={popoverWord ?? openLabel} className={statusButtonClass}>{statusGlyph}</button>}
       content={({ closeMenu }) => <InventoryCheckCountPopover product={product} draft={draft} byBatch={byBatch} loadLots={loadLots} canViewStock={canViewStock} canViewCounts={canViewCounts} locked={locked} t={t} statusIcon={statusGlyph} statusText={popoverWord ?? product.name} statusWord={popoverWord}
-        onClose={closeMenu} returnFocus={() => statusRef.current?.focus()} onAdvance={() => onAdvance(product.id)} onCount={onCount} onLotCount={(item, row, value) => onLotCount?.(item, row, value)} onMatches={(item, rows) => onMatches?.(item, rows)} onDiffers={item => onDiffers?.(item)} onClear={item => onClear?.(item)} onLotSet={onLotSet} />} />
+        onClose={closeMenu} returnFocus={() => statusRef.current?.focus()} onAdvance={() => onAdvance(product.id)} onCount={onCount} onLotCount={(item, row, value) => onLotCount?.(item, row, value)} onClear={item => onClear?.(item)} onLotSet={onLotSet} />} />
 
   const barcode = product.barcode || product.sku
   const expiry = expiryBadge(product.next_expiry_date, product.expiry_alert_days)

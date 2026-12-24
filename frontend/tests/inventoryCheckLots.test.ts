@@ -158,7 +158,7 @@ const live: MountedSurface[] = []
 const loadLots = async () => ({ productId: 5, branchId: 1, lots: [{ batchId: 7, receivedAt: '2026-10-01', expiry: null, quantity: 5 }, { batchId: 9, receivedAt: '2026-10-09', expiry: null, quantity: 3 }] })
 const base = {
   products: [rowProduct], drafts: { '5': { selected: true, count: '', checked: false, note: '', lots: {} } }, selecting: true, canViewStock: true, canViewCounts: true, t: (key: string) => key,
-  onOpenProduct: () => {}, onCount: () => {}, onNote: () => {}, lotCounts: true, loadLots, onLotCount: () => {}, onMatches: () => {}, onDiffers: () => {}, onClear: () => {},
+  onOpenProduct: () => {}, onCount: () => {}, onNote: () => {}, lotCounts: true, loadLots, onLotCount: () => {}, onClear: () => {},
 }
 const mount = async (props: Record<string, unknown> = {}) => { for (const old of live.splice(0)) await old.unmount(); const s = await harness.mount({ component: 'components/inventory/InventoryCheckListRows.tsx', props: { ...base, ...props }, app: {}, doubles: {} }); live.push(s); return s }
 const lots = (s: MountedSurface) => s.findAll(node => node.getAttribute('data-check-lot') !== null || node.getAttribute('data-popover-lot') !== null)

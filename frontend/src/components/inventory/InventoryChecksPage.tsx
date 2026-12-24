@@ -857,16 +857,6 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   }
   const draftHandlers = {
     onCount: (product: InventoryCheckProduct, value: string) => patchDraft(product, current => ({ count: value, checked: false, selected: value.trim() !== '' ? true : current.selected })),
-    // "Matches stock" from the popover: every batch shown is filled with the stock it showed (a product with no batch, its total).
-    onMatches: (product: InventoryCheckProduct, rows?: InventoryCheckLotRow[]) => {
-      if (rows?.length) patchDraft(product, () => {
-        const lots = Object.fromEntries(rows.map(row => [String(row.batchId), { count: String(row.quantity), seen: row.quantity }]))
-        return { lots, count: countTextFromLots(lots), checked: false, selected: true, stocked: stockedDatesOf(product) }
-      })
-      else if (finiteQuantity(product.quantity)) patchDraft(product, () => ({ count: String(product.quantity), checked: true, selected: true, lots: undefined }))
-    },
-    // "Does not match": the entries are emptied and the row waits, picked, for the count the person found.
-    onDiffers: (product: InventoryCheckProduct) => patchDraft(product, () => ({ count: '', checked: false, selected: true, lots: undefined })),
     onClear: (product: InventoryCheckProduct) => patchDraft(product, () => ({ count: '', checked: false, selected: false, note: '', lots: undefined })),
     onNote: (product: InventoryCheckProduct, value: string) => patchDraft(product, () => ({ note: value })),
     onConfirmMoved: (product: InventoryCheckProduct) => patchDraft(product, () => ({ stockMoved: undefined })),
@@ -879,8 +869,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     }),
   }
   // One tap for the whole page: every countable row without a count is answered "matches stock". Nothing is written until Submit.
-  // Counting per received date (ic_lot_counts): a product whose row carries its stocked batches gets one line per stocked batch (each with the figure it showed; empty dates never), exactly what the popover's
-  // tick writes; submit splits those lines within capabilities.lotLinesPerSubmission. A product whose dates the row could not carry in full (lots_more) is left for its own popover: a partial answer would
+  // Counting per received date (ic_lot_counts): a product whose row carries its stocked batches gets one line per stocked batch (each with the figure it showed; empty dates never); submit splits those lines within capabilities.lotLinesPerSubmission. A product whose dates the row could not carry in full (lots_more) is left for its own popover: a partial answer would
   // read as a count of only some of its dates. A product with no stocked date is answered on its total.
   async function markPageChecked() {
     if (submitAttempt.current) return
@@ -895,7 +884,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
         const product = refreshed.get(Number(listed.id)) ?? listed
         const id = String(product.id), seen = finiteQuantity(product.quantity) ? product.quantity : null
         const entry = result[id]
-        // A row the counter already answered is never overwritten: a chosen status ("Does not match" waits for its count with an empty box), any date typed (valid or not: one typo blanks the row total), or a count.
+        // A row the counter already answered is never overwritten: a picked row whose number was erased (it waits for its count with an empty box), any date typed (valid or not: one typo blanks the row total), or a count.
         if (seen === null || (entry && (entry.selected || entry.count.trim() !== '' || Object.keys(entry.lots ?? {}).length > 0))) continue
         const dates = perBatch ? product.lot_rows ?? [] : []
         if (perBatch && product.lots_more === true) continue
@@ -1029,7 +1018,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
         const open = selectedIds.filter(id => lotTotals(drafts[id].lots).dates > 0 && uncountedDates(stockedFor(id, drafts[id]), drafts[id].lots).length > 0)
         setUncounted(new Set(open))
         if (open.length) {
-          setWriteError(`${tr('inventory_check_lots_uncounted', 'Nothing was submitted. Count every received date of each marked product, or use Matches stock.')} ${t('products')}: ${open.map(id => drafts[id].name).join(', ')}`)
+          setWriteError(`${tr('inventory_check_lots_uncounted', 'Nothing was submitted. Count every received date of each marked product.')} ${t('products')}: ${open.map(id => drafts[id].name).join(', ')}`)
           return
         }
       }

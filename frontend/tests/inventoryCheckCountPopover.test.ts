@@ -33,7 +33,7 @@ assert.ok(isDraftKind('draft_ok') && !isDraftKind('checked') && !isDraftKind('pe
 // Both language packs name every kind and every popover word (no English in km.json).
 const pack = (name: string) => JSON.parse(readFileSync(new URL(`../src/lang/${name}.json`, import.meta.url), 'utf8')) as Record<string, string>
 const en = pack('en'), km = pack('km')
-const keys = [...Object.values(ROW_STATUS_WORDS).map(entry => entry.key), 'inventory_check_open_count', 'inventory_check_popover_total', 'inventory_check_popover_matches', 'inventory_check_popover_differs', 'inventory_check_popover_clear',
+const keys = [...Object.values(ROW_STATUS_WORDS).map(entry => entry.key), 'inventory_check_open_count', 'inventory_check_popover_total', 'inventory_check_popover_clear',
   'inventory_check_popover_loading', 'inventory_check_popover_failed', 'inventory_check_popover_more', 'inventory_check_lot_dates', 'inventory_check_counted_rows', 'inventory_check_mark_page_checked']
 for (const key of keys) {
   assert.ok(typeof en[key] === 'string' && en[key].length > 0, `en has ${key}`)
@@ -65,8 +65,6 @@ const base = {
   onCount: (item: InventoryCheckProduct, value: string) => { calls.push(['count', item.id, value]) },
   onNote: (item: InventoryCheckProduct, value: string) => { calls.push(['note', item.id, value]) },
   onLotCount: (item: InventoryCheckProduct, row: InventoryCheckLotRow, value: string) => { calls.push(['lot', item.id, row.batchId, value]) },
-  onMatches: (item: InventoryCheckProduct, rows?: InventoryCheckLotRow[]) => { calls.push(['matches', item.id, rows?.map(row => row.batchId)]) },
-  onDiffers: (item: InventoryCheckProduct) => { calls.push(['differs', item.id]) },
   onClear: (item: InventoryCheckProduct) => { calls.push(['clear', item.id]) },
 }
 const harness = await createHarness({})
@@ -157,19 +155,17 @@ const cases: Array<[string, () => Promise<void>]> = [
     s = await mount({ canViewStock: false, canViewCounts: false })
     await open(s)
     assert.equal(loads.length, 0, 'a viewer who sees no stock reads no batches')
-    assert.equal(s.findAll(node => node.getAttribute('data-popover-action') === 'matches' && popover(s).contains(node)).length, 0, 'and has no "matches stock"')
-    assert.equal(s.findAll(node => node.getAttribute('data-popover-now') !== null).length, 0, 'nor a stock figure')
+    assert.equal(s.findAll(node => node.getAttribute('data-popover-now') !== null).length, 0, 'no stock figure')
   }],
-  ['the options: matches stock (tick), does not match (x) and clear; matches fills every batch it is showing, and clear needs something to clear', async () => {
+  // ---- owner 24 Dec: the typed number sits beside the figure before it, so only Reset stays. ----
+  ['the only actions are Reset and Close, both icons with a name; no check or x button; Reset needs something to clear', async () => {
     const s = await mount()
     await open(s)
+    const names = s.findAll(node => node.tagName === 'BUTTON' && node.getAttribute('data-popover-action') !== null && popover(s).contains(node)).map(node => node.getAttribute('data-popover-action'))
+    assert.deepEqual(names, ['clear', 'close'])
     assert.equal(isDisabled(action(s, 'clear')), true, 'nothing to clear yet')
-    await s.click(action(s, 'matches'))
-    assert.deepEqual(calls.at(-1), ['matches', 701, [91, 92]], 'the tick fills each batch with its own stock')
-    await s.click(action(s, 'differs'))
-    assert.deepEqual(calls.at(-1), ['differs', 701])
-    for (const name of ['matches', 'differs', 'clear', 'close']) {
-      const button = action(s, name)
+    for (const name of names) {
+      const button = action(s, name as string)
       assert.equal(button.textContent.trim(), '', `${name} is an icon`)
       assert.ok((button.getAttribute('aria-label') || '').length > 0 && button.getAttribute('title'), `${name} has a name and a tooltip`)
     }
@@ -178,11 +174,17 @@ const cases: Array<[string, () => Promise<void>]> = [
     await s.click(action(s, 'clear'))
     assert.deepEqual(calls.at(-1), ['clear', 701])
   }],
-  ['a product with no batch: matches stock sends no batches, so the page fills the total', async () => {
-    const s = await mount()
-    await open(s, 702)
-    await s.click(action(s, 'matches'))
-    assert.deepEqual(calls.at(-1), ['matches', 702, undefined])
+  ['the header is two lines: icon, name, Reset, Close; then the status words with Now at the right; entries come first in the focus order, then Reset, then Close', async () => {
+    const s = await mount({ products: [{ id: 701, name: 'Rose serum', quantity: 9, check_status: 'issue', check_approval: 'waiting' }], lotCounts: false })
+    await open(s)
+    assert.equal(inPopover(s, 'data-popover-options').length, 0, 'no separate button row')
+    const header = inPopover(s, 'data-popover-header')[0]
+    const [top, second] = header.children
+    assert.ok(top.contains(action(s, 'clear')) && top.contains(action(s, 'close')) && top.textContent.includes('Rose serum'), 'line 1: name, Reset, Close')
+    assert.ok(second.contains(inPopover(s, 'data-popover-status-word')[0]) && second.contains(inPopover(s, 'data-popover-now')[0]), 'line 2: the status words and Now')
+    assert.ok(header.className.includes('order-first'), 'drawn above the entries')
+    const stops = s.findAll(node => ['BUTTON', 'INPUT'].includes(node.tagName) && popover(s).contains(node)).map(node => node.getAttribute('data-popover-action') ?? 'entry')
+    assert.deepEqual(stops, ['entry', 'clear', 'close'], 'focus order follows the document: the entries, Reset, Close')
   }],
   ['a failed batch read is said in words and nothing can be counted until it is opened again; a locked list changes nothing', async () => {
     failLoads = true
@@ -190,13 +192,13 @@ const cases: Array<[string, () => Promise<void>]> = [
     await open(s)
     assert.equal(inPopover(s, 'data-popover-failed').length, 1, 'the failure is shown, not an empty list')
     assert.equal(inPopover(s, 'data-popover-lot').length + inPopover(s, 'data-popover-single').length, 0, 'no entries to fill in')
-    assert.equal(isDisabled(action(s, 'matches')), true, 'and no answer to give')
+    assert.equal(isDisabled(action(s, 'clear')), true, 'and nothing to reset')
     failLoads = false
     await s.unmount(); live.pop()
     s = await mount({ locked: true })
     await open(s)
     assert.ok(inPopover(s, 'data-popover-lot-count').every(node => node.getAttribute('readonly') !== null || (node as unknown as { readOnly?: boolean }).readOnly === true), 'a submission is on its way: every box is read-only')
-    assert.equal(isDisabled(action(s, 'matches')) && isDisabled(action(s, 'differs')), true)
+    assert.equal(isDisabled(action(s, 'clear')), true, 'and Reset waits too')
   }],
   ['Full stock adjusters get a Set button beside a typed batch count that differs; others never do', async () => {
     const drafts = { 701: { selected: true, count: '4', checked: false, note: '', lots: { 91: { count: '4', seen: 6 }, 92: { count: '3', seen: 3 } } } }

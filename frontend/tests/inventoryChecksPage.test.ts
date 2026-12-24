@@ -541,12 +541,8 @@ try {
   const inside = (id: number, attribute: string) => counting.find(node => node.getAttribute(attribute) !== null && rowOf(id).contains(node), `${attribute} of ${id}`)
   const barAction = (name: string) => counting.find(node => node.getAttribute('data-selection-action') === name, name)
   const selectedText = () => counting.find(node => node.getAttribute('data-selected-count') !== null, 'selected count').textContent
-  // 14 Nov: no check box. A row is picked by answering it: typing a count, or the status icon's popover (tick = matches stock, x = does not match).
-  const answer = async (id: number, which: 'matches' | 'differs') => {
-    await counting.click(inside(id, 'data-check-action'))
-    await counting.click(counting.find(node => node.getAttribute('data-popover-action') === which, which))
-    await counting.click(counting.find(node => node.getAttribute('data-popover-action') === 'close', 'close'))
-  }
+  // 14 Nov: no check box. A row is picked by typing its count; 24 Dec: the popover has no matches / does-not-match buttons, so a picked row with no number is a count typed and erased again.
+  const typeThenErase = async (id: number) => { await counting.type(inside(id, 'data-check-count'), '1'); await counting.type(inside(id, 'data-check-count'), '') }
   const noWork = () => dirtyWork.getDirtyWork().filter(entry => entry.pageId === 'inventory').length
   const buttonsLabelled = (label: string) => counting.findAll(node => node.tagName === 'BUTTON' && (node.getAttribute('aria-label') ?? '').startsWith(label))
   assert.equal(buttonsLabelled('Count (').length, 0, 'no Count (n) button: the rows count themselves')
@@ -555,12 +551,12 @@ try {
   assert.equal(counting.findAll(node => node.getAttribute('data-check-action') === 'status').length, 3, 'a status icon on each product')
   assert.equal(barAction('submit').getAttribute('aria-disabled'), 'true', 'Submit waits for an answer')
   await counting.type(inside(12, 'data-check-count'), '8')
-  await answer(13, 'differs'); await answer(14, 'differs')
-  assert.equal(selectedText(), '3 counted', 'typing a count, or answering does-not-match, picks the row')
+  await typeThenErase(13); await typeThenErase(14)
+  assert.equal(selectedText(), '3 counted', 'typing a count picks the row, and it stays picked when the number is erased')
   assert.equal(barAction('submit').getAttribute('title'), 'Enter a count for every selected product.', 'Submit says why it cannot go yet')
   await counting.type(inside(13, 'data-check-count'), '4')
-  await answer(14, 'matches')
-  assert.equal((inside(14, 'data-check-count') as unknown as { value: string }).value, '9', 'the tick fills the stock the person saw')
+  await counting.type(inside(14, 'data-check-count'), '9')
+  assert.equal((inside(14, 'data-check-count') as unknown as { value: string }).value, '9', 'the figure typed is the stock the person saw')
   assert.equal(barAction('submit').getAttribute('aria-disabled'), null, 'every picked row has a count: Submit is ready')
   assert.equal(rowOf(12).querySelectorAll('[data-check-draft-note]').length, 0, 'a count that matches asks for no note')
   await counting.type(counting.find(node => node.tagName === 'INPUT' && rowOf(13).contains(node) && node.getAttribute('aria-label') === 'Note (optional): Second product', 'note of 13'), 'Two missing')
@@ -586,7 +582,7 @@ try {
   assert.deepEqual(firstSubmission.lines, [
     { productId: 12, countedQuantity: 8, seenQuantity: 8, checked: false },
     { productId: 13, countedQuantity: 4, seenQuantity: 5, checked: false, note: 'Two missing' },
-    { productId: 14, countedQuantity: 9, seenQuantity: 9, checked: true },
+    { productId: 14, countedQuantity: 9, seenQuantity: 9, checked: false },
   ], 'every picked product with its count, the stock the person saw, whether it was marked checked, and the note of a difference')
   assert.deepEqual([saves.length, creates.length], [savesBefore, createsBefore], 'no session is opened and no observation saved: the list submits once')
   assert.deepEqual(notices.at(-1), ['Counts submitted. Waiting for approval.', 'success'])
@@ -609,7 +605,7 @@ try {
   assert.equal(selectedText(), '')
 
   // a product marked checked while stock moved: the server refuses the whole submission, the marks are cleared
-  await answer(14, 'matches')
+  await counting.type(inside(14, 'data-check-count'), '9')
   await counting.type(inside(13, 'data-check-count'), '5')
   submitFailure = 'stale'
   await counting.click(barAction('submit')); await confirmInDialog(counting, 'Submit')
@@ -671,7 +667,7 @@ try {
   const blindCounting = await mount()
   const blindRow = blindCounting.find(node => node.getAttribute('data-inventory-check-row') === '12', 'blind row 12')
   await blindCounting.click(blindCounting.find(node => node.getAttribute('data-check-action') === 'status' && blindRow.contains(node), 'blind status icon'))
-  assert.equal(blindCounting.findAll(node => node.getAttribute('data-popover-action') === 'matches').length, 0, 'blind: no way to say "matches stock"')
+  assert.equal(blindCounting.findAll(node => node.getAttribute('data-popover-now') !== null).length, 0, 'blind: no stock figure in the popover')
   await blindCounting.click(blindCounting.find(node => node.getAttribute('data-popover-action') === 'close', 'close'))
   assert.equal(blindCounting.findAll(node => node.getAttribute('data-selection-action') === 'mark').length, 0)
   await blindCounting.type(blindCounting.find(node => node.getAttribute('data-check-count') !== null && blindRow.contains(node), 'blind count'), '5')
