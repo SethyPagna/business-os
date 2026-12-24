@@ -197,7 +197,7 @@ const check = async (name, body) => { await body(); passed += 1; console.log(`PA
     const decision = { action: 'create_separate', candidateIds: [], candidateVersions: [], fingerprint: 'v1|' }
     for (const table of ['customers', 'suppliers', 'delivery_contacts']) {
       const statement = lib.contactDuplicateWriteGuardStatement(table, { name: 'A', phones: ['012345678'] }, decision, [])
-      assert.ok(statement.sql.includes(`${lib.contactNameSql('named.name')} IN (@nameKey, @nameKeyNfd)`), table)
+      assert.ok(statement.sql.includes(`${lib.contactNameSql('named.name')} IN (@nameKey, @nameKeyNfd, @nameKeyAscii)`), table)
     }
   })
 

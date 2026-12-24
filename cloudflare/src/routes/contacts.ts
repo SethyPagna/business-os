@@ -1281,7 +1281,7 @@ function registerContactRoutes(config: ContactConfig) {
     const db = getDb(c.env)
     const current = await db.prepare(`SELECT id, name FROM ${config.table} WHERE id = @id`).get<{ id: number; name: string }>({ id })
     if (!current) return c.json({ error: `${config.entity} not found` }, 404)
-    const target = await db.prepare(`SELECT id, name FROM ${config.table} WHERE id != @id AND ${contactNameSql('name')} IN (@nameKey, @nameKeyNfd) LIMIT 1`).get<{ id: number; name: string }>({ id, ...contactNameKeys(to) })
+    const target = await db.prepare(`SELECT id, name FROM ${config.table} WHERE id != @id AND ${contactNameSql('name')} IN (@nameKey, @nameKeyNfd, @nameKeyAscii) LIMIT 1`).get<{ id: number; name: string }>({ id, ...contactNameKeys(to) })
     const live: Record<string, number> = {}
     if (config.table === 'customers') {
       live.sales = Number((await db.prepare('SELECT COUNT(*) AS n FROM sales WHERE customer_id = @id').get<{ n: number }>({ id }))?.n || 0)
@@ -1911,7 +1911,7 @@ function registerContactRoutes(config: ContactConfig) {
       // "one row per company, resolved silently" rule POST now uses. Customers
       // and delivery contacts keep asking, unchanged.
       if (config.table !== 'suppliers') {
-        const collision = await db.prepare(`SELECT id, name FROM ${config.table} WHERE id != @id AND ${contactNameSql('name')} IN (@nameKey, @nameKeyNfd) LIMIT 1`).get<{ id: number; name: string }>({ id, ...contactNameKeys(name) })
+        const collision = await db.prepare(`SELECT id, name FROM ${config.table} WHERE id != @id AND ${contactNameSql('name')} IN (@nameKey, @nameKeyNfd, @nameKeyAscii) LIMIT 1`).get<{ id: number; name: string }>({ id, ...contactNameKeys(name) })
         if (collision) {
           return c.json({
             error: `"${name}" already exists. Open Conflicts and explicitly choose which record to keep, or cancel this rename.`,

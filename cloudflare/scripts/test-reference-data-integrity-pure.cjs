@@ -19,7 +19,7 @@ check('contact rename preview exposes collision + live-link counts and immutable
   assert.match(source, /code: 'portal_account_collision'/)
   assert.match(source, /rename_choice_required/)
   assert.match(source, /historical_snapshots_preserved: \['audit_logs', 'action history payloads'\]/)
-  assert.match(source, /contactNameSql\('name'\)\} IN \(@nameKey, @nameKeyNfd\)[\s\S]{0,120}contactNameKeys\(name\)/, 'collisions use normalized exact equality')
+  assert.match(source, /contactNameSql\('name'\)\} IN \(@nameKey, @nameKeyNfd, @nameKeyAscii\)[\s\S]{0,120}contactNameKeys\(name\)/, 'collisions use normalized exact equality')
 })
 
 check('supplier/customer rename modes are explicit and name snapshots are scoped by stable ids', () => {

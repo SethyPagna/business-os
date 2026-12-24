@@ -284,7 +284,7 @@ export async function computeRenameImpact(db: D1Compat, kind: RenameKind, from: 
     // The rule the save uses. The record being renamed can match its own new name (a hidden character taken out), so one
     // row still carrying the old name is set aside.
     const taken = await db.prepare(
-      `SELECT name FROM suppliers WHERE ${contactNameSql('name')} IN (@nameKey, @nameKeyNfd) LIMIT 2`,
+      `SELECT name FROM suppliers WHERE ${contactNameSql('name')} IN (@nameKey, @nameKeyNfd, @nameKeyAscii) LIMIT 2`,
     ).all<{ name: string }>(contactNameKeys(to))
     const self = taken.some((row) => String(row.name).trim().toLowerCase() === from.trim().toLowerCase()) ? 1 : 0
     impact.target_exists = taken.length > self

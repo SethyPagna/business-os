@@ -60,12 +60,27 @@ const different = [
 ;(async () => {
   const browser = await import(require('node:url').pathToFileURL(path.join(__dirname, '..', '..', 'frontend', 'src', 'utils', 'contactName.ts')).href)
   const db = new Database(':memory:')
-  // The database lookup: one stored name against the two key forms the Worker binds.
+  // The database lookup: one stored name against the key forms the Worker binds.
   const sqlFinds = (stored, typed) => {
-    const key = worker.normalizeContactName(typed)
-    return db.prepare(`SELECT ${worker.contactNameSql('@stored')} IN (@a, @b) AS hit`).get({ stored, a: key, b: key.normalize('NFD') }).hit === 1
+    const keys = worker.contactNameKeys(typed)
+    const bound = Object.keys(keys).map((name) => '@' + name).join(', ')
+    return db.prepare(`SELECT ${worker.contactNameSql('@stored')} IN (${bound}) AS hit`).get({ stored, ...keys }).hit === 1
   }
   let checked = 0
+  // SQLite leaves a non-ASCII capital as it is, so the very same name must still be found.
+  for (const [label, name] of [
+    ['French capital', 'REN\u00C9 SOK'],
+    ['an accented brand', "L'OR\u00C9AL"],
+    ['Vietnamese D with stroke', '\u0110\u1EB7ng Th\u1ECB'],
+    ['Cyrillic capitals', '\u0418\u0412\u0410\u041D'],
+    ['full-width Latin', '\uFF33\uFF2F\uFF2B'],
+    ['accented capital with hidden characters', 'REN\u00C9' + ZWSP + '  SOK'],
+    ['mixed composition', 'Ren\u00E9 Rene\u0301'],
+  ]) {
+    assert.ok(sqlFinds(name, name), `SQL finds the identical name: ${label}`)
+    checked += 1
+  }
+  assert.ok(sqlFinds('REN\u00C9  SOK', 'REN\u00C9' + ZWSP + ' SOK'), 'SQL finds the same capitals spaced differently')
   for (const [label, a, b] of same) {
     assert.equal(worker.normalizeContactName(a), worker.normalizeContactName(b), `Worker must match: ${label}`)
     assert.equal(browser.normalizeContactName(a), worker.normalizeContactName(a), `browser and Worker agree: ${label}`)
