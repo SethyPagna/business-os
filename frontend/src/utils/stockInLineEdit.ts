@@ -164,7 +164,7 @@ export function stockInLineEditErrorText(error: unknown, tr: (key: string, fallb
   const source = (error && typeof error === 'object' ? error : {}) as Record<string, unknown>
   const message = String(source.message ?? source.error ?? '')
   const entry = STOCK_IN_LINE_EDIT_ERRORS[String(source.code || '')]
-  if (!entry) return message || tr('update_failed', 'Update failed')
+  if (!entry) return message || tr('update_failed', 'Changes not saved')
   const minimum = /lowest quantity allowed is (\d+(?:\.\d+)?)/.exec(message)?.[1] ?? '0'
   return tr(entry[0], entry[1]).replace('{min}', minimum)
 }

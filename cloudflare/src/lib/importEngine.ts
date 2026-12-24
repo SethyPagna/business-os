@@ -2572,9 +2572,9 @@ export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppl
       byPhone.set(phoneKey, contacts)
     }
     if (str(record.name)) {
-      const contacts = byName.get(lower(record.name)) || []
+      const contacts = byName.get(normalizeContactName(record.name)) || []
       contacts.push(record)
-      byName.set(lower(record.name), contacts)
+      byName.set(normalizeContactName(record.name), contacts)
     }
     if (byMembership && str((record as { membership_number?: unknown }).membership_number)) {
       const membershipKey = lower(str((record as { membership_number?: unknown }).membership_number))
@@ -2691,7 +2691,7 @@ export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppl
       && selectedTargetValue > 0
     const selectedTargetId = hasSelectedTarget ? selectedTargetValue : NaN
     const rawNameMatches = !membershipMatch && !phoneMatch
-      ? [...(byName.get(lower(name)) || [])].sort((a, b) => Number(a.id) - Number(b.id))
+      ? [...(byName.get(normalizeContactName(name)) || [])].sort((a, b) => Number(a.id) - Number(b.id))
       : []
     // A name match is this app's best guess, not a real identifier the way
     // phone (suppliers/delivery contacts) or membership_number (customers)
@@ -2724,7 +2724,7 @@ export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppl
     // legitimate name change is common (marriage, correction), but
     // surfaced so a reviewer can catch the "this really is someone else's
     // number" case before it merges in silently.
-    const membershipNameMismatch = !!(membershipMatch && name && str(membershipMatch.name) && lower(name) !== lower(str(membershipMatch.name)))
+    const membershipNameMismatch = !!(membershipMatch && name && str(membershipMatch.name) && normalizeContactName(name) !== normalizeContactName(membershipMatch.name))
     // Contact Options (up to 3 extra name/phone/email/address-or-area
     // entries per contact -- see contactOptions.ts) come from either the
     // legacy indexed contact_label_1../contact_address_1.. CSV columns or a
@@ -2979,7 +2979,7 @@ export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppl
     // instead of queuing a write that manual add would refuse.
     const pendingIndex = pendingMembership?.index
       ?? pendingPhone?.index
-      ?? (forceCreate ? null : pendingCreateByName.get(lower(name)))
+      ?? (forceCreate ? null : pendingCreateByName.get(normalizeContactName(name)))
     if (pendingIndex != null) {
       const pending = results[pendingIndex]
       const pendingData = pending.data as Record<string, unknown>
@@ -3010,11 +3010,11 @@ export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppl
     // was a same-name match/collision this row bypassed) -- kept as a
     // (non-serious) warning purely for the applied-results audit trail, not
     // to re-prompt review of something the reviewer just explicitly decided.
-    const forcedNote: ImportRowWarning[] = forceCreate && (rawNameMatches.length > 0 || pendingCreateByName.has(lower(name)))
+    const forcedNote: ImportRowWarning[] = forceCreate && (rawNameMatches.length > 0 || pendingCreateByName.has(normalizeContactName(name)))
       ? [{ kind: 'other', message: `Created as a separate contact from "${name}" on file/record, per reviewer override.` }]
       : []
     const createWarnings = [...forcedNote]
-    if (!forceCreate) pendingCreateByName.set(lower(name), results.length)
+    if (!forceCreate) pendingCreateByName.set(normalizeContactName(name), results.length)
     rememberPendingPhones(results.length, row._rowNumber, data)
     if (table === 'customers' && membershipKey) pendingCreateByMembership.set(membershipKey, { index: results.length, rowNumber: row._rowNumber, name })
     results.push({

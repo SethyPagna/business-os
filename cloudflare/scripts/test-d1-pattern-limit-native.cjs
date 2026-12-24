@@ -171,7 +171,6 @@ async function verifyPortalMembersMigrationOnWorkerd() {
   const target = '0321_portal_members_separation.sql'
   assert.ok(names.includes(target))
   const statementsOf = file => split(fs.readFileSync(path.join(migrations, file), 'utf8')).filter(s => s.trim())
-    .filter(s => !(file === '0098_user_aliases.sql' && /^INSERT OR IGNORE INTO user_aliases/i.test(s.trim())))
   const applyInChunks = async (db, files) => {
     const all = files.flatMap(file => statementsOf(file).map(statement => ({ file, statement })))
     for (let i = 0; i < all.length; i += 100) {
@@ -315,8 +314,8 @@ async function verifyRealSettlementRoute(migration) {
   const f = fixture()
   seed(f)
   assert.equal(f.sql.prepare("SELECT COUNT(*) n FROM system_flags WHERE key='stock_transaction_permit'").get().n, 0)
-  // Historical migration0098 seeds 4,240 unrelated fees. This isolated route
-  // fixture starts with no expenses so one request has an exact cardinality.
+  // This isolated route fixture starts with no expenses so one request has an exact cardinality
+  // (a chain built before 22 Oct 2026 also imported 4,240 old-system expenses in 0064).
   f.sql.exec('DELETE FROM fees')
   f.sql.exec("INSERT INTO users(id,username,name,password) VALUES(1,'admin','Admin','test')")
   const original = oldSchema()

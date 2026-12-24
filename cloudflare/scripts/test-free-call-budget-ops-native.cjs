@@ -130,7 +130,6 @@ async function migrateDir(db, dir) {
   const { unstable_splitSqlQuery: split } = require('wrangler')
   for (const name of fs.readdirSync(dir).filter((n) => n.endsWith('.sql')).sort()) {
     const sqls = split(fs.readFileSync(path.join(dir, name), 'utf8')).filter((s) => s.trim())
-      .filter((sql) => !(name === '0098_user_aliases.sql' && /^INSERT OR IGNORE INTO user_aliases/i.test(sql.trim())))
     try { await db.batch(sqls.map((sql) => db.prepare(sql))) } catch {
       for (const sql of sqls) { try { await db.prepare(sql).run() } catch (error) { throw new Error(`Migration ${name}: ${error.message}`) } }
     }

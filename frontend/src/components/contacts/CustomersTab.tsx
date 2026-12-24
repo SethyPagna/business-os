@@ -1147,7 +1147,8 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
           aria-label={tr(t, 'add_customer', 'Add Customer')}
         >
           <Plus className="h-4 w-4 shrink-0" />
-          <span className="truncate">{tr(t, 'add_customer', 'Add Customer')}</span>
+          <span className="sm:hidden">{tr(t, 'add', 'Add')}</span>
+          <span className="hidden truncate sm:inline">{tr(t, 'add_customer', 'Add Customer')}</span>
         </button>
         ) : null}
       </div>

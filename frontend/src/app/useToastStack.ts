@@ -61,7 +61,8 @@ type ObserverFactory = new (callback: () => void) => { observe: (target: never, 
 export function observeDialogOpen(doc: DialogDocument, Observer: ObserverFactory | undefined, onChange: (open: boolean) => void): () => void {
   // A dialog that is not drawn (display:none, like the session-quarantine host that always sits in the body) is not open.
   const read = () => {
-    const nodes = doc.querySelectorAll('[aria-modal="true"]')
+    // Not every full-screen window carries aria-modal; those carry the shared .modal-viewport-safe class.
+    const nodes = doc.querySelectorAll('[aria-modal="true"], .modal-viewport-safe')
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i]
       if (!node.getClientRects || node.getClientRects().length > 0) return onChange(true)

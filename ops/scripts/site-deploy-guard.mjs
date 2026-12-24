@@ -34,6 +34,7 @@ export const EXPECTED = [
   { path: '/security.html', status: 200 },
   { path: '/privacy.html', status: 200 },
   { path: '/plans.json', status: 200 },
+  { path: '/site-info.json', status: 200 },
   { path: '/tests/site.test.cjs', status: 404 },
   { path: '/README.md', status: 404 }
 ]
