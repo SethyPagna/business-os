@@ -197,6 +197,34 @@ async function main() {
       t.eq('no new product', await named('Powder 2'), 0)
     })
 
+    // A product with stock cannot be removed, so the stock is taken out first; the guard triggers then need the permit.
+    const removeProduct = async (id) => {
+      const emptied = await world.api('POST', '/api/inventory/adjust', { productId: id, type: 'remove', quantity: await stockOfId(id), branchId: main_, reason: 'repeat test', client_request_id: `empty_${id}_request` })
+      assert.equal(emptied.status, 200, emptied.text.slice(0, 200))
+      await world.run("INSERT INTO system_flags(key,value) VALUES('stock_transaction_permit','legacy-separate-pool-v1')")
+      try { await world.run('UPDATE products SET is_active = 0 WHERE id = ?', id) }
+      finally { await world.run("DELETE FROM system_flags WHERE key='stock_transaction_permit'") }
+    }
+    for (const [label, send, tag] of [['POST /variant', variant, 'v'], ['POST /products', create, 'd']]) {
+      await check(`${label}: a repeat whose product has since been removed answers 409, not created`, async (t) => {
+        const body = { name: `Removed ${tag}`, stock_quantity: 2, branch_id: main_, client_request_id: `removed_${tag}_request` }
+        const first = await send(body)
+        await removeProduct(first.json.id)
+        const answer = await send(body)
+        t.eq('answer', [first.status, answer.status, answer.json?.code], [200, 409, 'idempotency_conflict'])
+        t.eq('products', await named(body.name), 1)
+        t.eq('no stock added again', await stockOfId(first.json.id), 0)
+      })
+    }
+    await check('POST /products: a repeat after the joined product was removed answers 409', async (t) => {
+      const { press, id } = await joined(t, '3', 5)
+      await removeProduct(id)
+      const answer = await create(press)
+      t.eq('answer', [answer.status, answer.json?.code], [409, 'idempotency_conflict'])
+      t.eq('no stock added again', await stockOfId(id), 0)
+      t.eq('no new product', await named('Powder 3'), 1)
+    })
+
     await check('POST /variant without starting stock: a changed price on the second press answers 409', async (t) => {
       const body = { name: 'Empty changed', ...priced('30'), stock_quantity: 0, client_request_id: 'empty_changed_request' }
       t.eq('first', (await variant(body)).status, 200)

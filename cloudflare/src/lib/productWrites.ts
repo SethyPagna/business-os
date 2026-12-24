@@ -430,7 +430,8 @@ async function firstCreateOfRequest(
   if (!row) return null
   const { first_receive: receive, first_branch: firstBranch, ...product } = row
   const received = receive ? JSON.parse(String(receive)) as { branch_id: number; quantity: number } : null
-  if (String(product.name ?? '') !== asked.name || Number(received?.quantity ?? 0) !== asked.quantity
+  // A removed product is never answered as "created".
+  if (Number(product.is_active) !== 1 || String(product.name ?? '') !== asked.name || Number(received?.quantity ?? 0) !== asked.quantity
     || Number(received?.branch_id ?? firstBranch ?? 0) !== Number(asked.branchId ?? 0)
     || Object.entries(asked.columns).some(([column, sent]) => !sameStored(product[column], sent))) {
     throw requestIdUsedDifferently()
@@ -450,7 +451,7 @@ async function joinedFirstAttempt(db: ReturnType<typeof getDb>, actorId: number,
   if (stored.state !== 'replay') throw requestIdUsedDifferently()
   const id = Number(stored.body.id)
   const item = await db.prepare('SELECT * FROM products WHERE id=@id').get<Record<string, unknown>>({ id })
-  if (!item) throw requestIdUsedDifferently()
+  if (!item || Number(item.is_active) !== 1) throw requestIdUsedDifferently()
   return { item, id, replayed: stored.body as Record<string, unknown> | undefined }
 }
 
