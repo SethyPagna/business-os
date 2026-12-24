@@ -32,7 +32,6 @@ import { startVisibleInterval } from '../../utils/visibilityPolling.ts'
 import { FOREGROUND_RESUME_REASON } from '../../utils/permissionRefreshAccumulator.ts'
 import { planThrottledSyncReload } from '../../api/syncRuntime.ts'
 import { IMPORT_JOBS_SHARED_LIMIT, onImportJobPush } from '../../utils/importJobRefresh.ts'
-import AppSelect from './AppSelect'
 import PaginationControls from './PaginationControls'
 import ChipRail, { RailChip } from './kit/ChipRail.tsx'
 import { chipIdOfKind, chipsWithAlerts, sectionOfChip } from './notificationKinds.ts'
@@ -175,7 +174,7 @@ const DEFAULT_COLLAPSED: Record<string, boolean> = {
   imports: false,
 }
 
-const NOTIFICATION_PAGE_SIZE_OPTIONS = [10, 20, 50, 100]
+const NOTIFICATION_PAGE_SIZE = 20
 const NOTIFICATION_SUMMARY_TIMEOUT_MS = 8000
 // How often loadSummary re-polls GET /api/notifications/summary while a tab
 // sits open and visible with nothing else prompting a refresh. This is a
@@ -527,7 +526,6 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
   const [savingKey, setSavingKey] = useState('')
   const [kindFilter, setKindFilter] = useState('all')
   const [notificationSearch, setNotificationSearch] = useState('')
-  const [itemLimit, setItemLimit] = useState(20)
   const [sectionPages, setSectionPages] = useState<Record<string, number>>({})
   const [visibilityActive, setVisibilityActive] = useState(() => matchesVisibilityMode(visibility))
   const pageVisible = usePageVisible()
@@ -910,15 +908,15 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
         ].filter((value) => value !== undefined && value !== null).join(' ').toLowerCase()
         return haystack.includes(normalizedNotificationSearch)
       })
-      const totalPages = Math.max(1, Math.ceil(filteredItems.length / itemLimit))
+      const totalPages = Math.max(1, Math.ceil(filteredItems.length / NOTIFICATION_PAGE_SIZE))
       const page = Math.max(1, Math.min(totalPages, Number(sectionPages[section.id] || 1)))
-      const startIndex = (page - 1) * itemLimit
+      const startIndex = (page - 1) * NOTIFICATION_PAGE_SIZE
       return {
         ...section,
         displayLabel,
         displaySummary,
-        items: filteredItems.slice(startIndex, startIndex + itemLimit),
-        hiddenItemCount: Math.max(0, filteredItems.length - (startIndex + itemLimit)),
+        items: filteredItems.slice(startIndex, startIndex + NOTIFICATION_PAGE_SIZE),
+        hiddenItemCount: Math.max(0, filteredItems.length - (startIndex + NOTIFICATION_PAGE_SIZE)),
         filteredItemCount: filteredItems.length,
         unloadedCount: section.truncated ? Math.max(0, Number(section.count || 0) - decoratedItems.length) : 0,
         page,
@@ -927,7 +925,7 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
       }
     }).filter((section) => section.filteredItemCount > 0 || loadingMoreIds[section.id] || (kindFilter === 'all' && !normalizedNotificationSearch))
       .sort((a, b) => (a.id === 'security' ? -1 : b.id === 'security' ? 1 : 0))
-  ), [fullSectionItems, importJobsSection, itemLimit, itemText, kindFilter, loadingMoreIds, normalizedNotificationSearch, renderStructuredCopy, sectionPages, settings, summary.sections, tr])
+  ), [fullSectionItems, importJobsSection, itemText, kindFilter, loadingMoreIds, normalizedNotificationSearch, renderStructuredCopy, sectionPages, settings, summary.sections, tr])
 
   // One chip per kind that has alerts now, whatever the current filter or search hides.
   const kindChips = useMemo(() => chipsWithAlerts(
@@ -968,7 +966,7 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
 
   useEffect(() => {
     setSectionPages({})
-  }, [itemLimit, normalizedNotificationSearch, kindFilter])
+  }, [normalizedNotificationSearch, kindFilter])
 
   // Searching has to look at every row, so it loads the rest of each preview section (low-stock rows sit
   // behind the out-of-stock ones). A kind lives in one section, so choosing it loads only that one.
@@ -1268,8 +1266,8 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
           </div>
 
           <div className="max-h-[70vh] overflow-y-auto px-2 py-2 sm:px-3 sm:py-3">
-            <div className="mb-3 grid gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2 dark:border-slate-700 dark:bg-slate-800/60 sm:grid-cols-[1fr_auto]">
-              <label className="relative sm:col-span-2">
+            <div className="mb-3 grid gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2 dark:border-slate-700 dark:bg-slate-800/60">
+              <label className="relative">
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" aria-hidden="true" />
                 <input
                   type="search"
@@ -1299,19 +1297,6 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
                   </RailChip>
                 ))}
               </ChipRail>
-              <label className="flex items-center gap-2 text-[11px] font-medium text-slate-500 dark:text-slate-300">
-                {tr('per_page', 'Per page', 'ក្នុងមួយទំព័រ')}
-                <AppSelect
-                  value={itemLimit}
-                  onChange={(nextValue) => setItemLimit(Number(nextValue) || 20)}
-                  ariaLabel={tr('per_page', 'Per page', 'ក្នុងមួយទំព័រ')}
-                  className="h-8 w-16"
-                  buttonClassName="h-8 w-16 rounded-lg px-2 py-1 text-xs shadow-none"
-                  menuClassName="min-w-[4rem]"
-                  optionClassName="text-xs"
-                  options={NOTIFICATION_PAGE_SIZE_OPTIONS.map((value) => ({ value, label: value }))}
-                />
-              </label>
             </div>
 
             {loading && !effectiveSections.length ? (
@@ -1406,7 +1391,7 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
                             </button>
                           ))}
                         </div>
-                        <div className="mt-2 flex justify-center"><PaginationControls compact rangeAsPageSize page={section.page} pageSize={itemLimit} totalItems={section.filteredItemCount} label={tr('notifications', 'notifications', 'ការជូនដំណឹង')} t={(key) => tr(key, key, key)} onPageChange={(nextPage) => setSectionPages((current) => ({ ...current, [section.id]: nextPage }))} /></div>
+                        <div className="mt-2 flex justify-center"><PaginationControls compact rangeAsPageSize page={section.page} pageSize={NOTIFICATION_PAGE_SIZE} totalItems={section.filteredItemCount} label={tr('notifications', 'notifications', 'ការជូនដំណឹង')} t={(key) => tr(key, key, key)} onPageChange={(nextPage) => setSectionPages((current) => ({ ...current, [section.id]: nextPage }))} /></div>
                         {section.truncated && !fullSectionItems[section.id] && section.unloadedCount > 0 ? (
                           <div className="mt-2 flex justify-center">
                             <button

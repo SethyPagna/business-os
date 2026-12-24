@@ -114,7 +114,18 @@ try {
     await page.close()
   })
 
-  const loads = (page: Awaited<ReturnType<typeof open>>) => page.evaluate(() => (window as unknown as { __loads: string[] }).__loads)
+  for (const language of ['en', 'km'] as const) await check(`no rows-per-page box ${language}`, async () => {
+    const page = await open(language, 390)
+    const panel = page.locator('[data-notification-filters]').locator('xpath=ancestor::div[contains(@class,"fixed")][1]')
+    const words = (await panel.innerText()).toLowerCase()
+    assert.ok(words.includes(packs[language].notifications.toLowerCase()), 'the whole panel was read')
+    assert.ok(!words.includes(packs[language].per_page.toLowerCase()), 'no "per page"')
+    assert.equal(await panel.getByRole('button', { name: packs[language].per_page }).count(), 0)
+    assert.equal(await page.locator('[data-notification-item-id^="out-"]').count(), 20, 'the size stays 20')
+    await page.close()
+  })
+
+  const loads = (page: Awaited<ReturnType<typeof open>>) =>page.evaluate(() => (window as unknown as { __loads: string[] }).__loads)
   const chipNames = (page: Awaited<ReturnType<typeof open>>) => page.locator('[data-notification-filters] button').allInnerTexts()
   const status = (language: 'en' | 'km', key: string) => packs[language][key].replace(/^[^\p{L}]+/u, '')
   const names = (language: 'en' | 'km') => [
