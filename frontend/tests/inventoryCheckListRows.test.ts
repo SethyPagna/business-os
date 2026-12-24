@@ -210,6 +210,43 @@ const cases: Array<[string, () => Promise<void>]> = [
     const header = await mountPart('InventoryCheckListHeader', { selecting: true, canViewStock: true, canViewCounts: true, t: base.t })
     assert.ok(header.findAll(node => node.textContent === 'Count' && node.className.includes('lg:w-[6.5rem]')).length === 1, 'and the header cell stays aligned')
   }],
+  // ---- owner 24 Dec: every account sees the administrator's row; a missing fact leaves no gap, no empty line and no stray dot. ----
+  ['the five kinds of viewer get the same row: the same parts in the same order, no line starting with a separator, no empty line', async () => {
+    const money = (usd: unknown) => `$${Number(usd).toFixed(2)}`
+    const full = { ...listed[0], id: 540, check_approval: 'waiting', selling_price_usd: 12.5, wholesale_price_usd: 10, cost_price_usd: 2 } as unknown as InventoryCheckProduct
+    const viewers: Array<[string, Record<string, unknown>]> = [
+      ['administrator', { priceText: money, costText: money, onOpenCost: () => {} }],
+      ['stock, no cost', { priceText: money }],
+      ['no prices', {}],
+      ['no stock', { canViewStock: false, canViewCounts: false, priceText: money }],
+      ['no counts', { canViewCounts: false, priceText: money }],
+    ]
+    const partsOf = (s: MountedSurface) => [
+      ...inRow(s, 540, 'data-check-identity').children.map(child => child.getAttribute('data-check-prices') !== null ? child.querySelectorAll('[data-price]').map(node => node.getAttribute('data-price')).join('+') : child.getAttribute('data-expiry') !== null ? 'expiry' : child.getAttribute('data-check-waiting') !== null ? 'waiting' : 'code'),
+      ...allInRow(s, 540, 'data-cell').map(node => node.getAttribute('data-cell') as string).filter(name => flat(cell(s, 540, name)) !== '' && name !== 'count-input'),
+    ].flatMap(part => part.split('+'))
+    let admin: string[] = []
+    for (const [who, props] of viewers) {
+      const s = await mount({ products: [full], ...props })
+      const parts = partsOf(s)
+      if (who === 'administrator') {
+        admin = parts
+        assert.deepEqual(admin, ['code', 'selling', 'wholesale', 'cost', 'waiting', 'expiry', 'now', 'counted', 'last'])
+      }
+      assert.deepEqual(parts, admin.filter(part => parts.includes(part)), `${who}: what is drawn keeps the administrator's order`)
+      const identity = inRow(s, 540, 'data-check-identity'), meta = inRow(s, 540, 'data-inventory-check-meta')
+      assert.ok(!identity.textContent.includes('·'), `${who}: no dot on the identity line`)
+      assert.ok(identity.textContent.trim() !== '' && identity.children.every(child => child.textContent.trim() !== ''), `${who}: no empty identity line or gap`)
+      const facts = meta.children.filter(child => child.getAttribute('data-check-fact') !== null)
+      assert.ok(facts.length > 0 && facts.every(item => item.textContent.trim() !== '' && !item.textContent.trim().startsWith('·')), `${who}: no empty fact, none starting with a dot`)
+      assert.ok(meta.children.filter(child => child.getAttribute('data-check-fact') === null).every(child => child.className.split(/\s+/).includes('hidden') && child.textContent === ''), `${who}: a fact this viewer lacks takes no room below the sheet width`)
+      assert.ok(inRow(s, 540, 'data-inventory-check-main').className.includes('max-sm:grid'), `${who}: the same phone layout`)
+      await s.unmount(); live.pop()
+    }
+    const bare = await mount({ selecting: false, canViewStock: false, canViewCounts: false, products: [{ id: 541, name: 'Bare' }] })
+    assert.equal(allInRow(bare, 541, 'data-check-identity').length, 0, 'no code, no price: no identity line')
+    assert.ok(inRow(bare, 541, 'data-check-facts').className.split(/\s+/).includes('max-lg:hidden'), 'and no empty facts line')
+  }],
   ['no price, cost, sold or customer figure exists on any row, even when an older server still sends it', async () => {
     const legacy = { ...listed[0], selling_price_usd: 2.5, cost_price_usd: 1.2, qty_sold: 4, customer_count: 3 } as unknown as InventoryCheckProduct
     const s = await mount({ products: [legacy], selecting: false })
