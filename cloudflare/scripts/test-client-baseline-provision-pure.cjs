@@ -440,6 +440,7 @@ check('--remote still accepts a fitting client file: comments, single quotes, sp
   standInAccepts([CLIENT_ACCOUNT, NAMED, 'database_id = "eeeeeeee-4444-4444-4444-444444444444"'])
   standInAccepts([`  account_id='${'D'.repeat(32)}'   # not """ ${OWN.account}`, `# database_id = "${OWN.id}"`, 'note = "a # in quotes"', '[[d1_databases]]', `  database_name  =  'client-two'  # was database_name = "first-shop"`])
 })
+
 check('--remote prints forward slashes for a path typed with backslashes', () => {
   const result = run(PROVISION, ['--remote', '--database', 'client-two', '--config', CLIENT_CONFIG.replace(/\//g, '\\')])
   assert.equal(result.status, 0, result.stderr)
