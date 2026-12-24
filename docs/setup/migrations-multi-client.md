@@ -137,6 +137,7 @@ The script prints no command, and exits 1, when:
 | A `--database` that is not 1 to 63 of `A-Z a-z 0-9 _ -`, or starts with `-` | The commands are pasted into a shell. |
 | A `--config` that is empty, starts with `-`, or holds anything but letters, digits and `. _ - / \ :` | The same. A space or `~` is refused too. |
 | `--database=x`, `--config=x`, or either one given twice | One clear value each. |
+| `--through` or `--baseline` with `--remote` | The plan is for the shipped baseline only; the printed stamp command takes neither. |
 | A config file that does not exist or cannot be read | It cannot be checked. |
 | Any `wrangler*.toml` in `cloudflare/` or `cloudflare/console/` | These are the repository's own files. Give a client's file another name or folder. |
 | A config with the same `account_id` as `cloudflare/wrangler.toml` | A new client never lives in that account. |

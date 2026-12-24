@@ -314,6 +314,13 @@ check('--remote refuses a database name or config path that is unsafe to paste, 
   refused(['--database', 'client-two', '--database', 'other', '--config', 'a.toml'], ONCE)
 })
 
+const SHIPPED_ONLY = '--remote prints the plan for the shipped baseline only: do not give --through or --baseline with it.'
+
+check('--remote takes no --through or --baseline: the stamp command it prints would not follow them', () => {
+  const use = ['--database', 'client-two', '--config', CLIENT_CONFIG]
+  for (const extra of [['--through', '268'], ['--through=268'], ['--through', '269'], ['--through'], ['--baseline', 'x'], ['--baseline=x'], ['--baseline', `${slashed(base.baselinePath())} --config wrangler.toml`]]) refused([...use, ...extra], SHIPPED_ONLY)
+})
+
 const UNREADABLE = '--config: the file does not exist or cannot be read (a relative path is read from the cloudflare/ directory).'
 const OWN_FILE = '--config is one of this repository\'s own wrangler files: use the new client\'s own file.'
 const SAME_ACCOUNT = '--config has the same account_id as this repository\'s wrangler.toml: a new client never lives in that account.'

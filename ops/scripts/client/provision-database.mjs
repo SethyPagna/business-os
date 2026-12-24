@@ -89,6 +89,8 @@ function remoteArguments() {
   const given = process.argv.slice(2)
   if (given.some((a) => /^--(database|config)=/.test(a))) die('--database and --config take their value after a space, not after an equals sign.')
   if (['--database', '--config'].some((name) => given.indexOf(name) !== given.lastIndexOf(name))) die('Give --database and --config once each.')
+  // The printed stamp command takes neither, and a --baseline value is pasted unchecked.
+  if (given.some((a) => /^--(through|baseline)(=|$)/.test(a))) die('--remote prints the plan for the shipped baseline only: do not give --through or --baseline with it.')
   const database = arg('--database')
   if (database == null) die('--remote needs --database <name>')
   if (!SAFE_DATABASE.test(database)) die('--database must be 1 to 63 of the characters A-Z a-z 0-9 _ - and must not start with -.')
