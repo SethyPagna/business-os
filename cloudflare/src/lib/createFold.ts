@@ -15,7 +15,7 @@ import { PRODUCT_DISCOUNT_PRICE_FIELDS } from './productDiscountGate'
 import { resolveMergedCostDetail, type MergedCostOutlier } from './productDetailRule'
 import { isRealBarcode, normalizeLeadingZeroBarcodeForCleanup } from './productIdentity'
 import { ProductCreateError, joinedFirstAttempt, requestIdUnusedStatement, isRequestIdUsedAbort } from './productWrites'
-import { completedStockMutationReceiptStatement, executeStockMutationBatch, withStockMutationReceipt, PRODUCT_ALREADY_SAVED, PRODUCT_SAVE_IN_FLIGHT, typeStockMutationAtomicMark, type StockMutationOutcome } from './stockMutationReceipt'
+import { completedStockMutationReceiptStatement, executeStockMutationBatch, withStockMutationReceipt, PRODUCT_ALREADY_SAVED, PRODUCT_SAVE_IN_FLIGHT, type StockMutationAtomicMark, type StockMutationOutcome } from './stockMutationReceipt'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { executeStockTransaction } from './stockTransaction'
 
