@@ -265,9 +265,8 @@ function ListRow({ product, draft, adornment, refusal, columns, sales, countable
   const expiryName = expiry ? expiry.tone === 'expired' ? tr('expired', 'Expired') : expiry.tone === 'soon' ? tr('expiring_soon', 'Expiring soon') : tr('expiry', 'Expiry') : ''
   const identity: Array<[string, ReactNode]> = []
   if (barcode) identity.push(['barcode', <span {...copy(barcode)} className="break-all">{barcode}</span>])
-  if (product.brand) identity.push(['brand', <span {...copy(product.brand)}>{product.brand}</span>])
-  if (product.category) identity.push(['category', <span>{product.category}</span>])
-  // Price details ride the same wrapping line as the barcode and brand, from the fields the row already carries. The VALUE carries the colour (the Products tones, ProductRowParts VALUE_TONE) and its name only invisibly:
+  // Brand and category are not on the row (owner, 24 Dec): a press opens the product, which shows both.
+  // Price details ride the same wrapping line as the barcode, from the fields the row already carries. The VALUE carries the colour (the Products tones, ProductRowParts VALUE_TONE) and its name only invisibly:
   // sr-only text and a tooltip (owner, 17 Nov: drop the words "Selling price" and "Wholesale price", keep the values, highlighted).
   const prices = priceText ? priceFacts(product as unknown as Record<string, unknown>, promotionRules, exchangeRate) : null
   const priceFact = (key: 'selling' | 'wholesale', label: string, money: PriceMoney | null) => {
