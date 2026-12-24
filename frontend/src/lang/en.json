@@ -8254,6 +8254,8 @@
   "inventory_check_popover_matches": "Matches stock",
   "inventory_check_lots_uncounted": "Nothing was submitted. Count every received date of each marked product, or use Matches stock.",
   "inventory_check_lots_uncounted_row": "Not counted: {dates}",
+  "inventory_check_date_left": "1 date left",
+  "inventory_check_dates_left": "{count} dates left",
   "inventory_check_popover_differs": "Does not match: enter what you counted",
   "inventory_check_popover_clear": "Clear this count",
   "inventory_check_popover_loading": "Loading received dates…",

@@ -8254,6 +8254,8 @@
   "inventory_check_popover_matches": "ត្រូវនឹងស្តុក",
   "inventory_check_lots_uncounted": "មិនទាន់បានដាក់ស្នើអ្វីទេ។ សូមរាប់គ្រប់ថ្ងៃចូលទាំងអស់នៃទំនិញដែលបានសម្គាល់ ឬប្រើ «ត្រូវនឹងស្តុក»។",
   "inventory_check_lots_uncounted_row": "មិនទាន់បានរាប់៖ {dates}",
+  "inventory_check_date_left": "នៅសល់ 1 ថ្ងៃចូល",
+  "inventory_check_dates_left": "នៅសល់ {count} ថ្ងៃចូល",
   "inventory_check_popover_differs": "មិនត្រូវ៖ បញ្ចូលចំនួនដែលអ្នករាប់បាន",
   "inventory_check_popover_clear": "សម្អាតការរាប់នេះ",
   "inventory_check_popover_loading": "កំពុងផ្ទុកថ្ងៃចូល…",

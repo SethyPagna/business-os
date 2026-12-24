@@ -21,7 +21,7 @@ import { computeExpiryStatus } from '../pos/posCore.ts'
 import { fmtDateOnly, fmtDateTime24 } from '../../utils/formatters.ts'
 import type { InventoryCheckId, InventoryCheckListMoment, InventoryCheckLotRow, InventoryCheckLotsAnswer, InventoryCheckProduct, InventoryCheckTranslator } from '../../types/inventoryChecks.ts'
 import type { PromotionRule } from '../../utils/promotionRules.ts'
-import { lotTotals, type LotDraft, type StockedDate } from './inventoryCheckLots.ts'
+import { countProgress, datesLeftText, lotTotals, type LotDraft, type StockedDate } from './inventoryCheckLots.ts'
 import { DEFAULT_COUNT_NOTE, isDraftKind, momentOf, rowStatusKind, ROW_STATUS_WORDS, type RowStatusKind } from './inventoryCheckStatus.ts'
 import InventoryCheckCountPopover, { preloadLotEntries } from './InventoryCheckCountPopover.tsx'
 import { costFact, priceFacts, type PriceMoney } from './inventoryPriceFacts.ts'
@@ -207,10 +207,11 @@ function ListRow({ product, draft, adornment, refusal, columns, sales, countable
   const stockKnown = canViewStock && finiteQuantity(product.quantity)
   // Per received date (ic_lot_counts): the count is typed in the popover, per batch; the row shows their sum and opens the popover when it is touched.
   const byBatch = counting && lotCounts && canViewStock && !!loadLots
-  // A count typed on received dates is measured against what those dates showed, not against the whole branch.
+  // The difference printed beside Now is the typed total minus Now. A count typed by received date has one only when countProgress says every date is counted and unmoved.
   const dated = lotCounts && lotTotals(draft?.lots).dates > 0
-  const baseline = dated ? lotTotals(draft?.lots).seen : product.quantity
-  const differs = stockKnown && entry.kind === 'valid' && entry.value !== baseline
+  const progress = dated && stockKnown ? countProgress(product, draft?.lots) : null
+  const difference = dated ? (progress?.kind === 'done' ? progress.difference : null) : stockKnown && entry.kind === 'valid' ? entry.value - (product.quantity as number) : null
+  const differs = difference !== null && (difference !== 0 || (progress?.kind === 'done' && progress.datesDiffer))
   const moment = momentOf(product.check_status, product.check_approval)
   const waiting = moment === 'waiting'
   const wants = (field: ListField) => columns.includes(field)
@@ -252,7 +253,7 @@ function ListRow({ product, draft, adornment, refusal, columns, sales, countable
 
   // The one status icon: what was recorded, or what the unsubmitted draft will be. With a date beside it (the day of the count session the status came from; the full date and time in the tooltip).
   // A row that can be counted always has its icon (no recorded status yet reads as not checked): it is the way into the popover. A heading or an uncheckable row has none.
-  const kind = rowStatusKind({ recorded: product.check_status, approval: product.check_approval, pending: product.check_pending === true, draft: counting ? draft : undefined, stock: stockKnown ? product.quantity : undefined }) ?? (counting ? 'not_checked' : null)
+  const kind = rowStatusKind({ recorded: product.check_status, approval: product.check_approval, pending: product.check_pending === true, draft: counting ? draft : undefined, stock: stockKnown ? product.quantity : undefined, progress }) ?? (counting ? 'not_checked' : null)
   // Only a draft, a waiting count and a count waiting for Fix stock have words; a checked or not-counted row's button is named by the product alone.
   const worded = kind !== null && kind !== 'checked' && kind !== 'not_checked' && kind !== 'in_check'
   const statusWords = kind && kind !== 'checked' ? tr(ROW_STATUS_WORDS[kind].key, ROW_STATUS_WORDS[kind].fallback) : ''
@@ -368,11 +369,12 @@ function ListRow({ product, draft, adornment, refusal, columns, sales, countable
     </div>
     {note ? <p className="mt-1 break-words text-xs leading-relaxed text-gray-600 lg:pl-12 dark:text-gray-300" data-check-note>{note}</p> : null}
     {counting && selected && differs ? <label className="mt-1 flex min-w-0 items-center gap-2 text-xs text-amber-800 lg:pl-12 dark:text-amber-200" data-check-draft-note>
-      <span data-check-difference className="shrink-0 font-semibold tabular-nums">{signedDelta((entry as { value: number }).value - (baseline as number))}</span>
+      <span data-check-difference className="shrink-0 font-semibold tabular-nums">{signedDelta(difference!)}</span>
       <input type="text" value={draft?.note ?? ''} maxLength={500} readOnly={locked} placeholder={tr('inventory_check_note_placeholder', 'Note (optional)')} aria-label={`${tr('inventory_check_note_placeholder', 'Note (optional)')}: ${product.name}`}
         className="h-11 min-w-0 flex-1 rounded-lg border border-gray-300 px-2 text-xs lg:h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-gray-600 dark:bg-gray-900" onChange={event => onNote(product, event.target.value)} />
     </label> : null}
-    {counting && draft?.stockMoved && stockKnown ? <p data-check-stock-moved className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-relaxed text-amber-800 lg:pl-12 dark:text-amber-200">
+    {counting && selected && progress?.kind === 'left' ? <p data-check-dates-left className="mt-1 text-xs leading-relaxed text-gray-600 lg:pl-12 dark:text-gray-300">{datesLeftText(tr, progress.left)}</p> : null}
+    {counting && (draft?.stockMoved || progress?.kind === 'moved') && stockKnown ? <p data-check-stock-moved className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-relaxed text-amber-800 lg:pl-12 dark:text-amber-200">
       <span>{tr('inventory_check_stock_now', 'Stock now {n}').replace('{n}', String(product.quantity))}</span>
       {onConfirmMoved ? <button type="button" data-check-confirm-moved className="min-h-11 rounded-lg border border-amber-500 bg-transparent px-3 text-xs font-semibold text-amber-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 lg:min-h-9 dark:text-amber-200" onClick={() => onConfirmMoved(product)}>{tr('inventory_check_count_is_right', 'Count is right')}</button> : null}
     </p> : null}

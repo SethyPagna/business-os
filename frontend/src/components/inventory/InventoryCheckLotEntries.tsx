@@ -4,7 +4,7 @@ import ChevronUp from 'lucide-react/dist/esm/icons/chevron-up.js'
 import Save from 'lucide-react/dist/esm/icons/save.js'
 import { fmtDateOnly } from '../../utils/formatters.ts'
 import type { InventoryCheckLotRow, InventoryCheckLotsAnswer, InventoryCheckProduct } from '../../types/inventoryChecks.ts'
-import { lotCountOf, rowSetPlan, type LotDraft } from './inventoryCheckLots.ts'
+import { datesLeftText, lotCountOf, rowSetPlan, type CountProgress, type LotDraft } from './inventoryCheckLots.ts'
 import { finiteQuantity, signedDelta } from './InventoryCheckCountEditor.tsx'
 
 // The per-received-date entries of the count popover (ic_lot_counts): one count box per batch that holds stock, and, collapsed at the end, the batches that hold 0 ("Show empty received dates (n)").
@@ -30,9 +30,9 @@ export type InventoryCheckLotEntriesProps = {
   /** Full stock adjusters: Set one date to its typed figure now. Resolves the quantity it holds afterwards, or null when nothing changed. */
   onSet?: (product: InventoryCheckProduct, row: InventoryCheckLotRow, value: string) => Promise<number | null>
   onEnter: (event: KeyboardEvent<HTMLInputElement>) => void
-  /** The sum of what is typed and its difference from what the dates showed (computed from the draft by the popover). */
+  /** The sum of what is typed, and how far the count has got (countProgress): only a finished one has a difference. */
   sumText: string
-  delta: number | null
+  progress: CountProgress | null
   inputClass: string
   toolClass: string
 }
@@ -50,18 +50,18 @@ type LotListProps = {
   onLotCount: (row: InventoryCheckLotRow, value: string) => void
   onLotSet?: (row: InventoryCheckLotRow, value: string) => void
   onEnter: (event: KeyboardEvent<HTMLInputElement>) => void
-  /** Units no received date holds (read-only note), whether more dates exist than one count carries, the sum of what is typed and its difference from what the dates showed. */
+  /** Units no received date holds (read-only note), whether more dates exist than one count carries, the sum of what is typed and how far the count has got. */
   unlotted: number
   more: boolean
   sumText: string
-  delta: number | null
+  progress: CountProgress | null
   inputClass: string
   toolClass: string
 }
 
 const idText = (row: InventoryCheckLotRow) => [row.lotCode ? String(row.lotCode) : '', row.batchNumber ? `#${row.batchNumber}` : ''].filter(Boolean).join(' ')
 
-export default function InventoryCheckLotEntries({ product, carried, loadLots, onDates, draftLots, canViewCounts, locked, tr, onLotCount, onSet, onEnter, sumText, delta, inputClass, toolClass }: InventoryCheckLotEntriesProps) {
+export default function InventoryCheckLotEntries({ product, carried, loadLots, onDates, draftLots, canViewCounts, locked, tr, onLotCount, onSet, onEnter, sumText, progress, inputClass, toolClass }: InventoryCheckLotEntriesProps) {
   const [lots, setLots] = useState<Lots>(carried ? { state: 'ready', rows: product.lot_rows!, more: false } : { state: 'loading' })
   // The dates this branch holds at 0, carried by the row: behind "Show empty received dates", never read here, never part of "matches stock".
   const [emptied, setEmptied] = useState<InventoryCheckLotRow[]>(() => product.empty_lot_rows ?? [])
@@ -89,11 +89,11 @@ export default function InventoryCheckLotEntries({ product, carried, loadLots, o
   const stock = finiteQuantity(product.quantity) ? product.quantity : null
   const unlotted = !lots.more && stock !== null ? stock - lots.rows.reduce((sum, row) => sum + row.quantity, 0) : 0
   return <LotList product={product} rows={lots.rows} emptyRows={carried ? emptied : []} draftLots={draftLots} canViewCounts={canViewCounts} locked={locked} tr={tr} inputClass={inputClass} toolClass={toolClass}
-    unlotted={unlotted} more={lots.more} sumText={sumText} delta={delta} onLotCount={onLotCount} onEnter={onEnter}
+    unlotted={unlotted} more={lots.more} sumText={sumText} progress={progress}onLotCount={onLotCount} onEnter={onEnter}
     onLotSet={onSet ? (row, value) => { void onSet(product, row, value).then(quantity => { if (typeof quantity === 'number') setLotQuantity(row, quantity) }) } : undefined} />
 }
 
-function LotList({ product, rows, emptyRows, draftLots, canViewCounts, locked, tr, onLotCount, onLotSet, onEnter, unlotted, more, sumText, delta, inputClass, toolClass }: LotListProps) {
+function LotList({ product, rows, emptyRows, draftLots, canViewCounts, locked, tr, onLotCount, onLotSet, onEnter, unlotted, more, sumText, progress, inputClass, toolClass }: LotListProps) {
   // Something already typed on an empty date keeps it in view.
   const [shown, setShown] = useState(() => emptyRows.some(row => draftLots?.[String(row.batchId)] !== undefined))
   const open = shown || emptyRows.some(row => draftLots?.[String(row.batchId)] !== undefined)
@@ -109,6 +109,7 @@ function LotList({ product, rows, emptyRows, draftLots, canViewCounts, locked, t
     // What the latest count typed on this batch, kept in the session: it is still there after a reload.
     const recorded = canViewCounts && product.check_approval === 'waiting' ? product.check_lines?.find(entry => entry.scope === 'lot' && entry.batch_id === row.batchId) : undefined
     const setLabel = plan ? tr('inventory_check_lot_set', 'Set to {count}').replace('{count}', String(plan.after)) : ''
+    const difference = typed.kind === 'valid' ? Math.round((typed.value - row.quantity) * 10000) / 10000 : 0
     return <li key={row.batchId} data-popover-lot={row.batchId} data-popover-lot-empty={row.quantity > 0 ? undefined : ''} className="flex min-w-0 items-center gap-x-1.5">
       <span className="min-w-0 flex-1 leading-relaxed">
         <span className="block truncate font-semibold" title={received}>{row.receivedAt ? fmtDateOnly(row.receivedAt) : '—'}{identity ? <span className="ml-1 font-normal text-gray-500 dark:text-gray-400">{identity}</span> : null}</span>
@@ -117,6 +118,7 @@ function LotList({ product, rows, emptyRows, draftLots, canViewCounts, locked, t
           {recorded ? <span data-popover-lot-recorded className="tabular-nums">{tr('inventory_check_counted', 'Counted')} <strong>{recorded.counted}</strong></span> : null}
         </span> : null}
       </span>
+      {difference !== 0 ? <span data-popover-lot-delta className="shrink-0 font-semibold tabular-nums text-amber-800 dark:text-amber-200">{signedDelta(difference)}</span> : null}
       <span className="shrink-0 tabular-nums text-gray-500 dark:text-gray-400" title={tr('inventory_check_now', 'Now')}>{row.quantity}</span>
       <input data-popover-count data-popover-lot-count={row.batchId} type="text" inputMode="decimal" autoComplete="off" value={text} readOnly={locked} placeholder={String(row.quantity)} aria-label={`${received}: ${product.name}`} aria-invalid={typed.kind === 'invalid' ? true : undefined}
         className={`${inputClass} ${typed.kind === 'invalid' ? 'border-red-500' : typed.kind === 'valid' && typed.value !== row.quantity ? 'border-amber-500' : 'border-gray-300 dark:border-gray-600'}`}
@@ -142,7 +144,8 @@ function LotList({ product, rows, emptyRows, draftLots, canViewCounts, locked, t
   <div data-popover-total className="mt-1 flex min-w-0 items-center justify-end gap-2 border-t border-gray-100 pt-1 tabular-nums dark:border-gray-800">
     <span className="text-gray-500 dark:text-gray-400">{tr('inventory_check_popover_total', 'Total')}</span>
     <strong data-popover-sum>{sumText}</strong>
-    {delta !== null && delta !== 0 ? <span data-popover-delta className="font-semibold text-amber-800 dark:text-amber-200">{signedDelta(delta)}</span> : null}
+    {progress?.kind === 'done' && progress.difference !== 0 ? <span data-popover-delta className="font-semibold text-amber-800 dark:text-amber-200">{signedDelta(progress.difference)}</span> : null}
+    {progress?.kind === 'left' ? <span data-popover-left className="text-gray-600 dark:text-gray-300">{datesLeftText(tr, progress.left)}</span> : null}
   </div>
   </>
 }

@@ -195,7 +195,7 @@ try {
     await openCount(surface, '12')
     await surface.type(dateInput(surface, 7), '4')
     assert.equal(rowCount(surface, '12').value, '4', 'the row count is the sum of its batches')
-    assert.equal(statusButton(surface, '12').getAttribute('data-check-status-kind'), 'draft_issue', 'the icon shows the draft: one short')
+    assert.equal(statusButton(surface, '12').getAttribute('data-check-status-kind'), 'draft_empty', 'one date is still to count: neither matches nor differs')
     const lists0 = lists.length, overlays0 = overlays.length
     adjustAnswer = payload => ({ productId: 12, branchId: 1, batchId: payload.batchId, before: { lotQuantity: 5, branchQuantity: 8 }, after: { lotQuantity: 4, branchQuantity: 7 } })
     await surface.click(setButton(surface))

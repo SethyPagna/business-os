@@ -3,7 +3,7 @@ import Check from 'lucide-react/dist/esm/icons/check.js'
 import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import type { InventoryCheckLotRow, InventoryCheckLotsAnswer, InventoryCheckProduct, InventoryCheckTranslator } from '../../types/inventoryChecks.ts'
-import { lotTotals, type LotDraft } from './inventoryCheckLots.ts'
+import { countProgress, lotTotals, type LotDraft } from './inventoryCheckLots.ts'
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import { loadLotEntries } from './inventoryCheckLotChunk.ts'
 // The per-received-date entries are code only a viewer with ic_lot_counts on needs: they load as their own chunk, started when the list draws (preloadLotEntries), so they are there before any tap.
@@ -96,8 +96,8 @@ export default function InventoryCheckCountPopover({ product, draft, byBatch, lo
   const stock = finiteQuantity(product.quantity) ? product.quantity : null
   const dated = lotTotals(draft?.lots)
   const total = parseCount(draft?.count ?? '')
-  const baseline = dated.dates > 0 ? dated.seen : stock
-  const delta = canViewStock && total.kind === 'valid' && typeof baseline === 'number' ? total.value - baseline : null
+  const delta = canViewStock && total.kind === 'valid' && typeof stock === 'number' ? total.value - stock : null
+  const progress = canViewStock && batches && dated.dates > 0 ? countProgress(carried ? product : { ...product, lot_rows: rows, lots_more: false, lots_stale: false }, draft?.lots) : null
 
   function onEnter(event: KeyboardEvent<HTMLInputElement>) {
     if (event.nativeEvent.isComposing || event.key !== 'Enter') return
@@ -133,7 +133,7 @@ export default function InventoryCheckCountPopover({ product, draft, byBatch, lo
         failed={retry => <p data-popover-chunk-failed role="alert" className="ui-error-field flex items-center gap-1"><span className="min-w-0 flex-1 break-words">{tr('inventory_check_popover_chunk_failed', 'The received dates could not load. Your counts are kept.')}</span>
           <button type="button" data-popover-action="retry-entries" className={tool} aria-label={tr('retry', 'Retry')} title={tr('retry', 'Retry')} onClick={retry}><RotateCcw className="h-4 w-4" aria-hidden="true" /></button></p>}>
         <Suspense fallback={<p data-popover-loading role="status" className="px-1 py-2 text-gray-500 dark:text-gray-400">{tr('inventory_check_popover_loading', 'Loading received dates…')}</p>}><InventoryCheckLotEntries product={product} loadLots={loadLots!} carried={carried} onDates={setDates} draftLots={draft?.lots} canViewCounts={canViewCounts} locked={locked} tr={tr} inputClass={input} toolClass={tool}
-        sumText={dated.dates > 0 && dated.valid ? String(dated.counted) : '—'} delta={delta} onLotCount={(row, value) => onLotCount(product, row, value)} onEnter={onEnter} onSet={onLotSet} /></Suspense></LotEntriesBoundary> : null}
+        sumText={dated.dates > 0 && dated.valid ? String(dated.counted) : '—'} progress={progress} onLotCount={(row, value) => onLotCount(product, row, value)} onEnter={onEnter} onSet={onLotSet} /></Suspense></LotEntriesBoundary> : null}
       {ready && !batches ? <div data-popover-single className="flex min-w-0 items-center gap-x-1.5 px-0.5">
         <span className="min-w-0 flex-1 font-semibold">{tr('inventory_check_popover_total', 'Total')}</span>
         <input data-popover-count data-popover-total type="text" inputMode="decimal" autoComplete="off" value={draft?.count ?? ''} readOnly={locked} placeholder={canViewStock && stock !== null ? String(stock) : ''} aria-label={`${tr('inventory_check_count', 'Count')}: ${product.name}`} aria-invalid={total.kind === 'invalid' ? true : undefined}

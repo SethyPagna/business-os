@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHarness, type MemoryNode, type MountedSurface } from './mountedComponentHarness.ts'
-import { countTextFromLots, incompleteLotAnswers, lotCountOf, lotSubmissionLine, lotTotals, rowSetPlan, splitSubmission, staleLotFigures, stockedDatesOf, submissionLineCost, uncountedDates, type LotDraft } from '../src/components/inventory/inventoryCheckLots.ts'
+import { countProgress, countsByTotal, countTextFromLots, incompleteLotAnswers, lotsSeenNow,lotCountOf, lotSubmissionLine, lotTotals, rowSetPlan, splitSubmission, staleLotFigures, stockedDatesOf, submissionLineCost, uncountedDates, type LotDraft } from '../src/components/inventory/inventoryCheckLots.ts'
 import { patchWiredLots, patchWiredRaw, setToAmount, wiredListParams, wiredResult, type WiredList } from '../src/components/inventory/inventoryWired.ts'
 import type { InventoryCheckProduct } from '../src/types/inventoryChecks.ts'
 
@@ -21,6 +21,42 @@ import type { InventoryCheckProduct } from '../src/types/inventoryChecks.ts'
   assert.deepEqual(uncountedDates(stocked, { '7': { count: 'x', seen: 5 }, '9': { count: '3', seen: 3 } }).map(date => date.batchId), [7], 'a mistyped figure is not a count')
   assert.deepEqual(uncountedDates(stocked, { '7': { count: '0', seen: 5 }, '9': { count: '0', seen: 3 } }), [], 'a typed 0 is a count')
   assert.deepEqual(uncountedDates(undefined, { '7': { count: '4', seen: 5 } }), [], 'nothing known, nothing missing: the server stays the backstop')
+}
+
+// ---- the list never shows a difference against part of the stock (owner, 24 Dec) ----
+{
+  const dateRow = (batchId: number, quantity: number) => ({ batchId, receivedAt: '2026-10-01', expiry: null, quantity })
+  const product = { quantity: 16, lot_rows: [dateRow(1, 6), dateRow(2, 10)] }
+  const typed = (first?: string, second?: string, seen: [number, number] = [6, 10]): LotDraft => ({ ...(first === undefined ? {} : { '1': { count: first, seen: seen[0] } }), ...(second === undefined ? {} : { '2': { count: second, seen: seen[1] } }) })
+  assert.deepEqual(countProgress(product, typed('15')), { kind: 'left', left: 1 }, 'dates 6 + 10, 15 typed on the first: one date left, no difference (the old row printed +9)')
+  assert.deepEqual(countProgress(product, typed('15', '0')), { kind: 'done', difference: -1, datesDiffer: true })
+  assert.deepEqual(countProgress(product, typed('15', '10')), { kind: 'done', difference: 9, datesDiffer: true }, '25 typed against Now 16')
+  assert.deepEqual(countProgress(product, typed('7', '9')), { kind: 'done', difference: 0, datesDiffer: true }, 'equal totals, different dates')
+  assert.deepEqual(countProgress(product, typed('6', '10')), { kind: 'done', difference: 0, datesDiffer: false })
+  assert.deepEqual(countProgress(product, typed('x', '10')), { kind: 'unknown' }, 'a mistyped figure gives no number')
+  assert.deepEqual(countProgress({ quantity: 26, lot_rows: [dateRow(1, 16), dateRow(2, 10)] }, typed('15', '10')), { kind: 'moved' }, 'shown 6, the date holds 16 now')
+  assert.deepEqual(countProgress({ quantity: 20, lot_rows: product.lot_rows }, typed('15', '10')), { kind: 'moved' }, 'the dates no longer add up to Now')
+  assert.deepEqual(countProgress({ quantity: 16 }, typed('15')), { kind: 'unknown' }, 'dates not loaded')
+  assert.deepEqual(countProgress({ ...product, lots_stale: true }, typed('15')), { kind: 'unknown' }, 'dates that may be out of date')
+  assert.deepEqual(countProgress({ ...product, lots_more: true }, typed('15')), { kind: 'unknown' }, 'more dates than the row carries')
+  assert.deepEqual(countProgress({ ...product, quantity: null }, typed('15', '10')), { kind: 'unknown' }, 'no Now to compare with')
+  // A figure typed on an empty date counts into the total; the dates to count are still the stocked ones.
+  const withEmpty = { quantity: 16, lot_rows: product.lot_rows, empty_lot_rows: [dateRow(3, 0)] }
+  assert.deepEqual(countProgress(withEmpty, { ...typed('6'), '3': { count: '2', seen: 0 } }), { kind: 'left', left: 1 })
+  assert.deepEqual(countProgress(withEmpty, { ...typed('6', '10'), '3': { count: '2', seen: 0 } }), { kind: 'done', difference: 2, datesDiffer: true })
+
+  assert.equal(countsByTotal(product), false, 'dates that add up are counted by date')
+  assert.equal(countsByTotal({ quantity: 11, lot_rows: [dateRow(1, 5), dateRow(2, 3)] }), true, 'units on no date')
+  assert.equal(countsByTotal({ quantity: 16, lot_rows: [dateRow(1, 6), dateRow(2, 14)] }), true, 'dates above the branch')
+  assert.equal(countsByTotal({ quantity: 0.3, lot_rows: [dateRow(1, 0.1), dateRow(2, 0.2)] }), false, 'decimal noise is not a gap')
+  assert.equal(countsByTotal({ ...product, lots_more: true }), true, 'more dates than the row carries')
+  assert.equal(countsByTotal(product, { totalOnly: true }), true, 'the server said so')
+  assert.equal(countsByTotal({ quantity: 11, lot_rows: [dateRow(1, 5)], lots_stale: true }), false, 'a stale row is read before it is judged')
+  assert.equal(countsByTotal({ quantity: 11 }), false, 'dates not loaded: nothing to judge')
+
+  assert.deepEqual(lotsSeenNow(product, typed('15', '10', [4, 10])), typed('15', '10'), '"Count is right" takes the figures the dates hold now; the counts stay')
+  assert.deepEqual(lotsSeenNow({ ...withEmpty, quantity: 6, lot_rows: [dateRow(1, 6)], empty_lot_rows: [dateRow(2, 0)] }, typed('6', '1')), typed('6', '1', [6, 0]), 'a date that holds nothing now was shown 0')
+  assert.equal(lotsSeenNow({ quantity: 16 }, typed('15')), undefined, 'a row that cannot say leaves them')
 }
 
 // ---- typed text and totals ----------------------------------------------------------------------------------------------------------------------------------
