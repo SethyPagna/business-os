@@ -1,0 +1,477 @@
+// Requests for a shop and the owner's decision on them: nothing but the owner's session and a fresh code
+// can make a request "approved". Run: node scripts/test-console-shops-native.cjs
+'use strict'
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const { createConsole, suite, ROOT } = require('../console/test/harness.cjs')
+const { openShops } = require('../console/test/shops-helpers.cjs')
+
+const { check, mutant, run } = suite()
+const INTAKE = 'console/src/shopIntake.ts'
+const SHOPS = 'console/src/shops.ts'
+const PHONE = '+855000111222'
+const CONTACT = 'Marker Contact Person'
+const NETWORK = '203.0.113.77'
+const DAY = 24 * 60 * 60 * 1000
+
+const worlds = []
+const printed = []
+function world(options = {}, env = { SHOP_REQUESTS: 'on' }) {
+  for (const name of ['log', 'warn', 'error', 'info']) console[name] = (...args) => printed.push(args.map(String).join(' '))
+  const t = createConsole({ mutate: options.mutate, env })
+  worlds.push(t)
+  return t
+}
+
+let keys = 0
+const key = () => `00000000-0000-4000-8000-${String(++keys).padStart(12, '0')}`
+const request = (over = {}) => ({
+  request_key: key(), shop_name: 'Marker Shop', address: 'sunrise-mart', contact_name: CONTACT,
+  phone: PHONE, plan: 'basic', language: 'en', ...over,
+})
+const submit = (t, raw, network = NETWORK) => t.load(INTAKE).submitShopRequest(t.env, raw, network)
+const requests = (t) => t.rows('SELECT * FROM shop_requests ORDER BY id')
+const shops = (t) => t.rows('SELECT * FROM shops ORDER BY id')
+const audits = (t, event) => t.rows('SELECT * FROM audit_log WHERE event = ?', event)
+
+async function owner(options) {
+  const t = world(options)
+  const b = t.browser()
+  await t.setup(b)
+  const res = await t.signIn(b)
+  assert.equal(res.status, 200, res.text)
+  const token = { 'X-Console-Token': res.body.token }
+  const code = () => { t.freshStep(); return { ...token, 'X-Console-Code': t.totp() } }
+  const approve = (id, body = {}, headers = code()) => b.post(`/api/shop-requests/${id}/approve`, { revision: 1, address: 'sunrise-mart', plan: 'basic', ...body }, { headers })
+  const refuse = (id, body = {}, headers = token) => b.post(`/api/shop-requests/${id}/refuse`, { revision: 1, note: 'No', ...body }, { headers })
+  return { t, b, token, code, approve, refuse }
+}
+
+async function closedUntilSwitchedOn(options) {
+  for (const env of [{}, { SHOP_REQUESTS: 'ON' }, { SHOP_REQUESTS: '1' }]) {
+    const t = world(options, env)
+    t.log.length = 0
+    assert.deepEqual(await submit(t, request()), { status: 503, code: 'closed' })
+    assert.equal(t.log.length, 0, 'no statement at all')
+  }
+}
+check('1 with the switch off the door is closed and nothing is read', closedUntilSwitchedOn)
+mutant('the switch is not checked', { file: INTAKE, find: "if (env.SHOP_REQUESTS !== 'on') return", replace: 'if (false) return' }, closedUntilSwitchedOn)
+
+const example = () => JSON.parse(/```json\n([\s\S]*?)\n```/.exec(fs.readFileSync(path.join(ROOT, '..', 'docs', 'contracts', 'shop-requests.md'), 'utf8').replace(/\r\n/g, '\n'))[1])
+async function exampleStoredOnce(options) {
+  const t = world(options)
+  const first = await submit(t, example())
+  assert.equal(first.status, 201, JSON.stringify(first))
+  assert.match(first.reference, /^[A-HJKMNP-Z2-9]{6}$/)
+  assert.deepEqual(await submit(t, example()), { status: 200, code: 'received', reference: first.reference })
+  assert.equal(requests(t).length, 1)
+  assert.equal(audits(t, 'shop_requested').length, 1)
+  assert.equal(audits(t, 'shop_requested')[0].detail, String(requests(t)[0].id))
+  assert.equal(requests(t)[0].phone, '+85512345678')
+  assert.equal(requests(t)[0].state, 'requested')
+}
+check('2 the contract example is stored once, and sending it again answers with the same reference', exampleStoredOnce)
+mutant('a repeat is not recognised', { file: INTAKE, find: 'row.body_hash === hash ?', replace: 'row.body_hash === "" ?' }, exampleStoredOnce)
+
+async function otherBodyRefused(options) {
+  const t = world(options)
+  const raw = request()
+  assert.equal((await submit(t, raw)).status, 201)
+  assert.deepEqual(await submit(t, { ...raw, shop_name: 'Other Shop' }), { status: 409, code: 'request_key_reused' })
+  assert.equal(requests(t).length, 1)
+}
+check('3 the same key with another body is refused', otherBodyRefused)
+mutant('the bodies are not compared', { file: INTAKE, find: 'row.body_hash === hash ?', replace: 'row.body_hash ?' }, otherBodyRefused)
+
+async function twentyAtOnce(options) {
+  const t = world(options)
+  const raw = request()
+  const answers = await Promise.all(Array.from({ length: 20 }, () => submit(t, raw)))
+  assert.deepEqual([...new Set(answers.map((a) => a.reference))].length, 1, JSON.stringify(answers))
+  assert.ok(answers.every((a) => a.code === 'received'), JSON.stringify(answers))
+  assert.equal(answers.filter((a) => a.status === 201).length, 1)
+  assert.equal(requests(t).length, 1)
+  assert.equal(audits(t, 'shop_requested').length, 1)
+  assert.equal(t.rows("SELECT count FROM rate_counters WHERE bucket = 'console:shop:network'")[0].count, 1)
+}
+check('4 twenty identical requests at once store one row and one audit row', twentyAtOnce)
+
+// The repeat is stored after this call has looked and found nothing, just before its insert.
+async function repeatLandsBetween(options) {
+  const t = world(options)
+  const raw = request()
+  let second
+  t.log.hold = { on: /INSERT INTO shop_requests/, fn: async () => { second = await submit(t, raw) } }
+  const first = await submit(t, raw)
+  assert.deepEqual([second.status, first.status, first.reference], [201, 200, second.reference], JSON.stringify(first))
+  assert.equal(requests(t).length, 1)
+  assert.equal(audits(t, 'shop_requested').length, 1)
+}
+check('4 a repeat that lands between the look and the insert gets the same reference', repeatLandsBetween)
+mutant('a second insert is not absorbed', { file: INTAKE, find: ' ON CONFLICT DO NOTHING', replace: '' }, repeatLandsBetween)
+
+const addShop = (t, address, state) => t.db.prepare('INSERT INTO shops (address, address_key, shop_name, plan, state, created_at, state_changed_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+  .run(address, t.load('console/src/shopRequestRules.ts').addressKey(address), 'Held Shop', 'basic', state, new Date().toISOString(), new Date().toISOString())
+async function heldAddresses(options) {
+  const t = world(options)
+  for (const [address, state] of [['one-shop', 'approved'], ['two-shop', 'creating'], ['tri-shop', 'live'], ['off-shop', 'disabled']]) addShop(t, address, state)
+  for (const address of ['one-shop', 'two-shop', 'tri-shop', 'off-shop', 'b-m', 'one-sh0p', 'offshop']) {
+    assert.deepEqual(await submit(t, request({ address })), { status: 409, code: 'address_taken' }, address)
+  }
+  assert.equal(requests(t).length, 0)
+}
+check('5 an address a shop holds, or one that reads like it, is taken in every state', heldAddresses)
+mutant('look-alikes are not compared', { file: INTAKE, find: ' OR address_key = @key LIMIT 1', replace: ' AND @key IS NOT NULL LIMIT 1' }, heldAddresses)
+
+async function twoMayAsk(options) {
+  const t = world(options)
+  const one = await submit(t, request())
+  const two = await submit(t, request({ phone: '+855000999888' }), '198.51.100.20')
+  assert.equal(one.status, 201)
+  assert.equal(two.status, 201, JSON.stringify(two))
+  assert.notEqual(one.reference, two.reference)
+}
+check('6 two people may ask for the same free address', twoMayAsk)
+mutant('a waiting request holds the address', { file: INTAKE, find: 'FROM shops WHERE address = @address', replace: 'FROM (SELECT address, address_key FROM shops UNION SELECT address, address FROM shop_requests) WHERE address = @address' }, twoMayAsk)
+
+async function samePhoneOnce(options) {
+  const t = world(options)
+  assert.equal((await submit(t, request())).status, 201)
+  assert.deepEqual(await submit(t, request({ phone: '+855 000 111 222' })), { status: 409, code: 'already_requested' })
+  assert.equal(requests(t).length, 1)
+  assert.equal(t.rows("SELECT count FROM rate_counters WHERE bucket = 'console:shop:network'")[0].count, 1, 'a refusal counts for nothing')
+}
+check('7 the same phone cannot wait twice for one address', samePhoneOnce)
+mutant('a waiting duplicate is not named', { file: INTAKE, find: 'if (waiting) return', replace: 'if (false) return' }, samePhoneOnce)
+
+const nth = (i) => request({ address: `shop-no${i}`, phone: `+85500${String(1000000 + i)}` })
+const tooMany = (answer, t, stored) => {
+  assert.equal(answer.status, 429, JSON.stringify(answer))
+  assert.equal(answer.code, 'too_many_requests')
+  assert.ok(answer.retryAfterSeconds > 0)
+  assert.equal(requests(t).length, stored)
+}
+const LIMITS = 'console/src/platformLimits.ts'
+async function threeANetwork(options) {
+  const t = world(options)
+  for (let i = 1; i <= 3; i += 1) assert.equal((await submit(t, nth(i))).status, 201)
+  tooMany(await submit(t, nth(4)), t, 3)
+  assert.equal((await submit(t, nth(5), '198.51.100.21')).status, 201)
+}
+check('8 one network stores three a day', threeANetwork)
+mutant('a network may store a fourth', { file: LIMITS, find: 'requestsPerNetworkPerDay: 3', replace: 'requestsPerNetworkPerDay: 4' }, threeANetwork)
+async function lastPlaceTakenBetween(options) {
+  const t = world(options)
+  for (let i = 1; i <= 2; i += 1) assert.equal((await submit(t, nth(i))).status, 201)
+  let other
+  t.log.hold = { on: /INSERT INTO shop_requests/, fn: async () => { other = await submit(t, nth(3)) } }
+  const late = await submit(t, nth(4))
+  assert.equal(other.status, 201)
+  tooMany(late, t, 3)
+}
+check('8 the last place taken between the look and the insert refuses the later one', lastPlaceTakenBetween)
+mutant('the insert does not look at the limits', { file: INTAKE, find: 'WHERE ${free.join(\' AND \')} AND', replace: 'WHERE' }, lastPlaceTakenBetween)
+async function fortyADay(options) {
+  const t = world(options)
+  for (let i = 1; i <= 40; i += 1) assert.equal((await submit(t, nth(i), `198.51.100.${i}`)).status, 201, String(i))
+  tooMany(await submit(t, nth(41), '198.51.100.200'), t, 40)
+}
+check('8 all networks together store forty a day', fortyADay)
+mutant('a forty-first is stored', { file: LIMITS, find: 'requestsPerDay: 40', replace: 'requestsPerDay: 41' }, fortyADay)
+async function twoHundredWaiting(options) {
+  const t = world(options)
+  const insert = t.db.prepare(`INSERT INTO shop_requests (request_key, body_hash, reference, shop_name, address, contact_name, phone, plan, language, state, network, created_at)
+    VALUES (?, 'h', ?, 'n', ?, 'c', ?, 'basic', 'en', 'requested', 'net', '2026-01-01T00:00:00.000Z')`)
+  for (let i = 0; i < 200; i += 1) insert.run(`k${i}`, `r${i}`, `wait${i}`, `p${i}`)
+  tooMany(await submit(t, nth(1)), t, 200)
+}
+check('8 two hundred requests may wait', twoHundredWaiting)
+mutant('a two hundred and first may wait', { file: LIMITS, find: 'waitingRequests: 200', replace: 'waitingRequests: 201' }, twoHundredWaiting)
+
+async function approvalNeedsTheOwnerAndACode(options) {
+  const { t, b, token, approve, code } = await owner(options)
+  await submit(t, request())
+  const stranger = t.browser('198.51.100.9')
+  const body = { revision: 1, address: 'sunrise-mart', plan: 'basic' }
+  assert.equal((await stranger.post('/api/shop-requests/1/approve', body, { headers: code() })).status, 401)
+  assert.equal((await b.post('/api/shop-requests/1/approve', body)).status, 403, 'no token')
+  const without = await approve(1, {}, token)
+  assert.deepEqual([without.status, without.body.code], [403, 'code_required'])
+  const wrong = await approve(1, {}, { ...token, 'X-Console-Code': t.wrongCode() })
+  assert.deepEqual([wrong.status, wrong.body.code], [403, 'code_wrong'])
+  assert.equal(requests(t)[0].state, 'requested')
+  assert.equal(shops(t).length, 1)
+}
+check('9 approval needs the session, the token and a right code', approvalNeedsTheOwnerAndACode)
+mutant('the six-digit code is not asked', { file: SHOPS, find: 'const refused = await requireRecentCode(c)', replace: 'const refused = null' }, approvalNeedsTheOwnerAndACode)
+
+async function approvalMakesOneShop(options) {
+  const { t, approve } = await owner(options)
+  await submit(t, request())
+  const res = await approve(1, { address: 'Sunrise-Shop2', plan: 'pro' })
+  assert.equal(res.status, 200, res.text)
+  const shop = shops(t)[1]
+  assert.deepEqual([shop.address, shop.address_key, shop.shop_name, shop.plan, shop.state, shop.request_id], ['sunrise-shop2', 'sunrlseshop2', 'Marker Shop', 'pro', 'approved', 1])
+  assert.deepEqual([requests(t)[0].state, requests(t)[0].revision, !!requests(t)[0].decided_at], ['approved', 2, true])
+  const rows = audits(t, 'shop_request_approved')
+  assert.equal(rows.length, 1)
+  assert.deepEqual(JSON.parse(rows[0].detail), { request: 1, asked_address: 'sunrise-mart', asked_plan: 'basic', address: 'sunrise-shop2', plan: 'pro' })
+  for (const secret of [PHONE, CONTACT, 'Marker Shop']) assert.ok(!rows[0].detail.includes(secret))
+}
+check('10 approval makes one approved shop and one audit row without names or phone', approvalMakesOneShop)
+mutant('approval is not audited', { file: SHOPS, find: "'shop_request_approved', @network,", replace: "'shop_request_other', @network," }, approvalMakesOneShop)
+
+check('11 two approvals at once make one shop', async () => {
+  const { t, approve, code } = await owner()
+  await submit(t, request())
+  const headers = code()
+  // Both carry their own right code, so the database alone decides.
+  const first = approve(1, {}, headers)
+  const answers = await Promise.all([first, first.then(() => approve(1))])
+  assert.deepEqual(answers.map((a) => a.status), [200, 409])
+  assert.equal(shops(t).length, 2)
+  assert.equal(audits(t, 'shop_request_approved').length, 1)
+})
+async function raceForOneRequest(options) {
+  const { t, approve } = await owner(options)
+  await submit(t, request())
+  // The second decision lands after the first passed its checks, just before its batch.
+  let second
+  t.log.hold = { on: /INSERT INTO shops/, fn: async () => { second = await approve(1) } }
+  const first = await approve(1)
+  assert.deepEqual([second.status, first.status, first.body.code], [200, 409, 'changed'])
+  assert.equal(shops(t).length, 2)
+  assert.equal(audits(t, 'shop_request_approved').length, 1)
+}
+check('11 an approval that lands in between wins, the other changes nothing', raceForOneRequest)
+async function oneAddressTwice(options) {
+  const { t, approve } = await owner(options)
+  await submit(t, request())
+  await submit(t, request({ phone: '+855000999888' }), '198.51.100.20')
+  assert.equal((await approve(1)).status, 200)
+  const res = await approve(2, { address: 'sunr1se-mart' })
+  assert.deepEqual([res.status, res.body.code], [409, 'address_taken'])
+  assert.deepEqual([requests(t)[1].state, requests(t)[1].revision], ['requested', 1])
+  assert.equal(shops(t).length, 2)
+  assert.equal(audits(t, 'shop_request_approved').length, 1)
+}
+check('11 two requests approved to one address: the second stays waiting', oneAddressTwice)
+mutant('a held address is not looked for at approval', { file: SHOPS, find: ' AND NOT EXISTS (SELECT 1 FROM shops WHERE address = @address OR address_key = @key)', replace: ' AND @key IS NOT NULL' }, oneAddressTwice)
+
+async function staleRevision(options) {
+  const { t, approve } = await owner(options)
+  await submit(t, request())
+  const res = await approve(1, { revision: 2 })
+  assert.deepEqual([res.status, res.body.code], [409, 'changed'])
+  assert.deepEqual([requests(t)[0].state, requests(t)[0].revision, shops(t).length], ['requested', 1, 1])
+  assert.equal(audits(t, 'shop_request_approved').length, 0)
+}
+check('12 approval of an old revision changes nothing', staleRevision)
+mutant('the revision is not compared', { file: SHOPS, find: 'AND revision = @revision"', replace: 'AND @revision > 0"' }, staleRevision)
+
+async function badCorrection(options) {
+  const { t, approve, code } = await owner(options)
+  await submit(t, request())
+  const headers = code()
+  const res = await approve(1, { address: 'admin-shop' }, headers)
+  assert.deepEqual([res.status, res.body.fields], [422, { address: 'address_reserved' }])
+  const plan = await approve(1, { plan: 'free' }, headers)
+  assert.deepEqual([plan.status, plan.body.fields], [422, { plan: 'plan_unknown' }])
+  for (const body of [{ state: 'approved' }, { revision: '1' }, { address: 5 }]) assert.equal((await approve(1, body, headers)).status, 400)
+  assert.deepEqual([requests(t)[0].state, shops(t).length], ['requested', 1])
+  assert.equal((await approve(1, {}, headers)).status, 200, 'the same code still works')
+}
+check('13 a reserved or malformed correction changes nothing and spends no code', badCorrection)
+mutant('the code is spent before the body is checked', { file: SHOPS, find: 'const address = checkAddress(body.address)', replace: 'await requireRecentCode(c)\n  const address = checkAddress(body.address)' }, badCorrection)
+
+async function refusedStaysRefused(options) {
+  const { t, approve, refuse } = await owner(options)
+  await submit(t, request())
+  for (const body of [{ note: 'x'.repeat(201) }, { note: 'a\u202eb' }]) assert.equal((await refuse(1, body)).status, 422)
+  for (const body of [{ note: 5 }, { extra: 1 }, { revision: 0 }]) assert.equal((await refuse(1, body)).status, 400)
+  const stale = await refuse(1, { revision: 7 })
+  assert.deepEqual([stale.status, stale.body.code], [409, 'changed'])
+  assert.equal((await refuse(1, { note: '  Not   now ' })).status, 200)
+  assert.deepEqual([requests(t)[0].state, requests(t)[0].revision, requests(t)[0].decision_note], ['refused', 2, 'Not now'])
+  assert.equal(audits(t, 'shop_request_refused').length, 1)
+  assert.equal(audits(t, 'shop_request_refused')[0].detail, '1')
+  for (const revision of [1, 2]) {
+    const res = await approve(1, { revision })
+    assert.deepEqual([res.status, res.body.code], [409, 'changed'])
+  }
+  assert.equal(shops(t).length, 1)
+  assert.equal((await refuse(1, { revision: 2 })).status, 409)
+}
+check('14 a refused request cannot be approved', refusedStaysRefused)
+mutant('a decided request can be approved', { file: SHOPS, find: "\"id = @id AND state = 'requested' AND", replace: '"id = @id AND' }, refusedStaysRefused)
+
+async function oldOnesErased(options) {
+  const { t, b, refuse } = await owner(options)
+  await submit(t, request())
+  await submit(t, request({ address: 'other-mart' }))
+  assert.equal((await refuse(1)).status, 200)
+  assert.equal((await refuse(2)).status, 200)
+  t.db.prepare('UPDATE shop_requests SET decided_at = ? WHERE id = 1').run(new Date(Date.now() - 91 * DAY).toISOString())
+  t.db.prepare('UPDATE shop_requests SET decided_at = ? WHERE id = 2').run(new Date(Date.now() - 89 * DAY).toISOString())
+  const res = await b.get('/api/shops')
+  assert.equal(res.status, 200, res.text)
+  const [old, newer] = requests(t)
+  assert.deepEqual([old.shop_name, old.contact_name, old.phone, old.decision_note, !!old.erased_at], ['', '', '', '', true])
+  assert.deepEqual([newer.shop_name, newer.phone, newer.decision_note, newer.erased_at], ['Marker Shop', PHONE, 'No', null])
+  await b.get('/api/shops')
+  assert.deepEqual(audits(t, 'shop_request_erased').map((r) => r.detail), ['1'])
+}
+check('15 refused requests lose name, phone and note after ninety days', oldOnesErased)
+mutant('nothing is erased', { file: LIMITS, find: 'eraseRefusedAfterDays: 90', replace: 'eraseRefusedAfterDays: 900' }, oldOnesErased)
+
+async function unknownAlike(options) {
+  const { t, approve, refuse } = await owner(options)
+  assert.equal((await t.browser('198.51.100.9').get('/api/shops')).status, 401)
+  for (const id of ['999999', '0', 'abc', '1e3', '-1', '01']) {
+    for (const res of [await approve(id), await refuse(id)]) {
+      assert.deepEqual([res.status, res.body.code, Object.keys(res.body).sort()], [404, 'not_found', ['code', 'requestId']], id)
+    }
+  }
+}
+check('16 the list needs a session and unknown ids all answer alike', unknownAlike)
+mutant('a padded number names a request', { file: SHOPS, find: '/^[1-9]\\d{0,14}$/', replace: '/^\\d{1,15}$/' }, async (options) => {
+  const { t, approve } = await owner(options)
+  await submit(t, request())
+  assert.equal((await approve('01')).status, 404)
+})
+
+check('16 the list shows waiting first, then decided, newest first, page by page', async () => {
+  const { t, b } = await owner()
+  const insert = t.db.prepare(`INSERT INTO shop_requests (request_key, body_hash, reference, shop_name, address, contact_name, phone, plan, language, state, network, created_at)
+    VALUES (?, 'h', ?, 'n', ?, 'c', ?, 'basic', 'en', ?, 'net', '2026-01-01T00:00:00.000Z')`)
+  for (let i = 1; i <= 120; i += 1) insert.run(`k${i}`, `r${i}`, `page${i}`, `p${i}`, i % 2 ? 'requested' : 'approved')
+  const seen = []
+  let before = null
+  do {
+    const res = await b.get(`/api/shops${before ? `?before=${before}` : ''}`)
+    assert.equal(res.status, 200, res.text)
+    assert.equal(res.body.waiting, 60)
+    assert.ok(res.body.requests.length <= 50)
+    seen.push(...res.body.requests)
+    before = res.body.nextBefore
+  } while (before)
+  const odd = Array.from({ length: 60 }, (_, i) => 119 - 2 * i)
+  assert.deepEqual(seen.map((r) => r.id), [...odd, ...odd.map((id) => id + 1)])
+  assert.ok(!('network' in seen[0]) && !('body_hash' in seen[0]) && !('request_key' in seen[0]))
+  assert.equal((await b.get('/api/shops?before=abc')).status, 400)
+})
+
+async function nothingPrivateSaid(options) {
+  // A mutant run leaves its own lines behind; only this run's are judged.
+  if (options.mutate) printed.length = 0
+  const t = world(options)
+  t.log.failOn = /INSERT INTO shop_requests/
+  const answer = await submit(t, request())
+  assert.deepEqual(answer, { status: 500, code: 'server_error' })
+  assert.ok(printed.length > 0, 'the failure was logged')
+  assert.ok(worlds.some((w) => requests(w).some((r) => r.phone === PHONE && r.contact_name === CONTACT)), 'the markers were used')
+  const said = [...printed, ...worlds.flatMap((w) => [...w.log, ...w.rows('SELECT * FROM audit_log').map((r) => JSON.stringify(r))])]
+  for (const secret of [PHONE, CONTACT, 'Marker Shop']) assert.ok(!said.some((line) => line.includes(secret)), secret)
+  if (options.mutate) printed.length = 0
+}
+check('17 no statement, audit row or log line holds a phone or a name', nothingPrivateSaid)
+mutant('the failed request is logged', { file: INTAKE, find: "(error as Error)?.name)", replace: 'JSON.stringify(raw))' }, async (options) => {
+  try {
+    await nothingPrivateSaid(options)
+  } finally {
+    printed.length = 0
+  }
+})
+
+// Every write route of the console, and whether it asks the six-digit code again.
+const ROUTES = {
+  '/api/plans/draft': 'plain', '/api/signin': 'plain', '/api/setup/start': 'plain', '/api/setup/confirm': 'plain',
+  '/api/session/touch': 'plain', '/api/signout': 'plain', '/api/signout-all': 'plain',
+  '/api/shop-requests/:id/approve': 'code', '/api/shop-requests/:id/refuse': 'plain',
+}
+const CODE_BODIES = { '/api/shop-requests/:id/approve': { revision: 1, address: 'sunrise-mart', plan: 'basic' } }
+async function routeTable(options) {
+  const { t, b, token } = await owner(options)
+  const source = fs.readFileSync(path.join(ROOT, 'console', 'src', 'index.ts'), 'utf8')
+  const listed = [...source.matchAll(/app\.(post|put|patch|delete|all|on)\(\s*'([^']+)'/g)].map((m) => m[2])
+  assert.deepEqual([...listed].sort(), Object.keys(ROUTES).sort())
+  await submit(t, request())
+  for (const [route, kind] of Object.entries(ROUTES)) {
+    if (kind !== 'code') continue
+    const res = await b.post(route.replace(':id', '1'), CODE_BODIES[route], { headers: token })
+    assert.deepEqual([res.status, res.body.code], [403, 'code_required'], route)
+  }
+  assert.equal(ROUTES['/api/shop-requests/:id/approve'], 'code')
+}
+check('18 every write route is listed, and approval asks the code', routeTable)
+mutant('the approval route asks no code', { file: SHOPS, find: 'const refused = await requireRecentCode(c)', replace: 'const refused = null' }, routeTable)
+
+check('19 the shops start with BM Shop alone, on the highest plan', () => {
+  const t = world()
+  const highest = t.load('src/lib/planDefinition.generated.ts').PLAN_DEFINITION.plans.at(-1).key
+  const rows = shops(t)
+  assert.equal(rows.length, 1)
+  assert.deepEqual([rows[0].shop_name, rows[0].address, rows[0].address_key, rows[0].plan, rows[0].state, rows[0].request_id], ['BM Shop', 'bm', 'bm', highest, 'live', null])
+})
+
+check('the shops page and its files are served', async () => {
+  const t = world()
+  const b = t.browser()
+  for (const [url, mark] of [['/shops', 'data-page="shops"'], ['/shops.js', 'use strict'], ['/shops.css', '.request'], ['/home', 'href="/shops"']]) {
+    const res = await b.get(url)
+    assert.equal(res.status, 200, url)
+    assert.ok(res.text.includes(mark), url)
+  }
+})
+
+check('the page approves and refuses through the real routes, in both languages', async () => {
+  const { t, b, code } = await owner()
+  await submit(t, request())
+  await submit(t, request({ address: 'other-mart', shop_name: '<img src=x>' }))
+  const page = await openShops(b)
+  assert.equal(page.text('count'), '(2)')
+  assert.ok(page.text('waiting').includes('sunrise-mart.khshop.workers.dev'))
+  assert.ok(page.text('waiting').includes('<img src=x>'), 'shown as text')
+  await page.press('Approve')
+  // Newest first: the form is for other-mart.
+  const form = page.form().elements
+  assert.deepEqual([form.address.value, form.plan.value], ['other-mart', 'basic'])
+  form.code.value = t.wrongCode()
+  await page.submit()
+  assert.deepEqual(page.shown(), ['Wrong code.'])
+  form.address.value = 'bm-admin'
+  form.code.value = code()['X-Console-Code']
+  await page.submit()
+  assert.deepEqual(page.shown(), ['This address is reserved.'])
+  addShop(t, 'held-mart', 'live')
+  form.address.value = 'held-mart'
+  await page.submit()
+  assert.deepEqual(page.shown(), ['This address is taken.'])
+  form.address.value = 'other-mart'
+  form.code.value = code()['X-Console-Code']
+  await page.submit()
+  assert.equal(page.text('count'), '(1)')
+  assert.ok(page.text('shops').includes('Approved. Not created yet.'))
+  await page.press('Refuse')
+  t.db.prepare('UPDATE shop_requests SET revision = 5 WHERE id = 1').run()
+  await page.submit()
+  assert.deepEqual(page.shown(), ['This request changed. Reload.'])
+  t.db.prepare('UPDATE shop_requests SET revision = 1 WHERE id = 1').run()
+  await page.submit()
+  assert.equal(page.text('count'), '(0)')
+  await page.language()
+  assert.ok(page.text('shops').includes('បានយល់ព្រម។ មិនទាន់បង្កើត។'))
+  assert.deepEqual(page.redirects, [])
+})
+check('the home page link is named in the chosen language', async () => {
+  const { b } = await owner()
+  const page = await openShops(b, 'home')
+  assert.equal(page.text('shops-link'), 'Shops')
+  page.stored.set('lang', 'km')
+  await page.language()
+  assert.equal(page.text('shops-link'), 'ហាង')
+})
+
+run()

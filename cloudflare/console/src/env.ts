@@ -9,6 +9,8 @@ export type ConsoleEnv = {
   APP_ENCRYPTION_KEY?: string
   PASSWORD_PEPPER?: string
   SETUP_CODE?: string
+  // Only the exact value "on" lets a request for a shop be stored.
+  SHOP_REQUESTS?: string
 }
 
 export type Session = { id: number; token: string; failedBefore: number }

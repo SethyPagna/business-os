@@ -3,6 +3,7 @@ import { getDb } from '../../src/lib/db'
 import { hasEncryptionKey } from '../../src/lib/secretCrypto'
 import { network, refuse, type ConsoleContext, type ConsoleEnv, type Session } from './env'
 import { planView, saveDraft } from './plans'
+import { approveRequest, refuseRequest, shopList } from './shops'
 import { signIn } from './signin'
 import { openSetupHash, setupConfirm, setupStart } from './setup'
 import { csrfToken, endSession, requireSession } from './session'
@@ -75,6 +76,9 @@ app.get('/plans', (c) => asset(c, 'plans.html'))
 app.get('/setup', async (c) => ((await openSetupHash(c.env)) ? asset(c, 'setup.html') : refuse(c, 404, 'not_found')))
 app.get('/app.js', (c) => asset(c, 'app.js'))
 app.get('/app.css', (c) => asset(c, 'app.css'))
+app.get('/shops', (c) => asset(c, 'shops.html'))
+app.get('/shops.js', (c) => asset(c, 'shops.js'))
+app.get('/shops.css', (c) => asset(c, 'shops.css'))
 
 type Handler = (c: ConsoleContext, body: Record<string, unknown>) => Promise<Response>
 
@@ -109,6 +113,9 @@ function open(handler: Handler) {
 
 app.get('/api/plans', requireSession, planView)
 app.post('/api/plans/draft', requireSession, json(saveDraft))
+app.get('/api/shops', requireSession, shopList)
+app.post('/api/shop-requests/:id/approve', requireSession, json(approveRequest))
+app.post('/api/shop-requests/:id/refuse', requireSession, json(refuseRequest))
 
 app.post('/api/signin', open(signIn))
 app.post('/api/setup/start', open(setupStart))

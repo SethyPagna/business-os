@@ -28,6 +28,17 @@ export async function takeSlot(env: ConsoleEnv, gate: Gate): Promise<number | nu
   return row ? row.window_start : null
 }
 
+// The same count as one statement of a batch, taken only when `where` holds there.
+export function countStatement(gate: Gate, now: number, where: { sql: string; params: Record<string, unknown> }) {
+  return {
+    sql: `INSERT INTO rate_counters (bucket, client_key, window_start, count) SELECT @bucket, @key, @now, 1 WHERE ${where.sql}
+      ON CONFLICT(bucket, client_key) DO UPDATE SET
+        count = CASE WHEN window_start <= @cut THEN 1 ELSE count + 1 END,
+        window_start = CASE WHEN window_start <= @cut THEN @now ELSE window_start END`,
+    params: { bucket: gate.bucket, key: gate.key, now, cut: now - gate.windowMs, ...where.params },
+  }
+}
+
 export async function giveSlotBack(env: ConsoleEnv, gate: Gate, windowStart: number): Promise<void> {
   await getDb(env).prepare('UPDATE rate_counters SET count = count - 1 WHERE bucket = @bucket AND client_key = @key AND window_start = @windowStart AND count > 0')
     .run({ bucket: gate.bucket, key: gate.key, windowStart })

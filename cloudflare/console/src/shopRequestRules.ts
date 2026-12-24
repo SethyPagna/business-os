@@ -1,0 +1,77 @@
+// What a request for a shop may hold. The public door and the owner's approval use the same rules.
+import { PLAN_DEFINITION } from '../../src/lib/planDefinition.generated'
+
+export const FIELDS = ['request_key', 'shop_name', 'address', 'contact_name', 'phone', 'plan', 'language'] as const
+export type ShopRequest = Record<(typeof FIELDS)[number], string>
+export type Parsed =
+  | { code: 'ok'; values: ShopRequest }
+  | { code: 'bad_request' }
+  | { code: 'invalid'; fields: Partial<Record<keyof ShopRequest, string>> }
+type Checked = { value: string; reason: null } | { value: ''; reason: string }
+
+const ADDRESS = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/
+const RESERVED = ('admin api app www home flexos khshop console platform scheduler market marketplace shop shops login signin '
+  + 'signup account accounts support help mail status security billing pay test staging demo sample static assets cdn').split(' ')
+
+// Two addresses that read alike share one key, so neither can pass for the other.
+export const addressKey = (address: string): string => address.replace(/-/g, '')
+  .replace(/[01i358]/g, (char) => ({ 0: 'o', 1: 'l', i: 'l', 3: 'e', 5: 's', 8: 'b' })[char]!)
+  .replace(/rn/g, 'm').replace(/vv/g, 'w')
+
+const RESERVED_KEYS = new Set(RESERVED.map(addressKey))
+const ok = (value: string): Checked => ({ value, reason: null })
+const no = (reason: string): Checked => ({ value: '', reason })
+
+export function checkAddress(raw: string): Checked {
+  const address = raw.trim().toLowerCase()
+  if (address.length < 3 || address.length > 30 || !ADDRESS.test(address)) return no('address_rule')
+  if (address.endsWith('-admin') || address.startsWith('admin') || address.startsWith('flexos')
+    || RESERVED_KEYS.has(addressKey(address))) return no('address_reserved')
+  return ok(address)
+}
+
+// Control and direction-changing characters are refused; the zero-width joiners stay, Khmer needs them.
+const FORBIDDEN = /[\p{Cc}\p{Cs}\u200e\u200f\u202a-\u202e\u2066-\u2069]/u
+
+export function checkText(raw: string, min: number, max: number): Checked {
+  const text = raw.normalize('NFC').replace(/\s+/g, ' ').trim()
+  if (FORBIDDEN.test(text)) return no('invalid_characters')
+  const length = [...text].length
+  if (length < min) return no('required')
+  return length > max ? no('too_long') : ok(text)
+}
+
+export function checkPhone(raw: string): Checked {
+  const phone = raw.replace(/[០-៩]/g, (digit) => String(digit.charCodeAt(0) - 0x17e0)).replace(/[\s\-.()[\]]/g, '')
+  return /^\+?\d{8,15}$/.test(phone) ? ok(phone) : no('phone_rule')
+}
+
+export const checkPlan = (raw: string): Checked => (PLAN_DEFINITION.plans.some((p) => p.key === raw) ? ok(raw) : no('plan_unknown'))
+
+const REQUEST_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+export function parseShopRequest(raw: unknown): Parsed {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { code: 'bad_request' }
+  const input = raw as Record<string, unknown>
+  if (Object.keys(input).length !== FIELDS.length
+    || !FIELDS.every((field) => Object.prototype.hasOwnProperty.call(input, field) && typeof input[field] === 'string')) {
+    return { code: 'bad_request' }
+  }
+  const sent = input as ShopRequest
+  if (!REQUEST_KEY.test(sent.request_key)) return { code: 'bad_request' }
+  const checked: Record<Exclude<keyof ShopRequest, 'request_key'>, Checked> = {
+    shop_name: checkText(sent.shop_name, 1, 60),
+    address: checkAddress(sent.address),
+    contact_name: checkText(sent.contact_name, 1, 60),
+    phone: checkPhone(sent.phone),
+    plan: checkPlan(sent.plan),
+    language: sent.language === 'en' || sent.language === 'km' ? ok(sent.language) : no('language_unknown'),
+  }
+  const fields: Partial<Record<keyof ShopRequest, string>> = {}
+  const values = { request_key: sent.request_key } as ShopRequest
+  for (const [field, result] of Object.entries(checked) as [keyof ShopRequest, Checked][]) {
+    if (result.reason) fields[field] = result.reason
+    else values[field] = result.value
+  }
+  return Object.keys(fields).length ? { code: 'invalid', fields } : { code: 'ok', values }
+}
