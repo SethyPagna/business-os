@@ -475,6 +475,66 @@ async function gapStays(core) {
   console.log('PASS a gap stays until cleared by name; key map, index and log losses are seen')
 }
 
+/** Capture is what keeps a database that has left shut: removing it needs the phase named, and opens all of it at once. */
+async function removeShut(core) {
+  const db = bare()
+  const before = master(db)
+  const driver = core.createD1Driver(d1Over(db))
+  const writers = ordinaryTables(db).filter((name) => name !== 'quota_usage').map((table) => [table, rowWriter(db, table)])
+  for (const [, one] of writers) one.insert()
+  const applying = (pass) => { if (db.prepare("SELECT 1 FROM sqlite_master WHERE name = '_move_route'").get()) db.exec(`UPDATE _move_route SET apply_pass = ${pass}`) }
+  /** Tries an insert, an update and a delete on every table, each undone; returns how many were not refused. */
+  const accepted = () => {
+    let count = 0
+    for (const [, one] of writers) {
+      for (const write of [() => { applying(1); one.remove(); applying(0); one.insert() }, one.renumber, one.remove]) {
+        db.exec('SAVEPOINT probe')
+        try { write(); count += 1 } catch (error) { assert.match(error.message, /database_moved/) }
+        db.exec('ROLLBACK TO probe; RELEASE probe')
+      }
+    }
+    return count
+  }
+  const all = writers.length * 3
+  for (const [phase, hold] of [['left', null], ['returning', null], ['follower', null], ['holding', 3600], ['holding', -1], ['ready', null]]) {
+    await core.installCapture(driver, { phase: 'live', gen: 1 })
+    setRoute(db, phase, hold === null ? null : now(db) + hold)
+    const shut = phase !== 'ready' && !(phase === 'holding' && hold < 0)
+    const installedSchema = master(db)
+    await assert.rejects(core.removeCapture(driver), /move_remove_needs_confirm/, `${phase}: refused`)
+    await assert.rejects(core.removeCapture(driver, { confirmPhase: phase === 'ready' ? 'left' : 'ready' }), /move_remove_needs_confirm/, `${phase}: another phase named`)
+    assert.deepEqual(master(db), installedSchema, `${phase}: nothing removed`)
+    if (shut) assert.equal(accepted(), 0, `${phase}: shut`)
+    if (phase !== 'ready') {
+      await assert.rejects(core.removeCapture(cutting(driver, 1, false), { confirmPhase: phase }), /cut off/)
+      assert.deepEqual(master(db), installedSchema, `${phase}: cut before the commit, nothing removed`)
+      if (shut) assert.equal(accepted(), 0, `${phase}: still shut`)
+      await assert.rejects(core.removeCapture(cutting(driver, 1, true), { confirmPhase: phase }), /cut off/)
+      assert.deepEqual(master(db), before, `${phase}: one transaction, all removed`)
+    } else {
+      // Open already: a table at a time, and each table whole or gone at every cut.
+      await assert.rejects(core.removeCapture(cutting(driver, 3, false), { confirmPhase: phase }), /cut off/)
+      const counts = new Set(captured(db).map((table) => master(db).filter((row) => row.type === 'trigger' && row.tbl_name === table).length))
+      assert.deepEqual([...counts].sort(), [0, 3])
+      await core.removeCapture(driver, { confirmPhase: phase })
+      assert.deepEqual(master(db), before)
+    }
+    assert.equal(accepted(), all, `${phase}: open after removal`)
+  }
+
+  // The phase changes between reading it and the drop.
+  await core.installCapture(driver, { phase: 'live', gen: 2 })
+  const installedSchema = master(db)
+  const moving = { ...driver, atomic: async (stmts, options) => { setRoute(db, 'left'); return driver.atomic(stmts, options) } }
+  await assert.rejects(core.removeCapture(moving), (error) => /move_phase_changed/.test(String(error.raw ?? error.message)))
+  assert.deepEqual(master(db), installedSchema, 'nothing removed once the phase changed')
+  assert.equal(accepted(), 0)
+  await core.removeCapture(driver, { confirmPhase: 'left' })
+  await core.removeCapture(driver)
+  assert.deepEqual(master(db), before, 'removing what is not there does nothing')
+  console.log(`PASS removal: a phase other than live must be named, and shut phases open in one transaction (${writers.length} tables probed)`)
+}
+
 /** captureComplete's answer as a yes or no. */
 async function complete(core, driver) {
   const answer = await core.captureComplete(driver)
@@ -660,7 +720,7 @@ async function sameAsThreeReads(core) {
   console.log(`PASS ${after.length} statements: same rows, log, key map, counts and errors as with the separate refusal (${refused} refused)`)
 }
 
-const CHECKS = [planIgnoresTheMove, everyTable, everyPhase, writeShapes, cutOff, smallGroups, repair, gapStays, logNumbers, sameAsThreeReads, sweep]
+const CHECKS = [planIgnoresTheMove, everyTable, everyPhase, writeShapes, cutOff, smallGroups, repair, gapStays, removeShut, logNumbers, sameAsThreeReads, sweep]
 
 async function main() {
   const core = load()

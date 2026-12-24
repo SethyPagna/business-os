@@ -258,17 +258,30 @@ export async function clearCaptureGap(driver: SqlDriver, table: string): Promise
   await driver.atomic([stmt(`DELETE FROM ${MOVE_GAP_TABLE} WHERE tbl=?`, [table])])
 }
 
-/** Drops the triggers in groups, and the move's tables in the same transaction as the last group. */
-export async function removeCapture(driver: SqlDriver, options: GroupOptions = {}): Promise<void> {
+/**
+ * Drops the triggers and then the move's tables. Only a `live` database may be opened like this; any other phase has to be
+ * named in `confirmPhase`. Each batch fails if the phase has changed since it was read.
+ *
+ * `live` and `ready` take writes anyway, so their tables go a group at a time (a table's three triggers together). In every
+ * other phase the triggers are what keeps the database shut, so all of them go in one transaction: shut until it commits.
+ */
+export async function removeCapture(driver: SqlDriver, options: GroupOptions & { confirmPhase?: MovePhase } = {}): Promise<void> {
   const tablesPerGroup = tablesPerGroupOf(options)
+  const master = await masterRows(driver)
+  const present = moveTriggers(master)
+  const tables = tableNames(master)
+  if (!present.size && !MOVE_TABLES.some((table) => tables.has(table))) return
+  const phase = tables.has(MOVE_ROUTE_TABLE) ? (await rowsOf<{ phase: MovePhase }>(driver, `SELECT phase FROM ${MOVE_ROUTE_TABLE} WHERE id=1`))[0]?.phase : undefined
+  if (!phase || (phase !== 'live' && phase !== options.confirmPhase)) throw new CopyRefusal('move_remove_needs_confirm')
+  const samePhase = `SELECT CASE WHEN EXISTS(SELECT 1 FROM ${MOVE_ROUTE_TABLE} WHERE id=1 AND phase='${phase}') THEN 1 ELSE json_extract('[1]','$[move_phase_changed]') END`
   const byTable = new Map<string, string[]>()
-  for (const { name, tbl_name } of moveTriggers(await masterRows(driver)).values()) {
+  for (const { name, tbl_name } of present.values()) {
     if (!isGuard(name)) byTable.set(tbl_name, [...(byTable.get(tbl_name) ?? []), `DROP TRIGGER IF EXISTS ${quoteIdent(name)}`])
   }
-  // A table's three triggers always go together.
-  const groups = chunk([...byTable.keys()].sort(), tablesPerGroup).map((tables) => tables.flatMap((table) => byTable.get(table) as string[]))
+  const size = phase === 'live' || phase === 'ready' ? tablesPerGroup : byTable.size || 1
+  const groups = chunk([...byTable.keys()].sort(), size).map((group) => group.flatMap((table) => byTable.get(table) as string[]))
   const last = groups.pop() ?? []
-  await inGroups(driver, [...groups, [...last, ...dropTables]], options.pauseMs)
+  await inGroups(driver, [...groups, [...last, ...dropTables]].map((group) => [samePhase, ...group]), options.pauseMs)
 }
 
 /** `problems` names what is wrong, as `kind:object`. */
