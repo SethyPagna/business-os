@@ -33,6 +33,7 @@ function withFees(w) {
   const add = w.data.prepare("INSERT INTO fees(fee_type, label, amount_usd, amount_khr, fee_date, notes) VALUES (?, ?, ?, ?, '2026-01-15', ?)")
   const notes = [null, 'ការចំណាយសាកល្បង', 'long '.repeat(400)]
   for (let i = 1; i <= FEE_ROWS; i += 1) add.run(i % 3 ? 'expense' : 'delivery', `Made-up fee ${i}`, i % 5 ? i / 4 : -i / 4, i * 100, notes[i % 3])
+  assert.deepEqual({ ...w.data.prepare("SELECT sum(notes IS NULL) > 0 AS none, sum(amount_usd < 0) > 0 AS negative, sum(instr(notes, 'ការ') > 0) > 0 AS khmer, sum(length(notes) = 2000) > 0 AS long FROM fees WHERE label LIKE 'Made-up fee %'").get() }, { none: 1, negative: 1, khmer: 1, long: 1 }, 'the made-up rows hold the values they are for')
   return w
 }
 
