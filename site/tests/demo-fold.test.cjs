@@ -611,6 +611,28 @@ check('guided plays scroll at once and place the ring on the next frame', () => 
   assert.strictEqual((ops.match(/reveal\(n\)\r?\n\s+await settle\(\)/g) || []).length, 3)
 })
 
+check('a guided play moves the sideways frame to the control before the ring', () => {
+  const body = demoSrc.split('const reveal = (target) => {')[1].split('// The next frame')[0]
+  // A frame 300 px wide at x 10 over a 1000 px screen.
+  const run = (scrollLeft, x, width, scrollWidth = 1000) => {
+    let painted = 0
+    const screen = {}
+    const box = { scrollLeft, clientWidth: 300, scrollWidth, getBoundingClientRect: () => ({ left: 10, right: 310, width: 300 }) }
+    const target = { parentElement: screen, getBoundingClientRect: () => ({ left: 10 + x - box.scrollLeft, right: 10 + x - box.scrollLeft + width, width, top: 0, bottom: 20 }) }
+    new Function('el', 'getComputedStyle', 'paintFade', 'const reveal = (target) => {' + body + '; return reveal')({ screen, devBox: box, scale: 0.5 }, () => ({}), () => { painted += 1 })(target)
+    const r = target.getBoundingClientRect()
+    return { at: box.scrollLeft, left: r.left - 10, right: 310 - r.right, painted }
+  }
+  const past = run(0, 600, 80)
+  assert.ok(past.left >= 12 && past.right >= 12 && past.painted === 1, 'past the right edge: ' + JSON.stringify(past))
+  const behind = run(500, 100, 80)
+  assert.ok(behind.left === 12 && behind.painted === 1, 'behind the left edge: ' + JSON.stringify(behind))
+  const wide = run(0, 400, 500)
+  assert.strictEqual(wide.left, wide.right, 'a wide control is centred')
+  assert.deepStrictEqual([run(100, 200, 80).at, run(100, 200, 80).painted], [100, 0], 'in sight: nothing moves')
+  assert.deepStrictEqual([run(0, 600, 80, 300).at, run(0, 600, 80, 300).painted], [0, 0], 'a frame that does not scroll')
+})
+
 check('cart: the line discount and the rider are cleared by a named x button', () => {
   for (const lang of ['en', 'km']) {
     for (const phone of [true, false]) {

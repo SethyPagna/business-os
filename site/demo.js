@@ -578,6 +578,23 @@
       }
       a = a.parentElement
     }
+    // In Computer view on a narrow window the frame itself pans sideways, outside the screen.
+    const box = el.devBox
+    if (box && box.scrollWidth > box.clientWidth + 1) {
+      const br = box.getBoundingClientRect()
+      const tr = target.getBoundingClientRect()
+      // The right margin also clears the 34 px fade over that edge.
+      const from = br.left + 12
+      const to = br.right - 34
+      let by = 0
+      if (tr.width > to - from) by = tr.left + tr.width / 2 - br.left - br.width / 2
+      else if (tr.left < from) by = tr.left - from
+      else if (tr.right > to) by = tr.right - to
+      if (by) {
+        box.scrollLeft += by
+        paintFade()
+      }
+    }
   }
 
   // The next frame after a scroll, when the target is where it will stay. The timer covers a hidden tab.
