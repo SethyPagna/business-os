@@ -356,6 +356,219 @@ async function digest(text: string): Promise<string> {
   return [...new Uint8Array(bytes)].map(byte => byte.toString(16).padStart(2, '0')).join('')
 }
 
+// A Set to the figure stock already has (a sale got there first) changes nothing, but it can still be what makes every line of the latest Issue match: the close runs alone, pinned by the
+// same state guard, and the answer says whether it landed. There is no operation and no history row: there is nothing to undo.
+async function closeUnchanged(
+  db: D1Compat, user: SessionUser, unchanged: StockLotSetResult, set: { productId: number; branchId: number; operation: string }, guards: Statement[],
+  markWritten: () => Promise<void>, atomicMark?: import('./stockMutationReceipt').StockMutationAtomicMark,
+): Promise<StockLotSetResult> {
+  const sessionId = crypto.randomUUID(), closingAt = new Date().toISOString()
+  const closeArgs = { ...set, organization: user.organization_id ?? null, generation: 0, actorId: user.id, actorName: actorSnapshot(user) ?? '' }
+  const statements = [...guards, ...closeIssueStatements(closeArgs, closingAt, { sessionId, answer: false })]
+  if (!atomicMark) await markWritten()
+  try {
+    if (atomicMark?.execute) await atomicMark.execute(db, statements)
+    else await executeStockTransaction(db, statements, 'retry')
+  } catch (error) {
+    if (atomicMark?.answered?.(error)) throw error
+    if (error instanceof StockTransactionUnavailableError || error instanceof StockTransactionOutcomeUnknownError) throw error
+    if (isMaintenanceError(error)) return MAINTENANCE_RESPONSE
+    return conflict('Stock changed while saving. No correction was applied; refresh and try again.', 'stock_conflict', { productId: set.productId, ...(unchanged.body.productName ? { productName: unchanged.body.productName } : {}) })
+  }
+  // One read: whether the difference closed, and the count tasks that closed with it.
+  const tasksRead = closedTasksSelect(closeArgs, closingAt, sessionId)
+  const made = await db.prepare(`SELECT EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@sid) AS closed, ${tasksRead.expr} AS tasks`).get<{ closed: number; tasks: string | null }>({ ...tasksRead.params, sid: sessionId })
+  const closedTasks = made?.tasks ? JSON.parse(made.tasks) as string[] : []
+  return { status: 200, body: { ...unchanged.body, issue_closed: made?.closed === 1, ...(closedTasks.length ? { closed_tasks: closedTasks } : {}) } }
+}
+
+// ALL RECEIVED DATES OF ONE PRODUCT IN ONE SET (6.0.3799). A product counted date by date is one statement about the product: either every date is written, or none.
+// Each date keeps the shape of a single lot Set (its own operation row, stock-set:<operation>:<generation> reference and movement), so the ledger, the Stock Changes preview and the
+// branch facts read them as before; what joins them is ONE action_history row and revision_json.group = the first date's operation id, which Undo and Redo replay as a whole.
+// Every statement reads the dates from one JSON parameter, so the number of statements does not grow with the number of dates.
+//   guards   every date's shown quantity (and that it is a date of this product with a row at this branch), and the shown branch quantity
+//   writes   each date to its counted figure; the branch by the sum of the date changes (refused if that would leave the branch below 0)
+export type StockLotSetDate = { batchId: number; quantity: number; expectedLotQuantity: number }
+export type StockLotSetDatesRequest = { productId: number; branchId: number; setScope: 'lot'; lots: StockLotSetDate[]; expectedBranchQuantity: number; reason: string; conditionTag: null }
+
+export const STOCK_SET_TOO_MANY_DATES = 'stock_set_too_many_dates'
+// Binary dust (0.1 + 0.2 - 0.6) must neither refuse a write nor be stored.
+const exactFigure = (value: number) => Math.round(value * 1e9) / 1e9
+const validFigure = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1_000_000_000
+const invalidDates = (): StockLotSetResult => ({ status: 400, body: { error: 'A Set of several received dates needs each date once, with its quantity and the quantity shown, and the branch quantity shown.', code: 'invalid_stock_set' } })
+
+const EACH_DATE = "SELECT json_extract(value,'$.b') FROM json_each(@lines)"
+// The movements of several dates in one statement; `referenceSql` and the per-date figures come from each line of @lines.
+function datesMovementStatement(lines: unknown[], referenceSql: string, params: Record<string, unknown>): Statement {
+  const line = (key: string) => `json_extract(j.value,'$.${key}')`
+  return {
+    sql: `INSERT INTO inventory_movements(product_id,product_name,branch_id,branch_name,movement_type,quantity,
+        unit_cost_usd,unit_cost_khr,total_cost_usd,total_cost_khr,reason,reference_id,user_id,user_name,created_at,batch_id)
+      SELECT @product,@productName,@branch,@branchName,${line('type')},${line('quantity')},${line('unitCostUsd')},${line('unitCostKhr')},${line('totalCostUsd')},${line('totalCostKhr')},
+        ${line('reason')},${referenceSql},@userId,@userName,CURRENT_TIMESTAMP,${line('b')} FROM json_each(@moves) j ORDER BY j.key`,
+    params: { ...params, moves: JSON.stringify(lines) },
+  }
+}
+
+export async function applyStockLotSetDates(
+  db: D1Compat,
+  user: SessionUser,
+  requestId: string,
+  request: StockLotSetDatesRequest,
+  maxDates: number,
+  atomicMark: import('./stockMutationReceipt').StockMutationAtomicMark,
+  closeIssue = false,
+): Promise<StockLotSetResult> {
+  if (getActionTier(user, 'inventory', 'adjust') !== 'full') return { status: 403, body: { error: 'Stock adjustments require Full Access to Inventory.' } }
+  if (!Array.isArray(request.lots) || !request.lots.length) return invalidDates()
+  if (request.lots.length > maxDates) return { status: 400, body: { error: `Too many received dates for one Set (most ${maxDates}). Set them on Products. No stock was changed.`, code: STOCK_SET_TOO_MANY_DATES, max: maxDates } }
+  if (request.lots.some(line => !line || !Number.isSafeInteger(line.batchId) || line.batchId <= 0 || !validFigure(line.quantity) || !validFigure(line.expectedLotQuantity))
+    || new Set(request.lots.map(line => line.batchId)).size !== request.lots.length || !validFigure(request.expectedBranchQuantity)) return invalidDates()
+  if (!request.reason) return { status: 400, body: { error: 'A reason is required for stock adjustments' } }
+  if (stockReasonTooLong(request.reason)) return { status: 400, body: { error: `Reason is too long (max ${STOCK_REASON_MAX_LENGTH} characters)`, code: 'reason_too_long' } }
+  // Without the operation table there is no Undo, and several dates without one Undo is not offered.
+  if (!await operationsAvailable(db) || !atomicMark.execute) return { status: 503, body: { error: 'Stock recording is unavailable. No stock was changed.', code: 'stock_schema_unavailable' } }
+
+  let landing: BranchEffect
+  try {
+    landing = await requestBranchEffect(db, request.branchId, null)
+  } catch (error) {
+    const refusal = branchEffectRefusal(error)
+    if (refusal) return { status: 409, body: refusal }
+    throw error
+  }
+  const facts = await db.prepare(`SELECT
+      (SELECT name FROM products WHERE id=@product) AS product_name,
+      (SELECT name FROM branches WHERE id=@branch) AS branch_name,
+      COALESCE((SELECT quantity FROM branch_stock WHERE product_id=@product AND branch_id=@branch),0) AS branch_quantity,
+      EXISTS(SELECT 1 FROM branch_stock WHERE product_id=@product AND branch_id=@branch) AS branch_exists,
+      (SELECT json_group_array(json_object('b',b.id,'cost',b.unit_cost_usd,'received',b.received_at,'active',b.is_active,'lot',s.quantity))
+        FROM json_each(@ids) j CROSS JOIN product_batches b ON b.id=j.value AND b.variant_product_id=@product
+        CROSS JOIN branch_batch_stock s ON s.batch_id=b.id AND s.branch_id=@branch) AS dates`)
+    .get<{ product_name: string | null; branch_name: string | null; branch_quantity: number; branch_exists: number; dates: string | null }>(
+      { product: request.productId, branch: request.branchId, ids: JSON.stringify(request.lots.map(line => line.batchId)) })
+  if (!facts?.product_name) return { status: 404, body: { error: 'Product not found' } }
+  if (!facts.branch_name) return { status: 400, body: { error: 'An active branch is required before stock can be changed' } }
+  const productName = facts.product_name
+  const named = { productId: request.productId, productName }
+  const read = new Map((JSON.parse(facts.dates || '[]') as Array<{ b: number; cost: number | null; received: string | null; active: number | null; lot: number }>).map(date => [date.b, date]))
+  // A date of another product, or one with nothing recorded at this branch.
+  if (request.lots.some(line => !read.has(line.batchId))) return conflict(`A selected received date of ${productName} does not belong to it at this branch. No stock was changed.`, 'batch_mismatch', named)
+  const branchQuantity = Number(facts.branch_quantity) || 0, branchExists = Number(facts.branch_exists) ? 1 : 0
+  const changedSince = () => conflict(`Stock of ${productName} changed since it was loaded. No stock was changed; count it again.`, 'stock_conflict', named)
+  if (request.expectedBranchQuantity !== branchQuantity || request.lots.some(line => line.expectedLotQuantity !== read.get(line.batchId)!.lot)) return changedSince()
+  const changes = request.lots.map(line => ({ line, date: read.get(line.batchId)!, delta: exactFigure(line.quantity - read.get(line.batchId)!.lot) }))
+  const branchAfter = exactFigure(changes.reduce((sum, change) => sum + change.delta, branchQuantity))
+  // The dates hold more than the branch does: no figure for the branch is right, so none is written.
+  if (branchAfter < 0) return changedSince()
+  const after = { branchQuantity: branchAfter, lotExists: 1, branchExists: branchExists || (branchAfter > 0 ? 1 : 0) }
+  const guardParams = {
+    product: request.productId, branch: request.branchId, branchQty: branchQuantity, branchExists, count: request.lots.length,
+    lines: JSON.stringify(changes.map(change => ({ b: change.line.batchId, lot: change.date.lot }))),
+  }
+  const guards: Statement[] = [
+    guard(`(SELECT COUNT(*) FROM json_each(@lines) j CROSS JOIN product_batches b ON b.id=json_extract(j.value,'$.b') AND b.variant_product_id=@product
+      CROSS JOIN branch_batch_stock s ON s.batch_id=b.id AND s.branch_id=@branch AND s.quantity=json_extract(j.value,'$.lot'))=@count`, guardParams),
+    guard(`COALESCE((SELECT quantity FROM branch_stock WHERE product_id=@product AND branch_id=@branch),0)=@branchQty
+      AND EXISTS(SELECT 1 FROM branch_stock WHERE product_id=@product AND branch_id=@branch)=@branchExists`, guardParams),
+  ]
+  // Raises first, so the running branch figure of no date is ever below the figure left at the end.
+  const moving = changes.filter(change => change.delta !== 0).sort((left, right) => right.delta - left.delta)
+  const base = {
+    success: true, branchId: request.branchId, productId: request.productId, productName, setScope: 'lot', createdSibling: false, movementType: 'set',
+    ...(moving.some(change => change.line.quantity > 0 && Number(change.date.active) !== 1) ? { reactivated: true } : {}),
+    before: { branchQuantity, lotExists: 1, branchExists }, after,
+  }
+  if (!moving.length) {
+    const unchanged: StockLotSetResult = { status: 200, body: { ...base, quantity: 0, lines: [], issue_closed: false } }
+    if (!closeIssue) return unchanged
+    return closeUnchanged(db, user, unchanged, { productId: request.productId, branchId: request.branchId, operation: requestId }, addressedStatements(landing, guards), async () => {}, atomicMark)
+  }
+  if (moving[0].delta > 0) {
+    try { await requireReceivingBranch(db, request.branchId) } catch (error) {
+      if (isReceivingBranchError(error)) return { status: 409, body: RECEIVING_BRANCH_INACTIVE }
+      throw error
+    }
+  }
+
+  const group = crypto.randomUUID()
+  const requestJson = JSON.stringify(request)
+  let running = branchQuantity, runningExists = branchExists
+  let prepared: Array<{ op: string; rid: string; before: Snapshot; after: Snapshot; movement: Record<string, unknown>; change: typeof moving[number] }>
+  try {
+    prepared = moving.map((change, index) => {
+      const op = index === 0 ? group : crypto.randomUUID()
+      const from: Snapshot = { productId: request.productId, branchId: request.branchId, batchId: change.line.batchId, lotQuantity: change.date.lot, branchQuantity: running, lotExists: 1, branchExists: runningExists }
+      running = exactFigure(running + change.delta)
+      runningExists = runningExists || (running > 0 ? 1 : 0)
+      const to: Snapshot = { ...from, lotQuantity: change.line.quantity, branchQuantity: running, branchExists: runningExists }
+      const effect: Effect = { productName, branchName: facts.branch_name, unitCostUsd: change.date.cost ?? null, lotDelta: change.delta, tag: null, reason: request.reason }
+      const note = setNote({ setScope: 'lot', batchId: change.line.batchId } as StockLotSetRequest, from, to, change.date.received)
+      return {
+        op, rid: index === 0 ? requestId : `${requestId}~${index}`, before: from, after: to, change,
+        movement: { b: change.line.batchId, type: change.delta > 0 ? 'adjustment' : 'remove', quantity: Math.abs(change.delta), ...movementCost(effect), reason: `${request.reason} (${note})`, reference: stockSetReference(op, 0) },
+      }
+    })
+  } catch { return { status: 400, body: { error: 'Movement cost is out of range' } } }
+  const response = {
+    ...base, quantity: exactFigure(moving.reduce((sum, change) => sum + Math.abs(change.delta), 0)),
+    lines: prepared.map(part => ({ batchId: part.change.line.batchId, operation_id: part.op, before: part.before, after: part.after })),
+    operation_id: group, generation: 0, server_recorded: true, issue_closed: false,
+  }
+  const requestDigest = await digest(requestJson)
+  const operations = prepared.map((part, index) => ({
+    op: part.op, rid: part.rid, before: part.before, after: part.after, revision: { generation: 0, unitCostUsd: part.change.date.cost ?? null, group },
+    // The first row holds the whole request and the whole answer (a repeat is answered from it); each other row reads as the single Set of its own date.
+    request: index === 0 ? request : { productId: request.productId, branchId: request.branchId, batchId: part.change.line.batchId, quantity: part.change.line.quantity, setScope: 'lot', reason: request.reason, conditionTag: null },
+    response: index === 0 ? response : {},
+  }))
+  const writeParams = {
+    ...guardParams, lines: JSON.stringify(moving.map(change => ({ b: change.line.batchId, to: change.line.quantity }))), branchQty: branchAfter, branchExists: after.branchExists,
+    productDelta: exactFigure(branchAfter - branchQuantity), actor: user.id, actorName: actorSnapshot(user), digest: requestDigest, operations: JSON.stringify(operations),
+    group, payload: JSON.stringify({ applier: STOCK_LOT_SET_KIND, operation_id: group, generation: 0 }), label: `Set ${productName} on ${moving.length} received dates`,
+  }
+  const statements: Statement[] = [
+    ...guards,
+    ...(moving[0].delta > 0 ? [receivingBranchAssertion(request.branchId)] : []),
+    { sql: `INSERT INTO stock_lot_adjustment_operations(id,actor_id,request_id,request_json,request_digest,response_json,before_json,after_json,revision_json)
+      SELECT json_extract(j.value,'$.op'),@actor,json_extract(j.value,'$.rid'),json_extract(j.value,'$.request'),@digest,json_extract(j.value,'$.response'),
+        json_extract(j.value,'$.before'),json_extract(j.value,'$.after'),json_extract(j.value,'$.revision') FROM json_each(@operations) j ORDER BY j.key`, params: writeParams },
+    ...(moving[0].delta > 0 ? [productStockGuardStatement([request.productId], 'active')] : []),
+    // 0154: positive lot stock needs an active lot. Activate first.
+    { sql: `UPDATE product_batches SET is_active=1, updated_at=datetime('now') WHERE id IN (${EACH_DATE} WHERE json_extract(value,'$.to')>0) AND is_active IS NOT 1`, params: writeParams },
+    { sql: `UPDATE branch_batch_stock SET quantity=(SELECT json_extract(j.value,'$.to') FROM json_each(@lines) j WHERE json_extract(j.value,'$.b')=branch_batch_stock.batch_id), updated_at=datetime('now')
+      WHERE branch_id=@branch AND batch_id IN (${EACH_DATE})`, params: writeParams },
+    { sql: `INSERT INTO branch_stock(product_id,branch_id,quantity) SELECT @product,@branch,@branchQty WHERE @branchExists=1
+      ON CONFLICT(product_id,branch_id) DO UPDATE SET quantity=excluded.quantity`, params: writeParams },
+    { sql: 'UPDATE products SET stock_quantity=COALESCE(stock_quantity,0)+@productDelta, updated_at=CURRENT_TIMESTAMP WHERE id=@product AND @productDelta<>0', params: writeParams },
+    datesMovementStatement(prepared.map(part => part.movement), "json_extract(j.value,'$.reference')",
+      { product: request.productId, productName, branch: request.branchId, branchName: facts.branch_name, userId: user.id ?? null, userName: actorSnapshot(user) }),
+    { sql: `INSERT INTO action_history(scope,entity,entity_id,label,reversible,status,undo_payload,redo_payload,created_by_id,created_by_name)
+      VALUES('inventory','stock_quantity_set',@product,@label,1,'undoable',@payload,@payload,@actor,@actorName)`, params: writeParams },
+    { sql: `UPDATE stock_lot_adjustment_operations SET history_id=last_insert_rowid(),
+      response_json=CASE WHEN id=@group THEN json_set(response_json,'$.action_history_id',last_insert_rowid()) ELSE response_json END
+      WHERE id IN (SELECT json_extract(value,'$.op') FROM json_each(@operations))`, params: writeParams },
+    // After the quantity statements, so the match is judged against the stock this Set leaves.
+    ...(closeIssue ? closeIssueStatements({ productId: request.productId, branchId: request.branchId, organization: user.organization_id ?? null, operation: group, generation: 0, actorId: user.id, actorName: actorSnapshot(user) ?? '' }) : []),
+  ]
+  const previous = () => db.prepare('SELECT response_json FROM stock_lot_adjustment_operations WHERE actor_id=@actor AND request_id=@request')
+    .get<{ response_json: string }>({ actor: user.id, request: requestId })
+  try {
+    await atomicMark.execute(db, addressedStatements(landing, statements))
+  } catch (error) {
+    if (atomicMark.answered?.(error)) throw error
+    if (error instanceof StockTransactionUnavailableError || error instanceof StockTransactionOutcomeUnknownError) throw error
+    const activeGuard = productStockGuardError(error)
+    if (activeGuard) throw activeGuard
+    if (isMaintenanceError(error)) return MAINTENANCE_RESPONSE
+    if (isReceivingBranchError(error)) return { status: 409, body: RECEIVING_BRANCH_INACTIVE }
+    if (isBranchRedirectGuardError(error)) return { status: 409, body: await branchRedirectGuardRefusal(db, landing.addressedBranchId, null) }
+    return changedSince()
+  }
+  const stored = await previous()
+  return { status: 200, body: stored ? JSON.parse(stored.response_json) : response }
+}
+
 /**
  * Apply one scoped Set. `markWritten` is the 0192 receipt barrier; it is
  * called immediately before the single atomic batch and never earlier.
@@ -463,26 +676,7 @@ export async function applyStockLotSet(
   if (lotDelta === 0) {
     const unchanged: StockLotSetResult = { status: 200, body: { ...base, movementType: 'set', quantity: 0, before, after, issue_closed: false } }
     if (!closeIssue || request.variance || !recordOperation) return unchanged
-    // A Set to the figure stock already has (a sale got there first) changes nothing, but it can still be what makes every line of the latest Issue match: the close runs alone, pinned by the
-    // same state guard, and the answer says whether it landed. There is no operation and no history row: there is nothing to undo.
-    const sessionId = crypto.randomUUID(), closingAt = new Date().toISOString()
-    const closeArgs = { productId: request.productId, branchId: before.branchId, organization: user.organization_id ?? null, operation: operationRequestId, generation: 0, actorId: user.id, actorName: actorSnapshot(user) ?? '' }
-    const closing = closeIssueStatements(closeArgs, closingAt, { sessionId, answer: false })
-    if (!atomicMark) await markWritten()
-    try {
-      if (atomicMark?.execute) await atomicMark.execute(db, addressedStatements(landing, [stateGuard(before), ...closing]))
-      else await executeStockTransaction(db, addressedStatements(landing, [stateGuard(before), ...closing]), 'retry')
-    } catch (error) {
-      if (atomicMark?.answered?.(error)) throw error
-      if (error instanceof StockTransactionUnavailableError || error instanceof StockTransactionOutcomeUnknownError) throw error
-      if (isMaintenanceError(error)) return MAINTENANCE_RESPONSE
-      return conflict('Stock changed while saving. No correction was applied; refresh and try again.')
-    }
-    // One read: whether the difference closed, and the count tasks that closed with it.
-    const tasksRead = closedTasksSelect(closeArgs, closingAt, sessionId)
-    const made = await db.prepare(`SELECT EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@sid) AS closed, ${tasksRead.expr} AS tasks`).get<{ closed: number; tasks: string | null }>({ ...tasksRead.params, sid: sessionId })
-    const closedTasks = made?.tasks ? JSON.parse(made.tasks) as string[] : []
-    return { status: 200, body: { ...unchanged.body, issue_closed: made?.closed === 1, ...(closedTasks.length ? { closed_tasks: closedTasks } : {}) } }
+    return closeUnchanged(db, user, unchanged, { productId: request.productId, branchId: before.branchId, operation: operationRequestId }, addressedStatements(landing, [stateGuard(before)]), markWritten, atomicMark)
   }
   if (lotDelta > 0) {
     try { await requireReceivingBranch(db, request.branchId) } catch (error) {
@@ -602,6 +796,126 @@ export class StockLotSetReplayError extends Error {
 }
 
 /**
+ * Undo or Redo of a Set of several received dates (applyStockLotSetDates): the same delta rule as one date, for all of them in one batch. One date that cannot cover its change, or a branch that
+ * cannot, refuses the whole replay. `row` is the group's first operation, already checked against the history generation.
+ */
+async function replayStockLotSetDates(db: D1Compat, user: SessionUser, direction: 'undo' | 'redo', historyId: number, expected: number, row: OperationRow): Promise<string[]> {
+  const rows = await db.prepare('SELECT * FROM stock_lot_adjustment_operations WHERE history_id=@history ORDER BY rowid').all<OperationRow>({ history: historyId })
+  const oldState = row.state, next = expected + 1
+  if (rows.some(part => part.generation !== expected || part.state !== oldState)) throw new StockLotSetReplayError('This stock correction generation is stale. Refresh its history.')
+  const target = direction === 'undo' ? 'reversed' : 'applied'
+  const sign = direction === 'undo' ? -1 : 1
+  const reason = (JSON.parse(row.request_json) as StockLotSetDatesRequest).reason
+  const parts = rows.map(part => {
+    const before = JSON.parse(part.before_json) as Snapshot, after = JSON.parse(part.after_json) as Snapshot
+    const delta = exactFigure(after.lotQuantity - before.lotQuantity)
+    return { id: part.id, before, after, delta, change: sign * delta, cost: (JSON.parse(part.revision_json) as { unitCostUsd?: number | null }).unitCostUsd ?? null, forward: stockSetReference(part.id, expected) }
+  }).sort((left, right) => right.change - left.change)
+  const { productId, branchId } = parts[0].before
+  const facts = await db.prepare(`SELECT (SELECT name FROM products WHERE id=@product) AS product_name,
+      (SELECT name FROM branches WHERE id=@branch) AS branch_name, (SELECT is_active FROM branches WHERE id=@branch) AS branch_active,
+      COALESCE((SELECT quantity FROM branch_stock WHERE product_id=@product AND branch_id=@branch),0) AS branch_quantity,
+      (SELECT json_group_array(json_object('b',b.id,'received',b.received_at,'lot',COALESCE(s.quantity,0),
+          'forward',(SELECT id FROM inventory_movements WHERE reference_id=json_extract(j.value,'$.f') ORDER BY id DESC LIMIT 1),
+          'reverted',EXISTS(SELECT 1 FROM inventory_movements WHERE reference_id='revert:' || (SELECT id FROM inventory_movements WHERE reference_id=json_extract(j.value,'$.f') ORDER BY id DESC LIMIT 1))))
+        FROM json_each(@lines) j CROSS JOIN product_batches b ON b.id=json_extract(j.value,'$.b') AND b.variant_product_id=@product
+        LEFT JOIN branch_batch_stock s ON s.batch_id=b.id AND s.branch_id=@branch) AS dates,
+      ${SET_SESSION_FACTS_SQL} AS set_session`)
+    .get<{ product_name: string | null; branch_name: string | null; branch_active: number | null; branch_quantity: number; dates: string | null; set_session: string | null }>({
+      product: productId, branch: branchId, lines: JSON.stringify(parts.map(part => ({ b: part.before.batchId, f: part.forward }))), setActor: row.actor_id, setKey: setCountKey(row.id),
+    })
+  if (Number(facts?.branch_active ?? 1) !== 1) throw new StockLotSetReplayError(UNDO_CLOSED_BRANCH_RETIRED_MESSAGE, 409, UNDO_CLOSED_BRANCH_RETIRED_CODE)
+  const now = new Map((JSON.parse(facts?.dates || '[]') as Array<{ b: number; received: string | null; lot: number; forward: number | null; reverted: number }>).map(date => [date.b, date]))
+  const branchName = facts?.branch_name || 'this branch'
+  for (const part of parts) {
+    const date = now.get(part.before.batchId)
+    const lotNow = Number(date?.lot) || 0
+    if (!date || exactFigure(lotNow + part.change) < 0) {
+      throw new StockLotSetReplayError(
+        `Cannot ${direction}: only ${lotNow} left under a received date at ${branchName}, ${-part.change} needed. Nothing was changed.`, 409,
+        await findConsumingBlocker(db, { productId, branchId, batchId: part.before.batchId, afterMovementId: Number(date?.forward) || 0 }),
+        'revert_insufficient_lot_stock', { available: lotNow, needed: -part.change },
+      )
+    }
+  }
+  const net = exactFigure(parts.reduce((sum, part) => sum + sign * (part.after.branchQuantity - part.before.branchQuantity), 0))
+  const branchNow = Number(facts?.branch_quantity) || 0
+  if (exactFigure(branchNow + net) < 0) {
+    throw new StockLotSetReplayError(
+      `Cannot ${direction}: only ${branchNow} in stock at ${branchName}, ${-net} needed. Nothing was changed.`, 409,
+      await findConsumingBlocker(db, { productId, branchId, batchId: null, afterMovementId: Math.max(0, ...[...now.values()].map(date => Number(date.forward) || 0)) }),
+      'revert_insufficient_branch_stock', { available: branchNow, needed: -net, branch: facts?.branch_name || '' },
+    )
+  }
+  if (direction === 'undo' && [...now.values()].some(date => Number(date.reverted) === 1)) throw new StockLotSetReplayError('This change was already reverted. Nothing was changed.', 409, null, 'already_reverted')
+
+  const params = {
+    product: productId, branch: branchId, operation: row.id, history: historyId, generation: expected, next, target, oldState, net, count: parts.length,
+    status: direction === 'undo' ? 'redoable' : 'undoable', oldStatus: direction === 'undo' ? 'undoable' : 'redoable',
+    lines: JSON.stringify(parts.map(part => ({ b: part.before.batchId, change: part.change, f: part.forward }))),
+  }
+  const statements: Statement[] = [
+    guard(`(SELECT COUNT(*) FROM stock_lot_adjustment_operations WHERE history_id=@history AND generation=@generation AND state=@oldState)=@count
+      AND EXISTS(SELECT 1 FROM action_history h WHERE h.id=@history AND h.status=@oldStatus
+        AND json_extract(h.undo_payload,'$.operation_id')=@operation AND json_extract(h.undo_payload,'$.generation')=@generation)`, params),
+    ...(direction === 'undo' ? [guard(`NOT EXISTS(SELECT 1 FROM json_each(@lines) j WHERE NOT EXISTS(SELECT 1 FROM inventory_movements WHERE reference_id=json_extract(j.value,'$.f'))
+      OR EXISTS(SELECT 1 FROM inventory_movements WHERE reference_id='revert:' || (SELECT id FROM inventory_movements WHERE reference_id=json_extract(j.value,'$.f') ORDER BY id DESC LIMIT 1)))`, params)] : []),
+    guard(`(SELECT COUNT(*) FROM json_each(@lines) j CROSS JOIN product_batches b ON b.id=json_extract(j.value,'$.b') AND b.variant_product_id=@product
+        LEFT JOIN branch_batch_stock s ON s.batch_id=b.id AND s.branch_id=@branch
+        WHERE ROUND(COALESCE(s.quantity,0)+json_extract(j.value,'$.change'),9)>=0)=@count
+      AND ROUND(COALESCE((SELECT quantity FROM branch_stock WHERE product_id=@product AND branch_id=@branch),0)+@net,9)>=0`, params),
+    ...(net > 0 || parts.some(part => part.change > 0) ? [productStockGuardStatement([productId], 'active')] : []),
+    // 0154: positive lot stock needs an active lot. Activate first.
+    { sql: `UPDATE product_batches SET is_active=1, updated_at=datetime('now') WHERE id IN (${EACH_DATE} WHERE json_extract(value,'$.change')>0) AND is_active IS NOT 1`, params },
+    { sql: `INSERT INTO branch_batch_stock(batch_id,branch_id,quantity) SELECT json_extract(value,'$.b'),@branch,json_extract(value,'$.change') FROM json_each(@lines) WHERE json_extract(value,'$.change')>0
+      ON CONFLICT(batch_id,branch_id) DO UPDATE SET quantity=ROUND(quantity+excluded.quantity,9), updated_at=datetime('now')`, params },
+    { sql: `UPDATE branch_batch_stock SET quantity=ROUND(quantity+(SELECT json_extract(j.value,'$.change') FROM json_each(@lines) j WHERE json_extract(j.value,'$.b')=branch_batch_stock.batch_id),9), updated_at=datetime('now')
+      WHERE branch_id=@branch AND batch_id IN (${EACH_DATE} WHERE json_extract(value,'$.change')<0)`, params },
+    ...(net > 0 ? [{ sql: `INSERT INTO branch_stock(product_id,branch_id,quantity) VALUES(@product,@branch,@net)
+      ON CONFLICT(product_id,branch_id) DO UPDATE SET quantity=ROUND(quantity+excluded.quantity,9)`, params }] : []),
+    ...(net < 0 ? [{ sql: 'UPDATE branch_stock SET quantity=ROUND(quantity+@net,9) WHERE product_id=@product AND branch_id=@branch', params }] : []),
+    ...(net !== 0 ? [{ sql: 'UPDATE products SET stock_quantity=COALESCE(stock_quantity,0)+@net, updated_at=CURRENT_TIMESTAMP WHERE id=@product', params }] : []),
+  ]
+  const moves = parts.map(part => {
+    const effect: Effect = { productName: facts?.product_name || `#${productId}`, branchName: facts?.branch_name ?? null, unitCostUsd: part.cost, lotDelta: part.delta, tag: null, reason }
+    const note = setNote({ setScope: 'lot', batchId: part.before.batchId } as StockLotSetRequest, part.before, part.after, now.get(part.before.batchId)?.received ?? null)
+    const raises = direction === 'undo' ? part.delta < 0 : part.delta > 0
+    return { b: part.before.batchId, type: raises ? 'adjustment' : 'remove', quantity: Math.abs(part.delta), ...movementCost(effect),
+      reason: `${direction === 'undo' ? 'Undo' : 'Redo'}: ${reason} (${note})`, f: part.forward, reference: stockSetReference(part.id, next) }
+  })
+  statements.push(datesMovementStatement(moves,
+    direction === 'undo' ? "'revert:' || (SELECT id FROM inventory_movements WHERE reference_id=json_extract(j.value,'$.f') ORDER BY id DESC LIMIT 1)" : "json_extract(j.value,'$.reference')",
+    { product: productId, productName: facts?.product_name || `#${productId}`, branch: branchId, branchName: facts?.branch_name ?? null, userId: user.id ?? null, userName: actorSnapshot(user) }))
+  const origin = facts?.set_session ? JSON.parse(facts.set_session) as { org: number | null; branch: number } : null
+  if (origin || (JSON.parse(row.response_json || '{}') as { issue_closed?: unknown }).issue_closed === true) {
+    const at = new Date().toISOString()
+    const closing = { productId, branchId: origin ? Number(origin.branch) : branchId, organization: origin ? origin.org ?? null : user.organization_id ?? null, operation: row.id, generation: next, actorId: user.id, actorName: actorSnapshot(user) ?? '' }
+    const where = { setActor: row.actor_id, setKey: setCountKey(row.id) }
+    statements.push(...(direction === 'undo'
+      ? [...reopenIssueStatements(closing, at), ...takeBackSetCountStatements(closing, where, at).statements]
+      : [...closeIssueStatements(closing, at, { restore: true }), ...restoreSetCountStatements(closing, where, at).statements]))
+  }
+  statements.push(
+    { sql: "UPDATE stock_lot_adjustment_operations SET generation=@next,state=@target,revision_json=json_set(revision_json,'$.generation',@next) WHERE history_id=@history", params },
+    { sql: `UPDATE action_history SET status=@status,last_error=NULL,updated_at=CURRENT_TIMESTAMP,
+      undo_payload=json_set(undo_payload,'$.generation',@next),redo_payload=json_set(redo_payload,'$.generation',@next) WHERE id=@history`, params },
+  )
+  const boards = () => [...new Set([branchId, origin ? Number(origin.branch) : branchId])].map(icTasksNamespace)
+  try {
+    await executeStockTransaction(db, statements, 'retry')
+  } catch (error) {
+    const current = await db.prepare('SELECT generation,state FROM stock_lot_adjustment_operations WHERE id=@operation').get<OperationRow>({ operation: row.id })
+    if (current?.generation === next && current.state === target) return boards()
+    if (error instanceof StockTransactionUnavailableError || error instanceof StockTransactionOutcomeUnknownError) throw error
+    const activeGuard = productStockGuardError(error)
+    if (activeGuard) throw activeGuard
+    if (isMaintenanceError(error)) throw new StockLotSetReplayError('Maintenance is in progress. Nothing was changed.', 503)
+    throw new StockLotSetReplayError('The stock changed while this was being saved. Nothing was changed; refresh and try again.', 409, null, 'stock_changed')
+  }
+  return boards()
+}
+
+/**
  * Server-side undo/redo of one scoped Set generation. Answers the extra cache namespaces it moved (P2.3: the task board of the branch of the Set, and of its count session's branch): the History route
  * adds them to its ONE bump call (the branch is known only here, not in the history payload). A replay that changed nothing answers none.
  */
@@ -632,7 +946,8 @@ export async function replayStockLotSet(
   const request = JSON.parse(row.request_json) as StockLotSetRequest
   const before = JSON.parse(row.before_json) as Snapshot
   const after = JSON.parse(row.after_json) as Snapshot
-  const revision = JSON.parse(row.revision_json || '{}') as { heldLotId?: number; unitCostUsd?: number | null }
+  const revision = JSON.parse(row.revision_json || '{}') as { heldLotId?: number; unitCostUsd?: number | null; group?: string }
+  if (revision.group) return replayStockLotSetDates(db, user, direction, historyId, expected, row)
   const facts = await db.prepare(`SELECT (SELECT name FROM products WHERE id=@product) AS product_name,
       (SELECT name FROM branches WHERE id=@branch) AS branch_name, (SELECT is_active FROM branches WHERE id=@branch) AS branch_active,
       (SELECT received_at FROM product_batches WHERE id=@batch) AS received_at,

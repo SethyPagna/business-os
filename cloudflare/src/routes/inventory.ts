@@ -1721,6 +1721,14 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
   // and behaves exactly as before: add straight to productId/branchId.
   const unlockPricing = type === 'add' && Boolean(body.unlockPricing) && body.pricing && typeof body.pricing === 'object'
 
+  // `lots`: all the received dates of one product in ONE scoped Set (lib/stockLotAdjustment.ts applyStockLotSetDates). Each line carries its own quantity and shown quantity, so the request carries none.
+  if (body.lots !== undefined) {
+    if (type !== 'set' || body.setScope !== 'lot' || variance || body.approvalClaim !== undefined || body.quantity !== undefined || body.batchId !== undefined
+      || body.expectedLotQuantity !== undefined || conditionTag || typeof body.expectedBranchQuantity !== 'number') {
+      return c.json({ error: 'A Set of several received dates names its dates, the branch quantity shown and a reason, and nothing else.', code: 'invalid_stock_set' }, 400)
+    }
+    quantity = 0
+  }
   if (!productId || !Number.isFinite(quantity)) return c.json({ error: 'Missing required fields' }, 400)
   if (!['add', 'remove', 'set'].includes(type)) return c.json({ error: 'Invalid stock action' }, 400)
   if (freeQuantity > 0 && (type !== 'add' || attribution === 'correction')) return c.json(FREE_QUANTITY_NOT_RECEIPT, 400)
@@ -1751,16 +1759,23 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
     const requestIdText = typeof body.client_request_id === 'string' ? body.client_request_id.trim() : ''
     // Loaded on first use, like undoAppliers.ts loads it: only a scoped Set
     // needs it, and every other /adjust stays byte-identical.
-    const { applyStockLotSet, scopedSetBump } = await import('../lib/stockLotAdjustment')
+    const { applyStockLotSet, applyStockLotSetDates, scopedSetBump } = await import('../lib/stockLotAdjustment')
     // ic_lot_counts: a Set that leaves every line of the product's latest Issue matching stock closes it in the same batch (answered as issue_closed).
     const closeIssue = !variance && await (await import('../lib/readSwitches')).readSwitch(c.env, 'ic_lot_counts')
-    const result = await applyStockLotSet(getDb(c.env), user, /^[A-Za-z0-9_-]{8,120}$/.test(requestIdText) ? requestIdText : null, {
-      productId, branchId, batchId: Number(body.batchId), quantity,
-      setScope: body.setScope as 'lot' | 'branch', reason: reason || '', conditionTag,
-      ...(expectedLotQuantity === undefined ? {} : { expectedLotQuantity }),
-      ...(expectedBranchQuantity === undefined ? {} : { expectedBranchQuantity }),
-      ...(variance ? { variance } : {}),
-    }, markWritten, () => branchRedirectTarget(c), atomicMark, closeIssue)
+    const dates = body.lots === undefined ? null : Array.isArray(body.lots) ? body.lots as Array<Record<string, unknown> | null> : []
+    const result = dates
+      // runAdjustAction is the only caller and always requires a receipt, so the request id and the atomic mark are present.
+      ? await applyStockLotSetDates(getDb(c.env), user, requestIdText, {
+        productId, branchId, setScope: 'lot', expectedBranchQuantity: expectedBranchQuantity as number, reason: reason || '', conditionTag: null,
+        lots: dates.map(line => ({ batchId: Number(line?.batchId), quantity: line?.quantity as number, expectedLotQuantity: line?.expectedLotQuantity as number })),
+      }, getPlanLimits(c.env).stockSetDatesPerWrite, atomicMark as StockMutationAtomicMark, closeIssue)
+      : await applyStockLotSet(getDb(c.env), user, /^[A-Za-z0-9_-]{8,120}$/.test(requestIdText) ? requestIdText : null, {
+        productId, branchId, batchId: Number(body.batchId), quantity,
+        setScope: body.setScope as 'lot' | 'branch', reason: reason || '', conditionTag,
+        ...(expectedLotQuantity === undefined ? {} : { expectedLotQuantity }),
+        ...(expectedBranchQuantity === undefined ? {} : { expectedBranchQuantity }),
+        ...(variance ? { variance } : {}),
+      }, markWritten, () => branchRedirectTarget(c), atomicMark, closeIssue)
     // One awaited bump call for the whole Set (W3 Slice A): one quota upsert on Free, and the next read already keys on the new versions.
     const setBumps: string[] = []
     if (result.status === 200 && result.body.issue_closed === true && !result.body.replayed) setBumps.push('inventory_checks', icTasksNamespace(Number(result.body.branchId) || branchId))
@@ -1772,8 +1787,8 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
       c.executionCtx.waitUntil(Promise.all([
         audit(c.env, user?.id ?? null, actorSnapshot(user), 'stock_set', 'product', productId, {
           // A variance line names no figure of its own: the figure written is the writer's, from its answer.
-          type: 'set', setScope: body.setScope, quantity: variance ? (body.setScope === 'lot' ? (result.body.after as { lotQuantity?: number } | undefined)?.lotQuantity : (result.body.after as { branchQuantity?: number } | undefined)?.branchQuantity) ?? null : quantity,
-          reason, branchId, batchId: Number(body.batchId), conditionTag, ...(result.body.variance ? { variance: result.body.variance } : {}),
+          type: 'set', setScope: body.setScope, quantity: variance ? (body.setScope === 'lot' ? (result.body.after as { lotQuantity?: number } | undefined)?.lotQuantity : (result.body.after as { branchQuantity?: number } | undefined)?.branchQuantity) ?? null : dates ? (result.body.after as { branchQuantity?: number } | undefined)?.branchQuantity ?? null : quantity,
+          reason, branchId, ...(dates ? { lots: result.body.lines } : { batchId: Number(body.batchId) }), conditionTag, ...(result.body.variance ? { variance: result.body.variance } : {}),
           operationId: result.body.operation_id ?? null, before: result.body.before, after: result.body.after,
         }),
         broadcast(c.env, 'products', { action: 'update', id: productId }),
