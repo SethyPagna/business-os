@@ -53,10 +53,10 @@ const SIDE_MENU: Record<string, string> = {
   'products:products': 'products',
   'review:review': 'review',
   'review:audit': 'audit_log',
+  'inventory:products': 'inventory',
 }
 // Destinations no other list draws an icon for.
-// inventory:products is one view inside Inventory, not the page: Count sessions already holds the page's clipboard (mobileHomeTiles wants distinct tiles).
-const PHONE_ONLY = ['inventory:products', 'inventory:sessions','inventory:tasks', 'products:stock_changes', 'products:stock_in_sessions', 'products:duplicates']
+const PHONE_ONLY = ['inventory:sessions', 'inventory:tasks','products:stock_changes', 'products:stock_in_sessions', 'products:duplicates']
 // PromotionsPage.tsx was held by another builder in pass 1; remove these two when it follows.
 const PENDING_HUB = ['promotions:rules', 'promotions:discounts']
 

@@ -16,6 +16,7 @@ const icon = (name: string) => new RegExp(`lucide-react/dist/esm/icons/${name}\\
 const ROWS: Row[] = [
   // Destinations
   { file: 'navigation/Sidebar.tsx', meaning: 'Branches, Users, Loyalty, Audit log', has: [/branches: Store,/, /users: UserCog,/, /loyalty_points: Gift,/, /audit_log: ScrollText,/], lacks: [icon('building-2'), icon('users'), icon('ticket')] },
+  { file: 'navigation/Sidebar.tsx', meaning: 'Inventory page', has: [/inventory: PackageSearch,/], lacks: [icon('clipboard-list')] },
   { file: 'branches/BranchesHubPage.tsx', meaning: 'Branches overview', has: [/id: 'overview'[^\n]*icon: Store,/], lacks: [icon('building-2')] },
   { file: 'sales/SalesHubPage.tsx', meaning: 'Returns', has: [/id: 'returns'[^\n]*icon: Undo2,/], lacks: [icon('rotate-ccw')] },
   { file: 'contacts/Contacts.tsx', meaning: 'Suppliers', has: [/id: 'suppliers'[^\n]*icon: Factory /], lacks: [icon('warehouse')] },

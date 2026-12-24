@@ -18,7 +18,7 @@ import Store from 'lucide-react/dist/esm/icons/store.js'
 import Gift from 'lucide-react/dist/esm/icons/gift.js'
 import ScrollText from 'lucide-react/dist/esm/icons/scroll-text.js'
 import UserCog from 'lucide-react/dist/esm/icons/user-cog.js'
-import ClipboardList from 'lucide-react/dist/esm/icons/clipboard-list.js'
+import PackageSearch from 'lucide-react/dist/esm/icons/package-search.js'
 import DatabaseBackup from 'lucide-react/dist/esm/icons/database-backup.js'
 import Download from 'lucide-react/dist/esm/icons/download.js'
 import FolderOpen from 'lucide-react/dist/esm/icons/folder-open.js'
@@ -171,7 +171,7 @@ const ICONS_BY_ID: Record<string, LucideIcon> = {
   loyalty_points: Gift,
   pos: ShoppingCart,
   products: Package,
-  inventory: ClipboardList,
+  inventory: PackageSearch,
   branches: Store,
   sales: BadgeDollarSign,
   contacts: BookUser,
