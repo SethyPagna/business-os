@@ -143,6 +143,12 @@ const CATALOG_PRODUCTS_SHOP_DAY_GROWTH_BYTES = 1_122
 // packs, its code in the sign-in error list and the refusal map, and the customer sign-in panel showing it. A shopper who signs in during a move must read it,
 // so none of it can load on demand. The ceiling is the old one plus exactly this weight.
 const CATALOG_PRODUCTS_DATABASE_MOVE_GROWTH_BYTES = 306
+// Old-app restart (6.0.3757): 182 bytes and no chunk (main 4e44df21e = 986,374 B / 31 chunks, with it 986,556 B / 31; per chunk: app-shared +308, catalog-products -126).
+// By per-module minified size: utils/appUpdate +354 (an app too old to save restarts after one question: the quiet refusal, the agreed discard and the leave-page guard),
+// utils/writeErrorPresentation +80 (the "Old app. Not saved." bar and its restart flag), less the shorter storefront words. Both modules sit in app-shared, which the
+// storefront loads whole: the update bar and the write-error bar import them. restartAskingOnce (about 150 B of it) is called only by the staff root; it stays in
+// appUpdate so the one discard path has one home. The ceiling is the old one plus exactly this weight.
+const CATALOG_PRODUCTS_RESTART_GUARD_GROWTH_BYTES = 182
 const CATALOG_PRODUCTS_BASELINE_CHUNKS = 28
 const PUBLIC_PRELOAD_BASELINE_CHUNKS = 36
 const BUDGET_TOLERANCE = 1.10
@@ -164,8 +170,8 @@ await runTest('the catalog-products closure stays within +10% of its measured ba
     'no chunk of the catalog-products closure carries the Expenses report endpoint',
   )
   assert.ok(
-    bytes <= CATALOG_PRODUCTS_BASELINE_BYTES * BUDGET_TOLERANCE + CATALOG_PRODUCTS_P07_GROWTH_BYTES + CATALOG_PRODUCTS_B4_GROWTH_BYTES + CATALOG_PRODUCTS_D1_GROWTH_BYTES + CATALOG_PRODUCTS_D1_BELL_GROWTH_BYTES + CATALOG_PRODUCTS_TRANSLATE_GUARD_GROWTH_BYTES + CATALOG_PRODUCTS_SHOP_DAY_GROWTH_BYTES + CATALOG_PRODUCTS_DATABASE_MOVE_GROWTH_BYTES,
-    `catalog-products closure grew past +10% of the ${CATALOG_PRODUCTS_BASELINE_BYTES}-byte baseline plus the ${CATALOG_PRODUCTS_P07_GROWTH_BYTES} bytes of 6.0.1048, the ${CATALOG_PRODUCTS_B4_GROWTH_BYTES} bytes of B4, the ${CATALOG_PRODUCTS_D1_GROWTH_BYTES} bytes of the D1 audit, the ${CATALOG_PRODUCTS_TRANSLATE_GUARD_GROWTH_BYTES} bytes of the Translate guard, the ${CATALOG_PRODUCTS_SHOP_DAY_GROWTH_BYTES} bytes of the shop-day windows and the ${CATALOG_PRODUCTS_DATABASE_MOVE_GROWTH_BYTES} bytes of the database-move refusal: ${bytes} bytes (${chunks} chunks) -- update the baseline deliberately if this growth is expected, do not just raise the tolerance`,
+    bytes <= CATALOG_PRODUCTS_BASELINE_BYTES * BUDGET_TOLERANCE + CATALOG_PRODUCTS_P07_GROWTH_BYTES + CATALOG_PRODUCTS_B4_GROWTH_BYTES + CATALOG_PRODUCTS_D1_GROWTH_BYTES + CATALOG_PRODUCTS_D1_BELL_GROWTH_BYTES + CATALOG_PRODUCTS_TRANSLATE_GUARD_GROWTH_BYTES + CATALOG_PRODUCTS_SHOP_DAY_GROWTH_BYTES + CATALOG_PRODUCTS_DATABASE_MOVE_GROWTH_BYTES + CATALOG_PRODUCTS_RESTART_GUARD_GROWTH_BYTES,
+    `catalog-products closure grew past +10% of the ${CATALOG_PRODUCTS_BASELINE_BYTES}-byte baseline plus the ${CATALOG_PRODUCTS_P07_GROWTH_BYTES} bytes of 6.0.1048, the ${CATALOG_PRODUCTS_B4_GROWTH_BYTES} bytes of B4, the ${CATALOG_PRODUCTS_D1_GROWTH_BYTES} bytes of the D1 audit, the ${CATALOG_PRODUCTS_TRANSLATE_GUARD_GROWTH_BYTES} bytes of the Translate guard, the ${CATALOG_PRODUCTS_SHOP_DAY_GROWTH_BYTES} bytes of the shop-day windows, the ${CATALOG_PRODUCTS_DATABASE_MOVE_GROWTH_BYTES} bytes of the database-move refusal and the ${CATALOG_PRODUCTS_RESTART_GUARD_GROWTH_BYTES} bytes of the old-app restart: ${bytes} bytes (${chunks} chunks) -- update the baseline deliberately if this growth is expected, do not just raise the tolerance`,
   )
   assert.ok(
     chunks <= Math.ceil(CATALOG_PRODUCTS_BASELINE_CHUNKS * BUDGET_TOLERANCE),
