@@ -21,7 +21,7 @@ import { fmtDateOnly, fmtDateTime24 } from '../../utils/formatters.ts'
 import type { InventoryCheckId, InventoryCheckListMoment, InventoryCheckLotRow, InventoryCheckLotsAnswer, InventoryCheckProduct, InventoryCheckTranslator } from '../../types/inventoryChecks.ts'
 import type { PromotionRule } from '../../utils/promotionRules.ts'
 import { lotTotals, type LotDraft, type StockedDate } from './inventoryCheckLots.ts'
-import { DEFAULT_COUNT_NOTE, isDraftKind, momentOf, rowStatusKind, ROW_STATUS_WORDS, type RowStatusKind } from './inventoryCheckStatus.ts'
+import { DEFAULT_COUNT_NOTE, DRAFT_ICON_TONE, isDraftKind, momentOf, rowStatusKind, ROW_STATUS_WORDS, type RowStatusKind } from './inventoryCheckStatus.ts'
 import InventoryCheckCountPopover, { preloadLotEntries } from './InventoryCheckCountPopover.tsx'
 import { costFact, priceFacts, type PriceMoney } from './inventoryPriceFacts.ts'
 import { finiteQuantity, parseCount, signedDelta } from './InventoryCheckCountEditor.tsx'
@@ -74,6 +74,7 @@ const salesHeading = (key: SalesColumnKey, days: SalesDays, tr: (key: string, fa
 }
 const WIDE_FIELDS: ReadonlySet<ListField | SalesColumnKey> = new Set<ListField | SalesColumnKey>(['last'])
 const NAME_BOX = 'lg:order-1 lg:min-w-0 lg:flex-1'
+const FACT_ITEM = "relative min-w-0 pl-3 before:absolute before:left-0 before:w-3 before:text-center before:content-['·'] lg:contents lg:before:hidden"
 /** Text read beside its figure on a phone; from 1024px the column header carries it and only screen readers keep it. */
 const BELOW_SHEET_ONLY = 'sr-only max-lg:not-sr-only'
 function cellClass(field: ListField | SalesColumnKey, placeholder = false): string {
@@ -186,7 +187,7 @@ function statusIconOf(kind: RowStatusKind): { Icon: typeof CircleDot; tone: stri
   switch (kind) {
     case 'not_checked': case 'waiting': case 'checked': return { Icon: CircleDashed, tone: 'text-gray-400 dark:text-gray-500' }
     case 'in_check': return { Icon: Clock, tone: 'text-sky-600 dark:text-sky-300' }
-    case 'draft_ok': case 'draft_issue': case 'draft_counted': return { Icon: CircleDot, tone: 'text-blue-600 dark:text-blue-400' }
+    case 'draft_ok': case 'draft_issue': case 'draft_counted': return { Icon: CircleDot, tone: DRAFT_ICON_TONE }
     case 'draft_empty': return { Icon: CircleDot, tone: 'text-amber-600 dark:text-amber-400' }
     case 'pending': return { Icon: Hourglass, tone: 'text-amber-600 dark:text-amber-400' }
   }
@@ -223,7 +224,7 @@ function ListRow({ product, draft, adornment, refusal, columns, sales, countable
   }
   if (wants('now')) {
     const unit = finiteQuantity(product.quantity) ? String(product.unit ?? '').trim() : ''
-    facts.push(['now', <span>{named('now')} {finiteQuantity(product.quantity) ? <StockQty qty={product.quantity} product={product} className="font-semibold tabular-nums" /> : unknownStock}{unit ? <>{' '}<span className="text-gray-500 dark:text-gray-400">{unit}</span></> : null}{finiteQuantity(product.damaged_quantity) && product.damaged_quantity > 0 ? <>{' '}<span data-damaged className="inline-flex items-center rounded-full bg-amber-50 px-1.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-200" title={`${tr('inventory_check_held', 'Held')}: ${product.damaged_quantity}`}>{tr('inventory_check_held', 'Held')} {product.damaged_quantity}</span></> : null}</span>])
+    facts.push(['now', <span>{named('now')} {finiteQuantity(product.quantity) ? <StockQty qty={product.quantity} product={product} className="font-semibold tabular-nums" /> : unknownStock}{unit ? <>{' '}<span className="text-gray-500 dark:text-gray-400">{unit}</span></> : null}{finiteQuantity(product.damaged_quantity) && product.damaged_quantity > 0 ? <>{' '}<span data-damaged className="inline-flex items-center rounded bg-amber-50 px-1.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-200" title={`${tr('inventory_check_held', 'Held')}: ${product.damaged_quantity}`}>{tr('inventory_check_held', 'Held')} {product.damaged_quantity}</span></> : null}</span>])
   }
   if (wants('counted')) {
     // Counted shows only while the count waits; it is amber when the count differed from the stock it was made against.
@@ -233,7 +234,7 @@ function ListRow({ product, draft, adornment, refusal, columns, sales, countable
   if (wants('last')) {
     const who = product.check_by ? `@${product.check_by}` : ''
     const when = product.check_at ? fmtDateTime24(product.check_at) : ''
-    facts.push(['last', who || when ? <span title={[who, when].filter(Boolean).join(' · ')}><span className="sr-only">{tr('inventory_check_last_checked', 'Last checked')} </span>{[who, when].filter(Boolean).join(' · ')}</span> : null])
+    facts.push(['last', who || when ? <span title={[who, when].filter(Boolean).join(' · ')}><span className="sr-only">{tr('inventory_check_last_checked', 'Last checked')} </span>{[who, when].filter(Boolean).join('\u00a0· ')}</span> : null])
   }
   // A family heading carries no figure: its members need not all be on this page, so any sum here could be short.
   if (sales && !sales.folded) for (const key of sales.columns) {
@@ -263,42 +264,36 @@ function ListRow({ product, draft, adornment, refusal, columns, sales, countable
   const barcode = product.barcode || product.sku
   const expiry = expiryBadge(product.next_expiry_date, product.expiry_alert_days)
   const expiryName = expiry ? expiry.tone === 'expired' ? tr('expired', 'Expired') : expiry.tone === 'soon' ? tr('expiring_soon', 'Expiring soon') : tr('expiry', 'Expiry') : ''
-  const identity: Array<[string, ReactNode]> = []
-  if (barcode) identity.push(['barcode', <span {...copy(barcode)} className="break-all">{barcode}</span>])
   // Brand and category are not on the row (owner, 24 Dec): a press opens the product, which shows both.
-  // Price details ride the same wrapping line as the barcode, from the fields the row already carries. The VALUE carries the colour (the Products tones, ProductRowParts VALUE_TONE) and its name only invisibly:
+  // The prices follow the barcode on one wrapping line, as one group that never breaks inside. The VALUE carries the colour (the Products tones, ProductRowParts VALUE_TONE) and its name only invisibly:
   // sr-only text and a tooltip (owner, 17 Nov: drop the words "Selling price" and "Wholesale price", keep the values, highlighted).
+  const money: Array<[string, ReactNode]> = []
   const prices = priceText ? priceFacts(product as unknown as Record<string, unknown>, promotionRules, exchangeRate) : null
-  const priceFact = (key: 'selling' | 'wholesale', label: string, money: PriceMoney | null) => {
-    if (money && priceText) identity.push([key, <PriceValue data-price={key} tone={key} label={label} className="tabular-nums">{priceText(money.usd, money.khr ?? undefined)}</PriceValue>])
+  const priceFact = (key: 'selling' | 'wholesale', label: string, value: PriceMoney | null) => {
+    if (value && priceText) money.push([key, <PriceValue data-price={key} tone={key} label={label} className="tabular-nums">{priceText(value.usd, value.khr ?? undefined)}</PriceValue>])
   }
   if (prices) {
     priceFact('selling', tr('selling_price', 'Selling price'), prices.selling)
     priceFact('wholesale', tr('wholesale_price', 'Wholesale price'), prices.wholesale)
-    // The promotion is Products' own badge (rose pill); its word is dropped like the others and kept for screen readers and the tooltip.
+    // The promotion is Products' own badge, squared here; its word is dropped like the others and kept for screen readers and the tooltip.
     if (prices.promotion && priceText) {
       const promotion = prices.promotion
       const promotionLabel = tr('promotion', 'Promotion')
-      identity.push(['promotion', <span data-price="promotion" title={promotionLabel}><span className="sr-only">{promotionLabel} </span><ProductDiscountBadge product={{}} promotion={{ active: true, applied_price_usd: promotion.usd }} fmtUSD={usd => priceText(usd, promotion.khr ?? undefined)} label="" /></span>])
+      money.push(['promotion', <span data-price="promotion" className="[&>span:last-child]:rounded" title={promotionLabel}><span className="sr-only">{promotionLabel} </span><ProductDiscountBadge product={{}} promotion={{ active: true, applied_price_usd: promotion.usd }} fmtUSD={usd => priceText(usd, promotion.khr ?? undefined)} label="" /></span>])
     }
   }
   // Cost: only for a viewer who may see it AND only when the row carries it (the server sends it to nobody else). It is a button: the tap opens the calculated-cost float (the page owns it).
   const cost = costText && onOpenCost ? costFact(product as unknown as Record<string, unknown>) : null
   if (cost && costText && onOpenCost) {
     const costLabel = tr('label_cost', 'Cost price')
-    identity.push(['cost', <button type="button" data-price="cost" data-check-cost onClick={() => onOpenCost(product)} title={tr('cost_breakdown_title', 'Calculated cost price')} aria-label={`${costLabel}: ${tr('cost_breakdown_title', 'Calculated cost price')}`}
+    money.push(['cost', <button type="button" data-price="cost" data-check-cost onClick={() => onOpenCost(product)} title={tr('cost_breakdown_title', 'Calculated cost price')} aria-label={`${costLabel}: ${tr('cost_breakdown_title', 'Calculated cost price')}`}
       className="inline-flex min-h-6 items-center rounded border-0 bg-transparent p-0 text-left decoration-dotted underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
       <PriceValue tone="cost" className="tabular-nums">{cost.usd === null ? <CostValue value={null} fmt={value => costText(value)} t={key => tr(key, '')} /> : costText(cost.usd, cost.khr ?? undefined)}</PriceValue></button>])
   }
-  const dotted = (parts: Array<[string, ReactNode]>) => parts.map(([key, node], index) => index > 0
-    // The separator and the part after it are one unit, so a wrapped line can never start with (or hold) a lone "·".
-    ? <span key={key} className="inline-flex min-w-0 items-center gap-x-1.5"><span aria-hidden="true">·</span>{node}</span>
-    : <Fragment key={key}>{node}</Fragment>)
   const edge = moment ? MOMENT_EDGE[moment] : 'border-l-transparent'
   // A note the counter typed shows while the count waits; the server's own default sentence is never shown on the list, and a checked row has no note line.
   const note = waiting && product.check_note && product.check_note !== DEFAULT_COUNT_NOTE ? product.check_note : null
-  const waitingPill = waiting ? <span data-check-waiting className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-1.5 font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-200"><Hourglass className="h-3 w-3" aria-hidden="true" />{waitingWord}</span> : null
-  let shown = 0
+  const waitingPill = waiting ? <span data-check-waiting className="inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-200"><Hourglass className="h-3 w-3" aria-hidden="true" />{waitingWord}</span> : null
 
   function onCountKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.nativeEvent.isComposing || locked) return
@@ -336,18 +331,22 @@ function ListRow({ product, draft, adornment, refusal, columns, sales, countable
       <div className="min-w-0 flex-1 lg:contents">
         <span className={`block min-w-0 ${NAME_BOX}`}>
           <span className="block min-w-0" {...copy(product.name)}><ProductNameRail name={product.name} className="text-xs font-semibold leading-5 text-gray-800 dark:text-gray-100" /></span>
-          {identity.length || adornment || expiry || waitingPill ? <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] leading-relaxed text-gray-500">{dotted(identity)}{adornment}{waitingPill}
-            {expiry ? <span data-expiry={expiry.tone} title={`${expiryName}: ${expiry.full}`} className={`inline-flex items-center rounded-full px-1.5 font-semibold ${expiry.tone === 'expired' ? 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300' : expiry.tone === 'soon' ? 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200' : 'bg-gray-100 text-gray-600 dark:bg-zinc-800 dark:text-gray-300'}`}>{expiryName} {expiry.text}</span> : null}
+          {barcode || money.length || adornment || expiry || waitingPill ? <span data-check-identity className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] leading-relaxed text-gray-500">
+            {barcode ? <span {...copy(barcode)} className="break-all">{barcode}</span> : null}
+            {money.length ? <span data-check-prices className="scroll-x-clean inline-flex max-w-full flex-nowrap items-center gap-x-2 whitespace-nowrap">{money.map(([key, node]) => <Fragment key={key}>{node}</Fragment>)}</span> : null}
+            {adornment}{waitingPill}
+            {expiry ? <span data-expiry={expiry.tone} title={`${expiryName}: ${expiry.full}`} className={`inline-flex items-center rounded px-1.5 font-semibold ${expiry.tone === 'expired' ? 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300' : expiry.tone === 'soon' ? 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200' : 'bg-gray-100 text-gray-600 dark:bg-zinc-800 dark:text-gray-300'}`}>{expiryName} {expiry.text}</span> : null}
           </span> : null}
           {foldedSales}
         </span>
-        <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] leading-relaxed text-gray-600 lg:contents lg:text-xs dark:text-gray-300" data-inventory-check-meta>
-          {facts.map(([field, node]) => {
-            if (node === null) return <span key={field} aria-hidden="true" data-cell={field} className={cellClass(field, true)} />
-            const cellNode = <span data-cell={field} className={cellClass(field)}>{node}</span>
-            // Below the sheet width the separator and its cell wrap as one unit (never a lone "·" on a line); from lg up the wrapper vanishes and the cell is a grid cell.
-            return shown++ > 0 ? <span key={field} className="inline-flex min-w-0 items-center gap-x-1.5 lg:contents"><span aria-hidden="true" className="lg:hidden">·</span>{cellNode}</span> : <Fragment key={field}>{cellNode}</Fragment>
-          })}
+        {/* Below the sheet width every fact draws its dot in its own left gap, and the list starts one gap left of a line that clips there: the first fact of any wrapped line shows none. */}
+        <div className="min-w-0 [clip-path:inset(-4px_0)] lg:contents">
+          <div className="-ml-3 mt-0.5 flex min-w-0 flex-wrap items-center gap-y-1 text-[11px] leading-relaxed text-gray-600 lg:contents lg:text-xs dark:text-gray-300" data-inventory-check-meta>
+            {facts.map(([field, node]) => {
+              if (node === null) return <span key={field} aria-hidden="true" data-cell={field} className={cellClass(field, true)} />
+              return <span key={field} data-check-fact className={FACT_ITEM}><span data-cell={field} className={cellClass(field)}>{node}</span></span>
+            })}
+          </div>
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-1 lg:contents" data-inventory-check-side>

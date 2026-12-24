@@ -211,6 +211,40 @@ const cases: Array<[string, () => Promise<void>]> = [
     await s.render({ ...base, products: [priced], selecting: false })
     assert.equal(allInRow(s, 501, 'data-price').length, 0, 'no price grant (no priceText): no price at all')
   }],
+  // ---- owner 24 Dec: no bullet points but between Before, Now, Counted, who and date; never at the front of a wrapped line. ----
+  ['the code and price line has no separator: code, then one unbreakable price group (selling, wholesale, promotion, cost)', async () => {
+    const priced = { ...listed[0], selling_price_usd: 12.5, wholesale_price_usd: 10, discount_enabled: 1, discount_type: 'percent', discount_percent: 10, cost_price_usd: 2 } as unknown as InventoryCheckProduct
+    const money = (usd: unknown) => `$${Number(usd).toFixed(2)}`
+    const s = await mount({ products: [priced], selecting: false, priceText: money, costText: money, onOpenCost: () => {} })
+    const identity = inRow(s, 501, 'data-check-identity')
+    assert.ok(!identity.textContent.includes('·'), 'no dot on the identity line: ' + identity.textContent)
+    assert.ok(identity.className.split(/\s+/).includes('gap-x-2') && identity.className.includes('flex-wrap'))
+    const group = inRow(s, 501, 'data-check-prices')
+    assert.ok(identity.children.indexOf(group) === 1 && identity.children[0].textContent === '885000501', 'the code first, then the price group')
+    assert.deepEqual(group.querySelectorAll('[data-price]').map(node => node.getAttribute('data-price')), ['selling', 'wholesale', 'promotion', 'cost'])
+    assert.ok(group.className.includes('flex-nowrap') && group.className.includes('whitespace-nowrap'), 'the group never breaks inside: it moves to the next line whole')
+  }],
+  ['the facts dots are drawn in each item’s left gap, which the line clips, so no wrapped line starts with a dot', async () => {
+    const s = await mount({ products: [{ ...listed[0], check_approval: 'waiting', check_counted_quantity: 8 }], selecting: false })
+    const meta = inRow(s, 501, 'data-inventory-check-meta')
+    const clip = meta.parentNode as MemoryNode
+    assert.ok(meta.className.split(/\s+/).includes('-ml-3'), 'the list starts one gap to the left of the line')
+    assert.ok(clip.className.includes('[clip-path:inset(-4px_0)]'), 'and the line clips at its own left edge')
+    const items = meta.children.filter(child => child.getAttribute('data-check-fact') !== null)
+    assert.equal(items.length, 3, 'Now, Counted, who and when')
+    for (const item of items) for (const word of ['relative', 'pl-3', "before:content-['·']", 'before:absolute', 'before:left-0', 'before:w-3', 'lg:before:hidden', 'lg:contents']) assert.ok(item.className.split(/\s+/).includes(word), `every item, the first one too, carries its own dot (${word})`)
+    assert.ok(!meta.textContent.replace(/ /g, '#').includes(' ·'), 'no dot can start a line inside an item either: who and date are joined so a break falls after the dot')
+    assert.ok(/@amy\s·\s\d/.test(cell(s, 501, 'last').textContent), 'who · date')
+  }],
+  ['the badges on a row are small rectangles', async () => {
+    const soon = { ...listed[1], check_approval: 'waiting', next_expiry_date: offsetDate(5), selling_price_usd: 12.5, discount_enabled: 1, discount_type: 'percent', discount_percent: 10 } as unknown as InventoryCheckProduct
+    const s = await mount({ products: [soon], selecting: false, priceText: (usd: unknown) => `$${usd}` })
+    for (const attribute of ['data-check-waiting', 'data-expiry', 'data-damaged']) {
+      const classes = inRow(s, 502, attribute).className.split(/\s+/)
+      assert.ok(classes.includes('rounded') && !classes.includes('rounded-full'), `${attribute} is a rectangle`)
+    }
+    assert.ok(allInRow(s, 502, 'data-price').find(node => node.getAttribute('data-price') === 'promotion')!.className.includes('[&>span:last-child]:rounded'), 'and the promotion badge (the Products badge) is squared here')
+  }],
   ['cost shows only to a viewer who may see it AND only when the row carries it; it is red, and a tap opens the cost float, not the detail', async () => {
     const withCost = { ...listed[0], selling_price_usd: 12.5, cost_price_usd: 3.21, cost_price_khr: 13161 } as unknown as InventoryCheckProduct
     const money = (usd: unknown) => `$${Number(usd).toFixed(2)}`
