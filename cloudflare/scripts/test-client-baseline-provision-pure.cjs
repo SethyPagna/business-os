@@ -29,6 +29,8 @@ const ROOT = path.join(__dirname, '..', '..')
 const PROVISION = path.join(ROOT, 'ops', 'scripts', 'client', 'provision-database.mjs')
 const BUILD = path.join(ROOT, 'ops', 'scripts', 'client', 'build-baseline.mjs')
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bos-baseline-'))
+// Also after a failed check.
+process.on('exit', () => fs.rmSync(tmp, { recursive: true, force: true }))
 let passed = 0
 function check(name, fn) { fn(); passed += 1; console.log(`PASS ${name}`) }
 const run = (script, args) => spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', timeout: 120000, cwd: tmp })
@@ -438,6 +440,13 @@ check('--remote still accepts a fitting client file: comments, single quotes, sp
   standInAccepts([CLIENT_ACCOUNT, NAMED, 'database_id = "eeeeeeee-4444-4444-4444-444444444444"'])
   standInAccepts([`  account_id='${'D'.repeat(32)}'   # not """ ${OWN.account}`, `# database_id = "${OWN.id}"`, 'note = "a # in quotes"', '[[d1_databases]]', `  database_name  =  'client-two'  # was database_name = "first-shop"`])
 })
+check('--remote prints forward slashes for a path typed with backslashes', () => {
+  const result = run(PROVISION, ['--remote', '--database', 'client-two', '--config', CLIENT_CONFIG.replace(/\//g, '\\')])
+  assert.equal(result.status, 0, result.stderr)
+  assert.ok(result.stdout.includes(`wrangler d1 migrations apply client-two --remote --config ${CLIENT_CONFIG}\n`), result.stdout)
+  assert.ok(result.stdout.split('\n').filter((line) => line.includes('wrangler ')).every((line) => line.includes(`--config ${CLIENT_CONFIG}`)))
+})
+
 check('the whole plan is pinned: steps in order, each marked, the mark fits the command, every command names database and config', () => {
   const result = run(PROVISION, ['--remote', '--database', 'client-two', '--config', CLIENT_CONFIG])
   assert.equal(result.status, 0, result.stderr)
@@ -529,5 +538,4 @@ check('--verify-schema-json accepts a D1-shaped export of the right schema and r
   assert.notEqual(run(PROVISION, ['--verify-schema-json', empty]).status, 0)
 })
 
-fs.rmSync(tmp, { recursive: true, force: true })
 console.log(`\n${passed} checks passed`)
