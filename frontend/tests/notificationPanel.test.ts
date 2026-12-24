@@ -52,6 +52,8 @@ window.__summary = { unreadCount: 4850, generatedAt: '2026-12-24T07:47:00.000Z',
   { id: 'supplier_credit', label: 'Supplier credit', count: 1, items: [item('supplier-credit-1', 'supplier_credit_overdue', 'danger')] },
 ] }
 if (new URLSearchParams(location.search).get('loyalty')) window.__summary.sections.push({ id: 'loyalty', label: 'Loyalty', count: 1, items: [item('loyalty-1', 'loyalty_points_balance', 'success')] })
+// The Worker's full list stops at 5,000 rows, out-of-stock first: a bigger shop's list can hold no low row at all.
+if (new URLSearchParams(location.search).get('cut')) { window.__summary.sections[0].count = 6000; window.__full = { inventory: out } }
 createRoot(document.getElementById('root')).render(<NotificationCenter />);
 `
 const built = await build({
@@ -195,6 +197,17 @@ try {
     assert.equal(await page.locator('[data-notification-item-id="expiry-1"]').count(), 0, 'folded by hand')
     await chips.getByRole('button', { name: packs.en.expiring_soon, exact: true }).click()
     await page.locator('[data-notification-item-id="expiry-1"]').waitFor()
+    await page.close()
+  })
+
+  await check('a chip stays when the server cuts the full list short', async () => {
+    const page = await open('en', 390, '&cut=1')
+    const chip = page.locator('[data-notification-filters]').getByRole('button', { name: packs.en.low_stock, exact: true })
+    await chip.click()
+    await page.waitForTimeout(300)
+    assert.deepEqual(await loads(page), ['inventory'])
+    assert.equal(await chip.count(), 1, 'the chip is still there')
+    assert.equal(await chip.getAttribute('aria-pressed'), 'true', 'and still chosen')
     await page.close()
   })
 

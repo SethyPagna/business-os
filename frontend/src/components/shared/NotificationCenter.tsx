@@ -930,7 +930,8 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
   // One chip per kind that has alerts now, whatever the current filter or search hides.
   const kindChips = useMemo(() => chipsWithAlerts(
     [...(summary.sections || []), ...(importJobsSection ? [importJobsSection] : [])]
-      .map((section) => (fullSectionItems[section.id] ? { ...section, truncated: false, items: fullSectionItems[section.id] } : section)),
+      // The Worker's full list has a row limit too, so a loaded list can still be a cut one.
+      .map((section) => (fullSectionItems[section.id] ? { ...section, truncated: fullSectionItems[section.id].length < Number(section.count || 0), items: fullSectionItems[section.id] } : section)),
   ), [fullSectionItems, importJobsSection, summary.sections])
 
   useEffect(() => {
