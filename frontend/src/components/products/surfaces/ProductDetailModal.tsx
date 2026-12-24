@@ -27,7 +27,7 @@ import { branchStockLinesWorthShowing } from '../../../utils/branchScope.ts'
 import { computeExpiryStatus } from '../../pos/posCore.ts'
 import { fmtDateOnly } from '../../../utils/formatters.ts'
 import { VALUE_TONE } from './ProductRowParts.tsx'
-import ScrollText from 'lucide-react/dist/esm/icons/scroll-text.js'
+import History from 'lucide-react/dist/esm/icons/history.js'
 
 // Loaded when the float is opened. The field history is a rare read behind a
 // permission tier; imported statically it joins this page's startup closure
@@ -265,7 +265,7 @@ export default function ProductDetailModal({
           onClick={() => setFieldHistoryOpen(true)}
           className={`${LINK_CHIP} bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-700/60 dark:text-gray-300 dark:hover:bg-gray-700`}
         >
-          <ScrollText className="h-3.5 w-3.5 shrink-0" />
+          <History className="h-3.5 w-3.5 shrink-0" />
           {/* leading-relaxed: Khmer subscripts clip in a Latin line box. */}
           <span className="detail-scroll-text min-w-0 leading-relaxed">{T('field_history', 'Records')}</span>
         </button>

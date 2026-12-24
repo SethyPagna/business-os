@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
+import StickyNote from 'lucide-react/dist/esm/icons/sticky-note.js'
 import Plus from 'lucide-react/dist/esm/icons/plus.js'
 import ChevronLeft from 'lucide-react/dist/esm/icons/chevron-left.js'
 import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js'
@@ -148,7 +148,7 @@ export default function NotesPage() {
               </div>
             ) : sortedNotes.length === 0 ? (
               <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-slate-400">
-                <Pencil className="h-6 w-6 text-slate-300" />
+                <StickyNote className="h-6 w-6 text-slate-300" />
                 <span>{t('notes_empty') || 'No notes yet.'}</span>
                 <button
                   type="button"
@@ -274,7 +274,7 @@ export default function NotesPage() {
             </>
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-center text-sm text-slate-400">
-              <Pencil className="h-6 w-6 text-slate-300" />
+              <StickyNote className="h-6 w-6 text-slate-300" />
               <span>{t('notes_empty') || 'No notes yet.'}</span>
               <button
                 type="button"

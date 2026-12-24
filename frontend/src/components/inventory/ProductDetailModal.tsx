@@ -22,7 +22,6 @@ import { effectiveLowStockThreshold, stockLevelState } from '../../utils/lowStoc
 import StockQty from './StockQty.tsx'
 import { TOOLBAR_BUTTON_BASE, toolbarIconButtonClassName } from '../shared/toolbarButtonStyles.ts'
 import CostCalculationFloat from '../shared/CostCalculationFloat.tsx'
-import ScrollText from 'lucide-react/dist/esm/icons/scroll-text.js'
 import { Fragment, Suspense, useEffect, useState, type ReactNode } from 'react'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
@@ -312,7 +311,7 @@ export default function ProductDetailModal({ product: p, salesScope, onClose, on
                 className="mt-1 flex w-full items-center justify-between rounded-lg bg-white/80 px-2.5 py-1.5 text-left text-xs text-gray-500 transition-colors hover:bg-white hover:text-gray-700 dark:bg-slate-800/60 dark:text-gray-400 dark:hover:bg-slate-800 dark:hover:text-gray-200"
               >
                 <span className="flex items-center gap-1.5">
-                  <ScrollText className="h-3.5 w-3.5" />
+                  <History className="h-3.5 w-3.5" />
                   {/* leading-relaxed: Khmer subscripts clip in a Latin line box. */}
                   <span className="leading-relaxed">{T('field_history', 'Records')}</span>
                 </span>

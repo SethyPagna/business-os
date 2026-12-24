@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
-import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
+import StickyNote from 'lucide-react/dist/esm/icons/sticky-note.js'
 import Plus from 'lucide-react/dist/esm/icons/plus.js'
 import ChevronLeft from 'lucide-react/dist/esm/icons/chevron-left.js'
 import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js'
@@ -535,7 +535,7 @@ export default function NotesWidget() {
           title={label}
           className="group pointer-events-auto flex cursor-grab items-center gap-1.5 rounded-r-full border border-blue-200 bg-blue-50/95 py-2.5 pl-2 pr-1 text-blue-900 shadow-lg backdrop-blur transition-[padding-right,transform] duration-150 hover:pr-3 focus-visible:pr-3 active:cursor-grabbing dark:border-blue-900/50 dark:bg-blue-950/90 dark:text-blue-100"
         >
-          <Pencil className="h-3.5 w-3.5 flex-shrink-0" />
+          <StickyNote className="h-3.5 w-3.5 flex-shrink-0" />
           <span className="max-w-0 overflow-hidden whitespace-nowrap text-xs font-semibold opacity-0 transition-[max-width,opacity] duration-150 group-hover:max-w-[8rem] group-hover:opacity-100 group-focus-visible:max-w-[8rem] group-focus-visible:opacity-100">
             {label}
           </span>
@@ -565,7 +565,7 @@ export default function NotesWidget() {
         onPointerCancel={endHeaderDrag}
       >
         <span className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-slate-800 dark:text-slate-100">
-          <Pencil className="h-3.5 w-3.5 flex-shrink-0 text-blue-500" />
+          <StickyNote className="h-3.5 w-3.5 flex-shrink-0 text-blue-500" />
           <span className="truncate">{label}</span>
         </span>
         {/* Maximize/Close hit targets: first pass (p-1 -> p-1.5, gap-0.5 ->
@@ -626,7 +626,7 @@ export default function NotesWidget() {
                 </div>
               ) : sortedNotes.length === 0 ? (
                 <div className="flex flex-col items-center gap-2 px-4 py-8 text-center text-sm text-slate-400">
-                  <Pencil className="h-5 w-5 text-slate-300" />
+                  <StickyNote className="h-5 w-5 text-slate-300" />
                   <span>{t('notes_empty') || 'No notes yet.'}</span>
                 </div>
               ) : (

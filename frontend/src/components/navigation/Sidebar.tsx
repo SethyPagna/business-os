@@ -26,7 +26,7 @@ import LayoutDashboard from 'lucide-react/dist/esm/icons/layout-dashboard.js'
 import LogOut from 'lucide-react/dist/esm/icons/log-out.js'
 import MoreHorizontal from 'lucide-react/dist/esm/icons/more-horizontal.js'
 import Package from 'lucide-react/dist/esm/icons/package.js'
-import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
+import StickyNote from 'lucide-react/dist/esm/icons/sticky-note.js'
 import Receipt from 'lucide-react/dist/esm/icons/receipt.js'
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import ClipboardCheck from 'lucide-react/dist/esm/icons/clipboard-check.js'
@@ -166,7 +166,7 @@ const UserProfileModal = lazyRetry(async () => ({
 
 const ICONS_BY_ID: Record<string, LucideIcon> = {
   dashboard: LayoutDashboard,
-  notes: Pencil,
+  notes: StickyNote,
   catalog: ShoppingBag,
   loyalty_points: Gift,
   pos: ShoppingCart,
