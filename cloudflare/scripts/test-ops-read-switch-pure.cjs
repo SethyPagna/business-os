@@ -182,6 +182,23 @@ async function main() {
     assert.deepStrictEqual(audits(), [], 'the aborted batch left no audit row')
   })
 
+  await check('a write whose result is unknown (Turso) is reported as unknown, read back and never sent again', async () => {
+    reset()
+    const fake = fakeD1(guard, db)
+    const sent = []
+    const lost = { d1: async (sql) => {
+      sent.push(sql)
+      const answer = await fake.d1(sql)
+      return /^INSERT INTO system_flags/.test(sql) ? { code: 1, stdout: '', stderr: '', timedOut: false, unknown: true } : answer
+    } }
+    const result = await mod.runTask({ apply: true, rawInput: 'probe=on', allowList: ALLOW, d1: lost.d1, context: CONTEXT, now: NOW })
+    assert.strictEqual(result.ok, false)
+    const said = result.lines.map(([template, values]) => common.formatPublic(template, values))
+    assert.ok(said.includes('write: UNKNOWN') && said.includes('whether it was saved is unknown; read the ledger first'), said.join(' | '))
+    assert.strictEqual(sent.filter((sql) => /^INSERT INTO system_flags/.test(sql)).length, 1, 'sent once')
+    assert.strictEqual(sent.length, 3, 'read, write, read back')
+  })
+
   await check('writes held (maintenance): OFF is applied, ON is refused and writes nothing', async () => {
     reset(JSON.stringify({ epoch: 1, switches: { probe: 'on' } }))
     db.db.prepare("INSERT OR REPLACE INTO system_flags (key, value) VALUES ('stock_transaction_permit', (SELECT value FROM system_flags WHERE key = 'stock_schema_epoch'))").run()
