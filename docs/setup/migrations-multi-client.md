@@ -142,10 +142,16 @@ The script prints no command, and exits 1, when:
 | A `--config` that does not end in lower-case `.toml` | wrangler reads any other file as empty. |
 | A config file that does not exist or cannot be read | It cannot be checked. |
 | Any `wrangler*.toml` in `cloudflare/` or `cloudflare/console/` | These are the repository's own files. Give a client's file another name or folder. |
-| A config with the same `account_id` as `cloudflare/wrangler.toml` | A new client never lives in that account. |
+| A `--database` that is a database name in the repository's own wrangler files | A new client has its own database. |
+| A config with no `account_id` above its first `[` table header | Without it the credentials choose the account. |
+| An `account_id` anywhere in the config that is not 32 hex characters in plain quotes | It may not be read as wrangler reads it. |
+| An `account_id` that any of the repository's own wrangler files holds | A new client never lives in that account. |
+| A `database_id` or `database_name` that is not one plain quoted value on its own line | The same. An inline table is refused too. |
+| Triple quotes, or a `\u` or `\x` escape, outside comments | The same. |
+| A `database_id` or `database_name` that the repository's own wrangler files hold | A new client has its own database. |
 | A config that does not list the `--database` name as a `database_name` | The name and the file must belong together. |
 
-A config with no `account_id` is accepted, so check which account your credentials point at.
+Put the client's own `account_id` at the top of its file.
 Backslashes in the path are printed as forward slashes.
 
 wrangler looks for the migrations folder beside the config file, so a client config kept outside `cloudflare/`

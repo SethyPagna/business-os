@@ -105,10 +105,23 @@ function remoteArguments() {
   return { database, config: slashed }
 }
 
-// The quoted values of one key on lines that are not comments.
-function tomlValues(text, key) {
-  const line = new RegExp(`^\\s*["']?${key}["']?\\s*=\\s*(["'])(.*?)\\1`)
-  return text.split(/\r?\n/).map((l) => l.match(line)?.[2]).filter((v) => v !== undefined)
+// The lines of a wrangler file without their comments; a # inside quotes stays.
+const tomlLines = (text) => text.split(/\r?\n/).map((l) => l.match(/^(?:[^"'#]|"(?:\\.|[^"\\])*"|'[^']*'|["'].*)*/)[0])
+
+// Every line that mentions the key: its value, or null when the line is not one plain quoted value.
+function tomlEntries(lines, key) {
+  const mentions = new RegExp(`\\b${key}\\b`)
+  const plain = new RegExp(`^\\s*(?:${key}|"${key}"|'${key}')\\s*=\\s*(?:"([^"\\\\]*)"|'([^']*)')\\s*$`)
+  return lines.filter((l) => mentions.test(l)).map((l) => {
+    const found = l.match(plain)
+    return found ? found[1] ?? found[2] : null
+  })
+}
+
+// The repository's own values, read loosely so that inline tables count too.
+function ownValues(texts, key) {
+  const pair = new RegExp(`\\b${key}\\b["']?\\s*=\\s*(["'])(.*?)\\1`, 'g')
+  return texts.flatMap((text) => tomlLines(text).flatMap((l) => [...l.matchAll(pair)].map((m) => m[2].toLowerCase())))
 }
 
 // The plan is only as safe as the file it names, so open it: a slip here sends writes to another shop.
@@ -126,10 +139,28 @@ function checkConfig(database, config) {
     .filter((dir) => fs.existsSync(dir))
     .flatMap((dir) => fs.readdirSync(dir).filter((name) => /^wrangler.*\.toml$/i.test(name)).map((name) => fs.realpathSync.native(path.join(dir, name))))
   if (own.includes(file)) die('--config is one of this repository\'s own wrangler files: use the new client\'s own file.')
-  const accounts = (toml) => tomlValues(toml, 'account_id').map((v) => v.toLowerCase())
-  const ours = accounts(fs.readFileSync(path.join(cloudflare, 'wrangler.toml'), 'utf8'))
-  if (accounts(text).some((id) => ours.includes(id))) die('--config has the same account_id as this repository\'s wrangler.toml: a new client never lives in that account.')
-  if (!tomlValues(text, 'database_name').includes(database)) die('--config does not list the --database name as a database_name: check that both belong to the new client.')
+  const ownTexts = own.map((name) => fs.readFileSync(name, 'utf8'))
+  if (ownValues(ownTexts, 'database_name').includes(database.toLowerCase())) die('--database is a database of this repository\'s own files: a new client has its own database.')
+
+  // Without its own account_id the credentials choose the account, and the printed wrapper supplies this repository's.
+  const lines = tomlLines(text)
+  const accounts = tomlEntries(lines, 'account_id')
+  if (accounts.some((id) => !/^[0-9a-f]{32}$/i.test(id ?? ''))) die('--config has an account_id that is not 32 hex characters.')
+  const table = lines.findIndex((l) => /^\s*\[/.test(l))
+  if (!tomlEntries(table < 0 ? lines : lines.slice(0, table), 'account_id').length) die('--config has no account_id at the top: a new client\'s file must name the client\'s own account.')
+  const ourAccounts = ownValues(ownTexts, 'account_id')
+  if (accounts.some((id) => ourAccounts.includes(id.toLowerCase()))) die('--config has the same account_id as this repository\'s wrangler.toml: a new client never lives in that account.')
+
+  const ids = tomlEntries(lines, 'database_id')
+  const names = tomlEntries(lines, 'database_name')
+  if ([...ids, ...names].includes(null)) die('--config has a database_id or database_name that is not one plain quoted value on its own line.')
+  if (lines.some((l) => /"""|'''|\\[uUx]/.test(l))) die('--config has triple quotes or a \\u or \\x escape, which this check cannot read: write plain quoted values.')
+  const holds = (values, key) => {
+    const ours = ownValues(ownTexts, key)
+    return values.some((v) => ours.includes(v.toLowerCase()))
+  }
+  if (holds(ids, 'database_id') || holds(names, 'database_name')) die('--config names a database of this repository\'s own files: a new client has its own database.')
+  if (!names.includes(database)) die('--config does not list the --database name as a database_name: check that both belong to the new client.')
 }
 
 function remotePlan(database, config) {

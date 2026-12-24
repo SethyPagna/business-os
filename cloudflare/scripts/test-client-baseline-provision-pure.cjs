@@ -260,7 +260,29 @@ function configFile(name, lines) {
   fs.writeFileSync(file, `${lines.join('\r\n')}\r\n`)
   return slashed(file)
 }
-const CLIENT_CONFIG = configFile('wrangler.client-two.toml', ['# made up', 'account_id = "made-up-account-two"', '[[d1_databases]]', 'binding = "DB"', 'database_name = "client-two"'])
+const account = (hex) => `account_id = "${hex.repeat(32 / hex.length)}"`
+const CLIENT_ACCOUNT = account('d')
+const CLIENT_CONFIG = configFile('wrangler.client-two.toml', ['# made up', CLIENT_ACCOUNT, '[[d1_databases]]', 'binding = "DB"', 'database_name = "client-two"'])
+
+// A stand-in repository: the script beside made-up wrangler files, so no real account or database value is read here.
+const STAND_IN = path.join(realTmp, 'repo')
+function standIn(relative, text) {
+  const file = path.join(STAND_IN, relative)
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, text)
+  return file
+}
+const STAND_IN_PROVISION = path.join(STAND_IN, 'ops', 'scripts', 'client', 'provision-database.mjs')
+standIn('ops/scripts/client/provision-database.mjs', fs.readFileSync(PROVISION))
+standIn('cloudflare/scripts/harness/client_baseline.cjs', `module.exports = require(${JSON.stringify(require.resolve('./harness/client_baseline.cjs'))})\n`)
+standIn('cloudflare/node_modules/better-sqlite3/index.js', `module.exports = require(${JSON.stringify(require.resolve('better-sqlite3'))})\n`)
+const OWN = {
+  account: '0123456789abcdef'.repeat(2), freeAccount: 'b'.repeat(32), consoleAccount: 'c'.repeat(32),
+  id: 'aaaaaaaa-1111-1111-1111-111111111111', freeId: 'bbbbbbbb-2222-2222-2222-222222222222', consoleId: 'cccccccc-3333-3333-3333-333333333333',
+}
+standIn('cloudflare/wrangler.toml', `account_id = "${OWN.account}"\n[[d1_databases]]\ndatabase_name = "first-shop" # made up\ndatabase_id = "${OWN.id}"\n`)
+standIn('cloudflare/wrangler.free.toml', `account_id = "${OWN.freeAccount}"\n[[d1_databases]]\ndatabase_name = "first-shop-free"\ndatabase_id = "${OWN.freeId}"\n`)
+standIn('cloudflare/console/wrangler.toml', `account_id = "${OWN.consoleAccount}"\nd1_databases = [{ binding = "DB", database_name = "first-shop-console", database_id = "${OWN.consoleId}" }]\n`)
 
 check('--remote prints a plan and runs nothing: the script imports no process or network module', () => {
   const source = fs.readFileSync(PROVISION, 'utf8')
@@ -295,8 +317,8 @@ const NO_EQUALS = '--database and --config take their value after a space, not a
 const ONCE = 'Give --database and --config once each.'
 
 // A refusal is exit 1, exactly one sentence on stderr and no command at all.
-function refused(args, sentence) {
-  const result = run(PROVISION, ['--remote', ...args])
+function refused(args, sentence, script = PROVISION) {
+  const result = run(script, ['--remote', ...args])
   const label = JSON.stringify(args)
   assert.equal(result.status, 1, `${label} must exit 1`)
   assert.equal(result.stdout, '', `${label} must print nothing on stdout`)
@@ -350,18 +372,72 @@ check('--remote opens the config: it must exist, be the client\'s own, be in ano
   const relative = slashed(path.relative(CLOUDFLARE, CLIENT_CONFIG))
   assert.equal(run(PROVISION, ['--remote', ...use(relative)]).status, 0, 'a relative path from cloudflare/ is accepted')
 
-  // The account id is read at run time, goes only into a temporary file and is never printed.
-  const ours = fs.readFileSync(path.join(CLOUDFLARE, 'wrangler.toml'), 'utf8').match(/^\s*account_id\s*=\s*"([^"]+)"/m)[1]
-  refused(use(configFile('same-account.toml', [`account_id = "${ours}"`, 'database_name = "client-two"'])), SAME_ACCOUNT)
-  refused(use(configFile('same-account-env.toml', ['account_id = "made-up"', 'database_name = "client-two"', '[env.x]', `  account_id = '${ours.toUpperCase()}'`])), SAME_ACCOUNT)
-  const commented = configFile('commented-account.toml', [`# account_id = "${ours}"`, 'database_name = "client-two"'])
-  assert.equal(run(PROVISION, ['--remote', ...use(commented)]).status, 0, 'a commented account_id is not read, and a file may have none')
-
-  refused(use(configFile('other-database.toml', ['database_name = "client-three"'])), NO_DATABASE)
-  refused(use(configFile('commented-database.toml', ['# database_name = "client-two"', '  #database_name = "client-two"', 'name = "client-two"'])), NO_DATABASE)
-  refused(use(configFile('longer-database.toml', ['database_name = "client-two-old"', 'preview_database_name = "client-two"'])), NO_DATABASE)
+  refused(use(configFile('other-database.toml', [CLIENT_ACCOUNT, 'database_name = "client-three"'])), NO_DATABASE)
+  refused(use(configFile('commented-database.toml', [CLIENT_ACCOUNT, '# database_name = "client-two"', '  #database_name = "client-two"', 'name = "client-two"'])), NO_DATABASE)
+  refused(use(configFile('longer-database.toml', [CLIENT_ACCOUNT, 'database_name = "client-two-old"', 'preview_database_name = "client-two"'])), NO_DATABASE)
 })
 
+const NO_ACCOUNT = '--config has no account_id at the top: a new client\'s file must name the client\'s own account.'
+const BAD_ACCOUNT = '--config has an account_id that is not 32 hex characters.'
+const UNPLAIN_DATABASE = '--config has a database_id or database_name that is not one plain quoted value on its own line.'
+const HARD_TO_READ = '--config has triple quotes or a \\u or \\x escape, which this check cannot read: write plain quoted values.'
+const OWN_DATABASE = '--config names a database of this repository\'s own files: a new client has its own database.'
+const OWN_DATABASE_NAME = '--database is a database of this repository\'s own files: a new client has its own database.'
+
+const NAMED = 'database_name = "client-two"'
+let configs = 0
+const standInArgs = (lines, name = 'client-two') => ['--database', name, '--config', configFile(`stand-in-${configs += 1}.toml`, lines)]
+const standInRefuses = (lines, sentence, name) => refused(standInArgs(lines, name), sentence, STAND_IN_PROVISION)
+const standInAccepts = (lines) => {
+  const result = run(STAND_IN_PROVISION, ['--remote', ...standInArgs(lines)])
+  assert.equal(result.status, 0, `${lines.join(' | ')}: ${result.stderr}`)
+  assert.equal(result.stdout.split('\n').filter((line) => line.includes('wrangler ')).length, 8)
+}
+
+check('--remote needs the client\'s own account at the top of the config, readable as 32 hex characters', () => {
+  standInRefuses([NAMED], NO_ACCOUNT)
+  standInRefuses([`# ${CLIENT_ACCOUNT}`, NAMED], NO_ACCOUNT)
+  standInRefuses([NAMED, '[env.x]', CLIENT_ACCOUNT], NO_ACCOUNT)
+  // The accepted case that reached the first database: no account, its database_id under a new name.
+  standInRefuses([NAMED, `database_id = "${OWN.id}"`], NO_ACCOUNT)
+  const hex = 'd'.repeat(32)
+  for (const value of ['""', `" ${hex}"`, `"${hex.slice(0, 16)} ${hex.slice(16)}"`, `"""${hex}"""`, `'''${hex}'''`, `"\\u0064${hex.slice(1)}"`, `"${hex.slice(1)}"`, `"${hex}d"`, `"${'g'.repeat(32)}"`, hex, `"${hex}" account_id = "${hex}"`, `"${hex}', `]) {
+    standInRefuses([`account_id = ${value}`, NAMED], BAD_ACCOUNT)
+  }
+  standInRefuses([CLIENT_ACCOUNT, NAMED, '[env.x]', 'account_id = ""'], BAD_ACCOUNT)
+  standInRefuses([CLIENT_ACCOUNT, NAMED, `env = { x = { account_id = "${hex}" } }`], BAD_ACCOUNT)
+  standInRefuses([CLIENT_ACCOUNT, NAMED, `env.x.account_id = "${hex}"`], BAD_ACCOUNT)
+})
+
+check('--remote refuses an account of any of the repository\'s own wrangler files, however it is cased or quoted', () => {
+  for (const own of [OWN.account, OWN.freeAccount, OWN.consoleAccount]) standInRefuses([`account_id = "${own}"`, NAMED], SAME_ACCOUNT)
+  standInRefuses([`"account_id"='${OWN.account.toUpperCase()}' # theirs`, NAMED], SAME_ACCOUNT)
+  standInRefuses([`\ufeff  account_id   =   "${OWN.account}"`, NAMED], SAME_ACCOUNT)
+  standInRefuses([CLIENT_ACCOUNT, NAMED, '[env.x]', `  account_id = '${OWN.freeAccount}'`], SAME_ACCOUNT)
+})
+
+check('--remote refuses a database_id or database_name of the repository\'s own files, and one it cannot read', () => {
+  for (const id of [OWN.id, OWN.freeId, OWN.consoleId, OWN.id.toUpperCase()]) standInRefuses([CLIENT_ACCOUNT, NAMED, `database_id = "${id}"`], OWN_DATABASE)
+  standInRefuses([CLIENT_ACCOUNT, NAMED, '[env.x]', `  database_id='${OWN.id}' # theirs`], OWN_DATABASE)
+  for (const name of ['first-shop', 'first-shop-free', 'first-shop-console', 'First-Shop']) standInRefuses([CLIENT_ACCOUNT, NAMED, '[[d1_databases]]', `database_name = "${name}"`], OWN_DATABASE)
+
+  for (const name of ['first-shop', 'first-shop-free', 'first-shop-console', 'FIRST-SHOP']) standInRefuses([CLIENT_ACCOUNT, `database_name = "${name}"`], OWN_DATABASE_NAME, name)
+  // The other accepted case: no account, the repository's own database name.
+  standInRefuses(['database_name = "first-shop"'], OWN_DATABASE_NAME, 'first-shop')
+
+  for (const line of [`database_id = """${OWN.id}"""`, `database_id = "\\u0061${OWN.id.slice(1)}"`, `database_id = ${OWN.id}`, `d1_databases = [{ database_name = "client-two", database_id = "${OWN.id}" }]`, `database_id = "x" database_name = "y"`, "database_name = '''client-two'''"]) {
+    standInRefuses([CLIENT_ACCOUNT, NAMED, line], UNPLAIN_DATABASE)
+  }
+  standInRefuses([CLIENT_ACCOUNT, NAMED, `"database\\u005fid" = "${OWN.id}"`], HARD_TO_READ)
+  // A text block could pose as the account or the name that the file does not really have.
+  standInRefuses(['note = """', CLIENT_ACCOUNT, '"""', NAMED], HARD_TO_READ)
+  standInRefuses([CLIENT_ACCOUNT, "note = '''", NAMED, "'''"], HARD_TO_READ)
+})
+
+check('--remote still accepts a fitting client file: comments, single quotes, spaces, upper-case hex', () => {
+  standInAccepts([CLIENT_ACCOUNT, NAMED, 'database_id = "eeeeeeee-4444-4444-4444-444444444444"'])
+  standInAccepts([`  account_id='${'D'.repeat(32)}'   # not """ ${OWN.account}`, `# database_id = "${OWN.id}"`, 'note = "a # in quotes"', '[[d1_databases]]', `  database_name  =  'client-two'  # was database_name = "first-shop"`])
+})
 check('the whole plan is pinned: steps in order, each marked, the mark fits the command, every command names database and config', () => {
   const result = run(PROVISION, ['--remote', '--database', 'client-two', '--config', CLIENT_CONFIG])
   assert.equal(result.status, 0, result.stderr)
