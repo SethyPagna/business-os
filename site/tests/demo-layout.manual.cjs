@@ -5,7 +5,10 @@
 // Fails on sideways scroll (of the page or inside the demo), header tools outside the card, cut button text,
 // unequal or wrapped buttons of one row, a wrapped number, a screen taller than a box that cannot scroll,
 // or a console error. Every press is the real pointer at the control's centre; a hidden or covered control fails.
-// After the walk it opens one "..." menu in each row that folds and presses one item.
+// It also fails on text cut in the rider, search and discount fields, a discount box under 44 px, a word broken on
+// the receipt and a table wider than its box.
+// After the walk it opens one "..." menu in each row that folds and presses one item, then plays the guided plays
+// that scroll first and checks that the ring sits on each control the play presses.
 const http = require('node:http')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -40,6 +43,8 @@ const STATES = [
   ['till-shift', [['esc'], ['phone', 'tab-cart'], 'shift']],
   ['till-sheet', [['esc'], ['phone', 'tab-products'], 'tile-rose-serum']],
   ['till-cart', ['sheet-lot-open', 'sheet-lot', 'sheet-add', ['phone', 'tab-cart']]],
+  ['till-fields', ['ld-pct-rose-serum', ['fill', 'ldisc-rose-serum', '12.5'], 'dv-switch', ['fill', 'dv-rider', 'Sample Rider A']]],
+  ['till-fields-off', ['dv-switch', ['fill', 'ldisc-rose-serum', '']]],
   ['till-record', [['fill', 'disc-input', '1'], 'pay-exact-usd', 'complete']],
   ['receipt', ['rec-completed']],
   ['receipt-both', ['rc-both']],
@@ -52,6 +57,8 @@ const STATES = [
   ['reports-receipts', [['view', 'receipts']]],
   ['reports-methods', [['view', 'methods']]],
   ['customers', [['area', 'customers']]],
+  // A made-up customer with an email gives the Computer table its widest form (8 columns).
+  ['customers-8col', ['add-customer', ['fill', 'add-name', 'Sample Person With A Longer Name'], ['fill', 'add-email', 'sample.person@example.test'], 'add-save']],
   ['customers-window', ['cu-c1']],
   ['customers-purchases', ['cd-purchases']],
   ['customers-invoices', [['esc'], 'cu-invoices']],
@@ -79,10 +86,14 @@ const FOLDS = [
   ['iv-s', [['area', 'customers'], 'cu-invoices']]
 ]
 
+// Guided plays whose list has to scroll first: the area and the play.
+const RINGS = [['till', 'find'], ['till', 'discount'], ['receipts', 'size'], ['count', 'match'], ['customers', 'open']]
+
 // A real pointer press at the centre. A script click would also "work" on a hidden or covered control.
+// The control goes to the middle of the window first, where no sticky bar covers it.
 const press = async (page, target, what) => {
   await target.waitFor({ state: 'visible' })
-  await target.scrollIntoViewIfNeeded()
+  await target.evaluate((n) => n.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }))
   if (!(await target.isEnabled())) throw new Error('disabled: ' + what)
   let at = null
   for (let i = 0; i < 30 && !at; i += 1) {
@@ -143,7 +154,39 @@ const problems = () => {
   for (const e of head.querySelectorAll('.stage-tools button')) if (e.getBoundingClientRect().right > head.getBoundingClientRect().right + 1) out.push('header tool outside the card: ' + name(e))
   // The Computer frame (.dev-box) pans on purpose under 600 px of room.
   for (const e of document.querySelectorAll('.stage .screen *, .stage-acts, .area-tabs')) {
-    if (/(auto|scroll)/.test(getComputedStyle(e).overflowX) && e.scrollWidth > e.clientWidth + 1) out.push('scrolls sideways: ' + name(e))
+    if (!/(auto|scroll)/.test(getComputedStyle(e).overflowX) || e.scrollWidth <= e.clientWidth + 1) continue
+    const table = e.querySelector('table')
+    out.push('scrolls sideways: ' + name(e) + (table ? ' holding ' + name(table) : '') + ' (' + e.scrollWidth + ' in ' + e.clientWidth + ' px)')
+  }
+  for (const t of document.querySelectorAll('.stage .screen table')) {
+    const box = t.parentElement
+    if (t.offsetParent && t.offsetWidth > box.clientWidth + 1) out.push('table wider than its box: ' + name(t) + ' (' + (t.rows[0] ? t.rows[0].cells.length : 0) + ' columns, ' + t.offsetWidth + ' in ' + box.clientWidth + ' px)')
+  }
+  for (const i of document.querySelectorAll('.stage .screen [data-act^="ldisc-"], .stage .screen [data-act="dv-rider"], .stage .screen [data-act="cu-search"]')) {
+    if (!i.offsetParent) continue
+    const cs = getComputedStyle(i)
+    const g = document.createElement('canvas').getContext('2d')
+    const text = i.value || i.placeholder
+    // The placeholder is drawn at 12 px.
+    g.font = cs.fontWeight + ' ' + (i.value ? cs.fontSize : '12px') + ' ' + cs.fontFamily
+    const room = i.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
+    const needs = Math.ceil(g.measureText(text).width)
+    if (needs > room + 1) out.push('text is cut in the field: ' + i.dataset.act + ' "' + text + '" needs ' + needs + ' of ' + Math.floor(room) + ' px')
+  }
+  for (const b of document.querySelectorAll('.stage .screen .line-disc .mbox')) {
+    if (b.offsetParent && b.offsetWidth < 44) out.push('discount number box under 44 px: ' + b.offsetWidth + ' px')
+  }
+  for (const paper of document.querySelectorAll('.stage .screen .rp-paper')) {
+    const walker = document.createTreeWalker(paper, NodeFilter.SHOW_TEXT)
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (n.parentElement.closest('.rp-eq, .rp-rule')) continue
+      for (const m of n.textContent.matchAll(/\S+/g)) {
+        const range = document.createRange()
+        range.setStart(n, m.index)
+        range.setEnd(n, m.index + m[0].length)
+        if (new Set([...range.getClientRects()].filter((r) => r.width > 1).map((r) => Math.round(r.top))).size > 1) out.push('word broken on the receipt: ' + m[0])
+      }
+    }
   }
   for (const e of document.querySelectorAll('.stage .screen .app-main, .stage .screen .ph-body, .stage .screen .dash, .stage .screen .prod, .stage .screen .sl, .stage .screen .cnt-screen, .stage .screen .cu-inv')) {
     if (e.offsetParent && e.scrollHeight > e.clientHeight + 1 && !/(auto|scroll)/.test(getComputedStyle(e).overflowY)) out.push('taller than its box, which cannot scroll: ' + name(e))
@@ -170,23 +213,68 @@ const problems = () => {
   return out
 }
 
+// With motion on, as a visitor has it: at each press the play makes, the ring's centre must be on the control's.
+const rings = async (browser, url, w, lang, dev, add) => {
+  for (const [area, play] of RINGS) {
+    const where = w + ' ' + lang + ' ' + dev + ' play ' + area + '_' + play
+    const ctx = await browser.newContext({ viewport: { width: w, height: w < 600 ? 760 : 900 }, reducedMotion: 'no-preference' })
+    try {
+      await ctx.addInitScript(([l, d]) => {
+        try { localStorage.setItem('bos-site-lang', l); sessionStorage.setItem('bos-demo-device', d) } catch (e) { /* none */ }
+        window.ringLog = []
+        document.addEventListener('click', (e) => {
+          const t = !e.isTrusted && e.target.closest && e.target.closest('.stage .screen button')
+          const ring = t && document.querySelector('.stage .ring.on')
+          if (!ring) return
+          const a = t.getBoundingClientRect()
+          const b = ring.getBoundingClientRect()
+          window.ringLog.push({ act: t.dataset.act, dx: Math.round(b.left + b.width / 2 - a.left - a.width / 2), dy: Math.round(b.top + b.height / 2 - a.top - a.height / 2) })
+        }, true)
+      }, [lang, dev])
+      const page = await ctx.newPage()
+      page.setDefaultTimeout(5000)
+      await page.goto(url)
+      await page.waitForSelector('.stage .app')
+      const devBtn = page.locator('[data-act="dev-' + dev + '"]')
+      if (await devBtn.getAttribute('aria-pressed') !== 'true') await press(page, devBtn, 'view ' + dev)
+      await openArea(page, area)
+      await page.waitForTimeout(400)
+      const button = page.locator('.stage [data-play="' + area + '_' + play + '"]')
+      if (!(await button.count())) await press(page, page.locator('.stage-acts .fold-more'), 'the play menu')
+      await press(page, button.first(), 'play ' + play)
+      await page.waitForTimeout(500)
+      await page.waitForFunction(() => !document.querySelector('.stage .playing'), null, { timeout: 60000 })
+      const log = await page.evaluate(() => window.ringLog)
+      if (!log.length) add('the play pressed nothing with the ring on', where)
+      for (const r of log) if (Math.abs(r.dx) > 8 || Math.abs(r.dy) > 8) add('ring is not on the pressed control: ' + r.act + ' off by ' + r.dx + ', ' + r.dy + ' px', where)
+    } catch (e) {
+      add('could not run the play: ' + e.message.split('\n')[0], where)
+    } finally {
+      await ctx.close()
+    }
+  }
+}
+
 const main = async () => {
   const load = process.env.PW_PKG ? createRequire(process.env.PW_PKG) : require
   const { chromium } = load('playwright')
   const srv = await serve()
   const browser = await chromium.launch()
-  const found = new Map()
+  // One line for every fault and every place it shows.
+  const found = new Set()
+  const add = (fault, where) => found.add(fault + '  [' + where + ']')
+  const url = () => new URL('http:' + '//127.0.0.1:' + srv.address().port + '/').href
   try {
     for (const w of widths) for (const lang of langs) for (const dev of views) {
       const where = w + ' ' + lang + ' ' + dev
       const ctx = await browser.newContext({ viewport: { width: w, height: w < 600 ? 760 : 900 }, reducedMotion: 'reduce' })
       await ctx.addInitScript(([l, d]) => { try { localStorage.setItem('bos-site-lang', l); sessionStorage.setItem('bos-demo-device', d) } catch (e) { /* none */ } }, [lang, dev])
       const page = await ctx.newPage()
-      page.on('pageerror', (e) => found.set('page error: ' + e.message, where))
-      page.on('console', (m) => { if (m.type() === 'error') found.set('console error: ' + m.text(), where) })
+      page.on('pageerror', (e) => add('page error: ' + e.message, where))
+      page.on('console', (m) => { if (m.type() === 'error') add('console error: ' + m.text(), where) })
       page.setDefaultTimeout(5000)
       const fresh = async () => {
-        await page.goto(new URL('http:' + '//127.0.0.1:' + srv.address().port + '/').href)
+        await page.goto(url())
         await page.waitForSelector('.stage .app')
         await page.evaluate(() => { window.print = () => {} })
         const devBtn = page.locator('[data-act="dev-' + dev + '"]')
@@ -198,10 +286,10 @@ const main = async () => {
         try {
           for (const a of actions) await act(page, dev, a)
         } catch (e) {
-          found.set('could not reach ' + state + ': ' + e.message.split('\n')[0], where)
+          add('could not reach ' + state + ': ' + e.message.split('\n')[0], where)
           continue
         }
-        for (const p of await page.evaluate(problems)) if (!found.has(p)) found.set(p, where + ' ' + state)
+        for (const p of await page.evaluate(problems)) add(p, where + ' ' + state)
       }
       for (const [stem, actions, item, only] of FOLDS) {
         // From 1100 px up the "Watch it" buttons are not a fold row.
@@ -209,27 +297,29 @@ const main = async () => {
         try {
           await fresh()
           for (const a of actions) await act(page, dev, a)
-          const more = page.locator('[data-act="' + stem + '-more"]').first()
+          // Inside the demo: the picture at the top of the page draws the same rows.
+          const more = page.locator('.stage [data-act="' + stem + '-more"], .area-tabs [data-act="' + stem + '-more"]').first()
           if (!(await more.count())) throw new Error('no menu button')
           if (!(await more.isVisible())) { console.log('  all fits, no menu: ' + stem + ' ' + where); continue }
           await press(page, more, stem + ' menu')
           await press(page, page.locator('.fold-menu ' + (item || '[role^="menuitem"]')).first(), stem + ' menu item')
           await page.waitForTimeout(250)
-          if (await page.locator('.fold-menu').count()) found.set('menu stays open after a choice: ' + stem, where)
-          for (const p of await page.evaluate(problems)) if (!found.has(p)) found.set(p, where + ' menu ' + stem)
+          if (await page.locator('.fold-menu').count()) add('menu stays open after a choice: ' + stem, where)
+          for (const p of await page.evaluate(problems)) add(p, where + ' menu ' + stem)
         } catch (e) {
-          found.set('could not use the menu of ' + stem + ': ' + e.message.split('\n')[0], where)
+          add('could not use the menu of ' + stem + ': ' + e.message.split('\n')[0], where)
         }
       }
-      console.log('checked ' + where)
       await ctx.close()
+      await rings(browser, url(), w, lang, dev, add)
+      console.log('checked ' + where)
     }
   } finally {
     await browser.close()
     srv.closeAllConnections()
     srv.close()
   }
-  for (const [p, where] of found) console.log(p + '  [' + where + ']')
+  for (const line of found) console.log(line)
   console.log(found.size ? found.size + ' problem(s)' : 'no problems')
   process.exitCode = found.size ? 1 : 0
 }

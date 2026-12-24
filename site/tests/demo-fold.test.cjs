@@ -762,6 +762,15 @@ check('a screen that waits for ctx.go also works when it returns nothing', () =>
   env.act('rc-back').click()
 })
 
+check('manual script: presses from the middle, opens menus inside the demo, prints every fault and checks by hand findings', () => {
+  const src = read(path.join('tests', 'demo-layout.manual.cjs'))
+  assert.ok(src.includes("scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })"))
+  assert.ok(!src.includes('scrollIntoViewIfNeeded()\n  if (!(await target.isEnabled'))
+  assert.ok(src.includes(`page.locator('.stage [data-act="' + stem + '-more"], .area-tabs [data-act="' + stem + '-more"]')`))
+  assert.ok(!src.includes('found.has('), 'a fault is printed for every place')
+  for (const word of ["'customers-8col'", "'add-email'", "'till-fields'", 'RINGS', 'ring is not on the pressed control', 'word broken on the receipt', 'discount number box under 44 px', 'text is cut in the field', 'table wider than its box']) assert.ok(src.includes(word), word)
+})
+
 // Last: it looks at focus after the screen's own promise.
 check('a Count tab chosen from the menu keeps keyboard focus', () => {
   const env = stage(false, 'en')
