@@ -256,6 +256,15 @@ async function main() {
       t.eq('no stock, no id', (await create({ name: 'No Id No Stock', stock_quantity: 0, branch_id: main_ })).status, 200)
     })
 
+    await check('POST /variant: starting stock without a usable request id is refused and writes nothing', async (t) => {
+      for (const [extra, code] of [[{}, 'client_request_id_required'], [{ client_request_id: '' }, 'client_request_id_required'], [{ client_request_id: 'no' }, 'invalid_client_request_id']]) {
+        const answer = await variant({ name: 'No Id Variant', stock_quantity: 3, branch_id: main_, ...extra })
+        t.eq('answer', [answer.status, answer.json?.code], [400, code])
+      }
+      t.eq('products', await named('No Id Variant'), 0)
+      t.eq('no stock, no id', (await variant({ name: 'No Id No Stock Variant', stock_quantity: 0, branch_id: main_ })).status, 200)
+    })
+
     const pair = async (tag) => {
       const source = await variant({ name: `Move From ${tag}`, stock_quantity: 10, branch_id: main_, client_request_id: `move_from_${tag}` })
       const target = await variant({ name: `Move To ${tag}`, stock_quantity: 0, branch_id: main_, client_request_id: `move_to_${tag}` })

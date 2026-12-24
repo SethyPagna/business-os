@@ -131,7 +131,7 @@ async function run(){
  pass('keyed product, all active branch rows, initial dated lot, gallery and NULL receipt money preserved')
  raw.exec('CREATE TABLE fixture_intervening(id INTEGER PRIMARY KEY)')
  afterStatement=sql=>{if(/^INSERT INTO "products"/.test(sql))raw.exec('INSERT INTO fixture_intervening VALUES(5001)')}
- res=await request(products,'POST','/variant',{name:'Keyed variant',stock_quantity:7});afterStatement=null
+ res=await request(products,'POST','/variant',{name:'Keyed variant',stock_quantity:7,client_request_id:'keyed-variant-create'});afterStatement=null
  assert.equal(res.status,200,JSON.stringify(res));assert.equal(raw.prepare('SELECT quantity FROM branch_stock WHERE product_id=? AND branch_id=2').get(res.body.id).quantity,7)
  assert.equal(raw.prepare('SELECT variant_product_id FROM product_batches WHERE batch_key=?').get(`initial:${res.body.id}`).variant_product_id,res.body.id)
  pass('actual variant fallback remains bound to product key across intervening row ID')

@@ -27,7 +27,9 @@ import {
 } from './branchRedirectWrite'
 import { pendingActionApprovalStatements, type PendingActionRow, type ReviewPendingActionInput } from './pendingActions'
 import { buildAuditStatement } from './audit'
-import { completedStockMutationReceiptStatement, normalizeStockMutationRequestId, storedStockMutationAnswer } from './stockMutationReceipt'
+import {
+  completedStockMutationReceiptStatement, normalizeStockMutationRequestId, storedStockMutationAnswer, STOCK_MUTATION_INVALID_ID, STOCK_MUTATION_REQUEST_ID_REQUIRED,
+} from './stockMutationReceipt'
 import { canonicalProductDiscountColumns } from './productDiscountGate'
 import { explicitCostReviewConfirmationStatements } from './productCostReview'
 
@@ -472,6 +474,11 @@ export async function createProductWithInitialStock(
   // With the caller's request id the key repeats, and products.client_request_id is unique: a second attempt of the same
   // request fails as a whole batch, before it can add the stock again. An approval has its own once-only guard.
   const requestId = !approval && actor?.id != null ? normalizeStockMutationRequestId(body.client_request_id) : null
+  // A route's starting stock needs the id. POST / has already refused by here; /variant is refused here, after the branch checks.
+  if (!approval && actor && quantity > 0 && !requestId) {
+    const refusal = String(body.client_request_id ?? '').trim() ? STOCK_MUTATION_INVALID_ID : STOCK_MUTATION_REQUEST_ID_REQUIRED
+    throw new ProductCreateError(refusal.code, refusal.error, 400)
+  }
   const key = `product-create:${requestId ? `${actor!.id}:${requestId}` : crypto.randomUUID()}`
   const params = { key, branchId, quantity, lotCode: dateToBatchCode(businessToday()) }
   const statements: Array<{ sql: string; params?: import('./db').BindParams }> = [
