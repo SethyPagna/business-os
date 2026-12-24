@@ -137,7 +137,7 @@ export default function ManageBatchesModal({
       const res = await getProductBatches(productId, branchId)
       setBatches(Array.isArray(res?.batches) ? res.batches : [])
     } catch (e: unknown) {
-      setLoadError(e instanceof Error ? e.message : tr('load_failed', 'Failed to load'))
+      setLoadError(e instanceof Error ? e.message : tr('load_failed', 'Not loaded'))
     } finally {
       setLoading(false)
     }
@@ -161,7 +161,7 @@ export default function ManageBatchesModal({
         const items = (res as { items?: DayMovement[] } | null)?.items
         if (alive) setDayMovements(Array.isArray(items) ? items : [])
       })
-      .catch((e: unknown) => { if (alive) setDayError(e instanceof Error ? e.message : tr('load_failed', 'Failed to load')) })
+      .catch((e: unknown) => { if (alive) setDayError(e instanceof Error ? e.message : tr('load_failed', 'Not loaded')) })
       .finally(() => { if (alive) setDayLoading(false) })
     return () => { alive = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -232,7 +232,7 @@ export default function ManageBatchesModal({
         expectedUpdatedAt: batch.updated_at ?? null,
       })
       if (res?.success === false) {
-        notify((res as any)?.error || tr('update_failed', 'Update failed'), 'error')
+        notify((res as any)?.error || tr('update_failed', 'Changes not saved'), 'error')
         return
       }
 
@@ -245,7 +245,7 @@ export default function ManageBatchesModal({
       if (Number.isFinite(nextQuantity) && nextQuantity >= 0 && nextQuantity !== Number(batch.quantity)) {
         const qtyRes = await updateBatchBranchQuantity(batch.id, branchId, nextQuantity, Number(batch.quantity))
         if ((qtyRes as any)?.success === false) {
-          notify((qtyRes as any)?.error || tr('update_failed', 'Update failed'), 'error')
+          notify((qtyRes as any)?.error || tr('update_failed', 'Changes not saved'), 'error')
           return
         }
       }
@@ -256,7 +256,7 @@ export default function ManageBatchesModal({
       onChanged()
     } catch (e: unknown) {
       // A Set is held while a count of this product waits for approval: said in the person's language, not the Worker's English.
-      notify((e as { code?: unknown } | null)?.code === 'inventory_check_count_pending' ? tr('inventoryCheckCountPending', 'Set is blocked while a count of this product is waiting for approval. Approve or reject that count first.') : e instanceof Error ? e.message : tr('update_failed', 'Update failed'), 'error')
+      notify((e as { code?: unknown } | null)?.code === 'inventory_check_count_pending' ? tr('inventoryCheckCountPending', 'Set is blocked while a count of this product is waiting for approval. Approve or reject that count first.') : e instanceof Error ? e.message : tr('update_failed', 'Changes not saved'), 'error')
     } finally {
       finishSingleAction(saveBatchInFlightRef)
       setSavingId(null)

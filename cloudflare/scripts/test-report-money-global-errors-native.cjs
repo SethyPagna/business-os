@@ -109,6 +109,8 @@ Module._load = function(request, parent, isMain) {
   // The /api cache-header and read-switch-header middleware call next() after the handler: the real modules, not a proxy.
   if (request === './lib/apiCacheHygiene') return originalLoad.call(this, path.join(root, 'src', 'lib', 'apiCacheHygiene.ts'), parent, isMain)
   if (request === './lib/readSwitches') return originalLoad.call(this, path.join(root, 'src', 'lib', 'readSwitches.ts'), parent, isMain)
+  // The plan grant middleware is `next()` for a shop with no plan console.
+  if (request === './lib/planPrime') return { primePlan: async (_c, next) => next(), loadPlanGrant: async () => {} }
   // The daily allowance governor is /api middleware that must call next() and counts through the seal listener: the real modules (its session lookup and alert are
   // the only stubs, the same way requireAuth is), so a typed error that passes through it is the real thing.
   if (request === './lib/readBudgetAdmission') return originalLoad.call(this, path.join(root, 'src', 'lib', 'readBudgetAdmission.ts'), parent, isMain)

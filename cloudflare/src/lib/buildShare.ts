@@ -88,6 +88,8 @@ async function run<T>(env: Env, key: string, build: () => Promise<T>, peek?: () 
   }
 }
 
+export { run as shareWork }
+
 export type BuildShareHook = {
   run<T>(env: Env, key: string, build: () => Promise<T>, peek?: () => T | undefined): Promise<T>
   remember(env: Env, key: string, value: unknown, lifetimeMs?: number): void

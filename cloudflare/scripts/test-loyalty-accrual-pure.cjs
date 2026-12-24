@@ -159,7 +159,7 @@ for(const file of ['routes/sales.ts','routes/returns.ts','lib/salesImportCommit.
 // so the route refuses instead.
 assert.match(
   salesRoute,
-  /Membership points are turned off in Settings/,
+  /Points are off in Settings/,
   'a redemption attempted while the programme is off is refused, not silently dropped',
 )
 

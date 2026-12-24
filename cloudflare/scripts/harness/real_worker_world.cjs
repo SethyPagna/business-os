@@ -44,9 +44,6 @@ async function migrate(db) {
   const statements = []
   for (const name of fs.readdirSync(dir).filter((n) => n.endsWith('.sql')).sort()) {
     for (const statement of split(fs.readFileSync(path.join(dir, name), 'utf8')).filter((s) => s.trim())) {
-      // Miniflare's test D1 caps compound SELECT terms lower than the deployed runner; this one seed statement is a
-      // no-op on an empty users table.
-      if (name === '0098_user_aliases.sql' && /^INSERT OR IGNORE INTO user_aliases/i.test(statement.trim())) continue
       statements.push({ name, statement })
     }
   }
@@ -178,4 +175,4 @@ function createReporter({ stopAtFirstMiss = false } = {}) {
   return { check, finish }
 }
 
-module.exports = { bootWorld, createReporter, WORLD_BUILD_HASH }
+module.exports = { bootWorld, bundleWorker, createReporter, WORLD_BUILD_HASH }
