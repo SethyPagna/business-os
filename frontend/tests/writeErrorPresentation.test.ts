@@ -158,7 +158,7 @@ assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /
   assert.doesNotMatch(banner, /save_or_discard_before_update/)
   // After anything but a restart (Cancel, no connection) the keyboard is back on Restart now, although the bar may have moved meanwhile.
   const after = /if \(result !== 'reloading'\) \{[\s\S]*?\n    \}/.exec(banner)?.[0] || ''
-  assert.match(after, /\n\s*window\.setTimeout\(\(\) => restartButtonRef\.current\?\.focus\(\), 100\)/, 'focus returns for every result that stays on the page')
+  assert.match(after, /\n\s*window\.setTimeout\(\(\) => focusIfFree\(restartButtonRef\.current\), 100\)/, 'focus returns for every result that stays on the page')
   assert.match(banner, /ref=\{restartButtonRef\}/)
   assert.match(banner, /askToConfirm\(\{[\s\S]*?'restart_unsaved_title'[\s\S]*?'restart_unsaved_message'[\s\S]*?'restart_unsaved_confirm'/)
   for (const key of ['restart_unsaved_title', 'restart_unsaved_message', 'restart_unsaved_confirm']) {
@@ -201,6 +201,22 @@ assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /
   assert.equal(windowListeners.size, 0)
   const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8')
   assert.match(app, /const questionOpen = confirmDialog !== null\s+useEffect\(\(\) => \(questionOpen \? escapeAnswersOnly\(window, cancelConfirm\) : undefined\), \[questionOpen, cancelConfirm\]\)[\s\S]*?if \(!presentation\) return null/, 'listening exactly while the question is open')
+}
+// The server check can take seconds: someone who went back to a field meanwhile keeps it.
+{
+  const bundle = buildSync({ stdin: { contents: "export { focusIfFree } from './src/utils/oldAppRestart.ts'", resolveDir: fileURLToPath(new URL('../', import.meta.url)) }, bundle: true, write: false, platform: 'node', format: 'cjs' }).outputFiles[0].text
+  const document = { body: {}, activeElement: null as unknown }
+  const module = { exports: {} as any }
+  vm.runInNewContext(bundle, { module, exports: module.exports, window: {}, document, console })
+  let focused = 0
+  const button = { focus() { focused++ } }
+  for (const [active, takes] of [[null, true], [document.body, true], [button, true], [{ tagName: 'INPUT' }, false]] as const) {
+    document.activeElement = active
+    focused = 0
+    module.exports.focusIfFree(button)
+    assert.equal(focused, takes ? 1 : 0, `active: ${JSON.stringify(active)}`)
+  }
+  module.exports.focusIfFree(null)
 }
 assert.notEqual(presentWriteError({ code: 'validation_failed' }, translate(en)).restart, true)
 

@@ -40,6 +40,12 @@ export function escapeAnswersOnly(target: Window, answerNo: () => void): () => v
   return () => target.removeEventListener('keydown', onKeyDown, true)
 }
 
+// Focus goes back to the button only when nobody has it: the server check can take seconds, and someone may be typing again.
+export function focusIfFree(button: HTMLElement | null): void {
+  const active = document.activeElement
+  if (!active || active === document.body || active === button) button?.focus()
+}
+
 // An app too old to save cannot follow "save it first", so unsaved work gets one question instead.
 // Most windows register no dirty work, so an open one is asked about as well.
 // windowOpen is read each time it matters: a window can be opened while the update check runs.

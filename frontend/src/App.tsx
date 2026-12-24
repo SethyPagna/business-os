@@ -37,7 +37,7 @@ import { usePullToRefresh } from './components/shared/usePullToRefresh.ts'
 import { STORAGE_KEYS } from './constants.ts'
 import { refreshAppData } from './utils/appRefresh.ts'
 import { optionalAppOperation, setAppUpdateUnsavedWorkNotice } from './utils/appUpdate.ts'
-import { escapeAnswersOnly, restartAskingOnce } from './utils/oldAppRestart.ts'
+import { escapeAnswersOnly, focusIfFree, restartAskingOnce } from './utils/oldAppRestart.ts'
 import { useConfirmDialog } from './components/shared/useConfirmDialog.tsx'
 import { translateOr } from './utils/translationFallback.ts'
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
@@ -1281,7 +1281,7 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
       pressedRef.current = false
       setRestarting(false)
       // The button was disabled, and the bar moves back into the page when a question closes: focus it once it is there.
-      window.setTimeout(() => restartButtonRef.current?.focus(), 100)
+      window.setTimeout(() => focusIfFree(restartButtonRef.current), 100)
     }
   }
   // navigateTo('server') (App.tsx's onGoToServer -> AppContext.tsx's
