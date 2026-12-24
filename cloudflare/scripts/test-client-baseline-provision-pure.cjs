@@ -368,6 +368,8 @@ check('the whole plan is pinned: steps in order, each marked, the mark fits the 
   const lines = result.stdout.split('\n')
   assert.ok(lines.includes('A relative --config path is read from the cloudflare/ directory.'))
   assert.ok(lines.includes('Write <tmp> as an absolute path: the node commands and the D1 commands run from different folders.'))
+  assert.ok(lines.includes('Run the two lines that use > in Git Bash or PowerShell 7: Windows PowerShell 5.1 writes such a file as UTF-16, which the next command cannot read.'))
+  assert.equal(lines.filter((line) => / > <tmp>/.test(line)).length, 2)
 
   const target = `client-two --remote --config ${CLIENT_CONFIG}`
   const execute = `wrangler d1 execute ${target} `

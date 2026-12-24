@@ -129,6 +129,7 @@ node ops/scripts/client/provision-database.mjs --verify-schema-json <f>  # compa
 `--config` must name the client's own wrangler file: without it wrangler uses the folder's config, which points at a different account and database.
 A relative path is read from the `cloudflare/` directory, where the D1 commands run. In the stamp and schema steps,
 write `<tmp>` as an absolute path.
+Run the two lines that use `>` in Git Bash or PowerShell 7: Windows PowerShell 5.1 writes such a file as UTF-16, which the next command cannot read.
 
 The script prints no command, and exits 1, when:
 

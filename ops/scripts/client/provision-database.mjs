@@ -143,6 +143,7 @@ Run the D1 commands through the approved ops path from the cloudflare/ directory
 run the node commands from the repo root.
 A relative --config path is read from the cloudflare/ directory.
 Write <tmp> as an absolute path: the node commands and the D1 commands run from different folders.
+Run the two lines that use > in Git Bash or PowerShell 7: Windows PowerShell 5.1 writes such a file as UTF-16, which the next command cannot read.
 Target database: ${database}   config: ${config}
 
 0. READ   the database must be empty (expect zero rows):
