@@ -54,6 +54,20 @@ const ROWS: Row[] = [
   { file: 'shared/NotesWidget.tsx', meaning: 'Notes button', has: [/<StickyNote /], lacks: [icon('pencil')] },
   // Export downloads
   { file: 'shared/ExportMenu.tsx', meaning: 'Export', has: [/<Download className=\{iconClassName\} \/>/], lacks: [icon('upload')] },
+  // Delete, remove, close, cancel, add, quantity, approve, close a count
+  { file: 'shared/BackgroundImportTracker.tsx', meaning: 'Cancel, Approve, Close, Remove import', has: [/<X [^\n]*\{cancelLabel\}/, /<Check [^\n]*\{approveLabel\}/, /<X [^\n]*\{closeLabel\}/, /<Trash2 [^\n]*\{removeLabel\}/], lacks: [icon('x-circle'), icon('play-circle')] },
+  { file: 'shared/AppUpdateBanner.tsx', meaning: 'Dismiss', has: [/<X className="h-4 w-4"/], lacks: [/>×</] },
+  { file: 'pos/CartItem.tsx', meaning: 'Quantity', has: [/<Minus [^>]*\/><\/button>/, /<Plus [^>]*\/><\/button>/], lacks: [/>[-+−]<\/button>/] },
+  { file: 'returns/EditReturnModal.tsx', meaning: 'Quantity', has: [/<Minus [^>]*\/><\/button>/, /<Plus [^>]*\/><\/button>/], lacks: [/>[-+−]<\/button>/] },
+  { file: 'returns/NewReturnModal.tsx', meaning: 'Quantity and remove line', has: [/<Minus [^>]*\/><\/button>/, /<Plus [^>]*\/><\/button>/, /title=\{T\('remove', 'Remove'\)\}><X /], lacks: [/>[-+−]<\/button>/] },
+  { file: 'sales/SaleSettlementEditor.tsx', meaning: 'Remove payment line', has: [/<X className="h-4 w-4"/], lacks: [icon('trash-2')] },
+  { file: 'stock-session/StockSessionItems.tsx', meaning: 'Remove line', has: [/<X className="h-4 w-4" \/>/], lacks: [icon('trash-2')] },
+  { file: 'receipt-settings/FieldOrderManager.tsx', meaning: 'Remove divider', has: [/<X className="h-4 w-4" \/>/], lacks: [icon('trash-2')] },
+  { file: 'inventory/InventoryCheckSessionsList.tsx', meaning: 'Closed count', has: [/Icon: Lock \}/], lacks: [icon('ban')] },
+  { file: 'inventory/InventoryCheckApprovalPanel.tsx', meaning: 'Close count', has: [/<Lock className="h-5 w-5"/], lacks: [icon('ban')] },
+  { file: 'inventory/InventoryCheckTasksList.tsx', meaning: 'Approve task', has: [/<Check className="h-4 w-4"/], lacks: [icon('badge-check')] },
+  { file: 'products/ProductsImageOnlyView.tsx', meaning: 'Discard photo', has: [/<Trash2 /], lacks: [icon('x')] },
+  { file: 'products/surfaces/ProductDetailModal.tsx', meaning: 'Add variant', has: [/<Plus className="h-4 w-4" \/>/], lacks: [icon('plus-circle')] },
 ]
 
 let failures = 0

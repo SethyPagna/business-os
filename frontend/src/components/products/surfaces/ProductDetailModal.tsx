@@ -3,7 +3,7 @@ import { useApp } from '../../../AppContext'
 import { canViewAcquisitionCosts } from '../../../utils/acquisitionCostAccess.ts'
 import type { PermissionUser } from '../../../utils/permissions.ts'
 import X from 'lucide-react/dist/esm/icons/x.js'
-import PlusCircle from 'lucide-react/dist/esm/icons/plus-circle.js'
+import Plus from 'lucide-react/dist/esm/icons/plus.js'
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
 import Boxes from 'lucide-react/dist/esm/icons/boxes.js'
 import Layers from 'lucide-react/dist/esm/icons/layers.js'
@@ -490,7 +490,7 @@ export default function ProductDetailModal({
                   aria-label={T('add_variant', 'Add variant')}
                   title={T('add_variant', 'Add variant')}
                 >
-                  <PlusCircle className="h-4 w-4" />
+                  <Plus className="h-4 w-4" />
                 </button>
               ) : null}
               {onAdjustStock ? (

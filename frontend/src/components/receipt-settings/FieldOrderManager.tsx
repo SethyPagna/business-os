@@ -5,7 +5,7 @@ import ChevronUp from 'lucide-react/dist/esm/icons/chevron-up.js'
 import GripVertical from 'lucide-react/dist/esm/icons/grip-vertical.js'
 import Minus from 'lucide-react/dist/esm/icons/minus.js'
 import Plus from 'lucide-react/dist/esm/icons/plus.js'
-import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js'
+import X from 'lucide-react/dist/esm/icons/x.js'
 
 type Translate = (key: string, fallback?: string) => string
 
@@ -168,7 +168,7 @@ export default function FieldOrderManager({ order, onChange, t: tProp }: FieldOr
                     <ChevronDown className="h-4 w-4" />
                   </button>
                   <button type="button" className="rounded-lg p-1 text-red-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20" title={t('remove_divider', 'Remove divider')} aria-label={t('remove_divider', 'Remove divider')} onClick={() => removeDivider(realIndex)}>
-                    <Trash2 className="h-4 w-4" />
+                    <X className="h-4 w-4" />
                   </button>
                 </div>
               </div>

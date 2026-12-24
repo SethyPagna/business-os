@@ -7,6 +7,8 @@ import ChevronLeft from 'lucide-react/dist/esm/icons/chevron-left.js'
 import Eye from 'lucide-react/dist/esm/icons/eye.js'
 import ListChecks from 'lucide-react/dist/esm/icons/list-checks.js'
 import Loader2 from 'lucide-react/dist/esm/icons/loader-2.js'
+import Minus from 'lucide-react/dist/esm/icons/minus.js'
+import Plus from 'lucide-react/dist/esm/icons/plus.js'
 import Receipt from 'lucide-react/dist/esm/icons/receipt.js'
 import Repeat from 'lucide-react/dist/esm/icons/repeat.js'
 import Search from 'lucide-react/dist/esm/icons/search.js'
@@ -1367,7 +1369,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
                               <div className="flex items-center gap-1 flex-shrink-0">
                                 <button onClick={() => updateItemQty(idx, Math.max(0, (item.returnQty || 0) - 1))}
                                   aria-label={T('decreaseQty', 'Decrease quantity')}
-                                  className="w-9 h-9 rounded-lg border border-gray-300 dark:border-gray-600 flex items-center justify-center text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 text-sm font-bold">−</button>
+                                  className="w-9 h-9 rounded-lg border border-gray-300 dark:border-gray-600 flex items-center justify-center text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 text-sm font-bold"><Minus className="h-4 w-4" aria-hidden="true" /></button>
                                 <input type="number" min="0" max={availableQuantity} step="1"
                                   className="input w-14 text-center text-sm py-1"
                                   aria-label={T('quantity', 'Quantity')}
@@ -1375,7 +1377,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
                                   onChange={e => updateItemQty(idx, e.target.value)} />
                                 <button onClick={() => updateItemQty(idx, Math.min(availableQuantity, (item.returnQty || 0) + 1))}
                                   aria-label={T('increaseQty', 'Increase quantity')}
-                                  className="w-9 h-9 rounded-lg border border-gray-300 dark:border-gray-600 flex items-center justify-center text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 text-sm font-bold">+</button>
+                                  className="w-9 h-9 rounded-lg border border-gray-300 dark:border-gray-600 flex items-center justify-center text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 text-sm font-bold"><Plus className="h-4 w-4" aria-hidden="true" /></button>
                                 <span className="text-xs text-gray-400 ml-1 w-12 text-left">
                                   / {availableQuantity}
                                 </span>
@@ -1586,7 +1588,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
                       <div key={line.key} className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 space-y-2 dark:border-emerald-800 dark:bg-emerald-900/10">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0 break-words text-sm font-medium text-gray-800 dark:text-gray-200">{line.product_name}</div>
-                          <button type="button" onClick={() => removeReplacement(line.key)} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20" aria-label={T('remove', 'Remove')} title={T('remove', 'Remove')}><Trash2 className="h-4 w-4" aria-hidden="true" /></button>
+                          <button type="button" onClick={() => removeReplacement(line.key)} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20" aria-label={T('remove', 'Remove')} title={T('remove', 'Remove')}><X className="h-4 w-4" aria-hidden="true" /></button>
                         </div>
                         <div className="flex items-center gap-2">
                           <AppSelect

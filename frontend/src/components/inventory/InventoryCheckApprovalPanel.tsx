@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
-import Ban from 'lucide-react/dist/esm/icons/ban.js'
 import Check from 'lucide-react/dist/esm/icons/check.js'
+import Lock from 'lucide-react/dist/esm/icons/lock.js'
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
 import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
@@ -121,7 +121,7 @@ export default function InventoryCheckApprovalPanel({ approval, items, canDecide
           <X className="h-5 w-5" aria-hidden="true" />
         </button> : null}
         {closable && (canClose || canDecide) && onClose ? <button type="button" data-approval-action="close" className={`${toolbarIconButtonClassName} disabled:opacity-50`} aria-label={close} title={close} disabled={busy} onClick={onClose}>
-          <Ban className="h-5 w-5" aria-hidden="true" />
+          <Lock className="h-5 w-5" aria-hidden="true" />
         </button> : null}
       </span>
     </div>

@@ -1,4 +1,4 @@
-import BadgeCheck from 'lucide-react/dist/esm/icons/badge-check.js'
+import Check from 'lucide-react/dist/esm/icons/check.js'
 import ClipboardPlus from 'lucide-react/dist/esm/icons/clipboard-plus.js'
 import Hand from 'lucide-react/dist/esm/icons/hand.js'
 import Info from 'lucide-react/dist/esm/icons/info.js'
@@ -39,8 +39,8 @@ export function TaskActions({ task, t, busy, canWork, onPickup, onRelease, onClo
   return <span className="inline-flex shrink-0 items-center gap-0.5" data-task-actions>
     {onDetails ? <button type="button" data-task-action="details" className={icon} aria-label={details} title={details} onClick={event => { event.stopPropagation(); onDetails() }}><Info className="h-5 w-5" aria-hidden="true" /></button> : null}
     {task.can_approve === true && onApprove ? size === 'row'
-      ? <button type="button" data-task-action="approve" className="btn-primary inline-flex min-h-11 shrink-0 items-center gap-1 px-3 text-xs lg:min-h-10" disabled={busy} onClick={event => { event.stopPropagation(); onApprove() }}><BadgeCheck className="h-4 w-4" aria-hidden="true" />{approve}</button>
-      : <button type="button" data-task-action="approve" className={icon} aria-label={approve} title={approve} disabled={busy} onClick={onApprove}><BadgeCheck className="h-5 w-5" aria-hidden="true" /></button> : null}
+      ? <button type="button" data-task-action="approve" className="btn-primary inline-flex min-h-11 shrink-0 items-center gap-1 px-3 text-xs lg:min-h-10" disabled={busy} onClick={event => { event.stopPropagation(); onApprove() }}><Check className="h-4 w-4" aria-hidden="true" />{approve}</button>
+      : <button type="button" data-task-action="approve" className={icon} aria-label={approve} title={approve} disabled={busy} onClick={onApprove}><Check className="h-5 w-5" aria-hidden="true" /></button> : null}
     {task.can_pickup && canWork ? size === 'row'
       ? <button type="button" data-task-action="pickup" className="btn-primary inline-flex min-h-11 shrink-0 items-center gap-1 px-3 text-xs lg:min-h-10" disabled={busy} onClick={event => { event.stopPropagation(); onPickup() }}><Hand className="h-4 w-4" aria-hidden="true" />{pickup}</button>
       : <button type="button" data-task-action="pickup" className={icon} aria-label={pickup} title={pickup} disabled={busy} onClick={onPickup}><Hand className="h-5 w-5" aria-hidden="true" /></button> : null}
