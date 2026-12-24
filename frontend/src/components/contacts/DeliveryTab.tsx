@@ -1189,7 +1189,8 @@ function DeliveryTab({ t, notify, active = true, initialSearch }: DeliveryTabPro
           aria-label={tr('add_delivery_contact', 'Add Delivery', 'បន្ថែមអ្នកដឹកជញ្ជូន')}
         >
           <Plus className="h-4 w-4 shrink-0" />
-          <span className="truncate">{tr('add_delivery_contact', 'Add Delivery', 'បន្ថែមអ្នកដឹកជញ្ជូន')}</span>
+          <span className="sm:hidden">{tr('add', 'Add', 'បន្ថែម')}</span>
+          <span className="hidden truncate sm:inline">{tr('add_delivery_contact', 'Add Delivery', 'បន្ថែមអ្នកដឹកជញ្ជូន')}</span>
         </button>
         ) : null}
       </div>

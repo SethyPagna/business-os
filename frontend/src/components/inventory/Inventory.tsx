@@ -2267,6 +2267,7 @@ ${inventoryFeesFormulaText}`,
       <SectionSwitcher
         className="mb-3"
         label=""
+        name={t('inventory') || 'Inventory'}
         options={inventorySectionOptions}
         value={inventorySection}
         onChange={selectInventorySection}
