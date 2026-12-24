@@ -139,8 +139,10 @@ check('refusal body is exact', () => {
 
 check('module imports only types and the generated definition, which imports only a type', () => {
   const imports = (name) => fs.readFileSync(path.join(cloudflareRoot, 'src', 'lib', name), 'utf8').split(/\r?\n/).filter((line) => /^import\s/.test(line))
-  assert.deepEqual(imports('productPlan.ts'), ["import type { Env } from '../index'", "import { PLAN_DEFINITION } from './planDefinition.generated'"])
+  assert.deepEqual(imports('productPlan.ts'), ["import type { Env } from '../index'", "import { PLAN_DEFINITION } from './planDefinition.generated'", "import { PLAN_GUARD_MAP, type PlanGuardEntry } from './planGuardMap'", "import { currentPlanGrant, planConnected, planRowMissing, type PlanGrant } from './planGrant'"])
+  assert.deepEqual(imports('planGrant.ts'), ["import type { Env } from '../index'"])
   assert.deepEqual(imports('planDefinition.generated.ts'), ["import type { PlanDefinition } from './planDefinition'"])
+  assert.deepEqual(imports('planGuardMap.ts'), [])
 })
 
 async function main() {

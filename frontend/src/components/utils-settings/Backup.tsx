@@ -2145,6 +2145,7 @@ export default function Backup() {
         <div className="flex min-w-0 items-center gap-2">
           <SectionSwitcher
             label=""
+            name={copy('backup', 'Backup')}
             className="min-w-0 flex-1"
             options={backupSectionOptions}
             value={backupSection}

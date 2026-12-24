@@ -226,6 +226,8 @@ async function main() {
     './lib/apiCacheHygiene': load('lib/apiCacheHygiene.ts'),
     './lib/readSwitches': load('lib/readSwitches.ts', { './db': { getDb() { throw new Error('no database in this test') } }, './analytics': { recordAnalytics() {} } }),
     './lib/reviewAlert': { installReviewAlerts() {} },
+    // With no PLAN_CONSOLE_URL it is `next()`.
+    './lib/planPrime': { primePlan: async (_c, next) => next(), loadPlanGrant: async () => {} },
     // The daily allowance governor's /api middleware is `next()` with the switch off; it must not throw here.
     './lib/readBudgetAdmission': { readBudgetAdmission: async (_c, next) => next(), governorAllowsBackground: async () => true },
     './lib/requestBodyGuard': guard, './lib/auth': auth, './lib/permissions': permissions,

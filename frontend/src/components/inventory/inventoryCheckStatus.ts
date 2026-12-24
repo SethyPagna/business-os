@@ -4,7 +4,7 @@
 // whether a count differed is shown by the figures (Before, Now, Counted), not by a status word. While a person has typed or ticked something that is not submitted yet the icon shows what that draft
 // will be (matches stock, differs from stock, still needs a count). Nothing is ticked by default.
 import type { InventoryCheckListMoment } from '../../types/inventoryChecks.ts'
-import { lotTotals, type LotDraft } from './inventoryCheckLots.ts'
+import { lotTotals, type CountProgress, type LotDraft } from './inventoryCheckLots.ts'
 
 export type RowStatusKind = InventoryCheckListMoment | 'pending' | 'draft_ok' | 'draft_issue' | 'draft_empty' | 'draft_counted'
 
@@ -40,20 +40,26 @@ export type RowStatusInput = {
   draft?: { selected: boolean; count: string; lots?: LotDraft } | undefined
   /** The stock the draft is compared with: undefined when the viewer may not see it (nothing to compare). */
   stock?: number | null
+  /** countProgress of a draft typed by received date: only it may say such a draft matches or differs. */
+  progress?: CountProgress | null
 }
 
 const COUNT_EPSILON = 1e-9
 
 /** The kind of icon one row wears, or null when the row has no status to show (a family header, or no branch chosen). A draft wins over the recorded status; a pending approval wins over the recorded one. */
-export function rowStatusKind({ recorded, approval, pending, draft, stock }: RowStatusInput): RowStatusKind | null {
+export function rowStatusKind({ recorded, approval, pending, draft, stock, progress }: RowStatusInput): RowStatusKind | null {
   if (draft?.selected) {
     const dated = lotTotals(draft.lots)
     const text = draft.count.trim()
     const counted = dated.dates > 0 ? (dated.valid ? dated.counted : null) : text === '' ? null : /^\d*(?:\.\d*)?$/.test(text) && Number.isFinite(Number(text)) ? Number(text) : null
     if (counted === null) return 'draft_empty'
-    const baseline = dated.dates > 0 ? dated.seen : stock
-    if (typeof baseline !== 'number' || !Number.isFinite(baseline)) return 'draft_counted'
-    return Math.abs(counted - baseline) <= COUNT_EPSILON ? 'draft_ok' : 'draft_issue'
+    if (typeof stock !== 'number' || !Number.isFinite(stock)) return 'draft_counted'
+    if (dated.dates > 0) {
+      if (progress?.kind === 'left') return 'draft_empty'
+      if (progress?.kind !== 'done') return 'draft_counted'
+      return Math.abs(progress.difference) <= COUNT_EPSILON && !progress.datesDiffer ? 'draft_ok' : 'draft_issue'
+    }
+    return Math.abs(counted - stock) <= COUNT_EPSILON ? 'draft_ok' : 'draft_issue'
   }
   if (pending === true) return 'pending'
   return momentOf(recorded, approval)

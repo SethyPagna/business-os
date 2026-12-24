@@ -701,7 +701,7 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
     setRowBusy(true)
     try {
       const res = await editStockMovementReason(detail.id, next) as { success?: boolean; error?: string } | undefined
-      if (res && res.success === false) throw new Error(res.error || tr(t, 'update_failed', 'Update failed'))
+      if (res && res.success === false) throw new Error(res.error || tr(t, 'update_failed', 'Changes not saved'))
       app.notify(tr(t, 'reason_updated', 'Reason updated'))
       setDetail((current) => (current ? { ...current, reason: next } : current))
       setEditingReason(null)

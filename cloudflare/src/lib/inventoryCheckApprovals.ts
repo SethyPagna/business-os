@@ -9,7 +9,7 @@ import {
   type Actor, type ApprovalAppliedLine, type ApprovalLineDecision, type ApprovalRow, type InventoryCheckPrincipal, type Statement,
 } from './inventoryCheckSessions'
 import { checkLineShape, parseLineDecisionInput } from './inventoryCheckLineInput'
-import { newestLotStatement } from './inventoryCheckLots'
+import { datesCannotTellSql, newestLotStatement } from './inventoryCheckLots'
 import { appliedUnits, plansOf, productOf, productsInFlight, type Plan } from './inventoryCheckPlan'
 import type { StockInCommitLine, StockInCommitLineResult } from '../routes/stockInCommit'
 
@@ -470,7 +470,7 @@ async function announce(onDecided: ApprovalDecided | undefined, decided: Paramet
 }
 
 /** The order reasons are reported in when several lines cannot be applied: the most fundamental first. */
-const REFUSAL_ORDER = ['inventory_check_product_retired', 'inventory_check_baseline_missing', 'inventory_check_target_not_whole', 'inventory_check_count_superseded', 'inventory_check_stock_adjusted', 'inventory_check_no_lot']
+const REFUSAL_ORDER = ['inventory_check_product_retired', 'inventory_check_baseline_missing', 'inventory_check_target_not_whole', 'inventory_check_count_superseded', 'inventory_check_stock_adjusted', 'inventory_check_total_only', 'inventory_check_no_lot']
 
 /**
  * The received dates of the products still to apply, from the count's own lines (one statement), and, when `plan` is asked for, what happened to those products since the count and the newest
@@ -484,7 +484,7 @@ async function readFacts(db: D1Compat, branchId: number, count: { sessionId: str
     const statements: Statement[] = []
     if (withDates && ids.length) statements.push({ sql: `SELECT product_id,batch_id,scope,seen_quantity,counted_quantity FROM inventory_check_lot_lines
       WHERE session_id=@sessionId AND product_id IN (SELECT value FROM json_each(@ids)) ORDER BY product_id,batch_id`, params: { sessionId: count.sessionId, ids: JSON.stringify(ids) } })
-    if (plan && ids.length) statements.push(sinceCountStatement(branchId, ids, count), newestLotStatement(branchId, ids, count.sessionId, withDates))
+    if (plan && ids.length) statements.push(sinceCountStatement(branchId, ids, count, withDates), newestLotStatement(branchId, ids, count.sessionId, withDates))
     return { dated: withDates && ids.length > 0, results: statements.length ? await db.batch(statements) : [] }
   }
   let read: Awaited<ReturnType<typeof attempt>>
@@ -525,7 +525,7 @@ async function readFacts(db: D1Compat, branchId: number, count: { sessionId: str
  */
 function planProducts(facts: Facts, products: ItemFacts[]): { plans: Map<string, Plan>; refused: Refusal[] } {
   const since = (kind: string): number[] => (facts.since ?? []).filter(value => value.kind === kind).map(value => Number(value.product_id))
-  const retired = since('retired'), superseded = since('superseded'), adjusted = since('adjusted')
+  const retired = since('retired'), superseded = since('superseded'), adjusted = since('adjusted'), totalOnly = since('total_only')
   const refused: Refusal[] = []
   const plans = new Map<string, Plan>()
   for (const item of products) {
@@ -535,6 +535,7 @@ function planProducts(facts: Facts, products: ItemFacts[]): { plans: Map<string,
     if (units.some(unit => !whole(unit.counted) || !whole(unit.seen as number))) { refuse('inventory_check_target_not_whole'); continue }
     if (superseded.includes(item.product_id)) { refuse('inventory_check_count_superseded'); continue }
     if (adjusted.includes(item.product_id)) { refuse('inventory_check_stock_adjusted'); continue }
+    if (totalOnly.includes(item.product_id)) { refuse('inventory_check_total_only'); continue }
     const newest = facts.newest.get(item.product_id)
     if (units.some(unit => unit.scope === 'branch') && newest === undefined) { refuse('inventory_check_no_lot'); continue }
     for (const unit of units) plans.set(unit.key, { lot: unit.scope === 'lot' ? unit.batchId : newest as number, scope: unit.scope, counted: unit.counted, seen: unit.seen as number, ...(unit.was !== undefined ? { was: unit.was } : {}) })
@@ -551,8 +552,10 @@ function planProducts(facts: Facts, products: ItemFacts[]): { plans: Map<string,
  *  - adjusted: a person set the stock by hand (a Set, an adjustment or a removal outside this approval). Such a correction may already contain the shortage the count found, and
  *    stacking the count on top of it would apply it twice, so the line is refused instead. Sales, goods received and adds keep the variance model.
  *    This approval's own writes are told by their reason and are not counted.
+ *  - total_only (a count typed by date): the dates were not the whole product. They do not add up to the branch now, or a date that already existed at the count is stocked and was not counted
+ *    (more dates than one count carries, or a count made before every date had to be named). A date received since keeps the variance model.
  */
-const sinceCountStatement = (branchId: number, productIds: number[], count: { sessionId: string; submittedAt: string }): Statement => ({
+const sinceCountStatement = (branchId: number, productIds: number[], count: { sessionId: string; submittedAt: string }, dated: boolean): Statement => ({
   sql: `SELECT 'retired' AS kind,id AS product_id FROM products WHERE id IN (SELECT value FROM json_each(@ids)) AND +is_active=0
     UNION
     SELECT 'superseded',CAST(j.key AS INTEGER) FROM inventory_check_approvals a, json_each(a.applied_json,'$.lines') j
@@ -560,11 +563,16 @@ const sinceCountStatement = (branchId: number, productIds: number[], count: { se
     UNION
     SELECT 'adjusted',product_id FROM inventory_movements INDEXED BY idx_inventory_movements_product_created_pg WHERE branch_id=@branchId AND product_id IN (SELECT value FROM json_each(@ids))
       AND (movement_type IN ('set','adjustment','remove') OR (movement_type='add' AND COALESCE(reason,'') LIKE '%(Set to %)')) AND COALESCE(reason,'') NOT LIKE 'Inventory check approved:%'
-      AND created_at>=date(@submittedFrom,'-1 day') AND julianday(created_at)>=julianday(@submittedFrom)
+      AND created_at>=date(@submittedFrom,'-1 day') AND julianday(created_at)>=julianday(@submittedFrom)${dated ? `
+    UNION
+    SELECT 'total_only',p.value FROM json_each(@ids) p
+      WHERE EXISTS(SELECT 1 FROM inventory_check_lot_lines l WHERE l.session_id=@sessionId AND l.product_id=p.value AND l.scope='lot')
+        AND ${datesCannotTellSql('p.value', `COALESCE(SUM(bbs.quantity>0 AND COALESCE(julianday(pb.created_at),0)<julianday(@submittedFrom)
+          AND pb.id NOT IN (SELECT n.batch_id FROM inventory_check_lot_lines n WHERE n.session_id=@sessionId AND n.product_id=p.value)),0)>0`)}` : ''}
     ORDER BY 1,2`,
   // Movements are stamped to the second and the count to the millisecond: comparing from the start of the count's second never misses a correction made right after it (a false refusal is safe, a missed one applies a shortage twice).
   // created_at mixes ISO and space forms, so julianday() decides; the plain comparison with the day before is only the floor that lets the (product, created_at) index skip the product's whole history. The index is NAMED: left to choose, the planner walked every movement of the branch since that day (+96 rows a day in the read-budget world, 4x the rows of the whole step).
-  params: { branchId, sessionId: count.sessionId, submittedAt: count.submittedAt, submittedFrom: count.submittedAt.slice(0, 19).replace('T', ' '), ids: JSON.stringify(productIds) } })
+  params: { branchId, sessionId: count.sessionId, submittedAt: count.submittedAt, submittedFrom: count.submittedAt.slice(0, 19).replace('T', ' '), ids: JSON.stringify(productIds), ...(dated ? { eps: EPSILON } : {}) } })
 
 /**
  * The stock writers refused every line of this request. If none of them holds a receipt, nothing was written, so a claim made only for this request is

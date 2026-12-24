@@ -730,7 +730,16 @@ for (const lang of LANGS) {
   })
 
   test.describe(`Receipt settings [${lang}]`, () => {
-    const footerTab = (page: Page): Locator => page.getByRole('button', { name: say(lang, 'receipt_footer_tab', 'Footer'), exact: true })
+    const footerName = say(lang, 'receipt_footer_tab', 'Footer')
+    // On a phone the tabs that do not fit are inside the row's "..." list.
+    const openFooterTab = async (page: Page): Promise<void> => {
+      const tab = page.getByRole('button', { name: footerName, exact: true })
+      const more = page.locator('[data-rail-more]:not([data-folded]) button').first()
+      await expect(tab.or(more).first()).toBeVisible()
+      if (await tab.isVisible()) return tab.click()
+      await more.click()
+      await page.getByRole('menuitemradio', { name: footerName, exact: true }).click()
+    }
     const footerField = (page: Page): Locator => page.locator('#receipt-custom-footer')
     const settingsWrites = (api: Api): Write[] => api.expected.filter((write) => write.method === 'POST' && write.path === '/api/settings')
 
@@ -739,7 +748,7 @@ for (const lang of LANGS) {
       await chromeTo(page, lang, { nav: 'receipt_settings' })
       api.expect = [/^\/api\/settings$/]
       api.recording = true
-      await footerTab(page).click()
+      await openFooterTab(page)
       await footerField(page).fill(typed)
       await expect.poll(() => settingsWrites(api).some((write) => write.body.includes(encoded)), {
         message: 'the 900 ms autosave carries the typed footer', timeout: 10_000,
@@ -751,7 +760,7 @@ for (const lang of LANGS) {
       await chromeTo(page, lang, { nav: 'receipt_settings' })
       api.expect = [/^\/api\/settings$/]
       api.recording = true
-      await footerTab(page).click()
+      await openFooterTab(page)
       await footerField(page).fill(typed)
       await chromeTo(page, lang, away)
       await expect.poll(() => settingsWrites(api).some((write) => write.body.includes(encoded)), {

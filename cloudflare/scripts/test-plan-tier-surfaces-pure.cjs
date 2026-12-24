@@ -157,7 +157,7 @@ function loadRuntimeRoute(products, extra = {}) {
     '../lib/db': { getDb: () => db },
     '../lib/auth': { requireAuth: async (c, next) => { c.set('user', { id: 1, permissions: JSON.stringify({ settings: true }) }); return next() } },
     '../lib/planTier': planTier,
-    '../lib/productPlan': load('lib/productPlan.ts', { './planDefinition.generated': load('lib/planDefinition.generated.ts') }),
+    '../lib/productPlan': load('lib/productPlan.ts', { './planDefinition.generated': load('lib/planDefinition.generated.ts'), './planGuardMap': load('lib/planGuardMap.ts'), './planGrant': load('lib/planGrant.ts') }),
     // Real: the permission gate and the suspicious-text rule are both pure
     // and are what decide whether this route runs at all.
     '../lib/permissions': load('lib/permissions.ts'),
