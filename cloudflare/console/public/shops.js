@@ -3,7 +3,7 @@
 ;(() => {
   const TEXT = {
     en: {
-      home: 'Home', waiting_title: 'Waiting requests', shops_title: 'Shops', more: 'Show more', none: 'None.',
+      home: 'Home', waiting_title: 'Waiting requests', decided_title: 'Decided', shops_title: 'Shops', more: 'Show more', none: 'None.',
       address: 'Address', plan: 'Plan', contact: 'Name', phone: 'Phone', day: 'Day', code: 'Six-digit code', note: 'Note',
       approve: 'Approve', refuse: 'Refuse', confirm: 'Confirm',
       approved: 'Approved. Not created yet.', creating: 'Being created.', live: 'Live.', disabled: 'Off.',
@@ -15,7 +15,7 @@
       unknown: 'Result unknown. Reload.', list_failed: 'List not loaded. Reload.',
     },
     km: {
-      home: 'ទំព័រដើម', waiting_title: 'សំណើកំពុងរង់ចាំ', shops_title: 'ហាង', more: 'មើលទៀត', none: 'គ្មានទេ។',
+      home: 'ទំព័រដើម', waiting_title: 'សំណើកំពុងរង់ចាំ', decided_title: 'បានសម្រេច', shops_title: 'ហាង', more: 'មើលទៀត', none: 'គ្មានទេ។',
       address: 'អាសយដ្ឋាន', plan: 'កញ្ចប់', contact: 'ឈ្មោះ', phone: 'ទូរស័ព្ទ', day: 'ថ្ងៃ', code: 'លេខកូដ ៦ ខ្ទង់', note: 'កំណត់ចំណាំ',
       approve: 'យល់ព្រម', refuse: 'បដិសេធ', confirm: 'បញ្ជាក់',
       approved: 'បានយល់ព្រម។ មិនទាន់បង្កើត។', creating: 'កំពុងបង្កើត។', live: 'កំពុងដំណើរការ។', disabled: 'បានបិទ។',
@@ -184,9 +184,10 @@
     const newest = (waits) => data.requests.filter((r) => (r.state === 'requested') === waits).sort((a, b) => b.id - a.id)
     const waiting = newest(true)
     byId('count').textContent = `(${data.waiting})`
+    const decided = newest(false)
     byId('waiting').replaceChildren(
       ...(waiting.length ? waiting.map(requestRow) : [make('p', '', word('none'))]),
-      ...newest(false).map(requestRow),
+      ...(decided.length ? [make('h2', '', word('decided_title')), ...decided.map(requestRow)] : []),
     )
     byId('more').hidden = !data.nextBefore
     byId('shops').replaceChildren(...data.shops.map(shopRow))

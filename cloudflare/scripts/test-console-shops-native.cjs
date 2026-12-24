@@ -507,7 +507,10 @@ check('the page approves and refuses through the real routes, in both languages'
   await submit(t, request())
   await submit(t, request({ address: 'other-mart', shop_name: '<img src=x>' }))
   const page = await openShops(b)
+  // What stands in the list, top to bottom: each heading by its words, each request by its class.
+  const list = () => page.ids.waiting.children.map((node) => (node.tag === 'h2' ? node.textContent : node.className))
   assert.equal(page.text('count'), '(2)')
+  assert.deepEqual(list(), ['request', 'request'], 'nothing decided, no heading')
   assert.ok(page.text('waiting').includes('sunrise-mart.khshop.workers.dev'))
   assert.ok(page.text('waiting').includes('<img src=x>'), 'shown as text')
   await page.press('Approve')
@@ -531,6 +534,7 @@ check('the page approves and refuses through the real routes, in both languages'
   form.code.value = code()['X-Console-Code']
   await page.submit()
   assert.equal(page.text('count'), '(1)')
+  assert.deepEqual(list(), ['request', 'Decided', 'request'])
   assert.ok(page.text('shops').includes('Approved. Not created yet.'))
   assert.ok(requests(t).every((r) => page.text('waiting').includes(r.reference)), 'references are shown')
   assert.ok(page.text('waiting').includes('Approved '))
@@ -549,6 +553,8 @@ check('the page approves and refuses through the real routes, in both languages'
   assert.ok(page.text('waiting').includes('Refused '))
   assert.ok(page.text('waiting').includes(PHONE), 'a refused request stays visible')
   await page.language()
+  // None waiting: the "none" line, then both decided under their heading.
+  assert.deepEqual(list(), ['', 'បានសម្រេច', 'request', 'request'])
   assert.ok(page.text('shops').includes('បានយល់ព្រម។ មិនទាន់បង្កើត។'))
   assert.ok(page.text('waiting').includes('បានបដិសេធ'))
   assert.deepEqual(page.redirects, [])
