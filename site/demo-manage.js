@@ -364,7 +364,7 @@
       if (r.owed) parts.push([T('not_paid_owed'), core.usd(r.owed)])
       parts.push([T('rpt_gross'), core.usd(r.profit) + (r.revenue ? ' (' + (r.profit / r.revenue * 100).toFixed(1) + '%)' : '')])
       const summary = h('p', { class: 'rsum' }, parts.map(([k, v], i) => h('span', null, i ? ' | ' : '', k ? k + ' ' : '', k ? h('b', null, v) : v)))
-      if (phone) return h('div', null, summary, rowList(r.rows.map((s) => ({ data: { receipt: s.receipt }, own: s.own, name: s.receipt, amount: core.usd(core.saleMoney(s).net), sub: who(s), side: methodOf(s), note: core.fmtDate(s.ymd) + ' ' + s.time.slice(0, 5), tag: h('span', null, statusText(s)), act: 'open-' + s.receipt, label: T('rpt_receipt') + ' ' + s.receipt, run: () => openSale(s.receipt) }))))
+      if (phone) return h('div', null, summary, rowList(r.rows.map((s) => ({ data: { receipt: s.receipt }, own: s.own, name: s.receipt, amount: core.usd(core.saleMoney(s).net), sub: who(s), side: methodOf(s), note: core.fmtDate(s.ymd) + ' ' + s.time.slice(0, 5), tag: h('span', null, statusText(s)), act: 'open-' + s.receipt, run: () => openSale(s.receipt) }))))
       return h('div', null, summary, h('table', { class: 'rt rt-wide' },
         h('thead', null, h('tr', null, ['rpt_receipt', 'rpt_date', 'rpt_customer', 'cashier', 'rpt_payment', 'rpt_status', 'rpt_refunds', 'rpt_revenue'].map((k, i) => h('th', { scope: 'col', class: i > 5 ? 'end' : '' }, T(k))))),
         h('tbody', null, r.rows.map((s) => h('tr', { data: { receipt: s.receipt }, class: (s.own ? 'own ' : '') + 'rowlink' }, h('td', { class: 'mono' }, h('button', { type: 'button', class: 'linkbtn', data: { act: 'open-' + s.receipt }, on: { click: () => openSale(s.receipt) } }, s.receipt)), h('td', null, core.fmtDate(s.ymd) + ' ' + s.time.slice(0, 5)), h('td', null, who(s)), h('td', null, data.cashier), h('td', null, methodOf(s)), h('td', null, statusText(s)), h('td', { class: 'end' }, core.usd(0)), h('td', { class: 'end' }, core.usd(core.saleMoney(s).net)))),
@@ -451,7 +451,7 @@
       const when = (s) => core.fmtDate(s.ymd) + ' ' + s.time.slice(0, 5)
       const state = (s) => h('span', { class: s.status === 'notpaid' ? 'st-pill warn' : 'st-pill ok' }, s.status === 'notpaid' ? T('not_paid') : s.status === 'delivery' ? T('awaiting_delivery') : T('completed'))
       const list = () => (phone
-        ? rowList(sales.map((s) => ({ data: { receipt: s.receipt }, own: s.own, name: s.receipt, amount: core.usd(s.total), note: when(s), tag: state(s) })))
+        ? rowList(sales.map((s) => ({ data: { receipt: s.receipt }, own: s.own, name: s.receipt, amount: core.usd(s.total), note: when(s), tag: state(s), act: 'open-' + s.receipt, run: () => { ctx.S.receipt.id = s.receipt; ctx.go('receipts') } })))
         : h('div', { class: 'rt-scroll' }, h('table', { class: 'rt rt-wide cd-sales' },
           h('thead', null, h('tr', null, [['rpt_receipt', 0], ['rpt_date', 0], ['branch', 0], ['rpt_status', 0], ['c_total', 1]].map(([k, e]) => h('th', { scope: 'col', class: e ? 'end' : '' }, T(k))))),
           h('tbody', null, sales.map((s) => h('tr', { data: { receipt: s.receipt }, class: s.own ? 'own' : '' }, h('td', { class: 'mono' }, s.receipt), h('td', null, when(s)), h('td', null, T('shop')), h('td', null, state(s)), h('td', { class: 'end' }, core.usd(s.total))))))))

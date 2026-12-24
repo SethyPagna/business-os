@@ -405,6 +405,7 @@ html[lang="km"] .rp-paper { font-family: var(--font); line-height: 1.7; }
 .rlist li > .rowbtn { flex: 1; min-width: 0; align-items: center; }
 .rlist .own { background: var(--app-blue-tint); border-color: var(--app-blue-line); }
 .rlist .strong { background: var(--app-bg); }
+.rlist [data-row] .rowbtn { cursor: default; }
 .r-txt { display: grid; gap: 2px; flex: 1; min-width: 0; }
 .r-ln { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-8); min-width: 0; }
 .r-cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -412,7 +413,6 @@ html[lang="km"] .rp-paper { font-family: var(--font); line-height: 1.7; }
 .r-l1 { font-weight: 600; font-variant-numeric: tabular-nums; }
 .r-l2, .r-l3 { color: var(--app-muted); font-size: 12px; }
 .r-l3 { flex-wrap: wrap; }
-.r-end { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: none; }
 .r-phone .rrange { padding: var(--s-8) var(--s-12) 2px; }
 .r-phone .rcard { margin: var(--s-4) var(--s-12) var(--s-12); }
 .r-phone .vchips { padding: var(--s-4) var(--s-12); }
@@ -1139,7 +1139,7 @@ button.rinfo { display: inline-flex; align-items: center; margin-inline-start: v
 .app-phone .ph-top { padding-inline: var(--s-4); }
 .sh-body .sd-row { grid-template-columns: 88px minmax(0, 1fr); }
 .sh-body .sd-sub { padding-inline-start: 96px; }
-.rlist .rowbtn strong, .rt-scroll .linkbtn, .rt-scroll td.mono, .rt-scroll td:nth-child(-n+2):not(:has(.pr-name)), .review .rv b { white-space: nowrap; }
+.rt-scroll .linkbtn, .rt-scroll td.mono, .rt-scroll td:nth-child(-n+2):not(:has(.pr-name)), .review .rv b { white-space: nowrap; }
 .c-phone .ctools2 .btn-line.sm, .c-phone .ctools2 .btn-send { padding: 0 var(--s-4); font-size: 12px; }
 .r-phone .rbody { padding: var(--s-12) var(--s-8); }
 .ctools2:has(.daterange) { padding-top: var(--s-12); }

@@ -412,7 +412,7 @@ const stage = (phone, lang) => {
   doc.body.replaceChildren(host)
   doc.activeElement = doc.body
   const T = (k, v) => String(strings[k] ? strings[k][lang] : k).replace(/\{(\w+)\}/g, (m, n) => (v && n in v ? v[n] : m))
-  const today = core.shopDay(Date.now())
+  const { today } = core.shopDay(Date.now())
   const S = {
     till: { cart: [], customer: null, discount: { type: 'usd', value: '' }, phoneTab: 'cart', search: '', custQ: '', custShow: true, loyalty: true, pays: [{ method: 'cash', usd: null, khr: '' }], chg: { usd: '', khr: '' } },
     receipt: { id: null, lang: 'en', show: initial('DEFAULT_SHOW'), tpl: initial('defaultTpl')() },
@@ -635,31 +635,33 @@ check('a guided play moves the sideways frame to the control before the ring', (
   assert.deepStrictEqual([run(0, 600, 80, 300).at, run(0, 600, 80, 300).painted], [0, 0], 'a frame that does not scroll')
 })
 
-check('the sideways frame glides, and is exactly in place at the end', async () => {
+const glideRig = ({ still = false, hidden = false } = {}) => {
   const body = demoSrc.split('const GLIDE_MS = ')[1].split('const reveal = ')[0]
-  const rig = ({ still = false, hidden = false } = {}) => {
-    let clock = 0
-    let frames = []
-    let timers = []
-    let painted = 0
-    const window = { requestAnimationFrame: (f) => { frames.push(f) }, setTimeout: (f) => { timers.push(f) } }
-    const make = new Function('reduced', 'document', 'window', 'performance', 'paintFade', 'let token = 1; const GLIDE_MS = ' + body + '; return { glide, cancel: () => { token += 1 } }')
-    const api = make(() => still, { hidden }, window, { now: () => clock }, () => { painted += 1 })
-    return Object.assign(api, {
-      box: { scrollLeft: 0, scrollWidth: 1000, clientWidth: 300 },
-      frame: (t) => { clock = t; const due = frames; frames = []; due.forEach((f) => f(t)) },
-      late: () => { const due = timers; timers = []; due.forEach((f) => f()) },
-      waiting: () => frames.length,
-      painted: () => painted
-    })
-  }
-  const watch = (p) => {
-    const state = { done: false }
-    p.then(() => { state.done = true })
-    return state
-  }
-  const turn = () => new Promise((resolve) => setImmediate(resolve))
+  let clock = 0
+  let frames = []
+  let timers = []
+  let painted = 0
+  const window = { requestAnimationFrame: (f) => { frames.push(f) }, setTimeout: (f) => { timers.push(f) } }
+  const make = new Function('reduced', 'document', 'window', 'performance', 'paintFade', 'let token = 1; const GLIDE_MS = ' + body + '; return { glide, cancel: () => { token += 1 } }')
+  const api = make(() => still, { hidden }, window, { now: () => clock }, () => { painted += 1 })
+  return Object.assign(api, {
+    box: { scrollLeft: 0, scrollWidth: 1000, clientWidth: 300 },
+    frame: (t) => { clock = t; const due = frames; frames = []; due.forEach((f) => f(t)) },
+    late: () => { const due = timers; timers = []; due.forEach((f) => f()) },
+    waiting: () => frames.length,
+    painted: () => painted
+  })
+}
+// How a glide ended: done, or the error it was stopped with.
+const watch = (p) => {
+  const state = { done: false, error: null }
+  p.then(() => { state.done = true }, (e) => { state.error = e.message })
+  return state
+}
+const turn = () => new Promise((resolve) => setImmediate(resolve))
 
+check('the sideways frame glides, and is exactly in place at the end', async () => {
+  const rig = glideRig
   const a = rig()
   const first = watch(a.glide(a.box, 400))
   a.frame(130)
@@ -705,7 +707,7 @@ check('the sideways frame glides, and is exactly in place at the end', async () 
   e.frame(260)
   e.late()
   await turn()
-  assert.deepStrictEqual([e.box.scrollLeft, cancelled.done], [at, true], 'cancelled')
+  assert.deepStrictEqual([e.box.scrollLeft, cancelled.done, cancelled.error], [at, false, 'cancel'], 'cancelled')
 
   for (const [to, end] of [[5000, 700], [-50, 0]]) {
     const f = rig({ still: true })
@@ -720,6 +722,89 @@ check('the sideways frame glides, and is exactly in place at the end', async () 
   g.late()
   await turn()
   assert.deepStrictEqual([g.box.scrollLeft, idle.done], [400, true])
+})
+
+// The real sleep, glide, reveal, settle and ops, on real timers, over a frame that has to pan.
+const playRig = (value) => {
+  const part = (from, to) => from + demoSrc.split(from)[1].split(to)[0]
+  const src = 'let token = 0\n' +
+    part('const sleep = ', 'const allSales') + '\n' +
+    part('const GLIDE_MS = ', 'const reveal = ') + '\n' +
+    part('const reveal = ', '// The next frame') + '\n' +
+    part('const settle = ', '// A folded') + '\n' +
+    part('const ops = {', 'inCart:') + '}\nreturn { ops, cancel: () => { token += 1 } }'
+  const log = { rings: 0, presses: 0, inputs: 0, order: [] }
+  const box = { scrollLeft: 0, scrollWidth: 1000, clientWidth: 300, getBoundingClientRect: () => ({ left: 10, right: 310, width: 300 }) }
+  const screen = {}
+  const node = {
+    value,
+    parentElement: screen,
+    getBoundingClientRect: () => ({ left: 610 - box.scrollLeft, right: 690 - box.scrollLeft, width: 80, top: 0, bottom: 20 }),
+    closest: () => null,
+    click: () => { log.presses += 1 },
+    dispatchEvent: () => { log.inputs += 1 },
+    focus: () => {}
+  }
+  screen.querySelector = (s) => (s === '.modal-back' ? null : node)
+  screen.contains = () => true
+  const window = { setTimeout, requestAnimationFrame: (f) => setTimeout(() => f(performance.now()), 16) }
+  const make = new Function('el', 'window', 'document', 'reduced', 'performance', 'paintFade', 'getComputedStyle', 'ringTo', 'ringOff', 'Event', src)
+  const api = make({ screen, devBox: box, scale: 1 }, window, { hidden: false }, () => false, performance, () => {}, () => ({}), () => { log.rings += 1; log.order.push('ring ' + node.value) }, () => {}, class {})
+  return Object.assign(api, { log, node })
+}
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+check('a play cancelled while the frame glides places no ring and presses nothing', async () => {
+  const tried = [['tap', (rig) => rig.ops.tap('[data-act=x]'), ''], ['clear', (rig) => rig.ops.clear('[data-act=x]'), 'rose']]
+  await Promise.all(tried.map(async ([name, step, value]) => {
+    const rig = playRig(value)
+    const end = watch(step(rig))
+    await wait(100)
+    rig.cancel()
+    await wait(1100)
+    assert.deepStrictEqual({ rings: rig.log.rings, presses: rig.log.presses, inputs: rig.log.inputs, value: rig.node.value, error: end.error }, { rings: 0, presses: 0, inputs: 0, value, error: 'cancel' }, name)
+  }))
+})
+
+check('ops.clear rings the field before it empties it', async () => {
+  const rig = playRig('rose')
+  await rig.ops.clear('[data-act=x]')
+  assert.deepStrictEqual([rig.log.order, rig.node.value], [['ring rose'], ''])
+})
+
+check('centring a window is not stopped by a cancelled play', async () => {
+  const rig = glideRig()
+  const end = watch(rig.glide(rig.box, 400, true))
+  rig.frame(130)
+  rig.cancel()
+  rig.frame(260)
+  await turn()
+  assert.deepStrictEqual([rig.box.scrollLeft, end.done, end.error], [400, true, null])
+
+  const hand = glideRig()
+  hand.glide(hand.box, 400, true)
+  hand.frame(130)
+  hand.box.scrollLeft += 40
+  const held = hand.box.scrollLeft
+  hand.frame(260)
+  hand.late()
+  assert.strictEqual(hand.box.scrollLeft, held, 'moved by hand')
+})
+
+check('centerFrame glides to the middle and keeps going through a cancel', () => {
+  const body = demoSrc.split('const centerFrame = () => {')[1].split('const render = ')[0]
+  const calls = []
+  const box = { scrollWidth: 1000, clientWidth: 300 }
+  new Function('el', 'state', 'glide', 'const centerFrame = () => {' + body + '; return centerFrame')({ devBox: box, devWrap: { dataset: { pan: '1' } } }, { device: 'computer' }, (...a) => { calls.push(a); return Promise.resolve() })()
+  assert.deepStrictEqual(calls, [[box, 350, true]])
+})
+
+check('a first frame dated before the start does not move the frame backwards', () => {
+  const rig = glideRig()
+  rig.box.scrollLeft = 100
+  rig.glide(rig.box, 400)
+  rig.frame(-8)
+  assert.ok(rig.box.scrollLeft >= 100, 'moved back to ' + rig.box.scrollLeft)
 })
 
 check('every step that moves the frame waits for it', () => {
@@ -987,11 +1072,20 @@ check('manual script: presses from the middle, opens menus inside the demo, prin
   for (const word of ["'customers-8col'", "'add-email'", "'till-fields'", 'RINGS', 'ring is not on the pressed control', 'word broken on the receipt', 'discount number box under 44 px', 'text is cut in the field', 'table wider than its box']) assert.ok(src.includes(word), word)
   const folds = src.split('for (const [stem, actions, item, only] of FOLDS)')[1]
   assert.ok(/locator\('#try'\)\.scrollIntoViewIfNeeded\(\)\r?\n\s+await page\.waitForTimeout\(250\)/.test(folds), 'no wait after the #try scroll of the fold loop')
-  for (const word of ['press with no ring', 'ALL_PLAYS']) assert.ok(src.includes(word), word)
+  for (const word of ['press with no ring', 'ALL_PLAYS', 'ALL_PLAYS read ', "'.stage .screen .rlist *'"]) assert.ok(src.includes(word), word)
+  // Notes come after the problems and are not problems.
+  const report = src.split('for (const line of found) console.log(line)')[1]
+  assert.ok(report.indexOf("'notes:'") > report.indexOf("'no problems'"), 'no notes after the problems')
+  // All 19 plays are read; an area the reader would skip stops the run.
+  const rings = src.split('const RINGS = ')[1].split('// A real pointer press')[0]
+  const plays = (text) => new Function('fs', 'path', 'SITE', 'process', 'const RINGS = ' + rings + '; return RINGS')({ readFileSync: () => text }, path, SITE, { env: { ALL_PLAYS: '1' } })
+  assert.strictEqual(plays(demoSrc).length, 19)
+  assert.throws(() => plays(demoSrc.replace("icon: 'cash', acts", "icon: 'cash', tag: 'x', acts")), /ALL_PLAYS read 15 plays, demo\.js has 19/)
 })
 
-const listScreen = (phone, lang, which) => {
+const listScreen = (phone, lang, which, prepare) => {
   const env = stage(phone, lang)
+  if (prepare) prepare(env)
   env.S.products = { q: '' }
   env.S.reports = { range: 'week', view: which === 'receipts' ? 'receipts' : 'methods' }
   env.draw(which === 'invoices' ? 'customers' : which === 'methods' || which === 'receipts' ? 'reports' : which)
@@ -1058,13 +1152,14 @@ check('phone: the Purchases window is a list with the right money', () => {
     const mine = env.ctx.sales().filter((s) => s.cust === who.id)
     assert.deepStrictEqual(sorted(amounts(rows, 'purchases')), sorted(mine.map((s) => [s.receipt, core.usd(s.total)])))
     for (const li of rows) {
-      assert.strictEqual(li.querySelector('button'), null, 'the row itself opens the receipt')
+      assert.strictEqual(li.querySelectorAll('button').length, 1, 'the card is a button, for the keyboard')
       assert.ok(!li.textContent.includes('\u00B7') && !li.textContent.includes(strings.shop[lang]), li.textContent)
     }
   }
 })
-check('computer: the four screens keep their tables and heads', () => {
+check('computer: the tables keep their heads, and every row has a cell for every head', () => {
   const heads = {
+    receipts: ['table.rt-wide', ['rpt_receipt', 'rpt_date', 'rpt_customer', 'cashier', 'rpt_payment', 'rpt_status', 'rpt_refunds', 'rpt_revenue']],
     sales: ['table.rt-wide', ['rpt_receipt', 'rpt_date', 'rpt_customer', 'rpt_payment', 'rpt_status', 'rpt_revenue']],
     invoices: ['table.iv-table', ['iv_date', 'iv_customer', 'iv_no', 'total', 'iv_paid', 'iv_owed', 'iv_status']],
     products: ['table.pr-table', ['product', 'price', 'stock']],
@@ -1077,6 +1172,12 @@ check('computer: the four screens keep their tables and heads', () => {
       assert.ok(table, which)
       assert.deepStrictEqual(table.querySelectorAll('th').filter((c) => c.getAttribute('scope') === 'col').map((c) => c.textContent), heads[which][1].map((k) => strings[k][lang]), which)
       assert.strictEqual(env.q('ul.rlist'), null, which)
+      const rows = table.querySelectorAll('tr').slice(1)
+      assert.ok(rows.length, which)
+      for (const tr of rows) {
+        const cells = tr.children.filter((c) => c.tag === 'td' || c.tag === 'th').reduce((n, c) => n + Number(c.getAttribute('colspan') || 1), 0)
+        assert.strictEqual(cells, heads[which][1].length, which + ': ' + tr.textContent)
+      }
     }
   }
 })
@@ -1096,6 +1197,154 @@ check('the press names still open the same things', () => {
   }
 })
 check('the unit word comes from the strings', () => assert.ok(!read('demo-views.js').includes("' pcs'")))
+
+// The sample sales have no delivery fee and only one unpaid sale with nothing paid, so two more are added.
+const moreSales = (env) => {
+  const sale = (receipt, fee, extra) => {
+    const base = { ago: 0, ymd: env.ctx.today, time: '23:59:00', receipt, cust: 'c1', lines: [['rose-serum', 1]], disc: null, method: 'cash', status: 'completed', own: false }
+    return Object.assign(base, core.saleTotals({ lines: base.lines, disc: null, fee }, data.products), extra)
+  }
+  env.ctx.sales().push(sale('T-FEE', 150), sale('T-PART', 0, { status: 'notpaid', pay: { usd: 100, khr: '' } }))
+}
+const purchaseCards = (lang, prepare) => {
+  const env = stage(true, lang)
+  if (prepare) prepare(env)
+  env.S.customers.tab = 'dir'
+  env.draw('customers')
+  env.act('cu-c1').click()
+  env.act('cd-purchases').click()
+  return { env, rows: cardsOf(env.modal.raw, 'purchases') }
+}
+const RECEIPT_LISTS = ['sales', 'invoices', 'receipts', 'purchases']
+const cardList = (lang, which, prepare) => {
+  if (which === 'purchases') return purchaseCards(lang, prepare)
+  const env = listScreen(true, lang, which, prepare)
+  return { env, rows: cardsOf(env.host, which) }
+}
+
+check('phone: with a delivery fee each card shows its own figure', () => {
+  for (const which of ['sales', 'invoices', 'receipts', 'methods', 'purchases']) {
+    const { env, rows } = cardList('en', which, moreSales)
+    const fee = env.ctx.sales().find((s) => s.receipt === 'T-FEE')
+    assert.ok(core.saleMoney(fee).net !== fee.total, 'the test sale does not tell net from total')
+    const want = which === 'purchases' ? env.ctx.sales().filter((s) => s.cust === 'c1').map((s) => [s.receipt, core.usd(s.total)]) : expected(env, which)
+    assert.deepStrictEqual(sorted(amounts(rows, which)), sorted(want), which)
+  }
+})
+
+check('phone: the second and third lines of every card match the data', () => {
+  for (const lang of ['en', 'km']) {
+    for (const which of RECEIPT_LISTS.concat('products', 'methods')) {
+      const { env, rows } = cardList(lang, which, (e) => {
+        moreSales(e)
+        e.ctx.stock = (id) => (id === data.products[0].id ? 10 : 90)
+      })
+      const T = env.T
+      const who = (s) => (s.cust ? data.customers.find((c) => c.id === s.cust).name : T('walk_in'))
+      const how = (s) => (s.status === 'notpaid' && core.paidOf(s) === 0 ? '\u2013' : core.methodsOf(s).map((m) => T('m_' + m)).join(' + '))
+      const state = (s) => T(s.status === 'notpaid' ? 'not_paid' : s.status === 'delivery' ? 'awaiting_delivery' : 'completed')
+      const when = (s) => core.fmtDate(s.ymd) + ' ' + s.time.slice(0, 5)
+      const report = core.report(env.ctx.sales(), 'week', env.ctx.today)
+      const want = (li) => {
+        const key = li.getAttribute(keyAttr[which])
+        if (which === 'products') {
+          const p = data.products.find((x) => x.id === key)
+          return [p.category, env.ctx.stock(key) + ' ' + T('pcs')]
+        }
+        if (which === 'methods') {
+          const m = key === 'total' ? report : report.methods.find((x) => x.key === key)
+          return [m.count + ' ' + T('sales'), T('collected_total') + ' ' + core.usd(m.collected)]
+        }
+        const s = env.ctx.sales().find((x) => x.receipt === key)
+        if (which === 'sales') return [who(s) + how(s), s.time.slice(0, 5) + state(s)]
+        if (which === 'receipts') return [who(s) + how(s), when(s) + state(s)]
+        if (which === 'purchases') return ['', when(s) + state(s)]
+        const inv = core.invoiceOf(s)
+        return [who(s) + (inv.owed > 0 ? T('iv_owed') + ' ' + core.usd(inv.owed) : ''), core.fmtDate(s.ymd) + T({ owed: 'iv_owed', balance: 'iv_balance_short', paid: 'iv_paid' }[inv.state])]
+      }
+      const text = (li, cls) => (li.querySelector(cls) || { textContent: '' }).textContent
+      for (const li of rows) {
+        assert.deepStrictEqual([text(li, '.r-l2'), text(li, '.r-l3')], want(li), which + ' ' + li.getAttribute(keyAttr[which]))
+        if (which === 'products') assert.strictEqual(li.querySelector('.pill').classList.contains('low'), env.ctx.stock(li.getAttribute('data-pid')) < 50)
+      }
+    }
+  }
+})
+
+check('phone: every card opens its own receipt', () => {
+  for (const which of RECEIPT_LISTS) {
+    const { env, rows } = cardList('en', which)
+    for (const li of rows) {
+      env.S.receipt.id = null
+      const b = li.querySelector('button')
+      assert.ok(b, which + ' has a card without a button')
+      b.click()
+      assert.strictEqual(env.S.receipt.id, li.getAttribute('data-receipt'), which)
+    }
+  }
+})
+
+check('phone: one press on a Purchases card opens its receipt once', () => {
+  const code = 'const openReceipt = (row) => {' + demoSrc.split('const openReceipt = (row) => {')[1].split("el.screen.addEventListener('pointerover'")[0]
+  const { env, rows } = purchaseCards('en')
+  const opened = []
+  env.ctx.go = () => { opened.push(env.S.receipt.id) }
+  const heard = {}
+  new Function('el', 'state', 'go', code)({ screen: { addEventListener: (t, f) => { heard[t] = f } } }, { receipt: env.S.receipt }, () => env.ctx.go())
+  const from = (node) => ({
+    matches: () => node.getAttribute('data-receipt') != null,
+    closest: (sel) => {
+      for (let x = node; x; x = x.parentNode) {
+        const hit = sel === '[data-receipt]' ? x.getAttribute && x.getAttribute('data-receipt') != null : sel.split(', ').some((s) => (s[0] === '.' ? x.classList && x.classList.contains(s.slice(1)) : x.tag === s))
+        if (hit) return x
+      }
+      return null
+    }
+  })
+  const li = rows[0]
+  const receipt = li.getAttribute('data-receipt')
+  const b = li.querySelector('button')
+  assert.ok(b, 'no button')
+  // Enter or Space on a button arrives as a click; the Enter keydown reaches the screen too.
+  heard.keydown({ key: 'Enter', target: from(b) })
+  b.click()
+  heard.click({ target: from(b.querySelector('.r-amt')) })
+  assert.deepStrictEqual(opened, [receipt], 'the button')
+  opened.length = 0
+  heard.click({ target: from(li) })
+  assert.deepStrictEqual(opened, [receipt], 'the edge of the card')
+})
+
+check('phone: a card is one Tab stop', () => {
+  const paint = new Function('el', 'T', "el.screen.querySelectorAll('[data-receipt]')" + demoSrc.split("el.screen.querySelectorAll('[data-receipt]')")[1].split('\n')[0])
+  for (const which of RECEIPT_LISTS) {
+    const { env, rows } = cardList('en', which)
+    paint({ screen: { querySelectorAll: () => rows } }, env.T)
+    for (const li of rows) assert.strictEqual(li.querySelectorAll('button').length + (li.getAttribute('tabindex') === '0' ? 1 : 0), 1, which)
+  }
+  // A row without a card button still takes the keyboard.
+  const plain = stage(false, 'en').doc.createElement('tr')
+  paint({ screen: { querySelectorAll: () => [plain] } }, (k) => k)
+  assert.strictEqual(plain.getAttribute('tabindex'), '0')
+})
+
+check('phone: no name hides the text of a receipt card', () => {
+  for (const which of RECEIPT_LISTS) {
+    for (const li of cardList('en', which).rows) {
+      const b = li.querySelector('button')
+      assert.ok(b && b.getAttribute('aria-label') === null, which)
+    }
+  }
+})
+
+check('rows that do nothing do not show a pointer', () => assert.ok(/(^|[;\s])cursor:\s*default/.test(bodyOf('.rlist [data-row] .rowbtn'))))
+check('the rules left dead by the lists are gone', () => {
+  assert.strictEqual(naming('r-end').length, 0)
+  assert.ok(!rules.some((r) => r.sel.includes('.rlist .rowbtn strong')))
+})
+check('the old phone table rules stay removed', () => {
+  for (const gone of ['.r-phone .ovt', '.app-phone .pr-table', '.app-phone .pr-name', '.app-phone .pr-art', '.rlist li > .rowbtn > div', '.rlist li > .rowbtn > .r-end', '.r-phone .rbody .rt']) assert.ok(!rules.some((r) => r.sel.includes(gone)), gone)
+})
 
 // Last: it looks at focus after the screen's own promise.
 check('a Count tab chosen from the menu keeps keyboard focus', () => {

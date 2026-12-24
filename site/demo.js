@@ -421,7 +421,7 @@
   const centerFrame = () => {
     const box = el.devBox
     if (!box || state.device !== 'computer' || el.devWrap.dataset.pan !== '1') return
-    glide(box, (box.scrollWidth - box.clientWidth) / 2)
+    glide(box, (box.scrollWidth - box.clientWidth) / 2, true)
   }
 
   const render = () => {
@@ -454,7 +454,7 @@
     const side = el.holder.querySelector('.app-side')
     if (side) side.querySelectorAll('.side-item').forEach((b) => { if (b.dataset.go) b.setAttribute('aria-current', b.dataset.go === hereItem(state.screen) ? 'page' : 'false'); else b.removeAttribute('aria-current') })
     hideBubble()
-    el.screen.querySelectorAll('[data-receipt]').forEach((r) => { r.setAttribute('tabindex', '0'); r.setAttribute('title', T('receipt')) })
+    el.screen.querySelectorAll('[data-receipt]').forEach((r) => { if (!r.querySelector('button.rowbtn')) r.setAttribute('tabindex', '0'); r.setAttribute('title', T('receipt')) })
     el.screen.querySelectorAll('.fold').forEach((f) => f.fit())
     paintMarks()
   }
@@ -559,25 +559,27 @@
   }
 
   // Moves the sideways frame like a hand would. It stops when the visitor moves the frame, the play is
-  // cancelled or a newer move starts.
+  // cancelled or a newer move starts. A cancelled play gets the same error as from the other waits.
+  // keep: the move is not part of a play, so a cancel does not stop it.
   const GLIDE_MS = 260
   let glideNo = 0
-  const glide = (box, to) => {
+  const glide = (box, to, keep) => {
     const no = (glideNo += 1)
     const mine = token
     const from = box.scrollLeft
     const end = Math.max(0, Math.min(to, box.scrollWidth - box.clientWidth))
     const place = (x) => { box.scrollLeft = x; paintFade() }
     if (reduced() || document.hidden || Math.abs(end - from) < 2) { place(end); return Promise.resolve() }
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       const t0 = performance.now()
       let last = from
       let over = false
-      const stop = () => { over = true; resolve() }
+      const cancelled = () => !keep && mine !== token
+      const stop = () => { over = true; if (cancelled()) reject(new Error('cancel')); else resolve() }
       const step = (now) => {
         if (over) return
-        if (no !== glideNo || mine !== token || Math.abs(box.scrollLeft - last) > 2) { stop(); return }
-        const k = Math.min(1, (now - t0) / GLIDE_MS)
+        if (no !== glideNo || cancelled() || Math.abs(box.scrollLeft - last) > 2) { stop(); return }
+        const k = Math.max(0, Math.min(1, (now - t0) / GLIDE_MS))
         place(from + (end - from) * (1 - Math.pow(1 - k, 3)))
         last = box.scrollLeft
         if (k < 1) window.requestAnimationFrame(step)
@@ -585,7 +587,7 @@
       }
       window.requestAnimationFrame(step)
       // A hidden tab gets no frames.
-      window.setTimeout(() => { if (!over) { if (no === glideNo && mine === token) place(end); stop() } }, GLIDE_MS + 140)
+      window.setTimeout(() => { if (!over) { if (no === glideNo && !cancelled()) place(end); stop() } }, GLIDE_MS + 140)
     })
   }
 

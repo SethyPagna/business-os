@@ -94,6 +94,11 @@ const RINGS = process.env.ALL_PLAYS === '1'
   ? [...fs.readFileSync(path.join(SITE, 'demo.js'), 'utf8').matchAll(/\{ id: '([a-z]+)', icon: '[a-z]+',(?: (?:pro|loy): true,)? acts: \[([^\]]+)\]/g)]
       .flatMap((m) => m[2].split(',').map((s) => [m[1], s.replace(/['\s]/g, '')]))
   : [['till', 'find'], ['till', 'discount'], ['receipts', 'size'], ['count', 'match'], ['customers', 'open']]
+if (process.env.ALL_PLAYS === '1') {
+  // Counted a second way, so an area the pattern above cannot read does not drop its plays in silence.
+  const plays = fs.readFileSync(path.join(SITE, 'demo.js'), 'utf8').split('const PLAYS = {')[1].split('const ensureStageVisible')[0].match(/^ {4}[a-z]+_[a-z]+: async/gm).length
+  if (plays !== RINGS.length) throw new Error('ALL_PLAYS read ' + RINGS.length + ' plays, demo.js has ' + plays)
+}
 
 // A real pointer press at the centre. A script click would also "work" on a hidden or covered control.
 // The control goes to the middle of each box of the demo that scrolls. From 1100 px the demo is pinned and the
@@ -259,6 +264,11 @@ const problems = () => {
   return out
 }
 
+// Not a problem, but to be seen: text in a card list that ends in "...".
+const cutTexts = () => [...document.querySelectorAll('.stage .screen .rlist *')]
+  .filter((e) => e.offsetParent && getComputedStyle(e).textOverflow === 'ellipsis' && e.scrollWidth > e.clientWidth + 1)
+  .map((e) => e.textContent)
+
 // With motion on, as a visitor has it: at each press the play makes, the ring's centre must be on the control's,
 // and at each press or typed step the ring must be in the part of the sideways frame that is in sight.
 const rings = async (browser, url, w, lang, dev, add) => {
@@ -341,6 +351,11 @@ const main = async () => {
   const found = new Set()
   const add = (fault, where) => found.add(fault + '  [' + where + ']')
   const url = () => new URL('http:' + '//127.0.0.1:' + srv.address().port + '/').href
+  const notes = new Set()
+  const look = async (page, where) => {
+    for (const p of await page.evaluate(problems)) add(p, where)
+    for (const t of await page.evaluate(cutTexts)) notes.add('cut: ' + t + '  [' + where + ']')
+  }
   try {
     for (const w of widths) for (const lang of langs) for (const dev of views) {
       const where = w + ' ' + lang + ' ' + dev
@@ -366,7 +381,7 @@ const main = async () => {
           add('could not reach ' + state + ': ' + e.message.split('\n')[0], where)
           continue
         }
-        for (const p of await page.evaluate(problems)) add(p, where + ' ' + state)
+        await look(page, where + ' ' + state)
       }
       for (const [stem, actions, item, only] of FOLDS) {
         // From 1100 px up the "Watch it" buttons are not a fold row.
@@ -385,7 +400,7 @@ const main = async () => {
           await press(page, page.locator('.fold-menu ' + (item || '[role^="menuitem"]')).first(), stem + ' menu item')
           await page.waitForTimeout(250)
           if (await page.locator('.fold-menu').count()) add('menu stays open after a choice: ' + stem, where)
-          for (const p of await page.evaluate(problems)) add(p, where + ' menu ' + stem)
+          await look(page, where + ' menu ' + stem)
         } catch (e) {
           add('could not use the menu of ' + stem + ': ' + e.message.split('\n')[0], where)
         }
@@ -401,6 +416,7 @@ const main = async () => {
   }
   for (const line of found) console.log(line)
   console.log(found.size ? found.size + ' problem(s)' : 'no problems')
+  if (notes.size) console.log(['notes:', ...notes].join('\n'))
   process.exitCode = found.size ? 1 : 0
 }
 

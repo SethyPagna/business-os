@@ -416,7 +416,7 @@
     const text = h('span', { class: 'r-txt' }, line('r-l1', r.name, h('b', { class: 'r-amt' }, r.amount)), line('r-l2', r.sub, r.side ? h('span', null, r.side) : null), line('r-l3', r.note, r.tag))
     const face = [r.art || null, text]
     return h('li', { data: r.data, class: [r.own ? 'own' : '', r.strong ? 'strong' : ''].join(' ').trim() || null },
-      r.act ? h('button', { type: 'button', class: 'rowbtn', 'aria-label': r.label || null, data: { act: r.act }, on: { click: r.run } }, face) : h('div', { class: 'rowbtn' }, face))
+      r.act ? h('button', { type: 'button', class: 'rowbtn', data: { act: r.act }, on: { click: r.run } }, face) : h('div', { class: 'rowbtn' }, face))
   }))
 
   root.BOSUI = { h, ic, art, tick, seg, reduced, topTabs, NS, win, popover, popOptions, foldRow, closeMenu, customerDialog, rowList }
