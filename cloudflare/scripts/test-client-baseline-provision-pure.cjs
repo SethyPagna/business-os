@@ -265,7 +265,7 @@ check('--remote prints a plan and runs nothing: the script imports no process or
   assert.match(result.stdout, /WRITE  apply the schema baseline/)
   assert.match(result.stdout, /wrangler d1 execute client-two --remote --config wrangler\.client-two\.toml --file baseline\/schema-0269\.sql/)
   assert.match(result.stdout, /stamp the ledger with 215 migration names/)
-  assert.match(result.stdout, /d1 migrations apply client-two --remote --config wrangler\.client-two\.toml` applies 0270 and later only/)
+  assert.match(result.stdout, /^5\. WRITE  apply 0270 and later only:\n   wrangler d1 migrations apply client-two --remote --config wrangler\.client-two\.toml$/m)
   const commands = result.stdout.split('\n').filter((line) => line.includes('wrangler '))
   assert.equal(commands.length, 8, commands.join('\n'))
   assert.deepEqual(commands.filter((line) => !line.includes('--config wrangler.client-two.toml')), [], 'every command names the client config')

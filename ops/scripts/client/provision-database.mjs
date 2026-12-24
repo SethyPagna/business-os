@@ -111,7 +111,8 @@ Target database: ${database}   config: ${config}
    ${w} --json --command "SELECT key, value FROM system_flags ORDER BY key"
    ${w} --json --command "SELECT (SELECT COUNT(*) FROM fees) fees, (SELECT COUNT(*) FROM organizations) organizations, (SELECT COUNT(*) FROM user_aliases) user_aliases, (SELECT COUNT(*) FROM customers) customers, (SELECT COUNT(*) FROM products) products, (SELECT COUNT(*) FROM sales) sales, (SELECT COUNT(*) FROM settings) settings"
 
-Then \`wrangler d1 migrations apply ${database} ${target}\` applies 0270 and later only.
+5. WRITE  apply 0270 and later only:
+   wrangler d1 migrations apply ${database} ${target}
 ${GUARD_NOTE}`)
 }
 
