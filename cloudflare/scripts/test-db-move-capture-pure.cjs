@@ -357,11 +357,11 @@ async function cutOff(core) {
   small.exec('PRAGMA foreign_keys = ON;' + MADE_UP)
   const tables = captured(small).length
   const all = await cutRuns(core, small, { tablesPerGroup: 1 })
-  assert.equal(all.install, 2 * (tables + 2), 'install: the tables transaction, the column read and every group was cut, both ways')
+  assert.equal(all.install, 2 * (tables + 3), 'install: the gen mark read, the column read, the tables transaction and every group was cut, both ways')
   assert.equal(all.remove, 2 * tables, 'remove: every group was cut, both ways')
   // The real schema, 174 tables in 58 groups of three: the first, a middle and the last groups.
-  const sampled = await cutRuns(core, migrated(), { tablesPerGroup: 3, installAt: [1, 2, 3, 31, 60], removeAt: [1, 30, 58] })
-  assert.deepEqual(sampled, { install: 10, remove: 6 })
+  const sampled = await cutRuns(core, migrated(), { tablesPerGroup: 3, installAt: [1, 2, 3, 4, 32, 61], removeAt: [1, 30, 58] })
+  assert.deepEqual(sampled, { install: 12, remove: 6 })
   console.log(`PASS cut off: every group of ${tables} made-up tables (${all.install} + ${all.remove} cuts) and sampled groups of the real schema (${sampled.install} + ${sampled.remove}); schema byte-equal`)
 }
 
@@ -665,7 +665,8 @@ async function mutants() {
     ['runner writes logged', [['WHERE id=1 AND apply_pass=0${', 'WHERE id=1 AND apply_pass>=0${']], everyPhase],
     ['newest log entry can go', [["SELECT RAISE(ABORT,'move_log_newest')", 'SELECT 1']], logNumbers],
     ['repair forgets the gap', [['...(begun ? wanted.map(', '...(!begun ? wanted.map(']], gapStays],
-    ['tables dropped first', [['const last = groups.pop() ?? []', "await driver.atomic(dropTables.map((sql) => stmt(sql)))\n  const last = groups.pop() ?? []"]], cutOff],
+    // Without the phase check too, or it fails first on the missing route table.
+    ['tables dropped first', [['const last = groups.pop() ?? []', "await driver.atomic(dropTables.map((sql) => stmt(sql)))\n  const last = groups.pop() ?? []"], ['.map((group) => [samePhase, ...group])', '']], cutOff],
   ]
   const quiet = console.log
   for (const [name, mutations, check] of cases) {
