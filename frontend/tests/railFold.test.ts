@@ -109,6 +109,30 @@ const inRow = (...items: El[]) => items.filter((item) => !item.hasAttribute('dat
   assert.deepEqual(mount(row, more)().map((item) => item.label), ['24/12/2026 · 15', '23 Dec, 8 products', 'Counted (3)'])
 }
 
+// Several filters on at once (Audit log): each stays while there is room, and "..." shows when one had to fold.
+assert.deepEqual(fitRailItems(widths, 4, 240, [1, 4], 40), [false, true, false, false, true], 'both pressed chips stay, before any other')
+{
+  const items = [chip('All', 100), chip('Dara', 110, true), chip('Sok', 110, true)]
+  const more = moreButton()
+  const hidden = mount(new El('DIV', 250, {}, [...items, more]), more)()
+  assert.deepEqual(inRow(...items), ['Dara'], 'room for one pressed chip')
+  assert.deepEqual(hidden.map((item) => [item.label, item.checked]), [['All', false], ['Sok', true]])
+
+  const roomy = [chip('All', 100), chip('Dara', 60, true), chip('Vy', 60), chip('Sok', 60, true)]
+  const moreRoomy = moreButton()
+  mount(new El('DIV', 180, {}, [...roomy, moreRoomy]), moreRoomy)()
+  assert.deepEqual(inRow(...roomy), ['Dara', 'Sok'])
+
+  const src = (file: string) => fs.readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8')
+  const railMore = src('components/shared/kit/RailMore.tsx')
+  assert.match(railMore, /const on = hidden\.filter\(\(item\) => item\.checked\)/)
+  assert.match(railMore, /chip-rail-item-on/)
+  assert.match(railMore, /t\?\.\('selected'\)/)
+  assert.match(src('styles/main.css'), /\.chip-rail-item\.chip-rail-item-on,\s*\.chip-rail-item\[aria-pressed='true'\]/)
+  assert.match(src('components/receipt/ActionListMenu.tsx'), /item\.multiple \? 'menuitemcheckbox' : 'menuitemradio'/)
+  assert.match(src('components/utils-settings/AuditLog.tsx'), /<ChipRail multiple [^>]*data-audit-scope-chips/)
+}
+
 // The rows are staff screens: every module of them sits outside the chunk the customer website downloads.
 for (const file of ['kit/ChipRail.tsx', 'kit/chipRailMath.ts', 'kit/railFold.ts', 'kit/RailMore.tsx', 'DateTimeRangePicker.tsx', 'StatsRangeRow.tsx', 'StatsStrip.tsx', 'ExportRangeDialog.tsx', 'HubSectionNav.tsx', 'SectionSwitcher.tsx']) {
   assert.equal(neutralPrimitiveChunk(`/x/src/components/shared/${file}`), 'staff-rows', file)

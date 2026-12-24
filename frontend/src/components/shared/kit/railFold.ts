@@ -6,16 +6,22 @@ export const RAIL_FOLD_QUERY = '(max-width: 1023.98px)'
 export const RAIL_FOLDED_ATTR = 'data-folded'
 
 /**
- * Which items stay in the row. All of them when they fit; otherwise the open choice (never hidden) plus as many from
- * the start as fit beside the "..." button.
+ * Which items stay in the row. All of them when they fit; otherwise the open choice (never hidden), then the other
+ * choices that are on while they fit, then as many from the start as fit beside the "..." button.
  */
-export function fitRailItems(widths: readonly number[], gap: number, available: number, selected: number, moreWidth: number): boolean[] {
+export function fitRailItems(widths: readonly number[], gap: number, available: number, selected: number | readonly number[], moreWidth: number): boolean[] {
   const total = widths.reduce((sum, width) => sum + width, 0) + gap * Math.max(0, widths.length - 1)
   if (total <= available + 0.5) return widths.map(() => true)
-  const shown = widths.map((_, index) => index === selected)
-  let used = moreWidth + (selected >= 0 ? widths[selected] + gap : 0)
+  const [open = -1, ...alsoOn] = typeof selected === 'number' ? [selected] : selected
+  const shown = widths.map((_, index) => index === open)
+  let used = moreWidth + (open >= 0 ? widths[open] + gap : 0)
+  for (const index of alsoOn) {
+    if (used + widths[index] + gap > available + 0.5) continue
+    used += widths[index] + gap
+    shown[index] = true
+  }
   for (let index = 0; index < widths.length; index += 1) {
-    if (index === selected) continue
+    if (index === open || alsoOn.includes(index)) continue
     used += widths[index] + gap
     if (used > available + 0.5) break
     shown[index] = true
@@ -106,7 +112,7 @@ export function useRailFold(itemClass: string) {
           items.map((item) => width(item.child)),
           gap,
           available,
-          items.findIndex((item) => isOpenChoice(item.button)),
+          items.flatMap((item, index) => (isOpenChoice(item.button) ? [index] : [])),
           width(more),
         )
         folded = items.filter((_, index) => !shown[index])

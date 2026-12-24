@@ -10,6 +10,8 @@ export type ActionListItem = {
   disabled?: boolean
   /** A choice of an option (size, language): shown as ticked when true. */
   checked?: boolean
+  /** The ticked options are independent: several can be on at once. */
+  multiple?: boolean
   tone?: 'warning'
   /** Why a disabled row cannot be used. */
   note?: string
@@ -117,7 +119,7 @@ export function ActionList({ label, groups, close }: { label: string; groups: Ac
             <button
               key={item.label}
               type="button"
-              role={item.checked === undefined ? 'menuitem' : 'menuitemradio'}
+              role={item.checked === undefined ? 'menuitem' : item.multiple ? 'menuitemcheckbox' : 'menuitemradio'}
               aria-checked={item.checked}
               disabled={item.disabled}
               // Acts inside the tap itself: Print opens its window here, and a

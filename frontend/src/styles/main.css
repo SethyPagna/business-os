@@ -1815,10 +1815,12 @@ body[data-density='spacious'] th, body[data-density='spacious'] td { padding-top
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
-.chip-rail-item:hover:not(:disabled):not([aria-pressed='true']):not([aria-selected='true']) {
+.chip-rail-item:hover:not(:disabled):not([aria-pressed='true']):not([aria-selected='true']):not(.chip-rail-item-on) {
   background-color: var(--chip-hover-ground, #fffdf8);
   color: var(--chip-hover-ink, #23201b);
 }
+/* -item-on: the "..." button of a row while a choice that is on sits in its list. */
+.chip-rail-item.chip-rail-item-on,
 .chip-rail-item[aria-pressed='true'],
 .chip-rail-item[aria-selected='true'] {
   background-color: var(--chip-open-ground, #fffdf8);
