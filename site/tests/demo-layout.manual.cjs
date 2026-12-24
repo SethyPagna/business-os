@@ -7,8 +7,10 @@
 // or a console error. Every press is the real pointer at the control's centre; a hidden or covered control fails.
 // It also fails on text cut in the rider, search and discount fields, a discount box under 44 px, a word broken on
 // the receipt and a table wider than its box.
+// A button with a press area around it is measured by its text, not by its scroll width.
 // After the walk it opens one "..." menu in each row that folds and presses one item, then plays the guided plays
-// that scroll first and checks that the ring sits on each control the play presses.
+// that scroll first and checks that the ring sits on each control the play presses. After a play in Computer view
+// it presses Phone view and checks that the screen did not grow past its box.
 const http = require('node:http')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -226,9 +228,22 @@ const problems = () => {
     if (differs('top')) out.push('row on a second line: ' + label)
   }
   for (const e of document.querySelectorAll('.stage .screen button, .stage .screen strong, .stage .screen .mono, .stage-acts button, .area-tabs button')) {
-    // "..." has no text; its press area sticks out on purpose.
-    if (!e.offsetParent || !e.clientWidth || e.classList.contains('fold-more')) continue
-    if (e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).textOverflow !== 'ellipsis') out.push('cut text: ' + name(e) + ' ' + e.textContent.slice(0, 30))
+    // Nothing to cut without text.
+    if (!e.offsetParent || !e.clientWidth || !e.textContent.trim()) continue
+    // A press area sticks out of its button on purpose and counts in the scroll width, so measure the text.
+    const after = getComputedStyle(e, '::after')
+    let cut = e.scrollWidth > e.clientWidth + 1
+    if (after.content !== 'none' && after.position === 'absolute') {
+      const box = e.getBoundingClientRect()
+      const texts = document.createTreeWalker(e, NodeFilter.SHOW_TEXT)
+      cut = false
+      for (let n = texts.nextNode(); n; n = texts.nextNode()) {
+        const range = document.createRange()
+        range.selectNodeContents(n)
+        if ([...range.getClientRects()].some((r) => r.width > 1 && (r.left < box.left - 1 || r.right > box.right + 1))) cut = true
+      }
+    }
+    if (cut && getComputedStyle(e).textOverflow !== 'ellipsis') out.push('cut text: ' + name(e) + ' ' + e.textContent.slice(0, 30))
     if (!/^[\d\s\-/:.$]+$/.test(e.textContent.trim())) continue
     const walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT)
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
@@ -263,7 +278,11 @@ const rings = async (browser, url, w, lang, dev, add) => {
               // A ring wider than the frame only has to have its middle in sight.
               const mid = b.left + b.width / 2
               const inside = b.width > f.width ? mid >= f.left && mid <= f.right : b.left >= f.left - 1 && b.right <= f.right + 1
-              if (!inside) window.ringOut.push(t.dataset.act)
+              // While there is more to the right, the last 34 px of the frame are under a fade.
+              const wrap = frame.closest('.dev-wrap')
+              const a = t.getBoundingClientRect()
+              const faded = wrap && wrap.dataset.more === '1' && a.left + a.width / 2 > f.right - 34
+              if (!inside || faded) window.ringOut.push(t.dataset.act)
             }
             if (type !== 'click' || t.tagName !== 'BUTTON') return
             const a = t.getBoundingClientRect()
@@ -288,6 +307,13 @@ const rings = async (browser, url, w, lang, dev, add) => {
       if (!log.length) add('the play pressed nothing with the ring on', where)
       for (const act of await page.evaluate(() => window.ringOut)) add('ring is outside the visible part of the frame: ' + act, where)
       for (const r of log) if (Math.abs(r.dx) > 8 || Math.abs(r.dy) > 8) add('ring is not on the pressed control: ' + r.act + ' off by ' + r.dx + ', ' + r.dy + ' px', where)
+      if (dev === 'computer') {
+        // The ring keeps its box after a play; it must not make the narrower screen scroll.
+        await press(page, page.locator('[data-act="dev-phone"]'), 'view phone')
+        await page.waitForTimeout(600)
+        const over = await page.locator('.stage .screen').evaluate((s) => (s.scrollWidth > s.clientWidth + 1 || s.scrollHeight > s.clientHeight + 1 ? s.scrollWidth + ' x ' + s.scrollHeight + ' in ' + s.clientWidth + ' x ' + s.clientHeight + ' px' : ''))
+        if (over) add('the phone screen can scroll after a play in Computer view: ' + over, where)
+      }
     } catch (e) {
       add('could not run the play: ' + e.message.split('\n')[0], where)
     } finally {
@@ -337,6 +363,8 @@ const main = async () => {
         if ((stem === 'play' && w >= 1100) || (only && only !== dev)) continue
         try {
           await fresh()
+          // As openArea does: a walk that opens no area has to bring the demo into view itself.
+          await page.locator('#try').scrollIntoViewIfNeeded()
           for (const a of actions) await act(page, dev, a)
           // Inside the demo: the picture at the top of the page draws the same rows.
           const more = page.locator('.stage [data-act="' + stem + '-more"], .area-tabs [data-act="' + stem + '-more"]').first()

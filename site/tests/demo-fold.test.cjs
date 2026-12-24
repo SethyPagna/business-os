@@ -570,6 +570,7 @@ check('on the phone the last height given to the dashboard is 100%', () => {
   assert.strictEqual(heights[heights.length - 1].trim(), '100%')
 })
 check('"?" marks are hidden while the ring is on', () => assert.ok(/display:\s*none/.test(bodyOf('.layer:has(.ring.on) .marks'))))
+check('the ring layer clips, so a ring left from the wide view cannot make the screen scroll', () => assert.ok(/overflow:\s*hidden;\s*overflow:\s*clip;/.test(bodyOf('.layer'))))
 check('the name error text is dark', () => assert.ok(/color:\s*var\(--app-ink\)/.test(bodyOf('.form .err'))))
 
 check('lists keep the wheel only where the demo is pinned', () => {
@@ -699,6 +700,17 @@ check('till: the customer search is cleared by a named x button, other Clear com
       assert.ok(b.querySelector('svg') && !b.hidden)
       b.click()
       assert.strictEqual(env.S.till.custQ, '')
+
+      const who = data.customers[0]
+      const search = env.act('cust-search')
+      ;(search.on.input || []).forEach((f) => f({ target: { value: who.name } }))
+      env.act('cust-' + who.id).click()
+      assert.strictEqual(env.S.till.customer, who.id)
+      assert.strictEqual(env.q('.cust-pick').textContent, who.name)
+      b.click()
+      assert.strictEqual(env.S.till.customer, null)
+      assert.strictEqual(env.q('.cust-pick'), null)
+      assert.strictEqual(search.value, '')
     }
   }
   assert.strictEqual(rules.filter((r) => r.sel === '.cust-clear').length, 0, 'the old word style is gone')
@@ -786,16 +798,25 @@ check('count sessions: room above the first row, and on the phone a back button 
     assert.strictEqual(strings.t_count[lang], area)
     assert.strictEqual(b.textContent, area)
     assert.strictEqual(b.querySelector('.back-word').textContent, area)
-    assert.strictEqual(b.getAttribute('aria-label'), strings.count_sessions[lang])
-    assert.strictEqual(b.getAttribute('title'), strings.count_sessions[lang])
+    const name = strings.back[lang] + ': ' + area
+    assert.strictEqual(b.getAttribute('aria-label'), name)
+    assert.strictEqual(b.getAttribute('title'), name)
+    assert.strictEqual(b.getAttribute('aria-pressed'), null)
     assert.ok(b.classList.contains('ibtn') && b.classList.contains('cs-back'))
     // The arrow the receipt screen uses to go back.
     assert.strictEqual(b.querySelector('svg').children[0].getAttribute('d'), window.BOSUI.ic('arrowL').children[0].getAttribute('d'))
-    assert.ok(/display:\s*inline-flex/.test(bodyOf('.ctools2:has(.daterange) .cs-back')))
+    const look = bodyOf('.ctools2:has(.daterange) .cs-back')
+    for (const rule of [/display:\s*inline-flex/, /border-color:\s*var\(--app-blue\)/, /(^|[;\s])color:\s*var\(--app-blue\)/]) assert.ok(rule.test(look), String(rule))
     assert.ok(/@media \(max-width: 359px\) \{ \.cs-back \.back-word \{ display: none; \} \}/.test(css))
-    env.S.count.view = 'inv'
-    env.draw('count')
-    assert.strictEqual(env.act('csessions').textContent, strings.count_sessions[lang])
+    assert.ok(env.q('.cs-list'))
+    env.ctx.go = () => env.draw('count')
+    b.click()
+    assert.strictEqual(env.q('.cs-list'), null)
+    assert.ok(env.q('.ctabs'), 'the count list is not shown again')
+    const open = env.act('csessions')
+    assert.strictEqual(open.textContent, strings.count_sessions[lang])
+    assert.strictEqual(open.getAttribute('aria-label'), null)
+    assert.strictEqual(open.getAttribute('aria-pressed'), 'false')
   }
 })
 check('a play cancelled by a key closes its menu and gives Escape or Tab the "..." back', () => {

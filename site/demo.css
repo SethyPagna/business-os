@@ -92,7 +92,7 @@
 .notch { width: 74px; height: 8px; margin: 0 auto var(--s-8); border-radius: var(--app-r); background: var(--app-notch); }
 .stage[data-device="phone"] .screen { height: var(--phone-h); border-radius: var(--app-r-bezel-screen); }
 
-.layer { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
+.layer { position: absolute; inset: 0; pointer-events: none; z-index: 4; overflow: hidden; overflow: clip; }
 .ring { position: absolute; left: 0; top: 0; width: 0; height: 0; border: 3px solid var(--app-blue); border-radius: var(--app-r-card); box-shadow: 0 0 0 5px var(--app-ring-1); opacity: 0; transition: left 0.45s cubic-bezier(.3,.7,.2,1), top 0.45s cubic-bezier(.3,.7,.2,1), width 0.45s, height 0.45s, opacity 0.2s; }
 .ring.jump { transition: none; }
 .ring.on { opacity: 1; animation: ringpulse 1.2s ease-in-out infinite; }
@@ -1145,8 +1145,7 @@ button.rinfo { display: inline-flex; align-items: center; margin-inline-start: v
 .rlist li > .rowbtn > .r-end { margin-inline-start: auto; }
 .ctools2:has(.daterange) { padding-top: var(--s-12); }
 .ctools2:has(.daterange) .ibtn { flex: none; }
-.ctools2:has(.daterange) .ibtn[aria-pressed="true"] { border-color: var(--app-blue); color: var(--app-blue); }
-.ctools2:has(.daterange) .cs-back { display: inline-flex; align-items: center; justify-content: center; gap: var(--s-4); }
+.ctools2:has(.daterange) .cs-back { display: inline-flex; align-items: center; justify-content: center; gap: var(--s-4); border-color: var(--app-blue); color: var(--app-blue); }
 @media (max-width: 359px) { .cs-back .back-word { display: none; } }
 .r-phone .rbody .rt th, .r-phone .rbody .rt td { padding: var(--s-8) var(--s-4); font-size: 11px; }
 @container (max-width: 370px) { .stage-head, .stage-tools { gap: var(--s-4); } .stage-head .stage-name { font-size: 15px; } }
