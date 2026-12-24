@@ -567,16 +567,27 @@
         const ar = a.getBoundingClientRect()
         const tr = target.getBoundingClientRect()
         const k = el.scale || 1
-        if (tr.top < ar.top || tr.bottom > ar.bottom) a.scrollTo({ top: a.scrollTop + (tr.top - ar.top - ar.height / 3) / k, behavior: reduced() ? 'auto' : 'smooth' })
+        // At once: the ring is measured right after.
+        if (tr.top < ar.top || tr.bottom > ar.bottom) a.scrollTo({ top: a.scrollTop + (tr.top - ar.top - ar.height / 3) / k, behavior: 'auto' })
       }
       if (/(auto|scroll)/.test(cs.overflowX) && a.scrollWidth > a.clientWidth + 1) {
         const ar = a.getBoundingClientRect()
         const tr = target.getBoundingClientRect()
         const k2 = el.scale || 1
-        if (tr.left < ar.left || tr.right > ar.right) a.scrollTo({ left: a.scrollLeft + (tr.left - ar.left) / k2 - 20, behavior: reduced() ? 'auto' : 'smooth' })
+        if (tr.left < ar.left || tr.right > ar.right) a.scrollTo({ left: a.scrollLeft + (tr.left - ar.left) / k2 - 20, behavior: 'auto' })
       }
       a = a.parentElement
     }
+  }
+
+  // The next frame after a scroll, when the target is where it will stay. The timer covers a hidden tab.
+  const settle = () => {
+    const mine = token
+    return new Promise((resolve, reject) => {
+      const done = () => (mine === token ? resolve() : reject(new Error('cancel')))
+      window.requestAnimationFrame(done)
+      window.setTimeout(done, 100)
+    })
   }
 
   // A folded "Watch it" button is not in the page, so it is remembered.
@@ -615,6 +626,7 @@
       if (fold) await ops.tap('[data-act=' + fold.querySelector('.fold-more').dataset.act + ']')
       const n = await ops.find(sel)
       reveal(n)
+      await settle()
       await sleep(120)
       ringTo(n)
       await sleep(520)
@@ -626,6 +638,7 @@
     type: async (sel, text) => {
       const n = await ops.find(sel)
       reveal(n)
+      await settle()
       ringTo(n)
       await sleep(420)
       n.focus({ preventScroll: true })
@@ -641,6 +654,7 @@
     pick: async (sel, value) => {
       const n = await ops.find(sel)
       reveal(n)
+      await settle()
       await sleep(120)
       ringTo(n)
       await sleep(620)

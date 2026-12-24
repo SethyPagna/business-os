@@ -394,7 +394,7 @@ check('a guided play opens "..." before it presses a folded item', () => {
   const el = { screen: { querySelector: (s) => (s === '.fold[data-fold~="range-week"]' ? fold : s === '[data-act=range-more]' ? more : s === '[data-act=range-week]' && open ? node('range-week') : null) } }
   more.click = () => { open = true; pressed.push('range-more') }
   const ops = { find: async (s) => el.screen.querySelector(s) }
-  const run = new Function('el', 'ops', 'reveal', 'sleep', 'ringTo', 'ringOff', 'return ' + tap)(el, ops, () => {}, () => Promise.resolve(), () => {}, () => {})
+  const run = new Function('el', 'ops', 'reveal', 'settle', 'sleep', 'ringTo', 'ringOff', 'return ' + tap)(el, ops, () => {}, () => Promise.resolve(), () => Promise.resolve(), () => {}, () => {})
   ops.tap = run
   return run('[data-act=range-week]').then(() => assert.deepStrictEqual(pressed, ['range-more', 'range-week']))
 })
@@ -599,6 +599,14 @@ check('a cancelled guided play forgets which play ran', () => {
 })
 
 check('no stray space before a call in the receipt settings', () => assert.ok(!/\},(textIn|mg)\(/.test(read('demo-sell.js'))))
+
+check('guided plays scroll at once and place the ring on the next frame', () => {
+  const reveal = demoSrc.split('const reveal = (target) => {')[1].split('// A folded')[0]
+  assert.ok(!/smooth/.test(reveal))
+  assert.strictEqual((reveal.match(/behavior: 'auto'/g) || []).length, 2)
+  const ops = demoSrc.split('const ops = {')[1].split('inCart:')[0]
+  assert.strictEqual((ops.match(/reveal\(n\)\r?\n\s+await settle\(\)/g) || []).length, 3)
+})
 
 // Last: it looks at focus after the screen's own promise.
 check('a Count tab chosen from the menu keeps keyboard focus', () => {
