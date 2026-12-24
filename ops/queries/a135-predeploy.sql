@@ -9,10 +9,10 @@
 --   old_system_fees, old_system_usd, old_system_khr   how many, and their two totals
 -- MIGRATIONS
 --   migrations_applied, last_migration         how many are recorded, and the highest name
--- Rows read (estimate): the fees and users tables once each, the migration list twice, the organisations table a few times. With 30,000 expense rows that is under 40,000.
+-- Rows read (estimate): the fees and users tables once each, the migration list twice, the organisations table a few times. The read-budget seed measures 4,724, with and without ANALYZE.
 -- ops:min-rows 1
 -- ops:max-rows 1
--- ops:max-rows-read 100000
+-- ops:max-rows-read 40000
 WITH
 o AS (
   SELECT COUNT(*) AS organizations_total,
