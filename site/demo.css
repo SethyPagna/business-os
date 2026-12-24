@@ -1126,7 +1126,9 @@ button.rinfo { display: inline-flex; align-items: center; margin-inline-start: v
 .c-phone .ctools2 .btn-line.sm, .c-phone .ctools2 .btn-send { padding: 0 var(--s-4); font-size: 12px; }
 .r-phone .rbody { padding: var(--s-12) var(--s-8); }
 .rlist li > .rowbtn > .r-end { margin-inline-start: auto; }
-.c-phone .ctools2:has(.daterange) { flex-wrap: wrap; }
+.ctools2:has(.daterange) { padding-top: var(--s-12); }
+.ctools2:has(.daterange) .ibtn { flex: none; }
+.ctools2:has(.daterange) .ibtn[aria-pressed="true"] { border-color: var(--app-blue); color: var(--app-blue); }
 .r-phone .rbody .rt th, .r-phone .rbody .rt td { padding: var(--s-8) var(--s-4); font-size: 11px; }
 @container (max-width: 370px) { .stage-head, .stage-tools { gap: var(--s-4); } .stage-head .stage-name { font-size: 15px; } }
 .screen:has(.app-phone) .cdet .sd-row { grid-template-columns: minmax(0, 88px) minmax(0, 1fr); padding-inline: var(--s-8); }

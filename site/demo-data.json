@@ -2129,7 +2129,7 @@
    "src": "app:save"
   },
   "cu_search": {
-   "en": "Search name or phone",
+   "en": "Name or phone",
    "km": "ស្វែងរកឈ្មោះ ឬទូរស័ព្ទ",
    "src": "app:search_customers_placeholder, shortened for the demo"
   },

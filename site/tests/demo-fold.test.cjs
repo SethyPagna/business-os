@@ -112,7 +112,7 @@ check('the report select offers every report view', () => {
   const offered = [...src.matchAll(/h\('option', \{ value: '([a-z]+)' \}/g)].map((m) => m[1])
   assert.deepStrictEqual(offered.sort(), views.sort())
 })
-check('the customer search text fits the box', () => assert.ok(strings.cu_search.en.length <= 22, strings.cu_search.en))
+check('the customer search text is short enough for 320', () => assert.strictEqual(strings.cu_search.en, 'Name or phone'))
 check('the points labels are Khmer where the system has Khmer', () => {
   for (const k of ['pts_earned', 'pts_redeemed', 'pts_reward']) assert.notStrictEqual(strings[k].km, strings[k].en, k)
 })
@@ -689,6 +689,23 @@ check('a narrow receipt puts the product name on its own line, and the exchange 
   assert.ok(/white-space:\s*nowrap/.test(bodyOf('.rp-row.rp-wrap .rp-v small')))
 })
 
+check('count sessions: room above the first row, and on the phone an icon button on the date line', () => {
+  assert.ok(/padding-top:\s*var\(--s-12\)/.test(bodyOf('.ctools2:has(.daterange)')))
+  assert.deepStrictEqual(rules.filter((r) => r.sel.includes(':has(.daterange)') && /flex-wrap:\s*wrap/.test(r.body)).map((r) => r.sel), [])
+  for (const lang of ['en', 'km']) {
+    const env = stage(true, lang)
+    env.S.count.view = 'sess'
+    env.draw('count')
+    const b = env.act('csessions')
+    assert.strictEqual(b.textContent, '')
+    assert.strictEqual(b.getAttribute('aria-label'), strings.count_sessions[lang])
+    assert.strictEqual(b.getAttribute('title'), strings.count_sessions[lang])
+    assert.ok(b.classList.contains('ibtn') && b.querySelector('svg'))
+    env.S.count.view = 'inv'
+    env.draw('count')
+    assert.strictEqual(env.act('csessions').textContent, strings.count_sessions[lang])
+  }
+})
 // Last: it looks at focus after the screen's own promise.
 check('a Count tab chosen from the menu keeps keyboard focus', () => {
   const env = stage(false, 'en')
