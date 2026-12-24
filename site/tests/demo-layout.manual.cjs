@@ -89,7 +89,11 @@ const FOLDS = [
 ]
 
 // Guided plays whose list has to scroll first: the area and the play.
-const RINGS = [['till', 'find'], ['till', 'discount'], ['receipts', 'size'], ['count', 'match'], ['customers', 'open']]
+// ALL_PLAYS=1 checks every guided play in demo.js.
+const RINGS = process.env.ALL_PLAYS === '1'
+  ? [...fs.readFileSync(path.join(SITE, 'demo.js'), 'utf8').matchAll(/\{ id: '([a-z]+)', icon: '[a-z]+',(?: (?:pro|loy): true,)? acts: \[([^\]]+)\]/g)]
+      .flatMap((m) => m[2].split(',').map((s) => [m[1], s.replace(/['\s]/g, '')]))
+  : [['till', 'find'], ['till', 'discount'], ['receipts', 'size'], ['count', 'match'], ['customers', 'open']]
 
 // A real pointer press at the centre. A script click would also "work" on a hidden or covered control.
 // The control goes to the middle of each box of the demo that scrolls. From 1100 px the demo is pinned and the
@@ -266,11 +270,15 @@ const rings = async (browser, url, w, lang, dev, add) => {
         try { localStorage.setItem('bos-site-lang', l); sessionStorage.setItem('bos-demo-device', d) } catch (e) { /* none */ }
         window.ringLog = []
         window.ringOut = []
+        window.ringNone = []
+        window.ringTyped = false
         for (const type of ['click', 'input', 'change']) {
           document.addEventListener(type, (e) => {
             const t = !e.isTrusted && e.target.closest && e.target.closest('.stage .screen button, .stage .screen input, .stage .screen select')
-            const ring = t && document.querySelector('.stage .ring.on')
-            if (!ring) return
+            if (!t) return
+            const ring = document.querySelector('.stage .ring.on')
+            if (!ring) { window.ringNone.push(t.dataset.act); return }
+            if (type !== 'click') window.ringTyped = true
             const b = ring.getBoundingClientRect()
             const frame = document.querySelector('.stage .dev-box')
             if (frame && frame.clientWidth && frame.scrollWidth > frame.clientWidth + 1) {
@@ -304,7 +312,9 @@ const rings = async (browser, url, w, lang, dev, add) => {
       await page.waitForTimeout(500)
       await page.waitForFunction(() => !document.querySelector('.stage .playing'), null, { timeout: 60000 })
       const log = await page.evaluate(() => window.ringLog)
-      if (!log.length) add('the play pressed nothing with the ring on', where)
+      // Some plays only type or pick.
+      if (!log.length && !(await page.evaluate(() => window.ringTyped))) add('the play pressed nothing with the ring on', where)
+      for (const act of await page.evaluate(() => window.ringNone)) add('press with no ring: ' + act, where)
       for (const act of await page.evaluate(() => window.ringOut)) add('ring is outside the visible part of the frame: ' + act, where)
       for (const r of log) if (Math.abs(r.dx) > 8 || Math.abs(r.dy) > 8) add('ring is not on the pressed control: ' + r.act + ' off by ' + r.dx + ', ' + r.dy + ' px', where)
       if (dev === 'computer') {
@@ -365,6 +375,7 @@ const main = async () => {
           await fresh()
           // As openArea does: a walk that opens no area has to bring the demo into view itself.
           await page.locator('#try').scrollIntoViewIfNeeded()
+          await page.waitForTimeout(250) // From 1100 px this scroll can change the area; let it finish.
           for (const a of actions) await act(page, dev, a)
           // Inside the demo: the picture at the top of the page draws the same rows.
           const more = page.locator('.stage [data-act="' + stem + '-more"], .area-tabs [data-act="' + stem + '-more"]').first()

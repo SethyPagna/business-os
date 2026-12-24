@@ -609,7 +609,7 @@ check('guided plays scroll at once and place the ring on the next frame', () => 
   assert.ok(!/smooth/.test(reveal))
   assert.strictEqual((reveal.match(/behavior: 'auto'/g) || []).length, 2)
   const ops = demoSrc.split('const ops = {')[1].split('inCart:')[0]
-  assert.strictEqual((ops.match(/reveal\(n\)\r?\n\s+await settle\(\)/g) || []).length, 3)
+  assert.strictEqual((ops.match(/reveal\(n\)\r?\n\s+await settle\(\)/g) || []).length, 4)
 })
 
 check('a guided play moves the sideways frame to the control before the ring', () => {
@@ -620,7 +620,8 @@ check('a guided play moves the sideways frame to the control before the ring', (
     const screen = {}
     const box = { scrollLeft, clientWidth: 300, scrollWidth, getBoundingClientRect: () => ({ left: 10, right: 310, width: 300 }) }
     const target = { parentElement: screen, getBoundingClientRect: () => ({ left: 10 + x - box.scrollLeft, right: 10 + x - box.scrollLeft + width, width, top: 0, bottom: 20 }) }
-    new Function('el', 'getComputedStyle', 'paintFade', 'const reveal = (target) => {' + body + '; return reveal')({ screen, devBox: box, scale: 0.5 }, () => ({}), () => { painted += 1 })(target)
+    const glide = (b, to) => { b.scrollLeft = to; painted += 1 }
+    new Function('el', 'getComputedStyle', 'glide', 'const reveal = (target) => {' + body + '; return reveal')({ screen, devBox: box, scale: 0.5 }, () => ({}), glide)(target)
     const r = target.getBoundingClientRect()
     return { at: box.scrollLeft, left: r.left - 10, right: 310 - r.right, painted }
   }
@@ -632,6 +633,99 @@ check('a guided play moves the sideways frame to the control before the ring', (
   assert.strictEqual(wide.left, wide.right, 'a wide control is centred')
   assert.deepStrictEqual([run(100, 200, 80).at, run(100, 200, 80).painted], [100, 0], 'in sight: nothing moves')
   assert.deepStrictEqual([run(0, 600, 80, 300).at, run(0, 600, 80, 300).painted], [0, 0], 'a frame that does not scroll')
+})
+
+check('the sideways frame glides, and is exactly in place at the end', async () => {
+  const body = demoSrc.split('const GLIDE_MS = ')[1].split('const reveal = ')[0]
+  const rig = ({ still = false, hidden = false } = {}) => {
+    let clock = 0
+    let frames = []
+    let timers = []
+    let painted = 0
+    const window = { requestAnimationFrame: (f) => { frames.push(f) }, setTimeout: (f) => { timers.push(f) } }
+    const make = new Function('reduced', 'document', 'window', 'performance', 'paintFade', 'let token = 1; const GLIDE_MS = ' + body + '; return { glide, cancel: () => { token += 1 } }')
+    const api = make(() => still, { hidden }, window, { now: () => clock }, () => { painted += 1 })
+    return Object.assign(api, {
+      box: { scrollLeft: 0, scrollWidth: 1000, clientWidth: 300 },
+      frame: (t) => { clock = t; const due = frames; frames = []; due.forEach((f) => f(t)) },
+      late: () => { const due = timers; timers = []; due.forEach((f) => f()) },
+      waiting: () => frames.length,
+      painted: () => painted
+    })
+  }
+  const watch = (p) => {
+    const state = { done: false }
+    p.then(() => { state.done = true })
+    return state
+  }
+  const turn = () => new Promise((resolve) => setImmediate(resolve))
+
+  const a = rig()
+  const first = watch(a.glide(a.box, 400))
+  a.frame(130)
+  assert.ok(a.box.scrollLeft > 0 && a.box.scrollLeft < 400, 'half way: ' + a.box.scrollLeft)
+  a.frame(260)
+  await turn()
+  assert.deepStrictEqual([a.box.scrollLeft, a.painted() > 0, first.done], [400, true, true])
+
+  for (const opts of [{ still: true }, { hidden: true }]) {
+    const b = rig(opts)
+    const one = watch(b.glide(b.box, 400))
+    assert.deepStrictEqual([b.box.scrollLeft, b.waiting()], [400, 0], JSON.stringify(opts))
+    await turn()
+    assert.ok(one.done)
+  }
+
+  const c = rig()
+  const moved = watch(c.glide(c.box, 400))
+  c.frame(130)
+  c.box.scrollLeft += 40
+  const held = c.box.scrollLeft
+  c.frame(200)
+  c.late()
+  await turn()
+  assert.deepStrictEqual([c.box.scrollLeft, moved.done], [held, true], 'moved by hand')
+
+  const d = rig()
+  const old = watch(d.glide(d.box, 400))
+  d.frame(130)
+  d.glide(d.box, 100)
+  d.frame(200)
+  await turn()
+  assert.ok(old.done, 'the first move did not stop')
+  d.frame(600)
+  d.late()
+  assert.strictEqual(d.box.scrollLeft, 100)
+
+  const e = rig()
+  const cancelled = watch(e.glide(e.box, 400))
+  e.frame(130)
+  const at = e.box.scrollLeft
+  e.cancel()
+  e.frame(260)
+  e.late()
+  await turn()
+  assert.deepStrictEqual([e.box.scrollLeft, cancelled.done], [at, true], 'cancelled')
+
+  for (const [to, end] of [[5000, 700], [-50, 0]]) {
+    const f = rig({ still: true })
+    f.box.scrollLeft = 300
+    f.glide(f.box, to)
+    assert.strictEqual(f.box.scrollLeft, end, String(to))
+  }
+
+  // No frames at all: the timer puts it in place.
+  const g = rig()
+  const idle = watch(g.glide(g.box, 400))
+  g.late()
+  await turn()
+  assert.deepStrictEqual([g.box.scrollLeft, idle.done], [400, true])
+})
+
+check('every step that moves the frame waits for it', () => {
+  const ops = demoSrc.split('const ops = {')[1].split('inCart:')[0]
+  assert.strictEqual((ops.match(/await reveal\(n\)\r?\n\s+await settle\(\)/g) || []).length, 4, 'tap, type, pick and clear')
+  assert.strictEqual((ops.match(/reveal\(n\)/g) || []).length, 4)
 })
 
 check('cart: the line discount and the rider are cleared by a named x button', () => {
@@ -891,6 +985,9 @@ check('manual script: presses from the middle, opens menus inside the demo, prin
   assert.ok(src.includes(`page.locator('.stage [data-act="' + stem + '-more"], .area-tabs [data-act="' + stem + '-more"]')`))
   assert.ok(!src.includes('found.has('), 'a fault is printed for every place')
   for (const word of ["'customers-8col'", "'add-email'", "'till-fields'", 'RINGS', 'ring is not on the pressed control', 'word broken on the receipt', 'discount number box under 44 px', 'text is cut in the field', 'table wider than its box']) assert.ok(src.includes(word), word)
+  const folds = src.split('for (const [stem, actions, item, only] of FOLDS)')[1]
+  assert.ok(/locator\('#try'\)\.scrollIntoViewIfNeeded\(\)\r?\n\s+await page\.waitForTimeout\(250\)/.test(folds), 'no wait after the #try scroll of the fold loop')
+  for (const word of ['press with no ring', 'ALL_PLAYS']) assert.ok(src.includes(word), word)
 })
 
 // Last: it looks at focus after the screen's own promise.

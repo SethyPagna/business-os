@@ -421,8 +421,7 @@
   const centerFrame = () => {
     const box = el.devBox
     if (!box || state.device !== 'computer' || el.devWrap.dataset.pan !== '1') return
-    box.scrollLeft = Math.max(0, (box.scrollWidth - box.clientWidth) / 2)
-    paintFade()
+    glide(box, (box.scrollWidth - box.clientWidth) / 2)
   }
 
   const render = () => {
@@ -559,6 +558,37 @@
     })
   }
 
+  // Moves the sideways frame like a hand would. It stops when the visitor moves the frame, the play is
+  // cancelled or a newer move starts.
+  const GLIDE_MS = 260
+  let glideNo = 0
+  const glide = (box, to) => {
+    const no = (glideNo += 1)
+    const mine = token
+    const from = box.scrollLeft
+    const end = Math.max(0, Math.min(to, box.scrollWidth - box.clientWidth))
+    const place = (x) => { box.scrollLeft = x; paintFade() }
+    if (reduced() || document.hidden || Math.abs(end - from) < 2) { place(end); return Promise.resolve() }
+    return new Promise((resolve) => {
+      const t0 = performance.now()
+      let last = from
+      let over = false
+      const stop = () => { over = true; resolve() }
+      const step = (now) => {
+        if (over) return
+        if (no !== glideNo || mine !== token || Math.abs(box.scrollLeft - last) > 2) { stop(); return }
+        const k = Math.min(1, (now - t0) / GLIDE_MS)
+        place(from + (end - from) * (1 - Math.pow(1 - k, 3)))
+        last = box.scrollLeft
+        if (k < 1) window.requestAnimationFrame(step)
+        else stop()
+      }
+      window.requestAnimationFrame(step)
+      // A hidden tab gets no frames.
+      window.setTimeout(() => { if (!over) { if (no === glideNo && mine === token) place(end); stop() } }, GLIDE_MS + 140)
+    })
+  }
+
   const reveal = (target) => {
     let a = target.parentElement
     while (a && a !== el.screen) {
@@ -590,11 +620,9 @@
       if (tr.width > to - from) by = tr.left + tr.width / 2 - br.left - br.width / 2
       else if (tr.left < from) by = tr.left - from
       else if (tr.right > to) by = tr.right - to
-      if (by) {
-        box.scrollLeft += by
-        paintFade()
-      }
+      return by ? glide(box, box.scrollLeft + by) : Promise.resolve()
     }
+    return Promise.resolve()
   }
 
   // The next frame after a scroll, when the target is where it will stay. The timer covers a hidden tab.
@@ -649,7 +677,7 @@
       const fold = act && !el.screen.querySelector(sel) ? el.screen.querySelector('.fold[data-fold~="' + act[1] + '"]') : null
       if (fold) await ops.tap('[data-act=' + fold.querySelector('.fold-more').dataset.act + ']')
       const n = await ops.find(sel)
-      reveal(n)
+      await reveal(n)
       await settle()
       await sleep(120)
       ringTo(n)
@@ -661,7 +689,7 @@
     },
     type: async (sel, text) => {
       const n = await ops.find(sel)
-      reveal(n)
+      await reveal(n)
       await settle()
       ringTo(n)
       await sleep(420)
@@ -677,7 +705,7 @@
     },
     pick: async (sel, value) => {
       const n = await ops.find(sel)
-      reveal(n)
+      await reveal(n)
       await settle()
       await sleep(120)
       ringTo(n)
@@ -689,6 +717,10 @@
     clear: async (sel) => {
       const n = await ops.find(sel)
       if (!n.value) return
+      await reveal(n)
+      await settle()
+      ringTo(n)
+      await sleep(300)
       n.value = ''
       n.dispatchEvent(new Event('input', { bubbles: true }))
       await sleep(180)
