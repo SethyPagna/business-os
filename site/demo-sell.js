@@ -460,7 +460,7 @@
     const noBox = h('div', { class: 'tn-no' }, h('span', null, T('change') + ':'), shortV)
     const tender = h('div', { class: 'tender', hidden: true, 'aria-live': 'polite' }, okBox, noBox)
     const payBlock = h('div', { class: 'pay' },
-      h('div', { class: 'pay-head' }, h('strong', null, T('payment_methods')), h('button', { type: 'button', class: 'link-blue', data: { act: 'pay-add' }, on: { click: addPay } }, '+ ' + T('add_payment_method'))),
+      h('div', { class: 'pay-head' }, h('strong', null, T('payment_methods')), h('button', { type: 'button', class: 'link-blue', 'aria-label': T('add_payment_method'), data: { act: 'pay-add' }, on: { click: addPay } }, '+ ' + T(ctx.phone ? 'add' : 'add_payment_method'))),
       methodList, payRowsEl,
       h('div', { class: 'pay-exact' }, h('button', { type: 'button', data: { act: 'pay-exact-usd' }, on: { click: exact('usd') } }, T('exact') + ' $'), h('i'), h('button', { type: 'button', data: { act: 'pay-exact-khr' }, on: { click: exact('khr') } }, T('exact') + ' \u17DB')),
       tender)

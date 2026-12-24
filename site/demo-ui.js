@@ -80,7 +80,8 @@
   const ic = (name, cls) => {
     const s = document.createElementNS(NS, 'svg')
     s.setAttribute('viewBox', '0 0 24 24')
-    s.setAttribute('class', 'ic' + (cls ? ' ' + cls : ''))
+    // Three 2 px dots are faint; "..." is the only sign that more exists, so it is drawn thicker.
+    s.setAttribute('class', 'ic' + (name === 'dots' ? ' ic-dots' : '') + (cls ? ' ' + cls : ''))
     s.setAttribute('aria-hidden', 'true')
     s.setAttribute('focusable', 'false')
     const p = document.createElementNS(NS, 'path')

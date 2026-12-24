@@ -591,7 +591,8 @@ check('lists keep the wheel only where the demo is pinned', () => {
 check('the press area of "..." reaches 40 px', () => {
   assert.ok(/position:\s*relative/.test(bodyOf('.fold-more')))
   assert.ok(/inset:\s*-3px\s*(;|$)/.test(bodyOf('.fold-more::after').trim()))
-  for (const sel of ['.order-strip .fold-more::after', '.rc-tool .fold-more::after']) assert.ok(/inset:\s*-5px -3px/.test(bodyOf(sel)), sel)
+  // 32 px buttons with a 1 px border: -5 on every side makes 40 by 40.
+  for (const sel of ['.order-strip .fold-more::after', '.rc-tool .fold-more::after']) assert.ok(/inset:\s*-5px\s*(;|$)/.test(bodyOf(sel).split(';').filter((d) => d.includes('inset')).pop().trim()), sel)
 })
 
 check('a cancelled guided play forgets which play ran', () => {
@@ -706,6 +707,49 @@ check('count sessions: room above the first row, and on the phone an icon button
     assert.strictEqual(env.act('csessions').textContent, strings.count_sessions[lang])
   }
 })
+check('a play cancelled by a key closes its menu and gives Escape or Tab the "..." back', () => {
+  const body = demoSrc.split('  const cancelPlay = ')[1].split(/\r?\n\r?\n {2}const ops/)[0]
+  const run = (e) => {
+    let closed = 0
+    let focused = 0
+    const trigger = { focus: () => { focused += 1 } }
+    const wrap = { querySelector: () => trigger }
+    const cancel = new Function('playing', 'playingKey', 'token', 'ringOff', 'unmarkPlaying', 'closeMenu', 'const cancelPlay = ' + body + '; return cancelPlay')(true, 'k', 1, () => {}, () => {}, () => { closed += 1 })
+    cancel(e(wrap))
+    return [closed, focused]
+  }
+  const inMenu = (type, key) => (wrap) => ({ type, key, target: { closest: (s) => (s === '.popw' ? wrap : null) } })
+  assert.deepStrictEqual(run(inMenu('keydown', 'Escape')), [1, 1])
+  assert.deepStrictEqual(run(inMenu('keydown', 'Tab')), [1, 1])
+  assert.deepStrictEqual(run(inMenu('keydown', 'Enter')), [1, 0])
+  assert.deepStrictEqual(run(inMenu('pointerdown')), [0, 0])
+})
+check('the "..." dots are thick, wherever the icon is drawn', () => {
+  const doc = global.document
+  const svg = window.BOSUI.ic('dots')
+  assert.ok(svg.getAttribute('class').split(' ').includes('ic-dots'))
+  assert.ok(!window.BOSUI.ic('x').getAttribute('class').includes('ic-dots'))
+  assert.ok(doc)
+  assert.ok(/stroke-width:\s*3/.test(bodyOf('.ic.ic-dots')))
+  assert.ok(css.indexOf('.ic.ic-dots') > css.indexOf('.fold .ic {'))
+})
+check('the till page control is tightened on the phone', () => {
+  assert.ok(/gap:\s*var\(--s-4\)/.test(bodyOf('.tl-phone .pager')))
+  assert.ok(/padding:\s*0 var\(--s-4\)/.test(bodyOf('.tl-phone .pager button')))
+})
+check('add payment method: the phone shows "+ Add" and keeps the full name', () => {
+  for (const lang of ['en', 'km']) {
+    const env = stage(true, lang)
+    env.draw('till')
+    const b = env.act('pay-add')
+    assert.strictEqual(b.textContent, '+ ' + strings.add[lang])
+    assert.strictEqual(b.getAttribute('aria-label'), strings.add_payment_method[lang])
+    const wide = stage(false, lang)
+    wide.draw('till')
+    assert.strictEqual(wide.act('pay-add').textContent, '+ ' + strings.add_payment_method[lang])
+  }
+})
+
 // Last: it looks at focus after the screen's own promise.
 check('a Count tab chosen from the menu keeps keyboard focus', () => {
   const env = stage(false, 'en')

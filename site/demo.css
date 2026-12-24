@@ -1084,9 +1084,9 @@ button.rinfo { display: inline-flex; align-items: center; margin-inline-start: v
 .cu-acts { flex-wrap: wrap; }
 .cu-acts .btn-blue { white-space: nowrap; }
 .ctools .ibtn { height: var(--app-field); }
-.cu-phone .pager, .c-phone .pager { gap: var(--s-4); padding-inline: var(--s-12); justify-content: space-between; }
+.cu-phone .pager, .c-phone .pager, .tl-phone .pager { gap: var(--s-4); padding-inline: var(--s-12); justify-content: space-between; }
 .c-phone .clist .pager { padding-inline: 0; }
-.cu-phone .pager button, .c-phone .pager button { padding: 0 var(--s-4); }
+.cu-phone .pager button, .c-phone .pager button, .tl-phone .pager button { padding: 0 var(--s-4); }
 .tl-phone .tile-name { min-height: 2.6em; }
 .tl-phone .tl-search { gap: var(--s-4); }
 .rp-row.rp-wrap .rp-l { flex: none; }
@@ -1180,7 +1180,7 @@ html[lang="km"] .act > span, html[lang="km"] .area-tabs .fold .opt > span, html[
 /* A press area larger than the drawn button. */
 .fold-more { position: relative; }
 .fold-more::after { content: ""; position: absolute; inset: -3px; }
-.order-strip .fold-more::after, .rc-tool .fold-more::after { inset: -5px -3px; }
+.order-strip .fold-more::after, .rc-tool .fold-more::after { inset: -5px; }
 .fold > .popw[hidden] { display: none; }
 .fold .ic { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .fold.is-short .fold-row .ic { display: none; }
@@ -1201,3 +1201,4 @@ html[lang="km"] .act > span, html[lang="km"] .area-tabs .fold .opt > span, html[
 .stage-acts .fold .opt { min-width: 0; padding: 0 var(--s-8); }
 .stage-acts .fold .fold-more { height: var(--ctl); }
 .stage-acts .fold .opt .ic, .stage-acts .fold-menu .popm-item .ic { fill: currentColor; stroke: none; }
+.ic.ic-dots { stroke-width: 3; }

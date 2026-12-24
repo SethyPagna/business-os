@@ -596,8 +596,15 @@
     el.playingBtn = null
   }
   const cancelPlay = (e) => {
-    // A play may have left "..." open; a press inside that menu is the visitor's own, so it stays.
-    if (playing && !(e && e.target && e.target.closest && e.target.closest('.popw'))) closeMenu()
+    // A play may have left "..." open. A pointer press inside that menu is the visitor's own, so it stays;
+    // a key closes it, and Escape or Tab get the "..." button back.
+    const wrap = e && e.target && e.target.closest ? e.target.closest('.popw') : null
+    const byKey = !!(e && e.type === 'keydown')
+    if (playing && (!wrap || byKey)) {
+      closeMenu()
+      const back = wrap && (e.key === 'Escape' || e.key === 'Tab') ? wrap.querySelector('[aria-haspopup]') : null
+      if (back) back.focus({ preventScroll: true })
+    }
     playing = false
     playingKey = null
     token += 1
