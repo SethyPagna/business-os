@@ -636,13 +636,17 @@ const OWN_VALUES = {
   GOOGLE_DRIVE_CLIENT_ID: '111-madeupdrive.apps.googleusercontent.com',
   GOOGLE_LOGIN_CLIENT_ID: '222-madeuplogin.apps.googleusercontent.com',
 }
+// Built from parts: a literal address at a real provider could be a stranger's mailbox.
+const MAIL_DOMAIN = ['gmail', 'com'].join('.')
+const OWN_MAIL = `no-reply-made-up@${MAIL_DOMAIN}`
+const CLIENT_MAIL = `no-reply-other-made-up@${MAIL_DOMAIN}`
 fs.appendFileSync(path.join(STAND_IN, 'cloudflare', 'wrangler.toml'), [
   'routes = [',
   '  "array-only.first.test/*",',
   '  { pattern = "*.pattern-only.first.test/*", zone_name = "zone-only.first.test" }',
   ']',
   '[vars]',
-  'SENDER = "First Shop <first.shop@gmail.com>"',
+  `SENDER = "First Shop <${OWN_MAIL}>"`,
   'API = "https://api.resend.com/emails"',
   'SIGN_IN_PAGE = "https://accounts.google.com/o/oauth2/v2/auth"',
   'PAGE = "https://first-shop.first-account.workers.dev"',
@@ -659,11 +663,11 @@ check('route hosts are the first shop\'s identity even when no URL names them', 
 })
 
 check('a public mail provider, a public platform host and another workers.dev name are not the first shop', () => {
-  identityRefused(clientLines('[vars]', 'SENDER = "first.shop@gmail.com"'), 'SENDER', 'an email address', STAND_IN_PROVISION)
+  identityRefused(clientLines('[vars]', `SENDER = "${OWN_MAIL}"`), 'SENDER', 'an email address', STAND_IN_PROVISION)
   identityRefused(clientLines('[vars]', 'PAGE = "https://first-shop.first-account.workers.dev/x"'), 'PAGE', 'a host', STAND_IN_PROVISION)
   identityAccepted(clientLines(
     '[vars]',
-    'SENDER = "Client Two <client.two@gmail.com>"',
+    `SENDER = "Client Two <${CLIENT_MAIL}>"`,
     'API = "https://api.resend.com/emails"',
     'SIGN_IN_PAGE = "https://accounts.google.com/o/oauth2/v2/auth"',
     'PAGE = "https://client-two.first-account.workers.dev"',
@@ -680,7 +684,7 @@ check('a client file with its own values is accepted, and a commented-out value 
     'BUSINESS_OS_PUBLIC_URL = "https://shop.client-two.test"',
     'SENTRY_DSN = "https://madeupkey@errors.client-two.test/1"',
     'GOOGLE_LOGIN_CLIENT_ID = "333-clienttwo.apps.googleusercontent.com"',
-    'GOOGLE_DRIVE_CLIENT_ID = "444-clienttwo.apps.googleusercontent.com" # was "first.shop@gmail.com"',
+    `GOOGLE_DRIVE_CLIENT_ID = "444-clienttwo.apps.googleusercontent.com" # was "${OWN_MAIL}"`,
     `# GOOGLE_LOGIN_CLIENT_ID = "${OWN_VALUES.GOOGLE_LOGIN_CLIENT_ID}"`,
   ), 'own values', STAND_IN_PROVISION)
   assert.ok(!result.stdout.includes('NOTICE:'), 'no notice for a client\'s own Drive client')
