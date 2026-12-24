@@ -74,6 +74,7 @@ const d1 = (response) => {
   return { calls: Number((header.match(/d1n;desc="(\d+)"/) || [])[1]), statements: Number((header.match(/ q=(\d+)"/) || [])[1]) }
 }
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const ALREADY_SAVED = 'This product was already saved with other details. Open it in Products to correct it.'
 
 async function main() {
   const world = await bootWorld({ adminPassword: 'Repeat-Test-Pass-1', transformSources: holdBeforeBatch })
@@ -131,7 +132,8 @@ async function main() {
         for (const [what, change] of [['name', { name: `Other ${tag} renamed` }], ['branch', { branch_id: other }], ['quantity', { stock_quantity: 9 }], ['quantity 0', { stock_quantity: 0, name: `Other ${tag} zero` }]]) {
           const answer = await send({ ...body, ...change })
           t.eq(`${what}: status`, answer.status, 409)
-          t.eq(`${what}: code`, answer.json?.code, 'idempotency_conflict')
+          t.eq(`${what}: code`, answer.json?.code, 'product_already_saved')
+          t.eq(`${what}: says it is saved and never to add it again`, answer.json?.error, ALREADY_SAVED)
         }
         await once(t, body.name, 2)
         t.eq('no other product', await named(`Other ${tag} renamed`) + await named(`Other ${tag} zero`), 0)
@@ -149,7 +151,7 @@ async function main() {
           t.eq('first', (await send(body)).status, 200)
           const answer = await send({ ...body, [field]: typeof value === 'function' ? value(tag) : value })
           t.eq('status', answer.status, 409)
-          t.eq('code', answer.json?.code, 'idempotency_conflict')
+          t.eq('code', answer.json?.code, 'product_already_saved')
           await once(t, body.name, 2)
           const row = await world.first('SELECT selling_price_usd, wholesale_price_usd, barcode, sku FROM products WHERE name = ?', body.name)
           t.eq('the first values stay', [row.selling_price_usd, row.wholesale_price_usd, row.barcode, row.sku], [3, 2, body.barcode, body.sku])
@@ -183,7 +185,7 @@ async function main() {
       const { press, id } = await joined(t, '1', 5)
       for (const [what, change] of [['name', { name: 'Powder 1 other' }], ['no stock', { name: 'Powder 1 empty', stock_quantity: 0 }]]) {
         const answer = await create({ ...press, ...change })
-        t.eq(`${what}: status`, [answer.status, answer.json?.code], [409, 'idempotency_conflict'])
+        t.eq(`${what}: status`, [answer.status, answer.json?.code], [409, 'product_already_saved'])
       }
       t.eq('stock', await stockOfId(id), 6)
       t.eq('no new product', await named('Powder 1 other') + await named('Powder 1 empty'), 0)
@@ -211,7 +213,7 @@ async function main() {
         const first = await send(body)
         await removeProduct(first.json.id)
         const answer = await send(body)
-        t.eq('answer', [first.status, answer.status, answer.json?.code], [200, 409, 'idempotency_conflict'])
+        t.eq('answer', [first.status, answer.status, answer.json?.code], [200, 409, 'product_already_saved'])
         t.eq('products', await named(body.name), 1)
         t.eq('no stock added again', await stockOfId(first.json.id), 0)
       })
@@ -220,7 +222,7 @@ async function main() {
       const { press, id } = await joined(t, '3', 5)
       await removeProduct(id)
       const answer = await create(press)
-      t.eq('answer', [answer.status, answer.json?.code], [409, 'idempotency_conflict'])
+      t.eq('answer', [answer.status, answer.json?.code], [409, 'product_already_saved'])
       t.eq('no stock added again', await stockOfId(id), 0)
       t.eq('no new product', await named('Powder 3'), 1)
     })
@@ -230,7 +232,7 @@ async function main() {
       t.eq('first', (await variant(body)).status, 200)
       sameAnswer(t, [await variant(body), await variant(body)])
       const answer = await variant({ ...body, selling_price_usd: 9 })
-      t.eq('status', [answer.status, answer.json?.code], [409, 'idempotency_conflict'])
+      t.eq('status', [answer.status, answer.json?.code], [409, 'product_already_saved'])
       t.eq('products', await named(body.name), 1)
     })
 

@@ -538,7 +538,7 @@ async function mainBody() {
       t.eq('one completed receipt', after.receipts.map(x => [x.kind, x.written, x.st]), [['receive', 1, 200]])
     })
 
-    await check('F5', 'the same request id with DIFFERENT details is refused 409 idempotency_conflict and moves nothing', 'high', async (t) => {
+    await check('F5', 'the same request id with DIFFERENT details is refused 409 product_already_saved and moves nothing', 'high', async (t) => {
       const e = await existing(H)
       const body = createBody(e)
       await H.api('POST', '/api/products', body, { as: 'manager' })
@@ -547,7 +547,7 @@ async function mainBody() {
       const r = await H.api('POST', '/api/products', { ...body, stock_quantity: 70 }, { as: 'manager' })
       await H.settle()
       const after = await ledger(H, e)
-      t.eq('status and code', [r.status, r.body && r.body.code], [409, 'idempotency_conflict'])
+      t.eq('status and code', [r.status, r.body && r.body.code], [409, 'product_already_saved'])
       t.eq('nothing moved', [after.product, after.branch, after.lotSum, after.movements.length], [mid.product, mid.branch, mid.lotSum, mid.movements.length])
     })
 
@@ -636,7 +636,7 @@ async function mainBody() {
       const id = requestId()
       const a = await H.api('POST', '/api/products', { name: 'CF Intent A ' + n, barcode: '88970' + String(n).padStart(8, '0'), stock_quantity: 2, branch_id: LC, client_request_id: id }, { as: 'manager' })
       const b = await H.api('POST', '/api/products', { name: 'CF Intent B ' + n, barcode: '88980' + String(n).padStart(8, '0'), stock_quantity: 2, branch_id: LC, client_request_id: id }, { as: 'manager' })
-      t.eq('the first is created, the second is refused', [a.status, b.status, b.body.code], [200, 409, 'idempotency_conflict'])
+      t.eq('the first is created, the second is refused', [a.status, b.status, b.body.code], [200, 409, 'product_already_saved'])
       t.eq('the second product does not exist', (await H.q1('SELECT COUNT(*) AS n FROM products WHERE name=?', 'CF Intent B ' + n)).n, 0)
     })
 

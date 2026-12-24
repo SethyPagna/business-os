@@ -62,6 +62,8 @@ CODES.push('client_request_id_required', 'invalid_client_request_id')
 const WORKER_SENTENCE_CODES: Record<string, [string, string] | [string, string, number]> = {
   customer_return_owed_unreadable: ['lib/returnRefundSplit.ts', 'customer_return_owed_unreadable'],
   return_refund_khr_unavailable: ['routes/returns.ts', 'return_refund_khr_unavailable'],
+  // A second Save of a new product with a corrected figure: it must say the product is saved, never to add it again.
+  product_already_saved: ['lib/stockMutationReceipt.ts', 'product_already_saved'],
   return_reopens_paid_sale_debt: ['lib/returnRefundSplit.ts', 'return_reopens_paid_sale_debt'],
   product_supplier_edit_required: ['lib/productSupplierGate.ts', 'product_supplier_edit_required'],
   // 6.0.926: a replacement line priced under the floor (403), and the two fixed texts that replaced the database's own message on a failed save (500).

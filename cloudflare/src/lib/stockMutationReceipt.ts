@@ -464,6 +464,15 @@ export const STOCK_MUTATION_INVALID_ID = {
   code: 'invalid_client_request_id',
 }
 
+/**
+ * A new product sent again under one request id with other details. The stock lines' sentence below says to add the
+ * line again, which here would add the starting stock a second time.
+ */
+export const PRODUCT_ALREADY_SAVED = {
+  error: 'This product was already saved with other details. Open it in Products to correct it.',
+  code: 'product_already_saved',
+}
+
 const STOCK_MUTATION_CONFLICT = {
   error: 'This line was already recorded with different details. Remove this line and add it again if needed.',
   code: 'idempotency_conflict',

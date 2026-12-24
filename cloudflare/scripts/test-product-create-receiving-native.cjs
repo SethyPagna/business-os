@@ -205,7 +205,7 @@ async function run(){
  // CUTOVER-LR: disabled destination with another active branch -> redirect required, not a flat inactive refusal.
  res=await request(products,'POST','/',directReplay);assert.equal(res.status,409);assert.equal(res.body.code,'branch_redirect_required')
  raw.exec('UPDATE branches SET is_active=1 WHERE id=2')
- res=await request(products,'POST','/',{...directReplay,name:'Changed intent same direct key'});assert.equal(res.status,409,JSON.stringify(res));assert.equal(res.body.code,'idempotency_conflict')
+ res=await request(products,'POST','/',{...directReplay,name:'Changed intent same direct key'});assert.equal(res.status,409,JSON.stringify(res));assert.equal(res.body.code,'product_already_saved')
  assert.equal(raw.prepare("SELECT COUNT(*) n FROM products WHERE name='Changed intent same direct key'").get().n,0)
  pass('direct repeated key replays the create (no second stock-in), refuses retired destination, and refuses changed intent')
  console.log('COMPLETE 15 native groups at SQLite expression depth100; no runtime service')

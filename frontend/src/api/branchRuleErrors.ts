@@ -105,6 +105,7 @@ export const BRANCH_RULE_CODE_KEYS: Readonly<Record<string, string>> = {
   idempotency_conflict: 'idempotency_conflict',
   client_request_id_required: 'client_request_id_required',
   invalid_client_request_id: 'invalid_client_request_id',
+  product_already_saved: 'product_already_saved',
   // Six Worker sites (sales.ts: new sale, added lines, amendment; returns.ts: create twice, edit), four sentences, one meaning: the request or the
   // stored return is in the older money format and the sale no longer accepts it. The current app always sends v1, so the reader is never on an
   // old app -- one class sentence: nothing saved, keep the record, a manager or admin can update its money details (6.0.992). EditReturnModal shows the stored-return case before any edit.

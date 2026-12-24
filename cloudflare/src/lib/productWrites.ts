@@ -28,7 +28,7 @@ import {
 import { pendingActionApprovalStatements, type PendingActionRow, type ReviewPendingActionInput } from './pendingActions'
 import { buildAuditStatement } from './audit'
 import {
-  completedStockMutationReceiptStatement, normalizeStockMutationRequestId, storedStockMutationAnswer, STOCK_MUTATION_INVALID_ID, STOCK_MUTATION_REQUEST_ID_REQUIRED,
+  completedStockMutationReceiptStatement, normalizeStockMutationRequestId, storedStockMutationAnswer, STOCK_MUTATION_INVALID_ID, STOCK_MUTATION_REQUEST_ID_REQUIRED, PRODUCT_ALREADY_SAVED,
 } from './stockMutationReceipt'
 import { canonicalProductDiscountColumns } from './productDiscountGate'
 import { explicitCostReviewConfirmationStatements } from './productCostReview'
@@ -446,7 +446,7 @@ async function firstCreateOfRequest(
   return product
 }
 
-const requestIdUsedDifferently = () => new ProductCreateError('idempotency_conflict', 'This request was already used for different details, so nothing was changed. Check the record before trying again.', 409)
+const requestIdUsedDifferently = () => new ProductCreateError(PRODUCT_ALREADY_SAVED.code, PRODUCT_ALREADY_SAVED.error, 409)
 
 /**
  * The create's batch found this id already on a stock receipt: an earlier attempt added its quantity to an existing

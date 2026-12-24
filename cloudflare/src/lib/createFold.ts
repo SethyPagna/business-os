@@ -14,7 +14,7 @@ import { appendReceiptNotes, FREE_GOODS_REASON_NOTE } from './stockReceiptGate'
 import { resolveMergedCostDetail, type MergedCostOutlier } from './productDetailRule'
 import { isRealBarcode, normalizeLeadingZeroBarcodeForCleanup } from './productIdentity'
 import { ProductCreateError } from './productWrites'
-import { executeStockMutationBatch, withStockMutationReceipt, type StockMutationAtomicMark, type StockMutationOutcome } from './stockMutationReceipt'
+import { executeStockMutationBatch, withStockMutationReceipt, PRODUCT_ALREADY_SAVED, type StockMutationAtomicMark, type StockMutationOutcome } from './stockMutationReceipt'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { executeStockTransaction } from './stockTransaction'
 
@@ -331,6 +331,8 @@ export async function foldCreateWithStockInResponse(
     { requireReceipt: true, budget: options.invocation ? { ...options.invocation, reserve: FOLD_STOCK_IN_QUERY_RESERVE } : undefined },
   )
   const answered = { status: response.status, body: await response.json().catch(() => ({})) as Record<string, unknown> }
+  // The receipt's own conflict sentence is written for a stock line; a new product gets its own.
+  if (answered.status === 409 && answered.body.code === 'idempotency_conflict') return { status: 409, body: { ...PRODUCT_ALREADY_SAVED } }
   if (answered.status >= 200 && answered.status < 300) {
     // A replay of the CREATE this request first turned out to be names that product's id; otherwise it is the survivor.
     const item = await db.prepare('SELECT * FROM products WHERE id = @id').get({ id: Number(answered.body.id) || duplicate.id })
