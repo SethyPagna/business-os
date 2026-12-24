@@ -171,6 +171,8 @@ type ActionHistoryBarProps = {
   // screens to save space). Off by default so dense toolbars stay
   // icon-only, opt in on rows that have room -- e.g. Backup's section row.
   showLabel?: boolean
+  // Lets a crowded row drop the word whole at the widths where it cannot fit.
+  labelClassName?: string
   // Force the trigger to a true 32px (h-8) height. The button is built on
   // .btn-secondary, whose `min-height: 2.5rem` (40px) otherwise WINS over the
   // `h-8` set below -- so by default History renders 40px, matching the 40px
@@ -228,6 +230,7 @@ export default function ActionHistoryBar({
   className = '',
   t,
   showLabel = false,
+  labelClassName = '',
   dense = false,
 }: ActionHistoryBarProps) {
   const [open, setOpen] = useState(false)
@@ -302,7 +305,7 @@ export default function ActionHistoryBar({
               // var(--dm-card) in dark mode, the same raised surface every
               // card/input/other toolbar button uses.
               showLabel
-                ? `btn-secondary inline-flex h-8 ${dense ? 'min-h-8 ' : ''}w-full shrink-0 items-center justify-center gap-1.5 px-2.5 text-xs font-semibold`
+                ? `btn-secondary inline-flex h-8 ${dense ? 'min-h-8 ' : ''}w-full shrink-0 items-center justify-center gap-1.5 px-2.5 text-xs font-semibold max-sm:px-2`
                 : `btn-secondary inline-flex h-8 ${dense ? 'min-h-8 ' : ''}w-full min-w-8 items-center justify-center gap-1.5 px-1.5`
             }
             onMouseEnter={() => { clearPreviewTimer(); history.requestServerItems?.(); if (!open) setPreviewOpen(true) }}
@@ -313,7 +316,7 @@ export default function ActionHistoryBar({
             aria-label={T('history', 'History')}
           >
             <HistoryIcon className="h-4 w-4 shrink-0" />
-            {showLabel ? <span className="whitespace-nowrap text-xs font-semibold sm:text-sm">{T('history', 'History')}</span> : null}
+            {showLabel ? <span className={`whitespace-nowrap text-xs font-semibold sm:text-sm ${labelClassName}`.trim()}>{T('history', 'History')}</span> : null}
           </button>
         )}
         content={({ closeMenu }) => (

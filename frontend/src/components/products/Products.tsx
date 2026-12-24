@@ -5259,11 +5259,11 @@ function ProductsFullEditor() {
             onZeroQuantityCleanup={canZeroQuantityCleanup ? openZeroQuantityCleanup : undefined}
             onWireImages={canWireImages ? openWireImages : undefined}
             historySlot={historyReady ? (
-              <Suspense fallback={<div className="h-9 min-w-0 flex-1 sm:flex-none sm:min-w-[6.5rem]" aria-hidden="true" />}>
-                <ActionHistoryBar history={actionHistory} className="min-w-0 flex-1 sm:flex-none sm:min-w-[6.5rem]" showLabel t={t} />
+              <Suspense fallback={<div className="h-9 w-20 shrink-0 sm:w-auto sm:min-w-[6.5rem]" aria-hidden="true" />}>
+                <ActionHistoryBar history={actionHistory} className="shrink-0 sm:min-w-[6.5rem]" labelClassName="hidden min-[310px]:inline [&:lang(km)]:inline" showLabel t={t} />
               </Suspense>
             ) : (
-              <div className="h-9 min-w-0 flex-1 sm:flex-none sm:min-w-[6.5rem]" aria-hidden="true" />
+              <div className="h-9 w-20 shrink-0 sm:w-auto sm:min-w-[6.5rem]" aria-hidden="true" />
             )}
             /* Stock Changes' primary "Adjust" rides the header row (user, Aug 31).
                One button, straight into the session in Add: the float's own
@@ -5272,13 +5272,13 @@ function ProductsFullEditor() {
               activeProductSection === 'stock_changes' && ledgerActions?.canAdjust ? (
                 <button
                   type="button"
-                  className={primaryToolbarButtonClassName}
+                  className={`${primaryToolbarButtonClassName} min-w-max max-sm:px-2`}
                   onClick={() => ledgerActions?.openFastStockIn('add')}
                   aria-label={tr('adjust', 'Adjust')}
                   title={tr('adjust', 'Adjust')}
                 >
                   <Boxes className="h-4 w-4 shrink-0" />
-                  <span className="min-w-0 truncate">{tr('adjust', 'Adjust')}</span>
+                  <span className="whitespace-nowrap">{tr('adjust', 'Adjust')}</span>
                 </button>
               ) : null
             }
