@@ -61,20 +61,24 @@ const dropTables = [MOVE_KEY_TABLE, MOVE_LOG_TABLE, MOVE_ROUTE_TABLE].map((table
 /** Triggers on the move's own tables: not part of any table's capture, and they go with their table. */
 const GUARDS: readonly CaptureTrigger[] = [
   {
+    name: '_move_keep_route', table: MOVE_ROUTE_TABLE,
+    sql: `CREATE TRIGGER "_move_keep_route" BEFORE DELETE ON ${MOVE_ROUTE_TABLE} BEGIN SELECT RAISE(ABORT,'move_route_kept'); END`,
+  },
+  {
     name: '_move_keep_log', table: MOVE_LOG_TABLE,
     sql: `CREATE TRIGGER "_move_keep_log" BEFORE DELETE ON ${MOVE_LOG_TABLE} WHEN OLD.seq=(SELECT max(seq) FROM ${MOVE_LOG_TABLE}) BEGIN SELECT RAISE(ABORT,'move_log_newest'); END`,
   },
 ]
 const isGuard = (name: string): boolean => GUARDS.some((guard) => guard.name === name)
 
-const REFUSE = `  SELECT RAISE(ABORT,'database_moved') WHERE EXISTS(SELECT 1 FROM ${MOVE_ROUTE_TABLE}
-    WHERE id=1 AND apply_pass=0 AND (phase NOT IN ('live','ready','holding') OR (phase='holding' AND hold_until>unixepoch('now','subsec'))));`
+const WRITABLE = `phase IN ('live','ready') OR (phase='holding' AND hold_until<=unixepoch('now','subsec'))`
 
-// COALESCE: with no route row a write is logged rather than lost to the copy.
 const NOT_APPLYING = `COALESCE((SELECT apply_pass FROM ${MOVE_ROUTE_TABLE} WHERE id=1),0)=0`
 
+// The log line also refuses, so the route row is read once per line. It logs nothing without that row, which
+// _move_keep_route therefore protects.
 const logRow = (table: string, rid: string, when?: string): string =>
-  `  INSERT INTO ${MOVE_LOG_TABLE}(tbl,rid) SELECT '${table}', ${rid} WHERE ${when ? `${when} AND ` : ''}${NOT_APPLYING};`
+  `  INSERT INTO ${MOVE_LOG_TABLE}(tbl,rid) SELECT '${table}', CASE WHEN ${WRITABLE} THEN ${rid} ELSE RAISE(ABORT,'database_moved') END FROM ${MOVE_ROUTE_TABLE} WHERE id=1 AND apply_pass=0${when ? ` AND ${when}` : ''};`
 
 /** A key's value as one text; NULL when any part is NULL, which conflicts with nothing. */
 function keyText(row: '' | 'NEW.' | 'OLD.', key: ReplaceKey): string {
@@ -106,7 +110,7 @@ export function triggerSql(table: string, rid: string, replaceKeys?: ReplaceKey[
   const on = quoteIdent(table)
   const trigger = (letter: string, when: string, lines: string[]): CaptureTrigger => {
     const name = `_move_${letter}_${table}`
-    return { name, table, sql: [`CREATE TRIGGER ${quoteIdent(name)} ${when} ON ${on} BEGIN`, REFUSE, ...lines, 'END'].join('\n') }
+    return { name, table, sql: [`CREATE TRIGGER ${quoteIdent(name)} ${when} ON ${on} BEGIN`, ...lines, 'END'].join('\n') }
   }
   const keys = (event: 'insert' | 'update' | 'delete') => (replaceKeys ?? []).flatMap((key, keyno) => keyLines(table, rid, key, keyno, event))
   return [
