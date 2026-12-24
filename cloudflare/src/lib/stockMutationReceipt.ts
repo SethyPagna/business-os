@@ -226,7 +226,7 @@ export function stockMutationRequestIdMissing(body: Record<string, unknown>): bo
 }
 
 export const STOCK_MUTATION_REQUEST_ID_REQUIRED = {
-  error: 'client_request_id is required when changing stock. Refresh the app and try again.',
+  error: 'Not saved. Reload the app and try again.',
   code: 'client_request_id_required',
 } as const
 
@@ -460,7 +460,7 @@ async function releaseStockMutation(db: D1Compat, actorId: number, requestId: st
 // (utils/stockAdjustOutcome.ts's stockRequestFailureEntry + the en/km packs);
 // the English text here is the fallback for a direct API caller.
 export const STOCK_MUTATION_INVALID_ID = {
-  error: 'client_request_id must be 8-120 characters of letters, digits, "-" or "_".',
+  error: 'Not saved. Reload the app and try again.',
   code: 'invalid_client_request_id',
 }
 
