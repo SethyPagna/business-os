@@ -4,7 +4,6 @@ import BadgeDollarSign from 'lucide-react/dist/esm/icons/badge-dollar-sign.js'
 import Gift from 'lucide-react/dist/esm/icons/gift.js'
 import Save from 'lucide-react/dist/esm/icons/save.js'
 import Search from 'lucide-react/dist/esm/icons/search.js'
-import Ticket from 'lucide-react/dist/esm/icons/ticket.js'
 import ClipboardCheck from 'lucide-react/dist/esm/icons/clipboard-check.js'
 import { isBrokenLocalizedString as isBrokenLocalizedStringHook, useApp as useAppHook } from '../../AppContext.tsx'
 import { isAdminControlUser, type PermissionUser } from '../../utils/permissions.ts'
@@ -627,7 +626,7 @@ export default function LoyaltyPointsPage() {
               <div className="flex flex-col gap-4 border-b border-gray-100 pb-4 dark:border-gray-700 sm:flex-row sm:items-start sm:justify-between">
                 <div className="flex items-start gap-3">
                   <div className="rounded-2xl bg-amber-100 p-3 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">
-                    <Ticket className="h-5 w-5" />
+                    <Gift className="h-5 w-5" />
                   </div>
                   <div>
                     <h2 className="text-lg font-semibold text-gray-900 dark:text-white">{copy('policyTitle', 'Point policy')}</h2>

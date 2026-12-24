@@ -1,0 +1,46 @@
+// ICONS pass 1 (owner, 24 Dec 2026): one icon per meaning on the staff screens.
+// Each row names a file, what the user reads there, what must be drawn and what
+// that meaning no longer uses.
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+
+type Row = {
+  file: string
+  meaning: string
+  has?: RegExp[]
+  lacks?: RegExp[]
+}
+
+const icon = (name: string) => new RegExp(`lucide-react/dist/esm/icons/${name}\\.js'`)
+
+const ROWS: Row[] = [
+  // Destinations
+  { file: 'navigation/Sidebar.tsx', meaning: 'Branches, Users, Loyalty, Audit log', has: [/branches: Store,/, /users: UserCog,/, /loyalty_points: Gift,/, /audit_log: ScrollText,/], lacks: [icon('building-2'), icon('users'), icon('ticket')] },
+  { file: 'branches/BranchesHubPage.tsx', meaning: 'Branches overview', has: [/id: 'overview'[^\n]*icon: Store,/], lacks: [icon('building-2')] },
+  { file: 'sales/SalesHubPage.tsx', meaning: 'Returns', has: [/id: 'returns'[^\n]*icon: Undo2,/], lacks: [icon('rotate-ccw')] },
+  { file: 'contacts/Contacts.tsx', meaning: 'Suppliers', has: [/id: 'suppliers'[^\n]*icon: Factory /], lacks: [icon('warehouse')] },
+  { file: 'utils-settings/SettingsHubPage.tsx', meaning: 'Users', has: [/id: 'users'[^\n]*icon: UserCog,/], lacks: [icon('users')] },
+  { file: 'utils-settings/TelegramSummarySections.tsx', meaning: 'Returns and Expenses switches', has: [/returns_enabled', Icon: Undo2,/, /expenses_enabled', Icon: HandCoins,/], lacks: [icon('rotate-ccw'), icon('receipt')] },
+  { file: 'loyalty-points/LoyaltyPointsPage.tsx', meaning: 'Loyalty point policy', has: [/<Gift className="h-5 w-5" \/>/], lacks: [icon('ticket')] },
+  { file: 'products/surfaces/ProductDetailReport.tsx', meaning: 'Suppliers', has: [/icon: Factory,/], lacks: [icon('users')] },
+  { file: 'stock-session/StockSessionSharedDetails.tsx', meaning: 'Supplier field', has: [/<IconField icon=\{Factory\}/], lacks: [icon('truck')] },
+  { file: 'fees/FeesPage.tsx', meaning: 'No expenses', has: [/<HandCoins className="h-8 w-8/], lacks: [/<Receipt className="h-8 w-8/] },
+]
+
+let failures = 0
+for (const row of ROWS) {
+  try {
+    const source = fs.readFileSync(new URL(`../src/components/${row.file}`, import.meta.url), 'utf8')
+    for (const pattern of row.has || []) assert.ok(pattern.test(source), `${row.file} (${row.meaning}): expected ${pattern}`)
+    for (const pattern of row.lacks || []) assert.ok(!pattern.test(source), `${row.file} (${row.meaning}): retired icon ${pattern}`)
+    console.log(`PASS ${row.file} -- ${row.meaning}`)
+  } catch (error) {
+    failures++
+    console.error(`FAIL ${(error as Error).message}`)
+  }
+}
+
+if (failures) {
+  console.error(`staffIconMeanings: ${failures} failing row(s)`)
+  process.exit(1)
+}
