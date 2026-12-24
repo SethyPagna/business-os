@@ -28,6 +28,9 @@ export const RESTATED_REFUSAL_KEYS: Readonly<Record<string, string>> = {
   bulk_delete_queue_unavailable: 'bulk_delete_queue_unavailable',
   bulk_delete_queue_resume_required: 'bulk_delete_queue_resume_required',
   product_has_stock: 'product_has_stock',
+  // A write that came without a usable request id (lib/stockMutationReceipt.ts): the pack says to reload and try again.
+  client_request_id_required: 'client_request_id_required',
+  invalid_client_request_id: 'invalid_client_request_id',
   date_window_reversed: 'date_window_reversed',
   repair_integrity_restore_permission_required: 'repair_integrity_restore_permission_required',
   product_status_unsupported: 'product_status_unsupported',

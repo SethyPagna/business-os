@@ -55,6 +55,8 @@ const STOCK_ALIASES = { stock_schema_unavailable: 'stock_receipt_unavailable', s
 // A step-up refusal of a destructive system route (cloudflare/src/lib/destructiveStepUp.ts), restated like the branch rules.
 CODES.push('repair_integrity_restore_permission_required')
 CODES.push('loyalty_points_disabled')
+// A create that came without a usable request id: the pack tells the cashier to reload and try again.
+CODES.push('client_request_id_required', 'invalid_client_request_id')
 // Return money and product supplier refusals (6.0.930): each pack's English is the Worker's own sentence, word for word.
 // [Worker file, code, status the Worker answers with (409 when not named)].
 const WORKER_SENTENCE_CODES: Record<string, [string, string] | [string, string, number]> = {
