@@ -32,6 +32,18 @@ export async function rowFaults(row: Locator): Promise<string[]> {
   })
 }
 
+/** Picks a row's choice as a person does: its button when it is on screen, otherwise from "...". The row then shows it chosen. */
+export async function chooseInRow(page: Page, row: Locator, name: string): Promise<void> {
+  await expect(row).toBeVisible()
+  // A late font changes the widths and so what is folded.
+  await page.evaluate(() => document.fonts.ready.then(() => undefined))
+  const chip = row.getByRole('button', { name, exact: true })
+  if (await chip.isVisible()) await chip.click()
+  else await (await openMore(page, row)).getByRole('menuitemradio', { name, exact: true }).click()
+  await expect(chip).toBeVisible()
+  await expect(chip).toHaveAttribute('aria-pressed', 'true')
+}
+
 /** Opens the row's "..." list and returns it; Escape must hand focus back to the button. */
 export async function openMore(page: Page, row: Locator): Promise<Locator> {
   const more = row.locator('[data-rail-more] button')

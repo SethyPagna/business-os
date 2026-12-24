@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 import { ADMIN_ORIGIN } from './support/harness'
+import { chooseInRow } from './support/rows'
 import { E2E_ACCOUNTS, gotoAdminPage, signIn } from './support/session'
 // Real mounted built app and print delivery. Only asset fetch and the OS dialog
 // are substituted. Never reaches production; installed-PWA routing is simulated.
@@ -81,7 +82,7 @@ async function prepare(page: Page, context: BrowserContext, frame: boolean) {
   await stubPrinting(context)
   await signIn(page, E2E_ACCOUNTS.cashierA)
   await gotoAdminPage(page, '/receipt-settings')
-  await page.getByRole('button', { name: EN.receipt_print, exact: true }).click()
+  await chooseInRow(page, page.getByRole('group', { name: EN.sections, exact: true }), EN.receipt_print)
   await expect(page.getByRole('button', { name: EN.print_test_this_mode, exact: true })).toBeVisible()
   await page.evaluate(async blocked => {
     const w = window as any
