@@ -131,6 +131,7 @@ const URLS = /[a-z][a-z0-9+.-]*:\/\/[^\s<>]*/g
 const EMAILS = /[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g
 const CLIENT_IDS = /[a-z0-9_-]+\.apps\.googleusercontent\.com/g
 const HOSTS = /[a-z0-9_-]+(?:\.[a-z0-9_-]+)+/g
+const ORG_KEY = /ORGANIZATION|ORGANISATION|SHOP_NAME|MEMBERSHIP_PREFIX/i
 const found = (text, pattern) => text.match(pattern) || []
 
 // Every quoted value of the lines, lower case, with the key it sits under (an array keeps its key over several lines).
@@ -149,11 +150,12 @@ function quotedValues(lines) {
 
 // What identifies the shop whose files these are, found by the kind of value so that a new key counts too.
 function identityOf(texts) {
-  const own = { addresses: new Set(), domains: new Set(), hosts: new Set(), clientIds: new Set() }
+  const own = { addresses: new Set(), domains: new Set(), hosts: new Set(), clientIds: new Set(), names: new Set() }
   const host = (name) => { if (!PUBLIC_HOSTS.has(name)) own.hosts.add(name) }
   for (const text of texts) {
     const lines = tomlLines(text)
-    for (const { value } of quotedValues(lines)) {
+    for (const { key, value } of quotedValues(lines)) {
+      if (ORG_KEY.test(key) && value.trim()) own.names.add(value.trim())
       for (const [, authority] of value.matchAll(/:\/\/(?:[^/?#\s@]*@)?([^/?#\s:]+)/g)) found(authority, HOSTS).forEach(host)
       for (const address of found(value.replace(URLS, ' '), EMAILS)) {
         own.addresses.add(address)
@@ -186,7 +188,12 @@ function checkIdentity(lines, ownTexts) {
       if (key === 'GOOGLE_DRIVE_CLIENT_ID' && sharedDrive.includes(id)) notices.add(`NOTICE: ${key} equals this repository's own. This is allowed only by the owner's decision that shops may share the Drive client.`)
       else if (own.clientIds.has(id)) refuse(key, 'a Google client id', 'its own sign-in client')
     }
-    if (found(value, HOSTS).some((name) => own.hosts.has(name))) refuse(key, 'a host', 'its own URLs and error tracking')
+    // Not the other way round: without a public suffix list, the parent of an own subdomain may be anyone's.
+    // Under workers.dev only the full host is compared.
+    const ourHost = (name) => own.hosts.has(name) || [...own.hosts].some((h) => !/(^|\.)workers\.dev$/.test(h) && name.endsWith(`.${h}`))
+    if (found(value, HOSTS).some(ourHost)) refuse(key, 'a host', 'its own URLs and error tracking')
+    // Only under such keys: a Worker or binding name is the same code name in every account.
+    if (ORG_KEY.test(key) && own.names.has(value.trim())) refuse(key, 'the organisation name or address word', 'its own name and address word')
   }
   return [...notices]
 }

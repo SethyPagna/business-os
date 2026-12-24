@@ -693,9 +693,63 @@ check('the Drive exception never covers the sign-in client id', () => {
   assert.ok(result.stdout.includes(DRIVE_NOTICE), 'the notice')
 })
 
+const ORG_KEY = /ORGANIZATION|ORGANISATION|SHOP_NAME|MEMBERSHIP_PREFIX/i
+const ORG_KIND = 'the organisation name or address word'
+const realOrg = ownPairs.filter((p) => ORG_KEY.test(p.key) && p.value.trim())
+
+realCase('the first shop\'s organisation name and address word are refused under any key that names an organisation or shop', realOrg.length, () => {
+  for (const { key, value } of realOrg) {
+    identityRefused(clientLines('[vars]', `${key} = "${value}"`), key, ORG_KIND)
+    identityRefused(clientLines('[env.x.vars]', `NEW_SHOP_NAME = "  ${value.toUpperCase()} "`), 'NEW_SHOP_NAME', ORG_KIND)
+  }
+})
+
+fs.appendFileSync(path.join(STAND_IN, 'cloudflare', 'wrangler.toml'), 'BUSINESS_OS_ORGANIZATION_NAME = "First Shop Co"\nMEMBERSHIP_PREFIX = "fsc"\nSHOP_NAME = ""\n')
+
+check('organisation keys are taken by pattern; Worker names, binding names, other keys and empty values are not compared', () => {
+  for (const key of ['BUSINESS_OS_ORGANIZATION_SLUG', 'ORGANISATION_TITLE', 'PUBLIC_SHOP_NAME', 'MEMBERSHIP_PREFIX']) {
+    identityRefused(clientLines('[vars]', `${key} = " first shop CO "`), key, ORG_KIND, STAND_IN_PROVISION)
+  }
+  identityRefused(clientLines('vars = { BUSINESS_OS_ORGANIZATION_SLUG = "FSC" }'), 'BUSINESS_OS_ORGANIZATION_SLUG', ORG_KIND, STAND_IN_PROVISION)
+  identityAccepted(clientLines(
+    'name = "fsc"',
+    '[[kv_namespaces]]',
+    'binding = "fsc"',
+    '[vars]',
+    'NOTE = "First Shop Co"',
+    'SHOP_NAME = ""',
+    'BUSINESS_OS_ORGANIZATION_NAME = "Client Two"',
+    'BUSINESS_OS_ORGANIZATION_SLUG = "fsc-two"',
+  ), 'own names', STAND_IN_PROVISION)
+})
+
+const realParentHost = [real.url && hostOf(real.url), real.route?.split('/')[0].replace(/^\*\./, '')]
+  .find((host) => host && host.includes('.') && !host.endsWith('workers.dev'))
+
+realCase('a subdomain of the first shop\'s own host is refused', realParentHost, () => {
+  identityRefused(clientLines('[vars]', `BUSINESS_OS_PUBLIC_URL = "https://client-two.${realParentHost}"`), 'BUSINESS_OS_PUBLIC_URL', 'a host')
+  identityRefused(clientLines('[[routes]]', `pattern = "deep.client-two.${realParentHost.toUpperCase()}/*"`), 'pattern', 'a host')
+})
+
+check('a host under an own host is refused; a lookalike and a name under a workers.dev host are not', () => {
+  for (const host of ['client-two.array-only.first.test', 'deep.client-two.zone-only.first.test']) {
+    identityRefused(clientLines('[vars]', `URL = "https://${host}/x"`), 'URL', 'a host', STAND_IN_PROVISION)
+  }
+  identityRefused(clientLines('[vars]', 'SENDER = "hello@mail.pattern-only.first.test"'), 'SENDER', 'a host', STAND_IN_PROVISION)
+  identityAccepted(clientLines(
+    '[vars]',
+    'URL = "https://notarray-only.first.test"',
+    'PAGE = "https://client-two.first-shop.first-account.workers.dev"',
+  ), 'lookalikes', STAND_IN_PROVISION)
+})
+
+check('the parent of an own subdomain is accepted: the registrable part cannot be known', () => {
+  identityAccepted(clientLines('[vars]', 'URL = "https://first.test"'), 'the parent host', STAND_IN_PROVISION)
+})
+
 check('no refusal and no plan printed any value of this repository\'s own files', () => {
   assert.ok(identityCases > 0, 'every identity case was skipped: nothing here was proven against the real files')
-  const values = [real.sender, senderAddress, PUBLIC_MAIL.test(senderDomain || '') ? null : senderDomain, real.login, real.drive, real.url, real.url && hostOf(real.url), real.dsn, real.dsn && hostOf(real.dsn), real.route]
+  const values = [real.sender, senderAddress, PUBLIC_MAIL.test(senderDomain || '') ? null : senderDomain, real.login, real.drive, real.url, real.url && hostOf(real.url), real.dsn, real.dsn && hostOf(real.dsn), real.route, ...realOrg.map((p) => p.value.trim())]
     .filter(Boolean).map((v) => v.toLowerCase())
   assert.ok(values.length > 0 && outputs.length > 0)
   values.forEach((value, i) => assert.ok(!outputs.some((o) => o.toLowerCase().includes(value)), `own value number ${i} appeared in the script's output`))
