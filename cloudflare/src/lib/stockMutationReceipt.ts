@@ -308,6 +308,20 @@ async function readReceipt(db: D1Compat, actorId: number, requestId: string): Pr
 }
 
 /**
+ * For a write that found its id already on a receipt: what that receipt says about the same request. Read-only, never
+ * takes a claim over. 'in_flight' is a claim that has not written yet, or one released since it was found.
+ */
+export async function storedStockMutationAnswer(db: D1Compat, actorId: number, requestId: string, body: Record<string, unknown>): Promise<
+  { state: 'replay'; body: Record<string, unknown> } | { state: 'conflict' | 'in_flight' }> {
+  const row = await readReceipt(db, actorId, requestId)
+  if (!row) return { state: 'in_flight' }
+  if (row.request_json !== canonicalStockMutationRequest(body)) return { state: 'conflict' }
+  if (!row.completed_at && Number(row.written ?? 0) !== 1) return { state: 'in_flight' }
+  if (!row.completed_at || row.response_status == null || row.response_status >= 400) return { state: 'conflict' }
+  return { state: 'replay', body: JSON.parse(row.response_json || '{}') as Record<string, unknown> }
+}
+
+/**
  * Take over a claim that crashed before it wrote anything. Conditional on the
  * exact state that makes takeover safe, so two racing retries cannot both win:
  * whoever's UPDATE reports a changed row owns the write.

@@ -2818,7 +2818,9 @@ app.post('/', async (c) => {
     if (response) return c.json(response.body, response.status)
     throw error
   }
-  const { item, id } = created
+  const { item, id, replayed } = created
+  // The first attempt of this request added its stock to an existing product: its answer, as the fold path replays it.
+  if (replayed) return c.json(normalProductWriteResponse({ ...replayed, replayed: true, item, product: item }))
   await bumpVersion(c.env, 'products')
   c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'create', id }))
   return c.json(normalProductWriteResponse({ item, id, success: true }))

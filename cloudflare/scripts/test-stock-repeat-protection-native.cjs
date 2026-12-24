@@ -169,6 +169,34 @@ async function main() {
         await once(t, body.name, 2)
       })
     }
+    // The first attempt can join an existing product instead of creating one; the same id must still add that stock once.
+    const joined = async (t, tag, stock) => {
+      const existing = { name: `Powder ${tag}`, barcode: `8899${tag}00001`, stock_quantity: 1, branch_id: main_, client_request_id: `powder_${tag}_request` }
+      const made = await create(existing)
+      const press = { ...existing, stock_quantity: stock, client_request_id: `join_${tag}_request` }
+      const first = await create(press)
+      t.eq('joined the existing product', [first.status, first.json?.folded_into], [200, made.json.id])
+      return { press, id: made.json.id }
+    }
+    const stockOfId = async (id) => (await world.first('SELECT COALESCE(SUM(quantity), 0) AS n FROM branch_stock WHERE product_id = ?', id)).n
+    await check('POST /products: after stock joined an existing product, the same id with another name or quantity adds nothing', async (t) => {
+      const { press, id } = await joined(t, '1', 5)
+      for (const [what, change] of [['name', { name: 'Powder 1 other' }], ['no stock', { name: 'Powder 1 empty', stock_quantity: 0 }]]) {
+        const answer = await create({ ...press, ...change })
+        t.eq(`${what}: status`, [answer.status, answer.json?.code], [409, 'idempotency_conflict'])
+      }
+      t.eq('stock', await stockOfId(id), 6)
+      t.eq('no new product', await named('Powder 1 other') + await named('Powder 1 empty'), 0)
+    })
+    await check('POST /products: after the joined product was renamed, an identical repeat adds nothing and answers the first result', async (t) => {
+      const { press, id } = await joined(t, '2', 5)
+      await world.run("UPDATE products SET name = 'Powder 2 renamed', name_key = 'powder 2 renamed' WHERE id = ?", id)
+      const answer = await create(press)
+      t.eq('answer', [answer.status, answer.json?.id, answer.json?.folded_into, answer.json?.item?.id, answer.json?.replayed], [200, id, id, id, true])
+      t.eq('stock', await stockOfId(id), 6)
+      t.eq('no new product', await named('Powder 2'), 0)
+    })
+
     await check('POST /variant without starting stock: a changed price on the second press answers 409', async (t) => {
       const body = { name: 'Empty changed', ...priced('30'), stock_quantity: 0, client_request_id: 'empty_changed_request' }
       t.eq('first', (await variant(body)).status, 200)

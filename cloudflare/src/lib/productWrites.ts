@@ -27,7 +27,7 @@ import {
 } from './branchRedirectWrite'
 import { pendingActionApprovalStatements, type PendingActionRow, type ReviewPendingActionInput } from './pendingActions'
 import { buildAuditStatement } from './audit'
-import { completedStockMutationReceiptStatement, normalizeStockMutationRequestId } from './stockMutationReceipt'
+import { completedStockMutationReceiptStatement, normalizeStockMutationRequestId, storedStockMutationAnswer } from './stockMutationReceipt'
 import { canonicalProductDiscountColumns } from './productDiscountGate'
 import { explicitCostReviewConfirmationStatements } from './productCostReview'
 
@@ -433,9 +433,25 @@ async function firstCreateOfRequest(
   if (String(product.name ?? '') !== asked.name || Number(received?.quantity ?? 0) !== asked.quantity
     || Number(received?.branch_id ?? firstBranch ?? 0) !== Number(asked.branchId ?? 0)
     || Object.entries(asked.columns).some(([column, sent]) => !sameStored(product[column], sent))) {
-    throw new ProductCreateError('idempotency_conflict', 'This request was already used for different details, so nothing was changed. Check the record before trying again.', 409)
+    throw requestIdUsedDifferently()
   }
   return product
+}
+
+const requestIdUsedDifferently = () => new ProductCreateError('idempotency_conflict', 'This request was already used for different details, so nothing was changed. Check the record before trying again.', 409)
+
+/**
+ * The create's batch found this id already on a stock receipt: an earlier attempt added its quantity to an existing
+ * product. Answers that attempt's stored result, or refuses.
+ */
+async function joinedFirstAttempt(db: ReturnType<typeof getDb>, actorId: number, requestId: string, fingerprint: Record<string, unknown> | undefined) {
+  const stored = fingerprint ? await storedStockMutationAnswer(db, actorId, requestId, fingerprint) : { state: 'conflict' as const }
+  if (stored.state === 'in_flight') throw new ProductCreateError('stock_request_in_flight', 'This request is still being recorded. Wait a moment and try again.', 409)
+  if (stored.state !== 'replay') throw requestIdUsedDifferently()
+  const id = Number(stored.body.id)
+  const item = await db.prepare('SELECT * FROM products WHERE id=@id').get<Record<string, unknown>>({ id })
+  if (!item) throw requestIdUsedDifferently()
+  return { item, id, replayed: stored.body as Record<string, unknown> | undefined }
 }
 
 export async function createProductWithInitialStock(
@@ -448,7 +464,7 @@ export async function createProductWithInitialStock(
   receipt?: { actorId: number | null; fingerprint: Record<string, unknown> },
   // Recorded on the opening-stock movement and audit row of a direct create; an approval records its reviewer.
   actor?: { id: number | null; name: string | null },
-) {
+): Promise<{ item: Record<string, unknown>; id: number; replayed?: Record<string, unknown> }> {
   const db = getDb(env)
   const { branchId, quantity, landing } = await productCreateDestination(env, body, redirectTarget)
   const gallery = 'image_gallery' in body ? validateProductImageGallery(body.image_gallery, maxImages) : null
@@ -497,6 +513,10 @@ export async function createProductWithInitialStock(
     ? completedStockMutationReceiptStatement(receipt.actorId, receipt.fingerprint,
       "json_object('success',json('true'),'id',(SELECT id FROM products WHERE client_request_id=@key AND client_request_id<>''))", { key })
     : null
+  // A receipt that already holds this id means an earlier attempt added its stock to an existing product: abort.
+  // After the product insert, so a repeat of a create still fails on its own unique key first.
+  if (requestId) statements.push({ sql: `SELECT CASE WHEN EXISTS(SELECT 1 FROM stock_mutation_receipts WHERE actor_id=@actor AND request_id=@request)
+    THEN json_extract('[1]','$[product_create_request_used]') ELSE 1 END`, params: { actor: actor!.id, request: requestId } })
   if (startingReceipt) statements.push(startingReceipt)
   if (approval) {
     statements.push(...pendingActionApprovalStatements(approval.row, approval.reviewer))
@@ -518,6 +538,9 @@ export async function createProductWithInitialStock(
         if (gallery) first.image_gallery = gallery
         return { item: first, id: Number(first.id) }
       }
+    }
+    if (requestId && /bad JSON path: ['"]\$\[product_create_request_used\]['"]/i.test(error instanceof Error ? error.message : String(error))) {
+      return joinedFirstAttempt(db, actor!.id!, requestId, receipt?.fingerprint)
     }
     const stockError = productStockGuardError(error)
     if (stockError) throw stockError
