@@ -685,6 +685,25 @@ check('the small x buttons and the sessions back button can be pressed on 40 px'
   assert.ok(/position:\s*relative/.test(bodyOf('.app-phone .ctools2:has(.daterange) .ibtn')))
   assert.ok(/inset:\s*-3px/.test(bodyOf('.app-phone .ctools2:has(.daterange) .ibtn::after')))
 })
+check('till: the customer search is cleared by a named x button, other Clear commands stay words', () => {
+  for (const lang of ['en', 'km']) {
+    for (const phone of [true, false]) {
+      const env = stage(phone, lang)
+      env.S.till.custQ = 'da'
+      env.draw('till')
+      const b = env.act('cust-clear')
+      assert.strictEqual(b.textContent, '')
+      assert.strictEqual(b.getAttribute('aria-label'), strings.clear[lang])
+      assert.strictEqual(b.getAttribute('title'), strings.clear[lang])
+      for (const c of ['ibtn', 'flat', 'sm', 'cust-x']) assert.ok(b.classList.contains(c), c)
+      assert.ok(b.querySelector('svg') && !b.hidden)
+      b.click()
+      assert.strictEqual(env.S.till.custQ, '')
+    }
+  }
+  assert.strictEqual(rules.filter((r) => r.sel === '.cust-clear').length, 0, 'the old word style is gone')
+  assert.ok(/padding-inline-end:\s*var\(--app-field\)/.test(bodyOf('.cust-search .inp:not(:placeholder-shown)')))
+})
 check('receipt: a narrow paper puts the exchange rate on its own line without the dot', () => {
   const env = stage(true, 'en')
   env.draw('receipts')
@@ -753,7 +772,7 @@ check('a narrow receipt puts the product name on its own line, and the exchange 
   assert.ok(/white-space:\s*nowrap/.test(bodyOf('.rp-row.rp-wrap .rp-v small')))
 })
 
-check('count sessions: room above the first row, and on the phone an icon button on the date line', () => {
+check('count sessions: room above the first row, and on the phone a back button on the date line', () => {
   assert.ok(/padding-top:\s*var\(--s-12\)/.test(bodyOf('.ctools2:has(.daterange)')))
   assert.deepStrictEqual(rules.filter((r) => r.sel.includes(':has(.daterange)') && /flex-wrap:\s*wrap/.test(r.body)).map((r) => r.sel), [])
   for (const lang of ['en', 'km']) {
@@ -761,10 +780,15 @@ check('count sessions: room above the first row, and on the phone an icon button
     env.S.count.view = 'sess'
     env.draw('count')
     const b = env.act('csessions')
-    assert.strictEqual(b.textContent, '')
+    assert.strictEqual(b.textContent, strings.count[lang])
+    assert.strictEqual(b.querySelector('.back-word').textContent, strings.count[lang])
     assert.strictEqual(b.getAttribute('aria-label'), strings.count_sessions[lang])
     assert.strictEqual(b.getAttribute('title'), strings.count_sessions[lang])
-    assert.ok(b.classList.contains('ibtn') && b.querySelector('svg'))
+    assert.ok(b.classList.contains('ibtn') && b.classList.contains('cs-back'))
+    // The arrow the receipt screen uses to go back.
+    assert.strictEqual(b.querySelector('svg').children[0].getAttribute('d'), window.BOSUI.ic('arrowL').children[0].getAttribute('d'))
+    assert.ok(/display:\s*inline-flex/.test(bodyOf('.ctools2:has(.daterange) .cs-back')))
+    assert.ok(/@media \(max-width: 359px\) \{ \.cs-back \.back-word \{ display: none; \} \}/.test(css))
     env.S.count.view = 'inv'
     env.draw('count')
     assert.strictEqual(env.act('csessions').textContent, strings.count_sessions[lang])

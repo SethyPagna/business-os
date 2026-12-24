@@ -880,7 +880,7 @@ check('privacy page: at most 150 words, no hedge words, a date, in both language
   const demoCss = read(path.join(SITE, 'demo.css'))
   const siteCss = read(path.join(SITE, 'styles.css'))
   for (const step of [4, 8, 12, 16, 24]) if (!new RegExp('--s-' + step + ':\\s*' + step + 'px;').test(siteCss)) problems.push('styles.css lacks --s-' + step + ': ' + step + 'px')
-  const exceptions = new Set(['.bubble i|-5px', '.inp-wrap .inp|34px', '.cust-search .inp:not(:placeholder-shown)|52px', '.sd-sub|116px', '.sh-body .sd-sub|96px'])
+  const exceptions = new Set(['.bubble i|-5px', '.inp-wrap .inp|34px','.sd-sub|116px', '.sh-body .sd-sub|96px'])
   const seen = new Set()
   const plain = demoCss.replace(/\/\*[\s\S]*?\*\//g, '')
   for (const rule of plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {

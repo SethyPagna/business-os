@@ -255,7 +255,7 @@
 
     const custHead = h('div', { class: 'cust-head' })
     const custIn = h('input', { class: 'inp', type: 'text', autocomplete: 'off', placeholder: T('search_customer'), 'aria-label': T('customer'), data: { act: 'cust-search', hint: 'h_customer' }, on: { input: (e) => { st.customer = null; st.custQ = e.target.value; ctx.changed() } } })
-    const custClear = h('button', { type: 'button', class: 'cust-clear', data: { act: 'cust-clear' }, on: { click: () => { st.customer = null; st.custQ = ''; ctx.changed() } } }, T('clear'))
+    const custClear = h('button', { type: 'button', class: 'ibtn flat sm cust-x', 'aria-label': T('clear'), title: T('clear'), data: { act: 'cust-clear' }, on: { click: () => { st.customer = null; st.custQ = ''; ctx.changed() } } }, ic('x'))
     const custList = h('ul', { class: 'cust-list', role: 'listbox', 'aria-label': T('customer'), hidden: true })
     const phoneIn = h('input', { class: 'inp', type: 'text', readonly: true, placeholder: T('phone'), 'aria-label': T('phone') })
     const addrIn = h('input', { class: 'inp', type: 'text', readonly: true, placeholder: T('address'), 'aria-label': T('address') })

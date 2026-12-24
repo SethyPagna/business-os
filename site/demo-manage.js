@@ -158,8 +158,8 @@
       b[1].addEventListener('click', open('sess', 'count_sessions'))
       return t
     }
-    // On the sessions view the button shares its line with the date box, so it is an icon there.
-    const sessToggle = (iconOnly) => h('button', { type: 'button', class: iconOnly ? 'ibtn' : 'btn-line sm', 'aria-label': iconOnly ? T('count_sessions') : null, title: iconOnly ? T('count_sessions') : null, 'aria-pressed': String(st.view === 'sess'), data: { act: 'csessions' }, on: { click: () => { st.view = st.view === 'sess' ? 'inv' : 'sess'; ctx.go('count') } } }, iconOnly ? ic('clip') : T('count_sessions'))
+    // On the sessions view the button shares its line with the date box, so it is the way back in short form.
+    const sessToggle = (back) => h('button', { type: 'button', class: back ? 'ibtn cs-back' : 'btn-line sm', 'aria-label': back ? T('count_sessions') : null, title: back ? T('count_sessions') : null, 'aria-pressed': String(st.view === 'sess'), data: { act: 'csessions' }, on: { click: () => { st.view = st.view === 'sess' ? 'inv' : 'sess'; ctx.go('count') } } }, ...(back ? [ic('arrowL'), h('span', { class: 'back-word' }, T('count'))] : [T('count_sessions')]))
     const colsMenu = popover(h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('cs_columns'), title: T('cs_columns'), data: { act: 'ccols' } }, ic('list')), () => [h('div', { class: 'popm-list' }, [['barcode', 'barcode'], ['category', 'category'], ['price', 'price']].map(([k, label]) => h('label', { class: 'popm-item chk' }, h('input', { type: 'checkbox', checked: !!st.cols[k], data: { act: 'ccol-' + k }, on: { change: (e) => { st.cols[k] = e.target.checked; paint() } } }), ' ', T(label))))], 'right')
     const header = phone ? null : h('div', { class: 'chead' }, h('span'), h('span', null, T('product')), h('span', null, T('c_before')), h('span', null, T('now')), h('span', null, T('counted')), h('span', null, T('count')), h('span', null, T('c_last')))
     const rootEl = h('div', { class: 'cnt-screen ' + (phone ? 'c-phone' : 'c-desk') },
