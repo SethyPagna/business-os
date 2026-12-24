@@ -154,6 +154,7 @@ async function lotMain() {
   await check('a stale seen figure is refused with the figures of now, and nothing is written', async () => {
     reset(); twoLots(); on()
     db.prepare('UPDATE branch_batch_stock SET quantity=3 WHERE batch_id=920001').run() // one sold since the screen was drawn
+    db.prepare('UPDATE branch_stock SET quantity=quantity-1 WHERE product_id=910001 AND branch_id=1').run()
     const before = metadata(), lines = lotLines()
     const response = await lotSubmit([lotLine(910001, [lot(910001, 5, 5), lot(920001, 3, 4)]), lotLine(910002, [lot(910002, 5, 5)])])
     assert.equal(response.status, 409); assert.equal(response.body.code, 'inventory_check_stock_changed')
@@ -189,6 +190,7 @@ async function lotMain() {
   await check('N4: only STOCKED dates must be named: an empty or other-branch date is left out freely, a branch-total line and a plain line are complete by themselves', async () => {
     reset(); twoLots(); on()
     db.prepare('UPDATE branch_batch_stock SET quantity=0 WHERE batch_id=920001').run()                                   // empty here
+    db.prepare('UPDATE branch_stock SET quantity=5 WHERE product_id=910001 AND branch_id=1').run()
     db.prepare("INSERT INTO product_batches(id,variant_product_id,batch_key,received_at,is_active) VALUES(920003,910001,'b-920003','2026-10-27',1)").run()
     db.prepare('INSERT INTO branch_batch_stock(batch_id,branch_id,quantity) VALUES(920003,2,7)').run()       // 920003 is stocked only at branch 2 (a retired date cannot hold stock: the schema refuses it)
     const ok = await lotSubmit([lotLine(910001, [lot(910001, 5, 5)])])
@@ -198,18 +200,52 @@ async function lotMain() {
     assert.equal(total.status, 201, JSON.stringify(total.body))
   })
 
-  await check('N4: a product stocked on more dates than one count may carry is exempt (it cannot name them all), one at the cap is not', async () => {
+  await check('N4: a product stocked on more dates than one count may carry is counted as one total (it cannot name them all), one at the cap is not', async () => {
     reset(); twoLots(); on()
     db.prepare("INSERT INTO product_batches(id,variant_product_id,batch_key,received_at,is_active) VALUES(920004,910001,'b-920004','2026-10-28',1)").run()
     db.prepare('INSERT INTO branch_batch_stock(batch_id,branch_id,quantity) VALUES(920004,1,2)').run() // 910001 now holds three stocked dates
+    db.prepare('UPDATE branch_stock SET quantity=11 WHERE product_id=910001 AND branch_id=1').run()
     const { getDb } = load(path.join(__dirname, '../src/lib/db.ts'))
     const { createInventoryCheckLotSubmission, inventoryCheckDigest } = load(path.join(__dirname, '../src/lib/inventoryCheckSessions.ts'))
     const who = { id: COUNTER, tokenHash: await inventoryCheckDigest('token-' + COUNTER) }
     const run = (maxLinesPerProduct, lots, requestId) => createInventoryCheckLotSubmission(getDb({ DB: binding() }), who, { branchId: 1, requestId, lines: [lotLine(910001, lots)] }, { maxLines: 500, maxProducts: 500, maxLinesPerProduct })
     await assert.rejects(() => run(3, [lot(910001, 5, 5), lot(920001, 4, 4)], 'cap-three-0001'), error => error.code === 'inventory_check_lots_incomplete', 'three stocked dates are within a cap of 3: all must be named')
-    const exempt = await run(2, [lot(910001, 5, 5), lot(920001, 4, 4)], 'cap-two-00001')
-    assert.equal(exempt.created, true, 'three stocked dates are over a cap of 2: counted on the dates the page lists')
+    const before = metadata()
+    await assert.rejects(() => run(2, [lot(910001, 5, 5), lot(920001, 4, 4)], 'cap-two-00001'), error => error.code === 'inventory_check_total_only' && error.status === 409 && error.details.productIds.join() === '910001', 'three stocked dates are over a cap of 2: counted as one total')
+    assert.deepEqual(metadata(), before)
     planTier.__resetPlanTierCacheForTests()
+  })
+
+  await check('a product whose dates do not add up to the branch is counted as one total: units on no date, or dates above the branch, refused with nothing written, sighted and blind', async () => {
+    reset(); on()
+    db.prepare('UPDATE branch_batch_stock SET quantity=6 WHERE batch_id=910001').run()
+    db.prepare('UPDATE branch_stock SET quantity=16 WHERE product_id=910001 AND branch_id=1').run() // 6 on a date, 10 on none
+    const before = metadata(), stored = lotLines(), stock = physical()
+    for (const [actor, seen, requestId] of [[COUNTER, 6, 'total-only-000001'], [BLIND, undefined, 'total-only-000002']]) {
+      const refused = await lotSubmit([lotLine(910002, [lot(910002, 5, seen === undefined ? undefined : 5)]), lotLine(910001, [lot(910001, 15, seen)])], { requestId }, actor)
+      assert.equal(refused.status, 409, JSON.stringify(refused.body))
+      assert.deepEqual([refused.body.code, refused.body.productIds], ['inventory_check_total_only', [910001]], 'only the product whose dates cannot tell the story is named')
+      assert.deepEqual(metadata(), before); assert.deepEqual(lotLines(), stored); assert.deepEqual(physical(), stock)
+    }
+    const total = await lotSubmit([{ productId: 910001, countedQuantity: 15, seenQuantity: 16 }], { requestId: 'total-only-000003' })
+    assert.equal(total.status, 201, JSON.stringify(total.body))
+    assert.deepEqual(itemOf(910001), { state: 'issue', counted_quantity: 15, baseline_quantity: 16, reason: itemOf(910001).reason })
+
+    reset(); twoLots(); twoLots(910002, 920002); on()
+    db.prepare('UPDATE branch_stock SET quantity=7 WHERE product_id IN (910001,910002) AND branch_id=1').run() // the dates hold 9, the branch 7
+    const above = metadata()
+    const refused = await lotSubmit([lotLine(910002, [lot(910002, 5, 5), lot(920002, 4, 4)]), lotLine(910001, [lot(910001, 5, 5), lot(920001, 4, 4)])], { requestId: 'total-only-000004' })
+    assert.deepEqual([refused.status, refused.body.code, refused.body.productIds], [409, 'inventory_check_total_only', [910001, 910002]])
+    assert.deepEqual(metadata(), above)
+  })
+
+  await check('refusal order: a moved figure is reported first, then dates that do not add up, before a date left out', async () => {
+    reset(); twoLots(); on()
+    db.prepare('UPDATE branch_stock SET quantity=19 WHERE product_id=910001 AND branch_id=1').run() // 9 on dates, 10 on none
+    const moved = await lotSubmit([lotLine(910001, [lot(910001, 5, 4)])], { requestId: 'total-order-00001' })
+    assert.equal(moved.body.code, 'inventory_check_stock_changed')
+    const leftOut = await lotSubmit([lotLine(910001, [lot(910001, 5, 5)])], { requestId: 'total-order-00002' })
+    assert.equal(leftOut.body.code, 'inventory_check_total_only', 'not asked to count more dates first')
   })
 
   await check('a counter who may not see stock sends no figure: seen is read at write, inside the insert, and the difference is still reviewed', async () => {
