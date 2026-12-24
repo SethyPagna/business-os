@@ -142,8 +142,8 @@ async function main() {
     }
 
     // A second Save after a lost answer with a corrected figure must be refused, never answered "saved" with the old value.
-    const priced = (tag) => ({ stock_quantity: 2, branch_id: main_, selling_price_usd: 3, wholesale_price_usd: 2, cost_price_usd: 1, barcode: `88${tag}0001`, sku: `SKU-${tag}-1` })
-    const CHANGES = [['selling price', 'selling_price_usd', 9], ['wholesale price', 'wholesale_price_usd', 8], ['cost', 'cost_price_usd', 7], ['barcode', 'barcode', (tag) => `88${tag}0002`], ['SKU', 'sku', (tag) => `SKU-${tag}-2`]]
+    const priced = (tag) => ({ stock_quantity: 2, branch_id: main_, selling_price_usd: 3, wholesale_price_usd: 2, cost_price_usd: 1, barcode: `88${tag}0001`, sku: `SKU-${tag}-1`, discount_enabled: 1, discount_type: 'percent', discount_percent: 5 })
+    const CHANGES = [['selling price', 'selling_price_usd', 9], ['wholesale price', 'wholesale_price_usd', 8], ['cost', 'cost_price_usd', 7], ['barcode', 'barcode', (tag) => `88${tag}0002`], ['SKU', 'sku', (tag) => `SKU-${tag}-2`], ['discount percent', 'discount_percent', 10], ['discount switch', 'discount_enabled', 0], ['discount end date', 'discount_ends_at', '2031-01-01']]
     for (const [label, send, route] of [['POST /variant', variant, '1'], ['POST /products', create, '2']]) {
       for (const [index, [what, field, value]] of CHANGES.entries()) {
         await check(`${label}: a changed ${what} on the second press answers 409`, async (t) => {
@@ -166,7 +166,7 @@ async function main() {
         await once(t, body.name, 2)
       })
       await check(`${label}: an identical repeat with blank cost and barcode answers the first product`, async (t) => {
-        const body = { name: `Blank ${route}`, stock_quantity: 2, branch_id: main_, selling_price_usd: '', wholesale_price_usd: '', cost_price_usd: null, cost_price_khr: null, barcode: '', sku: '', client_request_id: `blank_${route}_request` }
+        const body = { name: `Blank ${route}`, stock_quantity: 2, branch_id: main_, selling_price_usd: '', wholesale_price_usd: '', cost_price_usd: null, cost_price_khr: null, barcode: '', sku: '', discount_enabled: false, discount_type: '', discount_percent: '', discount_amount_usd: null, discount_amount_khr: 0, discount_starts_at: '', discount_ends_at: null, client_request_id: `blank_${route}_request` }
         const first = await send(body)
         sameAnswer(t, [first, await send(body)])
         await once(t, body.name, 2)
@@ -184,7 +184,7 @@ async function main() {
     const stockOfId = async (id) => (await world.first('SELECT COALESCE(SUM(quantity), 0) AS n FROM branch_stock WHERE product_id = ?', id)).n
     await check('POST /products: after stock joined an existing product, the same id with another name or quantity adds nothing', async (t) => {
       const { press, id } = await joined(t, '1', 5)
-      for (const [what, change] of [['name', { name: 'Powder 1 other' }], ['no stock', { name: 'Powder 1 empty', stock_quantity: 0 }]]) {
+      for (const [what, change] of [['name', { name: 'Powder 1 other' }], ['no stock', { name: 'Powder 1 empty', stock_quantity: 0 }], ['discount', { discount_enabled: 1, discount_percent: 10 }]]) {
         const answer = await create({ ...press, ...change })
         t.eq(`${what}: status`, [answer.status, answer.json?.code], [409, 'product_already_saved'])
       }

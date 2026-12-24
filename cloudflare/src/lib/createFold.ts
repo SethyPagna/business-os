@@ -11,6 +11,7 @@ import { getActionTier } from './permissions'
 import { pendingActionApprovalStatements, type PendingActionRow, type ReviewPendingActionInput } from './pendingActions'
 import { receiveBatchStock } from './productBatches'
 import { appendReceiptNotes, FREE_GOODS_REASON_NOTE } from './stockReceiptGate'
+import { PRODUCT_DISCOUNT_PRICE_FIELDS } from './productDiscountGate'
 import { resolveMergedCostDetail, type MergedCostOutlier } from './productDetailRule'
 import { isRealBarcode, normalizeLeadingZeroBarcodeForCleanup } from './productIdentity'
 import { ProductCreateError, joinedFirstAttempt, requestIdUnusedStatement, isRequestIdUsedAbort } from './productWrites'
@@ -67,7 +68,7 @@ export type FoldDestination = { branchId: number | null; quantity: number; landi
  */
 export function startingStockFingerprint(body: Record<string, unknown>, destination: { branchId: number | null; quantity: number }): Record<string, unknown> {
   // Absent fields stay out of the stored request, so only what was sent is compared.
-  const sent = Object.fromEntries(['selling_price_usd', 'selling_price_khr', 'wholesale_price_usd', 'wholesale_price_khr', 'cost_price_khr', 'sku']
+  const sent = Object.fromEntries(['selling_price_usd', 'selling_price_khr', 'wholesale_price_usd', 'wholesale_price_khr', 'cost_price_khr', 'sku', ...PRODUCT_DISCOUNT_PRICE_FIELDS]
     .map((field) => [field, body[field]]))
   return {
     ...sent,

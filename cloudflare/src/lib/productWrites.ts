@@ -30,7 +30,7 @@ import { buildAuditStatement } from './audit'
 import {
   completedStockMutationReceiptStatement, normalizeStockMutationRequestId, storedStockMutationAnswer, STOCK_MUTATION_INVALID_ID, STOCK_MUTATION_REQUEST_ID_REQUIRED, PRODUCT_ALREADY_SAVED,
 } from './stockMutationReceipt'
-import { canonicalProductDiscountColumns } from './productDiscountGate'
+import { canonicalProductDiscountColumns, PRODUCT_DISCOUNT_PRICE_FIELDS } from './productDiscountGate'
 import { explicitCostReviewConfirmationStatements } from './productCostReview'
 
 export const PRODUCT_MONEY_VERSION = 'product_money_policy_version'
@@ -414,7 +414,7 @@ export async function productCreateDestination(env: Env, body: Record<string, un
 }
 
 // The figures and codes a user can correct between two presses of Save.
-export const CREATE_REPEAT_FIELDS = [...PRODUCT_MONEY_FIELDS_V1, 'barcode', 'sku'] as const
+export const CREATE_REPEAT_FIELDS = [...PRODUCT_MONEY_FIELDS_V1, ...PRODUCT_DISCOUNT_PRICE_FIELDS, 'barcode', 'sku'] as const
 const isBlank = (value: unknown) => value == null || value === ''
 const sameStored = (stored: unknown, sent: unknown) => isBlank(stored) || isBlank(sent) ? isBlank(stored) && isBlank(sent)
   : typeof stored === 'number' ? Number(sent) === stored : String(stored) === String(sent)
