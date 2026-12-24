@@ -5067,7 +5067,7 @@ function ProductsFullEditor() {
     // get it back, and lives in a hint rather than inline prose.
     const hiddenRows = Number(group.hiddenZeroStockRowCount || 0)
     const hiddenBadge = hiddenRows > 0 ? (
-      <span className="flex shrink-0 items-center gap-0.5 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">
+      <span className="flex shrink-0 items-center gap-0.5 rounded bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">
         {`${hiddenRows} ${tr('hidden', 'hidden')}`}
         <InfoHint
           label={tr('hide_out_of_stock_rows', 'Hide out-of-stock rows')}

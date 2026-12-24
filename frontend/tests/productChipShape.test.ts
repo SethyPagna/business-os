@@ -51,4 +51,10 @@ rectangle(lineWith(parts, 'bg-slate-100 px-2 py-0.5 text-[10px] font-medium text
 rectangle(lineWith(twin, 'bg-amber-100')[0], 'Duplicate tag')
 rectangle(lineWith(resolver, 'bg-amber-100 px-1.5 py-0.5')[0], 'Duplicate resolver badge')
 
+rectangle(lineWith(products, 'gap-0.5 rounded')[0], '"N hidden" tag on a group header')
+rectangle(lineWith(read('products/TaggedStockRows.tsx'), 'bg-orange-100')[0], 'held-stock tag')
+const photoStock = read('products/ProductsImageOnlyView.tsx').split('\n').filter((line) => line.includes('ring-1 ${stockTone}') || line.includes('ring-1 ${tone}`}>{qty'))
+assert.equal(photoStock.length, 2)
+photoStock.forEach((line) => rectangle(line, 'photo view stock chip'))
+
 console.log('PASS productChipShape')
