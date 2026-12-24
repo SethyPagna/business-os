@@ -12,7 +12,21 @@ const MAIN_DATABASE = 'business-os'
 const CONFIGS = ['wrangler.toml', 'wrangler.free.toml']
 const TIMEOUT_MS = 60_000
 
-class TursoError extends Error {}
+/** `unknown` is true only when a write may or may not have been saved. */
+class TursoError extends Error {
+  constructor(message, unknown = false) {
+    super(message)
+    this.unknown = unknown
+  }
+}
+
+// The rule of the Worker's driver (cloudflare/src/lib/sql/libsqlDriver.ts, `refused`, `answered` and `atomic`): after a write
+// has left, only a rejected statement, a quota block or a confirmed rollback says it was not saved.
+const REJECTED_CODE = /^SQLITE_(?:ERROR|CONSTRAINT|MISMATCH|TOOBIG|RANGE|AUTH)(?:_[A-Z]+)?$/
+const rejected = (error) => error?.code === 'BLOCKED' || REJECTED_CODE.test(String(error?.code ?? ''))
+const unknownWrite = (what) => new TursoError(`${what} Whether it was saved is unknown; read the ledger first.`, true)
+// Only a plain code is ever printed: the server's message can carry data.
+const codeOf = (error) => (/^[A-Z][A-Z0-9_]{0,59}$/.test(String(error?.code ?? '')) ? error.code : 'no code')
 
 // ---------------------------------------------------------------- which database
 
@@ -102,8 +116,9 @@ function writeToken(env) {
 
 // ---------------------------------------------------------------- the wire (Hrana 2 over HTTP)
 
-async function pipeline({ env, token, requests, fetchImpl = fetch }) {
+async function pipeline({ env, token, requests, fetchImpl = fetch, write = false }) {
   const url = `${baseUrl(env)}/v2/pipeline`
+  const noAnswer = (what) => (write ? unknownWrite(what) : new TursoError(what))
   let response
   try {
     response = await fetchImpl(url, {
@@ -114,11 +129,16 @@ async function pipeline({ env, token, requests, fetchImpl = fetch }) {
       redirect: 'manual',
     })
   } catch {
-    throw new TursoError('No answer came from the database; whether a write happened is unknown.')
+    throw noAnswer('No answer came from the database.')
   }
-  if (!response.ok) throw new TursoError(`The database refused the request (HTTP ${response.status}).`)
+  if (!response.ok) {
+    const { status } = response
+    // A redirect, a timed-out request or a server failure may come after the write ran.
+    if (write && ((status >= 300 && status < 400) || status >= 500 || status === 408 || status === 499)) throw unknownWrite(`The database gave no usable answer (HTTP ${status}).`)
+    throw new TursoError(`The database refused the request (HTTP ${status}).`)
+  }
   const body = await response.json().catch(() => null)
-  if (!body || !Array.isArray(body.results) || body.results.length !== requests.length + 1) throw new TursoError('The database answer could not be read.')
+  if (!body || !Array.isArray(body.results) || body.results.length !== requests.length + 1) throw noAnswer('The database answer could not be read.')
   return body.results
 }
 
@@ -150,7 +170,7 @@ const SIZE_SQL = 'SELECT page_count * page_size AS size FROM pragma_page_count()
 
 async function readOne(sql, { env, fetchImpl }) {
   const [answer, size] = await pipeline({ env, fetchImpl, token: checkToken(env), requests: [{ type: 'execute', stmt: stmt(sql) }, { type: 'execute', stmt: stmt(SIZE_SQL) }] })
-  if (answer.type !== 'ok') throw new TursoError(`The database refused the statement (${answer.error?.code || 'no code'}).`)
+  if (answer.type !== 'ok') throw new TursoError(`The database refused the statement (${codeOf(answer.error)}).`)
   const bytes = size.type === 'ok' ? decode(size.response.result.rows[0]?.[0] ?? { type: 'null' }) : null
   return [resultSet(answer.response.result, bytes)]
 }
@@ -162,17 +182,34 @@ async function writeBatch(statements, { env, fetchImpl }) {
   const commit = steps.length
   steps.push({ condition: { type: 'ok', step: commit - 1 }, stmt: stmt('COMMIT') })
   steps.push({ condition: { type: 'not', cond: { type: 'ok', step: commit } }, stmt: stmt('ROLLBACK') })
-  const [answer] = await pipeline({ env, fetchImpl, token: writeToken(env), requests: [{ type: 'batch', batch: { steps } }] })
-  if (answer.type !== 'ok') throw new TursoError('The database refused the batch.')
-  const { step_results: results, step_errors: errors } = answer.response.result
-  if (!results[commit]) {
-    const failed = errors.find(Boolean)
-    throw new TursoError(`The batch was not saved (${failed?.code || 'no code'}: ${String(failed?.message || 'no message').slice(0, 200)}).`)
+  const [answer] = await pipeline({ env, fetchImpl, write: true, token: writeToken(env), requests: [{ type: 'batch', batch: { steps } }] })
+  if (answer.type !== 'ok') {
+    if (rejected(answer.error)) throw new TursoError(`The database refused the batch (${codeOf(answer.error)}).`)
+    throw unknownWrite(`The batch failed (${codeOf(answer.error)}).`)
   }
-  return results.slice(2, commit).map((result) => resultSet(result))
+  const { step_results: results, step_errors: errors } = answer.response?.result ?? {}
+  if (!Array.isArray(results) || !Array.isArray(errors) || results.length !== steps.length) throw unknownWrite('The database answer could not be read.')
+  // The first step gates every other one, so its failure means nothing ran.
+  if (errors[0] || !results[0]) throw new TursoError(`The batch was not saved (${codeOf(errors[0])}).`)
+  const rolledBack = Boolean(results[commit + 1]) && !errors[commit + 1]
+  for (let slot = 1; slot <= commit; slot += 1) {
+    if (!errors[slot]) continue
+    // A failed COMMIT that left nothing to roll back may have committed.
+    if (slot === commit && !rolledBack) throw unknownWrite(`The batch's COMMIT failed (${codeOf(errors[slot])}).`)
+    throw new TursoError(`The batch was not saved (${codeOf(errors[slot])}).`)
+  }
+  if (!results[commit]) {
+    if (rolledBack) throw new TursoError('The batch was not saved; it was rolled back.')
+    throw unknownWrite('The commit step did not run.')
+  }
+  try {
+    return results.slice(2, commit).map((result) => resultSet(result))
+  } catch {
+    throw unknownWrite('The database answer could not be read.')
+  }
 }
 
-/** Stands in for runWrangler(['d1', 'execute', ..., '--command', sql]): the same { code, stdout, stderr, timedOut }. */
+/** Stands in for runWrangler(['d1', 'execute', ..., '--command', sql]): the same { code, stdout, stderr, timedOut }, and on a failure `unknown`. */
 async function executeAsWrangler(args, { env = process.env, fetchImpl } = {}) {
   try {
     const at = args.indexOf('--command')
@@ -181,7 +218,7 @@ async function executeAsWrangler(args, { env = process.env, fetchImpl } = {}) {
     const sets = isOneRead(sql) ? await readOne(sql, { env, fetchImpl }) : await writeBatch(splitStatements(sql), { env, fetchImpl })
     return { code: 0, stdout: JSON.stringify(sets), stderr: '', timedOut: false }
   } catch (error) {
-    return { code: 1, stdout: '', stderr: error instanceof TursoError ? error.message : 'The database call failed.', timedOut: false }
+    return { code: 1, stdout: '', stderr: error instanceof TursoError ? error.message : 'The database call failed.', timedOut: false, unknown: error.unknown === true }
   }
 }
 
@@ -207,8 +244,14 @@ async function applyMigrations({ dir, env = process.env, fetchImpl }) {
   const applied = []
   for (const name of await pendingMigrations({ dir, env, fetchImpl })) {
     const script = `PRAGMA foreign_keys = ON;\nBEGIN IMMEDIATE;\n${fs.readFileSync(path.join(dir, name), 'utf8')}\n;\nINSERT INTO d1_migrations (name) VALUES ('${name}');\nCOMMIT;`
-    const [answer] = await pipeline({ env, fetchImpl, token, requests: [{ type: 'sequence', sql: script }] })
-    if (answer.type !== 'ok') throw Object.assign(new TursoError(`Database update ${name} failed; it was not applied (${answer.error?.code || 'no code'}).`), { applied })
+    const [answer] = await pipeline({ env, fetchImpl, token, write: true, requests: [{ type: 'sequence', sql: script }] })
+      .catch((error) => { throw Object.assign(new TursoError(`Database update ${name}: ${error.message}`, error.unknown === true), { applied }) })
+    if (answer.type !== 'ok') {
+      const failure = rejected(answer.error)
+        ? new TursoError(`Database update ${name} failed; it was not applied (${codeOf(answer.error)}).`)
+        : unknownWrite(`Database update ${name} failed (${codeOf(answer.error)}).`)
+      throw Object.assign(failure, { applied })
+    }
     applied.push(name)
   }
   return applied

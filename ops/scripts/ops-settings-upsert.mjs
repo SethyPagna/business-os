@@ -612,7 +612,9 @@ export async function runTask({ apply, rawInput, allowList, d1, context, checkpo
     report.write = { ok: v.ok, auditId: v.auditId, meta: v.meta }
     if (!v.ok) report.write.wrangler = wranglerRecord(w)
   }
-  lines.push(['write: {result}', { result: report.write.ok ? 'PASS' : 'FAIL' }])
+  lines.push(['write: {result}', { result: report.write.ok ? 'PASS' : w.unknown ? 'UNKNOWN' : 'FAIL' }])
+  // Turso only: the write may have been saved. It is never sent again; the read-back below shows what is stored.
+  if (w.unknown) lines.push(['whether it was saved is unknown; read the ledger first', {}])
 
   // 4. Read everything back, whatever the write reported.
   const problemsBeforeReadBack = problems.length

@@ -14,6 +14,8 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
+// Before the kit is loaded: a fault in it must not reach a real wrangler, npm or another machine from a laptop.
+const guard = require('./harness/no_real_tools_guard.cjs')
 const { createFakeHranaServer } = require('./harness/fake_hrana_server.cjs')
 
 const REPO = path.resolve(__dirname, '..', '..')
@@ -141,6 +143,144 @@ async function updates() {
   db.server.close()
 }
 
+const UNKNOWN = /[Ww]hether it was saved is unknown; read the ledger first\./
+const NEVER_SAID = /refused|not saved|not applied/i
+
+/** Answers the requests whose first request is of `type` with `answer(send)`; every other goes through. */
+function faulty(db, type, answer) {
+  const sent = []
+  const fetchImpl = (url, init) => {
+    const first = JSON.parse(init.body).requests[0]
+    const send = () => db.fetchImpl(url, init)
+    if (first.type !== type) return send()
+    sent.push(first)
+    return answer(send)
+  }
+  return { fetchImpl, sent }
+}
+
+const step = (value) => ({ type: 'batch', result: value })
+/** A batch answer over `count` statements, with the given errors at the given slots (-1 counts from the end: ROLLBACK). */
+function batchAnswer(count, errors = {}, skipped = []) {
+  const total = count + 4
+  const stepErrors = Array.from({ length: total }, (_, i) => errors[i] ?? null)
+  const results = Array.from({ length: total }, (_, i) => (errors[i] || skipped.includes(i) ? null : { cols: [], rows: [], affected_row_count: 0 }))
+  return () => Promise.resolve(new Response(JSON.stringify({ results: [{ type: 'ok', response: step({ step_results: results, step_errors: stepErrors }) }, { type: 'ok', response: { type: 'close' } }] })))
+}
+
+async function unknownResults() {
+  const planted = 'Sok Dara 012345678'
+  const lost = () => Promise.reject(new TypeError('fetch failed'))
+  const after = (status) => async (send) => { await send(); return new Response('', { status }) }
+  const failure = (code, message = planted) => () => Promise.resolve(new Response(JSON.stringify({ results: [{ type: 'error', error: { code, message } }, { type: 'ok', response: { type: 'close' } }] })))
+  const write = "INSERT INTO t(v) VALUES ('x')"
+  const db = turso()
+  const result = async (answer, sql = write) => libsql.executeAsWrangler(exportArgs(sql), { env: ENV, fetchImpl: faulty(db, sql === write ? 'batch' : 'execute', answer).fetchImpl })
+
+  // A write whose result is unknown says so, and never that it failed.
+  const unknown = {
+    'lost answer': lost,
+    'HTTP 502': after(502),
+    'HTTP 408': after(408),
+    'a redirect': after(307),
+    'an unreadable answer': async (send) => { await send(); return new Response('<html>bad gateway</html>') },
+    'a short answer': async () => new Response(JSON.stringify({ results: [] })),
+    'an error answer with no code': failure(null),
+    'busy': failure('SQLITE_BUSY'),
+    'COMMIT failed, nothing to roll back': batchAnswer(1, { 3: { code: 'SQLITE_BUSY', message: planted }, 4: { code: 'SQLITE_ERROR', message: 'no transaction' } }),
+    'the commit step did not run': batchAnswer(1, {}, [3, 4]),
+    'a batch answer of the wrong size': batchAnswer(3),
+  }
+  for (const [name, answer] of Object.entries(unknown)) {
+    const r = await result(answer)
+    assert.equal(r.code, 1, name)
+    assert.equal(r.unknown, true, name)
+    assert.match(r.stderr, UNKNOWN, name)
+    assert.doesNotMatch(r.stderr, NEVER_SAID, name)
+    assert.ok(!r.stderr.includes(planted), `${name}: database text reaches the message`)
+  }
+  // What certainly did not run stays a plain failure, with the code only.
+  const definite = {
+    'HTTP 401': after(401),
+    'HTTP 413': after(413),
+    'HTTP 429': after(429),
+    'a rejected statement': failure('SQLITE_CONSTRAINT'),
+    'blocked': failure('BLOCKED'),
+    'a failed statement, rolled back': batchAnswer(1, { 2: { code: 'SQLITE_CONSTRAINT', message: `CHECK failed: ${planted}` } }, [3]),
+    'COMMIT failed and rolled back': batchAnswer(1, { 3: { code: 'SQLITE_CONSTRAINT', message: planted } }),
+    'BEGIN failed': batchAnswer(1, { 1: { code: 'SQLITE_BUSY', message: planted }, 4: { code: 'SQLITE_ERROR', message: 'no transaction' } }, [2, 3]),
+  }
+  for (const [name, answer] of Object.entries(definite)) {
+    const r = await result(answer)
+    assert.equal(r.code, 1, name)
+    assert.equal(r.unknown, false, name)
+    assert.doesNotMatch(r.stderr, /unknown/, name)
+    assert.ok(!r.stderr.includes(planted), `${name}: database text reaches the message`)
+  }
+  assert.match((await result(definite['a failed statement, rolled back'])).stderr, /SQLITE_CONSTRAINT/)
+  const odd = await result(failure(`SQLITE_X ${planted}`))
+  assert.ok(!odd.stderr.includes(planted), 'a code that is not a plain code is not printed')
+  // A read that failed is not a write: nothing about saving or the ledger.
+  for (const answer of [lost, after(502), async () => new Response('x')]) {
+    const r = await result(answer, 'SELECT 1')
+    assert.equal(r.unknown, false)
+    assert.doesNotMatch(r.stderr, /saved|ledger/)
+  }
+  // The tools and the Worker's driver agree on which codes say a statement did not run.
+  const rule = (file) => /REJECTED_CODE = (\/\S+\/)/.exec(fs.readFileSync(path.join(REPO, file), 'utf8'))?.[1]
+  assert.ok(rule('cloudflare/src/lib/sql/libsqlDriver.ts'))
+  assert.equal(rule('ops/scripts/deploy-kit/libsql.cjs'), rule('cloudflare/src/lib/sql/libsqlDriver.ts'))
+  db.server.close()
+}
+
+/** A database update whose result is unknown: the release stops, nothing is published, and a second run repeats nothing. */
+async function unknownUpdate() {
+  const dir = path.join(temp, 'unknown-update')
+  fs.mkdirSync(dir)
+  fs.writeFileSync(path.join(dir, '0002_two.sql'), 'CREATE TABLE two (id);')
+  fs.writeFileSync(path.join(dir, '0003_three.sql'), 'CREATE TABLE three (id);')
+  const rows = (db) => db.all('SELECT name FROM d1_migrations ORDER BY name').map((r) => r.name)
+  for (const [name, answer] of Object.entries({
+    'the answer is lost after it ran': async (send) => { await send(); throw new TypeError('fetch failed') },
+    'HTTP 500 after it ran': async (send) => { await send(); return new Response('', { status: 500 }) },
+    'an unreadable answer': async (send) => { await send(); return new Response('x') },
+    'an error answer with no code': async (send) => { await send(); return new Response(JSON.stringify({ results: [{ type: 'error', error: { message: 'x', code: null } }, { type: 'ok', response: { type: 'close' } }] })) },
+  })) {
+    const db = turso()
+    const bad = faulty(db, 'sequence', answer)
+    const error = await libsql.applyMigrations({ dir, env: ENV, fetchImpl: bad.fetchImpl }).then(() => null, (e) => e)
+    assert.equal(error.unknown, true, name)
+    assert.match(error.message, /0002_two\.sql/, name)
+    assert.match(error.message, UNKNOWN, name)
+    assert.doesNotMatch(error.message, NEVER_SAID, name)
+    assert.equal(bad.sent.length, 1, `${name}: no later file, no second try`)
+    assert.deepEqual(rows(db), ['0001_base.sql', '0002_two.sql'])
+    assert.deepEqual(await libsql.applyMigrations({ dir, env: ENV, fetchImpl: db.fetchImpl }), ['0003_three.sql'], `${name}: the ledger row stops a second run of the file`)
+    db.server.close()
+  }
+
+  const { COMMANDS } = require(path.join(REPO, 'ops/scripts/deploy-kit/release.cjs'))
+  const releaseDir = path.join(temp, 'unknown-release')
+  const cf = path.join(releaseDir, 'cloudflare')
+  fs.mkdirSync(cf, { recursive: true })
+  const exitCode = process.exitCode
+  const run = async (name, ctx) => {
+    const lines = []
+    const write = process.stdout.write.bind(process.stdout)
+    process.stdout.write = (text) => { lines.push(String(text)); return true }
+    try {
+      return { ok: await COMMANDS[name](ctx), text: lines.join('') }
+    } finally {
+      process.stdout.write = write
+    }
+  }
+  // A release that ended with an unknown update refuses to publish, before anything else is looked at.
+  const stopped = await run('deploy', { args: {}, dryRun: false, ci: true, sha: '0'.repeat(40), subject: 's', releaseDir, repoRoot: REPO, worktrees: [], records: temp, recordDir: '', state: { migrations: { failed: 'business-os', unknown: true } } })
+  assert.equal(stopped.ok, false)
+  assert.match(stopped.text, /STOP: whether the last database update was saved is unknown; read the ledger first/)
+  assert.equal(process.exitCode, exitCode)
+}
+
 async function releaseKit() {
   const dir = configDir('release', TURSO_TOML)
   const releaseDir = path.dirname(dir)
@@ -235,12 +375,17 @@ async function main() {
   console.log('PASS ops tasks reach Turso in wrangler\'s shape, refuse other D1 commands, read with a read-only key only')
   await updates()
   console.log('PASS a failed database update leaves no ledger row and no partial schema')
+  await unknownResults()
+  console.log('PASS a write with no sure answer is called unknown, never failed; no database text is printed')
+  await unknownUpdate()
+  console.log('PASS an unknown database update stops the release and is not run twice')
   await releaseKit()
   console.log('PASS no release command hands the old database to wrangler once on Turso')
   await releaseSteps()
   console.log('PASS the snapshot records a Turso restore point and a D1 restore is refused')
   workflows()
   console.log('PASS each database step gets the Turso keys, check steps only the read-only one')
+  assert.deepEqual(guard.blocked, [], 'nothing tried to start a real tool or reach another machine')
   console.log('\nall checks passed')
 }
 

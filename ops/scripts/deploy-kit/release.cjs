@@ -623,6 +623,21 @@ async function stepMigrations(ctx) {
     if (pending[db.name] && pending[db.name].length === 0) continue
     const r = await ex.runSpec(lib.commandCatalog.migrationsApply(db.name), ctx, write)
     if (r.code !== 0) {
+      // Turso only: the update may or may not have been saved.
+      if (r.unknown) {
+        const unknownNote = [
+          `Database update on ${db.name} at ${new Date().toISOString()}: whether it was saved is UNKNOWN.`,
+          r.out,
+          'Read the update ledger first (menu: Database updates lists what is still waiting).',
+          'Do NOT publish until it has been read. Send this log to Claude.',
+        ].join('\n')
+        writeRecord(ctx, 'migration-error.txt', `${unknownNote}\n`)
+        log.say(unknownNote)
+        Object.assign(ctx.state.migrations, { failed: db.name, unknown: true })
+        saveState(ctx)
+        summary(ctx, `**Migration result on ${db.name} is UNKNOWN. Read the ledger first.** Nothing was deployed.`)
+        return false
+      }
       const note = [
         `Database update FAILED on ${db.name} at ${new Date().toISOString()}.`,
         'What this means: updates listed before the failing one are applied; the failing one and the ones after it are not.',
@@ -691,6 +706,7 @@ async function applyGuardStage(ctx, write, read, config, files, expected) {
 
 async function stepDeploy(ctx) {
   heading('Publish the new version (deploy)')
+  if (ctx.state.migrations?.unknown) { log.say('STOP: whether the last database update was saved is unknown; read the ledger first (menu: Database updates).'); return false }
   if (!needSha(ctx)) return false
   if (!(await checkClean(ctx))) return false
   const fe = path.join(ctx.releaseDir, 'frontend')

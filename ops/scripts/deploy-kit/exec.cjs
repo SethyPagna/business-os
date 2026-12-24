@@ -216,7 +216,7 @@ async function runOnTurso(spec, ctx) {
   try {
     if (spec.kind === 'wrangler' && spec.args[1] === 'execute') {
       const r = await libsql.executeAsWrangler(spec.args, options)
-      return { code: r.code, out: r.code === 0 ? r.stdout : r.stderr }
+      return { code: r.code, out: r.code === 0 ? r.stdout : r.stderr, ...(r.unknown ? { unknown: true } : {}) }
     }
     if (spec.id === `migrations-list:${libsql.MAIN_DATABASE}`) {
       const names = await libsql.pendingMigrations({ dir, ...options })
@@ -234,7 +234,7 @@ async function runOnTurso(spec, ctx) {
     }
     return { code: 1, out: 'Refused: the database is on Turso, so this command would act on the old D1 database.' }
   } catch (error) {
-    return { code: 1, out: error instanceof libsql.TursoError ? error.message : 'The database call failed.' }
+    return { code: 1, out: error instanceof libsql.TursoError ? error.message : 'The database call failed.', ...(error.unknown === true ? { unknown: true } : {}) }
   }
 }
 
