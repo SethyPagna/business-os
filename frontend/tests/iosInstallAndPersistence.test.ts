@@ -266,8 +266,10 @@ check('G10 the restart still REFUSES while there is unfinished work', () => {
   const branch = appUpdate.slice(at, appUpdate.indexOf('\n  }', at))
   assert.match(branch, /return true/, 'the shared refusal check must report dirty work; pwaRestartBoundaries executes its blocked result')
   // CATCHES a second way past the guard: only the old-app bar's one question, answered yes, may skip it.
-  assert.equal(appUpdate.split('discardUnsaved: true').length - 1, 1, 'one place may skip the guard')
-  assert.match(appUpdate, /if \(!\(await askToLoseWork\(\)\)\) return 'blocked'\r?\n\s*return restartIntoLatestApp\(\{ discardUnsaved: true \}\)/, 'the guard is skipped only after the user agreed to lose the work')
+  const oldApp = read('src/utils/oldAppRestart.ts')
+  assert.equal(oldApp.split('discardUnsaved: true').length - 1, 1, 'one place may skip the guard')
+  assert.ok(!appUpdate.includes('discardUnsaved: true'))
+  assert.match(oldApp, /if \(!\(await askToLoseWork\(\)\)\) return 'blocked'[\s\S]*?return restartIntoLatestApp\(\{ discardUnsaved: true, reload: loadFromNetwork \}\)/, 'the guard is skipped only after the user agreed to lose the work')
   assert.ok(!app.includes('discardUnsaved'), 'the shell never skips the guard itself')
 })
 

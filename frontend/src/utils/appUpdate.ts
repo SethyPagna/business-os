@@ -9,6 +9,8 @@ type RestartAppOptions = {
   quiet?: boolean
   /** The user has agreed to lose unsaved work. */
   discardUnsaved?: boolean
+  /** How to leave the page, when a plain reload is not enough. */
+  reload?: () => void
 }
 
 type UnsavedWorkNotice = (message: string) => void
@@ -87,18 +89,6 @@ export function restartIntoLatestApp(options: RestartAppOptions = {}): Promise<R
   return restartInFlight
 }
 
-// For an app too old to save: "save it first" cannot be followed, so unsaved work gets one question instead.
-// Most windows register no dirty work, so an open one is asked about as well.
-export async function restartAskingOnce(askToLoseWork: () => Promise<boolean>, windowOpen = false): Promise<RestartAppResult> {
-  if (!windowOpen && !hasDirtyWork()) {
-    const result = await restartIntoLatestApp({ quiet: true })
-    if (result !== 'blocked' || !hasDirtyWork()) return result
-  }
-  flushPendingWorkDrafts()
-  if (!(await askToLoseWork())) return 'blocked'
-  return restartIntoLatestApp({ discardUnsaved: true })
-}
-
 async function restart(options: RestartAppOptions): Promise<RestartAppResult> {
   if (refuseDirtyRestart(options)) return 'blocked'
 
@@ -120,14 +110,13 @@ async function restart(options: RestartAppOptions): Promise<RestartAppResult> {
         () => waiting.postMessage({ type: 'BUSINESS_OS_SKIP_WAITING' }))
     }
   } catch {
-    // Reload still performs a network-first update when service workers are
-    // unavailable or the browser refuses an explicit registration check.
+    // Reload anyway. sw.js answers a plain reload with its saved copy first, so a caller that must get
+    // the new build passes its own reload.
   }
 
   if (refuseDirtyRestart(options)) return 'blocked'
   flushPendingWorkDrafts()
-  // The leave-page guard would ask a second time.
-  if (options.discardUnsaved) window.addEventListener('beforeunload', (event) => event.stopImmediatePropagation(), { capture: true, once: true })
-  window.location.reload()
+  if (options.reload) options.reload()
+  else window.location.reload()
   return 'reloading'
 }

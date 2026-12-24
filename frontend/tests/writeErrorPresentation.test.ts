@@ -36,19 +36,44 @@ assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /
 
 // The old app cannot save, so its bar never answers "Save or discard work first": unsaved work is asked about once, then restarted.
 {
-  const bundle = buildSync({ stdin: { contents: "export { restartAskingOnce, setAppUpdateUnsavedWorkNotice } from './src/utils/appUpdate.ts'; export { registerDirtyWork } from './src/utils/dirtyWork.ts'", resolveDir: fileURLToPath(new URL('../', import.meta.url)) }, bundle: true, write: false, platform: 'node', format: 'cjs' }).outputFiles[0].text
-  const run = async (dirtyAtPress: boolean, answer: boolean, dirtyDuringCheck = false, windowOpen = false) => {
-    let dirty = dirtyAtPress, asked = 0, reloads = 0, notices = 0
+  const bundle = buildSync({ stdin: { contents: "export { restartAskingOnce } from './src/utils/oldAppRestart.ts'; export { setAppUpdateUnsavedWorkNotice } from './src/utils/appUpdate.ts'; export { registerDirtyWork } from './src/utils/dirtyWork.ts'", resolveDir: fileURLToPath(new URL('../', import.meta.url)) }, bundle: true, write: false, platform: 'node', format: 'cjs' }).outputFiles[0].text
+  // health: what the server says at each check, before the question and again after the yes.
+  const run = async (dirtyAtPress: boolean, answer: boolean, dirtyDuringCheck = false, windowOpen = false, health: string[] = []) => {
+    let dirty = dirtyAtPress, asked = 0, reloads = 0, notices = 0, checks = 0
+    const opened: string[] = []
     const unloadGuards: Array<{ handler: (event: { stopImmediatePropagation: () => void }) => void; options: { capture?: boolean } }> = []
-    const window = { location: { reload() { reloads++ } }, setTimeout, clearTimeout, addEventListener(type: string, handler: any, options: any) { if (type === 'beforeunload') unloadGuards.push({ handler, options }) } }
+    const location = { href: 'https://admin.shop.test/sales?tab=1', reload() { reloads++; opened.push('saved copy') }, replace(url: string) { reloads++; opened.push(url) } }
+    const window = { location, setTimeout: (fn: () => void) => setTimeout(fn, 20), clearTimeout, addEventListener(type: string, handler: any, options: any) { if (type === 'beforeunload') unloadGuards.push({ handler, options }) } }
     const navigator = { serviceWorker: { getRegistration: async () => { if (dirtyDuringCheck) dirty = true; return undefined } } }
+    const fetch = async (path: string, init: { cache?: string }) => {
+      assert.deepEqual([path, init.cache], ['/health', 'no-store'])
+      const state = health[checks++] || 'up'
+      if (state === 'offline') throw new TypeError('Failed to fetch')
+      if (state === 'silent') return new Promise<never>(() => {})
+      return { ok: state === 'up', type: state === 'sign-in' ? 'opaqueredirect' : 'basic' }
+    }
     const module = { exports: {} as any }
-    vm.runInNewContext(bundle, { module, exports: module.exports, window, navigator, document: { addEventListener() {} }, console, setTimeout, clearTimeout })
+    vm.runInNewContext(bundle, { module, exports: module.exports, window, navigator, fetch, URL, document: { addEventListener() {} }, console, setTimeout, clearTimeout })
     module.exports.setAppUpdateUnsavedWorkNotice(() => { notices++ })
     module.exports.registerDirtyWork({ key: 'form', pageId: 'fees', label: 'form', isDirty: () => dirty })
     const result = await module.exports.restartAskingOnce(async () => { asked++; return answer }, windowOpen)
-    return { result, asked, reloads, notices, unloadGuards }
+    return { result, asked, reloads, notices, unloadGuards, opened, checks }
   }
+  // No connection: no question and nothing discarded.
+  for (const down of ['offline', 'silent', 'bad gateway']) {
+    const none = await run(true, true, false, false, [down])
+    assert.deepEqual([none.result, none.asked, none.reloads, none.unloadGuards.length], ['unreachable', 0, 0, 0], down)
+    const dropped = await run(false, true, false, true, ['up', down])
+    assert.deepEqual([dropped.result, dropped.asked, dropped.reloads], ['unreachable', 1, 0], `${down} while the question stood`)
+  }
+  assert.equal((await run(true, true, false, false, ['sign-in', 'sign-in'])).result, 'reloading')
+  // After the yes the page is fetched from the network: sw.js looks for the __bos_reload mark.
+  const fresh = new URL((await run(true, true)).opened[0])
+  assert.ok(fresh.searchParams.has('__bos_reload'))
+  assert.equal(fresh.pathname + fresh.searchParams.get('tab'), '/sales1')
+  assert.match(readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8'), /searchParams\.has\('__bos_reload'\)/)
+  assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /result === 'unreachable'[\s\S]*?'restart_no_connection'/, 'the bar says there is no connection')
+  assert.ok(en.restart_no_connection && /[ក-៿]/.test(km.restart_no_connection))
   // A window that registers nothing (a return, a shift close) is still asked about.
   const window_ = await run(false, false, false, true)
   assert.deepEqual([window_.result, window_.asked, window_.reloads, window_.notices], ['blocked', 1, 0, 0], 'an open window is asked about')
@@ -137,6 +162,6 @@ for (const pack of [en, km]) {
 assert.match(en.write_outcome_unknown_bar, /Result unknown\. Check the record first\./)
 assert.match(km.write_outcome_unknown_bar, /ពិនិត្យកំណត់ត្រា/)
 assert.equal(presentWriteError({ code: 'validation_failed' }, translate(en)).barText, en.write_rejected_title)
-assert.match(appSource, /<span className="ui-notice-text">\{presentation\.barText\}<\/span>/, 'the bar draws the sentence, not only the short title')
+assert.match(appSource, /<span className="ui-notice-text">\{(?:noConnection \|\| )?presentation\.barText\}<\/span>/, 'the bar draws the sentence, not only the short title')
 
 console.log('write error presentation: all cases pass')

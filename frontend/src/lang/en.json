@@ -4615,6 +4615,7 @@
   "restart_unsaved_title": "Restart?",
   "restart_unsaved_message": "Unsaved work will be lost.",
   "restart_unsaved_confirm": "Restart",
+  "restart_no_connection": "No connection. Not restarted.",
   "newer_cart_record_notice": "Carts saved by a newer version are left untouched. Update the app to open them.",
   "newer_draft_record_notice": "Drafts saved by a newer version are left untouched. Update the app to open them.",
   "write_failed_app_out_of_date": "Old app. Not saved. Tap Restart now.",

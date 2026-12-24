@@ -1,0 +1,36 @@
+// The restart from the "Old app. Not saved." bar. Only the staff app imports this, so the storefront does not carry it.
+import { optionalAppOperation, restartIntoLatestApp, type RestartAppResult } from './appUpdate.ts'
+import { hasDirtyWork } from './dirtyWork.ts'
+import { flushPendingWorkDrafts } from './workDrafts.ts'
+
+export type OldAppRestartResult = RestartAppResult | 'unreachable'
+
+// sw.js never answers /health from a cache. A sign-in redirect is still an answer from the server.
+async function serverAnswers(): Promise<boolean> {
+  const response = await optionalAppOperation(() => fetch('/health', { cache: 'no-store', credentials: 'include', redirect: 'manual' }))
+  return Boolean(response && (response.ok || response.type === 'opaqueredirect'))
+}
+
+// sw.js answers a plain reload with the saved copy of the old app; the __bos_reload mark makes it ask the network first.
+function loadFromNetwork(): void {
+  // The leave-page guard would ask a second time.
+  window.addEventListener('beforeunload', (event) => event.stopImmediatePropagation(), { capture: true, once: true })
+  const url = new URL(window.location.href)
+  url.searchParams.set('__bos_reload', String(Date.now()))
+  window.location.replace(url.toString())
+}
+
+// An app too old to save cannot follow "save it first", so unsaved work gets one question instead.
+// Most windows register no dirty work, so an open one is asked about as well.
+export async function restartAskingOnce(askToLoseWork: () => Promise<boolean>, windowOpen = false): Promise<OldAppRestartResult> {
+  if (!windowOpen && !hasDirtyWork()) {
+    const result = await restartIntoLatestApp({ quiet: true })
+    if (result !== 'blocked' || !hasDirtyWork()) return result
+  }
+  flushPendingWorkDrafts()
+  if (!(await serverAnswers())) return 'unreachable'
+  if (!(await askToLoseWork())) return 'blocked'
+  // The question can stand for minutes, so ask the server again before anything is discarded.
+  if (!(await serverAnswers())) return 'unreachable'
+  return restartIntoLatestApp({ discardUnsaved: true, reload: loadFromNetwork })
+}

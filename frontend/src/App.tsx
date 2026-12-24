@@ -36,7 +36,8 @@ import PullToRefreshIndicator from './components/shared/PullToRefreshIndicator.t
 import { usePullToRefresh } from './components/shared/usePullToRefresh.ts'
 import { STORAGE_KEYS } from './constants.ts'
 import { refreshAppData } from './utils/appRefresh.ts'
-import { optionalAppOperation, restartAskingOnce, setAppUpdateUnsavedWorkNotice } from './utils/appUpdate.ts'
+import { optionalAppOperation, setAppUpdateUnsavedWorkNotice } from './utils/appUpdate.ts'
+import { restartAskingOnce } from './utils/oldAppRestart.ts'
 import { useConfirmDialog } from './components/shared/useConfirmDialog.tsx'
 import { translateOr } from './utils/translationFallback.ts'
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
@@ -1242,6 +1243,7 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
   const [barHeight, setBarHeight] = useState(0)
   const [restarting, setRestarting] = useState(false)
   const pressedRef = useRef(false)
+  const [unreachableFor, setUnreachableFor] = useState<SyncProblemDetail | null>(null)
   const { askToConfirm, confirmDialog } = useConfirmDialog(t)
   if (!presentation) return null
   if (presentation.unknownOutcome && locallyPresented) return null
@@ -1249,6 +1251,7 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
     if (pressedRef.current) return
     pressedRef.current = true
     setRestarting(true)
+    setUnreachableFor(null)
     const result = await restartAskingOnce(async () => {
       setRestarting(false)
       const agreed = await askToConfirm({
@@ -1260,7 +1263,8 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
       setRestarting(agreed)
       return agreed
     }, raised)
-    if (result === 'blocked') {
+    if (result === 'unreachable') setUnreachableFor(error)
+    if (result !== 'reloading') {
       pressedRef.current = false
       setRestarting(false)
     }
@@ -1274,11 +1278,12 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
   // action for that role closes the gap using the exact same permission
   // check already decided elsewhere for this page, not a new gate.
   const canViewDetails = canAccessPage('server')
+  const noConnection = presentation.restart && unreachableFor === error ? translateOr(t, 'restart_no_connection', 'No connection. Not restarted.') : ''
 
   const bar = (
     <div className="ui-notice is-error is-bar relative z-[200] shrink-0" role="alert">
       <AlertCircle aria-hidden="true" />
-      <span className="ui-notice-text">{presentation.barText}</span>
+      <span className="ui-notice-text">{noConnection || presentation.barText}</span>
       {presentation.restart ? (
         <button
           type="button"
