@@ -52,6 +52,8 @@ const PLAN_CODES = ["stock_session_query_budget_exceeded","customer_return_over_
 const CODES = [...PLAN_CODES,'branch_not_sellable', 'sale_branch_mismatch', 'sale_identity_conflict', 'unrecorded_stock_line_invalid', 'fee_branch_invalid', 'fee_sale_invalid', 'fee_sale_branch_mismatch', ...REDIRECT_CODES, 'product_has_stock', 'product_status_unsupported', 'product_replacement_incomplete', 'product_merge_permission_required', ...BULK_CODES, 'bulk_price_outcome_unknown']
 const refusal = (code: unknown, message = 'Worker English', status = 400) => Object.assign(new Error(message), { status, code })
 const STOCK_ALIASES = { stock_schema_unavailable: 'stock_receipt_unavailable', stock_transaction_outcome_unknown: 'stock_request_outcome_unknown' }
+// Add product form codes whose own pack key is already a stock-line sentence.
+const FORM_ALIASES = { stock_request_in_flight: 'request_still_saving', product_create_outcome_unknown: 'product_save_result_unknown' }
 // A step-up refusal of a destructive system route (cloudflare/src/lib/destructiveStepUp.ts), restated like the branch rules.
 CODES.push('repair_integrity_restore_permission_required')
 CODES.push('loyalty_points_disabled')
@@ -177,6 +179,18 @@ await runTest('loyalty refusal is localized without promising retroactive points
   assert.match(KM.loyalty_points_disabled, /មុនការកំណត់ពិន្ទុឡើងវិញ.*មិនអាចទទួលពិន្ទុបានទេ/)
 })
 
+await runTest('a second Save still running and an unknown create are read in Khmer on the Add product form', async () => {
+  uiLanguage = 'km'; packServed = KM
+  for (const [code, key, status] of [['stock_request_in_flight', 'request_still_saving', 409], ['product_create_outcome_unknown', 'product_save_result_unknown', 503]] as const) {
+    assert.ok(EN[key] && KM[key] && !/\bline\b/i.test(EN[key]), key + ': both packs, and it names no stock line')
+    const error = refusal(code, 'Worker English', status)
+    await lang.restateBranchRefusal(error)
+    assert.equal(error.message, KM[key], code)
+    assert.equal((error as { status?: number }).status, status, code + ' keeps its status')
+  }
+  uiLanguage = 'en'
+})
+
 await runTest('queue-unavailable HTTP refusal keeps retryable 503 and stable code in Khmer', async () => {
   uiLanguage = 'km'; packServed = KM
   const error = refusal('import_queue_required', EN.import_queue_required, 503)
@@ -229,7 +243,7 @@ await runTest('money_precision_review_needed: six Worker sites, one accurate cla
 })
 
 await runTest('the restated codes match the Worker refusals and their language pack keys', () => {
-  assert.deepEqual(Object.keys(lang.RESTATED_REFUSAL_KEYS).sort(), [...CODES, ...Object.keys(STOCK_ALIASES)].sort())
+  assert.deepEqual(Object.keys(lang.RESTATED_REFUSAL_KEYS).sort(), [...CODES, ...Object.keys(STOCK_ALIASES), ...Object.keys(FORM_ALIASES)].sort())
   for (const code of CODES) {
     assert.equal(lang.RESTATED_REFUSAL_KEYS[code], code)
     assert.ok(EN[code] && KM[code] && EN[code] !== KM[code] && /[ក-៿]/.test(KM[code]), `${code} is a real pair`)
