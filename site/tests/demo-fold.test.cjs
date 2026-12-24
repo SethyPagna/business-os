@@ -680,6 +680,15 @@ check('folded session filters, invoice states and report views show the short te
   assert.deepStrictEqual(texts(views), ['Payments3', 'Reasons0', 'Expenses0'])
 })
 
+check('a narrow receipt puts the product name on its own line, and the exchange rate stays whole', () => {
+  assert.ok(/container-type:\s*inline-size/.test(bodyOf('.rp-paper')))
+  const narrow = css.split('@container (max-width: 230px)')[1]
+  assert.ok(narrow, 'no container rule')
+  assert.ok(/\.rp-head > span:first-child, \.rp-item > span:first-child \{ grid-column: 1 \/ -1; \}/.test(narrow))
+  assert.ok(/\.rp-head > span:nth-child\(2\), \.rp-item > span:nth-child\(2\) \{ grid-column-start: 2; \}/.test(narrow))
+  assert.ok(/white-space:\s*nowrap/.test(bodyOf('.rp-row.rp-wrap .rp-v small')))
+})
+
 // Last: it looks at focus after the screen's own promise.
 check('a Count tab chosen from the menu keeps keyboard focus', () => {
   const env = stage(false, 'en')

@@ -1091,6 +1091,13 @@ button.rinfo { display: inline-flex; align-items: center; margin-inline-start: v
 .tl-phone .tl-search { gap: var(--s-4); }
 .rp-row.rp-wrap .rp-l { flex: none; }
 .rp-row.rp-wrap .rp-v { flex: 0 1 auto; white-space: normal; }
+.rp-row.rp-wrap .rp-v small { white-space: nowrap; }
+/* A narrow paper leaves the name too little beside the numbers: it takes its own line above them. */
+.rp-paper { container-type: inline-size; }
+@container (max-width: 230px) {
+  .rp-head > span:first-child, .rp-item > span:first-child { grid-column: 1 / -1; }
+  .rp-head > span:nth-child(2), .rp-item > span:nth-child(2) { grid-column-start: 2; }
+}
 .app-phone .ph-top .ibtn.flat { min-width: 28px; padding: 0 2px; }
 .app-phone .ph-top .ibtn.globe { flex: none; }
 .app-phone .ph-top .avatar.sm { width: 30px; height: 30px; }
