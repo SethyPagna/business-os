@@ -77,7 +77,8 @@ await runTest('receipt preview remains strict-CSP compatible and binds buttons o
   assert.doesNotMatch(source, /onclick\s*=/i)
   assert.doesNotMatch(source, /<script[\s>]/i)
   assert.match(source, /data-receipt-action="print"/)
-  assert.match(source, /data-receipt-action="print">Print<\/button>/)
+  // The label follows the app language (receiptScreenSheet.test.ts).
+  assert.match(source, /data-receipt-action="print">\$\{escapeHtml\(word\('print', 'Print'\)\)\}<\/button>/)
   assert.doesNotMatch(source, /Print \/ Save PDF/)
   assert.match(source, /data-receipt-action="close"/)
   assert.match(source, /function attachPrintablePreviewActions/)

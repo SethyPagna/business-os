@@ -403,7 +403,7 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
           })
         } catch (error) {
           if (cancelled || lotBranchRef.current !== branch) return
-          setRowLots((current) => ({ ...current, [id]: { branch, batches: [], error: getErrorMessage(error, t('failed_to_load_data') || 'Failed to load data') } }))
+          setRowLots((current) => ({ ...current, [id]: { branch, batches: [], error: getErrorMessage(error, t('failed_to_load_data') || 'Not loaded') } }))
           // The row can then show only Automatic, with its selector locked, so
           // a received date restored from a draft must not stay behind it: it
           // blocked submit ("choose a received date") with nothing choosable.
@@ -641,7 +641,7 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
         setSingleStockTotalPages(Math.max(1, Number(response?.totalPages || 1) || 1))
       } catch (error) {
         if (!aliveRef.current || !isTrackedRequestCurrent(stockRequestRef, requestId)) return
-        notify(getErrorMessage(error, t('failed_to_load_data') || 'Failed to load data'), 'error')
+        notify(getErrorMessage(error, t('failed_to_load_data') || 'Not loaded'), 'error')
       } finally {
         if (!aliveRef.current || !isTrackedRequestCurrent(stockRequestRef, requestId)) return
         setLoadingProducts(false)
@@ -682,7 +682,7 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
       setSingleStockTotalPages(Math.max(1, Number(response?.totalPages || singleStockTotalPages) || 1))
     } catch (error) {
       if (!aliveRef.current || !isTrackedRequestCurrent(stockRequestRef, requestId)) return
-      notify(getErrorMessage(error, t('failed_to_load_data') || 'Failed to load data'), 'error')
+      notify(getErrorMessage(error, t('failed_to_load_data') || 'Not loaded'), 'error')
     } finally {
       if (aliveRef.current && isTrackedRequestCurrent(stockRequestRef, requestId)) setLoadingMoreProducts(false)
     }
@@ -755,7 +755,7 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
       } catch (error) {
         if (!aliveRef.current || !isTrackedRequestCurrent(batchRequestRef, requestId)) return
         setProductBatches([])
-        notify(getErrorMessage(error, t('failed_to_load_data') || 'Failed to load data'), 'error')
+        notify(getErrorMessage(error, t('failed_to_load_data') || 'Not loaded'), 'error')
       } finally {
         if (!aliveRef.current || !isTrackedRequestCurrent(batchRequestRef, requestId)) return
         setLoadingBatches(false)
@@ -817,7 +817,7 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
         // survive the load it was waiting on and fire against a later one.
         entireBranchAfterLoadRef.current = false
         if (!aliveRef.current || !isTrackedRequestCurrent(multiStockRequestRef, requestId)) return
-        notify(getErrorMessage(error, t('failed_to_load_data') || 'Failed to load data'), 'error')
+        notify(getErrorMessage(error, t('failed_to_load_data') || 'Not loaded'), 'error')
       } finally {
         if (!aliveRef.current || !isTrackedRequestCurrent(multiStockRequestRef, requestId)) return
         setLoadingMultiProducts(false)

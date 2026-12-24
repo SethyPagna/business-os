@@ -563,10 +563,10 @@ async function main() {
     const kinds = (body) => (section(body, 'imports')?.items || []).map((item) => item.label)
     const productsUser = { id: 11, username: 'prod', name: 'Prod', role_code: 'staff', permissions: JSON.stringify({ products: true }) }
     const contactsUser = { id: 12, username: 'cont', name: 'Cont', role_code: 'staff', permissions: JSON.stringify({ contacts: true }) }
-    assert.deepEqual(kinds(await summary(ADMIN)).sort(), ['customers import', 'products import'], 'control: the admin sees both jobs')
-    assert.deepEqual(kinds(await summary(productsUser)), ['products import'], 'a products-only user sees only the products job')
-    assert.deepEqual(kinds(await summary(contactsUser)), ['customers import'], 'a contacts-only user sees only the customers job')
-    assert.deepEqual(kinds(await summary(productsUser)), ['products import'], 'and again after the other user warmed nothing new')
+    assert.deepEqual(kinds(await summary(ADMIN)).sort(), ['Customer import', 'Product import'], 'control: the admin sees both jobs')
+    assert.deepEqual(kinds(await summary(productsUser)), ['Product import'], 'a products-only user sees only the products job')
+    assert.deepEqual(kinds(await summary(contactsUser)), ['Customer import'], 'a contacts-only user sees only the customers job')
+    assert.deepEqual(kinds(await summary(productsUser)), ['Product import'], 'and again after the other user warmed nothing new')
   })
 
   await check('GET /summary/items returns the whole inventory list for "show all", gated like the section', async () => {

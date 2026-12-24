@@ -444,7 +444,7 @@ export default function Branches({ embedded = false, view, showSectionNavigation
     setStatsError('')
     void withLoaderTimeout(() => getBranchSummary(), 'Branch summary', BRANCHES_LIST_TIMEOUT_MS)
       .then((summary) => { if (current) setBranchSummary(summary as Record<string, number>) })
-      .catch((error) => { if (current) { setBranchSummary(null); setStatsError(getErrorMessage(error, tr('failed_to_load_data', 'Failed to load data'))) } })
+      .catch((error) => { if (current) { setBranchSummary(null); setStatsError(getErrorMessage(error, tr('failed_to_load_data', 'Not loaded'))) } })
       .finally(() => { if (current) setStatsLoading(false) })
     return () => { current = false }
   }, [statsOpen, isActive, statsRefresh, tr])
@@ -497,7 +497,7 @@ export default function Branches({ embedded = false, view, showSectionNavigation
           : null
       } catch {
         reparkDeniedRestore(entry)
-        notify(tr('failed_to_load_data', 'Failed to load data'), 'warning')
+        notify(tr('failed_to_load_data', 'Not loaded'), 'warning')
         return false
       }
       if (!currentBranch) {
@@ -707,7 +707,7 @@ export default function Branches({ embedded = false, view, showSectionNavigation
         }
 
         if (!result.hasAnySuccess) {
-          throw new Error(getFirstLoaderError(result.errors, tr('failed_to_load_data', 'Failed to load data')))
+          throw new Error(getFirstLoaderError(result.errors, tr('failed_to_load_data', 'Not loaded')))
         }
 
         loadedOnceRef.current = true
@@ -715,7 +715,7 @@ export default function Branches({ embedded = false, view, showSectionNavigation
         return result
       } catch (error) {
         if (!isTrackedRequestCurrent(loadRequestRef, requestId)) return null
-        const message = getErrorMessage(error, tr('failed_to_load_data', 'Failed to load data'))
+        const message = getErrorMessage(error, tr('failed_to_load_data', 'Not loaded'))
         if (!silent && !loadedOnceRef.current) {
           setLoadError(message)
         } else if (!silent) {
@@ -962,7 +962,7 @@ export default function Branches({ embedded = false, view, showSectionNavigation
         )
         setBranchStocks((prev) => ({ ...prev, [branchId]: stock }))
       } catch (error) {
-        notify(getErrorMessage(error, tr('failed_to_load_data', 'Failed to load data')), 'warning')
+        notify(getErrorMessage(error, tr('failed_to_load_data', 'Not loaded')), 'warning')
         return
       }
     }
@@ -1007,7 +1007,7 @@ export default function Branches({ embedded = false, view, showSectionNavigation
         },
       }))
     } catch (error) {
-      notify(getErrorMessage(error, tr('failed_to_load_data', 'Failed to load data')), 'warning')
+      notify(getErrorMessage(error, tr('failed_to_load_data', 'Not loaded')), 'warning')
     }
   }
 
@@ -1032,7 +1032,7 @@ export default function Branches({ embedded = false, view, showSectionNavigation
         return { ...prev, [branchId]: next }
       })
     } catch (error) {
-      notify(getErrorMessage(error, tr('failed_to_load_data', 'Failed to load data')), 'warning')
+      notify(getErrorMessage(error, tr('failed_to_load_data', 'Not loaded')), 'warning')
     }
   }
 

@@ -463,7 +463,7 @@ function DeliveryForm({ contact, onSave, onUseExisting, onClose, t }: DeliveryFo
         <p className="text-xs text-gray-400">{t('delivery_option_hint') || 'Provide driver name or phone number.'}</p>
 
         {localError ? (
-          <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900/40 dark:bg-red-950/30 dark:text-red-300">
+          <div className="ui-error">
             {localError}
           </div>
         ) : null}
@@ -835,7 +835,7 @@ function DeliveryTab({ t, notify, active = true, initialSearch }: DeliveryTabPro
           setLoadError(message)
           notify(message, 'error')
         } else {
-          const refreshMessage = tr('delivery_contacts_refresh_failed', 'Unable to refresh delivery contacts right now. Showing the latest loaded data.')
+          const refreshMessage = tr('delivery_contacts_refresh_failed', 'Not refreshed. Showing last loaded.')
           setLoadError((current) => current || refreshMessage)
           notify(refreshMessage, 'warning')
         }

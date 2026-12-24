@@ -16,6 +16,7 @@ import {
   WRITE_IDEMPOTENCY_CONFLICT, type WriteReceiptKey,
 } from '../lib/auditWriteReceipt'
 import { isSafeLinkUrl } from '../lib/safeLinkUrl'
+import { DATE_WINDOW_REVERSED_CODE, DATE_WINDOW_REVERSED_MESSAGE, dateWindowReversed } from '../lib/productDiscountGate'
 
 const app = new Hono<{ Bindings: Env; Variables: { user: SessionUser } }>()
 app.use('*', requireAuth)
@@ -198,6 +199,7 @@ function ruleWriteError(input: ReturnType<typeof normalizeRuleWrite>, body: Rule
   // partial writes).
   if (String(body.starts_at || '').trim() && !input.starts_at) return 'Start date is not a real date (use dd/mm/yyyy)'
   if (String(body.ends_at || '').trim() && !input.ends_at) return 'End date is not a real date (use dd/mm/yyyy)'
+  if (dateWindowReversed(input.starts_at, input.ends_at)) return DATE_WINDOW_REVERSED_MESSAGE
   return null
 }
 
@@ -440,6 +442,7 @@ app.post('/', requireWebsiteEditor, async (c) => {
   if (input.link_type === 'product' && !input.link_product_id) return c.json({ error: 'Choose a product to link to' }, 400)
   if (input.link_type === 'url' && !input.link_url) return c.json({ error: 'Enter a link URL' }, 400)
   if (input.link_type === 'url' && !isSafeLinkUrl(body.link_url)) return c.json(UNSAFE_LINK_ERROR, 400)
+  if (dateWindowReversed(input.starts_at, input.ends_at)) return c.json({ error: DATE_WINDOW_REVERSED_MESSAGE, code: DATE_WINDOW_REVERSED_CODE }, 400)
 
   const db = getDb(c.env)
   const receipt: Receipt = {
@@ -503,6 +506,7 @@ app.put('/:id', requireWebsiteEditor, async (c) => {
   if (input.link_type === 'product' && !input.link_product_id) return c.json({ error: 'Choose a product to link to' }, 400)
   if (input.link_type === 'url' && !input.link_url) return c.json({ error: 'Enter a link URL' }, 400)
   if (input.link_type === 'url' && !isSafeLinkUrl(body.link_url)) return c.json(UNSAFE_LINK_ERROR, 400)
+  if (dateWindowReversed(input.starts_at, input.ends_at)) return c.json({ error: DATE_WINDOW_REVERSED_MESSAGE, code: DATE_WINDOW_REVERSED_CODE }, 400)
   const receipt: Receipt = {
     key: { actorId: Number(user.id), action: 'update', entity: 'promotion', requestId: requestId.id },
     canonical: canonicalWriteRequest({ id, expected_updated_at: expectedUpdatedAt, input }),

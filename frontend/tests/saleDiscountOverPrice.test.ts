@@ -86,11 +86,11 @@ const pos = read('../src/components/pos/POS.tsx')
 assert.equal((pos.match(/catch \(error\) \{ refusal = error; return item \}/g) || []).length, 2, 'price edit and discount edit both keep the line and surface the refusal')
 assert.equal((pos.match(/if \(refusal\) \{ notify\(pricingRefusalText\(refusal\), 'error'\); return \}/g) || []).length, 2)
 assert.match(pos, /throw pricedCart\.error \?\? new Error\('money_precision_unavailable'\)/, 'the basket keeps the refusal code instead of flattening it')
-assert.match(pos, /<div role="alert" className="text-red-600">\{pricingRefusalText\(v1Basket\.error\)\}<\/div>/)
+assert.match(pos, /<div role="alert" className="ui-error">\{pricingRefusalText\(v1Basket\.error\)\}<\/div>/)
 
 // 8. Parity with the Worker: identical evaluator body and the same refusal in the historical kernel.
 const worker = read('../../cloudflare/src/lib/saleItemPricing.ts'), front = read('../src/utils/saleItemPricing.ts')
-const body = (source: string) => source.split('/** Guard the exact authorized SELECT * capture')[0].replace(/from '\.\/(moneyPrecision|promotionRules)(?:\.ts)?'/g, "from './$1'").trim()
+const body = (source: string) => source.split('/** Guard the exact authorized SELECT * capture')[0].replace(/from '\.\/(moneyPrecision|promotionRules|businessDateWindow)(?:\.ts)?'/g, "from './$1'").replace("from './businessTimeBounds.ts'", "from './businessDateWindow'").trim()
 assert.equal(body(front), body(worker), 'evaluator, refusal classes and receipt allocation are byte-identical')
 const workerHistorical = read('../../cloudflare/src/lib/historicalSalePricing.ts').replace(/from '\.\/(\w+)'/g, "from './$1.ts'"), frontHistorical = read('../src/utils/historicalSalePricing.ts')
 assert.equal(frontHistorical, workerHistorical, 'historical kernel is identical apart from import suffixes')

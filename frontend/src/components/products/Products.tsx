@@ -1,4 +1,5 @@
 import type { MergeCostReview } from '../../api/productWriteTransport.ts'
+import { loadErrorClass } from '../../api/readBudgetShed.ts'
 import { priceText } from '../../utils/pricing.ts'
 import ProductNameRail from '../shared/ProductNameRail'
 import { localizeBranchRuleError } from '../../api/branchRuleErrors.ts'
@@ -2186,7 +2187,7 @@ function ProductsFullEditor() {
         }
 
         if (!result.hasAnySuccess) {
-          throw new Error(getFirstLoaderError(result.errors, tr('products_load_failed', 'Failed to load products')))
+          throw new Error(getFirstLoaderError(result.errors, tr('products_load_failed', 'Products not loaded')))
         }
         loadedOnceRef.current = true
         setLoadError(null)
@@ -2196,12 +2197,12 @@ function ProductsFullEditor() {
         }
       } catch (e) {
         if (!isTrackedRequestCurrent(loadRequestRef, requestId)) return
-        const nextMessage = getErrorMessage(e, tr('products_load_failed', 'Failed to load products'))
+        const nextMessage = getErrorMessage(e, tr('products_load_failed', 'Products not loaded'))
         if (!loadedOnceRef.current) {
           setLoadError(nextMessage)
           notify(nextMessage, 'error')
         } else if (!silent) {
-          notify(tr('products_refresh_failed', 'Unable to refresh products right now. Showing the latest loaded data.'), 'warning')
+          notify(tr('products_refresh_failed', 'Not refreshed. Showing last loaded.'), 'warning')
         }
       } finally {
         if (loadWatchdogRef.current !== null) window.clearTimeout(loadWatchdogRef.current)
@@ -2903,49 +2904,37 @@ function ProductsFullEditor() {
     }))) return
     const snapshots = snapshotProductsByIds(selectedVisibleIds)
     setBulkActionBusy(true)
-    const failedIds: number[] = []
-    let done = 0
-    let failed = 0
-    let removed: RecordedStockRemoval[] = []
     try {
-      const idsToClear: number[] = []
-      for (const id of selectedVisibleIds) {
-        try {
-          idsToClear.push(Number(id))
-          done++
-        } catch {
-          failed++
-          failedIds.push(Number(id))
-        }
+      const idsToClear = selectedVisibleIds.map(Number)
+      // Pin before the call, not after -- clearProductStockByIds already
+      // awaits its own load(true) internally, so by the time it returns the
+      // refresh has already happened. Same pinning rationale as
+      // runBulkProductUpdates: zeroing stock is exactly what an active
+      // stock-status filter (e.g. "In stock") would otherwise immediately
+      // drop the row for.
+      for (const snapshot of snapshots) {
+        if (!snapshot?.id || !idsToClear.includes(Number(snapshot.id))) continue
+        const zeroedBranchStock = Array.isArray(snapshot.branch_stock)
+          ? snapshot.branch_stock.map((entry) => ({ ...entry, quantity: 0 }))
+          : snapshot.branch_stock
+        pinnedEditedProductsRef.current.set(Number(snapshot.id), {
+          ...snapshot,
+          stock_quantity: 0,
+          branch_stock: zeroedBranchStock,
+        } as ProductRecord)
       }
-      if (idsToClear.length) {
-        // Pin before the call, not after -- clearProductStockByIds already
-        // awaits its own load(true) internally, so by the time this line
-        // returns the refresh has already happened. Same pinning rationale
-        // as runBulkProductUpdates above: zeroing stock is exactly what an
-        // active stock-status filter (e.g. "In stock") would otherwise
-        // immediately drop the row for.
-        for (const snapshot of snapshots) {
-          if (!snapshot?.id || !idsToClear.includes(Number(snapshot.id))) continue
-          const zeroedBranchStock = Array.isArray(snapshot.branch_stock)
-            ? snapshot.branch_stock.map((entry) => ({ ...entry, quantity: 0 }))
-            : snapshot.branch_stock
-          pinnedEditedProductsRef.current.set(Number(snapshot.id), {
-            ...snapshot,
-            stock_quantity: 0,
-            branch_stock: zeroedBranchStock,
-          } as ProductRecord)
-        }
-        removed = await clearProductStockByIds(idsToClear, 'Bulk set out of stock')
-      }
+      const { removed, failedIds } = await clearProductStockByIds(idsToClear, 'Bulk set out of stock')
+      const failed = failedIds.length
+      const done = idsToClear.length - failed
+      const removedProducts = new Set(removed.map((entry) => entry.productId)).size
       setSelectedIds(new Set(failedIds))
-      if (done > 0 && removed.length) {
+      if (removed.length) {
         // REVERT-SET: Undo puts back exactly what this removed, per branch;
         // Redo takes exactly that again -- never "back to the snapshot" (which
         // erased deliveries received since) nor "whatever is there now".
         const recorded = removed
         actionHistory.pushAction({
-          label: `Set ${done} product${done === 1 ? '' : 's'} out of stock`,
+          label: `Set ${removedProducts} product${removedProducts === 1 ? '' : 's'} out of stock`,
           undo: () => replayRecordedRemovals(recorded, 'undo', 'Undo out-of-stock action'),
           redo: () => replayRecordedRemovals(recorded, 'redo', 'Redo out-of-stock action'),
         })
@@ -4307,37 +4296,39 @@ function ProductsFullEditor() {
   // REVERT-SET: the Undo (put back) / Redo (take again) of a recorded
   // out-of-stock action -- exactly the units it removed, per branch.
   const replayRecordedRemovals = useCallback(async (removals: RecordedStockRemoval[], direction: 'undo' | 'redo', reason: string) => {
-    const { recordedRemovalReplay, buildProductStockAdjustmentPayload } = await loadProductWriteHelpers()
-    const writes = recordedRemovalReplay(removals, direction)
-    const run = await runConcurrentTasks(writes, async (write: ReturnType<typeof recordedRemovalReplay>[number]) => {
-      await runProductStockMutation(
-        () => productApi.adjustStock(buildProductStockAdjustmentPayload({ id: write.productId }, {
-          productId: write.productId, type: write.type, quantity: write.quantity, branchId: write.branchId, reason,
-          // Putting back what this action removed is a correction, not a receipt.
-          ...(write.type === 'add' ? { attribution: 'correction' } : {}),
-          user: { id: user?.id, name: user?.name },
-        })),
+    const { recordedRemovalReplay, buildProductStockAdjustmentPayload, sendRecordedReplay } = await loadProductWriteHelpers()
+    await sendRecordedReplay(removals, direction, recordedRemovalReplay(removals, direction), (write, clientRequestId) => (
+      runProductStockMutation(
+        () => productApi.adjustStock({
+          ...buildProductStockAdjustmentPayload({ id: write.productId }, {
+            productId: write.productId, type: write.type, quantity: write.quantity, branchId: write.branchId, reason,
+            // Putting back what this action removed is a correction, not a receipt.
+            ...(write.type === 'add' ? { attribution: 'correction' } : {}),
+            user: { id: user?.id, name: user?.name },
+          }),
+          client_request_id: clientRequestId,
+        }),
         direction === 'undo' ? 'Restore product branch stock' : 'Clear product stock',
       )
-    })
-    if (run.failures.length) throw (run.failures[0]?.error || new Error('Failed to replay the stock change'))
+    ))
     await load(true)
   }, [load, runProductStockMutation, user?.id, user?.name])
 
   // REVERT-SET: the Undo (move back) / Redo (move again) of a recorded branch
   // move -- exactly the units it transferred, as a transfer.
   const replayRecordedTransfers = useCallback(async (transfers: RecordedStockTransfer[], direction: 'undo' | 'redo', reason: string) => {
-    const { recordedTransferReplay, buildProductTransferStockPayload } = await loadProductWriteHelpers()
-    const moves = recordedTransferReplay(transfers, direction)
-    const run = await runConcurrentTasks(moves, async (move: RecordedStockTransfer) => {
-      await runProductStockMutation(
-        () => productApi.transferStock(buildProductTransferStockPayload({ id: move.productId }, move, {
-          productId: move.productId, reason, user: { id: user?.id, name: user?.name },
-        })),
+    const { recordedTransferReplay, buildProductTransferStockPayload, sendRecordedReplay } = await loadProductWriteHelpers()
+    await sendRecordedReplay(transfers, direction, recordedTransferReplay(transfers, direction), (move, clientRequestId) => (
+      runProductStockMutation(
+        () => productApi.transferStock({
+          ...buildProductTransferStockPayload({ id: move.productId }, move, {
+            productId: move.productId, reason, user: { id: user?.id, name: user?.name },
+          }),
+          client_request_id: clientRequestId,
+        }),
         'Move product branch stock',
       )
-    })
-    if (run.failures.length) throw (run.failures[0]?.error || new Error('Failed to replay the branch move'))
+    ))
     await load(true)
   }, [load, runProductStockMutation, user?.id, user?.name])
 
@@ -4469,9 +4460,9 @@ function ProductsFullEditor() {
 
   // Returns what it actually removed, per product and branch (REVERT-SET: the
   // action's Undo/Redo replays exactly that, never "whatever is there now").
-  const clearProductStockByIds = useCallback(async (productIds: EntityId[] = [], reason = 'Set products out of stock'): Promise<RecordedStockRemoval[]> => {
+  const clearProductStockByIds = useCallback(async (productIds: EntityId[] = [], reason = 'Set products out of stock'): Promise<{ removed: RecordedStockRemoval[]; failedIds: number[] }> => {
     const removed: RecordedStockRemoval[] = []
-    if (!productIds.length) return removed
+    if (!productIds.length) return { removed, failedIds: [] }
     const {
       buildProductClearStockAdjustments,
       buildProductStockAdjustmentPayload,
@@ -4500,9 +4491,11 @@ function ProductsFullEditor() {
       })
       if (branchRun.failures.length) throw (branchRun.failures[0]?.error || new Error('Failed to clear branch stock'))
     })
-    if (clearRun.failures.length) throw (clearRun.failures[0]?.error || new Error('Failed to clear product stock'))
+    // A failed line is reported, not thrown: the lines already removed must still reach History so they can be undone.
+    const failedIds = clearRun.failures.map((failure) => Number(failure.item))
+    for (const id of failedIds) pinnedEditedProductsRef.current.delete(id)
     await load(true)
-    return removed
+    return { removed, failedIds }
   }, [fetchProductsByIds, load, user?.id, user?.name])
 
   const moveProductsToBranch = useCallback(async (productIds: EntityId[] = [], branchId: unknown, reason = 'Bulk branch change') => {
@@ -5153,7 +5146,7 @@ function ProductsFullEditor() {
   if (loadError && !loading && !products.length && !categories.length && !units.length && !branches.length) return (
     <div className="flex-1 flex flex-col items-center justify-center gap-4 p-8">
       <div className="text-4xl">!</div>
-      <p className="text-red-600 dark:text-red-400 font-medium">{loadError}</p>
+      <p role="alert" className={loadErrorClass(loadError)}>{loadError}</p>
       <button type="button" onClick={() => load(false)} className="btn-primary">Retry</button>
     </div>
   )
@@ -6004,7 +5997,7 @@ function ProductsFullEditor() {
                 const productId = Number(detail?.productId || modalProduct.id || 0)
                 const draftKey = String(detail?.draftKey || '')
                 if (!productId || !draftKey) {
-                  notify(tr('unable_to_minimize', 'Unable to minimize this edit.', 'មិនអាចបង្រួមការកែប្រែនេះបានទេ។'), 'error')
+                  notify(tr('unable_to_minimize', 'Not minimized', 'មិនអាចបង្រួមការកែប្រែនេះបានទេ។'), 'error')
                   return
                 }
                 minimizeWork({

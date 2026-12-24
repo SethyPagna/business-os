@@ -59,4 +59,14 @@ const appContextSource = readFileSync(new URL('../src/AppContext.tsx', import.me
 assert.match(appSource, /presentWriteError\(error, t\)/, 'the global banner must use the shared presenter')
 assert.match(appContextSource, /presentWriteError\(writeError, t\)/, 'the Settings save error toast must use the shared presenter')
 
+// The save may have reached the server: the bar itself, with no tap, says to check before saving again.
+for (const pack of [en, km]) {
+  const unknown = presentWriteError({ code: 'write_outcome_unknown' }, translate(pack))
+  assert.equal(unknown.barText, pack.write_outcome_unknown_bar)
+}
+assert.match(en.write_outcome_unknown_bar, /Result unknown\. Check the record first\./)
+assert.match(km.write_outcome_unknown_bar, /ពិនិត្យកំណត់ត្រា/)
+assert.equal(presentWriteError({ code: 'validation_failed' }, translate(en)).barText, en.write_rejected_title)
+assert.match(appSource, /<span className="ui-notice-text">\{presentation\.barText\}<\/span>/, 'the bar draws the sentence, not only the short title')
+
 console.log('write error presentation: all cases pass')

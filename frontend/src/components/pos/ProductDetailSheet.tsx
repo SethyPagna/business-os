@@ -705,7 +705,7 @@ export default function ProductDetailSheet({
   }
   const pickButtonLabel = pickLabel || t('select') || 'Select'
   const batchLoadFailure = (
-    <div role="alert" className="flex items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-2 py-1.5 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/20 dark:text-red-300">
+    <div role="alert" className="ui-error flex items-center justify-between gap-2">
       <span className="min-w-0 flex-1 truncate" title={batchesError}>{batchesError || posCopy('Could not load received dates', 'មិនអាចផ្ទុកថ្ងៃចូលបានទេ')}</span>
       <button type="button" className="shrink-0 rounded px-2 py-1 font-semibold underline underline-offset-2" onClick={() => setBatchesReloadKey((key) => key + 1)}>
         {t('retry') || posCopy('Retry', 'ព្យាយាមម្ដងទៀត')}

@@ -67,6 +67,7 @@ import { stockReceiptGateCode, stockReceiptGateMessage, appendReceiptNotes, FREE
 import type { Env } from '../index'
 import { productSupplierChanged } from './productSupplierGate'
 import { productDiscountChanged } from './productDiscountGate'
+import { DATE_WINDOW_REVERSED_CODE, DATE_WINDOW_REVERSED_MESSAGE, dateWindowReversed } from './productDiscountGate'
 import { getDb, getImportFencedDb, isImportMaintenanceFenceError, isRetryableD1Error, type D1Compat } from './db'
 import { purgeImportIncomingFiles } from './importIncomingFiles'
 import { freePlanRefusalSuffix, getPlanLimits } from './planTier'
@@ -1949,6 +1950,10 @@ export async function classifyProducts(
     const costWasBlank = costUsd === null && costKhr === null
     if (!name) {
       results.push({ rowNumber: row._rowNumber, action: 'error', identifier: sku || barcode || null, existingId: null, message: 'Missing required field: name', changes: {}, data: row })
+      continue
+    }
+    if (dateWindowReversed(str(row.discount_starts_at), str(row.discount_ends_at))) {
+      results.push({ rowNumber: row._rowNumber, action: 'error', code: DATE_WINDOW_REVERSED_CODE, identifier: sku || barcode || name, existingId: null, message: `${DATE_WINDOW_REVERSED_CODE}: ${DATE_WINDOW_REVERSED_MESSAGE}`, changes: {}, data: row })
       continue
     }
     // '||' inside a category/brand CSV cell means "this product is in
@@ -5478,7 +5483,7 @@ export async function runImportAnalyze(env: Env, jobId: string, queueLatencyMs?:
     `).run({ id: jobId, total, errored: byAction.error, warned, summary: JSON.stringify(summary) })
     console.log('[import-timing] analyze done', jobId, summary.timings.analyze)
   } catch (error) {
-    if (error instanceof StockTransactionUnavailableError || error instanceof StockTransactionOutcomeUnknownError || isImportMaintenanceFenceError(error)) throw error
+    if (error instanceof StockTransactionUnavailableError || error instanceof StockTransactionOutcomeUnknownError || isImportMaintenanceFenceError(error) || (error as { code?: unknown } | null)?.code === 'outcome_unknown') throw error
     await markJobFailed(db, jobId, (error as Error).message || 'Analyze failed')
     throw error
   } finally {
@@ -6596,7 +6601,7 @@ async function applyStockActionsContinuation(
         touched.push(...unitRows)
         delete stock.deferredRow
       } catch (error) {
-        if (error instanceof StockTransactionUnavailableError || error instanceof StockTransactionOutcomeUnknownError || isImportMaintenanceFenceError(error) || (typeof isRetryableD1Error === 'function' && isRetryableD1Error(error))) throw error
+        if (error instanceof StockTransactionUnavailableError || error instanceof StockTransactionOutcomeUnknownError || isImportMaintenanceFenceError(error) || (typeof isRetryableD1Error === 'function' && isRetryableD1Error(error)) || (error as { code?: unknown } | null)?.code === 'outcome_unknown') throw error
         if (error instanceof StockQueryBudgetDeferred) {
           if (budget.physicalBatches !== beforePhysical || stock.deferredRow !== record.row_number) {
             if (budget.physicalBatches === beforePhysical) stock.deferredRow = record.row_number
@@ -6682,6 +6687,11 @@ export const HISTORICAL_SALES_IMPORT_CONCURRENCY = 12
 // progress bar needs).
 export function isD1CpuLimitError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error || '')
+  // The other backend says it by code. An unknown outcome is never split: the first half could apply twice.
+  if (error instanceof Error && error.name === 'SqlError') {
+    const code = (error as { code?: unknown }).code
+    return code === 'too_large' || (code !== 'outcome_unknown' && /tim(?:ed?)?[ -]?out|SQLITE_INTERRUPT|interrupted/i.test(message))
+  }
   return /CPU time limit|D1_ERROR/i.test(message)
 }
 
@@ -8045,7 +8055,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
   } catch (error) {
     const budget = (db as BudgetDb)[STOCK_QUERY_BUDGET]
     if (budget) budget.reserve = 2
-    if (error instanceof StockTransactionUnavailableError || error instanceof StockTransactionOutcomeUnknownError || isImportMaintenanceFenceError(error)) throw error
+    if (error instanceof StockTransactionUnavailableError || error instanceof StockTransactionOutcomeUnknownError || isImportMaintenanceFenceError(error) || (error as { code?: unknown } | null)?.code === 'outcome_unknown') throw error
     const stockError = productStockGuardError(error)
     const refusalCode = error && typeof error === 'object' && 'code' in error ? String(error.code) : ''
     const savedRefusal = ['stock_import_unit_over_tier_budget', 'stock_import_reconcile_over_tier_budget', 'import_queue_required'].includes(refusalCode)

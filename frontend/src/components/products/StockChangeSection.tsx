@@ -1200,7 +1200,7 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
 
       <div className="flex justify-center"><TopPager>{pager}</TopPager></div>
       {loadError ? (
-        <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-600 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-300">
+        <div className="ui-error">
           {loadError}
           <button type="button" className="ml-2 underline" onClick={() => void load({ fresh: true })}>{tr(t, 'retry', 'Retry')}</button>
         </div>
@@ -1259,7 +1259,7 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
                     {row.branchName ? ` · ${row.branchName}` : ''}
                     {row.reason ? ` · ${row.reason}` : ''}
                   </span>
-                  <div className="mt-0.5 break-words text-rose-700 dark:text-rose-300">
+                  <div className="ui-error-field mt-0.5 break-words">
                     {row.failure ? stockFailureText({ code: row.failure.code, message: row.failure.message }, (key, fallback) => tr(t, key, fallback), row.failure.message) : null}
                     {row.failure?.available != null ? ` (${tr(t, 'available', 'Available')}: ${row.failure.available})` : ''}
                   </div>

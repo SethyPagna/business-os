@@ -27,6 +27,8 @@ export const P_ROUTES: string[] = [
   ...group('batches', ['GET /picker-lots', 'POST']),
   ...group('customers', ['GET', 'POST', 'PUT /:id', 'GET /check-duplicate', 'GET /membership/:membershipNumber']),
   ...group('delivery-contacts', ['GET', 'POST', 'PUT /:id', 'GET /check-duplicate']),
+  // The database move's operator calls: `abort` and `unlock` are the way out of a locked shop, so no stage refuses them.
+  ...group('internal', ['POST /database-copy/:action']),
   ...group('settings', ['GET', 'GET /meta']),
   ...group('branches', ['GET']),
   ...group('categories', ['GET']),

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import './financialPrecision.test.ts'
-import { parsePosInternalAmount, posV1BasketTotals } from '../src/components/pos/posCore.ts'
+import { posV1BasketTotals } from '../src/components/pos/posCore.ts'
+import { redeemUnitValueUsdLegacy, redeemUnitValueUsdV1 } from '../src/utils/pointsRedemptionRule.ts'
 import { nativeChangeAmounts } from '../src/utils/moneyPrecision.ts'
 
 // Actual component declarations: v0 retains cents/whole-riel calculations;
@@ -15,7 +16,7 @@ function declaration(name: string, env: Record<string, unknown>): number {
   return new Function(...Object.keys(env), code + '\n; return ' + name + ';')(...Object.values(env))
 }
 for (const [input, v0, v1] of [['0.25', .25, .25], ['0.50', .5, .5], ['1.2345', 1.23, 1.2345]] as const) {
-  const env = { settings: { customer_portal_redeem_value_usd: input }, asText: String, parsePosInternalAmount }
+  const env = { settings: { customer_portal_redeem_value_usd: input }, redeemUnitValueUsdV1, redeemUnitValueUsdLegacy }
   assert.equal(declaration('redeemValueUsdStep', { ...env, moneyVersion: 0 }), v0)
   assert.equal(declaration('redeemValueUsdStep', { ...env, moneyVersion: 1 }), v1)
 }

@@ -46,7 +46,7 @@ import { buildContactMatchClause } from '../lib/contactSearch'
 import { buildSalesCustomerMatchClause } from '../lib/salesCustomerSearch'
 import { buildContactIdClause, parseContactIdFilter, CONTACT_ID_FILTER_MAX } from '../lib/contactIds'
 import { buildContactPickerSql, buildSalesCustomerPickerSql, CONTACT_PICKER_DEFAULT_LIMIT, CONTACT_PICKER_MAX_LIMIT, SALES_PICKER_RANK_PARAM, salesPickerRankKey } from '../lib/contactPicker'
-import { deleteDeliveryContactUnlessUsed } from '../lib/contactDeleteGuard'
+import { buildContactHistoryGuard, contactHasHistoryBody, deleteDeliveryContactUnlessUsed, isContactHasHistoryError } from '../lib/contactDeleteGuard'
 import { createBulkDeleteJob, getBulkDeleteJob, reapStalledBulkDeleteJobs, type BulkDeleteEntityType } from '../lib/bulkDeleteEngine'
 import { bumpVersion, bumpVersions, getVersionWithFallback, getVersionsWithFallback } from '../lib/cache'
 import { cacheIdentity } from '../lib/cache'
@@ -2243,20 +2243,26 @@ function registerContactRoutes(config: ContactConfig) {
     }
 
     try {
+      // delivery_contacts were deleted above, behind the sales/fees guard. A customer or supplier with history is never
+      // deleted: the guard sits in the delete's own batch, so nothing can be added between the check and the delete.
       if (config.table === 'customers') {
         await db.batch([
           anonymousCustomerGuardStatement(id),
+          buildContactHistoryGuard('customers', [Number(id)]),
           { sql: 'DELETE FROM customers WHERE id = @customerId', params: { customerId: id } },
         ])
-      } else if (config.table !== 'delivery_contacts') {
-        // delivery_contacts were deleted above, behind the sales/fees guard
-        await db.prepare(`DELETE FROM ${config.table} WHERE id = @id`).run({ id })
+      } else if (config.table === 'suppliers') {
+        await db.batch([
+          buildContactHistoryGuard('suppliers', [Number(id)]),
+          { sql: `DELETE FROM ${config.table} WHERE id = @id`, params: { id } },
+        ])
       }
     } catch (error) {
       if (config.table === 'customers' && (await anonymousCustomerIds(db, [id])).has(Number(id))) return anonymousCustomerMutationResponse(c)
+      if ((config.table === 'customers' || config.table === 'suppliers') && isContactHasHistoryError(error)) return c.json(contactHasHistoryBody(config.table, current.name), 409)
       throw error
     }
-    await audit(c.env, user?.id ?? null, actorSnapshot(user), 'delete', config.entity, id, { name: current.name })
+    await audit(c.env, user?.id ?? null, actorSnapshot(user), 'delete', config.entity, id, { name: current.name }, { before: current, after: null })
     await bumpVersion(c.env, config.table)
     c.executionCtx.waitUntil(broadcast(c.env, config.channel, { action: 'delete', id }))
     return c.json({})

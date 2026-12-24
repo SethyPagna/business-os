@@ -194,7 +194,7 @@ function LegacySubtotalRepair() {
       ) : null}
 
       {previewError ? (
-        <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300" role="alert">
+        <div className="ui-error mt-3" role="alert">
           <span className="font-semibold">{T('legacy_subtotal_not_ready', 'Repair not ready')}:</span> {previewError}
         </div>
       ) : null}
@@ -266,7 +266,7 @@ function LegacySubtotalRepair() {
               />
 
               {applyFailure ? (
-                <div className={`flex items-start gap-2 rounded-lg border p-2 text-xs ${needsNewPreview ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200' : 'border-red-200 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300'}`} role="alert">
+                <div className={`flex items-start gap-2 rounded-lg border p-2 text-xs ${needsNewPreview ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200' : 'ui-error'}`} role="alert">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                   <span>
                     {applyFailure.message}

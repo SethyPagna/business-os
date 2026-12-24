@@ -258,7 +258,9 @@ export function usePortalAccount(bucket: BucketLike, wishlist: WishlistLike, cop
     } catch (err) {
       const code = readPortalErrorCode(err)
       if (absentBefore && !accountRef.current && isDefiniteRefusal(err) && code !== CONSENT_RENEWAL_CODE) clearSignedIn(written)
-      setError(err instanceof Error ? err.message : accountMessage(copyRef.current, 'generic'))
+      setError(code === 'database_move_in_progress'
+        ? copyRef.current('portalDatabaseMoving', 'Database is moving. Try again in a few minutes.', 'កំពុងផ្លាស់ទីមូលដ្ឋានទិន្នន័យ។ សាកល្បងម្តងទៀតក្នុងពេលពីរបីនាទី។')
+        : err instanceof Error ? err.message : accountMessage(copyRef.current, 'generic'))
       setErrorCode(code)
       return false
     } finally {

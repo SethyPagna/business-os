@@ -379,13 +379,15 @@ body[data-public-portal='true'] :focus-visible,
 }
 
 /* ==========================================================================
-   Storefront design tokens (G1/G2) -- ink + brass on ivory, white cards.
+   Storefront design tokens (G1/G2) -- ink + brass on white (owner, Dec 23
+   2026). Cards are told apart by their hairline border and soft shadow, the
+   footer by the quiet inset tint.
    Values mirror PORTAL_TOKENS in components/catalog/portalContrast.ts; the
    contrast test pins both sides, so change them together.
 
    Tokens (scoped to the storefront, never the admin shell):
      --portal-ink          body/heading text
-     --portal-ground       ivory page background (same ivory as nav-chrome.css)
+     --portal-ground       page background: white in light, near-black in dark
      --portal-card         card / sheet surface (white in light)
      --portal-brass        accent for UI parts and LARGE text only (>=3:1)
      --portal-brass-text   darker brass for SMALL text (>=4.5:1 on ground + card)
@@ -393,21 +395,21 @@ body[data-public-portal='true'] :focus-visible,
      --portal-inset        the quiet tint of a secondary block (filter panel, details rows, segment track, notices) with --portal-inset-line as its border
      --portal-band         a section header band or an active state
    Utility classes for components to adopt instead of Tailwind colour classes:
-     .portal-page          ivory page ground + ink text
+     .portal-page          page ground + ink text
      .portal-card          card surface
      .portal-accent        brass colour (icons, rules, large text)
      .portal-accent-bg / .portal-accent-border
      .portal-accent-text   small-text brass
-     .portal-btn-primary   charcoal fill, ivory text (dark: ivory fill, charcoal text)
+     .portal-btn-primary   charcoal fill, white text (dark: ivory fill, charcoal text)
    ========================================================================== */
 html[data-public-portal='true'],
 [data-portal-root='true'] {
   --portal-ink: #23201b;
-  --portal-ground: #f4f1ea;
+  --portal-ground: #ffffff;
   --portal-card: #ffffff;
   --portal-brass: #9c7a3c;
   --portal-brass-text: #7a5c22;
-  --portal-on-ink: #f4f1ea;
+  --portal-on-ink: #ffffff;
   --portal-inset: #faf6ef;
   --portal-inset-line: #e3d9c8;
   --portal-band: #f6ece0;
@@ -426,6 +428,18 @@ html[data-public-portal='true'],
   --portal-inset: #262626;
   --portal-inset-line: #404040;
   --portal-band: #404040;
+}
+
+/* Light only: the footer is one tinted card, so it is told apart from the white page. */
+html:not(.dark) [data-portal-root='true']:not(.dark) [data-portal-footer='true'] {
+  background-color: var(--portal-inset);
+  border: 1px solid var(--portal-inset-line);
+  border-radius: 1rem;
+}
+
+/* slate-500 is 4.42:1 on the tint, under the 4.5 text needs; stone-600 is 7:1. */
+html:not(.dark) [data-portal-root='true']:not(.dark) [data-portal-footer='true'] .text-slate-500 {
+  color: #57534e;
 }
 
 .portal-page {

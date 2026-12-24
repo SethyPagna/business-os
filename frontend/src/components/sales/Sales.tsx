@@ -1,6 +1,7 @@
 import { Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import type { ComponentProps } from 'react'
 import { toggleMultiValue, isMultiActive } from '../../utils/multiSelect'
+import { loadErrorClass } from '../../api/readBudgetShed.ts'
 import { useDebouncedValue } from '../../utils/useDebouncedValue.ts'
 import Download from 'lucide-react/dist/esm/icons/download.js'
 import Settings2 from 'lucide-react/dist/esm/icons/settings-2.js'
@@ -794,7 +795,7 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
     ? currentSalesStatsRead.value : null
   const salesStatsError = currentSalesStatsRead?.status === 'error'
     || (currentSalesStatsRead?.status === 'ready' && salesStats === null)
-    ? translateOr('sales_load_failed', 'Failed to load sales') : null
+    ? translateOr('sales_load_failed', 'Sales not loaded') : null
   const salesReadError = loadError || salesStatsError
 
   const clearLoadWatchdog = useCallback(() => {
@@ -883,7 +884,7 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
         if (!isCurrent()) { superseded = isOwnRequest() && !isLatestQuery(); return }
         console.error('[Sales] load failed:', getErrorMessage(error, 'Unknown sales load error'))
         if (!silent && !loadedOnceRef.current) {
-          setLoadError(getErrorMessage(error, translateOr('sales_load_failed', 'Failed to load sales')))
+          setLoadError(getErrorMessage(error, translateOr('sales_load_failed', 'Sales not loaded')))
         } else if (!silent) {
           setLoadError(translateOr('sales_refresh_failed', 'Sales could not refresh right now. Showing the latest loaded data.'))
         }
@@ -1473,7 +1474,7 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
             ? translateOr('riel_cash_not_hundreds', 'Cash riel must be whole 100៛ notes.', 'រៀលសាច់ប្រាក់ ត្រូវគត់ ១០០៛។')
           : code === 'customer_state_conflict'
             ? translateOr('customer_state_conflict', 'The selected customer changed before the sale was saved. Review the customer and try again.', 'អតិថិជនដែលបានជ្រើសបានផ្លាស់ប្តូរ មុនពេលរក្សាទុកការលក់។ សូមពិនិត្យអតិថិជន ហើយសាកល្បងម្ដងទៀត។')
-            : saleSubmitRefusalText(error, t) ?? saleInvalidRateMessage(error) ?? getErrorMessage(error, String(error || translateOr('sale_settlement_failed', 'Unable to record this payment. Review the sale and try again.', 'មិនអាចកត់ត្រាការទូទាត់នេះបានទេ។ សូមពិនិត្យការលក់ ហើយសាកល្បងម្ដងទៀត។')))
+            : saleSubmitRefusalText(error, t) ?? saleInvalidRateMessage(error) ?? getErrorMessage(error, String(error || translateOr('sale_settlement_failed', 'Payment not saved. Check the sale.', 'មិនអាចកត់ត្រាការទូទាត់នេះបានទេ។ សូមពិនិត្យការលក់ ហើយសាកល្បងម្ដងទៀត។')))
         return { settlementError: detail }
       }
       if (directMutationOutcomeIsUnknown(error) && attemptedRequest) {
@@ -1566,7 +1567,7 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
     // the pending one and no status write started meanwhile.
     if (currentPendingDirectStatus()?.entityId !== pending.entityId || statusActionRef.current.size > 0) return
     try { savePendingDirectStatus(pending.entityId, null) }
-    catch (error) { notify(getErrorMessage(error, translateOr('pending_status_retry_discard_failed', 'Unable to discard the pending retry.', 'មិនអាចបោះបង់ការព្យាយាមឡើងវិញដែលកំពុងរង់ចាំបានទេ។')), 'error') }
+    catch (error) { notify(getErrorMessage(error, translateOr('pending_status_retry_discard_failed', 'Retry not discarded', 'មិនអាចបោះបង់ការព្យាយាមឡើងវិញដែលកំពុងរង់ចាំបានទេ។')), 'error') }
   }
 
   // S4-24b: add product lines to a sale that already exists. The server does
@@ -2615,7 +2616,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
       setSaleCustomerPrompt((row) => row?.sale.id === sale.id ? { ...row, choices, loading: false, resultsQuery: normalizedSearch } : row)
     } catch (error) {
       if (!current() || searchVersion !== saleCustomerSearchVersionRef.current || controller.signal.aborted) return
-      setSaleCustomerPrompt((row) => row?.sale.id === sale.id ? { ...row, choices: [], loading: false, error: getErrorMessage(error, translateOr('sale_customer_choices_load_failed', 'Unable to search customers.')) } : row)
+      setSaleCustomerPrompt((row) => row?.sale.id === sale.id ? { ...row, choices: [], loading: false, error: getErrorMessage(error, translateOr('sale_customer_choices_load_failed', 'Customer search failed')) } : row)
     }
   }
   const openSaleCustomerEdit = (sale: SaleRecord) => {
@@ -2809,7 +2810,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
     return (
       <div className="flex-1 flex flex-col items-center justify-center gap-4 p-8">
         <div className="text-4xl">!</div>
-        <p className="text-center font-medium text-red-600 dark:text-red-400">{loadError}</p>
+        <p role="alert" className={`${loadErrorClass(loadError)} text-center`}>{loadError}</p>
         <button type="button" onClick={retrySalesReads} className="btn-primary">
           {t('retry') || 'Retry'}
         </button>
@@ -3022,7 +3023,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
         ) : null}
 
       {salesReadError && !loading ? (
-        <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">
+        <div role="alert" className="ui-error mb-3 flex flex-wrap items-center justify-between gap-2">
           <span>{salesReadError}</span>
           <button type="button" onClick={retrySalesReads} className="btn-secondary px-3 py-1 text-xs">
             {t('retry') || 'Retry'}

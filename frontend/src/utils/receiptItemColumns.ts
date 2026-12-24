@@ -89,6 +89,13 @@ export const RECEIPT_ROW_LABEL_PADDING_PX = 4
 // shellStyleFor() in Receipt.tsx: `padding: '18px 16px 20px'`.
 export const RECEIPT_SHELL_HORIZONTAL_PADDING_PX = 32
 
+// The white card around a sheet on screen: `p-2` and `border` in Receipt.tsx.
+// Exactly sheet + card, so the sheet cannot sit off centre or be squeezed.
+export const RECEIPT_SHEET_CARD_EDGE_PX = 9
+export function receiptSheetCardMaxWidth(sheetWidthMm: number): string {
+  return `calc(${sheetWidthMm}mm + ${2 * RECEIPT_SHEET_CARD_EDGE_PX}px)`
+}
+
 const PX_PER_MM = 96 / 25.4
 
 // "Courier New" -- the receipt's default family and the widest of the three

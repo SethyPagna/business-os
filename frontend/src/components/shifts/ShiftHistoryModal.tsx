@@ -712,7 +712,7 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
               </button>
               <ShiftSummary shift={selected} detail closedLate={!!selected.closed_at && !detailsLoading && !detailsError && lateCloseReview(amendments.filter((row) => row.shift_session_id === selected.id)) != null} />
               {detailsLoading ? <p role="status" className="text-sm text-gray-500">{t('shift_current_loading')}</p> : null}
-              {detailsError ? <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-300"><span>{detailsError}</span><button type="button" className="btn-secondary min-h-11 px-3 text-xs" disabled={saving} onClick={() => { if (selected) void openDetails(selected) }}>{t('refresh')}</button></div> : null}
+              {detailsError ? <div role="alert" className="ui-error flex flex-wrap items-center justify-between gap-2"><span>{detailsError}</span><button type="button" className="btn-secondary min-h-11 px-3 text-xs" disabled={saving} onClick={() => { if (selected) void openDetails(selected) }}>{t('refresh')}</button></div> : null}
 
               {!detailsLoading && !detailsError && (pending || selected.capabilities.can_edit || selected.capabilities.can_close || selected.capabilities.can_reopen || selected.capabilities.can_cancel) ? (
                 <section className="space-y-3" aria-label={t('shift_actions')}>
@@ -852,9 +852,9 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
               </div>
               {peopleLevel ? (
                 <>
-                  {peopleError && people ? <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-300">{peopleError}</p> : null}
+                  {peopleError && people ? <p role="alert" className="ui-error">{peopleError}</p> : null}
                   {searchPending ? <p role="status" className="py-6 text-center text-sm text-gray-500 dark:text-gray-400">{t('searching')}</p>
-                    : peopleError && !people ? <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-300">{peopleError}</p>
+                    : peopleError && !people ? <p role="alert" className="ui-error">{peopleError}</p>
                     : !people || peopleStale ? <p role="status" className="py-6 text-center text-sm text-gray-500 dark:text-gray-400">{t('loading')}</p>
                     : <ShiftPeopleList people={people.people} hasMore={people.has_more} onSelect={setPerson} />}
                 </>
@@ -866,7 +866,7 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
                   longer asks for. */}
               <div className="min-h-11">{!loading && !searchPending && !error && pageInfo.total != null ? <TopPager>{pager}</TopPager> : null}</div>
               {loading || searchPending ? <p role="status" className="py-6 text-center text-sm text-gray-500">{search.trim() ? t('searching') : t('shift_current_loading')}</p>
-                : error ? <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-300">{error}</p>
+                : error ? <p role="alert" className="ui-error">{error}</p>
                 : rows.length === 0 ? <p className="rounded-lg border border-dashed p-5 text-center text-sm text-gray-500">{query ? t('shift_search_no_match') : t('shift_history_empty')}</p>
                 : <div className="max-h-[min(65vh,38rem)] space-y-2 overflow-y-auto overscroll-contain pr-1 [scrollbar-width:thin]">{rows.map((shift) => <button key={shift.id} type="button" onClick={() => { setFromForgotten(false); void openDetails(shift) }} className="block w-full rounded-xl text-left outline-none ring-blue-500 transition hover:bg-blue-50 focus-visible:ring-2 dark:hover:bg-blue-950/20"><ShiftSummary shift={shift} /></button>)}</div>}
               <div className="min-h-11">

@@ -1,6 +1,7 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
 import { lazyRetry } from '../../utils/lazyImport.ts'
+import { loadErrorClass } from '../../api/readBudgetShed.ts'
 import { canViewAcquisitionCosts, canEditAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
 import { formatSupplierCostTotal } from '../../utils/costDisplay.ts'
 import { customerDisplayName } from '../../utils/customerIdentity.ts'
@@ -605,7 +606,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
         const errorMessage = error instanceof Error ? error.message : ''
         console.error('[Returns] load failed:', errorMessage || error)
         if (!silent && !loadedOnceRef.current) {
-          setLoadError(errorMessage || tr('returns_load_failed', 'Failed to load returns', 'មិនអាចផ្ទុកការបង្វិលត្រឡប់បានទេ'))
+          setLoadError(errorMessage || tr('returns_load_failed', 'Returns not loaded', 'មិនអាចផ្ទុកការបង្វិលត្រឡប់បានទេ'))
         } else if (!silent) {
           setLoadError(tr('returns_refresh_failed', 'Returns could not refresh right now. Showing the latest loaded data.', 'មិនអាចធ្វើបច្ចុប្បន្នភាពការបង្វិលត្រឡប់បានទេ។ កំពុងបង្ហាញទិន្នន័យចុងក្រោយដែលបានផ្ទុក។'))
         }
@@ -849,7 +850,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
     const returnId = Number(entry.payload?.returnId)
     if (!Number.isFinite(returnId) || returnId <= 0) {
       reparkDeniedRestore(entry)
-      notify(tr('failed_to_load_data', 'Failed to load data', 'មិនអាចផ្ទុកទិន្នន័យបានទេ'), 'warning')
+      notify(tr('failed_to_load_data', 'Not loaded', 'មិនអាចផ្ទុកទិន្នន័យបានទេ'), 'warning')
       return
     }
     await returnDetailRestoreRunnerRef.current!.restore<ReturnRow>({
@@ -871,7 +872,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
       },
       onFailure: () => {
         reparkDeniedRestore(entry)
-        notify(tr('failed_to_load_data', 'Failed to load data', 'មិនអាចផ្ទុកទិន្នន័យបានទេ'), 'warning')
+        notify(tr('failed_to_load_data', 'Not loaded', 'មិនអាចផ្ទុកទិន្នន័យបានទេ'), 'warning')
       },
       onInvalidate: (reason) => {
         // A newer restore has already installed its own pending entry, so it
@@ -1647,7 +1648,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center gap-4 p-8">
         <div className="text-4xl">!</div>
-        <p className="text-center font-medium text-red-600 dark:text-red-400">{loadError}</p>
+        <p role="alert" className={`${loadErrorClass(loadError)} text-center`}>{loadError}</p>
         <button type="button" onClick={() => loadReturns(false)} className="btn-primary">
           {t('retry') || 'Retry'}
         </button>
@@ -1935,7 +1936,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
           unsavedChanges="read-only"
         >
           <div data-return-edit-load-failure="">
-            <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+            <p role="alert" className="ui-error">
               {tr('return_edit_load_failed', 'The lines of this return could not be loaded, so it cannot be edited yet. Nothing was changed.')}
             </p>
             <div className="mt-4 flex justify-end">

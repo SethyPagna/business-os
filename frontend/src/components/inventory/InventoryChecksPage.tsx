@@ -11,6 +11,7 @@ import Unlock from 'lucide-react/dist/esm/icons/unlock.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import { useApp, type AppContextCoreValue } from '../../app/AppContextCore.tsx'
 import { claimSyncProblemPresentation } from '../../utils/syncProblemLifecycle.ts'
+import { loadErrorClass } from '../../api/readBudgetShed.ts'
 import { captureActorReadScope, captureActorWriteIdentity, isActorReadScopeCurrent, isActorWriteIdentityCurrent } from '../../api/actorReadScope.ts'
 import { captureInventoryCheckWriteScope, changeInventoryCheckSession, createInventoryCheckSession, readInventoryCheckHistory, readInventoryCheckList, readInventoryCheckLots, readInventoryCheckOverlay, readInventoryCheckProducts, readInventoryCheckSession, readInventoryCheckSessions, saveInventoryCheckObservation, submitInventoryCheckCounts, type InventoryCheckApproval, type InventoryCheckSession, type InventoryCheckSessionItem, type InventoryCheckTask } from '../../api/inventoryChecksTransport.ts'
 import type { QueryParams } from '../../api/query.ts'
@@ -472,7 +473,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     setHistory(null); setHistoryError('')
     void readInventoryCheckHistory<InventoryCheckHistoryResult>(sessionId, { page: historyPage, pageSize: 20 }, abort.signal).then(result => {
       if (live && current()) setHistory(result)
-    }).catch(() => { if (live && current()) setHistoryError(tr('inventory_check_load_failed', 'Could not load Inventory. Try again.')) })
+    }).catch(() => { if (live && current()) setHistoryError(tr('inventory_check_load_failed', 'Inventory not loaded. Try again.')) })
     return () => { live = false; abort.abort() }
   }, [historyPage, sessionId, historyReload])
   useEffect(() => {
@@ -598,7 +599,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
         }
         // A task view says what the server said about the task (it no longer exists, or this account may not work tasks), in that refusal's own sentence; any other failure is the generic line.
         const taskSentence = publish() && taskView && typeof refusal?.code === 'string' && refusal.code.startsWith('inventory_check_task') ? await knownRefusal(cause) : undefined
-        if (publish()) setError(taskSentence ? tr(taskSentence.key, taskSentence.fallback) : tr('inventory_check_load_failed', 'Could not load Inventory. Try again.'))
+        if (publish()) setError(taskSentence ? tr(taskSentence.key, taskSentence.fallback) : tr('inventory_check_load_failed', 'Inventory not loaded. Try again.'))
       } finally { if (publish()) setLoading(false) }
     }
     void load()
@@ -612,7 +613,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     setSessionError('')
     void readInventoryCheckSession(sessionId, abort.signal).then(selected => {
       if (publish()) { setSession(selected.item); setItems(selected.items); setApproval(selected.approval ?? null); setSessionLoadedFor(sessionId) }
-    }).catch(() => { if (publish()) setSessionError(tr('inventory_check_load_failed', 'Could not load Inventory. Try again.')) })
+    }).catch(() => { if (publish()) setSessionError(tr('inventory_check_load_failed', 'Inventory not loaded. Try again.')) })
     return () => { live = false; abort.abort() }
   }, [sessionId, sessionReload])
 
@@ -662,7 +663,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
       setData(previous => wiredResult(next, previous))
       setChangedIds(previous => previous.filter(id => !rowIds.includes(id)))
       for (const id of rowIds) lotsReadSince.current.delete(id)
-    } catch { if (current()) setWriteError(tr('inventory_check_load_failed', 'Could not load Inventory. Try again.')) }
+    } catch { if (current()) setWriteError(tr('inventory_check_load_failed', 'Inventory not loaded. Try again.')) }
   }
 
   function applyQuery(value: string, scanning: boolean) {
@@ -1533,17 +1534,17 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
             </>}
         </div>
         {pagerNode('top')}
-        {writeError ? <p role="alert" className="text-xs leading-relaxed text-red-700">{writeError}</p> : null}
+        {writeError ? <p role="alert" className="ui-error">{writeError}</p> : null}
         {listMode && access.canCheck && !branchId && branches.length !== 1 && !issuingNow ? <p role="status" className="text-xs leading-relaxed text-gray-600 dark:text-gray-300" data-count-needs-branch>{tr('inventory_check_count_blocked_branch', 'Choose a branch first.')}</p> : null}
         {taskView && taskRow?.status === 'closed' && !taskClosedBySelf.current ? <p role="status" className="text-xs leading-relaxed text-amber-800 dark:text-amber-200" data-task-status-line="closed">{tr('inventory_check_error_task_closed', 'This task is already closed.')}</p> : null}
         {taskView && tasks.handedBack && taskRow?.status === 'open' ? <p role="status" className="text-xs leading-relaxed text-amber-800 dark:text-amber-200" data-task-status-line="handed-back">{tr('inventory_check_task_handed_back', 'This task was handed back. Your counts are kept.')}</p> : null}
-        {section === 'tasks' && tasks.refusal ? <p role="alert" className="text-xs leading-relaxed text-red-700" data-tasks-refusal>{tasks.refusal}</p> : null}
-        {section === 'tasks' && tasks.failed ? <TasksReadError text={tr('inventory_check_load_failed', 'Could not load Inventory. Try again.')} retry={t('retry')} onRetry={() => { void tasks.refresh() }} /> : null}
+        {section === 'tasks' && tasks.refusal ? <p role="alert" className="ui-error" data-tasks-refusal>{tasks.refusal}</p> : null}
+        {section === 'tasks' && tasks.failed ? <TasksReadError text={tr('inventory_check_load_failed', 'Inventory not loaded. Try again.')} retry={t('retry')} onRetry={() => { void tasks.refresh() }} /> : null}
         {wiredNow && fresh && changedIds.length ? <div role="status" className="flex items-center justify-between gap-2 text-xs leading-relaxed text-amber-800 dark:text-amber-200" data-inventory-check-changed-elsewhere>
           <span className="min-w-0 break-words">{tr('inventory_check_changed_elsewhere', 'Changed on another device. Tap to refresh.')} ({changedIds.length})</span>
           <button type="button" className="btn-secondary inline-flex min-h-8 shrink-0 items-center gap-1 px-2 text-xs" disabled={controlsLocked} onClick={() => { void refreshChanged(changedIds) }}><RotateCcw className="h-4 w-4" aria-hidden="true" />{t('refresh')}</button>
         </div> : null}
-        {error || sessionError ? <div role="alert" className="flex items-center justify-between gap-2 text-xs leading-relaxed text-red-700">
+        {error || sessionError ? <div role="alert" className={`${loadErrorClass(error || sessionError)} flex items-center justify-between gap-2`}>
           <span className="min-w-0 break-words">{error || sessionError}</span>
           <IconAction label={t('retry')} onClick={reloadAll}><RotateCcw className="h-4 w-4" aria-hidden="true" /></IconAction>
         </div> : null}
@@ -1559,7 +1560,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
               ? <button type="button" className="btn-primary inline-flex min-h-10 items-center gap-1 px-3 text-xs" disabled={busy || tasks.busy || !canWriteToServer} onClick={() => { void approveCount(session) }}><Check className="h-4 w-4" aria-hidden="true" />{tr('inventory_check_task_approve', 'Approve')}</button> : null}
           </div> : null}
         {!taskBoard && !fresh && !error && !sessionError ? <ListSkeleton loadingText={t('loading')} /> : null}
-        {taskBoard ? (!branchId ? !branches.length ? (taskBranchesFailed ? <TasksReadError text={tr('inventory_check_load_failed', 'Could not load Inventory. Try again.')} retry={t('retry')} onRetry={() => { setTaskBranchesFailed(false); setTaskBranchesTry(value => value + 1) }} />
+        {taskBoard ? (!branchId ? !branches.length ? (taskBranchesFailed ? <TasksReadError text={tr('inventory_check_load_failed', 'Inventory not loaded. Try again.')} retry={t('retry')} onRetry={() => { setTaskBranchesFailed(false); setTaskBranchesTry(value => value + 1) }} />
           : taskBranches ? <p role="status" className="text-xs leading-relaxed text-gray-600 dark:text-gray-300" data-inventory-check-empty="tasks">{tr('inventory_check_tasks_empty', 'No count tasks.')}</p> : <ListSkeleton loadingText={t('loading')} />)
           : <div className="min-w-0 space-y-2" data-tasks-choose-branch>
           <p role="status" className="text-xs leading-relaxed text-gray-600 dark:text-gray-300">{tr('inventory_check_count_blocked_branch', 'Choose a branch first.')}</p>

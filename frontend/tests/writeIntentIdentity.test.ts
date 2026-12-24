@@ -110,7 +110,7 @@ await runTest('withWriteTimeout reports an unknown outcome in English and Khmer,
   }
   assert.match(km.write_outcome_unknown_timeout, /[ក-៿]/, 'the Khmer sentence is really Khmer')
   const untranslated = await withWriteTimeout!(never, 'Award points', 20).catch((reason: Error) => reason)
-  assert.match(untranslated.message, /may have been processed\. Check the record before trying again/)
+  assert.match(untranslated.message, /^Timed out \(\d+s\)\. Check the record\.$/)
 })
 
 await runTest('withWriteTimeout passes a result or a real refusal through untouched', async () => {

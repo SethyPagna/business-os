@@ -536,8 +536,8 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
       }}
     >
       {conflicted ? (
-        <div role="alert" data-fee-edit-conflict="" className="flex items-start justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-800 dark:bg-red-900/20 dark:text-red-200">
-          <span>{(t('write_conflict_older_version') || 'Your screen was holding an older version of this {entityLower}.').replace('{entityLower}', (t('expense') || 'expense').toLowerCase())}</span>
+        <div role="alert" data-fee-edit-conflict="" className="ui-error flex items-start justify-between gap-2">
+          <span>{(t('write_conflict_older_version') || 'Changed on another device.').replace('{entityLower}', (t('expense') || 'expense').toLowerCase())}</span>
           {onReloadLatest ? <button type="button" disabled={saving} onClick={onReloadLatest} className="shrink-0 rounded border border-red-300 px-2 py-1 font-semibold dark:border-red-700">{t('write_conflict_reload_latest') || 'Reload latest'}</button> : null}
         </div>
       ) : null}
@@ -646,7 +646,7 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
             placeholder="0"
             aria-invalid={rielCashInvalid || undefined}
           />
-          {rielCashInvalid ? <p className="mt-1 text-xs font-medium text-red-600 dark:text-red-400" role="alert" data-riel-cash-error>{t('riel_cash_not_hundreds') || 'Cash riel must be whole 100៛ notes.'}</p> : null}
+          {rielCashInvalid ? <p className="ui-error-field mt-1" role="alert" data-riel-cash-error>{t('riel_cash_not_hundreds') || 'Cash riel must be whole 100៛ notes.'}</p> : null}
         </div>
       </div>
       {touched && amountsInvalid ? (

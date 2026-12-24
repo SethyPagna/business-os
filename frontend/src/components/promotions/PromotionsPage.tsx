@@ -21,6 +21,7 @@ import SuggestionTextInput from '../shared/SuggestionTextInput.tsx'
 import InfoHint from '../shared/InfoHint.tsx'
 import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
 import DateEntryInput from '../shared/DateEntryInput.tsx'
+import { DATE_WINDOW_REVERSED_MESSAGE, dateWindowReversed } from '../../utils/dateWindowOrder.ts'
 import ScanSearchButton from '../shared/ScanSearchButton.tsx'
 import { useScannerWedge, type ScanOrigin } from '../shared/useScannerWedge.ts'
 import HubSectionNav, { type HubSectionDef } from '../shared/HubSectionNav.tsx'
@@ -354,6 +355,7 @@ export default function PromotionsPage() {
   const saveRule = async () => {
     if (!canManagePromotions) { notify(t('perm_view_only_generic') || 'View access: you do not have permission to make this change.', 'error'); return }
     if (!draft || savingRule) return
+    if (dateWindowReversed(draft.starts_at, draft.ends_at)) { notify(t('date_window_reversed') || DATE_WINDOW_REVERSED_MESSAGE, 'error'); return }
     const payload: PromotionRuleWrite = {
       title: draft.title.trim(),
       show_title: draft.show_title,
@@ -426,6 +428,7 @@ export default function PromotionsPage() {
   const saveDiscount = async () => {
     if (!canManageDiscounts) { notify(t('perm_view_only_generic') || 'View access: you do not have permission to make this change.', 'error'); return }
     if (!discountDraft || savingDiscount) return
+    if (dateWindowReversed(discountDraft.discount_starts_at, discountDraft.discount_ends_at)) { notify(t('date_window_reversed') || DATE_WINDOW_REVERSED_MESSAGE, 'error'); return }
     setSavingDiscount(true)
     try {
       // Partial update: updateRow only writes the keys sent, so nothing
@@ -572,7 +575,7 @@ export default function PromotionsPage() {
             {rulesLoading ? (
               <p className="py-6 text-center text-sm text-gray-400">{t('loading') || 'Loading'}...</p>
             ) : rulesError ? (
-              <p className="py-6 text-center text-sm text-red-600">{rulesError}</p>
+              <p role="alert" className="ui-error text-center">{rulesError}</p>
             ) : rules.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-gray-200 py-10 text-center dark:border-gray-800">
                 <BadgePercent className="mx-auto mb-2 h-8 w-8 text-gray-300 dark:text-gray-600" />

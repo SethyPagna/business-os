@@ -81,7 +81,7 @@ export default function SaleLinkConflictsSection({ t, notify, renderToolbar }: {
         if (missingPage > missingLast) setMissingPage(missingLast)
       }
     } catch (e: unknown) {
-      if (aliveRef.current) setError(e instanceof Error ? e.message : tr('link_conflicts_failed', 'Could not load sale-link conflicts'))
+      if (aliveRef.current) setError(e instanceof Error ? e.message : tr('link_conflicts_failed', 'Sale-link conflicts not loaded'))
     } finally {
       if (aliveRef.current) setLoading(false)
     }
@@ -102,7 +102,7 @@ export default function SaleLinkConflictsSection({ t, notify, renderToolbar }: {
       dropMismatch(key)
       void load(showKept)
     } catch (e: unknown) {
-      notify(e instanceof Error ? e.message : tr('link_conflicts_failed', 'Could not load sale-link conflicts'), 'error')
+      notify(e instanceof Error ? e.message : tr('link_conflicts_failed', 'Sale-link conflicts not loaded'), 'error')
     } finally {
       setBusyKey(null)
     }
@@ -128,7 +128,7 @@ export default function SaleLinkConflictsSection({ t, notify, renderToolbar }: {
       dropMissing(key)
       void load(showKept)
     } catch (e: unknown) {
-      notify(e instanceof Error ? e.message : tr('link_conflicts_failed', 'Could not load sale-link conflicts'), 'error')
+      notify(e instanceof Error ? e.message : tr('link_conflicts_failed', 'Sale-link conflicts not loaded'), 'error')
     } finally {
       setBusyKey(null)
     }
@@ -142,7 +142,7 @@ export default function SaleLinkConflictsSection({ t, notify, renderToolbar }: {
       else dropMissing(key)
       void load(showKept)
     } catch (e: unknown) {
-      notify(e instanceof Error ? e.message : tr('link_conflicts_failed', 'Could not load sale-link conflicts'), 'error')
+      notify(e instanceof Error ? e.message : tr('link_conflicts_failed', 'Sale-link conflicts not loaded'), 'error')
     } finally {
       setBusyKey(null)
     }

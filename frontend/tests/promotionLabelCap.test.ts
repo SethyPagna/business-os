@@ -89,6 +89,7 @@ function loadReceiptComponent(): unknown {
     if (id.includes('receipt-settings/template')) return require('../src/components/receipt-settings/template.ts')
     if (id.includes('receiptAppliedConfig')) return require('../src/utils/receiptAppliedConfig.ts')
     if (id.includes('receiptTextContrast')) return require('../src/utils/receiptTextContrast.ts')
+    if (id.includes('receiptToolbarFold')) return require('../src/components/receipt/receiptToolbarFold.ts')
     if (id.includes('receiptItemColumns')) return require('../src/utils/receiptItemColumns.ts')
     if (id.includes('saleItemNameLayout')) return require('../src/utils/saleItemNameLayout.ts')
     if (id.includes('customerIdentity')) return require('../src/utils/customerIdentity.ts')

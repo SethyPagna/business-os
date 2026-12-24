@@ -56,7 +56,7 @@ export function useStockReasonCatalog({ notify, tr, askToConfirm, onChanged }: {
     try {
       setItems(normalizeStockReasonCatalog(await getInventoryReasons()))
     } catch (error) {
-      notify(error instanceof Error ? error.message : tr('stock_reasons_load_failed', 'Failed to load saved reasons'), 'error')
+      notify(error instanceof Error ? error.message : tr('stock_reasons_load_failed', 'Reasons not loaded'), 'error')
     } finally {
       setLoading(false)
     }

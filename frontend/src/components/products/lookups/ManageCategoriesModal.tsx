@@ -343,8 +343,11 @@ export default function ManageCategoriesModal({ onClose, onReviewSelection, t }:
       if (oldName && newName && oldName.toLowerCase() !== newName.toLowerCase()) {
         try {
           const impact = await getRenameImpact('category', oldName, newName)
+          // The dialog is disabled while `saving`; saveInFlightRef still blocks a second save.
+          setSaving(false)
           const choice = await askRenameChoice({ kind: 'category', from: oldName, to: newName, impact, choices: ['carry', 'copy'] })
           if (choice === 'cancel') return
+          setSaving(true)
           if (choice === 'copy') payload.cascade = 'copy'
           if (choice === 'carry') payload.cascade = 'carry'
         } catch { /* preview unavailable -- the rename carries, as it always did */ }

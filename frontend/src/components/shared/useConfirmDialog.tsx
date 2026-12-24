@@ -181,7 +181,7 @@ export function useConfirmDialog(t?: Translate) {
             onChange={(event) => { passwordRef.current = event.target.value; setPassword(event.target.value) }}
             onKeyDown={(event) => { if (event.key === 'Enter' && passwordRef.current) { event.preventDefault(); void submitPassword() } }}
           />
-          {passwordError ? <p role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">{passwordError}</p> : null}
+          {passwordError ? <p role="alert" className="ui-error-field mt-1">{passwordError}</p> : null}
         </div>
       ) : null}
     </ConfirmDialog>

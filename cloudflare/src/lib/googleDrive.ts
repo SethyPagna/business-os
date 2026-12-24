@@ -161,11 +161,17 @@ async function getSettings(env: Env, keys: string[]): Promise<Record<string, str
   return Object.fromEntries((rows || []).map((r) => [r.key, r.value]))
 }
 
-async function setSettings(env: Env, entries: [string, string][]): Promise<void> {
+/** False when nothing was saved because the database is being moved (lib/maintenance.ts 'database-move'). */
+async function setSettings(env: Env, entries: [string, string][]): Promise<boolean> {
   const db = getDb(env)
+  const sql = env.DATABASE_COPY_OPERATOR_TOKEN || env.DB_BACKEND
+    ? "INSERT OR REPLACE INTO settings (key, value, updated_at) SELECT @key, @value, CURRENT_TIMESTAMP WHERE NOT EXISTS (SELECT 1 FROM system_flags WHERE key = 'maintenance' AND CASE WHEN json_valid(value) THEN json_extract(value, '$.mode') END = 'database-move')"
+    : 'INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (@key, @value, CURRENT_TIMESTAMP)'
   for (const [key, value] of entries) {
-    await db.prepare('INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (@key, @value, CURRENT_TIMESTAMP)').run({ key, value })
+    const result = await db.prepare(sql).run({ key, value })
+    if (result?.changes === 0) return false
   }
+  return true
 }
 
 function getRedirectUri(env: Env): string {
@@ -301,7 +307,7 @@ export async function completeDriveOauth(env: Env, code: string, codeVerifier: s
     return { success: false, error: (error as Error)?.message || 'Could not encrypt the Google Drive token.' }
   }
   const expiresAt = new Date(Date.now() + (Number(payload.expires_in || 3600) * 1000)).toISOString()
-  await setSettings(env, [
+  const saved = await setSettings(env, [
     ['drive_sync_refresh_token', refreshTokenEnc],
     ['drive_sync_access_token', accessTokenEnc],
     ['drive_sync_access_token_expires_at', expiresAt],
@@ -309,7 +315,7 @@ export async function completeDriveOauth(env: Env, code: string, codeVerifier: s
     ['drive_sync_last_error', ''],
     [DRIVE_SYNC_AUTHORIZED_BY_KEY, String(authorizer)],
   ])
-  return { success: true }
+  return saved ? { success: true } : { success: false, error: 'Database is moving. Try again in a few minutes.' }
 }
 
 // Lets the queue worker and the cron path surface a refusal in the status

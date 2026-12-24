@@ -107,7 +107,7 @@ await check('CSV remains frozen across portal selection changes and all pages', 
   try { const work = m.button('Export')(); m.change(narrow); assert.equal(m.loading(), true); first.resolve({ sales: [{ receipt_number: 'FIRST' }], has_more: true, snapshot_max_id: 91, next_cursor: { created_at: '2026-09-08 01:00:00', id: 4 } }); await work; assert.equal(calls.length, 2); for (const q of calls) assert.deepEqual([q.startTime, q.endTime], ['00:00', '23:59']); assert.equal(calls[1].snapshotMaxId, '91'); assert.equal(m.downloads.length, 1); assert.equal(m.loading(), false) } finally { m.cleanup() }
 })
 await check('missing dates refuse without transport or uncaught errors', async () => {
-  const m = mount(async () => { throw Error('must not request') }); try { m.change({ ...narrow, startDate: '', endDate: '' }); await m.button('Preview Summary')(); assert.deepEqual(m.notices, ['Please select start and end dates']); assert.equal(m.loading(), false) } finally { m.cleanup() }
+  const m = mount(async () => { throw Error('must not request') }); try { m.change({ ...narrow, startDate: '', endDate: '' }); await m.button('Preview Summary')(); assert.deepEqual(m.notices, ['Pick both dates']); assert.equal(m.loading(), false) } finally { m.cleanup() }
 })
 console.log(`${passes} passed, ${failures} failed`)
 if (failures) process.exitCode = 1

@@ -161,7 +161,19 @@ type SessionLookupRow = SessionUser & {
   session_device_name?: string | null
   session_device_tz?: string | null
   session_device_adoptable?: number | null
+  move_hold?: number | null
 }
+
+// The staff write lock lets /api/auth and the read-switch route through; during a database move they must not write either
+// (lib/maintenance.ts 'database-move'). Their session lookup asks, so no other request pays for it. Sign-out writes only sessions,
+// which are not copied, and stays open.
+function writesPastTheWriteLock(method: unknown, path: unknown): boolean {
+  const verb = String(method ?? '').toUpperCase()
+  if (verb !== 'POST' && verb !== 'PUT' && verb !== 'PATCH' && verb !== 'DELETE') return false
+  const route = String(path ?? '')
+  return route === '/api/runtime/read-switches' || (route.startsWith('/api/auth/') && route !== '/api/auth/logout')
+}
+const heldByMove = new WeakSet<SessionUser>()
 
 type SessionExpiryMetadata = {
   expires_at: string | null
@@ -435,9 +447,11 @@ async function lookupSessionUser<E extends { Bindings: Env } = { Bindings: Env }
 
   const db = getDb(c.env)
   let probeAdoption = wantsAdoptionProbe(c)
+  // Only a deployment that can run a move (lib/maintenance.ts) can hold one.
+  const askMoveHold = Boolean(c.env.DATABASE_COPY_OPERATOR_TOKEN || c.env.DB_BACKEND) && writesPastTheWriteLock(c.req?.method, c.req?.path)
   const lookupSql = (mustChangeColumn: string) => `
     SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active,
-           u.avatar_path, u.updated_at,
+           u.avatar_path, u.updated_at,${askMoveHold ? " EXISTS (SELECT 1 FROM system_flags WHERE key = 'maintenance' AND CASE WHEN json_valid(value) THEN json_extract(value, '$.mode') END = 'database-move') AS move_hold," : ''}
            r.code AS role_code, r.permissions AS role_permissions, r.name AS role_name,${mustChangeColumn}
            s.created_at AS session_created_at, s.expires_at AS session_expires_at,
            s.last_seen_at AS session_last_seen_at,
@@ -485,8 +499,10 @@ async function lookupSessionUser<E extends { Bindings: Env } = { Bindings: Env }
     session_device_name: sessionDeviceName,
     session_device_tz: sessionDeviceTz,
     session_device_adoptable: sessionDeviceAdoptable,
+    move_hold: moveHold,
     ...user
   } = row
+  if (Number(moveHold) === 1) heldByMove.add(user)
   if (probeAdoption) (c as unknown as { set(key: string, value: unknown): void }).set(ADOPTABLE_CONTEXT_KEY, Number(sessionDeviceAdoptable) === 1)
   sessionDevices.set(user, { deviceName: sessionDeviceName ?? null, deviceTz: sessionDeviceTz ?? null })
 
@@ -734,6 +750,7 @@ export async function requireAuth(c: Context<{ Bindings: Env; Variables: { user:
   // shared auth-recovery flow (AppContext.tsx's authRecoveryRef check)
   // had already re-confirmed the session was fine.
   if (!user) return c.json({ error: 'Not authenticated', code: 'invalid_session' }, 401)
+  if (heldByMove.has(user)) return c.json({ error: 'Database is moving. Try again in a few minutes.', code: 'database_move_in_progress', maintenance: { mode: 'database-move' } }, 503)
   // Signed in with a publicly known password (S-auth4b): nothing but the
   // self password change and the sign-out probe until it is changed. Logout,
   // /me and /bootstrap do not pass through here. 403 with its own code, never 401 or the

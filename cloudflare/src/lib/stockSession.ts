@@ -6,6 +6,7 @@ import { getPlanLimits } from './planTier'
 import type { SessionUser } from './auth'
 import { getActionTier, isAdminControlUser } from './permissions'
 import { productDiscountChanged } from './productDiscountGate'
+import { DATE_WINDOW_REVERSED_CODE, DATE_WINDOW_REVERSED_MESSAGE, dateWindowReversed } from './productDiscountGate'
 import { hasAcquisitionCostInput } from './acquisitionCostAccess'
 import { dateToBatchCode, normalizeTypedDate } from './batchCode'
 import { identityBarcodeKey, barcodeIdentityMatches, isRealBarcode, normalizeLeadingZeroBarcodeForCleanup, normalizeProductGroupName } from './productDetailRule'
@@ -255,6 +256,7 @@ function canonicalProduct(raw: unknown, defaults: Row, openingQuantity: number, 
       out[field] = text(value, `product.${field}`, field === 'description' ? 4000 : 500)
     }
   }
+  if (dateWindowReversed(out.discount_starts_at, out.discount_ends_at)) fail(DATE_WINDOW_REVERSED_MESSAGE, 400, DATE_WINDOW_REVERSED_CODE)
   const name = text(out.name, 'product.name', 240, false) as string
   out.name = name
   const barcode = String(out.barcode ?? '').trim()

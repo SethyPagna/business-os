@@ -90,11 +90,11 @@ export async function withLoaderTimeout<T>(
   }
 }
 
-export function getLoaderErrorMessage(error: unknown, fallback = 'Failed to load data'): string {
+export function getLoaderErrorMessage(error: unknown, fallback = 'Not loaded'): string {
   return String((error as { message?: unknown })?.message || error || fallback)
 }
 
-export function getFirstLoaderError(errors: Record<string, unknown> = {}, fallback = 'Failed to load data'): string {
+export function getFirstLoaderError(errors: Record<string, unknown> = {}, fallback = 'Not loaded'): string {
   const firstError = Object.values(errors || {}).find(Boolean)
   return getLoaderErrorMessage(firstError, fallback)
 }

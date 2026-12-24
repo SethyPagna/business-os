@@ -139,7 +139,7 @@ export default function SaleCustomerActionModal({
                 </button>
               ))}
               {loading ? <p role="status" className="px-2 py-3 text-sm text-gray-500">{translate('loading', 'Loading...')}</p> : null}
-              {errorMatchesQuery ? <div role="alert" className="px-2 py-3 text-sm text-red-600">{error}<button type="button" className="btn-secondary ml-2" disabled={blocked} onClick={() => runSearch(query.trim())}>{translate('retry', 'Retry')}</button></div> : null}
+              {errorMatchesQuery ? <div role="alert" className="ui-error">{error}<button type="button" className="btn-secondary ml-2" disabled={blocked} onClick={() => runSearch(query.trim())}>{translate('retry', 'Retry')}</button></div> : null}
               {hasQuery && query.trim() === resultsQuery && !loading && !error && !matchingChoices.length && !onCreateCustomer ? (
                 <p className="px-2 py-3 text-sm text-gray-500">{translate('sale_customer_create_contacts', 'No existing customer was found. Creating a new customer requires Contacts add access, as in POS. Add the customer in Contacts, then search again.')}</p>
               ) : null}

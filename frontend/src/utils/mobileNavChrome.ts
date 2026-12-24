@@ -33,9 +33,9 @@
  *  inset is carried separately because it is a viewport quantity, not part
  *  of the bar's box. */
 export const MOBILE_HEADER_HEIGHT_REM = 4
-/** AppUpdateBanner's `min-h-[calc(3rem+env(safe-area-inset-top))]`, which
- *  #app-root mirrors as its own `pt-[calc(3rem+env(safe-area-inset-top))]`. */
-export const APP_UPDATE_BAR_HEIGHT_REM = 3
+/** AppUpdateBanner's `min-h-[calc(2.5rem+env(safe-area-inset-top))]`, which
+ *  #app-root mirrors as its own `pt-[calc(2.5rem+env(safe-area-inset-top))]`. */
+export const APP_UPDATE_BAR_HEIGHT_REM = 2.5
 
 const SAFE_AREA_TOP = 'env(safe-area-inset-top)'
 

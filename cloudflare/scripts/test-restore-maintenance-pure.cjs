@@ -136,7 +136,10 @@ async function check(name, fn) {
   await check('wiring: index.ts gates writes + skips the scheduled tick under maintenance', () => {
     const indexSrc = fs.readFileSync(path.join(cloudflareRoot, 'src', 'index.ts'), 'utf8')
     assert.match(indexSrc, /if \(isMaintenanceGatedRequest\(c\.req\.method, c\.req\.path, 'branch-cutover'\)\) \{\s*const maintenance = await getMaintenance\(c\.env\)/)
-    assert.match(indexSrc, /if \(maintenance && !operatorStep && isMaintenanceGatedRequest\(c\.req\.method, c\.req\.path, maintenance\.mode\)\) \{/)
+    // The only ways past a hold are the two operator steps, and each is tied to its own mode.
+    assert.match(indexSrc, /const operatorStep = maintenance\?\.mode === 'branch-cutover' && isBranchCutoverOperatorPath\(c\.req\.path\)\r?\n/)
+    assert.match(indexSrc, /const copyStep = maintenance\?\.mode === 'database-move' && isDatabaseCopyOperatorPath\(c\.req\.path\)\r?\n/)
+    assert.match(indexSrc, /if \(maintenance && !operatorStep && isMaintenanceGatedRequest\(c\.req\.method, c\.req\.path, maintenance\.mode\) && !copyStep\) \{/)
     assert.match(indexSrc, /if \(await getMaintenance\(env\)\) return/)
   })
 

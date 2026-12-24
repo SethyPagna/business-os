@@ -258,7 +258,7 @@ export default function CustomerGenderRestorationModal({ t, notify, user, onClos
         ) : null}
 
         {busy ? <p role="status" className="text-sm font-medium text-blue-700 dark:text-blue-300">{currentChunk ? tr('customer_gender_restore_applying_chunk', 'Previewing and applying chunk {current} of {total}').replace('{current}', String(currentChunk)).replace('{total}', String(CUSTOMER_GENDER_RESTORATION_CHUNKS)) : tr('loading', 'Loading...')}</p> : null}
-        {error ? <div role="alert" className={`rounded-xl p-3 text-sm ${unknown ? 'bg-amber-100 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200' : 'bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-300'}`}>{error}</div> : null}
+        {error ? <div role="alert" className={unknown ? 'ui-notice is-warn py-2' : 'ui-error'}>{error}</div> : null}
         {reversed.length ? <div role="alert" className="rounded-xl bg-amber-100 p-3 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">{tr('customer_gender_restore_reversed_stop', 'A completed chunk was undone. Use Records to redo it before continuing.')}</div> : null}
 
         {manifest && !complete ? (

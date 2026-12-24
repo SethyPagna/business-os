@@ -103,9 +103,9 @@ export default function ConfirmDialog({
       unsavedChanges="read-only">
       <div className="space-y-4 text-sm text-gray-700 dark:text-gray-300">
         {danger ? (
-          <div className="flex items-start gap-3 rounded-lg border border-red-200 bg-red-50 p-3 dark:border-red-900/40 dark:bg-red-950/30">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
-            <div className="min-w-0 font-medium text-red-800 dark:text-red-300">
+          <div className="ui-error flex items-start gap-2">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <div className="min-w-0">
               {message || T('are_you_sure', 'Are you sure?')}
             </div>
           </div>
