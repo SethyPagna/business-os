@@ -69,7 +69,8 @@ function refusalOf(next: PlanGrant, shopId: string): string | null {
 // Called after each successful read; raw is null when there is no row. A missing, unreadable or refused row never
 // displaces the last good grant. shopId is PLAN_SHOP_ID; empty accepts whichever shop the first grant names.
 export function acceptPlanGrant(raw: string | null, shopId = ''): void {
-  if (raw === null) { rowMissing = true; return }
+  rowMissing = raw === null
+  if (raw === null) return
   const next = parsePlanGrant(raw)
   if (!next) return console.error('[plan] the stored grant is not usable: it is not one this build reads, or it names no features')
   const refusal = refusalOf(next, shopId)

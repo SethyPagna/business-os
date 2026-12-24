@@ -401,6 +401,22 @@ check('PRODUCT_PLAN without a console: the three are refused, a later feature on
   assert.equal(w.plan.planEnforcement({ PRODUCT_PLAN: 'basic', PLAN_ENFORCEMENT: 'on' }, 'telegram'), 'on')
 })
 
+check('"row missing" is true for no row and false again once any row is read, usable or not', async () => {
+  const env = connected({ PRODUCT_PLAN: 'basic' })
+  for (const row of ['not json', grant({ schema: 2 }), grant({ shop: 'someone-else' }), grant()]) {
+    flag('plan_grant', null)
+    const w = isolate()
+    const shop = { ...env, PLAN_SHOP_ID: 'bm' }
+    await w.read(shop)
+    assert.equal(w.grants.planRowMissing(), true, 'no row')
+    assert.deepEqual(has(w, shop), [false, false, false], 'no row: PRODUCT_PLAN stands in')
+    flag('plan_grant', row)
+    await quietly(() => w.read(shop))
+    assert.equal(w.grants.planRowMissing(), false, JSON.stringify(row).slice(0, 40))
+    if (!w.grants.currentPlanGrant()) await nothingRefused(w, shop, JSON.stringify(row).slice(0, 40))
+  }
+})
+
 check('grant shape: every field is checked, unknown fields are accepted', async () => {
   const { parsePlanGrant } = isolate().grants
   assert.equal(parsePlanGrant(JSON.stringify(grant({ later: 'field' }))).serial, 7)
