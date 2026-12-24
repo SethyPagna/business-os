@@ -321,6 +321,13 @@ check('--remote takes no --through or --baseline: the stamp command it prints wo
   for (const extra of [['--through', '268'], ['--through=268'], ['--through', '269'], ['--through'], ['--baseline', 'x'], ['--baseline=x'], ['--baseline', `${slashed(base.baselinePath())} --config wrangler.toml`]]) refused([...use, ...extra], SHIPPED_ONLY)
 })
 
+const NOT_TOML = '--config must end in .toml.'
+
+check('--remote refuses a --config wrangler would read as empty: it must end in lower-case .toml', () => {
+  const lines = fs.readFileSync(CLIENT_CONFIG, 'utf8').trimEnd().split('\r\n')
+  for (const name of ['client.txt', 'client.TOML', 'client-toml', 'client.toml.bak']) refused(['--database', 'client-two', '--config', configFile(name, lines)], NOT_TOML)
+})
+
 const UNREADABLE = '--config: the file does not exist or cannot be read (a relative path is read from the cloudflare/ directory).'
 const OWN_FILE = '--config is one of this repository\'s own wrangler files: use the new client\'s own file.'
 const SAME_ACCOUNT = '--config has the same account_id as this repository\'s wrangler.toml: a new client never lives in that account.'
@@ -329,7 +336,8 @@ const NO_DATABASE = '--config does not list the --database name as a database_na
 check('--remote opens the config: it must exist, be the client\'s own, be in another account and list the database', () => {
   const use = (config) => ['--database', 'client-two', '--config', config]
   refused(use(slashed(path.join(realTmp, 'missing.toml'))), UNREADABLE)
-  refused(use(slashed(realTmp)), UNREADABLE)
+  fs.mkdirSync(path.join(realTmp, 'folder.toml'))
+  refused(use(slashed(path.join(realTmp, 'folder.toml'))), UNREADABLE)
 
   // A relative path is read from cloudflare/, so a good file of the same name in the working folder is not used.
   configFile('wrangler.toml', ['database_name = "client-two"'])

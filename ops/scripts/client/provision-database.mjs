@@ -99,6 +99,8 @@ function remoteArguments() {
   if (!SAFE_CONFIG.test(config)) die('--config must be a path of letters, digits and . _ - / \\ : only, not empty and not starting with -.')
   // Forward slashes: an unquoted backslash is an escape in Bash.
   const slashed = config.replace(/\\/g, '/')
+  // wrangler reads a file with any other ending as empty.
+  if (!slashed.endsWith('.toml')) die('--config must end in .toml.')
   checkConfig(database, slashed)
   return { database, config: slashed }
 }
