@@ -781,8 +781,11 @@ check('count sessions: room above the first row, and on the phone a back button 
     env.S.count.view = 'sess'
     env.draw('count')
     const b = env.act('csessions')
-    assert.strictEqual(b.textContent, strings.count[lang])
-    assert.strictEqual(b.querySelector('.back-word').textContent, strings.count[lang])
+    // The name of the Count area, not the column heading for a counted quantity.
+    const area = { en: 'Count', km: 'រាប់ស្តុក' }[lang]
+    assert.strictEqual(strings.t_count[lang], area)
+    assert.strictEqual(b.textContent, area)
+    assert.strictEqual(b.querySelector('.back-word').textContent, area)
     assert.strictEqual(b.getAttribute('aria-label'), strings.count_sessions[lang])
     assert.strictEqual(b.getAttribute('title'), strings.count_sessions[lang])
     assert.ok(b.classList.contains('ibtn') && b.classList.contains('cs-back'))
