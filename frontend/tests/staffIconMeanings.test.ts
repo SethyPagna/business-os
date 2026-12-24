@@ -88,6 +88,7 @@ const ROWS: Row[] = [
   { file: 'utils-settings/LegacySubtotalRepair.tsx', meaning: 'Warning or error box', has: [/needsNewPreview \? <AlertTriangle [^>]*\/> : <AlertCircle /] },
   { file: 'products/MergeDuplicatesReviewModal.tsx', meaning: 'Merge', has: [/<Merge /], lacks: [icon('git-merge')] },
   { file: 'branches/TransferModal.tsx', meaning: 'Date', has: [/<CalendarDays /], lacks: [icon('calendar')] },
+  { file: 'products/ProductsImageOnlyControls.tsx', meaning: 'Category and Brand filters', has: [/t\('category'\), FolderTree,/, /t\('brand'\), Award,/], lacks: [icon('layers'), icon('tag')] },
 ]
 
 let failures = 0
