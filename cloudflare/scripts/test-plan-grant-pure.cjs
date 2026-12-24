@@ -332,7 +332,7 @@ check('first read fails, nothing held: nothing is refused and the next request r
   }
 })
 
-check('first read finds an unusable row, nothing held: nothing is refused and the next request reads again', async () => {
+check('first read finds an unusable row, nothing held: nothing is refused and it is read again after the period', async () => {
   for (const bad of ['not json', grant({ schema: 2 }), grant({ enforcement: 'maybe' })]) {
     flag('plan_grant', bad)
     const w = isolate()
@@ -340,6 +340,8 @@ check('first read finds an unusable row, nothing held: nothing is refused and th
     await quietly(() => w.at(env, 1000))
     await quietly(() => nothingRefused(w, env, JSON.stringify(bad).slice(0, 40)))
     await quietly(() => w.at(env, 1001))
+    assert.equal(w.statements.length, 1, 'remembered')
+    await quietly(() => w.read(env))
     assert.equal(w.statements.length, 2)
   }
 })
@@ -359,7 +361,7 @@ check('a grant that names no features is not a grant: reported, never "everythin
   assert.equal(cold.grants.currentPlanGrant(), null)
   await quietly(() => nothingRefused(cold, env, 'nothing held'))
   await quietly(() => cold.at(env, 1001))
-  assert.equal(cold.statements.length, 2, 'asked again on the next request')
+  assert.equal(cold.statements.length, 1, 'remembered for the period')
   // "Everything" is said with full, which needs no list.
   flag('plan_grant', grant({ full: true, features: {} }))
   await cold.read(env)
