@@ -2,8 +2,12 @@
 // so no restart button can be reached. Every full-screen layer of 1000 or more in src must be seen.
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import ts from 'typescript'
 import { observeDialogOpen } from '../src/app/useToastStack.ts'
 import { SECTION_TITLE_MENU_Z } from '../src/utils/mobileNavChrome.ts'
@@ -69,5 +73,18 @@ assert.ok(found.length > 20, `the scan found the window layers (${found.length})
 const unseen = found.filter((entry) => !entry.seen && !SKIPPED[entry.file]).map((entry) => `${entry.file}:${entry.line} (layer ${entry.layer})`)
 assert.deepEqual(unseen, [], `windows the old-app bar cannot rise above, looked for as ${selector}`)
 for (const file of Object.keys(SKIPPED)) assert.ok(found.some((entry) => entry.file === file && !entry.seen), `${file} no longer needs to be skipped`)
+
+// Below layer 1000 too, a window with typed work must say it is one: the till's "Add customer" and "Add delivery" (layer 50).
+{
+  const bundle = await build({ stdin: { contents: "export { default } from './src/components/pos/QuickAddModal.tsx'", resolveDir: path.join(src, '..'), loader: 'ts' }, bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic', external: ['react', 'react-dom'] })
+  const module = { exports: {} as any }
+  new Function('module', 'exports', 'require', bundle.outputFiles[0].text)(module, module.exports, createRequire(import.meta.url))
+  const html = renderToStaticMarkup(createElement(module.exports.default, { title: 'Add customer', onSave() {}, onClose() {}, formValue: {}, t: (key: string) => key }))
+  const overlay = /^<div[^>]*>/.exec(html)?.[0] || ''
+  assert.match(overlay, /role="dialog"/)
+  assert.match(overlay, /aria-modal="true"/)
+  const labelledBy = /aria-labelledby="([^"]+)"/.exec(overlay)?.[1]
+  assert.ok(labelledBy && html.includes(`id="${labelledBy}"`) && new RegExp(`id="${labelledBy}"[^>]*>Add customer<`).test(html), 'it is named by its own title')
+}
 
 console.log(`PASS every one of ${found.length} full-screen layers of 1000 or more is seen (${selector})`)
