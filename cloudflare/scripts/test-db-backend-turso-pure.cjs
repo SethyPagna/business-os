@@ -12,7 +12,7 @@
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
-const { bootBackendWorld, ROOT, TURSO } = require('./harness/db_backend_world.cjs')
+const { bootBackendWorld, ROOT, ORIGIN, TURSO } = require('./harness/db_backend_world.cjs')
 const { routeSet, backupRestore } = require('./harness/db_backend_routes.cjs')
 const { writeShapes, resetSequence } = require('./read-budget/writes.cjs')
 
@@ -285,6 +285,52 @@ async function noDatabaseText() {
   }
 }
 
+// Server wordings the filter has never been told about; the last one is invented here so no list of wordings can cover it.
+const UNKNOWN_WORDINGS = [
+  'SQL input error: table sales has no column named planted_x (at offset 25)',
+  'SQL string could not be parsed: near planted_x',
+  'Transaction timed-out planted_x',
+  'foreign key mismatch - "sale_items" referencing "planted_x"',
+  'misuse of aggregate: planted_x()',
+  'view planted_x is circularly defined',
+  'too many terms in compound SELECT planted_x',
+  'planted_x may not be modified',
+  'cannot start a transaction within a transaction planted_x',
+  'the pager of planted_x gave up',
+]
+
+/** P2-1: a server text of any wording is withheld; a refusal the application wrote travels as it does on D1. */
+async function noUnknownDatabaseText() {
+  const real = console.error
+  console.error = () => {}
+  const refusals = async (world) => [
+    await world.send('POST', '/api/customers', {}),
+    await world.send('POST', '/api/sales', { items: [] }),
+    await world.send('POST', '/api/auth/login', { username: 'nobody', password: 'x' }),
+  ].map((answer) => `${answer.status} ${answer.text}`)
+  try {
+    const d1 = await bootBackendWorld({ backend: 'd1', seed: false })
+    let onD1
+    try { onD1 = await refusals(d1) } finally { d1.close() }
+    const world = await bootBackendWorld({ backend: 'turso', seed: false })
+    try {
+      const shown = []
+      for (const message of UNKNOWN_WORDINGS) {
+        const stop = plantDatabaseError(world, /products/, message)
+        const answer = await world.send('GET', '/api/runtime/catalog-integrity')
+        assert.ok(stop() > 0, `the planted error reached the request: ${message}`)
+        if (answer.text.includes('planted_x')) shown.push(message)
+      }
+      assert.deepEqual(shown, [], 'server texts that reached the signed-in user')
+      assert.deepEqual(await refusals(world), onD1, "the application's own refusals are unchanged")
+    } finally {
+      world.close()
+    }
+  } finally {
+    console.error = real
+  }
+}
+
 /**
  * F4: the places a person waits on a write. Each loses the answer of the first write matching `write`, before the database
  * ran it, so the route's own re-read finds nothing: the worst case, because the write may still arrive.
@@ -335,6 +381,122 @@ async function lostAnswerEverywhere() {
     }
   }
   assert.deepEqual(wrong, [], 'a lost answer must be reported as unknown')
+}
+
+/** P2-4: audit() swallows its own error, so a lost audit row must be findable in the log, by request id, without customer data. */
+async function lostAuditRowLeavesATrace() {
+  const world = await bootBackendWorld({ backend: 'turso', seed: false })
+  const realFetch = globalThis.fetch
+  const real = { error: console.error, warn: console.warn, log: console.log }
+  const lines = []
+  try {
+    let lost = 0
+    globalThis.fetch = async (url, init) => {
+      if (/INSERT INTO audit_logs/.test(String(init?.body))) {
+        lost += 1
+        world.server.next({ drop: 'before' })
+      }
+      return realFetch(url, init)
+    }
+    for (const method of Object.keys(real)) console[method] = (...args) => { lines.push(args.map(String).join(' ')) }
+    const response = await world.request(new Request(`${ORIGIN}/api/suppliers`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin', origin: ORIGIN, cookie: world.cookie, 'cf-ray': 'trace-ray-7788' },
+      body: JSON.stringify({ name: NAME, phone: '012345678' }),
+    }))
+    Object.assign(console, real)
+    assert.equal(response.status, 200, 'the request of the user does not fail')
+    assert.equal(lost, 1, 'one audit row lost its answer')
+    const traces = lines.filter((line) => line.includes('database_write_not_confirmed'))
+    assert.equal(traces.length, 1, 'the lost audit row is logged once')
+    assert.deepEqual(JSON.parse(traces[0]), { event: 'database_write_not_confirmed', request: 'trace-ray-7788', outcome: 'outcome_unknown', writes: ['insert audit_logs'] })
+  } finally {
+    Object.assign(console, real)
+    globalThis.fetch = realFetch
+    world.close()
+  }
+}
+
+/**
+ * P2-2: the first write arrives late. The first request matching `write` is held back and its answer lost; the page does what the
+ * answer says (sends the same request again on "retry the same request"); then the held write reaches the database.
+ */
+async function lateFirstWrite({ shape: id, method, url, body, write, count }) {
+  const world = await bootBackendWorld({ backend: 'turso' })
+  const real = { error: console.error, warn: console.warn }
+  const realFetch = globalThis.fetch
+  console.error = console.warn = () => {}
+  try {
+    resetSequence()
+    const shape = id && writeShapes().find((s) => s.id === id)
+    const prepared = shape?.prepare ? await shape.prepare(world) : undefined
+    let held = null
+    globalThis.fetch = async (to, init) => {
+      if (held === null && write.test(String(init?.body).replace(/\\[nrt]/g, ' ').replace(/\s+/g, ' '))) {
+        held = [to, init]
+        throw new TypeError('fetch failed')
+      }
+      return realFetch(to, init)
+    }
+    // Inside send, because a shape may undo its setup as soon as send returns.
+    let first = null
+    let toldToRetry = false
+    const send = async (m, u, b) => {
+      const answer = await world.send(m, u, b)
+      if (held && !first) {
+        first = answer
+        toldToRetry = answer.json?.action === 'retry_same_request' || /Retry the same line/.test(answer.text)
+        if (toldToRetry) await world.send(m, u, b)
+        await realFetch(...held)
+      }
+      return answer
+    }
+    const payload = typeof body === 'function' ? await body(world) : body
+    const counted = () => world.all(typeof count === 'function' ? count(payload) : count).then((rows) => Number(rows[0].n))
+    const before = await counted()
+    if (shape) await shape.run(world, send, prepared)
+    else await send(method, url, payload)
+    assert.ok(first, `${id || url}: a write was held back and the request answered`)
+    return { first, toldToRetry, added: (await counted()) - before }
+  } finally {
+    globalThis.fetch = realFetch
+    Object.assign(console, real)
+    world.close()
+  }
+}
+
+const rows = (table) => `SELECT COUNT(*) AS n FROM ${table}`
+const twoStocked = async (world) => (await world.all('SELECT product_id FROM branch_stock WHERE branch_id = 1 AND quantity > 2 ORDER BY product_id LIMIT 2')).map((row) => row.product_id)
+// Grows by one for each unit that left the source row.
+const movedOut = (payload) => `SELECT -quantity AS n FROM branch_stock WHERE branch_id = 1 AND product_id = ${Number(payload.sourceProductId)}`
+
+// No unique key or in-batch guard recognises the id (or there is none), so the page must not be told to send these again.
+const NOT_RECOGNISED = [
+  { name: 'customer without a phone', method: 'POST', url: '/api/customers', body: { name: 'Late Customer', client_request_id: 'late-customer-0001' }, write: /INSERT INTO customers\b/, count: rows("customers WHERE name = 'Late Customer'") },
+  { name: 'delivery contact', method: 'POST', url: '/api/delivery-contacts', body: { name: 'Late Driver', client_request_id: 'late-driver-0001' }, write: /INSERT INTO delivery_contacts\b/, count: rows("delivery_contacts WHERE name = 'Late Driver'") },
+  { name: 'stock move between rows', method: 'POST', url: '/api/inventory/move-row', body: async (world) => { const [a, b] = await twoStocked(world); return { sourceProductId: a, destinationProductId: b, branchId: 1, quantity: 1, reason: 'late', client_request_id: 'late-move-row-0001' } }, write: /stock_transaction_permit/, count: movedOut },
+]
+// Recognised inside the write itself: the retry is offered, and the late write saves nothing more.
+const RECOGNISED = [
+  { shape: 'w-sale-3-lines', write: /INSERT INTO sales\b/, count: rows('sales') },
+  { shape: 'w-return-3-lines', write: /INSERT INTO returns\b/, count: rows('returns') },
+  { shape: 'w-fee', write: /INSERT INTO fees\b/, count: rows('fees') },
+  { shape: 'w-transfer-bulk-5-lines', write: /INSERT INTO transfer_operation_receipts\b/, count: rows('stock_transfers'), once: 5 },
+  { shape: 'w-adjust', write: /stock_transaction_permit/, count: rows('inventory_movements') },
+]
+
+async function lateFirstWrites() {
+  const wrong = []
+  for (const place of NOT_RECOGNISED) {
+    const { first, toldToRetry, added } = await lateFirstWrite(place)
+    if (toldToRetry || added > 1 || !/outcome_unknown|unknown_outcome/.test(String(first.json?.code))) wrong.push(`${place.name}: told to retry ${toldToRetry}, ${added} rows, ${first.status} ${first.text.slice(0, 160)}`)
+  }
+  assert.deepEqual(wrong, [], 'P2-2: a write the server cannot recognise is never offered for retry')
+  for (const place of RECOGNISED) {
+    const { first, toldToRetry, added } = await lateFirstWrite(place)
+    assert.ok(toldToRetry, `${place.shape}: the retry is offered (${first.status} ${first.text.slice(0, 200)})`)
+    assert.equal(added, place.once || 1, `${place.shape}: the retry and the late write save the request once`)
+  }
 }
 
 /** The upload Durable Object is its own isolate, outside the request's scope, and writes the file row itself. */
@@ -395,12 +557,21 @@ async function main() {
   await inventoryCheckCodes()
   console.log('PASS the inventory check answers codes its page knows')
 
+  await lostAuditRowLeavesATrace()
+  console.log('PASS a lost audit row is logged with the request id and no customer data; the request still succeeds')
+
+  await lateFirstWrites()
+  console.log('PASS a write that arrives late saves once: the retry is offered only where the server recognises it')
+
   await lostAnswerInUpload()
   console.log('PASS a lost answer in the upload Durable Object is reported as unknown')
   lostAnswerInImportJobs()
   console.log('PASS an import job hands a lost answer back to the queue')
   await lostAnswerEverywhere()
   console.log(`PASS ${LOST_ANSWER_PLACES.length} places answer "outcome unknown" when a write's answer is lost`)
+
+  await noUnknownDatabaseText()
+  console.log('PASS a server text of unknown wording is withheld; application refusals are as on D1')
 
   await noDatabaseText()
   console.log('PASS no answer to a signed-in user carries database text, live or stored')

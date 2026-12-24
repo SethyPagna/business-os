@@ -362,7 +362,7 @@ async function main() {
     } finally { w.restore() }
   })
   await check('REQUIRED RED: a delivery that does not claim the row (the mutant) sends twice under a race -- this file is red on it', async () => {
-    const mutant = createLoader({ 'lib/telegram.ts': (text) => text.replace("WHERE send_key = @key AND status = 'pending' AND due_at <= @now RETURNING shift_id, payload_json", 'WHERE send_key = @key AND due_at <= @now RETURNING shift_id, payload_json') })
+    const mutant = createLoader({ 'lib/telegram.ts': (text) => text.replace(/WHERE send_key = @key AND status = 'pending' AND (due_at <= @now\$\{[^\n]*\} RETURNING shift_id, payload_json)/, 'WHERE send_key = @key AND $1') })
     const w = await world(mutant)
     try {
       await w.telegram.scheduleTelegramShiftReport(w.f.env, w.id, 3, 'close', NOW)

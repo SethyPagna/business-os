@@ -26,6 +26,7 @@ export const AUTH_ERROR_KEYS = {
   otp_rate_limited_account: ['auth_error_otp_rate_limited_account', 'Too many codes for this account.'],
   otp_challenge_expired: ['auth_error_otp_challenge_expired', 'Step expired. Enter password again.'],
   otp_invalid: ['auth_error_otp_invalid', 'Wrong code. Check phone time.'],
+  database_move_in_progress: ['database_move_in_progress', 'Database is moving. Try again in a few minutes.'],
 } as const satisfies Record<string, readonly [string, string]>
 
 export type AuthErrorCode = keyof typeof AUTH_ERROR_KEYS

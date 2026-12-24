@@ -2874,6 +2874,7 @@
   "database_usage_limit": "Database limit reached. Nothing can be saved.",
   "database_backend_misconfigured": "Database not set up. Nothing read or saved. Contact admin.",
   "database_error": "Database error. Try again.",
+  "database_move_in_progress": "Database is moving. Try again in a few minutes.",
   "read_budget_paused": "Paused until {time}",
   "read_budget_shed_banner": "Big reports, stock check paused until {time}",
   "read_budget_reserved_banner": "Limited until {time}. Sales, payments, returns work.",

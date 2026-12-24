@@ -41,7 +41,8 @@ import { getSessionUser } from './lib/auth'
 import { hasPermission, isAdminControlUser } from './lib/permissions'
 import { admitRequestBody, SMALL_BODY_BYTES, MIGRATION_FINALIZE_BODY_BYTES, smallBodyAccess } from './lib/requestBodyGuard'
 import { ensureCoreDataInvariantsForRequest } from './lib/coreInvariantsGate'
-import { getMaintenance, isBranchCutoverOperatorPath, isMaintenanceGatedRequest } from './lib/maintenance'
+import { DATABASE_MOVE_REFUSAL, getMaintenance, isBranchCutoverOperatorPath, isDatabaseCopyOperatorPath, isMaintenanceGatedRequest } from './lib/maintenance'
+import databaseCopyOperatorRoute from './routes/dbCopyOperator'
 import { stockTransactionRefusal } from './lib/stockTransaction'
 import branchCutoverOperatorRoute from './routes/branchCutoverOperator'
 import { reportError } from './lib/errorReporting'
@@ -166,6 +167,11 @@ export type Env = {
   // Secret (wrangler secret put BRANCH_CUTOVER_OPERATOR_TOKEN, 32+ characters) that switches on the branch-cutover
   // operator endpoints (routes/branchCutoverOperator.ts). Absent or shorter: the endpoints answer 404.
   BRANCH_CUTOVER_OPERATOR_TOKEN?: string
+  // Secret (32+ characters) that switches on the database copy operator endpoints (routes/dbCopyOperator.ts). Absent or
+  // shorter: they answer 404.
+  DATABASE_COPY_OPERATOR_TOKEN?: string
+  // A fresh, empty D1 database, bound only while copying back from Turso (lib/dbCopy.ts).
+  DB_COPY_TARGET?: D1Database
   BUSINESS_OS_ADMIN_URL: string
   // Which Workers plan this deployment runs on: 'paid' (wrangler.toml) or
   // 'free' (wrangler.free.toml). Read ONLY by lib/planTier.ts, which turns
@@ -247,7 +253,7 @@ app.use('*', async (c, next) => {
   if (!c.env.DB_BACKEND) return next()
   const refusal = databaseBackendRefusal(c.env)
   if (refusal) return refusal
-  const unknown = await unknownOutcomeAnswer(c.req.method, next, () => c.res, () => c.req.json())
+  const unknown = await unknownOutcomeAnswer(c.req.method, c.req.path, c.req.header('cf-ray') || crypto.randomUUID(), next, () => c.res, () => c.req.json())
   if (unknown) c.res = unknown
   const hidden = await hideDatabaseText(c.res)
   if (hidden) c.res = hidden
@@ -544,13 +550,17 @@ app.use('/api/*', async (c, next) => {
   if (isMaintenanceGatedRequest(c.req.method, c.req.path, 'branch-cutover')) {
     const maintenance = await getMaintenance(c.env)
     const operatorStep = maintenance?.mode === 'branch-cutover' && isBranchCutoverOperatorPath(c.req.path)
-    if (maintenance && !operatorStep && isMaintenanceGatedRequest(c.req.method, c.req.path, maintenance.mode)) {
+    const copyStep = maintenance?.mode === 'database-move' && isDatabaseCopyOperatorPath(c.req.path)
+    if (maintenance && !operatorStep && isMaintenanceGatedRequest(c.req.method, c.req.path, maintenance.mode) && !copyStep) {
       // X-BOS-Epoch rides on this answer too (readSwitchHeader reads the memo): make sure the memo has the epoch, one shared statement per period.
       await readDataEpoch(c.env)
       return c.json({
         error: maintenance.mode === 'restore'
           ? 'A backup restore is in progress. The system is read-only until it finishes.'
-          : 'Maintenance is in progress. The system is read-only until it finishes.',
+          : maintenance.mode === 'database-move'
+            ? DATABASE_MOVE_REFUSAL.error
+            : 'Maintenance is in progress. The system is read-only until it finishes.',
+        ...(maintenance.mode === 'database-move' ? { code: DATABASE_MOVE_REFUSAL.code } : {}),
         maintenance: maintenance.mode === 'restore'
           ? { mode: maintenance.mode, phase: maintenance.phase, startedAt: maintenance.startedAt }
           : { mode: maintenance.mode },
@@ -656,6 +666,7 @@ app.get('/uploads/*', async (c) => {
 })
 
 app.route('/api/internal/branch-cutover', branchCutoverOperatorRoute)
+app.route('/api/internal/database-copy', databaseCopyOperatorRoute)
 app.route('/api/settings', settingsRoute)
 app.route('/api/products', productsRoute)
 app.route('/api/products', productCostRoute)

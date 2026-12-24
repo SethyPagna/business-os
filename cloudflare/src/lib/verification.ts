@@ -193,7 +193,7 @@ export async function issuePasswordResetLink(
 
 export type ConsumeLinkResult =
   | { ok: true; userId: number }
-  | { ok: false; reason: 'invalid' | 'expired' }
+  | { ok: false; reason: 'invalid' | 'expired' | 'moving' }
 
 // Single-use: looked up directly by token hash (the client only has the
 // token, no identifier) and consumed immediately on success so the same
@@ -203,12 +203,14 @@ export async function consumePasswordResetLink(env: Env, token: string): Promise
   const tokenHash = await hashToken(String(token || '').trim())
 
   const row = await db.prepare(`
-    SELECT id, user_id, expires_at FROM verification_codes
+    SELECT id, user_id, expires_at${env.DATABASE_COPY_OPERATOR_TOKEN || env.DB_BACKEND ? ", EXISTS (SELECT 1 FROM system_flags WHERE key = 'maintenance' AND CASE WHEN json_valid(value) THEN json_extract(value, '$.mode') END = 'database-move') AS moving" : ''} FROM verification_codes
     WHERE code_hash = @code_hash AND purpose = @purpose AND consumed_at IS NULL
     LIMIT 1
-  `).get<{ id: number; user_id: number; expires_at: string }>({ code_hash: tokenHash, purpose: PASSWORD_RESET_LINK_PURPOSE })
+  `).get<{ id: number; user_id: number; expires_at: string; moving?: number }>({ code_hash: tokenHash, purpose: PASSWORD_RESET_LINK_PURPOSE })
 
   if (!row) return { ok: false, reason: 'invalid' }
+  // The link stays usable: the password would be written to the database that is being left behind.
+  if (Number(row.moving) === 1) return { ok: false, reason: 'moving' }
   const expiresAt = expiryMilliseconds(row.expires_at)
   if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
     await db.prepare('UPDATE verification_codes SET consumed_at = CURRENT_TIMESTAMP WHERE id = ?').run([row.id])

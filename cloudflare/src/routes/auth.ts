@@ -62,6 +62,8 @@ const OTP_RECOVERY_LIMIT_MAX = 5
 const OTP_RECOVERY_LIMIT_WINDOW_MS = 15 * 60 * 1000
 // Stable code of the retired /password-reset/otp route (security audit P2-a).
 const PASSWORD_RESET_OTP_RETIRED_CODE = 'PASSWORD_RESET_OTP_RETIRED'
+/** No new sign-in or credential change while the database is being moved (lib/maintenance.ts 'database-move'). */
+const MOVE_REFUSAL = { error: 'Database is moving. Try again in a few minutes.', code: 'database_move_in_progress', maintenance: { mode: 'database-move' } } as const
 const ADMIN_APP_NAME = 'Leang Cosmetics Admin'
 
 // Brute-force / credential-stuffing protection on POST /login. Previously
@@ -229,6 +231,8 @@ app.post('/login', async (c) => {
   // limit above -- a locked account shouldn't get a password compare at all.
   const typedLockoutKey = perNetworkLockoutKey(body.username, ip)
   const lockoutState = await getLoginLockoutState(c.env, typedLockoutKey)
+  // Before any account is looked up or written: every identifier gets the same answer.
+  if (lockoutState.moving) return c.json(MOVE_REFUSAL, 503)
   if (lockoutState.locked) {
     return c.json({
       error: `Too many failed login attempts. Please wait ${lockoutState.retryAfterSeconds} seconds and try again.`,
@@ -665,12 +669,20 @@ app.post('/password-reset/email', async (c) => {
   if (!identifier) return c.json(GENERIC_RESET_REQUEST_RESPONSE)
 
   const db = getDb(c.env)
-  const user = await db.prepare(`
+  const found = await db.prepare(c.env.DATABASE_COPY_OPERATOR_TOKEN || c.env.DB_BACKEND ? `
+    SELECT * FROM (SELECT id, email, 0 AS moving FROM users
+    WHERE (lower(username) = lower(@identifier) OR lower(email) = lower(@identifier))
+      AND deleted_at IS NULL AND is_active = 1
+    LIMIT 1)
+    UNION ALL SELECT NULL, NULL, 1 FROM system_flags WHERE key = 'maintenance' AND CASE WHEN json_valid(value) THEN json_extract(value, '$.mode') END = 'database-move'
+  ` : `
     SELECT id, email FROM users
     WHERE (lower(username) = lower(@identifier) OR lower(email) = lower(@identifier))
       AND deleted_at IS NULL AND is_active = 1
     LIMIT 1
-  `).get<{ id: number; email: string | null }>({ identifier })
+  `).all<{ id: number; email: string | null; moving?: number }>({ identifier })
+  if (found.some((row) => Number(row.moving) === 1)) return c.json(MOVE_REFUSAL, 503)
+  const user = found[0]
 
   const connectingIp = c.req.header('cf-connecting-ip')
   const requesterIp = connectingIp ? clientNetworkKey(connectingIp) : null
@@ -719,12 +731,20 @@ app.post('/password-reset/admin-request', async (c) => {
   const db = getDb(c.env)
   // LIMIT 2: an identifier naming two accounts (a shared email) is ambiguous
   // and records nothing, rather than asking about an arbitrary one.
-  const rows = await db.prepare(`
+  const found = await db.prepare(c.env.DATABASE_COPY_OPERATOR_TOKEN || c.env.DB_BACKEND ? `
+    SELECT * FROM (SELECT id, username, 0 AS moving FROM users
+    WHERE (lower(username) = lower(@identifier) OR lower(email) = lower(@identifier))
+      AND deleted_at IS NULL AND is_active = 1
+    LIMIT 2)
+    UNION ALL SELECT NULL, NULL, 1 FROM system_flags WHERE key = 'maintenance' AND CASE WHEN json_valid(value) THEN json_extract(value, '$.mode') END = 'database-move'
+  ` : `
     SELECT id, username FROM users
     WHERE (lower(username) = lower(@identifier) OR lower(email) = lower(@identifier))
       AND deleted_at IS NULL AND is_active = 1
     LIMIT 2
-  `).all<{ id: number; username: string }>({ identifier })
+  `).all<{ id: number; username: string; moving?: number }>({ identifier })
+  if (found.some((row) => Number(row.moving) === 1)) return c.json(MOVE_REFUSAL, 503)
+  const rows = found
   if (rows.length !== 1) return c.json(ADMIN_RESET_REQUEST_RESPONSE)
   const user = rows[0]
   try {
@@ -761,6 +781,7 @@ app.post('/password-reset/complete', async (c) => {
 
   const result = await consumePasswordResetLink(c.env, accessToken)
   if (!result.ok) {
+    if (result.reason === 'moving') return c.json({ success: false, ...MOVE_REFUSAL }, 503)
     return c.json({ success: false, error: result.reason === 'expired' ? 'Recovery link has expired. Please request a new one.' : 'Recovery link is invalid or already used.' }, 400)
   }
 
@@ -858,8 +879,10 @@ app.post('/otp/verify', async (c) => {
   // are scoped to this network like /login (S-auth4d).
   const usernameLockoutKey = perNetworkLockoutKey(user.username, ip)
   const accountLockoutKey = perNetworkLockoutKey(userIdLockoutKey(user.id), ip)
+  const typedState = await getLoginLockoutState(c.env, usernameLockoutKey)
+  if (typedState.moving) return c.json(MOVE_REFUSAL, 503)
   const lockoutState = worstLockoutState(
-    await getLoginLockoutState(c.env, usernameLockoutKey),
+    typedState,
     await getLoginLockoutState(c.env, accountLockoutKey),
   )
   if (lockoutState.locked) {
@@ -1453,7 +1476,7 @@ app.get('/oauth/callback', async (c) => {
   )
   const basePayload: Record<string, unknown> = { type: 'business-os-oauth', provider: 'google', mode: oauthMode, ts: Date.now() }
 
-  const fail = (status: 400 | 401 | 500, error: string, title = 'Google sign-in failed') =>
+  const fail = (status: 400 | 401 | 500 | 503, error: string, title = 'Google sign-in failed') =>
     c.html(buildOauthCallbackHtml({
       payload: { ...basePayload, status: 'error', error },
       targetUrl: returnTarget.url,
@@ -1479,9 +1502,15 @@ app.get('/oauth/callback', async (c) => {
     const googleSubject = googleUser.sub
     const statePayload = stateResult.payload!
 
-    const linkedToOtherUser = await db.prepare(`
+    const linkedRows = await db.prepare(c.env.DATABASE_COPY_OPERATOR_TOKEN || c.env.DB_BACKEND ? `
+      SELECT * FROM (SELECT id, 0 AS moving FROM users WHERE google_subject = ? AND (? = 0 OR id != ?) AND deleted_at IS NULL LIMIT 1)
+      UNION ALL SELECT NULL, 1 FROM system_flags WHERE key = 'maintenance' AND CASE WHEN json_valid(value) THEN json_extract(value, '$.mode') END = 'database-move'
+    ` : `
       SELECT id FROM users WHERE google_subject = ? AND (? = 0 OR id != ?) AND deleted_at IS NULL LIMIT 1
-    `).get<{ id: number }>([googleSubject, Number(statePayload.currentUserId || 0), Number(statePayload.currentUserId || 0)])
+    `).all<{ id: number; moving?: number }>([googleSubject, Number(statePayload.currentUserId || 0), Number(statePayload.currentUserId || 0)])
+    // A Google sign-in or link is a GET that writes, so it is refused here.
+    if (linkedRows.some((row) => Number(row.moving) === 1)) return fail(503, MOVE_REFUSAL.error)
+    const linkedToOtherUser = linkedRows[0]
 
     let callbackPayload: Record<string, unknown>
 

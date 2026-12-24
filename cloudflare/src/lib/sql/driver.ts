@@ -24,14 +24,19 @@ export interface StmtResult<R = Record<string, unknown>> {
   meta: StmtMeta
 }
 
-export interface AtomicOptions {
+export interface CallOptions {
+  /** libSQL only: cut this call off sooner than the driver's own limit. */
+  timeoutMs?: number
+}
+
+export interface AtomicOptions extends CallOptions {
   readOnly?: boolean
 }
 
 export interface SqlDriver {
   readonly kind: 'd1' | 'libsql'
   /** Per-statement outcome, never atomic: a failing statement rejects only itself. */
-  independent(stmts: Stmt[]): Promise<Array<StmtResult | SqlError>>
+  independent(stmts: Stmt[], options?: CallOptions): Promise<Array<StmtResult | SqlError>>
   /** All or nothing. Throws a SqlError. `stepIndex` names the failing statement on libSQL only; D1 does not say which statement of a batch failed (`stepIndex` is set on D1 only for a value that could not be bound). Never decide from it.
    *  `readOnly` is set knowingly by the caller for a batch of reads: libSQL then opens a deferred transaction that takes no write lock (every read sees one snapshot, taken at the first read, and a write inside it may answer busy); D1 ignores it. */
   atomic(stmts: Stmt[], options?: AtomicOptions): Promise<StmtResult[]>

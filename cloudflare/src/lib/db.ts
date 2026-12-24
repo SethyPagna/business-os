@@ -110,7 +110,8 @@ async function withD1Retry<T>(run: () => Promise<T>): Promise<T> {
   try {
     return await run()
   } catch (error) {
-    if (!isRetryableD1Error(error)) throw error
+    // `waited`: the libSQL facade has already spent its whole wait on a busy database.
+    if (!isRetryableD1Error(error) || (error as { waited?: unknown } | null)?.waited === true) throw error
     await new Promise((resolve) => setTimeout(resolve, 200))
     return run()
   }
@@ -255,7 +256,15 @@ export function guardEnvDatabases<E extends object>(env: E): E {
     return (prop === 'DB' || prop === 'IMPORT_DB') && value && typeof value === 'object' ? guardD1(value) : value
   } })
   GUARDED_ENVS.set(env, wrapped)
+  ENV_BEHIND.set(wrapped, env)
   return wrapped
+}
+
+const ENV_BEHIND = new WeakMap<object, object>()
+
+/** The D1 binding behind a selected backend: the database the shop moved from. Only the database copy's `unlock` asks. */
+export function previousD1(env: object): D1Database | undefined {
+  return guardD1(((ENV_BEHIND.get(env) ?? env) as { DB?: D1Database }).DB)
 }
 
 class D1CompatStatement {

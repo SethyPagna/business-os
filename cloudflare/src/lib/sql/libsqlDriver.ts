@@ -36,12 +36,20 @@ export const LIBSQL_DEFAULT_TIMEOUT_MS = 10_000
 
 // This driver never retries: `retryable` (true only for `busy` and `network`: the statement certainly did not commit, or it is a read) and `code` tell the caller what it may repeat.
 // The text it writes itself stays neutral: it never contains a word the app's text checks act on (network, timeout, reset, busy, ...); the kind carries the meaning.
-// Text that comes from the server passes through (scrubbed), because the guard parsers need it. This driver never sets `legacyTextRetry`.
+// Text that comes from the server passes through (scrubbed), because the guard parsers need it. It is marked with SERVER_TEXT_MARK, which
+// is how databaseText.ts keeps it out of answers whatever its wording. This driver never sets `legacyTextRetry`.
+const SERVER_TEXT_MARK = 'libsql: '
 const QUOTA_BODY = /\bblocked\b|quota|exceeded .*(?:rows|reads|writes|storage)/i
 const TOO_LARGE = /too many SQL variables|variable number must be between|Expression tree is too large|statement too long|string or blob too big|too large/i
 const SYNTAX_SCHEMA = /no such (?:table|column|function)|syntax error|ambiguous column|incomplete input|bad JSON path/i
 const TYPE = /datatype mismatch/i
 const ENGINE_PREFIX = /^\s*SQLite (?:error|failure):\s*/i
+
+// The statement itself was refused. Busy, locked, I/O, full and internal failures are not here: the server can give them while its own
+// commit is still waiting, and the write can land.
+const REJECTED_CODE = /^SQLITE_(?:ERROR|CONSTRAINT|MISMATCH|TOOBIG|RANGE|AUTH)(?:_[A-Z]+)?$/
+// A write sent alone commits by itself and nothing can prove it did not; inside a transaction the ROLLBACK can. PRAGMAs stay outside one.
+const commitsAlone = (sql: string): boolean => isWriteSql(sql) && !/^\s*pragma\b/i.test(sql)
 
 function raisedText(message: string): string {
   return message.replace(ENGINE_PREFIX, '').replace(/^[`'"]+|[`'"]+$/g, '').trim()
@@ -105,7 +113,7 @@ function connect(config: LibsqlConfig, foreignKeys: boolean): SqlDriver {
     const code = error.code ?? ''
     const guardCode = guardOf(raw, code)
     const kind = codeOf(raw, code, guardCode)
-    return new SqlError({ code: kind, retryable: kind === 'busy', raw, guardCode, stepIndex })
+    return new SqlError({ code: kind, retryable: kind === 'busy', raw: `${SERVER_TEXT_MARK}${raw}`, guardCode, stepIndex })
   }
 
   const dropped = (detail: string): Failure => ({
@@ -128,14 +136,14 @@ function connect(config: LibsqlConfig, foreignKeys: boolean): SqlDriver {
     return sameFailure(new SqlError({ code: 'unknown', retryable: false, raw: `libsql: the request was refused (HTTP ${status})` }))
   }
 
-  // Only an SQLite result or a quota block says a failed write did not run.
+  // Only a rejected statement or a quota block says a failed write did not run.
   const answered = (error: HranaError, write: boolean): SqlError => {
     const code = error.code ?? ''
-    if (!write || code.startsWith('SQLITE_') || code === 'BLOCKED') return fromHrana(error)
+    if (!write || code === 'BLOCKED' || REJECTED_CODE.test(code)) return fromHrana(error)
     return dropped('the server reported an error without saying whether the statement ran').forWrite
   }
 
-  async function send(requests: HranaRequest[]): Promise<Sent> {
+  async function send(requests: HranaRequest[], limitMs = timeoutMs): Promise<Sent> {
     const body = pipelineBody(requests)
     let response: Response
     try {
@@ -143,7 +151,7 @@ function connect(config: LibsqlConfig, foreignKeys: boolean): SqlDriver {
         method: 'POST',
         headers: { authorization: `Bearer ${authToken}`, 'content-type': 'application/json' },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(Math.max(1, Math.ceil(Math.min(timeoutMs, limitMs)))),
         // Never carry the body to a host that was not checked.
         redirect: 'manual',
       })
@@ -191,9 +199,17 @@ function connect(config: LibsqlConfig, foreignKeys: boolean): SqlDriver {
 
   const refusal = (error: unknown): SqlError => (error instanceof SqlError ? error : new SqlError({ code: 'type', retryable: false, raw: scrub(String(error)) }))
 
-  return {
+  const driver: SqlDriver = {
     kind: 'libsql',
-    async independent(stmts) {
+    async independent(stmts, options) {
+      if (stmts.length === 1 && commitsAlone(stmts[0].sql)) {
+        try {
+          return await driver.atomic(stmts, options)
+        } catch (error) {
+          if (error instanceof SqlError) return [error]
+          throw error
+        }
+      }
       const out: Array<StmtResult | SqlError> = new Array(stmts.length)
       const sendable: number[] = []
       const encoded: Array<{ sql: string; args: SqlValue[] }> = []
@@ -210,7 +226,7 @@ function connect(config: LibsqlConfig, foreignKeys: boolean): SqlDriver {
         for (const index of sendable) out[index] = failure(index)
         return out
       }
-      const sent = await send([independentBatchRequest(encoded, foreignKeys)])
+      const sent = await send([independentBatchRequest(encoded, foreignKeys)], options?.timeoutMs)
       if ('failed' in sent) return failAll((index) => (isWriteSql(stmts[index].sql) ? sent.failed.forWrite : sent.failed.forRead))
       const first = sent.ok.results[0]
       const answer = batchOf(first, false)
@@ -244,7 +260,7 @@ function connect(config: LibsqlConfig, foreignKeys: boolean): SqlDriver {
         }
       })
       const writes = stmts.some((one) => isWriteSql(one.sql))
-      const sent = await send([atomicBatchRequest(encoded, options?.readOnly === true, foreignKeys)])
+      const sent = await send([atomicBatchRequest(encoded, options?.readOnly === true, foreignKeys)], options?.timeoutMs)
       if ('failed' in sent) throw writes ? sent.failed.forWrite : sent.failed.forRead
       const answer = batchOf(sent.ok.results[0], writes)
       if (answer instanceof SqlError) throw answer
@@ -272,4 +288,5 @@ function connect(config: LibsqlConfig, foreignKeys: boolean): SqlDriver {
       }
     },
   }
+  return driver
 }
