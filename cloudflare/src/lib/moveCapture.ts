@@ -238,6 +238,10 @@ async function keyMapMatches(driver: SqlDriver, { table, rid, keys }: TableCaptu
  *
  * `withoutKeyMap` names replaced tables whose replaced rows need not be logged, because nothing writes them in this
  * database. It is kept in the route row; a later run uses that and refuses another choice.
+ *
+ * A `gen` starts one log here: once that log is removed, the same `gen` is refused, because the new log starts at 1 again
+ * and a follower of the old one would skip changes. The mark stays in system_flags after removal. It names the phase too,
+ * so the mark copied from the other database does not refuse the follower's own install.
  */
 export async function installCapture(driver: SqlDriver, options: GroupOptions & { phase: MovePhase; gen: number; withoutKeyMap?: readonly string[] }): Promise<{ gapTables: string[] }> {
   const tablesPerGroup = tablesPerGroupOf(options)
@@ -248,6 +252,11 @@ export async function installCapture(driver: SqlDriver, options: GroupOptions & 
   const begun = route !== undefined
   const unmapped = keyMapChoice(options.withoutKeyMap ?? route?.unmapped ?? [])
   if (route && unmapped.join() !== route.unmapped.join()) throw new CopyRefusal('move_key_map_choice_differs')
+  const genMark = `database_move_gen:${options.phase}:${options.gen}`
+  if (!begun) {
+    const [marked] = await driver.atomic([stmt('SELECT 1 AS used FROM system_flags WHERE key=?', [genMark])], { readOnly: true })
+    if (marked.rows.length) throw new CopyRefusal('move_gen_used')
+  }
   // Without its log or its gap list, what any table's writes left behind is unknown.
   const lost = begun && ![MOVE_LOG_TABLE, MOVE_GAP_TABLE].every((table) => tables.has(table))
   const wanted: TableCapture[] = []
@@ -260,6 +269,7 @@ export async function installCapture(driver: SqlDriver, options: GroupOptions & 
     ...CREATE_TABLES.map((sql) => stmt(sql)),
     ...GUARDS.filter((guard) => present.get(guard.name)?.sql !== guard.sql)
       .flatMap((guard) => [...(present.has(guard.name) ? [stmt(`DROP TRIGGER ${quoteIdent(guard.name)}`)] : []), stmt(guard.sql)]),
+    ...(begun ? [] : [stmt('INSERT INTO system_flags(key, value) VALUES(?, ?)', [genMark, '1'])]),
     stmt(`INSERT INTO ${MOVE_ROUTE_TABLE}(id, phase, gen, unmapped) SELECT 1, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM ${MOVE_ROUTE_TABLE} WHERE id=1)`, [options.phase, options.gen, unmapped.join()]),
     ...(begun ? wanted.map((one) => stmt(`INSERT OR IGNORE INTO ${MOVE_GAP_TABLE}(tbl) VALUES(?)`, [one.table])) : []),
   ])

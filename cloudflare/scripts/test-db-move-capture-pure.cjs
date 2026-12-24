@@ -496,8 +496,14 @@ async function removeShut(core) {
     return count
   }
   const all = writers.length * 3
+  let gen = 0
+  const install = async () => {
+    await core.installCapture(driver, { phase: 'live', gen: (gen += 1) })
+    // Its mark is a system_flags row of its own; the probes delete the table's newest row and must find the writer's.
+    db.exec("DELETE FROM system_flags WHERE key LIKE 'database_move_gen:%'")
+  }
   for (const [phase, hold] of [['left', null], ['returning', null], ['follower', null], ['holding', 3600], ['holding', -1], ['ready', null]]) {
-    await core.installCapture(driver, { phase: 'live', gen: 1 })
+    await install()
     setRoute(db, phase, hold === null ? null : now(db) + hold)
     const shut = phase !== 'ready' && !(phase === 'holding' && hold < 0)
     const installedSchema = master(db)
@@ -523,7 +529,7 @@ async function removeShut(core) {
   }
 
   // The phase changes between reading it and the drop.
-  await core.installCapture(driver, { phase: 'live', gen: 2 })
+  await install()
   const installedSchema = master(db)
   const moving = { ...driver, atomic: async (stmts, options) => { setRoute(db, 'left'); return driver.atomic(stmts, options) } }
   await assert.rejects(core.removeCapture(moving), (error) => /move_phase_changed/.test(String(error.raw ?? error.message)))
@@ -574,6 +580,24 @@ async function keyMapLeftOut(core) {
   await core.installCapture(driver, { phase: 'live', gen: 2 })
   assert.deepEqual(mapped(), REPLACE_EXPECTED, 'the default is all of them')
   console.log('PASS the key map can be left out for named tables; the default is all seven')
+}
+
+/** A gen starts one log: after removal the same one is refused, so a follower of the old log cannot skip changes. */
+async function genOnce(core) {
+  const db = migrated()
+  const driver = core.createD1Driver(d1Over(db))
+  await core.installCapture(driver, { phase: 'live', gen: 5 })
+  await core.installCapture(driver, { phase: 'live', gen: 5 })
+  await core.removeCapture(driver)
+  const before = master(db)
+  await assert.rejects(core.installCapture(driver, { phase: 'live', gen: 5 }), /move_gen_used/)
+  assert.deepEqual(master(db), before, 'a refused gen writes nothing')
+  // The other database holds a copy of the mark and installs in its own phase with the same number.
+  await core.installCapture(driver, { phase: 'follower', gen: 5 })
+  await core.removeCapture(driver, { confirmPhase: 'follower' })
+  await core.installCapture(driver, { phase: 'live', gen: 6 })
+  assert.equal(await complete(core, driver), true)
+  console.log('PASS the same gen cannot start a second log')
 }
 
 /** captureComplete's answer as a yes or no. */
@@ -761,7 +785,7 @@ async function sameAsThreeReads(core) {
   console.log(`PASS ${after.length} statements: same rows, log, key map, counts and errors as with the separate refusal (${refused} refused)`)
 }
 
-const CHECKS = [planIgnoresTheMove, everyTable, everyPhase, writeShapes, cutOff, smallGroups, repair, gapStays, removeShut, unsupportedKeys, keyMapLeftOut, logNumbers, sameAsThreeReads, sweep]
+const CHECKS = [planIgnoresTheMove, everyTable, everyPhase, writeShapes, cutOff, smallGroups, repair, gapStays, removeShut, unsupportedKeys, keyMapLeftOut, genOnce, logNumbers, sameAsThreeReads, sweep]
 
 async function main() {
   const core = load()
