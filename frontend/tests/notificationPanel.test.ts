@@ -8,10 +8,18 @@ import postcss from 'postcss'
 import tailwindcss from 'tailwindcss'
 import tailwindConfig from '../tailwind.config.ts'
 import { chromium } from '@playwright/test'
+import { chipIdOfKind, NOTIFICATION_KIND_CHIPS } from '../src/components/shared/notificationKinds.ts'
 
 const root = path.resolve(import.meta.dirname, '..')
 const read = (name: string) => fs.readFileSync(path.join(root, name), 'utf8').replace(/\r\n/g, '\n')
 const packs = { en: JSON.parse(read('src/lang/en.json')), km: JSON.parse(read('src/lang/km.json')) }
+
+// Every kind the Worker can send has a chip, named in both packs.
+const worker = read('../cloudflare/src/routes/notifications.ts')
+const workerKinds = [...worker.matchAll(/kind: (?:daysLeft < 0 \? )?'([a-z_]+)'(?: : '([a-z_]+)')?,/g)].flatMap((match) => [match[1], match[2]]).filter((kind) => kind && kind.includes('_') && !['sales', 'returns', 'submissions', 'adjustments'].includes(kind))
+assert.ok(workerKinds.length >= 15, `found the Worker kinds ${workerKinds}`)
+for (const kind of [...workerKinds, 'import_job']) assert.ok(chipIdOfKind(kind as string), `${kind} has a filter chip`)
+for (const chip of NOTIFICATION_KIND_CHIPS) if (chip.labelKey) for (const pack of Object.values(packs)) assert.ok(pack[chip.labelKey], `${chip.labelKey} is in both packs`)
 
 const stubs: Record<string, string> = {
   'AppContextCore': `
@@ -103,6 +111,86 @@ try {
     assert.ok(parts[1].text.length > 0 && !parts[1].text.startsWith('·'))
     assert.ok(Math.abs(parts[0].top - parts[1].top) < 6, `count and time share one row ${JSON.stringify(parts)}`)
     assert.equal(await row.getByRole('button', { name: packs[language].refresh }).count(), 1)
+    await page.close()
+  })
+
+  const loads = (page: Awaited<ReturnType<typeof open>>) => page.evaluate(() => (window as unknown as { __loads: string[] }).__loads)
+  const chipNames = (page: Awaited<ReturnType<typeof open>>) => page.locator('[data-notification-filters] button').allInnerTexts()
+  const status = (language: 'en' | 'km', key: string) => packs[language][key].replace(/^[^\p{L}]+/u, '')
+  const names = (language: 'en' | 'km') => [
+    packs[language].all, packs[language].out_of_stock, packs[language].low_stock, packs[language].expiring_soon,
+    status(language, 'status_awaiting_payment'), status(language, 'status_awaiting_delivery'),
+    packs[language].notification_drive_off, packs[language].notification_kind_supplier_overdue,
+  ]
+
+  for (const language of ['en', 'km'] as const) await check(`kind chips ${language}: names, order, one scrolling row of rectangles`, async () => {
+    const page = await open(language, 320)
+    assert.deepEqual(await chipNames(page), names(language), 'one chip per kind with alerts, in the sections order; low stock is known although unsent')
+    const rail = page.locator('[data-notification-filters]')
+    assert.equal(await rail.getAttribute('role'), 'group')
+    assert.equal(await rail.getAttribute('aria-label'), packs[language].filter)
+    const shape = await rail.evaluate((element) => {
+      const chips = Array.from(element.querySelectorAll('button'))
+      return {
+        tops: new Set(chips.map((chip) => Math.round(chip.getBoundingClientRect().top))).size,
+        radius: Math.max(...chips.map((chip) => parseFloat(getComputedStyle(chip).borderTopLeftRadius))),
+        scrolls: element.scrollWidth > element.clientWidth,
+        pressed: chips.map((chip) => chip.getAttribute('aria-pressed')),
+        pageOverflow: document.documentElement.scrollWidth > innerWidth,
+      }
+    })
+    assert.equal(shape.tops, 1, 'never wraps')
+    assert.ok(shape.radius <= 8, `rectangles, not pills (${shape.radius})`)
+    assert.equal(shape.scrolls, true)
+    assert.equal(shape.pageOverflow, false)
+    assert.deepEqual(shape.pressed, ['true', ...Array(shape.pressed.length - 1).fill('false')])
+    const last = rail.locator('button').last()
+    await last.click()
+    assert.equal(await last.getAttribute('aria-pressed'), 'true')
+    const inView = await rail.evaluate((element) => {
+      const chosen = element.querySelector('[aria-pressed="true"]')!.getBoundingClientRect()
+      const box = element.getBoundingClientRect()
+      return chosen.left >= box.left - 1 && chosen.right <= box.right + 1
+    })
+    assert.equal(inView, true, 'the chosen chip is scrolled into view')
+    await page.close()
+  })
+
+  await check('a kind loads only the section that owns it', async () => {
+    for (const [chip, expected, rows] of [
+      ['status_awaiting_payment', [], ['pay-1']],
+      ['expiring_soon', [], ['expiry-1']],
+      ['low_stock', ['inventory'], ['low-0', 'low-1', 'low-2']],
+    ] as const) {
+      const page = await open('en', 390)
+      await page.locator('[data-notification-filters]').getByRole('button', { name: status('en', chip), exact: true }).click()
+      await page.locator(`[data-notification-item-id="${rows[0]}"]`).waitFor()
+      await page.waitForTimeout(150)
+      assert.deepEqual(await loads(page), expected, `${chip} section loads`)
+      assert.deepEqual(await page.locator('[data-notification-item-id]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-notification-item-id'))), rows)
+      await page.close()
+    }
+  })
+
+  await check('search still loads the rest of every cut-short section', async () => {
+    const page = await open('en', 390)
+    await page.getByRole('searchbox').fill('low-2')
+    await page.locator('[data-notification-item-id="low-2"]').waitFor()
+    assert.deepEqual(await loads(page), ['inventory'])
+    await page.close()
+  })
+
+  await check('a kind that disappears on refresh falls back to All', async () => {
+    const page = await open('en', 390)
+    await page.locator('[data-notification-filters]').getByRole('button', { name: packs.en.expiring_soon, exact: true }).click()
+    await page.evaluate(() => {
+      const summary = (window as unknown as { __summary: { sections: { id: string }[] } }).__summary
+      summary.sections = summary.sections.filter((section) => section.id !== 'expiry')
+    })
+    await page.getByRole('button', { name: packs.en.refresh }).click()
+    await page.locator('[data-notification-item-id="pay-1"]').waitFor()
+    assert.equal(await page.locator('[data-notification-filters] button').first().getAttribute('aria-pressed'), 'true')
+    assert.equal((await chipNames(page)).includes(packs.en.expiring_soon), false)
     await page.close()
   })
 } finally {

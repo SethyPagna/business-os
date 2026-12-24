@@ -34,12 +34,13 @@ import { planThrottledSyncReload } from '../../api/syncRuntime.ts'
 import { IMPORT_JOBS_SHARED_LIMIT, onImportJobPush } from '../../utils/importJobRefresh.ts'
 import AppSelect from './AppSelect'
 import PaginationControls from './PaginationControls'
+import ChipRail, { RailChip } from './kit/ChipRail.tsx'
+import { chipIdOfKind, chipsWithAlerts, sectionOfChip } from './notificationKinds.ts'
 import { getStatusBadgeLabel } from '../sales/StatusBadge.tsx'
 import { settingsSaveSucceeded } from '../../utils/settingsSave.ts'
 import { usePageVisible } from '../../utils/usePageVisible.ts'
 
 type Tone = 'danger' | 'warning' | 'success' | 'info'
-type ToneFilter = Tone | 'all'
 type VisibilityMode = 'always' | 'desktop' | 'mobile'
 type LabelTuple = [key: string, fallbackEn: string, fallbackKm: string]
 type CopyParams = Record<string, unknown>
@@ -174,7 +175,6 @@ const DEFAULT_COLLAPSED: Record<string, boolean> = {
   imports: false,
 }
 
-const NOTIFICATION_FILTER_OPTIONS: ToneFilter[] = ['all', 'danger', 'warning', 'info', 'success']
 const NOTIFICATION_PAGE_SIZE_OPTIONS = [10, 20, 50, 100]
 const NOTIFICATION_SUMMARY_TIMEOUT_MS = 8000
 // How often loadSummary re-polls GET /api/notifications/summary while a tab
@@ -525,7 +525,7 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
   const [loading, setLoading] = useState(false)
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(DEFAULT_COLLAPSED)
   const [savingKey, setSavingKey] = useState('')
-  const [toneFilter, setToneFilter] = useState<ToneFilter>('all')
+  const [kindFilter, setKindFilter] = useState('all')
   const [notificationSearch, setNotificationSearch] = useState('')
   const [itemLimit, setItemLimit] = useState(20)
   const [sectionPages, setSectionPages] = useState<Record<string, number>>({})
@@ -891,7 +891,7 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
         ? sectionItems.map((item) => ({ ...item, ...itemText(item) }))
         : []
       const filteredItems = decoratedItems.filter((item) => {
-        if (toneFilter !== 'all' && item.tone !== toneFilter) return false
+        if (kindFilter !== 'all' && chipIdOfKind(item.kind) !== kindFilter) return false
         if (!normalizedNotificationSearch) return true
         const haystack = [
           displayLabel,
@@ -925,9 +925,19 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
         totalPages,
         enabled: preferenceValue(section.enabledKey, settings, true),
       }
-    }).filter((section) => section.filteredItemCount > 0 || (toneFilter === 'all' && !normalizedNotificationSearch))
+    }).filter((section) => section.filteredItemCount > 0 || loadingMoreIds[section.id] || (kindFilter === 'all' && !normalizedNotificationSearch))
       .sort((a, b) => (a.id === 'security' ? -1 : b.id === 'security' ? 1 : 0))
-  ), [fullSectionItems, importJobsSection, itemLimit, itemText, normalizedNotificationSearch, renderStructuredCopy, sectionPages, settings, summary.sections, toneFilter, tr])
+  ), [fullSectionItems, importJobsSection, itemLimit, itemText, kindFilter, loadingMoreIds, normalizedNotificationSearch, renderStructuredCopy, sectionPages, settings, summary.sections, tr])
+
+  // One chip per kind that has alerts now, whatever the current filter or search hides.
+  const kindChips = useMemo(() => chipsWithAlerts(
+    [...(summary.sections || []), ...(importJobsSection ? [importJobsSection] : [])]
+      .map((section) => (fullSectionItems[section.id] ? { ...section, truncated: false, items: fullSectionItems[section.id] } : section)),
+  ), [fullSectionItems, importJobsSection, summary.sections])
+
+  useEffect(() => {
+    if (kindFilter !== 'all' && !kindChips.some((chip) => chip.id === kindFilter)) setKindFilter('all')
+  }, [kindChips, kindFilter])
 
   // Silent indicator: a pending device approve/reject/revoke request (or a
   // new-country sign-in on an already-approved device) that this admin's
@@ -958,19 +968,19 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
 
   useEffect(() => {
     setSectionPages({})
-  }, [itemLimit, normalizedNotificationSearch, toneFilter])
+  }, [itemLimit, normalizedNotificationSearch, kindFilter])
 
-  // Searching or filtering by tone has to look at every row, as it did when the whole list was in the
-  // summary -- a preview of the first 50 would hide matches (low-stock rows sit behind the out-of-stock
-  // ones) -- so either one loads the rest of each preview section.
+  // Searching has to look at every row, so it loads the rest of each preview section (low-stock rows sit
+  // behind the out-of-stock ones). A kind lives in one section, so choosing it loads only that one.
   useEffect(() => {
-    if (!open || (!normalizedNotificationSearch && toneFilter === 'all')) return
+    if (!open || (!normalizedNotificationSearch && kindFilter === 'all')) return
     for (const section of summary.sections || []) {
+      if (!normalizedNotificationSearch && section.id !== sectionOfChip(kindFilter)) continue
       if (section.truncated && !fullSectionItems[section.id] && !expandedSectionsRef.current.has(section.id)) {
         void loadMoreItemsRef.current(section.id)
       }
     }
-  }, [fullSectionItems, normalizedNotificationSearch, open, summary.sections, toneFilter])
+  }, [fullSectionItems, kindFilter, normalizedNotificationSearch, open, summary.sections])
 
   const toggleSectionPreference = useCallback(async (section: EffectiveNotificationSection) => {
     if (!section?.enabledKey || savingKey) return
@@ -1045,7 +1055,7 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
       },
       manyMessage: (count) => formatCopy('notification_alerts_need_attention', { count }, `${count} alerts`, `ការជូនដំណឹង ${count}`),
       open: (item) => {
-        setToneFilter('all')
+        setKindFilter('all')
         setNotificationSearch('')
         const sectionId = item ? rows.find((row) => row.item.id === item.id)?.sectionId : undefined
         if (sectionId) setCollapsed((current) => ({ ...current, [sectionId]: false }))
@@ -1281,23 +1291,14 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
                   </button>
                 ) : null}
               </label>
-              <div className="flex flex-wrap gap-1.5">
-                {NOTIFICATION_FILTER_OPTIONS.map((tone) => {
-                  const label = tone === 'all' ? tr('all', 'All', 'ទាំងអស់') : (TONE_LABEL_KEYS[tone] ? tr(...TONE_LABEL_KEYS[tone]) : tone)
-                  return (
-                    <button
-                      key={tone}
-                      type="button"
-                      className={`inline-flex min-h-7 items-center justify-center rounded-full px-2.5 py-1 text-[11px] font-semibold ${toneFilter === tone ? 'bg-slate-950 text-white dark:bg-white dark:text-slate-950' : 'bg-white text-slate-600 hover:bg-slate-100 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-700'}`}
-                      onClick={() => setToneFilter(tone)}
-                      title={label}
-                      aria-label={label}
-                    >
-                      {label}
-                    </button>
-                  )
-                })}
-              </div>
+              <ChipRail label={tr('filter', 'Filter', 'តម្រង')} className="min-w-0" data-notification-filters>
+                <RailChip selected={kindFilter === 'all'} onClick={() => setKindFilter('all')}>{tr('all', 'All', 'ទាំងអស់')}</RailChip>
+                {kindChips.map((chip) => (
+                  <RailChip key={chip.id} selected={kindFilter === chip.id} onClick={() => setKindFilter(chip.id)}>
+                    {chip.saleStatus ? getStatusBadgeLabel(chip.saleStatus, t) : tr(chip.labelKey || '', chip.fallbackEn, chip.fallbackKm)}
+                  </RailChip>
+                ))}
+              </ChipRail>
               <label className="flex items-center gap-2 text-[11px] font-medium text-slate-500 dark:text-slate-300">
                 {tr('per_page', 'Per page', 'ក្នុងមួយទំព័រ')}
                 <AppSelect
