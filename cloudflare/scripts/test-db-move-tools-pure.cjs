@@ -348,6 +348,19 @@ async function releaseSteps() {
   const snapshot = await run('snapshot')
   assert.equal(snapshot.ok, true)
   assert.match(snapshot.text, /restore point business-os \(Turso\): \d{4}-/)
+  const summaryFile = path.join(temp, 'summary.md')
+  const before = process.env.GITHUB_STEP_SUMMARY
+  process.env.GITHUB_STEP_SUMMARY = summaryFile
+  try {
+    const state = {}
+    const printed = /restore point business-os \(Turso\): (\S+)/.exec((await run('snapshot', { state, ci: true })).text)[1]
+    const line = /- Restore point `business-os`: `([^`]*)`/.exec(fs.readFileSync(summaryFile, 'utf8'))[1]
+    assert.equal(line, printed, 'the release summary shows the Turso restore time')
+    assert.equal(state.snapshot.tursoRestorePoint, printed)
+  } finally {
+    if (before === undefined) delete process.env.GITHUB_STEP_SUMMARY
+    else process.env.GITHUB_STEP_SUMMARY = before
+  }
   assert.doesNotMatch(snapshot.text, /time-travel (?:info|restore) business-os(?!-)/)
   assert.match(snapshot.text, /time-travel restore business-os-import/)
   const restore = await run('rollback', { args: { target: 'database', db: 'business-os', bookmark: 'b'.repeat(20) } })

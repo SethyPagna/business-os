@@ -535,7 +535,7 @@ async function stepSnapshot(ctx) {
   log.say('  WARNING: a restore also removes every sale and change made after this moment.')
   summary(ctx, [
     '### Safety snapshot', '',
-    ...lib.DATABASES.map((d) => `- Restore point \`${d.name}\`: \`${bookmarks[d.name] || '-'}\``),
+    ...lib.DATABASES.map((d) => `- Restore point \`${d.name}\`: \`${bookmarks[d.name] || (onTurso && d.name === 'business-os' ? tursoRestorePoint : '-')}\``),
     `- Worker version before: \`${previousVersionId || '-'}\``, '',
     ...(ctx.ci
       ? [`Row counts read for ${lib.KEY_TABLES.length} tables, ${countsMode === 'rowid' ? 'quick: highest row id' : 'full'} (numbers kept out of this public summary).`]
