@@ -656,6 +656,47 @@ check('the discount number box keeps 44 px and the rider field gets its own line
   assert.ok(/flex:\s*1 1 150px/.test(bodyOf('.app-phone .dv-who > .cust-search')))
 })
 
+check('phone: when the fee wraps under the rider, its label stands on the fee line', () => {
+  for (const lang of ['en', 'km']) {
+    const env = stage(true, lang)
+    env.S.till.cart = [{ pid: 'rose-serum', qty: 1 }]
+    env.draw('till')
+    const kids = env.q('.dv-who').children
+    assert.deepStrictEqual(kids.map((c) => c.className.split(' ')[0]), ['cust-search', 'dv-fee-lab', 'mbox'])
+    assert.strictEqual(kids[1].textContent, strings.delivery_fee[lang])
+    assert.ok(env.q('.dv-lab').children[1].classList.contains('dv-lab-fee'))
+  }
+  assert.strictEqual(bodyOf('.dv-fee-lab').trim(), 'display: none;')
+  assert.ok(/container-type:\s*inline-size/.test(bodyOf('.app-phone .dv-panel')))
+  // 150 px rider + 8 px gap + 80 px fee need 238 px: under that the fee has its own line.
+  const narrow = css.split('@container (max-width: 237px)')[1]
+  assert.ok(narrow, 'no container rule')
+  assert.ok(/\.app-phone \.dv-lab-fee \{ display: none; \}/.test(narrow))
+  assert.ok(/\.app-phone \.dv-fee-lab \{ display: block;/.test(narrow))
+  assert.ok(/\.app-phone \.dv-who > \.cust-search \{ flex-basis: 100%; \}/.test(narrow))
+})
+check('the small x buttons and the sessions back button can be pressed on 40 px', () => {
+  // 32 px buttons with a 1 px border: -5 on every side makes 40 by 40; 36 px needs -3.
+  for (const sel of ['.app-phone .line-disc .ibtn::after', '.cust-x::after']) {
+    assert.ok(/position:\s*absolute/.test(bodyOf(sel)) && /inset:\s*-5px/.test(bodyOf(sel)) && /content:\s*""/.test(bodyOf(sel)), sel)
+  }
+  assert.ok(/position:\s*relative/.test(bodyOf('.app-phone .line-disc .ibtn')))
+  assert.ok(/position:\s*absolute/.test(bodyOf('.cust-x')) && !/position:\s*relative/.test(bodyOf('.cust-x')))
+  assert.ok(/position:\s*relative/.test(bodyOf('.app-phone .ctools2:has(.daterange) .ibtn')))
+  assert.ok(/inset:\s*-3px/.test(bodyOf('.app-phone .ctools2:has(.daterange) .ibtn::after')))
+})
+check('receipt: a narrow paper puts the exchange rate on its own line without the dot', () => {
+  const env = stage(true, 'en')
+  env.draw('receipts')
+  const who = env.q('.rp-dot')
+  assert.ok(who, 'the dot is its own element')
+  assert.strictEqual(who.textContent, ' \u00B7 ')
+  assert.strictEqual(who.parentNode.textContent, data.cashier + ' \u00B7 1 USD = 4,000\u17DB')
+  const narrow = css.split('@container (max-width: 230px)')[1].split('@container')[0]
+  assert.ok(/\.rp-row\.rp-wrap \.rp-dot \{ display: none; \}/.test(narrow))
+  assert.ok(/\.rp-row\.rp-wrap \.rp-v small \{ display: block; \}/.test(narrow))
+})
+
 check('customers table: the name and email cells shorten and keep the full text in title', () => {
   const env = stage(false, 'en')
   data.customers[0].email = 'sample.person@example.test'

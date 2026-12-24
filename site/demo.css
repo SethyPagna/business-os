@@ -1092,11 +1092,15 @@ button.rinfo { display: inline-flex; align-items: center; margin-inline-start: v
 .rp-row.rp-wrap .rp-l { flex: none; }
 .rp-row.rp-wrap .rp-v { flex: 0 1 auto; white-space: normal; }
 .rp-row.rp-wrap .rp-v small { white-space: nowrap; }
+.rp-dot { font-style: normal; }
 /* A narrow paper leaves the name too little beside the numbers: it takes its own line above them. */
 .rp-paper { container-type: inline-size; }
 @container (max-width: 230px) {
   .rp-head > span:first-child, .rp-item > span:first-child { grid-column: 1 / -1; }
   .rp-head > span:nth-child(2), .rp-item > span:nth-child(2) { grid-column-start: 2; }
+  /* The rate would wrap here, which would leave the dot at the end of the cashier's line. */
+  .rp-row.rp-wrap .rp-dot { display: none; }
+  .rp-row.rp-wrap .rp-v small { display: block; }
 }
 .app-phone .ph-top .ibtn.flat { min-width: 28px; padding: 0 2px; }
 .app-phone .ph-top .ibtn.globe { flex: none; }
@@ -1115,6 +1119,21 @@ button.rinfo { display: inline-flex; align-items: center; margin-inline-start: v
 .app-phone .dv-who { flex-wrap: wrap; }
 .app-phone .dv-who > .cust-search { flex: 1 1 150px; }
 .app-phone .dv-who > .dv-fee { margin-inline-start: auto; }
+.dv-fee-lab { display: none; }
+/* Above what follows, so the rider list still drops over it once the panel is a size container. */
+.app-phone .dv-panel { container-type: inline-size; position: relative; z-index: 2; }
+/* 150 px rider + 8 px gap + 80 px fee: under that the fee wraps, and its label goes with it. */
+@container (max-width: 237px) {
+  .app-phone .dv-lab-fee { display: none; }
+  .app-phone .dv-fee-lab { display: block; font-size: 12px; color: var(--app-muted); }
+  .app-phone .dv-who > .cust-search { flex-basis: 100%; }
+}
+/* Small buttons keep their look and take a press area of 40 px or more. */
+.app-phone .line-disc .ibtn { position: relative; }
+.app-phone .line-disc .ibtn::after { content: ""; position: absolute; inset: -5px; }
+.cust-x::after { content: ""; position: absolute; inset: -5px; }
+.app-phone .ctools2:has(.daterange) .ibtn { position: relative; }
+.app-phone .ctools2:has(.daterange) .ibtn::after { content: ""; position: absolute; inset: -3px; }
 .app-phone .ph-title { font-size: 13px; white-space: nowrap; }
 .app-phone .ph-top { padding-inline: var(--s-4); }
 .app-phone .pr-table th, .app-phone .pr-table td { padding: var(--s-8) var(--s-4); }

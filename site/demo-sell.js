@@ -358,8 +358,9 @@
     const dvSeg = h('div', { class: 'seg2', role: 'group', 'aria-label': T('fee_paid_by') }, dvBy('customer', T('fee_by_customer')), dvBy('store', T('fee_by_store')))
     const dvNote = h('p', { class: 'dv-note' })
     const dvPanel = h('div', { class: 'dv-panel' },
-      h('div', { class: 'dv-lab' }, h('span', null, T('rider_contact')), h('span', null, T('delivery_fee'))),
-      h('div', { class: 'dv-line dv-who' }, h('div', { class: 'cust-search' }, dvSearch, dvClear, dvList), h('label', { class: 'mbox dv-fee' }, h('i', null, '$'), dvFee)),
+      h('div', { class: 'dv-lab' }, h('span', null, T('rider_contact')), h('span', { class: 'dv-lab-fee' }, T('delivery_fee'))),
+      // The second fee label shows only when the fee has its own line.
+      h('div', { class: 'dv-line dv-who' }, h('div', { class: 'cust-search' }, dvSearch, dvClear, dvList), h('span', { class: 'dv-fee-lab' }, T('delivery_fee')), h('label', { class: 'mbox dv-fee' }, h('i', null, '$'), dvFee)),
       h('div', { class: 'dv-line' }, h('span', { class: 'dv-lab1' }, T('fee_paid_by')), dvSeg, null),
       dvNote)
     const feeCents = () => { const d = dvOf(); return d.on && d.by === 'customer' ? core.toCents(d.fee) : 0 }
@@ -781,7 +782,7 @@
       if (show.date) out.push(row(L('rc_date') + ':', date))
       if (show.cashier || show.rate) {
         const rate = show.rate ? h('small', null, '1 USD = ' + c.group(c.RATE) + '\u17DB') : null
-        out.push(row(show.cashier ? L('rc_cashier') + ':' : '', show.cashier ? h('span', null, data.cashier, rate ? ' \u00B7 ' : '', rate) : rate, 'rp-wrap'))
+        out.push(row(show.cashier ? L('rc_cashier') + ':' : '', show.cashier ? h('span', null, data.cashier, rate ? h('i', { class: 'rp-dot' }, ' \u00B7 ') : '', rate) : rate, 'rp-wrap'))
       }
       return out
     }
