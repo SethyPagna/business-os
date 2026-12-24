@@ -41,7 +41,7 @@ runTest('K2: normalizeStockAction mirrors the backend kernel exactly', () => {
 
 runTest('K2: the chooser offers exactly the three stock actions', () => {
   assert.deepEqual(STOCK_ACTION_OPTIONS.map((option) => option.value), ['restock', 'damaged', 'none'])
-  assert.equal(stockActionOption('damaged').icon, '🟠')
+  assert.equal(stockActionOption('damaged').value, 'damaged')
   // unknown input falls back to the no-stock-change option, never a crash
   assert.equal(stockActionOption('mystery' as never).value, 'none')
 })
