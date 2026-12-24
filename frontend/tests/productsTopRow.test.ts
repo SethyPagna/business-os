@@ -17,7 +17,7 @@ const read = (name: string) => fs.readFileSync(path.join(root, name), 'utf8').re
 const products = read('src/components/products/Products.tsx')
 
 // The History button's classes come from the live call, not from a copy.
-const slot = products.match(/<ActionHistoryBar history=\{actionHistory\} className="([^"]+)"(?: labelClassName="([^"]+)")? showLabel t=\{t\} \/>/)
+const slot = products.match(/<ActionHistoryBar history=\{actionHistory\} className="([^"]+)" showLabel t=\{t\} \/>/)
 assert.ok(slot, 'cannot find the Products History button in Products.tsx')
 
 const fixture = `
@@ -32,7 +32,7 @@ const noop = () => {};
 createRoot(document.getElementById('root')).render(
   <div className="px-3"><div className="w-full min-w-0 overflow-x-auto pb-1">
     <Header t={t} onAdd={noop} onManageCats={query.get('manage') === '0' ? undefined : noop}
-      historySlot={<ActionHistoryBar history={history} className="${slot[1]}" labelClassName="${slot[2] || ''}" showLabel t={t} />} />
+      historySlot={<ActionHistoryBar history={history} className="${slot[1]}" showLabel t={t} />} />
   </div></div>);
 `
 const built = await build({ stdin: { contents: fixture, loader: 'tsx', resolveDir: root, sourcefile: 'products-top-row-fixture.tsx' }, bundle: true, format: 'iife', platform: 'browser', write: false, jsx: 'automatic', logLevel: 'error' })

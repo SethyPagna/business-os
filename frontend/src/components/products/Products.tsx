@@ -1156,6 +1156,9 @@ function ProductDesktopRowComponent({ product: p, indented = false, ctx }: { pro
 /** Memoized: see the file-level comment above ProductRowCtx. */
 const ProductDesktopRow = memo(ProductDesktopRowComponent)
 
+// Two lines by height, so the floated count badge takes the first line's corner only.
+const CORNER_NAME_STYLE = { display: 'block', maxHeight: '2lh' }
+
 function ProductMobileCardComponent({ product: p, indented = false, ctx }: { product: ProductRecord; indented?: boolean; ctx: ProductRowCtx }) {
   const canViewCosts = canViewAcquisitionCosts(useProductsApp().user)
   const {
@@ -1248,11 +1251,13 @@ function ProductMobileCardComponent({ product: p, indented = false, ctx }: { pro
 
     const batchCount = Number((p as { batch_count?: number }).batch_count || 0)
     const countBadge = batchCount > 0 ? (
-      <span
-        className="inline-flex shrink-0 items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold leading-[0.875rem] text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
-        title={`${batchCount} ${t('batches') || 'received dates'}`}
-      >
-        {batchCount}
+      <span className="float-right ml-2 flex">
+        <span
+          className="inline-flex shrink-0 items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold leading-[0.875rem] text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
+          title={`${batchCount} ${t('batches') || 'received dates'}`}
+        >
+          {batchCount}
+        </span>
       </span>
     ) : null
 
@@ -1334,7 +1339,7 @@ function ProductMobileCardComponent({ product: p, indented = false, ctx }: { pro
                   something different from its row. */}
               {/* The batch count is a small YELLOW badge in the first line's corner
                   (user, Aug 30); the name's second line runs under it (owner, 24 Dec). */}
-              <ProductNameRail name={productName} corner={countBadge} />
+              <ProductNameRail name={productName} corner={countBadge} style={countBadge ? CORNER_NAME_STYLE : undefined} />
             </div>
             {/* min-h matches one chip's height (text-[10px] line ~15px +
                 py-0.5 = 19px) so a product with NO barcode/brand keeps the
@@ -5256,7 +5261,8 @@ function ProductsFullEditor() {
             onWireImages={canWireImages ? openWireImages : undefined}
             historySlot={historyReady ? (
               <Suspense fallback={<div className="h-9 w-20 shrink-0 sm:w-auto sm:min-w-[6.5rem]" aria-hidden="true" />}>
-                <ActionHistoryBar history={actionHistory} className="shrink-0 sm:min-w-[6.5rem]" labelClassName="hidden min-[310px]:inline [&:lang(km)]:inline" showLabel t={t} />
+                {/* Below 310px the English word does not fit, so it is dropped whole; Khmer always fits. */}
+                <ActionHistoryBar history={actionHistory} className="shrink-0 sm:min-w-[6.5rem] [&_button>span]:hidden min-[310px]:[&_button>span]:inline [&:lang(km)_button>span]:inline" showLabel t={t} />
               </Suspense>
             ) : (
               <div className="h-9 w-20 shrink-0 sm:w-auto sm:min-w-[6.5rem]" aria-hidden="true" />

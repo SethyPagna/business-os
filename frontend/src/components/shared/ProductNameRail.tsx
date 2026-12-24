@@ -5,7 +5,7 @@ export type ProductNameRailProps = {
   name: string
   className?: string
   style?: CSSProperties
-  /** A small badge held in the first line's right corner; the second line runs under it. */
+  /** A floated badge for the first line's corner. A float cannot sit in a clamp box, so pass `style` with a height cap too. */
   corner?: ReactNode
 }
 
@@ -64,18 +64,19 @@ export default function ProductNameRail({ name, className = '', style, corner }:
       tabIndex={clipped ? 0 : undefined}
       role={clipped ? 'button' : undefined}
       style={{
-        ...style,
-        // A float cannot sit inside a line-clamp box in every browser, so with a corner the two lines are a height cap.
-        ...(corner ? { display: 'block', maxHeight: '2lh' } : { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }),
+        display: '-webkit-box',
+        WebkitLineClamp: 2,
+        WebkitBoxOrient: 'vertical',
         overflow: 'hidden',
         minWidth: 0,
         maxWidth: '100%',
         whiteSpace: 'normal',
         wordBreak: 'break-word',
         overflowWrap: 'anywhere',
+        ...style,
       } as CSSProperties}
     >
-      {corner ? <span className="float-right ml-2 flex">{corner}</span> : null}
+      {corner}
       {name}
     </span>
   )

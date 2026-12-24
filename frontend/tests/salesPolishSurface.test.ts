@@ -122,8 +122,7 @@ assert.match(detail, /data-sale-line-editor=""[^\n]*inline-flex[^\n]*flex-nowrap
 assert.match(detail, /<ProductNameRail name=\{productName\} \/>/, 'sale detail uses the shared full-name rail')
 const railStyleBlock = productNameRail.slice(productNameRail.indexOf('style={{'), productNameRail.indexOf('} as CSSProperties}'))
 assert.match(railStyleBlock, /WebkitLineClamp: 2[\s\S]*WebkitBoxOrient: 'vertical'[\s\S]*overflow: 'hidden'/, 'the rail is a plain two-line clamp, not a fixed-height multicolumn box')
-// A rail with a corner badge caps itself with maxHeight (a float cannot sit in a clamp box); a fixed height stays forbidden.
-assert.doesNotMatch(railStyleBlock, /columnCount|\bheight: '2lh'/,'the multicolumn/fixed-height construction that clipped and fragmented names is gone')
+assert.doesNotMatch(railStyleBlock, /columnCount|2lh/, 'the multicolumn/fixed-height construction that clipped and fragmented names is gone')
 assert.match(productNameRail, /REVEAL_ATTR\]: name[\s\S]*tabIndex=\{clipped \? 0 : undefined\}/, 'the full name is reachable through the shared reveal, focusable only when actually clipped')
 assert.doesNotMatch(detail, /data-sale-line-name=""[\s\S]{0,500}line-clamp-2/)
 assert.match(detail, /batchDisplayLabel\([^\n]+, ''\)\.trim\(\)/, 'the compact supplier/date row omits the Received date label')

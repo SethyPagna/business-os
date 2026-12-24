@@ -112,7 +112,7 @@ runTest('Duplicates conflict rows show the whole name, never clamped',()=>{
 })
 runTest('Products preserves copy wrappers and row gestures',()=>{
  const source=read('components/products/Products.tsx')
- assert.equal((source.match(/<ProductNameRail name=\{productName\}(?: corner=\{countBadge\})? \/>/g)||[]).length,2)
+ assert.equal((source.match(/<ProductNameRail name=\{productName\}(?: corner=\{countBadge\} style=\{countBadge \? CORNER_NAME_STYLE : undefined\})? \/>/g)||[]).length,2)
  assert.equal((source.match(/getKhmerTextProps\(productName, ['`]min-w-0/g)||[]).length,2)
  assert.equal((source.match(/\{\.\.\.copy\(productName\)\}/g)||[]).length,2)
  assert.ok((source.match(/createLongPressHandlers\(rowLongPressState, \{/g)||[]).length>=2)

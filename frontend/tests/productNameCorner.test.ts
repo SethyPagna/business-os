@@ -16,8 +16,9 @@ const read = (name: string) => fs.readFileSync(path.join(root, name), 'utf8').re
 const products = read('src/components/products/Products.tsx')
 
 const card = products.slice(products.indexOf('function ProductMobileCardComponent'), products.indexOf('const ProductMobileCard = memo'))
-const badge = card.match(/const countBadge = batchCount > 0 \? \(\s*<span\s+className="([^"]+)"/)
-assert.ok(badge && card.includes('<ProductNameRail name={productName} corner={countBadge} />'),'the phone card hands its count badge to the name, not to a column beside it')
+const badge = card.match(/const countBadge = batchCount > 0 \? \(\s*<span className="([^"]+)">\s*<span\s+className="([^"]+)"/)
+const capStyle = products.match(/const CORNER_NAME_STYLE = (\{[^}]+\})/)
+assert.ok(badge && capStyle && card.includes('<ProductNameRail name={productName} corner={countBadge} style={countBadge ? CORNER_NAME_STYLE : undefined} />'),'the phone card hands its count badge to the name, not to a column beside it')
 
 const fixture = `
 import React from 'react'; import {createRoot} from 'react-dom/client';
@@ -27,7 +28,7 @@ const query = new URLSearchParams(location.search);
 const name = names[query.get('name')];
 createRoot(document.getElementById('root')).render(
   <div style={{ width: 250 }} data-box>
-    <div className="min-w-0 text-sm font-semibold"><ProductNameRail name={name} corner={<span className="${badge[1]}" data-badge>12</span>} /></div>
+    <div className="min-w-0 text-sm font-semibold"><ProductNameRail name={name} style={${capStyle[1]}} corner={<span className="${badge[1]}"><span className="${badge[2]}" data-badge>12</span></span>} /></div>
     <div data-next>next</div>
   </div>);
 `
