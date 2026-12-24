@@ -111,6 +111,7 @@ async function mount(permissions: Record<string, boolean> = FIELDS) {
 const withLots = (row: Row): Row => ({ ...row, lots: [
   { id: 7, received_at: '2026-10-01', branches: [{ branch_id: 1, quantity: 5 }] }, { id: 9, received_at: '2026-10-09', branches: [{ branch_id: 1, quantity: 3 }] }] })
 const capabilities = { fixStock: true, approveCounts: false, lotCounts: true, directSet: true }
+const sixAndTen = (): Row => ({ ...productRow(12, 'Two dates', 16), lots: [{ id: 7, received_at: '2026-10-01', branches: [{ branch_id: 1, quantity: 6 }] }, { id: 9, received_at: '2026-10-09', branches: [{ branch_id: 1, quantity: 10 }] }] })
 const answerOf = (summary = { ok: 2, issue: 1, pending: 1, waiting: 1, not_checked: 5, total: 8 }) => listBody([withLots(productRow(12, 'Dated product', 8))], { capabilities, summary })
 const exact = (surface: Awaited<ReturnType<typeof mount>>, text: string) => surface.findAll(node => node.tagName === 'BUTTON' && node.textContent === text)
 const inside = (surface: Awaited<ReturnType<typeof mount>>, attribute: string) => surface.find(node => node.getAttribute(attribute) !== null, attribute)
@@ -702,6 +703,20 @@ try {
     assert.equal(sortOption().length, 0, 'a checked status does not bring a date sort back: that order is the Last checked grouping')
     assert.ok(sortSection.querySelectorAll('[role="option"]').length >= 2, 'the name sorts are still offered')
     assert.ok(lists.every(list => list.get('sortBy') !== 'checked'), 'no read ever sorted by the check date')
+    await surface.unmount()
+  }
+  // ---- owner, 24 Dec: a Set beside one date says what it does to the branch (dates 6 + 10, 15 typed on the first: the branch goes 16 to 25) ----
+  {
+    adjusts.length = 0
+    listAnswer = () => listBody([sixAndTen()], { capabilities, summary: { ok: 0, issue: 0, not_checked: 1, total: 1 } })
+    const surface = await mount()
+    await openCount(surface, '12')
+    await surface.type(dateInput(surface, 7), '15')
+    await surface.click(setButton(surface))
+    const review = surface.find(node => node.tagName === 'DL', 'review').textContent
+    assert.ok(review.includes('6 → 15') && review.includes('Branch total16 → 25'), 'the date and the branch, before and after: ' + review)
+    await surface.click(exact(surface, 'Cancel').at(-1)!)
+    assert.equal(adjusts.length, 0)
     await surface.unmount()
   }
   // ---- the switch off: one total per product, and no batch is ever read ----

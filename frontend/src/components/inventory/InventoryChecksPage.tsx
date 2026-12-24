@@ -932,7 +932,8 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     const confirmed = await askToConfirm({
       title: tr('inventory_check_set_title', 'Set stock to this count?'),
       items: [{ label: product.name, value: row.receivedAt ? fmtDateOnly(row.receivedAt) : '—' }, { label: t('branch'), value: branchName ?? '—' },
-        { label: tr('inventory_check_set_before_after', 'Stock now → after'), value: `${plan.before} → ${plan.after}` }],
+        { label: tr('inventory_check_set_before_after', 'Stock now → after'), value: `${plan.before} → ${plan.after}` },
+        ...finiteQuantity(product.quantity) ? [{ label: tr('inventory_check_branch_total', 'Branch total'), value: `${product.quantity} → ${Math.max(0, Math.round((product.quantity + plan.after - plan.before) * 10000) / 10000)}` }] : []],
       confirmLabel: tr('inventory_check_set', 'Set'),
     })
     if (!confirmed || !current() || inFlight.current) return null
