@@ -278,6 +278,31 @@ check('--remote prints a plan and runs nothing: the script imports no process or
   assert.notEqual(run(PROVISION, ['--remote']).status, 0, '--remote without --database is refused')
 })
 
+const BAD_DATABASE = '--database must be 1 to 63 of the characters A-Z a-z 0-9 _ - and must not start with -.'
+const BAD_CONFIG = '--config must be a path of letters, digits and . _ - / \\ : only, not empty and not starting with -.'
+const NO_EQUALS = '--database and --config take their value after a space, not after an equals sign.'
+const ONCE = 'Give --database and --config once each.'
+
+// A refusal is exit 1, exactly one sentence on stderr and no command at all.
+function refused(args, sentence) {
+  const result = run(PROVISION, ['--remote', ...args])
+  const label = JSON.stringify(args)
+  assert.equal(result.status, 1, `${label} must exit 1`)
+  assert.equal(result.stdout, '', `${label} must print nothing on stdout`)
+  assert.equal(result.stderr.trim(), sentence, label)
+}
+
+check('--remote refuses a database name or config path that is unsafe to paste, before printing anything', () => {
+  for (const name of ['a b', 'a;b', 'a&b', 'a$(x)', 'a"b', "a'b", 'a`b', 'a\nb', '#a', '-a', 'a.b', 'd --config other.toml', 'a\n', '', 'a'.repeat(64)]) refused(['--database', name, '--config', 'a.toml'], BAD_DATABASE)
+  refused(['--database', '--config', 'a.toml'], BAD_DATABASE)
+  for (const file of ['a b.toml', 'a;b', 'a&b', '$(x).toml', 'a"b', "a'b", 'a`b', 'a\nb', '#a', '-x', 'a.toml\n', ' ', '', '~a.toml', 'a|b', 'a>b']) refused(['--database', 'client-two', '--config', file], BAD_CONFIG)
+  refused(['--config', '--database', 'client-two'], BAD_CONFIG)
+  refused(['--database=client-two', '--config', 'a.toml'], NO_EQUALS)
+  refused(['--database', 'client-two', '--config=a.toml'], NO_EQUALS)
+  refused(['--database', 'client-two', '--config', 'a.toml', '--config', 'b.toml'], ONCE)
+  refused(['--database', 'client-two', '--database', 'other', '--config', 'a.toml'], ONCE)
+})
+
 check('--emit-stamp-sql prints the ledger DDL and one INSERT per migration', () => {
   const result = run(PROVISION, ['--emit-stamp-sql'])
   assert.equal(result.status, 0, result.stderr)

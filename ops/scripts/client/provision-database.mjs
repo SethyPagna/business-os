@@ -81,6 +81,24 @@ function localMode(file) {
 // refuses any database that is not empty, so 0313 meets empty products, lots and cost entries.
 const GUARD_NOTE = 'note: 0313_cost_4dp_repair aborts above 500 products or 5000 lots or cost entries needing rounding; this database was empty, so it cannot trip. Load the first catalogue only after `migrations apply` has finished.'
 
+// The values are pasted into a shell as typed, so only characters no shell reads as anything else pass.
+const SAFE_DATABASE = /^(?!-)[A-Za-z0-9_-]{1,63}$/
+const SAFE_CONFIG = /^(?!-)[A-Za-z0-9._\-/\\:]+$/
+
+function remoteArguments() {
+  const given = process.argv.slice(2)
+  if (given.some((a) => /^--(database|config)=/.test(a))) die('--database and --config take their value after a space, not after an equals sign.')
+  if (['--database', '--config'].some((name) => given.indexOf(name) !== given.lastIndexOf(name))) die('Give --database and --config once each.')
+  const database = arg('--database')
+  if (database == null) die('--remote needs --database <name>')
+  if (!SAFE_DATABASE.test(database)) die('--database must be 1 to 63 of the characters A-Z a-z 0-9 _ - and must not start with -.')
+  const config = arg('--config')
+  if (config == null) die('--remote needs --config <the client\'s wrangler file>: without it every command would use this folder\'s config, which belongs to another shop')
+  if (!SAFE_CONFIG.test(config)) die('--config must be a path of letters, digits and . _ - / \\ : only, not empty and not starting with -.')
+  // Forward slashes: an unquoted backslash is an escape in Bash.
+  return { database, config: config.replace(/\\/g, '/') }
+}
+
 function remotePlan(database, config) {
   const target = `--remote --config ${config}`
   const w = `wrangler d1 execute ${database} ${target}`
@@ -142,10 +160,7 @@ function verifySchemaJson(file) {
 if (has('--emit-stamp-sql')) process.stdout.write(stampSql(base.chainFiles({ through })))
 else if (arg('--verify-schema-json')) verifySchemaJson(arg('--verify-schema-json'))
 else if (has('--remote')) {
-  const database = arg('--database')
-  if (!database) die('--remote needs --database <name>')
-  const config = arg('--config')
-  if (!config || config.startsWith('--')) die('--remote needs --config <the client\'s wrangler file>: without it every command would use this folder\'s config, which belongs to another shop')
+  const { database, config } = remoteArguments()
   remotePlan(database, config)
 } else if (arg('--local')) localMode(path.resolve(arg('--local')))
 else die('usage: provision-database.mjs --local <file.sqlite> | --remote --database <name> --config <wrangler.toml> | --emit-stamp-sql | --verify-schema-json <file>')
