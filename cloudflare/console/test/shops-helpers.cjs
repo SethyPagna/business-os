@@ -93,7 +93,7 @@ async function openShops(client, { language = 'en', answered = true, edit } = {}
     script = script.replace(edit[0], edit[1])
   }
   focused = null
-  const ids = Object.fromEntries(['lang', 'title', 'count', 'waiting', 'more', 'shops', 'message'].map((id) => [id, new Node('div')]))
+  const ids = Object.fromEntries(['lang', 'title', 'count', 'done', 'waiting', 'more', 'shops', 'message'].map((id) => [id, new Node('div')]))
   // The words that stand in shops.html; the "Show more" button is one of them.
   const fixed = [...publicFile('shops.html').matchAll(/<(\w+)[^>]*\bdata-shops="([a-z_]+)"/g)].map(([, tag, key]) => {
     const node = key === 'more' ? ids.more : new Node(tag)
@@ -139,7 +139,7 @@ async function openShops(client, { language = 'en', answered = true, edit } = {}
     },
     async submit() { find('waiting', (node) => node.tag === 'form').dispatch('submit'); await settle() },
     shown: () => ids.waiting.all().filter((node) => node.className === 'error' && !node.hidden).map((node) => node.textContent),
-    async language() { ids.lang.dispatch('click'); await settle() },
+    async language() { if (!ids.lang.disabled) ids.lang.dispatch('click'); await settle() },
   }
 }
 

@@ -789,6 +789,9 @@ check('the page: the fixed words are Khmer before any call is answered', async (
   const page = await openShops({ request: () => new Promise(() => {}) }, { language: 'km', answered: false })
   assert.deepEqual(page.fixed(), ['ទំព័រដើម', 'សំណើកំពុងរង់ចាំ', 'មើលទៀត', 'ហាង'])
   assert.deepEqual([page.text('lang'), page.text('waiting'), page.text('message')], ['English', '', ''])
+  // Nothing English stands in the page before the script fills it.
+  const html = fs.readFileSync(path.join(ROOT, 'console', 'public', 'shops.html'), 'utf8')
+  for (const [, inside] of html.matchAll(/data-shops="[a-z_]+"[^>]*>([^<]*)</g)) assert.equal(inside, '')
 })
 
 check('the page: errors are spoken and tied to their fields, the focus is kept, the buttons name the shop', async () => {
@@ -828,6 +831,180 @@ check('the page: "Show more" pressed twice loads one page', async () => {
   assert.equal(page.ids.waiting.all().filter((node) => node.className === 'request').length, 100)
   assert.equal(page.ids.more.hidden, false)
 })
+// The page over some waiting requests, with an owner's code at hand.
+async function onePage(options, change = (method, url, answer) => answer, many = 1) {
+  const { t, b, code } = await owner()
+  await submit(t, request())
+  for (let i = 1; i < many; i += 1) await submit(t, request({ address: `also-mart${i}` }), `198.51.100.${60 + i}`)
+  const page = await openShops(answering(b, change), { edit: options.mutate?.page })
+  const buttons = () => page.ids.waiting.all().filter((node) => node.tag === 'button' && node.getAttribute('aria-label'))
+  return { t, b, code, page, buttons }
+}
+const gate = () => {
+  let release
+  const held = new Promise((resolve) => { release = resolve })
+  return { held, release }
+}
+
+// From the send until the list after it is read, nothing can draw the form again or send the code twice.
+async function offWhileDeciding(options) {
+  const decision = gate()
+  const reload = gate()
+  let sends = 0
+  let holdList = false
+  const { code, page, buttons } = await onePage(options, async (method, url, answer) => {
+    if (url.endsWith('/approve')) {
+      sends += 1
+      await decision.held
+    }
+    if (holdList && url === '/api/shops') await reload.held
+    return answer
+  }, 2)
+  await page.press('Approve')
+  page.form().elements.code.value = code()['X-Console-Code']
+  const form = page.form()
+  const confirm = () => form.all().find((node) => node.tag === 'button')
+  holdList = true
+  form.dispatch('submit')
+  const off = () => [page.ids.lang.disabled, ...buttons().map((node) => node.disabled)]
+  assert.deepEqual([off(), confirm().disabled], [[true, true, true, true, true], true])
+  decision.release()
+  await page.until(() => page.text('done') !== '')
+  assert.deepEqual(off(), [true, true, true])
+  reload.release()
+  await page.settle()
+  assert.deepEqual([off(), sends], [[false, false, false], 1])
+}
+check('the page: while a decision runs and its list loads, nothing can send or redraw', offWhileDeciding)
+mutant('nothing is turned off while deciding', { page: ['hold(true)', 'hold(false)'] }, offWhileDeciding)
+
+// "Show more" still on its way: its late page must not replace the form that sent the code.
+async function lateMoreKeepsTheForm(options) {
+  const list = gate()
+  const decision = gate()
+  const { code, page, ref, buttons } = await lossPage(options, ['One Shop'], {
+    lose: [], newer: 60,
+    change: async (method, url, answer) => {
+      if (url.includes('before=')) await list.held
+      if (url.endsWith('/approve')) await decision.held
+      return answer
+    },
+  })
+  page.ids.more.dispatch('click')
+  buttons(61)[0].dispatch('click')
+  page.form().elements.code.value = code()['X-Console-Code']
+  const form = page.form()
+  form.dispatch('submit')
+  list.release()
+  await page.until(() => !page.ids.more.disabled)
+  assert.equal(page.form(), form, ref(61))
+  decision.release()
+  await page.settle()
+}
+check('the page: a late "Show more" does not redraw a form that is sending', lateMoreKeepsTheForm)
+mutant('a late page redraws the sending form', { page: ['data !== shown || busy', 'data !== shown'] }, lateMoreKeepsTheForm)
+
+async function focusAfterError(options) {
+  const { t, code, page } = await onePage(options)
+  await page.press('Approve')
+  const { address, code: box } = page.form().elements
+  const send = async (value) => {
+    box.value = value
+    address.focus()
+    await page.submit()
+  }
+  await send(t.wrongCode())
+  assert.equal(page.focused(), box)
+  address.value = 'bm-admin'
+  box.focus()
+  await page.submit()
+  assert.equal(page.focused(), address, 'the first field with an error')
+  // An error that names no field: the code box.
+  address.value = 'sunrise-mart'
+  t.db.prepare('UPDATE shop_requests SET revision = 5 WHERE id = 1').run()
+  await send(code()['X-Console-Code'])
+  assert.deepEqual([page.shown(), page.focused() === box], [['This request changed. Reload.'], true])
+}
+check('the page: after an error the focus is on the first wrong field, else the code box', focusAfterError)
+mutant('the focus is left where it was lost', { page: ["form.elements[wrong || 'code'].focus()", 'void 0'] }, focusAfterError)
+
+async function oldErrorsEmptied(options) {
+  const { t, page } = await onePage(options)
+  await page.press('Approve')
+  const form = page.form()
+  const texts = () => form.all().filter((node) => node.className === 'error').map((node) => node.textContent).filter(Boolean)
+  form.elements.code.value = t.wrongCode()
+  await page.submit()
+  assert.deepEqual(texts(), ['Wrong code.'])
+  form.elements.address.value = 'bm-admin'
+  await page.submit()
+  assert.deepEqual(texts(), ['This address is reserved.'])
+}
+check('the page: a new try empties the old error texts', oldErrorsEmptied)
+mutant('an old error text stays', { page: ["node.textContent = ''", 'void 0'] }, oldErrorsEmptied)
+
+async function newTryClearsMessage(options) {
+  const { t, page, buttons } = await lossPage(options, ['One Shop'], {
+    lose: [], older: 60,
+    change: (method, url, answer) => (url.includes('before=') ? { status: 500, body: { code: 'server_error' } } : answer),
+  })
+  page.ids.more.dispatch('click')
+  await page.settle()
+  assert.equal(page.text('message'), 'List not loaded. Reload.')
+  buttons(61)[0].dispatch('click')
+  page.form().elements.code.value = t.wrongCode()
+  await page.submit()
+  assert.deepEqual([page.text('message'), page.shown()], ['', ['Wrong code.']])
+}
+check('the page: a new try clears the page message', newTryClearsMessage)
+mutant('the old message stays at a new try', { page: ["      say('')", '      void 0'] }, newTryClearsMessage)
+
+async function acceptedIsSaid(options) {
+  const { t, code, page } = await onePage(options, undefined, 2)
+  assert.equal(page.text('done'), '')
+  await approveOnPage(page, code)
+  assert.equal(page.text('done'), 'Approved: Marker Shop')
+  await page.language()
+  assert.equal(page.text('done'), 'បានយល់ព្រម: Marker Shop')
+  await page.language()
+  await page.press('Refuse')
+  page.form().elements.code.value = t.wrongCode()
+  await page.submit()
+  assert.equal(page.text('done'), '', 'gone at the next decision')
+  page.form().elements.note.value = 'Not now'
+  page.form().elements.code.value = code()['X-Console-Code']
+  await page.submit()
+  assert.equal(page.text('done'), 'Refused: Marker Shop')
+  assert.ok(page.text('waiting').includes('NoteNot now'), 'the decided row shows the note')
+}
+check('the page: an accepted decision is said by the heading, and a refusal shows its note', acceptedIsSaid)
+mutant('an accepted decision is not said', { page: ['done = { state:', 'void { state:'] }, acceptedIsSaid)
+mutant('the note is not shown', { page: ["row.append(fact('note', request.decision_note))", 'void 0'] }, acceptedIsSaid)
+check('the page: the accepted line is a status', () => {
+  assert.ok(fs.readFileSync(path.join(ROOT, 'console', 'public', 'shops.html'), 'utf8').includes('<p id="done" role="status"></p>'))
+})
+
+async function spentAfter429(options) {
+  const { page, code } = await onePage(options, (method, url, answer) => (url.endsWith('/approve') ? { status: 429, body: { code: 'too_many_attempts' } } : answer))
+  await approveOnPage(page, code)
+  assert.deepEqual([page.form().elements.code.value, page.shown()], ['', ['Too many tries. Wait, then try again.']])
+}
+check('the page: the code box is emptied after "too many tries"', spentAfter429)
+mutant('the old code stays after a 429', { page: ['status === 429 || ', ''] }, spentAfter429)
+
+async function formSaysWhichButton(options) {
+  const { page, buttons } = await onePage(options)
+  const expanded = () => buttons().map((node) => node.getAttribute('aria-expanded'))
+  assert.deepEqual(expanded(), ['false', 'false'])
+  await page.press('Refuse')
+  assert.deepEqual(expanded(), ['false', 'true'])
+  await page.press('Approve')
+  assert.deepEqual(expanded(), ['true', 'false'])
+  await page.press('Approve')
+  assert.deepEqual(expanded(), ['false', 'false'])
+}
+check('the page: the open form is marked on its button', formSaysWhichButton)
+
 check('the home page link is named in the chosen language', async () => {
   const { b } = await owner()
   const page = await openHome(b)

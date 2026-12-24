@@ -93,6 +93,8 @@ async function pagesAreOwnCode({ source: from = read }) {
     assert.deepEqual(loads(html), OWN_BY_PAGE[name] || OWN, `${name}: scripts and styles`)
     assert.ok(!/\son[a-z]+=|\sstyle=|<style|javascript:/i.test(html), `${name}: inline handler or style`)
     assert.ok(!/(src|href|action)\s*=\s*["']?\s*(https?:)?\/\//i.test(html), `${name}: third-party address`)
+    // A base address would send the page's own "/x.js" somewhere else.
+    assert.ok(!/<base[\s/>]/i.test(html), `${name}: base address`)
     for (const form of html.match(/<form[^>]*>/g) || []) assert.ok(form.includes('method="post"'), 'a form must never put a password in the address')
   }
   const code = PUBLIC.filter((file) => !file.endsWith('.html')).map((name) => from('public', name)).join('\n')
@@ -112,6 +114,7 @@ for (const [name, put] of [
   ['the page has no script', ''],
   ['a second style file', `${SHOPS_SCRIPT}<link rel="stylesheet" href="/x.css">`],
   ['an outside address in single quotes', `${SHOPS_SCRIPT}<img src='https://x.example/a.png'>`],
+  ['a base address moves the own files', `<base href="/\\x.example/">${SHOPS_SCRIPT}`],
 ]) faultCaught(name, pagesAreOwnCode, 'public/shops.html', SHOPS_SCRIPT, put)
 
 async function bothLanguages({ source: from = read }) {

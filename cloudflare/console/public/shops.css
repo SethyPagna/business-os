@@ -4,7 +4,10 @@
 .fact .label { color: #555; margin-right: 0.5rem; }
 .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; margin-top: 0.5rem; }
 .decision { margin-top: 0.75rem; }
-.decision select { width: 100%; }
+/* The list is as tall as the text boxes, with text of the same size. */
+.decision select { width: 100%; height: 2.75rem; font-size: 1rem; }
+.pair button[aria-expanded="true"] { background: #111; color: #fff; }
+#done { margin: 0; }
 .error { display: block; color: #111; background: #fecaca; padding: 0.3rem 0.5rem; border-radius: 4px; margin: 0.25rem 0; }
 .field { margin-bottom: 0.75rem; }
 .field label { margin: 0; }

@@ -45,13 +45,26 @@
   // its row: only a list read begun after the loss, showing that row, says what really happened.
   const lost = new Map()
   let reads = 0
+  // The decision just accepted, said near the heading until the next one or a page message.
+  let done = null
+  const showDone = () => { byId('done').textContent = done ? `${word(`request_${done.state}`)}: ${done.name}` : '' }
   const say = (key) => {
     messageKey = key
+    if (key) done = null
+    showDone()
     const names = [...lost.values()].map((mark) => mark.name)
     byId('message').textContent = names.length ? `${names.join(', ')}: ${word('unknown')}` : key ? word(key) : ''
   }
   const readBack = (rows, read) => {
     for (const { id } of rows) if (lost.get(id)?.after < read) lost.delete(id)
+  }
+  // From sending a decision until the list after it is read, nothing may draw the form again or send.
+  let busy = false
+  const closed = (id) => busy || lost.has(id)
+  const hold = (on) => {
+    busy = on
+    byId('lang').disabled = on
+    for (const [key, button] of drawn.pressed) button.disabled = closed(parseInt(key, 10))
   }
 
   const make = (tag, className, text) => {
@@ -131,6 +144,8 @@
     form.addEventListener('submit', async (event) => {
       event.preventDefault()
       confirm.disabled = true
+      hold(true)
+      done = null
       say('')
       // Emptied too: a hidden error still describes its field.
       for (const node of [problem, ...Object.values(form.errors)]) {
@@ -154,14 +169,17 @@
           data.waiting -= 1
         }
         open = null
+        done = { state: kind === 'approve' ? 'approved' : 'refused', name: request.shop_name }
         render()
         // The pressed button is gone; the heading stays through the reload.
         byId('title').focus()
-        return load()
+        await load().catch(() => say('list_failed'))
+        return hold(false)
       }
+      hold(false)
       const status = result ? result.status : 500
-      // These answers come after the code was checked, so it is spent.
-      if (status === 404 || status === 409 || status >= 500) form.elements.code.value = ''
+      // Spent once it was checked, and after a 429 the wait outlasts it.
+      if (status === 404 || status === 409 || status === 429 || status >= 500) form.elements.code.value = ''
       const fields = result?.json.fields
       // Said by the page, not the form, and kept until the row is read again.
       if (status >= 500) {
@@ -177,6 +195,9 @@
         show(form.errors.code, result.json.code)
       } else show(problem, result.json.code)
       confirm.disabled = false
+      // The pressed button was off and lost the focus: to the first wrong field, else the code.
+      const wrong = Object.keys(form.errors).find((name) => !form.errors[name].hidden)
+      form.elements[wrong || 'code'].focus()
     })
     return form
   }
@@ -194,6 +215,7 @@
     )
     if (request.contact_name) row.append(fact('contact', request.contact_name))
     if (request.phone) row.append(fact('phone', request.phone))
+    if (request.decision_note) row.append(fact('note', request.decision_note))
     if (!waits) return row
     row.append(fact('day', day(request.created_at)))
     const buttons = make('div', 'pair')
@@ -201,7 +223,8 @@
       const button = make('button', '', word(kind))
       button.type = 'button'
       button.setAttribute('aria-label', `${word(kind)}: ${request.shop_name}`)
-      button.disabled = lost.has(request.id)
+      button.disabled = closed(request.id)
+      button.setAttribute('aria-expanded', String(open?.id === request.id && open.kind === kind))
       button.addEventListener('click', () => {
         open = open && open.id === request.id && open.kind === kind ? null : { id: request.id, kind }
         render()
@@ -263,15 +286,16 @@
   })
   const more = byId('more')
   more.addEventListener('click', async () => {
-    if (more.disabled) return
+    if (more.disabled || busy) return
     more.disabled = true
     const shown = data
     const read = ++reads
     const result = await call(`/api/shops?before=${shown.nextBefore}`).catch(() => null)
     more.disabled = false
     if (!result || !result.ok) return say('list_failed')
-    // The list was loaded afresh meanwhile: this page belongs to the old one.
-    if (data !== shown) return
+    // Loaded afresh meanwhile, so this page belongs to the old list; or a decision is on its way and
+    // drawing would replace its form.
+    if (data !== shown || busy) return
     // A row decided elsewhere comes again in the other group: the newer copy replaces the older.
     const rows = new Map([...shown.requests, ...result.json.requests].map((r) => [r.id, r]))
     data = { ...result.json, requests: [...rows.values()] }
