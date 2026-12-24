@@ -990,6 +990,113 @@ check('manual script: presses from the middle, opens menus inside the demo, prin
   for (const word of ['press with no ring', 'ALL_PLAYS']) assert.ok(src.includes(word), word)
 })
 
+const listScreen = (phone, lang, which) => {
+  const env = stage(phone, lang)
+  env.S.products = { q: '' }
+  env.S.reports = { range: 'week', view: which === 'receipts' ? 'receipts' : 'methods' }
+  env.draw(which === 'invoices' ? 'customers' : which === 'methods' || which === 'receipts' ? 'reports' : which)
+  return env
+}
+const methodName = (env, m) => (m.key === 'notpaid' ? env.T('not_paid') : m.parts.map((x) => env.T('m_' + x)).join(' + '))
+// What each list must hold: one [key, amount] for every row, from the same figures the tables use.
+const expected = (env, which) => {
+  const sales = env.ctx.sales()
+  if (which === 'sales') return sales.filter((s) => s.ago === 0).map((s) => [s.receipt, core.usd(s.total)])
+  if (which === 'invoices') return sales.filter((s) => s.cust).map((s) => [s.receipt, core.usd(s.total)])
+  if (which === 'products') return data.products.map((p) => [p.id, core.usd(core.cents(p.price))])
+  const r = core.report(sales, 'week', env.ctx.today)
+  if (which === 'receipts') return r.rows.map((s) => [s.receipt, core.usd(core.saleMoney(s).net)])
+  return r.methods.filter((m) => m.count).map((m) => [m.key, core.usd(m.cents)]).concat([['total', core.usd(r.revenue)]])
+}
+const keyAttr = { sales: 'data-receipt', invoices: 'data-receipt', receipts: 'data-receipt', products: 'data-pid', methods: 'data-row', purchases: 'data-receipt' }
+const cardsOf = (root, which) => {
+  assert.strictEqual(root.querySelectorAll('table').length, 0, which + ' still draws a table')
+  const lists = root.querySelectorAll('ul.rlist')
+  assert.strictEqual(lists.length, 1, which + ': lists ' + lists.length)
+  return lists[0].querySelectorAll('li')
+}
+const amounts = (rows, which) => rows.map((li) => [li.getAttribute(keyAttr[which]), (li.querySelector('.r-amt') || {}).textContent])
+const sorted = (a) => a.map((x) => x.join(' ')).sort()
+const LISTS = ['sales', 'invoices', 'receipts', 'products', 'methods']
+
+check('phone: sales, invoices, receipts, products and payment methods are lists, not tables', () => {
+  for (const lang of ['en', 'km']) {
+    for (const which of LISTS) {
+      const env = listScreen(true, lang, which)
+      const rows = cardsOf(env.host, which)
+      assert.strictEqual(rows.length, expected(env, which).length, which)
+      assert.ok(rows.length > 1, which)
+      for (const li of rows) assert.ok(!li.textContent.includes('\u00B7'), which + ' has a dot separator')
+    }
+  }
+})
+check('phone: every card holds the right money', () => {
+  for (const lang of ['en', 'km']) {
+    for (const which of LISTS) {
+      const env = listScreen(true, lang, which)
+      const rows = env.host.querySelectorAll('ul.rlist').flatMap((u) => u.querySelectorAll('li'))
+      assert.deepStrictEqual(sorted(amounts(rows, which)), sorted(expected(env, which)), which)
+    }
+    const env = listScreen(true, lang, 'methods')
+    const r = core.report(env.ctx.sales(), 'week', env.ctx.today)
+    const rows = env.host.querySelectorAll('li')
+    const total = rows[rows.length - 1]
+    assert.ok(total && total.classList.contains('strong') && total.getAttribute('data-row') === 'total')
+    assert.strictEqual(total.querySelector('.r-amt').textContent, core.usd(r.revenue))
+    for (const m of r.methods.filter((x) => x.count)) assert.ok(rows.some((li) => li.textContent.includes(methodName(env, m))), m.key)
+  }
+})
+check('phone: the Purchases window is a list with the right money', () => {
+  for (const lang of ['en', 'km']) {
+    const env = stage(true, lang)
+    env.S.customers.tab = 'dir'
+    env.draw('customers')
+    const who = data.customers.find((c) => env.ctx.sales().filter((s) => s.cust === c.id).length > 1)
+    env.act('cu-' + who.id).click()
+    env.act('cd-purchases').click()
+    const rows = cardsOf(env.modal.raw, 'purchases')
+    const mine = env.ctx.sales().filter((s) => s.cust === who.id)
+    assert.deepStrictEqual(sorted(amounts(rows, 'purchases')), sorted(mine.map((s) => [s.receipt, core.usd(s.total)])))
+    for (const li of rows) {
+      assert.strictEqual(li.querySelector('button'), null, 'the row itself opens the receipt')
+      assert.ok(!li.textContent.includes('\u00B7') && !li.textContent.includes(strings.shop[lang]), li.textContent)
+    }
+  }
+})
+check('computer: the four screens keep their tables and heads', () => {
+  const heads = {
+    sales: ['table.rt-wide', ['rpt_receipt', 'rpt_date', 'rpt_customer', 'rpt_payment', 'rpt_status', 'rpt_revenue']],
+    invoices: ['table.iv-table', ['iv_date', 'iv_customer', 'iv_no', 'total', 'iv_paid', 'iv_owed', 'iv_status']],
+    products: ['table.pr-table', ['product', 'price', 'stock']],
+    methods: ['table.rt', ['rpt_payment', 'sales', 'rpt_revenue', 'collected_total']]
+  }
+  for (const lang of ['en', 'km']) {
+    for (const which of Object.keys(heads)) {
+      const env = listScreen(false, lang, which)
+      const table = env.q(heads[which][0])
+      assert.ok(table, which)
+      assert.deepStrictEqual(table.querySelectorAll('th').filter((c) => c.getAttribute('scope') === 'col').map((c) => c.textContent), heads[which][1].map((k) => strings[k][lang]), which)
+      assert.strictEqual(env.q('ul.rlist'), null, which)
+    }
+  }
+})
+check('the press names still open the same things', () => {
+  for (const phone of [true, false]) {
+    for (const [which, stem] of [['sales', 'open-'], ['invoices', 'iv-open-']]) {
+      const env = listScreen(phone, 'en', which)
+      const [receipt] = expected(env, which)[0]
+      env.act(stem + receipt).click()
+      assert.strictEqual(env.S.receipt.id, receipt, which)
+    }
+    const env = listScreen(phone, 'en', 'products')
+    const said = []
+    env.ctx.toast = (k) => said.push(k)
+    env.act('pr-' + data.products[0].id).click()
+    assert.deepStrictEqual(said, ['msg_product_open'])
+  }
+})
+check('the unit word comes from the strings', () => assert.ok(!read('demo-views.js').includes("' pcs'")))
+
 // Last: it looks at focus after the screen's own promise.
 check('a Count tab chosen from the menu keeps keyboard focus', () => {
   const env = stage(false, 'en')

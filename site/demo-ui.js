@@ -409,5 +409,15 @@
     ctx.modal({ raw: win(ctx, title, body, foot), label: title, cls: 'win-back', focus: name })
   }
 
-  root.BOSUI = { h, ic, art, tick, seg, reduced, topTabs, NS, win, popover, popOptions, foldRow, closeMenu, customerDialog }
+  // Phone: a table cannot fit, so each row is a card. Line 1: name and amount. Line 2: sub and side.
+  // Line 3: note and tag.
+  const rowList = (rows) => h('ul', { class: 'rlist' }, rows.map((r) => {
+    const line = (cls, a, b) => (a || b ? h('span', { class: 'r-ln ' + cls }, h('span', { class: 'r-cut', title: typeof a === 'string' ? a : null }, a || ''), b || null) : null)
+    const text = h('span', { class: 'r-txt' }, line('r-l1', r.name, h('b', { class: 'r-amt' }, r.amount)), line('r-l2', r.sub, r.side ? h('span', null, r.side) : null), line('r-l3', r.note, r.tag))
+    const face = [r.art || null, text]
+    return h('li', { data: r.data, class: [r.own ? 'own' : '', r.strong ? 'strong' : ''].join(' ').trim() || null },
+      r.act ? h('button', { type: 'button', class: 'rowbtn', 'aria-label': r.label || null, data: { act: r.act }, on: { click: r.run } }, face) : h('div', { class: 'rowbtn' }, face))
+  }))
+
+  root.BOSUI = { h, ic, art, tick, seg, reduced, topTabs, NS, win, popover, popOptions, foldRow, closeMenu, customerDialog, rowList }
 })(window)
