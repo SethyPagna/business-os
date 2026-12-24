@@ -1129,6 +1129,8 @@ function manualChunks(id: string): string | undefined {
     ) {
       return 'resolve-grid'
     }
+    // The staff Notes widget is lazy in App; the catch-all would ship it, and its icons, to the public catalog.
+    if (normalized.endsWith('/src/components/shared/NotesWidget.tsx')) return 'notes-widget'
     if (normalized.includes('/src/components/shared/QuickPreferenceToggles.tsx')) return 'shared-ui'
     if (normalized.includes('/src/components/shared/PaginationControls.tsx')) return 'shared-ui'
     if (normalized.includes('/src/components/shared/FilterMenu.tsx')) return 'shared-ui'
