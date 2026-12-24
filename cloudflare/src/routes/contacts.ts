@@ -1770,7 +1770,7 @@ function registerContactRoutes(config: ContactConfig) {
       // A minted membership number differs on every attempt, so it is no part of what makes two saves the same.
       const sameAs = mintMembership ? Object.fromEntries(Object.entries(payload).filter(([column]) => column !== 'membership_number')) : payload
       // The check and the insert are one statement, so two requests at once cannot both write.
-      const repeat = repeatActor ? contactRepeatCreateQuery(config.table, config.entity, repeatActor, sameAs, 10) : null
+      const repeat = repeatActor ? contactRepeatCreateQuery(config.table, config.entity, repeatActor, sameAs, 30) : null
       const insert = {
         sql: `INSERT INTO ${config.table} (${columns.join(', ')}, updated_at)
           ${repeat ? `SELECT ${values}, CURRENT_TIMESTAMP WHERE NOT EXISTS (${repeat.sql})` : `VALUES (${values}, CURRENT_TIMESTAMP)`}`,

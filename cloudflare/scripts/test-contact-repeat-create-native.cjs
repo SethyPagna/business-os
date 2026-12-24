@@ -119,10 +119,13 @@ async function main() {
     const early = await ok('/customers', { name: 'Later Person' })
     await age(5)
     assert.equal((await ok('/customers', { name: 'Later Person' })).id, early.id, '5 seconds later is still the repeat')
-    await age(11)
-    assert.notEqual((await ok('/customers', { name: 'Later Person' })).id, early.id, 'more than 10 seconds later is a second person')
+    // Longer than the forms' own 12 second timeout: a Save pressed again after "it failed" is still the same save.
+    await age(20)
+    assert.equal((await ok('/customers', { name: 'Later Person' })).id, early.id, '25 seconds later is still the repeat')
+    await age(6)
+    assert.notEqual((await ok('/customers', { name: 'Later Person' })).id, early.id, 'more than 30 seconds later is a second person')
     assert.equal(await countOf('customers', 'Later Person'), 2)
-    console.log('PASS more than 10 seconds apart: two rows')
+    console.log('PASS more than 30 seconds apart: two rows')
 
     const plain = await ok('/customers', { name: 'Detail Person' })
     const noted = await ok('/customers', { name: 'Detail Person', notes: 'the taller one' })
@@ -146,6 +149,14 @@ async function main() {
     assert.ok(separate.id)
     assert.equal(await countOf('customers', 'Phone Person'), 2)
     console.log('PASS a contact with a phone behaves as before')
+
+    // The write guard holds the name expression two subqueries deep; D1 refuses an expression tree over 100.
+    await ok('/delivery-contacts', { name: 'Driver Twice', phone: '011 700 200' })
+    const asked = await send('/delivery-contacts', { name: 'Driver Twice', phone: '011 700 200' })
+    assert.equal(asked.status, 409, asked.text.slice(0, 200))
+    await ok('/delivery-contacts', { name: 'Driver Twice', phone: '011 700 200', duplicateDecision: { action: 'create_separate', ...asked.json.duplicateReview } })
+    assert.equal(await countOf('delivery_contacts', 'Driver Twice'), 2)
+    console.log('PASS a second driver with a phone is written once the person says so')
   } finally { await mf.dispose() }
 }
 main().catch((e) => { console.error(e); process.exit(1) })
