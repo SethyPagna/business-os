@@ -217,7 +217,6 @@ async function main() {
       (body) => everyRequest(body, errorResult('Blocked: the database exceeded its monthly row reads quota', 'BLOCKED')),
       (body) => everyRequest(body, errorResult('the database cannot be used right now', 'BLOCKED')),
       () => json(403, { error: 'Blocked: monthly reads quota exceeded' }),
-      () => json(400, { error: 'database blocked' }),
     ]) {
       const { fetch, calls } = scripted(handler)
       const driver = driverOn(fetch)
@@ -253,6 +252,32 @@ async function main() {
     const { fetch } = scripted(() => new Response('', { status: 429 }))
     const [busy] = await driverOn(fetch).independent([insert()])
     assert.ok(isSqlError(busy) && busy.code === 'busy' && busy.retryable === true, '429 was refused before it ran: retryable even for a write')
+  })
+
+  // The public server can answer 400 after steps have run, and no recorded refusal came as HTTP 400, so no 400 body proves anything.
+  await check('HTTP 400: a request that held a write is outcome_unknown whatever the body says; a read keeps its class', async () => {
+    const bodies = [
+      ['{"error":"the stream has expired or never existed"}', 'unknown'],
+      ['{"error":"SQLite error: no such table: t"}', 'unknown'],
+      ['{"error":"database blocked"}', 'quota_blocked'],
+      ['', 'unknown'],
+    ]
+    for (const [body, readCode] of bodies) {
+      const { fetch, calls } = scripted(() => new Response(body, { status: 400 }))
+      const driver = driverOn(fetch)
+      const [read, write] = await driver.independent([select(), insert()])
+      assert.equal(read.code, readCode, `${body}: read`)
+      assert.ok(write.code === 'outcome_unknown' && write.retryable === false, `${body}: write ${write.code}`)
+      const [alone] = await driver.independent([insert()])
+      assert.equal(alone.code, 'outcome_unknown', `${body}: lone write`)
+      await assert.rejects(driver.atomic([select(), insert()]), (error) => error.code === 'outcome_unknown', `${body}: atomic write`)
+      await assert.rejects(driver.atomic([select()]), (error) => error.code === readCode, `${body}: atomic read`)
+      assert.equal(calls.length, 4, `${body}: never sent again`)
+    }
+    for (const [status, code] of [[401, 'unknown'], [403, 'unknown'], [404, 'unknown'], [413, 'too_large'], [429, 'busy']]) {
+      const [write] = await driverOn(scripted(() => new Response('', { status })).fetch).independent([insert()])
+      assert.equal(write.code, code, `HTTP ${status} on a write`)
+    }
   })
 
   await check('fetch is called as a plain function (workerd throws "Illegal invocation" when it is called as a method of another object)', async () => {

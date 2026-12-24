@@ -133,6 +133,12 @@ function connect(config: LibsqlConfig, foreignKeys: boolean): SqlDriver {
   const refused = (status: number, body: string): Failure => {
     // A timed-out request or a server failure may arrive after the write ran, whatever its page says.
     if (status >= 500 || status === 408 || status === 499) return dropped(`HTTP ${status}`)
+    const failure = refusedByStatus(status, body)
+    // The server can also answer 400 after steps have run, and its body does not say which ran.
+    return status === 400 ? { forWrite: dropped(`HTTP ${status}`).forWrite, forRead: failure.forRead } : failure
+  }
+
+  const refusedByStatus = (status: number, body: string): Failure => {
     const text = scrub(body).slice(0, 300)
     if (QUOTA_BODY.test(text)) return sameFailure(new SqlError({ code: 'quota_blocked', retryable: false, raw: `libsql: the database is blocked (HTTP ${status}) ${text}`.trim() }))
     if (status === 429) return sameFailure(new SqlError({ code: 'busy', retryable: true, raw: 'libsql: the database refused the request for now (HTTP 429)' }))
