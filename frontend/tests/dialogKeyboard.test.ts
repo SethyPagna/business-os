@@ -159,12 +159,49 @@ console.log('PASS dialogKeyboard: focus, Escape, listbox precedence, Tab wrap, s
 // The sale window listens for Escape first (capture), so it has to stand back itself for what sits above it.
 {
   const sale = readFileSync(new URL('../src/components/sales/SaleDetailModal.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
-  assert.match(sale, /if \(event\.key === 'Escape'\) \{\s*(?:\/\/[^\n]*\n\s*)?if \(listOwnsEscape\(\) \|\| reviewOpen\) return\s*event\.preventDefault\(\)/)
+  assert.match(sale, /if \(event\.key === 'Escape'\) \{\s*(?:\/\/[^\n]*\n\s*)?if \(listOwnsEscape\(\)\) return\s*event\.preventDefault\(\)\s*event\.stopPropagation\(\)\s*if \(reviewOpen\) \{/)
   const reviewOpen = sale.match(/const reviewOpen = [^\n]*/)?.[0] || ''
   for (const state of ['addConfirmOpen', 'driverConfirm', 'amendConfirm', 'lineReviewConfirm']) assert.ok(reviewOpen.includes(state), state)
   assert.equal(sale.match(/<ConfirmDialog\b/g)?.length, 4, 'a new review dialog in the sale window needs its state in reviewOpen')
   assert.match(source, /if \(listOwnsEscape\(\) \|\| \(!promptShowing && hints\.length\)\) return/, 'one rule for both windows')
-  console.log('PASS the sale window leaves Escape to an open list or review dialog')
+  console.log('PASS the sale window leaves Escape to an open list and counts every review dialog')
+
+  // The real keyboard effect, run over stub state. Any setter not handed in here (the sale's own edits) would throw.
+  const at = sale.indexOf('const onKeyDown = (event: KeyboardEvent) => {', sale.indexOf('const reviewOpen = '))
+  const effect = sale.slice(sale.lastIndexOf('useEffect(() => {', at), sale.indexOf('])', sale.indexOf('\n  }, [', at)) + 2)
+  const code = ts.transpileModule(`${reviewOpen}\n${effect}`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  const press = (state: Record<string, unknown>) => {
+    const open: Record<string, unknown> = { addConfirmOpen: false, driverConfirm: null, amendConfirm: null, lineReviewConfirm: null, ...state }
+    const calls: string[] = []
+    let handler: ((event: unknown) => void) | undefined
+    const env: Record<string, unknown> = {
+      ...open, saleId: 1, addSheetGroup: null, replacePicking: false, saleWriteBusy: !!state.saleWriteBusy,
+      lineMutationActor: 'me', detailScope: 'sale', isActorReadScopeCurrent: () => true, listOwnsEscape: () => !!state.list,
+      closeGuard: { promptOpen: false, requestClose: () => calls.push('close sale') },
+      setAddConfirmOpen: (value: boolean) => { if (open.addConfirmOpen !== value) calls.push('close add') },
+      setDriverConfirm: (value: unknown) => { if (open.driverConfirm !== value) calls.push('close driver') },
+      setAmendConfirm: (value: unknown) => { if (open.amendConfirm !== value) calls.push('close change') },
+      setLineReviewConfirm: (value: unknown) => { if (open.lineReviewConfirm !== value) calls.push('close total') },
+      modalPanelRef: { current: null },
+      document: { addEventListener: (_type: string, fn: (event: unknown) => void) => { handler = fn }, removeEventListener() {} },
+      useEffect: (fn: () => void) => { fn() },
+    }
+    new Function('env', `with (env) { ${code} }`)(env)
+    const event = { key: 'Escape', taken: false, preventDefault() { this.taken = true }, stopPropagation() {} }
+    handler!(event)
+    return { calls, taken: event.taken }
+  }
+  const reviews: Array<[Record<string, unknown>, string]> = [
+    [{ addConfirmOpen: true }, 'close add'], [{ driverConfirm: {} }, 'close driver'], [{ amendConfirm: {} }, 'close change'],
+    [{ lineReviewConfirm: { actor: 'me', detail: 'sale', scope: {} } }, 'close total'],
+  ]
+  for (const [state, closed] of reviews) {
+    assert.deepEqual(press(state), { calls: [closed], taken: true }, `${closed}: the review goes, the sale and its edits stay`)
+    assert.deepEqual(press({ ...state, saleWriteBusy: true }), { calls: [], taken: true }, `${closed}: nothing changes while a write runs`)
+    assert.deepEqual(press({ ...state, list: true }), { calls: [], taken: false }, 'an open list keeps its Escape')
+  }
+  assert.deepEqual(press({}), { calls: ['close sale'], taken: true })
+  console.log('PASS Escape cancels the open review in the sale window, or closes the sale when there is none')
 }
 
 

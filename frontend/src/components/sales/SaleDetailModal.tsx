@@ -1399,9 +1399,14 @@ export default function SaleDetailModal({
     if (!saleId || addSheetGroup || replacePicking || closeGuard.promptOpen) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        if (listOwnsEscape() || reviewOpen) return
+        if (listOwnsEscape()) return
         event.preventDefault()
         event.stopPropagation()
+        if (reviewOpen) {
+          // What each review's own Cancel does; while a write runs they are all refused.
+          if (!saleWriteBusy) { setAddConfirmOpen(false); setAmendConfirm(null); setDriverConfirm(null); setLineReviewConfirm(null) }
+          return
+        }
         closeGuard.requestClose()
         return
       }
@@ -1424,7 +1429,7 @@ export default function SaleDetailModal({
     }
     document.addEventListener('keydown', onKeyDown, true)
     return () => document.removeEventListener('keydown', onKeyDown, true)
-  }, [addSheetGroup, replacePicking, closeGuard.promptOpen, closeGuard.requestClose, saleId, reviewOpen])
+  }, [addSheetGroup, replacePicking, closeGuard.promptOpen, closeGuard.requestClose, saleId, reviewOpen, saleWriteBusy])
 
   if (!sale) return null
 
