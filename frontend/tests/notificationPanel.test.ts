@@ -51,6 +51,7 @@ window.__summary = { unreadCount: 4850, generatedAt: '2026-12-24T07:47:00.000Z',
   { id: 'system', label: 'System', count: 1, items: [item('system-drive-sync', 'system_drive_sync_connect', 'warning')] },
   { id: 'supplier_credit', label: 'Supplier credit', count: 1, items: [item('supplier-credit-1', 'supplier_credit_overdue', 'danger')] },
 ] }
+if (new URLSearchParams(location.search).get('loyalty')) window.__summary.sections.push({ id: 'loyalty', label: 'Loyalty', count: 1, items: [item('loyalty-1', 'loyalty_points_balance', 'success')] })
 createRoot(document.getElementById('root')).render(<NotificationCenter />);
 `
 const built = await build({
@@ -85,10 +86,10 @@ const check = async (name: string, run: () => Promise<void>) => {
 }
 try {
   browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) })
-  const open = async (language: 'en' | 'km', width: number) => {
+  const open = async (language: 'en' | 'km', width: number, extra = '') => {
     const page = await browser!.newPage({ viewport: { width, height: 700 } })
     page.setDefaultTimeout(4000)
-    await page.goto(`http://127.0.0.1:${address.port}/?lang=${language}`)
+    await page.goto(`http://127.0.0.1:${address.port}/?lang=${language}${extra}`)
     await page.getByRole('button', { name: packs[language].notifications }).click()
     await page.locator('[data-notification-item-id]').first().waitFor()
     return page
@@ -181,6 +182,20 @@ try {
       assert.deepEqual(await page.locator('[data-notification-item-id]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-notification-item-id'))), rows)
       await page.close()
     }
+  })
+
+  await check('choosing a chip unfolds its section', async () => {
+    const page = await open('en', 390, '&loyalty=1')
+    const chips = page.locator('[data-notification-filters]')
+    assert.equal(await page.locator('[data-notification-item-id="loyalty-1"]').count(), 0, 'Loyalty starts folded')
+    await chips.getByRole('button', { name: packs.en.loyalty_points, exact: true }).click()
+    await page.locator('[data-notification-item-id="loyalty-1"]').waitFor()
+    await chips.getByRole('button', { name: packs.en.all, exact: true }).click()
+    await page.getByRole('button', { name: /^1\s*Product expiry/ }).click()
+    assert.equal(await page.locator('[data-notification-item-id="expiry-1"]').count(), 0, 'folded by hand')
+    await chips.getByRole('button', { name: packs.en.expiring_soon, exact: true }).click()
+    await page.locator('[data-notification-item-id="expiry-1"]').waitFor()
+    await page.close()
   })
 
   await check('search still loads the rest of every cut-short section', async () => {

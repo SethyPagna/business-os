@@ -1292,7 +1292,7 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
               <ChipRail label={tr('filter', 'Filter', 'តម្រង')} className="min-w-0" data-notification-filters>
                 <RailChip selected={kindFilter === 'all'} onClick={() => setKindFilter('all')}>{tr('all', 'All', 'ទាំងអស់')}</RailChip>
                 {kindChips.map((chip) => (
-                  <RailChip key={chip.id} selected={kindFilter === chip.id} onClick={() => setKindFilter(chip.id)}>
+                  <RailChip key={chip.id} selected={kindFilter === chip.id} onClick={() => { setKindFilter(chip.id); setCollapsed((current) => ({ ...current, [chip.section]: false })) }}>
                     {chip.saleStatus ? getStatusBadgeLabel(chip.saleStatus, t) : tr(chip.labelKey || '', chip.fallbackEn, chip.fallbackKm)}
                   </RailChip>
                 ))}
