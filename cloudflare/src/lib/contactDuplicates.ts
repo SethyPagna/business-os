@@ -205,13 +205,21 @@ export function contactNameSql(column: string): string {
 }
 
 // The long form, needed only by a name holding a listed character or a double space; any other name gives the same answer without it.
+// D1 refuses an expression deeper than 100, and one inside a subquery counts about twice, so the replace() calls run ten at a time
+// in FROM subqueries, which add no depth. One long nest of them fails inside the write guard and the repeat check.
 export function contactNameFoldSql(column: string): string {
-  let sql = `COALESCE(${column}, '')`
-  for (const code of NAME_SQL_REMOVED) sql = `replace(${sql}, char(${code}), '')`
-  for (const code of NAME_SQL_SPACES) sql = `replace(${sql}, char(${code}), ' ')`
-  // Three passes close up a run of eight spaces.
-  for (let pass = 0; pass < 3; pass += 1) sql = `replace(${sql}, '  ', ' ')`
-  return `lower(trim(${sql}))`
+  const steps = [
+    ...NAME_SQL_REMOVED.map((code) => [`char(${code})`, "''"]),
+    ...NAME_SQL_SPACES.map((code) => [`char(${code})`, "' '"]),
+    // Three passes close up a run of eight spaces.
+    ...[1, 2, 3].map(() => ["'  '", "' '"]),
+  ]
+  let source = `(SELECT COALESCE(${column}, '') AS folded LIMIT 1)`
+  for (let start = 0; start < steps.length; start += 10) {
+    const chain = steps.slice(start, start + 10).reduce((sql, [from, to]) => `replace(${sql}, ${from}, ${to})`, 'folded')
+    source = `(SELECT ${chain} AS folded FROM ${source} LIMIT 1)`
+  }
+  return `(SELECT lower(trim(folded)) FROM ${source})`
 }
 
 export function contactNameKeys(value: unknown): { nameKey: string; nameKeyNfd: string; nameKeyAscii: string } {
