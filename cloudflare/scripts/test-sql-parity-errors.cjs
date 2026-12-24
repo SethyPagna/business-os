@@ -1,6 +1,7 @@
 // The shape of every refusal: the HTTP status, error code and message the server really sends, where in the answer they
 // arrive, and the class the driver gives them, beside D1's class. Over v3 and v2, each statement alone, inside an
-// independent batch, and at the first and a later step of an atomic batch. No statement here changes anything.
+// independent batch, and at the first and a later step of an atomic batch. None of these refusals changes anything.
+// Last, it records what the server does with two INSERTs in one string (at most 3 rows written, under 10 read for the checks).
 // A class outside `want` fails the run, on the stand-in too: it words its refusals as the real server does
 // (harness/sql_real_server_shapes.cjs).
 // Run: node scripts/test-sql-parity-errors.cjs
@@ -171,6 +172,27 @@ runSuite('sql-parity-errors', async ({ target, report, prefix: p }) => {
       }
     }
     report.measured('table', `${table.length} rows, ${table.filter((row) => row.wrongIn.length).length} with a wrong class or changed text`, { table })
+
+    // Recorded, not judged: what the server does with two statements in one step. Sent without the driver, and the only
+    // statements in this file that may change anything: at most 3 rows.
+    const two = `${p}two`
+    await target.raw(`CREATE TABLE ${two}(n INTEGER)`)
+    if (target.server) target.server.expectTwoStatements = true
+    for (const [name, sql] of [
+      ['two-statements-both-valid', `INSERT INTO ${two} VALUES (1); INSERT INTO ${two} VALUES (2)`],
+      ['two-statements-second-broken', `INSERT INTO ${two} VALUES (3); INSERT INTO ${two} VALUES (`],
+    ]) {
+      await report.item(name, async () => {
+        const step = { stmt: { sql, args: [], want_rows: true } }
+        const init = { method: 'POST', headers: { authorization: `Bearer ${target.authToken}`, 'content-type': 'application/json' }, body: JSON.stringify({ baton: null, requests: [{ type: 'batch', batch: { steps: [step] } }, { type: 'close' }] }), signal: AbortSignal.timeout(60_000), redirect: 'manual' }
+        // A refusal carries no row numbers: it is charged as these few rows, not as the worst case.
+        const response = await target.sized({ read: 10, written: 10 }, () => target.fetch(`${target.base}/v3/pipeline`, init))
+        const server = errorsIn(await response.text()).map((found) => JSON.parse(safe(JSON.stringify(found))))
+        const rows = (await target.raw(`SELECT n FROM ${two} ORDER BY n`)).map((row) => row.n)
+        const answered = server.length ? `${server[0].code} "${String(server[0].message ?? server[0].body).slice(0, 160)}"` : 'no error'
+        report.measured(name, `HTTP ${response.status}, ${answered} | rows in the table now: [${rows.join(', ')}]`, { statements: [sql], http: response.status, server, rows })
+      })
+    }
   } finally {
     await d1.close()
   }

@@ -1,8 +1,8 @@
 'use strict'
 // An in-process Hrana v3 pipeline endpoint over node:sqlite: `server.fetch(url, init)` stands in for fetch, no socket.
-// It is a reading of the Hrana 3 spec (sqld docs/HRANA_3_SPEC.md) and has never met a real libsql-server. Where the spec is
-// silent, or where this file guesses what Turso really sends, the line says GUESS: the list a later slice that has a real
-// libsql-server must check:
+// It is a reading of the Hrana 3 spec (sqld docs/HRANA_3_SPEC.md). Refusal codes and wording follow recordings from the real
+// server; the rest is not confirmed by one. Where the spec is silent, or this file guesses what Turso sends, the line says
+// GUESS, still to be checked:
 //   Error codes and wording: sql_real_server_shapes.cjs (recorded from the real server).
 //   GUESS a quota stop is HTTP 403 with a body that says Blocked, or a pipeline error with code BLOCKED.
 //   GUESS affected_row_count is 0 for a read and excludes trigger rows; last_insert_rowid is null unless rows were written.
@@ -62,6 +62,18 @@ function createFakeHranaServer({ token = 'fake-hrana-token', ignoreConditions = 
     if (db.isTransaction) db.exec('ROLLBACK')
   }
 
+  // node:sqlite would run the first statement and drop the rest in silence. What the real server does is not recorded, so this
+  // answers with no server's words, and unless the caller set `expectTwoStatements` it fails the process running it.
+  function refuseSecondStatement(sql, first) {
+    if (!sql.slice(first.length).replace(/--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|[\s;]/g, '')) return
+    const message = 'the stand-in does not model two statements in one string'
+    if (!api.expectTwoStatements) {
+      console.error(`${message}: ${sql.slice(0, 120)}`)
+      process.exitCode = 1
+    }
+    throw Object.assign(new Error(message), { hrana: { code: 'STAND_IN_ONLY', message } })
+  }
+
   function execute(stmt) {
     const started = performance.now()
     if (failPragma && /^\s*PRAGMA\s+foreign_keys/i.test(stmt.sql)) throw Object.assign(new Error('not authorized'), { errcode: 23 })
@@ -70,6 +82,7 @@ function createFakeHranaServer({ token = 'fake-hrana-token', ignoreConditions = 
     const refused = notAllowed(stmt.sql)
     if (refused) throw Object.assign(new Error(refused.message), { hrana: refused })
     const statement = db.prepare(stmt.sql)
+    refuseSecondStatement(stmt.sql, statement.sourceSQL)
     const args = (stmt.args || []).map(toBinding)
     statement.setReadBigInts(true)
     statement.setReturnArrays(true)
@@ -170,7 +183,8 @@ function createFakeHranaServer({ token = 'fake-hrana-token', ignoreConditions = 
     return json(200, { baton: closed ? null : baton, base_url: null, results })
   }
 
-  return {
+  const api = {
+    expectTwoStatements: false,
     db,
     stats,
     /** The next request meets this fault once: { hang: true } | { drop: 'before' | 'after' } | { status, body } | { malformed: true } | { echo: text } (an error answer whose message is that text). */
@@ -214,6 +228,7 @@ function createFakeHranaServer({ token = 'fake-hrana-token', ignoreConditions = 
     },
     close() { db.close() },
   }
+  return api
 }
 
 module.exports = { createFakeHranaServer }

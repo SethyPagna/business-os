@@ -21,6 +21,7 @@
 // Mutation hook: SQL_DRIVER_DIR points the loaders at another copy of src/lib/sql.
 // Run: node scripts/test-sql-libsql-contract-pure.cjs
 const assert = require('node:assert/strict')
+const { spawnSync } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
 const { libsqlBackend, TOKEN, DB_URL } = require('./harness/sql_libsql_backend.cjs')
@@ -595,6 +596,31 @@ async function main() {
   assert.equal(readBack.rows_read, 1)
   assert.deepEqual([noop.affected_row_count, noop.rows_written, noop.last_insert_rowid], [0, 0, null])
   console.log('PASS fake server: per-statement results and meta fields')
+
+  // In a child process, because the refusal marks the whole process as failed.
+  const standIn = (sql, setup = '') => {
+    const code = `const { createFakeHranaServer } = require(${JSON.stringify(path.join(__dirname, 'harness', 'fake_hrana_server.cjs'))})
+const server = createFakeHranaServer()
+server.db.exec('CREATE TABLE two(n)')
+${setup}
+server.fetch('https://x.test/v3/pipeline', { method: 'POST', headers: { authorization: 'Bearer fake-hrana-token' }, body: JSON.stringify({ baton: null, requests: [{ type: 'execute', stmt: { sql: ${JSON.stringify(sql)}, args: [], want_rows: true } }, { type: 'close' }] }) })
+  .then((response) => response.json())
+  .then((body) => console.log(JSON.stringify({ type: body.results[0].type, rows: server.db.prepare('SELECT count(*) AS n FROM two').get().n })))`
+    const one = spawnSync(process.execPath, ['-e', code], { encoding: 'utf8' })
+    return { status: one.status, err: one.stderr, ...JSON.parse(one.stdout) }
+  }
+  for (const sql of ['INSERT INTO two VALUES (1); INSERT INTO two VALUES (2)', 'INSERT INTO two VALUES (1); INSERT INTO two VALUES (', 'INSERT INTO two VALUES (1);\n-- note\nSELECT 1']) {
+    const one = standIn(sql)
+    assert.deepEqual([one.status, one.type, one.rows], [1, 'error', 0], sql)
+    assert.match(one.err, /the stand-in does not model two statements in one string/, sql)
+  }
+  for (const sql of ['INSERT INTO two VALUES (1)', 'INSERT INTO two VALUES (1);  ;\n-- note\n/* more */', "INSERT INTO two VALUES ('a; b')"]) {
+    const one = standIn(sql)
+    assert.deepEqual([one.status, one.type, one.rows], [0, 'ok', 1], sql)
+  }
+  const expected = standIn('INSERT INTO two VALUES (1); INSERT INTO two VALUES (2)', 'server.expectTwoStatements = true')
+  assert.deepEqual([expected.status, expected.type, expected.rows, expected.err], [0, 'error', 0, ''], 'a caller that expects the refusal gets it quietly')
+  console.log('PASS fake server: two statements in one string are refused loudly and nothing runs')
   server.close()
 
   console.log('\nall checks passed')
