@@ -267,7 +267,8 @@
     if (!always && count * w + (count - 1) * gap <= avail) return count
     return Math.max(1, Math.min(count, Math.floor((avail - moreW) / (w + gap))))
   }
-  // Short texts are tried before anything folds. The selection is not an input, so choosing never flickers.
+  // Short texts are tried before anything folds, and a folded row keeps them when more choices then show.
+  // The selection is not an input, so choosing never flickers.
   const foldMode = (room, full, short, gap, moreW, always) => {
     const count = full.length
     if (!count) return { short: false, n: 0 }
@@ -276,6 +277,10 @@
     if (short && fits(short)) return { short: true, n: count }
     const w = Math.max(...full)
     const n = foldCount(room, w, gap, moreW, count, always)
+    if (short) {
+      const more = foldCount(room, Math.max(...short), gap, moreW, count, always)
+      if (more > n) return { short: true, n: more }
+    }
     return { short: n === 1 && w > room - moreW - gap, n }
   }
   // Which ones show: the first n, but the selected one always shows, in the last place.

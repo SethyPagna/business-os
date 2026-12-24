@@ -239,7 +239,7 @@
       const listEl = h('ul', { class: 'cs-list', 'aria-label': T('count_sessions') })
       const filterRow = foldRow({ label: T('status'), more: T('more_actions'), onText: T('fold_on'), act: 'cs', fill: phone, current: st.sf, onPick: (v) => { st.sf = v; paintSess() },
         items: [['all', 'all'], ['open', 'shift_status_open'], ['closed', 'shift_status_closed']].map(([v, k]) => ({ v, text: T(k), act: 'cs-f-' + v })).concat(
-          { v: 'wait', text: T('approval_pending'), act: 'cs-wait', on: () => st.sw, run: () => { st.sw = !st.sw; paintSess() } },
+          { v: 'wait', text: T('approval_pending'), short: T('approval_pending_short'), act: 'cs-wait', on: () => st.sw, run: () => { st.sw = !st.sw; paintSess() } },
           { v: 'mine', text: T('cs_mine'), act: 'cs-mine', on: () => st.sm, run: () => { st.sm = !st.sm; paintSess() } }) })
       const openSheet = (s) => {
         const body = h('div', { class: 'pw' }, h('p', { class: 'daterange' }, dayOf(s) + ' \u00B7 @' + s.by),
@@ -291,9 +291,9 @@
     const viewOf = () => (VIEWS.indexOf(st.view) === -1 ? null : st.view)
     let paidMethods = 0
     const viewRow = foldRow({ label: T('reports'), more: T('more_actions'), onText: T('fold_on'), act: 'view', fill: phone, current: viewOf(), onPick: (v) => { st.view = st.view === v ? 'overview' : v; ctx.changed() },
-      items: [{ v: 'methods', text: T('rpt_payments'), act: 'view-methods', n: () => paidMethods },
-        { v: 'reason', text: T('by_reason'), act: 'view-reason', n: () => 0 },
-        { v: 'expenses', text: T('expenses') + ' \u00B7 ' + T('by_type'), act: 'view-expenses', n: () => 0 }] })
+      items: [{ v: 'methods', text: T('rpt_payments'), short: T('rpt_payments_short'), act: 'view-methods', n: () => paidMethods },
+        { v: 'reason', text: T('by_reason'), short: T('by_reason_short'), act: 'view-reason', n: () => 0 },
+        { v: 'expenses', text: T('expenses') + ' \u00B7 ' + T('by_type'), short: T('expenses'), act: 'view-expenses', n: () => 0 }] })
     const filterBtn = h('button', { type: 'button', class: 'ibtn', 'aria-label': T('filters'), data: { act: 'rfilter' } }, ic('filter'))
     const filterMenu = popover(filterBtn, (close, paintPop) => [
       popOptions(T('rpt_payment'), [{ v: 'all', label: T('all'), on: st.fm === 'all' }].concat(core.METHODS.map((m) => ({ v: m, label: T('m_' + m), on: st.fm === m }))), (v) => { st.fm = v; ctx.changed(); paintPop() }, 'rfm'),
@@ -559,7 +559,7 @@
     const ivWho = h('strong', { class: 'iv-who' })
     const ivBody = h('div', { class: 'iv-body' })
     const stateRow = foldRow({ label: T('iv_status'), more: T('more_actions'), onText: T('fold_on'), act: 'iv-s', fill: phone, current: st.ist, onPick: (v) => { st.ist = v; paintInv() },
-      items: [['all', 'all'], ['owed', 'iv_owed'], ['balance', 'iv_balance'], ['paid', 'iv_paid']].map(([v, k]) => ({ v, text: T(k), act: 'iv-s-' + v })) })
+      items: [['all', 'all'], ['owed', 'iv_owed'], ['balance', 'iv_balance'], ['paid', 'iv_paid']].map(([v, k]) => ({ v, text: T(k), short: v === 'balance' ? T('iv_balance_short') : null, act: 'iv-s-' + v })) })
     const pickBtn = h('button', { type: 'button', class: 'ibtn', data: { act: 'iv-cust' } }, ic('users'))
     const picker = popover(pickBtn, (close) => {
       const custs = ctx.customers().filter((c) => ctx.sales().some((s) => s.cust === c.id))

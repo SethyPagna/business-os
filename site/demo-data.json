@@ -1832,6 +1832,9 @@
    "src": "app:inventory_check_approval_pending"
   },
   "approval_pending_short": { "en": "Waiting", "km": "រង់ចាំ", "src": "own, short form of app:inventory_check_approval_pending, km draft" },
+  "iv_balance_short": { "en": "Overpaid", "km": "បង់លើស", "src": "own, short form of app:ar_overpaid, km draft" },
+  "rpt_payments_short": { "en": "Payments", "km": "ការទូទាត់", "src": "own, short form of app:rpt_payments, km draft" },
+  "by_reason_short": { "en": "Reasons", "km": "មូលហេតុ", "src": "own, short form of app:by_reason, km draft" },
   "submit": {
    "en": "Submit",
    "km": "ដាក់ស្នើ",

@@ -256,7 +256,8 @@ const FULL = [81, 81, 161]
 const SHORTS = [81, 81, 81]
 check('foldMode: all fit at full text', () => assert.deepStrictEqual(core.foldMode(600, FULL, SHORTS, 4, 36, false), { short: false, n: 3 }))
 check('foldMode: all fit only when short', () => assert.deepStrictEqual(core.foldMode(300, FULL, SHORTS, 4, 36, false), { short: true, n: 3 }))
-check('foldMode: not even short, so it folds with full texts', () => assert.deepStrictEqual(core.foldMode(220, FULL, SHORTS, 4, 36, false), { short: false, n: foldCount(220, 161, 4, 36, 3, false) }))
+check('foldMode: a folded row uses the short texts when that shows more', () => assert.deepStrictEqual(core.foldMode(220, FULL, SHORTS, 4, 36, false), { short: true, n: 2 }))
+check('foldMode: a folded row keeps the full texts when short shows no more', () => assert.deepStrictEqual(core.foldMode(130, [81, 81, 85], SHORTS, 4, 36, false), { short: false, n: 1 }))
 check('foldMode: no short texts behaves as before', () => {
   for (let room = 40; room < 600; room += 7) {
     const n = foldCount(room, 161, 4, 36, 3, false)
@@ -265,7 +266,7 @@ check('foldMode: no short texts behaves as before', () => {
     assert.strictEqual(out.short, n === 1 && 161 > room - 40, 'room ' + room)
   }
 })
-check('foldMode: extras keep the "..." room', () => assert.deepStrictEqual(core.foldMode(260, FULL, SHORTS, 4, 36, true), { short: false, n: 1 }))
+check('foldMode: extras keep the "..." room', () => assert.deepStrictEqual(core.foldMode(260, FULL, SHORTS, 4, 36, true), { short: true, n: 2 }))
 check('foldMode: no items', () => assert.deepStrictEqual(core.foldMode(100, [], null, 4, 36, true), { short: false, n: 0 }))
 
 check('foldRow: short texts are tried before anything folds, whatever is selected', () => {
@@ -291,7 +292,8 @@ check('foldRow: short texts are tried before anything folds, whatever is selecte
   assert.strictEqual(row.button('wait').getAttribute('title'), null)
   row.w = 220
   row.paint('all')
-  assert.ok(!row.classList.contains('is-short'))
+  assert.ok(row.classList.contains('is-short'))
+  assert.deepStrictEqual(texts(), ['All', 'Not'])
   assert.strictEqual(row.querySelector('.fold-more').parentNode.hidden, false)
   doc.faceWidth = () => 80
 })
@@ -644,6 +646,38 @@ check('customers table: the name and email cells shorten and keep the full text 
   for (const rule of [/max-width:\s*112px/, /text-overflow:\s*ellipsis/, /overflow:\s*hidden/, /white-space:\s*nowrap/]) assert.ok(rule.test(body), String(rule))
   assert.ok(/white-space:\s*normal/.test(bodyOf('.cu-table thead th.cu-points')))
   assert.ok(/padding-inline:\s*var\(--s-4\)/.test(bodyOf('.cu-desk .cu-table td')))
+})
+
+check('the long filter and report labels have short texts in both languages', () => {
+  const words = { approval_pending_short: ['Waiting', 'រង់ចាំ'], iv_balance_short: ['Overpaid', 'បង់លើស'], rpt_payments_short: ['Payments', 'ការទូទាត់'], by_reason_short: ['Reasons', 'មូលហេតុ'] }
+  for (const k of Object.keys(words)) {
+    assert.deepStrictEqual([strings[k].en, strings[k].km], words[k], k)
+    assert.ok(strings[k].src, k)
+  }
+})
+check('folded session filters, invoice states and report views show the short texts', () => {
+  const env = stage(true, 'en')
+  env.doc.faceWidth = (el) => Math.min(el.textContent.length, 30) * 8
+  env.S.count.view = 'sess'
+  env.draw('count')
+  const rowOf = (more) => env.act(more).parentNode.parentNode
+  const texts = (row) => row.querySelector('.fold-row').children.map((b) => b.textContent)
+  const sess = rowOf('cs-more')
+  sess.w = 260
+  sess.paint()
+  assert.deepStrictEqual(texts(sess), ['All', 'Open', 'Closed'])
+  env.draw('customers')
+  const iv = rowOf('iv-s-more')
+  iv.w = 250
+  iv.paint()
+  assert.deepStrictEqual(texts(iv), ['All', 'Owed', 'Overpaid'])
+  env.S.reports = { range: 'today', view: 'overview' }
+  env.draw('reports')
+  const views = rowOf('view-more')
+  views.w = 260
+  views.paint()
+  env.doc.faceWidth = () => 80
+  assert.deepStrictEqual(texts(views), ['Payments3', 'Reasons0', 'Expenses0'])
 })
 
 // Last: it looks at focus after the screen's own promise.
