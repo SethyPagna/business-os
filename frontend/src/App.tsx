@@ -1280,8 +1280,8 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
     if (result !== 'reloading') {
       pressedRef.current = false
       setRestarting(false)
-      // After "Cancel" the bar moves back into the page, so focus its button once it has.
-      if (result === 'blocked') window.setTimeout(() => restartButtonRef.current?.focus(), 100)
+      // The button was disabled, and the bar moves back into the page when a question closes: focus it once it is there.
+      window.setTimeout(() => restartButtonRef.current?.focus(), 100)
     }
   }
   // navigateTo('server') (App.tsx's onGoToServer -> AppContext.tsx's

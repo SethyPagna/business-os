@@ -152,8 +152,9 @@ assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /
   assert.match(banner, /disabled=\{restarting\}/)
   assert.match(banner, /restarting \? translateOr\(t, 'restarting_app', 'Restarting\.\.\.'\)/)
   assert.doesNotMatch(banner, /save_or_discard_before_update/)
-  // After "Cancel" the keyboard is back on Restart now, although the bar has moved between the page and the top of the screen.
-  assert.match(banner, /if \(result === 'blocked'\) window\.setTimeout\(\(\) => restartButtonRef\.current\?\.focus\(\), 100\)/)
+  // After anything but a restart (Cancel, no connection) the keyboard is back on Restart now, although the bar may have moved meanwhile.
+  const after = /if \(result !== 'reloading'\) \{[\s\S]*?\n    \}/.exec(banner)?.[0] || ''
+  assert.match(after, /\n\s*window\.setTimeout\(\(\) => restartButtonRef\.current\?\.focus\(\), 100\)/, 'focus returns for every result that stays on the page')
   assert.match(banner, /ref=\{restartButtonRef\}/)
   assert.match(banner, /askToConfirm\(\{[\s\S]*?'restart_unsaved_title'[\s\S]*?'restart_unsaved_message'[\s\S]*?'restart_unsaved_confirm'/)
   for (const key of ['restart_unsaved_title', 'restart_unsaved_message', 'restart_unsaved_confirm']) {
