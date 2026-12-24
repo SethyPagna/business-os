@@ -57,6 +57,8 @@ export type PortalMenuProps = {
   // before it closes: Inventory passes inventory/dismissClickSwallow.ts here so the click completing that press does not fall through to the row under the finger. The swallow itself lives in its own module so the
   // storefront, which shares this component, never carries it.
   onOutsidePress?: () => void
+  // The open menu stays mounted but is not shown and hears no outside press or Escape. For a menu whose own content asks a question in a dialog: menus draw above dialogs, and the content's state must survive.
+  hidden?: boolean
 }
 
 type ThreeDotPortalLabels = {
@@ -100,6 +102,7 @@ export default function PortalMenu({
   compact = false,
   openOnHover = false,
   onOutsidePress,
+  hidden = false,
 }: PortalMenuProps) {
   const [open, setOpen] = useState(defaultOpen)
   const [position, setPosition] = useState<{ top: number; left: number; maxHeight?: number; maxWidth?: number; minWidth?: number }>({ top: 0, left: 0 })
@@ -219,7 +222,7 @@ export default function PortalMenu({
   }, [onOpenChange, open])
 
   useEffect(() => {
-    if (!open) return undefined
+    if (!open || hidden) return undefined
 
     const closeIfClickedOutside = (event: MouseEvent | TouchEvent) => {
       const target = event.target
@@ -302,7 +305,7 @@ export default function PortalMenu({
         frameRef.current = 0
       }
     }
-  }, [open, reposition, onOutsidePress])
+  }, [open, hidden, reposition, onOutsidePress])
 
   const colorClassByType: Record<string, string> = {
     red: 'text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20',
@@ -360,7 +363,7 @@ export default function PortalMenu({
             event.stopPropagation()
             if (closeOnContentClick) setOpen(false)
           }}
-          style={{ position: 'fixed', top: position.top, left: position.left, maxHeight: position.maxHeight, maxWidth: position.maxWidth, minWidth: position.minWidth, overflowY: 'auto', overscrollBehavior: 'contain', zIndex: 9999 }}
+          style={{ position: 'fixed', top: position.top, left: position.left, maxHeight: position.maxHeight, maxWidth: position.maxWidth, minWidth: position.minWidth, overflowY: 'auto', overscrollBehavior: 'contain', visibility: hidden ? 'hidden' : undefined, zIndex: 9999 }}
           className={`bg-white dark:bg-neutral-900 shadow-2xl border border-gray-200 dark:border-neutral-700 fade-in ${
             compact ? 'rounded-lg min-w-[150px] py-0.5' : 'rounded-xl min-w-[170px] py-1'
           } ${menuClassName}`.trim()}

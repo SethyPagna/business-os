@@ -1,0 +1,144 @@
+import assert from 'node:assert/strict'
+import { launchResolveFixture } from './resolveBrowserFixture.ts'
+
+// Release browser check, 25 Dec 2026: on a phone the count window (a PortalMenu, z 9999) lay over the question its own Set button asks (a dialog, z 1070).
+// The question's buttons could not be tapped, and with the product low in the list a tap on the hidden "Set" landed on "Clear this count" and wiped the typed figure.
+// Here: the real page at 390 and 360 px, Khmer and English, the product in row 1 and in row 6, real touch taps.
+const fixture = String.raw`
+  import React from 'react'
+  import { createRoot } from 'react-dom/client'
+  import { AppContext, FALLBACK_APP_CONTEXT } from '/src/app/AppContextCore.tsx'
+  import InventoryChecksPage from '/src/components/inventory/InventoryChecksPage.tsx'
+  import en from '/src/lang/en.json'
+  import km from '/src/lang/km.json'
+  import { setSyncServerUrl } from '/src/api/http.ts'
+  import '/src/styles/main.css'
+  import '@fontsource/noto-sans-khmer/400.css'
+  const params = new URLSearchParams(location.search)
+  const language = params.get('lang') || 'en'
+  const pack = language === 'km' ? km : en
+  const t = key => pack[key] || key
+  document.body.className = language === 'km' ? 'lang-km' : ''
+  window.__adjusts = []
+  const db = window.__db = { a: 6, b: 10 }
+  const row = (id, name, quantity, extra) => ({ id, name, unit: 'pcs', barcode: '885000' + (1000 + id), stock_quantity: quantity, branch_stock: [{ branch_id: 1, branch_name: 'Main', quantity }], ...extra })
+  const items = () => {
+    const main = row(12, 'Jasmine perfume 100ml', db.a + db.b, { lots: [{ id: 7, received_at: '2026-10-01', branches: [{ branch_id: 1, quantity: db.a }] }, { id: 9, received_at: '2026-10-09', branches: [{ branch_id: 1, quantity: db.b }] }] })
+    const other = id => row(id, 'Test face cream ' + id, 4)
+    return params.get('pos') === 'low' ? [other(1), other(2), other(3), other(4), other(5), main, other(13)] : [main, other(13)]
+  }
+  const respond = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+  const nativeFetch = window.fetch.bind(window)
+  window.fetch = async (input, init) => {
+    const url = new URL(String(input && input.url || input), location.href)
+    if (!url.pathname.startsWith('/api/')) return nativeFetch(input, init)
+    const body = init && init.body ? JSON.parse(String(init.body)) : null
+    const p = url.pathname
+    if (p === '/api/branches') return respond([{ id: 1, name: 'Main', is_active: 1 }])
+    if (p === '/api/inventory/reasons') return respond({ items: [] })
+    if (p === '/api/inventory/adjust') {
+      window.__adjusts.push(body)
+      const before = { lotQuantity: db.a, branchQuantity: db.a + db.b }
+      db.a = body.quantity
+      return respond({ productId: 12, branchId: 1, batchId: body.batchId, before, after: { lotQuantity: db.a, branchQuantity: db.a + db.b } })
+    }
+    if (p === '/api/inventory-checks/list' || p === '/api/inventory-checks/products') {
+      const rows = items()
+      return respond({ wired: true, projected: false, items: rows, total: rows.length, page: 1, pageSize: 20, totalPages: 1, summary: { ok: 0, issue: 0, not_checked: rows.length, total: rows.length }, facets: { brands: [], categories: [] },
+        branches: [{ id: 1, name: 'Main' }], capabilities: { fixStock: true, approveCounts: false, lotCounts: true, directSet: true, lotLinesPerSubmission: 400, productsPerSubmission: 40 } })
+    }
+    if (p === '/api/inventory-checks/overlay') return respond({ wired: true, branchId: 1, items: [] })
+    return respond({})
+  }
+  window.history.replaceState(null, '', '/inventory-check-set-question?' + params.toString() + '#hub:inventory:products')
+  const FIELDS = { inventory_check_show_price: true, inventory_check_show_barcode: true, inventory_check_show_category: true, inventory_check_show_brand: true, inventory_check_show_stock: true, inventory_check_show_received: true }
+  const user = { id: 1, username: 'boss', role_code: 'admin', permissions: { inventory: true, inventory_checks: true, ...FIELDS } }
+  const app = { ...FALLBACK_APP_CONTEXT, t, language, page: 'inventory', authReady: true, canWriteToServer: true, settings: { navigation_mode: 'sections' }, AccessDenied: () => null, user, getPermissionTier: () => 'full', can: () => true, notify: () => {}, navigateTo: () => {} }
+  localStorage.clear(); sessionStorage.clear()
+  setSyncServerUrl(location.origin)
+  createRoot(document.getElementById('root')).render(<AppContext.Provider value={app}><div style={{ height: '100vh', display: 'flex', flexDirection: 'column' }}><InventoryChecksPage /></div></AppContext.Provider>)
+`
+
+const browser = await launchResolveFixture('inventory-check-set-question', fixture)
+type Point = { x: number; y: number }
+const q = (selector: string) => `document.querySelector(${JSON.stringify(selector)})`
+const WINDOW = q('[data-inventory-check-popover]')
+const SHOWN = `(() => { const node = ${WINDOW}; return !!node && getComputedStyle(node).visibility !== 'hidden' })()`
+const QUESTION = `document.querySelector('[role="dialog"] dl')?.closest('[role="dialog"]')`
+const TYPED = `${q('[data-popover-lot-count="7"]')}?.value ?? null`
+const waitFor = async (label: string, expression: string) => { await browser.waitFor(label, async () => (await browser.evaluate<boolean>(`!!(${expression})`)) ? true : null, 8000) }
+const centre = async (expression: string): Promise<Point> => {
+  const point = await browser.evaluate<Point | null>(`(() => { const el = ${expression}; if (!el) return null; el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })()`)
+  assert.ok(point, `on the page: ${expression}`)
+  return point
+}
+const tapAt = async (point: Point) => {
+  await browser.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
+  await browser.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await browser.pause(400)
+}
+const tap = async (expression: string) => tapAt(await centre(expression))
+const button = (label: string) => `[...(${QUESTION})?.querySelectorAll('button') ?? []].find(node => node.textContent.trim() === ${JSON.stringify(label)})`
+const hits = (expression: string, point: Point) => browser.evaluate<boolean>(`(() => { const el = ${expression}; const hit = document.elementFromPoint(${point.x}, ${point.y}); return !!el && !!hit && (el === hit || el.contains(hit)) })()`)
+// Nine points on each line of the question that carries a figure: any point that belongs to something else is something drawn over it.
+const coveredLines = (labels: string[]) => browser.evaluate<string[]>(`(() => {
+  const labels = ${JSON.stringify(labels)}
+  const lines = [...(${QUESTION}).querySelectorAll('dl > *')].filter(node => labels.some(label => node.textContent.includes(label)))
+  if (lines.length !== labels.length) return ['lines found: ' + lines.length]
+  return lines.filter(node => { const r = node.getBoundingClientRect(); return [0.05, 0.5, 0.95].some(fx => [0.2, 0.5, 0.8].some(fy => { const hit = document.elementFromPoint(r.left + r.width * fx, r.top + r.height * fy); return !hit || !(node === hit || node.contains(hit)) })) }).map(node => node.textContent)
+})()`)
+const pack = async (lang: string) => (await import(`../src/lang/${lang}.json`, { with: { type: 'json' } })).default as Record<string, string>
+
+await browser.run('PASS count window: the question asked from it is on top and tappable at 390 and 360 px, in both languages, rows 1 and 6', async () => {
+  const failures: string[] = []
+  for (const [width, height] of [[390, 844], [360, 740]]) for (const lang of ['en', 'km']) for (const pos of ['top', 'low']) {
+    const tag = `${width} ${lang} ${pos}`
+    const words = await pack(lang)
+    try {
+      await browser.open(width, `lang=${lang}&pos=${pos}`, q('[data-inventory-check-row="12"]'), height)
+      await browser.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
+      await tap(q('[data-inventory-check-row="12"] [data-check-action="status"]'))
+      await waitFor('count window', q('[data-popover-lot-count="7"]'))
+      await browser.evaluate(`(() => { const el = ${q('[data-popover-lot-count="7"]')}; el.focus(); el.select(); return true })()`)
+      await browser.send('Input.insertText', { text: '15' })
+      await browser.pause(200)
+      const ask = async () => { await tap(q('[data-popover-action="set-lot"]')); await waitFor('the question', QUESTION); await browser.pause(300) }
+
+      await ask()
+      const confirm = await centre(button(words.inventory_check_set))
+      const cancel = await centre(button(words.cancel))
+      assert.ok(await hits(button(words.inventory_check_set), confirm), 'the point at the centre of Set is Set')
+      assert.ok(await hits(button(words.cancel), cancel), 'the point at the centre of Cancel is Cancel')
+      assert.deepEqual(await coveredLines([words.inventory_check_set_before_after, words.inventory_check_branch_total]), [], 'nothing lies over the figures')
+
+      await tapAt(cancel)
+      await waitFor('the question closed by Cancel', `!(${QUESTION})`)
+      await waitFor('the count window back', SHOWN)
+      assert.equal(await browser.evaluate(TYPED), '15', 'Cancel: the typed figure is still there')
+      assert.equal(await browser.evaluate('window.__adjusts.length'), 0, 'Cancel sends nothing')
+
+      // Escape answers the question first; the window comes back; the next Escape closes the window.
+      await ask()
+      await browser.press('Escape'); await browser.pause(300)
+      assert.equal(await browser.evaluate(`!!(${QUESTION})`), false, 'Escape 1 closes the question')
+      assert.equal(await browser.evaluate(SHOWN), true, 'Escape 1 leaves the count window')
+      assert.equal(await browser.evaluate(TYPED), '15')
+      await browser.press('Escape'); await browser.pause(300)
+      assert.equal(await browser.evaluate(`!!${WINDOW}`), false, 'Escape 2 closes the count window')
+      await tap(q('[data-inventory-check-row="12"] [data-check-action="status"]'))
+      await waitFor('count window again', q('[data-popover-lot-count="7"]'))
+      assert.equal(await browser.evaluate(TYPED), '15', 'reopened: the typed figure is still there')
+
+      await ask()
+      await tapAt(await centre(button(words.inventory_check_set)))
+      await waitFor('one Set sent', 'window.__adjusts.length === 1')
+      await browser.pause(600)
+      assert.equal(await browser.evaluate('window.__adjusts.length'), 1, 'exactly one Set')
+      assert.equal(await browser.evaluate('window.__db.a'), 15)
+      console.log(`ok ${tag}`)
+    } catch (error) {
+      failures.push(`${tag}: ${(error as Error).message.split('\n')[0]}`)
+    }
+  }
+  assert.deepEqual(failures, [])
+})
