@@ -24,11 +24,12 @@ const productsRoute = load(path.join(__dirname, '../src/routes/inventoryCheckPro
 const sessionsRoute = load(path.join(__dirname, '../src/routes/inventoryChecks.ts')).default
 const { resetReadSwitchMemo } = load(path.join(__dirname, '../src/lib/readSwitches.ts'))
 
-let db, beforeCommit, queries = []
+let db, beforeCommit, readFault, queries = []
 function binding() {
   function prepare(sql) {
     return { sql, values: [], bind(...values) { return { ...this, values } }, async all() {
       queries.push(sql)
+      if (readFault?.pattern.test(sql)) return readFault.answer()
       return { success: true, results: db.prepare(sql).all(...this.values), meta: { changes: db.prepare('SELECT changes() AS n').get().n } }
     }, async run() { queries.push(sql); const result = db.prepare(sql).run(...this.values); return { success: true, meta: { changes: Number(result.changes), last_row_id: Number(result.lastInsertRowid) } } } }
   }
@@ -237,6 +238,22 @@ async function lotMain() {
     const refused = await lotSubmit([lotLine(910002, [lot(910002, 5, 5), lot(920002, 4, 4)]), lotLine(910001, [lot(910001, 5, 5), lot(920001, 4, 4)])], { requestId: 'total-only-000004' })
     assert.deepEqual([refused.status, refused.body.code, refused.body.productIds], [409, 'inventory_check_total_only', [910001, 910002]])
     assert.deepEqual(metadata(), above)
+  })
+
+  await check('a total-only refusal whose product ids cannot be read is a 503, never an empty list', async () => {
+    reset(); on()
+    db.prepare('UPDATE branch_stock SET quantity=16 WHERE product_id=910001 AND branch_id=1').run()
+    const before = metadata()
+    const pattern = / p WHERE \(SELECT abs\([\s\S]* ORDER BY p\.value$/
+    let hits = 0
+    for (const [requestId, answer] of [['total-fault-00001', () => { hits++; throw new Error('D1 unavailable') }], ['total-fault-00002', () => { hits++; return { success: true, results: [], meta: {} } }]]) {
+      readFault = { pattern, answer }
+      const response = await lotSubmit([lotLine(910001, [lot(910001, 15, 5)])], { requestId })
+      readFault = null
+      assert.equal(response.status, 503, JSON.stringify(response.body)); assert.equal(response.body.productIds, undefined)
+      assert.deepEqual(metadata(), before)
+    }
+    assert.equal(hits, 2, 'the fault hit the read it names')
   })
 
   await check('refusal order: a moved figure is reported first, then dates that do not add up, before a date left out', async () => {

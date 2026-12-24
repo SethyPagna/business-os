@@ -1084,9 +1084,10 @@ export async function createInventoryCheckLotSubmission(db: D1Compat, principal:
       fail(409, 'inventory_check_count_in_progress', { productIds: busy.map(row => row.product_id) })
     }
     if (error instanceof InventoryCheckSessionError && error.code === 'inventory_check_total_only') {
-      // Read only because the write was refused; the code is answered even if this read fails.
+      // Read only because the write was refused. The page switches the named products to one total, so the code is never answered without them: nothing was written and the same request may be sent again.
       let told: Array<{ product_id: number }> = []
-      try { told = await db.prepare(`${TOTAL_ONLY_SQL} ORDER BY p.value`).all<{ product_id: number }>(totalOnlyParams) } catch { /* the code alone still tells the page */ }
+      try { told = await db.prepare(`${TOTAL_ONLY_SQL} ORDER BY p.value`).all<{ product_id: number }>(totalOnlyParams) } catch { /* answered as unavailable below */ }
+      if (!told.length) fail(503, 'inventory_check_unavailable')
       fail(409, 'inventory_check_total_only', { productIds: told.map(row => Number(row.product_id)) })
     }
     if (error instanceof InventoryCheckSessionError && error.code === 'inventory_check_lots_incomplete') {
