@@ -54,8 +54,8 @@ check('address cases', () => {
     ['two--hyphens', 'address_rule'], ['xn--abc', 'address_rule'], ['trailing-', 'address_rule'], ['-leading', 'address_rule'],
     ['has space', 'address_rule'], ['ហាង', 'address_rule'], ['under_score', 'address_rule'],
     ['zz-admin', 'address_reserved'], ['adminzz', 'address_reserved'], ['flexos-mart', 'address_reserved'], ['fl3xos', 'address_reserved'],
-    ['fl3x-os', 'address_reserved'], ['sh0p', 'address_reserved'], ['shop', 'address_reserved'], ['assets', 'address_reserved'],
-    ['1og1n', 'address_rule'], ['l0gin', 'address_reserved'], ['ap1', 'address_reserved'], ['rna1l', 'address_reserved'], ['khshop', 'address_reserved'],
+    ['fl3x-os', 'address_reserved'], ['sh0p', null], ['shop', 'address_reserved'], ['assets', 'address_reserved'],
+    ['1og1n', 'address_rule'], ['l0gin', 'address_reserved'], ['ap1', null], ['rna1l', null], ['khshop', 'address_reserved'],
     ['shop-mart', null],
   ]
   for (const [value, want] of cases) assert.equal(reasonOf('address', value), want, value)
@@ -73,12 +73,21 @@ const REFUSED = [
   // Staff words: any part, neighbouring parts, with a number or an "s", look-alikes.
   'bm-admins', 'bm-admin1', 'bm-admin-1', 'bm-admin-login', 'my-admin-shop', 'bm-4dmin', 'bm-aclmin', 'bm-adnnin', 'login-help',
   'support-team', 'bm-a-d-m-i-n', 'sysadmin-tools', 'signin-kh', 'my-supports', 'log-in-help', 'shop-sign-in', 'kh-l0gin-99',
-  'administrative-help', 'zz-admin', 'adminzz', 'bm-ad-min', 'bmad-min', 'l0gin',
+  'administrative-help', 'zz-admin', 'adminzz', 'bm-ad-min', 'l0gin', 'ad-min', 'sign-in', 'sup-port', 'khmer-admin',
+  'badmin-club', 'adminton', 'login-cafe', 'support-local', 'sign-in-print', 'signin-print', 'login24', 'bmadmin24',
+  // A doubled letter reads as one, and "nn" also stays two n's.
+  'adminn', 'adminn2', 'adminn-kh', 'adminnet', 'adminnews', 'bm-adminn', 'admiin', 'bm-admiin', 'addmin', 'bm-addmin',
+  'loginn', 'llogin', 'signiin', 'signlnn', 'suport', 'supportt',
   // Our names: in one part, or across hyphens at the start.
   'my-flexos', 'the-khshop', 'khshop2', 'flexos-store', 'khshopping', 'flexoshop', 'kh-shop', 'kh-shop-dara', 'flex-os',
-  'flex-os-store', 'k-h-shop', 'fl3xos', 'khshop', 'businessos', 'business-os', 'beauty-khshop-168',
-  // Other reserved words, only as the whole address.
-  'shop', 'sh0p', 'shops', 'sh-op', 'mail', 'ma1l', 'rna1l', 'mall', 'test', 'demo', 'home', 'market', 'ap1', 'assets', 'status',
+  'flex-os-store', 'k-h-shop', 'fl3xos', 'khshop', 'businessos', 'business-os', 'beauty-khshop-168', 'khshop88',
+  'flexosport', 'businessoslo',
+  // Our names joined at the start, with a number or an "s".
+  'kh-shop2', 'kh-shops', 'kh-shop88', 'kh-shop168', 'kh-shop-168', 'business-os2', 'flex-os2', 'flex-oss', 'flexo-5',
+  'flexo-5-star', 'flexo-s', 'kh-shopp', 'kh-sshop', 'khhshop', 'flexxos', 'fllexos', 'bussinessos', 'businesos',
+  // Other reserved words, only as the whole address, spelled as they are.
+  'shop', 'shops', 'sh-op', 's-h-o-p', 'mail', 'test', 'demo', 'home', 'market', 'market-place', 'pay', 'www', 'api', 'assets',
+  'status', 'staff', 'owner', 'official', 'verify', 'helpdesk', 'help-desk', 'payment', 'payments',
 ]
 const ACCEPTED = [
   // A reserved word with a number or an "s", or beside other words.
@@ -98,19 +107,39 @@ const ACCEPTED = [
   'olympic-sports', 'russian-market-bags', 'central-market-88', 'angkor-silk-99', 'mekong-fish', 'srey-neang-beauty',
   'vanna-store', 'dara-phone-168', 'chenda-cosmetics', 'lucky-mart-24', 'green-mango-cafe', 'happy-baby-store',
   'golden-rice-mill', 'sreyleak-fashion', 'heng-heng-99', 'rithy-electronics', 'kimly-pharmacy', 'bopha-flowers',
+  // A general word only reads as itself.
+  'shop5', 'shop-5', 'mall', 'honne', 'horne', 'sh0p', 'ma1l', 'rna1l', 'ap1',
+  // Parts that only join into something longer than a staff word.
+  'ahmad-min', 'mohammad-min', 'road-min', 'nomad-min', 'sad-min', 'vlad-mins', 'bmad-min',
+  // Close to a staff word or one of our names, and left to the owner.
+  'admim', 'loqin', 'slqnin', 'mylogin', 'loginpage', 'login2s', 'bmlogin', 'securelogin', 'mysignin', 'signinpage',
+  'mysupport', 'supportteam', 'bmsupport', 'kshop', 'khshob', 'khsnop', 'mykhshop', 'bestkhshop', 'the-kh-shop',
+  'official-kh-shop', 'theflexos', 'myflexos', 'getflexos', 'flecos', 'flexoz', 'flexus', 'mybusinessos', 'my-business-os',
+  'adm', 'bm-adm', 'admn', 'webmaster', 'root', 'sysop', 'superuser', 'moderator', 'bm-staff', 'bm-owner', 'manager',
+  'log-on', 'logon', 'sign-on', 'signon', 'customer-service', 'helpcenter', 'pay-now', 'flexo-store', 'kh-shopping-center',
+  // A reserved word with something added.
+  'sign-up-kh', 'signup2', 'help2', 'account2', 'my-account', 'accounts-kh', 'billing2', 'billing-kh', 'security2',
+  'security-team', 'status-kh', 'console-kh', 'console2', 'platform2', 'api2', 'app2', 'www2', 'www-kh',
 ]
 
 check('a staff or reserved word is refused as a whole part, not inside a longer word', () => {
-  assert.ok(ACCEPTED.length >= 80 && REFUSED.length >= 40)
+  assert.ok(ACCEPTED.length >= 110 && REFUSED.length >= 70)
   const wrong = [...REFUSED.filter((value) => reasonOf('address', value) !== 'address_reserved'),
     ...ACCEPTED.filter((value) => reasonOf('address', value) !== null)]
   assert.deepEqual(wrong, [])
 })
 
-check('red when staff and platform patterns test the typed text', () => {
-  const broken = load(RULES, { file: RULES, find: 'const wordKey = (text: string): string => addressKey(text)', replace: 'const wordKey = (text: string): string => text' })
-  assert.equal(broken.parseShopRequest(body({ address: 'bm-adm1n' })).code, 'ok')
+// A rule taken out lets these through.
+const without = (name, find, replace, values) => check(`red when ${name}`, () => {
+  const broken = load(RULES, { file: RULES, find, replace })
+  for (const value of values) {
+    assert.equal(reasonOf('address', value), 'address_reserved', value)
+    assert.equal(broken.checkAddress(value).reason, null, value)
+  }
 })
+without('staff and platform patterns test the typed text', '[wordKey(text), wordKey(squeeze(text))].map(squeeze)', '[text]', ['bm-adm1n', 'fl3xos'])
+without('a doubled letter is read as two', 'text.replace(/(.)\\1+/g, \'$1\')', 'text', ['adminn', 'addmin', 'khhshop', 'suport'])
+without('final digits are not dropped', 'text.replace(/[0-9]+$/, \'\')', 'text', ['login24', 'bmadmin24'])
 
 check('the look-alike key', () => {
   const { addressKey } = rules()
@@ -185,11 +214,7 @@ check('only the seven fields, all present, all text; the request key is a lower-
   for (const raw of [null, undefined, [], 'text', 5]) bad(raw)
 })
 
-check('red when the reserved words lose the look-alike key', () => {
-  const broken = load(RULES, { file: RULES, find: 'RESERVED_KEYS.has(wordKey(address))', replace: 'false' })
-  assert.equal(broken.parseShopRequest(body({ address: 'sh0p' })).code, 'ok')
-  assert.equal(parse({ address: 'sh0p' }).code, 'invalid')
-})
+without('the general words are not looked for', 'RESERVED.has(parts.join(\'\'))', 'false', ['shop', 's-h-o-p', 'payments'])
 
 process.stdout.write(`${count - failed}/${count} passed\n`)
 process.exitCode = failed ? 1 : 0

@@ -12,7 +12,7 @@ All seven are text. A missing or extra field refuses the whole request. Lengths 
 | --- | --- |
 | `request_key` | A lower-case UUID, new for each form sent. Sending the same request again is safe. |
 | `shop_name` | 1 to 60 characters, with at least one letter or number. Control and direction characters are refused. |
-| `address` | 3 to 30 characters: letters a to z, digits and single hyphens, starting with a letter. Outer spaces are removed and capitals lowered. Reserved words, and look-alikes of them, are refused (below). |
+| `address` | 3 to 30 characters: letters a to z, digits and single hyphens, starting with a letter. Outer spaces are removed and capitals lowered. Reserved words, and look-alikes of staff words and our names, are refused (below). |
 | `contact_name` | As `shop_name`. |
 | `phone` | 8 to 15 digits, with an optional `+`. Khmer digits, spaces, hyphens, dots and brackets are accepted. It is stored one way: a leading `0` or a bare `855` becomes `+855`. |
 | `plan` | A plan key: `basic`, `pro`, `max` or `ultra`. |
@@ -20,10 +20,11 @@ All seven are text. A missing or extra field refuses the whole request. Lengths 
 
 ## Reserved addresses
 
-- Look-alikes read the same: `0` `o`; `1` `i` `l`; `3` `e`; `4` `a`; `5` `s`; `8` `b`; `rn` `nn` `m`; `vv` `w`; `cl` `d`. So `mall` reads as `mail` and is refused; `city-mall` is allowed.
-- `admin`, `login`, `signin`, `support`: refused as any part between hyphens or as parts joined (`log-in`), also with final digits or one final `s`; a part may not begin with `admin`, and no part or whole address may end with it.
-- `flexos`, `khshop`, `businessos`: no part may begin with one, and the address may not start with parts that join into one (`kh-shop-dara`); `dara-kh-shop` is allowed.
-- The other reserved words (`api app www home console platform scheduler market marketplace shop shops signup account accounts help mail status security billing pay test staging demo sample static assets cdn`) are refused only as the whole address, hyphens ignored (`sh-op`): `shop2` is allowed.
+- Staff words (`admin login signin support`) and our names (`flexos khshop businessos`) are read with look-alikes and doubled letters as one: `0` `o`; `1` `i` `l`; `3` `e`; `4` `a`; `5` `s`; `8` `b`; `rn` `nn` `m`; `vv` `w`; `cl` `d` (`nn` also stays two n's).
+- A staff word is refused as a part between hyphens, or as neighbouring parts that join into exactly it (`log-in`), also before final digits or one final `s`.
+- No part may begin with `admin`, or end with it (also before final digits or one `s`): `sysadmin-tools` is refused, `ahmad-min` is allowed.
+- No part may begin with one of our names, and the address may not start with parts that join into exactly one, also before final digits or one `s` (`kh-shop2`); `dara-kh-shop` is allowed.
+- The other reserved words (`api app www home console platform scheduler market marketplace shop shops signup account accounts help mail status security billing pay test staging demo sample static assets cdn staff owner official verify helpdesk payment payments`) are refused only when the whole address, hyphens removed, is exactly the word: `sh-op` is refused; `shop2`, `sh0p` and `mall` are allowed.
 
 ## Example
 

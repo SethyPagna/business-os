@@ -10,38 +10,43 @@ export type Parsed =
 type Checked = { value: string; reason: null } | { value: ''; reason: string }
 
 const ADDRESS = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/
-const RESERVED = ('admin api app www home flexos khshop console platform scheduler market marketplace shop shops login signin '
-  + 'signup account accounts support help mail status security billing pay test staging demo sample static assets cdn').split(' ')
+const RESERVED = new Set(('admin api app www home flexos khshop console platform scheduler market marketplace shop shops login signin '
+  + 'signup account accounts support help mail status security billing pay test staging demo sample static assets cdn '
+  + 'staff owner official verify helpdesk payment payments').split(' '))
 
 // Two addresses that read alike share one key, so neither can pass for the other.
 export const addressKey = (address: string): string => address.replace(/-/g, '')
   .replace(/[01i358]/g, (char) => ({ 0: 'o', 1: 'l', i: 'l', 3: 'e', 5: 's', 8: 'b' })[char]!)
   .replace(/rn/g, 'm').replace(/vv/g, 'w')
 
-// Reserved words are judged harder than two shops' addresses: more letters read alike.
+// Staff words and our names are judged harder than two shops' addresses: more letters read alike,
+// and a doubled letter reads as one. Doubles are also dropped first, so "adminn" is not only "admim".
 const wordKey = (text: string): string => addressKey(text).replace(/4/g, 'a').replace(/cl/g, 'd').replace(/nn/g, 'm')
-// A staff word with a number or a plural "s" after it still reads as the word.
+const squeeze = (text: string): string => text.replace(/(.)\1+/g, '$1')
+const forms = (text: string): string[] => [wordKey(text), wordKey(squeeze(text))].map(squeeze)
+// A number or a plural "s" after the word still reads as the word.
 const readings = (text: string): string[] => {
-  const bare = wordKey(text.replace(/[0-9]+$/, ''))
-  return [wordKey(text), bare, bare.replace(/s$/, '')]
+  const bare = forms(text.replace(/[0-9]+$/, ''))
+  return [...forms(text), ...bare, ...bare.map((key) => key.replace(/s$/, ''))]
 }
+const keyOf = (word: string): string => squeeze(wordKey(word))
 
-const RESERVED_KEYS = new Set(RESERVED.map(wordKey))
-// Refused as any part of an address; the other reserved words only as the whole of it.
-const STAFF_KEYS = new Set(['admin', 'login', 'signin', 'support'].map(wordKey))
-// Ours count in one part, or across hyphens at the start only: "dara-kh-shop" is a shop's own name.
-const PLATFORM_KEYS = ['flexos', 'khshop', 'businessos'].map(wordKey)
-const ADMIN_KEY = wordKey('admin')
+const STAFF_KEYS = new Set(['admin', 'login', 'signin', 'support'].map(keyOf))
+const PLATFORM_KEYS = ['flexos', 'khshop', 'businessos'].map(keyOf)
+const ADMIN_KEY = keyOf('admin')
 
 function looksReserved(address: string): boolean {
   const parts = address.split('-')
-  // Neighbouring parts are also read as one word, so a hyphen does not hide "flex-os".
+  // Neighbouring parts are also read as one word, so a hyphen does not hide "ad-min". Joined parts
+  // must be the word itself: "ahmad-min" is a name.
   const runs = parts.flatMap((_, from) => parts.slice(from).map((__, more) => parts.slice(from, from + more + 1).join('')))
-  return RESERVED_KEYS.has(wordKey(address))
+  // The other reserved words only as the whole address, spelled as they are: "mall" is not "mail".
+  return RESERVED.has(parts.join(''))
     || runs.some((run) => readings(run).some((key) => STAFF_KEYS.has(key)))
-    || [address, ...parts].some((text) => readings(text).some((key) => key.endsWith(ADMIN_KEY)))
-    || parts.some((part) => [ADMIN_KEY, ...PLATFORM_KEYS].some((start) => wordKey(part).startsWith(start)))
-    || parts.some((_, end) => PLATFORM_KEYS.includes(wordKey(parts.slice(0, end + 1).join(''))))
+    || parts.some((part) => readings(part).some((key) => key.endsWith(ADMIN_KEY)))
+    || parts.some((part) => forms(part).some((key) => [ADMIN_KEY, ...PLATFORM_KEYS].some((start) => key.startsWith(start))))
+    // Ours count across hyphens at the start only: "dara-kh-shop" is a shop's own name.
+    || parts.some((_, end) => readings(parts.slice(0, end + 1).join('')).some((key) => PLATFORM_KEYS.includes(key)))
 }
 const ok = (value: string): Checked => ({ value, reason: null })
 const no = (reason: string): Checked => ({ value: '', reason })
