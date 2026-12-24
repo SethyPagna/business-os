@@ -17,6 +17,8 @@ type SectionSwitcherProps = {
   shouldRestoreStoredValue?: (value: string) => boolean
   className?: string
   label?: ReactNode
+  /** Said with the "..." button of a folded row when the row has no caption. Not drawn. */
+  name?: string
 }
 
 function readStoredSection(storageKey: string, fallback: string): string {
@@ -36,6 +38,7 @@ export default function SectionSwitcher({
   shouldRestoreStoredValue,
   className = '',
   label = 'Sections',
+  name = '',
 }: SectionSwitcherProps) {
   const safeOptions = useMemo(() => {
     const normalized = Array.isArray(options) ? options.filter(Boolean) as SectionOption[] : []
@@ -87,7 +90,7 @@ export default function SectionSwitcher({
             {option.label}
           </button>
         ))}
-        {folds ? <RailMore moreRef={moreRef} hidden={hidden} rowLabel={typeof label === 'string' ? label : undefined} className="inline-flex h-11 min-w-11 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 sm:h-10" /> : null}
+        {folds ? <RailMore moreRef={moreRef} hidden={hidden} rowLabel={name || (typeof label === 'string' ? label : undefined)} className="inline-flex h-11 min-w-11 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 sm:h-10" /> : null}
       </div>
     </div>
   )

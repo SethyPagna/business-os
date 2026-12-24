@@ -204,7 +204,6 @@ assert.deepEqual(fitRailItems(widths, 4, 240, [1, 4], 40), [false, true, false, 
   assert.match(src('kit/railFold.ts'), /observer\?\.observe\(row\.parentElement\)/)
   assert.match(src('kit/RailMore.tsx'), /\[t\?\.\('more'\) \|\| 'More', rowLabel\]\.filter\(Boolean\)\.join\(', '\)/)
   assert.match(src('kit/ChipRail.tsx'), /<RailMore [^>]*rowLabel=\{label\}/)
-  assert.match(src('SectionSwitcher.tsx'), /<RailMore [^>]*rowLabel=\{typeof label === 'string' \? label : undefined\}/)
 }
 
 // The "..." button names its row and at most two of the folded filters that are on; the list still has them all.
@@ -223,6 +222,21 @@ assert.deepEqual(fitRailItems(widths, 4, 240, [1, 4], 40), [false, true, false, 
   assert.equal(many.label, 'More, Filters, Selected: Dara, Sok, +3')
   assert.equal(many.groups[0].items.length, 5)
   assert.equal(draw([]).label, 'More')
+}
+
+// The five rows without a caption still give their "..." the page's name, from words both packs already have.
+{
+  const src = (file: string) => fs.readFileSync(new URL(`../src/components/${file}`, import.meta.url), 'utf8')
+  assert.match(src('shared/SectionSwitcher.tsx'), /<RailMore [^>]*rowLabel=\{name \|\| \(typeof label === 'string' \? label : undefined\)\}/)
+  assert.match(src('utils-settings/Settings.tsx'), /<SectionSwitcher[\s\S]{0,120}name=\{t\('settings'\)/)
+  assert.match(src('utils-settings/Backup.tsx'), /<SectionSwitcher[\s\S]{0,120}name=\{copy\('backup'/)
+  assert.match(src('inventory/Inventory.tsx'), /<SectionSwitcher[\s\S]{0,120}name=\{t\('inventory'\)/)
+  assert.match(src('files/FilesPage.tsx'), /<RailMore [^>]*rowLabel=\{tr\('library', 'Library'\)\}/)
+  assert.match(src('server/ServerPage.tsx'), /<RailMore [^>]*rowLabel=\{copy\('server'/)
+  for (const pack of ['en', 'km']) {
+    const words = JSON.parse(fs.readFileSync(new URL(`../src/lang/${pack}.json`, import.meta.url), 'utf8'))
+    for (const key of ['settings', 'backup', 'inventory', 'library', 'server']) assert.ok(words[key], `${pack} ${key}`)
+  }
 }
 
 // The rows are staff screens: every module of them sits outside the chunk the customer website downloads.

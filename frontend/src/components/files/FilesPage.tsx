@@ -1539,7 +1539,7 @@ export default function FilesPage() {
           {tabButton('assets', tr('library_assets', 'Assets'), FolderOpen)}
           {canUseAiProviders ? tabButton('providers', tr('library_ai_providers', 'AI Providers', 'AI Providers'), KeyRound) : null}
           {canUseAiProviders ? tabButton('responses', tr('library_ai_responses', 'AI Responses', 'ចម្លើយ AI'), History) : null}
-          {tabRow.folds ? <RailMore moreRef={tabRow.moreRef} hidden={tabRow.hidden} className="inline-flex h-10 min-w-10 items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800" /> : null}
+          {tabRow.folds ? <RailMore moreRef={tabRow.moreRef} hidden={tabRow.hidden} rowLabel={tr('library', 'Library')} className="inline-flex h-10 min-w-10 items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800" /> : null}
           </div>
         )}
       />

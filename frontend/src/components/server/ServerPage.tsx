@@ -468,7 +468,7 @@ function DiagnosticsPanel({ syncUrl, syncConnected, active = true, initialDebugL
             {label}
           </button>
         ))}
-        {tabRow.folds ? <RailMore moreRef={tabRow.moreRef} hidden={tabRow.hidden} className="inline-flex h-10 min-w-10 items-center justify-center text-gray-500" /> : null}
+        {tabRow.folds ? <RailMore moreRef={tabRow.moreRef} hidden={tabRow.hidden} rowLabel={copy('server', 'Server', 'ម៉ាស៊ីនមេ')} className="inline-flex h-10 min-w-10 items-center justify-center text-gray-500" /> : null}
       </div>
 
       <div className="overflow-y-auto bg-white dark:bg-gray-900" style={{ maxHeight: 280 }}>
