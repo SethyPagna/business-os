@@ -78,19 +78,22 @@ check('errors answer a short code and a request id only', errorsSayNothing)
 mutant('the exception message is returned', { file: INDEX, find: "return refuse(context, 500, 'server_error')", replace: "return refuse(context, 500, 'server_error', { error: String(error) })" }, errorsSayNothing)
 
 async function pagesAreOwnCode({ source: from = read }) {
-  for (const name of ['signin.html', 'setup.html', 'home.html', 'plans.html', 'closed.html']) {
+  for (const name of ['signin.html', 'setup.html', 'home.html', 'plans.html', 'closed.html', 'shops.html']) {
     const html = from('public', name)
-    assert.ok(!/<script(?![^>]*\bsrc="\/app\.js")/.test(html), `${name}: inline or other script`)
+    const own = name === 'shops.html' ? /<script(?![^>]*\bsrc="\/shops\.js")/ : /<script(?![^>]*\bsrc="\/app\.js")/
+    assert.ok(!own.test(html), `${name}: inline or other script`)
     assert.ok(!/\son[a-z]+=|\sstyle=|<style|javascript:/i.test(html), `${name}: inline handler or style`)
     assert.ok(!/(src|href|action)="(https?:)?\/\//.test(html), `${name}: third-party address`)
     for (const form of html.match(/<form[^>]*>/g) || []) assert.ok(form.includes('method="post"'), 'a form must never put a password in the address')
   }
-  const code = read('public', 'app.js') + read('public', 'app.css')
+  const code = ['app.js', 'app.css', 'shops.js', 'shops.css'].map((name) => from('public', name)).join('\n')
   assert.ok(!/https?:\/\/|innerHTML|eval\(|@import|url\(/.test(code))
 }
 check('pages load only their own script and style', pagesAreOwnCode)
 faultCaught('a page takes a third-party script', pagesAreOwnCode, 'public/signin.html', '<script src="/app.js" defer></script>', '<script src="https://cdn.example/x.js"></script>')
 faultCaught('a form would send a password in the address', pagesAreOwnCode, 'public/setup.html', '<form id="start" method="post">', '<form id="start">')
+faultCaught('the home page takes a second script', pagesAreOwnCode, 'public/home.html', '<script src="/app.js" defer></script>', '<script src="/app.js" defer></script>\n<script src="/shops.js" defer></script>')
+faultCaught('the shops script writes markup', pagesAreOwnCode, 'public/shops.js', 'node.textContent = text', 'node.innerHTML = text')
 
 async function bothLanguages({ source: from = read }) {
   const source = from('public', 'app.js')

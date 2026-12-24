@@ -1,5 +1,5 @@
-// Runs the REAL public/shops.js over a small stand-in document, its requests answered by the real
-// console Worker. No browser: layout is not judged here.
+// Runs the REAL public/shops.js (and app.js for the home page) over a small stand-in document, its
+// requests answered by the real console Worker. No browser: layout is not judged here.
 'use strict'
 const fs = require('node:fs')
 const path = require('node:path')
@@ -26,20 +26,9 @@ class FormValues {
   *[Symbol.iterator]() { for (const node of this.form.all()) if (node.name) yield [node.name, node.value] }
 }
 
-// client: a harness browser. page: 'shops' or 'home'.
-async function openShops(client, page = 'shops') {
-  const ids = Object.fromEntries(['lang', 'count', 'waiting', 'more', 'shops', 'message', 'shops-link'].map((id) => [id, new Node('div')]))
-  const redirects = []
-  const stored = new Map()
+// The requests of one page, sent through the harness browser, and a wait for the last answer.
+function bridge(client) {
   let running = 0
-  const document = {
-    body: { dataset: { page } },
-    documentElement: {},
-    getElementById: (id) => ids[id],
-    querySelectorAll: () => [],
-    createElement: (tag) => new Node(tag),
-    addEventListener: () => {},
-  }
   const fetch = async (url, options) => {
     running += 1
     try {
@@ -55,11 +44,56 @@ async function openShops(client, page = 'shops') {
       quiet = running ? 0 : quiet + 1
     }
   }
-  const source = fs.readFileSync(path.join(ROOT, 'console', 'public', 'shops.js'), 'utf8')
-  new Function('document', 'fetch', 'location', 'localStorage', 'FormData', source)(
-    document, fetch, { replace: (to) => redirects.push(to) },
-    { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) },
-    FormValues,
+  return { fetch, settle }
+}
+
+const publicFile = (name) => fs.readFileSync(path.join(ROOT, 'console', 'public', name), 'utf8')
+const storage = (stored) => ({ getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) })
+
+// The home page: its Shops link is found in home.html and named by app.js.
+async function openHome(client) {
+  const key = /<a href="\/shops" data-t="([a-z_]+)">/.exec(publicFile('home.html'))?.[1]
+  const link = new Node('a')
+  link.dataset.t = key
+  const ids = Object.fromEntries(['lang', 'who', 'tries', 'tries-count', 'signout', 'signout-all', 'message'].map((id) => [id, new Node('div')]))
+  const redirects = []
+  const document = {
+    body: { dataset: { page: 'home' } },
+    documentElement: {},
+    getElementById: (id) => ids[id],
+    querySelectorAll: () => (key ? [link] : []),
+    createElement: (tag) => new Node(tag),
+    addEventListener: () => {},
+  }
+  const { fetch, settle } = bridge(client)
+  new Function('document', 'fetch', 'location', 'localStorage', publicFile('app.js'))(
+    document, fetch, { replace: (to) => redirects.push(to) }, storage(new Map()),
+  )
+  await settle()
+  return {
+    redirects,
+    who: () => ids.who.textContent,
+    link: () => link.textContent,
+    async language() { ids.lang.dispatch('click'); await settle() },
+  }
+}
+
+// client: a harness browser.
+async function openShops(client) {
+  const ids = Object.fromEntries(['lang', 'count', 'waiting', 'more', 'shops', 'message'].map((id) => [id, new Node('div')]))
+  const redirects = []
+  const stored = new Map()
+  const document = {
+    body: { dataset: { page: 'shops' } },
+    documentElement: {},
+    getElementById: (id) => ids[id],
+    querySelectorAll: () => [],
+    createElement: (tag) => new Node(tag),
+    addEventListener: () => {},
+  }
+  const { fetch, settle } = bridge(client)
+  new Function('document', 'fetch', 'location', 'localStorage', 'FormData', publicFile('shops.js'))(
+    document, fetch, { replace: (to) => redirects.push(to) }, storage(stored), FormValues,
   )
   await settle()
   const find = (id, test) => ids[id].all().find(test)
@@ -74,4 +108,4 @@ async function openShops(client, page = 'shops') {
   }
 }
 
-module.exports = { openShops }
+module.exports = { openShops, openHome }

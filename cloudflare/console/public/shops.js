@@ -1,9 +1,9 @@
 'use strict'
-// The Shops page, and the Shops link of the home page. Wrapped so it can sit beside app.js.
+// The Shops page.
 ;(() => {
   const TEXT = {
     en: {
-      link: 'Shops', home: 'Home', waiting_title: 'Waiting requests', shops_title: 'Shops', more: 'Show more', none: 'None.',
+      home: 'Home', waiting_title: 'Waiting requests', shops_title: 'Shops', more: 'Show more', none: 'None.',
       address: 'Address', plan: 'Plan', contact: 'Name', phone: 'Phone', day: 'Day', code: 'Six-digit code', note: 'Note',
       approve: 'Approve', refuse: 'Refuse', confirm: 'Confirm',
       approved: 'Approved. Not created yet.', creating: 'Being created.', live: 'Live.', disabled: 'Off.',
@@ -15,7 +15,7 @@
       unknown: 'Result unknown. Reload.', list_failed: 'List not loaded. Reload.',
     },
     km: {
-      link: 'ហាង', home: 'ទំព័រដើម', waiting_title: 'សំណើកំពុងរង់ចាំ', shops_title: 'ហាង', more: 'មើលទៀត', none: 'គ្មានទេ។',
+      home: 'ទំព័រដើម', waiting_title: 'សំណើកំពុងរង់ចាំ', shops_title: 'ហាង', more: 'មើលទៀត', none: 'គ្មានទេ។',
       address: 'អាសយដ្ឋាន', plan: 'កញ្ចប់', contact: 'ឈ្មោះ', phone: 'ទូរស័ព្ទ', day: 'ថ្ងៃ', code: 'លេខកូដ ៦ ខ្ទង់', note: 'កំណត់ចំណាំ',
       approve: 'យល់ព្រម', refuse: 'បដិសេធ', confirm: 'បញ្ជាក់',
       approved: 'បានយល់ព្រម។ មិនទាន់បង្កើត។', creating: 'កំពុងបង្កើត។', live: 'កំពុងដំណើរការ។', disabled: 'បានបិទ។',
@@ -31,15 +31,6 @@
   const stored = () => { try { return localStorage.getItem('lang') === 'km' ? 'km' : 'en' } catch (error) { return 'en' } }
   let language = stored()
   const word = (key) => TEXT[language][key] || TEXT[language].failed
-
-  // On the home page app.js owns the language button; this only follows it.
-  if (document.body.dataset.page !== 'shops') {
-    const link = byId('shops-link')
-    const name = () => { language = stored(); link.textContent = TEXT[language].link }
-    name()
-    byId('lang').addEventListener('click', name)
-    return
-  }
 
   let token = ''
   let data = { waiting: 0, requests: [], shops: [], nextBefore: null }

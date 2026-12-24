@@ -5,7 +5,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const { createConsole, suite, ROOT } = require('../console/test/harness.cjs')
-const { openShops } = require('../console/test/shops-helpers.cjs')
+const { openShops, openHome } = require('../console/test/shops-helpers.cjs')
 
 const { check, mutant, run } = suite()
 const INTAKE = 'console/src/shopIntake.ts'
@@ -599,11 +599,11 @@ check('the page: "Show more" pressed twice loads one page', async () => {
 })
 check('the home page link is named in the chosen language', async () => {
   const { b } = await owner()
-  const page = await openShops(b, 'home')
-  assert.equal(page.text('shops-link'), 'Shops')
-  page.stored.set('lang', 'km')
+  const page = await openHome(b)
+  assert.deepEqual([page.who(), page.redirects], ['owner', []])
+  assert.equal(page.link(), 'Shops')
   await page.language()
-  assert.equal(page.text('shops-link'), 'ហាង')
+  assert.equal(page.link(), 'ហាង')
 })
 
 run()
