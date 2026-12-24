@@ -17,6 +17,11 @@ function preferredFocus(panel: HTMLElement | null): HTMLElement | null {
   return named && available(content) ? content : panel?.querySelector<HTMLElement>(FOCUSABLE) ?? panel
 }
 
+/** An open select or "..." list owns Escape: it closes itself, the window beneath stays. */
+export function listOwnsEscape(): boolean {
+  return !!document.querySelector('[data-app-select-menu="true"], [data-portal-menu-content]')
+}
+
 /**
  * The keyboard contract of a modal dialog: focus moves in on open and returns
  * to where it was on close, Tab stays inside the panel, and Escape closes it
@@ -64,8 +69,7 @@ export function useDialogKeyboard(
         return
       }
       if (event.key === 'Escape') {
-        // An open select or "..." list owns this Escape: it closes itself, the dialog stays.
-        if (document.querySelector('[data-app-select-menu="true"], [data-portal-menu-content]') || (!promptShowing && hints.length)) return
+        if (listOwnsEscape() || (!promptShowing && hints.length)) return
         event.preventDefault()
         if (promptShowing) dismissPrompt()
         else close()

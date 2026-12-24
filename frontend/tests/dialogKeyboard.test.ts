@@ -156,6 +156,17 @@ assert.equal(listeners.length, 0)
 
 console.log('PASS dialogKeyboard: focus, Escape, listbox precedence, Tab wrap, stacking, restore')
 
+// The sale window listens for Escape first (capture), so it has to stand back itself for what sits above it.
+{
+  const sale = readFileSync(new URL('../src/components/sales/SaleDetailModal.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+  assert.match(sale, /if \(event\.key === 'Escape'\) \{\s*(?:\/\/[^\n]*\n\s*)?if \(listOwnsEscape\(\) \|\| reviewOpen\) return\s*event\.preventDefault\(\)/)
+  const reviewOpen = sale.match(/const reviewOpen = [^\n]*/)?.[0] || ''
+  for (const state of ['addConfirmOpen', 'driverConfirm', 'amendConfirm', 'lineReviewConfirm']) assert.ok(reviewOpen.includes(state), state)
+  assert.equal(sale.match(/<ConfirmDialog\b/g)?.length, 4, 'a new review dialog in the sale window needs its state in reviewOpen')
+  assert.match(source, /if \(listOwnsEscape\(\) \|\| \(!promptShowing && hints\.length\)\) return/, 'one rule for both windows')
+  console.log('PASS the sale window leaves Escape to an open list or review dialog')
+}
+
 
 
 function stackCase(options: { removed?: boolean; disabled?: boolean; inert?: boolean; hidden?: boolean; newer?: boolean; foreign?: boolean; closeBoth?: boolean; origin?: 'body' | 'html' } = {}): void {

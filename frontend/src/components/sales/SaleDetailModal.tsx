@@ -20,6 +20,7 @@ import { BRANCH_REDIRECT_REQUIRED_CODE, askBranchRedirect, clientBranchRedirectD
 import { useBranchRows } from '../../utils/useBranchRows.ts'
 import { branchIsActive } from '../../utils/branchRoles.ts'
 import ConfirmDialog, { type ConfirmReviewItem } from '../shared/ConfirmDialog.tsx'
+import { listOwnsEscape } from '../shared/useDialogKeyboard.ts'
 import { fmtDateOnly, fmtDateTime24, fmtTime } from '../../utils/formatters.ts'
 import { getSaleReturnBlockReason } from '../../utils/saleReturnGuard.ts'
 import { DELIVERY_AMOUNT_ERROR_KEYS, deliveryAmountChanged, parseDeliveryAmountUsd } from '../../utils/deliveryAmounts.ts'
@@ -1391,10 +1392,14 @@ export default function SaleDetailModal({
     return () => previousFocus?.focus()
   }, [saleId])
 
+  // The review dialogs drawn above this window; they do not take the keyboard themselves.
+  const reviewOpen = addConfirmOpen || !!driverConfirm || !!amendConfirm || (lineReviewConfirm?.actor === lineMutationActor && lineReviewConfirm.detail === detailScope && isActorReadScopeCurrent(lineReviewConfirm.scope))
+
   useEffect(() => {
     if (!saleId || addSheetGroup || replacePicking || closeGuard.promptOpen) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (listOwnsEscape() || reviewOpen) return
         event.preventDefault()
         event.stopPropagation()
         closeGuard.requestClose()
@@ -1419,7 +1424,7 @@ export default function SaleDetailModal({
     }
     document.addEventListener('keydown', onKeyDown, true)
     return () => document.removeEventListener('keydown', onKeyDown, true)
-  }, [addSheetGroup, replacePicking, closeGuard.promptOpen, closeGuard.requestClose, saleId])
+  }, [addSheetGroup, replacePicking, closeGuard.promptOpen, closeGuard.requestClose, saleId, reviewOpen])
 
   if (!sale) return null
 
