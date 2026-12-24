@@ -579,6 +579,10 @@ check('the page: an approval whose list reload fails is not reported as failed',
   assert.equal(requests(t)[0].state, 'approved')
   assert.equal(page.form(), undefined)
   assert.equal(page.text('message'), 'List not loaded. Reload.')
+  // The row is shown as decided all the same: no buttons, its state, and one fewer waiting.
+  assert.equal(page.ids.waiting.all().filter((node) => node.tag === 'button').length, 0)
+  assert.ok(page.text('waiting').includes('Approved '))
+  assert.equal(page.text('count'), '(0)')
 })
 
 check('the page: a lost or failed answer to a decision is "result unknown"', async () => {

@@ -124,6 +124,13 @@
       // No answer: the decision may have been stored, and the code may be spent.
       const result = await call(`/api/shop-requests/${request.id}/${kind}`, body, digits).catch(() => null)
       if (result && result.ok) {
+        // Marked here too: the reload below may fail.
+        const row = data.requests.find((r) => r.id === request.id)
+        if (row?.state === 'requested') {
+          Object.assign(row, { state: kind === 'approve' ? 'approved' : 'refused', decided_at: new Date().toISOString() })
+          if (kind === 'approve') Object.assign(row, { address: body.address.trim().toLowerCase(), plan: body.plan })
+          data.waiting -= 1
+        }
         open = null
         render()
         return load()
