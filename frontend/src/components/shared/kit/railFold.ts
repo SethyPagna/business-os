@@ -84,6 +84,7 @@ export function useRailFold(itemClass: string) {
   const folds = useRailFolds()
   const [hidden, setHidden] = useState<FoldedItem[]>([])
   const signature = useRef('')
+  const listed = useRef<HTMLButtonElement[]>([])
   const watch = useRef(() => {})
 
   const fold = useCallback(() => {
@@ -127,8 +128,10 @@ export function useRailFold(itemClass: string) {
       element: button,
     }))
     const nextSignature = next.map((item) => `${item.label}|${item.checked}|${item.disabled}`).join('\n')
-    if (nextSignature !== signature.current) {
+    // The buttons too: new ones with the same words must replace the old ones the list would press.
+    if (nextSignature !== signature.current || next.some((item, index) => item.element !== listed.current[index])) {
       signature.current = nextSignature
+      listed.current = next.map((item) => item.element)
       setHidden(next)
     }
   }, [folds, itemClass])
@@ -145,6 +148,8 @@ export function useRailFold(itemClass: string) {
     const again = () => latest.current()
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(again) : null
     observer?.observe(row)
+    // A row as wide as its content keeps its size when the screen grows: only the box around it changes.
+    if (row.parentElement) observer?.observe(row.parentElement)
     // Each chip too: the Refresh button arrives in the open one after the row was drawn. Observing a chip twice
     // would report it again, so each is added once.
     const watched = new WeakSet<Element>()

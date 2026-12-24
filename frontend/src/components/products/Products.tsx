@@ -5191,9 +5191,8 @@ function ProductsFullEditor() {
             to the section ... remove that"). */}
         {/* Y15: section switcher (Products | Stock Changes | Stock-in
             Sessions | Duplicates), now the shared hub pill row. Owner choice
-            (5 Oct 2026): one row that scrolls sideways instead of wrapping
-            to two (the open chip scrolls into view, so it is never the one
-            off-screen) -- and it steps aside in compact "pages" mode, where the home sheet owns
+            (5 Oct 2026): one row, never two. From 1024 px it scrolls sideways; below that (23 Dec 2026)
+            what does not fit folds into "...". It steps aside in compact "pages" mode, where the home sheet owns
             section switching for every hub page. The list itself comes from
             getHubDestinations('products'), so this row and that sheet can
             never offer different sections. */}

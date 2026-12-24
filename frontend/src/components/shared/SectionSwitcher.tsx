@@ -87,7 +87,7 @@ export default function SectionSwitcher({
             {option.label}
           </button>
         ))}
-        {folds ? <RailMore moreRef={moreRef} hidden={hidden} className="inline-flex h-11 min-w-11 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 sm:h-10" /> : null}
+        {folds ? <RailMore moreRef={moreRef} hidden={hidden} rowLabel={typeof label === 'string' ? label : undefined} className="inline-flex h-11 min-w-11 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 sm:h-10" /> : null}
       </div>
     </div>
   )

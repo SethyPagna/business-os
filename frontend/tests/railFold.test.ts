@@ -140,6 +140,28 @@ assert.deepEqual(fitRailItems(widths, 4, 240, [1, 4], 40), [false, true, false, 
   assert.match(fold, /event\.key === 'Escape' && !document\.querySelector\('\[data-portal-menu-content\]'\)/)
 }
 
+// New buttons with the same words replace the old ones: the list presses the new ones.
+{
+  const items = [chip('A', 200, true), chip('B', 200)]
+  const more = moreButton()
+  const row = new El('DIV', 260, {}, [...items, more])
+  const draw = mount(row, more)
+  assert.equal(draw()[0].element, items[1])
+  const next = chip('B', 200)
+  row.childNodes[1] = next
+  assert.equal(draw()[0].element, next)
+}
+
+// The End key, a wider screen and two "..." buttons on one page.
+{
+  const src = (file: string) => fs.readFileSync(new URL(`../src/components/shared/${file}`, import.meta.url), 'utf8')
+  assert.match(src('kit/ChipRail.tsx'), /!chip\.closest\('\[data-folded\]'\)/)
+  assert.match(src('kit/railFold.ts'), /observer\?\.observe\(row\.parentElement\)/)
+  assert.match(src('kit/RailMore.tsx'), /\[t\?\.\('more'\) \|\| 'More', rowLabel\]\.filter\(Boolean\)\.join\(', '\)/)
+  assert.match(src('kit/ChipRail.tsx'), /<RailMore [^>]*rowLabel=\{label\}/)
+  assert.match(src('SectionSwitcher.tsx'), /<RailMore [^>]*rowLabel=\{typeof label === 'string' \? label : undefined\}/)
+}
+
 // The rows are staff screens: every module of them sits outside the chunk the customer website downloads.
 for (const file of ['kit/ChipRail.tsx', 'kit/chipRailMath.ts', 'kit/railFold.ts', 'kit/RailMore.tsx', 'DateTimeRangePicker.tsx', 'StatsRangeRow.tsx', 'StatsStrip.tsx', 'ExportRangeDialog.tsx', 'HubSectionNav.tsx', 'SectionSwitcher.tsx']) {
   assert.equal(neutralPrimitiveChunk(`/x/src/components/shared/${file}`), 'staff-rows', file)

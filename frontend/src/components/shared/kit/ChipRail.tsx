@@ -103,7 +103,7 @@ export default function ChipRail({ label, role = 'group', stretch = false, multi
     const el = ref.current
     const current = (event.target as HTMLElement).closest?.(CHIP_RAIL_ITEM_SELECTOR)
     if (!el || !current) return
-    const chips = Array.from(el.querySelectorAll<HTMLButtonElement>(CHIP_RAIL_ITEM_SELECTOR)).filter((chip) => !chip.hasAttribute('disabled') && !chip.hasAttribute('data-folded'))
+    const chips = Array.from(el.querySelectorAll<HTMLButtonElement>(CHIP_RAIL_ITEM_SELECTOR)).filter((chip) => !chip.hasAttribute('disabled') && !chip.closest('[data-folded]'))
     const index = chips.indexOf(current as HTMLButtonElement)
     if (index < 0) return
     const next = key === 'Home' ? 0 : key === 'End' ? chips.length - 1 : index + (key === 'ArrowRight' ? 1 : -1)
@@ -125,7 +125,7 @@ export default function ChipRail({ label, role = 'group', stretch = false, multi
       className={`chip-rail${stretch ? ' chip-rail-stretch' : ''}${className ? ` ${className}` : ''}`}
     >
       {children}
-      {folds ? <RailMore moreRef={moreRef} hidden={hidden} multiple={multiple} className="chip-rail-item min-w-10" /> : null}
+      {folds ? <RailMore moreRef={moreRef} hidden={hidden} multiple={multiple} rowLabel={label} className="chip-rail-item min-w-10" /> : null}
     </div>
   )
 }

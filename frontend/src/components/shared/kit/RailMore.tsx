@@ -8,10 +8,11 @@ import type { FoldedItem } from './railFold.ts'
  * The "..." button of a folded row and its vertical list. Always rendered so its width can be measured. When a choice
  * that is on had to fold, the button takes the open look and names it. `multiple`: several choices can be on at once.
  */
-export default function RailMore({ moreRef, hidden, className, multiple }: { moreRef: RefObject<HTMLDivElement | null>; hidden: FoldedItem[]; className: string; multiple?: boolean }) {
+export default function RailMore({ moreRef, hidden, className, multiple, rowLabel }: { moreRef: RefObject<HTMLDivElement | null>; hidden: FoldedItem[]; className: string; multiple?: boolean; rowLabel?: string }) {
   const { t } = useApp() as { t?: (key: string) => string | undefined }
   const on = hidden.filter((item) => item.checked)
-  const more = t?.('more') || 'More'
+  // The row's name too, so two "..." buttons on one page do not sound alike.
+  const more = [t?.('more') || 'More', rowLabel].filter(Boolean).join(', ')
   const label = on.length ? `${more}, ${t?.('selected') || 'Selected'}: ${on.map((item) => item.label).join(', ')}` : more
   return (
     <div ref={moreRef} className="shrink-0" data-rail-more="" data-folded="">
