@@ -152,7 +152,11 @@ try {
     assert.ok(geometry.selectedText.trim().length > 0, `${width}px ${lang} selected report has an accessible visible label`)
     assert.ok(geometry.selectedScroll >= geometry.selectedClient, `${width}px ${lang} selected label remains horizontally reachable without ellipsis clipping`)
 
-    const externalPresets = await evaluate<number>(`document.querySelectorAll('[data-reports-hub] [data-reports-presets] .chip-rail-item').length`)
+    // The row hides its own overflow, so the page-width check above cannot see a preset that is off the edge.
+    const presetRow = await evaluate<any>(`(() => { const rail=document.querySelector('[data-reports-hub] [data-reports-presets] [data-chip-rail]') || document.querySelector('[data-reports-hub] [data-chip-rail]'); const shown=[...rail.querySelectorAll('button')].filter(b=>b.getClientRects().length); return { spill: rail.scrollWidth - rail.clientWidth, outside: shown.filter(b=>{const r=b.getBoundingClientRect(); return r.left<0||r.right>innerWidth+1}).length, shown: shown.length } })()`)
+    assert.ok(presetRow.shown > 1 && presetRow.spill <= 1 && presetRow.outside === 0, `${width}px ${lang} the preset row has nothing off-screen: ${JSON.stringify(presetRow)}`)
+
+    const externalPresets =await evaluate<number>(`document.querySelectorAll('[data-reports-hub] [data-reports-presets] .chip-rail-item').length`)
     // +1: below 1024 px the row ends in its "..." button, which lists the presets that do not fit.
     assert.equal(externalPresets, STATS_PRESETS.length + 1, `${width}px ${lang} renders exactly one canonical preset rail`)
     assert.equal(await evaluate<number>(`document.querySelectorAll('[data-reports-hub] [data-reports-presets]').length`), 1, `${width}px ${lang} and only one`)
