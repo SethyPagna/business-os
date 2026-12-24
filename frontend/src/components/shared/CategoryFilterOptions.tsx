@@ -37,6 +37,7 @@ export function buildHierarchicalCategoryFilterOptions({
         label: group.mainLabel,
         title: group.mainLabel,
         active,
+        multiple: true,
         onClick: () => onToggle([value], !active),
       })
       continue
@@ -54,6 +55,7 @@ export function buildHierarchicalCategoryFilterOptions({
       id: `catgroup-${group.key}`,
       title: group.mainLabel,
       active: groupActive,
+      multiple: true,
       onClick: () => onToggle(values, !groupActive),
       label: (
         <span className="flex min-w-0 items-center gap-1.5">
@@ -71,6 +73,7 @@ export function buildHierarchicalCategoryFilterOptions({
         id: `cat-${child.value}`,
         title: child.value,
         active,
+        multiple: true,
         onClick: () => onToggle([child.value], !active),
         label: (
           <span className="flex min-w-0 items-center gap-1 pl-3.5 text-slate-500 dark:text-slate-400">

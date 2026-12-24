@@ -69,6 +69,7 @@ export function buildIssuesFilterSection({
     label: T('issues', 'Issues'),
     summary,
     active,
+    multiple: true,
     options,
   }
 }

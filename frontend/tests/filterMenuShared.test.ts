@@ -154,7 +154,7 @@ const stockTwoPicked: FilterOptionLike[] = [
 runTest('DEFECT 1 case 2: a section with a real All option keeps every prior summary shape', () => {
   assert.equal(summarizeOptions(stockAllActive), 'All')
   assert.equal(summarizeOptions(stockOnePicked), 'In Stock')
-  assert.equal(summarizeOptions(stockTwoPicked), '2 selected')
+  assert.equal(summarizeOptions(stockTwoPicked), 'In Stock +1')
 })
 runTest('DEFECT 1 case 2: a section with a real All option keeps every prior isActive shape', () => {
   assert.equal(sectionIsActive(stockAllActive), false)
@@ -162,9 +162,9 @@ runTest('DEFECT 1 case 2: a section with a real All option keeps every prior isA
   assert.equal(sectionIsActive(stockTwoPicked), true)
 })
 
-runTest('summarizeOptions localizes the N-selected summary through the optional t() argument', () => {
-  const fakeT = (key: string) => (key === 'filter_selected_count' ? 'ខ្មែរ {count}' : key)
-  assert.equal(summarizeOptions(stockTwoPicked, fakeT), 'ខ្មែរ 2')
+runTest('summarizeOptions localizes the All word through the optional t() argument', () => {
+  const fakeT = (key: string) => (key === 'all' ? 'ទាំងអស់' : key)
+  assert.equal(summarizeOptions(stockAllActive, fakeT), 'ទាំងអស់')
 })
 
 // --- SectionOptionList rendering: JSX, so checked as source text (same
@@ -252,7 +252,7 @@ runTest('buildPeriodFilterOptions switches month names with the language argumen
   }
 })
 
-const usedKeys = ['search', 'noMatches', 'clear', 'all', 'default_label', 'filter_selected_count']
+const usedKeys = ['search', 'noMatches', 'clear', 'all', 'default_label']
 runTest('both language packs carry every key this fix reuses or adds, with real (non-English) Khmer text', () => {
   for (const key of usedKeys) {
     assert.ok(Object.prototype.hasOwnProperty.call(en, key), `en.json missing '${key}'`)

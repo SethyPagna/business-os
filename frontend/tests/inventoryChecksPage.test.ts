@@ -213,7 +213,7 @@ try {
   await chooseFilter(surface, 'brand', 'Off-page brand')
   assert.ok(surface.find(node => node.getAttribute('data-filter-menu-section') === 'brand', 'brand section').textContent.includes('inventory_check_filter_options_limited'), 'a capped list says so inside its own Filters section, where the person is choosing')
   assert.ok(surface.text().includes('Off-page brand'), 'filter options come from the complete cohort facet response, never the visible products')
-  await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.textContent === 'all' && surface.find(n => n.getAttribute('data-filter-menu-section') === 'brand', 'brand section').contains(node), 'brand All row'))
+  await surface.click(surface.find(node => node.getAttribute('role') === 'option' && node.textContent === 'all' && surface.find(n => n.getAttribute('data-filter-menu-section') === 'brand', 'brand section').contains(node), 'brand All row'))
   assert.ok(!surface.text().includes('913.27') && !surface.text().includes('Sold') && !surface.text().includes('Cust'), 'no cost, price or sales figure on the list, though the role still stores those grants and the answer carries them')
   assert.equal(surface.findAll(node => node.tagName === 'BUTTON' && node.textContent.trim() === 'Today').length, 0, 'the list has no sales date range')
   await openSession(surface)
