@@ -14,7 +14,7 @@ export default function UnmergedTwinTag({ label, hint }: { label: string; hint: 
   return (
     <span
       data-unmerged-twin="true"
-      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-amber-100 px-1.5 py-0 text-[10px] font-semibold leading-relaxed text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
+      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded bg-amber-100 px-1.5 py-0 text-[10px] font-semibold leading-relaxed text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
       title={hint}
     >
       <Copy className="h-3 w-3 shrink-0" aria-hidden="true" />

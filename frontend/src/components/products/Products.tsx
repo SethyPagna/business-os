@@ -1355,7 +1355,7 @@ function ProductMobileCardComponent({ product: p, indented = false, ctx }: { pro
                   useful on the card face. Brand stays. */}
               {barcode ? (
                 <span
-                  className="inline-flex shrink-0 whitespace-nowrap rounded-full bg-slate-100 px-1 py-0.5 font-mono text-[10px] tracking-tight text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                  className="inline-flex shrink-0 whitespace-nowrap rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px] tracking-tight text-slate-600 dark:bg-slate-800 dark:text-slate-300"
                   {...copy(barcode)}
                   title={barcode}
                 >
@@ -1364,7 +1364,7 @@ function ProductMobileCardComponent({ product: p, indented = false, ctx }: { pro
               ) : null}
               {brandName ? (
                 <span
-                  className={`inline-block max-w-[4.5rem] detail-scroll-text rounded-full px-1 py-0.5 text-[10px] font-medium sm:max-w-[6rem] ${getBrandColor(brandName) ? '' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}`}
+                  className={`inline-block max-w-[4.5rem] detail-scroll-text rounded px-1 py-0.5 text-[10px] font-medium sm:max-w-[6rem] ${getBrandColor(brandName) ? '' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}`}
                   style={getBrandColor(brandName) ? {
                     background: getBrandColor(brandName),
                     color: getContrastingTextColor(getBrandColor(brandName)),
@@ -1376,7 +1376,7 @@ function ProductMobileCardComponent({ product: p, indented = false, ctx }: { pro
                 </span>
               ) : null}
               {selectedBranchName || branchSummaryLabel ? (
-                <span data-product-branch-summary className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full bg-cyan-50 px-1.5 py-0.5 text-[10px] font-semibold leading-relaxed text-cyan-700 dark:bg-cyan-900/30 dark:text-cyan-200">
+                <span data-product-branch-summary className="inline-flex min-w-0 max-w-full items-center gap-1 rounded bg-cyan-50 px-1.5 py-0.5 text-[10px] font-semibold leading-relaxed text-cyan-700 dark:bg-cyan-900/30 dark:text-cyan-200">
                   <Boxes className="h-3 w-3 shrink-0" aria-hidden="true" />
                   <span className="min-w-0 break-words">{selectedBranchName ? `${selectedBranchName}: ${qty || 0}` : branchSummaryLabel}</span>
                 </span>
@@ -3711,7 +3711,7 @@ function ProductsFullEditor() {
       return (
         <span
           key={item.key}
-          {...getKhmerTextProps(label, `${widthClass} rounded-full px-1.5 py-0.5 text-[10px] font-semibold`)}
+          {...getKhmerTextProps(label, `${widthClass} rounded px-1.5 py-0.5 text-[10px] font-semibold`)}
           style={{ background: color, color: getContrastingTextColor(color) }}
           title={label}
         >
@@ -3722,7 +3722,7 @@ function ProductsFullEditor() {
     return (
       <span
         key={item.key}
-        {...getKhmerTextProps(label, `${widthClass} rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${item.className || 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-300'}`)}
+        {...getKhmerTextProps(label, `${widthClass} rounded px-1.5 py-0.5 text-[10px] font-semibold ${item.className || 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-300'}`)}
         title={label}
       >
         {label}
@@ -3743,7 +3743,7 @@ function ProductsFullEditor() {
     if (!color) return <EntityLink page="products" anchor="hub:products:products" focus={{ unit: unitName }} navigate={navigateTo} title={tr('open_unit_products', 'Open products using this unit', 'បើកផលិតផលដែលប្រើឯកតានេះ')} className="ml-1 text-inherit no-underline hover:text-inherit"><span {...getKhmerTextProps(unitName, 'shrink-0 whitespace-nowrap text-xs font-normal text-gray-400')}>{unitName}</span></EntityLink>
     return (
       <EntityLink page="products" anchor="hub:products:products" focus={{ unit: unitName }} navigate={navigateTo} title={tr('open_unit_products', 'Open products using this unit', 'បើកផលិតផលដែលប្រើឯកតានេះ')} className="ml-1 text-inherit no-underline hover:text-inherit">
-        <span {...getKhmerTextProps(unitName, 'inline-flex shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold')} style={{ background: color, color: getContrastingTextColor(color) }}>{unitName}</span>
+        <span {...getKhmerTextProps(unitName, 'inline-flex shrink-0 whitespace-nowrap rounded px-2 py-0.5 text-[10px] font-semibold')} style={{ background: color, color: getContrastingTextColor(color) }}>{unitName}</span>
       </EntityLink>
     )
   }, [navigateTo, tr, unitMap])
