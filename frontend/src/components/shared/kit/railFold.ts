@@ -86,6 +86,8 @@ export function useRailFold(itemClass: string) {
   const signature = useRef('')
   const listed = useRef<HTMLButtonElement[]>([])
   const watch = useRef(() => {})
+  // The widths the last pass left behind: a report of exactly these is the pass's own doing.
+  const left = useRef(new WeakMap<Element, number>())
 
   const fold = useCallback(() => {
     const row = rowRef.current
@@ -137,6 +139,9 @@ export function useRailFold(itemClass: string) {
       listed.current = next.map((item) => item.element)
       setHidden(next)
     }
+    for (const element of [row, row.parentElement, ...(Array.from(row.children) as Element[])]) {
+      if (element) left.current.set(element, element.getBoundingClientRect().width)
+    }
   }, [folds, itemClass])
 
   // Every draw, before paint: a changed label, choice or set of buttons is measured again.
@@ -148,8 +153,17 @@ export function useRailFold(itemClass: string) {
   useEffect(() => {
     const row = rowRef.current
     if (!row) return undefined
-    const again = () => latest.current()
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(again) : null
+    // Never fold inside the observer's report: changing observed widths there is what raises "ResizeObserver loop
+    // completed with undelivered notifications". One pass in the next frame, and none for widths a pass left itself.
+    let frame = 0
+    const again = () => {
+      if (!frame) frame = window.requestAnimationFrame(() => { frame = 0; latest.current() })
+    }
+    const observer = typeof ResizeObserver === 'function'
+      ? new ResizeObserver((entries) => {
+        if (entries.some(({ target }) => target.getBoundingClientRect().width !== left.current.get(target))) again()
+      })
+      : null
     observer?.observe(row)
     // A row as wide as its content keeps its size when the screen grows: only the box around it changes.
     if (row.parentElement) observer?.observe(row.parentElement)
@@ -167,6 +181,7 @@ export function useRailFold(itemClass: string) {
     const fonts = typeof document === 'undefined' ? undefined : document.fonts
     fonts?.addEventListener?.('loadingdone', again)
     return () => {
+      if (frame) window.cancelAnimationFrame(frame)
       observer?.disconnect()
       fonts?.removeEventListener?.('loadingdone', again)
     }

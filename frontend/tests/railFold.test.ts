@@ -53,9 +53,10 @@ const source = fs.readFileSync(new URL('../src/components/shared/kit/railFold.ts
 const slots: any[] = []
 let at = 0
 let layout = () => {}
+let stateChanges = 0
 let effects: Array<{ fn: () => unknown; everyDraw: boolean }> = []
 const react = {
-  useState: (value: any) => { const i = at++; if (!(i in slots)) slots[i] = typeof value === 'function' ? value() : value; return [slots[i], (next: any) => { slots[i] = next }] },
+  useState: (value: any) => { const i = at++; if (!(i in slots)) slots[i] = typeof value === 'function' ? value() : value; return [slots[i], (next: any) => { if (next !== slots[i]) stateChanges += 1; slots[i] = next }] },
   useRef: (value: any) => { const i = at++; if (!(i in slots)) slots[i] = { current: value }; return slots[i] },
   useCallback: (fn: unknown) => fn,
   useEffect: (fn: () => unknown, deps?: unknown[]) => { effects.push({ fn, everyDraw: deps === undefined }) },
@@ -209,6 +210,41 @@ assert.deepEqual(fitRailItems(widths, 4, 240, [1, 4], 40), [false, true, false, 
   commit(false)
   assert.equal(observed.filter((node) => node === late).length, 1, 'a chip that arrives later is watched, once')
   assert.equal(observed.filter((node) => node === items[0]).length, 1)
+  delete (globalThis as any).ResizeObserver
+}
+
+// The browser reports the size changes a fold made itself. Folding again inside that report is the "ResizeObserver
+// loop" error, so: nothing for sizes the fold left, and at most one pass in the next frame for a real change.
+{
+  let report: (entries: Array<{ target: El }>) => void = () => {}
+  const frames: Array<() => void> = []
+  ;(globalThis as any).ResizeObserver = class { constructor(callback: typeof report) { report = callback } observe() {} disconnect() {} }
+  ;(globalThis as any).window.requestAnimationFrame = (fn: () => void) => frames.push(fn)
+  const items = [chip('A', 100, true), chip('B', 100), chip('C', 100)]
+  const more = moreButton()
+  const row = new El('DIV', 280, {}, [...items, more])
+  const draw = mount(row, more)
+  const everything = () => [row, ...items, more].map((target) => ({ target }))
+  effects = []
+  stateChanges = 0
+  draw()
+  for (const effect of effects.slice(effects.length / 2)) effect.fn()
+  draw()
+  assert.equal(stateChanges, 1, 'the same widths measured again change no state')
+  assert.deepEqual(inRow(...items), ['A', 'B'])
+
+  report(everything())
+  assert.equal(frames.length, 0, 'the sizes a fold left behind schedule no second pass')
+
+  items[0].width = 160
+  report([{ target: items[0] }])
+  report([{ target: items[0] }])
+  assert.equal(frames.length, 1, 'a real change: one pass, in the next frame')
+  assert.deepEqual(inRow(...items), ['A', 'B'], 'nothing is folded inside the report itself')
+  frames.shift()!()
+  assert.deepEqual(inRow(...items), ['A'])
+  report(everything())
+  assert.equal(frames.length, 0)
   delete (globalThis as any).ResizeObserver
 }
 
