@@ -53,11 +53,12 @@ const source = fs.readFileSync(new URL('../src/components/shared/kit/railFold.ts
 const slots: any[] = []
 let at = 0
 let layout = () => {}
+let effects: Array<{ fn: () => unknown; everyDraw: boolean }> = []
 const react = {
   useState: (value: any) => { const i = at++; if (!(i in slots)) slots[i] = typeof value === 'function' ? value() : value; return [slots[i], (next: any) => { slots[i] = next }] },
   useRef: (value: any) => { const i = at++; if (!(i in slots)) slots[i] = { current: value }; return slots[i] },
   useCallback: (fn: unknown) => fn,
-  useEffect: () => {},
+  useEffect: (fn: () => unknown, deps?: unknown[]) => { effects.push({ fn, everyDraw: deps === undefined }) },
   useLayoutEffect: (fn: () => void) => { layout = fn },
 }
 ;(globalThis as any).window = { matchMedia: () => ({ matches: true }), getComputedStyle: () => ({ columnGap: '4px', paddingLeft: '0', paddingRight: '0' }) }
@@ -183,6 +184,32 @@ assert.deepEqual(fitRailItems(widths, 4, 240, [1, 4], 40), [false, true, false, 
   assert.ok(last.hasAttribute('data-folded'))
   assert.equal(focused, opener)
   delete (globalThis as any).document
+}
+
+// Each chip is watched for its own size, once: the Refresh button grows a chip without any redraw of the row.
+{
+  const observed: unknown[] = []
+  ;(globalThis as any).ResizeObserver = class { observe(node: unknown) { observed.push(node) } disconnect() {} }
+  const items = [chip('A', 50, true)]
+  const more = moreButton()
+  const row = new El('DIV', 400, {}, [...items, more])
+  const draw = mount(row, more)
+  // As React commits: every effect after the first draw, only those without a dependency list after that.
+  const commit = (first: boolean) => {
+    effects = []
+    draw()
+    const perDraw = effects.length / 2
+    for (const effect of effects.slice(perDraw)) if (first || effect.everyDraw) effect.fn()
+  }
+  commit(true)
+  assert.equal(observed.filter((node) => node === items[0]).length, 1)
+  const late = chip('B', 50)
+  row.childNodes.splice(1, 0, late)
+  commit(false)
+  commit(false)
+  assert.equal(observed.filter((node) => node === late).length, 1, 'a chip that arrives later is watched, once')
+  assert.equal(observed.filter((node) => node === items[0]).length, 1)
+  delete (globalThis as any).ResizeObserver
 }
 
 // New buttons with the same words replace the old ones: the list presses the new ones.
