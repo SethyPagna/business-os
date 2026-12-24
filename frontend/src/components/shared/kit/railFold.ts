@@ -27,6 +27,22 @@ export type FoldedItem = { label: string; checked?: boolean; disabled: boolean; 
 
 const isOpenChoice = (element: Element) => element.getAttribute('aria-pressed') === 'true' || element.getAttribute('aria-selected') === 'true'
 
+// The chip's name in the "..." list. A count or badge is its own element that only CSS keeps apart from the words, so
+// each element is separated; neighbouring text nodes are one phrase.
+function choiceLabel(button: HTMLButtonElement): string {
+  const named = button.getAttribute('aria-label')
+  if (named) return named.trim()
+  const parts: string[] = []
+  let afterText = false
+  for (const node of Array.from(button.childNodes)) {
+    const isText = node.nodeType === 3
+    if (isText && afterText) parts[parts.length - 1] += node.textContent || ''
+    else parts.push(node.textContent || '')
+    afterText = isText
+  }
+  return parts.map((part) => part.trim()).filter(Boolean).join(' · ')
+}
+
 /** True while the viewport is narrow enough for rows to fold. */
 export function useRailFolds(): boolean {
   const read = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(RAIL_FOLD_QUERY).matches
@@ -99,7 +115,7 @@ export function useRailFold(itemClass: string) {
     for (const item of folded) item.child.setAttribute(RAIL_FOLDED_ATTR, '')
     if (!folded.length) more?.setAttribute(RAIL_FOLDED_ATTR, '')
     const next = folded.map(({ button }) => ({
-      label: (button.getAttribute('aria-label') || button.textContent || '').trim(),
+      label: choiceLabel(button),
       checked: button.hasAttribute('aria-pressed') || button.hasAttribute('aria-selected') ? isOpenChoice(button) : undefined,
       disabled: button.disabled,
       element: button,

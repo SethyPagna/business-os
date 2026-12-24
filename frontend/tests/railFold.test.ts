@@ -100,6 +100,15 @@ const inRow = (...items: El[]) => items.filter((item) => !item.hasAttribute('dat
   assert.deepEqual(inRow(...items), ['A', 'Bsomething else'])
 }
 
+// A count in its own element is kept apart from the words before it in the "..." list.
+{
+  const badged = (label: string, count: string, attrs: Record<string, string> = {}) => new El('BUTTON', 110, { 'aria-pressed': 'false', ...attrs }, [text(label), span(count)])
+  const more = moreButton()
+  const counted = new El('BUTTON', 110, { 'aria-pressed': 'false' }, [new El('svg', 0), text('Counted ('), text('3'), text(')')])
+  const row = new El('DIV', 150, {}, [chip('All', 100, true), badged('24/12/2026', '15'), badged('23/12/2026', '8', { 'aria-label': '23 Dec, 8 products' }), counted, more])
+  assert.deepEqual(mount(row, more)().map((item) => item.label), ['24/12/2026 · 15', '23 Dec, 8 products', 'Counted (3)'])
+}
+
 // The rows are staff screens: every module of them sits outside the chunk the customer website downloads.
 for (const file of ['kit/ChipRail.tsx', 'kit/chipRailMath.ts', 'kit/railFold.ts', 'kit/RailMore.tsx', 'DateTimeRangePicker.tsx', 'StatsRangeRow.tsx', 'StatsStrip.tsx', 'ExportRangeDialog.tsx', 'HubSectionNav.tsx', 'SectionSwitcher.tsx']) {
   assert.equal(neutralPrimitiveChunk(`/x/src/components/shared/${file}`), 'staff-rows', file)
