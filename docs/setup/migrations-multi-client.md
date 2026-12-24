@@ -150,6 +150,12 @@ The script prints no command, and exits 1, when:
 | Triple quotes, or a `\u` or `\x` escape, outside comments | The same. |
 | A `database_id` or `database_name` that the repository's own wrangler files hold | A new client has its own database. |
 | A config that does not list the `--database` name as a `database_name` | The name and the file must belong together. |
+| Any quoted value holding an email address or email domain of the repository's own wrangler files | One client's identity never appears in another's set-up. Public mail providers do not count as a domain. |
+| Any quoted value holding a host of their URLs, routes or error-tracking address | The same. Another path on the host counts; shared platforms such as `accounts.google.com` or another `workers.dev` name do not. |
+| Any quoted value holding a Google client id of theirs, unless it is their Drive client id under `GOOGLE_DRIVE_CLIENT_ID` | The same. The plan shows a notice for the shared Drive client. |
+
+A new client sets its own sender address, sign-in client, error tracking and URLs, or leaves those keys out; a commented-out line is not checked.
+The Drive client (`GOOGLE_DRIVE_CLIENT_ID`) may be shared by the owner's decision, because each shop connects its own Drive.
 
 Put the client's own `account_id` at the top of its file.
 Backslashes in the path are printed as forward slashes.

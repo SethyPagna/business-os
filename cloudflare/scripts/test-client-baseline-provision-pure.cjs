@@ -650,8 +650,10 @@ fs.appendFileSync(path.join(STAND_IN, 'cloudflare', 'wrangler.toml'), [
   '',
 ].join('\n'))
 
+fs.appendFileSync(path.join(STAND_IN, 'cloudflare', 'wrangler.free.toml'), '[[routes]]\npattern = "table-pattern.first.test/*"\nzone_name = "table-zone.first.test"\n')
+
 check('route hosts are the first shop\'s identity even when no URL names them', () => {
-  for (const host of ['array-only.first.test', 'pattern-only.first.test', 'zone-only.first.test']) {
+  for (const host of ['array-only.first.test', 'pattern-only.first.test', 'zone-only.first.test', 'table-pattern.first.test', 'table-zone.first.test']) {
     identityRefused(clientLines('[vars]', `URL = "https://${host}/x"`), 'URL', 'a host', STAND_IN_PROVISION)
   }
 })
