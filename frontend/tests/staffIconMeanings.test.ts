@@ -52,6 +52,8 @@ const ROWS: Row[] = [
   { file: 'navigation/Sidebar.tsx', meaning: 'Notes', has: [/notes: StickyNote,/], lacks: [icon('pencil')] },
   { file: 'notes/NotesPage.tsx', meaning: 'Notes', has: [/<StickyNote /], lacks: [icon('pencil')] },
   { file: 'shared/NotesWidget.tsx', meaning: 'Notes button', has: [/<StickyNote /], lacks: [icon('pencil')] },
+  // Export downloads
+  { file: 'shared/ExportMenu.tsx', meaning: 'Export', has: [/<Download className=\{iconClassName\} \/>/], lacks: [icon('upload')] },
 ]
 
 let failures = 0
