@@ -49,7 +49,7 @@ const reasonOf = (field, value) => {
 
 check('address cases', () => {
   const cases = [
-    ['sunrise-mart', null], ['  Sunrise-Mart ', null], ['abc', null], ['a'.repeat(30), null], ['shop2', null],
+    ['sunrise-mart', null], ['  Sunrise-Mart ', null], ['abc', null], ['a'.repeat(30), null], ['shop2', 'address_reserved'],
     ['b-m', null], ['ab', 'address_rule'], ['bm', 'address_rule'], ['a'.repeat(31), 'address_rule'], ['1shop', 'address_rule'],
     ['two--hyphens', 'address_rule'], ['xn--abc', 'address_rule'], ['trailing-', 'address_rule'], ['-leading', 'address_rule'],
     ['has space', 'address_rule'], ['ហាង', 'address_rule'], ['under_score', 'address_rule'],
@@ -69,8 +69,27 @@ check('staff and platform look-alikes are reserved, ordinary names are not', () 
   for (const value of ['admiral-tea', 'sokha-mart', 'lotus-beauty', 'my-business', 'flex-gym']) assert.equal(reasonOf('address', value), null, value)
 })
 
+const REFUSED = [
+  'bm-admins', 'bm-admin1', 'bm-admin-1', 'bm-admin-login', 'my-admin-shop', 'bm-4dmin', 'bm-aclmin', 'bm-adnnin', 'my-flexos',
+  'the-khshop', 'login-help', 'support-team', 'bm-a-d-m-i-n', 'my-flex-os', 'sysadmin-tools', 'shop2', 'demo2', 'tests', 'homes',
+  'signin-kh', 'my-supports', 'administrative-help', 'khshopping', 'flexoshop', 'zz-admin', 'adminzz', 'bm-ad-min', 'bmad-min',
+  'fl3xos', 'sh0p', 'l0gin', 'ap1', 'rna1l', 'khshop', 'businessos', 'assets', 'status',
+]
+const ACCEPTED = [
+  'badminton-shop', 'flexo-shop', 'flexo-sports', 'sunrise-mart', 'sokha-mart', 'lotus-beauty', 'my-business', 'flex-gym',
+  'admiral-tea', 'shop-mart', 'home-decor', 'help-u', 'coffee-shop-24', 'bm-shop', 'sunrise-shop2', 'mobile-phones',
+  'bags-and-shoes', 'glasses-house', 'bloginn-cafe', 'loginova-style', 'badminton-club2', 'workshops-kh', 'bishop-tea', 'shophouse',
+  'mart-168', 'rice-4u', 'sunnys-nails', 'kids-books2', 'clinic-care', 'demo-kitchen',
+]
+
+check('a staff or reserved word is refused as a whole part, not inside a longer word', () => {
+  const wrong = [...REFUSED.filter((value) => reasonOf('address', value) !== 'address_reserved'),
+    ...ACCEPTED.filter((value) => reasonOf('address', value) !== null)]
+  assert.deepEqual(wrong, [])
+})
+
 check('red when staff and platform patterns test the typed text', () => {
-  const broken = load(RULES, { file: RULES, find: 'const key = addressKey(address)', replace: 'const key = address' })
+  const broken = load(RULES, { file: RULES, find: 'const wordKey = (text: string): string => addressKey(text)', replace: 'const wordKey = (text: string): string => text' })
   assert.equal(broken.parseShopRequest(body({ address: 'bm-adm1n' })).code, 'ok')
 })
 
@@ -148,7 +167,7 @@ check('only the seven fields, all present, all text; the request key is a lower-
 })
 
 check('red when the reserved words lose the look-alike key', () => {
-  const broken = load(RULES, { file: RULES, find: 'RESERVED_KEYS.has(key)', replace: 'false' })
+  const broken = load(RULES, { file: RULES, find: 'RESERVED_KEYS.has(key) || ', replace: '' })
   assert.equal(broken.parseShopRequest(body({ address: 'sh0p' })).code, 'ok')
   assert.equal(parse({ address: 'sh0p' }).code, 'invalid')
 })

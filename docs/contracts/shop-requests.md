@@ -12,11 +12,17 @@ All seven are text. A missing or extra field refuses the whole request. Lengths 
 | --- | --- |
 | `request_key` | A lower-case UUID, new for each form sent. Sending the same request again is safe. |
 | `shop_name` | 1 to 60 characters, with at least one letter or number. Control and direction characters are refused. |
-| `address` | 3 to 30 characters: letters a to z, digits and single hyphens, starting with a letter. Outer spaces are removed and capitals lowered. Reserved words, and staff or platform look-alikes, are refused. |
+| `address` | 3 to 30 characters: letters a to z, digits and single hyphens, starting with a letter. Outer spaces are removed and capitals lowered. Reserved words, and look-alikes of them, are refused (below). |
 | `contact_name` | As `shop_name`. |
 | `phone` | 8 to 15 digits, with an optional `+`. Khmer digits, spaces, hyphens, dots and brackets are accepted. It is stored one way: a leading `0` or a bare `855` becomes `+855`. |
 | `plan` | A plan key: `basic`, `pro`, `max` or `ultra`. |
 | `language` | `en` or `km`. |
+
+## Reserved addresses
+
+- Look-alikes read the same: `0` `o`; `1` `i` `l`; `3` `e`; `4` `a`; `5` `s`; `8` `b`; `rn` `nn` `m`; `vv` `w`; `cl` `d`. Final digits and one final `s` do not hide a word.
+- `admin`, `login`, `signin`, `support`, `flexos`, `khshop` and `businessos` are refused as any part between hyphens, or as parts joined (`flex-os`). The other reserved words are refused only as the whole address.
+- A part may not begin with `admin`, `flexos`, `khshop` or `businessos`, or end with `admin`. A word only inside a longer word is allowed (`badminton`).
 
 ## Example
 

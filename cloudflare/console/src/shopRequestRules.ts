@@ -18,20 +18,37 @@ export const addressKey = (address: string): string => address.replace(/-/g, '')
   .replace(/[01i358]/g, (char) => ({ 0: 'o', 1: 'l', i: 'l', 3: 'e', 5: 's', 8: 'b' })[char]!)
   .replace(/rn/g, 'm').replace(/vv/g, 'w')
 
-const RESERVED_KEYS = new Set(RESERVED.map(addressKey))
-// Staff and platform names are matched as they read, wherever they would pass for ours.
-const ADMIN_KEY = addressKey('admin')
-const PLATFORM_KEYS = [ADMIN_KEY, ...['flexos', 'khshop', 'businessos'].map(addressKey)]
+// Reserved words are judged harder than two shops' addresses: more letters read alike.
+const wordKey = (text: string): string => addressKey(text).replace(/4/g, 'a').replace(/cl/g, 'd').replace(/nn/g, 'm')
+// A word with a number or a plural "s" after it still reads as the word.
+const readings = (text: string): string[] => {
+  const bare = wordKey(text.replace(/[0-9]+$/, ''))
+  return [wordKey(text), bare, bare.replace(/s$/, '')]
+}
+
+const RESERVED_KEYS = new Set(RESERVED.map(wordKey))
+// Refused as any part of an address; the other reserved words only as the whole of it.
+const STAFF_KEYS = new Set(['admin', 'login', 'signin', 'support', 'flexos', 'khshop', 'businessos'].map(wordKey))
+// A longer word that begins with one of these still passes for ours.
+const OPENING_KEYS = ['admin', 'flexos', 'khshop', 'businessos'].map(wordKey)
+const ADMIN_KEY = wordKey('admin')
+
+function looksReserved(address: string): boolean {
+  const parts = address.split('-')
+  // Neighbouring parts are also read as one word, so a hyphen does not hide "flex-os".
+  const runs = parts.flatMap((_, from) => parts.slice(from).map((__, more) => parts.slice(from, from + more + 1).join('')))
+  return readings(address).some((key) => RESERVED_KEYS.has(key) || key.endsWith(ADMIN_KEY))
+    || runs.some((run) => readings(run).some((key) => STAFF_KEYS.has(key)))
+    || parts.some((part) => OPENING_KEYS.some((start) => wordKey(part).startsWith(start))
+      || readings(part).some((key) => key.endsWith(ADMIN_KEY)))
+}
 const ok = (value: string): Checked => ({ value, reason: null })
 const no = (reason: string): Checked => ({ value: '', reason })
 
 export function checkAddress(raw: string): Checked {
   const address = raw.trim().toLowerCase()
   if (address.length < 3 || address.length > 30 || !ADDRESS.test(address)) return no('address_rule')
-  const key = addressKey(address)
-  if (key.endsWith(ADMIN_KEY) || PLATFORM_KEYS.some((start) => key.startsWith(start))
-    || RESERVED_KEYS.has(key)) return no('address_reserved')
-  return ok(address)
+  return looksReserved(address) ? no('address_reserved') : ok(address)
 }
 
 // Control and direction-changing characters are refused; the zero-width joiners stay, Khmer needs them.
