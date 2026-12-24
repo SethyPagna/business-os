@@ -42,16 +42,20 @@ export default function ActionListMenu({
   children: ReactNode
 }) {
   const openerRef = useRef<HTMLButtonElement | null>(null)
+  // A frame after the list closes. Only while nothing else has focus: a panel the choice opened keeps it.
+  const returnFocus = () => {
+    window.requestAnimationFrame(() => {
+      const active = document.activeElement
+      if (!active || active === document.body || active.closest('[data-portal-menu-content]')) openerRef.current?.focus()
+    })
+  }
   return (
     <LazyPortalMenu
       align="auto"
       // LazyPortalMenu draws a new opener when the list closes, so after Escape
       // focus is on the page: give it back to the opener.
       onOpenChange={(open) => {
-        if (open) return
-        window.requestAnimationFrame(() => {
-          if (document.activeElement === document.body) openerRef.current?.focus()
-        })
+        if (!open) returnFocus()
       }}
       triggerWrapperClassName="shrink-0"
       menuClassName="min-w-[13rem] max-w-[18rem]"
@@ -66,7 +70,7 @@ export default function ActionListMenu({
           groups={groups}
           close={() => {
             closeMenu()
-            window.requestAnimationFrame(() => openerRef.current?.focus())
+            returnFocus()
           }}
         />
       )}
