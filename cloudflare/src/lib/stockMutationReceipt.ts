@@ -473,6 +473,16 @@ export const PRODUCT_ALREADY_SAVED = {
   code: 'product_already_saved',
 }
 
+/** The product create's other two refusals, in the words of a product form (the language packs carry the same English). */
+export const PRODUCT_SAVE_IN_FLIGHT = {
+  error: 'Still saving. Wait a moment and try again.',
+  code: 'stock_request_in_flight',
+}
+export const PRODUCT_SAVE_UNKNOWN = {
+  error: 'The product may already be saved. Check Products before saving again.',
+  code: 'product_create_outcome_unknown',
+}
+
 const STOCK_MUTATION_CONFLICT = {
   error: 'This line was already recorded with different details. Remove this line and add it again if needed.',
   code: 'idempotency_conflict',

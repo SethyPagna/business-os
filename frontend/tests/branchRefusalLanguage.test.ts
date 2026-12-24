@@ -180,10 +180,15 @@ await runTest('loyalty refusal is localized without promising retroactive points
 })
 
 await runTest('a second Save still running and an unknown create are read in Khmer on the Add product form', async () => {
+  const constants = read(WORKER, 'lib', 'stockMutationReceipt.ts').replace(/\r\n/g, '\n')
+  const writers = read(WORKER, 'lib', 'productWrites.ts') + read(WORKER, 'lib', 'createFold.ts')
   uiLanguage = 'km'; packServed = KM
-  for (const [code, key, status] of [['stock_request_in_flight', 'request_still_saving', 409], ['product_create_outcome_unknown', 'product_save_result_unknown', 503]] as const) {
+  for (const [code, key, constant, status] of [['stock_request_in_flight', 'request_still_saving', 'PRODUCT_SAVE_IN_FLIGHT', 409], ['product_create_outcome_unknown', 'product_save_result_unknown', 'PRODUCT_SAVE_UNKNOWN', 503]] as const) {
     assert.ok(EN[key] && KM[key] && !/\bline\b/i.test(EN[key]), key + ': both packs, and it names no stock line')
-    const error = refusal(code, 'Worker English', status)
+    assert.ok(constants.includes(`export const ${constant} = {\n  error: '${EN[key]}',\n  code: '${code}',\n}`), key + ': the English pack text is the Worker sentence for ' + code)
+    assert.ok(writers.includes(constant), constant + ' is what the product create answers with')
+    assert.ok(!writers.includes(`new ProductCreateError('${code}',`), code + ': no second sentence on the create path')
+    const error = refusal(code, EN[key], status)
     await lang.restateBranchRefusal(error)
     assert.equal(error.message, KM[key], code)
     assert.equal((error as { status?: number }).status, status, code + ' keeps its status')

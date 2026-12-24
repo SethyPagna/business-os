@@ -28,7 +28,7 @@ import {
 import { pendingActionApprovalStatements, type PendingActionRow, type ReviewPendingActionInput } from './pendingActions'
 import { buildAuditStatement } from './audit'
 import {
-  completedStockMutationReceiptStatement, normalizeStockMutationRequestId, storedStockMutationAnswer, STOCK_MUTATION_INVALID_ID, STOCK_MUTATION_REQUEST_ID_REQUIRED, PRODUCT_ALREADY_SAVED,
+  completedStockMutationReceiptStatement, normalizeStockMutationRequestId, storedStockMutationAnswer, STOCK_MUTATION_INVALID_ID, STOCK_MUTATION_REQUEST_ID_REQUIRED, PRODUCT_ALREADY_SAVED, PRODUCT_SAVE_IN_FLIGHT, PRODUCT_SAVE_UNKNOWN,
 } from './stockMutationReceipt'
 import { canonicalProductDiscountColumns, PRODUCT_DISCOUNT_PRICE_FIELDS } from './productDiscountGate'
 import { explicitCostReviewConfirmationStatements } from './productCostReview'
@@ -462,7 +462,7 @@ export const isRequestIdUsedAbort = (error: unknown) => /bad JSON path: ['"]\$\[
  */
 export async function joinedFirstAttempt(db: ReturnType<typeof getDb>, actorId: number, requestId: string, fingerprint: Record<string, unknown> | undefined) {
   const stored = fingerprint ? await storedStockMutationAnswer(db, actorId, requestId, fingerprint) : { state: 'conflict' as const }
-  if (stored.state === 'in_flight') throw new ProductCreateError('stock_request_in_flight', 'This request is still being recorded. Wait a moment and try again.', 409)
+  if (stored.state === 'in_flight') throw new ProductCreateError(PRODUCT_SAVE_IN_FLIGHT.code, PRODUCT_SAVE_IN_FLIGHT.error, 409)
   if (stored.state !== 'replay') throw requestIdUsedDifferently()
   const id = Number(stored.body.id)
   const item = await db.prepare('SELECT * FROM products WHERE id=@id').get<Record<string, unknown>>({ id })
@@ -571,10 +571,10 @@ export async function createProductWithInitialStock(
       throw new ProductCreateError('product_create_review_conflict', 'This product request changed or was already reviewed. Refresh the review queue.', 409)
     }
     if (/CPU time limit|too many SQL variables|variable number must be between|no such (table|column|function)|constraint failed|syntax error|datatype mismatch|ambiguous column|incomplete input|bad JSON path|D1 DB is overloaded|Requests queued for too long|Exceeded maximum DB size/i.test(error instanceof Error ? error.message : String(error))) throw error
-    throw new ProductCreateError('product_create_outcome_unknown', 'The product may have been created. Refresh Products before trying again.', 503)
+    throw new ProductCreateError(PRODUCT_SAVE_UNKNOWN.code, PRODUCT_SAVE_UNKNOWN.error, 503)
   }
   const item = results[results.length - 1]?.results?.[0] as Record<string, unknown> | undefined
-  if (!item || !Number.isSafeInteger(item.id)) throw new ProductCreateError('product_create_outcome_unknown', 'The product may have been created. Refresh Products before trying again.', 503)
+  if (!item || !Number.isSafeInteger(item.id)) throw new ProductCreateError(PRODUCT_SAVE_UNKNOWN.code, PRODUCT_SAVE_UNKNOWN.error, 503)
   if (gallery) item.image_gallery = gallery
   return { item, id: Number(item.id) }
 }

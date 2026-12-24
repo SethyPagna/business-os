@@ -640,6 +640,20 @@ async function mainBody() {
       t.eq('the second product does not exist', (await H.q1('SELECT COUNT(*) AS n FROM products WHERE name=?', 'CF Intent B ' + n)).n, 0)
     })
 
+    await check('F14', 'the same request sent again while the first is still recording is told to wait, in words for a product, not a stock line', 'medium', async (t) => {
+      const e = await existing(H)
+      const body = createBody(e)
+      await H.control('hooks', { hooks: [{ pattern: 'INSERT INTO branch_batch_stock', request: H.hookRequest('POST', '/api/products', body, 'manager') }] })
+      const first = await H.api('POST', '/api/products', body, { as: 'manager' })
+      const hook = (await H.controlGet('hooks/result'))[0]
+      await H.disarm()
+      await H.settle()
+      const second = JSON.parse((hook.result && hook.result.body) || '{}')
+      t.eq('the first joins and records its stock', [first.status, first.body && first.body.folded_into], [200, e.id])
+      t.eq('the second is told it is still saving', [hook.result && hook.result.status, second.code, second.error], [409, 'stock_request_in_flight', 'Still saving. Wait a moment and try again.'])
+      t.ok('no word about a line', !/\bline\b/i.test(String(second.error)), second.error)
+    })
+
     await check('F9', 'control: a fold with NO starting quantity behaves as before (200, barcode cleaned, no lot, no movement, no request id needed)', 'control', async (t) => {
       const e = await existing(H)
       const before = await ledger(H, e)

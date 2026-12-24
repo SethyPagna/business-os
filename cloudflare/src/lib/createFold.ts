@@ -15,7 +15,7 @@ import { PRODUCT_DISCOUNT_PRICE_FIELDS } from './productDiscountGate'
 import { resolveMergedCostDetail, type MergedCostOutlier } from './productDetailRule'
 import { isRealBarcode, normalizeLeadingZeroBarcodeForCleanup } from './productIdentity'
 import { ProductCreateError, joinedFirstAttempt, requestIdUnusedStatement, isRequestIdUsedAbort } from './productWrites'
-import { completedStockMutationReceiptStatement, executeStockMutationBatch, withStockMutationReceipt, PRODUCT_ALREADY_SAVED, type StockMutationAtomicMark, type StockMutationOutcome } from './stockMutationReceipt'
+import { completedStockMutationReceiptStatement, executeStockMutationBatch, withStockMutationReceipt, PRODUCT_ALREADY_SAVED, PRODUCT_SAVE_IN_FLIGHT, typeStockMutationAtomicMark, type StockMutationOutcome } from './stockMutationReceipt'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { executeStockTransaction } from './stockTransaction'
 
@@ -352,8 +352,9 @@ export async function foldCreateWithStockInResponse(
     { requireReceipt: true, budget: options.invocation ? { ...options.invocation, reserve: FOLD_STOCK_IN_QUERY_RESERVE } : undefined },
   )
   const answered = { status: response.status, body: await response.json().catch(() => ({})) as Record<string, unknown> }
-  // The receipt's own conflict sentence is written for a stock line; a new product gets its own.
+  // The receipt's own sentences are written for a stock line; a new product gets its own.
   if (answered.status === 409 && answered.body.code === 'idempotency_conflict') return { status: 409, body: { ...PRODUCT_ALREADY_SAVED } }
+  if (answered.status === 409 && answered.body.code === PRODUCT_SAVE_IN_FLIGHT.code) return { status: 409, body: { ...PRODUCT_SAVE_IN_FLIGHT } }
   if (answered.status >= 200 && answered.status < 300) {
     // A replay of the CREATE this request first turned out to be names that product's id; otherwise it is the survivor.
     const item = await db.prepare('SELECT * FROM products WHERE id = @id').get({ id: Number(answered.body.id) || duplicate.id })
