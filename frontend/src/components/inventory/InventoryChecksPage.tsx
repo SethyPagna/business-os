@@ -49,7 +49,7 @@ import { countDraftBaseKey, judgeRestored, keepsMovedMark, markStockMoved, moved
 import { checkDaysOf, dayChipsOf, type CheckDay } from './inventoryCheckDays.ts'
 import { finiteQuantity, parseCount } from './InventoryCheckCountEditor.tsx'
 import { fixStockOpening, fixStockRequestId, type FixStockOpening } from './inventoryCheckFixStock.ts'
-import { countsByTotal, countTextFromLots, incompleteLotAnswers, lotSubmissionLine, lotTotals, rowSetPlan, splitSubmission, staleLotFigures, stockedDatesOf, uncountedDates, type SubmissionLotLine } from './inventoryCheckLots.ts'
+import { countsByTotal, countTextFromLots, incompleteLotAnswers, lotsSeenNow, lotSubmissionLine, lotTotals, rowSetPlan, splitSubmission, staleLotFigures, stockedDatesOf, uncountedDates, type SubmissionLotLine } from './inventoryCheckLots.ts'
 import { adjustStock } from '../../api/inventoryWriteTransport.ts'
 import { readInventoryCheckSessionUnits, readInventoryCheckSessionUnitsAll, readInventoryCheckTaskDetails } from '../../api/inventoryChecksTransport.ts'
 import { approveThenOfferSet, approveThenOfferSubject, type ShownUnits } from './inventoryCheckTaskApproveFlow.ts'
@@ -870,7 +870,8 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     onDiffers: (product: InventoryCheckProduct) => patchDraft(product, () => ({ count: '', checked: false, selected: true, lots: undefined })),
     onClear: (product: InventoryCheckProduct) => patchDraft(product, () => ({ count: '', checked: false, selected: false, note: '', lots: undefined })),
     onNote: (product: InventoryCheckProduct, value: string) => patchDraft(product, () => ({ note: value })),
-    onConfirmMoved: (product: InventoryCheckProduct) => patchDraft(product, () => ({ stockMoved: undefined })),
+    // "Count is right": a count typed by date is from now on measured against what each date holds now, or the next Submit would be refused again.
+    onConfirmMoved: (product: InventoryCheckProduct) => patchDraft(product, current => { const lots = lotsSeenNow(product, current.lots); return { stockMoved: undefined, ...(lots ? { lots } : {}) } }),
     // A count typed on one received date (ic_lot_counts): the row's count is the sum of its dates.
     onLotCount: (product: InventoryCheckProduct, row: InventoryCheckLotRow, value: string) => patchDraft(product, current => {
       const lots = { ...(current.lots ?? {}) }

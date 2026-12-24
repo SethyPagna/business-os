@@ -788,6 +788,26 @@ try {
     assert.equal(adjusts.length, 0)
     await surface.unmount()
   }
+  // ---- "Count is right" on a count typed by date takes the dates' figures of now, so the next Submit is not refused again ----
+  {
+    listAnswer = () => listBody([sixAndTen()], { capabilities, summary: { ok: 0, issue: 0, not_checked: 1, total: 1 } })
+    submissions.length = 0
+    const surface = await mount()
+    const submitNow = async () => { await surface.click(surface.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit')); await surface.click(exact(surface, 'Submit').at(-1)!); await new Promise(resolve => setTimeout(resolve, 20)) }
+    await openCount(surface, '12'); await surface.type(dateInput(surface, 7), '6'); await surface.type(dateInput(surface, 9), '9'); await closeCount(surface)
+    const refusal = await realRefusal({ error: 'inventory_check_stock_changed', code: 'inventory_check_stock_changed', productIds: [12], current: [{ productId: 12, batchId: 7, scope: 'lot', quantity: 8 }] }, 409)
+    submitAnswer = () => { throw refusal }
+    listAnswer = () => listBody([{ ...sixAndTen(), stock_quantity: 18, branch_stock: [{ branch_id: 1, branch_name: branch.name, quantity: 18 }], lots: [{ id: 7, received_at: '2026-10-01', branches: [{ branch_id: 1, quantity: 8 }] }, { id: 9, received_at: '2026-10-09', branches: [{ branch_id: 1, quantity: 10 }] }] }], { capabilities, summary: { ok: 0, issue: 0, not_checked: 1, total: 1 } })
+    await submitNow()
+    assert.equal(surface.findAll(node => node.getAttribute('data-check-difference') !== null).length, 0, 'typed against figures that moved: no number')
+    await surface.click(surface.find(node => node.getAttribute('data-check-confirm-moved') !== null, 'Count is right'))
+    assert.equal(surface.findAll(node => node.getAttribute('data-check-stock-moved') !== null).length, 0, 'the row is measured against the dates of now')
+    assert.equal(surface.find(node => node.getAttribute('data-check-difference') !== null, 'difference').textContent, '−3', '15 counted against Now 18')
+    submitAnswer = () => ({ item: { id: 'session-new' }, receipt: {}, created: true })
+    await submitNow()
+    assert.deepEqual((submissions.at(-1)!.lines as Array<{ lots: unknown }>)[0].lots, [{ batchId: 7, scope: 'lot', counted: 6, seen: 8 }, { batchId: 9, scope: 'lot', counted: 9, seen: 10 }])
+    await surface.unmount()
+  }
   // ---- the switch off: one total per product, and no batch is ever read ----
   {
     lotReads.length = 0
