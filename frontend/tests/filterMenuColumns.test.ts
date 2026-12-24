@@ -4,6 +4,8 @@
 // Run: node tests/filterMenuColumns.test.ts
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { transformSync } from 'esbuild'
 import { act } from 'react'
 import { createHarness, propsOf, type MemoryNode, type MountedSurface } from './mountedComponentHarness.ts'
 
@@ -162,6 +164,21 @@ try {
     ] }])
     await openPanel(surface)
     assert.deepEqual(sectionIds(surface), ['availability-stock', 'availability-branch'])
+    await surface.unmount()
+  })
+
+  await check('Availability gives three ordinary filters: Stock, Branch, Groups', async () => {
+    const require = createRequire(import.meta.url)
+    const code = transformSync(readFileSync(new URL('../src/components/shared/AvailabilityFilterOptions.tsx', import.meta.url), 'utf8'), { loader: 'tsx', format: 'cjs', jsx: 'automatic' }).code
+    const built = { exports: {} as Record<string, unknown> }
+    new Function('require', 'module', 'exports', code)((id: string) => (id.endsWith('multiSelect') ? require('../src/utils/multiSelect.ts') : id === 'react/jsx-runtime' ? require(id) : {}), built, built.exports)
+    const buildAvailabilityFilterSection = built.exports.buildAvailabilityFilterSection as (params: Record<string, unknown>) => unknown
+    const section = buildAvailabilityFilterSection({ branches: [{ id: 1, name: 'Main' }], stockFilter: 'all', setStockFilter: () => {}, groupFilter: 'all', setGroupFilter: () => {}, branchFilter: '1', setBranchFilter: () => {} })
+    const surface = await mountMenu([section])
+    await openPanel(surface)
+    assert.deepEqual(sectionIds(surface), ['availability-stock', 'availability-branch', 'availability-group'])
+    assert.deepEqual(surface.findAll((n) => n.getAttribute('data-filter-menu-section-label') !== null).map((n) => n.textContent), ['Stock', 'Branch', 'Groups'])
+    assert.equal(valueButton(surface, 'availability-branch').textContent, 'Main')
     await surface.unmount()
   })
 
