@@ -10,7 +10,7 @@ import ExternalLink from 'lucide-react/dist/esm/icons/external-link.js'
 import Info from 'lucide-react/dist/esm/icons/info.js'
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import Search from 'lucide-react/dist/esm/icons/search.js'
-import Settings2 from 'lucide-react/dist/esm/icons/settings-2.js'
+import SettingsIcon from 'lucide-react/dist/esm/icons/settings.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import { useApp as useAppHook, useSync as useSyncHook } from '../../app/AppContextCore.tsx'
 import { announceFreshAlerts, browserAlertStore, isSectionComplete, popUpAlerts, sectionsSwitchedOff, summaryCameFromWorker } from './notificationAlerts.ts'
@@ -1216,39 +1216,44 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
       {open && typeof document !== 'undefined' ? createPortal((
         <div ref={panelRef} className="fixed left-2 right-2 top-[4.75rem] z-[1010] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900 sm:left-auto sm:right-4 sm:top-16 sm:w-[min(92vw,24rem)] sm:max-w-[calc(100vw-1rem)]">
           <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 py-3 dark:border-slate-700 sm:px-4">
-            <div>
+            <div className="min-w-0">
               <div className="text-sm font-semibold text-slate-900 dark:text-white">{tr('notifications', 'Notifications', 'ការជូនដំណឹង')}</div>
-              <div className="text-xs text-slate-500 dark:text-slate-400">
-                {activeAlertCount
-                  ? formatCopy(
-                    'notification_active_count',
-                    { count: activeAlertCount },
-                    `${activeAlertCount} active alert${activeAlertCount === 1 ? '' : 's'}`,
-                    `${activeAlertCount} ការជូនដំណឹងកំពុងដំណើរការ`,
-                  )
-                  : tr('notification_all_clear', 'Everything looks calm right now', 'មិនមានការជូនដំណឹងសំខាន់នៅពេលនេះទេ')}
-              </div>
-              <div className="flex items-center gap-1 text-xs leading-5 text-slate-400 dark:text-slate-500" data-notification-as-of>
-                {asOfLine ? <span>{asOfLine}</span> : null}
-                <button
-                  type="button"
-                  onClick={refreshNow}
-                  disabled={loading}
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-100 hover:text-blue-700 disabled:opacity-50 dark:hover:bg-slate-800 dark:hover:text-blue-300"
-                  aria-label={tr('refresh', 'Refresh', 'ផ្ទុកឡើងវិញ')}
-                  title={tr('refresh', 'Refresh', 'ផ្ទុកឡើងវិញ')}
-                >
-                  <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-                </button>
+              {/* Two whole parts on one row; on a narrow panel the second drops below, never splitting or starting with the dot. */}
+              <div className="flex flex-wrap items-center gap-x-1 text-xs leading-5" data-notification-status>
+                <span className="text-slate-500 dark:text-slate-400">
+                  {activeAlertCount
+                    ? formatCopy(
+                      'notification_active_count',
+                      { count: activeAlertCount },
+                      `${activeAlertCount} alerts`,
+                      `${activeAlertCount} ការជូនដំណឹង`,
+                    )
+                    : tr('notification_all_clear', 'Everything looks calm right now', 'មិនមានការជូនដំណឹងសំខាន់នៅពេលនេះទេ')}
+                  {asOfLine ? ' ·' : ''}
+                </span>
+                <span className="inline-flex items-center gap-1 whitespace-nowrap text-slate-400 dark:text-slate-500" data-notification-as-of>
+                  {asOfLine ? <span>{asOfLine}</span> : null}
+                  <button
+                    type="button"
+                    onClick={refreshNow}
+                    disabled={loading}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-100 hover:text-blue-700 disabled:opacity-50 dark:hover:bg-slate-800 dark:hover:text-blue-300"
+                    aria-label={tr('refresh', 'Refresh', 'ផ្ទុកឡើងវិញ')}
+                    title={tr('refresh', 'Refresh', 'ផ្ទុកឡើងវិញ')}
+                  >
+                    <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  </button>
+                </span>
               </div>
             </div>
             <button
               type="button"
-              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-500 transition hover:border-blue-300 hover:text-blue-700 dark:border-slate-700 dark:text-slate-300 dark:hover:border-blue-500 dark:hover:text-blue-300 sm:px-2.5 sm:text-xs"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-slate-200 text-slate-500 transition hover:border-blue-300 hover:text-blue-700 dark:border-slate-700 dark:text-slate-300 dark:hover:border-blue-500 dark:hover:text-blue-300"
               onClick={() => navigateTo('settings')}
+              aria-label={tr('settings', 'Settings', 'ការកំណត់')}
+              title={tr('settings', 'Settings', 'ការកំណត់')}
             >
-              <Settings2 className="h-3.5 w-3.5" />
-              {tr('settings', 'Settings', 'ការកំណត់')}
+              <SettingsIcon className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
 

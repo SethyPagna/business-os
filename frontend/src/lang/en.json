@@ -3212,7 +3212,7 @@
   "notes_title_placeholder": "Title",
   "notes_unpin": "Unpin",
   "notes_untitled": "Untitled note",
-  "notification_active_count": "{count} active alerts",
+  "notification_active_count": "{count} alerts",
   "notification_alerts_need_attention": "{count} alerts",
   "notification_all_clear": "Everything looks calm right now",
   "notification_as_of": "As of {time}",
