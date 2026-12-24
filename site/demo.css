@@ -98,6 +98,7 @@
 .ring.on { opacity: 1; animation: ringpulse 1.2s ease-in-out infinite; }
 /* The ring must show over an open menu. */
 .layer:has(.ring.on) { z-index: 31; }
+.layer:has(.ring.on) .marks { display: none; }
 @keyframes ringpulse { 50% { box-shadow: 0 0 0 9px var(--app-ring-2); } }
 .marks { position: absolute; inset: 0; }
 .hmark { position: absolute; width: 22px; height: 22px; padding: 0; border: 2px solid var(--app-card); border-radius: var(--app-r-pill); background: var(--app-blue); color: var(--app-card); font: 700 13px/1 var(--font); pointer-events: auto; cursor: pointer; box-shadow: var(--app-shadow-mark); }
@@ -444,6 +445,7 @@ html[lang="km"] .rp-paper { font-family: var(--font); line-height: 1.7; }
 .form { display: grid; gap: var(--s-12); }
 .form label { display: grid; gap: var(--s-4); font-weight: 600; }
 .err { margin: var(--s-4) 0 0; color: var(--app-red); font-size: 12px; font-weight: 600; }
+.form .err { color: var(--app-ink); }
 
 .dash, .prod, .sl { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: auto; }
 .dbody { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-12); padding: var(--s-12); }
@@ -1133,7 +1135,9 @@ button.rinfo { display: inline-flex; align-items: center; margin-inline-start: v
 .rs-phone .rs-link { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
 .rs-phone .rs-link > .ibtn { grid-column: 2; grid-row: 1 / span 2; }
 /* The end of a list must not move the page around the demo. */
-.tiles, .cart-body, .rc-stage, .rc-scroll, .clist, .cs-list, .rbody, .cu-list, .cu-inv, .dash, .prod, .sl, .rs-main, .rs-phone, .side-list, .sh-body, .win-body, .modal, .cust-list, .popm { overscroll-behavior: contain; }
+@media (min-width: 1100px) and (min-height: 640px) {
+  .tiles, .cart-body, .rc-stage, .rc-scroll, .clist, .cs-list, .rbody, .cu-list, .cu-inv, .dash, .prod, .sl, .rs-main, .rs-phone, .side-list, .sh-body, .win-body, .modal, .cust-list, .popm { overscroll-behavior: contain; }
+}
 .bars { gap: var(--s-4); }
 .sh-lots { margin-top: var(--s-12); }
 .line-top { align-items: flex-start; }
@@ -1154,7 +1158,8 @@ html[lang="km"] .act > span, html[lang="km"] .area-tabs .fold .opt > span, html[
 .fold .fold-more { flex: none; width: var(--app-field); min-width: var(--app-field); padding: 0; }
 /* A press area larger than the drawn button. */
 .fold-more { position: relative; }
-.fold-more::after { content: ""; position: absolute; inset: -2px; }
+.fold-more::after { content: ""; position: absolute; inset: -3px; }
+.order-strip .fold-more::after, .rc-tool .fold-more::after { inset: -5px -3px; }
 .fold > .popw[hidden] { display: none; }
 .fold .ic { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .fold.is-short .fold-row .ic { display: none; }

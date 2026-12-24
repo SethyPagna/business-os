@@ -145,8 +145,17 @@
     const countTabs = () => {
       const t = topTabs(ctx, ['inventory', 'count_sessions', 'count_tasks'], st.view === 'sess' ? 'count_sessions' : 'inventory', { inventory: 'count', count_sessions: 'count' })
       const b = t.querySelectorAll('button')
-      b[0].addEventListener('click', () => { if (st.view !== 'inv') { st.view = 'inv'; ctx.go('count') } })
-      b[1].addEventListener('click', () => { if (st.view !== 'sess') { st.view = 'sess'; ctx.go('count') } })
+      // A choice from "..." redraws the screen, which would leave focus on the page.
+      const open = (view, key) => () => {
+        if (st.view === view) return
+        st.view = view
+        ctx.go('count').then(() => {
+          const n = document.querySelector('[data-act="top-' + key + '"]') || document.querySelector('[data-act="top-more"]')
+          if (n && document.activeElement === document.body) n.focus({ preventScroll: true })
+        })
+      }
+      b[0].addEventListener('click', open('inv', 'inventory'))
+      b[1].addEventListener('click', open('sess', 'count_sessions'))
       return t
     }
     const sessToggle = () => h('button', { type: 'button', class: 'btn-line sm', 'aria-pressed': String(st.view === 'sess'), data: { act: 'csessions' }, on: { click: () => { st.view = st.view === 'sess' ? 'inv' : 'sess'; ctx.go('count') } } }, T('count_sessions'))
@@ -396,7 +405,7 @@
     const phone = ctx.phone
     const norm = (s) => String(s).toLowerCase().replace(/[\s-]/g, '')
     const list = h('div', { class: 'cu-list' })
-    const search = h('input', { class: 'inp', type: 'search', placeholder: T('cu_search'), 'aria-label': T('cu_search'), value: st.q, data: { act: 'cu-search', hint: 'h_csearch' }, on: { input: (e) => { st.q = e.target.value; paintList() } } })
+    const search = h('input', { class: 'inp', type: 'search', placeholder: T('cu_search'), 'aria-label': T('h_csearch'), value: st.q, data: { act: 'cu-search', hint: 'h_csearch' }, on: { input: (e) => { st.q = e.target.value; paintList() } } })
     const added = (c) => core.fmtDate(c.fresh ? ctx.today : core.addDays(ctx.today, -2)) + ' 13:45'
     const addedYmd = (c) => (c.fresh ? ctx.today : core.addDays(ctx.today, -2))
     const GENDERS = [['all', 'all'], ['m', 'g_male'], ['f', 'g_female'], ['o', 'cu_other'], ['', 'unspecified']]

@@ -1211,7 +1211,7 @@
           qr.portal ? textIn('rq-label', T('rc_qr_portal_label_label'), qr.label, (v) => { qr.label = v }, { placeholder: T('rc_qr_scan_shop') }) : null,
           qr.portal ? note('amber', T('rc_qr_public_url_safety_note')) : null))
         out.push(group(T('rc_receipt_qr_social_title'), swBtn('rq-social', T('rc_show_qr_social'), T('rc_rfd_show_qr_social'), qr.social, (v) => { qr.social = v }),
-          qr.social ? (qr.links.length ? qr.links.map((k, i) => h('div', { class: 'rs-fld-row rs-link' },textIn('rq-slabel-' + i, T('rc_qr_social_label_placeholder'), k.label, (v) => { k.label = v }), textIn('rq-surl-' + i, T('rc_qr_portal_url_label'), k.url, (v) => { k.url = v }),
+          qr.social ? (qr.links.length ? qr.links.map((k, i) => h('div', { class: 'rs-fld-row rs-link' }, textIn('rq-slabel-' + i, T('rc_qr_social_label_placeholder'), k.label, (v) => { k.label = v }), textIn('rq-surl-' + i, T('rc_qr_portal_url_label'), k.url, (v) => { k.url = v }),
             h('button', { type: 'button', class: 'ibtn flat sm', 'aria-label': T('remove'), data: { act: 'rq-sdel-' + i }, on: { click: () => { qr.links.splice(i, 1); ctx.changed() } } }, ic('x')))) : [h('p', { class: 'rs-hint' }, T('rc_qr_no_social_links'))]) : null,
           qr.social ? h('button', { type: 'button', class: 'btn-line', data: { act: 'rq-sadd' }, on: { click: () => { qr.links.push({ label: '', url: '' }); ctx.changed() } } }, ic('plus'), ' ', T('rc_qr_add_social_link')) : null))
       }
@@ -1227,7 +1227,7 @@
       const mg = (k, label) => h('label', { class: 'rs-fld sm' }, h('span', null, label), h('input', { class: 'inp', type: 'text', inputmode: 'decimal', value: String(tpl.margins[k]), data: { act: 'rp-m-' + k }, on: { input: (e) => { tpl.margins[k] = e.target.value.replace(/[^\d.]/g, '') } } }))
       return [
         group(T('rc_print_paper_size'), cards('rp-paper', [['58', T('rc_print_narrow_thermal')], ['80', T('rc_print_standard_thermal')], ['72', T('rc_print_medium_thermal')], ['a4', T('rc_print_standard_office')], ['letter', T('rc_print_us_standard')]], tpl.paper, (v) => { tpl.paper = v }, 'three')),
-        group(T('rc_print_margins'), h('div', { class: 'rs-fld-row rs-margins' },mg('top', T('rc_print_top')), mg('bottom', T('rc_print_bottom')), mg('left', T('rc_print_left')), mg('right', T('rc_print_right')))),
+        group(T('rc_print_margins'), h('div', { class: 'rs-fld-row rs-margins' }, mg('top', T('rc_print_top')), mg('bottom', T('rc_print_bottom')), mg('left', T('rc_print_left')), mg('right', T('rc_print_right')))),
         group(T('rc_print_dark_bold_title'), swBtn('rp-dark', T('rc_print_dark_bold_enabled'), T('rc_print_dark_bold_desc'), tpl.dark, (v) => { tpl.dark = v })),
         group(T('rc_print_test_title'), h('p', { class: 'rs-hint' }, T('rc_print_test_desc_pdf')), h('button', { type: 'button', class: 'btn-line', data: { act: 'rp-test' }, on: { click: () => printReceipt(ctx, preview, paper(ctx, sampleSale(ctx))) } }, ic('pdf'), ' ', T('rc_open_test_pdf')), h('p', { class: 'rs-hint' }, T('rc_print_auto_save_note')))
       ]

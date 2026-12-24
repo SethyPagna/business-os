@@ -21,7 +21,7 @@
     const rep = () => core.report(ctx.sales(), st.range, ctx.today)
 
     const rangeRow = foldRow({ label: T('range'), more: T('more_actions'), onText: T('fold_on'), act: 'dash', fill: true, current: st.range, onPick: (v) => { st.range = v; ctx.changed() },
-      items: RANGES.map(([key, label, act]) => ({ v: key, text: T(label), act })) })
+      items: RANGES.map(([key, label, act]) => ({ v: key, text: T(label), short: key === 'week' ? T('last_7_days_short') : key === 'month30' ? T('last_30_days_short') : null, act })) })
     const body = h('div', { class: 'dbody' })
 
     const chart = (r) => {

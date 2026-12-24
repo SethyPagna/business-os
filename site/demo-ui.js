@@ -373,7 +373,13 @@
     const genIn = h('select', { class: 'inp', 'aria-label': T('gender'), data: { act: 'add-gender' } }, [['', 'unspecified'], ['m', 'g_male'], ['f', 'g_female']].map(([v, k]) => h('option', { value: v }, T(k))))
     genIn.value = existing && existing.gender ? existing.gender : ''
     const conIn = h('input', { class: 'inp', type: 'text', readonly: true, 'aria-label': T('contact_options'), data: { act: 'add-contact' }, on: { focus: () => ctx.toast('msg_cust_contact') } })
-    const err = h('p', { class: 'err', hidden: true, role: 'alert' }, T('name_required'))
+    const err = h('p', { class: 'err', id: 'add-name-err', hidden: true, role: 'alert' }, T('name_required'))
+    name.addEventListener('input', () => {
+      err.hidden = true
+      name.classList.remove('bad')
+      name.removeAttribute('aria-invalid')
+      name.removeAttribute('aria-describedby')
+    })
     const lab = (k, el, star) => h('label', null, h('span', null, T(k) + (star ? ' *' : '')), el)
     const body = h('div', { class: 'form' }, h('div', null, lab('name', name, true), err), lab('phone_number', phoneIn), lab('email', emailIn), lab('membership_number', memIn), lab('gender', genIn), lab('contact_options', conIn))
     const save = () => {
@@ -381,6 +387,7 @@
       if (!v) {
         err.hidden = false
         name.setAttribute('aria-invalid', 'true')
+        name.setAttribute('aria-describedby', 'add-name-err')
         name.classList.add('bad')
         name.focus({ preventScroll: true })
         // Name is the first field; scroll the window body, not the page.
