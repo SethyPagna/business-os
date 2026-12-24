@@ -1253,8 +1253,9 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
   oldAppBarRef.current = Boolean(presentation?.restart)
   // A question left open when its bar goes would otherwise appear again at the next save error.
   useEffect(() => { if (!presentation?.restart) cancelConfirm() }, [presentation?.restart, cancelConfirm])
-  const questionOpen = confirmDialog !== null
-  useEffect(() => (questionOpen ? escapeAnswersOnly(window, cancelConfirm) : undefined), [questionOpen, cancelConfirm])
+  const questionOpenRef = useRef(false)
+  questionOpenRef.current = confirmDialog !== null
+  useEffect(() => escapeAnswersOnly(window, () => questionOpenRef.current, cancelConfirm), [cancelConfirm])
   if (!presentation) return null
   if (presentation.unknownOutcome && locallyPresented) return null
   const restartNow = async () => {

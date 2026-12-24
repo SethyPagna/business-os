@@ -28,12 +28,13 @@ function loadFromNetwork(): void {
   window.location.replace(url.toString())
 }
 
-// While the question is open, Escape is its "no" and nothing else's: the windows under it listen on document, and window hears a key first.
-export function escapeAnswersOnly(target: Window, answerNo: () => void): () => void {
+// While the question is open, Escape is its "no" and nothing else's. window hears a key before document, and this listener is added when the
+// shell mounts, so it is also ahead of the stock session's own window listener.
+export function escapeAnswersOnly(target: Window, isOpen: () => boolean, answerNo: () => void): () => void {
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape') return
+    if (event.key !== 'Escape' || !isOpen()) return
     event.preventDefault()
-    event.stopPropagation()
+    event.stopImmediatePropagation()
     answerNo()
   }
   target.addEventListener('keydown', onKeyDown, true)

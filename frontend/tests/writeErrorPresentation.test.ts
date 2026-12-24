@@ -186,23 +186,29 @@ assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /
   vm.runInNewContext(bundle, { module, exports: module.exports, window: {}, document: {}, console })
   const windowListeners = new Set<(event: any) => void>()
   const window = { addEventListener(type: string, fn: any, capture: boolean) { assert.deepEqual([type, capture], ['keydown', true]); windowListeners.add(fn) }, removeEventListener(_type: string, fn: any) { windowListeners.delete(fn) } }
-  let below = 0, answered = 0
+  let below = 0, answered = 0, sheet = 0, open = false
+  // As the DOM does it: window listeners in the order added, then document.
   const press = (key: string) => {
-    let stopped = false, prevented = false
-    const event = { key, preventDefault() { prevented = true }, stopPropagation() { stopped = true } }
-    for (const listener of windowListeners) listener(event)
+    let stopped = false, stoppedNow = false, prevented = false
+    const event = { key, preventDefault() { prevented = true }, stopPropagation() { stopped = true }, stopImmediatePropagation() { stopped = stoppedNow = true } }
+    for (const listener of windowListeners) { listener(event); if (stoppedNow) break }
     if (!stopped) below++
     return prevented
   }
-  const stop = module.exports.escapeAnswersOnly(window, () => { answered++ })
+  const stop = module.exports.escapeAnswersOnly(window, () => open, () => { answered++ })
+  // The stock session's option sheet also listens on window, and adds its listener later.
+  windowListeners.add(() => { sheet++ })
+  press('Escape')
+  assert.deepEqual([answered, sheet, below], [0, 1, 1], 'no question: Escape passes')
+  open = true
   assert.equal(press('Escape'), true)
-  assert.deepEqual([answered, below], [1, 0], 'the window underneath does not hear it')
+  assert.deepEqual([answered, sheet, below], [1, 1, 1], 'neither the sheet nor the window underneath hears it')
   press('Enter')
-  assert.deepEqual([answered, below], [1, 1], 'other keys pass')
+  assert.deepEqual([answered, sheet, below], [1, 2, 2], 'other keys pass')
   stop()
-  assert.equal(windowListeners.size, 0)
+  assert.equal(windowListeners.size, 1)
   const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8')
-  assert.match(app, /const questionOpen = confirmDialog !== null\s+useEffect\(\(\) => \(questionOpen \? escapeAnswersOnly\(window, cancelConfirm\) : undefined\), \[questionOpen, cancelConfirm\]\)[\s\S]*?if \(!presentation\) return null/, 'listening exactly while the question is open')
+  assert.match(app, /questionOpenRef\.current = confirmDialog !== null\s+useEffect\(\(\) => escapeAnswersOnly\(window, \(\) => questionOpenRef\.current, cancelConfirm\), \[cancelConfirm\]\)[\s\S]*?if \(!presentation\) return null/, 'listening from the start, so it is first')
 }
 // The server check can take seconds: someone who went back to a field meanwhile keeps it.
 {
