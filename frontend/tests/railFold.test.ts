@@ -41,6 +41,7 @@ class El {
   removeAttribute(name: string) { delete this.attrs[name] }
   getBoundingClientRect() { return { width: this.hasAttribute('data-folded') ? 0 : this.width } }
   querySelectorAll() { return [] }
+  contains(node: unknown): boolean { return node === this || this.children.some((child) => child.contains(node)) }
 }
 const text = (value: string) => ({ nodeType: 3, textContent: value })
 const span = (value: string) => new El('SPAN', 0, {}, [text(value)])
@@ -163,6 +164,25 @@ assert.deepEqual(fitRailItems(widths, 4, 240, [1, 4], 40), [false, true, false, 
   handlers.closeIfOutside({ target: new Element() })
   handlers.closeIfEscape({ key: 'Escape' })
   assert.equal(closed, 2, 'a press elsewhere and a plain Escape still close it')
+}
+
+// A filter turned off by keyboard can fold the very chip that has focus: focus moves to "...", not to nowhere.
+{
+  const first = chip('All', 100)
+  const last = chip('Sok', 100, true)
+  let focused: unknown = last
+  const more = moreButton()
+  const opener = new El('BUTTON', 40)
+  ;(more as any).querySelector = () => ({ focus: () => { focused = opener } })
+  ;(globalThis as any).document = { get activeElement() { return focused } }
+  const draw = mount(new El('DIV', 250, {}, [first, chip('Dara', 100), last, more]), more)
+  draw()
+  assert.equal(focused, last, 'a chip that stays in the row keeps focus')
+  last.setAttribute('aria-pressed', 'false')
+  draw()
+  assert.ok(last.hasAttribute('data-folded'))
+  assert.equal(focused, opener)
+  delete (globalThis as any).document
 }
 
 // New buttons with the same words replace the old ones: the list presses the new ones.

@@ -121,6 +121,9 @@ export function useRailFold(itemClass: string) {
     }
     for (const item of folded) item.child.setAttribute(RAIL_FOLDED_ATTR, '')
     if (!folded.length) more?.setAttribute(RAIL_FOLDED_ATTR, '')
+    // A filter turned off by keyboard can fold the chip that has focus, and a hidden button loses it: hand it to "...".
+    const focused = folded.length && typeof document !== 'undefined' ? document.activeElement : null
+    if (focused && folded.some(({ child }) => child.contains(focused))) more?.querySelector('button')?.focus()
     const next = folded.map(({ button }) => ({
       label: choiceLabel(button),
       checked: button.hasAttribute('aria-pressed') || button.hasAttribute('aria-selected') ? isOpenChoice(button) : undefined,
