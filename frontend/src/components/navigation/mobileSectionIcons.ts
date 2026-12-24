@@ -14,6 +14,7 @@ import ListChecks from 'lucide-react/dist/esm/icons/list-checks.js'
 import ListTodo from 'lucide-react/dist/esm/icons/list-todo.js'
 import Package from 'lucide-react/dist/esm/icons/package.js'
 import PackagePlus from 'lucide-react/dist/esm/icons/package-plus.js'
+import PackageSearch from 'lucide-react/dist/esm/icons/package-search.js'
 import Radio from 'lucide-react/dist/esm/icons/radio.js'
 import ScrollText from 'lucide-react/dist/esm/icons/scroll-text.js'
 import Settings from 'lucide-react/dist/esm/icons/settings.js'
@@ -27,8 +28,8 @@ import { ConflictIcon } from '../shared/ConflictIcon.ts'
 
 const ICONS_BY_SECTION: Record<string, LucideIcon> = {
   'branches:overview': Store,
-  'inventory:products': ClipboardList,
-  'inventory:sessions': ListChecks,
+  'inventory:products': PackageSearch,
+  'inventory:sessions': ClipboardList,
   'inventory:tasks': ListTodo,
   'branches:transfers': ArrowRightLeft,
   'branches:rfid': Radio,

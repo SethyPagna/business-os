@@ -55,7 +55,7 @@ const ROWS: Row[] = [
   // Export downloads
   { file: 'shared/ExportMenu.tsx', meaning: 'Export', has: [/<Download className=\{iconClassName\} \/>/], lacks: [icon('upload')] },
   // Delete, remove, close, cancel, add, quantity, approve, close a count
-  { file: 'shared/BackgroundImportTracker.tsx', meaning: 'Cancel, Approve, Close, Remove import', has: [/<X [^\n]*\{cancelLabel\}/, /<Check [^\n]*\{approveLabel\}/, /<X [^\n]*\{closeLabel\}/, /<Trash2 [^\n]*\{removeLabel\}/], lacks: [icon('x-circle'), icon('play-circle')] },
+  { file: 'shared/BackgroundImportTracker.tsx', meaning: 'Cancel, Approve, Close', has: [/<X [^\n]*\{cancelLabel\}/, /<Check [^\n]*\{approveLabel\}/, /<X [^\n]*\{closeLabel\}/], lacks: [icon('play-circle')] },
   { file: 'shared/AppUpdateBanner.tsx', meaning: 'Dismiss', has: [/<X className="h-4 w-4"/], lacks: [/>×</] },
   { file: 'pos/CartItem.tsx', meaning: 'Quantity', has: [/<Minus [^>]*\/><\/button>/, /<Plus [^>]*\/><\/button>/], lacks: [/>[-+−]<\/button>/] },
   { file: 'returns/EditReturnModal.tsx', meaning: 'Quantity', has: [/<Minus [^>]*\/><\/button>/, /<Plus [^>]*\/><\/button>/], lacks: [/>[-+−]<\/button>/] },

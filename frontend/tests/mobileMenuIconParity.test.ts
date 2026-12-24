@@ -45,7 +45,6 @@ const hubs = new Map<string, string>([
 // Phone destination -> the side menu entry that names the same place.
 const SIDE_MENU: Record<string, string> = {
   'branches:overview': 'branches',
-  'inventory:products': 'inventory',
   'sales:sales': 'sales',
   'promotions:loyalty': 'loyalty_points',
   'settings:settings': 'settings',
@@ -56,7 +55,8 @@ const SIDE_MENU: Record<string, string> = {
   'review:audit': 'audit_log',
 }
 // Destinations no other list draws an icon for.
-const PHONE_ONLY = ['inventory:sessions', 'inventory:tasks', 'products:stock_changes', 'products:stock_in_sessions', 'products:duplicates']
+// inventory:products is one view inside Inventory, not the page: Count sessions already holds the page's clipboard (mobileHomeTiles wants distinct tiles).
+const PHONE_ONLY = ['inventory:products', 'inventory:sessions','inventory:tasks', 'products:stock_changes', 'products:stock_in_sessions', 'products:duplicates']
 // PromotionsPage.tsx was held by another builder in pass 1; remove these two when it follows.
 const PENDING_HUB = ['promotions:rules', 'promotions:discounts']
 

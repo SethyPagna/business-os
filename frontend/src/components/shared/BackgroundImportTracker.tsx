@@ -12,8 +12,8 @@ import GripVertical from 'lucide-react/dist/esm/icons/grip-vertical.js'
 import Loader2 from 'lucide-react/dist/esm/icons/loader-2.js'
 import Check from 'lucide-react/dist/esm/icons/check.js'
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
-import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
+import XCircle from 'lucide-react/dist/esm/icons/x-circle.js'
 import { useApp as useAppHook } from '../../app/AppContextCore.tsx'
 import { isTransientGatewayError } from '../../api/http.ts'
 import { dispatchImportCompletionRefresh, IMPORT_JOBS_SHARED_LIMIT, importTrackerPollIntervalMs, onImportJobPush, onImportTrackerPoke, shouldDispatchImportCompletionRefresh } from '../../utils/importJobRefresh.ts'
@@ -1672,7 +1672,7 @@ export default function BackgroundImportTracker() {
                     ) : null}
                     {isJobRemovable ? (
                       <button type="button" className="btn-secondary px-2 py-1 text-xs" disabled={busyJobId === job.id} aria-label={`${removeLabel} ${getJobLabel(job)}`} onClick={() => handleRemove(job)}>
-                        <Trash2 className="mr-1 inline h-3.5 w-3.5" /> {removeLabel}
+                        <XCircle className="mr-1 inline h-3.5 w-3.5" /> {removeLabel}
                       </button>
                     ) : null}
                   </div>
