@@ -751,7 +751,8 @@ check('folded session filters, invoice states and report views show the short te
   assert.deepStrictEqual(texts(sess), ['All', 'Open', 'Closed'])
   env.draw('customers')
   const iv = rowOf('iv-s-more')
-  iv.w = 250
+  // Narrow enough that one choice still folds with the short word (four of them need 236 px here).
+  iv.w = 230
   iv.paint()
   assert.deepStrictEqual(texts(iv), ['All', 'Owed', 'Balance'])
   env.S.reports = { range: 'today', view: 'overview' }
