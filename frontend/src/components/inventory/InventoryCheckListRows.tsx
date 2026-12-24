@@ -320,16 +320,17 @@ function ListRow({ product, draft, adornment, refusal, columns, sales, countable
     tabIndex={0} onClick={event => rowClickOpens(event, rowAction)} onKeyDown={onRowKeyDown} aria-label={rowOpenLabel}
     className={`relative min-w-0 max-w-full cursor-pointer border-b border-l-2 border-b-gray-100 py-2 pl-2 pr-1 last:border-b-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 dark:border-b-gray-800 ${edge} ${counting && draft ? UNSAVED_ROW_CLASS : ''} ${scanHit ? 'rounded-sm ring-2 ring-primary-400 dark:ring-primary-300' : ''}`}>
     {/* A count waiting for an approver (ic_fix_stock) is shown ONCE on this surface: the status icon (the hourglass). The gutter mini tag of the review queue would repeat it. */}
-    {/* One compact line where the width allows: the image keeps its square, the name takes the room, the status icon and the count input sit beside it. */}
-    <div className="flex min-w-0 items-center gap-2" data-inventory-check-main>
-      {picks && onPick && countable ? <label className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center lg:h-10 lg:w-10">
+    {/* One compact line where the width allows: the image keeps its square, the name takes the room, the status icon and the count input sit beside it. Below 640px it is a grid: the name and code line reach the
+        right edge, and the icon and input sit beside the facts lines only. */}
+    <div className={`flex min-w-0 items-center gap-2 max-sm:grid max-sm:gap-y-0.5 ${picks && onPick && countable ? 'max-sm:grid-cols-[auto_auto_minmax(0,1fr)_auto]' : 'max-sm:grid-cols-[auto_minmax(0,1fr)_auto]'}`} data-inventory-check-main>
+      {picks && onPick && countable ? <label className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center max-sm:row-span-2 lg:h-10 lg:w-10">
         <input type="checkbox" data-check-pick className="h-5 w-5 cursor-pointer accent-slate-800" checked={picks.has(Number(product.id))} aria-label={product.name} onChange={() => onPick(product)} />
       </label> : null}
-      <button type="button" tabIndex={-1} onClick={openDetail} data-check-image data-row-open className="relative block aspect-square h-12 w-12 shrink-0 overflow-hidden rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 lg:h-10 lg:w-10" aria-label={product.name} title={product.name}>
+      <button type="button" tabIndex={-1} onClick={openDetail} data-check-image data-row-open className="relative block aspect-square h-12 w-12 shrink-0 overflow-hidden rounded-lg max-sm:row-span-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 lg:h-10 lg:w-10" aria-label={product.name} title={product.name}>
         <ProductImage src={product.image_path || undefined} alt="" className="absolute inset-0 h-full w-full rounded-lg object-cover" />
       </button>
-      <div className="min-w-0 flex-1 lg:contents">
-        <span className={`block min-w-0 ${NAME_BOX}`}>
+      <div className="min-w-0 flex-1 max-sm:contents lg:contents">
+        <span className={`block min-w-0 max-sm:col-span-2 ${NAME_BOX}`} data-check-name>
           <span className="block min-w-0" {...copy(product.name)}><ProductNameRail name={product.name} className="text-xs font-semibold leading-5 text-gray-800 dark:text-gray-100" /></span>
           {barcode || money.length || adornment || expiry || waitingPill ? <span data-check-identity className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] leading-relaxed text-gray-500">
             {barcode ? <span {...copy(barcode)} className="break-all">{barcode}</span> : null}
@@ -340,7 +341,7 @@ function ListRow({ product, draft, adornment, refusal, columns, sales, countable
           {foldedSales}
         </span>
         {/* Below the sheet width every fact draws its dot in its own left gap, and the list starts one gap left of a line that clips there: the first fact of any wrapped line shows none. */}
-        <div className="min-w-0 [clip-path:inset(-4px_0)] lg:contents">
+        <div data-check-facts className={`min-w-0 [clip-path:inset(-4px_0)] lg:contents ${counting ? '' : 'max-sm:col-span-2'} ${counting || facts.some(([, node]) => node !== null) ? '' : 'max-lg:hidden'}`}>
           <div className="-ml-3 mt-0.5 flex min-w-0 flex-wrap items-center gap-y-1 text-[11px] leading-relaxed text-gray-600 lg:contents lg:text-xs dark:text-gray-300" data-inventory-check-meta>
             {facts.map(([field, node]) => {
               if (node === null) return <span key={field} aria-hidden="true" data-cell={field} className={cellClass(field, true)} />
@@ -349,7 +350,7 @@ function ListRow({ product, draft, adornment, refusal, columns, sales, countable
           </div>
         </div>
       </div>
-      <div className="flex shrink-0 items-center gap-1 lg:contents" data-inventory-check-side>
+      <div className={`flex shrink-0 items-center gap-1 max-sm:col-start-[-2] lg:contents ${counting ? '' : 'max-sm:hidden'}`} data-inventory-check-side>
         {selecting && !countable ? <span aria-hidden="true" data-cell="count-input" className={`hidden lg:block ${CELL_BOX.count} lg:shrink-0`} /> : null}
         {counting ? <span data-cell="count-input" className={`inline-flex items-center ${CELL_BOX.count} lg:shrink-0 lg:justify-end`}>
           {statusNode}

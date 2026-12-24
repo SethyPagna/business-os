@@ -182,6 +182,23 @@ const cases: Array<[string, () => Promise<void>]> = [
       assert.ok((button.getAttribute('aria-label') || '').length > 0 && button.getAttribute('title'), 'and carries a name and a tooltip')
     }
   }],
+  // ---- owner 24 Dec: below 640px the name and code line use the free width; the button and box sit beside the facts lines only. Read from the classes (the harness has no layout). ----
+  ['below 640px the name box spans to the right edge and the count button and box sit at the right of the facts lines', async () => {
+    const has = (node: MemoryNode, ...words: string[]) => words.every(word => node.className.split(/\s+/).includes(word))
+    const s = await mount({})
+    const main = inRow(s, 501, 'data-inventory-check-main')
+    assert.ok(has(main, 'max-sm:grid', 'max-sm:grid-cols-[auto_minmax(0,1fr)_auto]', 'max-sm:gap-y-0.5', 'items-center'), main.className)
+    assert.ok(has(inRow(s, 501, 'data-check-image'), 'max-sm:row-span-2'), 'the picture keeps its square at the left of both lines')
+    const name = inRow(s, 501, 'data-check-name'), facts = inRow(s, 501, 'data-check-facts'), side = inRow(s, 501, 'data-inventory-check-side')
+    assert.ok(has(name, 'max-sm:col-span-2'), 'name and code span the text and the button column')
+    assert.ok(has(name.parentNode as MemoryNode, 'max-sm:contents', 'flex-1', 'lg:contents'), 'the text wrapper dissolves only below 640px: from 640px to 1023px the column at the right is as before')
+    assert.ok(name.contains(inRow(s, 501, 'data-check-identity')) && !facts.contains(side) && !side.contains(facts))
+    assert.ok(has(side, 'max-sm:col-start-[-2]') && !facts.className.includes('max-sm:col-span-2'), 'the button and box share the facts row only')
+    await s.render({ ...base, selecting: false })
+    assert.ok(has(inRow(s, 501, 'data-check-facts'), 'max-sm:col-span-2') && has(inRow(s, 501, 'data-inventory-check-side'), 'max-sm:hidden'), 'no button column for a viewer who cannot count: the facts use it')
+    await s.render({ ...base, selecting: false, picks: new Set<number>(), onPick: () => {} })
+    assert.ok(has(inRow(s, 501, 'data-inventory-check-main'), 'max-sm:grid-cols-[auto_auto_minmax(0,1fr)_auto]'), 'Issue mode adds the tick column')
+  }],
   ['no price, cost, sold or customer figure exists on any row, even when an older server still sends it', async () => {
     const legacy = { ...listed[0], selling_price_usd: 2.5, cost_price_usd: 1.2, qty_sold: 4, customer_count: 3 } as unknown as InventoryCheckProduct
     const s = await mount({ products: [legacy], selecting: false })
