@@ -1511,6 +1511,11 @@ async function branchStockQty(env: Env, productId: number, branchId: number): Pr
 // time it writes (an in-batch guard or a strict CHECK refused the batch, so
 // NOTHING was written). The frontend translates the code
 // (utils/stockAdjustOutcome.ts); the English is the direct-API fallback.
+// A plain Set's own guard failing inside its batch: SQLite names the bad JSON path, which is this word.
+const SET_STOCK_MOVED = 'stock_set_moved'
+const isSetStockMoved = (error: unknown) => String(error).includes(SET_STOCK_MOVED)
+const SET_STOCK_MOVED_BODY = { error: 'Stock changed while this was being saved. Nothing was changed; refresh and try again.', code: 'stock_conflict' } as const
+
 const STOCK_REMOVAL_CONFLICT = {
   error: 'The stock changed while this was being saved. Nothing was changed; refresh and try again.',
   code: 'stock_removal_conflict',
@@ -1587,7 +1592,18 @@ export async function runAdjustAction(c: InventoryContext, body: Record<string, 
     body,
     (value, status) => c.json(value as never, status as never),
     async (markWritten, atomicMark) => {
-      try { return await runAdjustActionKernel(c, body, markWritten, atomicMark) }
+      const once = () => runAdjustActionKernel(c, body, markWritten, atomicMark)
+      // A plain Set whose read figure moved wrote nothing: read again and write once more, then refuse. Whatever stops the second try was caused by the same change.
+      const setAgain = async () => {
+        try {
+          const response = await once()
+          return response.status === 400 || response.status === 409 ? c.json(SET_STOCK_MOVED_BODY, 409) : response
+        } catch (error) {
+          if (isSetStockMoved(error) || error instanceof StockMutationBudgetError) return c.json(SET_STOCK_MOVED_BODY, 409)
+          throw error
+        }
+      }
+      try { return await once().catch(error => { if (!isSetStockMoved(error)) throw error; return setAgain() }) }
       catch (error) {
         const transactionRefusal = stockTransactionRefusal(error)
         if (transactionRefusal) return c.json(transactionRefusal, 503)
@@ -1869,6 +1885,15 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
     actorId: Number(user?.id), actorName: actorSnapshot(user) ?? '', requestId: String(body.client_request_id ?? '').trim() }, new Date().toISOString(), crypto.randomUUID(), moved)
   let setCount: Awaited<ReturnType<typeof plainCountOf>> | null = null
   let setCountResults: unknown[] | undefined
+  // A plain Set writes the DIFFERENCE from the figure read here, so every write path below guards that figure inside its own batch (setGuard): a sale in between aborts the whole batch
+  // (runAdjustAction reads again once). Never "set to 30" leaving 28.
+  let setFrom: number | undefined
+  let setTo = 0
+  const setGuard = (expected: number): StockWriteStatement => ({
+    sql: `SELECT json_extract('1',CASE WHEN abs(COALESCE((SELECT quantity FROM branch_stock WHERE product_id=@setProduct AND branch_id=@setBranch),0)-@setExpected)<=0.000000001
+      THEN '$' ELSE '${SET_STOCK_MOVED}' END)`,
+    params: { setProduct: productId, setBranch: branchId, setExpected: expected },
+  })
   if (type === 'set') {
     const current = await branchStockQty(c.env, productId, branchId)
     const diff = quantity - current
@@ -1884,6 +1909,8 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
     }
     if (plainCount) setCount = await plainCountOf(true)
     setToNote = `Set to ${quantity}`
+    setFrom = current
+    setTo = quantity
     type = diff > 0 ? 'add' : 'remove'
     quantity = Math.abs(diff)
   }
@@ -2130,6 +2157,7 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
     delta = quantity
   } else {
     const current = await branchStockQty(c.env, targetProductId, branchId)
+    if (setFrom !== undefined && current !== setFrom) throw new Error(SET_STOCK_MOVED)
     if (quantity > current) return c.json({ error: `Cannot remove ${quantity} - only ${current} available in ${branch?.name || 'this branch'}` }, 400)
     delta = -quantity
   }
@@ -2340,6 +2368,7 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
     // supplier/payment, cumulative received money and the catalog override.
     // Both stock ledgers and the non-purchase movement share the lot guard.
     setCountResults = await executeStockMutationBatch(db, addressedStatements(landing, [
+      ...(setFrom === undefined ? [] : [setGuard(setFrom)]),
       productStockGuardStatement([targetProductId], 'active'),
       receivingBranchAssertion(branchId),
       { sql: `INSERT INTO stock_session_guards(guard_value) SELECT CASE WHEN EXISTS(
@@ -2519,6 +2548,8 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
             { sql: movement.sql.replace('@batchId', resolvedBatchIdSql),
               params: { ...movement.params, batchId: unlockPricing ? null : batchIdRequested, batchKey } },
             ...(!createdSibling ? [catalogCostRecomputeIfChangedStatement(targetProductId)] : []),
+            // After the receipt's own writes: the branch must now hold the figure that was asked for.
+            ...(setFrom === undefined ? [] : [setGuard(setTo)]),
             ...(setCount ? setCount.statements : []),
           ])
         },
@@ -2530,7 +2561,7 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
       movementWrittenAtomically = true
       }
     } catch (err) {
-      if (stockTransactionRefusal(err) || err instanceof StockMutationBudgetError) throw err
+      if (stockTransactionRefusal(err) || err instanceof StockMutationBudgetError || isSetStockMoved(err)) throw err
       const stockGuard = productStockGuardError(err)
       if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
       if (isReceivingBranchError(err)) return c.json(RECEIVING_BRANCH_INACTIVE, 409)
@@ -2587,6 +2618,7 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
         resolvedBatchId = plan.batchIds.length === 1 && plan.remainder === 0 ? plan.batchIds[0] : null
       }
       setCountResults = await executeStockMutationBatch(db, addressedStatements(landing, [
+        ...(setFrom === undefined ? [] : [setGuard(setFrom)]),
         // A tagged removal of a selected lot re-proves in the batch that the
         // product is still active (held units are its stock); the auto-routed
         // one relies on assertProductsActive above, as it always has.
@@ -2599,7 +2631,7 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
         ...(setCount ? setCount.statements : []),
       ]), atomicMark, { status: 200, body: adjustResponseBody() }, setCount?.trailing)
     } catch (err) {
-      if (stockTransactionRefusal(err) || err instanceof StockMutationBudgetError || atomicMark?.answered?.(err)) throw err
+      if (stockTransactionRefusal(err) || err instanceof StockMutationBudgetError || atomicMark?.answered?.(err) || isSetStockMoved(err)) throw err
       const stockGuard = productStockGuardError(err)
       if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
       if (err instanceof RangeError) return c.json({ error: 'Movement cost is out of range' }, 400)
