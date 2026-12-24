@@ -144,8 +144,9 @@ const CATALOG_PRODUCTS_SHOP_DAY_GROWTH_BYTES = 1_122
 // so none of it can load on demand. The ceiling is the old one plus exactly this weight.
 const CATALOG_PRODUCTS_DATABASE_MOVE_GROWTH_BYTES = 306
 // Old-app restart (6.0.3763): no allowance. utils/appUpdate and utils/writeErrorPresentation sit in app-shared, which the storefront loads whole, but the question, the
-// connection check and the reload that only the staff app calls are in utils/oldAppRestart, which it does not load. With that split the closure is 986,307 B / 31 chunks,
-// 67 B under main 4e44df21e (986,374 B / 31): the shorter storefront words outweigh what the two shared modules gained.
+// connection check and the reload that only the staff app calls are in utils/oldAppRestart, which it does not load. With that split the closure is 986,396 B / 31 chunks,
+// 22 B over main 4e44df21e (986,374 B / 31): the shorter storefront words no longer cover what the shared update, error and dialog modules gained. It fits under the
+// ceiling as it stands (9 B to spare), so no allowance was added.
 const CATALOG_PRODUCTS_RESTART_GUARD_GROWTH_BYTES = 0
 const CATALOG_PRODUCTS_BASELINE_CHUNKS = 28
 const PUBLIC_PRELOAD_BASELINE_CHUNKS = 36
