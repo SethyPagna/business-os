@@ -1246,7 +1246,7 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
   const [barHeight, setBarHeight] = useState(0)
   const [restarting, setRestarting] = useState(false)
   const pressedRef = useRef(false)
-  const [unreachableFor, setUnreachableFor] = useState<SyncProblemDetail | null>(null)
+  const [notRestarted, setNotRestarted] = useState<{ error: SyncProblemDetail | null, why: 'unreachable' | 'unavailable' } | null>(null)
   const restartButtonRef = useRef<HTMLButtonElement>(null)
   const { askToConfirm, cancelConfirm, confirmDialog } = useConfirmDialog(t)
   const oldAppBarRef = useRef(false)
@@ -1261,7 +1261,7 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
     if (pressedRef.current) return
     pressedRef.current = true
     setRestarting(true)
-    setUnreachableFor(null)
+    setNotRestarted(null)
     const result = await restartAskingOnce(async () => {
       if (!oldAppBarRef.current) return false
       setRestarting(false)
@@ -1276,7 +1276,7 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
       setRestarting(agreed)
       return agreed
     }, () => raisedRef.current)
-    if (result === 'unreachable') setUnreachableFor(error)
+    if (result === 'unreachable' || result === 'unavailable') setNotRestarted({ error, why: result })
     if (result !== 'reloading') {
       pressedRef.current = false
       setRestarting(false)
@@ -1293,12 +1293,14 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
   // action for that role closes the gap using the exact same permission
   // check already decided elsewhere for this page, not a new gate.
   const canViewDetails = canAccessPage('server')
-  const noConnection = presentation.restart && unreachableFor === error ? translateOr(t, 'restart_no_connection', 'No connection. Not restarted.') : ''
+  const why = presentation.restart && notRestarted?.error === error ? notRestarted?.why : null
+  const notRestartedText = why === 'unreachable' ? translateOr(t, 'restart_no_connection', 'No connection. Not restarted.')
+    : why === 'unavailable' ? translateOr(t, 'restart_server_unreachable', 'Server unreachable. Not restarted.') : ''
 
   const bar = (
     <div className="ui-notice is-error is-bar relative z-[200] shrink-0" role="alert">
       <AlertCircle aria-hidden="true" />
-      <span className="ui-notice-text">{noConnection || presentation.barText}</span>
+      <span className="ui-notice-text">{notRestartedText || presentation.barText}</span>
       {presentation.restart ? (
         <button
           type="button"

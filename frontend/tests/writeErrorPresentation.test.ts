@@ -63,12 +63,16 @@ assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /
   const late = await run(false, false, false, false, [], true)
   assert.deepEqual([late.result, late.asked, late.reloads, late.notices], ['blocked', 1, 0, 0], 'opened during the wait')
   // No connection: no question and nothing discarded.
-  for (const down of ['offline', 'silent', 'bad gateway']) {
+  // The words must be true: no answer at all is one thing, an answer that is not ok another.
+  for (const [down, said] of [['offline', 'unreachable'], ['silent', 'unreachable'], ['bad gateway', 'unavailable']] as const) {
     const none = await run(true, true, false, false, [down])
-    assert.deepEqual([none.result, none.asked, none.reloads, none.unloadGuards.length], ['unreachable', 0, 0, 0], down)
+    assert.deepEqual([none.result, none.asked, none.reloads, none.unloadGuards.length], [said, 0, 0, 0], down)
     const dropped = await run(false, true, false, true, ['up', down])
-    assert.deepEqual([dropped.result, dropped.asked, dropped.reloads], ['unreachable', 1, 0], `${down} while the question stood`)
+    assert.deepEqual([dropped.result, dropped.asked, dropped.reloads], [said, 1, 0], `${down} while the question stood`)
   }
+  assert.equal(en.restart_server_unreachable, 'Server unreachable. Not restarted.')
+  assert.equal(km.restart_server_unreachable, `${km.write_server_unavailable.split('។')[0]}។${km.restart_no_connection.split('។')[1]}។`)
+  assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /why === 'unavailable'[\s\S]*?'restart_server_unreachable'/)
   assert.equal((await run(true, true, false, false, ['sign-in', 'sign-in'])).result, 'reloading')
   // The leave-page silencer does not outlive a reload that never starts: a later, real prompt must still show.
   for (const way of ['timer', 'pageshow']) {
@@ -89,7 +93,7 @@ assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /
   assert.ok(fresh.searchParams.has('__bos_reload'))
   assert.equal(fresh.pathname + fresh.searchParams.get('tab'), '/sales1')
   assert.match(readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8'), /searchParams\.has\('__bos_reload'\)/)
-  assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /result === 'unreachable'[\s\S]*?'restart_no_connection'/, 'the bar says there is no connection')
+  assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /why === 'unreachable'[\s\S]*?'restart_no_connection'/, 'the bar says there is no connection')
   assert.ok(en.restart_no_connection && /[ក-៿]/.test(km.restart_no_connection))
   // A window that registers nothing (a return, a shift close) is still asked about.
   const window_ = await run(false, false, false, true)
@@ -240,6 +244,6 @@ for (const pack of [en, km]) {
 assert.match(en.write_outcome_unknown_bar, /Result unknown\. Check the record first\./)
 assert.match(km.write_outcome_unknown_bar, /ពិនិត្យកំណត់ត្រា/)
 assert.equal(presentWriteError({ code: 'validation_failed' }, translate(en)).barText, en.write_rejected_title)
-assert.match(appSource, /<span className="ui-notice-text">\{(?:noConnection \|\| )?presentation\.barText\}<\/span>/, 'the bar draws the sentence, not only the short title')
+assert.match(appSource, /<span className="ui-notice-text">\{(?:notRestartedText \|\| )?presentation\.barText\}<\/span>/, 'the bar draws the sentence, not only the short title')
 
 console.log('write error presentation: all cases pass')

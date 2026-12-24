@@ -3,12 +3,15 @@ import { optionalAppOperation, restartIntoLatestApp, type RestartAppResult } fro
 import { hasDirtyWork } from './dirtyWork.ts'
 import { flushPendingWorkDrafts } from './workDrafts.ts'
 
-export type OldAppRestartResult = RestartAppResult | 'unreachable'
+// 'unreachable': no answer at all. 'unavailable': the server answered, but not ok.
+export type ServerProblem = 'unreachable' | 'unavailable'
+export type OldAppRestartResult = RestartAppResult | ServerProblem
 
 // sw.js never answers /health from a cache. A sign-in redirect is still an answer from the server.
-async function serverAnswers(): Promise<boolean> {
+async function serverProblem(): Promise<ServerProblem | null> {
   const response = await optionalAppOperation(() => fetch('/health', { cache: 'no-store', credentials: 'include', redirect: 'manual' }))
-  return Boolean(response && (response.ok || response.type === 'opaqueredirect'))
+  if (!response) return 'unreachable'
+  return response.ok || response.type === 'opaqueredirect' ? null : 'unavailable'
 }
 
 // sw.js answers a plain reload with the saved copy of the old app; the __bos_reload mark makes it ask the network first.
@@ -46,9 +49,11 @@ export async function restartAskingOnce(askToLoseWork: () => Promise<boolean>, w
     if (result !== 'blocked' || !(windowOpen() || hasDirtyWork())) return result
   }
   flushPendingWorkDrafts()
-  if (!(await serverAnswers())) return 'unreachable'
+  const before = await serverProblem()
+  if (before) return before
   if (!(await askToLoseWork())) return 'blocked'
   // The question can stand for minutes, so ask the server again before anything is discarded.
-  if (!(await serverAnswers())) return 'unreachable'
+  const after = await serverProblem()
+  if (after) return after
   return restartIntoLatestApp({ discardUnsaved: true, reload: loadFromNetwork })
 }
