@@ -1,10 +1,12 @@
-import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { REVEAL_ATTR, ensureTextAffordances, isClipped } from './textAffordances.ts'
 
 export type ProductNameRailProps = {
   name: string
   className?: string
   style?: CSSProperties
+  /** A small badge held in the first line's right corner; the second line runs under it. */
+  corner?: ReactNode
 }
 
 // Two readable lines, plain word wrap, no fixed row height.
@@ -29,7 +31,7 @@ export type ProductNameRailProps = {
 // hover, click/tap or long-press exactly like every other truncated cell,
 // and the row/card underneath keeps its own click when the name itself
 // fits and is not clipped.
-export default function ProductNameRail({ name, className = '', style }: ProductNameRailProps) {
+export default function ProductNameRail({ name, className = '', style, corner }: ProductNameRailProps) {
   const [clipped, setClipped] = useState(false)
   const railRef = useRef<HTMLSpanElement | null>(null)
 
@@ -63,9 +65,8 @@ export default function ProductNameRail({ name, className = '', style }: Product
       role={clipped ? 'button' : undefined}
       style={{
         ...style,
-        display: '-webkit-box',
-        WebkitLineClamp: 2,
-        WebkitBoxOrient: 'vertical',
+        // A float cannot sit inside a line-clamp box in every browser, so with a corner the two lines are a height cap.
+        ...(corner ? { display: 'block', maxHeight: '2lh' } : { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }),
         overflow: 'hidden',
         minWidth: 0,
         maxWidth: '100%',
@@ -74,6 +75,7 @@ export default function ProductNameRail({ name, className = '', style }: Product
         overflowWrap: 'anywhere',
       } as CSSProperties}
     >
+      {corner ? <span className="float-right ml-2 flex">{corner}</span> : null}
       {name}
     </span>
   )

@@ -1246,6 +1246,16 @@ function ProductMobileCardComponent({ product: p, indented = false, ctx }: { pro
       toggleSelectionScope(rowScopeIds, !rowSelected)
     }
 
+    const batchCount = Number((p as { batch_count?: number }).batch_count || 0)
+    const countBadge = batchCount > 0 ? (
+      <span
+        className="inline-flex shrink-0 items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold leading-[0.875rem] text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
+        title={`${batchCount} ${t('batches') || 'received dates'}`}
+      >
+        {batchCount}
+      </span>
+    ) : null
+
     return (
       <div
         key={productId}
@@ -1316,29 +1326,15 @@ function ProductMobileCardComponent({ product: p, indented = false, ctx }: { pro
             </button>
           )}
           <div className="flex-1 min-w-0">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0 flex-1">
-                {/* Product names wrap into two lines; the shared rail keeps the remaining text reachable. */}
-                <div {...getKhmerTextProps(productName, 'min-w-0 text-sm font-semibold text-gray-900 dark:text-white')} {...copy(productName)}>
-                  {/* No link here (owner, 25 Sep 2026): the name opens the product sheet
-                      through the row, like every other bare part of the row. A link that
-                      filtered the list by this name made the name the one region that did
-                      something different from its row. */}
-                  <ProductNameRail name={productName} />
-                </div>
-              </div>
-              {/* Batch count rides the name row as a small YELLOW badge
-                  (user, Aug 30: "add number of batches yellow next to the
-                  standalone product rows and child rows"); the truncating
-                  name above can never touch it. */}
-              {Number((p as { batch_count?: number }).batch_count || 0) > 0 ? (
-                <span
-                  className="mt-0.5 inline-flex shrink-0 items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
-                  title={`${Number((p as { batch_count?: number }).batch_count || 0)} ${t('batches') || 'received dates'}`}
-                >
-                  {Number((p as { batch_count?: number }).batch_count || 0)}
-                </span>
-              ) : null}
+            {/* Product names wrap into two lines; the shared rail keeps the remaining text reachable. */}
+            <div {...getKhmerTextProps(productName, 'min-w-0 text-sm font-semibold text-gray-900 dark:text-white')} {...copy(productName)}>
+              {/* No link here (owner, 25 Sep 2026): the name opens the product sheet
+                  through the row, like every other bare part of the row. A link that
+                  filtered the list by this name made the name the one region that did
+                  something different from its row. */}
+              {/* The batch count is a small YELLOW badge in the first line's corner
+                  (user, Aug 30); the name's second line runs under it (owner, 24 Dec). */}
+              <ProductNameRail name={productName} corner={countBadge} />
             </div>
             {/* min-h matches one chip's height (text-[10px] line ~15px +
                 py-0.5 = 19px) so a product with NO barcode/brand keeps the

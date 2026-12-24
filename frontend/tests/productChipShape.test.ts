@@ -37,7 +37,7 @@ const card = between(products, 'function ProductMobileCardComponent', 'const Pro
 rectangle(lineWith(card, 'font-mono text-[10px] tracking-tight')[0], 'phone card code chip')
 rectangle(lineWith(card, 'inline-block max-w-[4.5rem] detail-scroll-text')[0], 'phone card brand chip')
 rectangle(lineWith(card, 'data-product-branch-summary')[0], 'phone card branch stock chip')
-assert.match(card, /rounded-full bg-amber-100 px-1\.5 py-0\.5 text-\[10px\] font-semibold text-amber-800[^\n]*\n\s*title=\{`\$\{Number\(\(p as \{ batch_count/, 'the yellow count badge stays round')
+assert.match(card, /const countBadge = batchCount > 0 \? \(\s*<span\s+className="[^"]*rounded-full bg-amber-100/, 'the yellow count badge stays round')
 
 lineWith(list, 'key={`${group.key}-${part}`}').forEach((line) => rectangle(line, 'table group chip'))
 lineWith(list, 'key={`${group.key}-mobile-${part}`}').forEach((line) => rectangle(line, 'phone group chip'))
