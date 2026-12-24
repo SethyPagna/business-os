@@ -158,8 +158,7 @@ async function sales(plain, captured) {
   const slower = median(of('captured', 'ms')) - median(of('plain', 'ms'))
   out('')
   out(`Median difference: ${slower} ms.`)
-  assert.ok(slower < 20, `the 3-line sale is ${slower} ms slower with capture`)
-  console.log('PASS 3-line sale under 20 ms slower on local D1')
+  return slower
 }
 
 async function cancels(plain, captured) {
@@ -332,8 +331,10 @@ async function main() {
     out(`${tables.length} tables, ${triggers} triggers. Install: ${installMs.toFixed(0)} ms, ${groups.length} groups, longest ${Math.max(...groups).toFixed(0)} ms.`)
     if (!SKIP_ROUTES && !COST_ONLY) await routes(plain, captured, tables)
     if (!SKIP_ROUTES) {
-      await sales(plain, captured)
+      const slower = await sales(plain, captured)
       await cancels(plain, captured)
+      assert.ok(slower < 20, `the 3-line sale is ${slower} ms slower with capture`)
+      console.log('PASS 3-line sale under 20 ms slower on local D1')
     }
     if (!COST_ONLY) {
       await shapes(plain, captured, tables)

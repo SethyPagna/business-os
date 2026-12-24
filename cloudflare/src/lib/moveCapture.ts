@@ -34,7 +34,26 @@ export type ReplaceKey = string[]
 
 export interface CaptureTrigger { name: string; table: string; sql: string }
 
-const DEFAULT_TABLES_PER_GROUP = 20
+/** A database serves one request at a time, so a group is one table by default and never more than three. */
+const MAX_TABLES_PER_GROUP = 3
+
+export interface GroupOptions {
+  tablesPerGroup?: number
+  /** Time between groups, for the shop's own requests. */
+  pauseMs?: number
+}
+
+function tablesPerGroupOf({ tablesPerGroup = 1 }: GroupOptions): number {
+  if (!Number.isInteger(tablesPerGroup) || tablesPerGroup < 1 || tablesPerGroup > MAX_TABLES_PER_GROUP) throw new CopyRefusal('move_group_size')
+  return tablesPerGroup
+}
+
+async function inGroups(driver: SqlDriver, groups: string[][], pauseMs = 0): Promise<void> {
+  for (const [i, group] of groups.entries()) {
+    if (i && pauseMs > 0) await new Promise((resolve) => setTimeout(resolve, pauseMs))
+    await driver.atomic(group.map((sql) => stmt(sql)))
+  }
+}
 
 const PHASES = "'live','holding','left','returning','follower','ready'"
 
@@ -178,8 +197,8 @@ function chunk<T>(items: T[], size: number): T[][] {
  * Creates the route row (kept when there is one) and the log, then the missing or different triggers, a group of tables per
  * transaction. Calling it again finishes an install that was cut off.
  */
-export async function installCapture(driver: SqlDriver, options: { phase: MovePhase; gen: number; tablesPerGroup?: number }): Promise<void> {
-  const tablesPerGroup = options.tablesPerGroup ?? DEFAULT_TABLES_PER_GROUP
+export async function installCapture(driver: SqlDriver, options: GroupOptions & { phase: MovePhase; gen: number }): Promise<void> {
+  const tablesPerGroup = tablesPerGroupOf(options)
   const found = moveTriggers(await masterRows(driver))
   await driver.atomic([
     ...CREATE_TABLES.map((sql) => stmt(sql)),
@@ -192,23 +211,23 @@ export async function installCapture(driver: SqlDriver, options: { phase: MovePh
   const wanted = (await expectedCapture(driver, master))
     .map(({ triggers, seed }) => ({ triggers: triggers.filter((one) => present.get(one.name)?.sql !== one.sql), seed }))
     .filter(({ triggers }) => triggers.length)
-  for (const group of chunk(wanted, tablesPerGroup)) {
-    await driver.atomic(group.flatMap(({ triggers, seed }) => [
-      ...triggers.flatMap((one) => [...(present.has(one.name) ? [`DROP TRIGGER ${quoteIdent(one.name)}`] : []), one.sql]),
-      ...seed,
-    ]).map((sql) => stmt(sql)))
-  }
+  await inGroups(driver, chunk(wanted, tablesPerGroup).map((group) => group.flatMap(({ triggers, seed }) => [
+    ...triggers.flatMap((one) => [...(present.has(one.name) ? [`DROP TRIGGER ${quoteIdent(one.name)}`] : []), one.sql]),
+    ...seed,
+  ])), options.pauseMs)
 }
 
 /** Drops the triggers in groups, and the move's tables in the same transaction as the last group. */
-export async function removeCapture(driver: SqlDriver, options: { tablesPerGroup?: number } = {}): Promise<void> {
-  const tablesPerGroup = options.tablesPerGroup ?? DEFAULT_TABLES_PER_GROUP
-  const names = [...moveTriggers(await masterRows(driver)).keys()].filter((name) => !isGuard(name)).sort()
-  const drop = (name: string) => `DROP TRIGGER IF EXISTS ${quoteIdent(name)}`
-  const groups = chunk(names, tablesPerGroup * 3)
+export async function removeCapture(driver: SqlDriver, options: GroupOptions = {}): Promise<void> {
+  const tablesPerGroup = tablesPerGroupOf(options)
+  const byTable = new Map<string, string[]>()
+  for (const { name, tbl_name } of moveTriggers(await masterRows(driver)).values()) {
+    if (!isGuard(name)) byTable.set(tbl_name, [...(byTable.get(tbl_name) ?? []), `DROP TRIGGER IF EXISTS ${quoteIdent(name)}`])
+  }
+  // A table's three triggers always go together.
+  const groups = chunk([...byTable.keys()].sort(), tablesPerGroup).map((tables) => tables.flatMap((table) => byTable.get(table) as string[]))
   const last = groups.pop() ?? []
-  for (const group of groups) await driver.atomic(group.map((name) => stmt(drop(name))))
-  await driver.atomic([...last.map(drop), ...dropTables].map((sql) => stmt(sql)))
+  await inGroups(driver, [...groups, [...last, ...dropTables]], options.pauseMs)
 }
 
 /** True when the route row, the move's tables and every trigger of every captured table are there, with the text this code writes. */

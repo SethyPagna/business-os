@@ -301,30 +301,36 @@ function noTriggerWithoutTables(db, label) {
   return moveTriggers.length
 }
 
-async function cutOff(core) {
-  const db = migrated()
+/** Cuts install and remove at the given calls, or at every call, before it commits and after; returns the number of cuts. */
+async function cutRuns(core, db, { tablesPerGroup, installAt, removeAt }) {
   const before = master(db)
-  const sequences = () => db.prepare('SELECT name, seq FROM sqlite_sequence ORDER BY name').all().map((row) => ({ ...row }))
+  const sequences = () => db.prepare("SELECT name, seq FROM sqlite_sequence ORDER BY name").all().map((row) => ({ ...row }))
   const countersBefore = sequences()
+  const tables = captured(db).length
   const driver = core.createD1Driver(d1Over(db))
-  const options = { phase: 'live', gen: 1, tablesPerGroup: 20 }
-  let installCuts = 0
-  let removeCuts = 0
+  let gen = 0
+  const next = () => ({ phase: 'live', gen: (gen += 1), tablesPerGroup })
+  const every = function * () { for (let at = 1; ; at += 1) yield at }
+  const cuts = { install: 0, remove: 0 }
   for (const lost of [false, true]) {
-    for (let at = 1; ; at += 1) {
+    for (const at of installAt ?? every()) {
+      const options = next()
       let cut = false
       try { await core.installCapture(cutting(driver, at, lost), options) } catch (error) { assert.match(String(error.raw ?? error.message), /cut off/); cut = true }
       noTriggerWithoutTables(db, `install cut ${at} lost=${lost}`)
       const count = master(db).filter((row) => row.type === 'trigger' && /^_move_[iud]_/.test(row.name)).length
-      if (!cut) break
-      installCuts += 1
-      assert.equal(await core.captureComplete(driver), count === 174 * 3, 'complete only when whole')
-      await core.installCapture(driver, options)
-      assert.equal(await core.captureComplete(driver), true, `install resumes after cut ${at}`)
+      if (cut) {
+        cuts.install += 1
+        assert.equal(await core.captureComplete(driver), count === tables * 3, 'complete only when whole')
+        await core.installCapture(driver, options)
+        assert.equal(await core.captureComplete(driver), true, `install resumes after cut ${at}`)
+      }
       await core.removeCapture(driver, options)
       assert.deepEqual(master(db), before, 'schema byte-equal after removing')
+      if (!cut) break
     }
-    for (let at = 1; ; at += 1) {
+    for (const at of removeAt ?? every()) {
+      const options = next()
       await core.installCapture(driver, options)
       let cut = false
       try { await core.removeCapture(cutting(driver, at, lost), options) } catch (error) { assert.match(String(error.raw ?? error.message), /cut off/); cut = true }
@@ -333,14 +339,59 @@ async function cutOff(core) {
       assert.deepEqual(master(db), before, `remove resumes after cut ${at}`)
       assert.deepEqual(sequences(), countersBefore, 'no counter of the move stays')
       if (!cut) break
-      removeCuts += 1
+      cuts.remove += 1
     }
   }
-  const groups = Math.ceil(174 / options.tablesPerGroup)
-  assert.equal(installCuts, 2 * (groups + 2), 'install: the tables transaction, the column read and every group was cut, both ways')
-  assert.equal(removeCuts, 2 * groups, 'remove: every transaction was cut, both ways')
   assert.equal(await core.captureComplete(driver), false, 'not complete after removal')
-  console.log(`PASS cut off at every group: install ${installCuts} cuts, remove ${removeCuts} cuts; schema byte-equal`)
+  return cuts
+}
+
+async function cutOff(core) {
+  const small = new DatabaseSync(':memory:')
+  small.exec('PRAGMA foreign_keys = ON;' + MADE_UP)
+  const tables = captured(small).length
+  const all = await cutRuns(core, small, { tablesPerGroup: 1 })
+  assert.equal(all.install, 2 * (tables + 2), 'install: the tables transaction, the column read and every group was cut, both ways')
+  assert.equal(all.remove, 2 * tables, 'remove: every group was cut, both ways')
+  // The real schema, 174 tables in 58 groups of three: the first, a middle and the last groups.
+  const sampled = await cutRuns(core, migrated(), { tablesPerGroup: 3, installAt: [1, 2, 3, 31, 60], removeAt: [1, 30, 58] })
+  assert.deepEqual(sampled, { install: 10, remove: 6 })
+  console.log(`PASS cut off: every group of ${tables} made-up tables (${all.install} + ${all.remove} cuts) and sampled groups of the real schema (${sampled.install} + ${sampled.remove}); schema byte-equal`)
+}
+
+/** One table per group unless asked, never more than three, with the caller's pause between groups. */
+async function smallGroups(core) {
+  const db = migrated()
+  const before = master(db)
+  const driver = core.createD1Driver(d1Over(db))
+  let sizes = []
+  const waits = []
+  const seen = {
+    ...driver,
+    atomic: async (stmts, options) => {
+      const tables = new Set(stmts.flatMap((one) => one.sql.match(/^(?:CREATE|DROP) TRIGGER (?:IF EXISTS )?"_move_[iud]_([^"]+)"/)?.[1] ?? []))
+      if (tables.size) sizes.push(tables.size)
+      return driver.atomic(stmts, options)
+    },
+  }
+  const real = globalThis.setTimeout
+  globalThis.setTimeout = (run, ms) => { waits.push(ms); return real(run, 0) }
+  try {
+    await core.installCapture(seen, { phase: 'live', gen: 1, pauseMs: 7 })
+    await core.removeCapture(seen, { pauseMs: 9 })
+  } finally { globalThis.setTimeout = real }
+  assert.deepEqual([sizes.length, Math.max(...sizes)], [174 * 2, 1], 'one table per group, install and remove')
+  assert.deepEqual([waits.filter((ms) => ms === 7).length, waits.filter((ms) => ms === 9).length, waits.length], [173, 173, 346], 'a pause between groups')
+  sizes = []
+  await core.installCapture(seen, { phase: 'live', gen: 2, tablesPerGroup: 3 })
+  await core.removeCapture(seen, { tablesPerGroup: 3 })
+  assert.deepEqual([sizes.length, Math.max(...sizes)], [58 * 2, 3])
+  for (const bad of [4, 0, 1.5, '2']) {
+    await assert.rejects(core.installCapture(seen, { phase: 'live', gen: 3, tablesPerGroup: bad }), /move_group_size/, `install with groups of ${bad}`)
+    await assert.rejects(core.removeCapture(seen, { tablesPerGroup: bad }), /move_group_size/, `remove with groups of ${bad}`)
+  }
+  assert.deepEqual(master(db), before, 'a refused group size writes nothing')
+  console.log('PASS one table per group by default, at most three, paused between groups')
 }
 
 async function repair(core) {
@@ -422,7 +473,7 @@ async function mutants() {
     ['no refusal', [["RAISE(ABORT,'database_moved')", '1']], everyPhase],
     ['runner writes logged', [['WHERE id=1 AND apply_pass=0${', 'WHERE id=1 AND apply_pass>=0${']], everyPhase],
     ['newest log entry can go', [["SELECT RAISE(ABORT,'move_log_newest')", 'SELECT 1']], logNumbers],
-    ['tables dropped first',[['const groups = chunk(names, tablesPerGroup * 3)', "await driver.atomic(dropTables.map((sql) => stmt(sql)))\n  const groups = chunk(names, tablesPerGroup * 3)"]], cutOff],
+    ['tables dropped first', [['const last = groups.pop() ?? []', "await driver.atomic(dropTables.map((sql) => stmt(sql)))\n  const last = groups.pop() ?? []"]], cutOff],
   ]
   const quiet = console.log
   for (const [name, mutations, check] of cases) {
@@ -542,7 +593,7 @@ async function sameAsThreeReads(core) {
   console.log(`PASS ${after.length} statements: same rows, log, key map, counts and errors as with the separate refusal (${refused} refused)`)
 }
 
-const CHECKS = [planIgnoresTheMove, everyTable, everyPhase, writeShapes, cutOff, repair, logNumbers, sameAsThreeReads, sweep]
+const CHECKS = [planIgnoresTheMove, everyTable, everyPhase, writeShapes, cutOff, smallGroups, repair, logNumbers, sameAsThreeReads, sweep]
 
 async function main() {
   const core = load()
