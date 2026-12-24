@@ -1,5 +1,5 @@
-// The owner's side of shop requests. Only approveRequest writes "approved", and only after the
-// owner's session and a fresh six-digit code.
+// The owner's side of shop requests. Only approveRequest writes "approved". Both decisions, approve
+// and refuse, need the owner's session and a fresh six-digit code.
 import { getDb } from '../../src/lib/db'
 import { auditStatement } from './audit'
 import { network, refuse, type ConsoleContext } from './env'
@@ -22,26 +22,35 @@ async function eraseOld(c: ConsoleContext) {
       params: { ...params, at, network: network(c) },
     },
     {
-      sql: `UPDATE shop_requests SET shop_name = '', contact_name = '', phone = '', decision_note = '', erased_at = @at WHERE id IN (${due})`,
+      // The hash goes too: with the other fields kept, it would let a phone number be guessed.
+      sql: `UPDATE shop_requests SET shop_name = '', contact_name = '', phone = '', decision_note = '', body_hash = '', erased_at = @at WHERE id IN (${due})`,
       params: { ...params, at },
     },
   ])
 }
 
-// Waiting requests first, then decided ones, each newest first. `before` is the last id of the page above.
+// The last row of the page above and its group: "w12" waiting, "d12" decided. The group travels with
+// the cursor, so a decision made meanwhile elsewhere does not move the boundary.
+const CURSOR = /^([wd])([1-9]\d{0,14})$/
+
+// Waiting requests first, then decided ones, each newest first.
 export async function shopList(c: ConsoleContext) {
   const sent = c.req.query('before')
-  const before = sent === undefined ? null : idOf(sent)
-  if (sent !== undefined && before === null) return refuse(c, 400, 'bad_request')
-  await eraseOld(c)
+  const cursor = sent === undefined ? null : CURSOR.exec(sent)
+  if (sent !== undefined && !cursor) return refuse(c, 400, 'bad_request')
+  try {
+    await eraseOld(c)
+  } catch (error) {
+    // The list is still shown; the clean-up runs again at the next opening.
+    console.error('[console] old requests not erased', (error as Error)?.name)
+  }
   const db = getDb(c.env)
   const size = PLATFORM_LIMITS.rowsPerPage
-  const cursor = before === null ? null
-    : await db.prepare('SELECT state FROM shop_requests WHERE id = @id').get<{ state: string }>({ id: before })
   const top = Number.MAX_SAFE_INTEGER
-  const pastWaiting = !!cursor && cursor.state !== 'requested'
+  const before = cursor ? Number(cursor[2]) : top
+  const pastWaiting = cursor?.[1] === 'd'
   const rows: Record<string, unknown>[] = pastWaiting ? [] : await db.prepare(`SELECT ${REQUEST_COLUMNS} FROM shop_requests WHERE state = 'requested' AND id < @before ORDER BY id DESC LIMIT @n`)
-    .all({ before: before ?? top, n: size + 1 })
+    .all({ before, n: size + 1 })
   if (rows.length <= size) {
     // +state keeps the walk on the id order, so it stops as soon as the page is full.
     rows.push(...await db.prepare(`SELECT ${REQUEST_COLUMNS} FROM shop_requests WHERE +state <> 'requested' AND id < @before ORDER BY id DESC LIMIT @n`)
@@ -50,7 +59,9 @@ export async function shopList(c: ConsoleContext) {
   const requests = rows.slice(0, size)
   const count = await db.prepare(`SELECT COUNT(*) AS n FROM shop_requests WHERE state = 'requested'`).get<{ n: number }>()
   const shops = await db.prepare('SELECT id, address, shop_name, plan, state FROM shops ORDER BY id').all()
-  return c.json({ waiting: Number(count?.n || 0), requests, shops, nextBefore: rows.length > size ? requests[size - 1].id : null })
+  const last = requests[size - 1]
+  const nextBefore = rows.length > size ? `${last.state === 'requested' ? 'w' : 'd'}${last.id}` : null
+  return c.json({ waiting: Number(count?.n || 0), requests, shops, nextBefore })
 }
 
 const idOf = (value: string | undefined): number | null => (/^[1-9]\d{0,14}$/.test(value || '') ? Number(value) : null)
@@ -110,6 +121,8 @@ export async function refuseRequest(c: ConsoleContext, body: Record<string, unkn
   if (!only(body, 'note,revision') || !validRevision(revision) || typeof body.note !== 'string') return refuse(c, 400, 'bad_request')
   const note = checkText(body.note, 0, NOTE_MAX)
   if (note.reason) return refuse(c, 422, 'invalid', { fields: { note: note.reason } })
+  const unproven = await requireRecentCode(c)
+  if (unproven) return unproven
 
   const where = { sql: `EXISTS (SELECT 1 FROM shop_requests WHERE ${OPEN_AT_REVISION})`, params: { id, revision } }
   const results = await getDb(c.env).batchOnce([

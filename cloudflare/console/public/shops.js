@@ -11,6 +11,8 @@
       code_wrong: 'Wrong code.', code_required: 'Enter the code.', changed: 'This request changed. Reload.',
       too_long: 'Too long.', invalid_characters: 'Not allowed characters.', plan_unknown: 'Choose a plan.',
       too_many_attempts: 'Too many tries. Wait, then try again.', failed: 'It did not work. Try again.',
+      reference: 'Reference', request_approved: 'Approved', request_refused: 'Refused',
+      unknown: 'Result unknown. Reload.', list_failed: 'List not loaded. Reload.',
     },
     km: {
       link: 'ហាង', home: 'ទំព័រដើម', waiting_title: 'សំណើកំពុងរង់ចាំ', shops_title: 'ហាង', more: 'មើលទៀត', none: 'គ្មានទេ។',
@@ -21,6 +23,8 @@
       code_wrong: 'លេខកូដមិនត្រឹមត្រូវ។', code_required: 'បញ្ចូលលេខកូដ។', changed: 'សំណើនេះបានផ្លាស់ប្តូរ។ សូមផ្ទុកឡើងវិញ។',
       too_long: 'វែងពេក។', invalid_characters: 'មានតួអក្សរមិនអនុញ្ញាត។', plan_unknown: 'ជ្រើសកញ្ចប់។',
       too_many_attempts: 'ព្យាយាមច្រើនពេក។ រង់ចាំ រួចសាកម្ដងទៀត។', failed: 'មិនបានជោគជ័យ។ សូមសាកម្ដងទៀត។',
+      reference: 'លេខយោង', request_approved: 'បានយល់ព្រម', request_refused: 'បានបដិសេធ',
+      unknown: 'មិនដឹងលទ្ធផល។ សូមផ្ទុកឡើងវិញ។', list_failed: 'មិនបានផ្ទុកបញ្ជី។ សូមផ្ទុកឡើងវិញ។',
     },
   }
   const byId = (id) => document.getElementById(id)
@@ -94,13 +98,13 @@
         plan.append(option)
       }
       plan.value = request.plan
-      const code = field(form, 'code', 'code', make('input'))
-      code.inputMode = 'numeric'
-      code.maxLength = 6
-      code.autocomplete = 'one-time-code'
     } else {
       field(form, 'note', 'note', make('input')).maxLength = 200
     }
+    const code = field(form, 'code', 'code', make('input'))
+    code.inputMode = 'numeric'
+    code.maxLength = 6
+    code.autocomplete = 'one-time-code'
     const problem = make('p', 'error')
     problem.hidden = true
     const confirm = make('button', '', word('confirm'))
@@ -112,43 +116,50 @@
       event.preventDefault()
       confirm.disabled = true
       for (const node of [problem, ...Object.values(form.errors)]) node.hidden = true
-      try {
-        const sent = Object.fromEntries(new FormData(form))
-        const path = `/api/shop-requests/${request.id}/${kind}`
-        const result = kind === 'approve'
-          ? await call(path, { revision: request.revision, address: sent.address, plan: sent.plan },
-            // Khmer digits are digits too.
-            sent.code.replace(/\s/g, '').replace(/[០-៩]/g, (d) => String(d.charCodeAt(0) - 0x17e0)))
-          : await call(path, { revision: request.revision, note: sent.note })
-        if (result.ok) {
-          open = null
-          return await load()
-        }
-        const fields = result.json.fields
-        if (fields) for (const [name, reason] of Object.entries(fields)) show(form.errors[name] || problem, reason)
-        else if (result.json.code === 'address_taken') show(form.errors.address, 'address_taken')
-        else if (result.json.code === 'code_wrong' || result.json.code === 'code_required') {
-          form.elements.code.value = ''
-          show(form.errors.code, result.json.code)
-        } else show(problem, result.json.code)
-      } catch (error) {
-        show(problem, 'failed')
+      const sent = Object.fromEntries(new FormData(form))
+      const body = kind === 'approve'
+        ? { revision: request.revision, address: sent.address, plan: sent.plan }
+        : { revision: request.revision, note: sent.note }
+      // Khmer digits are digits too.
+      const digits = sent.code.replace(/\s/g, '').replace(/[០-៩]/g, (d) => String(d.charCodeAt(0) - 0x17e0))
+      // No answer: the decision may have been stored, and the code may be spent.
+      const result = await call(`/api/shop-requests/${request.id}/${kind}`, body, digits).catch(() => null)
+      if (result && result.ok) {
+        open = null
+        render()
+        return load()
       }
+      const status = result ? result.status : 500
+      // These answers come after the code was checked, so it is spent.
+      if (status === 404 || status === 409 || status >= 500) form.elements.code.value = ''
+      const fields = result?.json.fields
+      if (status >= 500) show(problem, 'unknown')
+      else if (fields) for (const [name, reason] of Object.entries(fields)) show(form.errors[name] || problem, reason)
+      else if (result.json.code === 'address_taken') show(form.errors.address, 'address_taken')
+      else if (result.json.code === 'code_wrong' || result.json.code === 'code_required') {
+        form.elements.code.value = ''
+        show(form.errors.code, result.json.code)
+      } else show(problem, result.json.code)
       confirm.disabled = false
     })
     return form
   }
 
+  // A decided request shows its state and day, and has no buttons. An erased one has no name or phone.
   function requestRow(request) {
+    const waits = request.state === 'requested'
     const row = make('div', 'request')
+    if (request.shop_name) row.append(make('strong', '', request.shop_name))
+    if (!waits) row.append(make('p', 'fact', `${word(`request_${request.state}`)} ${day(request.decided_at)}`))
     row.append(
-      make('strong', '', request.shop_name),
+      fact('reference', request.reference),
       fact('address', `${request.address}.khshop.workers.dev`),
       fact('plan', planName(request.plan)),
-      fact('contact', request.contact_name),
-      fact('phone', request.phone),
-      fact('day', day(request.created_at)),
     )
+    if (request.contact_name) row.append(fact('contact', request.contact_name))
+    if (request.phone) row.append(fact('phone', request.phone))
+    if (!waits) return row
+    row.append(fact('day', day(request.created_at)))
     const buttons = make('div', 'pair')
     for (const kind of ['approve', 'refuse']) {
       const button = make('button', '', word(kind))
@@ -179,19 +190,22 @@
     document.documentElement.lang = language
     for (const node of document.querySelectorAll('[data-shops]')) node.textContent = word(node.dataset.shops)
     byId('lang').textContent = language === 'en' ? 'ខ្មែរ' : 'English'
-    const waiting = data.requests.filter((r) => r.state === 'requested')
+    const newest = (waits) => data.requests.filter((r) => (r.state === 'requested') === waits).sort((a, b) => b.id - a.id)
+    const waiting = newest(true)
     byId('count').textContent = `(${data.waiting})`
-    byId('waiting').replaceChildren(...(waiting.length ? waiting.map(requestRow) : [make('p', '', word('none'))]))
-    byId('more').hidden = !data.nextBefore || waiting.length >= data.waiting
+    byId('waiting').replaceChildren(
+      ...(waiting.length ? waiting.map(requestRow) : [make('p', '', word('none'))]),
+      ...newest(false).map(requestRow),
+    )
+    byId('more').hidden = !data.nextBefore
     byId('shops').replaceChildren(...data.shops.map(shopRow))
   }
 
+  const listFailed = () => { byId('message').textContent = word('list_failed') }
+
   async function load() {
-    const result = await call('/api/shops')
-    if (!result.ok) {
-      byId('message').textContent = word('failed')
-      return
-    }
+    const result = await call('/api/shops').catch(() => null)
+    if (!result || !result.ok) return listFailed()
     byId('message').textContent = ''
     data = result.json
     render()
@@ -202,10 +216,20 @@
     try { localStorage.setItem('lang', language) } catch (error) { /* private window */ }
     render()
   })
-  byId('more').addEventListener('click', async () => {
-    const result = await call(`/api/shops?before=${data.nextBefore}`)
-    if (!result.ok) return
-    data = { ...result.json, requests: [...data.requests, ...result.json.requests] }
+  const more = byId('more')
+  more.addEventListener('click', async () => {
+    if (more.disabled) return
+    more.disabled = true
+    const shown = data
+    const result = await call(`/api/shops?before=${shown.nextBefore}`).catch(() => null)
+    more.disabled = false
+    if (!result || !result.ok) return listFailed()
+    // The list was loaded afresh meanwhile: this page belongs to the old one.
+    if (data !== shown) return
+    // A row decided elsewhere comes again in the other group: the newer copy replaces the older.
+    const rows = new Map([...shown.requests, ...result.json.requests].map((r) => [r.id, r]))
+    data = { ...result.json, requests: [...rows.values()] }
+    byId('message').textContent = ''
     render()
   })
 

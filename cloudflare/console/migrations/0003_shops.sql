@@ -3,6 +3,7 @@ CREATE TABLE shop_requests (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   request_key TEXT NOT NULL UNIQUE,
   -- SHA-256 of the cleaned values: tells a repeat from a different request with the same key.
+  -- Emptied when the request is erased.
   body_hash TEXT NOT NULL,
   reference TEXT NOT NULL UNIQUE,
   shop_name TEXT NOT NULL,
@@ -13,8 +14,6 @@ CREATE TABLE shop_requests (
   language TEXT NOT NULL,
   state TEXT NOT NULL CHECK (state IN ('requested', 'approved', 'refused')),
   revision INTEGER NOT NULL DEFAULT 1,
-  -- The sender's network key, for the daily limit only.
-  network TEXT NOT NULL,
   created_at TEXT NOT NULL,
   decided_at TEXT,
   decision_note TEXT,

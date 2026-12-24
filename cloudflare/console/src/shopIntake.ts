@@ -1,6 +1,5 @@
 // The one way a request for a shop is stored. A public door may call only this.
 import { getDb } from '../../src/lib/db'
-import { auditStatement } from './audit'
 import { countStatement, retryAfter, type Gate } from './counters'
 import { sha256Hex } from './crypto'
 import type { ConsoleEnv } from './env'
@@ -67,10 +66,10 @@ async function store(env: ConsoleEnv, values: ShopRequest, hash: string, network
     // and the counts and the audit row follow only the row this call really wrote.
     const results = await db.batchOnce([
       {
-        sql: `INSERT INTO shop_requests (request_key, body_hash, reference, shop_name, address, contact_name, phone, plan, language, state, network, created_at)
-          SELECT @request_key, @hash, @reference, @shop_name, @address, @contact_name, @phone, @plan, @language, 'requested', @network, @at
+        sql: `INSERT INTO shop_requests (request_key, body_hash, reference, shop_name, address, contact_name, phone, plan, language, state, created_at)
+          SELECT @request_key, @hash, @reference, @shop_name, @address, @contact_name, @phone, @plan, @language, 'requested', @at
           WHERE ${free.join(' AND ')} AND ${waitingCount} < @maxWaiting ON CONFLICT DO NOTHING`,
-        params: { ...values, hash, reference, network, at, ...gateParams, maxWaiting: PLATFORM_LIMITS.waitingRequests },
+        params: { ...values, hash, reference, at, ...gateParams, maxWaiting: PLATFORM_LIMITS.waitingRequests },
       },
       ...gates.map((gate) => countStatement(gate, now, mine)),
       {

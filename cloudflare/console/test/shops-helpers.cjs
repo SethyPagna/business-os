@@ -64,7 +64,7 @@ async function openShops(client, page = 'shops') {
   await settle()
   const find = (id, test) => ids[id].all().find(test)
   return {
-    ids, redirects, stored,
+    ids, redirects, stored, settle,
     text: (id) => ids[id].textContent,
     form: () => find('waiting', (node) => node.tag === 'form'),
     async press(label, id = 'waiting') { find(id, (node) => node.tag === 'button' && node.textContent === label).dispatch('click'); await settle() },

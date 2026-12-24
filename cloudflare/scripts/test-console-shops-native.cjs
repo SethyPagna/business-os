@@ -34,6 +34,8 @@ const submit = (t, raw, network = NETWORK) => t.load(INTAKE).submitShopRequest(t
 const requests = (t) => t.rows('SELECT * FROM shop_requests ORDER BY id')
 const shops = (t) => t.rows('SELECT * FROM shops ORDER BY id')
 const audits = (t, event) => t.rows('SELECT * FROM audit_log WHERE event = ?', event)
+const insertRequest = (t) => t.db.prepare(`INSERT INTO shop_requests (request_key, body_hash, reference, shop_name, address, contact_name, phone, plan, language, state, created_at)
+  VALUES (?, 'h', ?, 'n', ?, 'c', ?, 'basic', 'en', ?, '2026-01-01T00:00:00.000Z')`)
 
 async function owner(options) {
   const t = world(options)
@@ -44,7 +46,7 @@ async function owner(options) {
   const token = { 'X-Console-Token': res.body.token }
   const code = () => { t.freshStep(); return { ...token, 'X-Console-Code': t.totp() } }
   const approve = (id, body = {}, headers = code()) => b.post(`/api/shop-requests/${id}/approve`, { revision: 1, address: 'sunrise-mart', plan: 'basic', ...body }, { headers })
-  const refuse = (id, body = {}, headers = token) => b.post(`/api/shop-requests/${id}/refuse`, { revision: 1, note: 'No', ...body }, { headers })
+  const refuse = (id, body = {}, headers = code()) => b.post(`/api/shop-requests/${id}/refuse`, { revision: 1, note: 'No', ...body }, { headers })
   return { t, b, token, code, approve, refuse }
 }
 
@@ -69,7 +71,7 @@ async function exampleStoredOnce(options) {
   assert.equal(requests(t).length, 1)
   assert.equal(audits(t, 'shop_requested').length, 1)
   assert.equal(audits(t, 'shop_requested')[0].detail, String(requests(t)[0].id))
-  assert.equal(requests(t)[0].phone, '+85512345678')
+  assert.equal(requests(t)[0].phone, PHONE)
   assert.equal(requests(t)[0].state, 'requested')
 }
 check('2 the contract example is stored once, and sending it again answers with the same reference', exampleStoredOnce)
@@ -139,14 +141,16 @@ mutant('a waiting request holds the address', { file: INTAKE, find: 'FROM shops 
 async function samePhoneOnce(options) {
   const t = world(options)
   assert.equal((await submit(t, request())).status, 201)
-  assert.deepEqual(await submit(t, request({ phone: '+855 000 111 222' })), { status: 409, code: 'already_requested' })
+  for (const phone of ['+855 000 111 222', '855000111222', '0000111222']) {
+    assert.deepEqual(await submit(t, request({ phone })), { status: 409, code: 'already_requested' }, phone)
+  }
   assert.equal(requests(t).length, 1)
   assert.equal(t.rows("SELECT count FROM rate_counters WHERE bucket = 'console:shop:network'")[0].count, 1, 'a refusal counts for nothing')
 }
 check('7 the same phone cannot wait twice for one address', samePhoneOnce)
 mutant('a waiting duplicate is not named', { file: INTAKE, find: 'if (waiting) return', replace: 'if (false) return' }, samePhoneOnce)
 
-const nth = (i) => request({ address: `shop-no${i}`, phone: `+85500${String(1000000 + i)}` })
+const nth = (i) => request({ address: `shop-no${i}`, phone: `+855000${String(100000 + i)}` })
 const tooMany = (answer, t, stored) => {
   assert.equal(answer.status, 429, JSON.stringify(answer))
   assert.equal(answer.code, 'too_many_requests')
@@ -182,9 +186,8 @@ check('8 all networks together store forty a day', fortyADay)
 mutant('a forty-first is stored', { file: LIMITS, find: 'requestsPerDay: 40', replace: 'requestsPerDay: 41' }, fortyADay)
 async function twoHundredWaiting(options) {
   const t = world(options)
-  const insert = t.db.prepare(`INSERT INTO shop_requests (request_key, body_hash, reference, shop_name, address, contact_name, phone, plan, language, state, network, created_at)
-    VALUES (?, 'h', ?, 'n', ?, 'c', ?, 'basic', 'en', 'requested', 'net', '2026-01-01T00:00:00.000Z')`)
-  for (let i = 0; i < 200; i += 1) insert.run(`k${i}`, `r${i}`, `wait${i}`, `p${i}`)
+  const insert = insertRequest(t)
+  for (let i = 0; i < 200; i += 1) insert.run(`k${i}`, `r${i}`, `wait${i}`, `p${i}`, 'requested')
   tooMany(await submit(t, nth(1)), t, 200)
 }
 check('8 two hundred requests may wait', twoHundredWaiting)
@@ -206,6 +209,17 @@ async function approvalNeedsTheOwnerAndACode(options) {
 }
 check('9 approval needs the session, the token and a right code', approvalNeedsTheOwnerAndACode)
 mutant('the six-digit code is not asked', { file: SHOPS, find: 'const refused = await requireRecentCode(c)', replace: 'const refused = null' }, approvalNeedsTheOwnerAndACode)
+
+check('9 refusal needs a right code, and a wrong one counts', async () => {
+  const { t, refuse, token } = await owner()
+  await submit(t, request())
+  const without = await refuse(1, {}, token)
+  assert.deepEqual([without.status, without.body.code], [403, 'code_required'])
+  const wrong = await refuse(1, {}, { ...token, 'X-Console-Code': t.wrongCode() })
+  assert.deepEqual([wrong.status, wrong.body.code], [403, 'code_wrong'])
+  assert.equal(t.rows('SELECT SUM(wrong_codes) AS n FROM sessions')[0].n, 1)
+  assert.deepEqual([requests(t)[0].state, requests(t)[0].revision, audits(t, 'shop_request_refused').length], ['requested', 1, 0])
+})
 
 async function approvalMakesOneShop(options) {
   const { t, approve } = await owner(options)
@@ -309,7 +323,8 @@ mutant('a decided request can be approved', { file: SHOPS, find: "\"id = @id AND
 
 async function oldOnesErased(options) {
   const { t, b, refuse } = await owner(options)
-  await submit(t, request())
+  const first = request()
+  await submit(t, first)
   await submit(t, request({ address: 'other-mart' }))
   assert.equal((await refuse(1)).status, 200)
   assert.equal((await refuse(2)).status, 200)
@@ -320,11 +335,26 @@ async function oldOnesErased(options) {
   const [old, newer] = requests(t)
   assert.deepEqual([old.shop_name, old.contact_name, old.phone, old.decision_note, !!old.erased_at], ['', '', '', '', true])
   assert.deepEqual([newer.shop_name, newer.phone, newer.decision_note, newer.erased_at], ['Marker Shop', PHONE, 'No', null])
+  assert.deepEqual([old.body_hash, newer.body_hash.length, 'network' in old], ['', 64, false])
+  for (const secret of [PHONE, CONTACT, 'Marker Shop']) assert.ok(!JSON.stringify(old).includes(secret), secret)
+  assert.deepEqual(await submit(t, first), { status: 409, code: 'request_key_reused' }, 'a very late repeat')
   await b.get('/api/shops')
   assert.deepEqual(audits(t, 'shop_request_erased').map((r) => r.detail), ['1'])
 }
-check('15 refused requests lose name, phone and note after ninety days', oldOnesErased)
+check('15 refused requests lose name, phone, note and hash after ninety days', oldOnesErased)
 mutant('nothing is erased', { file: LIMITS, find: 'eraseRefusedAfterDays: 90', replace: 'eraseRefusedAfterDays: 900' }, oldOnesErased)
+mutant('the hash survives erasure', { file: SHOPS, find: "body_hash = '', ", replace: '' }, oldOnesErased)
+
+async function listSurvivesFailedCleanUp(options) {
+  const { t, b } = await owner(options)
+  await submit(t, request())
+  t.log.failOn = /UPDATE shop_requests SET shop_name/
+  const res = await b.get('/api/shops')
+  assert.equal(res.status, 200, res.text)
+  assert.equal(res.body.requests.length, 1)
+}
+check('15 the list is shown when the clean-up fails', listSurvivesFailedCleanUp)
+mutant('a failed clean-up takes the list down', { file: SHOPS, find: "console.error('[console] old requests not erased'", replace: "throw error; console.error('[console] old requests not erased'" }, listSurvivesFailedCleanUp)
 
 async function unknownAlike(options) {
   const { t, approve, refuse } = await owner(options)
@@ -344,8 +374,7 @@ mutant('a padded number names a request', { file: SHOPS, find: '/^[1-9]\\d{0,14}
 
 check('16 the list shows waiting first, then decided, newest first, page by page', async () => {
   const { t, b } = await owner()
-  const insert = t.db.prepare(`INSERT INTO shop_requests (request_key, body_hash, reference, shop_name, address, contact_name, phone, plan, language, state, network, created_at)
-    VALUES (?, 'h', ?, 'n', ?, 'c', ?, 'basic', 'en', ?, 'net', '2026-01-01T00:00:00.000Z')`)
+  const insert = insertRequest(t)
   for (let i = 1; i <= 120; i += 1) insert.run(`k${i}`, `r${i}`, `page${i}`, `p${i}`, i % 2 ? 'requested' : 'approved')
   const seen = []
   let before = null
@@ -360,8 +389,30 @@ check('16 the list shows waiting first, then decided, newest first, page by page
   const odd = Array.from({ length: 60 }, (_, i) => 119 - 2 * i)
   assert.deepEqual(seen.map((r) => r.id), [...odd, ...odd.map((id) => id + 1)])
   assert.ok(!('network' in seen[0]) && !('body_hash' in seen[0]) && !('request_key' in seen[0]))
-  assert.equal((await b.get('/api/shops?before=abc')).status, 400)
+  for (const bad of ['abc', '1', 'x1', 'w0', 'w01', 'd']) assert.equal((await b.get(`/api/shops?before=${bad}`)).status, 400, bad)
 })
+
+// Between the first and second page, the last row shown and one further down are refused elsewhere.
+async function decidedBetweenPages(options) {
+  const { t, b } = await owner(options)
+  const insert = insertRequest(t)
+  for (let i = 1; i <= 120; i += 1) insert.run(`k${i}`, `r${i}`, `page${i}`, `p${i}`, 'requested')
+  const first = (await b.get('/api/shops')).body
+  assert.equal(first.nextBefore, 'w71')
+  t.db.exec("UPDATE shop_requests SET state = 'refused' WHERE id IN (30, 71)")
+  const seen = [...first.requests]
+  for (let before = first.nextBefore; before;) {
+    const res = await b.get(`/api/shops?before=${before}`)
+    assert.equal(res.status, 200, res.text)
+    seen.push(...res.body.requests)
+    before = res.body.nextBefore
+  }
+  const waiting = seen.filter((r) => r.state === 'requested').map((r) => r.id)
+  assert.deepEqual(waiting, Array.from({ length: 120 }, (_, i) => 120 - i).filter((id) => id !== 30))
+  assert.deepEqual(seen.filter((r) => r.state === 'refused').map((r) => r.id), [71, 30])
+}
+check('16 a decision made between two pages skips no request', decidedBetweenPages)
+mutant('the cursor forgets its group', { file: SHOPS, find: "const pastWaiting = cursor?.[1] === 'd'", replace: "const pastWaiting = !!cursor && (await getDb(c.env).prepare('SELECT state FROM shop_requests WHERE id = @id').get<{ state: string }>({ id: before }))?.state !== 'requested'" }, decidedBetweenPages)
 
 async function nothingPrivateSaid(options) {
   // A mutant run leaves its own lines behind; only this run's are judged.
@@ -389,9 +440,12 @@ mutant('the failed request is logged', { file: INTAKE, find: "(error as Error)?.
 const ROUTES = {
   '/api/plans/draft': 'plain', '/api/signin': 'plain', '/api/setup/start': 'plain', '/api/setup/confirm': 'plain',
   '/api/session/touch': 'plain', '/api/signout': 'plain', '/api/signout-all': 'plain',
-  '/api/shop-requests/:id/approve': 'code', '/api/shop-requests/:id/refuse': 'plain',
+  '/api/shop-requests/:id/approve': 'code', '/api/shop-requests/:id/refuse': 'code',
 }
-const CODE_BODIES = { '/api/shop-requests/:id/approve': { revision: 1, address: 'sunrise-mart', plan: 'basic' } }
+const CODE_BODIES = {
+  '/api/shop-requests/:id/approve': { revision: 1, address: 'sunrise-mart', plan: 'basic' },
+  '/api/shop-requests/:id/refuse': { revision: 1, note: 'No' },
+}
 async function routeTable(options) {
   const { t, b, token } = await owner(options)
   const source = fs.readFileSync(path.join(ROOT, 'console', 'src', 'index.ts'), 'utf8')
@@ -403,10 +457,32 @@ async function routeTable(options) {
     const res = await b.post(route.replace(':id', '1'), CODE_BODIES[route], { headers: token })
     assert.deepEqual([res.status, res.body.code], [403, 'code_required'], route)
   }
-  assert.equal(ROUTES['/api/shop-requests/:id/approve'], 'code')
+  assert.deepEqual(Object.keys(ROUTES).filter((route) => ROUTES[route] === 'code'), Object.keys(CODE_BODIES))
 }
-check('18 every write route is listed, and approval asks the code', routeTable)
+check('18 every write route is listed, and both decisions ask the code', routeTable)
 mutant('the approval route asks no code', { file: SHOPS, find: 'const refused = await requireRecentCode(c)', replace: 'const refused = null' }, routeTable)
+mutant('the refuse route asks no code', { file: SHOPS, find: 'const unproven = await requireRecentCode(c)', replace: 'const unproven = null' }, routeTable)
+
+// Every signed-in route of the shops: no session is turned away, and a write also needs the token.
+async function signedInOnly(options) {
+  const { t, b, code } = await owner(options)
+  await submit(t, request())
+  const stranger = t.browser('198.51.100.9')
+  const routes = [['GET', '/api/shops'], ...Object.entries(CODE_BODIES).map(([route, body]) => ['POST', route.replace(':id', '1'), body])]
+  assert.equal(routes.length, 3)
+  for (const [method, url, body] of routes) {
+    const res = await stranger.request(method, url, { json: body })
+    assert.deepEqual([res.status, res.body.code], [401, 'signed_out'], url)
+    if (method === 'GET') continue
+    const headers = code()
+    delete headers['X-Console-Token']
+    const bare = await b.request(method, url, { json: body, headers })
+    assert.deepEqual([bare.status, bare.body.code], [403, 'token_refused'], url)
+  }
+  assert.deepEqual([requests(t)[0].state, requests(t)[0].revision, shops(t).length], ['requested', 1, 1])
+}
+check('18 the shop routes refuse a caller without a session, and a write without the token', signedInOnly)
+mutant('the refuse route asks no session', { file: 'console/src/index.ts', find: "app.post('/api/shop-requests/:id/refuse', requireSession, ", replace: "app.post('/api/shop-requests/:id/refuse', " }, signedInOnly)
 
 check('19 the shops start with BM Shop alone, on the highest plan', () => {
   const t = world()
@@ -445,25 +521,81 @@ check('the page approves and refuses through the real routes, in both languages'
   form.code.value = code()['X-Console-Code']
   await page.submit()
   assert.deepEqual(page.shown(), ['This address is reserved.'])
+  assert.ok(form.code.value, 'a code that was not checked stays')
   addShop(t, 'held-mart', 'live')
   form.address.value = 'held-mart'
   await page.submit()
   assert.deepEqual(page.shown(), ['This address is taken.'])
+  assert.equal(form.code.value, '', 'a spent code is emptied')
   form.address.value = 'other-mart'
   form.code.value = code()['X-Console-Code']
   await page.submit()
   assert.equal(page.text('count'), '(1)')
   assert.ok(page.text('shops').includes('Approved. Not created yet.'))
+  assert.ok(requests(t).every((r) => page.text('waiting').includes(r.reference)), 'references are shown')
+  assert.ok(page.text('waiting').includes('Approved '))
   await page.press('Refuse')
+  const refusal = page.form().elements
   t.db.prepare('UPDATE shop_requests SET revision = 5 WHERE id = 1').run()
+  refusal.code.value = code()['X-Console-Code']
   await page.submit()
   assert.deepEqual(page.shown(), ['This request changed. Reload.'])
+  assert.equal(refusal.code.value, '')
   t.db.prepare('UPDATE shop_requests SET revision = 1 WHERE id = 1').run()
+  refusal.code.value = code()['X-Console-Code']
   await page.submit()
   assert.equal(page.text('count'), '(0)')
+  assert.equal(page.form(), undefined)
+  assert.ok(page.text('waiting').includes('Refused '))
+  assert.ok(page.text('waiting').includes(PHONE), 'a refused request stays visible')
   await page.language()
   assert.ok(page.text('shops').includes('បានយល់ព្រម។ មិនទាន់បង្កើត។'))
+  assert.ok(page.text('waiting').includes('បានបដិសេធ'))
   assert.deepEqual(page.redirects, [])
+})
+
+// The owner's browser, with an answer replaced after the real request has been handled.
+const answering = (b, change) => ({ request: async (method, url, options) => change(method, url, await b.request(method, url, options)) })
+
+async function approveOnPage(page, code) {
+  await page.press('Approve')
+  page.form().elements.code.value = code()['X-Console-Code']
+  await page.submit()
+}
+
+check('the page: an approval whose list reload fails is not reported as failed', async () => {
+  const { t, b, code } = await owner()
+  await submit(t, request())
+  let down = false
+  const page = await openShops(answering(b, (method, url, answer) => (down && url === '/api/shops' ? { status: 500, body: { code: 'server_error' } } : answer)))
+  down = true
+  await approveOnPage(page, code)
+  assert.equal(requests(t)[0].state, 'approved')
+  assert.equal(page.form(), undefined)
+  assert.equal(page.text('message'), 'List not loaded. Reload.')
+})
+
+check('the page: a lost or failed answer to a decision is "result unknown"', async () => {
+  for (const lose of [() => ({ status: 500, body: { code: 'server_error' } }), () => { throw new Error('offline') }]) {
+    const { t, b, code } = await owner()
+    await submit(t, request())
+    const page = await openShops(answering(b, (method, url, answer) => (url.endsWith('/approve') ? lose() : answer)))
+    await approveOnPage(page, code)
+    assert.deepEqual(page.shown(), ['Result unknown. Reload.'])
+    assert.equal(page.form().elements.code.value, '')
+  }
+})
+
+check('the page: "Show more" pressed twice loads one page', async () => {
+  const { t, b } = await owner()
+  const insert = insertRequest(t)
+  for (let i = 1; i <= 120; i += 1) insert.run(`k${i}`, `r${i}`, `page${i}`, `p${i}`, 'requested')
+  const page = await openShops(b)
+  page.ids.more.dispatch('click')
+  page.ids.more.dispatch('click')
+  await page.settle()
+  assert.equal(page.ids.waiting.all().filter((node) => node.className === 'request').length, 100)
+  assert.equal(page.ids.more.hidden, false)
 })
 check('the home page link is named in the chosen language', async () => {
   const { b } = await owner()
