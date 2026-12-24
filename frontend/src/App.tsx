@@ -37,7 +37,7 @@ import { usePullToRefresh } from './components/shared/usePullToRefresh.ts'
 import { STORAGE_KEYS } from './constants.ts'
 import { refreshAppData } from './utils/appRefresh.ts'
 import { optionalAppOperation, setAppUpdateUnsavedWorkNotice } from './utils/appUpdate.ts'
-import { restartAskingOnce } from './utils/oldAppRestart.ts'
+import { escapeAnswersOnly, restartAskingOnce } from './utils/oldAppRestart.ts'
 import { useConfirmDialog } from './components/shared/useConfirmDialog.tsx'
 import { translateOr } from './utils/translationFallback.ts'
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
@@ -1254,6 +1254,8 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
   oldAppBarRef.current = Boolean(presentation?.restart)
   // A question left open when its bar goes would otherwise appear again at the next save error.
   useEffect(() => { if (!presentation?.restart) cancelConfirm() }, [presentation?.restart, cancelConfirm])
+  const questionOpen = confirmDialog !== null
+  useEffect(() => (questionOpen ? escapeAnswersOnly(window, cancelConfirm) : undefined), [questionOpen, cancelConfirm])
   if (!presentation) return null
   if (presentation.unknownOutcome && locallyPresented) return null
   const restartNow = async () => {

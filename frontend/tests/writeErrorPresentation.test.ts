@@ -165,6 +165,31 @@ assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /
   assert.equal(shown(true, null), 'waiting', 'it comes back when the old-app bar goes')
   assert.equal(shown(false, { code: 'client_request_id_required' }), 'waiting', 'no old-app bar is drawn for another user')
 }
+// Escape on the question closes the question only. Windows under it listen on document; window hears the key first.
+{
+  const bundle = buildSync({ stdin: { contents: "export { escapeAnswersOnly } from './src/utils/oldAppRestart.ts'", resolveDir: fileURLToPath(new URL('../', import.meta.url)) }, bundle: true, write: false, platform: 'node', format: 'cjs' }).outputFiles[0].text
+  const module = { exports: {} as any }
+  vm.runInNewContext(bundle, { module, exports: module.exports, window: {}, document: {}, console })
+  const windowListeners = new Set<(event: any) => void>()
+  const window = { addEventListener(type: string, fn: any, capture: boolean) { assert.deepEqual([type, capture], ['keydown', true]); windowListeners.add(fn) }, removeEventListener(_type: string, fn: any) { windowListeners.delete(fn) } }
+  let below = 0, answered = 0
+  const press = (key: string) => {
+    let stopped = false, prevented = false
+    const event = { key, preventDefault() { prevented = true }, stopPropagation() { stopped = true } }
+    for (const listener of windowListeners) listener(event)
+    if (!stopped) below++
+    return prevented
+  }
+  const stop = module.exports.escapeAnswersOnly(window, () => { answered++ })
+  assert.equal(press('Escape'), true)
+  assert.deepEqual([answered, below], [1, 0], 'the window underneath does not hear it')
+  press('Enter')
+  assert.deepEqual([answered, below], [1, 1], 'other keys pass')
+  stop()
+  assert.equal(windowListeners.size, 0)
+  const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8')
+  assert.match(app, /const questionOpen = confirmDialog !== null\s+useEffect\(\(\) => \(questionOpen \? escapeAnswersOnly\(window, cancelConfirm\) : undefined\), \[questionOpen, cancelConfirm\]\)[\s\S]*?if \(!presentation\) return null/, 'listening exactly while the question is open')
+}
 assert.notEqual(presentWriteError({ code: 'validation_failed' }, translate(en)).restart, true)
 
 const rejectedKhmer = presentWriteError({ code: 'validation_failed' }, translate(km))

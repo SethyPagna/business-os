@@ -25,6 +25,18 @@ function loadFromNetwork(): void {
   window.location.replace(url.toString())
 }
 
+// While the question is open, Escape is its "no" and nothing else's: the windows under it listen on document, and window hears a key first.
+export function escapeAnswersOnly(target: Window, answerNo: () => void): () => void {
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape') return
+    event.preventDefault()
+    event.stopPropagation()
+    answerNo()
+  }
+  target.addEventListener('keydown', onKeyDown, true)
+  return () => target.removeEventListener('keydown', onKeyDown, true)
+}
+
 // An app too old to save cannot follow "save it first", so unsaved work gets one question instead.
 // Most windows register no dirty work, so an open one is asked about as well.
 export async function restartAskingOnce(askToLoseWork: () => Promise<boolean>, windowOpen = false): Promise<OldAppRestartResult> {
