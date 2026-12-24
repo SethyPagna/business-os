@@ -268,11 +268,11 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.equal(inPopover(s, 'data-popover-status-word').length, 0, 'a checked or not counted row: the product name only, no status word')
   }],
   // ---- E (review F7): a blind count has its own icon; a waiting count keeps its recorded status readable in the header. ----
-  ['a count typed by a viewer who sees no stock wears its own icon, not the green check of matches stock; a pending row names the status recorded before it', async () => {
+  ['a count typed by a viewer who sees no stock wears the one neutral draft icon, never a check or an x; a pending row names the status recorded before it', async () => {
     const blind = await mount({ products: [{ id: 951, name: 'Q', quantity: 5, check_status: 'not_checked' }], canViewStock: false, canViewCounts: false, lotCounts: false, drafts: { 951: { selected: true, count: '4', checked: false, note: '' } } })
     const svg = statusButton(blind, 951).querySelectorAll('svg')[0]
     assert.equal(statusButton(blind, 951).getAttribute('data-check-status-kind'), 'draft_counted')
-    assert.ok((svg.getAttribute('class') ?? '').includes('lucide-clipboard-check') && !(svg.getAttribute('class') ?? '').includes('lucide-check '), 'blind count: its own icon, distinct from the green check')
+    assert.ok((svg.getAttribute('class') ?? '').includes('lucide-circle-dot') && !/lucide-(check|x|clipboard-check) /.test((svg.getAttribute('class') ?? '') + ' '), 'blind count: the neutral draft icon')
     await blind.unmount(); live.pop()
     const s = await mount({ products: [{ id: 952, name: 'P', quantity: 5, check_status: 'issue', check_pending: true }], lotCounts: false })
     await open(s, 952)
@@ -309,7 +309,8 @@ const cases: Array<[string, () => Promise<void>]> = [
     const expected: Array<[number, string, string, string, boolean]> = [
       [801, 'not_checked', 'lucide-circle-dashed', 'text-gray-400', false], [802, 'in_check', 'lucide-clock', 'text-sky-600', false], [803, 'checked', 'lucide-circle-dashed', 'text-gray-400', false],
       [804, 'checked', 'lucide-circle-dashed', 'text-gray-400', false], [805, 'pending', 'lucide-hourglass', 'text-amber-600', false],
-      [806, 'draft_ok', 'lucide-check', 'text-emerald-600', true], [807, 'draft_issue', 'lucide-x', 'text-red-600', true], [808, 'draft_empty', 'lucide-x', 'text-red-600', true],
+      // owner, 24 Dec: a typed count shows one neutral dot, never a check or an x; the words and the amber box carry any difference.
+      [806, 'draft_ok', 'lucide-circle-dot', 'text-blue-600', true], [807, 'draft_issue', 'lucide-circle-dot', 'text-blue-600', true], [808, 'draft_empty', 'lucide-circle-dot', 'text-amber-600', true],
     ]
     for (const [id, kind, icon, tone, ring] of expected) {
       const got = glyph(id)

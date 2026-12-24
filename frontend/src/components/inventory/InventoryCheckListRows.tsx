@@ -1,7 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import Check from 'lucide-react/dist/esm/icons/check.js'
 import CircleDashed from 'lucide-react/dist/esm/icons/circle-dashed.js'
-import ClipboardCheck from 'lucide-react/dist/esm/icons/clipboard-check.js'
+import CircleDot from 'lucide-react/dist/esm/icons/circle-dot.js'
 import ClipboardPlus from 'lucide-react/dist/esm/icons/clipboard-plus.js'
 import Clock from 'lucide-react/dist/esm/icons/clock.js'
 import Hourglass from 'lucide-react/dist/esm/icons/hourglass.js'
@@ -182,15 +181,13 @@ type RowProps = Omit<InventoryCheckListRowsProps, 'products' | 'sections' | 'dra
   onAdvance: (id: InventoryCheckId) => void
 }
 
-/** The icon of the count button: a grey dotted circle whatever was recorded (the row's own marks say the rest); a draft wears the icon of what it will be. */
-function statusIconOf(kind: RowStatusKind): { Icon: typeof Check; tone: string } {
+/** The icon of the count button: a grey dotted circle whatever was recorded (the row's own marks say the rest); a typed count wears one neutral dot (owner, 24 Dec: the number beside the figure before says the rest). */
+function statusIconOf(kind: RowStatusKind): { Icon: typeof CircleDot; tone: string } {
   switch (kind) {
     case 'not_checked': case 'waiting': case 'checked': return { Icon: CircleDashed, tone: 'text-gray-400 dark:text-gray-500' }
     case 'in_check': return { Icon: Clock, tone: 'text-sky-600 dark:text-sky-300' }
-    case 'draft_ok': return { Icon: Check, tone: 'text-emerald-600 dark:text-emerald-400' }
-    // A count typed by someone who sees no stock: counted, nothing to compare, so it must not wear the green check of "matches stock".
-    case 'draft_counted': return { Icon: ClipboardCheck, tone: 'text-teal-600 dark:text-teal-400' }
-    case 'draft_issue': case 'draft_empty': return { Icon: X, tone: 'text-red-600 dark:text-red-400' }
+    case 'draft_ok': case 'draft_issue': case 'draft_counted': return { Icon: CircleDot, tone: 'text-blue-600 dark:text-blue-400' }
+    case 'draft_empty': return { Icon: CircleDot, tone: 'text-amber-600 dark:text-amber-400' }
     case 'pending': return { Icon: Hourglass, tone: 'text-amber-600 dark:text-amber-400' }
   }
 }
