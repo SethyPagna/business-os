@@ -2,7 +2,8 @@
 // Change capture of the database move on local D1 (workerd), with the real Worker: two worlds from one seed (the
 // read-budget catalogue), one without capture and one with it.
 //  1. Every measured write route (scripts/read-budget/writes.cjs) answers the same with capture, and no row that changed
-//     is missing from _move_log.
+//     is missing from _move_log. Only REFUSED_BY_DESIGN may answer with a refusal, so the others really write. The route
+//     part runs on the paid plan: the free one refuses the longer returns and stock sessions before they write.
 //  2. The 3-line sale save, many times, alternating: time, rows read, rows written. Under 20 ms slower.
 //  3. Single write shapes as SQL: same results, row numbers and errors; rows and time of each.
 //  4. The phases, apply_pass and unixepoch('now','subsec') on D1; removing leaves the schema as it was.
@@ -31,6 +32,8 @@ const PART = process.env.MOVE_CAPTURE_PART
 assert.ok([undefined, 'routes', 'cost', 'shapes'].includes(PART), `MOVE_CAPTURE_PART ${PART}`)
 const runs = (part) => !PART || PART === part
 const REPS = 30
+/** Over the line limit, and a delete the shop must refuse. */
+const REFUSED_BY_DESIGN = ['w-stock-session-60-lines', 'w-delivery-contact-delete-refused']
 
 const report = []
 const out = (line = '') => { console.log(line); report.push(line) }
@@ -110,7 +113,18 @@ async function routePass(world, shapes) {
 async function routes(plain, captured, tables) {
   const before = await snapshot(captured.db, tables)
   const only = new RegExp(process.env.MOVE_CAPTURE_ONLY || '.')
-  const shapes = writeShapes(seedContext()).filter((shape) => shape.variant === 'base' && only.test(shape.id))
+  const every = writeShapes(seedContext()).filter((shape) => shape.variant === 'base')
+  // The seed's second branch is retired, which refuses a one-line transfer. A bulk transfer's preparation opens it, and
+  // that shape, which runs next, retires it again.
+  const openSecondBranch = every.find((shape) => shape.id === 'w-transfer-bulk-5-lines').prepare
+  const shapes = every.filter((shape) => only.test(shape.id)).map((shape) => (shape.id !== 'w-transfer-1-line' ? shape : {
+    ...shape,
+    prepare: async (world) => {
+      const row = await shape.prepare(world)
+      await openSecondBranch(world)
+      return row
+    },
+  }))
   console.log('write routes without capture')
   const left = await routePass(plain, shapes)
   console.log('write routes with capture')
@@ -131,8 +145,9 @@ async function routes(plain, captured, tables) {
     }
   }
   assert.deepEqual(different, [], 'capture changed an answer')
-  const fine = [...left.values()].filter((one) => one.status < 300).length
-  console.log(`PASS ${shapes.length} write routes answer the same (${fine} with a success status); ${changed} changed rows, all logged`)
+  const refused = shapes.filter((shape) => !(left.get(shape.id).status < 300)).map((shape) => shape.id)
+  assert.deepEqual(refused, shapes.filter((shape) => REFUSED_BY_DESIGN.includes(shape.id)).map((shape) => shape.id), 'a route was refused, so its write was not tried')
+  console.log(`PASS ${shapes.length} write routes answer the same (${shapes.length - refused.length} with a success status, ${refused.length} refused by design); ${changed} changed rows, all logged`)
 }
 
 async function sales(plain, captured) {
@@ -319,8 +334,9 @@ async function install(world) {
 }
 
 async function main() {
-  const plain = await bootWorld({ tier: 'free' })
-  const captured = await bootWorld({ tier: 'free' })
+  const tier = !SKIP_ROUTES && runs('routes') ? 'paid' : 'free'
+  const plain = await bootWorld({ tier, seedTier: 'free' })
+  const captured = await bootWorld({ tier, seedTier: 'free' })
   try {
     const before = await master(captured.db)
     const tables = await capturedTables(captured.db)
