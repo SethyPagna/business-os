@@ -20,9 +20,10 @@ All seven are text. A missing or extra field refuses the whole request. Lengths 
 
 ## Reserved addresses
 
-- Look-alikes read the same: `0` `o`; `1` `i` `l`; `3` `e`; `4` `a`; `5` `s`; `8` `b`; `rn` `nn` `m`; `vv` `w`; `cl` `d`. Final digits and one final `s` do not hide a word.
-- `admin`, `login`, `signin`, `support`, `flexos`, `khshop` and `businessos` are refused as any part between hyphens, or as parts joined (`flex-os`). The other reserved words are refused only as the whole address.
-- A part may not begin with `admin`, `flexos`, `khshop` or `businessos`, or end with `admin`. A word only inside a longer word is allowed (`badminton`).
+- Look-alikes read the same: `0` `o`; `1` `i` `l`; `3` `e`; `4` `a`; `5` `s`; `8` `b`; `rn` `nn` `m`; `vv` `w`; `cl` `d`. So `mall` reads as `mail` and is refused; `city-mall` is allowed.
+- `admin`, `login`, `signin`, `support`: refused as any part between hyphens or as parts joined (`log-in`), also with final digits or one final `s`; a part may not begin with `admin`, and no part or whole address may end with it.
+- `flexos`, `khshop`, `businessos`: no part may begin with one, and the address may not start with parts that join into one (`kh-shop-dara`); `dara-kh-shop` is allowed.
+- The other reserved words (`api app www home console platform scheduler market marketplace shop shops signup account accounts help mail status security billing pay test staging demo sample static assets cdn`) are refused only as the whole address, hyphens ignored (`sh-op`): `shop2` is allowed.
 
 ## Example
 

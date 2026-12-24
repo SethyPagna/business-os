@@ -49,7 +49,7 @@ const reasonOf = (field, value) => {
 
 check('address cases', () => {
   const cases = [
-    ['sunrise-mart', null], ['  Sunrise-Mart ', null], ['abc', null], ['a'.repeat(30), null], ['shop2', 'address_reserved'],
+    ['sunrise-mart', null], ['  Sunrise-Mart ', null], ['abc', null], ['a'.repeat(30), null], ['shop2', null],
     ['b-m', null], ['ab', 'address_rule'], ['bm', 'address_rule'], ['a'.repeat(31), 'address_rule'], ['1shop', 'address_rule'],
     ['two--hyphens', 'address_rule'], ['xn--abc', 'address_rule'], ['trailing-', 'address_rule'], ['-leading', 'address_rule'],
     ['has space', 'address_rule'], ['ហាង', 'address_rule'], ['under_score', 'address_rule'],
@@ -70,19 +70,38 @@ check('staff and platform look-alikes are reserved, ordinary names are not', () 
 })
 
 const REFUSED = [
-  'bm-admins', 'bm-admin1', 'bm-admin-1', 'bm-admin-login', 'my-admin-shop', 'bm-4dmin', 'bm-aclmin', 'bm-adnnin', 'my-flexos',
-  'the-khshop', 'login-help', 'support-team', 'bm-a-d-m-i-n', 'my-flex-os', 'sysadmin-tools', 'shop2', 'demo2', 'tests', 'homes',
-  'signin-kh', 'my-supports', 'administrative-help', 'khshopping', 'flexoshop', 'zz-admin', 'adminzz', 'bm-ad-min', 'bmad-min',
-  'fl3xos', 'sh0p', 'l0gin', 'ap1', 'rna1l', 'khshop', 'businessos', 'assets', 'status',
+  // Staff words: any part, neighbouring parts, with a number or an "s", look-alikes.
+  'bm-admins', 'bm-admin1', 'bm-admin-1', 'bm-admin-login', 'my-admin-shop', 'bm-4dmin', 'bm-aclmin', 'bm-adnnin', 'login-help',
+  'support-team', 'bm-a-d-m-i-n', 'sysadmin-tools', 'signin-kh', 'my-supports', 'log-in-help', 'shop-sign-in', 'kh-l0gin-99',
+  'administrative-help', 'zz-admin', 'adminzz', 'bm-ad-min', 'bmad-min', 'l0gin',
+  // Our names: in one part, or across hyphens at the start.
+  'my-flexos', 'the-khshop', 'khshop2', 'flexos-store', 'khshopping', 'flexoshop', 'kh-shop', 'kh-shop-dara', 'flex-os',
+  'flex-os-store', 'k-h-shop', 'fl3xos', 'khshop', 'businessos', 'business-os', 'beauty-khshop-168',
+  // Other reserved words, only as the whole address.
+  'shop', 'sh0p', 'shops', 'sh-op', 'mail', 'ma1l', 'rna1l', 'mall', 'test', 'demo', 'home', 'market', 'ap1', 'assets', 'status',
 ]
 const ACCEPTED = [
-  'badminton-shop', 'flexo-shop', 'flexo-sports', 'sunrise-mart', 'sokha-mart', 'lotus-beauty', 'my-business', 'flex-gym',
-  'admiral-tea', 'shop-mart', 'home-decor', 'help-u', 'coffee-shop-24', 'bm-shop', 'sunrise-shop2', 'mobile-phones',
-  'bags-and-shoes', 'glasses-house', 'bloginn-cafe', 'loginova-style', 'badminton-club2', 'workshops-kh', 'bishop-tea', 'shophouse',
-  'mart-168', 'rice-4u', 'sunnys-nails', 'kids-books2', 'clinic-care', 'demo-kitchen',
+  // A reserved word with a number or an "s", or beside other words.
+  'shop2', 'shop168', 'home88', 'market24', 'demo2', 'tests', 'homes', 'apps', 'pays', 'city-mall', 'shop-mart', 'demo-kitchen',
+  'home-decor', 'help-u', 'coffee-shop-24', 'bm-shop', 'sunrise-shop2', 'phone-shop', 'shop-99', 'mart-168', 'test-kitchen',
+  'pay-less-mart', 'mail-boxes', 'status-fashion', 'api-cafe', 'sport88-cafe',
+  // "KH shop" away from the start is a shop's name.
+  'dara-kh-shop', 'beauty-kh-shop-168', 'my-flex-os', 'sokha-kh-shop', 'phone-kh-shop-24', 'bm-business-os',
+  // A word only inside a longer word.
+  'badminton-shop', 'badminton-club2', 'paypoint-kh', 'contest-gifts', 'supporters-club', 'supportive-care', 'bloginn-cafe',
+  'loginova-style', 'catalogin-books', 'workshops-kh', 'bishop-tea', 'shophouse', 'papaya-juice', 'testimony-books',
+  'admiral-tea', 'flexo-shop', 'flexo-sports', 'flex-gym',
+  // Ordinary names.
+  'sunrise-mart', 'sokha-mart', 'lotus-beauty', 'my-business', 'mobile-phones', 'bags-and-shoes', 'glasses-house', 'rice-4u',
+  'sunnys-nails', 'kids-books2', 'clinic-care', 'kh-mart', 'kh-phone', 'khmer-store', 'phnom-penh-mart', 'siem-reap-cafe',
+  'battambang-rice', 'kampot-pepper', 'takeo-market', 'kandal-fruits', 'orussey-beauty', 'toul-kork-phones', 'bkk-coffee',
+  'olympic-sports', 'russian-market-bags', 'central-market-88', 'angkor-silk-99', 'mekong-fish', 'srey-neang-beauty',
+  'vanna-store', 'dara-phone-168', 'chenda-cosmetics', 'lucky-mart-24', 'green-mango-cafe', 'happy-baby-store',
+  'golden-rice-mill', 'sreyleak-fashion', 'heng-heng-99', 'rithy-electronics', 'kimly-pharmacy', 'bopha-flowers',
 ]
 
 check('a staff or reserved word is refused as a whole part, not inside a longer word', () => {
+  assert.ok(ACCEPTED.length >= 80 && REFUSED.length >= 40)
   const wrong = [...REFUSED.filter((value) => reasonOf('address', value) !== 'address_reserved'),
     ...ACCEPTED.filter((value) => reasonOf('address', value) !== null)]
   assert.deepEqual(wrong, [])
@@ -167,7 +186,7 @@ check('only the seven fields, all present, all text; the request key is a lower-
 })
 
 check('red when the reserved words lose the look-alike key', () => {
-  const broken = load(RULES, { file: RULES, find: 'RESERVED_KEYS.has(key) || ', replace: '' })
+  const broken = load(RULES, { file: RULES, find: 'RESERVED_KEYS.has(wordKey(address))', replace: 'false' })
   assert.equal(broken.parseShopRequest(body({ address: 'sh0p' })).code, 'ok')
   assert.equal(parse({ address: 'sh0p' }).code, 'invalid')
 })
