@@ -71,6 +71,11 @@ export default function InventoryCheckCountPopover({ product, draft, byBatch, lo
   // The counted dates the header needs (the Matches stock tick, the Total box): the row's own at the first paint, null while the entries have not reported them, [] when there is no per-date counting.
   const [dates, setDates] = useState<InventoryCheckLotRow[] | null>(!perBatch ? [] : carried ? product.lot_rows! : null)
   const [more, setMore] = useState(false)
+  // Only dates this popover had to read may give way to one total. Dates the row carried stay while the row is read again (a Set showed another date moved), and are drawn anew from the row that comes back.
+  const [readHere] = useState(!carried)
+  const stale = product.lots_stale === true
+  const [row, setRow] = useState({ stale, reread: 0 })
+  if (row.stale !== stale) setRow({ stale, reread: row.reread + (!stale && !readHere ? 1 : 0) })
   const bodyRef = useRef<HTMLDivElement | null>(null)
   // A retry builds a new lazy component (a rejected one stays rejected); the key makes the entries mount again.
   const [entriesTry, setEntriesTry] = useState(0)
@@ -92,7 +97,7 @@ export default function InventoryCheckCountPopover({ product, draft, byBatch, lo
   const ready = !perBatch || dates !== null
   const rows = dates ?? []
   // Dates read here that cannot tell the whole story (more than one count carries, or units on no date) give way to the one Total box.
-  const batches = byBatch && rows.length > 0 && (carried || !(more || datesMissBranch(product.quantity, rows)))
+  const batches = byBatch && rows.length > 0 && (!readHere || carried || !(more || datesMissBranch(product.quantity, rows)))
   // Focus the first entry once the entries exist.
   useEffect(() => { if (ready) bodyRef.current?.querySelector<HTMLInputElement>('input[data-popover-count]')?.focus() }, [ready])
 
@@ -135,7 +140,7 @@ export default function InventoryCheckCountPopover({ product, draft, byBatch, lo
       {perBatch ? <LotEntriesBoundary key={entriesTry} onRetry={() => { InventoryCheckLotEntries = newLotEntries(); setEntriesTry(value => value + 1) }}
         failed={retry => <p data-popover-chunk-failed role="alert" className="ui-error-field flex items-center gap-1"><span className="min-w-0 flex-1 break-words">{tr('inventory_check_popover_chunk_failed', 'The received dates could not load. Your counts are kept.')}</span>
           <button type="button" data-popover-action="retry-entries" className={tool} aria-label={tr('retry', 'Retry')} title={tr('retry', 'Retry')} onClick={retry}><RotateCcw className="h-4 w-4" aria-hidden="true" /></button></p>}>
-        <Suspense fallback={<p data-popover-loading role="status" className="px-1 py-2 text-gray-500 dark:text-gray-400">{tr('inventory_check_popover_loading', 'Loading received dates…')}</p>}><InventoryCheckLotEntries product={product} loadLots={loadLots!} carried={carried} onDates={(read, cut) => { setDates(read); setMore(cut) }}draftLots={draft?.lots} canViewCounts={canViewCounts} locked={locked} tr={tr} inputClass={input} toolClass={tool}
+        <Suspense fallback={<p data-popover-loading role="status" className="px-1 py-2 text-gray-500 dark:text-gray-400">{tr('inventory_check_popover_loading', 'Loading received dates…')}</p>}><InventoryCheckLotEntries key={row.reread} product={product} loadLots={loadLots!} carried={carried} onDates={(read, cut) => { setDates(read); setMore(cut) }}draftLots={draft?.lots} canViewCounts={canViewCounts} locked={locked} tr={tr} inputClass={input} toolClass={tool}
         sumText={dated.dates > 0 && dated.valid ? String(dated.counted) : '—'} progress={progress} onLotCount={(row, value) => onLotCount(product, row, value)} onEnter={onEnter} onSet={onLotSet} /></Suspense></LotEntriesBoundary> : null}
       {ready && !batches ? <div data-popover-single className="flex min-w-0 items-center gap-x-1.5 px-0.5">
         <span className="min-w-0 flex-1 font-semibold">{tr('inventory_check_popover_total', 'Total')}</span>

@@ -49,7 +49,7 @@ import { countDraftBaseKey, judgeRestored, keepsMovedMark, markStockMoved, moved
 import { checkDaysOf, dayChipsOf, type CheckDay } from './inventoryCheckDays.ts'
 import { finiteQuantity, parseCount } from './InventoryCheckCountEditor.tsx'
 import { fixStockOpening, fixStockRequestId, type FixStockOpening } from './inventoryCheckFixStock.ts'
-import { countsByTotal, countTextFromLots, incompleteLotAnswers, lotsSeenNow, lotSubmissionLine, lotTotals, rowSetPlan, splitSubmission, staleLotFigures, stockedDatesOf, uncountedDates, type SubmissionLotLine } from './inventoryCheckLots.ts'
+import { countsByTotal, countTextFromLots, datesMissBranch, incompleteLotAnswers, lotsSeenNow, lotSubmissionLine, lotTotals, rowSetPlan, splitSubmission, staleLotFigures, stockedDatesOf, uncountedDates, type SubmissionLotLine } from './inventoryCheckLots.ts'
 import { adjustStock } from '../../api/inventoryWriteTransport.ts'
 import { readInventoryCheckSessionUnits, readInventoryCheckSessionUnitsAll, readInventoryCheckTaskDetails } from '../../api/inventoryChecksTransport.ts'
 import { approveThenOfferSet, approveThenOfferSubject, type ShownUnits } from './inventoryCheckTaskApproveFlow.ts'
@@ -924,6 +924,15 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   }, [datesOrphaned])
   const directSetOn = lotCountsOn && data?.capabilities?.directSet === true && canWriteToServer && !!branchId
   // Set one received date to the figure typed on it. The person confirms the figure before and after; the row (and nothing else) takes the writer's answer, so no page is read.
+  // A Set answer (or refusal) carries the branch total of now. When the row's dates no longer add up to it, another date changed meanwhile: the row is marked changed, so it is not judged by its old dates
+  // (nor turned into one total), and read again by id. Its dates alone would not do: taking them moves the branch total a second time.
+  function readAgainIfDatesMiss(id: number, raw: WiredRaw) {
+    const row = wiredResult(raw).items.find(item => Number(item.id) === id)
+    if (!row || !datesMissBranch(row.quantity, row.lot_rows)) return
+    lotsReadSince.current.delete(id)
+    setChangedIds(previous => previous.includes(id) ? previous : [...previous, id])
+    void refreshChanged([id])
+  }
   async function setLotFromRow(product: InventoryCheckProduct, row: InventoryCheckLotRow, text: string): Promise<number | null> {
     const plan = rowSetPlan(row, text)
     const raw = wiredRaw.current
@@ -947,6 +956,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
       const next = patchWiredRaw(wiredRaw.current, { productId: id, branchId: Number(branchId), batchId: plan.batchId, after: answer?.after ?? { lotQuantity: plan.after, branchQuantity: Math.max(0, (product.quantity ?? 0) + plan.after - plan.before) } })
       wiredRaw.current = next
       setData(previous => wiredResult(next, previous))
+      readAgainIfDatesMiss(id, next)
       ownSets.current.set(id, Date.now())
       patchDraft(product, current => { const lots = { ...(current.lots ?? {}) }; delete lots[String(plan.batchId)]; return { lots, count: countTextFromLots(lots) } })
       notify(tr('inventory_check_set_done', 'Stock set'), 'success')
@@ -959,6 +969,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
         const next = patchWiredRaw(wiredRaw.current, { productId: id, branchId: Number(branchId), batchId: plan.batchId, current: figures })
         wiredRaw.current = next
         setData(previous => wiredResult(next, previous))
+        readAgainIfDatesMiss(id, next)
         setWriteError(`${tr('inventory_check_set_changed', 'Stock changed. Now:')} ${figures.lotQuantity}. ${tr('inventory_check_set_changed_hint', 'Check it and press Set again.')}`)
         result = figures.lotQuantity
       } else if (current()) {

@@ -61,6 +61,7 @@ const idText = (row: InventoryCheckLotRow) => [row.lotCode ? String(row.lotCode)
 
 export default function InventoryCheckLotEntries({ product, carried, loadLots, onDates, draftLots, canViewCounts, locked, tr, onLotCount, onSet, onEnter, sumText, progress, inputClass, toolClass }: InventoryCheckLotEntriesProps) {
   const [lots, setLots] = useState<Lots>(carried ? { state: 'ready', rows: product.lot_rows!, more: false } : { state: 'loading' })
+  const [readHere] = useState(!carried)
   // The dates this branch holds at 0, carried by the row: behind "Show empty received dates", never read here, never part of "matches stock".
   const [emptied, setEmptied] = useState<InventoryCheckLotRow[]>(() => product.empty_lot_rows ?? [])
   // One request when this opens, for a row that does not carry its dates in full. A late answer after it closed is dropped by the abort.
@@ -85,7 +86,7 @@ export default function InventoryCheckLotEntries({ product, carried, loadLots, o
   // No stocked date: the popover counts one total instead (its own box).
   if (lots.rows.length === 0) return null
   // Dates just read that cannot tell the whole story give way to the popover's one total (a row that carries its dates has already decided that).
-  if (!carried && (lots.more || datesMissBranch(product.quantity, lots.rows))) return null
+  if (readHere && !carried && (lots.more || datesMissBranch(product.quantity, lots.rows))) return null
   return <LotList product={product} rows={lots.rows} emptyRows={carried ? emptied : []} draftLots={draftLots} canViewCounts={canViewCounts} locked={locked} tr={tr} inputClass={inputClass} toolClass={toolClass}
     sumText={sumText} progress={progress} onLotCount={onLotCount} onEnter={onEnter}
     onLotSet={onSet ? (row, value) => { void onSet(product, row, value).then(quantity => { if (typeof quantity === 'number') setLotQuantity(row, quantity) }) } : undefined} />

@@ -788,6 +788,34 @@ try {
     assert.equal(adjusts.length, 0)
     await surface.unmount()
   }
+  // ---- a Set whose answer shows that ANOTHER date changed meanwhile (a sale on another till): the row is read again; it does not turn into one total and the figure typed on the other date stays ----
+  {
+    const soldElsewhere = (first: number, branchNow: number) => listBody([{ ...sixAndTen(), stock_quantity: branchNow, branch_stock: [{ branch_id: 1, branch_name: branch.name, quantity: branchNow }], lots: [{ id: 7, received_at: '2026-10-01', branches: [{ branch_id: 1, quantity: first }] }, { id: 9, received_at: '2026-10-09', branches: [{ branch_id: 1, quantity: 9 }] }] }], { capabilities, summary: { ok: 0, issue: 0, not_checked: 1, total: 1 } })
+    const cases = [
+      { name: 'the Set was written', first: 15, branchNow: 24, typedAfter: '', answer: () => ({ productId: 12, branchId: 1, batchId: 7, before: { lotQuantity: 6, branchQuantity: 15 }, after: { lotQuantity: 15, branchQuantity: 24 } }) },
+      { name: 'the Set was refused', first: 8, branchNow: 17, typedAfter: '15', answer: () => { throw Object.assign(new Error('conflict'), { status: 409, code: 'stock_conflict', current: { lotQuantity: 8, branchQuantity: 17 } }) } },
+    ]
+    for (const item of cases) {
+      listAnswer = () => listBody([sixAndTen()], { capabilities, summary: { ok: 0, issue: 0, not_checked: 1, total: 1 } })
+      adjusts.length = 0; lotReads.length = 0
+      const surface = await mount()
+      await openCount(surface, '12')
+      await surface.type(dateInput(surface, 9), '9'); await surface.type(dateInput(surface, 7), '15')
+      listAnswer = () => soldElsewhere(item.first, item.branchNow)
+      adjustAnswer = item.answer
+      await surface.click(setButton(surface))
+      await surface.click(exact(surface, 'Set').at(-1)!)
+      await new Promise(resolve => setTimeout(resolve, 80))
+      assert.equal(adjusts.length, 1, item.name)
+      assert.equal(surface.findAll(node => node.getAttribute('data-popover-single') !== null).length, 0, item.name + ': the window does not turn into one total')
+      assert.equal((dateInput(surface, 9) as unknown as { value: string }).value, '9', item.name + ': the figure typed on the other date stays')
+      assert.equal((dateInput(surface, 7) as unknown as { value: string }).value, item.typedAfter, item.name)
+      assert.equal(surface.findAll(node => node.getAttribute('data-popover-lot-delta') !== null && lotLine(surface, 9).contains(node)).length, 0, item.name + ': the other date shows what it holds now')
+      assert.equal(surface.findAll(node => node.getAttribute('data-inventory-check-changed-elsewhere') !== null).length, 0, item.name + ': the row was read again, so nothing is left to refresh')
+      assert.deepEqual(lotReads, [], item.name + ': the row read carries its dates')
+      await surface.unmount()
+    }
+  }
   // ---- "Count is right" on a count typed by date takes the dates' figures of now, so the next Submit is not refused again ----
   {
     listAnswer = () => listBody([sixAndTen()], { capabilities, summary: { ok: 0, issue: 0, not_checked: 1, total: 1 } })
