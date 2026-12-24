@@ -32,7 +32,13 @@ const stubs: Record<string, string> = {
   'api/notificationSummary': `
     window.__loads = []
     export const getNotificationSummary = async () => window.__summary
-    export const getNotificationSectionItems = async (id) => { window.__loads.push(id); return { id, items: window.__full[id] || [] } }`,
+    export const getNotificationSectionItems = async (id) => {
+      window.__loads.push(id)
+      const query = new URLSearchParams(location.search)
+      if (query.get('fail')) throw new Error('offline')
+      if (query.get('slow')) await new Promise((resolve) => setTimeout(resolve, 2500))
+      return { id, items: window.__full[id] || [] }
+    }`,
   'importJobsTransport': `export const listImportJobs = async () => []`,
   'ImportReportModal': `export default function ImportReportModal() { return null }`,
 }
@@ -54,6 +60,7 @@ window.__summary = { unreadCount: 4850, generatedAt: '2026-12-24T07:47:00.000Z',
 if (new URLSearchParams(location.search).get('loyalty')) window.__summary.sections.push({ id: 'loyalty', label: 'Loyalty', count: 1, items: [item('loyalty-1', 'loyalty_points_balance', 'success')] })
 // The Worker's full list stops at 5,000 rows, out-of-stock first: a bigger shop's list can hold no low row at all.
 if (new URLSearchParams(location.search).get('cut')) { window.__summary.sections[0].count = 6000; window.__full = { inventory: out } }
+if (new URLSearchParams(location.search).get('one')) window.__summary.unreadCount = 1
 createRoot(document.getElementById('root')).render(<NotificationCenter />);
 `
 const built = await build({
@@ -208,6 +215,37 @@ try {
     assert.deepEqual(await loads(page), ['inventory'])
     assert.equal(await chip.count(), 1, 'the chip is still there')
     assert.equal(await chip.getAttribute('aria-pressed'), 'true', 'and still chosen')
+    await page.close()
+  })
+
+  for (const [language, words] of [['en', '1 alert'], ['km', '1 ការជូនដំណឹង']] as const) await check(`a count of one ${language}`, async () => {
+    const page = await open(language, 390, '&one=1')
+    assert.equal((await page.locator('[data-notification-status] > span').first().innerText()).trim(), `${words} ·`)
+    await page.close()
+  })
+
+  const inventorySection = (page: Awaited<ReturnType<typeof open>>) => page.locator('section').filter({ hasText: packs.en.notification_inventory })
+  const chip = (page: Awaited<ReturnType<typeof open>>, name: string) => page.locator('[data-notification-filters]').getByRole('button', { name, exact: true })
+
+  await check('a section loading its full list says so, and a chip already left shows no heading', async () => {
+    const page = await open('en', 390, '&slow=1')
+    await chip(page, packs.en.low_stock).click()
+    await inventorySection(page).getByText(packs.en.loading_notifications).waitFor({ timeout: 1000 })
+    await chip(page, packs.en.expiring_soon).click()
+    await page.locator('[data-notification-item-id="expiry-1"]').waitFor({ timeout: 1000 })
+    assert.equal(await inventorySection(page).count(), 0, 'no heading left over from the other chip')
+    await chip(page, packs.en.low_stock).click()
+    await page.locator('[data-notification-item-id="low-0"]').waitFor()
+    assert.equal(await inventorySection(page).getByText(packs.en.loading_notifications).count(), 0)
+    await page.close()
+  })
+
+  await check('a failed full list does not claim there is nothing', async () => {
+    const page = await open('en', 390, '&fail=1')
+    await chip(page, packs.en.low_stock).click()
+    await page.waitForTimeout(400)
+    assert.deepEqual(await loads(page), ['inventory'])
+    assert.equal(await page.getByText(packs.en.no_active_notifications).count(), 0)
     await page.close()
   })
 

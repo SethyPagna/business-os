@@ -3213,6 +3213,7 @@
   "notes_unpin": "Unpin",
   "notes_untitled": "Untitled note",
   "notification_active_count": "{count} alerts",
+  "notification_active_count_one": "1 alert",
   "notification_alerts_need_attention": "{count} alerts",
   "notification_all_clear": "Everything looks calm right now",
   "notification_as_of": "As of {time}",

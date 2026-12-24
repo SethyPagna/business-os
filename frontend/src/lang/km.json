@@ -3213,6 +3213,7 @@
   "notes_unpin": "ដកខ្ទាស់",
   "notes_untitled": "កំណត់ចំណាំគ្មានចំណងជើង",
   "notification_active_count": "{count} ការជូនដំណឹង",
+  "notification_active_count_one": "1 ការជូនដំណឹង",
   "notification_alerts_need_attention": "ការជូនដំណឹង {count}",
   "notification_all_clear": "មិនមានការជូនដំណឹងសំខាន់នៅពេលនេះទេ",
   "notification_as_of": "ត្រឹម {time}",

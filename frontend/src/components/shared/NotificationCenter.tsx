@@ -545,6 +545,8 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
   const [fullSectionGeneratedAt, setFullSectionGeneratedAt] = useState<Record<string, string>>({})
   const [loadingMoreIds, setLoadingMoreIds] = useState<Record<string, boolean>>({})
   const expandedSectionsRef = useRef<Set<string>>(new Set())
+  // A full list that did not arrive: the panel must not then say there is nothing.
+  const [loadFailed, setLoadFailed] = useState(false)
   // Recently finished import jobs, fetched independently of the server
   // notification summary and folded into `effectiveSections` below --
   // this is what makes a completed import's report reachable "whenever"
@@ -598,6 +600,7 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
     } catch (error) {
       if (!silent) {
         expandedSectionsRef.current.delete(sectionId)
+        setLoadFailed(true)
         notify(getErrorMessage(error) || tr('failed_to_load_data', 'Not loaded', 'បរាជ័យក្នុងការផ្ទុកទិន្នន័យ'), 'error')
       }
     } finally {
@@ -923,7 +926,9 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
         totalPages,
         enabled: preferenceValue(section.enabledKey, settings, true),
       }
-    }).filter((section) => section.filteredItemCount > 0 || loadingMoreIds[section.id] || (kindFilter === 'all' && !normalizedNotificationSearch))
+    }).filter((section) => section.filteredItemCount > 0 || (kindFilter === 'all' && !normalizedNotificationSearch)
+      // While its full list loads, a section the current filter still asks for keeps its heading.
+      || (loadingMoreIds[section.id] && (kindFilter === 'all' || sectionOfChip(kindFilter) === section.id)))
       .sort((a, b) => (a.id === 'security' ? -1 : b.id === 'security' ? 1 : 0))
   ), [fullSectionItems, importJobsSection, itemText, kindFilter, loadingMoreIds, normalizedNotificationSearch, renderStructuredCopy, sectionPages, settings, summary.sections, tr])
 
@@ -967,6 +972,7 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
 
   useEffect(() => {
     setSectionPages({})
+    setLoadFailed(false)
   }, [normalizedNotificationSearch, kindFilter])
 
   // Searching has to look at every row, so it loads the rest of each preview section (low-stock rows sit
@@ -1230,7 +1236,9 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
               {/* Two whole parts on one row; on a narrow panel the second drops below, never splitting or starting with the dot. */}
               <div className="flex flex-wrap items-center gap-x-1 text-xs leading-5" data-notification-status>
                 <span className="text-slate-500 dark:text-slate-400">
-                  {activeAlertCount
+                  {activeAlertCount === 1
+                    ? tr('notification_active_count_one', '1 alert', '1 ការជូនដំណឹង')
+                    : activeAlertCount
                     ? formatCopy(
                       'notification_active_count',
                       { count: activeAlertCount },
@@ -1306,7 +1314,7 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
               </div>
             ) : null}
 
-            {!loading && !effectiveSections.length ? (
+            {!loading && !loadFailed && !effectiveSections.length ? (
               <div className="rounded-xl border border-dashed border-slate-200 px-4 py-8 text-center text-sm text-slate-400 dark:border-slate-700">
                 {tr('no_active_notifications', 'No active notifications.', 'មិនមានការជូនដំណឹងកំពុងដំណើរការ។')}
               </div>
@@ -1346,6 +1354,12 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
                         </label>
                       ) : null}
                     </div>
+
+                    {!isCollapsed && loadingMoreIds[section.id] ? (
+                      <div className="border-t border-slate-200 px-3 py-2 text-center text-xs text-slate-400 dark:border-slate-700">
+                        {tr('loading_notifications', 'Loading notifications...', 'កំពុងផ្ទុកការជូនដំណឹង...')}
+                      </div>
+                    ) : null}
 
                     {!isCollapsed && section.items?.length ? (
                       <div className="border-t border-slate-200 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900/60">
