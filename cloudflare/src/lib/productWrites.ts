@@ -335,6 +335,11 @@ export function buildInsertPayload(
   return Object.fromEntries(Object.entries(payload).filter(([key]) => columns.has(key)))
 }
 
+/** The column values a planned product insert stores. */
+function productInsertPayload(body: Record<string, unknown>, columns: Set<string>, required: Record<string, unknown> = {}): Record<string, unknown> {
+  return unknownCostWhenAbsent(mirrorCostColumns(buildInsertPayload(body, columns, required)), columns)
+}
+
 // Side-effect-free counterpart to insertRow. Stock sessions append this
 // statement to the operation's single D1 batch instead of creating a product
 // before the receipt is known to be durable.
@@ -345,7 +350,7 @@ export function planInsertRow(
   required: Record<string, unknown> = {},
 ): { sql: string; params: Record<string, unknown> } {
   assertProductStatusInput(body)
-  const payload = unknownCostWhenAbsent(mirrorCostColumns(buildInsertPayload(body, columns, { ...required, is_active: 1 })), columns)
+  const payload = productInsertPayload(body, columns, { ...required, is_active: 1 })
   const keys = Object.keys(payload)
   if (!keys.length) throw new Error(`No writable ${table} fields were supplied`)
   const params = Object.fromEntries(keys.map((key, index) => [`value${index}`, payload[key]]))
@@ -539,7 +544,7 @@ export async function createProductWithInitialStock(
     if (error instanceof StockTransactionUnavailableError || error instanceof StockTransactionOutcomeUnknownError) throw error
     if (requestId && /UNIQUE constraint failed: products\.client_request_id/i.test(error instanceof Error ? error.message : String(error))) {
       const columns = await tableColumns(env, 'products')
-      const planned = unknownCostWhenAbsent(mirrorCostColumns(buildInsertPayload(body, columns)), columns)
+      const planned = productInsertPayload(body, columns)
       const sent = Object.fromEntries(CREATE_REPEAT_FIELDS.filter((field) => owns(body, field)).map((field) => [field, planned[field]]))
       const first = await firstCreateOfRequest(db, key, { name: String(required.name ?? body.name ?? '').trim(), branchId, quantity, columns: sent })
       if (first) {
