@@ -1803,7 +1803,7 @@ function ProductsFullEditor() {
       if (!draft) {
         markRestoreHandled('stock_adjust')
         if (draftKey) clearWorkDraft(draftKey)
-        notify(tr('load_failed', 'This saved draft is no longer available.', 'សេចក្តីព្រាងដែលបានរក្សាទុកនេះលែងមានទៀតហើយ។'), 'error')
+        notify(tr('saved_draft_gone', 'Saved draft is gone.', 'សេចក្ដីព្រាងនេះលែងមានហើយ។'), 'error')
         return
       }
       if (stockSessionHasItems()) {
@@ -5197,14 +5197,13 @@ function ProductsFullEditor() {
             to the section ... remove that"). */}
         {/* Y15: section switcher (Products | Stock Changes | Stock-in
             Sessions | Duplicates), now the shared hub pill row. Owner choice
-            (5 Oct 2026): one row that scrolls sideways instead of wrapping
-            to two (the open chip scrolls into view, so it is never the one
-            off-screen) -- and it steps aside in compact "pages" mode, where the home sheet owns
+            (5 Oct 2026): one row, never two. From 1024 px it scrolls sideways; below that (23 Dec 2026)
+            what does not fit folds into "...". It steps aside in compact "pages" mode, where the home sheet owns
             section switching for every hub page. The list itself comes from
             getHubDestinations('products'), so this row and that sheet can
             never offer different sections. */}
         {layeredSectionNav || productSectionTabs.length <= 1 ? null : (
-          <div className="w-full min-w-0 max-w-full sm:w-auto sm:flex-1">
+          <div className="w-full min-w-0 max-w-full sm:w-auto sm:min-w-[20rem] sm:flex-1 lg:min-w-0">
             <ChipRail label={tr('product_sections', 'Product sections')} className="hub-section-pills chip-rail-tall">
               {productSectionTabs.map((section) => {
                 const isActive = activeProductSection === section.id
@@ -6003,7 +6002,7 @@ function ProductsFullEditor() {
                 const productId = Number(detail?.productId || modalProduct.id || 0)
                 const draftKey = String(detail?.draftKey || '')
                 if (!productId || !draftKey) {
-                  notify(tr('unable_to_minimize', 'Not minimized', 'មិនអាចបង្រួមការកែប្រែនេះបានទេ។'), 'error')
+                  notify(tr('unable_to_minimize', 'Not minimized', 'មិនបានបង្រួម'), 'error')
                   return
                 }
                 minimizeWork({

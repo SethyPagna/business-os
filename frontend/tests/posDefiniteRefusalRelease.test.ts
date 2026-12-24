@@ -231,6 +231,8 @@ console.log('--- every code sale create can answer is either released or deliber
     'money_precision_review_needed', 'money_precision_schema_not_ready', 'sale_created_at_too_old', 'sale_identity_conflict',
     'invalid_client_request_id', 'branch_not_sellable', 'sale_branch_mismatch', 'unrecorded_stock_line_invalid', 'loyalty_redemption_conflict',
     'sale_item_pricing_limit', 'sale_item_pricing_invalid',
+    // Coded in 6.0.3727; the till kept the order for these before they had a code, and still does.
+    'sale_items_required', 'sale_points_customer_required', 'sale_points_off',
   ])
   for (const code of ['membership_discount_without_points', 'membership_points_not_whole_units', 'membership_discount_above_points_value', 'delivery_contact_missing', 'sale_stock_changed', 'branch_not_sellable']) {
     assert.ok(derived.has(code), `the derivation reads ${code} from the server source`)

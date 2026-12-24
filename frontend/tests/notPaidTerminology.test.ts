@@ -160,7 +160,10 @@ assert.doesNotMatch('Not Paid / ប្រាក់ជំពាក់', RETIRED_S
 
 const notificationCenter = read('../src/components/shared/NotificationCenter.tsx')
 assert.doesNotMatch(code(notificationCenter), RETIRED_STATUS_WORDING, 'the bell must not hard-code the retired status wording')
-assert.match(notificationCenter, /getStatusBadgeLabel\('awaiting_payment', t\)/, 'the bell summary reads the status name from the language packs')
+const notificationCopy = read('../src/components/shared/notificationCopy.ts')
+assert.doesNotMatch(code(notificationCopy), RETIRED_STATUS_WORDING, 'the bell copy must not hard-code the retired status wording')
+assert.match(notificationCenter, /createNotificationCopy\(getStatusBadgeLabel\)/, 'the bell copy is given the badge helper that reads the language packs')
+assert.match(notificationCopy, /statusLabel\('awaiting_payment', t\)/, 'the bell summary reads the status name from the language packs')
 
 // The bell text the shop actually sees is composed by the WORKER, not by the
 // component's copy tables -- those tables were unreachable until this route

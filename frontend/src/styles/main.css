@@ -1796,6 +1796,10 @@ body[data-density='spacious'] th, body[data-density='spacious'] td { padding-top
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 .chip-rail-item > svg { flex: none; }
+/* What a folded row hides: the same buttons are offered in its "..." list (shared/kit/railFold.ts). */
+[data-folded] { display: none !important; }
+/* Rows that fold are tapped, not clicked: a 40px target. */
+@media (max-width: 1023.98px) { :where(.chip-rail) { --chip-rail-h: 2.5rem; } }
 .chip-rail-badge {
   display: inline-flex;
   flex: none;
@@ -1811,10 +1815,12 @@ body[data-density='spacious'] th, body[data-density='spacious'] td { padding-top
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
-.chip-rail-item:hover:not(:disabled):not([aria-pressed='true']):not([aria-selected='true']) {
+.chip-rail-item:hover:not(:disabled):not([aria-pressed='true']):not([aria-selected='true']):not(.chip-rail-item-on) {
   background-color: var(--chip-hover-ground, #fffdf8);
   color: var(--chip-hover-ink, #23201b);
 }
+/* -item-on: the "..." button of a row while a choice that is on sits in its list. */
+.chip-rail-item.chip-rail-item-on,
 .chip-rail-item[aria-pressed='true'],
 .chip-rail-item[aria-selected='true'] {
   background-color: var(--chip-open-ground, #fffdf8);

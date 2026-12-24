@@ -259,11 +259,49 @@ check('G10 appUpdate no longer uses window.alert', () => {
 check('G10 the restart still REFUSES while there is unfinished work', () => {
   // CATCHES "fixing" the alert by deleting the guard with it, which would let
   // a restart discard an in-progress sale.
-  assert.match(appUpdate, /if \(hasDirtyWork\(\)\) \{/, 'the dirty-work guard must survive')
+  const guard = 'if (!options.discardUnsaved && hasDirtyWork()) {'
+  assert.ok(appUpdate.includes(guard), 'the dirty-work guard must survive')
   assert.match(appUpdate, /flushPendingWorkDrafts\(\)/, 'drafts must still be flushed before refusing')
-  const at = appUpdate.indexOf('if (hasDirtyWork()) {')
+  const at = appUpdate.indexOf(guard)
   const branch = appUpdate.slice(at, appUpdate.indexOf('\n  }', at))
   assert.match(branch, /return true/, 'the shared refusal check must report dirty work; pwaRestartBoundaries executes its blocked result')
+  // CATCHES a second way past the guard: only the old-app bar's one question, answered yes, may skip it.
+  const oldApp = read('src/utils/oldAppRestart.ts')
+  assert.equal(oldApp.split('discardUnsaved: true').length - 1, 1, 'one place may skip the guard')
+  assert.ok(!appUpdate.includes('discardUnsaved: true'))
+  assert.match(oldApp, /if \(!\(await askToLoseWork\(\)\)\) return 'blocked'[\s\S]*?return restartIntoLatestApp\(\{ discardUnsaved: true, reload: loadFromNetwork \}\)/, 'the guard is skipped only after the user agreed to lose the work')
+  assert.ok(!app.includes('discardUnsaved'), 'the shell never skips the guard itself')
+})
+
+check('G10 nothing anywhere in src can discard unsaved work without the user\'s yes', () => {
+  const src = path.join(here, '..', 'src')
+  const sources: Record<string, string> = Object.fromEntries((fs.readdirSync(src, { recursive: true }) as string[])
+    .filter((file) => /\.(ts|tsx|js|jsx)$/.test(file))
+    .map((file) => [file.replace(/\\/g, '/'), stripComments(fs.readFileSync(path.join(src, file), 'utf8'))]))
+  const faults = (files: Record<string, string>): string[] => {
+    const found: string[] = []
+    for (const [file, text] of Object.entries(files)) {
+      // The option is declared and read in appUpdate.ts and passed once, in oldAppRestart.ts.
+      if (file !== 'utils/appUpdate.ts' && file !== 'utils/oldAppRestart.ts' && /\bdiscardUnsaved\b/.test(text)) found.push(`${file} names discardUnsaved`)
+      const passed = text.match(/\bdiscardUnsaved\s*:\s*(?!boolean)[^,}\s]+|[{,]\s*discardUnsaved\s*[,}]/g) || []
+      if (passed.length !== (file === 'utils/oldAppRestart.ts' ? 1 : 0)) found.push(`${file} passes discardUnsaved ${passed.length} times`)
+      for (const call of text.matchAll(/(?<!function )\brestartAskingOnce\(/g)) {
+        const argument = text.slice(call.index, call.index + 700)
+        if (file !== 'App.tsx' || !/^restartAskingOnce\(async \(\) => \{\s*if \(!oldAppBarRef\.current\) return false\s*setRestarting\(false\)\s*const agreed = await askToConfirm\(\{[\s\S]*?\}\)\s*setRestarting\(agreed\)\s*return agreed\s*\}, \(\) => raisedRef\.current\)/.test(argument)) found.push(`${file} answers the question itself`)
+      }
+    }
+    return found
+  }
+  assert.deepEqual(faults(sources), [])
+  assert.match(sources['utils/oldAppRestart.ts'], /if \(!\(await askToLoseWork\(\)\)\) return 'blocked'[\s\S]*discardUnsaved: true/, 'after the yes')
+  // Each of these must be caught.
+  for (const [file, added] of [
+    ['components/navigation/Sidebar.tsx', 'restartIntoLatestApp({ discardUnsaved: true })'],
+    ['utils/oldAppRestart.ts', 'restartIntoLatestApp({ discardUnsaved: true })'],
+    ['utils/appUpdate.ts', 'restartIntoLatestApp({ discardUnsaved })'],
+    ['components/navigation/Sidebar.tsx', 'restartAskingOnce(async () => true)'],
+    ['App.tsx', 'restartAskingOnce(() => Promise.resolve(true), raised)'],
+  ]) assert.notDeepEqual(faults({ ...sources, [file]: `${sources[file]}\n${added}` }), [], `${added} in ${file}`)
 })
 
 check('G10 the refusal reaches the user through the shell notice, never silently', () => {

@@ -25,6 +25,7 @@ export const RESTATED_REFUSAL_KEYS: Readonly<Record<string, string>> = {
   import_apply_permission_revoked: 'import_apply_permission_revoked',
   // A feature the shop's plan does not include (cloudflare/src/lib/productPlan.ts planRefusalBody).
   plan_feature_unavailable: 'plan_feature_unavailable',
+  plan_limit_reached: 'plan_limit_reached',
   bulk_delete_queue_unavailable: 'bulk_delete_queue_unavailable',
   bulk_delete_queue_resume_required: 'bulk_delete_queue_resume_required',
   product_has_stock: 'product_has_stock',
@@ -85,6 +86,26 @@ export const RESTATED_REFUSAL_KEYS: Readonly<Record<string, string>> = {
   branch_redirect_target_invalid: 'branch_redirect_target_invalid',
   branch_retired_no_successor: 'branch_retired_no_successor',
   branch_retired_damaged_stock: 'branch_retired_damaged_stock',
+  // Sale writers' plain refusals (routes/sales.ts); each pack's English is the Worker's sentence word for word.
+  sale_items_required: 'sale_items_required',
+  sale_points_customer_required: 'sale_points_customer_required',
+  sale_points_off: 'sale_points_off',
+  sale_status_no_stock_admin_only: 'sale_status_no_stock_admin_only',
+  sale_reason_note_required: 'sale_reason_note_required',
+  sale_payment_only_not_paid: 'sale_payment_only_not_paid',
+  sale_payment_separately: 'sale_payment_separately',
+  sale_lines_limit: 'sale_lines_limit',
+  delivery_driver_required: 'delivery_driver_required',
+  delivery_amount_invalid: 'delivery_amount_invalid',
+  delivery_cost_unchanged: 'delivery_cost_unchanged',
+  delivery_fee_unchanged: 'delivery_fee_unchanged',
+  sale_line_required: 'sale_line_required',
+  sale_line_not_found: 'sale_line_not_found',
+  sale_use_remove: 'sale_use_remove',
+  sale_units_add_required: 'sale_units_add_required',
+  sale_units_remove_required: 'sale_units_remove_required',
+  sale_replacement_required: 'sale_replacement_required',
+  sale_replacement_qty_required: 'sale_replacement_qty_required',
 }
 
 // The database's own refusals (cloudflare/src/lib/sql/databaseText.ts, selectBackend.ts, d1DailyLimit.ts, maintenance.ts).
