@@ -138,6 +138,7 @@ Steps marked WRITE change the database and need the owner's explicit approval; R
 Run the D1 commands through the approved ops path from the cloudflare/ directory (the wrapper adds the credentials);
 run the node commands from the repo root.
 A relative --config path is read from the cloudflare/ directory.
+Write <tmp> as an absolute path: the node commands and the D1 commands run from different folders.
 Target database: ${database}   config: ${config}
 
 0. READ   the database must be empty (expect zero rows):

@@ -347,6 +347,58 @@ check('--remote opens the config: it must exist, be the client\'s own, be in ano
   refused(use(configFile('longer-database.toml', ['database_name = "client-two-old"', 'preview_database_name = "client-two"'])), NO_DATABASE)
 })
 
+check('the whole plan is pinned: steps in order, each marked, the mark fits the command, every command names database and config', () => {
+  const result = run(PROVISION, ['--remote', '--database', 'client-two', '--config', CLIENT_CONFIG])
+  assert.equal(result.status, 0, result.stderr)
+  const lines = result.stdout.split('\n')
+  assert.ok(lines.includes('A relative --config path is read from the cloudflare/ directory.'))
+  assert.ok(lines.includes('Write <tmp> as an absolute path: the node commands and the D1 commands run from different folders.'))
+
+  const target = `client-two --remote --config ${CLIENT_CONFIG}`
+  const execute = `wrangler d1 execute ${target} `
+  let step = null
+  const found = []
+  for (const line of lines) {
+    if (/^\d+\./.test(line)) {
+      assert.match(line, /^\d+\. (READ {3}|WRITE {2})\S/, `a step without its mark: ${line}`)
+      step = line.match(/^\d+\. (READ|WRITE)/)[0]
+      found.push(step)
+    } else if (line.includes('wrangler ') || line.startsWith('   ')) {
+      found.push(line.trim())
+    }
+  }
+  // A READ is one SELECT: no second statement, no file.
+  const select = (rest) => new RegExp(`^--json --command "${rest}[^";]*"`)
+  const want = [
+    '0. READ',
+    [execute, select('SELECT type, name FROM sqlite_master WHERE '), ''],
+    '1. WRITE',
+    `${execute}--file baseline/schema-0269.sql`,
+    '2. WRITE',
+    'node ops/scripts/client/provision-database.mjs --emit-stamp-sql > <tmp>/stamp-0269.sql',
+    `${execute}--file <tmp>/stamp-0269.sql`,
+    '3. READ',
+    [execute, select('SELECT type, name, tbl_name, sql FROM sqlite_master '), ' > <tmp>/schema.json'],
+    'node ops/scripts/client/provision-database.mjs --verify-schema-json <tmp>/schema.json',
+    '4. READ',
+    [execute, select('SELECT COUNT\\(\\*\\) AS stamped FROM d1_migrations'), ''],
+    [execute, select('SELECT key, value FROM system_flags '), ''],
+    [execute, select('SELECT \\(SELECT COUNT\\(\\*\\) FROM fees\\) fees, '), ''],
+    '5. WRITE',
+    `wrangler d1 migrations apply ${target}`,
+  ]
+  assert.equal(found.length, want.length, found.join('\n'))
+  want.forEach((expected, i) => {
+    if (typeof expected === 'string') return assert.equal(found[i], expected)
+    const [prefix, command, suffix] = expected
+    assert.ok(found[i].startsWith(prefix), `${found[i]} does not start with ${prefix}`)
+    const rest = found[i].slice(prefix.length)
+    const read = rest.match(command)
+    assert.ok(read, `not the expected single SELECT: ${rest}`)
+    assert.equal(rest.slice(read[0].length), suffix, found[i])
+  })
+})
+
 check('--emit-stamp-sql prints the ledger DDL and one INSERT per migration', () => {
   const result = run(PROVISION, ['--emit-stamp-sql'])
   assert.equal(result.status, 0, result.stderr)
