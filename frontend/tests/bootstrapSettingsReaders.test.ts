@@ -73,7 +73,7 @@ console.log('PASS READERS: Backup.tsx and entityRecords.ts never index a setting
 
 const read5 = (file: string): string => read(path.join(srcRoot, file))
 const lookAlikes: Array<[string, RegExp, string]> = [
-  ['components/shared/NotificationCenter.tsx', /notification_system_drive_sync_(?:summary|reconnect)/, 'translated notification message ids sent by the Worker'],
+  ['components/shared/notificationCopy.ts', /notification_system_drive_sync_(?:summary|reconnect)/, 'translated notification message ids sent by the Worker'],
   ['components/catalog/CatalogPage.tsx', /customer_portal_(?:contact_)?telegram_label/, 'Website Editor link labels (customer_portal_*)'],
   ['components/catalog/CatalogEditorSurface.tsx', /customer_portal_(?:contact_)?telegram_label/, 'Website Editor link labels (customer_portal_*)'],
   ['platform/storage/storagePolicy.ts', /businessos_drive_sync_status_cooldown_until/, 'a localStorage cooldown key'],

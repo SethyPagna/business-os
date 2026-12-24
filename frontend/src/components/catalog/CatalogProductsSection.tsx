@@ -966,7 +966,7 @@ export default function CatalogProductsSection(props: CatalogProductsSectionProp
       )}
 
       {portalError ? (
-        <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-200">
+        <div role="alert" className="ui-error mb-4 flex flex-wrap items-center justify-between gap-3">
           <span className="min-w-0 break-words">{portalError}</span>
           {onRetry ? (
             <button type="button" data-portal-retry="true" onClick={onRetry} className={BUTTON_QUIET_CLASS}>

@@ -89,7 +89,7 @@ export default function CustomerSourceModal({ customerId = null, source, t, noti
         ? await updateCustomer(customerId, payload)
         : await createCustomer(payload)) as CustomerRow | null
       if (!record || (record as { success?: boolean }).success === false) {
-        notify(String((record as { error?: unknown } | null)?.error || tr(t, 'update_failed', 'Failed')), 'error')
+        notify(String((record as { error?: unknown } | null)?.error || tr(t, 'update_failed', 'Changes not saved')), 'error')
         return { success: false }
       }
       invalidateCustomerReadCache()
@@ -112,7 +112,7 @@ export default function CustomerSourceModal({ customerId = null, source, t, noti
       const duplicateDecisionRequired = readContactDuplicateDecisionError(error)
       if (duplicateDecisionRequired) return { duplicateDecisionRequired }
       const refusal = SALE_SOURCE_REFUSALS[String((error as { code?: unknown } | null)?.code || '')]
-      notify(refusal ? tr(t, refusal[0], refusal[1]) : error instanceof Error ? error.message : tr(t, 'update_failed', 'Failed'), 'error')
+      notify(refusal ? tr(t, refusal[0], refusal[1]) : error instanceof Error ? error.message : tr(t, 'update_failed', 'Changes not saved'), 'error')
       return { success: false }
     }
   }

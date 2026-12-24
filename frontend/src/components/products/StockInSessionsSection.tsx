@@ -315,7 +315,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
       setSessions(mapped)
       setTotalSessions(nextTotal)
     } catch (error) {
-      const message = error instanceof Error ? error.message : tr('load_failed', 'Could not load stock-in sessions')
+      const message = error instanceof Error ? error.message : tr('load_failed', 'Not loaded')
       setLoadError(message)
       notify(message, 'error')
     } finally { setLoading(false) }
@@ -363,7 +363,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
       setEditPayment(session.paymentStatus === 'credit' ? 'credit' : 'paid'); setEditCreditDueDate(session.creditDueDate)
       return true
     } catch (error) {
-      notify(error instanceof Error ? error.message : tr('load_failed', 'Could not load stock-in session'), 'error')
+      notify(error instanceof Error ? error.message : tr('load_failed', 'Not loaded'), 'error')
       return false
     } finally { setOpening(false) }
   }
@@ -389,7 +389,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
           branchName: String(row.branch_name || ''), userName: String(row.user_name || ''), createdAt: String(row.created_at || ''),
           paymentStatus: '', creditDueDate: '', hasSharedBatch: false, hasMixedHeader: false,
         })
-      } catch (error) { notify(error instanceof Error ? error.message : tr('load_failed', 'Could not load stock-in session'), 'error') }
+      } catch (error) { notify(error instanceof Error ? error.message : tr('load_failed', 'Not loaded'), 'error') }
     }
     const onFocus = () => { void consume() }
     onFocus()
@@ -423,7 +423,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
       })
       notify(tr('stock_session_updated', 'Stock-in session updated'))
       setEditing(false); setSelected(null); await load(); onChanged()
-    } catch (error) { notify(error instanceof Error ? error.message : tr('update_failed', 'Update failed'), 'error') }
+    } catch (error) { notify(error instanceof Error ? error.message : tr('update_failed', 'Changes not saved'), 'error') }
     finally { setBusy(false) }
   }
   // N6: a line edited after it was saved is no longer just its receipt row, so
@@ -552,7 +552,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
       }
       notify(tr('stock_session_reverted', 'Stock-in session reverted'))
       setSelected(null); await load(); onChanged()
-    } catch (error) { notify(error instanceof Error ? stockRevertErrorText(error, tr) : tr('update_failed', 'Update failed'), 'error'); setLineRefusal(stockRefusalInfo(error, tr)) }
+    } catch (error) { notify(error instanceof Error ? stockRevertErrorText(error, tr) : tr('update_failed', 'Changes not saved'), 'error'); setLineRefusal(stockRefusalInfo(error, tr)) }
     finally { sessionRemovalBusyRef.current = false; setBusy(false) }
   }
 
