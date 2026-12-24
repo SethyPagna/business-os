@@ -406,12 +406,19 @@ export async function productCreateDestination(env: Env, body: Record<string, un
   return { branchId: landing.effectBranchId, quantity, landing }
 }
 
+// The figures and codes a user can correct between two presses of Save.
+export const CREATE_REPEAT_FIELDS = [...PRODUCT_MONEY_FIELDS_V1, 'barcode', 'sku'] as const
+const isBlank = (value: unknown) => value == null || value === ''
+const sameStored = (stored: unknown, sent: unknown) => isBlank(stored) || isBlank(sent) ? isBlank(stored) && isBlank(sent)
+  : typeof stored === 'number' ? Number(sent) === stored : String(stored) === String(sent)
+
 /**
- * The product an earlier attempt of this request created, or 409 when that attempt asked for another name, branch or
- * opening quantity. Branch and quantity come from the create's own audit row, which later stock actions do not change.
+ * The product an earlier attempt of this request created, or 409 when that attempt asked for another name, branch,
+ * opening quantity, price, cost, barcode or SKU. Branch and quantity come from the create's own audit row, which later
+ * stock actions do not change; the rest is compared with the product row, as the insert would have written it.
  */
 async function firstCreateOfRequest(
-  db: ReturnType<typeof getDb>, key: string, asked: { name: string; branchId: number | null; quantity: number },
+  db: ReturnType<typeof getDb>, key: string, asked: { name: string; branchId: number | null; quantity: number; columns: Record<string, unknown> },
 ): Promise<Record<string, unknown> | null> {
   const row = await db.prepare(`SELECT p.*,
       (SELECT a.details FROM audit_logs a WHERE a.entity='product_batch' AND a.entity_id=(SELECT CAST(b.id AS TEXT) FROM product_batches b
@@ -424,7 +431,8 @@ async function firstCreateOfRequest(
   const { first_receive: receive, first_branch: firstBranch, ...product } = row
   const received = receive ? JSON.parse(String(receive)) as { branch_id: number; quantity: number } : null
   if (String(product.name ?? '') !== asked.name || Number(received?.quantity ?? 0) !== asked.quantity
-    || Number(received?.branch_id ?? firstBranch ?? 0) !== Number(asked.branchId ?? 0)) {
+    || Number(received?.branch_id ?? firstBranch ?? 0) !== Number(asked.branchId ?? 0)
+    || Object.entries(asked.columns).some(([column, sent]) => !sameStored(product[column], sent))) {
     throw new ProductCreateError('idempotency_conflict', 'This request was already used for different details, so nothing was changed. Check the record before trying again.', 409)
   }
   return product
@@ -502,7 +510,10 @@ export async function createProductWithInitialStock(
   try { results = await executeStockTransaction(db, addressedStatements(landing, statements), 'once') } catch (error) {
     if (error instanceof StockTransactionUnavailableError || error instanceof StockTransactionOutcomeUnknownError) throw error
     if (requestId && /UNIQUE constraint failed: products\.client_request_id/i.test(error instanceof Error ? error.message : String(error))) {
-      const first = await firstCreateOfRequest(db, key, { name: String(required.name ?? body.name ?? '').trim(), branchId, quantity })
+      const columns = await tableColumns(env, 'products')
+      const planned = unknownCostWhenAbsent(mirrorCostColumns(buildInsertPayload(body, columns)), columns)
+      const sent = Object.fromEntries(CREATE_REPEAT_FIELDS.filter((field) => owns(body, field)).map((field) => [field, planned[field]]))
+      const first = await firstCreateOfRequest(db, key, { name: String(required.name ?? body.name ?? '').trim(), branchId, quantity, columns: sent })
       if (first) {
         if (gallery) first.image_gallery = gallery
         return { item: first, id: Number(first.id) }

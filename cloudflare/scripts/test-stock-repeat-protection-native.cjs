@@ -138,6 +138,46 @@ async function main() {
       })
     }
 
+    // A second Save after a lost answer with a corrected figure must be refused, never answered "saved" with the old value.
+    const priced = (tag) => ({ stock_quantity: 2, branch_id: main_, selling_price_usd: 3, wholesale_price_usd: 2, cost_price_usd: 1, barcode: `88${tag}0001`, sku: `SKU-${tag}-1` })
+    const CHANGES = [['selling price', 'selling_price_usd', 9], ['wholesale price', 'wholesale_price_usd', 8], ['cost', 'cost_price_usd', 7], ['barcode', 'barcode', (tag) => `88${tag}0002`], ['SKU', 'sku', (tag) => `SKU-${tag}-2`]]
+    for (const [label, send, route] of [['POST /variant', variant, '1'], ['POST /products', create, '2']]) {
+      for (const [index, [what, field, value]] of CHANGES.entries()) {
+        await check(`${label}: a changed ${what} on the second press answers 409`, async (t) => {
+          const tag = `${route}${index}`
+          const body = { name: `Changed ${tag}`, ...priced(tag), client_request_id: `changed_${tag}_request` }
+          t.eq('first', (await send(body)).status, 200)
+          const answer = await send({ ...body, [field]: typeof value === 'function' ? value(tag) : value })
+          t.eq('status', answer.status, 409)
+          t.eq('code', answer.json?.code, 'idempotency_conflict')
+          await once(t, body.name, 2)
+          const row = await world.first('SELECT selling_price_usd, wholesale_price_usd, barcode, sku FROM products WHERE name = ?', body.name)
+          t.eq('the first values stay', [row.selling_price_usd, row.wholesale_price_usd, row.barcode, row.sku], [3, 2, body.barcode, body.sku])
+        })
+      }
+      await check(`${label}: an identical repeat with prices, cost, barcode and SKU answers the first product`, async (t) => {
+        const tag = `${route}9`
+        const body = { name: `Same ${tag}`, ...priced(tag), selling_price_usd: '3.001', cost_price_usd: '1.00001', cost_price_khr: '', barcode: `៨៨${tag}០០០១`, client_request_id: `same_${tag}_request` }
+        const first = await send(body)
+        sameAnswer(t, [first, await send(body), await send({ ...body, selling_price_usd: 3.001, barcode: `88${tag}0001` })])
+        await once(t, body.name, 2)
+      })
+      await check(`${label}: an identical repeat with blank cost and barcode answers the first product`, async (t) => {
+        const body = { name: `Blank ${route}`, stock_quantity: 2, branch_id: main_, selling_price_usd: '', wholesale_price_usd: '', cost_price_usd: null, cost_price_khr: null, barcode: '', sku: '', client_request_id: `blank_${route}_request` }
+        const first = await send(body)
+        sameAnswer(t, [first, await send(body)])
+        await once(t, body.name, 2)
+      })
+    }
+    await check('POST /variant without starting stock: a changed price on the second press answers 409', async (t) => {
+      const body = { name: 'Empty changed', ...priced('30'), stock_quantity: 0, client_request_id: 'empty_changed_request' }
+      t.eq('first', (await variant(body)).status, 200)
+      sameAnswer(t, [await variant(body), await variant(body)])
+      const answer = await variant({ ...body, selling_price_usd: 9 })
+      t.eq('status', [answer.status, answer.json?.code], [409, 'idempotency_conflict'])
+      t.eq('products', await named(body.name), 1)
+    })
+
     await check('POST /variant without starting stock: a repeat makes one product', async (t) => {
       const body = { name: 'Empty v', stock_quantity: 0, branch_id: main_, client_request_id: 'empty_v_request' }
       const first = await variant(body)

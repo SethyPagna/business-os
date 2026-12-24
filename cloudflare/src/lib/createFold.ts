@@ -67,7 +67,11 @@ export type FoldDestination = { branchId: number | null; quantity: number; landi
  * the first attempt turned out to be.
  */
 export function startingStockFingerprint(body: Record<string, unknown>, destination: { branchId: number | null; quantity: number }): Record<string, unknown> {
+  // Absent fields stay out of the stored request, so only what was sent is compared.
+  const sent = Object.fromEntries(['selling_price_usd', 'selling_price_khr', 'wholesale_price_usd', 'wholesale_price_khr', 'cost_price_khr', 'sku']
+    .map((field) => [field, body[field]]))
   return {
+    ...sent,
     client_request_id: body.client_request_id, source: 'product_starting_stock',
     name: String(body.name ?? '').trim(), barcode: String(body.barcode ?? '').trim(),
     branch_id: destination.branchId, quantity: destination.quantity, unit_cost_usd: typedCost(body.cost_price_usd),
