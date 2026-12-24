@@ -4,14 +4,14 @@ import ChevronUp from 'lucide-react/dist/esm/icons/chevron-up.js'
 import Save from 'lucide-react/dist/esm/icons/save.js'
 import { fmtDateOnly } from '../../utils/formatters.ts'
 import type { InventoryCheckLotRow, InventoryCheckLotsAnswer, InventoryCheckProduct } from '../../types/inventoryChecks.ts'
-import { datesLeftText, lotCountOf, rowSetPlan, type CountProgress, type LotDraft } from './inventoryCheckLots.ts'
-import { finiteQuantity, signedDelta } from './InventoryCheckCountEditor.tsx'
+import { datesLeftText, datesMissBranch, lotCountOf, rowSetPlan, type CountProgress, type LotDraft } from './inventoryCheckLots.ts'
+import { signedDelta } from './InventoryCheckCountEditor.tsx'
 
 // The per-received-date entries of the count popover (ic_lot_counts): one count box per batch that holds stock, and, collapsed at the end, the batches that hold 0 ("Show empty received dates (n)").
 // An empty date is offered because units are sometimes found on a batch the system says is empty; it is never part of "matches stock" and never read from the server here (the row carries it).
 //
 // This chunk also owns everything that exists only when counting per date: the dates themselves (the row's own at the first paint, or one request for this product when the row does not carry them), the loading and
-// failed lines, the direct Set of one date and the units no date holds. The popover's header needs only the counted dates, which the entries report (onDates).
+// failed lines and the direct Set of one date. The popover's header needs only the counted dates, which the entries report (onDates).
 
 type Lots = { state: 'loading' } | { state: 'failed' } | { state: 'ready'; rows: InventoryCheckLotRow[]; more: boolean }
 
@@ -21,7 +21,7 @@ export type InventoryCheckLotEntriesProps = {
   carried: boolean
   loadLots: (product: InventoryCheckProduct, signal: AbortSignal) => Promise<InventoryCheckLotsAnswer>
   /** The counted dates, whenever they become known or change (a Set): the popover's Matches stock and Total box work from them. */
-  onDates: (rows: InventoryCheckLotRow[]) => void
+  onDates: (rows: InventoryCheckLotRow[], more: boolean) => void
   draftLots: LotDraft | undefined
   canViewCounts: boolean
   locked: boolean
@@ -50,9 +50,7 @@ type LotListProps = {
   onLotCount: (row: InventoryCheckLotRow, value: string) => void
   onLotSet?: (row: InventoryCheckLotRow, value: string) => void
   onEnter: (event: KeyboardEvent<HTMLInputElement>) => void
-  /** Units no received date holds (read-only note), whether more dates exist than one count carries, the sum of what is typed and how far the count has got. */
-  unlotted: number
-  more: boolean
+  /** The sum of what is typed and how far the count has got. */
   sumText: string
   progress: CountProgress | null
   inputClass: string
@@ -73,7 +71,7 @@ export default function InventoryCheckLotEntries({ product, carried, loadLots, o
       () => { if (!abort.signal.aborted) setLots({ state: 'failed' }) })
     return () => abort.abort()
   }, [product.id])
-  useEffect(() => { if (lots.state === 'ready') onDates(lots.rows) }, [lots])
+  useEffect(() => { if (lots.state === 'ready') onDates(lots.rows, lots.more) }, [lots])
   // A direct Set changed what one date holds. A date that holds stock is a counted date; one Set to 0 holds none, so it leaves the counted dates ("Matches stock" must never write a 0 against 0 line for it)
   // and waits behind the empty dates, and a date Set up from empty joins the counted ones.
   function setLotQuantity(row: InventoryCheckLotRow, quantity: number) {
@@ -86,14 +84,14 @@ export default function InventoryCheckLotEntries({ product, carried, loadLots, o
   if (lots.state === 'failed') return <p data-popover-failed role="alert" className="ui-error-field my-1">{tr('inventory_check_popover_failed', 'Received dates could not be loaded. Close and open again.')}</p>
   // No stocked date: the popover counts one total instead (its own box).
   if (lots.rows.length === 0) return null
-  const stock = finiteQuantity(product.quantity) ? product.quantity : null
-  const unlotted = !lots.more && stock !== null ? stock - lots.rows.reduce((sum, row) => sum + row.quantity, 0) : 0
+  // Dates just read that cannot tell the whole story give way to the popover's one total (a row that carries its dates has already decided that).
+  if (!carried && (lots.more || datesMissBranch(product.quantity, lots.rows))) return null
   return <LotList product={product} rows={lots.rows} emptyRows={carried ? emptied : []} draftLots={draftLots} canViewCounts={canViewCounts} locked={locked} tr={tr} inputClass={inputClass} toolClass={toolClass}
-    unlotted={unlotted} more={lots.more} sumText={sumText} progress={progress}onLotCount={onLotCount} onEnter={onEnter}
+    sumText={sumText} progress={progress} onLotCount={onLotCount} onEnter={onEnter}
     onLotSet={onSet ? (row, value) => { void onSet(product, row, value).then(quantity => { if (typeof quantity === 'number') setLotQuantity(row, quantity) }) } : undefined} />
 }
 
-function LotList({ product, rows, emptyRows, draftLots, canViewCounts, locked, tr, onLotCount, onLotSet, onEnter, unlotted, more, sumText, progress, inputClass, toolClass }: LotListProps) {
+function LotList({ product, rows, emptyRows, draftLots, canViewCounts, locked, tr, onLotCount, onLotSet, onEnter, sumText, progress, inputClass, toolClass }: LotListProps) {
   // Something already typed on an empty date keeps it in view.
   const [shown, setShown] = useState(() => emptyRows.some(row => draftLots?.[String(row.batchId)] !== undefined))
   const open = shown || emptyRows.some(row => draftLots?.[String(row.batchId)] !== undefined)
@@ -139,8 +137,6 @@ function LotList({ product, rows, emptyRows, draftLots, canViewCounts, locked, t
     </li> : null}
     {open ? emptyRows.map(line) : null}
   </ul>
-  {unlotted > 0 ? <p data-popover-unlotted className="mt-1 px-1 tabular-nums text-gray-600 dark:text-gray-300">{tr('inventory_check_unlotted', 'No received date')}: <strong>{unlotted}</strong></p> : null}
-  {more ? <p data-popover-more className="mt-1 px-1 leading-relaxed text-amber-800 dark:text-amber-200">{tr('inventory_check_popover_more', 'This product holds more received dates than one count can carry. Count the ones listed.')}</p> : null}
   <div data-popover-total className="mt-1 flex min-w-0 items-center justify-end gap-2 border-t border-gray-100 pt-1 tabular-nums dark:border-gray-800">
     <span className="text-gray-500 dark:text-gray-400">{tr('inventory_check_popover_total', 'Total')}</span>
     <strong data-popover-sum>{sumText}</strong>

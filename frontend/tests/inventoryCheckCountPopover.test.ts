@@ -303,7 +303,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.ok(!rowsSource.includes('InventoryCheckLotEntries'), 'the list rows do not import it')
     // Chunk tidy-up: what exists only when counting per date moves with the entries; the switch-OFF first paint (the one Total box) stays in the popover.
     const entriesSource = readFileSync(new URL('../src/components/inventory/InventoryCheckLotEntries.tsx', import.meta.url), 'utf8')
-    for (const piece of ['loadLots(product', 'data-popover-failed', 'function setLotQuantity', 'const unlotted', 'empty_lot_rows']) {
+    for (const piece of ['loadLots(product', 'data-popover-failed', 'function setLotQuantity', 'empty_lot_rows']) {
       assert.ok(!popoverSource.includes(piece), 'per-date only code is not in the page chunk: ' + piece)
       assert.ok(entriesSource.includes(piece), 'it is in the entries chunk: ' + piece)
     }

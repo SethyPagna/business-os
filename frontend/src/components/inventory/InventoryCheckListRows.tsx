@@ -21,7 +21,7 @@ import { computeExpiryStatus } from '../pos/posCore.ts'
 import { fmtDateOnly, fmtDateTime24 } from '../../utils/formatters.ts'
 import type { InventoryCheckId, InventoryCheckListMoment, InventoryCheckLotRow, InventoryCheckLotsAnswer, InventoryCheckProduct, InventoryCheckTranslator } from '../../types/inventoryChecks.ts'
 import type { PromotionRule } from '../../utils/promotionRules.ts'
-import { countProgress, datesLeftText, lotTotals, type LotDraft, type StockedDate } from './inventoryCheckLots.ts'
+import { countProgress, countsByTotal, datesLeftText, lotTotals, type LotDraft, type StockedDate } from './inventoryCheckLots.ts'
 import { DEFAULT_COUNT_NOTE, isDraftKind, momentOf, rowStatusKind, ROW_STATUS_WORDS, type RowStatusKind } from './inventoryCheckStatus.ts'
 import InventoryCheckCountPopover, { preloadLotEntries } from './InventoryCheckCountPopover.tsx'
 import { costFact, priceFacts, type PriceMoney } from './inventoryPriceFacts.ts'
@@ -36,7 +36,7 @@ import { SALES_COLUMNS, type SalesColumnKey, type SalesDays } from './config/inv
 import { useMeasureSalesFold, useSalesFolded } from './useInventoryCheckSalesFold.ts'
 
 /** What a person has entered on one row of the list but not yet submitted. `checked`: the count was filled from Now by the row's check button. */
-export type ListDraft = { selected: boolean; count: string; checked: boolean; note: string; /** Counts typed per received date (ic_lot_counts); the row's count is their sum. */ lots?: LotDraft; /** The stocked received dates the row listed when a date was last typed on it (so Submit can check, on any page, that none was left out). */ stocked?: readonly StockedDate[]; /** The server refused this count because the stock moved after it was typed: the figure stays and the counter confirms it against the stock now. */ stockMoved?: boolean }
+export type ListDraft = { selected: boolean; count: string; checked: boolean; note: string; /** Counts typed per received date (ic_lot_counts); the row's count is their sum. */ lots?: LotDraft; /** The stocked received dates the row listed when a date was last typed on it (so Submit can check, on any page, that none was left out). */ stocked?: readonly StockedDate[]; /** The server refused this count because the stock moved after it was typed: the figure stays and the counter confirms it against the stock now. */ stockMoved?: boolean; /** The server refused this count by date: the product is counted as one total. */ totalOnly?: boolean }
 export type ListDrafts = Readonly<Record<string, ListDraft | undefined>>
 
 const makeTr = (t: InventoryCheckTranslator) => (key: string, fallback: string) => {
@@ -197,16 +197,19 @@ function statusIconOf(kind: RowStatusKind): { Icon: typeof Check; tone: string }
   }
 }
 
-function ListRow({ product, draft, adornment, refusal, columns, sales, countable, copy, scanHit, onAdvance, selecting, locked = false, canViewStock, canViewCounts, priceText, promotionRules, exchangeRate = 4100, costText, onOpenCost, t, onOpenProduct, picks, onPick, onCount, onNote, onConfirmMoved, onCountEntered, lotCounts = false, loadLots, onLotCount, onLotSet, onMatches, onDiffers, onClear }: RowProps) {
+function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sales, countable, copy, scanHit, onAdvance, selecting, locked = false, canViewStock, canViewCounts, priceText, promotionRules, exchangeRate = 4100, costText, onOpenCost, t, onOpenProduct, picks, onPick, onCount, onNote, onConfirmMoved, onCountEntered, lotCounts = false, loadLots, onLotCount, onLotSet, onMatches, onDiffers, onClear }: RowProps) {
   const tr = makeTr(t)
   const id = String(product.id)
   const counting = selecting && countable
+  // Where dates cannot tell the whole story the row is counted as one total, typed in directly. Figures typed on dates are not a total, so they are not shown as one.
+  const oneTotal = lotCounts && countsByTotal(product, typedDraft)
+  const draft = oneTotal && typedDraft && Object.keys(typedDraft.lots ?? {}).length ? { ...typedDraft, count: '', lots: undefined } : typedDraft
   // Nothing is ticked by default: a row has a draft only after a person typed a count, said "matches stock" or "does not match".
   const selected = counting && draft?.selected === true
   const entry = parseCount(draft?.count ?? '')
   const stockKnown = canViewStock && finiteQuantity(product.quantity)
   // Per received date (ic_lot_counts): the count is typed in the popover, per batch; the row shows their sum and opens the popover when it is touched.
-  const byBatch = counting && lotCounts && canViewStock && !!loadLots
+  const byBatch = counting && lotCounts && canViewStock && !!loadLots && !oneTotal
   // The difference printed beside Now is the typed total minus Now. A count typed by received date has one only when countProgress says every date is counted and unmoved.
   const dated = lotCounts && lotTotals(draft?.lots).dates > 0
   const progress = dated && stockKnown ? countProgress(product, draft?.lots) : null
