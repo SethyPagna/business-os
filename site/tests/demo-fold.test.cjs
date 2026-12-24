@@ -608,6 +608,29 @@ check('guided plays scroll at once and place the ring on the next frame', () => 
   assert.strictEqual((ops.match(/reveal\(n\)\r?\n\s+await settle\(\)/g) || []).length, 3)
 })
 
+check('cart: the line discount and the rider are cleared by a named x button', () => {
+  for (const lang of ['en', 'km']) {
+    for (const phone of [true, false]) {
+      const env = stage(phone, lang)
+      env.S.till.cart = [{ pid: 'rose-serum', qty: 1 }]
+      env.draw('till')
+      for (const act of ['ld-clear-rose-serum', 'dv-clear']) {
+        const b = env.act(act)
+        assert.strictEqual(b.getAttribute('aria-label'), strings.clear[lang], act)
+        assert.strictEqual(b.getAttribute('title'), strings.clear[lang], act)
+        assert.strictEqual(b.textContent, '', act)
+        for (const c of ['ibtn', 'flat', 'sm']) assert.ok(b.classList.contains(c), act + ' ' + c)
+        assert.ok(b.querySelector('svg'), act)
+      }
+    }
+  }
+})
+check('the discount number box keeps 44 px and the rider field gets its own line when narrow', () => {
+  assert.ok(/min-width:\s*44px/.test(bodyOf('.app-phone .line-disc .mbox')))
+  assert.ok(/flex-wrap:\s*wrap/.test(bodyOf('.app-phone .dv-who')))
+  assert.ok(/flex:\s*1 1 150px/.test(bodyOf('.app-phone .dv-who > .cust-search')))
+})
+
 // Last: it looks at focus after the screen's own promise.
 check('a Count tab chosen from the menu keeps keyboard focus', () => {
   const env = stage(false, 'en')

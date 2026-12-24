@@ -662,7 +662,10 @@ html[lang="km"] .modal-back { line-height: 1.7; }
 .disc-note { margin: 0; color: var(--app-muted); font-size: 12px; }
 .line-mid .mbox { flex: 1 1 0; min-width: 48px; }
 .line-disc .mbox { min-width: 64px; }
-.line-disc .link-grey { flex: none; }
+.line-disc .ibtn { flex: none; }
+.cust-x { position: absolute; inset-inline-end: 2px; top: 2px; }
+.cust-x[hidden] { display: none; }
+.dv-who .cust-search .inp:not(:placeholder-shown) { padding-inline-end: var(--app-field); }
 .popw { position: relative; display: inline-flex; }
 .rowbtn { display: flex; justify-content: space-between; align-items: center; gap: var(--s-8); width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .linkbtn { padding: 0; border: 0; background: none; color: var(--app-blue); font: inherit; cursor: pointer; text-decoration: underline; }
@@ -1099,7 +1102,12 @@ button.rinfo { display: inline-flex; align-items: center; margin-inline-start: v
 /* A fixed height, or these grow past the phone screen and cannot be scrolled. */
 .app-phone .dash, .app-phone .prod, .app-phone .sl { height: 100%; }
 .app-phone .line-disc { flex-wrap: wrap; }
-.app-phone .line-disc .mbox { min-width: 0; }
+.app-phone .line-disc { gap: var(--s-4); }
+.app-phone .line-disc .mbox { min-width: 44px; padding: 0 var(--s-4); }
+/* Too narrow for the rider's name beside the fee: the fee goes to its own line. */
+.app-phone .dv-who { flex-wrap: wrap; }
+.app-phone .dv-who > .cust-search { flex: 1 1 150px; }
+.app-phone .dv-who > .dv-fee { margin-inline-start: auto; }
 .app-phone .ph-title { font-size: 13px; white-space: nowrap; }
 .app-phone .ph-top { padding-inline: var(--s-4); }
 .app-phone .pr-table th, .app-phone .pr-table td { padding: var(--s-8) var(--s-4); }

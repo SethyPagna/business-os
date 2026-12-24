@@ -180,7 +180,7 @@
         l.ld = next
         ctx.changed()
       }
-      const ldClear = h('button', { type: 'button', class: 'link-grey', hidden: true, data: { act: 'ld-clear-' + pid }, on: { click: () => { const l = lineNow(); if (l) { l.ld = null; ctx.changed() } } } }, T('clear'))
+      const ldClear = h('button', { type: 'button', class: 'ibtn flat sm', 'aria-label': T('clear'), title: T('clear'), hidden: true, data: { act: 'ld-clear-' + pid }, on: { click: () => { const l = lineNow(); if (l) { l.ld = null; ctx.changed() } } } }, ic('x'))
       const ldSave = h('small', { class: 'line-save' })
       const ldErr = h('p', { class: 'err disc-err', role: 'alert', hidden: true }, T('sale_discount_exceeds_price'))
       const ldBtn = (type, label) => h('button', { type: 'button', 'aria-pressed': 'false', data: { act: 'ld-' + type + '-' + pid }, on: { click: () => { const l = lineNow(); setLd({ type, value: l && l.ld && l.ld.type === type ? l.ld.value : '' }) } } }, label)
@@ -350,7 +350,7 @@
     const dvChips = h('span', { class: 'dv-chips' })
     const dvHead = h('div', { class: 'cart-sec row' }, h('strong', null, T('delivery_row')), dvChips, h('span', { class: 'grow' }), dvShow, deliverySw)
     const dvSearch = h('input', { class: 'inp', type: 'text', autocomplete: 'off', placeholder: T('search') + '...', 'aria-label': T('rider_contact'), data: { act: 'dv-rider' }, on: { input: (e) => { dvOf().rider = e.target.value; dvDrop.open = true; ctx.changed() }, focus: () => { dvDrop.open = true; ctx.changed() } } })
-    const dvClear = h('button', { type: 'button', class: 'cust-clear', data: { act: 'dv-clear' }, on: { click: () => { dvOf().rider = ''; ctx.changed() } } }, T('clear'))
+    const dvClear = h('button', { type: 'button', class: 'ibtn flat sm cust-x', 'aria-label': T('clear'), title: T('clear'), data: { act: 'dv-clear' }, on: { click: () => { dvOf().rider = ''; ctx.changed() } } }, ic('x'))
     const dvDrop = { open: false }
     const dvList = h('ul', { class: 'cust-list', role: 'listbox', 'aria-label': T('rider_contact'), hidden: true })
     const dvFee = h('input', { class: 'mb-in', type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: '0.00', 'aria-label': T('delivery_fee'), data: { act: 'dv-fee' }, on: { input: (e) => { const v = e.target.value.replace(',', '.').replace(/[^\d.]/g, ''); e.target.value = v; dvOf().fee = v; ctx.changed() } } })
@@ -359,7 +359,7 @@
     const dvNote = h('p', { class: 'dv-note' })
     const dvPanel = h('div', { class: 'dv-panel' },
       h('div', { class: 'dv-lab' }, h('span', null, T('rider_contact')), h('span', null, T('delivery_fee'))),
-      h('div', { class: 'dv-line' }, h('div', { class: 'cust-search' }, dvSearch, dvClear, dvList), h('label', { class: 'mbox dv-fee' }, h('i', null, '$'), dvFee)),
+      h('div', { class: 'dv-line dv-who' }, h('div', { class: 'cust-search' }, dvSearch, dvClear, dvList), h('label', { class: 'mbox dv-fee' }, h('i', null, '$'), dvFee)),
       h('div', { class: 'dv-line' }, h('span', { class: 'dv-lab1' }, T('fee_paid_by')), dvSeg, null),
       dvNote)
     const feeCents = () => { const d = dvOf(); return d.on && d.by === 'customer' ? core.toCents(d.fee) : 0 }
