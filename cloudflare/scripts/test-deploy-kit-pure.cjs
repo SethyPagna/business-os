@@ -17,6 +17,8 @@ const assert = require('assert')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+// Before child_process is taken apart below, and before the kit is loaded.
+const guard = require('./harness/no_real_tools_guard.cjs')
 const { spawnSync } = require('child_process')
 
 const ROOT = path.resolve(__dirname, '..', '..')
@@ -128,14 +130,22 @@ check('the key tables exist in the migrations', () => {
   for (const t of lib.KEY_TABLES) assert.ok(new RegExp(`CREATE TABLE (IF NOT EXISTS )?${t}\\b`).test(init), `no table ${t}`)
 })
 
-check('every wrangler sub-command the kit calls exists (local --help, offline)', () => {
-  const bin = path.join(ROOT, 'cloudflare', 'node_modules', 'wrangler', 'bin', 'wrangler.js')
-  if (!fs.existsSync(bin)) { console.log('  (wrangler not installed here; sub-command check skipped)'); return }
-  for (const sub of lib.WRANGLER_SUBCOMMANDS_USED) {
-    const r = spawnSync(process.execPath, [bin, ...sub, '--help'], { encoding: 'utf8', timeout: 60000, env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } })
-    assert.strictEqual(r.status, 0, `wrangler ${sub.join(' ')} --help failed`)
-    assert.ok(!/Unknown (argument|command)/i.test(r.stdout + r.stderr), `wrangler ${sub.join(' ')} unknown`)
-  }
+check('the guard stops a process that would start the installed wrangler, npm, npx, gh or turso', () => {
+  // A folder that does not exist: were the guard broken, nothing would be there to run.
+  const nowhere = path.join(ROOT, 'no-such-folder', 'node_modules', 'wrangler', 'bin', 'wrangler.js')
+  for (const words of [[process.execPath, [nowhere, '--help']], ['no-such-folder/npx', ['x']], ['no-such-folder/gh.exe', []]]) assert.throws(() => spawnSync(...words), /may not start this here/)
+  assert.throws(() => require('child_process').execSync('no-such-folder && npm run x'), /may not start this here/)
+  assert.strictEqual(guard.blocked.splice(0).length, 4)
+})
+
+// The names are read from the installed package's own command registry; nothing is started.
+check('every wrangler sub-command the kit calls exists in the installed package', () => {
+  const cli = path.join(ROOT, 'cloudflare', 'node_modules', 'wrangler', 'wrangler-dist', 'cli.js')
+  if (!fs.existsSync(cli)) { console.log('  (wrangler not installed here; sub-command check skipped)'); return }
+  const registered = new Set([...fs.readFileSync(cli, 'utf8').matchAll(/command: "wrangler ([a-z0-9 -]+)"/g)].map((m) => m[1]))
+  assert.ok(registered.size > 50, `the command registry was not found (${registered.size} names)`)
+  assert.ok(!registered.has('d1 no-such-command'))
+  for (const sub of lib.WRANGLER_SUBCOMMANDS_USED) assert.ok(registered.has(sub.join(' ')), `wrangler ${sub.join(' ')} unknown`)
 })
 
 // -------------------------------------------------------------- 2. gates
@@ -965,6 +975,9 @@ function assertImportRefused(result) {
     assert.deepStrictEqual([forced.seen, forced.snapshot.countsMode], [['full'], 'full'], '-Counts full ignores the ledger')
     assert.ok(!forced.asked.includes('migration-names'))
   })
+
+  // The kit reports some failed starts as a plain step failure, so the guard's own list is checked too.
+  check('nothing above tried to start a real tool', () => assert.deepStrictEqual(guard.blocked, []))
 
   if (process.exitCode) {
     console.error(`test-deploy-kit-pure: FAILED (${passed} passed)`)
