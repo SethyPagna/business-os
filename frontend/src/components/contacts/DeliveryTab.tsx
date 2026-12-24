@@ -129,6 +129,7 @@ interface DeliveryPayload {
   userName?: string | null
   duplicateDecision?: ContactDuplicateDecision
   __rename_cascade?: 'carry' | 'record_only'
+  isUndoRestore?: boolean
 }
 
 interface DeliveryMutationResult {
@@ -777,6 +778,8 @@ function DeliveryTab({ t, notify, active = true, initialSearch }: DeliveryTabPro
     // Undo/redo replays a rename the user already decided on; carry keeps
     // the linked sales in step (same as CustomersTab's builder).
     __rename_cascade: 'carry',
+    // A replayed row must be written even when an identical one was just restored.
+    isUndoRestore: true,
   }), [user?.id, user?.name])
 
   const runDeliveryMutation = useCallback(async (loader: () => unknown | Promise<unknown>, label: string): Promise<DeliveryMutationResult> => (
@@ -1094,6 +1097,7 @@ function DeliveryTab({ t, notify, active = true, initialSearch }: DeliveryTabPro
                 notes: snapshot.notes || '',
                 userId: user?.id,
                 userName: user?.name,
+                isUndoRestore: true,
               }), 'Restore deleted delivery contacts')
               return { restoredId: Number(result?.id || result?.data?.id || 0) }
             })

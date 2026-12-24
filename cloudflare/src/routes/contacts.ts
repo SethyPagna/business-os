@@ -26,6 +26,9 @@ import {
   undismissDuplicateCluster,
   collectContactPhones,
   contactDuplicateWriteGuardStatement,
+  contactNameKeys,
+  contactNameSql,
+  contactRepeatCreateQuery,
   buildContactDuplicateReview,
   parseContactDuplicateCreateSeparateDecision,
   contactDuplicateDecisionMatches,
@@ -1278,7 +1281,7 @@ function registerContactRoutes(config: ContactConfig) {
     const db = getDb(c.env)
     const current = await db.prepare(`SELECT id, name FROM ${config.table} WHERE id = @id`).get<{ id: number; name: string }>({ id })
     if (!current) return c.json({ error: `${config.entity} not found` }, 404)
-    const target = await db.prepare(`SELECT id, name FROM ${config.table} WHERE id != @id AND lower(trim(name)) = lower(trim(@to)) LIMIT 1`).get<{ id: number; name: string }>({ id, to })
+    const target = await db.prepare(`SELECT id, name FROM ${config.table} WHERE id != @id AND ${contactNameSql('name')} IN (@nameKey, @nameKeyNfd, @nameKeyAscii) LIMIT 1`).get<{ id: number; name: string }>({ id, ...contactNameKeys(to) })
     const live: Record<string, number> = {}
     if (config.table === 'customers') {
       live.sales = Number((await db.prepare('SELECT COUNT(*) AS n FROM sales WHERE customer_id = @id').get<{ n: number }>({ id }))?.n || 0)
@@ -1711,11 +1714,13 @@ function registerContactRoutes(config: ContactConfig) {
         duplicate_candidate_fingerprint: duplicateDecision.decision.fingerprint,
       } : {}),
     }
-    // A till or sale add is recorded in the same batch as the customer row, so it
+    // With no phone there is nothing to stop a repeated Save from adding a second copy (see contactRepeatCreateQuery). An undo restore replays on purpose.
+    const repeatActor = !duplicateDecision.phones.length && !duplicateDecision.decision && body.isUndoRestore !== true ? Number(user?.id) || 0 : 0
+    // A till or sale add, and an add the repeat check reads back, is recorded in the same batch as the row, so it
     // cannot exist without its audit row; every other add keeps the best-effort
     // audit written after the commit.
-    const createAuditInBatch = salesSource.source
-      ? buildAuditStatement(user?.id ?? null, actorSnapshot(user), 'create', config.entity, null, createAuditDetails, undefined, { entityIdFromLastInsert: true })
+    const createAuditInBatch = salesSource.source || repeatActor
+      ? buildAuditStatement(user?.id ?? null, actorSnapshot(user), 'create', config.entity, null, createAuditDetails, undefined, { entityIdFromLastInsert: true, onlyAfterChange: repeatActor > 0 })
       : null
 
     // Customers only. A number staff typed in wins (after a reuse check);
@@ -1761,14 +1766,26 @@ function registerContactRoutes(config: ContactConfig) {
 
     const runContactInsert = async () => {
       const columns = Object.keys(payload)
+      const values = columns.map((col) => `@${col}`).join(', ')
+      // A minted membership number differs on every attempt, so it is no part of what makes two saves the same.
+      const sameAs = mintMembership ? Object.fromEntries(Object.entries(payload).filter(([column]) => column !== 'membership_number')) : payload
+      // The check and the insert are one statement, so two requests at once cannot both write.
+      const repeat = repeatActor ? contactRepeatCreateQuery(config.table, config.entity, repeatActor, config.columns, sameAs, 30) : null
       const insert = {
         sql: `INSERT INTO ${config.table} (${columns.join(', ')}, updated_at)
-          VALUES (${columns.map((col) => `@${col}`).join(', ')}, CURRENT_TIMESTAMP)`,
-        params: payload,
+          ${repeat ? `SELECT ${values}, CURRENT_TIMESTAMP WHERE NOT EXISTS (${repeat.sql})` : `VALUES (${values}, CURRENT_TIMESTAMP)`}`,
+        params: repeat ? { ...payload, ...repeat.params } : payload,
       }
       if (!duplicateGuard && !createAuditInBatch) return db.prepare(insert.sql).run(insert.params)
       const results = await db.batch([...(duplicateGuard ? [duplicateGuard] : []), insert, ...(createAuditInBatch ? [createAuditInBatch] : [])])
       const meta = results[duplicateGuard ? 1 : 0]?.meta
+      if (repeat && !Number(meta?.changes ?? 0)) {
+        // Wider than the insert's window, so the row it just saw cannot age out between the two reads.
+        const lookup = contactRepeatCreateQuery(config.table, config.entity, repeatActor, config.columns, sameAs, 60)
+        const first = await db.prepare(lookup.sql).get<{ id: number }>(lookup.params)
+        if (first) return { changes: 0, lastInsertRowid: Number(first.id) }
+        throw new Error('contact repeat create: the first record could not be read back')
+      }
       return { changes: Number(meta?.changes ?? 0), lastInsertRowid: Number(meta?.last_row_id ?? 0) }
     }
     let result: { changes: number; lastInsertRowid: number }
@@ -1894,7 +1911,7 @@ function registerContactRoutes(config: ContactConfig) {
       // "one row per company, resolved silently" rule POST now uses. Customers
       // and delivery contacts keep asking, unchanged.
       if (config.table !== 'suppliers') {
-        const collision = await db.prepare(`SELECT id, name FROM ${config.table} WHERE id != @id AND lower(trim(name)) = lower(trim(@name)) LIMIT 1`).get<{ id: number; name: string }>({ id, name })
+        const collision = await db.prepare(`SELECT id, name FROM ${config.table} WHERE id != @id AND ${contactNameSql('name')} IN (@nameKey, @nameKeyNfd, @nameKeyAscii) LIMIT 1`).get<{ id: number; name: string }>({ id, ...contactNameKeys(name) })
         if (collision) {
           return c.json({
             error: `"${name}" already exists. Open Conflicts and explicitly choose which record to keep, or cancel this rename.`,
@@ -1971,7 +1988,18 @@ function registerContactRoutes(config: ContactConfig) {
     // record into the existing one instead of saving the edit, silently and
     // without asking, same as the create path just above.
     if (duplicateDecision.resolvedExisting) {
-      const keeper = await db.prepare(`SELECT * FROM ${config.table} WHERE id = @id`).get<Record<string, unknown>>({ id: duplicateDecision.resolvedExisting.id })
+      // Only names equal as typed fold without asking. One that matches only by the wider rule (a character the screen does
+      // not show) is a rename to refuse like any other contact's, or an ordinary edit to save.
+      const plainName = (value: unknown) => String(value ?? '').trim().toLowerCase()
+      const plainTwin = duplicateDecision.matches.find((match) => match.severity !== 'phone_conflict' && plainName(match.name) === plainName(name))
+      if (!plainTwin && nameChanged) {
+        return c.json({
+          error: `"${name}" already exists. Open Conflicts and explicitly choose which record to keep, or cancel this rename.`,
+          code: 'merge_required',
+          duplicate: { id: duplicateDecision.resolvedExisting.id, name: duplicateDecision.resolvedExisting.name },
+        }, 409)
+      }
+      const keeper = plainTwin && await db.prepare(`SELECT * FROM ${config.table} WHERE id = @id`).get<Record<string, unknown>>({ id: plainTwin.id })
       if (keeper) {
         // The fold repoints this supplier's products and lots onto the kept one: a product supplier change.
         const foldDenied = await refuseSupplierContactProductChange(db, user, config, { names: [String(current.name || '')], supplierIds: [Number(id)] })
