@@ -414,7 +414,7 @@ export async function productCreateDestination(env: Env, body: Record<string, un
 }
 
 // The figures and codes a user can correct between two presses of Save.
-export const CREATE_REPEAT_FIELDS = [...PRODUCT_MONEY_FIELDS_V1, ...PRODUCT_DISCOUNT_PRICE_FIELDS, 'barcode', 'sku'] as const
+export const CREATE_REPEAT_FIELDS = [...PRODUCT_MONEY_FIELDS_V1, 'barcode', 'sku'] as const
 const isBlank = (value: unknown) => value == null || value === ''
 const sameStored = (stored: unknown, sent: unknown) => isBlank(stored) || isBlank(sent) ? isBlank(stored) && isBlank(sent)
   : typeof stored === 'number' ? Number(sent) === stored : String(stored) === String(sent)
@@ -552,7 +552,8 @@ export async function createProductWithInitialStock(
     if (requestId && /UNIQUE constraint failed: products\.client_request_id/i.test(error instanceof Error ? error.message : String(error))) {
       const columns = await tableColumns(env, 'products')
       const planned = productInsertPayload(body, columns)
-      const sent = Object.fromEntries(CREATE_REPEAT_FIELDS.filter((field) => owns(body, field)).map((field) => [field, planned[field]]))
+      // The discount list is read here, not at load: many tests load this module with the discount gate stubbed.
+      const sent = Object.fromEntries([...CREATE_REPEAT_FIELDS, ...PRODUCT_DISCOUNT_PRICE_FIELDS].filter((field) => owns(body, field)).map((field) => [field, planned[field]]))
       const first = await firstCreateOfRequest(db, key, { name: String(required.name ?? body.name ?? '').trim(), branchId, quantity, columns: sent })
       if (first) {
         if (gallery) first.image_gallery = gallery
