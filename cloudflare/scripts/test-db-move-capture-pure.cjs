@@ -665,6 +665,8 @@ async function mutants() {
     ['runner writes logged', [['WHERE id=1 AND apply_pass=0${', 'WHERE id=1 AND apply_pass>=0${']], everyPhase],
     ['newest log entry can go', [["SELECT RAISE(ABORT,'move_log_newest')", 'SELECT 1']], logNumbers],
     ['repair forgets the gap', [['...(begun ? wanted.map(', '...(!begun ? wanted.map(']], gapStays],
+    ['a missing key index is not seen', [['problems.push(`missing_index:', 'void (`missing_index:']], gapStays],
+    ['the key map is not compared', [['Number(counts.held) !== Number(counts.entries) || Number(counts.stray) !== 0', 'false']], gapStays],
     // Without the phase check too, or it fails first on the missing route table.
     ['tables dropped first', [['const last = groups.pop() ?? []', "await driver.atomic(dropTables.map((sql) => stmt(sql)))\n  const last = groups.pop() ?? []"], ['.map((group) => [samePhase, ...group])', '']], cutOff],
   ]
