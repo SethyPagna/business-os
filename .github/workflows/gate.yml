@@ -137,6 +137,20 @@ jobs:
       - name: Typechecks, i18n check and build
         run: node kit/ops/scripts/deploy-kit/release.cjs gates -CI -ReleaseDir release -Records "${{ runner.temp }}/records" -Part static
 
+      # These live outside the two packages, so no shard runs them. Plain Node, nothing installed. A commit without them passes.
+      - name: Plan copies and home page tests
+        working-directory: release
+        run: |
+          if (Test-Path ops/scripts/plans-build.mjs) {
+            node ops/scripts/plans-build.mjs --check
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          foreach ($test in @(Get-ChildItem site/tests -Filter '*.test.cjs' -ErrorAction SilentlyContinue | Sort-Object Name)) {
+            Write-Output "home page test: $($test.Name)"
+            node $test.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
       - name: Keep the test log
         if: always()
         uses: actions/upload-artifact@v4
