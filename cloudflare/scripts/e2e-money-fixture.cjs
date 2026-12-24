@@ -121,7 +121,7 @@ async function startMoneyFixture(options = {}) {
   const origin = `http://127.0.0.1:${port}`
   const dist = path.resolve(options.dist || process.env.E2E_MONEY_DIST || path.join(repo, 'frontend/dist'))
   const allowDirty = options.allowDirty ?? process.env.E2E_MONEY_ALLOW_DIRTY === '1'
-  const info = { startedAtUTC: new Date().toISOString(), runtime: process.version, origin, dist, migrations: [], skippedEmptyAliasInsert: 0, outboundRefusals: [] }
+  const info = { startedAtUTC: new Date().toISOString(), runtime: process.version, origin, dist, migrations: [], outboundRefusals: [] }
 
   const git = args => execFileSync('git', ['-c', 'safe.directory=' + repo.replaceAll('\\', '/'), '-C', repo, ...args], { encoding: 'utf8', windowsHide: true }).trim()
   info.sourceHead = git(['rev-parse', 'HEAD'])
@@ -154,8 +154,6 @@ async function startMoneyFixture(options = {}) {
     info.foreignKeys = await all('PRAGMA foreign_keys')
     for (const file of fs.readdirSync(path.join(root, 'migrations')).filter(f => f.endsWith('.sql')).sort()) {
       for (const statement of splitSql(fs.readFileSync(path.join(root, 'migrations', file), 'utf8'))) {
-        // The same single skip the sibling fixture makes: an alias insert that resolves no user on an empty database.
-        if (file === '0098_user_aliases.sql' && /^INSERT OR IGNORE INTO user_aliases/i.test(statement.trim())) { info.skippedEmptyAliasInsert++; continue }
         try { await run(statement) } catch (error) { throw new Error(`Migration ${file}: ${error.message}`) }
       }
       info.migrations.push(file)

@@ -179,7 +179,6 @@ function outbound(request) {
 async function migrateDir(db, dir) {
   for (const file of fs.readdirSync(dir).filter((n) => n.endsWith('.sql')).sort()) {
     const sqls = split(fs.readFileSync(path.join(dir, file), 'utf8')).filter((s) => s.trim())
-      .filter((sql) => !(file === '0098_user_aliases.sql' && /^INSERT OR IGNORE INTO user_aliases/i.test(sql.trim())))
     try { await db.batch(sqls.map((sql) => db.prepare(sql))) } catch {
       for (const sql of sqls) { try { await db.prepare(sql).run() } catch (error) { throw new Error(`Migration ${file}: ${error.message}`) } }
     }

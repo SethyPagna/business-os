@@ -235,14 +235,17 @@ try {
   for (const selector of ['[data-date-presets]', '[data-reports-fixture] .chip-rail']) {
     const rail = await evaluate<any>(`(() => {
       const rail = document.querySelector('${selector}')
-      rail.scrollLeft = rail.scrollWidth
-      return { scrollbar: getComputedStyle(rail).scrollbarWidth, webkit: getComputedStyle(rail, '::-webkit-scrollbar').display, overflow: getComputedStyle(rail).overflowX, wrap: getComputedStyle(rail).flexWrap, offset: rail.scrollLeft, tops: Array.from(rail.children, child => child.getBoundingClientRect().top) }
+      const shown = Array.from(rail.children).filter(child => child.getBoundingClientRect().width > 0)
+      return { scrollbar: getComputedStyle(rail).scrollbarWidth, webkit: getComputedStyle(rail, '::-webkit-scrollbar').display, overflow: getComputedStyle(rail).overflowX, wrap: getComputedStyle(rail).flexWrap, spill: rail.scrollWidth - rail.clientWidth, more: shown.some(child => child.hasAttribute('data-rail-more')), tops: shown.map(child => Math.round(child.getBoundingClientRect().top)) }
     })()`)
     assert.equal(rail.scrollbar, 'none', `${selector} hides Firefox/modern scrollbar`)
     assert.equal(rail.webkit, 'none', `${selector} hides WebKit scrollbar including arrows`)
     assert.equal(rail.overflow, 'auto')
     assert.equal(rail.wrap, 'nowrap')
-    assert.ok(rail.offset > 0, `${selector} remains horizontally scrollable`)
+    // Owner, 23 Dec 2026: at 320 px the shared ChipRail no longer runs off the side; what does not fit is in "...".
+    // The Reports fixture is a hand-written rail of the same styles, so it still scrolls.
+    if (selector === '[data-date-presets]') assert.ok(rail.spill <= 1 && rail.more, `${selector} folds into "..." instead of scrolling: ${JSON.stringify(rail)}`)
+    else assert.ok(rail.spill > 0, `${selector} remains horizontally scrollable`)
     assert.equal(new Set(rail.tops).size, 1, `${selector} remains a single row`)
   }
   await evaluate(`document.querySelector('[data-stats-fixture] [aria-label="ជួរកាលបរិច្ឆេទ និងម៉ោង"]').click()`)
@@ -292,7 +295,7 @@ try {
 
   await evaluate(`document.querySelector('[data-date-time-range-panel] button[aria-label="បិទ"]').click(); document.querySelector('[data-direct-fixture] [aria-label="ជួរកាលបរិច្ឆេទ និងម៉ោង"]').click()`)
   await waitFor(async () => await evaluate<boolean>(`Boolean(document.querySelector('[data-date-time-range-panel] [data-date-time-range-presets]'))`) ? true : null)
-  assert.equal(await evaluate<number>(`document.querySelectorAll('[data-date-time-range-panel] [data-date-time-range-presets] button').length`), STATS_PRESETS.length, 'direct callers retain all shared picker presets by default')
+  assert.equal(await evaluate<number>(`document.querySelectorAll('[data-date-time-range-panel] [data-date-time-range-presets] button:not([aria-haspopup])').length`), STATS_PRESETS.length, 'direct callers retain all shared picker presets by default')
 
   console.log('PASS native responsive date range keeps full values, scrolls in viewport, localizes month/year navigation, and preserves preset ownership')
 } catch (error) {

@@ -111,7 +111,7 @@ await runTest('UX exposes security and update states; no vault or queue-conflict
   assert.match(bannerSource, /Restart now/)
   assert.match(appSource, /App updates are independent of authentication[\s\S]*window\.addEventListener\('sync:app-update-available',[\s\S]*\}, \[\]\)/)
   assert.match(appSource, /announcedHash === FRONTEND_BUILD_HASH/)
-  assert.match(appUpdateSource, /if \(hasDirtyWork\(\)\)[\s\S]*flushPendingWorkDrafts\(\)[\s\S]*return 'blocked'/)
+  assert.match(appUpdateSource, /if \(!options\.discardUnsaved && hasDirtyWork\(\)\)[\s\S]*flushPendingWorkDrafts\(\)[\s\S]*return 'blocked'/)
   assert.match(appUpdateSource, /BUSINESS_OS_SKIP_WAITING/)
   assert.match(sidebarSource, /restartIntoLatestApp/)
   assert.match(serverPageSource, /Sync Center/)

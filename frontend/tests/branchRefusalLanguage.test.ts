@@ -90,6 +90,25 @@ const WORKER_SENTENCE_CODES: Record<string, [string, string] | [string, string, 
   // 6.0.3602: the one refusal every plan-gated feature answers (planRefusalBody, always 403), word for word.
   plan_feature_unavailable: ['lib/productPlan.ts', 'plan_feature_unavailable', 403],
   plan_limit_reached: ['lib/planGuard.ts', 'plan_limit_reached', 403],
+  sale_items_required: ['routes/sales.ts', 'sale_items_required', 400],
+  sale_points_customer_required: ['routes/sales.ts', 'sale_points_customer_required', 400],
+  sale_points_off: ['routes/sales.ts', 'sale_points_off', 400],
+  sale_status_no_stock_admin_only: ['routes/sales.ts', 'sale_status_no_stock_admin_only', 403],
+  sale_reason_note_required: ['routes/sales.ts', 'sale_reason_note_required', 400],
+  sale_payment_only_not_paid: ['routes/sales.ts', 'sale_payment_only_not_paid', 400],
+  sale_payment_separately: ['routes/sales.ts', 'sale_payment_separately', 400],
+  sale_lines_limit: ['routes/sales.ts', 'sale_lines_limit', 400],
+  delivery_driver_required: ['routes/sales.ts', 'delivery_driver_required', 400],
+  delivery_amount_invalid: ['routes/sales.ts', 'delivery_amount_invalid', 400],
+  delivery_cost_unchanged: ['routes/sales.ts', 'delivery_cost_unchanged', 400],
+  delivery_fee_unchanged: ['routes/sales.ts', 'delivery_fee_unchanged', 400],
+  sale_line_required: ['routes/sales.ts', 'sale_line_required', 400],
+  sale_line_not_found: ['routes/sales.ts', 'sale_line_not_found', 404],
+  sale_use_remove: ['routes/sales.ts', 'sale_use_remove', 400],
+  sale_units_add_required: ['routes/sales.ts', 'sale_units_add_required', 400],
+  sale_units_remove_required: ['routes/sales.ts', 'sale_units_remove_required', 400],
+  sale_replacement_required: ['routes/sales.ts', 'sale_replacement_required', 400],
+  sale_replacement_qty_required: ['routes/sales.ts', 'sale_replacement_qty_required', 400],
 }
 // idempotency_conflict is the one restated code that is NOT one Worker sentence: about fifteen sentences across sales, returns, expenses,
 // transfers and stock carry it, so its pack text is a single operator-language sentence for the class (checked below).
@@ -108,6 +127,18 @@ await runTest('return money and supplier refusals carry the Worker sentence as E
     assert.equal(error.message, KM[code]); assert.equal(error.code, code); assert.equal((error as { status?: number }).status, status, code + ' keeps its status')
   }
   uiLanguage = 'en'
+})
+
+await runTest('each sales refusal is one Worker response: its sentence, its code and its fixed status', () => {
+  const sales = read(WORKER, 'routes', 'sales.ts')
+  const entries = Object.entries(WORKER_SENTENCE_CODES).filter(([, [file]]) => file === 'routes/sales.ts')
+  assert.equal(entries.length, 19)
+  for (const [code, [, , status]] of entries) {
+    const sites = [...sales.matchAll(new RegExp(`code: '${code}'[^{}]*\\}, ?(\\d{3})\\)`, 'g'))]
+    assert.ok(sites.length > 0, code + ' is answered by the Worker')
+    for (const site of sites) assert.equal(Number(site[1]), status, code + ' is answered with its status')
+    assert.ok(sales.includes(`error: '${EN[code]}', code: '${code}'`), code + ' is sent with the pack English')
+  }
 })
 
 await runTest('the failed-save and price-floor texts are the Worker fixed sentences, with the response status and code beside them', () => {
@@ -399,6 +430,23 @@ await runTest('bulk job status strings translate by exact code without classifyi
   assert.ok(products.includes('localizeBranchRuleError(status.lastError, t)'), 'the polling consumer translates the saved job code')
   const route = read(WORKER, 'routes', 'products.ts')
   assert.ok(route.includes("code === 'bulk_delete_queue_unavailable'"), 'admission failure preserves the stable code')
+})
+
+await runTest('a refusal that quotes a reason or a figure uses the exact words the screen draws', () => {
+  const screen = (file: string) => read(FRONTEND, 'src', 'components', 'sales', file)
+  assert.ok(screen('CancelSaleFields.tsx').includes("['other', 'cancel_reason_other', 'Other']"), 'the cancel reason is drawn from cancel_reason_other')
+  assert.ok(screen('SaleDetailModal.tsx').includes("translateOr('delivery_actual_cost',"), 'the cost figure is labelled from delivery_actual_cost')
+  assert.ok(KM.sale_reason_note_required.includes(`«${KM.cancel_reason_other}»`), 'Khmer quotes the reason as listed')
+  assert.ok(EN.sale_reason_note_required.includes(`"${EN.cancel_reason_other}"`), 'English quotes the reason as listed')
+  assert.ok(KM.delivery_cost_unchanged.includes(KM.delivery_actual_cost), 'Khmer names the figure as labelled')
+  assert.ok(EN.delivery_cost_unchanged.toLowerCase().includes(EN.delivery_actual_cost.toLowerCase()), 'English names the figure as labelled')
+})
+
+await runTest('the admin-only status refusal says stock is not moved, never that there is no stock', () => {
+  assert.match(EN.sale_status_no_stock_admin_only, /without moving stock\.$/)
+  const phrase = 'ដោយមិនផ្លាស់ប្ដូរស្តុក'
+  assert.ok(KM.dont_touch_stock_locked.includes(phrase), 'the status dialog itself says it this way')
+  assert.ok(KM.sale_status_no_stock_admin_only.includes(phrase))
 })
 
 if (failed) { console.error(`${failed} test(s) failed`); process.exit(1) }

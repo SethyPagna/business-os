@@ -28,7 +28,7 @@ export default function SaleCustomerNameModal({ currentName, currentPhone, pendi
     setSubmitting(true)
     setError('')
     try { await onSave({ name: name.trim() }) }
-    catch (cause) { setError(cause instanceof Error ? cause.message : translate('update_failed', 'Unable to update the sale.')) }
+    catch (cause) { setError(cause instanceof Error ? cause.message : translate('update_failed', 'Changes not saved')) }
     finally { inFlight.current = false; setSubmitting(false) }
   }
   return (
