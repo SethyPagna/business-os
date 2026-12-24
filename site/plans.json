@@ -1,17 +1,4 @@
 {
-  "product": {
-    "name": "FlexOS",
-    "terms_ready": false,
-    "tagline": {
-      "en": "One system for your shop: till, stock, sales and reports.",
-      "km": "ប្រព័ន្ធតែមួយសម្រាប់ហាងរបស់អ្នក៖ POS ស្តុក ការលក់ និងរបាយការណ៍។"
-    }
-  },
-  "contact": {
-    "telegram": null,
-    "phone": null,
-    "email": null
-  },
   "currency": "USD",
   "show_planned": true,
   "plans": [
@@ -61,14 +48,70 @@
     }
   ],
   "groups": [
-    { "key": "selling", "icon": "receipt", "label": { "en": "Selling", "km": "លក់" } },
-    { "key": "stock", "icon": "stock", "label": { "en": "Stock", "km": "ស្តុក" } },
-    { "key": "money", "icon": "sales", "label": { "en": "Money and reports", "km": "លុយ និងរបាយការណ៍" } },
-    { "key": "customers", "icon": "contacts", "label": { "en": "Customers", "km": "អតិថិជន" } },
-    { "key": "website", "icon": "globe", "label": { "en": "Website", "km": "គេហទំព័រ" } },
-    { "key": "messages", "icon": "chat", "label": { "en": "Messages", "km": "សារ" } },
-    { "key": "safety", "icon": "shield", "label": { "en": "Safety and backup", "km": "សុវត្ថិភាព និងការបម្រុងទុក" } },
-    { "key": "setup", "icon": "sliders", "label": { "en": "Set-up and languages", "km": "ការរៀបចំ និងភាសា" } }
+    {
+      "key": "selling",
+      "icon": "receipt",
+      "label": {
+        "en": "Selling",
+        "km": "លក់"
+      }
+    },
+    {
+      "key": "stock",
+      "icon": "stock",
+      "label": {
+        "en": "Stock",
+        "km": "ស្តុក"
+      }
+    },
+    {
+      "key": "money",
+      "icon": "sales",
+      "label": {
+        "en": "Money and reports",
+        "km": "លុយ និងរបាយការណ៍"
+      }
+    },
+    {
+      "key": "customers",
+      "icon": "contacts",
+      "label": {
+        "en": "Customers",
+        "km": "អតិថិជន"
+      }
+    },
+    {
+      "key": "website",
+      "icon": "globe",
+      "label": {
+        "en": "Website",
+        "km": "គេហទំព័រ"
+      }
+    },
+    {
+      "key": "messages",
+      "icon": "chat",
+      "label": {
+        "en": "Messages",
+        "km": "សារ"
+      }
+    },
+    {
+      "key": "safety",
+      "icon": "shield",
+      "label": {
+        "en": "Safety and backup",
+        "km": "សុវត្ថិភាព និងការបម្រុងទុក"
+      }
+    },
+    {
+      "key": "setup",
+      "icon": "sliders",
+      "label": {
+        "en": "Set-up and languages",
+        "km": "ការរៀបចំ និងភាសា"
+      }
+    }
   ],
   "every_plan": [
     {
@@ -448,17 +491,5 @@
       }
     }
   ],
-  "limits": [],
-  "links": {
-    "marketplace": ""
-  },
-  "shops": [
-    {
-      "name": { "en": "BM Shop", "km": "BM Shop" },
-      "what": { "en": "Online shop", "km": "ហាងអនឡាញ" },
-      "url": "https://bm.khshop.workers.dev/",
-      "picture": null
-    }
-  ],
-  "about": null
+  "limits": []
 }

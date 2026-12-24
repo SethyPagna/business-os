@@ -88,7 +88,7 @@ export default function SignupConsentField({
         </label>
       </div>
       {error ? (
-        <p id={errorId} role="alert" className="mt-1.5 text-xs font-medium text-rose-700 dark:text-rose-300">{error}</p>
+        <p id={errorId} role="alert" className="ui-error-field mt-1.5">{error}</p>
       ) : null}
     </div>
   )

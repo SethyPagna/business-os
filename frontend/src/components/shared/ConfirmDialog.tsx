@@ -20,7 +20,7 @@ import Modal from './Modal'
 // not here -- this component only renders and reports the click.
 
 type Translate = (key: string, fallback?: string) => string | undefined
-export type ConfirmDialogLayer = 'default' | 'nested'
+export type ConfirmDialogLayer = 'default' | 'nested' | 'top'
 export const ConfirmDialogLayerContext = createContext<ConfirmDialogLayer>('default')
 
 export type ConfirmReviewItem = {

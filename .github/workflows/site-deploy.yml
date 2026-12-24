@@ -85,6 +85,9 @@ jobs:
         with:
           node-version: 24
 
+      - name: Check that the plan copies match the definition
+        run: node ops/scripts/plans-build.mjs --check
+
       - name: Check the site files
         run: node site/tests/site.test.cjs
 

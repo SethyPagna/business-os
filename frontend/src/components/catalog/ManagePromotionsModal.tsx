@@ -314,7 +314,7 @@ export default function ManagePromotionsModal({ onClose, productOptions = [] }: 
       if (Array.isArray(rows)) setPromotions(rows)
       else await loadPromotions()
     } catch (error) {
-      notify(getErrorMessage(error, copy('saveOrderFailed', 'Order not saved')), 'error')
+      notify(getErrorMessage(error, copy('saveOrderFailed', 'Sort order not saved')), 'error')
       await loadPromotions()
     } finally {
       if (aliveRef.current) setOrderSaving(false)

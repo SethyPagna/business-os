@@ -52,6 +52,58 @@ export function uncountedDates(stocked: readonly StockedDate[] | undefined, lots
   return stocked.filter(date => !named.has(String(date.batchId)))
 }
 
+const EPSILON = 1e-9
+const round4 = (value: number) => Math.round(value * 10000) / 10000
+
+/** What a count needs from a row to be judged against its dates. */
+export type DatedProduct = { quantity?: number | null; lot_rows?: readonly InventoryCheckLotRow[]; empty_lot_rows?: readonly InventoryCheckLotRow[]; lots_more?: boolean; lots_stale?: boolean }
+
+/** The stocked dates do not add up to the branch total (either direction): some units are on no date, or a date holds units the branch does not. */
+export function datesMissBranch(quantity: number | null | undefined, rows: ReadonlyArray<{ quantity: number }> | undefined): boolean {
+  if (!finite(quantity) || !rows) return false
+  return Math.abs(round4(rows.reduce((sum, row) => sum + Math.max(0, row.quantity), 0)) - round4(quantity)) > EPSILON
+}
+
+/** Dates cannot tell the whole story of this product, so it is counted as one total: the server refused it by date, the row holds more dates than it carries, or its dates miss the branch total. */
+export function countsByTotal(product: DatedProduct, draft?: { totalOnly?: boolean }): boolean {
+  if (draft?.totalOnly === true) return true
+  return product.lots_stale !== true && (product.lots_more === true || datesMissBranch(product.quantity, product.lot_rows))
+}
+
+export type CountProgress =
+  | { kind: 'left'; left: number }
+  | { kind: 'moved' }
+  | { kind: 'done'; difference: number; datesDiffer: boolean }
+  | { kind: 'unknown' }
+
+const quantitiesByBatch = (product: DatedProduct) => new Map([...product.empty_lot_rows ?? [], ...product.lot_rows ?? []].map(row => [String(row.batchId), row.quantity]))
+
+/**
+ * How far a count typed by received date has got: the ONE rule the row, the count window and the status read. A difference exists only when every stocked date of the row has a figure
+ * and each figure was typed against what its date holds now; it is then the typed total minus the branch total. `unknown` (the row cannot say its dates) is never "nothing left".
+ */
+export function countProgress(product: DatedProduct, lots: LotDraft | undefined): CountProgress {
+  const stocked = stockedDatesOf(product), totals = lotTotals(lots), now = product.quantity
+  if (!stocked || !finite(now) || !totals.valid) return { kind: 'unknown' }
+  const held = quantitiesByBatch(product)
+  const typed = Object.entries(lots ?? {}).filter(([, entry]) => lotCountOf(entry.count).kind === 'valid')
+  if (datesMissBranch(now, product.lot_rows) || typed.some(([batch, entry]) => Math.abs((held.get(batch) ?? 0) - entry.seen) > EPSILON)) return { kind: 'moved' }
+  const left = uncountedDates(stocked, lots).length
+  if (left > 0) return { kind: 'left', left }
+  return { kind: 'done', difference: round4(totals.counted - now), datesDiffer: typed.some(([, entry]) => Math.abs(Number(entry.count) - entry.seen) > EPSILON) }
+}
+
+/** "Count is right" on a count typed by date: each figure is now measured against what its date holds now. Undefined when the row cannot say. */
+export function lotsSeenNow(product: DatedProduct, lots: LotDraft | undefined): LotDraft | undefined {
+  if (!lots || !stockedDatesOf(product)) return undefined
+  const held = quantitiesByBatch(product)
+  return Object.fromEntries(Object.entries(lots).map(([batch, entry]) => [batch, { ...entry, seen: held.get(batch) ?? 0 }]))
+}
+
+export function datesLeftText(tr: (key: string, fallback: string) => string, left: number): string {
+  return left === 1 ? tr('inventory_check_date_left', '1 date left') : tr('inventory_check_dates_left', '{count} dates left').replace('{count}', String(left))
+}
+
 /** One draft's count text from its dates: the sum, blank when nothing valid is typed, blank when any figure is not a number (so the page asks for a number). */
 export function countTextFromLots(lots: LotDraft | undefined): string {
   const totals = lotTotals(lots)

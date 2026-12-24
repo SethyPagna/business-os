@@ -1203,6 +1203,7 @@ export default function Settings() {
         <SectionSwitcher
           className="mb-0 flex-1"
           label=""
+          name={t('settings') || 'Settings'}
           options={settingsSectionOptions}
           value={settingsSection}
           onChange={handleSettingsSectionChange}

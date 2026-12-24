@@ -37,6 +37,10 @@ import { usePullToRefresh } from './components/shared/usePullToRefresh.ts'
 import { STORAGE_KEYS } from './constants.ts'
 import { refreshAppData } from './utils/appRefresh.ts'
 import { optionalAppOperation, setAppUpdateUnsavedWorkNotice } from './utils/appUpdate.ts'
+import { escapeAnswersOnly, focusIfFree, restartAskingOnce } from './utils/oldAppRestart.ts'
+import { useConfirmDialog } from './components/shared/useConfirmDialog.tsx'
+import { translateOr } from './utils/translationFallback.ts'
+import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import AppUpdateBanner from './components/shared/AppUpdateBanner.tsx'
 import { NEWER_RECORD_EVENT, takeNewerRecordNotices } from './utils/persistedRecordSchema.ts'
 import { reportClientCrash } from './utils/clientCrashReport.ts'
@@ -819,7 +823,8 @@ function useSyncErrorBanner(user: AppUser | null) {
   return {
     syncError: bannerCurrent ? syncError : null,
     transientOutage: bannerCurrent ? transientOutage : null,
-    appUpdate,
+    // One bar at a time: the old-app bar offers its own restart in the same place.
+    appUpdate: bannerCurrent && syncError && presentWriteError(syncError, (key) => key).restart ? null : appUpdate,
     clearAppUpdate: () => {
       if (appUpdate) dismissedAppUpdateRef.current = persistentNoticeFingerprint('app-update', appUpdate)
       setAppUpdate(null)
@@ -1234,9 +1239,52 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
   const { t, canAccessPage, user } = useApp()
   const locallyPresented = useSyncExternalStore(subscribeSyncProblemPresentation,
     () => hasLocalSyncProblemPresentation(error, user?.id), () => false)
-  if (!error) return null
-  const presentation = presentWriteError(error, t)
+  const presentation = error ? presentWriteError(error, t) : null
+  const raised = useDialogOpen(Boolean(presentation?.restart))
+  const raisedRef = useRef(false)
+  raisedRef.current = raised
+  const [barHeight, setBarHeight] = useState(0)
+  const [restarting, setRestarting] = useState(false)
+  const pressedRef = useRef(false)
+  const [notRestarted, setNotRestarted] = useState<{ error: SyncProblemDetail | null, why: 'unreachable' | 'unavailable' } | null>(null)
+  const restartButtonRef = useRef<HTMLButtonElement>(null)
+  const { askToConfirm, cancelConfirm, confirmDialog } = useConfirmDialog(t)
+  const oldAppBarRef = useRef(false)
+  oldAppBarRef.current = Boolean(presentation?.restart)
+  // A question left open when its bar goes would otherwise appear again at the next save error.
+  useEffect(() => { if (!presentation?.restart) cancelConfirm() }, [presentation?.restart, cancelConfirm])
+  const questionOpenRef = useRef(false)
+  questionOpenRef.current = confirmDialog !== null
+  useEffect(() => escapeAnswersOnly(window, () => questionOpenRef.current, cancelConfirm), [cancelConfirm])
+  if (!presentation) return null
   if (presentation.unknownOutcome && locallyPresented) return null
+  const restartNow = async () => {
+    if (pressedRef.current) return
+    pressedRef.current = true
+    setRestarting(true)
+    setNotRestarted(null)
+    const result = await restartAskingOnce(async () => {
+      if (!oldAppBarRef.current) return false
+      setRestarting(false)
+      const agreed = await askToConfirm({
+        title: translateOr(t, 'restart_unsaved_title', 'Restart?'),
+        message: translateOr(t, 'restart_unsaved_message', 'Unsaved work will be lost.'),
+        confirmLabel: translateOr(t, 'restart_unsaved_confirm', 'Restart'),
+        danger: true,
+        // Above every window, the product sheet and "Discard unsaved changes?" included.
+        layer: 'top',
+      })
+      setRestarting(agreed)
+      return agreed
+    }, () => raisedRef.current)
+    if (result === 'unreachable' || result === 'unavailable') setNotRestarted({ error, why: result })
+    if (result !== 'reloading') {
+      pressedRef.current = false
+      setRestarting(false)
+      // The button was disabled, and the bar moves back into the page when a question closes: focus it once it is there.
+      window.setTimeout(() => focusIfFree(restartButtonRef.current), 100)
+    }
+  }
   // navigateTo('server') (App.tsx's onGoToServer -> AppContext.tsx's
   // navigateTo) already silently no-ops for a user without the 'settings'
   // permission the Server Sync page requires (same gate PageSlot's render
@@ -1246,12 +1294,27 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
   // action for that role closes the gap using the exact same permission
   // check already decided elsewhere for this page, not a new gate.
   const canViewDetails = canAccessPage('server')
+  const why = presentation.restart && notRestarted?.error === error ? notRestarted?.why : null
+  const notRestartedText = why === 'unreachable' ? translateOr(t, 'restart_no_connection', 'No connection. Not restarted.')
+    : why === 'unavailable' ? translateOr(t, 'restart_server_unreachable', 'Server unreachable. Not restarted.') : ''
 
-  return (
-    <div className="ui-notice is-error is-bar relative z-[200] shrink-0" role="alert">
+  // The old-app bar must be seen: z-[1030] is above the import tracker (1000), the notes float (1001) and the bell panel (1010), which open over it on a
+  // phone, and below every window (1040+). Any other save error stays at 200, so it cannot cover a panel's close button.
+  const bar = (
+    <div className={presentation.restart ? 'ui-notice is-error is-bar relative z-[1030] shrink-0' : 'ui-notice is-error is-bar relative z-[200] shrink-0'} role="alert">
       <AlertCircle aria-hidden="true" />
-      <span className="ui-notice-text">{presentation.barText}</span>
-      <InfoHint className="shrink-0" label={presentation.title} text={presentation.detail} />
+      <span className="ui-notice-text">{notRestartedText || presentation.barText}</span>
+      {presentation.restart ? (
+        <button
+          type="button"
+          ref={restartButtonRef}
+          onClick={() => { void restartNow() }}
+          disabled={restarting}
+          className="h-9 ui-notice-btn btn-primary text-sm"
+        >
+          {restarting ? translateOr(t, 'restarting_app', 'Restarting...') : <><RefreshCw aria-hidden="true" />{translateOr(t, 'restart_now', 'Restart now')}</>}
+        </button>
+      ) : <InfoHint className="shrink-0" label={presentation.title} text={presentation.detail} />}
       {canViewDetails ? (
         <button onClick={onGoToServer} type="button" className="ui-notice-btn"><Eye aria-hidden="true" />{t('view')}</button>
       ) : null}
@@ -1259,6 +1322,21 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
         <X aria-hidden="true" />
       </button>
     </div>
+  )
+
+  // An open dialog covers <main>. Over one, the old-app bar takes the top of the screen and every full-screen layer starts below it,
+  // so no dialog's close or save control is under the bar.
+  return (
+    <>
+      {raised ? createPortal(
+        <div ref={(node) => { if (node) setBarHeight(node.offsetHeight) }} className="pointer-events-auto fixed inset-x-0 top-0 z-[1500] bg-white pt-[env(safe-area-inset-top)] dark:bg-gray-900">
+          {bar}
+          <style>{`body .fixed.inset-0 { top: ${barHeight}px; } body .modal-panel-safe { max-height: calc(100 * var(--app-vh) - 1.5rem - ${barHeight}px - env(safe-area-inset-bottom, 0px) - var(--kb-inset, 0px)); }`}</style>
+        </div>,
+        document.body,
+      ) : bar}
+      {confirmDialog}
+    </>
   )
 }
 

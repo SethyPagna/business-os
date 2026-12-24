@@ -68,6 +68,7 @@ const goodSite = (over = {}) => ({
   '/security.html': reply(200, '<html>'),
   '/privacy.html': reply(200, '<html>'),
   '/plans.json': reply(200, '{}'),
+  '/site-info.json': reply(200, '{}'),
   '/tests/site.test.cjs': reply(404, 'nf'),
   '/README.md': reply(404, 'nf'),
   ...over
@@ -153,6 +154,7 @@ function workflowProblems(text) {
   if (!/\n {4}if: \$\{\{ inputs\.target == 'site' \}\}\n/.test(deploy)) p.push('deploy runs only for target site')
   if (!/\n {4}if: \$\{\{ inputs\.target == 'forward' \}\}\n/.test(forward)) p.push('deploy-forward runs only for target forward')
   p.push(...deployJobProblems(deploy, 'deploy', [
+    'node ops/scripts/plans-build.mjs --check',
     'node site/tests/site.test.cjs',
     'node ops/scripts/site-deploy-guard.mjs before',
     'npm ci --no-audit --no-fund',
@@ -385,12 +387,12 @@ async function main() {
     assert.ok(message && !message.includes(TOKEN) && !message.includes(ACCOUNT))
   })
 
-  await check('guard after: all six checks pass, the address is printed, exit 0', async () => {
+  await check('guard after: all checks pass, the address is printed, exit 0', async () => {
     const out = logger()
     const code = await guard.runAfter(ENV, { fetch: fakeFetch(goodSite()), log: out.log, sleep: async () => {} })
     assert.strictEqual(code, 0)
     assert.ok(out.lines[0].startsWith('Public address: https://flexos.' + SUB + '.workers.dev/'), out.lines[0])
-    assert.strictEqual(out.lines.filter((l) => l.startsWith('ok  ')).length, 9)
+    assert.strictEqual(out.lines.filter((l) => l.startsWith('ok  ')).length, 10)
     assert.ok(!out.lines.some((l) => l.startsWith('FAIL')))
   })
 
@@ -400,6 +402,7 @@ async function main() {
       'test public': { '/tests/site.test.cjs': reply(200, 'x') },
       'pricing missing': { '/pricing.html': reply(404, 'x') },
       'plans.json missing': { '/plans.json': reply(404, 'x') },
+      'site-info.json missing': { '/site-info.json': reply(404, 'x') },
       'security missing': { '/security.html': reply(500, 'x') },
       'privacy missing': { '/privacy.html': reply(404, 'x') },
       'no csp': { '.workers.dev/': reply(200, '<html>', { 'x-robots-tag': 'noindex' }) },

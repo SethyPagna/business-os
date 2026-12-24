@@ -2216,7 +2216,7 @@ export default function POS() {
       )
       notify(t('delivery_contact_added'))
       const created = { ...payload, id: res.id }
-      setDeliveryContacts(prev => [...prev, created])
+      setDeliveryContacts(prev => prev.some(contact => String(contact.id) === String(created.id)) ? prev : [...prev, created])
       selectDelivery(created)
       if (duplicateDecision) resolveContactDuplicateSyncError(deliveryDuplicateCheck)
       setShowAddDelivery(false)
@@ -4359,7 +4359,7 @@ export default function POS() {
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <div className="text-xs text-gray-500 font-medium">{t('payment_methods') || 'Payment methods'}</div>
-                  <button type="button" className="text-xs text-blue-600 hover:underline" onClick={addPaymentDetail}>+ {t('add_payment_method') || 'Add payment method'}</button>
+                  <button type="button" className="whitespace-nowrap text-xs text-blue-600 hover:underline" onClick={addPaymentDetail}>+ {t('add_payment_method') || 'Add payment method'}</button>
                 </div>
                 <datalist id="pos-payment-method-options">
                   {posPaymentMethods.map((method) => <option key={method} value={method} />)}

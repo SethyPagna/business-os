@@ -439,7 +439,7 @@ export function buildAuditStatement(
   entityId: string | number | null,
   details: unknown = null,
   change?: AuditFieldChange | null,
-  options: { entityIdFromLastInsert?: boolean; entityIdSubquery?: { sql: string; params: Record<string, unknown> }; skipIfSameWithinMinutes?: number } = {},
+  options: { entityIdFromLastInsert?: boolean; entityIdSubquery?: { sql: string; params: Record<string, unknown> }; skipIfSameWithinMinutes?: number; onlyAfterChange?: boolean } = {},
 ): { sql: string; params: Record<string, unknown> } {
   const detailsStr = details != null
     ? (typeof details === 'object' ? JSON.stringify(details) : String(details))
@@ -476,7 +476,8 @@ export function buildAuditStatement(
         WHERE user_id = @user_id AND revoked_at IS NULL
         ORDER BY last_seen_at DESC, id DESC
         LIMIT 1
-      ) AS s ON 1 = 1`}${onceGuard}
+      ) AS s ON 1 = 1`}${onceGuard}${options.onlyAfterChange ? `
+      WHERE changes() = 1` : ''}
     `,
     params: {
       user_id: userId,

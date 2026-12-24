@@ -2,11 +2,44 @@
 
 *Read it every session. State only: narrative goes to the [session log](docs/history/session-log.md). Never put customer names, phone numbers or other personal data in this file or any tracked file.*
 
-**Contents:** [Status](#status-snapshot--8-dec-2026-cambodia-utc7) · [Earlier snapshot](#earlier-snapshot--21-nov-2026-0916-cambodia-utc7-history) · [Fixed in 10a](#fixed-in-deploy-10a-translation-defect) · [Deploy 10](#deploy-10-history) · [Lanes](#current-status) · [Owner questions](#open-owner-questions) · [Release process](#release-process) · [Golden Rules](#golden-rules) · [Queue](#queue) — elsewhere: [owner decisions](docs/owner-decisions.md) · [queue details](docs/queue-details.md) · [releases, holds, history](docs/history/releases.md) · [session log](docs/history/session-log.md)
+**Contents:** [Status](#status-snapshot--24-dec-2026-cambodia-utc7) · [8 Dec snapshot](#earlier-snapshot--8-dec-2026-cambodia-utc7-history) · [21 Nov snapshot](#earlier-snapshot--21-nov-2026-0916-cambodia-utc7-history) · [Fixed in 10a](#fixed-in-deploy-10a-translation-defect) · [Deploy 10](#deploy-10-history) · [Lanes](#current-status) · [Owner questions](#open-owner-questions) · [Release process](#release-process) · [Golden Rules](#golden-rules) · [Queue](#queue) — elsewhere: [owner decisions](docs/owner-decisions.md) · [queue details](docs/queue-details.md) · [releases, holds, history](docs/history/releases.md) · [session log](docs/history/session-log.md)
 
 Ending a session: update the Status snapshot, Current status and Queue here, reserve versions in the private version register, and write narrative to `docs/history/session-log.md`. Superseded snapshots move to the session log.
 
-## Status snapshot — 8 Dec 2026 (Cambodia, UTC+7)
+## Status snapshot — 24 Dec 2026 (Cambodia, UTC+7)
+
+*Written 24 Dec 2026 from the lead's release record and checked against `git log`: every commit below is a commit and an ancestor of release 35. The repository proves each commit and its date. Release times and switch states come from the lead's record, not from this repository.*
+
+- **Production IS release 35:** `4e44df21e2bb68e6995c1cf7507f43030f0400cc` (6.0.3725), `main`, released 24 Dec 2026 at about 04:07 Cambodia time. It adds the code for moving the database to Turso, switched off: with the switch off the shop makes the same database calls as before. 257 migrations applied, the last `0336_accounts_get_the_one_organization.sql`. The next free migration number is 0337.
+- **The ten releases since deploy 25:**
+
+| release | commit | released (Cambodia) | what it held | migrations |
+| --- | --- | --- | --- | --- |
+| 35 | `4e44df21e2bb68e6995c1cf7507f43030f0400cc` (6.0.3725) | 24 Dec 2026, about 04:07 | database-move code, second part, switched off | none |
+| 34 | `86ef065a77c29db2e83e64c2e618b29ab83c5c46` (6.0.3722) | 24 Dec 2026, about 01:05 | errors as a light red box with short dark words; compact notices at sign-in; print buttons fold into a "..." menu on narrow screens; white public website in light mode; database-move code, first part, switched off | none |
+| 33 | `4755b781def53d7ac3da3d9bc9cee66b9b92e2d2` (6.0.3708) | 23 Dec 2026, about 20:09 | rule fixes and two data fixes: stock Undo and Redo apply once; a customer or supplier with history cannot be deleted | none |
+| 32 | `ec0d613c2a2417341b9809b6afd99fed311e8bf0` (6.0.3694) | 23 Dec 2026, about 02:12 | receipt screen margins; the shop name flags query. The same commits carry the home page under `site/`, which is deployed separately | none |
+| 31 | `c97f89a8a096f0d0d180ca1a102d10457a24d4d3` (6.0.3616) | 20 Dec 2026, about 22:27 | plan engine, first part: no change for a shop without a plan grant | none |
+| 30 | `bc1d26bbf059aa77882f64a475209dd727b40b82` (6.0.3592) | 19 Dec 2026, about 20:10 | count approval follow-ups; the count drafts census query | none |
+| 29 | `95df6fe0982d0b9dc24f6116c6696ecc00b8045c` (6.0.3562) | 19 Dec 2026, about 04:55 | every account joins the one organisation; hidden counts fix; steadier release tests | 0336 |
+| 28 | `0a345440272fa0e5ce0aa5632a437eed30e32c2f` (6.0.3521) | 10 Dec 2026, about 01:11 | Shift history people level; daily allowance governor, fourth round, switched off | none |
+| 27 | `504b66691c9fba3e2638933ba375dbc957e42408` (6.0.3511) | 9 Dec 2026, about 08:01 | daily allowance governor, switched off | none |
+| 26 | `081b4ea3b1f79ea660a869b91cae1005ad57bee2` (6.0.3483) | 9 Dec 2026, about 00:25 | count-task server follow-ups and Telegram alerts; lean order for the till's typed search; screen follow-ups | none |
+
+- **Read switches:** the lead reads the stored switches from production before any release plan. The list of 8 Dec is in the earlier snapshot below and was not re-read for this snapshot.
+- **Every release passes:** the full release tests (`gate.yml`) green on the exact commit with every job green, an independent review and a secrets scan. Migrations apply before the Worker. At most two deploys per Cambodia date, outside trading hours.
+- **Standing goal:** fit the Cloudflare Free plan. The paid plan is kept through January 2027 (owner, 19 Dec 2026).
+- **Two tracks (owner, 23 Dec 2026):** the first shop (its releases, its public website, its database move) and the product for other shops (home page, plans, sign-up, marketplace, the owner's admin). One lead integrates `main` and deploys.
+- **Work in progress on 24 Dec, not released:**
+  - wording follow-ups and a sweep of button rows at phone width;
+  - sign-in hardening and two contact-name fixes, in review;
+  - the database move: repeat protection, capture, tests against a real test database (all switched off);
+  - plan engine guards and the plan editor; clean set-up steps for a new shop; home page demo spacing.
+- **The lanes, owner questions and queue sections below date from 8 Dec or earlier** unless a line carries a later date.
+
+## Earlier snapshot — 8 Dec 2026 (Cambodia, UTC+7), history
+
+*Superseded 24 Dec 2026 by the snapshot above. Kept as written; "production" and "today" below mean 8 Dec.*
 
 *Written 8 Dec 2026 from the lead's release record and checked against `git log` for every commit below. The repository proves each commit and its date. It does not prove release times, switch states or gate run numbers: those are marked "not confirmed here" where nothing in the repository shows them.*
 
