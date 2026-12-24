@@ -47,7 +47,9 @@ const ENGINE_PREFIX = /^\s*SQLite (?:error|failure):\s*/i
 
 // The statement itself was refused. Busy, locked, I/O, full and internal failures are not here: the server can give them while its own
 // commit is still waiting, and the write can land. SQL_PARSE_ERROR and SQL_INPUT_ERROR are answered before the statement runs:
-// the server could not read the text, or SQLite refused to prepare it.
+// the server could not read the text, or SQLite refused to prepare it. SQLITE_CONSTRAINT, SQLITE_MISMATCH and the like can be
+// raised while it runs; they are definite because SQLite rolls the failed statement back (no statement here uses OR FAIL or
+// RAISE(FAIL), which would keep its earlier rows: scripts/test-sql-libsql-codec-pure.cjs).
 const REJECTED_CODE = /^(?:SQL_(?:PARSE|INPUT)_ERROR|SQLITE_(?:ERROR|CONSTRAINT|MISMATCH|TOOBIG|RANGE|AUTH)(?:_[A-Z]+)?)$/
 // SQLITE_UNKNOWN is the server's catch-all, so under it only these refusals to prepare a statement are definite.
 const REJECTED_UNKNOWN = /^SQLite error: (?:no such (?:table|column): |cannot (?:UPDATE|INSERT into) generated column )/
@@ -284,8 +286,8 @@ function connect(config: LibsqlConfig, foreignKeys: boolean): SqlDriver {
       for (let slot = 1; slot <= commit; slot += 1) {
         const failure = stepErrors[slot]
         if (!failure) continue
-        // A failed COMMIT that left no transaction to roll back may have committed.
-        if (slot === commit && !rolledBack) throw undecodable(writes)
+        // A failed COMMIT that left no transaction to roll back may have committed. So may a COMMIT that answers success after a failed step, which a correct server never does.
+        if (stepResults[commit] !== null || (slot === commit && !rolledBack)) throw undecodable(writes)
         throw fromHrana(failure, slot >= ATOMIC_FIRST_STATEMENT && slot < commit ? slot - ATOMIC_FIRST_STATEMENT : undefined)
       }
       if (stepResults[commit] === null) {

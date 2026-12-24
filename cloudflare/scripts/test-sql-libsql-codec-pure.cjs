@@ -450,6 +450,25 @@ async function main() {
     await assert.rejects(driverOn(scripted(() => noCommit).fetch).atomic([insert()]), (error) => error.code === 'unknown' && error.retryable === false && /rolled back/.test(error.raw))
     const noCommitNoRollback = batchPipeline([ok, ok, ok, null, null], [null, null, null, null, null])
     await assert.rejects(driverOn(scripted(() => noCommitNoRollback).fetch).atomic([insert()]), (error) => error.code === 'outcome_unknown')
+    // A step failed and yet COMMIT answers success: a correct server cannot do this, so nothing can be said about the rows.
+    const unique2 = { message: unique[0], code: unique[1] }
+    const committedAnyway = batchPipeline([ok, ok, ok, null, ok, null], [null, null, null, unique2, null, null])
+    await assert.rejects(driverOn(scripted(() => committedAnyway).fetch).atomic([insert(), insert()]), (error) => error.code === 'outcome_unknown' && error.retryable === false)
+  })
+
+  // A lone statement that fails is rolled back by the engine, so its refusal is definite. OR FAIL and RAISE(FAIL) are the
+  // exception: they keep the rows written before the failure.
+  await check('no statement in the source or the migrations uses OR FAIL or RAISE(FAIL)', async () => {
+    const fs = require('node:fs')
+    const path = require('node:path')
+    const root = path.join(__dirname, '..')
+    const keepsRows = /\bOR\s+FAIL\b|\bRAISE\s*\(\s*FAIL\b|\bON\s+CONFLICT\s+FAIL\b/i
+    const files = ['src', 'migrations'].flatMap((folder) => fs.readdirSync(path.join(root, folder), { recursive: true }).map((name) => path.join(root, folder, String(name)))).filter((file) => /\.(?:ts|sql)$/.test(file))
+    assert.ok(files.length > 200, 'the sweep sees the source and the migrations')
+    // Comments may name them: only code and SQL text count.
+    const found = files.filter((file) => keepsRows.test(fs.readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\/|^\s*(?:\/\/|--).*$/gm, '')))
+    assert.deepEqual(found, [])
+    for (const planted of ['INSERT OR FAIL INTO t VALUES (1)', "SELECT RAISE(FAIL, 'x')", 'x UNIQUE ON CONFLICT FAIL']) assert.ok(keepsRows.test(planted), planted)
   })
 
   await check('the token and the database URL never appear in an error, a thrown object, a log line or the driver object', async () => {

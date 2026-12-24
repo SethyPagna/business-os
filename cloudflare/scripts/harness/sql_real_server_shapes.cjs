@@ -1,6 +1,8 @@
 'use strict'
 // How the stand-in words a refusal: the code and message shape of each kind the real server sent.
-// Every row marked recorded was recorded from the real server on 23 Dec 2026 (libsql parity run, both protocol versions, HTTP 200).
+// Recorded from the real server on 23 Dec 2026 (libsql parity run, both protocol versions, HTTP 200), with these NOT recorded:
+// DETACH, `cannot INSERT into generated column`, a missing column in a WITH statement. `SELECT FROM` was recorded as
+// `near FROM, "None"`, which the syntax-error row below does not reproduce (it words every token as ID).
 
 const offsetOf = (sql, engine) => {
   const name = /(?:no such (?:column|function): |table )(\S+)/.exec(engine)?.[1]
@@ -18,7 +20,7 @@ const NOT_ALLOWED = [
   [/^\s*pragma\s+(?:journal_mode|user_version)\s*=/i, (sql) => sql],
 ]
 
-// One row per kind, first match wins: [kind, the engine's own message, the answer]. All recorded from the real server on 23 Dec 2026.
+// One row per kind, first match wins: [kind, the engine's own message, the answer]. Exceptions to "recorded" are listed above.
 const KINDS = [
   ['unfinished statement', /^incomplete input$/, (engine, sql) => parseError(`unexpected end of input at (1, ${sql.length + 1})`)],
   ['syntax error', /^near "(.*)": syntax error$/, (engine, sql) => {

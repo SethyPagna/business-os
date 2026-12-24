@@ -401,8 +401,14 @@ async function runSuite(suite, body) {
     say(CAP_LINE)
     abandon = null
     report.stopped('row-cap', CAP_LINE)
-    await end()
-    process.exit(1)
+    // Whatever fails here, leave: an error would reach the driver as a lost answer and the run would go on with the cap off.
+    try {
+      await end()
+    } catch (error) {
+      say(`ERROR at the row cap: ${error?.message || error}`)
+    } finally {
+      process.exit(1)
+    }
   }
   abandon = (line) => {
     report.stopped('suite', safe(line))

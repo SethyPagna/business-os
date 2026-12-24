@@ -276,6 +276,21 @@ runSuite('sql-parity-meter', async ({ target, prefix }) => {
     assert.deepEqual(known.spent, { chargedRequests: 2, chargedRead: 10_010, chargedWritten: 5_002 }, 'the stated size holds only inside its own call')
   })
 
+  check('a run that cannot write its results at the row cap still stops there', () => {
+    const at = fs.mkdtempSync(path.join(folder, 'unwritable-'))
+    // A folder where the results file belongs: the write fails.
+    fs.mkdirSync(path.join(at, 'sql-parity-stuck.json'))
+    const code = `const { runSuite } = require(${JSON.stringify(path.join(SCRIPTS, HARNESS))})
+runSuite('sql-parity-stuck', async ({ target }) => {
+  for (let i = 0; i < 3; i += 1) await target.driver().independent([{ sql: 'SELECT 1', args: [] }])
+  console.log('went on')
+})`
+    const one = spawnSync(process.execPath, ['-e', code], { env: { ...process.env, PARITY_TARGET: '', PARITY_RESULTS_DIR: at, GITHUB_STEP_SUMMARY: '', PARITY_MAX_ROWS_READ: '2' }, encoding: 'utf8' })
+    assert.equal(one.status, 1)
+    assert.match(one.stdout, /^stopped: this run reached its row cap$/m)
+    assert.doesNotMatch(one.stdout, /went on/)
+  })
+
   check('every answer in the result file says what it cost', () => {
     const roomy = fs.mkdtempSync(path.join(folder, 'roomy-'))
     const whole = standInRun(roomy)
