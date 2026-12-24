@@ -73,7 +73,12 @@ app.get('/console-id.txt', (c) => c.text(WORKER_MARKER))
 app.get('/signin', (c) => asset(c, 'signin.html'))
 app.get('/home', (c) => asset(c, 'home.html'))
 app.get('/plans', (c) => asset(c, 'plans.html'))
-app.get('/setup', async (c) => ((await openSetupHash(c.env)) ? asset(c, 'setup.html') : refuse(c, 404, 'not_found')))
+app.get('/setup', async (c) => {
+  if (await openSetupHash(c.env)) return asset(c, 'setup.html')
+  // Still "not found", but a person reads why.
+  const page = await asset(c, 'closed.html')
+  return new Response(page.body, { status: 404, headers: page.headers })
+})
 app.get('/app.js', (c) => asset(c, 'app.js'))
 app.get('/app.css', (c) => asset(c, 'app.css'))
 app.get('/shops', (c) => asset(c, 'shops.html'))

@@ -34,7 +34,8 @@ class Node {
 const tick = () => new Promise((resolve) => setImmediate(resolve))
 
 // client: a harness browser. Returns the page once its first requests are answered.
-async function openPlans(client, { language = 'en' } = {}) {
+// failing: { url: status } answers those reads with that status instead of asking the console.
+async function openPlans(client, { language = 'en', failing = {} } = {}) {
   const doc = { listeners: {} }
   const ids = Object.fromEntries(['lang', 'editor', 'message'].map((id) => [id, new Node('div', doc)]))
   const calls = []
@@ -43,6 +44,7 @@ async function openPlans(client, { language = 'en' } = {}) {
   const stored = new Map([['lang', language]])
   let timerId = 0
   let running = 0
+  let later = 0
   let held = null
   const document = {
     body: { dataset: { page: 'plans' } },
@@ -57,6 +59,7 @@ async function openPlans(client, { language = 'en' } = {}) {
     running += 1
     try {
       if (held) await new Promise((resolve) => held.push(resolve))
+      if (failing[url]) return { ok: false, status: failing[url], json: async () => ({ code: 'server_error' }) }
       const answer = await client.request(options.method, url, { body: options.body, headers: options.headers })
       return { ok: answer.status >= 200 && answer.status < 300, status: answer.status, json: async () => answer.body }
     } finally {
@@ -64,8 +67,8 @@ async function openPlans(client, { language = 'en' } = {}) {
     }
   }
   const source = fs.readFileSync(path.join(ROOT, 'console', 'public', 'app.js'), 'utf8')
-  new Function('document', 'fetch', 'location', 'localStorage', 'setTimeout', 'clearTimeout', source)(
-    document, fetch, { replace: (to) => redirects.push(to) },
+  new Function('Date', 'document', 'fetch', 'location', 'localStorage', 'setTimeout', 'clearTimeout', source)(
+    { now: () => Date.now() + later }, document, fetch, { replace: (to) => redirects.push(to) },
     { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) },
     (fn, ms) => { timers.set(++timerId, { fn, ms }); return timerId },
     (id) => timers.delete(id),
@@ -99,7 +102,15 @@ async function openPlans(client, { language = 'en' } = {}) {
       }
       await page.settle()
     },
+    // The page's clock moves; the console's does not.
+    age(ms) { later += ms },
     nodes: () => ids.editor.all(),
+    async press(text) {
+      const button = ids.message.all().find((node) => node.tag === 'button' && node.textContent === text)
+      if (!button) throw new Error(`no button ${text} in the message`)
+      button.dispatch('click')
+      await page.settle()
+    },
     message: () => ids.message.textContent,
     messageNode: ids.message,
     control: (label) => page.nodes().find((node) => node.getAttribute('aria-label') === label),

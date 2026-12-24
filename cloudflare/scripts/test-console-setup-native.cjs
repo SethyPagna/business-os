@@ -159,7 +159,21 @@ async function patternPasswords(options) {
   }
 }
 check('keyboard walks, the alphabet, padded common words and shop names are refused', patternPasswords)
+// What is refused is what is common or names the shop or the person, not the mix of characters.
+async function listNotComposition(options) {
+  const t = createConsole(options)
+  const b = t.browser()
+  const start = (password) => b.post('/api/setup/start', { setupCode: t.env.SETUP_CODE, username: 'owner', password })
+  for (const password of ['Phnompenh123456', 'Samsung-2026-12', 'BMshop-BMshop-1', 'river-aaaa-ticket-92', 'my-flexos-ticket-92']) {
+    const res = await start(password)
+    assert.deepEqual([res.status, res.body.code], [400, 'password_known_leaked'], password)
+  }
+  for (const password of ['7#9$2k!8Q@4%1^x', '83#1!94@06$27%5']) assert.equal((await start(password)).status, 200, password)
+}
+check('a common or shop-named password is refused, a random one with few letters is not', listNotComposition)
+
 const RULES = 'console/src/passwordRules.ts'
+mutant('a repeated character passes', { file: RULES, find: 'if (REPEATED.test(lower)', replace: 'if (false' }, listNotComposition)
 mutant('a few letters left over are enough', { file: RULES, find: '<= MAX_LEFTOVER_LETTERS', replace: '<= 0' }, patternPasswords)
 mutant('keyboard rows are not seen', { file: RULES, find: 'let letters = withoutRuns(lower', replace: 'let letters = String(lower' }, patternPasswords)
 

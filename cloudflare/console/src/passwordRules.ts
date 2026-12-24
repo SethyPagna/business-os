@@ -1,15 +1,18 @@
 // The console's one password guards every shop's plan, so it is held to more than a shop's.
 // The shop's own rules (spaces at the ends, byte limit, leaked list) still apply before these.
+// It asks for no mix of characters: long, not common, no shop or own name, no repeated character.
 export const CONSOLE_MIN_PASSWORD_LENGTH = 14
-const MIN_DISTINCT_CHARACTERS = 5
 
-// A password made of these words with little but digits and signs around them is among the first guessed.
+const SHOP_NAMES = ['flexos', 'leang', 'khshop', 'bmshop']
+const REPEATED = /(.)\1{3}/u
+
+// The words common passwords are made of.
 const COMMON_WORDS = [
   'password', 'passwd', 'passw', 'psswrd', 'pssw', 'qwerty', 'asdfgh', 'zxcvbn', 'administrator', 'admin', 'owner',
-  'welcome', 'letmein', 'iloveyou', 'changeme', 'secret', 'cambodia', 'flexos', 'plans', 'console', 'shop',
-  'login', 'abc', 'monkey', 'dragon', 'football', 'sunshine', 'princess',
-  // Shop names, and the keyboard's columns.
-  'leangcosmetics', 'leang', 'cosmetics', 'khshop', 'qaz', 'wsx', 'edc', 'rfv', 'tgb', 'yhn', 'ujm',
+  'welcome', 'letmein', 'iloveyou', 'changeme', 'secret', 'cambodia', 'phnompenh', 'angkor', 'samsung', 'iphone',
+  'plans', 'console', 'shop', 'cosmetics', 'login', 'abc', 'monkey', 'dragon', 'football', 'sunshine', 'princess',
+  // The keyboard's columns.
+  'qaz', 'wsx', 'edc', 'rfv', 'tgb', 'yhn', 'ujm',
 ].sort((a, b) => b.length - a.length)
 
 const MAX_LEFTOVER_LETTERS = 3
@@ -28,12 +31,23 @@ function withoutRuns(letters: string): string {
   return kept
 }
 
+// Common: common words or keyboard runs with a few letters and any digits and signs around
+// them, or nothing but digits that count along, as 12345678901234 does.
+function isCommon(lower: string): boolean {
+  const all = lower.replace(/[^\p{L}]/gu, '')
+  if (!all) {
+    const digits = [...lower.replace(/\D/g, '')]
+    return digits.length >= 8 && digits.every((digit, i) => !i || (Number(digit) + 10 - Number(digits[i - 1])) % 10 === 1)
+  }
+  let letters = withoutRuns(lower.replace(/[^\p{L}]/gu, ''))
+  for (const word of COMMON_WORDS) letters = letters.split(word).join('')
+  return letters.length < all.length && [...letters].length <= MAX_LEFTOVER_LETTERS
+}
+
 export function consolePasswordProblem(password: string, username: string): 'password_too_short' | 'password_known_leaked' | null {
   if (password.length < CONSOLE_MIN_PASSWORD_LENGTH) return 'password_too_short'
   const lower = password.toLowerCase()
-  if (lower.includes(username.toLowerCase())) return 'password_known_leaked'
-  if (new Set(lower).size < MIN_DISTINCT_CHARACTERS) return 'password_known_leaked'
-  let letters = withoutRuns(lower.replace(/[^\p{L}]/gu, ''))
-  for (const word of COMMON_WORDS) letters = letters.split(word).join('')
-  return [...letters].length <= MAX_LEFTOVER_LETTERS ? 'password_known_leaked' : null
+  const name = [username.toLowerCase(), ...SHOP_NAMES].some((word) => lower.includes(word))
+  if (REPEATED.test(lower) || name || isCommon(lower)) return 'password_known_leaked'
+  return null
 }

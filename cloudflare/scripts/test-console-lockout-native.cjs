@@ -273,7 +273,22 @@ async function recoveryStillWaitsForItsNetwork(options) {
   assert.equal((await t.signIn(t.browser('203.0.113.61'), { recoveryCode: t.owner.recovery[0] })).status, 429)
 }
 check('a recovery code does not lift the wait on its own network', recoveryStillWaitsForItsNetwork)
-mutant('the recovery path has its own lock', { file: LIMITS, find: 'lockoutKey: perNetworkLockoutKey(`signin:${name}`, from.ip),\n    gates: [\n      networkGate', replace: 'lockoutKey: `recovery:${codeHash}`,\n    gates: [\n      networkGate' }, recoveryStillWaitsForItsNetwork)
+// Twenty names and four real codes from one network, so neither a name's lock nor a code's count stops it.
+async function recoveryPathHasNetworkLimit(options) {
+  const t = createConsole(options)
+  await t.setup()
+  t.db.prepare("INSERT INTO rate_counters (bucket, client_key, window_start, count) VALUES ('console:signin:global', 'all', ?, 60)").run(Date.now())
+  for (let i = 0; i < 20; i += 1) {
+    const res = await t.signIn(t.browser('203.0.113.62'), { recoveryCode: t.owner.recovery[i % 4], username: `name${i}` })
+    assert.equal(res.status, 429)
+  }
+  assert.equal((await t.signIn(t.browser('203.0.113.62'), { recoveryCode: t.owner.recovery[4] })).status, 429, 'the network has had its twenty')
+  assert.equal((await t.signIn(t.browser('192.0.2.21'), { recoveryCode: t.owner.recovery[4] })).status, 200, 'another network is let in')
+}
+check('the recovery path has its own limit of twenty a network', recoveryPathHasNetworkLimit)
+mutant('the recovery path has no network limit', { file: LIMITS, find: "      networkGate(from),\n      { bucket: 'console:signin:recovery'", replace: "      { bucket: 'console:signin:recovery'" }, recoveryPathHasNetworkLimit)
+
+mutant('the recovery path has its own lock',{ file: LIMITS, find: 'lockoutKey: perNetworkLockoutKey(`signin:${name}`, from.ip),\n    gates: [\n      networkGate', replace: 'lockoutKey: `recovery:${codeHash}`,\n    gates: [\n      networkGate' }, recoveryStillWaitsForItsNetwork)
 
 async function madeUpRecoveryCodesAreCapped(options) {
   const t = await ready(options)
