@@ -28,7 +28,7 @@ const RECOGNISES_ITS_ID = new RegExp(`^(?:${[
   'POST /api/fees',
   'POST /api/branches/transfer(?:-bulk)?',
   'POST /api/inventory/(?:adjust|move-row|transfer|sessions|tagged-lots/(?:dispose|restore))',
-  // Not POST /api/products: without starting stock a repeat folds into the existing product again and nothing stops it.
+  // Not POST /api/products: its request id is optional without starting stock, so a repeat is not always recognised.
   'POST /api/products/variant',
   'POST /api/batches',
   'PATCH /api/batches/\\d+/branches/\\d+',

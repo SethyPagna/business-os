@@ -470,8 +470,9 @@ const twoStocked = async (world) => (await world.all('SELECT product_id FROM bra
 // Grows by one for each unit that left the source row.
 const movedOut = (payload) => `SELECT -quantity AS n FROM branch_stock WHERE branch_id = 1 AND product_id = ${Number(payload.sourceProductId)}`
 
-// No unique key or in-batch guard recognises the id (or there is none), so the page must not be told to send these again.
+// Not on the list in lib/sql/lostAnswers.ts, so the page must not be told to send these again.
 const NOT_RECOGNISED = [
+  { name: 'new product', method: 'POST', url: '/api/products', body: { name: 'Late Product', branch_id: 1, stock_quantity: 2, client_request_id: 'late-product-0001' }, write: /stock_transaction_permit/, count: rows("products WHERE name = 'Late Product'") },
   { name: 'customer without a phone', method: 'POST', url: '/api/customers', body: { name: 'Late Customer', client_request_id: 'late-customer-0001' }, write: /INSERT INTO customers\b/, count: rows("customers WHERE name = 'Late Customer'") },
   { name: 'delivery contact', method: 'POST', url: '/api/delivery-contacts', body: { name: 'Late Driver', client_request_id: 'late-driver-0001' }, write: /INSERT INTO delivery_contacts\b/, count: rows("delivery_contacts WHERE name = 'Late Driver'") },
 ]
