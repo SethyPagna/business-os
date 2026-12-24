@@ -394,8 +394,8 @@ async function stockUnits(db: D1Compat, organization: number | null, rows: Count
     const made = Number(row.lot_lined) === 1
       ? lines.filter((line) => Number(line.product_id) === own.product_id).map((line) => unit('lot', Number(line.batch_id), line.received_at, Number(line.counted), Number(line.lot_quantity), line.seen === null ? null : Number(line.seen)))
       : [unit('branch', landing.get(own.product_id)?.batch_id ?? null, landing.get(own.product_id)?.received_at ?? null, Number(row.counted), Number(row.stock_now), row.seen === null ? null : Number(row.seen))]
-    // The dates a count was typed on must be the whole product now; otherwise setting one of them moves the branch away from what was counted.
-    const partOnly = Number(row.lot_lined) === 1 && Math.abs(made.reduce((sum, line) => sum + (line.seen ?? 0), 0) - Number(row.stock_now)) > 1e-9
+    // The dates a count was typed on must be the whole product now, and none of them moved: they are Set together or not at all, so otherwise the branch would not end at what was counted.
+    const partOnly = Number(row.lot_lined) === 1 && (made.some((line) => line.moved_since_count) || Math.abs(made.reduce((sum, line) => sum + (line.seen ?? 0), 0) - Number(row.stock_now)) > 1e-9)
     units.push(...(partOnly ? made.map((line) => ({ ...line, moved_since_count: true })) : made))
   }
   return units

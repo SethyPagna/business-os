@@ -172,6 +172,7 @@ const MUTANTS = [
   ['the branch figure shown is not compared', 'lib/stockLotAdjustment.ts', 'if (request.expectedBranchQuantity !== branchQuantity || request.lots', 'if (request.lots', ['datesBranchMoved']],
   ['a date with nothing at the branch is accepted', 'lib/stockLotAdjustment.ts', 'if (request.lots.some(line => !read.has(line.batchId)))', 'if (false)', ['datesRefusedShapes']],
   ['an Undo restores only one of the dates', 'lib/stockLotAdjustment.ts', "ORDER BY rowid').all<OperationRow>", "ORDER BY rowid LIMIT 1').all<OperationRow>", ['datesSet']],
+  ['one moved date leaves the other dates settable', 'lib/inventoryCheckTasks.ts', 'made.some((line) => line.moved_since_count) || ', '', ['datesOneMoved']],
   ['every unit is listed, differing or not', 'routes/inventoryChecks.ts', 'stock_differences: seeStock ? differences.filter((unit) => unit.differs).map(', 'stock_differences: seeStock ? differences.map(', ['plainShapes']],
 ]
 /** A count stored by date before the refusal existed: the dates it shows are not the whole product, so no unit of it can be set; the control product still can. */
@@ -278,6 +279,18 @@ async function datesBranchMoved(w) {
   const stale = await post(w, { ...body, client_request_id: w.rid('inventory_set') })
   assert.equal(stale.status, 409); assert.equal(stale.json.code, 'stock_conflict'); assert.deepEqual(held(w), [6, 10, 17]); assert.equal(written(w).operations, 0)
 }
+/** A unit moved from date B to a third date after the count: date A did not move itself, but no date of the product can be Set from this count. */
+async function datesOneMoved(w) {
+  holdsOnDates(w, 6, 10, 21); addDate(w, 1303, 130, BRANCH, 5)
+  const made = await ic(w, 'admin', 'POST', '/tasks', { branchId: BRANCH, requestId: w.rid('iss'), productIds: [130] }); const task = made.json.item.id; await sleep(4)
+  assert.equal((await ic(w, 'emp1', 'POST', `/tasks/${task}/pickup`, { requestId: w.rid('pick') })).status, 201)
+  const counted = await ic(w, 'emp1', 'POST', '/submissions', { branchId: BRANCH, requestId: w.rid('sub'), taskId: task, lines: [{ productId: 130, lots: [{ batchId: 1301, scope: 'lot', counted: 15, seen: 6 }, { batchId: 1302, scope: 'lot', counted: 0, seen: 10 }, { batchId: 1303, scope: 'lot', counted: 5, seen: 5 }] }] })
+  assert.equal(counted.status, 201, JSON.stringify(counted.json))
+  assert.equal((await approve(w, task)).status, 200)
+  w.stockWrite(() => { for (const [batch, by] of [[1302, -1], [1303, 1]]) w.raw.prepare('UPDATE branch_batch_stock SET quantity=quantity+? WHERE batch_id=? AND branch_id=?').run([by, batch, BRANCH]) })
+  const units = (await ic(w, 'admin', 'GET', `/tasks/${task}`)).json.stock_differences
+  assert.deepEqual(units.map((u) => [u.batch_id, u.moved_since_count]), [[1301, true], [1302, true], [1303, true]])
+}
 /** Every guard passes: both dates and the branch are written at once, one movement each; one Undo restores all, one Redo sets all. */
 async function datesSet(w) {
   const { body, units } = await countedTwoDates(w)
@@ -376,7 +389,7 @@ async function datesStatements(w) {
 }
 
 const SCENARIOS = { setUnits, plainShapes, datesNotBranch, singleCountPartOfProduct, countedTotalIsSet, approveRace, closeRace, closeRaceOwnCount, closeRaceOtherCounter,
-  datesStale, datesRaced, datesSwapped, datesBranchMoved, datesSet, undoRefusedWhole, datesKeepTheRest, datesDecimals, datesOnce, datesRefusedShapes, datesStatements }
+  datesStale, datesRaced, datesSwapped, datesBranchMoved, datesOneMoved, datesSet, undoRefusedWhole, datesKeepTheRest, datesDecimals, datesOnce, datesRefusedShapes, datesStatements }
 
 async function main() {
   const fs = require('node:fs'), path = require('node:path')
