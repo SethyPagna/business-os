@@ -1298,9 +1298,10 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
   const notRestartedText = why === 'unreachable' ? translateOr(t, 'restart_no_connection', 'No connection. Not restarted.')
     : why === 'unavailable' ? translateOr(t, 'restart_server_unreachable', 'Server unreachable. Not restarted.') : ''
 
-  // z-[1030]: above the import tracker (1000), the notes float (1001) and the bell panel (1010), which open over it on a phone; below every window (1040+).
+  // The old-app bar must be seen: z-[1030] is above the import tracker (1000), the notes float (1001) and the bell panel (1010), which open over it on a
+  // phone, and below every window (1040+). Any other save error stays at 200, so it cannot cover a panel's close button.
   const bar = (
-    <div className="ui-notice is-error is-bar relative z-[1030] shrink-0" role="alert">
+    <div className={presentation.restart ? 'ui-notice is-error is-bar relative z-[1030] shrink-0' : 'ui-notice is-error is-bar relative z-[200] shrink-0'} role="alert">
       <AlertCircle aria-hidden="true" />
       <span className="ui-notice-text">{notRestartedText || presentation.barText}</span>
       {presentation.restart ? (

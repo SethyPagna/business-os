@@ -18,11 +18,13 @@ const bannerFn = (source: string): string => {
   assert.ok(start > 0, 'SyncErrorBanner is defined')
   return source.slice(start, source.indexOf('\n}\n', start))
 }
-const rootClass = (fn: string): string => {
-  const match = fn.match(/const bar = \(\s*<div className="([^"]*)"/)
-  assert.ok(match, 'the banner has a root div with a literal class')
-  return match[1]
+// Two literal class strings, so the build sees both: the old-app bar's and every other save error's.
+const rootClasses = (fn: string): { oldApp: string; ordinary: string } => {
+  const match = fn.match(/const bar = \(\s*<div className=\{presentation\.restart \? '([^']*)' : '([^']*)'\}/)
+  assert.ok(match, 'the banner has a root div with two literal classes, chosen by presentation.restart')
+  return { oldApp: match[1], ordinary: match[2] }
 }
+const layerOf = (cls: string): number => Number(/(?:^| )z-\[(\d+)\](?: |$)/.exec(cls)?.[1])
 const mainBlock = (source: string): string => {
   const start = source.indexOf('<main\n')
   assert.ok(start > 0, '<main> found')
@@ -30,17 +32,24 @@ const mainBlock = (source: string): string => {
 }
 
 runTest('the bar is not positioned over the page: no fixed, no top offset', () => {
-  const cls = rootClass(bannerFn(app)).split(/\s+/)
-  assert.equal(cls.includes('fixed'), false, 'not fixed')
-  assert.equal(cls.some((c) => /^(md:)?top-/.test(c)), false, 'no top offset')
-  assert.ok(cls.includes('relative'), 'relative so its z-index still holds')
-  assert.ok(cls.includes('shrink-0'), 'a flex child that is never squeezed')
-  assert.ok(cls.includes('z-[1030]'))
+  for (const literal of Object.values(rootClasses(bannerFn(app)))) {
+    const cls = literal.split(/\s+/)
+    assert.equal(cls.includes('fixed'), false, 'not fixed')
+    assert.equal(cls.some((c) => /^(md:)?top-/.test(c)), false, 'no top offset')
+    assert.ok(cls.includes('relative'), 'relative so its z-index still holds')
+    assert.ok(cls.includes('shrink-0'), 'a flex child that is never squeezed')
+  }
+})
+
+// Raised, it would cover the close button of a report detail panel (1020) and of other panels on a PC.
+runTest('an ordinary save error stays at layer 200', () => {
+  assert.equal(layerOf(rootClasses(bannerFn(app)).ordinary), 200)
 })
 
 // On a phone the import tracker, the bell panel and the notes float open near the top, right where the bar is.
-runTest('the bar is above the three floating panels and below every window', () => {
-  const layer = Number(/(?:^| )z-\[(\d+)\](?: |$)/.exec(rootClass(bannerFn(app)))?.[1])
+runTest('the old-app bar is above the three floating panels and below every window', () => {
+  const layer = layerOf(rootClasses(bannerFn(app)).oldApp)
+  assert.equal(layer, 1030)
   const read = (file: string) => readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8')
   for (const file of ['components/shared/BackgroundImportTracker.tsx', 'components/shared/NotificationCenter.tsx', 'components/shared/NotesWidget.tsx']) {
     const floats = [...read(file).matchAll(/className=[^\n]*?\bfixed\b[^\n]*?\bz-\[(\d+)\]/g)].map((match) => Number(match[1]))
@@ -75,8 +84,9 @@ runTest('the phone <main> keeps its padding under the fixed header', () => {
 })
 
 runTest('mutant: the old fixed class is caught', () => {
-  const mutated = app.replace(/(function SyncErrorBanner[\s\S]*?const bar = \(\s*<div className=")[^"]*"/, '$1fixed left-0 right-0 top-16 z-[200] bg-red-600 text-white px-4 py-2.5 flex items-start gap-3 shadow-lg md:top-14"')
-  assert.ok(rootClass(bannerFn(mutated)).split(/\s+/).includes('fixed'), 'the mutant is the old class, which the first test rejects')
+  const old = 'fixed left-0 right-0 top-16 z-[200] bg-red-600 text-white px-4 py-2.5 flex items-start gap-3 shadow-lg md:top-14'
+  const mutated = app.replace(/(function SyncErrorBanner[\s\S]*?const bar = \(\s*<div className=\{presentation\.restart \? )'[^']*' : '[^']*'/, `$1'${old}' : '${old}'`)
+  assert.ok(rootClasses(bannerFn(mutated)).ordinary.split(/\s+/).includes('fixed'), 'the mutant is the old class, which the first test rejects')
 })
 
 runTest('mutant: moving the render back outside <main> is caught', () => {
