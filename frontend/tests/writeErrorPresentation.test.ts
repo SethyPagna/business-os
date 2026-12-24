@@ -98,6 +98,14 @@ assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /
 {
   const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
   const banner = app.slice(app.indexOf('function SyncErrorBanner('), app.indexOf('\n}\n', app.indexOf('function SyncErrorBanner(')))
+  // A bar that goes away (its X, a reconnect) answers its question "no": it must not wait and appear at a later error.
+  const beforeReturn = banner.slice(0, banner.indexOf('if (!presentation) return null'))
+  assert.match(beforeReturn, /oldAppBarRef\.current = Boolean\(presentation\?\.restart\)/)
+  assert.match(beforeReturn, /useEffect\(\(\) => \{ if \(!presentation\?\.restart\) cancelConfirm\(\) \}, \[presentation\?\.restart, cancelConfirm\]\)/, 'the open question is answered no')
+  assert.match(banner, /if \(!oldAppBarRef\.current\) return false[\s\S]*?askToConfirm\(/, 'and one not yet asked is not asked')
+  const hook = readFileSync(new URL('../src/components/shared/useConfirmDialog.tsx', import.meta.url), 'utf8')
+  assert.match(hook, /const cancelConfirm = useCallback\(\(\) => settle\(false\), \[settle\]\)/, 'cancel answers no and closes')
+  assert.match(hook, /return \{ askToConfirm, askForPassword, cancelConfirm, confirmDialog \}/)
   assert.match(banner, /const raised = useDialogOpen\(Boolean\(presentation\?\.restart\)\)/)
   assert.match(banner, /raised \? createPortal\([\s\S]*?document\.body,?\s*\)/, 'over a dialog it leaves <main>')
   assert.match(banner, /\.fixed\.inset-0 \{ top: \$\{barHeight\}px/, 'dialogs start under the bar, so their close and save controls stay uncovered')

@@ -1244,7 +1244,11 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
   const [restarting, setRestarting] = useState(false)
   const pressedRef = useRef(false)
   const [unreachableFor, setUnreachableFor] = useState<SyncProblemDetail | null>(null)
-  const { askToConfirm, confirmDialog } = useConfirmDialog(t)
+  const { askToConfirm, cancelConfirm, confirmDialog } = useConfirmDialog(t)
+  const oldAppBarRef = useRef(false)
+  oldAppBarRef.current = Boolean(presentation?.restart)
+  // A question left open when its bar goes would otherwise appear again at the next save error.
+  useEffect(() => { if (!presentation?.restart) cancelConfirm() }, [presentation?.restart, cancelConfirm])
   if (!presentation) return null
   if (presentation.unknownOutcome && locallyPresented) return null
   const restartNow = async () => {
@@ -1253,6 +1257,7 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
     setRestarting(true)
     setUnreachableFor(null)
     const result = await restartAskingOnce(async () => {
+      if (!oldAppBarRef.current) return false
       setRestarting(false)
       const agreed = await askToConfirm({
         title: translateOr(t, 'restart_unsaved_title', 'Restart?'),
