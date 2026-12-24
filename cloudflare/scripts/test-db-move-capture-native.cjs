@@ -12,6 +12,7 @@
 // CAPTURE_REPORT=<file> writes the measured tables as markdown.
 // Run: node scripts/test-db-move-capture-native.cjs
 const assert = require('node:assert/strict')
+const { createHash } = require('node:crypto')
 const fs = require('node:fs')
 const { bootWorld } = require('./read-budget/world.cjs')
 const { writeShapes, measureWrite, resetSequence } = require('./read-budget/writes.cjs')
@@ -51,7 +52,8 @@ async function snapshot(db, tables) {
       const select = columns.slice(from, from + 90).map((name, i) => `quote("${name}") AS c${i}`).join(', ')
       for (let after = -1e15; ;) {
         const page = await all(db, `SELECT rowid AS r, ${select} FROM "${table}" WHERE rowid > ? ORDER BY rowid LIMIT 2000`, after)
-        for (const { r, ...values } of page) rows.set(`${table}:${r}:${from}`, JSON.stringify(values))
+        // A digest per row: two whole copies of the catalogue are more than a busy machine can give.
+        for (const { r, ...values } of page) rows.set(`${table}:${r}:${from}`, createHash('sha1').update(JSON.stringify(values)).digest('base64'))
         if (page.length < 2000) break
         after = page.at(-1).r
       }
@@ -326,6 +328,8 @@ async function main() {
     let started = performance.now()
     await core.installCapture(timed, { phase: 'live', gen: 1 })
     const installMs = performance.now() - started
+    // The install leaves its mark in system_flags. The other world gets the same row, or their next row numbers differ.
+    await plain.db.prepare("INSERT INTO system_flags(key, value) VALUES ('database_move_gen:live:1', '1')").run()
     assert.deepEqual(await core.captureComplete(driver), { complete: true, problems: [] }, 'installed on D1 with the text it compares')
     const triggers = (await master(captured.db)).filter((row) => row.type === 'trigger' && /^_move_[iud]_/.test(row.name)).length
     assert.equal(triggers, tables.length * 3)
@@ -367,4 +371,6 @@ async function main() {
   }
 }
 
+// A run that ends without this line was ended from outside or crashed natively.
+process.on('exit', (code) => console.log(`process exit ${code}, ${Math.round(process.memoryUsage().rss / 1e6)} MB resident`))
 main().catch((error) => { console.error(error); process.exitCode = 1 })
