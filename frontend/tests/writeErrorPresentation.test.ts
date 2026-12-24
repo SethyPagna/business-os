@@ -119,6 +119,14 @@ assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /
   assert.ok(dialogLayers.length > 20, 'the scan found the dialog layers')
   assert.ok(barLayer > Math.max(...dialogLayers), `the bar (${barLayer}) is above every dialog layer (${Math.max(...dialogLayers)})`)
 
+  // The question opens above every window, the product sheet and "Discard unsaved changes?" included, and under the toasts.
+  const lift = /const liftAboveWindows = (\(node: HTMLElement \| null\) => \{[^\n]*\})\n/.exec(app)?.[1]
+  assert.ok(lift, 'the question lifts its own dialog')
+  const layer = { style: { zIndex: '' } }
+  new Function(`return ${lift.replace(': HTMLElement | null', '').replace('<HTMLElement>', '')}`)()({ closest: (selector: string) => (selector === '.fixed.inset-0' ? layer : null) })
+  assert.ok(Number(layer.style.zIndex) > Math.max(...dialogLayers) && Number(layer.style.zIndex) < 1100, `question layer ${layer.style.zIndex}`)
+  assert.match(banner, /message: <span ref=\{liftAboveWindows\}>\{translateOr\(t, 'restart_unsaved_message'/)
+
   assert.match(banner, /if \(pressedRef\.current\) return\s+pressedRef\.current = true\s+setRestarting\(true\)/)
   assert.match(banner, /disabled=\{restarting\}/)
   assert.match(banner, /restarting \? translateOr\(t, 'restarting_app', 'Restarting\.\.\.'\)/)

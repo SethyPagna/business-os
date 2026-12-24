@@ -1235,6 +1235,9 @@ function Notification({ notification, onDismiss, appUpdateVisible = false, heade
   return typeof document !== 'undefined' ? createPortal(node, document.body) : node
 }
 
+// The restart question can be asked over any window, the product sheet and "Discard unsaved changes?" included (layer 1080).
+const liftAboveWindows = (node: HTMLElement | null) => { const layer = node?.closest<HTMLElement>('.fixed.inset-0'); if (layer) layer.style.zIndex = '1090' }
+
 function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProps) {
   const { t, canAccessPage, user } = useApp()
   const locallyPresented = useSyncExternalStore(subscribeSyncProblemPresentation,
@@ -1262,7 +1265,7 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
       setRestarting(false)
       const agreed = await askToConfirm({
         title: translateOr(t, 'restart_unsaved_title', 'Restart?'),
-        message: translateOr(t, 'restart_unsaved_message', 'Unsaved work will be lost.'),
+        message: <span ref={liftAboveWindows}>{translateOr(t, 'restart_unsaved_message', 'Unsaved work will be lost.')}</span>,
         confirmLabel: translateOr(t, 'restart_unsaved_confirm', 'Restart'),
         danger: true,
       })
