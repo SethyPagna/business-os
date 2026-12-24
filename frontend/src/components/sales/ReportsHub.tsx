@@ -20,7 +20,7 @@ import Filter from 'lucide-react/dist/esm/icons/filter.js'
 import SearchIcon from 'lucide-react/dist/esm/icons/search.js'
 import { useApp as useAppHook } from '../../AppContext.tsx'
 import { makeReportMoneyFormatter } from '../../utils/reportMoney.ts'
-import { useIsCompactViewport } from '../../utils/useViewport.ts'
+import { useIsCompactViewport, useIsWideViewport } from '../../utils/useViewport.ts'
 import AppSelect, { type AppSelectOption } from '../shared/AppSelect.tsx'
 import DateTimeRangePicker, { todayDateTimeRange, type DateTimeRange } from '../shared/DateTimeRangePicker.tsx'
 import { statsPresetRange, STATS_PRESETS, type StatsPresetKey } from '../shared/statsStripPresets.ts'
@@ -38,6 +38,7 @@ import GroupedReport from './reports/GroupedReport.tsx'
 import OverviewReport from './reports/OverviewReport.tsx'
 import PeriodReport from './reports/PeriodReport.tsx'
 import ReportOptionsFold from './reports/ReportOptionsFold.tsx'
+import ReportWindow from './reports/ReportWindow.tsx'
 import ReturnsReport from './reports/ReturnsReport.tsx'
 import SalesListReport from './reports/SalesListReport.tsx'
 import ShiftReport from './reports/ShiftReport.tsx'
@@ -123,6 +124,7 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
   const trh = useCallback((key: string, fallback: string): string => { const v = t(key); return v && v !== key ? v : fallback }, [t])
   const tStr = useCallback((key: string): string => { const v = t(key); return v == null ? key : v }, [t])
   const compact = useIsCompactViewport()
+  const wide = useIsWideViewport()
 
   // Read effective action authority, not just the coarse tier: an explicit
   // section:view=false must remove that domain's tabs and Overview block.
@@ -408,20 +410,54 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
     </ChipRail>
   )
 
-  const body = !viewProps || !view ? (
-    <EmptyState icon={<BarChart3 className="h-5 w-5" />} title={trh('reports', 'Reports')} text={trh('rpt_no_access', 'No report is available for your permissions.')} />
-  ) : rangeError ? (
+  const report = (props: ReportViewProps) => rangeError ? (
     <div role="alert" className="min-w-0 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/20 dark:text-amber-100">
       <p className="font-semibold">{trh('date_time_range', 'Date and time range')}</p>
       <p className="break-words">{rangeError}</p>
     </div>
-  ) : view.id === 'overview' ? <OverviewReport {...viewProps} />
-    : view.id === 'shift' ? <ShiftReport {...viewProps} />
-      : view.id === 'periods' ? <PeriodReport {...viewProps} />
-      : view.id === 'sales' ? <SalesListReport {...viewProps} />
-        : view.id === 'returns' ? <ReturnsReport {...viewProps} />
-          : view.id === 'expenses' ? <ExpensesReport {...viewProps} />
-            : <GroupedReport key={view.id} {...viewProps} />
+  ) : props.view.id === 'overview' ? <OverviewReport {...props} />
+    : props.view.id === 'shift' ? <ShiftReport {...props} />
+      : props.view.id === 'periods' ? <PeriodReport {...props} />
+        : props.view.id === 'sales' ? <SalesListReport {...props} />
+          : props.view.id === 'returns' ? <ReturnsReport {...props} />
+            : props.view.id === 'expenses' ? <ExpensesReport {...props} />
+              : <GroupedReport key={props.view.id} {...props} />
+
+  // Below the two-sided width every other report opens in a window over the Overview. The Overview behind it keeps
+  // the filters it was last shown with, so a change made in the window costs no second read, and one that was never
+  // shown is not read until the window closes.
+  const windowed = !wide && !!view && view.id !== 'overview' && views.some((v) => v.id === 'overview')
+  const overviewSeen = useRef(false)
+  if (view?.id === 'overview') overviewSeen.current = true
+  const overviewFilters = useRef(filters)
+  if (!windowed) overviewFilters.current = filters
+  const overviewBehind: ReportViewProps | null = windowed && overviewSeen.current && viewProps ? {
+    ...viewProps,
+    view: getReportView('overview'),
+    filters: overviewFilters.current,
+    search: '',
+    exportScopeKey: '',
+    canExport: () => reportExportAllowed(getReportView('overview'), permsRef.current, exportPermissionsRef.current),
+  } : null
+
+  const body = !viewProps || !view ? (
+    <EmptyState icon={<BarChart3 className="h-5 w-5" />} title={trh('reports', 'Reports')} text={trh('rpt_no_access', 'No report is available for your permissions.')} />
+  ) : (
+    // The Overview keeps its place in this list, so opening and closing a window never reloads it.
+    <>
+      {!windowed ? report(viewProps) : overviewBehind ? <OverviewReport {...overviewBehind} /> : null}
+      {windowed ? (
+        <ReportWindow title={trh(view.labelKey, view.fallback)} onClose={() => setViewId('overview')}>
+          <div className="reports-window-controls">
+            {searchInput ? <div className="reports-window-search">{searchInput}</div> : null}
+            {rangePicker}
+            {filtersButton}
+          </div>
+          {report({ ...viewProps, titleControl: undefined })}
+        </ReportWindow>
+      ) : null}
+    </>
+  )
 
   // Once Show is pressed, only the date/search card folds. The report list and
   // the report's title with Filters/Show stay below, so the selected title is

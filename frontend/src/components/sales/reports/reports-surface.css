@@ -427,6 +427,17 @@
    use the vertical convention requested for their export/action menu. */
 [data-reports-hub] .lucide-more-horizontal { transform: rotate(90deg); }
 
+/* The report window over the Overview (below the two-sided width). The kit's panel is 28rem, too narrow for a
+   report's table; the phone sheet keeps the kit's own size. */
+@media (min-width: 768px) {
+  .reports-report-window.reports-report-window { width: min(64rem, calc(100vw - 32px)); max-height: 85vh; }
+}
+
+.reports-window-body { display: grid; min-width: 0; gap: 8px; }
+.reports-window-controls { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 8px; }
+.reports-window-search { min-width: 9rem; flex: 1 1 9rem; }
+.reports-report-window .report-segment .report-shift-plain { border: 0; border-radius: 0; background: transparent; padding: 0; }
+
 /* The live-shift block is the one report segment whose BODY is a component
    shared with three non-report callers (FeesPage, Sales, ShiftHistoryModal),
    so ShiftSummary keeps drawing its own rounded gray-200 card and that card
