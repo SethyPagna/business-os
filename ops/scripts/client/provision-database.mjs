@@ -138,7 +138,12 @@ const found = (text, pattern) => text.match(pattern) || []
 function quotedValues(lines) {
   const values = []
   let key = ''
+  let openArrays = 0
   for (const line of lines) {
+    // A table header's own quoted part must not be blamed on the key above it.
+    if (!openArrays && /^\s*\[/.test(line)) key = 'a table header'
+    const bare = line.replace(/"(?:\\.|[^"\\])*"|'[^']*'/g, '')
+    openArrays += bare.split('[').length - bare.split(']').length
     for (const [, basic, literal, bare, assigns] of line.matchAll(/(?:"((?:\\.|[^"\\])*)"|'([^']*)'|([A-Za-z0-9_-]+))(\s*=)?/g)) {
       const quoted = basic ?? literal
       if (assigns) key = bare ?? (/^[A-Za-z0-9_-]+$/.test(quoted) ? quoted : 'a quoted key')
@@ -161,6 +166,8 @@ function identityOf(texts) {
         own.addresses.add(address)
         const domain = address.split('@')[1]
         if (!PUBLIC_HOSTS.has(domain)) own.domains.add(domain)
+        // A mail domain is the shop's own host even when no own URL names it.
+        host(domain)
       }
       for (const id of found(value, CLIENT_IDS)) own.clientIds.add(id)
     }
@@ -177,23 +184,25 @@ function checkIdentity(lines, ownTexts) {
   const own = identityOf(ownTexts)
   const sharedDrive = ownValues(ownTexts, 'GOOGLE_DRIVE_CLIENT_ID')
   const notices = new Set()
-  const refuse = (key, kind, instead) => die(`--config: ${key}: ${kind} of this repository's own files. A new client uses ${instead}, or leaves the key out.`)
+  const refuse = (key, kind, advice) => die(`--config: ${key}: ${kind} of this repository's own files. A new client ${advice}.`)
+  // Only for settings the Worker runs without; its two URL settings it needs, so a host refusal never offers this.
+  const orLeaveOut = (own) => `uses its own ${own}, or leaves the key out`
   for (const { key, value } of quotedValues(lines)) {
     for (const address of found(value.replace(URLS, ' '), EMAILS)) {
-      if (own.addresses.has(address)) refuse(key, 'an email address', 'its own sender address')
-      if (own.domains.has(address.split('@')[1])) refuse(key, 'an email domain', 'its own sender address')
+      if (own.addresses.has(address)) refuse(key, 'an email address', orLeaveOut('sender address'))
+      if (own.domains.has(address.split('@')[1])) refuse(key, 'an email domain', orLeaveOut('sender address'))
     }
     for (const id of found(value, CLIENT_IDS)) {
       // The owner's decision: the Drive client belongs to the platform owner, and each shop connects its own Drive.
       if (key === 'GOOGLE_DRIVE_CLIENT_ID' && sharedDrive.includes(id)) notices.add(`NOTICE: ${key} equals this repository's own. This is allowed only by the owner's decision that shops may share the Drive client.`)
-      else if (own.clientIds.has(id)) refuse(key, 'a Google client id', 'its own sign-in client')
+      else if (own.clientIds.has(id)) refuse(key, 'a Google client id', orLeaveOut('sign-in client'))
     }
     // Not the other way round: without a public suffix list, the parent of an own subdomain may be anyone's.
     // Under workers.dev only the full host is compared.
     const ourHost = (name) => own.hosts.has(name) || [...own.hosts].some((h) => !/(^|\.)workers\.dev$/.test(h) && name.endsWith(`.${h}`))
-    if (found(value, HOSTS).some(ourHost)) refuse(key, 'a host', 'its own URLs and error tracking')
+    if (found(value, HOSTS).some(ourHost)) refuse(key, 'a host', 'sets its own address here')
     // Only under such keys: a Worker or binding name is the same code name in every account.
-    if (ORG_KEY.test(key) && own.names.has(value.trim())) refuse(key, 'the organisation name or address word', 'its own name and address word')
+    if (ORG_KEY.test(key) && own.names.has(value.trim())) refuse(key, 'the organisation name or address word', orLeaveOut('name and address word'))
   }
   return [...notices]
 }

@@ -751,6 +751,50 @@ check('the parent of an own subdomain is accepted: the registrable part cannot b
   identityAccepted(clientLines('[vars]', 'URL = "https://first.test"'), 'the parent host', STAND_IN_PROVISION)
 })
 
+const refusal = (...lines) => realRun(clientLines(...lines), STAND_IN_PROVISION).stderr
+
+check('a host refusal asks for the client\'s own address and never offers leaving the key out; mail and sign-in do', () => {
+  for (const line of ['URL = "https://array-only.first.test"', 'pattern = "zone-only.first.test/*"', 'SENTRY_DSN = "https://madeupkey@pattern-only.first.test/1"']) {
+    const message = refusal('[vars]', line)
+    assert.ok(message.includes('A new client sets its own address here.') && !message.includes('leaves the key out'), message)
+  }
+  for (const line of [`SENDER = "${OWN_MAIL}"`, `GOOGLE_LOGIN_CLIENT_ID = "${OWN_VALUES.GOOGLE_LOGIN_CLIENT_ID}"`]) {
+    assert.ok(refusal('[vars]', line).includes(', or leaves the key out.'), line.split(' ')[0])
+  }
+})
+
+check('a # inside quotes is part of the value, not the start of a comment', () => {
+  for (const line of [`NOTE = "ref # ${OWN_MAIL}"`, `NOTE = 'ref # ${OWN_MAIL}' # theirs`]) {
+    identityRefused(clientLines('[vars]', line), 'NOTE', 'an email address', STAND_IN_PROVISION)
+  }
+})
+
+check('a lower-case or mixed-case key still names the organisation', () => {
+  for (const key of ['business_os_organization_name', 'Shop_Name', 'Membership_Prefix']) {
+    identityRefused(clientLines('[vars]', `${key} = "First Shop Co"`), key, ORG_KIND, STAND_IN_PROVISION)
+  }
+})
+
+// Built from parts, like every address here that could be mistaken for a mailbox.
+fs.appendFileSync(path.join(STAND_IN, 'cloudflare', 'wrangler.free.toml'), `[vars]\nREPLY_TO = "${['hello', 'mail-only.first.test'].join('@')}"\n`)
+
+check('an own mail domain counts as an own host, a public mail provider does not', () => {
+  for (const host of ['mail-only.first.test', 'client-two.mail-only.first.test']) {
+    identityRefused(clientLines('[vars]', `URL = "https://${host}/x"`), 'URL', 'a host', STAND_IN_PROVISION)
+    identityRefused(clientLines('[[routes]]', `pattern = "${host}/*"`), 'pattern', 'a host', STAND_IN_PROVISION)
+  }
+  identityAccepted(clientLines('[vars]', `URL = "https://${MAIL_DOMAIN}"`), 'a public provider', STAND_IN_PROVISION)
+})
+
+check('a value in a table header is named as such, not as the key above it', () => {
+  const above = 'BUSINESS_OS_ORGANIZATION_NAME = "Client Two"'
+  for (const header of ['[env."array-only.first.test".vars]', '  [[env."array-only.first.test".routes]]']) {
+    identityRefused(clientLines('[vars]', above, header), 'a table header', 'a host', STAND_IN_PROVISION)
+  }
+  // A line that starts with [ inside an open array is still that array's value.
+  identityRefused(clientLines('LIST = [', '  [ "https://array-only.first.test" ],', ']'), 'LIST', 'a host', STAND_IN_PROVISION)
+})
+
 check('no refusal and no plan printed any value of this repository\'s own files', () => {
   assert.ok(identityCases > 0, 'every identity case was skipped: nothing here was proven against the real files')
   const values = [real.sender, senderAddress, PUBLIC_MAIL.test(senderDomain || '') ? null : senderDomain, real.login, real.drive, real.url, real.url && hostOf(real.url), real.dsn, real.dsn && hostOf(real.dsn), real.route, ...realOrg.map((p) => p.value.trim())]
