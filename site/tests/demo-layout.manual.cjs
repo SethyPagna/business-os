@@ -156,7 +156,8 @@ const problems = () => {
     if (differs('top')) out.push('row on a second line: ' + label)
   }
   for (const e of document.querySelectorAll('.stage .screen button, .stage .screen strong, .stage .screen .mono, .stage-acts button, .area-tabs button')) {
-    if (!e.offsetParent || !e.clientWidth) continue
+    // "..." has no text; its press area sticks out on purpose.
+    if (!e.offsetParent || !e.clientWidth || e.classList.contains('fold-more')) continue
     if (e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).textOverflow !== 'ellipsis') out.push('cut text: ' + name(e) + ' ' + e.textContent.slice(0, 30))
     if (!/^[\d\s\-/:.$]+$/.test(e.textContent.trim())) continue
     const walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT)
