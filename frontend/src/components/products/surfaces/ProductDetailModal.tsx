@@ -5,7 +5,7 @@ import type { PermissionUser } from '../../../utils/permissions.ts'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import PlusCircle from 'lucide-react/dist/esm/icons/plus-circle.js'
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
-import SlidersHorizontal from 'lucide-react/dist/esm/icons/sliders-horizontal.js'
+import Boxes from 'lucide-react/dist/esm/icons/boxes.js'
 import Layers from 'lucide-react/dist/esm/icons/layers.js'
 import { useState, Suspense, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -501,7 +501,7 @@ export default function ProductDetailModal({
                   aria-label={T('adjust_stock', 'Adjust stock')}
                   title={T('adjust_stock', 'Adjust stock')}
                 >
-                  <SlidersHorizontal className="h-4 w-4" />
+                  <Boxes className="h-4 w-4" />
                 </button>
               ) : null}
               {onEdit ? (

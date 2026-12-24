@@ -297,7 +297,7 @@ runTest('Branches pane header: brand · category · barcode, then SKU, on one sc
 })
 
 runTest('Branches pane footer: one row, Adjust stock labelled, Transfer and Received dates icon-only', () => {
-  const now = footer(pane, '<SlidersHorizontal className=')
+  const now = footer(pane, '<Boxes className=')
   assert.doesNotMatch(now.row, /grid-cols|flex-wrap/)
   assert.equal(now.buttons, 3)
   assert.equal(now.labelled, 1)

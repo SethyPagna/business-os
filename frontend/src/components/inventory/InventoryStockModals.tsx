@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useState, type Dispatch, type SetStateAction
 import { createPortal } from 'react-dom'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import ArrowRight from 'lucide-react/dist/esm/icons/arrow-right.js'
-import Settings2 from 'lucide-react/dist/esm/icons/settings-2.js'
+import Tags from 'lucide-react/dist/esm/icons/tags.js'
 import AppSelect, { type AppSelectOption } from '../shared/AppSelect'
 import { getProductBatches, type ProductBatch } from '../../api/batchesTransport.ts'
 import { sortLotsForDisplay } from '../../utils/lotDisplayOrder.ts'
@@ -237,7 +237,7 @@ export default function InventoryStockModals({
                   aria-label={tr('manage_reasons', 'Manage reasons')}
                   title={tr('manage_reasons', 'Manage reasons')}
                 >
-                  <Settings2 className="h-4 w-4" aria-hidden="true" />
+                  <Tags className="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
             </fieldset>

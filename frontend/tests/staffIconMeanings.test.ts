@@ -25,6 +25,13 @@ const ROWS: Row[] = [
   { file: 'products/surfaces/ProductDetailReport.tsx', meaning: 'Suppliers', has: [/icon: Factory,/], lacks: [icon('users')] },
   { file: 'stock-session/StockSessionSharedDetails.tsx', meaning: 'Supplier field', has: [/<IconField icon=\{Factory\}/], lacks: [icon('truck')] },
   { file: 'fees/FeesPage.tsx', meaning: 'No expenses', has: [/<HandCoins className="h-8 w-8/], lacks: [/<Receipt className="h-8 w-8/] },
+  // Settings, Manage, Filters, Adjust stock
+  { file: 'inventory/InventoryStockModals.tsx', meaning: 'Manage reasons', has: [/<Tags className="h-4 w-4"/], lacks: [icon('settings-2')] },
+  { file: 'products/DeleteConfirmModal.tsx', meaning: 'Manage reasons', has: [/<Tags className="h-4 w-4"/], lacks: [icon('settings-2')] },
+  { file: 'stock-session/StockSessionLineEntry.tsx', meaning: 'Manage reasons', has: [/<Tags className="h-4 w-4"/], lacks: [icon('settings-2')] },
+  { file: 'inventory/ProductDetailModal.tsx', meaning: 'Adjust stock', has: [/<Boxes className="h-4 w-4 shrink-0" \/>\s*<span className="truncate">\{T\('adjust_stock'/], lacks: [icon('sliders-horizontal')] },
+  { file: 'products/surfaces/ProductDetailModal.tsx', meaning: 'Adjust stock', has: [/<Boxes className="h-4 w-4" \/>/], lacks: [icon('sliders-horizontal')] },
+  { file: 'server/ReadSwitchesPanel.tsx', meaning: 'Read switches', has: [/<ToggleRight className="h-4 w-4" \/>/], lacks: [icon('sliders-horizontal')] },
 ]
 
 let failures = 0

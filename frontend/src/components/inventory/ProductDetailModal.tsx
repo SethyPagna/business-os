@@ -5,7 +5,7 @@ import History from 'lucide-react/dist/esm/icons/history.js'
 import { createPortal } from 'react-dom'
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
-import SlidersHorizontal from 'lucide-react/dist/esm/icons/sliders-horizontal.js'
+import Boxes from 'lucide-react/dist/esm/icons/boxes.js'
 import ArrowRightLeft from 'lucide-react/dist/esm/icons/arrow-right-left.js'
 import Layers from 'lucide-react/dist/esm/icons/layers.js'
 import { useCopyFloat } from '../shared/CopyFloat.tsx'
@@ -529,7 +529,7 @@ export default function ProductDetailModal({ product: p, salesScope, onClose, on
               onClick={() => { onClose(); onAdjust(p) }}
               className={`btn-primary ${TOOLBAR_BUTTON_BASE} min-w-0 flex-1 sm:flex-none`}
             >
-              <SlidersHorizontal className="h-4 w-4 shrink-0" />
+              <Boxes className="h-4 w-4 shrink-0" />
               <span className="truncate">{T('adjust_stock', 'Adjust Stock')}</span>
             </button>
           ) : null}
