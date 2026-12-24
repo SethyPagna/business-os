@@ -1,5 +1,5 @@
 // The rules a request for a shop must pass: address, names, phone, plan and the exact set of fields.
-// Run: node scripts/test-shop-request-rules-pure.cjs
+// Run: node scripts/test-console-shop-request-rules-pure.cjs
 'use strict'
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -39,7 +39,7 @@ const rules = () => load(RULES)
 
 const body = (over = {}) => ({
   request_key: '3f2b9c4e-7a1d-4c8e-9b2f-5d6e7a8b9c0d', shop_name: 'Sunrise Mart', address: 'sunrise-mart',
-  contact_name: 'Sample Person', phone: '+855 12 345 678', plan: 'basic', language: 'km', ...over,
+  contact_name: 'Sample Person', phone: '+855 000 111 222', plan: 'basic', language: 'km', ...over,
 })
 const parse = (over) => rules().parseShopRequest(body(over))
 const reasonOf = (field, value) => {
@@ -61,6 +61,19 @@ check('address cases', () => {
   for (const [value, want] of cases) assert.equal(reasonOf('address', value), want, value)
 })
 
+const LOOKALIKES = ['bm-adm1n', 'bm-admln', 'bmadmin', 'bm-adrnin', 'adm1n-shop', 'fl3xos-shop', 'flex-os-shop', 'khshop-support',
+  'khsh0p-help', 'business-os', 'businessos', 'bus1ness-os-help']
+
+check('staff and platform look-alikes are reserved, ordinary names are not', () => {
+  for (const value of LOOKALIKES) assert.equal(reasonOf('address', value), 'address_reserved', value)
+  for (const value of ['admiral-tea', 'sokha-mart', 'lotus-beauty', 'my-business', 'flex-gym']) assert.equal(reasonOf('address', value), null, value)
+})
+
+check('red when staff and platform patterns test the typed text', () => {
+  const broken = load(RULES, { file: RULES, find: 'const key = addressKey(address)', replace: 'const key = address' })
+  assert.equal(broken.parseShopRequest(body({ address: 'bm-adm1n' })).code, 'ok')
+})
+
 check('the look-alike key', () => {
   const { addressKey } = rules()
   assert.equal(addressKey('b-m'), 'bm')
@@ -74,23 +87,35 @@ check('names', () => {
   assert.equal(clean('  Cafe\u0301 \t  One  ').values.shop_name, 'Caf\u00e9 One')
   assert.equal(clean('a\u200db\u200cc\u200bd').values.contact_name, 'a\u200db\u200cc\u200bd')
   assert.equal(reasonOf('shop_name', 'x'.repeat(60)), null)
-  assert.equal(reasonOf('shop_name', '\u{1F600}'.repeat(60)), null)
-  assert.equal(reasonOf('shop_name', 'x'.repeat(61)), 'too_long')
-  assert.equal(reasonOf('contact_name', '   '), 'required')
-  for (const bad of ['\u200e', '\u200f', '\u202a', '\u202e', '\u2066', '\u2069', '\u0000', '\u0007', '\u009f', '\ud800']) {
-    assert.equal(reasonOf('shop_name', `a${bad}b`), 'invalid_characters', bad.charCodeAt(0).toString(16))
+  assert.equal(reasonOf('shop_name', '\u{1D400}'.repeat(60)), null)
+  for (const field of ['shop_name', 'contact_name']) {
+    assert.equal(reasonOf(field, 'x'.repeat(61)), 'too_long', field)
+    assert.equal(reasonOf(field, '   '), 'required', field)
+    for (const good of ['7', 'ក', '៧', 'A & B']) assert.equal(reasonOf(field, good), null, good)
+    for (const blank of ['\u200b', '\u2060', '\u00ad', '\u3164', '\u115f', '\u2800', '\u0301', '---', '!!', '\u{1F600}']) {
+      assert.equal(reasonOf(field, blank), 'required', `${field} ${blank.codePointAt(0).toString(16)}`)
+    }
+  }
+  for (const bad of ['\u061c', '\u200e', '\u200f', '\u202a', '\u202e', '\u2066', '\u2067', '\u2068', '\u2069', '\u0000', '\u0007', '\u009f', '\ud800',
+    '\u{e0000}', '\u{e0041}', '\u{e007f}']) {
+    assert.equal(reasonOf('shop_name', `a${bad}b`), 'invalid_characters', bad.codePointAt(0).toString(16))
     assert.equal(reasonOf('contact_name', `a${bad}b`), 'invalid_characters')
   }
 })
 
 check('phones', () => {
   const stored = (phone) => parse({ phone }).values?.phone
-  assert.equal(stored('+855 12 345 678'), '+85512345678')
-  assert.equal(stored('០១២ ៣៤៥ ៦៧៨'), '012345678')
-  assert.equal(stored('(012) 345-6.78'), '012345678')
-  assert.equal(stored('12345678'), '12345678')
-  assert.equal(stored('123456789012345'), '123456789012345')
-  for (const bad of ['1234567', '1234567890123456', '++85512345678', '855+12345678', '01234567a', '', '+']) {
+  // One number, one stored spelling: a leading 0 or a bare 855 is Cambodia.
+  for (const same of ['+855 000 111 222', '855000111222', '0000111222', '(0000) 111-2.22', '០០០០ ១១១ ២២២', '00855000111222']) {
+    assert.equal(stored(same), '+855000111222', same)
+  }
+  assert.equal(stored('000 111 222'), '+85500111222')
+  // Another country's prefix, or no prefix at all, is kept: the country is not guessed.
+  assert.equal(stored('001000111222'), '001000111222')
+  assert.equal(stored('+85500011'), '+85500011')
+  assert.equal(stored('85500011'), '85500011')
+  assert.equal(stored('+855000111222333'), '+855000111222333')
+  for (const bad of ['+8550001', '+8550001112223334', '000011122233344', '++855000111222', '855+000111222', '000111222a', '', '+']) {
     assert.equal(reasonOf('phone', bad), 'phone_rule', bad)
   }
 })
@@ -123,7 +148,7 @@ check('only the seven fields, all present, all text; the request key is a lower-
 })
 
 check('red when the reserved words lose the look-alike key', () => {
-  const broken = load(RULES, { file: RULES, find: 'RESERVED_KEYS.has(addressKey(address))', replace: 'false' })
+  const broken = load(RULES, { file: RULES, find: 'RESERVED_KEYS.has(key)', replace: 'false' })
   assert.equal(broken.parseShopRequest(body({ address: 'sh0p' })).code, 'ok')
   assert.equal(parse({ address: 'sh0p' }).code, 'invalid')
 })

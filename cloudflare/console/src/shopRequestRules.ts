@@ -19,19 +19,23 @@ export const addressKey = (address: string): string => address.replace(/-/g, '')
   .replace(/rn/g, 'm').replace(/vv/g, 'w')
 
 const RESERVED_KEYS = new Set(RESERVED.map(addressKey))
+// Staff and platform names are matched as they read, wherever they would pass for ours.
+const ADMIN_KEY = addressKey('admin')
+const PLATFORM_KEYS = [ADMIN_KEY, ...['flexos', 'khshop', 'businessos'].map(addressKey)]
 const ok = (value: string): Checked => ({ value, reason: null })
 const no = (reason: string): Checked => ({ value: '', reason })
 
 export function checkAddress(raw: string): Checked {
   const address = raw.trim().toLowerCase()
   if (address.length < 3 || address.length > 30 || !ADDRESS.test(address)) return no('address_rule')
-  if (address.endsWith('-admin') || address.startsWith('admin') || address.startsWith('flexos')
-    || RESERVED_KEYS.has(addressKey(address))) return no('address_reserved')
+  const key = addressKey(address)
+  if (key.endsWith(ADMIN_KEY) || PLATFORM_KEYS.some((start) => key.startsWith(start))
+    || RESERVED_KEYS.has(key)) return no('address_reserved')
   return ok(address)
 }
 
 // Control and direction-changing characters are refused; the zero-width joiners stay, Khmer needs them.
-const FORBIDDEN = /[\p{Cc}\p{Cs}\u200e\u200f\u202a-\u202e\u2066-\u2069]/u
+const FORBIDDEN = /[\p{Cc}\p{Cs}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u{e0000}-\u{e007f}]/u
 
 export function checkText(raw: string, min: number, max: number): Checked {
   const text = raw.normalize('NFC').replace(/\s+/g, ' ').trim()
@@ -41,9 +45,28 @@ export function checkText(raw: string, min: number, max: number): Checked {
   return length > max ? no('too_long') : ok(text)
 }
 
+// A name needs something a person can read: a letter or a number that is not an invisible filler.
+function checkName(raw: string): Checked {
+  const checked = checkText(raw, 1, 60)
+  if (checked.reason) return checked
+  return /[\p{L}\p{N}]/u.test(checked.value.replace(/\p{Default_Ignorable_Code_Point}/gu, '')) ? checked : no('required')
+}
+
+const PHONE = /^\+?\d{8,15}$/
+
+// One number is stored one way. These shops are in Cambodia, so a leading 0 or a bare 855 is its
+// code; another country's 00 prefix, or no prefix at all, is kept as typed.
+function oneSpelling(phone: string): string {
+  if (phone.startsWith('00855')) return `+${phone.slice(2)}`
+  if (/^00[1-9]/.test(phone)) return phone
+  if (phone.startsWith('0')) return `+855${phone.slice(1)}`
+  return /^855\d{8,}$/.test(phone) ? `+${phone}` : phone
+}
+
 export function checkPhone(raw: string): Checked {
-  const phone = raw.replace(/[០-៩]/g, (digit) => String(digit.charCodeAt(0) - 0x17e0)).replace(/[\s\-.()[\]]/g, '')
-  return /^\+?\d{8,15}$/.test(phone) ? ok(phone) : no('phone_rule')
+  const typed = raw.replace(/[០-៩]/g, (digit) => String(digit.charCodeAt(0) - 0x17e0)).replace(/[\s\-.()[\]]/g, '')
+  const phone = PHONE.test(typed) ? oneSpelling(typed) : ''
+  return PHONE.test(phone) ? ok(phone) : no('phone_rule')
 }
 
 export const checkPlan = (raw: string): Checked => (PLAN_DEFINITION.plans.some((p) => p.key === raw) ? ok(raw) : no('plan_unknown'))
@@ -60,9 +83,9 @@ export function parseShopRequest(raw: unknown): Parsed {
   const sent = input as ShopRequest
   if (!REQUEST_KEY.test(sent.request_key)) return { code: 'bad_request' }
   const checked: Record<Exclude<keyof ShopRequest, 'request_key'>, Checked> = {
-    shop_name: checkText(sent.shop_name, 1, 60),
+    shop_name: checkName(sent.shop_name),
     address: checkAddress(sent.address),
-    contact_name: checkText(sent.contact_name, 1, 60),
+    contact_name: checkName(sent.contact_name),
     phone: checkPhone(sent.phone),
     plan: checkPlan(sent.plan),
     language: sent.language === 'en' || sent.language === 'km' ? ok(sent.language) : no('language_unknown'),
