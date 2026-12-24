@@ -149,7 +149,7 @@
       const open = (view, key) => () => {
         if (st.view === view) return
         st.view = view
-        ctx.go('count').then(() => {
+        Promise.resolve(ctx.go('count')).then(() => {
           const n = document.querySelector('[data-act="top-' + key + '"]') || document.querySelector('[data-act="top-more"]')
           if (n && document.activeElement === document.body) n.focus({ preventScroll: true })
         })

@@ -750,6 +750,18 @@ check('add payment method: the phone shows "+ Add" and keeps the full name', () 
   }
 })
 
+check('a screen that waits for ctx.go also works when it returns nothing', () => {
+  for (const f of ['demo-sell.js', 'demo-manage.js', 'demo-views.js', 'demo-ui.js']) assert.ok(!/ctx\.go\([^()]*\)\.then\(/.test(read(f)), f)
+  const env = stage(false, 'en')
+  env.ctx.go = () => {}
+  env.draw('count')
+  env.width = 800
+  env.fit()
+  env.act('top-count_sessions').click()
+  env.draw('receipts')
+  env.act('rc-back').click()
+})
+
 // Last: it looks at focus after the screen's own promise.
 check('a Count tab chosen from the menu keeps keyboard focus', () => {
   const env = stage(false, 'en')
