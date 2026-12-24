@@ -148,7 +148,9 @@ assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /
   const classFor = /\$\{(layer === [^}]*'z-\[\d+\]')\}/.exec(source_('components/shared/Modal.tsx'))?.[1]
   assert.ok(named && classFor, 'the question names a layer and Modal turns layers into classes')
   const lifted = Number(/z-\[(\d+)\]/.exec(new Function('layer', `return ${classFor}`)(named) as string)?.[1])
-  assert.ok(lifted > Math.max(...dialogLayers.filter((value) => value !== lifted)) && lifted < 1100, `question layer ${lifted}`)
+  // The layer is the question's alone: Modal's own line is the one place it may appear.
+  assert.equal(dialogLayers.filter((value) => value === lifted).length, 1, `only Modal uses layer ${lifted}`)
+  assert.ok(lifted === Math.max(...dialogLayers) && lifted < 1100, `question layer ${lifted}`)
   assert.match(source_('components/shared/ConfirmDialog.tsx'), /layer=\{resolvedLayer\}/, 'ConfirmDialog hands the layer to Modal')
   assert.doesNotMatch(app, /liftAboveWindows|style\.zIndex/)
 
