@@ -5,10 +5,16 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { ROOT } = require('./harness.cjs')
 
+// The node that last asked for the focus.
+let focused = null
+
 class Node {
   constructor(tag) {
-    Object.assign(this, { tag, children: [], dataset: {}, listeners: {}, className: '', own: '', text: '', hidden: false, disabled: false })
+    Object.assign(this, { tag, children: [], dataset: {}, attributes: {}, listeners: {}, className: '', own: '', text: '', hidden: false, disabled: false })
   }
+  setAttribute(name, value) { this.attributes[name] = String(value) }
+  getAttribute(name) { return this.attributes[name] ?? null }
+  focus() { focused = this }
   get value() { return this.text }
   set value(value) { this.text = String(value) }
   get textContent() { return this.own + this.children.map((child) => child.textContent).join('') }
@@ -80,7 +86,8 @@ async function openHome(client) {
 
 // client: a harness browser. answered: false for a client whose requests never end.
 async function openShops(client, { language = 'en', answered = true } = {}) {
-  const ids = Object.fromEntries(['lang', 'count', 'waiting', 'more', 'shops', 'message'].map((id) => [id, new Node('div')]))
+  focused = null
+  const ids = Object.fromEntries(['lang', 'title', 'count', 'waiting', 'more', 'shops', 'message'].map((id) => [id, new Node('div')]))
   // The words that stand in shops.html; the "Show more" button is one of them.
   const fixed = [...publicFile('shops.html').matchAll(/<(\w+)[^>]*\bdata-shops="([a-z_]+)"/g)].map(([, tag, key]) => {
     const node = key === 'more' ? ids.more : new Node(tag)
@@ -106,6 +113,7 @@ async function openShops(client, { language = 'en', answered = true } = {}) {
   return {
     ids, redirects, stored, settle,
     fixed: () => fixed.map((node) => node.textContent),
+    focused: () => focused,
     text: (id) => ids[id].textContent,
     form: () => find('waiting', (node) => node.tag === 'form'),
     async press(label, id = 'waiting') { find(id, (node) => node.tag === 'button' && node.textContent === label).dispatch('click'); await settle() },

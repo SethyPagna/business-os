@@ -37,6 +37,8 @@
   let data = null
   let plans = []
   let open = null
+  // What the last redraw made, to put the focus on.
+  const drawn = { form: null, pressed: new Map() }
   // Kept by its key, so a redraw keeps it and puts it in the chosen language.
   let messageKey = ''
   const say = (key) => {
@@ -70,14 +72,21 @@
     return line
   }
 
+  // The error stands beside the label, not in it, so it is no part of the field's name.
   function field(form, name, label, control) {
-    const wrap = make('label')
+    const wrap = make('div', 'field')
+    const caption = make('label')
     const error = make('span', 'error')
     error.hidden = true
+    error.id = `error-${name}`
+    error.setAttribute('role', 'alert')
     control.name = name
-    wrap.append(make('span', '', word(label)), control, error)
+    control.setAttribute('aria-describedby', error.id)
+    caption.append(make('span', '', word(label)), control)
+    wrap.append(caption, error)
     form.append(wrap)
     form.errors[name] = error
+    form.first ||= control
     return control
   }
 
@@ -105,6 +114,7 @@
     code.autocomplete = 'one-time-code'
     const problem = make('p', 'error')
     problem.hidden = true
+    problem.setAttribute('role', 'alert')
     const confirm = make('button', '', word('confirm'))
     confirm.type = 'submit'
     form.append(problem, confirm)
@@ -114,7 +124,11 @@
       event.preventDefault()
       confirm.disabled = true
       say('')
-      for (const node of [problem, ...Object.values(form.errors)]) node.hidden = true
+      // Emptied too: a hidden error still describes its field.
+      for (const node of [problem, ...Object.values(form.errors)]) {
+        node.textContent = ''
+        node.hidden = true
+      }
       const sent = Object.fromEntries(new FormData(form))
       const body = kind === 'approve'
         ? { revision: request.revision, address: sent.address, plan: sent.plan }
@@ -133,6 +147,8 @@
         }
         open = null
         render()
+        // The pressed button is gone; the heading stays through the reload.
+        byId('title').focus()
         return load()
       }
       const status = result ? result.status : 500
@@ -171,14 +187,19 @@
     for (const kind of ['approve', 'refuse']) {
       const button = make('button', '', word(kind))
       button.type = 'button'
+      button.setAttribute('aria-label', `${word(kind)}: ${request.shop_name}`)
       button.addEventListener('click', () => {
         open = open && open.id === request.id && open.kind === kind ? null : { id: request.id, kind }
         render()
+        // The list was drawn again: into the form just opened, or back to the new copy of this button.
+        const next = open ? drawn.form.first : drawn.pressed.get(`${request.id} ${kind}`)
+        next?.focus()
       })
+      drawn.pressed.set(`${request.id} ${kind}`, button)
       buttons.append(button)
     }
     row.append(buttons)
-    if (open && open.id === request.id) row.append(decisionForm(request, open.kind))
+    if (open && open.id === request.id) row.append(drawn.form = decisionForm(request, open.kind))
     return row
   }
 

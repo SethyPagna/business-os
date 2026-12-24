@@ -659,6 +659,32 @@ check('the page: the fixed words are Khmer before any call is answered', async (
   assert.deepEqual([page.text('lang'), page.text('waiting'), page.text('message')], ['English', '', ''])
 })
 
+check('the page: errors are spoken and tied to their fields, the focus is kept, the buttons name the shop', async () => {
+  const { t, b, code } = await owner()
+  await submit(t, request())
+  assert.ok(fs.readFileSync(path.join(ROOT, 'console', 'public', 'shops.html'), 'utf8').includes('<h1 id="title" tabindex="-1">'))
+  const page = await openShops(b)
+  const names = () => page.ids.waiting.all().filter((node) => node.tag === 'button' && node.getAttribute('aria-label')).map((node) => node.getAttribute('aria-label'))
+  await page.language()
+  assert.deepEqual(names(), ['យល់ព្រម: Marker Shop', 'បដិសេធ: Marker Shop'])
+  await page.language()
+  assert.deepEqual(names(), ['Approve: Marker Shop', 'Refuse: Marker Shop'])
+  await page.press('Approve')
+  const form = page.form()
+  assert.equal(page.focused(), form.elements.address)
+  for (const control of Object.values(form.elements)) {
+    const error = form.all().find((node) => node.id === control.getAttribute('aria-describedby'))
+    assert.deepEqual([error?.tag, error?.getAttribute('role')], ['span', 'alert'], control.name)
+  }
+  assert.ok(!form.all().some((node) => node.tag === 'label' && node.all().some((inner) => inner.className === 'error')))
+  assert.equal(form.all().find((node) => node.tag === 'p' && node.className === 'error').getAttribute('role'), 'alert')
+  await page.press('Approve')
+  assert.equal(page.focused().textContent, 'Approve')
+  assert.ok(page.ids.waiting.all().includes(page.focused()), 'the button on the page, not the replaced one')
+  await approveOnPage(page, code)
+  assert.equal(page.focused(), page.ids.title)
+})
+
 check('the page: "Show more" pressed twice loads one page', async () => {
   const { t, b } = await owner()
   const insert = insertRequest(t)
