@@ -539,4 +539,164 @@ check('--verify-schema-json accepts a D1-shaped export of the right schema and r
   assert.notEqual(run(PROVISION, ['--verify-schema-json', empty]).status, 0)
 })
 
+// ---------------------------------------------------------------- 5. one client's identity never enters another's file
+//
+// The real values are read at run time and held in memory only. Every assertion here is assert.ok with a fixed
+// label: assert.equal would print the value into the log.
+
+const ownFiles = [CLOUDFLARE, path.join(CLOUDFLARE, 'console')]
+  .filter((dir) => fs.existsSync(dir))
+  .flatMap((dir) => fs.readdirSync(dir).filter((f) => /^wrangler.*\.toml$/.test(f)).map((f) => path.join(dir, f)))
+const ownLines = ownFiles.flatMap((f) => fs.readFileSync(f, 'utf8').split(/\r?\n/)).filter((l) => !/^\s*#/.test(l))
+const ownPairs = ownLines.flatMap((l) => [...l.matchAll(/\b([A-Za-z0-9_]+)\s*=\s*"([^"]*)"/g)].map((m) => ({ key: m[1], value: m[2] })))
+const PUBLIC_MAIL = /^(gmail|googlemail|outlook|hotmail|live|yahoo|icloud)\.com$|^(proton\.me|protonmail\.com)$/i
+const hostOf = (url) => { try { return new URL(url).hostname } catch { return null } }
+const first = (test) => ownPairs.find(test)?.value
+const real = {
+  sender: first((p) => !p.value.includes('://') && /@[\w-]+\./.test(p.value)),
+  login: first((p) => p.key === 'GOOGLE_LOGIN_CLIENT_ID' && p.value),
+  drive: first((p) => p.key === 'GOOGLE_DRIVE_CLIENT_ID' && p.value),
+  url: first((p) => p.key !== 'SENTRY_DSN' && /^https?:\/\//.test(p.value) && hostOf(p.value)),
+  dsn: first((p) => p.key === 'SENTRY_DSN' && hostOf(p.value)),
+  route: first((p) => p.key === 'pattern' && p.value),
+}
+const senderAddress = real.sender?.match(/[^\s<>]+@[^\s<>]+/)[0]
+const senderDomain = senderAddress?.split('@')[1]
+const DRIVE_NOTICE = 'NOTICE: GOOGLE_DRIVE_CLIENT_ID equals this repository\'s own. This is allowed only by the owner\'s decision that shops may share the Drive client.'
+
+const outputs = []
+function realRun(lines, script = PROVISION) {
+  const result = run(script, ['--remote', ...standInArgs(lines)])
+  outputs.push(`${result.stdout}\n${result.stderr}`)
+  return result
+}
+const clientLines = (...extra) => [CLIENT_ACCOUNT, '[[d1_databases]]', NAMED, ...extra]
+function identityRefused(lines, key, kind, script) {
+  const result = realRun(lines, script)
+  assert.ok(result.status === 1, `${key}: ${kind} must be refused`)
+  assert.ok(result.stdout === '', `${key}: a refusal prints no plan`)
+  assert.ok(result.stderr.startsWith(`--config: ${key}: ${kind} of this repository's own files. A new client `), `${key}: the refusal must name the key and ${kind}`)
+  assert.ok(result.stderr.trim().split('\n').length === 1, `${key}: one line`)
+}
+function identityAccepted(lines, label, script) {
+  const result = realRun(lines, script)
+  assert.ok(result.status === 0, `${label} must be accepted`)
+  return result
+}
+let identityCases = 0
+function realCase(name, value, fn) {
+  if (!value) return console.log(`SKIPPED: ${name} (this repository's own files hold no such value)`)
+  check(name, fn)
+  identityCases += 1
+}
+
+realCase('the first shop\'s sender address is refused: in [vars], [env.x.vars], upper case, inside a display name', senderAddress, () => {
+  identityRefused(clientLines('[vars]', `RESEND_FROM_EMAIL = "${real.sender}"`), 'RESEND_FROM_EMAIL', 'an email address')
+  identityRefused(clientLines('[env.x.vars]', `REPLY_TO = "${senderAddress.toUpperCase()}"`), 'REPLY_TO', 'an email address')
+  identityRefused(clientLines('[vars]', `MAIL_FROM = 'Client Two <${senderAddress}>'`), 'MAIL_FROM', 'an email address')
+  identityRefused(clientLines(`vars = { A = "x", MAIL_FROM = "${senderAddress}" }`), 'MAIL_FROM', 'an email address')
+})
+
+realCase('another address at the first shop\'s own email domain is refused', senderDomain && !PUBLIC_MAIL.test(senderDomain), () => {
+  identityRefused(clientLines('[vars]', `RESEND_FROM_EMAIL = "Client Two <client-two@${senderDomain.toUpperCase()}>"`), 'RESEND_FROM_EMAIL', 'an email domain')
+})
+
+realCase('the first shop\'s Google sign-in client id is refused', real.login, () => {
+  identityRefused(clientLines('[vars]', `GOOGLE_LOGIN_CLIENT_ID = "${real.login}"`), 'GOOGLE_LOGIN_CLIENT_ID', 'a Google client id')
+  identityRefused(clientLines('[env.x.vars]', `SIGN_IN = "${real.login.toUpperCase()}"`), 'SIGN_IN', 'a Google client id')
+})
+
+realCase('the first shop\'s URLs are refused by host: whole, another path, upper case', real.url, () => {
+  const host = hostOf(real.url)
+  identityRefused(clientLines('[vars]', `BUSINESS_OS_PUBLIC_URL = "${real.url}"`), 'BUSINESS_OS_PUBLIC_URL', 'a host')
+  identityRefused(clientLines('[env.x.vars]', `GOOGLE_LOGIN_REDIRECT_URI = "https://${host.toUpperCase()}/another/path"`), 'GOOGLE_LOGIN_REDIRECT_URI', 'a host')
+  identityRefused(clientLines('[vars]', `SOME_NEW_SETTING = "${host}"`), 'SOME_NEW_SETTING', 'a host')
+  identityRefused(clientLines(`routes = [{ pattern = "${host}/*", custom_domain = true }]`), 'pattern', 'a host')
+  identityRefused(clientLines('[[routes]]', `zone_name = "${host}"`), 'zone_name', 'a host')
+  identityRefused(clientLines('routes = [', `  "${host}/api/*",`, ']'), 'routes', 'a host')
+})
+
+realCase('the first shop\'s route pattern is refused', real.route, () => {
+  identityRefused(clientLines('[[routes]]', `pattern = "${real.route}"`), 'pattern', 'a host')
+})
+
+realCase('the first shop\'s error-tracking address is refused: whole, and its host under another project', real.dsn, () => {
+  identityRefused(clientLines('[vars]', `SENTRY_DSN = "${real.dsn}"`), 'SENTRY_DSN', 'a host')
+  identityRefused(clientLines('[env.x.vars]', `SENTRY_DSN = "https://madeupkey@${hostOf(real.dsn)}/1"`), 'SENTRY_DSN', 'a host')
+})
+
+realCase('the Drive client id may be shared, under its own key only, and the plan says so', real.drive, () => {
+  const result = identityAccepted(clientLines('[vars]', `GOOGLE_DRIVE_CLIENT_ID = "${real.drive}"`), 'the Drive client id')
+  assert.ok(result.stdout.split('\n').filter((l) => l === DRIVE_NOTICE).length === 1, 'the plan carries the notice once')
+  assert.ok(result.stdout.startsWith('PLAN ONLY.'), 'still the plan')
+  identityRefused(clientLines('[vars]', `OTHER_CLIENT_ID = "${real.drive}"`), 'OTHER_CLIENT_ID', 'a Google client id')
+})
+
+const OWN_VALUES = {
+  GOOGLE_DRIVE_CLIENT_ID: '111-madeupdrive.apps.googleusercontent.com',
+  GOOGLE_LOGIN_CLIENT_ID: '222-madeuplogin.apps.googleusercontent.com',
+}
+fs.appendFileSync(path.join(STAND_IN, 'cloudflare', 'wrangler.toml'), [
+  'routes = [',
+  '  "array-only.first.test/*",',
+  '  { pattern = "*.pattern-only.first.test/*", zone_name = "zone-only.first.test" }',
+  ']',
+  '[vars]',
+  'SENDER = "First Shop <first.shop@gmail.com>"',
+  'API = "https://api.resend.com/emails"',
+  'SIGN_IN_PAGE = "https://accounts.google.com/o/oauth2/v2/auth"',
+  'PAGE = "https://first-shop.first-account.workers.dev"',
+  ...Object.entries(OWN_VALUES).map(([key, value]) => `${key} = "${value}"`),
+  '',
+].join('\n'))
+
+check('route hosts are the first shop\'s identity even when no URL names them', () => {
+  for (const host of ['array-only.first.test', 'pattern-only.first.test', 'zone-only.first.test']) {
+    identityRefused(clientLines('[vars]', `URL = "https://${host}/x"`), 'URL', 'a host', STAND_IN_PROVISION)
+  }
+})
+
+check('a public mail provider, a public platform host and another workers.dev name are not the first shop', () => {
+  identityRefused(clientLines('[vars]', 'SENDER = "first.shop@gmail.com"'), 'SENDER', 'an email address', STAND_IN_PROVISION)
+  identityRefused(clientLines('[vars]', 'PAGE = "https://first-shop.first-account.workers.dev/x"'), 'PAGE', 'a host', STAND_IN_PROVISION)
+  identityAccepted(clientLines(
+    '[vars]',
+    'SENDER = "Client Two <client.two@gmail.com>"',
+    'API = "https://api.resend.com/emails"',
+    'SIGN_IN_PAGE = "https://accounts.google.com/o/oauth2/v2/auth"',
+    'PAGE = "https://client-two.first-account.workers.dev"',
+  ), 'shared platforms', STAND_IN_PROVISION)
+})
+
+check('a client file with its own values is accepted, and a commented-out value of the first shop configures nothing', () => {
+  const result = identityAccepted(clientLines(
+    '[[routes]]',
+    'pattern = "shop.client-two.test/*"',
+    'zone_name = "client-two.test"',
+    '[vars]',
+    'RESEND_FROM_EMAIL = "Client Two <hello@client-two.test>"',
+    'BUSINESS_OS_PUBLIC_URL = "https://shop.client-two.test"',
+    'SENTRY_DSN = "https://madeupkey@errors.client-two.test/1"',
+    'GOOGLE_LOGIN_CLIENT_ID = "333-clienttwo.apps.googleusercontent.com"',
+    'GOOGLE_DRIVE_CLIENT_ID = "444-clienttwo.apps.googleusercontent.com" # was "first.shop@gmail.com"',
+    `# GOOGLE_LOGIN_CLIENT_ID = "${OWN_VALUES.GOOGLE_LOGIN_CLIENT_ID}"`,
+  ), 'own values', STAND_IN_PROVISION)
+  assert.ok(!result.stdout.includes('NOTICE:'), 'no notice for a client\'s own Drive client')
+})
+
+check('the Drive exception never covers the sign-in client id', () => {
+  identityRefused(clientLines('[vars]', `GOOGLE_DRIVE_CLIENT_ID = "${OWN_VALUES.GOOGLE_LOGIN_CLIENT_ID}"`), 'GOOGLE_DRIVE_CLIENT_ID', 'a Google client id', STAND_IN_PROVISION)
+  identityRefused(clientLines('[vars]', `GOOGLE_LOGIN_CLIENT_ID = "${OWN_VALUES.GOOGLE_DRIVE_CLIENT_ID}"`), 'GOOGLE_LOGIN_CLIENT_ID', 'a Google client id', STAND_IN_PROVISION)
+  const result = identityAccepted(clientLines('[vars]', `GOOGLE_DRIVE_CLIENT_ID = "${OWN_VALUES.GOOGLE_DRIVE_CLIENT_ID}"`), 'the shared Drive client', STAND_IN_PROVISION)
+  assert.ok(result.stdout.includes(DRIVE_NOTICE), 'the notice')
+})
+
+check('no refusal and no plan printed any value of this repository\'s own files', () => {
+  assert.ok(identityCases > 0, 'every identity case was skipped: nothing here was proven against the real files')
+  const values = [real.sender, senderAddress, PUBLIC_MAIL.test(senderDomain || '') ? null : senderDomain, real.login, real.drive, real.url, real.url && hostOf(real.url), real.dsn, real.dsn && hostOf(real.dsn), real.route]
+    .filter(Boolean).map((v) => v.toLowerCase())
+  assert.ok(values.length > 0 && outputs.length > 0)
+  values.forEach((value, i) => assert.ok(!outputs.some((o) => o.toLowerCase().includes(value)), `own value number ${i} appeared in the script's output`))
+})
+
 console.log(`\n${passed} checks passed`)
