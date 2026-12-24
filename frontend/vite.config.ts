@@ -215,6 +215,8 @@ const routePreloadChunkNames = {
     'app-routing',
     'app-shell',
     'app-shared',
+    // The "Restart now" bar: preloaded and installed with the shell, as when it rode app-shared.
+    'app-update',
     'Sidebar',
     'shared-ui',
     'api-http-core',
@@ -226,6 +228,7 @@ const routePreloadChunkNames = {
   login: [
     'AdminRoot',
     'app-shared',
+    'app-update',
     'auth-login',
     'app-auth',
     'app-bootstrap',
@@ -698,6 +701,11 @@ function manualChunks(id: string): string | undefined {
     // public catalog closure would carry that admin transport (+9.9 KB) for a tag it never shows. Their own chunk is imported by the shell and the staff lists only.
     if (normalized.endsWith('/src/utils/productTwinDismissals.ts') || normalized.endsWith('/src/components/shared/twinDismissalsTransport.ts')
       || normalized.endsWith('/src/components/shared/useTwinDismissalsLoader.ts')) return 'twin-dismissals'
+    // The "Restart now" bar and the restart behind it: only the signed-in app draws it. Left to the catch-alls they ride 'app-shared', which the
+    // storefront loads. The staff imports stay static, so the bar arrives with the admin root and cannot fail to load on its own.
+    // translationFallback.ts is the banner's (and other staff screens') fallback helper; unpinned, Rollup files it here anyway.
+    if (normalized.endsWith('/src/utils/appUpdate.ts') || normalized.endsWith('/src/components/shared/AppUpdateBanner.tsx')
+      || normalized.endsWith('/src/utils/translationFallback.ts')) return 'app-update'
     // The branch-rule refusal localizer (its message tables are large) is wanted by the operator screens only, never by the
     // storefront catalog closure that shares app-api-methods.
     if (normalized.endsWith('/src/api/branchRuleErrors.ts') || normalized.endsWith('/src/api/transferRunRefusal.ts')) return 'branch-rule-errors'

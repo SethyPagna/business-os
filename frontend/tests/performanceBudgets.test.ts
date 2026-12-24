@@ -202,6 +202,26 @@ await runTest('the public preload closure (index.html\'s own preload list) never
   console.log(`  measured: ${chunks} chunks (baseline ${PUBLIC_PRELOAD_BASELINE_CHUNKS})`)
 })
 
+await runTest('the "Restart now" bar comes with the staff app as early as before and never to the storefront', () => {
+  if (!distAvailable) {
+    console.log('  (skipped: no frontend/dist -- run `npm run build` first)')
+    return
+  }
+  // It left app-shared, which was preloaded and installed eagerly; its own chunk must be both.
+  const chunk = /^app-update-[\w-]{8}\.js$/
+  const graph = buildEmittedGraph()
+  const html = fs.readFileSync(path.join(frontendRoot, 'dist/index.html'), 'utf8')
+  const preloads = JSON.parse(html.match(/var preloads = (\{[^\n]+\});/)?.[1] ?? '{}') as Record<string, string[]>
+  const precache = JSON.parse(fs.readFileSync(path.join(frontendRoot, 'dist/business-os-precache.json'), 'utf8'))
+  const has = (files: string[] = []) => files.some((file) => chunk.test(path.posix.basename(file)))
+  assert.ok(has(preloads.admin) && has(preloads.login), 'preloaded on the signed-in and sign-in screens')
+  assert.ok(has(precache.hosts.admin.eager), 'installed with the app, not in the background')
+  assert.ok(!has(preloads.public) && !has(precache.hosts.shop.eager), 'the storefront never fetches it')
+  const rootClosure = (name: string) => closureBytesAndCount(graph, [[...graph.keys()].find((file) => new RegExp(`^${name}-[\\w-]{8}\\.js$`).test(file)) as string]).files
+  assert.ok(has(rootClosure('AdminRoot')), 'a static part of the staff app: it cannot fail to load on its own')
+  assert.ok(!has(rootClosure('PublicCatalogRoot')))
+})
+
 await runTest('startup preloads name app-shared (a static import of both roots) and never the dynamic-only print/QR vendor chunk', () => {
   if (!distAvailable) {
     console.log('  (skipped: no frontend/dist -- run `npm run build` first)')

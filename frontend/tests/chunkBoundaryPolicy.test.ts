@@ -75,6 +75,10 @@ const boundaries: Array<[string, string]> = [
   ['api/generalCustomerMembershipRepairTransport.ts', 'backup-reset-tools'],
   ['components/shared/lightboxSwipe.ts', 'image-lightbox'],
   ['components/shared/documentScrollLock.ts', 'app-shell'],
+  // The "Restart now" bar and its restart are staff only; in app-shared they rode the storefront's first download.
+  ['utils/appUpdate.ts', 'app-update'],
+  ['components/shared/AppUpdateBanner.tsx', 'app-update'],
+  ['utils/translationFallback.ts', 'app-update'],
   // The bell's announcer travels with the bell; the pop-up channel stays in app-shared because AppContext (and the storefront) import it.
   ['components/shared/notificationAlerts.ts', 'notification-center'],
   ['components/shared/notificationCopy.ts', 'notification-center'],
