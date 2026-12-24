@@ -1241,6 +1241,8 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
     () => hasLocalSyncProblemPresentation(error, user?.id), () => false)
   const presentation = error ? presentWriteError(error, t) : null
   const raised = useDialogOpen(Boolean(presentation?.restart))
+  const raisedRef = useRef(false)
+  raisedRef.current = raised
   const [barHeight, setBarHeight] = useState(0)
   const [restarting, setRestarting] = useState(false)
   const pressedRef = useRef(false)
@@ -1273,7 +1275,7 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
       })
       setRestarting(agreed)
       return agreed
-    }, raised)
+    }, () => raisedRef.current)
     if (result === 'unreachable') setUnreachableFor(error)
     if (result !== 'reloading') {
       pressedRef.current = false

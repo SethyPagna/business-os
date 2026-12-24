@@ -287,7 +287,7 @@ check('G10 nothing anywhere in src can discard unsaved work without the user\'s 
       if (passed.length !== (file === 'utils/oldAppRestart.ts' ? 1 : 0)) found.push(`${file} passes discardUnsaved ${passed.length} times`)
       for (const call of text.matchAll(/(?<!function )\brestartAskingOnce\(/g)) {
         const argument = text.slice(call.index, call.index + 700)
-        if (file !== 'App.tsx' || !/^restartAskingOnce\(async \(\) => \{\s*if \(!oldAppBarRef\.current\) return false\s*setRestarting\(false\)\s*const agreed = await askToConfirm\(\{[\s\S]*?\}\)\s*setRestarting\(agreed\)\s*return agreed\s*\}, raised\)/.test(argument)) found.push(`${file} answers the question itself`)
+        if (file !== 'App.tsx' || !/^restartAskingOnce\(async \(\) => \{\s*if \(!oldAppBarRef\.current\) return false\s*setRestarting\(false\)\s*const agreed = await askToConfirm\(\{[\s\S]*?\}\)\s*setRestarting\(agreed\)\s*return agreed\s*\}, \(\) => raisedRef\.current\)/.test(argument)) found.push(`${file} answers the question itself`)
       }
     }
     return found

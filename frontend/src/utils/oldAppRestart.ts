@@ -39,10 +39,11 @@ export function escapeAnswersOnly(target: Window, answerNo: () => void): () => v
 
 // An app too old to save cannot follow "save it first", so unsaved work gets one question instead.
 // Most windows register no dirty work, so an open one is asked about as well.
-export async function restartAskingOnce(askToLoseWork: () => Promise<boolean>, windowOpen = false): Promise<OldAppRestartResult> {
-  if (!windowOpen && !hasDirtyWork()) {
-    const result = await restartIntoLatestApp({ quiet: true })
-    if (result !== 'blocked' || !hasDirtyWork()) return result
+// windowOpen is read each time it matters: a window can be opened while the update check runs.
+export async function restartAskingOnce(askToLoseWork: () => Promise<boolean>, windowOpen: () => boolean = () => false): Promise<OldAppRestartResult> {
+  if (!windowOpen() && !hasDirtyWork()) {
+    const result = await restartIntoLatestApp({ quiet: true, openWork: windowOpen })
+    if (result !== 'blocked' || !(windowOpen() || hasDirtyWork())) return result
   }
   flushPendingWorkDrafts()
   if (!(await serverAnswers())) return 'unreachable'

@@ -11,6 +11,8 @@ type RestartAppOptions = {
   discardUnsaved?: boolean
   /** How to leave the page, when a plain reload is not enough. */
   reload?: () => void
+  /** Work the shared list does not know about: refuses like dirty work, with no notice. */
+  openWork?: () => boolean
 }
 
 type UnsavedWorkNotice = (message: string) => void
@@ -71,7 +73,7 @@ function refuseDirtyRestart(options: RestartAppOptions): boolean {
     }
     return true
   }
-  return false
+  return options.openWork?.() === true
 }
 
 export function restartIntoLatestApp(options: RestartAppOptions = {}): Promise<RestartAppResult> {

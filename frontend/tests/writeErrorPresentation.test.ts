@@ -38,13 +38,13 @@ assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /
 {
   const bundle = buildSync({ stdin: { contents: "export { restartAskingOnce } from './src/utils/oldAppRestart.ts'; export { setAppUpdateUnsavedWorkNotice } from './src/utils/appUpdate.ts'; export { registerDirtyWork } from './src/utils/dirtyWork.ts'", resolveDir: fileURLToPath(new URL('../', import.meta.url)) }, bundle: true, write: false, platform: 'node', format: 'cjs' }).outputFiles[0].text
   // health: what the server says at each check, before the question and again after the yes.
-  const run = async (dirtyAtPress: boolean, answer: boolean, dirtyDuringCheck = false, windowOpen = false, health: string[] = []) => {
-    let dirty = dirtyAtPress, asked = 0, reloads = 0, notices = 0, checks = 0
+  const run = async (dirtyAtPress: boolean, answer: boolean, dirtyDuringCheck = false, windowOpen = false, health: string[] = [], windowOpensDuringCheck = false) => {
+    let dirty = dirtyAtPress, asked = 0, reloads = 0, notices = 0, checks = 0, shown = windowOpen
     const opened: string[] = []
     const unloadGuards: Array<{ handler: (event: { stopImmediatePropagation: () => void }) => void; options: { capture?: boolean } }> = []
     const location = { href: 'https://admin.shop.test/sales?tab=1', reload() { reloads++; opened.push('saved copy') }, replace(url: string) { reloads++; opened.push(url) } }
     const window = { location, setTimeout: (fn: () => void) => setTimeout(fn, 20), clearTimeout, removeEventListener() {}, addEventListener(type: string, handler: any, options: any) { if (type === 'beforeunload') unloadGuards.push({ handler, options }) } }
-    const navigator = { serviceWorker: { getRegistration: async () => { if (dirtyDuringCheck) dirty = true; return undefined } } }
+    const navigator = { serviceWorker: { getRegistration: async () => { if (dirtyDuringCheck) dirty = true; if (windowOpensDuringCheck) shown = true; return undefined } } }
     const fetch = async (path: string, init: { cache?: string }) => {
       assert.deepEqual([path, init.cache], ['/health', 'no-store'])
       const state = health[checks++] || 'up'
@@ -56,9 +56,12 @@ assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /
     vm.runInNewContext(bundle, { module, exports: module.exports, window, navigator, fetch, URL, document: { addEventListener() {} }, console, setTimeout, clearTimeout })
     module.exports.setAppUpdateUnsavedWorkNotice(() => { notices++ })
     module.exports.registerDirtyWork({ key: 'form', pageId: 'fees', label: 'form', isDirty: () => dirty })
-    const result = await module.exports.restartAskingOnce(async () => { asked++; return answer }, windowOpen)
+    const result = await module.exports.restartAskingOnce(async () => { asked++; return answer }, () => shown)
     return { result, asked, reloads, notices, unloadGuards, opened, checks }
   }
+  // A window opened while the quiet update check ran is asked about before anything reloads.
+  const late = await run(false, false, false, false, [], true)
+  assert.deepEqual([late.result, late.asked, late.reloads, late.notices], ['blocked', 1, 0, 0], 'opened during the wait')
   // No connection: no question and nothing discarded.
   for (const down of ['offline', 'silent', 'bad gateway']) {
     const none = await run(true, true, false, false, [down])
@@ -75,7 +78,7 @@ assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /
     const window = { location, setTimeout: (fn: () => void, ms: number) => timers.push({ fn, ms }), clearTimeout() {}, addEventListener: (type: string, fn: unknown) => listeners.set(type, fn), removeEventListener: (type: string, fn: unknown) => { if (listeners.get(type) === fn) listeners.delete(type) } }
     const module = { exports: {} as any }
     vm.runInNewContext(bundle, { module, exports: module.exports, window, navigator: {}, fetch: async () => ({ ok: true }), URL, document: { addEventListener() {} }, console, setTimeout, clearTimeout })
-    await module.exports.restartAskingOnce(async () => true, true)
+    await module.exports.restartAskingOnce(async () => true, () => true)
     assert.ok(listeners.has('beforeunload'))
     if (way === 'pageshow') (listeners.get('pageshow') as () => void)()
     else for (const timer of timers.filter((entry) => entry.ms === 4000)) timer.fn()
@@ -93,7 +96,8 @@ assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /
   assert.deepEqual([window_.result, window_.asked, window_.reloads, window_.notices], ['blocked', 1, 0, 0], 'an open window is asked about')
   const windowYes = await run(false, true, false, true)
   assert.deepEqual([windowYes.result, windowYes.asked, windowYes.reloads], ['reloading', 1, 1])
-  assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /restartAskingOnce\(async \(\) => \{[\s\S]*?return agreed\s*\}, raised\)/, 'the shell says when a window is open')
+  assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /restartAskingOnce\(async \(\) => \{[\s\S]*?return agreed\s*\}, \(\) => raisedRef\.current\)/, 'the shell says when a window is open, as it is when asked')
+  assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /raisedRef\.current = raised/)
   const clean = await run(false, false)
   assert.deepEqual([clean.result, clean.asked, clean.reloads, clean.notices, clean.unloadGuards.length], ['reloading', 0, 1, 0, 0], 'nothing unsaved: restarts at once')
   const kept = await run(true, false)
