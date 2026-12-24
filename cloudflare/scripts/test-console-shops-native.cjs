@@ -605,10 +605,128 @@ check('the page: a lost or failed answer to a decision is "result unknown"', asy
     await submit(t, request())
     const page = await openShops(answering(b, (method, url, answer) => (url.endsWith('/approve') ? lose() : answer)))
     await approveOnPage(page, code)
-    assert.deepEqual([page.text('message'), page.shown()], ['Result unknown. Reload.', []])
-    assert.equal(page.form().elements.code.value, '')
+    assert.deepEqual([page.text('message'), page.shown(), page.form()], ['Marker Shop: Result unknown. Reload.', [], undefined])
   }
 })
+
+// A lost result: the server stores the decision, the page gets no answer for the named requests.
+async function lossPage(options, shopNames, { lose = [1], change, older = 0, newer = 0 } = {}) {
+  const { t, b, code } = await owner()
+  // Made-up waiting rows around the named ones: a later row stands higher in the list.
+  const madeUp = (from, many) => {
+    const insert = insertRequest(t)
+    for (let i = from; i < from + many; i += 1) insert.run(`k${i}`, `MADE${i}X`, `made-up${i}`, `p${i}`, 'requested')
+  }
+  madeUp(1, older)
+  for (const [i, name] of shopNames.entries()) await submit(t, request({ shop_name: name, address: `lost-mart${i}` }), `198.51.100.${30 + i}`)
+  madeUp(1 + older, newer)
+  const page = await openShops(answering(b, (method, url, answer) => {
+    if (lose.some((id) => url === `/api/shop-requests/${id}/approve`)) return offline()
+    return change ? change(method, url, answer) : answer
+  }), { edit: options.mutate?.page })
+  const ref = (id) => requests(t)[id - 1].reference
+  const buttons = (id) => page.row(ref(id)).all().filter((node) => node.tag === 'button')
+  const decide = async (id, value, kind = 'Approve') => {
+    buttons(id).find((node) => node.textContent === kind).dispatch('click')
+    page.form().elements.code.value = value ?? code()['X-Console-Code']
+    await page.submit()
+  }
+  return { t, b, code, page, ref, buttons, decide }
+}
+const LOST_ONE = 'One Shop: Result unknown. Reload.'
+
+async function lostSameRow(options) {
+  const { t, page, buttons, decide } = await lossPage(options, ['One Shop'])
+  await decide(1)
+  assert.equal(requests(t)[0].state, 'approved')
+  assert.equal(page.text('message'), LOST_ONE)
+  assert.equal(page.form(), undefined, 'no form to confirm again')
+  assert.deepEqual(buttons(1).map((node) => [node.textContent, node.disabled]), [['Approve', true], ['Refuse', true]])
+  await page.press('Approve')
+  assert.deepEqual([page.form(), page.text('message')], [undefined, LOST_ONE])
+  await page.language()
+  assert.equal(page.text('message'), `One Shop: ${UNKNOWN_KM}`)
+  assert.deepEqual(buttons(1).map((node) => node.disabled), [true, true])
+}
+check('the page: a lost result names the shop, and its row cannot be decided again', lostSameRow)
+mutant('a lost result leaves no mark', { page: ['lost.set(request.id, { name: request.shop_name, after: reads })', "say('unknown')"] }, lostSameRow)
+
+async function lostThenOtherRefused(options) {
+  const { t, page, decide } = await lossPage(options, ['One Shop', 'Two Shop'])
+  await decide(1)
+  await decide(2, t.wrongCode())
+  assert.deepEqual(page.shown(), ['Wrong code.'], 'the other row says its own error in its own form')
+  assert.equal(page.text('message'), LOST_ONE)
+}
+check('the page: a lost result stays through a refusal in another row', lostThenOtherRefused)
+
+async function lostThenShowMoreFails(options) {
+  const { page, decide } = await lossPage(options, ['One Shop'], {
+    lose: [61], older: 60,
+    change: (method, url, answer) => (url.includes('before=') ? { status: 500, body: { code: 'server_error' } } : answer),
+  })
+  await decide(61)
+  page.ids.more.dispatch('click')
+  await page.settle()
+  assert.equal(page.text('message'), LOST_ONE)
+}
+check('the page: a lost result stays when "Show more" fails', lostThenShowMoreFails)
+mutant('another message replaces the lost result', { page: ['names.length ? ', 'names.length && !messageKey ? '] }, lostThenShowMoreFails)
+
+// One approval is accepted and its list read is held; the next one is lost; then the older read ends.
+async function lostThenOlderRead(options) {
+  let hold = false
+  let release
+  const held = new Promise((resolve) => { release = resolve })
+  const { t, page, code, buttons } = await lossPage(options, ['One Shop', 'Two Shop'], {
+    change: async (method, url, answer) => {
+      if (hold && url === '/api/shops') await held
+      return answer
+    },
+  })
+  const approveNow = (id) => {
+    // Called directly: the older read is what is under test, not which buttons are off meanwhile.
+    buttons(id)[0].dispatch('click')
+    page.form().elements.code.value = code()['X-Console-Code']
+    page.form().dispatch('submit')
+  }
+  hold = true
+  approveNow(2)
+  await page.until(() => page.form() === undefined)
+  approveNow(1)
+  await page.until(() => page.text('message').includes('Result unknown.'))
+  release()
+  await page.settle()
+  assert.deepEqual(requests(t).map((row) => row.state), ['approved', 'approved'])
+  assert.equal(page.text('message'), LOST_ONE)
+  assert.deepEqual(buttons(1).map((node) => node.disabled), [true, true])
+}
+check('the page: a list read begun before the loss does not clear it', lostThenOlderRead)
+mutant('any list read clears the lost result', { page: ['if (lost.get(id)?.after < read) lost.delete(id)', 'lost.delete(id)'] }, lostThenOlderRead)
+
+async function freshReadClears(options) {
+  const { page, decide, buttons, ref } = await lossPage(options, ['One Shop', 'Two Shop'])
+  await decide(1)
+  assert.equal(page.text('message'), LOST_ONE)
+  await decide(2)
+  assert.equal(page.text('message'), '')
+  assert.ok(page.row(ref(1)).textContent.includes('Approved '))
+  assert.equal(buttons(1).length, 0)
+}
+check('the page: a list read begun after the loss clears it and shows the decided row', freshReadClears)
+
+// The fresh list holds 50 rows and the lost one is further down: its result is still unread.
+async function keptUntilItsRowIsRead(options) {
+  const { page, decide } = await lossPage(options, ['One Shop'], { newer: 60 })
+  const more = async () => { page.ids.more.dispatch('click'); await page.settle() }
+  await more()
+  await decide(1)
+  await decide(61)
+  assert.equal(page.text('message'), LOST_ONE)
+  await more()
+  assert.equal(page.text('message'), '')
+}
+check('the page: a lost result stays until a later read shows its row', keptUntilItsRowIsRead)
 
 const UNKNOWN_KM = 'មិនដឹងលទ្ធផល។ សូមផ្ទុកឡើងវិញ។'
 const LIST_FAILED_KM = 'មិនបានផ្ទុកបញ្ជី។ សូមផ្ទុកឡើងវិញ។'
@@ -631,9 +749,9 @@ check('the page: a lost result stays when the language changes while the call is
   page.ids.lang.dispatch('click')
   release()
   await page.settle()
-  assert.equal(page.text('message'), UNKNOWN_KM)
+  assert.equal(page.text('message'), `Marker Shop: ${UNKNOWN_KM}`)
   await page.language()
-  assert.equal(page.text('message'), 'Result unknown. Reload.')
+  assert.equal(page.text('message'), 'Marker Shop: Result unknown. Reload.')
 })
 
 check('the page: a failed opening says the list is not loaded, stays signed in and draws no list', async () => {

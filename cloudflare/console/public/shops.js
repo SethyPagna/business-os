@@ -41,9 +41,17 @@
   const drawn = { form: null, pressed: new Map() }
   // Kept by its key, so a redraw keeps it and puts it in the chosen language.
   let messageKey = ''
+  // Decisions whose answer was lost, by request id. While one stands it holds the message and closes
+  // its row: only a list read begun after the loss, showing that row, says what really happened.
+  const lost = new Map()
+  let reads = 0
   const say = (key) => {
     messageKey = key
-    byId('message').textContent = key ? word(key) : ''
+    const names = [...lost.values()].map((mark) => mark.name)
+    byId('message').textContent = names.length ? `${names.join(', ')}: ${word('unknown')}` : key ? word(key) : ''
+  }
+  const readBack = (rows, read) => {
+    for (const { id } of rows) if (lost.get(id)?.after < read) lost.delete(id)
   }
 
   const make = (tag, className, text) => {
@@ -155,9 +163,14 @@
       // These answers come after the code was checked, so it is spent.
       if (status === 404 || status === 409 || status >= 500) form.elements.code.value = ''
       const fields = result?.json.fields
-      // Said by the page, not the form: the form may have been drawn again meanwhile.
-      if (status >= 500) say('unknown')
-      else if (fields) for (const [name, reason] of Object.entries(fields)) show(form.errors[name] || problem, reason)
+      // Said by the page, not the form, and kept until the row is read again.
+      if (status >= 500) {
+        lost.set(request.id, { name: request.shop_name, after: reads })
+        if (open?.id === request.id) open = null
+        render()
+        return byId('title').focus()
+      }
+      if (fields) for (const [name, reason] of Object.entries(fields)) show(form.errors[name] || problem, reason)
       else if (result.json.code === 'address_taken') show(form.errors.address, 'address_taken')
       else if (result.json.code === 'code_wrong' || result.json.code === 'code_required') {
         form.elements.code.value = ''
@@ -188,6 +201,7 @@
       const button = make('button', '', word(kind))
       button.type = 'button'
       button.setAttribute('aria-label', `${word(kind)}: ${request.shop_name}`)
+      button.disabled = lost.has(request.id)
       button.addEventListener('click', () => {
         open = open && open.id === request.id && open.kind === kind ? null : { id: request.id, kind }
         render()
@@ -199,7 +213,7 @@
       buttons.append(button)
     }
     row.append(buttons)
-    if (open && open.id === request.id) row.append(drawn.form = decisionForm(request, open.kind))
+    if (open && open.id === request.id && !lost.has(request.id)) row.append(drawn.form = decisionForm(request, open.kind))
     return row
   }
 
@@ -233,8 +247,10 @@
   }
 
   async function load() {
+    const read = ++reads
     const result = await call('/api/shops').catch(() => null)
     if (!result || !result.ok) return say('list_failed')
+    readBack(result.json.requests, read)
     say('')
     data = result.json
     render()
@@ -250,6 +266,7 @@
     if (more.disabled) return
     more.disabled = true
     const shown = data
+    const read = ++reads
     const result = await call(`/api/shops?before=${shown.nextBefore}`).catch(() => null)
     more.disabled = false
     if (!result || !result.ok) return say('list_failed')
@@ -258,6 +275,7 @@
     // A row decided elsewhere comes again in the other group: the newer copy replaces the older.
     const rows = new Map([...shown.requests, ...result.json.requests].map((r) => [r.id, r]))
     data = { ...result.json, requests: [...rows.values()] }
+    readBack(result.json.requests, read)
     if (messageKey === 'list_failed') say('')
     render()
   })

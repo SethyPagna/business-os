@@ -85,7 +85,13 @@ async function openHome(client) {
 }
 
 // client: a harness browser. answered: false for a client whose requests never end.
-async function openShops(client, { language = 'en', answered = true } = {}) {
+// edit: [find, replace] puts one fault into shops.js, for a "red when" check.
+async function openShops(client, { language = 'en', answered = true, edit } = {}) {
+  let script = publicFile('shops.js')
+  if (edit) {
+    if (!script.includes(edit[0])) throw new Error(`mutant text not found: ${edit[0]}`)
+    script = script.replace(edit[0], edit[1])
+  }
   focused = null
   const ids = Object.fromEntries(['lang', 'title', 'count', 'waiting', 'more', 'shops', 'message'].map((id) => [id, new Node('div')]))
   // The words that stand in shops.html; the "Show more" button is one of them.
@@ -105,7 +111,7 @@ async function openShops(client, { language = 'en', answered = true } = {}) {
     addEventListener: () => {},
   }
   const { fetch, settle } = bridge(client)
-  new Function('document', 'fetch', 'location', 'localStorage', 'FormData', publicFile('shops.js'))(
+  new Function('document', 'fetch', 'location', 'localStorage', 'FormData', script)(
     document, fetch, { replace: (to) => redirects.push(to) }, storage(stored), FormValues,
   )
   if (answered) await settle()
@@ -116,7 +122,21 @@ async function openShops(client, { language = 'en', answered = true } = {}) {
     focused: () => focused,
     text: (id) => ids[id].textContent,
     form: () => find('waiting', (node) => node.tag === 'form'),
-    async press(label, id = 'waiting') { find(id, (node) => node.tag === 'button' && node.textContent === label).dispatch('click'); await settle() },
+    // Like a mouse: a disabled button does nothing. dispatch() on a node still calls its listeners.
+    async press(label, id = 'waiting') {
+      const button = find(id, (node) => node.tag === 'button' && node.textContent === label)
+      if (!button.disabled) button.dispatch('click')
+      await settle()
+    },
+    // The row of one request, and its Approve and Refuse buttons.
+    row: (reference) => find('waiting', (node) => node.className === 'request' && node.textContent.includes(reference)),
+    // Waits for the page to reach a state while some call is still held.
+    async until(done) {
+      for (let turns = 0; !done(); turns += 1) {
+        if (turns > 100000) throw new Error('the page never got there')
+        await new Promise((resolve) => setImmediate(resolve))
+      }
+    },
     async submit() { find('waiting', (node) => node.tag === 'form').dispatch('submit'); await settle() },
     shown: () => ids.waiting.all().filter((node) => node.className === 'error' && !node.hidden).map((node) => node.textContent),
     async language() { ids.lang.dispatch('click'); await settle() },
