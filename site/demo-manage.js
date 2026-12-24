@@ -500,12 +500,12 @@
       }
       const year = core.ymdOf(new Date(Date.UTC(ctx.today.y, ctx.today.m - 1, ctx.today.d))).y
       list.append(h('table', { class: 'rt cu-table' },
-        h('thead', null, h('tr', null, ['name', 'membership', 'loyalty', 'phone', 'email', 'gender', 'added', 'options'].map((k) => h('th', { scope: 'col' }, T(k))))),
+        h('thead', null, h('tr', null, ['name', 'membership', 'loyalty', 'phone', 'email', 'gender', 'added', 'options'].map((k) => h('th', { scope: 'col', class: k === 'loyalty' ? 'cu-points' : null }, T(k))))),
         h('tbody', null,
           h('tr', { class: 'cu-year' }, h('td', { colspan: '8' }, h('strong', null, st.group === 'name' ? 'A-Z' : String(year)), ' ', h('span', { class: 'gn' }, String(rows.length)), h('button', { type: 'button', class: 'link-grey yfold', 'aria-expanded': String(!st.fold), data: { act: 'cu-fold' }, on: { click: () => { st.fold = !st.fold; paintList() } } }, ic(st.fold ? 'chevR' : 'chevD'), ' ', T('collapse')))),
           st.fold ? null : rows.map((c, i) => h('tr', { data: { cust: c.id } },
-            h('td', null, h('button', { type: 'button', class: 'rowbtn', data: { act: 'cu-' + c.id, hint: i === 0 ? 'h_crow' : null }, on: { click: () => open(c.id) } }, c.name)),
-            h('td', { class: 'mono blue' }, c.member), h('td', { class: 'blue' }, core.pts(c.points)), h('td', null, c.phone), h('td', null, c.email || '-'), h('td', null, genderLabel(c.gender || '')), h('td', null, added(c)),
+            h('td', null, h('button', { type: 'button', class: 'rowbtn', data: { act: 'cu-' + c.id, hint: i === 0 ? 'h_crow' : null }, on: { click: () => open(c.id) } }, h('span', { class: 'cu-short', title: c.name }, c.name))),
+            h('td', { class: 'mono blue' }, c.member), h('td', { class: 'blue' }, core.pts(c.points)), h('td', null, c.phone), h('td', null, h('span', { class: 'cu-short', title: c.email || '-' }, c.email || '-')), h('td', null, genderLabel(c.gender || '')), h('td', null, added(c)),
             h('td', null, popover(h('button', { type: 'button', class: 'ibtn dots', 'aria-label': T('options') + ': ' + c.name, data: { act: 'cu-opt-' + c.id } }, ic('dots')), (close) => [h('div', { class: 'popm-list' }, h('button', { type: 'button', class: 'popm-item', data: { act: 'cu-edit-' + c.id }, on: { click: () => { close(); editCust(c) } } }, ic('pencil'), ' ', T('edit')), h('button', { type: 'button', class: 'popm-item', data: { act: 'cu-del-' + c.id }, on: { click: () => { close(); delCust(c) } } }, T('delete')))], 'right')))))))
     }
 

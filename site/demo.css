@@ -1137,6 +1137,10 @@ button.rinfo { display: inline-flex; align-items: center; margin-inline-start: v
 .line-top .line-shop { display: inline-flex; align-items: center; }
 .rbody tr[data-receipt] td:nth-child(-n+2) { white-space: nowrap; }
 .cu-table thead th { white-space: nowrap; }
+/* Eight columns must fit the computer frame: long names and emails shorten, "Loyalty Points" may take two lines. */
+.cu-short { display: block; max-width: 112px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cu-table thead th.cu-points { white-space: normal; }
+.cu-desk .cu-table td, .cu-desk .cu-table th { padding-inline: var(--s-4); }
 .rs-list > textarea.inp { width: calc(100% - 24px); margin: var(--s-4) var(--s-12); }
 .rs-list > .btn-line { margin: var(--s-4) var(--s-12); }
 .rs-fld-row.rs-margins { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }

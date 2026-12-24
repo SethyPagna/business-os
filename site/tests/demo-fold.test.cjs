@@ -631,6 +631,21 @@ check('the discount number box keeps 44 px and the rider field gets its own line
   assert.ok(/flex:\s*1 1 150px/.test(bodyOf('.app-phone .dv-who > .cust-search')))
 })
 
+check('customers table: the name and email cells shorten and keep the full text in title', () => {
+  const env = stage(false, 'en')
+  data.customers[0].email = 'sample.person@example.test'
+  env.draw('customers')
+  delete data.customers[0].email
+  const cells = env.q('.cu-table').querySelectorAll('.cu-short')
+  assert.strictEqual(cells.length, data.customers.length * 2)
+  for (const c of cells) assert.strictEqual(c.getAttribute('title'), c.textContent)
+  assert.ok(cells.some((c) => c.textContent === 'sample.person@example.test'))
+  const body = bodyOf('.cu-short')
+  for (const rule of [/max-width:\s*112px/, /text-overflow:\s*ellipsis/, /overflow:\s*hidden/, /white-space:\s*nowrap/]) assert.ok(rule.test(body), String(rule))
+  assert.ok(/white-space:\s*normal/.test(bodyOf('.cu-table thead th.cu-points')))
+  assert.ok(/padding-inline:\s*var\(--s-4\)/.test(bodyOf('.cu-desk .cu-table td')))
+})
+
 // Last: it looks at focus after the screen's own promise.
 check('a Count tab chosen from the menu keeps keyboard focus', () => {
   const env = stage(false, 'en')
