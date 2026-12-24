@@ -3,6 +3,7 @@ import RenameCascadeModal, { type RenameCascadeChoice, type RenameCascadeRequest
 import { getRenameImpact } from '../../api/renameCascadeTransport.ts'
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import { contactWriteAccess, isContactFormAllowed } from './contactWriteAccess.ts'
+import { contactBulkKeptMessage, isContactHistoryRefusal, localizeContactHistoryRefusal } from './deliveryRefusal'
 import { consumeLongPressClick, createLongPressHandlers } from '../../utils/longPress.ts'
 import { columnsFromRows } from '../../utils/exportOptions.ts'
 import type { ComponentProps } from 'react'
@@ -459,7 +460,7 @@ function SupplierForm({ supplier, onSave, onUseExisting, onClose, t }: SupplierF
         </div>
 
         {localError ? (
-          <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900/40 dark:bg-red-950/30 dark:text-red-300">
+          <div className="ui-error">
             {localError}
           </div>
         ) : null}
@@ -774,9 +775,14 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
     __rename_cascade: 'carry',
   }), [user?.id, user?.name])
 
-  const runSupplierMutation = useCallback(async (loader: () => unknown | Promise<unknown>, label: string): Promise<SupplierMutationResult> => (
-    await withLoaderTimeout(loader, label, SUPPLIER_MUTATION_TIMEOUT_MS) as SupplierMutationResult
-  ), [])
+  const runSupplierMutation = useCallback(async (loader: () => unknown | Promise<unknown>, label: string): Promise<SupplierMutationResult> => {
+    try {
+      return await withLoaderTimeout(loader, label, SUPPLIER_MUTATION_TIMEOUT_MS) as SupplierMutationResult
+    } catch (error) {
+      // Every delete (button, bulk, undo of an add, redo of a delete) passes here.
+      throw localizeContactHistoryRefusal(error, (key, fallback) => tr(key, fallback), 'supplier_has_history')
+    }
+  }, [tr])
 
   const clearLoadWatchdog = useCallback(() => {
     if (loadWatchdogRef.current != null) {
@@ -830,7 +836,7 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
           setLoadError(message)
           notify(message, 'error')
         } else {
-          const refreshMessage = tr('suppliers_refresh_failed', 'Unable to refresh suppliers right now. Showing the latest loaded data.')
+          const refreshMessage = tr('suppliers_refresh_failed', 'Not refreshed. Showing last loaded.')
           setLoadError((current) => current || refreshMessage)
           notify(refreshMessage, 'warning')
         }
@@ -1130,7 +1136,10 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
           },
         })
       }
-      if (failedIds.length) {
+      const keptNames = deleteRun.failures.filter((entry) => isContactHistoryRefusal(entry.error)).map((entry) => String(snapshotById.get(Number(entry.item))?.name || `#${entry.item}`))
+      if (keptNames.length) {
+        notify(contactBulkKeptMessage((key, fallback) => tr(key, fallback), deletedCount, failedIds.length, keptNames), 'warning')
+      } else if (failedIds.length) {
         notify(`Deleted ${deletedCount} supplier(s), ${failedIds.length} failed`, 'warning')
       } else {
         notify(`${deletedCount} ${t('deleted') || 'deleted'}`)

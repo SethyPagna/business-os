@@ -534,7 +534,7 @@ await runTest('read-only 530 pollers use fallback data and backoff hooks', () =>
   assert.match(appContextSource, /syncErrorLogAtRef/)
   assert.match(appContextSource, /console\.warn\('\[sync:transient\]'/)
   assert.match(appSource, /sync:transient-outage/)
-  assert.match(appSource, /Server\/tunnel reconnecting/)
+  assert.match(appSource, /t\('server_tunnel_reconnecting'\) \|\| 'Reconnecting\. Saved data still shows\.'/)
 })
 
 await runTest('app bootstrap converts invalid sessions into an explicit unauthorized result', () => {

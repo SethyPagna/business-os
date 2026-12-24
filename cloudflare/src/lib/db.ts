@@ -97,6 +97,8 @@ const D1_QUOTA_EXCEEDED_ERROR_PATTERN = /Your account has exceeded D1's (?:free 
 const DETERMINISTIC_SQL_ERROR_PATTERN = /CPU time limit|exceeded its CPU time limit|too many SQL variables|variable number must be between|no such (table|column|function)|constraint failed|syntax error|datatype mismatch|ambiguous column|incomplete input|bad JSON path/i
 
 export function isRetryableD1Error(error: unknown): boolean {
+  // The libSQL driver (lib/sql) says itself whether a call may be repeated; its texts are not read.
+  if ((error as { name?: unknown } | null)?.name === 'SqlError') return (error as { retryable?: unknown }).retryable === true
   const message = error instanceof Error ? error.message : String(error)
   return !DETERMINISTIC_SQL_ERROR_PATTERN.test(message)
     && !D1_QUEUE_OVERLOAD_ERROR_PATTERN.test(message)
@@ -108,7 +110,8 @@ async function withD1Retry<T>(run: () => Promise<T>): Promise<T> {
   try {
     return await run()
   } catch (error) {
-    if (!isRetryableD1Error(error)) throw error
+    // `waited`: the libSQL facade has already spent its whole wait on a busy database.
+    if (!isRetryableD1Error(error) || (error as { waited?: unknown } | null)?.waited === true) throw error
     await new Promise((resolve) => setTimeout(resolve, 200))
     return run()
   }
@@ -235,17 +238,33 @@ export function guardD1<T extends object | undefined | null>(d1: T): T {
 
 const GUARDED_ENVS = new WeakMap<object, object>()
 
-/** env with DB and IMPORT_DB wrapped by guardD1, for the Worker's entry points. Every other binding is returned untouched. */
+// env.DB when DB_BACKEND is set: lib/sql/selectBackend.ts answers it (Turso, or a database that refuses). Never the D1 binding.
+function selectedDatabase(env: object): D1Database {
+  const select = (globalThis as unknown as Record<symbol, ((env: object) => D1Database) | undefined>)[Symbol.for('business-os.database-backend.v1')]
+  if (!select) throw new Error('DB_BACKEND is set but the backend selector is not loaded; refusing to use D1')
+  return select(env)
+}
+
+/** env with DB and IMPORT_DB wrapped by guardD1, for the Worker's entry points. Every other binding is returned untouched. IMPORT_DB stays D1 whatever DB is. */
 export function guardEnvDatabases<E extends object>(env: E): E {
   if (!env || typeof env !== 'object') return env
   const cached = GUARDED_ENVS.get(env)
   if (cached) return cached as E
   const wrapped = new Proxy(env, { get: (target, prop) => {
+    if (prop === 'DB' && (target as { DB_BACKEND?: unknown }).DB_BACKEND) return guardD1(selectedDatabase(target))
     const value = Reflect.get(target, prop, target)
     return (prop === 'DB' || prop === 'IMPORT_DB') && value && typeof value === 'object' ? guardD1(value) : value
   } })
   GUARDED_ENVS.set(env, wrapped)
+  ENV_BEHIND.set(wrapped, env)
   return wrapped
+}
+
+const ENV_BEHIND = new WeakMap<object, object>()
+
+/** The D1 binding behind a selected backend: the database the shop moved from. Only the database copy's `unlock` asks. */
+export function previousD1(env: object): D1Database | undefined {
+  return guardD1(((ENV_BEHIND.get(env) ?? env) as { DB?: D1Database }).DB)
 }
 
 class D1CompatStatement {

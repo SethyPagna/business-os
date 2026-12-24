@@ -187,7 +187,7 @@ export default function ImportReportModal({ jobId, onClose, title }: ImportRepor
           {t('import_report_loading')}
         </div>
       ) : error ? (
-        <div className="py-8 text-center text-red-600 dark:text-red-400 text-sm">{error}</div>
+        <div role="alert" className="ui-error my-4 text-center">{error}</div>
       ) : !report ? (
         <div className="py-8 text-center text-gray-500 dark:text-gray-400 text-sm">{t('import_report_unavailable')}</div>
       ) : (
@@ -257,13 +257,13 @@ export default function ImportReportModal({ jobId, onClose, title }: ImportRepor
           )}
 
           {errors.length > 0 && (
-            <div className="rounded-xl border border-red-200 dark:border-red-900/40 bg-red-50 dark:bg-red-900/10 p-4">
-              <div className="text-red-800 dark:text-red-300 font-semibold text-sm mb-2">
+            <div className="ui-error">
+              <div className="font-semibold mb-2">
                 {t('import_report_errors_heading').replace('{n}', String(report?.errorCount ?? errors.length))}
               </div>
               <div className="max-h-56 overflow-y-auto space-y-1.5">
                 {errors.map((row, idx) => (
-                  <div key={row.id ?? idx} className="text-xs text-red-900 dark:text-red-200 font-mono">
+                  <div key={row.id ?? idx} className="text-xs font-mono">
                     {row.row_number != null ? `Row ${row.row_number}: ` : ''}{localizeBranchRuleError(row, t)}
                   </div>
                 ))}

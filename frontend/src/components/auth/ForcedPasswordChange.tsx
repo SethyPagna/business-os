@@ -132,7 +132,7 @@ export default function ForcedPasswordChange() {
           identity={{ username: user?.username, name: user?.name }}
           disabled={saving}
         />
-        {error ? <div role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">{error}</div> : null}
+        {error ? <div role="alert" className="ui-error">{error}</div> : null}
         <button type="submit" className="btn-primary h-10 w-full text-sm" disabled={saving}>
           {saving ? tr('saving', 'Saving...') : tr('change_password', 'Change password')}
         </button>

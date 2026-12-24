@@ -11,7 +11,7 @@ function load(file) {
   const out = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }, fileName: file }).outputText
   const module = { exports: {} }
   new Function('module', 'exports', 'require', out)(module, module.exports, request => {
-    assert.ok(request === './moneyPrecision.ts' || request === './moneyPrecision', 'only the real mirrored money dependency is admitted')
+    assert.ok(['./moneyPrecision.ts', './moneyPrecision', './businessTimeBounds.ts', './businessDateWindow'].includes(request), 'only the real mirrored money and business-day window dependencies are admitted')
     return load(path.resolve(path.dirname(file), request.endsWith('.ts') ? request : `${request}.ts`))
   })
   return module.exports
@@ -20,7 +20,7 @@ const sourceBody = file => {
   const source = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n')
   assert.ok(source.includes('import { addMoney4'), 'policy twin imports exact decimal helpers')
   // Worker tsc requires extensionless imports; Node-native frontend tests use .ts.
-  return source.slice(source.indexOf('import { addMoney4')).replace("from './moneyPrecision.ts'", "from './moneyPrecision'")
+  return source.slice(source.indexOf('import { addMoney4')).replace("from './moneyPrecision.ts'", "from './moneyPrecision'").replace("from './businessTimeBounds.ts'", "from './businessDateWindow'")
 }
 assert.equal(sourceBody(frontend), sourceBody(backend), 'imports and entire executable promotion twins remain byte-equivalent')
 const front = load(frontend), back = load(backend)

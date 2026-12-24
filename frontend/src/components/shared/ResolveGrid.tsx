@@ -799,7 +799,7 @@ export default function ResolveGrid({ columns, rows, onSelect, onDisposition, ch
               <Check aria-hidden="true" className="h-4 w-4" />
             </button>
           </div>
-          {editing.error ? <p id={editorErrorId} role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">{editing.error}</p> : null}
+          {editing.error ? <p id={editorErrorId} role="alert" className="ui-error-field mt-1">{editing.error}</p> : null}
         </div>,
         editorBox.host,
       ) : null}

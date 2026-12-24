@@ -1858,7 +1858,7 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
       if (!picked) return
       await analyzePickedCsv(picked)
     } catch (error) {
-      notify(`${T('csv_analyze_failed', 'Failed to analyze CSV')}: ${getErrorMessage(error, T('unknown_error', 'Unknown error'))}`, 'error')
+      notify(`${T('csv_analyze_failed', 'CSV not read')}: ${getErrorMessage(error, T('unknown_error', 'Unknown error'))}`, 'error')
     } finally {
       finishImportAction('pick-csv')
       setAnalysisProgress(null)
@@ -2548,7 +2548,7 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
             <div><span className="font-semibold">{T('errors', 'Errors')}:</span> {Number(currentJob.failed_rows || 0) + Number(currentJob.failed_images || 0)}</div>
           </div>
           {currentJob.last_error || currentJob.error ? (
-            <div className="mt-2 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200">
+            <div className="ui-error mt-2">
               <span className="font-semibold">Backend error:</span> {currentJob.last_error || currentJob.error}
             </div>
           ) : null}
@@ -2874,7 +2874,7 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
             ) : null}
             {importMode === 'replace_columns' ? (
               <div className="mt-3 space-y-2">
-                <p className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-100/60 p-2 text-xs text-red-800 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-200">
+                <p className="ui-error flex items-start gap-2">
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>
                     {T('csv_mode_replace_columns_warning', 'For every product this file matches, the selected columns below will be overwritten with this file\'s values -- including a blank cell, which will clear that field. Pick only the columns you actually mean to overwrite.')}
@@ -2910,7 +2910,7 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
               </div>
             ) : null}
             {importMode === 'replace_all' ? (
-              <p className="mt-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-100/60 p-2 text-xs text-red-800 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-200">
+              <p className="ui-error mt-3 flex items-start gap-2">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>
                   {T('csv_mode_replace_warning', 'Omitted products are removed only when every omitted product has zero stock. If any holds stock, the removal step is refused; imported rows already saved remain. A row you skip keeps its product. Matched products update in place. Sales and stock history are kept. Check that this is the complete catalog before importing.')}
@@ -2958,7 +2958,7 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
           </div>
 
           {blockingIssueCount ? (
-            <div className="order-6 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200">
+            <div className="ui-error order-6">
               <div className="font-semibold">{T('file_validation_blocked', 'Fix the file before uploading')}</div>
               <div className="mt-1">{blockingIssueEntries.some((entry) => entry.issue === 'invalid_cost') ? T('csv_invalid_cost', 'Enter a valid non-negative cost, or leave it blank for unknown cost.') : T('blocking_barcode_issue_count', '{n} barcode(s) must be edited or cleared before import.').replace('{n}', String(blockingIssueCount))}</div>
               <div className="mt-1">{blockingIssueEntries.slice(0, 3).map((entry) => `Row ${entry.rowNumber}: ${entry.issue === 'invalid_cost' ? T('csv_invalid_cost_label', 'Invalid cost') : getProductImportIssueLabel(entry.issue)}`).join('; ')}</div>
@@ -3075,8 +3075,8 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
           </div>
           {canViewCosts && Array.isArray(result.errors) && result.errors.length ? (
             <div>
-              <p className="mb-1 text-sm font-medium text-red-600">{T('errors_count', 'Errors ({n})').replace('{n}', String(result.errors.length))}</p>
-              <div className="max-h-40 space-y-1 overflow-auto rounded-lg bg-red-50 p-3 text-xs text-red-600 dark:bg-red-900/20">
+              <p className="mb-1 text-sm font-semibold">{T('errors_count', 'Errors ({n})').replace('{n}', String(result.errors.length))}</p>
+              <div className="ui-error max-h-40 space-y-1 overflow-auto">
                 {result.errors.map((message, index) => <div key={index}>{message}</div>)}
               </div>
               {result.job?.id ? (

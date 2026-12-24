@@ -90,7 +90,7 @@ run('the wrapper is gone: flat surfaces on the page, no Contact button in the he
   assert.doesNotMatch(about, /bg-white\/90 backdrop-blur-sm/, 'the old translucent plate over the photo is gone')
   assert.match(about, /<section className="space-y-4 py-4 sm:py-5">/)
   assert.match(about, /flex items-start gap-3 pt-4 sm:gap-4/, 'the row holding the name has no negative margin, so the name sits below the banner')
-  assert.match(about, /hasCover \? '' : '-mt-11 sm:-mt-14 border-4 border-\[#f4f1ea\] dark:border-\[#0b0b0c\]'/, 'only the round logo overlaps the gradient banner edge')
+  assert.match(about, /hasCover \? '' : '-mt-11 sm:-mt-14 border-4 border-\[#ffffff\] dark:border-\[#0b0b0c\]'/, 'only the round logo overlaps the gradient banner edge')
   assert.doesNotMatch(about.slice(0, about.indexOf('function FaqSkeleton')), /PortalContactButton|onOpenContact/, 'the header Contact is the one entry point on About')
   assert.match(tabs, /<PortalContactRows inline entries=\{contactEntries\}/, 'the FAQ shows the chat rows itself, where its Contact button was')
 })

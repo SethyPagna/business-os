@@ -276,7 +276,7 @@ test('a real concurrent edit refuses a staged employee edit once, releases it, a
     await expect.poll(() => pendingSaleKeys(page), { message: 'a refusal the server proved happened before any write must not keep a paused request' }).toEqual([])
     await expect(page.getByText(/other changes remain paused/)).toHaveCount(0)
     await page.screenshot({ path: info.outputPath('employee-refused-edit-released.png'), fullPage: true })
-    steps.push({ step: 'notices', redoHint: await page.getByText('Open the edit again to change the latest version.', { exact: false }).count(), conflictDialog: await page.getByText('Sale changed on another device', { exact: true }).count() })
+    steps.push({ step: 'notices', redoHint: await page.getByText('Open the edit again.', { exact: false }).count(), conflictDialog: await page.getByText('Sale changed elsewhere', { exact: true }).count() })
     const dismiss = page.getByRole('button', { name: /^Dismiss$/ })
     if (await dismiss.count()) await dismiss.click()
     await page.getByRole('button', { name: /^Cancel$/ }).first().click()

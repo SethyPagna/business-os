@@ -13,7 +13,8 @@ export const ACTION_REPLAY_FAILED_CODE = 'action_replay_failed'
 
 /** The error's own message when the application wrote it for the operator, else null (log it, answer with fixed text). */
 export function authoredFailureMessage(error: unknown): string | null {
-  if (!(error instanceof Error) || RUNTIME_ERRORS.some((runtime) => error instanceof runtime)) return null
+  // A SqlError has a lowercase code like the application's own refusals, but its text is the database's.
+  if (!(error instanceof Error) || error.name === 'SqlError' || RUNTIME_ERRORS.some((runtime) => error instanceof runtime)) return null
   const message = String(error.message || '').trim()
   if (!message || message.length > 400 || /[\r\n]/.test(message)) return null
   const marker = error as Error & { statusCode?: unknown; status?: unknown; code?: unknown }

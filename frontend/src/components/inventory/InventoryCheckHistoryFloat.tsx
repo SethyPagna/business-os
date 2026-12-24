@@ -61,7 +61,7 @@ export default function InventoryCheckHistoryFloat({ page, history, error, onPag
   const pager = history?.page === page ? <PaginationControls page={page} pageSize={20} totalItems={history.total} onPageChange={onPage} t={t} compact /> : null
   return <Modal title={label(t, 'history', 'History')} onClose={onClose} keyboard size="sm" unsavedChanges="read-only">
     {pager ? <div data-inventory-check-history-pager="top"><TopPager>{pager}</TopPager></div> : null}
-    {error ? <div role="alert" className="flex items-center justify-between gap-2 text-xs text-red-700">
+    {error ? <div role="alert" className="ui-error flex items-center justify-between gap-2">
       <span className="min-w-0 break-words">{error}</span>
       <button type="button" className={toolbarIconButtonClassName} aria-label={label(t, 'retry', 'Retry')} title={label(t, 'retry', 'Retry')} onClick={onRetry}><RotateCcw className="h-4 w-4" aria-hidden="true" /></button>
     </div> : !history

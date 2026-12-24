@@ -84,7 +84,7 @@ for (const language of ['en', 'km'] as const) {
     if (info.project.name === 'ios-webkit') {
       // The install notice sits under every modal (z-1020 under z-1050), so once the shift history is open its X
       // cannot be pressed. Close it first, while it is the top layer, with its own visible control.
-      const installNotice = page.getByRole('status').filter({ hasText: t.ios_install_hint })
+      const installNotice = page.getByRole('status').filter({ hasText: t.install_staff_ios })
       await expect(installNotice).toBeVisible()
       await installNotice.getByRole('button', { name: t.dismiss_notification, exact: true }).click()
       await expect(installNotice).toBeHidden()

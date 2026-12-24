@@ -42,7 +42,7 @@ await seed([
 {sql:"INSERT OR IGNORE INTO roles(code,name,permissions) VALUES('admin','Administrator','{\"all\":true}')"},
 {sql:"INSERT INTO users(id,username,name,password,role_id,permissions,is_active) SELECT 71,'synthetic-scope','Scope admin','fixture',id,'{\"all\":true}',1 FROM roles WHERE code='admin' LIMIT 1"},
 {sql:'INSERT INTO user_sessions(user_id,token_hash,created_at,expires_at,last_seen_at) VALUES(71,?,?,?,?)',params:[hash,new Date(Date.now()-3600000).toISOString(),new Date(Date.now()+86400000).toISOString(),new Date().toISOString()]},
-...Object.entries({loyalty_points_enabled:'true',customer_portal_points_basis:'usd',customer_portal_points_per_usd:'1.5',notifications_loyalty_threshold:'14',customer_portal_redeem_points:'100',exchange_rate:'4000'}).map(([key,value])=>({sql:'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',params:[key,value]})),
+...Object.entries({loyalty_points_enabled:'true',customer_portal_points_basis:'usd',customer_portal_points_per_usd:'1.5',notifications_loyalty_threshold:'14',customer_portal_redeem_points:'1',exchange_rate:'4000'}).map(([key,value])=>({sql:'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',params:[key,value]})),
 {sql:"INSERT INTO customers(id,name,membership_number) VALUES(9901,'Synthetic scope witness','LC-9901')"},
 {sql:"INSERT INTO sales(receipt_number,customer_id,total_usd,total_khr,sale_status,loyalty_accrual) VALUES('SCOPE-EARNED',9901,10,40000,'completed',1)"},
 {sql:"INSERT INTO returns(return_number,customer_id,return_scope,status,total_refund_usd,total_refund_khr) VALUES('SCOPE-SUPPLIER',9901,'supplier','completed',1,4000),('SCOPE-CANCELLED',9901,'customer','cancelled',1000,4000000)"},

@@ -39,13 +39,14 @@ function wrapAsRawD1(underlying) {
     prepare(sql) {
       const stmt = underlying.prepare(sql)
       const wrapper = {
+        sql,
         // Real D1's .bind(...values) is a rest-args call; d1compat.cjs's
         // own Stmt.bind(params) takes ONE argument but already knows how
         // to treat an array as positional params (see its own _args()) --
         // so pass the whole args array through as that one argument,
         // don't spread it (spreading would silently drop every value
         // after the first).
-        bind(...args) { stmt.bind(args); return wrapper },
+        bind(...args) { stmt.bind(args); wrapper.params = args; return wrapper },
         async all(...args) { return { results: stmt.all(...args) } },
         async get(...args) { return stmt.get(...args) },
         async run(...args) { return stmt.run(...args) },
@@ -235,6 +236,7 @@ const reviewApply = loadReal('lib/reviewApply.ts', {
   ...broadcastStub,
   './pendingActions': pendingActions,
   './productWrites': productWrites,
+  './productDiscountGate': loadReal('lib/productDiscountGate.ts'),
   // The approved create-fold (owner ruling 16) is exercised by test-create-fold-stock-in-native.cjs; no case here queues a twin.
   './createFold': { foldCreateIntoExisting: async () => { throw new Error('createFold is not part of this test') }, foldCreateWithStockInWrite: async () => { throw new Error('createFold is not part of this test') } },
   './branchWrites': branchWrites,
@@ -701,6 +703,36 @@ async function main() {
     const refused = await req(reviewApp, asString, 'POST', `/${queued.json.pendingActionId}/approve`)
     assert.strictEqual(refused.status, 403)
     assert.strictEqual(refused.json.code, 'review_self_approval')
+  })
+
+  await check('a queued product edit or create whose discount ends before it starts is refused and stays open', async () => {
+    const queue = (action, entityId, payload) => db.prepare(`INSERT INTO pending_actions (section, action_type, entity_type, entity_id, payload_json, status, requested_by)
+      VALUES ('products', @action, 'product', @entityId, @payload, 'open', 71)`).run({ action, entityId, payload: JSON.stringify(payload) }).lastInsertRowid
+    const stateOf = (id) => db.prepare('SELECT status FROM pending_actions WHERE id=@id').get({ id }).status
+    const windowOf = () => ({ ...db.prepare(`SELECT discount_starts_at, discount_ends_at FROM products WHERE name='Test Lipstick'`).get() })
+    const productId = db.prepare(`SELECT id FROM products WHERE name='Test Lipstick'`).get().id
+    const store = (start, end) => db.prepare('UPDATE products SET discount_starts_at=@start, discount_ends_at=@end WHERE id=@id').run({ id: productId, start, end })
+    store('2026-12-10', '2026-12-20')
+    for (const payload of [{ discount_starts_at: '2026-12-10', discount_ends_at: '2026-12-01' }, { discount_ends_at: '2026-12-09' }, { discount_starts_at: '2026-12-21' }]) {
+      const pendingId = queue('update', productId, payload)
+      const { status, json } = await req(reviewApp, REVIEWER_USER, 'POST', `/${pendingId}/approve`)
+      assert.strictEqual(status, 409, JSON.stringify([payload, json]))
+      assert.strictEqual(json.code, 'date_window_reversed')
+      assert.strictEqual(stateOf(pendingId), 'open', 'the request can still be repaired or rejected')
+      assert.deepStrictEqual(windowOf(), { discount_starts_at: '2026-12-10', discount_ends_at: '2026-12-20' })
+    }
+    const createId = queue('create', null, { name: 'Test Backwards', discount_starts_at: '2026-12-10', discount_ends_at: '2026-12-01' })
+    const created = await req(reviewApp, REVIEWER_USER, 'POST', `/${createId}/approve`)
+    assert.strictEqual(created.json.code, 'date_window_reversed', JSON.stringify(created.json))
+    assert.strictEqual(stateOf(createId), 'open')
+    assert.strictEqual(db.prepare(`SELECT COUNT(*) AS n FROM products WHERE name='Test Backwards'`).get().n, 0)
+    store('2026-12-10', '2026-12-01')
+    const unchanged = queue('update', productId, { description: 'kept dates', discount_starts_at: '2026-12-10', discount_ends_at: '2026-12-01' })
+    const kept = await req(reviewApp, REVIEWER_USER, 'POST', `/${unchanged}/approve`)
+    assert.strictEqual(kept.status, 200, 'a reversed window sent back as stored is not a new write: ' + JSON.stringify(kept.json))
+    const repaired = queue('update', productId, { discount_ends_at: '2026-12-31' })
+    assert.strictEqual((await req(reviewApp, REVIEWER_USER, 'POST', `/${repaired}/approve`)).status, 200)
+    assert.strictEqual(windowOf().discount_ends_at, '2026-12-31')
   })
 
   console.log(`\n${passed} check(s) passed.`)

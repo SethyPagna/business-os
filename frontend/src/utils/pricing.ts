@@ -1,4 +1,5 @@
 import { roundMoney4, sellingPriceCeilCent } from './moneyPrecision.ts'
+import { windowOpen } from './businessTimeBounds.ts'
 
 type DiscountType = 'fixed' | 'percent'
 
@@ -85,11 +86,7 @@ export function isProductDiscountActive(product: ProductDiscountInput = {}, now:
   if (type === 'percent' && normalizeDiscountPercent(product.discount_percent) <= 0) return false
   if (type === 'fixed' && normalizePriceValue(product.discount_amount_usd || 0) <= 0 && normalizePriceValue(product.discount_amount_khr || 0) <= 0) return false
   const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime()
-  const starts = String(product.discount_starts_at || '').trim()
-  const ends = String(product.discount_ends_at || '').trim()
-  if (starts && !Number.isNaN(new Date(starts).getTime()) && new Date(starts).getTime() > nowMs) return false
-  if (ends && !Number.isNaN(new Date(ends).getTime()) && new Date(ends).getTime() < nowMs) return false
-  return true
+  return windowOpen(product.discount_starts_at, product.discount_ends_at, nowMs)
 }
 
 export function calculateProductDiscount(product: ProductDiscountInput = {}, exchangeRate = 4100) {

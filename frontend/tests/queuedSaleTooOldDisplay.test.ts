@@ -87,9 +87,12 @@ try {
     assert.ok(!text.includes(SERVER_TEXT) && !/\bfailed\b/.test(text))
     assert.ok(/[ក-៿]/.test(km.server_sale_kept_on_device) && km.server_sale_kept_on_device !== en.server_sale_kept_on_device)
     const reason = page.find((node) => node.textContent === km.server_sale_kept_on_device && node.tagName === 'P', 'the reason line')
-    assert.match(reason.className, /leading-relaxed/)
-    assert.match(reason.className, /break-words/)
-    assert.doesNotMatch(reason.className, /truncate/)
+    // The shared error look carries the relaxed Khmer line height and the wrapping.
+    assert.match(reason.className, /(^| )ui-error-field( |$)/)
+    assert.doesNotMatch(reason.className, /leading-|truncate|line-clamp|whitespace-nowrap/)
+    const css = readFileSync(new URL('../src/styles/main.css', import.meta.url), 'utf8')
+    assert.match(css, /body\.lang-km \.ui-error, body\.lang-km \.ui-error-field, body\.lang-km \.ui-notice \{ line-height: var\(--km-line-height, 1\.6\); \}/)
+    assert.match(css, /\.ui-error, \.ui-error-field \{[^}]*overflow-wrap: anywhere;/)
   })
 
   await check('control: another refusal keeps showing the Worker text, and the kept sale is still listed beside it', async () => {

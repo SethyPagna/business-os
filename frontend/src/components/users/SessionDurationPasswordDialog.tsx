@@ -62,7 +62,7 @@ export default function SessionDurationPasswordDialog({
             onSubmit()
           }}
         />
-        {error ? <p role="alert" className="text-xs leading-relaxed text-red-600 dark:text-red-400">{error}</p> : null}
+        {error ? <p role="alert" className="ui-error">{error}</p> : null}
       </div>
     </ConfirmDialog>
   )

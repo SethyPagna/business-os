@@ -454,7 +454,7 @@ export default function ContactImportModal({ type, onClose, onDone }: ContactImp
       if (!response.ok) throw new Error(`Could not read ${asset?.original_name || path}`)
       await loadCsvText(await response.text(), asset?.original_name || path.split('/').pop() || 'contacts.csv')
     } catch (error) {
-      notify(getErrorMessage(error, tr('contacts_import_load_failed', 'Failed to load CSV from Files')), 'error')
+      notify(getErrorMessage(error, tr('contacts_import_load_failed', 'CSV not loaded')), 'error')
     }
   }
 
@@ -743,7 +743,7 @@ export default function ContactImportModal({ type, onClose, onDone }: ContactImp
             <div>{tr('contacts_import_failed_count', 'Failed: {count}').replace('{count}', String(Number(result?.failed || 0)))}</div>
             {result?.jobId ? <div className="mt-1 text-xs text-gray-500 dark:text-gray-400">{tr('contacts_import_job_id_label', 'Job: {id}').replace('{id}', String(result.jobId))}</div> : null}
             {Array.isArray(result?.errors) && result.errors.length ? (
-              <div className="mt-2 max-h-32 overflow-y-auto rounded border border-red-200 bg-red-50 p-2 text-xs text-red-600 dark:border-red-500/30 dark:bg-red-900/20 dark:text-red-300">
+              <div className="ui-error mt-2 max-h-32 overflow-y-auto">
                 {result.errors.map((message, index) => <div key={`${message}-${index}`}>{message}</div>)}
               </div>
             ) : null}

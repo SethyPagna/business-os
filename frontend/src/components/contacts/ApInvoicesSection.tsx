@@ -133,7 +133,7 @@ export default function ApInvoicesSection({ t }: ApInvoicesSectionProps) {
       })
       .catch((err: unknown) => {
         if (!aliveRef.current || requestRef.current !== requestId) return
-        setError(err instanceof Error ? err.message : tr('ap_invoices_failed', 'Failed to load the supplier AP ledger'))
+        setError(err instanceof Error ? err.message : tr('ap_invoices_failed', 'Supplier ledger not loaded'))
       })
       .finally(() => {
         if (aliveRef.current && requestRef.current === requestId) setLoading(false)
@@ -183,7 +183,7 @@ export default function ApInvoicesSection({ t }: ApInvoicesSectionProps) {
 
   const changeRange = (range: ContinuousRange) => {
     try { invoiceRangeParams(range) } catch {
-      notify(tr('please_select_start_end_dates', 'Please select start and end dates'), 'warning')
+      notify(tr('please_select_start_end_dates', 'Pick both dates'), 'warning')
       return
     }
     changeFilter(() => {

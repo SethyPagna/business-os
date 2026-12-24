@@ -141,7 +141,7 @@ for (const { name, t } of scenarios) {
 
 // Real words, not just "no key": English before any pack, Khmer once it lands.
 const noPack = scenarios[1].t
-assert.match(renderBar(noPack), /A new version is ready\./, 'no pack: the bar reads in English')
+assert.match(renderBar(noPack), /New version ready/, 'no pack: the bar reads in English')
 assert.match(renderBar(noPack), />Restart now</, 'no pack: the button reads in English')
 assert.match(renderSignIn(noPack), /<span>Password<\/span>/, 'no pack: the password label reads in English')
 const khmerBar = renderBar(scenarios[3].t)

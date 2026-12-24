@@ -12,11 +12,13 @@ export type WriteErrorPresentation = {
   title: string
   detail: string
   unknownOutcome: boolean
+  /** The one line the global bar draws without a tap: an unknown save must say to check before saving again. */
+  barText: string
 }
 
 type RejectionDetail = readonly [key: string, fallback: string]
 
-const GENERIC_REJECTION_DETAIL: RejectionDetail = ['write_rejected_details', 'The server did not accept this change. View details to check the reason.']
+const GENERIC_REJECTION_DETAIL: RejectionDetail = ['write_rejected_details', 'Open View for the reason.']
 
 // Keyed by the Worker's refusal code (cloudflare/src/routes/settings.ts).
 const REJECTION_DETAILS: ReadonlyMap<string, RejectionDetail> = new Map<string, RejectionDetail>([
@@ -33,7 +35,7 @@ const SCREEN_PRESENTED_REFUSALS: ReadonlySet<string> = new Set(['shift_required_
 // tests/writeBannerOwnRefusal.test.ts). Only the POS sale create ('sales:create') shows them; the Sales edit, add-items, status and bulk writes
 // can answer the same codes without restating them, so they keep the bar.
 const POS_SALE_CREATE_CHANNEL = 'sales:create'
-const POS_SALE_CREATE_REFUSALS: ReadonlySet<string> = new Set(['delivery_contact_missing', 'customer_state_conflict', 'insufficient_payment_for_status', 'sale_payment_rows_mismatch', 'riel_cash_not_hundreds', 'sale_discount_exceeds_price', 'sale_discount_exceeds_subtotal', 'insufficient_stock_for_item'])
+const POS_SALE_CREATE_REFUSALS: ReadonlySet<string> = new Set(['delivery_contact_missing', 'customer_state_conflict', 'insufficient_payment_for_status', 'sale_payment_rows_mismatch', 'riel_cash_not_hundreds', 'sale_discount_exceeds_price', 'sale_discount_exceeds_subtotal', 'insufficient_stock_for_item', 'membership_discount_without_points', 'membership_points_not_whole_units', 'membership_discount_above_points_value'])
 
 export function writeRefusalHasOwnMessage(error: WriteErrorDetail | null | undefined): boolean {
   if (typeof error?.code !== 'string') return false
@@ -64,12 +66,13 @@ export function presentWriteError(error: WriteErrorDetail, t: WriteErrorTranslat
   if (unknownOutcome) {
     const seconds = timeoutSeconds(error.timeoutMs)
     const fallback = seconds === null
-      ? 'The request did not finish. Its result may be unknown. Check the record before trying again.'
-      : `The request timed out after ${seconds}s. It may have been processed. Check the record before trying again.`
+      ? 'Check the record before retrying.'
+      : `Timed out (${seconds}s). Check the record.`
     return {
-      title: copy(t, 'write_outcome_unknown_title', 'Write result is unknown'),
+      title: copy(t, 'write_outcome_unknown_title', 'Result unknown'),
       detail: copy(t, seconds === null ? 'write_outcome_unknown' : 'write_outcome_unknown_timeout', fallback).replace('{seconds}', String(seconds ?? '')),
       unknownOutcome: true,
+      barText: copy(t, 'write_outcome_unknown_bar', 'Result unknown. Check the record first.'),
     }
   }
 
@@ -77,25 +80,31 @@ export function presentWriteError(error: WriteErrorDetail, t: WriteErrorTranslat
   // promotion edit that omits the version it read (expected_updated_at). Both can only
   // come from an app build that predates the requirement, so both mean "reload the app".
   if (code === 'client_request_id_required' || code === 'expected_updated_at_required') {
+    const title = copy(t, 'write_failed_title', 'Not saved')
     return {
-      title: copy(t, 'write_failed_title', 'Write failed'),
-      detail: copy(t, 'write_failed_app_out_of_date', 'This app is out of date. Restart or reload it, then try again.'),
+      title,
+      detail: copy(t, 'write_failed_app_out_of_date', 'Old app. Not saved. Tap Restart now.'),
       unknownOutcome: false,
+      barText: title,
     }
   }
 
   if (String(error.reason || '').startsWith('server_')) {
+    const title = copy(t, 'write_blocked_title', 'Not sent')
     return {
-      title: copy(t, 'write_blocked_title', 'Write blocked'),
-      detail: copy(t, 'write_server_unavailable', 'The server is unavailable. No new request was sent. Try again when it reconnects.'),
+      title,
+      detail: copy(t, 'write_server_unavailable', 'Server unreachable. Retry when back.'),
       unknownOutcome: false,
+      barText: title,
     }
   }
 
   const [detailKey, detailFallback] = REJECTION_DETAILS.get(code) ?? GENERIC_REJECTION_DETAIL
+  const title = copy(t, 'write_rejected_title', 'Change refused')
   return {
-    title: copy(t, 'write_rejected_title', 'Write rejected'),
+    title,
     detail: copy(t, detailKey, detailFallback),
     unknownOutcome: false,
+    barText: title,
   }
 }

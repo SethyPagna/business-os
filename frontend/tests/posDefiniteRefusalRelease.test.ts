@@ -12,8 +12,9 @@
 //   a timeout (loader_timeout) is treated as definitive                  -> "a timeout and a network loss stay frozen"
 //   the code list gains a retryable code (sale_stock_changed)            -> "a retryable refusal is not in the definitive list"
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import ts from 'typescript'
+import { saleSubmitRefusalText } from '../src/api/saleSubmitErrors.ts'
 import { cashShiftRefusalOutcome, DEFINITIVE_SALE_REFUSAL_CODES, saleRefusalReleaseKind } from '../src/components/pos/cashShiftRefusalRelease.ts'
 import { OFFLINE_OWNER_REVIEW_MESSAGE } from '../src/api/offlineQueueOwnership.ts'
 
@@ -186,7 +187,8 @@ console.log('--- the shift refusal still re-reads the shift')
 console.log('--- the list and the source')
 {
   assert.deepEqual([...DEFINITIVE_SALE_REFUSAL_CODES].sort(), [
-    'customer_state_conflict', 'delivery_contact_missing', 'insufficient_payment_for_status', 'insufficient_stock_for_item', 'riel_cash_not_hundreds',
+    'customer_state_conflict', 'delivery_contact_missing', 'insufficient_payment_for_status', 'insufficient_stock_for_item',
+    'membership_discount_above_points_value', 'membership_discount_without_points', 'membership_points_not_whole_units', 'riel_cash_not_hundreds',
     'sale_discount_exceeds_price', 'sale_discount_exceeds_subtotal', 'sale_payment_rows_mismatch',
   ], 'a retryable refusal is not in the definitive list')
   assert.equal(saleRefusalReleaseKind(refusal(409, 'shift_required_for_cash')), 'shift')
@@ -200,5 +202,47 @@ console.log('--- the list and the source')
   assert.ok(posSource.includes("if (submittedRequestId && releaseKind !== 'none') { if (await releaseCashShiftRefusal(submittedRequestId, checkoutScope, finishRecorded, releaseKind === 'shift')) return }"), 'both refusal catches release a definitive refusal: the first press')
   assert.ok(posSource.includes("if (releaseKind !== 'none') { if (await releaseCashShiftRefusal(pendingId, checkoutScope, finishRecorded, releaseKind === 'shift')) return }"), 'both refusal catches release a definitive refusal: the retry')
   console.log('PASS the list is exact and both catches use it')
+}
+console.log('--- every code sale create can answer is either released or deliberately kept')
+{
+  const worker = new URL('../../cloudflare/src/', import.meta.url)
+  const read = (path: string) => readFileSync(new URL(path, worker), 'utf8').replace(/\r\n?/g, '\n')
+  const sales = read('routes/sales.ts')
+  const from = sales.indexOf("app.post('/', async")
+  const handler = sales.slice(from, sales.indexOf('\n})\n', from))
+  assert.ok(from > 0 && handler.length > 10_000, 'the sale create handler was found')
+  const everything = [sales, ...readdirSync(new URL('lib/', worker)).filter((name) => name.endsWith('.ts')).map((name) => read(`lib/${name}`))].join('\n')
+  const constant = (name: string): string => {
+    const value = everything.match(new RegExp(`const ${name}(?:: [\\w]+)? = '([a-z0-9_]+)'`))?.[1]
+    assert.ok(value, `the code constant ${name} is readable`)
+    return value
+  }
+  const derived = new Set<string>()
+  for (const source of [handler, read('lib/pointsRedemptionRule.ts')]) {
+    for (const match of source.matchAll(/\bcode: ?(?:'([a-z0-9_]+)'|([A-Z][A-Z0-9_]+))/g)) derived.add(match[1] ?? constant(match[2]))
+  }
+  for (const [, body] of handler.matchAll(/c\.json\(([A-Z][A-Z0-9_]+_BODY)\b/g)) {
+    derived.add(constant(sales.match(new RegExp(`const ${body} = \\{[^}]*code: ([A-Z][A-Z0-9_]+)`))![1]))
+  }
+  // Kept frozen: a plain resend can succeed, the code has its own recovery, or the outcome is for the owner. The last group
+  // is refused before any write and is not released today; moving one to the release list is its own change.
+  const KEPT = new Set([
+    'sale_stock_changed', 'receipt_number_conflict', 'stock_conflict', 'sale_pricing_quote_conflict', 'sale_incomplete',
+    'money_precision_review_needed', 'money_precision_schema_not_ready', 'sale_created_at_too_old', 'sale_identity_conflict',
+    'invalid_client_request_id', 'branch_not_sellable', 'sale_branch_mismatch', 'unrecorded_stock_line_invalid', 'loyalty_redemption_conflict',
+    'sale_item_pricing_limit', 'sale_item_pricing_invalid',
+  ])
+  for (const code of ['membership_discount_without_points', 'membership_points_not_whole_units', 'membership_discount_above_points_value', 'delivery_contact_missing', 'sale_stock_changed', 'branch_not_sellable']) {
+    assert.ok(derived.has(code), `the derivation reads ${code} from the server source`)
+  }
+  assert.deepEqual([...derived].filter((code) => !DEFINITIVE_SALE_REFUSAL_CODES.includes(code) && !KEPT.has(code)), [], 'a sale create code the till neither releases nor keeps on purpose')
+  assert.deepEqual([...KEPT].filter((code) => !derived.has(code) || DEFINITIVE_SALE_REFUSAL_CODES.includes(code)), [], 'a kept code that is stale or also released')
+  const packs = ['en', 'km'].map((language) => JSON.parse(readFileSync(new URL(`../src/lang/${language}.json`, import.meta.url), 'utf8')) as Record<string, string>)
+  for (const code of [...derived].filter((value) => value.startsWith('membership_'))) {
+    assert.ok(DEFINITIVE_SALE_REFUSAL_CODES.includes(code), `${code} releases the order`)
+    const [english, khmer] = packs.map((pack) => saleSubmitRefusalText({ code }, (key) => pack[key]))
+    assert.ok(english && khmer && /[\u1780-\u17FF]/.test(khmer), `${code} has an English and a Khmer sentence`)
+  }
+  console.log(`PASS ${derived.size} sale create codes are all accounted for`)
 }
 console.log('posDefiniteRefusalRelease: all passed')

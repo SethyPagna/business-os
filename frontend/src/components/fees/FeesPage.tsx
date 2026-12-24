@@ -591,7 +591,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
       return true
     } catch {
       reparkDeniedRestore(entry)
-      notify(tr('failed_to_load_data', 'Failed to load data'), 'warning')
+      notify(tr('failed_to_load_data', 'Not loaded'), 'warning')
       return false
     }
   }, [canAddFee, canEditFee, notify, tr])
@@ -638,7 +638,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
       setFeeConflictId(null)
       setSelected((current) => current && current.id === id ? result.fee : current)
     } catch {
-      notify(tr('failed_to_load_data', 'Failed to load data'), 'warning')
+      notify(tr('failed_to_load_data', 'Not loaded'), 'warning')
     }
   }
 
@@ -946,7 +946,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
       </div>
 
       {loadError ? (
-        <div className="mb-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-600 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+        <div className="ui-error mb-3">
           {loadError}
           <button type="button" className="ml-2 inline-flex h-8 w-8 items-center justify-center rounded-full align-middle hover:bg-red-100 dark:hover:bg-red-900/40" onClick={() => load()} aria-label={tr('try_again', 'Try again')} title={tr('try_again', 'Try again')}>
             <RefreshCw className="h-4 w-4" aria-hidden="true" />

@@ -20,6 +20,7 @@ import Modal from '../../shared/Modal'
 import ScanSearchButton from '../../shared/ScanSearchButton.tsx'
 import { useScannerWedge, type ScanOrigin } from '../../shared/useScannerWedge.ts'
 import { getImportJobReview, updateImportJobDecisions } from '../../../api/importJobsTransport'
+import { importRowMessage } from '../../../utils/dateWindowOrder.ts'
 import PaginationControls, { TopPager } from '../../shared/PaginationControls'
 
 const PAGE_SIZE = 50
@@ -160,7 +161,7 @@ function ProductImportConflictsBody({ jobId, t, notify, onClose, onAllResolved }
         <div className="max-h-[30rem] space-y-2 overflow-auto">
           {loading ? <div className="flex justify-center p-8"><Loader2 className="h-5 w-5 animate-spin" /></div> : rows.length ? rows.map((row) => {
             const choice = String(row.decision?.action || '')
-            const details = row.message || (row.warnings || []).map((warning) => warning.message).filter(Boolean).join(' · ')
+            const details = importRowMessage(row.message, (key) => tr(key, key)) || (row.warnings || []).map((warning) => warning.message).filter(Boolean).join(' · ')
             const rowName = row.identifier || String(row.data?.name || tr('products_import_conflicts_unnamed', 'Unnamed product'))
             return <div key={row.rowNumber} className="rounded-xl border border-slate-200 p-3 dark:border-slate-700">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">

@@ -428,7 +428,7 @@ export default function ContactImportConflictsModal({ jobId, entityLabel, t, not
             {tr('loading', 'Loading...')}
           </div>
         ) : error ? (
-          <div className="py-8 text-center text-sm text-red-600 dark:text-red-400">{error}</div>
+          <div role="alert" className="ui-error my-4 text-center">{error}</div>
         ) : total === 0 && !searchQuery && conflictFilter === 'all' ? (
           <div className="flex items-center gap-2 rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-700 dark:border-green-900/40 dark:bg-green-900/10 dark:text-green-400">
             <CheckCircle2 className="h-4 w-4" />

@@ -443,7 +443,7 @@ export default function CatalogPreviewSurface({
               aria-label={copy('publicNavigation', 'Section navigation')}
               ref={publicPortalNavRef}
             >
-              <div className={`portal-nav-shell border-b border-stone-300 bg-[#f4f1ea] dark:border-neutral-800 dark:bg-[#0b0b0c] ${publicView ? NAV_FULL_BLEED_CLASS : ''}`}>
+              <div className={`portal-nav-shell border-b border-stone-300 bg-[#ffffff] dark:border-neutral-800 dark:bg-[#0b0b0c] ${publicView ? NAV_FULL_BLEED_CLASS : ''}`}>
                 {/* The search joins the tabs: tabs on their own line on a phone with the search directly under them, one row from lg up. */}
                 <div className="flex flex-wrap items-center gap-x-4 lg:flex-nowrap">
                   <div

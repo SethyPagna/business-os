@@ -394,8 +394,8 @@ export default function ProductDetailModal({ product: p, salesScope, onClose, on
             <div data-detail-performance="true">
               <div className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500">{T('performance', 'Performance')} ({T('net_of_returns', 'net of returns')})</div>
               {figuresError != null ? (
-                <div role="alert" className="flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/20 dark:text-red-300">
-                  <span className="min-w-0 flex-1 leading-relaxed">{figuresError || T('failed_to_load_data', 'Failed to load data')}</span>
+                <div role="alert" className="ui-error flex items-center justify-between gap-2">
+                  <span className="min-w-0 flex-1 leading-relaxed">{figuresError || T('failed_to_load_data', 'Not loaded')}</span>
                   <button
                     type="button"
                     className={toolbarIconButtonClassName}
@@ -451,8 +451,8 @@ export default function ProductDetailModal({ product: p, salesScope, onClose, on
             <div data-detail-received-dates="true">
               <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">{T('batches', 'Received dates')}</div>
               {lotsError != null ? (
-                <div role="alert" className="flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/20 dark:text-red-300">
-                  <span className="min-w-0 flex-1 leading-relaxed">{lotsError || T('failed_to_load_data', 'Failed to load data')}</span>
+                <div role="alert" className="ui-error flex items-center justify-between gap-2">
+                  <span className="min-w-0 flex-1 leading-relaxed">{lotsError || T('failed_to_load_data', 'Not loaded')}</span>
                   <button
                     type="button"
                     className={toolbarIconButtonClassName}

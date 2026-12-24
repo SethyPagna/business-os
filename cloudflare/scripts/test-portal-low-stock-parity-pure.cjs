@@ -64,7 +64,8 @@ function loadReal(relPath, requireOverrides = {}) {
 const searchMatch = loadReal('lib/searchMatch.ts')
 const productSearchQuery = loadReal('lib/productSearchQuery.ts', { './searchMatch': searchMatch, './productStockGuard': require('./harness/product_stock_guard.cjs') })
 const familyPagination = loadReal('lib/familyPagination.ts')
-const promotionRulesSql = loadReal('lib/promotionRulesSql.ts', { './promotionRules': loadReal('lib/promotionRules.ts') })
+const windowRules = loadReal('lib/businessDateWindow.ts')
+const promotionRulesSql = loadReal('lib/promotionRulesSql.ts', { './promotionRules': loadReal('lib/promotionRules.ts', { './businessDateWindow': windowRules }), './businessDateWindow': windowRules })
 
 // N13: the shared actor / branch kernels these routes now import.
 const actorSnapshotKernel = loadReal('lib/actorSnapshot.ts')

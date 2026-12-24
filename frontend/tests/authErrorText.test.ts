@@ -133,7 +133,7 @@ assert.equal(evaluate(loginFailureText, 'result', { success: false, error: 'Some
 assert.ok(helper, 'src/utils/authErrorText.ts')
 const { AUTH_ERROR_KEYS } = helper!
 assert.equal(localizeAuthError!({ code: 'login_locked', error: 'Please wait 60 seconds.' }, trKm, 'x'), 'Please wait 60 seconds.', 'a lockout without its wait keeps the server sentence, never a hole')
-assert.equal(localizeAuthError!({ code: 'login_locked', retryAfterSeconds: 59.2 }, (_k, f) => f, 'x'), 'Too many failed sign-in attempts. Please wait 60 seconds and try again.')
+assert.equal(localizeAuthError!({ code: 'login_locked', retryAfterSeconds: 59.2 }, (_k, f) => f, 'x'), 'Locked. Wait 60s.')
 assert.equal(localizeAuthError!({ code: 'toString' }, trKm, 'fallback'), 'fallback', 'only own codes map')
 assert.equal(localizeAuthError!(null, trKm, 'fallback'), 'fallback')
 assert.deepEqual(authErrorDetail!({ code: 'otp_invalid', retryAfterSeconds: null }), { code: 'otp_invalid' })

@@ -1,4 +1,5 @@
 import { todayStr } from '../../utils/dateHelpers.ts'
+import { loadErrorClass } from '../../api/readBudgetShed.ts'
 // Main Inventory page sub-components imported from sibling files.
 
 import { Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react'
@@ -413,7 +414,7 @@ export default function Inventory({ hostSection, onHostSectionChange, embedded =
       setStripKernel(null)
       setStripCustomerReturns(null)
       setStripSupplierReturns(null)
-      notify(tr('failed_to_load_data', 'Failed to load data'), 'error')
+      notify(tr('failed_to_load_data', 'Not loaded'), 'error')
     } finally {
       if (stripRequestRef.current === requestId) setStripLoading(false)
     }
@@ -600,7 +601,7 @@ export default function Inventory({ hostSection, onHostSectionChange, embedded =
       setTransferRestoredDirty(true)
       setTransferForm(draft.form)
       setTransferModal(product)
-    } catch (error) { notify(error instanceof Error ? error.message : tr('failed_to_load_data', 'Failed to load data'), 'error') }
+    } catch (error) { notify(error instanceof Error ? error.message : tr('failed_to_load_data', 'Not loaded'), 'error') }
   }, [canTransferStock, user?.id, notify, tr])
   useEffect(() => {
     const pending = peekPendingRestore('inventory_transfer')
@@ -1200,7 +1201,7 @@ export default function Inventory({ hostSection, onHostSectionChange, embedded =
         product,
         movements: null,
         loading: false,
-        error: error instanceof Error ? error.message : tr('history_load_failed', 'Failed to load stock history'),
+        error: error instanceof Error ? error.message : tr('history_load_failed', 'History not loaded'),
       })
     }
   }, [tr])
@@ -1381,7 +1382,7 @@ export default function Inventory({ hostSection, onHostSectionChange, embedded =
       })
       setTransferModal(product)
     } catch (error) {
-      notify(error instanceof Error ? error.message : tr('failed_to_load_data', 'Failed to load data'), 'error')
+      notify(error instanceof Error ? error.message : tr('failed_to_load_data', 'Not loaded'), 'error')
     }
   }
 
@@ -2229,8 +2230,8 @@ ${inventoryFeesFormulaText}`,
       {pendingTransfer ? <p className="mt-1 break-words text-sm">{pendingTransfer.context.productName} · {String(pendingTransfer.requests[0].body.fromBranchId)} → {String(pendingTransfer.requests[0].body.toBranchId)} · {String(pendingTransfer.requests[0].body.quantity)} · {String(pendingTransfer.requests[0].body.reason)}</p> : null}
       {/* A refused run shows its reason read from the run, so it survives a
           reload and is translated even when the Worker sent plain English. */}
-      {refusedInventoryTransfer ? <p className="mt-1 text-sm text-red-700 dark:text-red-300">{tr('transfer_run_refused_reason', 'Reason: {reason}').replace('{reason}', localizeTransferRefusal(refusedInventoryTransfer.refusal, (key) => tr(key, '')))}</p> : <>
-      {transferRetryError ? <p className="mt-1 text-sm text-red-700 dark:text-red-300">{transferRetryError}</p> : null}
+      {refusedInventoryTransfer ? <p className="ui-error mt-1">{tr('transfer_run_refused_reason', 'Reason: {reason}').replace('{reason}', localizeTransferRefusal(refusedInventoryTransfer.refusal, (key) => tr(key, '')))}</p> : <>
+      {transferRetryError ? <p className="ui-error mt-1">{transferRetryError}</p> : null}
       </>}
       {pendingTransfer ? <div className="mt-2 flex flex-wrap gap-2">
         {refusedInventoryTransfer && refusedInventoryTransfer.context.kind === 'submit' ? (
@@ -2247,7 +2248,7 @@ ${inventoryFeesFormulaText}`,
       <div className="flex-1 flex flex-col items-center justify-center gap-4 p-8">
         {transferRetryPanel}
         <div className="text-4xl">!</div>
-        <p className="text-center font-medium text-red-600 dark:text-red-400">{loadError}</p>
+        <p role="alert" className={`${loadErrorClass(loadError)} text-center`}>{loadError}</p>
         <button type="button" onClick={() => load(false)} className="btn-primary">
           {t('retry') || 'Retry'}
         </button>

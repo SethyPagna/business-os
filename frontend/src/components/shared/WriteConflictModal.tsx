@@ -158,21 +158,16 @@ export default function WriteConflictModal({ conflict, onClose, onReload }: Writ
   const fieldRows = getConflictFieldRows(conflict, tr)
 
   return (
-    <Modal title={<span className="inline-flex min-w-0 items-center gap-2"><ConflictIcon aria-hidden="true" className={`h-4 w-4 shrink-0 ${CONFLICT_ICON_CLASS}`} /><span className="min-w-0">{tr('write_conflict_title', '{entity} changed on another device').replace('{entity}', entityLabel)}</span></span>} onClose={onClose} size="lg" unsavedChanges="read-only">
+    <Modal title={<span className="inline-flex min-w-0 items-center gap-2"><ConflictIcon aria-hidden="true" className={`h-4 w-4 shrink-0 ${CONFLICT_ICON_CLASS}`} /><span className="min-w-0">{tr('write_conflict_title', '{entity} changed elsewhere').replace('{entity}', entityLabel)}</span></span>} onClose={onClose} size="lg" unsavedChanges="read-only">
       <div className="space-y-5 text-sm text-gray-700 dark:text-gray-300">
-        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 dark:border-amber-900/60 dark:bg-amber-900/20">
-          <p className="font-semibold text-amber-800 dark:text-amber-300">
-            {tr('write_conflict_older_version', 'Your screen was holding an older version of this {entityLower}.').replace('{entityLower}', entityLabel.toLowerCase())}
-          </p>
-          <p className="mt-1 text-amber-700 dark:text-amber-200">
-            {tr('write_conflict_background_refresh', 'We already refreshed the latest data in the background so you can review what won before trying again.')}
-          </p>
-        </div>
+        <p className="ui-notice is-warn py-1 pr-3">
+          {tr('write_conflict_older_version', 'Changed on another device.')} {tr('write_conflict_latest_loaded', 'Latest loaded.')}
+        </p>
 
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="rounded-xl border border-gray-200 px-4 py-3 dark:border-gray-700">
             <div className="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
-              {tr('write_conflict_expected_version', 'Your version expected')}
+              {tr('write_conflict_expected_version', 'Yours')}
             </div>
             <div className="mt-1 font-medium text-gray-900 dark:text-white">
               {formatConflictTime(conflict.expectedUpdatedAt, tr)}
@@ -180,7 +175,7 @@ export default function WriteConflictModal({ conflict, onClose, onReload }: Writ
           </div>
           <div className="rounded-xl border border-gray-200 px-4 py-3 dark:border-gray-700">
             <div className="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
-              {tr('write_conflict_latest_version', 'Latest saved version')}
+              {tr('write_conflict_latest_version', 'Latest')}
             </div>
             <div className="mt-1 font-medium text-gray-900 dark:text-white">
               {formatConflictTime(conflict.actualUpdatedAt, tr)}
@@ -191,7 +186,7 @@ export default function WriteConflictModal({ conflict, onClose, onReload }: Writ
         {fieldRows.length > 0 && (
           <div className="rounded-xl border border-gray-200 dark:border-gray-700">
             <div className="border-b border-gray-200 px-4 py-3 text-sm font-semibold text-gray-900 dark:border-gray-700 dark:text-white">
-              {tr('write_conflict_comparison', 'Your edit vs current saved values')}
+              {tr('write_conflict_comparison', 'Yours vs saved')}
             </div>
             <div className="divide-y divide-gray-100 dark:divide-gray-800">
               {fieldRows.map((row) => (
@@ -200,11 +195,11 @@ export default function WriteConflictModal({ conflict, onClose, onReload }: Writ
                     {row.label}
                   </div>
                   <div>
-                    <div className="text-[11px] uppercase tracking-wide text-gray-400">{tr('write_conflict_your_edit', 'Your edit')}</div>
+                    <div className="text-[11px] uppercase tracking-wide text-gray-400">{tr('write_conflict_your_edit', 'Yours')}</div>
                     <div className="mt-1 break-words text-gray-900 dark:text-white">{row.attempted}</div>
                   </div>
                   <div>
-                    <div className="text-[11px] uppercase tracking-wide text-gray-400">{tr('write_conflict_current_saved', 'Current saved')}</div>
+                    <div className="text-[11px] uppercase tracking-wide text-gray-400">{tr('write_conflict_current_saved', 'Saved')}</div>
                     <div className="mt-1 break-words text-gray-900 dark:text-white">{row.current}</div>
                   </div>
                 </div>
@@ -216,7 +211,7 @@ export default function WriteConflictModal({ conflict, onClose, onReload }: Writ
         {currentSummary.length > 0 && (
           <div className="rounded-xl border border-gray-200 dark:border-gray-700">
             <div className="border-b border-gray-200 px-4 py-3 text-sm font-semibold text-gray-900 dark:border-gray-700 dark:text-white">
-              {tr('write_conflict_details', 'Current saved details')}
+              {tr('write_conflict_details', 'Saved now')}
             </div>
             <div className="divide-y divide-gray-100 dark:divide-gray-800">
               {currentSummary.map((row) => (

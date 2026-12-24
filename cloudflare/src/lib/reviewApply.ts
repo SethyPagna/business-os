@@ -35,6 +35,7 @@ import { omitUnchangedProductImageFields, productImageFieldsChanged, productImag
 import { parseProductRemovePendingPointer, parseProductRemovePlan, productRemoveApprovalStatements, productRemovePlanDigest,
   ProductRemoveError, type ProductRemoveOperationRow } from './productDelete'
 import { findSameIdentityProduct, resolveProductIdentityEdit } from './productIdentity'
+import { productDiscountWindowNeedsStored, productDiscountWindowRefusal } from './productDiscountGate'
 import type { SessionUser } from './auth'
 import { pendingActionApprovalStatements, type PendingActionRow } from './pendingActions'
 import type { Env } from '../index'
@@ -330,11 +331,21 @@ async function applyApprovedCreateFold(
 }
 
 // --- products / create / product -----------------------------------
+// The direct routes' date order check, for a request queued with reversed dates: refused, so it stays open.
+async function assertDiscountWindowOrder(env: Env, id: number | null, body: Record<string, unknown>): Promise<void> {
+  if (id != null && !productDiscountWindowNeedsStored(body)) return
+  const stored = id == null ? null
+    : await getDb(env).prepare('SELECT discount_starts_at, discount_ends_at FROM products WHERE id = @id').get<Record<string, unknown>>({ id })
+  const reversed = productDiscountWindowRefusal(stored, body)
+  if (reversed) throw new ReviewCodedRefusal(reversed.code, 409, reversed.error)
+}
+
 registerApplier('products', 'create', 'product', async (env, row, reviewer, waitUntil) => {
   const body = JSON.parse(row.payload_json || '{}') as Record<string, unknown>
   foldBarcodeInput(body) // a request queued before the barcode fold carries the typed digits
   assertProductStatusInput(body)
   delete body.is_active
+  await assertDiscountWindowOrder(env, null, body)
   readProductMoneyPlan(body)
   await resolveProductImageFields(getDb(env), body)
   const name = String(body.name || '').trim()
@@ -528,6 +539,7 @@ registerApplier('products', 'update', 'product', async (env, row, reviewer, wait
   assertProductStatusInput(body)
   delete body.is_active
   await assertProductsActive(getDb(env), [Number(id)])
+  await assertDiscountWindowOrder(env, Number(id), body)
   readProductMoneyPlan(body)
   // Finding I: an edit that moves this row onto ANOTHER active product's
   // identity is the fold the direct route runs; refused here. The route's own

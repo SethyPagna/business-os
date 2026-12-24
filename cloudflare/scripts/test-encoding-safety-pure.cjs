@@ -29,6 +29,7 @@ function compileAt(absPath, stubs = {}) {
   const localRequire = (request) => {
     const key = request.replace(/\.ts$/, '')
     if (key === './moneyPrecision') return compileAt(path.join(path.dirname(absPath), 'moneyPrecision.ts'))
+    if (key === './businessTimeBounds') return compileAt(path.join(path.dirname(absPath), 'businessTimeBounds.ts'))
     if (Object.prototype.hasOwnProperty.call(stubs, key)) return stubs[key]
     return require(request)
   }

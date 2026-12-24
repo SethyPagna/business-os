@@ -59,6 +59,17 @@ export interface BranchCutoverMaintenanceState {
   revision?: string
 }
 
+/** The database is being copied to or from Turso (lib/dbCopy.ts). The row is copied with the data, so the new database starts locked. */
+export interface DatabaseMoveMaintenanceState {
+  mode: 'database-move'
+  token: string
+  jobId: string
+  direction: 'to-turso' | 'to-d1'
+  startedAt: string
+  startedBy: string
+  revision?: string
+}
+
 export interface InvalidMaintenanceState {
   mode: 'unknown' | 'corrupt'
   token: ''
@@ -67,7 +78,15 @@ export interface InvalidMaintenanceState {
   revision?: string
 }
 
-export type MaintenanceState = RestoreMaintenanceState | BranchCutoverMaintenanceState | InvalidMaintenanceState
+export type MaintenanceState = RestoreMaintenanceState | BranchCutoverMaintenanceState | DatabaseMoveMaintenanceState | InvalidMaintenanceState
+
+export const DATABASE_MOVE_JOB_ID = /^[A-Za-z0-9_-]{8,64}$/
+
+/** What a write is told while the database is being moved; the app shows the Khmer text for this code. */
+export const DATABASE_MOVE_REFUSAL = {
+  code: 'database_move_in_progress',
+  error: 'Database is moving. Try again in a few minutes.',
+} as const
 
 function storedMode(raw: unknown): unknown {
   if (typeof raw !== 'string') return undefined
@@ -98,6 +117,12 @@ function parseState(raw: unknown): MaintenanceState | null {
       return { mode: 'branch-cutover', operationId: value.operationId, token: value.token, actorId: value.actorId,
         organizationId: value.organizationId, controlIncarnation: value.controlIncarnation,
         beginRequestId: value.beginRequestId, intentDigest: value.intentDigest }
+    }
+    if (value.mode === 'database-move') {
+      if (typeof value.token !== 'string' || !value.token || typeof value.jobId !== 'string' || !DATABASE_MOVE_JOB_ID.test(value.jobId)
+        || (value.direction !== 'to-turso' && value.direction !== 'to-d1')
+        || typeof value.startedAt !== 'string' || typeof value.startedBy !== 'string') return null
+      return { mode: 'database-move', token: value.token, jobId: value.jobId, direction: value.direction, startedAt: value.startedAt, startedBy: value.startedBy }
     }
     if (value.mode !== 'restore') return null
     for (const field of ['token', 'backupKey', 'startedAt', 'startedBy', 'updatedAt']) {
@@ -157,6 +182,12 @@ export async function beginMaintenance(env: Env, input: { backupKey: string; sta
     phase: 'deleting',
     updatedAt: new Date().toISOString(),
   }
+  await admitHold(env, state)
+  return state
+}
+
+/** The same admission for every hold that must not start over an open import or bulk delete. */
+async function admitHold(env: Env, state: RestoreMaintenanceState | DatabaseMoveMaintenanceState): Promise<void> {
   if (!parseState(JSON.stringify(state))) throw new MaintenanceAdmissionConflictError()
   // Admission is decided by this one main-D1 write transaction, not by the
   // route's earlier advisory COUNT. A queued import/bulk job or an unexpired
@@ -180,7 +211,30 @@ export async function beginMaintenance(env: Env, input: { backupKey: string; sta
     throw error
   }
   if (!(Number(result.meta.changes ?? 0) > 0)) throw new MaintenanceAdmissionConflictError()
+}
+
+export async function beginDatabaseMove(env: Env, input: { jobId: string; direction: 'to-turso' | 'to-d1'; startedBy: string }): Promise<DatabaseMoveMaintenanceState> {
+  const state: DatabaseMoveMaintenanceState = { mode: 'database-move', token: crypto.randomUUID(), ...input, startedAt: new Date().toISOString() }
+  await admitHold(env, state)
   return state
+}
+
+/**
+ * Lifts the move's hold on the database env.DB is now, and only the hold of this job, and never once its copy went live.
+ * With `verifiedJobTable` (the new database), only while its copy job still reads verified: an `abort` stops the job first.
+ */
+export async function endDatabaseMove(env: Env, jobId: string, verifiedJobTable?: string): Promise<boolean> {
+  const row = await env.DB.prepare('SELECT value FROM system_flags WHERE key = ?')
+    .bind(MAINTENANCE_FLAG_KEY).first<{ value: string }>()
+  const state = parseState(row?.value)
+  if (!row || state?.mode !== 'database-move' || state.jobId !== jobId) return false
+  const stillVerified = verifiedJobTable
+    ? ` AND EXISTS (SELECT 1 FROM ${verifiedJobTable} WHERE id = ? AND CASE WHEN json_valid(data) THEN json_extract(data, '$.state') END = 'verified')`
+    : ''
+  const result = await env.DB.prepare(`DELETE FROM system_flags WHERE key = ? AND value = ? AND NOT EXISTS (SELECT 1 FROM system_flags WHERE key = 'database_move_live' AND value = ?)${stillVerified}`)
+    .bind(MAINTENANCE_FLAG_KEY, row.value, jobId, ...(verifiedJobTable ? [jobId] : [])).run()
+  countRawRows(result)
+  return Number(result.meta.changes ?? 0) > 0
 }
 
 export async function updateMaintenance(env: Env, token: string, patch: Partial<Pick<RestoreMaintenanceState, 'phase' | 'table' | 'rowsDone' | 'error'>>): Promise<void> {
@@ -255,9 +309,15 @@ export function isBranchCutoverOperatorPath(path: string): boolean {
   return /^\/api\/internal\/branch-cutover\/(?:inspect|begin|resume|status|abort|finalize)$/.test(path)
 }
 
+/** The database copy operator endpoints (routes/dbCopyOperator.ts): let through only a database-move hold, each still demanding its token. */
+export function isDatabaseCopyOperatorPath(path: string): boolean {
+  return /^\/api\/internal\/database-copy\/(?:begin|status|resume|verify|abort|unlock)$/.test(path)
+}
+
 export function maintenanceStatus(state: MaintenanceState | null): Record<string, unknown> | null {
   if (!state) return null
   if (state.mode === 'branch-cutover') return { mode: state.mode, operationId: state.operationId, revision: state.revision }
+  if (state.mode === 'database-move') return { mode: state.mode, jobId: state.jobId, direction: state.direction, revision: state.revision }
   if (state.mode !== 'restore') return { mode: state.mode, phase: state.phase, error: state.error, revision: state.revision }
   const { token, ...status } = state
   void token

@@ -442,7 +442,7 @@ export default function DeviceApprovals({ t, notify }: DeviceApprovalsProps) {
       </div>
 
       {error ? (
-        <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-600 dark:border-red-900/40 dark:bg-red-950/20 dark:text-red-400">
+        <div className="ui-error">
           {error}
         </div>
       ) : null}

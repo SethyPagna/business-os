@@ -44,7 +44,7 @@ export default class SettingsRenderBoundary extends Component<SettingsRenderBoun
   render(): ReactNode {
     if (!this.state.error) return this.props.children
     return (
-      <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm leading-relaxed text-red-800 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-100">
+      <div role="alert" className="ui-error">
         <p className="font-medium">{this.props.message}</p>
         <p className="mt-1 break-words font-mono text-xs opacity-80">{describeRenderFailure(this.state.error)}</p>
         <button type="button" className="btn-secondary mt-3 text-xs" onClick={() => this.setState({ error: null })}>
