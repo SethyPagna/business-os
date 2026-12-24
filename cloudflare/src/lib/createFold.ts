@@ -13,8 +13,8 @@ import { receiveBatchStock } from './productBatches'
 import { appendReceiptNotes, FREE_GOODS_REASON_NOTE } from './stockReceiptGate'
 import { resolveMergedCostDetail, type MergedCostOutlier } from './productDetailRule'
 import { isRealBarcode, normalizeLeadingZeroBarcodeForCleanup } from './productIdentity'
-import { ProductCreateError } from './productWrites'
-import { executeStockMutationBatch, withStockMutationReceipt, PRODUCT_ALREADY_SAVED, type StockMutationAtomicMark, type StockMutationOutcome } from './stockMutationReceipt'
+import { ProductCreateError, joinedFirstAttempt, requestIdUnusedStatement, isRequestIdUsedAbort } from './productWrites'
+import { completedStockMutationReceiptStatement, executeStockMutationBatch, withStockMutationReceipt, PRODUCT_ALREADY_SAVED, type StockMutationAtomicMark, type StockMutationOutcome } from './stockMutationReceipt'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { executeStockTransaction } from './stockTransaction'
 
@@ -60,11 +60,10 @@ export type FoldDuplicate = { id: number; name: string; barcode: string; cost_pr
 export type FoldDestination = { branchId: number | null; quantity: number; landing: BranchEffect | null }
 
 /**
- * What a request that carries a starting quantity is fingerprinted by in the stock-receipt table: the facts that
- * decide the stock delta and where it lands -- NOT the product, which a brand-new create does not have yet. One
- * function for both the create (lib/productWrites.ts writes a completed receipt in its own batch) and the fold
- * (which claims the same receipt), so a resend of one request is recognised as that request whichever of the two
- * the first attempt turned out to be.
+ * What a create request is fingerprinted by in the stock-receipt table: the facts that decide the stock delta, where
+ * it lands, and the figures a user can correct -- NOT the product, which a brand-new create does not have yet. One
+ * function for the create (lib/productWrites.ts) and both folds, so a resend of one request is recognised as that
+ * request whichever of them the first attempt turned out to be.
  */
 export function startingStockFingerprint(body: Record<string, unknown>, destination: { branchId: number | null; quantity: number }): Record<string, unknown> {
   // Absent fields stay out of the stored request, so only what was sent is compared.
@@ -104,7 +103,10 @@ export async function foldCreateIntoExisting(
   body: Record<string, unknown>,
   // Who typed the cost, when that is not the actor of record (an approval: the requester typed it, the reviewer approved).
   costActor: ActorLike = user,
-): Promise<{ item: unknown; product: unknown; id: number; folded_into: number; success: true }> {
+  // The direct route's request id: the fold then writes a completed receipt in its own batch, and a repeat answers
+  // from it without writing.
+  receipt?: { actorId: number; requestId: string; fingerprint: Record<string, unknown> },
+): Promise<Record<string, unknown>> {
   const db = getDb(env)
   const updates: Record<string, unknown> = {}
   const cleanedBarcode = foldBarcodeCleanup(duplicate, body.barcode)
@@ -122,11 +124,12 @@ export async function foldCreateIntoExisting(
     if (merged.cost_price_usd !== undefined) updates.cost_price_usd = merged.cost_price_usd
     if (merged.cost_price_khr !== undefined) updates.cost_price_khr = merged.cost_price_khr
   }
+  const writes: Array<{ sql: string; params: Record<string, unknown> }> = []
+  const movesCost = 'cost_price_usd' in updates || 'cost_price_khr' in updates
   if (Object.keys(updates).length) {
     // The twin moves with the cost in the same UPDATE; the audit row below keeps what the fold chose.
     const written = mirrorCostColumns({ ...updates })
     const setSql = Object.keys(written).map((key) => `${key} = @${key}`).join(', ')
-    const write = { sql: `UPDATE products SET ${setSql}, updated_at = CURRENT_TIMESTAMP WHERE id = @id`, params: { ...written, id: duplicate.id } }
     // U-cost: the folded cost was typed into the product form, so it records
     // the form's product_cost_entries row -- the 0195 triggers re-derive
     // cost_price_usd at every stock movement and honour only a cost with
@@ -136,12 +139,29 @@ export async function foldCreateIntoExisting(
       ...(updates.cost_price_usd !== undefined ? { usd: updates.cost_price_usd as number } : {}),
       ...(updates.cost_price_khr !== undefined ? { khr: updates.cost_price_khr as number } : {}),
     }, { id: actorId(costActor), name: actorSnapshot(costActor) })
-    if ('cost_price_usd' in updates || 'cost_price_khr' in updates) await executeStockTransaction(db, [...(costEntry ? [costEntry] : []), write], 'retry')
-    else await db.prepare(write.sql).run(write.params)
+    if (costEntry) writes.push(costEntry)
+    writes.push({ sql: `UPDATE products SET ${setSql}, updated_at = CURRENT_TIMESTAMP WHERE id = @id`, params: { ...written, id: duplicate.id } })
   }
-  await audit(env, actorId(user), actorSnapshot(user), 'fold', 'product', duplicate.id, {
-    reason: 'create_identity_fold', requestedName: name, incomingBarcode: body.barcode, updates, costOutliers,
-  })
+  const details = { reason: 'create_identity_fold', requestedName: name, incomingBarcode: body.barcode, updates, costOutliers }
+  if (receipt) {
+    try {
+      await executeStockTransaction(db, [
+        requestIdUnusedStatement(receipt.actorId, receipt.requestId),
+        ...writes,
+        completedStockMutationReceiptStatement(receipt.actorId, receipt.fingerprint,
+          "json_object('success',json('true'),'id',@foldedId,'folded_into',@foldedId)", { foldedId: duplicate.id })!,
+        buildAuditStatement(actorId(user), actorSnapshot(user), 'fold', 'product', duplicate.id, details),
+      ], 'once')
+    } catch (error) {
+      if (!isRequestIdUsedAbort(error)) throw error
+      const first = await joinedFirstAttempt(db, receipt.actorId, receipt.requestId, receipt.fingerprint)
+      return { ...first.replayed, replayed: true, item: first.item, product: first.item }
+    }
+  } else {
+    if (movesCost) await executeStockTransaction(db, writes, 'retry')
+    else if (writes.length) await db.prepare(writes[0].sql).run(writes[0].params)
+    await audit(env, actorId(user), actorSnapshot(user), 'fold', 'product', duplicate.id, details)
+  }
   const item = await db.prepare('SELECT * FROM products WHERE id = @id').get({ id: duplicate.id })
   await bumpVersion(env, 'products')
   await broadcast(env, 'products', { action: 'update', id: duplicate.id }).catch(() => {})

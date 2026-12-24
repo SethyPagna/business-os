@@ -2754,7 +2754,15 @@ app.post('/', async (c) => {
       })
       return c.json(normalProductWriteResponse(folded.body), folded.status as 200 | 400 | 403 | 409 | 503)
     }
-    return c.json(normalProductWriteResponse(await foldCreateIntoExisting(c.env, user, duplicate, name, body)))
+    const requestId = normalizeStockMutationRequestId(body.client_request_id)
+    try {
+      return c.json(normalProductWriteResponse(await foldCreateIntoExisting(c.env, user, duplicate, name, body, user,
+        requestId ? { actorId: user.id, requestId, fingerprint: startingStockFingerprint(body, destination) } : undefined)))
+    } catch (error) {
+      const response = productCreateErrorResponse(error)
+      if (response) return c.json(response.body, response.status)
+      throw error
+    }
   }
 
   const imageLimitError = await validateImageGalleryPayload(c.env, user, body)

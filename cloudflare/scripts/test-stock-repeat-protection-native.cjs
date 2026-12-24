@@ -18,6 +18,7 @@ const HOLD_READ = `{ const b = body as any, g = globalThis as any
     if (b.test_stall_read && !g['read:' + b.test_stall_read]) { g['read:' + b.test_stall_read] = 1; await new Promise((r) => setTimeout(r, 2500)) } }
   `
 const ANCHORS = {
+  'lib/createFold.ts': [[/\n  const db = getDb\(env\)\n  const updates: Record<string, unknown> = \{\}/, HOLD]],
   'lib/productWrites.ts': [[/\n  let results\n  try \{ results = await executeStockTransaction/, HOLD]],
   'routes/inventory.ts': [
     [/\n[ \t]*const sourceLots = await listBatchesForProduct\(db, sourceProductId, branchId/, HOLD_READ],
@@ -225,6 +226,75 @@ async function main() {
       t.eq('answer', [answer.status, answer.json?.code], [409, 'product_already_saved'])
       t.eq('no stock added again', await stockOfId(id), 0)
       t.eq('no new product', await named('Powder 3'), 1)
+    })
+
+    // Without starting stock a repeat must not average the cost again, drop a corrected figure, or answer "saved" for stock.
+    const costOf = async (id) => (await world.first('SELECT cost_price_usd AS c FROM products WHERE id = ?', id)).c
+    const writesOf = async (id) => [
+      (await world.first("SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'fold' AND entity = 'product' AND CAST(entity_id AS INTEGER) = ?", id)).n,
+      (await world.first('SELECT COUNT(*) AS n FROM product_cost_entries WHERE product_id = ?', id)).n,
+    ]
+    const costed = async (tag) => {
+      const existing = { name: `Balm ${tag}`, barcode: `7788${tag}00001`, cost_price_usd: 2, stock_quantity: 1, branch_id: main_, client_request_id: `balm_${tag}_request` }
+      const made = await create(existing)
+      const press = { ...existing, cost_price_usd: 6, stock_quantity: 0, client_request_id: `balm0_${tag}_request` }
+      return { press, id: made.json.id }
+    }
+    const zeroCounts = await costed('0')
+    const zeroFold = await create(zeroCounts.press)
+    const zeroNew = await create({ name: 'Count Zero', stock_quantity: 0, branch_id: main_, client_request_id: 'count_zero_request' })
+    console.log(`D1 per create without starting stock: new calls=${d1(zeroNew).calls} statements=${d1(zeroNew).statements}; joining calls=${d1(zeroFold).calls} statements=${d1(zeroFold).statements}`)
+    for (const [label, tag, press] of [
+      ['the same request twice', '1', async (body) => [await create(body), await create(body)]],
+      ['five at once', '2', async (body) => Promise.all(Array.from({ length: 5 }, () => create({ ...body, test_delay_ms: 400 })))],
+      ['a first attempt that lands late', '3', async (body) => { const first = create({ ...body, test_stall: 'balm_late' }); await pause(700); const second = await create({ ...body, test_stall: 'balm_late' }); return [second, await first] }],
+    ]) {
+      await check(`POST /products without starting stock: ${label} changes the joined product once`, async (t) => {
+        const { press: body, id } = await costed(tag)
+        const before = await writesOf(id)
+        const answers = await press(body)
+        for (const [index, answer] of answers.entries()) t.eq(`answer ${index + 1}`, [answer.status, answer.json?.id, answer.json?.folded_into, answer.json?.item?.id], [200, id, id, id])
+        const after = await writesOf(id)
+        t.eq('one fold, one cost entry', [after[0] - before[0], after[1] - before[1]], [1, 1])
+        const cost = await costOf(id)
+        const again = await create(body)
+        t.eq('one more press', [again.status, await costOf(id), await stockOfId(id)], [200, cost, 1])
+        t.eq('and it writes nothing', await writesOf(id), after)
+      })
+    }
+    await check('POST /products without starting stock: a corrected cost or price on the second press is refused and nothing moves', async (t) => {
+      const { press, id } = await costed('4')
+      t.eq('first', (await create(press)).status, 200)
+      const [cost, writes] = [await costOf(id), await writesOf(id)]
+      for (const change of [{ cost_price_usd: 9 }, { selling_price_usd: 7 }]) {
+        const answer = await create({ ...press, ...change })
+        t.eq(Object.keys(change)[0], [answer.status, answer.json?.code], [409, 'product_already_saved'])
+      }
+      t.eq('cost', await costOf(id), cost)
+      t.eq('writes', await writesOf(id), writes)
+    })
+    await check('POST /products: starting stock corrected from 5 to 0 is refused, on a new and on a joined product', async (t) => {
+      const body = { name: 'Five then none', barcode: '778850000001', stock_quantity: 5, branch_id: main_, client_request_id: 'five_none_request' }
+      const first = await create(body)
+      const answer = await create({ ...body, stock_quantity: 0 })
+      t.eq('new product', [first.status, answer.status, answer.json?.code, await stockOfId(first.json.id)], [200, 409, 'product_already_saved', 5])
+      const { press, id } = await joined(t, '5', 5)
+      const second = await create({ ...press, stock_quantity: 0 })
+      t.eq('joined product', [second.status, second.json?.code, await stockOfId(id)], [409, 'product_already_saved', 6])
+    })
+    await check('POST /products: starting stock added on the second press, after a save without stock, is refused', async (t) => {
+      const body = { name: 'None then five', barcode: '778860000001', stock_quantity: 0, branch_id: main_, client_request_id: 'none_five_request' }
+      const first = await create(body)
+      sameAnswer(t, [first, await create(body)])
+      for (const change of [{ stock_quantity: 5 }, { selling_price_usd: 7 }]) {
+        const answer = await create({ ...body, ...change })
+        t.eq(`new product, ${Object.keys(change)[0]}`, [answer.status, answer.json?.code], [409, 'product_already_saved'])
+      }
+      t.eq('one product, no stock', [await named(body.name), await stockOfId(first.json.id)], [1, 0])
+      const { press, id } = await costed('6')
+      t.eq('joined', (await create(press)).status, 200)
+      const answer = await create({ ...press, stock_quantity: 5 })
+      t.eq('joined product', [answer.status, answer.json?.code, await stockOfId(id)], [409, 'product_already_saved', 1])
     })
 
     await check('POST /variant without starting stock: a changed price on the second press answers 409', async (t) => {
