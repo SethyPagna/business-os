@@ -3,7 +3,7 @@ import ClipboardPlus from 'lucide-react/dist/esm/icons/clipboard-plus.js'
 import Hand from 'lucide-react/dist/esm/icons/hand.js'
 import Info from 'lucide-react/dist/esm/icons/info.js'
 import Lock from 'lucide-react/dist/esm/icons/lock.js'
-import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
+import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import Undo2 from 'lucide-react/dist/esm/icons/undo-2.js'
 import type { InventoryCheckTask, InventoryCheckTasksAnswer } from '../../api/inventoryChecksTransport.ts'
 import { fmtDate } from '../../utils/formatters.ts'
@@ -146,6 +146,6 @@ export default function InventoryCheckTasksList({ board, t, canWork, busy, onOpe
 export function TasksReadError({ text, retry, onRetry }: { text: string; retry: string; onRetry: () => void }) {
   return <div role="alert" className="ui-error flex items-center justify-between gap-2">
     <span className="min-w-0 break-words">{text}</span>
-    <button type="button" className="inline-flex h-10 min-h-10 w-10 shrink-0 items-center justify-center rounded-full border-0 bg-transparent text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-zinc-800" aria-label={retry} title={retry} onClick={onRetry}><RotateCcw className="h-4 w-4" aria-hidden="true" /></button>
+    <button type="button" className="inline-flex h-10 min-h-10 w-10 shrink-0 items-center justify-center rounded-full border-0 bg-transparent text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-zinc-800" aria-label={retry} title={retry} onClick={onRetry}><RefreshCw className="h-4 w-4" aria-hidden="true" /></button>
   </div>
 }

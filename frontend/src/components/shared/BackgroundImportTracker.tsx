@@ -11,7 +11,7 @@ import FileWarning from 'lucide-react/dist/esm/icons/file-warning.js'
 import GripVertical from 'lucide-react/dist/esm/icons/grip-vertical.js'
 import Loader2 from 'lucide-react/dist/esm/icons/loader-2.js'
 import PlayCircle from 'lucide-react/dist/esm/icons/play-circle.js'
-import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
+import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import XCircle from 'lucide-react/dist/esm/icons/x-circle.js'
 import { useApp as useAppHook } from '../../app/AppContextCore.tsx'
@@ -1661,7 +1661,7 @@ export default function BackgroundImportTracker() {
                           <FileDown className="mr-1 inline h-3.5 w-3.5" /> {errorsLabel}
                         </button>
                         <button type="button" className="btn-secondary px-2 py-1 text-xs" disabled={busyJobId === job.id} aria-label={`${retryLabel} ${getJobLabel(job)}`} onClick={() => handleRetry(job)}>
-                          <RotateCcw className="mr-1 inline h-3.5 w-3.5" /> {retryLabel}
+                          <RefreshCw className="mr-1 inline h-3.5 w-3.5" /> {retryLabel}
                         </button>
                       </>
                     ) : null}

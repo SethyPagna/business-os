@@ -25,7 +25,7 @@ import CostCalculationFloat from '../shared/CostCalculationFloat.tsx'
 import ScrollText from 'lucide-react/dist/esm/icons/scroll-text.js'
 import { Fragment, Suspense, useEffect, useState, type ReactNode } from 'react'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
-import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
+import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import { branchStockLinesWorthShowing } from '../../utils/branchScope.ts'
 import { productCost } from '../../utils/costDisplay.ts'
@@ -403,7 +403,7 @@ export default function ProductDetailModal({ product: p, salesScope, onClose, on
                     aria-label={T('retry', 'Retry')}
                     title={T('retry', 'Retry')}
                   >
-                    <RotateCcw className="h-4 w-4" />
+                    <RefreshCw className="h-4 w-4" />
                   </button>
                 </div>
               ) : figuresLoading || !figures ? (
@@ -460,7 +460,7 @@ export default function ProductDetailModal({ product: p, salesScope, onClose, on
                     aria-label={T('retry', 'Retry')}
                     title={T('retry', 'Retry')}
                   >
-                    <RotateCcw className="h-4 w-4" />
+                    <RefreshCw className="h-4 w-4" />
                   </button>
                 </div>
               ) : lotsLoading ? (

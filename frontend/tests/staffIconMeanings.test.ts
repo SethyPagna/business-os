@@ -32,6 +32,20 @@ const ROWS: Row[] = [
   { file: 'inventory/ProductDetailModal.tsx', meaning: 'Adjust stock', has: [/<Boxes className="h-4 w-4 shrink-0" \/>\s*<span className="truncate">\{T\('adjust_stock'/], lacks: [icon('sliders-horizontal')] },
   { file: 'products/surfaces/ProductDetailModal.tsx', meaning: 'Adjust stock', has: [/<Boxes className="h-4 w-4" \/>/], lacks: [icon('sliders-horizontal')] },
   { file: 'server/ReadSwitchesPanel.tsx', meaning: 'Read switches', has: [/<ToggleRight className="h-4 w-4" \/>/], lacks: [icon('sliders-horizontal')] },
+  // Refresh and Retry are one picture; Reopen keeps rotate-ccw
+  { file: 'inventory/InventoryCheckCountEditor.tsx', meaning: 'Retry', has: [/failed \? <RefreshCw /], lacks: [icon('rotate-ccw')] },
+  { file: 'inventory/InventoryCheckHistoryFloat.tsx', meaning: 'Retry', has: [/<RefreshCw /], lacks: [icon('rotate-ccw')] },
+  { file: 'inventory/InventoryCheckRows.tsx', meaning: 'Retry', has: [/<RefreshCw /], lacks: [icon('rotate-ccw')] },
+  { file: 'inventory/InventoryCheckTasksList.tsx', meaning: 'Retry', has: [/onClick=\{onRetry\}><RefreshCw /], lacks: [icon('rotate-ccw')] },
+  { file: 'inventory/ProductDetailModal.tsx', meaning: 'Retry', has: [/<RefreshCw /], lacks: [icon('rotate-ccw')] },
+  { file: 'products/ProductsImageOnlyView.tsx', meaning: 'Retry', has: [/<RefreshCw /], lacks: [icon('rotate-ccw')] },
+  { file: 'shared/BackgroundImportTracker.tsx', meaning: 'Retry', has: [/<RefreshCw [^\n]*\{retryLabel\}/], lacks: [icon('rotate-ccw')] },
+  { file: 'shifts/ShiftHistoryModal.tsx', meaning: 'Refresh', has: [/<RefreshCw [^\n]*t\('refresh'\)/], lacks: [icon('rotate-ccw')] },
+  { file: 'pos/ShiftGate.tsx', meaning: 'Reload', has: [/<RefreshCw /], lacks: [icon('rotate-cw')] },
+  { file: 'products/ProductDataGapsSection.tsx', meaning: 'Retry', has: [/<RefreshCw /], lacks: [icon('rotate-cw')] },
+  { file: 'files/FilesProvidersTab.tsx', meaning: 'Refresh', has: [/<RefreshCw /], lacks: [icon('refresh-ccw')] },
+  { file: 'files/FilesResponsesTab.tsx', meaning: 'Refresh', has: [/<RefreshCw /], lacks: [icon('refresh-ccw')] },
+  { file: 'inventory/InventoryCheckApprovalPanel.tsx', meaning: 'Reopen line', has: [/<RotateCcw [^\n]*\/><\/LineButton>/], lacks: [icon('undo-2')] },
 ]
 
 let failures = 0

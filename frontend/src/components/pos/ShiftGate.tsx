@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createBusinessDayWatch, listenForBusinessDay, readShowsDay, type ShiftDayRead } from './businessDayWatch.ts'
 import ArrowRightLeft from 'lucide-react/dist/esm/icons/arrow-right-left.js'
-import RotateCw from 'lucide-react/dist/esm/icons/rotate-cw.js'
+import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import Modal from '../shared/Modal'
 import { actorReadStorageKey, captureActorReadScope, isActorReadScopeCurrent, type ActorReadScope } from '../../api/actorReadScope.ts'
 import { useApp } from '../../AppContext'
@@ -714,7 +714,7 @@ export default function ShiftGate({ children, branchId = null, branchName = null
               ) : null}
               {retired.mode !== 'open_shift' ? (
                 <button type="button" className={retired.mode === 'reload' ? DENSE_BUTTON : DENSE_STEP_BUTTON} onClick={() => window.location.reload()}>
-                  <RotateCw className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />{t('shift_branch_reload')}
+                  <RefreshCw className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />{t('shift_branch_reload')}
                 </button>
               ) : null}
             </div>
