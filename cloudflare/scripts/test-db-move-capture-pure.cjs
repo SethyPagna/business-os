@@ -600,6 +600,104 @@ async function genOnce(core) {
   console.log('PASS the same gen cannot start a second log')
 }
 
+/**
+ * A small database, rows there before the install. Its settings table has two unique keys unless `oneKey`, which is the
+ * shape of the real replaced tables: with two, a replace through one leaves the other's key row behind.
+ */
+function madeUp({ oneKey = false } = {}) {
+  const db = new DatabaseSync(':memory:')
+  db.exec('PRAGMA foreign_keys = ON;' + (oneKey ? MADE_UP.replace('alt TEXT UNIQUE', 'alt TEXT') : MADE_UP))
+  db.exec("INSERT INTO settings VALUES('old1','alt1','x'),('old2','alt2','x')")
+  return db
+}
+
+/** Replaces that remove several rows, a delete of everything, and OR IGNORE, open and refused. */
+async function rareShapes(core) {
+  const db = madeUp()
+  await installed(core, db)
+  const q = (sql) => db.exec(sql)
+  const written = () => Number(db.prepare('SELECT total_changes() AS n').get().n)
+  const count = (table) => db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n
+
+  const gone = db.prepare('SELECT rowid AS r FROM settings').all().map((row) => `settings:${row.r}`)
+  q("INSERT INTO settings VALUES('keep','keep','x')")
+  const two = noEscape(db, () => q("INSERT OR REPLACE INTO settings VALUES('old1','alt2','new')"), 'replace through two keys')
+  assert.ok(gone.every((key) => two.includes(key)) && two.length === 3, `both replaced rows are logged (${two})`)
+
+  q("INSERT INTO system_flags(key,value) VALUES('a','x'),('b','x'),('c','x'),('z','x')")
+  const many = noEscape(db, () => q(`INSERT OR REPLACE INTO system_flags(key,value) SELECT value,'m' FROM json_each('["a","b","c"]')`), 'replace of many')
+  assert.equal(many.length, 6, `three rows left and three arrived (${many})`)
+
+  const rows = count('system_flags')
+  assert.equal(noEscape(db, () => q('DELETE FROM system_flags'), 'delete without WHERE').length, rows)
+  assert.equal(db.prepare("SELECT count(*) AS n FROM _move_key WHERE tbl='system_flags'").get().n, 0, 'and its key rows go')
+
+  q("INSERT INTO uniq(id,k,v) VALUES(1,'k1','x'),(2,'k2','x')")
+  const at = written()
+  q("UPDATE OR IGNORE uniq SET k='k1' WHERE id=2")
+  assert.equal(written() - at, 0, 'a blocked update writes nothing')
+  assert.deepEqual(logAfter(db, () => q("UPDATE OR IGNORE uniq SET k='k9'")), ['uniq:1'], 'only the row that changed')
+
+  setRoute(db, 'left')
+  for (const sql of ["INSERT OR IGNORE INTO uniq(id,k,v) VALUES(3,'k3','x')", "UPDATE OR IGNORE uniq SET v='y' WHERE id=1"]) {
+    const before = snapshot(db, ['uniq'])
+    assert.throws(() => q(sql), /database_moved/, sql)
+    assert.deepEqual(snapshot(db, ['uniq']), before, `${sql}: nothing written`)
+  }
+  console.log('PASS replace of two rows and of many, delete without WHERE, UPDATE OR IGNORE, OR IGNORE when refused')
+}
+
+/** Saves between the transactions of an install: a table that has its triggers by then logs them. */
+async function savesDuringInstall(core) {
+  const db = madeUp({ oneKey: true })
+  const driver = core.createD1Driver(d1Over(db))
+  let saves = 0
+  let checked = 0
+  const busy = {
+    ...driver,
+    atomic: async (stmts, options) => {
+      saves += 1
+      const sql = `INSERT OR REPLACE INTO settings(key, value) VALUES ('old${1 + (saves % 2)}', '${saves}')`
+      if (master(db).some((row) => row.name === '_move_i_settings')) {
+        checked += 1
+        noEscape(db, () => db.exec(sql), `save ${saves} during install`)
+      } else db.exec(sql)
+      return driver.atomic(stmts, options)
+    },
+  }
+  await core.installCapture(busy, { phase: 'live', gen: 1 })
+  assert.ok(checked > 2, `saves reached a captured table during the install (${checked})`)
+  assert.equal(await complete(core, driver), true, 'and the key map matches')
+  console.log(`PASS saves during install: ${checked} of ${saves} hit a captured table, none escaped`)
+}
+
+/** Two installs, started together or one in the middle of the other; running install again always ends whole. */
+async function twoInstalls(core) {
+  const options = { phase: 'live', gen: 1 }
+  for (const startSecondAt of [1, 6]) {
+    const db = madeUp({ oneKey: true })
+    const driver = core.createD1Driver(d1Over(db))
+    let calls = 0
+    let second
+    const first = core.installCapture({
+      ...driver,
+      atomic: async (stmts, opts) => {
+        calls += 1
+        if (calls === startSecondAt) second = core.installCapture(driver, options)
+        return driver.atomic(stmts, opts)
+      },
+    }, options)
+    const outcomes = await Promise.allSettled([first])
+    outcomes.push(...await Promise.allSettled([second]))
+    assert.ok(outcomes.some((one) => one.status === 'fulfilled'), `one install succeeds (second at call ${startSecondAt})`)
+    noTriggerWithoutTables(db, 'two installs')
+    for (const table of (await core.installCapture(driver, options)).gapTables) await core.clearCaptureGap(driver, table)
+    assert.equal(await complete(core, driver), true)
+    noEscape(db, () => db.exec("INSERT OR REPLACE INTO settings VALUES('old1','alt9','after')"), 'after two installs')
+  }
+  console.log('PASS two installs at once end in one whole capture')
+}
+
 /** captureComplete's answer as a yes or no. */
 async function complete(core, driver) {
   const answer = await core.captureComplete(driver)
@@ -667,6 +765,12 @@ async function mutants() {
     ['repair forgets the gap', [['...(begun ? wanted.map(', '...(!begun ? wanted.map(']], gapStays],
     ['a missing key index is not seen', [['problems.push(`missing_index:', 'void (`missing_index:']], gapStays],
     ['the key map is not compared', [['Number(counts.held) !== Number(counts.entries) || Number(counts.stray) !== 0', 'false']], gapStays],
+    ['only the first unique key is kept', [['(replaceKeys ?? []).flatMap(', '(replaceKeys ?? []).slice(0, 1).flatMap(']], rareShapes],
+    ['a blocked update is logged', [["trigger('u', 'AFTER UPDATE'", "trigger('u', 'BEFORE UPDATE'"]], rareShapes],
+    ['ignore is not refused', [["RAISE(ABORT,'database_moved')", '1']], rareShapes],
+    ['a group is not one transaction', [['await driver.atomic(group.map((sql) => stmt(sql)))', 'for (const sql of group) await driver.atomic([stmt(sql)])']], savesDuringInstall],
+    ['a used gen starts a second log', [["throw new CopyRefusal('move_gen_used')", 'void 0']], genOnce],
+    ['removal opens a shut database', [["(phase !== 'live' && phase !== options.confirmPhase)", 'false']], removeShut],
     // Without the phase check too, or it fails first on the missing route table.
     ['tables dropped first', [['const last = groups.pop() ?? []', "await driver.atomic(dropTables.map((sql) => stmt(sql)))\n  const last = groups.pop() ?? []"], ['.map((group) => [samePhase, ...group])', '']], cutOff],
   ]
@@ -788,7 +892,7 @@ async function sameAsThreeReads(core) {
   console.log(`PASS ${after.length} statements: same rows, log, key map, counts and errors as with the separate refusal (${refused} refused)`)
 }
 
-const CHECKS = [planIgnoresTheMove, everyTable, everyPhase, writeShapes, cutOff, smallGroups, repair, gapStays, removeShut, unsupportedKeys, keyMapLeftOut, genOnce, logNumbers, sameAsThreeReads, sweep]
+const CHECKS = [planIgnoresTheMove, everyTable, everyPhase, writeShapes, cutOff, smallGroups, repair, gapStays, removeShut, unsupportedKeys, keyMapLeftOut, genOnce, logNumbers, rareShapes, savesDuringInstall, twoInstalls, sameAsThreeReads, sweep]
 
 async function main() {
   const core = load()
