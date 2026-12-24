@@ -134,12 +134,15 @@ assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /
   assert.ok(barLayer > Math.max(...dialogLayers), `the bar (${barLayer}) is above every dialog layer (${Math.max(...dialogLayers)})`)
 
   // The question opens above every window, the product sheet and "Discard unsaved changes?" included, and under the toasts.
-  const lift = /const liftAboveWindows = (\(node: HTMLElement \| null\) => \{[^\n]*\})\n/.exec(app)?.[1]
-  assert.ok(lift, 'the question lifts its own dialog')
-  const layer = { style: { zIndex: '' } }
-  new Function(`return ${lift.replace(': HTMLElement | null', '').replace('<HTMLElement>', '')}`)()({ closest: (selector: string) => (selector === '.fixed.inset-0' ? layer : null) })
-  assert.ok(Number(layer.style.zIndex) > Math.max(...dialogLayers) && Number(layer.style.zIndex) < 1100, `question layer ${layer.style.zIndex}`)
-  assert.match(banner, /message: <span ref=\{liftAboveWindows\}>\{translateOr\(t, 'restart_unsaved_message'/)
+  const asked = /askToConfirm\(\{[\s\S]*?\}\)/.exec(banner)?.[0] || ''
+  const named = /layer: '(\w+)',/.exec(asked)?.[1]
+  const source_ = (file: string) => readFileSync(new URL(file, source), 'utf8')
+  const classFor = /\$\{(layer === [^}]*'z-\[\d+\]')\}/.exec(source_('components/shared/Modal.tsx'))?.[1]
+  assert.ok(named && classFor, 'the question names a layer and Modal turns layers into classes')
+  const lifted = Number(/z-\[(\d+)\]/.exec(new Function('layer', `return ${classFor}`)(named) as string)?.[1])
+  assert.ok(lifted > Math.max(...dialogLayers.filter((value) => value !== lifted)) && lifted < 1100, `question layer ${lifted}`)
+  assert.match(source_('components/shared/ConfirmDialog.tsx'), /layer=\{resolvedLayer\}/, 'ConfirmDialog hands the layer to Modal')
+  assert.doesNotMatch(app, /liftAboveWindows|style\.zIndex/)
 
   assert.match(banner, /if \(pressedRef\.current\) return\s+pressedRef\.current = true\s+setRestarting\(true\)/)
   assert.match(banner, /disabled=\{restarting\}/)
