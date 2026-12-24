@@ -11,9 +11,9 @@ import { SqlError } from './sql/errors'
 export const MOVE_ROUTE_TABLE = '_move_route'
 export const MOVE_LOG_TABLE = '_move_log'
 /** Which row holds each unique key of a replaced table. */
-export const MOVE_KEY_TABLE = '_move_key'
+const MOVE_KEY_TABLE = '_move_key'
 /** Tables whose writes may be missing from the log. */
-export const MOVE_GAP_TABLE = '_move_gap'
+const MOVE_GAP_TABLE = '_move_gap'
 const MOVE_KEY_INDEX = '_move_key_k'
 
 export type MovePhase = 'live' | 'holding' | 'left' | 'returning' | 'follower' | 'ready'

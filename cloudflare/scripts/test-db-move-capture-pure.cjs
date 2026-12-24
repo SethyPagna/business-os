@@ -770,7 +770,8 @@ async function mutants() {
     ['ignore is not refused', [["RAISE(ABORT,'database_moved')", '1']], rareShapes],
     ['a group is not one transaction', [['await driver.atomic(group.map((sql) => stmt(sql)))', 'for (const sql of group) await driver.atomic([stmt(sql)])']], savesDuringInstall],
     ['a used gen starts a second log', [["throw new CopyRefusal('move_gen_used')", 'void 0']], genOnce],
-    ['removal opens a shut database', [["(phase !== 'live' && phase !== options.confirmPhase)", 'false']], removeShut],
+    ['a key with a condition is taken', [['Number(index.partial) !== 0', 'false']], unsupportedKeys],
+    ['removal opens a shut database',[["(phase !== 'live' && phase !== options.confirmPhase)", 'false']], removeShut],
     // Without the phase check too, or it fails first on the missing route table.
     ['tables dropped first', [['const last = groups.pop() ?? []', "await driver.atomic(dropTables.map((sql) => stmt(sql)))\n  const last = groups.pop() ?? []"], ['.map((group) => [samePhase, ...group])', '']], cutOff],
   ]

@@ -7,9 +7,9 @@
 //  2. The 3-line sale save, many times, alternating: time, rows read, rows written. Under 20 ms slower.
 //  3. Single write shapes as SQL: same results, row numbers and errors; rows and time of each.
 //  4. The phases, apply_pass and unixepoch('now','subsec') on D1; removing leaves the schema as it was.
-// MOVE_CAPTURE_MUTANT=no-replace|no-refusal breaks the module (this test must then fail); MOVE_CAPTURE_SKIP=routes
-// leaves out 1 and 2. MOVE_CAPTURE_PART=routes|cost|shapes runs only 1, only 2 (with the 86-line cancel) or only 3 and 4,
-// each with install and remove, for a shorter process.
+// MOVE_CAPTURE_MUTANT=no-replace|no-refusal breaks the module (this test must then fail).
+// MOVE_CAPTURE_PART=routes|cost|shapes runs only 1, only 2 (with the 86-line cancel) or only 3 and 4, each with install
+// and remove, for a shorter process. MOVE_CAPTURE_ONLY=<pattern> limits the routes.
 // CAPTURE_REPORT=<file> writes the measured tables as markdown.
 // Run: node scripts/test-db-move-capture-native.cjs
 const assert = require('node:assert/strict')
@@ -25,7 +25,6 @@ const MUTANTS = {
   'no-refusal': [["RAISE(ABORT,'database_moved')", '1']],
 }
 const core = loadMoveCapture(MUTANTS[process.env.MOVE_CAPTURE_MUTANT] ?? [])
-const SKIP_ROUTES = process.env.MOVE_CAPTURE_SKIP === 'routes'
 const SALES = Number(process.env.MOVE_CAPTURE_SALES) || 30
 const CANCELS = 11
 const PART = process.env.MOVE_CAPTURE_PART
@@ -334,7 +333,7 @@ async function install(world) {
 }
 
 async function main() {
-  const tier = !SKIP_ROUTES && runs('routes') ? 'paid' : 'free'
+  const tier = runs('routes') ? 'paid' : 'free'
   const plain = await bootWorld({ tier, seedTier: 'free' })
   const captured = await bootWorld({ tier, seedTier: 'free' })
   try {
@@ -352,8 +351,8 @@ async function main() {
     out(`# Capture cost on local D1`)
     out('')
     out(`${tables.length} tables, ${triggers} triggers. Install: ${installMs.toFixed(0)} ms, ${groups.length} groups, longest ${Math.max(...groups).toFixed(0)} ms.`)
-    if (!SKIP_ROUTES && runs('routes')) await routes(plain, captured, tables)
-    if (!SKIP_ROUTES && runs('cost')) {
+    if (runs('routes')) await routes(plain, captured, tables)
+    if (runs('cost')) {
       const slower = await sales(plain, captured)
       await cancels(plain, captured)
       assert.ok(slower < 20, `the 3-line sale is ${slower} ms slower with capture`)
