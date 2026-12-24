@@ -32,7 +32,12 @@ function loadReal(relPath, requireOverrides = {}) {
   return moduleObj.exports
 }
 
-const cascade = loadReal('lib/renameCascade.ts', { './db': {} })
+const contactDuplicates = loadReal('lib/contactDuplicates.ts', {
+  './contactOptions': loadReal('lib/contactOptions.ts'),
+  './phone': loadReal('lib/phone.ts'),
+  './sqlBinding': loadReal('lib/sqlBinding.ts'),
+})
+const cascade = loadReal('lib/renameCascade.ts', { './db': {}, './contactDuplicates': contactDuplicates })
 let passed = 0
 
 async function check(name, fn) {

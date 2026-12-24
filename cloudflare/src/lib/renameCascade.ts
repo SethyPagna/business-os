@@ -17,6 +17,7 @@
 // history, only the live catalog.
 
 import type { D1Compat } from './db'
+import { contactNameKeys, contactNameSql } from './contactDuplicates'
 
 export type RenameKind = 'category' | 'brand' | 'unit' | 'supplier' | 'product_name'
 
@@ -280,9 +281,13 @@ export async function computeRenameImpact(db: D1Compat, kind: RenameKind, from: 
     impact.batches = Number((await db.prepare(
       `SELECT COUNT(*) AS n FROM product_batches pb WHERE lower(trim(COALESCE(pb.supplier_name, ''))) = @from`,
     ).get<{ n: number }>(params))?.n || 0)
-    impact.target_exists = Boolean(await db.prepare(
-      `SELECT 1 AS x FROM suppliers WHERE lower(trim(name)) = @to LIMIT 1`,
-    ).get(params))
+    // The rule the save uses. The record being renamed can match its own new name (a hidden character taken out), so one
+    // row still carrying the old name is set aside.
+    const taken = await db.prepare(
+      `SELECT name FROM suppliers WHERE ${contactNameSql('name')} IN (@nameKey, @nameKeyNfd) LIMIT 2`,
+    ).all<{ name: string }>(contactNameKeys(to))
+    const self = taken.some((row) => String(row.name).trim().toLowerCase() === from.trim().toLowerCase()) ? 1 : 0
+    impact.target_exists = taken.length > self
   } else {
     impact.group_rows = Number((await db.prepare(
       `SELECT COUNT(*) AS n FROM products p WHERE p.name_key = @from AND p.is_active = 1`,

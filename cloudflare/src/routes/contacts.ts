@@ -1988,7 +1988,18 @@ function registerContactRoutes(config: ContactConfig) {
     // record into the existing one instead of saving the edit, silently and
     // without asking, same as the create path just above.
     if (duplicateDecision.resolvedExisting) {
-      const keeper = await db.prepare(`SELECT * FROM ${config.table} WHERE id = @id`).get<Record<string, unknown>>({ id: duplicateDecision.resolvedExisting.id })
+      // Only names equal as typed fold without asking. One that matches only by the wider rule (a character the screen does
+      // not show) is a rename to refuse like any other contact's, or an ordinary edit to save.
+      const plainName = (value: unknown) => String(value ?? '').trim().toLowerCase()
+      const plainTwin = duplicateDecision.matches.find((match) => match.severity !== 'phone_conflict' && plainName(match.name) === plainName(name))
+      if (!plainTwin && nameChanged) {
+        return c.json({
+          error: `"${name}" already exists. Open Conflicts and explicitly choose which record to keep, or cancel this rename.`,
+          code: 'merge_required',
+          duplicate: { id: duplicateDecision.resolvedExisting.id, name: duplicateDecision.resolvedExisting.name },
+        }, 409)
+      }
+      const keeper = plainTwin && await db.prepare(`SELECT * FROM ${config.table} WHERE id = @id`).get<Record<string, unknown>>({ id: plainTwin.id })
       if (keeper) {
         // The fold repoints this supplier's products and lots onto the kept one: a product supplier change.
         const foldDenied = await refuseSupplierContactProductChange(db, user, config, { names: [String(current.name || '')], supplierIds: [Number(id)] })
