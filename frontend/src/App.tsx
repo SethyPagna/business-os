@@ -823,7 +823,8 @@ function useSyncErrorBanner(user: AppUser | null) {
   return {
     syncError: bannerCurrent ? syncError : null,
     transientOutage: bannerCurrent ? transientOutage : null,
-    appUpdate,
+    // One bar at a time: the old-app bar offers its own restart in the same place.
+    appUpdate: bannerCurrent && syncError && presentWriteError(syncError, (key) => key).restart ? null : appUpdate,
     clearAppUpdate: () => {
       if (appUpdate) dismissedAppUpdateRef.current = persistentNoticeFingerprint('app-update', appUpdate)
       setAppUpdate(null)

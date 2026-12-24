@@ -128,6 +128,18 @@ assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /
     assert.ok(en[key] && km[key] && /[ក-៿]/.test(km[key]), `${key} is a real pair`)
   }
 }
+// One bar at a time: the ordinary "New version ready" bar sits in the same place and its button refuses over unsaved work.
+{
+  const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8')
+  const hook = app.slice(app.indexOf('function useSyncErrorBanner('), app.indexOf('function useDeferredImportTrackerMount('))
+  const line = /appUpdate: (bannerCurrent && [^\r\n]*? \? null : appUpdate),/.exec(hook)?.[1]
+  assert.ok(line, 'the hook hides the ordinary bar while the old-app bar shows')
+  const shown = (bannerCurrent: boolean, syncError: object | null) => new Function('bannerCurrent', 'syncError', 'appUpdate', 'presentWriteError', `return ${line}`)(bannerCurrent, syncError, 'waiting', presentWriteError)
+  assert.equal(shown(true, { code: 'client_request_id_required' }), null)
+  assert.equal(shown(true, { code: 'validation_failed' }), 'waiting')
+  assert.equal(shown(true, null), 'waiting', 'it comes back when the old-app bar goes')
+  assert.equal(shown(false, { code: 'client_request_id_required' }), 'waiting', 'no old-app bar is drawn for another user')
+}
 assert.notEqual(presentWriteError({ code: 'validation_failed' }, translate(en)).restart, true)
 
 const rejectedKhmer = presentWriteError({ code: 'validation_failed' }, translate(km))
