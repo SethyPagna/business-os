@@ -587,9 +587,72 @@ check('the page: a lost or failed answer to a decision is "result unknown"', asy
     await submit(t, request())
     const page = await openShops(answering(b, (method, url, answer) => (url.endsWith('/approve') ? lose() : answer)))
     await approveOnPage(page, code)
-    assert.deepEqual(page.shown(), ['Result unknown. Reload.'])
+    assert.deepEqual([page.text('message'), page.shown()], ['Result unknown. Reload.', []])
     assert.equal(page.form().elements.code.value, '')
   }
+})
+
+const UNKNOWN_KM = 'មិនដឹងលទ្ធផល។ សូមផ្ទុកឡើងវិញ។'
+const LIST_FAILED_KM = 'មិនបានផ្ទុកបញ្ជី។ សូមផ្ទុកឡើងវិញ។'
+const offline = () => { throw new Error('offline') }
+const failedWith = (status) => () => ({ status, body: { code: 'server_error' } })
+
+check('the page: a lost result stays when the language changes while the call is on its way', async () => {
+  const { t, b, code } = await owner()
+  await submit(t, request())
+  let release
+  const held = new Promise((resolve) => { release = resolve })
+  const page = await openShops(answering(b, async (method, url, answer) => {
+    if (!url.endsWith('/approve')) return answer
+    await held
+    return offline()
+  }))
+  await page.press('Approve')
+  page.form().elements.code.value = code()['X-Console-Code']
+  page.form().dispatch('submit')
+  page.ids.lang.dispatch('click')
+  release()
+  await page.settle()
+  assert.equal(page.text('message'), UNKNOWN_KM)
+  await page.language()
+  assert.equal(page.text('message'), 'Result unknown. Reload.')
+})
+
+check('the page: a failed opening says the list is not loaded, stays signed in and draws no list', async () => {
+  const { t, b } = await owner()
+  await submit(t, request())
+  for (const [path, fail] of [['/api/me', failedWith(500)], ['/api/me', failedWith(429)], ['/api/me', offline],
+    ['/api/plans', failedWith(500)], ['/api/plans', offline], ['/api/shops', failedWith(500)]]) {
+    const page = await openShops(answering(b, (method, url, answer) => (url === path ? fail() : answer)))
+    const drawn = () => [page.redirects, page.text('message'), page.text('count'), page.text('waiting'), page.text('shops')]
+    assert.deepEqual(drawn(), [[], 'List not loaded. Reload.', '', '', ''], path)
+    await page.language()
+    assert.deepEqual(drawn(), [[], LIST_FAILED_KM, '', '', ''], path)
+  }
+})
+
+check('the page: only a 401 sends to sign-in', async () => {
+  const { t } = await owner()
+  const page = await openShops(t.browser('198.51.100.9'))
+  assert.deepEqual([page.redirects, page.text('message')], [['/signin'], ''])
+})
+
+check('the page: a token from an older session says "Reload."', async () => {
+  const { t, b, code } = await owner()
+  await submit(t, request())
+  const page = await openShops({
+    request: (method, url, options) => b.request(method, url, url.endsWith('/approve')
+      ? { ...options, headers: { ...options.headers, 'X-Console-Token': 'stale' } } : options),
+  })
+  await approveOnPage(page, code)
+  assert.deepEqual(page.shown(), ['Reload.'])
+  assert.equal(requests(t)[0].state, 'requested')
+})
+
+check('the page: the fixed words are Khmer before any call is answered', async () => {
+  const page = await openShops({ request: () => new Promise(() => {}) }, { language: 'km', answered: false })
+  assert.deepEqual(page.fixed(), ['ទំព័រដើម', 'សំណើកំពុងរង់ចាំ', 'មើលទៀត', 'ហាង'])
+  assert.deepEqual([page.text('lang'), page.text('waiting'), page.text('message')], ['English', '', ''])
 })
 
 check('the page: "Show more" pressed twice loads one page', async () => {

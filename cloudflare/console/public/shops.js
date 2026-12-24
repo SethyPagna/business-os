@@ -10,7 +10,7 @@
       address_taken: 'This address is taken.', address_rule: '3 to 30 letters, numbers or hyphens.', address_reserved: 'This address is reserved.',
       code_wrong: 'Wrong code.', code_required: 'Enter the code.', changed: 'This request changed. Reload.',
       too_long: 'Too long.', invalid_characters: 'Not allowed characters.', plan_unknown: 'Choose a plan.',
-      too_many_attempts: 'Too many tries. Wait, then try again.', failed: 'It did not work. Try again.',
+      too_many_attempts: 'Too many tries. Wait, then try again.', failed: 'It did not work. Try again.', token_refused: 'Reload.',
       reference: 'Reference', request_approved: 'Approved', request_refused: 'Refused',
       unknown: 'Result unknown. Reload.', list_failed: 'List not loaded. Reload.',
     },
@@ -22,7 +22,7 @@
       address_taken: 'អាសយដ្ឋាននេះមានគេប្រើហើយ។', address_rule: 'អក្សរ លេខ ឬសញ្ញា - ពី ៣ ដល់ ៣០ តួ។', address_reserved: 'អាសយដ្ឋាននេះបានបម្រុងទុក។',
       code_wrong: 'លេខកូដមិនត្រឹមត្រូវ។', code_required: 'បញ្ចូលលេខកូដ។', changed: 'សំណើនេះបានផ្លាស់ប្តូរ។ សូមផ្ទុកឡើងវិញ។',
       too_long: 'វែងពេក។', invalid_characters: 'មានតួអក្សរមិនអនុញ្ញាត។', plan_unknown: 'ជ្រើសកញ្ចប់។',
-      too_many_attempts: 'ព្យាយាមច្រើនពេក។ រង់ចាំ រួចសាកម្ដងទៀត។', failed: 'មិនបានជោគជ័យ។ សូមសាកម្ដងទៀត។',
+      too_many_attempts: 'ព្យាយាមច្រើនពេក។ រង់ចាំ រួចសាកម្ដងទៀត។', failed: 'មិនបានជោគជ័យ។ សូមសាកម្ដងទៀត។', token_refused: 'សូមផ្ទុកឡើងវិញ។',
       reference: 'លេខយោង', request_approved: 'បានយល់ព្រម', request_refused: 'បានបដិសេធ',
       unknown: 'មិនដឹងលទ្ធផល។ សូមផ្ទុកឡើងវិញ។', list_failed: 'មិនបានផ្ទុកបញ្ជី។ សូមផ្ទុកឡើងវិញ។',
     },
@@ -33,9 +33,16 @@
   const word = (key) => TEXT[language][key] || TEXT[language].failed
 
   let token = ''
-  let data = { waiting: 0, requests: [], shops: [], nextBefore: null }
+  // Null until the list is read: an unread list is never drawn as an empty one.
+  let data = null
   let plans = []
   let open = null
+  // Kept by its key, so a redraw keeps it and puts it in the chosen language.
+  let messageKey = ''
+  const say = (key) => {
+    messageKey = key
+    byId('message').textContent = key ? word(key) : ''
+  }
 
   const make = (tag, className, text) => {
     const node = document.createElement(tag)
@@ -106,6 +113,7 @@
     form.addEventListener('submit', async (event) => {
       event.preventDefault()
       confirm.disabled = true
+      say('')
       for (const node of [problem, ...Object.values(form.errors)]) node.hidden = true
       const sent = Object.fromEntries(new FormData(form))
       const body = kind === 'approve'
@@ -124,7 +132,8 @@
       // These answers come after the code was checked, so it is spent.
       if (status === 404 || status === 409 || status >= 500) form.elements.code.value = ''
       const fields = result?.json.fields
-      if (status >= 500) show(problem, 'unknown')
+      // Said by the page, not the form: the form may have been drawn again meanwhile.
+      if (status >= 500) say('unknown')
       else if (fields) for (const [name, reason] of Object.entries(fields)) show(form.errors[name] || problem, reason)
       else if (result.json.code === 'address_taken') show(form.errors.address, 'address_taken')
       else if (result.json.code === 'code_wrong' || result.json.code === 'code_required') {
@@ -181,6 +190,8 @@
     document.documentElement.lang = language
     for (const node of document.querySelectorAll('[data-shops]')) node.textContent = word(node.dataset.shops)
     byId('lang').textContent = language === 'en' ? 'ខ្មែរ' : 'English'
+    say(messageKey)
+    if (!data) return
     const newest = (waits) => data.requests.filter((r) => (r.state === 'requested') === waits).sort((a, b) => b.id - a.id)
     const waiting = newest(true)
     byId('count').textContent = `(${data.waiting})`
@@ -193,12 +204,10 @@
     byId('shops').replaceChildren(...data.shops.map(shopRow))
   }
 
-  const listFailed = () => { byId('message').textContent = word('list_failed') }
-
   async function load() {
     const result = await call('/api/shops').catch(() => null)
-    if (!result || !result.ok) return listFailed()
-    byId('message').textContent = ''
+    if (!result || !result.ok) return say('list_failed')
+    say('')
     data = result.json
     render()
   }
@@ -215,13 +224,13 @@
     const shown = data
     const result = await call(`/api/shops?before=${shown.nextBefore}`).catch(() => null)
     more.disabled = false
-    if (!result || !result.ok) return listFailed()
+    if (!result || !result.ok) return say('list_failed')
     // The list was loaded afresh meanwhile: this page belongs to the old one.
     if (data !== shown) return
     // A row decided elsewhere comes again in the other group: the newer copy replaces the older.
     const rows = new Map([...shown.requests, ...result.json.requests].map((r) => [r.id, r]))
     data = { ...result.json, requests: [...rows.values()] }
-    byId('message').textContent = ''
+    if (messageKey === 'list_failed') say('')
     render()
   })
 
@@ -230,17 +239,23 @@
   const touch = async () => {
     if (!token || Date.now() - touched < 5 * 60 * 1000) return
     touched = Date.now()
-    await call('/api/session/touch', {})
+    await call('/api/session/touch', {}).catch(() => null)
   }
   for (const type of ['click', 'keydown']) document.addEventListener(type, touch)
 
+  // The fixed words are in the chosen language before anything answers.
+  render()
+  // Only a 401 sends to sign-in, and call() does that. Without the plans no form can be used.
   ;(async () => {
     const me = await call('/api/me')
-    if (!me.ok) return location.replace('/signin')
+    if (me.status === 401) return
+    if (!me.ok) return say('list_failed')
     token = me.json.token
     await touch()
     const draft = await call('/api/plans')
-    plans = draft.json.plans || []
+    if (draft.status === 401) return
+    if (!draft.ok || !draft.json.plans) return say('list_failed')
+    plans = draft.json.plans
     await load()
-  })()
+  })().catch(() => say('list_failed'))
 })()

@@ -78,16 +78,22 @@ async function openHome(client) {
   }
 }
 
-// client: a harness browser.
-async function openShops(client) {
+// client: a harness browser. answered: false for a client whose requests never end.
+async function openShops(client, { language = 'en', answered = true } = {}) {
   const ids = Object.fromEntries(['lang', 'count', 'waiting', 'more', 'shops', 'message'].map((id) => [id, new Node('div')]))
+  // The words that stand in shops.html; the "Show more" button is one of them.
+  const fixed = [...publicFile('shops.html').matchAll(/<(\w+)[^>]*\bdata-shops="([a-z_]+)"/g)].map(([, tag, key]) => {
+    const node = key === 'more' ? ids.more : new Node(tag)
+    node.dataset.shops = key
+    return node
+  })
   const redirects = []
-  const stored = new Map()
+  const stored = new Map([['lang', language]])
   const document = {
     body: { dataset: { page: 'shops' } },
     documentElement: {},
     getElementById: (id) => ids[id],
-    querySelectorAll: () => [],
+    querySelectorAll: () => fixed,
     createElement: (tag) => new Node(tag),
     addEventListener: () => {},
   }
@@ -95,10 +101,11 @@ async function openShops(client) {
   new Function('document', 'fetch', 'location', 'localStorage', 'FormData', publicFile('shops.js'))(
     document, fetch, { replace: (to) => redirects.push(to) }, storage(stored), FormValues,
   )
-  await settle()
+  if (answered) await settle()
   const find = (id, test) => ids[id].all().find(test)
   return {
     ids, redirects, stored, settle,
+    fixed: () => fixed.map((node) => node.textContent),
     text: (id) => ids[id].textContent,
     form: () => find('waiting', (node) => node.tag === 'form'),
     async press(label, id = 'waiting') { find(id, (node) => node.tag === 'button' && node.textContent === label).dispatch('click'); await settle() },

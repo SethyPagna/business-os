@@ -8,3 +8,5 @@
 .error { display: block; color: #111; background: #fecaca; padding: 0.3rem 0.5rem; border-radius: 4px; margin: 0.25rem 0; }
 .decision label span.error[hidden] { display: none; }
 #count { white-space: nowrap; }
+/* A lost result is said here, so it stays in view. */
+#message { position: sticky; bottom: 0; margin: 0; }
