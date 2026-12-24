@@ -4,6 +4,7 @@
 //
 // Run: node tests/productCreateRequestIdDraft.test.ts
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { act } from 'react'
 import { createHarness, propsOf } from './mountedComponentHarness.ts'
 import { clearWorkDraft, readWorkDraft, scopedWorkDraftKey } from '../src/utils/workDrafts.ts'
@@ -89,6 +90,33 @@ try {
   assert.equal(new Set(sent.slice(before)).size, 1, `one stock addition over both presses (ids ${sent.slice(before).join(', ')})`)
   await grouped.unmount()
   console.log('PASS grouping by name keeps the request id')
+
+  // A kept draft with another product typed over it still sends its id (the first save may have added stock), so the
+  // refusal has to say the way out, and that way out has to work from the screen.
+  clearWorkDraft(draftKey())
+  matches = []
+  const kept = await open()
+  await typeName(kept, 'Unconfirmed product')
+  await press(kept)
+  await kept.unmount()
+  const overtyped = await open()
+  await typeName(overtyped, 'A different product')
+  await press(overtyped)
+  assert.equal(sent.at(-1), sent.at(-2), 'the id stays until the draft is discarded')
+  for (const pack of ['en', 'km']) {
+    const sentence = JSON.parse(readFileSync(new URL(`../src/lang/${pack}.json`, import.meta.url), 'utf8')).product_already_saved
+    assert.match(sentence, pack === 'en' ? /discard this form/i : /បោះបង់/, `${pack}: the refusal says to discard the form`)
+  }
+  await overtyped.click(overtyped.find(node => node.tagName === 'BUTTON' && String(propsOf(node).className || '') === 'btn-secondary min-h-11', 'cancel'))
+  await overtyped.click(overtyped.button('Discard'))
+  assert.equal(readWorkDraft(draftKey()), null, 'Cancel then Discard drops the draft')
+  await overtyped.unmount()
+  const next = await open()
+  await typeName(next, 'A different product')
+  await press(next)
+  assert.notEqual(sent.at(-1), sent.at(-2), 'a new id for the new product')
+  await next.unmount()
+  console.log('PASS a kept draft keeps its id, and discarding it from the form frees the next product')
 } finally {
   await harness.close()
 }

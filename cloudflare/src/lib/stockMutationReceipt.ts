@@ -469,7 +469,7 @@ export const STOCK_MUTATION_INVALID_ID = {
  * line again, which here would add the starting stock a second time.
  */
 export const PRODUCT_ALREADY_SAVED = {
-  error: 'This product was already saved with other details. Open it in Products to correct it.',
+  error: 'This product was already saved with other details. Open it in Products to correct it. To add another product, discard this form first.',
   code: 'product_already_saved',
 }
 

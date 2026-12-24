@@ -75,7 +75,7 @@ const d1 = (response) => {
   return { calls: Number((header.match(/d1n;desc="(\d+)"/) || [])[1]), statements: Number((header.match(/ q=(\d+)"/) || [])[1]) }
 }
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-const ALREADY_SAVED = 'This product was already saved with other details. Open it in Products to correct it.'
+const ALREADY_SAVED = 'This product was already saved with other details. Open it in Products to correct it. To add another product, discard this form first.'
 
 async function main() {
   const world = await bootWorld({ adminPassword: 'Repeat-Test-Pass-1', transformSources: holdBeforeBatch })
