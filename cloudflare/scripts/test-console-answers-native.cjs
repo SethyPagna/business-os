@@ -77,16 +77,25 @@ async function errorsSayNothing(options) {
 check('errors answer a short code and a request id only', errorsSayNothing)
 mutant('the exception message is returned', { file: INDEX, find: "return refuse(context, 500, 'server_error')", replace: "return refuse(context, 500, 'server_error', { error: String(error) })" }, errorsSayNothing)
 
+// Every file of the folder is judged, so a new page cannot be missed.
+const PUBLIC = fs.readdirSync(path.join(ROOT, 'console', 'public'))
+// The style and script tags of a page, with tag and attribute names in small letters.
+const loads = (html) => (html.match(/<(?:script|link)\b(?:"[^"]*"|'[^']*'|[^'">])*>/gi) || [])
+  .map((tag) => tag.replace(/^<[a-z]+|\s[a-z-]+(?=[\s=>/])/gi, (word) => word.toLowerCase()))
+const style = (file) => `<link rel="stylesheet" href="/${file}">`
+const script = (file) => `<script src="/${file}" defer>`
+const OWN = [style('app.css'), script('app.js')]
+const OWN_BY_PAGE = { 'shops.html': [style('app.css'), style('shops.css'), script('shops.js')] }
+
 async function pagesAreOwnCode({ source: from = read }) {
-  for (const name of ['signin.html', 'setup.html', 'home.html', 'plans.html', 'closed.html', 'shops.html']) {
+  for (const name of PUBLIC.filter((file) => file.endsWith('.html'))) {
     const html = from('public', name)
-    const own = name === 'shops.html' ? /<script(?![^>]*\bsrc="\/shops\.js")/ : /<script(?![^>]*\bsrc="\/app\.js")/
-    assert.ok(!own.test(html), `${name}: inline or other script`)
+    assert.deepEqual(loads(html), OWN_BY_PAGE[name] || OWN, `${name}: scripts and styles`)
     assert.ok(!/\son[a-z]+=|\sstyle=|<style|javascript:/i.test(html), `${name}: inline handler or style`)
-    assert.ok(!/(src|href|action)="(https?:)?\/\//.test(html), `${name}: third-party address`)
+    assert.ok(!/(src|href|action)\s*=\s*["']?\s*(https?:)?\/\//i.test(html), `${name}: third-party address`)
     for (const form of html.match(/<form[^>]*>/g) || []) assert.ok(form.includes('method="post"'), 'a form must never put a password in the address')
   }
-  const code = ['app.js', 'app.css', 'shops.js', 'shops.css'].map((name) => from('public', name)).join('\n')
+  const code = PUBLIC.filter((file) => !file.endsWith('.html')).map((name) => from('public', name)).join('\n')
   assert.ok(!/https?:\/\/|innerHTML|eval\(|@import|url\(/.test(code))
 }
 check('pages load only their own script and style', pagesAreOwnCode)
@@ -94,6 +103,16 @@ faultCaught('a page takes a third-party script', pagesAreOwnCode, 'public/signin
 faultCaught('a form would send a password in the address', pagesAreOwnCode, 'public/setup.html', '<form id="start" method="post">', '<form id="start">')
 faultCaught('the home page takes a second script', pagesAreOwnCode, 'public/home.html', '<script src="/app.js" defer></script>', '<script src="/app.js" defer></script>\n<script src="/shops.js" defer></script>')
 faultCaught('the shops script writes markup', pagesAreOwnCode, 'public/shops.js', 'node.textContent = text', 'node.innerHTML = text')
+const SHOPS_SCRIPT = '<script src="/shops.js" defer></script>'
+for (const [name, put] of [
+  ['a script tag in capitals', `${SHOPS_SCRIPT}<SCRIPT src="/app.js"></SCRIPT>`],
+  ['an inline script in capitals', `${SHOPS_SCRIPT}<SCRIPT>alert(1)</SCRIPT>`],
+  ['a script hides behind data-src', '<script src="/x.js" data-src="/shops.js" defer></script>'],
+  ['the own script stands twice', SHOPS_SCRIPT + SHOPS_SCRIPT],
+  ['the page has no script', ''],
+  ['a second style file', `${SHOPS_SCRIPT}<link rel="stylesheet" href="/x.css">`],
+  ['an outside address in single quotes', `${SHOPS_SCRIPT}<img src='https://x.example/a.png'>`],
+]) faultCaught(name, pagesAreOwnCode, 'public/shops.html', SHOPS_SCRIPT, put)
 
 async function bothLanguages({ source: from = read }) {
   const source = from('public', 'app.js')
@@ -106,9 +125,17 @@ async function bothLanguages({ source: from = read }) {
     'password_too_short', 'password_edge_whitespace', 'password_too_long', 'password_known_leaked',
     'draft_changed', 'change_refused', 'limit_min', 'limit_order', 'limit_whole', 'needs', 'base']
   for (const key of codes) assert.ok(table.en[key], `no words for ${key}`)
+  // The Shops page has its own table and its own words in the page.
+  const shops = from('public', 'shops.js')
+  const own = new Function(`${shops.slice(shops.indexOf('const TEXT'), shops.indexOf('const byId'))}; return TEXT`)()
+  assert.deepEqual(Object.keys(own.km).sort(), Object.keys(own.en).sort())
+  for (const [key, value] of Object.entries(own.km)) assert.ok(/[ក-៿]/.test(value), `no Khmer in shops ${key}`)
+  for (const [, key] of from('public', 'shops.html').matchAll(/data-shops="([a-z_]+)"/g)) assert.ok(own.en[key], `missing shops text ${key}`)
 }
 check('every text exists in English and Khmer', bothLanguages)
 faultCaught('a Khmer text is missing', bothLanguages, 'public/app.js', "setup_code_wrong: 'កូដរៀបចំមិនត្រឹមត្រូវ។', ", '')
+faultCaught('a Khmer text of the Shops page is missing', bothLanguages, 'public/shops.js', "token_refused: 'សូមផ្ទុកឡើងវិញ។',", '')
+faultCaught('a word in the Shops page has no text', bothLanguages, 'public/shops.html', 'data-shops="more"', 'data-shops="more_rows"')
 
 async function auditOnlyGrows({ source: from = read }) {
   const dir = path.join(ROOT, 'console', 'src')
