@@ -485,6 +485,21 @@ await runTest('customer undo/redo replays flag themselves as restores, the manua
   assert.match(source, /Restore deleted customers'\)/, 'the bulk-restore call site must still exist')
 })
 
+await runTest('delivery contact undo/redo replays flag themselves as restores, the manual form does not', () => {
+  const source = readFrontend('src/components/contacts/DeliveryTab.tsx')
+
+  // Without the flag the Worker answers a second same-name, no-phone restore with the first one (repeated-save rule),
+  // so undoing a bulk delete of two such drivers would bring back only one.
+  assert.match(source, /const buildDeliveryPayload = useCallback\([\s\S]*?isUndoRestore: true,[\s\S]*?\}\), \[/, 'the undo/redo replay payload must mark itself as a restore')
+
+  const manualSave = source.slice(source.indexOf('const handleSave = async'), source.indexOf('const handleDelete'))
+  assert.ok(manualSave.length > 0, 'handleSave should still be findable')
+  assert.doesNotMatch(manualSave, /isUndoRestore/, 'the manual Add/Edit driver submit must never claim to be a restore')
+
+  assert.equal((source.match(/isUndoRestore: true/g) || []).length, 2, 'buildDeliveryPayload and the bulk-restore literal set the flag')
+  assert.match(source, /isUndoRestore: true,\s*\}\), 'Restore deleted delivery contacts'\)/, 'the bulk restore itself is flagged')
+})
+
 await runTest('contact tabs use same-tick guards and bounded mutations', () => {
   const targets = [
     {
