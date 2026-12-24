@@ -13,7 +13,10 @@ export default function RailMore({ moreRef, hidden, className, multiple, rowLabe
   const on = hidden.filter((item) => item.checked)
   // The row's name too, so two "..." buttons on one page do not sound alike.
   const more = [t?.('more') || 'More', rowLabel].filter(Boolean).join(', ')
-  const label = on.length ? `${more}, ${t?.('selected') || 'Selected'}: ${on.map((item) => item.label).join(', ')}` : more
+  // Two by name, the rest as a number: ten filter names make a label nobody can use.
+  const named = on.slice(0, 2).map((item) => item.label)
+  if (on.length > named.length) named.push(`+${on.length - named.length}`)
+  const label = on.length ? `${more}, ${t?.('selected') || 'Selected'}: ${named.join(', ')}` : more
   return (
     <div ref={moreRef} className="shrink-0" data-rail-more="" data-folded="">
       <ActionListMenu

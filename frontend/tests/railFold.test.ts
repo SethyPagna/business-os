@@ -207,6 +207,24 @@ assert.deepEqual(fitRailItems(widths, 4, 240, [1, 4], 40), [false, true, false, 
   assert.match(src('SectionSwitcher.tsx'), /<RailMore [^>]*rowLabel=\{typeof label === 'string' \? label : undefined\}/)
 }
 
+// The "..." button names its row and at most two of the folded filters that are on; the list still has them all.
+{
+  const code = transformSync(fs.readFileSync(new URL('../src/components/shared/kit/RailMore.tsx', import.meta.url), 'utf8'), { loader: 'tsx', format: 'cjs', jsx: 'automatic' }).code
+  const words: Record<string, string> = { more: 'More', selected: 'Selected' }
+  const loadedMore = { exports: {} as any }
+  new Function('require', 'module', 'exports', code)((id: string) => {
+    if (id.includes('AppContextCore')) return { useApp: () => ({ t: (key: string) => words[key] }) }
+    if (id === 'react/jsx-runtime') return { jsx: (type: unknown, props: unknown) => ({ type, props }), jsxs: (type: unknown, props: unknown) => ({ type, props }) }
+    return { __esModule: true, default: () => null }
+  }, loadedMore, loadedMore.exports)
+  const draw = (names: string[], rowLabel?: string) => loadedMore.exports.default({ moreRef: { current: null }, className: 'x', rowLabel, hidden: names.map((label) => ({ label, checked: true, disabled: false, element: null })) }).props.children.props
+  assert.equal(draw(['Dara', 'Sok'], 'Filters').label, 'More, Filters, Selected: Dara, Sok')
+  const many = draw(['Dara', 'Sok', 'Vy', 'Ny', 'Lina'], 'Filters')
+  assert.equal(many.label, 'More, Filters, Selected: Dara, Sok, +3')
+  assert.equal(many.groups[0].items.length, 5)
+  assert.equal(draw([]).label, 'More')
+}
+
 // The rows are staff screens: every module of them sits outside the chunk the customer website downloads.
 for (const file of ['kit/ChipRail.tsx', 'kit/chipRailMath.ts', 'kit/railFold.ts', 'kit/RailMore.tsx', 'DateTimeRangePicker.tsx', 'StatsRangeRow.tsx', 'StatsStrip.tsx', 'ExportRangeDialog.tsx', 'HubSectionNav.tsx', 'SectionSwitcher.tsx']) {
   assert.equal(neutralPrimitiveChunk(`/x/src/components/shared/${file}`), 'staff-rows', file)
