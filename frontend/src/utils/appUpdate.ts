@@ -88,8 +88,9 @@ export function restartIntoLatestApp(options: RestartAppOptions = {}): Promise<R
 }
 
 // For an app too old to save: "save it first" cannot be followed, so unsaved work gets one question instead.
-export async function restartAskingOnce(askToLoseWork: () => Promise<boolean>): Promise<RestartAppResult> {
-  if (!hasDirtyWork()) {
+// Most windows register no dirty work, so an open one is asked about as well.
+export async function restartAskingOnce(askToLoseWork: () => Promise<boolean>, windowOpen = false): Promise<RestartAppResult> {
+  if (!windowOpen && !hasDirtyWork()) {
     const result = await restartIntoLatestApp({ quiet: true })
     if (result !== 'blocked' || !hasDirtyWork()) return result
   }

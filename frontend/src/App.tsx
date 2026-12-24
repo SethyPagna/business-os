@@ -1259,7 +1259,7 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
       })
       setRestarting(agreed)
       return agreed
-    })
+    }, raised)
     if (result === 'blocked') {
       pressedRef.current = false
       setRestarting(false)
