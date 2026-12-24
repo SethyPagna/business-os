@@ -187,12 +187,13 @@ export function normalizeContactName(value: unknown): string {
 
 function visibleContactName(value: unknown): string {
   return String(value ?? '')
-    .replace(/[\u200B-\u200D\u2060\uFEFF\u00AD]/g, '')
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF\u00AD]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
 }
 
-const NAME_SQL_REMOVED = [8203, 8204, 8205, 8288, 65279, 173]
+// The last eleven are the text-direction marks that come with text copied from chats and phone contacts.
+const NAME_SQL_REMOVED = [8203, 8204, 8205, 8288, 65279, 173, 8206, 8207, 8234, 8235, 8236, 8237, 8238, 8294, 8295, 8296, 8297]
 const NAME_SQL_SPACES = [9, 10, 11, 12, 13, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288]
 // Ranges, not a list, because D1 refuses a GLOB pattern over 50 bytes: tab to CR, U+00A0, U+00AD, U+1680, U+2000 to U+2069, U+3000, U+FEFF.
 const NAME_SQL_NEEDS_FOLDING = "'*[' || char(9) || '-' || char(13, 160, 173, 5760, 8192) || '-' || char(8297, 12288, 65279) || ']*'"

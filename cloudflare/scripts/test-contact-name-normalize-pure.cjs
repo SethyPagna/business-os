@@ -45,6 +45,10 @@ const same = [
   ['spaces around a zero-width space', 'Sok Dara', 'Sok ' + ZWSP + ' Dara'],
   ['Latin case', 'Sok Dara', 'sOK dARA'],
   ['NFC and NFD', 'Ren\u00E9 Sok', 'Rene\u0301 Sok'],
+  // Direction marks arrive with text copied from chats and phone contacts.
+  ...[0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069].map((code) => [
+    `direction mark U+${code.toString(16).toUpperCase()}`, 'Sok Dara', `${String.fromCharCode(code)}Sok ${String.fromCharCode(code)}Dara${String.fromCharCode(code)}`,
+  ]),
 ]
 const different = [
   ['a different Khmer consonant', SOK, '\u179F\u17BB\u1782'],
@@ -102,7 +106,7 @@ const different = [
 
   // The short-cut for names with nothing to fold must give what the long form gives, for every name.
   const listed = [8203, 8204, 8205, 8288, 65279, 173, 9, 10, 11, 12, 13, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202,
-    8232, 8233, 8239, 8287, 12288].map((code) => String.fromCharCode(code))
+    8232, 8233, 8239, 8287, 12288, 8206, 8207, 8234, 8235, 8236, 8237, 8238, 8294, 8295, 8296, 8297].map((code) => String.fromCharCode(code))
   const plain = ['', 'Sok Dara', 'SOK', 'a', SOK + DARA, SOK + ' ' + DARA, 'REN\u00C9', 'Sok ' + SOK, "O'Brien-Lee (2)", '*[ab]?', 'x-y]z^']
   const names = [...plain, null]
   for (const base of plain) {
