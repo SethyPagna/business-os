@@ -104,7 +104,7 @@ async function everyTable(core) {
   assert.equal(triggers.length, 174 * 3, 'three per table')
   assert.deepEqual(triggers.filter((row) => row.name.startsWith('_move_i_') && row.sql.includes('_move_key')).map((row) => row.tbl_name).sort(), REPLACE_EXPECTED, 'the replaced tables keep their keys')
   assert.ok(triggers.every((row) => !row.sql.includes('\r')), 'trigger text is LF only')
-  assert.equal(await core.captureComplete(driver), true)
+  assert.equal(await complete(core, driver), true)
   assert.equal(master(db).some((row) => row.tbl_name === 'quota_usage' && row.type === 'trigger'), false, 'quota_usage is not captured')
   for (const table of tables) {
     const one = rowWriter(db, table)
@@ -321,9 +321,15 @@ async function cutRuns(core, db, { tablesPerGroup, installAt, removeAt }) {
       const count = master(db).filter((row) => row.type === 'trigger' && /^_move_[iud]_/.test(row.name)).length
       if (cut) {
         cuts.install += 1
-        assert.equal(await core.captureComplete(driver), count === tables * 3, 'complete only when whole')
-        await core.installCapture(driver, options)
-        assert.equal(await core.captureComplete(driver), true, `install resumes after cut ${at}`)
+        assert.equal(await complete(core, driver), count === tables * 3, 'complete only when whole')
+        // Capture had begun when the route row was committed: every table still without its triggers is a gap.
+        const begun = master(db).some((row) => row.name === '_move_route') && db.prepare('SELECT count(*) AS n FROM _move_route').get().n === 1
+        const bare = captured(db).filter((table) => !['i', 'u', 'd'].every((letter) => master(db).some((row) => row.name === `_move_${letter}_${table}`)))
+        const { gapTables } = await core.installCapture(driver, options)
+        assert.deepEqual(gapTables, begun ? [...bare].sort() : [], `gaps after cut ${at}`)
+        assert.equal(await complete(core, driver), !gapTables.length, 'a gap is not complete')
+        for (const table of gapTables) await core.clearCaptureGap(driver, table)
+        assert.equal(await complete(core, driver), true, `install resumes after cut ${at}`)
       }
       await core.removeCapture(driver, options)
       assert.deepEqual(master(db), before, 'schema byte-equal after removing')
@@ -342,7 +348,7 @@ async function cutRuns(core, db, { tablesPerGroup, installAt, removeAt }) {
       cuts.remove += 1
     }
   }
-  assert.equal(await core.captureComplete(driver), false, 'not complete after removal')
+  assert.equal(await complete(core, driver), false, 'not complete after removal')
   return cuts
 }
 
@@ -401,18 +407,78 @@ async function repair(core) {
   await core.installCapture(driver, { phase: 'live', gen: 9 })
   assert.deepEqual({ ...db.prepare('SELECT phase, gen FROM _move_route').get() }, { phase: 'holding', gen: 1 }, 'a second install keeps the route row')
   db.exec('DROP TRIGGER _move_u_sales')
-  assert.equal(await core.captureComplete(driver), false, 'a missing trigger is seen')
+  assert.equal(await complete(core, driver), false, 'a missing trigger is seen')
   db.exec('CREATE TRIGGER _move_u_sales AFTER UPDATE ON sales BEGIN SELECT 1; END')
-  assert.equal(await core.captureComplete(driver), false, 'a trigger with other text is seen')
+  assert.equal(await complete(core, driver), false, 'a trigger with other text is seen')
   await core.installCapture(driver, { phase: 'live', gen: 1 })
-  assert.equal(await core.captureComplete(driver), true, 'and replaced')
+  await core.clearCaptureGap(driver, 'sales')
+  assert.equal(await complete(core, driver), true, 'and replaced')
   db.exec('CREATE TABLE added_later(id INTEGER PRIMARY KEY)')
-  assert.equal(await core.captureComplete(driver), false, 'a new table is not captured yet')
+  assert.equal(await complete(core, driver), false, 'a new table is not captured yet')
   db.exec('DROP TABLE added_later')
   assert.throws(() => db.exec('DELETE FROM _move_route'), /move_route_kept/, 'the route row cannot be deleted: a trigger logs nothing without it')
   db.exec('DROP TRIGGER _move_keep_route; DELETE FROM _move_route')
-  assert.equal(await core.captureComplete(driver), false, 'no route row')
-  console.log('PASS a second install repairs and keeps the route; captureComplete sees gaps')
+  assert.equal(await complete(core, driver), false, 'no route row')
+  console.log('PASS a second install repairs and keeps the route; captureComplete sees missing pieces')
+}
+
+/** A table that lost its triggers stays named until the caller has copied it again, however often install runs. */
+async function gapStays(core) {
+  const db = migrated()
+  const driver = await installed(core, db)
+  const unfinished = async () => (await core.captureComplete(driver)).problems
+  // The reviewer's run: the triggers of one table go, one update is lost, a second install.
+  db.exec("INSERT INTO categories(name) VALUES('gap')")
+  for (const letter of ['i', 'u', 'd']) db.exec(`DROP TRIGGER _move_${letter}_categories`)
+  assert.deepEqual(logAfter(db, () => db.exec("UPDATE categories SET name='lost' WHERE name='gap'")), [], 'the update is in no log')
+  const installedAgain = await core.installCapture(driver, { phase: 'live', gen: 1 })
+  assert.equal(await complete(core, driver), false, 'a repaired table that lost writes is not complete')
+  assert.deepEqual(installedAgain.gapTables, ['categories'])
+  assert.deepEqual(await unfinished(), ['gap:categories'])
+  assert.deepEqual((await core.installCapture(driver, { phase: 'live', gen: 1 })).gapTables, ['categories'], 'a later install does not forget it')
+  await core.clearCaptureGap(driver, 'sales')
+  assert.deepEqual(await unfinished(), ['gap:categories'], 'clearing another table changes nothing')
+  await core.clearCaptureGap(driver, 'categories')
+  assert.deepEqual(await unfinished(), [])
+
+  // A replaced table that lost its triggers: its key map no longer matches either.
+  db.exec('DROP TRIGGER _move_i_settings; DROP TRIGGER _move_u_settings; DROP TRIGGER _move_d_settings')
+  db.exec("INSERT INTO settings(key, value) VALUES('gap-key', '1')")
+  assert.deepEqual((await core.installCapture(driver, { phase: 'live', gen: 1 })).gapTables, ['settings'])
+  await core.clearCaptureGap(driver, 'settings')
+
+  // Key rows that do not match their rows, with every trigger in place: missing, one too many, stale key text.
+  for (const [label, sql] of [
+    ['a key row is missing', "DELETE FROM _move_key WHERE tbl='settings' AND rid=(SELECT rowid FROM settings WHERE key='gap-key')"],
+    ['a key row of no row', "INSERT INTO _move_key(tbl,keyno,rid,k) VALUES('settings',0,999999,'''x''')"],
+    ['other key text', "UPDATE _move_key SET k='''x''' WHERE tbl='settings' AND rid=(SELECT rowid FROM settings WHERE key='gap-key')"],
+    ['the key map emptied', 'DELETE FROM _move_key'],
+  ]) {
+    db.exec(sql)
+    assert.ok((await unfinished()).includes('key_map:settings'), label)
+    const { gapTables } = await core.installCapture(driver, { phase: 'live', gen: 1 })
+    assert.ok(gapTables.includes('settings'), `${label}: repaired as a gap`)
+    for (const table of gapTables) await core.clearCaptureGap(driver, table)
+    assert.deepEqual(await unfinished(), [], `${label}: repaired`)
+  }
+
+  db.exec('DROP INDEX _move_key_k')
+  assert.deepEqual(await unfinished(), ['missing_index:_move_key_k'])
+  assert.deepEqual((await core.installCapture(driver, { phase: 'live', gen: 1 })).gapTables, [], 'an index loses no write')
+  assert.deepEqual(await unfinished(), [])
+
+  db.exec('DROP TABLE _move_log')
+  assert.deepEqual(await unfinished(), ['missing_table:_move_log'])
+  const { gapTables } = await core.installCapture(driver, { phase: 'live', gen: 1 })
+  assert.equal(gapTables.length, captured(db).length, 'a lost log: every table is a gap')
+  assert.equal(await complete(core, driver), false)
+  console.log('PASS a gap stays until cleared by name; key map, index and log losses are seen')
+}
+
+/** captureComplete's answer as a yes or no. */
+async function complete(core, driver) {
+  const answer = await core.captureComplete(driver)
+  return typeof answer === 'boolean' ? answer : answer.complete
 }
 
 const REPLACE_USE = /\b(?:(?:INSERT|UPDATE)\s+OR\s+REPLACE(?:\s+INTO)?|REPLACE\s+INTO)\s+(\$\{|["`[]?\w+)/gi
@@ -473,6 +539,7 @@ async function mutants() {
     ['no refusal', [["RAISE(ABORT,'database_moved')", '1']], everyPhase],
     ['runner writes logged', [['WHERE id=1 AND apply_pass=0${', 'WHERE id=1 AND apply_pass>=0${']], everyPhase],
     ['newest log entry can go', [["SELECT RAISE(ABORT,'move_log_newest')", 'SELECT 1']], logNumbers],
+    ['repair forgets the gap', [['...(begun ? wanted.map(', '...(!begun ? wanted.map(']], gapStays],
     ['tables dropped first', [['const last = groups.pop() ?? []', "await driver.atomic(dropTables.map((sql) => stmt(sql)))\n  const last = groups.pop() ?? []"]], cutOff],
   ]
   const quiet = console.log
@@ -593,7 +660,7 @@ async function sameAsThreeReads(core) {
   console.log(`PASS ${after.length} statements: same rows, log, key map, counts and errors as with the separate refusal (${refused} refused)`)
 }
 
-const CHECKS = [planIgnoresTheMove, everyTable, everyPhase, writeShapes, cutOff, smallGroups, repair, logNumbers, sameAsThreeReads, sweep]
+const CHECKS = [planIgnoresTheMove, everyTable, everyPhase, writeShapes, cutOff, smallGroups, repair, gapStays, logNumbers, sameAsThreeReads, sweep]
 
 async function main() {
   const core = load()

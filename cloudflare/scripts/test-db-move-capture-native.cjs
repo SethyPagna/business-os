@@ -323,7 +323,7 @@ async function main() {
     let started = performance.now()
     await core.installCapture(timed, { phase: 'live', gen: 1 })
     const installMs = performance.now() - started
-    assert.equal(await core.captureComplete(driver), true, 'installed on D1 with the text it compares')
+    assert.deepEqual(await core.captureComplete(driver), { complete: true, problems: [] }, 'installed on D1 with the text it compares')
     const triggers = (await master(captured.db)).filter((row) => row.type === 'trigger' && /^_move_[iud]_/.test(row.name)).length
     assert.equal(triggers, tables.length * 3)
     out(`# Capture cost on local D1`)
