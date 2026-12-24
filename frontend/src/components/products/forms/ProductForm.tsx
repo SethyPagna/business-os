@@ -40,7 +40,8 @@ import { parseServerTimestampMs } from '../../../utils/formatters.ts'
 import { isDraftAuthorityCurrent } from '../../../utils/draftAuthority.ts'
 import { useFrozenDraftAuthority } from '../../../utils/useFrozenDraftAuthority.ts'
 import DraftAuthorityNotice from '../../shared/DraftAuthorityNotice.ts'
-import { readWorkDraft, scheduleWorkDraftWrite, clearWorkDraft, flushPendingWorkDraft, scopedWorkDraftKey, hasUnscopedWorkDraft, clearUnchangedWorkDraft } from '../../../utils/workDrafts.ts'
+import { readWorkDraft, scheduleWorkDraftWrite, writeWorkDraft, clearWorkDraft, flushPendingWorkDraft, scopedWorkDraftKey, hasUnscopedWorkDraft, clearUnchangedWorkDraft } from '../../../utils/workDrafts.ts'
+import { createClientRequestId } from '../../../api/requestIds.ts'
 import { searchProducts as searchProductsForMatch, getProductFilters } from '../../../api/methods.ts'
 import { buildCacheBustedMediaPath, canonicalizePersistedMediaPath } from '../../../utils/mediaUpload.ts'
 import { pickFiles } from '../../../utils/filePicker.ts'
@@ -121,6 +122,8 @@ interface SupplierOption {
 }
 
 export interface ProductFormState extends GroupCandidate {
+  /** Create only: minted at the first Save and kept with the draft until the save succeeds. */
+  client_request_id?: string
   name?: string
   barcode?: string
   category?: string
@@ -1446,7 +1449,13 @@ function ProductFormContent({
     const confirmedSave = await askSaveConfirm()
     if (!canContinueSave()) return
     if (!confirmedSave) { saveInFlightRef.current = false; return }
-    flushPendingWorkDraft(draftKey)
+    // One id per new product, saved in the draft before the request leaves: another Save after a lost answer, even after the
+    // form was closed or the app reloaded, repeats the same request. Set on `form` without a render, which would rewrite the
+    // draft during the save and keep a successful save from clearing it.
+    if (isCreateMode) {
+      form.client_request_id = payload.client_request_id = form.client_request_id || createClientRequestId('product')
+      writeWorkDraft<ProductFormDraftPayload>(draftKey, { form, imageList: normalizeGallery({ image_gallery: imageListRef.current }, ADMIN_MAX_PRODUCT_GALLERY_IMAGES) })
+    } else flushPendingWorkDraft(draftKey)
     const submittedDraft = readWorkDraft<unknown>(draftKey)
     const submittedLegacyKey = restoredLegacyDraftKeyRef.current
     const submittedLegacyDraft = submittedLegacyKey ? readWorkDraft<unknown>(submittedLegacyKey) : null

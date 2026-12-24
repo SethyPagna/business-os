@@ -2592,9 +2592,10 @@ function ProductsFullEditor() {
       const galleryInput = normalizeProductGallery(form.image_gallery, form.image_path || null)
       const uploadedGallery = await uploadGalleryImages(selected?.id || null, galleryInput, assertCurrent)
       assertCurrent()
-      // One id per Add product form until it saves: another press after a lost answer adds no second stock-in.
+      // One id per Add product form until it saves: another press after a lost answer adds no second stock-in. The form
+      // keeps its own id in its draft, so it wins; the ref covers a form that sends none.
       const createRequestId = !selected
-        ? productCreateRequestRef.current || (productCreateRequestRef.current = createClientRequestId('product'))
+        ? (productCreateRequestRef.current = String(form.client_request_id || '') || productCreateRequestRef.current || createClientRequestId('product'))
         : ''
       const payload = {
         ...form,
