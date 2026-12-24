@@ -552,6 +552,30 @@ async function unsupportedKeys(core) {
   console.log('PASS unique keys with a condition, another collation or an expression are refused')
 }
 
+/** The caller can leave the key map out for named replaced tables; the choice is kept and nothing else changes. */
+async function keyMapLeftOut(core) {
+  const db = migrated()
+  const driver = core.createD1Driver(d1Over(db))
+  const out = ['import_job_source_rows', 'import_job_rows']
+  await assert.rejects(core.installCapture(driver, { phase: 'live', gen: 1, withoutKeyMap: ['sales'] }), /move_table_not_replaced/)
+  assert.equal(master(db).some((row) => row.name.startsWith('_move_')), false, 'a refused name writes nothing')
+  await core.installCapture(driver, { phase: 'live', gen: 1, withoutKeyMap: out })
+  const mapped = () => master(db).filter((row) => row.type === 'trigger' && row.name.startsWith('_move_i_') && row.sql.includes('_move_key')).map((row) => row.tbl_name).sort()
+  assert.deepEqual(mapped(), REPLACE_EXPECTED.filter((table) => !out.includes(table)))
+  assert.equal(await complete(core, driver), true, 'complete with the choice it was given')
+  const source = () => db.prepare("SELECT count(*) AS n FROM _move_key WHERE tbl LIKE 'import_job%rows'").get().n
+  db.exec('PRAGMA foreign_keys = OFF')
+  assert.equal(logAfter(db, () => db.exec("INSERT OR REPLACE INTO import_job_source_rows(job_id, sequence, row_number, data_json) VALUES ('j', 0, 1, '{}')")).length, 1, 'still captured')
+  assert.equal(source(), 0, 'and no key row')
+  assert.deepEqual((await core.installCapture(driver, { phase: 'live', gen: 1 })).gapTables, [], 'a later run without the option keeps the choice')
+  assert.deepEqual(mapped(), REPLACE_EXPECTED.filter((table) => !out.includes(table)))
+  for (const other of [[], ['import_job_rows']]) await assert.rejects(core.installCapture(driver, { phase: 'live', gen: 1, withoutKeyMap: other }), /move_key_map_choice_differs/)
+  await core.removeCapture(driver)
+  await core.installCapture(driver, { phase: 'live', gen: 2 })
+  assert.deepEqual(mapped(), REPLACE_EXPECTED, 'the default is all of them')
+  console.log('PASS the key map can be left out for named tables; the default is all seven')
+}
+
 /** captureComplete's answer as a yes or no. */
 async function complete(core, driver) {
   const answer = await core.captureComplete(driver)
@@ -737,7 +761,7 @@ async function sameAsThreeReads(core) {
   console.log(`PASS ${after.length} statements: same rows, log, key map, counts and errors as with the separate refusal (${refused} refused)`)
 }
 
-const CHECKS = [planIgnoresTheMove, everyTable, everyPhase, writeShapes, cutOff, smallGroups, repair, gapStays, removeShut, unsupportedKeys, logNumbers, sameAsThreeReads, sweep]
+const CHECKS = [planIgnoresTheMove, everyTable, everyPhase, writeShapes, cutOff, smallGroups, repair, gapStays, removeShut, unsupportedKeys, keyMapLeftOut, logNumbers, sameAsThreeReads, sweep]
 
 async function main() {
   const core = load()

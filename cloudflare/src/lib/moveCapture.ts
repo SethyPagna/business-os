@@ -70,6 +70,7 @@ const CREATE_TABLES = [
   position INTEGER NOT NULL DEFAULT 0,
   clean_upto INTEGER NOT NULL DEFAULT 0,
   pruned_upto INTEGER NOT NULL DEFAULT 0,
+  unmapped TEXT NOT NULL DEFAULT '',
   CHECK(phase<>'holding' OR hold_until IS NOT NULL))`,
   // No AUTOINCREMENT: it made every writing statement scan sqlite_sequence. A plain key is "newest + 1", so numbers stay
   // strictly rising as long as the newest entry is never deleted, which _move_keep_log refuses.
@@ -180,13 +181,13 @@ async function replaceKeysOf(driver: SqlDriver, table: string): Promise<ReplaceK
 interface TableCapture { table: string; rid: string; keys?: ReplaceKey[]; triggers: CaptureTrigger[]; seed: string[] }
 
 /** What the database should have, for the tables it has now, in table order. */
-async function expectedCapture(driver: SqlDriver, master: MasterRow[]): Promise<TableCapture[]> {
+async function expectedCapture(driver: SqlDriver, master: MasterRow[], unmapped: readonly string[]): Promise<TableCapture[]> {
   const tables = planSchema(master).tables.filter((table) => !table.virtual && !NOT_CAPTURED.includes(table.name)).map((table) => table.name)
   const infos = await read(driver, tables.map((table) => `PRAGMA table_info(${quoteIdent(table)})`))
   const capture: TableCapture[] = []
   for (const [i, table] of tables.entries()) {
     const rid = ridColumnFor(infos[i].rows.map((column) => String(column.name)))
-    const keys = REPLACE_TABLES.includes(table) ? await replaceKeysOf(driver, table) : undefined
+    const keys = REPLACE_TABLES.includes(table) && !unmapped.includes(table) ? await replaceKeysOf(driver, table) : undefined
     capture.push({ table, rid, keys, triggers: triggerSql(table, rid, keys), seed: keys ? keySeed(table, rid, keys) : [] })
   }
   return capture
@@ -202,8 +203,18 @@ function chunk<T>(items: T[], size: number): T[][] {
 
 const tableNames = (master: MasterRow[]) => new Set(master.filter((row) => row.type === 'table').map((row) => row.name))
 
-async function routeRowExists(driver: SqlDriver, tables: Set<string>): Promise<boolean> {
-  return tables.has(MOVE_ROUTE_TABLE) && (await rowsOf(driver, `SELECT 1 AS present FROM ${MOVE_ROUTE_TABLE} WHERE id=1`)).length > 0
+/** The route row, if capture has begun; `unmapped` as a list. */
+async function routeRow(driver: SqlDriver, tables: Set<string>): Promise<{ unmapped: string[] } | undefined> {
+  if (!tables.has(MOVE_ROUTE_TABLE)) return undefined
+  const [row] = await rowsOf<{ unmapped: string }>(driver, `SELECT unmapped FROM ${MOVE_ROUTE_TABLE} WHERE id=1`)
+  return row && { unmapped: row.unmapped ? row.unmapped.split(',') : [] }
+}
+
+/** The replaced tables to leave without a key map, sorted; refused for a table that is not replaced. */
+function keyMapChoice(tables: readonly string[]): string[] {
+  const other = tables.find((table) => !REPLACE_TABLES.includes(table))
+  if (other !== undefined) throw new CopyRefusal('move_table_not_replaced', other)
+  return [...new Set(tables)].sort()
 }
 
 /** Whether _move_key holds exactly one entry, with the row's own key text, for every row of a replaced table. */
@@ -224,17 +235,23 @@ async function keyMapMatches(driver: SqlDriver, { table, rid, keys }: TableCaptu
  *
  * With a route row already there, a table that lacked capture may have been written without being logged. Those tables are
  * stored in _move_gap before any repair and returned; captureComplete says no until clearCaptureGap has named each.
+ *
+ * `withoutKeyMap` names replaced tables whose replaced rows need not be logged, because nothing writes them in this
+ * database. It is kept in the route row; a later run uses that and refuses another choice.
  */
-export async function installCapture(driver: SqlDriver, options: GroupOptions & { phase: MovePhase; gen: number }): Promise<{ gapTables: string[] }> {
+export async function installCapture(driver: SqlDriver, options: GroupOptions & { phase: MovePhase; gen: number; withoutKeyMap?: readonly string[] }): Promise<{ gapTables: string[] }> {
   const tablesPerGroup = tablesPerGroupOf(options)
   const master = await masterRows(driver)
   const present = moveTriggers(master)
   const tables = tableNames(master)
-  const begun = await routeRowExists(driver, tables)
+  const route = await routeRow(driver, tables)
+  const begun = route !== undefined
+  const unmapped = keyMapChoice(options.withoutKeyMap ?? route?.unmapped ?? [])
+  if (route && unmapped.join() !== route.unmapped.join()) throw new CopyRefusal('move_key_map_choice_differs')
   // Without its log or its gap list, what any table's writes left behind is unknown.
   const lost = begun && ![MOVE_LOG_TABLE, MOVE_GAP_TABLE].every((table) => tables.has(table))
   const wanted: TableCapture[] = []
-  for (const one of await expectedCapture(driver, master)) {
+  for (const one of await expectedCapture(driver, master, unmapped)) {
     let triggers = lost ? one.triggers : one.triggers.filter((trigger) => present.get(trigger.name)?.sql !== trigger.sql)
     if (begun && !triggers.length && one.keys && !(tables.has(MOVE_KEY_TABLE) && await keyMapMatches(driver, one))) triggers = one.triggers
     if (triggers.length) wanted.push({ ...one, triggers })
@@ -243,7 +260,7 @@ export async function installCapture(driver: SqlDriver, options: GroupOptions & 
     ...CREATE_TABLES.map((sql) => stmt(sql)),
     ...GUARDS.filter((guard) => present.get(guard.name)?.sql !== guard.sql)
       .flatMap((guard) => [...(present.has(guard.name) ? [stmt(`DROP TRIGGER ${quoteIdent(guard.name)}`)] : []), stmt(guard.sql)]),
-    stmt(`INSERT INTO ${MOVE_ROUTE_TABLE}(id, phase, gen) SELECT 1, ?, ? WHERE NOT EXISTS (SELECT 1 FROM ${MOVE_ROUTE_TABLE} WHERE id=1)`, [options.phase, options.gen]),
+    stmt(`INSERT INTO ${MOVE_ROUTE_TABLE}(id, phase, gen, unmapped) SELECT 1, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM ${MOVE_ROUTE_TABLE} WHERE id=1)`, [options.phase, options.gen, unmapped.join()]),
     ...(begun ? wanted.map((one) => stmt(`INSERT OR IGNORE INTO ${MOVE_GAP_TABLE}(tbl) VALUES(?)`, [one.table])) : []),
   ])
   await inGroups(driver, chunk(wanted, tablesPerGroup).map((group) => group.flatMap(({ triggers, seed }) => [
@@ -300,11 +317,12 @@ export async function captureComplete(driver: SqlDriver): Promise<CaptureStatus>
   const missing = MOVE_TABLES.filter((table) => !tables.has(table))
   if (missing.length) return status(missing.map((table) => `missing_table:${table}`))
   const problems: string[] = []
-  if (!(await routeRowExists(driver, tables))) problems.push('no_route_row')
+  const route = await routeRow(driver, tables)
+  if (!route) problems.push('no_route_row')
   if (!master.some((row) => row.type === 'index' && row.name === MOVE_KEY_INDEX && row.tbl_name === MOVE_KEY_TABLE)) problems.push(`missing_index:${MOVE_KEY_INDEX}`)
   const present = moveTriggers(master)
   for (const guard of GUARDS) if (present.get(guard.name)?.sql !== guard.sql) problems.push(`guard:${guard.name}`)
-  for (const one of await expectedCapture(driver, master)) {
+  for (const one of await expectedCapture(driver, master, route?.unmapped ?? [])) {
     if (!one.triggers.every((trigger) => present.get(trigger.name)?.sql === trigger.sql)) problems.push(`trigger:${one.table}`)
     else if (!(await keyMapMatches(driver, one))) problems.push(`key_map:${one.table}`)
   }
