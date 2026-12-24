@@ -500,6 +500,12 @@ await runTest('delivery contact undo/redo replays flag themselves as restores, t
   assert.match(source, /isUndoRestore: true,\s*\}\), 'Restore deleted delivery contacts'\)/, 'the bulk restore itself is flagged')
 })
 
+await runTest('till driver quick-add never lists the same driver twice', () => {
+  // A repeated Save is answered with the first driver's id, so the till must not append that id a second time.
+  const source = readFrontend('src/components/pos/POS.tsx')
+  assert.match(source, /setDeliveryContacts\(prev => prev\.some\(contact => String\(contact\.id\) === String\(created\.id\)\) \? prev : \[\.\.\.prev, created\]\)/)
+})
+
 await runTest('contact tabs use same-tick guards and bounded mutations', () => {
   const targets = [
     {

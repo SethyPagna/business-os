@@ -236,17 +236,21 @@ export function contactRepeatCreateQuery(
   table: ContactDuplicateTable,
   entity: string,
   actorId: number,
+  columns: string[],
   row: Record<string, unknown>,
   seconds: number,
 ): ContactDuplicateGuardStatement {
   const { nameKey, nameKeyNfd, nameKeyAscii } = contactNameKeys(row.name)
-  const fields = Object.keys(row).filter((column) => column !== 'name')
+  // Every column the form can hold is compared, one that was not sent as empty. The joined date and membership number are filled
+  // in by the database or the server when absent, so they are compared only when sent.
+  const fields = [...new Set([...columns, ...Object.keys(row)])]
+    .filter((column) => column !== 'name' && (column in row || (column !== 'created_at' && column !== 'membership_number')))
   return {
     sql: `SELECT c.id FROM audit_logs AS a CROSS JOIN ${table} AS c ON c.id = CAST(a.entity_id AS INTEGER)
       WHERE a.user_id = @repeatActor AND a.created_at > datetime('now', '-${seconds} seconds') AND a.action = 'create' AND a.entity = @repeatEntity
         AND ${contactNameSql('c.name')} IN (@repeatName, @repeatNameNfd, @repeatNameAscii)${fields.map((column) => ` AND c.${column} IS @${column}`).join('')}
       ORDER BY a.id DESC LIMIT 1`,
-    params: { ...Object.fromEntries(fields.map((column) => [column, row[column]])), repeatActor: actorId, repeatEntity: entity, repeatName: nameKey, repeatNameNfd: nameKeyNfd, repeatNameAscii: nameKeyAscii },
+    params: { ...Object.fromEntries(fields.map((column) => [column, row[column] ?? null])), repeatActor: actorId, repeatEntity: entity, repeatName: nameKey, repeatNameNfd: nameKeyNfd, repeatNameAscii: nameKeyAscii },
   }
 }
 

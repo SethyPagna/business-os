@@ -1770,7 +1770,7 @@ function registerContactRoutes(config: ContactConfig) {
       // A minted membership number differs on every attempt, so it is no part of what makes two saves the same.
       const sameAs = mintMembership ? Object.fromEntries(Object.entries(payload).filter(([column]) => column !== 'membership_number')) : payload
       // The check and the insert are one statement, so two requests at once cannot both write.
-      const repeat = repeatActor ? contactRepeatCreateQuery(config.table, config.entity, repeatActor, sameAs, 30) : null
+      const repeat = repeatActor ? contactRepeatCreateQuery(config.table, config.entity, repeatActor, config.columns, sameAs, 30) : null
       const insert = {
         sql: `INSERT INTO ${config.table} (${columns.join(', ')}, updated_at)
           ${repeat ? `SELECT ${values}, CURRENT_TIMESTAMP WHERE NOT EXISTS (${repeat.sql})` : `VALUES (${values}, CURRENT_TIMESTAMP)`}`,
@@ -1781,7 +1781,7 @@ function registerContactRoutes(config: ContactConfig) {
       const meta = results[duplicateGuard ? 1 : 0]?.meta
       if (repeat && !Number(meta?.changes ?? 0)) {
         // Wider than the insert's window, so the row it just saw cannot age out between the two reads.
-        const lookup = contactRepeatCreateQuery(config.table, config.entity, repeatActor, sameAs, 60)
+        const lookup = contactRepeatCreateQuery(config.table, config.entity, repeatActor, config.columns, sameAs, 60)
         const first = await db.prepare(lookup.sql).get<{ id: number }>(lookup.params)
         if (first) return { changes: 0, lastInsertRowid: Number(first.id) }
         throw new Error('contact repeat create: the first record could not be read back')

@@ -2216,7 +2216,7 @@ export default function POS() {
       )
       notify(t('delivery_contact_added'))
       const created = { ...payload, id: res.id }
-      setDeliveryContacts(prev => [...prev, created])
+      setDeliveryContacts(prev => prev.some(contact => String(contact.id) === String(created.id)) ? prev : [...prev, created])
       selectDelivery(created)
       if (duplicateDecision) resolveContactDuplicateSyncError(deliveryDuplicateCheck)
       setShowAddDelivery(false)

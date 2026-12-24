@@ -136,6 +136,14 @@ async function main() {
     assert.ok(![plain.id, noted.id, numbered.id].includes(restored.id), 'an undo restore always writes its row')
     console.log('PASS different details, a typed number and an undo restore each write a row')
 
+    // A field the second save does not send is empty, not "whatever the first one holds".
+    for (const [url, extra] of [['/customers', { notes: 'has notes' }], ['/customers', { phone: '011 700 300', notes: 'has both' }], ['/delivery-contacts', { area: 'north' }]]) {
+      const name = `Full ${url} ${Object.keys(extra).join(' ')}`
+      const full = await ok(url, { name, ...extra })
+      assert.notEqual((await ok(url, { name })).id, full.id, `${name}: a bare name is a different save`)
+    }
+    console.log('PASS a bare name never answers with a contact that holds more')
+
     const till = await ok('/customers', { name: 'Till Person', source: 'pos' })
     assert.equal((await ok('/customers', { name: 'Till Person', source: 'pos' })).id, till.id, 'till add repeats answer with the first')
     assert.equal(await audits('customer', till.id), 1)
