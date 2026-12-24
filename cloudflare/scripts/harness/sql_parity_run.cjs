@@ -35,16 +35,27 @@ const DEFAULT_CAPS = { read: 20_000, written: 4_000 }
 const CAP_LINE = 'stopped: this run reached its row cap'
 
 function capsFor(real, env) {
-  const cap = (name, normal) => (Number(env[name]) > 0 ? Number(env[name]) : real ? normal : Infinity)
+  const cap = (name, normal) => (Number.isFinite(Number(env[name])) && Number(env[name]) > 0 ? Number(env[name]) : real ? normal : Infinity)
   return { read: cap('PARITY_MAX_ROWS_READ', DEFAULT_CAPS.read), written: cap('PARITY_MAX_ROWS_WRITTEN', DEFAULT_CAPS.written) }
 }
 
 const totalsFile = () => (process.env.PARITY_RESULTS_DIR ? path.join(process.env.PARITY_RESULTS_DIR, 'run-totals.json') : null)
 
-/** What the earlier files of this run used. */
+const isCount = (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0
+const BAD_TOTALS = 'stopped: run-totals.json does not hold the rows this run used, so the row cap cannot be applied'
+
+/** What the earlier files of this run used. No file means no earlier file; any other bad content stops the run. */
 function usedBefore() {
   const file = totalsFile()
-  return file && fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { rowsRead: 0, rowsWritten: 0 }
+  if (!file || !fs.existsSync(file)) return { rowsRead: 0, rowsWritten: 0 }
+  let used = null
+  try {
+    used = JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch {
+    failNow(BAD_TOTALS)
+  }
+  if (!isCount(used?.rowsRead) || !isCount(used?.rowsWritten)) failNow(BAD_TOTALS)
+  return used
 }
 
 const secrets = []

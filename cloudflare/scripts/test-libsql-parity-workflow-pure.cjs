@@ -196,6 +196,35 @@ runSuite('sql-parity-broken', async ({ target, prefix }) => {
     assert.equal(results.entries.find((entry) => entry.id === 'cleanup')?.note, 'no _parity_ object is left')
   })
 
+  /** A one-request suite on the stand-in, in a results folder that already holds `totals`. */
+  const oneRequest = (totals, extra = {}) => {
+    const at = fs.mkdtempSync(path.join(folder, 'totals-'))
+    if (totals !== null) fs.writeFileSync(path.join(at, 'run-totals.json'), totals)
+    const code = `const { runSuite } = require(${JSON.stringify(path.join(SCRIPTS, HARNESS))})
+runSuite('sql-parity-one', async ({ target }) => { console.log('body reached'); await target.raw('SELECT 1') })`
+    const one = spawnSync(process.execPath, ['-e', code], { env: { ...process.env, PARITY_TARGET: '', PARITY_RESULTS_DIR: at, GITHUB_STEP_SUMMARY: '', ...extra }, encoding: 'utf8' })
+    return { status: one.status, out: `${one.stdout}${one.stderr}`, wrote: fs.existsSync(path.join(at, 'sql-parity-one.json')) }
+  }
+
+  check('a totals file that does not hold both counts stops the run before its first request', () => {
+    const bad = ['{}', '{"rowsRead":1}', '{"rowsWritten":1}', '{"rowsRead":null,"rowsWritten":0}', '{"rowsRead":"5","rowsWritten":0}', '{"rowsRead":-1,"rowsWritten":0}', '{"rowsRead":0,"rowsWritten":1e999}', '[]', 'null', 'not json', '']
+    for (const totals of bad) {
+      const one = oneRequest(totals, { PARITY_MAX_ROWS_READ: '5' })
+      assert.equal(one.status, 1, totals)
+      assert.equal(one.out.trim(), 'stopped: run-totals.json does not hold the rows this run used, so the row cap cannot be applied', totals)
+      assert.equal(one.wrote, false, totals)
+    }
+    const first = oneRequest(null)
+    assert.equal(first.status, 0, 'no file yet: the first file of a run starts from zero')
+    assert.match(first.out, /body reached/)
+  })
+
+  check('a cap that is not a finite number above zero never means no cap on a real target', () => {
+    for (const value of ['NaN', '-1', 'null', 'lots', '', '0', 'Infinity', '-Infinity', '1e999']) {
+      assert.deepEqual(run.capsFor(true, { PARITY_MAX_ROWS_READ: value, PARITY_MAX_ROWS_WRITTEN: value }), { read: 20000, written: 4000 }, JSON.stringify(value))
+    }
+  })
+
   check('every answer in the result file says what it cost', () => {
     const roomy = fs.mkdtempSync(path.join(folder, 'roomy-'))
     const whole = standInRun(roomy)
