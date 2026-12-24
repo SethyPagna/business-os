@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { createHarness, type MemoryNode, type MountedSurface } from './mountedComponentHarness.ts'
 import { isDraftKind, ROW_STATUS_WORDS, rowStatusKind } from '../src/components/inventory/inventoryCheckStatus.ts'
 import type { InventoryCheckLotRow, InventoryCheckLotsAnswer, InventoryCheckProduct } from '../src/types/inventoryChecks.ts'
+import { UNSAVED_ROW_CLASS } from '../src/components/inventory/inventoryCheckGroups.ts'
 
 // 14 Nov: the row's status ICON opens a compact count popover. Counting is per received date (batch) and primary when ic_lot_counts is on: the product's batches are read ONCE when the
 // popover opens (never for the page), a count box on each, the row total is their sum; a product with no batch counts one total. Nothing is ticked by default. No cost anywhere.
@@ -119,6 +120,13 @@ const cases: Array<[string, () => Promise<void>]> = [
     await s.type(box(91), '6')
     assert.deepEqual(calls.at(-1), ['lot', 701, 91, '6'], 'the count goes to the page with the batch it belongs to')
     assert.equal(statusButton(s, 701).getAttribute('data-check-status-kind'), 'draft_issue', 'the row’s icon already shows the draft: differs')
+  }],
+  ['a per-date entry that holds a typed number wears the row highlight; an empty one does not', async () => {
+    const s = await mount({ drafts: { 701: { selected: true, count: '5', checked: false, note: '', lots: { 91: { count: '5', seen: 6 } } } } })
+    await open(s)
+    const line = (id: number) => inPopover(s, 'data-popover-lot').find(node => node.getAttribute('data-popover-lot') === String(id)) as MemoryNode
+    assert.ok(line(91).className.includes(UNSAVED_ROW_CLASS), 'typed')
+    assert.ok(!line(92).className.includes(UNSAVED_ROW_CLASS), 'empty')
   }],
   ['the row’s own count box shows the sum, is read-only while batches are counted, and touching it opens the same popover', async () => {
     loads.length = 0

@@ -5,6 +5,7 @@ import Save from 'lucide-react/dist/esm/icons/save.js'
 import { fmtDateOnly } from '../../utils/formatters.ts'
 import type { InventoryCheckLotRow, InventoryCheckLotsAnswer, InventoryCheckProduct } from '../../types/inventoryChecks.ts'
 import { lotCountOf, rowSetPlan, type LotDraft } from './inventoryCheckLots.ts'
+import { UNSAVED_ROW_CLASS } from './inventoryCheckGroups.ts'
 import { finiteQuantity, signedDelta } from './InventoryCheckCountEditor.tsx'
 
 // The per-received-date entries of the count popover (ic_lot_counts): one count box per batch that holds stock, and, collapsed at the end, the batches that hold 0 ("Show empty received dates (n)").
@@ -109,7 +110,7 @@ function LotList({ product, rows, emptyRows, draftLots, canViewCounts, locked, t
     // What the latest count typed on this batch, kept in the session: it is still there after a reload.
     const recorded = canViewCounts && product.check_approval === 'waiting' ? product.check_lines?.find(entry => entry.scope === 'lot' && entry.batch_id === row.batchId) : undefined
     const setLabel = plan ? tr('inventory_check_lot_set', 'Set to {count}').replace('{count}', String(plan.after)) : ''
-    return <li key={row.batchId} data-popover-lot={row.batchId} data-popover-lot-empty={row.quantity > 0 ? undefined : ''} className="flex min-w-0 items-center gap-x-1.5">
+    return <li key={row.batchId} data-popover-lot={row.batchId} data-popover-lot-empty={row.quantity > 0 ? undefined : ''} className={`flex min-w-0 items-center gap-x-1.5 rounded ${text.trim() !== '' ? UNSAVED_ROW_CLASS : ''}`}>
       <span className="min-w-0 flex-1 leading-relaxed">
         <span className="block truncate font-semibold" title={received}>{row.receivedAt ? fmtDateOnly(row.receivedAt) : '—'}{identity ? <span className="ml-1 font-normal text-gray-500 dark:text-gray-400">{identity}</span> : null}</span>
         {row.expiry || recorded ? <span className="flex min-w-0 flex-wrap gap-x-2 text-[11px] text-gray-500 dark:text-gray-400">

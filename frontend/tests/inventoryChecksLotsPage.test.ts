@@ -256,6 +256,29 @@ try {
     assert.deepEqual({ ...(submissions[0].lines as Array<Record<string, unknown>>)[1] }, { productId: 13, countedQuantity: 4, seenQuantity: 4, checked: false })
     await surface.unmount()
   }
+  // ---- owner 24 Dec: a row a direct Set changed in this visit keeps the blue highlight until the list is read again ----
+  {
+    submissions.length = 0; adjusts.length = 0
+    listAnswer = () => listBody([withLots(productRow(12, 'Dated product', 8)), productRow(13, 'Plain product', 4)], { capabilities, summary: { ok: 0, issue: 0, not_checked: 2, total: 2 } })
+    const surface = await mount()
+    const blue = (id: string) => (rowOf(surface, id).getAttribute('class') ?? '').includes('bg-sky-500/10')
+    await openCount(surface, '12')
+    await surface.type(dateInput(surface, 7), '4')
+    adjustAnswer = payload => ({ productId: 12, branchId: 1, batchId: payload.batchId, before: { lotQuantity: 5, branchQuantity: 8 }, after: { lotQuantity: 4, branchQuantity: 7 } })
+    await surface.click(setButton(surface))
+    await surface.click(exact(surface, 'Set').at(-1)!)
+    await new Promise(resolve => setTimeout(resolve, 40))
+    await surface.click(surface.find(node => node.getAttribute('data-popover-action') === 'clear', 'Reset'))
+    await closeCount(surface)
+    assert.equal(rowOf(surface, '12').getAttribute('data-unsaved'), null, 'after Reset no draft is left')
+    assert.ok(blue('12') && !blue('13'), 'the row the Set changed stays highlighted')
+    await surface.type(rowInput(surface, '13'), '4')
+    const readsBefore = lists.length
+    await surface.click(surface.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit')); await surface.click(exact(surface, 'Submit').at(-1)!); await new Promise(resolve => setTimeout(resolve, 60))
+    assert.ok(lists.length > readsBefore, 'the list was read again')
+    assert.ok(!blue('12'), 'and the highlight is gone')
+    await surface.unmount()
+  }
   // ---- the stock typed into every date of a batched product: one dated line per batch ----
   {
     submissions.length = 0

@@ -353,6 +353,9 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   const [detail, setDetail] = useState<InventoryCheckProduct | null>(null)
   const [fixStock, setFixStock] = useState<FixStockOpening | null>(null)
   const [costFor, setCostFor] = useState<InventoryCheckProduct | null>(null)
+  // Products a direct Set changed in this visit: their rows stay highlighted until the list is read again.
+  const [changedHere, setChangedHere] = useState<ReadonlySet<number>>(() => new Set())
+  const markSetHere = (id: number) => setChangedHere(previous => new Set(previous).add(id))
   const [historyPage, setHistoryPage] = useState<number | null>(null)
   const [historyReload, setHistoryReload] = useState(0)
   const [history, setHistory] = useState<InventoryCheckHistoryResult | null>(null)
@@ -520,7 +523,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
                 return
               }
               if (raw.extras.summary) summaryScope.current = stepScope
-              setChangedIds([]); lotsReadSince.current.clear()
+              setChangedIds([]); lotsReadSince.current.clear(); setChangedHere(new Set())
               setData(previous => wiredResult(raw, previous))
               setLoadedKey(scopeKey)
               return
@@ -570,6 +573,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
             if (products.simple !== true) summaryScope.current = ''
             else if (products.facets) summaryScope.current = stepScope
             setData(previous => products.simple && !products.facets && previous ? { ...products, summary: previous.summary, facets: previous.facets, facetsLimited: previous.facetsLimited } : products)
+            setChangedHere(new Set())
             setLoadedKey(scopeKey)
             checkStateRetried.current = false; checkedOnRetried.current = false
           }
@@ -936,6 +940,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
       wiredRaw.current = next
       setData(previous => wiredResult(next, previous))
       ownSets.current.set(id, Date.now())
+      markSetHere(id)
       patchDraft(product, current => { const lots = { ...(current.lots ?? {}) }; delete lots[String(plan.batchId)]; return { lots, count: countTextFromLots(lots) } })
       notify(tr('inventory_check_set_done', 'Stock set'), 'success')
       // The writer closes the Issue itself when every recorded line matches after the Set and no approval waits, and says so (issue_closed): the row is patched from that flag, nothing is sent or read.
@@ -1204,7 +1209,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   }
   // Fetched already (the usual case: it came with the answer): drawn directly, so no Suspense turn and no flat frame. Otherwise the lazy wrapper, as before.
   const GroupedList = groupedListLoaded()?.default ?? InventoryCheckGroupedList
-  const listRowProps = { products: visibleProducts, drafts, selecting, rowRefusals, locked: busy || !!submitAttempt.current, ...(issuingNow ? { picks, onPick: togglePick } : {}), canViewStock: access.fields.stock, canViewCounts,
+  const listRowProps = { products: visibleProducts, drafts, selecting, rowRefusals, changedHere, locked: busy || !!submitAttempt.current, ...(issuingNow ? { picks, onPick: togglePick } : {}), canViewStock: access.fields.stock, canViewCounts,
     ...(access.fields.price ? { priceText, promotionRules: data?.promotionRules, exchangeRate } : {}),
     // Cost only for a viewer canViewAcquisitionCosts allows (fields.cost); the Worker sends the cost keys to nobody else either.
     ...(access.fields.cost ? { costText: priceText, onOpenCost: setCostFor } : {}), focusRequest, onCountEntered: onCommitted, t, onOpenProduct: setDetail, ...draftHandlers, ...(sales ? { sales } : {}),
@@ -1587,7 +1592,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
         {fixStock ? <Suspense fallback={null}><FastStockInModal
           branchOptions={branches.map(branch => ({ value: String(branch.id), label: branch.name }))} defaultBranchId={fixStock.branchId} initialMode="set" lockMode="set" initialHeader={{ branchId: String(fixStock.branchId) }}
           initialLines={[{ mode: 'set', quantity: fixStock.quantity, reason: fixStock.reason, ...fixStock.requestId ? { requestId: fixStock.requestId } : {}, product: fixStockCandidate(fixStock, branches.find(branch => branch.id === fixStock.branchId)?.name ?? null) }]}
-          tr={(key: string, fallback?: string) => tr(key, fallback ?? key)} notify={notify} onClose={() => setFixStock(null)} onDone={() => { const id = Number(fixStock.product.id); if (wiredRaw.current && wiredNow && Number.isSafeInteger(id)) void refreshChanged([id]); else reloadAll() }} /></Suspense> : null}
+          tr={(key: string, fallback?: string) => tr(key, fallback ?? key)} notify={notify} onClose={() => setFixStock(null)} onDone={() => { const id = Number(fixStock.product.id); if (wiredRaw.current && wiredNow && Number.isSafeInteger(id)) { markSetHere(id); void refreshChanged([id]) } else reloadAll() }} /></Suspense> : null}
         {detailsId && tasks.board?.items.find(item => item.id === detailsId) ? <InventoryCheckTaskDetailsSheet task={tasks.board.items.find(item => item.id === detailsId) as InventoryCheckTask} t={t} busy={tasks.busy} onClose={() => setDetailsId('')} onApprove={task => { setDetailsId(''); void approveTask(task) }} /> : null}
         {confirmDialog}
       </div>

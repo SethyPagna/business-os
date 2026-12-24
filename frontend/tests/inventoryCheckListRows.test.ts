@@ -3,6 +3,7 @@ import { createHarness, propsOf, type MemoryNode, type MountedSurface } from './
 import { fmtDateTime24 } from '../src/utils/formatters.ts'
 import type { InventoryCheckProduct } from '../src/types/inventoryChecks.ts'
 import { offsetDate } from '../src/utils/dateHelpers.ts'
+import { UNSAVED_ROW_CLASS } from '../src/components/inventory/inventoryCheckGroups.ts'
 
 // Lane 6.0.1044 (P1.6a): the Inventory Check list counts by itself. (14 Nov: no check box; a status ICON with its date opens the count popover; the count input sits beside the name.) The owner's columns (product, barcode,
 // stock now, next expiry, check status, counted, note, last checked by and when), the count typed in the row, one check button, a note
@@ -247,6 +248,21 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.equal(allInRow(bare, 541, 'data-check-identity').length, 0, 'no code, no price: no identity line')
     assert.ok(inRow(bare, 541, 'data-check-facts').className.split(/\s+/).includes('max-lg:hidden'), 'and no empty facts line')
   }],
+  // ---- owner 24 Dec: every row that holds an action wears the one blue; one case per way. ----
+  ...(([
+    ['a typed count', { drafts: { 501: { selected: true, count: '8', checked: false, note: '' } } }],
+    ['per-date entries', { drafts: { 501: { selected: true, count: '', checked: false, note: '', lots: { 7: { count: 'x', seen: 3 } } } } }],
+    ['a note alone', { drafts: { 501: { selected: false, count: '', checked: false, note: 'torn' } } }],
+    ['a tick for Issue', { selecting: false, picks: new Set([501]), onPick: () => {} }],
+    ['a typed count while picking for Issue', { selecting: false, picks: new Set<number>(), onPick: () => {}, drafts: { 501: { selected: true, count: '8', checked: false, note: '' } } }],
+    ['a Set written in this visit', { changedHere: new Set([501]) }],
+    ['stock moved', { drafts: { 501: { selected: true, count: '8', checked: false, note: '', stockMoved: true } } }],
+    ['a refused row', { rowRefusals: { 501: 'Not counted: 01/10/2026' } }],
+  ] as Array<[string, Record<string, unknown>]>).map(([way, props]): [string, () => Promise<void>] => [`${way}: the row is highlighted blue, its neighbour is not`, async () => {
+    const s = await mount(props)
+    assert.ok(row(s, 501).className.includes(UNSAVED_ROW_CLASS), `${way} is highlighted`)
+    assert.ok(!row(s, 502).className.includes(UNSAVED_ROW_CLASS), 'an untouched row is not')
+  }])),
   ['no price, cost, sold or customer figure exists on any row, even when an older server still sends it', async () => {
     const legacy = { ...listed[0], selling_price_usd: 2.5, cost_price_usd: 1.2, qty_sold: 4, customer_count: 3 } as unknown as InventoryCheckProduct
     const s = await mount({ products: [legacy], selecting: false })
