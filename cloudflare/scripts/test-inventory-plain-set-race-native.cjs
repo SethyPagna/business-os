@@ -71,6 +71,27 @@ async function saleReachesTarget(edits) {
   assert.equal(branchQty(w, 130), 20); assert.equal(movements(w, 130).length, 0)
 }
 
+/** A sale lands first, the SECOND try commits and its answer is lost: the result is unknown, never "nothing was changed". `repeat` is what the same request then answers. */
+async function secondAnswerLost(target, repeat, edits) {
+  const w = world(edits); holds(w, 130, 25)
+  const db = w.app.env.DB, original = db.batchOnce
+  let writes = 0
+  db.batchOnce = async function (list) {
+    if (!list.some((s) => /inventory_movements/.test(s.sql))) return original.call(db, list)
+    writes++
+    if (writes === 1) sell(w, 130, 2)
+    const result = await original.call(db, list)
+    if (writes === 2) throw new Error('D1_ERROR: Network connection lost.')
+    return result
+  }
+  const request = body(w, 130, target)
+  const unknown = await post(w, request)
+  assert.equal(movements(w, 130).length, 1, 'the second try wrote'); assert.equal(branchQty(w, 130), target)
+  assert.equal(unknown.status, 503, JSON.stringify(unknown.json)); assert.equal(unknown.json.code, 'stock_request_outcome_unknown')
+  const again = await post(w, request)
+  assert.equal(again.json.code ?? 'ok', repeat, JSON.stringify(again.json)); assert.equal(movements(w, 130).length, 1, 'a repeat writes nothing')
+}
+
 /** The other two write paths: a lowering Set of a picked date, and a raising one recorded as a count correction of a picked date. */
 async function pickedDate(target, extra, edits) {
   const w = world(edits); holds(w, 130, 25)
@@ -92,6 +113,9 @@ const SCENARIOS = {
   'keeps moving, raising': (edits) => keepsMoving(130, 25, 30, edits),
   'keeps moving, lowering': (edits) => keepsMoving(130, 25, 20, edits),
   'the sale reaches the target': saleReachesTarget,
+  // A receipt is only marked inside its batch (the repeat asks a person to check); a removal completes there (the repeat is the true result).
+  'second answer lost, raising': (edits) => secondAnswerLost(30, 'stock_request_partially_applied', edits),
+  'second answer lost, lowering': (edits) => secondAnswerLost(20, 'ok', edits),
 }
 
 const MUTANTS = [

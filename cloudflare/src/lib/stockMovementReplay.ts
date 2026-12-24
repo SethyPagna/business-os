@@ -97,7 +97,8 @@ export async function stockMovementRevertPreview(db: D1Compat, movementId: numbe
     const group = String((JSON.parse(operation.revision_json || '{}') as { group?: unknown }).group ?? '')
     if (group) {
       operationId = group
-      lineCount = Number((await db.prepare('SELECT COUNT(*) AS count FROM stock_lot_adjustment_operations WHERE history_id=@id').get<{ count: number }>({ id: historyId }))?.count || 0)
+      // The first operation's stored answer lists one line per date (no scan: history_id has no index).
+      lineCount = Number((await db.prepare("SELECT json_array_length(response_json,'$.lines') AS count FROM stock_lot_adjustment_operations WHERE id=@id").get<{ count: number }>({ id: group }))?.count || 0)
     }
   } else {
     const member = await db.prepare('SELECT o.id,o.history_id FROM stock_session_members m JOIN stock_session_operations o ON o.id=m.operation_id WHERE m.movement_id=@movement').get<{ id: string; history_id: number }>({ movement: movementId })

@@ -7,7 +7,7 @@ import { acquisitionCostResponses, hasAcquisitionCostInput } from '../lib/acquis
 import { getDb, type D1Compat } from '../lib/db'
 import { icTasksNamespace } from '../lib/inventoryCheckTasks'
 import { ordinaryBusinessBatch, runOrdinaryBusinessWrite } from '../lib/businessMaintenanceGuard'
-import { executeStockTransaction, stockTransactionRefusal } from '../lib/stockTransaction'
+import { executeStockTransaction, stockTransactionRefusal, StockTransactionOutcomeUnknownError } from '../lib/stockTransaction'
 
 // Positive answers only: a missing schema is re-probed on the next call, a
 // present one stays present for the isolate (migrations only add).
@@ -1593,11 +1593,16 @@ export async function runAdjustAction(c: InventoryContext, body: Record<string, 
     (value, status) => c.json(value as never, status as never),
     async (markWritten, atomicMark) => {
       const once = () => runAdjustActionKernel(c, body, markWritten, atomicMark)
-      // A plain Set whose read figure moved wrote nothing: read again and write once more, then refuse. Whatever stops the second try was caused by the same change.
+      // A plain Set whose read figure moved wrote nothing: read again and write once more, then refuse.
+      // A refusal of the second try may also be a lost answer to a batch that committed: the receipt's written mark tells, and then the result is unknown.
       const setAgain = async () => {
         try {
           const response = await once()
-          return response.status === 400 || response.status === 409 ? c.json(SET_STOCK_MOVED_BODY, 409) : response
+          if (response.status !== 400 && response.status !== 409) return response
+          const receipt = await getDb(c.env).prepare('SELECT written FROM stock_mutation_receipts WHERE actor_id=@actor AND request_id=@request')
+            .get<{ written: number }>({ actor: c.get('user')?.id ?? null, request: String(body.client_request_id ?? body.clientRequestId ?? '').trim() })
+          if (Number(receipt?.written) === 1) throw new StockTransactionOutcomeUnknownError()
+          return c.json(SET_STOCK_MOVED_BODY, 409)
         } catch (error) {
           if (isSetStockMoved(error) || error instanceof StockMutationBudgetError) return c.json(SET_STOCK_MOVED_BODY, 409)
           throw error

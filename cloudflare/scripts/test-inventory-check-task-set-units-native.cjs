@@ -167,9 +167,9 @@ const MUTANTS = [
   ['a lot unit compares the branch total', 'lib/inventoryCheckTasks.ts', 'Number(line.counted), Number(line.lot_quantity)', 'Number(line.counted), Number(row.stock_now)', ['setUnits']],
   ['a total unit ignores the shared lot choice', 'lib/inventoryCheckTasks.ts', "landing.get(own.product_id)?.batch_id ?? null, landing.get(own.product_id)?.received_at ?? null", 'null, null', ['setUnits']],
   ['a count of part of a product is settable', 'lib/inventoryCheckTasks.ts', 'units.push(...(partOnly ?', 'units.push(...(false ?', ['datesNotBranch', 'singleCountPartOfProduct']],
-  ['the dates are not guarded inside the batch', 'lib/stockLotAdjustment.ts', "s.quantity=json_extract(j.value,'$.lot'))=@count`, guardParams)", "1)=@count`, guardParams)", ['datesSwapped']],
-  ['the branch is not guarded inside the batch', 'lib/stockLotAdjustment.ts', "=@branchQty\n      AND EXISTS(SELECT 1 FROM branch_stock WHERE product_id=@product AND branch_id=@branch)=@branchExists`, guardParams)", ">=0 OR @branchQty<0`, guardParams)", ['datesBranchMoved']],
-  ['the branch figure shown is not compared', 'lib/stockLotAdjustment.ts', 'if (request.expectedBranchQuantity !== branchQuantity || request.lots', 'if (request.lots', ['datesBranchMoved']],
+  ['the dates are not guarded inside the batch', 'lib/stockLotAdjustment.ts', "abs(s.quantity-json_extract(j.value,'$.lot'))<=0.000000001)=@count`, guardParams)", "1)=@count`, guardParams)", ['datesSwapped']],
+  ['the branch is not guarded inside the batch', 'lib/stockLotAdjustment.ts', "-@branchQty)<=0.000000001\n      AND EXISTS(SELECT 1 FROM branch_stock WHERE product_id=@product AND branch_id=@branch)=@branchExists`, guardParams)", ">=0 OR @branchQty<0`, guardParams)", ['datesBranchMoved']],
+  ['the branch figure shown is not compared', 'lib/stockLotAdjustment.ts', 'if (moved(request.expectedBranchQuantity, branchQuantity) || request.lots', 'if (request.lots', ['datesBranchMoved']],
   ['a date with nothing at the branch is accepted', 'lib/stockLotAdjustment.ts', 'if (request.lots.some(line => !read.has(line.batchId)))', 'if (false)', ['datesRefusedShapes']],
   ['an Undo restores only one of the dates', 'lib/stockLotAdjustment.ts', "ORDER BY rowid').all<OperationRow>", "ORDER BY rowid LIMIT 1').all<OperationRow>", ['datesSet']],
   ['one moved date leaves the other dates settable', 'lib/inventoryCheckTasks.ts', 'made.some((line) => line.moved_since_count) || ', '', ['datesOneMoved']],
@@ -388,7 +388,77 @@ async function datesStatements(w) {
   assert.equal(sizes[0], sizes[1]); assert.ok(sizes[0] + 16 < 50, String(sizes[0]))
 }
 
-const SCENARIOS = { setUnits, plainShapes, datesNotBranch, singleCountPartOfProduct, countedTotalIsSet, approveRace, closeRace, closeRaceOwnCount, closeRaceOtherCounter,
+/** The next batch of the grouped writer fails as a lost database answer does: after it committed, or (commit=false) with no way to tell from the error that it did not. */
+const loseAnswer = (w, commit = true) => {
+  const db = w.app.env.DB, once = db.batchOnce
+  db.batchOnce = async function (list) {
+    if (!list.some((s) => /stock_lot_adjustment_operations/.test(s.sql))) return once.call(db, list)
+    db.batchOnce = once
+    if (commit) await once.call(db, list)
+    throw new Error('D1_ERROR: Network connection lost.')
+  }
+}
+/** The batch committed and the answer was lost: the writer finds its own operation and answers the true result, never "nothing changed". */
+async function datesAnswerLost(w) {
+  const { body } = await countedTwoDates(w)
+  loseAnswer(w)
+  const answered = await post(w, body)
+  assert.equal(answered.status, 200, JSON.stringify(answered.json)); assert.equal(answered.json.lines.length, 2); assert.equal(answered.json.issue_closed, true)
+  assert.deepEqual(held(w), [15, 0, 15]); assert.equal(written(w).movements, 2)
+  const again = await post(w, body); assert.equal(again.status, 200, JSON.stringify(again.json)); assert.deepEqual(again.json.lines, answered.json.lines); assert.equal(written(w).movements, 2)
+}
+/** No answer and nothing to find: the result is unknown, not "stock changed"; the same request then goes through once. */
+async function datesAnswerNever(w) {
+  const { body } = await countedTwoDates(w)
+  loseAnswer(w, false)
+  const unknown = await post(w, body)
+  assert.equal(unknown.status, 503, JSON.stringify(unknown.json)); assert.equal(unknown.json.code, 'stock_request_outcome_unknown'); assert.equal(written(w).movements, 0)
+  const again = await post(w, body); assert.equal(again.status, 200, JSON.stringify(again.json)); assert.deepEqual(held(w), [15, 0, 15]); assert.equal(written(w).movements, 2)
+}
+/** Committed, the answer lost, and the look for the own operation fails too: unknown. */
+async function datesAnswerUnread(w) {
+  const { body } = await countedTwoDates(w)
+  loseAnswer(w)
+  const db = w.app.env.DB, prepare = db.prepare
+  db.prepare = function (sql) { if (/SELECT response_json FROM stock_lot_adjustment_operations WHERE actor_id/.test(sql)) return { get: async () => { throw new Error('D1_ERROR: Network connection lost.') } }; return prepare.call(db, sql) }
+  const unknown = await post(w, body)
+  assert.equal(unknown.status, 503, JSON.stringify(unknown.json)); assert.equal(unknown.json.code, 'stock_request_outcome_unknown'); assert.equal(written(w).movements, 2)
+}
+/** A stored 0.1+0.2 is read back through JSON as 0.3: the figure the page shows must still be settable. */
+async function datesDust(w) {
+  const dust = 0.1 + 0.2
+  holdsOnDates(w, dust, 1, dust + 1)
+  const answered = await post(w, { type: 'set', setScope: 'lot', productId: 130, branchId: BRANCH, lots: [{ batchId: 1301, quantity: 0, expectedLotQuantity: lotQty(w, 1301) }, { batchId: 1302, quantity: 2, expectedLotQuantity: 1 }],
+    expectedBranchQuantity: branchQty(w, 130), reason: 'Count approved', client_request_id: w.rid('inventory_set') })
+  assert.equal(answered.status, 200, JSON.stringify(answered.json)); assert.deepEqual(held(w), [0, 2, 2])
+}
+/** A date that no longer belongs to the product: the Undo says the stock changed, not that a negative number is needed. */
+async function undoDateGone(w) {
+  const { body } = await countedTwoDates(w)
+  const id = (await post(w, body)).json.action_history_id
+  await sleep(4)
+  w.stockWrite(() => w.raw.prepare('UPDATE product_batches SET variant_product_id=100 WHERE id=1302').run())
+  const refused = await history(w, id, 'undo')
+  assert.equal(refused.status, 409, JSON.stringify(refused.json)); assert.doesNotMatch(String(refused.json.error), /-\d/); assert.equal(refused.json.code, 'stock_changed'); assert.equal(written(w).movements, 2)
+}
+/** Undo, Redo and the Revert preview reach the operation rows by id: no statement reads the whole table. */
+async function undoSeeks(w) {
+  const { body } = await countedTwoDates(w)
+  const id = (await post(w, body)).json.action_history_id
+  const movement = w.row('SELECT id FROM inventory_movements WHERE product_id=130 AND batch_id=1302').id
+  const db = w.app.env.DB, original = { prepare: db.prepare, batch: db.batch }, seen = []
+  db.prepare = function (sql) { seen.push(String(sql)); return original.prepare.call(db, sql) }
+  db.batch = async function (list) { seen.push(...list.map((s) => s.sql)); return original.batch.call(db, list) }
+  await w.call('admin', 'GET', `/api/action-history/movements/${movement}/revert-preview`)
+  for (const direction of ['undo', 'redo']) { await sleep(4); const done = await history(w, id, direction); assert.equal(done.status, 200, JSON.stringify(done.json)) }
+  db.prepare = original.prepare; db.batch = original.batch
+  const touching = seen.filter((sql) => /stock_lot_adjustment_operations/.test(sql) && !/^\s*INSERT|LIMIT 0/.test(sql))
+  assert.ok(touching.length >= 5, String(touching.length))
+  const scans = touching.filter((sql) => w.raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all().some((row) => /SCAN (o |stock_lot_adjustment_operations)/.test(row.detail)))
+  assert.deepEqual(scans, [])
+}
+
+const SCENARIOS = { datesAnswerLost, datesAnswerNever, datesAnswerUnread, datesDust, undoDateGone, undoSeeks, setUnits, plainShapes, datesNotBranch, singleCountPartOfProduct, countedTotalIsSet, approveRace, closeRace, closeRaceOwnCount, closeRaceOtherCounter,
   datesStale, datesRaced, datesSwapped, datesBranchMoved, datesOneMoved, datesSet, undoRefusedWhole, datesKeepTheRest, datesDecimals, datesOnce, datesRefusedShapes, datesStatements }
 
 async function main() {

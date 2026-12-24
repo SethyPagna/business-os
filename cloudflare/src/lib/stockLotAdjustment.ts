@@ -456,7 +456,9 @@ export async function applyStockLotSetDates(
   if (request.lots.some(line => !read.has(line.batchId))) return conflict(`A selected received date of ${productName} does not belong to it at this branch. No stock was changed.`, 'batch_mismatch', named)
   const branchQuantity = Number(facts.branch_quantity) || 0, branchExists = Number(facts.branch_exists) ? 1 : 0
   const changedSince = () => conflict(`Stock of ${productName} changed since it was loaded. No stock was changed; count it again.`, 'stock_conflict', named)
-  if (request.expectedBranchQuantity !== branchQuantity || request.lots.some(line => line.expectedLotQuantity !== read.get(line.batchId)!.lot)) return changedSince()
+  // Within 1e-9: a date read through JSON loses the last binary digit of a decimal figure (0.1+0.2 comes back as 0.3).
+  const moved = (shown: number, now: number) => Math.abs(shown - now) > 1e-9
+  if (moved(request.expectedBranchQuantity, branchQuantity) || request.lots.some(line => moved(line.expectedLotQuantity, read.get(line.batchId)!.lot))) return changedSince()
   const changes = request.lots.map(line => ({ line, date: read.get(line.batchId)!, delta: exactFigure(line.quantity - read.get(line.batchId)!.lot) }))
   const branchAfter = exactFigure(changes.reduce((sum, change) => sum + change.delta, branchQuantity))
   // The dates hold more than the branch does: no figure for the branch is right, so none is written.
@@ -468,8 +470,8 @@ export async function applyStockLotSetDates(
   }
   const guards: Statement[] = [
     guard(`(SELECT COUNT(*) FROM json_each(@lines) j CROSS JOIN product_batches b ON b.id=json_extract(j.value,'$.b') AND b.variant_product_id=@product
-      CROSS JOIN branch_batch_stock s ON s.batch_id=b.id AND s.branch_id=@branch AND s.quantity=json_extract(j.value,'$.lot'))=@count`, guardParams),
-    guard(`COALESCE((SELECT quantity FROM branch_stock WHERE product_id=@product AND branch_id=@branch),0)=@branchQty
+      CROSS JOIN branch_batch_stock s ON s.batch_id=b.id AND s.branch_id=@branch AND abs(s.quantity-json_extract(j.value,'$.lot'))<=0.000000001)=@count`, guardParams),
+    guard(`abs(COALESCE((SELECT quantity FROM branch_stock WHERE product_id=@product AND branch_id=@branch),0)-@branchQty)<=0.000000001
       AND EXISTS(SELECT 1 FROM branch_stock WHERE product_id=@product AND branch_id=@branch)=@branchExists`, guardParams),
   ]
   // Raises first, so the running branch figure of no date is ever below the figure left at the end.
@@ -557,12 +559,17 @@ export async function applyStockLotSetDates(
     await atomicMark.execute(db, addressedStatements(landing, statements))
   } catch (error) {
     if (atomicMark.answered?.(error)) throw error
+    // A rejected batch may have committed with its answer lost: the own stored operation is the true result. A failed look throws, which answers "result unknown".
+    const own = await previous()
+    if (own) return { status: 200, body: JSON.parse(own.response_json) }
     if (error instanceof StockTransactionUnavailableError || error instanceof StockTransactionOutcomeUnknownError) throw error
     const activeGuard = productStockGuardError(error)
     if (activeGuard) throw activeGuard
     if (isMaintenanceError(error)) return MAINTENANCE_RESPONSE
     if (isReceivingBranchError(error)) return { status: 409, body: RECEIVING_BRANCH_INACTIVE }
     if (isBranchRedirectGuardError(error)) return { status: 409, body: await branchRedirectGuardRefusal(db, landing.addressedBranchId, null) }
+    // Only an in-batch guard proves that nothing was written; any other error leaves the result unknown.
+    if (!/constraint failed|malformed JSON|bad JSON path/i.test(String(error))) throw error
     return changedSince()
   }
   const stored = await previous()
@@ -800,7 +807,9 @@ export class StockLotSetReplayError extends Error {
  * cannot, refuses the whole replay. `row` is the group's first operation, already checked against the history generation.
  */
 async function replayStockLotSetDates(db: D1Compat, user: SessionUser, direction: 'undo' | 'redo', historyId: number, expected: number, row: OperationRow): Promise<string[]> {
-  const rows = await db.prepare('SELECT * FROM stock_lot_adjustment_operations WHERE history_id=@history ORDER BY rowid').all<OperationRow>({ history: historyId })
+  // The operation rows by id (their primary key), from the first row's stored answer: history_id has no index.
+  const ids = JSON.stringify((JSON.parse(row.response_json) as { lines: Array<{ operation_id: string }> }).lines.map(line => line.operation_id))
+  const rows = await db.prepare('SELECT * FROM stock_lot_adjustment_operations WHERE id IN (SELECT value FROM json_each(@ids)) AND history_id=@history ORDER BY rowid').all<OperationRow>({ ids, history: historyId })
   const oldState = row.state, next = expected + 1
   if (rows.some(part => part.generation !== expected || part.state !== oldState)) throw new StockLotSetReplayError('This stock correction generation is stale. Refresh its history.')
   const target = direction === 'undo' ? 'reversed' : 'applied'
@@ -830,7 +839,8 @@ async function replayStockLotSetDates(db: D1Compat, user: SessionUser, direction
   for (const part of parts) {
     const date = now.get(part.before.batchId)
     const lotNow = Number(date?.lot) || 0
-    if (!date || exactFigure(lotNow + part.change) < 0) {
+    if (!date) throw new StockLotSetReplayError('The stock changed: a received date of this Set no longer belongs to the product. Nothing was changed.', 409, null, 'stock_changed')
+    if (exactFigure(lotNow + part.change) < 0) {
       throw new StockLotSetReplayError(
         `Cannot ${direction}: only ${lotNow} left under a received date at ${branchName}, ${-part.change} needed. Nothing was changed.`, 409,
         await findConsumingBlocker(db, { productId, branchId, batchId: part.before.batchId, afterMovementId: Number(date?.forward) || 0 }),
@@ -852,10 +862,10 @@ async function replayStockLotSetDates(db: D1Compat, user: SessionUser, direction
   const params = {
     product: productId, branch: branchId, operation: row.id, history: historyId, generation: expected, next, target, oldState, net, count: parts.length,
     status: direction === 'undo' ? 'redoable' : 'undoable', oldStatus: direction === 'undo' ? 'undoable' : 'redoable',
-    lines: JSON.stringify(parts.map(part => ({ b: part.before.batchId, change: part.change, f: part.forward }))),
+    lines: JSON.stringify(parts.map(part => ({ b: part.before.batchId, change: part.change, f: part.forward }))), ids,
   }
   const statements: Statement[] = [
-    guard(`(SELECT COUNT(*) FROM stock_lot_adjustment_operations WHERE history_id=@history AND generation=@generation AND state=@oldState)=@count
+    guard(`(SELECT COUNT(*) FROM stock_lot_adjustment_operations WHERE id IN (SELECT value FROM json_each(@ids)) AND history_id=@history AND generation=@generation AND state=@oldState)=@count
       AND EXISTS(SELECT 1 FROM action_history h WHERE h.id=@history AND h.status=@oldStatus
         AND json_extract(h.undo_payload,'$.operation_id')=@operation AND json_extract(h.undo_payload,'$.generation')=@generation)`, params),
     ...(direction === 'undo' ? [guard(`NOT EXISTS(SELECT 1 FROM json_each(@lines) j WHERE NOT EXISTS(SELECT 1 FROM inventory_movements WHERE reference_id=json_extract(j.value,'$.f'))
@@ -896,7 +906,7 @@ async function replayStockLotSetDates(db: D1Compat, user: SessionUser, direction
       : [...closeIssueStatements(closing, at, { restore: true }), ...restoreSetCountStatements(closing, where, at).statements]))
   }
   statements.push(
-    { sql: "UPDATE stock_lot_adjustment_operations SET generation=@next,state=@target,revision_json=json_set(revision_json,'$.generation',@next) WHERE history_id=@history", params },
+    { sql: "UPDATE stock_lot_adjustment_operations SET generation=@next,state=@target,revision_json=json_set(revision_json,'$.generation',@next) WHERE id IN (SELECT value FROM json_each(@ids)) AND history_id=@history", params },
     { sql: `UPDATE action_history SET status=@status,last_error=NULL,updated_at=CURRENT_TIMESTAMP,
       undo_payload=json_set(undo_payload,'$.generation',@next),redo_payload=json_set(redo_payload,'$.generation',@next) WHERE id=@history`, params },
   )
