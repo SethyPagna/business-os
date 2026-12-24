@@ -8,58 +8,44 @@
 // did before this module existed. An unknown value also resolves to 'ultra'
 // (with one warning) because a typo must never shrink a shop.
 //
-// Only the keys in ENFORCED_FEATURES are gated by code today. Every other
-// catalog key answers "available" on every plan until a later change adds it
-// to that list, so the catalog can describe the whole offer without any
-// screen or route pretending to enforce it.
+// Only the features in lib/planGuardMap.ts are gated by code. Every other
+// catalog key answers "available" on every plan, so the catalog can describe
+// the whole offer without any screen or route pretending to enforce it.
 //
-// Runtime-dependency-free on purpose (type-only import below), like
-// planTier.ts: pure-test harnesses load this file directly, and reading the
-// plan can never perform I/O. The variable comes from wrangler [vars], so it
-// cannot change within an isolate's life and is cached after the first read.
+// No I/O, like planTier.ts: the plans and features are data compiled into the
+// Worker (generated from plans/definition.json), and the variable comes from
+// wrangler [vars], so it cannot change within an isolate's life and is cached
+// after the first read.
 
 import type { Env } from '../index'
+import { PLAN_DEFINITION } from './planDefinition.generated'
+import { PLAN_GUARD_MAP, type PlanGuardEntry } from './planGuardMap'
+import { currentPlanGrant, planConnected, planRowMissing, type PlanGrant } from './planGrant'
 
-export const PRODUCT_PLANS = ['basic', 'pro', 'max', 'ultra'] as const
-export type ProductPlan = (typeof PRODUCT_PLANS)[number]
+export type ProductPlan = (typeof PLAN_DEFINITION)['plans'][number]['key']
+// Lowest first.
+export const PRODUCT_PLANS: readonly ProductPlan[] = PLAN_DEFINITION.plans.map((plan) => plan.key)
 
 export type ProductFeatureStatus = 'built' | 'partly' | 'planned'
 export type ProductFeature = { plan: ProductPlan; status: ProductFeatureStatus }
+export type ProductFeatureKey = (typeof PLAN_DEFINITION)['features'][number]['key']
 
-export const PRODUCT_FEATURES = {
-  website: { plan: 'pro', status: 'built' },
-  site_editor: { plan: 'pro', status: 'built' },
-  reports_core: { plan: 'basic', status: 'built' },
-  roles_builtin: { plan: 'basic', status: 'built' },
-  accounts: { plan: 'pro', status: 'planned' },
-  loyalty: { plan: 'pro', status: 'partly' },
-  telegram: { plan: 'pro', status: 'built' },
-  inv_check: { plan: 'pro', status: 'built' },
-  roles_custom: { plan: 'pro', status: 'built' },
-  import: { plan: 'pro', status: 'built' },
-  backup_auto: { plan: 'pro', status: 'built' },
-  online_orders: { plan: 'max', status: 'planned' },
-  branch2: { plan: 'max', status: 'built' },
-  ai: { plan: 'max', status: 'built' },
-  gdrive: { plan: 'max', status: 'built' },
-  reports_all: { plan: 'max', status: 'built' },
-  import_history: { plan: 'max', status: 'built' },
-  branches_more: { plan: 'ultra', status: 'planned' },
-  own_brand: { plan: 'ultra', status: 'planned' },
-  instalments: { plan: 'ultra', status: 'planned' },
-  online_pay: { plan: 'ultra', status: 'planned' },
-  migration_service: { plan: 'ultra', status: 'built' },
-} as const satisfies Record<string, ProductFeature>
+export const PRODUCT_FEATURES = Object.fromEntries(PLAN_DEFINITION.features.map((feature) => [
+  feature.key,
+  { plan: PRODUCT_PLANS.find((plan) => (feature.in as readonly string[]).includes(plan)) as ProductPlan, status: feature.status },
+])) as Record<ProductFeatureKey, ProductFeature>
 
-export type ProductFeatureKey = keyof typeof PRODUCT_FEATURES
+export type EnforcedFeatureKey = keyof typeof PLAN_GUARD_MAP
+export const ENFORCED_FEATURES = Object.keys(PLAN_GUARD_MAP) as EnforcedFeatureKey[] satisfies ProductFeatureKey[]
+const GUARDS: Readonly<Record<string, PlanGuardEntry>> = PLAN_GUARD_MAP
 
-export const ENFORCED_FEATURES = ['backup_auto', 'gdrive', 'ai'] as const satisfies readonly ProductFeatureKey[]
-export type EnforcedFeatureKey = (typeof ENFORCED_FEATURES)[number]
+// off: nothing is refused. watch: nothing is refused, would-be refusals are counted. on: refused.
+export type PlanEnforcement = 'off' | 'watch' | 'on'
 
 export type ResolvedProductPlan = { plan: ProductPlan; explicit: boolean; invalid: boolean }
 
 export type ProductPlanSummary = {
-  name: ProductPlan
+  name: string
   explicit: boolean
   invalid: boolean
   features: Record<EnforcedFeatureKey, boolean>
@@ -89,18 +75,55 @@ export function resolveProductPlan(env: Env): ResolvedProductPlan {
   return cachedPlan
 }
 
-export function planHasFeature(env: Env, key: string): boolean {
-  if (!(ENFORCED_FEATURES as readonly string[]).includes(key)) return true
+function configuredEnforcement(env: Env): PlanEnforcement {
+  const raw = String((env as Env | null | undefined)?.PLAN_ENFORCEMENT ?? '').trim().toLowerCase()
+  return raw === 'on' || raw === 'watch' ? raw : 'off'
+}
+
+// A connected shop follows its grant (lib/planGrant.ts) and nothing else; the grant is never read otherwise.
+const grantOf = (env: Env): PlanGrant | null => (planConnected(env) ? currentPlanGrant() : null)
+
+// A connected shop whose plan cannot be told: no grant held, and not the case of a shop with no stored grant whose
+// PRODUCT_PLAN stands in. Nothing is refused then: a failed read must not take away what the shop paid for.
+const planUnknown = (env: Env): boolean => planConnected(env) && !currentPlanGrant() && !(planRowMissing() && resolveProductPlan(env).explicit)
+
+// A connected shop that holds no grant: whatever it is refused rests on PRODUCT_PLAN alone.
+export const planWithoutGrant = (env: Env): boolean => planConnected(env) && !currentPlanGrant()
+
+export function planEnforcement(env: Env, key: string): PlanEnforcement {
+  if (planConnected(env)) return currentPlanGrant()?.enforcement ?? (planUnknown(env) ? 'off' : 'on')
+  return GUARDS[key]?.fromPlanAlone ? 'on' : configuredEnforcement(env)
+}
+
+// Whether the shop's plan lists the feature, whatever the enforcement says. A key the grant does not name is included.
+export function planIncludes(env: Env, key: string): boolean {
+  if (!GUARDS[key]) return true
+  const grant = grantOf(env)
+  if (grant) return grant.full || grant.features[key] !== false
   const feature = (PRODUCT_FEATURES as Record<string, ProductFeature>)[key]
-  if (!feature) return true
+  if (!feature || planUnknown(env)) return true
   return rankOf(resolveProductPlan(env).plan) >= rankOf(feature.plan)
+}
+
+export function planHasFeature(env: Env, key: string): boolean {
+  return planIncludes(env, key) || planEnforcement(env, key) !== 'on'
+}
+
+export function planLimit(env: Env, key: string): { max: number | null; mode: 'block' | 'tell'; enforcement: PlanEnforcement } | null {
+  const limit = PLAN_DEFINITION.limits.find((entry) => entry.key === key)
+  const grant = grantOf(env)
+  if (grant) return { max: grant.full ? null : grant.limits[key] ?? null, mode: limit?.mode ?? 'block', enforcement: grant.enforcement }
+  if (!limit) return null
+  const values: Readonly<Record<string, number | null>> = limit.values
+  const enforcement = planConnected(env) ? (planUnknown(env) ? 'off' : 'on') : configuredEnforcement(env)
+  return { max: planUnknown(env) ? null : values[resolveProductPlan(env).plan] ?? null, mode: limit.mode, enforcement }
 }
 
 export function productPlanSummary(env: Env): ProductPlanSummary {
   const resolved = resolveProductPlan(env)
   return {
-    name: resolved.plan,
-    explicit: resolved.explicit,
+    name: grantOf(env)?.plan.key ?? resolved.plan,
+    explicit: planConnected(env) || resolved.explicit,
     invalid: resolved.invalid,
     features: {
       backup_auto: planHasFeature(env, 'backup_auto'),

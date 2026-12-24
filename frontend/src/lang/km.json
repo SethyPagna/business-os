@@ -8442,6 +8442,7 @@
   "inventory_check_error_task_not_waiting":"កិច្ចការនេះមិនកំពុងរង់ចាំការអនុម័តទេ។ សូមផ្ទុកឡើងវិញ។",
   "inventory_check_sales_failed":"មិនអាចផ្ទុកតួលេខលក់បានទេ។",
   "plan_feature_unavailable":"មុខងារនេះមិនមែនជាផ្នែកនៃកញ្ចប់របស់អ្នកទេ។",
+  "plan_limit_reached":"អ្នកបានដល់ចំនួនកំណត់នៃកញ្ចប់របស់អ្នកហើយ។",
   "plan_drive_remove_stored":"Google Drive មិនមាននៅក្នុងកញ្ចប់របស់អ្នកទេ។ ការតភ្ជាប់ដែលបានរក្សាទុកនៅតែមាន។",
   "plan_ai_remove_stored":"ជំនួយការ AI មិនមាននៅក្នុងកញ្ចប់របស់អ្នកទេ។ កូនសោ AI ដែលបានរក្សាទុកនៅតែមាន។",
   "settings_plan_line":"កញ្ចប់៖ {name}",

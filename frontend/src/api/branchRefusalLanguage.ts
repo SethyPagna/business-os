@@ -25,6 +25,7 @@ export const RESTATED_REFUSAL_KEYS: Readonly<Record<string, string>> = {
   import_apply_permission_revoked: 'import_apply_permission_revoked',
   // A feature the shop's plan does not include (cloudflare/src/lib/productPlan.ts planRefusalBody).
   plan_feature_unavailable: 'plan_feature_unavailable',
+  plan_limit_reached: 'plan_limit_reached',
   bulk_delete_queue_unavailable: 'bulk_delete_queue_unavailable',
   bulk_delete_queue_resume_required: 'bulk_delete_queue_resume_required',
   product_has_stock: 'product_has_stock',
