@@ -133,6 +133,13 @@ assert.deepEqual(fitRailItems(widths, 4, 240, [1, 4], 40), [false, true, false, 
   assert.match(src('components/utils-settings/AuditLog.tsx'), /<ChipRail multiple [^>]*data-audit-scope-chips/)
 }
 
+// A tap or Escape meant for a "..." list leaves the report options panel open.
+{
+  const fold = fs.readFileSync(new URL('../src/components/shared/kit/Fold.tsx', import.meta.url), 'utf8')
+  assert.match(fold, /if \(target instanceof Element && target\.closest\('\[data-portal-menu-content\]'\)\) return/)
+  assert.match(fold, /event\.key === 'Escape' && !document\.querySelector\('\[data-portal-menu-content\]'\)/)
+}
+
 // The rows are staff screens: every module of them sits outside the chunk the customer website downloads.
 for (const file of ['kit/ChipRail.tsx', 'kit/chipRailMath.ts', 'kit/railFold.ts', 'kit/RailMore.tsx', 'DateTimeRangePicker.tsx', 'StatsRangeRow.tsx', 'StatsStrip.tsx', 'ExportRangeDialog.tsx', 'HubSectionNav.tsx', 'SectionSwitcher.tsx']) {
   assert.equal(neutralPrimitiveChunk(`/x/src/components/shared/${file}`), 'staff-rows', file)

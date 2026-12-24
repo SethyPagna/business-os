@@ -201,12 +201,14 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
     const closeIfOutside = (event: MouseEvent | TouchEvent) => {
       const target = event.target
       if (!(target instanceof Node)) return
+      // The "..." list of a folded row in this panel is portalled to <body>.
+      if (target instanceof Element && target.closest('[data-portal-menu-content]')) return
       if (panelRef.current?.contains(target)) return
       if (anchorRef?.current?.contains(target)) return
       onCloseRef.current()
     }
     const closeIfEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onCloseRef.current()
+      if (event.key === 'Escape' && !document.querySelector('[data-portal-menu-content]')) onCloseRef.current()
     }
     document.addEventListener('mousedown', closeIfOutside)
     document.addEventListener('touchstart', closeIfOutside)
