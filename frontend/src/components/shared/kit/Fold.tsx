@@ -1,6 +1,7 @@
 import X from 'lucide-react/dist/esm/icons/x.js'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
+import { listOwnsEscape } from '../useDialogKeyboard.ts'
 import { useApp as useAppHook } from '../../../AppContext.tsx'
 
 // Same cast Modal.tsx/UnsavedChangesPrompt.tsx use -- Fold is a kit
@@ -201,14 +202,14 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
     const closeIfOutside = (event: MouseEvent | TouchEvent) => {
       const target = event.target
       if (!(target instanceof Node)) return
-      // The "..." list of a folded row in this panel is portalled to <body>.
-      if (target instanceof Element && target.closest('[data-portal-menu-content]')) return
+      // A select's or a "..." list opened from this panel is portalled to <body>.
+      if (target instanceof Element && target.closest('[data-app-select-menu], [data-portal-menu-content]')) return
       if (panelRef.current?.contains(target)) return
       if (anchorRef?.current?.contains(target)) return
       onCloseRef.current()
     }
     const closeIfEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !document.querySelector('[data-portal-menu-content]')) onCloseRef.current()
+      if (event.key === 'Escape' && !listOwnsEscape()) onCloseRef.current()
     }
     document.addEventListener('mousedown', closeIfOutside)
     document.addEventListener('touchstart', closeIfOutside)

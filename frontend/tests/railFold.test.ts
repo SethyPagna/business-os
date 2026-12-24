@@ -133,11 +133,36 @@ assert.deepEqual(fitRailItems(widths, 4, 240, [1, 4], 40), [false, true, false, 
   assert.match(src('components/utils-settings/AuditLog.tsx'), /<ChipRail multiple [^>]*data-audit-scope-chips/)
 }
 
-// A tap or Escape meant for a "..." list leaves the report options panel open.
+// A tap or Escape meant for a list above the report panel (a select or "...") leaves the panel open. The real two
+// handlers of Fold.tsx are run; both lists are portalled to <body>, outside the panel.
 {
-  const fold = fs.readFileSync(new URL('../src/components/shared/kit/Fold.tsx', import.meta.url), 'utf8')
-  assert.match(fold, /if \(target instanceof Element && target\.closest\('\[data-portal-menu-content\]'\)\) return/)
-  assert.match(fold, /event\.key === 'Escape' && !document\.querySelector\('\[data-portal-menu-content\]'\)/)
+  const fold = fs.readFileSync(new URL('../src/components/shared/kit/Fold.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+  const start = fold.indexOf('const closeIfOutside =')
+  const code = transformSync(fold.slice(start, fold.indexOf("document.addEventListener('mousedown'", start)), { loader: 'ts' }).code
+  const helper = fs.readFileSync(new URL('../src/components/shared/useDialogKeyboard.ts', import.meta.url), 'utf8')
+  const keyboard = { exports: {} as any }
+  new Function('require', 'module', 'exports', transformSync(helper, { loader: 'ts', format: 'cjs' }).code)(() => ({}), keyboard, keyboard.exports)
+
+  let openList = ''
+  ;(globalThis as any).document = { querySelector: (selector: string) => (openList && selector.includes(openList) ? {} : null) }
+  class Node { inside: string; constructor(inside = '') { this.inside = inside } }
+  class Element extends Node { closest(selector: string) { return this.inside && selector.includes(this.inside) ? this : null } }
+  let closed = 0
+  const handlers = new Function('Node', 'Element', 'panelRef', 'anchorRef', 'onCloseRef', 'listOwnsEscape', `${code}\nreturn { closeIfOutside, closeIfEscape }`)(
+    Node, Element, { current: { contains: () => false } }, { current: null }, { current: () => { closed += 1 } }, keyboard.exports.listOwnsEscape)
+
+  for (const list of ['data-app-select-menu', 'data-portal-menu-content']) {
+    closed = 0
+    handlers.closeIfOutside({ target: new Element(list) })
+    assert.equal(closed, 0, `a press inside ${list} keeps the panel`)
+    openList = list
+    handlers.closeIfEscape({ key: 'Escape' })
+    assert.equal(closed, 0, `Escape with ${list} open keeps the panel`)
+    openList = ''
+  }
+  handlers.closeIfOutside({ target: new Element() })
+  handlers.closeIfEscape({ key: 'Escape' })
+  assert.equal(closed, 2, 'a press elsewhere and a plain Escape still close it')
 }
 
 // New buttons with the same words replace the old ones: the list presses the new ones.
