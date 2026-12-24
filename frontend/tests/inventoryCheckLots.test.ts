@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { createHarness, type MemoryNode, type MountedSurface } from './mountedComponentHarness.ts'
 import { countProgress, countsByTotal, countTextFromLots, incompleteLotAnswers, lotsSeenNow,lotCountOf, lotSubmissionLine, lotTotals, rowSetPlan, splitSubmission, staleLotFigures, stockedDatesOf, submissionLineCost, uncountedDates, type LotDraft } from '../src/components/inventory/inventoryCheckLots.ts'
 import { patchWiredLots, patchWiredRaw, setToAmount, wiredListParams, wiredResult, type WiredList } from '../src/components/inventory/inventoryWired.ts'
@@ -57,6 +58,17 @@ import type { InventoryCheckProduct } from '../src/types/inventoryChecks.ts'
   assert.deepEqual(lotsSeenNow(product, typed('15', '10', [4, 10])), typed('15', '10'), '"Count is right" takes the figures the dates hold now; the counts stay')
   assert.deepEqual(lotsSeenNow({ ...withEmpty, quantity: 6, lot_rows: [dateRow(1, 6)], empty_lot_rows: [dateRow(2, 0)] }, typed('6', '1')), typed('6', '1', [6, 0]), 'a date that holds nothing now was shown 0')
   assert.equal(lotsSeenNow({ quantity: 16 }, typed('15')), undefined, 'a row that cannot say leaves them')
+}
+
+// ---- no refusal tells the counter to press "Matches stock": that replaces the figures they typed ----
+{
+  const source = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8')
+  const packs = { en: JSON.parse(source('lang/en.json')), km: JSON.parse(source('lang/km.json')) } as Record<string, Record<string, string>>
+  for (const key of ['inventory_check_error_lots_incomplete', 'inventory_check_lots_uncounted']) {
+    for (const [name, pack] of Object.entries(packs)) assert.ok(!/Matches stock|ត្រូវនឹងស្តុក/i.test(pack[key]), `${name} ${key}: ${pack[key]}`)
+    const file = key === 'inventory_check_lots_uncounted' ? 'components/inventory/InventoryChecksPage.tsx' : 'components/inventory/inventoryCheckRefusals.ts'
+    assert.ok(source(file).includes(`'${packs.en[key]}'`), `the fallback of ${key} is the English pack's text`)
+  }
 }
 
 // ---- typed text and totals ----------------------------------------------------------------------------------------------------------------------------------

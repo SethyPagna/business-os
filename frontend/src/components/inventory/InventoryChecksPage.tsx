@@ -1050,7 +1050,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
         const open = selectedIds.filter(id => lotTotals(drafts[id].lots).dates > 0 && uncountedDates(stockedFor(id, drafts[id]), drafts[id].lots).length > 0)
         setUncounted(new Set(open))
         if (open.length) {
-          setWriteError(`${tr('inventory_check_lots_uncounted', 'Nothing was submitted. Count every received date of each marked product, or use Matches stock.')} ${t('products')}: ${open.map(id => drafts[id].name).join(', ')}`)
+          setWriteError(`${tr('inventory_check_lots_uncounted', 'Nothing was submitted. Count every received date of each marked product.')} ${t('products')}: ${open.map(id => drafts[id].name).join(', ')}`)
           return
         }
       }
