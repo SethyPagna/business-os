@@ -1,5 +1,5 @@
 // The "Old app. Not saved." bar rises above a window only when observeDialogOpen sees that window. One it does not see covers the bar,
-// so no restart button can be reached. Every full-screen layer of 1000 or more in src must be seen.
+// so no restart button can be reached. Every full-screen layer of 200 or more in src must be seen.
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
@@ -61,7 +61,8 @@ for (const file of (fs.readdirSync(src, { recursive: true }) as string[]).map((n
         }))
         // Seen on the node itself, or on a child that is always drawn with it.
         const seen = matches(element) || (ts.isJsxElement(node) && node.children.some((child) => { const inner = openingOf(child); return Boolean(inner && matches(inner)) }))
-        if (layer >= 1000) found.push({ file, line: tree.getLineAndCharacterOfPosition(element.getStart(tree)).line + 1, layer, seen })
+        // 200 is the lowest layer the in-page bar has had; anything from there up covers it on some screen.
+        if (layer >= 200) found.push({ file, line: tree.getLineAndCharacterOfPosition(element.getStart(tree)).line + 1, layer, seen })
       }
     }
     ts.forEachChild(node, visit)
@@ -87,4 +88,4 @@ for (const file of Object.keys(SKIPPED)) assert.ok(found.some((entry) => entry.f
   assert.ok(labelledBy && html.includes(`id="${labelledBy}"`) && new RegExp(`id="${labelledBy}"[^>]*>Add customer<`).test(html), 'it is named by its own title')
 }
 
-console.log(`PASS every one of ${found.length} full-screen layers of 1000 or more is seen (${selector})`)
+console.log(`PASS every one of ${found.length} full-screen layers of 200 or more is seen (${selector})`)
