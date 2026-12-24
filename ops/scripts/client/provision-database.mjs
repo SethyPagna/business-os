@@ -96,7 +96,36 @@ function remoteArguments() {
   if (config == null) die('--remote needs --config <the client\'s wrangler file>: without it every command would use this folder\'s config, which belongs to another shop')
   if (!SAFE_CONFIG.test(config)) die('--config must be a path of letters, digits and . _ - / \\ : only, not empty and not starting with -.')
   // Forward slashes: an unquoted backslash is an escape in Bash.
-  return { database, config: config.replace(/\\/g, '/') }
+  const slashed = config.replace(/\\/g, '/')
+  checkConfig(database, slashed)
+  return { database, config: slashed }
+}
+
+// The quoted values of one key on lines that are not comments.
+function tomlValues(text, key) {
+  const line = new RegExp(`^\\s*["']?${key}["']?\\s*=\\s*(["'])(.*?)\\1`)
+  return text.split(/\r?\n/).map((l) => l.match(line)?.[2]).filter((v) => v !== undefined)
+}
+
+// The plan is only as safe as the file it names, so open it: a slip here sends writes to another shop.
+function checkConfig(database, config) {
+  const cloudflare = path.join(root, 'cloudflare')
+  let file, text
+  try {
+    // The D1 commands run from cloudflare/, so a relative path is read from there.
+    file = fs.realpathSync.native(path.resolve(cloudflare, config))
+    text = fs.readFileSync(file, 'utf8')
+  } catch {
+    die('--config: the file does not exist or cannot be read (a relative path is read from the cloudflare/ directory).')
+  }
+  const own = [cloudflare, path.join(cloudflare, 'console')]
+    .filter((dir) => fs.existsSync(dir))
+    .flatMap((dir) => fs.readdirSync(dir).filter((name) => /^wrangler.*\.toml$/i.test(name)).map((name) => fs.realpathSync.native(path.join(dir, name))))
+  if (own.includes(file)) die('--config is one of this repository\'s own wrangler files: use the new client\'s own file.')
+  const accounts = (toml) => tomlValues(toml, 'account_id').map((v) => v.toLowerCase())
+  const ours = accounts(fs.readFileSync(path.join(cloudflare, 'wrangler.toml'), 'utf8'))
+  if (accounts(text).some((id) => ours.includes(id))) die('--config has the same account_id as this repository\'s wrangler.toml: a new client never lives in that account.')
+  if (!tomlValues(text, 'database_name').includes(database)) die('--config does not list the --database name as a database_name: check that both belong to the new client.')
 }
 
 function remotePlan(database, config) {
@@ -108,6 +137,7 @@ function remotePlan(database, config) {
 Steps marked WRITE change the database and need the owner's explicit approval; READ steps are SELECT-only.
 Run the D1 commands through the approved ops path from the cloudflare/ directory (the wrapper adds the credentials);
 run the node commands from the repo root.
+A relative --config path is read from the cloudflare/ directory.
 Target database: ${database}   config: ${config}
 
 0. READ   the database must be empty (expect zero rows):

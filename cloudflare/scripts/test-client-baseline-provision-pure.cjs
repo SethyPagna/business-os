@@ -251,6 +251,17 @@ check('without the epoch seed even a permitted stock write is refused, which is 
 
 // ---------------------------------------------------------------- 4. remote plan, verification
 
+// A made-up client's own wrangler file, outside the repository. realpath: a short Windows temp name holds a ~.
+const CLOUDFLARE = path.join(ROOT, 'cloudflare')
+const realTmp = fs.realpathSync.native(tmp)
+const slashed = (file) => file.replace(/\\/g, '/')
+function configFile(name, lines) {
+  const file = path.join(realTmp, name)
+  fs.writeFileSync(file, `${lines.join('\r\n')}\r\n`)
+  return slashed(file)
+}
+const CLIENT_CONFIG = configFile('wrangler.client-two.toml', ['# made up', 'account_id = "made-up-account-two"', '[[d1_databases]]', 'binding = "DB"', 'database_name = "client-two"'])
+
 check('--remote prints a plan and runs nothing: the script imports no process or network module', () => {
   const source = fs.readFileSync(PROVISION, 'utf8')
   const imports = [...source.matchAll(/\bfrom '([^']+)'/g)].map((m) => m[1]).sort()
@@ -259,16 +270,16 @@ check('--remote prints a plan and runs nothing: the script imports no process or
   assert.equal(required.length, 2, 'the only require calls load the baseline harness and better-sqlite3')
   assert.ok(required.every((r) => /client_baseline\.cjs|better-sqlite3/.test(r)), required.join(' | '))
   assert.ok(!/\bfetch\s*\(|child_process|\bexec(Sync)?\s*\(|process\.binding/.test(source))
-  const result = run(PROVISION, ['--remote', '--database', 'client-two', '--config', 'wrangler.client-two.toml'])
+  const result = run(PROVISION, ['--remote', '--database', 'client-two', '--config', CLIENT_CONFIG])
   assert.equal(result.status, 0, result.stderr)
   assert.match(result.stdout, /^PLAN ONLY\. Nothing below has been run\./)
   assert.match(result.stdout, /WRITE  apply the schema baseline/)
-  assert.match(result.stdout, /wrangler d1 execute client-two --remote --config wrangler\.client-two\.toml --file baseline\/schema-0269\.sql/)
+  assert.ok(result.stdout.includes(`wrangler d1 execute client-two --remote --config ${CLIENT_CONFIG} --file baseline/schema-0269.sql`), result.stdout)
   assert.match(result.stdout, /stamp the ledger with 215 migration names/)
-  assert.match(result.stdout, /^5\. WRITE  apply 0270 and later only:\n   wrangler d1 migrations apply client-two --remote --config wrangler\.client-two\.toml$/m)
+  assert.ok(result.stdout.includes(`\n5. WRITE  apply 0270 and later only:\n   wrangler d1 migrations apply client-two --remote --config ${CLIENT_CONFIG}\n`), result.stdout)
   const commands = result.stdout.split('\n').filter((line) => line.includes('wrangler '))
   assert.equal(commands.length, 8, commands.join('\n'))
-  assert.deepEqual(commands.filter((line) => !line.includes('--config wrangler.client-two.toml')), [], 'every command names the client config')
+  assert.deepEqual(commands.filter((line) => !line.includes(`--config ${CLIENT_CONFIG}`)), [], 'every command names the client config')
   const bare = run(PROVISION, ['--remote', '--database', 'client-two'])
   assert.notEqual(bare.status, 0, '--remote without --config is refused')
   assert.match(bare.stderr, /--config/)
@@ -301,6 +312,39 @@ check('--remote refuses a database name or config path that is unsafe to paste, 
   refused(['--database', 'client-two', '--config=a.toml'], NO_EQUALS)
   refused(['--database', 'client-two', '--config', 'a.toml', '--config', 'b.toml'], ONCE)
   refused(['--database', 'client-two', '--database', 'other', '--config', 'a.toml'], ONCE)
+})
+
+const UNREADABLE = '--config: the file does not exist or cannot be read (a relative path is read from the cloudflare/ directory).'
+const OWN_FILE = '--config is one of this repository\'s own wrangler files: use the new client\'s own file.'
+const SAME_ACCOUNT = '--config has the same account_id as this repository\'s wrangler.toml: a new client never lives in that account.'
+const NO_DATABASE = '--config does not list the --database name as a database_name: check that both belong to the new client.'
+
+check('--remote opens the config: it must exist, be the client\'s own, be in another account and list the database', () => {
+  const use = (config) => ['--database', 'client-two', '--config', config]
+  refused(use(slashed(path.join(realTmp, 'missing.toml'))), UNREADABLE)
+  refused(use(slashed(realTmp)), UNREADABLE)
+
+  // A relative path is read from cloudflare/, so a good file of the same name in the working folder is not used.
+  configFile('wrangler.toml', ['database_name = "client-two"'])
+  refused(use('wrangler.toml'), OWN_FILE)
+  for (const own of fs.readdirSync(CLOUDFLARE).filter((f) => /^wrangler.*\.toml$/.test(f))) {
+    refused(use(`./${own}`), OWN_FILE)
+    const absolute = slashed(path.join(CLOUDFLARE, own))
+    if (/^[A-Za-z0-9._\-/:]+$/.test(absolute)) refused(use(absolute), OWN_FILE)
+  }
+  const relative = slashed(path.relative(CLOUDFLARE, CLIENT_CONFIG))
+  assert.equal(run(PROVISION, ['--remote', ...use(relative)]).status, 0, 'a relative path from cloudflare/ is accepted')
+
+  // The account id is read at run time, goes only into a temporary file and is never printed.
+  const ours = fs.readFileSync(path.join(CLOUDFLARE, 'wrangler.toml'), 'utf8').match(/^\s*account_id\s*=\s*"([^"]+)"/m)[1]
+  refused(use(configFile('same-account.toml', [`account_id = "${ours}"`, 'database_name = "client-two"'])), SAME_ACCOUNT)
+  refused(use(configFile('same-account-env.toml', ['account_id = "made-up"', 'database_name = "client-two"', '[env.x]', `  account_id = '${ours.toUpperCase()}'`])), SAME_ACCOUNT)
+  const commented = configFile('commented-account.toml', [`# account_id = "${ours}"`, 'database_name = "client-two"'])
+  assert.equal(run(PROVISION, ['--remote', ...use(commented)]).status, 0, 'a commented account_id is not read, and a file may have none')
+
+  refused(use(configFile('other-database.toml', ['database_name = "client-three"'])), NO_DATABASE)
+  refused(use(configFile('commented-database.toml', ['# database_name = "client-two"', '  #database_name = "client-two"', 'name = "client-two"'])), NO_DATABASE)
+  refused(use(configFile('longer-database.toml', ['database_name = "client-two-old"', 'preview_database_name = "client-two"'])), NO_DATABASE)
 })
 
 check('--emit-stamp-sql prints the ledger DDL and one INSERT per migration', () => {
