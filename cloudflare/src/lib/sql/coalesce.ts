@@ -6,10 +6,15 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { isReadOnlySql } from './d1Facade'
 import type { CallOptions, SqlDriver, Stmt, StmtResult } from './driver'
-import type { SqlError } from './errors'
+import { SqlError } from './errors'
 
 // Keeps one request body and its answer small.
 const MAX_PER_TRIP = 50
+// A Worker holds 6 connections open at once; a read sent beyond that would spend its time limit waiting for one.
+const ALONE_AT_ONCE = 6
+
+// Failures that the company in the trip can cause: the time limit and a lost answer (network), and the size (too_large).
+const sharedFailure = (outcome: StmtResult | SqlError): boolean => outcome instanceof SqlError && (outcome.code === 'network' || outcome.code === 'too_large')
 
 interface Waiting {
   stmt: Stmt
@@ -25,14 +30,38 @@ export function withReadTrips<T>(run: () => T): T {
 }
 
 export function coalesceReads(driver: SqlDriver): SqlDriver {
+  // Each failed read of a shared trip, alone, once, with its caller's own limit. Only reads are ever queued, so no write can
+  // be repeated here. A group in which nothing is answered ends it: the database is silent, and is not waited for read by read.
+  const sendAlone = async (failed: Array<{ one: Waiting; outcome: SqlError }>) => {
+    let silent = false
+    for (let from = 0; from < failed.length; from += ALONE_AT_ONCE) {
+      const group = failed.slice(from, from + ALONE_AT_ONCE)
+      if (silent) {
+        group.forEach(({ one, outcome }) => one.resolve(outcome))
+        continue
+      }
+      const unanswered = await Promise.all(group.map(({ one }) => driver.independent([one.stmt], one.options).then(
+        ([outcome]) => { one.resolve(outcome); return outcome instanceof SqlError && outcome.code === 'network' },
+        (error) => { one.reject(error); return true },
+      )))
+      silent = group.length > 1 && unanswered.every(Boolean)
+    }
+  }
   const send = async (waiting: Waiting[]) => {
     if (waiting.length === 0) return
     const trip = waiting.splice(0)
     // Every caller's limit holds, so the shortest one does.
     const limits = trip.map((one) => one.options?.timeoutMs).filter((limit): limit is number => limit !== undefined)
     try {
-      const outcomes = await driver.independent(trip.map((one) => one.stmt), limits.length ? { timeoutMs: Math.min(...limits) } : undefined)
-      trip.forEach((one, index) => one.resolve(outcomes[index]))
+      const limit = limits.length ? Math.min(...limits) : undefined
+      const outcomes = await driver.independent(trip.map((one) => one.stmt), limit === undefined ? undefined : { timeoutMs: limit })
+      const failed: Array<{ one: Waiting; outcome: SqlError }> = []
+      trip.forEach((one, index) => {
+        const outcome = outcomes[index]
+        if (trip.length > 1 && sharedFailure(outcome)) failed.push({ one, outcome: outcome as SqlError })
+        else one.resolve(outcome)
+      })
+      await sendAlone(failed)
     } catch (error) {
       trip.forEach((one) => one.reject(error))
     }

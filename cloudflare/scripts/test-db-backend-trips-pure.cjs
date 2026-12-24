@@ -3,7 +3,8 @@
 //
 // Checks, and the wrong implementation each rejects:
 //  1. Ten parallel reads make one trip; three chained reads make three; a read alone behaves as before.
-//  2. One failing read rejects only its caller; a lost trip fails every read in it as a retryable read, never as a write.
+//  2. One failing read rejects only its caller. A shared trip that is lost, too slow or too large is asked again one read at a
+//     time, once, six at once, and no further when a whole group gets no answer; a write is never sent twice.
 //  3. Two overlapping requests never share a trip (Workers forbids it); with no request scope nothing is grouped. Control: a mutant
 //     with one global queue fails.
 //  4. A write or a batch is never grouped, and a read asked for before it is sent before it. A trip holds at most 50 reads.
@@ -37,7 +38,7 @@ function modules(sources = {}) {
   }
 }
 
-function rig(sources) {
+function rig(sources, { transport, timeoutMs } = {}) {
   const load = modules(sources)
   const { createLibsqlDriver } = load('lib/sql/libsqlDriver.ts')
   const { createD1Facade } = load('lib/sql/d1Facade.ts')
@@ -45,7 +46,8 @@ function rig(sources) {
   const server = createFakeHranaServer({ token: 't' })
   server.db.exec('CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)')
   for (let i = 1; i <= 120; i += 1) server.db.prepare('INSERT INTO t(id, v) VALUES (?, ?)').run(i, `v${i}`)
-  const db = createD1Facade(trips.coalesceReads(createLibsqlDriver({ url: 'libsql://a-b.turso.io', authToken: 't', fetch: (url, init) => server.fetch(url, init) })))
+  const send = (url, init) => server.fetch(url, init)
+  const db = createD1Facade(trips.coalesceReads(createLibsqlDriver({ url: 'libsql://a-b.turso.io', authToken: 't', ...(timeoutMs ? { timeoutMs } : {}), fetch: transport ? (url, init) => transport(send, url, init) : send })))
   const read = (id) => db.prepare('SELECT v FROM t WHERE id = ?').bind(id).first('v')
   const sqlOf = (body) => body.requests.flatMap((request) => (request.batch ? request.batch.steps.map((step) => step.stmt) : [])).filter((stmt) => !/^(?:PRAGMA|BEGIN|COMMIT|ROLLBACK)/i.test(stmt.sql))
   return { server, db, read, run: trips.withReadTrips, trips: () => server.stats.bodies.map(sqlOf) }
@@ -76,8 +78,86 @@ async function failing(sources) {
   assert.match(String(settled[1].reason.message), /missing/)
 
   server.next({ drop: 'after' })
+  const trips = server.stats.pipelines
   const lost = await run(() => Promise.allSettled([read(1), read(2)]))
-  assert.deepEqual(lost.map((s) => [s.status, s.reason?.code, s.reason?.retryable]), [['rejected', 'network', true], ['rejected', 'network', true]])
+  assert.deepEqual(lost.map((s) => [s.status, s.value]), [['fulfilled', 'v1'], ['fulfilled', 'v2']], 'a lost shared trip is asked again, one read at a time')
+  assert.equal(server.stats.pipelines - trips, 3)
+}
+
+/** The request bodies a transport saw, as the numbers each statement read or wrote. */
+const statementsOf = (body) => JSON.parse(body).requests.flatMap((request) => (request.batch ? request.batch.steps.map((step) => step.stmt) : [])).filter((stmt) => !/^(?:PRAGMA|BEGIN|COMMIT|ROLLBACK)/i.test(stmt.sql))
+
+/** A server that needs `each` ms for every statement of a request and gives up when the caller does. */
+const slow = (each, sent) => (send, url, init) => new Promise((resolve, reject) => {
+  const statements = statementsOf(init.body)
+  sent.push(statements.length)
+  const timer = setTimeout(() => resolve(send(url, init)), each * statements.length)
+  init.signal.addEventListener('abort', () => { clearTimeout(timer); reject(init.signal.reason) })
+})
+
+async function wholeTripFailure(sources) {
+  // Too slow together, fast enough alone.
+  const sent = []
+  const late = rig(sources, { transport: slow(40, sent), timeoutMs: 200 })
+  const values = await late.run(() => Promise.all(ids(8).map(late.read)))
+  assert.deepEqual(values, ids(8).map((i) => `v${i}`), 'eight slow reads that fail together all succeed alone')
+  assert.deepEqual(sent, [8, 1, 1, 1, 1, 1, 1, 1, 1])
+
+  // Refused for its size as a whole.
+  const sizes = []
+  const large = rig(sources, { transport: (send, url, init) => {
+    const count = statementsOf(init.body).length
+    sizes.push(count)
+    return count > 1 ? Promise.resolve(new Response('', { status: 413 })) : send(url, init)
+  } })
+  const results = await large.run(() => Promise.all(ids(5).map((id) => large.db.prepare('SELECT v FROM t WHERE id = ?').bind(id).all())))
+  assert.deepEqual(results.map((result) => result.results[0].v), ids(5).map((i) => `v${i}`), 'a 413 on a trip of five gives five answers')
+  assert.deepEqual(results.map((result) => result.meta.rows_read), [1, 1, 1, 1, 1], 'rows are counted once for each read that succeeded')
+  assert.deepEqual(sizes, [5, 1, 1, 1, 1, 1])
+
+  // One of them fails alone as well: only its caller, with its own error, and it is asked alone only once.
+  const bodies = []
+  const one = rig(sources, { transport: (send, url, init) => {
+    const statements = statementsOf(init.body)
+    bodies.push(statements.length)
+    if (statements.length > 1) return Promise.resolve(new Response('', { status: 413 }))
+    return Number(statements[0].args[0].value) === 2 ? Promise.resolve(new Response('', { status: 502 })) : send(url, init)
+  } })
+  const settled = await one.run(() => Promise.allSettled(ids(3).map(one.read)))
+  assert.deepEqual(settled.map((s) => [s.status, s.value ?? s.reason.code]), [['fulfilled', 'v1'], ['rejected', 'network'], ['fulfilled', 'v3']])
+  assert.match(settled[1].reason.message, /HTTP 502/)
+  assert.deepEqual(bodies, [3, 1, 1, 1])
+
+  // Writes mixed in: each is sent once, whatever happens to the reads around it.
+  const seen = []
+  const mixed = rig(sources, { transport: (send, url, init) => {
+    const statements = statementsOf(init.body)
+    seen.push(...statements.map((stmt) => stmt.sql))
+    return send(url, init).then((response) => { throw new TypeError(`answer lost after ${response.status}`) })
+  } })
+  const lost = await mixed.run(() => Promise.allSettled([
+    mixed.read(1), mixed.read(2),
+    mixed.db.prepare("UPDATE t SET v = v || '!' WHERE id = 7").run(),
+    mixed.read(3), mixed.read(4),
+    mixed.db.batch([mixed.db.prepare("UPDATE t SET v = v || '?' WHERE id = 8")]),
+  ]))
+  assert.ok(lost.every((s) => s.status === 'rejected'), 'nothing gets an answer here')
+  assert.equal(seen.filter((sql) => sql.startsWith('UPDATE')).length, 2, 'no write is sent twice')
+  assert.equal(seen.filter((sql) => sql.startsWith('SELECT')).length, 8, 'each read is sent in its trip and once alone')
+  assert.deepEqual(mixed.server.db.prepare('SELECT v FROM t WHERE id IN (7, 8) ORDER BY id').all().map((row) => row.v), ['v7!', 'v8?'], 'each write ran once')
+
+  // A database that does not answer at all must not be waited for once per read.
+  const waits = []
+  const dead = rig(sources, { transport: slow(1000000, waits), timeoutMs: 40 })
+  const all = await dead.run(() => Promise.allSettled(ids(50).map(dead.read)))
+  assert.ok(all.every((s) => s.status === 'rejected' && s.reason.code === 'network'))
+  assert.equal(waits.length, 1 + 6, 'one group of reads alone, then no more')
+
+  // A refusal that is not about the size or the answer (blocked, busy) is not split.
+  const refused = []
+  const blocked = rig(sources, { transport: (send, url, init) => { refused.push(1); return Promise.resolve(new Response('quota exceeded', { status: 403 })) } })
+  await blocked.run(() => Promise.allSettled(ids(3).map(blocked.read)))
+  assert.equal(refused.length, 1)
 }
 
 async function separate(sources) {
@@ -153,8 +233,10 @@ const GLOBAL_QUEUE = () => mutate('lib/sql/coalesce.ts', 'const queues = scope.g
 async function main() {
   await together()
   console.log('PASS ten reads asked together make one trip; three chained reads make three')
+  await wholeTripFailure()
+  console.log('PASS a shared trip that fails as a whole is asked one read at a time; no write is sent twice')
   await failing()
-  console.log('PASS a failing read rejects only its caller; a lost trip is a retryable read for each')
+  console.log('PASS a failing read rejects only its caller; a lost trip is asked again')
   await separate()
   console.log('PASS two requests never share a trip and nothing is grouped outside one')
   await assert.rejects(separate(GLOBAL_QUEUE()), (error) => error.name === 'AssertionError')
