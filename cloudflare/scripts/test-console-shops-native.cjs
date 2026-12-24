@@ -221,6 +221,17 @@ check('9 refusal needs a right code, and a wrong one counts', async () => {
   assert.deepEqual([requests(t)[0].state, requests(t)[0].revision, audits(t, 'shop_request_refused').length], ['requested', 1, 0])
 })
 
+check('9 one code decides one request only', async () => {
+  const { t, refuse, code } = await owner()
+  await submit(t, request())
+  await submit(t, request({ address: 'other-mart' }))
+  const headers = code()
+  assert.equal((await refuse(1, {}, headers)).status, 200)
+  const again = await refuse(2, {}, headers)
+  assert.deepEqual([again.status, again.body.code], [403, 'code_wrong'])
+  assert.deepEqual(requests(t).map((row) => row.state), ['refused', 'requested'])
+})
+
 async function approvalMakesOneShop(options) {
   const { t, approve } = await owner(options)
   await submit(t, request())
