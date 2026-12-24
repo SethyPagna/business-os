@@ -375,14 +375,24 @@ export function canSearchProductText(query: string): boolean {
  * and found something, otherwise the text itself for the server search (an
  * index that is still loading, or a product created elsewhere seconds ago
  * that no revalidation has brought in yet).
+ *
+ * `params` decides what is asked, so a list reloads when it changes. `label`
+ * only tells the server's metrics why (no index here yet, or it found
+ * nothing): add it where the request is built, never to a reload key, or the
+ * index finishing its load sends the same search again.
  */
-export function productSearchRequest(query: string, options: SearchOptions = {}): { params: Record<string, string>; result: SearchResult | null } {
+export function productSearchRequest(query: string, options: SearchOptions = {}): { params: Record<string, string>; label: Record<string, string>; result: SearchResult | null } {
   const text = String(query || '').trim()
-  if (!text) return { params: {}, result: null }
+  if (!text) return { params: {}, label: {}, result: null }
   const result = searchProductIndex(text, options)
-  // searchFallback only labels the request for the server's metrics: no index on this device yet, or it found nothing.
-  if (!result || !result.total) return { params: { query: text, searchFallback: result ? 'empty' : 'unready' }, result }
-  return { params: rankedIdParams(result), result }
+  if (!result || !result.total) return { params: { query: text }, label: { searchFallback: result ? 'empty' : 'unready' }, result }
+  return { params: rankedIdParams(result), label: {}, result }
+}
+
+/** The params and the label together, for a caller that sends at once. */
+export function productSearchSendParams(query: string): Record<string, string> {
+  const request = productSearchRequest(query)
+  return { ...request.params, ...request.label }
 }
 
 /**

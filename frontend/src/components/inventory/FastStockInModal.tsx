@@ -17,7 +17,7 @@ import type { SupplierChoice } from '../shared/SupplierPickerField.tsx'
 import { receiveBatchStock, getProductBatches, getReceivingCostPreview, receivingCostPreviewBatches, type ReceivingCostPreviewLine, type ProductBatch } from '../../api/batchesTransport.ts'
 import { adjustStock, commitFastStockIn, isDeferredStockInResult, type FastStockInCommitLineResult, type FastStockInCommitSettled } from '../../api/inventoryWriteTransport.ts'
 import { getProductFilters, searchProducts } from '../../api/methods.ts'
-import { productSearchRequest, useProductSearchIndex } from '../../api/productSearchIndex.ts'
+import { productSearchSendParams, useProductSearchIndex } from '../../api/productSearchIndex.ts'
 import { readWorkDraft, scheduleWorkDraftWrite, clearWorkDraft, flushPendingWorkDraft, writeWorkDraft, scopedWorkDraftKey } from '../../utils/workDrafts.ts'
 import { createClientRequestId } from '../../api/requestIds.ts'
 import { stockFailureText, stockLineNeedsRemoval } from '../../utils/stockAdjustOutcome.ts'
@@ -457,7 +457,7 @@ export default function FastStockInModal({
   // server-side); until the index is ready the server text search answers.
   const searchIndexGeneration = useProductSearchIndex()
   const candidateRequest = (text: string, page: number) => ({
-    ...productSearchRequest(text).params,
+    ...productSearchSendParams(text),
     page,
     pageSize: CANDIDATE_PAGE_SIZE,
     ...(brand.trim() ? { brand: brand.trim() } : {}),

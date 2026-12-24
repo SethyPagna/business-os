@@ -1389,10 +1389,14 @@ export default function POS() {
   const searchIndexGeneration = useProductSearchIndex(isActive)
   const searchTooShort = isProductSearchTooShort(debouncedProductSearch)
   const lastSearchParamsKeyRef = useRef('{}')
+  // The metrics label of the text search; kept out of the key so the index finishing its load sends nothing again.
+  const searchLabelRef = useRef<Record<string, string>>({})
   const productSearchParamsKey = useMemo(
     () => {
       if (isProductSearchTooShort(debouncedProductSearch)) return lastSearchParamsKeyRef.current
-      const key = JSON.stringify(productSearchRequest(debouncedProductSearch, { mode: searchMode }).params)
+      const request = productSearchRequest(debouncedProductSearch, { mode: searchMode })
+      searchLabelRef.current = request.label
+      const key = JSON.stringify(request.params)
       lastSearchParamsKeyRef.current = key
       return key
     },
@@ -1522,6 +1526,7 @@ export default function POS() {
           page: productPage,
           pageSize: productPageSize,
           ...(JSON.parse(productSearchParamsKey) as Record<string, string>),
+          ...searchLabelRef.current,
           searchMode,
           category: categoryFilter === 'all' ? '' : categoryFilter,
           brand: brandFilter === 'all' ? '' : brandFilter,

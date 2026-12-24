@@ -2008,10 +2008,14 @@ function ProductsFullEditor() {
   const searchIndexGeneration = useProductSearchIndex(isActive)
   const searchTooShort = isProductSearchTooShort(cleanedSearchQuery)
   const lastSearchParamsKeyRef = useRef('{}')
+  // The metrics label of the text search; kept out of the key so the index finishing its load sends nothing again.
+  const searchLabelRef = useRef<Record<string, string>>({})
   const productSearchParamsKey = useMemo(
     () => {
       if (isProductSearchTooShort(cleanedSearchQuery)) return lastSearchParamsKeyRef.current
-      const key = JSON.stringify(productSearchRequest(cleanedSearchQuery, { mode: searchMode }).params)
+      const request = productSearchRequest(cleanedSearchQuery, { mode: searchMode })
+      searchLabelRef.current = request.label
+      const key = JSON.stringify(request.params)
       lastSearchParamsKeyRef.current = key
       return key
     },
@@ -2062,6 +2066,7 @@ function ProductsFullEditor() {
           page: productPage,
           pageSize: productPageSize,
           ...(JSON.parse(productSearchParamsKey) as Record<string, string>),
+          ...searchLabelRef.current,
           searchMode,
           // No searchFields override here (was hard-coded to 'name', which
           // forced the server into a name-only LIKE clause and silently

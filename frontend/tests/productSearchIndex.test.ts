@@ -15,12 +15,14 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
 import {
   __productSearchIndexTest,
   ensureProductSearchIndex,
   markProductSearchIndexStale,
   productSearchIndexStatus,
   productSearchRequest,
+  productSearchSendParams,
   rankedIdParams,
   searchProductIndex,
 } from '../src/api/productSearchIndex.ts'
@@ -69,9 +71,12 @@ const nameOf = (id: number): string => String(catalog.get(id)?.name || '')
 const buckets = servePage(0).buckets
 assert.ok(buckets.length >= 2, 'fixture spans several pages')
 
+const textSearch = (text: string) => { const { params, label } = productSearchRequest(text); return [params, label] }
+
 // 1. Not ready yet: the pickers keep the server text search.
 assert.equal(searchProductIndex('Blush Palette'), null)
-assert.deepEqual(productSearchRequest('Blush Palette').params, { query: 'Blush Palette', searchFallback: 'unready' })
+assert.deepEqual(textSearch('Blush Palette'), [{ query: 'Blush Palette' }, { searchFallback: 'unready' }])
+assert.deepEqual(productSearchSendParams('Blush Palette'), { query: 'Blush Palette', searchFallback: 'unready' })
 
 // 2. First load: page 0, then every other occupied bucket.
 await ensureProductSearchIndex()
@@ -84,7 +89,8 @@ const request = productSearchRequest('Blush Palette')
 assert.equal(request.params.rankIds.split(',').length, blush.total)
 assert.equal(request.params.rankTiers.length, blush.total)
 assert.deepEqual(rankedIdParams(blush, 3).rankIds.split(',').map(Number), blush.hits.slice(0, 3).map((hit) => hit.id))
-assert.deepEqual(productSearchRequest('zzzz').params, { query: 'zzzz', searchFallback: 'empty' }, 'nothing found: the server is asked, and says why')
+assert.deepEqual(textSearch('zzzz'), [{ query: 'zzzz' }, { searchFallback: 'empty' }], 'nothing found: the server is asked, and says why')
+assert.deepEqual(request.label, {}, 'ranked ids carry no label')
 assert.deepEqual(productSearchRequest('   ').params, {})
 assert.ok(stored, 'the index is stored for the next session')
 
@@ -136,6 +142,61 @@ denied = true
 await ensureProductSearchIndex()
 assert.equal(productSearchIndexStatus(), 'unavailable')
 assert.equal(searchProductIndex('Blush Palette'), null)
-assert.deepEqual(productSearchRequest('Blush Palette').params, { query: 'Blush Palette', searchFallback: 'unready' })
+assert.deepEqual(textSearch('Blush Palette'), [{ query: 'Blush Palette' }, { searchFallback: 'unready' }])
+
+// 8. One typed text is one server search: the label of why the server is asked is no part of what reloads a list or of the
+// client's read cache. The text is typed while the index loads, then the loaded index finds nothing.
+const storage = new Map<string, string>([['businessos_user', JSON.stringify({ id: 1 })]])
+Object.assign(globalThis, { window: {
+  location: { origin: 'https://fixture.test' },
+  localStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => { storage.set(key, value) } },
+  sessionStorage: { getItem: () => null },
+  setTimeout: (fn: () => void, ms: number) => (ms === 10000 ? 1 : setTimeout(fn, ms)),
+  clearTimeout, dispatchEvent: () => true, addEventListener: () => {}, removeEventListener: () => {},
+} })
+const http = await import('../src/api/http.ts')
+const readScopes = await import('../src/api/actorReadScope.ts')
+const queryHelpers = await import('../src/api/query.ts')
+http.setSyncServerUrl('https://fixture.test')
+readScopes.resetActorReadSession()
+http.cacheClearAll()
+const transportExports: any = {}
+const dependencies: Record<string, unknown> = {
+  './actorReadScope.ts': readScopes, './http.ts': http, './query.ts': queryHelpers,
+  './queryCache.ts': { readCachedQueryResult: async () => null, writeCachedQueryResult: async () => {} },
+}
+new Function('exports', 'require', ts.transpileModule(readFileSync(path.join(here, '..', 'src', 'api', 'productReadTransport.ts'), 'utf8'), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+}).outputText)(transportExports, (name: string) => dependencies[name])
+const serverSearches: string[] = []
+const realGlobalFetch = globalThis.fetch
+globalThis.fetch = (async (url: unknown) => {
+  if (String(url).includes('/api/products/search?')) serverSearches.push(String(url))
+  return new Response(JSON.stringify({ items: [], total: 0 }), { status: 200, headers: { 'content-type': 'application/json' } })
+}) as typeof fetch
+try {
+  __productSearchIndexTest.reset()
+  denied = false
+  stored = null
+  const send = (request: any) => transportExports.searchProducts({ ...request.params, ...request.label })
+  const whileLoading = productSearchRequest('zzzz')
+  await send(whileLoading)
+  await ensureProductSearchIndex()
+  assert.equal(productSearchIndexStatus(), 'ready')
+  const loaded = productSearchRequest('zzzz')
+  assert.equal(loaded.result?.total, 0)
+  await send(loaded)
+  assert.equal(serverSearches.length, 1, `one typed text is one server search: ${serverSearches.join(' ')}`)
+  assert.equal(JSON.stringify(loaded.params), JSON.stringify(whileLoading.params), 'the reload key is the same text before and after the index loads')
+  assert.match(serverSearches[0], /[?&]searchFallback=unready(&|$)/, 'the request that went out still says why')
+  assert.deepEqual([whileLoading.label, loaded.label], [{ searchFallback: 'unready' }, { searchFallback: 'empty' }])
+} finally { globalThis.fetch = realGlobalFetch }
+
+// The till and the Products page build their reload key from params alone and add the label where the request is built.
+for (const [file, term] of [['pos/POS.tsx', 'debouncedProductSearch'], ['products/Products.tsx', 'cleanedSearchQuery']]) {
+  const source = readFileSync(path.join(here, '..', 'src', 'components', file), 'utf8')
+  assert.match(source, new RegExp(`const request = productSearchRequest\\(${term}, \\{ mode: searchMode \\}\\)\\s+searchLabelRef\\.current = request\\.label\\s+const key = JSON\\.stringify\\(request\\.params\\)`), `${file}: the key`)
+  assert.match(source, /\.\.\.\(JSON\.parse\(productSearchParamsKey\) as Record<string, string>\),\s+\.\.\.searchLabelRef\.current,/, `${file}: the request`)
+}
 
 console.log('PASS productSearchIndex')

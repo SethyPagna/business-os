@@ -37,7 +37,7 @@ import {
   type PromotionRuleWrite,
 } from '../../api/promotionsTransport.ts'
 import { searchProducts, getProductFilters, updateProduct } from '../../api/methods.ts'
-import { productSearchRequest, useProductSearchIndex } from '../../api/productSearchIndex.ts'
+import { productSearchSendParams, useProductSearchIndex } from '../../api/productSearchIndex.ts'
 import { promotionAutoLabel, normalizePromotionRule } from '../../utils/promotionRules.ts'
 import { calculateProductDiscount, isProductDiscountActive, priceText } from '../../utils/pricing.ts'
 import { noteQueuedForReview } from '../../utils/pendingReviewTargets.ts'
@@ -293,7 +293,7 @@ export default function PromotionsPage() {
     const seq = ++searchSeq.current
     const timer = window.setTimeout(async () => {
       try {
-        const payload = await searchProducts({ ...productSearchRequest(query.trim()).params, pageSize: 12 }) as { items?: ProductLite[] }
+        const payload = await searchProducts({ ...productSearchSendParams(query.trim()), pageSize: 12 }) as { items?: ProductLite[] }
         if (seq !== searchSeq.current) return
         const items = Array.isArray(payload?.items) ? payload.items : []
         if (draft) setPickerResults(items)

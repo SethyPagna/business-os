@@ -34,7 +34,7 @@ import { REPLACE_COLUMN_GROUPS } from './productReplaceColumnGroups.ts'
 import { MAX_PRODUCT_GALLERY_IMAGES } from '../helpers/productGalleryHelpers.ts'
 import ProductImportModeTabs, { ProductImportOptionCard, type ProductImportTopMode } from './ProductImportModeTabs'
 import ProductServerImportReviewScreen from './ProductServerImportReviewScreen'
-import { productSearchRequest, useProductSearchIndex } from '../../../api/productSearchIndex.ts'
+import { productSearchSendParams, useProductSearchIndex } from '../../../api/productSearchIndex.ts'
 
 type NotifyFn = (message: string, tone?: 'info' | 'success' | 'warning' | 'error') => void
 const useApp = useAppHook as () => { notify: NotifyFn; hasPermission: (key: string) => boolean; can: (permissionKey: string, actionKey: string) => boolean }
@@ -883,7 +883,7 @@ function ExistingProductSearchPicker({
     debounceRef.current = setTimeout(async () => {
       setLoading(true)
       try {
-        const payload = await getProductImportApi().searchProducts?.({ ...productSearchRequest(needle).params, pageSize: 8 })
+        const payload = await getProductImportApi().searchProducts?.({ ...productSearchSendParams(needle), pageSize: 8 })
         const items = (payload as { items?: Array<{ id: number; name: string }> } | null)?.items
         setResults(Array.isArray(items) ? items : [])
       } catch {

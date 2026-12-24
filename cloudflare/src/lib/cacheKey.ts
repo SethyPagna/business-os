@@ -35,9 +35,12 @@ export const deploymentId = (env: Env): string => env.CF_VERSION_METADATA?.id ||
 export const unsafeVersionToken = (): string => `${UNSAFE_VERSION_PREFIX}${crypto.randomUUID()}`
 export const isUnsafeVersion = (version: string): boolean => typeof version !== 'string' || version.includes(UNSAFE_VERSION_PREFIX)
 
-/** Path plus the query with its parameters sorted; the cache-version parameter never counts. */
+// Parameters no body depends on: the cache-version parameter, and the product search's metrics label (lib/requestMetrics.ts).
+const UNKEYED_PARAMS = new Set(['_v', 'searchFallback'])
+
+/** Path plus the query with its parameters sorted; a parameter no body depends on never counts. */
 export function canonicalParams(url: URL): string {
-  const pairs = [...url.searchParams.entries()].filter(([name]) => name !== '_v').sort(([a, av], [b, bv]) => (a === b ? (av < bv ? -1 : av > bv ? 1 : 0) : a < b ? -1 : 1))
+  const pairs = [...url.searchParams.entries()].filter(([name]) => !UNKEYED_PARAMS.has(name)).sort(([a, av], [b, bv]) => (a === b ? (av < bv ? -1 : av > bv ? 1 : 0) : a < b ? -1 : 1))
   return `${url.pathname}?${pairs.map(([name, value]) => `${encodeURIComponent(name)}=${encodeURIComponent(value)}`).join('&')}`
 }
 

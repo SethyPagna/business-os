@@ -107,7 +107,7 @@ const loadedAgain = async () => { await ensureProductSearchIndex(true); assert.e
 assert.ok(searchProductIndex('cushion'), 'before the actor change the index answers')
 actor(2)
 assert.equal(searchProductIndex('cushion'), null, 'another user: the index is not served')
-assert.deepEqual(productSearchRequest('cushion').params, { query: 'cushion', searchFallback: 'unready' },'another user: the request falls back to the text search')
+assert.deepEqual(productSearchRequest('cushion').params, { query: 'cushion' },'another user: the request falls back to the text search')
 await loadedAgain()
 signOut()
 assert.equal(searchProductIndex('cushion'), null, 'a sign-out: the index is not served')
