@@ -7,7 +7,8 @@
 //  3. Single write shapes as SQL: same results, row numbers and errors; rows and time of each.
 //  4. The phases, apply_pass and unixepoch('now','subsec') on D1; removing leaves the schema as it was.
 // MOVE_CAPTURE_MUTANT=no-replace|no-refusal breaks the module (this test must then fail); MOVE_CAPTURE_SKIP=routes
-// leaves out 1 and 2. MOVE_CAPTURE_PART=cost runs only the sale and 86-line cancel measurements (and install, remove).
+// leaves out 1 and 2. MOVE_CAPTURE_PART=routes|cost|shapes runs only 1, only 2 (with the 86-line cancel) or only 3 and 4,
+// each with install and remove, for a shorter process.
 // CAPTURE_REPORT=<file> writes the measured tables as markdown.
 // Run: node scripts/test-db-move-capture-native.cjs
 const assert = require('node:assert/strict')
@@ -25,7 +26,9 @@ const core = loadMoveCapture(MUTANTS[process.env.MOVE_CAPTURE_MUTANT] ?? [])
 const SKIP_ROUTES = process.env.MOVE_CAPTURE_SKIP === 'routes'
 const SALES = Number(process.env.MOVE_CAPTURE_SALES) || 30
 const CANCELS = 11
-const COST_ONLY = process.env.MOVE_CAPTURE_PART === 'cost'
+const PART = process.env.MOVE_CAPTURE_PART
+assert.ok([undefined, 'routes', 'cost', 'shapes'].includes(PART), `MOVE_CAPTURE_PART ${PART}`)
+const runs = (part) => !PART || PART === part
 const REPS = 30
 
 const report = []
@@ -329,14 +332,14 @@ async function main() {
     out(`# Capture cost on local D1`)
     out('')
     out(`${tables.length} tables, ${triggers} triggers. Install: ${installMs.toFixed(0)} ms, ${groups.length} groups, longest ${Math.max(...groups).toFixed(0)} ms.`)
-    if (!SKIP_ROUTES && !COST_ONLY) await routes(plain, captured, tables)
-    if (!SKIP_ROUTES) {
+    if (!SKIP_ROUTES && runs('routes')) await routes(plain, captured, tables)
+    if (!SKIP_ROUTES && runs('cost')) {
       const slower = await sales(plain, captured)
       await cancels(plain, captured)
       assert.ok(slower < 20, `the 3-line sale is ${slower} ms slower with capture`)
       console.log('PASS 3-line sale under 20 ms slower on local D1')
     }
-    if (!COST_ONLY) {
+    if (runs('shapes')) {
       await shapes(plain, captured, tables)
       await phases(captured.db)
     }
