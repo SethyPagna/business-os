@@ -49,12 +49,23 @@ const CREATE_TABLES = [
   clean_upto INTEGER NOT NULL DEFAULT 0,
   pruned_upto INTEGER NOT NULL DEFAULT 0,
   CHECK(phase<>'holding' OR hold_until IS NOT NULL))`,
-  `CREATE TABLE IF NOT EXISTS ${MOVE_LOG_TABLE}(seq INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT NOT NULL, rid INTEGER NOT NULL)`,
+  // No AUTOINCREMENT: it made every writing statement scan sqlite_sequence. A plain key is "newest + 1", so numbers stay
+  // strictly rising as long as the newest entry is never deleted, which _move_keep_log refuses.
+  `CREATE TABLE IF NOT EXISTS ${MOVE_LOG_TABLE}(seq INTEGER PRIMARY KEY, tbl TEXT NOT NULL, rid INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS ${MOVE_KEY_TABLE}(tbl TEXT NOT NULL, keyno INTEGER NOT NULL, rid INTEGER NOT NULL, k TEXT, PRIMARY KEY(tbl,keyno,rid))`,
   `CREATE INDEX IF NOT EXISTS _move_key_k ON ${MOVE_KEY_TABLE}(tbl,keyno,k)`,
 ]
 
 const dropTables = [MOVE_KEY_TABLE, MOVE_LOG_TABLE, MOVE_ROUTE_TABLE].map((table) => `DROP TABLE IF EXISTS ${table}`)
+
+/** Triggers on the move's own tables: not part of any table's capture, and they go with their table. */
+const GUARDS: readonly CaptureTrigger[] = [
+  {
+    name: '_move_keep_log', table: MOVE_LOG_TABLE,
+    sql: `CREATE TRIGGER "_move_keep_log" BEFORE DELETE ON ${MOVE_LOG_TABLE} WHEN OLD.seq=(SELECT max(seq) FROM ${MOVE_LOG_TABLE}) BEGIN SELECT RAISE(ABORT,'move_log_newest'); END`,
+  },
+]
+const isGuard = (name: string): boolean => GUARDS.some((guard) => guard.name === name)
 
 const REFUSE = `  SELECT RAISE(ABORT,'database_moved') WHERE EXISTS(SELECT 1 FROM ${MOVE_ROUTE_TABLE}
     WHERE id=1 AND apply_pass=0 AND (phase NOT IN ('live','ready','holding') OR (phase='holding' AND hold_until>unixepoch('now','subsec'))));`
@@ -165,8 +176,11 @@ function chunk<T>(items: T[], size: number): T[][] {
  */
 export async function installCapture(driver: SqlDriver, options: { phase: MovePhase; gen: number; tablesPerGroup?: number }): Promise<void> {
   const tablesPerGroup = options.tablesPerGroup ?? DEFAULT_TABLES_PER_GROUP
+  const found = moveTriggers(await masterRows(driver))
   await driver.atomic([
     ...CREATE_TABLES.map((sql) => stmt(sql)),
+    ...GUARDS.filter((guard) => found.get(guard.name)?.sql !== guard.sql)
+      .flatMap((guard) => [...(found.has(guard.name) ? [stmt(`DROP TRIGGER ${quoteIdent(guard.name)}`)] : []), stmt(guard.sql)]),
     stmt(`INSERT INTO ${MOVE_ROUTE_TABLE}(id, phase, gen) SELECT 1, ?, ? WHERE NOT EXISTS (SELECT 1 FROM ${MOVE_ROUTE_TABLE} WHERE id=1)`, [options.phase, options.gen]),
   ])
   const master = await masterRows(driver)
@@ -185,7 +199,7 @@ export async function installCapture(driver: SqlDriver, options: { phase: MovePh
 /** Drops the triggers in groups, and the move's tables in the same transaction as the last group. */
 export async function removeCapture(driver: SqlDriver, options: { tablesPerGroup?: number } = {}): Promise<void> {
   const tablesPerGroup = options.tablesPerGroup ?? DEFAULT_TABLES_PER_GROUP
-  const names = [...moveTriggers(await masterRows(driver)).keys()].sort()
+  const names = [...moveTriggers(await masterRows(driver)).keys()].filter((name) => !isGuard(name)).sort()
   const drop = (name: string) => `DROP TRIGGER IF EXISTS ${quoteIdent(name)}`
   const groups = chunk(names, tablesPerGroup * 3)
   const last = groups.pop() ?? []
@@ -200,5 +214,6 @@ export async function captureComplete(driver: SqlDriver): Promise<boolean> {
   if (![MOVE_ROUTE_TABLE, MOVE_LOG_TABLE, MOVE_KEY_TABLE].every((table) => tables.has(table))) return false
   if (!(await rowsOf(driver, `SELECT 1 AS present FROM ${MOVE_ROUTE_TABLE} WHERE id=1`)).length) return false
   const present = moveTriggers(master)
+  if (!GUARDS.every((guard) => present.get(guard.name)?.sql === guard.sql)) return false
   return (await expectedCapture(driver, master)).every(({ triggers }) => triggers.every((one) => present.get(one.name)?.sql === one.sql))
 }

@@ -7,7 +7,8 @@
 //  3. Single write shapes as SQL: same results, row numbers and errors; rows and time of each.
 //  4. The phases, apply_pass and unixepoch('now','subsec') on D1; removing leaves the schema as it was.
 // MOVE_CAPTURE_MUTANT=no-replace|no-refusal breaks the module (this test must then fail); MOVE_CAPTURE_SKIP=routes
-// leaves out 1 and 2. CAPTURE_REPORT=<file> writes the measured tables as markdown.
+// leaves out 1 and 2. MOVE_CAPTURE_PART=cost runs only the sale and 86-line cancel measurements (and install, remove).
+// CAPTURE_REPORT=<file> writes the measured tables as markdown.
 // Run: node scripts/test-db-move-capture-native.cjs
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -23,6 +24,8 @@ const MUTANTS = {
 const core = loadMoveCapture(MUTANTS[process.env.MOVE_CAPTURE_MUTANT] ?? [])
 const SKIP_ROUTES = process.env.MOVE_CAPTURE_SKIP === 'routes'
 const SALES = Number(process.env.MOVE_CAPTURE_SALES) || 30
+const CANCELS = 11
+const COST_ONLY = process.env.MOVE_CAPTURE_PART === 'cost'
 const REPS = 30
 
 const report = []
@@ -159,6 +162,31 @@ async function sales(plain, captured) {
   console.log('PASS 3-line sale under 20 ms slower on local D1')
 }
 
+async function cancels(plain, captured) {
+  const shape = writeShapes(seedContext()).find((one) => one.id === 'w-sale-86-cancel')
+  const samples = { plain: [], captured: [] }
+  await plain.login()
+  await captured.login()
+  for (let i = 0; i < CANCELS; i += 1) {
+    const pair = [['plain', plain], ['captured', captured]]
+    if (i % 2) pair.reverse()
+    for (const [name, world] of pair) {
+      const id = await shape.prepare(world)
+      const done = await shape.run(world, world.send, id)
+      assert.ok(done.status < 300, `${name} cancel ${i}: ${done.status} ${done.text.slice(0, 200)}`)
+      samples[name].push(done)
+    }
+  }
+  const of = (name, key) => median(samples[name].map((one) => one[key]))
+  out('')
+  out(`## 86-line sale cancel, ${CANCELS} each, alternating (the cancelling request only)`)
+  out('')
+  out('| | without capture | with capture |')
+  out('|---|---|---|')
+  for (const [label, key] of [['median ms', 'ms'], ['rows read (median)', 'rr'], ['rows written (median)', 'rw']]) out(`| ${label} | ${of('plain', key)} | ${of('captured', key)} |`)
+  console.log('PASS 86-line cancel measured')
+}
+
 const PERMIT = "INSERT OR REPLACE INTO system_flags(key, value) VALUES ('stock_transaction_permit', 'legacy-separate-pool-v1')"
 const UNPERMIT = "DELETE FROM system_flags WHERE key = 'stock_transaction_permit'"
 const permitted = (...sql) => [PERMIT, ...sql, UNPERMIT]
@@ -214,7 +242,8 @@ async function shapes(plain, captured, tables) {
   const older = Array.from({ length: REPS + 1 }, (_, i) => `INSERT INTO settings(key, value) VALUES ('cap-old-${i}', '1')`)
   for (const world of [plain, captured]) await world.db.batch(older.map((sql) => world.db.prepare(sql)))
   const before = await snapshot(captured.db, tables)
-  await captured.db.prepare('DELETE FROM _move_log').run()
+  // All but the newest, which the log keeps.
+  await captured.db.prepare('DELETE FROM _move_log WHERE seq < (SELECT max(seq) FROM _move_log)').run()
   out('')
   out(`## Single write shapes as SQL, ${REPS} times each (one batch per shape)`)
   out('')
@@ -296,17 +325,20 @@ async function main() {
     await core.installCapture(timed, { phase: 'live', gen: 1 })
     const installMs = performance.now() - started
     assert.equal(await core.captureComplete(driver), true, 'installed on D1 with the text it compares')
-    const triggers = (await master(captured.db)).filter((row) => row.type === 'trigger' && row.name.startsWith('_move_')).length
+    const triggers = (await master(captured.db)).filter((row) => row.type === 'trigger' && /^_move_[iud]_/.test(row.name)).length
     assert.equal(triggers, tables.length * 3)
     out(`# Capture cost on local D1`)
     out('')
     out(`${tables.length} tables, ${triggers} triggers. Install: ${installMs.toFixed(0)} ms, ${groups.length} groups, longest ${Math.max(...groups).toFixed(0)} ms.`)
+    if (!SKIP_ROUTES && !COST_ONLY) await routes(plain, captured, tables)
     if (!SKIP_ROUTES) {
-      await routes(plain, captured, tables)
       await sales(plain, captured)
+      await cancels(plain, captured)
     }
-    await shapes(plain, captured, tables)
-    await phases(captured.db)
+    if (!COST_ONLY) {
+      await shapes(plain, captured, tables)
+      await phases(captured.db)
+    }
     groups.length = 0
     started = performance.now()
     await core.removeCapture(timed)

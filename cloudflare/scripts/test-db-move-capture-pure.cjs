@@ -99,7 +99,7 @@ async function everyTable(core) {
   const tables = captured(db)
   assert.equal(tables.length, 174, 'tables captured (174 with d1_migrations, without quota_usage)')
   const driver = await installed(core, db)
-  const triggers = master(db).filter((row) => row.type === 'trigger')
+  const triggers = master(db).filter((row) => row.type === 'trigger' && !row.tbl_name.startsWith('_move_'))
   assert.equal(triggers.length, 174 * 3, 'three per table')
   assert.deepEqual(triggers.filter((row) => row.name.startsWith('_move_i_') && row.sql.includes('_move_key')).map((row) => row.tbl_name).sort(), REPLACE_EXPECTED, 'the replaced tables keep their keys')
   assert.ok(triggers.every((row) => !row.sql.includes('\r')), 'trigger text is LF only')
@@ -313,7 +313,8 @@ async function cutOff(core) {
     for (let at = 1; ; at += 1) {
       let cut = false
       try { await core.installCapture(cutting(driver, at, lost), options) } catch (error) { assert.match(String(error.raw ?? error.message), /cut off/); cut = true }
-      const count = noTriggerWithoutTables(db, `install cut ${at} lost=${lost}`)
+      noTriggerWithoutTables(db, `install cut ${at} lost=${lost}`)
+      const count = master(db).filter((row) => row.type === 'trigger' && /^_move_[iud]_/.test(row.name)).length
       if (!cut) break
       installCuts += 1
       assert.equal(await core.captureComplete(driver), count === 174 * 3, 'complete only when whole')
@@ -391,6 +392,26 @@ function sweep(core) {
   console.log(`PASS OR REPLACE only on listed tables (${uses.length} statements)`)
 }
 
+/** The plain key: numbers rise in the order of the writes, the newest entry cannot go, and pruning below it changes nothing. */
+async function logNumbers(core) {
+  const db = migrated()
+  await installed(core, db)
+  const seqs = () => db.prepare('SELECT seq FROM _move_log ORDER BY seq').all().map((row) => Number(row.seq))
+  const write = (i) => db.exec(`INSERT INTO categories(name) VALUES ('n${i}')`)
+  const sql = db.prepare("SELECT sql FROM sqlite_master WHERE name = '_move_log'").get().sql
+  assert.ok(!/AUTOINCREMENT/i.test(sql), 'the log has a plain key')
+  for (let i = 0; i < 5; i += 1) write(i)
+  const top = seqs().at(-1)
+  assert.throws(() => db.exec('DELETE FROM _move_log'), /move_log_newest/, 'emptying the log is refused')
+  assert.throws(() => db.exec(`DELETE FROM _move_log WHERE seq = ${top}`), /move_log_newest/, 'so is deleting the newest')
+  assert.throws(() => db.exec('DELETE FROM _move_log WHERE seq IN (SELECT seq FROM _move_log ORDER BY seq DESC)'), /move_log_newest/)
+  assert.equal(seqs().at(-1), top, 'nothing of the refused deletes stays')
+  db.exec(`DELETE FROM _move_log WHERE seq < ${top}`)
+  write(5)
+  assert.deepEqual(seqs(), [top, top + 1], 'after pruning the next number is still the newest plus one')
+  console.log('PASS log numbers: plain key, the newest entry cannot be deleted')
+}
+
 /** Each broken module must fail the check named for it. */
 async function mutants() {
   const cases = [
@@ -399,7 +420,8 @@ async function mutants() {
     ['old row number not logged', [['logRow(table, `NEW.${rid}`, `NEW.${rid}<>OLD.${rid}`)', "''"]], everyTable],
     ['no refusal', [["RAISE(ABORT,'database_moved')", '1']], everyPhase],
     ['runner writes logged', [['WHERE id=1),0)=0`', 'WHERE id=1),0)>=0`']], everyPhase],
-    ['tables dropped first', [['const groups = chunk(names, tablesPerGroup * 3)', "await driver.atomic(dropTables.map((sql) => stmt(sql)))\n  const groups = chunk(names, tablesPerGroup * 3)"]], cutOff],
+    ['newest log entry can go', [["SELECT RAISE(ABORT,'move_log_newest')", 'SELECT 1']], logNumbers],
+    ['tables dropped first',[['const groups = chunk(names, tablesPerGroup * 3)', "await driver.atomic(dropTables.map((sql) => stmt(sql)))\n  const groups = chunk(names, tablesPerGroup * 3)"]], cutOff],
   ]
   const quiet = console.log
   for (const [name, mutations, check] of cases) {
@@ -412,16 +434,14 @@ async function mutants() {
   }
 }
 
+const CHECKS = [planIgnoresTheMove, everyTable, everyPhase, writeShapes, cutOff, repair, logNumbers, sweep]
+
 async function main() {
   const core = load()
-  await planIgnoresTheMove(core)
-  await everyTable(core)
-  await everyPhase(core)
-  await writeShapes(core)
-  await cutOff(core)
-  await repair(core)
-  sweep(core)
-  await mutants()
+  // MOVE_PURE_ONLY=<pattern> runs only the checks whose name matches, without the broken-module controls.
+  const only = process.env.MOVE_PURE_ONLY
+  for (const check of CHECKS.filter((one) => !only || new RegExp(only).test(one.name))) await check(core)
+  if (!only) await mutants()
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1 })
