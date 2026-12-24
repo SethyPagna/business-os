@@ -786,8 +786,18 @@ check('a screen that waits for ctx.go also works when it returns nothing', () =>
 
 check('manual script: presses from the middle, opens menus inside the demo, prints every fault and checks by hand findings', () => {
   const src = read(path.join('tests', 'demo-layout.manual.cjs'))
-  assert.ok(src.includes("scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })"))
-  assert.ok(!src.includes('scrollIntoViewIfNeeded()\n  if (!(await target.isEnabled'))
+  // A press moves the boxes inside the demo; the page only moves when the demo is not pinned.
+  const press = src.split('const press = async')[1].split('const click = async')[0]
+  assert.ok(!/scrollIntoView/.test(press))
+  assert.ok(/a\.scrollTop \+= /.test(press) && /a\.scrollLeft \+= /.test(press))
+  const pin = demoSrc.match(/const PIN_QUERY = '([^']+)'/)[1]
+  assert.ok(press.includes("if (!window.matchMedia('" + pin + "').matches) {"))
+  assert.strictEqual((press.match(/window\.scroll/g) || []).length, 1)
+  assert.ok(press.indexOf('window.scrollBy') > press.indexOf('window.matchMedia'))
+  // One line for a wide table, holding both facts, and the ring must be in sight in the sideways frame.
+  assert.ok(src.includes('if (told.has(e)) continue'))
+  assert.ok(src.includes('ring is outside the visible part of the frame'))
+  assert.ok(/for \(const type of \['click', 'input', 'change'\]\)/.test(src))
   assert.ok(src.includes(`page.locator('.stage [data-act="' + stem + '-more"], .area-tabs [data-act="' + stem + '-more"]')`))
   assert.ok(!src.includes('found.has('), 'a fault is printed for every place')
   for (const word of ["'customers-8col'", "'add-email'", "'till-fields'", 'RINGS', 'ring is not on the pressed control', 'word broken on the receipt', 'discount number box under 44 px', 'text is cut in the field', 'table wider than its box']) assert.ok(src.includes(word), word)

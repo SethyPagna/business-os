@@ -90,10 +90,28 @@ const FOLDS = [
 const RINGS = [['till', 'find'], ['till', 'discount'], ['receipts', 'size'], ['count', 'match'], ['customers', 'open']]
 
 // A real pointer press at the centre. A script click would also "work" on a hidden or covered control.
-// The control goes to the middle of the window first, where no sticky bar covers it.
+// The control goes to the middle of each box of the demo that scrolls. From 1100 px the demo is pinned and the
+// page stays still, because scrolling it changes the area; below that the page also brings the control to the
+// middle of the window, where no sticky bar covers it.
 const press = async (page, target, what) => {
   await target.waitFor({ state: 'visible' })
-  await target.evaluate((n) => n.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }))
+  await target.evaluate((n) => {
+    const middle = (r) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 })
+    for (let a = n.parentElement; a && a !== document.body; a = a.parentElement) {
+      const cs = getComputedStyle(a)
+      const x = /(auto|scroll)/.test(cs.overflowX) && a.scrollWidth > a.clientWidth + 1
+      const y = /(auto|scroll)/.test(cs.overflowY) && a.scrollHeight > a.clientHeight + 1
+      if (!x && !y) continue
+      const box = a.getBoundingClientRect()
+      // The demo's screen is drawn scaled in Computer view.
+      const k = box.width / a.offsetWidth || 1
+      if (y) a.scrollTop += (middle(n.getBoundingClientRect()).y - middle(box).y) / k
+      if (x) a.scrollLeft += (middle(n.getBoundingClientRect()).x - middle(box).x) / k
+    }
+    if (!window.matchMedia('(min-width: 1100px) and (min-height: 640px)').matches) {
+      window.scrollBy({ top: middle(n.getBoundingClientRect()).y - window.innerHeight / 2, behavior: 'instant' })
+    }
+  })
   if (!(await target.isEnabled())) throw new Error('disabled: ' + what)
   let at = null
   for (let i = 0; i < 30 && !at; i += 1) {
@@ -152,15 +170,24 @@ const problems = () => {
   if (document.documentElement.scrollWidth > document.documentElement.clientWidth + 1) out.push('the page scrolls sideways')
   const head = document.querySelector('.stage-head')
   for (const e of head.querySelectorAll('.stage-tools button')) if (e.getBoundingClientRect().right > head.getBoundingClientRect().right + 1) out.push('header tool outside the card: ' + name(e))
-  // The Computer frame (.dev-box) pans on purpose under 600 px of room.
-  for (const e of document.querySelectorAll('.stage .screen *, .stage-acts, .area-tabs')) {
-    if (!/(auto|scroll)/.test(getComputedStyle(e).overflowX) || e.scrollWidth <= e.clientWidth + 1) continue
-    const table = e.querySelector('table')
-    out.push('scrolls sideways: ' + name(e) + (table ? ' holding ' + name(table) : '') + ' (' + e.scrollWidth + ' in ' + e.clientWidth + ' px)')
-  }
+  const sideways = (e) => /(auto|scroll)/.test(getComputedStyle(e).overflowX) && e.scrollWidth > e.clientWidth + 1
+  // A wide table is one fault: its line also names the box that scrolls because of it.
+  const told = new Set()
   for (const t of document.querySelectorAll('.stage .screen table')) {
     const box = t.parentElement
-    if (t.offsetParent && t.offsetWidth > box.clientWidth + 1) out.push('table wider than its box: ' + name(t) + ' (' + (t.rows[0] ? t.rows[0].cells.length : 0) + ' columns, ' + t.offsetWidth + ' in ' + box.clientWidth + ' px)')
+    if (!t.offsetParent || t.offsetWidth <= box.clientWidth + 1) continue
+    let e = box
+    while (e && !e.classList.contains('screen') && !sideways(e)) e = e.parentElement
+    const scroller = e && sideways(e) ? e : null
+    if (scroller) told.add(scroller)
+    out.push('table wider than its box: ' + name(t) + ' (' + (t.rows[0] ? t.rows[0].cells.length : 0) + ' columns, ' + t.offsetWidth + ' in ' + box.clientWidth + ' px)' + (scroller ? ', scrolls sideways: ' + name(scroller) : ''))
+  }
+  // The Computer frame (.dev-box) pans on purpose under 600 px of room.
+  for (const e of document.querySelectorAll('.stage .screen *, .stage-acts, .area-tabs')) {
+    if (told.has(e)) continue
+    if (!sideways(e)) continue
+    const table = e.querySelector('table')
+    out.push('scrolls sideways: ' + name(e) + (table ? ' holding ' + name(table) : '') + ' (' + e.scrollWidth + ' in ' + e.clientWidth + ' px)')
   }
   for (const i of document.querySelectorAll('.stage .screen [data-act^="ldisc-"], .stage .screen [data-act="dv-rider"], .stage .screen [data-act="cu-search"]')) {
     if (!i.offsetParent) continue
@@ -213,7 +240,8 @@ const problems = () => {
   return out
 }
 
-// With motion on, as a visitor has it: at each press the play makes, the ring's centre must be on the control's.
+// With motion on, as a visitor has it: at each press the play makes, the ring's centre must be on the control's,
+// and at each press or typed step the ring must be in the part of the sideways frame that is in sight.
 const rings = async (browser, url, w, lang, dev, add) => {
   for (const [area, play] of RINGS) {
     const where = w + ' ' + lang + ' ' + dev + ' play ' + area + '_' + play
@@ -222,14 +250,26 @@ const rings = async (browser, url, w, lang, dev, add) => {
       await ctx.addInitScript(([l, d]) => {
         try { localStorage.setItem('bos-site-lang', l); sessionStorage.setItem('bos-demo-device', d) } catch (e) { /* none */ }
         window.ringLog = []
-        document.addEventListener('click', (e) => {
-          const t = !e.isTrusted && e.target.closest && e.target.closest('.stage .screen button')
-          const ring = t && document.querySelector('.stage .ring.on')
-          if (!ring) return
-          const a = t.getBoundingClientRect()
-          const b = ring.getBoundingClientRect()
-          window.ringLog.push({ act: t.dataset.act, dx: Math.round(b.left + b.width / 2 - a.left - a.width / 2), dy: Math.round(b.top + b.height / 2 - a.top - a.height / 2) })
-        }, true)
+        window.ringOut = []
+        for (const type of ['click', 'input', 'change']) {
+          document.addEventListener(type, (e) => {
+            const t = !e.isTrusted && e.target.closest && e.target.closest('.stage .screen button, .stage .screen input, .stage .screen select')
+            const ring = t && document.querySelector('.stage .ring.on')
+            if (!ring) return
+            const b = ring.getBoundingClientRect()
+            const frame = document.querySelector('.stage .dev-box')
+            if (frame && frame.clientWidth && frame.scrollWidth > frame.clientWidth + 1) {
+              const f = frame.getBoundingClientRect()
+              // A ring wider than the frame only has to have its middle in sight.
+              const mid = b.left + b.width / 2
+              const inside = b.width > f.width ? mid >= f.left && mid <= f.right : b.left >= f.left - 1 && b.right <= f.right + 1
+              if (!inside) window.ringOut.push(t.dataset.act)
+            }
+            if (type !== 'click' || t.tagName !== 'BUTTON') return
+            const a = t.getBoundingClientRect()
+            window.ringLog.push({ act: t.dataset.act, dx: Math.round(b.left + b.width / 2 - a.left - a.width / 2), dy: Math.round(b.top + b.height / 2 - a.top - a.height / 2) })
+          }, true)
+        }
       }, [lang, dev])
       const page = await ctx.newPage()
       page.setDefaultTimeout(5000)
@@ -246,6 +286,7 @@ const rings = async (browser, url, w, lang, dev, add) => {
       await page.waitForFunction(() => !document.querySelector('.stage .playing'), null, { timeout: 60000 })
       const log = await page.evaluate(() => window.ringLog)
       if (!log.length) add('the play pressed nothing with the ring on', where)
+      for (const act of await page.evaluate(() => window.ringOut)) add('ring is outside the visible part of the frame: ' + act, where)
       for (const r of log) if (Math.abs(r.dx) > 8 || Math.abs(r.dy) > 8) add('ring is not on the pressed control: ' + r.act + ' off by ' + r.dx + ', ' + r.dy + ' px', where)
     } catch (e) {
       add('could not run the play: ' + e.message.split('\n')[0], where)
