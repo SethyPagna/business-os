@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { transformSync } from 'esbuild'
 import { fitRailItems, RAIL_FOLD_QUERY } from '../src/components/shared/kit/railFold.ts'
 import { neutralPrimitiveChunk } from '../build/chunkBoundaries.ts'
 
@@ -15,6 +16,89 @@ assert.deepEqual(fitRailItems([], 4, 0, -1, 40), [], 'an empty row')
 
 // A desktop row is left as it was; only narrower screens fold.
 assert.equal(RAIL_FOLD_QUERY, '(max-width: 1023.98px)')
+
+// The fold itself, run with a stub React over a small fake row.
+class El {
+  nodeType = 1
+  tagName: string
+  width: number
+  attrs: Record<string, string>
+  childNodes: Array<El | { nodeType: number; textContent: string }>
+  disabled = false
+  parentElement: El | null = null
+  classList = { contains: () => true }
+  constructor(tag: string, width: number, attrs: Record<string, string> = {}, childNodes: El['childNodes'] = []) {
+    this.tagName = tag; this.width = width; this.attrs = { ...attrs }; this.childNodes = childNodes
+  }
+  get children(): El[] { return this.childNodes.filter((node): node is El => node.nodeType === 1) }
+  get childElementCount() { return this.children.length }
+  get firstElementChild() { return this.children[0] }
+  get textContent(): string { return this.childNodes.map((node) => node.textContent).join('') }
+  get clientWidth() { return this.width }
+  hasAttribute(name: string) { return name in this.attrs }
+  getAttribute(name: string) { return name in this.attrs ? this.attrs[name] : null }
+  setAttribute(name: string, value: string) { this.attrs[name] = value }
+  removeAttribute(name: string) { delete this.attrs[name] }
+  getBoundingClientRect() { return { width: this.hasAttribute('data-folded') ? 0 : this.width } }
+  querySelectorAll() { return [] }
+}
+const text = (value: string) => ({ nodeType: 3, textContent: value })
+const span = (value: string) => new El('SPAN', 0, {}, [text(value)])
+const chip = (label: string, width: number, on = false) => new El('BUTTON', width, { 'aria-pressed': String(on) }, [text(label)])
+const wrapped = (button: El) => new El('DIV', button.width, {}, [button])
+const moreButton = () => new El('DIV', 40, { 'data-folded': '' }, [text('...')])
+
+const source = fs.readFileSync(new URL('../src/components/shared/kit/railFold.ts', import.meta.url), 'utf8')
+const slots: any[] = []
+let at = 0
+let layout = () => {}
+const react = {
+  useState: (value: any) => { const i = at++; if (!(i in slots)) slots[i] = typeof value === 'function' ? value() : value; return [slots[i], (next: any) => { slots[i] = next }] },
+  useRef: (value: any) => { const i = at++; if (!(i in slots)) slots[i] = { current: value }; return slots[i] },
+  useCallback: (fn: unknown) => fn,
+  useEffect: () => {},
+  useLayoutEffect: (fn: () => void) => { layout = fn },
+}
+;(globalThis as any).window = { matchMedia: () => ({ matches: true }), getComputedStyle: () => ({ columnGap: '4px', paddingLeft: '0', paddingRight: '0' }) }
+const loaded = { exports: {} as any }
+new Function('require', 'module', 'exports', transformSync(source, { loader: 'ts', format: 'cjs' }).code)(() => react, loaded, loaded.exports)
+
+function mount(row: El, more: El) {
+  slots.length = 0
+  const run = () => { at = 0; const rail = loaded.exports.useRailFold(''); rail.rowRef.current = row; rail.moreRef.current = more; return rail }
+  return () => { run(); layout(); return run().hidden as Array<{ label: string; checked?: boolean; element: unknown }> }
+}
+const inRow = (...items: El[]) => items.filter((item) => !item.hasAttribute('data-folded')).map((item) => item.textContent)
+
+// The open section gains its Refresh button after it was picked from "...": it stays, and the others still fold.
+{
+  const first = chip('Products', 80, true)
+  const last = chip('Conflicts', 80)
+  const items = [wrapped(first), wrapped(chip('Stock Changes', 110)), wrapped(chip('Stock-in sessions', 120)), wrapped(last)]
+  const more = moreButton()
+  const draw = mount(new El('DIV', 320, {}, [...items, more]), more)
+  assert.deepEqual(draw().map((item) => item.label), ['Stock-in sessions', 'Conflicts'])
+  first.setAttribute('aria-pressed', 'false')
+  last.setAttribute('aria-pressed', 'true')
+  items[3].childNodes.push(new El('SPAN', 0, { 'data-section-title-action-host': 'products:duplicates' }))
+  items[3].width = 124
+  const hidden = draw()
+  assert.ok(inRow(...items).includes('Conflicts'), 'the open section is in the row')
+  assert.deepEqual(hidden.map((item) => item.label), ['Stock Changes', 'Stock-in sessions'], 'the rest fold, and "..." lists them')
+  assert.equal(more.hasAttribute('data-folded'), false)
+  for (const item of items) assert.equal(item.hasAttribute('data-folded'), hidden.some((entry) => entry.element === item.children[0]), 'nothing is hidden without a row in the list')
+}
+
+// A row that stops being foldable shows everything again.
+{
+  const items = [wrapped(chip('A', 200, true)), wrapped(chip('B', 200))]
+  const more = moreButton()
+  const draw = mount(new El('DIV', 260, {}, [...items, more]), more)
+  assert.equal(draw().length, 1)
+  items[1].childNodes.push(span('something else'))
+  assert.deepEqual(draw(), [])
+  assert.deepEqual(inRow(...items), ['A', 'Bsomething else'])
+}
 
 // The rows are staff screens: every module of them sits outside the chunk the customer website downloads.
 for (const file of ['kit/ChipRail.tsx', 'kit/chipRailMath.ts', 'kit/railFold.ts', 'kit/RailMore.tsx', 'DateTimeRangePicker.tsx', 'StatsRangeRow.tsx', 'StatsStrip.tsx', 'ExportRangeDialog.tsx', 'HubSectionNav.tsx', 'SectionSwitcher.tsx']) {

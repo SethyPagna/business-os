@@ -42,10 +42,12 @@ export function useRailFolds(): boolean {
   return folds
 }
 
-// A chip is a child of the row, or the only child of a plain wrapper the caller keeps a ref on.
+// A chip is a child of the row, or the first child of a plain wrapper the caller keeps a ref on. Beside the chip the
+// wrapper may hold only the open section's Refresh button.
 function choiceOf(child: Element, itemClass: string): HTMLButtonElement | null {
-  const button = child.tagName === 'BUTTON' ? child : child.childElementCount === 1 ? child.firstElementChild : null
+  const button = child.tagName === 'BUTTON' ? child : child.firstElementChild
   if (button?.tagName !== 'BUTTON' || (itemClass && !button.classList.contains(itemClass))) return null
+  if (button !== child && !Array.from(child.children).slice(1).every((extra) => extra.hasAttribute('data-section-title-action-host'))) return null
   return button as HTMLButtonElement
 }
 
@@ -60,6 +62,7 @@ export function useRailFold(itemClass: string) {
   const folds = useRailFolds()
   const [hidden, setHidden] = useState<FoldedItem[]>([])
   const signature = useRef('')
+  const watch = useRef(() => {})
 
   const fold = useCallback(() => {
     const row = rowRef.current
@@ -72,7 +75,8 @@ export function useRailFold(itemClass: string) {
       const button = choiceOf(child, itemClass)
       return button ? [{ child, button }] : []
     })
-    for (const item of items) item.child.removeAttribute(RAIL_FOLDED_ATTR)
+    // Every child, not only the choices: a chip that stopped being one must not stay hidden with no way to reach it.
+    for (const child of all) child.removeAttribute(RAIL_FOLDED_ATTR)
     more?.removeAttribute(RAIL_FOLDED_ATTR)
     let folded: typeof items = []
     if (folds && more && items.length === children.length && items.length > 1 && typeof window.getComputedStyle === 'function') {
@@ -109,6 +113,7 @@ export function useRailFold(itemClass: string) {
 
   // Every draw, before paint: a changed label, choice or set of buttons is measured again.
   useLayoutEffect(fold)
+  useEffect(() => watch.current())
 
   const latest = useRef(fold)
   latest.current = fold
@@ -118,6 +123,17 @@ export function useRailFold(itemClass: string) {
     const again = () => latest.current()
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(again) : null
     observer?.observe(row)
+    // Each chip too: the Refresh button arrives in the open one after the row was drawn. Observing a chip twice
+    // would report it again, so each is added once.
+    const watched = new WeakSet<Element>()
+    watch.current = () => {
+      for (const child of Array.from(row.children ?? [])) {
+        if (watched.has(child)) continue
+        watched.add(child)
+        observer?.observe(child)
+      }
+    }
+    watch.current()
     const fonts = typeof document === 'undefined' ? undefined : document.fonts
     fonts?.addEventListener?.('loadingdone', again)
     return () => {
