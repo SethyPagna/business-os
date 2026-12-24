@@ -535,6 +535,23 @@ async function removeShut(core) {
   console.log(`PASS removal: a phase other than live must be named, and shut phases open in one transaction (${writers.length} tables probed)`)
 }
 
+/** A replaced table whose unique key _move_key cannot follow refuses the install before anything is written. */
+async function unsupportedKeys(core) {
+  for (const [label, sql] of [
+    ['a condition', 'CREATE UNIQUE INDEX zz_partial ON settings(value) WHERE value IS NOT NULL'],
+    ['another collation', 'CREATE UNIQUE INDEX zz_nocase ON settings(value COLLATE NOCASE)'],
+    ['an expression', 'CREATE UNIQUE INDEX zz_expr ON settings(lower(value))'],
+  ]) {
+    const db = new DatabaseSync(':memory:')
+    db.exec('PRAGMA foreign_keys = ON;' + MADE_UP + sql)
+    const before = master(db)
+    const driver = core.createD1Driver(d1Over(db))
+    await assert.rejects(core.installCapture(driver, { phase: 'live', gen: 1 }), /replace_key_unsupported/, `${label} is refused`)
+    assert.deepEqual(master(db), before, `${label}: nothing written`)
+  }
+  console.log('PASS unique keys with a condition, another collation or an expression are refused')
+}
+
 /** captureComplete's answer as a yes or no. */
 async function complete(core, driver) {
   const answer = await core.captureComplete(driver)
@@ -720,7 +737,7 @@ async function sameAsThreeReads(core) {
   console.log(`PASS ${after.length} statements: same rows, log, key map, counts and errors as with the separate refusal (${refused} refused)`)
 }
 
-const CHECKS = [planIgnoresTheMove, everyTable, everyPhase, writeShapes, cutOff, smallGroups, repair, gapStays, removeShut, logNumbers, sameAsThreeReads, sweep]
+const CHECKS = [planIgnoresTheMove, everyTable, everyPhase, writeShapes, cutOff, smallGroups, repair, gapStays, removeShut, unsupportedKeys, logNumbers, sameAsThreeReads, sweep]
 
 async function main() {
   const core = load()

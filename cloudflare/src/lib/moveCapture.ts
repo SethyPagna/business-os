@@ -163,9 +163,11 @@ const masterRows = (driver: SqlDriver) => rowsOf<MasterRow>(driver, 'SELECT type
 const read = async (driver: SqlDriver, sqls: string[]): Promise<StmtResult[]> => (sqls.length ? driver.atomic(sqls.map((sql) => stmt(sql)), { readOnly: true }) : [])
 
 async function replaceKeysOf(driver: SqlDriver, table: string): Promise<ReplaceKey[]> {
-  const indexes = (await rowsOf<{ name: string; unique: number }>(driver, `PRAGMA index_list(${quoteIdent(table)})`)).filter((index) => Number(index.unique) === 1)
+  const indexes = (await rowsOf<{ name: string; unique: number; partial: number }>(driver, `PRAGMA index_list(${quoteIdent(table)})`)).filter((index) => Number(index.unique) === 1)
   const keys: ReplaceKey[] = []
   for (const index of indexes.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    // A condition means two rows may share the key: _move_key would forget one and miss its replacement.
+    if (Number(index.partial) !== 0) throw new CopyRefusal('replace_key_unsupported', table)
     const columns = (await rowsOf<{ seqno: number; cid: number; name: string | null; coll: string; key: number }>(driver, `PRAGMA index_xinfo(${quoteIdent(index.name)})`))
       .filter((column) => Number(column.key) === 1)
     // Another collation or an expression would make _move_key miss a conflict.
