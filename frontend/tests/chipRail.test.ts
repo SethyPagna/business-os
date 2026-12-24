@@ -333,18 +333,15 @@ await runTest('AppSelect (the Reports "Overview" button and every option picker)
   }
   walk('components')
   assert.deepEqual(offenders, [], 'no caller still passes the removed prop')
-  const hub = src('components/sales/ReportsHub.tsx')
-  assert.match(hub, /const viewPicker = \(\s*<span className="reports-view-picker"[\s\S]*?<AppSelect[\s\S]*?\/>\s*<\/span>/)
 })
 
 // Every row the owner's two complaints cover. Each must reach the shared component; the second
 // list is what each one used to hand-roll and must be gone.
 const MIGRATED: Array<{ file: string; rails: number; stale: RegExp[] }> = [
   { file: 'components/shared/StatsRangeRow.tsx', rails: 2, stale: [/stats-date-presets/, /h-10 shrink-0 whitespace-nowrap rounded-lg px-3 text-xs/, /bg-slate-800 text-white/] },
-  { file: 'components/sales/ReportsHub.tsx', rails: 1, stale: [/reports-mobile-preset/] },
-  // The rest of Reports: the Overview breakdown row (counts in the badge slot), the secondary row every report frame
+  { file: 'components/sales/ReportsHub.tsx', rails: 2, stale: [/reports-mobile-preset/, /reports-view-picker/] },
+  // The rest of Reports: the secondary row every report frame
   // owns (Period Day/Week/Month, Expenses and Returns modes, Shift history), and the Display / Currency groups.
-  { file: 'components/sales/reports/OverviewReport.tsx', rails: 1, stale: [/reports-overview-tabs/, /<Chip\b/, /count=\{c\.count\}/] },
   { file: 'components/sales/reports/PeriodReport.tsx', rails: 0, stale: [/<Chip\b/] },
   { file: 'components/sales/reports/ExpensesReport.tsx', rails: 0, stale: [/<Chip\b/] },
   { file: 'components/sales/reports/ReturnsReport.tsx', rails: 0, stale: [/<Chip\b/] },

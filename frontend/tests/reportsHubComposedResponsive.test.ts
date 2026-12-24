@@ -133,24 +133,20 @@ try {
   for (const width of [320, 390]) for (const lang of ['en', 'km'] as const) {
     await navigate(width, lang)
     const geometry = await evaluate<any>(`(() => {
-      const header = document.querySelector('.reports-frame-header').getBoundingClientRect()
       const row = document.querySelector('.reports-title-actions')
-      const picker = row.querySelector('.reports-view-picker').getBoundingClientRect()
-      const filter = row.children[1].getBoundingClientRect()
-      const show = row.children[2].getBoundingClientRect()
+      const filter = row.children[0].getBoundingClientRect()
+      const show = row.children[1].getBoundingClientRect()
       const menu = document.querySelector('.reports-frame-menu').getBoundingClientRect()
-      const dots = document.querySelector('.reports-frame-menu .lucide-more-horizontal')
-      const expected = row.clientWidth - filter.width - show.width - 12
-      const selected = row.querySelector('[data-app-select-selected=true]')
-      return { viewport: document.documentElement.clientWidth, page: document.documentElement.scrollWidth, pickerWidth: picker.width, expected, tops: [picker.top, filter.top, show.top, menu.top], heights: [picker.height, filter.height, show.height, menu.height], dotsTransform: getComputedStyle(dots).transform, selectedClient: selected.clientWidth, selectedScroll: selected.scrollWidth, selectedText: selected.textContent }
+      const title = document.querySelector('.reports-frame-header h2')
+      const list = document.querySelector('[data-reports-list]')
+      return { viewport: document.documentElement.clientWidth, page: document.documentElement.scrollWidth, tops: [filter.top, show.top, menu.top], heights: [filter.height, show.height, menu.height], titleText: title.textContent, titleWidth: title.clientWidth, listWrap: getComputedStyle(list).flexWrap, listTops: [...list.children].map(c => c.getBoundingClientRect().top) }
     })()`)
     assert.equal(geometry.page, geometry.viewport, `${width}px ${lang} has no page-level horizontal overflow`)
-    assert.ok(Math.abs(geometry.pickerWidth - geometry.expected) <= 2, `${width}px ${lang} report selector consumes the full remaining toolbar width`)
-    assert.ok(Math.max(...geometry.tops) - Math.min(...geometry.tops) <= 1, `${width}px ${lang} selector, Filter, Show and menu share one row`)
-    assert.deepEqual(geometry.heights.map(Math.round), [40, 40, 40, 40], `${width}px ${lang} toolbar controls share the 40px height`)
-    assert.notEqual(geometry.dotsTransform, 'none', `${width}px ${lang} overflow dots use the Reports vertical transform`)
-    assert.ok(geometry.selectedText.trim().length > 0, `${width}px ${lang} selected report has an accessible visible label`)
-    assert.ok(geometry.selectedScroll >= geometry.selectedClient, `${width}px ${lang} selected label remains horizontally reachable without ellipsis clipping`)
+    assert.ok(Math.max(...geometry.tops) - Math.min(...geometry.tops) <= 1, `${width}px ${lang} Filter, Show and menu share one row`)
+    assert.deepEqual(geometry.heights.map(Math.round), [40, 40, 40], `${width}px ${lang} toolbar controls share the 40px height`)
+    assert.ok(geometry.titleText.trim().length > 0 && geometry.titleWidth > 0, `${width}px ${lang} the report title is visible beside them`)
+    assert.equal(geometry.listWrap, 'nowrap', `${width}px ${lang} the report list never wraps`)
+    assert.equal(new Set(geometry.listTops.map(Math.round)).size, 1, `${width}px ${lang} the report list is one row`)
 
     const externalPresets = await evaluate<number>(`document.querySelectorAll('[data-reports-hub] [data-reports-presets] .chip-rail-item').length`)
     assert.equal(externalPresets, STATS_PRESETS.length, `${width}px ${lang} renders exactly one canonical preset rail`)

@@ -60,7 +60,7 @@ const grantedRows = [{ actual_cost_usd: 1.24, delivery_margin_usd: 2.26 }, { act
 assert.deepEqual(courierMoneyColumns(grantedRows), { cost: true, margin: true }, 'a granted account sees both, zero rows included')
 assert.deepEqual(courierMoneyColumns([]), { cost: true, margin: true }, 'an empty table keeps its columns')
 
-for (const file of ['GroupedReport.tsx', 'OverviewReport.tsx']) {
+for (const file of ['GroupedReport.tsx']) {
   const source = readFileSync(join(root, 'src/components/sales/reports', file), 'utf8')
   assert.ok(source.includes('courierMoneyColumns('), file + ' decides the courier columns with the shared helper')
   assert.ok(/[.]{3}[(]show(Courier)?[.]cost [?]/.test(source), file + ' drops the cost column when omitted')

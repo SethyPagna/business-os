@@ -350,8 +350,8 @@ test('Part 564: headline + day-group counts count only what the money counts', (
 })
 
 test('Part 552: report headers keep exactly four controls; hub tabs fit; branch merges', () => {
-  // The active report selector replaces the static title and shares one row
-  // with Filter, Show, and the report's overflow menu. View-specific mode and
+  // The plain report title shares one row with Filter, Show and the report's
+  // export menu; the report is chosen from the one list above. View-specific mode and
   // history controls remain functional on the secondary rail below.
   for (const rel of REPORT_VIEW_FILES) {
     const src = read(rel)
@@ -361,10 +361,10 @@ test('Part 552: report headers keep exactly four controls; hub tabs fit; branch 
   const hub = read('src/components/sales/ReportsHub.tsx')
   assert.ok(!/<Icon className="h-4 w-4" \/> \{label\}/.test(hub), 'ReportsHub no longer renders its own standalone section title row')
   const compoundTitle = hub.slice(hub.indexOf('const reportControlRow'), hub.indexOf('const viewProps'))
-  assert.match(compoundTitle, /\{viewPicker\}[\s\S]*\{filtersButton\}[\s\S]*trh\('show', 'Show'\)/, 'the shared report title contributes selector, Filter, and Show in order')
+  assert.match(compoundTitle, /\{filtersButton\}[\s\S]*trh\('show', 'Show'\)/, 'the report title row contributes Filter and Show in order')
   assert.match(hub, /titleControl: reportControlRow/, 'every report receives the shared compound title')
   const frame = read('src/components/sales/reports/ReportFrame.tsx')
-  assert.match(frame, /actions=\{menuAction \? <span className="reports-frame-menu">\{menuAction\}<\/span> : undefined\}/, 'the fourth header control is only the report overflow menu')
+  assert.match(frame, /\{titleControl\}\{menuAction \? <span className="reports-frame-menu">\{menuAction\}<\/span> : null\}/, 'the last header control is only the report menu')
   assert.match(frame, /secondaryActions \? <ChipRail label=\{secondaryLabel\}>\{secondaryActions\}<\/ChipRail> : null/, 'mode and history controls remain on the secondary rail, the shared ChipRail')
   // The branch select rides the shared control row's filters slot, not its own line.
   assert.ok(/const filterSelects = \([\s\S]{0,120}showsBranchHistoryFilter\(branchRows\) \? <AppSelect/.test(hub), 'the branch select is part of the control-row filters')

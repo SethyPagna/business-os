@@ -4,16 +4,13 @@
 // nothing saying a group was missing. The server now sends total_groups,
 // truncated and the window's own totals; the page must say "top N of M" and
 // put the window's totals -- not the sum of the rows it holds -- on the totals
-// line and in the export. The Overview's payment-method fold follows the same
-// rule. Pins:
+// line and in the export. Pins:
 //   1. topOfLabel in both language packs (the counts and noun substituted,
 //      no placeholder left behind).
 //   2. GroupedReport takes its totals line from the response's totals when no
 //      search narrows the rows, labels the totals row with the cap, appends
 //      that totals row to the CSV/print export, and summarises a capped list
 //      as "top N of M" (a wrong fix that only adds the label still sums rows).
-//   3. OverviewReport counts every payment method on the chip, shares against
-//      the window's revenue when capped, and prints the cap under the fold.
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -60,10 +57,4 @@ assert.match(g, /const totalLine = windowTotals \? num\(windowTotals\.line_sales
 assert.match(g, /const totalSales = windowTotals \? num\(windowTotals\.sale_count\)/, 'products count distinct sales from the window')
 assert.match(g, /productTotalsRow \? \[\.\.\.productRows, productTotalsRow\] : productRows/, 'the products export carries the totals row')
 assert.doesNotMatch(g, /const totals = sumTotals\(groupRows\)/, 'the rows-only sum is gone')
-
-const overview = strip(read('src/components/sales/reports/OverviewReport.tsx'))
-assert.match(overview, /const paymentGroups = Math\.max\(num\(data\?\.sales\?\.payment_methods_total_groups\), payments\.length\)/)
-assert.match(overview, /count: paymentGroups/)
-assert.match(overview, /value: \(r\) => pct\(r\.revenue_usd, paymentRevenue\)/)
-assert.match(overview, /footer=\{paymentsTruncated \? <p[^>]*>\{topOfLabel\(payments\.length, paymentGroups, REPORT_NOUNS\.payment_method, tr\)\}/)
-console.log('PASS capped grouped reports say top N of M and carry the window totals on screen, in exports and in the Overview payments fold')
+console.log('PASS capped grouped reports say top N of M and carry the window totals on screen, and in exports')

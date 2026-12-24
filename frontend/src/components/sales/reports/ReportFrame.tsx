@@ -12,7 +12,7 @@ import { loadErrorClass } from '../../../api/readBudgetShed.ts'
 
 export interface ReportFrameProps {
   title: ReactNode
-  /** Compact selector rendered beside the active report heading. */
+  /** Page controls drawn at the right of the title (Filters, Show). */
   titleControl?: ReactNode
   hint?: { text: string; label: string } | null
   /** The one overflow action that completes the four-control title row. */
@@ -33,11 +33,6 @@ export interface ReportFrameProps {
 }
 
 export default function ReportFrame({ title, titleControl, menuAction, secondaryActions, secondaryLabel = '', summary, summaryNote, error, onRetry, retryLabel = 'Retry', children, className = '' }: ReportFrameProps) {
-  // The selectable active report title replaces (rather than sits beside)
-  // the static title. This prevents the former "Overview" +
-  // "Overview (all)" double heading and gives every report type one
-  // consistent title/Filters/Show control row.
-  const activeTitle = titleControl ?? title
   return (
     // Every report view is ONE segment, bordered on all four sides -- the
     // shared .report-segment class in reports-surface.css, applied here so no
@@ -45,11 +40,11 @@ export default function ReportFrame({ title, titleControl, menuAction, secondary
     <section className={['report-segment min-w-0 space-y-1.5', className].join(' ').trim()}>
       {/* Report explanations remain available to exports and future detail
           surfaces, but the title row intentionally has no separate Info
-          trigger: the active report picker is the only report-name control. */}
+          trigger. The title is plain text, the same name as in the report list. */}
       <SectionHeader
-        className={titleControl ? 'reports-frame-header' : ''}
-        title={activeTitle}
-        actions={menuAction ? <span className="reports-frame-menu">{menuAction}</span> : undefined}
+        className="reports-frame-header"
+        title={title}
+        actions={titleControl || menuAction ? <>{titleControl}{menuAction ? <span className="reports-frame-menu">{menuAction}</span> : null}</> : undefined}
       />
       {secondaryActions ? <ChipRail label={secondaryLabel}>{secondaryActions}</ChipRail> : null}
       {summary ? (

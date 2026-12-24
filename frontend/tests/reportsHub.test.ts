@@ -742,18 +742,16 @@ test('the hub persists view / style / options under the model\'s storage keys an
 
 test('the control row keeps every control at each width: nothing is dropped, nothing is doubled', () => {
   const hub = read(HUB)
-  // Every report receives one compound active-title row. Clicking the title
-  // opens the complete permission-scoped option list, while Filters and Show
-  // remain beside it at every viewport tier.
+  // Every report has a plain title with Filters and Show at its right; the report is chosen from the one list.
   const control = hub.slice(hub.indexOf('const reportControlRow'), hub.indexOf('const viewProps'))
-  assert.ok(control.includes('{viewPicker}') && control.includes('{filtersButton}'), 'report option and Filters share one row')
-  assert.ok(control.includes("trh('show', 'Show')"), 'Show shares the report option row')
-  assert.ok(/titleControl: reportControlRow/.test(hub), 'every report view receives the same compound title row')
-  assert.match(hub, /const viewPicker = \(\s*<span className="reports-view-picker" style=\{\{ width: 'auto', flex: '1 1 0%' \}\} title=\{selectedViewLabel\}>[\s\S]*?<AppSelect[\s\S]*?ariaLabel=\{`\$\{trh\('view', 'View'\)\}: \$\{selectedViewLabel\}`\}/, 'the view picker consumes the header remainder while retaining keyboard semantics plus full selected-label tooltip and accessible name')
+  assert.ok(control.includes('{filtersButton}'), 'Filters sits on the title row')
+  assert.ok(control.includes("trh('show', 'Show')"), 'Show sits on the title row')
+  assert.ok(/titleControl: reportControlRow/.test(hub), 'every report view receives the same title row controls')
+  assert.doesNotMatch(hub, /reports-view-picker|const viewPicker/, 'there is no second report picker')
   assert.ok(/reports-mobile-primary">\{rangePicker\}/.test(hub), 'the compact primary row keeps only the range')
-  assert.equal((hub.match(/titleControl: reportControlRow/g) || []).length, 1, 'the compound active title has one render reference')
+  assert.equal((hub.match(/titleControl: reportControlRow/g) || []).length, 1, 'the title row controls have one render reference')
   const frame = read('src/components/sales/reports/ReportFrame.tsx')
-  assert.match(frame, /const activeTitle = titleControl \?\? title/, 'the selectable title replaces the static title instead of duplicating it')
+  assert.match(frame, /title=\{title\}/, 'the title is plain text, the same name as in the report list')
   assert.doesNotMatch(hub, /const collapsedTail/, 'Filters is not duplicated in a second toolbar tail')
 
   // The four controls Part 586 folded into the one menu must not come back as
@@ -811,9 +809,6 @@ test('compact report filters match the stacked mobile control contract', () => {
   assert.match(css, /\.reports-show-action\s*\{[^}]*min-height:\s*40px[^}]*height:\s*40px/, 'Show follows the compact action-height contract')
   assert.match(css, /\.reports-filter-trigger\s*\{[^}]*min-height:\s*40px[^}]*height:\s*40px/, 'Filters follows the shared Manage-aligned 40px control height')
   assert.match(css, /\.reports-filter-trigger\s*\{[^}]*width:\s*40px[^}]*min-width:\s*40px[^}]*max-width:\s*40px[^}]*flex:\s*0 0 40px/, 'Filters is an explicit 40px icon square at every width when the shared control-height token is absent')
-  assert.match(css, /\.reports-view-picker\s*\{[^}]*width:\s*clamp\(5\.5rem, 28vw, 14rem\)[^}]*flex:\s*0 0 clamp\(5\.5rem, 28vw, 14rem\)/, 'short and long report labels retain one responsive picker width with a phone-safe floor')
-  assert.match(css, /\.reports-view-picker \[data-app-select-selected='true'\]\s*\{[^}]*overflow-x:\s*auto !important[^}]*text-overflow:\s*clip/, 'the complete selected report name is horizontally reachable without an ellipsis')
-  assert.match(css, /body\.lang-km \[data-reports-hub\] \.reports-view-picker \[data-app-select-selected='true'\][^}]*overflow-x:\s*auto !important/, 'the report-name scroller outranks the global Khmer truncate clip rule')
   assert.match(css, /\.reports-frame-menu,[\s\S]*?\.reports-frame-menu button\s*\{[^}]*width:\s*40px[^}]*height:\s*40px/, 'the report overflow action completes the header with a 40px square')
   assert.doesNotMatch(css, /reports-frame-secondary-actions/, 'view-specific mode and history controls scroll in the shared ChipRail, not a Reports-only rule')
   assert.match(css, /\[data-reports-hub\] \.lucide-more-horizontal\s*\{[^}]*transform:\s*rotate\(90deg\)/, 'only report overflow dots rotate to the vertical convention')
@@ -854,7 +849,7 @@ test('report title rows omit the redundant report Info button', () => {
   const frame = read('src/components/sales/reports/ReportFrame.tsx')
   assert.doesNotMatch(frame, /import InfoHint|infoHint=\{/, 'ReportFrame does not render an Info trigger beside the report picker')
   assert.doesNotMatch(frame, /count=\{count\}/, 'ReportFrame does not render a result count beside the report picker')
-  assert.match(frame, /actions=\{menuAction \? <span className="reports-frame-menu">\{menuAction\}<\/span> : undefined\}/, 'the header action slot contains only the report overflow menu')
+  assert.match(frame, /\{titleControl\}\{menuAction \? <span className="reports-frame-menu">\{menuAction\}<\/span> : null\}/, 'the header action slot holds the page controls and the report menu')
   assert.match(frame, /secondaryActions \? <ChipRail label=\{secondaryLabel\}>\{secondaryActions\}<\/ChipRail> : null/, 'other view controls render below the header in the shared ChipRail')
 })
 
@@ -957,7 +952,7 @@ test('no view assigns a cost/profit key itself -- profit is shown only when the 
     const src = read(rel)
     assert.ok(!/(cost_usd|profit_usd|margin_pct)\s*:\s*0\b/.test(src), `${rel} never fabricates a 0 cost/profit`)
     assert.ok(src.includes('<ReportFrame'), `${rel} renders inside a ReportFrame`)
-    assert.ok(src.includes('<ReceiptSheet') && src.includes('<ReportTable'), `${rel} offers both the excel and the receipt style`)
+    assert.ok(src.includes('<ReceiptSheet') && (src.includes('<ReportTable') || src.includes('<DenseTable')), `${rel} offers both the excel and the receipt style`)
   }
   for (const rel of ['src/components/sales/reports/PeriodReport.tsx', 'src/components/sales/reports/GroupedReport.tsx']) {
     assert.ok(read(rel).includes('rows.every((r) => hasProfit(r))') || read(rel).includes('groupRows.every((r) => hasProfit(r))'), `${rel} shows profit columns only when EVERY row carries profit`)

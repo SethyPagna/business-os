@@ -2,14 +2,11 @@
 // per-sale profit list, multiple views, excel style + receipt style for
 // mobile, multiple calculation options).
 //
-// One control row drives every view, and since Part 586 it holds exactly
-// three things: the search box · the Start→End date/time range · one Filters
-// menu. The active View picker now sits beside the selected report title;
-// the filter sheet keeps branch/status/payment, display style and currency.
-// Everything else that used to compete with the search box for that row -- a
-// separate Filters fold, the Excel/Receipt style toggle, an Options button and
-// an OverflowMenu -- is inside that one menu now. Below the row exactly ONE view
-// renders (Overview, By period, Sales list, Products, Customers, Cashiers,
+// One control row drives every view: the search box and the Start→End
+// date/time range. Under it sits the ONE report list (every report this account
+// may see, same names as their titles). Filters and Show sit beside the report
+// title; the filter sheet keeps branch/status/payment, display style and
+// currency. Exactly ONE view renders (Overview, By period, Sales list, Products, Customers, Cashiers,
 // Payment methods, Hours, Days of week, Branches, Couriers, Returns,
 // Expenses); each view is a ReportFrame with its own title-row actions,
 // summary line, table/receipt body and drill-down folds. Every figure is a
@@ -49,7 +46,6 @@ import {
   REPORT_STORAGE_KEYS,
   defaultReportStyle,
   getReportView,
-  isReportViewId,
   normalizeReportOptions,
   normalizeReportStyle,
   persistReportStyleChoice,
@@ -287,12 +283,10 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
   // ---- the one filter menu ----
   // Part 586 folded the former four control-row citizens (a Filters fold, a
   // style IconButton, an Options button and an OverflowMenu) into ONE menu,
-  // so the row is just: search · range · Filters. The permission-scoped view
-  // selector now sits beside the report title. That is what freed
-  // the width the search box had been losing.
+  // so the row is just: search · range · Filters.
   const [optionsOpen, setOptionsOpen] = useState(false)
-  // Compact tier only: after Show, the filter card folds to one line (report ·
-  // range · Filters) with a handle, so the results start at the top of the
+  // Compact tier only: after Show, the filter card folds to one line (the
+  // range) with a handle, so the results start at the top of the
   // screen -- the old-POS reference (owner, Sep 5 2026, screenshots #3/#4:
   // the panel collapses behind a handle once SHOW is pressed). It opens
   // again from the handle, and stays open until the next Show.
@@ -313,19 +307,16 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
     </div>
   ) : null
 
-  const viewOptions = views.map((v) => ({ value: v.id, label: trh(v.labelKey, v.fallback) }))
-  const selectedViewLabel = String(viewOptions.find((option) => option.value === resolvedViewId)?.label ?? '')
-  const viewPicker = (
-    <span className="reports-view-picker" style={{ width: 'auto', flex: '1 1 0%' }} title={selectedViewLabel}>
-      <AppSelect
-        value={resolvedViewId || ''}
-        options={viewOptions}
-        onChange={(value) => { if (isReportViewId(value)) setViewId(value) }}
-        ariaLabel={`${trh('view', 'View')}: ${selectedViewLabel}`}
-        buttonClassName="h-10 w-full min-w-0 py-0 px-2 text-[12px]"
-      />
-    </span>
-  )
+  // The one report list: the model's order and permission rules, each name the same as the report's title.
+  const reportList = views.length ? (
+    <ChipRail label={trh('reports', 'Reports')} data-reports-list="">
+      {views.map((v) => (
+        <RailChip key={v.id} selected={resolvedViewId === v.id} onClick={() => setViewId(v.id)}>
+          {trh(v.labelKey, v.fallback)}
+        </RailChip>
+      ))}
+    </ChipRail>
+  ) : null
   const searchSlot = searchInput ? <div className="min-w-[9rem] flex-1 sm:max-w-[22rem]">{searchInput}</div> : null
 
   const filterSelects = (
@@ -364,7 +355,6 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
   }
   const reportControlRow = (
     <span className="reports-title-actions">
-      {viewPicker}
       {filtersButton}
       <Button className="reports-show-action" icon={<Eye className="h-3.5 w-3.5" />} onClick={showReports}>
         {trh('show', 'Show')}
@@ -433,9 +423,9 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
           : view.id === 'expenses' ? <ExpensesReport {...viewProps} />
             : <GroupedReport key={view.id} {...viewProps} />
 
-  // Once Show is pressed, only the date/search card folds. The active report
-  // title and Filters/Show stay together in the report header below, so the
-  // selected title is never repeated in this handle.
+  // Once Show is pressed, only the date/search card folds. The report list and
+  // the report's title with Filters/Show stay below, so the selected title is
+  // never repeated in this handle.
   const foldedControls = (
     <section className="reports-mobile-controls" aria-label={trh('filters', 'Report filters')}>
       <div className="flex min-w-0 items-center gap-2">
@@ -473,6 +463,8 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
           {presetControls}
         </div>
       )}
+
+      {reportList}
 
       {body}
 

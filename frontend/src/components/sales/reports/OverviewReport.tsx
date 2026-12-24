@@ -7,35 +7,29 @@
 //   Delivery: charged / actually paid / waived / net   (memo, no operator)
 //   Credit (positive memo already included above)      (yellow, below the total)
 //
-// with the previous period beside it when "Compare" is on, and the breakdown
-// folds (payments, couriers, returns by reason, expenses by type) under it.
+// with the previous period beside it when "Compare" is on. The breakdowns are
+// reports of their own in the report list.
 // Every figure is a kernel figure from GET /api/reports/overview;
 // buildIncomeStatement only arranges. The group order and labels come from the
 // model (STATEMENT_GROUPS) so the two per-row statement folds in By period and
 // the grouped views stay in step with this page.
-import { Fragment, useMemo, useRef, useState } from 'react'
+import { Fragment, useMemo } from 'react'
 import Download from 'lucide-react/dist/esm/icons/download.js'
 import Printer from 'lucide-react/dist/esm/icons/printer.js'
 import { getReportOverview } from '../../../api/reportsTransport.ts'
 import { downloadCSV } from '../../../utils/csv.ts'
 import { openPrintExport } from '../../../utils/exportOptions.ts'
 import InfoHint from '../../shared/InfoHint.tsx'
-import { FEE_TYPE_OPTIONS } from '../../fees/FeeForm.tsx'
-import { DenseTable, Fold, OverflowMenu, Skeleton } from '../../shared/kit'
-import ChipRail, { RailChip } from '../../shared/kit/ChipRail.tsx'
+import { DenseTable, OverflowMenu, Skeleton } from '../../shared/kit'
 import ReceiptSheet, { type ReceiptBlock } from './ReceiptSheet.tsx'
 import ReportFrame, { useReportData } from './ReportFrame.tsx'
-import ReportTable, { type ReportColumn } from './ReportTable.tsx'
-import { refundColumn } from './ReturnsReport.tsx'
 import {
   buildIncomeStatement,
   delta,
   formatSignedPct,
   normalizeTotals,
   num,
-  pct,
   receiptLineKind,
-  REPORT_NOUNS,
   reportFileName,
   reportQueryParams,
   STATEMENT_GROUPS,
@@ -43,48 +37,26 @@ import {
   statementGroupLabel,
   statementNoteText,
   statementOperator,
-  topOfLabel,
   type StatementGroup,
   type StatementLine,
 } from './reportModel.ts'
-import { courierMoneyColumns } from '../../contacts/deliveryReportCourierMoney.ts'
-import { exportMenuItems, rangeSubtitle, tableLabels, type ReportViewProps } from './reportTypes.ts'
+import { exportMenuItems, rangeSubtitle, type ReportViewProps } from './reportTypes.ts'
 
 interface ReturnsTotals { count: number; refund_usd: number }
 interface ExpenseTotals { count: number; amount_usd: number; amount_khr: number }
-interface PaymentRow { key: string; payment_method: string; tx_count: number; revenue_usd: number; pending_revenue_usd: number; collected_usd: number }
-interface CourierRow {
-  delivery_contact_id: number | null
-  delivery_contact_name: string
-  deliveries: number
-  charged_fee_usd: number
-  absorbed_fee_usd: number
-  // Omitted by the Worker without sales:view_courier_cost: undefined, never 0.
-  actual_cost_usd?: number
-  actual_cost_count?: number
-  delivery_margin_usd?: number
-  last_delivery_at: string | null
-}
-interface ReasonRow { reason: string; count: number; refund_usd: number }
-interface TypeRow { fee_type: string; count: number; amount_usd: number; amount_khr: number }
 interface OverviewResponse {
   is_admin?: boolean
   previous_range?: { startDate: string; endDate: string } | null
-  sales?: { totals: unknown; previous: unknown; payment_methods: PaymentRow[]; payment_methods_total_groups?: number; payment_methods_truncated?: boolean; couriers: CourierRow[] }
-  returns?: { totals: ReturnsTotals; previous: ReturnsTotals | null; by_reason: ReasonRow[] }
-  expenses?: { totals: ExpenseTotals; previous: ExpenseTotals | null; by_type: TypeRow[] }
+  sales?: { totals: unknown; previous: unknown }
+  returns?: { totals: ReturnsTotals; previous: ReturnsTotals | null }
+  expenses?: { totals: ExpenseTotals; previous: ExpenseTotals | null }
 }
-type Breakdown = 'payments' | 'couriers' | 'reasons' | 'types'
 
 // Credit is already part of revenue and profit. Its highlighted memo sits last
 // so the amount still owed is visible once without becoming another arithmetic term.
 
 export default function OverviewReport(p: ReportViewProps) {
   const { tr, t, fmtMoney, options, style, filters, view } = p
-  // The payment-method and courier folds split the window: their rows print
-  // 4 places so they add up to the statement exactly (owner, 13 Oct 2026).
-  // The statement itself and the returns/expenses folds keep cents.
-  const fmtRow = p.fmtBucketMoney ?? fmtMoney
   const params = useMemo(() => ({ ...reportQueryParams(filters, view), compare: options.compare ? '1' : '' }), [filters, view, options.compare])
   const depsKey = JSON.stringify(params)
   const state = useReportData<OverviewResponse>(() => getReportOverview(params) as Promise<OverviewResponse>, depsKey)
@@ -133,64 +105,6 @@ export default function OverviewReport(p: ReportViewProps) {
     const headers = compare ? ['Group', 'Op', 'Line', 'Amount_USD', 'Note', 'Previous_USD', 'Change_Pct'] : ['Group', 'Op', 'Line', 'Amount_USD', 'Note']
     openPrintExport({ title: `${tr('reports', 'Reports')} · ${tr(view.labelKey, view.fallback)}`, subtitle: rangeSubtitle(filters, tr), headers, rows: csvRows() })
   }
-
-  // ---- breakdown folds ----
-  const [open, setOpen] = useState<Breakdown | null>(null)
-  const anchorRef = useRef<HTMLElement | null>(null)
-  const chipRefs = useRef<Partial<Record<Breakdown, HTMLElement | null>>>({})
-  const openFold = (id: Breakdown) => {
-    anchorRef.current = chipRefs.current[id] || null
-    setOpen((cur) => (cur === id ? null : id))
-  }
-  const payments = data?.sales?.payment_methods || []
-  // The fold holds the top methods only; a capped fold says so and shares
-  // against the window's revenue, not the sum of the methods that fit.
-  const paymentGroups = Math.max(num(data?.sales?.payment_methods_total_groups), payments.length)
-  const paymentsTruncated = data?.sales?.payment_methods_truncated === true || paymentGroups > payments.length
-  const paymentRevenue = paymentsTruncated && sales ? sales.revenue_usd : payments.reduce((s, row) => s + row.revenue_usd, 0)
-  const couriers = data?.sales?.couriers || []
-  const reasons = data?.returns?.by_reason || []
-  const types = data?.expenses?.by_type || []
-  const chips: Array<{ id: Breakdown; label: string; count: number }> = [
-    data?.sales ? { id: 'payments', label: tr('rpt_payments', 'Payment methods'), count: paymentGroups } : null,
-    data?.sales && couriers.length ? { id: 'couriers', label: tr('rpt_couriers', 'Couriers'), count: couriers.length } : null,
-    data?.returns ? { id: 'reasons', label: tr('by_reason', 'By reason'), count: reasons.length } : null,
-    data?.expenses ? { id: 'types', label: `${tr('fees', 'Expenses')} · ${tr('by_type', 'By type')}`, count: types.length } : null,
-  ].filter((c): c is { id: Breakdown; label: string; count: number } => !!c)
-  const labels = tableLabels(tr)
-  const feeTypeLabel = (type: string) => {
-    const def = FEE_TYPE_OPTIONS.find((o) => o.value === type)
-    return def ? tr(def.labelKey, def.fallback) : type || tr('unknown', 'Unknown')
-  }
-
-  const paymentColumns: Array<ReportColumn<PaymentRow>> = [
-    { key: 'payment_method', label: tr('payment_method', 'Payment method'), primary: true, value: (r) => r.payment_method || tr('unknown', 'Unknown') },
-    { key: 'tx_count', label: tr('sales', 'Sales'), kind: 'int', value: (r) => r.tx_count },
-    { key: 'revenue_usd', label: tr('revenue', 'Revenue'), kind: 'money', value: (r) => r.revenue_usd, emphasis: true },
-    { key: 'pending_revenue_usd', label: tr('rpt_pending_credit', 'Not Paid'), kind: 'money', value: (r) => r.pending_revenue_usd, defaultVisible: false },
-    { key: 'collected_usd', label: tr('collected_total', 'Collected total'), kind: 'money', value: (r) => r.collected_usd },
-    { key: 'share', label: tr('rpt_share', 'Share'), kind: 'pct', value: (r) => pct(r.revenue_usd, paymentRevenue), defaultVisible: false },
-  ]
-  const showCourier = courierMoneyColumns(couriers)
-  const courierColumns: Array<ReportColumn<CourierRow>> = [
-    { key: 'name', label: tr('rpt_courier', 'Courier'), primary: true, value: (r) => r.delivery_contact_name || tr('unknown', 'Unknown') },
-    { key: 'deliveries', label: tr('rpt_deliveries', 'Deliveries'), kind: 'int', value: (r) => r.deliveries },
-    { key: 'charged_fee_usd', label: tr('rpt_delivery_charged', 'Delivery fee charged'), kind: 'money', value: (r) => r.charged_fee_usd },
-    { key: 'absorbed_fee_usd', label: tr('rpt_store_delivery', 'Store-paid delivery fee'), kind: 'money', value: (r) => r.absorbed_fee_usd },
-    ...(showCourier.cost ? [{ key: 'actual_cost_usd', label: tr('rpt_delivery_cost', 'Actual delivery cost'), kind: 'money' as const, value: (r: CourierRow) => r.actual_cost_usd }] : []),
-    ...(showCourier.margin ? [{ key: 'delivery_margin_usd', label: tr('rpt_delivery_margin', 'Delivery profit'), kind: 'money' as const, value: (r: CourierRow) => r.delivery_margin_usd, emphasis: true }] : []),
-    { key: 'last_delivery_at', label: tr('rpt_last_delivery', 'Last delivery'), kind: 'datetime', value: (r) => r.last_delivery_at, defaultVisible: false },
-  ]
-  const reasonColumns: Array<ReportColumn<ReasonRow>> = [
-    { key: 'reason', label: tr('reason', 'Reason'), primary: true, value: (r) => r.reason || '—' },
-    { key: 'count', label: tr('rpt_count', 'Count'), kind: 'int', value: (r) => r.count },
-    refundColumn<ReasonRow>(tr),
-  ]
-  const typeColumns: Array<ReportColumn<TypeRow>> = [
-    { key: 'fee_type', label: tr('type', 'Type'), primary: true, value: (r) => feeTypeLabel(r.fee_type) },
-    { key: 'count', label: tr('rpt_count', 'Count'), kind: 'int', value: (r) => r.count },
-    { key: 'amount', label: tr('amount', 'Amount'), kind: 'money', value: (r) => r.amount_usd, khr: (r) => r.amount_khr, emphasis: true },
-  ]
 
   // Excel style: the old-POS profit ledger the owner supplied as the layout
   // reference (Sep 5 2026, screenshot #13) -- a label column and TWO amount
@@ -325,21 +239,6 @@ export default function OverviewReport(p: ReportViewProps) {
 
   return (
     <>
-      {chips.length ? (
-        <ChipRail label={tr('details', 'Details')}>
-          {chips.map((c) => (
-            <span key={c.id} ref={(el) => { chipRefs.current[c.id] = el }} className="flex shrink-0">
-              <RailChip
-                selected={open === c.id}
-                badge={typeof c.count === 'number' ? <span className="chip-rail-badge">{c.count}</span> : undefined}
-                onClick={() => openFold(c.id)}
-              >
-                {c.label}
-              </RailChip>
-            </span>
-          ))}
-        </ChipRail>
-      ) : null}
       <ReportFrame
         title={tr(view.labelKey, view.fallback)}
         titleControl={p.titleControl}
@@ -353,16 +252,8 @@ export default function OverviewReport(p: ReportViewProps) {
         retryLabel={tr('retry', 'Retry')}
       >
         <div className="reports-overview-statement">{statementBody}</div>
-        {!state.loading && !state.error && !sales && !returns && !expenses ? <p className="text-[length:var(--ui-size-meta)] text-[var(--ui-ink-3)]">{labels.empty}</p> : null}
+        {!state.loading && !state.error && !sales && !returns && !expenses ? <p className="text-[length:var(--ui-size-meta)] text-[var(--ui-ink-3)]">{tr('no_data', 'No data found')}</p> : null}
       </ReportFrame>
-      <Fold className="reports-fold-panel" open={open != null} onClose={() => setOpen(null)} anchorRef={anchorRef} anchorKey={open ?? undefined} size="lg" title={chips.find((c) => c.id === open)?.label || ''}>
-        <div className="p-2">
-          {open === 'payments' ? <ReportTable surfaceKey="reports-overview-payments" columns={paymentColumns} rows={payments} rowKey={(r) => r.key} style={style} fmtMoney={fmtRow} labels={labels} footer={paymentsTruncated ? <p className="text-[length:var(--ui-size-meta)] text-[var(--ui-ink-3)]">{topOfLabel(payments.length, paymentGroups, REPORT_NOUNS.payment_method, tr)}</p> : undefined} /> : null}
-          {open === 'couriers' ? <ReportTable surfaceKey="reports-overview-couriers" columns={courierColumns} rows={couriers} rowKey={(r) => String(r.delivery_contact_id ?? r.delivery_contact_name)} style={style} fmtMoney={fmtRow} labels={labels} /> : null}
-          {open === 'reasons' ? <ReportTable surfaceKey="reports-overview-reasons" columns={reasonColumns} rows={reasons} rowKey={(r) => r.reason || '—'} style={style} fmtMoney={fmtMoney} labels={labels} /> : null}
-          {open === 'types' ? <ReportTable surfaceKey="reports-overview-types" columns={typeColumns} rows={types} rowKey={(r) => r.fee_type || '—'} style={style} fmtMoney={fmtMoney} labels={labels} /> : null}
-        </div>
-      </Fold>
       {/* t is threaded for status labels in sibling views; keep the prop contract identical. */}
       <span hidden>{typeof t === 'function' ? '' : null}</span>
     </>
