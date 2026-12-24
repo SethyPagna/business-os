@@ -68,7 +68,8 @@ async function loadSession(c: ConsoleContext) {
   return { id: row.id, token, failedBefore: row.failed_before }
 }
 
-// GET only reads. A POST must also carry the session's own token header.
+// A POST must also carry the session's own token header; a GET need not. The one write behind a GET,
+// GET /api/shops erasing refused requests over 90 days old, goes by age alone.
 export async function requireSession(c: ConsoleContext, next: Next) {
   const session = await loadSession(c)
   if (!session) return refuse(c, 401, 'signed_out')
