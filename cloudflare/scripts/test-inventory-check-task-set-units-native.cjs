@@ -168,7 +168,34 @@ const MUTANTS = [
   ['a total unit ignores the shared lot choice', 'lib/inventoryCheckTasks.ts', "landing.get(own.product_id)?.batch_id ?? null, landing.get(own.product_id)?.received_at ?? null", 'null, null', ['setUnits']],
   ['every unit is listed, differing or not', 'routes/inventoryChecks.ts', 'stock_differences: seeStock ? differences.filter((unit) => unit.differs).map(', 'stock_differences: seeStock ? differences.map(', ['plainShapes']],
 ]
-const SCENARIOS = { setUnits, plainShapes, approveRace, closeRace, closeRaceOwnCount, closeRaceOtherCounter }
+/** A count stored by date before the refusal existed: the dates it shows are not the whole product, so no unit of it can be set; the control product still can. */
+async function datesNotBranch(w) {
+  const made = await ic(w, 'admin', 'POST', '/tasks', { branchId: BRANCH, requestId: w.rid('iss'), productIds: [130, 131] }); const task = made.json.item.id; await sleep(4)
+  assert.equal((await ic(w, 'emp1', 'POST', `/tasks/${task}/pickup`, { requestId: w.rid('pick') })).status, 201)
+  assert.equal((await ic(w, 'emp1', 'POST', '/submissions', { branchId: BRANCH, requestId: w.rid('sub'), taskId: task, lines: [
+    { productId: 130, lots: [{ batchId: 1301, scope: 'lot', counted: 2, seen: 3 }, { batchId: 1302, scope: 'lot', counted: 7, seen: 7 }] },
+    { productId: 131, lots: [{ batchId: 1311, scope: 'lot', counted: lotQty(w, 1311) - 1, seen: lotQty(w, 1311) }, { batchId: 1312, scope: 'lot', counted: lotQty(w, 1312), seen: lotQty(w, 1312) }] }] })).status, 201)
+  w.stockWrite(() => { w.raw.prepare('UPDATE branch_stock SET quantity=quantity+10 WHERE product_id=130 AND branch_id=?').run([BRANCH]) }) // 10 units on no date, no movement
+  assert.equal((await approve(w, task)).status, 200)
+  const units = (await ic(w, 'admin', 'GET', `/tasks/${task}`)).json.stock_differences
+  assert.deepEqual(units.map((u) => [u.product_id, u.batch_id, u.moved_since_count]), [[130, 1301, true], [131, 1311, false]], 'the dates of 130 are 10 of 20 units, those of 131 are the whole of it')
+}
+
+/** 16 in the branch with 10 on dates: the count is taken as one total, and setting it leaves the branch at what was counted. */
+async function countedTotalIsSet(w) {
+  w.stockWrite(() => { w.raw.prepare('UPDATE branch_stock SET quantity=16 WHERE product_id=130 AND branch_id=?').run([BRANCH]) })
+  const made = await ic(w, 'admin', 'POST', '/tasks', { branchId: BRANCH, requestId: w.rid('iss'), productIds: [130] }); const task = made.json.item.id; await sleep(4)
+  assert.equal((await ic(w, 'emp1', 'POST', `/tasks/${task}/pickup`, { requestId: w.rid('pick') })).status, 201)
+  const byDate = await ic(w, 'emp1', 'POST', '/submissions', { branchId: BRANCH, requestId: w.rid('sub'), taskId: task, lines: [{ productId: 130, lots: [{ batchId: 1301, scope: 'lot', counted: 15, seen: 3 }, { batchId: 1302, scope: 'lot', counted: 7, seen: 7 }] }] })
+  assert.equal(byDate.status, 409, JSON.stringify(byDate.json)); assert.equal(byDate.json.code, 'inventory_check_total_only')
+  assert.equal((await ic(w, 'emp1', 'POST', '/submissions', { branchId: BRANCH, requestId: w.rid('sub'), taskId: task, lines: [{ productId: 130, countedQuantity: 15, seenQuantity: 16 }] })).status, 201)
+  assert.equal((await approve(w, task)).status, 200)
+  const [unit] = (await ic(w, 'admin', 'GET', `/tasks/${task}`)).json.stock_differences
+  const answered = await post(w, bodyOf(w, unit, BRANCH)); assert.equal(answered.status, 200, JSON.stringify(answered.json))
+  assert.equal(branchQty(w, 130), 15)
+}
+
+const SCENARIOS = { setUnits, plainShapes, datesNotBranch, countedTotalIsSet, approveRace, closeRace, closeRaceOwnCount, closeRaceOtherCounter }
 
 async function main() {
   const fs = require('node:fs'), path = require('node:path')

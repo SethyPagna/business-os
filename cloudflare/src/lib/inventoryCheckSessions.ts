@@ -1084,8 +1084,9 @@ export async function createInventoryCheckLotSubmission(db: D1Compat, principal:
       fail(409, 'inventory_check_count_in_progress', { productIds: busy.map(row => row.product_id) })
     }
     if (error instanceof InventoryCheckSessionError && error.code === 'inventory_check_total_only') {
-      // Read only because the write was refused.
-      const told = await db.prepare(`${TOTAL_ONLY_SQL} ORDER BY p.value`).all<{ product_id: number }>(totalOnlyParams).catch(() => [])
+      // Read only because the write was refused; the code is answered even if this read fails.
+      let told: Array<{ product_id: number }> = []
+      try { told = await db.prepare(`${TOTAL_ONLY_SQL} ORDER BY p.value`).all<{ product_id: number }>(totalOnlyParams) } catch { /* the code alone still tells the page */ }
       fail(409, 'inventory_check_total_only', { productIds: told.map(row => Number(row.product_id)) })
     }
     if (error instanceof InventoryCheckSessionError && error.code === 'inventory_check_lots_incomplete') {
