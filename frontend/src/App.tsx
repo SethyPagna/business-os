@@ -1248,6 +1248,7 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
   const [restarting, setRestarting] = useState(false)
   const pressedRef = useRef(false)
   const [unreachableFor, setUnreachableFor] = useState<SyncProblemDetail | null>(null)
+  const restartButtonRef = useRef<HTMLButtonElement>(null)
   const { askToConfirm, cancelConfirm, confirmDialog } = useConfirmDialog(t)
   const oldAppBarRef = useRef(false)
   oldAppBarRef.current = Boolean(presentation?.restart)
@@ -1276,6 +1277,8 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
     if (result !== 'reloading') {
       pressedRef.current = false
       setRestarting(false)
+      // After "Cancel" the bar moves back into the page, so focus its button once it has.
+      if (result === 'blocked') window.setTimeout(() => restartButtonRef.current?.focus(), 100)
     }
   }
   // navigateTo('server') (App.tsx's onGoToServer -> AppContext.tsx's
@@ -1296,6 +1299,7 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
       {presentation.restart ? (
         <button
           type="button"
+          ref={restartButtonRef}
           onClick={() => { void restartNow() }}
           disabled={restarting}
           className="h-9 ui-notice-btn btn-primary text-sm"

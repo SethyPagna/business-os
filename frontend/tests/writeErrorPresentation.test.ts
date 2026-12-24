@@ -43,7 +43,7 @@ assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /
     const opened: string[] = []
     const unloadGuards: Array<{ handler: (event: { stopImmediatePropagation: () => void }) => void; options: { capture?: boolean } }> = []
     const location = { href: 'https://admin.shop.test/sales?tab=1', reload() { reloads++; opened.push('saved copy') }, replace(url: string) { reloads++; opened.push(url) } }
-    const window = { location, setTimeout: (fn: () => void) => setTimeout(fn, 20), clearTimeout, addEventListener(type: string, handler: any, options: any) { if (type === 'beforeunload') unloadGuards.push({ handler, options }) } }
+    const window = { location, setTimeout: (fn: () => void) => setTimeout(fn, 20), clearTimeout, removeEventListener() {}, addEventListener(type: string, handler: any, options: any) { if (type === 'beforeunload') unloadGuards.push({ handler, options }) } }
     const navigator = { serviceWorker: { getRegistration: async () => { if (dirtyDuringCheck) dirty = true; return undefined } } }
     const fetch = async (path: string, init: { cache?: string }) => {
       assert.deepEqual([path, init.cache], ['/health', 'no-store'])
@@ -67,6 +67,20 @@ assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /
     assert.deepEqual([dropped.result, dropped.asked, dropped.reloads], ['unreachable', 1, 0], `${down} while the question stood`)
   }
   assert.equal((await run(true, true, false, false, ['sign-in', 'sign-in'])).result, 'reloading')
+  // The leave-page silencer does not outlive a reload that never starts: a later, real prompt must still show.
+  for (const way of ['timer', 'pageshow']) {
+    const listeners = new Map<string, unknown>()
+    const timers: Array<{ fn: () => void; ms: number }> = []
+    const location = { href: 'https://admin.shop.test/', replace() {} }
+    const window = { location, setTimeout: (fn: () => void, ms: number) => timers.push({ fn, ms }), clearTimeout() {}, addEventListener: (type: string, fn: unknown) => listeners.set(type, fn), removeEventListener: (type: string, fn: unknown) => { if (listeners.get(type) === fn) listeners.delete(type) } }
+    const module = { exports: {} as any }
+    vm.runInNewContext(bundle, { module, exports: module.exports, window, navigator: {}, fetch: async () => ({ ok: true }), URL, document: { addEventListener() {} }, console, setTimeout, clearTimeout })
+    await module.exports.restartAskingOnce(async () => true, true)
+    assert.ok(listeners.has('beforeunload'))
+    if (way === 'pageshow') (listeners.get('pageshow') as () => void)()
+    else for (const timer of timers.filter((entry) => entry.ms === 4000)) timer.fn()
+    assert.ok(!listeners.has('beforeunload'), way)
+  }
   // After the yes the page is fetched from the network: sw.js looks for the __bos_reload mark.
   const fresh = new URL((await run(true, true)).opened[0])
   assert.ok(fresh.searchParams.has('__bos_reload'))
@@ -131,6 +145,9 @@ assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /
   assert.match(banner, /disabled=\{restarting\}/)
   assert.match(banner, /restarting \? translateOr\(t, 'restarting_app', 'Restarting\.\.\.'\)/)
   assert.doesNotMatch(banner, /save_or_discard_before_update/)
+  // After "Cancel" the keyboard is back on Restart now, although the bar has moved between the page and the top of the screen.
+  assert.match(banner, /if \(result === 'blocked'\) window\.setTimeout\(\(\) => restartButtonRef\.current\?\.focus\(\), 100\)/)
+  assert.match(banner, /ref=\{restartButtonRef\}/)
   assert.match(banner, /askToConfirm\(\{[\s\S]*?'restart_unsaved_title'[\s\S]*?'restart_unsaved_message'[\s\S]*?'restart_unsaved_confirm'/)
   for (const key of ['restart_unsaved_title', 'restart_unsaved_message', 'restart_unsaved_confirm']) {
     assert.ok(en[key] && km[key] && /[ក-៿]/.test(km[key]), `${key} is a real pair`)

@@ -13,8 +13,13 @@ async function serverAnswers(): Promise<boolean> {
 
 // sw.js answers a plain reload with the saved copy of the old app; the __bos_reload mark makes it ask the network first.
 function loadFromNetwork(): void {
-  // The leave-page guard would ask a second time.
-  window.addEventListener('beforeunload', (event) => event.stopImmediatePropagation(), { capture: true, once: true })
+  // The leave-page guard would ask a second time. The silencer is taken back if the page does not leave,
+  // so a later, real prompt still shows.
+  const silence = (event: Event) => event.stopImmediatePropagation()
+  const restore = () => { window.removeEventListener('beforeunload', silence, true); window.removeEventListener('pageshow', restore) }
+  window.addEventListener('beforeunload', silence, { capture: true, once: true })
+  window.addEventListener('pageshow', restore)
+  window.setTimeout(restore, 4000)
   const url = new URL(window.location.href)
   url.searchParams.set('__bos_reload', String(Date.now()))
   window.location.replace(url.toString())
