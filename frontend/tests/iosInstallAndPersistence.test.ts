@@ -273,6 +273,37 @@ check('G10 the restart still REFUSES while there is unfinished work', () => {
   assert.ok(!app.includes('discardUnsaved'), 'the shell never skips the guard itself')
 })
 
+check('G10 nothing anywhere in src can discard unsaved work without the user\'s yes', () => {
+  const src = path.join(here, '..', 'src')
+  const sources: Record<string, string> = Object.fromEntries((fs.readdirSync(src, { recursive: true }) as string[])
+    .filter((file) => /\.(ts|tsx|js|jsx)$/.test(file))
+    .map((file) => [file.replace(/\\/g, '/'), stripComments(fs.readFileSync(path.join(src, file), 'utf8'))]))
+  const faults = (files: Record<string, string>): string[] => {
+    const found: string[] = []
+    for (const [file, text] of Object.entries(files)) {
+      // The option is declared and read in appUpdate.ts and passed once, in oldAppRestart.ts.
+      if (file !== 'utils/appUpdate.ts' && file !== 'utils/oldAppRestart.ts' && /\bdiscardUnsaved\b/.test(text)) found.push(`${file} names discardUnsaved`)
+      const passed = text.match(/\bdiscardUnsaved\s*:\s*(?!boolean)[^,}\s]+|[{,]\s*discardUnsaved\s*[,}]/g) || []
+      if (passed.length !== (file === 'utils/oldAppRestart.ts' ? 1 : 0)) found.push(`${file} passes discardUnsaved ${passed.length} times`)
+      for (const call of text.matchAll(/(?<!function )\brestartAskingOnce\(/g)) {
+        const argument = text.slice(call.index, call.index + 700)
+        if (file !== 'App.tsx' || !/^restartAskingOnce\(async \(\) => \{\s*if \(!oldAppBarRef\.current\) return false\s*setRestarting\(false\)\s*const agreed = await askToConfirm\(\{[\s\S]*?\}\)\s*setRestarting\(agreed\)\s*return agreed\s*\}, raised\)/.test(argument)) found.push(`${file} answers the question itself`)
+      }
+    }
+    return found
+  }
+  assert.deepEqual(faults(sources), [])
+  assert.match(sources['utils/oldAppRestart.ts'], /if \(!\(await askToLoseWork\(\)\)\) return 'blocked'[\s\S]*discardUnsaved: true/, 'after the yes')
+  // Each of these must be caught.
+  for (const [file, added] of [
+    ['components/navigation/Sidebar.tsx', 'restartIntoLatestApp({ discardUnsaved: true })'],
+    ['utils/oldAppRestart.ts', 'restartIntoLatestApp({ discardUnsaved: true })'],
+    ['utils/appUpdate.ts', 'restartIntoLatestApp({ discardUnsaved })'],
+    ['components/navigation/Sidebar.tsx', 'restartAskingOnce(async () => true)'],
+    ['App.tsx', 'restartAskingOnce(() => Promise.resolve(true), raised)'],
+  ]) assert.notDeepEqual(faults({ ...sources, [file]: `${sources[file]}\n${added}` }), [], `${added} in ${file}`)
+})
+
 check('G10 the refusal reaches the user through the shell notice, never silently', () => {
   // CATCHES removing the alert and replacing it with nothing, which turns
   // "Restart now" into a dead button, and catches wiring the notice at only
