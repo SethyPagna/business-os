@@ -732,7 +732,7 @@ check('customers table: the name and email cells shorten and keep the full text 
 })
 
 check('the long filter and report labels have short texts in both languages', () => {
-  const words = { approval_pending_short: ['Waiting', 'រង់ចាំ'], iv_balance_short: ['Overpaid', 'បង់លើស'], rpt_payments_short: ['Payments', 'ការទូទាត់'], by_reason_short: ['Reasons', 'មូលហេតុ'] }
+  const words = { approval_pending_short: ['Waiting', 'រង់ចាំ'], iv_balance_short: ['Balance', 'សមតុល្យ'], rpt_payments_short: ['Methods', 'វិធីទូទាត់'], by_reason_short: ['Reasons', 'មូលហេតុ'] }
   for (const k of Object.keys(words)) {
     assert.deepStrictEqual([strings[k].en, strings[k].km], words[k], k)
     assert.ok(strings[k].src, k)
@@ -753,14 +753,14 @@ check('folded session filters, invoice states and report views show the short te
   const iv = rowOf('iv-s-more')
   iv.w = 250
   iv.paint()
-  assert.deepStrictEqual(texts(iv), ['All', 'Owed', 'Overpaid'])
+  assert.deepStrictEqual(texts(iv), ['All', 'Owed', 'Balance'])
   env.S.reports = { range: 'today', view: 'overview' }
   env.draw('reports')
   const views = rowOf('view-more')
   views.w = 260
   views.paint()
   env.doc.faceWidth = () => 80
-  assert.deepStrictEqual(texts(views), ['Payments3', 'Reasons0', 'Expenses0'])
+  assert.deepStrictEqual(texts(views), ['Methods3', 'Reasons0', 'Expenses0'])
 })
 
 check('a narrow receipt puts the product name on its own line, and the exchange rate stays whole', () => {
