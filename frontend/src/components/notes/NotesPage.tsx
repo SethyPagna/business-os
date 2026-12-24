@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import StickyNote from 'lucide-react/dist/esm/icons/sticky-note.js'
 import Plus from 'lucide-react/dist/esm/icons/plus.js'
-import ChevronLeft from 'lucide-react/dist/esm/icons/chevron-left.js'
+import ArrowLeft from 'lucide-react/dist/esm/icons/arrow-left.js'
 import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js'
 import Pin from 'lucide-react/dist/esm/icons/pin.js'
 import PinOff from 'lucide-react/dist/esm/icons/pin-off.js'
@@ -232,7 +232,7 @@ export default function NotesPage() {
                   aria-label={t('notes_back') || 'Back to notes'}
                   className="inline-flex items-center gap-1 rounded-full p-1 text-slate-500 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 sm:hidden"
                 >
-                  <ChevronLeft className="h-4 w-4" />
+                  <ArrowLeft className="h-4 w-4" />
                 </button>
                 <span className="flex-1" />
                 {saveState !== 'idle' ? (

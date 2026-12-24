@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import ChevronLeft from 'lucide-react/dist/esm/icons/chevron-left.js'
+import ArrowLeft from 'lucide-react/dist/esm/icons/arrow-left.js'
 import CornerUpRight from 'lucide-react/dist/esm/icons/corner-up-right.js'
 import { useApp, type AppContextCoreValue } from '../../app/AppContextCore.tsx'
 import {
@@ -113,7 +113,7 @@ export default function BranchRedirectHost({ request, onAnswer }: Props) {
             className="btn-secondary inline-flex min-h-11 min-w-0 flex-1 items-center justify-center gap-1 px-2 text-sm font-semibold"
             onClick={() => onAnswer(null)}
           >
-            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             {tr('back', 'Back')}
           </button>
           <button

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import AlertCircle from 'lucide-react/dist/esm/icons/alert-circle.js'
 import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle.js'
 import CheckCircle2 from 'lucide-react/dist/esm/icons/check-circle-2.js'
 import DatabaseBackup from 'lucide-react/dist/esm/icons/database-backup.js'
@@ -267,7 +268,7 @@ function LegacySubtotalRepair() {
 
               {applyFailure ? (
                 <div className={`flex items-start gap-2 rounded-lg border p-2 text-xs ${needsNewPreview ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200' : 'ui-error'}`} role="alert">
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                  {needsNewPreview ? <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> : <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />}
                   <span>
                     {applyFailure.message}
                     {applyFailure.uncertain ? ` ${T('legacy_subtotal_uncertain_hint', 'The result is uncertain. Retry sends the exact same frozen request; it does not generate a new manifest.')}` : ''}

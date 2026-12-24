@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { DragEvent } from 'react'
-import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
-import ChevronUp from 'lucide-react/dist/esm/icons/chevron-up.js'
+import ArrowDown from 'lucide-react/dist/esm/icons/arrow-down.js'
+import ArrowUp from 'lucide-react/dist/esm/icons/arrow-up.js'
 import GripVertical from 'lucide-react/dist/esm/icons/grip-vertical.js'
 import Minus from 'lucide-react/dist/esm/icons/minus.js'
 import Plus from 'lucide-react/dist/esm/icons/plus.js'
@@ -162,10 +162,10 @@ export default function FieldOrderManager({ order, onChange, t: tProp }: FieldOr
                 </div>
                 <div className="flex items-center gap-1">
                   <button type="button" className="rounded-lg p-1 text-gray-400 hover:bg-white hover:text-gray-700 dark:hover:bg-gray-700 dark:hover:text-gray-200" title={t('moveUp', 'Up')} aria-label={t('moveUp', 'Up')} onClick={() => moveItem(realIndex, realIndex - 1)} disabled={realIndex === 0}>
-                    <ChevronUp className="h-4 w-4" />
+                    <ArrowUp className="h-4 w-4" />
                   </button>
                   <button type="button" className="rounded-lg p-1 text-gray-400 hover:bg-white hover:text-gray-700 dark:hover:bg-gray-700 dark:hover:text-gray-200" title={t('moveDown', 'Down')} aria-label={t('moveDown', 'Down')} onClick={() => moveItem(realIndex, realIndex + 1)} disabled={realIndex === enriched.length - 1}>
-                    <ChevronDown className="h-4 w-4" />
+                    <ArrowDown className="h-4 w-4" />
                   </button>
                   <button type="button" className="rounded-lg p-1 text-red-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20" title={t('remove_divider', 'Remove divider')} aria-label={t('remove_divider', 'Remove divider')} onClick={() => removeDivider(realIndex)}>
                     <X className="h-4 w-4" />
@@ -194,10 +194,10 @@ export default function FieldOrderManager({ order, onChange, t: tProp }: FieldOr
                   <Minus className="h-4 w-4" />
                 </button>
                 <button type="button" className="rounded-lg p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-700 dark:hover:text-gray-200" title={t('moveUp', 'Up')} aria-label={t('moveUp', 'Up')} onClick={() => moveItem(realIndex, realIndex - 1)} disabled={realIndex === 0}>
-                  <ChevronUp className="h-4 w-4" />
+                  <ArrowUp className="h-4 w-4" />
                 </button>
                 <button type="button" className="rounded-lg p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-700 dark:hover:text-gray-200" title={t('moveDown', 'Down')} aria-label={t('moveDown', 'Down')} onClick={() => moveItem(realIndex, realIndex + 1)} disabled={realIndex === enriched.length - 1}>
-                  <ChevronDown className="h-4 w-4" />
+                  <ArrowDown className="h-4 w-4" />
                 </button>
                 <span className="w-6 text-center text-xs font-mono text-gray-300 dark:text-gray-600">{visibleIndex + 1}</span>
               </div>

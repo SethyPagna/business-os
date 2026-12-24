@@ -3,7 +3,7 @@ import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle.js'
 import { priceText } from '../../utils/pricing.ts'
 import Banknote from 'lucide-react/dist/esm/icons/banknote.js'
 import Check from 'lucide-react/dist/esm/icons/check.js'
-import ChevronLeft from 'lucide-react/dist/esm/icons/chevron-left.js'
+import ArrowLeft from 'lucide-react/dist/esm/icons/arrow-left.js'
 import Eye from 'lucide-react/dist/esm/icons/eye.js'
 import ListChecks from 'lucide-react/dist/esm/icons/list-checks.js'
 import Loader2 from 'lucide-react/dist/esm/icons/loader-2.js'
@@ -1837,7 +1837,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
         {step === 'confirm' ? (
           <div className="sticky bottom-0 -mx-3 -mb-3 flex gap-2 border-t border-gray-200 bg-white px-3 pb-3 pt-3 dark:border-gray-700 dark:bg-gray-800 sm:-mx-4 sm:-mb-4 sm:px-4 sm:pb-4">
             <button onClick={() => setStep('items')} disabled={submitting} className="btn-secondary inline-flex w-11 shrink-0 items-center justify-center px-0 disabled:opacity-50" aria-label={T('back', 'Back')} title={T('back', 'Back')}>
-              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             </button>
             <button onClick={handleSubmit} disabled={!pendingLoaded || !!pendingError || submitting || (isV1Sale && (!quote || reviewedIntentRef.current !== quoteIntent || (exchangeActive && (!exchangeQuote || !!exchangePayIssue))))}
               className="btn-primary inline-flex flex-1 items-center justify-center gap-1.5 text-sm disabled:opacity-50">

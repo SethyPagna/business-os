@@ -1,6 +1,6 @@
 import type { MergeCostAuthority, MergeCostReview } from '../../api/productWriteTransport.ts'
 import { useEffect, useRef, useState } from 'react'
-import GitMerge from 'lucide-react/dist/esm/icons/git-merge.js'
+import Merge from 'lucide-react/dist/esm/icons/merge.js'
 import Info from 'lucide-react/dist/esm/icons/info.js'
 import Loader2 from 'lucide-react/dist/esm/icons/loader-2.js'
 import AlertCircle from 'lucide-react/dist/esm/icons/alert-circle.js'
@@ -193,7 +193,7 @@ export default function MergeDuplicatesReviewModal({ t, onClose, onConfirm, onLo
       : T('merge_duplicate_products', 'Merge duplicate products')} onClose={close} size="lg" unsavedChanges="read-only">
       <div className="space-y-4 text-sm text-gray-700 dark:text-gray-300">
         <div className="flex items-start gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-900/50 dark:bg-blue-950/20">
-          <GitMerge className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
+          <Merge className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
           <p className="text-blue-800 dark:text-blue-300">
             {scope === 'leading_zero'
               ? T('merge_leading_zero_summary', 'Only exact-name product pairs whose barcodes differ by leading zeros are eligible. Cross-name collisions, stock mismatches, changed links, and larger clusters remain quarantined.')

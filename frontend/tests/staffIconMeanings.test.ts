@@ -68,6 +68,26 @@ const ROWS: Row[] = [
   { file: 'inventory/InventoryCheckTasksList.tsx', meaning: 'Approve task', has: [/<Check className="h-4 w-4"/], lacks: [icon('badge-check')] },
   { file: 'products/ProductsImageOnlyView.tsx', meaning: 'Discard photo', has: [/<Trash2 /], lacks: [icon('x')] },
   { file: 'products/surfaces/ProductDetailModal.tsx', meaning: 'Add variant', has: [/<Plus className="h-4 w-4" \/>/], lacks: [icon('plus-circle')] },
+  // View, Back, columns, expand, move, warning, error, merge, date, return options
+  { file: 'shared/RecordsFloat.tsx', meaning: 'More details', has: [/<Eye className="h-4 w-4"/], lacks: [icon('info')] },
+  { file: 'inventory/InventoryCheckTasksList.tsx', meaning: 'Task details', has: [/<Eye className="h-5 w-5"/], lacks: [icon('info')] },
+  { file: 'notes/NotesPage.tsx', meaning: 'Back', has: [/<ArrowLeft /], lacks: [icon('chevron-left')] },
+  { file: 'shared/NotesWidget.tsx', meaning: 'Back', has: [/<ArrowLeft /], lacks: [icon('chevron-left')] },
+  { file: 'returns/NewReturnModal.tsx', meaning: 'Back', has: [/<ArrowLeft /], lacks: [icon('chevron-left')] },
+  { file: 'sales/SaleStatusWorkflow.tsx', meaning: 'Back', has: [/<ArrowLeft /], lacks: [icon('chevron-left')] },
+  { file: 'shared/BranchRedirectHost.tsx', meaning: 'Back', has: [/<ArrowLeft /], lacks: [icon('chevron-left')] },
+  { file: 'shared/ColumnChooser.tsx', meaning: 'Choose columns', has: [/<Columns3 /], lacks: [icon('more-vertical')] },
+  { file: 'inventory/InventoryProductsSurface.tsx', meaning: 'Expand and collapse', has: [/<ChevronRight /, /<ChevronDown /], lacks: [/[▸▾]/] },
+  { file: 'inventory/InventoryMovementsSurface.tsx', meaning: 'Section collapse is named', has: [/toggleMovementSectionCollapsed\(section\.id\)\} aria-label=\{[^\n]*title=\{/] },
+  { file: 'receipt-settings/FieldOrderManager.tsx', meaning: 'Move up and down', has: [/<ArrowUp /, /<ArrowDown /], lacks: [icon('chevron-up'), icon('chevron-down')] },
+  { file: 'returns/EditReturnModal.tsx', meaning: 'Edit, warning, return options', has: [/<Pencil [^>]*\/>\{T\('edit'/, /<AlertTriangle [^>]*\/>\{T\('edit_return_warning'/, /<StockActionIcon action=\{option\.value\}/], lacks: [/option\.icon/, /[✏⚠]/] },
+  { file: 'returns/helpers/returnOptions.ts', meaning: 'Return options', lacks: [/icon:/] },
+  { file: 'utils-settings/GeneralCustomerMembershipRepair.tsx', meaning: 'Error box', has: [/role="alert"><AlertCircle /] },
+  { file: 'utils-settings/GeneralCustomerRepair.tsx', meaning: 'Error box', has: [/role="alert"><AlertCircle /] },
+  { file: 'utils-settings/SaleNotPaidStockRecovery.tsx', meaning: 'Error box', has: [/role="alert"><AlertCircle /] },
+  { file: 'utils-settings/LegacySubtotalRepair.tsx', meaning: 'Warning or error box', has: [/needsNewPreview \? <AlertTriangle [^>]*\/> : <AlertCircle /] },
+  { file: 'products/MergeDuplicatesReviewModal.tsx', meaning: 'Merge', has: [/<Merge /], lacks: [icon('git-merge')] },
+  { file: 'branches/TransferModal.tsx', meaning: 'Date', has: [/<CalendarDays /], lacks: [icon('calendar')] },
 ]
 
 let failures = 0
