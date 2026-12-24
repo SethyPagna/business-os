@@ -178,7 +178,9 @@ const SHAPES = [
   ['upsert whose WHERE is false (settings)', null, () => ["INSERT INTO settings(key, value) VALUES ('cap-upsert', 'x') ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE 0"]],
   ['OR REPLACE of a row (settings)', null, (i) => [`INSERT OR REPLACE INTO settings(key, value) VALUES ('cap-upsert', 'r${i}')`]],
   ['OR REPLACE of a row (system_flags)', null, (i) => [`INSERT OR REPLACE INTO system_flags(key, value) VALUES ('cap-flag', '${i}')`]],
-  ['changed row number', null, (i) => [`UPDATE categories SET id = id + 100000 WHERE name = 'ret-${i}'`]],
+  // A row from before the log was emptied: only the replacing write can log the number that leaves.
+  ['OR REPLACE of an older row (settings)', null, (i) => [`INSERT OR REPLACE INTO settings(key, value) VALUES ('cap-old-${i}', 'r')`]],
+  ['changed row number', null, (i) =>[`UPDATE categories SET id = id + 100000 WHERE name = 'ret-${i}'`]],
   ['update 100 products', null, (i) => [`UPDATE products SET low_stock_threshold = ${i % 5} WHERE id IN (SELECT id FROM products ORDER BY id LIMIT 100)`]],
   ['cascade delete (user, 2 notes)', (i) => [`INSERT INTO users(id, username, name, password, permissions, is_active) VALUES (${970000 + i}, 'cap${i}', 'c', 'x', '{}', 1)`, `INSERT INTO user_notes(user_id, content) VALUES (${970000 + i}, 'a'), (${970000 + i}, 'b')`], (i) => [`DELETE FROM users WHERE id = ${970000 + i}`]],
   ['set-null delete', (i) => [`INSERT INTO action_history(id, scope, label) VALUES (${970000 + i}, 'global', 'x')`,
@@ -208,6 +210,9 @@ async function send(db, statements) {
 }
 
 async function shapes(plain, captured, tables) {
+  // One more than is replaced, so no replaced row is the last one and gets its own number back.
+  const older = Array.from({ length: REPS + 1 }, (_, i) => `INSERT INTO settings(key, value) VALUES ('cap-old-${i}', '1')`)
+  for (const world of [plain, captured]) await world.db.batch(older.map((sql) => world.db.prepare(sql)))
   const before = await snapshot(captured.db, tables)
   await captured.db.prepare('DELETE FROM _move_log').run()
   out('')
