@@ -525,6 +525,9 @@ check('the page approves and refuses through the real routes, in both languages'
   await page.submit()
   assert.deepEqual(page.shown(), ['This address is reserved.'])
   assert.ok(form.code.value, 'a code that was not checked stays')
+  form.address.value = 'two--hyphens'
+  await page.submit()
+  assert.deepEqual(page.shown(), ['3 to 30 of a-z, 0-9 and single hyphens. Starts with a letter, not ending in a hyphen.'])
   addShop(t, 'held-mart', 'live')
   form.address.value = 'held-mart'
   await page.submit()
