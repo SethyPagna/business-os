@@ -102,6 +102,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.ok(flat(lots[0]).includes('02/09/2026'), 'the received date')
     assert.ok(flat(lots[0]).includes('6'), 'the stock of the batch now')
     assert.equal(inPopover(s, 'data-popover-lot-count').length, 2, 'a count box on each batch')
+    assert.ok(inPopover(s, 'data-popover-lot-count').every(node => node.className.split(/\s+/).includes('w-14')), 'narrow boxes (owner, 24 Dec)')
     assert.ok(!/cost|price/i.test(popover(s).textContent), 'no cost or price in it')
     await s.click(action(s, 'close'))
     assert.equal(popoverOpen(s), false, 'closed with its X')

@@ -62,7 +62,7 @@ export function listColumns(flags: ListFlags): ListField[] {
 }
 
 const CELL_BOX: Record<ListField | SalesColumnKey, string> = {
-  before: 'lg:order-2 lg:w-16', now: 'lg:order-3 lg:w-24', counted: 'lg:order-4 lg:w-16', count: 'lg:order-5 lg:w-28', last: 'lg:order-6 lg:w-40',
+  before: 'lg:order-2 lg:w-16', now: 'lg:order-3 lg:w-24', counted: 'lg:order-4 lg:w-16', count: 'lg:order-5 lg:w-[6.5rem]', last: 'lg:order-6 lg:w-40',
   netSold: 'lg:order-[7] lg:w-20', revenue: 'lg:order-[8] lg:w-24', cogs: 'lg:order-[9] lg:w-24', profit: 'lg:order-[10] lg:w-24',
 }
 
@@ -255,7 +255,7 @@ function ListRow({ product, draft, adornment, refusal, columns, sales, countable
   const popoverWord = worded ? statusWords : undefined
   const statusGlyph = kind ? (() => { const { Icon, tone } = statusIconOf(kind); return <Icon className={`h-5 w-5 ${tone}`} aria-hidden="true" /> })() : null
   const openLabel = tr('inventory_check_open_count', 'Check and count: {name}').replace('{name}', product.name)
-  const statusButtonClass = `inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-0 bg-transparent hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 lg:h-9 lg:w-9 dark:hover:bg-zinc-800 ${kind && isDraftKind(kind) ? 'ring-2 ring-blue-300 dark:ring-blue-700' : ''}`
+  const statusButtonClass = `inline-flex h-11 w-8 shrink-0 items-center justify-center rounded-full border-0 bg-transparent hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 lg:h-9 lg:w-9 dark:hover:bg-zinc-800 ${kind && isDraftKind(kind) ? 'ring-2 ring-blue-300 dark:ring-blue-700' : ''}`
   const statusNode = kind === null || !counting ? null : <PortalMenu align="auto" menuClassName="!rounded-xl" closeOnContentClick={false} onOutsidePress={swallowDismissClick}
       trigger={<button ref={statusRef} type="button" data-check-action="status" data-check-status-kind={kind} aria-label={openLabel} title={popoverWord ?? openLabel} className={statusButtonClass}>{statusGlyph}</button>}
       content={({ closeMenu }) => <InventoryCheckCountPopover product={product} draft={draft} byBatch={byBatch} loadLots={loadLots} canViewStock={canViewStock} canViewCounts={canViewCounts} locked={locked} t={t} statusIcon={statusGlyph} statusText={popoverWord ?? product.name} statusWord={popoverWord}
@@ -355,7 +355,7 @@ function ListRow({ product, draft, adornment, refusal, columns, sales, countable
         {counting ? <span data-cell="count-input" className={`inline-flex items-center ${CELL_BOX.count} lg:shrink-0 lg:justify-end`}>
           {statusNode}
           <input data-check-count type="text" inputMode="decimal" autoComplete="off" value={draft?.count ?? ''} readOnly={locked || byBatch} placeholder={nowText} aria-label={countLabel} aria-invalid={entry.kind === 'invalid' ? true : undefined}
-            className={`h-10 w-16 min-w-0 rounded-lg border px-2 text-right text-xs tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 read-only:opacity-60 dark:bg-gray-900 lg:h-9 lg:w-[4.5rem] ${byBatch ? 'cursor-pointer read-only:opacity-100' : ''} ${entry.kind === 'invalid' ? 'border-red-500' : differs ? 'border-amber-500' : 'border-gray-300 dark:border-gray-600'}`}
+            className={`h-10 w-[3.25rem] min-w-0 rounded-lg border px-1.5 text-right text-xs tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 read-only:opacity-60 dark:bg-gray-900 lg:h-9 lg:w-16 ${byBatch ? 'cursor-pointer read-only:opacity-100' : ''} ${entry.kind === 'invalid' ? 'border-red-500' : differs ? 'border-amber-500' : 'border-gray-300 dark:border-gray-600'}`}
             onChange={event => onCount(product, event.target.value)} onClick={byBatch ? () => statusRef.current?.click() : undefined} onFocus={event => event.currentTarget.select()} onKeyDown={onCountKeyDown} />
         </span> : null}
       </div>

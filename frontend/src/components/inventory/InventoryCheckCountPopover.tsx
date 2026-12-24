@@ -102,7 +102,7 @@ export default function InventoryCheckCountPopover({ product, draft, byBatch, lo
     const next = inputs[at + 1]
     if (next) { next.focus(); next.select() } else { onClose(); onAdvance?.() }
   }
-  const input = 'h-10 w-[4.5rem] lg:h-9 min-w-0 shrink-0 rounded-lg border px-2 text-right text-xs tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 read-only:opacity-60 dark:bg-gray-900'
+  const input = 'h-10 w-14 lg:h-9 min-w-0 shrink-0 rounded-lg border px-2 text-right text-xs tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 read-only:opacity-60 dark:bg-gray-900'
 
   const now = canViewStock && stock !== null ? stock : null
 

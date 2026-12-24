@@ -199,6 +199,17 @@ const cases: Array<[string, () => Promise<void>]> = [
     await s.render({ ...base, selecting: false, picks: new Set<number>(), onPick: () => {} })
     assert.ok(has(inRow(s, 501, 'data-inventory-check-main'), 'max-sm:grid-cols-[auto_auto_minmax(0,1fr)_auto]'), 'Issue mode adds the tick column')
   }],
+  ['the count box and status button are narrow; their heights are unchanged', async () => {
+    const has = (node: MemoryNode, ...words: string[]) => words.every(word => node.className.split(/\s+/).includes(word))
+    const s = await mount({})
+    const box = inRow(s, 501, 'data-check-count')
+    assert.ok(has(box, 'w-[3.25rem]', 'lg:w-16', 'px-1.5', 'h-10', 'lg:h-9') && !has(box, 'w-16') && !has(box, 'px-2'), box.className)
+    const button = inRow(s, 501, 'data-check-action')
+    assert.ok(has(button, 'h-11', 'w-8', 'lg:h-9', 'lg:w-9') && !has(button, 'w-11'), button.className)
+    assert.ok(has(cell(s, 501, 'count-input')!, 'lg:w-[6.5rem]'), 'the sheet column shrinks with them')
+    const header = await mountPart('InventoryCheckListHeader', { selecting: true, canViewStock: true, canViewCounts: true, t: base.t })
+    assert.ok(header.findAll(node => node.textContent === 'Count' && node.className.includes('lg:w-[6.5rem]')).length === 1, 'and the header cell stays aligned')
+  }],
   ['no price, cost, sold or customer figure exists on any row, even when an older server still sends it', async () => {
     const legacy = { ...listed[0], selling_price_usd: 2.5, cost_price_usd: 1.2, qty_sold: 4, customer_count: 3 } as unknown as InventoryCheckProduct
     const s = await mount({ products: [legacy], selecting: false })
