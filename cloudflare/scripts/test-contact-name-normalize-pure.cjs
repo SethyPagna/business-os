@@ -99,4 +99,25 @@ const different = [
     checked += 1
   }
   console.log(`${checked} name pairs passed (Worker, SQL, browser)`)
+
+  // The short-cut for names with nothing to fold must give what the long form gives, for every name.
+  const listed = [8203, 8204, 8205, 8288, 65279, 173, 9, 10, 11, 12, 13, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202,
+    8232, 8233, 8239, 8287, 12288].map((code) => String.fromCharCode(code))
+  const plain = ['', 'Sok Dara', 'SOK', 'a', SOK + DARA, SOK + ' ' + DARA, 'REN\u00C9', 'Sok ' + SOK, "O'Brien-Lee (2)", '*[ab]?', 'x-y]z^']
+  const names = [...plain, null]
+  for (const base of plain) {
+    const middle = Math.floor(base.length / 2)
+    for (const mark of [...listed, ' ', '  ', '   ', '        ']) {
+      names.push(mark + base, base.slice(0, middle) + mark + base.slice(middle), base + mark, mark, mark + base + mark)
+    }
+  }
+  const compare = new (require('node:sqlite').DatabaseSync)(':memory:')
+  compare.exec('CREATE TABLE names (name TEXT)')
+  const insert = compare.prepare('INSERT INTO names (name) VALUES (?)')
+  for (const name of names) insert.run(name)
+  const rows = compare.prepare(`SELECT name, ${worker.contactNameSql('name')} AS guarded, ${worker.contactNameFoldSql('name')} AS unguarded, lower(trim(COALESCE(name, ''))) AS old FROM names`).all()
+  assert.equal(rows.length, names.length)
+  for (const row of rows) assert.equal(row.guarded, row.unguarded, `guarded and unguarded differ for ${JSON.stringify(row.name)}`)
+  assert.ok(rows.filter((row) => row.unguarded !== row.old).length > 500, 'control: the set holds many names the long form changes')
+  console.log(`${rows.length} generated names: guarded and unguarded agree`)
 })().catch((error) => { console.error(error); process.exit(1) })

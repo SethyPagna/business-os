@@ -194,9 +194,17 @@ function visibleContactName(value: unknown): string {
 
 const NAME_SQL_REMOVED = [8203, 8204, 8205, 8288, 65279, 173]
 const NAME_SQL_SPACES = [9, 10, 11, 12, 13, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288]
+// Ranges, not a list, because D1 refuses a GLOB pattern over 50 bytes: tab to CR, U+00A0, U+00AD, U+1680, U+2000 to U+2069, U+3000, U+FEFF.
+const NAME_SQL_NEEDS_FOLDING = "'*[' || char(9) || '-' || char(13, 160, 173, 5760, 8192) || '-' || char(8297, 12288, 65279) || ']*'"
 
 // The same rule inside a WHERE clause. SQLite cannot compose Unicode (and lowers ASCII only), so bind contactNameKeys: all three forms of the key.
 export function contactNameSql(column: string): string {
+  const stored = `COALESCE(${column}, '')`
+  return `CASE WHEN ${stored} GLOB ${NAME_SQL_NEEDS_FOLDING} OR instr(${stored}, '  ') > 0 THEN ${contactNameFoldSql(column)} ELSE lower(trim(${stored})) END`
+}
+
+// The long form, needed only by a name holding a listed character or a double space; any other name gives the same answer without it.
+export function contactNameFoldSql(column: string): string {
   let sql = `COALESCE(${column}, '')`
   for (const code of NAME_SQL_REMOVED) sql = `replace(${sql}, char(${code}), '')`
   for (const code of NAME_SQL_SPACES) sql = `replace(${sql}, char(${code}), ' ')`
