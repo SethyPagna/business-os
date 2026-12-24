@@ -1,10 +1,12 @@
 // The console's one password guards every shop's plan, so it is held to more than a shop's.
 // The shop's own rules (spaces at the ends, byte limit, leaked list) still apply before these.
-// It asks for no mix of characters: long, not common, no shop or own name, no repeated character.
+// It asks for no kinds of character: long, not common, no shop or own name, no character four times
+// in a row, and six different ones or more.
 export const CONSOLE_MIN_PASSWORD_LENGTH = 14
 
 const SHOP_NAMES = ['flexos', 'leang', 'khshop', 'bmshop']
 const REPEATED = /(.)\1{3}/u
+const MIN_DIFFERENT = 6
 
 // The words common passwords are made of.
 const COMMON_WORDS = [
@@ -48,6 +50,7 @@ export function consolePasswordProblem(password: string, username: string): 'pas
   if (password.length < CONSOLE_MIN_PASSWORD_LENGTH) return 'password_too_short'
   const lower = password.toLowerCase()
   const name = [username.toLowerCase(), ...SHOP_NAMES].some((word) => lower.includes(word))
-  if (REPEATED.test(lower) || name || isCommon(lower)) return 'password_known_leaked'
+  // A Set of a string holds code points.
+  if (REPEATED.test(lower) || name || isCommon(lower) || new Set(lower).size < MIN_DIFFERENT) return 'password_known_leaked'
   return null
 }
