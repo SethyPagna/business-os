@@ -487,6 +487,7 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
       )
       if (!aliveRef.current || !isTrackedRequestCurrent(requestRef, requestId)) return
       failureCountRef.current = 0
+      if (!result?.unavailable) setLoadFailed(false)
       const nextSections: NotificationSection[] = Array.isArray(result?.sections) ? result.sections : []
       setSummary((current) => {
         if (result?.unavailable && !nextSections.length && (current?.sections || []).length) {
@@ -704,6 +705,8 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent | TouchEvent) => {
       const target = event.target
+      // The filter row's "..." list is portalled to <body>.
+      if (target instanceof Element && target.closest('[data-portal-menu-content]')) return
       if (target instanceof Node && !containerRef.current?.contains(target) && !panelRef.current?.contains(target)) {
         setOpen(false)
       }
