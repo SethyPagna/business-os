@@ -1,4 +1,9 @@
 import X from 'lucide-react/dist/esm/icons/x.js'
+import Minus from 'lucide-react/dist/esm/icons/minus.js'
+import Plus from 'lucide-react/dist/esm/icons/plus.js'
+import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle.js'
+import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
+import StockActionIcon from './StockActionIcon.tsx'
 import { priceText } from '../../utils/pricing.ts'
 import { createPortal } from 'react-dom'
 import { useEffect, useRef, useState, type ChangeEvent, type MouseEvent } from 'react'
@@ -363,7 +368,7 @@ export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLates
         {/* Header */}
         <div className="flex items-center justify-between gap-2 p-4 border-b border-gray-200 dark:border-gray-700 flex-shrink-0">
           <div className="min-w-0">
-            <h2 className="text-lg font-bold text-gray-900 dark:text-white">✏️ {T('edit','')} {T('returns','Return')}</h2>
+            <h2 className="text-lg font-bold text-gray-900 dark:text-white"><Pencil className="mr-1 inline h-4 w-4" aria-hidden="true" />{T('edit','')} {T('returns','Return')}</h2>
             <div className="text-xs text-gray-400 font-mono mt-0.5">{ret.return_number}</div>
           </div>
           <div className="flex shrink-0 items-center gap-1">
@@ -388,7 +393,7 @@ export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLates
         <div className="modal-scroll p-4 space-y-4">
           {/* Warning */}
           <div className="bg-orange-50 dark:bg-orange-900/20 rounded-xl p-3 text-xs text-orange-700 dark:text-orange-400">
-            ⚠️ {T('edit_return_warning','Editing a return will reverse the previous stock changes and apply the new ones. A record of both changes will appear in inventory movements.')}
+            <AlertTriangle className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />{T('edit_return_warning','Editing a return will reverse the previous stock changes and apply the new ones. A record of both changes will appear in inventory movements.')}
           </div>
 
           {/* Return type */}
@@ -433,13 +438,13 @@ export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLates
                         </div>
                         <div className="flex items-center gap-1 flex-shrink-0">
                           <button onClick={() => updateQty(idx, (item.returnQty || 0) - 1)} title={T('decrease_quantity', 'Decrease quantity')} aria-label={T('decrease_quantity', 'Decrease quantity')}
-                            className="w-7 h-7 rounded-lg border border-gray-300 dark:border-gray-600 flex items-center justify-center text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 text-sm font-bold">−</button>
+                            className="w-7 h-7 rounded-lg border border-gray-300 dark:border-gray-600 flex items-center justify-center text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 text-sm font-bold"><Minus className="h-3.5 w-3.5" aria-hidden="true" /></button>
                           <input type="number" min="0" max={toNumber(item.quantity)} step="1"
                             className="input w-14 text-center text-sm py-1"
                             value={item.returnQty}
                             onChange={(event: ChangeEvent<HTMLInputElement>) => updateQty(idx, event.target.value)} />
                           <button onClick={() => updateQty(idx, (item.returnQty || 0) + 1)} title={T('increase_quantity', 'Increase quantity')} aria-label={T('increase_quantity', 'Increase quantity')}
-                            className="w-7 h-7 rounded-lg border border-gray-300 dark:border-gray-600 flex items-center justify-center text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 text-sm font-bold">+</button>
+                            className="w-7 h-7 rounded-lg border border-gray-300 dark:border-gray-600 flex items-center justify-center text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 text-sm font-bold"><Plus className="h-3.5 w-3.5" aria-hidden="true" /></button>
                           <span className="text-[10px] text-gray-400 ml-1 w-10">/ {item.quantity}</span>
                         </div>
                       </div>
@@ -454,7 +459,7 @@ export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLates
                                 className={`rounded-lg border px-2 py-1 text-[11px] transition-colors ${item.stock_action === option.value
                                   ? 'border-blue-500 bg-blue-100/70 font-semibold text-blue-700 dark:border-blue-500 dark:bg-blue-900/40 dark:text-blue-300'
                                   : 'border-gray-200 text-gray-500 hover:border-gray-300 dark:border-gray-600 dark:text-gray-400'}`}>
-                                {option.icon} {T(option.labelKey, option.labelEn)}
+                                <StockActionIcon action={option.value} className="mr-1 h-3 w-3 align-[-1px]" />{T(option.labelKey, option.labelEn)}
                               </button>
                             ))}
                           </div>

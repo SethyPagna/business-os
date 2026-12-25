@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import Power from 'lucide-react/dist/esm/icons/power.js'
-import SlidersHorizontal from 'lucide-react/dist/esm/icons/sliders-horizontal.js'
+import ToggleRight from 'lucide-react/dist/esm/icons/toggle-right.js'
 import { useApp as useAppHook } from '../../AppContext.tsx'
 import { useConfirmDialog } from '../shared/useConfirmDialog'
 import { changeReadSwitch, normalizeReadSwitches, targetState, type ReadSwitchListing, type ReadSwitchRow } from './readSwitchesFlow.ts'
@@ -45,7 +45,7 @@ export default function ReadSwitchesPanel() {
   return (
     <div className="card p-5">
       <div className="mb-1 flex items-center gap-2 text-sm font-semibold text-gray-900 dark:text-white">
-        <SlidersHorizontal className="h-4 w-4" />
+        <ToggleRight className="h-4 w-4" />
         {t('read_switches_title') || 'Read switches'}
       </div>
       <p className="mb-3 text-xs text-gray-500 dark:text-gray-400">{t('read_switches_desc') || 'Turn a speed-up off at once if it ever shows wrong data. Off always means the normal way.'}</p>

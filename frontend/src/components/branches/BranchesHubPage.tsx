@@ -1,6 +1,6 @@
 import { getHubDestinations, getHubPageFromLocation, hubAnchor, useHubSection } from '../shared/hubNavigation.ts'
 import { Suspense, lazy, useEffect, useState } from 'react'
-import Building2 from 'lucide-react/dist/esm/icons/building-2.js'
+import Store from 'lucide-react/dist/esm/icons/store.js'
 import ArrowRightLeft from 'lucide-react/dist/esm/icons/arrow-right-left.js'
 import Radio from 'lucide-react/dist/esm/icons/radio.js'
 import { useApp as useAppHook } from '../../AppContext.tsx'
@@ -96,7 +96,7 @@ export default function BranchesHubPage() {
   }, [canBranchList, canInventory, isActive, navigateTo])
 
   const tabs: HubSectionDef[] = [
-    { id: 'overview', label: trh('overview', 'Overview'), icon: Building2, hidden: !canBranchList, description: trh('hub_desc_branches_overview', 'Stock summary and every branch') },
+    { id: 'overview', label: trh('overview', 'Overview'), icon: Store, hidden: !canBranchList, description: trh('hub_desc_branches_overview', 'Stock summary and every branch') },
     { id: 'transfers', label: trh('transfer', 'Transfer'), icon: ArrowRightLeft, hidden: !canBranchList, description: trh('hub_desc_branches_transfers', 'Move stock between branches') },
     { id: 'rfid', label: 'RFID', icon: Radio, hidden: !canInventory, description: trh('hub_desc_branches_rfid', 'RFID tag scans') },
   ]

@@ -2,6 +2,8 @@ import ProductNameRail from '../shared/ProductNameRail'
 import { Fragment, useMemo, useState, type ReactNode } from 'react'
 import { defaultInventoryColumns, inventoryTableMinWidthRem } from './config/inventoryTableColumns.ts'
 import ExternalLink from 'lucide-react/dist/esm/icons/external-link.js'
+import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
+import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js'
 import PaginationControls, { TopPager } from '../shared/PaginationControls.tsx'
 import { buildProductGroups } from '../../utils/productGrouping.ts'
 import CostCalculationFloat from '../shared/CostCalculationFloat.tsx'
@@ -347,7 +349,7 @@ export default function InventoryProductsSurface({
                 {group.items.length > 1 ? (
                   <tr className="border-t border-slate-200 bg-slate-50/80 dark:border-slate-700 dark:bg-slate-800/50">
                     {/* Product names wrap into two lines; the shared rail keeps the remaining text reachable. */}
-                    <td colSpan={columnCount} className="px-3 py-1.5 font-semibold text-slate-600 dark:text-slate-300"><button type="button" className="flex min-h-11 w-full items-center gap-1 text-left" aria-expanded={!collapsed.has(group.key)} onClick={() => toggle(group.key)}><span className="shrink-0">{collapsed.has(group.key) ? '▸' : '▾'}</span><span className="min-w-0"><ProductNameRail name={String((group.label) ?? '')} /></span><span className="ml-1 shrink-0 font-normal text-slate-400">{group.items.length}</span></button></td>
+                    <td colSpan={columnCount} className="px-3 py-1.5 font-semibold text-slate-600 dark:text-slate-300"><button type="button" className="flex min-h-11 w-full items-center gap-1 text-left" aria-expanded={!collapsed.has(group.key)} onClick={() => toggle(group.key)}><span className="shrink-0">{collapsed.has(group.key) ? <ChevronRight className="h-4 w-4" aria-hidden="true" /> : <ChevronDown className="h-4 w-4" aria-hidden="true" />}</span><span className="min-w-0"><ProductNameRail name={String((group.label) ?? '')} /></span><span className="ml-1 shrink-0 font-normal text-slate-400">{group.items.length}</span></button></td>
                   </tr>
                 ) : null}
                 {!collapsed.has(group.key) && group.rows.map((product) => (
@@ -370,7 +372,7 @@ export default function InventoryProductsSurface({
             : groups.length === 0 ? <div className="card p-6 text-center text-sm text-gray-400">{t('no_data') || 'No data'}</div>
               : groups.map((group) => <div key={group.key} className="min-w-0 space-y-1">
                 {/* Product names wrap into two lines; the shared rail keeps the remaining text reachable. */}
-                {group.items.length > 1 ? <button type="button" className="min-h-11 w-full min-w-0 text-left text-sm font-semibold" aria-expanded={!collapsed.has(group.key)} onClick={() => toggle(group.key)}>{collapsed.has(group.key) ? '▸' : '▾'} <ProductNameRail name={`${group.label} (${group.items.length})`} /></button> : null}
+                {group.items.length > 1 ? <button type="button" className="min-h-11 w-full min-w-0 text-left text-sm font-semibold" aria-expanded={!collapsed.has(group.key)} onClick={() => toggle(group.key)}>{collapsed.has(group.key) ? <ChevronRight className="mr-1 inline h-4 w-4" aria-hidden="true" /> : <ChevronDown className="mr-1 inline h-4 w-4" aria-hidden="true" />}<ProductNameRail name={`${group.label} (${group.items.length})`} /></button> : null}
                 {!collapsed.has(group.key) && group.rows.map((product) => <div key={String(product.id)} className="card relative min-w-0 p-2 text-sm">
                   <PendingReviewTag section="products" entityType="product" ids={product.__mergedProductIds || [product.id]} className="-left-px top-1" />
                   {/* Product names wrap into two lines; the shared rail keeps the remaining text reachable. */}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import ArrowLeft from 'lucide-react/dist/esm/icons/arrow-left.js'
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
-import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
+import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import { useApp } from '../../AppContext.tsx'
 import { fmtDateOnly, fmtDateTime24 } from '../../utils/formatters.ts'
 import { useDebouncedValue } from '../../utils/useDebouncedValue.ts'
@@ -848,7 +848,7 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
               ) : null}
               <div className="flex items-center justify-between gap-3">
                 <p className="text-xs leading-relaxed text-gray-500 dark:text-gray-400">{(peopleLevel ? people?.scope ?? 'all' : scope) === 'all' ? t('shift_history_all') : t('shift_history_own')}</p>
-                <button type="button" onClick={() => void (peopleLevel ? loadPeople(true) : load(true))} className="btn-secondary min-h-11 shrink-0 px-3 text-xs" disabled={peopleLevel ? peopleLoading : loading}><RotateCcw className="mr-1 inline h-3.5 w-3.5" />{t('refresh')}</button>
+                <button type="button" onClick={() => void (peopleLevel ? loadPeople(true) : load(true))} className="btn-secondary min-h-11 shrink-0 px-3 text-xs" disabled={peopleLevel ? peopleLoading : loading}><RefreshCw className="mr-1 inline h-3.5 w-3.5" />{t('refresh')}</button>
               </div>
               {peopleLevel ? (
                 <>

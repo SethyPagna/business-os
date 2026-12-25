@@ -224,6 +224,7 @@ const routePreloadChunkNames = {
     'app-api',
     'app-auth',
     'app-bootstrap',
+    'notes-widget',
   ],
   login: [
     'AdminRoot',
@@ -232,6 +233,7 @@ const routePreloadChunkNames = {
     'auth-login',
     'app-auth',
     'app-bootstrap',
+    'notes-widget',
   ],
   public: [
     'PublicCatalogRoot',
@@ -1140,6 +1142,8 @@ function manualChunks(id: string): string | undefined {
     ) {
       return 'resolve-grid'
     }
+    // Staff only; the catch-all would ship Notes, and its icons, to the public catalog. App imports NotesProvider statically, so the admin and login preload lists name this chunk.
+    if (normalized.endsWith('/src/components/shared/NotesWidget.tsx')) return 'notes-widget'
     if (normalized.includes('/src/components/shared/QuickPreferenceToggles.tsx')) return 'shared-ui'
     if (normalized.includes('/src/components/shared/PaginationControls.tsx')) return 'shared-ui'
     if (normalized.includes('/src/components/shared/FilterMenu.tsx')) return 'shared-ui'

@@ -2,7 +2,7 @@ import Brain from 'lucide-react/dist/esm/icons/brain.js'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import ChevronUp from 'lucide-react/dist/esm/icons/chevron-up.js'
 import ImageIcon from 'lucide-react/dist/esm/icons/image.js'
-import RefreshCcw from 'lucide-react/dist/esm/icons/refresh-ccw.js'
+import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import Sparkles from 'lucide-react/dist/esm/icons/sparkles.js'
 
 type TranslateFunction = (key: string, fallback: string, fallbackKm?: string) => string
@@ -77,7 +77,7 @@ export default function FilesResponsesTab({
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{tr('ai_responses_hint', 'Saved portal answers stay here so the team can review what was suggested, by which provider, and with what product references.', 'ចម្លើយ Portal ដែលបានរក្សាទុកនឹងនៅទីនេះ ដើម្បីឲ្យក្រុមអាចពិនិត្យបានថា provider មួយណាបានផ្តល់សំណើអ្វី និងយោងផលិតផលណាខ្លះ។')}</p>
         </div>
         <button type="button" className="btn-secondary shrink-0 whitespace-nowrap text-sm" onClick={loadResponses}>
-          <RefreshCcw className="mr-2 inline h-4 w-4" />
+          <RefreshCw className="mr-2 inline h-4 w-4" />
           {tr('refresh', 'Refresh', 'ស្រស់ថ្មី')}
         </button>
       </div>

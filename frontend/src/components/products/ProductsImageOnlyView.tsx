@@ -22,8 +22,8 @@ import Upload from 'lucide-react/dist/esm/icons/upload.js'
 import Camera from 'lucide-react/dist/esm/icons/camera.js'
 import FolderOpen from 'lucide-react/dist/esm/icons/folder-open.js'
 import Loader2 from 'lucide-react/dist/esm/icons/loader-2.js'
-import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
-import X from 'lucide-react/dist/esm/icons/x.js'
+import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
+import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js'
 import { useApp, useLowStockConfig } from '../../AppContext'
 import { effectiveLowStockThreshold } from '../../utils/lowStockSettings.ts'
 import ProductsImageOnlyControls, { type ImageOnlyScope } from './ProductsImageOnlyControls'
@@ -649,7 +649,7 @@ export default function ProductsImageOnlyView() {
                       title={t('retry') || 'Retry'}
                       aria-label={t('retry') || 'Retry'}
                     >
-                      <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                      <RefreshCw className="h-4 w-4" aria-hidden="true" />
                     </button>
                     <button
                       type="button"
@@ -658,7 +658,7 @@ export default function ProductsImageOnlyView() {
                       title={t('discard') || 'Discard'}
                       aria-label={t('discard') || 'Discard'}
                     >
-                      <X className="h-4 w-4" aria-hidden="true" />
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
                     </button>
                   </div>
                 ) : null}

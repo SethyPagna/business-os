@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import RotateCw from 'lucide-react/dist/esm/icons/rotate-cw.js'
+import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import { useApp, useSync } from '../../AppContext'
 import { ConflictIcon, CONFLICT_ICON_CLASS } from '../shared/ConflictIcon.ts'
 import ConfirmDialog from '../shared/ConfirmDialog.tsx'
@@ -147,7 +147,7 @@ export default function ProductDataGapsSection({ t, notify, onPreviewProduct, re
           <span>{t('product_data_gaps_load_failed') || 'Could not load these products'}</span>
           <button type="button" onClick={() => void pagerRef.current?.retry()} title={t('retry') || 'Retry'} aria-label={t('retry') || 'Retry'}
             className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10">
-            <RotateCw aria-hidden="true" className="h-4 w-4" />
+            <RefreshCw aria-hidden="true" className="h-4 w-4" />
           </button>
         </div>
       ) : state.status === 'loading' && !state.rows.length ? (

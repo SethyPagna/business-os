@@ -1,4 +1,4 @@
-import RefreshCcw from 'lucide-react/dist/esm/icons/refresh-ccw.js'
+import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import Save from 'lucide-react/dist/esm/icons/save.js'
 import ShieldCheck from 'lucide-react/dist/esm/icons/shield-check.js'
 import TestTube2 from 'lucide-react/dist/esm/icons/test-tube-2.js'
@@ -167,7 +167,7 @@ export default function FilesProvidersTab({
             <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{tr('ai_providers_hint', 'Store provider keys securely, keep them masked after save, and test each connection before using it on the website.', 'រក្សាទុកសោ provider ឲ្យមានសុវត្ថិភាព លាក់វាបន្ទាប់ពីរក្សាទុក ហើយសាកល្បងមុនប្រើនៅលើគេហទំព័រ។')}</p>
           </div>
           <button type="button" className="btn-secondary shrink-0 whitespace-nowrap text-sm" onClick={loadProviders}>
-            <RefreshCcw className="mr-2 inline h-4 w-4" />
+            <RefreshCw className="mr-2 inline h-4 w-4" />
             {tr('refresh', 'Refresh', 'ស្រស់ថ្មី')}
           </button>
         </div>
