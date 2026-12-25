@@ -653,14 +653,35 @@ const aboutProblems = []
 if (!('about' in plans)) aboutProblems.push('plans.json needs an about entry (null until filled)')
 else if (plans.about !== null) {
   const a = plans.about
-  if (!nonEmpty(a.name) || !bilingual(a.role) || !bilingual(a.bio)) aboutProblems.push('about name, role and bio')
+  if (!nonEmpty(a.name)) aboutProblems.push('about name')
+  for (const k of ['role', 'bio']) if (a[k] !== null && !bilingual(a[k])) aboutProblems.push('about ' + k + ' is null or in both languages')
   if (!(a.photo === null || nonEmpty(a.photo))) aboutProblems.push('about photo')
   if (!Array.isArray(a.projects)) aboutProblems.push('about projects')
   else a.projects.forEach((p, i) => { if (!nonEmpty(p.name) || !bilingual(p.what)) aboutProblems.push('about project ' + i) })
   if (a.first_client !== null && !(a.first_client && nonEmpty(a.first_client.name) && bilingual(a.first_client.note))) aboutProblems.push('about first_client')
 }
 if (!/<section[^>]*id="about"[^>]*hidden/.test(indexHtmlText)) aboutProblems.push('about section must start hidden')
-check('about: the slot exists, is null or complete, and the section starts hidden', aboutProblems)
+{ // Only what was given is drawn: a part left empty leaves no blank line, list or box behind.
+  const code = siteJsText.replace(/\r\n/g, '\n')
+  const body = code.slice(code.indexOf('  const initials = (name) =>'), code.indexOf('  const safeUrl = (value) =>'))
+  const node = (tag, cls, text) => ({ tag, cls: cls || '', text: text || '', kids: [], attrs: {}, hidden: false, set textContent (v) { this.text = v }, appendChild (n) { this.kids.push(n) }, replaceChildren () { this.kids = [] }, setAttribute (k, v) { this.attrs[k] = v } })
+  const draw = (about) => {
+    const at = { about: node('section'), 'about-card': node('div'), 'h-about': node('h2') }
+    const doc = { getElementById: (id) => at[id], createElement: (tag) => node(tag), createTextNode: (text) => node('#text', '', text) }
+    new Function('document', 'plansData', 't', 'pick', 'el', body + '\nrenderAbout()')(doc, { about, product: { name: 'P' } }, (k) => k, (v) => v.en, node)
+    const all = []
+    const walk = (n) => { all.push(n); n.kids.forEach(walk) }
+    at['about-card'].kids.forEach(walk)
+    return { hidden: at.about.hidden, all, empty: all.filter((n) => !n.text && !n.kids.length && n.tag !== 'img').length, classes: all.map((n) => n.cls).filter(Boolean).join(' ') }
+  }
+  const two = (en) => ({ en, km: en })
+  const only = draw({ name: 'Sample Maker', role: null, bio: null, photo: null, projects: [], first_client: null })
+  if (only.hidden || only.empty || only.classes !== 'about-id about-initials about-name') aboutProblems.push('a name alone draws ' + only.classes + ', ' + only.empty + ' empty')
+  const full = draw({ name: 'Sample Maker', role: two('role'), bio: two('bio'), photo: null, projects: [{ name: 'x', what: two('y') }], first_client: { name: 'z', note: two('n') } })
+  if (full.empty || full.classes !== 'about-id about-initials about-name about-role about-sub about-list about-first' || !full.all.some((n) => n.text === 'bio')) aboutProblems.push('a full entry draws ' + full.classes)
+  if (!draw(null).hidden) aboutProblems.push('no entry must keep the section hidden')
+}
+check('about: the slot exists, is null or has a name, draws only what was given, and the section starts hidden', aboutProblems)
 
 const pageProblems = []
 htmlFiles.forEach((f) => {

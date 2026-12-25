@@ -29,5 +29,12 @@
       "picture": null
     }
   ],
-  "about": null
+  "about": {
+    "name": "sethypagna",
+    "role": null,
+    "bio": null,
+    "photo": null,
+    "projects": [],
+    "first_client": null
+  }
 }
