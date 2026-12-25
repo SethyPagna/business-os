@@ -492,12 +492,15 @@ async function suite(make) {
   const clientId = world.baseline.env.GOOGLE_DRIVE_CLIENT_ID
   const driveKinds = (body) => kinds(body).filter((k) => k.startsWith('system_drive_sync'))
   const never = { drive_sync_refresh_token: '', [CRON_HEAVY_STATE_KEY]: staleState }
+  const configured = async () => (await world.baseline.request(world.baseline.load('routes/compat.ts').default, 'GET', '/system/drive-sync/status')).json.item.configured
+  assert.equal(await configured(), true, 'control: a client is set')
   for (const missing of [undefined, '', '  ']) {
     world.baseline.env.GOOGLE_DRIVE_CLIENT_ID = missing
     const body = await bell(world.baseline, never)
     assert.deepEqual(driveKinds(body), [], 'no client, never connected')
     assert.ok(kinds(body).includes('system_backup_missing'), 'the missing backup is still told')
     assert.deepEqual(driveKinds(await bell(world.baseline, { drive_sync_refresh_token: 'tok', drive_sync_enabled: '0' })), [], 'no client, turned off')
+    assert.equal(await configured(), false, 'the page is told that there is no client')
   }
   world.baseline.env.GOOGLE_DRIVE_CLIENT_ID = clientId
   assert.deepEqual(driveKinds(await bell(world.baseline, never)), ['system_drive_sync_connect'], 'control: with a client the reminder is back')
