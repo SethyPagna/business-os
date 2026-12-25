@@ -20,7 +20,7 @@
 import type { Env } from '../index'
 import { PLAN_DEFINITION } from './planDefinition.generated'
 import { PLAN_GUARD_MAP, type PlanGuardEntry } from './planGuardMap'
-import { currentPlanGrant, planConnected, planRowMissing, type PlanGrant } from './planGrant'
+import { currentPlanGrant, planConnected, planGrantUnreadable, planRowMissing, type PlanGrant } from './planGrant'
 
 export type ProductPlan = (typeof PLAN_DEFINITION)['plans'][number]['key']
 // Lowest first.
@@ -89,6 +89,9 @@ const planUnknown = (env: Env): boolean => planConnected(env) && !currentPlanGra
 
 // A connected shop that holds no grant: whatever it is refused rests on PRODUCT_PLAN alone.
 export const planWithoutGrant = (env: Env): boolean => planConnected(env) && !currentPlanGrant()
+
+// A connected shop whose stored grant cannot be used, for cron health.
+export const planUnreadable = (env: Env): boolean => planConnected(env) && planGrantUnreadable()
 
 export function planEnforcement(env: Env, key: string): PlanEnforcement {
   if (planConnected(env)) return currentPlanGrant()?.enforcement ?? (planUnknown(env) ? 'off' : 'on')
