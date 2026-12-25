@@ -4509,6 +4509,20 @@ const APPLIERS: Record<string, UndoApplierDef> = {
       await announceChange(ctx, 'products', { action: 'update', id: productId })
     },
   },
+  // Filled brands or categories (lib/productFillDetails.ts). The payload holds each product's fields before and after; a later change to
+  // any of them refuses the whole replay. Same right as the fill itself.
+  'product.fill_details': {
+    permission: 'products',
+    action: 'manage_lookups',
+    run: async (payload, ctx) => {
+      if (!ctx.user) throw new UndoConflictError('The signed-in user is required to replay this action.')
+      const { replayProductFill } = await import('./productFillDetails')
+      const { actorId } = await import('./actorSnapshot')
+      const ids = await replayProductFill(getDb(ctx.env), { id: actorId(ctx.user), name: actorSnapshot(ctx.user) }, ctx.direction, payload)
+      await bumpChange(ctx, payload.library ? ['products', 'settings'] : ['products'])
+      await announceChange(ctx, 'products', { action: 'update', id: ids[0] })
+    },
+  },
   // Payload shape: { applier: 'supplier.backfill', snapshot_id }. The snapshot
   // holds a SupplierBackfillReversal (the lots + each lot's prior attribution).
   // Gated by the products edit action (attributing a lot's supplier IS a product

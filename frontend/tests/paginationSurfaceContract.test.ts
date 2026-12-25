@@ -59,6 +59,8 @@ const expectedConsumers = [
   'src/components/products/MergeDuplicatesReviewModal.tsx',
   // Conflicts -> unknown cost / no barcode / barcode 0: Previous/Next over a keyset cursor stack (utils/productDataGapsPager.ts).
   'src/components/products/ProductDataGapsSection.tsx',
+  // Conflicts -> no brand / no category: the whole list arrives in one read and is paged on screen.
+  'src/components/products/ProductFillDetailsList.tsx',
   'src/components/products/Products.tsx',
   'src/components/products/ProductsImageOnlyView.tsx',
   'src/components/products/SelectedConflictMergeReviewModal.tsx',
