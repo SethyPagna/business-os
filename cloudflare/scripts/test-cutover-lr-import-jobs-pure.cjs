@@ -478,9 +478,8 @@ async function main() {
           return JSON.stringify(statement)
         }
         const oldLotMoney = (text) => text.replace('COALESCE(?9, 0)', '?9')
-        const opening = (text) => /INSERT INTO inventory_movements/.test(text)
-        assert.equal(fresh.writes.flat().filter(opening).length, 1, 'one opening movement statement')
-        const now = withoutProductAdmission(fresh.writes).map((batch) => batch.filter((text) => !opening(text)))
+        // The opening movement reads the job's approver from import_jobs, so businessWrites leaves it out; its row is pinned above.
+        const now = withoutProductAdmission(fresh.writes)
         const then = withoutProductAdmission(old.writes).map((batch) => batch.map((text) => oldLotMoney(asOracleWrote(text))))
         assert.deepEqual(now, then, `${type}: byte-identical business statements apart from the S8 unknown-cost rewrites`)
       } else if (type === 'sales') {

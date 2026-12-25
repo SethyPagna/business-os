@@ -7,7 +7,6 @@ import { getPlanLimits } from '../lib/planTier'
 import { STOCK_REASON_MAX_LENGTH, stockReasonTooLong } from '../lib/stockReason'
 import { stockMutationRequestIdMissing, STOCK_MUTATION_REQUEST_ID_REQUIRED, withStockMutationReceipt } from '../lib/stockMutationReceipt'
 import { stockTransactionRefusal } from '../lib/stockTransaction'
-import { branchEffectRefusal } from '../lib/branchEffect'
 import { announceStockClear, bumpStockClear, clearStock, StockClearError, type StockClearProduct } from '../lib/stockClear'
 import { broadcast } from '../durable-objects/broadcastHub'
 import type { RequestMetrics } from '../lib/requestMetrics'
@@ -56,8 +55,6 @@ app.post('/', async (c) => {
         return c.json(answer)
       } catch (error) {
         if (error instanceof StockClearError) return c.json({ error: error.message, code: error.code, ...(error.params ? { params: error.params } : {}) }, error.statusCode as 409)
-        const branch = branchEffectRefusal(error)
-        if (branch) return c.json(branch, 409)
         const transaction = stockTransactionRefusal(error)
         if (transaction) return c.json(transaction, 503)
         throw error

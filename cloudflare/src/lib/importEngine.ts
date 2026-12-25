@@ -5810,6 +5810,8 @@ type DuplicateProductSnapshotGroup = {
   created_in_job: number
   received_date: string
   row_number: number
+  addressed_id: number | null
+  addressed_name: string | null
 }
 
 // A catalog snapshot may legitimately contain more than one row for the same
@@ -5836,7 +5838,9 @@ export async function reconcileDuplicateProductSnapshotRows(db: D1Compat, jobId:
         CAST(COALESCE(json_extract(result_json, '$.data.stock_quantity'), 0) AS REAL) AS quantity,
         json_extract(result_json, '$.data.received_date') AS received_date,
         action,
-        row_number
+        row_number,
+        json_extract(result_json, '$.data.branch_redirect_addressed_id') AS addressed_id,
+        json_extract(result_json, '$.data.branch_addressed_name') AS addressed_name
       FROM import_job_rows
       WHERE job_id = @id
         AND phase = 'apply'
@@ -5849,6 +5853,8 @@ export async function reconcileDuplicateProductSnapshotRows(db: D1Compat, jobId:
       SUM(quantity) AS expected_quantity,
       MIN(received_date) AS received_date,
       MIN(row_number) AS row_number,
+      MAX(addressed_id) AS addressed_id,
+      MAX(addressed_name) AS addressed_name,
       SUM(CASE WHEN action = 'create' THEN 1 ELSE 0 END) AS created_in_job
     FROM normalized
     WHERE product_id IS NOT NULL AND branch_id IS NOT NULL
@@ -5870,7 +5876,10 @@ export async function reconcileDuplicateProductSnapshotRows(db: D1Compat, jobId:
     productId: Number(group.product_id), branchId: Number(group.branch_id),
     quantity: Number(group.expected_quantity), receivedDate: group.received_date,
     source: { jobId, rowNumber: Number(group.row_number) },
-  }).map((statement) => ({ sql: statement.sql, params: statement.params as Record<string, unknown> })),
+  }).map((statement) => ({ sql: statement.sql, params: statement.params as Record<string, unknown> }))
+    // Rows sent on to another branch keep the closed branch's name on their movement, as every import movement does.
+    .map((statement) => (group.addressed_id == null ? statement
+      : labelAddressedMovements([statement], { branch_redirect_addressed_id: group.addressed_id, branch_addressed_name: group.addressed_name })[0])),
   ]), D1_IMPORT_BATCH_CHUNK_SIZE, true)
   return groups.length
 }
@@ -7804,15 +7813,18 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
             // The opening stock arrives as a movement too, as every other import receipt does.
             if (Number(d.stock_quantity) > 0) {
               rowWriteGroup.push({
+                // The person is the job's approver, as on the replaced-figure movement.
                 sql: `INSERT INTO inventory_movements
                         (product_id, product_name, branch_id, branch_name, movement_type, quantity,
-                         unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr, reason, created_at, batch_id)
-                      VALUES (@productId, @productName, @branchId,
+                         unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr, reason, created_at, batch_id, user_id, user_name)
+                      SELECT @productId, @productName, @branchId,
                         (SELECT name FROM branches WHERE id = @branchId), 'add', @qty,
                         @unitCostUsd, NULL,
                         @receiptTotalCostUsd, NULL,
-                        @reason, @receivedAt, @batchId)`,
+                        @reason, @receivedAt, @batchId, who.id, (SELECT COALESCE(name, username) FROM users WHERE id = who.id)
+                      FROM (SELECT (SELECT COALESCE(json_extract(policy_json, '$.apply_authorized_by_id'), created_by_id) FROM import_jobs WHERE id = @jobId) AS id) who`,
                 params: {
+                  jobId,
                   productId: newId, productName: d.name, branchId: d.branch_id,
                   qty: d.stock_quantity, unitCostUsd: receiptUnitCostUsd,
                   receiptTotalCostUsd: receiptUnitCostUsd == null ? null : multiplyMoney4(receiptUnitCostUsd, Number(d.stock_quantity)),

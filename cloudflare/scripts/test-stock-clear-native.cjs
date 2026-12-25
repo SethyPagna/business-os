@@ -199,7 +199,8 @@ async function main() {
     t.eq('back', [after.dates, after.branches], [before.dates, before.branches])
     const closed = await seed(H, [[LC, '2026-09-02', 3, 2]], { [OLD]: 4 }), was = await books(H, [closed.p])
     const refused = await clear(H, body([closed]))
-    t.eq('switched-off branch', [refused.status, refused.body.code], [409, 'branch_redirect_required'])
+    // No redirect question: the clear could not act on its answer.
+    t.eq('switched-off branch', [refused.status, refused.body.code, refused.body.params], [409, 'stock_clear_closed_branch', { name: closed.name, branch: 'Old Shop' }])
     same(t, 'nothing', await books(H, [closed.p]), was)
     const drifted = await seed(H, [[LC, '2026-09-02', 3, 5]])
     await executeRawStockTransaction(H.db, [H.db.prepare('UPDATE branch_stock SET quantity=4 WHERE product_id=?').bind(drifted.p)])
@@ -283,6 +284,58 @@ async function main() {
     t.eq('no id', (await clear(H, { ...body([s]), client_request_id: undefined })).status, 400)
     t.eq('no reason', (await clear(H, { ...body([s]), reason: '' })).body.code, 'reason_required')
     t.eq('twice', (await clear(H, body([s, s]))).body.code, 'invalid_products')
+  })
+
+  await check('C14', 'fractions (as the arithmetic leaves them) are cleared and put back', 'P2-4', async t => {
+    const set = [await seed(H, [[LC, '2026-09-02', 3, 1]]), await seed(H, [[LC, '2026-09-02', 3, 1]])], ids = set.map(s => s.p)
+    for (const [i, q] of [0.7000000000000001, 1 / 3].entries()) {
+      const s = set[i]
+      await executeRawStockTransaction(H.db, [
+        H.db.prepare('UPDATE branch_batch_stock SET quantity=? WHERE batch_id=?').bind(q, s.lots[0]),
+        H.db.prepare('UPDATE branch_stock SET quantity=? WHERE product_id=?').bind(q, s.p),
+        H.db.prepare('UPDATE products SET stock_quantity=? WHERE id=?').bind(q, s.p),
+      ])
+      s.total = q
+    }
+    const done = await clear(H, body(set))
+    t.eq('clear', [done.status, done.body.code ?? null], [200, null])
+    t.eq('empty', (await books(H, ids)).branches.map(r => r.q), [0, 0])
+    t.eq('undo', (await replay(H, await historyId(H), 'undo')).status, 200)
+    t.ok('back', (await books(H, ids)).branches.every((r, i) => Math.abs(r.q - set[i].total) < 1e-6))
+  })
+
+  await check('C15', 'Revert of the "Undo:" row after a Redo is refused', 'P2-6', async t => {
+    const s = await seed(H, [[LC, '2026-09-02', 3, 10]])
+    await clear(H, body([s]))
+    const id = await historyId(H)
+    await replay(H, id, 'undo')
+    await replay(H, id, 'redo')
+    // Ten new units arrive on the same received date.
+    await executeRawStockTransaction(H.db, [
+      H.db.prepare('UPDATE branch_batch_stock SET quantity=quantity+10 WHERE batch_id=?').bind(s.lots[0]),
+      H.db.prepare('UPDATE branch_stock SET quantity=quantity+10 WHERE product_id=?').bind(s.p),
+      H.db.prepare('UPDATE products SET stock_quantity=stock_quantity+10 WHERE id=?').bind(s.p),
+    ])
+    const undoRow = await H.q1("SELECT id FROM inventory_movements WHERE product_id=? AND reason LIKE 'Undo:%'", s.p)
+    const before = await books(H, [s.p])
+    const refused = await revert(H, undoRow.id)
+    t.eq('refused', [refused.status, refused.body.code], [409, 'revert_use_history'])
+    same(t, 'nothing', await books(H, [s.p]), before)
+  })
+
+  await check('C16', 'Free plan: a sale between read and write ends in a plain "stock changed", and the same press then works', 'P2-1', async t => {
+    const F = await world({ plan: 'free' })
+    try {
+      const s = await seed(F, [[LC, '2026-09-02', 3, 6]]), request = body([s])
+      await F.control('hooks', { hooks: [{ pattern: 'INSERT INTO stock_session_guards', request: F.hookRequest('POST', '/api/inventory/adjust', { productId: s.p, type: 'remove', quantity: 1, branchId: LC, reason: 'sold', client_request_id: rid() }) }] })
+      const first = await clear(F, request)
+      await F.disarm()
+      const again = await clear(F, request)
+      t.note('first ' + first.status + ' ' + first.body.code + ', again ' + again.status + ' ' + (again.body.code || again.body.units))
+      t.ok('first is a success or a plain refusal', first.status === 200 || first.body.code === 'stock_changed', [first.status, first.body.code])
+      t.eq('same press again', again.status, 200)
+      t.eq('empty', sum((await books(F, [s.p])).branches), 0)
+    } finally { await F.dispose() }
   })
 
   await H.dispose()

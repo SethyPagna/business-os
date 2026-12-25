@@ -6,9 +6,9 @@ import { getActionTier } from './permissions'
 import { actorSnapshot } from './actorSnapshot'
 import { buildAuditStatement } from './audit'
 import { executeStockTransaction, StockTransactionOutcomeUnknownError, StockTransactionUnavailableError } from './stockTransaction'
-import { executeStockMutationBatch, type StockMutationAtomicMark } from './stockMutationReceipt'
+import { executeStockMutationBatch, StockMutationBudgetError, type StockMutationAtomicMark } from './stockMutationReceipt'
 import { productStockGuardError, productStockGuardStatement } from './productStockGuard'
-import { BRANCH_EFFECT_COLUMNS_SQL, branchEffectRefusal, resolveBranchEffect, type BranchEffectRow } from './branchEffect'
+import { BRANCH_EFFECT_COLUMNS_SQL, type BranchEffectRow } from './branchEffect'
 import { resolveMovementCostSnapshot } from './movementCostSnapshot'
 import { bumpVersion } from './cache'
 import { sendTelegramEvent } from './telegram'
@@ -48,6 +48,17 @@ const movedAgain = () => new StockClearError('The stock changed while this was b
 
 type ProductRow = { id: number; name: string | null; branches: string; dates: string }
 
+// Its own code, not branch_redirect_required: the app would ask to redirect, and a clear cannot act on the answer.
+function refuseClosedBranch(branches: BranchEffectRow[], branchId: number, name: string): void {
+  const branch = branches.find(row => Number(row.id) === branchId)
+  if (!branch || Number(branch.is_active ?? 1) === 1) return
+  const at = String(branch.name || `#${branchId}`)
+  throw new StockClearError(`${name} still has units at ${at}, which is switched off. Nothing was changed.`, 'stock_clear_closed_branch', 409, { name, branch: at })
+}
+/** What the guards and the stock updates need of a line; names and costs travel only to the movements and the record. */
+const slim = (lines: Line[]): string => JSON.stringify(lines.map(({ p, b, l, q }) => ({ p, b, l, q })))
+const APART = 'ABS(COALESCE(s.quantity,0)-json_extract(j.value,\'$.q\'))>0.000001'
+
 /** The lines that empty these products now, or the refusal of the whole request. */
 async function readLines(db: D1Compat, wanted: StockClearProduct[]): Promise<Line[]> {
   const ids = JSON.stringify(wanted.map(entry => entry.productId))
@@ -67,10 +78,10 @@ async function readLines(db: D1Compat, wanted: StockClearProduct[]): Promise<Lin
     if (round(held.reduce((sum, entry) => sum + entry.q, 0)) > round(shown.get(row.id)!)) throw stockWentUp(name)
     const branchIds = new Set([...held.map(entry => entry.b), ...dates.map(date => date.b)])
     for (const branchId of branchIds) {
-      // A switched-off branch refuses as it does everywhere else.
-      resolveBranchEffect(branches, branchId)
+      refuseClosedBranch(branches, branchId, name)
       const branchName = branches.find(branch => Number(branch.id) === branchId)?.name ?? null
-      const own = dates.filter(date => date.b === branchId)
+      // Figures are rounded to 9 places: JSON carries 15 digits, so a stored 0.7000000000000001 must compare as 0.7.
+      const own = dates.filter(date => date.b === branchId).map(date => ({ ...date, q: round(date.q) })).filter(date => date.q > 0)
       const undated = round((held.find(entry => entry.b === branchId)?.q ?? 0) - own.reduce((sum, date) => sum + date.q, 0))
       if (undated < 0) {
         throw new StockClearError(`The received dates of ${name} hold more than the branch. Nothing was changed. Set its stock by a count first.`, 'stock_ledgers_differ', 409, { name })
@@ -133,20 +144,20 @@ export async function clearStock(env: Env, user: SessionUser, wanted: StockClear
       entry.q = round(entry.q + line.q)
       branchQuantities.set(key, entry)
     }
-    const params = { lines: JSON.stringify(lines), ids: JSON.stringify(cleared), branches: JSON.stringify([...branchQuantities.values()]) }
+    const params = { lines: slim(lines), ids: JSON.stringify(cleared), branches: JSON.stringify([...branchQuantities.values()]) }
     const label = `Set ${cleared.length} product${cleared.length === 1 ? '' : 's'} out of stock`
     const statements: StockWriteStatement[] = [
       guard(`NOT EXISTS(SELECT 1 FROM json_each(@lines) j LEFT JOIN branch_batch_stock s ON s.batch_id=json_extract(j.value,'$.l') AND s.branch_id=json_extract(j.value,'$.b')
-        WHERE json_extract(j.value,'$.l') IS NOT NULL AND COALESCE(s.quantity,0)<>json_extract(j.value,'$.q'))`, params),
+        WHERE json_extract(j.value,'$.l') IS NOT NULL AND ${APART})`, params),
       guard(`NOT EXISTS(SELECT 1 FROM json_each(@branches) j LEFT JOIN branch_stock s ON s.product_id=json_extract(j.value,'$.p') AND s.branch_id=json_extract(j.value,'$.b')
-        LEFT JOIN branches br ON br.id=json_extract(j.value,'$.b') WHERE COALESCE(s.quantity,0)<>json_extract(j.value,'$.q') OR COALESCE(br.is_active,1)<>1)`, params),
+        LEFT JOIN branches br ON br.id=json_extract(j.value,'$.b') WHERE ${APART} OR COALESCE(br.is_active,1)<>1)`, params),
       productStockGuardStatement(cleared, 'active'),
       { sql: `UPDATE branch_batch_stock SET quantity=0, updated_at=datetime('now') WHERE (batch_id,branch_id) IN (SELECT l,b FROM (${DATED_LINES}))`, params },
       { sql: `UPDATE branch_stock SET quantity=0 WHERE (product_id,branch_id) IN (SELECT p,b FROM (${BRANCH_LINES}))`, params },
       totalsStatement(params),
       ...removalMovements(snapshot, 0, snapshot.stamp, actor),
-      guard(`NOT EXISTS(SELECT 1 FROM branch_stock WHERE product_id IN (SELECT value FROM json_each(@ids)) AND quantity<>0)
-        AND NOT EXISTS(SELECT 1 FROM product_batches d JOIN branch_batch_stock s ON s.batch_id=d.id WHERE d.variant_product_id IN (SELECT value FROM json_each(@ids)) AND s.quantity<>0)`, params),
+      guard(`NOT EXISTS(SELECT 1 FROM branch_stock WHERE product_id IN (SELECT value FROM json_each(@ids)) AND ABS(quantity)>0.000001)
+        AND NOT EXISTS(SELECT 1 FROM product_batches d JOIN branch_batch_stock s ON s.batch_id=d.id WHERE d.variant_product_id IN (SELECT value FROM json_each(@ids)) AND ABS(s.quantity)>0.000001)`, params),
       { sql: `INSERT INTO undo_snapshots(kind,status,payload_json,created_by_id,created_by_name) VALUES(@kind,'applied',@payload,@userId,@userName)`,
         params: { kind: STOCK_CLEAR_KIND, payload: JSON.stringify(snapshot), ...actor } },
       { sql: `INSERT INTO action_history(scope,entity,entity_id,label,reversible,status,undo_payload,redo_payload,created_by_id,created_by_name)
@@ -162,6 +173,8 @@ export async function clearStock(env: Env, user: SessionUser, wanted: StockClear
       await executeStockMutationBatch(db, statements, atomicMark, { status: 200, body: answer })
     } catch (error) {
       if (stockMoved(error)) continue
+      // Free plan: the second try does not fit this request. Nothing was written, so say what happened.
+      if (attempt === 1 && error instanceof StockMutationBudgetError) throw movedAgain()
       throw error
     }
     return { answer, names: [...new Set(lines.map(line => line.name))] }
@@ -202,7 +215,7 @@ export async function replayStockClear(env: Env, user: SessionUser, direction: '
 
   const lineList = snapshot.lines
   const params = {
-    lines: JSON.stringify(lineList), ids: JSON.stringify(snapshot.ids), snapshot: snapshotId, history: historyId, kind: STOCK_CLEAR_KIND,
+    lines: slim(lineList), ids: JSON.stringify(snapshot.ids), snapshot: snapshotId, history: historyId, kind: STOCK_CLEAR_KIND,
     generation: expected, next, oldStatus, newStatus,
     historyOld: direction === 'undo' ? 'undoable' : 'redoable', historyNew: direction === 'undo' ? 'redoable' : 'undoable',
   }
@@ -218,13 +231,12 @@ export async function replayStockClear(env: Env, user: SessionUser, direction: '
 
   const facts = await db.prepare(`SELECT
       (SELECT COUNT(*) FROM products WHERE id IN (SELECT value FROM json_each(@ids)) AND is_active=1) AS products,
-      (SELECT COUNT(*) FROM (${DATED_LINES}) x JOIN product_batches d ON d.id=x.l) AS dates,
       (SELECT COUNT(*) FROM (${BRANCH_LINES}) x JOIN branches br ON br.id=x.b WHERE br.is_active<>1) AS closed`)
-    .get<{ products: number; dates: number; closed: number }>({ lines: params.lines, ids: params.ids })
-  if (Number(facts?.products) !== snapshot.ids.length) throw new StockClearError('A product of this change was removed since. Nothing was changed.', 'product_inactive')
+    .get<{ products: number; closed: number }>({ lines: params.lines, ids: params.ids })
+  if (Number(facts?.products) !== snapshot.ids.length) throw new StockClearError('A product of this change was removed since. Nothing was changed.', 'stock_clear_product_removed')
   if (Number(facts?.closed) > 0) {
     const branches = await db.prepare(`SELECT ${BRANCH_EFFECT_COLUMNS_SQL} FROM branches`).all<BranchEffectRow>()
-    for (const line of lineList) resolveBranchEffect(branches, line.b)
+    for (const line of lineList) refuseClosedBranch(branches, line.b, line.name)
   }
   const still = await db.prepare(notReverted).get<Record<string, number>>(movementParams)
   if (Number(Object.values(still || {})[0]) !== 1) throw new StockClearError('This change was already reverted. Nothing was changed.', 'already_reverted')
@@ -264,8 +276,8 @@ export async function replayStockClear(env: Env, user: SessionUser, direction: '
         AND NOT EXISTS(SELECT 1 FROM (${BRANCH_LINES}) x LEFT JOIN branch_stock s ON s.product_id=x.p AND s.branch_id=x.b WHERE COALESCE(s.quantity,0)<x.q)
         AND NOT EXISTS(SELECT 1 FROM json_each(@lines) j WHERE json_extract(j.value,'$.l') IS NULL AND
           COALESCE((SELECT quantity FROM branch_stock WHERE product_id=json_extract(j.value,'$.p') AND branch_id=json_extract(j.value,'$.b')),0)
-          -COALESCE((SELECT SUM(s.quantity) FROM product_batches d JOIN branch_batch_stock s ON s.batch_id=d.id
-            WHERE d.variant_product_id=json_extract(j.value,'$.p') AND s.branch_id=json_extract(j.value,'$.b')),0)<json_extract(j.value,'$.q'))`, { ...params, dated }),
+          -COALESCE((SELECT SUM(s.quantity) FROM product_batches d CROSS JOIN branch_batch_stock s ON s.batch_id=d.id
+            WHERE d.variant_product_id=json_extract(j.value,'$.p') AND s.branch_id=json_extract(j.value,'$.b')),0)<json_extract(j.value,'$.q')-0.000001)`, { ...params, dated }),
       { sql: `UPDATE branch_batch_stock SET quantity=ROUND(quantity-x.q,9), updated_at=datetime('now') FROM (${DATED_LINES}) x WHERE batch_id=x.l AND branch_id=x.b`, params },
       { sql: `UPDATE branch_stock SET quantity=ROUND(quantity-x.q,9) FROM (${BRANCH_LINES}) x WHERE product_id=x.p AND branch_id=x.b`, params },
       totalsStatement(params),
@@ -285,7 +297,6 @@ export async function replayStockClear(env: Env, user: SessionUser, direction: '
     const current = await db.prepare(`SELECT status, json_extract(payload_json,'$.generation') AS generation FROM undo_snapshots WHERE id=@id`).get<{ status: string; generation: number }>({ id: snapshotId })
     if (current?.generation === next && current.status === newStatus) return
     if (error instanceof StockTransactionUnavailableError || error instanceof StockTransactionOutcomeUnknownError) throw error
-    if (branchEffectRefusal(error)) throw error
     if (stockMoved(error)) throw new StockClearError('The stock changed. Nothing was changed; refresh and check it.', 'stock_changed')
     throw error
   }

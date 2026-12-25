@@ -407,6 +407,10 @@ export async function applyMovementRevert(db: D1Compat, m: RevertMovementRow, ac
   if (!productId || !recordedBranchId) {
     return refuse(400, 'revert_not_tied', 'This movement is not tied to a product and branch, so it cannot be reverted here.')
   }
+  // A product import that REPLACED a branch figure records no received date, so a Revert would have to guess one.
+  if (String(m.reference_id ?? '').startsWith('product-import:')) {
+    return refuse(409, 'revert_import_snapshot', 'This change came from a product import that replaced the stock figure. Set the stock by a count instead. Nothing was changed.')
+  }
   // P3-L6. A movement that moved units into or out of a TAGGED held row is
   // half of a two-ledger transition (sellable stock AND
   // damaged_stock_lots.quantity_remaining). The allowlist above is keyed on
@@ -416,10 +420,6 @@ export async function applyMovementRevert(db: D1Compat, m: RevertMovementRow, ac
   // row stayed at the figure the restore left it, and they would exist in
   // neither place. The real reversal for these transitions is the tagged
   // row's own Restore / Remove entirely actions, which move both ledgers.
-  // A product import that REPLACED a branch figure records no received date, so a Revert would have to guess one.
-  if (String(m.reference_id ?? '').startsWith('product-import:')) {
-    return refuse(409, 'revert_import_snapshot', 'This change came from a product import that replaced the stock figure. Set the stock by a count instead. Nothing was changed.')
-  }
   if (isDamagedLotReference(m.reference_id)) {
     return refuse(400, 'revert_tagged_row', 'This movement belongs to a tagged (damaged, broken, expired ...) stock row. Reverse it from that row on the product instead, so the tagged quantity moves with the stock.')
   }
@@ -432,7 +432,8 @@ export async function applyMovementRevert(db: D1Compat, m: RevertMovementRow, ac
   const setParent = setReference.startsWith('revert:')
     ? await db.prepare('SELECT reference_id FROM inventory_movements WHERE id = @id').get<{ reference_id: string | null }>({ id: Number(setReference.slice(7)) || 0 })
     : null
-  if (setReference.startsWith('stock-set:') || String(setParent?.reference_id ?? '').startsWith('stock-set:')) {
+  // The "Undo:" row of a Set Out of Stock belongs to that entry too: reverting it after a Redo would take newer goods.
+  if (setReference.startsWith('stock-set:') || /^stock-(set|clear):/.test(String(setParent?.reference_id ?? ''))) {
     return refuse(409, 'revert_use_history', 'This stock correction has exact history. Use Undo/Redo in its history; it cannot be reverted from the stock ledger.')
   }
   // N6: a stock-in line edit (lib/stockInLineEdit.ts) is replayed only through
