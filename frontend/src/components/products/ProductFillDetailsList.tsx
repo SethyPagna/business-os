@@ -40,7 +40,7 @@ export function ProductFillRowCard({ row, field, options, override, canFill, onC
       className={`min-w-0 space-y-1.5 rounded-xl border border-gray-200 bg-white px-2 py-2 dark:border-zinc-700 dark:bg-zinc-900 ${EDGE[sure]}`}>
       <div className="flex min-w-0 items-start gap-2">
         {canFill ? (
-          <input type="checkbox" className="mt-2 h-4 w-4 shrink-0" checked={ticked && Boolean(value)} disabled={!options.includes(value)} aria-label={name}
+          <input type="checkbox" className="mt-2 h-4 w-4 shrink-0" checked={ticked && options.includes(value)} disabled={!options.includes(value)} aria-label={name}
             onChange={(event) => onChange(row.id, { value, ticked: event.target.checked })} />
         ) : null}
         <button type="button" onClick={() => onOpen?.(row.id)} disabled={!onOpen} aria-label={`${t('product_preview_open') || 'Open product preview'}: ${name}`}
@@ -78,10 +78,10 @@ export default function ProductFillDetailsList({ field, data, failed, reload, t,
   useEffect(() => { setOverrides(new Map()); setPage(1) }, [field])
 
   const rows = data ? fillRows(data.products, field) : []
-  const items = data ? fillItems(data.products, field, overrides) : []
+  const options = data ? (field === 'brand' ? data.brands : data.categories) : []
+  const items = data ? fillItems(data.products, field, overrides, options) : []
   const lastPage = Math.max(1, Math.ceil(rows.length / PRODUCT_DATA_GAP_PAGE_SIZE))
   const current = Math.min(page, lastPage)
-  const options = data ? (field === 'brand' ? data.brands : data.categories) : []
 
   const fill = async () => {
     setSaving(true)

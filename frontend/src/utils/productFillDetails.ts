@@ -14,9 +14,10 @@ export function fillChoice(row: ProductMissingRow, field: ProductFillField, over
   return { value, ticked: Boolean(value) }
 }
 
-/** What typing in a row's box means: a name from the list is chosen and ticked, anything else is unfinished text and never filled in. */
+/** What typing in a row's box means: a name from the list is chosen and ticked, anything else is unfinished text and never filled in.
+ * A space at the end is unfinished too, so a longer name that begins with a shorter one can be typed. */
 export function fillTyped(options: readonly string[], text: string): FillOverride {
-  const typed = text.trim().toLowerCase()
+  const typed = text.trimStart().toLowerCase()
   const option = typed ? options.find((item) => item === text) ?? options.find((item) => item.toLowerCase() === typed) : undefined
   return option ? { value: option, ticked: true } : { value: text, ticked: false }
 }
@@ -27,10 +28,11 @@ export function fillSure(row: ProductMissingRow, field: ProductFillField, value:
   return suggestion && suggestion.value === value ? suggestion.source : ''
 }
 
-export function fillItems(rows: ProductMissingRow[], field: ProductFillField, overrides: ReadonlyMap<number, FillOverride>): ProductFillItem[] {
+/** The ticked rows, each with a name that is still on the list: one that was merged away meanwhile is not written back. */
+export function fillItems(rows: ProductMissingRow[], field: ProductFillField, overrides: ReadonlyMap<number, FillOverride>, options: readonly string[]): ProductFillItem[] {
   return fillRows(rows, field).flatMap((row) => {
     const { value, ticked } = fillChoice(row, field, overrides.get(row.id))
-    return ticked && value ? [{ id: row.id, updated_at: row.updated_at, [field]: value }] : []
+    return ticked && options.includes(value) ? [{ id: row.id, updated_at: row.updated_at, [field]: value }] : []
   })
 }
 

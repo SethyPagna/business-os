@@ -50,20 +50,25 @@ await runTest('suggested rows start ticked, unclear rows start unticked with an 
 })
 
 await runTest('only ticked rows of that field are written, with their updated_at and the chosen value', () => {
-  const items = fillItems(rows, 'brand', new Map([[2, { value: 'Velta', ticked: false }], [3, { value: 'Orrin', ticked: true }]]))
+  const items = fillItems(rows, 'brand', new Map([[2, { value: 'Velta', ticked: false }], [3, { value: 'Orrin', ticked: true }]]), ['Orrin', 'Velta'])
   assert.deepEqual(items, [
     { id: 1, updated_at: 't1', brand: 'Velta' }, { id: 3, updated_at: 't3', brand: 'Orrin' }, { id: 5, updated_at: 't5', brand: 'Orrin' },
   ])
-  assert.deepEqual(fillItems(rows, 'category', new Map()), [{ id: 4, updated_at: 't4', category: 'Balm' }])
+  assert.deepEqual(fillItems(rows, 'category', new Map(), ['Balm']), [{ id: 4, updated_at: 't4', category: 'Balm' }])
   assert.deepEqual(fillCounts(items, 'brand'), [{ value: 'Orrin', count: 2 }, { value: 'Velta', count: 1 }])
   assert.deepEqual(fillChunks(Array.from({ length: 123 }, (_, i) => i)).map((part) => part.length), [50, 50, 23])
 })
 
 await runTest('typing: only a name from the list is ticked; unfinished text is never filled in', () => {
-  assert.deepEqual(fillTyped(['MAC', 'Velta'], 'mac '), { value: 'MAC', ticked: true })
+  assert.deepEqual(fillTyped(['MAC', 'Velta'], 'mac'), { value: 'MAC', ticked: true })
+  let box = ''
+  for (const key of 'some by mi') box = fillTyped(['Some', 'Some By Mi'], box + key).value
+  assert.equal(box, 'Some By Mi', 'a brand that begins with another brand can be typed key by key')
+  assert.deepEqual(fillTyped(['Some', 'Some By Mi'], 'Some '), { value: 'Some ', ticked: false }, 'still typing')
   assert.deepEqual(fillTyped(['MAC', 'Velta'], 'Vel'), { value: 'Vel', ticked: false })
   assert.deepEqual(fillTyped(['MAC'], ''), { value: '', ticked: false })
-  assert.deepEqual(fillItems([rows[0]], 'brand', new Map([[rows[0].id, fillTyped(['Velta'], 'Vel')]])), [])
+  assert.deepEqual(fillItems([rows[0]], 'brand', new Map([[rows[0].id, fillTyped(['Velta'], 'Vel')]]), ['Velta']), [])
+  assert.deepEqual(fillItems([rows[0]], 'brand', new Map([[rows[0].id, { value: 'Kiko', ticked: true }]]), ['KIKO']), [], 'a spelling merged away meanwhile is not written back')
 })
 
 await runTest('the row shows the suggestion, the edge colour of how sure it is and no words for it on screen', async () => {
