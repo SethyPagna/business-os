@@ -63,6 +63,8 @@ import { actorSnapshot } from '../lib/actorSnapshot'
 import { SALES_CUSTOMER_COLUMNS, buildCustomerDetailsSaleEvent, checkContactSaleSource, contactSourceAuditDetails, customerCreateColumns, readContactSalesSource } from '../lib/contactSalesSource'
 import {
   buildContactMergePlan,
+  contactSnapshotGuard,
+  typedContactValues,
   stepContactMergePlan,
   contactMergeStatementBudget,
   contactMergeContinuation,
@@ -792,25 +794,39 @@ async function refuseSupplierContactProductChange(
   return { body: PRODUCT_SUPPLIER_REFUSAL, status: 403 }
 }
 
+// The refusal for a write that lost to another save of one of the rows it read, or null when they are as read.
+async function contactChangedRefusal(db: ReturnType<typeof getDb>, config: ContactConfig, rows: Record<string, unknown>[]) {
+  for (const row of rows) {
+    const fresh = await db.prepare(`SELECT * FROM ${config.table} WHERE id = @id`).get<Record<string, unknown>>({ id: row.id })
+    if (!fresh || contactMergeKey(fresh) !== contactMergeKey(row)) {
+      return writeConflictResponse(new WriteConflictError(config.entity, fresh || null, row.updated_at, fresh ? 'updated' : 'deleted'))
+    }
+  }
+  return null
+}
+
 async function mergeSupplierIntoExisting(
   env: Env,
   config: ContactConfig,
   user: SessionUser | undefined,
   keeper: Record<string, unknown>,
   merged: Record<string, unknown>,
-): Promise<Record<string, unknown>> {
+  typed: Record<string, unknown>,
+): Promise<{ row: Record<string, unknown>; operationId: string }> {
   const db = getDb(env)
   const hasSupplierInvoices = await hasTable(db, 'supplier_invoices')
+  const operationId = crypto.randomUUID()
   const plan = buildContactMergePlan({
     table: config.table,
     entity: config.entity,
     editableColumns: config.columns,
     keeper,
     members: [merged],
+    choices: Object.fromEntries(Object.entries(typedContactValues(keeper, merged, typed)).map(([column, value]) => [column, { custom: value }])),
     hasCustomerReceivables: false,
     hasSupplierInvoices,
     audit: {
-      operationId: crypto.randomUUID(),
+      operationId,
       userId: user?.id ?? null,
       userName: actorSnapshot(user),
       deviceName: null,
@@ -827,7 +843,8 @@ async function mergeSupplierIntoExisting(
   // matching the previous allSettled behavior exactly.
   await bumpVersions(env, ['suppliers', 'products', 'returns']).catch(() => {})
   const keeperId = Number(keeper.id)
-  return (await db.prepare(`SELECT * FROM ${config.table} WHERE id = @id`).get<Record<string, unknown>>({ id: keeperId })) || plan.finalKeeper
+  const row = (await db.prepare(`SELECT * FROM ${config.table} WHERE id = @id`).get<Record<string, unknown>>({ id: keeperId })) || plan.finalKeeper
+  return { row, operationId }
 }
 
 // Bulk points computation for the admin side (customer list + points
@@ -1696,13 +1713,37 @@ function registerContactRoutes(config: ContactConfig) {
 
     const duplicateDecision = await checkContactDuplicateBlock(c.env, config, { name, phone: payload.phone, address: payload.address }, body.duplicateDecision)
     if (duplicateDecision.block) return c.json(duplicateDecision.block.body, duplicateDecision.block.status as 400 | 409)
-    // P4-2: a supplier name that matches an existing one resolves straight to
-    // that record -- no row is created, nothing else on it changes, and the
-    // caller (the Add Supplier form, undo/redo replay, or anything else that
-    // posts here) gets back the same shape it would from a create.
+    // P4-2: a supplier name that matches an existing one resolves straight to that record -- no row is created. What was
+    // typed with it is added to that record when this account may edit it (never on an Undo or Redo replay), and the answer
+    // says it resolved: `existing`, so the page records no "add" that Undo would turn into deleting a supplier already there.
+    const resolveOnto = async (existing: Record<string, unknown>) => {
+      const mayEdit = body.isUndoRestore !== true && getActionTier(user, 'contacts', 'edit') !== 'none' && getPermissionTier(user, 'contacts') === 'full'
+      const values = mayEdit ? typedContactValues(existing, null, payload) : {}
+      const columns = Object.keys(values).filter((column) => String(values[column] ?? '') !== String(existing[column] ?? ''))
+      const keptId = Number(existing.id)
+      let row = existing
+      if (columns.length) {
+        const changes = Object.fromEntries(columns.map((column) => [column, values[column]]))
+        try {
+          await db.batch([
+            contactSnapshotGuard(config.table, config.columns, existing),
+            { sql: `UPDATE ${config.table} SET ${columns.map((column) => `${column} = @${column}`).join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = @id`, params: { ...changes, id: keptId } },
+            buildAuditStatement(user?.id ?? null, actorSnapshot(user), 'update', config.entity, String(keptId), { name: existing.name }, changedFields(existing, changes, { keys: columns })),
+          ])
+        } catch (error) {
+          const refusal = await contactChangedRefusal(db, config, [existing])
+          if (refusal) return c.json(refusal.body, refusal.status)
+          throw error
+        }
+        await bumpVersion(c.env, config.table)
+        c.executionCtx.waitUntil(broadcast(c.env, config.channel, { action: 'update', id: keptId }))
+        row = (await db.prepare(`SELECT * FROM ${config.table} WHERE id = @id`).get<Record<string, unknown>>({ id: keptId })) || existing
+      }
+      return c.json({ ...row, existing: { keptId, name: row.name, changed: columns.length > 0 } })
+    }
     if (duplicateDecision.resolvedExisting) {
       const existing = await db.prepare(`SELECT * FROM ${config.table} WHERE id = @id`).get<Record<string, unknown>>({ id: duplicateDecision.resolvedExisting.id })
-      if (existing) return c.json(existing)
+      if (existing) return resolveOnto(existing)
     }
     const duplicateGuard = contactDuplicateWriteGuardStatement(config.table, { name, phones: duplicateDecision.phones }, duplicateDecision.decision, duplicateDecision.snapshots)
     const createAuditDetails = {
@@ -1805,7 +1846,7 @@ function registerContactRoutes(config: ContactConfig) {
         const raceMatch = (await findContactDuplicates(db, config.table, { name, phones: duplicateDecision.phones }, config.optionMode)).find((match) => match.severity !== 'phone_conflict')
         if (raceMatch) {
           const existing = await db.prepare(`SELECT * FROM ${config.table} WHERE id = @id`).get<Record<string, unknown>>({ id: raceMatch.id })
-          if (existing) return c.json(existing)
+          if (existing) return resolveOnto(existing)
         }
       }
       const duplicateBlock = await duplicateBlockAfterGuardFailure(c.env, config, { name, phones: duplicateDecision.phones }, duplicateDecision.decision, error)
@@ -2004,9 +2045,23 @@ function registerContactRoutes(config: ContactConfig) {
         // The fold repoints this supplier's products and lots onto the kept one: a product supplier change.
         const foldDenied = await refuseSupplierContactProductChange(db, user, config, { names: [String(current.name || '')], supplierIds: [Number(id)] })
         if (foldDenied) return c.json(foldDenied.body, foldDenied.status)
-        const mergedResult = await mergeSupplierIntoExisting(c.env, config, user, keeper, current)
-        c.executionCtx.waitUntil(broadcast(c.env, config.channel, { action: 'merge', id: Number(keeper.id), mergedId: Number(current.id) }).catch(() => {}))
-        return c.json(mergedResult)
+        let folded: Awaited<ReturnType<typeof mergeSupplierIntoExisting>>
+        try {
+          folded = await mergeSupplierIntoExisting(c.env, config, user, keeper, current, payload)
+        } catch (error) {
+          const refusal = await contactChangedRefusal(db, config, [current, keeper])
+          if (refusal) return c.json(refusal.body, refusal.status)
+          throw error
+        }
+        const keptId = Number(keeper.id)
+        const mergedId = Number(current.id)
+        c.executionCtx.waitUntil(broadcast(c.env, config.channel, { action: 'merge', id: keptId, mergedId }).catch(() => {}))
+        // There is no undo for a merge, so the answer names it for the page to say so.
+        return c.json({
+          ...folded.row,
+          merged: { keptId, mergedId, operationId: folded.operationId, name: folded.row.name },
+          ...(wasPartial ? { partial: true, partialFields: droppedColumns } : {}),
+        })
       }
       // The matched row vanished between the check above and now (a race) --
       // nothing left to fold into; fall through and save the edit normally.
