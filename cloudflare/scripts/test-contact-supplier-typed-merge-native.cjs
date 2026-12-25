@@ -137,9 +137,17 @@ async function main() {
       const r = await put(32, { name: 'Iris Co', notes: 'old on merged', company: 'Older', email: '', gender: '', updated_at: OLD })
       assert.equal(r.status, 200, r.text.slice(0, 300))
       const kept = await row(31)
-      assert.equal(kept.notes, 'new on kept')
+      assert.equal(kept.notes, 'new on kept\nold on merged', 'a note nobody changed is not lost with the record it was on')
       assert.equal(kept.company, 'Kept')
       assert.equal(kept.address, 'Plain street', 'bytes of an address nothing was added to stay')
+    })
+
+    await check('edit: a rename onto a same-name supplier keeps both notes', async () => {
+      await seed(35, 'Aster Co', { notes: 'closed on Sunday\ncall first' })
+      await seed(36, 'Aster Trading', { notes: 'pays in 30 days\ncall first' })
+      const r = await put(36, { name: 'Aster Co', notes: 'pays in 30 days\ncall first', company: '', email: '', updated_at: OLD })
+      assert.equal(r.status, 200, r.text.slice(0, 300))
+      assert.equal((await row(35)).notes, 'closed on Sunday\ncall first\npays in 30 days')
     })
 
     await check('edit: a cleared field does not wipe the kept value or bring the old one back', async () => {

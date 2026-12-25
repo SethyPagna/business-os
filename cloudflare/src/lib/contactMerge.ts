@@ -209,7 +209,7 @@ function recordContactOptions(row: Record<string, unknown>): NormalizedContactOp
 /**
  * What a save typed, as the values the kept record must hold (supplier columns). `stored` is the row the form was editing (null
  * for an add), `typed` the columns the request may write. A field that differs from `stored` wins; a cleared one leaves the kept
- * value. Typed contact options go first, then the kept record's, then the edited one's: no number is dropped, and what exceeds the
+ * value. When both records hold a note, both stay. Typed contact options go first, then the kept record's, then the edited one's: no number is dropped, and what exceeds the
  * three options the form holds goes into the notes. Columns not returned follow the ordinary merge rule.
  */
 export function typedContactValues(
@@ -225,6 +225,11 @@ export function typedContactValues(
     const value = typedText(typed[column])
     if (value === typedText(stored?.[column]) || (value && value === typedText(primaryOf[column]))) continue
     values[column] = !value ? keeper[column] ?? null : column === 'notes' ? joinedNotes(value, typedText(keeper.notes)) : typed[column]
+  }
+
+  const storedNotes = typedText(stored?.notes)
+  if (!('notes' in values) && storedNotes && typedText(keeper.notes) && (!('notes' in typed) || typedText(typed.notes) === storedNotes)) {
+    values.notes = joinedNotes(typedText(keeper.notes), storedNotes)
   }
 
   const storedOptions = stored ? recordContactOptions(stored) : []
