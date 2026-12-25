@@ -928,6 +928,7 @@ export async function createInventoryCheckSubmission(db: D1Compat, principal: In
 // the approval plan work as they always did; the lines ride in inventory_check_lot_lines. A refused stale figure answers with the figures of now, read only on that refusal path.
 type LotLine = { batchId: number; scope: 'lot' | 'branch'; counted: number; seen: number | null }
 // A plain line (countedQuantity / seenQuantity, as the older writer takes it) counts the product's branch total with no received-date lines: a submission may mix both kinds.
+// A count is one total per product (owner A203): a line may carry that total AND its received dates (`plain` beside `lots`), and the dates must then add up to it.
 type LotSubmissionLine = { productId: number; checked: boolean; note: string | null; lots: LotLine[]; plain?: { counted: number; seen: number | null } }
 const LOT_SUBMISSION_LINE_KEYS = new Set(['productId', 'lots', 'checked', 'note'])
 const PLAIN_SUBMISSION_LINE_KEYS = new Set(['productId', 'countedQuantity', 'seenQuantity', 'checked', 'note'])
@@ -944,7 +945,8 @@ function lotSubmissionLine(value: unknown, sighted: boolean, perProduct: number)
     if (sighted && plainSeen === null) fail(400, 'inventory_check_invalid_request')
     return { productId: positive(line.productId), checked: line.checked === true, note: plainNote, lots: [], plain: { counted: submissionQuantity(line.countedQuantity), seen: sighted ? plainSeen : null } }
   }
-  if (Object.keys(line).some(key => !LOT_SUBMISSION_LINE_KEYS.has(key))) fail(400, 'inventory_check_invalid_request')
+  const totalled = line.countedQuantity !== undefined
+  if (Object.keys(line).some(key => !(totalled ? PLAIN_SUBMISSION_LINE_KEYS.has(key) || key === 'lots' : LOT_SUBMISSION_LINE_KEYS.has(key)))) fail(400, 'inventory_check_invalid_request')
   if (line.checked !== undefined && typeof line.checked !== 'boolean') fail(400, 'inventory_check_invalid_request')
   const note = line.note == null ? null : typeof line.note === 'string' ? line.note.trim() || null : fail(400, 'inventory_check_invalid_note')
   if (note !== null && note.length > 500) fail(400, 'inventory_check_invalid_note')
@@ -961,7 +963,11 @@ function lotSubmissionLine(value: unknown, sighted: boolean, perProduct: number)
   // A product is counted by received date or by its branch total, not both; a received date is counted once.
   if (lots.some(lot => lot.scope === 'branch') && lots.length !== 1) fail(400, 'inventory_check_invalid_request')
   if (new Set(lots.map(lot => lot.batchId)).size !== lots.length) fail(400, 'inventory_check_invalid_id')
-  return { productId: positive(line.productId), checked: line.checked === true, note, lots }
+  if (!totalled) return { productId: positive(line.productId), checked: line.checked === true, note, lots }
+  if (lots.some(lot => lot.scope !== 'lot')) fail(400, 'inventory_check_invalid_request')
+  const seen = line.seenQuantity == null ? null : submissionQuantity(line.seenQuantity)
+  if (sighted && seen === null) fail(400, 'inventory_check_invalid_request')
+  return { productId: positive(line.productId), checked: line.checked === true, note, lots, plain: { counted: submissionQuantity(line.countedQuantity), seen: sighted ? seen : null } }
 }
 /** The quantity a line stands for right now: the received date's quantity at the branch, or the branch quantity for a branch-total line. */
 const LIVE_LINE_SQL = (line: string) => `CASE json_extract(${line},'$.scope')
@@ -994,6 +1000,9 @@ export async function createInventoryCheckLotSubmission(db: D1Compat, principal:
   const productIds = lines.map(line => line.productId)
   if (new Set(productIds).size !== productIds.length) fail(400, 'inventory_check_invalid_id')
   if (lines.reduce((sum, line) => sum + Math.max(1, line.lots.length), 0) > options.maxLines) fail(400, 'inventory_check_too_many_lines')
+  // The page's addition is never trusted: with the shown figures of the dates guarded in the batch and every stocked date named, this proves total = dates = the whole product.
+  const offTotal = lines.filter(line => line.plain && line.lots.length && Math.abs(line.lots.reduce((sum, lot) => sum + lot.counted, 0) - line.plain.counted) > COUNT_EPSILON).map(line => line.productId)
+  if (offTotal.length) fail(400, 'inventory_check_dates_not_total', { productIds: offTotal })
   const title = body.title === undefined ? '' : typeof body.title === 'string' ? body.title.trim() : fail(400, 'inventory_check_invalid_title')
   if (title.length > 120) fail(400, 'inventory_check_invalid_title')
   if (!sighted && lines.some(line => line.checked)) fail(400, 'inventory_check_invalid_request')

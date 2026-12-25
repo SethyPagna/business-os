@@ -1743,6 +1743,8 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
   const unlockPricing = type === 'add' && Boolean(body.unlockPricing) && body.pricing && typeof body.pricing === 'object'
 
   // `lots`: all the received dates of one product in ONE scoped Set (lib/stockLotAdjustment.ts applyStockLotSetDates). Each line carries its own quantity and shown quantity, so the request carries none.
+  // `total` with them says the lines are the app's spread of one typed total.
+  if (body.total !== undefined && body.lots === undefined) return c.json({ error: 'A total is Set together with its received dates.', code: 'invalid_stock_set' }, 400)
   if (body.lots !== undefined) {
     if (type !== 'set' || body.setScope !== 'lot' || variance || body.approvalClaim !== undefined || body.quantity !== undefined || body.batchId !== undefined
       || body.expectedLotQuantity !== undefined || conditionTag || typeof body.expectedBranchQuantity !== 'number') {
@@ -1789,6 +1791,7 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
       ? await applyStockLotSetDates(getDb(c.env), user, requestIdText, {
         productId, branchId, setScope: 'lot', expectedBranchQuantity: expectedBranchQuantity as number, reason: reason || '', conditionTag: null,
         lots: dates.map(line => ({ batchId: Number(line?.batchId), quantity: line?.quantity as number, expectedLotQuantity: line?.expectedLotQuantity as number })),
+        ...(body.total === undefined ? {} : { total: body.total as number }),
       }, getPlanLimits(c.env).stockSetDatesPerWrite, atomicMark as StockMutationAtomicMark, closeIssue)
       : await applyStockLotSet(getDb(c.env), user, /^[A-Za-z0-9_-]{8,120}$/.test(requestIdText) ? requestIdText : null, {
         productId, branchId, batchId: Number(body.batchId), quantity,

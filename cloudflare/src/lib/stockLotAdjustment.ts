@@ -389,7 +389,7 @@ async function closeUnchanged(
 //   guards   every date's shown quantity (and that it is a date of this product with a row at this branch), and the shown branch quantity
 //   writes   each date to its counted figure; the branch by the sum of the date changes (refused if that would leave the branch below 0)
 export type StockLotSetDate = { batchId: number; quantity: number; expectedLotQuantity: number }
-export type StockLotSetDatesRequest = { productId: number; branchId: number; setScope: 'lot'; lots: StockLotSetDate[]; expectedBranchQuantity: number; reason: string; conditionTag: null }
+export type StockLotSetDatesRequest = { productId: number; branchId: number; setScope: 'lot'; lots: StockLotSetDate[]; expectedBranchQuantity: number; reason: string; conditionTag: null; /** `lots` are the app's own spread of this typed total (lib/countSpread.ts); the server works it out itself and writes only if it is the same. */ total?: number }
 
 export const STOCK_SET_TOO_MANY_DATES = 'stock_set_too_many_dates'
 // Binary dust (0.1 + 0.2 - 0.6) must neither refuse a write nor be stored.
@@ -423,7 +423,8 @@ export async function applyStockLotSetDates(
   if (!Array.isArray(request.lots) || !request.lots.length) return invalidDates()
   if (request.lots.length > maxDates) return { status: 400, body: { error: `Too many received dates for one Set (most ${maxDates}). Set them on Products. No stock was changed.`, code: STOCK_SET_TOO_MANY_DATES, max: maxDates } }
   if (request.lots.some(line => !line || !Number.isSafeInteger(line.batchId) || line.batchId <= 0 || !validFigure(line.quantity) || !validFigure(line.expectedLotQuantity))
-    || new Set(request.lots.map(line => line.batchId)).size !== request.lots.length || !validFigure(request.expectedBranchQuantity)) return invalidDates()
+    || new Set(request.lots.map(line => line.batchId)).size !== request.lots.length || !validFigure(request.expectedBranchQuantity)
+    || (request.total !== undefined && !validFigure(request.total))) return invalidDates()
   if (!request.reason) return { status: 400, body: { error: 'A reason is required for stock adjustments' } }
   if (stockReasonTooLong(request.reason)) return { status: 400, body: { error: `Reason is too long (max ${STOCK_REASON_MAX_LENGTH} characters)`, code: 'reason_too_long' } }
   // Without the operation table there is no Undo, and several dates without one Undo is not offered.
@@ -437,6 +438,9 @@ export async function applyStockLotSetDates(
     if (refusal) return { status: 409, body: refusal }
     throw error
   }
+  // Loaded only for a spread of one total: every other Set reads and imports as before.
+  const spread = request.total === undefined ? null
+    : { order: (await import('./productBatches')).TILL_LOT_ORDER_SQL, of: (await import('./countSpread')).spreadTotal }
   const facts = await db.prepare(`SELECT
       (SELECT name FROM products WHERE id=@product) AS product_name,
       (SELECT name FROM branches WHERE id=@branch) AS branch_name,
@@ -444,8 +448,11 @@ export async function applyStockLotSetDates(
       EXISTS(SELECT 1 FROM branch_stock WHERE product_id=@product AND branch_id=@branch) AS branch_exists,
       (SELECT json_group_array(json_object('b',b.id,'cost',b.unit_cost_usd,'received',b.received_at,'active',b.is_active,'lot',s.quantity))
         FROM json_each(@ids) j CROSS JOIN product_batches b ON b.id=j.value AND b.variant_product_id=@product
-        CROSS JOIN branch_batch_stock s ON s.batch_id=b.id AND s.branch_id=@branch) AS dates`)
-    .get<{ product_name: string | null; branch_name: string | null; branch_quantity: number; branch_exists: number; dates: string | null }>(
+        CROSS JOIN branch_batch_stock s ON s.batch_id=b.id AND s.branch_id=@branch) AS dates${!spread ? '' : `,
+      (SELECT json_group_array(json_object('b',d.id,'q',d.quantity)) FROM (SELECT pb.id AS id, s.quantity AS quantity
+        FROM product_batches pb CROSS JOIN branch_batch_stock s ON s.batch_id=pb.id AND s.branch_id=@branch
+        WHERE pb.variant_product_id=@product AND pb.is_active=1 AND s.quantity>0 ORDER BY ${spread.order}) d) AS stocked`}`)
+    .get<{ product_name: string | null; branch_name: string | null; branch_quantity: number; branch_exists: number; dates: string | null; stocked?: string | null }>(
       { product: request.productId, branch: request.branchId, ids: JSON.stringify(request.lots.map(line => line.batchId)) })
   if (!facts?.product_name) return { status: 404, body: { error: 'Product not found' } }
   if (!facts.branch_name) return { status: 400, body: { error: 'An active branch is required before stock can be changed' } }
@@ -459,6 +466,13 @@ export async function applyStockLotSetDates(
   // Within 1e-9: a date read through JSON loses the last binary digit of a decimal figure (0.1+0.2 comes back as 0.3).
   const moved = (shown: number, now: number) => Math.abs(shown - now) > 1e-9
   if (moved(request.expectedBranchQuantity, branchQuantity) || request.lots.some(line => moved(line.expectedLotQuantity, read.get(line.batchId)!.lot))) return changedSince()
+  // A spread of one total: exactly the lines the rule gives on the dates as they are now, and the branch ends at the total. The sender's arithmetic is never trusted.
+  if (spread) {
+    const stocked = (JSON.parse(facts.stocked || '[]') as Array<{ b: number; q: number }>).map(date => ({ batchId: date.b, quantity: date.q }))
+    const ours = spread.of(stocked, branchQuantity, request.total!)
+    const sent = new Map(request.lots.map(line => [line.batchId, line.quantity]))
+    if (ours.uncovered || ours.lines.length !== request.lots.length || ours.lines.some(line => !sent.has(line.batchId) || moved(sent.get(line.batchId)!, line.to))) return changedSince()
+  }
   const changes = request.lots.map(line => ({ line, date: read.get(line.batchId)!, delta: exactFigure(line.quantity - read.get(line.batchId)!.lot) }))
   const branchAfter = exactFigure(changes.reduce((sum, change) => sum + change.delta, branchQuantity))
   // The dates hold more than the branch does: no figure for the branch is right, so none is written.
@@ -527,7 +541,7 @@ export async function applyStockLotSetDates(
   const writeParams = {
     ...guardParams, lines: JSON.stringify(moving.map(change => ({ b: change.line.batchId, to: change.line.quantity }))), branchQty: branchAfter, branchExists: after.branchExists,
     productDelta: exactFigure(branchAfter - branchQuantity), actor: user.id, actorName: actorSnapshot(user), digest: requestDigest, operations: JSON.stringify(operations),
-    group, payload: JSON.stringify({ applier: STOCK_LOT_SET_KIND, operation_id: group, generation: 0 }), label: `Set ${productName} on ${moving.length} received dates`,
+    group, payload: JSON.stringify({ applier: STOCK_LOT_SET_KIND, operation_id: group, generation: 0 }), label: `Set ${productName} on ${moving.length} received date${moving.length === 1 ? '' : 's'}`,
   }
   const statements: Statement[] = [
     ...guards,

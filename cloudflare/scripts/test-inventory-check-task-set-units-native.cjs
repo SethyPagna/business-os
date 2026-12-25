@@ -53,17 +53,17 @@ async function setUnits(w) {
   const read = (await ic(w, 'admin', 'GET', `/tasks/${task}`)).json
   assert.equal(read.task.branch_id, BRANCH)
   const units = read.stock_differences
-  const strip = (u) => ({ ...u, counted_at: typeof u.counted_at })
+  const strip = ({ spread: _spread, ...u }) => ({ ...u, counted_at: typeof u.counted_at })
   assert.deepEqual(units.map(strip), [
     { product_id: 100, name: 'Item 100', scope: 'branch', batch_id: null, received_at: null, counted: 6, stock_now: 10, seen: 10, counted_at: 'string', moved_since_count: false },
     { product_id: 130, name: 'Lotted 130', scope: 'lot', batch_id: 1301, received_at: '2026-09-02', counted: 2, stock_now: 3, branch_now: 10, seen: 3, counted_at: 'string', moved_since_count: false },
     { product_id: 130, name: 'Lotted 130', scope: 'lot', batch_id: 1302, received_at: '2026-09-09', counted: 9, stock_now: 7, branch_now: 10, seen: 7, counted_at: 'string', moved_since_count: false },
-    { product_id: 131, name: 'Lotted 131', scope: 'branch', batch_id: units[3].batch_id, received_at: '2026-09-09', counted: 8, stock_now: 10, seen: 10, counted_at: 'string', moved_since_count: false },
+    { product_id: 131, name: 'Lotted 131', scope: 'branch', batch_id: units[3].batch_id, received_at: '2026-09-02', counted: 8, stock_now: 10, seen: 10, counted_at: 'string', moved_since_count: false },
     { product_id: 132, name: 'Lotted 132', scope: 'branch', batch_id: units[4].batch_id, received_at: units[4].received_at, counted: 7, stock_now: 11, seen: 10, counted_at: 'string', moved_since_count: true },
     { product_id: 133, name: 'Lotted 133', scope: 'branch', batch_id: units[5].batch_id, received_at: units[5].received_at, counted: 12, stock_now: 10, seen: 10, counted_at: 'string', moved_since_count: false },
   ], 'one unit per received-date line, one total unit per plain count, the lot of a total the approval plan chooses')
   assert.ok([1311, 1312].includes(units[3].batch_id), 'a branch total lands on a lot of the product')
-  assert.equal(units[3].batch_id, 1312, 'the plan chooses the newest lot holding stock (the approval plan statement, shared)')
+  assert.equal(units[3].batch_id, 1311, 'a total lands on the oldest lot holding stock first, as the till takes (owner A203)')
 
   // (a) a count typed per received date: each unit sets its own lot to the counted figure
   for (const unit of units.filter((u) => u.product_id === 130)) {
@@ -458,7 +458,128 @@ async function undoSeeks(w) {
   assert.deepEqual(scans, [])
 }
 
-const SCENARIOS = { datesAnswerLost, datesAnswerNever, datesAnswerUnread, datesDust, undoDateGone, undoSeeks, setUnits, plainShapes, datesNotBranch, singleCountPartOfProduct, countedTotalIsSet, approveRace, closeRace, closeRaceOwnCount, closeRaceOtherCounter,
+// ONE TOTAL PER PRODUCT (owner A203): the units say which dates the total goes on, and the Set writes exactly that or nothing.
+// Product 130 here: A = 1301 (2 units, $2), B = 1302 (6, $2.50), C = 1303 (8, $3, received last); the branch holds 16.
+const C_DATE = 1303
+function shelf(w, a = 2, b = 6, c = 8) {
+  holdsOnDates(w, a, b, a + b + c); addDate(w, C_DATE, 130, BRANCH, c)
+  w.stockWrite(() => { for (const [batch, cost] of [[1301, 2], [1302, 2.5]]) w.raw.prepare('UPDATE product_batches SET unit_cost_usd=? WHERE id=?').run([cost, batch]) })
+}
+async function countedTotal(w, total, seen = 16) {
+  const made = await ic(w, 'admin', 'POST', '/tasks', { branchId: BRANCH, requestId: w.rid('iss'), productIds: [130] }); const task = made.json.item.id; await sleep(4)
+  assert.equal((await ic(w, 'emp1', 'POST', `/tasks/${task}/pickup`, { requestId: w.rid('pick') })).status, 201)
+  const counted = await ic(w, 'emp1', 'POST', '/submissions', { branchId: BRANCH, requestId: w.rid('sub'), taskId: task, lines: [{ productId: 130, countedQuantity: total, seenQuantity: seen }] })
+  assert.equal(counted.status, 201, JSON.stringify(counted.json))
+  assert.equal((await approve(w, task)).status, 200)
+  await sleep(4)
+  const [unit] = (await ic(w, 'admin', 'GET', `/tasks/${task}`)).json.stock_differences
+  return unit
+}
+const spreadBody = (w, unit) => ({ type: 'set', setScope: 'lot', productId: unit.product_id, branchId: BRANCH, total: unit.counted, expectedBranchQuantity: unit.stock_now,
+  lots: unit.spread.map((line) => ({ batchId: line.batch_id, quantity: line.to, expectedLotQuantity: line.from })), reason: 'Count approved', client_request_id: w.rid('inventory_set') })
+const onShelf = (w) => [lotQty(w, 1301), lotQty(w, 1302), lotQty(w, C_DATE), branchQty(w, 130)]
+const moves = (w) => w.rows('SELECT batch_id,movement_type,quantity,total_cost_usd FROM inventory_movements WHERE product_id=130 ORDER BY batch_id').map((r) => [r.batch_id, r.movement_type, r.quantity, r.total_cost_usd])
+async function setTotal(w, total) {
+  shelf(w)
+  const unit = await countedTotal(w, total)
+  const answered = await post(w, spreadBody(w, unit)); assert.equal(answered.status, 200, JSON.stringify(answered.json))
+  return { unit, answered }
+}
+
+async function totalFewer(w) {
+  shelf(w)
+  const unit = await countedTotal(w, 12)
+  assert.equal(unit.scope, 'branch'); assert.equal(unit.batch_id, 1301)
+  assert.deepEqual(unit.spread, [{ batch_id: 1301, received_at: '2026-09-02', expiry_date: null, from: 2, to: 0 }, { batch_id: 1302, received_at: '2026-09-09', expiry_date: null, from: 6, to: 4 }])
+  const product = w.row('SELECT stock_quantity FROM products WHERE id=130').stock_quantity
+  const answered = await post(w, spreadBody(w, unit)); assert.equal(answered.status, 200, JSON.stringify(answered.json))
+  assert.deepEqual(onShelf(w), [0, 4, 8, 12]); assert.equal(w.row('SELECT stock_quantity FROM products WHERE id=130').stock_quantity, product - 4)
+  assert.deepEqual(moves(w), [[1301, 'remove', 2, 4], [1302, 'remove', 2, 5]])
+  assert.equal(answered.json.issue_closed, true)
+  await sleep(4)
+  assert.equal((await history(w, answered.json.action_history_id, 'undo')).status, 200)
+  assert.deepEqual(onShelf(w), [2, 6, 8, 16]); assert.equal(w.row('SELECT stock_quantity FROM products WHERE id=130').stock_quantity, product)
+}
+async function totalOneDate(w) {
+  const { answered } = await setTotal(w, 15)
+  assert.deepEqual(onShelf(w), [1, 6, 8, 15]); assert.deepEqual(moves(w), [[1301, 'remove', 1, 2]])
+  const label = w.row('SELECT label FROM action_history WHERE id=?', answered.json.action_history_id).label
+  assert.equal(label, 'Set Lotted 130 on 1 received date')
+}
+async function totalMore(w) {
+  await setTotal(w, 19)
+  assert.deepEqual(onShelf(w), [5, 6, 8, 19]); assert.deepEqual(moves(w).map((move) => move.slice(0, 3)), [[1301, 'adjustment', 3]])
+}
+async function totalNone(w) { await setTotal(w, 0); assert.deepEqual(onShelf(w), [0, 0, 0, 0]); assert.equal(moves(w).length, 3) }
+async function totalBeyondNewest(w) { await setTotal(w, 7); assert.deepEqual(onShelf(w), [0, 0, 7, 7]) }
+async function totalSold(w) {
+  shelf(w)
+  const body = spreadBody(w, await countedTotal(w, 12))
+  movedStock(w, 130, C_DATE, -1)
+  const before = written(w)
+  const refused = await post(w, body)
+  assert.equal(refused.status, 409, JSON.stringify(refused.json)); assert.equal(refused.json.code, 'stock_conflict')
+  assert.deepEqual(onShelf(w), [2, 6, 7, 15]); assert.deepEqual(written(w), before)
+}
+/** The same sale between the server's read and its write. */
+async function totalRaced(w) {
+  shelf(w)
+  const body = spreadBody(w, await countedTotal(w, 12))
+  raceBeforeNextBatch(w, async () => movedStock(w, 130, C_DATE, -1))
+  const refused = await post(w, body)
+  assert.equal(refused.status, 409, JSON.stringify(refused.json)); assert.deepEqual(onShelf(w), [2, 6, 7, 15]); assert.equal(written(w).operations, 0); assert.equal(written(w).movements, 0)
+}
+async function totalByHand(w) {
+  shelf(w)
+  const body = spreadBody(w, await countedTotal(w, 12))
+  const before = written(w)
+  const refuse = async (extra, status, code) => {
+    const answered = await post(w, { ...body, ...extra, client_request_id: w.rid('inventory_set') })
+    assert.equal(answered.status, status, JSON.stringify(answered.json)); assert.equal(answered.json.code, code); assert.deepEqual(written(w), before)
+  }
+  await refuse({ lots: [body.lots[0], { ...body.lots[1], quantity: 2 }] }, 409, 'stock_conflict')
+  await refuse({ lots: [body.lots[0]] }, 409, 'stock_conflict')
+  await refuse({ lots: [body.lots[0], { batchId: C_DATE, quantity: 6, expectedLotQuantity: 8 }] }, 409, 'stock_conflict')
+  await refuse({ total: 13 }, 409, 'stock_conflict')
+  await refuse({ total: -1 }, 400, 'invalid_stock_set')
+  await refuse({ total: '12' }, 400, 'invalid_stock_set')
+  await refuse({ lots: undefined, setScope: 'branch', batchId: 1301, quantity: 12 }, 400, 'invalid_stock_set')
+}
+async function totalOnce(w) {
+  shelf(w)
+  const body = spreadBody(w, await countedTotal(w, 12))
+  const five = await Promise.all([0, 1, 2, 3, 4].map(() => post(w, body)))
+  assert.ok(five.some((r) => r.status === 200) && five.every((r) => r.status === 200 || r.json.code === 'stock_request_in_flight'), JSON.stringify(five.map((r) => r.json)))
+  assert.deepEqual(onShelf(w), [0, 4, 8, 12]); assert.equal(written(w).movements, 2); assert.equal(written(w).history, 1)
+  const other = await post(w, { ...body, total: 11 })
+  assert.equal(other.status, 409); assert.equal(other.json.code, 'idempotency_conflict'); assert.deepEqual(onShelf(w), [0, 4, 8, 12])
+}
+/** Books 0 on every date and 3 found: no oldest stocked date, so the newest date as before and no spread. */
+async function totalFromNothing(w) {
+  shelf(w, 0, 0, 0)
+  const unit = await countedTotal(w, 3, 0)
+  assert.equal(unit.spread, undefined); assert.equal(unit.batch_id, C_DATE)
+  const answered = await post(w, bodyOf(w, unit, BRANCH)); assert.equal(answered.status, 200, JSON.stringify(answered.json))
+  assert.deepEqual(onShelf(w), [0, 0, 3, 3])
+}
+/** Dates that cannot hold the shortage: no spread is offered. */
+async function totalUncovered(w) {
+  shelf(w)
+  w.stockWrite(() => { w.raw.prepare('UPDATE branch_stock SET quantity=40 WHERE product_id=130 AND branch_id=?').run([BRANCH]) })
+  const unit = await countedTotal(w, 5, 40)
+  assert.equal(unit.spread, undefined)
+}
+async function totalOtherBranch(w) {
+  const other = () => w.rows('SELECT batch_id,quantity FROM branch_batch_stock WHERE branch_id=2 ORDER BY batch_id')
+  shelf(w)
+  const before = other()
+  const unit = await countedTotal(w, 12)
+  assert.equal((await post(w, spreadBody(w, unit))).status, 200)
+  assert.deepEqual(other(), before)
+}
+const TOTALS = { totalFewer, totalOneDate, totalMore, totalNone, totalBeyondNewest, totalSold, totalRaced, totalByHand, totalOnce, totalFromNothing, totalUncovered, totalOtherBranch }
+
+const SCENARIOS = { ...TOTALS, datesAnswerLost, datesAnswerNever, datesAnswerUnread, datesDust, undoDateGone, undoSeeks, setUnits, plainShapes, datesNotBranch, singleCountPartOfProduct, countedTotalIsSet, approveRace, closeRace, closeRaceOwnCount, closeRaceOtherCounter,
   datesStale, datesRaced, datesSwapped, datesBranchMoved, datesOneMoved, datesSet, undoRefusedWhole, datesKeepTheRest, datesDecimals, datesOnce, datesRefusedShapes, datesStatements }
 
 async function main() {

@@ -1,6 +1,7 @@
 import type { D1Compat } from './db'
 import { catalogProductSql, stockVisibleProductSql } from './productStockGuard'
-import { newestLotStatement } from './inventoryCheckLots'
+import { spreadTotal } from './countSpread'
+import { newestLotStatement, stockedDatesTillOrderStatement } from './inventoryCheckLots'
 import { setRecordVisibleSql } from './inventoryCheckSetRecord'
 
 // Count tasks (owner, 18 Nov 2026): an admin issues products to count, an employee picks the task up, and the counts they submit tick the products off.
@@ -317,7 +318,7 @@ export async function readTaskDetails(db: D1Compat, args: { organization: number
   return { events: events.slice(0, args.limit).map(({ id: _id, ...event }) => event), closedHow: close ? close.how : null, closedBy: close ? close.by : null }
 }
 
-export type TaskStockDifference = { product_id: number; name: string; scope: 'lot' | 'branch'; batch_id: number | null; received_at: string | null; counted: number; stock_now: number; /** A received-date unit only: the branch quantity now, which the one Set of all the product's dates is guarded by. */ branch_now?: number; seen: number | null; counted_at: string; moved_since_count: boolean }
+export type TaskStockDifference = { product_id: number; name: string; scope: 'lot' | 'branch'; batch_id: number | null; received_at: string | null; counted: number; stock_now: number; /** A received-date unit only: the branch quantity now, which the one Set of all the product's dates is guarded by. */ branch_now?: number; seen: number | null; counted_at: string; moved_since_count: boolean; /** A branch-total unit that differs: the date figures its Set writes, oldest first. */ spread?: Array<{ batch_id: number; received_at: string | null; expiry_date: string | null; from: number; to: number }> }
 type CountedRow = { product_id: number; name: string; branch_id: number; stock_now: number; counted: number | null; seen: number | null; counted_at: string | null; session_id: string | null; lot_lined: number; moved: number }
 type LotLineRow = { product_id: number; batch_id: number; seen: number | null; counted: number; received_at: string | null; lot_quantity: number }
 /**
@@ -366,7 +367,7 @@ export async function readSessionCountedUnits(db: D1Compat, args: { organization
     .all<CountedRow>({ id: args.id, org: args.organization, limit: args.limit })
   return stockUnits(db, args.organization, rows)
 }
-/** The units of already-read counted rows (one batch of at most two statements: the received-date lines, and the lot a branch-total Set lands on). */
+/** The units of already-read counted rows (one batch of at most three statements: the received-date lines, the lot a branch-total Set lands on, and the stocked dates its difference is spread over). */
 async function stockUnits(db: D1Compat, organization: number | null, rows: CountedRow[]): Promise<StockUnit[]> {
   const counted = rows.filter((row) => row.counted !== null)
   if (!counted.length) return []
@@ -380,12 +381,28 @@ async function stockUnits(db: D1Compat, organization: number | null, rows: Count
       WHERE l.branch_id=@branchId ORDER BY l.product_id, b.received_at, l.batch_id`,
       params: { org: organization, branchId, pairs: JSON.stringify(dated.map((row) => ({ s: row.session_id, p: Number(row.product_id) }))) } }] : []),
     ...(totals.length ? [(() => { const chosen = newestLotStatement(branchId, totals.map((row) => Number(row.product_id)), '', false)
-      return { sql: `SELECT n.product_id AS product_id, n.id AS batch_id, b.received_at AS received_at FROM (${chosen.sql}) n JOIN product_batches b ON b.id=n.id`, params: chosen.params } })()] : []),
+      return { sql: `SELECT n.product_id AS product_id, n.id AS batch_id, b.received_at AS received_at FROM (${chosen.sql}) n JOIN product_batches b ON b.id=n.id`, params: chosen.params } })(),
+    stockedDatesTillOrderStatement(branchId, totals.map((row) => Number(row.product_id)))] : []),
   ]
   const results = statements.length ? await db.batch(statements) : []
   const lines = (dated.length ? results.shift()?.results ?? [] : []) as LotLineRow[]
   const landing = new Map<number, { batch_id: number; received_at: string | null }>()
   if (totals.length) for (const lot of (results.shift()?.results ?? []) as Array<{ product_id: number; batch_id: number; received_at: string | null }>) landing.set(Number(lot.product_id), { batch_id: Number(lot.batch_id), received_at: lot.received_at })
+  // A total goes on the dates as they are NOW (owner A203). The Set then lands on the first of them, so an older page lands there too. No stocked date, or dates
+  // that cannot hold the shortage: no spread, and the choice above stands.
+  const spreads = new Map<number, NonNullable<TaskStockDifference['spread']>>()
+  if (totals.length) {
+    const dates = (results.shift()?.results ?? []) as Array<{ product_id: number; batch_id: number; received_at: string | null; expiry_date: string | null; quantity: number }>
+    for (const row of totals) {
+      const own = dates.filter((date) => Number(date.product_id) === Number(row.product_id))
+      const { lines: spread, uncovered } = spreadTotal(own.map((date) => ({ batchId: Number(date.batch_id), quantity: Number(date.quantity) })), Number(row.stock_now), Number(row.counted))
+      if (!spread.length || uncovered) continue
+      const made = spread.map((line) => { const date = own.find((candidate) => Number(candidate.batch_id) === line.batchId)!
+        return { batch_id: line.batchId, received_at: date.received_at ?? null, expiry_date: date.expiry_date || null, from: line.from, to: line.to } })
+      spreads.set(Number(row.product_id), made)
+      landing.set(Number(row.product_id), { batch_id: made[0].batch_id, received_at: made[0].received_at })
+    }
+  }
   const units: StockUnit[] = []
   for (const row of counted) {
     const own = { product_id: Number(row.product_id), name: row.name, counted_at: String(row.counted_at) }, movedAfter = Number(row.moved) === 1
@@ -393,7 +410,8 @@ async function stockUnits(db: D1Compat, organization: number | null, rows: Count
       ({ ...own, scope, batch_id: batch, received_at: receivedAt, counted: countedFigure, stock_now: stockNow, ...(scope === 'lot' ? { branch_now: Number(row.stock_now) } : {}), seen, moved_since_count: movedAfter || seen === null || Math.abs(seen - stockNow) > 1e-9, differs: countedFigure !== stockNow })
     const made = Number(row.lot_lined) === 1
       ? lines.filter((line) => Number(line.product_id) === own.product_id).map((line) => unit('lot', Number(line.batch_id), line.received_at, Number(line.counted), Number(line.lot_quantity), line.seen === null ? null : Number(line.seen)))
-      : [unit('branch', landing.get(own.product_id)?.batch_id ?? null, landing.get(own.product_id)?.received_at ?? null, Number(row.counted), Number(row.stock_now), row.seen === null ? null : Number(row.seen))]
+      : [{ ...unit('branch', landing.get(own.product_id)?.batch_id ?? null, landing.get(own.product_id)?.received_at ?? null, Number(row.counted), Number(row.stock_now), row.seen === null ? null : Number(row.seen)),
+        ...(spreads.has(own.product_id) ? { spread: spreads.get(own.product_id) } : {}) }]
     // The dates a count was typed on must be the whole product now, and none of them moved: they are Set together or not at all, so otherwise the branch would not end at what was counted.
     const partOnly = Number(row.lot_lined) === 1 && (made.some((line) => line.moved_since_count) || Math.abs(made.reduce((sum, line) => sum + (line.seen ?? 0), 0) - Number(row.stock_now)) > 1e-9)
     units.push(...(partOnly ? made.map((line) => ({ ...line, moved_since_count: true })) : made))
