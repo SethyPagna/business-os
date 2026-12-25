@@ -4979,6 +4979,8 @@
   "product_already_saved": "This product was already saved with other details. Open it in Products to correct it. To add another product, discard this form first.",
   "product_already_out_of_stock": "Already out of stock.",
   "product_clear_stock_went_up": "Stock of {name} went up. Nothing was changed. Check it and press again.",
+  "product_branch_moved_from": "{count} product(s) moved from {branch}.",
+  "product_branch_not_moved_from": "{count} product(s) not moved from {branch}: {error}",
   "request_still_saving": "Still saving. Wait a moment and try again.",
   "product_save_result_unknown": "The product may already be saved. Check Products before saving again.",
   "money_precision_review_needed": "Nothing was saved: this was sent under older money rules that are no longer accepted. Keep the record as it is. A manager or admin can update its money details.",

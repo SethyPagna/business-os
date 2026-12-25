@@ -803,8 +803,8 @@ await runTest('product page save and delete actions use shared guards and bounde
   // The select-mode stock panel queues Items in the Stock Session; the page's
   // own bulk add (and its client-side redo) retired with BulkAddStockModal.
   assert.doesNotMatch(source, /'Bulk add product stock'|addStockToProducts/)
-  assert.match(source, /runProductStockMutation\([\s\S]*\(\) => productApi\.transferStock\([\s\S]*'Move product branch stock'/)
-  assert.match(source, /runProductStockMutation\([\s\S]*\(\) => productApi\.adjustStock\([\s\S]*'Initialize product branch stock'/)
+  assert.match(source, /runProductStockMutation\([\s\S]*\(\) => productApi\.transferStockBulk\([\s\S]*'Move product branch stock'/)
+  assert.doesNotMatch(source, /'Initialize product branch stock'/)
   assert.doesNotMatch(source, /await\s+(?:window\.api|productApi)\.(adjustStock|transferStock|createProduct|updateProduct|deleteProduct)\(/)
   assert.match(source, /finally \{[\s\S]*finishSingleAction\(productSaveInFlightRef\)/)
   // Delete now goes through DeleteConfirmModal (progress.md part 202: "show

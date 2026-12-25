@@ -139,16 +139,14 @@ test('PRODUCTS: the selection toolbar draws only the actions whose grant the rol
   assert.match(productsSource, /\{canEditSupplier \? \(\s*<div><label[^>]*>\{tr\('supplier', 'Supplier'\)\}<\/label>\s*<input[^>]*bulkEditForm\.supplier/)
 })
 
-test('PRODUCTS: the bulk Branch move skips (and counts) the rows that need Adjust / receive when the role lacks it, in the review and in the mover', () => {
-  // A product with no stock anywhere is moved by a zero-quantity add, POST /api/inventory/adjust, which the Worker refuses without Adjust.
+test('PRODUCTS: the bulk Branch move skips (and counts) the products with no stock, in the review and in the mover', () => {
+  // There is nothing to move; the zero-quantity add the page once sent is refused by the Worker for every role.
   assert.equal(productsSource.split('buildProductBranchMovePlan(').length - 1, 2, 'the review and the mover each plan the move')
-  assert.equal(productsSource.split('{ canInitialize: canAdjustInventoryStock }').length - 1, 2, 'both plan with the role\'s Adjust answer')
-  assert.ok(productsSource.includes("if (plan?.action === 'skip') skippedCount += 1"), 'the review counts what it will skip')
+  assert.ok(productsSource.includes("if (plan?.action === 'initialize' || plan?.action === 'skip') skippedCount += 1"), 'the review counts what it will skip')
   assert.ok(productsSource.includes("...(skippedCount ? [{ label: tr('bulk_branch_skipped_label', 'Skipped (no stock)'), value: skippedCount }] : [])"), 'the review shows the skipped count')
-  assert.ok(productsSource.includes("if (movePlan?.action === 'skip') {"), 'the mover leaves a skipped row out of the stock calls')
+  assert.ok(productsSource.includes("else if (movePlan?.action === 'initialize' || movePlan?.action === 'skip') skippedIds.push(productId)"), 'the mover leaves a skipped row out of the stock calls')
   assert.ok(productsSource.includes("tr('bulk_branch_skipped_note',"), 'the result says how many were skipped, translated')
-  const adjustCalls = productsSource.split('Initialize product branch stock').length - 1
-  assert.equal(adjustCalls, 1, 'the zero-quantity add has one caller: the initialize branch of the mover')
+  assert.doesNotMatch(productsSource, /Initialize product branch stock/, 'no zero-quantity add')
   // Both packs carry both strings, not an English placeholder in km.
   const en = JSON.parse(read('../src/lang/en.json')) as Record<string, string>
   const km = JSON.parse(read('../src/lang/km.json')) as Record<string, string>

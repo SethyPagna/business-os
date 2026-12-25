@@ -43,12 +43,13 @@ assert.deepEqual(recordedTransferReplay(moved, 'redo'), moved)
 // --- Wiring: field-only restores never touch stock; stock actions replay their record.
 const products = readFileSync(new URL('../src/components/products/Products.tsx', import.meta.url), 'utf8')
 const restore = products.slice(products.indexOf('const restoreProductSnapshots = useCallback'), products.indexOf('const refuseStockUndo = useCallback'))
-assert.ok(restore.length > 0 && !/restoreProductBranchStock|adjustStock\(|transferStock\(/.test(restore.split('const replayRecordedTransfers')[0]), 'edit / bulk / price Undo restores fields only')
+assert.ok(restore.length > 0 && !/restoreProductBranchStock|adjustStock\(|transferStock\(/.test(restore),'edit / bulk / price Undo restores fields only')
 // Set out of stock is one server request whose Undo is the server's own History entry: the page records none.
 assert.match(products, /productApi\.clearStock\(\{ client_request_id: pending\.id/)
 assert.doesNotMatch(products, /replayRecordedRemovals|clearProductStockByIds/)
-assert.match(products, /undo: \(\) => replayRecordedTransfers\(transfers, 'undo', 'Undo branch move'\)/)
-assert.match(products, /redo: \(\) => replayRecordedTransfers\(transfers, 'redo', 'Redo bulk branch change'\)/)
+// Change branch is the bulk transfer, whose Undo is the server's own entry with the exact dates.
+assert.match(products, /productApi\.transferStockBulk\(\{ \.\.\.body, client_request_id: id \}\)/)
+assert.doesNotMatch(products, /replayRecordedTransfers/)
 assert.doesNotMatch(products, /restoreProductSnapshots\([^)]*'Undo (out-of-stock action|branch move)'/, 'no stock action undoes through a snapshot')
 
 console.log('productHistoryStockReplay.test: OK')

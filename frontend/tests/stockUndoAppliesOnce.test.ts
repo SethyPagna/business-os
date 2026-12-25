@@ -85,10 +85,25 @@ const page = {
   user: { id: 1, name: 'Tester' },
 }
 
-const replayTransfers = build(callbackSource('replayRecordedTransfers'), page)
+function changeBranchPage() {
+  const sentBodies: Array<Record<string, any>> = []
+  let failure: Error | null = null
+  const move = build(callbackSource('moveProductsToBranch'), {
+    ...page,
+    productApi: { transferStockBulk: async (body: Record<string, any>) => {
+      sentBodies.push(body)
+      if (failure) { const error = failure; failure = null; throw error }
+      return { success: true }
+    } },
+    pendingMovesRef: { current: new Map() },
+    createClientRequestId,
+    // Products 1-3 sit at branch 1, product 4 at branch 3, product 5 nowhere.
+    fetchProductsByIds: async (ids: number[]) => ids.map((id) => ({ id, branch_stock: id === 5 ? [] : [{ branch_id: id === 4 ? 3 : 1, quantity: 10 }] })),
+  }) as (ids: number[], branchId: number) => Promise<any>
+  return { move, sentBodies, failNext: (error: Error) => { failure = error } }
+}
 
-const reset = () => { stock.clear(); receipts.clear(); sent.length = 0; refused = new Set(); lostAnswers = new Set(); clearAnswers = [] }
-const levels = (branchId = 1) => [1, 2, 3].map((productId) => onHand(productId, branchId))
+const reset = () => { sent.length = 0; clearAnswers = [] }
 
 function outOfStockPage(api: typeof productApi = productApi) {
   const rows = [1, 2, 3].map((id) => ({ id, stock_quantity: 10, branch_stock: [{ branch_id: 1, quantity: 10 }] }))
@@ -161,20 +176,25 @@ try {
     assert.deepEqual(seen.selections, [])
   })
 
-  await runTest('Undo of a branch move, one line refused, tapped twice: no line moves twice', async () => {
-    const moved = [1, 2, 3].map((productId) => ({ productId, fromBranchId: 1, toBranchId: 2, quantity: 10 }))
-    for (const productId of [1, 2, 3]) stock.set(key(productId, 2), 10 + (productId === 1 ? 4 : 0))
-    refused = new Set([3])
-    await assert.rejects(replayTransfers(moved, 'undo', 'Undo'))
-    await assert.rejects(replayTransfers(moved, 'undo', 'Undo'))
-    assert.deepEqual(levels(1), [10, 10, 0])
-    assert.deepEqual(levels(2), [4, 0, 10])
-    refused = new Set()
-    await replayTransfers(moved, 'undo', 'Undo')
-    await replayTransfers(moved, 'redo', 'Redo')
-    await replayTransfers(moved, 'undo', 'Undo')
-    assert.deepEqual(levels(1), [10, 10, 10])
-    assert.deepEqual(levels(2), [4, 0, 0])
+  await runTest('Change branch: three products are one request, and the page records no Undo of its own', async () => {
+    const { move, sentBodies } = changeBranchPage()
+    const result = await move([1, 2, 3], 2)
+    assert.equal(sentBodies.length, 1)
+    assert.deepEqual(sentBodies[0].items, [1, 2, 3].map((productId) => ({ productId, quantity: 10 })))
+    assert.deepEqual([sentBodies[0].fromBranchId, sentBodies[0].toBranchId, result.done, result.failedIds], [1, 2, 3, []])
+    assert.doesNotMatch(handlerSource('handleBulkChangeBranch'), /pushAction/)
+  })
+
+  await runTest('Change branch: the same id after a lost answer; two sources are two requests; no stock is skipped', async () => {
+    const { move, sentBodies, failNext } = changeBranchPage()
+    failNext(Object.assign(new Error('lost'), { status: 503 }))
+    const first = await move([1, 2, 3], 2)
+    assert.deepEqual([first.done, first.failedIds, first.groups[0].error], [0, [1, 2, 3], 'lost'])
+    await move([1, 2, 3], 2)
+    assert.equal(sentBodies[1].client_request_id, sentBodies[0].client_request_id)
+    const mixed = await move([1, 4, 5], 2)
+    assert.deepEqual(sentBodies.slice(2).map((body) => body.fromBranchId), [1, 3])
+    assert.deepEqual([mixed.done, mixed.skippedIds], [2, [5]])
   })
 } finally {
   globalThis.fetch = originalFetch
