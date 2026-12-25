@@ -4,7 +4,7 @@
 // The move's tables are made here, not by a migration. They are created first and dropped last: a trigger whose tables are
 // missing would fail every write.
 
-import { CopyRefusal, planSchema, quoteIdent, ridColumnFor, type MasterRow } from './dbCopyCore'
+import { CopyRefusal, MOVE_GEN_KEY_PREFIX, planSchema, quoteIdent, ridColumnFor, type MasterRow } from './dbCopyCore'
 import { stmt, type SqlDriver, type StmtResult } from './sql/driver'
 import { SqlError } from './sql/errors'
 
@@ -77,7 +77,7 @@ const CREATE_TABLES = [
   `CREATE TABLE IF NOT EXISTS ${MOVE_LOG_TABLE}(seq INTEGER PRIMARY KEY, tbl TEXT NOT NULL, rid INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS ${MOVE_KEY_TABLE}(tbl TEXT NOT NULL, keyno INTEGER NOT NULL, rid INTEGER NOT NULL, k TEXT, PRIMARY KEY(tbl,keyno,rid))`,
   `CREATE INDEX IF NOT EXISTS ${MOVE_KEY_INDEX} ON ${MOVE_KEY_TABLE}(tbl,keyno,k)`,
-  `CREATE TABLE IF NOT EXISTS ${MOVE_GAP_TABLE}(tbl TEXT PRIMARY KEY, found_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
+  `CREATE TABLE IF NOT EXISTS ${MOVE_GAP_TABLE}(tbl TEXT PRIMARY KEY)`,
 ]
 
 const MOVE_TABLES = [MOVE_ROUTE_TABLE, MOVE_LOG_TABLE, MOVE_KEY_TABLE, MOVE_GAP_TABLE]
@@ -204,10 +204,10 @@ function chunk<T>(items: T[], size: number): T[][] {
 const tableNames = (master: MasterRow[]) => new Set(master.filter((row) => row.type === 'table').map((row) => row.name))
 
 /** The route row, if capture has begun; `unmapped` as a list. */
-async function routeRow(driver: SqlDriver, tables: Set<string>): Promise<{ unmapped: string[] } | undefined> {
+async function routeRow(driver: SqlDriver, tables: Set<string>): Promise<{ gen: number; unmapped: string[] } | undefined> {
   if (!tables.has(MOVE_ROUTE_TABLE)) return undefined
-  const [row] = await rowsOf<{ unmapped: string }>(driver, `SELECT unmapped FROM ${MOVE_ROUTE_TABLE} WHERE id=1`)
-  return row && { unmapped: row.unmapped ? row.unmapped.split(',') : [] }
+  const [row] = await rowsOf<{ gen: number; unmapped: string }>(driver, `SELECT gen, unmapped FROM ${MOVE_ROUTE_TABLE} WHERE id=1`)
+  return row && { gen: Number(row.gen), unmapped: row.unmapped ? row.unmapped.split(',') : [] }
 }
 
 /** The replaced tables to leave without a key map, sorted; refused for a table that is not replaced. */
@@ -239,9 +239,10 @@ async function keyMapMatches(driver: SqlDriver, { table, rid, keys }: TableCaptu
  * `withoutKeyMap` names replaced tables whose replaced rows need not be logged, because nothing writes them in this
  * database. It is kept in the route row; a later run uses that and refuses another choice.
  *
- * A `gen` starts one log here: once that log is removed, the same `gen` is refused, because the new log starts at 1 again
- * and a follower of the old one would skip changes. The mark stays in system_flags after removal. It names the phase too,
- * so the mark copied from the other database does not refuse the follower's own install.
+ * While capture is there, only its own `gen` is taken. A `gen` starts one log here: once that log is removed, the same
+ * `gen` is refused, because the new log starts at 1 again and a follower of the old one would skip changes. The mark stays
+ * in system_flags after removal. It is this database's own: the copy leaves it out, and its negative row number is one D1
+ * never gives a new row.
  */
 export async function installCapture(driver: SqlDriver, options: GroupOptions & { phase: MovePhase; gen: number; withoutKeyMap?: readonly string[] }): Promise<{ gapTables: string[] }> {
   const tablesPerGroup = tablesPerGroupOf(options)
@@ -250,9 +251,10 @@ export async function installCapture(driver: SqlDriver, options: GroupOptions & 
   const tables = tableNames(master)
   const route = await routeRow(driver, tables)
   const begun = route !== undefined
+  if (route && route.gen !== options.gen) throw new CopyRefusal('move_gen_differs')
   const unmapped = keyMapChoice(options.withoutKeyMap ?? route?.unmapped ?? [])
   if (route && unmapped.join() !== route.unmapped.join()) throw new CopyRefusal('move_key_map_choice_differs')
-  const genMark = `database_move_gen:${options.phase}:${options.gen}`
+  const genMark = `${MOVE_GEN_KEY_PREFIX}${options.gen}`
   if (!begun) {
     const [marked] = await driver.atomic([stmt('SELECT 1 AS used FROM system_flags WHERE key=?', [genMark])], { readOnly: true })
     if (marked.rows.length) throw new CopyRefusal('move_gen_used')
@@ -269,7 +271,7 @@ export async function installCapture(driver: SqlDriver, options: GroupOptions & 
     ...CREATE_TABLES.map((sql) => stmt(sql)),
     ...GUARDS.filter((guard) => present.get(guard.name)?.sql !== guard.sql)
       .flatMap((guard) => [...(present.has(guard.name) ? [stmt(`DROP TRIGGER ${quoteIdent(guard.name)}`)] : []), stmt(guard.sql)]),
-    ...(begun ? [] : [stmt('INSERT INTO system_flags(key, value) VALUES(?, ?)', [genMark, '1'])]),
+    ...(begun ? [] : [stmt('INSERT INTO system_flags(rowid, key, value) SELECT min(coalesce(min(rowid), 0) - 1, -1), ?, ? FROM system_flags', [genMark, '1'])]),
     stmt(`INSERT INTO ${MOVE_ROUTE_TABLE}(id, phase, gen, unmapped) SELECT 1, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM ${MOVE_ROUTE_TABLE} WHERE id=1)`, [options.phase, options.gen, unmapped.join()]),
     ...(begun ? wanted.map((one) => stmt(`INSERT OR IGNORE INTO ${MOVE_GAP_TABLE}(tbl) VALUES(?)`, [one.table])) : []),
   ])
@@ -291,8 +293,8 @@ export async function clearCaptureGap(driver: SqlDriver, table: string): Promise
  * Drops the triggers and then the move's tables. Only a `live` database may be opened like this; any other phase has to be
  * named in `confirmPhase`. Each batch fails if the phase has changed since it was read.
  *
- * `live` and `ready` take writes anyway, so their tables go a group at a time (a table's three triggers together). In every
- * other phase the triggers are what keeps the database shut, so all of them go in one transaction: shut until it commits.
+ * A confirmed removal opens the database at once: its first transaction sets the phase to `live`. The tables then go a
+ * group at a time (a table's three triggers together); a removal cut off after that is finished without a confirmation.
  */
 export async function removeCapture(driver: SqlDriver, options: GroupOptions & { confirmPhase?: MovePhase } = {}): Promise<void> {
   const tablesPerGroup = tablesPerGroupOf(options)
@@ -302,15 +304,16 @@ export async function removeCapture(driver: SqlDriver, options: GroupOptions & {
   if (!present.size && !MOVE_TABLES.some((table) => tables.has(table))) return
   const phase = tables.has(MOVE_ROUTE_TABLE) ? (await rowsOf<{ phase: MovePhase }>(driver, `SELECT phase FROM ${MOVE_ROUTE_TABLE} WHERE id=1`))[0]?.phase : undefined
   if (!phase || (phase !== 'live' && phase !== options.confirmPhase)) throw new CopyRefusal('move_remove_needs_confirm')
-  const samePhase = `SELECT CASE WHEN EXISTS(SELECT 1 FROM ${MOVE_ROUTE_TABLE} WHERE id=1 AND phase='${phase}') THEN 1 ELSE json_extract('[1]','$[move_phase_changed]') END`
+  const phaseIs = (expected: MovePhase) => `SELECT CASE WHEN EXISTS(SELECT 1 FROM ${MOVE_ROUTE_TABLE} WHERE id=1 AND phase='${expected}') THEN 1 ELSE json_extract('[1]','$[move_phase_changed]') END`
+  if (phase !== 'live') await driver.atomic([stmt(phaseIs(phase)), stmt("UPDATE _move_route SET phase='live', hold_until=NULL WHERE id=1")])
+  const stillLive = phaseIs('live')
   const byTable = new Map<string, string[]>()
   for (const { name, tbl_name } of present.values()) {
     if (!isGuard(name)) byTable.set(tbl_name, [...(byTable.get(tbl_name) ?? []), `DROP TRIGGER IF EXISTS ${quoteIdent(name)}`])
   }
-  const size = phase === 'live' || phase === 'ready' ? tablesPerGroup : byTable.size || 1
-  const groups = chunk([...byTable.keys()].sort(), size).map((group) => group.flatMap((table) => byTable.get(table) as string[]))
+  const groups = chunk([...byTable.keys()].sort(), tablesPerGroup).map((group) => group.flatMap((table) => byTable.get(table) as string[]))
   const last = groups.pop() ?? []
-  await inGroups(driver, [...groups, [...last, ...dropTables]].map((group) => [samePhase, ...group]), options.pauseMs)
+  await inGroups(driver, [...groups, [...last, ...dropTables]].map((group) => [stillLive, ...group]), options.pauseMs)
 }
 
 /** `problems` names what is wrong, as `kind:object`. */

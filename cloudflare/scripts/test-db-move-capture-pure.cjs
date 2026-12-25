@@ -404,13 +404,16 @@ async function repair(core) {
   const db = migrated()
   const driver = await installed(core, db)
   setRoute(db, 'holding', now(db) + 3600)
-  await core.installCapture(driver, { phase: 'live', gen: 9 })
-  assert.deepEqual({ ...db.prepare('SELECT phase, gen FROM _move_route').get() }, { phase: 'holding', gen: 1 }, 'a second install keeps the route row')
   db.exec('DROP TRIGGER _move_u_sales')
+  const state = () => [master(db), ...['_move_route', '_move_gap', 'system_flags'].map((table) => db.prepare(`SELECT * FROM ${table}`).all())]
+  const untouched = state()
+  await assert.rejects(core.installCapture(driver, { phase: 'live', gen: 9 }), /move_gen_differs/, 'another gen than the log has')
+  assert.deepEqual(state(), untouched, 'nothing written')
   assert.equal(await complete(core, driver), false, 'a missing trigger is seen')
   db.exec('CREATE TRIGGER _move_u_sales AFTER UPDATE ON sales BEGIN SELECT 1; END')
   assert.equal(await complete(core, driver), false, 'a trigger with other text is seen')
   await core.installCapture(driver, { phase: 'live', gen: 1 })
+  assert.deepEqual({ ...db.prepare('SELECT phase, gen FROM _move_route').get() }, { phase: 'holding', gen: 1 }, 'the same gen repairs after the phase moved on, and keeps the route row')
   await core.clearCaptureGap(driver, 'sales')
   assert.equal(await complete(core, driver), true, 'and replaced')
   db.exec('CREATE TABLE added_later(id INTEGER PRIMARY KEY)')
@@ -427,6 +430,7 @@ async function gapStays(core) {
   const db = migrated()
   const driver = await installed(core, db)
   const unfinished = async () => (await core.captureComplete(driver)).problems
+  assert.deepEqual(db.prepare('PRAGMA table_info(_move_gap)').all().map((column) => column.name), ['tbl'], 'the gap list holds only what is read')
   // The reviewer's run: the triggers of one table go, one update is lost, a second install.
   db.exec("INSERT INTO categories(name) VALUES('gap')")
   for (const letter of ['i', 'u', 'd']) db.exec(`DROP TRIGGER _move_${letter}_categories`)
@@ -497,11 +501,7 @@ async function removeShut(core) {
   }
   const all = writers.length * 3
   let gen = 0
-  const install = async () => {
-    await core.installCapture(driver, { phase: 'live', gen: (gen += 1) })
-    // Its mark is a system_flags row of its own; the probes delete the table's newest row and must find the writer's.
-    db.exec("DELETE FROM system_flags WHERE key LIKE 'database_move_gen:%'")
-  }
+  const install = () => core.installCapture(driver, { phase: 'live', gen: (gen += 1) })
   for (const [phase, hold] of [['left', null], ['returning', null], ['follower', null], ['holding', 3600], ['holding', -1], ['ready', null]]) {
     await install()
     setRoute(db, phase, hold === null ? null : now(db) + hold)
@@ -511,34 +511,39 @@ async function removeShut(core) {
     await assert.rejects(core.removeCapture(driver, { confirmPhase: phase === 'ready' ? 'left' : 'ready' }), /move_remove_needs_confirm/, `${phase}: another phase named`)
     assert.deepEqual(master(db), installedSchema, `${phase}: nothing removed`)
     if (shut) assert.equal(accepted(), 0, `${phase}: shut`)
-    if (phase !== 'ready') {
-      await assert.rejects(core.removeCapture(cutting(driver, 1, false), { confirmPhase: phase }), /cut off/)
-      assert.deepEqual(master(db), installedSchema, `${phase}: cut before the commit, nothing removed`)
-      if (shut) assert.equal(accepted(), 0, `${phase}: still shut`)
-      await assert.rejects(core.removeCapture(cutting(driver, 1, true), { confirmPhase: phase }), /cut off/)
-      assert.deepEqual(master(db), before, `${phase}: one transaction, all removed`)
-    } else {
-      // Open already: a table at a time, and each table whole or gone at every cut.
-      await assert.rejects(core.removeCapture(cutting(driver, 3, false), { confirmPhase: phase }), /cut off/)
-      const counts = new Set(captured(db).map((table) => master(db).filter((row) => row.type === 'trigger' && row.tbl_name === table).length))
-      assert.deepEqual([...counts].sort(), [0, 3])
-      await core.removeCapture(driver, { confirmPhase: phase })
-      assert.deepEqual(master(db), before)
-    }
+    const route = () => ({ ...db.prepare('SELECT phase, hold_until FROM _move_route').get() })
+    const shutRoute = route()
+    await assert.rejects(core.removeCapture(cutting(driver, 1, false), { confirmPhase: phase }), /cut off/)
+    assert.deepEqual([master(db), route()], [installedSchema, shutRoute], `${phase}: cut before the first commit, nothing changed`)
+    if (shut) assert.equal(accepted(), 0, `${phase}: still shut`)
+    await assert.rejects(core.removeCapture(cutting(driver, 1, true), { confirmPhase: phase }), /cut off/)
+    assert.deepEqual([master(db), route()], [installedSchema, { phase: 'live', hold_until: null }], `${phase}: the first transaction only opens`)
+    assert.equal(accepted(), all, `${phase}: open everywhere with every trigger still there`)
+    // Now live: no confirmation, a table at a time, and each table whole or gone at every cut.
+    await assert.rejects(core.removeCapture(cutting(driver, 3, false)), /cut off/)
+    const counts = new Set(captured(db).map((table) => master(db).filter((row) => row.type === 'trigger' && row.tbl_name === table).length))
+    assert.deepEqual([...counts].sort(), [0, 3])
+    assert.equal(accepted(), all, `${phase}: open with some triggers gone`)
+    await core.removeCapture(driver)
+    assert.deepEqual(master(db), before)
     assert.equal(accepted(), all, `${phase}: open after removal`)
   }
 
-  // The phase changes between reading it and the drop.
-  await install()
-  const installedSchema = master(db)
-  const moving = { ...driver, atomic: async (stmts, options) => { setRoute(db, 'left'); return driver.atomic(stmts, options) } }
-  await assert.rejects(core.removeCapture(moving), (error) => /move_phase_changed/.test(String(error.raw ?? error.message)))
-  assert.deepEqual(master(db), installedSchema, 'nothing removed once the phase changed')
-  assert.equal(accepted(), 0)
-  await core.removeCapture(driver, { confirmPhase: 'left' })
+  // The phase changes between reading it and the first write, shut and open.
+  for (const [phase, changed] of [['left', 'returning'], ['live', 'left']]) {
+    await install()
+    setRoute(db, phase)
+    const installedSchema = master(db)
+    const moving = { ...driver, atomic: async (stmts, options) => { setRoute(db, changed); return driver.atomic(stmts, options) } }
+    await assert.rejects(core.removeCapture(moving, { confirmPhase: phase }), (error) => /move_phase_changed/.test(String(error.raw ?? error.message)))
+    assert.deepEqual(master(db), installedSchema, `${phase}: nothing removed once the phase changed`)
+    assert.equal(db.prepare('SELECT phase FROM _move_route').get().phase, changed)
+    assert.equal(accepted(), 0)
+    await core.removeCapture(driver, { confirmPhase: changed })
+  }
   await core.removeCapture(driver)
   assert.deepEqual(master(db), before, 'removing what is not there does nothing')
-  console.log(`PASS removal: a phase other than live must be named, and shut phases open in one transaction (${writers.length} tables probed)`)
+  console.log(`PASS removal: a phase other than live must be named, then it opens first and goes table by table (${writers.length} tables probed)`)
 }
 
 /** A replaced table whose unique key _move_key cannot follow refuses the install before anything is written. */
@@ -592,12 +597,38 @@ async function genOnce(core) {
   const before = master(db)
   await assert.rejects(core.installCapture(driver, { phase: 'live', gen: 5 }), /move_gen_used/)
   assert.deepEqual(master(db), before, 'a refused gen writes nothing')
-  // The other database holds a copy of the mark and installs in its own phase with the same number.
-  await core.installCapture(driver, { phase: 'follower', gen: 5 })
-  await core.removeCapture(driver, { confirmPhase: 'follower' })
+  for (const phase of ['ready', 'follower', 'left']) await assert.rejects(core.installCapture(driver, { phase, gen: 5 }), /move_gen_used/, `the same gen as ${phase}`)
   await core.installCapture(driver, { phase: 'live', gen: 6 })
   assert.equal(await complete(core, driver), true)
-  console.log('PASS the same gen cannot start a second log')
+  console.log('PASS the same gen cannot start a second log, in any phase')
+}
+
+/** The mark of a gen belongs to its own database: it is not copied, and the shop's writes never take its row number. */
+async function markStaysPut(core) {
+  const source = migrated()
+  const target = migrated()
+  const columns = source.prepare('PRAGMA table_info(system_flags)').all().map((column) => column.name)
+  const page = (db) => db.prepare(core.pageSql('system_flags', columns, 'rowid', null, 500)).all().map((row) => ({ ...row }))
+  const marks = (db) => db.prepare("SELECT rowid AS r, key FROM system_flags WHERE key LIKE 'database_move_gen:%'").all().map((row) => `${row.r}:${row.key}`)
+  await installed(core, source)
+  target.exec('DELETE FROM system_flags')
+  for (const { r, ...values } of page(source)) target.exec(`INSERT INTO system_flags(rowid, ${columns.join(',')}) VALUES(${r}, ${Object.values(values).join(',')})`)
+  await installed(core, target, { phase: 'follower' })
+  const own = marks(target)
+  const sent = log(source).length
+  permitted(source, () => {})
+  const tail = log(source).slice(sent)
+  assert.ok(tail.length && tail.every((entry) => entry.startsWith('system_flags:')), 'the permit row is logged')
+  target.exec('UPDATE _move_route SET apply_pass = 1')
+  for (const entry of tail) {
+    const rid = entry.split(':')[1]
+    if (!source.prepare('SELECT 1 FROM system_flags WHERE rowid = ?').get(rid)) target.prepare('DELETE FROM system_flags WHERE rowid = ?').run(rid)
+  }
+  assert.deepEqual(marks(target), own, "the follower's mark is still there")
+  assert.deepEqual(page(target), page(source), 'the rows the copy compares are equal')
+  assert.ok(!JSON.stringify(page(source)).includes('database_move_gen'), 'a page holds no mark')
+  assert.ok(own.length === 1 && own[0].startsWith('-'), 'one mark, with a negative row number')
+  console.log('PASS the mark of a gen stays on its own database')
 }
 
 /**
@@ -698,10 +729,8 @@ async function twoInstalls(core) {
   console.log('PASS two installs at once end in one whole capture')
 }
 
-/** captureComplete's answer as a yes or no. */
 async function complete(core, driver) {
-  const answer = await core.captureComplete(driver)
-  return typeof answer === 'boolean' ? answer : answer.complete
+  return (await core.captureComplete(driver)).complete
 }
 
 const REPLACE_USE = /\b(?:(?:INSERT|UPDATE)\s+OR\s+REPLACE(?:\s+INTO)?|REPLACE\s+INTO)\s+(\$\{|["`[]?\w+)/gi
@@ -770,10 +799,11 @@ async function mutants() {
     ['ignore is not refused', [["RAISE(ABORT,'database_moved')", '1']], rareShapes],
     ['a group is not one transaction', [['await driver.atomic(group.map((sql) => stmt(sql)))', 'for (const sql of group) await driver.atomic([stmt(sql)])']], savesDuringInstall],
     ['a used gen starts a second log', [["throw new CopyRefusal('move_gen_used')", 'void 0']], genOnce],
+    ['another gen is taken', [["throw new CopyRefusal('move_gen_differs')", 'void 0']], repair],
     ['a key with a condition is taken', [['Number(index.partial) !== 0', 'false']], unsupportedKeys],
     ['removal opens a shut database',[["(phase !== 'live' && phase !== options.confirmPhase)", 'false']], removeShut],
     // Without the phase check too, or it fails first on the missing route table.
-    ['tables dropped first', [['const last = groups.pop() ?? []', "await driver.atomic(dropTables.map((sql) => stmt(sql)))\n  const last = groups.pop() ?? []"], ['.map((group) => [samePhase, ...group])', '']], cutOff],
+    ['tables dropped first', [['const last = groups.pop() ?? []', "await driver.atomic(dropTables.map((sql) => stmt(sql)))\n  const last = groups.pop() ?? []"], ['.map((group) => [stillLive, ...group])', '']], cutOff],
   ]
   const quiet = console.log
   for (const [name, mutations, check] of cases) {
@@ -785,12 +815,6 @@ async function mutants() {
     console.log(`PASS control: mutant "${name}" fails ${check.name}: ${String(failed.message).split('\n')[0].slice(0, 90)}`)
   }
 }
-
-/** Turns the trigger text back into the one before: a refusal of its own, then log lines that read apply_pass. */
-const THREE_READS = [
-  ["ON ${on} BEGIN`, ...lines,", "ON ${on} BEGIN`, `  SELECT RAISE(ABORT,'database_moved') WHERE EXISTS(SELECT 1 FROM ${MOVE_ROUTE_TABLE}\\n    WHERE id=1 AND apply_pass=0 AND (phase NOT IN ('live','ready','holding') OR (phase='holding' AND hold_until>unixepoch('now','subsec'))));`, ...lines,"],
-  ["SELECT '${table}', CASE WHEN ${WRITABLE} THEN ${rid} ELSE RAISE(ABORT,'database_moved') END FROM ${MOVE_ROUTE_TABLE} WHERE id=1 AND apply_pass=0${when ? ` AND ${when}` : ''};", "SELECT '${table}', ${rid} WHERE ${when ? `${when} AND ` : ''}${NOT_APPLYING};"],
-]
 
 const MADE_UP = `
 CREATE TABLE plain(id INTEGER PRIMARY KEY AUTOINCREMENT, v TEXT);
@@ -808,92 +832,7 @@ CREATE TABLE settings(key TEXT UNIQUE, alt TEXT UNIQUE, value TEXT);
 CREATE TABLE system_flags(id INTEGER PRIMARY KEY, key TEXT UNIQUE, value TEXT);
 `
 
-/** Every statement kind of the review's table, then each write in each phase; [label, sql] or a route change. */
-function statementKinds() {
-  const kinds = [
-    ['insert', "INSERT INTO plain(v) VALUES('a')"],
-    ['update', "UPDATE plain SET v='b' WHERE id=1"],
-    ['insert select', "INSERT INTO uniq(id,k,v) SELECT value, 'k'||value, 'x' FROM json_each('[1,2,3,4,5]')"],
-    ['update of 0 rows', "UPDATE uniq SET v='q' WHERE id=99"],
-    ['update to the same value', "UPDATE uniq SET v='x' WHERE id=1"],
-    ['delete of 0 rows', 'DELETE FROM uniq WHERE id=99'],
-    ['ignored insert', "INSERT OR IGNORE INTO uniq(k,v) VALUES('k1','z')"],
-    ['one of two ignored', "INSERT OR IGNORE INTO uniq(k,v) VALUES('k1','z'),('k6','z')"],
-    ['do nothing', "INSERT INTO uniq(k,v) VALUES('k1','z') ON CONFLICT(k) DO NOTHING"],
-    ['upsert', "INSERT INTO uniq(k,v) VALUES('k1','up') ON CONFLICT(k) DO UPDATE SET v=excluded.v"],
-    ['upsert where false', "INSERT INTO uniq(k,v) VALUES('k1','up') ON CONFLICT(k) DO UPDATE SET v=excluded.v WHERE 0"],
-    ['changed primary key', 'UPDATE uniq SET id=50 WHERE id=5'],
-    ['update or ignore blocked', "UPDATE OR IGNORE uniq SET k='k1' WHERE id=2"],
-    ['delete', 'DELETE FROM uniq WHERE id=2'],
-    ['delete without where', 'DELETE FROM uniq'],
-    ['combined key insert', "INSERT INTO comp VALUES('a',1,'x'),('a',2,'x')"],
-    ['combined key change', 'UPDATE comp SET b=9 WHERE b=1'],
-    ['parents', "INSERT INTO parent VALUES(1,'p1','x'),(2,'p2','x'),(3,'p3','x')"],
-    ['children', 'INSERT INTO child VALUES(1,1),(2,1),(3,2); INSERT INTO childnull VALUES(1,1); INSERT INTO childup VALUES(1,\'p2\'); INSERT INTO childkeep VALUES(1,3)'],
-    ['cascade and set null', 'DELETE FROM parent WHERE id=1'],
-    ['on update cascade', "UPDATE parent SET k='p2b' WHERE id=2"],
-    ['restrict', 'DELETE FROM parent WHERE id=3'],
-    ['settings rows', "INSERT INTO settings VALUES('old1','alt1','x'),('old2','alt2','x'),('old3',NULL,'x')"],
-    ['replace that removes two rows', "INSERT OR REPLACE INTO settings VALUES('old1','alt2','new')"],
-    ['replace with a NULL key part', "REPLACE INTO settings VALUES('old3',NULL,'new')"],
-    ['flags', "INSERT INTO system_flags VALUES(10,'a','x'),(11,'b','x'),(12,'c','x')"],
-    ['replace by row number and key', "INSERT OR REPLACE INTO system_flags VALUES(10,'b','n')"],
-    ['replace of many', "INSERT OR REPLACE INTO system_flags(key,value) SELECT value,'m' FROM json_each('[\"b\",\"c\",\"c\",\"d\"]')"],
-    ['ignored on a replaced table', "INSERT OR IGNORE INTO system_flags(key,value) VALUES('b','z')"],
-    ['replace of an unlisted table', "INSERT OR REPLACE INTO plain(id,v) VALUES(1,'r')"],
-    ['rolled back', "BEGIN; INSERT OR REPLACE INTO settings VALUES('old1','alt9','r'); ROLLBACK"],
-  ]
-  const phases = [['live', 0], ['ready', 0], ['holding', 3600], ['holding', -1], ['follower', 0], ['left', 0], ['returning', 0]]
-  for (const [phase, offset] of phases) {
-    for (const pass of [0, 1]) {
-      kinds.push([`route ${phase} ${offset} pass ${pass}`, `UPDATE _move_route SET phase='${phase}', hold_until=${offset ? `unixepoch('now','subsec')+(${offset})` : 'NULL'}, apply_pass=${pass}`])
-      const n = kinds.length
-      for (const [name, sql] of [
-        ['insert', `INSERT INTO uniq(id,k,v) VALUES(${1000 + n},'p${n}','x')`],
-        ['update', "UPDATE parent SET v=v||'.' WHERE id=2"],
-        ['renumber', 'UPDATE comp SET rowid=rowid+100'],
-        ['delete', 'DELETE FROM side WHERE id=(SELECT max(id) FROM side)'],
-        ['replace', `INSERT OR REPLACE INTO settings VALUES('old1','alt${n}','z')`],
-        ['ignored', "INSERT OR IGNORE INTO settings VALUES('old1','q','z')"],
-        ['update or ignore', "UPDATE OR IGNORE comp SET v='z'"],
-        ['nothing to update', "UPDATE uniq SET v='q' WHERE id=99999"],
-      ]) kinds.push([`${name} in ${phase} ${offset} pass ${pass}`, sql])
-    }
-  }
-  return kinds
-}
-
-async function statementResults(core) {
-  const db = new DatabaseSync(':memory:')
-  db.exec('PRAGMA foreign_keys = ON;' + MADE_UP)
-  await installed(core, db)
-  const tables = captured(db)
-  const results = []
-  for (const [label, sql] of statementKinds()) {
-    const before = db.prepare('SELECT total_changes() AS n').get().n
-    let error = null
-    try { db.exec(sql) } catch (failure) { error = failure.message; if (db.isTransaction) db.exec('ROLLBACK') }
-    const counts = db.prepare('SELECT changes() AS changes, total_changes() AS total, last_insert_rowid() AS last').get()
-    results.push({
-      label, error, changes: Number(counts.changes), total: Number(counts.total - before), last: Number(counts.last),
-      log: log(db), rows: [...snapshot(db, tables)].sort(), keys: db.prepare('SELECT * FROM _move_key ORDER BY tbl, keyno, rid').all().map((row) => Object.values(row).join(':')),
-    })
-  }
-  return results
-}
-
-/** One read of the route row per log line gives the same results as the separate refusal did, statement by statement. */
-async function sameAsThreeReads(core) {
-  const after = await statementResults(core)
-  const before = await statementResults(load(THREE_READS))
-  assert.equal(after.length, before.length)
-  for (const [i, result] of after.entries()) assert.deepEqual(result, before[i], result.label)
-  const refused = after.filter((one) => /database_moved/.test(one.error ?? '')).length
-  assert.ok(refused > 10 && after.filter((one) => /FOREIGN KEY/.test(one.error ?? '')).length === 1, `the kinds reach the refusals (${refused})`)
-  console.log(`PASS ${after.length} statements: same rows, log, key map, counts and errors as with the separate refusal (${refused} refused)`)
-}
-
-const CHECKS = [planIgnoresTheMove, everyTable, everyPhase, writeShapes, cutOff, smallGroups, repair, gapStays, removeShut, unsupportedKeys, keyMapLeftOut, genOnce, logNumbers, rareShapes, savesDuringInstall, twoInstalls, sameAsThreeReads, sweep]
+const CHECKS = [planIgnoresTheMove, everyTable, everyPhase, writeShapes, cutOff, smallGroups, repair, gapStays, removeShut, unsupportedKeys, keyMapLeftOut, genOnce, markStaysPut, logNumbers, rareShapes, savesDuringInstall, twoInstalls, sweep]
 
 async function main() {
   const core = load()

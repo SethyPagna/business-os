@@ -361,16 +361,17 @@ async function removal({ driver, timed, groups, db, before }) {
   out(`Remove: ${(performance.now() - started).toFixed(0)} ms, ${groups.length} groups, longest ${Math.max(...groups).toFixed(0)} ms.`)
   assert.deepEqual(await master(db), before, 'removing leaves the schema byte-equal on D1')
   console.log('PASS removed: schema byte-equal')
-  // A database that has left: the removal is refused, then goes in one transaction.
+  // A database that has left: the removal is refused, then opens it and goes in the same groups.
+  const liveGroups = groups.length
   await core.installCapture(driver, { phase: 'left', gen: 2 })
   await assert.rejects(core.removeCapture(driver), /move_remove_needs_confirm/)
   groups.length = 0
   started = performance.now()
   await core.removeCapture(timed, { confirmPhase: 'left' })
-  out(`Remove in phase left: ${(performance.now() - started).toFixed(0)} ms, ${groups.length} transaction, ${Math.max(...groups).toFixed(0)} ms.`)
-  assert.equal(groups.length, 1)
+  out(`Remove in phase left: ${(performance.now() - started).toFixed(0)} ms, ${groups.length} groups, longest ${Math.max(...groups).toFixed(0)} ms.`)
+  assert.equal(groups.length, liveGroups)
   assert.deepEqual(await master(db), before)
-  console.log('PASS removed in phase left, one transaction')
+  console.log('PASS removed in phase left, a table at a time')
 }
 
 async function main() {
@@ -384,15 +385,18 @@ async function main() {
     let started = performance.now()
     await core.installCapture(timed, { phase: 'live', gen: 1 })
     const installMs = performance.now() - started
-    // The install leaves its mark in system_flags. The other world gets the same row, or their next row numbers differ.
-    await plain.db.prepare("INSERT INTO system_flags(key, value) VALUES ('database_move_gen:live:1', '1')").run()
+    const installed = await master(captured.db)
     assert.deepEqual(await core.captureComplete(driver), { complete: true, problems: [] }, 'installed on D1 with the text it compares')
     const triggers = (await master(captured.db)).filter((row) => row.type === 'trigger' && /^_move_[iud]_/.test(row.name)).length
     assert.equal(triggers, tables.length * 3)
     out(`# Capture cost on local D1`)
     out('')
     out(`${tables.length} tables, ${triggers} triggers. Install: ${installMs.toFixed(0)} ms, ${groups.length} groups, longest ${Math.max(...groups).toFixed(0)} ms.`)
-    if (PART in ROUTE_SETS) await routes(plain, captured, tables)
+    if (PART in ROUTE_SETS) {
+      await routes(plain, captured, tables)
+      assert.deepEqual(await core.captureComplete(driver), { complete: true, problems: [] }, 'the routes left capture complete')
+      assert.deepEqual(await master(captured.db), installed, 'the routes left the schema as the install did')
+    }
     if (PART === 'cost') {
       const slower = await sales(plain, captured)
       await cancels(plain, captured)

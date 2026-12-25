@@ -162,8 +162,13 @@ const valueExpr = (column: string): string => {
 /** The mark `unlock` leaves on the database being left (lib/dbCopy.ts). */
 export const MOVE_LIVE_KEY = 'database_move_live'
 
-/** Rows that are not copied or compared: the start-up check's per-build cache, and the mark left on an old database. */
-const NOT_COPIED_ROWS: Readonly<Record<string, string>> = { system_flags: `key NOT IN ('core_invariants_build', '${MOVE_LIVE_KEY}')` }
+/** How change capture's used-`gen` marks begin (lib/moveCapture.ts). Compared with substr: `_` is a wildcard in LIKE. */
+export const MOVE_GEN_KEY_PREFIX = 'database_move_gen:'
+
+/** Rows that are not copied or compared: the start-up check's per-build cache, and the marks one database keeps for itself. */
+const NOT_COPIED_ROWS: Readonly<Record<string, string>> = {
+  system_flags: `key NOT IN ('core_invariants_build', '${MOVE_LIVE_KEY}') AND substr(key, 1, ${MOVE_GEN_KEY_PREFIX.length}) <> '${MOVE_GEN_KEY_PREFIX}'`,
+}
 
 function rowFilter(table: string, rid: string, after: string | null): string {
   const parts = [...(after === null ? [] : [`${rid} > ${after}`]), ...(NOT_COPIED_ROWS[table] ? [NOT_COPIED_ROWS[table]] : [])]
