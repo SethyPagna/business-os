@@ -85,7 +85,9 @@ async function countApprove() {
   const old = await submit(w, 'emp1', [plain(102, 10)]); w.raw.prepare('UPDATE inventory_check_sessions SET approval_state=NULL,waiting_at=NULL WHERE id=?').run([old.json.item.id])
   const legacy = await approveCount(w, 'admin', old.json.item.id); assert.equal(legacy.status, 409); assert.equal(legacy.json.code, 'inventory_check_count_not_waiting')
   const task = await issue(w, [103]); const notCount = await approveCount(w, 'admin', task); assert.equal(notCount.status, 409)
-  // own count: barred while another approver exists, allowed for the only one
+  // an administrator approves a count of their own while other approvers exist (owner, 25 Dec 2026)
+  const adminsOwn = (await submit(w, 'admin', [plain(104, 10)])).json.item.id, approved = await approveCount(w, 'admin', adminsOwn); assert.equal(approved.status, 200, JSON.stringify(approved.json)); assert.equal(row(w, adminsOwn).approved_by, 71)
+  // own count of anyone else: barred while another approver exists, allowed for the only one
   const mine = (await submit(w, 'approver', [plain(104, 10)])).json.item.id
   const own = await approveCount(w, 'approver', mine); assert.equal(own.status, 403); assert.equal(own.json.code, 'inventory_check_self_approval')
   assert.equal((await approveCount(w, 'approver2', mine)).status, 200, 'another approver may')
@@ -295,6 +297,9 @@ async function queue() {
   // the own-count rule shows in the queue too
   const mine = (await submit(w, 'approver', [plain(105, 10)])).json.item.id
   assert.equal((await list('approver')).json.items.find((i) => i.id === mine).review.can_approve, false); assert.equal((await list('approver2')).json.items.find((i) => i.id === mine).review.can_approve, true)
+  const adminsOwn = (await submit(w, 'admin', [plain(105, 10)])).json.item.id
+  assert.equal((await list('admin')).json.items.find((i) => i.id === adminsOwn).review.can_approve, true, 'an administrator is offered their own count'); assert.equal((await ic(w, 'admin', 'GET', `/sessions/${adminsOwn}`)).json.review.can_approve, true)
+  assert.equal((await approveCount(w, 'admin', adminsOwn)).status, 200)
   // finishing the task by approval moves its submission out of the task and into approved
   assert.equal((await submit(w, 'emp1', [plain(104, 10)], { taskId: task })).json.task.waiting, true)
   assert.equal((await approveTask(w, 'admin', task)).status, 200)

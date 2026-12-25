@@ -287,8 +287,8 @@ function formatWindow(minutes: number): string {
 //     already refused upstream -- so in practice the flag below is what
 //     makes this branch fire.
 //
-//   * the sale carries S4-2's sticky `stock_skipped` flag: an admin completed
-//     it WITHOUT moving stock. held() would say the units are out, so a naive
+//   * the sale carries the `stock_skipped` mark (set by the import or a
+//     migration): the app never took its units. held() would say the units are out, so a naive
 //     restore on a decrease would INVENT stock that never left. The flag is
 //     sticky precisely so every later transition keeps skipping, and an
 //     amendment is a later transition.

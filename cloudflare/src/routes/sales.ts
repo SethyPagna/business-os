@@ -156,6 +156,8 @@ import {
   guardSaleStatusTransition,
   normalizeCancelReason,
   planSaleStockTransition,
+  SKIP_STOCK_RETIRED,
+  skipStockRefused,
   type CancelReason,
   type SaleItemAllocation,
   addImportedReturnedQuantities,
@@ -2336,22 +2338,13 @@ app.patch('/:id/status', async (c) => {
     client_request_id?: string
     expected_exchange_rate?: number | string
     replace_existing_payment?: boolean
-    // S4-2: admin-only "Don't touch stock" -- change the status and move
-    // NO stock (see lib/saleTransitions.ts's planSaleStockTransition for
-    // why, and why it is sticky once set).
+    // Retired "Don't touch stock" tick (lib/saleTransitions.ts, skipStockRefused).
     skip_stock?: boolean
     [key: string]: unknown
   }>().catch(() => ({} as Record<string, unknown>))
   const saleStatus = String(body.sale_status || '')
 
-  // S4-2, server side. The UI hides the toggle behind an admin check AND a
-  // lock, but a hidden control is not a permission: the flag is refused
-  // here for anyone who is not an administrator, using the same
-  // isAdminControlUser() gate that guards user management, device approval
-  // and loyalty awards (reserved `admin` username, `admin` role code, or an
-  // explicit permissions.all grant). Refused loudly -- never silently
-  // downgraded to a normal stock-moving transition, which would deduct
-  // units the caller explicitly said not to touch.
+  // skip_stock is still read: old open pages and saved requests send it. A non-admin is refused; see skipStockRefused.
   const skipStockRequested = body.skip_stock === true || String(body.skip_stock ?? '') === 'true'
   if (skipStockRequested && !isAdminControlUser(user)) {
     return c.json({ error: 'Only an admin can change status without moving stock.', code: 'sale_status_no_stock_admin_only' }, 403)
@@ -2491,15 +2484,9 @@ app.patch('/:id/status', async (c) => {
     }, 400)
   }
 
-  // S4-2: is this transition outside the stock ledger? Either the admin
-  // asked for it now, or this sale was ALREADY marked stock-skipped by an
-  // earlier transition. The second half is the important one: a sale that
-  // reached `completed` without the system deducting anything must never
-  // later "give back" units it never took (a cancel would compute
-  // delta = 0 - held(completed) and invent stock). Once skipped, always
-  // skipped -- see the long note on planSaleStockTransition.
-  const saleAlreadyStockSkipped = Number(sale.stock_skipped || 0) === 1
-  const skipStock = skipStockRequested || saleAlreadyStockSkipped
+  // The mark is set only by the sales import and by migrations. A marked sale never took units, so it never gives any back.
+  if (skipStockRefused(skipStockRequested, sale.stock_skipped)) return c.json(SKIP_STOCK_RETIRED, 400)
+  const skipStock = Number(sale.stock_skipped || 0) === 1
 
   // Cancelling requires its reason (Mistake / Buyer didn't buy / Other +
   // note), and may carry the lost fee -- e.g. a delivery fee the shop
@@ -2673,21 +2660,6 @@ app.patch('/:id/status', async (c) => {
   if (body.notes !== undefined && !emptySettlementNote) {
     updates.push('notes = @notes')
     updateParams.notes = body.notes
-  }
-
-  // S4-2: WRITE DOWN that stock was deliberately not moved (migration
-  // 0114). Without this a sale whose deduction was skipped on purpose is
-  // indistinguishable, next month, from one whose deduction was lost to a
-  // bug -- and the flag is also what makes the skip sticky, so the sale's
-  // later transitions cannot invent the units back. Stamped once, on the
-  // transition that first skipped; re-marking is a no-op.
-  if (skipStockRequested && !saleAlreadyStockSkipped) {
-    updates.push(
-      'stock_skipped = 1',
-      "stock_skipped_at = datetime('now')",
-      'stock_skipped_by_name = @stock_skipped_by_name',
-    )
-    updateParams.stock_skipped_by_name = actorSnapshot(user)
   }
 
   // Y10: the payment for an awaiting-payment sale is decided when it is
@@ -3170,14 +3142,11 @@ app.patch('/:id/status', async (c) => {
       ...(oldStatus === 'cancelled' && sale.cancel_fee_id ? { removedCancelFeeId: sale.cancel_fee_id } : {}),
       restoredUnits: plan.restoredUnits,
       deductedUnits: plan.deductedUnits,
-      // S4-2: the second half of "record that stock was deliberately
-      // skipped" -- the sale carries the flag, the audit trail carries WHO,
-      // WHEN, HOW MANY units were not moved, and whether this transition
-      // asked for it or merely inherited an earlier skip.
+      // A marked sale: the audit trail says how many units were not moved.
       ...(skipStock ? {
         stockSkipped: true,
         stockSkippedUnits: totalSkippedUnits,
-        stockSkipSource: skipStockRequested ? 'requested' : 'sale_already_stock_skipped',
+        stockSkipSource: 'sale_already_stock_skipped',
       } : {}),
     }),
     // The cancel fee is an expense row; a sale entering or leaving 'cancelled' also adds or drops its courier row on

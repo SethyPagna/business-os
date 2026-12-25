@@ -122,13 +122,14 @@ async function workerExists(api) {
 }
 
 export async function runBefore(env, { fetch: fetchImpl = fetch, log = console.log, readConfig = () => readFileSync(CONFIG_PATH, 'utf8'), writeConfig = (text) => writeFileSync(CONFIG_PATH, text) } = {}) {
+  // First, so that a missing Cloudflare name stops the run before anything is read or asked.
+  const api = makeApi(env, fetchImpl)
   const config = readConfig()
   const problems = configProblems(config)
   if (problems.length) {
     problems.forEach((p) => log('FAIL ' + p))
     throw new GuardError('The config is not the console\'s own. Nothing was changed.')
   }
-  const api = makeApi(env, fetchImpl)
   const address = await addressOf(api)
   if (await workerExists(api)) {
     let marker = ''

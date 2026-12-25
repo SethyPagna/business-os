@@ -24,7 +24,6 @@
     scan: 'M4 8V5h3 M17 5h3v3 M20 16v3h-3 M7 19H4v-3 M7 12h10',
     filter: 'M4 5h16l-6 7v6l-4 2v-8z',
     bell: 'M6 16v-5a6 6 0 1112 0v5l2 2H4z M10 20a2 2 0 004 0',
-    moon: 'M20 14A8 8 0 0110 4a8 8 0 1010 10z',
     globe: 'M12 3a9 9 0 100 18 9 9 0 000-18z M3 12h18 M12 3c2.5 2.5 3.5 5.5 3.5 9s-1 6.5-3.5 9c-2.5-2.5-3.5-5.5-3.5-9s1-6.5 3.5-9',
     dash: 'M4 4h7v7H4z M13 4h7v4h-7z M13 10h7v10h-7z M4 13h7v7H4z',
     pos: 'M3 4h2l2.4 11h10.2L20 7H6 M9 20.5a.5.5 0 100-1 .5.5 0 000 1 M17 20.5a.5.5 0 100-1 .5.5 0 000 1',
@@ -33,11 +32,9 @@
     cash: 'M12 3a9 9 0 100 18 9 9 0 000-18z M14.5 9.5c-.4-.9-1.4-1.5-2.5-1.5-1.4 0-2.5.8-2.5 2s1 1.7 2.5 2 2.5.8 2.5 2-1.1 2-2.5 2c-1.1 0-2.1-.6-2.5-1.5 M12 6.5V8 M12 16v1.5',
     users: 'M16 20v-1a4 4 0 00-4-4H8a4 4 0 00-4 4v1 M10 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7 M20 20v-1a4 4 0 00-3-3.9 M16 4.2a3.5 3.5 0 010 6.6',
     receipt: 'M6 3h12v18l-3-2-3 2-3-2-3 2z M9 8h6 M9 12h6',
-    folder: 'M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z',
     chevL: 'M15 5l-7 7 7 7',
     chevD: 'M6 9l6 6 6-6',
     plus: 'M12 5v14 M5 12h14',
-    minus: 'M5 12h14',
     x: 'M6 6l12 12 M18 6L6 18',
     dots: 'M12 5h.01 M12 12h.01 M12 19h.01',
     eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z M12 9a3 3 0 100 6 3 3 0 000-6',
@@ -69,6 +66,7 @@
     imgdown: 'M4 5h16v14H4z M4 16l5-5 4 4 3-3 4 4 M9 9h.01',
     save: 'M5 4h12l2 2v14H5z M8 4v5h7V4 M8 20v-6h8v6',
     chevU: 'M6 15l6-6 6 6',
+    sliders: 'M4 6h10 M18 6h2 M4 12h2 M10 12h10 M4 18h8 M16 18h4 M16 4v4 M8 10v4 M14 16v4',
     chevR: 'M9 5l7 7-7 7',
     arrowL: 'M19 12H5 M11 6l-6 6 6 6',
     list: 'M8 6h12 M8 12h12 M8 18h12 M4 6h.01 M4 12h.01 M4 18h.01',
@@ -132,7 +130,7 @@
     return box
   }
 
-  const TAB_ICON = { sales: 'cash', returns: 'rotate', expenses: 'handcoins', reports: 'barchart', customers: 'users', suppliers: 'building', delivery: 'truck', conflicts: 'tri', products: 'box', dashboard: 'dash' }
+  const TAB_ICON = { sales: 'cash', returns: 'rotate', expenses: 'handcoins', reports: 'barchart', customers: 'users', suppliers: 'building', delivery: 'truck', conflicts: 'tri', products: 'box', dashboard: 'dash', settings: 'gear', t_backup: 'save' }
 
   const topTabs = (ctx, keys, active, nav) => {
     const row = foldRow({ label: ctx.T('sections_label'), more: ctx.T('more_actions'), onText: ctx.T('fold_on'), act: 'top', current: active,
@@ -266,7 +264,7 @@
         it.icon ? ic(it.icon) : null, h('span', { class: 'grow' }, it.text), count(it), marked ? ic('check') : null)
     }
     const pop = popover(more, () => hidden().map((i) => menuItem(items[i], false)).concat(extras.flatMap((x) => [x.head ? h('div', { class: 'fold-head' }, x.head) : null, menuItem(x, true)])), 'fold-menu', { menu: true, label: o.label })
-    const box = h('div', { class: 'fold' + (o.fill ? ' fill' : ''), 'data-fold': '' }, row, pop, probe)
+    const box = h('div', { class: 'fold' + (o.fill ? ' fill' : ''), 'data-fold': '', 'data-n': items.length }, row, pop, probe)
     const inRow = (el) => el.parentNode === row
 
     const marks = () => {
@@ -301,7 +299,7 @@
         const cut = short && it.short
         b.querySelector('.fold-t').textContent = cut ? it.short : it.text
         if (cut) {
-          b.setAttribute('aria-label', it.text + (it.n ? ' ' + it.n() : ''))
+          b.setAttribute('aria-label', it.text + (it.n && String(it.n()) ? ' ' + it.n() : ''))
           b.setAttribute('title', it.text)
         } else {
           b.removeAttribute('aria-label')
@@ -381,7 +379,8 @@
       name.removeAttribute('aria-invalid')
       name.removeAttribute('aria-describedby')
     })
-    const lab = (k, el, star) => h('label', null, h('span', null, T(k) + (star ? ' *' : '')), el)
+    name.setAttribute('aria-required', 'true')
+    const lab = (k, el, star) => h('label', null, h('span', null, T(k), star ? req() : null), el)
     const body = h('div', { class: 'form' }, h('div', null, lab('name', name, true), err), lab('phone_number', phoneIn), lab('email', emailIn), lab('membership_number', memIn), lab('gender', genIn), lab('contact_options', conIn))
     const save = () => {
       const v = name.value.trim()
@@ -409,5 +408,18 @@
     ctx.modal({ raw: win(ctx, title, body, foot), label: title, cls: 'win-back', focus: name })
   }
 
-  root.BOSUI = { h, ic, art, tick, seg, reduced, topTabs, NS, win, popover, popOptions, foldRow, closeMenu, customerDialog }
+  // Phone: a table cannot fit, so each row is a card. Line 1: name and amount. Line 2: sub and side.
+  // Line 3: note and tag.
+  const rowList = (rows) => h('ul', { class: 'rlist' }, rows.map((r) => {
+    const line = (cls, a, b) => (a || b ? h('span', { class: 'r-ln ' + cls }, h('span', { class: 'r-cut', title: typeof a === 'string' ? a : null }, a || ''), b || null) : null)
+    const text = h('span', { class: 'r-txt' }, line('r-l1', r.name, h('b', { class: 'r-amt' }, r.amount)), line('r-l2', r.sub, r.side ? h('span', null, r.side) : null), line('r-l3', r.note, r.tag))
+    const face = [r.art || null, text]
+    return h('li', { data: r.data, class: [r.own ? 'own' : '', r.strong ? 'strong' : ''].join(' ').trim() || null },
+      r.act ? h('button', { type: 'button', class: 'rowbtn', data: { act: r.act }, on: { click: r.run } }, face) : h('div', { class: 'rowbtn' }, face))
+  }))
+
+  // The star of a needed field.
+  const req = () => h('i', { class: 'req', 'aria-hidden': 'true' }, '*')
+
+  root.BOSUI = { h, ic, art, tick, seg, reduced, topTabs, NS, win, popover, popOptions, foldRow, closeMenu, customerDialog, rowList, req }
 })(window)

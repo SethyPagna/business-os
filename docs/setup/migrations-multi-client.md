@@ -110,7 +110,7 @@ a ledger stamp, and then only the migrations numbered 0270 and later run on it.
 4. Stamp `d1_migrations` with the 215 file names 0001 to 0269, in file order.
 5. Verify the `sqlite_master` fingerprint equals the baseline's, the ledger count is 215, and every
    business table is empty.
-6. `wrangler d1 migrations apply` now sees 0270 and later as the only pending files: the 42 files 0270 to 0336 (29 SCHEMA, 12 GENERIC-DATA, and 0310 which forces a role policy but changes nothing on an empty `roles` table; all pass the lint) and anything newer. They write the generic rows listed in `test-migration-fresh-chain-rows-pure.cjs` (six `system_flags` keys and the count-population stamp).
+6. `wrangler d1 migrations apply` now sees 0270 and later as the only pending files: the 43 files 0270 to 0337 (29 SCHEMA, 13 GENERIC-DATA, and 0310 which forces a role policy but changes nothing on an empty `roles` table; all pass the lint) and anything newer. They write the generic rows listed in `test-migration-fresh-chain-rows-pure.cjs` (six `system_flags` keys and the count-population stamp).
 
 Locally, one command does 3 to 5 and refuses anything but an empty database:
 

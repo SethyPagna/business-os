@@ -11,8 +11,14 @@
 # Worker with the target's name already exists and is not this site (the forwarding deploy may replace
 # only the old home page), and checks the public address afterwards (the files that must be public, the
 # files that must not, the security headers).
-# Order: deploy target site first. The forward run refuses to touch home until the FlexOS address serves the site
-# and the account subdomain matches the address written in the forwarding pages. After either deploy the guard
+# About the two Cloudflare secrets: when the environment lacks one, GitHub silently uses a repository-level secret of the same
+# name, and a job cannot see which level a value came from. Other workflows here use the same two names for another account.
+# So the guard does not trust where the secrets came from: before anything is made it asks Cloudflare for the account's
+# workers.dev subdomain, which belongs to exactly one account, and refuses every account but the expected one. A missing name
+# stops it too.
+# For the repository owner: keep both secrets set in the environment bm, and no repository-level copy that no workflow needs.
+# Order: deploy target site first. The forward run refuses to touch home until the FlexOS address serves the site.
+# After either deploy the guard
 # compares the live index.html with the one in the checked-out ref.
 # Settings live in ops/site/wrangler.toml and ops/site-forward/wrangler.toml; site/_headers and
 # site/.assetsignore ship with the site, ops/site-forward/_headers with the forwarding pages.
