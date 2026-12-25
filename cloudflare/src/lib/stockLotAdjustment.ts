@@ -85,8 +85,7 @@ import { executeStockTransaction, StockTransactionUnavailableError, StockTransac
 import { requireReceivingBranch, receivingBranchAssertion, isReceivingBranchError, RECEIVING_BRANCH_INACTIVE } from './receivingBranch'
 import { resolveMovementCostSnapshot, type MovementCostPair } from './movementCostSnapshot'
 import { planHoldAsTagged } from './damagedLotActions'
-import { TILL_LOT_ORDER_SQL, type StockWriteStatement } from './productBatches'
-import { spreadTotal } from './countSpread'
+import type { StockWriteStatement } from './productBatches'
 import type { StockConditionTag } from './stockCondition'
 import { STOCK_REASON_MAX_LENGTH, stockReasonTooLong } from './stockReason'
 import { broadcast } from '../durable-objects/broadcastHub'
@@ -439,6 +438,9 @@ export async function applyStockLotSetDates(
     if (refusal) return { status: 409, body: refusal }
     throw error
   }
+  // Loaded only for a spread of one total: every other Set reads and imports as before.
+  const spread = request.total === undefined ? null
+    : { order: (await import('./productBatches')).TILL_LOT_ORDER_SQL, of: (await import('./countSpread')).spreadTotal }
   const facts = await db.prepare(`SELECT
       (SELECT name FROM products WHERE id=@product) AS product_name,
       (SELECT name FROM branches WHERE id=@branch) AS branch_name,
@@ -446,10 +448,10 @@ export async function applyStockLotSetDates(
       EXISTS(SELECT 1 FROM branch_stock WHERE product_id=@product AND branch_id=@branch) AS branch_exists,
       (SELECT json_group_array(json_object('b',b.id,'cost',b.unit_cost_usd,'received',b.received_at,'active',b.is_active,'lot',s.quantity))
         FROM json_each(@ids) j CROSS JOIN product_batches b ON b.id=j.value AND b.variant_product_id=@product
-        CROSS JOIN branch_batch_stock s ON s.batch_id=b.id AND s.branch_id=@branch) AS dates${request.total === undefined ? '' : `,
+        CROSS JOIN branch_batch_stock s ON s.batch_id=b.id AND s.branch_id=@branch) AS dates${!spread ? '' : `,
       (SELECT json_group_array(json_object('b',d.id,'q',d.quantity)) FROM (SELECT pb.id AS id, s.quantity AS quantity
         FROM product_batches pb CROSS JOIN branch_batch_stock s ON s.batch_id=pb.id AND s.branch_id=@branch
-        WHERE pb.variant_product_id=@product AND pb.is_active=1 AND s.quantity>0 ORDER BY ${TILL_LOT_ORDER_SQL}) d) AS stocked`}`)
+        WHERE pb.variant_product_id=@product AND pb.is_active=1 AND s.quantity>0 ORDER BY ${spread.order}) d) AS stocked`}`)
     .get<{ product_name: string | null; branch_name: string | null; branch_quantity: number; branch_exists: number; dates: string | null; stocked?: string | null }>(
       { product: request.productId, branch: request.branchId, ids: JSON.stringify(request.lots.map(line => line.batchId)) })
   if (!facts?.product_name) return { status: 404, body: { error: 'Product not found' } }
@@ -465,9 +467,9 @@ export async function applyStockLotSetDates(
   const moved = (shown: number, now: number) => Math.abs(shown - now) > 1e-9
   if (moved(request.expectedBranchQuantity, branchQuantity) || request.lots.some(line => moved(line.expectedLotQuantity, read.get(line.batchId)!.lot))) return changedSince()
   // A spread of one total: exactly the lines the rule gives on the dates as they are now, and the branch ends at the total. The sender's arithmetic is never trusted.
-  if (request.total !== undefined) {
+  if (spread) {
     const stocked = (JSON.parse(facts.stocked || '[]') as Array<{ b: number; q: number }>).map(date => ({ batchId: date.b, quantity: date.q }))
-    const ours = spreadTotal(stocked, branchQuantity, request.total)
+    const ours = spread.of(stocked, branchQuantity, request.total!)
     const sent = new Map(request.lots.map(line => [line.batchId, line.quantity]))
     if (ours.uncovered || ours.lines.length !== request.lots.length || ours.lines.some(line => !sent.has(line.batchId) || moved(sent.get(line.batchId)!, line.to))) return changedSince()
   }
