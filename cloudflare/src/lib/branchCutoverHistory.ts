@@ -51,6 +51,8 @@ export const CUTOVER_HISTORY_RULES: Readonly<Record<string, CutoverHistoryRule>>
   'product.fill_details': 'leave',
   'branch.update': 'close_if_either',
   'stock.transfer': 'close',
+  // Set Out of Stock: over-closed on purpose (its Undo would put stock back at the retired branch).
+  'stock.clear': 'close',
   // Over-close (design §1.3): a group merge's per-product content lives in child
   // snapshots; closing only removes a Redo that would re-fold on today's stock.
   'product.merge.group': 'close',

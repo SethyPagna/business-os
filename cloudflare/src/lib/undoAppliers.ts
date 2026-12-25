@@ -3986,6 +3986,15 @@ const APPLIERS: Record<string, UndoApplierDef> = {
   [CUSTOMER_GENDER_RESTORATION_KIND]: { permission: 'contacts', action: 'edit', run: replayCustomerGenderRestoration },
   // 6.0.992 update of a locked return's money details: full Returns access with Edit, checked again inside the replay.
   [RETURN_LEGACY_CONVERT_KIND]: { permission: 'returns', action: 'edit', run: replayLegacyReturnConversion },
+  // Set Out of Stock (lib/stockClear.ts): every unit goes back to its own date, or all are taken again.
+  'stock.clear': {
+    permission: 'inventory', action: 'adjust',
+    run: async (payload, ctx) => {
+      if (!ctx.user || !ctx.historyId) throw new UndoConflictError('Stock correction history context is required.')
+      const { replayStockClear } = await import('./stockClear')
+      await replayStockClear(ctx.env, ctx.user, ctx.direction, ctx.historyId, ctx.generation, payload)
+    },
+  },
   // Scoped Set (lib/stockLotAdjustment.ts): the server moves exactly the
   // recorded lot and branch delta of one generation and refuses 409 when the
   // lot or branch can no longer cover it.

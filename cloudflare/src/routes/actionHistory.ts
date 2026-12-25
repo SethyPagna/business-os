@@ -143,7 +143,7 @@ function isServerManagedPayload(value: unknown): boolean {
   if (!value || typeof value !== 'object') return false
   const payload = value as Record<string, unknown>
   const kind = String(payload.applier || '')
-  return kind === CUSTOMER_GENDER_RESTORATION_KIND || kind === RETURN_LEGACY_CONVERT_KIND || kind === TRANSFER_OPERATION_KIND || kind === STOCK_LOT_SET_KIND || kind === STOCK_IN_LINE_EDIT_KIND || SERVER_BULK_KINDS.has(kind) || kind === PRODUCT_MERGE_GROUP_ACTION_KIND || kind === PRODUCT_REMOVE_ACTION_KIND
+  return kind === CUSTOMER_GENDER_RESTORATION_KIND || kind === RETURN_LEGACY_CONVERT_KIND || kind === TRANSFER_OPERATION_KIND || kind === STOCK_LOT_SET_KIND || kind === STOCK_IN_LINE_EDIT_KIND || kind === 'stock.clear' || SERVER_BULK_KINDS.has(kind) || kind === PRODUCT_MERGE_GROUP_ACTION_KIND || kind === PRODUCT_REMOVE_ACTION_KIND
     || (kind === 'product.merge' && payload.merge_version === 3)
     || (kind === SALE_ADD_ITEMS_ACTION_KIND && typeof payload.operation_id === 'string' && payload.operation_id.length > 0)
 }
@@ -500,6 +500,7 @@ function serverReplayBumpNamespaces(applierName: string, payload: Record<string,
     case TRANSFER_OPERATION_KIND: return ['products']
     case STOCK_LOT_SET_KIND: return ['products', 'inventory_checks']
     case STOCK_IN_LINE_EDIT_KIND: return ['products']
+    case 'stock.clear': return ['products']
     case STOCK_SESSION_KIND: return ['products', 'stock']
     case SALE_SETTLEMENT_ACTION_KIND: return ['sales']
     case RETURN_BULK_ACTION_KIND: return ['products', 'returns', 'sales', 'stock']
@@ -540,7 +541,7 @@ async function completeServerHistoryTransition(c: Context<{ Bindings: Env; Varia
     const nextStatus = direction === 'undo' ? 'redoable' : 'undoable'
     // A scoped Set replays by generation like a stock session: its applier
     // checks the generation and state itself, and a repeat is idempotent.
-    const stockReplay = [STOCK_SESSION_KIND, STOCK_LOT_SET_KIND, STOCK_IN_LINE_EDIT_KIND].includes(String(parseJson(existing.undo_payload)?.applier || ''))
+    const stockReplay = [STOCK_SESSION_KIND, STOCK_LOT_SET_KIND, STOCK_IN_LINE_EDIT_KIND, 'stock.clear'].includes(String(parseJson(existing.undo_payload)?.applier || ''))
     const groupReplay = parseJson(existing.undo_payload)?.applier === PRODUCT_MERGE_GROUP_ACTION_KIND
     const productRemoveReplay = parseJson(existing.undo_payload)?.applier === PRODUCT_REMOVE_ACTION_KIND
     const transferReplay = parseJson(existing.undo_payload)?.applier === TRANSFER_OPERATION_KIND
@@ -673,7 +674,7 @@ async function completeServerHistoryTransition(c: Context<{ Bindings: Env; Varia
           ? announceTransferOperation(c.env)
           : applier.name === STOCK_LOT_SET_KIND
           ? announceStockLotSet(c.env, existing.entity_id)
-          : applier.name === STOCK_IN_LINE_EDIT_KIND
+          : applier.name === STOCK_IN_LINE_EDIT_KIND || applier.name === 'stock.clear'
           ? announceStockInLineEdit(c.env)
           : applier.name === STOCK_SESSION_KIND
           ? announceStockSession(c.env, { operationId: String(payload.operation_id) })

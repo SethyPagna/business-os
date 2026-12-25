@@ -467,6 +467,8 @@ export type PlanLimits = {
   // lib/stockLotAdjustment.ts applyStockLotSetDates: the most received dates ONE Set writes together. Its statements do not grow with the dates; its request, rows and CPU do.
   // It is the count's own cap, so every product that can be counted date by date can also be set in one write.
   stockSetDatesPerWrite: number
+  // routes/stockClear.ts: the most products ONE Set Out of Stock empties together: the server's largest page. Its statements do not grow with them.
+  stockClearProductsPerWrite: number
 
   // lib/inventoryCheckOverlay.ts: the most movement rows read per product to find its last recorded stock change. The newest day's rows are read in index order
   // (created_at mixes 'YYYY-MM-DD HH:MM:SS' and ISO 'T...Z', so the text order alone puts ISO 09:00 above 14:00) and the latest by julianday among these wins.
@@ -673,6 +675,7 @@ const PAID_LIMITS: PlanLimits = deepFreeze({
   inventoryCheckProductsPerSubmission: 500,
   inventoryCheckLotLinesPerProduct: 100,
   stockSetDatesPerWrite: 100,
+  stockClearProductsPerWrite: 100,
   inventoryLastChangeMaxRows: 8,
   inventoryCheckFilterMaxIds: 10_000,
   productListCacheSeconds: 60,
@@ -782,6 +785,7 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   inventoryCheckProductsPerSubmission: 40,
   inventoryCheckLotLinesPerProduct: 50,
   stockSetDatesPerWrite: 50,
+  stockClearProductsPerWrite: 100,
   inventoryLastChangeMaxRows: 4,
   inventoryCheckFilterMaxIds: 2_000,
   productListCacheSeconds: 3_600,
