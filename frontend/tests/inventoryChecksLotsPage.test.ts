@@ -202,6 +202,49 @@ try {
     assert.deepEqual((submissions.at(-1)?.lines as Array<{ lots?: unknown }>)[0].lots, [{ batchId: 7, scope: 'lot', counted: 5, seen: 5 }, { batchId: 9, scope: 'lot', counted: 2, seen: 3 }])
     await surface.unmount()
   }
+  // ---- review P1-1 and P2-1: a count is acted on only while the stock the person saw is still Now ----
+  {
+    const at = (quantity: number) => () => listBody([withLots(productRow(12, 'Dated product', quantity))], { capabilities, summary: { ok: 0, issue: 0, waiting: 0, not_checked: 1, total: 1 } })
+    const moved = (surface: Awaited<ReturnType<typeof mount>>) => surface.findAll(node => node.getAttribute('data-check-stock-moved') !== null).length
+    const reason = (surface: Awaited<ReturnType<typeof mount>>) => surface.find(node => node.getAttribute('data-check-reason') !== null, 'reason')
+    const submit = async (surface: Awaited<ReturnType<typeof mount>>) => { await surface.click(surface.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit')); await new Promise(resolve => setTimeout(resolve, 20)) }
+    const readAgain = async (surface: Awaited<ReturnType<typeof mount>>) => { await surface.click(surface.button('Attention!', inside(surface, 'data-inventory-check-status-rail'))); await new Promise(resolve => setTimeout(resolve, 20)) }
+    // the server's figure is not the one seen: no question, nothing written, the row is marked
+    listAnswer = at(8); adjusts.length = 0; submissions.length = 0
+    setLine = { stock_now: 7, batch_id: 7, received_at: '2026-10-01', spread: [{ batch_id: 7, received_at: '2026-10-01', expiry_date: null, from: 4, to: 3 }] }
+    let surface = await mount()
+    await openCount(surface, '12')
+    await surface.type(totalInput(surface), '6'); await surface.type(reason(surface), 'One broken')
+    listAnswer = at(7)
+    await surface.click(setButton(surface)); await new Promise(resolve => setTimeout(resolve, 60))
+    assert.equal(surface.findAll(node => node.tagName === 'DL').length, 0, 'a sale after the count: no question')
+    assert.equal(adjusts.length, 0, 'and nothing written')
+    assert.equal(moved(surface), 1, 'the row says the stock changed')
+    await surface.unmount()
+    // Now is not what was seen: no Set, also after the reason is typed
+    listAnswer = at(8)
+    surface = await mount()
+    await openCount(surface, '12')
+    await surface.type(totalInput(surface), '7'); await closeCount(surface)
+    listAnswer = at(6); await readAgain(surface)
+    await surface.type(reason(surface), 'One broken')
+    await openCount(surface, '12')
+    assert.equal(setButtons(surface), 0, 'no Set for a count typed against other stock')
+    assert.equal(moved(surface), 1)
+    await surface.unmount()
+    // a count that now matches is not held for a reason it has no field for
+    listAnswer = at(8)
+    surface = await mount()
+    await surface.type(rowInput(surface, '12'), '7')
+    listAnswer = at(7); await readAgain(surface)
+    await submit(surface)
+    assert.equal(submissions.length, 0)
+    assert.ok(surface.text().includes('confirm or change the count'), 'told what to do')
+    await surface.click(surface.find(node => node.getAttribute('data-check-confirm-moved') !== null, 'Count is right'))
+    await submit(surface); await surface.click(exact(surface, 'Submit').at(-1)!); await new Promise(resolve => setTimeout(resolve, 20))
+    assert.deepEqual(submissions.at(-1)?.lines, [{ productId: 12, countedQuantity: 7, seenQuantity: 7, checked: false }])
+    await surface.unmount()
+  }
   // ---- the page reads nothing for batches: drawing the list asks for none; opening a row asks for that one product's, in one request ----
   {
     listAnswer = () => answerOf(); lotReads.length = 0
@@ -262,7 +305,7 @@ try {
   }
   // ---- a total alone: the press asks the server which dates it goes on, the question lists them, one request ----
   {
-    listAnswer = () => answerOf(); adjusts.length = 0; lotReads.length = 0; submissions.length = 0
+    listAnswer = () => answerOf(); adjusts.length = 0; lotReads.length = 0; submissions.length = 0; setReads.length = 0
     setLine = { stock_now: 8, batch_id: 7, received_at: '2026-10-01', spread: [{ batch_id: 7, received_at: '2026-10-01', expiry_date: null, from: 5, to: 3 }] }
     const surface = await mount()
     await openCount(surface, '12')

@@ -31,7 +31,7 @@ import { finiteQuantity, parseCount, signedDelta } from './InventoryCheckCountEd
 
 export type InventoryCheckCountPopoverProps = {
   product: InventoryCheckProduct
-  draft: { count: string; lots?: LotDraft; selected: boolean } | undefined
+  draft: { count: string; lots?: LotDraft; selected: boolean; seen?: number | null } | undefined
   /** Count per received date: the batches are read when this opens. False: one total (the switch is off, or the viewer cannot see stock). */
   byBatch: boolean
   loadLots?: (product: InventoryCheckProduct, signal: AbortSignal) => Promise<InventoryCheckLotsAnswer>

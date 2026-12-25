@@ -22,6 +22,7 @@ import { fmtDateOnly, fmtDateTime24 } from '../../utils/formatters.ts'
 import type { InventoryCheckId, InventoryCheckListMoment, InventoryCheckLotRow, InventoryCheckLotsAnswer, InventoryCheckProduct, InventoryCheckTranslator } from '../../types/inventoryChecks.ts'
 import type { PromotionRule } from '../../utils/promotionRules.ts'
 import { INVALID_INPUT_CLASS } from '../shared/fieldMarks.tsx'
+import { seenIsNotNow } from './inventoryCheckRowSet.ts'
 import { countCheck, countCheckText, countsByTotal, lotTotals, type LotDraft, type StockedDate } from './inventoryCheckLots.ts'
 import { DEFAULT_COUNT_NOTE, DRAFT_ICON_TONE, isDraftKind, momentOf, rowStatusKind, ROW_STATUS_WORDS, type RowStatusKind } from './inventoryCheckStatus.ts'
 import InventoryCheckCountPopover, { preloadLotEntries } from './InventoryCheckCountPopover.tsx'
@@ -166,7 +167,7 @@ export type InventoryCheckListRowsProps = {
   onClear?: (product: InventoryCheckProduct) => void
   /** The Reset inside the received dates: clears the dates only, the total stays. */
   onClearLots?: (product: InventoryCheckProduct) => void
-  /** Full stock adjusters: a Set button beside a typed batch count that differs from stock. Resolves the batch's quantity afterwards (set, or the figure found when stock had moved), null when nothing changed. */
+  /** Full stock adjusters: Set the product to this complete count. Resolves true when the count window should close. */
   onSetCount?: (product: InventoryCheckProduct) => Promise<boolean>
   /** Rows a Submit or a Set found without their reason. */
   needReason?: ReadonlySet<string>
@@ -276,7 +277,7 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
   const popoverWord = worded ? statusWords : undefined
   const statusGlyph = kind ? (() => { const { Icon, tone } = statusIconOf(kind); return <Icon className={`h-5 w-5 ${tone}`} aria-hidden="true" /> })() : null
   const openLabel = tr('inventory_check_open_count', 'Check and count: {name}').replace('{name}', product.name)
-  const statusButtonClass = `inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-0 bg-transparent hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 lg:h-9 lg:w-9 dark:hover:bg-zinc-800 ${kind && isDraftKind(kind) ? 'ring-2 ring-blue-300 dark:ring-blue-700' : ''}`
+  const statusButtonClass = `inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-0 bg-transparent hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 lg:h-9 lg:w-9 dark:hover:bg-zinc-800 ${kind && isDraftKind(kind) ? 'ring-2 ring-blue-300 ring-inset dark:ring-blue-700' : ''}`
   const statusNode = kind === null || !counting ? null : <PortalMenu align="auto" menuClassName="!rounded-xl" closeOnContentClick={false} onOutsidePress={swallowDismissClick} hidden={questionOpen}
       trigger={<button ref={statusRef} type="button" data-check-action="status" data-check-status-kind={kind} aria-label={openLabel} title={popoverWord ?? openLabel} className={statusButtonClass}>{statusGlyph}</button>}
       content={({ closeMenu }) => <InventoryCheckCountPopover product={product} draft={draft} byBatch={byBatch} loadLots={loadLots} canViewStock={canViewStock} canViewCounts={canViewCounts} locked={locked} t={t} statusIcon={statusGlyph} statusText={popoverWord ?? product.name} statusWord={popoverWord}
@@ -387,11 +388,11 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
       {datesDiffer ? <span data-check-dates-differ className="shrink-0 font-semibold">{tr('inventory_check_dates_differ', 'Dates differ')}</span> : null}
       <input data-check-reason type="text" value={draft?.note ?? ''} maxLength={500} readOnly={locked} placeholder={`${tr('inventory_check_reason', 'Reason')} *`} aria-label={`${tr('inventory_check_reason', 'Reason')}: ${product.name}`}
         aria-required="true" aria-invalid={reasonMissing ? true : undefined} onBlur={() => setReasonLeft(true)}
-        className={`${reasonMissing ? INVALID_INPUT_CLASS : ''} h-11 min-w-0 flex-1 rounded-lg border border-gray-300 px-2 text-xs lg:h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-gray-600 dark:bg-gray-900`} onChange={event => onNote(product, event.target.value)} />
+        className={`lg:max-w-md ${reasonMissing ? INVALID_INPUT_CLASS : ''} h-11 min-w-0 flex-1 rounded-lg border border-gray-300 px-2 text-xs lg:h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-gray-600 dark:bg-gray-900`} onChange={event => onNote(product, event.target.value)} />
     </label> : null}
     {counting && selected && needTotal ? <p data-check-need-total className="mt-1 text-xs font-semibold leading-relaxed text-red-700 lg:pl-12 dark:text-red-300">{tr('inventory_check_popover_total', 'Total')} *</p> : null}
     {counting && selected && datesWords ? <p data-check-dates-left className="mt-1 text-xs font-semibold leading-relaxed text-red-700 lg:pl-12 dark:text-red-300">{datesWords}</p> : null}
-    {counting && (draft?.stockMoved || check?.kind === 'moved') && stockKnown ? <p data-check-stock-moved className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-relaxed text-amber-800 lg:pl-12 dark:text-amber-200">
+    {counting && (draft?.stockMoved || check?.kind === 'moved' || (selected && !!draft && seenIsNotNow(product, draft as { seen?: number | null }))) && stockKnown ? <p data-check-stock-moved className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-relaxed text-amber-800 lg:pl-12 dark:text-amber-200">
       <span>{tr('inventory_check_stock_now', 'Stock now {n}').replace('{n}', String(product.quantity))}</span>
       {onConfirmMoved ? <button type="button" data-check-confirm-moved className="min-h-11 rounded-lg border border-amber-500 bg-transparent px-3 text-xs font-semibold text-amber-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 lg:min-h-9 dark:text-amber-200" onClick={() => onConfirmMoved(product)}>{tr('inventory_check_count_is_right', 'Count is right')}</button> : null}
     </p> : null}

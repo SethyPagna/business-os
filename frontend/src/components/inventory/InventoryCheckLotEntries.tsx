@@ -4,7 +4,6 @@ import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js'
 import ChevronUp from 'lucide-react/dist/esm/icons/chevron-up.js'
 import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
-import Save from 'lucide-react/dist/esm/icons/save.js'
 import { fmtDateOnly } from '../../utils/formatters.ts'
 import type { InventoryCheckLotRow, InventoryCheckLotsAnswer, InventoryCheckProduct } from '../../types/inventoryChecks.ts'
 import { countCheckText, datesMissBranch, lotCountOf, type CountCheck, type LotDraft } from './inventoryCheckLots.ts'
@@ -14,7 +13,7 @@ import { UNSAVED_ROW_CLASS } from './inventoryCheckGroups.ts'
 // An empty date is offered because units are sometimes found on a batch the system says is empty; it is never read from the server here (the row carries it).
 //
 // This chunk also owns everything that exists only when counting per date: the dates themselves (the row's own at the first paint, or one request for this product when the row does not carry them), the loading and
-// failed lines and the direct Set of one date. The popover's header needs only the counted dates, which the entries report (onDates).
+// and failed lines. The popover's header needs only the counted dates, which the entries report (onDates).
 
 type Lots = { state: 'loading' } | { state: 'failed' } | { state: 'ready'; rows: InventoryCheckLotRow[]; more: boolean }
 
@@ -31,7 +30,6 @@ export type InventoryCheckLotEntriesProps = {
   tr: (key: string, fallback: string) => string
   onLotCount: (row: InventoryCheckLotRow, value: string) => void
   /** Full stock adjusters: Set one date to its typed figure now. Resolves the quantity it holds afterwards, or null when nothing changed. */
-  onSet?: (product: InventoryCheckProduct, row: InventoryCheckLotRow, value: string) => Promise<number | null>
   onEnter: (event: KeyboardEvent<HTMLInputElement>) => void
   /** "typed dates / typed total", or '' when no date is typed. */
   sumText: string
@@ -55,7 +53,6 @@ type LotListProps = {
   locked: boolean
   tr: (key: string, fallback: string) => string
   onLotCount: (row: InventoryCheckLotRow, value: string) => void
-  onLotSet?: (row: InventoryCheckLotRow, value: string) => void
   onEnter: (event: KeyboardEvent<HTMLInputElement>) => void
   sumText: string
   check: CountCheck | null
@@ -67,7 +64,7 @@ type LotListProps = {
 
 const idText = (row: InventoryCheckLotRow) => [row.lotCode ? String(row.lotCode) : '', row.batchNumber ? `#${row.batchNumber}` : ''].filter(Boolean).join(' ')
 
-export default function InventoryCheckLotEntries({ product, carried, loadLots, onDates, draftLots, canViewCounts, locked, tr, onLotCount, onSet, onEnter, sumText, check, refused, onClearLots, inputClass, toolClass }: InventoryCheckLotEntriesProps) {
+export default function InventoryCheckLotEntries({ product, carried, loadLots, onDates, draftLots, canViewCounts, locked, tr, onLotCount, onEnter, sumText, check, refused, onClearLots, inputClass, toolClass }: InventoryCheckLotEntriesProps) {
   const [lots, setLots] = useState<Lots>(carried ? { state: 'ready', rows: product.lot_rows!, more: false } : { state: 'loading' })
   const [readHere] = useState(!carried)
   // The dates this branch holds at 0, carried by the row: behind "Show empty received dates", never read here, never part of "matches stock".

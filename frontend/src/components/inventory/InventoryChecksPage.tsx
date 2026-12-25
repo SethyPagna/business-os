@@ -55,7 +55,7 @@ import { adjustStock } from '../../api/inventoryWriteTransport.ts'
 import { readInventoryCheckSessionUnits, readInventoryCheckSessionUnitsAll, readInventoryCheckTaskDetails } from '../../api/inventoryChecksTransport.ts'
 import { approveThenOfferSet, approveThenOfferSubject, type ShownUnits } from './inventoryCheckTaskApproveFlow.ts'
 import { approveFiguresReview, approveReview, figuresFromCounted, figuresFromItems, figuresFromUnits, isStockMovedRefusal, isUnknownResult, OWN_REFUSALS, refusalCode, sendSetAgain, stockSetReview } from './inventoryCheckTaskApproval.ts'
-import { draftAfterSet, rowSetBody, rowSetDatedUnits, rowSetReady, rowSetTotalUnit } from './inventoryCheckRowSet.ts'
+import { draftAfterSet, rowSetBody, rowSetDatedUnits, rowSetReady, rowSetTotalUnit, seenIsNotNow } from './inventoryCheckRowSet.ts'
 import { swallowSecondTap } from './dismissClickSwallow.ts'
 import { stockConflictFigures, type StockWriteAnswer } from './stockAnswerPatch.ts'
 import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
@@ -858,7 +858,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
       const seen = finiteQuantity(product.quantity) ? product.quantity : null
       const current = previous[id] ?? { selected: false, count: '', checked: false, note: '', name: product.name, seen }
       const changed = change(current)
-      const next = { ...current, ...changed, name: product.name, seen, checkAt: product.check_at ?? null, ...(keepsMovedMark(changed) ? {} : { stockMoved: undefined }) }
+      const next = { ...current, ...changed, name: product.name, seen: 'count' in current && current.count !== '' && keepsMovedMark(changed) ? current.seen : seen, checkAt: product.check_at ?? null, ...(keepsMovedMark(changed) ? {} : { stockMoved: undefined }) }
       if (!next.selected && next.count === '' && next.note === '' && !Object.keys(next.lots ?? {}).length) { const rest = { ...previous }; delete rest[id]; return rest }
       return { ...previous, [id]: next }
     })
@@ -903,7 +903,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     : selectedIds.length > MAX_SUBMISSION && typeof data?.capabilities?.productsPerSubmission !== 'number' ? tr('inventory_check_submit_too_many', 'Submit at most 500 products at a time.')
     : selectedIds.some(id => parseCount(drafts[id].count).kind !== 'valid' || !lotTotals(drafts[id].lots).valid) ?tr('inventory_check_submit_need_counts', 'Enter a count for every selected product.') : ''
 
-  // ic_lot_counts: counts typed per received date, and (Full stock adjust) a Set straight from the row. Both come from the answer's capabilities; with them absent nothing here exists.
+  // ic_lot_counts: counts typed per received date, and (Full stock adjust) one Set from the count window. Both come from the answer's capabilities; with them absent nothing here exists.
   const lotCountsOn = fresh && data?.capabilities?.lotCounts === true
   // The switch went OFF under an open tab: counts typed per date cannot be sent, so they are dropped. The typed total is the person's own and stays.
   const datesOrphaned = fresh && !!data && !lotCountsOn && Object.values(drafts).some(entry => Object.keys(entry.lots ?? {}).length > 0)
@@ -911,7 +911,6 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     if (datesOrphaned) setDrafts(previous => Object.fromEntries(Object.entries(previous).map(([id, entry]) => [id, Object.keys(entry.lots ?? {}).length ? { ...entry, lots: undefined, checked: false } : entry])))
   }, [datesOrphaned])
   const directSetOn = lotCountsOn && data?.capabilities?.directSet === true && canWriteToServer && !!branchId
-  // Set one received date to the figure typed on it. The person confirms the figure before and after; the row (and nothing else) takes the writer's answer, so no page is read.
   // A Set answer (or refusal) carries the branch total of now. When the row's dates no longer add up to it, another date changed meanwhile: the row is marked changed, so it is not judged by its old dates
   // (nor turned into one total), and read again by id. Its dates alone would not do: taking them moves the branch total a second time.
   function readAgainIfDatesMiss(id: number, raw: WiredRaw) {
@@ -919,6 +918,12 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     if (!row || !datesMissBranch(row.quantity, row.lot_rows)) return
     lotsReadSince.current.delete(id)
     setChangedIds(previous => previous.includes(id) ? previous : [...previous, id])
+    void refreshChanged([id])
+  }
+  function stockMovedSinceCount(id: number) {
+    setDrafts(previous => markStockMoved(previous, new Set([id])))
+    setWriteError(tr('inventory_check_task_line_moved', 'Stock changed: count again'))
+    lotsReadSince.current.delete(id)
     void refreshChanged([id])
   }
   // One Set per product (the window's button beside Total): typed dates are written as typed; a total alone goes on the dates the server answers on this press. One request, after its question.
@@ -934,7 +939,13 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
       if (!units.length) {
         const answer = await readInventoryCheckLots({ productId: id, branchId, total: Number(draft.count) })
         if (!current()) return false
-        if (!answer.set) { setWriteError(tr('inventory_check_error_newest_date_small', 'Newest date is too small. Set the dates on Products.')); return false }
+        if (!answer.set) {
+          const dateless = !product.lot_rows?.length && !product.empty_lot_rows?.length
+          setWriteError(dateless ? tr('inventory_check_reason_no_lot', 'No received date') : tr('inventory_check_error_newest_date_small', 'Newest date is too small. Set the dates on Products.'))
+          return false
+        }
+        // Sold or received since the count was typed: the total was counted against other books, so nothing is asked or written.
+        if (seenIsNotNow({ quantity: answer.set.stock_now }, draft)) { stockMovedSinceCount(id); return false }
         units = [rowSetTotalUnit(product, draft, answer.set)]
       }
       const question = stockSetReview(t, units, branchName)
@@ -966,9 +977,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     } catch (cause) {
       // Stock moved since the question's figures: nothing was written, the row is read again and the person decides again.
       if (current() && isStockMovedRefusal(cause)) {
-        setWriteError(tr('inventory_check_task_line_moved', 'Stock changed: count again'))
-        lotsReadSince.current.delete(id)
-        void refreshChanged([id])
+        stockMovedSinceCount(id)
       } else if (current() && isUnknownResult(cause)) {
         setWriteError(tr('inventory_check_set_unknown', 'Result unknown. Check the stock before trying again.'))
       } else if (current()) {
@@ -1065,6 +1074,13 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
           setWriteError(`${tr('inventory_check_lots_uncounted', 'Nothing was submitted. Count every received date of each marked product.')} ${t('products')}: ${open.map(id => drafts[id].name).join(', ')}`)
           return
         }
+      }
+      // Now is not what was seen (a sale, another till): the same answer as the server's, before a reason is asked for a difference the row no longer shows.
+      const movedSince = access.fields.stock ? selectedIds.filter(id => { const row = visibleProducts.find(candidate => String(candidate.id) === id); return !!row && seenIsNotNow(row, drafts[id]) }) : []
+      if (movedSince.length) {
+        setDrafts(previous => markStockMoved(previous, new Set(movedSince.map(Number))))
+        setWriteError(`${tr('inventory_check_confirm_moved', 'Nothing was submitted. Stock changed since you counted: confirm or change the count.')} ${t('products')}: ${movedSince.map(id => drafts[id].name).join(', ')}`)
+        return
       }
       const silent = access.fields.stock ? selectedIds.filter(id => countDiffers(drafts[id]) && !drafts[id].note.trim()) : []
       if (silent.length) { askReason(silent); setWriteError(reasonText(silent)); return }

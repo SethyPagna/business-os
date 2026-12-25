@@ -7,9 +7,13 @@ import { stockSetBody, stockSetDatesBody, type StockSetRequestBody } from './inv
 type SetProduct = Parameters<typeof countCheck>[0] & { id: number | string; name: string }
 type SetDraft = { count: string; seen: number | null; lots?: LotDraft; stockMoved?: unknown }
 
-/** A complete count that would change stock. */
-export function rowSetReady(product: SetProduct, draft: Omit<SetDraft, 'seen'> | undefined): boolean {
-  if (!draft || draft.stockMoved) return false
+/** The figure the person saw is not the stock of now: their count is not one to act on until they say so. */
+export const seenIsNotNow = (product: { quantity?: number | null }, draft: { seen?: number | null }): boolean =>
+  typeof draft.seen === 'number' && typeof product.quantity === 'number' && Math.abs(draft.seen - product.quantity) > 0.000000001
+
+/** A complete count that would change stock, typed against the stock of now. */
+export function rowSetReady(product: SetProduct, draft: (Omit<SetDraft, 'seen'> & { seen?: number | null }) | undefined): boolean {
+  if (!draft || draft.stockMoved || seenIsNotNow(product, draft)) return false
   const check = countCheck(product, draft)
   return check.kind === 'done' && (check.difference !== 0 || check.datesDiffer)
 }
