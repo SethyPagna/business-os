@@ -205,8 +205,8 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
     const closeIfOutside = (event: MouseEvent | TouchEvent) => {
       const target = event.target
       if (!(target instanceof Node)) return
-      // A select's or a "..." list opened from this panel is portalled to <body>.
-      if (target instanceof Element && target.closest('[data-app-select-menu], [data-portal-menu-content]')) return
+      // A select's or a "..." list opened from this panel is portalled to <body>. The phone sheet's backdrop closes on its own click (below), never at the first touch.
+      if (target instanceof Element && target.closest('[data-app-select-menu], [data-portal-menu-content], [data-fold-backdrop]')) return
       if (panelRef.current?.contains(target)) return
       if (anchorRef?.current?.contains(target)) return
       onCloseRef.current()
@@ -214,11 +214,8 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
     const closeIfEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !listOwnsEscape()) onCloseRef.current()
     }
-    // The phone sheet has a backdrop and closes on its click instead (below).
-    if (!isMobile) {
-      document.addEventListener('mousedown', closeIfOutside)
-      document.addEventListener('touchstart', closeIfOutside)
-    }
+    document.addEventListener('mousedown', closeIfOutside)
+    document.addEventListener('touchstart', closeIfOutside)
     document.addEventListener('keydown', closeIfEscape)
     // A scroll MOVES the anchored panel with its row; it never closes it, and
     // `placeAnchored` keeps the moved panel inside the viewport so the row can
@@ -311,6 +308,7 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
     <div
       className="fixed inset-0 z-[var(--z-fold)] flex items-end justify-center"
       style={{ backgroundColor: 'var(--ui-backdrop)' }}
+      data-fold-backdrop
       onPointerDown={(event) => { pressedBackdropRef.current = event.target === event.currentTarget }}
       onClick={(event) => {
         if (event.target !== event.currentTarget) return
