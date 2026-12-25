@@ -74,13 +74,15 @@ await runTest('the row shows the suggestion, the edge colour of how sure it is a
   assert.doesNotMatch(render(0, false), /type="checkbox"/)
 })
 
-await runTest('the section offers both new chips with counts, gates the fill on manage_lookups and reads the list only when chosen', () => {
+await runTest('the section offers both new chips with counts from one read, and gates the fill on manage_lookups', () => {
   const section = read('components/products/ProductDataGapsSection.tsx')
   assert.match(section, /conflict_type_no_brand/)
   assert.match(section, /conflict_type_no_category/)
   assert.match(section, /can\?\.\('products', 'manage_lookups'\)\) && !queuesForReview/)
   assert.match(section, /\{fillField \? \(\s*<ProductFillDetailsList/)
+  assert.equal(section.match(/getProductMissingDetails\(\)/g)?.length, 1)
   const list = read('components/products/ProductFillDetailsList.tsx')
+  assert.doesNotMatch(list, /getProductMissingDetails/, 'the list does not read a second time')
   assert.match(list, /ConfirmDialog/, 'the fill goes through the shared review dialog')
 })
 

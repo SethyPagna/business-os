@@ -212,11 +212,10 @@ const byId = id => list.products.find(p => p.id === id)
     assert.ok(statements <= 12, `statements ${statements}`)
   })
 
-  await check('the counts carry the two new kinds', async () => {
-    const res = await get('/data-gaps/counts')
-    assert.ok(res.json.counts.no_brand > 0 && res.json.counts.no_category > 0, JSON.stringify(res.json))
+  await check('the list counts every active product with no brand, for the chip', async () => {
+    const res = await get('/data-gaps/missing')
     const expected = db.prepare("SELECT COUNT(*) n FROM products WHERE is_active=1 AND NOT (COALESCE(is_group,0)=1 AND COALESCE(parent_id,0)=0) AND trim(COALESCE(brand,''))='' AND trim(COALESCE(brands,''))=''").get().n
-    assert.equal(res.json.counts.no_brand, expected)
+    assert.equal(res.json.products.filter(p => p.need.includes('brand')).length, expected)
   })
 
   await check('two spellings: groups fold accents, case, apostrophes and punctuation; the most used wins and a tie has no target', async () => {

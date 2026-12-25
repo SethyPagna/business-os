@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import ConfirmDialog from '../shared/ConfirmDialog.tsx'
 import PaginationControls, { TopPager } from '../shared/PaginationControls.tsx'
 import { ProductImg } from './shared/primitives.tsx'
 import ProductBrandDoubles from './ProductBrandDoubles.tsx'
-import { PRODUCT_DATA_GAP_PAGE_SIZE, fillProductDetails, getProductMissingDetails, type ProductFillField, type ProductMissingDetails, type ProductMissingRow } from '../../api/productWriteTransport.ts'
+import { PRODUCT_DATA_GAP_PAGE_SIZE, fillProductDetails,type ProductFillField, type ProductMissingDetails, type ProductMissingRow } from '../../api/productWriteTransport.ts'
 import { fillChoice, fillChunks, fillCounts, fillItems, fillRows, fillSure, type FillOverride } from '../../utils/productFillDetails.ts'
 
 // Products -> Conflicts -> no brand / no category: each product with the value its name or the shop's other products suggest. The left edge
@@ -61,36 +61,22 @@ export function ProductFillRowCard({ row, field, options, override, canFill, onC
   )
 }
 
-export default function ProductFillDetailsList({ field, t, notify, canFill, onPreviewProduct, reloadKey, onFilled }: {
+export default function ProductFillDetailsList({ field, data, failed, reload, t, notify, canFill, onPreviewProduct }: {
   field: ProductFillField
+  /** null while the first read is on its way. */
+  data: ProductMissingDetails | null
+  failed: boolean
+  reload: () => void
   t: TranslateFn
   notify: (message: string, tone?: string) => void
   canFill: boolean
   onPreviewProduct?: (productId: number) => void
-  /** A change bumps it and the list is read again. */
-  reloadKey: number
-  onFilled: () => void
 }) {
-  const [data, setData] = useState<ProductMissingDetails | null>(null)
-  const [failed, setFailed] = useState(false)
   const [overrides, setOverrides] = useState<ReadonlyMap<number, FillOverride>>(new Map())
   const [page, setPage] = useState(1)
   const [reviewing, setReviewing] = useState(false)
   const [saving, setSaving] = useState(false)
-  const request = useRef(0)
 
-  const load = useCallback(async () => {
-    const mine = ++request.current
-    setFailed(false)
-    try {
-      const result = await getProductMissingDetails()
-      if (mine === request.current) setData(result)
-    } catch {
-      if (mine === request.current) setFailed(true)
-    }
-  }, [])
-
-  useEffect(() => { void load(); return () => { request.current++ } }, [load, reloadKey])
   useEffect(() => { setOverrides(new Map()); setPage(1) }, [field])
 
   const rows = data ? fillRows(data.products, field) : []
@@ -118,8 +104,7 @@ export default function ProductFillDetailsList({ field, t, notify, canFill, onPr
     } finally {
       setSaving(false)
       setReviewing(false)
-      void load()
-      onFilled()
+      reload()
     }
   }
 
@@ -127,7 +112,7 @@ export default function ProductFillDetailsList({ field, t, notify, canFill, onPr
     return (
       <div role="alert" data-product-data-gap-error className="ui-error flex items-center justify-center gap-2 py-4">
         <span>{t('product_data_gaps_load_failed') || 'Could not load these products'}</span>
-        <button type="button" onClick={() => void load()} title={t('retry') || 'Retry'} aria-label={t('retry') || 'Retry'}
+        <button type="button" onClick={reload}title={t('retry') || 'Retry'} aria-label={t('retry') || 'Retry'}
           className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10">
           <RefreshCw aria-hidden="true" className="h-4 w-4" />
         </button>
@@ -136,7 +121,7 @@ export default function ProductFillDetailsList({ field, t, notify, canFill, onPr
   }
   if (!data) return <div className="py-6 text-center text-sm text-gray-400">{t('loading') || 'Loading...'}</div>
   const doubles = field === 'brand' ? (
-    <ProductBrandDoubles groups={data.brand_doubles ?? []} t={t} notify={notify} canMerge={canFill} onMerged={() => { void load(); onFilled() }} />
+    <ProductBrandDoubles groups={data.brand_doubles ?? []} t={t} notify={notify} canMerge={canFill} onMerged={reload} />
   ) : null
   if (!rows.length) {
     return (

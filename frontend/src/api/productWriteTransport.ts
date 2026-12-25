@@ -453,7 +453,7 @@ export type ProductDataGapRow = {
 }
 export type ProductDataGapPage = { items: ProductDataGapRow[]; has_more: boolean; next_after: number | null }
 /** unknown_cost is absent for a role without product_cost_view. */
-export type ProductDataGapCounts = { unknown_cost?: number; empty_barcode: number; placeholder_barcode: number; no_brand?: number; no_category?: number }
+export type ProductDataGapCounts = { unknown_cost?: number; empty_barcode: number; placeholder_barcode: number }
 
 // Products with no brand or category (cloudflare/src/lib/productFillDetails.ts), with the value the shop's own products suggest.
 export type ProductFillField = 'brand' | 'category'

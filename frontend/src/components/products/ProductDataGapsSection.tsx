@@ -14,11 +14,13 @@ import {
   PRODUCT_DATA_GAP_PAGE_SIZE,
   getProductDataGapCounts,
   getProductDataGaps,
+  getProductMissingDetails,
   setProductConflictMark,
   type ProductConflictMark,
   type ProductDataGapKind,
   type ProductDataGapRow,
   type ProductFillField,
+  type ProductMissingDetails,
 } from '../../api/productWriteTransport.ts'
 import ProductFillDetailsList from './ProductFillDetailsList.tsx'
 
@@ -68,7 +70,18 @@ export default function ProductDataGapsSection({ t, notify, onPreviewProduct, re
   const [pending, setPending] = useState<Pending | null>(null)
   const [saving, setSaving] = useState(false)
   const [fillField, setFillField] = useState<ProductFillField | null>(null)
-  const [fillReload, setFillReload] = useState(0)
+  // The no brand / no category lists and their counts come from one read, made when the section opens.
+  const [missing, setMissing] = useState<ProductMissingDetails | null>(null)
+  const [missingFailed, setMissingFailed] = useState(false)
+  const [missingReload, setMissingReload] = useState(0)
+  useEffect(() => {
+    let current = true
+    setMissingFailed(false)
+    getProductMissingDetails()
+      .then((result) => { if (current) setMissing(result) })
+      .catch(() => { if (current) setMissingFailed(true) })
+    return () => { current = false }
+  }, [missingReload])
   const canFill = Boolean(can?.('products', 'manage_lookups')) && !queuesForReview
 
   useEffect(() => {
@@ -85,7 +98,7 @@ export default function ProductDataGapsSection({ t, notify, onPreviewProduct, re
   useEffect(() => {
     if (firstRefresh.current === refreshToken) return
     firstRefresh.current = refreshToken
-    setFillReload((n) => n + 1)
+    setMissingReload((n) => n + 1)
     void pagerRef.current?.start()
   }, [refreshToken])
   const syncTs = Number(syncChannel?.ts || 0)
@@ -94,7 +107,7 @@ export default function ProductDataGapsSection({ t, notify, onPreviewProduct, re
     if (syncTs === handledSync.current) return
     handledSync.current = syncTs
     if (syncChannel?.channel === 'products' && syncChannel?.reason !== 'cache-refresh') {
-      setFillReload((n) => n + 1)
+      setMissingReload((n) => n + 1)
       void pagerRef.current?.reload()
     }
   }, [syncTs, syncChannel?.channel, syncChannel?.reason])
@@ -154,7 +167,7 @@ export default function ProductDataGapsSection({ t, notify, onPreviewProduct, re
             )
           })}
           {FILL_KINDS.map((item) => {
-            const count = state.counts?.[item.kind]
+            const count = missing?.products.filter((row) => row.need.includes(item.field)).length
             return (
               <RailChip key={item.kind} data-product-data-gap-kind={item.kind} selected={fillField === item.field} onClick={() => setFillField(item.field)}>
                 {t(item.labelKey) || item.labelFallback}{typeof count === 'number' && count > 0 ? ` · ${count}` : ''}
@@ -165,8 +178,8 @@ export default function ProductDataGapsSection({ t, notify, onPreviewProduct, re
       </div>
 
       {fillField ? (
-        <ProductFillDetailsList field={fillField} t={t} notify={notify} canFill={canFill} onPreviewProduct={onPreviewProduct}
-          reloadKey={fillReload} onFilled={() => void pagerRef.current?.reload()} />
+        <ProductFillDetailsList field={fillField} data={missing} failed={missingFailed} t={t} notify={notify} canFill={canFill} onPreviewProduct={onPreviewProduct}
+          reload={() => { setMissingReload((n) => n + 1); void pagerRef.current?.reload() }} />
       ) : state.status === 'error' ? (
         <div role="alert" data-product-data-gap-error className="ui-error flex items-center justify-center gap-2 py-4">
           <span>{t('product_data_gaps_load_failed') || 'Could not load these products'}</span>

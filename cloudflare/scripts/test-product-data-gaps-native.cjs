@@ -169,13 +169,13 @@ async function main() {
       const counts = await get('/data-gaps/counts', user)
       assert.equal(counts.status, 200)
       assert.equal('unknown_cost' in counts.json.counts, false, 'the unknown-cost count is cost data')
-      assert.deepEqual(counts.json.counts, { empty_barcode: 6, placeholder_barcode: 3, no_brand: 31, no_category: 31 })
+      assert.deepEqual(counts.json.counts, { empty_barcode: 6, placeholder_barcode: 3 })
       assert.equal((await get('/data-gaps?kind=empty_barcode', user)).status, 200)
       assert.equal((await get('/data-gaps?kind=placeholder_barcode', user)).status, 200)
     }
     for (const user of [costViewOnly, withCost, admin]) {
       assert.equal((await get('/data-gaps?kind=unknown_cost', user)).status, 200)
-      assert.deepEqual((await get('/data-gaps/counts', user)).json.counts, { unknown_cost: UNKNOWN.length, empty_barcode: 6, placeholder_barcode: 3, no_brand: 31, no_category: 31 })
+      assert.deepEqual((await get('/data-gaps/counts', user)).json.counts, { unknown_cost: UNKNOWN.length, empty_barcode: 6, placeholder_barcode: 3 })
     }
   })
 
