@@ -356,18 +356,28 @@ test.describe('Count tasks', () => {
     await session.close()
   })
 
-  test('a Set refused as selected_lot_unavailable shows its own sentence on its own line and the other is set', async ({ browser }, testInfo) => {
+  test('a Set refused as selected_lot_unavailable: a dated line says the date no longer has that stock, a one-total line says the newest date is too small, and the other is set', async ({ browser }, testInfo) => {
     const world = new World()
-    world.setPlan = body => body.productId === 14 ? { status: 409, json: { success: false, error: 'selected lot unavailable', code: 'selected_lot_unavailable' } } : undefined
+    // Product 13 is counted on two received dates (one request); 14 is counted as one total. Both are refused the same way.
+    const date = { scope: 'lot', counted_at: NOW, product_id: 13, name: 'Task product 13', seen: 0, branch_now: 10, moved_since_count: false }
+    world.diffs = [...new World().differences(), { ...date, batch_id: 131, received_at: '2026-10-01', counted: 4, stock_now: 6 }, { ...date, batch_id: 132, received_at: '2026-11-05', counted: 1, stock_now: 4 }]
+    world.setPlan = body => body.productId === 13 || body.productId === 14 ? { status: 409, json: { success: false, error: 'selected lot unavailable', code: 'selected_lot_unavailable' } } : undefined
     await employeeCounts(browser, testInfo, world)
     const { session, page } = await openAs(browser, testInfo, ADMIN, world, 'admin')
     await openSection(page, 'tasks')
     await taskRow(page).locator('[data-task-action="approve"]').click()
     await confirm(page, EN.inventory_check_task_approve)
     await confirm(page, EN.inventory_check_set)
-    await expect.poll(() => world.sets.length).toBe(2)
+    await expect.poll(() => world.sets.length).toBe(3)
     const result = dialog(page)
-    await expect(result).toContainText(EN.inventory_check_error_lot_unavailable)
+    const line = (text: string) => result.locator('dl > *').filter({ hasText: text })
+    for (const dated of ['Task product 13 · 01/10/2026', 'Task product 13 · 05/11/2026']) {
+      await expect(line(dated)).toContainText(EN.inventory_check_error_lot_unavailable)
+      await expect(line(dated)).not.toContainText(EN.inventory_check_error_newest_date_small)
+    }
+    await expect(line('Task product 14')).toContainText(EN.inventory_check_error_newest_date_small)
+    await expect(line('Task product 14')).not.toContainText(EN.inventory_check_error_lot_unavailable)
+    await expect(line('Task product 12'), 'its stock moved before the Set, so it was never sent').toContainText(EN.inventory_check_task_line_moved)
     await expect(result.getByText('Task product 14')).toBeVisible()
     await expect(result.getByText('Task product 11')).toHaveCount(0)
     await session.close()
@@ -584,7 +594,7 @@ test.describe('Count tasks', () => {
     await again.session.close()
   })
 
-  const SENT = ['type', 'setScope', 'productId', 'branchId', 'batchId', 'quantity', 'expectedLotQuantity', 'expectedBranchQuantity', 'reason']
+  const SENT = ['type', 'setScope', 'productId', 'branchId', 'batchId', 'quantity', 'expectedLotQuantity', 'expectedBranchQuantity', 'lots', 'reason']
   const sentFigures = (world: World) => world.sets.map(body => Object.fromEntries(Object.entries(body).filter(([key]) => SENT.includes(key))))
     .sort((a, b) => a.productId - b.productId || a.batchId - b.batchId)
   const approveAndAsk = async (browser: Browser, testInfo: TestInfo, world: World) => {
@@ -597,11 +607,11 @@ test.describe('Count tasks', () => {
   }
   const unitRow = { counted_at: NOW, seen: 0 }
 
-  test('set units: one product on two received dates is two Sets with their own lots, a branch total is one; a moved unit and a unit with no received date are not sent', async ({ browser }, testInfo) => {
+  test('set units: one product on two received dates is one Set naming both lots, a branch total is one; a moved unit and a unit with no received date are not sent', async ({ browser }, testInfo) => {
     const world = new World()
     world.diffs = [
-      { ...unitRow, product_id: 11, name: 'Task product 11', scope: 'lot', batch_id: 31, received_at: '2026-10-01', counted: 4, stock_now: 6, moved_since_count: false },
-      { ...unitRow, product_id: 11, name: 'Task product 11', scope: 'lot', batch_id: 32, received_at: '2026-11-05', counted: 9, stock_now: 3, moved_since_count: false },
+      { ...unitRow, product_id: 11, name: 'Task product 11', scope: 'lot', batch_id: 31, received_at: '2026-10-01', counted: 4, stock_now: 6, branch_now: 9, moved_since_count: false },
+      { ...unitRow, product_id: 11, name: 'Task product 11', scope: 'lot', batch_id: 32, received_at: '2026-11-05', counted: 9, stock_now: 3, branch_now: 9, moved_since_count: false },
       { ...unitRow, product_id: 12, name: 'Task product 12', scope: 'lot', batch_id: 41, received_at: '2026-09-09', counted: 1, stock_now: 5, moved_since_count: true },
       { ...unitRow, product_id: 13, name: 'Task product 13', scope: 'branch', batch_id: null, received_at: null, counted: 2, stock_now: 7, moved_since_count: false },
       { ...unitRow, product_id: 14, name: 'Task product 14', scope: 'branch', batch_id: 914, received_at: '2026-11-01', counted: 2, stock_now: 8, moved_since_count: false }]
@@ -613,12 +623,13 @@ test.describe('Count tasks', () => {
     expect(text.indexOf(EN.inventory_check_task_recount_group), 'groups in order').toBeLessThan(text.indexOf(EN.inventory_check_task_nolot_group))
     await shot(page, 'p4-set-units-review', testInfo)
     await confirm(page, EN.inventory_check_set)
-    await expect.poll(() => world.sets.length).toBe(3)
+    await expect.poll(() => world.sets.length).toBe(2)
     expect(sentFigures(world)).toEqual([
-      { type: 'set', setScope: 'lot', productId: 11, branchId: 1, batchId: 31, quantity: 4, expectedLotQuantity: 6, reason: EN.inventory_check_fix_stock_reason },
-      { type: 'set', setScope: 'lot', productId: 11, branchId: 1, batchId: 32, quantity: 9, expectedLotQuantity: 3, reason: EN.inventory_check_fix_stock_reason },
+      { type: 'set', setScope: 'lot', productId: 11, branchId: 1, lots: [{ batchId: 31, quantity: 4, expectedLotQuantity: 6 }, { batchId: 32, quantity: 9, expectedLotQuantity: 3 }], expectedBranchQuantity: 9, reason: EN.inventory_check_fix_stock_reason },
       { type: 'set', setScope: 'branch', productId: 14, branchId: 1, batchId: 914, quantity: 2, expectedBranchQuantity: 8, reason: EN.inventory_check_fix_stock_reason }])
-    expect(new Set(world.sets.map(body => body.client_request_id)).size, 'a request id per unit').toBe(3)
+    const ids = world.sets.map(body => body.client_request_id)
+    expect(ids.every(id => typeof id === 'string' && id.length >= 8), 'each request has its id').toBe(true)
+    expect(new Set(ids).size, 'a request id per product').toBe(2)
     expect(world.stockReads, 'the dialog read plus one read when Set was pressed').toBe(2)
     await expect(dialog(page), 'the result names only the unit whose stock moved').toContainText('Task product 12 · 09/09/2026')
     await expect(dialog(page)).not.toContainText('Task product 13')

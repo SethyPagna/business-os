@@ -317,7 +317,7 @@ export async function readTaskDetails(db: D1Compat, args: { organization: number
   return { events: events.slice(0, args.limit).map(({ id: _id, ...event }) => event), closedHow: close ? close.how : null, closedBy: close ? close.by : null }
 }
 
-export type TaskStockDifference = { product_id: number; name: string; scope: 'lot' | 'branch'; batch_id: number | null; received_at: string | null; counted: number; stock_now: number; seen: number | null; counted_at: string; moved_since_count: boolean }
+export type TaskStockDifference = { product_id: number; name: string; scope: 'lot' | 'branch'; batch_id: number | null; received_at: string | null; counted: number; stock_now: number; /** A received-date unit only: the branch quantity now, which the one Set of all the product's dates is guarded by. */ branch_now?: number; seen: number | null; counted_at: string; moved_since_count: boolean }
 type CountedRow = { product_id: number; name: string; branch_id: number; stock_now: number; counted: number | null; seen: number | null; counted_at: string | null; session_id: string | null; lot_lined: number; moved: number }
 type LotLineRow = { product_id: number; batch_id: number; seen: number | null; counted: number; received_at: string | null; lot_quantity: number }
 /**
@@ -390,12 +390,12 @@ async function stockUnits(db: D1Compat, organization: number | null, rows: Count
   for (const row of counted) {
     const own = { product_id: Number(row.product_id), name: row.name, counted_at: String(row.counted_at) }, movedAfter = Number(row.moved) === 1
     const unit = (scope: 'lot' | 'branch', batch: number | null, receivedAt: string | null, countedFigure: number, stockNow: number, seen: number | null): StockUnit =>
-      ({ ...own, scope, batch_id: batch, received_at: receivedAt, counted: countedFigure, stock_now: stockNow, seen, moved_since_count: movedAfter || seen === null || Math.abs(seen - stockNow) > 1e-9, differs: countedFigure !== stockNow })
+      ({ ...own, scope, batch_id: batch, received_at: receivedAt, counted: countedFigure, stock_now: stockNow, ...(scope === 'lot' ? { branch_now: Number(row.stock_now) } : {}), seen, moved_since_count: movedAfter || seen === null || Math.abs(seen - stockNow) > 1e-9, differs: countedFigure !== stockNow })
     const made = Number(row.lot_lined) === 1
       ? lines.filter((line) => Number(line.product_id) === own.product_id).map((line) => unit('lot', Number(line.batch_id), line.received_at, Number(line.counted), Number(line.lot_quantity), line.seen === null ? null : Number(line.seen)))
       : [unit('branch', landing.get(own.product_id)?.batch_id ?? null, landing.get(own.product_id)?.received_at ?? null, Number(row.counted), Number(row.stock_now), row.seen === null ? null : Number(row.seen))]
-    // The dates a count was typed on must be the whole product now; otherwise setting one of them moves the branch away from what was counted.
-    const partOnly = Number(row.lot_lined) === 1 && Math.abs(made.reduce((sum, line) => sum + (line.seen ?? 0), 0) - Number(row.stock_now)) > 1e-9
+    // The dates a count was typed on must be the whole product now, and none of them moved: they are Set together or not at all, so otherwise the branch would not end at what was counted.
+    const partOnly = Number(row.lot_lined) === 1 && (made.some((line) => line.moved_since_count) || Math.abs(made.reduce((sum, line) => sum + (line.seen ?? 0), 0) - Number(row.stock_now)) > 1e-9)
     units.push(...(partOnly ? made.map((line) => ({ ...line, moved_since_count: true })) : made))
   }
   return units

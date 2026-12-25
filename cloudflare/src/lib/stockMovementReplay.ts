@@ -88,11 +88,18 @@ export async function stockMovementRevertPreview(db: D1Compat, movementId: numbe
     operationId = match[1]
     expectedGeneration = Number(match[2]) + (reference.startsWith('revert:') ? 1 : 0)
     if (Number(match[2]) % 2 !== 0) throw unavailable()
-    const operation = await db.prepare('SELECT history_id,before_json FROM stock_lot_adjustment_operations WHERE id=@id').get<{ history_id: number; before_json: string }>({ id: operationId })
+    const operation = await db.prepare('SELECT history_id,before_json,revision_json FROM stock_lot_adjustment_operations WHERE id=@id').get<{ history_id: number; before_json: string; revision_json: string }>({ id: operationId })
     if (!operation) throw unavailable()
     const before = JSON.parse(operation.before_json)
     if (before.productId !== movement.product_id || before.branchId !== movement.branch_id || before.batchId !== movement.batch_id) throw unavailable()
     historyId = operation.history_id
+    // A Set of several received dates is one Undo: name it by its first operation and count its dates.
+    const group = String((JSON.parse(operation.revision_json || '{}') as { group?: unknown }).group ?? '')
+    if (group) {
+      operationId = group
+      // The first operation's stored answer lists one line per date (no scan: history_id has no index).
+      lineCount = Number((await db.prepare("SELECT json_array_length(response_json,'$.lines') AS count FROM stock_lot_adjustment_operations WHERE id=@id").get<{ count: number }>({ id: group }))?.count || 0)
+    }
   } else {
     const member = await db.prepare('SELECT o.id,o.history_id FROM stock_session_members m JOIN stock_session_operations o ON o.id=m.operation_id WHERE m.movement_id=@movement').get<{ id: string; history_id: number }>({ movement: movementId })
     if (member) {

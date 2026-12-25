@@ -228,6 +228,7 @@ const STOCK_REQUEST_FAILURE_ENTRIES: Record<string, StockRequestFailureEntry> = 
   // A direct Set is held while a count of that product waits for approval (lib/inventoryCheckFixStock.ts).
   inventory_check_count_pending: { key: 'inventoryCheckCountPending', fallback: 'Set is blocked while a count of this product is waiting for approval. Approve or reject that count first.' },
   stock_removal_conflict: STOCK_CHANGED_RETRY,
+  stock_conflict: STOCK_CHANGED_RETRY,
   tagged_lot_conflict: STOCK_CHANGED_RETRY,
 }
 
