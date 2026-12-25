@@ -414,7 +414,7 @@ export async function productCreateDestination(env: Env, body: Record<string, un
 }
 
 // The figures and codes a user can correct between two presses of Save.
-export const CREATE_REPEAT_FIELDS = [...PRODUCT_MONEY_FIELDS_V1, 'barcode', 'sku'] as const
+const CREATE_REPEAT_FIELDS = [...PRODUCT_MONEY_FIELDS_V1, 'barcode', 'sku'] as const
 const isBlank = (value: unknown) => value == null || value === ''
 const sameStored = (stored: unknown, sent: unknown) => isBlank(stored) || isBlank(sent) ? isBlank(stored) && isBlank(sent)
   : typeof stored === 'number' ? Number(sent) === stored : String(stored) === String(sent)

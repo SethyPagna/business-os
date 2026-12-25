@@ -523,7 +523,7 @@ async function main() {
       t.eq('one row queued', (await count(H, "SELECT COUNT(*) n FROM pending_actions")) - base, 1)
     })
 
-    await check('M6','F3: ?fields= answers 400 invalid_fields when empty, repeated or unknown on both lists; absent and targets are accepted', 'high', async t => {
+    await check('M6', 'F3: ?fields= answers 400 invalid_fields when empty, repeated or unknown on both lists; absent and targets are accepted', 'high', async t => {
       for (const [list, as] of [['/api/review', 'dara'], ['/api/review/mine', 'sokha']]) {
         for (const query of ['?fields=', '?fields=targets&fields=targets', '?fields=targets&fields=', '?fields=&fields=targets', '?fields=all', '?fields=Targets']) {
           const r = await H.api('GET', list + query, undefined, { as })
