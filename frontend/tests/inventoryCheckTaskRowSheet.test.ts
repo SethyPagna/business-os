@@ -240,6 +240,11 @@ for (const [where] of [[false], [true]] as const) {
   const moreButton = actionIn(surface, bar, 'more')!
   assert.ok(bar.contains(back) && bar.contains(search), 'Back, "..." and the search share one bar')
   assert.ok(indexOf(surface, back) < indexOf(surface, moreButton) && indexOf(surface, moreButton) < indexOf(surface, search), 'Back, then "...", then the search')
+  // With the sales group on, these are about 200 px wide: in the bar they leave no room for the search on a phone (review, 25 Dec), so below 1024 px they take their own row.
+  const sales = surface.find(node => node.getAttribute('data-inventory-check-sales-controls') !== null, 'sales controls')
+  assert.ok(!bar.contains(sales), 'the sales controls are outside the row of Back, "..." and the search')
+  const around = String(sales.parentNode!.getAttribute('class'))
+  assert.ok(sales.parentNode!.contains(bar) && /\bflex-col\b/.test(around) && /\blg:flex-row\b/.test(around), `their own row below 1024 px: ${around}`)
   const info = surface.find(node => node.getAttribute('data-task-info') !== null, 'task line')
   const no = info.querySelector('[data-task-no]')!, chip = info.querySelector('[data-session-status]')!
   assert.ok(indexOf(surface, no) < indexOf(surface, chip), 'the number comes before the state inside a task too')

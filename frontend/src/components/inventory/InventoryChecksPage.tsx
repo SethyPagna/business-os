@@ -1514,10 +1514,13 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     showing={salesShown.length > 0} days={salesDays} onDays={setSalesDays} failed={salesFigures.failed && !salesFigures.denied} onRetry={salesFigures.retry} t={tr} /> : null
   // Inside a task: one bar with Back and "..." first, then the search; under it the task's own line (number, state, progress, who has it). Every task action is in the sheet "..." opens.
   const taskBar = <div className="flex min-w-0 flex-col gap-1" data-inventory-check-actions data-inventory-check-task-bar>
-    <div className="flex min-w-0 items-center gap-1" data-task-bar-row>
-      <IconAction label={t('back')} touch disabled={controlsLocked || tasks.busy} onClick={leaveTask}><ArrowLeft className="h-5 w-5" aria-hidden="true" /></IconAction>
-      {taskRow ? <TaskMoreButton task={taskRow} t={t} onMore={() => setDetailsId(taskRow.id)} /> : null}
-      {queryControls('flex-1 lg:max-w-[26rem]')}
+    {/* Below 1024 px the sales controls take their own row: beside Back and "..." they left the search no room on a phone. */}
+    <div className="flex min-w-0 flex-col gap-1 lg:flex-row lg:items-center">
+      <div className="flex min-w-0 items-center gap-1 lg:w-[32rem]" data-task-bar-row>
+        <IconAction label={t('back')} touch disabled={controlsLocked || tasks.busy} onClick={leaveTask}><ArrowLeft className="h-5 w-5" aria-hidden="true" /></IconAction>
+        {taskRow ? <TaskMoreButton task={taskRow} t={t} onMore={() => setDetailsId(taskRow.id)} /> : null}
+        {queryControls('flex-1 lg:max-w-[26rem]')}
+      </div>
       {salesControls}
     </div>
     <div className="flex min-h-6 min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs" data-task-info>
