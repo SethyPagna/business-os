@@ -338,4 +338,40 @@ assert.match(page, /canSet: canWriteToServer && rights\.can\('inventory', 'adjus
   assert.equal(taskStateChip({ status: 'open', approval_state: 'approved' }), 'open')
   assert.equal(taskStateChip({ status: 'closed', approval_state: 'waiting' }), 'closed', 'a closed task is never waiting')
 }
+// One total spread over the received dates (owner A203): the units carry `spread`, the question lists each date, one request carries the lines and the total.
+const spreadUnit = (product_id: number, name: string, counted: number, stock_now: number, dates: Array<[number, string, number, number, string?]>): InventoryCheckStockDifference =>
+  ({ ...branchUnit(product_id, name, counted, stock_now, dates[0][0]), spread: dates.map(([batch_id, received_at, from, to, expiry_date]) => ({ batch_id, received_at, expiry_date: expiry_date ?? null, from, to })) })
+const gum = () => spreadUnit(61, 'Gum', 12, 16, [[81, '2026-09-01', 2, 0, '2020-01-31'], [82, '2026-11-01', 6, 4]])
+const lines = (request: ConfirmRequest) => (request.items ?? []).map(item => [String(item.label).replace(/\u00a0/g, ' ').trim(), String(item.value)])
+{
+  const { log, result } = run({ differences: [gum()] })
+  await result
+  assert.deepEqual(lines(log.requests[0]), [['Gum · Branch total', '16 → 12'], ['01/09/2026 · Expired', '2 → 0'], ['01/11/2026', '6 → 4'], ['branch', 'Main']].map(([name, value]) => [name === 'branch' ? 'Branch' : name, value]))
+  assert.equal(log.requests[0].message, '1 product will be set. Cancel changes no stock.')
+  assert.deepEqual(log.sets.map(withoutId), [{ type: 'set', setScope: 'lot', productId: 61, branchId: TASK_BRANCH, total: 12, expectedBranchQuantity: 16,
+    lots: [{ batchId: 81, quantity: 0, expectedLotQuantity: 2 }, { batchId: 82, quantity: 4, expectedLotQuantity: 6 }], reason: 'Inventory check' }])
+}
+{ // one date holds the whole difference: the same shape
+  const { log, result } = run({ differences: [spreadUnit(62, 'Tea', 19, 16, [[91, '2026-09-01', 2, 5]])] })
+  await result
+  assert.deepEqual(log.sets.map(withoutId), [{ type: 'set', setScope: 'lot', productId: 62, branchId: TASK_BRANCH, total: 19, expectedBranchQuantity: 16, lots: [{ batchId: 91, quantity: 5, expectedLotQuantity: 2 }], reason: 'Inventory check' }])
+}
+{ // the listed-products limit never cuts a product's dates
+  const several = Array.from({ length: SET_REVIEW_ROWS + 1 }, (_, index) => spreadUnit(100 + index, `Q${index}`, 1, 5, [[1000 + index * 2, '2026-09-01', 2, 0], [1001 + index * 2, '2026-10-01', 3, 1]]))
+  const shown = lines(stockSetReview(t, several, 'Main'))
+  assert.equal(shown.length, SET_REVIEW_ROWS * 3 + 2); assert.deepEqual(shown.at(-2), ['and 1 more', ''])
+}
+{ // figures the same but the spread changed by the second read: asked again, the first spread never sent
+  const changed = spreadUnit(61, 'Gum', 12, 16, [[81, '2026-09-01', 1, 0], [82, '2026-11-01', 7, 4]])
+  const { log, result } = run({ differences: [gum()], fresh: [[changed]], confirms: [true, false] })
+  await result
+  assert.equal(log.asks.length, 2); assert.equal(log.sets.length, 0)
+}
+{ // the request id of a spread carries its figures
+  const sent: string[] = []
+  const send = async (differences: InventoryCheckStockDifference[]) => { await run({ differences, setStock: async body => { sent.push(body.client_request_id); throw new Error('lost') } }).result }
+  await send([gum()]); await send([gum()]); await send([spreadUnit(61, 'Gum', 12, 16, [[81, '2026-09-01', 1, 0], [82, '2026-11-01', 7, 4]])])
+  assert.equal(sent[0], sent[1]); assert.notEqual(sent[1], sent[2])
+}
+
 console.log('PASS inventory check task approve')

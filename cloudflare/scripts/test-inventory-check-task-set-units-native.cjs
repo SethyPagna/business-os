@@ -475,8 +475,9 @@ async function countedTotal(w, total, seen = 16) {
   const [unit] = (await ic(w, 'admin', 'GET', `/tasks/${task}`)).json.stock_differences
   return unit
 }
-const spreadBody = (w, unit) => ({ type: 'set', setScope: 'lot', productId: unit.product_id, branchId: BRANCH, total: unit.counted, expectedBranchQuantity: unit.stock_now,
-  lots: unit.spread.map((line) => ({ batchId: line.batch_id, quantity: line.to, expectedLotQuantity: line.from })), reason: 'Count approved', client_request_id: w.rid('inventory_set') })
+// Parity: the body is the one the page's own builder makes from the unit, posted to the real handler.
+let pageApproval
+const spreadBody = (w, unit) => pageApproval.stockSetBody(unit, BRANCH, 'Count approved', w.rid('inventory_set'))
 const onShelf = (w) => [lotQty(w, 1301), lotQty(w, 1302), lotQty(w, C_DATE), branchQty(w, 130)]
 const moves = (w) => w.rows('SELECT batch_id,movement_type,quantity,total_cost_usd FROM inventory_movements WHERE product_id=130 ORDER BY batch_id').map((r) => [r.batch_id, r.movement_type, r.quantity, r.total_cost_usd])
 async function setTotal(w, total) {
@@ -595,6 +596,7 @@ const SCENARIOS = { ...TOTALS, datesAnswerLost, datesAnswerNever, datesAnswerUnr
 
 async function main() {
   const fs = require('node:fs'), path = require('node:path')
+  pageApproval = await import('../../frontend/src/components/inventory/inventoryCheckTaskApproval.ts')
   for (const [name, run] of Object.entries(SCENARIOS)) await check(name, async () => run(world()))
   if (failures.length) { console.log(`FAILED: ${failures.join(', ')}`); process.exit(1) }
   if (process.argv.includes('--no-mutants')) { console.log('mutants skipped'); return }

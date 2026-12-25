@@ -1,6 +1,7 @@
 import type { InventoryCheckSessionItem, InventoryCheckStockDifference, InventoryCheckTask } from '../../api/inventoryChecksTransport.ts'
 import type { ConfirmRequest } from '../shared/useConfirmDialog.tsx'
 import { fmtDateOnly } from '../../utils/formatters.ts'
+import { computeExpiryStatus } from '../pos/posCore.ts'
 import { taskName, taskNumberText, type TaskReview } from './inventoryCheckTaskText.ts'
 
 type Translator = (key: string) => string | null | undefined
@@ -80,7 +81,15 @@ export function approveFiguresReview(t: Translator, head: Pick<TaskReview, 'titl
 export function stockSetReview(t: Translator, differences: readonly InventoryCheckStockDifference[], branchName: string | null): ConfirmRequest {
   const { settable, recount, noLot, oldShape } = splitDifferences(differences)
   const more = (list: readonly InventoryCheckStockDifference[]) => list.length > SET_REVIEW_ROWS ? [{ label: label(t, 'inventory_check_task_set_more', 'and {count} more').replace('{count}', String(list.length - SET_REVIEW_ROWS)), value: '' }] : []
-  const toSet = [...settable.slice(0, SET_REVIEW_ROWS).map(row => ({ label: unitLabel(t, row), value: `${row.stock_now} → ${row.counted}` })), ...more(settable)]
+  // The limit counts products: a product is listed with every one of its dates, or not at all.
+  const listed = [...new Set(settable.map(row => row.product_id))]
+  const shownProducts = new Set(listed.slice(0, SET_REVIEW_ROWS))
+  const dateLines = (row: InventoryCheckStockDifference) => (row.spread ?? []).map(line => ({
+    label: `\u00a0\u00a0\u00a0${line.received_at ? fmtDateOnly(line.received_at) : '—'}${line.expiry_date && computeExpiryStatus(line.expiry_date.slice(0, 10))?.status === 'expired' ? ` · ${label(t, 'expired', 'Expired')}` : ''}`,
+    value: `${line.from} → ${line.to}`,
+  }))
+  const toSet = [...settable.filter(row => shownProducts.has(row.product_id)).flatMap(row => [{ label: unitLabel(t, row), value: `${row.stock_now} → ${row.counted}` }, ...dateLines(row)]),
+    ...(listed.length > SET_REVIEW_ROWS ? [{ label: label(t, 'inventory_check_task_set_more', 'and {count} more').replace('{count}', String(listed.length - SET_REVIEW_ROWS)), value: '' }] : [])]
   const countedText = label(t, 'inventory_check_task_counted_line', 'counted {count}')
   const countedLine = (row: InventoryCheckStockDifference) => ({ label: unitLabel(t, row), value: countedText.replace('{count}', String(row.counted)) })
   const group = (key: string, fallback: string, rows: readonly InventoryCheckStockDifference[]) => rows.length
@@ -164,11 +173,11 @@ export const OWN_REFUSALS: Record<string, { key: string; fallback: string }> = {
   inventory_check_count_pending: { key: 'inventoryCheckCountPending', fallback: 'Set is blocked while a count of this product is waiting for approval. Approve or reject that count first.' },
   stock_set_too_many_dates: { key: 'inventory_check_error_too_many_dates', fallback: 'Too many dates. Set them on Products.' },
 }
-// A one-total Set puts the whole difference on the newest received date, so "no longer has that stock" means that date is smaller than the shortage.
+// A one-total Set without a spread puts the whole difference on one received date, so "no longer has that stock" means that date is smaller than the shortage.
 const NEWEST_DATE_TOO_SMALL = { key: 'inventory_check_error_newest_date_small', fallback: 'Newest date is too small. Set the dates on Products.' }
 const ownRefusal = (row: InventoryCheckStockDifference, code: string | null) => {
   if (!code || !Object.hasOwn(OWN_REFUSALS, code)) return null
-  return code === 'selected_lot_unavailable' && row.scope === 'branch' ? NEWEST_DATE_TOO_SMALL : OWN_REFUSALS[code]
+  return code === 'selected_lot_unavailable' && row.scope === 'branch' && !row.spread ? NEWEST_DATE_TOO_SMALL : OWN_REFUSALS[code]
 }
 export type FailedUnit = { row: InventoryCheckStockDifference; code: string | null }
 export const refusalCode = (cause: unknown): string | null => { const code = (cause as { code?: unknown } | null)?.code; return typeof code === 'string' ? code : null }
@@ -197,6 +206,9 @@ export type SetTally = { done: number; recount: number; failed: number; unknown:
  */
 export function stockSetBody(row: InventoryCheckStockDifference, branchId: number, reason: string, clientRequestId: string) {
   if (!hasLot(row) || (row.scope !== 'lot' && row.scope !== 'branch')) throw new Error('This unit cannot be set: it has no received date.')
+  // One total: the dates the server said it goes on, and the total, which the server checks against its own spread of the dates as they are then.
+  if (row.scope === 'branch' && row.spread?.length) return { type: 'set' as const, setScope: 'lot' as const, productId: row.product_id, branchId, total: row.counted,
+    lots: row.spread.map(line => ({ batchId: line.batch_id, quantity: line.to, expectedLotQuantity: line.from })), expectedBranchQuantity: row.stock_now, reason, client_request_id: clientRequestId }
   const base = { type: 'set' as const, setScope: row.scope, productId: row.product_id, branchId, batchId: row.batch_id as number, quantity: row.counted }
   return row.scope === 'lot'
     ? { ...base, expectedLotQuantity: row.stock_now, reason, client_request_id: clientRequestId }
