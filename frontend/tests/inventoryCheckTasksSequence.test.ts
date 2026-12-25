@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { act } from 'react'
 import { advanceSourceTimers, installSteppedClock } from './mountedComponentHarness.ts'
-import { actionIn, countInput, createTasksWorld, open, pack, task, taskRowOf, viewerUser, type Surface } from './inventoryCheckTasksWorld.ts'
+import { actionIn, countInput, createTasksWorld, open, openTask, pack, task, taskRowOf, viewerUser, type Surface } from './inventoryCheckTasksWorld.ts'
 
 // The request-count sequence of the Tasks screens (spec section 8): each action costs exactly these requests, and nothing polls.
 const words = pack('en')
@@ -33,13 +33,13 @@ assert.deepEqual(routes().split(',').sort(), ['list', 'overlay', 'submissions', 
 world.reset(); await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === words.back, 'Back'))
 assert.equal(routes(), 'tasks', 'Back: ONE board read')
 // A Submit that finishes the task reads the board ONCE: the board it returns to reads itself (it used to be read here as well)
-await surface.click(surface.find(node => node.getAttribute('data-task-open') !== null && taskRowOf(surface, 't1').contains(node), 'task row'))
+await openTask(surface, 't1')
 await surface.type(countInput(surface, 4), '5'); world.reset()
 await surface.click(surface.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit')); await confirm(surface, words.inventory_check_submit)
 assert.equal(routes(), 'submissions,tasks', 'a Submit that closes the task: the submission and ONE board read')
 assert.equal(taskRowOf(surface, 't1').getAttribute('data-task-status'), 'open', 'a count never closes a task (owner rule of 4 Dec)')
 assert.ok(taskRowOf(surface, 't1').querySelector('[data-task-waiting]'), 'the board shows it waiting for approval')
-assert.equal(taskRowOf(surface, 't1').querySelectorAll('[data-task-waiting]').length + taskRowOf(surface, 't1').querySelectorAll('[data-session-status]').length, 1, 'a waiting task shows ONE state chip: Waiting for approval, not Open beside it')
+assert.equal(taskRowOf(surface, 't1').querySelectorAll('[data-task-waiting]').length + taskRowOf(surface, 't1').querySelectorAll('[data-session-status]').length, 1, 'a waiting task shows ONE state chip: Attention!, not Open beside it')
 // nothing polls: ten minutes on fake timers (every timeout and interval the page set runs, in order, with Date moving too) with the board shown send nothing
 const tenMinutes = async () => {
   const clock = installSteppedClock()

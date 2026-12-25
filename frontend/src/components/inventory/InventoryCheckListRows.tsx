@@ -221,7 +221,7 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
   const waiting = moment === 'waiting'
   const wants = (field: ListField) => columns.includes(field)
   const nowText = stockKnown ? String(product.quantity) : ''
-  const waitingWord = tr('inventory_check_approval_pending', 'Waiting for approval')
+  const waitingWord = tr('inventory_check_approval_pending', 'Attention!')
   const countLabel = `${tr('inventory_check_count', 'Count')}: ${product.name}`
   const unknownStock = <span className="inline-flex items-center">—<InfoHint text={tr('inventory_check_stock_unknown_hint', 'Stock is not known for this product right now.')} label={tr('inventory_check_stock_unknown_hint', 'Stock is not known for this product right now.')} className="ml-0.5" triggerClassName="inline-flex h-4 w-4 items-center justify-center rounded-full text-slate-400" /></span>
   const named = (field: ListField | SalesColumnKey, text: string = fieldLabel(field as ListField, tr)) => <span className={BELOW_SHEET_ONLY}>{text}</span>

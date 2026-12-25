@@ -4,7 +4,7 @@ import { launchResolveFixture, type ResolveBrowser } from './resolveBrowserFixtu
 import { tasksFixtureSource } from './inventoryCheckTasksBrowserFixture.ts'
 
 // T2 layout, in a real browser (spec 10.9): the Tasks board, Issue mode, the task view's bar and the three review dialogs, at 360 / 375 / 1280 px in English and Khmer.
-//   board rows   2 lines on a phone, 1 line from lg; no text wraps inside its own cell
+//   board rows   2 or 3 lines on a phone, 1 line from xl; no text wraps inside its own cell; a row has one main action and "..."
 //   overflow     none, on the document and on the page scroller
 //   tap targets  at least 44 px on a phone (40 from lg, the app's desktop size) for every button, pick box and row of the new screens
 //   bars         the Issue bar and the task bar each stay ONE row (also at 360)
@@ -89,13 +89,20 @@ const typeCount = async (id: number, value: string) => {
   await browser.evaluate(`document.querySelector('[data-inventory-check-row="${id}"] [data-check-count]').focus()`)
   await browser.send('Input.insertText', { text: value })
 }
+/** Opens the task's sheet with the "..." inside `scope` and presses one of its buttons. */
+const sheetAction = async (scope: string, task: string, action: string) => {
+  await browser.mouseClick(`${scope} [data-task-action="more"]`)
+  const button = `[data-task-details="${task}"] [data-task-action="${action}"]`
+  await browser.waitFor(`sheet ${action}`, async () => await browser.evaluate(`document.querySelector(${JSON.stringify(button)}) ? true : null`))
+  await browser.mouseClick(button)
+}
 const openTask = async (width: number, lang: string, role: string, task: string, height = 760) => {
   await browser.open(width, `lang=${lang}&role=${role}&section=tasks`, `document.querySelector('[data-inventory-check-task]')`, height)
-  await browser.mouseClick(`[data-inventory-check-task="${task}"] [data-task-open]`)
+  await sheetAction(`[data-inventory-check-task="${task}"]`, task, 'details')
   await browser.waitFor('task view', async () => await browser.evaluate(`document.querySelector('[data-inventory-check-task-bar]') && document.querySelector('[data-inventory-check-row]') ? true : null`))
 }
 
-await browser.run('PASS count tasks layout: board rows 2 lines on a phone / 1 from lg, no overflow, 44px targets, one-row bars, Khmer room, review dialogs in the safe area, the board re-reads only every 30 s', async () => {
+await browser.run('PASS count tasks layout: board rows 2 or 3 lines on a phone / 1 from xl, no overflow, 44px targets, one-row bars, Khmer room, review dialogs in the safe area, the board re-reads only every 30 s', async () => {
   // A failing combination is recorded and the rest still run, so one pass shows every defect.
   const failures: string[] = []
   const combos = [360, 375, 1280].flatMap(width => ['en', 'km'].flatMap(lang => ['admin', 'employee'].map(role => ({ width, lang, role }))))
@@ -107,7 +114,7 @@ await browser.run('PASS count tasks layout: board rows 2 lines on a phone / 1 fr
     assert.equal(await browser.evaluate<number>(`document.querySelectorAll('[data-inventory-check-task]').length`), 3, `${where}: three tasks`)
     const rows = await browser.evaluate<Array<{ id: string; lines: number; wraps: string[]; height: number }>>(`(() => { const lines = ${linesOf}; return [...document.querySelectorAll('[data-inventory-check-task] [data-task-open]')].map(row => ({ id: row.parentElement.getAttribute('data-inventory-check-task'), ...lines(row), height: row.getBoundingClientRect().height })) })()`)
     for (const row of rows) {
-      // owner-approved 4 Dec: below xl the row may wrap, so a phone row is two or three lines (title, actions, then the facts line); from xl it stays one
+      // below xl the row may wrap, so a phone row is two or three lines (number, state and actions, then the facts line); from xl it stays one
       if (phone) assert.ok(row.lines >= 2 && row.lines <= 3, `${where}: task ${row.id} is 2 or 3 lines (${JSON.stringify(row)})`)
       else assert.equal(row.lines, 1, `${where}: task ${row.id} is 1 line (${JSON.stringify(row)})`)
       assert.deepEqual(row.wraps, [], `${where}: task ${row.id}: no cell wraps inside itself`)
@@ -115,21 +122,14 @@ await browser.run('PASS count tasks layout: board rows 2 lines on a phone / 1 fr
     }
     await tapTargets(`${where} board`, '[data-inventory-check-tasks] button, [data-inventory-check-tasks-header] button', min)
     assert.ok(await browser.evaluate<boolean>(`document.querySelector('[data-inventory-check-task="t1"] [data-task-action="pickup"]') !== null`), `${where}: Pick up on the free task`)
-    assert.equal(await browser.evaluate<boolean>(`!!document.querySelector('[data-inventory-check-task] [data-task-issuer]')`), role === 'admin', `${where}: the issuer shows for the admin only`)
     if (lang === 'km') await browser.khmerRoom(`${where} board`, '[data-inventory-check-page]', 4)
-    // From xl the board is a table: the progress, picker, date and issuer columns start at the same x on every row, whatever buttons a row carries (Pick up, Hand back + Close, or none).
+    // From xl the board is a table: the progress, date and picker columns start at the same x on every row, whatever main action a row carries.
     if (width >= 1280) {
-      const columns = await browser.evaluate<Record<string, number[]>>(`(() => { const left = selector => [...document.querySelectorAll('[data-inventory-check-task]')].map(row => { const node = row.querySelector(selector); return node ? Math.round(node.getBoundingClientRect().left * 10) / 10 : null }).filter(value => value !== null); return { progress: left('[data-task-progress]'), picker: left('[data-task-picker]'), date: left('[data-task-issued]'), issuer: left('[data-task-issuer]') } })()`)
+      const columns = await browser.evaluate<Record<string, number[]>>(`(() => { const left = selector => [...document.querySelectorAll('[data-inventory-check-task]')].map(row => { const node = row.querySelector(selector); return node ? Math.round(node.getBoundingClientRect().left * 10) / 10 : null }).filter(value => value !== null); return { progress: left('[data-task-progress]'), picker: left('[data-task-picker]'), date: left('[data-task-issued]') } })()`)
       assert.equal(columns.progress.length, 3, `${where}: every row has a progress column`)
       assert.equal(columns.date.length, 3, `${where}: every row has a date column`)
       assert.equal(columns.picker.length, 2, `${where}: the two held rows have a picker column`)
-      assert.equal(columns.issuer.length, role === 'admin' ? 3 : 0, `${where}: the issuer column is the admin's`)
       for (const [name, xs] of Object.entries(columns)) assert.ok(xs.every(x => Math.abs(x - xs[0]) <= 1), `${where}: the ${name} column starts at the same x on every row (${JSON.stringify(xs)})`)
-      if (role === 'admin') {
-        const issuer = await browser.evaluate<{ text: string; clipped: boolean }[]>(`[...document.querySelectorAll('[data-task-issuer]')].map(node => ({ text: node.textContent, clipped: node.scrollWidth > node.clientWidth + 1 }))`)
-        for (const one of issuer) assert.equal(one.text, `${pack.inventory_check_created_by} @boss`, `${where}: the issuer is labelled`)
-        assert.ok(issuer.every(one => !one.clipped), `${where}: the labelled issuer fits its column (${JSON.stringify(issuer)})`)
-      }
     }
     // ---- the empty board ----
     await browser.open(width, `lang=${lang}&role=${role}&section=tasks&board=empty`, `document.querySelector('[data-inventory-check-empty="tasks"]')`, 700)
@@ -147,9 +147,9 @@ await browser.run('PASS count tasks layout: board rows 2 lines on a phone / 1 fr
       assert.deepEqual(row.wraps, [], `${where}: task ${row.id}: no cell wraps inside itself (${JSON.stringify(row.wraps)})`)
     }
     assert.equal(closedRows.find(row => row.id === 't4')?.text, pack.inventory_check_task_progress_closed.replace('{done}', '300').replace('{total}', '300'), `${where}: the closed row reads its frozen figures`)
-    // owner ruling 7 Dec: from xl the cell shows the compact figure only; the full sentence stays its accessible text and its hover title
+    // the cell shows the compact figure only; the full sentence stays its accessible text and its hover title
     const closedT4 = closedRows.find(row => row.id === 't4') as unknown as { shown: string; title: string; text: string }
-    assert.equal(closedT4.shown, phone ? closedT4.text : '300/300', `${where}: the visible figure of the closed row (${JSON.stringify(closedT4)})`)
+    assert.equal(closedT4.shown, '300/300', `${where}: the visible figure of the closed row (${JSON.stringify(closedT4)})`)
     assert.equal(closedT4.title, closedT4.text, `${where}: the hover title is the full sentence`)
 
     // ---- Issue mode (admin only): the Issue bar, the pick boxes and the name beside them ----
@@ -174,10 +174,10 @@ await browser.run('PASS count tasks layout: board rows 2 lines on a phone / 1 fr
       }
     }
 
-    // ---- the task view and its bar (mine: Hand back and, for the admin, Close) ----
+    // ---- the task view and its bar (Back, "...", search on one row; the task's own line under it) ----
     await openTask(width, lang, role, 't3', 700)
     await noOverflow(`${where} task view`)
-    await oneRow(`${where} task bar`, '[data-inventory-check-task-bar]', '[data-task-progress-text], [data-session-progress]')
+    await oneRow(`${where} task bar`, '[data-inventory-check-task-bar] [data-task-bar-row]')
     await tapTargets(`${where} task bar`, '[data-inventory-check-task-bar]', min)
     assert.equal(await browser.evaluate<number>(`document.querySelectorAll('[data-inventory-check-row]').length`), 4, `${where}: the task view holds the task's four products`)
     if (lang === 'km') await browser.khmerRoom(`${where} task view`, '[data-inventory-check-page]', 3)
@@ -186,9 +186,9 @@ await browser.run('PASS count tasks layout: board rows 2 lines on a phone / 1 fr
       await typeCount(2, '5'); await typeCount(4, '6')
       // Counts typed on an earlier visit are restored from this device, and the fixture's toast (it never times out, unlike the App's) then sits over the task bar: the toast is dismissed, and a press is only made once nothing covers the button.
       await browser.evaluate(`window.__toast && window.__toast(null)`)
-      await browser.waitFor(`${where} hand-back button uncovered`, async () => await browser.evaluate(`(() => { const button = document.querySelector('[data-inventory-check-task-bar] [data-task-action="release"]'); if (!button) return null; const box = button.getBoundingClientRect(); const top = document.elementFromPoint(box.left + box.width / 2, box.top + Math.min(box.height / 2, 10)); return top && button.contains(top) ? true : null })()`), 12000)
+      await browser.waitFor(`${where} "..." uncovered`, async () => await browser.evaluate(`(() => { const button = document.querySelector('[data-inventory-check-task-bar] [data-task-action="more"]'); if (!button) return null; const box = button.getBoundingClientRect(); const top = document.elementFromPoint(box.left + box.width / 2, box.top + Math.min(box.height / 2, 10)); return top && button.contains(top) ? true : null })()`), 12000)
       await safeInsets(true)
-      await browser.mouseClick('[data-inventory-check-task-bar] [data-task-action="release"]')
+      await sheetAction('[data-inventory-check-task-bar]', 't3', 'release')
       await dialogFits(`${where} hand-back review`, width, 700, pack.inventory_check_task_release_review_title)
       await safeInsets(false)
     }

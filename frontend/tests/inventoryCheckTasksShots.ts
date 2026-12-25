@@ -23,6 +23,13 @@ const typeCount = async (id: number, value: string) => {
   await browser.evaluate(`document.querySelector('[data-inventory-check-row="${id}"] [data-check-count]').focus()`)
   await browser.send('Input.insertText', { text: value })
 }
+/** Opens the task's sheet with the "..." inside `scope` and presses one of its buttons. */
+const sheetAction = async (scope: string, action: string) => {
+  await browser.mouseClick(`${scope} [data-task-action="more"]`)
+  const button = `[data-task-details="t3"] [data-task-action="${action}"]`
+  await browser.waitFor(`sheet ${action}`, async () => await browser.evaluate(`document.querySelector(${JSON.stringify(button)}) ? true : null`))
+  await browser.mouseClick(button)
+}
 
 await browser.run('shots done', async () => {
   for (const width of [375, 1280]) for (const lang of ['en', 'km']) for (const role of ['admin', 'employee']) {
@@ -32,7 +39,7 @@ await browser.run('shots done', async () => {
     const board = `document.querySelector('[data-inventory-check-task]')`
     const openTask = async () => {
       await browser.open(width, q('section=tasks'), board, height)
-      await browser.mouseClick('[data-inventory-check-task="t3"] [data-task-open]')
+      await sheetAction('[data-inventory-check-task="t3"]', 'details')
       await browser.waitFor('task view', async () => await browser.evaluate(`document.querySelector('[data-inventory-check-task-bar]') && document.querySelector('[data-inventory-check-row]') ? true : null`))
     }
     // a clean device for this combination
@@ -67,7 +74,7 @@ await browser.run('shots done', async () => {
     await shot(`counts-restored-${suffix}`)
     await browser.evaluate(`window.__toast(null)`)
     if (width === 375) await insets(true)
-    await browser.mouseClick('[data-inventory-check-task-bar] [data-task-action="release"]')
+    await sheetAction('[data-inventory-check-task-bar]', 'release')
     await browser.waitFor('hand-back review', async () => await browser.evaluate(`document.querySelector('[role="dialog"] dl') ? true : null`))
     await shot(`handback-review-${suffix}`); await insets(false)
     await browser.press('Escape')

@@ -195,6 +195,15 @@ async function openSection(page: Page, id: 'tasks' | 'sessions'): Promise<void> 
 }
 
 const taskRow = (page: Page, id = 't-7'): Locator => page.locator(`[data-inventory-check-task="${id}"]`)
+/** The row's "..." opens the task's sheet: its facts and every action. */
+async function openSheet(page: Page, id = 't-7'): Promise<Locator> {
+  await taskRow(page, id).locator('[data-task-action="more"]').click()
+  const sheet = page.locator(`[data-task-details="${id}"]`)
+  await expect(sheet).toBeVisible()
+  return sheet
+}
+/** The sheet, then Details: the task's own products. */
+const openTask = async (page: Page, id = 't-7') => { await (await openSheet(page, id)).locator('[data-task-action="details"]').click() }
 const productRow = (page: Page, id: number): Locator => page.locator(`[data-inventory-check-row="${id}"]`)
 const countInput = (page: Page, id: number): Locator => productRow(page, id).locator('[data-check-count]')
 const dialog = (page: Page): Locator => page.getByRole('dialog')
@@ -225,7 +234,7 @@ async function employeeCounts(browser: Browser, testInfo: TestInfo, world: World
   await expect(page.getByText(EN.inventory_check_counts_saved_device).first()).toBeVisible()
   await expect(taskRow(page)).toContainText(EN.inventory_check_task_device_counts.replace('{count}', '2'))
   if (options.shots) await shot(page, 'employee-back-saved-message', testInfo)
-  await taskRow(page).locator('[data-task-open]').first().click()
+  await openTask(page)
   await expect(countInput(page, 11)).toHaveValue(TYPED[11]); await expect(countInput(page, 12)).toHaveValue(TYPED[12])
   if (options.shots) await shot(page, 'employee-reopened-counts-there', testInfo)
   await countInput(page, 13).fill(TYPED[13]); await countInput(page, 14).fill(TYPED[14])
@@ -252,7 +261,7 @@ test.describe('Count tasks', () => {
     await expect(taskRow(page)).toContainText(EN.inventory_check_task_device_counts.replace('{count}', '2'))
     await shot(page, 'employee-back-saved-message', testInfo)
     expect(world.submissions, 'Back sends no count').toHaveLength(0)
-    await taskRow(page).locator('[data-task-open]').first().click()
+    await openTask(page)
     await expect(countInput(page, 11)).toHaveValue(TYPED[11]); await expect(countInput(page, 12)).toHaveValue(TYPED[12])
     await shot(page, 'employee-reopened-counts-there', testInfo)
     await countInput(page, 13).fill(TYPED[13]); await countInput(page, 14).fill(TYPED[14])
@@ -264,9 +273,9 @@ test.describe('Count tasks', () => {
     await expect(page.getByText(EN.inventory_check_task_done_waiting).first()).toBeVisible()
     await expect(taskRow(page).locator('[data-task-waiting]')).toBeVisible()
     await expect(taskRow(page).locator('[data-task-no]')).toHaveText('T-7')
-    await expect(taskRow(page).locator('[data-task-action="close"]'), 'a counter has no Close on a waiting task').toHaveCount(0)
     await expect(taskRow(page).locator('[data-task-action="approve"]')).toHaveCount(0)
     await shot(page, 'employee-waiting-for-approval', testInfo)
+    await expect((await openSheet(page)).locator('[data-task-action="close"]'), 'a counter has no Close on a waiting task').toHaveCount(0)
     await session.close()
   })
 
@@ -294,15 +303,14 @@ test.describe('Count tasks', () => {
     const { session, page } = await openAs(browser, testInfo, ADMIN, world, 'admin')
     await openSection(page, 'tasks')
     await expect(taskRow(page).locator('[data-task-waiting]')).toBeVisible({ timeout: 30_000 })
-    await taskRow(page).locator('[data-task-action="details"]').click()
-    const sheet = page.locator('[data-task-details="t-7"]')
-    await expect(sheet).toBeVisible()
-    await expect(sheet.locator('[data-task-detail-row="issued"]')).toContainText('@boss')
-    await expect(sheet.locator('[data-task-detail-row="doing"]')).toContainText('@sok')
-    await expect(sheet.locator('[data-task-detail-row="state"]')).toContainText(EN.inventory_check_task_waiting)
+    const sheet = await openSheet(page)
+    await expect(sheet.locator('[data-task-detail-row="created_by"]')).toContainText('@boss')
+    await expect(sheet.locator('[data-task-detail-row="picked_up"]')).toContainText('@sok')
+    await expect(dialog(page).locator('[data-task-waiting]')).toHaveText(EN.inventory_check_task_waiting)
+    await sheet.locator('[data-task-action="history"]').click()
     await expect(sheet.locator('[data-task-event="issued"]')).toBeVisible()
     await shot(page, 'admin-details-waiting', testInfo)
-    await sheet.locator('[data-task-details-approve]').click()
+    await sheet.locator('[data-task-action="approve"]').click()
     await expect(dialog(page)).toContainText(EN.inventory_check_task_approve_review_title)
     await confirm(page, EN.inventory_check_task_approve)
     await expect(dialog(page)).toContainText(EN.inventory_check_task_set_title)
@@ -388,10 +396,10 @@ test.describe('Count tasks', () => {
     world.approval = 'waiting'; for (const id of PRODUCTS) world.counts.set(id, TYPED[id]); world.pickedUpBy = 'sok'
     const admin = await openAs(browser, testInfo, ADMIN, world, 'admin')
     await openSection(admin.page, 'tasks')
-    await taskRow(admin.page, 't-6').locator('[data-task-action="details"]').click()
-    const sheet = admin.page.locator('[data-task-details="t-6"]')
+    const sheet = await openSheet(admin.page, 't-6')
     await expect(sheet.locator('[data-task-detail-row="closed"]')).toContainText(EN.inventory_check_task_closed_unapproved)
     await expect(sheet.locator('[data-task-detail-row="closed"]')).toContainText('@dara')
+    await sheet.locator('[data-task-action="history"]').click()
     await expect(sheet.locator('[data-task-event="closed_without_approval"]')).toBeVisible()
     await expect(sheet).not.toContainText(EN.inventory_check_task_approved_by.replace('{name}', ''))
     await shot(admin.page, 'details-closed-without-approval', testInfo)
@@ -401,11 +409,10 @@ test.describe('Count tasks', () => {
     await expect(taskRow(viewer.page)).toBeVisible({ timeout: 30_000 })
     await expect(taskRow(viewer.page).locator('[data-task-no]')).toHaveText('T-7')
     await expect(taskRow(viewer.page).locator('[data-task-waiting]')).toBeVisible()
-    await expect(viewer.page.locator('[data-task-action]:not([data-task-action="details"])'), 'no action is offered').toHaveCount(0)
+    await expect(viewer.page.locator('[data-task-action]:not([data-task-action="more"])'), 'no action is offered').toHaveCount(0)
     await expect(viewer.page.locator('[data-task-issue]')).toHaveCount(0)
-    await taskRow(viewer.page).locator('[data-task-action="details"]').click()
-    await expect(viewer.page.locator('[data-task-details="t-7"]')).toBeVisible()
-    await expect(viewer.page.locator('[data-task-details-approve]')).toHaveCount(0)
+    const viewed = await openSheet(viewer.page)
+    await expect(viewed.locator('[data-task-action="approve"]')).toHaveCount(0)
     await shot(viewer.page, 'view-only-details', testInfo)
     await viewer.session.close()
   })
@@ -431,7 +438,7 @@ test.describe('Count tasks', () => {
     world.closeRefused = true; world.pickedUpBy = 'sok'
     const { session, page } = await openAs(browser, testInfo, ADMIN, world, 'admin')
     await openSection(page, 'tasks')
-    await taskRow(page).locator('[data-task-action="close"]').click()
+    await (await openSheet(page)).locator('[data-task-action="close"]').click()
     await confirm(page, EN.inventory_check_task_close)
     await expect(page.getByText(EN.inventory_check_error_task_waiting).first()).toBeVisible()
     await shot(page, 'close-refused-waiting', testInfo)
@@ -459,7 +466,7 @@ test.describe('Count tasks', () => {
 
 
   for (const [width, language] of [[1280, 'en'], [1024, 'en'], [375, 'en'], [375, 'km']] as const) {
-    test(`waiting task, approver, ${width} px ${language}: one state chip, the title and every button inside the page, no side scroll`, async ({ browser }, testInfo) => {
+    test(`waiting task, approver, ${width} px ${language}: one state chip, Approve and "..." on one line inside the page, no side scroll`, async ({ browser }, testInfo) => {
       const world = new World(); world.pickedUpBy = 'sokvannak1'; world.issuedBy = 'bossleader'; world.approval = 'waiting'; world.title = 'Shelf A upper left'; for (const id of PRODUCTS) world.counts.set(id, TYPED[id])
       const { session, page } = await openAs(browser, testInfo, ADMIN, world, 'admin', { ...(language === 'km' ? { language: 'km' as const } : {}), viewport: { width, height: 900 } })
       await openSection(page, 'tasks')
@@ -468,20 +475,23 @@ test.describe('Count tasks', () => {
       expect(await row.locator('[data-task-waiting], [data-session-status]').count(), 'one state chip').toBe(1)
       await expect(row.locator('[data-task-waiting]')).toBeVisible()
       const name = row.locator('[data-task-name] span')
-      const fits = await name.evaluate(node => { const text = node.firstChild as Text; const range = document.createRange(); range.setStart(text, 0); range.setEnd(text, Math.min(12, text.length)); return range.getBoundingClientRect().right <= node.getBoundingClientRect().right + 1 })
-      expect(fits, 'the first 12 characters of the title show').toBe(true)
+      // A phone row has no name: number, state, the action and "..." on line 1.
+      if (width < 768) await expect(name).toBeHidden()
+      else expect(await name.evaluate(node => { const text = node.firstChild as Text; const range = document.createRange(); range.setStart(text, 0); range.setEnd(text, Math.min(12, text.length)); return range.getBoundingClientRect().right <= node.getBoundingClientRect().right + 1 }), 'the first 12 characters of the title show').toBe(true)
       if (width >= 1280 && language === 'en') {
-        for (const [selector, whole] of [['[data-task-picker]', 'sokvannak1'], ['[data-task-issuer]', 'bossleader']] as const) {
-          const cell = row.locator(selector)
-          await expect(cell, selector).toContainText(`@${whole}`)
-          expect(await cell.evaluate(node => node.scrollWidth <= node.clientWidth), `${selector}: a 10-character name is not cut`).toBe(true)
-        }
-        await expect(row.locator('[data-task-issuer]')).toContainText(`${EN.inventory_check_created_by} @bossleader`)
+        const cell = row.locator('[data-task-picker]')
+        await expect(cell).toContainText('@sokvannak1')
+        expect(await cell.evaluate(node => node.scrollWidth <= node.clientWidth), 'a 10-character name is not cut').toBe(true)
       }
-      for (const action of ['details', 'approve', 'close']) {
+      const boxes: Array<{ x: number; y: number; width: number; height: number }> = []
+      for (const action of ['approve', 'more']) {
         const box = await row.locator(`[data-task-action="${action}"]`).boundingBox()
         expect(box, action).not.toBeNull(); expect(box!.x + box!.width, `${action} inside the viewport`).toBeLessThanOrEqual(width)
+        boxes.push(box!)
       }
+      const chip = (await row.locator('[data-task-waiting]').boundingBox())!
+      const middle = (box: { y: number; height: number }) => box.y + box.height / 2
+      for (const box of boxes) expect(Math.abs(middle(box) - middle(chip)), 'the buttons never go to a second row').toBeLessThanOrEqual(6)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
       if (width >= 1024) expect((await row.boundingBox())!.height, 'dense: one line when there is room').toBeLessThanOrEqual(width >= 1280 ? 64 : 200)
       await shot(page, `p2-waiting-${width}-${language}`, testInfo)
@@ -489,7 +499,7 @@ test.describe('Count tasks', () => {
     })
   }
 
-  test('1280 px: the "counts on this device" chip sits inside the title cell and moves no column', async ({ browser }, testInfo) => {
+  test('1280 px: the "counts on this device" chip takes its room from the title and moves no column', async ({ browser }, testInfo) => {
     const world = new World(); world.title = 'Shelf A upper left'
     const { session, page } = await openAs(browser, testInfo, EMPLOYEE, world, 'employee', { viewport: { width: 1280, height: 900 } })
     await openSection(page, 'tasks')
@@ -502,12 +512,11 @@ test.describe('Count tasks', () => {
     await expect(taskRow(page)).toBeVisible()
     await expect(taskRow(page).locator('[data-task-device-counts]'), 'no chip before anything is typed').toHaveCount(0)
     const without = await columns()
-    await taskRow(page).locator('[data-task-open]').first().click()
+    await openTask(page)
     await countInput(page, 11).fill(TYPED[11]); await countInput(page, 12).fill(TYPED[12])
     await back()
     const chip = taskRow(page).locator('[data-task-device-counts]')
     await expect(chip).toBeVisible()
-    await expect(taskRow(page).locator('[data-task-name]').locator('[data-task-device-counts]'), 'the chip is inside the title cell').toHaveCount(1)
     const withChip = await columns()
     for (const [selector, left] of Object.entries(without)) expect(Math.abs((withChip[selector] ?? -1000) - (left ?? 1000)), `${selector} keeps its x with the chip`).toBeLessThanOrEqual(1)
     const title = taskRow(page).locator('[data-task-name] span').first()
@@ -543,11 +552,9 @@ test.describe('Count tasks', () => {
     await expect(closed.locator('[data-session-status="closed"]'), 'the Closed chip stays on a closed row at xl').toBeVisible()
     const cell = closed.locator('[data-task-progress]')
     const removedWords = EN.inventory_check_task_removed.replace('{count}', '2')
-    const compact = closed.locator('[data-task-removed-compact]')
-    await expect(compact).toBeVisible()
-    await expect(compact).toHaveText('−2')
-    await expect(compact).toHaveAttribute('title', removedWords)
-    await expect(compact).toHaveAttribute('aria-label', removedWords)
+    const removed = closed.locator('[data-task-removed]')
+    await expect(removed).toBeVisible()
+    await expect(removed).toHaveText('−2')
     await expect(cell).toHaveAttribute('aria-label', `${EN.inventory_check_task_progress_closed.replace('{done}', '3').replace('{total}', '3')} · ${removedWords}`)
     expect((await cell.innerText()).replace(/\s+/g, ''), 'the figure and the minus figure').toBe('3/3−2')
     expect(await cell.evaluate(node => node.scrollWidth <= node.clientWidth + 1), 'nothing clipped').toBe(true)
@@ -677,8 +684,7 @@ test.describe('Count tasks', () => {
     await openSection(page, 'tasks')
     await expect(taskRow(page)).toBeVisible({ timeout: 30_000 })
     await noSideScroll(page); await shot(page, 'w375-board', testInfo)
-    await taskRow(page).locator('[data-task-action="details"]').click()
-    await expect(page.locator('[data-task-details="t-7"]')).toBeVisible()
+    await openSheet(page)
     await noSideScroll(page); await shot(page, 'w375-details', testInfo)
     await page.keyboard.press('Escape')
     await openSection(page, 'sessions')
@@ -692,10 +698,9 @@ test.describe('Count tasks', () => {
     const { session, page } = await openAs(browser, testInfo, ADMIN, world, 'admin', { language: 'km' })
     await openSection(page, 'tasks')
     await expect(taskRow(page).locator('[data-task-waiting]')).toHaveText(KM.inventory_check_task_waiting, { timeout: 30_000 })
-    await taskRow(page).locator('[data-task-action="details"]').click()
-    const sheet = page.locator('[data-task-details="t-7"]')
-    await expect(sheet).toContainText(KM.inventory_check_task_issued_by)
-    await expect(sheet).toContainText(KM.inventory_check_task_events)
+    const sheet = await openSheet(page)
+    await expect(sheet).toContainText(KM.inventory_check_created_by)
+    await expect(sheet.locator('[data-task-action="history"]')).toHaveText(KM.history)
     await shot(page, 'khmer-details', testInfo)
     await session.close()
   })

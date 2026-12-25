@@ -33,7 +33,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     const root = panel.find(node => node.getAttribute('data-inventory-check-approval') !== null, 'panel')
     assert.equal(root.getAttribute('data-inventory-check-approval'), 'pending')
     const chip = panel.find(node => node.getAttribute('data-approval-status') !== null, 'status chip')
-    assert.equal(chip.getAttribute('data-approval-status'), 'pending'); assert.match(text(chip), /Waiting for approval/)
+    assert.equal(chip.getAttribute('data-approval-status'), 'pending'); assert.match(text(chip), /Attention!/)
     assert.match(text(root), /Differences 2/)
     assert.deepEqual(panel.findAll(node => node.getAttribute('data-approval-line') !== null).map(node => node.getAttribute('data-approval-line')), ['1', '2'], 'the matching product is not a line')
   }],

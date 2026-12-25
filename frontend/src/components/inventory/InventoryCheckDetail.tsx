@@ -44,7 +44,7 @@ const STATE_LABELS = {
   done: ['inventory_check_done', 'Done'],
   issue: ['inventory_check_issue', 'Differs'],
 } as const
-const LIST_LABELS = { not_checked: ['inventory_check_status_not_checked', 'Not checked'], in_check: ['inventory_check_status_in_check', 'In check'], waiting: ['inventory_check_approval_pending', 'Waiting for approval'], checked: ['', ''] } as const
+const LIST_LABELS = { not_checked: ['inventory_check_status_not_checked', 'Not checked'], in_check: ['inventory_check_status_in_check', 'In check'], waiting: ['inventory_check_approval_pending', 'Attention!'], checked: ['', ''] } as const
 
 /** The fields of the Inventory row that ProductDetailModal reads, in the shape it reads them. Only what the viewer's grants left on the row crosses: nothing is guessed, nothing is re-read. */
 export function detailRecord(product: InventoryCheckProduct, fields: InventoryCheckAccess['fields']): Record<string, unknown> {

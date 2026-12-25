@@ -526,7 +526,7 @@ try {
   // The status is an ICON now (14 Nov): its words are its tooltip, and the date of the count sits beside it.
   const statusWords = (id: number) => listed.find(node => node.getAttribute('data-check-status-kind') !== null && listed.find(row => row.getAttribute('data-inventory-check-row') === String(id), `row ${id}`).contains(node), `status ${id}`).getAttribute('title') ?? ''
   assert.ok(!rowText(12).includes('Checked OK') && !rowText(12).includes('Counted') && rowText(12).includes(`@amy · ${fmtDateTime24('2026-10-30 08:15:00')}`), 'a checked product shows who checked it when, and no status word or Counted: ' + rowText(12))
-  assert.ok(statusWords(13).startsWith('Waiting for approval') && rowText(13).includes('Counted 3') && rowText(13).includes('Two boxes crushed') && rowText(13).includes('@ben') && !rowText(13).includes('Differs'), 'a waiting count shows Counted and its note: ' + rowText(13))
+  assert.ok(statusWords(13).startsWith('Attention!') &&rowText(13).includes('Counted 3') && rowText(13).includes('Two boxes crushed') && rowText(13).includes('@ben') && !rowText(13).includes('Differs'), 'a waiting count shows Counted and its note: ' + rowText(13))
   assert.ok(statusWords(14).startsWith('Check and count') && !rowText(14).includes('Counted') && !rowText(14).includes('@'), 'a product nobody checked has no count and no checker: ' + rowText(14))
   assert.ok(listed.text().includes('Last checked') && listed.text().includes('Counted') && !listed.text().includes('Status'), 'the pinned header names the columns, with no Status column')
   await listed.unmount()
@@ -710,7 +710,7 @@ try {
   const sessionRow = approving.find(node => node.getAttribute('data-inventory-check-session') === 'check-1', 'submitted session row')
   const rowChip = sessionRow.querySelectorAll('[data-approval-status]')
   assert.equal(rowChip.length, 1, 'the Count sessions list tags a submitted count with its approval state')
-  assert.equal(rowChip[0].getAttribute('data-approval-status'), 'pending'); assert.ok(rowChip[0].textContent.includes('Waiting for approval'))
+  assert.equal(rowChip[0].getAttribute('data-approval-status'), 'pending'); assert.ok(rowChip[0].textContent.includes('Attention!'))
   selected = { ...selected, approval: { ...pendingApproval, status: 'approved' } }
   await approving.click(approving.button('inventory')); await approving.click(approving.button('sessions'))
   assert.equal(approving.find(node => node.getAttribute('data-inventory-check-session') === 'check-1', 'row again').querySelectorAll('[data-approval-status="approved"]').length, 1, 'and shows it once decided')
@@ -721,7 +721,7 @@ try {
   const panelOf = () => approving.find(node => node.getAttribute('data-inventory-check-approval') !== null, 'approval panel')
   const approvalAction = (name: string) => approving.findAll(node => node.getAttribute('data-approval-action') === name)[0]
   assert.equal(panelOf().getAttribute('data-inventory-check-approval'), 'pending')
-  assert.ok(approving.text().includes('Waiting for approval'), 'the submitted count is tagged pending')
+  assert.ok(approving.text().includes('Attention!'), 'the submitted count is tagged pending')
   assert.ok(panelOf().textContent.includes('Set to 10'), 'count 12 with 2 damaged units is Set to 10')
   assert.ok(approvalAction('approve') && approvalAction('reject'), 'someone who may decide sees both actions')
   const decidedBefore = decisions.length

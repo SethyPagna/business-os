@@ -1,53 +1,21 @@
 import Check from 'lucide-react/dist/esm/icons/check.js'
 import ClipboardPlus from 'lucide-react/dist/esm/icons/clipboard-plus.js'
 import Hand from 'lucide-react/dist/esm/icons/hand.js'
-import Eye from 'lucide-react/dist/esm/icons/eye.js'
-import Lock from 'lucide-react/dist/esm/icons/lock.js'
+import MoreVertical from 'lucide-react/dist/esm/icons/more-vertical.js'
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
-import Undo2 from 'lucide-react/dist/esm/icons/undo-2.js'
+import Smartphone from 'lucide-react/dist/esm/icons/smartphone.js'
+import User from 'lucide-react/dist/esm/icons/user.js'
 import type { InventoryCheckTask, InventoryCheckTasksAnswer } from '../../api/inventoryChecksTransport.ts'
-import { fmtDate } from '../../utils/formatters.ts'
+import { fmtDate, fmtDateTime24 } from '../../utils/formatters.ts'
 import FilterMenu, { type FilterSection } from '../shared/FilterMenu.tsx'
 import InfoHint from '../shared/InfoHint.tsx'
 import SoleBranchLabel from '../shared/SoleBranchLabel.tsx'
-import { ProgressRing, SessionStatusChip } from './InventoryCheckSessionsList.tsx'
+import { ProgressRing } from './InventoryCheckSessionsList.tsx'
 import { isWaitingForApproval, taskStateChip, waitingText } from './inventoryCheckTaskApproval.ts'
 import { deviceCountsText, pickerText, progressOrAllText, removedText, reopenedText, taskName, taskNumberText, wideDateTime } from './inventoryCheckTaskText.ts'
 
 type Translator = (key: string) => string | null | undefined
 const label = (t: Translator, key: string, fallback: string) => { const value = t(key); return value && value !== key ? value : fallback }
-
-/** The icon-only buttons of a task (hand back, close) and its labelled Pick up: shared by the board row and the task view's bar. The translated name is the tooltip and the accessible name. */
-export function TaskActions({ task, t, busy, canWork, onPickup, onRelease, onClose, onApprove, onDetails, size = 'row' }: {
-  task: Pick<InventoryCheckTask, 'can_pickup' | 'can_release' | 'can_close' | 'can_approve'>
-  t: Translator
-  busy: boolean
-  canWork: boolean
-  onPickup: () => void
-  onRelease: () => void
-  onClose: () => void
-  /** Shown only for a task the Worker lets this account approve (`can_approve`). */
-  onApprove?: () => void
-  /** Opens the details sheet (every viewer may). */
-  onDetails?: () => void
-  /** `row`: Pick up carries its word (the counter's main action); `bar`: every action is an icon (Submit stays the labelled one). */
-  size?: 'row' | 'bar'
-}) {
-  const pickup = label(t, 'inventory_check_task_pickup', 'Pick up'), release = label(t, 'inventory_check_task_release', 'Hand back'), close = label(t, 'inventory_check_task_close', 'Close task'), approve = label(t, 'inventory_check_task_approve', 'Approve')
-  const icon = 'inline-flex h-11 min-h-11 w-11 shrink-0 items-center justify-center rounded-full border-0 bg-transparent text-gray-600 hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 lg:h-10 lg:min-h-10 lg:w-10 dark:text-gray-300 dark:hover:bg-zinc-800'
-  const details = label(t, 'inventory_check_task_details', 'Task details')
-  return <span className="inline-flex shrink-0 items-center gap-0.5" data-task-actions>
-    {onDetails ? <button type="button" data-task-action="details" className={icon} aria-label={details} title={details} onClick={event => { event.stopPropagation(); onDetails() }}><Eye className="h-5 w-5" aria-hidden="true" /></button> : null}
-    {task.can_approve === true && onApprove ? size === 'row'
-      ? <button type="button" data-task-action="approve" className="btn-primary inline-flex min-h-11 shrink-0 items-center gap-1 px-3 text-xs lg:min-h-10" disabled={busy} onClick={event => { event.stopPropagation(); onApprove() }}><Check className="h-4 w-4" aria-hidden="true" />{approve}</button>
-      : <button type="button" data-task-action="approve" className={icon} aria-label={approve} title={approve} disabled={busy} onClick={onApprove}><Check className="h-5 w-5" aria-hidden="true" /></button> : null}
-    {task.can_pickup && canWork ? size === 'row'
-      ? <button type="button" data-task-action="pickup" className="btn-primary inline-flex min-h-11 shrink-0 items-center gap-1 px-3 text-xs lg:min-h-10" disabled={busy} onClick={event => { event.stopPropagation(); onPickup() }}><Hand className="h-4 w-4" aria-hidden="true" />{pickup}</button>
-      : <button type="button" data-task-action="pickup" className={icon} aria-label={pickup} title={pickup} disabled={busy} onClick={onPickup}><Hand className="h-5 w-5" aria-hidden="true" /></button> : null}
-    {task.can_release ? <button type="button" data-task-action="release" className={icon} aria-label={release} title={release} disabled={busy} onClick={event => { event.stopPropagation(); onRelease() }}><Undo2 className="h-5 w-5" aria-hidden="true" /></button> : null}
-    {task.can_close ? <button type="button" data-task-action="close" className={icon} aria-label={close} title={close} disabled={busy} onClick={event => { event.stopPropagation(); onClose() }}><Lock className="h-5 w-5" aria-hidden="true" /></button> : null}
-  </span>
-}
 
 /** The board's header line: the branch (a label, or the Branch menu when there are several) and the labelled Issue button for someone who may issue. */
 export function TasksHeader({ t, branches, branchId, onBranch, issue, issueBlocked, onIssue, busy }: {
@@ -78,30 +46,76 @@ export function TasksHeader({ t, branches, branchId, onBranch, issue, issueBlock
   </div>
 }
 
-/** "Waiting for approval": the state of an open task that is fully counted and waits for a person to approve. */
-export function WaitingChip({ task, t }: { task: Pick<InventoryCheckTask, 'status' | 'approval_state'>; t: Translator }) {
-  return isWaitingForApproval(task) ? <span data-task-waiting className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">{waitingText(t)}</span> : null
-}
+const CHIP_TONE = {
+  waiting: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200',
+  open: 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300',
+  closed: 'bg-gray-100 text-gray-600 dark:bg-zinc-800 dark:text-gray-300',
+} as const
 
-/** The one state chip of a task: "Waiting for approval" when it waits, else Open or Closed. */
+/** The one state chip of a task: "Attention!" when it waits for approval, else Open or Closed. */
 export function TaskStateChip({ task, t }: { task: Pick<InventoryCheckTask, 'status' | 'approval_state'>; t: Translator }) {
   const state = taskStateChip(task)
-  return state === 'waiting' ? <WaitingChip task={task} t={t} /> : <SessionStatusChip status={state} t={t} />
+  const text = state === 'waiting' ? waitingText(t) : state === 'open' ? label(t, 'open', 'Open') : label(t, 'shift_status_closed', 'Closed')
+  return <span {...(state === 'waiting' ? { 'data-task-waiting': '' } : { 'data-session-status': state })} className={`inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[11px] font-semibold leading-relaxed ${CHIP_TONE[state]}`}>{text}</span>
 }
 
-export default function InventoryCheckTasksList({ board, t, canWork, busy, onOpen, onPickup, onRelease, onClose, onApprove, onDetails, deviceCounts }: {
+/** The task's short number, in the same rectangle as the state chip. */
+export function TaskNumber({ task }: { task: Pick<InventoryCheckTask, 'task_no'> }) {
+  return taskNumberText(task) ? <span data-task-no className="shrink-0 rounded bg-gray-100 px-1.5 py-0.5 text-[11px] font-semibold leading-relaxed tabular-nums text-gray-700 dark:bg-zinc-800 dark:text-gray-200">{taskNumberText(task)}</span> : null
+}
+
+/** Who has the task: a person icon and the name; the words "Picked up by" are its tooltip and what a screen reader hears. */
+export function TaskPicker({ name, mine, t, className = '' }: { name: string; mine: boolean; t: Translator; className?: string }) {
+  const sentence = pickerText(t, name)
+  return <span data-task-picker title={sentence} className={`inline-flex min-w-0 items-center gap-1 ${mine ? 'font-semibold text-emerald-700 dark:text-emerald-300' : ''} ${className}`}>
+    <User className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+    <span aria-hidden="true" className="min-w-0 truncate">@{name}</span>
+    <span className="sr-only">{sentence}</span>
+  </span>
+}
+
+const MORE_CLASS = 'inline-flex h-11 min-h-11 w-11 shrink-0 items-center justify-center rounded-lg border-0 bg-transparent text-gray-600 hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 lg:h-10 lg:min-h-10 lg:w-10 dark:text-gray-300 dark:hover:bg-zinc-800'
+const MAIN_CLASS = 'btn-primary inline-flex min-h-11 shrink-0 items-center gap-1 px-3 text-xs aria-disabled:cursor-not-allowed aria-disabled:opacity-50 lg:min-h-10'
+
+/** The vertical "..." of one task: it opens the task's sheet, where every other action is. */
+export function TaskMoreButton({ task, t, onMore }: { task: Pick<InventoryCheckTask, 'task_no' | 'title' | 'issued_at' | 'selection' | 'total'>; t: Translator; onMore: () => void }) {
+  const name = `${label(t, 'more_actions', 'More actions')}: ${taskNumberText(task) || taskName(t, task)}`
+  return <button type="button" data-task-action="more" className={MORE_CLASS} aria-label={name} title={name} onClick={event => { event.stopPropagation(); onMore() }}><MoreVertical className="h-5 w-5" aria-hidden="true" /></button>
+}
+
+/**
+ * The row's two controls: the one main action (Approve, or Pick up when nobody holds the task) and "...". Approve stays on the row, greyed, for an approver who counted the task:
+ * the press opens the sheet, which says why.
+ */
+function TaskRowActions({ task, t, busy, canWork, onApprove, onPickup, onMore }: {
+  task: InventoryCheckTask
+  t: Translator
+  busy: boolean
+  canWork: boolean
+  onApprove: () => void
+  onPickup: () => void
+  onMore: () => void
+}) {
+  const blocked = task.approve_blocked === 'own_count'
+  const approve = task.can_approve === true || blocked
+  return <span className="inline-flex shrink-0 items-center gap-0.5" data-task-actions>
+    {approve ? <button type="button" data-task-action="approve" className={MAIN_CLASS} disabled={busy} aria-disabled={blocked ? true : undefined} onClick={event => { event.stopPropagation(); if (blocked) onMore(); else onApprove() }}><Check className="h-4 w-4" aria-hidden="true" />{label(t, 'inventory_check_task_approve', 'Approve')}</button>
+      : task.can_pickup && canWork ? <button type="button" data-task-action="pickup" className={MAIN_CLASS} disabled={busy} onClick={event => { event.stopPropagation(); onPickup() }}><Hand className="h-4 w-4" aria-hidden="true" />{label(t, 'inventory_check_task_pickup', 'Pick up')}</button> : null}
+    <TaskMoreButton task={task} t={t} onMore={onMore} />
+  </span>
+}
+
+export default function InventoryCheckTasksList({ board, t, canWork, busy, onPickup, onApprove, onDetails, deviceCounts }: {
   board: InventoryCheckTasksAnswer
   /** How many typed, unsubmitted counts this device holds for a task. */
   deviceCounts?: (task: InventoryCheckTask) => number
   t: Translator
   canWork: boolean
   busy: boolean
-  onOpen: (task: InventoryCheckTask) => void
   onPickup: (task: InventoryCheckTask) => void
-  onRelease: (task: InventoryCheckTask) => void
-  onClose: (task: InventoryCheckTask) => void
-  onApprove?: (task: InventoryCheckTask) => void
-  onDetails?: (task: InventoryCheckTask) => void
+  onApprove: (task: InventoryCheckTask) => void
+  /** A press anywhere on the row, or on "...": the task's sheet. */
+  onDetails: (task: InventoryCheckTask) => void
 }) {
   if (!board.items.length) {
     return <div className="flex min-w-0 flex-col items-center gap-2 py-6 text-center text-xs text-gray-500" data-inventory-check-empty="tasks">
@@ -111,32 +125,40 @@ export default function InventoryCheckTasksList({ board, t, canWork, busy, onOpe
   return <ul className="min-w-0 divide-y" aria-label={label(t, 'inventory_check_tasks', 'Tasks')} data-inventory-check-tasks>
     {board.items.map(task => {
       const name = taskName(t, task)
+      const number = taskNumberText(task)
       const progress = progressOrAllText(t, task)
+      const progressName = `${progress}${task.removed > 0 ? ` · ${removedText(t, task.removed)}` : ''}`
+      const attention = isWaitingForApproval(task)
+      const typed = task.status === 'open' && deviceCounts ? deviceCounts(task) : 0
       // Only a Worker that sends the field draws the line; today's sends nothing.
       const reopened = task.reopened
-      return <li key={task.id} data-inventory-check-task={task.id} data-task-status={task.status} data-task-mine={task.mine ? '' : undefined} className="min-w-0">
-        {/* The whole row opens the task (a tap anywhere). The name is its one real button, so the keyboard and screen readers have a control named by the task; its full text is the tooltip. Pick up, Hand back and Close are separate buttons and never open it. */}
-        <div data-task-open className="flex min-h-10 w-full min-w-0 cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 py-2 text-left text-xs"
-          onClick={() => onOpen(task)}>
-          <TaskStateChip task={task} t={t} />
-          {taskNumberText(task) ? <span data-task-no className="shrink-0 rounded-full bg-gray-100 px-1.5 text-[11px] font-semibold tabular-nums text-gray-700 dark:bg-zinc-800 dark:text-gray-200">{taskNumberText(task)}</span> : null}
-          <button type="button" data-task-name title={name} className="flex min-h-11 min-w-0 flex-[1_1_8rem] items-center gap-2 xl:basis-20 border-0 bg-transparent p-0 text-left text-inherit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"><span className="block min-w-0 flex-1 truncate font-semibold leading-relaxed">{name}</span>{task.status === 'open' && deviceCounts && deviceCounts(task) > 0 ? <span data-task-device-counts className="shrink-0 text-amber-800 dark:text-amber-200">{deviceCountsText(t, deviceCounts(task))}</span> : null}</button>
-          <span className="ml-auto xl:order-last xl:ml-0 xl:flex xl:w-48 xl:shrink-0 xl:justify-end"><TaskActions task={task} t={t} busy={busy} canWork={canWork} onPickup={() => onPickup(task)} onRelease={() => onRelease(task)} onClose={() => onClose(task)} onApprove={onApprove ? () => onApprove(task) : undefined} onDetails={onDetails ? () => onDetails(task) : undefined} /></span>
-          <div className="flex min-w-0 basis-full flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-relaxed text-gray-600 xl:contents xl:text-xs dark:text-gray-300">
-            <span className="inline-flex items-center gap-1 xl:w-24 xl:shrink-0" data-task-progress role="group" aria-label={`${progress}${task.removed > 0 ? ` · ${removedText(t, task.removed)}` : ''}`} title={`${progress}${task.removed > 0 ? ` · ${removedText(t, task.removed)}` : ''}`}>
+      return <li key={task.id} data-inventory-check-task={task.id} data-task-status={task.status} data-task-mine={task.mine ? '' : undefined} data-task-attention={attention ? '' : undefined}
+        className={`min-w-0 border-l-4 pl-2 ${attention ? 'border-amber-400 bg-amber-50 dark:border-amber-500 dark:bg-amber-950/30' : 'border-transparent'}`}>
+        {/* The whole row opens the task's sheet (a tap anywhere). The name is a real button (on a phone it is the free space between the state and the action), so the keyboard and screen readers have a control named by the task. */}
+        <div data-task-open className="flex w-full min-w-0 cursor-pointer flex-wrap items-center gap-x-2 gap-y-0.5 py-1 text-left text-xs" onClick={() => onDetails(task)}>
+          {number ? <span className="shrink-0 xl:w-14"><TaskNumber task={task} /></span> : null}
+          <span className="shrink-0 xl:w-28"><TaskStateChip task={task} t={t} /></span>
+          <button type="button" data-task-name title={name} aria-label={[number, name].filter(Boolean).join(' · ')} className="flex min-h-11 min-w-0 flex-1 items-center border-0 bg-transparent p-0 text-left text-inherit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 xl:basis-20">
+            <span className="hidden min-w-0 flex-1 truncate font-semibold leading-relaxed md:block">{name}</span>
+          </button>
+          <span className="shrink-0 xl:order-last xl:flex xl:w-40 xl:justify-end"><TaskRowActions task={task} t={t} busy={busy} canWork={canWork} onApprove={() => onApprove(task)} onPickup={() => onPickup(task)} onMore={() => onDetails(task)} /></span>
+          <div className="flex min-w-0 basis-full flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] leading-relaxed text-gray-600 xl:contents xl:text-xs dark:text-gray-300">
+            {/* Before the progress in the one-line row, so the name gives up the room and no column moves; last on the two-line row. */}
+            {typed > 0 ? <span data-task-device-counts title={deviceCountsText(t, typed)} className="order-last inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-100 px-1 text-amber-800 xl:order-none dark:bg-amber-900/40 dark:text-amber-200">
+              <Smartphone className="h-3 w-3" aria-hidden="true" /><span aria-hidden="true" className="tabular-nums">{typed}</span><span className="sr-only">{deviceCountsText(t, typed)}</span>
+            </span> : null}
+            <span className="inline-flex shrink-0 items-center gap-1 xl:w-24" data-task-progress role="group" aria-label={progressName} title={progressName}>
               <ProgressRing figure={false} progress={{ total: task.total, done: task.done, issue: 0, unstarted: Math.max(0, task.total - task.done) }} t={t} />
-              <span data-task-progress-full className="xl:hidden">{progress}{task.removed > 0 ? ` · ${removedText(t, task.removed)}` : ''}</span>
-              <span data-task-progress-compact aria-hidden="true" className="hidden tabular-nums xl:inline">{task.done}/{task.total}</span>
-              {task.removed > 0 ? <span data-task-removed-compact aria-hidden="true" role="img" aria-label={removedText(t, task.removed)} title={removedText(t, task.removed)} className="hidden shrink-0 tabular-nums text-amber-800 xl:inline dark:text-amber-200">−{task.removed}</span> : null}
+              <span aria-hidden="true" className="tabular-nums">{task.done}/{task.total}</span>
+              {task.removed > 0 ? <span data-task-removed aria-hidden="true" className="tabular-nums text-amber-800 dark:text-amber-200">−{task.removed}</span> : null}
             </span>
-            {task.picked_up_by ? <span data-task-picker className={`min-w-0 xl:w-40 xl:shrink-0 xl:truncate ${task.mine ? 'font-semibold text-emerald-700 dark:text-emerald-300' : ''}`}>{pickerText(t, task.picked_up_by)}</span> : <span aria-hidden="true" className="hidden xl:block xl:w-40 xl:shrink-0" />}
             {task.status === 'closed' && task.closed_at
-              ? <span className="text-gray-500 xl:w-24 xl:shrink-0"><span className="xl:hidden">{label(t, 'shift_status_closed', 'Closed')} </span><span className="xl:hidden">{fmtDate(task.closed_at)}</span><span className="hidden xl:inline">{wideDateTime(task.closed_at)}</span></span>
-              : <span className="xl:w-24 xl:shrink-0" data-task-issued><span className="xl:hidden">{fmtDate(task.issued_at)}</span><span className="hidden xl:inline">{wideDateTime(task.issued_at)}</span></span>}
-            {typeof task.issued_by === 'string' && task.issued_by ? <span className="truncate text-gray-500 xl:w-36 xl:shrink-0" data-task-issuer title={`${label(t, 'inventory_check_created_by', 'Created by')} @${task.issued_by}`}><span className="hidden xl:inline">{label(t, 'inventory_check_created_by', 'Created by')} </span>@{task.issued_by}</span> : null}
+              ? <span className="shrink-0 text-gray-500 xl:w-24" data-task-closed title={`${label(t, 'shift_status_closed', 'Closed')} ${fmtDateTime24(task.closed_at)}`}><span className="xl:hidden">{fmtDate(task.closed_at)}</span><span className="hidden xl:inline">{wideDateTime(task.closed_at)}</span></span>
+              : <span className="shrink-0 xl:w-24" data-task-issued title={fmtDateTime24(task.issued_at)}><span className="xl:hidden">{fmtDate(task.issued_at)}</span><span className="hidden xl:inline">{wideDateTime(task.issued_at)}</span></span>}
+            {task.picked_up_by ? <TaskPicker name={task.picked_up_by} mine={task.mine} t={t} className="xl:w-40 xl:shrink-0" /> : <span aria-hidden="true" className="hidden xl:block xl:w-40 xl:shrink-0" />}
           </div>
         </div>
-        {reopened ? <p data-task-reopened className="cursor-pointer pb-2 text-[11px] leading-relaxed text-amber-700 dark:text-amber-300" onClick={() => onOpen(task)}>{reopenedText(t, reopened)}</p> : null}
+        {reopened ? <p data-task-reopened className="cursor-pointer pb-2 text-[11px] leading-relaxed text-amber-700 dark:text-amber-300" onClick={() => onDetails(task)}>{reopenedText(t, reopened)}</p> : null}
       </li>
     })}
   </ul>

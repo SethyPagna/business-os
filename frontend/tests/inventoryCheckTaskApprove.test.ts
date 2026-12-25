@@ -318,7 +318,8 @@ assert.equal(stockSetResultText(t, 1, 1, 1), 'Stock set for 1 products. 1 need a
 const source = fs.readFileSync(new URL('../src/components/inventory/inventoryCheckTaskApproval.ts', import.meta.url), 'utf8')
 for (const word of ['batchId', 'expectedLotQuantity', 'expectedBranchQuantity']) assert.ok(source.includes(word), `the Set body names ${word}`)
 const list = fs.readFileSync(new URL('../src/components/inventory/InventoryCheckTasksList.tsx', import.meta.url), 'utf8')
-assert.match(list, /task\.can_approve === true && onApprove/, 'Approve is drawn only where the Worker flag allows')
+assert.match(list, /const approve = task\.can_approve === true \|\| blocked/, 'Approve is drawn only where the Worker flag allows, or greyed where only the own-count rule stops it')
+assert.match(list, /if \(blocked\) onMore\(\); else onApprove\(\)/, 'and the greyed one opens the sheet: it never approves')
 const page = fs.readFileSync(new URL('../src/components/inventory/InventoryChecksPage.tsx', import.meta.url), 'utf8')
 // R7: the task approve sends the newest count instant of the figures it showed; the Worker refuses (409) a task whose counts changed since, and the refusal is told in plain words in both packs.
 assert.match(page, /seenAt = \[\.\.\.\(details\.counted_units \?\? details\.counted_figures \?\? \[\]\)\]/, 'the dialog remembers the newest count instant of what it read')

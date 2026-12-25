@@ -98,6 +98,8 @@ export type InventoryCheckTask = {
   approved_by?: string | null
   approved_at?: string | null
   can_approve?: boolean
+  /** Why Approve is off for an account that holds the permission: it counted a product of this task and another approver exists. */
+  approve_blocked?: 'own_count'
   branch_id: number
   title: string
   status: 'open' | 'closed'
