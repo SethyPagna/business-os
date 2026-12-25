@@ -6,6 +6,8 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { SITE, read, fakeDom, stage, data, demoSrc } = require(path.join(__dirname, 'demo-dom.cjs'))
 
+// A promise that never settles would end Node with code 0; only the last line below sets it back.
+process.exitCode = 1
 let failed = 0
 const pending = []
 const passed = (name) => console.log('ok   ' + name)
@@ -128,7 +130,11 @@ const harness = (opts) => {
   const order = ['till', 'backup', 'reports']
   const flags = { pinned: false, at: 0 }
   const buttons = {}
-  const button = (v) => buttons[v] || (buttons[v] = { attrs: {}, setAttribute (k, x) { this.attrs[k] = x }, removeAttribute (k) { delete this.attrs[k] } })
+  const mark = (more) => Object.assign({ attrs: {}, setAttribute (k, x) { this.attrs[k] = x }, removeAttribute (k) { delete this.attrs[k] } }, more)
+  // A button folded into "..." is not in the page.
+  const button = (v) => buttons[v] || (buttons[v] = mark({ isConnected: v !== o.folded }))
+  const more = mark()
+  const side = {}
   const touched = []
   const fetchStub = (url) => {
     seen.fetches.push(url)
@@ -148,11 +154,15 @@ const harness = (opts) => {
       n.props.on.load()
     })
   }
-  const doc = { head: { append: load }, body: { append: load } }
+  const doc = {
+    head: { append: load },
+    body: { append: load },
+    querySelectorAll: (q) => { const id = q.match(/^\.rail-sub \[data-area="([a-z]+)"\]$/)[1]; return [side[id] || (side[id] = mark())] }
+  }
   const none = () => {}
   const strings = {}
   const d = { strings, shop: { name: 'Sample Shop' } }
-  const el = { toast: { classList: { remove: none } }, holder: { classList: { add: (c) => touched.push(c), remove: none }, replaceChildren: () => touched.push('emptied') }, areaRow: { button } }
+  const el = { toast: { classList: { remove: none } }, holder: { classList: { add: (c) => touched.push(c), remove: none }, replaceChildren: () => touched.push('emptied') }, areaRow: { button, querySelector: (q) => (q === '.fold-more' ? more : null) } }
   let last = 0
   // Only the 180 ms rest of a scroll waits; the rest runs at once.
   const win = { setTimeout: (f, ms) => { if (ms !== 180) return f(); last += 1; timers.set(last, f); return last }, clearTimeout: (n) => timers.delete(n), dispatchEvent: none }
@@ -186,7 +196,10 @@ const harness = (opts) => {
   const settle = async () => { for (let i = 0; i < 6; i += 1) await tick() }
   const scrollTo = (id) => { flags.pinned = true; flags.at = order.indexOf(id); api.onTrackScroll(); flags.pinned = false }
   const rest = () => { const due = [...timers.values()]; timers.clear(); due.forEach((f) => f()) }
-  const busy = () => Object.keys(buttons).filter((k) => buttons[k].attrs['aria-busy'] === 'true')
+  const on = (n) => n.attrs['aria-busy'] === 'true'
+  const busy = () => Object.keys(buttons).filter((k) => on(buttons[k]))
+  // Everything marked, in the row of areas, on its "..." and in the page's side list.
+  const marked = () => [...busy().map((k) => 'row ' + k), ...(on(more) ? ['more'] : []), ...Object.keys(side).filter((k) => on(side[k])).map((k) => 'side ' + k)]
   // A play that waits until it is let go, then says which screen it ran on.
   const slowPlay = () => {
     let release
@@ -194,7 +207,7 @@ const harness = (opts) => {
     PLAYS.till_find = async () => { await gate; seen.pressed.push(state.screen) }
     return release
   }
-  return Object.assign(api, { seen, state, screens, data: d, waits, settle, scrollTo, rest, timers, busy, touched, slowPlay })
+  return Object.assign(api, { seen, state, screens, data: d, waits, settle, scrollTo, rest, timers, busy, marked, touched, slowPlay })
 }
 const playButton = () => ({ classList: { add: () => {} } })
 
@@ -276,6 +289,24 @@ check('a play whose pack does not download presses nothing', async () => {
   assert.deepStrictEqual([t.seen.fetches.length, t.seen.toasts], [1, ['load_failed']], 'one download, one message')
 })
 
+check('loader: the loading sign is on a button the visitor can see: the row, its "..." or the side list', async () => {
+  for (const [folded, want] of [[null, ['row backup', 'side backup']], ['backup', ['more', 'side backup']]]) {
+    for (const end of ['ok', 'fail', 'other']) {
+      const t = harness({ folded })
+      t.go('backup')
+      assert.deepStrictEqual(t.marked(), want, 'while loading')
+      if (end === 'other') t.go('reports'); else t.waits[0][end]()
+      await t.settle()
+      assert.deepStrictEqual(t.marked(), [], 'after ' + end)
+    }
+  }
+})
+check('a play step that opens a screen stops when its download fails', async () => {
+  const t = harness()
+  const step = t.ops.go('backup')
+  t.waits[0].fail()
+  await assert.rejects(step, /cancel/)
+})
 check('a play for the screen shown makes a download still running stale', async () => {
   const t = harness()
   const release = t.slowPlay()
@@ -420,7 +451,7 @@ check('scrolling past an area not yet downloaded loads nothing; staying on it do
   const win = { scrollY: 0, setTimeout: (f, ms) => { next += 1; timers.set(next, [f, ms]); return next }, clearTimeout: (n) => timers.delete(n) }
   const list = [{ id: 'till' }, { id: 'backup' }, { id: 'reports' }]
   const state = { area: 'till', screen: 'till' }
-  const newChoice = cut('  let busyBtn = null', '  // The old screen stays')
+  const newChoice = cut('  let busyBtns = []', '  // The old screen stays')
   const scroll = new Function('pinned', 'idxAt', 'window', 'AREAS', 'state', 'screens', 'go', 'let lastIdx = 0; let goNo = 0; let restTimer = 0\n' + newChoice + '\n' + body + '\nreturn onTrackScroll')(
     () => true, () => at, win, list, state, { till: 1, reports: 1 }, (id) => went.push(id))
   at = 1
@@ -575,6 +606,7 @@ check('demo-more.css: the spacing scale, no text under 12 px, 40 px to press on 
   assert.ok(/\.app-phone \.bk \.rlist button\.rowbtn[^{]*\{[^}]*min-height:\s*40px/.test(css), 'Overview rows')
   assert.ok(/prefers-reduced-motion/.test(css))
   assert.ok(/\.area-tabs \[aria-busy="true"\] \{ opacity: \.6; \}/.test(read('demo.css')), 'the busy area button does not fade')
+  assert.ok(/\.rail-sub button\[aria-busy="true"\] \{ opacity: \.6; \}/.test(read('styles.css')), 'the busy button of the side list does not fade')
 })
 
 Promise.all(pending).then(() => {
@@ -582,5 +614,6 @@ Promise.all(pending).then(() => {
     console.log(failed + ' areas check(s) failed')
     process.exit(1)
   }
+  process.exitCode = 0
   console.log('demo areas checks passed')
 })

@@ -262,6 +262,7 @@ html.js .reveal.now { opacity: 1; transform: none; transition: none; }
 .rail a:hover, .rail-sub button:hover { color: var(--ink); background: var(--surface-2); }
 .rail a[aria-current] { color: var(--ink); font-weight: 700; }
 .rail-sub button[aria-current] { color: var(--accent-ink); font-weight: 700; }
+.rail-sub button[aria-busy="true"] { opacity: .6; }
 .rd { flex: none; display: grid; place-items: center; width: 12px; height: 12px; }
 .rd i { display: block; width: 10px; height: 10px; border: 2px solid var(--line-2); border-radius: var(--r-round); background: var(--surface); transition: background-color 0.2s, border-color 0.2s, transform 0.2s; }
 .rail a[aria-current] .rd i { background: var(--accent); border-color: var(--accent); transform: scale(1.2); }

@@ -189,8 +189,13 @@ codeFiles.forEach((f) => {
   for (const n of own) {
     const s = read(path.join(SITE, n))
     if ((s.match(/['"`](?:script|link)['"`]/g) || []).length !== (n === 'demo.js' ? 2 : 0)) refProblems.push(n + ' names a script or link tag')
-    if (n !== 'site.js' && /\bnew (?:window\.)?Image\b|\bh\(\s*['"`](?:form|iframe|img)['"`]|['"`]password['"`]|type=["']?password/.test(s)) refProblems.push(n + ' adds a picture address, a form, a frame or a password field')
+    if (n !== 'site.js' && /\bnew (?:window\.)?Image\b|(?:\bh|\bcreateElement)\(\s*['"`](?:form|iframe|img)['"`]/.test(s)) refProblems.push(n + ' adds a picture address, a form or a frame')
+    if (/['"`]password['"`]|type=["']?password/.test(s)) refProblems.push(n + ' has a password field')
   }
+  // One data file for each pack and nothing else, so a pack nobody listed is seen.
+  const packs = [...((dj.match(/const PACKS = \{([^}]*)\}/) || [])[1] || '').matchAll(/([a-z]+): \[/g)].map((m) => 'demo-' + m[1] + '.json')
+  const packData = allFiles.map(rel).filter((f) => /^demo-.*\.json$/i.test(f)).sort()
+  if (packData.join('|') !== ['demo-data.json', ...packs].sort().join('|')) refProblems.push('demo data files are ' + packData.join('|'))
 }
 check('html, css, js: only relative links, local fetch, no import, url(), inline handler, alert or pop-up', refProblems)
 

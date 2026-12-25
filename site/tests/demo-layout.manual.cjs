@@ -160,11 +160,19 @@ const click = async (page, sel) => {
 
 const openArea = async (page, id) => {
   await page.locator('#try').scrollIntoViewIfNeeded()
+  // With motion on the page glides there; a press aimed while it moves lands beside the button.
+  let y = -1
+  for (let same = 0, i = 0; same < 4 && i < 75; i += 1) {
+    const now = await page.evaluate(() => window.scrollY)
+    same = now === y ? same + 1 : 0
+    y = now
+    await page.waitForTimeout(40)
+  }
   const shown = page.locator('[data-area="' + id + '"]:visible').first()
   if (!(await shown.count())) await press(page, page.locator('.area-tabs .fold-more'), 'the area menu')
   await press(page, shown, 'area ' + id)
-  // Backup is downloaded on first opening; without this the old screen could be measured under its name.
-  if (id === 'backup') await page.waitForSelector('.stage .bk')
+  // An area may download on first opening; without this the old screen could be measured under its name.
+  await page.waitForFunction((a) => { const p = document.querySelector('.stage [data-play]'); return p && p.dataset.play.startsWith(a + '_') }, id)
 }
 
 const act = async (page, dev, a) => {

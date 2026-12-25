@@ -509,12 +509,16 @@
     })
   }
 
-  // The area button of a screen still downloading says so.
-  let busyBtn = null
+  // The button of an area still downloading says so: in the row of areas, on its "..." when folded away, and
+  // in the page's side list, which takes the row's place on wide screens.
+  let busyBtns = []
   const busy = (area) => {
-    if (busyBtn) busyBtn.removeAttribute('aria-busy')
-    busyBtn = area ? el.areaRow.button(area) : null
-    if (busyBtn) busyBtn.setAttribute('aria-busy', 'true')
+    busyBtns.forEach((b) => b.removeAttribute('aria-busy'))
+    busyBtns = []
+    if (!area) return
+    const own = el.areaRow.button(area)
+    busyBtns = [own && own.isConnected ? own : el.areaRow.querySelector('.fold-more'), ...document.querySelectorAll('.rail-sub [data-area="' + area + '"]')].filter(Boolean)
+    busyBtns.forEach((b) => b.setAttribute('aria-busy', 'true'))
   }
   // Every choice makes an older one stale, whether its download or its scroll timer is still pending.
   const newChoice = () => {
