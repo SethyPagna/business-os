@@ -365,10 +365,13 @@ export async function foldCreateWithStockInResponse(
     if (answered.body.replayed) {
       // The attempt that wrote may have lost its answer before it told the other tills.
       await bumpVersion(env, 'products')
-      await Promise.all([
+      const announce = Promise.all([
         broadcast(env, 'inventory', { type: 'batch_received', productId: id, branchId: destination.branchId }),
         broadcast(env, 'products', { action: 'update', id }),
-      ])
+      ]).catch(() => {})
+      const { waitUntil } = options
+      if (waitUntil) waitUntil(announce)
+      else await announce
     }
     const item = await db.prepare('SELECT * FROM products WHERE id = @id').get({ id })
     return { status: answered.status, body: { ...answered.body, item, product: item } }
