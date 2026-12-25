@@ -2,7 +2,7 @@ import { countRawRows, executeRawRestoreStockTransaction, stockTransactionStatem
 import { restoreStockAuthority } from './maintenance'
 import type { Env } from '../index'
 import { getPlanLimits } from './planTier'
-import { planHasFeature } from './productPlan'
+import { planHasFeature, planWithoutGrant } from './productPlan'
 import { scheduledBackupCoverageMs, scheduledBackupGate, scheduledBackupNightOf } from './backupSchedule'
 import { copyObject, listObjects } from './r2'
 import { streamBackupEvents } from './backupRestoreStream'
@@ -1563,6 +1563,8 @@ export async function maybeRunScheduledBackup(env: Env, nowMs: number = Date.now
       code: 'scheduled_backup_not_in_plan',
       latest: newestFinalized ?? null,
       retention,
+      // With no grant held the plan is only PRODUCT_PLAN's word, so the night is not counted as done.
+      ...(planWithoutGrant(env) ? { incomplete: true, pollOnly: true } : {}),
     }
   }
   if (activeCopyMs && nowMs - activeCopyMs < STALE_BACKUP_MS) {

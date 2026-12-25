@@ -147,14 +147,11 @@ async function main() {
   mf = new Miniflare({ modules: true, script: bundle, compatibilityDate: '2026-08-01', compatibilityFlags: ['nodejs_compat'], host: '127.0.0.1', port: 0, d1Databases: ['DB'], d1Persist: false, cachePersist: false, outboundService: () => new Response('No external network', { status: 503 }), log: new Log(LogLevel.ERROR) })
   await mf.ready; const raw = await mf.getD1Database('DB')
   for (const migration of migrationPlans) {
-    const skipAliases = path.basename(migration.file) === '0098_user_aliases.sql'
-    if (skipAliases) { const before = await raw.prepare('SELECT COUNT(*) AS n FROM users').all(); assert.equal(before.results[0].n, 0); setup.push({ kind: 'alias-seed-before', result: before }) }
-    const sqls = migration.sql.filter(sql => !(skipAliases && /^INSERT OR IGNORE INTO user_aliases/i.test(sql.trim())))
+    const sqls = migration.sql
     for (let offset = 0; offset < sqls.length; offset += 100) {
       const chosen = sqls.slice(offset, offset + 100); life('migration-batch-before', { file: migration.file, offset, statements: chosen.length, sql_sha256: sha(JSON.stringify(chosen)) })
       const result = await raw.batch(chosen.map(sql => raw.prepare(sql))); assert.ok(result.every(row => row.success === true)); setup.push({ file: migration.file, offset, results: result.map(row => ({ success: row.success, meta: row.meta })) }); life('migration-batch-after', { file: migration.file, offset })
     }
-    if (skipAliases) { const after = await raw.prepare('SELECT COUNT(*) AS n FROM user_aliases').all(); assert.equal(after.results[0].n, 0); setup.push({ kind: 'alias-seed-after', result: after }) }
   }
   const initial = await raw.batch(['sales', 'sale_items', 'returns', 'return_items'].map(table => raw.prepare('SELECT COUNT(*) AS n FROM ' + table)))
   assert.ok(initial.every(row => row.results[0].n === 0)); setup.push({ kind: 'initial-business-counts', result: initial })

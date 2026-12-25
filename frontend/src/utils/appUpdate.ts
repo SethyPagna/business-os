@@ -5,6 +5,14 @@ export type RestartAppResult = 'blocked' | 'reloading'
 
 type RestartAppOptions = {
   unsavedWorkMessage?: string
+  /** Refuse without a notice: the caller asks its own question. */
+  quiet?: boolean
+  /** The user has agreed to lose unsaved work. */
+  discardUnsaved?: boolean
+  /** How to leave the page, when a plain reload is not enough. */
+  reload?: () => void
+  /** Work the shared list does not know about: refuses like dirty work, with no notice. */
+  openWork?: () => boolean
 }
 
 type UnsavedWorkNotice = (message: string) => void
@@ -52,8 +60,9 @@ export function setAppUpdateUnsavedWorkNotice(notice: UnsavedWorkNotice | null):
 }
 
 function refuseDirtyRestart(options: RestartAppOptions): boolean {
-  if (hasDirtyWork()) {
+  if (!options.discardUnsaved && hasDirtyWork()) {
     flushPendingWorkDrafts()
+    if (options.quiet) return true
     const message = options.unsavedWorkMessage
       || 'Save or discard work first'
     if (unsavedWorkNotice) {
@@ -64,7 +73,7 @@ function refuseDirtyRestart(options: RestartAppOptions): boolean {
     }
     return true
   }
-  return false
+  return options.openWork?.() === true
 }
 
 export function restartIntoLatestApp(options: RestartAppOptions = {}): Promise<RestartAppResult> {
@@ -103,12 +112,13 @@ async function restart(options: RestartAppOptions): Promise<RestartAppResult> {
         () => waiting.postMessage({ type: 'BUSINESS_OS_SKIP_WAITING' }))
     }
   } catch {
-    // Reload still performs a network-first update when service workers are
-    // unavailable or the browser refuses an explicit registration check.
+    // Reload anyway. sw.js answers a plain reload with its saved copy first, so a caller that must get
+    // the new build passes its own reload.
   }
 
   if (refuseDirtyRestart(options)) return 'blocked'
   flushPendingWorkDrafts()
-  window.location.reload()
+  if (options.reload) options.reload()
+  else window.location.reload()
   return 'reloading'
 }

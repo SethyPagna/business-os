@@ -517,7 +517,7 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
     // only this exact request id, so a late answer cannot drop a newer one.
     void askToConfirm({
       title: t('discard_retry') || 'Discard retry',
-      message: t('write_outcome_unknown') || 'The previous save may already have succeeded.',
+      message: t('expense_discard_retry_warning') || 'It may already be saved. Check the record first.',
       confirmLabel: t('discard_retry') || 'Discard retry',
       danger: true,
     }).then((confirmed) => {

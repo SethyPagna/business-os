@@ -938,7 +938,7 @@ export default function Users() {
 
   const openEditUser = async (user: UserRecord): Promise<void> => {
     if (!canManage) return notify(t('no_permission') || 'No permission', 'error')
-    if (!canManageTargetUser(user)) return notify(tr('cannot_manage_admin_account', 'You cannot manage this account.'), 'error')
+    if (!canManageTargetUser(user)) return notify(tr('cannot_manage_admin_account', "Can't change other admin accounts"), 'error')
     if (!rolesLoadedOnceRef.current && !roles.length) {
       await loadRoles({ silent: false })
     }
@@ -1007,7 +1007,7 @@ export default function Users() {
       return
     }
     if (selectedUser && !canManageTargetUser(selectedUser)) {
-      notify(tr('cannot_manage_admin_account', 'You cannot manage this account.'), 'error')
+      notify(tr('cannot_manage_admin_account', "Can't change other admin accounts"), 'error')
       return
     }
     if (!selectedUser && !userForm.role_id) {
@@ -1112,7 +1112,7 @@ export default function Users() {
   const handleResetPassword = async () => {
     if (!selectedUser?.id) return
     if (!canManageTargetUser(selectedUser)) {
-      notify(tr('cannot_manage_admin_account', 'You cannot manage this account.'), 'error')
+      notify(tr('cannot_manage_admin_account', "Can't change other admin accounts"), 'error')
       return
     }
     const { currentPassword, newPassword, confirmPassword } = passwordForm
@@ -1543,7 +1543,7 @@ export default function Users() {
           onReset={(userId) => {
             const target = users.find((candidate) => Number(candidate.id) === Number(userId))
             if (!target || !canManageTargetUser(target)) {
-              notify(tr('cannot_manage_admin_account', 'You cannot manage this account.'), 'error')
+              notify(tr('cannot_manage_admin_account', "Can't change other admin accounts"), 'error')
               return
             }
             setSelectedUser(target)

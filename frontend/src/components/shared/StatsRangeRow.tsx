@@ -2,6 +2,7 @@ import { type ReactNode } from 'react'
 import DateTimeRangePicker, { type DateTimeRange, type DateTimeRangeSource } from './DateTimeRangePicker.tsx'
 import { activeStatsPreset, statsPresetRange, STATS_PRESETS } from './statsStripPresets.ts'
 import ChipRail, { RailChip } from './kit/ChipRail.tsx'
+import { useRailFolds } from './kit/railFold.ts'
 
 type TranslateFn = (key: string) => string | undefined
 
@@ -25,7 +26,9 @@ export default function StatsRangeRow({
   className?: string
 }) {
   const active = activeStatsPreset(range)
-  const scrolling = layout === 'scroll'
+  // A phone has no room for the one scrolling line: the presets go below, where they fold into "...".
+  const folds = useRailFolds()
+  const scrolling = layout === 'scroll' && !folds
   const quickRangeLabel = t('quick_range')
   const presetChips = STATS_PRESETS.map(({ id, key, fallback }) => {
     const label = t(key)

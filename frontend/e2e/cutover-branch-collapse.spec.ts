@@ -105,7 +105,7 @@ for (const viewport of VIEWPORTS) {
       await expect(page.getByRole('option', { name: 'Warehouse', exact: true })).toBeVisible()
       await expect(page.getByRole('option', { name: /Inactive/ })).toHaveCount(0)
       await shot(page, 'reports-filter-today', viewport.width)
-      await page.keyboard.press('Escape')
+      await closeListThenFilters(page)
       await openViewPicker(page)
       await expect(page.getByRole('option', { name: 'Branches', exact: true })).toBeVisible()
 
@@ -119,7 +119,7 @@ for (const viewport of VIEWPORTS) {
       await expect(page.getByRole('option', { name: 'LC Store', exact: true })).toBeVisible()
       await expect(page.getByRole('option', { name: 'Old Shop (Inactive)', exact: true })).toBeVisible()
       await shot(page, 'reports-filter-after', viewport.width)
-      await page.keyboard.press('Escape')
+      await closeListThenFilters(page)
       await openViewPicker(page)
       await expect(page.getByRole('option', { name: 'Branches', exact: true })).toBeVisible()
       await page.keyboard.press('Escape')
@@ -185,6 +185,12 @@ async function openReportFilters(page: Page) {
   const filters = page.getByRole('button', { name: /^Filters/ }).first()
   await expect(filters).toBeVisible({ timeout: 30_000 })
   await filters.click()
+}
+
+async function closeListThenFilters(page: Page) {
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-app-select-menu="true"]')).toHaveCount(0)
+  await page.keyboard.press('Escape')
 }
 
 async function openViewPicker(page: Page) {

@@ -24,7 +24,7 @@ import {
 import { encryptSecret, upgradeLegacySecret, MissingEncryptionKeyError } from '../lib/secretCrypto'
 import type { Env } from '../index'
 import { actorSnapshot } from '../lib/actorSnapshot'
-import { planHasFeature, planRefusalBody } from '../lib/productPlan'
+import { planGate } from '../lib/planGuard'
 
 const app = new Hono<{ Bindings: Env; Variables: { user: SessionUser } }>()
 app.use('*', requireAuth)
@@ -45,7 +45,8 @@ app.use('*', async (c, next) => {
 // shop that moves to a lower plan can still see and remove the API keys it stored.
 app.use('*', async (c, next) => {
   const removalOrList = (c.req.method === 'GET' && c.req.path.endsWith('/providers')) || (c.req.method === 'DELETE' && /\/providers\/[^/]+$/.test(c.req.path))
-  if (!removalOrList && !planHasFeature(c.env, 'ai')) return c.json(planRefusalBody('ai'), 403)
+  const refusal = removalOrList ? null : planGate(c, 'ai')
+  if (refusal) return refusal
   return next()
 })
 

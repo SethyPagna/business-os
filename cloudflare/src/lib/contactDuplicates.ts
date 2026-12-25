@@ -178,8 +178,80 @@ function canonicalPhoneSql(column: string): string {
   return `(CASE WHEN substr(${digits}, 1, 3) = '855' AND length(${digits}) IN (11, 12) THEN '0' || substr(${digits}, 4) ELSE ${digits} END)`
 }
 
+// For COMPARING names only; the stored name stays as typed. Khmer keyboards insert a zero-width space between words, and the joiners only pick
+// how a Khmer cluster is drawn (not which word it is), so none of them separates two names. The coeng and vowel signs are letters here and stay.
+// frontend/src/utils/contactName.ts is the browser copy (test-contact-name-normalize-pure.cjs runs one table through both).
 export function normalizeContactName(value: unknown): string {
-  return String(value ?? '').trim().toLowerCase().replace(/\s+/g, ' ')
+  return visibleContactName(value).normalize('NFC').toLowerCase()
+}
+
+function visibleContactName(value: unknown): string {
+  return String(value ?? '')
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF\u00AD]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+// The last eleven are the text-direction marks that come with text copied from chats and phone contacts.
+const NAME_SQL_REMOVED = [8203, 8204, 8205, 8288, 65279, 173, 8206, 8207, 8234, 8235, 8236, 8237, 8238, 8294, 8295, 8296, 8297]
+const NAME_SQL_SPACES = [9, 10, 11, 12, 13, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288]
+// Ranges, not a list, because D1 refuses a GLOB pattern over 50 bytes: tab to CR, U+00A0, U+00AD, U+1680, U+2000 to U+2069, U+3000, U+FEFF.
+const NAME_SQL_NEEDS_FOLDING = "'*[' || char(9) || '-' || char(13, 160, 173, 5760, 8192) || '-' || char(8297, 12288, 65279) || ']*'"
+
+// The same rule inside a WHERE clause. SQLite cannot compose Unicode (and lowers ASCII only), so bind contactNameKeys: all three forms of the key.
+export function contactNameSql(column: string): string {
+  const stored = `COALESCE(${column}, '')`
+  return `CASE WHEN ${stored} GLOB ${NAME_SQL_NEEDS_FOLDING} OR instr(${stored}, '  ') > 0 THEN ${contactNameFoldSql(column)} ELSE lower(trim(${stored})) END`
+}
+
+// The long form, needed only by a name holding a listed character or a double space; any other name gives the same answer without it.
+// D1 refuses an expression deeper than 100, and one inside a subquery counts about twice, so the replace() calls run ten at a time
+// in FROM subqueries, which add no depth. One long nest of them fails inside the write guard and the repeat check.
+export function contactNameFoldSql(column: string): string {
+  const steps = [
+    ...NAME_SQL_REMOVED.map((code) => [`char(${code})`, "''"]),
+    ...NAME_SQL_SPACES.map((code) => [`char(${code})`, "' '"]),
+    // Three passes close up a run of eight spaces.
+    ...[1, 2, 3].map(() => ["'  '", "' '"]),
+  ]
+  let source = `(SELECT COALESCE(${column}, '') AS folded LIMIT 1)`
+  for (let start = 0; start < steps.length; start += 10) {
+    const chain = steps.slice(start, start + 10).reduce((sql, [from, to]) => `replace(${sql}, ${from}, ${to})`, 'folded')
+    source = `(SELECT ${chain} AS folded FROM ${source} LIMIT 1)`
+  }
+  return `(SELECT lower(trim(folded)) FROM ${source})`
+}
+
+export function contactNameKeys(value: unknown): { nameKey: string; nameKeyNfd: string; nameKeyAscii: string } {
+  const nameKey = normalizeContactName(value)
+  // As SQLite leaves a stored name: only A-Z lowered, composition untouched. Finds the identical name with É, Đ or other capitals.
+  const nameKeyAscii = visibleContactName(value).replace(/[A-Z]+/g, (letters) => letters.toLowerCase())
+  return { nameKey, nameKeyNfd: nameKey.normalize('NFD'), nameKeyAscii }
+}
+
+// R1-11: finds the contact this same person just created with these same values, so a repeated Save (lost answer, second tap, two requests at once)
+// is answered with it instead of adding another. Only for a create with no phone, which has nothing else to guard it. It never judges two people by
+// name: another staff member, a later moment or any different field creates a second contact. Contacts have no branch, so none is compared.
+export function contactRepeatCreateQuery(
+  table: ContactDuplicateTable,
+  entity: string,
+  actorId: number,
+  columns: string[],
+  row: Record<string, unknown>,
+  seconds: number,
+): ContactDuplicateGuardStatement {
+  const { nameKey, nameKeyNfd, nameKeyAscii } = contactNameKeys(row.name)
+  // Every column the form can hold is compared, one that was not sent as empty. The joined date and membership number are filled
+  // in by the database or the server when absent, so they are compared only when sent.
+  const fields = [...new Set([...columns, ...Object.keys(row)])]
+    .filter((column) => column !== 'name' && (column in row || (column !== 'created_at' && column !== 'membership_number')))
+  return {
+    sql: `SELECT c.id FROM audit_logs AS a CROSS JOIN ${table} AS c ON c.id = CAST(a.entity_id AS INTEGER)
+      WHERE a.user_id = @repeatActor AND a.created_at > datetime('now', '-${seconds} seconds') AND a.action = 'create' AND a.entity = @repeatEntity
+        AND ${contactNameSql('c.name')} IN (@repeatName, @repeatNameNfd, @repeatNameAscii)${fields.map((column) => ` AND c.${column} IS @${column}`).join('')}
+      ORDER BY a.id DESC LIMIT 1`,
+    params: { ...Object.fromEntries(fields.map((column) => [column, row[column] ?? null])), repeatActor: actorId, repeatEntity: entity, repeatName: nameKey, repeatNameNfd: nameKeyNfd, repeatNameAscii: nameKeyAscii },
+  }
 }
 
 // Phone identity uses the account system's canonical key. Besides ignoring
@@ -388,8 +460,8 @@ export async function findContactDuplicateState(
     : []
   const nameRows = nameKey
     ? await db
-      .prepare(`SELECT ${candidateColumns(table)} FROM ${table} WHERE lower(trim(name)) = @nameKey ${excludeSql} ORDER BY id ASC LIMIT 50`)
-      .all<ContactDuplicateCandidateRow>({ ...params, nameKey })
+      .prepare(`SELECT ${candidateColumns(table)} FROM ${table} WHERE ${contactNameSql('name')} IN (@nameKey, @nameKeyNfd, @nameKeyAscii) ${excludeSql} ORDER BY id ASC LIMIT 50`)
+      .all<ContactDuplicateCandidateRow>({ ...params, ...contactNameKeys(subject.name) })
     : []
   const rows = [...new Map([...phoneRows, ...nameRows].map((row) => [Number(row.id), row])).values()]
 
@@ -473,7 +545,7 @@ export function contactDuplicateWriteGuardStatement(
     ? `candidate.id IN (
       SELECT named.id FROM ${table} AS named
       WHERE named.id != COALESCE(@excludeId, -1)
-        AND ${table === 'customers' ? 'lower(trim(named.name))' : "lower(trim(COALESCE(named.name, '')))"} = @nameKey
+        AND ${contactNameSql('named.name')} IN (@nameKey, @nameKeyNfd, @nameKeyAscii)
         -- Walk-in (anonymous) customers are never offered as same-name candidates: the route's review drops them (excludeAnonymousCustomerDuplicateState), so the guard must too, or an approved create-separate never matches. Phone ownership (phoneMatch) still includes them.
         ${table === 'customers' ? 'AND COALESCE(named.is_anonymous, 0) = 0' : ''}
       ORDER BY named.id ASC
@@ -497,7 +569,7 @@ export function contactDuplicateWriteGuardStatement(
     END AS contact_duplicate_guard`,
     params: {
       phones: JSON.stringify(phones),
-      nameKey,
+      ...contactNameKeys(subject.name),
       excludeId: subject.id == null || subject.id === '' ? null : Number(subject.id),
       candidateSnapshots: JSON.stringify(reviewedSnapshots),
     },

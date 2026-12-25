@@ -96,7 +96,7 @@ export default function CatalogImageField({
         ) : null}
       </div>
       {hint ? <p className="text-xs text-slate-500">{hint}</p> : null}
-      {error ? <p id={errorId} role="alert" className="rounded-2xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p> : null}
+      {error ? <p id={errorId} role="alert" className="ui-error-field">{error}</p> : null}
       {isUploading ? (
         <div className="rounded-2xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-700">
           <div className="flex items-center justify-between gap-3">
@@ -114,7 +114,7 @@ export default function CatalogImageField({
         </div>
       ) : null}
       {uploadState?.error ? (
-        <div className="rounded-2xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+        <div role="alert" className="ui-error-field">
           {uploadState.error}
         </div>
       ) : null}

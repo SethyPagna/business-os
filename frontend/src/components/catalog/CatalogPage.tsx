@@ -2482,7 +2482,7 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
     await uploadPortalMedia(`promo:${itemId}`, 'image/*')
   }
 
-  function openFilePicker(target: unknown, mediaType = 'image', title = copy('openGallery', 'Choose file')) {
+  function openFilePicker(target: unknown, mediaType = 'image', title = copy('openGallery', 'Open image gallery')) {
     setFilePicker({ open: true, target, mediaType, title })
   }
 
@@ -2563,7 +2563,7 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
       }
       const normalizedPath = normalizePortalPath(editorDraft.customer_portal_path || '/')
       if (isReservedPortalPath(normalizedPath)) {
-        return refuseSave('invalidPublicPath', 'Choose a public path outside /api, /uploads, and /health.', 'customer_portal_path')
+        return refuseSave('invalidPublicPath', 'Choose a public path that does not use /api, /uploads, or /health.', 'customer_portal_path')
       }
       if (
         !editorDraft.customer_portal_show_catalog
@@ -2794,7 +2794,7 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
       const clearKeys = privateAiChanges.clearKeys.filter((key) => Object.prototype.hasOwnProperty.call(savePayload, key))
       const result = await saveSettings(savePayload, { baselineSettings, clearKeys }) as LegacyCatalogRecord
       if (result?.conflict) {
-        return refuseSave('portalSettingsConflict', 'Website settings changed on another device. Review the latest values in Settings, then retry your save.')
+        return refuseSave('portalSettingsConflict', 'Website settings changed on another device while you were editing. Your changes here are still safe — just click Save again to apply them.')
       }
       // saveSettings does not throw on a failed write: it shows its own error
       // and answers { success: false }. Everything below marks the draft as

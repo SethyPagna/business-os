@@ -121,7 +121,7 @@ check('normalizeText trims, empties to null, and caps length', () => {
 check('normalizeDate preserves ISO and day-first typed dates, and falls back to Cambodia business today', () => {
   assert.strictEqual(normalizeDate('2026-01-15'), '2026-01-15')
   assert.strictEqual(normalizeDate('03/09/2026'), '2026-09-03')
-  assert.notStrictEqual(normalizeDate('12/25/2026'), '2026-12-25', 'month-first input must not be guessed')
+  assert.notStrictEqual(normalizeDate('12/25/2020'), '2020-12-25', 'month-first input must not be guessed')
   assert.strictEqual(normalizeDate('2026-08-31T17:30:00Z'), '2026-09-01', 'UTC evening maps to the next Cambodia calendar day')
   const fallback = normalizeDate('not-a-date')
   assert.ok(!Number.isNaN(Date.parse(fallback)), 'fallback should be a valid ISO date')

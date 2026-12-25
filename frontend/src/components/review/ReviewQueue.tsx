@@ -383,7 +383,7 @@ export default function ReviewQueue() {
     <div className="page-scroll flex min-w-0 flex-col p-3 sm:p-6">
       <div className="sticky top-2 z-30 mb-4 min-w-0 space-y-2 bg-gray-50 pb-2 dark:bg-gray-900">
         <ChipRail label={tr('sections', 'Sections')}>
-          <span className="shrink-0 text-xs font-semibold text-slate-500">{tr('sections', 'Sections')}:</span>
+          <span data-rail-label="" className="shrink-0 text-xs font-semibold text-slate-500">{tr('sections', 'Sections')}:</span>
           {sectionOptions.map((section) => (
             <RailChip key={section || 'all'} selected={sectionFilter === section} onClick={() => setSectionFilter(section)}>
               {section ? tr(section, section) : tr('all', 'All')}
@@ -391,7 +391,7 @@ export default function ReviewQueue() {
           ))}
         </ChipRail>
         <ChipRail label={tr('status', 'Status')}>
-          <span className="shrink-0 text-xs font-semibold text-slate-500">{tr('status', 'Status')}:</span>
+          <span data-rail-label="" className="shrink-0 text-xs font-semibold text-slate-500">{tr('status', 'Status')}:</span>
           {statusOptions.map((status) => (
             <RailChip key={status} selected={statusFilter === status} onClick={() => setStatusFilter(status)}>
               {tr(status, status)}

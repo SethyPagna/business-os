@@ -33,8 +33,6 @@ async function main(){
  life('bundle-before');const bundle=(await build({stdin:{contents:worker,resolveDir:cf,loader:'ts',sourcefile:'report-bounded-batch-worker.ts'},bundle:true,write:false,format:'esm',platform:'browser',target:'es2022',conditions:['workerd','worker','browser'],external:['node:*','cloudflare:*'],logLevel:'error',plugins:[plugin]})).outputFiles[0].text;recordHash('worker.mjs',bundle);life('bundle-after')
  const migrations=fs.readdirSync(path.join(cf,'migrations')).filter(name=>name.endsWith('.sql')).sort(),statements=[]
  for(const name of migrations)for(const sql of splitSql(readSource('cloudflare/migrations/'+name)).filter(sql=>sql.trim())){
-  // Keep the fresh-database alias-seed exception used by the native migration fixtures.
-  if(name==='0098_user_aliases.sql'&&/^INSERT OR IGNORE INTO user_aliases/i.test(sql.trim()))continue
   statements.push(sql)
  }
  for(const [name,text]of sources)recordHash('loaded-source/'+name,text)

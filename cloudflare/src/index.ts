@@ -75,6 +75,7 @@ import './lib/readBudgetCount'
 import { governorAllowsBackground, readBudgetAdmission } from './lib/readBudgetAdmission'
 import { apiCacheHygiene } from './lib/apiCacheHygiene'
 import { readDataEpoch, readSwitchHeader } from './lib/readSwitches'
+import { loadPlanGrant, primePlan } from './lib/planPrime'
 import { callCountingMiddleware } from './lib/callCounting'
 import { phoneMaskResponses } from './lib/phoneMaskMiddleware'
 import { UNGATED_STEP_MIN_INTERVAL_MS } from './lib/cronRotation'
@@ -183,6 +184,12 @@ export type Env = {
   // The sellable product plan (basic, pro, max, ultra), read only by lib/productPlan.ts.
   // Unset means ultra, so a deployment without it behaves as it always did.
   PRODUCT_PLAN?: string
+  // 'on' or 'watch' extends the plan to the features PRODUCT_PLAN alone does not refuse (lib/planGuardMap.ts).
+  PLAN_ENFORCEMENT?: string
+  // Set only for a shop connected to the plan console; its stored grant then decides (lib/planGrant.ts).
+  PLAN_CONSOLE_URL?: string
+  // This shop's id at the plan console. When set, a stored grant naming another shop is refused.
+  PLAN_SHOP_ID?: string
   // Milliseconds a rotation of the data epoch waits before a maintenance hold is released (lib/dataEpoch.ts). Test worlds only.
   EPOCH_SETTLE_MS?: string
   // Slug (or public_id) of the one organization this deployment serves --
@@ -570,6 +577,8 @@ app.use('/api/*', async (c, next) => {
   return next()
 })
 
+app.use('/api/*', primePlan)
+
 // The daily allowance governor (lib/readBudgetAdmission.ts): with the read switch `governor` off this is `next()`; in shadow it records; in on a paused class is 429.
 app.use('/api/*', readBudgetAdmission)
 
@@ -796,6 +805,7 @@ export default {
       batch.retryAll({ delaySeconds: Math.min(43200, 600 * 4 ** (attempts - 1)) })
       return
     }
+    await loadPlanGrant(env)
     if (batch.queue === 'business-os-import') {
       await handleImportQueue(batch as MessageBatch<{ jobId: string; kind: 'analyze' | 'apply' | 'bulk-delete' }>, env)
     } else if (batch.queue === 'business-os-import-dlq') {
@@ -854,6 +864,7 @@ export default {
       // were a good state; the sweeps behind it write too. The next tick runs
       // normally once maintenance clears.
       if (await getMaintenance(env)) return
+      await loadPlanGrant(env)
 
       // ONE job per invocation (lib/cronRotation.ts). This handler used to run
       // about ten steps in a single invocation; a cron invocation has the same

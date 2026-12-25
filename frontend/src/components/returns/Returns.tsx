@@ -585,7 +585,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
         if (!loadedOnceRef.current) {
           loadWatchdogRef.current = window.setTimeout(() => {
             if (!isTrackedRequestCurrent(returnsRequestRef, requestId)) return
-            setLoadError(tr('returns_load_slow', 'Returns are taking longer than expected. Tap Refresh or revisit in a moment.', 'ការបង្វិលត្រឡប់កំពុងចំណាយពេលយូរជាងដែលរំពឹងទុក។ សូមចុចស្រស់ថ្មី ឬត្រឡប់មកវិញបន្តិចទៀត។'))
+            setLoadError(tr('returns_load_slow', 'Returns are taking longer than expected. Tap Refresh or revisit in a moment.', 'ការប្រគល់មកវិញកំពុងចំណាយពេលយូរជាងដែលរំពឹងទុក។ សូមចុចផ្ទុកឡើងវិញ ឬត្រឡប់មកវិញបន្តិចទៀត។'))
           }, 15000)
         }
       }
@@ -606,9 +606,9 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
         const errorMessage = error instanceof Error ? error.message : ''
         console.error('[Returns] load failed:', errorMessage || error)
         if (!silent && !loadedOnceRef.current) {
-          setLoadError(errorMessage || tr('returns_load_failed', 'Returns not loaded', 'មិនអាចផ្ទុកការបង្វិលត្រឡប់បានទេ'))
+          setLoadError(errorMessage || tr('returns_load_failed', 'Returns not loaded', 'មិនបានផ្ទុកការប្រគល់មកវិញ'))
         } else if (!silent) {
-          setLoadError(tr('returns_refresh_failed', 'Returns could not refresh right now. Showing the latest loaded data.', 'មិនអាចធ្វើបច្ចុប្បន្នភាពការបង្វិលត្រឡប់បានទេ។ កំពុងបង្ហាញទិន្នន័យចុងក្រោយដែលបានផ្ទុក។'))
+          setLoadError(tr('returns_refresh_failed', 'Returns could not refresh right now. Showing the latest loaded data.', 'មិនអាចធ្វើបច្ចុប្បន្នភាពការប្រគល់មកវិញបានទេ។ កំពុងបង្ហាញទិន្នន័យចុងក្រោយដែលបានផ្ទុក។'))
         }
       } finally {
         clearLoadWatchdog()
@@ -850,7 +850,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
     const returnId = Number(entry.payload?.returnId)
     if (!Number.isFinite(returnId) || returnId <= 0) {
       reparkDeniedRestore(entry)
-      notify(tr('failed_to_load_data', 'Not loaded', 'មិនអាចផ្ទុកទិន្នន័យបានទេ'), 'warning')
+      notify(tr('failed_to_load_data', 'Not loaded', 'មិនបានផ្ទុក'), 'warning')
       return
     }
     await returnDetailRestoreRunnerRef.current!.restore<ReturnRow>({
@@ -872,7 +872,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
       },
       onFailure: () => {
         reparkDeniedRestore(entry)
-        notify(tr('failed_to_load_data', 'Not loaded', 'មិនអាចផ្ទុកទិន្នន័យបានទេ'), 'warning')
+        notify(tr('failed_to_load_data', 'Not loaded', 'មិនបានផ្ទុក'), 'warning')
       },
       onInvalidate: (reason) => {
         // A newer restore has already installed its own pending entry, so it
@@ -1329,7 +1329,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
       setSelectedIds(new Set())
       await loadReturns(true)
       await actionHistory.refreshServerItems()
-      notify(tr('return_bulk_result', 'Updated {changed} returns; {unchanged} unchanged.', 'បានកែប្រែការត្រឡប់ {changed}; មិនផ្លាស់ប្តូរ {unchanged}។')
+      notify(tr('return_bulk_result', 'Updated {changed} returns; {unchanged} unchanged.', 'បានកែប្រែការប្រគល់មកវិញ {changed}; មិនផ្លាស់ប្តូរ {unchanged}។')
         .replace('{changed}', String(result.changedCount))
         .replace('{unchanged}', String(result.unchangedCount)), 'success')
       return result
@@ -1549,13 +1549,13 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
   }, [exportVisible, selectedReturns])
 
   const exportItems = useMemo(() => ([
-    { label: tr('export_visible_returns', 'Export visible returns', 'នាំចេញការត្រឡប់ដែលកំពុងបង្ហាញ'), onClick: () => exportVisible(visibleReturns, `returns-${scope}`) },
-    selectedReturns.length ? { label: tr('export_selected_returns', 'Export selected returns', 'នាំចេញការត្រឡប់ដែលបានជ្រើស'), onClick: exportSelected, color: 'blue' } : null,
+    { label: tr('export_visible_returns', 'Export visible returns', 'នាំចេញការប្រគល់មកវិញដែលកំពុងបង្ហាញ'), onClick: () => exportVisible(visibleReturns, `returns-${scope}`) },
+    selectedReturns.length ? { label: tr('export_selected_returns', 'Export selected returns', 'នាំចេញការប្រគល់មកវិញដែលបានជ្រើស'), onClick: exportSelected, color: 'blue' } : null,
     typeFilter !== 'all' ? { label: tr('export_filtered_type', `Export ${typeOptions.find(([id]) => id === typeFilter)?.[1] || typeFilter}`, `នាំចេញតាមប្រភេទ ${typeOptions.find(([id]) => id === typeFilter)?.[1] || typeFilter}`), onClick: () => exportStatement(`returns-${typeFilter}`) } : null,
     (stripRange.startDate || stripRange.endDate) ? { label: tr('export_filtered_time_range', 'Export filtered time range', 'នាំចេញតាមចន្លោះពេលដែលបានតម្រង'), onClick: () => exportStatement('returns-filtered') } : null,
     scope !== CUSTOMER_SCOPE
-      ? { label: tr('export_supplier_returns', 'Export supplier returns', 'នាំចេញការត្រឡប់ទៅអ្នកផ្គត់ផ្គង់'), onClick: () => exportStatement('returns-supplier', { scope: 'supplier', includeType: false }) }
-      : { label: tr('export_customer_returns', 'Export customer returns', 'នាំចេញការត្រឡប់ពីអតិថិជន'), onClick: () => exportStatement('returns-customer', { scope: 'customer', includeType: false }) },
+      ? { label: tr('export_supplier_returns', 'Export supplier returns', 'នាំចេញការប្រគល់ទៅអ្នកផ្គត់ផ្គង់'), onClick: () => exportStatement('returns-supplier', { scope: 'supplier', includeType: false }) }
+      : { label: tr('export_customer_returns', 'Export customer returns', 'នាំចេញការប្រគល់មកវិញពីអតិថិជន'), onClick: () => exportStatement('returns-customer', { scope: 'customer', includeType: false }) },
   ].filter(Boolean)), [exportSelected, exportStatement, exportVisible, stripRange.startDate, stripRange.endDate, scope, selectedReturns.length, tr, typeFilter, typeOptions, visibleReturns])
 
   const filterSections = useMemo(() => {
@@ -1682,10 +1682,10 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
       ) : null}
       {canBulkReturns && pendingBulkRequest ? (
         <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
-          <span className="min-w-0 flex-1">{tr('return_bulk_pending', 'A previous bulk action has an unknown outcome. Retry that exact request or discard it after checking Returns and History.', 'សកម្មភាពជាក្រុមមុនមានលទ្ធផលមិនទាន់ច្បាស់។ សូមសាកល្បងសំណើដដែលឡើងវិញ ឬបោះបង់បន្ទាប់ពីពិនិត្យការត្រឡប់ និងប្រវត្តិ។')}</span>
+          <span className="min-w-0 flex-1">{tr('return_bulk_pending', 'A previous bulk action has an unknown outcome. Retry that exact request or discard it after checking Returns and History.', 'សកម្មភាពជាក្រុមមុនមានលទ្ធផលមិនទាន់ច្បាស់។ សូមសាកល្បងសំណើដដែលឡើងវិញ ឬបោះបង់បន្ទាប់ពីពិនិត្យការប្រគល់មកវិញ និងប្រវត្តិ។')}</span>
           <button type="button" className="btn-secondary" disabled={bulkActionSaving} onClick={() => { void applyBulkAction(pendingBulkRequest).catch(() => {}) }}>{tr('retry_original_request', 'Retry original request', 'សាកល្បងសំណើដើមឡើងវិញ')}</button>
           <button type="button" className="btn-secondary" onClick={() => {
-            void confirmDiscardRetry(tr('discard_bulk_retry_warning', 'Discard this retry? The previous action may already have succeeded. Check Returns and History first.', 'បោះបង់ការសាកល្បងនេះ? សកម្មភាពមុនអាចបានជោគជ័យរួចហើយ។')).then((confirmed) => { if (confirmed) savePendingBulkRequest(null) })
+            void confirmDiscardRetry(tr('discard_bulk_retry_warning', 'Discard this retry? The previous action may already have succeeded. Check Returns and History first.', 'បោះបង់ការសាកល្បងនេះ? សកម្មភាពមុនអាចបានជោគជ័យរួចហើយ។ សូមពិនិត្យការប្រគល់មកវិញ និងប្រវត្តិជាមុន។')).then((confirmed) => { if (confirmed) savePendingBulkRequest(null) })
           }} disabled={bulkActionSaving}>{tr('discard_retry', 'Discard retry', 'បោះបង់ការសាកល្បង')}</button>
         </div>
       ) : null}

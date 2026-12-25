@@ -20,6 +20,7 @@ import {
   type ContactReviewSort as ReviewSort,
   type ContactRowChoice as RowChoice,
 } from './contactImportReviewModel'
+import { normalizeContactName } from '../../utils/contactName'
 
 type TranslateFn = (key: string) => string | undefined
 type NotifyFn = (message: string, tone?: string) => void
@@ -249,8 +250,8 @@ export default function ContactImportConflictsModal({ jobId, entityLabel, t, not
       notify(tr('contacts_import_conflict_name_required', 'Enter a name for this contact before saving'), 'error')
       return
     }
-    const existingNames = new Set(rows.map((r) => String(r.data?.name || '').trim().toLowerCase()).filter(Boolean))
-    if (existingNames.has(newName.toLowerCase()) && newName.toLowerCase() !== String(row.data?.name || '').trim().toLowerCase()) {
+    const existingNames = new Set(rows.map((r) => normalizeContactName(r.data?.name)).filter(Boolean))
+    if (existingNames.has(normalizeContactName(newName)) && normalizeContactName(newName) !== normalizeContactName(row.data?.name)) {
       // Only a soft heads-up against colliding with another row already
       // queued in this same review list -- the real, authoritative check
       // (against the live database, including this row's own new

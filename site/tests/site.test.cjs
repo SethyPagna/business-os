@@ -32,7 +32,9 @@ const textFiles = allFiles.filter((f) => /\.(html|css|js|json|cjs|md)$/i.test(f)
 const codeFiles = allFiles.filter((f) => /\.(html|css|js)$/i.test(f))
 const htmlFiles = allFiles.filter((f) => /\.html$/i.test(f))
 
-const plans = JSON.parse(read(path.join(SITE, 'plans.json')))
+const planFile = JSON.parse(read(path.join(SITE, 'plans.json')))
+const infoFile = JSON.parse(read(path.join(SITE, 'site-info.json')))
+const plans = { ...infoFile, ...planFile }
 const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0
 const bilingual = (v) => v && nonEmpty(v.en) && nonEmpty(v.km)
 
@@ -118,6 +120,19 @@ const STR = require(path.join(SITE, 'site.js')).STRINGS
 ;['create_shop', 'cr_title', 'cr_line', 'cr_close', 'nav_market'].forEach((k) => { if (!nonEmpty(STR.en[k]) || !nonEmpty(STR.km[k])) linkProblems.push('string ' + k + ' in both languages') })
 if (STR.en.cr_title !== 'Create your shop' || STR.en.cr_line !== 'Online sign-up opens soon.') linkProblems.push('the Create shop box wording')
 check('links: Create shop box on every page, Marketplace only from an https links.marketplace and in the same tab, BM Shop listed', linkProblems)
+
+const splitProblems = []
+const PLAN_FILE_KEYS = ['currency', 'show_planned', 'plans', 'groups', 'every_plan', 'features', 'limits']
+const INFO_FILE_KEYS = ['product', 'contact', 'links', 'shops', 'about']
+if (Object.keys(planFile).join(',') !== PLAN_FILE_KEYS.join(',')) splitProblems.push('plans.json holds ' + Object.keys(planFile).join(','))
+if (Object.keys(infoFile).join(',') !== INFO_FILE_KEYS.join(',')) splitProblems.push('site-info.json holds ' + Object.keys(infoFile).join(','))
+for (const name of ['site-info.json', 'plans.json']) if (!siteJsText.includes("fetch(asset('" + name + "'))")) splitProblems.push('site.js must load ' + name)
+const repoBuild = path.resolve(SITE, '..', 'plans', 'definition.json')
+if (fs.existsSync(repoBuild)) {
+  const run = require('node:child_process').spawnSync(process.execPath, [path.resolve(SITE, '..', 'ops', 'scripts', 'plans-build.mjs'), '--check'], { encoding: 'utf8' })
+  if (run.status !== 0) splitProblems.push('plans.json differs from plans/definition.json: ' + String(run.stderr || run.error).trim().split('\n').pop())
+}
+check('plan data: plans.json is the generated copy of plans/definition.json, the rest is in site-info.json, the page loads both', splitProblems)
 
 const nameProblems = []
 const servedFiles = []

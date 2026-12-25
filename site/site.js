@@ -1446,9 +1446,9 @@ if (typeof document !== 'undefined') {
     window.addEventListener('resize', () => { syncHead(); queueScroll(); markClamps() })
     syncHead()
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { syncHead(); queueScroll(); markClamps() })
-    fetch(asset('plans.json'))
-      .then((r) => { if (!r.ok) throw new Error('plans'); return r.json() })
-      .then((data) => { plansData = data; applyText(); renderPlans() })
+    const json = (r) => { if (!r.ok) throw new Error('plans'); return r.json() }
+    Promise.all([fetch(asset('site-info.json')).then(json), fetch(asset('plans.json')).then(json)])
+      .then(([info, plans]) => { plansData = Object.assign({}, info, plans); applyText(); renderPlans() })
       .catch(() => { plansFailed = true; applyText() })
     if (document.getElementById('safety-list') || document.getElementById('sec-root')) {
       fetch(asset('security.json'))

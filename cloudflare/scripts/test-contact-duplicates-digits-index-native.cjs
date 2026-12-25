@@ -193,13 +193,12 @@ const check = async (name, body) => { await body(); passed += 1; console.log(`PA
     assert.match(old, /^SCAN customers$/m, 'control: today\'s statement scans')
   })
 
-  await check('write guard name subquery is the plain expression for customers, COALESCE kept for the other tables', async () => {
+  await check('write guard name subquery uses the one name rule for every contact table', async () => {
     const decision = { action: 'create_separate', candidateIds: [], candidateVersions: [], fingerprint: 'v1|' }
-    const c = lib.contactDuplicateWriteGuardStatement('customers', { name: 'A', phones: ['012345678'] }, decision, [])
-    assert.match(c.sql, /lower\(trim\(named\.name\)\) = @nameKey/)
-    assert.doesNotMatch(c.sql, /COALESCE\(named\.name/)
-    const s = lib.contactDuplicateWriteGuardStatement('suppliers', { name: 'A', phones: ['012345678'] }, decision, [])
-    assert.match(s.sql, /COALESCE\(named\.name, ''\)/)
+    for (const table of ['customers', 'suppliers', 'delivery_contacts']) {
+      const statement = lib.contactDuplicateWriteGuardStatement(table, { name: 'A', phones: ['012345678'] }, decision, [])
+      assert.ok(statement.sql.includes(`${lib.contactNameSql('named.name')} IN (@nameKey, @nameKeyNfd, @nameKeyAscii)`), table)
+    }
   })
 
   await check('suppliers and delivery contacts keep today\'s statement', async () => {

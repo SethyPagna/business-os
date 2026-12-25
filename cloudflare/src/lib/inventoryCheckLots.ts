@@ -33,6 +33,13 @@ export const INVENTORY_CHECK_LOTS_OF_PRODUCTS_SQL = `SELECT pb.variant_product_i
   WHERE pb.is_active = 1 AND bbs.quantity > 0
   ORDER BY pb.variant_product_id ASC, ${SHELF_ORDER_SQL}`
 
+/**
+ * True when the active received dates of a product cannot stand for its stock at the branch (@branchId): they do not add up to the branch quantity (units on no date, or dates above the branch;
+ * tolerance @eps). `orAlso` is a further condition on the same walk of the dates (`bbs`, `pb`). A count typed date by date is then measured against a part of the product, so it may not be taken or set.
+ */
+export const datesCannotTellSql = (productId: string, orAlso?: string): string => `(SELECT abs(COALESCE((SELECT bs.quantity FROM branch_stock bs WHERE bs.product_id=${productId} AND bs.branch_id=@branchId),0)-COALESCE(SUM(bbs.quantity),0))>@eps${orAlso ? ` OR ${orAlso}` : ''}
+  FROM product_batches pb CROSS JOIN branch_batch_stock bbs ON bbs.batch_id=pb.id AND bbs.branch_id=@branchId WHERE pb.variant_product_id=${productId} AND pb.is_active=1)`
+
 /** One batch row as the page reads it. */
 export const lotOfRow = (row: LotRow): InventoryCheckLot => ({ batchId: Number(row.id), receivedAt: row.received_at ?? null, expiry: row.expiry_date ? row.expiry_date : null,
   lotCode: row.lot_code ? String(row.lot_code) : null, batchNumber: row.batch_number === null || row.batch_number === undefined ? null : Number(row.batch_number), quantity: finite(row.quantity) })

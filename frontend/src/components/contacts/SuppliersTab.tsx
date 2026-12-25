@@ -1251,7 +1251,8 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
           aria-label={tr('add_supplier', 'Add Supplier', 'បន្ថែមអ្នកផ្គត់ផ្គង់')}
         >
           <Plus className="h-4 w-4 shrink-0" />
-          <span className="truncate">{tr('add_supplier', 'Add Supplier', 'បន្ថែមអ្នកផ្គត់ផ្គង់')}</span>
+          <span className="sm:hidden">{tr('add', 'Add', 'បន្ថែម')}</span>
+          <span className="hidden truncate sm:inline">{tr('add_supplier', 'Add Supplier', 'បន្ថែមអ្នកផ្គត់ផ្គង់')}</span>
         </button>
         ) : null}
       </div>

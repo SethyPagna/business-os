@@ -164,7 +164,7 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
   // onSave once confirmed. The old exact-duplicate window.confirm() is folded
   // INTO the review dialog (danger note when an exact match exists) so there is
   // one on-brand confirmation instead of a native popup plus a save.
-  const nameMissing = !!localError && !String(form.name || '').trim()
+  const nameMissing = localError === tr(t, 'name_required', 'Name is required') && !String(form.name || '').trim()
 
   const handleSubmit = () => {
     if (saving) return

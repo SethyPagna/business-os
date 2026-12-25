@@ -87,6 +87,9 @@ export function useConfirmDialog(t?: Translate) {
     setPending(next)
   }), [])
 
+  // For a host whose reason to ask has gone.
+  const cancelConfirm = useCallback(() => settle(false), [settle])
+
   // The same dialog with a current-password field (the step-up the Worker asks
   // for before a destructive write). Confirm stays disabled until one is typed,
   // then runs `attempt` with the dialog still open. A refusal comes back as a
@@ -187,5 +190,5 @@ export function useConfirmDialog(t?: Translate) {
     </ConfirmDialog>
   ) : null
 
-  return { askToConfirm, askForPassword, confirmDialog }
+  return { askToConfirm, askForPassword, cancelConfirm, confirmDialog }
 }

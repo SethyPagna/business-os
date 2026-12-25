@@ -857,7 +857,7 @@ export default function AuditLog() {
         ) : null}
 
         {view.scope !== 'all' ? (
-          <ChipRail label={t('filters') || 'Filters'} data-audit-scope-chips>
+          <ChipRail multiple label={t('filters') || 'Filters'} data-audit-scope-chips>
             {chipStrip.length === 0 ? (
               <span className="px-1 py-1.5 text-xs text-gray-400">{loading ? (t('loading') || 'Loading...') : (t('no_data') || 'No data')}</span>
             ) : chipStrip.map((chip) => {

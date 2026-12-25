@@ -25,8 +25,14 @@ assert.equal(kinds({ recorded: 'not_checked', draft: { selected: true, count: '4
 assert.equal(kinds({ recorded: 'not_checked', draft: { selected: true, count: '' }, stock: 5 }), 'draft_empty', '"does not match" answered, count still to enter')
 assert.equal(kinds({ recorded: 'not_checked', draft: { selected: true, count: '4' }, stock: undefined }), 'draft_counted', 'a viewer without stock has nothing to compare: counted')
 assert.equal(kinds({ recorded: 'issue', pending: true, draft: { selected: true, count: '5' }, stock: 5 }), 'draft_ok', 'a draft is the newest word')
-assert.equal(kinds({ recorded: 'ok', draft: { selected: true, count: '', lots: { 7: { count: '3', seen: 3 }, 8: { count: '2', seen: 4 } } }, stock: 7 }), 'draft_issue', 'per batch: measured on the batches typed (3+2 against 3+4), not the branch total')
-assert.equal(kinds({ recorded: 'ok', draft: { selected: true, count: '', lots: { 7: { count: '3', seen: 3 } } }, stock: 7 }), 'draft_ok', 'counting one of two batches, correctly, is not a shortage')
+const dated = (progress: Parameters<typeof rowStatusKind>[0]['progress']) => kinds({ recorded: 'ok', draft: { selected: true, count: '', lots: { 7: { count: '7', seen: 6 }, 8: { count: '9', seen: 10 } } }, stock: 16, progress })
+assert.equal(dated({ kind: 'done', difference: 0, datesDiffer: true }), 'draft_issue', 'equal totals with dates that differ are never "matches stock"')
+assert.equal(dated({ kind: 'done', difference: 0, datesDiffer: false }), 'draft_ok')
+assert.equal(dated({ kind: 'done', difference: -2, datesDiffer: true }), 'draft_issue')
+assert.equal(dated({ kind: 'left', left: 1 }), 'draft_empty', 'dates left: neither matches nor differs')
+assert.equal(dated({ kind: 'moved' }), 'draft_counted')
+assert.equal(dated({ kind: 'unknown' }), 'draft_counted', 'nothing to compare with')
+assert.equal(dated(undefined), 'draft_counted')
 assert.equal(kinds({ recorded: 'ok', draft: { selected: true, count: '', lots: { 7: { count: 'x', seen: 3 } } }, stock: 3 }), 'draft_empty', 'an invalid figure is still to be entered')
 assert.deepEqual(Object.keys(ROW_STATUS_WORDS).sort(), ['draft_counted', 'draft_empty', 'draft_issue', 'draft_ok', 'in_check', 'not_checked', 'pending', 'waiting'], 'every kind with words has them; a checked row has none')
 assert.ok(isDraftKind('draft_ok') && !isDraftKind('checked') && !isDraftKind('pending'))
@@ -111,15 +117,24 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.deepEqual(loads.map(load => load.productId), [701, 701], 'opening again reads again (fresh figures), one request each time')
   }],
   ['typing a batch count reaches the page per batch; the row total is the sum of the batches typed and the difference is measured on them', async () => {
-    const s = await mount({ drafts: { 701: { selected: true, count: '8', checked: false, note: '', lots: { 91: { count: '5', seen: 6 }, 92: { count: '3', seen: 3 } } } } })
+    // The list rows carry their dates; the row's status can only judge a count against dates it knows.
+    const s = await mount({ products: [{ ...product, lot_rows: lotsOf(701) }, other], drafts: { 701: { selected: true, count: '8', checked: false, note: '', lots: { 91: { count: '5', seen: 6 }, 92: { count: '3', seen: 3 } } } } })
     await open(s)
-    const box = (id: number) => inPopover(s, 'data-popover-lot-count').find(node => node.getAttribute('data-popover-lot-count') === String(id)) as MemoryNode
+    const box =(id: number) => inPopover(s, 'data-popover-lot-count').find(node => node.getAttribute('data-popover-lot-count') === String(id)) as MemoryNode
     assert.equal((box(91) as unknown as { value?: string }).value, '5'); assert.equal((box(92) as unknown as { value?: string }).value, '3')
     assert.equal(flat(inPopover(s, 'data-popover-sum')[0]), '8', 'the total is the sum of the batches')
     assert.equal(flat(inPopover(s, 'data-popover-delta')[0]), '−1', 'one short on one batch, against what that batch showed')
     await s.type(box(91), '6')
     assert.deepEqual(calls.at(-1), ['lot', 701, 91, '6'], 'the count goes to the page with the batch it belongs to')
     assert.equal(statusButton(s, 701).getAttribute('data-check-status-kind'), 'draft_issue', 'the row’s icon already shows the draft: differs')
+  }],
+  ['each date line shows its own difference; the total shows one only when every date is counted, else how many are left', async () => {
+    const s = await mount({ drafts: { 701: { selected: true, count: '15', checked: false, note: '', lots: { 91: { count: '15', seen: 6 } } } } })
+    await open(s)
+    const texts = (attribute: string) => inPopover(s, attribute).map(node => flat(node))
+    assert.deepEqual([texts('data-popover-lot-delta'), texts('data-popover-delta'), texts('data-popover-left')], [['+9'], [], ['1 date left']])
+    await s.render({ ...base, drafts: { 701: { selected: true, count: '15', checked: false, note: '', lots: { 91: { count: '5', seen: 6 }, 92: { count: '10', seen: 3 } } } } })
+    assert.deepEqual([texts('data-popover-lot-delta'), texts('data-popover-delta'), texts('data-popover-left')], [['−1', '+7'], ['+6'], []])
   }],
   ['the row’s own count box shows the sum, is read-only while batches are counted, and touching it opens the same popover', async () => {
     loads.length = 0
@@ -288,7 +303,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.ok(!rowsSource.includes('InventoryCheckLotEntries'), 'the list rows do not import it')
     // Chunk tidy-up: what exists only when counting per date moves with the entries; the switch-OFF first paint (the one Total box) stays in the popover.
     const entriesSource = readFileSync(new URL('../src/components/inventory/InventoryCheckLotEntries.tsx', import.meta.url), 'utf8')
-    for (const piece of ['loadLots(product', 'data-popover-failed', 'function setLotQuantity', 'const unlotted', 'empty_lot_rows']) {
+    for (const piece of ['loadLots(product', 'data-popover-failed', 'function setLotQuantity', 'empty_lot_rows']) {
       assert.ok(!popoverSource.includes(piece), 'per-date only code is not in the page chunk: ' + piece)
       assert.ok(entriesSource.includes(piece), 'it is in the entries chunk: ' + piece)
     }

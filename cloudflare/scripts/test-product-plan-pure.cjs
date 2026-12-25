@@ -14,18 +14,19 @@ const path = require('node:path')
 const cloudflareRoot = path.join(__dirname, '..')
 const ts = require(path.join(cloudflareRoot, 'node_modules', 'typescript'))
 
-function loadProductPlan() {
-  const sourcePath = path.join(cloudflareRoot, 'src', 'lib', 'productPlan.ts')
+function loadLib(name) {
+  const sourcePath = path.join(cloudflareRoot, 'src', 'lib', `${name}.ts`)
   const { outputText } = ts.transpileModule(fs.readFileSync(sourcePath, 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-    fileName: 'productPlan.ts',
+    fileName: `${name}.ts`,
   })
   const mod = { exports: {} }
-  new Function('require', 'module', 'exports', outputText)(require, mod, mod.exports)
+  new Function('require', 'module', 'exports', outputText)((request) => (request.startsWith('./') ? loadLib(request.slice(2)) : require(request)), mod, mod.exports)
   return mod.exports
 }
 
-const P = loadProductPlan()
+const P = loadLib('productPlan')
+const DEFINITION = JSON.parse(fs.readFileSync(path.join(cloudflareRoot, '..', 'plans', 'definition.json'), 'utf8'))
 const tests = []
 function check(name, fn) { tests.push({ name, fn }) }
 
@@ -54,6 +55,12 @@ check('catalog: exactly the 22 keys, valid plans and statuses, nothing else', ()
     assert.ok(['built', 'partly', 'planned'].includes(feature.status), `${key} status`)
     assert.deepEqual([feature.plan, feature.status], EXPECTED[key], key)
   }
+})
+
+check('catalog is the one in plans/definition.json: keys in order, start plan, status', () => {
+  const lowest = (feature) => DEFINITION.plans.map((p) => p.key).find((p) => feature.in.includes(p))
+  assert.deepEqual(Object.entries(P.PRODUCT_FEATURES), DEFINITION.features.map((f) => [f.key, { plan: lowest(f), status: f.status }]))
+  assert.deepEqual([...P.PRODUCT_PLANS], DEFINITION.plans.map((p) => p.key))
 })
 
 check('enforced list is exactly the three and a subset of the catalog', () => {
@@ -130,10 +137,12 @@ check('refusal body is exact', () => {
   assert.deepEqual(P.planRefusalBody('gdrive'), { success: false, error: 'This feature is not part of your plan.', code: 'plan_feature_unavailable', feature: 'gdrive' })
 })
 
-check('module has no runtime imports', () => {
-  const source = fs.readFileSync(path.join(cloudflareRoot, 'src', 'lib', 'productPlan.ts'), 'utf8')
-  const imports = source.split(/\r?\n/).filter((line) => /^import\s/.test(line))
-  assert.deepEqual(imports, ["import type { Env } from '../index'"])
+check('module imports only types and the generated definition, which imports only a type', () => {
+  const imports = (name) => fs.readFileSync(path.join(cloudflareRoot, 'src', 'lib', name), 'utf8').split(/\r?\n/).filter((line) => /^import\s/.test(line))
+  assert.deepEqual(imports('productPlan.ts'), ["import type { Env } from '../index'", "import { PLAN_DEFINITION } from './planDefinition.generated'", "import { PLAN_GUARD_MAP, type PlanGuardEntry } from './planGuardMap'", "import { currentPlanGrant, planConnected, planRowMissing, type PlanGrant } from './planGrant'"])
+  assert.deepEqual(imports('planGrant.ts'), ["import type { Env } from '../index'"])
+  assert.deepEqual(imports('planDefinition.generated.ts'), ["import type { PlanDefinition } from './planDefinition'"])
+  assert.deepEqual(imports('planGuardMap.ts'), [])
 })
 
 async function main() {

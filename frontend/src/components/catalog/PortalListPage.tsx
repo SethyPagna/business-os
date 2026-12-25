@@ -196,7 +196,7 @@ export default function PortalListPage({
               </button>
               <ClearAllControl key="list" copy={copy} count={listItems.length} label={copy('clearBucket', 'Clear all', 'សម្អាតទាំងអស់')} onClear={onClearList} />
               {copyState !== 'idle' ? (
-                <span role="status" className={`ml-1 text-xs ${copyState === 'failed' ? 'text-rose-700 dark:text-rose-300' : 'text-stone-600 dark:text-neutral-300'}`}>
+                <span role="status" className={`ml-1 ${copyState === 'failed' ? 'ui-error-field' : 'text-xs text-stone-600 dark:text-neutral-300'}`}>
                   {copyState === 'copied' ? copy('bucketCopied', 'Copied!') : copy('bucketCopyFailed', 'Could not copy automatically -- try Download instead.')}
                 </span>
               ) : null}

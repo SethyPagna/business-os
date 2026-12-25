@@ -17,7 +17,7 @@ export const AUTH_ERROR_KEYS = {
   credentials_required: ['auth_error_credentials_required', 'Username and password required'],
   invalid_credentials: ['auth_error_invalid_credentials', 'Wrong username or password'],
   login_rate_limited_network: ['auth_error_login_rate_limited_network', 'Too many tries. Try later.'],
-  login_rate_limited_account: ['auth_error_login_rate_limited_account', 'Too many tries on this account.'],
+  login_rate_limited_account: ['auth_error_login_rate_limited_account', 'Too many tries on this account. Try later.'],
   login_locked: ['auth_error_login_locked', 'Locked. Wait {seconds}s.'],
   device_rejected: ['device_rejected', 'Device blocked by admin'],
   otp_unavailable: ['auth_error_otp_unavailable', 'Two-factor unavailable. Ask admin.'],

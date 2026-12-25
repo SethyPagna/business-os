@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react'
 import type { ButtonHTMLAttributes, HTMLAttributes, KeyboardEvent, ReactNode } from 'react'
 import { RAIL_SELECTED_SELECTOR, railEdges, railRevealTarget } from './chipRailMath.ts'
+import RailMore from './RailMore.tsx'
+import { useRailFold } from './railFold.ts'
 
 // The one horizontal row of choices (owner, 2 Nov 2026: the option chips and the date presets
 // "are different"). Section chips, date presets, tabs, segmented toggles and filter pickers all
@@ -11,6 +13,8 @@ import { RAIL_SELECTED_SELECTOR, railEdges, railRevealTarget } from './chipRailM
 // content, touch and trackpad pan natively, a mouse drags (runtime/horizontalDragScroll.ts) and
 // the keyboard moves between chips with the arrow keys. The selected chip and the focused chip
 // are scrolled into view, so the open choice is never the one off-screen.
+//
+// On a narrow screen a row of chips that does not fit folds the rest into "..." instead (railFold.ts).
 
 export const CHIP_RAIL_ITEM_SELECTOR = '.chip-rail-item'
 
@@ -47,11 +51,13 @@ export type ChipRailProps = Omit<HTMLAttributes<HTMLDivElement>, 'role'> & {
   role?: 'group' | 'tablist' | 'toolbar'
   /** Chips share the row equally while it fits (the phone tab strip); it still scrolls when it does not. */
   stretch?: boolean
+  /** Several chips can be on at once (filters). */
+  multiple?: boolean
   children: ReactNode
 }
 
-export default function ChipRail({ label, role = 'group', stretch = false, className = '', children, onKeyDown, ...rest }: ChipRailProps) {
-  const ref = useRef<HTMLDivElement>(null)
+export default function ChipRail({ label, role = 'group', stretch = false, multiple = false, className = '', children, onKeyDown, ...rest }: ChipRailProps) {
+  const { rowRef: ref, moreRef, hidden, folds } = useRailFold('chip-rail-item')
   const revealedRef = useRef<Element | null>(null)
 
   useEffect(() => {
@@ -97,7 +103,7 @@ export default function ChipRail({ label, role = 'group', stretch = false, class
     const el = ref.current
     const current = (event.target as HTMLElement).closest?.(CHIP_RAIL_ITEM_SELECTOR)
     if (!el || !current) return
-    const chips = Array.from(el.querySelectorAll<HTMLButtonElement>(CHIP_RAIL_ITEM_SELECTOR)).filter((chip) => !chip.hasAttribute('disabled'))
+    const chips = Array.from(el.querySelectorAll<HTMLButtonElement>(CHIP_RAIL_ITEM_SELECTOR)).filter((chip) => !chip.hasAttribute('disabled') && !chip.closest('[data-folded]'))
     const index = chips.indexOf(current as HTMLButtonElement)
     if (index < 0) return
     const next = key === 'Home' ? 0 : key === 'End' ? chips.length - 1 : index + (key === 'ArrowRight' ? 1 : -1)
@@ -119,6 +125,7 @@ export default function ChipRail({ label, role = 'group', stretch = false, class
       className={`chip-rail${stretch ? ' chip-rail-stretch' : ''}${className ? ` ${className}` : ''}`}
     >
       {children}
+      {folds ? <RailMore moreRef={moreRef} hidden={hidden} multiple={multiple} rowLabel={label} className="chip-rail-item min-w-10" /> : null}
     </div>
   )
 }

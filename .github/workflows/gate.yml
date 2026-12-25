@@ -80,6 +80,16 @@ jobs:
             release/frontend/package-lock.json
             release/cloudflare/package-lock.json
 
+      # Plain Node, no install. A commit older than the plan definition has no script to run.
+      - name: Plan copies and home page tests
+        working-directory: release
+        run: |
+          if (Test-Path ops/scripts/plans-build.mjs) {
+            node ops/scripts/plans-build.mjs --check
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          node site/tests/site.test.cjs
+
       - name: Install packages (cloudflare)
         working-directory: release/cloudflare
         run: npm ci --no-audit --no-fund

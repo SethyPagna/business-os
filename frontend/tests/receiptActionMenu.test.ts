@@ -70,6 +70,29 @@ test('the list is a menu: items, a ticked choice under its heading, and an inert
   for (const row of rows) assert.match(row.props.className, /\bmin-h-11\b/, 'every row is at least 44 px tall')
 })
 
+test('after a choice or a close, focus returns to the button unless what the choice opened took it', () => {
+  const menu = ActionListMenu({ label: 'More', className: '', groups, children: null })
+  const opener = refs.at(-1) as { current: any }
+  let returned = 0
+  opener.current = { focus: () => { returned += 1 } }
+  const body = { closest: () => null }
+  const inList = { closest: (selector: string) => (selector === '[data-portal-menu-content]' ? {} : null) }
+  const inPanel = { closest: () => null }
+  ;(globalThis as any).window = { requestAnimationFrame: (fn: () => void) => { fn(); return 1 } }
+  const after = (activeElement: unknown, close: () => void): number => {
+    ;(globalThis as any).document = { body, activeElement }
+    returned = 0
+    close()
+    return returned
+  }
+  const choose = () => menu.props.content({ closeMenu: () => {}, open: true }).props.close()
+  for (const close of [choose, () => menu.props.onOpenChange(false)]) {
+    assert.equal(after(body, close), 1, 'focus left on the page goes back to the button')
+    assert.equal(after(inList, close), 1, 'so does focus still in the closing list')
+    assert.equal(after(inPanel, close), 0, 'a panel the choice opened keeps it')
+  }
+})
+
 test('a tap runs the action inside the tap and then closes the list', () => {
   calls.length = 0
   buttons(list())[0].props.onClick()
@@ -109,6 +132,7 @@ test('closing from the list closes the menu and gives focus back to the opener',
   const events: string[] = []
   openerRef.current = { focus: () => events.push('focus') }
   ;(globalThis as any).window = { requestAnimationFrame: (run: () => void) => { run(); return 1 } }
+  ;(globalThis as any).document = { body: null, activeElement: null }
   const content = tree.props.content({ closeMenu: () => events.push('closed'), open: true })
   content.props.close()
   assert.deepEqual(events, ['closed', 'focus'])

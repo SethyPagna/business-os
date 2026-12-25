@@ -190,7 +190,7 @@ export default function DateTimeRangePicker({
       // to <body>, outside rootRef) must NOT close the panel -- otherwise
       // choosing a month or year slams the whole picker shut before the
       // navigation lands.
-      if (target && typeof target.closest === 'function' && target.closest('[data-app-select-menu]')) return
+      if (target && typeof target.closest === 'function' && target.closest('[data-app-select-menu], [data-portal-menu-content]')) return
       if (rootRef.current?.contains(target as Node) || panelRef.current?.contains(target as Node)) return
       setOpen(false)
     }

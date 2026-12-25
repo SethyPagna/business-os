@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type BrowserContext, type Frame, type Page, type TestInfo } from '@playwright/test'
 import { ADMIN_ORIGIN, collectPageHealth, type PageHealth } from './support/harness'
+import { chooseInRow } from './support/rows'
 import { E2E_ACCOUNTS, gotoAdminPage, signIn } from './support/session'
 
 /**
@@ -182,7 +183,7 @@ async function openAdmin(page: Page, context: BrowserContext, surface: Surface |
 
 async function openPrintPanel(page: Page, context: BrowserContext, surface: Surface | null = null): Promise<Harness> {
   const harness = await openAdmin(page, context, surface, '/receipt-settings')
-  await page.getByRole('button', { name: EN.receipt_print, exact: true }).click()
+  await chooseInRow(page, page.getByRole('group', { name: EN.sections, exact: true }), EN.receipt_print)
   await expect(page.getByRole('button', { name: EN.print_test_this_mode, exact: true })).toBeVisible()
   return harness
 }

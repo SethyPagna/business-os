@@ -39,7 +39,13 @@ async function mountTab(pack: Record<string, string>, canWriteToServer: boolean)
   return { page, created, notes }
 }
 
-const addButton = (page: MountedSurface): MemoryNode => page.find((node) => node.tagName === 'BUTTON' && /^\s*(\+\s*)?(Add Customer|Add customer|Add)\s*$/.test(node.textContent.trim() || node.getAttribute('aria-label') || ''), 'the Add customer button')
+// Found by its accessible name: on a phone the words it shows are the short "Add". One button serves every width.
+function addButton(page: MountedSurface, pack: Record<string, string>): MemoryNode {
+  const found = page.findAll((node) => node.tagName === 'BUTTON' && (node.getAttribute('aria-label') || node.textContent.trim()) === pack.add_customer)
+  assert.equal(found.length, 1, 'exactly one Add customer button')
+  assert.doesNotMatch(found[0].className, /(^|\s)([a-z]+:)?hidden(\s|$)/, 'it is shown at every width')
+  return found[0]
+}
 const reasons = (page: MountedSurface, text: string): MemoryNode[] => page.findAll((node) => node.tagName === 'P' && node.getAttribute('role') === 'status' && node.textContent === text)
 
 try {
@@ -47,7 +53,7 @@ try {
     await check(`Contacts Customers tab, ${label}`, async () => {
       const tab = await mountTab(pack, !blocked)
       try {
-        await tab.page.click(addButton(tab.page))
+        await tab.page.click(addButton(tab.page, pack))
         await tab.page.type(tab.page.find((node) => node.tagName === 'INPUT' && /name/i.test(`${node.getAttribute('id')} ${node.getAttribute('name')} ${node.getAttribute('placeholder')}`), 'the name field'), 'Sok Dara')
         const save = tab.page.button(pack.save)
         if (blocked) {

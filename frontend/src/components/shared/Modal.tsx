@@ -52,7 +52,7 @@ type ModalProps = {
   // Nested tools such as the barcode camera are opened from inside another
   // modal. Give them an explicit higher layer so their controls and scan
   // result cannot fall behind or interact with the parent workflow.
-  layer?: 'default' | 'nested'
+  layer?: 'default' | 'nested' | 'top'
   /**
    * The content draws its own header and close control, as the camera sheet does with its close button over the
    * video. No header row and no body padding render, so the content runs edge to edge; `title` stays as the dialog's
@@ -183,7 +183,7 @@ export default function Modal({ title, onClose, children, wide, size, draggable,
     // -- a toast confirming an action taken while a modal is open should
     // stay visible on top of it, not get hidden behind the backdrop.
     <div
-      className={`modal-viewport-safe pointer-events-auto fixed inset-0 bg-black/50 flex items-start sm:items-center justify-center ${layer === 'nested' ? 'z-[1070]' : 'z-[1050]'} overflow-y-auto sm:p-4`}
+      className={`modal-viewport-safe pointer-events-auto fixed inset-0 bg-black/50 flex items-start sm:items-center justify-center ${layer === 'top' ? 'z-[1090]' : layer === 'nested' ? 'z-[1070]' : 'z-[1050]'} overflow-y-auto sm:p-4`}
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}

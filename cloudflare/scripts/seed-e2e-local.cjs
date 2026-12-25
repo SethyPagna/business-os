@@ -107,15 +107,15 @@ function main() {
     // wrangler.toml [vars] BUSINESS_OS_ORGANIZATION_SLUG first, then
     // first-by-id. This is not pedantry -- on its first boot the Worker
     // PROVISIONS that pinned organization, so a database that has been served
-    // once holds two rows (migration 0001's 'leang-cosmetics' at id 1 and the
-    // pinned 'leangbeauty' at id 2). Seeding the user onto id 1 produces an
+    // once may hold two rows (migration 0030's neutral 'business-os' at id 1 when
+    // it was not renamed in place, and the pinned 'leangbeauty' at id 2). Seeding the user onto id 1 produces an
     // account whose organization is not the one the login screen resolves.
     // Start the Worker once before seeding; the check below makes the failure
     // explicit rather than mysterious.
     const pinned = String(process.env.BUSINESS_OS_ORGANIZATION_SLUG || 'leangbeauty').trim().toLowerCase()
     const org = db.prepare('SELECT id, name, slug FROM organizations WHERE lower(trim(slug)) = @pinned OR lower(trim(public_id)) = @pinned LIMIT 1').get({ pinned })
       || db.prepare('SELECT id, name, slug FROM organizations ORDER BY id ASC LIMIT 1').get()
-    if (!org) throw new Error('No organization row -- migration 0001 should have created one')
+    if (!org) throw new Error('No organization row -- migration 0030 should have created one')
     if (org.slug !== pinned) {
       console.warn(`[seed-e2e] WARNING: pinned organization '${pinned}' does not exist yet; seeding onto '${org.slug}'.`)
       console.warn('[seed-e2e] Start the Worker once (it provisions the pinned organization), then re-run this seed.')

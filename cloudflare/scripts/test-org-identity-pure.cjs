@@ -38,6 +38,7 @@ function check(name, fn) {
 const PREVIOUS_IDENTITIES = [
   { slug: 'leangcosmetics', publicId: 'org_leangcosmetics' },
   { slug: 'business-os', publicId: 'org_business_os' },
+  { slug: 'leang-cosmetics', publicId: 'leang-cosmetics' },
 ]
 
 // Mirrors ensureCoreDataInvariants' organization half.
@@ -61,7 +62,9 @@ function ensureOrganization(db, env) {
     SELECT id FROM organizations
     WHERE public_id = :publicId OR slug = :slug
        OR public_id IN (${prevIdPlaceholders}) OR slug IN (${prevSlugPlaceholders})
-    ORDER BY CASE WHEN public_id = :publicId THEN 0 WHEN slug = :slug THEN 1 ELSE 2 END, id ASC
+    ORDER BY CASE WHEN public_id = :publicId THEN 0 WHEN slug = :slug THEN 1 ELSE 2 END,
+             CASE WHEN EXISTS (SELECT 1 FROM users u WHERE u.organization_id = organizations.id) THEN 0 ELSE 1 END,
+             id ASC
     LIMIT 1
   `).get({ publicId, slug: orgSlug, ...prevParams })
 
@@ -85,8 +88,12 @@ function freshDb(rows = []) {
     id INTEGER PRIMARY KEY, name TEXT, slug TEXT, public_id TEXT,
     is_active INTEGER DEFAULT 1, setup_enabled INTEGER DEFAULT 0
   )`)
+  db.exec('CREATE TABLE users (id INTEGER PRIMARY KEY, organization_id INTEGER)')
   const ins = db.prepare('INSERT INTO organizations (id, name, slug, public_id) VALUES (@id, @name, @slug, @public_id)')
-  for (const r of rows) ins.run(r)
+  for (const { users, ...r } of rows) {
+    ins.run(r)
+    if (users) db.prepare('INSERT INTO users (organization_id) VALUES (?)').run(r.id)
+  }
   return db
 }
 
@@ -130,6 +137,69 @@ check('a leangcosmetics row is RENAMED to leangbeauty in place, not duplicated',
   assert.strictEqual(all.length, 1, 'must not insert a second organization for the new name')
   assert.deepStrictEqual(all[0], { id: 1, name: 'LeangBeauty', slug: 'leangbeauty', public_id: 'org_leangbeauty' })
   db.close()
+})
+
+check('a database seeded by 0030 before 22 Oct 2026 is adopted and renamed in place', () => {
+  // 0030 used to seed every new database as Leang Cosmetics / leang-cosmetics. A
+  // deployment with another slug must rename that row, never add a second one.
+  const db = freshDb([{ id: 1, name: 'Leang Cosmetics', slug: 'leang-cosmetics', public_id: 'leang-cosmetics' }])
+  ensureOrganization(db, { BUSINESS_OS_ORGANIZATION_NAME: 'Example Shop', BUSINESS_OS_ORGANIZATION_SLUG: 'example-shop' })
+  const all = db.prepare('SELECT id, name, slug, public_id FROM organizations').all()
+  assert.deepStrictEqual(all, [{ id: 1, name: 'Example Shop', slug: 'example-shop', public_id: 'org_example_shop' }])
+  db.close()
+})
+
+check('production: the configured leangbeauty row is kept and a stray old-seed row is left alone', () => {
+  const production = { id: 2, name: 'LeangBeauty', slug: 'leangbeauty', public_id: 'org_leangbeauty' }
+  const stray = { id: 1, name: 'Leang Cosmetics', slug: 'leang-cosmetics', public_id: 'leang-cosmetics' }
+  const leang = { BUSINESS_OS_ORGANIZATION_NAME: 'LeangBeauty', BUSINESS_OS_ORGANIZATION_SLUG: 'leangbeauty' }
+  for (const rows of [[production], [stray, production]]) {
+    const db = freshDb(rows)
+    assert.strictEqual(Number(ensureOrganization(db, leang)), 2, 'the configured row wins over every previous identity')
+    assert.deepStrictEqual(db.prepare('SELECT id, name, slug, public_id FROM organizations ORDER BY id').all(), rows)
+    db.close()
+  }
+})
+
+const OLD_SEED = { id: 1, name: 'Leang Cosmetics', slug: 'leang-cosmetics', public_id: 'leang-cosmetics' }
+const NEUTRAL_SEED = { id: 1, name: 'Business OS', slug: 'business-os', public_id: 'org_business_os' }
+const EXAMPLE = { BUSINESS_OS_ORGANIZATION_NAME: 'Example Shop', BUSINESS_OS_ORGANIZATION_SLUG: 'example-shop' }
+
+check('two previous-identity rows and no configured row: the one that owns the users is adopted, either id order', () => {
+  // State of a database created before 22 Oct 2026: 0030 seeded an empty row (id 1) and the runtime later
+  // created 'business-os' (id 2) which holds the users and the group.
+  for (const rows of [
+    [OLD_SEED, { id: 2, name: 'Business OS', slug: 'business-os', public_id: 'org_business_os', users: true }],
+    [{ ...OLD_SEED, users: true }, { id: 2, name: 'Business OS', slug: 'business-os', public_id: 'org_business_os' }],
+  ]) {
+    const db = freshDb(rows)
+    const owner = rows.find((r) => r.users).id
+    assert.strictEqual(Number(ensureOrganization(db, EXAMPLE)), owner, 'the row with users is the one that is renamed')
+    assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM organizations WHERE slug = ?').get('example-shop').n, 1)
+    db.close()
+  }
+})
+
+check('two previous-identity rows, none with users: the lowest id is adopted', () => {
+  const db = freshDb([OLD_SEED, { id: 2, name: 'Business OS', slug: 'business-os', public_id: 'org_business_os' }])
+  assert.strictEqual(Number(ensureOrganization(db, EXAMPLE)), 1)
+  db.close()
+})
+
+check('production unchanged: the configured row wins even when a previous-identity row owns the users', () => {
+  const production = { id: 2, name: 'LeangBeauty', slug: 'leangbeauty', public_id: 'org_leangbeauty' }
+  const db = freshDb([{ ...OLD_SEED, users: true }, production])
+  assert.strictEqual(Number(ensureOrganization(db, { BUSINESS_OS_ORGANIZATION_NAME: 'LeangBeauty', BUSINESS_OS_ORGANIZATION_SLUG: 'leangbeauty' })), 2)
+  db.close()
+})
+
+check('a database created before the change (old seed) and one created after (neutral seed) both end as one renamed row', () => {
+  for (const seed of [OLD_SEED, NEUTRAL_SEED]) {
+    const db = freshDb([seed])
+    ensureOrganization(db, EXAMPLE)
+    assert.deepStrictEqual(db.prepare('SELECT id, slug, public_id FROM organizations').all(), [{ id: 1, slug: 'example-shop', public_id: 'org_example_shop' }])
+    db.close()
+  }
 })
 
 check('slug and public_id move with the name, so the login pin can match', () => {
@@ -205,6 +275,19 @@ check('a blank config value falls back rather than writing an empty name', () =>
 const fs = require('fs')
 const path = require('path')
 const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'coreDataInvariants.ts'), 'utf8')
+
+check('the PREVIOUS_IDENTITIES mirror above equals the list in coreDataInvariants.ts', () => {
+  const block = /const PREVIOUS_IDENTITIES = \[([\s\S]*?)\]/.exec(src)
+  assert.ok(block, 'PREVIOUS_IDENTITIES not found in coreDataInvariants.ts')
+  const entries = [...block[1].matchAll(/\{ slug: '([^']+)', publicId: '([^']+)' \}/g)].map((m) => ({ slug: m[1], publicId: m[2] }))
+  assert.deepStrictEqual(entries, PREVIOUS_IDENTITIES)
+})
+
+check('the ORDER BY of the adoption query in coreDataInvariants.ts is the one mirrored above', () => {
+  const m = /ORDER BY CASE WHEN public_id = @publicId THEN 0 WHEN slug = @slug THEN 1 ELSE 2 END,\s*CASE WHEN EXISTS \(SELECT 1 FROM users u WHERE u\.organization_id = organizations\.id\) THEN 0 ELSE 1 END,\s*id ASC/.exec(src)
+  assert.ok(m, 'adoption order: configured identity, then the row that owns users, then lowest id')
+  assert.doesNotMatch(src, /most\s+recent first/, 'the comment must not claim an order the SQL does not have')
+})
 
 check('coreDataInvariants no longer hardcodes the organization name', () => {
   assert.doesNotMatch(

@@ -26,6 +26,17 @@ for (const name of ['log', 'warn', 'error', 'info', 'debug']) {
 
 const refusal = (code) => (error) => error.code === code
 
+const FEE_ROWS = 300
+
+// The chain seeds no expenses, so the row floors below need the test's own.
+function withFees(w) {
+  const add = w.data.prepare("INSERT INTO fees(fee_type, label, amount_usd, amount_khr, fee_date, notes) VALUES (?, ?, ?, ?, '2026-01-15', ?)")
+  const notes = [null, 'ការចំណាយសាកល្បង', 'long '.repeat(400)]
+  for (let i = 1; i <= FEE_ROWS; i += 1) add.run(i % 3 ? 'expense' : 'delivery', `Made-up fee ${i}`, i % 5 ? i / 4 : -i / 4, i * 100, notes[i % 3])
+  assert.deepEqual({ ...w.data.prepare("SELECT sum(notes IS NULL) > 0 AS none, sum(amount_usd < 0) > 0 AS negative, sum(instr(notes, 'ការ') > 0) > 0 AS khmer, sum(length(notes) = 2000) > 0 AS long FROM fees WHERE label LIKE 'Made-up fee %'").get() }, { none: 1, negative: 1, khmer: 1, long: 1 }, 'the made-up rows hold the values they are for')
+  return w
+}
+
 async function started(w, input = {}) {
   await w.core.createCopyJob(w.ends(), { jobId: w.jobId, searchTerms: SEARCH_TERMS, ...input })
   return w
@@ -54,7 +65,7 @@ function sameData(source, target, job) {
 }
 
 async function fullCopy() {
-  const w = world()
+  const w = withFees(world())
   // A trigger that would add a row for every loaded product: created last, it must not have run.
   w.data.exec("CREATE TRIGGER copy_test_tg AFTER INSERT ON products BEGIN INSERT INTO categories(name) VALUES ('fired ' || new.id); END")
   await started(w)
@@ -86,7 +97,7 @@ async function fullCopy() {
 }
 
 async function interrupted() {
-  const w = world()
+  const w = withFees(world())
   await started(w, { pageRows: 25 })
   let lost = 0
   const result = await finished(w, {

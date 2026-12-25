@@ -285,9 +285,12 @@ runTest('AI: copy says deleted after 30 days, never "may", never Leang Beauty or
   assert.match(disclosureHtml('en', acme), /third-party AI provider \(Acme AI\) that processes it outside Cambodia\. Acme AI keeps nothing\./)
 })
 
-runTest('AI: the error box is solid, has a dark style and is announced', () => {
+runTest('AI: the error box has the shared error look, with its dark style, and is announced', () => {
   const out = html(aiProps({ assistantError: 'Try again later.' }))
-  assert.match(out, /role="alert"[^>]*dark:border-rose-500[^>]*dark:bg-neutral-900[^>]*dark:text-rose-300|dark:text-rose-300[^>]*role="alert"/)
+  assert.match(out, /<div role="alert" class="ui-error[^"]*">Try again later\.<\/div>/)
+  const css = requireActual('node:fs').readFileSync(path.join(SRC, 'styles', 'main.css'), 'utf8')
+  assert.match(css, /\.ui-error, \.ui-error-field \{[^}]*background/)
+  assert.match(css, /\.dark \.ui-error, \.dark \.ui-error-field \{[^}]*background/)
 })
 
 runTest('AI: a recommendation is one compact row: image, name, stock badge, Add; the name and picture open the sheet when the page provides it', () => {

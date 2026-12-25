@@ -1056,7 +1056,7 @@ function CatalogAiSection(props: CatalogAiSectionProps) {
         </div>
       </div>
 
-      {assistantError ? <div role="alert" className="mt-4 rounded-2xl border border-rose-400 bg-white px-4 py-3 text-sm leading-7 text-rose-700 dark:border-rose-500 dark:bg-neutral-900 dark:text-rose-300">{assistantError}</div> : null}
+      {assistantError ? <div role="alert" className="ui-error mt-4">{assistantError}</div> : null}
 
       {assistantResponse?.summary ? (
         <div className={`mt-4 rounded-2xl p-4 ${SURFACE}`}>

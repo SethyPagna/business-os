@@ -2290,7 +2290,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
         ])
       }
     } catch (error) {
-      notify(getErrorMessage(error, translateOr('load_failed', 'Unable to load choices.')), 'error')
+      notify(getErrorMessage(error, translateOr('load_failed', 'Not loaded')), 'error')
       return
     }
     setBulkChangePrompt({
@@ -2350,7 +2350,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
       })
     } catch (error) {
       if ((error as { name?: string } | null)?.name === 'AbortError') throw error
-      notify(getErrorMessage(error, translateOr('load_failed', 'Unable to load choices.')), 'error')
+      notify(getErrorMessage(error, translateOr('load_failed', 'Not loaded')), 'error')
       throw error
     }
   }
@@ -2468,7 +2468,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
         ? translateOr('sale_settlement_full_required', 'The full sale balance must be covered before completing it.')
         // A group cancel whose lost fee holds riel that is not whole 100៛ notes (the fee field marks it inline first).
         : (error as { code?: string } | null)?.code === 'riel_cash_not_hundreds' ? translateOr('riel_cash_not_hundreds', 'Cash riel must be whole 100៛ notes.', 'រៀលសាច់ប្រាក់ ត្រូវគត់ ១០០៛។')
-        : getErrorMessage(error, translateOr('update_failed', 'Unable to update the selected sales.')), 'error')
+        : getErrorMessage(error, translateOr('update_failed', 'Changes not saved')), 'error')
     } finally {
       finishSingleAction(bulkStatusInFlightRef)
       setBulkStatusSaving('')
@@ -2529,7 +2529,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
         notify(translateOr('riel_cash_not_hundreds', 'Cash riel must be whole 100៛ notes.', 'រៀលសាច់ប្រាក់ ត្រូវគត់ ១០០៛។'), 'error')
         return false
       }
-      notify(cancelled ? cancelledRefusalMessage() : getErrorMessage(error, translateOr('update_failed', 'Unable to update the selected sales.')), 'error')
+      notify(cancelled ? cancelledRefusalMessage() : getErrorMessage(error, translateOr('update_failed', 'Changes not saved')), 'error')
       return false
     } finally {
       finishSingleAction(bulkStatusInFlightRef)
@@ -2580,7 +2580,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
     } catch (error) {
       const code = (error as { code?: string } | null)?.code
       const cancelled = saleCancelledRefusal(error)
-      notify(code === 'window' ? driverWindowClosedMessage() : cancelled ? cancelledRefusalMessage() : getErrorMessage(error, translateOr('update_failed', 'Unable to update the selected sales.')), 'error')
+      notify(code === 'window' ? driverWindowClosedMessage() : cancelled ? cancelledRefusalMessage() : getErrorMessage(error, translateOr('update_failed', 'Changes not saved')), 'error')
       void loadSales(true)
       return null
     }
@@ -2705,7 +2705,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
       if (!retryRequest && isKnownUncommittedSaleCustomerChangeError(error)) savePendingBulkFieldRequest(null)
       notify((error as { code?: string } | null)?.code === 'loyalty_reassignment_requires_reconciliation'
         ? translateOr('sale_customer_loyalty_blocked', 'This customer change affects loyalty points and needs reconciliation. The sale was not changed. Ask an administrator to review it.')
-        : saleCancelledRefusal(error) ? cancelledRefusalMessage() : getErrorMessage(error, translateOr('update_failed', 'Unable to update the selected sales.')), 'error')
+        : saleCancelledRefusal(error) ? cancelledRefusalMessage() : getErrorMessage(error, translateOr('update_failed', 'Changes not saved')), 'error')
       return false
     } finally { finishSingleAction(bulkStatusInFlightRef); setBulkFieldSaving(false); setSaleCustomerSaving(false) }
   }

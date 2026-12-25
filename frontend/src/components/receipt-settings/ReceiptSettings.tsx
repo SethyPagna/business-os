@@ -426,7 +426,7 @@ export default function ReceiptSettings() {
           className="sticky top-0 z-20 mb-4 flex items-center gap-2 border-b border-gray-200 bg-gray-50 px-4 pb-1 pt-4 dark:border-gray-800 dark:bg-zinc-950 sm:px-6 sm:pt-6"
           title={t('rs_auto_save_hint') || 'Toggle any field on/off. All changes auto-save and apply instantly to the live preview and to receipts printed from POS & Sales.'}
         >
-          <ChipRail label={t('sections') || 'Sections'} className="flex-1 pb-3 sm:flex-wrap sm:overflow-visible">
+          <ChipRail label={t('sections') || 'Sections'} className="min-w-0 flex-1 pb-3 lg:flex-wrap lg:overflow-visible">
             {SECTIONS.map((section) => {
               const Icon = section.icon
               return (

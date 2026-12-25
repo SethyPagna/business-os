@@ -389,6 +389,37 @@ const cases: Array<[string, () => Promise<void>]> = [
     await bar.render(props({ selectedCount: 2, canMarkChecked: false }))
     assert.equal(bar.findAll(node => node.getAttribute('data-selection-action') === 'mark').length, 0, 'no stock figure, no whole-page mark')
   }],
+  // Owner, 24 Dec: Now 16, 15 typed on the one date of 6, and the row printed +9. Dates 6 + 10.
+  ['a count by date prints a difference only when every date is counted, and it is always the typed total minus Now', async () => {
+    const lotRows = [{ batchId: 1, receivedAt: '2026-10-01', expiry: null, quantity: 6 }, { batchId: 2, receivedAt: '2026-10-09', expiry: null, quantity: 10 }]
+    const product: InventoryCheckProduct = { id: 900, name: 'Two dates', quantity: 16, check_status: 'not_checked', lot_rows: lotRows }
+    const loadLots = async () => ({ productId: 900, branchId: 1, lots: lotRows })
+    const typed = async (count: string, lots: Record<string, { count: string; seen: number }>, extra: Partial<InventoryCheckProduct> = {}) => {
+      for (const old of live.splice(0)) await old.unmount()
+      return mount({ products: [{ ...product, ...extra }], lotCounts: true, loadLots, onConfirmMoved: () => {}, drafts: { 900: { selected: true, count, checked: false, note: '', lots } } })
+    }
+    const printed = (s: MountedSurface, attribute: string) => s.findAll(node => node.getAttribute(attribute) !== null && row(s, 900).contains(node)).map(node => node.textContent)
+    const status = (s: MountedSurface) => inRow(s, 900, 'data-check-action').getAttribute('data-check-status-kind')
+    let s = await typed('15', { 1: { count: '15', seen: 6 } })
+    assert.deepEqual(printed(s, 'data-check-difference'), [], 'no difference against part of the stock')
+    assert.deepEqual(printed(s, 'data-check-dates-left'), ['1 date left'])
+    assert.ok(!inRow(s, 900, 'data-check-count').className.includes('amber'), 'and the box is not marked as differing')
+    assert.equal(status(s), 'draft_empty')
+    s = await typed('15', { 1: { count: '15', seen: 6 }, 2: { count: '0', seen: 10 } })
+    assert.deepEqual([printed(s, 'data-check-difference'), printed(s, 'data-check-dates-left'), status(s)], [['−1'], [], 'draft_issue'])
+    s = await typed('25', { 1: { count: '15', seen: 6 }, 2: { count: '10', seen: 10 } })
+    assert.deepEqual([printed(s, 'data-check-difference'), status(s)], [['+9'], 'draft_issue'], '25 against Now 16')
+    s = await typed('16', { 1: { count: '7', seen: 6 }, 2: { count: '9', seen: 10 } })
+    assert.deepEqual([printed(s, 'data-check-difference'), status(s)], [['0'], 'draft_issue'], 'equal totals with other dates: still a difference')
+    s = await typed('16', { 1: { count: '6', seen: 6 }, 2: { count: '10', seen: 10 } })
+    assert.deepEqual([printed(s, 'data-check-difference'), status(s)], [[], 'draft_ok'])
+    s = await typed('15', { 1: { count: '5', seen: 4 }, 2: { count: '10', seen: 10 } })
+    assert.deepEqual(printed(s, 'data-check-difference'), [], 'typed against a figure the date no longer holds: no number')
+    assert.ok(printed(s, 'data-check-stock-moved')[0]?.startsWith('Stock now 16'), 'the stock-changed words instead')
+    assert.equal(status(s), 'draft_counted')
+    s = await typed('15', { 1: { count: '15', seen: 6 } }, { lots_stale: true })
+    assert.deepEqual([printed(s, 'data-check-difference'), printed(s, 'data-check-dates-left'), status(s)], [[], [], 'draft_counted'], 'dates that cannot be known: nothing is claimed')
+  }],
 ]
 
 const failures: string[] = []

@@ -241,7 +241,6 @@ async function startParityWorld({ switchName, mutants }) {
   try { loaded = (await raw.prepare('SELECT COUNT(*) n FROM sales').all()).results[0].n > 400 } catch {}
   const migrations = []
   for (const name of fs.readdirSync(path.join(cf, 'migrations')).filter(n => n.endsWith('.sql')).sort()) for (const sql of splitSql(fs.readFileSync(path.join(cf, 'migrations', name), 'utf8')).filter(s => s.trim())) {
-    if (name === '0098_user_aliases.sql' && /^INSERT OR IGNORE INTO user_aliases/i.test(sql.trim())) continue
     migrations.push(sql)
   }
   if (!loaded) for (let i = 0; i < migrations.length; i += 100) await exec(migrations.slice(i, i + 100).map(sql => ({ sql })))
