@@ -2449,6 +2449,8 @@
   "full_return": "ត្រឡប់ទាំងស្រុង",
   "fully_returned": "ត្រឡប់ទាំងស្រុង",
   "gender": "ភេទ",
+  "gender_required": "សូមជ្រើសរើសភេទ",
+  "not_known": "មិនដឹង",
   "google_drive": "Google Drive",
   "google_email_required_note": "សូមរក្សាទុកអ៊ីមែលនៅក្នុងប្រវត្តិរូបនេះជាមុនសិន។ Google sign-in ផ្គូផ្គងគណនីតាមអ៊ីមែល។",
   "google_link_unavailable_note": "ការចូលប្រើដោយ Google មិនទាន់បានរៀបចំនៅលើប្រព័ន្ធនេះនៅឡើយទេ ដូច្នេះមិនអាចភ្ជាប់បានទេ។ អ្នកគ្រប់គ្រងត្រូវបញ្ចប់ការរៀបចំ Google ជាមុនសិន។",

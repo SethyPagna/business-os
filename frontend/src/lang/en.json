@@ -2449,6 +2449,8 @@
   "full_return": "Full Return",
   "fully_returned": "fully returned",
   "gender": "Gender",
+  "gender_required": "Choose a gender",
+  "not_known": "Not known",
   "google_drive": "Google Drive",
   "google_email_required_note": "Save an email on this profile first. Google sign-in matches accounts by email.",
   "google_link_unavailable_note": "Google sign-in is not set up on this system yet, so it cannot be connected. An administrator has to finish the Google setup first.",
