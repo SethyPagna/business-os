@@ -7,7 +7,7 @@ import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
 import Save from 'lucide-react/dist/esm/icons/save.js'
 import { fmtDateOnly } from '../../utils/formatters.ts'
 import type { InventoryCheckLotRow, InventoryCheckLotsAnswer, InventoryCheckProduct } from '../../types/inventoryChecks.ts'
-import { countCheckText, datesMissBranch, lotCountOf, rowSetPlan, type CountCheck, type LotDraft } from './inventoryCheckLots.ts'
+import { countCheckText, datesMissBranch, lotCountOf, type CountCheck, type LotDraft } from './inventoryCheckLots.ts'
 import { UNSAVED_ROW_CLASS } from './inventoryCheckGroups.ts'
 
 // The received dates of the count popover (ic_lot_counts), a fold under the product's total: one box per batch that holds stock and, collapsed at the end, the batches that hold 0 ("Show empty received dates (n)").
@@ -71,7 +71,7 @@ export default function InventoryCheckLotEntries({ product, carried, loadLots, o
   const [lots, setLots] = useState<Lots>(carried ? { state: 'ready', rows: product.lot_rows!, more: false } : { state: 'loading' })
   const [readHere] = useState(!carried)
   // The dates this branch holds at 0, carried by the row: behind "Show empty received dates", never read here, never part of "matches stock".
-  const [emptied, setEmptied] = useState<InventoryCheckLotRow[]>(() => product.empty_lot_rows ?? [])
+  const [emptied] = useState<InventoryCheckLotRow[]>(() => product.empty_lot_rows ?? [])
   // One request when this opens, for a row that does not carry its dates in full. A late answer after it closed is dropped by the abort.
   useEffect(() => {
     if (carried) return undefined
@@ -81,14 +81,6 @@ export default function InventoryCheckLotEntries({ product, carried, loadLots, o
     return () => abort.abort()
   }, [product.id])
   useEffect(() => { if (lots.state === 'ready') onDates(lots.rows, lots.more) }, [lots])
-  // A direct Set changed what one date holds. A date that holds stock is a counted date; one Set to 0 holds none, so it leaves the counted dates (no 0 against 0 line is ever written for it)
-  // and waits behind the empty dates, and a date Set up from empty joins the counted ones.
-  function setLotQuantity(row: InventoryCheckLotRow, quantity: number) {
-    const moved: InventoryCheckLotRow = { ...row, quantity }
-    const same = (candidate: InventoryCheckLotRow) => candidate.batchId === row.batchId
-    setLots(previous => previous.state !== 'ready' ? previous : { ...previous, rows: quantity <= 0 ? previous.rows.filter(candidate => !same(candidate)) : previous.rows.some(same) ? previous.rows.map(candidate => same(candidate) ? moved : candidate) : [...previous.rows, moved] })
-    setEmptied(previous => quantity > 0 ? previous.filter(candidate => !same(candidate)) : previous.some(same) ? previous.map(candidate => same(candidate) ? moved : candidate) : [...previous, moved])
-  }
   if (lots.state === 'loading') return <p data-popover-loading role="status" className="px-1 py-2 text-gray-500 dark:text-gray-400">{tr('inventory_check_popover_loading', 'Loading received dates…')}</p>
   if (lots.state === 'failed') return <p data-popover-failed role="alert" className="ui-error-field my-1"><Sentences text={tr('inventory_check_popover_failed', 'Received dates could not be loaded. Close and open again.')} /></p>
   // No stocked date: the popover counts one total instead (its own box).
@@ -96,11 +88,10 @@ export default function InventoryCheckLotEntries({ product, carried, loadLots, o
   // Dates just read that cannot tell the whole story give way to the popover's one total (a row that carries its dates has already decided that).
   if (readHere && !carried && (lots.more || datesMissBranch(product.quantity, lots.rows))) return null
   return <LotList product={product} rows={lots.rows} emptyRows={carried ? emptied : []} draftLots={draftLots} canViewCounts={canViewCounts} locked={locked} tr={tr} inputClass={inputClass} toolClass={toolClass}
-    sumText={sumText} check={check} refused={refused} onClearLots={onClearLots} onLotCount={onLotCount} onEnter={onEnter}
-    onLotSet={onSet ? (row, value) => { void onSet(product, row, value).then(quantity => { if (typeof quantity === 'number') setLotQuantity(row, quantity) }) } : undefined} />
+    sumText={sumText} check={check} refused={refused} onClearLots={onClearLots} onLotCount={onLotCount} onEnter={onEnter} />
 }
 
-function LotList({ product, rows, emptyRows, draftLots, canViewCounts, locked, tr, onLotCount, onLotSet, onEnter, sumText, check, refused, onClearLots, inputClass, toolClass }: LotListProps) {
+function LotList({ product, rows, emptyRows, draftLots, canViewCounts, locked, tr, onLotCount, onEnter, sumText, check, refused, onClearLots, inputClass, toolClass }: LotListProps) {
   const typedAny = Object.keys(draftLots ?? {}).length > 0
   // Shut unless a date has a figure or was refused; what the person opens or shuts afterwards stays.
   const [unfolded, setUnfolded] = useState(() => typedAny || refused)
@@ -113,12 +104,10 @@ function LotList({ product, rows, emptyRows, draftLots, canViewCounts, locked, t
   const line = (row: InventoryCheckLotRow) => {
     const text = draftLots?.[String(row.batchId)]?.count ?? ''
     const typed = lotCountOf(text)
-    const plan = onLotSet ? rowSetPlan(row, text) : null
     const received = tr('inventory_check_lot_received', 'Received {date}').replace('{date}', row.receivedAt ? fmtDateOnly(row.receivedAt) : '—')
     const identity = idText(row)
     // What the latest count typed on this batch, kept in the session: it is still there after a reload.
     const recorded = canViewCounts && product.check_approval === 'waiting' ? product.check_lines?.find(entry => entry.scope === 'lot' && entry.batch_id === row.batchId) : undefined
-    const setLabel = plan ? tr('inventory_check_lot_set', 'Set to {count}').replace('{count}', String(plan.after)) : ''
     const blank = check?.kind === 'left' && row.quantity > 0 && text.trim() === ''
     return <li key={row.batchId} data-popover-lot={row.batchId} data-popover-lot-empty={row.quantity > 0 ? undefined : ''} className={`flex min-w-0 items-center gap-x-1.5 rounded ${text.trim() !== '' ? UNSAVED_ROW_CLASS : ''}`}>
       <span className="min-w-0 flex-1 leading-relaxed">
@@ -132,8 +121,6 @@ function LotList({ product, rows, emptyRows, draftLots, canViewCounts, locked, t
       <input data-popover-count data-popover-lot-count={row.batchId} type="text" inputMode="decimal" autoComplete="off" value={text} readOnly={locked} placeholder={String(row.quantity)} aria-label={`${received}: ${product.name}`} aria-invalid={typed.kind === 'invalid' || blank ? true : undefined}
         className={`${inputClass} ${typed.kind === 'invalid' || blank ? 'border-red-500' :typed.kind === 'valid' && typed.value !== row.quantity ? 'border-amber-500' : 'border-gray-300 dark:border-gray-600'}`}
         onChange={event => onLotCount(row, event.target.value)} onFocus={event => event.currentTarget.select()} onKeyDown={onEnter} />
-      {onLotSet ? <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center lg:h-9 lg:w-9">{plan ? <button type="button" data-popover-action="set-lot" disabled={locked} className={toolClass} aria-label={`${setLabel}: ${product.name}`} title={setLabel}
-        onClick={() => onLotSet(row, text)}><Save className="h-4 w-4" aria-hidden="true" /></button> : null}</span> : null}
     </li>
   }
 

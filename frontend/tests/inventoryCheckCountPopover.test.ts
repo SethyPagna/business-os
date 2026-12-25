@@ -234,16 +234,12 @@ const cases: Array<[string, () => Promise<void>]> = [
     let s = await mount({ drafts })
     await open(s)
     assert.equal(inPopover(s, 'data-popover-lot').length, 2)
-    assert.equal(s.findAll(node => node.getAttribute('data-popover-action') === 'set-lot').length, 0, 'no direct Set without the grant')
+    assert.equal(s.findAll(node => node.getAttribute('data-popover-action') === 'set').length, 0, 'no direct Set without the grant')
     await s.unmount(); live.pop()
     const sets: Call[] = []
-    s = await mount({ drafts, onLotSet: async (item: InventoryCheckProduct, lot: InventoryCheckLotRow, value: string) => { sets.push(['set', item.id, lot.batchId, value]); return true } })
+    s = await mount({ drafts, onSetCount: async (item: InventoryCheckProduct) => { sets.push(['set', item.id]); return false } })
     await open(s)
-    const buttons = s.findAll(node => node.getAttribute('data-popover-action') === 'set-lot')
-    assert.equal(buttons.length, 1, 'only the batch whose typed figure differs from its stock')
-    assert.ok((buttons[0].getAttribute('aria-label') || '').includes('lot_set') || (buttons[0].getAttribute('aria-label') || '').includes('Set to 4'), 'named with the figure it sets')
-    await s.click(buttons[0])
-    assert.deepEqual(sets, [['set', 701, 91, '4']], 'the page is asked to set that batch to that figure (it confirms before and after itself)')
+    assert.equal(s.findAll(node => node.getAttribute('data-popover-action') === 'set').length, 0, 'no Set for a count with no total, and none beside a date')
   }],
   // ---- C (14 Nov round 2b, review F4): focus. Every way out hands focus back to the status icon, unless the person went into another field on purpose; Enter in the last entry moves on to the next row. ----
   ['the popover is a dialog with a name (the product it counts)', async () => {
@@ -319,7 +315,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.ok(!rowsSource.includes('InventoryCheckLotEntries'), 'the list rows do not import it')
     // Chunk tidy-up: what exists only when counting per date moves with the entries; the switch-OFF first paint (the one Total box) stays in the popover.
     const entriesSource = readFileSync(new URL('../src/components/inventory/InventoryCheckLotEntries.tsx', import.meta.url), 'utf8')
-    for (const piece of ['loadLots(product', 'data-popover-failed', 'function setLotQuantity', 'empty_lot_rows']) {
+    for (const piece of ['loadLots(product', 'data-popover-failed', 'data-popover-lot-empty','empty_lot_rows']) {
       assert.ok(!popoverSource.includes(piece), 'per-date only code is not in the page chunk: ' + piece)
       assert.ok(entriesSource.includes(piece), 'it is in the entries chunk: ' + piece)
     }

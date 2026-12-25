@@ -50,11 +50,12 @@ import { countDraftBaseKey, judgeRestored, keepsMovedMark, markStockMoved, moved
 import { checkDaysOf, dayChipsOf, type CheckDay } from './inventoryCheckDays.ts'
 import { finiteQuantity, parseCount } from './InventoryCheckCountEditor.tsx'
 import { fixStockOpening, fixStockRequestId, type FixStockOpening } from './inventoryCheckFixStock.ts'
-import { countCheck, countDiffers, countsByTotal, datesMissBranch, incompleteLotAnswers, lotLines, lotsSeenNow, lotTotals, rowSetPlan, splitSubmission, staleLotFigures, stockedDatesOf, uncountedDates, type SubmissionLotLine } from './inventoryCheckLots.ts'
+import { countCheck, countDiffers, countsByTotal, datesMissBranch, incompleteLotAnswers, lotLines, lotsSeenNow, lotTotals, splitSubmission, staleLotFigures, stockedDatesOf, uncountedDates, type SubmissionLotLine } from './inventoryCheckLots.ts'
 import { adjustStock } from '../../api/inventoryWriteTransport.ts'
 import { readInventoryCheckSessionUnits, readInventoryCheckSessionUnitsAll, readInventoryCheckTaskDetails } from '../../api/inventoryChecksTransport.ts'
 import { approveThenOfferSet, approveThenOfferSubject, type ShownUnits } from './inventoryCheckTaskApproveFlow.ts'
-import { approveFiguresReview, approveReview, figuresFromCounted, figuresFromItems, figuresFromUnits, isUnknownResult, sendSetAgain } from './inventoryCheckTaskApproval.ts'
+import { approveFiguresReview, approveReview, figuresFromCounted, figuresFromItems, figuresFromUnits, isStockMovedRefusal, isUnknownResult, OWN_REFUSALS, refusalCode, sendSetAgain, stockSetReview } from './inventoryCheckTaskApproval.ts'
+import { draftAfterSet, rowSetBody, rowSetDatedUnits, rowSetReady, rowSetTotalUnit } from './inventoryCheckRowSet.ts'
 import { swallowSecondTap } from './dismissClickSwallow.ts'
 import { stockConflictFigures, type StockWriteAnswer } from './stockAnswerPatch.ts'
 import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
@@ -919,60 +920,61 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     setChangedIds(previous => previous.includes(id) ? previous : [...previous, id])
     void refreshChanged([id])
   }
-  async function setLotFromRow(product: InventoryCheckProduct, row: InventoryCheckLotRow, text: string): Promise<number | null> {
-    const plan = rowSetPlan(row, text)
-    const raw = wiredRaw.current
-    if (!plan || !raw || !current() || !directSetOn || inFlight.current || submitAttempt.current) return null
-    const id = Number(product.id)
-    const confirmed = await askToConfirm({
-      title: tr('inventory_check_set_title', 'Set stock to this count?'),
-      items: [{ label: product.name, value: row.receivedAt ? fmtDateOnly(row.receivedAt) : '—' }, { label: t('branch'), value: branchName ?? '—' },
-        { label: tr('inventory_check_set_before_after', 'Stock now → after'), value: `${plan.before} → ${plan.after}` },
-        ...finiteQuantity(product.quantity) ? [{ label: tr('inventory_check_branch_total', 'Branch total'), value: `${product.quantity} → ${Math.max(0, Math.round((product.quantity + plan.after - plan.before) * 10000) / 10000)}` }] : []],
-      confirmLabel: tr('inventory_check_set', 'Set'),
-    })
-    if (confirmed) swallowSecondTap()
-    if (!confirmed || !current() || inFlight.current) return null
+  // One Set per product (the window's button beside Total): typed dates are written as typed; a total alone goes on the dates the server answers on this press. One request, after its question.
+  async function setFromRow(product: InventoryCheckProduct): Promise<boolean> {
+    const id = Number(product.id), draft = drafts[String(id)]
+    if (!wiredRaw.current || !current() || !directSetOn || inFlight.current || submitAttempt.current || !rowSetReady(product, draft)) return false
     inFlight.current = true; setBusy(true); setWriteError('')
-    let result: number | null = null
     try {
-      const body = { type: 'set' as const, setScope: 'lot' as const, productId: id, branchId: Number(branchId), batchId: plan.batchId, quantity: plan.after, expectedLotQuantity: plan.before,
-        reason: tr('inventory_check_fix_stock_reason', 'Inventory check'), client_request_id: fixStockRequestId(product.check_session_id, id) ?? createClientRequestId('inventory_set') }
+      let units = rowSetDatedUnits(product, draft)
+      if (!units.length) {
+        const answer = await readInventoryCheckLots({ productId: id, branchId, total: Number(draft.count) })
+        if (!current()) return false
+        if (!answer.set) { setWriteError(tr('inventory_check_error_newest_date_small', 'Newest date is too small. Set the dates on Products.')); return false }
+        units = [rowSetTotalUnit(product, draft, answer.set)]
+      }
+      const question = stockSetReview(t, units, branchName)
+      if (units[0].scope === 'lot') question.items?.unshift({ label: `${product.name} · ${tr('inventory_check_branch_total', 'Branch total')}`, value: `${product.quantity} → ${Number(draft.count)}` })
+      const confirmed = await askToConfirm(question)
+      if (confirmed) swallowSecondTap()
+      if (!confirmed || !current()) return false
+      const body = rowSetBody(units, Number(branchId), tr('inventory_check_fix_stock_reason', 'Inventory check'), fixStockRequestId(product.check_session_id, id) ?? createClientRequestId('inventory_set'))
       const send = () => adjustStock(body)
       let sent: unknown
       try { sent = await send() } catch (cause) { if (!isUnknownResult(cause)) throw cause; sent = await sendSetAgain(send) }
-      const answer = sent as Partial<StockWriteAnswer> | null
-      if (!current() || !wiredRaw.current) return null
-      result = answer?.after?.lotQuantity ?? plan.after
-      const next = patchWiredRaw(wiredRaw.current, { productId: id, branchId: Number(branchId), batchId: plan.batchId, after: answer?.after ?? { lotQuantity: plan.after, branchQuantity: Math.max(0, (product.quantity ?? 0) + plan.after - plan.before) } })
+      if (!current() || !wiredRaw.current) return true
+      const answer = sent as { batchId?: number; after: { lotQuantity?: number; branchQuantity: number }; lines?: Array<{ batchId: number; after: { lotQuantity: number } }>; issue_closed?: boolean }
+      const written = answer.lines ?? ('lots' in body && body.lots ? body.lots.map(line => ({ batchId: line.batchId, after: { lotQuantity: line.quantity } })) : [{ batchId: answer.batchId ?? body.batchId, after: { lotQuantity: answer.after.lotQuantity ?? body.quantity } }])
+      const branchAfter = answer.after.branchQuantity
+      let next = wiredRaw.current
+      for (const line of written) next = patchWiredRaw(next, { productId: id, branchId: Number(branchId), batchId: line.batchId, after: { lotQuantity: line.after.lotQuantity, branchQuantity: branchAfter } })
       wiredRaw.current = next
       setData(previous => wiredResult(next, previous))
       readAgainIfDatesMiss(id, next)
       ownSets.current.set(id, Date.now())
       markSetHere(id)
-      patchDraft(product, current => { const lots = { ...(current.lots ?? {}) }; delete lots[String(plan.batchId)]; return { lots } })
+      const dates = new Map(written.map(line => [line.batchId, line.after.lotQuantity]))
+      setDrafts(previous => previous[String(id)] ? { ...previous, [String(id)]: draftAfterSet(previous[String(id)], branchAfter, dates) } : previous)
       notify(tr('inventory_check_set_done', 'Stock set'), 'success')
       // The writer closes the Issue itself when every recorded line matches after the Set and no approval waits, and says so (issue_closed): the row is patched from that flag, nothing is sent or read.
-      if ((answer as { issue_closed?: unknown } | null)?.issue_closed === true) markIssueClosed(product, answer?.after?.branchQuantity ?? Math.max(0, (product.quantity ?? 0) + plan.after - plan.before))
+      if (answer.issue_closed === true) markIssueClosed(product, branchAfter)
+      return true
     } catch (cause) {
-      // A stale figure: the writer says what the stock is now. The row shows it and the person decides again; nothing was written.
-      const figures = stockConflictFigures(cause)
-      if (current() && figures && wiredRaw.current && (cause as { status?: unknown })?.status === 409) {
-        const next = patchWiredRaw(wiredRaw.current, { productId: id, branchId: Number(branchId), batchId: plan.batchId, current: figures })
-        wiredRaw.current = next
-        setData(previous => wiredResult(next, previous))
-        readAgainIfDatesMiss(id, next)
-        setWriteError(`${tr('inventory_check_set_changed', 'Stock changed. Now:')} ${figures.lotQuantity}. ${tr('inventory_check_set_changed_hint', 'Check it and press Set again.')}`)
-        result = figures.lotQuantity
+      // Stock moved since the question's figures: nothing was written, the row is read again and the person decides again.
+      if (current() && isStockMovedRefusal(cause)) {
+        setWriteError(tr('inventory_check_task_line_moved', 'Stock changed: count again'))
+        lotsReadSince.current.delete(id)
+        void refreshChanged([id])
       } else if (current() && isUnknownResult(cause)) {
         setWriteError(tr('inventory_check_set_unknown', 'Result unknown. Check the stock before trying again.'))
       } else if (current()) {
         // Each refusal says what it is (a waiting count, a disabled branch, maintenance); only an unknown failure is "not saved".
-        const refusal = await knownRefusal(cause)
+        const code = refusalCode(cause)
+        const refusal = code && Object.hasOwn(OWN_REFUSALS, code) ? OWN_REFUSALS[code] : await knownRefusal(cause)
         setWriteError(tr(refusal?.key ?? 'inventory_check_save_failed', refusal?.fallback ?? 'Check not saved. Try again.'))
       }
+      return false
     } finally { inFlight.current = false; if (current()) setBusy(false) }
-    return result
   }
   function markIssueClosed(product: InventoryCheckProduct, quantity: number) {
     if (!current() || !wiredRaw.current) return
@@ -1235,7 +1237,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     ...(access.fields.price ? { priceText, promotionRules: data?.promotionRules, exchangeRate } : {}),
     // Cost only for a viewer canViewAcquisitionCosts allows (fields.cost); the Worker sends the cost keys to nobody else either.
     ...(access.fields.cost ? { costText: priceText, onOpenCost: setCostFor } : {}), focusRequest, onCountEntered: onCommitted, t, onOpenProduct: setDetail, ...draftHandlers, ...(sales ? { sales } : {}),
-    ...(lotCountsOn && branchId ? { lotCounts: true, loadLots, onLotSet: directSetOn ? setLotFromRow : undefined } : {}), questionOpen: confirmDialog !== null }
+    ...(lotCountsOn && branchId ? { lotCounts: true, loadLots, onSetCount: directSetOn ? setFromRow : undefined } : {}), questionOpen: confirmDialog !== null }
   const canCheckRows = fresh && canEdit && session?.status === 'open' && canWriteToServer && !lifecycleAttempt.current
   // One column header for the whole list, pinned with the controls: the rows below line up under it from 1024px.
   const sheetHeader = fresh && visibleProducts.length && section !== 'sessions' && !taskBoard

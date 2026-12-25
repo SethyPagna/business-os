@@ -156,12 +156,6 @@ export function splitSubmission<T extends object>(lines: readonly T[], cap: numb
   return { send: lines.slice(0, count), left: lines.slice(count) }
 }
 
-/** What a direct Set on one received date writes: the typed figure, from the figure the row shows now. Null when nothing valid is typed or nothing would change. */
-export function rowSetPlan(row: Pick<InventoryCheckLotRow, 'batchId' | 'quantity'>, text: string): { batchId: number; before: number; after: number } | null {
-  const count = lotCountOf(text)
-  return count.kind === 'valid' && count.value !== row.quantity ? { batchId: row.batchId, before: row.quantity, after: count.value } : null
-}
-
 export type IncompleteLots = { productId: number; lots: InventoryCheckLotRow[] }
 
 /**

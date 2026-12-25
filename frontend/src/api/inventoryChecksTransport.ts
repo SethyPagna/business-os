@@ -241,9 +241,10 @@ export function readInventoryCheckSalesFigures<T>(params: { branchId: number | s
 }
 
 /** ic_lot_counts: ONE product's batches at ONE branch, read only when its count popover opens (never for a page of rows). Answers 404 while the switch is OFF. */
-export function readInventoryCheckLots(params: { productId: number | string; branchId: number | string }, signal?: AbortSignal): Promise<InventoryCheckLotsAnswer> {
-  return apiFetch('GET', appendQuery(`${base}/lots`, buildQueryString({ productId: params.productId, branchId: params.branchId })), undefined, undefined, { signal })
+export function readInventoryCheckLots(params: { productId: number | string; branchId: number | string; /** Asks what a Set of this typed total would write. */ total?: number }, signal?: AbortSignal): Promise<InventoryCheckLotsAnswer & { set?: InventoryCheckSetLine | null }> {
+  return apiFetch('GET', appendQuery(`${base}/lots`, buildQueryString({ productId: params.productId, branchId: params.branchId, total: params.total })), undefined, undefined, { signal })
 }
+export type InventoryCheckSetLine = Pick<InventoryCheckStockDifference, 'stock_now' | 'received_at' | 'spread'> & { batch_id: number }
 
 export function readInventoryCheckSessions(params: InventoryCheckSessionsParams = {}, signal?: AbortSignal): Promise<{ items: InventoryCheckSession[]; total: number; page: number; pageSize: number; approvals?: boolean; /** The viewer may approve counts (ic_fix_stock off): the list is filtered by the count's own approval. */ count_approval?: boolean }> {
   return apiFetch('GET', appendQuery(`${base}/sessions`, buildQueryString(params)), undefined, undefined, { signal })

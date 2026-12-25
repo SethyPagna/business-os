@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createHarness, type MemoryNode, type MountedSurface } from './mountedComponentHarness.ts'
 import { parseCountDraft } from '../src/components/inventory/inventoryCheckCountDrafts.ts'
-import { countCheck, countDiffers, countsByTotal, incompleteLotAnswers, lotsSeenNow,lotCountOf, lotLines, lotTotals, rowSetPlan, splitSubmission, staleLotFigures, stockedDatesOf, submissionLineCost, uncountedDates, type LotDraft } from '../src/components/inventory/inventoryCheckLots.ts'
+import { countCheck, countDiffers, countsByTotal, incompleteLotAnswers, lotsSeenNow,lotCountOf, lotLines, lotTotals, splitSubmission, staleLotFigures, stockedDatesOf, submissionLineCost, uncountedDates, type LotDraft } from '../src/components/inventory/inventoryCheckLots.ts'
 import { patchWiredLots, patchWiredRaw, setToAmount, wiredListParams, wiredResult, type WiredList } from '../src/components/inventory/inventoryWired.ts'
 import type { InventoryCheckProduct } from '../src/types/inventoryChecks.ts'
 
@@ -109,12 +109,6 @@ assert.equal(setToAmount(10, 11, 10), 9, '05a red case: now 10, counted 10 again
 assert.notEqual(setToAmount(10, 11, 10), 10)
 assert.equal(setToAmount(10, 11, 11), 10, 'nothing sold since: the counted figure')
 assert.equal(setToAmount(2, 11, 3), 0, 'never below zero')
-
-// ---- a direct Set from a date --------------------------------------------------------------------------------------------------------------------------------
-assert.deepEqual(rowSetPlan({ batchId: 7, quantity: 5 }, '4'), { batchId: 7, before: 5, after: 4 })
-assert.equal(rowSetPlan({ batchId: 7, quantity: 5 }, '5'), null, 'the same figure changes nothing, so there is nothing to confirm')
-assert.equal(rowSetPlan({ batchId: 7, quantity: 5 }, ''), null)
-assert.equal(rowSetPlan({ batchId: 7, quantity: 5 }, 'abc'), null)
 
 // ---- a refused count carries the figures it found: the rows take them, nothing is read -------------------------------------------------------------------------
 const product = { id: 5, name: 'Serum', quantity: 8, lot_rows: [{ batchId: 7, receivedAt: '2026-10-01', expiry: null, quantity: 5 }, { batchId: 9, receivedAt: '2026-10-09', expiry: null, quantity: 3 }] }
@@ -254,7 +248,7 @@ const cases: Array<[string, () => Promise<void>]> = [
   ['with the dates typed the row count is still the typed total; with the switch off the row is exactly the older row (no popover batch list, a plain count box)', async () => {
     const typed = await mount({ drafts: { '5': { selected: true, count: '4', checked: false, note: '', lots: { '7': { count: '4', seen: 5 } } } } })
     assert.equal(readOnly(typed.find(node => node.getAttribute('data-check-count') !== null, 'row count')), false, 'the total is typed over, dates or not')
-    const off = await mount({ lotCounts: false, loadLots: undefined, onLotCount: undefined, onLotSet: undefined })
+    const off = await mount({ lotCounts: false, loadLots: undefined, onLotCount: undefined, onSetCount: undefined })
     assert.equal(readOnly(off.find(node => node.getAttribute('data-check-count') !== null, 'row count')), false, 'the count box is typed in as before')
     await openPopover(off)
     assert.equal(lots(off).length, 0, 'no batch list')
