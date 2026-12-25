@@ -4,7 +4,7 @@
 // The move's tables are made here, not by a migration. They are created first and dropped last: a trigger whose tables are
 // missing would fail every write.
 
-import { CopyRefusal, MOVE_GEN_KEY_PREFIX, planSchema,quoteIdent, ridColumnFor, type MasterRow } from './dbCopyCore'
+import { CopyRefusal, MOVE_GEN_KEY_PREFIX, planSchema, quoteIdent, ridColumnFor, type MasterRow } from './dbCopyCore'
 import { stmt, type SqlDriver, type StmtResult } from './sql/driver'
 import { SqlError } from './sql/errors'
 
