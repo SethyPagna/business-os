@@ -56,6 +56,12 @@ export function historyLines(t: Translator, events: readonly InventoryCheckTaskE
   }))
 }
 
+/** A details answer the sheet can draw; anything less is a failed read. */
+export function completeDetails(answer: unknown): boolean {
+  const value = answer as Partial<InventoryCheckTaskDetails> | null | undefined
+  return !!(value?.task && value.issued && value.approval && Array.isArray(value.events))
+}
+
 /** What the board row already knows, shaped like the details answer, so the sheet is full from its first frame and a read only adds the history, the differences and how it closed. */
 export function provisionalDetails(task: InventoryCheckTask): InventoryCheckTaskDetails {
   return {

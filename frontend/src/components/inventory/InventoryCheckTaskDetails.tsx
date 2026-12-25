@@ -9,7 +9,7 @@ import { readInventoryCheckTaskDetails, type InventoryCheckTask, type InventoryC
 import Fold from '../shared/kit/Fold.tsx'
 import Modal from '../shared/Modal.tsx'
 import { TaskStateChip } from './InventoryCheckTasksList.tsx'
-import { detailRows, differingProducts, historyLines, provisionalDetails } from './inventoryCheckTaskDetailsText.ts'
+import { completeDetails, detailRows,differingProducts, historyLines, provisionalDetails } from './inventoryCheckTaskDetailsText.ts'
 import { taskName, taskNumberText } from './inventoryCheckTaskText.ts'
 
 type Translator = (key: string) => string | null | undefined
@@ -52,7 +52,10 @@ export default function InventoryCheckTaskDetailsSheet({ task, t, compact, busy,
     if (!needed) return
     const controller = new AbortController()
     setFailed(false)
-    readInventoryCheckTaskDetails(task.id, controller.signal).then(answer => { if (live.current && !controller.signal.aborted) setDetails(answer) }, () => { if (live.current && !controller.signal.aborted) setFailed(true) })
+    readInventoryCheckTaskDetails(task.id, controller.signal).then(answer => {
+      if (!live.current || controller.signal.aborted) return
+      if (completeDetails(answer)) setDetails(answer); else setFailed(true)
+    }, () => { if (live.current && !controller.signal.aborted) setFailed(true) })
     return () => controller.abort()
   }, [needed, task.id, task.revision, task.approval_state, task.status, attempt])
   const shown = details ?? provisionalDetails(task)
