@@ -109,7 +109,7 @@ async function main() {
       assert.ok(r.statements <= 50)
       assert.equal(await row(12), null)
       const kept = await row(11)
-      assert.equal(kept.notes, 'typed note')
+      assert.equal(kept.notes, 'typed note\nkept note', 'the typed note first, and the note that was there stays')
       assert.equal(kept.phone, '015 333 333')
       assert.equal(kept.company, 'Kept Ltd', 'an untouched field stays')
       const list = JSON.parse(kept.address)
@@ -226,13 +226,18 @@ async function main() {
       assert.equal(r.json.existing.changed, true)
       const kept = await row(111)
       assert.equal(kept.name, 'Violet Co')
-      assert.equal(kept.notes, 'typed')
+      assert.equal(kept.notes, 'typed\nbefore', 'the note that was there stays')
       assert.equal(kept.company, 'Kept')
       assert.equal(kept.phone, '015 999 999')
       assert.deepEqual(phonesOf(kept).sort(), ['011 888 888', '015 999 999'])
       assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action='update' AND entity='supplier' AND entity_id='111'").first()).n, 1)
     })
 
+    await check('add: a typed note never erases the note that is there, and a repeat adds nothing', async () => {
+      await seed(97, 'Fern Co', { notes: 'pays in 30 days\ncloses on Sunday' })
+      for (let i = 0; i < 2; i++) assert.equal((await post({ name: 'Fern Co', notes: 'call first\ncloses on Sunday' })).status, 200)
+      assert.equal((await row(97)).notes, 'call first\ncloses on Sunday\npays in 30 days')
+    })
     await check('add: nothing new typed changes nothing and says it exists', async () => {
       await seed(121, 'Clover Co', { notes: 'n' })
       const r = await post({ name: 'Clover Co', phone: '', notes: '' })

@@ -186,6 +186,12 @@ const typedText = (value: unknown): string => String(value ?? '').trim()
 
 const phoneKey = (value: unknown): string => canonicalizePhone(value) || typedText(value)
 
+// The typed note first, then every line of the kept note it does not already hold: a note nobody saw is never erased.
+function joinedNotes(typed: string, kept: string): string {
+  const lines = typed.split(/\r?\n/)
+  return [...lines, ...kept.split(/\r?\n/).filter((line) => line.trim() && !lines.includes(line))].join('\n')
+}
+
 // True when `option` adds nothing to `other`: every value it carries, `other` carries too (labels are not values).
 function optionCovered(option: NormalizedContactOption, other: NormalizedContactOption): boolean {
   if (option.phone && phoneKey(option.phone) !== phoneKey(other.phone)) return false
@@ -218,7 +224,7 @@ export function typedContactValues(
     if (!(column in typed)) continue
     const value = typedText(typed[column])
     if (value === typedText(stored?.[column]) || (value && value === typedText(primaryOf[column]))) continue
-    values[column] = value ? typed[column] : keeper[column] ?? null
+    values[column] = !value ? keeper[column] ?? null : column === 'notes' ? joinedNotes(value, typedText(keeper.notes)) : typed[column]
   }
 
   const storedOptions = stored ? recordContactOptions(stored) : []
