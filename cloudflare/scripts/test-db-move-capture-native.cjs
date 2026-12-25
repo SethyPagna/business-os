@@ -361,16 +361,17 @@ async function removal({ driver, timed, groups, db, before }) {
   out(`Remove: ${(performance.now() - started).toFixed(0)} ms, ${groups.length} groups, longest ${Math.max(...groups).toFixed(0)} ms.`)
   assert.deepEqual(await master(db), before, 'removing leaves the schema byte-equal on D1')
   console.log('PASS removed: schema byte-equal')
-  // A database that has left: the removal is refused, then goes in one transaction.
+  // A database that has left: the removal is refused, then opens it and goes in the same groups.
+  const liveGroups = groups.length
   await core.installCapture(driver, { phase: 'left', gen: 2 })
   await assert.rejects(core.removeCapture(driver), /move_remove_needs_confirm/)
   groups.length = 0
   started = performance.now()
   await core.removeCapture(timed, { confirmPhase: 'left' })
-  out(`Remove in phase left: ${(performance.now() - started).toFixed(0)} ms, ${groups.length} transaction, ${Math.max(...groups).toFixed(0)} ms.`)
-  assert.equal(groups.length, 1)
+  out(`Remove in phase left: ${(performance.now() - started).toFixed(0)} ms, ${groups.length} groups, longest ${Math.max(...groups).toFixed(0)} ms.`)
+  assert.equal(groups.length, liveGroups)
   assert.deepEqual(await master(db), before)
-  console.log('PASS removed in phase left, one transaction')
+  console.log('PASS removed in phase left, a table at a time')
 }
 
 async function main() {

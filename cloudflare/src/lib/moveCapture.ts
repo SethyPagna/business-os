@@ -291,8 +291,8 @@ export async function clearCaptureGap(driver: SqlDriver, table: string): Promise
  * Drops the triggers and then the move's tables. Only a `live` database may be opened like this; any other phase has to be
  * named in `confirmPhase`. Each batch fails if the phase has changed since it was read.
  *
- * `live` and `ready` take writes anyway, so their tables go a group at a time (a table's three triggers together). In every
- * other phase the triggers are what keeps the database shut, so all of them go in one transaction: shut until it commits.
+ * A confirmed removal opens the database at once: its first transaction sets the phase to `live`. The tables then go a
+ * group at a time (a table's three triggers together); a removal cut off after that is finished without a confirmation.
  */
 export async function removeCapture(driver: SqlDriver, options: GroupOptions & { confirmPhase?: MovePhase } = {}): Promise<void> {
   const tablesPerGroup = tablesPerGroupOf(options)
@@ -302,15 +302,16 @@ export async function removeCapture(driver: SqlDriver, options: GroupOptions & {
   if (!present.size && !MOVE_TABLES.some((table) => tables.has(table))) return
   const phase = tables.has(MOVE_ROUTE_TABLE) ? (await rowsOf<{ phase: MovePhase }>(driver, `SELECT phase FROM ${MOVE_ROUTE_TABLE} WHERE id=1`))[0]?.phase : undefined
   if (!phase || (phase !== 'live' && phase !== options.confirmPhase)) throw new CopyRefusal('move_remove_needs_confirm')
-  const samePhase = `SELECT CASE WHEN EXISTS(SELECT 1 FROM ${MOVE_ROUTE_TABLE} WHERE id=1 AND phase='${phase}') THEN 1 ELSE json_extract('[1]','$[move_phase_changed]') END`
+  const phaseIs = (expected: MovePhase) => `SELECT CASE WHEN EXISTS(SELECT 1 FROM ${MOVE_ROUTE_TABLE} WHERE id=1 AND phase='${expected}') THEN 1 ELSE json_extract('[1]','$[move_phase_changed]') END`
+  if (phase !== 'live') await driver.atomic([stmt(phaseIs(phase)), stmt("UPDATE _move_route SET phase='live', hold_until=NULL WHERE id=1")])
+  const stillLive = phaseIs('live')
   const byTable = new Map<string, string[]>()
   for (const { name, tbl_name } of present.values()) {
     if (!isGuard(name)) byTable.set(tbl_name, [...(byTable.get(tbl_name) ?? []), `DROP TRIGGER IF EXISTS ${quoteIdent(name)}`])
   }
-  const size = phase === 'live' || phase === 'ready' ? tablesPerGroup : byTable.size || 1
-  const groups = chunk([...byTable.keys()].sort(), size).map((group) => group.flatMap((table) => byTable.get(table) as string[]))
+  const groups = chunk([...byTable.keys()].sort(), tablesPerGroup).map((group) => group.flatMap((table) => byTable.get(table) as string[]))
   const last = groups.pop() ?? []
-  await inGroups(driver, [...groups, [...last, ...dropTables]].map((group) => [samePhase, ...group]), options.pauseMs)
+  await inGroups(driver, [...groups, [...last, ...dropTables]].map((group) => [stillLive, ...group]), options.pauseMs)
 }
 
 /** `problems` names what is wrong, as `kind:object`. */

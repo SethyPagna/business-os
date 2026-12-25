@@ -507,34 +507,39 @@ async function removeShut(core) {
     await assert.rejects(core.removeCapture(driver, { confirmPhase: phase === 'ready' ? 'left' : 'ready' }), /move_remove_needs_confirm/, `${phase}: another phase named`)
     assert.deepEqual(master(db), installedSchema, `${phase}: nothing removed`)
     if (shut) assert.equal(accepted(), 0, `${phase}: shut`)
-    if (phase !== 'ready') {
-      await assert.rejects(core.removeCapture(cutting(driver, 1, false), { confirmPhase: phase }), /cut off/)
-      assert.deepEqual(master(db), installedSchema, `${phase}: cut before the commit, nothing removed`)
-      if (shut) assert.equal(accepted(), 0, `${phase}: still shut`)
-      await assert.rejects(core.removeCapture(cutting(driver, 1, true), { confirmPhase: phase }), /cut off/)
-      assert.deepEqual(master(db), before, `${phase}: one transaction, all removed`)
-    } else {
-      // Open already: a table at a time, and each table whole or gone at every cut.
-      await assert.rejects(core.removeCapture(cutting(driver, 3, false), { confirmPhase: phase }), /cut off/)
-      const counts = new Set(captured(db).map((table) => master(db).filter((row) => row.type === 'trigger' && row.tbl_name === table).length))
-      assert.deepEqual([...counts].sort(), [0, 3])
-      await core.removeCapture(driver, { confirmPhase: phase })
-      assert.deepEqual(master(db), before)
-    }
+    const route = () => ({ ...db.prepare('SELECT phase, hold_until FROM _move_route').get() })
+    const shutRoute = route()
+    await assert.rejects(core.removeCapture(cutting(driver, 1, false), { confirmPhase: phase }), /cut off/)
+    assert.deepEqual([master(db), route()], [installedSchema, shutRoute], `${phase}: cut before the first commit, nothing changed`)
+    if (shut) assert.equal(accepted(), 0, `${phase}: still shut`)
+    await assert.rejects(core.removeCapture(cutting(driver, 1, true), { confirmPhase: phase }), /cut off/)
+    assert.deepEqual([master(db), route()], [installedSchema, { phase: 'live', hold_until: null }], `${phase}: the first transaction only opens`)
+    assert.equal(accepted(), all, `${phase}: open everywhere with every trigger still there`)
+    // Now live: no confirmation, a table at a time, and each table whole or gone at every cut.
+    await assert.rejects(core.removeCapture(cutting(driver, 3, false)), /cut off/)
+    const counts = new Set(captured(db).map((table) => master(db).filter((row) => row.type === 'trigger' && row.tbl_name === table).length))
+    assert.deepEqual([...counts].sort(), [0, 3])
+    assert.equal(accepted(), all, `${phase}: open with some triggers gone`)
+    await core.removeCapture(driver)
+    assert.deepEqual(master(db), before)
     assert.equal(accepted(), all, `${phase}: open after removal`)
   }
 
-  // The phase changes between reading it and the drop.
-  await install()
-  const installedSchema = master(db)
-  const moving = { ...driver, atomic: async (stmts, options) => { setRoute(db, 'left'); return driver.atomic(stmts, options) } }
-  await assert.rejects(core.removeCapture(moving), (error) => /move_phase_changed/.test(String(error.raw ?? error.message)))
-  assert.deepEqual(master(db), installedSchema, 'nothing removed once the phase changed')
-  assert.equal(accepted(), 0)
-  await core.removeCapture(driver, { confirmPhase: 'left' })
+  // The phase changes between reading it and the first write, shut and open.
+  for (const [phase, changed] of [['left', 'returning'], ['live', 'left']]) {
+    await install()
+    setRoute(db, phase)
+    const installedSchema = master(db)
+    const moving = { ...driver, atomic: async (stmts, options) => { setRoute(db, changed); return driver.atomic(stmts, options) } }
+    await assert.rejects(core.removeCapture(moving, { confirmPhase: phase }), (error) => /move_phase_changed/.test(String(error.raw ?? error.message)))
+    assert.deepEqual(master(db), installedSchema, `${phase}: nothing removed once the phase changed`)
+    assert.equal(db.prepare('SELECT phase FROM _move_route').get().phase, changed)
+    assert.equal(accepted(), 0)
+    await core.removeCapture(driver, { confirmPhase: changed })
+  }
   await core.removeCapture(driver)
   assert.deepEqual(master(db), before, 'removing what is not there does nothing')
-  console.log(`PASS removal: a phase other than live must be named, and shut phases open in one transaction (${writers.length} tables probed)`)
+  console.log(`PASS removal: a phase other than live must be named, then it opens first and goes table by table (${writers.length} tables probed)`)
 }
 
 /** A replaced table whose unique key _move_key cannot follow refuses the install before anything is written. */
@@ -795,7 +800,7 @@ async function mutants() {
     ['a key with a condition is taken', [['Number(index.partial) !== 0', 'false']], unsupportedKeys],
     ['removal opens a shut database',[["(phase !== 'live' && phase !== options.confirmPhase)", 'false']], removeShut],
     // Without the phase check too, or it fails first on the missing route table.
-    ['tables dropped first', [['const last = groups.pop() ?? []', "await driver.atomic(dropTables.map((sql) => stmt(sql)))\n  const last = groups.pop() ?? []"], ['.map((group) => [samePhase, ...group])', '']], cutOff],
+    ['tables dropped first', [['const last = groups.pop() ?? []', "await driver.atomic(dropTables.map((sql) => stmt(sql)))\n  const last = groups.pop() ?? []"], ['.map((group) => [stillLive, ...group])', '']], cutOff],
   ]
   const quiet = console.log
   for (const [name, mutations, check] of cases) {
