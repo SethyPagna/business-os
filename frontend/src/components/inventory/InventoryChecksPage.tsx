@@ -1507,11 +1507,11 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   const queryControls = (width: string) => <fieldset disabled={controlsLocked} className={`min-w-0 ${width}`} data-inventory-check-query-lock>
     <InventoryCheckControls query={query} onQueryChange={typeQuery} onQuerySubmit={submitQuery} searchRef={searchRef} scanLabelled={compact && !!sessionId && canCheckRows}
       filters={filters} onFiltersChange={changeFilters} onClear={clearFilters} fields={access.fields}
-      inSession={!!sessionId} showStateFilter={statusFilter} limited={facetsLimited} wired={wiredNow} groupings={!sessionId && fresh ? data?.capabilities?.groupings : undefined}
+      inSession={!!sessionId} showStateFilter={statusFilter} limited={facetsLimited} wired={wiredNow} groupings={!sessionId && fresh ? data?.capabilities?.groupings : undefined} touch={taskView}
       branches={branches} brands={data?.facets?.brands ?? wiredFacets?.brands} categories={data?.facets?.categories ?? wiredFacets?.categories} t={t} />
   </fieldset>
   const salesControls = listMode && filters.branchId && salesAllowed.length ? <InventoryCheckSalesControls columns={salesChooserColumns(salesAllowed, t)} isVisible={salesPrefs.isVisible} toggle={salesPrefs.toggle} reset={salesPrefs.reset}
-    showing={salesShown.length > 0} days={salesDays} onDays={setSalesDays} failed={salesFigures.failed && !salesFigures.denied} onRetry={salesFigures.retry} t={tr} /> : null
+    showing={salesShown.length > 0} days={salesDays} onDays={setSalesDays} failed={salesFigures.failed && !salesFigures.denied} onRetry={salesFigures.retry} touch={taskView} t={tr} /> : null
   // A button of the task's sheet closes it, so the second tap of a double tap would land on the row underneath.
   const leaveSheet = () => { setDetailsId(''); swallowSecondTap('[data-inventory-check-task]', '[data-inventory-check-row]') }
   // Inside a task: one bar with Back and "..." first, then the search; under it the task's own line (number, state, progress, who has it). Every task action is in the sheet "..." opens.
