@@ -89,6 +89,7 @@ export const CONTACT_MERGE_ROUTE_OVERHEAD_QUERIES = 23
 
 const SAFE_COLUMN = /^[a-z][a-z0-9_]*$/
 const MEMBERSHIP_NOTE_PREFIX = 'Merged membership: '
+const MERGED_CONTACT_NOTE_PREFIX = 'Merged contact: '
 
 function contactMergeValueIsBlank(column: string, value: unknown): boolean {
   if (value === null || value === undefined || value === '') return true
@@ -98,7 +99,7 @@ function contactMergeValueIsBlank(column: string, value: unknown): boolean {
   return column === 'membership_number' && typeof value === 'string' && value.trim() === ''
 }
 
-function contactSnapshotGuard(
+export function contactSnapshotGuard(
   table: ContactMergeTable,
   editableColumns: readonly string[],
   row: Record<string, unknown>,
@@ -179,6 +180,93 @@ const MOVED_BY_NAME: Record<ContactMergeTable, Array<[table: string, textColumn:
     ['supplier_invoices', 'supplier_name', 'supplier_id IS NULL', 'invoices'],
   ],
   delivery_contacts: [],
+}
+
+const typedText = (value: unknown): string => String(value ?? '').trim()
+
+const phoneKey = (value: unknown): string => canonicalizePhone(value) || typedText(value)
+
+// The typed note first, then every line of the kept note it does not already hold: a note nobody saw is never erased.
+function joinedNotes(typed: string, kept: string): string {
+  const lines = typed.split(/\r?\n/)
+  return [...lines, ...kept.split(/\r?\n/).filter((line) => line.trim() && !lines.includes(line))].join('\n')
+}
+
+// True when `option` adds nothing to `other`: every value it carries, `other` carries too (labels are not values).
+function optionCovered(option: NormalizedContactOption, other: NormalizedContactOption): boolean {
+  if (option.phone && phoneKey(option.phone) !== phoneKey(other.phone)) return false
+  return (['name', 'email', 'address', 'area'] as const).every((key) => !option[key] || option[key] === other[key])
+}
+
+// Stored options plus the number in the phone column when no option has it, first: it is the record's primary number.
+function recordContactOptions(row: Record<string, unknown>): NormalizedContactOption[] {
+  const options = parseAllStoredContactOptions(row.address)
+  const phone = typedText(row.phone)
+  if (!phone || options.some((option) => phoneKey(option.phone) === phoneKey(phone))) return options
+  return [normalizeContactOption({ phone }), ...options]
+}
+
+/**
+ * What a save typed, as the values the kept record must hold (supplier columns). `stored` is the row the form was editing (null
+ * for an add), `typed` the columns the request may write. A field that differs from `stored` wins; a cleared one leaves the kept
+ * value. Typed contact options go first, then the kept record's, then the edited one's: no number is dropped, and what exceeds the
+ * three options the form holds goes into the notes. Columns not returned follow the ordinary merge rule.
+ */
+export function typedContactValues(
+  keeper: Record<string, unknown>,
+  stored: Record<string, unknown> | null,
+  typed: Record<string, unknown>,
+): Record<string, unknown> {
+  const values: Record<string, unknown> = {}
+  const storedPrimary = getPrimaryContactOption(parseAllStoredContactOptions(stored?.address))
+  const primaryOf: Record<string, unknown> = { email: storedPrimary.email, contact_person: storedPrimary.name }
+  for (const column of ['email', 'company', 'contact_person', 'notes', 'gender']) {
+    if (!(column in typed)) continue
+    const value = typedText(typed[column])
+    if (value === typedText(stored?.[column]) || (value && value === typedText(primaryOf[column]))) continue
+    values[column] = !value ? keeper[column] ?? null : column === 'notes' ? joinedNotes(value, typedText(keeper.notes)) : typed[column]
+  }
+
+  const storedOptions = stored ? recordContactOptions(stored) : []
+  const sentOptions = 'address' in typed ? parseAllStoredContactOptions(typed.address) : null
+  const newOptions = (sentOptions || []).filter((option) => !storedOptions.some((old) => optionCovered(option, old)))
+  const phone = typedText(typed.phone)
+  const phoneTyped = Boolean(phone) && phoneKey(phone) !== phoneKey(stored?.phone)
+  if (phoneTyped && ![...newOptions, ...(sentOptions || [])].some((option) => phoneKey(option.phone) === phoneKey(phone))) {
+    newOptions.unshift(normalizeContactOption({ phone }))
+  }
+
+  const kept = recordContactOptions(keeper)
+  // A typed entry the kept record already has moves to the front as it stands there, not as a second copy.
+  const front = newOptions.map((option) => kept.find((other) => optionCovered(option, other)) || option)
+  const combined: NormalizedContactOption[] = []
+  const add = (option: NormalizedContactOption) => { if (!combined.some((other) => optionCovered(option, other))) combined.push(option) }
+  front.forEach(add)
+  kept.forEach(add)
+  if (newOptions.length) {
+    // The person rewrote the edited record's options: what they sent is current, and an older entry returns only for its number.
+    (sentOptions || []).forEach(add)
+    for (const old of storedOptions) {
+      if (old.phone && !combined.some((other) => phoneKey(other.phone) === phoneKey(old.phone))) combined.push(old)
+    }
+  } else {
+    storedOptions.forEach(add)
+  }
+
+  const unchanged = combined.length === kept.length && combined.every((option, index) => option === kept[index])
+  if (!unchanged) {
+    values.address = serializeContactOptions(combined)
+    const firstTyped = newOptions.find((option) => option.phone)?.phone
+    const primary = (phoneTyped ? phone : firstTyped) || typedText(keeper.phone) || combined.find((option) => option.phone)?.phone
+    if (primary) values.phone = primary
+    const overflow = combined.slice(CONTACT_OPTION_LIMIT)
+    if (overflow.length) {
+      const notes = typedText('notes' in values ? values.notes : typedText(keeper.notes) || stored?.notes)
+      const lines = overflow.map((option) => `${MERGED_CONTACT_NOTE_PREFIX}${[option.name, option.phone, option.email, option.address].filter(Boolean).join(' | ')}`)
+      values.notes = [notes, ...lines].filter(Boolean).join('\n')
+    }
+  }
+  return values
 }
 
 function assertPlanBounds(statements: ContactMergeStatement[]): void {
@@ -515,5 +603,8 @@ export function contactMergeContinuation(
     portal_keep_contact_id: keepId,
   }
 }
-import { contactDisplayAddress } from './contactOptions'
+import {
+  CONTACT_OPTION_LIMIT, contactDisplayAddress, getPrimaryContactOption, normalizeContactOption, parseAllStoredContactOptions,
+  serializeContactOptions, type NormalizedContactOption,
+} from './contactOptions'
 import { canonicalizePhone } from './phone'
