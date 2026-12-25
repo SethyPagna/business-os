@@ -87,14 +87,16 @@ runTest('a marked sale shows the no-stock line in the status dialog and both can
   assert.match(sales, /alreadySkipped: selectedSales\.length > 0 && selectedSales\.every\(\(sale\) => Number\(sale\.stock_skipped \|\| 0\) === 1\)/,
     'a bulk batch counts as skipped only when EVERY selected sale is')
   assert.match(modal, /sale_status_already_skipped/, 'the status dialog says so')
+  assert.match(sales, /movesStock: scopeSales\.some\(\(sale\) => Number\(sale\.stock_skipped \|\| 0\) !== 1 && transitionMovesStock\(saleStatusDisplay\(sale\)\.status, nextStatus\)\)/,
+    'a mixed group promises a stock change only for a sale that can move stock')
 
   assert.match(sales, /stockSkipped: Number\(previousSale\?\.stock_skipped \|\| 0\) === 1/, 'the single cancel prompt carries the mark')
   assert.match(sales, /stockSkipped=\{cancelPrompt\.stockSkipped\}/)
-  assert.match(cancelOne, /\{stockSkipped \? <p[^>]*>\{t\('sale_status_already_skipped'\)/, 'a visible line, not a hint')
+  assert.match(cancelOne, /\{stockSkipped \? <p[^>]*>\{t\('sale_cancel_no_stock'\)/, 'a visible line, not a hint')
   assert.match(cancelOne, /stockSkipped \? null : tr\('cancel_stock_hint'/, 'no promise of stock for a marked sale')
 
   assert.match(sales, /stockSkipped: Number\(sale\.stock_skipped \|\| 0\) === 1 \}\)\)/, 'each sale of a group carries its own mark')
-  assert.match(cancelMany, /\{sales\[index\]\?\.stockSkipped \? <p[^>]*>\{translate\('sale_status_already_skipped'/, 'the line shows on the marked sales only')
+  assert.match(cancelMany, /\{sales\[index\]\?\.stockSkipped \? <p[^>]*>\{translate\('sale_cancel_no_stock'/, 'the line shows on the marked sales only')
   assert.match(cancelMany, /sales\.every\(\(sale\) => sale\.stockSkipped\) \? null : translate\('cancel_stock_hint'/)
 })
 
@@ -121,7 +123,7 @@ runTest('both language packs carry every string the dialog renders, and the box 
     'sale_status_confirm_title', 'sale_status_confirm_from', 'sale_status_confirm_to',
     'sale_status_confirm_count', 'sale_status_confirm_mixed',
     'sale_status_confirm_stock_moves', 'sale_status_confirm_stock_frozen',
-    'sale_status_already_skipped', 'sale_skip_stock_retired',
+    'sale_status_already_skipped', 'sale_cancel_no_stock', 'sale_skip_stock_retired',
   ]
   for (const key of keys) {
     assert.ok(en[key], `en.json is missing ${key}`)

@@ -1065,8 +1065,8 @@ check('held: outside deploy chain, after dependencies including0195; independent
     if (!update || !setAssignments(update[1]).every((a) => { const column = /^(\w+)\s*=/.exec(a)?.[1]; return column && FLAG_ONLY_COLUMNS.sales.includes(column) && !namedIn(repairText)(column) })) return false
     if (!/^SELECT CASE WHEN NOT EXISTS \(.+THEN 1 ELSE json_extract\('\[\]','\$\[\w+\]'\) END$/.test(statements[1])) return false
     if (statements.some((s, i) => /\b(INSERT|DELETE|REPLACE|DROP|ALTER|CREATE|PRAGMA)\b/i.test(s) || (i && /\bUPDATE\b/i.test(s)))) return false
-    const writtenColumns = [...sqlCode(repairText).matchAll(/\bUPDATE\s+(\w+)\s+SET\s+(\w+)/gi)].map((m) => `${m[1]}.${m[2]}`.toLowerCase())
-    if (!writtenColumns.every((w) => ['sale_items.cost_price_usd', 'return_items.cost_price_usd'].includes(w))) return false
+    const writtenColumns = [...sqlCode(repairText).matchAll(/\bUPDATE\s+(\w+)\s+SET\s+([^;]+)/gi)].flatMap((m) => setAssignments(m[2]).map((a) => `${m[1]}.${/^(\w+)\s*=/.exec(a)?.[1]}`.toLowerCase()))
+    if (!writtenColumns.length || !writtenColumns.every((w) => ['sale_items.cost_price_usd', 'return_items.cost_price_usd'].includes(w))) return false
     if (repairWrites(repairText).some((table) => !['sale_items', 'return_items', 'branches'].includes(table) && !table.startsWith('sale_cost_repair_'))) return false
     return !/\b(cost_price_usd|return_items|branches|sale_write_revisions|sale_cost_repair\w*)\b/i.test(sqlCode(text))
   }
@@ -1074,6 +1074,7 @@ check('held: outside deploy chain, after dependencies including0195; independent
   if (chain.includes('0337_old_sales_stock_skipped.sql')) {
     assert.deepEqual(oldSalesMark, ['0337_old_sales_stock_skipped.sql'])
     const text = chainText(oldSalesMark[0])
+    assert.equal(oldSalesMarkFile(text, migrationText.replace(/(\bUPDATE\s+sale_items\s+SET\s+)/gi, '$1cost_price_usd = 1, product_id = ')), false, 'control: a repair that sets a second column is a dependency')
     for (const [label, wrong] of [
       ['a business write after it', text + '\nUPDATE sale_items SET cost_price_usd = 1;'],
       ['a column the repair writes is read', text.replace('si.damaged_lot_id IS NOT NULL', 'si.cost_price_usd IS NOT NULL')],

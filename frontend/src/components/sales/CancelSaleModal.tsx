@@ -80,7 +80,7 @@ export default function CancelSaleModal({ label, bulk = false, stockSkipped = fa
       headerExtra={<InfoHint label={tr('cancel_sale_title', 'Cancel sale')} text={hint} />}
     >
       <div className="space-y-3">
-        {stockSkipped ? <p className="rounded-xl bg-gray-100 p-3 text-xs leading-relaxed text-gray-600 dark:bg-gray-700/40 dark:text-gray-300">{t('sale_status_already_skipped') || 'This sale does not move stock. If goods come back, use Return.'}</p> : null}
+        {stockSkipped ? <p className="rounded-xl bg-gray-100 p-3 text-xs leading-relaxed text-gray-600 dark:bg-gray-700/40 dark:text-gray-300">{t('sale_cancel_no_stock') || 'This sale does not move stock. If goods came back, use Return instead of Cancel.'}</p> : null}
         <CancelSaleFields value={fields} onChange={(patch) => setFields((current) => ({ ...current, ...patch }))} disabled={saving} withFee={!bulk} tr={tr} />
         <div className="flex justify-end border-t border-gray-200 pt-3 dark:border-gray-700">
           <button

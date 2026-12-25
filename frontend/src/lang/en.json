@@ -1575,6 +1575,7 @@
   "sale_status_confirm_stock_moves": "Stock will change with this update.",
   "sale_status_confirm_stock_frozen": "Stock will not change.",
   "sale_status_already_skipped": "This sale does not move stock. If goods come back, use Return.",
+  "sale_cancel_no_stock": "This sale does not move stock. If goods came back, use Return instead of Cancel.",
   "confirm_set_stock": "Set stock to this quantity?",
   "confirm_transfer": "Confirm Transfer",
   "confirm_bulk_transfer_details": "Transfer {products} products ({quantity} total units) from {from} to {to}? Available received dates will be allocated FIFO.",

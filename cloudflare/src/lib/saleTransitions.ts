@@ -286,8 +286,7 @@ export function planSaleStockTransition(input: {
   reason: string
   userId: number | string | null
   userName: string | null
-  // Admin-only, verified by the route BEFORE this is set (see
-  // isAdminControlUser there) -- the kernel never decides permission.
+  // The sale carries the stock_skipped mark (set by the import or a migration).
   skipStock?: boolean
 }): SaleStockTransitionPlan {
   const statements: StockStatement[] = []

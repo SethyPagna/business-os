@@ -169,9 +169,8 @@ interface SaleRecord extends Record<string, unknown> {
   updated_at?: string
   sale_status?: string
   status_before_return?: string | null
-  // S4-2 (migration 0114): 1 when an admin deliberately changed this sale's
-  // status without moving stock. The sale stays outside the stock ledger
-  // from then on, so the confirmation says so instead of promising a
+  // S4-2 (migration 0114): 1 on an imported sale whose units the app never
+  // took (set by the import or a migration). It is outside the stock ledger, so the confirmation says so instead of promising a
   // deduction that will not happen.
   stock_skipped?: number
   cashier_name?: string
@@ -2412,9 +2411,9 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
         label: translateOr('sale_status_confirm_count', '{n} sales', 'ការលក់ {n}').replace('{n}', String(scopeSales.length)),
         fromLabel: distinctStatuses.map((status) => getStatusLabel(status, t)).join(', '),
         mixed: distinctStatuses.length > 1,
-        // "Can this batch move stock at all" -- true if ANY selected sale's
-        // own transition crosses the held() line.
-        movesStock: distinctStatuses.some((status) => transitionMovesStock(status, nextStatus)),
+        // "Can this batch move stock at all" -- true if ANY selected sale that
+        // is inside the stock ledger crosses the held() line.
+        movesStock: scopeSales.some((sale) => Number(sale.stock_skipped || 0) !== 1 && transitionMovesStock(saleStatusDisplay(sale).status, nextStatus)),
         // Only meaningful when the whole batch is already outside the stock
         // ledger; a mixed batch still moves stock for the rest.
         alreadySkipped: selectedSales.length > 0 && selectedSales.every((sale) => Number(sale.stock_skipped || 0) === 1),

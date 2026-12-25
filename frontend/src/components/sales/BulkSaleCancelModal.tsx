@@ -45,7 +45,7 @@ export default function BulkSaleCancelModal({ sales, saving = false, translate, 
                   <span className={`ml-auto shrink-0 text-xs leading-relaxed ${complete ? 'text-emerald-600' : 'text-amber-600'}`}>{complete ? translate('ready', 'Ready', 'រួចរាល់') : translate('required', 'Required', 'ទាមទារ')}</span>
                   <ChevronDown className={`h-4 w-4 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
                 </button>
-                {sales[index]?.stockSkipped ? <p className="px-3 pb-2 text-xs leading-relaxed text-gray-500 dark:text-gray-400">{translate('sale_status_already_skipped', 'This sale does not move stock. If goods come back, use Return.', 'ការលក់នេះមិនផ្លាស់ប្ដូរស្តុកទេ។ បើទំនិញត្រឡប់មកវិញ សូមប្រើ «ការប្រគល់មកវិញ»។')}</p> : null}
+                {sales[index]?.stockSkipped ? <p className="px-3 pb-2 text-xs leading-relaxed text-gray-500 dark:text-gray-400">{translate('sale_cancel_no_stock', 'This sale does not move stock. If goods came back, use Return instead of Cancel.', 'ការលក់នេះមិនផ្លាស់ប្ដូរស្តុកទេ។ បើទំនិញត្រឡប់មកវិញហើយ សូមប្រើ «ការប្រគល់មកវិញ» ជំនួស «បោះបង់»។')}</p> : null}
                 {open ? (
                   <div className="border-t p-3 dark:border-gray-700">
                     <CancelSaleFields value={draft} onChange={(patch) => update(draft.id, patch)} disabled={saving} withFee tr={tr} />
