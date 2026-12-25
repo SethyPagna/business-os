@@ -11,6 +11,8 @@
 --   products_without_branch_row / _negative  active products the start-up repair would place next
 --   dates_over_branch                   product-branch pairs whose dates hold more than the branch
 --   total_not_branches                  products whose total differs from the sum of their branches
+--   control_*                           how often the actions above were used at all, so that a zero can be told from
+--                                       a text that no longer matches
 -- Counts only; values stay in the encrypted file.
 -- ops:min-rows 1
 -- ops:max-rows 1
@@ -48,4 +50,12 @@ SELECT
   (SELECT COUNT(*) FROM held d LEFT JOIN branch_stock x ON x.product_id = d.product_id AND x.branch_id = d.branch_id
      WHERE d.quantity > COALESCE(x.quantity, 0) + 0.000001) AS dates_over_branch,
   (SELECT COUNT(*) FROM products p LEFT JOIN branches_sum b ON b.product_id = p.id
-     WHERE ABS(COALESCE(p.stock_quantity, 0) - COALESCE(b.quantity, 0)) > 0.000001) AS total_not_branches
+     WHERE ABS(COALESCE(p.stock_quantity, 0) - COALESCE(b.quantity, 0)) > 0.000001) AS total_not_branches,
+  (SELECT COUNT(*) FROM inventory_movements) AS control_movements,
+  (SELECT COUNT(*) FROM inventory_movements WHERE movement_type = 'remove' AND reason LIKE 'Set products out of stock%') AS control_clear_removals,
+  (SELECT COUNT(*) FROM inventory_movements WHERE lower(reason) LIKE '%undo%' OR lower(reason) LIKE '%restore%') AS control_undo_like_reasons,
+  (SELECT COUNT(*) FROM inventory_movements WHERE movement_type = 'transfer_in') AS control_transfers_in,
+  (SELECT COUNT(*) FROM product_batches) AS control_dates,
+  (SELECT COUNT(*) FROM product_batches WHERE lower(notes) LIKE '%import%') AS control_dates_import_notes,
+  (SELECT COUNT(*) FROM import_jobs) AS control_import_jobs,
+  (SELECT COUNT(*) FROM returns WHERE replacement_sale_id IS NOT NULL) AS control_exchanges
