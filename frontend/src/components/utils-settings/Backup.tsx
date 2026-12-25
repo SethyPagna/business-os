@@ -165,6 +165,8 @@ interface OauthClient {
 }
 
 interface DriveSyncStatus {
+  // false: this shop has no Google client, so Drive cannot be connected.
+  configured?: boolean
   clientId?: string
   folderName?: string
   deleteMissing?: boolean
@@ -1531,6 +1533,24 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
   }
 
   const activeDriveJobRunning = ['queued', 'running', 'cancelling'].includes(String(activeJob?.status || '').toLowerCase())
+
+  if (status?.configured === false) {
+    return (
+      <div className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between" data-testid="backup-drive-not-set-up">
+        <p className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+          <Cloud className="h-4 w-4 shrink-0" />
+          {copy('drive_sync_not_set_up', 'Google Drive is not set up for this shop.')}
+        </p>
+        {canControl && status.connected ? (
+          <PathActionButton data-testid="backup-drive-disconnect-stored" onClick={disconnect} disabled={!!busy}>
+            <Link2Off className="h-4 w-4" />
+            {busy === 'disconnect' ? copy('disconnecting', 'Disconnecting...') : copy('disconnect', 'Disconnect')}
+          </PathActionButton>
+        ) : null}
+        {driveConfirmDialog}
+      </div>
+    )
+  }
 
   return (
     <div className="card p-5 sm:p-6">

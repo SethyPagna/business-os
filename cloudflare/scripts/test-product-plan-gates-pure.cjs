@@ -488,6 +488,19 @@ async function suite(make) {
   assert.ok(!kinds(disabledBell).includes('system_drive_sync_disabled'), 'the "turned off" item is suppressed too')
   const baseDisabled = await bell(world.baseline, { drive_sync_refresh_token: 'tok', drive_sync_enabled: '0' })
   assert.ok(kinds(baseDisabled).includes('system_drive_sync_disabled'), 'control')
+  // Without a Google client nobody can connect Drive, so nothing in the bell may lead there. The backup alarm stays.
+  const clientId = world.baseline.env.GOOGLE_DRIVE_CLIENT_ID
+  const driveKinds = (body) => kinds(body).filter((k) => k.startsWith('system_drive_sync'))
+  const never = { drive_sync_refresh_token: '', [CRON_HEAVY_STATE_KEY]: staleState }
+  for (const missing of [undefined, '', '  ']) {
+    world.baseline.env.GOOGLE_DRIVE_CLIENT_ID = missing
+    const body = await bell(world.baseline, never)
+    assert.deepEqual(driveKinds(body), [], 'no client, never connected')
+    assert.ok(kinds(body).includes('system_backup_missing'), 'the missing backup is still told')
+    assert.deepEqual(driveKinds(await bell(world.baseline, { drive_sync_refresh_token: 'tok', drive_sync_enabled: '0' })), [], 'no client, turned off')
+  }
+  world.baseline.env.GOOGLE_DRIVE_CLIENT_ID = clientId
+  assert.deepEqual(driveKinds(await bell(world.baseline, never)), ['system_drive_sync_connect'], 'control: with a client the reminder is back')
 }
 
 check('every gated surface: unset = origin, below plan = refusal, plan = allowed', async () => {
