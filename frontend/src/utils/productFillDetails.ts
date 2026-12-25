@@ -14,6 +14,13 @@ export function fillChoice(row: ProductMissingRow, field: ProductFillField, over
   return { value, ticked: Boolean(value) }
 }
 
+/** What typing in a row's box means: a name from the list is chosen and ticked, anything else is unfinished text and never filled in. */
+export function fillTyped(options: readonly string[], text: string): FillOverride {
+  const typed = text.trim().toLowerCase()
+  const option = typed ? options.find((item) => item === text) ?? options.find((item) => item.toLowerCase() === typed) : undefined
+  return option ? { value: option, ticked: true } : { value: text, ticked: false }
+}
+
 /** How sure the shown value is: the suggestion's source while it is still selected, else nothing. */
 export function fillSure(row: ProductMissingRow, field: ProductFillField, value: string): 'start' | 'learned' | '' {
   const suggestion = row[field]

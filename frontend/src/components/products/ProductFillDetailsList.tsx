@@ -3,9 +3,10 @@ import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import ConfirmDialog from '../shared/ConfirmDialog.tsx'
 import PaginationControls, { TopPager } from '../shared/PaginationControls.tsx'
 import { ProductImg } from './shared/primitives.tsx'
+import SuggestionTextInput from '../shared/SuggestionTextInput.tsx'
 import ProductBrandDoubles from './ProductBrandDoubles.tsx'
 import { PRODUCT_DATA_GAP_PAGE_SIZE, fillProductDetails,type ProductFillField, type ProductMissingDetails, type ProductMissingRow } from '../../api/productWriteTransport.ts'
-import { fillChoice, fillChunks, fillCounts, fillItems, fillRows, fillSure, type FillOverride } from '../../utils/productFillDetails.ts'
+import { fillChoice, fillChunks, fillCounts, fillItems, fillRows, fillSure, fillTyped, type FillOverride } from '../../utils/productFillDetails.ts'
 
 // Products -> Conflicts -> no brand / no category: each product with the value its name or the shop's other products suggest. The left edge
 // says how sure it is (green: the name starts with the brand; blue: learned from other products; none: no suggestion). One button fills
@@ -39,7 +40,7 @@ export function ProductFillRowCard({ row, field, options, override, canFill, onC
       className={`min-w-0 space-y-1.5 rounded-xl border border-gray-200 bg-white px-2 py-2 dark:border-zinc-700 dark:bg-zinc-900 ${EDGE[sure]}`}>
       <div className="flex min-w-0 items-start gap-2">
         {canFill ? (
-          <input type="checkbox" className="mt-2 h-4 w-4 shrink-0" checked={ticked && Boolean(value)} disabled={!value} aria-label={name}
+          <input type="checkbox" className="mt-2 h-4 w-4 shrink-0" checked={ticked && Boolean(value)} disabled={!options.includes(value)} aria-label={name}
             onChange={(event) => onChange(row.id, { value, ticked: event.target.checked })} />
         ) : null}
         <button type="button" onClick={() => onOpen?.(row.id)} disabled={!onOpen} aria-label={`${t('product_preview_open') || 'Open product preview'}: ${name}`}
@@ -51,11 +52,8 @@ export function ProductFillRowCard({ row, field, options, override, canFill, onC
           </span>
         </button>
       </div>
-      <select className="input w-full min-w-0 text-sm" value={value} disabled={!canFill} title={sureText || undefined} aria-label={`${choose}: ${name}`}
-        onChange={(event) => onChange(row.id, { value: event.target.value, ticked: Boolean(event.target.value) })}>
-        <option value="">{choose}</option>
-        {options.map((option) => <option key={option} value={option}>{option}</option>)}
-      </select>
+      <SuggestionTextInput id={`product-fill-${field}-${row.id}`} className="w-full min-w-0" value={value} options={options} disabled={!canFill} placeholder={choose} ariaLabel={`${choose}: ${name}`}
+        onChange={(text) => onChange(row.id, fillTyped(options, text))} />
       {sureText ? <span className="sr-only">{sureText}</span> : null}
     </div>
   )

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import AppSelect from '../shared/AppSelect.tsx'
 import ConfirmDialog from '../shared/ConfirmDialog.tsx'
 import { mergeBrandSpellings, type ProductBrandDouble } from '../../api/productWriteTransport.ts'
 import { mergeChoice, mergePlan, type MergeOverride } from '../../utils/productFillDetails.ts'
@@ -59,11 +60,9 @@ export default function ProductBrandDoubles({ groups, t, notify, canMerge, onMer
               ) : null}
               <span className="min-w-0 break-words [overflow-wrap:anywhere]">{text} → {kept ? `${kept.value} ${kept.count}` : null}</span>
               {!group.target && canMerge ? (
-                <select className="input w-auto min-w-0 text-sm" value={target} aria-label={`${t('product_merge_keep') || 'Keep which spelling'}: ${text}`}
-                  onChange={(event) => set(index, { target: event.target.value, ticked: Boolean(event.target.value) })}>
-                  <option value="">{t('product_merge_keep') || 'Keep which spelling'}</option>
-                  {group.spellings.map((spelling) => <option key={spelling.value} value={spelling.value}>{spelling.value}</option>)}
-                </select>
+                <AppSelect className="min-w-0 max-w-full" value={target} ariaLabel={`${t('product_merge_keep') || 'Keep which spelling'}: ${text}`}
+                  onChange={(value) => set(index, { target: value, ticked: Boolean(value) })}
+                  options={[{ value: '', label: t('product_merge_keep') || 'Keep which spelling' }, ...group.spellings.map((spelling) => ({ value: spelling.value, label: spelling.value }))]} />
               ) : null}
             </li>
           )
