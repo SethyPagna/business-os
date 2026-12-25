@@ -1026,13 +1026,14 @@ export type FifoLotAvailability = {
 // Active lots with sellable stock at the branch, oldest received_at first
 // (NULL received dates sort last -- an undated legacy lot is drawn only
 // after every dated one), then batch_number/id for a stable tiebreak.
+export const TILL_LOT_ORDER_SQL = '(pb.received_at IS NULL) ASC, pb.received_at ASC, pb.batch_number ASC, pb.id ASC'
 export async function readFifoLotAvailability(db: D1Compat, productId: number, branchId: number): Promise<FifoLotAvailability[]> {
   const rows = await db.prepare(`
     SELECT pb.id AS batch_id, pb.lot_code, pb.received_at, pb.expiry_date, bbs.quantity AS available
     FROM product_batches pb
     CROSS JOIN branch_batch_stock bbs ON bbs.batch_id = pb.id AND bbs.branch_id = @branchId
     WHERE pb.variant_product_id = @productId AND pb.is_active = 1 AND bbs.quantity > 0
-    ORDER BY (pb.received_at IS NULL) ASC, pb.received_at ASC, pb.batch_number ASC, pb.id ASC
+    ORDER BY ${TILL_LOT_ORDER_SQL}
   `).all<{ batch_id: number; lot_code: string | null; received_at: string | null; expiry_date: string | null; available: number }>({ productId, branchId })
   return rows.map((row) => ({
     batchId: Number(row.batch_id),
@@ -1068,7 +1069,7 @@ export async function readFifoLotAvailabilityForCart(
       AND bbs.branch_id IN (${branchIds.map(() => '?').join(',')})
       AND pb.is_active = 1 AND bbs.quantity > 0
     ORDER BY pb.variant_product_id ASC, bbs.branch_id ASC,
-             (pb.received_at IS NULL) ASC, pb.received_at ASC, pb.batch_number ASC, pb.id ASC
+             ${TILL_LOT_ORDER_SQL}
   `).all<{ product_id: number; branch_id: number; batch_id: number; lot_code: string | null; received_at: string | null; expiry_date: string | null; available: number }>([...chunk, ...branchIds]))
   for (const row of rows) {
     const key = `${Number(row.product_id)}:${Number(row.branch_id)}`
