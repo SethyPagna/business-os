@@ -14,6 +14,7 @@ import Eye from 'lucide-react/dist/esm/icons/eye.js'
 import Wifi from 'lucide-react/dist/esm/icons/wifi.js'
 import WifiOff from 'lucide-react/dist/esm/icons/wifi-off.js'
 import InfoHint from './components/shared/InfoHint.tsx'
+import Sentences from './components/shared/Sentences.tsx'
 import { useApp as useAppHook } from './AppContext.tsx'
 import { NotesProvider } from './components/notes/NotesContext.tsx'
 import { limitForDialog, releaseHeldToasts, useDialogOpen, useNarrowViewport, useToastStack } from './app/useToastStack.ts'
@@ -1199,7 +1200,7 @@ function Notification({ notification, onDismiss, appUpdateVisible = false, heade
                 className={`ui-notice ${getNotificationColor(toast.type)} shadow-xl fade-in pointer-events-none`}
               >
                 <ToastIcon kind={kind} />
-                <span className={`ui-notice-text py-1 text-left${toast.oneLine ? ' truncate' : ''}`}>{toast.message}</span>
+                <span className={`ui-notice-text py-1 text-left${toast.oneLine ? ' truncate' : ''}`}>{toast.oneLine ? toast.message : <Sentences text={toast.message} />}</span>
                 {toast.onActivate ? (
                   <button
                     type="button"
