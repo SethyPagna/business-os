@@ -1,3 +1,4 @@
+import Sentences from '../../shared/Sentences.tsx'
 import { Suspense, useMemo, useRef, useState } from 'react'
 import type { ComponentType } from 'react'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
@@ -2549,7 +2550,7 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
           </div>
           {currentJob.last_error || currentJob.error ? (
             <div className="ui-error mt-2">
-              <span className="font-semibold">Backend error:</span> {currentJob.last_error || currentJob.error}
+              <span className="font-semibold">Backend error:</span> <Sentences text={currentJob.last_error || currentJob.error} />
             </div>
           ) : null}
           {loading ? (
@@ -2642,7 +2643,7 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
               </div>
               {!canDatedStockCount ? (
                 <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
-                  {T('dated_reconciliation_permission_required', 'The Dated Stock Reconciliation import needs Full Access to Inventory. Ask an administrator for access.')}
+                  <Sentences text={T('dated_reconciliation_permission_required', 'The Dated Stock Reconciliation import needs Full Access to Inventory. Ask an administrator for access.')} />
                 </p>
               ) : null}
             </div>
@@ -2738,9 +2739,9 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
                 </div>
               ) : null}
               <p className="text-xs text-gray-500 dark:text-gray-400">
-                {totalCount > csvPreview.rows.length
+                <Sentences text={totalCount > csvPreview.rows.length
                   ? T('import_review_hint_more', 'Showing the first {shown} of {total} rows. Review, then Upload & import — it applies without another review.').replace('{shown}', String(csvPreview.rows.length)).replace('{total}', totalCount.toLocaleString())
-                  : T('import_review_hint', 'Review the rows, then Upload & import — it applies without another review.')}
+                  : T('import_review_hint', 'Review the rows, then Upload & import — it applies without another review.')} />
               </p>
             </div>
           ) : null}
@@ -2755,7 +2756,7 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
               {isImageDragActive ? T('zip_drop_file', 'Drop the .zip here') : T('images_optional', 'Product images (optional)')}
             </p>
             <p className="mb-2 text-xs text-gray-500 dark:text-gray-400">
-              {T('images_screen_one_hint', 'Choose the image folder or ZIP here on Screen 1. Screen 2 only reviews the CSV, image matches, and final actions.')}
+              <Sentences text={T('images_screen_one_hint', 'Choose the image folder or ZIP here on Screen 1. Screen 2 only reviews the CSV, image matches, and final actions.')} />
             </p>
             <div className="flex flex-wrap gap-2">
               <div className="input min-w-0 flex-1 detail-scroll-text text-xs text-gray-500">{imageDir || zipFile?.name || T('no_folder', 'No images selected')}</div>
@@ -2869,7 +2870,7 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
             </label>
             {topMode === 'replace' && !canReplaceAll ? (
               <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
-                {T('csv_replace_permission_required', 'Replace imports require destructive-data permission. Choose Add / Update, or ask an administrator for access.')}
+                <Sentences text={T('csv_replace_permission_required', 'Replace imports require destructive-data permission. Choose Add / Update, or ask an administrator for access.')} />
               </p>
             ) : null}
             {importMode === 'replace_columns' ? (
@@ -2877,7 +2878,7 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
                 <p className="ui-error flex items-start gap-2">
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>
-                    {T('csv_mode_replace_columns_warning', 'For every product this file matches, the selected columns below will be overwritten with this file\'s values -- including a blank cell, which will clear that field. Pick only the columns you actually mean to overwrite.')}
+                    <Sentences text={T('csv_mode_replace_columns_warning', 'For every product this file matches, the selected columns below will be overwritten with this file\'s values -- including a blank cell, which will clear that field. Pick only the columns you actually mean to overwrite.')} />
                   </span>
                 </p>
                 <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
@@ -2913,7 +2914,7 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
               <p className="ui-error mt-3 flex items-start gap-2">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>
-                  {T('csv_mode_replace_warning', 'Omitted products are removed only when every omitted product has zero stock. If any holds stock, the removal step is refused; imported rows already saved remain. A row you skip keeps its product. Matched products update in place. Sales and stock history are kept. Check that this is the complete catalog before importing.')}
+                  <Sentences text={T('csv_mode_replace_warning', 'Omitted products are removed only when every omitted product has zero stock. If any holds stock, the removal step is refused; imported rows already saved remain. A row you skip keeps its product. Matched products update in place. Sales and stock history are kept. Check that this is the complete catalog before importing.')} />
                 </span>
               </p>
             ) : null}
@@ -2949,8 +2950,8 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
                 </p>
                 <p><strong>{T('csv_info_required_label', 'Required')}:</strong> {T('csv_info_required', 'only name (marked with *) has to be filled in -- every other column can be left blank.')}</p>
                 <p><strong>{T('csv_info_pricing_label', 'Pricing')}:</strong> {T('csv_info_pricing', 'selling/wholesale/cost prices each have a USD and a KHR column -- fill in whichever currency you use, the other can stay blank.')}</p>
-                <p><strong>{T('csv_info_batch_label', 'Received date')}:</strong> {T('csv_info_batch', 'optional -- one column, batch(dd/mm/yyyy), is the date this stock was received, day first (e.g. "24/08/2026"; yyyy-mm-dd also works). A sheet that says batch(mm/dd/yyyy) still imports and is still read month first. Leave it blank and it defaults to today. The system auto-formats whichever date you give it into the stored received-date code (e.g. "08242026") -- there is no separate free-typed label to fill in. A row naming the same received date as an earlier import or manual receive lands under that same received date automatically. expiry_date/expiry_alert_days are separate and control low-stock/expiry warnings, not received-date numbering.')}</p>
-                <p><strong>{T('csv_info_images_label', 'Images')}:</strong> {T('csv_info_images', 'image_filename_1 through image_filename_5 (or the combined image_filenames column) should match the filenames of images you upload alongside the CSV. What to do about a product\'s existing images (keep, replace, or add to them) is chosen on the review screen after upload, not in the file.')}</p>
+                <p><strong>{T('csv_info_batch_label', 'Received date')}:</strong> <Sentences text={T('csv_info_batch', 'optional -- one column, batch(dd/mm/yyyy), is the date this stock was received, day first (e.g. "24/08/2026"; yyyy-mm-dd also works). A sheet that says batch(mm/dd/yyyy) still imports and is still read month first. Leave it blank and it defaults to today. The system auto-formats whichever date you give it into the stored received-date code (e.g. "08242026") -- there is no separate free-typed label to fill in. A row naming the same received date as an earlier import or manual receive lands under that same received date automatically. expiry_date/expiry_alert_days are separate and control low-stock/expiry warnings, not received-date numbering.')} /></p>
+                <p><strong>{T('csv_info_images_label', 'Images')}:</strong> <Sentences text={T('csv_info_images', 'image_filename_1 through image_filename_5 (or the combined image_filenames column) should match the filenames of images you upload alongside the CSV. What to do about a product\'s existing images (keep, replace, or add to them) is chosen on the review screen after upload, not in the file.')} /></p>
                 <p><strong>{T('csv_info_grouping_label', 'Variants/grouping')}:</strong> {T('csv_info_grouping', 'set is_group to 1 on a row that should act as a parent product, then set parent_id on its variant rows to that parent row\'s number to group them together.')}</p>
                 <p><strong>{T('csv_info_example_label', 'Example row')}:</strong> <span className="font-mono">{T('csv_info_example', 'name=Iced Coffee, sku=BEV-001, category=Beverages, selling_price_usd=2.50, stock_quantity=40, batch(dd/mm/yyyy)=2026-08-24 (blank = today, auto-formatted to a code like 08242026), branch=Main Branch, image_filename_1=iced-coffee.jpg')}</span> {T('csv_info_example_note', '-- also included as an actual second row in the downloaded template file, not just here.')}</p>
               </div>
@@ -2960,7 +2961,7 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
           {blockingIssueCount ? (
             <div className="ui-error order-6">
               <div className="font-semibold">{T('file_validation_blocked', 'Fix the file before uploading')}</div>
-              <div className="mt-1">{blockingIssueEntries.some((entry) => entry.issue === 'invalid_cost') ? T('csv_invalid_cost', 'Enter a valid non-negative cost, or leave it blank for unknown cost.') : T('blocking_barcode_issue_count', '{n} barcode(s) must be edited or cleared before import.').replace('{n}', String(blockingIssueCount))}</div>
+              <div className="mt-1"><Sentences text={blockingIssueEntries.some((entry) => entry.issue === 'invalid_cost') ? T('csv_invalid_cost', 'Enter a valid non-negative cost, or leave it blank for unknown cost.') : T('blocking_barcode_issue_count', '{n} barcode(s) must be edited or cleared before import.').replace('{n}', String(blockingIssueCount))} /></div>
               <div className="mt-1">{blockingIssueEntries.slice(0, 3).map((entry) => `Row ${entry.rowNumber}: ${entry.issue === 'invalid_cost' ? T('csv_invalid_cost_label', 'Invalid cost') : getProductImportIssueLabel(entry.issue)}`).join('; ')}</div>
             </div>
           ) : null}
@@ -3066,7 +3067,7 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
       {step === 3 && result ? (
         <div className="space-y-4">
           <div className={`rounded-xl p-4 ${result.queued ? 'bg-blue-50 dark:bg-blue-900/20' : (result.imported || 0) + (result.updated || 0) > 0 ? 'bg-green-50 dark:bg-green-900/20' : 'bg-red-50 dark:bg-red-900/20'}`}>
-            {result.queued ? <p className="text-sm font-medium">{result.message || T('import_job_started_background', '{n} item(s) queued for background analysis. Review and approve it from the top progress bar.').replace('{n}', String(result.queued))}</p> : null}
+            {result.queued ? <p className="text-sm font-medium"><Sentences text={result.message || T('import_job_started_background', '{n} item(s) queued for background analysis. Review and approve it from the top progress bar.').replace('{n}', String(result.queued))} /></p> : null}
             {result.jobId ? <p className="mt-1 text-xs opacity-70">Job: {result.jobId}</p> : null}
             {result.imported > 0 ? <p className="text-sm">{T('n_products_created', '{n} new products created').replace('{n}', String(result.imported))}</p> : null}
             {result.updated > 0 ? <p className="text-sm">{T('n_products_updated', '{n} products updated').replace('{n}', String(result.updated))}</p> : null}
@@ -3077,7 +3078,7 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
             <div>
               <p className="mb-1 text-sm font-semibold">{T('errors_count', 'Errors ({n})').replace('{n}', String(result.errors.length))}</p>
               <div className="ui-error max-h-40 space-y-1 overflow-auto">
-                {result.errors.map((message, index) => <div key={index}>{message}</div>)}
+                {result.errors.map((message, index) => <div key={index}><Sentences text={message} /></div>)}
               </div>
               {result.job?.id ? (
                 <button type="button" className="btn-secondary mt-2 text-sm" onClick={() => { if (result.job?.id) getProductImportApi().downloadImportJobErrors?.(result.job.id) }}>
@@ -3112,7 +3113,7 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
             <div className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm dark:border-blue-900/50 dark:bg-blue-950/20">
               <p className="font-medium text-blue-900 dark:text-blue-200">{T('wire_import_images_title', "Attach this import's images")}</p>
               <p className="mt-1 text-xs text-blue-800 dark:text-blue-300">
-                {T('wire_import_images_hint', 'Photos are matched to rows by filename but stay unattached until you ask for it, so you can review the match first. Nothing about the products changes if you skip this.')}
+                <Sentences text={T('wire_import_images_hint', 'Photos are matched to rows by filename but stay unattached until you ask for it, so you can review the match first. Nothing about the products changes if you skip this.')} />
               </p>
               <button
                 type="button"

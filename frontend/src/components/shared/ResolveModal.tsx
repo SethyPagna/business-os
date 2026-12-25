@@ -1,3 +1,4 @@
+import Sentences from './Sentences.tsx'
 import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle.js'
 import { ConflictIcon, CONFLICT_ICON_CLASS } from './ConflictIcon.ts'
 import CheckCircle from 'lucide-react/dist/esm/icons/check-circle-2.js'
@@ -396,12 +397,12 @@ export default function ResolveModal<P, T>({ title, adapter, onClose, onApplied,
         {stale && phase !== 'done' ? (
           <p role="status" className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-100">
             <AlertTriangle aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            <span className="min-w-0">{tr('resolve_stale_banner', 'These records changed since you opened them. Your choices are kept; changed values are marked.')}</span>
+            <span className="min-w-0"><Sentences text={tr('resolve_stale_banner', 'These records changed since you opened them. Your choices are kept; changed values are marked.')} /></span>
           </p>
         ) : null}
         {!online && phase !== 'done' ? (
           <p id={offlineId} role="status" className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-700 dark:border-gray-700 dark:bg-gray-900/40 dark:text-gray-200">
-            {tr('resolve_online_only', 'Resolving needs a connection. Your choices stay here.')}
+            <Sentences text={tr('resolve_online_only', 'Resolving needs a connection. Your choices stay here.')} />
           </p>
         ) : null}
 
@@ -436,8 +437,8 @@ export default function ResolveModal<P, T>({ title, adapter, onClose, onApplied,
           />
         ) : phase === 'failed' ? (
           <div role="alert" className="ui-error">
-            <p className="font-medium">{failureText}</p>
-            {failure?.detail ? <p className="mt-1 break-words text-xs">{failure.detail}</p> : null}
+            <p className="font-medium"><Sentences text={failureText} /></p>
+            {failure?.detail ? <p className="mt-1 break-words text-xs"><Sentences text={failure.detail} /></p> : null}
             <button type="button" className="btn-secondary mt-2" onClick={retry}>{tr('retry', 'Retry')}</button>
           </div>
         ) : (
@@ -451,12 +452,12 @@ export default function ResolveModal<P, T>({ title, adapter, onClose, onApplied,
           <div className="sticky bottom-0 -mx-3 -mb-3 space-y-2 border-t border-gray-200 bg-white px-3 pb-3 pt-3 dark:border-gray-700 dark:bg-gray-800 sm:-mx-4 sm:-mb-4 sm:px-4 sm:pb-4">
             {failure && data !== null ? (
               <div role="alert" data-resolve-failure={failure.refused ? 'refused' : failure.kind} className="ui-error">
-                <p className="font-medium">{failureText}</p>
-                {failure.detail ? <p className="break-words">{failure.detail}</p> : null}
+                <p className="font-medium"><Sentences text={failureText} /></p>
+                {failure.detail ? <p className="break-words"><Sentences text={failure.detail} /></p> : null}
                 {failure.kind === 'load' ? <button type="button" className="btn-secondary mt-1" onClick={retry}>{tr('retry', 'Retry')}</button> : null}
               </div>
             ) : null}
-            {footerStatus ? <p role="status" className="text-xs font-medium text-gray-700 dark:text-gray-200">{footerStatus}</p> : null}
+            {footerStatus ? <p role="status" className="text-xs font-medium text-gray-700 dark:text-gray-200"><Sentences text={footerStatus} /></p> : null}
             {/* One row: the blockers on the left, Resolve on the right. On a
                 phone Resolve drops under the blockers only when there are some. */}
             <div data-resolve-footer="true" className={`flex gap-2 ${showBlockers ? 'flex-col sm:flex-row sm:items-center' : 'items-center justify-end'}`}>

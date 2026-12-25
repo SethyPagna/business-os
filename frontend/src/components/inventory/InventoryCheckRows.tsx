@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { Fragment, useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import Check from 'lucide-react/dist/esm/icons/check.js'
 import Square from 'lucide-react/dist/esm/icons/square.js'
@@ -405,13 +406,13 @@ function CheckRow({ product, observation, pending, error, header, adornment, fro
       {observation.lot_lines.map(line => <span key={line.batch_id}>{line.scope === 'branch' ? tr('inventory_check_branch_total', 'Branch total') : tr('inventory_check_lot_received', 'Received {date}').replace('{date}', line.received_at ? fmtDateOnly(line.received_at) : '—')}: <strong>{line.counted}</strong>{typeof line.seen === 'number' ? ` / ${line.seen}` : ''}</span>)}
     </p> : null}
     {failure ? <div className="ui-error-field mt-1 flex min-w-0 items-center gap-2">
-      <p role="alert" className="min-w-0 break-words leading-relaxed">{failure}</p>
+      <p role="alert" className="min-w-0 break-words leading-relaxed"><Sentences text={failure} /></p>
       {!draft && retryable && canCheck ? <button type="button" disabled={busy} aria-label={retryLabel} title={retryLabel} className={rowIconButton} onClick={() => { void save(retryable.patch, retryable.revision, retryable.via ?? 'tick') }}><RefreshCw className="h-4 w-4" aria-hidden="true" /></button> : null}
     </div> : null}
     {draft && canCheck && !header ? <InventoryCheckCountEditor productName={product.name} groupLabel={`${issueLabel}: ${product.name}`} countId={`inventory-check-count-${product.id}`} reasonId={`inventory-check-reason-${product.id}`}
       count={draft.count} reason={draft.reason} stock={product.quantity} canViewStock={canViewStock} canViewCounts={canViewCounts} suggestions={reasonSuggestions} busy={busy} failed={!!failure} focus={draft.focus} t={t}
       onCount={value => setDraft({ ...draft, count: value })} onReason={value => setDraft({ ...draft, reason: value })} onSubmit={submitDraft} onCancel={closeEditor} /> : null}
-    {validationError ? <p role="alert" className="ui-error-field mt-1">{validationError}</p> : null}
+    {validationError ? <p role="alert" className="ui-error-field mt-1"><Sentences text={validationError} /></p> : null}
   </li>
 }
 

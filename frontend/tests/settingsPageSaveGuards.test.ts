@@ -32,7 +32,7 @@ const { renderToStaticMarkup } = require('react-dom/server') as typeof import('r
 const boundarySource = read('../src/components/utils-settings/SettingsRenderBoundary.tsx')
 const boundaryModule = { exports: {} as Record<string, unknown> }
 new Function('require', 'module', 'exports', transformSync(boundarySource, { loader: 'tsx', format: 'cjs', jsx: 'automatic' }).code)(
-  (id: string) => require(id), boundaryModule, boundaryModule.exports,
+  (id: string) => id.endsWith('/Sentences.tsx') ? { __esModule: true, default: ({ text }: { text?: unknown }) => text ?? null } : require(id), boundaryModule, boundaryModule.exports,
 )
 type BoundaryClass = new (props: Record<string, unknown>) => { state: { error: unknown }; render: () => unknown; componentDidUpdate: (previous: Record<string, unknown>) => void; setState: (next: unknown) => void; props: Record<string, unknown> }
 const BoundaryClass = ((boundaryModule.exports as { default: unknown }).default) as BoundaryClass & { getDerivedStateFromError: (error: unknown) => { error: unknown } }

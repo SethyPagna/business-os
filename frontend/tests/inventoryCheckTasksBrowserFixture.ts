@@ -50,6 +50,12 @@ export const tasksFixtureSource = String.raw`
     if (p === '/api/inventory/reasons') return respond({ items: [{ id: 1, type: 'adjust', label: 'Shelf mismatch' }] })
     if (p === '/api/inventory-checks/tasks' && init && init.method === 'POST' && params.get('refuse') === 'limit') return respond({ open: 10, limit: 10, error: 'inventory_check_task_limit', code: 'inventory_check_task_limit' }, 409)
     if (p === '/api/inventory-checks/tasks') return respond({ branchId: 1, version: 'k1', items: board, capabilities: { issue: admin, work: true, maxProducts: 300, maxOpenTasks: Number(params.get('cap')) || 30 } })
+    // One task's details, in the Worker's shape (GET /tasks/:id): the sheet reads them for a counted or closed task, and for History.
+    if (p.startsWith('/api/inventory-checks/tasks/') && ((init && init.method) || 'GET') === 'GET') {
+      const task = board.find(entry => entry.id === p.slice('/api/inventory-checks/tasks/'.length))
+      return respond({ task, issued: { by: task.issued_by || null, at: task.issued_at }, picked_up: task.picked_up_by ? { by: task.picked_up_by, at: task.picked_up_at } : null,
+        approval: { state: null, waiting_at: null, approved_by: null, approved_at: null }, closed: null, events: [], stock_differences: [], counted_units: [], can_approve: false })
+    }
     if (p === '/api/inventory-checks/list') {
       const task = url.searchParams.get('taskId')
       const ids = task ? taskIds[task] || [] : Array.from({ length: 25 }, (_v, index) => index + 1)

@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useState, type ReactNode } from 'react'
 import Check from 'lucide-react/dist/esm/icons/check.js'
 import Lock from 'lucide-react/dist/esm/icons/lock.js'
@@ -167,7 +168,7 @@ export default function InventoryCheckApprovalPanel({ approval, items, canDecide
           {replacedBy || short === null ? null : <span data-approval-clamped={id} className="tabular-nums text-amber-700 dark:text-amber-300">{label(t, 'inventory_check_approval_clamped', 'Stock ran out, short by')} {short}</span>}
           {replacedBy ? <span data-approval-superseded={id} className="text-gray-600 dark:text-gray-300">{label(t, 'inventory_check_approval_superseded', 'Replaced by a newer count')}</span> : null}
           {notApplied ? <span data-approval-not-applied={id} className="text-amber-700 dark:text-amber-300">{label(t, 'inventory_check_approval_not_applied', 'Not applied')}: {reasonLabel(t, notApplied)}</span> : null}
-          {cannot ? <span data-approval-refused={id} className="ui-error-field">{label(t, 'inventory_check_approval_cannot_apply', 'Cannot apply')}: {reasonLabel(t, cannot)}</span> : null}
+          {cannot ? <span data-approval-refused={id} className="ui-error-field"><Sentences text={`${label(t, 'inventory_check_approval_cannot_apply', 'Cannot apply')}: ${reasonLabel(t, cannot)}`} /></span> : null}
           {dated ? <ul data-approval-lot-lines={id} className="flex basis-full flex-wrap gap-x-3 tabular-nums text-gray-600 dark:text-gray-300">
             {item.lot_lines!.map(line => {
               const own = effectiveLotCounted(item, approval, line)
@@ -191,11 +192,11 @@ export default function InventoryCheckApprovalPanel({ approval, items, canDecide
                 className="input h-9 w-24 px-2 text-xs tabular-nums lg:h-8" onChange={event => setEditor({ id, values: { '': event.target.value } })}
                 onKeyDown={event => { if (event.key === 'Escape') setEditor(null); else if (event.key === 'Enter' && figures && !problem) { event.preventDefault(); void saveEdit(item, figures) } }} />}
             {preview !== null ? <span data-approval-preview={id} className="tabular-nums font-semibold">{label(t, 'inventory_check_approval_set_to', 'Set to')} {preview}</span> : null}
-            {problem ? <span data-approval-problem={id} role="alert" className="ui-error-field">{problemText(problem)}</span> : null}
+            {problem ? <span data-approval-problem={id} role="alert" className="ui-error-field"><Sentences text={problemText(problem)} /></span> : null}
             <LineButton name="confirm" text={label(t, 'inventory_check_line_modify_save', 'Save figure')} disabled={busy || !figures || !!problem} onClick={() => { if (figures) void saveEdit(item, figures) }}><Check className="h-4 w-4" aria-hidden="true" /></LineButton>
             <LineButton name="cancel" text={label(t, 'cancel', 'Cancel')} disabled={busy} onClick={() => setEditor(null)}><X className="h-4 w-4" aria-hidden="true" /></LineButton>
           </div> : null}
-          {error ? <span data-approval-line-error={id} role="alert" className="ui-error-field basis-full">{error}</span> : null}
+          {error ? <span data-approval-line-error={id} role="alert" className="ui-error-field basis-full"><Sentences text={error} /></span> : null}
           {actions.length ? <span data-approval-line-actions={id} className="ml-auto inline-flex shrink-0 items-center gap-2">{actions}</span> : null}
         </li>
       })}

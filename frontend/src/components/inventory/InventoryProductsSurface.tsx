@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import ProductNameRail from '../shared/ProductNameRail'
 import { Fragment, useMemo, useState, type ReactNode } from 'react'
 import { defaultInventoryColumns, inventoryTableMinWidthRem } from './config/inventoryTableColumns.ts'
@@ -324,7 +325,7 @@ export default function InventoryProductsSurface({
         {summaryFields.map(([field, label]) => <div key={field}>{t(label) || label}: <strong>{statsLoading ? '…' : inventoryMoney(serverStats?.[field]) === null ? '—' : field === 'stock_value_usd' ? fmtUSD(Number(serverStats?.[field])) : Number(serverStats?.[field])}</strong></div>)}
         {columnChooser ? <div className="ml-auto" data-inventory-column-chooser="">{columnChooser}</div> : null}
       </div>
-      {statsError ? <p role="alert" className="ui-error-field">{statsError}</p> : null}
+      {statsError ? <p role="alert" className="ui-error-field"><Sentences text={statsError} /></p> : null}
       <div className="flex justify-center"><TopPager>{pager}</TopPager></div>
       <div className="card hidden max-w-full overflow-x-auto md:block">
         <table className="w-full border-collapse text-xs" style={{ minWidth: `${inventoryTableMinWidthRem(columns)}rem` }}>
@@ -341,7 +342,7 @@ export default function InventoryProductsSurface({
             {loading ? (
               Array.from({ length: 5 }, (_, index) => <tr key={index}><td colSpan={columnCount} className="px-3 py-3"><div className="h-4 animate-pulse rounded bg-slate-200 dark:bg-slate-700" /></td></tr>)
             ) : error ? (
-              <tr><td colSpan={columnCount} className="px-3 py-6"><div role="alert" className="ui-error text-center">{error}</div></td></tr>
+              <tr><td colSpan={columnCount} className="px-3 py-6"><div role="alert" className="ui-error text-center"><Sentences text={error} /></div></td></tr>
             ) : groups.length === 0 ? (
               <tr><td colSpan={columnCount} className="px-3 py-10 text-center text-gray-400">{t('no_data') || 'No data'}</td></tr>
             ) : groups.map((group) => (
@@ -368,7 +369,7 @@ export default function InventoryProductsSurface({
 
       <div className="space-y-2 md:hidden">
         {loading ? Array.from({ length: 4 }, (_, index) => <div key={index} className="card h-20 animate-pulse bg-slate-100 dark:bg-slate-800" />)
-          : error ? <div role="alert" className="ui-error text-center">{error}</div>
+          : error ? <div role="alert" className="ui-error text-center"><Sentences text={error} /></div>
             : groups.length === 0 ? <div className="card p-6 text-center text-sm text-gray-400">{t('no_data') || 'No data'}</div>
               : groups.map((group) => <div key={group.key} className="min-w-0 space-y-1">
                 {/* Product names wrap into two lines; the shared rail keeps the remaining text reachable. */}

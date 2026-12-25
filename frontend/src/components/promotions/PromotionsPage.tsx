@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { getHubDestinations, useHubSection } from '../shared/hubNavigation.ts'
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentType, SVGProps } from 'react'
@@ -575,11 +576,11 @@ export default function PromotionsPage() {
             {rulesLoading ? (
               <p className="py-6 text-center text-sm text-gray-400">{t('loading') || 'Loading'}...</p>
             ) : rulesError ? (
-              <p role="alert" className="ui-error text-center">{rulesError}</p>
+              <p role="alert" className="ui-error text-center"><Sentences text={rulesError} /></p>
             ) : rules.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-gray-200 py-10 text-center dark:border-gray-800">
                 <BadgePercent className="mx-auto mb-2 h-8 w-8 text-gray-300 dark:text-gray-600" />
-                <p className="text-sm text-gray-500">{t('promo_no_rules') || 'No promotion rules yet. Create one to put a deal on the storefront and POS.'}</p>
+                <p className="text-sm text-gray-500"><Sentences text={t('promo_no_rules') || 'No promotion rules yet. Create one to put a deal on the storefront and POS.'} /></p>
                 {canManagePromotions ? (
                   <button type="button" className="btn btn-primary btn-sm mt-3 inline-flex items-center gap-1" onClick={openNewRule}>
                     <Plus className="h-4 w-4" /> {t('promo_new_rule') || 'New rule'}

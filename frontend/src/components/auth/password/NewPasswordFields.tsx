@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { useState } from 'react'
+import Sentences from '../../shared/Sentences.tsx'
 import Copy from 'lucide-react/dist/esm/icons/copy.js'
 import Eye from 'lucide-react/dist/esm/icons/eye.js'
 import EyeOff from 'lucide-react/dist/esm/icons/eye-off.js'
@@ -183,7 +184,7 @@ export default function NewPasswordFields({
           {...inputAttributes}
         />
       </div>
-      {copyNotice ? <p className={`text-xs text-gray-600 dark:text-gray-300${columns ? ' sm:col-span-2' : ''}`} role="status">{copyNotice}</p> : null}
+      {copyNotice ? <p className={`text-xs text-gray-600 dark:text-gray-300${columns ? ' sm:col-span-2' : ''}`} role="status"><Sentences text={copyNotice} /></p> : null}
     </div>
   )
 }

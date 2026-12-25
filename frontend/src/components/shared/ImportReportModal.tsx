@@ -1,3 +1,4 @@
+import Sentences from './Sentences.tsx'
 import { localizeBranchRuleError } from '../../api/branchRuleErrors.ts'
 import { useEffect, useState } from 'react'
 import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle.js'
@@ -187,7 +188,7 @@ export default function ImportReportModal({ jobId, onClose, title }: ImportRepor
           {t('import_report_loading')}
         </div>
       ) : error ? (
-        <div role="alert" className="ui-error my-4 text-center">{error}</div>
+        <div role="alert" className="ui-error my-4 text-center"><Sentences text={error} /></div>
       ) : !report ? (
         <div className="py-8 text-center text-gray-500 dark:text-gray-400 text-sm">{t('import_report_unavailable')}</div>
       ) : (
@@ -200,7 +201,7 @@ export default function ImportReportModal({ jobId, onClose, title }: ImportRepor
             <StatTile label={t('import_report_stat_warning_rows')} value={report?.warned ?? 0} tone={(report?.warned ?? 0) > 0 ? 'amber' : undefined} />
             <StatTile label={t('import_report_stat_errors')} value={counts.error ?? 0} tone={counts.error ? 'red' : undefined} />
           </div>
-          <p className="text-xs text-gray-500 dark:text-gray-400">{t('import_report_warning_rows_hint')}</p>
+          <p className="text-xs text-gray-500 dark:text-gray-400"><Sentences text={t('import_report_warning_rows_hint')} /></p>
           {/* Replace entire catalog only: the server reports how many skipped rows kept their product. */}
           {Number(report?.job?.summary?.skippedKept) > 0 && (
             <p className="text-xs text-gray-500 dark:text-gray-400">{t('import_report_skipped_kept').replace('{n}', String(Number(report?.job?.summary?.skippedKept)))}</p>
@@ -264,7 +265,7 @@ export default function ImportReportModal({ jobId, onClose, title }: ImportRepor
               <div className="max-h-56 overflow-y-auto space-y-1.5">
                 {errors.map((row, idx) => (
                   <div key={row.id ?? idx} className="text-xs font-mono">
-                    {row.row_number != null ? `Row ${row.row_number}: ` : ''}{localizeBranchRuleError(row, t)}
+                    {row.row_number != null ? `Row ${row.row_number}: ` : ''}<Sentences text={localizeBranchRuleError(row, t)} />
                   </div>
                 ))}
               </div>

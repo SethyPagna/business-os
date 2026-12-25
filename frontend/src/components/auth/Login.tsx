@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import type { CSSProperties, FormEvent } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import ArrowLeft from 'lucide-react/dist/esm/icons/arrow-left.js'
@@ -1272,7 +1273,7 @@ export default function Login() {
             </div>
 
             {signInNotice ? <div role="status" className="ui-notice is-ok">{signInNotice}</div> : null}
-            {error ? <div role="alert" className="ui-error">{error}</div> : null}
+            {error ? <div role="alert" className="ui-error"><Sentences text={error} /></div> : null}
 
             <button className="btn-primary h-11 w-full" type="submit" disabled={loading}>
               {loading ? (
@@ -1347,8 +1348,8 @@ export default function Login() {
               <input id="email-reset-identifier" name="email_reset_identifier" autoComplete="username" className="input h-10" value={resetIdentifier} onChange={(event) => setResetIdentifier(event.target.value)} />
             </div>
 
-            {resetInfo ? <div className="rounded-lg border border-green-100 bg-green-50/90 p-3 text-sm text-green-700 dark:border-green-900/40 dark:bg-green-900/20 dark:text-green-300">{resetInfo}</div> : null}
-            {error ? <div role="alert" className="ui-error">{error}</div> : null}
+            {resetInfo ? <div className="rounded-lg border border-green-100 bg-green-50/90 p-3 text-sm text-green-700 dark:border-green-900/40 dark:bg-green-900/20 dark:text-green-300"><Sentences text={resetInfo} /></div> : null}
+            {error ? <div role="alert" className="ui-error"><Sentences text={error} /></div> : null}
 
             <button className="btn-primary h-10 w-full text-sm" type="submit" disabled={loading}>
               {loading ? tr('sending_reset_email', 'Sending reset email...') : tr('send_reset_email', 'Send reset email')}
@@ -1397,8 +1398,8 @@ export default function Login() {
               <input id="admin-reset-identifier" name="admin_reset_identifier" autoComplete="username" className="input h-10" value={resetIdentifier} onChange={(event) => setResetIdentifier(event.target.value)} />
             </div>
 
-            {resetInfo ? <div className="rounded-lg border border-green-100 bg-green-50/90 p-3 text-sm text-green-700 dark:border-green-900/40 dark:bg-green-900/20 dark:text-green-300">{resetInfo}</div> : null}
-            {error ? <div role="alert" className="ui-error">{error}</div> : null}
+            {resetInfo ? <div className="rounded-lg border border-green-100 bg-green-50/90 p-3 text-sm text-green-700 dark:border-green-900/40 dark:bg-green-900/20 dark:text-green-300"><Sentences text={resetInfo} /></div> : null}
+            {error ? <div role="alert" className="ui-error"><Sentences text={error} /></div> : null}
 
             <button className="btn-primary h-10 w-full text-sm" type="submit" disabled={loading}>
               {loading ? tr('reset_admin_request_sending', 'Sending request...') : tr('reset_admin_request_send', 'Send request')}
@@ -1428,7 +1429,7 @@ export default function Login() {
               disabled={loading}
             />
 
-            {error ? <div role="alert" className="ui-error">{error}</div> : null}
+            {error ? <div role="alert" className="ui-error"><Sentences text={error} /></div> : null}
 
             <button className="btn-primary h-10 w-full text-sm" type="submit" disabled={loading}>
               {loading ? tr('updating_password', 'Updating password...') : tr('save_new_password', 'Save new password')}
@@ -1470,7 +1471,7 @@ export default function Login() {
               />
             </div>
 
-            {error ? <div role="alert" className="ui-error">{error}</div> : null}
+            {error ? <div role="alert" className="ui-error"><Sentences text={error} /></div> : null}
 
             <button className="btn-primary w-full py-3 text-base" type="submit" disabled={loading}>
               {loading ? (
@@ -1518,21 +1519,21 @@ export default function Login() {
                 {tr('device_approval_pending_title', 'Waiting for device approval')}
               </h2>
               <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-                {tr(
+                <Sentences text={tr(
                   'device_approval_pending_desc',
                   'An admin needs to approve this new device first.',
-                )}
+                )} />
               </p>
             </div>
 
-            {error ? <div role="alert" className="ui-error">{error}</div> : null}
+            {error ? <div role="alert" className="ui-error"><Sentences text={error} /></div> : null}
             {deviceApproved ? (
               <div role="status" className="ui-notice is-ok">
-                {tr('device_approved_sign_in_again', 'Device approved. Sign in again.')}
+                <Sentences text={tr('device_approved_sign_in_again', 'Device approved. Sign in again.')} />
               </div>
             ) : deviceWaitStopped ? (
               <div role="status" className="ui-notice is-warn">
-                {tr('device_wait_stopped', 'Checking stopped. Admin must approve, then tap Check again.')}
+                <Sentences text={tr('device_wait_stopped', 'Checking stopped. Admin must approve, then tap Check again.')} />
               </div>
             ) : deviceTicket ? (
               <p className="text-center text-xs text-gray-500 dark:text-gray-400">

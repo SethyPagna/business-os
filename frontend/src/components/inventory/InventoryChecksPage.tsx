@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import ArrowLeft from 'lucide-react/dist/esm/icons/arrow-left.js'
 import Check from 'lucide-react/dist/esm/icons/check.js'
@@ -42,9 +43,9 @@ import InventoryCheckRows, { InventoryCheckSheetHeader, type InventoryCheckFocus
 import InventoryCheckListRows, { InventoryCheckIssueBar, InventoryCheckListHeader, InventoryCheckSelectionBar, type ListDraft, type ListSales } from './InventoryCheckListRows.tsx'
 import InventoryCheckTaskDetailsSheet from './InventoryCheckTaskDetails.tsx'
 import InventoryCheckTasksPager from './InventoryCheckTasksPager.tsx'
-import InventoryCheckTasksList, { TaskActions, TasksHeader, TasksReadError, WaitingChip } from './InventoryCheckTasksList.tsx'
+import InventoryCheckTasksList, { TaskMoreButton, TaskNumber, TaskPicker, TasksHeader, TasksReadError, TaskStateChip } from './InventoryCheckTasksList.tsx'
 import { inventoryCheckTasksOff, useInventoryCheckTasks } from './useInventoryCheckTasks.ts'
-import { filterScopeText, openTasksLimitText, pickerText, progressOrAllText, taskNumberText, taskSubmitOutcome, taskRefusalSentence, taskReview, taskScopeOf } from './inventoryCheckTaskText.ts'
+import { filterScopeText, openTasksLimitText, progressOrAllText, taskSubmitOutcome, taskRefusalSentence, taskReview, taskScopeOf } from './inventoryCheckTaskText.ts'
 import { countDraftBaseKey, judgeRestored, keepsMovedMark, markStockMoved, movedAwaitingConfirmation, parseCountDraft, serializeCountDraft, type CountDraftEntry } from './inventoryCheckCountDrafts.ts'
 import { checkDaysOf, dayChipsOf, type CheckDay } from './inventoryCheckDays.ts'
 import { finiteQuantity, parseCount } from './InventoryCheckCountEditor.tsx'
@@ -1172,15 +1173,15 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   const counts = summary && summary.tooLarge !== true ? summary : undefined
   // The wired page has no "In check" (nothing is in a session there) and, with a branch chosen, its one status choice is the chip rail: the numbers ride on its chips.
   const cards: StatCardDef[] = counts ? (['not_checked', 'in_check', 'waiting'] as const).filter(key => !(data?.wired === true && key === 'in_check') && (key !== 'waiting' || counts.waiting !== undefined)).map(key => ({
-    key, label: key === 'waiting' ? tr('inventory_check_approval_pending', 'Waiting for approval') : tr(`inventory_check_status_${key}`, key === 'not_checked' ? 'Not checked' : 'In check'), value: key === 'waiting' ? counts.waiting ?? 0 : counts[key],
+    key, label: key === 'waiting' ? tr('inventory_check_approval_pending', 'Attention!') :tr(`inventory_check_status_${key}`, key === 'not_checked' ? 'Not checked' : 'In check'), value: key === 'waiting' ? counts.waiting ?? 0 : counts[key],
   })) : []
   // The status choice, in one row that scrolls sideways (the shared chip rail): every status the viewer can see, with how many products are in it.
   // A task view reads its list without a summary (summary=0): whatever figures are held are the branch's, so no chip carries one there.
   const chipCounts = taskView ? undefined : counts
   const statusChips: Array<{ value: string; label: string; count?: number }> = [{ value: '', label: t('all') },
     { value: 'not_checked', label: tr('inventory_check_status_not_checked', 'Not checked'), count: chipCounts?.not_checked },
-    ...(chipCounts?.waiting !== undefined ? [{ value: 'waiting', label: tr('inventory_check_approval_pending', 'Waiting for approval'), count: chipCounts.waiting }] : []),
-    ...(data?.capabilities?.fixStock && chipCounts?.waiting === undefined && chipCounts?.pending !== undefined ? [{ value: 'pending', label: tr('inventory_check_approval_pending', 'Waiting for approval'), count: chipCounts.pending }] : [])]
+    ...(chipCounts?.waiting !== undefined ? [{ value: 'waiting', label: tr('inventory_check_approval_pending', 'Attention!'), count: chipCounts.waiting }] : []),
+    ...(data?.capabilities?.fixStock && chipCounts?.waiting === undefined && chipCounts?.pending !== undefined ? [{ value: 'pending', label: tr('inventory_check_approval_pending', 'Attention!'), count: chipCounts.pending }] : [])]
   const rowEditing = Object.values(editingRows).some(Boolean)
   const controlsLocked = busy || !!createAttempt.current || rowEditing
   // The date chips (the wired list at one branch only: counts are per branch, and the server sends no days for too many products). The chosen day stays on the rail even if the summary stops listing it, so "All" is always one tap away.
@@ -1292,6 +1293,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   }
   // ---- Count tasks: the board, issuing, picking up, handing back, closing ----
   const taskRow: InventoryCheckTask | null = taskView ? tasks.board?.items.find(item => item.id === taskId) ?? null : null
+  const sheetTask = detailsId ? tasks.board?.items.find(item => item.id === detailsId) ?? null : null
   // A task the board no longer lists (an old one): its bar says what the list answered about it (closed or open, how many products) instead of pulsing for a progress that will never come.
   const boardSettled = !!tasks.board || tasks.failed || !!tasks.refusal
   const listTask = taskView && fresh ? wiredRaw.current?.list.task : undefined
@@ -1502,31 +1504,46 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     if (data && draftAuthority) { writeWorkDraft(draftAuthority.draftKey, data); notify(tr('inventory_check_counts_saved_device', 'Your counts are saved on this device.'), 'success') }
     onSelect({ branchId, sessionId: '', taskId: '' })
   }
-  const taskBar = <div className="flex min-w-0 flex-1 items-center gap-1" data-inventory-check-actions data-inventory-check-task-bar>
-    <IconAction label={t('back')} touch disabled={controlsLocked || tasks.busy} onClick={leaveTask}><ArrowLeft className="h-5 w-5" aria-hidden="true" /></IconAction>
-    {taskRow ? <div className="scroll-x-clean min-w-0 flex-1">
-      <div className="inline-flex items-center gap-2 align-middle text-xs">
-        {taskNumberText(taskRow) ? <span data-task-no className="shrink-0 rounded-full bg-gray-100 px-1.5 text-[11px] font-semibold tabular-nums text-gray-700 dark:bg-zinc-800 dark:text-gray-200">{taskNumberText(taskRow)}</span> : null}
+  const queryControls = (width: string) => <fieldset disabled={controlsLocked} className={`min-w-0 ${width}`} data-inventory-check-query-lock>
+    <InventoryCheckControls query={query} onQueryChange={typeQuery} onQuerySubmit={submitQuery} searchRef={searchRef} scanLabelled={compact && !!sessionId && canCheckRows}
+      filters={filters} onFiltersChange={changeFilters} onClear={clearFilters} fields={access.fields}
+      inSession={!!sessionId} showStateFilter={statusFilter} limited={facetsLimited} wired={wiredNow} groupings={!sessionId && fresh ? data?.capabilities?.groupings : undefined} touch={taskView}
+      branches={branches} brands={data?.facets?.brands ?? wiredFacets?.brands} categories={data?.facets?.categories ?? wiredFacets?.categories} t={t} />
+  </fieldset>
+  const salesControls = listMode && filters.branchId && salesAllowed.length ? <InventoryCheckSalesControls columns={salesChooserColumns(salesAllowed, t)} isVisible={salesPrefs.isVisible} toggle={salesPrefs.toggle} reset={salesPrefs.reset}
+    showing={salesShown.length > 0} days={salesDays} onDays={setSalesDays} failed={salesFigures.failed && !salesFigures.denied} onRetry={salesFigures.retry} touch={taskView} t={tr} /> : null
+  // A button of the task's sheet closes it, so the second tap of a double tap would land on the row underneath.
+  const leaveSheet = () => { setDetailsId(''); swallowSecondTap('[data-inventory-check-task]', '[data-inventory-check-row]') }
+  // Inside a task: one bar with Back and "..." first, then the search; under it the task's own line (number, state, progress, who has it). Every task action is in the sheet "..." opens.
+  const taskBar = <div className="flex min-w-0 flex-col gap-1" data-inventory-check-actions data-inventory-check-task-bar>
+    {/* Below 1024 px the sales controls take their own row: beside Back and "..." they left the search no room on a phone. */}
+    <div className="flex min-w-0 flex-col gap-1 lg:flex-row lg:items-center">
+      <div className="flex min-w-0 items-center gap-1 lg:w-[32rem]" data-task-bar-row>
+        <IconAction label={t('back')} touch disabled={controlsLocked || tasks.busy} onClick={leaveTask}><ArrowLeft className="h-5 w-5" aria-hidden="true" /></IconAction>
+        {taskRow ? <TaskMoreButton task={taskRow} t={t} onMore={() => setDetailsId(taskRow.id)} /> : null}
+        {queryControls('flex-1 lg:max-w-[26rem]')}
+      </div>
+      {salesControls}
+    </div>
+    <div className="flex min-h-6 min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs" data-task-info>
+      {taskRow ? <>
+        <TaskNumber task={taskRow} />
+        <TaskStateChip task={taskRow} t={t} />
         <ProgressRing figure={false} progress={{ total: taskRow.total, done: taskRow.done, issue: 0, unstarted: Math.max(0, taskRow.total - taskRow.done) }} t={t} />
         <span className="shrink-0 tabular-nums" data-task-progress-text>{progressOrAllText(t, taskRow)}</span>
-        {taskRow.picked_up_by ? <span className={`shrink-0 ${taskRow.mine ? 'font-semibold text-emerald-700 dark:text-emerald-300' : 'text-gray-600 dark:text-gray-300'}`} data-task-picker>{pickerText(t, taskRow.picked_up_by)}</span> : null}
-        {taskRow.status === 'closed' ? <SessionStatusChip status="closed" t={t} /> : null}
-        <WaitingChip task={taskRow} t={t} />
-      </div>
-    </div> : boardSettled ? (listTask ? <div className="scroll-x-clean min-w-0 flex-1" data-task-off-board>
-      <div className="inline-flex items-center gap-2 align-middle text-xs">
-        {listTask.status === 'closed' ? <SessionStatusChip status="closed" t={t} /> : null}
+        {taskRow.picked_up_by ? <TaskPicker name={taskRow.picked_up_by} mine={taskRow.mine} t={t} /> : null}
+      </> : boardSettled ? (listTask ? <span className="inline-flex items-center gap-2" data-task-off-board>
+        {listTask.status === 'closed' ? <TaskStateChip task={{ status: 'closed' }} t={t} /> : null}
         {typeof listTask.total === 'number' ? <span className="shrink-0 tabular-nums">{t('products')}: {listTask.total}</span> : null}
-      </div>
-    </div> : <span className="min-w-0 flex-1" />) : <span className="h-4 min-w-0 flex-1 animate-pulse rounded bg-gray-200 dark:bg-zinc-700" aria-hidden="true" />}
-    {taskRow ? <TaskActions size="bar" task={taskRow} t={t} busy={tasks.busy || controlsLocked} canWork={access.canWorkTasks} onPickup={() => { void pickupTask(taskRow) }} onRelease={() => { void releaseTask(taskRow) }} onClose={() => { void closeTask(taskRow) }} onApprove={() => { void approveTask(taskRow) }} onDetails={() => setDetailsId(taskRow.id)} /> : null}
+      </span> : null) : <span className="h-4 min-w-0 flex-1 animate-pulse rounded bg-gray-200 dark:bg-zinc-700" aria-hidden="true" />}
+    </div>
   </div>
   // The page controls, drawn above the list and below it from the SAME state: one request per page step, the true total, no second fetch. Count sessions page exactly like products.
   const pager = fresh && !taskBoard ? <fieldset disabled={controlsLocked} className="min-w-0" data-inventory-check-pager-lock><PaginationControls page={page} pageSize={pageSize} totalItems={(section === 'sessions' ? sessions?.total : data?.total) ?? 0} onPageChange={value => { if (!controlsLocked) { setPage(value); setScan(null) } }} onPageSizeChange={value => { if (!controlsLocked) { setPageSize(value); setPage(1); setScan(null) } }} t={t} compact /></fieldset> : null
   const pagerNode = (position: 'top' | 'bottom') => pager ? <div data-inventory-check-pager={position} className="min-w-0">{position === 'top' ? <TopPager>{pager}</TopPager> : <>{pager}</>}</div> : null
   // The context bar: where the person is (the one branch, or the open session) and what they can do from here.
   const contextBar = <div className="flex min-w-0 flex-1 items-center gap-1" data-inventory-check-context>
-    {sessionId ? sessionBar : taskView ? taskBar : <>
+    {sessionId ? sessionBar : <>
       {soleBranch ? <SoleBranchLabel name={soleBranch.name} label={t('branch')} className="min-w-0 flex-1 text-xs" /> : <span className="flex-1" />}
       {countAction}
       {issueEntry}
@@ -1554,17 +1571,11 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
                 {statusChips.map(chip => <RailChip key={chip.value || 'all'} selected={filters.checkState === chip.value} disabled={controlsLocked} onClick={() => changeFilters({ checkState: chip.value, ...(chip.value === 'not_checked' ? { checkedOn: '' } : {}) })}
                   badge={chip.count === undefined ? undefined : <span className="tabular-nums opacity-70">{chip.count}</span>}>{chip.label}</RailChip>)}
               </ChipRail> : null}
-              <div className="flex min-w-0 flex-col gap-1 lg:flex-row lg:items-center lg:gap-2">
-                <fieldset disabled={controlsLocked} className="min-w-0 lg:w-[26rem] lg:shrink-0" data-inventory-check-query-lock>
-                  <InventoryCheckControls query={query} onQueryChange={typeQuery} onQuerySubmit={submitQuery} searchRef={searchRef} scanLabelled={compact && !!sessionId && canCheckRows}
-                    filters={filters} onFiltersChange={changeFilters} onClear={clearFilters} fields={access.fields}
-                    inSession={!!sessionId} showStateFilter={statusFilter} limited={facetsLimited} wired={wiredNow} groupings={!sessionId && fresh ? data?.capabilities?.groupings : undefined}
-                    branches={branches} brands={data?.facets?.brands ?? wiredFacets?.brands} categories={data?.facets?.categories ?? wiredFacets?.categories} t={t} />
-                </fieldset>
-                {listMode && filters.branchId && salesAllowed.length ? <InventoryCheckSalesControls columns={salesChooserColumns(salesAllowed, t)} isVisible={salesPrefs.isVisible} toggle={salesPrefs.toggle} reset={salesPrefs.reset}
-                  showing={salesShown.length > 0} days={salesDays} onDays={setSalesDays} failed={salesFigures.failed && !salesFigures.denied} onRetry={salesFigures.retry} t={tr} /> : null}
+              {taskView ? taskBar : <div className="flex min-w-0 flex-col gap-1 lg:flex-row lg:items-center lg:gap-2">
+                {queryControls('lg:w-[26rem] lg:shrink-0')}
+                {salesControls}
                 {contextBar}
-              </div>
+              </div>}
               {issuingNow ? <>
                 {/* The list in Issue mode is filtered by the chosen day, and Issue by filter sends it: so the day chips stay on screen (only the rail; no counting controls) and the admin can see and clear it. */}
                 {dayChips.length > 0 ? <InventoryCheckSelectionBar selectedCount={0} blocked="" busy={false} canMarkChecked={false} counting={false} days={dayChips} checkedOn={filters.checkedOn ?? ''} onCheckedOn={chooseDay} daysDisabled={controlsLocked || !fresh} onMarkChecked={() => {}} onClear={() => {}} onSubmit={() => {}} t={t} /> : null}
@@ -1577,18 +1588,18 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
             </>}
         </div>
         {pagerNode('top')}
-        {writeError ? <p role="alert" className="ui-error">{writeError}</p> : null}
+        {writeError ? <p role="alert" className="ui-error"><Sentences text={writeError} /></p> : null}
         {listMode && access.canCheck && !branchId && branches.length !== 1 && !issuingNow ? <p role="status" className="text-xs leading-relaxed text-gray-600 dark:text-gray-300" data-count-needs-branch>{tr('inventory_check_count_blocked_branch', 'Choose a branch first.')}</p> : null}
         {taskView && taskRow?.status === 'closed' && !taskClosedBySelf.current ? <p role="status" className="text-xs leading-relaxed text-amber-800 dark:text-amber-200" data-task-status-line="closed">{tr('inventory_check_error_task_closed', 'This task is already closed.')}</p> : null}
-        {taskView && tasks.handedBack && taskRow?.status === 'open' ? <p role="status" className="text-xs leading-relaxed text-amber-800 dark:text-amber-200" data-task-status-line="handed-back">{tr('inventory_check_task_handed_back', 'This task was handed back. Your counts are kept.')}</p> : null}
-        {section === 'tasks' && tasks.refusal ? <p role="alert" className="ui-error" data-tasks-refusal>{tasks.refusal}</p> : null}
+        {taskView && tasks.handedBack && taskRow?.status === 'open' ? <p role="status" className="text-xs leading-relaxed text-amber-800 dark:text-amber-200" data-task-status-line="handed-back"><Sentences text={tr('inventory_check_task_handed_back', 'This task was handed back. Your counts are kept.')} /></p> : null}
+        {section === 'tasks' && tasks.refusal ? <p role="alert" className="ui-error" data-tasks-refusal><Sentences text={tasks.refusal} /></p> : null}
         {section === 'tasks' && tasks.failed ? <TasksReadError text={tr('inventory_check_load_failed', 'Inventory not loaded. Try again.')} retry={t('retry')} onRetry={() => { void tasks.refresh() }} /> : null}
         {wiredNow && fresh && changedIds.length ? <div role="status" className="flex items-center justify-between gap-2 text-xs leading-relaxed text-amber-800 dark:text-amber-200" data-inventory-check-changed-elsewhere>
-          <span className="min-w-0 break-words">{tr('inventory_check_changed_elsewhere', 'Changed on another device. Tap to refresh.')} ({changedIds.length})</span>
+          <span className="min-w-0 break-words"><Sentences text={tr('inventory_check_changed_elsewhere', 'Changed on another device. Tap to refresh.')} /> ({changedIds.length})</span>
           <button type="button" className="btn-secondary inline-flex min-h-8 shrink-0 items-center gap-1 px-2 text-xs" disabled={controlsLocked} onClick={() => { void refreshChanged(changedIds) }}><RotateCcw className="h-4 w-4" aria-hidden="true" />{t('refresh')}</button>
         </div> : null}
         {error || sessionError ? <div role="alert" className={`${loadErrorClass(error || sessionError)} flex items-center justify-between gap-2`}>
-          <span className="min-w-0 break-words">{error || sessionError}</span>
+          <span className="min-w-0 break-words"><Sentences text={error || sessionError} /></span>
           <IconAction label={t('retry')} onClick={reloadAll}><RotateCcw className="h-4 w-4" aria-hidden="true" /></IconAction>
         </div> : null}
         {sessionId && fresh && approval && session?.scope?.membership === 'submission'
@@ -1610,7 +1621,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
           {branches.length > 1 ? <ChipRail label={t('branch')}>{branches.map(branch => <RailChip key={branch.id} selected={false} onClick={() => onSelect({ branchId: String(branch.id), sessionId: '', knownBranches: branches })}>{branch.name}</RailChip>)}</ChipRail> : null}
         </div>
           : tasks.board ? <><InventoryCheckTasksList board={tasks.board} t={t} deviceCounts={draftCountOfTask} canWork={access.canWorkTasks} busy={tasks.busy}
-            onOpen={task => onSelect({ branchId, sessionId: '', taskId: task.id })} onPickup={task => { void pickupTask(task) }} onRelease={task => { void releaseTask(task) }} onClose={task => { void closeTask(task) }} onApprove={task => { void approveTask(task) }} onDetails={task => setDetailsId(task.id)} /><InventoryCheckTasksPager board={tasks.board} t={t} onPage={tasks.setClosedPage} /></>
+            onPickup={task => { void pickupTask(task) }} onApprove={task => { void approveTask(task) }} onDetails={task => setDetailsId(task.id)} /><InventoryCheckTasksPager board={tasks.board} t={t} onPage={tasks.setClosedPage} /></>
             : tasks.failed || tasks.off || tasks.refusal ? null : <ListSkeleton loadingText={t('loading')} />)
           : section === 'sessions' ? (fresh && sessions?.items.length ? <InventoryCheckSessionsList items={sessions.items} t={t} onOpen={item => {
             // A pickup holds no items: its row opens the task it is for, never a session sheet.
@@ -1642,7 +1653,10 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
           branchOptions={branches.map(branch => ({ value: String(branch.id), label: branch.name }))} defaultBranchId={fixStock.branchId} initialMode="set" lockMode="set" initialHeader={{ branchId: String(fixStock.branchId) }}
           initialLines={[{ mode: 'set', quantity: fixStock.quantity, reason: fixStock.reason, ...fixStock.requestId ? { requestId: fixStock.requestId } : {}, product: fixStockCandidate(fixStock, branches.find(branch => branch.id === fixStock.branchId)?.name ?? null) }]}
           tr={(key: string, fallback?: string) => tr(key, fallback ?? key)} notify={notify} onClose={() => setFixStock(null)} onDone={() => { const id = Number(fixStock.product.id); if (wiredRaw.current && wiredNow && Number.isSafeInteger(id)) void refreshChanged([id]); else reloadAll() }} /></Suspense> : null}
-        {detailsId && tasks.board?.items.find(item => item.id === detailsId) ? <InventoryCheckTaskDetailsSheet task={tasks.board.items.find(item => item.id === detailsId) as InventoryCheckTask} t={t} busy={tasks.busy} onClose={() => setDetailsId('')} onApprove={task => { setDetailsId(''); void approveTask(task) }} /> : null}
+        {sheetTask ? <InventoryCheckTaskDetailsSheet key={sheetTask.id} task={sheetTask} t={t} compact={compact} busy={tasks.busy || controlsLocked} inTask={taskView && sheetTask.id === taskId}
+          canWork={access.canWorkTasks} canIssue={tasks.board?.capabilities.issue === true} seeStock={access.fields.stock} onClose={() => setDetailsId('')}
+          onOpen={() => { leaveSheet(); onSelect({ branchId, sessionId: '', taskId: sheetTask.id }) }} onApprove={task => { leaveSheet(); void approveTask(task) }}
+          onPickup={() => { leaveSheet(); void pickupTask(sheetTask) }} onRelease={() => { leaveSheet(); void releaseTask(sheetTask) }} onCloseTask={() => { leaveSheet(); void closeTask(sheetTask) }} /> : null}
         {confirmDialog}
       </div>
     </HubSectionNav>

@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import ArrowLeft from 'lucide-react/dist/esm/icons/arrow-left.js'
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
@@ -712,7 +713,7 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
               </button>
               <ShiftSummary shift={selected} detail closedLate={!!selected.closed_at && !detailsLoading && !detailsError && lateCloseReview(amendments.filter((row) => row.shift_session_id === selected.id)) != null} />
               {detailsLoading ? <p role="status" className="text-sm text-gray-500">{t('shift_current_loading')}</p> : null}
-              {detailsError ? <div role="alert" className="ui-error flex flex-wrap items-center justify-between gap-2"><span>{detailsError}</span><button type="button" className="btn-secondary min-h-11 px-3 text-xs" disabled={saving} onClick={() => { if (selected) void openDetails(selected) }}>{t('refresh')}</button></div> : null}
+              {detailsError ? <div role="alert" className="ui-error flex flex-wrap items-center justify-between gap-2"><span><Sentences text={detailsError} /></span><button type="button" className="btn-secondary min-h-11 px-3 text-xs" disabled={saving} onClick={() => { if (selected) void openDetails(selected) }}>{t('refresh')}</button></div> : null}
 
               {!detailsLoading && !detailsError && (pending || selected.capabilities.can_edit || selected.capabilities.can_close || selected.capabilities.can_reopen || selected.capabilities.can_cancel) ? (
                 <section className="space-y-3" aria-label={t('shift_actions')}>
@@ -750,7 +751,7 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
                           and the 409 naming "the next shift segment" names a
                           segment they never saw. One row, with the same key and
                           formatter the POS carry-over strip uses. */}
-                      <div><h3 className="text-sm font-semibold">{t('shift_close_title')}</h3><p className="mt-1 text-xs leading-relaxed text-gray-600 dark:text-gray-300">{closeIsLate ? '' : canChooseShiftTime() ? t('shift_close_time_hint') : t('shift_close_time_admin_only')}</p>
+                      <div><h3 className="text-sm font-semibold">{t('shift_close_title')}</h3><p className="mt-1 text-xs leading-relaxed text-gray-600 dark:text-gray-300"><Sentences text={closeIsLate ? '' : canChooseShiftTime() ? t('shift_close_time_hint') : t('shift_close_time_admin_only')} /></p>
                         {!closeIsLate && canChooseShiftTime() ? <p className="mt-1 text-xs leading-relaxed text-gray-600 dark:text-gray-300">{t('shift_close_count_at_closing_time')}</p> : null}
                         {!closeIsLate && canChooseShiftTime() && selected.close_before ? <p className="mt-1 text-xs leading-relaxed text-gray-600 dark:text-gray-300"><span className="font-medium">{t('shift_previous_open_close_before')}</span> · {fmtDateTime24(selected.close_before)}</p> : null}</div>
                       <fieldset disabled={saving || pending} className="grid min-w-0 gap-3 sm:grid-cols-2 [&_input]:min-w-0 [&_input]:max-w-full">
@@ -780,7 +781,7 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
 
                   {action === 'cancel' ? (
                     <div className="space-y-3 rounded-xl border border-red-200 bg-red-50/60 p-3 dark:border-red-900 dark:bg-red-950/20">
-                      <div><h3 className="text-sm font-semibold">{t('shift_cancel_title')}</h3><p className="mt-1 text-xs leading-relaxed text-gray-600 dark:text-gray-300">{t('shift_cancel_hint')}</p></div>
+                      <div><h3 className="text-sm font-semibold">{t('shift_cancel_title')}</h3><p className="mt-1 text-xs leading-relaxed text-gray-600 dark:text-gray-300"><Sentences text={t('shift_cancel_hint')} /></p></div>
                       <label className="block text-xs font-semibold">{t('shift_cancel_reason')}<textarea className="input mt-1 min-h-20" required maxLength={500} disabled={saving || pending} value={cancelReason} onChange={(event) => setCancelReason(event.target.value)} /></label>
                       <div className="flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={resetAction} disabled={saving || pending}>{t('shift_action_cancel')}</button><button type="button" className="btn-danger" disabled={saving || !cancelReason.trim()} onClick={() => void saveCancel()}>{saving ? t('saving_label') : t('shift_action_cancel_shift')}</button></div>
                     </div>
@@ -852,9 +853,9 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
               </div>
               {peopleLevel ? (
                 <>
-                  {peopleError && people ? <p role="alert" className="ui-error">{peopleError}</p> : null}
+                  {peopleError && people ? <p role="alert" className="ui-error"><Sentences text={peopleError} /></p> : null}
                   {searchPending ? <p role="status" className="py-6 text-center text-sm text-gray-500 dark:text-gray-400">{t('searching')}</p>
-                    : peopleError && !people ? <p role="alert" className="ui-error">{peopleError}</p>
+                    : peopleError && !people ? <p role="alert" className="ui-error"><Sentences text={peopleError} /></p>
                     : !people || peopleStale ? <p role="status" className="py-6 text-center text-sm text-gray-500 dark:text-gray-400">{t('loading')}</p>
                     : <ShiftPeopleList people={people.people} hasMore={people.has_more} onSelect={setPerson} />}
                 </>
@@ -866,7 +867,7 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
                   longer asks for. */}
               <div className="min-h-11">{!loading && !searchPending && !error && pageInfo.total != null ? <TopPager>{pager}</TopPager> : null}</div>
               {loading || searchPending ? <p role="status" className="py-6 text-center text-sm text-gray-500">{search.trim() ? t('searching') : t('shift_current_loading')}</p>
-                : error ? <p role="alert" className="ui-error">{error}</p>
+                : error ? <p role="alert" className="ui-error"><Sentences text={error} /></p>
                 : rows.length === 0 ? <p className="rounded-lg border border-dashed p-5 text-center text-sm text-gray-500">{query ? t('shift_search_no_match') : t('shift_history_empty')}</p>
                 : <div className="max-h-[min(65vh,38rem)] space-y-2 overflow-y-auto overscroll-contain pr-1 [scrollbar-width:thin]">{rows.map((shift) => <button key={shift.id} type="button" onClick={() => { setFromForgotten(false); void openDetails(shift) }} className="block w-full rounded-xl text-left outline-none ring-blue-500 transition hover:bg-blue-50 focus-visible:ring-2 dark:hover:bg-blue-950/20"><ShiftSummary shift={shift} /></button>)}</div>}
               <div className="min-h-11">

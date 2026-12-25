@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { act } from 'react'
-import { actionIn, createTasksWorld, open, pack, rowOf, task, taskRowOf, viewerUser, type Surface } from './inventoryCheckTasksWorld.ts'
+import { actionIn, createTasksWorld, open, openTask, pack, rowOf, sheetAction, task, taskRowOf, viewerUser, type Surface } from './inventoryCheckTasksWorld.ts'
 import { forgetDeviceDrafts } from './inventoryCheckDeviceDrafts.ts'
 import { wiredMode } from '../src/components/inventory/inventoryWired.ts'
 import { __resetApiHealthForTests, __resetApiWriteDedupeForTests, apiFetch, setSyncServerUrl } from '../src/api/http.ts'
@@ -12,6 +12,8 @@ const reset = () => { forgetDeviceDrafts(); world.calls.length = 0; world.notice
 const dialogs = (surface: Surface) => surface.findAll(node => node.tagName === 'DL').length
 const foreground = async (surface: Surface) => { await act(async () => { document.dispatchEvent(new Event('visibilitychange')) }); await surface.settle() }
 const writes = () => world.calls.filter(call => ['issue', 'pickup', 'release', 'close', 'submissions'].includes(call.route)).length
+// Pick up is on the row; Hand back and Close task are in the task's sheet.
+const press = async (surface: Surface, id: string, action: string) => { if (action === 'pickup') await surface.click(actionIn(surface, taskRowOf(surface, id), action)!); else await sheetAction(surface, id, action) }
 
 // ---- offline: Issue, Pick up, Hand back and Close task are refused with the page's own sentence, as every other save is; no review opens and nothing is sent ----
 for (const language of ['en', 'km'] as const) {
@@ -26,7 +28,7 @@ for (const language of ['en', 'km'] as const) {
   let surface = await world.mount()
   const readsBefore = world.count('tasks')
   for (const [action, id] of [['pickup', 'open'], ['release', 'mine'], ['close', 'mine']] as const) {
-    await surface.click(actionIn(surface, taskRowOf(surface, id), action)!)
+    await press(surface, id, action)
     assert.equal(dialogs(surface), 0, `${language}: ${action} offline opens no review`)
     assert.ok(surface.text().includes(offline), `${language}: ${action} offline says "${offline}"`)
     assert.equal(writes(), 0, `${language}: ${action} offline sends nothing`)
@@ -56,7 +58,7 @@ for (const [code, status, key] of [['inventory_check_task_not_found', 404, 'inve
   open('tasks')
   const surface = await world.mount()
   world.failures.list = refuse(code, status)
-  await surface.click(surface.find(node => node.getAttribute('data-task-open') !== null && taskRowOf(surface, 't1').contains(node), 'task row'))
+  await openTask(surface, 't1')
   const alert = surface.findAll(node => node.getAttribute('role') === 'alert').map(node => node.textContent).join(' | ')
   assert.ok(alert.includes(words[key]), `${code}: the view says "${words[key]}" (got: ${alert})`)
   assert.ok(!alert.includes(words.inventory_check_load_failed), `${code}: and not the generic line`)
@@ -76,7 +78,7 @@ world.board = [task('t1', { picked_up_by: 'sok', mine: true, can_pickup: false, 
 open('tasks')
 let surface = await world.mount()
 world.failures.list = refuse('boom', 500)
-await surface.click(surface.find(node => node.getAttribute('data-task-open') !== null && taskRowOf(surface, 't1').contains(node), 'task row'))
+await openTask(surface, 't1')
 assert.ok(surface.findAll(node => node.getAttribute('role') === 'alert').some(node => node.textContent.includes(words.inventory_check_load_failed)), 'a 500 in the task view is the generic load-failed line')
 await surface.unmount()
 
@@ -152,18 +154,18 @@ for (const language of ['en', 'km'] as const) {
     open('tasks')
     const surface = await world.mount()
     world.failures[action] = lost()
-    await surface.click(actionIn(surface, taskRowOf(surface, 'a'), action)!)
+    await press(surface, 'a', action)
     assert.ok(dialogs(surface) > 0, `${language} ${action}: the first press asks the review`)
     await confirmWith(surface, label)
     assert.equal(world.count(action), 1, `${language} ${action}: the first send`)
     assert.ok(said(surface), `${language} ${action}: the page says the result is unknown`)
-    await surface.click(actionIn(surface, taskRowOf(surface, 'a'), action)!)
+    await press(surface, 'a', action)
     assert.equal(world.count(action), 2, `${language} ${action}: the repeat is sent at once, with no second review`)
     const [first, second] = idsOf(action)
     assert.equal(second, first, `${language} ${action}: the repeat after a lost answer keeps the SAME request id`)
     assert.equal(world.ofRoute(action)[1].params.id, 'a', `${language} ${action}: for the same task`)
     if (action === 'pickup') await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === text.back, 'Back'))
-    await surface.click(actionIn(surface, taskRowOf(surface, 'b'), action)!)
+    await press(surface, 'b', action)
     await confirmWith(surface, label)
     assert.equal(world.count(action), 3, `${language} ${action}: a fresh action on another task is sent`)
     const third = idsOf(action)[2]

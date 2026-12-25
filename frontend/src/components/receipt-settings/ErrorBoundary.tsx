@@ -1,4 +1,5 @@
 import React from 'react'
+import Sentences from '../shared/Sentences.tsx'
 import { useApp } from '../../AppContext.tsx'
 
 type ErrorBoundaryProps = {
@@ -20,7 +21,7 @@ function CrashNotice({ detail }: { detail: string }) {
   const { t } = useApp() as { t: (key: string) => string }
   return (
     <div className="p-4">
-      <div role="alert" className="ui-error">{t('receipt_settings_crashed')}</div>
+      <div role="alert" className="ui-error"><Sentences text={t('receipt_settings_crashed')} /></div>
       <pre className="mt-3 overflow-auto rounded bg-gray-100 p-2 text-xs text-gray-900 dark:bg-gray-800 dark:text-gray-100">{detail}</pre>
     </div>
   )

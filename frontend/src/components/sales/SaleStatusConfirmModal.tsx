@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import ConfirmDialog from '../shared/ConfirmDialog.tsx'
 
 type TranslateFn = (key: string) => string | undefined
@@ -75,7 +76,7 @@ export default function SaleStatusConfirmModal({
     >
       {alreadySkipped ? (
         <div className="rounded-xl bg-gray-100 p-3 text-xs text-gray-600 dark:bg-gray-700/40 dark:text-gray-300">
-          {tr('sale_status_already_skipped', 'This sale does not move stock. If goods come back, use Return.', 'ការលក់នេះមិនផ្លាស់ប្ដូរស្តុកទេ។ បើទំនិញត្រឡប់មកវិញ សូមប្រើ «ការប្រគល់មកវិញ»។')}
+          <Sentences text={tr('sale_status_already_skipped', 'This sale does not move stock. If goods come back, use Return.', 'ការលក់នេះមិនផ្លាស់ប្ដូរស្តុកទេ។ បើទំនិញត្រឡប់មកវិញ សូមប្រើ «ការប្រគល់មកវិញ»។')} />
         </div>
       ) : null}
     </ConfirmDialog>

@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { fmtDate, parseServerTimestampMs } from '../../utils/formatters.ts'
 import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js'
@@ -158,10 +159,10 @@ export default function ZeroQuantityCleanupModal({
         <div className="flex items-start gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-900/50 dark:bg-blue-950/20">
           <Trash2 className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
           <p className="text-blue-800 dark:text-blue-300">
-            {T(
+            <Sentences text={T(
               'zero_quantity_cleanup_summary',
               'Finds products with 0 stock at every branch, confirmed from both the stock cache and a live sum, that have stayed at 0 for at least the threshold below. Nothing is ever deleted automatically -- review the list and confirm which ones to remove.',
-            )}
+            )} />
           </p>
         </div>
 
@@ -208,16 +209,16 @@ export default function ZeroQuantityCleanupModal({
 
           {!previewLoading && !previewError && candidates.length === 0 && (
             <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 text-gray-600 dark:border-gray-700 dark:bg-gray-800/40 dark:text-gray-400">
-              {T('zero_quantity_cleanup_none', 'No products have been at 0 stock for that long. Nothing to review.')}
+              <Sentences text={T('zero_quantity_cleanup_none', 'No products have been at 0 stock for that long. Nothing to review.')} />
             </div>
           )}
 
           {!previewLoading && !previewError && candidates.length > 0 && (
             <div className="space-y-2">
               <p className="text-xs text-gray-500 dark:text-gray-400">
-                {T('zero_quantity_cleanup_count', '{count} product(s) past the {days}-day threshold. Uncheck any you want to keep.')
+                <Sentences text={T('zero_quantity_cleanup_count', '{count} product(s) past the {days}-day threshold. Uncheck any you want to keep.')
                   .replace('{count}', String(candidates.length))
-                  .replace('{days}', String(thresholdDays))}
+                  .replace('{days}', String(thresholdDays))} />
               </p>
               <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
                 {candidates.map((candidate) => (
@@ -275,10 +276,10 @@ export default function ZeroQuantityCleanupModal({
         <div className="flex items-start gap-3 rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-800/40">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-gray-500 dark:text-gray-400" />
           <p className="text-gray-600 dark:text-gray-400">
-            {T(
+            <Sentences text={T(
               'zero_quantity_cleanup_soft_delete_note',
               'Removed products leave the catalog. Their sales and stock history are kept, and every removal is recorded in the audit log.',
-            )}
+            )} />
           </p>
         </div>
 

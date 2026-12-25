@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useApp } from '../../AppContext'
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
 import ProductNameRail from '../shared/ProductNameRail'
@@ -394,7 +395,7 @@ export default function ProductDetailModal({ product: p, salesScope, onClose, on
               <div className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500">{T('performance', 'Performance')} ({T('net_of_returns', 'net of returns')})</div>
               {figuresError != null ? (
                 <div role="alert" className="ui-error flex items-center justify-between gap-2">
-                  <span className="min-w-0 flex-1 leading-relaxed">{figuresError || T('failed_to_load_data', 'Not loaded')}</span>
+                  <span className="min-w-0 flex-1 leading-relaxed"><Sentences text={figuresError || T('failed_to_load_data', 'Not loaded')} /></span>
                   <button
                     type="button"
                     className={toolbarIconButtonClassName}
@@ -451,7 +452,7 @@ export default function ProductDetailModal({ product: p, salesScope, onClose, on
               <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">{T('batches', 'Received dates')}</div>
               {lotsError != null ? (
                 <div role="alert" className="ui-error flex items-center justify-between gap-2">
-                  <span className="min-w-0 flex-1 leading-relaxed">{lotsError || T('failed_to_load_data', 'Not loaded')}</span>
+                  <span className="min-w-0 flex-1 leading-relaxed"><Sentences text={lotsError || T('failed_to_load_data', 'Not loaded')} /></span>
                   <button
                     type="button"
                     className={toolbarIconButtonClassName}

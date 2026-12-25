@@ -1,16 +1,11 @@
-import type { InventoryCheckTask, InventoryCheckTaskDetails, InventoryCheckTaskEvent } from '../../api/inventoryChecksTransport.ts'
+import type { InventoryCheckStockDifference, InventoryCheckTask, InventoryCheckTaskDetails, InventoryCheckTaskEvent } from '../../api/inventoryChecksTransport.ts'
 import { fmtDateTime24 } from '../../utils/formatters.ts'
+import { progressOrAllText, removedText } from './inventoryCheckTaskText.ts'
 
 type Translator = (key: string) => string | null | undefined
 const label = (t: Translator, key: string, fallback: string) => { const value = t(key); return value && value !== key ? value : fallback }
 const who = (name: string | null | undefined) => typeof name === 'string' && name ? `@${name}` : ''
 const join = (parts: Array<string | null | undefined>) => parts.filter(Boolean).join(' · ')
-
-/** One state word for the sheet's head: Closed, Approved, Waiting for approval, Open. */
-export function taskStateText(t: Translator, task: Pick<InventoryCheckTask, 'status' | 'approval_state'>): string {
-  if (task.status === 'closed') return task.approval_state === 'approved' ? label(t, 'inventory_check_task_state_approved', 'Approved') : label(t, 'inventory_check_task_state_closed', 'Closed')
-  return task.approval_state === 'waiting' ? label(t, 'inventory_check_task_waiting', 'Waiting for approval') : label(t, 'open', 'Open')
-}
 
 /** How a closed task ended, with who and when: "Approved by @x · date", "Closed without approval · @x · date", "Closed by hand ...". */
 export function closedHowText(t: Translator, closed: NonNullable<InventoryCheckTaskDetails['closed']>, approval: InventoryCheckTaskDetails['approval']): string {
@@ -27,7 +22,7 @@ const EVENT_TEXT: Record<string, [string, string]> = {
   picked_up: ['inventory_check_event_picked_up', 'Picked up'],
   handed_back: ['inventory_check_event_handed_back', 'Handed back'],
   reopened: ['inventory_check_event_reopened', 'Reopened'],
-  waiting_for_approval: ['inventory_check_task_waiting', 'Waiting for approval'],
+  waiting_for_approval: ['inventory_check_task_waiting', 'Attention!'],
   approved: ['inventory_check_task_state_approved', 'Approved'],
   closed: ['inventory_check_task_state_closed', 'Closed'],
   closed_without_approval: ['inventory_check_task_closed_unapproved', 'Closed without approval'],
@@ -42,7 +37,7 @@ export function eventText(t: Translator, event: InventoryCheckTaskEvent): string
   return join([why || name, who(event.by), fmtDateTime24(event.at)])
 }
 
-/** What the board row already knows, shaped like the details answer, so the sheet is full from its first frame and the read only adds the history and how it closed. */
+/** What the board row already knows, shaped like the details answer, so the sheet is full from its first frame and a read only adds the history, the differences and how it closed. */
 export function provisionalDetails(task: InventoryCheckTask): InventoryCheckTaskDetails {
   return {
     task,
@@ -54,18 +49,26 @@ export function provisionalDetails(task: InventoryCheckTask): InventoryCheckTask
   }
 }
 
+/** The products whose count differs from stock and has not moved since it (a moved one needs a new count, not a difference): the same products the second review can set. */
+export function differingProducts(units: readonly InventoryCheckStockDifference[]): number {
+  return new Set(units.filter(unit => unit.moved_since_count === false).map(unit => unit.product_id)).size
+}
+
 export type DetailRow = { id: string; label: string; value: string }
 
-/** The facts rows of the sheet, in order. Everything comes from the details answer; nothing is guessed. */
-export function detailRows(t: Translator, details: InventoryCheckTaskDetails): DetailRow[] {
+/** The facts of the sheet, one short line each, in order. Everything comes from the board row or the details answer; nothing is guessed. `differences`: a figure, '…' while it is read, null to say nothing. */
+export function detailRows(t: Translator, details: InventoryCheckTaskDetails, differences: number | string | null = null): DetailRow[] {
   const { task, issued, picked_up: pickedUp, approval, closed } = details
   const rows: DetailRow[] = [
-    { id: 'state', label: label(t, 'status', 'Status'), value: taskStateText(t, task) },
-    { id: 'issued', label: label(t, 'inventory_check_task_issued_by', 'Issued by'), value: join([who(issued.by), fmtDateTime24(issued.at)]) },
-    { id: 'doing', label: label(t, 'inventory_check_task_doing', 'Doing it'), value: pickedUp ? join([who(pickedUp.by), label(t, 'inventory_check_task_since', 'since {date}').replace('{date}', fmtDateTime24(pickedUp.at))]) : label(t, 'inventory_check_task_nobody', 'Nobody yet') },
-    { id: 'progress', label: label(t, 'inventory_check_counted', 'Counted'), value: `${task.done}/${task.total}` },
+    { id: 'date', label: label(t, 'date', 'Date'), value: fmtDateTime24(issued.at) },
+    { id: 'products', label: label(t, 'products', 'Products'), value: join([String(task.total), task.removed > 0 ? removedText(t, task.removed) : '']) },
+    { id: 'counted', label: label(t, 'inventory_check_counted', 'Counted'), value: task.status === 'closed' && task.at_close === true ? progressOrAllText(t, task) : `${task.done}/${task.total}` },
   ]
-  if (approval.state === 'waiting') rows.push({ id: 'approval', label: label(t, 'inventory_check_approval', 'Count approval'), value: join([label(t, 'inventory_check_task_waiting', 'Waiting for approval'), approval.waiting_at ? fmtDateTime24(approval.waiting_at) : '']) })
+  const picker = label(t, 'inventory_check_task_doing', 'Picked up by')
+  if (pickedUp) rows.push({ id: 'picked_up', label: picker, value: join([who(pickedUp.by), fmtDateTime24(pickedUp.at)]) })
+  else if (task.status === 'open') rows.push({ id: 'picked_up', label: picker, value: label(t, 'inventory_check_task_nobody', 'Nobody yet') })
+  if (who(issued.by)) rows.push({ id: 'created_by', label: label(t, 'inventory_check_created_by', 'Created by'), value: who(issued.by) })
+  if (differences !== null) rows.push({ id: 'differences', label: label(t, 'inventory_check_issue', 'Differs'), value: String(differences) })
   if (closed) rows.push({ id: 'closed', label: label(t, 'shift_status_closed', 'Closed'), value: closedHowText(t, closed, approval) })
   return rows
 }

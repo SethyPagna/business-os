@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createTasksWorld, open, pack, rowOf, task, taskRowOf, viewerUser, type Surface } from './inventoryCheckTasksWorld.ts'
+import { actionIn, createTasksWorld, open, openSheet, pack, rowOf, sheetOf, sheetOpen, task, taskRowOf, viewerUser, type Surface } from './inventoryCheckTasksWorld.ts'
 import { forgetDeviceDrafts } from './inventoryCheckDeviceDrafts.ts'
 
-// T2 round 3b: what the Tasks screens show and how a row answers a tap. The progress is written once, the board row is one tap target with a real
-// button for its name, Issue mode ticks on a row tap, and the copy keeps its meaning in both packs.
+// T2 round 3b, and the owner's 25 Dec 2026 row: what the Tasks screens show and how a row answers a tap. The progress is one figure with the words as its name, the board row is one tap
+// target (it opens the task's sheet) with a real button for its name, Issue mode ticks on a row tap, and the copy keeps its meaning in both packs.
 const world = await createTasksWorld()
 world.user = viewerUser('admin')
 const occurrences = (text: string, figure: string) => text.split(figure).length - 1
 const reset = () => { forgetDeviceDrafts(); world.calls.length = 0; world.notices.length = 0; world.failures = {}; world.board = []; world.taskProducts.clear() }
 
-// ---- the board row: one figure, a named button, a tap anywhere opens it ----
+// ---- the board row: one figure, a named button, a tap anywhere opens the sheet ----
 for (const language of ['en', 'km'] as const) {
   const words = pack(language)
   world.language = language
@@ -19,33 +19,36 @@ for (const language of ['en', 'km'] as const) {
   open('tasks')
   const surface = await world.mount()
   const first = taskRowOf(surface, 't1')
-  // the xl compact figure (aria-hidden, shown only from xl) is the one deliberate repeat of the figure; the sentence below xl writes it once
-  const compact = surface.find(node => node.getAttribute('data-task-progress-compact') !== null && first.contains(node), 'compact figure')
-  assert.equal(compact.textContent, '0/4', `${language}: the xl figure is the bare done/total`)
-  assert.equal(occurrences(first.textContent, '0/4'), 2, `${language}: "0/4" is written once in the sentence and once in the xl figure`)
+  // one bare figure at every width; the sentence is its accessible name and tooltip
+  const progress = first.querySelector('[data-task-progress]')!
+  assert.equal(progress.textContent, '0/4', `${language}: the figure is the bare done/total`)
+  assert.equal(occurrences(first.textContent, '0/4'), 1, `${language}: "0/4" is written once`)
+  assert.equal(progress.getAttribute('aria-label'), words.inventory_check_task_progress.replace('{done}', '0').replace('{total}', '4'), `${language}: named by the words`)
+  assert.equal(progress.getAttribute('title'), progress.getAttribute('aria-label'))
   // a phone shows the issued day only (the name already carries it and a phone row is two lines); the full date and time come from xl
   const issued = surface.find(node => node.getAttribute('data-task-issued') !== null && first.contains(node), 'issued cell')
   const parts = issued.querySelectorAll('span')
   assert.equal(parts.length, 2, `${language}: the issued cell has a phone part and a wide part`)
   assert.match(parts[0].textContent, /^\d\d\/\d\d\/\d{4}$/, `${language}: the phone part is the day only`); assert.ok(String(parts[0].getAttribute('class')).includes('xl:hidden'))
   assert.match(parts[1].textContent, /^\d\d\/\d\d(\/\d{4})? \d\d:\d\d$/, `${language}: the wide part is the date and time (no year in the current year)`); assert.ok(String(parts[1].getAttribute('class')).includes('hidden xl:inline'))
-  const closedCell = taskRowOf(surface, 't6').textContent
-  assert.ok(closedCell.includes(`${words.shift_status_closed} 18/11/2026`) && /18\/11(\/2026)? 16:00/.test(closedCell), `${language}: a closed row carries the closed day and the closed date-time (one is hidden by width)`)
-  assert.equal(occurrences(taskRowOf(surface, 't6').textContent, '4/4'), 2, `${language}: and once in the sentence, once in the xl figure on a closed row`)
-  // At xl the figure is bare, so the two meanings it would hide stay visible: a closed row keeps its Closed chip (the figure is "at close"), and removed products show as a compact minus figure named in full.
+  const closedCell = surface.find(node => node.getAttribute('data-task-closed') !== null && taskRowOf(surface, 't6').contains(node), 'closed date')
+  const closedParts = closedCell.querySelectorAll('span')
+  assert.equal(closedParts[0].textContent, '18/11/2026', `${language}: a closed row carries the closed day`); assert.match(closedParts[1].textContent, /^18\/11(\/2026)? 16:00$/, `${language}: and from xl the closed date-time`)
+  assert.ok(closedCell.getAttribute('title')?.startsWith(`${words.shift_status_closed} `), `${language}: its tooltip says the date is the closing one`)
+  assert.equal(occurrences(taskRowOf(surface, 't6').textContent, '4/4'), 1, `${language}: the figure once on a closed row too`)
+  // The figure is bare, so the two meanings it would hide stay visible: a closed row keeps its Closed chip (the figure is "at close"), and removed products show as a minus figure named in full.
   const closedChip = surface.find(node => node.getAttribute('data-session-status') === 'closed' && taskRowOf(surface, 't6').contains(node), 'closed chip')
   assert.equal(closedChip.textContent.trim(), words.shift_status_closed, `${language}: a closed row says Closed in its chip`)
   assert.ok(!String(closedChip.getAttribute('class')).includes('hidden'), `${language}: and the chip is not hidden at any width`)
   const removedWords = words.inventory_check_task_removed.replace('{count}', '3')
-  const removedCompact = surface.find(node => node.getAttribute('data-task-removed-compact') !== null, 'compact removed figure')
-  assert.equal(removedCompact.textContent, '−3', `${language}: the compact figure is a minus and the count`)
-  assert.equal(removedCompact.getAttribute('title'), removedWords, `${language}: its title is the full words`)
-  assert.equal(removedCompact.getAttribute('aria-label'), removedWords, `${language}: its accessible name is the full words`)
-  assert.equal(removedCompact.getAttribute('aria-hidden'), 'true', `${language}: it is hidden from screen readers (the group label already says it)`)
-  assert.ok(String(removedCompact.getAttribute('class')).includes('hidden xl:inline') || /\bhidden\b[^"]*\bxl:inline\b/.test(String(removedCompact.getAttribute('class'))), `${language}: it shows from xl only (the sentence carries it below)`)
-  assert.equal(surface.findAll(node => node.getAttribute('data-task-removed-compact') !== null).length, 1, `${language}: only the row with removed products has one`)
-  assert.equal(occurrences(taskRowOf(surface, 't4').textContent, '4/4'), 1, `${language}: "All counted" is not followed by the figure again (only the xl figure carries it)`)
-  const ring = first.querySelectorAll('svg')[0]
+  const removed = surface.find(node => node.getAttribute('data-task-removed') !== null, 'removed figure')
+  assert.equal(removed.textContent, '−3', `${language}: a minus and the count`)
+  assert.equal(removed.getAttribute('aria-hidden'), 'true', `${language}: it is hidden from screen readers (the group label already says it)`)
+  assert.ok(!/(^|\s)hidden(\s|$)/.test(String(removed.getAttribute('class'))), `${language}: shown at every width`)
+  assert.ok(taskRowOf(surface, 't7').querySelector('[data-task-progress]')!.getAttribute('aria-label')?.includes(removedWords), `${language}: the full words are in the group's name`)
+  assert.equal(surface.findAll(node => node.getAttribute('data-task-removed') !== null).length, 1, `${language}: only the row with removed products has one`)
+  assert.equal(occurrences(taskRowOf(surface, 't4').textContent, '4/4'), 1, `${language}: the figure of a finished task, once`)
+  const ring = progress.querySelectorAll('svg')[0]
   assert.ok(ring, `${language}: the ring is drawn`)
   assert.equal(ring.getAttribute('aria-hidden'), 'true', `${language}: the ring is hidden from screen readers (the words beside it name the progress)`)
   assert.equal(ring.getAttribute('role'), null)
@@ -59,14 +62,18 @@ for (const language of ['en', 'km'] as const) {
   const opener = surface.find(node => node.getAttribute('data-task-open') !== null && first.contains(node), 'row opener')
   assert.equal(opener.getAttribute('tabindex'), null, `${language}: the row itself is not a second tab stop: the name button is the keyboard control`)
   await surface.click(names[0])
-  assert.equal(world.ofRoute('list').filter(call => call.params.taskId === 't1').length, 1, `${language}: a tap on the name opens the task, once (a click is not handled by both the button and the row)`)
-  assert.equal(occurrences(surface.find(node => node.getAttribute('data-inventory-check-task-bar') !== null, 'task bar').textContent, '0/4'), 1, `${language}: the task bar writes the progress once too`)
+  assert.equal(surface.findAll(node => node.getAttribute('data-task-details') !== null).length, 1, `${language}: a tap on the name opens one sheet (a click is not handled by both the button and the row)`)
+  assert.equal(world.ofRoute('list').filter(call => call.params.taskId === 't1').length, 0, `${language}: and not yet the task's products`)
+  await surface.click(actionIn(surface, sheetOf(surface, 't1'), 'details')!)
+  assert.equal(world.ofRoute('list').filter(call => call.params.taskId === 't1').length, 1, `${language}: Details opens the task, once`)
+  assert.equal(occurrences(surface.find(node => node.getAttribute('data-task-info') !== null, 'task line').textContent, '0/4'), 1, `${language}: the task's own line writes the progress once too`)
   await surface.unmount()
-  // a tap on the row outside the name opens it too
+  // a tap on the row outside the name opens the sheet too
   world.reset(); open('tasks')
   const again = await world.mount()
-  await again.click(again.find(node => node.getAttribute('data-task-open') !== null && taskRowOf(again, 't1').contains(node), 'row'))
-  assert.equal(world.ofRoute('list').filter(call => call.params.taskId === 't1').length, 1, `${language}: a tap on the row opens the task`)
+  assert.equal(sheetOpen(again), false)
+  await openSheet(again, 't1')
+  assert.equal(world.ofRoute('list').filter(call => call.params.taskId === 't1').length, 0, `${language}: a tap on the row opens the sheet, not the task`)
   await again.unmount()
 }
 
@@ -176,7 +183,7 @@ assert.ok(/<label className="inline-flex h-11 w-11 shrink-0 cursor-pointer items
 // ---- the board row starts its one-line layout at xl, where its columns fit ----
 const layout = board.replace(/lg:(h|min-h|w)-1\d/g, '')
 assert.ok(!/\blg:(w-|flex-nowrap|contents|order-|ml-0|shrink-0|block|text-xs)/.test(layout), 'no column or wrap rule of the board row starts at lg')
-assert.ok(/xl:contents/.test(board) && /xl:w-24 xl:shrink-0" data-task-issued/.test(board) && !/xl:flex-nowrap/.test(board), 'the row is one line from xl when it fits and wraps when it does not')
+assert.ok(/xl:contents/.test(board) && /shrink-0 xl:w-24" data-task-issued/.test(board) && !/xl:flex-nowrap/.test(board), 'the row is one line from xl when it fits and wraps when it does not')
 
 // ---- the copy: same placeholders in both packs, nothing English in Khmer, the review's own wording ----
 const en = pack('en'), km = pack('km')

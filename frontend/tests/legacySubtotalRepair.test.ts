@@ -102,6 +102,7 @@ function loadComponentWithApp(app: Record<string, unknown>) {
     if (specifier.includes('dateEntry')) return { isoToDisplayDate }
     if (specifier.includes('dirtyWork')) return { registerDirtyWork: () => () => {} }
     if (specifier.includes('ConfirmDialog')) return { __esModule: true, default: () => null }
+    if (specifier.endsWith('/Sentences.tsx')) return { __esModule: true, default: ({ text }: { text?: unknown }) => text ?? null }
     return require(specifier)
   }
   new Function('require', 'module', 'exports', output)(customRequire, module, module.exports)

@@ -1,3 +1,4 @@
+import Sentences from './Sentences.tsx'
 import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle.js'
 import Check from 'lucide-react/dist/esm/icons/check.js'
 import ChevronLeft from 'lucide-react/dist/esm/icons/chevron-left.js'
@@ -799,7 +800,7 @@ export default function ResolveGrid({ columns, rows, onSelect, onDisposition, ch
               <Check aria-hidden="true" className="h-4 w-4" />
             </button>
           </div>
-          {editing.error ? <p id={editorErrorId} role="alert" className="ui-error-field mt-1">{editing.error}</p> : null}
+          {editing.error ? <p id={editorErrorId} role="alert" className="ui-error-field mt-1"><Sentences text={editing.error} /></p> : null}
         </div>,
         editorBox.host,
       ) : null}

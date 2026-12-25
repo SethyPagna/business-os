@@ -75,7 +75,7 @@ const cases: Array<[string, () => Promise<void>]> = [
   ['the check facts fill the slot: status with its note, counted against stock, last checked, last stock change, held, received date', async () => {
     const s = await mount()
     const facts = s.find(node => node.getAttribute('data-inventory-check-detail') !== null, 'check facts').textContent
-    assert.ok(facts.includes('Check statusinventory_check_approval_pending · Two crushed') || facts.includes('Check statusWaiting for approval · Two crushed'), facts)
+    assert.ok(facts.includes('Check statusinventory_check_approval_pending · Two crushed') || facts.includes('Check statusAttention! · Two crushed'), facts)
     assert.ok(facts.includes('Counted5 (−5)'), 'waiting: counted against Before (the stock at the count), amber: ' + facts)
     assert.ok(!/Differs|Checked OK/.test(facts), 'never a Differs or Checked OK on the list detail: ' + facts)
     assert.ok(facts.includes('Last checked@amy'), 'who checked: ' + facts)

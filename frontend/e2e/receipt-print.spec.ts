@@ -4,6 +4,7 @@ import path from 'node:path'
 import { expect, test, type BrowserContext, type Frame, type Page, type TestInfo } from '@playwright/test'
 import { ADMIN_ORIGIN, collectPageHealth, type PageHealth } from './support/harness'
 import { chooseInRow } from './support/rows'
+import { shown } from './support/shown'
 import { E2E_ACCOUNTS, gotoAdminPage, signIn } from './support/session'
 
 /**
@@ -190,7 +191,7 @@ async function openPrintPanel(page: Page, context: BrowserContext, surface: Surf
 
 const modeCard = (page: Page, label: string) => page.getByRole('button', { name: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`) })
 const widthField = (page: Page) => page.getByLabel(EN.print_driver_form_width, { exact: true })
-const rollHint = (page: Page) => page.getByText(EN.receipt_preview_driver_hint, { exact: true })
+const rollHint = (page: Page) => page.getByText(shown(EN.receipt_preview_driver_hint), { exact: true })
 
 /** Every receipt_print_settings the page saved, in order (its POST /api/settings bodies). */
 async function savedPrintSettings(page: Page, harness: Harness): Promise<Array<Record<string, unknown>>> {
@@ -478,8 +479,8 @@ test('the print panel defaults to printer paper with one width field, and a widt
     // The panel describes what printing does in this mode: the printer paper's
     // width with the capped side margins, and the print dialog settings.
     await expect(page.getByText(EN.print_effective_dimensions.replace('{paper}', '72').replace('{content}', '70'), { exact: true })).toBeVisible()
-    await expect(page.getByText(EN.print_driver_forms_dialog_note.replace('{width}', '72'), { exact: true })).toBeVisible()
-    await expect(page.getByText(EN.print_driver_size_note, { exact: true })).toHaveCount(0)
+    await expect(page.getByText(shown(EN.print_driver_forms_dialog_note.replace('{width}', '72')), { exact: true })).toBeVisible()
+    await expect(page.getByText(shown(EN.print_driver_size_note), { exact: true })).toHaveCount(0)
     await expect(page.getByText(EN.print_margins_printer_paper, { exact: true })).toBeVisible()
 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)

@@ -1,3 +1,4 @@
+import Sentences from './Sentences.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { useApp } from '../../AppContext'
 import { canViewAcquisitionCosts, canEditAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
@@ -116,7 +117,7 @@ export default function CostCalculationFloat({ productId, productName, onClose, 
             <div className="h-4 animate-pulse rounded bg-gray-200 dark:bg-gray-700" />
           </div>
         ) : error && !breakdown ? (
-          <p role="alert" className="ui-error">{error}</p>
+          <p role="alert" className="ui-error"><Sentences text={error} /></p>
         ) : breakdown ? (
           <>
             <ul className="divide-y divide-gray-100 rounded-lg border border-gray-200 dark:divide-gray-800 dark:border-gray-700">
@@ -191,7 +192,7 @@ export default function CostCalculationFloat({ productId, productName, onClose, 
             </div>
             {breakdown.cost_needs_review && !confirmed ? <div className="space-y-2" role="status"><p>{tr('merge_cost_needs_review', 'Cost needs review')}</p>{canConfirm && breakdown.costConfirmation ? <button type="button" className="btn-primary w-full" disabled={confirming || !confirmationRef.current} onClick={() => void confirm()}>{confirming ? tr('saving', 'Saving…') : tr('cost_review_confirm_usd', 'Confirm this known USD cost')}</button> : null}</div> : null}
             {confirmed ? <p role="status">{tr('cost_review_confirmed', 'Cost confirmed')}</p> : null}
-            {error ? <p role="alert" className="ui-error">{error}</p> : null}
+            {error ? <p role="alert" className="ui-error"><Sentences text={error} /></p> : null}
           </>
         ) : null}
       </div>

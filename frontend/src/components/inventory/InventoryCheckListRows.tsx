@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { Fragment, useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import Check from 'lucide-react/dist/esm/icons/check.js'
 import CircleDashed from 'lucide-react/dist/esm/icons/circle-dashed.js'
@@ -221,7 +222,7 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
   const waiting = moment === 'waiting'
   const wants = (field: ListField) => columns.includes(field)
   const nowText = stockKnown ? String(product.quantity) : ''
-  const waitingWord = tr('inventory_check_approval_pending', 'Waiting for approval')
+  const waitingWord = tr('inventory_check_approval_pending', 'Attention!')
   const countLabel = `${tr('inventory_check_count', 'Count')}: ${product.name}`
   const unknownStock = <span className="inline-flex items-center">—<InfoHint text={tr('inventory_check_stock_unknown_hint', 'Stock is not known for this product right now.')} label={tr('inventory_check_stock_unknown_hint', 'Stock is not known for this product right now.')} className="ml-0.5" triggerClassName="inline-flex h-4 w-4 items-center justify-center rounded-full text-slate-400" /></span>
   const named = (field: ListField | SalesColumnKey, text: string = fieldLabel(field as ListField, tr)) => <span className={BELOW_SHEET_ONLY}>{text}</span>
@@ -383,7 +384,7 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
       <span>{tr('inventory_check_stock_now', 'Stock now {n}').replace('{n}', String(product.quantity))}</span>
       {onConfirmMoved ? <button type="button" data-check-confirm-moved className="min-h-11 rounded-lg border border-amber-500 bg-transparent px-3 text-xs font-semibold text-amber-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 lg:min-h-9 dark:text-amber-200" onClick={() => onConfirmMoved(product)}>{tr('inventory_check_count_is_right', 'Count is right')}</button> : null}
     </p> : null}
-    {refusal ? <p role="alert" data-check-refusal className="ui-error-field mt-1 lg:ml-12">{refusal}</p> : null}
+    {refusal ? <p role="alert" data-check-refusal className="ui-error-field mt-1 lg:ml-12"><Sentences text={refusal} /></p> : null}
     {entry.kind === 'invalid' ? <p role="alert" className="ui-error-field mt-1 lg:ml-12">{tr('inventory_check_invalid_count', 'Enter a valid non-negative quantity.')}</p> : null}
   </li>
 }

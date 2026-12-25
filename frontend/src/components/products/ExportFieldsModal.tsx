@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useState } from 'react'
 import ModalBase from '../shared/Modal'
 import InfoHint from '../shared/InfoHint'
@@ -113,9 +114,9 @@ export default function ExportFieldsModal({ rowCount, onClose, scopes, selectedS
             in Khmer alike. The count has to be substituted into whatever tr()
             returns -- fallback included, which is why the fallback now carries
             the placeholder too instead of interpolating itself. */}
-        {tr('export_products_desc', 'Choose which fields to include for {count} product(s). Name is always included.')
+        <Sentences text={tr('export_products_desc', 'Choose which fields to include for {count} product(s). Name is always included.')
           .split('{count}')
-          .join(String(activeCount))}
+          .join(String(activeCount))} />
       </p>
       <div className="flex justify-end mb-2">
         <button

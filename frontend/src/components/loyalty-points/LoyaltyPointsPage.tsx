@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import BadgeDollarSign from 'lucide-react/dist/esm/icons/badge-dollar-sign.js'
@@ -824,7 +825,7 @@ export default function LoyaltyPointsPage() {
                   <ul className="mt-3 space-y-2 text-sm text-gray-600 dark:text-gray-300">
                     <li>{copy('behavior1', 'Eligible completed sales earn points based on the active earning basis.')}</li>
                     <li>{copy('behavior2', 'Returns reverse points only for sales that earned them.')}</li>
-                    <li>{copy('behavior3', 'Not Paid and cancelled sales do not earn points. Completing a sale created before the reset or while loyalty was off does not add points. First paying an unpaid sale while loyalty is off permanently skips earning, even if it was on when the sale was created.')}</li>
+                    <li><Sentences text={copy('behavior3', 'Not Paid and cancelled sales do not earn points. Completing a sale created before the reset or while loyalty was off does not add points. First paying an unpaid sale while loyalty is off permanently skips earning, even if it was on when the sale was created.')} /></li>
                     <li>{copy('behavior4', 'Attaching a customer later adds points only for an eligible sale.')}</li>
                   </ul>
                   <p className="mt-3 text-xs text-gray-500 dark:text-gray-400">{copy('attachHint', 'Use Sales > sale details > attach customer to link an eligible anonymous sale to a member.')}</p>
@@ -882,7 +883,7 @@ export default function LoyaltyPointsPage() {
 
               {lookupError ? (
                 <div className="ui-error mt-3">
-                  {lookupError}
+                  <Sentences text={lookupError} />
                 </div>
               ) : null}
 

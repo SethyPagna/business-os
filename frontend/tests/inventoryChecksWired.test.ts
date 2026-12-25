@@ -330,7 +330,7 @@ try {
     await surface.waitFor(() => statusChip().getAttribute('aria-pressed') === 'false', 'Not checked is not pressed')
     assert.equal(dayChip('2026-11-10').getAttribute('aria-pressed'), 'true')
     // Another status keeps a chosen date (only Not checked, which has no date, excludes it).
-    await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.textContent.startsWith('Waiting for approval'), 'Waiting chip'))
+    await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.textContent.startsWith('Attention!'), 'Waiting chip'))
     await surface.waitFor(() => lists.length === 5, 'the Waiting read')
     assert.deepEqual([last().get('checkState'), last().get('checkedOn')], ['waiting', '2026-11-10'], 'Waiting on a date is a real question and keeps both')
     await surface.unmount()

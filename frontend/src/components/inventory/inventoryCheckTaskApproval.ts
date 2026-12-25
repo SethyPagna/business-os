@@ -12,10 +12,10 @@ export const SET_REVIEW_ROWS = 8
 /** An open task whose every countable product is counted and that no approver has decided yet. */
 export const isWaitingForApproval = (task: Pick<InventoryCheckTask, 'status' | 'approval_state'>) => task.status === 'open' && task.approval_state === 'waiting'
 
-/** The one state a task row or bar names: waiting for approval wins over open. */
+/** The one state a task row or sheet names: waiting for approval wins over open. */
 export const taskStateChip = (task: Pick<InventoryCheckTask, 'status' | 'approval_state'>): 'waiting' | 'open' | 'closed' => isWaitingForApproval(task) ? 'waiting' : task.status === 'open' ? 'open' : 'closed'
 
-export const waitingText = (t: Translator) => label(t, 'inventory_check_task_waiting', 'Waiting for approval')
+export const waitingText = (t: Translator) => label(t, 'inventory_check_task_waiting', 'Attention!')
 
 /** The first review: approving closes the task and moves no stock. */
 export function approveReview(t: Translator, task: Pick<InventoryCheckTask, 'title' | 'issued_at' | 'selection' | 'total' | 'done' | 'task_no'>, branchName: string | null): TaskReview {

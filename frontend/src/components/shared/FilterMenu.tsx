@@ -61,6 +61,8 @@ type FilterMenuProps = {
   // to stay both label-first and easy to tap at any breakpoint.
   large?: boolean
   onOpenChange?: ((open: boolean) => void) | null
+  /** Extra classes for the button that opens the menu (a page that needs a larger touch area). */
+  triggerClassName?: string
 }
 
 const SECTION_LABEL_FALLBACKS: Record<string, string> = {
@@ -449,6 +451,7 @@ export default function FilterMenu({
   iconOnly = false,
   large = false,
   onOpenChange = null,
+  triggerClassName = '',
 }: FilterMenuProps) {
   const hasActions = typeof onClear === 'function'
   const triggerLabel = activeCount > 0 ? `${label} (${activeCount})` : label
@@ -475,7 +478,7 @@ export default function FilterMenu({
             // is bumped to match, so it stays visibly a step above the
             // (now bigger) default rather than collapsing to the same size.
             iconOnly
-              ? `relative inline-flex shrink-0 items-center justify-center rounded-xl border transition-colors ${large ? 'h-10 w-10' : 'h-9 w-9'} ${
+              ? `relative inline-flex shrink-0 items-center justify-center rounded-xl border transition-colors ${large ? 'h-10 w-10' : 'h-9 w-9'} ${triggerClassName} ${
                   activeCount > 0
                     ? 'border-primary-700 bg-primary-600 text-white shadow-sm'
                     : 'border-slate-300 bg-white text-slate-700 shadow-sm hover:border-primary-400 hover:text-primary-800 hover:bg-primary-50/60 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-primary-500 dark:hover:text-primary-300 dark:hover:bg-slate-700/80'

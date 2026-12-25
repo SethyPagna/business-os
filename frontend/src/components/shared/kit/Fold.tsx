@@ -81,7 +81,8 @@ function getFocusable(root: HTMLElement | null): HTMLElement[] {
 // row-anchored layer: outside clicks close it via the same document-level
 // listener pattern PortalMenu.tsx already uses (not a full-screen scrim),
 // except on the mobile sheet, where a translucent scrim is the expected
-// "sliding up from the bottom" affordance.
+// "sliding up from the bottom" affordance and closes it on its own click: a
+// close on the first touch let the same tap press whatever lay underneath.
 //
 // History-stack awareness: pushes one history entry while open so the
 // OS/browser back button closes the fold instead of leaving the page (the
@@ -142,6 +143,8 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
   }
   const panelWidth = size === 'lg' ? 448 : 320
   const panelRef = useRef<HTMLDivElement>(null)
+  // Did the current press start on the phone sheet's backdrop? A click also ends a press that began elsewhere.
+  const pressedBackdropRef = useRef(false)
   const previouslyFocusedRef = useRef<HTMLElement | null>(null)
   const pushedHistoryRef = useRef(false)
   const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth < MOBILE_BREAKPOINT)
@@ -202,8 +205,8 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
     const closeIfOutside = (event: MouseEvent | TouchEvent) => {
       const target = event.target
       if (!(target instanceof Node)) return
-      // A select's or a "..." list opened from this panel is portalled to <body>.
-      if (target instanceof Element && target.closest('[data-app-select-menu], [data-portal-menu-content]')) return
+      // A select's or a "..." list opened from this panel is portalled to <body>. The phone sheet's backdrop closes on its own click (below), never at the first touch.
+      if (target instanceof Element && target.closest('[data-app-select-menu], [data-portal-menu-content], [data-fold-backdrop]')) return
       if (panelRef.current?.contains(target)) return
       if (anchorRef?.current?.contains(target)) return
       onCloseRef.current()
@@ -302,7 +305,17 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
       : { position: 'fixed', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', zIndex: 'var(--z-fold)' }
 
   const node = isMobile ? (
-    <div className="fixed inset-0 z-[var(--z-fold)] flex items-end justify-center" style={{ backgroundColor: 'var(--ui-backdrop)' }}>
+    <div
+      className="fixed inset-0 z-[var(--z-fold)] flex items-end justify-center"
+      style={{ backgroundColor: 'var(--ui-backdrop)' }}
+      data-fold-backdrop
+      onPointerDown={(event) => { pressedBackdropRef.current = event.target === event.currentTarget }}
+      onClick={(event) => {
+        if (event.target !== event.currentTarget) return
+        event.stopPropagation()
+        if (pressedBackdropRef.current) onCloseRef.current()
+      }}
+    >
       <div
         ref={panelRef}
         role="dialog"

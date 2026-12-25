@@ -169,6 +169,7 @@ new Function('require', 'module', 'exports', compiledPicker)((id: string) => {
   if (id === 'react/jsx-runtime') return require(id)
   if (id.startsWith('lucide-react/')) return { __esModule: true, default: () => null }
   if (id.includes('../shared/Modal')) return { __esModule: true, default: ({ children }: { children: React.ReactNode }) => React.createElement('div', null, children) }
+  if (id.endsWith('/Sentences.tsx')) return { __esModule: true, default: ({ text }: { text?: unknown }) => text ?? null }
   // Stubbed like Modal above: this test pins the actor-scope late-write
   // guard around the GET (does a loaded preset actually reach the mounted
   // tree, and does Loading clear), not SuggestionTextInput's own combobox

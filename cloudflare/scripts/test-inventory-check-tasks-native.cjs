@@ -1100,7 +1100,15 @@ async function ownCount(w) {
   const named = await waitingTask(w, { counter: 'approver' })
   assert.equal(await canApproveOn(w, named, 'approver'), false, 'the board says so too'); const refused = await approve(w, named, 'approver')
   assert.equal(refused.status, 403); assert.equal(refused.json.code, 'inventory_check_self_approval'); assert.equal(approvalOf(w, named), 'waiting')
+  // the page is told why Approve is off (owner A195: T-4 had no Approve and said nothing), and only the account the rule stops is told
+  const blocked = async (id, who) => (await taskOf(w, id, who)).approve_blocked
+  assert.equal(await blocked(named, 'approver'), 'own_count', 'the board says why')
+  w.as('approver'); assert.equal((await w.get(`/tasks/${named}`)).json.task.approve_blocked, 'own_count', 'and so do the details')
+  assert.equal(await blocked(named, 'admin'), undefined, 'an approver who did not count it has no reason'); assert.equal(await blocked(named, 'picker2'), undefined, 'nor does an account that may not approve at all')
+  const open = (await w.issue([110])).json.item.id
+  assert.equal(await blocked(open, 'approver'), undefined, 'an open task that does not wait has none')
   assert.equal(await canApproveOn(w, named, 'admin'), true); assert.equal((await approve(w, named, 'admin')).status, 200, 'another approver may')
+  assert.equal(await blocked(named, 'approver'), undefined, 'and a closed task has none')
   // form 2: counts made outside the task by the approver complete it
   const outside = (await w.issue([100, 101])).json.item.id
   await sleep(4)
@@ -1110,12 +1118,14 @@ async function ownCount(w) {
   assert.equal((await taskOf(w, outside, 'approver')).can_approve, false); assert.equal((await w.get(`/tasks/${outside}`)).json.can_approve, false)
   w.as('approver'); assert.equal((await w.get(`/tasks/${outside}`)).json.can_approve, false, 'the details agree with the board and the route')
   assert.equal(await canApproveOn(w, outside, 'admin'), true)
+  assert.equal(await blocked(outside, 'approver'), 'own_count', 'a count made outside the task blocks the same way, and says so')
   // a count that another person made later is the one in effect: the approver no longer stands behind the figure
   const replaced = (await w.issue([100])).json.item.id
   await sleep(4)
   assert.equal((await w.count([100], { who: 'approver' })).status, 201); assert.equal(approvalOf(w, replaced), 'waiting'); assert.equal(await canApproveOn(w, replaced, 'approver'), false)
   await sleep(4); assert.equal((await w.count([100], { who: 'checker' })).status, 201)
   assert.equal(await canApproveOn(w, replaced, 'approver'), true, 'a later count by someone else is the one in effect')
+  assert.equal(await blocked(replaced, 'approver'), undefined, 'so there is no reason to give')
   assert.equal((await approve(w, replaced, 'approver')).status, 200)
   // a sole approver may approve their own count
   const sole = await waitingTask(w, { products: [104, 105], counter: 'approver' })

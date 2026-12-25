@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useEffect, useState, type KeyboardEvent } from 'react'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import ChevronUp from 'lucide-react/dist/esm/icons/chevron-up.js'
@@ -82,7 +83,7 @@ export default function InventoryCheckLotEntries({ product, carried, loadLots, o
     setEmptied(previous => quantity > 0 ? previous.filter(candidate => !same(candidate)) : previous.some(same) ? previous.map(candidate => same(candidate) ? moved : candidate) : [...previous, moved])
   }
   if (lots.state === 'loading') return <p data-popover-loading role="status" className="px-1 py-2 text-gray-500 dark:text-gray-400">{tr('inventory_check_popover_loading', 'Loading received dates…')}</p>
-  if (lots.state === 'failed') return <p data-popover-failed role="alert" className="ui-error-field my-1">{tr('inventory_check_popover_failed', 'Received dates could not be loaded. Close and open again.')}</p>
+  if (lots.state === 'failed') return <p data-popover-failed role="alert" className="ui-error-field my-1"><Sentences text={tr('inventory_check_popover_failed', 'Received dates could not be loaded. Close and open again.')} /></p>
   // No stocked date: the popover counts one total instead (its own box).
   if (lots.rows.length === 0) return null
   // Dates just read that cannot tell the whole story give way to the popover's one total (a row that carries its dates has already decided that).
