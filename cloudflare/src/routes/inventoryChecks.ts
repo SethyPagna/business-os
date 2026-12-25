@@ -15,6 +15,7 @@ import type { StockInCommitLine } from './stockInCommit'
 import { bumpVersions, cacheIdentity, cachedJsonResponse, getVersionWithFallback, getVersionsWithFallback } from '../lib/cache'
 import { stockVisibleProductSql } from '../lib/productStockGuard'
 import { canApproveInventoryCounts, canApproveInventoryCountTasks, ownCountBars, canIssueInventoryCountTasks, canWorkInventoryCountTasks, getInventoryCheckAccess, InventoryCheckQueryError } from '../lib/inventoryCheckAccess'
+import { unitsForViewer } from '../lib/countSpread'
 import { icTasksNamespace, readTaskCountedUnits, readTaskDetails, readTaskProducts, readTaskRow, readTaskRows, tasksCountedBy, type TaskRow } from '../lib/inventoryCheckTasks'
 import { canonicalProductsRequest, checkStateRestriction, inventoryChecksVersion, LIST_MAX_PAGE_SIZE, planInventoryList, projectInventoryList, readCheckStateSets, readCheckSummary, type CheckStateSets } from '../lib/inventoryCheckList'
 import { parseOverlayIds, readInventoryOverlay } from '../lib/inventoryCheckOverlay'
@@ -397,9 +398,9 @@ app.get('/tasks/:id', async c => {
   const db = getDb(c.env), organization = user.organization_id ?? null, id = c.req.param('id'), limits = getInventoryCheckTaskLimits(c.env)
   const row = /^[A-Za-z0-9_-]{1,128}$/.test(id) ? await readTaskRow(db, { organization, id }) : null
   if (!row) throw new InventoryCheckSessionError(404, 'inventory_check_task_not_found')
-  const [details, differences, approvable] = await Promise.all([readTaskDetails(db, { organization, id, limit: limits.taskEventsShown }),
+  const [details, units, approvable] = await Promise.all([readTaskDetails(db, { organization, id, limit: limits.taskEventsShown }),
     readTaskCountedUnits(db, { organization, id, limit: limits.maxProducts }), approvableTasks(c.env, user, [row])])
-  const seeStock = access.fields.stock
+  const seeStock = access.fields.stock, differences = unitsForViewer(units, access.fields.received)
   const view = taskView(row, user, approvable.has(id)), approved = row.approval_state === 'approved'
   return c.json({ task: view, issued: { by: view.issued_by, at: row.started_at }, picked_up: row.pickup_id ? { by: row.picker, at: row.picked_at } : null,
     approval: { state: view.approval_state, waiting_at: view.waiting_at, approved_by: view.approved_by, approved_at: view.approved_at },

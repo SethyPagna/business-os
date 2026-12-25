@@ -489,7 +489,7 @@ async function setTotal(w, total) {
 async function totalFewer(w) {
   shelf(w)
   const unit = await countedTotal(w, 12)
-  assert.equal(unit.scope, 'branch'); assert.equal(unit.batch_id, 1301)
+  assert.equal(unit.scope, 'branch'); assert.equal(unit.batch_id, C_DATE, 'one date cannot hold it: a page that sends one line keeps the newest')
   assert.deepEqual(unit.spread, [{ batch_id: 1301, received_at: '2026-09-02', expiry_date: null, from: 2, to: 0 }, { batch_id: 1302, received_at: '2026-09-09', expiry_date: null, from: 6, to: 4 }])
   const product = w.row('SELECT stock_quantity FROM products WHERE id=130').stock_quantity
   const answered = await post(w, spreadBody(w, unit)); assert.equal(answered.status, 200, JSON.stringify(answered.json))
@@ -505,6 +505,15 @@ async function totalOneDate(w) {
   assert.deepEqual(onShelf(w), [1, 6, 8, 15]); assert.deepEqual(moves(w), [[1301, 'remove', 1, 2]])
   const label = w.row('SELECT label FROM action_history WHERE id=?', answered.json.action_history_id).label
   assert.equal(label, 'Set Lotted 130 on 1 received date')
+}
+/** The page of release 38 sends one line on batch_id. It is never refused where it was accepted before. */
+async function totalOlderPage(w) {
+  shelf(w)
+  let answered = await post(w, bodyOf(w, await countedTotal(w, 12), BRANCH)); assert.equal(answered.status, 200, JSON.stringify(answered.json))
+  assert.deepEqual(onShelf(w), [2, 6, 4, 12])
+  await sleep(4)
+  answered = await post(w, bodyOf(w, await countedTotal(w, 11, 12), BRANCH)); assert.equal(answered.status, 200, JSON.stringify(answered.json))
+  assert.deepEqual(onShelf(w), [1, 6, 4, 11], 'one date holds it: the oldest')
 }
 async function totalMore(w) {
   await setTotal(w, 19)
@@ -540,6 +549,8 @@ async function totalByHand(w) {
   await refuse({ lots: [body.lots[0], { ...body.lots[1], quantity: 2 }] }, 409, 'stock_conflict')
   await refuse({ lots: [body.lots[0]] }, 409, 'stock_conflict')
   await refuse({ lots: [body.lots[0], { batchId: C_DATE, quantity: 6, expectedLotQuantity: 8 }] }, 409, 'stock_conflict')
+  await refuse({ lots: [...body.lots, { batchId: C_DATE, quantity: 7, expectedLotQuantity: 8 }] }, 409, 'stock_conflict')
+  await refuse({ lots: [...body.lots, { batchId: C_DATE, quantity: 8, expectedLotQuantity: 8 }] }, 409, 'stock_conflict')
   await refuse({ total: 13 }, 409, 'stock_conflict')
   await refuse({ total: -1 }, 400, 'invalid_stock_set')
   await refuse({ total: '12' }, 400, 'invalid_stock_set')
@@ -577,7 +588,7 @@ async function totalOtherBranch(w) {
   assert.equal((await post(w, spreadBody(w, unit))).status, 200)
   assert.deepEqual(other(), before)
 }
-const TOTALS = { totalFewer, totalOneDate, totalMore, totalNone, totalBeyondNewest, totalSold, totalRaced, totalByHand, totalOnce, totalFromNothing, totalUncovered, totalOtherBranch }
+const TOTALS = { totalFewer, totalOneDate, totalOlderPage, totalMore, totalNone, totalBeyondNewest, totalSold, totalRaced, totalByHand, totalOnce, totalFromNothing, totalUncovered, totalOtherBranch }
 
 const SCENARIOS = { ...TOTALS, datesAnswerLost, datesAnswerNever, datesAnswerUnread, datesDust, undoDateGone, undoSeeks, setUnits, plainShapes, datesNotBranch, singleCountPartOfProduct, countedTotalIsSet, approveRace, closeRace, closeRaceOwnCount, closeRaceOtherCounter,
   datesStale, datesRaced, datesSwapped, datesBranchMoved, datesOneMoved, datesSet, undoRefusedWhole, datesKeepTheRest, datesDecimals, datesOnce, datesRefusedShapes, datesStatements }

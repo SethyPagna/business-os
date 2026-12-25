@@ -388,8 +388,8 @@ async function stockUnits(db: D1Compat, organization: number | null, rows: Count
   const lines = (dated.length ? results.shift()?.results ?? [] : []) as LotLineRow[]
   const landing = new Map<number, { batch_id: number; received_at: string | null }>()
   if (totals.length) for (const lot of (results.shift()?.results ?? []) as Array<{ product_id: number; batch_id: number; received_at: string | null }>) landing.set(Number(lot.product_id), { batch_id: Number(lot.batch_id), received_at: lot.received_at })
-  // A total goes on the dates as they are NOW (owner A203). The Set then lands on the first of them, so an older page lands there too. No stocked date, or dates
-  // that cannot hold the shortage: no spread, and the choice above stands.
+  // A total goes on the dates as they are NOW (owner A203). No stocked date, or dates that cannot hold the shortage: no spread, and the choice above stands.
+  // A page that does not know `spread` writes ONE line on batch_id: that is the spread's date only when one date holds the whole difference; otherwise the newest, as before.
   const spreads = new Map<number, NonNullable<TaskStockDifference['spread']>>()
   if (totals.length) {
     const dates = (results.shift()?.results ?? []) as Array<{ product_id: number; batch_id: number; received_at: string | null; expiry_date: string | null; quantity: number }>
@@ -400,7 +400,7 @@ async function stockUnits(db: D1Compat, organization: number | null, rows: Count
       const made = spread.map((line) => { const date = own.find((candidate) => Number(candidate.batch_id) === line.batchId)!
         return { batch_id: line.batchId, received_at: date.received_at ?? null, expiry_date: date.expiry_date || null, from: line.from, to: line.to } })
       spreads.set(Number(row.product_id), made)
-      landing.set(Number(row.product_id), { batch_id: made[0].batch_id, received_at: made[0].received_at })
+      if (made.length === 1) landing.set(Number(row.product_id), { batch_id: made[0].batch_id, received_at: made[0].received_at })
     }
   }
   const units: StockUnit[] = []
