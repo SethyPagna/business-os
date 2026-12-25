@@ -4,7 +4,7 @@
 // The move's tables are made here, not by a migration. They are created first and dropped last: a trigger whose tables are
 // missing would fail every write.
 
-import { CopyRefusal, planSchema, quoteIdent, ridColumnFor, type MasterRow } from './dbCopyCore'
+import { CopyRefusal, MOVE_GEN_KEY_PREFIX, planSchema,quoteIdent, ridColumnFor, type MasterRow } from './dbCopyCore'
 import { stmt, type SqlDriver, type StmtResult } from './sql/driver'
 import { SqlError } from './sql/errors'
 
@@ -240,8 +240,8 @@ async function keyMapMatches(driver: SqlDriver, { table, rid, keys }: TableCaptu
  * database. It is kept in the route row; a later run uses that and refuses another choice.
  *
  * A `gen` starts one log here: once that log is removed, the same `gen` is refused, because the new log starts at 1 again
- * and a follower of the old one would skip changes. The mark stays in system_flags after removal. It names the phase too,
- * so the mark copied from the other database does not refuse the follower's own install.
+ * and a follower of the old one would skip changes. The mark stays in system_flags after removal. It is this database's
+ * own: the copy leaves it out, and its negative row number is one D1 never gives a new row.
  */
 export async function installCapture(driver: SqlDriver, options: GroupOptions & { phase: MovePhase; gen: number; withoutKeyMap?: readonly string[] }): Promise<{ gapTables: string[] }> {
   const tablesPerGroup = tablesPerGroupOf(options)
@@ -252,7 +252,7 @@ export async function installCapture(driver: SqlDriver, options: GroupOptions & 
   const begun = route !== undefined
   const unmapped = keyMapChoice(options.withoutKeyMap ?? route?.unmapped ?? [])
   if (route && unmapped.join() !== route.unmapped.join()) throw new CopyRefusal('move_key_map_choice_differs')
-  const genMark = `database_move_gen:${options.phase}:${options.gen}`
+  const genMark = `${MOVE_GEN_KEY_PREFIX}${options.gen}`
   if (!begun) {
     const [marked] = await driver.atomic([stmt('SELECT 1 AS used FROM system_flags WHERE key=?', [genMark])], { readOnly: true })
     if (marked.rows.length) throw new CopyRefusal('move_gen_used')
@@ -269,7 +269,7 @@ export async function installCapture(driver: SqlDriver, options: GroupOptions & 
     ...CREATE_TABLES.map((sql) => stmt(sql)),
     ...GUARDS.filter((guard) => present.get(guard.name)?.sql !== guard.sql)
       .flatMap((guard) => [...(present.has(guard.name) ? [stmt(`DROP TRIGGER ${quoteIdent(guard.name)}`)] : []), stmt(guard.sql)]),
-    ...(begun ? [] : [stmt('INSERT INTO system_flags(key, value) VALUES(?, ?)', [genMark, '1'])]),
+    ...(begun ? [] : [stmt('INSERT INTO system_flags(rowid, key, value) SELECT min(coalesce(min(rowid), 0) - 1, -1), ?, ? FROM system_flags', [genMark, '1'])]),
     stmt(`INSERT INTO ${MOVE_ROUTE_TABLE}(id, phase, gen, unmapped) SELECT 1, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM ${MOVE_ROUTE_TABLE} WHERE id=1)`, [options.phase, options.gen, unmapped.join()]),
     ...(begun ? wanted.map((one) => stmt(`INSERT OR IGNORE INTO ${MOVE_GAP_TABLE}(tbl) VALUES(?)`, [one.table])) : []),
   ])

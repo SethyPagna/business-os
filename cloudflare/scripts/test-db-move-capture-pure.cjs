@@ -497,11 +497,7 @@ async function removeShut(core) {
   }
   const all = writers.length * 3
   let gen = 0
-  const install = async () => {
-    await core.installCapture(driver, { phase: 'live', gen: (gen += 1) })
-    // Its mark is a system_flags row of its own; the probes delete the table's newest row and must find the writer's.
-    db.exec("DELETE FROM system_flags WHERE key LIKE 'database_move_gen:%'")
-  }
+  const install = () => core.installCapture(driver, { phase: 'live', gen: (gen += 1) })
   for (const [phase, hold] of [['left', null], ['returning', null], ['follower', null], ['holding', 3600], ['holding', -1], ['ready', null]]) {
     await install()
     setRoute(db, phase, hold === null ? null : now(db) + hold)
@@ -592,12 +588,38 @@ async function genOnce(core) {
   const before = master(db)
   await assert.rejects(core.installCapture(driver, { phase: 'live', gen: 5 }), /move_gen_used/)
   assert.deepEqual(master(db), before, 'a refused gen writes nothing')
-  // The other database holds a copy of the mark and installs in its own phase with the same number.
-  await core.installCapture(driver, { phase: 'follower', gen: 5 })
-  await core.removeCapture(driver, { confirmPhase: 'follower' })
+  for (const phase of ['ready', 'follower', 'left']) await assert.rejects(core.installCapture(driver, { phase, gen: 5 }), /move_gen_used/, `the same gen as ${phase}`)
   await core.installCapture(driver, { phase: 'live', gen: 6 })
   assert.equal(await complete(core, driver), true)
-  console.log('PASS the same gen cannot start a second log')
+  console.log('PASS the same gen cannot start a second log, in any phase')
+}
+
+/** The mark of a gen belongs to its own database: it is not copied, and the shop's writes never take its row number. */
+async function markStaysPut(core) {
+  const source = migrated()
+  const target = migrated()
+  const columns = source.prepare('PRAGMA table_info(system_flags)').all().map((column) => column.name)
+  const page = (db) => db.prepare(core.pageSql('system_flags', columns, 'rowid', null, 500)).all().map((row) => ({ ...row }))
+  const marks = (db) => db.prepare("SELECT rowid AS r, key FROM system_flags WHERE key LIKE 'database_move_gen:%'").all().map((row) => `${row.r}:${row.key}`)
+  await installed(core, source)
+  target.exec('DELETE FROM system_flags')
+  for (const { r, ...values } of page(source)) target.exec(`INSERT INTO system_flags(rowid, ${columns.join(',')}) VALUES(${r}, ${Object.values(values).join(',')})`)
+  await installed(core, target, { phase: 'follower' })
+  const own = marks(target)
+  const sent = log(source).length
+  permitted(source, () => {})
+  const tail = log(source).slice(sent)
+  assert.ok(tail.length && tail.every((entry) => entry.startsWith('system_flags:')), 'the permit row is logged')
+  target.exec('UPDATE _move_route SET apply_pass = 1')
+  for (const entry of tail) {
+    const rid = entry.split(':')[1]
+    if (!source.prepare('SELECT 1 FROM system_flags WHERE rowid = ?').get(rid)) target.prepare('DELETE FROM system_flags WHERE rowid = ?').run(rid)
+  }
+  assert.deepEqual(marks(target), own, "the follower's mark is still there")
+  assert.deepEqual(page(target), page(source), 'the rows the copy compares are equal')
+  assert.ok(!JSON.stringify(page(source)).includes('database_move_gen'), 'a page holds no mark')
+  assert.ok(own.length === 1 && own[0].startsWith('-'), 'one mark, with a negative row number')
+  console.log('PASS the mark of a gen stays on its own database')
 }
 
 /**
@@ -893,7 +915,7 @@ async function sameAsThreeReads(core) {
   console.log(`PASS ${after.length} statements: same rows, log, key map, counts and errors as with the separate refusal (${refused} refused)`)
 }
 
-const CHECKS = [planIgnoresTheMove, everyTable, everyPhase, writeShapes, cutOff, smallGroups, repair, gapStays, removeShut, unsupportedKeys, keyMapLeftOut, genOnce, logNumbers, rareShapes, savesDuringInstall, twoInstalls, sameAsThreeReads, sweep]
+const CHECKS = [planIgnoresTheMove, everyTable, everyPhase, writeShapes, cutOff, smallGroups, repair, gapStays, removeShut, unsupportedKeys, keyMapLeftOut, genOnce, markStaysPut, logNumbers, rareShapes, savesDuringInstall, twoInstalls, sameAsThreeReads, sweep]
 
 async function main() {
   const core = load()
