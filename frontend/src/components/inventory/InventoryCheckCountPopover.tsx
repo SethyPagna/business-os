@@ -3,7 +3,7 @@ import { Component, Suspense, useEffect, useRef, useState, type KeyboardEvent, t
 import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import type { InventoryCheckLotRow, InventoryCheckLotsAnswer, InventoryCheckProduct, InventoryCheckTranslator } from '../../types/inventoryChecks.ts'
-import { countProgress, datesMissBranch, lotTotals,type LotDraft } from './inventoryCheckLots.ts'
+import { countCheck, datesMissBranch, lotTotals, type LotDraft } from './inventoryCheckLots.ts'
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import { loadLotEntries } from './inventoryCheckLotChunk.ts'
 // The per-received-date entries are code only a viewer with ic_lot_counts on needs: they load as their own chunk, started when the list draws (preloadLotEntries), so they are there before any tap.
@@ -18,13 +18,13 @@ class LotEntriesBoundary extends Component<{ failed: (retry: () => void) => Reac
   static getDerivedStateFromError() { return { failed: true } }
   render() { return this.state.failed ? this.props.failed(() => { this.props.onRetry(); this.setState({ failed: false }) }) : this.props.children }
 }
-import { finiteQuantity, parseCount } from './InventoryCheckCountEditor.tsx'
+import { finiteQuantity, parseCount, signedDelta } from './InventoryCheckCountEditor.tsx'
 
 // The count popover of one row (the owner, 14 Nov: "clicking check shows the entries, and you enter there. Make it compact"). It opens from the row's status icon and renders its
 // real content from the first paint: the product, Reset, and the entries (owner, 24 Dec: the typed number sits beside the figure before it, so no matches / does-not-match buttons).
 //
-// The entries are per received date (batch) when ic_lot_counts is on: the product's batches at this branch are read ONCE when the popover opens (one request, one product, never the page),
-// a count box on each, the row total is their sum. A product that holds no batch here, or whose dates cannot tell the whole story (or any viewer / switch state that has none), counts one total. Counts are sellable units only.
+// The product's one total is on top. With ic_lot_counts on, its received dates sit folded under it: they are read ONCE when the popover opens (one request, one product, never the page) and figures typed on them
+// must add up to the total. A product that holds no batch here, or whose dates cannot tell the whole story (or any viewer / switch state that has none), has the total only. Counts are sellable units only.
 // Nothing here shows or reads cost. Typing only changes the page's draft; nothing is written until Submit (or the direct Set of a Full stock adjuster, which confirms its own before and after).
 
 export type InventoryCheckCountPopoverProps = {
@@ -50,13 +50,16 @@ export type InventoryCheckCountPopoverProps = {
   onCount: (product: InventoryCheckProduct, value: string) => void
   onLotCount: (product: InventoryCheckProduct, row: InventoryCheckLotRow, value: string) => void
   onClear: (product: InventoryCheckProduct) => void
+  onClearLots: (product: InventoryCheckProduct) => void
+  /** The last Submit refused this product. */
+  refused?: boolean
   /** Full stock adjusters: Set one batch to its typed figure now. Resolves the quantity the batch holds afterwards (its new quantity, or the figure the writer found when the stock had moved), or null when nothing changed. */
   onLotSet?: (product: InventoryCheckProduct, row: InventoryCheckLotRow, value: string) => Promise<number | null>
 }
 
 const tool = 'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-0 bg-transparent text-gray-600 hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 lg:h-9 lg:w-9 dark:text-gray-300 dark:hover:bg-zinc-800'
 
-export default function InventoryCheckCountPopover({ product, draft, byBatch, loadLots, canViewStock, canViewCounts = false, locked, t, statusIcon, statusText, statusWord, onClose, returnFocus, onAdvance, onCount, onLotCount, onClear, onLotSet }: InventoryCheckCountPopoverProps) {
+export default function InventoryCheckCountPopover({ product, draft, byBatch, loadLots, canViewStock, canViewCounts = false, locked, t, statusIcon, statusText, statusWord, onClose, returnFocus, onAdvance, onCount, onLotCount, onClear, onClearLots, refused = false, onLotSet }: InventoryCheckCountPopoverProps) {
   const tr = (key: string, fallback: string) => { const value = t(key); return value && value !== key ? value : fallback }
   // The row already carries its stocked batches (the list read them): the entries are drawn from them at the first paint, with no request. Only a row that says lots_more, or a list that did not carry
   // batches, reads them (one request, this product). A row that was changed on another device after the list was read (lots_stale) reads them too: a stock-in there adds a date this row does not carry.
@@ -89,26 +92,26 @@ export default function InventoryCheckCountPopover({ product, draft, byBatch, lo
     check()
     if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(check)
   }, [])
-  // The row can turn into a one-total row while this is open (the dates it just read do not add up), so without per-date counting nothing is waited for.
-  const ready = !perBatch || dates !== null
   const rows = dates ?? []
   // Dates read here that cannot tell the whole story (more than one count carries, or units on no date) give way to the one Total box.
   const batches = byBatch && rows.length > 0 && (!readHere || carried || !(more || datesMissBranch(product.quantity, rows)))
-  // Focus the first entry once the entries exist.
-  useEffect(() => { if (ready) bodyRef.current?.querySelector<HTMLInputElement>('input[data-popover-count]')?.focus() }, [ready])
+  // Focus the total.
+  useEffect(() => { bodyRef.current?.querySelector<HTMLInputElement>('input[data-popover-count]')?.focus() }, [])
 
   const stock = finiteQuantity(product.quantity) ? product.quantity : null
   const dated = lotTotals(draft?.lots)
   const total = parseCount(draft?.count ?? '')
   const delta = canViewStock && total.kind === 'valid' && typeof stock === 'number' ? total.value - stock : null
-  const progress = canViewStock && batches && dated.dates > 0 ? countProgress(carried ? product : { ...product, lot_rows: rows, lots_more: false, lots_stale: false }, draft?.lots) : null
+  const check = canViewStock && batches && dated.dates > 0 ? countCheck(carried ? product : { ...product, lot_rows: rows, lots_more: false, lots_stale: false }, draft) : null
+  const needTotal = check?.kind === 'no_total'
 
   function onEnter(event: KeyboardEvent<HTMLInputElement>) {
     if (event.nativeEvent.isComposing || event.key !== 'Enter') return
     event.preventDefault()
     const inputs = Array.from(bodyRef.current?.querySelectorAll<HTMLInputElement>('input[data-popover-count]') ?? [])
     const at = inputs.indexOf(event.currentTarget)
-    const next = inputs[at + 1]
+    // Enter in the total is done with the product; in a date it moves to the next date.
+    const next = event.currentTarget.getAttribute('data-popover-total') === null ? inputs[at + 1] : undefined
     if (next) { next.focus(); next.select() } else { onClose(); onAdvance?.() }
   }
   const input = 'h-10 w-14 lg:h-9 min-w-0 shrink-0 rounded-lg border px-2 text-right text-xs tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 read-only:opacity-60 dark:bg-gray-900'
@@ -118,17 +121,18 @@ export default function InventoryCheckCountPopover({ product, draft, byBatch, lo
   // The entries come first in the document so the keyboard walks them, then Reset, then Close; the header is drawn above them by `order-first`.
   return <div data-inventory-check-popover={String(product.id)} role="dialog" aria-label={tr('inventory_check_open_count', 'Check and count: {name}').replace('{name}', product.name)} className="flex w-[min(21rem,calc(100vw-1rem))] max-w-full flex-col p-2 text-xs text-gray-800 dark:text-gray-100">
     <div ref={bodyRef} data-popover-entries className="mt-1 min-w-0">
+      <div data-popover-single className="flex min-w-0 items-center gap-x-1.5 px-0.5">
+        <span className={`min-w-0 flex-1 font-semibold ${needTotal ? 'text-red-700 dark:text-red-300' : ''}`}>{tr('inventory_check_popover_total', 'Total')} *</span>
+        {delta !== null && delta !== 0 ? <span data-popover-delta className="shrink-0 font-semibold tabular-nums text-amber-800 dark:text-amber-200">{signedDelta(Math.round(delta * 10000) / 10000)}</span> : null}
+        <input data-popover-count data-popover-total type="text" inputMode="decimal" autoComplete="off" value={draft?.count ?? ''} readOnly={locked} placeholder={canViewStock && stock !== null ? String(stock) : ''} aria-label={`${tr('inventory_check_count', 'Count')}: ${product.name}`} aria-required="true" aria-invalid={total.kind === 'invalid' || needTotal ? true : undefined}
+          className={`${input} ${total.kind === 'invalid' || needTotal ? 'border-red-500' : delta !== null && delta !== 0 ? 'border-amber-500' : 'border-gray-300 dark:border-gray-600'}`}
+          onChange={event => onCount(product, event.target.value)} onFocus={event => event.currentTarget.select()} onKeyDown={onEnter} />
+      </div>
       {perBatch ? <LotEntriesBoundary key={entriesTry} onRetry={() => { InventoryCheckLotEntries = newLotEntries(); setEntriesTry(value => value + 1) }}
         failed={retry => <p data-popover-chunk-failed role="alert" className="ui-error-field flex items-center gap-1"><span className="min-w-0 flex-1 break-words"><Sentences text={tr('inventory_check_popover_chunk_failed', 'The received dates could not load. Your counts are kept.')} /></span>
           <button type="button" data-popover-action="retry-entries" className={tool} aria-label={tr('retry', 'Retry')} title={tr('retry', 'Retry')} onClick={retry}><RotateCcw className="h-4 w-4" aria-hidden="true" /></button></p>}>
         <Suspense fallback={<p data-popover-loading role="status" className="px-1 py-2 text-gray-500 dark:text-gray-400">{tr('inventory_check_popover_loading', 'Loading received dates…')}</p>}><InventoryCheckLotEntries key={row.reread} product={product} loadLots={loadLots!} carried={carried} onDates={(read, cut) => { setDates(read); setMore(cut) }}draftLots={draft?.lots} canViewCounts={canViewCounts} locked={locked} tr={tr} inputClass={input} toolClass={tool}
-        sumText={dated.dates > 0 && dated.valid ? String(dated.counted) : '—'} progress={progress} onLotCount={(row, value) => onLotCount(product, row, value)} onEnter={onEnter} onSet={onLotSet} /></Suspense></LotEntriesBoundary> : null}
-      {ready && !batches ? <div data-popover-single className="flex min-w-0 items-center gap-x-1.5 px-0.5">
-        <span className="min-w-0 flex-1 font-semibold">{tr('inventory_check_popover_total', 'Total')}</span>
-        <input data-popover-count data-popover-total type="text" inputMode="decimal" autoComplete="off" value={dated.dates > 0 ? '' : draft?.count ?? ''} readOnly={locked} placeholder={canViewStock && stock !== null ? String(stock) : ''} aria-label={`${tr('inventory_check_count', 'Count')}: ${product.name}`} aria-invalid={total.kind === 'invalid' ? true : undefined}
-          className={`${input} ${total.kind === 'invalid' ? 'border-red-500' : delta !== null && delta !== 0 ? 'border-amber-500' : 'border-gray-300 dark:border-gray-600'}`}
-          onChange={event => onCount(product, event.target.value)} onFocus={event => event.currentTarget.select()} onKeyDown={onEnter} />
-      </div> : null}
+        sumText={dated.dates > 0 && dated.valid ? `${dated.counted} / ${total.kind === 'valid' ? total.value : '—'}` : ''} check={check} refused={refused} onClearLots={() => onClearLots(product)} onLotCount={(row, value) => onLotCount(product, row, value)} onEnter={onEnter} onSet={onLotSet} /></Suspense></LotEntriesBoundary> : null}
     </div>
 
     <div data-popover-header className="order-first min-w-0">

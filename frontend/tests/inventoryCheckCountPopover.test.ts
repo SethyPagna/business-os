@@ -26,7 +26,7 @@ assert.equal(kinds({ recorded: 'not_checked', draft: { selected: true, count: '4
 assert.equal(kinds({ recorded: 'not_checked', draft: { selected: true, count: '' }, stock: 5 }), 'draft_empty', '"does not match" answered, count still to enter')
 assert.equal(kinds({ recorded: 'not_checked', draft: { selected: true, count: '4' }, stock: undefined }), 'draft_counted', 'a viewer without stock has nothing to compare: counted')
 assert.equal(kinds({ recorded: 'issue', pending: true, draft: { selected: true, count: '5' }, stock: 5 }), 'draft_ok', 'a draft is the newest word')
-const dated = (progress: Parameters<typeof rowStatusKind>[0]['progress']) => kinds({ recorded: 'ok', draft: { selected: true, count: '', lots: { 7: { count: '7', seen: 6 }, 8: { count: '9', seen: 10 } } }, stock: 16, progress })
+const dated = (check: Parameters<typeof rowStatusKind>[0]['check']) => kinds({ recorded: 'ok', draft: { selected: true, count: '16', lots: { 7: { count: '7', seen: 6 }, 8: { count: '9', seen: 10 } } }, stock: 16, check })
 assert.equal(dated({ kind: 'done', difference: 0, datesDiffer: true }), 'draft_issue', 'equal totals with dates that differ are never "matches stock"')
 assert.equal(dated({ kind: 'done', difference: 0, datesDiffer: false }), 'draft_ok')
 assert.equal(dated({ kind: 'done', difference: -2, datesDiffer: true }), 'draft_issue')
@@ -73,6 +73,7 @@ const base = {
   onNote: (item: InventoryCheckProduct, value: string) => { calls.push(['note', item.id, value]) },
   onLotCount: (item: InventoryCheckProduct, row: InventoryCheckLotRow, value: string) => { calls.push(['lot', item.id, row.batchId, value]) },
   onClear: (item: InventoryCheckProduct) => { calls.push(['clear', item.id]) },
+  onClearLots: (item: InventoryCheckProduct) => { calls.push(['clearLots', item.id]) },
 }
 const harness = await createHarness({})
 const live: MountedSurface[] = []
@@ -85,7 +86,11 @@ const inPopover = (s: MountedSurface, attribute: string) => s.findAll(node => no
 const action = (s: MountedSurface, name: string) => s.find(node => node.getAttribute('data-popover-action') === name && popover(s).contains(node), `popover action ${name}`)
 const flat = (node: MemoryNode) => node.textContent.replace(/\s+/g, ' ').trim()
 const isDisabled = (node: MemoryNode) => node.getAttribute('disabled') !== null || (node as unknown as { disabled?: boolean }).disabled === true
-const open = async (s: MountedSurface, id = 701) => { await s.click(statusButton(s, id)); await s.settle?.() }
+const open = async (s: MountedSurface, id = 701) => {
+  await s.click(statusButton(s, id)); await s.settle?.()
+  const fold = s.findAll(node => node.getAttribute('data-popover-action') === 'toggle-dates' && node.getAttribute('aria-expanded') === 'false')[0]
+  if (fold) await s.click(fold)
+}
 
 const cases: Array<[string, () => Promise<void>]> = [
   ['nothing is read for the page: with batch counting on, no batch request is made by drawing rows, and nothing is open or ticked', async () => {
@@ -116,25 +121,32 @@ const cases: Array<[string, () => Promise<void>]> = [
     await open(s)
     assert.deepEqual(loads.map(load => load.productId), [701, 701], 'opening again reads again (fresh figures), one request each time')
   }],
-  ['typing a batch count reaches the page per batch; the row total is the sum of the batches typed and the difference is measured on them', async () => {
+  ['typing a batch count reaches the page per batch; the dates are set beside the typed total and the one difference is total minus Now', async () => {
     // The list rows carry their dates; the row's status can only judge a count against dates it knows.
     const s = await mount({ products: [{ ...product, lot_rows: lotsOf(701) }, other], drafts: { 701: { selected: true, count: '8', checked: false, note: '', lots: { 91: { count: '5', seen: 6 }, 92: { count: '3', seen: 3 } } } } })
     await open(s)
     const box =(id: number) => inPopover(s, 'data-popover-lot-count').find(node => node.getAttribute('data-popover-lot-count') === String(id)) as MemoryNode
     assert.equal((box(91) as unknown as { value?: string }).value, '5'); assert.equal((box(92) as unknown as { value?: string }).value, '3')
-    assert.equal(flat(inPopover(s, 'data-popover-sum')[0]), '8', 'the total is the sum of the batches')
-    assert.equal(flat(inPopover(s, 'data-popover-delta')[0]), '−1', 'one short on one batch, against what that batch showed')
+    assert.equal(flat(inPopover(s, 'data-popover-sum')[0]), '8 / 8', 'the dates beside the typed total')
+    assert.equal(flat(inPopover(s, 'data-popover-delta')[0]), '−1', 'total 8 against Now 9')
     await s.type(box(91), '6')
     assert.deepEqual(calls.at(-1), ['lot', 701, 91, '6'], 'the count goes to the page with the batch it belongs to')
     assert.equal(statusButton(s, 701).getAttribute('data-check-status-kind'), 'draft_issue', 'the row’s icon already shows the draft: differs')
   }],
-  ['each date line shows its own difference; the total shows one only when every date is counted, else how many are left', async () => {
+  ['one signed difference, beside Total; no date line has one; the fold says what is wrong with the dates', async () => {
     const s = await mount({ drafts: { 701: { selected: true, count: '15', checked: false, note: '', lots: { 91: { count: '15', seen: 6 } } } } })
     await open(s)
     const texts = (attribute: string) => inPopover(s, attribute).map(node => flat(node))
-    assert.deepEqual([texts('data-popover-lot-delta'), texts('data-popover-delta'), texts('data-popover-left')], [['+9'], [], ['1 date left']])
-    await s.render({ ...base, drafts: { 701: { selected: true, count: '15', checked: false, note: '', lots: { 91: { count: '5', seen: 6 }, 92: { count: '10', seen: 3 } } } } })
-    assert.deepEqual([texts('data-popover-lot-delta'), texts('data-popover-delta'), texts('data-popover-left')], [['−1', '+7'], ['+6'], []])
+    const read = () => [texts('data-popover-lot-delta'), texts('data-popover-delta'), texts('data-popover-left')]
+    assert.deepEqual(read(), [[], ['+6'], ['1 date left']])
+    const dates = (count: string, first: string, second: string) => s.render({ ...base, drafts: { 701: { selected: true, count, checked: false, note: '', lots: { 91: { count: first, seen: 6 }, 92: { count: second, seen: 3 } } } } })
+    await dates('15', '5', '10'); assert.deepEqual(read(), [[], ['+6'], []])
+    await dates('15', '6', '1'); assert.deepEqual(read(), [[], ['+6'], ['8 missing']])
+    await dates('8', '6', '3'); assert.deepEqual(read(), [[], ['−1'], ['1 too many']])
+    await dates('', '6', '3'); assert.deepEqual(read(), [[], [], []])
+    assert.equal(inPopover(s, 'data-popover-total')[0].getAttribute('aria-invalid'), 'true', 'dates without a total: the total is asked for')
+    await s.click(action(s, 'clear-lots'))
+    assert.deepEqual(calls.at(-1), ['clearLots', 701], 'the Reset of the fold clears the dates only')
   }],
   ['a per-date entry that holds a typed number wears the row highlight; an empty one does not', async () => {
     const s = await mount({ drafts: { 701: { selected: true, count: '5', checked: false, note: '', lots: { 91: { count: '5', seen: 6 } } } } })
@@ -143,20 +155,13 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.ok(line(91).className.includes(UNSAVED_ROW_CLASS), 'typed')
     assert.ok(!line(92).className.includes(UNSAVED_ROW_CLASS), 'empty')
   }],
-  ['the row’s own count box shows the sum, is read-only while batches are counted, and touching it opens the same popover', async () => {
-    loads.length = 0
-    const s = await mount({ drafts: { 701: { selected: true, count: '8', checked: false, note: '', lots: { 91: { count: '5', seen: 6 }, 92: { count: '3', seen: 3 } } } } })
+  ['the row’s own count box is the typed total, never read-only, dates or not', async () => {
+    const s = await mount({ drafts: { 701: { selected: true, count: '8', checked: false, note: '', lots: { 91: { count: '5', seen: 6 } } } } })
     const input = s.find(node => node.getAttribute('data-check-count') !== null && row(s, 701).contains(node), 'row count')
     assert.equal((input as unknown as { value?: string }).value, '8')
-    assert.ok(input.getAttribute('readonly') !== null || (input as unknown as { readOnly?: boolean }).readOnly === true, 'the sum is read-only: batches are counted in the popover')
-    // The harness's DOM has no native click(); the row calls click() on its own status button (a real browser dispatches the click the menu listens to), so the stub forwards it as that click.
-    const trigger = statusButton(s, 701); let forwarded = 0
-    ;(trigger as unknown as { click: () => void }).click = () => { forwarded++ }
-    await s.click(input)
-    assert.equal(forwarded, 1, 'touching the sum clicks the row’s status button')
-    await s.click(trigger) // what the browser does with that click()
-    assert.equal(popoverOpen(s), true, 'touching it opens the popover')
-    assert.deepEqual(loads.map(load => load.productId), [701])
+    assert.ok(!(input.getAttribute('readonly') !== null || (input as unknown as { readOnly?: boolean }).readOnly === true))
+    await s.type(input, '9')
+    assert.deepEqual(calls.at(-1), ['count', 701, '9'])
   }],
   ['a product with no batch counts one total: the popover shows a single Total box; the switch off (or a viewer without stock) reads no batch at all', async () => {
     loads.length = 0
@@ -185,7 +190,7 @@ const cases: Array<[string, () => Promise<void>]> = [
   ['the only actions are Reset and Close, both icons with a name; no check or x button; Reset needs something to clear', async () => {
     const s = await mount()
     await open(s)
-    const names = s.findAll(node => node.tagName === 'BUTTON' && node.getAttribute('data-popover-action') !== null && popover(s).contains(node)).map(node => node.getAttribute('data-popover-action'))
+    const names = s.findAll(node => node.tagName === 'BUTTON' && node.getAttribute('data-popover-action') !== null && popover(s).contains(node)).map(node => node.getAttribute('data-popover-action')).filter(name => name !== 'toggle-dates')
     assert.deepEqual(names, ['clear', 'close'])
     assert.equal(isDisabled(action(s, 'clear')), true, 'nothing to clear yet')
     for (const name of names) {
@@ -215,7 +220,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     let s = await mount()
     await open(s)
     assert.equal(inPopover(s, 'data-popover-failed').length, 1, 'the failure is shown, not an empty list')
-    assert.equal(inPopover(s, 'data-popover-lot').length + inPopover(s, 'data-popover-single').length, 0, 'no entries to fill in')
+    assert.deepEqual([inPopover(s, 'data-popover-lot').length, inPopover(s, 'data-popover-single').length], [0, 1], 'no date to fill in; the total can still be typed')
     assert.equal(isDisabled(action(s, 'clear')), true, 'and nothing to reset')
     failLoads = false
     await s.unmount(); live.pop()

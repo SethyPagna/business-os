@@ -50,7 +50,7 @@ import { countDraftBaseKey, judgeRestored, keepsMovedMark, markStockMoved, moved
 import { checkDaysOf, dayChipsOf, type CheckDay } from './inventoryCheckDays.ts'
 import { finiteQuantity, parseCount } from './InventoryCheckCountEditor.tsx'
 import { fixStockOpening, fixStockRequestId, type FixStockOpening } from './inventoryCheckFixStock.ts'
-import { countsByTotal, countTextFromLots, datesMissBranch, incompleteLotAnswers, lotsSeenNow, lotSubmissionLine, lotTotals, rowSetPlan, splitSubmission, staleLotFigures, stockedDatesOf, uncountedDates, type SubmissionLotLine } from './inventoryCheckLots.ts'
+import { countCheck, countDiffers, countsByTotal, datesMissBranch, incompleteLotAnswers, lotLines, lotsSeenNow, lotTotals, rowSetPlan, splitSubmission, staleLotFigures, stockedDatesOf, uncountedDates, type SubmissionLotLine } from './inventoryCheckLots.ts'
 import { adjustStock } from '../../api/inventoryWriteTransport.ts'
 import { readInventoryCheckSessionUnits, readInventoryCheckSessionUnitsAll, readInventoryCheckTaskDetails } from '../../api/inventoryChecksTransport.ts'
 import { approveThenOfferSet, approveThenOfferSubject, type ShownUnits } from './inventoryCheckTaskApproveFlow.ts'
@@ -139,7 +139,7 @@ function isStaleConflict(cause: unknown) {
   return status === 409 && code !== 'inventory_check_owner_required'
 }
 /** What the list holds for one picked or counted product until Submit: the row's own fields plus the name and the stock the person saw. */
-type SubmissionLine = { productId: number; countedQuantity: number; seenQuantity: number | null; checked: boolean; note?: string } | SubmissionLotLine
+type SubmissionLine = { productId: number; countedQuantity: number; seenQuantity: number | null; checked: boolean; note?: string; lots?: SubmissionLotLine['lots'] }
 type DraftEntry = CountDraftEntry
 const COUNTS_WORK_KEY = 'inventory-check:counts'
 const MAX_SUBMISSION = 500
@@ -862,43 +862,33 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     })
   }
   const draftHandlers = {
-    // A typed total replaces any figures typed by date: a product is counted one way or the other.
-    onCount: (product: InventoryCheckProduct, value: string) => patchDraft(product, current => ({ count: value, checked: false, selected: value.trim() !== '' ? true : current.selected, lots: undefined, stocked: undefined })),
-    onClear: (product: InventoryCheckProduct) => patchDraft(product, () => ({ count: '', checked: false, selected: false, note: '', lots: undefined })),
+    // The total is the person's own figure: it never clears the typed dates, and typing a date never changes it.
+    onCount: (product: InventoryCheckProduct, value: string) => patchDraft(product, current => ({ count: value, checked: false, selected: value.trim() !== '' ? true : current.selected })),
+    onClear: (product: InventoryCheckProduct) => patchDraft(product, () => ({ count: '', checked: false, selected: false, note: '', lots: undefined, stocked: undefined })),
+    onClearLots: (product: InventoryCheckProduct) => patchDraft(product, () => ({ lots: undefined, stocked: undefined })),
     onNote: (product: InventoryCheckProduct, value: string) => patchDraft(product, () => ({ note: value })),
     // "Count is right": a count typed by date is from now on measured against what each date holds now, or the next Submit would be refused again.
     onConfirmMoved: (product: InventoryCheckProduct) => patchDraft(product, current => { const lots = lotsSeenNow(product, current.lots); return { stockMoved: undefined, ...(lots ? { lots } : {}) } }),
-    // A count typed on one received date (ic_lot_counts): the row's count is the sum of its dates.
+    // A count typed on one received date (ic_lot_counts). The dates are checked against the typed total, never added into it.
     onLotCount: (product: InventoryCheckProduct, row: InventoryCheckLotRow, value: string) => patchDraft(product, current => {
       const lots = { ...(current.lots ?? {}) }
       if (value.trim() === '') delete lots[String(row.batchId)]
       else lots[String(row.batchId)] = { count: value, seen: row.quantity }
-      return { lots, count: countTextFromLots(lots), checked: false, selected: Object.keys(lots).length > 0 ? true : current.selected, stocked: stockedDatesOf(product) ?? current.stocked }
+      return { lots, checked: false, selected: Object.keys(lots).length > 0 ? true : current.selected, stocked: stockedDatesOf(product) ?? current.stocked }
     }),
   }
   // One tap for the whole page: every countable row without a count is answered "matches stock". Nothing is written until Submit.
-  // Counting per received date (ic_lot_counts): a product whose row carries its stocked batches gets one line per stocked batch (each with the figure it showed; empty dates never); submit splits those lines within
-  // capabilities.lotLinesPerSubmission. A product with no stocked date, or one counted as one total (countsByTotal), is answered on its total.
-  async function markPageChecked() {
+  // It fills the total only; the dates are the person's to type.
+  function markPageChecked() {
     if (submitAttempt.current) return
-    const perBatch = lotCountsOn && !!branchId
-    // A row another device changed after the list was read may carry out-of-date dates: those are read once (GET /lots) first, and a row whose read failed is left for its own popover.
-    const refreshed = perBatch ? await freshenStaleRows(selectable) : new Map<number, InventoryCheckProduct>()
-    if (!current() || submitAttempt.current) return
     setDrafts(previous => {
       const result = { ...previous }
-      for (const listed of selectable) {
-        if (perBatch && listed.lots_stale === true && !refreshed.has(Number(listed.id))) continue
-        const product = refreshed.get(Number(listed.id)) ?? listed
+      for (const product of selectable) {
         const id = String(product.id), seen = finiteQuantity(product.quantity) ? product.quantity : null
         const entry = result[id]
-        // A row the counter already answered is never overwritten: a picked row whose number was erased (it waits for its count with an empty box), any date typed (valid or not: one typo blanks the row total), or a count.
+        // A row the counter already answered is never overwritten: a picked row whose number was erased (it waits for its count with an empty box), any date typed, or a count.
         if (seen === null || (entry && (entry.selected || entry.count.trim() !== '' || Object.keys(entry.lots ?? {}).length > 0))) continue
-        const dates = perBatch && !countsByTotal(product, entry) ? product.lot_rows ?? [] : []
-        if (dates.length > 0) {
-          const lots = Object.fromEntries(dates.map(row => [String(row.batchId), { count: String(row.quantity), seen: row.quantity }]))
-          result[id] = { ...(entry ?? { note: '', name: product.name }), selected: true, count: countTextFromLots(lots), checked: false, seen, lots, stocked: stockedDatesOf(product), checkAt: product.check_at ?? null }
-        } else result[id] = { ...(entry ?? { note: '', name: product.name }), selected: true, count: String(seen), checked: true, seen, lots: undefined, checkAt: product.check_at ?? null }
+        result[id] = { ...(entry ?? { note: '', name: product.name }), selected: true, count: String(seen), checked: true, seen, lots: undefined, checkAt: product.check_at ?? null }
       }
       return result
     })
@@ -909,14 +899,14 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   }
   const submitBlocked = !selecting ? '' : !canWriteToServer ? tr('inventory_check_count_blocked_offline', 'Saving is unavailable while offline.')
     : selectedIds.length > MAX_SUBMISSION && typeof data?.capabilities?.productsPerSubmission !== 'number' ? tr('inventory_check_submit_too_many', 'Submit at most 500 products at a time.')
-    : selectedIds.some(id => parseCount(drafts[id].count).kind !== 'valid') ? tr('inventory_check_submit_need_counts', 'Enter a count for every selected product.') : ''
+    : selectedIds.some(id => parseCount(drafts[id].count).kind !== 'valid' || !lotTotals(drafts[id].lots).valid) ?tr('inventory_check_submit_need_counts', 'Enter a count for every selected product.') : ''
 
   // ic_lot_counts: counts typed per received date, and (Full stock adjust) a Set straight from the row. Both come from the answer's capabilities; with them absent nothing here exists.
   const lotCountsOn = fresh && data?.capabilities?.lotCounts === true
-  // The switch went OFF under an open tab: counts typed per date cannot be sent, and their sum is not the product's count (a partly dated product would read as a shortage), so they are dropped and asked for again.
+  // The switch went OFF under an open tab: counts typed per date cannot be sent, so they are dropped. The typed total is the person's own and stays.
   const datesOrphaned = !!data && !lotCountsOn && Object.values(drafts).some(entry => Object.keys(entry.lots ?? {}).length > 0)
   useEffect(() => {
-    if (datesOrphaned) setDrafts(previous => Object.fromEntries(Object.entries(previous).map(([id, entry]) => [id, Object.keys(entry.lots ?? {}).length ? { ...entry, lots: undefined, count: '', checked: false } : entry])))
+    if (datesOrphaned) setDrafts(previous => Object.fromEntries(Object.entries(previous).map(([id, entry]) => [id, Object.keys(entry.lots ?? {}).length ? { ...entry, lots: undefined, checked: false } : entry])))
   }, [datesOrphaned])
   const directSetOn = lotCountsOn && data?.capabilities?.directSet === true && canWriteToServer && !!branchId
   // Set one received date to the figure typed on it. The person confirms the figure before and after; the row (and nothing else) takes the writer's answer, so no page is read.
@@ -960,7 +950,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
       readAgainIfDatesMiss(id, next)
       ownSets.current.set(id, Date.now())
       markSetHere(id)
-      patchDraft(product, current => { const lots = { ...(current.lots ?? {}) }; delete lots[String(plan.batchId)]; return { lots, count: countTextFromLots(lots) } })
+      patchDraft(product, current => { const lots = { ...(current.lots ?? {}) }; delete lots[String(plan.batchId)]; return { lots } })
       notify(tr('inventory_check_set_done', 'Stock set'), 'success')
       // The writer closes the Issue itself when every recorded line matches after the Set and no approval waits, and says so (issue_closed): the row is patched from that flag, nothing is sent or read.
       if ((answer as { issue_closed?: unknown } | null)?.issue_closed === true) markIssueClosed(product, answer?.after?.branchQuantity ?? Math.max(0, (product.quantity ?? 0) + plan.after - plan.before))
@@ -1014,19 +1004,6 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     if (access.fields.stock && access.fields.received) takeLots([{ productId: Number(product.id), lots: answer.lots ?? [], more: answer.more === true }])
     return answer
   }, [branchId])
-  // Rows changed on another device carry dates that may be out of date (a stock-in there adds one): each is read once, in one parallel round, before the page mark uses its dates. Answers the rows by id,
-  // already patched; a row whose read failed is absent.
-  async function freshenStaleRows(rows: readonly InventoryCheckProduct[]): Promise<Map<number, InventoryCheckProduct>> {
-    const stale = rows.filter(row => row.lots_stale === true)
-    if (!stale.length || !branchId) return new Map()
-    const answers = await Promise.all(stale.map(row => readInventoryCheckLots({ productId: row.id, branchId }).then(answer => ({ productId: Number(row.id), lots: answer.lots ?? [], more: answer.more === true })).catch(() => null)))
-    const read = answers.filter((answer): answer is NonNullable<typeof answer> => answer !== null)
-    takeLots(read)
-    const raw = wiredRaw.current
-    if (!raw || !current()) return new Map()
-    const ids = new Set(read.map(answer => answer.productId))
-    return new Map(wiredResult(raw).items.filter(item => ids.has(Number(item.id))).map(item => [Number(item.id), projectProduct(item, access.fields)]))
-  }
 
   // The stocked received dates of a draft's product: what its row lists now (nothing when the row cannot say: its dates are stale or too many, so the server decides), else, for a product on
   // another page, what its row listed when a date was last typed on it.
@@ -1034,14 +1011,14 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     const product = visibleProducts.find(candidate => String(candidate.id) === id)
     return product ? stockedDatesOf(product) : entry.stocked
   }
-  // These products are counted as one total from now on: figures typed by date are dropped (never summed into a total nobody typed), every other figure stays.
+  // These products are counted as one total from now on: figures typed by date are dropped, the typed total and every other figure stay.
   function countAsTotal(ids: readonly string[]) {
     setDrafts(previous => {
       const next = { ...previous }
       for (const id of ids) {
         const entry = next[id]
         if (!entry) continue
-        next[id] = { ...entry, totalOnly: true, ...(Object.keys(entry.lots ?? {}).length ? { lots: undefined, stocked: undefined, count: '', checked: false, selected: true, stockMoved: undefined } : {}) }
+        next[id] = { ...entry, totalOnly: true, ...(Object.keys(entry.lots ?? {}).length ? { lots: undefined, stocked: undefined, checked: false, selected: true, stockMoved: undefined } : {}) }
       }
       return next
     })
@@ -1052,8 +1029,8 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     if (!submitAttempt.current) {
       const awaiting = movedAwaitingConfirmation(drafts)
       if (awaiting.length) { setWriteError(`${tr('inventory_check_confirm_moved', 'Nothing was submitted. Stock changed since you counted: confirm or change the count.')} ${t('products')}: ${awaiting.map(id => drafts[id].name).join(', ')}`); return }
-      // A count by received date must name every stocked date of the product (the server refuses it otherwise, 409). The rows already carry the dates, so the gap is found here: no request is spent, the row says
-      // which dates, and every typed count stays. The server's refusal remains the backstop for a date it knows and this screen does not (a stock-in on another device).
+      // Typed dates must add up to the total and name every stocked date of the product (the server refuses otherwise). The rows already carry the dates, so both are found here: no request is spent, the row says
+      // what is wrong, and every typed count stays. The server's refusal remains the backstop for a date it knows and this screen does not (a stock-in on another device).
       if (lotCountsOn) {
         // Figures typed by date on a product whose dates no longer tell the whole story: the server would refuse them, so the product is asked for as one total here.
         const wrong = selectedIds.filter(id => { const row = visibleProducts.find(candidate => String(candidate.id) === id); return !!row && lotTotals(drafts[id].lots).dates > 0 && countsByTotal(row, drafts[id]) })
@@ -1064,6 +1041,11 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
         }
         const open = selectedIds.filter(id => lotTotals(drafts[id].lots).dates > 0 && uncountedDates(stockedFor(id, drafts[id]), drafts[id].lots).length > 0)
         setUncounted(new Set(open))
+        const off = selectedIds.filter(id => { const kind = countCheck({}, drafts[id]).kind; return kind === 'missing' || kind === 'too_many' })
+        if (off.length) {
+          setWriteError(`${tr('inventory_check_error_dates_not_total', 'Dates must add up to the total.')} ${t('products')}: ${off.map(id => drafts[id].name).join(', ')}`)
+          return
+        }
         if (open.length) {
           setWriteError(`${tr('inventory_check_lots_uncounted', 'Nothing was submitted. Count every received date of each marked product.')} ${t('products')}: ${open.map(id => drafts[id].name).join(', ')}`)
           return
@@ -1071,22 +1053,17 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
       }
       const allLines: SubmissionLine[] = selectedIds.map(Number).sort((a, b) => a - b).map(productId => {
         const entry = drafts[String(productId)], count = parseCount(entry.count), note = entry.note.trim()
-        const totals = lotTotals(entry.lots)
-        if (lotCountsOn && totals.dates > 0) {
-          const dated = totals.counted !== totals.seen
-          const line = lotSubmissionLine(productId, entry.lots ?? {}, { checked: false, ...(dated && note ? { note } : {}) })
-          if (line) return line
-        }
         const countedQuantity = count.kind === 'valid' ? count.value : 0
-        const differs = access.fields.stock && entry.seen !== null && countedQuantity !== entry.seen
-        return { productId, countedQuantity, seenQuantity: entry.seen, checked: access.fields.stock && entry.checked && !differs, ...(differs && note ? { note } : {}) }
+        const lots = lotCountsOn ? lotLines(entry.lots) : []
+        const differs = access.fields.stock && countDiffers(entry)
+        return { productId, countedQuantity, seenQuantity: entry.seen, checked: access.fields.stock && entry.checked && !differs && !lots.length, ...(differs && note ? { note } : {}), ...(lots.length ? { lots } : {}) }
       })
       // One submission carries at most the plan's line cap (sent in capabilities): the lines that fit go now, the rest stay as drafts for the next Submit. Nothing is refused for being long.
       // The caps are present whenever the server enforces them (ic_lot_counts, or the wired page whose plain lines go through the same writer): the split follows the caps, not the lot switch.
       const { send, left } = splitSubmission(allLines, data?.capabilities?.lotLinesPerSubmission, data?.capabilities?.productsPerSubmission)
       if (send.length === 0) { setWriteError(tr('inventory_check_error_too_many_lines', 'This count is larger than one submission can carry. Submit part of it, then the rest.')); return }
       const lines = send
-      const differing = lines.filter(line => access.fields.stock && ('lots' in line ? line.lots.some(entry => entry.seen !== null && entry.counted !== entry.seen) : line.seenQuantity !== null && line.countedQuantity !== line.seenQuantity)).length
+      const differing = lines.filter(line => access.fields.stock && ((line.seenQuantity !== null && line.countedQuantity !== line.seenQuantity) || !!line.lots?.some(entry => entry.counted !== entry.seen))).length
       const confirmed = await askToConfirm({
         title: tr('inventory_check_submit_review_title', 'Submit these counts?'),
         items: [{ label: t('products'), value: lines.length }, ...left.length ? [{ label: tr('inventory_check_submit_left', 'Left for the next submit'), value: left.length }] : [], { label: t('branch'), value: branchName ?? '—' }, ...access.fields.stock ? [{ label: tr('inventory_check_differences', 'Differences'), value: differing }] : []],

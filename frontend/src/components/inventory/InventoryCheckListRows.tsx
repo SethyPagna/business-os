@@ -21,7 +21,7 @@ import { computeExpiryStatus } from '../pos/posCore.ts'
 import { fmtDateOnly, fmtDateTime24 } from '../../utils/formatters.ts'
 import type { InventoryCheckId, InventoryCheckListMoment, InventoryCheckLotRow, InventoryCheckLotsAnswer, InventoryCheckProduct, InventoryCheckTranslator } from '../../types/inventoryChecks.ts'
 import type { PromotionRule } from '../../utils/promotionRules.ts'
-import { countProgress, countsByTotal, datesLeftText, lotTotals, type LotDraft, type StockedDate } from './inventoryCheckLots.ts'
+import { countCheck, countCheckText, countsByTotal, lotTotals, type LotDraft, type StockedDate } from './inventoryCheckLots.ts'
 import { DEFAULT_COUNT_NOTE, DRAFT_ICON_TONE, isDraftKind, momentOf, rowStatusKind, ROW_STATUS_WORDS, type RowStatusKind } from './inventoryCheckStatus.ts'
 import InventoryCheckCountPopover, { preloadLotEntries } from './InventoryCheckCountPopover.tsx'
 import { costFact, priceFacts, type PriceMoney } from './inventoryPriceFacts.ts'
@@ -163,6 +163,8 @@ export type InventoryCheckListRowsProps = {
   onLotCount?: (product: InventoryCheckProduct, row: InventoryCheckLotRow, value: string) => void
   /** The popover's Reset. */
   onClear?: (product: InventoryCheckProduct) => void
+  /** The Reset inside the received dates: clears the dates only, the total stays. */
+  onClearLots?: (product: InventoryCheckProduct) => void
   /** Full stock adjusters: a Set button beside a typed batch count that differs from stock. Resolves the batch's quantity afterwards (set, or the figure found when stock had moved), null when nothing changed. */
   onLotSet?: (product: InventoryCheckProduct, row: InventoryCheckLotRow, value: string) => Promise<number | null>
   /** A question from the page is open: an open count window steps out of sight (it would draw over the dialog) and comes back when the question is answered. */
@@ -198,25 +200,27 @@ function statusIconOf(kind: RowStatusKind): { Icon: typeof CircleDot; tone: stri
   }
 }
 
-function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sales, countable, copy, scanHit, onAdvance, selecting, locked = false, canViewStock, canViewCounts, priceText, promotionRules, exchangeRate = 4100, costText, onOpenCost, t, onOpenProduct, picks, onPick, changedHere, onCount, onNote, onConfirmMoved, onCountEntered, lotCounts = false, loadLots, onLotCount, onLotSet, onClear, questionOpen }: RowProps) {
+function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sales, countable, copy, scanHit, onAdvance, selecting, locked = false, canViewStock, canViewCounts, priceText, promotionRules, exchangeRate = 4100, costText, onOpenCost, t, onOpenProduct, picks, onPick, changedHere, onCount, onNote, onConfirmMoved, onCountEntered, lotCounts = false, loadLots, onLotCount, onLotSet, onClear, onClearLots, questionOpen }: RowProps) {
   const tr = makeTr(t)
   const id = String(product.id)
   const counting = selecting && countable
-  // Where dates cannot tell the whole story the row is counted as one total, typed in directly. Figures typed on dates are not a total, so they are not shown as one.
+  // Where dates cannot tell the whole story the row is counted as one total only: any figures typed on dates are not shown or judged.
   const oneTotal = lotCounts && countsByTotal(product, typedDraft)
-  const draft = oneTotal && typedDraft && Object.keys(typedDraft.lots ?? {}).length ? { ...typedDraft, count: '', lots: undefined } : typedDraft
+  const draft = oneTotal && typedDraft && Object.keys(typedDraft.lots ?? {}).length ? { ...typedDraft, lots: undefined } : typedDraft
   // Nothing is ticked by default: a row has a draft only after a person typed a count or used the page's mark button.
   const selected = counting && draft?.selected === true
   const held = countable && rowHoldsAction({ id }, { drafts: draft ? { [id]: draft } : {}, selecting, picks, changedHere, rowRefusals: refusal ? { [id]: refusal } : undefined })
   const entry = parseCount(draft?.count ?? '')
   const stockKnown = canViewStock && finiteQuantity(product.quantity)
-  // Per received date (ic_lot_counts): the count is typed in the popover, per batch; the row shows their sum and opens the popover when it is touched.
+  // Per received date (ic_lot_counts): the popover also takes the dates. The row's box is always the product's total.
   const byBatch = counting && lotCounts && canViewStock && !!loadLots && !oneTotal
-  // The difference printed beside Now is the typed total minus Now. A count typed by received date has one only when countProgress says every date is counted and unmoved.
-  const dated = lotCounts && lotTotals(draft?.lots).dates > 0
-  const progress = dated && stockKnown ? countProgress(product, draft?.lots) : null
-  const difference = dated ? (progress?.kind === 'done' ? progress.difference : null) : stockKnown && entry.kind === 'valid' ? entry.value - (product.quantity as number) : null
-  const differs = difference !== null && (difference !== 0 || (progress?.kind === 'done' && progress.datesDiffer))
+  // One signed difference per product: the typed total minus Now. Typed dates are checked against the total (countCheck), never added into it.
+  const check = counting && lotCounts && lotTotals(draft?.lots).dates > 0 ? countCheck(product, draft) : null
+  const difference = stockKnown && entry.kind === 'valid' ? Math.round((entry.value - (product.quantity as number)) * 10000) / 10000 : null
+  const datesDiffer = check?.kind === 'done' && check.datesDiffer
+  const differs = difference !== null && (difference !== 0 || datesDiffer)
+  const needTotal = check?.kind === 'no_total'
+  const datesWords = countCheckText(tr, check)
   const moment = momentOf(product.check_status, product.check_approval)
   const waiting = moment === 'waiting'
   const wants = (field: ListField) => columns.includes(field)
@@ -258,7 +262,7 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
 
   // The one status icon: what was recorded, or what the unsubmitted draft will be. With a date beside it (the day of the count session the status came from; the full date and time in the tooltip).
   // A row that can be counted always has its icon (no recorded status yet reads as not checked): it is the way into the popover. A heading or an uncheckable row has none.
-  const kind = rowStatusKind({ recorded: product.check_status, approval: product.check_approval, pending: product.check_pending === true, draft: counting ? draft : undefined, stock: stockKnown ? product.quantity : undefined, progress }) ?? (counting ? 'not_checked' : null)
+  const kind = rowStatusKind({ recorded: product.check_status, approval: product.check_approval, pending: product.check_pending === true, draft: counting ? draft : undefined, stock: stockKnown ? product.quantity : undefined, check }) ?? (counting ? 'not_checked' : null)
   // Only a draft, a waiting count and a count waiting for Fix stock have words; a checked or not-counted row's button is named by the product alone.
   const worded = kind !== null && kind !== 'checked' && kind !== 'not_checked' && kind !== 'in_check'
   const statusWords = kind && kind !== 'checked' ? tr(ROW_STATUS_WORDS[kind].key, ROW_STATUS_WORDS[kind].fallback) : ''
@@ -269,7 +273,7 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
   const statusNode = kind === null || !counting ? null : <PortalMenu align="auto" menuClassName="!rounded-xl" closeOnContentClick={false} onOutsidePress={swallowDismissClick} hidden={questionOpen}
       trigger={<button ref={statusRef} type="button" data-check-action="status" data-check-status-kind={kind} aria-label={openLabel} title={popoverWord ?? openLabel} className={statusButtonClass}>{statusGlyph}</button>}
       content={({ closeMenu }) => <InventoryCheckCountPopover product={product} draft={draft} byBatch={byBatch} loadLots={loadLots} canViewStock={canViewStock} canViewCounts={canViewCounts} locked={locked} t={t} statusIcon={statusGlyph} statusText={popoverWord ?? product.name} statusWord={popoverWord}
-        onClose={closeMenu} returnFocus={() => statusRef.current?.focus()} onAdvance={() => onAdvance(product.id)} onCount={onCount} onLotCount={(item, row, value) => onLotCount?.(item, row, value)} onClear={item => onClear?.(item)} onLotSet={onLotSet} />} />
+        onClose={closeMenu} returnFocus={() => statusRef.current?.focus()} onAdvance={() => onAdvance(product.id)} onCount={onCount} onLotCount={(item, row, value) => onLotCount?.(item, row, value)} onClear={item => onClear?.(item)} onClearLots={item => onClearLots?.(item)} refused={!!refusal} onLotSet={onLotSet} />} />
 
   const barcode = product.barcode || product.sku
   const expiry = expiryBadge(product.next_expiry_date, product.expiry_alert_days)
@@ -364,20 +368,22 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
         {selecting && !countable ? <span aria-hidden="true" data-cell="count-input" className={`hidden lg:block ${CELL_BOX.count} lg:shrink-0`} /> : null}
         {counting ? <span data-cell="count-input" className={`inline-flex items-center ${CELL_BOX.count} lg:shrink-0 lg:justify-end`}>
           {statusNode}
-          <input data-check-count type="text" inputMode="decimal" autoComplete="off" value={draft?.count ?? ''} readOnly={locked || byBatch} placeholder={nowText} aria-label={countLabel} aria-invalid={entry.kind === 'invalid' ? true : undefined}
-            className={`h-10 w-[3.25rem] min-w-0 rounded-lg border px-1.5 text-right text-xs tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 read-only:opacity-60 dark:bg-gray-900 lg:h-9 lg:w-16 ${byBatch ? 'cursor-pointer read-only:opacity-100' : ''} ${entry.kind === 'invalid' ? 'border-red-500' : differs ? 'border-amber-500' : 'border-gray-300 dark:border-gray-600'}`}
-            onChange={event => onCount(product, event.target.value)} onClick={byBatch ? () => statusRef.current?.click() : undefined} onFocus={event => event.currentTarget.select()} onKeyDown={onCountKeyDown} />
+          <input data-check-count type="text" inputMode="decimal" autoComplete="off" value={draft?.count ?? ''} readOnly={locked} placeholder={nowText} aria-label={countLabel} aria-invalid={entry.kind === 'invalid' || needTotal ? true : undefined}
+            className={`h-10 w-[3.25rem] min-w-0 rounded-lg border px-1.5 text-right text-xs tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 read-only:opacity-60 dark:bg-gray-900 lg:h-9 lg:w-16 ${entry.kind === 'invalid' || needTotal ? 'border-red-500' : differs ? 'border-amber-500' : 'border-gray-300 dark:border-gray-600'}`}
+            onChange={event => onCount(product, event.target.value)} onFocus={event => event.currentTarget.select()} onKeyDown={onCountKeyDown} />
         </span> : null}
       </div>
     </div>
     {note ? <p className="mt-1 break-words text-xs leading-relaxed text-gray-600 lg:pl-12 dark:text-gray-300" data-check-note>{note}</p> : null}
     {counting && selected && differs ? <label className="mt-1 flex min-w-0 items-center gap-2 text-xs text-amber-800 lg:pl-12 dark:text-amber-200" data-check-draft-note>
-      <span data-check-difference className="shrink-0 font-semibold tabular-nums">{signedDelta(difference!)}</span>
+      {difference !== 0 ? <span data-check-difference className="shrink-0 font-semibold tabular-nums">{signedDelta(difference!)}</span> : null}
+      {datesDiffer ? <span data-check-dates-differ className="shrink-0 font-semibold">{tr('inventory_check_dates_differ', 'Dates differ')}</span> : null}
       <input type="text" value={draft?.note ?? ''} maxLength={500} readOnly={locked} placeholder={tr('inventory_check_note_placeholder', 'Note (optional)')} aria-label={`${tr('inventory_check_note_placeholder', 'Note (optional)')}: ${product.name}`}
         className="h-11 min-w-0 flex-1 rounded-lg border border-gray-300 px-2 text-xs lg:h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-gray-600 dark:bg-gray-900" onChange={event => onNote(product, event.target.value)} />
     </label> : null}
-    {counting && selected && progress?.kind === 'left' ? <p data-check-dates-left className="mt-1 text-xs leading-relaxed text-gray-600 lg:pl-12 dark:text-gray-300">{datesLeftText(tr, progress.left)}</p> : null}
-    {counting && (draft?.stockMoved || progress?.kind === 'moved') && stockKnown ? <p data-check-stock-moved className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-relaxed text-amber-800 lg:pl-12 dark:text-amber-200">
+    {counting && selected && needTotal ? <p data-check-need-total className="mt-1 text-xs font-semibold leading-relaxed text-red-700 lg:pl-12 dark:text-red-300">{tr('inventory_check_popover_total', 'Total')} *</p> : null}
+    {counting && selected && datesWords ? <p data-check-dates-left className="mt-1 text-xs font-semibold leading-relaxed text-red-700 lg:pl-12 dark:text-red-300">{datesWords}</p> : null}
+    {counting && (draft?.stockMoved || check?.kind === 'moved') && stockKnown ? <p data-check-stock-moved className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-relaxed text-amber-800 lg:pl-12 dark:text-amber-200">
       <span>{tr('inventory_check_stock_now', 'Stock now {n}').replace('{n}', String(product.quantity))}</span>
       {onConfirmMoved ? <button type="button" data-check-confirm-moved className="min-h-11 rounded-lg border border-amber-500 bg-transparent px-3 text-xs font-semibold text-amber-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 lg:min-h-9 dark:text-amber-200" onClick={() => onConfirmMoved(product)}>{tr('inventory_check_count_is_right', 'Count is right')}</button> : null}
     </p> : null}

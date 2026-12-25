@@ -118,7 +118,8 @@ const inside = (surface: Awaited<ReturnType<typeof mount>>, attribute: string) =
 const rowOf = (surface: Awaited<ReturnType<typeof mount>>, id: string) => surface.find(node => node.getAttribute('data-inventory-check-row') === id, 'row ' + id)
 // 14 Nov: the status icon of a row opens the count popover, which reads that product's batches (one request) and holds a count box per batch.
 const statusButton = (surface: Awaited<ReturnType<typeof mount>>, id: string) => surface.find(node => node.getAttribute('data-check-action') === 'status' && rowOf(surface, id).contains(node), 'status button ' + id)
-const openCount = async (surface: Awaited<ReturnType<typeof mount>>, id: string) => { await surface.click(statusButton(surface, id)); await new Promise(resolve => setTimeout(resolve, 20)) }
+const unfold = async (surface: Awaited<ReturnType<typeof mount>>) => { const fold = surface.findAll(node => node.getAttribute('data-popover-action') === 'toggle-dates' && node.getAttribute('aria-expanded') === 'false')[0]; if (fold) await surface.click(fold) }
+const openCount = async (surface: Awaited<ReturnType<typeof mount>>, id: string) => { await surface.click(statusButton(surface, id)); await new Promise(resolve => setTimeout(resolve, 20)); await unfold(surface) }
 const closeCount = async (surface: Awaited<ReturnType<typeof mount>>) => { await surface.click(surface.find(node => node.getAttribute('data-popover-action') === 'close', 'popover close')) }
 const dateInput = (surface: Awaited<ReturnType<typeof mount>>, batch: number) => surface.find(node => node.getAttribute('data-popover-lot-count') === String(batch), `date ${batch}`)
 const rowCount = (surface: Awaited<ReturnType<typeof mount>>, id: string) => surface.find(node => node.getAttribute('data-check-count') !== null && rowOf(surface, id).contains(node), 'row count ' + id) as unknown as { value: string; getAttribute: (name: string) => string | null }
@@ -156,8 +157,9 @@ try {
     delete (doubles as Record<string, unknown>)[chunkKey]
     await surface.click(surface.find(node => node.getAttribute('data-lazy-retry') !== null, 'retry'))
     await new Promise(resolve => setTimeout(resolve, 100))
+    await unfold(surface)
     await surface.type(dateInput(surface, 7), '4')
-    assert.equal(rowCount(surface, '12').value, '4', 'after the retry the entries work')
+    assert.equal((dateInput(surface, 7) as unknown as { value: string }).value, '4', 'after the retry the entries work')
     assert.equal(rowCount(surface, '13').value, '3', 'and the other count is untouched')
     process.off('unhandledRejection', onUnhandled)
     assert.deepEqual(unhandled, [], 'no rejection went unhandled (the warm-up swallows its own)')
@@ -204,8 +206,8 @@ try {
     const surface = await mount()
     await openCount(surface, '12')
     await surface.type(dateInput(surface, 7), '4')
-    assert.equal(rowCount(surface, '12').value, '4', 'the row count is the sum of its batches')
-    assert.equal(statusButton(surface, '12').getAttribute('data-check-status-kind'), 'draft_empty', 'one date is still to count: neither matches nor differs')
+    assert.equal(rowCount(surface, '12').value, '', 'typing a date never fills the total')
+    assert.equal(statusButton(surface, '12').getAttribute('data-check-status-kind'), 'draft_empty', 'no total yet: neither matches nor differs')
     const lists0 = lists.length, overlays0 = overlays.length
     adjustAnswer = payload => ({ productId: 12, branchId: 1, batchId: payload.batchId, before: { lotQuantity: 5, branchQuantity: 8 }, after: { lotQuantity: 4, branchQuantity: 7 } })
     await surface.click(setButton(surface))
@@ -247,6 +249,7 @@ try {
     await openCount(surface, '12')
     await surface.type(dateInput(surface, 7), '4'); await surface.type(dateInput(surface, 9), '3')
     await closeCount(surface)
+    await surface.type(rowInput(surface, '12'), '7')
     await openCount(surface, '13')
     assert.equal(surface.findAll(node => node.getAttribute('data-popover-lot') !== null).length, 0, 'a product with no batch counts one total')
     await surface.type(surface.find(node => node.getAttribute('data-popover-total') !== null && node.tagName === 'INPUT', 'plain total'), '4')
@@ -365,7 +368,7 @@ try {
     assert.deepEqual(lotIds(), ['7', '9', '11'], 'one tap reaches it, as a normal count entry')
     assert.deepEqual(lotReads, [], 'expanding reads nothing: the row carried it')
     await surface.type(dateInput(surface, 7), '5'); await surface.type(dateInput(surface, 9), '3'); await surface.type(dateInput(surface, 11), '2')
-    assert.equal(rowCount(surface, '12').value, '10', 'counted like any entry')
+    await surface.type(rowInput(surface, '12'), '10')
     assert.equal(statusButton(surface, '12').getAttribute('data-check-status-kind'), 'draft_issue', '2 found where the system had 0')
     await closeCount(surface)
     await surface.click(surface.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit'))
@@ -385,11 +388,10 @@ try {
     assert.deepEqual(lotReads, [], 'the whole flow read no batch')
     await second.unmount()
   }
-  // ---- B (14 Nov round 2b): the whole-page mark is back in per-batch mode. It writes one line per stocked batch the rows carry (never an empty date), a total for a product with no stocked batch, and leaves a
-  // product whose dates the row could not carry in full to its own popover; submit splits the lines by capabilities.lotLinesPerSubmission. ----
+  // ---- the whole-page mark fills the total only, dates or not (owner A203); submit splits the lines by capabilities.lotLinesPerSubmission, one line a total. ----
   {
     listAnswer = () => listBody([withLots(productRow(12, 'Dated one', 8)), productRow(13, 'Plain product', 4), withLots(productRow(14, 'Dated two', 8)), { ...withLots(productRow(17, 'Too many dates', 8)), lots_more: true }],
-      { capabilities: { ...capabilities, lotLinesPerSubmission: 4 }, summary: { ok: 0, issue: 0, not_checked: 4, total: 4 } })
+      { capabilities: { ...capabilities, lotLinesPerSubmission: 3 }, summary: { ok: 0, issue: 0, not_checked: 4, total: 4 } })
     submissions.length = 0; lotReads.length = 0
     const surface = await mount()
     const markButtons = surface.findAll(node => node.getAttribute('data-selection-action') === 'mark')
@@ -402,10 +404,10 @@ try {
     await submitNow()
     const shape = (line: Record<string, unknown>) => 'lots' in line ? [line.productId, (line.lots as Array<{ batchId: number; counted: number; seen: number }>).map(entry => [entry.batchId, entry.counted, entry.seen])] : [line.productId, 'total', line.countedQuantity]
     assert.equal(submissions.length, 1)
-    assert.deepEqual((submissions[0].lines as Array<Record<string, unknown>>).map(shape), [[12, [[7, 5, 5], [9, 3, 3]]], [13, 'total', 4]], 'cap 4: 2 lines of product 12 and 1 for the plain product fit; the next product (2 more) waits')
-    assert.equal(rowCount(surface, '14').value, '8', 'the product that did not fit is still a draft')
+    assert.deepEqual((submissions[0].lines as Array<Record<string, unknown>>).map(shape), [[12, 'total', 8], [13, 'total', 4], [14, 'total', 8]], 'cap 3: three totals fit')
+    assert.equal(rowCount(surface, '17').value, '8', 'the product that did not fit is still a draft')
     await submitNow()
-    assert.deepEqual((submissions[1].lines as Array<Record<string, unknown>>).map(shape), [[14, [[7, 5, 5], [9, 3, 3]]], [17, 'total', 8]], 'the next Submit sends the rest')
+    assert.deepEqual((submissions[1].lines as Array<Record<string, unknown>>).map(shape), [[17, 'total', 8]], 'the next Submit sends the rest')
     assert.deepEqual(lotReads, [], 'marking the page read no batch')
     await surface.unmount()
   }
@@ -436,7 +438,7 @@ try {
     // B3 control: one valid differing date (and the other date counted as it stands) is kept as typed
     listAnswer = dated; submissions.length = 0
     surface = await mount()
-    await openCount(surface, '12'); await surface.type(dateInput(surface, 7), '4'); await surface.type(dateInput(surface, 9), '3'); await closeCount(surface)
+    await openCount(surface, '12'); await surface.type(dateInput(surface, 7), '4'); await surface.type(dateInput(surface, 9), '3'); await closeCount(surface); await surface.type(rowInput(surface, '12'), '7')
     await markPage(surface); await submitNow(surface)
     assert.deepEqual(sent(), [[12, [[7, 4, 5], [9, 3, 3]]]], 'B3: a valid typed 4 on one date is kept as typed')
     await surface.unmount()
@@ -483,28 +485,19 @@ try {
     await changedElsewhere(); await openCount(surface, '12'); await closeCount(surface); await openCount(surface, '12')
     assert.equal(lotReads.length, 1, 'read once, not on every open')
     await surface.unmount()
-    // the whole-page mark reads the changed row once and marks every date it holds now
+    // the whole-page mark fills totals only, so it reads no dates, for a changed row too
     listAnswer = dated; lotReads.length = 0; submissions.length = 0
     surface = await mount()
     await changedElsewhere()
     await markPage(surface)
-    assert.deepEqual(lotReads, [[12, 1]], 'the page mark read the changed row once, before using its batches')
+    assert.deepEqual(lotReads, [], 'no date read')
     await submitNow(surface)
-    assert.deepEqual(sent(), [[12, [[7, 5, 5], [9, 3, 3], [11, 4, 4]]]], 'the page mark answered every stocked date, the new one included')
-    await surface.unmount()
-    // a changed row whose read fails is left for its own popover (never marked from batches that may be out of date); an unchanged row beside it is marked
-    listAnswer = () => listBody([withLots(productRow(12, 'Dated one', 8)), withLots(productRow(14, 'Dated two', 8))], { capabilities: { ...capabilities, lotLinesPerSubmission: 400 }, summary: { ok: 0, issue: 0, not_checked: 2, total: 2 } })
-    lotsAnswer = () => { throw new Error('offline') }; lotReads.length = 0; submissions.length = 0
-    surface = await mount()
-    await changedElsewhere()
-    await markPage(surface)
-    assert.equal(rowCount(surface, '12').value, '', 'the changed row whose read failed was not marked')
-    assert.equal(rowCount(surface, '14').value, '8', 'the row nobody changed was')
+    assert.deepEqual(sent(), [[12, 'total', 8]], 'one total')
     await surface.unmount()
     // a count that skips a stocked date the row already lists is stopped HERE (review finding 4): no confirm, no request, the row says which date, the draft stays, and typing the date clears the mark
     lotsAnswer = nowLots; listAnswer = dated; lotReads.length = 0; submissions.length = 0
     surface = await mount()
-    await openCount(surface, '12'); await surface.type(dateInput(surface, 7), '4'); await closeCount(surface)
+    await openCount(surface, '12'); await surface.type(dateInput(surface, 7), '4'); await closeCount(surface); await surface.type(rowInput(surface, '12'), '4')
     await surface.click(surface.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit'))
     await new Promise(resolve => setTimeout(resolve, 20))
     assert.equal(submissions.length, 0, 'no request is spent on a count that skips a stocked date')
@@ -521,7 +514,7 @@ try {
     // the server still refuses a count that is complete on this screen but not on the server (a date received on another device): the rows take its dates, every typed count stays, no list is read, the person is told which product
     lotsAnswer = nowLots; listAnswer = dated; lotReads.length = 0; submissions.length = 0
     surface = await mount()
-    await openCount(surface, '12'); await surface.type(dateInput(surface, 7), '4'); await surface.type(dateInput(surface, 9), '3'); await closeCount(surface)
+    await openCount(surface, '12'); await surface.type(dateInput(surface, 7), '4'); await surface.type(dateInput(surface, 9), '3'); await closeCount(surface); await surface.type(rowInput(surface, '12'), '7')
     const listsBefore = lists.length
     const refusal409 = await realRefusal({ error: 'inventory_check_lots_incomplete', code: 'inventory_check_lots_incomplete', productIds: [12], lots: [{ productId: 12, lots: nowLots(12).lots }] }, 409)
     submitAnswer = () => { throw refusal409 }
@@ -534,7 +527,7 @@ try {
     assert.deepEqual(lotReads, [], 'the rows were patched from the refusal: the popover opens with no read')
     assert.equal(surface.findAll(node => node.getAttribute('data-popover-lot') === '11').length, 1, 'the new date is there to count')
     assert.equal((dateInput(surface, 7) as unknown as { value: string }).value, '4', 'the date typed before is still typed')
-    await surface.type(dateInput(surface, 9), '3'); await surface.type(dateInput(surface, 11), '4'); await closeCount(surface)
+    await surface.type(dateInput(surface, 9), '3'); await surface.type(dateInput(surface, 11), '4'); await closeCount(surface); await surface.type(rowInput(surface, '12'), '11')
     submitAnswer = () => ({ item: { id: 'session-new' }, receipt: {}, created: true })
     await submitNow(surface)
     assert.deepEqual(sent(), [[12, [[7, 4, 5], [9, 3, 3], [11, 4, 4]]]], 'the next Submit carries every date')
@@ -604,7 +597,7 @@ try {
       await surface.unmount()
     }
   }
-  // ---- M07 (review 14 Nov round 2): the whole-page mark writes the stocked dates only: a date this branch holds at 0 is never part of "matches stock" ----
+  // ---- the whole-page mark writes no date line at all, empty dates or stocked ones ----
   {
     const withEmptyDate = (row: Row): Row => ({ ...row, lots: [
       { id: 7, received_at: '2026-10-01', branches: [{ branch_id: 1, quantity: 5 }] }, { id: 9, received_at: '2026-10-09', branches: [{ branch_id: 1, quantity: 3 }] }, { id: 11, received_at: '2026-09-01', branches: [{ branch_id: 1, quantity: 0 }] }] })
@@ -613,7 +606,7 @@ try {
     const surface = await mount()
     await surface.click(surface.findAll(node => node.getAttribute('data-selection-action') === 'mark')[0])
     await surface.click(surface.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit')); await surface.click(exact(surface, 'Submit').at(-1)!); await new Promise(resolve => setTimeout(resolve, 20))
-    assert.deepEqual((submissions[0].lines as Array<{ lots: Array<{ batchId: number }> }>)[0].lots.map(entry => entry.batchId), [7, 9], 'no empty-date line: batch 11 holds 0 here and was never counted')
+    assert.deepEqual((submissions[0].lines as unknown[])[0], { productId: 20, countedQuantity: 8, seenQuantity: 8, checked: true })
     await surface.unmount()
   }
   // ---- audit G1b: the switch went OFF under an open tab: one re-read, then the same counts go as plain lines (no second refusal) ----
@@ -624,6 +617,7 @@ try {
     await openCount(surface, '12')
     await surface.type(dateInput(surface, 7), '4'); await surface.type(dateInput(surface, 9), '3')
     await closeCount(surface)
+    await surface.type(rowInput(surface, '12'), '7')
     submitAnswer = () => { throw Object.assign(new Error('off'), { status: 409, code: 'inventory_check_lot_counts_off' }) }
     listAnswer = () => listBody([withLots(productRow(12, 'Dated product', 8))], { capabilities: { fixStock: true, approveCounts: false }, summary: { ok: 0, issue: 0, not_checked: 1, total: 1 } })
     const before = lists.length
@@ -632,10 +626,9 @@ try {
     assert.equal(lists.length, before + 1, 'exactly one re-read of the list')
     assert.ok(surface.findAll(node => node.getAttribute('role') === 'alert').some(node => node.textContent.includes('turned off')), 'and the person is told why')
     submitAnswer = () => ({ item: { id: 'session-new' }, receipt: {}, created: true })
-    assert.equal(rowCount(surface, '12').value, '', 'the sum of the typed batches is NOT carried over as the product count (a partly dated product would read as a shortage)')
-    assert.equal(surface.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit').getAttribute('aria-disabled'), 'true', 'Submit asks for a count first')
+    assert.equal(rowCount(surface, '12').value, '7', 'the typed total stays; only the dates are dropped')
     assert.ok(rowCount(surface, '12').getAttribute('readonly') === null, 'with the switch off the row count is a plain input again')
-    await surface.type(rowCount(surface, '12') as never, '8')
+    await surface.type(rowInput(surface, '12'), '8')
     await surface.click(surface.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit'))
     await surface.click(exact(surface, 'Submit').at(-1)!)
     assert.equal(submissions.length, 2); assert.deepEqual({ ...(submissions[1].lines as Array<Record<string, unknown>>)[0] }, { productId: 12, countedQuantity: 8, seenQuantity: 8, checked: false }, 'the second send is the typed product count, plain: no refusal loop')
@@ -740,17 +733,17 @@ try {
     listAnswer = () => listBody([{ ...sixAndTen(), stock_quantity: branchNow, branch_stock: [{ branch_id: 1, branch_name: branch.name, quantity: branchNow }] }], { capabilities, summary: { ok: 0, issue: 0, not_checked: 1, total: 1 } })
     submissions.length = 0
     const surface = await mount()
-    await openCount(surface, '12'); await surface.type(dateInput(surface, 7), '6'); await surface.type(dateInput(surface, 9), '9'); await closeCount(surface)
+    await openCount(surface, '12'); await surface.type(dateInput(surface, 7), '6'); await surface.type(dateInput(surface, 9), '9'); await closeCount(surface); await surface.type(rowInput(surface, '12'), '15')
     branchNow = 20
     sync({ channel: 'inventory', payload: { id: 12, action: 'stock-in' } })
     await new Promise(resolve => setTimeout(resolve, 20))
     await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.textContent === 'refresh', 'refresh'))
     await new Promise(resolve => setTimeout(resolve, 40))
-    assert.equal(rowCount(surface, '12').value, '', 'a sum of dates is not shown as the product total')
+    assert.equal(rowCount(surface, '12').value, '15', 'the typed total stays')
     await surface.click(surface.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit'))
     await new Promise(resolve => setTimeout(resolve, 20))
     assert.equal(submissions.length, 0, 'no request')
-    assert.ok(surface.findAll(node => node.getAttribute('data-check-refusal') !== null)[0]?.textContent.includes('Count as one total'), 'the row is marked')
+    assert.ok(surface.findAll(node => node.getAttribute('role') === 'alert').some(node => node.textContent.includes('one total')), 'the person is told')
     await surface.type(rowInput(surface, '12'), '15')
     await surface.click(surface.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit')); await surface.click(exact(surface, 'Submit').at(-1)!)
     assert.deepEqual((submissions[0].lines as unknown[])[0], { productId: 12, countedQuantity: 15, seenQuantity: 20, checked: false })
@@ -762,16 +755,14 @@ try {
     listAnswer = two; submissions.length = 0
     const surface = await mount()
     const submitNow = async () => { await surface.click(surface.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit')); await surface.click(exact(surface, 'Submit').at(-1)!); await new Promise(resolve => setTimeout(resolve, 20)) }
-    await openCount(surface, '12'); await surface.type(dateInput(surface, 7), '6'); await surface.type(dateInput(surface, 9), '9'); await closeCount(surface)
-    await openCount(surface, '14'); await surface.type(dateInput(surface, 7), '5'); await surface.type(dateInput(surface, 9), '2'); await closeCount(surface)
+    await openCount(surface, '12'); await surface.type(dateInput(surface, 7), '6'); await surface.type(dateInput(surface, 9), '9'); await closeCount(surface); await surface.type(rowInput(surface, '12'), '15')
+    await openCount(surface, '14'); await surface.type(dateInput(surface, 7), '5'); await surface.type(dateInput(surface, 9), '2'); await closeCount(surface); await surface.type(rowInput(surface, '14'), '7')
     await surface.type(rowInput(surface, '13'), '3')
     const refusal = await realRefusal({ error: 'inventory_check_total_only', code: 'inventory_check_total_only', productIds: [12] }, 409)
     submitAnswer = () => { throw refusal }
     await submitNow()
-    assert.deepEqual([rowCount(surface, '12').value, rowCount(surface, '14').value, rowCount(surface, '13').value], ['', '7', '3'])
+    assert.deepEqual([rowCount(surface, '12').value, rowCount(surface, '14').value, rowCount(surface, '13').value], ['15', '7', '3'], 'every typed total stays')
     assert.equal(rowInput(surface, '12').getAttribute('readonly'), null, 'the named row is typed in directly')
-    const marked = surface.findAll(node => node.getAttribute('data-check-refusal') !== null)
-    assert.equal(marked.length, 1); assert.ok(marked[0].textContent.includes('Count as one total'))
     assert.ok(surface.findAll(node => node.getAttribute('role') === 'alert').some(node => node.textContent.includes('one total') && node.textContent.includes('Two dates')), 'the person is told which product and what to do')
     await openCount(surface, '12')
     assert.equal(surface.findAll(node => node.getAttribute('data-popover-lot') !== null).length, 0, 'no date boxes')
@@ -837,7 +828,7 @@ try {
       await surface.click(exact(surface, 'Set').at(-1)!)
       await new Promise(resolve => setTimeout(resolve, 80))
       assert.equal(adjusts.length, 1, item.name)
-      assert.equal(surface.findAll(node => node.getAttribute('data-popover-single') !== null).length, 0, item.name + ': the window does not turn into one total')
+      assert.equal(surface.findAll(node => node.getAttribute('data-popover-lot') !== null).length, 2, item.name + ': the dates stay, the window does not turn into one total')
       assert.equal((dateInput(surface, 9) as unknown as { value: string }).value, '9', item.name + ': the figure typed on the other date stays')
       assert.equal((dateInput(surface, 7) as unknown as { value: string }).value, item.typedAfter, item.name)
       assert.equal(surface.findAll(node => node.getAttribute('data-popover-lot-delta') !== null && lotLine(surface, 9).contains(node)).length, 0, item.name + ': the other date shows what it holds now')
@@ -852,12 +843,12 @@ try {
     submissions.length = 0
     const surface = await mount()
     const submitNow = async () => { await surface.click(surface.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit')); await surface.click(exact(surface, 'Submit').at(-1)!); await new Promise(resolve => setTimeout(resolve, 20)) }
-    await openCount(surface, '12'); await surface.type(dateInput(surface, 7), '6'); await surface.type(dateInput(surface, 9), '9'); await closeCount(surface)
+    await openCount(surface, '12'); await surface.type(dateInput(surface, 7), '6'); await surface.type(dateInput(surface, 9), '9'); await closeCount(surface); await surface.type(rowInput(surface, '12'), '15')
     const refusal = await realRefusal({ error: 'inventory_check_stock_changed', code: 'inventory_check_stock_changed', productIds: [12], current: [{ productId: 12, batchId: 7, scope: 'lot', quantity: 8 }] }, 409)
     submitAnswer = () => { throw refusal }
     listAnswer = () => listBody([{ ...sixAndTen(), stock_quantity: 18, branch_stock: [{ branch_id: 1, branch_name: branch.name, quantity: 18 }], lots: [{ id: 7, received_at: '2026-10-01', branches: [{ branch_id: 1, quantity: 8 }] }, { id: 9, received_at: '2026-10-09', branches: [{ branch_id: 1, quantity: 10 }] }] }], { capabilities, summary: { ok: 0, issue: 0, not_checked: 1, total: 1 } })
     await submitNow()
-    assert.equal(surface.findAll(node => node.getAttribute('data-check-difference') !== null).length, 0, 'typed against figures that moved: no number')
+    assert.equal(surface.findAll(node => node.getAttribute('data-check-stock-moved') !== null).length, 1, 'typed against figures that moved: asked')
     await surface.click(surface.find(node => node.getAttribute('data-check-confirm-moved') !== null, 'Count is right'))
     assert.equal(surface.findAll(node => node.getAttribute('data-check-stock-moved') !== null).length, 0, 'the row is measured against the dates of now')
     assert.equal(surface.find(node => node.getAttribute('data-check-difference') !== null, 'difference').textContent, '−3', '15 counted against Now 18')

@@ -277,9 +277,8 @@ export type InventoryCheckSubmission = {
   taskId?: string
   /** Names the session in History (a count recorded after a Set from the row says so). */
   title?: string
-  /** A line is a product's one count, or (ic_lot_counts) the counts typed per received date, each with the figure it showed. */
-  lines: Array<{ productId: number; countedQuantity: number; seenQuantity: number | null; checked: boolean; note?: string }
-    | { productId: number; lots: Array<{ batchId: number; scope: 'lot' | 'branch'; counted: number; seen: number | null }>; checked: boolean; note?: string }>
+  /** A line is a product's one total, with (ic_lot_counts) the counts typed per received date, each with the figure it showed; they add up to the total. */
+  lines: Array<{ productId: number; countedQuantity: number; seenQuantity: number | null; checked: boolean; note?: string; lots?: Array<{ batchId: number; scope: 'lot' | 'branch'; counted: number; seen: number | null }> }>
 }
 export function submitInventoryCheckCounts(scope: InventoryCheckWriteScope, input: InventoryCheckSubmission): Promise<{ item: InventoryCheckSession; receipt: InventoryCheckReceipt; created: boolean; /** Present when the submission named a task: `closed` is always false from a count; `waiting` is true only when this write completed the task and it now waits for approval. */ task?: { id: string; closed: boolean; waiting: boolean }; closedTasks?: string[] }> {
   if (scope.context.sessionId) throw new Error('Counts are submitted from the list, not from inside a session.')

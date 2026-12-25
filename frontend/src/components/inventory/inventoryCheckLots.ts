@@ -1,14 +1,13 @@
 // Counts typed per received date (read switch `ic_lot_counts`) and the direct Set from a row. Pure functions: the page keeps the state, these decide what a typed figure means.
 //
-// A line is one received date of one product: what the person typed (counted) against the figure the screen showed (seen). A product's count is the sum of its lines and its
-// baseline the sum of what they saw, so the Set-to figure keeps sales made after the screen was read: max(0, now + counted - seen) (inventoryWired.setToAmount).
+// A product's count is ONE total the person types. A date line is what was typed on one received date (counted) against the figure the screen showed (seen); typed dates must add up to the total.
 import type { InventoryCheckLotRow } from '../../types/inventoryChecks.ts'
 import type { StockConflictAnswer } from './stockAnswerPatch.ts'
 
 /** What is typed on one received date of a row, with the figure the row showed when it was typed. Keyed by batch id. */
 export type LotDraft = Readonly<Record<string, { count: string; seen: number }>>
 
-export type SubmissionLotLine = { productId: number; lots: Array<{ batchId: number; scope: 'lot'; counted: number; seen: number }>; checked: boolean; note?: string }
+export type SubmissionLotLine = { productId: number; countedQuantity: number; seenQuantity: number | null; lots: Array<{ batchId: number; scope: 'lot'; counted: number; seen: number }>; checked: boolean; note?: string }
 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 
@@ -70,27 +69,41 @@ export function countsByTotal(product: DatedProduct, draft?: { totalOnly?: boole
   return product.lots_stale !== true && (product.lots_more === true || datesMissBranch(product.quantity, product.lot_rows))
 }
 
-export type CountProgress =
+export type CountCheck =
+  | { kind: 'no_total' } | { kind: 'invalid' } | { kind: 'unknown' } | { kind: 'moved' }
+  | { kind: 'missing'; by: number } | { kind: 'too_many'; by: number }
   | { kind: 'left'; left: number }
-  | { kind: 'moved' }
   | { kind: 'done'; difference: number; datesDiffer: boolean }
-  | { kind: 'unknown' }
 
 const quantitiesByBatch = (product: DatedProduct) => new Map([...product.empty_lot_rows ?? [], ...product.lot_rows ?? []].map(row => [String(row.batchId), row.quantity]))
 
 /**
- * How far a count typed by received date has got: the ONE rule the row, the count window and the status read. A difference exists only when every stocked date of the row has a figure
- * and each figure was typed against what its date holds now; it is then the typed total minus the branch total. `unknown` (the row cannot say its dates) is never "nothing left".
+ * A count is one total per product; dates typed as well must add up to it. The ONE rule the row, the count window, the status and Submit read. `count` is the typed total, never a sum of the dates.
+ * `unknown` (no stock figure, or the row cannot say its dates) is never "nothing left".
  */
-export function countProgress(product: DatedProduct, lots: LotDraft | undefined): CountProgress {
-  const stocked = stockedDatesOf(product), totals = lotTotals(lots), now = product.quantity
-  if (!stocked || !finite(now) || !totals.valid) return { kind: 'unknown' }
+export function countCheck(product: DatedProduct, draft: { count: string; lots?: LotDraft } | undefined): CountCheck {
+  const total = lotCountOf(draft?.count ?? ''), totals = lotTotals(draft?.lots), now = product.quantity
+  if (total.kind === 'invalid' || !totals.valid) return { kind: 'invalid' }
+  if (total.kind === 'empty') return { kind: 'no_total' }
+  if (!totals.dates) return finite(now) ? { kind: 'done', difference: round4(total.value - now), datesDiffer: false } : { kind: 'unknown' }
   const held = quantitiesByBatch(product)
-  const typed = Object.entries(lots ?? {}).filter(([, entry]) => lotCountOf(entry.count).kind === 'valid')
-  if (datesMissBranch(now, product.lot_rows) || typed.some(([batch, entry]) => Math.abs((held.get(batch) ?? 0) - entry.seen) > EPSILON)) return { kind: 'moved' }
-  const left = uncountedDates(stocked, lots).length
+  const typed = Object.entries(draft!.lots!).filter(([, entry]) => lotCountOf(entry.count).kind === 'valid')
+  const stocked = stockedDatesOf(product)
+  if (stocked && (datesMissBranch(now, product.lot_rows) || typed.some(([batch, entry]) => Math.abs((held.get(batch) ?? 0) - entry.seen) > EPSILON))) return { kind: 'moved' }
+  const gap = round4(total.value - totals.counted)
+  if (gap > 0) return { kind: 'missing', by: gap }
+  if (gap < 0) return { kind: 'too_many', by: -gap }
+  if (!stocked || !finite(now)) return { kind: 'unknown' }
+  const left = uncountedDates(stocked, draft!.lots).length
   if (left > 0) return { kind: 'left', left }
-  return { kind: 'done', difference: round4(totals.counted - now), datesDiffer: typed.some(([, entry]) => Math.abs(Number(entry.count) - entry.seen) > EPSILON) }
+  return { kind: 'done', difference: round4(total.value - now), datesDiffer: typed.some(([, entry]) => Math.abs(Number(entry.count) - entry.seen) > EPSILON) }
+}
+
+/** The words for a count whose dates do not fit its total, or '' when there is nothing to say. */
+export function countCheckText(tr: (key: string, fallback: string) => string, check: CountCheck | null): string {
+  if (check?.kind === 'missing') return tr('inventory_check_dates_missing', '{n} missing').replace('{n}', String(check.by))
+  if (check?.kind === 'too_many') return tr('inventory_check_dates_too_many', '{n} too many').replace('{n}', String(check.by))
+  return check?.kind === 'left' ? datesLeftText(tr, check.left) : ''
 }
 
 /** "Count is right" on a count typed by date: each figure is now measured against what its date holds now. Undefined when the row cannot say. */
@@ -104,23 +117,21 @@ export function datesLeftText(tr: (key: string, fallback: string) => string, lef
   return left === 1 ? tr('inventory_check_date_left', '1 date left') : tr('inventory_check_dates_left', '{count} dates left').replace('{count}', String(left))
 }
 
-/** One draft's count text from its dates: the sum, blank when nothing valid is typed, blank when any figure is not a number (so the page asks for a number). */
-export function countTextFromLots(lots: LotDraft | undefined): string {
-  const totals = lotTotals(lots)
-  return totals.dates > 0 && totals.valid ? String(totals.counted) : ''
-}
-
-/** The submission line of a product counted per received date: only the dates a person typed on, each with the figure it showed. Null when nothing is typed. */
-export function lotSubmissionLine(productId: number, lots: LotDraft, extra: { checked: boolean; note?: string }): SubmissionLotLine | null {
+/** The dates of a submission line: only the ones a person typed on, each with the figure it showed. */
+export function lotLines(lots: LotDraft | undefined): SubmissionLotLine['lots'] {
   const entries: SubmissionLotLine['lots'] = []
-  for (const [batch, entry] of Object.entries(lots)) {
+  for (const [batch, entry] of Object.entries(lots ?? {})) {
     const count = lotCountOf(entry.count)
     if (count.kind !== 'valid' || !Number.isSafeInteger(Number(batch)) || Number(batch) <= 0 || !finite(entry.seen)) continue
     entries.push({ batchId: Number(batch), scope: 'lot', counted: count.value, seen: entry.seen })
   }
-  if (!entries.length) return null
-  entries.sort((a, b) => a.batchId - b.batchId)
-  return { productId, lots: entries, checked: extra.checked, ...(extra.note ? { note: extra.note } : {}) }
+  return entries.sort((a, b) => a.batchId - b.batchId)
+}
+
+/** A typed total or a typed date that is not the figure shown when it was typed: the count needs a reason. */
+export function countDiffers(draft: { count: string; seen: number | null; lots?: LotDraft }): boolean {
+  const total = lotCountOf(draft.count)
+  return (total.kind === 'valid' && draft.seen !== null && Math.abs(total.value - draft.seen) > EPSILON) || lotLines(draft.lots).some(line => Math.abs(line.counted - line.seen) > EPSILON)
 }
 
 /** What one line costs against the submission's cap: a line carries one entry per received date, a plain line (one total) counts as one. The server counts the same way. */
