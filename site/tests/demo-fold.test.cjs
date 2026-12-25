@@ -807,6 +807,58 @@ check('a first frame dated before the start does not move the frame backwards', 
   assert.ok(rig.box.scrollLeft >= 100, 'moved back to ' + rig.box.scrollLeft)
 })
 
+// The real go and ops.go: go waits 110 ms for the screen to change.
+const goRig = () => {
+  const cut = (from, to) => from + demoSrc.split(from)[1].split(to)[0]
+  const src = 'let token = 0; let toastTimer = 0; const cancelPlay = () => { token += 1 }\n' +
+    cut('const sleep = ', 'const allSales') + '\n' +
+    cut('const go = (area, opts) => {', 'const bubbleFor') + '\n' +
+    cut('const ops = {', 'wait: (ms)') + '}\nreturn { ops, go, cancel: cancelPlay, token: () => token }'
+  const list = { add () {}, remove () {} }
+  const window = { setTimeout, clearTimeout, dispatchEvent () {} }
+  const state = { screen: 'receipts', area: 'receipts' }
+  const make = new Function('el', 'window', 'state', 'reduced', 'EXTRA', 'AREA_OF', 'paintAreas', 'render', 'CustomEvent', src)
+  return Object.assign(make({ toast: { classList: list }, holder: { classList: list } }, window, state, () => false, [], {}, () => {}, () => {}, class {}), { state })
+}
+
+check('a play cancelled while the screen changes does not go on', async () => {
+  await Promise.all([40, 80].map(async (at) => {
+    const rig = goRig()
+    let pressed = 0
+    const end = watch((async () => { await rig.ops.go('receiptsettings'); pressed += 1 })())
+    await wait(at)
+    rig.cancel()
+    await wait(500)
+    assert.deepStrictEqual([end.done, end.error, pressed], [false, 'cancel', 0], 'cancelled at ' + at)
+  }))
+  const own = goRig()
+  const end = watch(own.ops.go('receiptsettings'))
+  await wait(500)
+  assert.deepStrictEqual([end.done, own.state.screen], [true, 'receiptsettings'], 'not cancelled')
+  // A visitor's own press cancels and still changes the screen.
+  const visitor = goRig()
+  const press = watch(visitor.go('till'))
+  await wait(300)
+  assert.deepStrictEqual([press.done, visitor.state.screen, visitor.token()], [true, 'till', 1])
+})
+
+check('a play cancelled during its first screen change never takes its first step', async () => {
+  const rig = goRig()
+  rig.state.screen = 'till'
+  const body = demoSrc.split('const play = async (area, act, button) => {')[1].split('const areaById')[0]
+  let ran = 0
+  let scrolled = 0
+  const play = new Function('cancelPlay', 'token', 'state', 'go', 'ensureStageVisible', 'PLAYS', 'el', 'ringOff', 'unmarkPlaying', 'changed',
+    'let playing = false; let playingKey = null; let playUndo = null; const play = async (area, act, button) => {' +
+    body.replace(/\btoken\b/g, 'token()') + '; return play')(
+    () => {}, rig.token, rig.state, rig.go, () => { scrolled += 1; return Promise.resolve() }, { receipts_lang: async () => { ran += 1 } }, {}, () => {}, () => {}, () => {})
+  const end = play('receipts', 'lang', { classList: { add () {} } })
+  await wait(40)
+  rig.cancel()
+  await end
+  assert.deepStrictEqual([ran, scrolled], [0, 0])
+})
+
 check('every step that moves the frame waits for it', () => {
   const ops = demoSrc.split('const ops = {')[1].split('inCart:')[0]
   assert.strictEqual((ops.match(/await reveal\(n\)\r?\n\s+await settle\(\)/g) || []).length, 4, 'tap, type, pick and clear')
@@ -1284,9 +1336,9 @@ check('phone: every card opens its own receipt', () => {
   }
 })
 
-check('phone: one press on a Purchases card opens its receipt once', () => {
+// The screen's own click and Enter rules for receipt rows, on the given screen.
+const screenRules = (env) => {
   const code = 'const openReceipt = (row) => {' + demoSrc.split('const openReceipt = (row) => {')[1].split("el.screen.addEventListener('pointerover'")[0]
-  const { env, rows } = purchaseCards('en')
   const opened = []
   env.ctx.go = () => { opened.push(env.S.receipt.id) }
   const heard = {}
@@ -1301,6 +1353,12 @@ check('phone: one press on a Purchases card opens its receipt once', () => {
       return null
     }
   })
+  return { heard, opened, from }
+}
+
+check('phone: one press on a Purchases card opens its receipt once', () => {
+  const { env, rows } = purchaseCards('en')
+  const { heard, opened, from } = screenRules(env)
   const li = rows[0]
   const receipt = li.getAttribute('data-receipt')
   const b = li.querySelector('button')
@@ -1326,6 +1384,43 @@ check('phone: a card is one Tab stop', () => {
   const plain = stage(false, 'en').doc.createElement('tr')
   paint({ screen: { querySelectorAll: () => [plain] } }, (k) => k)
   assert.strictEqual(plain.getAttribute('tabindex'), '0')
+})
+
+check('computer: every row of the Sales and Each receipt tables is a Tab stop', () => {
+  const paint = new Function('el', 'T', "el.screen.querySelectorAll('[data-receipt]')" + demoSrc.split("el.screen.querySelectorAll('[data-receipt]')")[1].split('\n')[0])
+  for (const which of ['sales', 'receipts']) {
+    const env = listScreen(false, 'en', which)
+    const rows = env.q('table.rt-wide').querySelectorAll('tr').filter((r) => r.getAttribute('data-receipt') != null)
+    assert.ok(rows.length > 1, which)
+    paint({ screen: { querySelectorAll: () => rows } }, env.T)
+    for (const tr of rows) assert.strictEqual(tr.getAttribute('tabindex'), '0', which)
+  }
+})
+
+check('computer: the Purchases receipt numbers are buttons, and one press opens once', () => {
+  const env = stage(false, 'en')
+  env.S.customers.tab = 'dir'
+  env.draw('customers')
+  env.act('cu-c1').click()
+  env.act('cd-purchases').click()
+  const rows = env.modal.raw.querySelector('table.cd-sales').querySelectorAll('tr').slice(1)
+  assert.ok(rows.length > 1)
+  const { heard, opened, from } = screenRules(env)
+  for (const tr of rows) {
+    const receipt = tr.getAttribute('data-receipt')
+    const b = tr.children[0].querySelector('button')
+    assert.ok(b && b.classList.contains('linkbtn') && b.getAttribute('data-act') === 'open-' + receipt, 'no receipt button')
+    assert.strictEqual(b.textContent, receipt)
+    assert.strictEqual(tr.children.length, 5)
+    opened.length = 0
+    heard.keydown({ key: 'Enter', target: from(b) })
+    b.click()
+    heard.click({ target: from(b) })
+    assert.deepStrictEqual(opened, [receipt], 'the button')
+    opened.length = 0
+    heard.click({ target: from(tr.children[1]) })
+    assert.deepStrictEqual(opened, [receipt], 'the row')
+  }
 })
 
 check('phone: no name hides the text of a receipt card', () => {

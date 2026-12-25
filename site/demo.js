@@ -660,7 +660,14 @@
   }
 
   const ops = {
-    go: async (a) => { if (state.screen !== a) { await go(a, { keepPlay: true }); await sleep(250) } },
+    // go() does not watch for a cancel, and a wait started after it would take the new token.
+    go: async (a) => {
+      if (state.screen === a) return
+      const mine = token
+      await go(a, { keepPlay: true })
+      if (mine !== token) throw new Error('cancel')
+      await sleep(250)
+    },
     wait: (ms) => sleep(ms),
     find: async (sel) => {
       for (let i = 0; i < 6; i += 1) {
@@ -789,6 +796,7 @@
     button.classList.add('playing')
     try {
       if (state.screen !== area && !(area === 'receipts' && act === 'size')) { await go(area, { keepPlay: true }) }
+      if (mine !== token) throw new Error('cancel')
       await ensureStageVisible(area)
       await PLAYS[area + '_' + act]()
     } catch (e) {

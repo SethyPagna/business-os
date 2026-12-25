@@ -450,11 +450,12 @@
       const tile = (k, v) => h('div', { class: 'ptile' }, h('small', null, k), h('strong', { class: 'mono' }, v))
       const when = (s) => core.fmtDate(s.ymd) + ' ' + s.time.slice(0, 5)
       const state = (s) => h('span', { class: s.status === 'notpaid' ? 'st-pill warn' : 'st-pill ok' }, s.status === 'notpaid' ? T('not_paid') : s.status === 'delivery' ? T('awaiting_delivery') : T('completed'))
+      const open = (s) => () => { ctx.S.receipt.id = s.receipt; ctx.go('receipts') }
       const list = () => (phone
-        ? rowList(sales.map((s) => ({ data: { receipt: s.receipt }, own: s.own, name: s.receipt, amount: core.usd(s.total), note: when(s), tag: state(s), act: 'open-' + s.receipt, run: () => { ctx.S.receipt.id = s.receipt; ctx.go('receipts') } })))
+        ? rowList(sales.map((s) => ({ data: { receipt: s.receipt }, own: s.own, name: s.receipt, amount: core.usd(s.total), note: when(s), tag: state(s), act: 'open-' + s.receipt, run: open(s) })))
         : h('div', { class: 'rt-scroll' }, h('table', { class: 'rt rt-wide cd-sales' },
           h('thead', null, h('tr', null, [['rpt_receipt', 0], ['rpt_date', 0], ['branch', 0], ['rpt_status', 0], ['c_total', 1]].map(([k, e]) => h('th', { scope: 'col', class: e ? 'end' : '' }, T(k))))),
-          h('tbody', null, sales.map((s) => h('tr', { data: { receipt: s.receipt }, class: s.own ? 'own' : '' }, h('td', { class: 'mono' }, s.receipt), h('td', null, when(s)), h('td', null, T('shop')), h('td', null, state(s)), h('td', { class: 'end' }, core.usd(s.total))))))))
+          h('tbody', null, sales.map((s) => h('tr', { data: { receipt: s.receipt }, class: s.own ? 'own' : '' }, h('td', { class: 'mono' }, h('button', { type: 'button', class: 'linkbtn', data: { act: 'open-' + s.receipt }, on: { click: open(s) } }, s.receipt)), h('td', null, when(s)), h('td', null, T('shop')), h('td', null, state(s)), h('td', { class: 'end' }, core.usd(s.total))))))))
       const body = h('div', { class: 'pw' },
         h('p', { class: 'daterange' }, core.fmtDate(core.addDays(ctx.today, -29)) + ' 00:00 \u2192 ' + core.fmtDate(ctx.today) + ' 23:59'),
         h('div', { class: 'ptiles' }, tile(T('purchases'), String(sales.length)), tile(T('collected_total'), core.usd(collected)), tile(T('store_discount'), core.usd(off)), tile(T('membership_discount'), core.usd(memOff))),
