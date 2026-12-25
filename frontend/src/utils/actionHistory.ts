@@ -560,7 +560,14 @@ export function useActionHistory({ limit = 10, notify, scope = 'global', enabled
   const redoServer = useCallback((serverId: ActionHistoryId, label = '') => runServerEntry('redo', serverId, label), [runServerEntry])
   const checkReceipt = useCallback((serverId: ActionHistoryId) => runServerEntry('redo', serverId, '', true), [runServerEntry])
 
+  // For an action whose Undo is only the server's row: an earlier page entry must not be what "Undo" then does.
+  const forgetPageActions = useCallback(() => {
+    setUndoStack([])
+    setRedoStack([])
+  }, [])
+
   return useMemo(() => ({
+    forgetPageActions,
     busy,
     canUndo: undoStack.length > 0 && !busy,
     canRedo: redoStack.length > 0 && !busy,
@@ -581,5 +588,5 @@ export function useActionHistory({ limit = 10, notify, scope = 'global', enabled
     undoServer,
     redoServer,
     checkReceipt,
-  }), [actorScope, enabled, busy, checkReceipt, isAdmin, pushAction, redo, redoServer, redoStack, refreshServerItems, requestServerItems, serverItems, undo, undoServer, undoStack, userFilter, userOptions])
+  }), [actorScope, enabled, busy, checkReceipt, forgetPageActions, isAdmin, pushAction, redo, redoServer, redoStack, refreshServerItems, requestServerItems, serverItems, undo, undoServer, undoStack, userFilter, userOptions])
 }

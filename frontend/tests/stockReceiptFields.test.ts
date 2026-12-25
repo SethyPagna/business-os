@@ -304,9 +304,8 @@ runTest('nothing invents a receipt cost any more', () => {
   // F2 (5 Oct 2026): the Products-page snapshot restore, its last client
   // caller, no longer writes stock at all -- so it sends no correction either.
   const products = source('components/products/Products.tsx')
-  // REVERT-SET: the one exemption is replaying the action's own recorded removal (replayRecordedRemovals).
-  const outsideReplay = products.replace(/const replayRecordedRemovals = useCallback[\s\S]*?\n  \}, \[load, runProductStockMutation/, '')
-  assert.doesNotMatch(outsideReplay, /attribution: 'correction'/, 'no Products-page Undo may post a stock correction outside the recorded replay')
+  // Set out of stock's Undo is the server's own, so the page has no exemption left.
+  assert.doesNotMatch(products, /attribution: 'correction'/, 'no Products-page Undo may post a stock correction')
   // (Inventory.tsx's adjust undo, the other correction, went with its adjust half.)
 })
 

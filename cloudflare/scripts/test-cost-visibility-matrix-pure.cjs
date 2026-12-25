@@ -131,7 +131,7 @@ const PROJECTED = {
 // route files that never put a cost-bearing field in a response (checked below)
 // salesDaily.ts (POST /api/system/sales-daily/rebuild) is admin-only and answers day COUNTS only (seeded, marked, backlog); it never reads or returns a stored payload. The stored
 // daily payload itself carries cost and profit running totals, but no route returns it in phase A; the phase B readers must go through the existing sales-stats / dashboard cost gates.
-const NO_COST = ['ai.ts', 'auth.ts', 'branchCutoverOperator.ts', 'devices.ts', 'fees.ts', 'feesCatalog.ts', 'files.ts', 'lookups.ts', 'notes.ts', 'notifications.ts', 'organizations.ts',
+const NO_COST = ['stockClear.ts', 'ai.ts','auth.ts', 'branchCutoverOperator.ts', 'devices.ts', 'fees.ts', 'feesCatalog.ts', 'files.ts', 'lookups.ts', 'notes.ts', 'notifications.ts', 'organizations.ts',
   'portal.ts', 'pos.ts', 'promotions.ts', 'runtime.ts', 'settings.ts', 'shifts.ts', 'sync.ts', 'system.ts', 'telegram.ts', 'users.ts', 'inventoryChecks.ts', 'salesDaily.ts',
   // Operator secret only, never a browser session; it answers table names, row counts and fixed codes, never a row (lib/dbCopy.ts copySummary).
   'dbCopyOperator.ts']

@@ -15,7 +15,8 @@ export const STOCK_REVERT_ERRORS: Record<string, readonly [key: string, fallback
   revert_from_sale: ['revert_err_from_sale', 'This change came from a sale. Change it from the sale: cancel it or change its status.'],
   revert_from_return: ['revert_err_from_return', 'This change came from a return. Change it from the return instead.'],
   revert_from_merge: ['revert_err_from_merge', 'This change came from merging duplicate products. Undo the merge from History instead. Nothing was changed.'],
-  revert_session_undone: ['revert_err_session_undone', 'This row belongs to a stock-in session that was undone, so its stock is already taken back. Redo that session from Stock-in Sessions first. Nothing was changed.'],
+  revert_import_snapshot: ['revert_err_import_snapshot', 'This change came from a product import that replaced the stock figure. Set the stock by a count instead. Nothing was changed.'],
+  revert_session_undone: ['revert_err_session_undone','This row belongs to a stock-in session that was undone, so its stock is already taken back. Redo that session from Stock-in Sessions first. Nothing was changed.'],
   revert_session_generation: ['revert_err_session_generation', 'This row was written by the undo or redo of stock-in session {session}. Undo or redo that session from Stock-in Sessions. Nothing was changed.'],
   revert_lineage_unresolved: ['revert_err_lineage', 'The original change cannot be identified safely. Nothing was changed.'],
   revert_insufficient_branch_stock: ['revert_err_branch_stock', 'Cannot revert: only {available} in stock at {branch}, {needed} needed. Nothing was changed.'],
@@ -31,6 +32,8 @@ export const STOCK_REVERT_ERRORS: Record<string, readonly [key: string, fallback
 // (lib/stockSession.ts) -- the ledger Revert never does, so they stay out of
 // the map above, which mirrors stockRevert.ts's RevertRefusalCode exactly.
 export const STOCK_REPLAY_ONLY_ERRORS: Record<string, readonly [key: string, fallback: string]> = {
+  stock_clear_product_removed: ['product_err_undo_removed', 'A product of this change was removed since. Nothing was changed.'],
+  stock_clear_closed_branch: ['product_err_closed_branch', '{name} still has units at {branch}, which is switched off. Nothing was changed.'],
   revert_session_line_reverted: ['revert_err_session_line_reverted', 'A line of this stock-in session was reverted on its own in Stock Changes, so the session cannot be undone or redone as a whole. Revert that Revert first, or revert the other lines one by one. Nothing was changed.'],
 }
 
