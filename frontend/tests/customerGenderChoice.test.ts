@@ -13,7 +13,10 @@ assert.match(form, /\['', 'not_known', 'Not known'\]/, 'Not known stores the emp
 assert.match(form, /if \(!genderChosen\) \{\s*setLocalError\(tr\(t, 'gender_required'/, 'Save is refused until one is tapped')
 assert.match(form, /\{tr\(t, 'gender', 'Gender'\)\}\{customer \? '' : ' \*'\}/, 'asterisk only for a new customer')
 assert.doesNotMatch(form, /AppSelect/, 'the drop list is gone')
-for (const key of ['not_known', 'gender_required']) {
+const list = read('../src/components/contacts/CustomersTab.tsx')
+assert.match(list, /id: 'gender-unspecified', label: tr\(t, 'no_gender', 'No gender'\)/, 'the Customers filter names the blank ones No gender')
+
+for (const key of ['not_known', 'gender_required', 'no_gender']) {
   assert.ok(en[key] && km[key], `${key} exists in both packs`)
 }
 
