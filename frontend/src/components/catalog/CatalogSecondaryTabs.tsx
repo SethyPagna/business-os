@@ -30,7 +30,7 @@ import { splitNoTranslateSegments, stripNoTranslateMarkers } from './portalNoTra
 import { faqEntries, faqSearchVisible, filterFaqEntries, nextOpenFaqKey } from './portalFaqLayout.ts'
 import { defaultConfigText } from './portalLanguagePacks.ts'
 import { getKhmerTextProps } from '../../utils/scriptTypography.ts'
-import { aiConsentGiven, fillAiProviderTemplate, saveAiConsent } from './legal/aiProviderDisclosure.ts'
+import { aiConsentGiven, aiConsentOutdated, fillAiProviderTemplate, saveAiConsent } from './legal/aiProviderDisclosure.ts'
 import type { AiDisclosureLanguage, AiProviderState } from './legal/aiProviderDisclosure.ts'
 import { contactHref } from '../../utils/socialLinks.ts'
 import { PORTAL_MAP_FRAME_REFERRER, PORTAL_MAP_FRAME_SANDBOX } from './portalEditorUtils.ts'
@@ -839,11 +839,14 @@ function CatalogAiSection(props: CatalogAiSectionProps) {
   const [added, setAdded] = useState<ReadonlySet<string>>(() => new Set())
   const questionRef = useRef<HTMLTextAreaElement | null>(null)
 
+  const aiState: AiProviderState = assistantDisclosure || { kind: 'unknown' }
+  const namedCompanies = aiState.kind === 'named' ? aiState.providers.map((provider) => provider.id).join(',') : aiState.kind
   useEffect(() => {
-    if (!assistantDataUseConsent && aiConsentGiven(consentStore())) setAssistantDataUseConsent(true)
-    // Restore once on mount; the parent owns the live flag afterwards.
+    if (!assistantDataUseConsent && aiConsentGiven(consentStore(), aiState)) setAssistantDataUseConsent(true)
+    else if (assistantDataUseConsent && aiConsentOutdated(consentStore(), aiState)) setAssistantDataUseConsent(false)
+    // On mount and when the named companies change; the parent owns the live flag in between.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [namedCompanies])
 
   // askAssistant checks the consent flag of the render it belongs to, so "Agree and send" sends from the
   // render that already carries the new flag, never from the one that was still waiting for it.
@@ -864,7 +867,7 @@ function CatalogAiSection(props: CatalogAiSectionProps) {
 
   const changeConsent = (next: boolean) => {
     setAssistantDataUseConsent(next)
-    saveAiConsent(consentStore(), next)
+    saveAiConsent(consentStore(), next, aiState)
   }
   const send = () => {
     if (assistantLoading) return
@@ -885,7 +888,6 @@ function CatalogAiSection(props: CatalogAiSectionProps) {
     questionRef.current?.focus()
   }
 
-  const aiState: AiProviderState = assistantDisclosure || { kind: 'unknown' }
   // copy() answers in the storefront language; asking it for 'en' / 'ខ្មែរ' tells this section which wording to build.
   const language: AiDisclosureLanguage = copy('aiPolicyLanguage', 'en', 'ខ្មែរ') === 'ខ្មែរ' ? 'km' : 'en'
   const title = previewConfig.aiTitle || copy('portalAssistant', 'AI assistant')

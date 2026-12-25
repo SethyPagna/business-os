@@ -122,27 +122,41 @@ export function fillAiProviderTemplate(template: string, state: AiProviderState,
 }
 
 /**
- * What the visitor agreed to is stored per browser (localStorage) and per consent version. Change
- * AI_CONSENT_VERSION whenever the assistant's disclosure wording or a provider's terms change: the stored
- * value then no longer matches and the panel asks once more.
+ * What the visitor agreed to is stored per browser (localStorage): the consent version and the ids of the
+ * companies named to them ("ai-2026-12-25|google,groq"). A company added later was not agreed to, so the panel
+ * asks once more. Change AI_CONSENT_VERSION whenever the disclosure wording or a provider's terms change.
  */
 export const AI_CONSENT_VERSION = 'ai-2026-12-25'
 export const AI_CONSENT_STORAGE_KEY = 'business-os-portal-ai-consent-v1'
 
 type AiConsentStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
-export function aiConsentGiven(store: AiConsentStore | null): boolean {
+const namedIds = (state: AiProviderState): string[] => (state.kind === 'named' ? state.providers.map((provider) => provider.id).sort() : [])
+
+/** The company ids of a stored answer to this version; null when there is none (or storage is blocked). */
+function agreedIds(store: AiConsentStore | null): string[] | null {
   try {
-    return store?.getItem(AI_CONSENT_STORAGE_KEY) === AI_CONSENT_VERSION
+    const [version, ids] = (store?.getItem(AI_CONSENT_STORAGE_KEY) || '').split('|')
+    return version === AI_CONSENT_VERSION && ids !== undefined ? ids.split(',') : null
   } catch {
     // Private windows and "block site data" browsers throw on access; the visitor is asked again.
-    return false
+    return null
   }
 }
 
-export function saveAiConsent(store: AiConsentStore | null, on: boolean): void {
+export function aiConsentGiven(store: AiConsentStore | null, state: AiProviderState = { kind: 'unknown' }): boolean {
+  const agreed = agreedIds(store)
+  return agreed !== null && namedIds(state).every((id) => agreed.includes(id))
+}
+
+/** The visitor agreed, but not to every company named now. */
+export function aiConsentOutdated(store: AiConsentStore | null, state: AiProviderState): boolean {
+  return agreedIds(store) !== null && !aiConsentGiven(store, state)
+}
+
+export function saveAiConsent(store: AiConsentStore | null, on: boolean, state: AiProviderState = { kind: 'unknown' }): void {
   try {
-    if (on) store?.setItem(AI_CONSENT_STORAGE_KEY, AI_CONSENT_VERSION)
+    if (on) store?.setItem(AI_CONSENT_STORAGE_KEY, `${AI_CONSENT_VERSION}|${namedIds(state).join(',')}`)
     else store?.removeItem(AI_CONSENT_STORAGE_KEY)
   } catch {
     // Storage blocked: the in-memory flag still gates Send for this page.

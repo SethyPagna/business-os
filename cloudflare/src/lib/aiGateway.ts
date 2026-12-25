@@ -60,7 +60,7 @@ export const PROVIDER_META: Record<string, ProviderMeta> = {
     defaultPriority: 25,
     safeRequestsPerMinute: 12,
     safeMaxInputChars: 1200,
-    safeMaxCompletionTokens: 1600,
+    safeMaxCompletionTokens: 4096,
     safeTimeoutMs: 18000,
     safeCooldownSeconds: 20,
   },
@@ -432,7 +432,7 @@ export async function testProviderConfig(providerConfig: any, encryptionKey: str
 
   const result = await callChatProvider(providerConfig, [
     { role: 'user', content: 'Reply with the word OK only.' },
-  ], { maxCompletionTokens: 32, temperature: 0 }, encryptionKey)
+  ], { maxCompletionTokens: trim(providerConfig?.provider).toLowerCase() === 'anthropic' ? 1024 : 32, temperature: 0 }, encryptionKey)
 
   return { success: true, message: trim(result.text || 'OK') }
 }

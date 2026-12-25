@@ -129,7 +129,7 @@ async function main() {
     seen.length = 0
     assert.deepEqual(await gateway.testProviderConfig(row(), 'k'), { success: true, message: 'OK' })
     assert.equal(seen.length, 1)
-    assert.equal(seen[0].body.max_tokens, 128)
+    assert.equal(seen[0].body.max_tokens, 1024, 'thinking counts toward the limit: a good key must not fail the test for length')
     assert.equal(seen[0].body.system, undefined)
   })
 

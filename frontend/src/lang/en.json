@@ -7401,7 +7401,7 @@
   "portal_legal_store_announcement_p": "Remembers which shop announcement you closed on this device, so that it stays closed until the shop changes it.",
   "portal_legal_store_googtrans_p": "Set by this site and by Google's translation script when you pick Simplified Chinese, Traditional Chinese, French or Spanish, to remember that choice. This site clears it when you go back to Khmer or English, or when translation is paused.",
   "portal_legal_store_googtrans_l": "Deleted when you switch to Khmer or English, when translation is paused, or when you clear site data",
-  "portal_legal_store_ai_consent_p": "Stores whether you agreed to send questions to the AI assistant. It is kept on this device only.",
+  "portal_legal_store_ai_consent_p": "Stores whether you agreed to send questions to the AI assistant, and which AI companies were named to you. It is kept on this device only.",
   "portal_legal_store_ai_consent_l": "Until you withdraw consent or clear site data",
   "portal_legal_store_list_images_p": "Pictures for the products in your list, on this device.",
   "portal_legal_store_page_size_p": "Stores how many products you show on each page.",
