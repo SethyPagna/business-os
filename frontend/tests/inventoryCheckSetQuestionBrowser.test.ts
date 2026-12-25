@@ -113,6 +113,9 @@ const typeCount = async () => {
     await browser.send('Input.insertText', { text })
     await browser.pause(100)
   }
+  // The reason stands in the row: a Set of a count that differs asks only with it.
+  await browser.evaluate(`(() => { const el = ${q('[data-inventory-check-row="12"] [data-check-reason]')}; el.focus(); el.select(); return true })()`)
+  await browser.send('Input.insertText', { text: 'Counted again' })
   await browser.pause(200)
 }
 
