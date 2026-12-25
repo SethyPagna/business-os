@@ -3,6 +3,7 @@ import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import ConfirmDialog from '../shared/ConfirmDialog.tsx'
 import PaginationControls, { TopPager } from '../shared/PaginationControls.tsx'
 import { ProductImg } from './shared/primitives.tsx'
+import ProductBrandDoubles from './ProductBrandDoubles.tsx'
 import { PRODUCT_DATA_GAP_PAGE_SIZE, fillProductDetails, getProductMissingDetails, type ProductFillField, type ProductMissingDetails, type ProductMissingRow } from '../../api/productWriteTransport.ts'
 import { fillChoice, fillChunks, fillCounts, fillItems, fillRows, fillSure, type FillOverride } from '../../utils/productFillDetails.ts'
 
@@ -134,10 +135,16 @@ export default function ProductFillDetailsList({ field, t, notify, canFill, onPr
     )
   }
   if (!data) return <div className="py-6 text-center text-sm text-gray-400">{t('loading') || 'Loading...'}</div>
+  const doubles = field === 'brand' ? (
+    <ProductBrandDoubles groups={data.brand_doubles ?? []} t={t} notify={notify} canMerge={canFill} onMerged={() => { void load(); onFilled() }} />
+  ) : null
   if (!rows.length) {
     return (
-      <div className="rounded-xl border border-dashed border-gray-200 px-4 py-6 text-center text-sm text-gray-400 dark:border-zinc-700">
-        {field === 'brand' ? t('product_data_gaps_none_no_brand') || 'No products without a brand.' : t('product_data_gaps_none_no_category') || 'No products without a category.'}
+      <div className="space-y-2">
+        {doubles}
+        <div className="rounded-xl border border-dashed border-gray-200 px-4 py-6 text-center text-sm text-gray-400 dark:border-zinc-700">
+          {field === 'brand' ? t('product_data_gaps_none_no_brand') || 'No products without a brand.' : t('product_data_gaps_none_no_category') || 'No products without a category.'}
+        </div>
       </div>
     )
   }
@@ -147,6 +154,7 @@ export default function ProductFillDetailsList({ field, t, notify, canFill, onPr
   )
   return (
     <div data-product-fill={field} className="space-y-2">
+      {doubles}
       <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-between">
         <TopPager>{pager}</TopPager>
         {canFill ? (

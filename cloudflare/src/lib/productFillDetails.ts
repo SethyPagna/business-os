@@ -8,6 +8,7 @@ import { ordinaryBusinessMaintenanceGuard } from './businessMaintenanceGuard'
 import { BLANK_CHARS_SQL, ProductConflictReplayError, type ConflictActor } from './productDataGaps'
 import { normalizeMultiValue } from './productWrites'
 import { compactSearchText } from './searchMatch'
+import { buildBrandLibraryMutationPlan } from './renameCascade'
 
 type Db = ReturnType<typeof getDb>
 
@@ -42,10 +43,13 @@ export type MissingProduct = {
   category: Suggestion | null
 }
 
-export type MissingDetails = { products: MissingProduct[]; brands: string[]; categories: string[] }
+/** One brand written in several ways; `target` is the spelling most products use, null on a tie. */
+export type BrandDouble = { target: string | null; spellings: Array<{ value: string; count: number }> }
+
+export type MissingDetails = { products: MissingProduct[]; brands: string[]; categories: string[]; brand_doubles: BrandDouble[] }
 
 const members = (primary: string | null, multi: string | null): string[] =>
-  [primary ?? '', ...(multi ?? '').split('||')].map((value) => value.trim()).filter(Boolean)
+  [...new Set([primary ?? '', ...(multi ?? '').split('||')].map((value) => value.trim()).filter(Boolean))]
 
 // Accents go (only the Latin combining block, so Khmer vowel signs stay), apostrophes are dropped, "&" counts as a letter.
 const tokens = (value: string): string[] =>
@@ -75,21 +79,30 @@ function winner(counts: Map<string, number> | undefined, share: number): { key: 
   return votes >= 3 && top / votes >= share ? { key, share: top / votes, votes } : null
 }
 
-/** The spelling most products use, per folded key. */
-function spellings(lists: string[][]): Map<string, string> {
+const spellingKey = (value: string): string => tokens(value).join(' ')
+
+/** How many products use each spelling, per folded key; the most used first. */
+function spellingCounts(lists: string[][]): Map<string, Array<[string, number]>> {
   const seen: Tally = new Map()
   for (const list of lists) {
     for (const value of list) {
-      const key = tokens(value).join(' ')
+      const key = spellingKey(value)
       if (key) tally(seen, key, value)
     }
   }
-  const best = new Map<string, string>()
-  for (const [key, counts] of seen) {
-    best.set(key, [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0][0])
-  }
-  return best
+  return new Map([...seen].map(([key, counts]) => [key, [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))]))
 }
+
+const mostUsed = (counts: Map<string, Array<[string, number]>>): Map<string, string> =>
+  new Map([...counts].map(([key, list]) => [key, list[0][0]]))
+
+const brandDoubles = (counts: Map<string, Array<[string, number]>>): BrandDouble[] => [...counts.values()]
+  .filter((list) => list.length > 1)
+  .map((list) => ({
+    target: list[0][1] > list[1][1] ? list[0][0] : null,
+    spellings: list.map(([value, count]) => ({ value, count })),
+  }))
+  .sort((a, b) => a.spellings[0].value.localeCompare(b.spellings[0].value))
 
 function grams(words: string[], size: number): string[] {
   const found = new Set<string>()
@@ -107,8 +120,9 @@ export function suggestMissingDetails(rows: FillProductRow[]): MissingDetails {
     brands: members(row.brand, row.brands),
     categories: members(row.category, row.categories),
   }))
-  const brandSpelling = spellings(parsed.map((item) => item.brands))
-  const categorySpelling = spellings(parsed.map((item) => item.categories))
+  const brandCounts = spellingCounts(parsed.map((item) => item.brands))
+  const brandSpelling = mostUsed(brandCounts)
+  const categorySpelling = mostUsed(spellingCounts(parsed.map((item) => item.categories)))
   const longestBrand = Math.max(0, ...[...brandSpelling.keys()].map((key) => key.split(' ').length))
 
   const startBrand = (words: string[]): string | null => {
@@ -212,7 +226,7 @@ export function suggestMissingDetails(rows: FillProductRow[]): MissingDetails {
   })
 
   const sorted = (map: Map<string, string>) => [...map.values()].sort((a, b) => a.localeCompare(b))
-  return { products, brands: sorted(brandSpelling), categories: sorted(categorySpelling) }
+  return { products, brands: sorted(brandSpelling), categories: sorted(categorySpelling), brand_doubles: brandDoubles(brandCounts) }
 }
 
 // One read of the product table; `+is_active` keeps the planner from walking an index and seeking every row.
@@ -286,7 +300,7 @@ function writeStatements(field: FillField, rows: Array<{ id: number; at?: string
   return [
     {
       sql: `SELECT CASE WHEN (SELECT COUNT(*) FROM json_each(@rows) j JOIN products p ON p.id = json_extract(j.value, '$[0]')
-        WHERE p.is_active = 1 AND ${checkAt ? `p.updated_at IS json_extract(j.value, '$[1]') AND ` : ''}${same}) = json_array_length(@rows)
+        WHERE ${checkAt ? `p.is_active = 1 AND p.updated_at IS json_extract(j.value, '$[1]') AND ` : ''}${same}) = json_array_length(@rows)
         THEN 1 ELSE json_extract('[1]', '$[${CHANGED_TOKEN}]') END AS product_fill_guard`,
       params: { rows: packed },
     },
@@ -342,6 +356,84 @@ export async function fillProductDetails(db: Db, actor: ConflictActor, field: Fi
   return { filled: count, skipped, action_history_id: Number(results[2]?.meta?.last_row_id ?? 0) }
 }
 
+// --- one brand, one spelling ------------------------------------------------------------------------------------------------------
+
+export const PRODUCT_MERGE_MAX_PRODUCTS = 2000
+
+const mergeInvalid = (): ProductFillError => new ProductFillError(400, 'merge_invalid', 'Send the spellings of one brand and the one to keep')
+
+export function parseBrandMergeBody(body: unknown): { from: string[]; to: string } {
+  const record = (body && typeof body === 'object' ? body : {}) as { from?: unknown; to?: unknown }
+  const clean = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
+  const to = clean(record.to)
+  const from = Array.isArray(record.from) ? [...new Set(record.from.map(clean))].filter((value) => value !== to) : []
+  const key = spellingKey(to)
+  if (!key || to.length > MAX_VALUE_LENGTH || to.includes('||') || !from.length || from.length > 20
+    || from.some((value) => !value || value.includes('||') || spellingKey(value) !== key)) throw mergeInvalid()
+  return { from, to }
+}
+
+type Library = Record<string, string | null>
+type LibraryChange = { before: Library; after: Library }
+
+/** Writes a saved brand list back only while it still holds what the other side of the action wrote. */
+const librarySwap = (from: Library, to: Library) => Object.keys(to).map((key) => {
+  if (to[key] === null) return { sql: 'DELETE FROM settings WHERE key = @key AND value IS @from', params: { key, from: from[key] } }
+  if (from[key] === null) return { sql: 'INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (@key, @to, CURRENT_TIMESTAMP)', params: { key, to: to[key] } }
+  return { sql: 'UPDATE settings SET value = @to, updated_at = CURRENT_TIMESTAMP WHERE key = @key AND value IS @from', params: { key, to: to[key], from: from[key] } }
+})
+
+export async function mergeBrandSpellings(db: Db, actor: ConflictActor, from: string[], to: string, retried = false): Promise<{ products: number; action_history_id: number }> {
+  // Exact members, matched here: SQLite's lower() leaves accented capitals alone.
+  const rows = await db.prepare(`SELECT id, brand, brands, brand_compact FROM products p
+    WHERE EXISTS (SELECT 1 FROM json_each(@from) f
+      WHERE trim(COALESCE(p.brand, '')) = f.value OR instr('||' || COALESCE(p.brands, '') || '||', '||' || f.value || '||') > 0)`)
+    .all<{ id: number; brand: string | null; brands: string | null; brand_compact: string | null }>({ from: JSON.stringify(from) })
+  if (rows.length > PRODUCT_MERGE_MAX_PRODUCTS) throw new ProductFillError(400, 'merge_too_large', 'Too many products to merge at once')
+  if (!rows.length) return { products: 0, action_history_id: 0 }
+
+  const old = new Set(from)
+  const swap = (value: string): string => (old.has(value.trim()) ? to : value.trim())
+  const changes: Change[] = rows.map((row) => {
+    const brand = row.brand === null ? null : swap(row.brand)
+    const brands = row.brands === null ? null : [...new Set(row.brands.split('||').map(swap).filter(Boolean))].join('||')
+    return {
+      id: Number(row.id),
+      before: { brand: row.brand, brands: row.brands, brand_compact: row.brand_compact },
+      after: { brand, brands, brand_compact: brand === row.brand ? row.brand_compact : compactSearchText(brand) },
+    }
+  })
+
+  const saved = await db.prepare(`SELECT key, value FROM settings WHERE key IN ('product_brand_options', 'product_brand_color_map')`)
+    .all<{ key: string; value: string | null }>({})
+  const plan = await buildBrandLibraryMutationPlan(db, from, to)
+  const library: LibraryChange = { before: {}, after: {} }
+  for (const [key, value] of [['product_brand_options', plan.brands], ['product_brand_color_map', plan.colorMap]] as const) {
+    library.before[key] = saved.find((row) => row.key === key)?.value ?? null
+    library.after[key] = JSON.stringify(value)
+  }
+
+  const payload = JSON.stringify({ applier: PRODUCT_FILL_APPLIER, field: 'brand', rows: changes, library })
+  const what = `spellings of ${to}`
+  let results
+  try {
+    results = await db.batch([
+      ...writeStatements('brand', changes.map((change) => ({ id: change.id, from: change.before, to: change.after }))),
+      ...plan.statements,
+      { sql: `INSERT INTO action_history (scope, entity, entity_id, label, undo_label, redo_label, reversible, status, undo_payload, redo_payload, created_by_id, created_by_name)
+          VALUES ('products', 'product', NULL, @label, @undoLabel, @redoLabel, 1, 'undoable', @payload, @payload, @uid, @uname)`,
+      params: { label: `Merged the ${what}`, undoLabel: `Undo merging the ${what}`, redoLabel: `Redo merging the ${what}`, payload, uid: actor.id, uname: actor.name } },
+      buildAuditStatement(actor.id, actor.name, 'merge_brand_spellings', 'product', null, { from, to, products: changes.length }),
+      ordinaryBusinessMaintenanceGuard,
+    ])
+  } catch (error) {
+    if (!isChangedError(error)) throw error
+    if (!retried) return mergeBrandSpellings(db, actor, from, to, true)
+    throw new ProductFillError(409, 'product_changed', 'These products changed while saving. Refresh and try again.')
+  }
+  return { products: changes.length, action_history_id: Number(results[2 + plan.statements.length]?.meta?.last_row_id ?? 0) }
+}
+
 export async function replayProductFill(db: Db, actor: ConflictActor, direction: 'undo' | 'redo', payload: Record<string, unknown>): Promise<number[]> {
   const field = payload.field === 'brand' || payload.field === 'category' ? payload.field : null
   const rows = Array.isArray(payload.rows) ? payload.rows as Change[] : []
@@ -349,9 +441,11 @@ export async function replayProductFill(db: Db, actor: ConflictActor, direction:
     throw new ProductConflictReplayError('The saved details for this action are unreadable, so it cannot be replayed.', 'undo_history_unusable')
   }
   const back = direction === 'undo'
+  const library = payload.library as LibraryChange | undefined
   try {
     await db.batch([
       ...writeStatements(field, rows.map((row) => ({ id: row.id, from: back ? row.after : row.before, to: back ? row.before : row.after }))),
+      ...(library ? librarySwap(back ? library.after : library.before, back ? library.before : library.after) : []),
       buildAuditStatement(actor.id, actor.name, 'fill_details', 'product', null, { field, direction, count: rows.length, products: rows.map((row) => row.id) }),
       ordinaryBusinessMaintenanceGuard,
     ])

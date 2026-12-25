@@ -94,4 +94,30 @@ await runTest('both language packs carry every new string', () => {
   }
 })
 
+await runTest('a brand typed in Manage brands keeps its letters: trimmed, never re-capitalised', () => {
+  const modal = read('components/products/lookups/ManageBrandsModal.tsx')
+  assert.doesNotMatch(modal, /toTitleCase|toUpperCase/)
+  assert.match(modal, /const clean = cleanName\(newBrand\)/)
+  assert.match(modal, /const to = cleanName\(toNameRaw\)/)
+  assert.match(modal, /\.map\(\(entry\) => cleanName\(entry\)\)/)
+})
+
+await runTest('two spellings: a group with a clear target starts ticked, a tie waits for a choice', async () => {
+  const { mergeChoice, mergePlan } = await import('../src/utils/productFillDetails.ts')
+  const clear = { target: 'Velta', spellings: [{ value: 'Velta', count: 3 }, { value: 'VELTA', count: 1 }] }
+  const tie = { target: null, spellings: [{ value: 'Orrin', count: 2 }, { value: 'ORRIN', count: 2 }] }
+  assert.deepEqual(mergeChoice(clear), { target: 'Velta', ticked: true })
+  assert.deepEqual(mergeChoice(tie), { target: '', ticked: false })
+  assert.deepEqual(mergePlan([clear, tie], new Map()), [{ to: 'Velta', from: ['VELTA'], moved: 1 }])
+  assert.deepEqual(mergePlan([clear, tie], new Map([[1, { target: 'ORRIN', ticked: true }]])),
+    [{ to: 'Velta', from: ['VELTA'], moved: 1 }, { to: 'ORRIN', from: ['Orrin'], moved: 2 }])
+})
+
+await runTest('both language packs carry the merge strings', () => {
+  for (const key of ['product_merge_heading', 'product_merge_button', 'product_merge_title', 'product_merge_note', 'product_merge_done', 'product_merge_failed', 'product_merge_keep']) {
+    assert.ok(en[key], `en ${key}`)
+    assert.ok(km[key] && km[key] !== en[key], `km ${key}`)
+  }
+})
+
 if (failures) process.exit(1)

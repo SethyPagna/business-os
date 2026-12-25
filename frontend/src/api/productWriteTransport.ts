@@ -468,7 +468,19 @@ export type ProductMissingRow = {
   brand: ProductFillSuggestion | null
   category: ProductFillSuggestion | null
 }
-export type ProductMissingDetails = { products: ProductMissingRow[]; brands: string[]; categories: string[] }
+/** One brand written in several ways; `target` is the spelling most products use, null on a tie. */
+export type ProductBrandDouble = { target: string | null; spellings: Array<{ value: string; count: number }> }
+export type ProductMissingDetails = { products: ProductMissingRow[]; brands: string[]; categories: string[]; brand_doubles?: ProductBrandDouble[] }
+
+/** Rewrites one brand's other spellings to `to`, with its Undo record. */
+export function mergeBrandSpellings(from: string[], to: string): Promise<{ products: number }> {
+  return route(
+    'products:mergeBrandSpellings',
+    () => apiFetch('POST', '/api/products/data-gaps/merge-brands', { from, to }),
+    null,
+    true,
+  ) as Promise<{ products: number }>
+}
 export type ProductFillItem = { id: number; updated_at: string | null; brand?: string; category?: string }
 export type ProductFillResult = { filled: number; skipped: Array<{ id: number; name: string; reason: string }> }
 

@@ -219,5 +219,66 @@ const byId = id => list.products.find(p => p.id === id)
     assert.equal(res.json.counts.no_brand, expected)
   })
 
+  await check('two spellings: groups fold accents, case, apostrophes and punctuation; the most used wins and a tie has no target', async () => {
+    seedStockFixture(db, () => {
+      for (const name of ['Lumière A', 'Lumière B', 'Lumière C']) add(name, 'Lumière')
+      add('Lumiere D', 'Lumiere')
+      add('L Ora A', "L'Ora"); add('L Ora B', 'L’Ora'); add('L Ora C', 'L’Ora')
+      add('Vex 1', 'VEX'); add('Vex 2', 'VEX'); add('Vex 3', 'Vex')
+      add('Tie 1', 'Nova.Co'); add('Tie 2', 'Nova Co')
+      add('Multi', 'Other', null, { brands: 'Other||Lumiere' })
+    })
+    const res = await get('/data-gaps/missing')
+    const group = first => res.json.brand_doubles.find(g => g.spellings.some(s => s.value === first))
+    assert.deepEqual(group('Lumière'), { target: 'Lumière', spellings: [{ value: 'Lumière', count: 3 }, { value: 'Lumiere', count: 2 }] })
+    assert.equal(group('L’Ora').target, 'L’Ora')
+    assert.equal(group('VEX').target, 'VEX', 'capitals only')
+    assert.equal(group('Nova Co').target, null, 'a tie is not chosen')
+    assert.ok(!group('Rare Beauty'))
+  })
+
+  const spell = () => db.prepare("SELECT name, brand, brands, brand_compact FROM products WHERE name LIKE 'Lumi%' OR name='Multi' ORDER BY name").all()
+  const merge = async (body, user = admin) => { h.setUser(user); return h.request('POST', '/data-gaps/merge-brands', body) }
+
+  await check('merge needs manage_lookups and only merges spellings of one brand', async () => {
+    const before = spell()
+    assert.equal((await merge({ from: ['Lumiere'], to: 'Lumière' }, role({ products: 'review' }))).status, 403)
+    for (const body of [{ from: ['Lumiere'], to: 'Rare Beauty' }, { from: [], to: 'Lumière' }, { from: ['Lumiere'], to: '' }, { from: ['Lumière'], to: 'Lumière' }, {}]) {
+      assert.equal((await merge(body)).status, 400, JSON.stringify(body))
+    }
+    assert.deepEqual(spell(), before)
+  })
+
+  await check('merge rewrites brand, brands and the library in one go; Undo puts each old spelling back', async () => {
+    db.prepare("INSERT INTO settings(key,value,updated_at) VALUES('product_brand_options',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+      .run(JSON.stringify(['Lumiere', 'Lumière', 'VEX', 'Vex']))
+    const library = () => db.prepare("SELECT value v FROM settings WHERE key='product_brand_options'").get().v
+    const before = spell()
+    const beforeLibrary = library()
+    const res = await merge({ from: ['Lumiere'], to: 'Lumière' })
+    assert.equal(res.status, 200, JSON.stringify(res.json))
+    assert.equal(res.json.products, 2)
+    assert.deepEqual(spell().map(r => [r.name, r.brand, r.brands]), [
+      ['Lumiere D', 'Lumière', 'Lumière'], ['Lumière A', 'Lumière', 'Lumière'], ['Lumière B', 'Lumière', 'Lumière'], ['Lumière C', 'Lumière', 'Lumière'],
+      ['Multi', 'Other', 'Other||Lumière'],
+    ])
+    assert.deepEqual(JSON.parse(library()), ['Lumière', 'VEX'], 'the existing library path also keeps one spelling of each brand, ignoring case')
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM audit_logs WHERE action='merge_brand_spellings'").get().n, 1)
+    const history = db.prepare('SELECT * FROM action_history ORDER BY id DESC LIMIT 1').get()
+    const payload = JSON.parse(history.undo_payload)
+    await lib.replayProductFill(h.db, { id: 7, name: 'Admin' }, 'undo', payload)
+    assert.deepEqual(spell(), before)
+    assert.equal(library(), beforeLibrary)
+    await lib.replayProductFill(h.db, { id: 7, name: 'Admin' }, 'redo', payload)
+    assert.equal(spell()[0].brand, 'Lumière')
+  })
+
+  await check('a capitals-only group merges', async () => {
+    const res = await merge({ from: ['Vex'], to: 'VEX' })
+    assert.equal(res.json.products, 1, JSON.stringify(res.json))
+    assert.equal(db.prepare("SELECT brand FROM products WHERE name='Vex 3'").get().brand, 'VEX')
+    assert.deepEqual(JSON.parse(db.prepare("SELECT value v FROM settings WHERE key='product_brand_options'").get().v), ['Lumière', 'VEX'])
+  })
+
   process.exit(failed ? 1 : 0)
 })()

@@ -40,7 +40,7 @@ import { admitRequestBody } from '../lib/requestBodyGuard'
 import { audit, buildAuditStatement, changedFields, isSecretShapedAuditKey } from '../lib/audit'
 import { getPlanLimits } from '../lib/planTier'
 import { countProductDataGaps, findOpenConflictMarkRequest, listProductDataGaps, parseProductConflictMarkInput, parseProductDataGapKind, preflightProductConflictMark, ProductConflictMarkError, readConfirmedValue, setProductConflictMark } from '../lib/productDataGaps'
-import { fillProductDetails, listMissingDetails, parseProductFillBody, ProductFillError } from '../lib/productFillDetails'
+import { fillProductDetails, listMissingDetails, mergeBrandSpellings, parseBrandMergeBody, parseProductFillBody, ProductFillError } from '../lib/productFillDetails'
 import type { PossiblySameProductCluster, PossiblySameProductEntry } from '../lib/productIdentity'
 import { absorbedBarcodes, keeperFollowsBarcode, listTwinDismissals, productIdsInOneCluster } from '../lib/productIdentity'
 import { barcodeIdentityMatches, canonicalProductBarcode, findDuplicateProductGroups, findPossiblySameProductClusters, findSameIdentityProduct, identityBarcodeKey, identityBarcodeLeadingZeroFoldSql, isRealBarcode, normalizeProductClusterKey, sqliteNameKey, productsShareExactIdentity, resolveProductIdentityEdit } from '../lib/productIdentity'
@@ -6921,6 +6921,26 @@ app.post('/data-gaps/fill', async (c) => {
     if (result.filled) {
       await bumpVersion(c.env, 'products')
       c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'fill-details' }))
+    }
+    return c.json({ success: true, ...result })
+  } catch (error) {
+    if (error instanceof ProductFillError) return c.json({ success: false, error: error.message, code: error.code }, error.statusCode)
+    throw error
+  }
+})
+
+// One brand written in several ways, merged into one spelling: one batch with the brand library, audit row and undo record.
+app.post('/data-gaps/merge-brands', async (c) => {
+  const user = c.get('user')
+  if (getActionTier(user, 'products', 'manage_lookups') !== 'full') {
+    return c.json({ success: false, error: 'You do not have permission to perform this action' }, 403)
+  }
+  try {
+    const { from, to } = parseBrandMergeBody(await c.req.json().catch(() => null))
+    const result = await mergeBrandSpellings(getDb(c.env), { id: actorId(user), name: actorSnapshot(user) }, from, to)
+    if (result.products) {
+      await bumpVersions(c.env, ['products', 'settings'])
+      c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'rename-brand' }))
     }
     return c.json({ success: true, ...result })
   } catch (error) {

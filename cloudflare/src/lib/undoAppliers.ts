@@ -4519,7 +4519,7 @@ const APPLIERS: Record<string, UndoApplierDef> = {
       const { replayProductFill } = await import('./productFillDetails')
       const { actorId } = await import('./actorSnapshot')
       const ids = await replayProductFill(getDb(ctx.env), { id: actorId(ctx.user), name: actorSnapshot(ctx.user) }, ctx.direction, payload)
-      await bumpChange(ctx, ['products'])
+      await bumpChange(ctx, payload.library ? ['products', 'settings'] : ['products'])
       await announceChange(ctx, 'products', { action: 'update', id: ids[0] })
     },
   },
