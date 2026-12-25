@@ -89,7 +89,7 @@ function getEntries(ctx) {
     // The "Keep both" rulings every product list reads to decide which unmerged twins keep the Duplicate tag: one covering-index SELECT over product_duplicate_dismissals per cache miss.
     ['products/duplicate-dismissals (twin tag rulings)', '/api/products/duplicate-dismissals'],
     ['products/data-gaps/counts (Conflicts badges)', '/api/products/data-gaps/counts'],
-    ['products/data-gaps', `/api/products/data-gaps?${P}`], ['products/possible-duplicates/merge-batch/reviews/:id', '/api/products/possible-duplicates/merge-batch/reviews/1'],
+    ['products/data-gaps', `/api/products/data-gaps?${P}`], ['products/data-gaps/missing (no brand, no category)', '/api/products/data-gaps/missing'],['products/possible-duplicates/merge-batch/reviews/:id', '/api/products/possible-duplicates/merge-batch/reviews/1'],
     ['products/possible-duplicates/merge-preview', '/api/products/possible-duplicates/merge-preview?ids=1000,1001'],
     ['products/zero-quantity-candidates', '/api/products/zero-quantity-candidates'], ['products/lookups/usage', '/api/products/lookups/usage?type=brand&value=Brand%201'],
     ['categories', '/api/categories'], ['units', '/api/units'],
