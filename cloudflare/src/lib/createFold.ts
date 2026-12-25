@@ -156,6 +156,9 @@ export async function foldCreateIntoExisting(
     } catch (error) {
       if (!isRequestIdUsedAbort(error)) throw error
       const first = await joinedFirstAttempt(db, receipt.actorId, receipt.requestId, receipt.fingerprint)
+      // The attempt that wrote may have lost its answer before it told the other tills.
+      await bumpVersion(env, 'products')
+      await broadcast(env, 'products', { action: 'update', id: first.id })
       return { ...first.replayed, replayed: true, item: first.item, product: first.item }
     }
   } else {
@@ -358,7 +361,19 @@ export async function foldCreateWithStockInResponse(
   if (answered.body.code === 'stock_request_outcome_unknown') return { status: answered.status, body: { ...PRODUCT_SAVE_UNKNOWN } }
   if (answered.status >= 200 && answered.status < 300) {
     // A replay of the CREATE this request first turned out to be names that product's id; otherwise it is the survivor.
-    const item = await db.prepare('SELECT * FROM products WHERE id = @id').get({ id: Number(answered.body.id) || duplicate.id })
+    const id = Number(answered.body.id) || duplicate.id
+    if (answered.body.replayed) {
+      // The attempt that wrote may have lost its answer before it told the other tills.
+      await bumpVersion(env, 'products')
+      const announce = Promise.all([
+        broadcast(env, 'inventory', { type: 'batch_received', productId: id, branchId: destination.branchId }),
+        broadcast(env, 'products', { action: 'update', id }),
+      ]).catch(() => {})
+      const { waitUntil } = options
+      if (waitUntil) waitUntil(announce)
+      else await announce
+    }
+    const item = await db.prepare('SELECT * FROM products WHERE id = @id').get({ id })
     return { status: answered.status, body: { ...answered.body, item, product: item } }
   }
   return answered

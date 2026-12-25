@@ -120,11 +120,30 @@ async function main() {
   const migrationTables = () => [...fs.readdirSync(path.join(ROOT, 'cloudflare', 'console', 'migrations'))
     .map((f) => read('cloudflare', 'console', 'migrations', f)).join('\n').matchAll(/CREATE TABLE (\w+)/g)].map((m) => m[1])
 
-  guarded('before: another account is refused, whether the Worker exists or not', async () => {
+  // A workers.dev subdomain belongs to exactly one Cloudflare account, so comparing it tells the accounts apart whatever the
+  // secrets hold: GitHub falls back to a repository-level secret when the environment lacks one, and says nothing about it.
+  guarded('another account is refused in every step, whether the Worker exists or not; nothing else is asked', async () => {
     for (const worker of [false, true]) {
-      await assert.rejects(before(fakeCloud({ worker, subdomain: 'someone-else' })), /is not the console's account/)
+      for (const step of ['before', 'secrets', 'after']) {
+        const cloud = fakeCloud({ worker, subdomain: 'someone-else' })
+        const run = { before: () => before(cloud), secrets: () => guard.runSecrets(ENV, { fetch: cloud.fetchImpl, log: quiet }), after: () => guard.runAfter(ENV, { fetch: cloud.fetchImpl, log: quiet, sleep: async () => {}, tries: 1 }) }[step]
+        await assert.rejects(run(), /is not the console's account/, step)
+        assert.deepEqual(cloud.calls.map((c) => c.url.split('fake-account')[1]), ['/workers/subdomain'], step)
+      }
     }
-    await assert.rejects(guard.runSecrets(ENV, { fetch: fakeCloud({ subdomain: 'someone-else' }).fetchImpl, log: quiet }), /is not the console's account/)
+  })
+
+  guarded('a missing or empty Cloudflare name stops every step before the config is read or anything is asked', async () => {
+    for (const env of [{}, { CLOUDFLARE_API_TOKEN: 'x' }, { CLOUDFLARE_ACCOUNT_ID: 'x' }, { ...ENV, CLOUDFLARE_API_TOKEN: '' }, { ...ENV, CLOUDFLARE_ACCOUNT_ID: '' }]) {
+      for (const step of ['runBefore', 'runSecrets', 'runAfter']) {
+        const cloud = fakeCloud()
+        let reads = 0
+        // A config that would be refused too: the missing name has to be the first thing said.
+        const options = { fetch: cloud.fetchImpl, log: quiet, readConfig: () => { reads += 1; return 'name = "other"' }, writeConfig: () => assert.fail('nothing may be written') }
+        await assert.rejects(guard[step](env, options), /CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID must be set/, step)
+        assert.deepEqual([cloud.calls.length, reads], [0, 0], step)
+      }
+    }
   })
 
   guarded('before: only an empty database or the console\'s own is accepted', async () => {
@@ -170,7 +189,8 @@ async function main() {
   })
 
   check('the guard checks the config file it is given', () => {
-    const env = { ...process.env, CLOUDFLARE_API_TOKEN: '', CLOUDFLARE_ACCOUNT_ID: '' }
+    // Made-up values: the config is refused before anything is asked with them.
+    const env = { ...process.env, ...ENV }
     const run = spawnSync(process.execPath, [path.join(ROOT, 'ops', 'scripts', 'console-deploy-guard.mjs'), 'before', path.join(ROOT, 'cloudflare', 'wrangler.toml')], { env, encoding: 'utf8' })
     assert.equal(run.status, 1)
     assert.match(run.stderr, /not the console's own/)
@@ -249,7 +269,8 @@ async function main() {
   mutant('existing secrets are replaced', 'if (have.has(name)) {', 'if (false) {', scenarios['secrets: only missing ones are made, none replaced, none printed'])
   mutant('an unreadable secret list counts as empty', 'if (list.status !== 200 || !Array.isArray(list.json?.result)) throw', 'if (false) throw', scenarios['secrets: an unreadable list sets nothing'])
 
-  mutant('any account is accepted', 'if (sub !== EXPECTED_SUBDOMAIN) throw', 'if (false) throw', scenarios['before: another account is refused, whether the Worker exists or not'])
+  mutant('any account is accepted', 'if (sub !== EXPECTED_SUBDOMAIN) throw', 'if (false) throw', scenarios['another account is refused in every step, whether the Worker exists or not; nothing else is asked'])
+  mutant('a missing name is not refused', 'if (!token || !account) throw', 'if (false) throw', scenarios['a missing or empty Cloudflare name stops every step before the config is read or anything is asked'])
   mutant('a database with other tables is accepted', 'if (!ownTablesOnly) throw', 'if (false) throw', scenarios['before: only an empty database or the console\'s own is accepted'])
 
   for (const { name, fn } of queue) {

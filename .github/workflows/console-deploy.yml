@@ -10,9 +10,15 @@
 # the name is free or already the console. It makes APP_ENCRYPTION_KEY and PASSWORD_PEPPER only when the
 # Worker lacks them and never prints them. SETUP_CODE is never set here: only the owner adds it, by hand.
 # Before the first run: an empty D1 database named flexos-console must exist in that account.
-# Also before the first run, for the repository owner: GitHub, Settings, Environments, bm, deployment
-# branches and tags limited to the branch main, with a required reviewer, and no repository-level copy of
-# the two Cloudflare secrets. An edited copy of this file on a branch could drop every check in it.
+# Also before the first run, for the repository owner: GitHub, Settings, Environments, bm: both Cloudflare
+# secrets set there, deployment branches and tags limited to the branch main, with a required reviewer.
+# An edited copy of this file on a branch could drop every check in it.
+# About the two Cloudflare secrets: when the environment lacks one, GitHub silently uses a repository-level secret of the same
+# name, and a job cannot see which level a value came from. Other workflows here use the same two names for another account.
+# So the guard does not trust where the secrets came from: before anything is made it asks Cloudflare for the account's
+# workers.dev subdomain, which belongs to exactly one account, and refuses every account but the expected one. A missing name
+# stops it too.
+# For the repository owner: keep no repository-level copy of the two that no workflow needs.
 # Before SETUP_CODE is set: send about 20 sign-ins, each with a different made-up user name, and read the
 # processor time of those answered 401 in the Worker's logs. With no account they do the same hashing
 # work. The Free limit is 10 ms; pass at 8 ms or less, and read the first real sign-in too. No test

@@ -1649,7 +1649,17 @@
   "msg_logout": { "en": "In your shop this signs you out and returns to the sign-in page.", "km": "នៅក្នុងហាងរបស់អ្នក វាចាកចេញ ហើយត្រឡប់ទៅទំព័រចូលវិញ។", "src": "own" },
   "msg_cust_contact": { "en": "In your shop you tick how this customer likes to be contacted.", "km": "នៅក្នុងហាងរបស់អ្នក អ្នកធីកវិធីដែលអតិថិជននេះចូលចិត្តឱ្យទាក់ទង។", "src": "own" },
   "msg_product_open": { "en": "In your shop this opens the product so you can edit it.", "km": "នៅក្នុងហាងរបស់អ្នក វាបើកផលិតផលដើម្បីឱ្យអ្នកកែវា។", "src": "own" },
-  "msg_head_screen": { "en": "This screen is part of your shop. Pick one of the five areas above to try it.", "km": "អេក្រង់នេះជាផ្នែកមួយនៃហាងរបស់អ្នក។ ជ្រើសផ្នែកមួយក្នុងប្រាំខាងលើដើម្បីសាកល្បង។", "src": "own" },
+  "msg_head_screen": { "en": "This screen is part of your shop. Pick an area to try more.", "km": "អេក្រង់នេះជាផ្នែកមួយនៃហាងរបស់អ្នក។ ជ្រើសផ្នែកមួយដើម្បីសាកល្បងបន្ថែម។", "src": "own" },
+  "t_backup": { "en": "Backup", "km": "បម្រុងទុក", "src": "app:backup" },
+  "a_backup": { "en": "Backup", "km": "បម្រុងទុក", "src": "app:backup" },
+  "l_backup": { "en": "Keep a full copy of your shop.", "km": "រក្សាច្បាប់ចម្លងពេញនៃហាង។", "src": "own" },
+  "backup_pro": { "en": "Nightly: from Pro", "km": "រាល់យប់៖ ចាប់ពីកញ្ចប់ Pro", "src": "own" },
+  "drive_max": { "en": "From Max", "km": "ចាប់ពីកញ្ចប់ Max", "src": "own" },
+  "p_backup_make": { "en": "Back up now", "km": "បម្រុងទុកឥឡូវ", "src": "own" },
+  "p_backup_check": { "en": "Run a check", "km": "ពិនិត្យប្រព័ន្ធ", "src": "own" },
+  "p_backup_drive": { "en": "Google Drive copy", "km": "ចម្លងទៅ Drive", "src": "own" },
+  "p_backup_restore": { "en": "Restore", "km": "ស្ដារ", "src": "app:restore" },
+  "load_failed": { "en": "Not opened. Try again.", "km": "បើកមិនបាន។ សូមព្យាយាមម្តងទៀត។", "src": "own" },
   "not_paid_owed": { "en": "Still owed", "km": "ប្រាក់នៅជំពាក់", "src": "app:not_paid_owed" },
   "cu_undo": { "en": "Undo", "km": "ត្រឡប់វិញ", "src": "app:undo" },
   "cu_redo": { "en": "Redo", "km": "ធ្វើឡើងវិញ", "src": "app:redo" },
@@ -1835,6 +1845,8 @@
   "iv_balance_short": { "en": "Balance", "km": "សមតុល្យ", "src": "app:balance" },
   "rpt_payments_short": { "en": "Methods", "km": "វិធីទូទាត់", "src": "own, short form of app:rpt_payments, km from app:payment_methods" },
   "by_reason_short": { "en": "Reasons", "km": "មូលហេតុ", "src": "own, short form of app:by_reason, km draft" },
+  "rpt_overview_short": { "en": "Overview", "km": "ទិដ្ឋភាពរួម", "src": "app:overview" },
+  "not_checked_short": { "en": "Not yet", "km": "មិនទាន់", "src": "own, short form of app:inventory_check_status_not_checked, km draft" },
   "submit": {
    "en": "Submit",
    "km": "ដាក់ស្នើ",
@@ -2289,9 +2301,9 @@
    "src": "app:quantity"
   },
   "disc_too_big": {
-   "en": "Discount is more than the total",
-   "km": "ការបញ្ចុះតម្លៃលើសពីសរុប",
-   "src": "own"
+   "en": "More than the total",
+   "km": "លើសសរុប",
+   "src": "own, km draft"
   },
   "show_date": {
    "en": "Date",
@@ -2368,7 +2380,7 @@
    "km": "ចាប់ពីកញ្ចប់ Pro",
    "src": "site"
   },
-  "riel_cash_error": { "en": "Cash riel must be whole 100៛ notes.", "km": "រៀលសាច់ប្រាក់ ត្រូវគត់ ១០០៛។", "src": "app:riel_cash_not_hundreds" },
+  "riel_cash_error": { "en": "Whole 100៛ notes only", "km": "ត្រូវគត់ ១០០៛", "src": "own, km draft" },
   "loyalty_pro": { "en": "Loyalty: from Pro", "km": "ពិន្ទុសមាជិក៖ ចាប់ពីកញ្ចប់ Pro", "src": "site: app:loyalty_points + from_pro" },
   "a_till": {
    "en": "POS",
@@ -2621,9 +2633,9 @@
    "src": "own (idea from tour:contacts-customer-detail)"
   },
   "h_add": {
-   "en": "Only the name is required",
-   "km": "តម្រូវតែឈ្មោះប៉ុណ្ណោះ",
-   "src": "tour:contacts-customers"
+   "en": "A name is enough",
+   "km": "មានតែឈ្មោះក៏បាន",
+   "src": "own, km draft"
   },
   "c_before": { "en": "Before", "km": "ស្តុកពីមុន", "src": "app:before_qty" },
   "c_last": { "en": "Last checked", "km": "ពិនិត្យចុងក្រោយ", "src": "app:inventory_check_last_checked" },
@@ -2738,8 +2750,8 @@
   "pos_cash_change": { "en": "Change (cash)", "km": "ប្រាក់អាប់ (សាច់ប្រាក់)", "src": "app:pos_cash_change" },
   "change": { "en": "Change", "km": "ប្រាក់អាប់", "src": "app:change" },
   "short": { "en": "short", "km": "ខ្វះ", "src": "app:short" },
-  "sale_discount_exceeds_price": { "en": "A fixed discount cannot be larger than the item price. Lower the discount or raise the price.", "km": "ការបញ្ចុះតម្លៃចំនួនថេរមិនអាចធំជាងតម្លៃទំនិញបានទេ។ សូមបន្ថយការបញ្ចុះតម្លៃ ឬបង្កើនតម្លៃ។", "src": "app:sale_discount_exceeds_price" },
-  "money_precision_unavailable": { "en": "Pricing update is not ready. Refresh, then try again.", "km": "ការធ្វើបច្ចុប្បន្នភាពតម្លៃមិនទាន់រួចរាល់ទេ។ សូមផ្ទុកទំព័រឡើងវិញ រួចព្យាយាមម្ដងទៀត។", "src": "app:money_precision_unavailable" },
+  "disc_line_big": { "en": "More than the price", "km": "លើសតម្លៃ", "src": "own, km draft" },
+  "price_wrong": { "en": "Numbers only, like 4.50", "km": "វាយតែលេខ ដូចជា 4.50", "src": "own, km draft" },
   "pos_order_n": {"en":"Order {n}","km":"ការបញ្ជាទិញ {n}","src":"app:pos_order_n"},
   "scan_barcode": {"en":"Scan Barcode","km":"ស្កេនបាកូដ","src":"app:scan_barcode"},
   "in_stock": {"en":"In Stock","km":"មានស្តុក","src":"app:in_stock"},
@@ -2779,7 +2791,6 @@
   "tap_product_to_add": { "en": "Tap a product to add it to cart", "km": "ចុចលើផលិតផលដើម្បីបន្ថែម", "src": "app:tap_product_to_add" },
   "hide": { "en": "Hide", "km": "លាក់", "src": "app:hide" },
   "add_new": { "en": "+ Add New", "km": "+ បន្ថែមថ្មី", "src": "app:add_new" },
-  "optional": { "en": "Optional", "km": "ស្រេចចិត្ត", "src": "app:optional" },
   "search_customer": { "en": "Search by name or phone...", "km": "ស្វែងរកតាមឈ្មោះ ឬ ទូរស័ព្ទ...", "src": "app:search_customer" },
   "clear": { "en": "Clear", "km": "សម្អាត", "src": "app:clear" },
   "address": { "en": "Address", "km": "អាសយដ្ឋាន", "src": "app:address" },
@@ -2887,7 +2898,6 @@
   "rc_custom_footer_text": { "en": "Custom Footer Text", "km": "អត្ថបទជើងផ្ទាល់ខ្លួន", "src": "app:custom_footer_text" },
   "rc_footer_message": { "en": "Receipt Footer Message", "km": "សារបិទចុងវិក្កយបត្រ", "src": "app:footer_message" },
   "rc_default_footer_hint": { "en": "Used whenever a receipt has no custom footer text set above.", "km": "ប្រើនៅពេលវិក្កយបត្រគ្មានអត្ថបទជើងផ្ទាល់ខ្លួនកំណត់ខាងលើ។", "src": "app:default_footer_hint" },
-  "rc_default_footer_placeholder": { "en": "Thank you!", "km": "សូមអរគុណ!", "src": "app:default_footer_placeholder" },
   "rc_custom_header_text": { "en": "Custom Header Text", "km": "អត្ថបទក្បាលផ្ទាល់ខ្លួន", "src": "app:custom_header_text" },
   "rc_custom_header_placeholder": { "en": "e.g. ** OFFICIAL RECEIPT **", "km": "ឧ. ** វិក្កយបត្រផ្លូវការ **", "src": "app:custom_header_placeholder" },
   "rc_receipt_qr_codes_title": { "en": "QR Codes on Receipt", "km": "កូដ QR នៅលើវិក្កយបត្រ", "src": "app:receipt_qr_codes_title" },
@@ -2907,7 +2917,7 @@
   "rc_qr_add_social_link": { "en": "Add social link", "km": "បន្ថែមតំណបណ្ដាញសង្គម", "src": "app:qr_add_social_link" },
   "rc_sales_receipt_title": { "en": "80 × 50mm ABA Sales Receipt", "km": "វិក្កយបត្រលក់ ABA 80 × 50mm", "src": "app:sales_receipt_title" },
   "rc_sales_receipt_enabled": { "en": "Use compact 80 × 50mm sales receipt", "km": "ប្រើវិក្កយបត្រ 80 × 50mm", "src": "app:sales_receipt_enabled" },
-  "rc_sales_receipt_enabled_desc": { "en": "Shows shop and customer details, total, ABA payment details, and an optional payment note.", "km": "បង្ហាញព័ត៌មានហាង អតិថិជន សរុប ព័ត៌មានទូទាត់ ABA និងកំណត់ចំណាំទូទាត់ (ស្រេចចិត្ត)។", "src": "own" },
+  "rc_sales_receipt_enabled_desc": { "en": "Shows shop and customer details, total, ABA payment details, and a payment note if there is one.", "km": "បង្ហាញព័ត៌មានហាង អតិថិជន សរុប ព័ត៌មានទូទាត់ ABA និងកំណត់ចំណាំទូទាត់ បើមាន។", "src": "own, km draft" },
   "rc_aba_account_name": { "en": "ABA account name", "km": "ឈ្មោះគណនី ABA", "src": "app:aba_account_name" },
   "rc_aba_account_number": { "en": "ABA account number", "km": "លេខគណនី ABA", "src": "app:aba_account_number" },
   "rc_aba_qr_image": { "en": "ABA QR image URL", "km": "តំណរូប QR ABA", "src": "app:aba_qr_image" },
@@ -2937,7 +2947,6 @@
   "rc_payment_note": { "en": "Payment note", "km": "កំណត់ចំណាំការទូទាត់", "src": "app:payment_note" },
   "rc_qr_public_url_safety_note": { "en": "Only ever put your public, customer-facing link here. Never paste an admin/staff login link — anyone who scans the receipt can open it.", "km": "សូមប្រើតែតំណសាធារណៈសម្រាប់អតិថិជននៅទីនេះ។ កុំបិទភ្ជាប់តំណចូលគណនីគ្រប់គ្រង/បុគ្គលិកឡើយ — អ្នកណាស្កេនវិក្កយបត្របានអាចបើកវាបាន។", "src": "app:qr_public_url_safety_note" },
   "rc_qr_social_label_placeholder": { "en": "Label (e.g. Facebook Page)", "km": "ស្លាក (ឧ. ទំព័រ Facebook)", "src": "app:qr_social_label_placeholder" },
-  "rc_receipt_image_short": { "en": "Image", "km": "រូបភាព", "src": "app:receipt_image_short" },
   "rc_driver": { "en": "Delivery:", "km": "ដឹកជញ្ជូន:", "src": "app:receipt driver" },
   "rc_address": { "en": "Address", "km": "អាសយដ្ឋាន", "src": "app:receipt address" },
   "rc_taxline": { "en": "Tax:", "km": "ពន្ធ:", "src": "app:receipt tax" },

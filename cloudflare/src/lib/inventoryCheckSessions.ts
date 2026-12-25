@@ -1,7 +1,7 @@
 import type { D1Compat } from './db'
 import type { SessionUser } from './auth'
 import { resolveLowStockConfig, type LowStockConfig } from './lowStockSettings'
-import { canApproveInventoryCounts, canApproveInventoryCountTasks, canIssueInventoryCountTasks, canWorkInventoryCountTasks, getInventoryCheckAccess, projectInventoryCheckProduct, validateInventoryCheckQuery } from './inventoryCheckAccess'
+import { canApproveInventoryCounts, canApproveInventoryCountTasks, ownCountBars, canIssueInventoryCountTasks, canWorkInventoryCountTasks, getInventoryCheckAccess, projectInventoryCheckProduct, validateInventoryCheckQuery } from './inventoryCheckAccess'
 import { autoCloseParams, autoCloseTaskStatements, CHECKABLE_SQL, newerCountSql, readSessionCountedUnits, type StockUnit, closedTaskIds, closePickupsStatements, kindOf, OPEN_PICKUP_SQL, OPEN_TASK_COUNT_SQL, PICKUP_MEMBERSHIP, reopenParams, reopenTaskStatements, readTaskLeftToCount, reopenedTaskIds, TASK_COUNTABLE_SQL, taskItemCountableSql, taskLeftSql, TASK_MEMBERSHIP, taskCloseEventSql, taskOf, tasksCountedBy, taskCountedByActorSql } from './inventoryCheckTasks'
 import { buildInventoryCheckStockQuery, readInventoryCheckStock, resetInventoryCheckStockSchemaMemo, type InventoryCheckStockRow } from './inventoryCheckStock'
 import { buildInventoryCheckProductMembershipQuery } from './inventoryCheckProducts'
@@ -344,7 +344,7 @@ async function sessionApproval(db: D1Compat, actor: Actor, id: string, options: 
 async function countReview(actor: Actor, row: SessionRow, taskOpen: boolean, another: () => Promise<boolean>): Promise<InventoryCheckCountReview | undefined> {
   const state = row.approval_state
   if ((state !== 'waiting' && state !== 'approved') || [TASK_MEMBERSHIP, PICKUP_MEMBERSHIP].includes(membershipOf(row))) return undefined
-  const canApprove = state === 'waiting' && !taskOpen && canApproveInventoryCountTasks(actor) && !(row.created_by === actor.id && await another())
+  const canApprove = state === 'waiting' && !taskOpen && canApproveInventoryCountTasks(actor) && !(row.created_by === actor.id && ownCountBars(actor) && await another())
   return { state, waiting_at: row.waiting_at ?? null, approved_at: state === 'approved' ? row.approved_at ?? null : null,
     ...(state === 'approved' && row.approved_by != null && row.approved_by_name && canSeeStaffIdentity(actor, row.approved_by) ? { approved_by_name: row.approved_by_name } : {}),
     can_approve: canApprove, ...(taskOpen ? { task_open: true as const } : {}) }
@@ -1195,7 +1195,7 @@ export async function patchInventoryCheckSession(db: D1Compat, principal: Invent
   const notWaiting = taskClose && !waitingClose
   const stillOpen = `EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@id AND organization_id IS @org AND approval_state IS NULL AND (${taskLeftSql('inventory_check_sessions')}
       OR NOT EXISTS(SELECT 1 FROM inventory_check_items cn WHERE cn.session_id=@id AND ${taskItemCountableSql('cn')})))`
-  const notWaitingGuard = !notWaiting ? null : canApproveInventoryCountTasks(actor)
+  const notWaitingGuard = !notWaiting || (canApproveInventoryCountTasks(actor) && !ownCountBars(actor)) ? null : canApproveInventoryCountTasks(actor)
     ? guard(`(${stillOpen} OR NOT EXISTS(SELECT 1 FROM inventory_check_sessions t WHERE t.id=@id AND ${taskCountedByActorSql('t')}))`, 'inventory_check_task_waiting', { id, org: actor.organization_id, actor: actor.id })
     : guard(stillOpen, 'inventory_check_task_waiting', { id, org: actor.organization_id })
   const statements: Statement[] = [sessionGuard(actor, session, expected, action === 'close' ? 'open' : 'closed'),
@@ -1351,9 +1351,10 @@ export async function mayApproveTaskNow(db: D1Compat, actor: Actor, taskId: stri
   if (!canApproveInventoryCountTasks(actor)) return false
   return mayApproveNow(db, actor, async () => (await tasksCountedBy(db, { organization: actor.organization_id, actorId: actor.id, taskIds: [taskId] })).has(taskId))
 }
-/** THE approval rule of a task and of a count: the approve permission, and not a count the person made while another approver exists. `counted` is read only for a holder. */
+/** THE approval rule of a task and of a count: the approve permission, and not a count the person made while another approver exists (an administrator is exempt). `counted` is read only for a holder. */
 export async function mayApproveNow(db: D1Compat, actor: Actor, counted: () => boolean | Promise<boolean>): Promise<boolean> {
   if (!canApproveInventoryCountTasks(actor)) return false
+  if (!ownCountBars(actor)) return true
   return !(await counted() && await anotherTaskApproverExists(db, actor))
 }
 async function taskIsComplete(db: D1Compat, actor: Actor, id: string): Promise<boolean> {
