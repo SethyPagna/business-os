@@ -349,9 +349,11 @@ export function transferInventoryStock(payload: InventoryPayload = {}): Promise<
 }
 
 export function moveStockRow(payload: InventoryPayload = {}): Promise<unknown> {
+  // The Worker refuses a move without a request id; a caller that retries passes its own.
+  const body = ensureClientRequestId({ ...getDevicePayload(), ...(payload || {}) }, 'move-row')
   return route(
     'inventory:moveRow',
-    () => apiFetch('POST', '/api/inventory/move-row', { ...getDevicePayload(), ...(payload || {}) }),
+    () => apiFetch('POST', '/api/inventory/move-row', body),
     null,
     true,
   )

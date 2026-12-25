@@ -138,7 +138,7 @@ function binding(sql, capture = null) {
 // the field, so one fresh id per call keeps both worlds answering the same request.
 // The counter is per database, so the oracle and the new world number the same request alike (the statement lists compare equal).
 const requestSerials = new WeakMap()
-const NEEDS_REQUEST_ID = new RegExp('/(adjust|tagged-lots/(dispose|restore))$')
+const NEEDS_REQUEST_ID = new RegExp('/(adjust|move-row|tagged-lots/(dispose|restore))$')
 function withRequestId(db, method, url, body) {
   if (method !== 'POST' || !NEEDS_REQUEST_ID.test(String(url).split('?')[0]) || !body || typeof body !== 'object' || Array.isArray(body) || body.client_request_id) return body
   const serial = (requestSerials.get(db) || 0) + 1

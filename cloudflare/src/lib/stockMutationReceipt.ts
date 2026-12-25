@@ -207,7 +207,7 @@ export function completedStockMutationReceiptStatement(
 }
 
 /** Accept only a stable, bounded id. */
-function normalizeStockMutationRequestId(value: unknown): string | null {
+export function normalizeStockMutationRequestId(value: unknown): string | null {
   if (typeof value !== 'string') return null
   const trimmed = value.trim()
   return STOCK_MUTATION_REQUEST_ID.test(trimmed) ? trimmed : null
@@ -226,7 +226,7 @@ export function stockMutationRequestIdMissing(body: Record<string, unknown>): bo
 }
 
 export const STOCK_MUTATION_REQUEST_ID_REQUIRED = {
-  error: 'client_request_id is required when changing stock. Refresh the app and try again.',
+  error: 'Not saved. Reload the app and try again.',
   code: 'client_request_id_required',
 } as const
 
@@ -305,6 +305,20 @@ async function readReceipt(db: D1Compat, actorId: number, requestId: string): Pr
     `SELECT request_json, written, response_status, response_json, completed_at
        FROM stock_mutation_receipts WHERE actor_id=@actor AND request_id=@request`,
   ).get<ReceiptRow>({ actor: actorId, request: requestId })
+}
+
+/**
+ * For a write that found its id already on a receipt: what that receipt says about the same request. Read-only, never
+ * takes a claim over. 'in_flight' is a claim that has not written yet, or one released since it was found.
+ */
+export async function storedStockMutationAnswer(db: D1Compat, actorId: number, requestId: string, body: Record<string, unknown>): Promise<
+  { state: 'replay'; body: Record<string, unknown> } | { state: 'conflict' | 'in_flight' }> {
+  const row = await readReceipt(db, actorId, requestId)
+  if (!row) return { state: 'in_flight' }
+  if (row.request_json !== canonicalStockMutationRequest(body)) return { state: 'conflict' }
+  if (!row.completed_at && Number(row.written ?? 0) !== 1) return { state: 'in_flight' }
+  if (!row.completed_at || row.response_status == null || row.response_status >= 400) return { state: 'conflict' }
+  return { state: 'replay', body: JSON.parse(row.response_json || '{}') as Record<string, unknown> }
 }
 
 /**
@@ -445,9 +459,28 @@ async function releaseStockMutation(db: D1Compat, actorId: number, requestId: st
 // Machine-readable codes. The frontend maps all four to a translated sentence
 // (utils/stockAdjustOutcome.ts's stockRequestFailureEntry + the en/km packs);
 // the English text here is the fallback for a direct API caller.
-const STOCK_MUTATION_INVALID_ID = {
-  error: 'client_request_id must be 8-120 characters of letters, digits, "-" or "_".',
+export const STOCK_MUTATION_INVALID_ID = {
+  error: 'Not saved. Reload the app and try again.',
   code: 'invalid_client_request_id',
+}
+
+/**
+ * A new product sent again under one request id with other details. The stock lines' sentence below says to add the
+ * line again, which here would add the starting stock a second time.
+ */
+export const PRODUCT_ALREADY_SAVED = {
+  error: 'This product was already saved with other details. Open it in Products to correct it. To add another product, discard this form first.',
+  code: 'product_already_saved',
+}
+
+/** The product create's other two refusals, in the words of a product form (the language packs carry the same English). */
+export const PRODUCT_SAVE_IN_FLIGHT = {
+  error: 'Still saving. Wait a moment and try again.',
+  code: 'stock_request_in_flight',
+}
+export const PRODUCT_SAVE_UNKNOWN = {
+  error: 'The product may already be saved. Check Products before saving again.',
+  code: 'product_create_outcome_unknown',
 }
 
 const STOCK_MUTATION_CONFLICT = {

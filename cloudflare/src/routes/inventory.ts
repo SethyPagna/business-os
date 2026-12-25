@@ -3103,7 +3103,11 @@ app.post('/move-row', async (c) => {
     // ported -- create the destination product first, then move stock to it.
     return c.json({ error: 'A destination product is required. Create it first, then move stock to it.' }, 400)
   }
+  if (stockMutationRequestIdMissing(body)) return c.json(STOCK_MUTATION_REQUEST_ID_REQUIRED, 400)
 
+  // stock_action keeps a move apart from an adjustment under the receipt kind both use.
+  return withStockMutationReceipt(() => getDb(c.env), user?.id ?? null, 'adjust', { ...body, stock_action: 'move-row' },
+    (value, status) => c.json(value as never, status as never), async (_markWritten, atomicMark) => {
   const db = getDb(c.env)
   const [source, destination] = await Promise.all([
     db.prepare('SELECT id, name FROM products WHERE id = @id').get<{ id: number; name: string }>({ id: sourceProductId }),
@@ -3180,7 +3184,12 @@ app.post('/move-row', async (c) => {
     if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
     return c.json({ error: err instanceof Error ? err.message : 'Failed to move stock' }, 400)
   }
+  // The receipt completes in the batch that moves the stock: a repeat replays this answer, and an attempt whose claim
+  // was taken over rolls back whole.
+  const answer = { success: true, sourceProductId, destinationProductId, branchId, quantity }
+  const mark = atomicMark.completedStatement!({ status: 200, body: answer })!
   try {
+    atomicMark.admit?.(1)
     await executeStockTransaction(db, addressedStatements(landing, [
       receivingBranchAssertion(branchId),
       ...removal.statements,
@@ -3202,7 +3211,9 @@ app.post('/move-row', async (c) => {
                 (SELECT id FROM product_batches WHERE variant_product_id=@productId AND batch_key=@batchKey))`,
         params: { productId: destinationProductId, productName: destination.name, branchId, branchName: branch?.name || null, quantity, ...moveCost, reason, userId: user?.id ?? null, userName: actorSnapshot(user), batchKey: receipt.batchKey },
       },
-    ]), 'retry')
+      mark,
+    ]), 'once')
+    atomicMark.committed()
   } catch (err) {
     const stockGuard = productStockGuardError(err)
     if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
@@ -3221,7 +3232,8 @@ app.post('/move-row', async (c) => {
   c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'update' }))
   c.executionCtx.waitUntil(broadcast(c.env, 'inventory', { action: 'move_row' }))
   // See the matching note in /adjust above -- same missing-`success`-field bug.
-  return c.json({ success: true, sourceProductId, destinationProductId, branchId, quantity })
+  return c.json(answer)
+  }, { requireReceipt: true })
 })
 
 // ---- RFID: functional stubs -- no reader hardware to talk to from a Worker ----
