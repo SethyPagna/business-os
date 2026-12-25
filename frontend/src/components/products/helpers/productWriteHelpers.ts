@@ -296,21 +296,15 @@ export function buildProductBranchMovePlan(product: ProductRecord = {}, targetBr
 }
 
 // A stock write's refusal in the screen's language: our own codes here, then the branch rules and the request codes.
-const STOCK_WRITE_REFUSALS: Record<string, readonly [key: string, fallback: string]> = {
-  stock_conflict: ['product_clear_stock_went_up', 'Stock of {name} went up. Nothing was changed. Check it and press again.'],
-  stock_changed: ['product_err_stock_changed', 'The stock changed while this was being saved. Nothing was changed; check it and press again.'],
-  stock_ledgers_differ: ['product_err_stock_ledgers_differ', 'The received dates of {name} hold more than the branch. Nothing was changed. Set its stock by a count first.'],
-  product_missing: ['product_err_missing', 'A selected product no longer exists. Nothing was changed. Refresh the list.'],
-  stock_clear_too_many: ['product_err_too_many', 'Choose at most {max} products at a time. Nothing was changed.'],
-  stock_clear_closed_branch: ['product_err_closed_branch', '{name} still has units at {branch}, which is switched off. Nothing was changed.'],
-}
-
 export function stockWriteRefusalText(error: unknown, tr: (key: string, fallback: string) => string): string {
-  const source = (error || {}) as { code?: string; message?: string; params?: Record<string, unknown> | null }
-  const own = STOCK_WRITE_REFUSALS[String(source.code || '')]
-  if (own && (source.params || !own[1].includes('{'))) {
-    return tr(own[0], own[1]).replace(/\{(\w+)\}/g, (_, name: string) => String(source.params?.[name] ?? ''))
-  }
+  const source = (error || {}) as { code?: string; message?: string; params?: { name?: unknown; max?: unknown; branch?: unknown } | null }
+  const params = source.params
+  if (source.code === 'stock_changed') return tr('product_err_stock_changed', 'The stock changed while this was being saved. Nothing was changed; check it and press again.')
+  if (source.code === 'product_missing') return tr('product_err_missing', 'A selected product no longer exists. Nothing was changed. Refresh the list.')
+  if (params && source.code === 'stock_conflict') return tr('product_clear_stock_went_up', 'Stock of {name} went up. Nothing was changed. Check it and press again.').replace('{name}', String(params.name))
+  if (params && source.code === 'stock_ledgers_differ') return tr('product_err_stock_ledgers_differ', 'The received dates of {name} hold more than the branch. Nothing was changed. Set its stock by a count first.').replace('{name}', String(params.name))
+  if (params && source.code === 'stock_clear_too_many') return tr('product_err_too_many', 'Choose at most {max} products at a time. Nothing was changed.').replace('{max}', String(params.max))
+  if (params && source.code === 'stock_clear_closed_branch') return tr('product_err_closed_branch', '{name} still has units at {branch}, which is switched off. Nothing was changed.').replace('{name}', String(params.name)).replace('{branch}', String(params.branch))
   const branchKey = branchRuleErrorKey(error)
   return branchKey ? tr(branchKey, String(source.message || '')) : stockFailureText(error, tr, tr('failed', 'Failed'))
 }
