@@ -13,8 +13,9 @@ const TEXT = {
     username_invalid: 'User name: 3 or more letters or numbers, no spaces.', password_too_short: 'The password is too short.',
     password_edge_whitespace: 'The password cannot start or end with a space.', password_too_long: 'The password is too long.',
     password_known_leaked: 'This password is too easy to guess. Choose another.', failed: 'It did not work. Try again.',
-    home: 'Home', plans_link: 'Edit plans', shops_link: 'Shops', plans_title: 'Plans', draft_note: 'Draft. Shops do not see it yet.',
-    from_plan: 'Starts from plan', limits_title: 'Limits. Empty = no limit.', coming: 'Coming', partly: 'Partly',
+    home: 'Home', shops_link: 'Shops', plans_title: 'Plans', draft_note: 'Draft: shops do not see it yet.',
+    from_plan: 'Starts from plan', limits_title: 'Limits', limits_note: 'Empty = no limit.', coming: 'Coming', partly: 'Partly',
+    loading: 'Loading...', field_empty: 'Empty.', six_digits: 'Six digits.',
     only_tells: 'Warns only', fill_up: 'Fill from Basic upward.', in_every: 'In every plan',
     setup_closed: 'Setup is closed. Make a new setup code in Cloudflare.', saved: 'Saved.', draft_changed: 'Changed in another window. Loaded again.',
     change_refused: 'This change is not allowed.', limit_min: 'Must be 1 or more.', limit_order: 'A higher plan cannot have less.',
@@ -34,8 +35,9 @@ const TEXT = {
     username_invalid: 'ឈ្មោះអ្នកប្រើ៖ អក្សរឡាតាំង ឬលេខ ៣ តួឡើងទៅ គ្មានដកឃ្លា។', password_too_short: 'ពាក្យសម្ងាត់ខ្លីពេក។',
     password_edge_whitespace: 'ពាក្យសម្ងាត់មិនអាចចាប់ផ្ដើម ឬបញ្ចប់ដោយដកឃ្លាទេ។', password_too_long: 'ពាក្យសម្ងាត់វែងពេក។',
     password_known_leaked: 'ពាក្យសម្ងាត់នេះងាយទាយពេក។ សូមជ្រើសពាក្យផ្សេង។', failed: 'មិនបានជោគជ័យ។ សូមសាកម្ដងទៀត។',
-    home: 'ទំព័រដើម', plans_link: 'កែកញ្ចប់', shops_link: 'ហាង', plans_title: 'កញ្ចប់', draft_note: 'សេចក្ដីព្រាង។ ហាងមិនទាន់ឃើញទេ។',
-    from_plan: 'ចាប់ពីកញ្ចប់', limits_title: 'ចំនួនកំណត់។ ទទេ = គ្មានកំណត់។', coming: 'ឆាប់ៗ', partly: 'មួយផ្នែក',
+    home: 'ទំព័រដើម', shops_link: 'ហាង', plans_title: 'កញ្ចប់', draft_note: 'សេចក្ដីព្រាង៖ ហាងមិនទាន់ឃើញទេ។',
+    from_plan: 'ចាប់ពីកញ្ចប់', limits_title: 'ចំនួនកំណត់', limits_note: 'ទទេ = គ្មានកំណត់។', coming: 'ឆាប់ៗ', partly: 'មួយផ្នែក',
+    loading: 'កំពុងផ្ទុក...', field_empty: 'សូមបំពេញ។', six_digits: 'ត្រូវមាន ៦ ខ្ទង់។',
     only_tells: 'គ្រាន់តែព្រមាន', fill_up: 'បំពេញចាប់ពី Basic ឡើងទៅ។', in_every: 'មាននៅគ្រប់កញ្ចប់',
     setup_closed: 'ការរៀបចំបានបិទ។ សូមបង្កើតកូដរៀបចំថ្មីក្នុង Cloudflare។', saved: 'បានរក្សាទុក។', draft_changed: 'បានកែក្នុងផ្ទាំងផ្សេង។ បានផ្ទុកម្ដងទៀត។',
     change_refused: 'មិនអនុញ្ញាតឱ្យកែបែបនេះទេ។', limit_min: 'ត្រូវតែ ១ ឬច្រើនជាង។', limit_order: 'កញ្ចប់ខ្ពស់ជាង មិនអាចមានតិចជាងទេ។',
@@ -54,9 +56,11 @@ const byId = (id) => document.getElementById(id)
 
 function draw() {
   document.documentElement.lang = language
-  for (const node of document.querySelectorAll('[data-t]')) node.textContent = TEXT[language][node.dataset.t]
+  for (const node of document.querySelectorAll('[data-t]')) writeText(node, TEXT[language][node.dataset.t])
   byId('lang').textContent = language === 'en' ? 'ខ្មែរ' : 'English'
-  byId('message').textContent = messageKey ? `${TEXT[language][messageKey]} ${messageAbout()}`.trim() : ''
+  const about = messageKey ? messageAbout() : ''
+  if (messageKey) writeText(byId('message'), TEXT[language][messageKey], '', about ? ` ${about}` : '')
+  else byId('message').textContent = ''
   byId('message').append(...messageActions())
   byId('message').className = messageKey === 'saved' ? 'ok' : ''
 }
@@ -88,8 +92,10 @@ async function keepSignedIn(token, signedOut = () => location.replace('/signin')
   const touch = async () => {
     if (Date.now() - touched < 5 * 60 * 1000) return
     touched = Date.now()
-    const result = await call('/api/session/touch', {}, token())
-    if (result.status === 401) signedOut()
+    // A lost connection must not stop the page; the next press asks again.
+    const result = await call('/api/session/touch', {}, token()).catch(() => null)
+    if (!result) touched = 0
+    else if (result.status === 401) signedOut()
   }
   for (const type of ['click', 'keydown']) document.addEventListener(type, touch)
   await touch()
@@ -98,16 +104,48 @@ async function keepSignedIn(token, signedOut = () => location.replace('/signin')
 function make(tag, className, text) {
   const node = document.createElement(tag)
   if (className) node.className = className
-  if (text !== undefined) node.textContent = text
+  if (text !== undefined) writeText(node, text)
   return node
+}
+
+// Words under a box and its red rectangle; an empty key takes both away.
+function mark(input, key) {
+  const error = byId(`error-${input.name}`)
+  if (key) {
+    input.setAttribute('aria-invalid', 'true')
+    error.dataset.t = key
+    writeText(error, TEXT[language][key])
+  } else {
+    input.removeAttribute('aria-invalid')
+    delete error.dataset.t
+    error.textContent = ''
+  }
+  error.hidden = !key
+}
+
+// The page says what is wrong in its own language, not the browser's. The focus goes to the first such box.
+function boxesFilled(form) {
+  let first = null
+  for (const input of form.elements) {
+    if (!input.name) continue
+    const value = input.name === 'password' ? input.value : input.value.trim()
+    const key = !input.required ? ''
+      : !value ? 'field_empty'
+        : input.name === 'code' && !/^\d{6}$/.test(plainDigits(value.replace(/\s/g, ''))) ? 'six_digits' : ''
+    mark(input, key)
+    if (key) first ||= input
+  }
+  first?.focus()
+  return !first
 }
 
 function onSubmit(form, run) {
   form.addEventListener('submit', async (event) => {
     event.preventDefault()
+    say('')
+    if (!boxesFilled(form)) return
     const button = form.querySelector('button[type="submit"]')
     button.disabled = true
-    say('')
     try { await run(Object.fromEntries(new FormData(form))) } catch (error) { say('failed') }
     button.disabled = false
   })
@@ -127,12 +165,13 @@ const pages = {
       form.code.required = !recovery
       form.recoveryCode.required = recovery
       event.target.dataset.t = recovery ? 'use_code' : 'use_recovery'
+      mark(recovery ? form.code : form.recoveryCode, '')
       draw()
     })
     onSubmit(form, async (fields) => {
       const body = { username: fields.username, password: fields.password }
       if (recovery) body.recoveryCode = fields.recoveryCode
-      else body.code = fields.code.replace(/\s/g, '')
+      else body.code = plainDigits(fields.code.replace(/\s/g, ''))
       const result = await call('/api/signin', body)
       form.code.value = ''
       if (result.ok) location.replace('/home')
@@ -153,7 +192,7 @@ const pages = {
       byId('confirm').hidden = false
     })
     onSubmit(byId('confirm'), async (fields) => {
-      const result = await call('/api/setup/confirm', { ...kept, code: fields.code.replace(/\s/g, '') })
+      const result = await call('/api/setup/confirm', { ...kept, code: plainDigits(fields.code.replace(/\s/g, '')) })
       if (!result.ok) return say(result.json.code)
       kept = null
       for (const code of result.json.recoveryCodes) {
@@ -171,7 +210,7 @@ const pages = {
   },
 
   async home() {
-    const me = await call('/api/me')
+    const me = await call('/api/me').catch(() => ({}))
     if (me.status === 401) return location.replace('/signin')
     if (!me.ok) return say('failed')
     byId('who').textContent = me.json.username
@@ -181,17 +220,18 @@ const pages = {
     await keepSignedIn(() => token)
     for (const [id, path] of [['signout', '/api/signout'], ['signout-all', '/api/signout-all']]) {
       byId(id).addEventListener('click', async () => {
-        const result = await call(path, {}, token)
-        if (result.ok) location.replace('/signin')
-        else say(result.json.code)
+        const result = await call(path, {}, token).catch(() => null)
+        if (result?.ok) location.replace('/signin')
+        else say(result?.json.code || 'failed')
       })
     }
   },
 
   async plans() {
-    const me = await call('/api/me')
+    const loaded = () => { byId('loading').hidden = true }
+    const me = await call('/api/me').catch(() => ({}))
     if (me.status === 401) return location.replace('/signin')
-    if (!me.ok) return say('failed')
+    if (!me.ok) { loaded(); return say('failed') }
     let token = me.json.token
     // Changes not saved because the session ended: they stay on screen until saved.
     const unsaved = new Map()
@@ -350,7 +390,7 @@ const pages = {
           const resend = unsaved.has(id) && !sent.has(id)
           if (!typing.has(id) && !resend) return
           // Khmer digits are digits too.
-          const typed = input.value.trim().replace(/[០-៩]/g, (digit) => String(digit.charCodeAt(0) - 0x17e0))
+          const typed = plainDigits(input.value.trim())
           // The server takes plain whole numbers up to a thousand million; no grouping marks.
           const wrong = !/^\d*$/.test(typed) ? 'limit_whole' : Number(typed) > 1e9 ? 'limit_big' : ''
           if (wrong) {
@@ -384,19 +424,23 @@ const pages = {
     }
 
     const render = () => {
-      const editor = byId('editor')
-      editor.replaceChildren(make('h2', '', TEXT[language].from_plan))
+      const features = make('section')
+      features.append(make('h2', '', TEXT[language].from_plan))
       for (const group of data.groups) {
-        const features = data.features.filter((f) => f.group === group.key)
-        if (!features.length) continue
+        const inGroup = data.features.filter((f) => f.group === group.key)
+        if (!inGroup.length) continue
         const rows = make('div', 'rows')
-        rows.append(...features.map(featureRow))
-        editor.append(make('h3', '', word(group.label)), rows)
+        rows.append(...inGroup.map(featureRow))
+        features.append(make('h3', '', word(group.label)), rows)
       }
-      editor.append(make('h2', '', TEXT[language].limits_title), make('p', 'note', TEXT[language].fill_up), ...data.limits.map(limitRow))
+      const limits = make('section')
+      limits.append(make('h2', '', TEXT[language].limits_title), make('p', 'note', TEXT[language].limits_note),
+        make('p', 'note', TEXT[language].fill_up), ...data.limits.map(limitRow))
+      byId('editor').replaceChildren(features, limits)
     }
     const load = async () => {
-      const result = await call('/api/plans')
+      const result = await call('/api/plans').catch(() => ({}))
+      loaded()
       if (result.status === 401) return location.replace('/signin')
       if (!result.ok) return say('failed')
       data = result.json

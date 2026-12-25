@@ -84,8 +84,8 @@ const loads = (html) => (html.match(/<(?:script|link)\b(?:"[^"]*"|'[^']*'|[^'">]
   .map((tag) => tag.replace(/^<[a-z]+|\s[a-z-]+(?=[\s=>/])/gi, (word) => word.toLowerCase()))
 const style = (file) => `<link rel="stylesheet" href="/${file}">`
 const script = (file) => `<script src="/${file}" defer>`
-const OWN = [style('app.css'), script('app.js')]
-const OWN_BY_PAGE = { 'shops.html': [style('app.css'), style('shops.css'), script('shops.js')] }
+const OWN = [style('app.css'), script('text.js'), script('app.js')]
+const OWN_BY_PAGE = { 'shops.html': [style('app.css'), style('shops.css'), script('text.js'), script('shops.js')] }
 
 async function pagesAreOwnCode({ source: from = read }) {
   for (const name of PUBLIC.filter((file) => file.endsWith('.html'))) {
@@ -102,7 +102,7 @@ async function pagesAreOwnCode({ source: from = read }) {
 }
 check('pages load only their own script and style', pagesAreOwnCode)
 faultCaught('a page takes a third-party script', pagesAreOwnCode, 'public/signin.html', '<script src="/app.js" defer></script>', '<script src="https://cdn.example/x.js"></script>')
-faultCaught('a form would send a password in the address', pagesAreOwnCode, 'public/setup.html', '<form id="start" method="post">', '<form id="start">')
+faultCaught('a form would send a password in the address', pagesAreOwnCode, 'public/setup.html', '<form id="start" method="post" novalidate>', '<form id="start" novalidate>')
 faultCaught('the home page takes a second script', pagesAreOwnCode, 'public/home.html', '<script src="/app.js" defer></script>', '<script src="/app.js" defer></script>\n<script src="/shops.js" defer></script>')
 faultCaught('the shops script writes markup', pagesAreOwnCode, 'public/shops.js', 'node.textContent = text', 'node.innerHTML = text')
 const SHOPS_SCRIPT = '<script src="/shops.js" defer></script>'
@@ -126,7 +126,7 @@ async function bothLanguages({ source: from = read }) {
   for (const key of used) assert.ok(table.en[key], `missing text ${key}`)
   const codes = ['signin_failed', 'too_many_attempts', 'setup_code_wrong', 'code_wrong', 'setup_expired', 'username_invalid',
     'password_too_short', 'password_edge_whitespace', 'password_too_long', 'password_known_leaked',
-    'draft_changed', 'change_refused', 'limit_min', 'limit_order', 'limit_whole', 'needs', 'base']
+    'draft_changed', 'change_refused', 'limit_min', 'limit_order', 'limit_whole', 'needs', 'base', 'field_empty', 'six_digits', 'loading', 'limits_note']
   for (const key of codes) assert.ok(table.en[key], `no words for ${key}`)
   // The Shops page has its own table and its own words in the page.
   const shops = from('public', 'shops.js')

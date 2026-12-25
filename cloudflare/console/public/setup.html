@@ -4,25 +4,30 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>FlexOS Plans</title>
+<title>FlexOS</title>
 <link rel="stylesheet" href="/app.css">
+<script src="/text.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body data-page="setup">
-<header><strong>FlexOS Plans</strong><button type="button" id="lang">ខ្មែរ</button></header>
+<header><strong>FlexOS</strong><button type="button" id="lang">ខ្មែរ</button></header>
 <main>
 <h1 data-t="setup_title">Make your account</h1>
-<form id="start" method="post">
-<label><span data-t="setup_code">Setup code from Cloudflare</span><input name="setupCode" type="password" autocomplete="off" required maxlength="200"></label>
-<label><span data-t="username">User name</span><input name="username" autocomplete="username" autocapitalize="none" required maxlength="64"></label>
-<label><span data-t="new_password">Password (14 characters or more)</span><input name="password" type="password" autocomplete="new-password" required maxlength="200"></label>
+<form id="start" method="post" novalidate>
+<label><span><span data-t="setup_code">Setup code from Cloudflare</span> <span class="star" aria-hidden="true">*</span></span><input name="setupCode" type="password" autocomplete="off" required aria-required="true" aria-describedby="error-setupCode" maxlength="200"></label>
+<span class="error" id="error-setupCode" role="alert" hidden></span>
+<label><span><span data-t="username">User name</span> <span class="star" aria-hidden="true">*</span></span><input name="username" autocomplete="username" autocapitalize="none" required aria-required="true" aria-describedby="error-username" maxlength="64"></label>
+<span class="error" id="error-username" role="alert" hidden></span>
+<label><span><span data-t="new_password">Password (14 characters or more)</span> <span class="star" aria-hidden="true">*</span></span><input name="password" type="password" autocomplete="new-password" required aria-required="true" aria-describedby="error-password" maxlength="200"></label>
+<span class="error" id="error-password" role="alert" hidden></span>
 <button type="submit" data-t="next">Next</button>
 </form>
-<form id="confirm" method="post" hidden>
+<form id="confirm" method="post" novalidate hidden>
 <p data-t="add_key">Add this key to your authenticator app.</p>
 <p><code id="secret"></code></p>
 <p><a id="otpauth" data-t="open_app">Open the authenticator app</a></p>
-<label><span data-t="code">Six-digit code</span><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required></label>
+<label><span><span data-t="code">Six-digit code</span> <span class="star" aria-hidden="true">*</span></span><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required aria-required="true" aria-describedby="error-code"></label>
+<span class="error" id="error-code" role="alert" hidden></span>
 <button type="submit" data-t="finish">Finish</button>
 </form>
 <section id="done" hidden>

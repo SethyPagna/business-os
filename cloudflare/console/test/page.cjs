@@ -29,15 +29,99 @@ class Node {
   addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn) }
   dispatch(type) { for (const fn of [...(this.listeners[type] || []), ...(this.doc.listeners[type] || [])]) fn({ type, target: this, preventDefault() {} }) }
   all() { return [this, ...this.children.filter((child) => typeof child !== 'string').flatMap((child) => child.all())] }
+  focus() { this.doc.focused = this }
 }
 
 const tick = () => new Promise((resolve) => setImmediate(resolve))
+const publicFile = (name) => fs.readFileSync(path.join(ROOT, 'console', 'public', name), 'utf8')
+// A page loads text.js before app.js.
+const script = () => `${publicFile('text.js')}\n${publicFile('app.js')}`
+
+// Sign in or Setup: the elements with an id and the boxes of each form, as the page's HTML has them.
+async function openForms(client, name, { language = 'en' } = {}) {
+  const html = publicFile(`${name}.html`)
+  const doc = { listeners: {}, focused: null }
+  const ids = {}
+  for (const [, tag, attributes] of html.matchAll(/<(\w+)([^>]*)>/g)) {
+    const id = /\bid="([\w-]+)"/.exec(attributes)?.[1]
+    if (!id) continue
+    ids[id] = new Node(tag, doc)
+    ids[id].id = id
+    ids[id].hidden = /\shidden\b/.test(attributes)
+    ids[id].dataset.t = /\bdata-t="([a-z_]+)"/.exec(attributes)?.[1]
+    for (const [, key, value] of attributes.matchAll(/\s(aria-[a-z]+)="([^"]*)"/g)) ids[id].setAttribute(key, value)
+  }
+  for (const [, id, inside] of html.matchAll(/<form id="([\w-]+)"[^>]*>([\s\S]*?)<\/form>/g)) {
+    const form = ids[id]
+    form.elements = [...inside.matchAll(/<input ([^>]*)>/g)].map(([, attributes]) => {
+      const input = new Node('input', doc)
+      input.name = /\bname="(\w+)"/.exec(attributes)[1]
+      input.required = /\srequired\b/.test(attributes)
+      input.maxLength = Number(/\bmaxlength="(\d+)"/.exec(attributes)?.[1] || 0)
+      for (const [, key, value] of attributes.matchAll(/\s(aria-[a-z]+)="([^"]*)"/g)) input.setAttribute(key, value)
+      form[input.name] = input
+      return input
+    })
+    const submit = new Node('button', doc)
+    form.querySelector = () => submit
+    form.reset = () => { for (const input of form.elements) input.value = '' }
+  }
+  const calls = []
+  const redirects = []
+  let running = 0
+  const document = {
+    body: { dataset: { page: name } },
+    documentElement: {},
+    getElementById: (id) => ids[id],
+    querySelectorAll: () => Object.values(ids).filter((node) => node.dataset.t),
+    createElement: (tag) => new Node(tag, doc),
+    addEventListener: () => {},
+  }
+  const fetch = async (url, options) => {
+    calls.push({ url, body: options.body })
+    running += 1
+    try {
+      const answer = await client.request(options.method, url, { body: options.body, headers: options.headers })
+      return { ok: answer.status >= 200 && answer.status < 300, status: answer.status, json: async () => answer.body }
+    } finally {
+      running -= 1
+    }
+  }
+  const FormValues = class {
+    constructor(form) { this.form = form }
+    *[Symbol.iterator]() { for (const input of this.form.elements) yield [input.name, input.value] }
+  }
+  const settle = async () => {
+    for (let quiet = 0; quiet < 20;) {
+      await tick()
+      quiet = running ? 0 : quiet + 1
+    }
+  }
+  new Function('document', 'fetch', 'location', 'localStorage', 'FormData', script())(
+    document, fetch, { replace: (to) => redirects.push(to) }, { getItem: () => language, setItem: () => {} }, FormValues,
+  )
+  await settle()
+  return {
+    ids, calls, redirects,
+    focused: () => doc.focused,
+    box: (form, field) => ids[form][field],
+    async submit(form, values = {}) {
+      for (const [field, value] of Object.entries(values)) ids[form][field].value = value
+      ids[form].dispatch('submit')
+      await settle()
+    },
+    // What stands under one box: its words, or '' when there is none.
+    error: (field) => (ids[`error-${field}`].hidden ? '' : ids[`error-${field}`].textContent),
+    async press(id) { ids[id].dispatch('click'); await settle() },
+    async language() { ids.lang.dispatch('click'); await settle() },
+  }
+}
 
 // client: a harness browser. Returns the page once its first requests are answered.
 // failing: { url: status } answers those reads with that status instead of asking the console.
 async function openPlans(client, { language = 'en', failing = {} } = {}) {
   const doc = { listeners: {} }
-  const ids = Object.fromEntries(['lang', 'editor', 'message'].map((id) => [id, new Node('div', doc)]))
+  const ids = Object.fromEntries(['lang', 'editor', 'message', 'loading'].map((id) => [id, new Node('div', doc)]))
   const calls = []
   const redirects = []
   const timers = new Map()
@@ -66,8 +150,7 @@ async function openPlans(client, { language = 'en', failing = {} } = {}) {
       running -= 1
     }
   }
-  const source = fs.readFileSync(path.join(ROOT, 'console', 'public', 'app.js'), 'utf8')
-  new Function('Date', 'document', 'fetch', 'location', 'localStorage', 'setTimeout', 'clearTimeout', source)(
+  new Function('Date', 'document', 'fetch', 'location', 'localStorage', 'setTimeout', 'clearTimeout', script())(
     { now: () => Date.now() + later }, document, fetch, { replace: (to) => redirects.push(to) },
     { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) },
     (fn, ms) => { timers.set(++timerId, { fn, ms }); return timerId },
@@ -113,6 +196,7 @@ async function openPlans(client, { language = 'en', failing = {} } = {}) {
     },
     message: () => ids.message.textContent,
     messageNode: ids.message,
+    loading: ids.loading,
     control: (label) => page.nodes().find((node) => node.getAttribute('aria-label') === label),
     async toggleLanguage() { ids.lang.dispatch('click'); await page.settle() },
     // A keystroke leaves the box holding `value`.
@@ -124,4 +208,4 @@ async function openPlans(client, { language = 'en', failing = {} } = {}) {
   return page
 }
 
-module.exports = { openPlans }
+module.exports = { openPlans, openForms }

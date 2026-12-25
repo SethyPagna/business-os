@@ -4,19 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>FlexOS Plans</title>
+<title>FlexOS</title>
 <link rel="stylesheet" href="/app.css">
+<script src="/text.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body data-page="signin">
-<header><strong>FlexOS Plans</strong><button type="button" id="lang">ខ្មែរ</button></header>
+<header><strong>FlexOS</strong><button type="button" id="lang">ខ្មែរ</button></header>
 <main>
 <h1 data-t="signin_title">Sign in</h1>
-<form id="signin" method="post">
-<label><span data-t="username">User name</span><input name="username" autocomplete="username" autocapitalize="none" required maxlength="64"></label>
-<label><span data-t="password">Password</span><input name="password" type="password" autocomplete="current-password" required maxlength="200"></label>
-<label id="code-field"><span data-t="code">Six-digit code</span><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required></label>
-<label id="recovery-field" hidden><span data-t="recovery">Recovery code</span><input name="recoveryCode" autocomplete="off" autocapitalize="characters" maxlength="40"></label>
+<form id="signin" method="post" novalidate>
+<label><span><span data-t="username">User name</span> <span class="star" aria-hidden="true">*</span></span><input name="username" autocomplete="username" autocapitalize="none" required aria-required="true" aria-describedby="error-username" maxlength="64"></label>
+<span class="error" id="error-username" role="alert" hidden></span>
+<label><span><span data-t="password">Password</span> <span class="star" aria-hidden="true">*</span></span><input name="password" type="password" autocomplete="current-password" required aria-required="true" aria-describedby="error-password" maxlength="200"></label>
+<span class="error" id="error-password" role="alert" hidden></span>
+<label id="code-field"><span><span data-t="code">Six-digit code</span> <span class="star" aria-hidden="true">*</span></span><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required aria-required="true" aria-describedby="error-code"></label>
+<span class="error" id="error-code" role="alert" hidden></span>
+<label id="recovery-field" hidden><span><span data-t="recovery">Recovery code</span> <span class="star" aria-hidden="true">*</span></span><input name="recoveryCode" autocomplete="off" autocapitalize="characters" aria-required="true" aria-describedby="error-recoveryCode" maxlength="40"></label>
+<span class="error" id="error-recoveryCode" role="alert" hidden></span>
 <button type="submit" data-t="signin_title">Sign in</button>
 <button type="button" id="use-recovery" class="link" data-t="use_recovery">Use a recovery code</button>
 <p id="message" role="alert"></p>
