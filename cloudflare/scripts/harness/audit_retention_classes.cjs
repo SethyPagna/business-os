@@ -71,6 +71,8 @@ const ROWS = [
   ['inventory', 'dated_stock_count_resolve_branch_create', KEPT],
   ['inventory', 'dated_stock_count_resolve_products_created', KEPT],
   ['inventory', 'received_date_saleability_repair', KEPT],
+  ['inventory', 'stock_add', KEPT],
+  ['inventory', 'stock_remove', KEPT],
   ['inventory_reason', 'replace', KEPT],
   ['inventory_reason', 'update', KEPT],
   ['branch_stock_integrity', 'repair', KEPT],

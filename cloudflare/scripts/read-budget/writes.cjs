@@ -303,6 +303,9 @@ function writeShapes() {
     { id: 'w-adjust', label: 'POST /api/inventory/adjust (remove 1)', method: 'POST', url: '/api/inventory/adjust',
       prepare: async (world) => (await lots(world, 1, 900))[0],
       run: async (world, send, r) => send('POST', '/api/inventory/adjust', { productId: r.pid, branchId: 1, quantity: 1, type: 'remove', reason: 'damaged', client_request_id: key('adjust') }) },
+    { id: 'w-stock-clear-3-products', label: 'POST /api/inventory/clear (Set Out of Stock, 3 products)', method: 'POST', url: '/api/inventory/clear',
+      prepare: async (world) => { const rows = await lots(world, 3, 1200); return Promise.all(rows.map(async (r) => ({ productId: r.pid, shown: Number((await world.all('SELECT stock_quantity AS q FROM products WHERE id = ?', r.pid))[0].q) }))) },
+      run: async (world, send, products) => send('POST', '/api/inventory/clear', { client_request_id: key('clear'), reason: 'Bulk set out of stock', products }) },
     // ---- INV-A S2: the surgical Set (Inventory count / Products received-date edit). Self-contained block: the lead unions it with builder B's shapes. ----
     { id: 'w-adjust-set-lot', label: 'POST /api/inventory/adjust Set one received date (expectedLotQuantity)', method: 'POST', url: '/api/inventory/adjust',
       prepare: async (world) => { const r = (await lots(world, 1, 1100))[0]; const q = await world.all('SELECT quantity FROM branch_batch_stock WHERE batch_id = ? AND branch_id = 1', r.batch); return { ...r, was: Number(q[0].quantity) } },

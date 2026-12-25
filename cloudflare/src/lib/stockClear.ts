@@ -10,7 +10,6 @@ import { executeStockMutationBatch, StockMutationBudgetError, type StockMutation
 import { productStockGuardError, productStockGuardStatement } from './productStockGuard'
 import { BRANCH_EFFECT_COLUMNS_SQL, type BranchEffectRow } from './branchEffect'
 import { resolveMovementCostSnapshot } from './movementCostSnapshot'
-import { bumpVersion } from './cache'
 import { sendTelegramEvent } from './telegram'
 import type { SessionUser } from './auth'
 import type { StockWriteStatement } from './productBatches'
@@ -129,7 +128,6 @@ function removalMovements(snapshot: Snapshot, generation: number, stamp: string,
 /** Writes the whole removal, its Undo entry, its audit line and its receipt in one batch. */
 export async function clearStock(env: Env, user: SessionUser, wanted: StockClearProduct[], reason: string, atomicMark: StockMutationAtomicMark): Promise<{ answer: StockClearAnswer; names: string[] }> {
   const db = getDb(env)
-  const ids = wanted.map(entry => entry.productId)
   const actor = { userId: user.id ?? null, userName: actorSnapshot(user) }
   for (let attempt = 0; attempt < 2; attempt++) {
     const lines = await readLines(db, wanted)
@@ -195,8 +193,6 @@ export async function announceStockClear(env: Env, user: SessionUser, answer: St
     ],
   }).catch(error => console.error('[telegram] out-of-stock notification failed', error))
 }
-
-export const bumpStockClear = (env: Env) => bumpVersion(env, 'products')
 
 /** Undo or Redo of one recorded clear: exactly its lines, or a whole refusal. */
 export async function replayStockClear(env: Env, user: SessionUser, direction: 'undo' | 'redo', historyId: number, expectedGeneration: unknown, payload: Record<string, unknown>): Promise<void> {

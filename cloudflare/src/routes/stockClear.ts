@@ -1,13 +1,14 @@
 // POST /api/inventory/clear: Set Out of Stock as one request (lib/stockClear.ts). Old pages keep using /adjust.
 import { Hono } from 'hono'
 import { requireAuth, type SessionUser } from '../lib/auth'
+import { bumpVersion } from '../lib/cache'
 import { getDb } from '../lib/db'
 import { getActionTier } from '../lib/permissions'
 import { getPlanLimits } from '../lib/planTier'
 import { STOCK_REASON_MAX_LENGTH, stockReasonTooLong } from '../lib/stockReason'
 import { stockMutationRequestIdMissing, STOCK_MUTATION_REQUEST_ID_REQUIRED, withStockMutationReceipt } from '../lib/stockMutationReceipt'
 import { stockTransactionRefusal } from '../lib/stockTransaction'
-import { announceStockClear, bumpStockClear, clearStock, StockClearError, type StockClearProduct } from '../lib/stockClear'
+import { announceStockClear, clearStock, StockClearError, type StockClearProduct } from '../lib/stockClear'
 import { broadcast } from '../durable-objects/broadcastHub'
 import type { RequestMetrics } from '../lib/requestMetrics'
 import type { Env } from '../index'
@@ -47,7 +48,7 @@ app.post('/', async (c) => {
       try {
         const { answer, names } = await clearStock(c.env, user, products, reason, atomicMark)
         if (answer.changed) {
-          await bumpStockClear(c.env)
+          await bumpVersion(c.env, 'products')
           c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'update' }))
           c.executionCtx.waitUntil(broadcast(c.env, 'inventory', { action: 'adjust' }))
           c.executionCtx.waitUntil(announceStockClear(c.env, user, answer, names, reason))
