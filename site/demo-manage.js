@@ -286,16 +286,15 @@
     const rangeRow = foldRow({ label: T('range'), more: T('more_actions'), onText: T('fold_on'), act: 'range', fill: phone, current: st.range, onPick: (v) => { st.range = v; ctx.changed() },
       items: rangeKeys.map(([key, label, act]) => ({ v: key, text: T(label), short: key === 'week' ? T('last_7_days_short') : key === 'month30' ? T('last_30_days_short') : null, act, hint: key === 'alltime' ? 'h_range' : null })) })
     if (!st.applied) st.applied = st.range
-    const select = h('select', { class: 'vsel', 'aria-label': T('reports'), data: { act: 'view-select' }, on: { change: (e) => { st.view = e.target.value; ctx.changed() } } },
-      h('option', { value: 'overview' }, T('rpt_overview')), h('option', { value: 'receipts' }, T('rpt_sales_list')), h('option', { value: 'methods' }, T('rpt_payments')),
-      h('option', { value: 'reason' }, T('by_reason')), h('option', { value: 'expenses' }, T('expenses') + ' \u00B7 ' + T('by_type')))
-    const VIEWS = ['methods', 'reason', 'expenses']
-    const viewOf = () => (VIEWS.indexOf(st.view) === -1 ? null : st.view)
     let paidMethods = 0
-    const viewRow = foldRow({ label: T('reports'), more: T('more_actions'), onText: T('fold_on'), act: 'view', fill: phone, current: viewOf(), onPick: (v) => { st.view = st.view === v ? 'overview' : v; ctx.changed() },
-      items: [{ v: 'methods', text: T('rpt_payments'), short: T('rpt_payments_short'), act: 'view-methods', n: () => paidMethods },
-        { v: 'reason', text: T('by_reason'), short: T('by_reason_short'), act: 'view-reason', n: () => 0 },
-        { v: 'expenses', text: T('expenses') + ' \u00B7 ' + T('by_type'), short: T('expenses'), act: 'view-expenses', n: () => 0 }] })
+    const views = [{ v: 'overview', text: T('rpt_overview'), short: T('rpt_overview_short') },
+      { v: 'receipts', text: T('rpt_sales_list'), short: T('t_receipts') },
+      { v: 'methods', text: T('rpt_payments'), short: T('rpt_payments_short'), n: () => paidMethods },
+      { v: 'reason', text: T('by_reason'), short: T('by_reason_short') },
+      { v: 'expenses', text: T('expenses') + ' ' + T('by_type').toLowerCase(), short: T('expenses') }]
+    const viewRow = foldRow({ label: T('reports'), more: T('more_actions'), onText: T('fold_on'), act: 'view', fill: phone, current: st.view, onPick: (v) => { st.view = v; ctx.changed() },
+      items: views.map((x) => Object.assign({ act: 'view-' + x.v }, x)) })
+    const title = h('h4', { class: 'vtitle' })
     const filterBtn = h('button', { type: 'button', class: 'ibtn', 'aria-label': T('filters'), data: { act: 'rfilter' } }, ic('filter'))
     const filterMenu = popover(filterBtn, (close, paintPop) => [
       popOptions(T('rpt_payment'), [{ v: 'all', label: T('all'), on: st.fm === 'all' }].concat(core.METHODS.map((m) => ({ v: m, label: T('m_' + m), on: st.fm === m }))), (v) => { st.fm = v; ctx.changed(); paintPop() }, 'rfm'),
@@ -384,20 +383,20 @@
       const r = rep()
       rangeText.textContent = spanText(ctx, r.fromDate, r.toDate)
       rangeRow.paint(st.range)
-      select.value = st.view
+      title.textContent = (views.find((x) => x.v === st.view) || views[0]).text
       paidMethods = r.methods.filter((m) => m.count).length
       body.classList.toggle('stale', (st.applied || st.range) !== st.range)
-      viewRow.paint(viewOf())
+      viewRow.paint(st.view)
       filterBtn.classList.toggle('on', st.fm !== 'all' || st.fs !== 'all')
       body.replaceChildren(st.view === 'overview' ? overview(r) : st.view === 'receipts' ? receiptsView(r) : st.view === 'methods' ? methodsView(r) : h('p', { class: 'empty' }, T('rpt_empty_hint')))
     }
 
     const card = h('div', { class: 'rcard' },
-      h('div', { class: 'rhead' }, select, phone ? null : filterMenu, phone ? null : showBtn, moreMenu),
+      h('div', { class: 'rhead' }, title, phone ? null : filterMenu, showBtn, moreMenu),
       body)
     const rootEl = h('div', { class: 'rp ' + (phone ? 'r-phone' : 'r-desk') },
       phone ? null : topTabs(ctx, ['sales', 'returns', 'expenses', 'reports'], 'reports', { sales: 'sales' }),
-      h('div', { class: 'rrange' }, h('div', { class: 'r-line' }, rangeText, phone ? filterMenu : null), h('div', { class: 'r-line' }, rangeRow, phone ? showBtn : null)),
+      h('div', { class: 'rrange' }, h('div', { class: 'r-line' }, rangeText, phone ? filterMenu : null), h('div', { class: 'r-line' }, rangeRow)),
       h('div', { class: 'vchips' }, viewRow),
       card)
     host.append(rootEl)

@@ -1835,6 +1835,7 @@
   "iv_balance_short": { "en": "Balance", "km": "សមតុល្យ", "src": "app:balance" },
   "rpt_payments_short": { "en": "Methods", "km": "វិធីទូទាត់", "src": "own, short form of app:rpt_payments, km from app:payment_methods" },
   "by_reason_short": { "en": "Reasons", "km": "មូលហេតុ", "src": "own, short form of app:by_reason, km draft" },
+  "rpt_overview_short": { "en": "Overview", "km": "ទិដ្ឋភាពរួម", "src": "app:overview" },
   "submit": {
    "en": "Submit",
    "km": "ដាក់ស្នើ",

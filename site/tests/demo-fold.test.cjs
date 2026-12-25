@@ -106,12 +106,6 @@ check('the invoice state filters are a fold row', () => assert.ok(/act: 'iv-s',/
 check('on the phone the dashboard, products and sales screens have a fixed height, so they scroll', () => {
   for (const cls of ['dash', 'prod', 'sl']) assert.ok(/(^|[;\s])height:\s*100%/.test(bodyOf('.app-phone .' + cls)), cls)
 })
-check('the report select offers every report view', () => {
-  const src = read('demo-manage.js')
-  const views = ['overview', 'receipts'].concat(src.match(/const VIEWS = \[([^\]]*)\]/)[1].match(/[a-z]+/g))
-  const offered = [...src.matchAll(/h\('option', \{ value: '([a-z]+)' \}/g)].map((m) => m[1])
-  assert.deepStrictEqual(offered.sort(), views.sort())
-})
 check('the customer search text is short enough for 320', () => assert.strictEqual(strings.cu_search.en, 'Name or phone'))
 check('the points labels are Khmer where the system has Khmer', () => {
   for (const k of ['pts_earned', 'pts_redeemed', 'pts_reward']) assert.notStrictEqual(strings[k].km, strings[k].en, k)
@@ -609,7 +603,7 @@ check('guided plays scroll at once and place the ring on the next frame', () => 
   assert.ok(!/smooth/.test(reveal))
   assert.strictEqual((reveal.match(/behavior: 'auto'/g) || []).length, 2)
   const ops = demoSrc.split('const ops = {')[1].split('inCart:')[0]
-  assert.strictEqual((ops.match(/reveal\(n\)\r?\n\s+await settle\(\)/g) || []).length, 4)
+  assert.strictEqual((ops.match(/reveal\(n\)\r?\n\s+await settle\(\)/g) || []).length, 3)
 })
 
 check('a guided play moves the sideways frame to the control before the ring', () => {
@@ -861,8 +855,8 @@ check('a play cancelled during its first screen change never takes its first ste
 
 check('every step that moves the frame waits for it', () => {
   const ops = demoSrc.split('const ops = {')[1].split('inCart:')[0]
-  assert.strictEqual((ops.match(/await reveal\(n\)\r?\n\s+await settle\(\)/g) || []).length, 4, 'tap, type, pick and clear')
-  assert.strictEqual((ops.match(/reveal\(n\)/g) || []).length, 4)
+  assert.strictEqual((ops.match(/await reveal\(n\)\r?\n\s+await settle\(\)/g) || []).length, 3, 'tap, type and clear')
+  assert.strictEqual((ops.match(/reveal\(n\)/g) || []).length, 3)
 })
 
 check('cart: the line discount and the rider are cleared by a named x button', () => {
@@ -1001,10 +995,11 @@ check('folded session filters, invoice states and report views show the short te
   env.S.reports = { range: 'today', view: 'overview' }
   env.draw('reports')
   const views = rowOf('view-more')
-  views.w = 260
+  // Five buttons of the widest short word (65 px) and four 4 px gaps need 341 px.
+  views.w = 345
   views.paint()
   env.doc.faceWidth = () => 80
-  assert.deepStrictEqual(texts(views), ['Methods3', 'Reasons0', 'Expenses0'])
+  assert.deepStrictEqual(texts(views), ['Overview', 'Receipts', 'Methods3', 'Reasons', 'Expenses'])
 })
 
 check('a narrow receipt puts the product name on its own line, and the exchange rate stays whole', () => {
@@ -1125,6 +1120,10 @@ check('manual script: presses from the middle, opens menus inside the demo, prin
   const folds = src.split('for (const [stem, actions, item, only] of FOLDS)')[1]
   assert.ok(/locator\('#try'\)\.scrollIntoViewIfNeeded\(\)\r?\n\s+await page\.waitForTimeout\(250\)/.test(folds), 'no wait after the #try scroll of the fold loop')
   for (const word of ['press with no ring', 'ALL_PLAYS', 'ALL_PLAYS read ', "'.stage .screen .rlist *'"]) assert.ok(src.includes(word), word)
+  // A row that folds to a single choice is a problem, from 360 px up; a report is chosen by pressing its button.
+  const problemsBody = src.split('const problems = () => {')[1].split('// Not a problem')[0]
+  assert.ok(problemsBody.includes("'one choice only: '") && problemsBody.includes('window.innerWidth >= 360') && problemsBody.includes('.fold[data-n]'), 'no detector for a row with one choice')
+  assert.ok(src.includes("if (verb === 'view') await click(page, 'view-' + x)") && !src.includes('view-select'))
   // Notes come after the problems and are not problems.
   const report = src.split('for (const line of found) console.log(line)')[1]
   assert.ok(report.indexOf("'notes:'") > report.indexOf("'no problems'"), 'no notes after the problems')
@@ -1439,6 +1438,83 @@ check('the rules left dead by the lists are gone', () => {
 })
 check('the old phone table rules stay removed', () => {
   for (const gone of ['.r-phone .ovt', '.app-phone .pr-table', '.app-phone .pr-name', '.app-phone .pr-art', '.rlist li > .rowbtn > div', '.rlist li > .rowbtn > .r-end', '.r-phone .rbody .rt']) assert.ok(!rules.some((r) => r.sel.includes(gone)), gone)
+})
+
+const REPORTS = ['overview', 'receipts', 'methods', 'reason', 'expenses']
+const reportTitle = (lang, view) => ({
+  overview: strings.rpt_overview[lang],
+  receipts: strings.rpt_sales_list[lang],
+  methods: strings.rpt_payments[lang],
+  reason: strings.by_reason[lang],
+  expenses: strings.expenses[lang] + ' ' + strings.by_type[lang].toLowerCase()
+})[view]
+const reportScreen = (phone, lang, view) => {
+  const env = stage(phone, lang)
+  env.width = 1000
+  env.S.reports = { range: 'today', view }
+  env.draw('reports')
+  return env
+}
+const reportRow = (env) => env.act('view-overview').parentNode
+check('reports: one list of reports, and the title names the chosen one', () => {
+  const src = read('demo-manage.js')
+  assert.ok(!/h\('select'/.test(src) && !src.includes('view-select'), 'the report picker is still a select')
+  for (const lang of ['en', 'km']) {
+    for (const phone of [true, false]) {
+      for (const view of REPORTS) {
+        const env = reportScreen(phone, lang, view)
+        assert.deepStrictEqual(reportRow(env).children.map((b) => b.dataset.act), REPORTS.map((v) => 'view-' + v))
+        assert.strictEqual(env.q('.vtitle').textContent, reportTitle(lang, view), view)
+        assert.deepStrictEqual(reportRow(env).children.map((b) => b.querySelector('.fold-t').textContent), REPORTS.map((v) => reportTitle(lang, v)))
+        assert.strictEqual(env.act('view-' + view).getAttribute('aria-pressed'), 'true', view)
+      }
+    }
+  }
+})
+check('reports: pressing the chosen report again keeps it', () => {
+  const env = reportScreen(false, 'en', 'methods')
+  env.act('view-methods').click()
+  assert.strictEqual(env.S.reports.view, 'methods')
+  env.act('view-receipts').click()
+  env.act('view-receipts').click()
+  assert.strictEqual(env.S.reports.view, 'receipts')
+  assert.strictEqual(env.q('.vtitle').textContent, strings.rpt_sales_list.en)
+})
+check('a fold row says how many choices it has', () => {
+  const doc = stage(false, 'en').doc
+  for (const n of [0, 1, 3]) {
+    const row = window.BOSUI.foldRow({ label: 'L', more: 'More', onText: '{n} on', act: 'n', items: ['a', 'b', 'c'].slice(0, n).map((v) => ({ v, text: v, act: 'n-' + v })) })
+    doc.body.append(row)
+    assert.strictEqual(row.getAttribute('data-n'), String(n))
+  }
+})
+check('reports, phone: Show stands by the title, the filter by the date, and the periods have their own line', () => {
+  for (const lang of ['en', 'km']) {
+    const env = reportScreen(true, lang, 'overview')
+    assert.ok(env.q('.rhead').querySelector('[data-act="show"]'), 'Show is not in the report head')
+    const lines = env.host.querySelectorAll('.r-line')
+    assert.strictEqual(lines.length, 2)
+    assert.ok(lines[0].querySelector('.daterange') && lines[0].querySelector('[data-act="rfilter"]'), 'no filter beside the date')
+    assert.strictEqual(lines[1].children.length, 1)
+    assert.ok(lines[1].children[0].classList.contains('fold') && lines[1].querySelector('[data-act="range-today"]'))
+    const wide = reportScreen(false, lang, 'overview')
+    assert.ok(wide.q('.rhead').querySelector('[data-act="rfilter"]') && wide.q('.rhead').querySelector('[data-act="show"]'))
+  }
+})
+check('the period chips are small: 12 px, weight 500, lower than the date box', () => {
+  const size = (sel, prop) => ((bodyOf(sel).match(new RegExp('(?:^|[;\\s])' + prop + ':\\s*([^;]+)')) || [])[1] || '').trim()
+  assert.strictEqual(size('.rrange .fold .fold-b', 'font-size'), '12px')
+  assert.strictEqual(size('.rrange .fold .fold-b', 'font-weight'), '500')
+  assert.strictEqual(size('.rrange .fold .fold-b', 'min-height'), '28px')
+  assert.strictEqual(size('.app-phone .rrange .fold .fold-b', 'min-height'), 'var(--app-field-sm)')
+  assert.ok(/--app-field-sm:\s*32px/.test(css))
+  // The date box: 8 px padding, a 1 px border and one line of 12 px text at 1.45, so 35 px.
+  assert.ok(32 < 2 * 8 + 2 + 12 * 1.45)
+  for (const sel of ['.rrange .fold .fold-more', '.app-phone .rrange .fold .fold-more']) assert.ok(size(sel, 'height'), sel)
+  assert.ok(/inset:\s*-5px/.test(bodyOf('.rrange .fold .fold-more::after')))
+  // On the phone the chips keep a press area of 40 px: 32 px with a 1 px border and 5 px above and below.
+  assert.ok(/position:\s*relative/.test(bodyOf('.app-phone .rrange .fold-row .fold-b')))
+  assert.ok(/inset:\s*-5px 0/.test(bodyOf('.app-phone .rrange .fold-row .fold-b::after')))
 })
 
 // Last: it looks at focus after the screen's own promise.

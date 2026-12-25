@@ -266,7 +266,7 @@
         it.icon ? ic(it.icon) : null, h('span', { class: 'grow' }, it.text), count(it), marked ? ic('check') : null)
     }
     const pop = popover(more, () => hidden().map((i) => menuItem(items[i], false)).concat(extras.flatMap((x) => [x.head ? h('div', { class: 'fold-head' }, x.head) : null, menuItem(x, true)])), 'fold-menu', { menu: true, label: o.label })
-    const box = h('div', { class: 'fold' + (o.fill ? ' fill' : ''), 'data-fold': '' }, row, pop, probe)
+    const box = h('div', { class: 'fold' + (o.fill ? ' fill' : ''), 'data-fold': '', 'data-n': items.length }, row, pop, probe)
     const inRow = (el) => el.parentNode === row
 
     const marks = () => {

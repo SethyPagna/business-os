@@ -167,10 +167,7 @@ const act = async (page, dev, a) => {
   if (verb === 'area') await openArea(page, x)
   if (verb === 'nav') { if (dev === 'phone') await click(page, 'ph-pages'); await click(page, '.side-item[data-go="' + x + '"]') }
   if (verb === 'fill') await page.evaluate(([id, v]) => { const i = document.querySelector('.stage .screen [data-act="' + id + '"]'); i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })) }, [x, y])
-  if (verb === 'view') {
-    if (await page.evaluate(() => !!document.querySelector('.stage .screen select[data-act="view-select"]'))) await act(page, dev, ['fill', 'view-select', x])
-    else await click(page, 'view-' + x)
-  }
+  if (verb === 'view') await click(page, 'view-' + x)
   await page.waitForTimeout(250)
   return null
 }
@@ -235,6 +232,13 @@ const problems = () => {
     const label = (set.getAttribute('aria-label') || name(set))
     if (differs('width') || differs('height')) out.push('unequal buttons: ' + label)
     if (differs('top')) out.push('row on a second line: ' + label)
+  }
+  // From 360 px a row with several choices must show more than one. At 320 it may not fit.
+  if (window.innerWidth >= 360) {
+    for (const f of document.querySelectorAll('.stage .screen .fold[data-n]')) {
+      const set = f.querySelector('.fold-row')
+      if (f.offsetParent && Number(f.dataset.n) > 1 && set.querySelectorAll('button').length === 1) out.push('one choice only: ' + set.getAttribute('aria-label'))
+    }
   }
   for (const e of document.querySelectorAll('.stage .screen button, .stage .screen strong, .stage .screen .mono, .stage-acts button, .area-tabs button')) {
     // Nothing to cut without text.

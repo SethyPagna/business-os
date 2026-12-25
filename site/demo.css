@@ -1019,6 +1019,15 @@ button.rinfo { display: inline-flex; align-items: center; margin-inline-start: v
 .rsum { margin: 0 0 var(--s-8); color: var(--app-muted); font-size: 12px; }
 .rsum b { color: var(--app-ink); }
 .r-phone .rrange { flex-direction: column; }
+/* The period chips stay under the date box in size. */
+.rrange .fold .fold-b { min-height: 28px; font-size: 12px; font-weight: 500; }
+.rrange .fold .fold-more { height: 28px; min-height: 28px; }
+.rrange .fold .fold-more::after { inset: -5px; }
+.app-phone .rrange .fold .fold-b { min-height: var(--app-field-sm); }
+.app-phone .rrange .fold .fold-more { height: var(--app-field-sm); min-height: var(--app-field-sm); }
+/* 32 px chips take a press area of 40 px. Only the row: the hidden copy is measured where it stands. */
+.app-phone .rrange .fold-row .fold-b { position: relative; }
+.app-phone .rrange .fold-row .fold-b::after { content: ""; position: absolute; inset: -5px 0; }
 
 .sub-tabs2 { display: flex; gap: var(--s-4); padding: var(--s-12) var(--s-12) 0; }
 .sub-tabs2 button { display: inline-flex; align-items: center; gap: var(--s-8); min-height: var(--app-field-sm); padding: 0 var(--s-12); border: 1px solid transparent; border-radius: var(--app-r); background: var(--app-fill); font-weight: 600; color: var(--app-ink-2); cursor: pointer; }
