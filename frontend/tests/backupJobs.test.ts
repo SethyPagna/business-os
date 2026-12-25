@@ -198,6 +198,8 @@ await (async function aShopWithoutAGoogleClientSeesOneLineAndNoConnectButton() {
   assert.match(line, /status\.connected && status\.lastSyncedAt \? \([\s\S]*?drive_sync_no_copies_since[\s\S]*?formatDateTime\(status\.lastSyncedAt\)/, 'a shop that was connected is told since when no copy is made')
   assert.doesNotMatch(section.slice(end), /\buse(State|Ref|Effect|Memo|Callback)\(/, 'no hook after the early return')
   assert.match(section.slice(end), /backup-drive-connect/, 'a shop with a client keeps its card')
+  // The doctor on the same page says it in the chosen language too; every other state keeps the server's words.
+  assert.match(page, /const drive = checks\.googleDrive\?\.status === 'not_set_up'\n\s*\? \{ \.\.\.checks\.googleDrive, message: copy\('drive_sync_not_set_up', 'Google Drive is not set up for this shop\.'\) \}\n\s*: checks\.googleDrive \|\| \{\}\n/)
   const fallback = fs.readFileSync(new URL('../src/api/cooldownFallbacks.ts', import.meta.url), 'utf8')
   assert.doesNotMatch(fallback, /configured/, 'the fallback answer never says that no client is set')
   const packs = ['en', 'km'].map((lang) => JSON.parse(fs.readFileSync(new URL('../src/lang/' + lang + '.json', import.meta.url), 'utf8')).drive_sync_not_set_up)

@@ -727,7 +727,9 @@ function IntegrationDoctorCard({ copy, notify, active, driveInPlan = true, autoB
 
   const checks = doctor?.checks || {}
   const runtime = doctor?.runtime || {}
-  const drive = checks.googleDrive || {}
+  const drive = checks.googleDrive?.status === 'not_set_up'
+    ? { ...checks.googleDrive, message: copy('drive_sync_not_set_up', 'Google Drive is not set up for this shop.') }
+    : checks.googleDrive || {}
   const google_login = checks.googleLogin || {}
   const storage = checks.objectStorage || {}
   const oauth = doctor?.expectedOauth || {}

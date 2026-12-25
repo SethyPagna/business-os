@@ -234,6 +234,21 @@ async function suite(make) {
   assert.equal(normalize((await doctor(world.max)).checks.googleDrive), normalize(baseDoctor.checks.googleDrive))
   const basicDoctor = await doctor(world.basic)
   assert.deepEqual(basicDoctor.checks.googleDrive, { ok: true, status: 'not_in_plan', message: 'Google Drive is not part of your plan.', connected: false })
+  // Without a Google client the doctor says so, connected earlier or not. With one its words are the old ones.
+  const doctorOf = async (client, token) => {
+    const env = world.baseline.env
+    const kept = env.GOOGLE_DRIVE_CLIENT_ID
+    env.GOOGLE_DRIVE_CLIENT_ID = client
+    world.baseline.raw.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('drive_sync_refresh_token', @v)").run({ v: token })
+    try { return (await doctor(world.baseline)).checks.googleDrive } finally {
+      env.GOOGLE_DRIVE_CLIENT_ID = kept
+      world.baseline.raw.prepare("DELETE FROM settings WHERE key = 'drive_sync_refresh_token'").run({})
+    }
+  }
+  const notSetUp = { ok: true, status: 'not_set_up', message: 'Google Drive is not set up for this shop.', connected: false }
+  for (const client of [undefined, '  ']) for (const token of ['', 'tok']) assert.deepEqual(await doctorOf(client, token), notSetUp, 'token ' + (token || 'none'))
+  assert.deepEqual(await doctorOf('client-id', ''), { ok: true, status: 'optional', message: 'Configured but not connected yet.', connected: false })
+  assert.deepEqual(await doctorOf('client-id', 'tok'), { ok: true, status: 'ok', message: 'Connected. Optional off-Cloudflare backup mirror.', connected: true })
   assert.equal(basicDoctor.ok, baseDoctor.ok, 'not-in-plan is not a fault: the verdict is unchanged')
 
   // ---- AI routes --------------------------------------------------------
