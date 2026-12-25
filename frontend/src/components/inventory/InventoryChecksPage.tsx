@@ -1043,7 +1043,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
         setUncounted(new Set(open))
         const off = selectedIds.filter(id => { const kind = countCheck({}, drafts[id]).kind; return kind === 'missing' || kind === 'too_many' })
         if (off.length) {
-          setWriteError(`${tr('inventory_check_error_dates_not_total', 'Dates must add up to the total.')} ${t('products')}: ${off.map(id => drafts[id].name).join(', ')}`)
+          setWriteError(`${tr('inventory_check_error_dates_not_total', 'Nothing was submitted. The received dates do not add up to the total. Other counts are kept.')} ${t('products')}: ${off.map(id => drafts[id].name).join(', ')}`)
           return
         }
         if (open.length) {
