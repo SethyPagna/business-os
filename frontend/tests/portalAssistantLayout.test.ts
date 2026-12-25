@@ -55,7 +55,7 @@ run('a company added after the visitor agreed asks once more; fewer companies do
   assert.deepEqual([aiConsentGiven(store, named('groq')), aiConsentOutdated(store, named('groq'))], [true, false], 'one company fewer')
   assert.deepEqual([aiConsentGiven(store, named('google', 'groq')), aiConsentOutdated(store, named('google', 'groq'))], [true, false], 'the order does not matter')
   assert.deepEqual([aiConsentGiven(store, named('groq', 'anthropic')), aiConsentOutdated(store, named('groq', 'anthropic'))], [false, true], 'Anthropic was not named to this visitor')
-  assert.deepEqual([aiConsentGiven(store, { kind: 'unknown' }), aiConsentOutdated(store, { kind: 'unknown' })], [true, false], 'an unreadable status names nobody new')
+  assert.deepEqual([aiConsentGiven(store, { kind: 'unknown' }), aiConsentOutdated(store, { kind: 'unknown' })], [false, true], 'companies not known: one may have been added, so the visitor is asked')
   saveAiConsent(store, true, named('groq', 'anthropic'))
   assert.equal(aiConsentGiven(store, named('groq', 'anthropic')), true, 'agreed again')
   store.setItem(AI_CONSENT_STORAGE_KEY, AI_CONSENT_VERSION)

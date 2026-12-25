@@ -144,9 +144,11 @@ function agreedIds(store: AiConsentStore | null): string[] | null {
   }
 }
 
+/** While the companies are not known, only an answer that was itself given without names counts: a company may have been added. */
 export function aiConsentGiven(store: AiConsentStore | null, state: AiProviderState = { kind: 'unknown' }): boolean {
   const agreed = agreedIds(store)
-  return agreed !== null && namedIds(state).every((id) => agreed.includes(id))
+  if (agreed === null) return false
+  return state.kind === 'unknown' ? agreed[0] === '' : namedIds(state).every((id) => agreed.includes(id))
 }
 
 /** The visitor agreed, but not to every company named now. */
