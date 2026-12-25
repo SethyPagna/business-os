@@ -1513,7 +1513,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   const salesControls = listMode && filters.branchId && salesAllowed.length ? <InventoryCheckSalesControls columns={salesChooserColumns(salesAllowed, t)} isVisible={salesPrefs.isVisible} toggle={salesPrefs.toggle} reset={salesPrefs.reset}
     showing={salesShown.length > 0} days={salesDays} onDays={setSalesDays} failed={salesFigures.failed && !salesFigures.denied} onRetry={salesFigures.retry} t={tr} /> : null
   // A button of the task's sheet closes it, so the second tap of a double tap would land on the row underneath.
-  const leaveSheet = () => { setDetailsId(''); swallowSecondTap() }
+  const leaveSheet = () => { setDetailsId(''); swallowSecondTap('[data-inventory-check-task]', '[data-inventory-check-row]') }
   // Inside a task: one bar with Back and "..." first, then the search; under it the task's own line (number, state, progress, who has it). Every task action is in the sheet "..." opens.
   const taskBar = <div className="flex min-w-0 flex-col gap-1" data-inventory-check-actions data-inventory-check-task-bar>
     {/* Below 1024 px the sales controls take their own row: beside Back and "..." they left the search no room on a phone. */}

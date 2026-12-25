@@ -257,12 +257,18 @@ for (const [where] of [[false], [true]] as const) {
   phone(true); reset(); open('tasks')
   const surface = await world.mount()
   const sheet = await openSheet(surface, 'held')
-  const target = globalThis.window as unknown as { addEventListener: (type: string, listener: unknown, options?: { capture?: boolean }) => void }
-  const add = target.addEventListener, eaten: string[] = []
-  target.addEventListener = (type, _listener, options) => { if (options?.capture) eaten.push(type) }
+  type Press = (event: { target: unknown; cancelable: boolean; stopPropagation: () => void; preventDefault: () => void }) => void
+  const target = globalThis.window as unknown as { addEventListener: (type: string, listener: Press, options?: { capture?: boolean }) => void }
+  const add = target.addEventListener, guards = new Map<string, Press>()
+  const row = taskRowOf(surface, 'held'), question = actionIn(surface, sheet, 'history')!
+  target.addEventListener = (type, listener, options) => { if (options?.capture) guards.set(type, listener) }
   await surface.click(actionIn(surface, sheet, 'details')!)
   target.addEventListener = add
-  assert.ok(['pointerdown', 'touchstart', 'click'].every((type) => eaten.includes(type)), `presses are eaten for a moment after a sheet button: [${eaten.join(',')}]`)
+  assert.ok(['pointerdown', 'touchstart', 'click'].every((type) => guards.has(type)), `presses are watched for a moment after a sheet button: [${[...guards.keys()].join(',')}]`)
+  const eaten = (node: unknown): boolean => { let stopped = false; guards.get('click')!({ target: node, cancelable: true, stopPropagation: () => { stopped = true }, preventDefault: () => {} }); return stopped }
+  assert.equal(eaten(row), true, 'the second tap does not reach a row')
+  // The button's own question opens straight after and must stay pressable (an end-to-end run caught the guard swallowing it).
+  assert.equal(eaten(question), false, 'anything that is not a row is left alone')
   await surface.unmount()
 }
 phone(false)
