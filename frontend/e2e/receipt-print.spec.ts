@@ -465,11 +465,13 @@ test('the print panel defaults to printer paper with one width field, and a widt
     await expect(label).toHaveText(EN.print_driver_form_width)
     const hint = page.getByRole('button', { name: EN.print_driver_forms_title, exact: true })
     await expect(hint).toBeVisible()
-    const labelBox = await label.boundingBox()
-    const hintBox = await hint.boundingBox()
-    expect(labelBox && hintBox, 'label and info hint are both laid out').toBeTruthy()
-    const labelMid = labelBox!.y + labelBox!.height / 2
-    const hintMid = hintBox!.y + hintBox!.height / 2
+    // Both boxes in one frame: read one after the other, a panel still moving puts them apart.
+    const { labelBox, hintBox } = await hint.evaluate((node) => {
+      const box = (element: Element | null) => { const { x, y, width, height } = element!.getBoundingClientRect(); return { x, y, width, height } }
+      return { labelBox: box(document.querySelector('label[for="print-driver-form-width"]')), hintBox: box(node) }
+    })
+    const labelMid = labelBox.y + labelBox.height / 2
+    const hintMid = hintBox.y + hintBox.height / 2
     expect(Math.abs(labelMid - hintMid), 'the info hint sits on the label row').toBeLessThanOrEqual(6)
     expect(hintBox!.x, 'the info hint follows the label').toBeGreaterThan(labelBox!.x)
 

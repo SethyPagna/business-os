@@ -37,6 +37,31 @@ export function eventText(t: Translator, event: InventoryCheckTaskEvent): string
   return join([why || name, who(event.by), fmtDateTime24(event.at)])
 }
 
+const countedApprovedText = (t: Translator, name: string, at: string) => join([label(t, 'inventory_check_task_counted_approved_by', 'Counted and approved by {name}').replace('{name}', who(name)), fmtDateTime24(at)])
+
+/** The count that an approval decided, when the person who completed it is the approver: the newest approval and the waiting before it, with no reopening between. Events are newest first. */
+function selfApproval(events: readonly InventoryCheckTaskEvent[]): { approved: InventoryCheckTaskEvent; waiting: InventoryCheckTaskEvent } | null {
+  const from = events.findIndex(event => event.code === 'approved')
+  if (from < 0) return null
+  const approved = events[from]
+  const before = events.slice(from + 1).find(event => event.code === 'waiting_for_approval' || event.code === 'reopened' || event.code === 'approved')
+  return before?.code === 'waiting_for_approval' && approved.by && before.by === approved.by ? { approved, waiting: before } : null
+}
+
+export function historyLines(t: Translator, events: readonly InventoryCheckTaskEvent[]): Array<{ code: InventoryCheckTaskEvent['code']; at: string; text: string }> {
+  const own = selfApproval(events)
+  return events.filter(event => event !== own?.waiting).map(event => ({
+    code: event.code, at: event.at,
+    text: own && event === own.approved ? countedApprovedText(t, event.by as string, event.at) : eventText(t, event),
+  }))
+}
+
+/** A details answer the sheet can draw; anything less is a failed read. */
+export function completeDetails(answer: unknown): boolean {
+  const value = answer as Partial<InventoryCheckTaskDetails> | null | undefined
+  return !!(value?.task && value.issued && value.approval && Array.isArray(value.events))
+}
+
 /** What the board row already knows, shaped like the details answer, so the sheet is full from its first frame and a read only adds the history, the differences and how it closed. */
 export function provisionalDetails(task: InventoryCheckTask): InventoryCheckTaskDetails {
   return {
@@ -69,6 +94,7 @@ export function detailRows(t: Translator, details: InventoryCheckTaskDetails, di
   else if (task.status === 'open') rows.push({ id: 'picked_up', label: picker, value: label(t, 'inventory_check_task_nobody', 'Nobody yet') })
   if (who(issued.by)) rows.push({ id: 'created_by', label: label(t, 'inventory_check_created_by', 'Created by'), value: who(issued.by) })
   if (differences !== null) rows.push({ id: 'differences', label: label(t, 'inventory_check_issue', 'Differs'), value: String(differences) })
-  if (closed) rows.push({ id: 'closed', label: label(t, 'shift_status_closed', 'Closed'), value: closedHowText(t, closed, approval) })
+  const own = closed?.how === 'approval' ? selfApproval(details.events) : null
+  if (closed) rows.push({ id: 'closed', label: label(t, 'shift_status_closed', 'Closed'), value: own ? countedApprovedText(t, own.approved.by as string, approval.approved_at ?? closed.at) : closedHowText(t, closed, approval) })
   return rows
 }

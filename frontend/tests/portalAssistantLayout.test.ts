@@ -75,7 +75,7 @@ run('blocked storage never throws and never counts as consent', () => {
 
 run('the request still carries the explicit consent flag, and nothing is sent without it', () => {
   assert.match(page, /if \(!assistantDataUseConsent\) \{[\s\S]*?return\s*\}/, 'the page still refuses to send without consent')
-  assert.match(page, /askPortalAi\?\.\(\{ question, profile: assistantProfile, dataUseConsent: true \}\)/, 'the request carries dataUseConsent: true')
+  assert.match(page, /askPortalAi\?\.\(\{ question, profile: assistantProfile, dataUseConsent: true, agreedProviders: aiAgreedProviders\(consentStore\) \}\)/, 'the request carries dataUseConsent: true')
   assert.match(ai, /const send = \(\) => \{[\s\S]*?if \(!assistantDataUseConsent && assistantQuestion\.trim\(\)\) \{\s*setConsentPanel\(true\)\s*return\s*\}\s*askAssistant\(\)/, 'the first Send with a question opens the consent panel instead of sending')
   assert.match(ai, /const agreeAndSend = \(\) => \{\s*changeConsent\(true\)\s*setConsentPanel\(false\)\s*setSendAfterConsent\(true\)/)
   assert.match(ai, /useEffect\(\(\) => \{\s*if \(!sendAfterConsent \|\| !assistantDataUseConsent\) return\s*setSendAfterConsent\(false\)\s*askAssistant\(\)/, 'Agree and send sends from the render that already holds the flag')

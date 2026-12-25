@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import type { InventoryCheckTask, InventoryCheckTaskDetails } from '../src/api/inventoryChecksTransport.ts'
-import { closedHowText, detailRows, eventText, provisionalDetails } from '../src/components/inventory/inventoryCheckTaskDetailsText.ts'
+import { closedHowText, completeDetails, detailRows, eventText, historyLines, provisionalDetails } from '../src/components/inventory/inventoryCheckTaskDetailsText.ts'
 
 const t = () => undefined
 const base = { id: 'task-1', task_no: 4, title: 'Shelf A', status: 'open', approval_state: null, total: 5, done: 5, issued_at: '2026-12-01T01:00:00Z', issued_by: 'boss', picked_up_by: 'dara', picked_up_at: '2026-12-01T02:00:00Z', closed_at: null, can_approve: false } as unknown as InventoryCheckTask
@@ -47,4 +47,29 @@ assert.match(sheet, /readInventoryCheckTaskDetails\(task\.id/, 'the sheet reads 
 assert.match(sheet, /current\.can_approve === true \|\| blocked \? button\('approve'/, 'Approve in the sheet follows the Worker flag, not the permission alone')
 const page = fs.readFileSync(new URL('../src/components/inventory/InventoryChecksPage.tsx', import.meta.url), 'utf8')
 assert.match(page, /onDetails=\{task => setDetailsId\(task\.id\)\}/, 'the board row opens the sheet'); assert.match(page, /onMore=\{\(\) => setDetailsId\(taskRow\.id\)\}/, 'and so does the "..." of the task bar')
+{ // one person completed the count and approved it: one line and one name (owner, 25 Dec)
+  const events = [
+    { at: '2026-12-03T04:00:00Z', code: 'approved', by: 'boss' }, { at: '2026-12-03T03:00:00Z', code: 'waiting_for_approval', by: 'boss' },
+    { at: '2026-12-01T01:00:00Z', code: 'issued', by: 'boss' },
+  ] as InventoryCheckTaskDetails['events']
+  const lines = historyLines(t, events)
+  assert.deepEqual(lines.map(line => line.code), ['approved', 'issued'])
+  assert.match(lines[0].text, /^Counted and approved by @boss · /)
+  const two = historyLines(t, events.map(event => event.code === 'waiting_for_approval' ? { ...event, by: 'dara' } : event))
+  assert.deepEqual(two.map(line => line.code), ['approved', 'waiting_for_approval', 'issued'], 'two people keep two lines')
+  const reopened = historyLines(t, [events[0], { at: '2026-12-03T03:30:00Z', code: 'reopened', by: 'boss' }, events[1]])
+  assert.equal(reopened.length, 3, 'a count before a reopening is not the approved one')
+  const closedAt = { closed: { at: '2026-12-03T04:00:00Z', how: 'approval' as const, by: 'boss' }, approval: { state: 'approved' as const, waiting_at: null, approved_by: 'boss', approved_at: '2026-12-03T04:00:00Z' } }
+  assert.match(value(detailsOf({ ...closedAt, events }), 'closed') ?? '', /^Counted and approved by @boss · /)
+  assert.match(value(detailsOf(closedAt), 'closed') ?? '', /^Approved by @boss · /, 'without the history nothing is claimed about the count')
+}
+{ // an answer without its fields must not reach the sheet (it threw and took the page down)
+  assert.equal(completeDetails({}), false)
+  assert.equal(completeDetails(null), false)
+  assert.equal(completeDetails({ ...provisionalDetails(base), events: undefined }), false)
+  assert.equal(completeDetails(provisionalDetails(base)), true)
+  assert.match(sheet, /if \(completeDetails\(answer\)\) setDetails\(answer\); else setFailed\(true\)/, 'an incomplete answer is the error line with Retry')
+  const controls = fs.readFileSync(new URL('../src/components/inventory/InventoryCheckSalesControls.tsx', import.meta.url), 'utf8')
+  assert.match(controls, /touch \? 'h-11 lg:h-10[^']*' : 'h-8/, 'the period buttons are finger-sized where the page asks')
+}
 console.log('PASS inventory check task details')

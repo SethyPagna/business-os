@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { fillChoice, fillChunks, fillCounts, fillItems, fillSure, fillTyped } from '../src/utils/productFillDetails.ts'
+import { fillBlurred, fillChoice,fillChunks, fillCounts, fillItems, fillSure, fillTyped } from '../src/utils/productFillDetails.ts'
 
 const read = (rel: string) => fs.readFileSync(new URL(`../src/${rel}`, import.meta.url), 'utf8')
 const en = JSON.parse(read('lang/en.json')) as Record<string, string>
@@ -69,6 +69,12 @@ await runTest('typing: only a name from the list is ticked; unfinished text is n
   assert.deepEqual(fillTyped(['MAC'], ''), { value: '', ticked: false })
   assert.deepEqual(fillItems([rows[0]], 'brand', new Map([[rows[0].id, fillTyped(['Velta'], 'Vel')]]), ['Velta']), [])
   assert.deepEqual(fillItems([rows[0]], 'brand', new Map([[rows[0].id, { value: 'Kiko', ticked: true }]]), ['KIKO']), [], 'a spelling merged away meanwhile is not written back')
+  assert.deepEqual(fillBlurred(['Some', 'Some By Mi'], fillTyped(['Some', 'Some By Mi'], 'some ')), { value: 'Some', ticked: true }, 'a space left at the end counts once the box is left')
+  const picked = { value: 'Some By Mi', ticked: true }, unticked = { value: 'Some', ticked: false }
+  assert.equal(fillBlurred(['Some', 'Some By Mi'], picked), picked, 'a name picked from the list is not touched')
+  assert.equal(fillBlurred(['Some'], unticked), unticked, 'a row unticked by the person stays unticked')
+  assert.equal(fillBlurred(['Some'], undefined), undefined)
+  assert.match(read('components/products/ProductFillDetailsList.tsx'), /onBlurCapture=\{\(\) => onLeave\(row\.id\)\}/)
 })
 
 await runTest('the row shows the suggestion, the edge colour of how sure it is and no words for it on screen', async () => {

@@ -90,9 +90,9 @@ override('lib/imageAudit.ts', { enqueueImageNormalization: async () => {} })
 override('lib/auth.ts', { requireAuth: async (c) => c.json({ error: 'Unauthorized' }, 401) })
 override('lib/aiGateway.ts', {
   ...loadReal('lib/aiGateway.ts'),
-  callChatProvider: async () => ({ text: modelReply }),
-  getProviderMeta: () => null,
+  callChatProvider: async (provider) => { askedProviders.push(provider.provider); return { text: modelReply } },
 })
+const askedProviders = []
 
 const app = loadReal('routes/portal.ts').default
 const env = { PORTAL_ABUSE_HMAC_SECRET: 'portal-test-secret-is-at-least-thirty-two-characters', APP_ENCRYPTION_KEY: 'k' }
@@ -120,7 +120,7 @@ async function ask(reply) {
   const res = await app.request('/ai/chat', {
     method: 'POST',
     headers: JSON_HEADERS,
-    body: JSON.stringify({ question: 'sunscreen', dataUseConsent: true }),
+    body: JSON.stringify({ question: 'sunscreen', dataUseConsent: true, agreedProviders: ['groq'] }),
   }, env, ctx)
   const text = await res.text()
   assert.strictEqual(res.status, 200, `the assistant route must answer: ${res.status} ${text}`)
@@ -157,6 +157,47 @@ async function run() {
     setSetting('customer_portal_show_prices', 'false')
     const { payload } = await ask()
     assert.ok(!('selling_price_usd' in payload.recommendations[0]))
+  })
+
+  // The question goes only to companies the visitor agreed to. anthropic is first in the order from here on.
+  rawDb.prepare(`INSERT INTO ai_provider_configs (name, provider, provider_type, api_key_encrypted, default_model, enabled, priority)
+    VALUES ('First provider', 'anthropic', 'chat', 'x', 'm', 1, 1)`).run({})
+  rawDb.prepare("UPDATE ai_provider_configs SET priority = 5 WHERE provider = 'groq'").run({})
+  let visitor = 0
+  async function consented(fields) {
+    askedProviders.length = 0
+    visitor += 1
+    const res = await app.request('/ai/chat', {
+      method: 'POST',
+      headers: { ...JSON_HEADERS, 'cf-connecting-ip': `203.0.113.${visitor}`, 'user-agent': `visitor-${visitor}` },
+      body: JSON.stringify({ question: 'sunscreen', dataUseConsent: true, ...fields }),
+    }, env, ctx)
+    return { status: res.status, code: (await res.json()).code, asked: [...askedProviders] }
+  }
+  const refused = { status: 400, code: 'ai_data_use_consent_required', asked: [] }
+
+  await check('agreed to groq only while anthropic is first: only groq is asked', async () => {
+    assert.deepStrictEqual(await consented({ agreedProviders: ['groq'] }), { status: 200, code: undefined, asked: ['groq'] })
+  })
+  await check('agreed to both: the order stands', async () => {
+    assert.deepStrictEqual((await consented({ agreedProviders: ['groq', 'anthropic'] })).asked, ['anthropic'])
+  })
+  await check('none agreed enabled, unknown ids, not an array, empty or missing: asked to agree again, nothing sent', async () => {
+    for (const agreedProviders of [['mistral'], ['other', 'nobody', 5, null], 'groq', { groq: true }, [], undefined]) {
+      assert.deepStrictEqual(await consented({ agreedProviders }), refused, JSON.stringify(agreedProviders))
+    }
+  })
+  await check('only the first 20 ids of a long list are read', async () => {
+    const many = Array.from({ length: 200 }, (_, index) => `id-${index}`)
+    assert.deepStrictEqual(await consented({ agreedProviders: [...many, 'groq'] }), refused)
+    assert.strictEqual((await consented({ agreedProviders: ['groq', ...many] })).status, 200)
+  })
+
+  await check('a company that cannot chat is never asked, agreed or not', async () => {
+    rawDb.prepare(`INSERT INTO ai_provider_configs (name, provider, provider_type, api_key_encrypted, default_model, enabled, priority)
+    VALUES ('Embeddings only', 'cohere', 'chat', 'x', 'm', 1, 1)`).run({})
+    assert.deepStrictEqual((await consented({ agreedProviders: ['cohere', 'groq'] })).asked, ['groq'])
+    assert.deepStrictEqual(await consented({ agreedProviders: ['cohere'] }), refused)
   })
 
   console.log(`\n${passed} check(s) passed.`)

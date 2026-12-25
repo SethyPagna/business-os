@@ -2,7 +2,6 @@ import Sentences from '../shared/Sentences.tsx'
 import { useState } from 'react'
 import Modal from '../shared/Modal'
 import { useFormDirty } from '../../utils/formDirty.ts'
-import AppSelect from '../shared/AppSelect.tsx'
 import {
   CONTACT_OPTION_LIMIT,
   createContactOption,
@@ -130,6 +129,8 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
   const [form, setForm] = useState<CustomerFormState>(initial)
   // S4-21: dismissing this modal with edits raises the discard prompt.
   const { dirty: formDirty } = useFormDirty(form, String(customer?.id ?? 'new'))
+  // A new customer starts with no gender chosen; "Not known" and nothing chosen both store ''.
+  const [genderChosen, setGenderChosen] = useState(Boolean(customer))
   // The Contact Options as the form first showed them: a save that leaves them alone does not send them (contactPhoneFields.ts).
   const [initialOptions] = useState(() => {
     const parsed = parseContactOptions(initial.address)
@@ -167,6 +168,8 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
   // one on-brand confirmation instead of a native popup plus a save.
   const nameMissing = localError === tr(t, 'name_required', 'Name is required') && !String(form.name || '').trim()
 
+  const genderMissing = !genderChosen && localError === tr(t, 'gender_required', 'Choose a gender')
+
   const handleSubmit = () => {
     if (saving) return
     if (savingBlockedText) return
@@ -176,6 +179,11 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
       setLocalError(tr(t, 'name_required', 'Name is required'))
       // The field sits at the top of a long form; the error must be seen where it is.
       document.getElementById('customer-form-name')?.focus()
+      return
+    }
+    if (!genderChosen) {
+      setLocalError(tr(t, 'gender_required', 'Choose a gender'))
+      document.getElementById('customer-form-gender')?.focus()
       return
     }
     // A new customer has no number yet -- the server mints the next one in
@@ -291,23 +299,25 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
         <DuplicateFlagBanner matches={duplicateMatches} entityLabel="customer" onUseExisting={onUseExisting} t={t} />
 
         <div>
-          <label htmlFor="customer-form-gender" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr(t, 'gender', 'Gender')}</label>
-          <AppSelect
-            id="customer-form-gender"
-            name="customer_gender"
-            value={form.gender || ''}
-            onChange={(nextValue) => setField('gender', nextValue)}
-            ariaLabel={tr(t, 'gender', 'Gender')}
-            className="w-full sm:w-1/2"
-            buttonClassName="h-10 w-full"
-            menuClassName="min-w-[10rem]"
-            options={[
-              { value: '', label: tr(t, 'unspecified', 'Unspecified') },
-              { value: 'male', label: tr(t, 'male', 'Male') },
-              { value: 'female', label: tr(t, 'female', 'Female') },
-              { value: 'other', label: tr(t, 'other', 'Other') },
-            ]}
-          />
+          <span className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr(t, 'gender', 'Gender')}{customer ? '' : ' *'}</span>
+          <div id="customer-form-gender" tabIndex={-1} role="radiogroup" aria-label={tr(t, 'gender', 'Gender')} aria-invalid={genderMissing || undefined} className={`grid grid-cols-4 gap-1 rounded-lg border p-0.5 ${genderMissing ? 'border-red-600' : 'border-transparent'}`}>
+            {([['male', 'male', 'Male'], ['female', 'female', 'Female'], ['other', 'other', 'Other'], ['', 'not_known', 'Not known']] as const).map(([value, key, fallback]) => {
+              const chosen = genderChosen && String(form.gender || '').trim().toLowerCase() === value
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  role="radio"
+                  aria-checked={chosen}
+                  className={`min-h-11 rounded-lg border px-1 py-1 text-xs font-medium leading-relaxed lg:min-h-10 ${chosen ? 'border-blue-600 bg-blue-600 text-white' : 'border-gray-300 text-gray-600 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700'}`}
+                  onClick={() => { setGenderChosen(true); setField('gender', value) }}
+                >
+                  {tr(t, key, fallback)}
+                </button>
+              )
+            })}
+          </div>
+          {genderMissing ? <p role="alert" className="ui-error-field mt-1"><Sentences text={localError} /></p> : null}
         </div>
 
         <div>
@@ -340,7 +350,7 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
           <textarea id="customer-form-notes" name="customer_notes" autoComplete="off" className="input resize-none" rows={2} value={form.notes || ''} onChange={(event) => setField('notes', event.target.value)} />
         </div>
 
-        {localError && !nameMissing ? (
+        {localError && !nameMissing && !genderMissing ? (
           <div role="alert" className="ui-error">
             <Sentences text={localError} />
           </div>
