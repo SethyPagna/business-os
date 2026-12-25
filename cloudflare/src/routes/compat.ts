@@ -849,12 +849,15 @@ async function runIntegrationDoctor(c: any, deep: boolean) {
     googleDrive = { ok: true, status: 'not_in_plan', message: 'Google Drive is not part of your plan.', connected: false }
   } else try {
     const drive = (await driveSyncStatus(c.env)).item
-    googleDrive = {
+    // Without a Google client a stored connection cannot copy anything either.
+    googleDrive = !drive.configured ? {
+      ok: true, status: 'not_set_up', message: 'Google Drive is not set up for this shop.', connected: false,
+    } : {
       ok: true,
       status: drive.connected ? 'ok' : 'optional',
       message: drive.connected
         ? `Connected${drive.accountEmail ? ` as ${drive.accountEmail}` : ''}. Optional off-Cloudflare backup mirror.`
-        : (drive.configured ? 'Configured but not connected yet.' : 'Optional mirror; configure OAuth before sync.'),
+        : 'Configured but not connected yet.',
       connected: !!drive.connected,
     }
   } catch (_) {

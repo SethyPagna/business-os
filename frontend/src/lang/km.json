@@ -2106,6 +2106,8 @@
   "drive_sync_images_note": "ច្បាប់ចម្លង Google Drive ស្តារបានតែរូបភាពដែលនៅតែត្រូវបានរក្សាទុកក្នុង backup របស់កម្មវិធីនេះប៉ុណ្ណោះ។ រូបភាពណាដែលលែងត្រូវបានរក្សាទុក នឹងត្រូវរាយជា «បាត់» ពេលស្តារ។",
   "drive_sync_interval": "ចន្លោះពេលធ្វើសមកាលកម្ម (នាទី)",
   "drive_sync_interval_note": "Business OS ពិនិត្យរៀងរាល់ ៦ម៉ោងតាមលំនាំដើម (ជម្រើសរហ័ស ១, ៣, ៦, ១២ ឬ ២៤ ម៉ោង) ប៉ុន្តែ backup ត្រូវបានបង្កើតតែម្ដងក្នុងមួយថ្ងៃ បន្ទាប់ពីបិទហាង ដូច្នេះ Google Drive ជាធម្មតាទទួលបានច្បាប់ចម្លងថ្មីមួយក្នុងមួយថ្ងៃ។ Google Drive រក្សាទុកបានរហូតដល់ ១០ កំណែ backup។",
+  "drive_sync_no_copies_since": "គ្មានច្បាប់ចម្លងទៅ Drive តាំងពី {date}។",
+  "drive_sync_not_set_up": "Google Drive មិនទាន់បានរៀបចំសម្រាប់ហាងនេះទេ។",
   "drive_sync_open_setup": "បើកការកំណត់ Google Drive",
   "drive_sync_preferences_saved": "ការកំណត់ការធ្វើសមកាលកម្ម Google Drive បានរក្សាទុក",
   "drive_sync_previous_account": "គណនី Google មុន",

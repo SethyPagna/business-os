@@ -166,6 +166,8 @@ interface OauthClient {
 }
 
 interface DriveSyncStatus {
+  // false: this shop has no Google client, so Drive cannot be connected.
+  configured?: boolean
   clientId?: string
   folderName?: string
   deleteMissing?: boolean
@@ -726,7 +728,9 @@ function IntegrationDoctorCard({ copy, notify, active, driveInPlan = true, autoB
 
   const checks = doctor?.checks || {}
   const runtime = doctor?.runtime || {}
-  const drive = checks.googleDrive || {}
+  const drive = checks.googleDrive?.status === 'not_set_up'
+    ? { ...checks.googleDrive, message: copy('drive_sync_not_set_up', 'Google Drive is not set up for this shop.') }
+    : checks.googleDrive || {}
   const google_login = checks.googleLogin || {}
   const storage = checks.objectStorage || {}
   const oauth = doctor?.expectedOauth || {}
@@ -1532,6 +1536,31 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
   }
 
   const activeDriveJobRunning = ['queued', 'running', 'cancelling'].includes(String(activeJob?.status || '').toLowerCase())
+
+  if (status?.configured === false) {
+    return (
+      <div className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between" data-testid="backup-drive-not-set-up">
+        <div className="text-sm text-gray-600 dark:text-gray-300">
+          <p className="flex items-center gap-2">
+            <Cloud className="h-4 w-4 shrink-0" />
+            {copy('drive_sync_not_set_up', 'Google Drive is not set up for this shop.')}
+          </p>
+          {status.connected && status.lastSyncedAt ? (
+            <p className="mt-1 text-amber-700 dark:text-amber-300">
+              {copy('drive_sync_no_copies_since', 'No Drive copies since {date}.').replace('{date}', formatDateTime(status.lastSyncedAt))}
+            </p>
+          ) : null}
+        </div>
+        {canControl && status.connected ? (
+          <PathActionButton data-testid="backup-drive-disconnect-stored" onClick={disconnect} disabled={!!busy}>
+            <Link2Off className="h-4 w-4" />
+            {busy === 'disconnect' ? copy('disconnecting', 'Disconnecting...') : copy('disconnect', 'Disconnect')}
+          </PathActionButton>
+        ) : null}
+        {driveConfirmDialog}
+      </div>
+    )
+  }
 
   return (
     <div className="card p-5 sm:p-6">

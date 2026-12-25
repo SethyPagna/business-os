@@ -182,7 +182,8 @@ async function loadPreferences(env: Env) {
     backupMissing: getPlanLimits(env).scheduledBackupEnabled && planHasFeature(env, 'backup_auto')
       ? scheduledBackupMissing(parseRotationState(map[CRON_HEAVY_STATE_KEY]), Date.now(), getPlanLimits(env).scheduledBackupStaleHours)
       : null,
-    driveInPlan: planHasFeature(env, 'gdrive'),
+    // Without a Google client nobody can connect Drive here, so no notice may lead to it.
+    driveOffered: planHasFeature(env, 'gdrive') && Boolean(String(env.GOOGLE_DRIVE_CLIENT_ID || '').trim()),
   }
 }
 
@@ -806,7 +807,7 @@ async function buildPortalSection(env: Env): Promise<NotificationSection | null>
   }
 }
 
-function buildSystemSection(driveSyncEnabled: boolean, driveSyncConnected: boolean, backupMissing: { hours: number } | null = null, driveInPlan = true): NotificationSection | null {
+function buildSystemSection(driveSyncEnabled: boolean, driveSyncConnected: boolean, backupMissing: { hours: number } | null = null, driveOffered = true): NotificationSection | null {
   // The Drive OAuth flow IS fully implemented (lib/googleDrive.ts +
   // compat.ts's /system/drive-sync/* routes) -- the comment that used to
   // live here claiming it wasn't was STALE, and it hid the exact failure
@@ -816,7 +817,7 @@ function buildSystemSection(driveSyncEnabled: boolean, driveSyncConnected: boole
   // critical, so "not connected" is now a standing warning until the
   // admin either connects Drive or has deliberately disabled sync AND
   // been told what that means once.
-  const driveItem = !driveInPlan || (driveSyncConnected && driveSyncEnabled) ? null : !driveSyncConnected
+  const driveItem = !driveOffered || (driveSyncConnected && driveSyncEnabled) ? null : !driveSyncConnected
     ? {
         id: 'system-drive-sync',
         tone: 'warning' as const,
@@ -954,7 +955,7 @@ async function buildDeviceApprovalSection(env: Env): Promise<NotificationSection
 app.get('/summary', async (c) => {
   const user = c.get('user')
   // The loyalty switch is a cache-key input only; it is not part of the public preferences object.
-  const { loyaltyPointsEnabled, backupMissing, driveInPlan, ...preferences } = await loadPreferences(c.env)
+  const { loyaltyPointsEnabled, backupMissing, driveOffered, ...preferences } = await loadPreferences(c.env)
   const sections: NotificationSection[] = []
   const cachedSection = sectionCacheFor(c, user)
 
@@ -987,7 +988,7 @@ app.get('/summary', async (c) => {
   // silently suppressed by their own earlier mute choice.
   if (hasPermission(user, 'customer_portal')) tasks.push(cachedSection('portal', ['customers'], 'pending-share-submissions', () => buildPortalSection(c.env), { ttlOnly: true }))
   if (hasAnyPermission(user, ['products', 'contacts', 'inventory', 'sales'])) tasks.push(cachedSection('imports', ['products', 'customers', 'sales'], 'warnings-2d', () => readImportWarningRows(c.env), { ttlOnly: true }).then((rows) => importsSectionFor(rows, user)))
-  if (preferences.systemEnabled && hasPermission(user, 'backup')) tasks.push(Promise.resolve(buildSystemSection(preferences.driveSyncEnabled, preferences.driveSyncConnected, isAdminControlUser(user) ? backupMissing : null, driveInPlan)))
+  if (preferences.systemEnabled && hasPermission(user, 'backup')) tasks.push(Promise.resolve(buildSystemSection(preferences.driveSyncEnabled, preferences.driveSyncConnected, isAdminControlUser(user) ? backupMissing : null, driveOffered)))
   // Supplier credit reminders (0065): money owed to suppliers is cost
   // data, and Part 383's supplier-privacy rule keeps that with the people
   // who can act on it — admin-control users only (was: anyone with
