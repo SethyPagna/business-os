@@ -1055,7 +1055,38 @@ check('held: outside deploy chain, after dependencies including0195; independent
     assert.equal(derivedDailyTotalsFile(text, migrationText + '\nINSERT INTO sales_daily_totals(business_date) VALUES (\'x\');'), false, 'control: a repair that names the derived table is a dependency')
     assert.equal(derivedDailyTotalsFile('-- header: UPDATE sale_items SET cost_price_usd = 1;\n' + text, migrationText), true, 'control: a comment header changes nothing')
   }
-  const dependencies = chain.filter((f) => !costReviewDdl.includes(f) && !(f === '0273_conflict_marks_and_indexes.sql' && conflictMarksFile(chainText(f))) && !admissionGuards.includes(f) && !indexOnly(chainText(f)) && !indexWithAssertionsOnly(chainText(f)) && !indexChangesOnly(chainText(f), migrationText, chain.filter((g) => g < f).map(chainText).join('\n')) && !additiveUnread(chainText(f), migrationText) && !schemaOnlyUnread(chainText(f), migrationText) && !mixed.includes(f) && !flagOnly.includes(f) && !backfills.includes(f) && !revisionTriggers.includes(f) && !systemMark.includes(f) && !loyaltyResets.includes(f) && !derivedDaily.includes(f) && touched.some(namedIn(chainText(f))))
+  // 0337: one UPDATE that marks old-system sales (the flag-only columns of sales) and one read-only assertion. It READS sale_items, movements and
+  // allocations; the repair writes only cost columns of sale_items and return_items (plus its own tables and the branches sentinel), none of which the
+  // file names, so neither order changes what the other sees. assertPopulatedOrders then runs both orders with this file in the chain.
+  const oldSalesMarkFile = (text, repairText) => {
+    const statements = splitStatements(sqlCode(text)).map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean)
+    if (statements.length !== 2) return false
+    const update = /^UPDATE sales SET (.+?) WHERE /i.exec(statements[0])
+    if (!update || !setAssignments(update[1]).every((a) => { const column = /^(\w+)\s*=/.exec(a)?.[1]; return column && FLAG_ONLY_COLUMNS.sales.includes(column) && !namedIn(repairText)(column) })) return false
+    if (!/^SELECT CASE WHEN NOT EXISTS \(.+THEN 1 ELSE json_extract\('\[\]','\$\[\w+\]'\) END$/.test(statements[1])) return false
+    if (statements.some((s, i) => /\b(INSERT|DELETE|REPLACE|DROP|ALTER|CREATE|PRAGMA)\b/i.test(s) || (i && /\bUPDATE\b/i.test(s)))) return false
+    const writtenColumns = [...sqlCode(repairText).matchAll(/\bUPDATE\s+(\w+)\s+SET\s+(\w+)/gi)].map((m) => `${m[1]}.${m[2]}`.toLowerCase())
+    if (!writtenColumns.every((w) => ['sale_items.cost_price_usd', 'return_items.cost_price_usd'].includes(w))) return false
+    if (repairWrites(repairText).some((table) => !['sale_items', 'return_items', 'branches'].includes(table) && !table.startsWith('sale_cost_repair_'))) return false
+    return !/\b(cost_price_usd|return_items|branches|sale_write_revisions|sale_cost_repair\w*)\b/i.test(sqlCode(text))
+  }
+  const oldSalesMark = chain.filter((file) => file === '0337_old_sales_stock_skipped.sql' && oldSalesMarkFile(chainText(file), migrationText))
+  if (chain.includes('0337_old_sales_stock_skipped.sql')) {
+    assert.deepEqual(oldSalesMark, ['0337_old_sales_stock_skipped.sql'])
+    const text = chainText(oldSalesMark[0])
+    for (const [label, wrong] of [
+      ['a business write after it', text + '\nUPDATE sale_items SET cost_price_usd = 1;'],
+      ['a column the repair writes is read', text.replace('si.damaged_lot_id IS NOT NULL', 'si.cost_price_usd IS NOT NULL')],
+      ['another column is set', text.replace('stock_skipped = 1,', "stock_skipped = 1, notes = 'x',")],
+      ['a return line is read', text.replace('sale_item_batch_allocations', 'return_items')],
+    ]) {
+      assert.notEqual(wrong, text, label)
+      assert.equal(oldSalesMarkFile(wrong, migrationText), false, 'control: still a dependency: ' + label)
+    }
+    assert.equal(oldSalesMarkFile(text, migrationText + '\nUPDATE inventory_movements SET quantity = 0;'), false, 'control: a repair that writes movements is a dependency')
+    assert.equal(oldSalesMarkFile(text, migrationText + '\nUPDATE sale_items SET product_id = 1;'), false, 'control: a repair that moves a product is a dependency')
+  }
+  const dependencies = chain.filter((f) => !oldSalesMark.includes(f) && !costReviewDdl.includes(f)&& !(f === '0273_conflict_marks_and_indexes.sql' && conflictMarksFile(chainText(f))) && !admissionGuards.includes(f) && !indexOnly(chainText(f)) && !indexWithAssertionsOnly(chainText(f)) && !indexChangesOnly(chainText(f), migrationText, chain.filter((g) => g < f).map(chainText).join('\n')) && !additiveUnread(chainText(f), migrationText) && !schemaOnlyUnread(chainText(f), migrationText) && !mixed.includes(f) && !flagOnly.includes(f) && !backfills.includes(f) && !revisionTriggers.includes(f) && !systemMark.includes(f) && !loyaltyResets.includes(f) && !derivedDaily.includes(f) && touched.some(namedIn(chainText(f))))
   assert.ok(['sale_items', 'return_items', 'catalog_cost_repair_0195_backup'].every((t) => touched.includes(t)), 'control: the scan sees the two tables it writes and the 0195 backup it reads')
   assert.ok(dependencies.includes('0195_catalog_cost_on_hand.sql'), 'control: the scan finds 0195')
   assert.ok(indexOnly('-- x\nCREATE INDEX IF NOT EXISTS i ON sale_items(id);\nCREATE UNIQUE INDEX j ON sale_items(id);'), 'control: an index-only file is skipped')
