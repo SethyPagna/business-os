@@ -3,9 +3,12 @@
 'use strict'
 const assert = require('node:assert/strict')
 const { createConsole, suite } = require('../console/test/harness.cjs')
-const { openPlans } = require('../console/test/page.cjs')
+const { openPlans, openForms } = require('../console/test/page.cjs')
+const fs = require('node:fs')
+const path = require('node:path')
 
 const { check, run } = suite()
+const publicFile = (name) => fs.readFileSync(path.join(__dirname, '..', 'console', 'public', name), 'utf8').replace(/\r\n/g, '\n')
 
 async function opened(options) {
   const t = createConsole(options)
@@ -200,6 +203,152 @@ check('a computer uses its width: plans side by side, features as rows in column
   assert.match(wide, /\.rows \{ display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/)
   assert.match(wide, /\.limit \{ display: grid; grid-template-columns: minmax\(0, 1fr\) minmax\(0, 30rem\)/)
   assert.doesNotMatch(css.slice(0, at), /data-page="plans"|\.rows \{/, 'nothing changes below that width')
+})
+
+// The shared text rule, over a document that only keeps what it is given.
+function textRule() {
+  const node = () => ({
+    tag: '', children: [], className: '', own: '',
+    set textContent(text) { this.own = String(text); this.children = [] },
+    get textContent() { return this.own + this.children.map((child) => (typeof child === 'string' ? child : child.textContent)).join('') },
+    append(...nodes) { this.children.push(...nodes) },
+    replaceChildren(...nodes) { this.own = ''; this.children = nodes },
+  })
+  const document = { createElement: (tag) => Object.assign(node(), { tag }) }
+  const { writeText, plainDigits } = new Function('document', `${publicFile('text.js')}; return { writeText, plainDigits }`)(document)
+  const written = (...args) => { const target = node(); writeText(target, ...args); return target }
+  const rows = (target) => (target.children[0]?.tag === 'ol' ? target.children[0].children.filter((c) => typeof c !== 'string').map((c) => [c.tag, c.textContent]) : null)
+  return { written, rows, plainDigits }
+}
+
+check('a text of two sentences is a numbered row each; one sentence is plain text', () => {
+  const { written, rows, plainDigits } = textRule()
+  assert.equal(rows(written('Wrong code.')), null)
+  for (const [text, parts] of [
+    ['List not loaded. Reload.', ['List not loaded.', 'Reload.']],
+    ['Is it sent? Yes! Wait.', ['Is it sent?', 'Yes!', 'Wait.']],
+    ['ព្យាយាមច្រើនពេក។ រង់ចាំ រួចសាកម្ដងទៀត។', ['ព្យាយាមច្រើនពេក។', 'រង់ចាំ រួចសាកម្ដងទៀត។']],
+    ['3 to 30 of a-z, 0-9 and single hyphens. Starts with a letter.', ['3 to 30 of a-z, 0-9 and single hyphens.', 'Starts with a letter.']],
+  ]) {
+    const target = written(text)
+    assert.deepEqual(rows(target), parts.map((part) => ['li', part]), text)
+    assert.equal(target.textContent, text, 'the whole text is still read out')
+  }
+  // A shop's name is not a sentence, whatever dots it holds.
+  const named = written('Result unknown. Reload.', 'A Co. Ltd. Shop: ')
+  assert.deepEqual(rows(named), [['li', 'A Co. Ltd. Shop: Result unknown.'], ['li', 'Reload.']])
+  assert.equal(rows(written('Approved', '', ': A Co. Ltd. Shop')), null)
+  assert.equal(written('Approved', '', ': A Co. Ltd. Shop').textContent, 'Approved: A Co. Ltd. Shop')
+  assert.equal(plainDigits('១២៣ 45'), '123 45')
+})
+
+check('the rule stands once, in text.js, and every page loads it first', async () => {
+  for (const name of ['app.js', 'shops.js']) assert.ok(!/17e0|<ol|'ol'|។ *[|)\]]/.test(publicFile(name)), name)
+  for (const name of ['closed.html', 'home.html', 'plans.html', 'setup.html', 'shops.html', 'signin.html']) {
+    const html = publicFile(name)
+    const at = html.indexOf('src="/text.js"')
+    assert.ok(at > 0 && at < html.search(/src="\/(app|shops)\.js"/), name)
+  }
+  assert.match((await createConsole().browser().get('/text.js')).text, /function writeText/)
+})
+
+check('the plans page says Loading until answered, "Limits" is a heading and its note stands under it', async () => {
+  assert.match(publicFile('plans.html'), /<p id="loading" data-t="loading">/)
+  const { page } = await opened()
+  assert.equal(page.loading.hidden, true)
+  const texts = (tag) => page.nodes().filter((node) => node.tag === tag).map((node) => node.textContent)
+  for (const [heading, note] of [['Limits', 'Empty = no limit.'], ['ចំនួនកំណត់', 'ទទេ = គ្មានកំណត់។']]) {
+    assert.ok(texts('h2').includes(heading), heading)
+    assert.ok(texts('p').includes(note), note)
+    assert.ok(!texts('h2').some((text) => text.includes(note)))
+    await page.toggleLanguage()
+  }
+})
+
+check('from 80rem the plans stand beside the features, each in its own section', async () => {
+  const { page } = await opened()
+  const sections = page.nodes()[0].children
+  assert.deepEqual(sections.map((node) => node.tag), ['section', 'section'])
+  assert.ok(sections[0].all().some((node) => node.className === 'rows') && sections[1].all().some((node) => node.className === 'limit'))
+  const css = publicFile('app.css')
+  const at = css.indexOf('@media (min-width: 80rem)')
+  assert.ok(at > css.indexOf('@media (min-width: 48rem)'), 'after the computer rules')
+  const wide = css.slice(at, css.indexOf('\n}', at))
+  assert.match(wide, /body\[data-page="plans"\] main \{ max-width: none; \}/)
+  assert.match(wide, /#editor \{ display: grid; grid-template-columns: minmax\(0, 1fr\) 30rem/)
+  assert.match(wide, /\.limit \{ display: block; \}/)
+})
+
+check('links, buttons, boxes and lists are at least 40px to press', () => {
+  const css = publicFile('app.css')
+  assert.match(css, /button \{[^}]*min-height: 2\.5rem/)
+  assert.match(css, /(^|\n)input \{[^}]*min-height: 2\.5rem/)
+  assert.match(css, /\nselect \{[^}]*height: 2\.5rem/)
+  assert.match(css, /\.cells input \{[^}]*height: 2\.5rem/)
+  assert.match(css, /main a, header a \{[^}]*min-height: 2\.5rem/)
+})
+
+async function signedUp() {
+  const t = createConsole()
+  await t.setup()
+  return t
+}
+const khmer = (digits) => digits.replace(/\d/g, (d) => String.fromCharCode(0x17e0 + Number(d)))
+
+check('sign in: an empty box says "Empty.", a short code "Six digits.", and nothing is sent', async () => {
+  const t = await signedUp()
+  const page = await openForms(t.browser(), 'signin')
+  await page.submit('signin')
+  assert.deepEqual(['username', 'password', 'code', 'recoveryCode'].map(page.error), ['Empty.', 'Empty.', 'Empty.', ''])
+  assert.equal(page.focused(), page.box('signin', 'username'))
+  assert.equal(page.box('signin', 'username').getAttribute('aria-invalid'), 'true')
+  await page.submit('signin', { username: 'owner', password: 'x', code: '12345' })
+  assert.deepEqual(['username', 'password', 'code'].map(page.error), ['', '', 'Six digits.'])
+  assert.equal(page.box('signin', 'username').getAttribute('aria-invalid'), null)
+  assert.equal(page.focused(), page.box('signin', 'code'))
+  await page.language()
+  assert.equal(page.error('code'), 'ត្រូវមាន ៦ ខ្ទង់។')
+  assert.deepEqual(page.calls, [])
+  await page.press('use-recovery')
+  await page.submit('signin', { username: 'owner', password: 'x', code: '' })
+  assert.deepEqual(['code', 'recoveryCode'].map(page.error), ['', 'ទទេ។'])
+})
+
+check('sign in takes Khmer digits in the code', async () => {
+  const t = await signedUp()
+  const page = await openForms(t.browser(), 'signin')
+  t.freshStep()
+  await page.submit('signin', { username: t.owner.username, password: t.owner.password, code: khmer(t.totp()) })
+  assert.deepEqual(page.redirects, ['/home'])
+})
+
+check('setup: the boxes are checked, and Khmer digits finish it', async () => {
+  const t = createConsole()
+  const page = await openForms(t.browser(), 'setup')
+  await page.submit('start')
+  assert.deepEqual(['setupCode', 'username', 'password'].map(page.error), ['Empty.', 'Empty.', 'Empty.'])
+  assert.deepEqual(page.calls, [])
+  await page.submit('start', { setupCode: t.env.SETUP_CODE, username: t.owner.username, password: t.owner.password })
+  await page.submit('confirm')
+  assert.equal(page.error('code'), 'Empty.')
+  const secret = page.ids.secret.textContent.replace(/ /g, '')
+  t.owner.secret = secret
+  await page.submit('confirm', { code: khmer(t.totp()) })
+  assert.equal(page.ids.done.hidden, false, page.ids.message.textContent)
+})
+
+check('every needed box has a red star and aria-required, and no page says "optional" or "required"', () => {
+  for (const name of ['signin.html', 'setup.html']) {
+    const html = publicFile(name)
+    const inputs = html.match(/<input [^>]*>/g)
+    for (const input of inputs) assert.match(input, /aria-required="true"/, input)
+    assert.equal(html.match(/class="star" aria-hidden="true">\*</g).length, inputs.length, name)
+    for (const form of html.match(/<form[^>]*>/g)) assert.match(form, / novalidate/)
+  }
+  for (const name of ['closed.html', 'home.html', 'plans.html', 'setup.html', 'shops.html', 'signin.html', 'app.js', 'shops.js']) {
+    const words = publicFile(name).replace(/aria-required|\.required\b| required(?=[ >])/g, '')
+    assert.ok(!/\boptional\b|\brequired\b/i.test(words.replace(/code_required/g, '')), name)
+  }
 })
 
 run()

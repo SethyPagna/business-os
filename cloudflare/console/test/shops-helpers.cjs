@@ -17,14 +17,15 @@ class Node {
   focus() { focused = this }
   get value() { return this.text }
   set value(value) { this.text = String(value) }
-  get textContent() { return this.own + this.children.map((child) => child.textContent).join('') }
+  get textContent() { return this.own + this.children.map((child) => (typeof child === 'string' ? child : child.textContent)).join('') }
   set textContent(text) { this.own = String(text); this.children = [] }
   get elements() { return Object.fromEntries(this.all().filter((node) => node.name).map((node) => [node.name, node])) }
   append(...nodes) { this.children.push(...nodes) }
   replaceChildren(...nodes) { this.own = ''; this.children = nodes }
+  removeAttribute(name) { delete this.attributes[name] }
   addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn) }
   dispatch(type) { for (const fn of this.listeners[type] || []) fn({ type, target: this, preventDefault() {} }) }
-  all() { return [this, ...this.children.flatMap((child) => child.all())] }
+  all() { return [this, ...this.children.filter((child) => typeof child !== 'string').flatMap((child) => child.all())] }
 }
 
 class FormValues {
@@ -55,6 +56,8 @@ function bridge(client) {
 
 const publicFile = (name) => fs.readFileSync(path.join(ROOT, 'console', 'public', name), 'utf8')
 const storage = (stored) => ({ getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) })
+// A page loads text.js before its own script.
+const withText = (script) => `${publicFile('text.js')}\n${script}`
 
 // The home page: its Shops link is found in home.html and named by app.js.
 async function openHome(client) {
@@ -72,7 +75,7 @@ async function openHome(client) {
     addEventListener: () => {},
   }
   const { fetch, settle } = bridge(client)
-  new Function('document', 'fetch', 'location', 'localStorage', publicFile('app.js'))(
+  new Function('document', 'fetch', 'location', 'localStorage', withText(publicFile('app.js')))(
     document, fetch, { replace: (to) => redirects.push(to) }, storage(new Map()),
   )
   await settle()
@@ -80,6 +83,8 @@ async function openHome(client) {
     redirects,
     who: () => ids.who.textContent,
     link: () => link.textContent,
+    message: () => ids.message.textContent,
+    async press(id) { ids[id].dispatch('click'); await settle() },
     async language() { ids.lang.dispatch('click'); await settle() },
   }
 }
@@ -93,10 +98,13 @@ async function openShops(client, { language = 'en', answered = true, edit } = {}
     script = script.replace(edit[0], edit[1])
   }
   focused = null
-  const ids = Object.fromEntries(['lang', 'title', 'count', 'done', 'waiting', 'more', 'shops', 'message'].map((id) => [id, new Node('div')]))
-  // The words that stand in shops.html; the "Show more" button is one of them.
-  const fixed = [...publicFile('shops.html').matchAll(/<(\w+)[^>]*\bdata-shops="([a-z_]+)"/g)].map(([, tag, key]) => {
-    const node = key === 'more' ? ids.more : new Node(tag)
+  const tabs = ['waiting', 'decided', 'shops']
+  const ids = Object.fromEntries(['lang', 'title', 'count', 'shop-count', 'done', 'loading', 'waiting', 'decided', 'shops', 'more', 'message',
+    ...tabs.flatMap((tab) => [`tab-${tab}`, `panel-${tab}`, `head-${tab}`])].map((id) => [id, new Node('div')]))
+  // The words that stand in shops.html; the "Show more" button and "Loading..." are two of them.
+  const fixed = [...publicFile('shops.html').matchAll(/<(\w+)([^>]*)\bdata-shops="([a-z_]+)"([^>]*)>/g)].map(([, tag, before, key, after]) => {
+    const id = /\bid="([a-z-]+)"/.exec(before + after)?.[1]
+    const node = id ? ids[id] : new Node(tag)
     node.dataset.shops = key
     return node
   })
@@ -111,7 +119,7 @@ async function openShops(client, { language = 'en', answered = true, edit } = {}
     addEventListener: () => {},
   }
   const { fetch, settle } = bridge(client)
-  new Function('document', 'fetch', 'location', 'localStorage', 'FormData', script)(
+  new Function('document', 'fetch', 'location', 'localStorage', 'FormData', withText(script))(
     document, fetch, { replace: (to) => redirects.push(to) }, storage(stored), FormValues,
   )
   if (answered) await settle()
@@ -129,7 +137,11 @@ async function openShops(client, { language = 'en', answered = true, edit } = {}
       await settle()
     },
     // The row of one request, and its Approve and Refuse buttons.
-    row: (reference) => find('waiting', (node) => node.className === 'request' && node.textContent.includes(reference)),
+    row: (reference) => {
+      const test = (node) => node.className === 'request' && node.textContent.includes(reference)
+      return find('waiting', test) || find('decided', test)
+    },
+    async tab(name) { ids[`tab-${name}`].dispatch('click'); await settle() },
     // Waits for the page to reach a state while some call is still held.
     async until(done) {
       for (let turns = 0; !done(); turns += 1) {

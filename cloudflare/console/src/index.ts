@@ -80,6 +80,7 @@ app.get('/setup', async (c) => {
   return new Response(page.body, { status: 404, headers: page.headers })
 })
 app.get('/app.js', (c) => asset(c, 'app.js'))
+app.get('/text.js', (c) => asset(c, 'text.js'))
 app.get('/app.css', (c) => asset(c, 'app.css'))
 app.get('/shops', (c) => asset(c, 'shops.html'))
 app.get('/shops.js', (c) => asset(c, 'shops.js'))

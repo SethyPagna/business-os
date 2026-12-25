@@ -1,16 +1,73 @@
-/* The Shops page, on top of app.css: rows stack and long text breaks, so nothing scrolls sideways at 320px. */
+/* The Shops page, on top of app.css. A phone: rows stack and long text breaks, so nothing scrolls sideways at 320px. */
+.top h1 { margin: 0 0 0.5rem; }
+.tabs { display: flex; gap: 0.5rem; margin-bottom: 0.5rem; overflow-x: auto; }
+.tabs button { flex: 1 0 auto; padding: 0 0.6rem; border-color: #888; font-size: 0.9rem; white-space: nowrap; }
+.tabs button[aria-current="true"] { border-color: #1d4ed8; background: #dbeafe; font-weight: 600; }
+.head, .more { display: none; }
 .request { border-bottom: 1px solid #ddd; padding: 0.5rem 0; overflow-wrap: anywhere; }
 .fact { margin: 0; font-size: 0.9rem; }
 .fact .label { color: #555; margin-right: 0.5rem; }
-.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; margin-top: 0.5rem; }
+.fact.none { display: none; }
+.chip { display: inline-block; padding: 0 0.4rem; border-radius: 4px; background: #f3f4f6; white-space: nowrap; }
+.chip.next { background: #dbeafe; }
+.chip.live { background: #dcfce7; }
 .decision { margin-top: 0.75rem; }
 /* The list is as tall as the text boxes, with text of the same size. */
 .decision select { width: 100%; height: 2.75rem; font-size: 1rem; }
+.pair button { padding: 0 0.5rem; }
 .pair button[aria-expanded="true"] { background: #111; color: #fff; }
+.undo { margin: 0 0 0.5rem; font-size: 0.9rem; }
 #done { margin: 0; }
-.error { display: block; color: #111; background: #fecaca; padding: 0.3rem 0.5rem; border-radius: 4px; margin: 0.25rem 0; }
 .field { margin-bottom: 0.75rem; }
 .field label { margin: 0; }
-#count { white-space: nowrap; }
+.field .error { margin: 0.25rem 0 0; }
+#count, #shop-count { white-space: nowrap; }
 /* A lost result is said here, so it stays in view. */
 #message { position: sticky; bottom: 0; margin: 0; }
+
+/* A table from 768px; the facts that do not fit fold behind "...". */
+@media (min-width: 48rem) {
+  main.list { max-width: none; padding: 0.5rem 1rem 1rem; }
+  .top { display: flex; align-items: center; gap: 1rem; margin-bottom: 0.5rem; }
+  .top h1, .tabs { margin: 0; }
+  .tabs button { flex: none; min-width: 7rem; }
+  .head, .request { display: grid; column-gap: 0.75rem; align-items: center; padding: 0.25rem 0.5rem; }
+  .request { min-height: 2.5rem; font-size: 0.875rem; }
+  .request .fact { font-size: 0.875rem; }
+  .request .fact.none { display: block; }
+  .head { position: sticky; top: 0; z-index: 1; min-height: 2rem; background: #f3f4f6; border-bottom: 1px solid #888; font-size: 0.8125rem; font-weight: 600; white-space: nowrap; }
+  .head .end { display: none; font-weight: 400; color: #555; }
+  .request:has(.decision) { background: #eff6ff; }
+  /* The heading names the column; a screen reader still hears the name in each row. */
+  .request > .fact .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .suffix { display: none; }
+  .wide { display: none !important; }
+  .waiting .head, .waiting .request { grid-template-columns: minmax(0, 1fr) 11rem 4.5rem 11.5rem 2.5rem; }
+  .decided .head, .decided .request { grid-template-columns: minmax(0, 1fr) 11rem 4.5rem 10.5rem 2.5rem; }
+  .shops .head, .shops .request { grid-template-columns: minmax(0, 1fr) 13rem 4.5rem 14rem; }
+  .pair { margin: 0; }
+  .more { display: block; position: relative; }
+  .more summary { display: flex; align-items: center; justify-content: center; width: 2.5rem; height: 2.5rem; border-radius: 4px; font-weight: 600; cursor: pointer; list-style: none; }
+  .more summary::-webkit-details-marker { display: none; }
+  .more[open] summary { background: #111; color: #fff; }
+  .panel { position: absolute; right: 0; top: 100%; z-index: 2; box-sizing: border-box; width: 17rem; padding: 0.5rem 0.75rem; background: #fff; border: 1px solid #888; border-radius: 4px; box-shadow: 0 4px 12px rgb(0 0 0 / 0.15); }
+  .panel .fact { display: grid; grid-template-columns: 6rem minmax(0, 1fr); }
+  .decision { grid-column: 1 / -1; display: grid; grid-template-columns: 15rem 8rem 9rem 8rem; gap: 0 0.75rem; align-items: start; margin: 0.25rem 0 0.5rem; }
+  .decision .field { margin: 0; }
+  .decision input, .decision select { display: block; height: 2.5rem; font-size: 1rem; }
+  .decision button { order: 1; height: 2.5rem; margin-top: 1.4rem; padding: 0; }
+  .decision .undo { order: 2; grid-column: 1 / -1; margin: 0.25rem 0 0; }
+  .decision > .error { order: 3; grid-column: 1 / -1; margin: 0.25rem 0 0; }
+}
+
+/* Every column from 1280px. */
+@media (min-width: 80rem) {
+  .wide { display: block !important; }
+  .head .end { display: inline; }
+  .more { display: none; }
+  .waiting .head, .waiting .request { grid-template-columns: minmax(0, 1fr) 15rem 4.5rem 9rem 8.5rem 6rem 6rem 11.5rem; }
+  .decided .head, .decided .request { grid-template-columns: minmax(9rem, 1fr) 15rem 4.5rem 9rem 8.5rem 10.5rem 6rem minmax(8rem, 1.5fr); }
+  .shops .head, .shops .request { grid-template-columns: 22rem 17rem 6rem minmax(0, 1fr); }
+  .decision { grid-template-columns: 15rem 8rem 9rem 8rem minmax(0, 1fr); }
+  .decision .undo { grid-column: auto; margin: 1.75rem 0 0; }
+}
