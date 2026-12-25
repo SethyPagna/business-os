@@ -9,6 +9,7 @@ const assert = require('assert')
 const fs = require('fs')
 const path = require('path')
 const { pathToFileURL } = require('url')
+const { runGuards } = require('./workflow-main-check.cjs')
 
 const ROOT = path.resolve(__dirname, '..', '..')
 const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8').replace(/\r\n/g, '\n')
@@ -113,7 +114,9 @@ function deployJobProblems(job, label, wanted, firstCheck) {
   if (!/\n {4}runs-on: ubuntu-latest\n/.test(job)) p.push(label + ' runs on ubuntu-latest')
   if (!/\n {4}environment: bm\n/.test(job)) p.push(label + ' uses environment bm')
   if (!/\n {4}timeout-minutes: 15\n/.test(job)) p.push(label + ' timeout 15 minutes')
-  if (!/uses: actions\/checkout@v4\n {8}with:\n {10}ref: \$\{\{ inputs\.ref \}\}\n {10}persist-credentials: false\n/.test(job)) p.push(label + ' checkout of inputs.ref with persist-credentials: false')
+  if (!/uses: actions\/checkout@v4\n {8}with:\n {10}ref: \$\{\{ inputs\.ref \}\}\n {10}fetch-depth: 0\n {10}persist-credentials: false\n/.test(job)) p.push(label + ' checkout of inputs.ref with full history and persist-credentials: false')
+  const onTip = job.indexOf('git ls-remote origin refs/heads/main')
+  if (onTip < 0 || onTip < job.indexOf('actions/checkout@v4') || onTip > job.indexOf('actions/setup-node@v4')) p.push(label + ': refuse anything but the tip of main before anything from the ref runs')
   if (!/uses: actions\/setup-node@v4\n {8}with:\n {10}node-version: 24\n/.test(job)) p.push(label + ' setup-node@v4 with Node 24')
   let at = -1
   wanted.forEach((cmd) => {
@@ -147,6 +150,7 @@ function workflowProblems(text) {
   if (!/runs-on: ubuntu-latest/.test(gate)) p.push('gate runs on ubuntu-latest')
   if (!/\[string\]::Equals\(\$env:CONFIRM, 'site-deploy', \[System\.StringComparison\]::Ordinal\)/.test(gate)) p.push('gate compares the confirm word ordinally with site-deploy')
   if (/\s-[ci]?(ne|eq|like|match)\b/i.test(gate)) p.push('gate uses a culture-aware operator')
+  if (!/DISPATCHED_FROM: \$\{\{ github\.ref \}\}/.test(gate) || !/\[string\]::Equals\(\$env:DISPATCHED_FROM, 'refs\/heads\/main', \[System\.StringComparison\]::Ordinal\)/.test(gate)) p.push('gate requires the run to be started from main')
   if (!/CONFIRM: \$\{\{ inputs\.confirm \}\}/.test(gate)) p.push('gate reads confirm through env')
   if (!/\n {6}target:\n {8}description: [^\n]*\n {8}required: true\n {8}default: site\n {8}type: choice\n {8}options:\n {10}- site\n {10}- forward\n/.test(text)) p.push('input target is a choice, site or forward, default site')
   const deploy = jobOf(text, 'deploy')
@@ -512,6 +516,49 @@ async function main() {
       'write permission': (t) => t.replace('contents: read', 'contents: write'),
       'cancel in progress': (t) => t.replace('cancel-in-progress: false', 'cancel-in-progress: true'),
       'timeout longer': (t) => t.replace('timeout-minutes: 15', 'timeout-minutes: 60')
+    }
+    for (const name of Object.keys(mutants)) {
+      const changed = mutants[name](WF_TEXT)
+      assert.notStrictEqual(changed, WF_TEXT, `mutant "${name}" changed nothing`)
+      assert.ok(workflowProblems(changed).length > 0, `mutant "${name}" was not caught`)
+    }
+  })
+
+  // "Re-run failed jobs" repeats a deploy job without the gate, so each job asks for itself.
+  const noRerun = (text) => {
+    for (const name of ['gate', 'deploy', 'deploy-forward']) {
+      const job = jobOf(text, name)
+      assert.strictEqual(runGuards(job, 'tip').passed, true, name)
+      assert.strictEqual(runGuards(job, 'tip', { attempt: 2 }).passed, false, `${name}: a re-run is refused`)
+      assert.ok(job.indexOf('Start a new run') > 0 && job.indexOf('Start a new run') < job.indexOf('\n      - name: ', job.indexOf('- name: ') + 1), `${name}: it is the first step`)
+    }
+  }
+  await check('workflow: a re-run of an old run is refused by the gate and by each deploy job', () => noRerun(WF_TEXT))
+
+  const onlyTip = (text) => {
+    for (const name of ['deploy', 'deploy-forward']) {
+      for (const state of ['moved', 'old', 'branch', 'tag', 'unreachable']) {
+        assert.strictEqual(runGuards(jobOf(text, name), state).passed, false, `${name} ${state}`)
+      }
+    }
+  }
+  await check('workflow: neither deploy job runs anything but the current tip of main, whatever ref was chosen or named', () => onlyTip(WF_TEXT))
+
+  await check('workflow: the main checks are killed by their mutants', () => {
+    for (const [name, find, replace, scenario] of [
+      ['re-run check gone', /"\$RUN_ATTEMPT" != "1"/g, '"$RUN_ATTEMPT" = "x"', noRerun],
+      ['tip not compared', /"\$\(git rev-parse HEAD\)" != "\$tip"/g, '"x" = "y"', onlyTip],
+      ['the event\'s commit instead of the live tip', /tip="\$\([^\n]*/g, 'tip="${{ github.sha }}"', onlyTip]
+    ]) {
+      const changed = WF_TEXT.replace(find, replace)
+      assert.notStrictEqual(changed, WF_TEXT, `mutant "${name}" changed nothing`)
+      assert.throws(() => scenario(changed), assert.AssertionError, `mutant "${name}" was not caught`)
+    }
+    const mutants = {
+      'main not required': (t) => t.replace("'refs/heads/main'", "'refs/heads/x'"),
+      'history not fetched': (t) => t.replace('          fetch-depth: 0\n', ''),
+      'site job has no check': (t) => t.replace('git ls-remote origin', 'git log -1'),
+      'forward job has no check': (t) => t.replace(/(deploy-forward:[\s\S]*?)git ls-remote origin/, '$1git log -1')
     }
     for (const name of Object.keys(mutants)) {
       const changed = mutants[name](WF_TEXT)

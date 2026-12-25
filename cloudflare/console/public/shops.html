@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>FlexOS Shops</title>
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/shops.css">
+<script src="/shops.js" defer></script>
+</head>
+<body data-page="shops">
+<header><strong>FlexOS Shops</strong><button type="button" id="lang">ខ្មែរ</button></header>
+<main>
+<p><a href="/home" data-shops="home"></a></p>
+<h1 id="title" tabindex="-1"><span data-shops="waiting_title"></span> <span id="count"></span></h1>
+<p id="done" role="status"></p>
+<div id="waiting"></div>
+<button type="button" id="more" data-shops="more" hidden></button>
+<h2 data-shops="shops_title"></h2>
+<div id="shops"></div>
+<p id="message" role="alert"></p>
+</main>
+</body>
+</html>

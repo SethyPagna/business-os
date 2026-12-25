@@ -3,8 +3,9 @@
 # With target forward it instead deploys the script-free forwarding pages (ops/site-forward/) on the old
 # Worker name "home", so the old address sends visitors to the new one.
 #
-# Runs ONLY when someone presses "Run workflow", and refuses to start unless the confirm box
-# holds the word site-deploy. It uses the secrets of the `bm` environment (the account the
+# Runs ONLY when someone presses "Run workflow" from main, and refuses to start unless the confirm box
+# holds the word site-deploy. The chosen ref must be the current tip of main, and a re-run is refused.
+# It uses the secrets of the `bm` environment (the account the
 # site lives in) and touches nothing else: no D1 database, no R2 bucket, no other Worker,
 # no secret, no route and no domain. ops/scripts/site-deploy-guard.mjs stops the run when a
 # Worker with the target's name already exists and is not this site (the forwarding deploy may replace
@@ -50,19 +51,35 @@ concurrency:
 # same ordinal check as ops.yml is used here.
 jobs:
   gate:
-    name: Check the confirm word
+    name: Check the confirm word and the branch
     runs-on: ubuntu-latest
     timeout-minutes: 5
     defaults:
       run:
         shell: pwsh
     steps:
-      - name: Check the confirm word
+      # GitHub's "Re-run" repeats an old run with its old commit, so it is refused here and in each deploy job.
+      - name: Refuse a re-run
+        shell: bash
+        env:
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          if [ "$RUN_ATTEMPT" != "1" ]; then
+            echo '::error::This is a re-run. Start a new run from main.'
+            exit 1
+          fi
+
+      - name: Check the confirm word and the branch
         env:
           CONFIRM: ${{ inputs.confirm }}
+          DISPATCHED_FROM: ${{ github.ref }}
         run: |
           if (-not [string]::Equals($env:CONFIRM, 'site-deploy', [System.StringComparison]::Ordinal)) {
             Write-Output '::error::Type site-deploy in the confirm box to run this workflow.'
+            exit 1
+          }
+          if (-not [string]::Equals($env:DISPATCHED_FROM, 'refs/heads/main', [System.StringComparison]::Ordinal)) {
+            Write-Output '::error::Run this workflow from main.'
             exit 1
           }
 
@@ -74,11 +91,31 @@ jobs:
     environment: bm
     timeout-minutes: 15
     steps:
+      - name: Refuse a re-run
+        env:
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          if [ "$RUN_ATTEMPT" != "1" ]; then
+            echo '::error::This is a re-run. Start a new run from main.'
+            exit 1
+          fi
+
       - name: Check out the chosen ref
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
+          fetch-depth: 0
           persist-credentials: false
+
+      # Before anything from the ref runs: the deploy token only ever meets the current tip of main,
+      # asked of the repository now, after any wait for approval.
+      - name: Refuse anything but the current tip of main
+        run: |
+          tip="$(git ls-remote origin refs/heads/main | awk '$2 == "refs/heads/main" { print $1 }')" || tip=''
+          if [ -z "$tip" ] || [ "$(git rev-parse HEAD)" != "$tip" ]; then
+            echo '::error::This is not the current tip of main. Start a new run from main.'
+            exit 1
+          fi
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -122,11 +159,29 @@ jobs:
     environment: bm
     timeout-minutes: 15
     steps:
+      - name: Refuse a re-run
+        env:
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          if [ "$RUN_ATTEMPT" != "1" ]; then
+            echo '::error::This is a re-run. Start a new run from main.'
+            exit 1
+          fi
+
       - name: Check out the chosen ref
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Refuse anything but the current tip of main
+        run: |
+          tip="$(git ls-remote origin refs/heads/main | awk '$2 == "refs/heads/main" { print $1 }')" || tip=''
+          if [ -z "$tip" ] || [ "$(git rev-parse HEAD)" != "$tip" ]; then
+            echo '::error::This is not the current tip of main. Start a new run from main.'
+            exit 1
+          fi
 
       - name: Set up Node
         uses: actions/setup-node@v4
