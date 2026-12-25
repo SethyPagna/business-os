@@ -583,7 +583,7 @@ await runTest('sales status and customer actions use shared guards and bounded m
   assert.match(bulk, /if \(!canChangeSaleStatus\)/, 'bulk changes retain the sales.status permission gate')
   assert.match(bulk, /items: bulkStatusSelectionRef\.current/, 'one bulk request carries the selection frozen for confirmation')
   assert.match(bulk, /target_status: nextStatus/, 'bulk request retains the confirmed target status')
-  assert.match(bulk, /skip_stock:[^\n]*=== true/, 'skip-stock is an explicit boolean choice')
+  assert.doesNotMatch(bulk, /skip_stock\s*:/, 'the retired skip-stock tick is never sent')
   assert.match(bulk, /nextStatus === 'cancelled' \? \{ cancel_reason:/, 'cancellation fields only accompany cancellation')
   assert.equal((bulk.match(/await updateSalesBulkStatus\(/g) || []).length, 1, 'bulk confirmation submits one grouped request')
   assert.match(bulk, /const request: BulkSaleStatusPayload = retryRequest \|\| \{[\s\S]*client_request_id: crypto.randomUUID\(\)/, 'new requests mint one key; retries retain the original frozen body')

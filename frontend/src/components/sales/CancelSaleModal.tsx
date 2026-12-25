@@ -23,6 +23,8 @@ type CancelSaleModalProps = {
   // (each fee row links to ONE sale), so it is only offered when
   // cancelling a single sale.
   bulk?: boolean
+  // The sale carries stock_skipped: cancelling it puts nothing back.
+  stockSkipped?: boolean
   saving?: boolean
   onClose: () => void
   onConfirm: (payload: SaleCancelPayload) => void
@@ -34,7 +36,7 @@ type CancelSaleModalProps = {
 // movement note naming the cancellation, and records the optional lost
 // fee (e.g. a delivery fee already paid out that the buyer refused to
 // cover) as a linked expense row on the Expenses page.
-export default function CancelSaleModal({ label, bulk = false, saving = false, onClose, onConfirm, t }: CancelSaleModalProps) {
+export default function CancelSaleModal({ label, bulk = false, stockSkipped = false, saving = false, onClose, onConfirm, t }: CancelSaleModalProps) {
   const [fields, setFields] = useState<CancelFieldsValue>(EMPTY_CANCEL_FIELDS)
 
   useEffect(() => { setFields(EMPTY_CANCEL_FIELDS) }, [label])
@@ -58,11 +60,11 @@ export default function CancelSaleModal({ label, bulk = false, saving = false, o
 
   // One hint instead of three paragraphs: where the stock goes, and what a lost fee is.
   const hint = [
-    tr('cancel_stock_hint', 'Anything not already returned goes back into stock, with a movement note naming this cancellation.'),
+    stockSkipped ? null : tr('cancel_stock_hint', 'Anything not already returned goes back into stock, with a movement note naming this cancellation.'),
     bulk
       ? tr('cancel_bulk_fee_hint', 'Lost fees are per sale -- cancel a sale on its own to record one.')
       : tr('cancel_lost_fee_hint', 'e.g. a delivery fee already paid that the buyer refused to cover. Recorded as an expense on the Expenses page.'),
-  ].join('\n\n')
+  ].filter(Boolean).join('\n\n')
 
   // S4-21: the reason and the lost-fee figures are typed once and are the
   // only record of WHY a sale was cancelled -- worth an ask before the
@@ -78,6 +80,7 @@ export default function CancelSaleModal({ label, bulk = false, saving = false, o
       headerExtra={<InfoHint label={tr('cancel_sale_title', 'Cancel sale')} text={hint} />}
     >
       <div className="space-y-3">
+        {stockSkipped ? <p className="rounded-xl bg-gray-100 p-3 text-xs leading-relaxed text-gray-600 dark:bg-gray-700/40 dark:text-gray-300">{t('sale_status_already_skipped') || 'This sale does not move stock. If goods come back, use Return.'}</p> : null}
         <CancelSaleFields value={fields} onChange={(patch) => setFields((current) => ({ ...current, ...patch }))} disabled={saving} withFee={!bulk} tr={tr} />
         <div className="flex justify-end border-t border-gray-200 pt-3 dark:border-gray-700">
           <button

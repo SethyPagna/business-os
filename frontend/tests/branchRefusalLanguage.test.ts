@@ -94,6 +94,8 @@ const WORKER_SENTENCE_CODES: Record<string, [string, string] | [string, string, 
   sale_points_customer_required: ['routes/sales.ts', 'sale_points_customer_required', 400],
   sale_points_off: ['routes/sales.ts', 'sale_points_off', 400],
   sale_status_no_stock_admin_only: ['routes/sales.ts', 'sale_status_no_stock_admin_only', 403],
+  // 6.0.3818: the retired "Don't touch stock" tick, one rule for the single and bulk status routes.
+  sale_skip_stock_retired: ['lib/saleTransitions.ts', 'sale_skip_stock_retired', 400],
   sale_reason_note_required: ['routes/sales.ts', 'sale_reason_note_required', 400],
   sale_payment_only_not_paid: ['routes/sales.ts', 'sale_payment_only_not_paid', 400],
   sale_payment_separately: ['routes/sales.ts', 'sale_payment_separately', 400],
@@ -444,9 +446,7 @@ await runTest('a refusal that quotes a reason or a figure uses the exact words t
 
 await runTest('the admin-only status refusal says stock is not moved, never that there is no stock', () => {
   assert.match(EN.sale_status_no_stock_admin_only, /without moving stock\.$/)
-  const phrase = 'ដោយមិនផ្លាស់ប្ដូរស្តុក'
-  assert.ok(KM.dont_touch_stock_locked.includes(phrase), 'the status dialog itself says it this way')
-  assert.ok(KM.sale_status_no_stock_admin_only.includes(phrase))
+  assert.ok(KM.sale_status_no_stock_admin_only.includes('ដោយមិនផ្លាស់ប្ដូរស្តុក'))
 })
 
 if (failed) { console.error(`${failed} test(s) failed`); process.exit(1) }

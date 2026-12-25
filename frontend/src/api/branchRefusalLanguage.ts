@@ -83,6 +83,7 @@ export const RESTATED_REFUSAL_KEYS: Readonly<Record<string, string>> = {
   sale_points_customer_required: 'sale_points_customer_required',
   sale_points_off: 'sale_points_off',
   sale_status_no_stock_admin_only: 'sale_status_no_stock_admin_only',
+  sale_skip_stock_retired: 'sale_skip_stock_retired',
   sale_reason_note_required: 'sale_reason_note_required',
   sale_payment_only_not_paid: 'sale_payment_only_not_paid',
   sale_payment_separately: 'sale_payment_separately',

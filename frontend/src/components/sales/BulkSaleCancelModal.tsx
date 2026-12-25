@@ -9,7 +9,7 @@ import CancelSaleFields, { EMPTY_CANCEL_FIELDS, cancelFieldsComplete, cancelFiel
 export type BulkSaleCancelDraft = { id: number; receipt: string } & CancelFieldsValue
 type Translate = (key: string, english: string, khmer?: string) => string
 
-export default function BulkSaleCancelModal({ sales, saving = false, translate, onClose, onConfirm }: { sales: Array<{ id: number; receipt: string }>; saving?: boolean; translate: Translate; onClose: () => void; onConfirm: (drafts: BulkSaleCancelDraft[]) => void }) {
+export default function BulkSaleCancelModal({ sales, saving = false, translate, onClose, onConfirm }: { sales: Array<{ id: number; receipt: string; stockSkipped?: boolean }>; saving?: boolean; translate: Translate; onClose: () => void; onConfirm: (drafts: BulkSaleCancelDraft[]) => void }) {
   const [drafts, setDrafts] = useState<BulkSaleCancelDraft[]>(() => sales.map((sale) => ({ ...sale, ...EMPTY_CANCEL_FIELDS })))
   const [openId, setOpenId] = useState<number | null>(sales[0]?.id || null)
   const valid = useMemo(() => drafts.every(cancelFieldsComplete), [drafts])
@@ -18,9 +18,10 @@ export default function BulkSaleCancelModal({ sales, saving = false, translate, 
   const tr = (key: string, fallback: string) => translate(key, fallback)
   const hint = [
     translate('bulk_cancel_review_hint', 'Review every sale before cancelling.', 'ពិនិត្យការលក់នីមួយៗមុនពេលបោះបង់។'),
-    translate('cancel_stock_hint', 'Anything not already returned goes back into stock.', 'ទំនិញដែលមិនទាន់ត្រឡប់នឹងបញ្ចូលទៅក្នុងស្តុកវិញ។'),
+    // No promise of stock when no sale in the group puts any back.
+    sales.every((sale) => sale.stockSkipped) ? null : translate('cancel_stock_hint', 'Anything not already returned goes back into stock.', 'ទំនិញដែលមិនទាន់ត្រឡប់នឹងបញ្ចូលទៅក្នុងស្តុកវិញ។'),
     translate('cancel_lost_fee_hint', 'e.g. a delivery fee already paid that the buyer refused to cover. Recorded as an expense on the Expenses page.', 'ឧ. ថ្លៃដឹកដែលបានបង់រួច ប៉ុន្តែអតិថិជនមិនព្រមសង។ កត់ត្រាជាចំណាយនៅទំព័រ «ចំណាយ»។'),
-  ].join('\n\n')
+  ].filter(Boolean).join('\n\n')
 
   return (
     <Modal
@@ -44,6 +45,7 @@ export default function BulkSaleCancelModal({ sales, saving = false, translate, 
                   <span className={`ml-auto shrink-0 text-xs leading-relaxed ${complete ? 'text-emerald-600' : 'text-amber-600'}`}>{complete ? translate('ready', 'Ready', 'រួចរាល់') : translate('required', 'Required', 'ទាមទារ')}</span>
                   <ChevronDown className={`h-4 w-4 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
                 </button>
+                {sales[index]?.stockSkipped ? <p className="px-3 pb-2 text-xs leading-relaxed text-gray-500 dark:text-gray-400">{translate('sale_status_already_skipped', 'This sale does not move stock. If goods come back, use Return.', 'ការលក់នេះមិនផ្លាស់ប្ដូរស្តុកទេ។ បើទំនិញត្រឡប់មកវិញ សូមប្រើ «ការប្រគល់មកវិញ»។')}</p> : null}
                 {open ? (
                   <div className="border-t p-3 dark:border-gray-700">
                     <CancelSaleFields value={draft} onChange={(patch) => update(draft.id, patch)} disabled={saving} withFee tr={tr} />
