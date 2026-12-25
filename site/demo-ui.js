@@ -69,6 +69,7 @@
     imgdown: 'M4 5h16v14H4z M4 16l5-5 4 4 3-3 4 4 M9 9h.01',
     save: 'M5 4h12l2 2v14H5z M8 4v5h7V4 M8 20v-6h8v6',
     chevU: 'M6 15l6-6 6 6',
+    sliders: 'M4 6h10 M18 6h2 M4 12h2 M10 12h10 M4 18h8 M16 18h4 M16 4v4 M8 10v4 M14 16v4',
     chevR: 'M9 5l7 7-7 7',
     arrowL: 'M19 12H5 M11 6l-6 6 6 6',
     list: 'M8 6h12 M8 12h12 M8 18h12 M4 6h.01 M4 12h.01 M4 18h.01',

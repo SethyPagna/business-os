@@ -614,8 +614,7 @@ html[lang="km"] .modal-back { line-height: 1.7; }
 .cart-sec.row { display: flex; align-items: center; gap: var(--s-8); }
 .cart-sec.tot { padding: 0; border: 0; background: none; }
 .cust-head { display: flex; align-items: center; gap: var(--s-4); }
-.cust-pick { font-weight: 600; color: var(--app-blue); }
-.opt-note { color: var(--app-muted); }
+.cust-pick { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: var(--app-blue); }
 .cust-form[hidden], .cust-list[hidden] { display: none; }
 .cust-form { display: grid; gap: var(--s-8); }
 .cust-search { position: relative; }
@@ -935,7 +934,6 @@ button.rinfo { display: inline-flex; align-items: center; margin-inline-start: v
 .ctools { flex-wrap: nowrap; }
 .ctools .inp-wrap { max-width: 320px; }
 .ctools2 { display: flex; align-items: center; gap: var(--s-8); padding: 0 var(--s-12) var(--s-8); }
-.ctools2 .btn-line.sm { min-height: var(--app-field); }
 .btn-send.dim { opacity: 1; background: var(--app-blue-line); border-color: var(--app-blue-line); cursor: default; }
 .c-desk { --ccols: 44px minmax(0, 1fr) 64px 84px 100px 110px 84px; }
 .chead { grid-template-columns: var(--ccols); padding: var(--s-4) var(--s-12); border-bottom: 1px solid var(--app-line); }
@@ -977,11 +975,17 @@ button.rinfo { display: inline-flex; align-items: center; margin-inline-start: v
 .c-phone .crow { grid-template-columns: 44px minmax(0, 1fr) auto; grid-template-areas: "art main now" "ctl ctl ctl"; padding: var(--s-8) 0; }
 .c-phone .crow-before, .c-phone .crow-cnt, .c-phone .crow-last { display: none; }
 .c-phone .crow-now { text-align: end; }
-.c-phone .ctools { flex-wrap: wrap; }
 .c-phone .ctools .inp-wrap { max-width: none; flex: 1 1 100%; }
 .c-phone .cgroup { margin: 0 var(--s-12); }
 .c-phone .ctools2 { gap: var(--s-4); }
-.c-phone .ctools2 .btn-line.sm, .c-phone .ctools2 .btn-send { padding: 0 var(--s-8); }
+.c-phone .ctools2 .fold { flex: none; }
+.cols-win .popm-item { min-height: 40px; }
+/* Phone tool rows of Customers: one line, the two views as equal halves. */
+.cu-phone .cu-acts { flex-wrap: nowrap; gap: var(--s-4); padding-inline: var(--s-8); }
+.cu-phone .sub-tabs2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cu-phone .sub-tabs2 button { justify-content: center; }
+.cu-phone .iv-dates { flex-wrap: nowrap; }
+.cu-phone .iv-dates .daterange { padding-inline: var(--s-8); }
 
 .rrange { align-items: stretch; flex-direction: column; flex-wrap: nowrap; padding: var(--s-12) var(--s-12) var(--s-4); gap: var(--s-8); }
 .daterange { display: inline-block; align-self: flex-start; padding: var(--s-8) var(--s-12); border: 1px solid var(--app-blue-line); border-radius: var(--app-r); background: var(--app-blue-tint); color: var(--app-blue); font-size: 13px; }
@@ -1097,7 +1101,7 @@ button.rinfo { display: inline-flex; align-items: center; margin-inline-start: v
 .ctools .ibtn { height: var(--app-field); }
 .cu-phone .pager, .c-phone .pager, .tl-phone .pager { gap: var(--s-4); padding-inline: var(--s-12); justify-content: space-between; }
 .c-phone .clist .pager { padding-inline: 0; }
-.cu-phone .pager button, .c-phone .pager button, .tl-phone .pager button { padding: 0 var(--s-4); }
+.cu-phone .pager button, .c-phone .pager button, .tl-phone .pager button { justify-content: center; min-width: var(--app-field-sm); padding: 0 var(--s-4); }
 .tl-phone .tile-name { min-height: 2.6em; }
 .tl-phone .tl-search { gap: var(--s-4); }
 .rp-row.rp-wrap .rp-l { flex: none; }
@@ -1116,8 +1120,6 @@ button.rinfo { display: inline-flex; align-items: center; margin-inline-start: v
 .app-phone .ph-top .ibtn.flat { min-width: 28px; padding: 0 2px; }
 .app-phone .ph-top .ibtn.globe { flex: none; }
 .app-phone .ph-top .avatar.sm { width: 30px; height: 30px; }
-.c-phone .ctools2 .btn-line.sm { white-space: nowrap; }
-.c-phone .ctools2 .btn-send { font-size: 12px; }
 .app-phone .dash .fold .fold-b { padding: 0 var(--s-4); font-size: 12px; }
 .app-phone .daterange { white-space: nowrap; font-size: 12px; }
 /* A fixed height, or these grow past the phone screen and cannot be scrolled. */
@@ -1139,17 +1141,17 @@ button.rinfo { display: inline-flex; align-items: center; margin-inline-start: v
   .app-phone .dv-who > .cust-search { flex-basis: 100%; }
 }
 /* Small buttons keep their look and take a press area of 40 px or more. */
-.app-phone .line-disc .ibtn { position: relative; }
-.app-phone .line-disc .ibtn::after { content: ""; position: absolute; inset: -5px; }
+.app-phone .line-disc .ibtn, .app-phone .cust-head .ibtn, .cu-phone .sub-tabs2 button, .app-phone .pager button { position: relative; }
+.app-phone .line-disc .ibtn::after, .app-phone .cust-head .ibtn::after, .cu-phone .sub-tabs2 button::after, .app-phone .pager button::after { content: ""; position: absolute; inset: -5px; }
 .cust-x::after { content: ""; position: absolute; inset: -5px; }
-.app-phone .ctools2:has(.daterange) .ibtn { position: relative; }
-.app-phone .ctools2:has(.daterange) .ibtn::after { content: ""; position: absolute; inset: -3px; }
+.app-phone .ctools2:has(.daterange) .ibtn, .c-phone .ctools2 .ibtn, .cu-phone .cu-acts .ibtn, .cu-phone .cu-bar .ibtn, .cu-phone .iv-dates .ibtn { position: relative; }
+.app-phone .ctools2:has(.daterange) .ibtn::after, .c-phone .ctools2 .ibtn::after, .cu-phone .cu-acts .ibtn::after, .cu-phone .cu-bar .ibtn::after, .cu-phone .iv-dates .ibtn::after { content: ""; position: absolute; inset: -3px; }
 .app-phone .ph-title { font-size: 13px; white-space: nowrap; }
 .app-phone .ph-top { padding-inline: var(--s-4); }
 .sh-body .sd-row { grid-template-columns: 88px minmax(0, 1fr); }
 .sh-body .sd-sub { padding-inline-start: 96px; }
 .rt-scroll .linkbtn, .rt-scroll td.mono, .rt-scroll td:nth-child(-n+2):not(:has(.pr-name)), .review .rv b { white-space: nowrap; }
-.c-phone .ctools2 .btn-line.sm, .c-phone .ctools2 .btn-send { padding: 0 var(--s-4); font-size: 12px; }
+.c-phone .ctools2 .btn-send { padding: 0 var(--s-4); font-size: 12px; }
 .r-phone .rbody { padding: var(--s-12) var(--s-8); }
 .ctools2:has(.daterange) { padding-top: var(--s-12); }
 .ctools2:has(.daterange) .ibtn { flex: none; }
@@ -1166,8 +1168,6 @@ button.rinfo { display: inline-flex; align-items: center; margin-inline-start: v
 .inp-wrap .inp { padding-right: var(--s-4); }
 .ph-body .dgrid { grid-template-columns: minmax(0, 1fr); }
 .cust-head > * { white-space: nowrap; }
-.cust-head { flex-wrap: wrap; }
-.cust-head > .grow { flex-basis: 100%; }
 .line-top .line-shop { display: inline-flex; align-items: center; }
 .rbody tr[data-receipt] td:nth-child(-n+2) { white-space: nowrap; }
 .cu-table thead th { white-space: nowrap; }

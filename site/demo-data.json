@@ -1836,6 +1836,7 @@
   "rpt_payments_short": { "en": "Methods", "km": "វិធីទូទាត់", "src": "own, short form of app:rpt_payments, km from app:payment_methods" },
   "by_reason_short": { "en": "Reasons", "km": "មូលហេតុ", "src": "own, short form of app:by_reason, km draft" },
   "rpt_overview_short": { "en": "Overview", "km": "ទិដ្ឋភាពរួម", "src": "app:overview" },
+  "not_checked_short": { "en": "Not yet", "km": "មិនទាន់", "src": "own, short form of app:inventory_check_status_not_checked, km draft" },
   "submit": {
    "en": "Submit",
    "km": "ដាក់ស្នើ",
@@ -2780,7 +2781,6 @@
   "tap_product_to_add": { "en": "Tap a product to add it to cart", "km": "ចុចលើផលិតផលដើម្បីបន្ថែម", "src": "app:tap_product_to_add" },
   "hide": { "en": "Hide", "km": "លាក់", "src": "app:hide" },
   "add_new": { "en": "+ Add New", "km": "+ បន្ថែមថ្មី", "src": "app:add_new" },
-  "optional": { "en": "Optional", "km": "ស្រេចចិត្ត", "src": "app:optional" },
   "search_customer": { "en": "Search by name or phone...", "km": "ស្វែងរកតាមឈ្មោះ ឬ ទូរស័ព្ទ...", "src": "app:search_customer" },
   "clear": { "en": "Clear", "km": "សម្អាត", "src": "app:clear" },
   "address": { "en": "Address", "km": "អាសយដ្ឋាន", "src": "app:address" },

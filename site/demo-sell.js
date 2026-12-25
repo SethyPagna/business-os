@@ -260,13 +260,18 @@
     const phoneIn = h('input', { class: 'inp', type: 'text', readonly: true, placeholder: T('phone'), 'aria-label': T('phone') })
     const addrIn = h('input', { class: 'inp', type: 'text', readonly: true, placeholder: T('address'), 'aria-label': T('address') })
     const custForm = h('div', { class: 'cust-form' }, h('div', { class: 'cust-search' }, custIn, custClear, custList), h('div', { class: 'cust-two', hidden: true }, phoneIn, addrIn))
-    const showBtn = h('button', { type: 'button', class: 'link-grey', on: { click: () => { st.custShow = !st.custShow; ctx.changed() } } })
+    const showBtn = h('button', { type: 'button', class: 'ibtn flat sm', data: { act: 'cust-show' }, on: { click: () => { st.custShow = !st.custShow; ctx.changed() } } })
+    const headBtn = (act, name, icon, run) => h('button', { type: 'button', class: 'ibtn flat sm', 'aria-label': name, title: name, data: { act }, on: { click: run } }, ic(icon))
     const paintCust = () => {
       const c = st.customer ? ctx.customer(st.customer) : null
-      custHead.replaceChildren(h('strong', null, T('customer')), ' ', c ? h('span', { class: 'cust-pick' }, c.name) : h('span', { class: 'opt-note' }, '(' + T('optional') + ')'), h('span', { class: 'grow' }), showBtn,
-        ...(c ? [h('button', { type: 'button', class: 'ibtn flat sm', 'aria-label': T('edit_customer'), data: { act: 'cust-edit' }, on: { click: () => customerDialog(ctx, c, () => ctx.changed()) } }, ic('pencil'))] : []),
-        h('button', { type: 'button', class: 'link-blue', data: { act: 'cust-new' }, on: { click: () => customerDialog(ctx, null, (n) => { st.customer = n.id; st.custQ = ''; ctx.changed(); const e = document.querySelector('.stage [data-act="cust-edit"]'); if (e) e.focus({ preventScroll: true }) }) } }, T('add_new')))
-      showBtn.textContent = st.custShow ? T('hide') : T('show')
+      // One line: the title, or the chosen name in its place, then icon buttons.
+      custHead.replaceChildren(c ? h('span', { class: 'cust-pick', title: c.name }, c.name) : h('strong', null, T('customer')), h('span', { class: 'grow' }), showBtn,
+        ...(c ? [headBtn('cust-edit', T('edit_customer'), 'pencil', () => customerDialog(ctx, c, () => ctx.changed()))] : []),
+        headBtn('cust-new', T('add_new').replace(/^\+ /, ''), 'plus', () => customerDialog(ctx, null, (n) => { st.customer = n.id; st.custQ = ''; ctx.changed(); const e = document.querySelector('.stage [data-act="cust-edit"]'); if (e) e.focus({ preventScroll: true }) })))
+      const show = st.custShow ? T('hide') : T('show')
+      showBtn.replaceChildren(ic(st.custShow ? 'chevU' : 'chevD'))
+      showBtn.setAttribute('aria-label', show)
+      showBtn.setAttribute('title', show)
       custForm.hidden = !st.custShow
       if (document.activeElement !== custIn) custIn.value = c ? c.name : st.custQ
       custClear.hidden = !(c || st.custQ)
@@ -527,7 +532,8 @@
 
     const searchBox = h('input', { class: 'inp', type: 'text', placeholder: comp(ctx, 'search', 'products') + '...', 'aria-label': comp(ctx, 'search', 'products'), value: st.search, data: { act: 'search', hint: 'h_search' }, on: { input: (e) => { st.search = e.target.value; buildGrid() } } })
     const pgRange = h('span', { class: 'pg-range' })
-    const pager = h('div', { class: 'pager', 'aria-hidden': 'true' }, h('button', { type: 'button', tabindex: '-1', disabled: true }, ic('chevL'), T('back')), pgRange, h('span', { class: 'pg-box' }, '1'), h('span', null, '/ 1'), h('button', { type: 'button', tabindex: '-1', disabled: true }, T('next'), ic('chevR')))
+    const pageBtn = (key, kids) => h('button', { type: 'button', tabindex: '-1', disabled: true, 'aria-label': ctx.phone ? T(key) : null, title: ctx.phone ? T(key) : null }, kids)
+    const pager = h('div', { class: 'pager', 'aria-hidden': 'true' }, pageBtn('back', [ic('chevL'), ctx.phone ? null : T('back')]), pgRange, h('span', { class: 'pg-box' }, '1'), h('span', null, '/ 1'), pageBtn('next', [ctx.phone ? null : T('next'), ic('chevR')]))
     const productsPane = h('div', { class: 'tl-products' },
       h('div', { class: 'tl-search' }, searchBox,
         h('button', { type: 'button', class: 'ibtn', 'aria-label': T('scan'), data: { act: 'scan' }, on: { click: openScan } }, ic('scan')),

@@ -1039,10 +1039,13 @@ check('count sessions: room above the first row, and on the phone a back button 
     b.click()
     assert.strictEqual(env.q('.cs-list'), null)
     assert.ok(env.q('.ctabs'), 'the count list is not shown again')
-    const open = env.act('csessions')
+    env.q('.ctools2').querySelector('.fold-more').click()
+    const open = env.q('.fold-menu').querySelector('[data-act="csessions"]')
     assert.strictEqual(open.textContent, strings.count_sessions[lang])
     assert.strictEqual(open.getAttribute('aria-label'), null)
-    assert.strictEqual(open.getAttribute('aria-pressed'), 'false')
+    assert.strictEqual(open.getAttribute('aria-pressed'), null)
+    assert.strictEqual(open.getAttribute('role'), 'menuitem')
+    window.BOSUI.closeMenu()
   }
 })
 check('a play cancelled by a key closes its menu and gives Escape or Tab the "..." back', () => {
@@ -1515,6 +1518,188 @@ check('the period chips are small: 12 px, weight 500, lower than the date box', 
   // On the phone the chips keep a press area of 40 px: 32 px with a 1 px border and 5 px above and below.
   assert.ok(/position:\s*relative/.test(bodyOf('.app-phone .rrange .fold-row .fold-b')))
   assert.ok(/inset:\s*-5px 0/.test(bodyOf('.app-phone .rrange .fold-row .fold-b::after')))
+})
+
+// A phone tool row: each control named by its own data-act, a popover by its button, a fold row as "fold".
+const actsIn = (row) => row.children.map((c) => (c.classList.contains('fold') ? 'fold' : c.classList.contains('grow') && c.tag === 'span' ? 'grow' : c.dataset.act || c.querySelector('button').dataset.act))
+const named = (b, name) => {
+  assert.strictEqual(b.getAttribute('aria-label'), name)
+  assert.strictEqual(b.getAttribute('title'), name)
+}
+const custScreen = (phone, lang, tab) => {
+  const env = stage(phone, lang)
+  env.S.customers.tab = tab
+  env.draw('customers')
+  return env
+}
+
+check('phone, Count: the search has its own line, and one row holds scan, filter, "..." and Submit', () => {
+  for (const lang of ['en', 'km']) {
+    const env = stage(true, lang)
+    env.draw('count')
+    assert.deepStrictEqual(env.q('.ctools').children.map((c) => c.className), ['inp-wrap'])
+    const row = env.q('.ctools2')
+    assert.deepStrictEqual(actsIn(row), ['cscan', 'cfilter', 'fold', 'grow', 'submit'])
+    const fold = row.querySelector('.fold')
+    assert.strictEqual(fold.getAttribute('data-fold'), 'ccols csessions cissue')
+    const choose = (act) => {
+      fold.querySelector('.fold-more').click()
+      fold.querySelector('.fold-menu').querySelector('[data-act="' + act + '"]').click()
+    }
+    choose('ccols')
+    assert.ok(env.modal && env.modal.raw, 'no columns window')
+    const boxes = ['barcode', 'category', 'price'].map((k) => env.modal.raw.querySelector('[data-act="ccol-' + k + '"]'))
+    assert.ok(boxes.every(Boolean), 'three check boxes')
+    const prices = env.q('.clist').querySelectorAll('.price')
+    assert.ok(prices.length && prices.every((p) => !p.hidden))
+    ;(boxes[2].on.change || []).forEach((f) => f({ target: { checked: false } }))
+    assert.ok(prices.every((p) => p.hidden), 'the price stays in the rows')
+    env.modal.raw.remove()
+    env.ctx.go = () => env.draw('count')
+    choose('csessions')
+    assert.ok(env.q('.cs-list'), 'the sessions did not open')
+  }
+})
+
+check('phone, Customers: History is an icon, Manage has its word, and Add says Add', () => {
+  for (const lang of ['en', 'km']) {
+    const env = custScreen(true, lang, 'dir')
+    const acts = env.q('.cu-acts')
+    assert.deepStrictEqual(actsIn(acts), ['cu-history', 'cu-manage', 'add-customer'])
+    assert.strictEqual(env.act('cu-history').textContent, '')
+    named(env.act('cu-history'), strings.history[lang])
+    assert.strictEqual(env.act('cu-manage').textContent.trim(), strings.manage[lang])
+    assert.ok(env.act('cu-manage').querySelector('svg'))
+    const add = env.act('add-customer')
+    assert.strictEqual(add.textContent.trim(), strings.add[lang])
+    assert.ok(add.querySelector('svg'))
+    assert.strictEqual(add.getAttribute('aria-label'), strings.add_customer[lang])
+    const filter = env.act('cu-filter')
+    assert.deepStrictEqual(filter.children.map((c) => c.tag), ['svg', 'span'])
+    named(filter, strings.filters[lang])
+    filter.click()
+    env.q('.popm').querySelector('[data-act="cf-sort-asc"]').click()
+    assert.strictEqual(filter.querySelector('.fbadge').textContent, '1')
+    named(filter, strings.filters[lang] + ' (1)')
+    window.BOSUI.closeMenu()
+    const wide = custScreen(false, lang, 'dir')
+    assert.strictEqual(wide.act('cu-history').textContent.trim(), strings.history[lang])
+    assert.strictEqual(wide.act('cu-filter').textContent.trim(), strings.filters[lang] + '0')
+    assert.strictEqual(wide.act('add-customer').textContent.trim(), strings.add_customer[lang])
+  }
+})
+
+check('phone: Directory and Invoices are two equal halves', () => {
+  assert.ok(/grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/.test(bodyOf('.cu-phone .sub-tabs2')))
+  assert.ok(/display:\s*grid/.test(bodyOf('.cu-phone .sub-tabs2')))
+  for (const phone of [true, false]) {
+    const tabs = custScreen(phone, 'km', 'dir').q('.sub-tabs2').children
+    assert.deepStrictEqual(tabs.map((b) => !!b.querySelector('svg')), [!phone, !phone])
+  }
+})
+
+check('phone: every pager has Back and Next as named icons; the computer keeps the words', () => {
+  for (const lang of ['en', 'km']) {
+    for (const phone of [true, false]) {
+      for (const screen of ['count', 'customers', 'till']) {
+        const env = stage(phone, lang)
+        env.S.customers.tab = 'dir'
+        env.S.till.phoneTab = 'products'
+        env.draw(screen)
+        const pagers = env.host.querySelectorAll('.pager')
+        assert.ok(pagers.length, screen)
+        for (const p of pagers) {
+          const buttons = p.querySelectorAll('button')
+          for (const [b, word] of [[buttons[0], 'back'], [buttons[buttons.length - 1], 'next']]) {
+            if (phone) {
+              assert.strictEqual(b.textContent, '', screen + ' ' + word)
+              named(b, strings[word][lang])
+            } else assert.strictEqual(b.textContent, strings[word][lang], screen + ' ' + word)
+          }
+        }
+      }
+    }
+  }
+})
+
+check('phone, Invoices: the customer picker is in the date line, the chosen name above the list', () => {
+  const env = custScreen(true, 'en', 'inv')
+  assert.ok(env.q('.iv-dates').querySelector('[data-act="iv-cust"]'), 'the picker is not beside the date')
+  assert.strictEqual(env.q('.iv-bar').querySelector('[data-act="iv-cust"]'), null)
+  env.act('iv-cust').click()
+  env.q('.popm').querySelectorAll('[data-act^="iv-c-"]')[1].click()
+  const first = env.q('.iv-body').children[0]
+  assert.ok(first.classList.contains('iv-who') && first.textContent.length > 0, 'the name is not above the list')
+  const wide = custScreen(false, 'en', 'inv')
+  assert.ok(wide.q('.iv-bar').querySelector('[data-act="iv-cust"]') && wide.q('.iv-dates').querySelector('.iv-who'))
+})
+
+check('cart: the customer line is one line with named icon buttons', () => {
+  assert.deepStrictEqual(naming('cust-head').filter((r) => /flex-wrap:\s*wrap|flex-basis:\s*100%/.test(r.body)).map((r) => r.sel), [])
+  assert.strictEqual(strings.optional, undefined)
+  assert.ok(/text-overflow:\s*ellipsis/.test(bodyOf('.cust-pick')) && /min-width:\s*0/.test(bodyOf('.cust-pick')))
+  for (const lang of ['en', 'km']) {
+    for (const phone of [true, false]) {
+      const env = stage(phone, lang)
+      env.draw('till')
+      const head = () => env.q('.cust-head')
+      const buttons = () => head().querySelectorAll('button')
+      const text = () => head().children.filter((c) => c.tag !== 'button').map((c) => c.textContent).join('')
+      assert.strictEqual(text(), strings.customer[lang])
+      assert.deepStrictEqual(buttons().map((b) => b.dataset.act), ['cust-show', 'cust-new'])
+      named(env.act('cust-new'), strings.add_new[lang].replace(/^\+ /, ''))
+      env.S.till.customer = 'c1'
+      env.screen.refresh()
+      const who = data.customers.find((c) => c.id === 'c1').name
+      assert.strictEqual(text(), who)
+      assert.strictEqual(env.q('.cust-pick').getAttribute('title'), who)
+      assert.deepStrictEqual(buttons().map((b) => b.dataset.act), ['cust-show', 'cust-edit', 'cust-new'])
+      named(env.act('cust-edit'), strings.edit_customer[lang])
+      for (const b of buttons()) assert.ok(b.textContent === '' && b.querySelector('svg') && ['ibtn', 'flat', 'sm'].every((c) => b.classList.contains(c)), b.dataset.act)
+      named(env.act('cust-show'), strings.hide[lang])
+      env.act('cust-show').click()
+      env.screen.refresh()
+      named(env.act('cust-show'), strings.show[lang])
+      assert.strictEqual(env.q('.cust-form').hidden, true)
+    }
+  }
+})
+
+check('Count tabs have a short word for "Not checked"', () => {
+  for (const lang of ['en', 'km']) {
+    const env = stage(true, lang)
+    env.doc.faceWidth = (el) => (el.textContent.startsWith(strings.not_checked[lang]) ? 300 : 80)
+    env.width = 400
+    env.draw('count')
+    const texts = env.act('ctab-all').parentNode.children.map((b) => b.querySelector('.fold-t').textContent)
+    env.doc.faceWidth = () => 80
+    assert.ok(strings.not_checked_short, 'no short word')
+    assert.strictEqual(texts[1], strings.not_checked_short[lang], lang)
+  }
+})
+
+check('phone: the new icon buttons take a press of 40 px, and the rules made dead are gone', () => {
+  // 36 px with a 1 px border needs 3 px on every side, 32 px needs 5.
+  for (const [sels, inset] of [[['.c-phone .ctools2 .ibtn', '.cu-phone .cu-acts .ibtn', '.cu-phone .cu-bar .ibtn', '.cu-phone .iv-dates .ibtn'], '-3px'], [['.app-phone .cust-head .ibtn', '.cu-phone .sub-tabs2 button', '.app-phone .pager button'], '-5px']]) {
+    for (const sel of sels) {
+      assert.ok(/position:\s*relative/.test(bodyOf(sel)), sel)
+      assert.ok(new RegExp('inset:\\s*' + inset).test(bodyOf(sel + '::after')), sel)
+    }
+  }
+  assert.ok(/min-height:\s*40px/.test(bodyOf('.cols-win .popm-item')))
+  for (const gone of ['.opt-note', '.cust-head > .grow', '.ctools2 .btn-line.sm']) assert.ok(!rules.some((r) => r.sel.includes(gone)), gone)
+  assert.ok(!/flex-wrap/.test(bodyOf('.c-phone .ctools')))
+})
+
+check('phone: the guided plays still find their controls in the page', () => {
+  const till = stage(true, 'en')
+  till.draw('till')
+  const count = stage(true, 'en')
+  count.draw('count')
+  const customers = custScreen(true, 'en', 'dir')
+  for (const [env, act] of [[till, 'cust-search'], [customers, 'add-customer'], [count, 'submit']]) assert.ok(env.act(act), act)
+  ;(till.act('cust-search').on.input || []).forEach((f) => f({ target: { value: 'sre' } }))
+  assert.ok(till.act('cust-c1'), 'cust-c1')
 })
 
 // Last: it looks at focus after the screen's own promise.
