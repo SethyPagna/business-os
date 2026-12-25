@@ -386,11 +386,13 @@ export function parseAssistantPayload(text: string, candidatesById: Map<number, 
 
 async function listEnabledChatProviders(env: Env, preferredProviderId?: number | null): Promise<AnyRow[]> {
   const preferredId = Number(preferredProviderId || 0) || 0
-  const rows = (await getDb(env).prepare(`
+  const stored = (await getDb(env).prepare(`
     SELECT * FROM ai_provider_configs
     WHERE enabled = 1 AND provider_type = 'chat'
     ORDER BY priority ASC, updated_at DESC, id DESC
   `).all<AnyRow>()) || []
+  // A company this build knows but cannot chat with (Cohere: embeddings) answers no question, so it is not offered or named.
+  const rows = stored.filter((row) => getProviderMeta(row.provider)?.supportedTypes.includes('chat') ?? true)
 
   const preferred: AnyRow[] = []
   const others: AnyRow[] = []

@@ -193,6 +193,13 @@ async function run() {
     assert.strictEqual((await consented({ agreedProviders: ['groq', ...many] })).status, 200)
   })
 
+  await check('a company that cannot chat is never asked, agreed or not', async () => {
+    rawDb.prepare(`INSERT INTO ai_provider_configs (name, provider, provider_type, api_key_encrypted, default_model, enabled, priority)
+    VALUES ('Embeddings only', 'cohere', 'chat', 'x', 'm', 1, 1)`).run({})
+    assert.deepStrictEqual((await consented({ agreedProviders: ['cohere', 'groq'] })).asked, ['groq'])
+    assert.deepStrictEqual(await consented({ agreedProviders: ['cohere'] }), refused)
+  })
+
   console.log(`\n${passed} check(s) passed.`)
 }
 
