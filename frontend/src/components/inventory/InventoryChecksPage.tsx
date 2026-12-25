@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import ArrowLeft from 'lucide-react/dist/esm/icons/arrow-left.js'
 import Check from 'lucide-react/dist/esm/icons/check.js'
@@ -1582,18 +1583,18 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
             </>}
         </div>
         {pagerNode('top')}
-        {writeError ? <p role="alert" className="ui-error">{writeError}</p> : null}
+        {writeError ? <p role="alert" className="ui-error"><Sentences text={writeError} /></p> : null}
         {listMode && access.canCheck && !branchId && branches.length !== 1 && !issuingNow ? <p role="status" className="text-xs leading-relaxed text-gray-600 dark:text-gray-300" data-count-needs-branch>{tr('inventory_check_count_blocked_branch', 'Choose a branch first.')}</p> : null}
         {taskView && taskRow?.status === 'closed' && !taskClosedBySelf.current ? <p role="status" className="text-xs leading-relaxed text-amber-800 dark:text-amber-200" data-task-status-line="closed">{tr('inventory_check_error_task_closed', 'This task is already closed.')}</p> : null}
-        {taskView && tasks.handedBack && taskRow?.status === 'open' ? <p role="status" className="text-xs leading-relaxed text-amber-800 dark:text-amber-200" data-task-status-line="handed-back">{tr('inventory_check_task_handed_back', 'This task was handed back. Your counts are kept.')}</p> : null}
-        {section === 'tasks' && tasks.refusal ? <p role="alert" className="ui-error" data-tasks-refusal>{tasks.refusal}</p> : null}
+        {taskView && tasks.handedBack && taskRow?.status === 'open' ? <p role="status" className="text-xs leading-relaxed text-amber-800 dark:text-amber-200" data-task-status-line="handed-back"><Sentences text={tr('inventory_check_task_handed_back', 'This task was handed back. Your counts are kept.')} /></p> : null}
+        {section === 'tasks' && tasks.refusal ? <p role="alert" className="ui-error" data-tasks-refusal><Sentences text={tasks.refusal} /></p> : null}
         {section === 'tasks' && tasks.failed ? <TasksReadError text={tr('inventory_check_load_failed', 'Inventory not loaded. Try again.')} retry={t('retry')} onRetry={() => { void tasks.refresh() }} /> : null}
         {wiredNow && fresh && changedIds.length ? <div role="status" className="flex items-center justify-between gap-2 text-xs leading-relaxed text-amber-800 dark:text-amber-200" data-inventory-check-changed-elsewhere>
-          <span className="min-w-0 break-words">{tr('inventory_check_changed_elsewhere', 'Changed on another device. Tap to refresh.')} ({changedIds.length})</span>
+          <span className="min-w-0 break-words"><Sentences text={tr('inventory_check_changed_elsewhere', 'Changed on another device. Tap to refresh.')} /> ({changedIds.length})</span>
           <button type="button" className="btn-secondary inline-flex min-h-8 shrink-0 items-center gap-1 px-2 text-xs" disabled={controlsLocked} onClick={() => { void refreshChanged(changedIds) }}><RotateCcw className="h-4 w-4" aria-hidden="true" />{t('refresh')}</button>
         </div> : null}
         {error || sessionError ? <div role="alert" className={`${loadErrorClass(error || sessionError)} flex items-center justify-between gap-2`}>
-          <span className="min-w-0 break-words">{error || sessionError}</span>
+          <span className="min-w-0 break-words"><Sentences text={error || sessionError} /></span>
           <IconAction label={t('retry')} onClick={reloadAll}><RotateCcw className="h-4 w-4" aria-hidden="true" /></IconAction>
         </div> : null}
         {sessionId && fresh && approval && session?.scope?.membership === 'submission'

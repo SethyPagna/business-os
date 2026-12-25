@@ -1,3 +1,4 @@
+import Sentences from '../../shared/Sentences.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentProps } from 'react'
 import Modal from '../../shared/Modal'
@@ -613,7 +614,7 @@ export default function ManageBrandsModal({
   return (
     <Modal title={`${t('brand') || 'Brand'} ${t('manage') || 'Manage'}`} onClose={onClose} unsavedChanges={{ dirty: Boolean(newBrand.trim()) || Boolean(renamingBrand) }}>
       <div className="space-y-4">
-        {error ? <div role="alert" className="ui-error">{error}</div> : null}
+        {error ? <div role="alert" className="ui-error"><Sentences text={error} /></div> : null}
         <ActionHistoryBar history={actionHistoryForBar} t={t} />
 
         <div className="flex items-end gap-2">

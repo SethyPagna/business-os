@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import type { ComponentProps } from 'react'
 import { toggleMultiValue, isMultiActive } from '../../utils/multiSelect'
@@ -2996,7 +2997,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
       ) : null}
       {canBulkSales && pendingBulkRequest ? (
         <div role="status" className="mb-2 flex flex-wrap items-center gap-2 rounded-xl border p-3 text-sm">
-          <span>{translateOr('sale_bulk_pending', 'A previous request has an unknown outcome. Retry the original request or discard it before starting another.')}</span>
+          <span><Sentences text={translateOr('sale_bulk_pending', 'A previous request has an unknown outcome. Retry the original request or discard it before starting another.')} /></span>
           <button type="button" className="btn-secondary" disabled={!!bulkStatusSaving || !canChangeSaleStatus} onClick={() => handleBulkStatusUpdate(pendingBulkRequest.target_status, null, true, true)}>{translateOr('sale_bulk_retry', 'Retry original request')}</button>
           <button type="button" className="btn-secondary" disabled={!!bulkStatusSaving} onClick={() => {
             void confirmDiscardRetry().then((confirmed) => { if (confirmed) savePendingBulkRequest(null) })
@@ -3024,7 +3025,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
 
       {salesReadError && !loading ? (
         <div role="alert" className="ui-error mb-3 flex flex-wrap items-center justify-between gap-2">
-          <span>{salesReadError}</span>
+          <span><Sentences text={salesReadError} /></span>
           <button type="button" onClick={retrySalesReads} className="btn-secondary px-3 py-1 text-xs">
             {t('retry') || 'Retry'}
           </button>
@@ -3304,7 +3305,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
       ) : null}
       {(canBulkSales || (canAmendSales && pendingBulkFieldRequest?.action.kind === 'delivery_contact' && pendingBulkFieldRequest.items.length === 1)) && pendingBulkFieldRequest ? (
         <div role="status" className="mb-2 flex flex-wrap items-center gap-2 rounded-xl border p-3 text-sm">
-          <span>{translateOr('sale_bulk_pending', 'A previous request has an unknown outcome. Retry the original request or discard it before starting another.')}</span>
+          <span><Sentences text={translateOr('sale_bulk_pending', 'A previous request has an unknown outcome. Retry the original request or discard it before starting another.')} /></span>
           <button type="button" className="btn-secondary" disabled={bulkFieldSaving} onClick={() => {
             const kind = pendingBulkFieldRequest.action.kind
             if (kind === 'customer_name') {

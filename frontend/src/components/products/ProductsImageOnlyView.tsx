@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import ProductNameRail from '../shared/ProductNameRail'
 import { priceText } from '../../utils/pricing.ts'
 // ProductsImageOnlyView
@@ -476,7 +477,7 @@ export default function ProductsImageOnlyView() {
       <div className="mb-3 flex justify-center"><TopPager>{pager}</TopPager></div>
       {loadError ? (
         <div className="flex flex-col items-center justify-center gap-3 p-8">
-          <p role="alert" className="ui-error">{loadError}</p>
+          <p role="alert" className="ui-error"><Sentences text={loadError} /></p>
           <button type="button" className="btn-primary" onClick={load}>{t('retry') || 'Retry'}</button>
         </div>
       ) : (
@@ -640,7 +641,7 @@ export default function ProductsImageOnlyView() {
                   // Inline, never a native popup: the reason, the way to try the same photo again, and the way to
                   // give it up. The line wraps and grows with the text, so Khmer is not clipped.
                   <div className="ui-error flex basis-full items-start gap-2">
-                    <p role="alert" className="min-w-0 flex-1 break-words leading-relaxed">{photo.error}</p>
+                    <p role="alert" className="min-w-0 flex-1 break-words leading-relaxed"><Sentences text={photo.error} /></p>
                     {/* Icon-only 44 px targets (owner button policy); the words are the tooltip and the aria-label. */}
                     <button
                       type="button"

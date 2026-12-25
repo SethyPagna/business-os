@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useEffect, useState } from 'react'
 import Lock from 'lucide-react/dist/esm/icons/lock.js'
 import LockOpen from 'lucide-react/dist/esm/icons/unlock.js'
@@ -147,7 +148,7 @@ ${unlocked
           </div>
           {skipStock ? (
             <div className="mt-2 rounded-lg bg-amber-100 px-2.5 py-2 text-[11px] font-medium leading-relaxed text-amber-900 dark:bg-amber-800/40 dark:text-amber-100">
-              {tr('dont_touch_stock_warning', 'Recorded on the sale: this status change moved no stock, on purpose. Later changes to this sale will not move stock either.', 'កត់ត្រាលើការលក់៖ ការប្ដូរស្ថានភាពនេះមិនផ្លាស់ប្ដូរស្តុកដោយចេតនា។ ការប្ដូរជាបន្តបន្ទាប់លើការលក់នេះ ក៏មិនផ្លាស់ប្ដូរស្តុកដែរ។')}
+              <Sentences text={tr('dont_touch_stock_warning', 'Recorded on the sale: this status change moved no stock, on purpose. Later changes to this sale will not move stock either.', 'កត់ត្រាលើការលក់៖ ការប្ដូរស្ថានភាពនេះមិនផ្លាស់ប្ដូរស្តុកដោយចេតនា។ ការប្ដូរជាបន្តបន្ទាប់លើការលក់នេះ ក៏មិនផ្លាស់ប្ដូរស្តុកដែរ។')} />
             </div>
           ) : null}
         </div>

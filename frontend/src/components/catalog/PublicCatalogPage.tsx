@@ -1,5 +1,6 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { resolveProductNames } from './productDetailSections.ts'
+import Sentences from '../shared/Sentences.tsx'
 import { portalRowFromProduct } from './portalProductNames.ts'
 import { useDebouncedValue } from '../../utils/useDebouncedValue.ts'
 import type { Dispatch, RefObject, SetStateAction } from 'react'
@@ -1273,7 +1274,7 @@ export default function PublicCatalogPage() {
   const loadFailedText = copy('portalLoadFailed', "We couldn't open the shop. Check your connection and try again.", 'យើងមិនអាចបើកហាងបានទេ។ សូមពិនិត្យការតភ្ជាប់អ៊ីនធឺណិត ហើយព្យាយាមម្ដងទៀត។')
   const loadFailedPanel = (
     <div role="alert" data-portal-load-failed="true" className="mx-auto my-8 flex max-w-md flex-col items-center gap-4 rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm leading-6 text-slate-700 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200">
-      <p>{loadFailedText}</p>
+      <p><Sentences text={loadFailedText} /></p>
       <button type="button" className="btn-primary inline-flex items-center gap-2 text-sm" onClick={retryLoad}>
         <RotateCw className="h-4 w-4" />
         {copy('retry', 'Try again', 'ព្យាយាមម្ដងទៀត')}

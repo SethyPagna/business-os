@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useState } from 'react'
 import Modal from '../shared/Modal'
 import { useApp } from '../../AppContext'
@@ -93,7 +94,7 @@ function OpenForm({ branchId, branchName, onDone }: { branchId: number | null; b
   return (
     <Modal title={t('shift_register_title')} size="sm" onClose={() => { if (!busy) onDone() }} unsavedChanges={{ dirty: usd.trim() !== '' || khr.trim() !== '' }}>
       <div className="space-y-3">
-        <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">{t('shift_register_hint')}</p>
+        <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300"><Sentences text={t('shift_register_hint')} /></p>
         <ShiftCountPair dense autoFocus disabled={busy} label={t('shift_opening_cash')} usdLabel={t('shift_float_usd')} khrLabel={t('shift_float_khr')} usd={usd} khr={khr} onUsd={setUsd} onKhr={setKhr} />
         <ShiftSubmitRow reason={savingGate.blocked ? savingGate.reason : blocker ? t(shiftCountBlockerKey(blocker)) : null} busy={busy} label={t('shift_start')} onClick={() => void submit()} />
       </div>

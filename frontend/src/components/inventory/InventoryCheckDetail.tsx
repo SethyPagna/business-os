@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useCallback, type ReactNode } from 'react'
 import BarChart3 from 'lucide-react/dist/esm/icons/bar-chart-3.js'
 import ClipboardList from 'lucide-react/dist/esm/icons/clipboard-list.js'
@@ -118,7 +119,7 @@ export default function InventoryCheckDetail({ product, observation, unavailable
   const shown = rows.flatMap(entry => entry ? [entry] : [])
 
   return <ProductDetailModal p={detailRecord(product, fields)} visible={detailVisibility(product, fields)} report={false} fmtUSD={fmtUSD} fmtKHR={fmtKHR} navigateTo={navigateTo} t={key => t(key) ?? undefined} onClose={onClose}>
-    {unavailable ? <p className={`mb-2 text-xs leading-relaxed ${amber}`}>{tr('inventory_check_unavailable_member_hint', 'This original product is unavailable. Its saved check remains read-only.')}</p> : null}
+    {unavailable ? <p className={`mb-2 text-xs leading-relaxed ${amber}`}><Sentences text={tr('inventory_check_unavailable_member_hint', 'This original product is unavailable. Its saved check remains read-only.')} /></p> : null}
     {shown.length ? <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-xs leading-relaxed" data-inventory-check-detail>
       {shown.flatMap(([label, value]) => [<dt key={`${label}-label`} className="text-gray-500 leading-relaxed">{label}</dt>, <dd key={`${label}-value`} className="min-w-0 break-words text-right font-medium tabular-nums text-gray-800 dark:text-gray-100">{value}</dd>])}
     </dl> : null}

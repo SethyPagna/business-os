@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import RenameCascadeModal, { type RenameCascadeChoice, type RenameCascadeRequest } from '../shared/RenameCascadeModal.tsx'
 import { getRenameImpact } from '../../api/renameCascadeTransport.ts'
@@ -461,7 +462,7 @@ function SupplierForm({ supplier, onSave, onUseExisting, onClose, t }: SupplierF
 
         {localError ? (
           <div className="ui-error">
-            {localError}
+            <Sentences text={localError} />
           </div>
         ) : null}
 

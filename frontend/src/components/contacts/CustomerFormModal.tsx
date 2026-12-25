@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useState } from 'react'
 import Modal from '../shared/Modal'
 import { useFormDirty } from '../../utils/formDirty.ts'
@@ -244,7 +245,7 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
         <div>
           <label htmlFor="customer-form-name" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr(t, 'name', 'Name')} *</label>
           <input id="customer-form-name" name="customer_name" autoComplete="name" className="input" value={form.name} onChange={(event) => setField('name', event.target.value)} autoFocus aria-invalid={nameMissing || undefined} />
-          {nameMissing ? <p role="alert" className="ui-error-field mt-1">{localError}</p> : null}
+          {nameMissing ? <p role="alert" className="ui-error-field mt-1"><Sentences text={localError} /></p> : null}
         </div>
 
         {/* Phone comes right after the name -- it is the default/first piece
@@ -341,7 +342,7 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
 
         {localError && !nameMissing ? (
           <div role="alert" className="ui-error">
-            {localError}
+            <Sentences text={localError} />
           </div>
         ) : null}
 

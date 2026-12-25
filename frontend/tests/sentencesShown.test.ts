@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createHarness, type MountedSurface } from './mountedComponentHarness.ts'
 
-const harness = await createHarness()
+const harness = await createHarness({ numberedSentences: true })
 const items = (surface: MountedSurface) => surface.findAll(node => node.getAttribute('role') === 'listitem').map(node => node.textContent)
 const app = { t: (key: string) => key }
 const two = 'Stock does not change. You can approve it later.'

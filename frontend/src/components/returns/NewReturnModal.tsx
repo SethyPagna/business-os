@@ -1,4 +1,5 @@
 // ── NewReturnModal ───────────────────────────────────────────────────────────
+import Sentences from '../shared/Sentences.tsx'
 import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle.js'
 import { priceText } from '../../utils/pricing.ts'
 import Banknote from 'lucide-react/dist/esm/icons/banknote.js'
@@ -1130,13 +1131,13 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
     }
   }
 
-  if (sessionStale || !isActorReadScopeCurrent(lifecycle.current.scope, false)) return createPortal(<div className="modal-viewport-safe fixed inset-0 z-[1050] flex items-center justify-center bg-black/50 p-4"><div role="dialog" aria-modal="true" className="w-full max-w-lg rounded-xl bg-white p-4 dark:bg-gray-800"><p role="status">{T('return_v1_session_changed', 'Your session changed. Close and reopen this return before continuing.')}</p><button className="btn-secondary mt-4 w-full" onClick={onClose}>{T('close', 'Close')}</button></div></div>, document.body)
+  if (sessionStale || !isActorReadScopeCurrent(lifecycle.current.scope, false)) return createPortal(<div className="modal-viewport-safe fixed inset-0 z-[1050] flex items-center justify-center bg-black/50 p-4"><div role="dialog" aria-modal="true" className="w-full max-w-lg rounded-xl bg-white p-4 dark:bg-gray-800"><p role="status"><Sentences text={T('return_v1_session_changed', 'Your session changed. Close and reopen this return before continuing.')} /></p><button className="btn-secondary mt-4 w-full" onClick={onClose}>{T('close', 'Close')}</button></div></div>, document.body)
 
   const pendingReview = pendingV1 ? JSON.parse(pendingV1.bodyJson) as { return_number: string; reason?: string; expected_quote: ReturnQuoteV1; items: Array<{ sale_item_id: number; quantity: number; stock_action: string }> } : null
   if (pendingV1 && pendingReview) return createPortal(
     <div className="modal-viewport-safe fixed inset-0 z-[1050] flex items-end justify-center bg-black/50 p-4 sm:items-center">
       <div role="dialog" aria-modal="true" aria-label={T('new_return', 'New Return')} className="w-full max-w-lg rounded-xl bg-white p-4 dark:bg-gray-800">
-        <p role="status" className="mb-4 text-sm">{T('return_v1_pending', 'An earlier return has an unknown outcome. Retry only the saved original request.')}</p>
+        <p role="status" className="mb-4 text-sm"><Sentences text={T('return_v1_pending', 'An earlier return has an unknown outcome. Retry only the saved original request.')} /></p>
         <div className="mb-3 max-h-64 overflow-auto rounded border p-3 text-sm">
           <p className="break-all">{T('return_number', 'Return #')}: {pendingReview.return_number}</p>
           <p>{T('refund_amount', 'Refund Amount')}: ${pendingReview.expected_quote.total_refund_usd.toFixed(2)} / {pendingReview.expected_quote.total_refund_khr}៛</p>
@@ -1181,7 +1182,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
       unsavedChanges={{ dirty: returnDirty }}
     >
       <div className="space-y-3">
-        {pendingError && <p role="alert" className="ui-error">{T('return_v1_storage_failed', 'The original return request could not be saved safely. No new request was sent.')}</p>}
+        {pendingError && <p role="alert" className="ui-error"><Sentences text={T('return_v1_storage_failed', 'The original return request could not be saved safely. No new request was sent.')} /></p>}
 
         {/* The modal opens on real content: the receipt search, and under it
             the items of whichever sale gets picked. Finding the sale is the
@@ -1562,7 +1563,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
                   />
                 ) : null}
                 {replacementSearched && !replacementSearching && replacementResults.length === 0 ? (
-                  <div className="mt-2 text-xs text-amber-600 dark:text-amber-400">{T('no_products_found', 'No products found. Try another name, SKU or barcode.')}</div>
+                  <div className="mt-2 text-xs text-amber-600 dark:text-amber-400"><Sentences text={T('no_products_found', 'No products found. Try another name, SKU or barcode.')} /></div>
                 ) : null}
                 {/* The straight swap, kept where a replacement is chosen. */}
                 {activeItems.length > 0 && (

@@ -9,6 +9,7 @@ import type { InventoryCheckTask, InventoryCheckTasksAnswer } from '../../api/in
 import { fmtDate, fmtDateTime24 } from '../../utils/formatters.ts'
 import FilterMenu, { type FilterSection } from '../shared/FilterMenu.tsx'
 import InfoHint from '../shared/InfoHint.tsx'
+import Sentences from '../shared/Sentences.tsx'
 import SoleBranchLabel from '../shared/SoleBranchLabel.tsx'
 import { ProgressRing } from './InventoryCheckSessionsList.tsx'
 import { isWaitingForApproval, taskStateChip, waitingText } from './inventoryCheckTaskApproval.ts'
@@ -167,7 +168,7 @@ export default function InventoryCheckTasksList({ board, t, canWork, busy, onPic
 /** The board's one failed-read line: the sentence and a Retry icon. */
 export function TasksReadError({ text, retry, onRetry }: { text: string; retry: string; onRetry: () => void }) {
   return <div role="alert" className="ui-error flex items-center justify-between gap-2">
-    <span className="min-w-0 break-words">{text}</span>
+    <span className="min-w-0 break-words"><Sentences text={text} /></span>
     <button type="button" className="inline-flex h-10 min-h-10 w-10 shrink-0 items-center justify-center rounded-full border-0 bg-transparent text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-zinc-800" aria-label={retry} title={retry} onClick={onRetry}><RefreshCw className="h-4 w-4" aria-hidden="true" /></button>
   </div>
 }

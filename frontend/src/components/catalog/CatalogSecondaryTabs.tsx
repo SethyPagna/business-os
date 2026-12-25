@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, Dispatch, SetStateAction } from 'react'
 import { buildLogoImageStyle } from './logoImageStyle'
@@ -1056,7 +1057,7 @@ function CatalogAiSection(props: CatalogAiSectionProps) {
         </div>
       </div>
 
-      {assistantError ? <div role="alert" className="ui-error mt-4">{assistantError}</div> : null}
+      {assistantError ? <div role="alert" className="ui-error mt-4"><Sentences text={assistantError} /></div> : null}
 
       {assistantResponse?.summary ? (
         <div className={`mt-4 rounded-2xl p-4 ${SURFACE}`}>

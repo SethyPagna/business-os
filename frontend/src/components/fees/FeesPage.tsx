@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FeeBranchOption } from './FeeForm.tsx'
 
@@ -948,7 +949,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
 
       {loadError ? (
         <div className="ui-error mb-3">
-          {loadError}
+          <Sentences text={loadError} />
           <button type="button" className="ml-2 inline-flex h-8 w-8 items-center justify-center rounded-full align-middle hover:bg-red-100 dark:hover:bg-red-900/40" onClick={() => load()} aria-label={tr('try_again', 'Try again')} title={tr('try_again', 'Try again')}>
             <RefreshCw className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -1176,7 +1177,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
               <DetailRow label={tr('courier', 'Courier')} value={selected.delivery_contact_name} />
               <DetailRow label={tr('branch', 'Branch')} value={selected.branch_name} />
             </DetailRowGroup>
-            <p className="text-xs text-slate-500 dark:text-slate-400">{tr('expense_sale_delivery_note', 'This is the courier cost recorded on the sale. Change it on the sale.')}</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400"><Sentences text={tr('expense_sale_delivery_note', 'This is the courier cost recorded on the sale. Change it on the sale.')} /></p>
             {canViewSales && navigateTo ? (
               <div className="flex justify-end border-t border-slate-200 pt-3 text-sm dark:border-slate-700">
                 <EntityLink page="sales" anchor="hub:sales:sales" {...saleLinkTarget(selected.sale_id, selected.sale_receipt_number)} navigate={navigateTo}>

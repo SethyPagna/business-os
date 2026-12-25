@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { isAdminControlUser } from '../../utils/permissions.ts'
@@ -886,7 +887,7 @@ export default function AuditLog() {
             <p className="mb-1 text-sm font-semibold">
               {(t('error') || 'Error')}: {t('audit_log') || 'Audit Log'}
             </p>
-            <p role="alert" className="mb-2">{error}</p>
+            <p role="alert" className="mb-2"><Sentences text={error} /></p>
             <button onClick={handleRefresh} className="text-xs font-medium text-red-600 hover:underline dark:text-red-400">
               {t('retry') || 'Try again'}
             </button>

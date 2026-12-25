@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent, ComponentType, ReactNode } from 'react'
 import { lazyRetry } from '../../utils/lazyImport.ts'
@@ -1323,7 +1324,7 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps) {
                   ) : null}
                   {!authMethods?.google_linked && !(verificationCaps.googleOauth && authMethods?.google_ready) ? (
                     <p className="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
-                      {tr('google_link_unavailable_note', 'Google sign-in is not set up on this system yet, so it cannot be connected. An administrator has to finish the Google setup first.')}
+                      <Sentences text={tr('google_link_unavailable_note', 'Google sign-in is not set up on this system yet, so it cannot be connected. An administrator has to finish the Google setup first.')} />
                     </p>
                   ) : null}
                   {(authMethods?.google_linked ? needsSensitivePassword : (verificationCaps.googleOauth && authMethods?.google_ready)) ? (

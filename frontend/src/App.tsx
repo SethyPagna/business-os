@@ -1083,7 +1083,7 @@ class PageErrorBoundary extends Component<PageErrorBoundaryProps, PageErrorBound
         <div className="text-5xl mb-4">!</div>
         <h2 className="text-xl font-bold text-gray-800 dark:text-white mb-2">Page failed to load</h2>
         <p className="text-sm text-gray-500 dark:text-gray-400 mb-4 max-w-sm font-mono bg-gray-100 dark:bg-gray-800 rounded-lg p-3 text-left break-words">
-          {message}
+          <Sentences text={message} />
         </p>
         <button
           className="btn-primary"
@@ -1304,7 +1304,7 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
   const bar = (
     <div className={presentation.restart ? 'ui-notice is-error is-bar relative z-[1030] shrink-0' : 'ui-notice is-error is-bar relative z-[200] shrink-0'} role="alert">
       <AlertCircle aria-hidden="true" />
-      <span className="ui-notice-text">{notRestartedText || presentation.barText}</span>
+      <span className="ui-notice-text"><Sentences text={notRestartedText || presentation.barText} /></span>
       {presentation.restart ? (
         <button
           type="button"
@@ -2236,7 +2236,7 @@ export default function App() {
                 </li>
               ))}
             </ul>
-            <p className="mt-2 text-xs text-gray-400">{t('unsaved_work_hint') || 'Leaving now would lose it. What should happen?'}</p>
+            <p className="mt-2 text-xs text-gray-400"><Sentences text={t('unsaved_work_hint') || 'Leaving now would lose it. What should happen?'} /></p>
             <div className="mt-3 flex flex-col gap-2">
               {navGuard.entries.every((entry) => typeof entry.save === 'function') ? (
                 <button type="button" className="btn-primary w-full text-sm" onClick={() => { void resolveNavGuard('save') }}>

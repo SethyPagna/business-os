@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { Fragment, useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import Check from 'lucide-react/dist/esm/icons/check.js'
 import CircleDashed from 'lucide-react/dist/esm/icons/circle-dashed.js'
@@ -383,7 +384,7 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
       <span>{tr('inventory_check_stock_now', 'Stock now {n}').replace('{n}', String(product.quantity))}</span>
       {onConfirmMoved ? <button type="button" data-check-confirm-moved className="min-h-11 rounded-lg border border-amber-500 bg-transparent px-3 text-xs font-semibold text-amber-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 lg:min-h-9 dark:text-amber-200" onClick={() => onConfirmMoved(product)}>{tr('inventory_check_count_is_right', 'Count is right')}</button> : null}
     </p> : null}
-    {refusal ? <p role="alert" data-check-refusal className="ui-error-field mt-1 lg:ml-12">{refusal}</p> : null}
+    {refusal ? <p role="alert" data-check-refusal className="ui-error-field mt-1 lg:ml-12"><Sentences text={refusal} /></p> : null}
     {entry.kind === 'invalid' ? <p role="alert" className="ui-error-field mt-1 lg:ml-12">{tr('inventory_check_invalid_count', 'Enter a valid non-negative quantity.')}</p> : null}
   </li>
 }

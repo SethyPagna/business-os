@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import EntityLink from '../shared/EntityLink.tsx'
 import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
@@ -402,7 +403,7 @@ export default function ReviewQueue() {
 
       {loadError ? (
         <div className="ui-error mb-3">
-          {loadError}
+          <Sentences text={loadError} />
           <button type="button" className="ml-2 font-medium underline" onClick={() => load()}>
             {tr('try_again', 'Try again')}
           </button>
@@ -551,7 +552,7 @@ export default function ReviewQueue() {
             />
             <div className="mt-1 flex items-start gap-2">
               {rejectDraft.refusal ? (
-                <p role="alert" className="ui-error-field min-w-0 flex-1 leading-relaxed">{rejectDraft.refusal}</p>
+                <p role="alert" className="ui-error-field min-w-0 flex-1 leading-relaxed"><Sentences text={rejectDraft.refusal} /></p>
               ) : null}
               <span
                 id="review-reject-reason-count"
