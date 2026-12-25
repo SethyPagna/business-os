@@ -805,6 +805,47 @@ async function contactChangedRefusal(db: ReturnType<typeof getDb>, config: Conta
   return null
 }
 
+// An add whose name is an existing supplier's. What was typed with it is added to that record when this account may edit it
+// (never on an Undo or Redo replay), and the answer says it resolved: `existing`, so the page records no "add" that Undo would
+// turn into deleting a supplier that was already there.
+async function resolveOntoExisting(
+  c: Context<{ Bindings: Env; Variables: { user: SessionUser } }>,
+  config: ContactConfig,
+  existing: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  replay: boolean,
+) {
+  const db = getDb(c.env)
+  const user = c.get('user')
+  const mayEdit = !replay && getActionTier(user, 'contacts', 'edit') !== 'none' && getPermissionTier(user, 'contacts') === 'full'
+  const values = mayEdit ? typedContactValues(existing, null, payload) : {}
+  const columns = Object.keys(values).filter((column) => String(values[column] ?? '') !== String(existing[column] ?? ''))
+  const keptId = Number(existing.id)
+  let row = existing
+  if (columns.length) {
+    const changes = Object.fromEntries(columns.map((column) => [column, values[column]]))
+    try {
+      await db.batch([
+        contactSnapshotGuard(config.table, config.columns, existing),
+        { sql: `UPDATE ${config.table} SET ${columns.map((column) => `${column} = @${column}`).join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = @id`, params: { ...changes, id: keptId } },
+        buildAuditStatement(user?.id ?? null, actorSnapshot(user), 'update', config.entity, String(keptId), { name: existing.name }, changedFields(existing, changes, { keys: columns })),
+      ])
+    } catch (error) {
+      const refusal = await contactChangedRefusal(db, config, [existing])
+      if (refusal) return c.json(refusal.body, refusal.status)
+      throw error
+    }
+    await bumpVersion(c.env, config.table)
+    c.executionCtx.waitUntil(broadcast(c.env, config.channel, { action: 'update', id: keptId }))
+    row = (await db.prepare(`SELECT * FROM ${config.table} WHERE id = @id`).get<Record<string, unknown>>({ id: keptId })) || existing
+  } else if (Number(user?.id)) {
+    // A repeated Save of this person's own new supplier (see contactRepeatCreateQuery) is answered as the first one was.
+    const own = contactRepeatCreateQuery(config.table, config.entity, Number(user?.id), config.columns, payload, 60)
+    if (Number((await db.prepare(own.sql).get<{ id: number }>(own.params))?.id) === keptId) return c.json(row)
+  }
+  return c.json({ ...row, existing: { keptId, name: row.name, changed: columns.length > 0 } })
+}
+
 async function mergeSupplierIntoExisting(
   env: Env,
   config: ContactConfig,
@@ -1713,34 +1754,9 @@ function registerContactRoutes(config: ContactConfig) {
 
     const duplicateDecision = await checkContactDuplicateBlock(c.env, config, { name, phone: payload.phone, address: payload.address }, body.duplicateDecision)
     if (duplicateDecision.block) return c.json(duplicateDecision.block.body, duplicateDecision.block.status as 400 | 409)
-    // P4-2: a supplier name that matches an existing one resolves straight to that record -- no row is created. What was
-    // typed with it is added to that record when this account may edit it (never on an Undo or Redo replay), and the answer
-    // says it resolved: `existing`, so the page records no "add" that Undo would turn into deleting a supplier already there.
-    const resolveOnto = async (existing: Record<string, unknown>) => {
-      const mayEdit = body.isUndoRestore !== true && getActionTier(user, 'contacts', 'edit') !== 'none' && getPermissionTier(user, 'contacts') === 'full'
-      const values = mayEdit ? typedContactValues(existing, null, payload) : {}
-      const columns = Object.keys(values).filter((column) => String(values[column] ?? '') !== String(existing[column] ?? ''))
-      const keptId = Number(existing.id)
-      let row = existing
-      if (columns.length) {
-        const changes = Object.fromEntries(columns.map((column) => [column, values[column]]))
-        try {
-          await db.batch([
-            contactSnapshotGuard(config.table, config.columns, existing),
-            { sql: `UPDATE ${config.table} SET ${columns.map((column) => `${column} = @${column}`).join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = @id`, params: { ...changes, id: keptId } },
-            buildAuditStatement(user?.id ?? null, actorSnapshot(user), 'update', config.entity, String(keptId), { name: existing.name }, changedFields(existing, changes, { keys: columns })),
-          ])
-        } catch (error) {
-          const refusal = await contactChangedRefusal(db, config, [existing])
-          if (refusal) return c.json(refusal.body, refusal.status)
-          throw error
-        }
-        await bumpVersion(c.env, config.table)
-        c.executionCtx.waitUntil(broadcast(c.env, config.channel, { action: 'update', id: keptId }))
-        row = (await db.prepare(`SELECT * FROM ${config.table} WHERE id = @id`).get<Record<string, unknown>>({ id: keptId })) || existing
-      }
-      return c.json({ ...row, existing: { keptId, name: row.name, changed: columns.length > 0 } })
-    }
+    // P4-2: a supplier name that matches an existing one resolves straight to that record -- no row is created (see
+    // resolveOntoExisting for what happens to the typed details).
+    const resolveOnto = (existing: Record<string, unknown>) => resolveOntoExisting(c, config, existing, payload, body.isUndoRestore === true)
     if (duplicateDecision.resolvedExisting) {
       const existing = await db.prepare(`SELECT * FROM ${config.table} WHERE id = @id`).get<Record<string, unknown>>({ id: duplicateDecision.resolvedExisting.id })
       if (existing) return resolveOnto(existing)
