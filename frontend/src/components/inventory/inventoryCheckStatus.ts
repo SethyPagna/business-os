@@ -12,8 +12,8 @@ export type RowStatusKind = InventoryCheckListMoment | 'pending' | 'draft_ok' | 
 export const ROW_STATUS_WORDS: Record<Exclude<RowStatusKind, 'checked'>, { key: string; fallback: string }> = {
   not_checked: { key: 'inventory_check_status_not_checked', fallback: 'Not checked' },
   in_check: { key: 'inventory_check_status_in_check', fallback: 'In check' },
-  waiting: { key: 'inventory_check_approval_pending', fallback: 'Waiting for approval' },
-  pending: { key: 'inventory_check_approval_pending', fallback: 'Waiting for approval' },
+  waiting: { key: 'inventory_check_approval_pending', fallback: 'Attention!' },
+  pending: { key: 'inventory_check_approval_pending', fallback: 'Attention!' },
   draft_ok: { key: 'inventory_check_status_draft_ok', fallback: 'Matches stock · not submitted yet' },
   draft_issue: { key: 'inventory_check_status_draft_issue', fallback: 'Differs from stock · not submitted yet' },
   draft_empty: { key: 'inventory_check_status_draft_empty', fallback: 'Enter the count · not submitted yet' },

@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import type { LucideIcon } from 'lucide-react'
@@ -354,15 +355,15 @@ export default function PrintSettings({ t: tProp, previewTargetRef = null, setti
               .replace('{content}', mm(contentWidthMm))}
           </div>
           <div className="mt-1">
-            {onPrinterPaper
+            <Sentences text={onPrinterPaper
               ? T('print_driver_forms_dialog_note', 'In the print dialog choose the longest paper once (e.g. {width} × 800 mm), Scale Default, Margins Default or None, Copies 1, headers and footers off. The printer stops and cuts at the end of the receipt.')
                 .replace('{width}', mm(paperWidthMm))
-              : T('print_driver_size_note', 'For physical printing, select the same paper size in Chrome and the printer driver, use 100% / Actual size, browser margins None, and disable headers and footers.')}
+              : T('print_driver_size_note', 'For physical printing, select the same paper size in Chrome and the printer driver, use 100% / Actual size, browser margins None, and disable headers and footers.')} />
           </div>
           {/* The printer-paper modes send no page size: nothing is centred, so there is no blank band to explain. */}
           {['58mm', '72mm', '80mm'].includes(ps.paperSize) && !['driver-forms', 'driver'].includes(ps.pageSizeMode || 'driver-forms') ? (
             <div className="mt-1">
-              {T('receipt_preview_driver_hint', 'Set the printer driver to roll / continuous paper at Actual size (no "fit to page"). A driver form taller than the receipt shows as blank space before the print that this page cannot remove.')}
+              <Sentences text={T('receipt_preview_driver_hint', 'Set the printer driver to roll / continuous paper at Actual size (no "fit to page"). A driver form taller than the receipt shows as blank space before the print that this page cannot remove.')} />
             </div>
           ) : null}
         </div>
@@ -374,7 +375,7 @@ export default function PrintSettings({ t: tProp, previewTargetRef = null, setti
         <Section icon={Ruler} title={T('print_page_size_mode_title', 'Page length handling')}>
           <div className="mb-2 flex items-center gap-1.5">
             <p className="text-xs text-gray-500">
-              {T('print_page_size_mode_desc', 'Choose how the printable page length is decided on continuous roll paper. If a print shows a blank band before the receipt or splits onto a second strip, try a different mode here.')}
+              <Sentences text={T('print_page_size_mode_desc', 'Choose how the printable page length is decided on continuous roll paper. If a print shows a blank band before the receipt or splits onto a second strip, try a different mode here.')} />
             </p>
             <InfoHint
               label={T('print_page_size_mode_title', 'Page length handling')}

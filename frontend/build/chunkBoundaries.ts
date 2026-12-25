@@ -87,6 +87,9 @@ const neutralChunks: ReadonlyArray<readonly [string, string]> = [
   ['/src/utils/searchCore.ts', 'product-search-index'],
   ['/src/utils/rowSearch.ts', 'product-search-index'],
   ['/src/components/shared/InfoHint.tsx', 'shared-ui'],
+  // Numbered sentences are drawn by the hint pop-up and by the shared catch-all alike: with the pop-up, or the two import each other.
+  ['/src/components/shared/Sentences.tsx', 'shared-ui'],
+  ['/src/utils/sentences.ts', 'shared-ui'],
   ['/src/components/shared/TruncatedText.tsx', 'shared-ui'],
   ['/src/components/shared/textAffordances.ts', 'shared-ui'],
   ['/src/components/shared/usePullToRefresh.ts', 'shared-ui'],

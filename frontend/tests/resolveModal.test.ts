@@ -170,7 +170,9 @@ const fixtureSource = String.raw`
   }
 
   // Page-side lookups the test reads through.
-  const text = (node) => (node ? node.textContent.replace(/\s+/g, ' ').trim() : null)
+  // Numbered sentences are read back as the words written: the numbers go, a space stays between the sentences.
+  const words = (node) => { const copy = node.cloneNode(true); copy.querySelectorAll('[role=listitem] > span:first-child').forEach((number) => { number.textContent = number.textContent === '1.' ? '' : ' ' }); return copy.textContent }
+  const text = (node) => (node ? words(node).replace(/\s+/g, ' ').trim() : null)
   const ui = window.__ui = {
     text,
     dialogs: () => [...document.querySelectorAll('[role=dialog]')],

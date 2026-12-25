@@ -36,7 +36,7 @@ export function SessionStatusChip({ status, t }: { status: InventoryCheckSession
 }
 
 const APPROVAL_CHIP = {
-  pending: { key: 'inventory_check_approval_pending', fallback: 'Waiting for approval', tone: 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200', Icon: Hourglass },
+  pending: { key: 'inventory_check_approval_pending', fallback: 'Attention!', tone: 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200', Icon: Hourglass },
   approved: { key: 'inventory_check_approval_approved', fallback: 'Approved', tone: 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300', Icon: Check },
   rejected: { key: 'inventory_check_approval_rejected', fallback: 'Rejected', tone: 'bg-gray-100 text-gray-600 dark:bg-zinc-800 dark:text-gray-300', Icon: X },
   replaced: { key: 'inventory_check_approval_replaced', fallback: 'Replaced', tone: 'bg-gray-100 text-gray-600 dark:bg-zinc-800 dark:text-gray-300', Icon: Replace },
@@ -177,7 +177,7 @@ export function InventoryCheckSessionFilterMenu({ value, onChange, branches, bra
     ] },
     approvals ? { id: 'approval', label: label(t, 'inventory_check_approval', 'Count approval'), options: [
       choice('all', label(t, 'all', 'All'), !value.waiting, () => onChange({ waiting: false })),
-      choice('waiting', label(t, 'inventory_check_approval_pending', 'Waiting for approval'), value.waiting, () => onChange({ waiting: true })),
+      choice('waiting', label(t, 'inventory_check_approval_pending', 'Attention!'), value.waiting, () => onChange({ waiting: true })),
     ] } : null,
     branches.length > 1 ? { id: 'branch', label: label(t, 'branch', 'Branch'), searchable: true, options: [
       choice('all', label(t, 'all_branches', 'All Branches'), branchId === '', () => onBranchChange('')),

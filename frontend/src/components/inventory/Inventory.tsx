@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { todayStr } from '../../utils/dateHelpers.ts'
 import { loadErrorClass } from '../../api/readBudgetShed.ts'
 // Main Inventory page sub-components imported from sibling files.
@@ -2226,12 +2227,12 @@ ${inventoryFeesFormulaText}`,
   const refusedInventoryTransfer = pendingTransfer && isRefusedTransferRun(pendingTransfer) ? pendingTransfer : null
   const transferRetryPanel = pendingTransfer || transferRetryError ? (
     <section role="status" className="mb-3 rounded-xl border border-amber-300 bg-amber-50 p-3 dark:bg-amber-950/30 dark:border-amber-800">
-      <p className="font-semibold">{refusedInventoryTransfer ? tr('transfer_run_refused', 'The server refused this transfer. Nothing in the refused part was moved.') : tr('sale_bulk_pending', 'Pending operation')}</p>
+      <p className="font-semibold"><Sentences text={refusedInventoryTransfer ? tr('transfer_run_refused', 'The server refused this transfer. Nothing in the refused part was moved.') : tr('sale_bulk_pending', 'Pending operation')} /></p>
       {pendingTransfer ? <p className="mt-1 break-words text-sm">{pendingTransfer.context.productName} · {String(pendingTransfer.requests[0].body.fromBranchId)} → {String(pendingTransfer.requests[0].body.toBranchId)} · {String(pendingTransfer.requests[0].body.quantity)} · {String(pendingTransfer.requests[0].body.reason)}</p> : null}
       {/* A refused run shows its reason read from the run, so it survives a
           reload and is translated even when the Worker sent plain English. */}
-      {refusedInventoryTransfer ? <p className="ui-error mt-1">{tr('transfer_run_refused_reason', 'Reason: {reason}').replace('{reason}', localizeTransferRefusal(refusedInventoryTransfer.refusal, (key) => tr(key, '')))}</p> : <>
-      {transferRetryError ? <p className="ui-error mt-1">{transferRetryError}</p> : null}
+      {refusedInventoryTransfer ? <p className="ui-error mt-1"><Sentences text={tr('transfer_run_refused_reason', 'Reason: {reason}').replace('{reason}', localizeTransferRefusal(refusedInventoryTransfer.refusal, (key) => tr(key, '')))} /></p> : <>
+      {transferRetryError ? <p className="ui-error mt-1"><Sentences text={transferRetryError} /></p> : null}
       </>}
       {pendingTransfer ? <div className="mt-2 flex flex-wrap gap-2">
         {refusedInventoryTransfer && refusedInventoryTransfer.context.kind === 'submit' ? (

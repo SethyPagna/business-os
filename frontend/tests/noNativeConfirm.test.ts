@@ -243,6 +243,7 @@ function loadConfirmDialog(): React.ComponentType<Record<string, unknown>> {
   const stubbedRequire = (id: string): unknown => {
     if (id === './Modal') return { __esModule: true, default: ({ children }: { children?: React.ReactNode }) => React.createElement(React.Fragment, null, children) }
     if (id.startsWith('lucide-react/')) return { __esModule: true, default: () => null }
+    if (id === './Sentences.tsx') return { __esModule: true, default: ({ text }: { text?: React.ReactNode }) => text ?? null }
     return require(id)
   }
   new Function('require', 'module', 'exports', outputText)(stubbedRequire, loaded, loaded.exports)

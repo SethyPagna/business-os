@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import Bot from 'lucide-react/dist/esm/icons/bot.js'
 import InfoHint from '../shared/InfoHint'
 import { buildLogoImageStyle } from './logoImageStyle'
@@ -303,7 +304,7 @@ function withinColumns(value: DraftPrimitive, [min, max]: ColumnRange): string {
 
 // One role=alert line under a field a refused Save named.
 function FieldAlert({ id, message }: { id: string; message: string }) {
-  return message ? <p id={`${id}-error`} role="alert" className="ui-error-field mt-1">{message}</p> : null
+  return message ? <p id={`${id}-error`} role="alert" className="ui-error-field mt-1"><Sentences text={message} /></p> : null
 }
 
 // The field itself, or for a picture (no text input when links are refused) the first control in its picker.
@@ -906,10 +907,10 @@ function CatalogEditorSurfaceContent() {
                   </span>
                   {sellerIdentityGap ? (
                     <span data-testid="portal-seller-identity-warning" className="mt-1 block">
-                      {copy(
+                      <Sentences text={copy(
                         'portalSellerIdentityWarning',
                         "The footer's seller details show the registered business name, the address and an e-mail. Fill in the ones left empty; without an e-mail, the line for concerns about site content shows your Telegram or phone instead.",
-                      )}
+                      )} />
                     </span>
                   ) : null}
                 </p>
@@ -1162,7 +1163,7 @@ function CatalogEditorSurfaceContent() {
                 <label htmlFor="portal-grid-auto" className="col-span-full flex min-h-11 min-w-0 items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
                   <span className="min-w-0">
                     <span className="block text-sm font-medium text-slate-700">{copy('gridColumnsAuto', 'Automatic columns')}</span>
-                    <span className="block text-xs text-slate-500">{copy('gridColumnsAutoHint', 'On: 2 on phones, 3 on tablets, then 4, 5 and 6 as the screen gets wider. Off: set the columns yourself.')}</span>
+                    <span className="block text-xs text-slate-500"><Sentences text={copy('gridColumnsAutoHint', 'On: 2 on phones, 3 on tablets, then 4, 5 and 6 as the screen gets wider. Off: set the columns yourself.')} /></span>
                   </span>
                   <input id="portal-grid-auto" name="customer_portal_grid_columns_auto" type="checkbox" checked={editorDraft.customer_portal_grid_columns_auto !== false} onChange={(event) => setDraft('customer_portal_grid_columns_auto', event.target.checked)} />
                 </label>
@@ -1321,7 +1322,7 @@ function CatalogEditorSurfaceContent() {
                   )
                 ) : (
                   <div className="mt-3 rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-4 py-5 text-sm text-slate-500 dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-400">
-                    {products.length ? ed('web_editor_search_products', 'Search products', 'ស្វែងរកផលិតផល') : copy('noRecommendedProducts', 'No products loaded yet. Save products first, then come back here.')}
+                    <Sentences text={products.length ? ed('web_editor_search_products', 'Search products', 'ស្វែងរកផលិតផល') : copy('noRecommendedProducts', 'No products loaded yet. Save products first, then come back here.')} />
                   </div>
                 )}
               </div>
@@ -1387,13 +1388,13 @@ function CatalogEditorSurfaceContent() {
                     </div>
                   </>
                 ) : (
-                  <p data-testid="portal-stock-threshold-product-note" className="text-xs leading-relaxed text-slate-500 sm:col-span-1 xl:col-span-2 sm:self-end sm:pb-2">{copy('stockThresholdProductNote', "The shop's thresholds are used. Choose website-wide thresholds to set the website's own levels.")}</p>
+                  <p data-testid="portal-stock-threshold-product-note" className="text-xs leading-relaxed text-slate-500 sm:col-span-1 xl:col-span-2 sm:self-end sm:pb-2"><Sentences text={copy('stockThresholdProductNote', "The shop's thresholds are used. Choose website-wide thresholds to set the website's own levels.")} /></p>
                 )}
               </div>
             </div>
 
             {canEditConfig ? (
-              <p className="text-xs text-slate-500">{copy('syncSpeedHint', 'Lower values refresh faster but create more requests. Internal preview still reacts to sync events immediately.')}</p>
+              <p className="text-xs text-slate-500"><Sentences text={copy('syncSpeedHint', 'Lower values refresh faster but create more requests. Internal preview still reacts to sync events immediately.')} /></p>
             ) : null}
           </div>
 
@@ -1433,7 +1434,7 @@ function CatalogEditorSurfaceContent() {
                       <DateEntryInput id="portal-announcement-end" name="customer_portal_announcement_end" t={t} value={editorDraft.customer_portal_announcement_end || ''} onChange={(iso) => setDraft('customer_portal_announcement_end', iso)} />
                     </div>
                   </div>
-                  <p className="mt-2 text-xs text-slate-500">{copy('announcementBarDaysHint', 'Both days are included, in Cambodia time. The preview shows the message whatever the days say.')}</p>
+                  <p className="mt-2 text-xs text-slate-500"><Sentences text={copy('announcementBarDaysHint', 'Both days are included, in Cambodia time. The preview shows the message whatever the days say.')} /></p>
                   {announcementIssues.link ? <p role="alert" data-testid="portal-announcement-link-issue" className="ui-error-field mt-1">{copy('announcementBarLinkInvalid', 'The link must start with http:// or https:// and have no spaces.')}</p> : null}
                   {announcementIssues.range ? <p role="alert" data-testid="portal-announcement-range-issue" className="ui-error-field mt-1">{copy('announcementBarRangeInvalid', 'The end day is before the start day.')}</p> : null}
                 </div>
@@ -1602,7 +1603,7 @@ function CatalogEditorSurfaceContent() {
                               aria-describedby={linkRefused(`promo_items[${index}].linkUrl`, item.linkUrl) ? `portal-promo-link-${item.id}-error` : undefined}
                             />
                             {linkRefused(`promo_items[${index}].linkUrl`, item.linkUrl) ? (
-                              <p id={`portal-promo-link-${item.id}-error`} role="alert" className="ui-error-field mt-1">{linkInvalid}</p>
+                              <p id={`portal-promo-link-${item.id}-error`} role="alert" className="ui-error-field mt-1"><Sentences text={linkInvalid} /></p>
                             ) : null}
                           </div>
                         </div>
@@ -1636,7 +1637,7 @@ function CatalogEditorSurfaceContent() {
                   )
                 }) : (
                   <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-4 py-5 text-sm text-slate-500 dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-400">
-                    {copy('noPromotionCards', 'No promotion cards yet. Add one to feature discounts, events, or new arrivals.')}
+                    <Sentences text={copy('noPromotionCards', 'No promotion cards yet. Add one to feature discounts, events, or new arrivals.')} />
                   </div>
                 )}
               </div>
@@ -1795,7 +1796,7 @@ function CatalogEditorSurfaceContent() {
                         <label htmlFor={`portal-about-block-media-${block.id}`} className="block text-sm font-medium text-slate-700">{block.type === 'video' ? copy('videoUrl', 'Video URL') : copy('imageUrl', 'Image URL')}</label>
                         <input id={`portal-about-block-media-${block.id}`} className="input" value={block.mediaUrl || ''} placeholder={block.type === 'video' ? 'https://...' : 'https://... or upload below'} aria-invalid={linkRefused(`about_blocks[${index}].mediaUrl`, block.mediaUrl)} aria-describedby={linkRefused(`about_blocks[${index}].mediaUrl`, block.mediaUrl) ? `portal-about-block-media-${block.id}-error` : undefined} onChange={(event) => updateAboutBlock(block.id, 'mediaUrl', event.target.value)} />
                         {linkRefused(`about_blocks[${index}].mediaUrl`, block.mediaUrl) ? (
-                          <p id={`portal-about-block-media-${block.id}-error`} role="alert" className="ui-error-field">{linkInvalid}</p>
+                          <p id={`portal-about-block-media-${block.id}-error`} role="alert" className="ui-error-field"><Sentences text={linkInvalid} /></p>
                         ) : null}
                         <div className="flex flex-wrap gap-2">
                           <button type="button" className="btn-secondary text-sm" onClick={() => uploadAboutBlockMedia(block.id)} disabled={blockUpload.status === 'uploading'}>
@@ -1835,14 +1836,14 @@ function CatalogEditorSurfaceContent() {
                         ) : null}
                         {blockUpload.processingStatus && blockUpload.processingStatus !== 'idle' && blockUpload.status === 'uploaded' ? (
                           <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
-                            {blockUpload.processingStatus === 'queued'
+                            <Sentences text={blockUpload.processingStatus === 'queued'
                               ? copy('portalUploadQueued', 'Uploaded. Background optimization is running now.')
-                              : copy('portalUploadReady', 'Uploaded and ready.')}
+                              : copy('portalUploadReady', 'Uploaded and ready.')} />
                           </div>
                         ) : null}
                         {blockUpload.error ? (
                           <div role="alert" className="ui-error-field">
-                            {blockUpload.error}
+                            <Sentences text={blockUpload.error} />
                           </div>
                         ) : null}
                         {block.mediaUrl ? (

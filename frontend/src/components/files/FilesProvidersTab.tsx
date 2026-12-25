@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import Save from 'lucide-react/dist/esm/icons/save.js'
 import ShieldCheck from 'lucide-react/dist/esm/icons/shield-check.js'
@@ -201,7 +202,7 @@ export default function FilesProvidersTab({
                     <span className="rounded-full bg-white px-2.5 py-1">{provider.max_input_chars} chars</span>
                     <span className="rounded-full bg-white px-2.5 py-1">{provider.timeout_ms} ms timeout</span>
                   </div>
-                  {provider.last_error ? <div className="ui-error-field mt-2">{provider.last_error}</div> : null}
+                  {provider.last_error ? <div className="ui-error-field mt-2"><Sentences text={provider.last_error} /></div> : null}
                   {provider.notes ? <div className="mt-2 text-sm text-slate-600">{provider.notes}</div> : null}
                 </div>
                 <div className="flex gap-2 overflow-x-auto pb-1">

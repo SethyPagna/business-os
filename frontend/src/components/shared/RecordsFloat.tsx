@@ -38,6 +38,7 @@
 //                             that is VIEW ONLY (no inputs, no actions). The
 //                             "tap a record to view details" hint stays beside
 //                             the count.
+import Sentences from './Sentences.tsx'
 import { useEffect, useMemo, useState } from 'react'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js'
@@ -286,7 +287,7 @@ export default function RecordsFloat({ title, recordKey, load, adapter, createdA
         {loading ? (
           <div className="py-8 text-center text-xs text-gray-400">{t('loading') || 'Loading…'}</div>
         ) : error ? (
-          <div role="alert" className="ui-error">{error}</div>
+          <div role="alert" className="ui-error"><Sentences text={error} /></div>
         ) : visible.length === 0 ? (
           <div className="py-8 text-center text-xs text-gray-400">{t('no_data')}</div>
         ) : (

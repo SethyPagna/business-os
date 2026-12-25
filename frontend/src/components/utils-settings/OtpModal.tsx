@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -371,7 +372,7 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
                 />
               </div>
             ) : null}
-            {error && <div role="alert" className="ui-error">{error}</div>}
+            {error && <div role="alert" className="ui-error"><Sentences text={error} /></div>}
             <div className="grid grid-cols-2 gap-2">
               <button type="submit" className="btn-primary min-w-0 px-2 text-xs" disabled={loading || !password || (otpCurrentlyEnabled && currentCode.length !== 6)}>
                 {tr('continue') || 'Continue'}
@@ -386,7 +387,7 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
         {step === 'loading' && <div className="py-8 text-center text-gray-400">{tr('loading') || 'Loading...'}</div>}
 
         {step === 'error' && (
-          <div role="alert" className="ui-error">{error}</div>
+          <div role="alert" className="ui-error"><Sentences text={error} /></div>
         )}
 
         {step === 'scan' && (
@@ -442,7 +443,7 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
                 autoFocus
               />
             </div>
-            {error && <div role="alert" className="ui-error">{error}</div>}
+            {error && <div role="alert" className="ui-error"><Sentences text={error} /></div>}
             <div className="grid grid-cols-2 gap-2">
               <button type="button" className="btn-primary min-w-0 px-2 text-xs" onClick={handleConfirm} disabled={loading || code.length !== 6}>
                 {loading ? (tr('verifying') || 'Verifying...') : (tr('confirm_enable') || 'Confirm & Enable')}
@@ -501,7 +502,7 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
                 />
               </div>
             ) : null}
-            {error && <div role="alert" className="ui-error">{error}</div>}
+            {error && <div role="alert" className="ui-error"><Sentences text={error} /></div>}
             <div className="grid grid-cols-2 gap-2">
               <button type="button" className="btn-danger min-w-0 px-2 text-xs" onClick={mode === 'recover' ? handleRecoveryReset : handleDisable} disabled={loading || !password || (mode === 'recover' && recoveryConfirmation.trim().toUpperCase() !== 'RESET 2FA')}>
                 {loading

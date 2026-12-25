@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createBusinessDayWatch, listenForBusinessDay, readShowsDay, type ShiftDayRead } from './businessDayWatch.ts'
 import ArrowRightLeft from 'lucide-react/dist/esm/icons/arrow-right-left.js'
@@ -343,7 +344,7 @@ export function LateCloseFields({ reason, time, day, onReason, onTime, disabled 
       <div>
         <span className="block text-xs font-medium leading-relaxed text-zinc-700 dark:text-zinc-200">{timeLabel}</span>
         <TimeEntryInput className="mt-1" value={time} disabled={disabled} onChange={onTime} t={t} ariaLabel={timeLabel} />
-        <p className="mt-1 text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">{t('shift_late_time_hint')}</p>
+        <p className="mt-1 text-[11px] leading-relaxed text-gray-500 dark:text-gray-400"><Sentences text={t('shift_late_time_hint')} /></p>
       </div>
     </>
   )
@@ -501,7 +502,7 @@ function CarryOverIntro({ shift, closeBefore, mustClose = false }: { shift: Shif
   return (
     <>
       <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">
-        {mustClose ? t('shift_must_close_hint') : t('shift_previous_open_hint')}
+        <Sentences text={mustClose ? t('shift_must_close_hint') : t('shift_previous_open_hint')} />
       </p>
       <ShiftHeaderRow shift={shift} />
       <ShiftFactStrip facts={[
@@ -549,7 +550,7 @@ function CarryOverCloseFields({ form, secondary, mustClose = false }: { form: Ca
 
       {/* The opener's blocking modal has no toast to rely on: a refusal stays on screen, with who can still close it. */}
       {mustClose && form.failure ? (
-        <p role="alert" className="ui-error">{form.failure} {t('shift_must_close_ask_admin')}</p>
+        <p role="alert" className="ui-error"><Sentences text={`${form.failure} ${t('shift_must_close_ask_admin')}`} /></p>
       ) : null}
 
       {/* Close writes; the secondary (the opener's way out of POS) only leaves
@@ -700,8 +701,8 @@ export default function ShiftGate({ children, branchId = null, branchName = null
         >
           <div className="space-y-3">
             <p role="status" className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">
-              {fill(retired.mode === 'open_shift' ? 'shift_branch_closed_open_shift'
-                : retired.mode === 'switch' ? 'shift_branch_closed_switch_hint' : 'shift_branch_closed_reload_hint')}
+              <Sentences text={fill(retired.mode === 'open_shift' ? 'shift_branch_closed_open_shift'
+                : retired.mode === 'switch' ? 'shift_branch_closed_switch_hint' : 'shift_branch_closed_reload_hint')} />
             </p>
             <div className="flex flex-wrap items-center justify-end gap-2">
               {retired.mode === 'open_shift' ? (
@@ -759,7 +760,7 @@ export default function ShiftGate({ children, branchId = null, branchName = null
         >
           <div className="space-y-3">
             <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">
-              {t('shift_register_hint')}
+              <Sentences text={t('shift_register_hint')} />
             </p>
 
             {/* The shift's own clock, from first paint. A shift is a span
@@ -1050,7 +1051,7 @@ export function EndShiftButton({ onEnded, branchId = null }: { onEnded?: () => v
         >
           <div className="space-y-3">
             <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">
-              {closed ? t('shift_summary_hint') : t('shift_end_hint')}
+              <Sentences text={closed ? t('shift_summary_hint') : t('shift_end_hint')} />
             </p>
 
             {shift && (

@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import ProductNameRail from '../shared/ProductNameRail'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -1417,7 +1418,7 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
 
         {savedRun || retryError || retryStorageError ? (
           <div role="status" className="m-4 space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-100">
-            <p className="min-w-0 break-words">{savedRun ? (refusedRun ? t('transfer_run_refused') : t('sale_bulk_pending')) : retryError || retryStorageError}</p>
+            <p className="min-w-0 break-words"><Sentences text={savedRun ? (refusedRun ? t('transfer_run_refused') : t('sale_bulk_pending')) : retryError || retryStorageError} /></p>
             {savedRun ? <>
               <p className="break-words text-xs">{t('from_branch')}: {branchNameById(String(savedRun.requests[0].body.fromBranchId))} → {branchNameById(String(savedRun.requests[0].body.toBranchId))} · {t('transfer_reason')}: {String(savedRun.requests[0].body.reason || '')}</p>
               <p className="text-xs">{t('transfer_chunk_progress').replace('{done}', String(savedRun.next)).replace('{total}', String(savedRun.requests.length))}</p>
@@ -1659,7 +1660,7 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
                       })}
                       </div>
                       <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                        {t('transfer_optional_lot_hint') || 'Choose a specific received date only when needed. Otherwise, stock is allocated FIFO from available received dates.'}
+                        <Sentences text={t('transfer_optional_lot_hint') || 'Choose a specific received date only when needed. Otherwise, stock is allocated FIFO from available received dates.'} />
                       </p>
                     </>
                   )}

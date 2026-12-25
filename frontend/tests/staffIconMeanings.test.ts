@@ -71,7 +71,7 @@ const ROWS: Row[] = [
   { file: 'products/surfaces/ProductDetailModal.tsx', meaning: 'Add variant', has: [/<Plus className="h-4 w-4" \/>/], lacks: [icon('plus-circle')] },
   // View, Back, columns, expand, move, warning, error, merge, date, return options
   { file: 'shared/RecordsFloat.tsx', meaning: 'More details', has: [/<Eye className="h-4 w-4"/], lacks: [icon('info')] },
-  { file: 'inventory/InventoryCheckTasksList.tsx', meaning: 'Task details', has: [/<Eye className="h-5 w-5"/], lacks: [icon('info')] },
+  { file: 'inventory/InventoryCheckTaskDetails.tsx', meaning: 'Task details', has: [/<Eye className=\{icon\}/], lacks: [icon('info'), icon('package')] },
   { file: 'notes/NotesPage.tsx', meaning: 'Back', has: [/<ArrowLeft /], lacks: [icon('chevron-left')] },
   { file: 'shared/NotesWidget.tsx', meaning: 'Back', has: [/<ArrowLeft /], lacks: [icon('chevron-left')] },
   { file: 'returns/NewReturnModal.tsx', meaning: 'Back', has: [/<ArrowLeft /], lacks: [icon('chevron-left')] },

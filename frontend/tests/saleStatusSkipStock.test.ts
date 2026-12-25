@@ -92,11 +92,11 @@ runTest('a marked sale shows the no-stock line in the status dialog and both can
 
   assert.match(sales, /stockSkipped: Number\(previousSale\?\.stock_skipped \|\| 0\) === 1/, 'the single cancel prompt carries the mark')
   assert.match(sales, /stockSkipped=\{cancelPrompt\.stockSkipped\}/)
-  assert.match(cancelOne, /\{stockSkipped \? <p[^>]*>\{t\('sale_cancel_no_stock'\)/, 'a visible line, not a hint')
+  assert.match(cancelOne, /\{stockSkipped \? <p[^>]*><Sentences text=\{t\('sale_cancel_no_stock'\)/, 'a visible line, not a hint')
   assert.match(cancelOne, /stockSkipped \? null : tr\('cancel_stock_hint'/, 'no promise of stock for a marked sale')
 
   assert.match(sales, /stockSkipped: Number\(sale\.stock_skipped \|\| 0\) === 1 \}\)\)/, 'each sale of a group carries its own mark')
-  assert.match(cancelMany, /\{sales\[index\]\?\.stockSkipped \? <p[^>]*>\{translate\('sale_cancel_no_stock'/, 'the line shows on the marked sales only')
+  assert.match(cancelMany, /\{sales\[index\]\?\.stockSkipped \? <p[^>]*><Sentences text=\{translate\('sale_cancel_no_stock'/, 'the line shows on the marked sales only')
   assert.match(cancelMany, /sales\.every\(\(sale\) => sale\.stockSkipped\) \? null : translate\('cancel_stock_hint'/)
 })
 

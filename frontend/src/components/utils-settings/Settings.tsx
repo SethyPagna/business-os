@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { isAdminControlUser } from '../../utils/permissions.ts'
@@ -1225,7 +1226,7 @@ export default function Settings() {
 
       {saveError ? (
         <div role="alert" className="ui-error mx-auto mb-4 max-w-[96rem]">
-          {saveError}
+          <Sentences text={saveError} />
         </div>
       ) : null}
 
@@ -1359,7 +1360,7 @@ export default function Settings() {
             </div>
           </div>
           {/* FX-forward-only#264 / Currency-forward-only#388: a neutral note only; a changed rate is stamped on the sales recorded after it and never restates past ones. */}
-          <p data-testid="exchange-rate-forward-only-note" className="mt-2 text-xs leading-relaxed text-gray-500 dark:text-gray-400">{t('exchange_rate_forward_only_note')}</p>
+          <p data-testid="exchange-rate-forward-only-note" className="mt-2 text-xs leading-relaxed text-gray-500 dark:text-gray-400"><Sentences text={t('exchange_rate_forward_only_note')} /></p>
           {/* The owner's tax switch (S4-30, 2026-09-04): "tax can turn on off
               in settings which will show based on that, if off, doesn't show."
               With the key absent it reads as ON only when a rate is set, which
@@ -1371,7 +1372,7 @@ export default function Settings() {
           <label className="mt-4 flex items-center justify-between rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-700 dark:bg-gray-800/70">
             <div className="pr-3">
               <div className="text-sm font-medium text-gray-800 dark:text-gray-100">{t('tax_enabled') || 'Charge tax'}</div>
-              <div className="text-xs text-gray-500 dark:text-gray-400">{t('tax_enabled_desc') || 'When off, no tax is added to a sale and no tax line appears on the receipt or the sale details. Tax already recorded on past sales is kept.'}</div>
+              <div className="text-xs text-gray-500 dark:text-gray-400"><Sentences text={t('tax_enabled_desc') || 'When off, no tax is added to a sale and no tax line appears on the receipt or the sale details. Tax already recorded on past sales is kept.'} /></div>
             </div>
             <input
               type="checkbox"
@@ -1384,7 +1385,7 @@ export default function Settings() {
             <label className="mt-2 flex items-center justify-between rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-700 dark:bg-gray-800/70">
               <div className="pr-3">
                 <div className="text-sm font-medium text-gray-800 dark:text-gray-100">{t('loyalty_points_enabled')}</div>
-                <div className="text-xs text-gray-500 dark:text-gray-400">{t('loyalty_points_enabled_desc')}</div>
+                <div className="text-xs text-gray-500 dark:text-gray-400"><Sentences text={t('loyalty_points_enabled_desc')} /></div>
               </div>
               <input
                 type="checkbox"
@@ -1410,12 +1411,12 @@ export default function Settings() {
               ] as const).map(([value, label, hint]) => (
                 <label key={value} className={`flex cursor-pointer gap-2 rounded-lg border p-3 ${String(form.shift_scope_mode || 'per_account') === value ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/30' : 'border-gray-200 bg-white dark:border-zinc-700 dark:bg-zinc-900'}`}>
                   <input type="radio" name="shift_scope_mode" value={value} checked={String(form.shift_scope_mode || 'per_account') === value} onChange={() => setValue('shift_scope_mode', value)} />
-                  <span><span className="block text-sm font-medium text-gray-800 dark:text-gray-100">{label}</span><span className="mt-0.5 block text-xs text-gray-500 dark:text-gray-400">{hint}</span></span>
+                  <span><span className="block text-sm font-medium text-gray-800 dark:text-gray-100">{label}</span><span className="mt-0.5 block text-xs text-gray-500 dark:text-gray-400"><Sentences text={hint} /></span></span>
                 </label>
               ))}
             </fieldset>
             <label className="mt-3 flex items-start justify-between gap-3 rounded-lg border border-gray-200 bg-white p-3 dark:border-zinc-700 dark:bg-zinc-900">
-              <span><span className="block text-sm font-medium text-gray-800 dark:text-gray-100">{t('settings_shift_exempt_admins') || 'Exempt administrators'}</span><span className="mt-0.5 block text-xs text-gray-500 dark:text-gray-400">{t('settings_shift_exempt_admins_desc') || 'Administrators can enter POS without opening a shift. Turn this off when administrators also operate a cash drawer.'}</span></span>
+              <span><span className="block text-sm font-medium text-gray-800 dark:text-gray-100">{t('settings_shift_exempt_admins') || 'Exempt administrators'}</span><span className="mt-0.5 block text-xs text-gray-500 dark:text-gray-400"><Sentences text={t('settings_shift_exempt_admins_desc') || 'Administrators can enter POS without opening a shift. Turn this off when administrators also operate a cash drawer.'} /></span></span>
               <input type="checkbox" checked={String(form.shift_admin_exempt ?? 'true') !== 'false'} onChange={(event) => setValue('shift_admin_exempt', event.target.checked ? 'true' : 'false')} />
             </label>
           </div>
@@ -1427,7 +1428,7 @@ export default function Settings() {
           <label className="flex items-center justify-between rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-700 dark:bg-gray-800/70">
             <div className="pr-3">
               <div className="text-sm font-medium text-gray-800 dark:text-gray-100">{t('pos_show_item_discount') || 'Show Discount in Cart'}</div>
-              <div className="text-xs text-gray-500 dark:text-gray-400">{t('pos_show_item_discount_desc') || 'Show the original price and savings for each item in the cart when a wholesale price or discount applies. The price can still be changed in the cart either way.'}</div>
+              <div className="text-xs text-gray-500 dark:text-gray-400"><Sentences text={t('pos_show_item_discount_desc') || 'Show the original price and savings for each item in the cart when a wholesale price or discount applies. The price can still be changed in the cart either way.'} /></div>
             </div>
             <input
               type="checkbox"
@@ -1442,7 +1443,7 @@ export default function Settings() {
             </label>
             {field('sale_amendment_window_minutes', t('sale_amendment_window_minutes') || 'Sale edit window (minutes)', 'number', '0')}
             <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-              {t('sale_amendment_window_minutes_desc') || '0 keeps employee sale edits open at all times. A positive value limits edits to that many minutes after the sale.'}
+              <Sentences text={t('sale_amendment_window_minutes_desc') || '0 keeps employee sale edits open at all times. A positive value limits edits to that many minutes after the sale.'} />
             </p>
           </div>
           {/* The "wholesale only > N" automation deferred by migration 0093.
@@ -1454,7 +1455,7 @@ export default function Settings() {
           <label className="flex items-center justify-between rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-700 dark:bg-gray-800/70">
             <div className="pr-3">
               <div className="text-sm font-medium text-gray-800 dark:text-gray-100">{t('pos_wholesale_auto')}</div>
-              <div className="text-xs text-gray-500 dark:text-gray-400">{t('pos_wholesale_auto_desc')}</div>
+              <div className="text-xs text-gray-500 dark:text-gray-400"><Sentences text={t('pos_wholesale_auto_desc')} /></div>
             </div>
             <input
               type="checkbox"
@@ -2263,7 +2264,7 @@ export default function Settings() {
                   />
                 </div>
                 <p className="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
-                  {t('notification_realert_interval_desc') || 'Opening notifications clears the badge. Unresolved alerts can appear again after this interval.'}
+                  <Sentences text={t('notification_realert_interval_desc') || 'Opening notifications clears the badge. Unresolved alerts can appear again after this interval.'} />
                 </p>
               </div>
             </div>
@@ -2327,7 +2328,7 @@ export default function Settings() {
                 <label key={key} className="flex items-center justify-between rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-700 dark:bg-gray-800/70">
                   <div className="pr-3">
                     <div className="text-sm font-medium text-gray-800 dark:text-gray-100">{label}</div>
-                    <div className="text-xs text-gray-500 dark:text-gray-400">{description}</div>
+                    <div className="text-xs text-gray-500 dark:text-gray-400"><Sentences text={description} /></div>
                   </div>
                   <input
                     type="checkbox"
@@ -2372,7 +2373,7 @@ export default function Settings() {
               </div>
               <div className="sm:col-span-2 rounded-xl border border-gray-200 bg-gray-50 px-3 py-3 dark:border-gray-700 dark:bg-gray-800/70">
                 <div className="text-sm font-medium text-gray-800 dark:text-gray-100">{t('telegram_topics_title') || 'Forum topics'}</div>
-                <div className="mt-1 text-xs text-gray-500 dark:text-gray-400">{t('telegram_topics_desc') || 'Send each message type to its own topic in a Telegram forum group. Leave a field empty to send it to the group itself (General).'}</div>
+                <div className="mt-1 text-xs text-gray-500 dark:text-gray-400"><Sentences text={t('telegram_topics_desc') || 'Send each message type to its own topic in a Telegram forum group. Leave a field empty to send it to the group itself (General).'} /></div>
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
                   {[
                     ['telegram_topic_shift', t('telegram_topic_shift_label') || 'Shift reports'],
@@ -2404,7 +2405,7 @@ export default function Settings() {
                   {t('telegram_topics_help') || 'To find a topic ID: open the topic in Telegram, tap Share, copy the link, and use the number after the last slash.'}
                 </p>
                 <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                  {t('telegram_topics_command_help') || 'Or type /settopic <type> inside the topic, e.g. /settopic sales (group admins only). /settopic sales general sends it back to the group. Type /topics to see where each type goes.'}
+                  <Sentences text={t('telegram_topics_command_help') || 'Or type /settopic <type> inside the topic, e.g. /settopic sales (group admins only). /settopic sales general sends it back to the group. Type /topics to see where each type goes.'} />
                 </p>
               </div>
               <div className="sm:col-span-2 flex flex-wrap gap-2 pt-1">
@@ -2416,7 +2417,7 @@ export default function Settings() {
                 </button>
               </div>
               <p className="sm:col-span-2 text-xs text-gray-500 dark:text-gray-400">
-                {t('telegram_help_paragraph')}
+                <Sentences text={t('telegram_help_paragraph')} />
               </p>
               <div className="sm:col-span-2 rounded-xl bg-gray-50 px-3 py-2 text-xs text-gray-600 dark:bg-gray-800/70 dark:text-gray-300">
                 <span className="font-medium">{t('telegram_help_commands_label')}</span> {t('telegram_help_commands_desc')} <code>/today</code>, <code>/sales</code>, <code>/fees</code>, <code>/inventory</code>, <code>/stock</code>, {t('telegram_help_commands_and')} <code>/help</code>. {t('telegram_help_commands_note')}

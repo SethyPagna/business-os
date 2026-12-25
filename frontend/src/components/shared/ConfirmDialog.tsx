@@ -1,6 +1,7 @@
 import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle.js'
 import { createContext, useContext, type ReactNode } from 'react'
 import Modal from './Modal'
+import Sentences from './Sentences.tsx'
 
 // Shared compact "review before you commit" confirmation dialog (Part 563).
 // The single, on-brand answer to the user's "confirm / double-check" ask: one
@@ -106,11 +107,11 @@ export default function ConfirmDialog({
           <div className="ui-error flex items-start gap-2">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <div className="min-w-0">
-              {message || T('are_you_sure', 'Are you sure?')}
+              <Sentences text={message || T('are_you_sure', 'Are you sure?')} />
             </div>
           </div>
         ) : message ? (
-          <p className="font-medium text-gray-900 dark:text-gray-100">{message}</p>
+          <p className="font-medium text-gray-900 dark:text-gray-100"><Sentences text={message} /></p>
         ) : null}
 
         {items && items.length ? (
@@ -126,7 +127,7 @@ export default function ConfirmDialog({
 
         {children}
 
-        {note ? <p className="text-xs text-gray-500 dark:text-gray-400">{note}</p> : null}
+        {note ? <p className="text-xs text-gray-500 dark:text-gray-400"><Sentences text={note} /></p> : null}
 
         <div className="sticky bottom-0 -mx-3 -mb-3 flex gap-3 border-t border-gray-200 bg-white px-3 pb-3 pt-4 sm:-mx-4 sm:-mb-4 sm:px-4 sm:pb-4 dark:border-gray-700 dark:bg-gray-800">
           <button

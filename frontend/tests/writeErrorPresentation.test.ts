@@ -268,6 +268,6 @@ for (const pack of [en, km]) {
 assert.match(en.write_outcome_unknown_bar, /Result unknown\. Check the record first\./)
 assert.match(km.write_outcome_unknown_bar, /ពិនិត្យកំណត់ត្រា/)
 assert.equal(presentWriteError({ code: 'validation_failed' }, translate(en)).barText, en.write_rejected_title)
-assert.match(appSource, /<span className="ui-notice-text">\{(?:notRestartedText \|\| )?presentation\.barText\}<\/span>/, 'the bar draws the sentence, not only the short title')
+assert.match(appSource, /<span className="ui-notice-text"><Sentences text=\{(?:notRestartedText \|\| )?presentation\.barText\} \/><\/span>/, 'the bar draws the sentence, not only the short title')
 
 console.log('write error presentation: all cases pass')

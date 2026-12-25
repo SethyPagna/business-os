@@ -494,6 +494,8 @@ export async function startStage(): Promise<void> {
         resolveId(id) {
           if (id.includes('lucide-react')) return '\0scanner-icon:' + (id.split('/').pop() ?? id).replace(/\.js$/, '')
           if (/shared\/Modal$/.test(id)) return '\0scanner-modal'
+          // The words as written, without the numbered rows (sentencesShown.test.ts covers those).
+          if (/\/Sentences\.tsx$/.test(id)) return '\0scanner-sentences'
           // The decoder imports the retail readers by deep path (never the package root).
           if (id.startsWith(ZXING_DEEP_PREFIX)) return `\0scanner-zxing:${id.slice(ZXING_DEEP_PREFIX.length)}`
           return null
@@ -512,6 +514,7 @@ export async function startStage(): Promise<void> {
                 return React.createElement('div', { role: 'dialog' }, children)
               }`
           }
+          if (id === '\0scanner-sentences') return 'export default function Sentences(props) { return props.text ?? null }'
           if (id.startsWith('\0scanner-zxing:')) return ZXING_STUBS[id.slice('\0scanner-zxing:'.length)]
           return null
         },

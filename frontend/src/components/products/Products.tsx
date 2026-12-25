@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import type { MergeCostReview } from '../../api/productWriteTransport.ts'
 import { loadErrorClass } from '../../api/readBudgetShed.ts'
 import { priceText } from '../../utils/pricing.ts'
@@ -5655,7 +5656,7 @@ function ProductsFullEditor() {
             </div>
             {canManageLookups && can('products', 'edit') && catalogPricePending.length > 0 ? (
               <div className="mt-2 text-xs text-amber-700 dark:text-amber-300">
-                <p>{tr('bulk_price_pending_recovery', 'This saved adjustment may already have completed. Recover the original request without applying it again.')}</p>
+                <p><Sentences text={tr('bulk_price_pending_recovery', 'This saved adjustment may already have completed. Recover the original request without applying it again.')} /></p>
                 {catalogPricePending.map(saved => <button key={saved.payload.client_request_id} disabled={bulkActionBusy} className="btn-secondary mt-1 mr-2 px-3 py-1 text-xs" onClick={() => runBulkPriceAdjustAllProducts(saved)}>
                   {tr('bulk_price_recover_saved', 'Recover saved adjustment')}: {saved.payload.direction === 'decrease' ? '−' : '+'}{saved.payload.amount} · {saved.payload.fields.map(bulkFieldLabel).join(', ')}
                 </button>)}

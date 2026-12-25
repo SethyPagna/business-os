@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 
 // Owner, 5 Oct 2026: "a Settings page once went blank after saving".
@@ -45,7 +46,7 @@ export default class SettingsRenderBoundary extends Component<SettingsRenderBoun
     if (!this.state.error) return this.props.children
     return (
       <div role="alert" className="ui-error">
-        <p className="font-medium">{this.props.message}</p>
+        <p className="font-medium"><Sentences text={this.props.message} /></p>
         <p className="mt-1 break-words font-mono text-xs opacity-80">{describeRenderFailure(this.state.error)}</p>
         <button type="button" className="btn-secondary mt-3 text-xs" onClick={() => this.setState({ error: null })}>
           {this.props.actionLabel}

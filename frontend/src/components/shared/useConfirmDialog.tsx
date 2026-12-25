@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useApp as useAppHook } from '../../app/AppContextCore.tsx'
 import ConfirmDialog, { type ConfirmDialogLayer, type ConfirmReviewItem } from './ConfirmDialog'
+import Sentences from './Sentences.tsx'
 
 // The awaitable form of the shared ConfirmDialog -- the drop-in replacement
 // for `if (!window.confirm(text)) return` (FX-ui, 27 Sep 2026). The owner
@@ -184,7 +185,7 @@ export function useConfirmDialog(t?: Translate) {
             onChange={(event) => { passwordRef.current = event.target.value; setPassword(event.target.value) }}
             onKeyDown={(event) => { if (event.key === 'Enter' && passwordRef.current) { event.preventDefault(); void submitPassword() } }}
           />
-          {passwordError ? <p role="alert" className="ui-error-field mt-1">{passwordError}</p> : null}
+          {passwordError ? <p role="alert" className="ui-error-field mt-1"><Sentences text={passwordError} /></p> : null}
         </div>
       ) : null}
     </ConfirmDialog>

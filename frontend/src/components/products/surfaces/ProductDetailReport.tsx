@@ -1,3 +1,4 @@
+import Sentences from '../../shared/Sentences.tsx'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { supplierDisplay } from '../../../utils/supplierDisplay.ts'
 import { createPortal } from 'react-dom'
@@ -546,7 +547,7 @@ export default function ProductDetailReport({ productId, barcode, t, fmtUSD, lea
       <Pill section="movements" label={tr('stock_change_ledger', 'Stock Changes')} count={movementsTotal} loading={movementsLoading} />
       <Pill section="sales" label={tr('sales', 'Sales')} count={salesTxCount} loading={reportLoading} />
       <Pill section="suppliers" label={tr('suppliers', 'Suppliers')} count={suppliersCount} loading={reportLoading} />
-      {loadError ? <p role="alert" className="ui-error basis-full">{loadError}</p> : null}
+      {loadError ? <p role="alert" className="ui-error basis-full"><Sentences text={loadError} /></p> : null}
 
       {active && typeof document !== 'undefined' ? createPortal((
         <div

@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Modal from '../shared/Modal'
 import StatsRangeRow from '../shared/StatsRangeRow.tsx'
@@ -154,7 +155,7 @@ export default function CustomerPurchasesReportModal({ customerId, customerName,
 
         {error ? (
           <div className="ui-error">
-            {error}
+            <Sentences text={error} />
             <button type="button" className="ml-2 font-medium underline underline-offset-2" onClick={() => load()}>{tr(t, 'try_again', 'Try again')}</button>
           </div>
         ) : loading ? (

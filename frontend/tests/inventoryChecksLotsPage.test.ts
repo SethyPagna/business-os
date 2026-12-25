@@ -162,10 +162,10 @@ try {
     const surface = await mount()
     const rail = inside(surface, 'data-inventory-check-status-rail')
     const labels = rail.querySelectorAll('button').map(node => node.textContent)
-    assert.deepEqual(labels, ['all', 'Not checked5', 'Waiting for approval1'], 'every status in ONE rail, with how many are in it')
+    assert.deepEqual(labels, ['all', 'Not checked5', 'Attention!1'], 'every status in ONE rail, with how many are in it')
     assert.ok(String(rail.getAttribute('class') ?? '').includes('chip-rail'), 'the shared rail: it scrolls sideways and never wraps')
     const before = lists.length
-    await surface.click(surface.button('Waiting for approval', rail))
+    await surface.click(surface.button('Attention!', rail))
     assert.ok(lists.length > before && lists.at(-1)!.get('checkState') === 'waiting', 'a tap on a status asks the list for it')
     await surface.unmount()
   }
@@ -621,7 +621,7 @@ try {
     await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === 'filters', 'Filters trigger'))
     assert.equal(surface.findAll(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === 'Stats').length + surface.findAll(node => node.getAttribute('data-stat-card') !== null).length, 0, 'G13: no stat-card selector beside the rail')
     const before = lists.length
-    await surface.click(surface.button('Waiting for approval', inside(surface, 'data-inventory-check-status-rail')))
+    await surface.click(surface.button('Attention!', inside(surface, 'data-inventory-check-status-rail')))
     await new Promise(resolve => setTimeout(resolve, 400))
     assert.equal(lists.filter(query => query.get('checkState') === 'pending').length, 1, 'G12: the refused status was asked once and never repeated')
     assert.ok(lists.length <= before + 2, 'at most one retry (All is the page Products already holds, so it may need no read at all)')
@@ -765,7 +765,7 @@ try {
     if (sortSection.querySelectorAll('[role="option"]').length === 0) await surface.click(surface.button(/./, sortSection))
     assert.equal(sortOption().length, 0, 'no date order while All is chosen')
     await surface.click(trigger())
-    await surface.click(surface.button('Waiting for approval', inside(surface, 'data-inventory-check-status-rail')))
+    await surface.click(surface.button('Attention!', inside(surface, 'data-inventory-check-status-rail')))
     await surface.click(trigger())
     sortSection = surface.find(node => node.getAttribute('data-filter-menu-section') === 'sort', 'sort section')
     if (sortSection.querySelectorAll('[role="option"]').length === 0) await surface.click(surface.button(/./, sortSection))

@@ -10,6 +10,7 @@
 // again, because /api/portal/auth/signup is public and a checkbox is only a
 // prompt.
 import type { ReactNode } from 'react'
+import Sentences from '../../shared/Sentences.tsx'
 import { LegalInlineLink } from './LegalPages.tsx'
 import { LEGAL_PAGE_TITLE_KEY, legalText } from './legalContent.ts'
 
@@ -88,7 +89,7 @@ export default function SignupConsentField({
         </label>
       </div>
       {error ? (
-        <p id={errorId} role="alert" className="ui-error-field mt-1.5">{error}</p>
+        <p id={errorId} role="alert" className="ui-error-field mt-1.5"><Sentences text={error} /></p>
       ) : null}
     </div>
   )

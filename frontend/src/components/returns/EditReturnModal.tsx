@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import Minus from 'lucide-react/dist/esm/icons/minus.js'
 import Plus from 'lucide-react/dist/esm/icons/plus.js'
@@ -354,7 +355,7 @@ export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLates
     <div className="modal-viewport-safe fixed inset-0 z-[1050] flex items-end justify-center bg-black/50 sm:items-center sm:p-4">
       <div role="dialog" aria-modal="true" aria-label={T('edit_return', 'Edit Return')} className="modal-panel-safe w-full rounded-t-2xl bg-white p-4 dark:bg-gray-800 sm:max-w-lg sm:rounded-2xl">
         <h2 className="text-lg font-bold">{T('edit_return', 'Edit Return')}</h2>
-        <p className="my-4 text-sm leading-relaxed" role="status" data-return-edit-lock={editLock}>{T('return_v1_edit_unavailable', 'This net-refund return cannot be edited in this version. Its saved refund remains unchanged.')}</p>
+        <p className="my-4 text-sm leading-relaxed" role="status" data-return-edit-lock={editLock}><Sentences text={T('return_v1_edit_unavailable', 'This net-refund return cannot be edited in this version. Its saved refund remains unchanged.')} /></p>
         <div className="mb-4 flex justify-between"><span>{T('refund', 'Refund')}</span><span>{fmtUSD(toNumber(ret.total_refund_usd))}</span></div>
         <button type="button" className="btn-secondary w-full" onClick={onClose}>{T('close', 'Close')}</button>
       </div>
@@ -378,14 +379,14 @@ export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLates
 
         {activePendingRequest ? (
           <div role="status" data-needs-reconciliation={activePendingRequest.needsReconciliation || undefined} className="mx-4 mt-4 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-100">
-            {activePendingRequest.needsReconciliation
+            <Sentences text={activePendingRequest.needsReconciliation
               ? T('sale_bulk_discard_warning', 'Discard this retry? The previous change may already have succeeded. Check sales and history before starting another request.')
-              : T('sale_bulk_pending', 'A previous request has an unknown outcome. Retry the original request or discard it before starting another.')}
+              : T('sale_bulk_pending', 'A previous request has an unknown outcome. Retry the original request or discard it before starting another.')} />
           </div>
         ) : null}
         {conflicted ? (
           <div role="alert" data-return-edit-conflict="" className="ui-error mx-4 mt-4 flex items-start justify-between gap-2">
-            <span>{T('write_conflict_older_version', 'Changed on another device.').replace('{entityLower}', T('return', 'return').toLowerCase())}</span>
+            <span><Sentences text={T('write_conflict_older_version', 'Changed on another device.').replace('{entityLower}', T('return', 'return').toLowerCase())} /></span>
             {onReloadLatest ? <button type="button" disabled={submitting} onClick={onReloadLatest} className="shrink-0 rounded border border-red-300 px-2 py-1 font-semibold dark:border-red-700">{T('write_conflict_reload_latest', 'Reload latest')}</button> : null}
           </div>
         ) : null}
@@ -529,7 +530,7 @@ export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLates
           {/* Summary */}
           {keepsNoLine ? (
             <div role="alert" data-return-edit-empty="" className="ui-error">
-              {emptyEditText}
+              <Sentences text={emptyEditText} />
             </div>
           ) : (
             <div className="bg-gray-50 dark:bg-gray-700/50 rounded-xl p-3 flex justify-between font-bold text-gray-900 dark:text-white">

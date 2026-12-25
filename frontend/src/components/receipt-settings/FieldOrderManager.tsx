@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useState } from 'react'
 import type { DragEvent } from 'react'
 import ArrowDown from 'lucide-react/dist/esm/icons/arrow-down.js'
@@ -127,7 +128,7 @@ export default function FieldOrderManager({ order, onChange, t: tProp }: FieldOr
   return (
     <div>
       <div className="mb-4 rounded-lg bg-blue-50 p-3 text-xs text-blue-700 dark:bg-blue-900/20 dark:text-blue-300">
-        {t('receipt_order_drag_hint', 'Drag rows to reorder receipt sections. Add divider lines anywhere to separate groups on the printed receipt.')}
+        <Sentences text={t('receipt_order_drag_hint', 'Drag rows to reorder receipt sections. Add divider lines anywhere to separate groups on the printed receipt.')} />
       </div>
 
       <div className="mb-3 flex gap-2">

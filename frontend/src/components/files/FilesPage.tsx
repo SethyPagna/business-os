@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import type { ChangeEvent, ComponentProps, ComponentType, ReactNode } from 'react'
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import { fmtDateTime24, parseServerTimestampMs } from '../../utils/formatters.ts'
@@ -443,7 +444,7 @@ function AssetPreviewModal({ asset, onClose, canManage, notify, filesApi, onRewi
         <div className="rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-700">
           <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Used by</div>
           {usageError ? (
-            <div className="ui-error-field">{usageError}</div>
+            <div className="ui-error-field"><Sentences text={usageError} /></div>
           ) : !usage ? (
             <div className="text-xs text-slate-400">Loading usage…</div>
           ) : referenceCount === 0 && promotionReferences.length === 0 && usage.settings.length === 0 ? (
@@ -1548,7 +1549,7 @@ export default function FilesPage() {
         <>
           {canRemoveStoredProviders && providers.length > 0 ? (
             <div className="mb-2 rounded-2xl border border-slate-200 bg-white p-3 text-sm dark:border-slate-700 dark:bg-slate-900" data-testid="library-ai-removal-only">
-              <p className="text-slate-600 dark:text-slate-300">{tr('plan_ai_remove_stored', 'The AI assistant is not in your plan. Saved AI keys are still stored.')}</p>
+              <p className="text-slate-600 dark:text-slate-300"><Sentences text={tr('plan_ai_remove_stored', 'The AI assistant is not in your plan. Saved AI keys are still stored.')} /></p>
               <ul className="mt-2 space-y-1">
                 {providers.map((provider) => (
                   <li key={String(provider.id)} className="flex flex-wrap items-center justify-between gap-2">
@@ -1596,12 +1597,12 @@ export default function FilesPage() {
                 <input id="library-upload-file" name="library_upload_file" type="file" accept="image/*,video/mp4,video/quicktime,video/webm" className="hidden" onChange={handleUpload} disabled={uploading || deletingAssetId != null} />
               </label>
               <p className="basis-full text-right text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                {tr('library_upload_media_hint', 'Images (JPEG, PNG, WebP, GIF, AVIF) and videos (MP4, MOV, WebM) only. Up to {mb} MB each.').replace('{mb}', String(MAX_UPLOAD_MEGABYTES))}
+                <Sentences text={tr('library_upload_media_hint', 'Images (JPEG, PNG, WebP, GIF, AVIF) and videos (MP4, MOV, WebM) only. Up to {mb} MB each.').replace('{mb}', String(MAX_UPLOAD_MEGABYTES))} />
               </p>
             </div>
           ) : (
             <div className="mb-2 rounded-xl border border-dashed border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-500 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-400">
-              {tr('library_view_only_hint', 'You can browse and preview the library. Uploading, downloading, renaming, and deleting need Full Access to Library.')}
+              <Sentences text={tr('library_view_only_hint', 'You can browse and preview the library. Uploading, downloading, renaming, and deleting need Full Access to Library.')} />
             </div>
           )}
 
@@ -1982,7 +1983,7 @@ export default function FilesPage() {
         <Modal title={tr('delete_files', 'Delete files')} onClose={closeBulkDeleteConfirm} size="sm" unsavedChanges="read-only">
           <div className="flex flex-col gap-4">
             <p className="text-sm text-slate-700 dark:text-slate-200">
-              {selectedAssets.length - bulkDeletableAssets.length > 0
+              <Sentences text={selectedAssets.length - bulkDeletableAssets.length > 0
                 ? tr(
                   'delete_selected_partial_confirm',
                   `Delete ${bulkDeletableAssets.length} selected files? ${selectedAssets.length - bulkDeletableAssets.length} file(s) are still in use and will be skipped.`,
@@ -1992,7 +1993,7 @@ export default function FilesPage() {
                   'delete_selected_confirm',
                   `Delete ${bulkDeletableAssets.length} selected file(s)?`,
                   `លុបឯកសារដែលបានជ្រើស ${bulkDeletableAssets.length} មែនទេ?`,
-                )}
+                )} />
             </p>
             <div>
               <label className="mb-1 block text-sm text-slate-600 dark:text-slate-300">

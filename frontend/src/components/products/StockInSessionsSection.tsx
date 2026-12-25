@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supplierDisplay } from '../../utils/supplierDisplay.ts'
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
@@ -621,7 +622,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
       <ScanSearchButton onDetected={changeSearch} t={t} />
     </div>
     <div className="flex justify-center"><TopPager>{pager}</TopPager></div>
-    {loading ? <div className="py-10 text-center text-sm text-gray-400">{tr('loading', 'Loading')}…</div> : loadError ? <div role="alert" className="ui-error py-4 text-center"><p>{loadError}</p><button type="button" className="btn-secondary mt-3 h-9 px-3 text-xs" onClick={() => void load()}>{tr('retry', 'Retry')}</button></div> : !sessions.length ? <div className="rounded-xl border border-dashed border-gray-200 py-10 text-center text-sm text-gray-400 dark:border-gray-700">{tr('no_stock_sessions', 'No stock-in sessions found')}</div> : (<>
+    {loading ? <div className="py-10 text-center text-sm text-gray-400">{tr('loading', 'Loading')}…</div> : loadError ? <div role="alert" className="ui-error py-4 text-center"><p><Sentences text={loadError} /></p><button type="button" className="btn-secondary mt-3 h-9 px-3 text-xs" onClick={() => void load()}>{tr('retry', 'Retry')}</button></div> : !sessions.length ? <div className="rounded-xl border border-dashed border-gray-200 py-10 text-center text-sm text-gray-400 dark:border-gray-700">{tr('no_stock_sessions', 'No stock-in sessions found')}</div> : (<>
       <div className="desktop-dense-only dense-data-shell">
         <div className="scroll-x">
           <table className="dense-data-table min-w-[900px]" aria-label={tr('stock_in_sessions', 'Stock-in Sessions')}>
@@ -679,7 +680,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
               <DateEntryInput className="h-10 w-full pl-8 text-sm" t={t} ariaLabel={dueDateLabel} placeholder={dueDateLabel} disabled={editPayment !== 'credit'} value={editPayment === 'credit' ? String(editCreditDueDate || '').slice(0, 10) : ''} onChange={(iso) => setEditCreditDueDate(iso)} />
             </IconField>
           </div>
-          {selected.hasSharedBatch || selected.hasMixedHeader ? <div className="text-[11px] text-amber-700 dark:text-amber-300">{tr('shared_batch_session_edit_blocked', 'This session contains shared received dates or mixed linked headers. Review its receipts before editing; changing them together could rewrite another session.')}</div> : null}
+          {selected.hasSharedBatch || selected.hasMixedHeader ? <div className="text-[11px] text-amber-700 dark:text-amber-300"><Sentences text={tr('shared_batch_session_edit_blocked', 'This session contains shared received dates or mixed linked headers. Review its receipts before editing; changing them together could rewrite another session.')} /></div> : null}
         </div> : <div className="grid grid-cols-2 gap-x-3 gap-y-1 rounded-lg bg-gray-50 p-2.5 text-xs dark:bg-gray-800/60 sm:grid-cols-4">
           <div className="col-span-2 min-w-0 sm:col-span-1"><div className="detail-scroll-text font-semibold text-gray-900 dark:text-white">{selected.supplier.supplierName || tr('no_supplier_recorded', 'No supplier')}</div><div className="detail-scroll-text text-gray-400">{selected.branchName || '—'}</div></div>
           <div><div className="text-gray-400">{tr('received_date', 'Received date')}</div><div className="text-gray-700 dark:text-gray-200">{fmtDate(selected.receivedDate || selected.createdAt)}</div></div>
@@ -706,8 +707,8 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
               <input className="input h-10 w-full pl-8 text-sm" maxLength={512} aria-label={tr('reason', 'Reason')} value={lineEdit.draft.reason} placeholder={tr('stock_in_line_edit_reason_placeholder', 'Optional, e.g. typo on the invoice')} onChange={(event) => patchLineDraft({ reason: event.target.value })} />
             </IconField>
           </fieldset>
-          <div className="text-[11px] text-gray-500 dark:text-gray-400">{tr('stock_in_line_edit_hint', 'Lowering the quantity is recorded as a correction, not a loss. Units already sold cannot be taken back.')}</div>
-          {pendingAttempt ? <p role="status" className="text-[11px] text-amber-700 dark:text-amber-300">{tr('stock_in_line_pending', 'This edit is not confirmed yet. Retry to check it before making another change.')}</p> : null}
+          <div className="text-[11px] text-gray-500 dark:text-gray-400"><Sentences text={tr('stock_in_line_edit_hint', 'Lowering the quantity is recorded as a correction, not a loss. Units already sold cannot be taken back.')} /></div>
+          {pendingAttempt ? <p role="status" className="text-[11px] text-amber-700 dark:text-amber-300"><Sentences text={tr('stock_in_line_pending', 'This edit is not confirmed yet. Retry to check it before making another change.')} /></p> : null}
           <div className="compact-action-row"><button type="button" disabled={busy || (pendingAttempt != null && pendingAttempt.actorId !== actorRef.current)} className="btn-primary h-8 px-2.5 text-xs" onClick={() => void saveLineEdit()}>{pendingAttempt ? tr('retry', 'Retry') : tr('save', 'Save')}</button><button type="button" disabled={busy || Boolean(pendingAttempt)} className="btn-secondary h-8 px-2.5 text-xs" onClick={cancelLineEdit}>{tr('cancel', 'Cancel')}</button></div>
         </div> : null}
         <div className="desktop-dense-only dense-data-shell">

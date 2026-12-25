@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import History from 'lucide-react/dist/esm/icons/history.js'
 import Modal from '../shared/Modal'
 import { translateMovementRowType } from './movementGroups'
@@ -68,7 +69,7 @@ export default function ProductHistoryPreviewModal({ state, onClose, onRetry, on
         <div className="py-8 text-center text-sm text-gray-400">{T('loading', 'Loading...')}</div>
       ) : error ? (
         <div className="py-6 text-center">
-          <p role="alert" className="ui-error">{error}</p>
+          <p role="alert" className="ui-error"><Sentences text={error} /></p>
           <button
             type="button"
             onClick={() => onRetry(product)}

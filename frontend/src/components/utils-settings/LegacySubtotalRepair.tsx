@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import AlertCircle from 'lucide-react/dist/esm/icons/alert-circle.js'
 import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle.js'
@@ -156,7 +157,7 @@ function LegacySubtotalRepair() {
             {repairTitle}
           </h2>
           <p className="mt-1 text-xs text-gray-600 dark:text-gray-300">
-            {T('legacy_subtotal_desc', 'A fixed, backup-first correction for 22 imported paid sales. This is separate from destructive migration finalization and accepts no SQL or files.')}
+            <Sentences text={T('legacy_subtotal_desc', 'A fixed, backup-first correction for 22 imported paid sales. This is separate from destructive migration finalization and accepts no SQL or files.')} />
           </p>
         </div>
       </div>
@@ -196,7 +197,7 @@ function LegacySubtotalRepair() {
 
       {previewError ? (
         <div className="ui-error mt-3" role="alert">
-          <span className="font-semibold">{T('legacy_subtotal_not_ready', 'Repair not ready')}:</span> {previewError}
+          <span className="font-semibold">{T('legacy_subtotal_not_ready', 'Repair not ready')}:</span> <Sentences text={previewError} />
         </div>
       ) : null}
 
@@ -270,9 +271,7 @@ function LegacySubtotalRepair() {
                 <div className={`flex items-start gap-2 rounded-lg border p-2 text-xs ${needsNewPreview ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200' : 'ui-error'}`} role="alert">
                   {needsNewPreview ? <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> : <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />}
                   <span>
-                    {applyFailure.message}
-                    {applyFailure.uncertain ? ` ${T('legacy_subtotal_uncertain_hint', 'The result is uncertain. Retry sends the exact same frozen request; it does not generate a new manifest.')}` : ''}
-                    {needsNewPreview ? ` ${T('legacy_subtotal_conflict_hint', 'The records changed, so this request cannot be reused. Load and review a new preview explicitly.')}` : ''}
+                    <Sentences text={`${applyFailure.message}${applyFailure.uncertain ? ` ${T('legacy_subtotal_uncertain_hint', 'The result is uncertain. Retry sends the exact same frozen request; it does not generate a new manifest.')}` : ''}${needsNewPreview ? ` ${T('legacy_subtotal_conflict_hint', 'The records changed, so this request cannot be reused. Load and review a new preview explicitly.')}` : ''}`} />
                   </span>
                 </div>
               ) : null}

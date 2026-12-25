@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
 import { lazyRetry } from '../../utils/lazyImport.ts'
@@ -1663,9 +1664,9 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
     <div className={`${embedded ? '' : 'page-scroll '}flex flex-col p-3 sm:p-6`}>
       {activePendingHistoryRequest ? (
         <div data-needs-reconciliation={activePendingHistoryRequest.needsReconciliation || undefined} className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
-          <span className="min-w-0 flex-1">{activePendingHistoryRequest.needsReconciliation
+          <span className="min-w-0 flex-1"><Sentences text={activePendingHistoryRequest.needsReconciliation
             ? tr('sale_bulk_discard_warning', 'Discard this retry? The previous change may already have succeeded. Check sales and history before starting another request.')
-            : tr('sale_bulk_pending', 'A previous request has an unknown outcome. Retry the original request or discard it before starting another.')}</span>
+            : tr('sale_bulk_pending', 'A previous request has an unknown outcome. Retry the original request or discard it before starting another.')} /></span>
           <button type="button" className="btn-secondary" disabled={historyRestoreSaving} onClick={() => {
             void retryPendingReturnHistoryRequest()
               .catch((error) => notify(String((error as { message?: unknown })?.message || error), 'error'))
@@ -1682,7 +1683,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
       ) : null}
       {canBulkReturns && pendingBulkRequest ? (
         <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
-          <span className="min-w-0 flex-1">{tr('return_bulk_pending', 'A previous bulk action has an unknown outcome. Retry that exact request or discard it after checking Returns and History.', 'សកម្មភាពជាក្រុមមុនមានលទ្ធផលមិនទាន់ច្បាស់។ សូមសាកល្បងសំណើដដែលឡើងវិញ ឬបោះបង់បន្ទាប់ពីពិនិត្យការប្រគល់មកវិញ និងប្រវត្តិ។')}</span>
+          <span className="min-w-0 flex-1"><Sentences text={tr('return_bulk_pending', 'A previous bulk action has an unknown outcome. Retry that exact request or discard it after checking Returns and History.', 'សកម្មភាពជាក្រុមមុនមានលទ្ធផលមិនទាន់ច្បាស់។ សូមសាកល្បងសំណើដដែលឡើងវិញ ឬបោះបង់បន្ទាប់ពីពិនិត្យការប្រគល់មកវិញ និងប្រវត្តិ។')} /></span>
           <button type="button" className="btn-secondary" disabled={bulkActionSaving} onClick={() => { void applyBulkAction(pendingBulkRequest).catch(() => {}) }}>{tr('retry_original_request', 'Retry original request', 'សាកល្បងសំណើដើមឡើងវិញ')}</button>
           <button type="button" className="btn-secondary" onClick={() => {
             void confirmDiscardRetry(tr('discard_bulk_retry_warning', 'Discard this retry? The previous action may already have succeeded. Check Returns and History first.', 'បោះបង់ការសាកល្បងនេះ? សកម្មភាពមុនអាចបានជោគជ័យរួចហើយ។ សូមពិនិត្យការប្រគល់មកវិញ និងប្រវត្តិជាមុន។')).then((confirmed) => { if (confirmed) savePendingBulkRequest(null) })
@@ -1937,7 +1938,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
         >
           <div data-return-edit-load-failure="">
             <p role="alert" className="ui-error">
-              {tr('return_edit_load_failed', 'The lines of this return could not be loaded, so it cannot be edited yet. Nothing was changed.')}
+              <Sentences text={tr('return_edit_load_failed', 'The lines of this return could not be loaded, so it cannot be edited yet. Nothing was changed.')} />
             </p>
             <div className="mt-4 flex justify-end">
               <button type="button" className="btn-primary inline-flex items-center gap-1.5 text-sm" onClick={() => { void handleOpenEdit(editLoadFailure) }}>

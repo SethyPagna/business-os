@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useEffect, useRef, useState } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle.js'
@@ -193,7 +194,7 @@ function ConfirmReset({
         </div>
         <div>
           <h2 className={`mb-1 text-base font-semibold ${color === 'red' ? 'text-red-700 dark:text-red-400' : 'text-red-800 dark:text-red-300'}`}>{title}</h2>
-          <p className="text-sm text-gray-500 dark:text-gray-400">{description}</p>
+          <p className="text-sm text-gray-500 dark:text-gray-400"><Sentences text={description} /></p>
         </div>
       </div>
 
@@ -243,7 +244,7 @@ function ConfirmReset({
                   onChange={(event) => setCurrentPassword(event.target.value)}
                 />
               </label>
-              <p className="text-xs text-gray-500 dark:text-gray-400">{T('reset_password_hint', 'Enter your current password to confirm. A fresh backup is taken before anything is deleted.')}</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400"><Sentences text={T('reset_password_hint', 'Enter your current password to confirm. A fresh backup is taken before anything is deleted.')} /></p>
             </>
           ) : null}
           <div className="flex gap-3">
@@ -258,7 +259,7 @@ function ConfirmReset({
           </div>
           {showSlowHint ? (
             <p className="text-xs text-gray-500 dark:text-gray-400">
-              {T('reset_slow_hint', "Still working -- this can take a few minutes if there's a lot of stored data. Don't close this page.")}
+              <Sentences text={T('reset_slow_hint', "Still working -- this can take a few minutes if there's a lot of stored data. Don't close this page.")} />
             </p>
           ) : null}
         </div>
@@ -761,7 +762,7 @@ function FactoryReset({ actionHistory = null }: ResetPanelProps) {
         </div>
         <div>
           <h2 className="mb-1 text-base font-semibold text-red-800 dark:text-red-300">{T('factory_reset_label', 'Factory Reset')}</h2>
-          <p className="text-sm text-red-700 dark:text-red-400">{T('factory_reset_desc', 'Deletes everything: all data including returns, all uploaded images, all users except the primary admin, all roles, all settings. Returns the app to factory defaults.')}</p>
+          <p className="text-sm text-red-700 dark:text-red-400"><Sentences text={T('factory_reset_desc', 'Deletes everything: all data including returns, all uploaded images, all users except the primary admin, all roles, all settings. Returns the app to factory defaults.')} /></p>
           <p className="mt-1 text-xs font-bold text-red-600 dark:text-red-400">{T('cannot_be_undone', 'This cannot be undone.')}</p>
         </div>
       </div>
@@ -820,7 +821,7 @@ function FactoryReset({ actionHistory = null }: ResetPanelProps) {
               onChange={(event) => setCurrentPassword(event.target.value)}
             />
           </label>
-          <p className="text-xs text-red-600 dark:text-red-400">{T('factory_reset_password_hint', 'Enter your current password. A full backup is taken before anything is deleted.')}</p>
+          <p className="text-xs text-red-600 dark:text-red-400"><Sentences text={T('factory_reset_password_hint', 'Enter your current password. A full backup is taken before anything is deleted.')} /></p>
           <div className="flex gap-3">
             <button onClick={doFactoryReset} disabled={!canFactoryReset || !acknowledged || typed !== CONFIRM_WORD || !currentPassword || working} className="rounded-lg bg-red-700 px-4 py-2 text-sm font-bold text-white hover:bg-red-800 disabled:opacity-40">
               {working ? `${T('reset_working', 'Resetting...')}${showSlowHint ? ` ${elapsedSeconds}s` : ''}` : T('factory_reset_label', 'Factory Reset')}
@@ -829,7 +830,7 @@ function FactoryReset({ actionHistory = null }: ResetPanelProps) {
           </div>
           {showSlowHint ? (
             <p className="text-xs text-gray-500 dark:text-gray-400">
-              {T('reset_slow_hint', "Still working -- this can take a few minutes if there's a lot of stored data. Don't close this page.")}
+              <Sentences text={T('reset_slow_hint', "Still working -- this can take a few minutes if there's a lot of stored data. Don't close this page.")} />
             </p>
           ) : null}
         </div>
@@ -927,7 +928,7 @@ function MigrationFinalize({ actionHistory = null }: ResetPanelProps) {
           <div className="min-w-0">
             <h2 className="mb-1 text-base font-semibold text-gray-800 dark:text-gray-200">{T('finalize_title', 'Finalize migration')}</h2>
             <p className="text-sm text-gray-500 dark:text-gray-400">
-              {T('finalize_desc', 'The last two old-system import steps, run in order: zero the live stock, re-import the product files, then park the historical received dates. Each takes a fresh backup first. Only run this right after the history import — never on a running store.')}
+              <Sentences text={T('finalize_desc', 'The last two old-system import steps, run in order: zero the live stock, re-import the product files, then park the historical received dates. Each takes a fresh backup first. Only run this right after the history import — never on a running store.')} />
             </p>
           </div>
         </div>
@@ -986,13 +987,13 @@ function MigrationFinalize({ actionHistory = null }: ResetPanelProps) {
             <div>
               <h2 className="mb-1 text-base font-semibold text-gray-800 dark:text-gray-200">{T('finalize_reimport_title', 'Step 2 — Re-import the product files')}</h2>
               <p className="text-sm text-gray-500 dark:text-gray-400">
-                {T('finalize_reimport_desc', 'This step is a file upload, so it happens on the Products page — it cannot be run from here. Open Products → Manage → Import → Add / Update, and re-import BOTH product files (the main catalog file, then the extra-products file), in Add / Update mode — never the Replace tab. Matched rows add their stock onto zero, landing exactly on the template numbers.')}
+                <Sentences text={T('finalize_reimport_desc','This step is a file upload, so it happens on the Products page — it cannot be run from here. Open Products → Manage → Import → Add / Update, and re-import BOTH product files (the main catalog file, then the extra-products file), in Add / Update mode — never the Replace tab. Matched rows add their stock onto zero, landing exactly on the template numbers.')} />
               </p>
             </div>
           </div>
           <label className="flex items-start gap-2 text-sm text-gray-700 dark:text-gray-300">
             <input type="checkbox" className="mt-0.5" checked={reimportAck} onChange={(event) => setReimportAck(event.target.checked)} />
-            <span>{T('finalize_reimport_ack', "I've re-imported both product files (Add / Update). Continue to parking the historical received dates.")}</span>
+            <span><Sentences text={T('finalize_reimport_ack', "I've re-imported both product files (Add / Update). Continue to parking the historical received dates.")} /></span>
           </label>
           <div className="mt-4 flex gap-3">
             <button
@@ -1037,7 +1038,7 @@ function MigrationFinalize({ actionHistory = null }: ResetPanelProps) {
             <div>
               <h2 className="mb-1 text-base font-semibold text-emerald-700 dark:text-emerald-400">{T('finalize_done_title', 'Migration finalized')}</h2>
               <p className="text-sm text-gray-500 dark:text-gray-400">
-                {T('finalize_done_desc', 'Live stock is zeroed and re-imported to the template totals, and the historical received dates are parked. The received-date ledger reconcile (Step 4f) runs automatically as migration 0081 on the next deploy — nothing more to do here.')}
+                <Sentences text={T('finalize_done_desc', 'Live stock is zeroed and re-imported to the template totals, and the historical received dates are parked. The received-date ledger reconcile (Step 4f) runs automatically as migration 0081 on the next deploy — nothing more to do here.')} />
               </p>
             </div>
           </div>

@@ -1,4 +1,5 @@
 // ?€?€ DeliveryTab ?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€
+import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { deliveryBulkDeleteMessage, isDeliveryHasSalesRefusal, localizeDeliveryHasSalesRefusal } from './deliveryRefusal'
 import { lazyRetry } from '../../utils/lazyImport.ts'
@@ -465,7 +466,7 @@ function DeliveryForm({ contact, onSave, onUseExisting, onClose, t }: DeliveryFo
 
         {localError ? (
           <div className="ui-error">
-            {localError}
+            <Sentences text={localError} />
           </div>
         ) : null}
 

@@ -88,10 +88,12 @@ function loadForcedScreen(spies: Spies, appContext: Record<string, unknown> = {}
       return compileModule('../src/components/auth/password/NewPasswordFields.tsx', (inner) => {
         if (inner.endsWith('/passwordManager.ts')) return require('../src/utils/passwordManager.ts')
         if (inner.endsWith('/passwordSuggest.ts')) return require('../src/utils/passwordSuggest.ts')
+        if (inner.endsWith('/Sentences.tsx')) return { __esModule: true, default: ({ text }: { text?: unknown }) => text ?? null }
         return require(inner)
       })
     }
     if (id.endsWith('/passwordRecoveryHandoff.ts')) return { requestPasswordRecoveryAfterSignOut: (identifier: string) => spies.calls.push(`recover:${identifier}`) }
+    if (id.endsWith('/Sentences.tsx')) return { __esModule: true, default: ({ text }: { text?: unknown }) => text ?? null }
     return require(id)
   }) as unknown as ForcedModule
 }
