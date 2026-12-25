@@ -57,6 +57,15 @@ export const AI_PROVIDER_DISCLOSURE: Readonly<Record<string, ProviderDisclosure>
     },
     policyUrl: 'https://ai.google.dev/gemini-api/terms',
   },
+  // Read 25 Dec 2026: retention from the policyUrl; training from privacy.claude.com article 7996868.
+  anthropic: {
+    displayName: 'Anthropic Claude',
+    retention: {
+      en: 'Anthropic, the maker of Claude, deletes API inputs and outputs within 30 days. It keeps them longer only to enforce its Usage Policy or to comply with the law, and does not train its models on them unless the account opts in.',
+      km: 'Anthropic ដែលជាអ្នកបង្កើត Claude លុបទិន្នន័យបញ្ចូល និងលទ្ធផលតាម API ក្នុងរយៈពេល ៣០ ថ្ងៃ។ វារក្សាទុកយូរជាងនេះតែដើម្បីអនុវត្តគោលការណ៍ប្រើប្រាស់របស់ខ្លួន ឬដើម្បីគោរពច្បាប់ប៉ុណ្ណោះ ហើយមិនប្រើទិន្នន័យទាំងនោះដើម្បីបង្ហាត់គំរូទេ លុះត្រាតែគណនីយល់ព្រម។',
+    },
+    policyUrl: 'https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data',
+  },
 }
 
 export type AiProviderState =
