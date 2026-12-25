@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>FlexOS Plans</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body data-page="home">
+<header><strong>FlexOS Plans</strong><button type="button" id="lang">ខ្មែរ</button></header>
+<main>
+<p><span data-t="signed_in_as">Signed in as</span> <strong id="who"></strong></p>
+<p id="tries" hidden><span data-t="failed_tries">Wrong sign-in tries since your last sign-in:</span> <strong id="tries-count"></strong></p>
+<p><a href="/plans" data-t="plans_link">Edit plans</a></p>
+<p><a href="/shops" data-t="shops_link">Shops</a></p>
+<button type="button" id="signout" data-t="signout">Sign out</button>
+<button type="button" id="signout-all" data-t="signout_all">Sign out everywhere</button>
+<p id="message" role="alert"></p>
+</main>
+</body>
+</html>

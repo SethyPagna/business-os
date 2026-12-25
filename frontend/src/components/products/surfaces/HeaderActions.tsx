@@ -14,7 +14,7 @@ import type { PortalMenuItem } from '../../shared/PortalMenu'
 import LazyPortalMenu from '../../shared/LazyPortalMenu'
 import ButtonGuidePopover from '../../shared/ButtonGuidePopover'
 import { PendingReviewCountBadge, usePendingReviewName } from '../../shared/PendingReviewTag'
-import { TOOLBAR_BUTTON_WIDTH, manageToolbarButtonClassName, primaryToolbarButtonClassName } from '../../shared/toolbarButtonStyles'
+import { manageToolbarButtonClassName,primaryToolbarButtonClassName } from '../../shared/toolbarButtonStyles'
 
 type Translate = (key: string) => string | undefined
 
@@ -153,24 +153,9 @@ export default function ProductsHeaderActions({
     .filter((group) => group.length > 0)
     .flatMap((group, index) => (index === 0 ? group : ['divider' as const, ...group]))
 
-  // flex-1 at the narrowest widths (matches the old mobile grid's equal-
-  // share sizing so three buttons stay easy to tap edge-to-edge); from sm
-  // up the row no longer needs to fill the full page width, so buttons
-  // shrink back to their own content size instead of stretching into
-  // oversized targets on wide desktop screens. Dropped the old
-  // `sm:min-w-[6.5rem]` floor (Aug 22 2026 ask -- "actions button can be
-  // made tighter to fit the icon and button name instead of taking so
-  // much space"): that floor forced every desktop button to at least
-  // 6.5rem regardless of how short its label was, padding "Manage"/
-  // "Product" with empty space past their actual content width. `px-3`
-  // added in its place so the icon+label pair still has real breathing
-  // room at its natural width instead of butting right up to the edge.
-  // Sizing now lives in shared/toolbarButtonStyles.ts (TOOLBAR_BUTTON_WIDTH
-  // matches this exactly) so Sales/Inventory/Fees/Users can use the same
-  // pattern instead of each hand-rolling their own copy -- see that
-  // file's comment for why this shape was chosen.
-  const buttonSizing = TOOLBAR_BUTTON_WIDTH
-
+  // History and Manage are as wide as their icon and word; the main button takes
+  // the rest of the row. A word that cannot fit is dropped whole, never cut: the
+  // breakpoints below come from the English and Khmer widths of this row.
   return (
     <div className="flex min-w-0 items-stretch gap-1.5">
       {/* Guide icon before History, History before Manage -- per explicit
@@ -211,23 +196,18 @@ export default function ProductsHeaderActions({
       {manageItems.length ? (
         <LazyPortalMenu
           align="auto"
-          triggerWrapperClassName={buttonSizing}
+          triggerWrapperClassName="flex-none sm:min-w-0"
           menuClassName="max-h-[calc(70*var(--app-vh))] overflow-auto"
           trigger={(
             <button
               type="button"
-              className={`w-full ${manageToolbarButtonClassName}`}
+              className={`w-full ${manageToolbarButtonClassName} max-sm:px-2`}
               aria-haspopup="true"
               aria-label={manageLabel}
               title={manageHint}
             >
               <Settings2 className="h-4 w-4 shrink-0" />
-              {/* Icon-only on phones: four toolbar buttons split the narrow
-                  row four ways, so a labeled "Manage" truncated to "Ma..."
-                  (user-reported). The gear reads as Manage on its own; the
-                  ButtonGuidePopover to the left still names it, and the label
-                  returns from sm up. */}
-              <span className="hidden min-w-0 truncate sm:inline">{manageLabel}</span>
+              <span className="hidden whitespace-nowrap min-[315px]:[&:lang(km)]:inline min-[360px]:inline sm:inline">{manageLabel}</span>
             </button>
           )}
           items={manageItems}
@@ -237,12 +217,12 @@ export default function ProductsHeaderActions({
         <button
           type="button"
           onClick={onAdd}
-          className={`${primaryToolbarButtonClassName} relative min-w-max`}
+          className={`${primaryToolbarButtonClassName} relative min-w-max max-sm:px-2`}
           aria-label={addName}
           title={productHint}
         >
           <Boxes className="h-4 w-4 shrink-0" />
-          <span className="min-w-0 truncate">{addLabel}</span>
+          <span className="whitespace-nowrap">{addLabel}</span>
           {/* Product creates a Review Required user has submitted and nobody
               has decided yet: a count in the button's own top-right corner.
               Inside the button's box on purpose -- this strip is

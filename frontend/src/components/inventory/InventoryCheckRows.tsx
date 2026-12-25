@@ -3,7 +3,7 @@ import Check from 'lucide-react/dist/esm/icons/check.js'
 import Square from 'lucide-react/dist/esm/icons/square.js'
 import AlertCircle from 'lucide-react/dist/esm/icons/alert-circle.js'
 import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle.js'
-import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
+import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import ProductImage from '../pos/ProductImage.tsx'
 import ProductNameRail from '../shared/ProductNameRail.tsx'
 import InfoHint from '../shared/InfoHint.tsx'
@@ -406,7 +406,7 @@ function CheckRow({ product, observation, pending, error, header, adornment, fro
     </p> : null}
     {failure ? <div className="ui-error-field mt-1 flex min-w-0 items-center gap-2">
       <p role="alert" className="min-w-0 break-words leading-relaxed">{failure}</p>
-      {!draft && retryable && canCheck ? <button type="button" disabled={busy} aria-label={retryLabel} title={retryLabel} className={rowIconButton} onClick={() => { void save(retryable.patch, retryable.revision, retryable.via ?? 'tick') }}><RotateCcw className="h-4 w-4" aria-hidden="true" /></button> : null}
+      {!draft && retryable && canCheck ? <button type="button" disabled={busy} aria-label={retryLabel} title={retryLabel} className={rowIconButton} onClick={() => { void save(retryable.patch, retryable.revision, retryable.via ?? 'tick') }}><RefreshCw className="h-4 w-4" aria-hidden="true" /></button> : null}
     </div> : null}
     {draft && canCheck && !header ? <InventoryCheckCountEditor productName={product.name} groupLabel={`${issueLabel}: ${product.name}`} countId={`inventory-check-count-${product.id}`} reasonId={`inventory-check-reason-${product.id}`}
       count={draft.count} reason={draft.reason} stock={product.quantity} canViewStock={canViewStock} canViewCounts={canViewCounts} suggestions={reasonSuggestions} busy={busy} failed={!!failure} focus={draft.focus} t={t}

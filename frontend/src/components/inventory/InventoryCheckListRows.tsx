@@ -164,6 +164,8 @@ export type InventoryCheckListRowsProps = {
   onClear?: (product: InventoryCheckProduct) => void
   /** Full stock adjusters: a Set button beside a typed batch count that differs from stock. Resolves the batch's quantity afterwards (set, or the figure found when stock had moved), null when nothing changed. */
   onLotSet?: (product: InventoryCheckProduct, row: InventoryCheckLotRow, value: string) => Promise<number | null>
+  /** A question from the page is open: an open count window steps out of sight (it would draw over the dialog) and comes back when the question is answered. */
+  questionOpen?: boolean
   /** The optional sales columns that are on. Absent: none is drawn. */
   sales?: ListSales
   /** Issue mode (picking products for a count task): countable rows get a tick before the image. The ids ticked are the page's own, so they survive paging. */
@@ -197,7 +199,7 @@ function statusIconOf(kind: RowStatusKind): { Icon: typeof Check; tone: string }
   }
 }
 
-function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sales, countable, copy, scanHit, onAdvance, selecting, locked = false, canViewStock, canViewCounts, priceText, promotionRules, exchangeRate = 4100, costText, onOpenCost, t, onOpenProduct, picks, onPick, onCount, onNote, onConfirmMoved, onCountEntered, lotCounts = false, loadLots, onLotCount, onLotSet, onMatches, onDiffers, onClear }: RowProps) {
+function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sales, countable, copy, scanHit, onAdvance, selecting, locked = false, canViewStock, canViewCounts, priceText, promotionRules, exchangeRate = 4100, costText, onOpenCost, t, onOpenProduct, picks, onPick, onCount, onNote, onConfirmMoved, onCountEntered, lotCounts = false, loadLots, onLotCount, onLotSet, onMatches, onDiffers, onClear, questionOpen }: RowProps) {
   const tr = makeTr(t)
   const id = String(product.id)
   const counting = selecting && countable
@@ -264,7 +266,7 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
   const statusGlyph = kind ? (() => { const { Icon, tone } = statusIconOf(kind); return <Icon className={`h-5 w-5 ${tone}`} aria-hidden="true" /> })() : null
   const openLabel = tr('inventory_check_open_count', 'Check and count: {name}').replace('{name}', product.name)
   const statusButtonClass = `inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-0 bg-transparent hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 lg:h-9 lg:w-9 dark:hover:bg-zinc-800 ${kind && isDraftKind(kind) ? 'ring-2 ring-blue-300 dark:ring-blue-700' : ''}`
-  const statusNode = kind === null || !counting ? null : <PortalMenu align="auto" menuClassName="!rounded-xl" closeOnContentClick={false} onOutsidePress={swallowDismissClick}
+  const statusNode = kind === null || !counting ? null : <PortalMenu align="auto" menuClassName="!rounded-xl" closeOnContentClick={false} onOutsidePress={swallowDismissClick} hidden={questionOpen}
       trigger={<button ref={statusRef} type="button" data-check-action="status" data-check-status-kind={kind} aria-label={openLabel} title={popoverWord ?? openLabel} className={statusButtonClass}>{statusGlyph}</button>}
       content={({ closeMenu }) => <InventoryCheckCountPopover product={product} draft={draft} byBatch={byBatch} loadLots={loadLots} canViewStock={canViewStock} canViewCounts={canViewCounts} locked={locked} t={t} statusIcon={statusGlyph} statusText={popoverWord ?? product.name} statusWord={popoverWord}
         onClose={closeMenu} returnFocus={() => statusRef.current?.focus()} onAdvance={() => onAdvance(product.id)} onCount={onCount} onLotCount={(item, row, value) => onLotCount?.(item, row, value)} onMatches={(item, rows) => onMatches?.(item, rows)} onDiffers={item => onDiffers?.(item)} onClear={item => onClear?.(item)} onLotSet={onLotSet} />} />

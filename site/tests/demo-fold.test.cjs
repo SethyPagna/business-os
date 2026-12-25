@@ -1,0 +1,915 @@
+'use strict'
+
+const assert = require('node:assert')
+const fs = require('node:fs')
+const path = require('node:path')
+
+const SITE = path.join(__dirname, '..')
+const core = require(path.join(SITE, 'demo-core.js'))
+const read = (f) => fs.readFileSync(path.join(SITE, f), 'utf8')
+
+let failed = 0
+const pending = []
+const passed = (name) => console.log('ok   ' + name)
+const failure = (name) => (e) => {
+  failed += 1
+  console.log('FAIL ' + name + ': ' + String(e.message).split('\n')[0])
+}
+const check = (name, fn) => {
+  try {
+    const out = fn()
+    if (out) pending.push(out.then(() => passed(name), failure(name)))
+    else passed(name)
+  } catch (e) {
+    failure(name)(e)
+  }
+}
+
+const { foldCount, foldPick } = core
+// 4 items of 80 px with 4 px gaps need 332 px; the "..." button is 36 px.
+check('foldCount: all fit', () => assert.strictEqual(foldCount(500, 80, 4, 36, 4, false), 4))
+check('foldCount: exact fit by 0 px', () => assert.strictEqual(foldCount(332, 80, 4, 36, 4, false), 4))
+check('foldCount: 1 px short folds', () => assert.strictEqual(foldCount(331, 80, 4, 36, 4, false), 3))
+check('foldCount: one item', () => assert.strictEqual(foldCount(10, 80, 4, 36, 1, false), 1))
+check('foldCount: at least one shows', () => assert.strictEqual(foldCount(40, 80, 4, 36, 4, false), 1))
+check('foldCount: no items with extras', () => assert.strictEqual(foldCount(100, 0, 4, 36, 0, true), 0))
+check('foldCount: extras keep the "..." room even when all fit', () => assert.strictEqual(foldCount(332, 80, 4, 36, 4, true), 3))
+check('foldPick: all shown', () => assert.deepStrictEqual(foldPick(3, 3, 1), [0, 1, 2]))
+check('foldPick: selected first', () => assert.deepStrictEqual(foldPick(5, 2, 0), [0, 1]))
+check('foldPick: selected last takes the last place', () => assert.deepStrictEqual(foldPick(5, 2, 4), [0, 4]))
+check('foldPick: selected folded takes the last place', () => assert.deepStrictEqual(foldPick(5, 3, 3), [0, 1, 3]))
+check('foldPick: nothing selected', () => assert.deepStrictEqual(foldPick(5, 2, -1), [0, 1]))
+check('the count is the same whichever item is selected', () => {
+  for (let sel = -1; sel < 6; sel += 1) {
+    assert.strictEqual(foldPick(6, foldCount(300, 80, 4, 36, 6, false), sel).length, 3)
+  }
+})
+
+// demo-ui.js needs a DOM to run its functions, so the export is read from the source.
+const ui = read('demo-ui.js')
+check('foldRow is defined and exported on BOSUI', () => {
+  assert.ok(/const foldRow = /.test(ui))
+  assert.ok(/root\.BOSUI = \{[^}]*\bfoldRow\b[^}]*\}/.test(ui))
+})
+
+const strings = JSON.parse(read('demo-data.json')).strings
+check('more_actions and fold_on exist in both languages', () => {
+  for (const k of ['more_actions', 'fold_on']) assert.ok(strings[k] && strings[k].en && strings[k].km && strings[k].src, k)
+  assert.ok(strings.fold_on.en.includes('{n}') && strings.fold_on.km.includes('{n}'))
+})
+
+const css = read('demo.css').replace(/\/\*[\s\S]*?\*\//g, '')
+const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ sel: m[1].trim(), body: m[2] }))
+const naming = (cls) => rules.filter((r) => new RegExp('\\.' + cls + '(?![\\w-])').test(r.sel))
+const scrolls = (r) => /(^|[;\s])overflow(-x)?:\s*(auto|scroll)/.test(r.body)
+
+check('converted rows never scroll sideways', () => {
+  for (const cls of ['ctabs', 'vchips', 'rchips', 'rs-tabs', 'fold', 'fold-row', 'order-strip', 'cart-head', 'rc-tool', 'top-tabs']) {
+    assert.deepStrictEqual(naming(cls).filter(scrolls).map((r) => r.sel), [], cls)
+  }
+})
+// The Invoices row (a later slice) still uses .cs-chips; the session filters must not.
+check('the session filters are a fold row, not a scrolling chip row', () => {
+  const sess = read('demo-manage.js').split('const sessionsRoot')[1].split('host.append(')[0]
+  assert.ok(!/cs-chips?\b/.test(sess))
+  assert.ok(/foldRow\(/.test(sess))
+})
+check('the converted rows are built with foldRow', () => {
+  for (const [file, stem] of [['demo.js', 'area'], ['demo.js', 'play'], ['demo-sell.js', 'rs-tab'], ['demo-manage.js', 'ctab'], ['demo-manage.js', 'cs'], ['demo-manage.js', 'range'], ['demo-manage.js', 'view'], ['demo-views.js', 'dash'], ['demo-sell.js', 'orders'], ['demo-sell.js', 'rc'], ['demo-ui.js', 'top']]) {
+    assert.ok(new RegExp("act: '" + stem + "',").test(read(file)), file + ' ' + stem)
+  }
+})
+check('.stage-acts does not wrap', () => assert.deepStrictEqual(naming('stage-acts').filter((r) => /flex-wrap:\s*wrap/.test(r.body)).map((r) => r.sel), []))
+check('the old area picker grid and "Watch it" wrap rules are gone', () => {
+  assert.ok(!/repeat\(6, 1fr\)/.test(css))
+  assert.ok(!/\.stage-side \.stage-acts > \.opt/.test(css))
+})
+check('foldCount never exceeds the number of items', () => assert.strictEqual(foldCount(1000, 80, 4, 36, 4, true), 4))
+check('lines beside a row neither scroll sideways nor wrap', () => {
+  for (const cls of ['r-line', 'cs-fold']) assert.deepStrictEqual(naming(cls).filter(scrolls).map((r) => r.sel), [], cls)
+  assert.deepStrictEqual(naming('stage-acts').filter((r) => /\.folds/.test(r.sel) && scrolls(r)).map((r) => r.sel), [])
+  assert.deepStrictEqual(naming('rhead').filter((r) => /flex-wrap:\s*wrap/.test(r.body)).map((r) => r.sel), [])
+})
+check('foldRow measures without getBoundingClientRect', () => {
+  const fit = ui.split('const fit = () => {')[1].split('const paint = (cur)')[0]
+  assert.ok(!/getBoundingClientRect/.test(fit))
+})
+check('only foldRow makes an element with class fold', () => {
+  const made = ['demo-ui.js', 'demo.js', 'demo-sell.js', 'demo-manage.js', 'demo-views.js'].flatMap((f) => (read(f).match(/class(Name)?: 'fold['\s]|classList\.add\('fold'\)/g) || []).map(() => f))
+  assert.deepStrictEqual(made, ['demo-ui.js'])
+})
+
+// Fixes from the browser review of the phone view.
+const bodyOf = (sel) => rules.filter((r) => r.sel.split(',').some((s) => s.trim() === sel)).map((r) => r.body).join(';')
+check('no rule lets .cs-chips scroll sideways', () => assert.deepStrictEqual(naming('cs-chips').filter(scrolls).map((r) => r.sel), []))
+check('the invoice state filters are a fold row', () => assert.ok(/act: 'iv-s',/.test(read('demo-manage.js'))))
+check('on the phone the dashboard, products and sales screens have a fixed height, so they scroll', () => {
+  for (const cls of ['dash', 'prod', 'sl']) assert.ok(/(^|[;\s])height:\s*100%/.test(bodyOf('.app-phone .' + cls)), cls)
+})
+check('the report select offers every report view', () => {
+  const src = read('demo-manage.js')
+  const views = ['overview', 'receipts'].concat(src.match(/const VIEWS = \[([^\]]*)\]/)[1].match(/[a-z]+/g))
+  const offered = [...src.matchAll(/h\('option', \{ value: '([a-z]+)' \}/g)].map((m) => m[1])
+  assert.deepStrictEqual(offered.sort(), views.sort())
+})
+check('the customer search text is short enough for 320', () => assert.strictEqual(strings.cu_search.en, 'Name or phone'))
+check('the points labels are Khmer where the system has Khmer', () => {
+  for (const k of ['pts_earned', 'pts_redeemed', 'pts_reward']) assert.notStrictEqual(strings[k].km, strings[k].en, k)
+})
+check('the message bubble has no pill shape and takes its text width', () => {
+  const body = bodyOf('.toast')
+  assert.ok(!/border-radius:\s*var\(--app-r-pill\)/.test(body))
+  assert.ok(/(^|[;\s])width:\s*max-content/.test(body))
+})
+
+// A small DOM: enough to run foldRow and its popover. Every item face is 80 px, a row button 100 px.
+const fakeDom = () => {
+  class El {
+    constructor (tag) { this.tag = tag; this.childNodes = []; this.parentNode = null; this.attrs = {}; this.on = {}; this.style = {}; this.hidden = false; this.w = 0; this.nodeType = 1 }
+    get children () { return this.childNodes.filter((c) => c instanceof El) }
+    setAttribute (k, v) { this.attrs[k] = String(v) }
+    getAttribute (k) { return k in this.attrs ? this.attrs[k] : null }
+    removeAttribute (k) { delete this.attrs[k] }
+    get className () { return this.attrs.class || '' }
+    set className (v) { this.attrs.class = v }
+    get dataset () { const o = {}; Object.keys(this.attrs).forEach((k) => { if (k.startsWith('data-')) o[k.slice(5)] = this.attrs[k] }); return o }
+    get classList () {
+      const list = () => this.className.split(' ').filter(Boolean)
+      const toggle = (c, f) => { const want = f === undefined ? !list().includes(c) : f; this.className = list().filter((x) => x !== c).concat(want ? [c] : []).join(' ') }
+      return { contains: (c) => list().includes(c), add: (c) => toggle(c, true), remove: (c) => toggle(c, false), toggle }
+    }
+    get textContent () { return this.childNodes.map((c) => c.textContent).join('') }
+    set textContent (v) { this.childNodes = [{ textContent: v }] }
+    get parentElement () { return this.parentNode }
+    get firstChild () { return this.childNodes[0] || null }
+    get lastChild () { return this.childNodes[this.childNodes.length - 1] || null }
+    insertBefore (c, ref) { if (c.parentNode) c.parentNode.childNodes.splice(c.parentNode.childNodes.indexOf(c), 1); this.childNodes.splice(ref ? this.childNodes.indexOf(ref) : this.childNodes.length, 0, c); c.parentNode = this }
+    append (...k) { k.map((c) => (typeof c === 'string' ? { textContent: c, parentNode: null } : c)).forEach((c) => { if (c.parentNode)c.parentNode.childNodes.splice(c.parentNode.childNodes.indexOf(c), 1); c.parentNode = this; this.childNodes.push(c) }) }
+    appendChild (c) { this.append(c) }
+    replaceChildren (...k) { this.childNodes.forEach((c) => { c.parentNode = null; if (c.contains && c.contains(doc.activeElement)) doc.activeElement = doc.body }); this.childNodes = []; this.append(...k) }
+    remove () { if (this.contains(doc.activeElement)) doc.activeElement = doc.body; const p = this.parentNode; if (p) { p.childNodes.splice(p.childNodes.indexOf(this), 1); this.parentNode = null } }
+    contains (n) { for (let x = n; x; x = x.parentNode) if (x === this) return true; return false }
+    get isConnected () { return doc.body.contains(this) }
+    matches (s) {
+      return s.split(',').some((part) => {
+        const cls = part.match(/\.[\w-]+/g) || []
+        const attr = [...part.matchAll(/\[([\w-]+)(\^?=)"([^"]*)"\]/g)]
+        const tag = part.trim().match(/^[a-z]+/)
+        return (!tag || this.tag === tag[0]) && cls.every((c) => this.classList.contains(c.slice(1))) && attr.every(([, k, op, v]) => (op === '=' ? this.getAttribute(k) === v : String(this.getAttribute(k)).startsWith(v)))
+      })
+    }
+    querySelectorAll (s) { const out = []; const walk = (n) => n.children.forEach((c) => { if (c.matches(s.replace(':not(:disabled)', ''))) out.push(c); walk(c) }); walk(this); return out }
+    querySelector (s) { return this.querySelectorAll(s)[0] || null }
+    closest () { return null }
+    addEventListener (t, f) { (this.on[t] = this.on[t] || []).push(f) }
+    removeEventListener (t, f) { this.on[t] = (this.on[t] || []).filter((x) => x !== f) }
+    click () { (this.on.click || []).slice().forEach((f) => f({})) }
+    focus () { doc.activeElement = this }
+    getBoundingClientRect () { return { left: 0, top: 0, right: 100, bottom: 100, width: 100, height: 100 } }
+    get offsetWidth () { return this.parentNode && this.parentNode.classList.contains('fold-probe') ? doc.faceWidth(this) : 100 }
+    get clientWidth () { return this.classList.contains('fold') ? this.w : 100 }
+  }
+  const doc = new El('document')
+  doc.body = new El('body')
+  doc.activeElement = doc.body
+  doc.faceWidth = () => 80
+  doc.documentElement = { clientWidth: 800 }
+  doc.createElement = (t) => new El(t)
+  doc.createElementNS = (ns, t) => new El(t)
+  doc.createTextNode = (t) => ({ textContent: t, parentNode: null })
+  doc.contains = (n) => doc.body.contains(n)
+  doc.querySelector = (s) => doc.body.querySelector(s)
+  global.document = doc
+  global.window = { innerHeight: 600, setTimeout: (f) => f(), BOSCore: core, matchMedia: () => ({ matches: true }), requestAnimationFrame: (f) => f(1e9) }
+  require(path.join(SITE, 'demo-ui.js'))
+  return doc
+}
+
+const runRows = () => {
+  const doc = fakeDom()
+  const { foldRow } = window.BOSUI
+  const press = (key) => (doc.on.keydown || []).slice().forEach((f) => f({ key, preventDefault () {}, stopPropagation () {}, stopImmediatePropagation () {} }))
+  let cur = 'a'
+  let mine = false
+  const row = foldRow({ label: 'Status', more: 'More', onText: '{n} on', act: 't', current: cur, fill: true,
+    onPick: (v) => { cur = v; row.paint(cur) },
+    items: ['a', 'b', 'c', 'd'].map((v) => ({ v, text: v.toUpperCase(), act: 't-' + v })).concat({ v: 'mine', text: 'Mine', act: 't-mine', on: () => mine, run: () => { mine = !mine; row.paint(cur) } }) })
+  doc.body.append(row)
+  const shown = () => row.querySelector('.fold-row').children.map((b) => b.dataset.act)
+  const more = row.querySelector('.fold-more')
+  const item = (act) => row.querySelector('.fold-menu').querySelector('[data-act="' + act + '"]')
+
+  row.w = 210
+  row.paint(cur)
+  assert.deepStrictEqual(shown(), ['t-a', 't-b'])
+  assert.strictEqual(row.getAttribute('data-fold'), 't-c t-d t-mine')
+  assert.strictEqual(more.getAttribute('aria-label'), 'More: Status')
+  more.click()
+  assert.strictEqual(item('t-c').getAttribute('role'), 'menuitemradio')
+  assert.strictEqual(item('t-mine').getAttribute('role'), 'menuitemcheckbox')
+  item('t-d').click()
+  assert.deepStrictEqual(shown(), ['t-a', 't-d'])
+  assert.strictEqual(doc.activeElement, row.button('d'))
+  assert.strictEqual(row.querySelector('.fold-menu'), null)
+  more.click()
+  item('t-mine').click()
+  assert.strictEqual(more.getAttribute('aria-label'), 'More: Status, 1 on')
+
+  more.click()
+  press('Escape')
+  assert.strictEqual(row.querySelector('.fold-menu'), null, 'Escape closes')
+  assert.strictEqual(doc.activeElement, more, 'Escape gives focus back')
+
+  // A row button pressed without a pointer closes the open menu.
+  more.click()
+  row.button('d').click()
+  assert.strictEqual(row.querySelector('.fold-menu'), null, 'a row press closes the menu')
+
+  // Two menus opened by script: only the last one stays.
+  const other = foldRow({ label: 'Play', more: 'More', onText: '{n} on', act: 'p', current: null, fill: true, items: ['x', 'y', 'z'].map((v) => ({ v, text: v, short: v + '.', act: 'p-' + v, run: () => {} })) })
+  doc.body.append(other)
+  other.w = 120
+  other.paint()
+  more.click()
+  other.querySelector('.fold-more').click()
+  assert.strictEqual(row.querySelector('.fold-menu'), null, 'one menu at a time')
+
+  // The row grows until everything fits while its menu is open: focus goes to a row button, not the hidden "...".
+  other.w = 600
+  other.fit()
+  assert.strictEqual(other.querySelector('.fold-more').parentNode.hidden, true)
+  assert.strictEqual(doc.activeElement, other.button('x'), 'focus is not left on a hidden button')
+
+  // Too narrow for one full label: the short text shows, the full one stays the name.
+  other.w = 100
+  other.fit()
+  assert.strictEqual(other.button('x').textContent, 'x.')
+  assert.strictEqual(other.button('x').getAttribute('aria-label'), 'x')
+  other.w = 600
+  other.fit()
+  assert.strictEqual(other.button('x').getAttribute('aria-label'), null)
+}
+check('foldRow: fold, open, choose, Escape, focus, data-fold, one menu', runRows)
+
+// Three items: full widest 160, short widest 80.
+const FULL = [81, 81, 161]
+const SHORTS = [81, 81, 81]
+check('foldMode: all fit at full text', () => assert.deepStrictEqual(core.foldMode(600, FULL, SHORTS, 4, 36, false), { short: false, n: 3 }))
+check('foldMode: all fit only when short', () => assert.deepStrictEqual(core.foldMode(300, FULL, SHORTS, 4, 36, false), { short: true, n: 3 }))
+check('foldMode: a folded row uses the short texts when that shows more', () => assert.deepStrictEqual(core.foldMode(220, FULL, SHORTS, 4, 36, false), { short: true, n: 2 }))
+check('foldMode: a folded row keeps the full texts when short shows no more', () => assert.deepStrictEqual(core.foldMode(130, [81, 81, 85], SHORTS, 4, 36, false), { short: false, n: 1 }))
+check('foldMode: no short texts behaves as before', () => {
+  for (let room = 40; room < 600; room += 7) {
+    const n = foldCount(room, 161, 4, 36, 3, false)
+    const out = core.foldMode(room, FULL, null, 4, 36, false)
+    assert.strictEqual(out.n, n, 'room ' + room)
+    assert.strictEqual(out.short, n === 1 && 161 > room - 40, 'room ' + room)
+  }
+})
+check('foldMode: extras keep the "..." room', () => assert.deepStrictEqual(core.foldMode(260, FULL, SHORTS, 4, 36, true), { short: true, n: 2 }))
+check('foldMode: no items', () => assert.deepStrictEqual(core.foldMode(100, [], null, 4, 36, true), { short: false, n: 0 }))
+
+check('foldRow: short texts are tried before anything folds, whatever is selected', () => {
+  const doc = global.document
+  doc.faceWidth = (el) => (el.textContent.length > 10 ? 160 : 80)
+  const row = window.BOSUI.foldRow({ label: 'Status', more: 'More', onText: '{n} on', act: 's', current: 'all', onPick: () => {},
+    items: [{ v: 'all', text: 'All', act: 's-all' }, { v: 'not', text: 'Not', act: 's-not' }, { v: 'wait', text: 'Waiting for approval', short: 'Waiting', act: 's-wait' }] })
+  doc.body.append(row)
+  const texts = () => row.querySelector('.fold-row').children.map((b) => b.textContent)
+  row.w = 300
+  for (const sel of ['all', 'not', 'wait']) {
+    row.paint(sel)
+    assert.deepStrictEqual(texts(), ['All', 'Not', 'Waiting'], sel)
+    assert.ok(row.classList.contains('is-short'), sel)
+    assert.strictEqual(row.querySelector('.fold-more').parentNode.hidden, true, sel)
+  }
+  assert.strictEqual(row.button('wait').getAttribute('aria-label'), 'Waiting for approval')
+  assert.strictEqual(row.button('wait').getAttribute('title'), 'Waiting for approval')
+  row.w = 600
+  row.paint()
+  assert.deepStrictEqual(texts(), ['All', 'Not', 'Waiting for approval'])
+  assert.ok(!row.classList.contains('is-short'))
+  assert.strictEqual(row.button('wait').getAttribute('title'), null)
+  row.w = 220
+  row.paint('all')
+  assert.ok(row.classList.contains('is-short'))
+  assert.deepStrictEqual(texts(), ['All', 'Not'])
+  assert.strictEqual(row.querySelector('.fold-more').parentNode.hidden, false)
+  doc.faceWidth = () => 80
+})
+
+check('the order row, receipt row and section tabs do not wrap', () => {
+  for (const cls of ['cart-head', 'order-strip', 'rc-tool', 'top-tabs']) assert.deepStrictEqual(naming(cls).filter((r) => /flex-wrap:\s*wrap/.test(r.body)).map((r) => r.sel), [], cls)
+  assert.deepStrictEqual(naming('rc-langs').filter((r) => /flex:\s*1 0 100%/.test(r.body)).map((r) => r.sel), [])
+})
+
+check('the fixed Dashboard and Products tab keeps its own style', () => assert.ok(/border/.test(bodyOf('.top-tabs > button'))))
+
+check('foldRow: a menu of extras only, with headings and a ticked choice that is not counted as "on"', () => {
+  const doc = global.document
+  let lang = 'en'
+  const row = window.BOSUI.foldRow({ label: 'Receipt', more: 'More', onText: '{n} on', act: 'r', items: [], extras: ['en', 'km'].map((v, i) => ({ head: i ? null : 'Language', text: v, act: 'r-' + v, radio: () => lang === v, run: () => { lang = v } })) })
+  doc.body.append(row)
+  row.w = 36
+  row.fit()
+  assert.strictEqual(row.getAttribute('data-fold'), 'r-en r-km')
+  const more = row.querySelector('.fold-more')
+  assert.strictEqual(more.parentNode.hidden, false)
+  more.click()
+  const item = (act) => row.querySelector('.fold-menu').querySelector('[data-act="' + act + '"]')
+  assert.strictEqual(row.querySelector('.fold-head').textContent, 'Language')
+  assert.strictEqual(item('r-en').getAttribute('role'), 'menuitemradio')
+  assert.strictEqual(item('r-en').getAttribute('aria-checked'), 'true')
+  item('r-km').click()
+  assert.strictEqual(lang, 'km')
+  assert.strictEqual(doc.activeElement, more)
+  assert.strictEqual(more.getAttribute('aria-label'), 'More: Receipt')
+  more.click()
+  assert.strictEqual(item('r-km').getAttribute('aria-checked'), 'true')
+  more.click()
+})
+
+check('foldRow: a choice made in the menu also reaches listeners on the row button', () => {
+  const doc = global.document
+  const heard = []
+  const row = window.BOSUI.foldRow({ label: 'Section', more: 'More', onText: '{n} on', act: 'q', current: 'a', onPick: () => {}, items: ['a', 'b', 'c'].map((v) => ({ v, text: v, act: 'q-' + v })) })
+  doc.body.append(row)
+  row.button('c').addEventListener('click', () => heard.push('c'))
+  row.w = 150
+  row.paint()
+  row.querySelector('.fold-more').click()
+  row.querySelector('.fold-menu').querySelector('[data-act="q-c"]').click()
+  assert.deepStrictEqual(heard, ['c'])
+})
+
+check('topTabs folds through foldRow and keeps its signature', () => {
+  const calls = []
+  const doc = global.document
+  const tabs = window.BOSUI.topTabs({ T: (k) => k, go: (a) => calls.push('go ' + a), toast: (k, v) => calls.push('toast ' + v) }, ['sales', 'returns', 'reports'], 'sales', { reports: 'reports' })
+  doc.body.append(tabs)
+  const row = tabs.querySelector('.fold')
+  assert.ok(row && !row.classList.contains('fill'))
+  row.w = 150
+  row.fit()
+  row.querySelector('.fold-more').click()
+  row.querySelector('.fold-menu').querySelector('[data-act="top-reports"]').click()
+  row.querySelector('.fold-more').click()
+  row.querySelector('.fold-menu').querySelector('[data-act="top-returns"]').click()
+  assert.deepStrictEqual(calls, ['go reports', 'toast returns'])
+  assert.strictEqual(row.button('sales').getAttribute('aria-pressed'), 'true')
+  assert.strictEqual(row.button('returns').getAttribute('tabindex'), '-1')
+})
+
+check('a cancelled guided play closes the open menu, a visitor using the menu keeps it', () => {
+  const src = read('demo.js')
+  const body = src.split('  const cancelPlay = ')[1].split(/\r?\n\r?\n {2}const ops/)[0]
+  let closed = 0
+  const make = (playing) => new Function('playing', 'playingKey', 'token', 'ringOff', 'unmarkPlaying', 'closeMenu', 'const cancelPlay = ' + body + '; return cancelPlay')(playing, 'k', 1, () => {}, () => {}, () => { closed += 1 })
+  make(false)()
+  assert.strictEqual(closed, 0, 'no play, nothing to close')
+  make(true)()
+  assert.strictEqual(closed, 1)
+  make(true)({ target: { closest: (s) => (s === '.popw' ? {} : null) } })
+  assert.strictEqual(closed, 1, 'a press inside the menu keeps it')
+  make(true)({ target: { closest: () => null } })
+  assert.strictEqual(closed, 2)
+
+  const doc = global.document
+  const row = window.BOSUI.foldRow({ label: 'L', more: 'More', onText: '{n} on', act: 'z', items: [], extras: [{ text: 'x', act: 'z-x', run: () => {} }] })
+  doc.body.append(row)
+  row.w = 36
+  row.fit()
+  row.querySelector('.fold-more').click()
+  assert.ok(row.querySelector('.fold-menu'))
+  window.BOSUI.closeMenu()
+  assert.strictEqual(row.querySelector('.fold-menu'), null)
+})
+
+check('a guided play opens "..." before it presses a folded item', () => {
+  const src = read('demo.js')
+  const tap = 'async (sel) => {' + src.split('    tap: async (sel) => {')[1].split(/\r?\n {4}type: async/)[0].replace(/\}\s*,\s*$/, '}')
+  const pressed = []
+  const node = (name) => ({ click: () => pressed.push(name), contains: () => false, dataset: { act: name } })
+  const more = node('range-more')
+  const fold = { querySelector: () => more }
+  let open = false
+  const el = { screen: { querySelector: (s) => (s === '.fold[data-fold~="range-week"]' ? fold : s === '[data-act=range-more]' ? more : s === '[data-act=range-week]' && open ? node('range-week') : null) } }
+  more.click = () => { open = true; pressed.push('range-more') }
+  const ops = { find: async (s) => el.screen.querySelector(s) }
+  const run = new Function('el', 'ops', 'reveal', 'settle', 'sleep', 'ringTo', 'ringOff', 'return ' + tap)(el, ops, () => {}, () => Promise.resolve(), () => Promise.resolve(), () => {}, () => {})
+  ops.tap = run
+  return run('[data-act=range-week]').then(() => assert.deepStrictEqual(pressed, ['range-more', 'range-week']))
+})
+
+// The real screens on the small DOM.
+const data = JSON.parse(read('demo-data.json'))
+const demoSrc = read('demo.js')
+const initial = (name) => new Function('core', 'data', 'return ' + demoSrc.split('const ' + name + ' = ')[1].split(/\r?\n {2}(const|let|\/\/)/)[0])(core, data)
+const stage = (phone, lang) => {
+  const doc = global.document
+  for (const f of ['demo-sell.js', 'demo-manage.js', 'demo-views.js']) require(path.join(SITE, f))
+  const host = doc.createElement('div')
+  doc.body.replaceChildren(host)
+  doc.activeElement = doc.body
+  const T = (k, v) => String(strings[k] ? strings[k][lang] : k).replace(/\{(\w+)\}/g, (m, n) => (v && n in v ? v[n] : m))
+  const today = core.shopDay(Date.now())
+  const S = {
+    till: { cart: [], customer: null, discount: { type: 'usd', value: '' }, phoneTab: 'cart', search: '', custQ: '', custShow: true, loyalty: true, pays: [{ method: 'cash', usd: null, khr: '' }], chg: { usd: '', khr: '' } },
+    receipt: { id: null, lang: 'en', show: initial('DEFAULT_SHOW'), tpl: initial('defaultTpl')() },
+    count: { tab: 'all', entries: {}, waiting: {}, q: '', pop: null, cat: 'all', view: 'inv', sf: 'all', sw: false, sm: false, cols: { barcode: true, category: true, price: true } },
+    customers: { q: '', open: null, sort: 'desc', group: 'date', year: 'all', month: 'all', gender: 'all', hist: core.histNew(), recs: [], tab: 'inv', ic: 'all', ist: 'all' },
+    dash: { range: 'week' }, shown: {}, added: [], gone: []
+  }
+  const sales = core.buildSales(data, today)
+  const env = { doc, host, S, T, width: 400, screen: null, modal: null }
+  env.fit = () => doc.body.querySelectorAll('.fold').forEach((f) => { f.w = env.width; f.fit() })
+  env.draw = (name) => { host.replaceChildren(); env.screen = window.BOSScreens[name](env.ctx, host); env.fit() }
+  env.ctx = { S, data, core, T, raw: T, phone, lang, today, stock: (id) => data.products.find((p) => p.id === id).stock, toast: () => {}, go: () => Promise.resolve(), changed: () => { env.screen.refresh(); env.fit() }, record: () => {}, modal: (s) => { env.modal = s; host.append(s.raw || s.body) }, closeModal: () => {}, fly: () => {}, customers: () => data.customers, customer: (id) => data.customers.find((c) => c.id === id), sales: () => sales, snap: () => ({}), logEdit: () => {}, stamp: () => '', addCustomer: (name, phone) => ({ name, phone }) }
+  env.q = (s) => host.querySelector(s)
+  env.act = (a) => env.q('[data-act="' + a + '"]')
+  return env
+}
+
+const tillRun = (phone) => {
+  const env = stage(phone, 'en')
+  env.draw('till')
+  for (let i = 0; i < 5; i += 1) { env.act('order-add').click(); env.fit() }
+  assert.strictEqual(env.S.till.orders.length, 6)
+  env.width = 200
+  env.fit()
+  const row = () => env.q('.order-strip').querySelector('.fold')
+  const shown = () => row().querySelector('.fold-row').children.map((b) => b.dataset.act)
+  const menu = (a) => { row().querySelector('.fold-more').click(); return row().querySelector('.fold-menu').querySelector('[data-act="' + a + '"]') }
+  const pick = (n) => {
+    const inRow = row().querySelector('.fold-row').querySelector('[data-act="order-' + n + '"]')
+    const b = inRow || menu('order-' + n)
+    assert.ok(b, 'order ' + n + ' cannot be reached')
+    b.click()
+    assert.strictEqual(env.S.till.cur, n - 1)
+    assert.ok(shown().includes('order-' + n), 'order ' + n + ' is current but not in the row: ' + shown())
+  }
+  assert.ok(shown().includes('order-6'), 'the current order when the row is built: ' + shown())
+  for (const n of [1, 2, 3, 4, 5, 6, 3]) pick(n)
+  env.screen.refresh()
+  env.fit()
+  assert.ok(shown().includes('order-3'))
+  if (phone) {
+    const x = menu('order-close')
+    assert.ok(x, 'no Close Order in the menu')
+    assert.strictEqual(x.textContent, 'Close Order 3')
+    x.click()
+    const shift = menu('shift')
+    assert.ok(shift, 'no Shift in the menu')
+    shift.click()
+  } else {
+    assert.strictEqual(env.act('order-close-3').getAttribute('aria-label'), 'Close Order 3')
+    env.act('order-close-3').click()
+    env.act('shift').click()
+  }
+  assert.strictEqual(env.S.till.orders.length, 5)
+  assert.ok(env.modal && env.modal.cls === 'win-back', 'Shift did not open')
+  assert.ok(shown().includes('order-' + (env.S.till.cur + 1)))
+}
+check('till, computer: six orders reachable, the current one in the row, close, Shift', () => tillRun(false))
+check('till, phone: six orders reachable, the current one in the row, close, Shift', () => tillRun(true))
+
+check('phone receipt: the menu holds PDF, the three languages and Return', () => {
+  for (const compact of [true, false]) {
+    const env = stage(true, 'en')
+    env.S.receipt.tpl.compact = compact
+    env.draw('receipts')
+    const fold = env.q('.rc-tool').querySelector('.fold')
+    assert.strictEqual(fold.getAttribute('data-fold'), (compact ? 'rc-pdf-full rc-pdf-compact rc-pdf-all' : 'rc-pdf') + ' rc-en rc-km rc-both rc-return')
+    fold.querySelector('.fold-more').click()
+    fold.querySelector('.fold-menu').querySelector('[data-act="rc-km"]').click()
+    assert.strictEqual(env.S.receipt.lang, 'km')
+  }
+})
+
+check('receipt lines: the name column can shrink', () => {
+  const env = stage(true, 'en')
+  env.draw('receipts')
+  const grids = []
+  const walk = (n) => n.children.forEach((c) => { if (c.style.gridTemplateColumns && !c.classList.contains('fold-row')) grids.push(c.style.gridTemplateColumns); walk(c) })
+  walk(env.q('.rc-stage'))
+  assert.ok(grids.length)
+  for (const g of grids) assert.ok(g.startsWith('minmax(0, 1fr)'), g)
+})
+
+check('invoices: the customer picker is named in both states and both languages', () => {
+  for (const lang of ['en', 'km']) {
+    const env = stage(true, lang)
+    env.draw('customers')
+    const pick = env.act('iv-cust')
+    const named = (who) => {
+      assert.strictEqual(pick.getAttribute('aria-label'), strings.iv_customer[lang] + ': ' + who)
+      assert.strictEqual(pick.getAttribute('title'), strings.iv_customer[lang] + ': ' + who)
+    }
+    named(strings.iv_all_customers[lang])
+    assert.ok(!pick.classList.contains('on'))
+    assert.strictEqual(env.q('.iv-who').textContent, '')
+    pick.click()
+    const option = env.q('.popm').querySelectorAll('[data-act^="iv-c-"]')[1]
+    const id = option.dataset.act.slice('iv-c-'.length)
+    option.click()
+    const who = data.customers.find((c) => c.id === id).name
+    named(who)
+    assert.ok(pick.classList.contains('on'))
+    assert.strictEqual(env.q('.iv-who').textContent, who)
+  }
+})
+
+check('customers: the search keeps its short text and is named in full', () => {
+  for (const lang of ['en', 'km']) {
+    const env = stage(true, lang)
+    env.S.customers.tab = 'dir'
+    env.draw('customers')
+    const search = env.act('cu-search')
+    assert.strictEqual(search.getAttribute('placeholder'), strings.cu_search[lang])
+    assert.strictEqual(search.getAttribute('aria-label'), strings.h_csearch[lang])
+  }
+})
+
+check('dashboard: the periods use the short texts before folding', () => {
+  const env = stage(true, 'en')
+  env.doc.faceWidth = (el) => (el.textContent.length > 10 ? 160 : 80)
+  env.width = 300
+  env.draw('dashboard')
+  const texts = env.q('.fold-row').children.map((b) => b.textContent)
+  env.doc.faceWidth = () => 80
+  assert.deepStrictEqual(texts, ['Today', '7 days', '30 days'])
+})
+
+check('add customer: the name error stands by the name field and clears on typing', () => {
+  const env = stage(true, 'en')
+  window.BOSUI.customerDialog(env.ctx, null, () => {})
+  const name = env.act('add-name')
+  env.act('add-save').click()
+  const err = env.q('.err')
+  const label = name.parentNode
+  assert.strictEqual(err.parentNode, label.parentNode, 'the message is not beside the name field')
+  assert.strictEqual(label.parentNode.children.indexOf(err), label.parentNode.children.indexOf(label) + 1)
+  assert.strictEqual(err.hidden, false)
+  assert.ok(name.classList.contains('bad'))
+  assert.ok(err.getAttribute('id'))
+  assert.strictEqual(name.getAttribute('aria-describedby'), err.getAttribute('id'))
+  name.value = 'D'
+  ;(name.on.input || []).forEach((f) => f({ target: name }))
+  assert.strictEqual(err.hidden, true)
+  assert.ok(!name.classList.contains('bad'))
+  assert.strictEqual(name.getAttribute('aria-invalid'), null)
+  assert.strictEqual(name.getAttribute('aria-describedby'), null)
+})
+
+const zIndex = (body) => Number((body.match(/z-index:\s*(\d+)/) || [])[1])
+check('the ring layer is above an open menu', () => assert.ok(zIndex(bodyOf('.layer:has(.ring.on)')) > zIndex(bodyOf('.popm'))))
+check('the session filter row is not squashed', () => assert.ok(/(^|[;\s])flex:\s*none/.test(bodyOf('.cs-fold'))))
+check('on the phone the line discount wraps', () => assert.ok(/flex-wrap:\s*wrap/.test(bodyOf('.app-phone .line-disc'))))
+check('on the phone the last height given to the dashboard is 100%', () => {
+  const heights = rules.filter((r) => r.sel.split(',').some((s) => s.trim() === '.app-phone .dash')).map((r) => (r.body.match(/(?:^|[;\s])height:\s*([^;]+)/) || [])[1]).filter(Boolean)
+  assert.strictEqual(heights[heights.length - 1].trim(), '100%')
+})
+check('"?" marks are hidden while the ring is on', () => assert.ok(/display:\s*none/.test(bodyOf('.layer:has(.ring.on) .marks'))))
+check('the ring layer clips, so a ring left from the wide view cannot make the screen scroll', () => assert.ok(/overflow:\s*hidden;\s*overflow:\s*clip;/.test(bodyOf('.layer'))))
+check('the name error text is dark', () => assert.ok(/color:\s*var\(--app-ink\)/.test(bodyOf('.form .err'))))
+
+check('lists keep the wheel only where the demo is pinned', () => {
+  const pin = demoSrc.match(/const PIN_QUERY = '([^']+)'/)[1]
+  const open = []
+  const found = []
+  let from = 0
+  for (const m of css.matchAll(/[{}]/g)) {
+    const text = css.slice(from, m.index).trim()
+    from = m.index + 1
+    if (m[0] === '{') { open.push(text); continue }
+    const sel = open.pop()
+    if (/overscroll-behavior:\s*contain/.test(text)) found.push({ sel, within: open.slice() })
+  }
+  assert.ok(found.length)
+  for (const f of found) assert.deepStrictEqual(f.within, ['@media ' + pin], f.sel.slice(0, 40))
+})
+
+check('the press area of "..." reaches 40 px', () => {
+  assert.ok(/position:\s*relative/.test(bodyOf('.fold-more')))
+  assert.ok(/inset:\s*-3px\s*(;|$)/.test(bodyOf('.fold-more::after').trim()))
+  // 32 px buttons with a 1 px border: -5 on every side makes 40 by 40.
+  for (const sel of ['.order-strip .fold-more::after', '.rc-tool .fold-more::after']) assert.ok(/inset:\s*-5px\s*(;|$)/.test(bodyOf(sel).split(';').filter((d) => d.includes('inset')).pop().trim()), sel)
+})
+
+check('a cancelled guided play forgets which play ran', () => {
+  const body = demoSrc.split('  const cancelPlay = ')[1].split(/\r?\n\r?\n {2}const ops/)[0]
+  const run = new Function('ringOff', 'unmarkPlaying', 'closeMenu', 'let playing = true; let playingKey = "k"; let token = 1; const cancelPlay = ' + body + '; cancelPlay(); return { playing, playingKey, token }')
+  assert.deepStrictEqual(run(() => {}, () => {}, () => {}), { playing: false, playingKey: null, token: 2 })
+})
+
+check('no stray space before a call in the receipt settings', () => assert.ok(!/\},(textIn|mg)\(/.test(read('demo-sell.js'))))
+
+check('guided plays scroll at once and place the ring on the next frame', () => {
+  const reveal = demoSrc.split('const reveal = (target) => {')[1].split('// A folded')[0]
+  assert.ok(!/smooth/.test(reveal))
+  assert.strictEqual((reveal.match(/behavior: 'auto'/g) || []).length, 2)
+  const ops = demoSrc.split('const ops = {')[1].split('inCart:')[0]
+  assert.strictEqual((ops.match(/reveal\(n\)\r?\n\s+await settle\(\)/g) || []).length, 3)
+})
+
+check('a guided play moves the sideways frame to the control before the ring', () => {
+  const body = demoSrc.split('const reveal = (target) => {')[1].split('// The next frame')[0]
+  // A frame 300 px wide at x 10 over a 1000 px screen.
+  const run = (scrollLeft, x, width, scrollWidth = 1000) => {
+    let painted = 0
+    const screen = {}
+    const box = { scrollLeft, clientWidth: 300, scrollWidth, getBoundingClientRect: () => ({ left: 10, right: 310, width: 300 }) }
+    const target = { parentElement: screen, getBoundingClientRect: () => ({ left: 10 + x - box.scrollLeft, right: 10 + x - box.scrollLeft + width, width, top: 0, bottom: 20 }) }
+    new Function('el', 'getComputedStyle', 'paintFade', 'const reveal = (target) => {' + body + '; return reveal')({ screen, devBox: box, scale: 0.5 }, () => ({}), () => { painted += 1 })(target)
+    const r = target.getBoundingClientRect()
+    return { at: box.scrollLeft, left: r.left - 10, right: 310 - r.right, painted }
+  }
+  const past = run(0, 600, 80)
+  assert.ok(past.left >= 12 && past.right >= 12 && past.painted === 1, 'past the right edge: ' + JSON.stringify(past))
+  const behind = run(500, 100, 80)
+  assert.ok(behind.left === 12 && behind.painted === 1, 'behind the left edge: ' + JSON.stringify(behind))
+  const wide = run(0, 400, 500)
+  assert.strictEqual(wide.left, wide.right, 'a wide control is centred')
+  assert.deepStrictEqual([run(100, 200, 80).at, run(100, 200, 80).painted], [100, 0], 'in sight: nothing moves')
+  assert.deepStrictEqual([run(0, 600, 80, 300).at, run(0, 600, 80, 300).painted], [0, 0], 'a frame that does not scroll')
+})
+
+check('cart: the line discount and the rider are cleared by a named x button', () => {
+  for (const lang of ['en', 'km']) {
+    for (const phone of [true, false]) {
+      const env = stage(phone, lang)
+      env.S.till.cart = [{ pid: 'rose-serum', qty: 1 }]
+      env.draw('till')
+      for (const act of ['ld-clear-rose-serum', 'dv-clear']) {
+        const b = env.act(act)
+        assert.strictEqual(b.getAttribute('aria-label'), strings.clear[lang], act)
+        assert.strictEqual(b.getAttribute('title'), strings.clear[lang], act)
+        assert.strictEqual(b.textContent, '', act)
+        for (const c of ['ibtn', 'flat', 'sm']) assert.ok(b.classList.contains(c), act + ' ' + c)
+        assert.ok(b.querySelector('svg'), act)
+      }
+    }
+  }
+})
+check('the discount number box keeps 44 px and the rider field gets its own line when narrow', () => {
+  assert.ok(/min-width:\s*44px/.test(bodyOf('.app-phone .line-disc .mbox')))
+  assert.ok(/flex-wrap:\s*wrap/.test(bodyOf('.app-phone .dv-who')))
+  assert.ok(/flex:\s*1 1 150px/.test(bodyOf('.app-phone .dv-who > .cust-search')))
+})
+
+check('phone: when the fee wraps under the rider, its label stands on the fee line', () => {
+  for (const lang of ['en', 'km']) {
+    const env = stage(true, lang)
+    env.S.till.cart = [{ pid: 'rose-serum', qty: 1 }]
+    env.draw('till')
+    const kids = env.q('.dv-who').children
+    assert.deepStrictEqual(kids.map((c) => c.className.split(' ')[0]), ['cust-search', 'dv-fee-lab', 'mbox'])
+    assert.strictEqual(kids[1].textContent, strings.delivery_fee[lang])
+    assert.ok(env.q('.dv-lab').children[1].classList.contains('dv-lab-fee'))
+  }
+  assert.strictEqual(bodyOf('.dv-fee-lab').trim(), 'display: none;')
+  assert.ok(/container-type:\s*inline-size/.test(bodyOf('.app-phone .dv-panel')))
+  // 150 px rider + 8 px gap + 80 px fee need 238 px: under that the fee has its own line.
+  const narrow = css.split('@container (max-width: 237px)')[1]
+  assert.ok(narrow, 'no container rule')
+  assert.ok(/\.app-phone \.dv-lab-fee \{ display: none; \}/.test(narrow))
+  assert.ok(/\.app-phone \.dv-fee-lab \{ display: block;/.test(narrow))
+  assert.ok(/\.app-phone \.dv-who > \.cust-search \{ flex-basis: 100%; \}/.test(narrow))
+})
+check('the small x buttons and the sessions back button can be pressed on 40 px', () => {
+  // 32 px buttons with a 1 px border: -5 on every side makes 40 by 40; 36 px needs -3.
+  for (const sel of ['.app-phone .line-disc .ibtn::after', '.cust-x::after']) {
+    assert.ok(/position:\s*absolute/.test(bodyOf(sel)) && /inset:\s*-5px/.test(bodyOf(sel)) && /content:\s*""/.test(bodyOf(sel)), sel)
+  }
+  assert.ok(/position:\s*relative/.test(bodyOf('.app-phone .line-disc .ibtn')))
+  assert.ok(/position:\s*absolute/.test(bodyOf('.cust-x')) && !/position:\s*relative/.test(bodyOf('.cust-x')))
+  assert.ok(/position:\s*relative/.test(bodyOf('.app-phone .ctools2:has(.daterange) .ibtn')))
+  assert.ok(/inset:\s*-3px/.test(bodyOf('.app-phone .ctools2:has(.daterange) .ibtn::after')))
+})
+check('till: the customer search is cleared by a named x button, other Clear commands stay words', () => {
+  for (const lang of ['en', 'km']) {
+    for (const phone of [true, false]) {
+      const env = stage(phone, lang)
+      env.S.till.custQ = 'da'
+      env.draw('till')
+      const b = env.act('cust-clear')
+      assert.strictEqual(b.textContent, '')
+      assert.strictEqual(b.getAttribute('aria-label'), strings.clear[lang])
+      assert.strictEqual(b.getAttribute('title'), strings.clear[lang])
+      for (const c of ['ibtn', 'flat', 'sm', 'cust-x']) assert.ok(b.classList.contains(c), c)
+      assert.ok(b.querySelector('svg') && !b.hidden)
+      b.click()
+      assert.strictEqual(env.S.till.custQ, '')
+
+      const who = data.customers[0]
+      const search = env.act('cust-search')
+      ;(search.on.input || []).forEach((f) => f({ target: { value: who.name } }))
+      env.act('cust-' + who.id).click()
+      assert.strictEqual(env.S.till.customer, who.id)
+      assert.strictEqual(env.q('.cust-pick').textContent, who.name)
+      b.click()
+      assert.strictEqual(env.S.till.customer, null)
+      assert.strictEqual(env.q('.cust-pick'), null)
+      assert.strictEqual(search.value, '')
+    }
+  }
+  assert.strictEqual(rules.filter((r) => r.sel === '.cust-clear').length, 0, 'the old word style is gone')
+  assert.ok(/padding-inline-end:\s*var\(--app-field\)/.test(bodyOf('.cust-search .inp:not(:placeholder-shown)')))
+})
+check('receipt: a narrow paper puts the exchange rate on its own line without the dot', () => {
+  const env = stage(true, 'en')
+  env.draw('receipts')
+  const who = env.q('.rp-dot')
+  assert.ok(who, 'the dot is its own element')
+  assert.strictEqual(who.textContent, ' \u00B7 ')
+  assert.strictEqual(who.parentNode.textContent, data.cashier + ' \u00B7 1 USD = 4,000\u17DB')
+  const narrow = css.split('@container (max-width: 230px)')[1].split('@container')[0]
+  assert.ok(/\.rp-row\.rp-wrap \.rp-dot \{ display: none; \}/.test(narrow))
+  assert.ok(/\.rp-row\.rp-wrap \.rp-v small \{ display: block; \}/.test(narrow))
+})
+
+check('customers table: the name and email cells shorten and keep the full text in title', () => {
+  const env = stage(false, 'en')
+  data.customers[0].email = 'sample.person@example.test'
+  env.draw('customers')
+  delete data.customers[0].email
+  const cells = env.q('.cu-table').querySelectorAll('.cu-short')
+  assert.strictEqual(cells.length, data.customers.length * 2)
+  for (const c of cells) assert.strictEqual(c.getAttribute('title'), c.textContent)
+  assert.ok(cells.some((c) => c.textContent === 'sample.person@example.test'))
+  const body = bodyOf('.cu-short')
+  for (const rule of [/max-width:\s*112px/, /text-overflow:\s*ellipsis/, /overflow:\s*hidden/, /white-space:\s*nowrap/]) assert.ok(rule.test(body), String(rule))
+  assert.ok(/white-space:\s*normal/.test(bodyOf('.cu-table thead th.cu-points')))
+  assert.ok(/padding-inline:\s*var\(--s-4\)/.test(bodyOf('.cu-desk .cu-table td')))
+})
+
+check('the long filter and report labels have short texts in both languages', () => {
+  const words = { approval_pending_short: ['Waiting', 'រង់ចាំ'], iv_balance_short: ['Balance', 'សមតុល្យ'], rpt_payments_short: ['Methods', 'វិធីទូទាត់'], by_reason_short: ['Reasons', 'មូលហេតុ'] }
+  for (const k of Object.keys(words)) {
+    assert.deepStrictEqual([strings[k].en, strings[k].km], words[k], k)
+    assert.ok(strings[k].src, k)
+  }
+})
+check('folded session filters, invoice states and report views show the short texts', () => {
+  const env = stage(true, 'en')
+  env.doc.faceWidth = (el) => Math.min(el.textContent.length, 30) * 8
+  env.S.count.view = 'sess'
+  env.draw('count')
+  const rowOf = (more) => env.act(more).parentNode.parentNode
+  const texts = (row) => row.querySelector('.fold-row').children.map((b) => b.textContent)
+  const sess = rowOf('cs-more')
+  sess.w = 260
+  sess.paint()
+  assert.deepStrictEqual(texts(sess), ['All', 'Open', 'Closed'])
+  env.draw('customers')
+  const iv = rowOf('iv-s-more')
+  // Narrow enough that one choice still folds with the short word (four of them need 236 px here).
+  iv.w = 230
+  iv.paint()
+  assert.deepStrictEqual(texts(iv), ['All', 'Owed', 'Balance'])
+  env.S.reports = { range: 'today', view: 'overview' }
+  env.draw('reports')
+  const views = rowOf('view-more')
+  views.w = 260
+  views.paint()
+  env.doc.faceWidth = () => 80
+  assert.deepStrictEqual(texts(views), ['Methods3', 'Reasons0', 'Expenses0'])
+})
+
+check('a narrow receipt puts the product name on its own line, and the exchange rate stays whole', () => {
+  assert.ok(/container-type:\s*inline-size/.test(bodyOf('.rp-paper')))
+  const narrow = css.split('@container (max-width: 230px)')[1]
+  assert.ok(narrow, 'no container rule')
+  assert.ok(/\.rp-head > span:first-child, \.rp-item > span:first-child \{ grid-column: 1 \/ -1; \}/.test(narrow))
+  assert.ok(/\.rp-head > span:nth-child\(2\), \.rp-item > span:nth-child\(2\) \{ grid-column-start: 2; \}/.test(narrow))
+  assert.ok(/white-space:\s*nowrap/.test(bodyOf('.rp-row.rp-wrap .rp-v small')))
+})
+
+check('count sessions: room above the first row, and on the phone a back button on the date line', () => {
+  assert.ok(/padding-top:\s*var\(--s-12\)/.test(bodyOf('.ctools2:has(.daterange)')))
+  assert.deepStrictEqual(rules.filter((r) => r.sel.includes(':has(.daterange)') && /flex-wrap:\s*wrap/.test(r.body)).map((r) => r.sel), [])
+  for (const lang of ['en', 'km']) {
+    const env = stage(true, lang)
+    env.S.count.view = 'sess'
+    env.draw('count')
+    const b = env.act('csessions')
+    // The name of the Count area, not the column heading for a counted quantity.
+    const area = { en: 'Count', km: 'រាប់ស្តុក' }[lang]
+    assert.strictEqual(strings.t_count[lang], area)
+    assert.strictEqual(b.textContent, area)
+    assert.strictEqual(b.querySelector('.back-word').textContent, area)
+    const name = strings.back[lang] + ': ' + area
+    assert.strictEqual(b.getAttribute('aria-label'), name)
+    assert.strictEqual(b.getAttribute('title'), name)
+    assert.strictEqual(b.getAttribute('aria-pressed'), null)
+    assert.ok(b.classList.contains('ibtn') && b.classList.contains('cs-back'))
+    // The arrow the receipt screen uses to go back.
+    assert.strictEqual(b.querySelector('svg').children[0].getAttribute('d'), window.BOSUI.ic('arrowL').children[0].getAttribute('d'))
+    const look = bodyOf('.ctools2:has(.daterange) .cs-back')
+    for (const rule of [/display:\s*inline-flex/, /border-color:\s*var\(--app-blue\)/, /(^|[;\s])color:\s*var\(--app-blue\)/]) assert.ok(rule.test(look), String(rule))
+    assert.ok(/@media \(max-width: 359px\) \{ \.cs-back \.back-word \{ display: none; \} \}/.test(css))
+    assert.ok(env.q('.cs-list'))
+    env.ctx.go = () => env.draw('count')
+    b.click()
+    assert.strictEqual(env.q('.cs-list'), null)
+    assert.ok(env.q('.ctabs'), 'the count list is not shown again')
+    const open = env.act('csessions')
+    assert.strictEqual(open.textContent, strings.count_sessions[lang])
+    assert.strictEqual(open.getAttribute('aria-label'), null)
+    assert.strictEqual(open.getAttribute('aria-pressed'), 'false')
+  }
+})
+check('a play cancelled by a key closes its menu and gives Escape or Tab the "..." back', () => {
+  const body = demoSrc.split('  const cancelPlay = ')[1].split(/\r?\n\r?\n {2}const ops/)[0]
+  const run = (e) => {
+    let closed = 0
+    let focused = 0
+    const trigger = { focus: () => { focused += 1 } }
+    const wrap = { querySelector: () => trigger }
+    const cancel = new Function('playing', 'playingKey', 'token', 'ringOff', 'unmarkPlaying', 'closeMenu', 'const cancelPlay = ' + body + '; return cancelPlay')(true, 'k', 1, () => {}, () => {}, () => { closed += 1 })
+    cancel(e(wrap))
+    return [closed, focused]
+  }
+  const inMenu = (type, key) => (wrap) => ({ type, key, target: { closest: (s) => (s === '.popw' ? wrap : null) } })
+  assert.deepStrictEqual(run(inMenu('keydown', 'Escape')), [1, 1])
+  assert.deepStrictEqual(run(inMenu('keydown', 'Tab')), [1, 1])
+  assert.deepStrictEqual(run(inMenu('keydown', 'Enter')), [1, 0])
+  assert.deepStrictEqual(run(inMenu('pointerdown')), [0, 0])
+})
+check('the "..." dots are thick, wherever the icon is drawn', () => {
+  const doc = global.document
+  const svg = window.BOSUI.ic('dots')
+  assert.ok(svg.getAttribute('class').split(' ').includes('ic-dots'))
+  assert.ok(!window.BOSUI.ic('x').getAttribute('class').includes('ic-dots'))
+  assert.ok(doc)
+  assert.ok(/stroke-width:\s*3/.test(bodyOf('.ic.ic-dots')))
+  assert.ok(css.indexOf('.ic.ic-dots') > css.indexOf('.fold .ic {'))
+})
+check('the till page control is tightened on the phone', () => {
+  assert.ok(/gap:\s*var\(--s-4\)/.test(bodyOf('.tl-phone .pager')))
+  assert.ok(/padding:\s*0 var\(--s-4\)/.test(bodyOf('.tl-phone .pager button')))
+})
+check('add payment method: the phone shows "+ Add" and keeps the full name', () => {
+  for (const lang of ['en', 'km']) {
+    const env = stage(true, lang)
+    env.draw('till')
+    const b = env.act('pay-add')
+    assert.strictEqual(b.textContent, '+ ' + strings.add[lang])
+    assert.strictEqual(b.getAttribute('aria-label'), strings.add_payment_method[lang])
+    const wide = stage(false, lang)
+    wide.draw('till')
+    assert.strictEqual(wide.act('pay-add').textContent, '+ ' + strings.add_payment_method[lang])
+  }
+})
+
+check('a screen that waits for ctx.go also works when it returns nothing', () => {
+  for (const f of ['demo-sell.js', 'demo-manage.js', 'demo-views.js', 'demo-ui.js']) assert.ok(!/ctx\.go\([^()]*\)\.then\(/.test(read(f)), f)
+  const env = stage(false, 'en')
+  env.ctx.go = () => {}
+  env.draw('count')
+  env.width = 800
+  env.fit()
+  env.act('top-count_sessions').click()
+  env.draw('receipts')
+  env.act('rc-back').click()
+})
+
+check('manual script: presses from the middle, opens menus inside the demo, prints every fault and checks by hand findings', () => {
+  const src = read(path.join('tests', 'demo-layout.manual.cjs'))
+  // A press moves the boxes inside the demo; the page only moves when the demo is not pinned.
+  const press = src.split('const press = async')[1].split('const click = async')[0]
+  assert.ok(!/scrollIntoView/.test(press))
+  assert.ok(/a\.scrollTop \+= /.test(press) && /a\.scrollLeft \+= /.test(press))
+  const pin = demoSrc.match(/const PIN_QUERY = '([^']+)'/)[1]
+  assert.ok(press.includes("if (!window.matchMedia('" + pin + "').matches) {"))
+  assert.strictEqual((press.match(/window\.scroll/g) || []).length, 1)
+  assert.ok(press.indexOf('window.scrollBy') > press.indexOf('window.matchMedia'))
+  // One line for a wide table, holding both facts, and the ring must be in sight in the sideways frame.
+  assert.ok(src.includes('if (told.has(e)) continue'))
+  assert.ok(src.includes('ring is outside the visible part of the frame'))
+  assert.ok(/for \(const type of \['click', 'input', 'change'\]\)/.test(src))
+  assert.ok(src.includes(`page.locator('.stage [data-act="' + stem + '-more"], .area-tabs [data-act="' + stem + '-more"]')`))
+  assert.ok(!src.includes('found.has('), 'a fault is printed for every place')
+  for (const word of ["'customers-8col'", "'add-email'", "'till-fields'", 'RINGS', 'ring is not on the pressed control', 'word broken on the receipt', 'discount number box under 44 px', 'text is cut in the field', 'table wider than its box']) assert.ok(src.includes(word), word)
+})
+
+// Last: it looks at focus after the screen's own promise.
+check('a Count tab chosen from the menu keeps keyboard focus', () => {
+  const env = stage(false, 'en')
+  env.ctx.go = () => { env.draw('count'); return Promise.resolve() }
+  env.draw('count')
+  env.width = 150
+  env.fit()
+  const fold = env.q('.top-tabs').querySelector('.fold')
+  fold.querySelector('.fold-more').click()
+  fold.querySelector('.fold-menu').querySelector('[data-act="top-count_sessions"]').click()
+  return Promise.resolve().then(() => Promise.resolve()).then(() => assert.strictEqual(env.doc.activeElement.dataset && env.doc.activeElement.dataset.act, 'top-count_sessions'))
+})
+
+Promise.all(pending).then(() => {
+  if (failed) {
+    console.log(failed + ' fold check(s) failed')
+    process.exit(1)
+  }
+  console.log('demo fold checks passed')
+})

@@ -150,6 +150,14 @@ The script prints no command, and exits 1, when:
 | Triple quotes, or a `\u` or `\x` escape, outside comments | The same. |
 | A `database_id` or `database_name` that the repository's own wrangler files hold | A new client has its own database. |
 | A config that does not list the `--database` name as a `database_name` | The name and the file must belong together. |
+| Any quoted value holding an email address or email domain of the repository's own wrangler files | One client's identity never appears in another's set-up. Public mail providers do not count as a domain. |
+| Any quoted value holding a host of their URLs, routes, mail domain or error-tracking address | The same. Another path on the host counts; shared platforms such as `accounts.google.com` or another `workers.dev` name do not. |
+| Any quoted value holding a name under one of those hosts | A subdomain is the same identity. A `workers.dev` name is compared whole, and the parent of their subdomain is not refused. |
+| A value of theirs under a key naming the organisation or shop (`ORGANIZATION`, `ORGANISATION`, `SHOP_NAME`, `MEMBERSHIP_PREFIX` in the key) | A new client has its own name and address word. Worker and binding names are not compared. |
+| Any quoted value holding a Google client id of theirs, unless it is their Drive client id under `GOOGLE_DRIVE_CLIENT_ID` | The same. The plan shows a notice for the shared Drive client. |
+
+A new client must set `BUSINESS_OS_ADMIN_URL` and `BUSINESS_OS_PUBLIC_URL` to its own addresses: the Worker needs both. It also sets its own organisation name and address word, sender address, sign-in client and error tracking, or leaves those keys out. A commented-out line is not checked.
+The Drive client (`GOOGLE_DRIVE_CLIENT_ID`) may be shared by the owner's decision, because each shop connects its own Drive.
 
 Put the client's own `account_id` at the top of its file.
 Backslashes in the path are printed as forward slashes.

@@ -89,7 +89,7 @@ const completeButton = (page: MountedSurface, language: 'en' | 'km'): MemoryNode
 const statusOptions = (page: MountedSurface): MemoryNode[] => page.findAll((node) => node.getAttribute('data-pos-status-option') !== null)
 const reasonNodes = (page: MountedSurface, text: string): MemoryNode[] => page.findAll((node) => node.tagName === 'P' && node.getAttribute('role') === 'status' && node.textContent === text)
 const addNewCustomer = (page: MountedSurface): MemoryNode => page.find((node) => node.tagName === 'BUTTON' && /Add New|បន្ថែមថ្មី/.test(node.textContent), 'the customer + Add New button')
-const quantityPlus = (page: MountedSurface): MemoryNode => page.find((node) => node.tagName === 'BUTTON' && node.textContent === '+' && /^-\d*\+$/.test((node.parentNode?.textContent ?? '').replace(/\s/g, '')), 'the cart quantity + button')
+const quantityPlus = (page: MountedSurface): MemoryNode => page.find((node) => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === packs.en.increase_quantity, 'the cart quantity + button')
 const byId = (page: MountedSurface, id: string): MemoryNode => page.find((node) => node.getAttribute('id') === id, `#${id}`)
 const saveButton = (page: MountedSurface, language: 'en' | 'km'): MemoryNode => page.find((node) => node.tagName === 'BUTTON' && node.textContent.trim() === packs[language].save, 'the quick-add Save button')
 

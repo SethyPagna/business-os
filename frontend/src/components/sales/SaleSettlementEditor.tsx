@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import Plus from 'lucide-react/dist/esm/icons/plus.js'
-import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js'
+import X from 'lucide-react/dist/esm/icons/x.js'
 import type { SettlementRow } from './saleSettlement.ts'
 import { paymentMethodIdentity, settlementOutstandingUsd, settlementRowRielCashInvalid, settlementRowsIssue, settlementTotals } from './saleSettlement.ts'
 import type { PaymentMethodKindMap } from '../../utils/paymentMethodKind.ts'
@@ -114,7 +114,7 @@ export default function SaleSettlementEditor({ rows, configuredMethods, exchange
                 disabled={saving || row.refundCredit === true || (!allowRecordedEdits && (rows.length === 1 || row.id.startsWith('recorded-')))}
                 onClick={() => onChange(rows.filter((entry) => entry.id !== row.id))}
               >
-                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>FlexOS Plans</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body data-page="setup">
+<header><strong>FlexOS Plans</strong><button type="button" id="lang">ខ្មែរ</button></header>
+<main>
+<h1 data-t="setup_title">Make your account</h1>
+<form id="start" method="post">
+<label><span data-t="setup_code">Setup code from Cloudflare</span><input name="setupCode" type="password" autocomplete="off" required maxlength="200"></label>
+<label><span data-t="username">User name</span><input name="username" autocomplete="username" autocapitalize="none" required maxlength="64"></label>
+<label><span data-t="new_password">Password (14 characters or more)</span><input name="password" type="password" autocomplete="new-password" required maxlength="200"></label>
+<button type="submit" data-t="next">Next</button>
+</form>
+<form id="confirm" method="post" hidden>
+<p data-t="add_key">Add this key to your authenticator app.</p>
+<p><code id="secret"></code></p>
+<p><a id="otpauth" data-t="open_app">Open the authenticator app</a></p>
+<label><span data-t="code">Six-digit code</span><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required></label>
+<button type="submit" data-t="finish">Finish</button>
+</form>
+<section id="done" hidden>
+<p data-t="save_codes">Save these recovery codes now. They are shown only once. Each works one time.</p>
+<ul id="codes"></ul>
+<p data-t="next_code">To sign in, wait for the next code in your app.</p>
+<p><a href="/signin" data-t="signin_title">Sign in</a></p>
+</section>
+<p id="message" role="alert"></p>
+</main>
+</body>
+</html>

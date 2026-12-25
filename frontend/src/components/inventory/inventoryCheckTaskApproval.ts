@@ -114,12 +114,16 @@ const hasLot = (row: InventoryCheckStockDifference) => typeof row.batch_id === '
 /** An older Worker answers one item per product with no `scope`: nothing in it can be set, whatever its other fields say. */
 export const isOldShape = (differences: readonly InventoryCheckStockDifference[]) => differences.some(row => row.scope !== 'lot' && row.scope !== 'branch')
 
-/** Set units: settable only with a received date and stock unmoved since the count (strictly `false`); the rest are never set, grouped by why. */
+/**
+ * Set units: settable only with a received date and stock unmoved since the count (strictly `false`); the rest are never set, grouped by why.
+ * The dates of one product are Set together or not at all, so one moved date sends every date of that product to a new count.
+ */
 export function splitDifferences(differences: readonly InventoryCheckStockDifference[]) {
   if (isOldShape(differences)) return { settable: [], recount: [], noLot: [], oldShape: true }
   const withLot = differences.filter(hasLot)
+  const moved = new Set(withLot.filter(row => row.moved_since_count !== false).map(row => row.product_id))
   return {
-    settable: withLot.filter(row => row.moved_since_count === false), recount: withLot.filter(row => row.moved_since_count !== false),
+    settable: withLot.filter(row => !moved.has(row.product_id)), recount: withLot.filter(row => moved.has(row.product_id)),
     noLot: differences.filter(row => !hasLot(row)), oldShape: false,
   }
 }
@@ -137,29 +141,54 @@ function unitLabel(t: Translator, row: InventoryCheckStockDifference): string {
 /** A Set the server refused because the stock is not what the read said (nothing was written): the line needs a new count. */
 export const isStockMovedRefusal = (cause: unknown): boolean => { const code = (cause as { code?: unknown } | null)?.code; return code === 'stock_conflict' || code === 'stock_changed' }
 
-/** A unit the writer refused for its own reason (same pack keys as the count refusals): the line says that reason instead of "Not set". */
+// The server's words for "it may have been written".
+const UNKNOWN_CODES = ['stock_request_outcome_unknown', 'stock_request_partially_applied', 'stock_request_in_flight', 'stock_transaction_outcome_unknown']
+/** A Set whose answer cannot say whether stock was written: the connection dropped, or the server cannot tell. Never shown as "not set". */
+export const isUnknownResult = (cause: unknown): boolean => { const failure = cause as { outcome?: unknown; code?: unknown } | null; return failure?.outcome === 'unknown' || UNKNOWN_CODES.includes(String(failure?.code)) }
+
+/**
+ * After a Set whose result is unknown (isUnknownResult): send the same request (same request id, so it is written once) one more time for the true answer. `send` must send the same body each time.
+ * "Stock changed" on the second send is an answer too: nothing was written the first time. Anything else leaves the result unknown.
+ * Callers test isUnknownResult themselves: a first send that succeeds or is plainly refused takes no extra async step (the count row's re-read is ordered against it).
+ */
+export async function sendSetAgain<T>(send: () => Promise<T>): Promise<T> {
+  try { return await send() } catch (again) {
+    if (isStockMovedRefusal(again)) throw again
+    throw Object.assign(new Error('result unknown'), { outcome: 'unknown' })
+  }
+}
+
+/** A unit the writer refused for its own reason: the line says that reason instead of "Not set". */
 export const OWN_REFUSALS: Record<string, { key: string; fallback: string }> = {
   selected_lot_unavailable: { key: 'inventory_check_error_lot_unavailable', fallback: 'This received date no longer has that stock. Nothing was changed.' },
   inventory_check_count_pending: { key: 'inventoryCheckCountPending', fallback: 'Set is blocked while a count of this product is waiting for approval. Approve or reject that count first.' },
+  stock_set_too_many_dates: { key: 'inventory_check_error_too_many_dates', fallback: 'Too many dates. Set them on Products.' },
+}
+// A one-total Set puts the whole difference on the newest received date, so "no longer has that stock" means that date is smaller than the shortage.
+const NEWEST_DATE_TOO_SMALL = { key: 'inventory_check_error_newest_date_small', fallback: 'Newest date is too small. Set the dates on Products.' }
+const ownRefusal = (row: InventoryCheckStockDifference, code: string | null) => {
+  if (!code || !Object.hasOwn(OWN_REFUSALS, code)) return null
+  return code === 'selected_lot_unavailable' && row.scope === 'branch' ? NEWEST_DATE_TOO_SMALL : OWN_REFUSALS[code]
 }
 export type FailedUnit = { row: InventoryCheckStockDifference; code: string | null }
 export const refusalCode = (cause: unknown): string | null => { const code = (cause as { code?: unknown } | null)?.code; return typeof code === 'string' ? code : null }
 
 /** The result of the Sets: one line per product that was refused or failed, so the person sees which ones need a new count. Null when every Set went through. */
-export function stockSetResultReview(t: Translator, tally: SetTally, moved: readonly InventoryCheckStockDifference[], failed: readonly FailedUnit[]): ConfirmRequest | null {
-  if (!moved.length && !failed.length) return null
+export function stockSetResultReview(t: Translator, tally: SetTally, moved: readonly InventoryCheckStockDifference[], failed: readonly FailedUnit[], unknown: readonly InventoryCheckStockDifference[] = []): ConfirmRequest | null {
+  if (!moved.length && !failed.length && !unknown.length) return null
   const items = [
+    ...unknown.map(row => ({ label: unitLabel(t, row), value: label(t, 'inventory_check_set_unknown', 'Result unknown. Check the stock before trying again.') })),
     ...moved.map(row => ({ label: unitLabel(t, row), value: label(t, 'inventory_check_task_line_moved', 'Stock changed: count again') })),
     ...failed.map(({ row, code }) => {
-      const own = code ? Object.hasOwn(OWN_REFUSALS, code) ? OWN_REFUSALS[code] : null : null
+      const own = ownRefusal(row, code)
       return { label: unitLabel(t, row), value: own ? label(t, own.key, own.fallback) : label(t, 'inventory_check_task_line_failed', 'Not set') }
     }),
   ]
-  return { title: stockSetResultText(t, tally.done, tally.failed, tally.recount, tally.partly), items, confirmLabel: label(t, 'done', 'Done') }
+  return { title: stockSetResultText(t, tally.done, tally.failed, tally.recount, tally.unknown), items, confirmLabel: label(t, 'done', 'Done') }
 }
 
-/** Products by outcome: set (every sent unit went through), partly, need a new count, not set. */
-export type SetTally = { done: number; partly: number; recount: number; failed: number }
+/** Products by outcome: set, need a new count, not set, result unknown. One product is one request, so there is no "partly". */
+export type SetTally = { done: number; recount: number; failed: number; unknown: number }
 
 /**
  * The Set request of one unit, through the existing Set quantity path (`adjustStock`): the unit's lot (`batchId`) becomes the counted figure,
@@ -174,11 +203,24 @@ export function stockSetBody(row: InventoryCheckStockDifference, branchId: numbe
     : { ...base, expectedBranchQuantity: row.stock_now, reason, client_request_id: clientRequestId }
 }
 
-/** The one line after the Sets: how many products were set, how many partly, how many need a new count, how many failed otherwise. */
-export function stockSetResultText(t: Translator, done: number, failed: number, recount = 0, partly = 0): string {
+/**
+ * The one Set request of a product counted on two or more received dates: every date with its shown quantity, and the shown branch quantity. The server writes all of them or none.
+ */
+export function stockSetDatesBody(rows: readonly InventoryCheckStockDifference[], branchId: number, reason: string, clientRequestId: string) {
+  const [first] = rows
+  if (rows.some(row => !hasLot(row) || row.scope !== 'lot' || row.product_id !== first.product_id) || typeof first.branch_now !== 'number') throw new Error('These dates cannot be set together.')
+  return { type: 'set' as const, setScope: 'lot' as const, productId: first.product_id, branchId,
+    lots: rows.map(row => ({ batchId: row.batch_id as number, quantity: row.counted, expectedLotQuantity: row.stock_now })),
+    expectedBranchQuantity: first.branch_now, reason, client_request_id: clientRequestId }
+}
+
+export type StockSetRequestBody = ReturnType<typeof stockSetBody> | ReturnType<typeof stockSetDatesBody>
+
+/** The one line after the Sets: how many products were set, how many need a new count, how many failed otherwise, how many results are unknown. */
+export function stockSetResultText(t: Translator, done: number, failed: number, recount = 0, unknown = 0): string {
   const parts = [label(t, 'inventory_check_task_set_done', 'Stock set for {count} products').replace('{count}', String(done))]
-  if (partly > 0) parts.push(label(t, 'inventory_check_task_set_partly', '{count} set partly.').replace('{count}', String(partly)))
   if (recount > 0) parts.push(label(t, 'inventory_check_task_recount_result', '{count} need a new count: stock changed.').replace('{count}', String(recount)))
   if (failed > 0) parts.push(label(t, 'inventory_check_task_set_failed', '{count} not set.').replace('{count}', String(failed)))
+  if (unknown > 0) parts.push(label(t, 'inventory_check_task_set_unknown', '{count} result unknown.').replace('{count}', String(unknown)))
   return parts.length > 1 ? `${parts[0]}. ${parts.slice(1).join(' ')}` : parts[0]
 }

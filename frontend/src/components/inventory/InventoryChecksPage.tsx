@@ -53,7 +53,8 @@ import { countsByTotal, countTextFromLots, datesMissBranch, incompleteLotAnswers
 import { adjustStock } from '../../api/inventoryWriteTransport.ts'
 import { readInventoryCheckSessionUnits, readInventoryCheckSessionUnitsAll, readInventoryCheckTaskDetails } from '../../api/inventoryChecksTransport.ts'
 import { approveThenOfferSet, approveThenOfferSubject, type ShownUnits } from './inventoryCheckTaskApproveFlow.ts'
-import { approveFiguresReview, approveReview, figuresFromCounted, figuresFromItems, figuresFromUnits } from './inventoryCheckTaskApproval.ts'
+import { approveFiguresReview, approveReview, figuresFromCounted, figuresFromItems, figuresFromUnits, isUnknownResult, sendSetAgain } from './inventoryCheckTaskApproval.ts'
+import { swallowSecondTap } from './dismissClickSwallow.ts'
 import { stockConflictFigures, type StockWriteAnswer } from './stockAnswerPatch.ts'
 import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
 import { oldListDropsStatus, productsServerOf, productsWireParams, sessionScopeParams, type ProductsServer } from './inventoryCheckProductsRequest.ts'
@@ -945,12 +946,17 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
         ...finiteQuantity(product.quantity) ? [{ label: tr('inventory_check_branch_total', 'Branch total'), value: `${product.quantity} → ${Math.max(0, Math.round((product.quantity + plan.after - plan.before) * 10000) / 10000)}` }] : []],
       confirmLabel: tr('inventory_check_set', 'Set'),
     })
+    if (confirmed) swallowSecondTap()
     if (!confirmed || !current() || inFlight.current) return null
     inFlight.current = true; setBusy(true); setWriteError('')
     let result: number | null = null
     try {
-      const answer = await adjustStock({ type: 'set', setScope: 'lot', productId: id, branchId: Number(branchId), batchId: plan.batchId, quantity: plan.after, expectedLotQuantity: plan.before,
-        reason: tr('inventory_check_fix_stock_reason', 'Inventory check'), client_request_id: fixStockRequestId(product.check_session_id, id) ?? createClientRequestId('inventory_set') }) as Partial<StockWriteAnswer> | null
+      const body = { type: 'set' as const, setScope: 'lot' as const, productId: id, branchId: Number(branchId), batchId: plan.batchId, quantity: plan.after, expectedLotQuantity: plan.before,
+        reason: tr('inventory_check_fix_stock_reason', 'Inventory check'), client_request_id: fixStockRequestId(product.check_session_id, id) ?? createClientRequestId('inventory_set') }
+      const send = () => adjustStock(body)
+      let sent: unknown
+      try { sent = await send() } catch (cause) { if (!isUnknownResult(cause)) throw cause; sent = await sendSetAgain(send) }
+      const answer = sent as Partial<StockWriteAnswer> | null
       if (!current() || !wiredRaw.current) return null
       result = answer?.after?.lotQuantity ?? plan.after
       const next = patchWiredRaw(wiredRaw.current, { productId: id, branchId: Number(branchId), batchId: plan.batchId, after: answer?.after ?? { lotQuantity: plan.after, branchQuantity: Math.max(0, (product.quantity ?? 0) + plan.after - plan.before) } })
@@ -972,6 +978,8 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
         readAgainIfDatesMiss(id, next)
         setWriteError(`${tr('inventory_check_set_changed', 'Stock changed. Now:')} ${figures.lotQuantity}. ${tr('inventory_check_set_changed_hint', 'Check it and press Set again.')}`)
         result = figures.lotQuantity
+      } else if (current() && isUnknownResult(cause)) {
+        setWriteError(tr('inventory_check_set_unknown', 'Result unknown. Check the stock before trying again.'))
       } else if (current()) {
         // Each refusal says what it is (a waiting count, a disabled branch, maintenance); only an unknown failure is "not saved".
         const refusal = await knownRefusal(cause)
@@ -1254,7 +1262,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     ...(access.fields.price ? { priceText, promotionRules: data?.promotionRules, exchangeRate } : {}),
     // Cost only for a viewer canViewAcquisitionCosts allows (fields.cost); the Worker sends the cost keys to nobody else either.
     ...(access.fields.cost ? { costText: priceText, onOpenCost: setCostFor } : {}), focusRequest, onCountEntered: onCommitted, t, onOpenProduct: setDetail, ...draftHandlers, ...(sales ? { sales } : {}),
-    ...(lotCountsOn && branchId ? { lotCounts: true, loadLots, onLotSet: directSetOn ? setLotFromRow : undefined } : {}) }
+    ...(lotCountsOn && branchId ? { lotCounts: true, loadLots, onLotSet: directSetOn ? setLotFromRow : undefined } : {}), questionOpen: confirmDialog !== null }
   const canCheckRows = fresh && canEdit && session?.status === 'open' && canWriteToServer && !lifecycleAttempt.current
   // One column header for the whole list, pinned with the controls: the rows below line up under it from 1024px.
   const sheetHeader = fresh && visibleProducts.length && section !== 'sessions' && !taskBoard

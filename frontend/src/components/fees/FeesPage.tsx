@@ -12,6 +12,7 @@ import Plus from 'lucide-react/dist/esm/icons/plus.js'
 import Receipt from 'lucide-react/dist/esm/icons/receipt.js'
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import History from 'lucide-react/dist/esm/icons/history.js'
+import HandCoins from 'lucide-react/dist/esm/icons/hand-coins.js'
 import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js'
 import Tags from 'lucide-react/dist/esm/icons/tags.js'
 import { useApp as useAppHook, useSync as useSyncHook } from '../../AppContext.tsx'
@@ -962,7 +963,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
         </div>
       ) : fees.length === 0 ? (
         <div className="flex flex-col items-center gap-2 py-16 text-center text-sm text-slate-400">
-          <Receipt className="h-8 w-8 text-slate-300" />
+          <HandCoins className="h-8 w-8 text-slate-300" />
           <span>{tr('no_fees', 'No expenses recorded yet.')}</span>
         </div>
       ) : (

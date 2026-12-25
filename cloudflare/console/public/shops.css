@@ -1,0 +1,16 @@
+/* The Shops page, on top of app.css: rows stack and long text breaks, so nothing scrolls sideways at 320px. */
+.request { border-bottom: 1px solid #ddd; padding: 0.5rem 0; overflow-wrap: anywhere; }
+.fact { margin: 0; font-size: 0.9rem; }
+.fact .label { color: #555; margin-right: 0.5rem; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; margin-top: 0.5rem; }
+.decision { margin-top: 0.75rem; }
+/* The list is as tall as the text boxes, with text of the same size. */
+.decision select { width: 100%; height: 2.75rem; font-size: 1rem; }
+.pair button[aria-expanded="true"] { background: #111; color: #fff; }
+#done { margin: 0; }
+.error { display: block; color: #111; background: #fecaca; padding: 0.3rem 0.5rem; border-radius: 4px; margin: 0.25rem 0; }
+.field { margin-bottom: 0.75rem; }
+.field label { margin: 0; }
+#count { white-space: nowrap; }
+/* A lost result is said here, so it stays in view. */
+#message { position: sticky; bottom: 0; margin: 0; }

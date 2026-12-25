@@ -1,0 +1,40 @@
+body { font-family: system-ui, "Noto Sans Khmer", sans-serif; margin: 0; color: #111; background: #fff; line-height: 1.6; }
+header { display: flex; justify-content: space-between; align-items: center; padding: 0.5rem 1rem; border-bottom: 1px solid #ddd; }
+main { max-width: 22rem; margin: 0 auto; padding: 1rem; }
+h1 { font-size: 1.25rem; }
+label { display: block; margin-bottom: 0.75rem; }
+label span { display: block; }
+input { box-sizing: border-box; width: 100%; padding: 0.5rem; font: inherit; border: 1px solid #888; border-radius: 4px; }
+button { font: inherit; padding: 0.4rem 1rem; border: 1px solid #333; border-radius: 4px; background: #fff; cursor: pointer; }
+button[type="submit"] { width: 100%; background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
+button.link { border: 0; padding: 0.5rem 0; text-decoration: underline; }
+code { font-size: 1.1rem; overflow-wrap: anywhere; }
+#message { color: #111; background: #fecaca; padding: 0.4rem 0.5rem; border-radius: 4px; }
+[hidden] { display: none !important; }
+
+/* The plan editor: one line a row, equal control sizes, nothing wraps at 360px. */
+h2 { font-size: 1rem; margin: 1rem 0 0.25rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+h3 { font-size: 0.85rem; margin: 0.75rem 0 0; color: #555; }
+.note { margin: 0; font-size: 0.85rem; color: #555; }
+.row { display: flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; border-bottom: 1px solid #eee; }
+button.name { flex: 1; min-width: 0; border: 0; padding: 0; text-align: left; font-size: 0.9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+button.name.open { white-space: normal; }
+.tag { white-space: nowrap; color: #555; }
+.tag.warn { color: #111; background: #fecaca; padding: 0 0.3rem; border-radius: 4px; }
+.cells input.stale { border-color: #b91c1c; background: #fecaca; }
+select { width: 5.5rem; height: 2.25rem; font: inherit; font-size: 0.9rem; border: 1px solid #888; border-radius: 4px; background: #fff; }
+.limit { border-bottom: 1px solid #eee; padding-bottom: 0.5rem; }
+.limit .row { border: 0; }
+.cells { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.5rem; }
+.cells label { margin: 0; min-width: 0; font-size: 0.8rem; }
+.cells span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cells input { height: 2.25rem; padding: 0 0.4rem; }
+/* A computer uses its width: features in two columns, each limit's name and its four plans on one line. */
+@media (min-width: 48rem) {
+  body[data-page="plans"] main { max-width: 64rem; }
+  .rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 2rem; }
+  .limit { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 30rem); column-gap: 2rem; align-items: center; }
+}
+#editor ~ #message { position: sticky; bottom: 0; margin: 0; }
+#message:empty { display: none; }
+#message.ok { background: #f3f4f6; }

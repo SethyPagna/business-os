@@ -1,9 +1,9 @@
-import BadgeCheck from 'lucide-react/dist/esm/icons/badge-check.js'
+import Check from 'lucide-react/dist/esm/icons/check.js'
 import ClipboardPlus from 'lucide-react/dist/esm/icons/clipboard-plus.js'
 import Hand from 'lucide-react/dist/esm/icons/hand.js'
-import Info from 'lucide-react/dist/esm/icons/info.js'
+import Eye from 'lucide-react/dist/esm/icons/eye.js'
 import Lock from 'lucide-react/dist/esm/icons/lock.js'
-import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
+import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import Undo2 from 'lucide-react/dist/esm/icons/undo-2.js'
 import type { InventoryCheckTask, InventoryCheckTasksAnswer } from '../../api/inventoryChecksTransport.ts'
 import { fmtDate } from '../../utils/formatters.ts'
@@ -37,10 +37,10 @@ export function TaskActions({ task, t, busy, canWork, onPickup, onRelease, onClo
   const icon = 'inline-flex h-11 min-h-11 w-11 shrink-0 items-center justify-center rounded-full border-0 bg-transparent text-gray-600 hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 lg:h-10 lg:min-h-10 lg:w-10 dark:text-gray-300 dark:hover:bg-zinc-800'
   const details = label(t, 'inventory_check_task_details', 'Task details')
   return <span className="inline-flex shrink-0 items-center gap-0.5" data-task-actions>
-    {onDetails ? <button type="button" data-task-action="details" className={icon} aria-label={details} title={details} onClick={event => { event.stopPropagation(); onDetails() }}><Info className="h-5 w-5" aria-hidden="true" /></button> : null}
+    {onDetails ? <button type="button" data-task-action="details" className={icon} aria-label={details} title={details} onClick={event => { event.stopPropagation(); onDetails() }}><Eye className="h-5 w-5" aria-hidden="true" /></button> : null}
     {task.can_approve === true && onApprove ? size === 'row'
-      ? <button type="button" data-task-action="approve" className="btn-primary inline-flex min-h-11 shrink-0 items-center gap-1 px-3 text-xs lg:min-h-10" disabled={busy} onClick={event => { event.stopPropagation(); onApprove() }}><BadgeCheck className="h-4 w-4" aria-hidden="true" />{approve}</button>
-      : <button type="button" data-task-action="approve" className={icon} aria-label={approve} title={approve} disabled={busy} onClick={onApprove}><BadgeCheck className="h-5 w-5" aria-hidden="true" /></button> : null}
+      ? <button type="button" data-task-action="approve" className="btn-primary inline-flex min-h-11 shrink-0 items-center gap-1 px-3 text-xs lg:min-h-10" disabled={busy} onClick={event => { event.stopPropagation(); onApprove() }}><Check className="h-4 w-4" aria-hidden="true" />{approve}</button>
+      : <button type="button" data-task-action="approve" className={icon} aria-label={approve} title={approve} disabled={busy} onClick={onApprove}><Check className="h-5 w-5" aria-hidden="true" /></button> : null}
     {task.can_pickup && canWork ? size === 'row'
       ? <button type="button" data-task-action="pickup" className="btn-primary inline-flex min-h-11 shrink-0 items-center gap-1 px-3 text-xs lg:min-h-10" disabled={busy} onClick={event => { event.stopPropagation(); onPickup() }}><Hand className="h-4 w-4" aria-hidden="true" />{pickup}</button>
       : <button type="button" data-task-action="pickup" className={icon} aria-label={pickup} title={pickup} disabled={busy} onClick={onPickup}><Hand className="h-5 w-5" aria-hidden="true" /></button> : null}
@@ -146,6 +146,6 @@ export default function InventoryCheckTasksList({ board, t, canWork, busy, onOpe
 export function TasksReadError({ text, retry, onRetry }: { text: string; retry: string; onRetry: () => void }) {
   return <div role="alert" className="ui-error flex items-center justify-between gap-2">
     <span className="min-w-0 break-words">{text}</span>
-    <button type="button" className="inline-flex h-10 min-h-10 w-10 shrink-0 items-center justify-center rounded-full border-0 bg-transparent text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-zinc-800" aria-label={retry} title={retry} onClick={onRetry}><RotateCcw className="h-4 w-4" aria-hidden="true" /></button>
+    <button type="button" className="inline-flex h-10 min-h-10 w-10 shrink-0 items-center justify-center rounded-full border-0 bg-transparent text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-zinc-800" aria-label={retry} title={retry} onClick={onRetry}><RefreshCw className="h-4 w-4" aria-hidden="true" /></button>
   </div>
 }

@@ -1,0 +1,2 @@
+# Remote D1 migrations break on CRLF (see the root .gitattributes).
+migrations/*.sql text eol=lf

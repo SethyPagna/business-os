@@ -1186,7 +1186,7 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
           Products/Delivery/Customers use) / History / Add Supplier --
           History before Manage per the ordering used on those tabs. */}
       <div className="flex min-w-0 items-stretch gap-1.5 overflow-x-auto pb-1">
-        <ActionHistoryBar history={actionHistory as unknown as ActionHistoryBarHistory} t={t} className="min-w-0 flex-1" showLabel dense />
+        <ActionHistoryBar history={actionHistory as unknown as ActionHistoryBarHistory} t={t} className="shrink-0 sm:min-w-0 sm:flex-1" showLabel dense />
         {(canImportContacts || canExportContacts) ? (
         <LazyPortalMenu
           align="auto"

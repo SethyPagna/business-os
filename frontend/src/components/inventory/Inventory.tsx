@@ -2356,7 +2356,7 @@ ${inventoryFeesFormulaText}`,
           Import stays available regardless of tab. */}
       {showInventorySections ? (
       <div className="inventory-history-row mb-2 flex min-w-0 items-stretch gap-1.5 overflow-x-auto pb-1">
-        <ActionHistoryBar history={actionHistory} className="min-w-0 flex-1" showLabel t={t} />
+        <ActionHistoryBar history={actionHistory} className="shrink-0 sm:min-w-0 sm:flex-1" showLabel t={t} />
         <LazyPortalMenu
           align="auto"
           triggerWrapperClassName={`min-w-0 ${TOOLBAR_BUTTON_WIDTH}`}

@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from 'react'
-import Ban from 'lucide-react/dist/esm/icons/ban.js'
 import Check from 'lucide-react/dist/esm/icons/check.js'
+import Lock from 'lucide-react/dist/esm/icons/lock.js'
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
-import Undo2 from 'lucide-react/dist/esm/icons/undo-2.js'
+import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import type { InventoryCheckApproval, InventoryCheckSessionItem } from '../../api/inventoryChecksTransport.ts'
 import { fmtDateOnly, fmtDateTime24 } from '../../utils/formatters.ts'
@@ -121,7 +121,7 @@ export default function InventoryCheckApprovalPanel({ approval, items, canDecide
           <X className="h-5 w-5" aria-hidden="true" />
         </button> : null}
         {closable && (canClose || canDecide) && onClose ? <button type="button" data-approval-action="close" className={`${toolbarIconButtonClassName} disabled:opacity-50`} aria-label={close} title={close} disabled={busy} onClick={onClose}>
-          <Ban className="h-5 w-5" aria-hidden="true" />
+          <Lock className="h-5 w-5" aria-hidden="true" />
         </button> : null}
       </span>
     </div>
@@ -157,7 +157,7 @@ export default function InventoryCheckApprovalPanel({ approval, items, canDecide
           (decidable || resumable) && canDecide && onAccept ? <LineButton key="accept" name="accept" text={label(t, 'inventory_check_line_accept', 'Accept line')} disabled={busy} onClick={() => onAccept(productId)}><Check className="h-4 w-4" aria-hidden="true" /></LineButton> : null,
           decidable && canDecide && onModify ? <LineButton key="modify" name="modify" text={label(t, 'inventory_check_line_modify', 'Modify')} disabled={busy} onClick={() => startEdit(item)}><Pencil className="h-4 w-4" aria-hidden="true" /></LineButton> : null,
           decidable && canClose && onRejectLine ? <LineButton key="reject" name="reject" text={label(t, 'inventory_check_line_reject', 'Reject line')} disabled={busy} onClick={() => onRejectLine(productId)}><X className="h-4 w-4" aria-hidden="true" /></LineButton> : null,
-          (state === 'rejected' || state === 'modified') && canClose && onReopen ? <LineButton key="reopen" name="reopen" text={label(t, 'inventory_check_line_reopen', 'Reopen line')} disabled={busy} onClick={() => onReopen(productId)}><Undo2 className="h-4 w-4" aria-hidden="true" /></LineButton> : null,
+          (state === 'rejected' || state === 'modified') && canClose && onReopen ? <LineButton key="reopen" name="reopen" text={label(t, 'inventory_check_line_reopen', 'Reopen line')} disabled={busy} onClick={() => onReopen(productId)}><RotateCcw className="h-4 w-4" aria-hidden="true" /></LineButton> : null,
         ].filter(Boolean) : []
         return <li key={id} data-approval-line={id} data-approval-line-state={state} className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 py-1">
           <span className="min-w-0 flex-1 basis-40 break-words font-medium">{item.product_snapshot?.name ?? item.current_product_name ?? id}</span>

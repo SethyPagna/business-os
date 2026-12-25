@@ -7,7 +7,7 @@ import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
 // Not message-square: the public catalog imports that icon (chunk cycle, 30 Sep).
 import MessageSquareText from 'lucide-react/dist/esm/icons/message-square-text.js'
-import Settings2 from 'lucide-react/dist/esm/icons/settings-2.js'
+import Tags from 'lucide-react/dist/esm/icons/tags.js'
 import AppSelect, { type AppSelectOption } from '../shared/AppSelect.tsx'
 import DateEntryInput from '../shared/DateEntryInput.tsx'
 import ScanSearchButton from '../shared/ScanSearchButton.tsx'
@@ -301,7 +301,7 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
             title={tr('manage_reasons', 'Manage reasons')}
             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-gray-200 text-gray-500 hover:bg-gray-50 hover:text-gray-700 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700"
           >
-            <Settings2 className="h-4 w-4" />
+            <Tags className="h-4 w-4" />
           </button>
         ) : null}
         <button

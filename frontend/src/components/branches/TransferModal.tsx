@@ -39,7 +39,7 @@ import { batchDisplayLabel } from '../../utils/batchLabel.ts'
 import { fmtDate } from '../../utils/formatters.ts'
 import { unmergedTwinHint } from '../products/unmergedTwinHint.ts'
 import UnmergedTwinTag from '../products/UnmergedTwinTag.tsx'
-import Calendar from 'lucide-react/dist/esm/icons/calendar.js'
+import CalendarDays from 'lucide-react/dist/esm/icons/calendar-days.js'
 import { sortLotsForDisplay } from '../../utils/lotDisplayOrder.ts'
 import ScanSearchButton from '../shared/ScanSearchButton.tsx'
 import { useScannerWedge, type ScanOrigin } from '../shared/useScannerWedge.ts'
@@ -1846,7 +1846,7 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
                               {product.__unmergedTwin ? <UnmergedTwinTag label={t('product_duplicate_badge') || 'Duplicate'} hint={unmergedTwinHint(t, can('products', 'merge_duplicates'))} /> : null}
                               {product.__unmergedTwin && product.created_at ? (
                                 <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap leading-relaxed" title={t('date_added') || 'Date added'} data-twin-date="true">
-                                  <Calendar className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                  <CalendarDays className="h-3 w-3 shrink-0" aria-hidden="true" />
                                   {fmtDate(product.created_at)}
                                 </span>
                               ) : null}
