@@ -40,6 +40,7 @@ import { admitRequestBody } from '../lib/requestBodyGuard'
 import { audit, buildAuditStatement, changedFields, isSecretShapedAuditKey } from '../lib/audit'
 import { getPlanLimits } from '../lib/planTier'
 import { countProductDataGaps, findOpenConflictMarkRequest, listProductDataGaps, parseProductConflictMarkInput, parseProductDataGapKind, preflightProductConflictMark, ProductConflictMarkError, readConfirmedValue, setProductConflictMark } from '../lib/productDataGaps'
+import { fillProductDetails, listMissingDetails, parseProductFillBody, ProductFillError } from '../lib/productFillDetails'
 import type { PossiblySameProductCluster, PossiblySameProductEntry } from '../lib/productIdentity'
 import { absorbedBarcodes, keeperFollowsBarcode, listTwinDismissals, productIdsInOneCluster } from '../lib/productIdentity'
 import { barcodeIdentityMatches, canonicalProductBarcode, findDuplicateProductGroups, findPossiblySameProductClusters, findSameIdentityProduct, identityBarcodeKey, identityBarcodeLeadingZeroFoldSql, isRealBarcode, normalizeProductClusterKey, sqliteNameKey, productsShareExactIdentity, resolveProductIdentityEdit } from '../lib/productIdentity'
@@ -6897,6 +6898,35 @@ app.get('/data-gaps/counts', async (c) => {
   if (canViewAcquisitionCosts(c.get('user'))) return c.json({ success: true, counts })
   const { unknown_cost: _hidden, ...visible } = counts
   return c.json({ success: true, counts: visible })
+})
+
+// Products with no brand or category, with the value the shop's own products suggest (lib/productFillDetails.ts). Cached like the counts.
+app.get('/data-gaps/missing', async (c) => {
+  const denied = denyDataGaps(c)
+  if (denied) return denied
+  const missing = await cachedJsonResponse(new Request(c.req.url, { method: 'GET' }), c.executionCtx,
+    await catalogReadVersion(c.env, ['products', 'stock']), 300, () => listMissingDetails(getDb(c.env)), cacheIdentity(c))
+  return c.json({ success: true, ...missing })
+})
+
+// Fills only a field that is still empty; a product changed meanwhile is skipped and named. Same right as the other lookup changes.
+app.post('/data-gaps/fill', async (c) => {
+  const user = c.get('user')
+  if (getActionTier(user, 'products', 'manage_lookups') !== 'full') {
+    return c.json({ success: false, error: 'You do not have permission to perform this action' }, 403)
+  }
+  try {
+    const { field, items } = parseProductFillBody(await c.req.json().catch(() => null))
+    const result = await fillProductDetails(getDb(c.env), { id: actorId(user), name: actorSnapshot(user) }, field, items)
+    if (result.filled) {
+      await bumpVersion(c.env, 'products')
+      c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'fill-details' }))
+    }
+    return c.json({ success: true, ...result })
+  } catch (error) {
+    if (error instanceof ProductFillError) return c.json({ success: false, error: error.message, code: error.code }, error.statusCode)
+    throw error
+  }
 })
 
 app.get('/data-gaps', async (c) => {

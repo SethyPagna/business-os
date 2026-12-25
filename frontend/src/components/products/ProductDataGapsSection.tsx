@@ -18,7 +18,9 @@ import {
   type ProductConflictMark,
   type ProductDataGapKind,
   type ProductDataGapRow,
+  type ProductFillField,
 } from '../../api/productWriteTransport.ts'
+import ProductFillDetailsList from './ProductFillDetailsList.tsx'
 
 // Products -> Conflicts, second block: the gaps no merge can settle, only an edit or a decision (owner, 14-15 Oct 2026).
 //   Unknown cost  every unknown-cost item: a catalog cost never recorded, received dates with units and no cost, held damaged lots
@@ -36,6 +38,11 @@ const KINDS: ReadonlyArray<{ kind: ProductDataGapKind; labelKey: string; labelFa
   { kind: 'unknown_cost', labelKey: 'conflict_type_unknown_cost', labelFallback: 'Unknown cost', emptyKey: 'product_data_gaps_none_unknown_cost', emptyFallback: 'No products with an unknown cost.' },
   { kind: 'empty_barcode', labelKey: 'conflict_type_empty_barcode', labelFallback: 'No barcode', emptyKey: 'product_data_gaps_none_empty_barcode', emptyFallback: 'No products without a barcode.' },
   { kind: 'placeholder_barcode', labelKey: 'conflict_type_placeholder_barcode', labelFallback: 'Barcode 0', emptyKey: 'product_data_gaps_none_placeholder_barcode', emptyFallback: 'No products with a placeholder barcode.' },
+]
+
+const FILL_KINDS: ReadonlyArray<{ field: ProductFillField; kind: 'no_brand' | 'no_category'; labelKey: string; labelFallback: string }> = [
+  { field: 'brand', kind: 'no_brand', labelKey: 'conflict_type_no_brand', labelFallback: 'No brand' },
+  { field: 'category', kind: 'no_category', labelKey: 'conflict_type_no_category', labelFallback: 'No category' },
 ]
 
 type Pending = { mark: ProductConflictMark; row: ProductDataGapRow }
@@ -60,6 +67,9 @@ export default function ProductDataGapsSection({ t, notify, onPreviewProduct, re
   const [state, setState] = useState<DataGapsState>({ kind: kinds[0].kind, page: 1, rows: [], hasMore: false, status: 'loading', counts: null })
   const [pending, setPending] = useState<Pending | null>(null)
   const [saving, setSaving] = useState(false)
+  const [fillField, setFillField] = useState<ProductFillField | null>(null)
+  const [fillReload, setFillReload] = useState(0)
+  const canFill = Boolean(can?.('products', 'manage_lookups')) && !queuesForReview
 
   useEffect(() => {
     const pager = createDataGapsPager({ fetchPage: getProductDataGaps, fetchCounts: getProductDataGapCounts }, kinds[0].kind)
@@ -75,6 +85,7 @@ export default function ProductDataGapsSection({ t, notify, onPreviewProduct, re
   useEffect(() => {
     if (firstRefresh.current === refreshToken) return
     firstRefresh.current = refreshToken
+    setFillReload((n) => n + 1)
     void pagerRef.current?.start()
   }, [refreshToken])
   const syncTs = Number(syncChannel?.ts || 0)
@@ -82,7 +93,10 @@ export default function ProductDataGapsSection({ t, notify, onPreviewProduct, re
   useEffect(() => {
     if (syncTs === handledSync.current) return
     handledSync.current = syncTs
-    if (syncChannel?.channel === 'products' && syncChannel?.reason !== 'cache-refresh') void pagerRef.current?.reload()
+    if (syncChannel?.channel === 'products' && syncChannel?.reason !== 'cache-refresh') {
+      setFillReload((n) => n + 1)
+      void pagerRef.current?.reload()
+    }
   }, [syncTs, syncChannel?.channel, syncChannel?.reason])
 
   const active = kinds.find((item) => item.kind === state.kind) || kinds[0]
@@ -132,9 +146,17 @@ export default function ProductDataGapsSection({ t, notify, onPreviewProduct, re
               <RailChip
                 key={item.kind}
                 data-product-data-gap-kind={item.kind}
-                selected={state.kind === item.kind}
-                onClick={() => void pagerRef.current?.setKind(item.kind)}
+                selected={!fillField && state.kind === item.kind}
+                onClick={() => { setFillField(null); void pagerRef.current?.setKind(item.kind) }}
               >
+                {t(item.labelKey) || item.labelFallback}{typeof count === 'number' && count > 0 ? ` · ${count}` : ''}
+              </RailChip>
+            )
+          })}
+          {FILL_KINDS.map((item) => {
+            const count = state.counts?.[item.kind]
+            return (
+              <RailChip key={item.kind} data-product-data-gap-kind={item.kind} selected={fillField === item.field} onClick={() => setFillField(item.field)}>
                 {t(item.labelKey) || item.labelFallback}{typeof count === 'number' && count > 0 ? ` · ${count}` : ''}
               </RailChip>
             )
@@ -142,7 +164,10 @@ export default function ProductDataGapsSection({ t, notify, onPreviewProduct, re
         </ChipRail>
       </div>
 
-      {state.status === 'error' ? (
+      {fillField ? (
+        <ProductFillDetailsList field={fillField} t={t} notify={notify} canFill={canFill} onPreviewProduct={onPreviewProduct}
+          reloadKey={fillReload} onFilled={() => void pagerRef.current?.reload()} />
+      ) : state.status === 'error' ? (
         <div role="alert" data-product-data-gap-error className="ui-error flex items-center justify-center gap-2 py-4">
           <span>{t('product_data_gaps_load_failed') || 'Could not load these products'}</span>
           <button type="button" onClick={() => void pagerRef.current?.retry()} title={t('retry') || 'Retry'} aria-label={t('retry') || 'Retry'}

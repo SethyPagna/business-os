@@ -118,7 +118,14 @@ export type ProductDataGapPage = {
   next_after: number | null
 }
 
-export type ProductDataGapCounts = { unknown_cost?: number; empty_barcode: number; placeholder_barcode: number }
+export type ProductDataGapCounts = { unknown_cost?: number; empty_barcode: number; placeholder_barcode: number; no_brand: number; no_category: number }
+
+const blankSql = (column: string): string => `trim(COALESCE(p.${column}, ''), ${BLANK_CHARS_SQL}) = ''`
+
+/** Products with no brand and with no category (lib/productFillDetails.ts lists them), counted in one read of the product table. */
+export const PRODUCT_MISSING_COUNT_SQL = `SELECT COALESCE(SUM(${blankSql('brand')} AND ${blankSql('brands')}), 0) AS no_brand,
+    COALESCE(SUM(${blankSql('category')} AND ${blankSql('categories')}), 0) AS no_category
+  FROM products p WHERE +p.is_active = 1 AND ${NOT_GROUP_PARENT}`
 
 type PageRow = ProductDataGapRow & {
   catalog_unknown?: number
@@ -189,10 +196,13 @@ export async function listProductDataGaps(
 /** `includeCost` false drops unknown_cost: a count of unknown costs is cost data (product_cost_view). */
 export async function countProductDataGaps(db: Db, includeCost: boolean): Promise<ProductDataGapCounts> {
   const row = await db.prepare(productDataGapCountSql(includeCost)).get<Record<string, number>>({})
+  const missing = await db.prepare(PRODUCT_MISSING_COUNT_SQL).get<Record<string, number>>({})
   return {
     ...(includeCost ? { unknown_cost: Number(row?.unknown_cost || 0) } : {}),
     empty_barcode: Number(row?.empty_barcode || 0),
     placeholder_barcode: Number(row?.placeholder_barcode || 0),
+    no_brand: Number(missing?.no_brand || 0),
+    no_category: Number(missing?.no_category || 0),
   }
 }
 

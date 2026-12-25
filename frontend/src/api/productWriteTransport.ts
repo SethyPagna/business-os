@@ -453,7 +453,43 @@ export type ProductDataGapRow = {
 }
 export type ProductDataGapPage = { items: ProductDataGapRow[]; has_more: boolean; next_after: number | null }
 /** unknown_cost is absent for a role without product_cost_view. */
-export type ProductDataGapCounts = { unknown_cost?: number; empty_barcode: number; placeholder_barcode: number }
+export type ProductDataGapCounts = { unknown_cost?: number; empty_barcode: number; placeholder_barcode: number; no_brand?: number; no_category?: number }
+
+// Products with no brand or category (cloudflare/src/lib/productFillDetails.ts), with the value the shop's own products suggest.
+export type ProductFillField = 'brand' | 'category'
+export type ProductFillSuggestion = { value: string; source: 'start' | 'learned' }
+export type ProductMissingRow = {
+  id: number
+  name: string
+  sku: string | null
+  image_path: string | null
+  updated_at: string | null
+  need: ProductFillField[]
+  brand: ProductFillSuggestion | null
+  category: ProductFillSuggestion | null
+}
+export type ProductMissingDetails = { products: ProductMissingRow[]; brands: string[]; categories: string[] }
+export type ProductFillItem = { id: number; updated_at: string | null; brand?: string; category?: string }
+export type ProductFillResult = { filled: number; skipped: Array<{ id: number; name: string; reason: string }> }
+
+export function getProductMissingDetails(): Promise<ProductMissingDetails> {
+  return route(
+    'products:missingDetails',
+    (signal?: AbortSignal) => apiFetch('GET', '/api/products/data-gaps/missing', undefined, undefined, signal ? { signal } : undefined),
+    null,
+    { raceLocalFallback: false, bypassCache: true },
+  ) as Promise<ProductMissingDetails>
+}
+
+/** At most 50 products, all brands or all categories; only empty fields are written. */
+export function fillProductDetails(items: ProductFillItem[]): Promise<ProductFillResult> {
+  return route(
+    'products:fillDetails',
+    () => apiFetch('POST', '/api/products/data-gaps/fill', { items }),
+    null,
+    true,
+  ) as Promise<ProductFillResult>
+}
 
 export const PRODUCT_DATA_GAP_PAGE_SIZE = 20
 
