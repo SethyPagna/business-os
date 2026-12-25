@@ -105,10 +105,19 @@
         h('div', { class: 'scan-list' }, data.products.map((p) => h('button', { type: 'button', class: 'btn-line', data: { act: 'cscan-' + p.id }, on: { click: () => { ctx.closeModal(); st.q = p.barcode; search.value = p.barcode; ctx.changed() } } }, h('span', { class: 'mono' }, p.barcode), ' ', p.name))))
       ctx.modal({ raw: win(ctx, T('scan_barcode'), body, null), label: T('scan_barcode'), cls: 'win-back', focus: null })
     }
-    const filterBtn = h('button', { type: 'button', class: 'ibtn brown', 'aria-label': T('filters'), data: { act: 'cfilter' } }, ic('filter'), h('span', { class: 'fbadge', hidden: st.cat === 'all' }, '1'))
+    const filterBtn = h('button', { type: 'button', class: 'ibtn brown', data: { act: 'cfilter' } }, ic('filter'), h('span', { class: 'fbadge' }, '1'))
+    // The badge and the name both say that a filter is on.
+    const paintFilter = () => {
+      const on = st.cat !== 'all'
+      const name = T('filters') + (on ? ' (1)' : '')
+      filterBtn.querySelector('.fbadge').hidden = !on
+      filterBtn.setAttribute('aria-label', name)
+      filterBtn.setAttribute('title', name)
+    }
+    paintFilter()
     const filterMenu = popover(filterBtn, (close, paintPop) => {
       const cats = data.products.map((p) => p.category).filter((c, i, a) => a.indexOf(c) === i)
-      return [popOptions(T('category'), [{ v: 'all', label: T('all'), on: st.cat === 'all' }].concat(cats.map((c) => ({ v: c, label: c, on: st.cat === c }))), (v) => { st.cat = v; filterBtn.querySelector('.fbadge').hidden = v === 'all'; ctx.changed(); paintPop() }, 'ccat')]
+      return [popOptions(T('category'), [{ v: 'all', label: T('all'), on: st.cat === 'all' }].concat(cats.map((c) => ({ v: c, label: c, on: st.cat === c }))), (v) => { st.cat = v; paintFilter(); ctx.changed(); paintPop() }, 'ccat')]
     }, 'right')
     const submit = h('button', { type: 'button', class: 'btn-send', data: { act: 'submit', hint: 'h_submit' }, on: { click: () => openReview() } }, ic('send'), ' ', T('submit'))
     const group = h('div', { class: 'cgroup' }, h('strong', null, T('c_group_never').toUpperCase()), ' ', h('span', { class: 'gn' }), h('span', { class: 'grow' }), ic('chevD'))
@@ -160,7 +169,14 @@
       b[1].addEventListener('click', open('sess', 'count_sessions'))
       return t
     }
-    const toSessions = () => { st.view = st.view === 'sess' ? 'inv' : 'sess'; ctx.go('count') }
+    // The redraw removes the control that was pressed, so focus goes to the way back, or to "..." on return.
+    const toSessions = () => {
+      st.view = st.view === 'sess' ? 'inv' : 'sess'
+      Promise.resolve(ctx.go('count')).then(() => {
+        const n = document.querySelector('[data-act="' + (st.view === 'sess' ? 'csessions' : 'ctool-more') + '"]')
+        if (n && document.activeElement === document.body) n.focus({ preventScroll: true })
+      })
+    }
     // On the sessions view the button shares its line with the date box, so it is the way back in short form.
     const backName = T('back') + ': ' + T('t_count')
     const sessBack = () => h('button', { type: 'button', class: 'ibtn cs-back', 'aria-label': backName, title: backName, data: { act: 'csessions' }, on: { click: toSessions } }, ic('arrowL'), h('span', { class: 'back-word' }, T('t_count')))
@@ -169,7 +185,7 @@
     const openCols = () => ctx.modal({ raw: win(ctx, T('cs_columns'), h('div', { class: 'popm-list cols-win' }, colBoxes()), null), label: T('cs_columns'), cls: 'win-back', focus: null })
     const issue = () => ctx.toast('msg_count_issue')
     const scanBtn = h('button', { type: 'button', class: 'ibtn', 'aria-label': T('scan'), title: T('scan'), data: { act: 'cscan' }, on: { click: openScan } }, ic('scan'))
-    // Phone: the columns, the sessions and the report of a problem share one "...".
+    // Phone: the columns, the sessions and issuing a count task to staff share one "...".
     const tools = phone ? foldRow({ label: T('inventory'), more: T('more_actions'), onText: T('fold_on'), act: 'ctool', items: [], extras: [
       { text: T('cs_columns'), icon: 'list', act: 'ccols', run: openCols },
       { text: T('count_sessions'), icon: 'clip', act: 'csessions', run: toSessions },
@@ -305,11 +321,11 @@
     const viewRow = foldRow({ label: T('reports'), more: T('more_actions'), onText: T('fold_on'), act: 'view', fill: phone, current: st.view, onPick: (v) => { st.view = v; ctx.changed() },
       items: views.map((x) => Object.assign({ act: 'view-' + x.v }, x)) })
     const title = h('h4', { class: 'vtitle' })
-    const filterBtn = h('button', { type: 'button', class: 'ibtn', 'aria-label': T('filters'), data: { act: 'rfilter' } }, ic('filter'))
+    const filterBtn = h('button', { type: 'button', class: 'ibtn', 'aria-label': T('filters'), title: T('filters'), data: { act: 'rfilter' } }, ic('filter'))
     const filterMenu = popover(filterBtn, (close, paintPop) => [
       popOptions(T('rpt_payment'), [{ v: 'all', label: T('all'), on: st.fm === 'all' }].concat(core.METHODS.map((m) => ({ v: m, label: T('m_' + m), on: st.fm === m }))), (v) => { st.fm = v; ctx.changed(); paintPop() }, 'rfm'),
       popOptions(T('rpt_status'), [['all', 'all'], ['completed', 'completed'], ['delivery', 'awaiting_delivery'], ['notpaid', 'not_paid']].map(([v, k]) => ({ v, label: T(k), on: st.fs === v })), (v) => { st.fs = v; ctx.changed(); paintPop() }, 'rfs')], 'right')
-    const moreMenu = popover(h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('more_actions'), data: { act: 'rmore' } }, ic('dots')), (close) => [
+    const moreMenu = popover(h('button', { type: 'button', class: 'ibtn flat', 'aria-label': T('more_actions'), title: T('more_actions'), data: { act: 'rmore' } }, ic('dots')), (close) => [
       h('div', { class: 'popm-list' },
         [['rx-csv', 'download', 'export_csv', 'msg_export_csv'], ['rx-print', 'print', 'print', 'msg_print_report'], ['rx-xlsx', null, 'rpt_export_excel', 'msg_export_xlsx']].map(([act, icon, label, msg]) => h('button', { type: 'button', class: 'popm-item', data: { act }, on: { click: () => { close(); ctx.toast(msg) } } }, icon ? ic(icon) : null, ' ', T(label))))], 'right')
     const showBtn = h('button', { type: 'button', class: 'btn-blue', data: { act: 'show', hint: 'h_show' }, on: { click: () => { st.applied = st.range; paint(); body.classList.remove('flash'); void body.offsetWidth; body.classList.add('flash') } } }, ic('eye'), ' ', T('show'))

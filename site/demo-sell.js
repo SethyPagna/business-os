@@ -17,6 +17,9 @@
 
   const till = (ctx, host) => {
     const { S, T, data } = ctx
+    // The picture at the top draws tills too: every id after the first till carries its number.
+    const uid = listSeq ? '-' + listSeq : ''
+    listSeq += 1
     const st = S.till
     const phone = ctx.phone
     const tiles = {}
@@ -153,18 +156,24 @@
       const unit = () => { const l = lineNow(); return l ? core.unitOf(l, data.products) : price }
       const usdIn = h('input', { class: 'mb-in', type: 'text', inputmode: 'decimal', autocomplete: 'off', 'aria-label': T('price') + ' $: ' + p.name, data: { act: 'price-' + pid }, on: { keydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur() } }, blur: () => commitPrice('usd') } })
       const khrIn = h('input', { class: 'mb-in', type: 'text', inputmode: 'numeric', autocomplete: 'off', 'aria-label': T('price') + ' \u17DB: ' + p.name, data: { act: 'riel-' + pid }, on: { keydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur() } }, blur: () => commitPrice('khr') } })
-      const priceErr = h('p', { class: 'err price-err', id: 'price-err-' + pid, role: 'alert', hidden: true }, T('price_wrong'))
+      const errId = 'price-err-' + pid + uid
+      const priceErr = h('p', { class: 'err price-err', id: errId, role: 'alert', hidden: true }, T('price_wrong'))
+      // One drawn row serves every order, so it remembers which line it shows and what it wrote in the boxes.
+      let shownLine = null
+      const shown = {}
       // A price box holding text that is not a number keeps it, marked, until it is typed again.
       const mark = (input, bad) => {
         input.parentElement.classList.toggle('bad', bad)
-        if (bad) { input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', 'price-err-' + pid) } else { input.removeAttribute('aria-invalid'); input.removeAttribute('aria-describedby') }
+        if (bad) { input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', errId) } else { input.removeAttribute('aria-invalid'); input.removeAttribute('aria-describedby') }
         priceErr.hidden = ![usdIn, khrIn].some((x) => x.getAttribute('aria-invalid'))
       }
-      const showPrice = () => { usdIn.value = (unit() / 100).toFixed(2); khrIn.value = String(Math.round(unit() * core.RATE / 100)); mark(usdIn, false); mark(khrIn, false) }
+      const showPrice = () => { usdIn.value = shown.usd = (unit() / 100).toFixed(2); khrIn.value = shown.khr = String(Math.round(unit() * core.RATE / 100)); mark(usdIn, false); mark(khrIn, false) }
       const commitPrice = (field) => {
         const l = lineNow()
         if (!l) return
         const input = field === 'usd' ? usdIn : khrIn
+        // Passing through a box changes nothing and keeps the other box's mistake in view.
+        if (input.value === shown[field]) return
         const raw = input.value.trim().replace(',', '.')
         if (!raw) { showPrice(); return }
         if (!/^(\d+\.?\d*|\.\d+)$/.test(raw)) { mark(input, true); return }
@@ -190,7 +199,7 @@
       }
       const ldClear = h('button', { type: 'button', class: 'ibtn flat sm', 'aria-label': T('clear'), title: T('clear'), hidden: true, data: { act: 'ld-clear-' + pid }, on: { click: () => { const l = lineNow(); if (l) { l.ld = null; ctx.changed() } } } }, ic('x'))
       const ldSave = h('small', { class: 'line-save' })
-      const ldErr = h('p', { class: 'err disc-err', role: 'alert', hidden: true }, T('disc_line_big'))
+      const ldErr = h('p', { class: 'err disc-err', id: 'disc-err-' + pid + uid, role: 'alert', hidden: true }, T('disc_line_big'))
       usdIn.addEventListener('input', () => mark(usdIn, false))
       khrIn.addEventListener('input', () => mark(khrIn, false))
       const ldBtn = (type, label) => h('button', { type: 'button', 'aria-pressed': 'false', data: { act: 'ld-' + type + '-' + pid }, on: { click: () => { const l = lineNow(); setLd({ type, value: l && l.ld && l.ld.type === type ? l.ld.value : '' }) } } }, label)
@@ -225,7 +234,8 @@
           const net = l.qty * core.unitOf(l, data.products) - off
           const ld = l.ld
           if (document.activeElement !== qty) qty.value = String(l.qty)
-          if (document.activeElement !== usdIn && document.activeElement !== khrIn && priceErr.hidden) showPrice()
+          if (l !== shownLine || (document.activeElement !== usdIn && document.activeElement !== khrIn && priceErr.hidden)) showPrice()
+          shownLine = l
           lotEl.textContent = l.lot || ''
           tick(total, net, core.usd)
           lr.textContent = core.riel(net)
@@ -237,6 +247,8 @@
           const bad = core.lineDiscBad(core.unitOf(l, data.products), ld)
           ldBox.classList.toggle('bad', bad)
           ldIn.setAttribute('aria-invalid', String(bad))
+          if (bad) ldIn.setAttribute('aria-describedby', 'disc-err-' + pid + uid)
+          else ldIn.removeAttribute('aria-describedby')
           ldErr.hidden = !bad
           ldSave.hidden = !off
           ldSave.textContent = off ? '\u2212' + core.usd(off) + ' ' + T('discount') : ''
@@ -341,13 +353,15 @@
       return d.raw == null ? '' : d.raw
     }
     const discKhrBox = h('label', { class: 'mbox' }, discKhr, h('i', { class: 'sfx' }, '\u17DB'))
-    const discErr = h('p', { class: 'err disc-err', role: 'alert', hidden: true }, T('disc_too_big'))
+    const discErr = h('p', { class: 'err disc-err', id: 'disc-total-err' + uid, role: 'alert', hidden: true }, T('disc_too_big'))
     const discNote = h('p', { class: 'disc-note' }, T('disc_note_pct'))
     const grossNow = () => core.cartTotals(st.cart, { type: 'pct', value: '' }, data.products).gross
     const checkDisc = (typed) => {
       const bad = core.discountTooBig(grossNow(), { type: st.discount.type, value: typed })
       discInput.parentElement.classList.toggle('bad', bad)
       discInput.setAttribute('aria-invalid', String(bad))
+      if (bad) discInput.setAttribute('aria-describedby', 'disc-total-err' + uid)
+      else discInput.removeAttribute('aria-describedby')
       discErr.hidden = !bad
       return bad
     }
@@ -425,8 +439,7 @@
       totR.textContent = '(' + core.riel(t.total) + ')'
     }
 
-    const listId = 'demo-pay-methods' + (listSeq ? '-' + listSeq : '')
-    listSeq += 1
+    const listId = 'demo-pay-methods' + uid
     const methodLabel = (m) => T('m_' + m)
     const methodList = h('datalist', { id: listId }, core.METHODS.map((m) => h('option', { value: methodLabel(m) })))
     const payRowsEl = h('div', { class: 'pay-rows' })
@@ -505,8 +518,8 @@
         const bad = p.method === 'cash' && !core.rielCashValid(p.khr)
         r.khrBox.classList.toggle('bad', bad)
         r.err.hidden = !bad
-        r.err.setAttribute('id', 'pay-err' + sfx)
-        if (bad) { r.khr.setAttribute('aria-invalid', 'true'); r.khr.setAttribute('aria-describedby', 'pay-err' + sfx) } else { r.khr.removeAttribute('aria-invalid'); r.khr.removeAttribute('aria-describedby') }
+        r.err.setAttribute('id', 'pay-err' + sfx + uid)
+        if (bad) { r.khr.setAttribute('aria-invalid', 'true'); r.khr.setAttribute('aria-describedby', 'pay-err' + sfx + uid) } else { r.khr.removeAttribute('aria-invalid'); r.khr.removeAttribute('aria-describedby') }
         if (payRowsEl.children[i] !== r.row) payRowsEl.insertBefore(r.row, payRowsEl.children[i] || null)
       })
       rowMap.forEach((r, p) => { if (!seen.has(p)) { r.row.remove(); rowMap.delete(p) } })
@@ -534,7 +547,7 @@
         h('div', { class: 'scan-list' }, data.products.map((p) => h('button', { type: 'button', class: 'btn-line', data: { act: 'scan-' + p.id }, on: { click: () => { ctx.closeModal(); st.search = p.barcode; searchBox.value = p.barcode; buildGrid() } } }, h('span', { class: 'mono' }, p.barcode), ' ', p.name))))
       ctx.modal({ raw: win(ctx, T('scan_barcode'), body, null), label: T('scan_barcode'), cls: 'win-back', focus: null })
     }
-    const filterBtn = h('button', { type: 'button', class: 'ibtn', 'aria-label': T('filters'), data: { act: 'filter' } }, ic('filter'))
+    const filterBtn = h('button', { type: 'button', class: 'ibtn', 'aria-label': T('filters'), title: T('filters'), data: { act: 'filter' } }, ic('filter'))
     const filterMenu = popover(filterBtn, (close, paint) => {
       const cats = data.products.map((p) => p.category).filter((c, i, a) => a.indexOf(c) === i)
       const pick = (key) => (v) => { st.f[key] = v; filterBtn.classList.toggle('on', st.f.stock !== 'all' || st.f.cat !== 'all'); buildGrid(); paint() }
@@ -549,7 +562,7 @@
     const pager = h('div', { class: 'pager', 'aria-hidden': 'true' }, pageBtn('back', [ic('chevL'), ctx.phone ? null : T('back')]), pgRange, h('span', { class: 'pg-box' }, '1'), h('span', null, '/ 1'), pageBtn('next', [ctx.phone ? null : T('next'), ic('chevR')]))
     const productsPane = h('div', { class: 'tl-products' },
       h('div', { class: 'tl-search' }, searchBox,
-        h('button', { type: 'button', class: 'ibtn', 'aria-label': T('scan'), data: { act: 'scan' }, on: { click: openScan } }, ic('scan')),
+        h('button', { type: 'button', class: 'ibtn', 'aria-label': T('scan'), title: T('scan'), data: { act: 'scan' }, on: { click: openScan } }, ic('scan')),
         filterMenu),
       pager, grid)
 
@@ -574,7 +587,7 @@
     }
     const orderQty = (i) => (i === st.cur ? st.cart : (st.orders[i].snap ? st.orders[i].snap.cart : [])).reduce((s, l) => s + l.qty, 0)
     const closeName = () => T('close') + ' ' + T('pos_order_n', { n: st.cur + 1 })
-    const addBtn = h('button', { type: 'button', class: 'order-add', 'aria-label': T('new_order'), data: { act: 'order-add' }, on: { click: addOrder } }, ic('plus'))
+    const addBtn = h('button', { type: 'button', class: 'order-add', 'aria-label': T('new_order'), title: T('new_order'), data: { act: 'order-add' }, on: { click: addOrder } }, ic('plus'))
     const closeBtn = h('button', { type: 'button', class: 'otab-x', on: { click: () => closeOrder(st.cur) } }, ic('x'))
     let orderRow = null
     let orderCount = 0
@@ -1066,7 +1079,7 @@
     const LANGS = [['en', 'english', 'rc-en'], ['km', 'khmer', 'rc-km'], ['both', 'both', 'rc-both']]
     const setLang = (v) => { rc.lang = v; ctx.changed() }
     const langBtns = ctx.phone ? [] : LANGS.map(([v, k, act]) => h('button', { type: 'button', 'aria-pressed': 'false', 'aria-label': T(k), data: { act, hint: v === 'en' ? 'h_rclang' : null }, on: { click: () => setLang(v) } }, T(k)))
-    const iconBtn = (act, icon, label, primary, run) => h('button', { type: 'button', class: primary ? 'rc-ib primary' : 'rc-ib', 'aria-label': label, data: { act }, on: { click: run } }, ic(icon), ctx.phone ? null : h('span', null, label))
+    const iconBtn = (act, icon, label, primary, run) => h('button', { type: 'button', class: primary ? 'rc-ib primary' : 'rc-ib', 'aria-label': label, title: label, data: { act }, on: { click: run } }, ic(icon), ctx.phone ? null : h('span', null, label))
     const tplNow = rc.tpl
     const widthMm = tplNow.paper === '58' ? 58 : tplNow.paper === '72' ? 72 : tplNow.paper === 'a4' ? 210 : tplNow.paper === 'letter' ? 216 : 80
     const fullPaper = () => stage.querySelector('.rp-paper:not(.rp-compact)')
@@ -1080,7 +1093,7 @@
       one(0)
     }
     const menu = (act, icon, label, primary, items) => {
-      const trig = h('button', { type: 'button', class: primary ? 'rc-ib primary' : 'rc-ib', 'aria-label': label, data: { act } }, ic(icon), ctx.phone ? null : h('span', null, label), ctx.phone ? null : ic('chevD'))
+      const trig = h('button', { type: 'button', class: primary ? 'rc-ib primary' : 'rc-ib', 'aria-label': label, title: label, data: { act } }, ic(icon), ctx.phone ? null : h('span', null, label), ctx.phone ? null : ic('chevD'))
       return popover(trig, (close) => items.map(([v, text, run]) => h('button', { type: 'button', class: 'popm-opt', data: { act: act + '-' + v }, on: { click: () => { close(); trig.focus({ preventScroll: true }); run() } } }, text)), 'rc-menu')
     }
     const giveBack = () => ctx.toast('msg_return')
@@ -1096,7 +1109,7 @@
     const printing = rc.tpl.compact ? menu('rc-print', 'print', T('print'), true, [['all', T('rc_all'), () => doPrint('all')], ['compact', '80 \u00D7 50 mm', () => doPrint('compact')], ['full', T('rc_print_default') + ' \u00B7 ' + widthMm + ' mm', () => doPrint('full')]]) : iconBtn('rc-print', 'print', T('print'), true, () => doPrint('full'))
     const imaging = rc.tpl.compact ? menu('rc-img', 'imgdown', T('receipt_image'), false, [['full', widthMm + ' mm', () => doImg('full')], ['compact', '80 \u00D7 50 mm', () => doImg('compact')], ['all', T('rc_all'), () => doImg('all')]]) : iconBtn('rc-img', 'imgdown', T('receipt_image'), false, () => doImg('full'))
     const pdfBtn = () => (rc.tpl.compact ? menu('rc-pdf', 'pdf', T('pdf'), false, [['full', widthMm + ' mm', () => doPdf('full')], ['compact', '80 \u00D7 50 mm', () => doPdf('compact')], ['all', T('rc_all'), () => doPdf('all')]]) : iconBtn('rc-pdf', 'pdf', T('pdf'), false, () => doPdf('full')))
-    const backBtn = h('button', { type: 'button', class: 'rc-ib', 'aria-label': T('back'), data: { act: 'rc-back' }, on: { click: () => Promise.resolve(ctx.go('till')).then(() => { const t = document.querySelector('.stage .tile'); if (t) t.focus({ preventScroll: true }) }) } }, ic('arrowL'), ctx.phone ? null : h('span', null, T('back')))
+    const backBtn = h('button', { type: 'button', class: 'rc-ib', 'aria-label': T('back'), title: T('back'), data: { act: 'rc-back' }, on: { click: () => Promise.resolve(ctx.go('till')).then(() => { const t = document.querySelector('.stage .tile'); if (t) t.focus({ preventScroll: true }) }) } }, ic('arrowL'), ctx.phone ? null : h('span', null, T('back')))
     const bar = h('div', { class: 'rc-tool' }, ctx.phone ? [backBtn, h('span', { class: 'grow' }), printing, imaging, more()] : [
       backBtn,
       h('div', { class: 'rc-langs' }, langBtns),

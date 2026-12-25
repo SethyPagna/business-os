@@ -254,8 +254,6 @@ button.side-user { background: none; width: 100%; text-align: start; }
 .lt { font-variant-numeric: tabular-nums; }
 .lr { font-size: 12px; color: var(--app-muted); font-variant-numeric: tabular-nums; }
 .lab { margin: 0 0 var(--s-4); font-size: 12px; font-weight: 600; color: var(--app-muted); }
-.cust-btn { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: var(--app-field); padding: 0 var(--s-12); border: 1px solid var(--app-line-2); border-radius: var(--app-r); background: var(--app-card); cursor: pointer; }
-.cust-btn:hover { border-color: var(--app-blue-line); }
 .cust-list { margin-top: var(--s-4); border: 1px solid var(--app-line-2); border-radius: var(--app-r-card); background: var(--app-card); overflow: hidden; box-shadow: var(--app-shadow-3); animation: popin 0.15s ease; }
 .cust-list button { display: flex; justify-content: space-between; gap: var(--s-8); width: 100%; min-height: var(--app-field); padding: 0 var(--s-12); border: 0; background: none; text-align: start; cursor: pointer; }
 .cust-list button:hover { background: var(--app-blue-soft); }
@@ -329,10 +327,6 @@ html[lang="km"] .rp-paper { font-family: var(--font); line-height: 1.7; }
 .cnt { width: 64px; min-height: var(--app-field); padding: 0 var(--s-8); border: 1px solid var(--app-line-2); border-radius: var(--app-r); text-align: center; font-variant-numeric: tabular-nums; background: var(--app-card); }
 .cnt.has { border-color: var(--app-blue); background: var(--app-blue-tint); font-weight: 700; }
 .cnt::placeholder { color: var(--app-muted); }
-.diff { min-width: 34px; white-space: nowrap; font-weight: 700; font-variant-numeric: tabular-nums; }
-.diff.ok { color: var(--app-green); }
-.diff.neg { color: var(--app-red); }
-.diff.pos { color: var(--app-amber-ink); }
 .review { display: grid; gap: var(--s-8); }
 .review li { display: flex; justify-content: space-between; gap: var(--s-12); padding: var(--s-8) 0; border-bottom: 1px solid var(--app-line); }
 .review .rv { text-align: end; }

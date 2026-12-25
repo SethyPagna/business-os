@@ -409,7 +409,13 @@ const main = async () => {
           if (!(await more.count())) throw new Error('no menu button')
           if (!(await more.isVisible())) { console.log('  all fits, no menu: ' + stem + ' ' + where); continue }
           await press(page, more, stem + ' menu')
-          await press(page, page.locator('.fold-menu ' + (item || '[role^="menuitem"]')).first(), stem + ' menu item')
+          // A menu that did not open is a fault for every row.
+          await page.locator('.fold-menu').first().waitFor({ state: 'visible' })
+          // Where every order fits as a chip, the menu of the orders row holds "Close order" and "Shift" only.
+          if (stem === 'orders' && !(await page.locator('.fold-menu ' + item).count())) {
+            console.log('  all orders fit, the menu holds actions only: orders ' + where)
+            await page.keyboard.press('Escape')
+          } else await press(page, page.locator('.fold-menu ' + (item || '[role^="menuitem"]')).first(), stem + ' menu item')
           await page.waitForTimeout(250)
           if (await page.locator('.fold-menu').count()) add('menu stays open after a choice: ' + stem, where)
           await look(page, where + ' menu ' + stem)

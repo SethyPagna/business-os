@@ -404,7 +404,7 @@ codeFiles.forEach((f) => {
 })
 const stageSrc = demoSrc
 // An order chip's short word is its number: a chip in a row, not a dot over a picture. Only that one line is let by.
-if (/\.dot\b|String\((?:i|n) \+ 1\)/.test(stageSrc.replace('short: String(i + 1)', ''))) markupProblems.push('demo builds a numbered dot')
+if (/\.dot\b|String\((?:i|n) \+ 1\)/.test(stageSrc.replace("T('pos_order_n', { n: i + 1 }), short: String(i + 1)", ''))) markupProblems.push('demo builds a numbered dot')
 allFiles.forEach((f) => { if (/\.png$/i.test(f)) markupProblems.push('old screenshot still shipped: ' + rel(f)) })
 check('no numbered-pointer markup and no old screenshots remain', markupProblems)
 
@@ -499,9 +499,11 @@ const rootBlock = (css.match(/:root\s*\{([^}]*)\}/) || [])[1] || ''
 ;['--bg', '--surface', '--surface-2', '--ink', '--ink-2', '--ink-3', '--line', '--line-2', '--line-3', '--accent', '--accent-ink', '--accent-soft', '--on-accent', '--band', '--on-band', '--on-band-2', '--band-hover', '--shadow-card', '--shadow-raised'].forEach((tok) => { if (!new RegExp(tok + ':').test(rootBlock)) fontProblems.push('light theme lacks ' + tok) })
 for (const m of css.concat(demoCss).matchAll(/font-size:\s*([0-9.]+)rem/g)) if (parseFloat(m[1]) < 0.9) fontProblems.push('font-size under 0.9rem: ' + m[0])
 // The one exception is the line of "=" signs on the drawn receipt.
+const pxSizes = (body) => [...body.matchAll(/(?:font-size:\s*|(?:^|;)\s*font:[^;]*?)([0-9.]+)px/g)].map((m) => m[1])
+if (pxSizes('font: 600 10px/1 a; font-size: 11px').length !== 2) fontProblems.push('the size check does not read the font shorthand')
 for (const m of demoCss.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
   if (m[1].trim() === '.rp-paper .rp-eq') continue
-  for (const s of m[2].matchAll(/font-size:\s*([0-9.]+)px/g)) if (parseFloat(s[1]) < 12) fontProblems.push('stage text under 12px: ' + m[1].trim() + ' ' + s[1])
+  for (const s of pxSizes(m[2])) if (parseFloat(s) < 12) fontProblems.push('stage text under 12px: ' + m[1].trim() + ' ' + s)
 }
 if (!/prefers-reduced-motion/.test(css) || !/prefers-reduced-motion/.test(demoCss)) fontProblems.push('both style sheets need a reduced-motion rule')
 check('fonts and tokens: Kantumruy Pro link on every page, only the two font hosts, design tokens, no small text, reduced motion handled', fontProblems)
@@ -922,7 +924,7 @@ check('privacy page: at most 150 words, no hedge words, a date, in both language
     const hit = [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((r) => r[1].trim() === selector).map((r) => (r[2].match(/(?:^|;)\s*(?:min-)?height:\s*([^;]+)/) || [])[1]).filter(Boolean)
     return hit.length ? hit[hit.length - 1].trim() : ''
   }
-  for (const selector of ['.ibtn', '.inp', '.btn-line, .btn-blue, .btn-go, .btn-send', '.mbox', '.cnt', '.stbtn', '.cust-btn']) {
+  for (const selector of ['.ibtn', '.inp', '.btn-line, .btn-blue, .btn-go, .btn-send', '.mbox', '.cnt', '.stbtn']) {
     if (heightOf(selector) !== 'var(--app-field)') problems.push(selector + ' height is ' + (heightOf(selector) || 'not set') + ', not the one field height')
   }
   check('demo spacing: one scale (4, 8, 12, 16, 24) with listed exceptions, one field height', problems)

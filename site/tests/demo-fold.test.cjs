@@ -121,9 +121,9 @@ const fakeDom = () => {
   class El {
     constructor (tag) { this.tag = tag; this.childNodes = []; this.parentNode = null; this.attrs = {}; this.on = {}; this.style = {}; this.hidden = false; this.w = 0; this.nodeType = 1 }
     get children () { return this.childNodes.filter((c) => c instanceof El) }
-    setAttribute (k, v) { this.attrs[k] = String(v) }
+    setAttribute (k, v) { this.attrs[k] = String(v); if (k === 'hidden') this.hidden = true }
     getAttribute (k) { return k in this.attrs ? this.attrs[k] : null }
-    removeAttribute (k) { delete this.attrs[k] }
+    removeAttribute (k) { delete this.attrs[k]; if (k === 'hidden') this.hidden = false }
     get className () { return this.attrs.class || '' }
     set className (v) { this.attrs.class = v }
     get dataset () { const o = {}; Object.keys(this.attrs).forEach((k) => { if (k.startsWith('data-')) o[k.slice(5)] = this.attrs[k] }); return o }
@@ -1857,27 +1857,93 @@ check('round 5 leaves no dead key or rule, and the order close button takes a pr
 })
 
 check('column names are 13 px or more', () => {
+  const sizesIn = (body) => [...body.matchAll(/(?:font-size:\s*|(?:^|;)\s*font:[^;]*?)([0-9.]+)px/g)].map((m) => Number(m[1]))
+  assert.deepStrictEqual(sizesIn('font-size: 13px; font: 600 10px/1 var(--font)'), [13, 10], 'the shorthand is not read')
   for (const sel of ['.rt thead th', '.chead', '.cu-table thead th']) {
-    const sizes = [...bodyOf(sel).matchAll(/font-size:\s*([0-9.]+)px/g)].map((m) => Number(m[1]))
+    const sizes = sizesIn(bodyOf(sel))
     assert.ok(sizes.length && sizes[sizes.length - 1] >= 13, sel + ' ' + sizes.join(','))
   }
 })
-// A class is used when a script or a page names it in a string. Press names, string keys and [data-...]
-// selectors are not class names, so they are taken out first.
-const usedWords = () => {
-  const words = new Set()
-  for (const f of fs.readdirSync(SITE).filter((n) => /^demo.*\.js$|^site\.js$|\.html$/.test(n))) {
-    let text = read(f)
-    if (f.endsWith('.js')) text = text.replace(/data: \{[^{}]*\}/g, '').replace(/\bact: '[^']*'/g, '').replace(/\bT\('[^']*'/g, '').replace(/\[data-[^\]]*\]/g, '')
-    const strings = f.endsWith('.js') ? text.match(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`[^`]*`/g) || [] : [...text.matchAll(/class="([^"]*)"/g)].map((m) => m[1])
-    strings.forEach((s) => s.split(/[^\w-]+/).forEach((w) => words.add(w)))
+// A class is used only where it is set as one: a class value, a class list call, a class="..." in a page or
+// in a piece of markup, or the class argument of one of the helpers below. Comments are read over.
+const jsTokens = (src) => {
+  const out = []
+  const re = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|('(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`)|([A-Za-z_$][\w$]*|\d[\w.]*)|(===|!==|==|!=|=>|<=|>=|&&|\|\||[^\s])|(\s+)/g
+  let nl = false
+  let m
+  while ((m = re.exec(src))) {
+    const [, note, str, word, punct, space] = m
+    if (note || space) { nl = nl || /\n/.test(note || space); continue }
+    const last = out[out.length - 1]
+    // A slash after an operator or an opening bracket starts a pattern, whose quotes are not strings.
+    if (punct === '/' && (!last || (last.t === 'p' && !/^[)\]}]$/.test(last.v)) || last.v === 'return')) {
+      const lit = /\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/[a-z]*/y
+      lit.lastIndex = m.index
+      if (lit.exec(src)) { re.lastIndex = lit.lastIndex; out.push({ t: 'r', v: '', nl }); nl = false; continue }
+    }
+    out.push(str ? { t: 's', v: str.slice(1, -1), nl } : { t: word ? 'w' : 'p', v: word || punct, nl })
+    nl = false
   }
+  return out
+}
+// The argument that is a class, counted from 0.
+const CLASS_ARG = { popover: 2, ic: 1, seg: 3, row: 2, field: 2, detail: 2, tool: 4, cards: 4, line: 0 }
+const classWords = (f, text) => {
+  const words = new Set()
+  const add = (s) => s.split(/[^\w-]+/).forEach((w) => { if (w) words.add(w) })
+  for (const m of text.matchAll(f.endsWith('.js') ? /(?:'|`)[^'`\n]*?class="([^"]*)"/g : /class="([^"]*)"/g)) add(m[1])
+  if (!f.endsWith('.js')) return words
+  const t = jsTokens(text)
+  const is = (i, v) => t[i] && t[i].t !== 's' && t[i].v === v
+  // The strings of the expression that starts at i, up to its comma or closing bracket. Compared strings are not classes.
+  const read = (i) => {
+    let depth = 0
+    for (; t[i]; i += 1) {
+      const x = t[i]
+      if (x.t === 'p' && /^[([{]$/.test(x.v)) depth += 1
+      else if (x.t === 'p' && /^[)\]}]$/.test(x.v)) { if (!depth) return i; depth -= 1 } else if (!depth && (is(i, ',') || is(i, ';'))) return i
+      else if (x.t === 's' && !['===', '!=='].some((op) => is(i - 1, op) || is(i + 1, op))) add(x.v)
+      if (!depth && t[i + 1] && t[i + 1].nl && x.t !== 'p' && t[i + 1].t !== 'p') return i + 1
+    }
+    return i
+  }
+  const args = (i, take) => {
+    for (let n = 0; t[i]; n += 1) {
+      let end = i
+      let depth = 0
+      while (t[end] && (depth || !(is(end, ',') || is(end, ')')))) {
+        if (t[end].t === 'p' && /^[([{]$/.test(t[end].v)) depth += 1
+        if (t[end].t === 'p' && /^[)\]}]$/.test(t[end].v)) depth -= 1
+        end += 1
+      }
+      if (take(n)) read(i)
+      if (!is(end, ',')) return
+      i = end + 1
+    }
+  }
+  t.forEach((x, i) => {
+    if (x.t !== 'w') return
+    if (/^(class|cls|btn)$/.test(x.v) && is(i + 1, ':')) read(i + 2)
+    else if (x.v === 'className' && is(i + 1, '=')) read(i + 2)
+    else if (x.v === 'classList' && /^(add|remove|toggle)$/.test(t[i + 2].v)) args(i + 4, (n) => n === 0 || t[i + 2].v !== 'toggle')
+    else if (x.v === 'setAttribute' && t[i + 2] && t[i + 2].v === 'class') read(i + 4)
+    else if (x.v in CLASS_ARG && is(i + 1, '(')) args(i + 2, (n) => n === CLASS_ARG[x.v])
+  })
   return words
 }
+const usedWords = () => {
+  const words = new Set()
+  for (const f of fs.readdirSync(SITE).filter((n) => /^demo.*\.js$|^site\.js$|\.html$/.test(n))) classWords(f, read(f)).forEach((w) => words.add(w))
+  return words
+}
+check('a class counts as used only where it is set as a class', () => {
+  const words = classWords('demo-x.js', "// the 'old-card' look\n/* an 'older-card' */\nconst p = { method: 'cash' }\nif (p.method === 'card') x()\nh('p', { class: 'one-a ' + (p.kind === 'khqr' ? 'two-b' : '') })\nn.classList.add('three-c')\n")
+  assert.deepStrictEqual([...words].filter(Boolean).sort(), ['one-a', 'three-c', 'two-b'])
+})
 check('no class in demo.css is unused', () => {
-  // Built from two parts ('rs-' + tone, 'tone-' + tone, 'rp-' + rule), so no script holds the whole word.
-  // .cust-btn: no screen draws it now, but tests/site.test.cjs pins its height among the fields.
-  const built = ['rs-blue', 'rs-orange', 'rs-amber', 'tone-return', 'rp-sep', 'cust-btn']
+  // Set from something the scan cannot read: two parts ('rs-' + tone, 'tone-' + tone, 'rp-' + rule), a
+  // variable ('hist-tag ' + kind, where kind is "redo"), and a fallback (const btn = o.btn || 'fold-b').
+  const built = ['rs-blue', 'rs-orange', 'rs-amber', 'tone-return', 'rp-sep', 'redo', 'fold-b']
   const words = usedWords()
   const classes = new Set()
   for (const r of rules) for (const m of r.sel.replace(/"[^"]*"/g, '').matchAll(/\.([A-Za-z_][\w-]*)/g)) classes.add(m[1])
@@ -1947,6 +2013,121 @@ check('no icon drawing and no receipt string is left without a user', () => {
   for (const k of ['rc_default_footer_placeholder', 'rc_receipt_image_short']) assert.strictEqual(strings[k], undefined, k)
 })
 
+// Two orders hold the same product at two prices; the cart keeps one drawn row for both.
+const twoOrders = () => {
+  const env = oneLine()
+  env.draw('till')
+  env.act('order-add').click()
+  env.fit()
+  env.S.till.cart.push({ pid: 'rose-serum', qty: 1, price: 400 })
+  env.ctx.changed()
+  const go = (n) => { env.act('order-' + n).click(); env.fit() }
+  const look = () => {
+    const usd = env.act('price-rose-serum')
+    const khr = env.act('riel-rose-serum')
+    return [usd.value, khr.value, usd.parentNode.classList.contains('bad'), khr.parentNode.classList.contains('bad'), usd.getAttribute('aria-invalid'), env.q('.price-err').hidden, env.S.till.cart[0].price]
+  }
+  return { env, go, look }
+}
+check('a wrong price typed in one order stays out of another order with the same product', () => {
+  const { env, go, look } = twoOrders()
+  go(1)
+  env.act('price-rose-serum').value = 'abc'
+  fire(env.act('price-rose-serum'), 'blur')
+  go(2)
+  assert.deepStrictEqual(look(), ['4.00', '16000', false, false, null, true, 400])
+  fire(env.act('riel-rose-serum'), 'blur')
+  assert.deepStrictEqual(look(), ['4.00', '16000', false, false, null, true, 400], 'after the riel box')
+  go(1)
+  assert.deepStrictEqual(look(), ['12.50', '50000', false, false, null, true, undefined], 'back in order 1')
+})
+check('leaving a price box nobody changed keeps the wrong text of the other box', () => {
+  for (const [bad, other] of [['price-rose-serum', 'riel-rose-serum'], ['riel-rose-serum', 'price-rose-serum']]) {
+    const env = oneLine()
+    env.draw('till')
+    env.act(bad).value = 'abc'
+    fire(env.act(bad), 'blur')
+    fire(env.act(other), 'blur')
+    assert.strictEqual(env.act(bad).value, 'abc', bad)
+    assert.strictEqual(env.act(bad).getAttribute('aria-invalid'), 'true', bad)
+    assert.strictEqual(env.q('.price-err').hidden, false, bad)
+    assert.strictEqual(env.S.till.cart[0].price, undefined)
+  }
+})
+check('the two discount messages are tied to their boxes', () => {
+  const env = oneLine()
+  env.S.till.cart[0].ld = { type: 'usd', value: '20' }
+  env.S.till.discount = { type: 'usd', value: '' }
+  env.draw('till')
+  const total = env.act('disc-input')
+  total.value = '500'
+  fire(total, 'input')
+  env.ctx.changed()
+  const msgs = env.host.querySelectorAll('.disc-err')
+  assert.strictEqual(msgs.length, 2)
+  for (const [box, text] of [[env.act('ldisc-rose-serum'), strings.disc_line_big.en], [total, strings.disc_too_big.en]]) {
+    const msg = msgs.find((m) => m.textContent === text)
+    assert.ok(msg.getAttribute('id') && box.getAttribute('aria-describedby') === msg.getAttribute('id'), text)
+    assert.strictEqual(msg.hidden, false)
+  }
+  total.value = ''
+  fire(total, 'input')
+  env.S.till.cart[0].ld = null
+  env.ctx.changed()
+  assert.strictEqual(total.getAttribute('aria-describedby'), null)
+  assert.strictEqual(env.act('ldisc-rose-serum').getAttribute('aria-describedby'), null)
+})
+check('two tills in one page use no id twice', () => {
+  const env = oneLine()
+  env.S.till.pays = [{ method: 'cash', usd: '', khr: '14720' }]
+  env.draw('till')
+  const second = env.doc.createElement('div')
+  env.doc.body.append(second)
+  window.BOSScreens.till(env.ctx, second)
+  const ids = env.doc.body.querySelectorAll('div, p, datalist, ul, li, span, h2, h3, section, input').map((e) => e.getAttribute('id')).filter(Boolean)
+  assert.ok(ids.filter((i) => /^pay-err|^price-err/.test(i)).length >= 4, ids.join(' '))
+  assert.deepStrictEqual(ids.filter((x, i) => ids.indexOf(x) !== i), [])
+})
+check('a price under a fixed line discount is refused and the old price stays', () => {
+  const env = oneLine()
+  env.S.till.cart[0].ld = { type: 'usd', value: '5' }
+  env.draw('till')
+  const said = []
+  env.ctx.toast = (k) => said.push(k)
+  env.act('price-rose-serum').value = '4'
+  fire(env.act('price-rose-serum'), 'blur')
+  assert.deepStrictEqual(said, ['disc_line_big'])
+  assert.strictEqual(env.S.till.cart[0].price, undefined)
+  assert.strictEqual(env.act('price-rose-serum').value, '12.50')
+})
+check('icon buttons without words have a tooltip equal to their name', () => {
+  for (const phone of [true, false]) {
+    for (const [screen, acts] of [['till', ['scan', 'filter', 'order-add']], ['reports', ['rfilter', 'rmore']], ['receipts', ['rc-back', 'rc-print', 'rc-img']], ['count', ['cfilter', 'cscan']]]) {
+      const env = stage(phone, 'en')
+      env.S.reports = { range: 'today', view: 'overview' }
+      env.draw(screen)
+      for (const act of acts) {
+        const b = env.act(act)
+        assert.ok(b.getAttribute('aria-label') && b.getAttribute('title') === b.getAttribute('aria-label'), act + ' ' + (phone ? 'phone' : 'computer') + ': ' + b.getAttribute('title'))
+      }
+    }
+  }
+})
+check('the Count filter says in its name that a filter is on', () => {
+  for (const phone of [true, false]) {
+    const env = stage(phone, 'en')
+    env.S.count.cat = 'x'
+    env.draw('count')
+    const b = env.act('cfilter')
+    assert.strictEqual(b.getAttribute('aria-label'), strings.filters.en + ' (1)')
+    assert.strictEqual(b.getAttribute('title'), strings.filters.en + ' (1)')
+    b.click()
+    env.act('ccat-all').click()
+    assert.strictEqual(b.getAttribute('aria-label'), strings.filters.en)
+    assert.strictEqual(b.getAttribute('title'), strings.filters.en)
+  }
+})
+
 // Last: it looks at focus after the screen's own promise.
 check('a Count tab chosen from the menu keeps keyboard focus', () => {
   const env = stage(false, 'en')
@@ -1959,6 +2140,76 @@ check('a Count tab chosen from the menu keeps keyboard focus', () => {
   fold.querySelector('.fold-menu').querySelector('[data-act="top-count_sessions"]').click()
   return Promise.resolve().then(() => Promise.resolve()).then(() => assert.strictEqual(env.doc.activeElement.dataset && env.doc.activeElement.dataset.act, 'top-count_sessions'))
 })
+
+// The next checks draw new screens, and the screens read the newest document, so each waits for those before it.
+const later = (name, fn) => check(name, () => Promise.all(pending.slice()).then(fn))
+later('phone: Count sessions keep keyboard focus on the way in and on the way back', () => {
+  const env = stage(true, 'en')
+  env.ctx.go = () => { env.draw('count'); return Promise.resolve() }
+  env.draw('count')
+  const settled = () => Promise.resolve().then(() => Promise.resolve())
+  const focused = () => env.doc.activeElement.dataset && env.doc.activeElement.dataset.act
+  env.act('ctool-more').click()
+  env.act('csessions').click()
+  return settled().then(() => {
+    assert.strictEqual(focused(), 'csessions')
+    env.act('csessions').click()
+    return settled()
+  }).then(() => assert.strictEqual(focused(), 'ctool-more'))
+})
+
+// Every guided play is run against the screens: a press must find its control, in the row or behind "...".
+const runPlays = async (phone) => {
+  const src = read('demo.js')
+  const from = src.indexOf('  const addProduct = ')
+  const code = src.slice(from, src.indexOf('  const ensureStageVisible', from))
+  assert.ok(from > 0 && /const PLAYS = \{/.test(code))
+  // The sale status window is drawn by demo.js itself, not by a screen.
+  assert.ok(src.includes("card('rec-completed'"))
+  const missing = []
+  const names = Object.keys(new Function(code + '\nreturn PLAYS')())
+  assert.ok(names.length > 15)
+  for (const name of names) {
+    const env = stage(phone, 'en')
+    const state = Object.assign(env.S, { device: phone ? 'phone' : 'desk', screen: null, rsOpen: {}, reports: { range: 'today', view: 'overview' } })
+    const windows = []
+    const open = (node) => { const box = env.doc.createElement('div'); box.append(node); windows.push(box); env.host.append(box) }
+    const button = (act, run) => { const b = env.doc.createElement('button'); b.setAttribute('data-act', act); b.addEventListener('click', run); return b }
+    env.ctx.modal = (s) => { env.modal = s; open(s.raw || s.body); for (const a of s.actions || []) windows[windows.length - 1].append(button(a.act, () => { env.ctx.closeModal(); if (a.run) a.run() })) }
+    env.ctx.closeModal = () => { const box = windows.pop(); if (box) box.remove() }
+    env.ctx.record = () => open(button('rec-completed', () => env.ctx.closeModal()))
+    env.ctx.go = (area) => { state.screen = area; env.draw(area); return Promise.resolve() }
+    const get = (act) => env.doc.body.querySelector('[data-act="' + act + '"]')
+    const find = (sel) => {
+      const act = sel.match(/^\[data-act=([\w-]+)\]$/)[1]
+      if (!get(act)) {
+        const fold = env.doc.body.querySelectorAll('.fold').find((f) => (f.getAttribute('data-fold') || '').split(' ').includes(act))
+        if (fold) fold.querySelector('.fold-more').click()
+      }
+      const n = get(act)
+      if (!n) throw new Error('nothing to press for ' + act)
+      return n
+    }
+    const write = (n, text) => { n.value = text; fire(n, 'input') }
+    const ops = {
+      go: async (area) => { await env.ctx.go(area) },
+      tap: async (sel) => { const n = find(sel); n.focus(); n.click() },
+      type: async (sel, text) => { const n = find(sel); n.focus(); write(n, text) },
+      clear: async (sel) => { write(find(sel), '') },
+      tab: async (tab) => { if (phone && state.screen === 'till' && state.till.phoneTab !== tab) await ops.tap('[data-act=tab-' + tab + ']') },
+      inCart: (pid) => state.till.cart.some((l) => l.pid === pid),
+      counted: () => Object.keys(state.count.entries).length
+    }
+    const plays = new Function('ops', 'state', 'sleep', 'changed', 'let playUndo = null\n' + code + '\nreturn PLAYS')(ops, state, () => Promise.resolve(), () => env.ctx.changed())
+    try {
+      await plays[name]()
+    } catch (e) {
+      missing.push(name + ': ' + e.message)
+    }
+  }
+  assert.deepStrictEqual(missing, [], (phone ? 'phone ' : 'computer ') + missing.join(' | '))
+}
+later('every control a guided play presses is on its screen', () => runPlays(true).then(() => runPlays(false)))
 
 Promise.all(pending).then(() => {
   if (failed) {
