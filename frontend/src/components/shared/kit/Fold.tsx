@@ -81,7 +81,8 @@ function getFocusable(root: HTMLElement | null): HTMLElement[] {
 // row-anchored layer: outside clicks close it via the same document-level
 // listener pattern PortalMenu.tsx already uses (not a full-screen scrim),
 // except on the mobile sheet, where a translucent scrim is the expected
-// "sliding up from the bottom" affordance.
+// "sliding up from the bottom" affordance and closes it on its own click: a
+// close on the first touch let the same tap press whatever lay underneath.
 //
 // History-stack awareness: pushes one history entry while open so the
 // OS/browser back button closes the fold instead of leaving the page (the
@@ -142,6 +143,8 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
   }
   const panelWidth = size === 'lg' ? 448 : 320
   const panelRef = useRef<HTMLDivElement>(null)
+  // Did the current press start on the phone sheet's backdrop? A click also ends a press that began elsewhere.
+  const pressedBackdropRef = useRef(false)
   const previouslyFocusedRef = useRef<HTMLElement | null>(null)
   const pushedHistoryRef = useRef(false)
   const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth < MOBILE_BREAKPOINT)
@@ -211,8 +214,11 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
     const closeIfEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !listOwnsEscape()) onCloseRef.current()
     }
-    document.addEventListener('mousedown', closeIfOutside)
-    document.addEventListener('touchstart', closeIfOutside)
+    // The phone sheet has a backdrop and closes on its click instead (below).
+    if (!isMobile) {
+      document.addEventListener('mousedown', closeIfOutside)
+      document.addEventListener('touchstart', closeIfOutside)
+    }
     document.addEventListener('keydown', closeIfEscape)
     // A scroll MOVES the anchored panel with its row; it never closes it, and
     // `placeAnchored` keeps the moved panel inside the viewport so the row can
@@ -302,7 +308,16 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
       : { position: 'fixed', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', zIndex: 'var(--z-fold)' }
 
   const node = isMobile ? (
-    <div className="fixed inset-0 z-[var(--z-fold)] flex items-end justify-center" style={{ backgroundColor: 'var(--ui-backdrop)' }}>
+    <div
+      className="fixed inset-0 z-[var(--z-fold)] flex items-end justify-center"
+      style={{ backgroundColor: 'var(--ui-backdrop)' }}
+      onPointerDown={(event) => { pressedBackdropRef.current = event.target === event.currentTarget }}
+      onClick={(event) => {
+        if (event.target !== event.currentTarget) return
+        event.stopPropagation()
+        if (pressedBackdropRef.current) onCloseRef.current()
+      }}
+    >
       <div
         ref={panelRef}
         role="dialog"

@@ -1512,6 +1512,8 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   </fieldset>
   const salesControls = listMode && filters.branchId && salesAllowed.length ? <InventoryCheckSalesControls columns={salesChooserColumns(salesAllowed, t)} isVisible={salesPrefs.isVisible} toggle={salesPrefs.toggle} reset={salesPrefs.reset}
     showing={salesShown.length > 0} days={salesDays} onDays={setSalesDays} failed={salesFigures.failed && !salesFigures.denied} onRetry={salesFigures.retry} t={tr} /> : null
+  // A button of the task's sheet closes it, so the second tap of a double tap would land on the row underneath.
+  const leaveSheet = () => { setDetailsId(''); swallowSecondTap() }
   // Inside a task: one bar with Back and "..." first, then the search; under it the task's own line (number, state, progress, who has it). Every task action is in the sheet "..." opens.
   const taskBar = <div className="flex min-w-0 flex-col gap-1" data-inventory-check-actions data-inventory-check-task-bar>
     {/* Below 1024 px the sales controls take their own row: beside Back and "..." they left the search no room on a phone. */}
@@ -1653,8 +1655,8 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
           tr={(key: string, fallback?: string) => tr(key, fallback ?? key)} notify={notify} onClose={() => setFixStock(null)} onDone={() => { const id = Number(fixStock.product.id); if (wiredRaw.current && wiredNow && Number.isSafeInteger(id)) void refreshChanged([id]); else reloadAll() }} /></Suspense> : null}
         {sheetTask ? <InventoryCheckTaskDetailsSheet key={sheetTask.id} task={sheetTask} t={t} compact={compact} busy={tasks.busy || controlsLocked} inTask={taskView && sheetTask.id === taskId}
           canWork={access.canWorkTasks} canIssue={tasks.board?.capabilities.issue === true} seeStock={access.fields.stock} onClose={() => setDetailsId('')}
-          onOpen={() => { setDetailsId(''); onSelect({ branchId, sessionId: '', taskId: sheetTask.id }) }} onApprove={task => { setDetailsId(''); void approveTask(task) }}
-          onPickup={() => { setDetailsId(''); void pickupTask(sheetTask) }} onRelease={() => { setDetailsId(''); void releaseTask(sheetTask) }} onCloseTask={() => { setDetailsId(''); void closeTask(sheetTask) }} /> : null}
+          onOpen={() => { leaveSheet(); onSelect({ branchId, sessionId: '', taskId: sheetTask.id }) }} onApprove={task => { leaveSheet(); void approveTask(task) }}
+          onPickup={() => { leaveSheet(); void pickupTask(sheetTask) }} onRelease={() => { leaveSheet(); void releaseTask(sheetTask) }} onCloseTask={() => { leaveSheet(); void closeTask(sheetTask) }} /> : null}
         {confirmDialog}
       </div>
     </HubSectionNav>

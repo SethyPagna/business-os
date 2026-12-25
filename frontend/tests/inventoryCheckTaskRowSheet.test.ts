@@ -252,6 +252,19 @@ for (const [where] of [[false], [true]] as const) {
   assert.deepEqual(actionsIn(sheetOf(surface, 'held')), ['release', 'close', 'history'], 'the same sheet, without Details')
   await surface.unmount()
 }
+// ---- a sheet button closes the sheet; the second tap of a double tap is eaten, or it lands on the row the closing sheet uncovers (review, 25 Dec) ----
+{
+  phone(true); reset(); open('tasks')
+  const surface = await world.mount()
+  const sheet = await openSheet(surface, 'held')
+  const target = globalThis.window as unknown as { addEventListener: (type: string, listener: unknown, options?: { capture?: boolean }) => void }
+  const add = target.addEventListener, eaten: string[] = []
+  target.addEventListener = (type, _listener, options) => { if (options?.capture) eaten.push(type) }
+  await surface.click(actionIn(surface, sheet, 'details')!)
+  target.addEventListener = add
+  assert.ok(['pointerdown', 'touchstart', 'click'].every((type) => eaten.includes(type)), `presses are eaten for a moment after a sheet button: [${eaten.join(',')}]`)
+  await surface.unmount()
+}
 phone(false)
 forgetDeviceDrafts()
 await world.harness.close()
