@@ -1831,6 +1831,10 @@
    "km": "រង់ចាំការអនុម័ត",
    "src": "app:inventory_check_approval_pending"
   },
+  "approval_pending_short": { "en": "Waiting", "km": "រង់ចាំ", "src": "own, short form of app:inventory_check_approval_pending, km draft" },
+  "iv_balance_short": { "en": "Balance", "km": "សមតុល្យ", "src": "app:balance" },
+  "rpt_payments_short": { "en": "Methods", "km": "វិធីទូទាត់", "src": "own, short form of app:rpt_payments, km from app:payment_methods" },
+  "by_reason_short": { "en": "Reasons", "km": "មូលហេតុ", "src": "own, short form of app:by_reason, km draft" },
   "submit": {
    "en": "Submit",
    "km": "ដាក់ស្នើ",
@@ -1931,6 +1935,8 @@
    "km": "៣០ ថ្ងៃចុងក្រោយ",
    "src": "app:last_30_days"
   },
+  "last_7_days_short": { "en": "7 days", "km": "៧ ថ្ងៃ", "src": "own, short form of app:last_7_days, km draft" },
+  "last_30_days_short": { "en": "30 days", "km": "៣០ ថ្ងៃ", "src": "own, short form of app:last_30_days, km draft" },
   "this_month": {
    "en": "This Month",
    "km": "ខែនេះ",
@@ -2052,6 +2058,11 @@
    "km": "ច្រើនទៀត",
    "src": "app:more"
   },
+  "fold_on": {
+   "en": "{n} on",
+   "km": "បានជ្រើសរើស {n}",
+   "src": "own, km draft"
+  },
   "customers": {
    "en": "Customers",
    "km": "អតិថិជន",
@@ -2118,9 +2129,9 @@
    "src": "app:save"
   },
   "cu_search": {
-   "en": "Search by name, phone, email, company, or membership #",
-   "km": "ស្វែងរកតាមឈ្មោះ លេខទូរស័ព្ទ អ៊ីមែល ក្រុមហ៊ុន ឬលេខសមាជិក",
-   "src": "app:search_customers_placeholder"
+   "en": "Name or phone",
+   "km": "ស្វែងរកឈ្មោះ ឬទូរស័ព្ទ",
+   "src": "app:search_customers_placeholder, shortened for the demo"
   },
   "name_required": {
    "en": "Enter a name",
@@ -2191,6 +2202,16 @@
    "en": "Show hints",
    "km": "បង្ហាញជំនួយ",
    "src": "own"
+  },
+  "orders_label": {
+   "en": "Orders",
+   "km": "ការបញ្ជាទិញ",
+   "src": "own, km from app:pos_order_n"
+  },
+  "sections_label": {
+   "en": "Sections",
+   "km": "ផ្នែក",
+   "src": "app:sections"
   },
   "areas_label": {
    "en": "What you can do",
@@ -2703,9 +2724,9 @@
   "rpt_pending": { "en": "Not Paid", "km": "ប្រាក់ជំពាក់", "src": "app:rpt_pending_credit" },
   "rpt_rev_paid": { "en": "Revenue (paid only)", "km": "ចំណូល (បានបង់)", "src": "app:revenue_paid_only" },
   "rpt_sale_one": { "en": "Sale", "km": "លក់", "src": "app:sale" },
-  "pts_earned": { "en": "Points earned", "km": "Points earned", "src": "app:CustomersTab.tsx detail literal (English in both languages in the system)" },
-  "pts_redeemed": { "en": "Points redeemed", "km": "Points redeemed", "src": "app:CustomersTab.tsx detail literal (English in both languages in the system)" },
-  "pts_reward": { "en": "Reward points", "km": "Reward points", "src": "app:CustomersTab.tsx detail literal (English in both languages in the system)" },
+  "pts_earned": { "en": "Points earned", "km": "ពិន្ទុដែលទទួលបាន", "src": "app:pointsEarned (the system's detail view shows this literal in English; Khmer from its language pack)" },
+  "pts_redeemed": { "en": "Points redeemed", "km": "ពិន្ទុដែលបានប្រើ", "src": "app:pointsRedeemed (the system's detail view shows this literal in English; Khmer from its language pack)" },
+  "pts_reward": { "en": "Reward points", "km": "ពិន្ទុរង្វាន់", "src": "app:pointsRewarded (the system's detail view shows this literal in English; Khmer from its language pack)" },
   "pts_deducted": { "en": "Points deducted", "km": "Points deducted", "src": "app:CustomersTab.tsx detail literal (English in both languages in the system)" },
   "rpt_group_collected": { "en": "Collected", "km": "បានប្រមូល", "src": "app:rpt_collected_group" },
   "rc_memdisc": { "en": "Membership discount:", "km": "បញ្ចុះតម្លៃសមាជិក:", "src": "app:receipt membershipDiscount" },

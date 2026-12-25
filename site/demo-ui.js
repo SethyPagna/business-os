@@ -80,7 +80,8 @@
   const ic = (name, cls) => {
     const s = document.createElementNS(NS, 'svg')
     s.setAttribute('viewBox', '0 0 24 24')
-    s.setAttribute('class', 'ic' + (cls ? ' ' + cls : ''))
+    // Three 2 px dots are faint; "..." is the only sign that more exists, so it is drawn thicker.
+    s.setAttribute('class', 'ic' + (name === 'dots' ? ' ic-dots' : '') + (cls ? ' ' + cls : ''))
     s.setAttribute('aria-hidden', 'true')
     s.setAttribute('focusable', 'false')
     const p = document.createElementNS(NS, 'path')
@@ -133,17 +134,28 @@
 
   const TAB_ICON = { sales: 'cash', returns: 'rotate', expenses: 'handcoins', reports: 'barchart', customers: 'users', suppliers: 'building', delivery: 'truck', conflicts: 'tri', products: 'box', dashboard: 'dash' }
 
-  const topTabs = (ctx, keys, active, nav) => h('div', { class: 'top-tabs', role: 'group' }, keys.map((k) => h('button', { type: 'button', 'aria-pressed': String(k === active), tabindex: nav && nav[k] ? null : '-1', on: { click: () => { if (k === active) return; if (nav && nav[k]) ctx.go(nav[k]); else ctx.toast('msg_page', ctx.T(k)) } } }, TAB_ICON[k] ? ic(TAB_ICON[k]) : null, ctx.T(k))))
+  const topTabs = (ctx, keys, active, nav) => {
+    const row = foldRow({ label: ctx.T('sections_label'), more: ctx.T('more_actions'), onText: ctx.T('fold_on'), act: 'top', current: active,
+      items: keys.map((k) => ({ v: k, text: ctx.T(k), icon: TAB_ICON[k], act: 'top-' + k })),
+      onPick: (k) => { if (k === active) return; if (nav && nav[k]) ctx.go(nav[k]); else ctx.toast('msg_page', ctx.T(k)) } })
+    keys.forEach((k) => { if (!(nav && nav[k])) row.button(k).setAttribute('tabindex', '-1') })
+    return h('div', { class: 'top-tabs' }, row)
+  }
 
   const win = (ctx, title, body, foot) => h('div', { class: 'winbox' },
     h('div', { class: 'win-head' }, h('strong', null, title), h('button', { type: 'button', class: 'sh-x', 'aria-label': ctx.T('close'), data: { act: 'win-x' }, on: { click: () => ctx.closeModal() } }, ic('x'))),
     h('div', { class: 'win-body' }, body), foot ? h('div', { class: 'win-foot' }, foot) : null)
 
-  const popover = (trigger, build, cls) => {
+  // One popover is open at a time, however it was opened.
+  let openClose = null
+  const closeMenu = () => { if (openClose) openClose() }
+  const popover = (trigger, build, cls, opt) => {
+    const menu = !!(opt && opt.menu)
     const wrap = h('span', { class: 'popw' }, trigger)
     let box = null
     const close = () => {
       if (!box) return
+      if (openClose === close) openClose = null
       box.remove()
       box = null
       trigger.setAttribute('aria-expanded', 'false')
@@ -151,7 +163,19 @@
       document.removeEventListener('keydown', key, true)
     }
     const away = (e) => { if (!document.contains(wrap)) { close(); return } if (!wrap.contains(e.target)) close() }
-    const key = (e) => { if (!document.contains(wrap)) { close(); return } if (e.key === 'Escape') { e.stopPropagation(); e.stopImmediatePropagation(); close(); trigger.focus({ preventScroll: true }) } }
+    const key = (e) => {
+      if (!document.contains(wrap)) { close(); return }
+      if (e.key === 'Escape') { e.stopPropagation(); e.stopImmediatePropagation(); close(); trigger.focus({ preventScroll: true }); return }
+      if (!menu || !box || !wrap.contains(document.activeElement)) return
+      const list = Array.from(box.querySelectorAll('[role^="menuitem"]:not(:disabled)'))
+      const at = list.indexOf(document.activeElement)
+      const last = list.length - 1
+      const to = e.key === 'ArrowDown' ? (at < last ? at + 1 : 0) : e.key === 'ArrowUp' ? (at > 0 ? at - 1 : last) : e.key === 'Home' ? 0 : e.key === 'End' ? last : null
+      if (to == null && e.key !== 'Tab') return
+      e.preventDefault()
+      e.stopPropagation()
+      if (to == null) { close(); trigger.focus({ preventScroll: true }) } else if (list[to]) list[to].focus({ preventScroll: true })
+    }
     const paint = () => {
       if (!box) return
       const a = document.activeElement
@@ -161,7 +185,9 @@
       if (n) n.focus({ preventScroll: true })
       box.style.transform = ''
       box.style.maxWidth = ''
-      const scr = (wrap.closest('.screen') || document.body).getBoundingClientRect()
+      const screen = wrap.closest('.screen')
+      const vw = document.documentElement.clientWidth
+      const scr = screen ? screen.getBoundingClientRect() : { left: 0, top: 0, right: vw, bottom: window.innerHeight, width: vw }
       const main = wrap.closest('.app-main')
       const mr = main ? main.getBoundingClientRect() : scr
       const sr = { left: Math.max(scr.left, mr.left), right: Math.min(scr.right, mr.right), width: Math.min(scr.right, mr.right) - Math.max(scr.left, mr.left) }
@@ -187,21 +213,152 @@
       else if (r.right > sr.right - 4) dx = sr.right - 4 - r.right
       if (dx) box.style.transform = 'translateX(calc(' + (box.classList.contains('above') ? '-50%' : '0px') + ' + ' + Math.round(dx / k) + 'px))'
     }
-    trigger.setAttribute('aria-haspopup', 'true')
+    trigger.setAttribute('aria-haspopup', menu ? 'menu' : 'true')
     trigger.setAttribute('aria-expanded', 'false')
     trigger.addEventListener('click', () => {
       if (box) { close(); return }
-      box = h('div', { class: 'popm ' + (cls || ''), role: 'group' })
+      if (openClose) openClose()
+      openClose = close
+      box = h('div', { class: 'popm ' + (cls || ''), role: menu ? 'menu' : 'group', 'aria-label': menu ? opt.label : null })
       box.addEventListener('click', () => { window.setTimeout(() => { if (document.activeElement === document.body && document.contains(trigger)) trigger.focus({ preventScroll: true }) }, 0) })
       wrap.append(box)
       trigger.setAttribute('aria-expanded', 'true')
       paint()
       document.addEventListener('pointerdown', away, true)
       document.addEventListener('keydown', key, true)
+      if (menu) {
+        const first = box.querySelector('[aria-checked="true"]') || box.querySelector('[role^="menuitem"]:not(:disabled)')
+        if (first) first.focus({ preventScroll: true })
+      }
     })
     wrap.close = close
     wrap.paint = paint
     return wrap
+  }
+
+  const foldWatch = 'ResizeObserver' in root ? new root.ResizeObserver((entries) => entries.forEach((e) => { if (e.target.isConnected) e.target.fit(); else foldWatch.unobserve(e.target) })) : null
+
+  // A row of equal buttons; what does not fit goes into a "..." menu.
+  const foldRow = (o) => {
+    const items = o.items || []
+    const extras = o.extras || []
+    const btn = o.btn || 'fold-b'
+    const moreW = o.moreW || 36
+    const choice = typeof o.onPick === 'function'
+    let current = o.current
+    let pick = null
+    const count = (it) => (it.n ? h('span', { class: 'n' }, String(it.n())) : null)
+    const face = (it, text) => [it.icon ? ic(it.icon) : null, h('span', { class: 'fold-t' }, text), count(it)]
+    // radio: a ticked choice among extras; unlike "on" it is never counted on the "..." button.
+    const checked = (it) => (it.radio ? !!it.radio() : it.on ? !!it.on() : choice && it.v === current)
+    const buttons = items.map((it) => h('button', { type: 'button', class: btn, data: Object.assign({ act: it.act, hint: it.hint }, it.data), on: { click: () => choose(it, false) } }, face(it, it.text)))
+    const row = h('div', { class: 'fold-row', role: 'group', 'aria-label': o.label }, buttons)
+    // The second set is what the row looks like with the short texts, which have no icon.
+    const shorts = items.some((it) => it.short) ? items.map((it) => h('span', { class: btn }, h('span', { class: 'fold-t' }, it.short || it.text), count(it))) : []
+    const probe = h('div', { class: 'fold-probe', 'aria-hidden': 'true' }, items.map((it) => h('span', { class: btn }, face(it, it.text))), shorts)
+    const more = h('button', { class: 'ibtn fold-more', type: 'button', data: { act: o.act + '-more' } }, ic('dots'))
+    const hidden = () => (pick ? items.map((it, i) => i).filter((i) => pick.indexOf(i) === -1) : [])
+
+    const menuItem = (it, extra) => {
+      const role = it.on ? 'menuitemcheckbox' : it.radio || (!extra && choice) ? 'menuitemradio' : 'menuitem'
+      const marked = role !== 'menuitem' && checked(it)
+      return h('button', { type: 'button', class: 'popm-item' + (it.tone ? ' tone-' + it.tone : ''), role, 'aria-checked': role === 'menuitem' ? null : String(marked), data: Object.assign({ act: it.act }, it.data), on: { click: () => choose(it, true) } },
+        it.icon ? ic(it.icon) : null, h('span', { class: 'grow' }, it.text), count(it), marked ? ic('check') : null)
+    }
+    const pop = popover(more, () => hidden().map((i) => menuItem(items[i], false)).concat(extras.flatMap((x) => [x.head ? h('div', { class: 'fold-head' }, x.head) : null, menuItem(x, true)])), 'fold-menu', { menu: true, label: o.label })
+    const box = h('div', { class: 'fold' + (o.fill ? ' fill' : ''), 'data-fold': '' }, row, pop, probe)
+    const inRow = (el) => el.parentNode === row
+
+    const marks = () => {
+      items.forEach((it, i) => {
+        const b = buttons[i]
+        if (it.on || choice) b.setAttribute('aria-pressed', String(checked(it)))
+        if (it.n) {
+          const v = String(it.n())
+          b.querySelector('.n').textContent = v
+          probe.children[i].querySelector('.n').textContent = v
+          if (shorts.length) shorts[i].querySelector('.n').textContent = v
+        }
+      })
+      const onCount = hidden().map((i) => items[i]).concat(extras).filter((it) => it.on && it.on()).length
+      const name = o.more + ': ' + o.label + (onCount ? ', ' + o.onText.replace('{n}', onCount) : '')
+      more.setAttribute('aria-label', name)
+      more.setAttribute('title', name)
+      more.classList.toggle('on', onCount > 0)
+    }
+
+    const fit = () => {
+      const avail = box.clientWidth
+      if (!avail) return
+      const widths = Array.from(probe.children, (c) => 1 + c.offsetWidth)
+      const full = widths.slice(0, items.length)
+      const cuts = shorts.length ? widths.slice(items.length) : null
+      const { short, n } = root.BOSCore.foldMode(avail, full, cuts, 4, moreW, extras.length > 0)
+      const w = Math.max(0, ...((short && cuts) || full))
+      box.classList.toggle('is-short', short)
+      buttons.forEach((b, i) => {
+        const it = items[i]
+        const cut = short && it.short
+        b.querySelector('.fold-t').textContent = cut ? it.short : it.text
+        if (cut) {
+          b.setAttribute('aria-label', it.text + (it.n ? ' ' + it.n() : ''))
+          b.setAttribute('title', it.text)
+        } else {
+          b.removeAttribute('aria-label')
+          b.removeAttribute('title')
+        }
+      })
+      row.style.gridTemplateColumns = 'repeat(' + Math.max(1, n) + ', ' + (o.fill || (short && n === 1) ? 'minmax(0, 1fr)' : w + 'px') + ')'
+      const next = root.BOSCore.foldPick(items.length, n, items.findIndex((it) => it.v === current && !it.on))
+      if (pick && next.join() === pick.join()) return
+      const focused = document.activeElement
+      const had = box.contains(focused)
+      pop.close()
+      pick = next
+      row.replaceChildren(...pick.map((i) => buttons[i]))
+      pop.hidden = pick.length === items.length && !extras.length
+      box.setAttribute('data-fold', hidden().map((i) => items[i].act).concat(extras.map((x) => x.act)).join(' '))
+      marks()
+      // A "..." that is now hidden cannot take focus.
+      if (had) (focused.isConnected && row.contains(focused) ? focused : pop.hidden ? row.children[0] : more).focus({ preventScroll: true })
+    }
+
+    const paint = (cur) => {
+      if (cur !== undefined) current = cur
+      marks()
+      fit()
+    }
+
+    const choose = (it, fromMenu) => {
+      const action = !it.on && (!choice || extras.indexOf(it) !== -1)
+      pop.close()
+      if (action) {
+        if (fromMenu) more.focus({ preventScroll: true })
+        it.run()
+        return
+      }
+      const b = buttons[items.indexOf(it)]
+      // A menu choice presses the row button, so whoever listens to that button hears it too.
+      if (fromMenu && b) {
+        b.click()
+        if (box.isConnected) (inRow(b) ? b : more).focus({ preventScroll: true })
+        return
+      }
+      if (it.run) it.run()
+      else o.onPick(it.v)
+      // The screen repaints the row with its own state; the choice may have toggled off.
+      if (box.isConnected) paint()
+    }
+
+    box.paint = paint
+    box.fit = fit
+    box.button = (v) => buttons[items.findIndex((it) => it.v === v)]
+    box.acts = items.concat(extras).map((it) => it.act)
+    pop.hidden = !extras.length
+    row.style.gridTemplateColumns = 'repeat(' + Math.max(1, items.length) + ', minmax(0, 1fr))'
+    marks()
+    if (foldWatch) foldWatch.observe(box)
+    return box
   }
 
   const popOptions = (title, options, onPick, act) => h('div', { class: 'popm-sec' },
@@ -217,12 +374,27 @@
     const genIn = h('select', { class: 'inp', 'aria-label': T('gender'), data: { act: 'add-gender' } }, [['', 'unspecified'], ['m', 'g_male'], ['f', 'g_female']].map(([v, k]) => h('option', { value: v }, T(k))))
     genIn.value = existing && existing.gender ? existing.gender : ''
     const conIn = h('input', { class: 'inp', type: 'text', readonly: true, 'aria-label': T('contact_options'), data: { act: 'add-contact' }, on: { focus: () => ctx.toast('msg_cust_contact') } })
-    const err = h('p', { class: 'err', hidden: true, role: 'alert' }, T('name_required'))
+    const err = h('p', { class: 'err', id: 'add-name-err', hidden: true, role: 'alert' }, T('name_required'))
+    name.addEventListener('input', () => {
+      err.hidden = true
+      name.classList.remove('bad')
+      name.removeAttribute('aria-invalid')
+      name.removeAttribute('aria-describedby')
+    })
     const lab = (k, el, star) => h('label', null, h('span', null, T(k) + (star ? ' *' : '')), el)
-    const body = h('div', { class: 'form' }, lab('name', name, true), lab('phone_number', phoneIn), lab('email', emailIn), lab('membership_number', memIn), lab('gender', genIn), lab('contact_options', conIn), err)
+    const body = h('div', { class: 'form' }, h('div', null, lab('name', name, true), err), lab('phone_number', phoneIn), lab('email', emailIn), lab('membership_number', memIn), lab('gender', genIn), lab('contact_options', conIn))
     const save = () => {
       const v = name.value.trim()
-      if (!v) { err.hidden = false; name.setAttribute('aria-invalid', 'true'); name.focus({ preventScroll: true }); return }
+      if (!v) {
+        err.hidden = false
+        name.setAttribute('aria-invalid', 'true')
+        name.setAttribute('aria-describedby', 'add-name-err')
+        name.classList.add('bad')
+        name.focus({ preventScroll: true })
+        // Name is the first field; scroll the window body, not the page.
+        body.parentNode.scrollTop = 0
+        return
+      }
       let c = existing
       const before = c ? ctx.snap(c) : null
       if (c) { c.name = v; c.phone = phoneIn.value.trim() || '\u2013' } else c = ctx.addCustomer(v, phoneIn.value.trim())
@@ -237,5 +409,5 @@
     ctx.modal({ raw: win(ctx, title, body, foot), label: title, cls: 'win-back', focus: name })
   }
 
-  root.BOSUI = { h, ic, art, tick, seg, reduced, topTabs, NS, win, popover, popOptions, customerDialog }
+  root.BOSUI = { h, ic, art, tick, seg, reduced, topTabs, NS, win, popover, popOptions, foldRow, closeMenu, customerDialog }
 })(window)
