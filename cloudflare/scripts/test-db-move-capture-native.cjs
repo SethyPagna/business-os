@@ -385,15 +385,18 @@ async function main() {
     let started = performance.now()
     await core.installCapture(timed, { phase: 'live', gen: 1 })
     const installMs = performance.now() - started
-    // The install leaves its mark in system_flags. The other world gets the same row, or their next row numbers differ.
-    await plain.db.prepare("INSERT INTO system_flags(key, value) VALUES ('database_move_gen:live:1', '1')").run()
+    const installed = await master(captured.db)
     assert.deepEqual(await core.captureComplete(driver), { complete: true, problems: [] }, 'installed on D1 with the text it compares')
     const triggers = (await master(captured.db)).filter((row) => row.type === 'trigger' && /^_move_[iud]_/.test(row.name)).length
     assert.equal(triggers, tables.length * 3)
     out(`# Capture cost on local D1`)
     out('')
     out(`${tables.length} tables, ${triggers} triggers. Install: ${installMs.toFixed(0)} ms, ${groups.length} groups, longest ${Math.max(...groups).toFixed(0)} ms.`)
-    if (PART in ROUTE_SETS) await routes(plain, captured, tables)
+    if (PART in ROUTE_SETS) {
+      await routes(plain, captured, tables)
+      assert.deepEqual(await core.captureComplete(driver), { complete: true, problems: [] }, 'the routes left capture complete')
+      assert.deepEqual(await master(captured.db), installed, 'the routes left the schema as the install did')
+    }
     if (PART === 'cost') {
       const slower = await sales(plain, captured)
       await cancels(plain, captured)
