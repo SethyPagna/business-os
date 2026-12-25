@@ -83,11 +83,12 @@ async function main() {
     })
   })
 
-  await check('Sonnet sends low effort and the server-side refusal fallback; an unknown saved model sends neither', async () => {
+  await check('Sonnet sends low effort; an unknown saved model sends none; no request asks for another model or a beta', async () => {
     reply = ok([{ type: 'text', text: 'OK' }])
     await chat({ default_model: 'claude-sonnet-5-6' })
-    assert.equal(seen[0].body.fallbacks, 'default')
-    assert.equal(seen[0].headers['anthropic-beta'], 'server-side-fallback-2026-07-01')
+    assert.equal(seen[0].body.model, 'claude-sonnet-5-6')
+    assert.equal('fallbacks' in seen[0].body, false)
+    assert.equal('anthropic-beta' in seen[0].headers, false)
     assert.deepEqual(seen[0].body.output_config, { effort: 'low' })
     await chat({ default_model: 'claude-haiku-4-5' })
     assert.equal(seen[0].body.model, 'claude-haiku-4-5')
@@ -97,7 +98,7 @@ async function main() {
   })
 
   await check('reply text is joined from the text blocks only', async () => {
-    reply = ok([{ type: 'thinking', thinking: 'secret plan' }, { type: 'text', text: 'one' }, { type: 'fallback' }, { type: 'text', text: 'two' }])
+    reply = ok([{ type: 'thinking', thinking: 'secret plan' }, { type: 'text', text: 'one' }, { type: 'text', text: 'two' }])
     assert.equal((await chat()).text, 'one\ntwo')
   })
 

@@ -126,7 +126,7 @@ export function fillAiProviderTemplate(template: string, state: AiProviderState,
  * AI_CONSENT_VERSION whenever the assistant's disclosure wording or a provider's terms change: the stored
  * value then no longer matches and the panel asks once more.
  */
-export const AI_CONSENT_VERSION = 'ai-2026-11-20'
+export const AI_CONSENT_VERSION = 'ai-2026-12-25'
 export const AI_CONSENT_STORAGE_KEY = 'business-os-portal-ai-consent-v1'
 
 type AiConsentStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>

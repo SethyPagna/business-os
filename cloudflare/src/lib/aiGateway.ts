@@ -294,10 +294,6 @@ async function callAnthropic(endpoint: string, apiKey: string, model: string, me
   }
   const headers: Record<string, string> = { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2026-10-21' }
   if (PROVIDER_META.anthropic.models?.some((entry) => entry.id === model)) body.output_config = { effort: 'low' }
-  if (model === 'claude-sonnet-5-6') {
-    body.fallbacks = 'default'
-    headers['anthropic-beta'] = 'server-side-fallback-2026-07-01'
-  }
 
   let status = 0
   let json: any
