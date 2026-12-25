@@ -404,13 +404,16 @@ async function repair(core) {
   const db = migrated()
   const driver = await installed(core, db)
   setRoute(db, 'holding', now(db) + 3600)
-  await core.installCapture(driver, { phase: 'live', gen: 9 })
-  assert.deepEqual({ ...db.prepare('SELECT phase, gen FROM _move_route').get() }, { phase: 'holding', gen: 1 }, 'a second install keeps the route row')
   db.exec('DROP TRIGGER _move_u_sales')
+  const state = () => [master(db), ...['_move_route', '_move_gap', 'system_flags'].map((table) => db.prepare(`SELECT * FROM ${table}`).all())]
+  const untouched = state()
+  await assert.rejects(core.installCapture(driver, { phase: 'live', gen: 9 }), /move_gen_differs/, 'another gen than the log has')
+  assert.deepEqual(state(), untouched, 'nothing written')
   assert.equal(await complete(core, driver), false, 'a missing trigger is seen')
   db.exec('CREATE TRIGGER _move_u_sales AFTER UPDATE ON sales BEGIN SELECT 1; END')
   assert.equal(await complete(core, driver), false, 'a trigger with other text is seen')
   await core.installCapture(driver, { phase: 'live', gen: 1 })
+  assert.deepEqual({ ...db.prepare('SELECT phase, gen FROM _move_route').get() }, { phase: 'holding', gen: 1 }, 'the same gen repairs after the phase moved on, and keeps the route row')
   await core.clearCaptureGap(driver, 'sales')
   assert.equal(await complete(core, driver), true, 'and replaced')
   db.exec('CREATE TABLE added_later(id INTEGER PRIMARY KEY)')
@@ -797,6 +800,7 @@ async function mutants() {
     ['ignore is not refused', [["RAISE(ABORT,'database_moved')", '1']], rareShapes],
     ['a group is not one transaction', [['await driver.atomic(group.map((sql) => stmt(sql)))', 'for (const sql of group) await driver.atomic([stmt(sql)])']], savesDuringInstall],
     ['a used gen starts a second log', [["throw new CopyRefusal('move_gen_used')", 'void 0']], genOnce],
+    ['another gen is taken', [["throw new CopyRefusal('move_gen_differs')", 'void 0']], repair],
     ['a key with a condition is taken', [['Number(index.partial) !== 0', 'false']], unsupportedKeys],
     ['removal opens a shut database',[["(phase !== 'live' && phase !== options.confirmPhase)", 'false']], removeShut],
     // Without the phase check too, or it fails first on the missing route table.

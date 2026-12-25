@@ -204,10 +204,10 @@ function chunk<T>(items: T[], size: number): T[][] {
 const tableNames = (master: MasterRow[]) => new Set(master.filter((row) => row.type === 'table').map((row) => row.name))
 
 /** The route row, if capture has begun; `unmapped` as a list. */
-async function routeRow(driver: SqlDriver, tables: Set<string>): Promise<{ unmapped: string[] } | undefined> {
+async function routeRow(driver: SqlDriver, tables: Set<string>): Promise<{ gen: number; unmapped: string[] } | undefined> {
   if (!tables.has(MOVE_ROUTE_TABLE)) return undefined
-  const [row] = await rowsOf<{ unmapped: string }>(driver, `SELECT unmapped FROM ${MOVE_ROUTE_TABLE} WHERE id=1`)
-  return row && { unmapped: row.unmapped ? row.unmapped.split(',') : [] }
+  const [row] = await rowsOf<{ gen: number; unmapped: string }>(driver, `SELECT gen, unmapped FROM ${MOVE_ROUTE_TABLE} WHERE id=1`)
+  return row && { gen: Number(row.gen), unmapped: row.unmapped ? row.unmapped.split(',') : [] }
 }
 
 /** The replaced tables to leave without a key map, sorted; refused for a table that is not replaced. */
@@ -239,7 +239,7 @@ async function keyMapMatches(driver: SqlDriver, { table, rid, keys }: TableCaptu
  * `withoutKeyMap` names replaced tables whose replaced rows need not be logged, because nothing writes them in this
  * database. It is kept in the route row; a later run uses that and refuses another choice.
  *
- * A `gen` starts one log here: once that log is removed, the same `gen` is refused, because the new log starts at 1 again
+ * While capture is there, only its own `gen` is taken. A `gen` starts one log here: once that log is removed, the same `gen` is refused, because the new log starts at 1 again
  * and a follower of the old one would skip changes. The mark stays in system_flags after removal. It is this database's
  * own: the copy leaves it out, and its negative row number is one D1 never gives a new row.
  */
@@ -250,6 +250,7 @@ export async function installCapture(driver: SqlDriver, options: GroupOptions & 
   const tables = tableNames(master)
   const route = await routeRow(driver, tables)
   const begun = route !== undefined
+  if (route && route.gen !== options.gen) throw new CopyRefusal('move_gen_differs')
   const unmapped = keyMapChoice(options.withoutKeyMap ?? route?.unmapped ?? [])
   if (route && unmapped.join() !== route.unmapped.join()) throw new CopyRefusal('move_key_map_choice_differs')
   const genMark = `${MOVE_GEN_KEY_PREFIX}${options.gen}`
