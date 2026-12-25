@@ -211,7 +211,7 @@
         h('div', { class: 'line-top' },
           h('span', { class: 'line-name' }, p.name, lotEl),
           h('span', { class: 'line-shop' }, T('shop'), req()),
-          h('button', { type: 'button', class: 'rm', 'aria-label': T('remove') + ': ' + p.name, data: { act: 'rm-' + pid }, on: { click: () => removeLine(pid) } }, ic('x'))),
+          h('button', { type: 'button', class: 'rm', 'aria-label': T('remove') + ': ' + p.name, title: T('remove') + ': ' + p.name, data: { act: 'rm-' + pid }, on: { click: () => removeLine(pid) } }, ic('x'))),
         h('div', { class: 'line-mid' },
           h('div', { class: 'stepper' },
             h('button', { type: 'button', 'aria-label': T('less') + ': ' + p.name, data: { act: 'qty-minus-' + pid }, on: { click: () => setQty(pid, -1) } }, '-'),
@@ -511,6 +511,7 @@
         r.usd.setAttribute('aria-label', T('payment_methods') + ' $' + nth)
         r.khr.setAttribute('aria-label', T('payment_methods') + ' \u17DB' + nth)
         r.x.setAttribute('aria-label', T('remove') + ' ' + methodLabel(p.method) + nth)
+        r.x.setAttribute('title', r.x.getAttribute('aria-label'))
         r.x.disabled = st.pays.length === 1
         if (document.activeElement !== r.method) r.method.value = methodLabel(p.method)
         if (document.activeElement !== r.usd) r.usd.value = p.usd == null ? (i === 0 && t ? (t / 100).toFixed(2) : '') : p.usd
@@ -518,8 +519,9 @@
         const bad = p.method === 'cash' && !core.rielCashValid(p.khr)
         r.khrBox.classList.toggle('bad', bad)
         r.err.hidden = !bad
-        r.err.setAttribute('id', 'pay-err' + sfx + uid)
-        if (bad) { r.khr.setAttribute('aria-invalid', 'true'); r.khr.setAttribute('aria-describedby', 'pay-err' + sfx + uid) } else { r.khr.removeAttribute('aria-invalid'); r.khr.removeAttribute('aria-describedby') }
+        const errId = 'pay-err' + uid + '-row' + (i + 1)
+        r.err.setAttribute('id', errId)
+        if (bad) { r.khr.setAttribute('aria-invalid', 'true'); r.khr.setAttribute('aria-describedby', errId) } else { r.khr.removeAttribute('aria-invalid'); r.khr.removeAttribute('aria-describedby') }
         if (payRowsEl.children[i] !== r.row) payRowsEl.insertBefore(r.row, payRowsEl.children[i] || null)
       })
       rowMap.forEach((r, p) => { if (!seen.has(p)) { r.row.remove(); rowMap.delete(p) } })
@@ -673,7 +675,7 @@
           h('div', { class: 'tot-main' }, h('span', null, T('total')), h('div', { class: 'tot-vals' }, h('span', null, totV, ' ', totR)))),
         payBlock))
     const cartFoot = h('div', { class: 'cart-foot' },
-      h('div', { class: 'cue' }, T('stock_effect'), popover(h('button', { type: 'button', class: 'info', 'aria-label': T('stock_effect'), data: { act: 'stock-effect' } }, ic('info')), () => [h('p', { class: 'popm-p' }, T('completed') + ': ' + T('status_done_desc')), h('p', { class: 'popm-p' }, T('not_paid') + ': ' + T('status_unpaid_desc')), h('p', { class: 'popm-p' }, T('awaiting_delivery') + ': ' + T('status_deliv_desc'))], 'above')),
+      h('div', { class: 'cue' }, T('stock_effect'), popover(h('button', { type: 'button', class: 'info', 'aria-label': T('stock_effect'), title: T('stock_effect'), data: { act: 'stock-effect' } }, ic('info')), () => [h('p', { class: 'popm-p' }, T('completed') + ': ' + T('status_done_desc')), h('p', { class: 'popm-p' }, T('not_paid') + ': ' + T('status_unpaid_desc')), h('p', { class: 'popm-p' }, T('awaiting_delivery') + ': ' + T('status_deliv_desc'))], 'above')),
       complete)
     const cartPane = h('div', { class: 'tl-cart' }, cartHead, subTabs, cartBody, cartFoot)
 

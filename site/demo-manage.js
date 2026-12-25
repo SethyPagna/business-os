@@ -331,7 +331,7 @@
     const showBtn = h('button', { type: 'button', class: 'btn-blue', data: { act: 'show', hint: 'h_show' }, on: { click: () => { st.applied = st.range; paint(); body.classList.remove('flash'); void body.offsetWidth; body.classList.add('flash') } } }, ic('eye'), ' ', T('show'))
     const body = h('div', { class: 'rbody' })
 
-    const info = (key) => (HINTS[key] ? popover(h('button', { type: 'button', class: 'rinfo', 'aria-label': T(HINTS[key]), data: { act: 'info-' + key } }, ic('info')), () => [h('p', { class: 'popm-p' }, T(HINTS[key]))], 'right') : null)
+    const info = (key) => (HINTS[key] ? popover(h('button', { type: 'button', class: 'rinfo', 'aria-label': T(HINTS[key]), title: T(HINTS[key]), data: { act: 'info-' + key } }, ic('info')), () => [h('p', { class: 'popm-p' }, T(HINTS[key]))], 'right') : null)
     const line = (key, cents, o) => {
       const v = h('span', { class: 'amt' })
       const k = 'ov-' + key

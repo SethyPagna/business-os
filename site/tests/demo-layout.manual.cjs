@@ -412,7 +412,10 @@ const main = async () => {
           // A menu that did not open is a fault for every row.
           await page.locator('.fold-menu').first().waitFor({ state: 'visible' })
           // Where every order fits as a chip, the menu of the orders row holds "Close order" and "Shift" only.
+          // That takes a full row and a menu that holds something: an empty menu would pass for it.
           if (stem === 'orders' && !(await page.locator('.fold-menu ' + item).count())) {
+            const full = await more.evaluate((b) => { const f = b.closest('.fold'); return f.querySelectorAll('.fold-row > button').length === Number(f.getAttribute('data-n')) })
+            if (!full || !(await page.locator('.fold-menu [role^="menuitem"]').count())) throw new Error('an order is neither in the row nor in the menu')
             console.log('  all orders fit, the menu holds actions only: orders ' + where)
             await page.keyboard.press('Escape')
           } else await press(page, page.locator('.fold-menu ' + (item || '[role^="menuitem"]')).first(), stem + ' menu item')

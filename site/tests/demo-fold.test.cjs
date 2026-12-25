@@ -1927,7 +1927,7 @@ const classWords = (f, text) => {
     else if (x.v === 'className' && is(i + 1, '=')) read(i + 2)
     else if (x.v === 'classList' && /^(add|remove|toggle)$/.test(t[i + 2].v)) args(i + 4, (n) => n === 0 || t[i + 2].v !== 'toggle')
     else if (x.v === 'setAttribute' && t[i + 2] && t[i + 2].v === 'class') read(i + 4)
-    else if (x.v in CLASS_ARG && is(i + 1, '(')) args(i + 2, (n) => n === CLASS_ARG[x.v])
+    else if (x.v in CLASS_ARG && (x.v !== 'line' || f === 'demo-ui.js') && is(i + 1, '(')) args(i + 2, (n) => n === CLASS_ARG[x.v])
   })
   return words
 }
@@ -1939,6 +1939,9 @@ const usedWords = () => {
 check('a class counts as used only where it is set as a class', () => {
   const words = classWords('demo-x.js', "// the 'old-card' look\n/* an 'older-card' */\nconst p = { method: 'cash' }\nif (p.method === 'card') x()\nh('p', { class: 'one-a ' + (p.kind === 'khqr' ? 'two-b' : '') })\nn.classList.add('three-c')\n")
   assert.deepStrictEqual([...words].filter(Boolean).sort(), ['one-a', 'three-c', 'two-b'])
+  // Two helpers are named line: in demo-ui.js the first argument is a class, in the report it names an amount.
+  assert.ok(classWords('demo-ui.js', "line('r-l9', a)\n").has('r-l9'))
+  assert.ok(!classWords('demo-manage.js', "line('refunds', r.refunds)\n").has('refunds'))
 })
 check('no class in demo.css is unused', () => {
   // Set from something the scan cannot read: two parts ('rs-' + tone, 'tone-' + tone, 'rp-' + rule), a
@@ -2041,6 +2044,16 @@ check('a wrong price typed in one order stays out of another order with the same
   go(1)
   assert.deepStrictEqual(look(), ['12.50', '50000', false, false, null, true, undefined], 'back in order 1')
 })
+check('a wrong riel price typed in one order stays out of another order with the same product', () => {
+  const { env, go, look } = twoOrders()
+  go(1)
+  env.act('riel-rose-serum').value = 'abc'
+  fire(env.act('riel-rose-serum'), 'blur')
+  go(2)
+  assert.deepStrictEqual(look(), ['4.00', '16000', false, false, null, true, 400])
+  go(1)
+  assert.deepStrictEqual(look(), ['12.50', '50000', false, false, null, true, undefined], 'back in order 1')
+})
 check('leaving a price box nobody changed keeps the wrong text of the other box', () => {
   for (const [bad, other] of [['price-rose-serum', 'riel-rose-serum'], ['riel-rose-serum', 'price-rose-serum']]) {
     const env = oneLine()
@@ -2078,14 +2091,19 @@ check('the two discount messages are tied to their boxes', () => {
   assert.strictEqual(env.act('ldisc-rose-serum').getAttribute('aria-describedby'), null)
 })
 check('two tills in one page use no id twice', () => {
+  // A page that has drawn no till yet: the first till takes no number, as on the home page.
+  delete require.cache[require.resolve(path.join(SITE, 'demo-sell.js'))]
   const env = oneLine()
-  env.S.till.pays = [{ method: 'cash', usd: '', khr: '14720' }]
+  env.S.till.pays = [{ method: 'cash', usd: '', khr: '14720' }, { method: 'cash', usd: '', khr: '14720' }]
   env.draw('till')
-  const second = env.doc.createElement('div')
-  env.doc.body.append(second)
-  window.BOSScreens.till(env.ctx, second)
+  for (let i = 0; i < 2; i += 1) {
+    const more = env.doc.createElement('div')
+    env.doc.body.append(more)
+    window.BOSScreens.till(env.ctx, more)
+  }
   const ids = env.doc.body.querySelectorAll('div, p, datalist, ul, li, span, h2, h3, section, input').map((e) => e.getAttribute('id')).filter(Boolean)
-  assert.ok(ids.filter((i) => /^pay-err|^price-err/.test(i)).length >= 4, ids.join(' '))
+  assert.strictEqual(ids.filter((i) => /^pay-err/.test(i)).length, 6, ids.join(' '))
+  assert.ok(ids.filter((i) => /^price-err/.test(i)).length >= 3, ids.join(' '))
   assert.deepStrictEqual(ids.filter((x, i) => ids.indexOf(x) !== i), [])
 })
 check('a price under a fixed line discount is refused and the old price stays', () => {
@@ -2110,6 +2128,20 @@ check('icon buttons without words have a tooltip equal to their name', () => {
         const b = env.act(act)
         assert.ok(b.getAttribute('aria-label') && b.getAttribute('title') === b.getAttribute('aria-label'), act + ' ' + (phone ? 'phone' : 'computer') + ': ' + b.getAttribute('title'))
       }
+    }
+    // The till with a line in the cart and two payments, and a report with its notes.
+    const env = stage(phone, 'en')
+    env.S.till.cart = [{ pid: 'rose-serum', qty: 1 }]
+    env.S.till.pays = [{ method: 'cash', usd: '', khr: '' }, { method: 'cash', usd: '', khr: '' }]
+    env.draw('till')
+    const icons = ['.rm', '.pay-x', '[data-act="stock-effect"]'].flatMap((s) => env.host.querySelectorAll(s))
+    env.S.reports = { range: 'today', view: 'overview' }
+    env.draw('reports')
+    const notes = env.host.querySelectorAll('.rinfo')
+    assert.strictEqual(icons.length, 4)
+    assert.ok(notes.length >= 5, 'report notes: ' + notes.length)
+    for (const b of icons.concat(notes)) {
+      assert.ok(b.getAttribute('aria-label') && b.getAttribute('title') === b.getAttribute('aria-label'), (b.getAttribute('aria-label') || b.className) + ' ' + (phone ? 'phone' : 'computer') + ': ' + b.getAttribute('title'))
     }
   }
 })
