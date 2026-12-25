@@ -47,9 +47,23 @@ export type ProviderMeta = {
   safeMaxCompletionTokens: number
   safeTimeoutMs: number
   safeCooldownSeconds: number
+  models?: Array<{ id: string; label: string }>
 }
 
 export const PROVIDER_META: Record<string, ProviderMeta> = {
+  anthropic: {
+    label: 'Claude',
+    supportedTypes: ['chat'],
+    defaultEndpoint: 'https://api.anthropic.com/v1/messages',
+    defaultModel: 'claude-haiku-5-5',
+    models: [{ id: 'claude-haiku-5-5', label: 'Haiku 5.5' }, { id: 'claude-sonnet-5-6', label: 'Sonnet 5.6' }],
+    defaultPriority: 25,
+    safeRequestsPerMinute: 12,
+    safeMaxInputChars: 1200,
+    safeMaxCompletionTokens: 1600,
+    safeTimeoutMs: 18000,
+    safeCooldownSeconds: 20,
+  },
   groq: {
     label: 'Groq',
     supportedTypes: ['chat'],
@@ -129,7 +143,7 @@ export function normalizeProviderPayload(payload: Record<string, unknown> = {}) 
     accountEmail: trim(payload.account_email ?? payload.accountEmail),
     projectName: trim(payload.project_name ?? payload.projectName),
     apiKey,
-    defaultModel: trim(payload.default_model ?? payload.defaultModel ?? meta?.defaultModel ?? ''),
+    defaultModel: trim(payload.default_model ?? payload.defaultModel ?? meta?.defaultModel ?? '') || (meta?.models ? meta.defaultModel : ''),
     supportedModels: normalizeTextList(payload.supported_models ?? payload.supportedModels),
     endpointOverride: trim(payload.endpoint_override ?? payload.endpointOverride),
     notes: trim(payload.notes),
@@ -257,6 +271,55 @@ export function providerCanUseWebResearch(providerConfig: any): boolean {
     && trim(providerConfig?.default_model).toLowerCase().startsWith('groq/compound')
 }
 
+const ANTHROPIC_STATUS_MESSAGES: Record<number, string> = {
+  401: 'Claude did not accept the API key. Enter the key again.',
+  402: 'Claude has a billing problem. Check the account credit.',
+  404: 'Claude does not have this model. Choose another model.',
+  429: 'Claude is over its rate or spending limit. Try again later.',
+  529: 'Claude is overloaded. Try again later.',
+}
+
+// Messages are our own: the provider's error text, stop details and cut-off replies never leave this function.
+// Effort is sent only to the two listed models, so a saved model this build does not know still works.
+async function callAnthropic(endpoint: string, apiKey: string, model: string, messages: Array<{ role: string; content: string }>, maxTokens: number, signal: AbortSignal | undefined) {
+  const system = messages.filter((message) => message.role === 'system').map((message) => trim(message.content)).join('\n\n')
+  const body: Record<string, unknown> = {
+    model,
+    max_tokens: maxTokens,
+    system: system || undefined,
+    messages: messages.filter((message) => message.role !== 'system').map((message) => ({
+      role: message.role === 'assistant' ? 'assistant' : 'user',
+      content: trim(message.content),
+    })),
+  }
+  const headers: Record<string, string> = { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2026-10-21' }
+  if (PROVIDER_META.anthropic.models?.some((entry) => entry.id === model)) body.output_config = { effort: 'low' }
+
+  let status = 0
+  let json: any
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      redirect: 'error',
+      signal,
+      body: JSON.stringify(body),
+    })
+    status = response.status
+    json = await response.json()
+  } catch (error) {
+    const name = (error as Error)?.name
+    if (name === 'TimeoutError' || name === 'AbortError') throw new Error('Claude took too long to answer. Try again.')
+    if (!status) throw new Error('Claude could not be reached. Try again later.')
+    json = {}
+  }
+  if (status < 200 || status >= 300) throw new Error(ANTHROPIC_STATUS_MESSAGES[status] || `Claude request failed (${status})`)
+  if (json?.stop_reason === 'refusal') throw new Error('Claude declined to answer this.')
+  if (json?.stop_reason === 'max_tokens') throw new Error('Claude reached the answer length limit.')
+  const blocks: Array<{ type?: string; text?: string }> = Array.isArray(json?.content) ? json.content : []
+  return { text: joinGoogleTextParts(blocks.filter((block) => block?.type === 'text')), raw: json }
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function callChatProvider(providerConfig: any, messages: Array<{ role: string; content: string }>, options: Record<string, unknown>, encryptionKey: string | undefined) {
   const provider = trim(providerConfig?.provider).toLowerCase()
@@ -307,6 +370,12 @@ export async function callChatProvider(providerConfig: any, messages: Array<{ ro
     const json: any = await response.json().catch(() => ({}))
     if (!response.ok) throw buildProviderHttpError(provider, endpoint, response.status, json, `AI request failed (${response.status})`)
     return { text: trim(json?.choices?.[0]?.message?.content || ''), raw: json }
+  }
+
+  if (provider === 'anthropic') {
+    const endpoint = assertSafeOutboundUrl(trim(providerConfig?.endpoint_override) || meta?.defaultEndpoint)
+    const maxTokens = clamp(Number(options.maxCompletionTokens || 1800) || 1800, 128, 8192)
+    return callAnthropic(endpoint, apiKey, model, messages, maxTokens, requestSignal)
   }
 
   if (provider === 'google') {

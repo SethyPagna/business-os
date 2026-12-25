@@ -41,6 +41,13 @@ interface ProviderMeta {
   safeMaxCompletionTokens?: number
   safeTimeoutMs?: number
   safeCooldownSeconds?: number
+  models?: Array<{ id: string; label: string }>
+}
+
+export function providerModelOptions(meta: ProviderMeta | null | undefined, current: string): AppSelectOption[] {
+  const options = (meta?.models || []).map((model) => ({ value: model.id, label: model.label }))
+  if (current && !options.some((option) => option.value === current)) options.push({ value: current, label: current })
+  return options
 }
 
 function toProviderSelectOptions(providerOptions: Array<[string, ProviderMeta]> = []): AppSelectOption[] {
@@ -289,7 +296,20 @@ export default function FilesProvidersTab({
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label htmlFor="provider-form-model" className="block text-sm font-medium text-slate-700">{providerText.defaultModel}</label>
-              <input id="provider-form-model" name="provider_form_model" className="input mt-1" value={providerForm.default_model} onChange={(event) => setProviderForm((current) => ({ ...current, default_model: event.target.value }))} placeholder={selectedProviderMeta?.defaultModel || ''} />
+              {selectedProviderMeta?.models ? (
+                <AppSelect
+                  id="provider-form-model"
+                  name="provider_form_model"
+                  className="mt-1 w-full"
+                  buttonClassName="h-10 w-full rounded-xl text-sm"
+                  value={providerForm.default_model || selectedProviderMeta.defaultModel || ''}
+                  onChange={(nextModel) => setProviderForm((current) => ({ ...current, default_model: nextModel }))}
+                  ariaLabel={providerText.defaultModel}
+                  options={providerModelOptions(selectedProviderMeta, providerForm.default_model)}
+                />
+              ) : (
+                <input id="provider-form-model" name="provider_form_model" className="input mt-1" value={providerForm.default_model} onChange={(event) => setProviderForm((current) => ({ ...current, default_model: event.target.value }))} placeholder={selectedProviderMeta?.defaultModel || ''} />
+              )}
             </div>
             <div>
               <label htmlFor="provider-form-endpoint" className="block text-sm font-medium text-slate-700">{providerText.endpointOverride}</label>
