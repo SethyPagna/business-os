@@ -22,6 +22,7 @@
   --r-control: 8px;
   --r-card: 12px;
   --r-round: 999px;
+  --r-chip: 4px;
   --t-12: 12px;
   --t-14: 14px;
   --t-16: 16px;
@@ -168,7 +169,7 @@ html.js .reveal.now { opacity: 1; transform: none; transition: none; }
 .seg > .opt:hover, .seg > .opt[aria-pressed="true"], .seg > .opt[aria-current]:not([aria-current="false"]) { position: relative; z-index: 1; }
 .seg.fill { display: grid; width: 100%; }
 
-.pill { display: inline-flex; align-items: center; flex: none; height: 24px; padding: 0 var(--s-8); border-radius: var(--r-round); background: var(--accent-soft); color: var(--accent-ink); font-size: var(--t-12); font-weight: 600; line-height: 1.4; white-space: nowrap; }
+.pill { display: inline-flex; align-items: center; flex: none; height: 24px; padding: 0 var(--s-8); border-radius: var(--r-chip); background: var(--accent-soft); color: var(--accent-ink); font-size: var(--t-12); font-weight: 600; line-height: 1.4; white-space: nowrap; }
 
 .top { position: relative; z-index: 20; background: var(--bg); border-bottom: 1px solid var(--line); }
 .bar { display: flex; align-items: center; justify-content: space-between; gap: var(--s-8); height: var(--bar-h); }
@@ -261,6 +262,7 @@ html.js .reveal.now { opacity: 1; transform: none; transition: none; }
 .rail a:hover, .rail-sub button:hover { color: var(--ink); background: var(--surface-2); }
 .rail a[aria-current] { color: var(--ink); font-weight: 700; }
 .rail-sub button[aria-current] { color: var(--accent-ink); font-weight: 700; }
+.rail-sub button[aria-busy="true"] { opacity: .6; }
 .rd { flex: none; display: grid; place-items: center; width: 12px; height: 12px; }
 .rd i { display: block; width: 10px; height: 10px; border: 2px solid var(--line-2); border-radius: var(--r-round); background: var(--surface); transition: background-color 0.2s, border-color 0.2s, transform 0.2s; }
 .rail a[aria-current] .rd i { background: var(--accent); border-color: var(--accent); transform: scale(1.2); }
@@ -339,8 +341,8 @@ html[lang="km"] .plan-card .plan-sum { min-height: calc(3 * 1.7em); }
 }
 .tight-top { padding-top: var(--s-4); }
 
-.pill-tag { display: inline-flex; align-items: center; flex: none; height: 24px; padding: 0 var(--s-8); border-radius: var(--r-round); background: var(--accent-soft); color: var(--accent-ink); font-size: var(--t-12); font-weight: 600; line-height: 1.4; white-space: nowrap; }
-.tag { display: inline-flex; align-items: center; flex: none; height: 24px; padding: 0 var(--s-8); border-radius: var(--r-round); background: var(--accent-soft); color: var(--accent-ink); font-size: var(--t-12); font-weight: 600; line-height: 1.4; white-space: nowrap; }
+.pill-tag { display: inline-flex; align-items: center; flex: none; height: 24px; padding: 0 var(--s-8); border-radius: var(--r-chip); background: var(--accent-soft); color: var(--accent-ink); font-size: var(--t-12); font-weight: 600; line-height: 1.4; white-space: nowrap; }
+.tag { display: inline-flex; align-items: center; flex: none; height: 24px; padding: 0 var(--s-8); border-radius: var(--r-chip); background: var(--accent-soft); color: var(--accent-ink); font-size: var(--t-12); font-weight: 600; line-height: 1.4; white-space: nowrap; }
 
 .price { font-variant-numeric: tabular-nums; }
 .price-ask { font-weight: 700; font-size: var(--t-16); }
@@ -410,7 +412,7 @@ html[lang="km"] .plan-card .plan-sum { min-height: calc(3 * 1.7em); }
 .plan-line + .muted:empty { display: none; }
 .cmp tbody tr:not(.group-row):hover > th, .cmp tbody tr:not(.group-row):hover > td { background: var(--accent-soft); }
 .cmp td.cell-limit { font-weight: 600; font-variant-numeric: tabular-nums; }
-.cell-tag { display: inline-flex; align-items: center; height: 24px; padding: 0 var(--s-8); border-radius: var(--r-round); background: var(--accent-soft); color: var(--accent-ink); font-size: var(--t-12); font-weight: 600; line-height: 1.4; }
+.cell-tag { display: inline-flex; align-items: center; height: 24px; padding: 0 var(--s-8); border-radius: var(--r-chip); background: var(--accent-soft); color: var(--accent-ink); font-size: var(--t-12); font-weight: 600; line-height: 1.4; }
 @media (min-width: 900px) {
   .table-scroll { display: block; }
   .pgroups { display: none; }

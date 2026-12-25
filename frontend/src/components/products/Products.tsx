@@ -2,6 +2,7 @@ import Sentences from '../shared/Sentences.tsx'
 import type { MergeCostReview } from '../../api/productWriteTransport.ts'
 import { loadErrorClass } from '../../api/readBudgetShed.ts'
 import { priceText } from '../../utils/pricing.ts'
+import { createClientRequestId } from '../../api/requestIds.ts'
 import ProductNameRail from '../shared/ProductNameRail'
 import { localizeBranchRuleError } from '../../api/branchRuleErrors.ts'
 import { canViewAcquisitionCosts, canEditAcquisitionCosts, omitUnauthorizedCatalogCosts } from '../../utils/acquisitionCostAccess.ts'
@@ -1941,6 +1942,8 @@ function ProductsFullEditor() {
   const pendingLoadRef = useRef<{ silent: boolean } | null>(null)
   const latestLoadRef = useRef<((silent?: boolean) => Promise<void>) | null>(null)
   const productSaveInFlightRef = useRef(false)
+  const productCreateRequestRef = useRef('')
+  useEffect(() => { if (modal !== 'form') productCreateRequestRef.current = '' }, [modal])
   const [, setCatalogPricePending] = useState(listCatalogPriceAttempts)
   const catalogPricePending = listCatalogPriceAttempts()
   const catalogPriceInFlightRef = useRef(false)
@@ -2591,8 +2594,10 @@ function ProductsFullEditor() {
       const galleryInput = normalizeProductGallery(form.image_gallery, form.image_path || null)
       const uploadedGallery = await uploadGalleryImages(selected?.id || null, galleryInput, assertCurrent)
       assertCurrent()
-      const createClientRequestId = !selected
-        ? `product_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+      // One id per Add product form until it saves: another press after a lost answer adds no second stock-in. The form
+      // keeps its own id in its draft, so it wins; the ref covers a form that sends none.
+      const createRequestId = !selected
+        ? (productCreateRequestRef.current = String(form.client_request_id || '') || productCreateRequestRef.current || createClientRequestId('product'))
         : ''
       const payload = {
         ...form,
@@ -2605,7 +2610,7 @@ function ProductsFullEditor() {
         // changed since refused as "changed on another device", with no way
         // forward but a full reload.
         expectedUpdatedAt: selected?.updated_at || undefined,
-        client_request_id: createClientRequestId || form.client_request_id || undefined,
+        client_request_id: createRequestId || form.client_request_id || undefined,
         userId: user?.id,
         userName: user?.name,
       }
@@ -2633,6 +2638,7 @@ function ProductsFullEditor() {
         const res = await runProductWriteMutation(() => productApi.createProduct(payload, assertCurrent), 'Create product')
         assertCurrent()
         if (!res?.success) throw new Error(res?.error || 'Failed to create product')
+        productCreateRequestRef.current = ''
         pendingReview = (res as { pending?: unknown })?.pending === true
         createdProductId = extractHistoryResultId(res)
         if ((res as { folded_into?: unknown })?.folded_into) {
@@ -2689,7 +2695,7 @@ function ProductsFullEditor() {
             : resolveCreatedHistorySnapshot({
                 result: { id: createdProductId },
                 latestItems: latestProducts,
-                clientRequestId: createClientRequestId,
+                clientRequestId: createRequestId,
                 fallbackSnapshot: { ...payload, id: createdProductId },
               }).snapshot
 

@@ -82,8 +82,11 @@ export class PendingActionIdempotencyError extends Error {
   }
 }
 
-// The payload as the retry key sees it: server-added markers (a leading underscore, the money-policy version) are not part
-// of what the client sent, and key order is not significant.
+// The page stamps each request with the device and the moment, so these differ on an honest second press.
+const DEVICE_STAMPS = new Set(['clientTime', 'deviceTz', 'deviceName', 'client_time', 'device_tz', 'device_name'])
+
+// The payload as the retry key sees it: server-added markers (a leading underscore, the money-policy version) and the device
+// stamps are not part of the request, and key order is not significant.
 function payloadFingerprint(json: string): string {
   try {
     const parsed = JSON.parse(json) as unknown
@@ -91,7 +94,7 @@ function payloadFingerprint(json: string): string {
       if (Array.isArray(value)) return value.map(strip)
       if (value && typeof value === 'object') {
         return Object.fromEntries(Object.entries(value as Record<string, unknown>)
-          .filter(([key]) => !key.startsWith('_') && key !== 'product_money_policy_version')
+          .filter(([key]) => !key.startsWith('_') && key !== 'product_money_policy_version' && !DEVICE_STAMPS.has(key))
           .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([key, part]) => [key, strip(part)]))
       }
       return value

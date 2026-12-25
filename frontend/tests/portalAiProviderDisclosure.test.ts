@@ -50,7 +50,7 @@ const Paragraphs = loadModule('components/catalog/legal/LegalPages.tsx').AiProvi
 type Lang = 'en' | 'km'
 const copyFor = (language: Lang) => (_key: string, fallback = '', fallbackKm = fallback) => (language === 'km' ? fallbackKm : fallback)
 const KHMER = /[ក-៿]/
-const ids = ['groq', 'mistral', 'cerebras', 'google']
+const ids = ['groq', 'mistral', 'cerebras', 'google', 'anthropic']
 
 let failed = 0
 function runTest(name: string, fn: () => void): void {
@@ -110,7 +110,9 @@ runTest('the status answer decides what the page may say', () => {
   assert.equal(named.kind, 'named')
   assert.equal(aiProviderNames(named, 'en'), 'Groq and Google AI')
   assert.equal(aiProviderNames(named, 'km'), 'Groq និង Google AI')
-  assert.equal(aiProviderNames(aiProviderState({ providers: ids.map((id) => ({ id })) }), 'en'), 'Groq, Mistral AI, Cerebras and Google AI')
+  assert.equal(aiProviderNames(aiProviderState({ providers: ids.map((id) => ({ id })) }), 'en'), 'Groq, Mistral AI, Cerebras, Google AI and Anthropic Claude')
+  assert.match(AI_PROVIDER_DISCLOSURE.anthropic.retention.en, /within 30 days\.[^.]*does not train/)
+  assert.match(AI_PROVIDER_DISCLOSURE.anthropic.retention.km, /៣០ ថ្ងៃ/)
 })
 
 for (const language of ['en', 'km'] as const) {
@@ -179,8 +181,8 @@ for (const language of ['en', 'km'] as const) {
 runTest('several providers are all named and all described, since the chat fails over between them', () => {
   const html = policyHtml('en', { providers: ids.map((id) => ({ id })) })
   for (const id of ids) assert.ok(html.includes(`data-portal-ai-provider="${id}"`), `${id} paragraph`)
-  assert.ok(plain(html).includes('Groq, Mistral AI, Cerebras and Google AI'))
-  for (const name of ['Groq', 'Mistral AI', 'Cerebras', 'Google AI']) assert.match(html, new RegExp(`<span translate="no" class="notranslate">\\s*${name}\\s*</span>`), `${name} is not translated`)
+  assert.ok(plain(html).includes('Groq, Mistral AI, Cerebras, Google AI and Anthropic Claude'))
+  for (const name of ['Groq', 'Mistral AI', 'Cerebras', 'Google AI', 'Anthropic Claude']) assert.match(html, new RegExp(`<span translate="no" class="notranslate">\\s*${name}\\s*</span>`), `${name} is not translated`)
 })
 
 runTest('template fill leaves neither a placeholder nor stray spacing in the neutral case', () => {

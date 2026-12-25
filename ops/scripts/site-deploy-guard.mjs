@@ -3,9 +3,11 @@
 //   site     the FlexOS home page (site/) on the Worker named "flexos".
 //   forward  the script-free forwarding pages (ops/site-forward/) on the old Worker name "home".
 //
-//   before  Refuses to go on when a Worker with the target's name already exists in the account and is not this site, so the
-//           deploy can never overwrite someone else's Worker. Reads only; changes nothing.
-//   after   Waits for the public address to serve this site, then checks the files that must and must not be public.
+//   before  Refuses any Cloudflare account but the expected one, then refuses to go on when a Worker with the target's name
+//           already exists there and is not this site, so the deploy can never overwrite someone else's Worker, nor make
+//           one in someone else's account. Reads only; changes nothing.
+//   after   Checks the account again, waits for the public address to serve this site, then checks the files that must and
+//           must not be public.
 //
 // Usage: site-deploy-guard.mjs before|after [site|forward]   (default site)
 // Needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in the environment. Neither value is ever printed.
@@ -21,8 +23,11 @@ export const FORWARD_WORKER_NAME = 'home'
 export const FORWARD_MARKER = 'flexos-forward'
 // The id the home page carried while it lived on the name "home". The forwarding deploy may replace that site, and only that site.
 export const OLD_SITE_MARKER = 'business-os-home'
-// The one place that names the address the old name forwards to: the FlexOS Worker on this account's workers.dev subdomain.
-export const FORWARD_TARGET_HOST = 'flexos.khshop.workers.dev'
+// The one account these sites live in, as its workers.dev subdomain. A subdomain belongs to exactly one account, so this tells
+// the accounts apart even when GitHub hands over the secrets of another one. This is the only place that names it.
+export const EXPECTED_SUBDOMAIN = 'khshop'
+// The address the old name forwards to: the FlexOS Worker in that account.
+export const FORWARD_TARGET_HOST = `${WORKER_NAME}.${EXPECTED_SUBDOMAIN}.workers.dev`
 export const API = 'https://api.cloudflare.com/client/v4'
 export const MISSING_WORKER_CODE = 10007
 export const REFUSAL = 'A Worker named flexos already exists in this account and is not this site. Nothing was changed.'
@@ -52,7 +57,6 @@ export const TARGETS = {
   forward: { name: FORWARD_WORKER_NAME, marker: FORWARD_MARKER, accepted: [FORWARD_MARKER, OLD_SITE_MARKER], expected: FORWARD_EXPECTED, refusal: FORWARD_REFUSAL, redirects: true, indexFile: '../site-forward/index.html' }
 }
 export const SITE_FIRST = 'Deploy the site first: the FlexOS address does not serve the home page yet, so the old address has nowhere to forward to. Nothing was changed.'
-export const SUBDOMAIN_MISMATCH = 'The forwarding pages point to the workers.dev address of another account subdomain than this account has. Nothing was changed.'
 
 export function sha256(text) {
   return createHash('sha256').update(Buffer.from(String(text), 'utf8')).digest('hex')
@@ -167,17 +171,19 @@ async function getPublic(fetchImpl, url) {
   return { status: res.status, headers, text: await res.text() }
 }
 
-export async function runBefore(env, { fetch: fetchImpl = fetch, log = console.log, target = 'site', forwardHost = FORWARD_TARGET_HOST } = {}) {
+async function ownSubdomain(api, expected, outcome) {
+  const sub = subdomainFrom(await api('/workers/subdomain'))
+  if (sub !== expected) throw new GuardError('This is not the account of the FlexOS sites: its workers.dev subdomain differs. ' + outcome)
+  return sub
+}
+
+export async function runBefore(env, { fetch: fetchImpl = fetch, log = console.log, target = 'site', expectedSub = EXPECTED_SUBDOMAIN } = {}) {
   const t = targetOf(target)
   const api = makeApi(env, fetchImpl)
-  const sub = subdomainFrom(await api('/workers/subdomain'))
+  const sub = await ownSubdomain(api, expectedSub, 'Nothing was changed.')
   if (t.redirects) {
-    // The forwarding pages name the FlexOS address in their own text. Before home is replaced, that address must be this account's,
-    // and it must already serve the site: otherwise every visitor of the old address would land on an error.
-    if (`${WORKER_NAME}.${sub}.workers.dev` !== forwardHost) {
-      log(SUBDOMAIN_MISMATCH)
-      return 1
-    }
+    // The forwarding pages name the FlexOS address in their own text. Before home is replaced, that address must already serve
+    // the site: otherwise every visitor of the old address would land on an error.
     let live = false
     try {
       const got = await getPublic(fetchImpl, siteUrl(sub, '/site-id.txt', 'site'))
@@ -207,10 +213,10 @@ export async function runBefore(env, { fetch: fetchImpl = fetch, log = console.l
   return verdict.ok ? 0 : 1
 }
 
-export async function runAfter(env, { fetch: fetchImpl = fetch, log = console.log, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now, waitMs = 180000, everyMs = 5000, settleTries = 12, target = 'site', indexText = null } = {}) {
+export async function runAfter(env, { fetch: fetchImpl = fetch, log = console.log, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now, waitMs = 180000, everyMs = 5000, settleTries = 12, target = 'site', expectedSub = EXPECTED_SUBDOMAIN, indexText = null } = {}) {
   const t = targetOf(target)
   const api = makeApi(env, fetchImpl)
-  const sub = subdomainFrom(await api('/workers/subdomain'))
+  const sub = await ownSubdomain(api, expectedSub, 'Its public address was not checked.')
   // The marker is a fixed word, so it also matches the previous deploy. What proves this commit is live is the checked-out index.html.
   const wantHash = sha256(indexText === null ? localIndexText(target) : indexText)
   const started = now()

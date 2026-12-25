@@ -30,7 +30,7 @@ const freeze = () => { globalThis.Date = class extends RealDate { constructor(..
     assert.equal(new Date(NOW).toISOString().slice(0, 10), '2026-10-20', 'control: the UTC date is still the 20th')
     assert.equal(businessToday(), '2026-10-21', 'control: the Cambodia business day is the 21st')
 
-    const created = await h.request('POST', '/', { name: 'Night Product', selling_price_usd: 4, stock_quantity: 3, barcode: '8850000000099' })
+    const created = await h.request('POST', '/', { name: 'Night Product', selling_price_usd: 4, stock_quantity: 3, barcode: '8850000000099', client_request_id: 'night_product_request' })
     assert.equal(created.status, 200, JSON.stringify(created.json))
     const lot = h.raw.prepare("SELECT lot_code FROM product_batches WHERE variant_product_id = ? AND batch_key LIKE 'initial:%'").get([created.json.id])
     assert.equal(lot.lot_code, dateToBatchCode('2026-10-21'), 'the opening lot carries the business day, not the UTC day')

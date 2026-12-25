@@ -240,33 +240,24 @@ export type SaleStockTransitionPlan = {
   restoredUnits: number
   deductedUnits: number
   // S4-2: units this transition WOULD have moved but deliberately did not,
-  // because the caller passed skipStock (admin-only "Don't touch stock").
+  // because the caller passed skipStock (a marked sale).
   // Non-zero only in that mode; it is what the audit trail records so a
-  // deliberately-skipped sale is never mistaken for a lost deduction.
+  // skipped sale is never mistaken for a lost deduction.
   skippedUnits: number
 }
 
-// S4-2 "Don't touch stock" (admin only, lock-gated in the UI, enforced
-// server-side in routes/sales.ts).
+// The mark sales.stock_skipped: this sale's units were never taken by the app
+// (sales from the old system, whose stock was already counted). A marked sale
+// must never move stock in either direction.
 //
-// WHY IT EXISTS. The Sep-2 2026 reconciliation rewrote every product's
-// quantity to the physically-counted truth, and that count ALREADY assumes
-// the migrated old-system sales are completed. Flipping such a sale
-// awaiting_payment -> completed therefore deducted units a second time --
-// on Sep 3 a bulk flip of 7 migrated sales took 9 units that were already
-// accounted for. For those sales the correct stock delta is zero, and no
-// amount of held() arithmetic can know that: it is a fact about where the
-// data came from, not about the lifecycle.
-//
-// S4-3 narrowed that particular transition to a no-op (awaiting_payment now
-// holds, so the delta is 0), but it did NOT make this flag redundant -- it
-// made it more necessary. A migrated sale must never move stock in EITHER
-// direction, and the transitions that still move units for everyone else
-// (cancel, un-cancel, and every amendment) would move them for a migrated
-// sale too. The flag is the only thing that knows the units were never in
-// the ledger to begin with, which is why it is sticky and lives on the
-// sale rather than on one action.
-//
+// Only the sales import and migrations set it. A person cannot: ticked on a
+// sale that did take units, a later cancel gave none back.
+export const SKIP_STOCK_RETIRED = { error: 'Stock cannot be left out of a status change. Nothing was changed.', code: 'sale_skip_stock_retired' } as const
+
+export function skipStockRefused(requested: boolean, storedMark: unknown): boolean {
+  return requested && Number(storedMark) !== 1
+}
+
 // WHAT skipStock DOES. The transition still happens in every other respect
 // (status, payment fields, cancellation record, audit, notifications); the
 // stock ledger is simply not touched -- no branch_stock, no
@@ -275,8 +266,8 @@ export type SaleStockTransitionPlan = {
 // compensating ones: an inventory_movements row asserts that units
 // physically moved, and none did.
 //
-// WHY IT MUST BE STICKY (routes/sales.ts persists sales.stock_skipped=1 and
-// re-applies it to every later transition of that sale). held() is a state
+// WHY IT MUST BE STICKY (the routes re-read sales.stock_skipped on every later
+// transition; nothing clears it). held() is a state
 // machine over the sale's status, and it assumes the system itself put the
 // units out. Once a sale reaches `completed` without the system deducting
 // anything, held(completed) is a lie for that sale: a later cancel would
@@ -295,8 +286,7 @@ export function planSaleStockTransition(input: {
   reason: string
   userId: number | string | null
   userName: string | null
-  // Admin-only, verified by the route BEFORE this is set (see
-  // isAdminControlUser there) -- the kernel never decides permission.
+  // The sale carries the stock_skipped mark (set by the import or a migration).
   skipStock?: boolean
 }): SaleStockTransitionPlan {
   const statements: StockStatement[] = []

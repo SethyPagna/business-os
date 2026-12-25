@@ -27,8 +27,10 @@ import {
 } from './branchRedirectWrite'
 import { pendingActionApprovalStatements, type PendingActionRow, type ReviewPendingActionInput } from './pendingActions'
 import { buildAuditStatement } from './audit'
-import { completedStockMutationReceiptStatement } from './stockMutationReceipt'
-import { canonicalProductDiscountColumns } from './productDiscountGate'
+import {
+  completedStockMutationReceiptStatement, normalizeStockMutationRequestId, storedStockMutationAnswer, STOCK_MUTATION_INVALID_ID, STOCK_MUTATION_REQUEST_ID_REQUIRED, PRODUCT_ALREADY_SAVED, PRODUCT_SAVE_IN_FLIGHT, PRODUCT_SAVE_UNKNOWN,
+} from './stockMutationReceipt'
+import { canonicalProductDiscountColumns, PRODUCT_DISCOUNT_PRICE_FIELDS } from './productDiscountGate'
 import { explicitCostReviewConfirmationStatements } from './productCostReview'
 
 export const PRODUCT_MONEY_VERSION = 'product_money_policy_version'
@@ -333,6 +335,11 @@ export function buildInsertPayload(
   return Object.fromEntries(Object.entries(payload).filter(([key]) => columns.has(key)))
 }
 
+/** The column values a planned product insert stores. */
+function productInsertPayload(body: Record<string, unknown>, columns: Set<string>, required: Record<string, unknown> = {}): Record<string, unknown> {
+  return unknownCostWhenAbsent(mirrorCostColumns(buildInsertPayload(body, columns, required)), columns)
+}
+
 // Side-effect-free counterpart to insertRow. Stock sessions append this
 // statement to the operation's single D1 batch instead of creating a product
 // before the receipt is known to be durable.
@@ -343,7 +350,7 @@ export function planInsertRow(
   required: Record<string, unknown> = {},
 ): { sql: string; params: Record<string, unknown> } {
   assertProductStatusInput(body)
-  const payload = unknownCostWhenAbsent(mirrorCostColumns(buildInsertPayload(body, columns, { ...required, is_active: 1 })), columns)
+  const payload = productInsertPayload(body, columns, { ...required, is_active: 1 })
   const keys = Object.keys(payload)
   if (!keys.length) throw new Error(`No writable ${table} fields were supplied`)
   const params = Object.fromEntries(keys.map((key, index) => [`value${index}`, payload[key]]))
@@ -406,21 +413,86 @@ export async function productCreateDestination(env: Env, body: Record<string, un
   return { branchId: landing.effectBranchId, quantity, landing }
 }
 
+// The figures and codes a user can correct between two presses of Save.
+const CREATE_REPEAT_FIELDS = [...PRODUCT_MONEY_FIELDS_V1, 'barcode', 'sku'] as const
+const isBlank = (value: unknown) => value == null || value === ''
+const sameStored = (stored: unknown, sent: unknown) => isBlank(stored) || isBlank(sent) ? isBlank(stored) && isBlank(sent)
+  : typeof stored === 'number' ? Number(sent) === stored : String(stored) === String(sent)
+
+/**
+ * The product an earlier attempt of this request created, or 409 when that attempt asked for another name, branch,
+ * opening quantity, price, cost, barcode or SKU. Branch and quantity come from the create's own audit row, which later
+ * stock actions do not change; the rest is compared with the product row, as the insert would have written it.
+ */
+async function firstCreateOfRequest(
+  db: ReturnType<typeof getDb>, key: string, asked: { name: string; branchId: number | null; quantity: number; columns: Record<string, unknown> },
+): Promise<Record<string, unknown> | null> {
+  const row = await db.prepare(`SELECT p.*,
+      (SELECT a.details FROM audit_logs a WHERE a.entity='product_batch' AND a.entity_id=(SELECT CAST(b.id AS TEXT) FROM product_batches b
+          WHERE b.variant_product_id=p.id AND b.batch_key='initial:'||p.id)
+        AND a.action='batch_receive' AND instr(a.details,'"product_create":true')>0 ORDER BY a.id LIMIT 1) AS first_receive,
+      (SELECT s.branch_id FROM branch_batch_stock s JOIN product_batches b ON b.id=s.batch_id
+        WHERE b.variant_product_id=p.id AND b.batch_key='initial:'||p.id ORDER BY s.rowid LIMIT 1) AS first_branch
+    FROM products p WHERE p.client_request_id=@key AND p.client_request_id<>''`).get<Record<string, unknown>>({ key })
+  if (!row) return null
+  const { first_receive: receive, first_branch: firstBranch, ...product } = row
+  const received = receive ? JSON.parse(String(receive)) as { branch_id: number; quantity: number } : null
+  // A removed product is never answered as "created".
+  if (Number(product.is_active) !== 1 || String(product.name ?? '') !== asked.name || Number(received?.quantity ?? 0) !== asked.quantity
+    || Number(received?.branch_id ?? firstBranch ?? 0) !== Number(asked.branchId ?? 0)
+    || Object.entries(asked.columns).some(([column, sent]) => !sameStored(product[column], sent))) {
+    throw requestIdUsedDifferently()
+  }
+  return product
+}
+
+const requestIdUsedDifferently = () => new ProductCreateError(PRODUCT_ALREADY_SAVED.code, PRODUCT_ALREADY_SAVED.error, 409)
+
+/** Aborts the whole batch when this request id already has a stock receipt. */
+export const requestIdUnusedStatement = (actorId: number, requestId: string) => ({
+  sql: `SELECT CASE WHEN EXISTS(SELECT 1 FROM stock_mutation_receipts WHERE actor_id=@actor AND request_id=@request)
+    THEN json_extract('[1]','$[product_create_request_used]') ELSE 1 END`,
+  params: { actor: actorId, request: requestId },
+})
+export const isRequestIdUsedAbort = (error: unknown) => /bad JSON path: ['"]\$\[product_create_request_used\]['"]/i.test(error instanceof Error ? error.message : String(error))
+
+/**
+ * A batch found this id already on a stock receipt: an earlier attempt of this request wrote first. Answers that
+ * attempt's stored result, or refuses.
+ */
+export async function joinedFirstAttempt(db: ReturnType<typeof getDb>, actorId: number, requestId: string, fingerprint: Record<string, unknown> | undefined) {
+  const stored = fingerprint ? await storedStockMutationAnswer(db, actorId, requestId, fingerprint) : { state: 'conflict' as const }
+  if (stored.state === 'in_flight') throw new ProductCreateError(PRODUCT_SAVE_IN_FLIGHT.code, PRODUCT_SAVE_IN_FLIGHT.error, 409)
+  if (stored.state !== 'replay') throw requestIdUsedDifferently()
+  const id = Number(stored.body.id)
+  const item = await db.prepare('SELECT * FROM products WHERE id=@id').get<Record<string, unknown>>({ id })
+  if (!item || Number(item.is_active) !== 1) throw requestIdUsedDifferently()
+  return { item, id, replayed: stored.body as Record<string, unknown> | undefined }
+}
+
 export async function createProductWithInitialStock(
   env: Env, body: Record<string, unknown>, required: Record<string, unknown>, maxImages = MAX_IMAGES_PER_PRODUCT,
   approval?: { row: PendingActionRow; reviewer: ReviewPendingActionInput },
   redirectTarget: RedirectTarget = null,
-  // A create that carries a starting quantity and a usable client_request_id records a completed stock receipt in
-  // this same batch (lib/createFold.ts startingStockFingerprint), so a resend of the SAME request replays this
-  // create instead of folding into it and recording the quantity twice.
+  // A create with a usable client_request_id records a completed stock receipt in this same batch (lib/createFold.ts
+  // startingStockFingerprint), with or without starting stock, so a resend of the SAME request replays this create
+  // and one with another quantity is refused instead of folding into it.
   receipt?: { actorId: number | null; fingerprint: Record<string, unknown> },
   // Recorded on the opening-stock movement and audit row of a direct create; an approval records its reviewer.
   actor?: { id: number | null; name: string | null },
-) {
+): Promise<{ item: Record<string, unknown>; id: number; replayed?: Record<string, unknown> }> {
   const db = getDb(env)
   const { branchId, quantity, landing } = await productCreateDestination(env, body, redirectTarget)
   const gallery = 'image_gallery' in body ? validateProductImageGallery(body.image_gallery, maxImages) : null
-  const key = `product-create:${crypto.randomUUID()}`
+  // With the caller's request id the key repeats, and products.client_request_id is unique: a second attempt of the same
+  // request fails as a whole batch, before it can add the stock again. An approval has its own once-only guard.
+  const requestId = !approval && actor?.id != null ? normalizeStockMutationRequestId(body.client_request_id) : null
+  // A route's starting stock needs the id. POST / has already refused by here; /variant is refused here, after the branch checks.
+  if (!approval && actor && quantity > 0 && !requestId) {
+    const refusal = String(body.client_request_id ?? '').trim() ? STOCK_MUTATION_INVALID_ID : STOCK_MUTATION_REQUEST_ID_REQUIRED
+    throw new ProductCreateError(refusal.code, refusal.error, 400)
+  }
+  const key = `product-create:${requestId ? `${actor!.id}:${requestId}` : crypto.randomUUID()}`
   const params = { key, branchId, quantity, lotCode: dateToBatchCode(businessToday()) }
   const statements: Array<{ sql: string; params?: import('./db').BindParams }> = [
     planInsertRow('products', body, await tableColumns(env, 'products'), { ...required, is_active: 1, stock_quantity: quantity, client_request_id: key }),
@@ -458,10 +530,13 @@ export async function createProductWithInitialStock(
     sql: `INSERT INTO product_images(product_id,image_path,sort_order) SELECT id,@path,@order FROM products WHERE client_request_id=@key AND client_request_id<>''`,
     params: { key, path, order },
   })
-  const startingReceipt = receipt && quantity > 0
+  const startingReceipt = receipt
     ? completedStockMutationReceiptStatement(receipt.actorId, receipt.fingerprint,
       "json_object('success',json('true'),'id',(SELECT id FROM products WHERE client_request_id=@key AND client_request_id<>''))", { key })
     : null
+  // A receipt that already holds this id means an earlier attempt added to an existing product: abort.
+  // After the product insert, so a repeat of a create still fails on its own unique key first.
+  if (requestId) statements.push(requestIdUnusedStatement(actor!.id!, requestId))
   if (startingReceipt) statements.push(startingReceipt)
   if (approval) {
     statements.push(...pendingActionApprovalStatements(approval.row, approval.reviewer))
@@ -474,6 +549,20 @@ export async function createProductWithInitialStock(
   let results
   try { results = await executeStockTransaction(db, addressedStatements(landing, statements), 'once') } catch (error) {
     if (error instanceof StockTransactionUnavailableError || error instanceof StockTransactionOutcomeUnknownError) throw error
+    if (requestId && /UNIQUE constraint failed: products\.client_request_id/i.test(error instanceof Error ? error.message : String(error))) {
+      const columns = await tableColumns(env, 'products')
+      const planned = productInsertPayload(body, columns)
+      // The discount list is read here, not at load: many tests load this module with the discount gate stubbed.
+      const sent = Object.fromEntries([...CREATE_REPEAT_FIELDS, ...PRODUCT_DISCOUNT_PRICE_FIELDS].filter((field) => owns(body, field)).map((field) => [field, planned[field]]))
+      const first = await firstCreateOfRequest(db, key, { name: String(required.name ?? body.name ?? '').trim(), branchId, quantity, columns: sent })
+      if (first) {
+        if (gallery) first.image_gallery = gallery
+        return { item: first, id: Number(first.id) }
+      }
+    }
+    if (requestId && isRequestIdUsedAbort(error)) {
+      return joinedFirstAttempt(db, actor!.id!, requestId, receipt?.fingerprint)
+    }
     const stockError = productStockGuardError(error)
     if (stockError) throw stockError
     if (isReceivingBranchError(error)) throw new ReceivingBranchError()
@@ -482,10 +571,10 @@ export async function createProductWithInitialStock(
       throw new ProductCreateError('product_create_review_conflict', 'This product request changed or was already reviewed. Refresh the review queue.', 409)
     }
     if (/CPU time limit|too many SQL variables|variable number must be between|no such (table|column|function)|constraint failed|syntax error|datatype mismatch|ambiguous column|incomplete input|bad JSON path|D1 DB is overloaded|Requests queued for too long|Exceeded maximum DB size/i.test(error instanceof Error ? error.message : String(error))) throw error
-    throw new ProductCreateError('product_create_outcome_unknown', 'The product may have been created. Refresh Products before trying again.', 503)
+    throw new ProductCreateError(PRODUCT_SAVE_UNKNOWN.code, PRODUCT_SAVE_UNKNOWN.error, 503)
   }
   const item = results[results.length - 1]?.results?.[0] as Record<string, unknown> | undefined
-  if (!item || !Number.isSafeInteger(item.id)) throw new ProductCreateError('product_create_outcome_unknown', 'The product may have been created. Refresh Products before trying again.', 503)
+  if (!item || !Number.isSafeInteger(item.id)) throw new ProductCreateError(PRODUCT_SAVE_UNKNOWN.code, PRODUCT_SAVE_UNKNOWN.error, 503)
   if (gallery) item.image_gallery = gallery
   return { item, id: Number(item.id) }
 }
