@@ -717,7 +717,7 @@ export async function decideInventoryCheckLine(db: D1Compat, principal: Inventor
     // A figure that equals what the counter saw on every date applies nothing: the approver rejects the line instead.
     if (!effective.some(entry => Math.abs(entry.counted - (entry.seen as number)) > EPSILON)) fail(409, 'inventory_check_modify_matches_seen', { productIds: [productId] })
     // The counter's own reason stands; without one the person changing the figure says why.
-    if (!parsed.note && (!line.reason || line.reason === 'Count differs from stock')) fail(400, 'inventory_check_reason_required')
+    if (parsed.asksReasons && !parsed.note && (!line.reason || line.reason === 'Count differs from stock')) fail(400, 'inventory_check_reason_required')
     figure = effective.reduce((sum, entry) => sum + entry.counted, 0)
   }
   const nextDecisions = { ...decisions }

@@ -77,6 +77,8 @@ function define() {
 
   scenario('modify 3 -> 4 with a sale between the count and the approval: the result is now + 4 - seen, never the absolute 4', async () => {
     const { f, id } = await three()
+    // A page that asks for reasons may not change a figure the counter gave none for without saying why.
+    assert.equal((await line(f, id, { productId: 2, action: 'modify', reasons: 1, note: null, lots: [{ batchId: 20, counted: 4 }] })).body.code, 'inventory_check_reason_required')
     const modified = await line(f, id, { productId: 2, action: 'modify', lots: [{ batchId: 20, counted: 4 }] })
     assert.equal(modified.status, 200, JSON.stringify(modified.body)); assert.deepEqual(modified.body.approval.line_decisions[2].lots, [{ batchId: 20, counted: 4 }]); assert.equal(modified.body.remaining, 3)
     assert.deepEqual(itemCounted(f, 2), { c: 3, b: 5 }, 'the counter\'s figure stays 3')

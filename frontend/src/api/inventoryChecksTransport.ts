@@ -284,7 +284,7 @@ export type InventoryCheckSubmission = {
 export function submitInventoryCheckCounts(scope: InventoryCheckWriteScope, input: InventoryCheckSubmission): Promise<{ item: InventoryCheckSession; receipt: InventoryCheckReceipt; created: boolean; /** Present when the submission named a task: `closed` is always false from a count; `waiting` is true only when this write completed the task and it now waits for approval. */ task?: { id: string; closed: boolean; waiting: boolean }; closedTasks?: string[] }> {
   if (scope.context.sessionId) throw new Error('Counts are submitted from the list, not from inside a session.')
   if (!Number.isSafeInteger(input.branchId) || input.branchId < 1) throw new Error('Choose a branch before submitting counts.')
-  return write(scope, `${base}/submissions`, 'POST', input)
+  return write(scope, `${base}/submissions`, 'POST', { ...input, reasons: 1 })
 }
 
 /** Approve, reject or close the open session's submitted count. Approving is repeated with the SAME requestId until the answer says done; closing ends an approval that cannot be finished (no stock moves). */
@@ -296,7 +296,7 @@ export function decideInventoryCheckApproval(scope: InventoryCheckWriteScope, in
 /** Reject, modify or reopen ONE line of the open session's pending approval. One request, replay-safe under its requestId; the answer carries the new approval. */
 export function decideInventoryCheckLine(scope: InventoryCheckWriteScope, input: { productId: number; action: 'reject' | 'modify' | 'reopen'; counted?: number; lots?: Array<{ batchId: number; counted: number }>; note?: string; requestId: string }): Promise<InventoryCheckLineAnswer> {
   if (!scope.context.sessionId) throw new Error('An Inventory session is required.')
-  return write(scope, `${sessionPath(scope.context.sessionId)}/approval/lines`, 'POST', input)
+  return write(scope, `${sessionPath(scope.context.sessionId)}/approval/lines`, 'POST', input.action === 'modify' ? { ...input, reasons: 1 } : input)
 }
 
 export function changeInventoryCheckSession(scope: InventoryCheckWriteScope, action: 'close' | 'resume', expectedRevision: number, requestId: string): Promise<{ item: InventoryCheckSession; receipt: InventoryCheckReceipt }> {

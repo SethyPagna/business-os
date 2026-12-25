@@ -20,7 +20,7 @@ function addBlind(w) {
 const world = (edits, lotCounts = 'on') => { const w = buildWorld(edits); w.app.setSwitch('ic_fix_stock', 'off'); w.app.setSwitch('ic_lot_counts', lotCounts); if (lotCounts === 'off') w.app.setSwitch('ic_wired', 'off'); addBlind(w); return w }
 const qty = (w, product) => w.row('SELECT COALESCE(SUM(quantity),0) AS q FROM branch_stock WHERE product_id=? AND branch_id=?', product, BRANCH).q
 const written = (w) => ({ sessions: w.row('SELECT COUNT(*) AS n FROM inventory_check_sessions').n, items: w.row('SELECT COUNT(*) AS n FROM inventory_check_items').n })
-const send = (w, who, lines) => w.call(who, 'POST', '/api/inventory-checks/submissions', { branchId: BRANCH, requestId: w.rid('sub'), lines })
+const send = (w, who, lines) => w.call(who, 'POST', '/api/inventory-checks/submissions', { branchId: BRANCH, requestId: w.rid('sub'), lines, reasons: 1 })
 const reasonsOf = (w) => w.rows('SELECT product_id,state,reason FROM inventory_check_items ORDER BY product_id').map((r) => [r.product_id, r.state, r.reason])
 const plain = (w, product, by, note) => ({ productId: product, countedQuantity: qty(w, product) + by, seenQuantity: qty(w, product), ...(note ? { note } : {}) })
 
@@ -51,9 +51,19 @@ async function blind(w) {
   assert.deepEqual(reasonsOf(w), [[100, 'done', null], [101, 'done', null]])
 }
 
+/** For one release a page without the mark (it has no Reason field) is recorded as before, with the server's sentence. */
+async function unmarked(w) {
+  const answered = await w.call('emp1', 'POST', '/api/inventory-checks/submissions', { branchId: BRANCH, requestId: w.rid('sub'), lines: [plain(w, 100, 0), plain(w, 101, 2)] })
+  assert.equal(answered.status, 201, JSON.stringify(answered.json))
+  assert.deepEqual(reasonsOf(w), [[100, 'done', null], [101, 'issue', 'Count differs from stock']])
+}
+
 async function main() {
+
   const failures = []
   const run = async (name, fn) => { try { await fn(); console.log(`PASS ${name}`) } catch (error) { failures.push(name); console.log(`FAIL ${name}\n     ${String(error && error.stack || error).split('\n').slice(0, 5).join('\n     ')}`) } }
+  await run('old page, plain writer', () => unmarked(world(undefined, 'off')))
+  await run('old page, lot writer', () => unmarked(world()))
   await run('plain writer', () => rule(world(undefined, 'off')))
   await run('lot writer, one total', () => rule(world()))
   await run('lot writer, by received date', () => dated(world()))
@@ -69,6 +79,9 @@ async function main() {
     try { await target() } catch { killed = true }
     console.log(`${killed ? 'KILLED' : 'SURVIVED'} ${label}`); if (!killed) failures.push(`mutant: ${label}`)
   }
+  let leniencyKilled = false
+  try { await unmarked(world({ [file]: [['body.reasons === 1', 'true']] })) } catch { leniencyKilled = true }
+  console.log((leniencyKilled ? 'KILLED' : 'SURVIVED') + ' leniency for a page without the mark'); if (!leniencyKilled) failures.push('mutant: leniency')
   if (failures.length) { console.log(`FAILED: ${failures.join(', ')}`); process.exit(1) }
   console.log('OK')
 }

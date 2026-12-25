@@ -737,6 +737,9 @@ function supersedeStatements(params: Record<string, unknown>): Statement[] {
 }
 /** A differing count with no typed note carries this sentence; the page shows its own translation in its place. */
 export const DEFAULT_COUNT_NOTE = 'Count differs from stock'
+// Lenient for ONE release (lead, 26 Dec): a page without `reasons: 1` has no Reason field, so its differing count is recorded with the sentence above, as before.
+// Release 40 is the first whose page sends the mark; release 41 drops this and asks every request.
+const asksForReasons = (body: Record<string, unknown>): boolean => body.reasons === 1
 /** What a submission told about the approvals it ended: the ones the system ended (every line replaced, no person involved) and the ones a PERSON's rejected lines ended (decided by that approver). */
 export type ReplacedApprovals = { sessionIds: string[]; byPerson?: Array<{ sessionId: string; by: string; rejectedLines: number }> }
 async function announceReplaced(announce: ((replaced: ReplacedApprovals) => Promise<void>) | undefined, rows: unknown[] | undefined): Promise<void> {
@@ -850,7 +853,7 @@ export async function createInventoryCheckSubmission(db: D1Compat, principal: In
     const matched = access.fields.stock && quantity !== null && Math.abs(quantity - line.counted) <= COUNT_EPSILON
     const state: 'done' | 'issue' = !access.fields.stock || matched ? 'done' : 'issue'
     // Without the stock field nobody is asked (that would tell them it differs). Their line is Done, and a Done line holds no reason (CHECK, migration 0259).
-    return { line, baseline, matched, state, reason: state === 'issue' ? line.note : null }
+    return { line, baseline, matched, state, reason: state === 'issue' ? line.note ?? (asksForReasons(body) ? null : DEFAULT_COUNT_NOTE) : null }
   })
   // The figure the counter saw is checked against the stock of now by the server, never trusted: a count that differs is measured from that stock, so a screen that is
   // out of date (or a made-up figure) is a recount. Only a viewer who sees stock has a screen to be out of date; for everyone else the figure means nothing and is ignored.
@@ -859,7 +862,7 @@ export async function createInventoryCheckSubmission(db: D1Compat, principal: In
   const stale = resolved.filter(item => (item.line.checked && !item.matched) || staleScreen(item)).map(item => item.line.productId)
   if (stale.length) fail(409, 'inventory_check_stock_changed', { productIds: stale })
   // Judged against the stock of now. A line the person saw as a match is a stale screen, not a missing reason.
-  const unexplained = resolved.filter(item => item.state === 'issue' && !item.line.note)
+  const unexplained = resolved.filter(item => item.state === 'issue' && !item.reason)
   const movedSince = unexplained.filter(item => item.line.seen !== null && Math.abs(item.line.seen - item.line.counted) <= COUNT_EPSILON)
   if (movedSince.length) fail(409, 'inventory_check_stock_changed', { productIds: movedSince.map(item => item.line.productId) })
   if (unexplained.length) fail(400, 'inventory_check_reason_required', { productIds: unexplained.map(item => item.line.productId) })
@@ -1032,11 +1035,11 @@ export async function createInventoryCheckLotSubmission(db: D1Compat, principal:
     // Every typed date must equal what it showed: a shortage on one date and a surplus on another (sums equal) is still two wrong figures.
     const matched = seen !== null && Math.abs(seen - counted) <= COUNT_EPSILON && line.lots.every(lot => lot.seen !== null && Math.abs(lot.seen - lot.counted) <= COUNT_EPSILON)
     const state: 'done' | 'issue' = !sighted || matched ? 'done' : 'issue'
-    return { line, counted, seen, matched, state, reason: state === 'issue' ? line.note : null }
+    return { line, counted, seen, matched, state, reason: state === 'issue' ? line.note ?? (asksForReasons(body) ? null : DEFAULT_COUNT_NOTE) : null }
   })
   const stale = resolved.filter(item => item.line.checked && !item.matched).map(item => item.line.productId)
   if (stale.length) fail(409, 'inventory_check_stock_changed', { productIds: stale })
-  const unexplained = resolved.filter(item => item.state === 'issue' && !item.line.note).map(item => item.line.productId)
+  const unexplained = resolved.filter(item => item.state === 'issue' && !item.reason).map(item => item.line.productId)
   if (unexplained.length) fail(400, 'inventory_check_reason_required', { productIds: unexplained })
   const now = new Date().toISOString(), id = crypto.randomUUID()
   const members = await Promise.all(resolved.map(async item => ({ product_id: item.line.productId, product: productById.get(item.line.productId), baseline: item.seen,
