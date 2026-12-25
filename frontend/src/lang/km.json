@@ -8487,6 +8487,7 @@
   "inventory_check_task_doing": "ទទួលយកដោយ",
   "inventory_check_task_nobody": "មិនទាន់មាននរណា",
   "inventory_check_task_approved_by": "អនុម័តដោយ {name}",
+  "inventory_check_task_counted_approved_by": "រាប់ និងអនុម័តដោយ {name}",
   "inventory_check_task_closed_unapproved": "បិទដោយគ្មានការអនុម័ត",
   "inventory_check_task_closed_hand": "បិទដោយផ្ទាល់",
   "inventory_check_task_closed_auto": "បិទដោយស្វ័យប្រវត្តិ",
