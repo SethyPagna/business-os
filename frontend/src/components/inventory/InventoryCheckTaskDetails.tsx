@@ -9,7 +9,7 @@ import { readInventoryCheckTaskDetails, type InventoryCheckTask, type InventoryC
 import Fold from '../shared/kit/Fold.tsx'
 import Modal from '../shared/Modal.tsx'
 import { TaskStateChip } from './InventoryCheckTasksList.tsx'
-import { detailRows, differingProducts, eventText, provisionalDetails } from './inventoryCheckTaskDetailsText.ts'
+import { completeDetails, detailRows,differingProducts, historyLines, provisionalDetails } from './inventoryCheckTaskDetailsText.ts'
 import { taskName, taskNumberText } from './inventoryCheckTaskText.ts'
 
 type Translator = (key: string) => string | null | undefined
@@ -52,7 +52,10 @@ export default function InventoryCheckTaskDetailsSheet({ task, t, compact, busy,
     if (!needed) return
     const controller = new AbortController()
     setFailed(false)
-    readInventoryCheckTaskDetails(task.id, controller.signal).then(answer => { if (live.current && !controller.signal.aborted) setDetails(answer) }, () => { if (live.current && !controller.signal.aborted) setFailed(true) })
+    readInventoryCheckTaskDetails(task.id, controller.signal).then(answer => {
+      if (!live.current || controller.signal.aborted) return
+      if (completeDetails(answer)) setDetails(answer); else setFailed(true)
+    }, () => { if (live.current && !controller.signal.aborted) setFailed(true) })
     return () => controller.abort()
   }, [needed, task.id, task.revision, task.approval_state, task.status, attempt])
   const shown = details ?? provisionalDetails(task)
@@ -82,7 +85,7 @@ export default function InventoryCheckTaskDetailsSheet({ task, t, compact, busy,
     </div>
     {history || failed ? <section aria-label={label(t, 'history', 'History')} data-task-events>
       {failed ? <p role="alert" className="ui-error flex items-center justify-between gap-2"><span>{label(t, 'inventory_check_task_details_failed', 'Could not load the history.')}</span><button type="button" className="min-h-11 rounded-lg border border-gray-300 px-3 font-medium" onClick={() => setAttempt(value => value + 1)}>{label(t, 'retry', 'Retry')}</button></p>
-        : details ? <ul className="flex min-w-0 flex-col gap-1">{details.events.map((event, index) => <li key={`${event.code}-${event.at}-${index}`} data-task-event={event.code} className="min-w-0 break-words leading-relaxed">{eventText(t, event)}</li>)}</ul>
+        : details ? <ul className="flex min-w-0 flex-col gap-1">{historyLines(t, details.events).map((line, index) => <li key={`${line.code}-${line.at}-${index}`} data-task-event={line.code} className="min-w-0 break-words leading-relaxed">{line.text}</li>)}</ul>
           : <p className="text-gray-500" role="status">{label(t, 'loading', 'Loading...')}</p>}
     </section> : null}
   </div>

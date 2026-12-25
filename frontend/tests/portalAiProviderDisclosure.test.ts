@@ -14,6 +14,8 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
   AI_PROVIDER_DISCLOSURE,
+  aiAgreedProviders,
+  saveAiConsent,
   aiProviderNames,
   aiProviderRetention,
   aiProviderState,
@@ -219,6 +221,19 @@ runTest('sources: both surfaces read the one map, and the stale fixed wording is
   assert.match(pages, /aiState=\{aiState\} pick=\{pick\}/, 'the reader is handed the provider state')
   assert.doesNotMatch(secondary, /assistantDisclosure\?\.provider/)
   assert.match(read('components/catalog/PublicCatalogPage.tsx'), /setAssistantDisclosure\(aiProviderState\(result\)\)/)
+})
+
+runTest('the question carries the companies agreed to, also with storage blocked', () => {
+  const named = aiProviderState({ providers: [{ id: 'mistral' }, { id: 'groq' }] })
+  saveAiConsent(null, true, named)
+  assert.deepEqual(aiAgreedProviders(null), ['groq', 'mistral'], 'blocked storage: the ids named when agreeing')
+  saveAiConsent(null, false, named)
+  assert.deepEqual(aiAgreedProviders(null), [])
+  saveAiConsent(null, true)
+  assert.deepEqual(aiAgreedProviders(null), [], 'the general wording names nobody')
+  const page = fs.readFileSync(path.join(SRC, 'components/catalog/PublicCatalogPage.tsx'), 'utf8')
+  assert.match(page, /agreedProviders: aiAgreedProviders\(/)
+  assert.match(page, /'ai_data_use_consent_required'\)[\s\S]{0,300}saveAiConsent\(/, 'a refused question asks again')
 })
 
 if (failed) {

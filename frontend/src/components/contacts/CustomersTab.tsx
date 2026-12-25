@@ -603,7 +603,7 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
         { id: 'gender-male', label: tr(t, 'male', 'Male'), active: genderFilter === 'male', onClick: () => setGenderFilter('male') },
         { id: 'gender-female', label: tr(t, 'female', 'Female'), active: genderFilter === 'female', onClick: () => setGenderFilter('female') },
         { id: 'gender-other', label: tr(t, 'other', 'Other'), active: genderFilter === 'other', onClick: () => setGenderFilter('other') },
-        { id: 'gender-unspecified', label: tr(t, 'unspecified', 'Unspecified'), active: genderFilter === 'unspecified', onClick: () => setGenderFilter('unspecified') },
+        { id: 'gender-unspecified', label: tr(t, 'no_gender', 'No gender'), active: genderFilter === 'unspecified', onClick: () => setGenderFilter('unspecified') },
       ],
     },
 

@@ -1180,7 +1180,7 @@ check('the page: the menu of a row holds the folded facts, and an erased row say
   assert.equal(more('waiting').children[0].getAttribute('aria-label'), 'More: Other Shop')
   assert.equal(page.ids.shops.all().filter((node) => node.tag === 'details').length, 0)
   await page.language()
-  assert.equal(more('waiting').children[0].getAttribute('aria-label'), 'មើលទៀត: Other Shop')
+  assert.equal(more('waiting').children[0].getAttribute('aria-label'), 'ព័ត៌មានបន្ថែម: Other Shop')
   t.db.prepare('UPDATE shop_requests SET decided_at = ? WHERE id = 1').run(new Date(Date.now() - 91 * DAY).toISOString())
   await b.get('/api/shops')
   const later = await openShops(b)

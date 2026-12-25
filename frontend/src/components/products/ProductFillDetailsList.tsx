@@ -6,7 +6,7 @@ import { ProductImg } from './shared/primitives.tsx'
 import SuggestionTextInput from '../shared/SuggestionTextInput.tsx'
 import ProductBrandDoubles from './ProductBrandDoubles.tsx'
 import { PRODUCT_DATA_GAP_PAGE_SIZE, fillProductDetails,type ProductFillField, type ProductMissingDetails, type ProductMissingRow } from '../../api/productWriteTransport.ts'
-import { fillChoice, fillChunks, fillCounts, fillItems, fillRows, fillSure, fillTyped, type FillOverride } from '../../utils/productFillDetails.ts'
+import { fillBlurred, fillChoice,fillChunks, fillCounts, fillItems, fillRows, fillSure, fillTyped, type FillOverride } from '../../utils/productFillDetails.ts'
 
 // Products -> Conflicts -> no brand / no category: each product with the value its name or the shop's other products suggest. The left edge
 // says how sure it is (green: the name starts with the brand; blue: learned from other products; none: no suggestion). One button fills
@@ -20,13 +20,15 @@ const EDGE: Record<'start' | 'learned' | '', string> = {
   '': 'border-l-4 border-l-transparent',
 }
 
-export function ProductFillRowCard({ row, field, options, override, canFill, onChange, onOpen, t }: {
+export function ProductFillRowCard({ row, field, options, override, canFill, onChange, onLeave, onOpen, t }: {
   row: ProductMissingRow
   field: ProductFillField
   options: string[]
   override?: FillOverride
   canFill: boolean
   onChange: (id: number, next: FillOverride) => void
+  /** The row's box lost focus. It is called late, so it must read the row's newest value, not the one it was drawn with. */
+  onLeave: (id: number) => void
   onOpen?: (productId: number) => void
   t: TranslateFn
 }) {
@@ -53,7 +55,7 @@ export function ProductFillRowCard({ row, field, options, override, canFill, onC
         </button>
       </div>
       <SuggestionTextInput id={`product-fill-${field}-${row.id}`} className="w-full min-w-0" value={value} options={options} disabled={!canFill} placeholder={choose} ariaLabel={`${choose}: ${name}`}
-        onChange={(text) => onChange(row.id, fillTyped(options, text))} />
+        onChange={(text) => onChange(row.id, fillTyped(options, text))} onBlurCapture={() => onLeave(row.id)} />
       {sureText ? <span className="sr-only">{sureText}</span> : null}
     </div>
   )
@@ -149,7 +151,8 @@ export default function ProductFillDetailsList({ field, data, failed, reload, t,
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
         {rows.slice((current - 1) * PRODUCT_DATA_GAP_PAGE_SIZE, current * PRODUCT_DATA_GAP_PAGE_SIZE).map((row) => (
           <ProductFillRowCard key={row.id} row={row} field={field} options={options} override={overrides.get(row.id)} canFill={canFill}
-            onChange={(id, next) => setOverrides((before) => new Map(before).set(id, next))} onOpen={onPreviewProduct} t={t} />
+            onChange={(id, next) => setOverrides((before) => new Map(before).set(id, next))}
+            onLeave={(id) => setOverrides((before) => { const next = fillBlurred(options, before.get(id)); return next && next !== before.get(id) ? new Map(before).set(id, next) : before })} onOpen={onPreviewProduct} t={t} />
         ))}
       </div>
       <div className="flex justify-center">{pager}</div>

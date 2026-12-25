@@ -22,6 +22,13 @@ export function fillTyped(options: readonly string[], text: string): FillOverrid
   return option ? { value: option, ticked: true } : { value: text, ticked: false }
 }
 
+/** When the box is left, a space at its end is no longer "still typing". Text without one is the person's choice and stays as it is. */
+export function fillBlurred(options: readonly string[], current: FillOverride | undefined): FillOverride | undefined {
+  if (!current || current.value === current.value.trim()) return current
+  const trimmed = fillTyped(options, current.value.trim())
+  return trimmed.ticked ? trimmed : current
+}
+
 /** How sure the shown value is: the suggestion's source while it is still selected, else nothing. */
 export function fillSure(row: ProductMissingRow, field: ProductFillField, value: string): 'start' | 'learned' | '' {
   const suggestion = row[field]
