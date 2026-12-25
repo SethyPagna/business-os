@@ -217,11 +217,11 @@ function headerProblems(text) {
 
 async function main() {
   const mod = await import(pathToFileURL(path.join(ROOT, 'ops', 'scripts', 'site-deploy-guard.mjs')).href)
-  // The fake public address serves a fixed index page, so the runs get that text to compare with, and the forward address of the fake account.
+  // The fake public address serves a fixed index page, so the runs get that text to compare with, and the fake account is the expected one.
   const guard = {
     ...mod,
-    runBefore: (env, o = {}) => mod.runBefore(env, { forwardHost: FWD_HOST, ...o }),
-    runAfter: (env, o = {}) => mod.runAfter(env, { indexText: o.target === 'forward' ? FWD_ROOT_TEXT : SITE_ROOT_TEXT, ...o })
+    runBefore: (env, o = {}) => mod.runBefore(env, { expectedSub: SUB, ...o }),
+    runAfter: (env, o = {}) => mod.runAfter(env, { expectedSub: SUB, indexText: o.target === 'forward' ? FWD_ROOT_TEXT : SITE_ROOT_TEXT, ...o })
   }
 
   await check('guard: the address is flexos.<subdomain>.workers.dev (home for the forwarding target) and only a plain subdomain is accepted', () => {
@@ -313,21 +313,57 @@ async function main() {
     assert.strictEqual(await guard.runBefore(ENV, { target: 'site', fetch: fakeFetch({ '/workers/subdomain': SUB_OK, '/workers/scripts/flexos/settings': MISSING }), log: () => {} }), 0, 'the site target never asks for the forward precondition')
   })
 
-  await check('guard before (forward): the account subdomain must match the address written in the forwarding pages, checked before home is read', async () => {
-    assert.strictEqual(mod.FORWARD_TARGET_HOST, 'flexos.khshop.workers.dev')
-    for (const [host, ok] of [[FWD_HOST, true], ['flexos.khshop.workers.dev', false], ['flexos.other.workers.dev', false]]) {
-      const o = logger()
-      const seen = []
-      const code = await mod.runBefore(ENV, { target: 'forward', forwardHost: host, fetch: fakeFetch(fwdRoutes(EXISTS, reply(200, 'business-os-home\n')), seen), log: o.log })
-      assert.strictEqual(code, ok ? 0 : 1, host)
-      if (!ok) {
-        assert.deepStrictEqual(o.lines, [guard.SUBDOMAIN_MISMATCH])
-        assert.ok(!seen.some((s) => /scripts\/home\//.test(s.url) || /site-id/.test(s.url)), 'refused before anything else is read')
+  // A workers.dev subdomain belongs to exactly one Cloudflare account, so comparing it tells the accounts apart whatever
+  // the secrets hold. GitHub falls back to a repository-level secret when the environment lacks one, and says nothing about
+  // it; without this comparison a deploy could create a Worker in another account.
+  const otherAccount = async (g) => {
+    for (const target of ['site', 'forward']) {
+      for (const settings of [MISSING, EXISTS]) {
+        for (const run of ['runBefore', 'runAfter']) {
+          const o = logger()
+          const seen = []
+          const routes = { ...fwdRoutes(settings, reply(200, target === 'site' ? 'flexos-site\n' : 'flexos-forward\n')), '/workers/scripts/flexos/settings': settings }
+          // No override: the real constant is compared, and the fake account (example-sub) is another one.
+          await assert.rejects(g[run](ENV, { target, fetch: fakeFetch(routes, seen), log: o.log, sleep: async () => {}, now: (() => { let t = 0; return () => { t += 60000; return t } })() }),
+            /^Error: This is not the account of the FlexOS sites/, `${target} ${run}`)
+          assert.deepStrictEqual(seen.map((s) => s.url.split(ACCOUNT)[1]), ['/workers/subdomain'], 'nothing but the subdomain is asked')
+          assert.deepStrictEqual(o.lines, [])
+        }
       }
     }
-    // with no override the real constant is used: the fake account (example-sub) is not khshop
-    const real = await mod.runBefore(ENV, { target: 'forward', fetch: fakeFetch(fwdRoutes(EXISTS, reply(200, 'business-os-home\n'))), log: () => {} })
-    assert.strictEqual(real, 1)
+  }
+  await check('guard: another account is refused for both targets, before and after, whether the Worker exists or not; nothing else is asked', () => otherAccount(mod))
+  await check('guard: the account check is killed by its mutants', async () => {
+    const source = read('ops', 'scripts', 'site-deploy-guard.mjs')
+    const broken = async (find, put) => {
+      assert.ok(source.includes(find), 'mutant text not found: ' + find)
+      return import('data:text/javascript;base64,' + Buffer.from(source.split(find).join(put)).toString('base64'))
+    }
+    for (const [find, put] of [
+      ['if (sub !== expected) throw', 'if (false) throw'],
+      ["const sub = await ownSubdomain(api, expectedSub, 'Nothing was changed.')", "const sub = subdomainFrom(await api('/workers/subdomain'))"],
+      ["const sub = await ownSubdomain(api, expectedSub, 'Its public address was not checked.')", "const sub = subdomainFrom(await api('/workers/subdomain'))"]
+    ]) {
+      const g = await broken(find, put)
+      await assert.rejects(otherAccount(g), assert.AssertionError, find)
+    }
+  })
+  await check('guard: the expected account is the one of the forwarding address, and it passes', async () => {
+    assert.strictEqual(mod.FORWARD_TARGET_HOST, 'flexos.' + mod.EXPECTED_SUBDOMAIN + '.workers.dev')
+    const own = reply(200, { result: { subdomain: mod.EXPECTED_SUBDOMAIN } })
+    assert.strictEqual(await mod.runBefore(ENV, { fetch: fakeFetch({ '/workers/subdomain': own, '/workers/scripts/flexos/settings': MISSING }), log: () => {} }), 0)
+    assert.strictEqual(await mod.runBefore(ENV, { target: 'forward', fetch: fakeFetch({ ...fwdRoutes(MISSING, reply(404, 'nf')), '/workers/subdomain': own }), log: () => {} }), 0)
+  })
+  await check('guard: a missing or empty Cloudflare name stops the run before anything is asked', async () => {
+    for (const env of [{}, { CLOUDFLARE_API_TOKEN: TOKEN }, { CLOUDFLARE_ACCOUNT_ID: ACCOUNT }, { ...ENV, CLOUDFLARE_API_TOKEN: '' }, { ...ENV, CLOUDFLARE_ACCOUNT_ID: '' }]) {
+      for (const target of ['site', 'forward']) {
+        for (const run of ['runBefore', 'runAfter']) {
+          const seen = []
+          await assert.rejects(guard[run](env, { target, fetch: fakeFetch({}, seen), log: () => {} }), /CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID must be set/)
+          assert.deepStrictEqual(seen, [])
+        }
+      }
+    }
   })
 
   await check('guard before: no Worker named flexos prints first deploy and exits 0', async () => {
@@ -659,7 +695,7 @@ async function main() {
     }
     const others = fs.readdirSync(dir).filter((n) => !pages.includes(n)).sort()
     assert.deepStrictEqual(others, ['.assetsignore', '_headers', 'site-id.txt', 'wrangler.toml'])
-    assert.ok(!/flexos\.khshop\.workers\.dev/.test(read('ops', 'scripts', 'site-deploy-guard.mjs').replace(/export const FORWARD_TARGET_HOST[^\n]*/, '')), 'the host is spelled once in the guard')
+    assert.strictEqual(read('ops', 'scripts', 'site-deploy-guard.mjs').split('khshop').length, 2, 'the account subdomain is spelled once in the guard')
   })
 
   await check('ops/site-forward: _headers noindex with a CSP that allows nothing, wrangler.toml name home assets-only, marker, .assetsignore', () => {
