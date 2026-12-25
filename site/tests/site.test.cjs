@@ -403,7 +403,8 @@ codeFiles.forEach((f) => {
   if (/\.(?:css)$/.test(name) && /\.(?:dot|point-n|step-no|showcase)\s*[{,.:]/.test(text)) markupProblems.push(name + ' still styles numbered pointers')
 })
 const stageSrc = demoSrc
-if (/\.dot\b|String\((?:i|n) \+ 1\)/.test(stageSrc)) markupProblems.push('demo builds a numbered dot')
+// An order chip's short word is its number: a chip in a row, not a dot over a picture. Only that one line is let by.
+if (/\.dot\b|String\((?:i|n) \+ 1\)/.test(stageSrc.replace('short: String(i + 1)', ''))) markupProblems.push('demo builds a numbered dot')
 allFiles.forEach((f) => { if (/\.png$/i.test(f)) markupProblems.push('old screenshot still shipped: ' + rel(f)) })
 check('no numbered-pointer markup and no old screenshots remain', markupProblems)
 
@@ -511,7 +512,7 @@ cssRules(css).forEach((r) => {
   if (isTokenBlock(r)) return
   r.decls.forEach(([p, v]) => {
     if (PAGE_COLOUR_PROPS.test(p) && COLOUR.test(v.replace(/var\([^)]*\)/g, ''))) systemProblems.push('colour outside a token block: ' + r.sel + ' { ' + p + ': ' + v + ' }')
-    if (/radius$/.test(p) && !/^(0|inherit|var\(--r-(control|card|round)\))( |$)/.test(v) && !/^(var\(--r-(control|card|round)\)|0)( (var\(--r-(control|card|round)\)|0))*$/.test(v)) systemProblems.push('radius not a token: ' + r.sel + ' ' + v)
+    if (/radius$/.test(p) && !/^(0|inherit|var\(--r-(control|card|round|chip)\))( |$)/.test(v) && !/^(var\(--r-(control|card|round|chip)\)|0)( (var\(--r-(control|card|round|chip)\)|0))*$/.test(v)) systemProblems.push('radius not a token: ' + r.sel + ' ' + v)
     if (p === 'font-size' && !/^(var\(--t-(12|14|16|20|28|display)\)|inherit|100%)$/.test(v)) systemProblems.push('font-size not a token: ' + r.sel + ' ' + v)
     if (p === 'font-weight' && !/^(400|600|700|inherit)$/.test(v)) systemProblems.push('font-weight not 400, 600 or 700: ' + r.sel + ' ' + v)
     if (/^(height|min-height|max-height)$/.test(p) && /(^|[\s>+~,])\.(btn|opt|seg)\b/.test(r.sel) && !/^(var\(--ctl\)|var\(--icon\)|auto|none|0|100%|inherit)$/.test(v) && !/\.device\b/.test(r.sel)) systemProblems.push('control sets its own height: ' + r.sel + ' ' + p + ': ' + v)

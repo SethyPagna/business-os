@@ -1,7 +1,7 @@
 'use strict'
 
 ;(function (root) {
-  const { h, ic, art, tick, win, popover, popOptions, foldRow, customerDialog } = root.BOSUI
+  const { h, ic, art, tick, win, popover, popOptions, foldRow, customerDialog, req } = root.BOSUI
   const core = root.BOSCore
   const screens = root.BOSScreens || (root.BOSScreens = {})
 
@@ -153,15 +153,23 @@
       const unit = () => { const l = lineNow(); return l ? core.unitOf(l, data.products) : price }
       const usdIn = h('input', { class: 'mb-in', type: 'text', inputmode: 'decimal', autocomplete: 'off', 'aria-label': T('price') + ' $: ' + p.name, data: { act: 'price-' + pid }, on: { keydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur() } }, blur: () => commitPrice('usd') } })
       const khrIn = h('input', { class: 'mb-in', type: 'text', inputmode: 'numeric', autocomplete: 'off', 'aria-label': T('price') + ' \u17DB: ' + p.name, data: { act: 'riel-' + pid }, on: { keydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur() } }, blur: () => commitPrice('khr') } })
-      const showPrice = () => { usdIn.value = (unit() / 100).toFixed(2); khrIn.value = String(Math.round(unit() * core.RATE / 100)) }
+      const priceErr = h('p', { class: 'err price-err', id: 'price-err-' + pid, role: 'alert', hidden: true }, T('price_wrong'))
+      // A price box holding text that is not a number keeps it, marked, until it is typed again.
+      const mark = (input, bad) => {
+        input.parentElement.classList.toggle('bad', bad)
+        if (bad) { input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', 'price-err-' + pid) } else { input.removeAttribute('aria-invalid'); input.removeAttribute('aria-describedby') }
+        priceErr.hidden = ![usdIn, khrIn].some((x) => x.getAttribute('aria-invalid'))
+      }
+      const showPrice = () => { usdIn.value = (unit() / 100).toFixed(2); khrIn.value = String(Math.round(unit() * core.RATE / 100)); mark(usdIn, false); mark(khrIn, false) }
       const commitPrice = (field) => {
         const l = lineNow()
         if (!l) return
-        const raw = (field === 'usd' ? usdIn : khrIn).value.trim().replace(',', '.')
+        const input = field === 'usd' ? usdIn : khrIn
+        const raw = input.value.trim().replace(',', '.')
         if (!raw) { showPrice(); return }
-        if (!/^(\d+\.?\d*|\.\d+)$/.test(raw)) { ctx.toast('money_precision_unavailable'); showPrice(); return }
+        if (!/^(\d+\.?\d*|\.\d+)$/.test(raw)) { mark(input, true); return }
         const cents = field === 'usd' ? Math.ceil(Number(raw) * 100 - 1e-9) : Math.ceil(Number(raw) * 100 / core.RATE - 1e-9)
-        if (l.ld && l.ld.type === 'usd' && l.ld.value && core.toCents(l.ld.value) > cents) { ctx.toast('sale_discount_exceeds_price', p.name); showPrice(); return }
+        if (l.ld && l.ld.type === 'usd' && l.ld.value && core.toCents(l.ld.value) > cents) { ctx.toast('disc_line_big'); showPrice(); return }
         l.price = cents === price ? null : cents
         ctx.changed()
         showPrice()
@@ -173,7 +181,7 @@
         const next = Object.assign({}, cur, patch)
         if (next.type === 'pct' && Number(next.value) > 100) next.value = '100'
         if (core.lineDiscBad(unit(), next)) {
-          ctx.toast('sale_discount_exceeds_price', p.name)
+          ctx.toast('disc_line_big')
           ldIn.value = cur.value
           return
         }
@@ -182,7 +190,9 @@
       }
       const ldClear = h('button', { type: 'button', class: 'ibtn flat sm', 'aria-label': T('clear'), title: T('clear'), hidden: true, data: { act: 'ld-clear-' + pid }, on: { click: () => { const l = lineNow(); if (l) { l.ld = null; ctx.changed() } } } }, ic('x'))
       const ldSave = h('small', { class: 'line-save' })
-      const ldErr = h('p', { class: 'err disc-err', role: 'alert', hidden: true }, T('sale_discount_exceeds_price'))
+      const ldErr = h('p', { class: 'err disc-err', role: 'alert', hidden: true }, T('disc_line_big'))
+      usdIn.addEventListener('input', () => mark(usdIn, false))
+      khrIn.addEventListener('input', () => mark(khrIn, false))
       const ldBtn = (type, label) => h('button', { type: 'button', 'aria-pressed': 'false', data: { act: 'ld-' + type + '-' + pid }, on: { click: () => { const l = lineNow(); setLd({ type, value: l && l.ld && l.ld.type === type ? l.ld.value : '' }) } } }, label)
       const ldSeg = h('div', { class: 'seg2', role: 'group', 'aria-label': T('discount') }, ldBtn('pct', '%'), ldBtn('usd', '$'))
       const ldIn = h('input', { class: 'mb-in', type: 'text', inputmode: 'decimal', placeholder: '0.00', 'aria-label': T('discount') + ': ' + p.name, data: { act: 'ldisc-' + pid }, on: { blur: () => { const l = lineNow(); ldIn.value = l && l.ld ? l.ld.value : '' }, input: (e) => { const v = e.target.value.replace(',', '.').replace(/[^\d.]/g, ''); setLd({ value: v }) } } })
@@ -191,7 +201,7 @@
       const el = h('li', { class: 'line', data: { pid } },
         h('div', { class: 'line-top' },
           h('span', { class: 'line-name' }, p.name, lotEl),
-          h('span', { class: 'line-shop' }, T('shop') + ' *'),
+          h('span', { class: 'line-shop' }, T('shop'), req()),
           h('button', { type: 'button', class: 'rm', 'aria-label': T('remove') + ': ' + p.name, data: { act: 'rm-' + pid }, on: { click: () => removeLine(pid) } }, ic('x'))),
         h('div', { class: 'line-mid' },
           h('div', { class: 'stepper' },
@@ -200,6 +210,7 @@
             h('button', { type: 'button', 'aria-label': T('more') + ': ' + p.name, data: { act: 'qty-plus-' + pid, hint: idx === 0 ? 'h_qty' : null }, on: { click: () => setQty(pid, 1) } }, '+')),
           h('label', { class: 'mbox' }, h('i', null, '$'), usdIn),
           h('label', { class: 'mbox' }, khrIn, h('i', { class: 'sfx' }, '\u17DB'))),
+        priceErr,
         h('div', { class: 'line-disc' },
           h('span', null, T('discount')),
           ldSeg,
@@ -214,7 +225,7 @@
           const net = l.qty * core.unitOf(l, data.products) - off
           const ld = l.ld
           if (document.activeElement !== qty) qty.value = String(l.qty)
-          if (document.activeElement !== usdIn && document.activeElement !== khrIn) showPrice()
+          if (document.activeElement !== usdIn && document.activeElement !== khrIn && priceErr.hidden) showPrice()
           lotEl.textContent = l.lot || ''
           tick(total, net, core.usd)
           lr.textContent = core.riel(net)
@@ -494,6 +505,8 @@
         const bad = p.method === 'cash' && !core.rielCashValid(p.khr)
         r.khrBox.classList.toggle('bad', bad)
         r.err.hidden = !bad
+        r.err.setAttribute('id', 'pay-err' + sfx)
+        if (bad) { r.khr.setAttribute('aria-invalid', 'true'); r.khr.setAttribute('aria-describedby', 'pay-err' + sfx) } else { r.khr.removeAttribute('aria-invalid'); r.khr.removeAttribute('aria-describedby') }
         if (payRowsEl.children[i] !== r.row) payRowsEl.insertBefore(r.row, payRowsEl.children[i] || null)
       })
       rowMap.forEach((r, p) => { if (!seen.has(p)) { r.row.remove(); rowMap.delete(p) } })
@@ -574,7 +587,7 @@
       const many = orderCount > 1
       const closeItem = many ? [{ get text () { return closeName() }, icon: 'x', act: 'order-close', run: () => closeOrder(st.cur) }] : []
       orderRow = foldRow({ label: T('orders_label'), more: T('more_actions'), onText: T('fold_on'), act: 'orders', btn: 'order-chip', fill: phone, current: st.cur, onPick: switchOrder,
-        items: st.orders.map((o, i) => ({ v: i, text: T('pos_order_n', { n: i + 1 }), act: 'order-' + (i + 1), n: () => orderQty(i) || '' })),
+        items: st.orders.map((o, i) => ({ v: i, text: T('pos_order_n', { n: i + 1 }), short: String(i + 1), act: 'order-' + (i + 1), n: () => orderQty(i) || '' })),
         extras: phone ? closeItem.concat({ text: T('shift'), icon: 'cash', act: 'shift', run: openShift }) : [] })
       orderStrip.replaceChildren(...[orderRow, many && !phone ? closeBtn : null, addBtn].filter(Boolean))
     }
@@ -1242,7 +1255,7 @@
 
     const TABS = [['receipt_fields', 'list', paintFields], ['rs_order', 'list', paintOrder], ['rs_delivery', 'truck', paintDelivery], ['rs_style', 'palette', paintStyle], ['rs_language', 'globe', paintLang], ['rs_footer', 'type', paintFooter], ['rs_qr', 'qr', paintQr], ['print', 'print', paintPrint]]
     const tabRow = foldRow({ label: T('receipt_settings'), more: T('more_actions'), onText: T('fold_on'), act: 'rs-tab', fill: true, current: S.rsTab || 0, onPick: (i) => { S.rsTab = i; ctx.changed() },
-      items: TABS.map(([k, icon], i) => ({ v: i, text: T(k), icon, act: 'rs-tab-' + i })) })
+      items: TABS.map(([k, icon], i) => ({ v: i, text: T(k), short: T(k), icon, act: 'rs-tab-' + i })) })
     const tabBtns = TABS.map((t, i) => tabRow.button(i))
     tabRow.addEventListener('keydown', (e) => {
       const seen = tabBtns.filter((b) => b.parentNode && b.parentNode.classList.contains('fold-row'))

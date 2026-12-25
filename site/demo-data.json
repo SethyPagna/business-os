@@ -2291,9 +2291,9 @@
    "src": "app:quantity"
   },
   "disc_too_big": {
-   "en": "Discount is more than the total",
-   "km": "ការបញ្ចុះតម្លៃលើសពីសរុប",
-   "src": "own"
+   "en": "More than the total",
+   "km": "លើសសរុប",
+   "src": "own, km draft"
   },
   "show_date": {
    "en": "Date",
@@ -2370,7 +2370,7 @@
    "km": "ចាប់ពីកញ្ចប់ Pro",
    "src": "site"
   },
-  "riel_cash_error": { "en": "Cash riel must be whole 100៛ notes.", "km": "រៀលសាច់ប្រាក់ ត្រូវគត់ ១០០៛។", "src": "app:riel_cash_not_hundreds" },
+  "riel_cash_error": { "en": "Whole 100៛ notes only", "km": "ត្រូវគត់ ១០០៛", "src": "own, km draft" },
   "loyalty_pro": { "en": "Loyalty: from Pro", "km": "ពិន្ទុសមាជិក៖ ចាប់ពីកញ្ចប់ Pro", "src": "site: app:loyalty_points + from_pro" },
   "a_till": {
    "en": "POS",
@@ -2623,9 +2623,9 @@
    "src": "own (idea from tour:contacts-customer-detail)"
   },
   "h_add": {
-   "en": "Only the name is required",
-   "km": "តម្រូវតែឈ្មោះប៉ុណ្ណោះ",
-   "src": "tour:contacts-customers"
+   "en": "A name is enough",
+   "km": "មានតែឈ្មោះក៏បាន",
+   "src": "own, km draft"
   },
   "c_before": { "en": "Before", "km": "ស្តុកពីមុន", "src": "app:before_qty" },
   "c_last": { "en": "Last checked", "km": "ពិនិត្យចុងក្រោយ", "src": "app:inventory_check_last_checked" },
@@ -2740,8 +2740,8 @@
   "pos_cash_change": { "en": "Change (cash)", "km": "ប្រាក់អាប់ (សាច់ប្រាក់)", "src": "app:pos_cash_change" },
   "change": { "en": "Change", "km": "ប្រាក់អាប់", "src": "app:change" },
   "short": { "en": "short", "km": "ខ្វះ", "src": "app:short" },
-  "sale_discount_exceeds_price": { "en": "A fixed discount cannot be larger than the item price. Lower the discount or raise the price.", "km": "ការបញ្ចុះតម្លៃចំនួនថេរមិនអាចធំជាងតម្លៃទំនិញបានទេ។ សូមបន្ថយការបញ្ចុះតម្លៃ ឬបង្កើនតម្លៃ។", "src": "app:sale_discount_exceeds_price" },
-  "money_precision_unavailable": { "en": "Pricing update is not ready. Refresh, then try again.", "km": "ការធ្វើបច្ចុប្បន្នភាពតម្លៃមិនទាន់រួចរាល់ទេ។ សូមផ្ទុកទំព័រឡើងវិញ រួចព្យាយាមម្ដងទៀត។", "src": "app:money_precision_unavailable" },
+  "disc_line_big": { "en": "More than the price", "km": "លើសតម្លៃ", "src": "own, km draft" },
+  "price_wrong": { "en": "Numbers only, like 4.50", "km": "វាយតែលេខ ដូចជា 4.50", "src": "own, km draft" },
   "pos_order_n": {"en":"Order {n}","km":"ការបញ្ជាទិញ {n}","src":"app:pos_order_n"},
   "scan_barcode": {"en":"Scan Barcode","km":"ស្កេនបាកូដ","src":"app:scan_barcode"},
   "in_stock": {"en":"In Stock","km":"មានស្តុក","src":"app:in_stock"},
@@ -2908,7 +2908,7 @@
   "rc_qr_add_social_link": { "en": "Add social link", "km": "បន្ថែមតំណបណ្ដាញសង្គម", "src": "app:qr_add_social_link" },
   "rc_sales_receipt_title": { "en": "80 × 50mm ABA Sales Receipt", "km": "វិក្កយបត្រលក់ ABA 80 × 50mm", "src": "app:sales_receipt_title" },
   "rc_sales_receipt_enabled": { "en": "Use compact 80 × 50mm sales receipt", "km": "ប្រើវិក្កយបត្រ 80 × 50mm", "src": "app:sales_receipt_enabled" },
-  "rc_sales_receipt_enabled_desc": { "en": "Shows shop and customer details, total, ABA payment details, and an optional payment note.", "km": "បង្ហាញព័ត៌មានហាង អតិថិជន សរុប ព័ត៌មានទូទាត់ ABA និងកំណត់ចំណាំទូទាត់ (ស្រេចចិត្ត)។", "src": "own" },
+  "rc_sales_receipt_enabled_desc": { "en": "Shows shop and customer details, total, ABA payment details, and a payment note if there is one.", "km": "បង្ហាញព័ត៌មានហាង អតិថិជន សរុប ព័ត៌មានទូទាត់ ABA និងកំណត់ចំណាំទូទាត់ បើមាន។", "src": "own, km draft" },
   "rc_aba_account_name": { "en": "ABA account name", "km": "ឈ្មោះគណនី ABA", "src": "app:aba_account_name" },
   "rc_aba_account_number": { "en": "ABA account number", "km": "លេខគណនី ABA", "src": "app:aba_account_number" },
   "rc_aba_qr_image": { "en": "ABA QR image URL", "km": "តំណរូប QR ABA", "src": "app:aba_qr_image" },

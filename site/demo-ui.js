@@ -302,7 +302,7 @@
         const cut = short && it.short
         b.querySelector('.fold-t').textContent = cut ? it.short : it.text
         if (cut) {
-          b.setAttribute('aria-label', it.text + (it.n ? ' ' + it.n() : ''))
+          b.setAttribute('aria-label', it.text + (it.n && String(it.n()) ? ' ' + it.n() : ''))
           b.setAttribute('title', it.text)
         } else {
           b.removeAttribute('aria-label')
@@ -382,7 +382,8 @@
       name.removeAttribute('aria-invalid')
       name.removeAttribute('aria-describedby')
     })
-    const lab = (k, el, star) => h('label', null, h('span', null, T(k) + (star ? ' *' : '')), el)
+    name.setAttribute('aria-required', 'true')
+    const lab = (k, el, star) => h('label', null, h('span', null, T(k), star ? req() : null), el)
     const body = h('div', { class: 'form' }, h('div', null, lab('name', name, true), err), lab('phone_number', phoneIn), lab('email', emailIn), lab('membership_number', memIn), lab('gender', genIn), lab('contact_options', conIn))
     const save = () => {
       const v = name.value.trim()
@@ -420,5 +421,8 @@
       r.act ? h('button', { type: 'button', class: 'rowbtn', data: { act: r.act }, on: { click: r.run } }, face) : h('div', { class: 'rowbtn' }, face))
   }))
 
-  root.BOSUI = { h, ic, art, tick, seg, reduced, topTabs, NS, win, popover, popOptions, foldRow, closeMenu, customerDialog, rowList }
+  // The star of a needed field.
+  const req = () => h('i', { class: 'req', 'aria-hidden': 'true' }, '*')
+
+  root.BOSUI = { h, ic, art, tick, seg, reduced, topTabs, NS, win, popover, popOptions, foldRow, closeMenu, customerDialog, rowList, req }
 })(window)

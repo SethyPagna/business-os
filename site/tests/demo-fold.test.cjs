@@ -565,7 +565,7 @@ check('on the phone the last height given to the dashboard is 100%', () => {
 })
 check('"?" marks are hidden while the ring is on', () => assert.ok(/display:\s*none/.test(bodyOf('.layer:has(.ring.on) .marks'))))
 check('the ring layer clips, so a ring left from the wide view cannot make the screen scroll', () => assert.ok(/overflow:\s*hidden;\s*overflow:\s*clip;/.test(bodyOf('.layer'))))
-check('the name error text is dark', () => assert.ok(/color:\s*var\(--app-ink\)/.test(bodyOf('.form .err'))))
+check('the name error text is dark', () => assert.ok(/color:\s*var\(--app-ink\)/.test(bodyOf('.err'))))
 
 check('lists keep the wheel only where the demo is pinned', () => {
   const pin = demoSrc.match(/const PIN_QUERY = '([^']+)'/)[1]
@@ -1700,6 +1700,160 @@ check('phone: the guided plays still find their controls in the page', () => {
   for (const [env, act] of [[till, 'cust-search'], [customers, 'add-customer'], [count, 'submit']]) assert.ok(env.act(act), act)
   ;(till.act('cust-search').on.input || []).forEach((f) => f({ target: { value: 'sre' } }))
   assert.ok(till.act('cust-c1'), 'cust-c1')
+})
+
+// The two rows the layout check found with one choice. A full button is made 200 px wide here and a short one 80,
+// so one full button fits a 300 px row and three short ones do. Real letter widths are measured in a browser.
+const shortRow = (which, lang) => {
+  const env = stage(true, lang)
+  env.width = 2000
+  if (which === 'rs-tab') {
+    env.S.rsOpen = {}
+    env.draw('receiptsettings')
+  } else {
+    env.draw('till')
+    for (let i = 0; i < 3; i += 1) { env.act('order-add').click(); env.fit() }
+  }
+  const first = which === 'rs-tab' ? 'rs-tab-0' : 'order-1'
+  const row = () => env.act(first).parentNode
+  const box = () => row().parentNode
+  const fit = (w) => {
+    const b = box()
+    b.w = w
+    b.fit()
+  }
+  return { env, row, box, fit }
+}
+for (const which of ['rs-tab', 'orders']) {
+  check(which + ': every choice has a short word, and a short one keeps its full name', () => {
+    for (const lang of ['en', 'km']) {
+      const { env, row, box, fit } = shortRow(which, lang)
+      const n = Number(box().getAttribute('data-n'))
+      assert.ok(n >= 4, 'choices: ' + n)
+      const probe = box().querySelector('.fold-probe').children
+      assert.strictEqual(probe.length, 2 * n, 'no short words')
+      const full = probe.slice(0, n).map((c) => c.querySelector('.fold-t').textContent)
+      const short = probe.slice(n).map((c) => c.querySelector('.fold-t').textContent)
+      assert.deepStrictEqual(short, which === 'rs-tab' ? full : full.map((x, i) => String(i + 1)))
+      env.doc.faceWidth = (el) => (which === 'rs-tab' ? (el.querySelector('svg') ? 200 : 80) : (el.textContent.startsWith(full[0].slice(0, 3)) ? 200 : 80))
+      fit(2000)
+      for (const b of row().children) {
+        assert.strictEqual(b.getAttribute('aria-label'), null)
+        assert.strictEqual(b.getAttribute('title'), null)
+      }
+      fit(300)
+      assert.ok(box().classList.contains('is-short') && row().children.length >= 2, 'one choice only: ' + row().children.length)
+      for (const b of row().children) {
+        const i = Number(b.dataset.act.split('-').pop()) - (which === 'orders' ? 1 : 0)
+        assert.strictEqual(b.querySelector('.fold-t').textContent, short[i])
+        assert.strictEqual(b.getAttribute('aria-label'), full[i], b.dataset.act)
+        assert.strictEqual(b.getAttribute('title'), full[i], b.dataset.act)
+      }
+      env.doc.faceWidth = () => 80
+    }
+  })
+}
+
+check('no string says optional or required, in either language', () => {
+  const said = Object.keys(strings).filter((k) => /\b(optional|required|needed)\b/i.test(strings[k].en) || /ស្រេចចិត្ត|មិនបង្ខំ|តម្រូវ|ចាំបាច់/.test(strings[k].km))
+  assert.deepStrictEqual(said, [])
+})
+check('customer window: a star marks the one needed field', () => {
+  for (const lang of ['en', 'km']) {
+    const env = stage(true, lang)
+    window.BOSUI.customerDialog(env.ctx, null, () => {})
+    const name = env.act('add-name')
+    const stars = env.q('.form').querySelectorAll('.req')
+    assert.strictEqual(stars.length, 1, 'stars: ' + stars.length)
+    assert.ok(name.parentNode.contains(stars[0]))
+    assert.strictEqual(stars[0].textContent, '*')
+    assert.strictEqual(stars[0].getAttribute('aria-hidden'), 'true')
+    assert.strictEqual(name.getAttribute('aria-required'), 'true')
+    assert.strictEqual(env.q('.form').querySelectorAll('label').filter((l) => l.textContent.includes('*')).length, 1)
+    env.S.till.cart = [{ pid: 'rose-serum', qty: 1 }]
+    env.draw('till')
+    assert.ok(env.q('.line-shop').querySelector('.req'), 'the shop of a line')
+  }
+  assert.ok(/(^|[;\s])color:\s*var\(--app-red\)/.test(bodyOf('.req')))
+})
+check('error messages have dark text on a soft red box', () => {
+  for (const sel of ['.err', '.pay-err']) {
+    const body = bodyOf(sel)
+    assert.ok(/(^|[;\s])color:\s*var\(--app-ink\)/.test(body) && /background:\s*var\(--app-red-soft\)/.test(body), sel)
+    assert.ok(!/(^|[;\s])color:\s*var\(--app-red\)/.test(body), sel)
+  }
+  assert.ok(/(^|[;\s])color:\s*var\(--app-ink\)/.test(bodyOf('.tn-short')) && !/var\(--app-red\)/.test(bodyOf('.tn-short')))
+  assert.ok(/outline:\s*2px solid var\(--app-ring-bad\)/.test(bodyOf('.mbox.bad')))
+})
+const oneLine = () => {
+  const env = stage(true, 'en')
+  env.S.till.cart = [{ pid: 'rose-serum', qty: 1 }]
+  return env
+}
+const fire = (el, type) => (el.on[type] || []).slice().forEach((f) => f({ target: el, preventDefault () {} }))
+check('a riel amount that is not whole 100s marks its box and names the message', () => {
+  const env = oneLine()
+  env.S.till.pays = [{ method: 'cash', usd: '', khr: '14720' }]
+  env.draw('till')
+  // The row names its boxes through dataset, which the small DOM does not keep: method, dollars, riel.
+  const khr = env.q('.pay-line').querySelectorAll('input')[2]
+  assert.strictEqual(khr.getAttribute('aria-invalid'), 'true')
+  const msg = env.q('.pay-err')
+  assert.strictEqual(msg.hidden, false)
+  assert.ok(msg.getAttribute('id') && khr.getAttribute('aria-describedby') === msg.getAttribute('id'))
+  khr.value = '14700'
+  fire(khr, 'input')
+  env.screen.refresh()
+  assert.strictEqual(khr.getAttribute('aria-invalid'), null)
+  assert.strictEqual(khr.getAttribute('aria-describedby'), null)
+})
+check('a price that is not a number stays in its box, marked, until it is typed again', () => {
+  for (const act of ['price-rose-serum', 'riel-rose-serum']) {
+    const env = oneLine()
+    env.draw('till')
+    const said = []
+    env.ctx.toast = (k) => said.push(k)
+    const input = env.act(act)
+    const sum = () => env.q('.line-sum').textContent
+    const before = sum()
+    input.value = 'abc'
+    fire(input, 'blur')
+    env.screen.refresh()
+    assert.strictEqual(input.value, 'abc', 'the typed text is gone')
+    assert.ok(input.parentNode.classList.contains('bad'))
+    assert.strictEqual(input.getAttribute('aria-invalid'), 'true')
+    const msg = env.q('.price-err')
+    assert.strictEqual(msg.hidden, false)
+    assert.strictEqual(msg.textContent, strings.price_wrong.en)
+    assert.strictEqual(input.getAttribute('aria-describedby'), msg.getAttribute('id'))
+    assert.strictEqual(sum(), before)
+    assert.strictEqual(env.S.till.cart[0].price, undefined)
+    assert.deepStrictEqual(said, [])
+    input.value = '4'
+    fire(input, 'input')
+    assert.ok(!input.parentNode.classList.contains('bad') && msg.hidden)
+    assert.strictEqual(input.getAttribute('aria-invalid'), null)
+    assert.strictEqual(input.getAttribute('aria-describedby'), null)
+  }
+})
+const siteCss = read('styles.css').replace(/\/\*[\s\S]*?\*\//g, '')
+const siteRules = [...siteCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ sel: m[1].trim(), body: m[2] }))
+const radiusOf = (list, sel) => list.filter((r) => r.sel.split(',').some((s) => s.trim() === sel)).map((r) => (r.body.match(/border-radius:\s*([^;]+)/) || [])[1]).filter(Boolean).map((v) => v.trim())
+check('chips are rectangles; avatars, switches, marks and number bubbles stay round', () => {
+  for (const sel of ['.app .pill', '.tag-wait', '.chip', '.dv-chip', '.hist-tag', '.sh-pill', '.st-pill']) assert.deepStrictEqual(radiusOf(rules, sel), ['var(--app-r-chip)'], sel)
+  for (const sel of ['.pill', '.pill-tag', '.tag', '.cell-tag']) assert.deepStrictEqual(radiusOf(siteRules, sel), ['var(--r-chip)'], sel)
+  for (const sel of ['.order-chip', '.order-add', '.popm-opt']) assert.deepStrictEqual(radiusOf(rules, sel), ['var(--app-r)'], sel)
+  for (const sel of ['.avatar', '.sw-track', '.sw-lite', '.hmark', '.stbtn', '.badge', '.fbadge', '.order-strip .n', '.rm', '.sh-x', '.frame-bar i']) assert.deepStrictEqual(radiusOf(rules, sel), ['var(--app-r-pill)'], sel)
+  assert.ok(/--app-r-chip:\s*4px/.test(css) && /--r-chip:\s*4px/.test(siteCss))
+})
+check('the short error texts have at most 24 letters', () => {
+  for (const k of ['disc_line_big', 'disc_too_big', 'riel_cash_error', 'price_wrong']) assert.ok(strings[k] && strings[k].en.length <= 24, k + ' ' + (strings[k] && strings[k].en.length))
+})
+check('round 5 leaves no dead key or rule, and the order close button takes a press of 32 px', () => {
+  for (const k of ['sale_discount_exceeds_price', 'money_precision_unavailable']) assert.strictEqual(strings[k], undefined, k)
+  assert.ok(!rules.some((r) => r.sel.includes('.form .err')))
+  assert.ok(!/cursor/.test(bodyOf('.line-shop')))
+  assert.ok(/position:\s*relative/.test(bodyOf('.otab-x')) && /inset:\s*-6px/.test(bodyOf('.otab-x::after')) && /content:\s*""/.test(bodyOf('.otab-x::after')))
 })
 
 // Last: it looks at focus after the screen's own promise.
