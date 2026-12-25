@@ -676,6 +676,56 @@ async function mainBody() {
       })
     }
 
+    // What the other tills learn while `act` runs: the products cache version moves, and live frames name the product.
+    const toldDuring = async (act) => {
+      const cache = await H.cacheVersion(), mark = H.frames.length
+      const answer = await act()
+      await H.settle()
+      const frames = H.syncFrames(mark).filter(f => f.payload)
+      return { answer, bumped: await H.cacheVersion() > cache,
+        products: frames.filter(f => f.channel === 'products').map(f => f.payload.id), inventory: frames.filter(f => f.channel === 'inventory').map(f => f.payload.productId) }
+    }
+    const save = (body) => H.api('POST', '/api/products', body, { as: 'manager' })
+
+    await check('F17', 'REFRESH: a join with NO starting quantity whose lost answer is recovered at once still tells the other tills', 'high', async (t) => {
+      const e = await existing(H)
+      await H.control('ackloss', { faults: [{ pattern: 'INSERT INTO product_cost_entries', times: 1, message: 'D1_ERROR: Network connection lost' }] })
+      const told = await toldDuring(() => save(createBody(e, { stock_quantity: 0 })))
+      t.eq('the fault really fired once', (await H.controlGet('ackloss/result'))[0].hits, 1)
+      await H.disarm()
+      t.eq('answered from the stored join', [told.answer.status, told.answer.body && told.answer.body.replayed], [200, true])
+      t.eq('cache version moved, one products frame for this product', [told.bumped, told.products], [true, [e.id]])
+    })
+
+    for (const [id, what, isNew] of [['F18', 'a NEW product', true], ['F19', 'a join', false]]) {
+      await check(id, 'REFRESH: ' + what + ' with starting stock is stored and its answer lost; Save again tells the other tills, for the product and its stock', 'high', async (t) => {
+        const e = isNew ? { name: 'CF New ' + (++seq), clean: '88700' + String(seq).padStart(8, '0') } : await existing(H)
+        const body = createBody(e)
+        await H.control('ackloss', { faults: [{ pattern: 'INSERT INTO branch_batch_stock', times: 1, message: 'D1_ERROR: Network connection lost' }] })
+        const lost = await toldDuring(() => save(body))
+        t.eq('the fault really fired once', (await H.controlGet('ackloss/result'))[0].hits, 1)
+        await H.disarm()
+        t.eq('the first press is "outcome unknown" and nobody is told', [lost.answer.status, lost.bumped, lost.products, lost.inventory], [503, false, [], []])
+        const productId = (await H.q1('SELECT id FROM products WHERE name=?', e.name)).id
+        const again = await toldDuring(() => save(body))
+        t.eq('Save again answers the stored result', [again.answer.status, again.answer.body && again.answer.body.replayed], [200, true])
+        t.eq('cache version moved, one frame for the product and one for its stock', [again.bumped, again.products, again.inventory], [true, [productId], [productId]])
+        t.eq('the stock is there once', (await H.q1('SELECT stock_quantity q FROM products WHERE id=?', productId)).q, isNew ? 7 : 10)
+      })
+    }
+
+    await check('F20', 'REFRESH: Save again after the joined product was renamed answers the stored join and tells the other tills', 'high', async (t) => {
+      const e = await existing(H)
+      const body = createBody(e, { stock_quantity: 0 })
+      t.eq('the join is saved', (await save(body)).status, 200)
+      await H.q("UPDATE products SET name=?, name_key=?, barcode=? WHERE id=?", e.name + ' renamed', e.name.toLowerCase() + ' renamed', '9' + e.clean, e.id)
+      await H.settle()
+      const again = await toldDuring(() => save(body))
+      t.eq('answered from the stored join', [again.answer.status, again.answer.body && again.answer.body.replayed, again.answer.body && again.answer.body.item && again.answer.body.item.id], [200, true, e.id])
+      t.eq('cache version moved, one products frame for this product', [again.bumped, again.products], [true, [e.id]])
+      t.eq('no second product', (await H.q1('SELECT COUNT(*) n FROM products WHERE name=?', e.name)).n, 0)
+    })
+
     await check('F9', 'control: a fold with NO starting quantity behaves as before (200, barcode cleaned, no lot, no movement, no request id needed)', 'control', async (t) => {
       const e = await existing(H)
       const before = await ledger(H, e)
