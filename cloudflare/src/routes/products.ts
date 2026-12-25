@@ -40,7 +40,7 @@ import { admitRequestBody } from '../lib/requestBodyGuard'
 import { audit, buildAuditStatement, changedFields, isSecretShapedAuditKey } from '../lib/audit'
 import { getPlanLimits } from '../lib/planTier'
 import { countProductDataGaps, findOpenConflictMarkRequest, listProductDataGaps, parseProductConflictMarkInput, parseProductDataGapKind, preflightProductConflictMark, ProductConflictMarkError, readConfirmedValue, setProductConflictMark } from '../lib/productDataGaps'
-import { fillProductDetails, listMissingDetails, mergeBrandSpellings, parseBrandMergeBody, parseProductFillBody, ProductFillError } from '../lib/productFillDetails'
+import { fillProductDetails, listMissingDetails, BRAND_LIBRARY_CHANGED, mergeBrandSpellings, parseBrandMergeBody, parseProductFillBody, ProductFillError } from '../lib/productFillDetails'
 import type { PossiblySameProductCluster, PossiblySameProductEntry } from '../lib/productIdentity'
 import { absorbedBarcodes, keeperFollowsBarcode, listTwinDismissals, productIdsInOneCluster } from '../lib/productIdentity'
 import { barcodeIdentityMatches, canonicalProductBarcode, findDuplicateProductGroups, findPossiblySameProductClusters, findSameIdentityProduct, identityBarcodeKey, identityBarcodeLeadingZeroFoldSql, isRealBarcode, normalizeProductClusterKey, sqliteNameKey, productsShareExactIdentity, resolveProductIdentityEdit } from '../lib/productIdentity'
@@ -6940,7 +6940,7 @@ app.post('/data-gaps/merge-brands', async (c) => {
     const result = await mergeBrandSpellings(getDb(c.env), { id: actorId(user), name: actorSnapshot(user) }, from, to)
     if (result.products) {
       await bumpVersions(c.env, ['products', 'settings'])
-      c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'rename-brand' }))
+      c.executionCtx.waitUntil(Promise.all([broadcast(c.env, 'products', { action: 'rename-brand' }), broadcast(c.env, 'settings', BRAND_LIBRARY_CHANGED)]))
     }
     return c.json({ success: true, ...result })
   } catch (error) {

@@ -4516,11 +4516,12 @@ const APPLIERS: Record<string, UndoApplierDef> = {
     action: 'manage_lookups',
     run: async (payload, ctx) => {
       if (!ctx.user) throw new UndoConflictError('The signed-in user is required to replay this action.')
-      const { replayProductFill } = await import('./productFillDetails')
+      const { BRAND_LIBRARY_CHANGED, replayProductFill } = await import('./productFillDetails')
       const { actorId } = await import('./actorSnapshot')
       const ids = await replayProductFill(getDb(ctx.env), { id: actorId(ctx.user), name: actorSnapshot(ctx.user) }, ctx.direction, payload)
       await bumpChange(ctx, payload.library ? ['products', 'settings'] : ['products'])
       await announceChange(ctx, 'products', { action: 'update', id: ids[0] })
+      if (payload.library) await announceChange(ctx, 'settings', BRAND_LIBRARY_CHANGED)
     },
   },
   // Payload shape: { applier: 'supplier.backfill', snapshot_id }. The snapshot

@@ -99,6 +99,18 @@ const byId = id => list.products.find(p => p.id === id)
     assert.equal(byId(ids.unknown).brand, null)
   })
 
+  await check('one stray product does not make a line a brand of its own; a very short brand needs a product of its own', async () => {
+    const row = (id, name, brand) => ({ id, name, brand, brands: null, category: 'x', categories: null })
+    const line = Array.from({ length: 36 }, (_, i) => row(i + 1, `Anessa Milk ${i}`, 'Shiseido'))
+    const suggested = (rows, name) => lib.suggestMissingDetails([...rows, row(999, name, null)]).products[0].brand
+    assert.deepEqual(suggested([...line, row(90, 'Anessa Gel', 'Anessa')], 'Anessa Spray'), { value: 'Shiseido', source: 'learned' }, '36 of 37 are the parent brand')
+    assert.equal(suggested([...line.slice(0, 2), row(90, 'Anessa Gel', 'Anessa')], 'Anessa Spray'), null, 'unclear: a person decides')
+    assert.deepEqual(suggested([row(1, 'Dior Rouge', 'Dior'), row(2, 'Dior Balm', 'Dior'), row(3, 'Dior Set', 'Gift')], 'Dior Lip'), { value: 'Dior', source: 'start' })
+    assert.deepEqual(suggested([row(1, 'Lip Glow', 'Fenty')], 'Fenty Gloss'), { value: 'Fenty', source: 'start' }, 'a brand in use, no product starts with it yet')
+    assert.equal(suggested([row(1, 'Mask', 'V')], 'V Neck Cream'), null, 'one letter, and no V product starts with it')
+    assert.deepEqual(suggested([row(1, 'SK Essence', 'SK')], 'SK Cream'), { value: 'SK', source: 'start' })
+  })
+
   await check('brand (b): words that belong to one brand in 95% of at least 3 products', async () => {
     assert.deepEqual(byId(ids.learnedRare).brand, { value: 'Rare Beauty', source: 'learned' })
     const rows = [
@@ -238,6 +250,15 @@ const byId = id => list.products.find(p => p.id === id)
 
   const spell = () => db.prepare("SELECT name, brand, brands, brand_compact FROM products WHERE name LIKE 'Lumi%' OR name='Multi' ORDER BY name").all()
   const merge = async (body, user = admin) => { h.setUser(user); return h.request('POST', '/data-gaps/merge-brands', body) }
+
+  await check('open tills are told about the brand list too, after a merge and after its Undo', async () => {
+    const read = (file) => require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', file), 'utf8')
+    const route = read('routes/products.ts').split("app.post('/data-gaps/merge-brands'")[1].split('\napp.')[0]
+    assert.match(route, /broadcast\(c\.env, 'settings', BRAND_LIBRARY_CHANGED\)/)
+    const undo = read('lib/undoAppliers.ts').split("'product.fill_details': {")[1].slice(0, 1200)
+    assert.match(undo, /if \(payload\.library\) await announceChange\(ctx, 'settings', BRAND_LIBRARY_CHANGED\)/)
+    assert.deepEqual(lib.BRAND_LIBRARY_CHANGED, { action: 'update', keys: ['product_brand_options', 'product_brand_color_map'] })
+  })
 
   await check('merge needs manage_lookups and only merges spellings of one brand', async () => {
     const before = spell()

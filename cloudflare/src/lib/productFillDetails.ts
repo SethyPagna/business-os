@@ -93,6 +93,9 @@ function spellingCounts(lists: string[][]): Map<string, Array<[string, number]>>
   return new Map([...seen].map(([key, counts]) => [key, [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))]))
 }
 
+/** What open pages are told when the saved brand list changed. */
+export const BRAND_LIBRARY_CHANGED = { action: 'update', keys: ['product_brand_options', 'product_brand_color_map'] }
+
 const mostUsed = (counts: Map<string, Array<[string, number]>>): Map<string, string> =>
   new Map([...counts].map(([key, list]) => [key, list[0][0]]))
 
@@ -136,16 +139,17 @@ export function suggestMissingDetails(rows: FillProductRow[]): MissingDetails {
   const targets = parsed.filter((item) => !item.brands.length || !item.categories.length)
 
   // Count only the word groups a target can ask about.
+  const depth = Math.max(3, longestBrand)
   const prefixes = new Set<string>()
   for (const item of targets) {
     if (item.brands.length) continue
-    for (let size = 1; size <= Math.min(3, item.words.length); size++) prefixes.add(item.words.slice(0, size).join(' '))
+    for (let size = 1; size <= Math.min(depth, item.words.length); size++) prefixes.add(item.words.slice(0, size).join(' '))
   }
   const byPrefix: Tally = new Map()
   for (const item of parsed) {
     if (!item.brands.length) continue
     const brandKey = tokens(item.brands[0]).join(' ')
-    for (let size = 1; size <= Math.min(3, item.words.length); size++) {
+    for (let size = 1; size <= Math.min(depth, item.words.length); size++) {
       const prefix = item.words.slice(0, size).join(' ')
       if (brandKey && prefixes.has(prefix)) tally(byPrefix, prefix, brandKey)
     }
@@ -153,7 +157,12 @@ export function suggestMissingDetails(rows: FillProductRow[]): MissingDetails {
 
   const suggestBrand = (words: string[]): { key: string; source: FillSource } | null => {
     const start = startBrand(words)
-    if (start) return { key: start, source: 'start' }
+    if (start) {
+      // The products already filed decide: a line of a parent brand is not its own brand because one stray product says so.
+      const filed = byPrefix.get(start)
+      const own = filed?.get(start) ?? 0
+      if (own >= Math.max(0, ...(filed?.values() ?? [])) && (own > 0 || letterCount(start) > 2)) return { key: start, source: 'start' }
+    }
     for (let size = Math.min(3, words.length); size > 0; size--) {
       if (size === 1 && letterCount(words[0]) < 4) continue
       const found = winner(byPrefix.get(words.slice(0, size).join(' ')), 0.95)
