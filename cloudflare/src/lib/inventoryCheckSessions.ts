@@ -2,6 +2,7 @@ import type { D1Compat } from './db'
 import type { SessionUser } from './auth'
 import { resolveLowStockConfig, type LowStockConfig } from './lowStockSettings'
 import { canApproveInventoryCounts, canApproveInventoryCountTasks, ownCountBars, canIssueInventoryCountTasks, canWorkInventoryCountTasks, getInventoryCheckAccess, projectInventoryCheckProduct, validateInventoryCheckQuery } from './inventoryCheckAccess'
+import { unitsForViewer } from './countSpread'
 import { autoCloseParams, autoCloseTaskStatements, CHECKABLE_SQL, newerCountSql, readSessionCountedUnits, type StockUnit, closedTaskIds, closePickupsStatements, kindOf, OPEN_PICKUP_SQL, OPEN_TASK_COUNT_SQL, PICKUP_MEMBERSHIP, reopenParams, reopenTaskStatements, readTaskLeftToCount, reopenedTaskIds, TASK_COUNTABLE_SQL, taskItemCountableSql, taskLeftSql, TASK_MEMBERSHIP, taskCloseEventSql, taskOf, tasksCountedBy, taskCountedByActorSql } from './inventoryCheckTasks'
 import { buildInventoryCheckStockQuery, readInventoryCheckStock, resetInventoryCheckStockSchemaMemo, type InventoryCheckStockRow } from './inventoryCheckStock'
 import { buildInventoryCheckProductMembershipQuery } from './inventoryCheckProducts'
@@ -386,8 +387,9 @@ export async function getInventoryCheckSession(db: D1Compat, principal: Inventor
 export async function readInventoryCheckSessionUnits(db: D1Compat, principal: InventoryCheckPrincipal, id: string, limit: number, all = false): Promise<StockUnit[] | null> {
   const actor = await currentInventoryCheckActor(db, principal); await schemaReady(db)
   const session = await sessionRow(db, actor, id)
-  if (!getInventoryCheckAccess(actor).fields.stock) return null
-  const units = await readSessionCountedUnits(db, { organization: session.organization_id, id, limit })
+  const { fields } = getInventoryCheckAccess(actor)
+  if (!fields.stock) return null
+  const units = unitsForViewer(await readSessionCountedUnits(db, { organization: session.organization_id, id, limit }), fields.received)
   return all ? units : units.filter((unit) => unit.differs)
 }
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/

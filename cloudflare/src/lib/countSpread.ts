@@ -3,6 +3,10 @@
 import { allocateAcrossLots } from './productBatches'
 
 export type SpreadLine = { batchId: number; from: number; to: number }
+
+/** The units for a viewer: without the received-date field, no date by date figures. The total and the Set stay as they are. */
+export const unitsForViewer = <T extends { spread?: unknown }>(units: T[], seesDates: boolean): T[] =>
+  seesDates ? units : units.map(({ spread: _spread, ...unit }) => unit as T)
 const EPSILON = 0.000000001
 // Quantities with decimals: 0.3 - 0.1 must leave 0.1 on the next date, not 0.10000000000000002.
 const exact = (value: number): number => Math.round(value * 1e9) / 1e9

@@ -14,7 +14,7 @@ function load(file) {
   new Function('require', 'module', 'exports', source)(id => id.startsWith('.') ? load(path.resolve(path.dirname(file), id.endsWith('.ts') ? id : `${id}.ts`)) : require(id), module, module.exports)
   return module.exports
 }
-const { spreadTotal } = load(path.join(__dirname, '../src/lib/countSpread.ts'))
+const { spreadTotal, unitsForViewer } = load(path.join(__dirname, '../src/lib/countSpread.ts'))
 
 const dates = (...quantities) => quantities.map((quantity, index) => ({ batchId: index + 1, quantity }))
 const line = (batchId, from, to) => ({ batchId, from, to })
@@ -35,4 +35,8 @@ assert.deepEqual(spreadTotal([], 0, 3), { lines: [], uncovered: 0 })
 assert.deepEqual(spreadTotal(dates(0.1, 0.2), 0.3, 0.1), { lines: [line(1, 0.1, 0), line(2, 0.2, 0.1)], uncovered: 0 })
 assert.deepEqual(spreadTotal(dates(0.1, 0.2), 0.3, 0.1 + 0.2), { lines: [], uncovered: 0 })
 assert.deepEqual(spreadTotal(dates(6), 16, 5), { lines: [line(1, 6, 0)], uncovered: 5 })
+const unit = { product_id: 1, counted: 12, stock_now: 16, batch_id: 3, spread: [line(1, 2, 0)] }
+assert.deepEqual(unitsForViewer([unit], true), [unit])
+assert.deepEqual(unitsForViewer([unit], false), [{ product_id: 1, counted: 12, stock_now: 16, batch_id: 3 }], 'no received-date field: no figure per date')
+assert.ok(unit.spread, 'the read itself is untouched')
 console.log('PASS count spread: one total goes on the received dates')
