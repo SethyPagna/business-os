@@ -10,18 +10,19 @@
     { id: 'receipts', icon: 'receipt', acts: ['lang', 'size', 'print'] },
     { id: 'count', icon: 'clip', pro: true, acts: ['type', 'match', 'submit', 'waiting'] },
     { id: 'reports', icon: 'cash', acts: ['range', 'overview', 'receipts', 'methods'] },
-    { id: 'customers', icon: 'users', loy: true, acts: ['search', 'open', 'add'] }
+    { id: 'customers', icon: 'users', loy: true, acts: ['search', 'open', 'add'] },
+    { id: 'backup', icon: 'save', tag: 'backup_pro', acts: ['make', 'check', 'drive', 'restore'] }
   ]
   const NAV = [['dashboard', 'dash', 'dashboard'], ['notes', 'pencil', null], ['web_editor', 'bag', null], ['promotions', 'dash', null], ['pos', 'pos', 'till'], ['products', 'box', 'products'], ['inventory', 'cliplist', 'count'], ['branches', 'building', null], ['sales', 'cash', 'sales'], ['contacts', 'contact', 'customers'], ['review', 'clip', null], ['receipt_settings', 'receiptd', 'receiptsettings'], ['library', 'folderopen', null]]
   const EXTRA = ['dashboard', 'products', 'sales']
   const AREA_OF = { receiptsettings: 'receipts' }
-  const PHONE_TITLE = { receiptsettings: 'receipt_settings', till: 'pos', receipts: 'pos', count: 'inventory', reports: 'reports', customers: 'customers', dashboard: 'dashboard', products: 'products', sales: 'sales' }
+  const PHONE_TITLE = { receiptsettings: 'receipt_settings', till: 'pos', receipts: 'pos', count: 'inventory', reports: 'reports', customers: 'customers', dashboard: 'dashboard', products: 'products', sales: 'sales', backup: 'ac_settings' }
   const DEFAULT_SHOW = { name: true, address: true, phone: true, email: false, tax: true, number: true, date: true, cashier: true, payment: true, rate: true, cname: true, cphone: true, caddress: true, membership: true, dl_contact: true, dl_dname: true, dl_dphone: true, dl_addr: true, dl_fee: true, it_sku: false, it_qty: true, it_price: true, it_khr: false, it_disc: true, it_sep: true, subtotal: true, discount: true, tt_dkhr: false, tt_mem: true, tt_mkhr: false, tt_points: true, tt_tax: true, tt_deliv: true, tt_dvkhr: false, tkhr: true, tt_paid: true, tt_change: true }
   const defaultTpl = () => ({ order: ['header', 'order_info', 'customer', 'delivery', 'items', 'subtotal', 'discount', 'tax', 'delivery_fee', 'total', 'payment', 'change', 'footer'], compact: false, abaName: '', abaNumber: '', abaImg: '', note: 'none', font: 'monospace', size: 12, contrast: 'normal', align: 'center', hsep: '=', fsep: '-', isep: '-', header: '', footer: '', dfooter: '', dvPos: 'totals', discPos: 'before_tax', qr: { on: false, portal: true, url: '', label: '', social: false, links: [] }, dark: false, paper: '80', margins: { top: '0', bottom: '0', left: '0', right: '0' } })
   const hereItem = (screen) => (screen === 'reports' ? 'sales' : screen === 'receipts' ? 'till' : screen)
   const PIN_QUERY = '(min-width: 1100px) and (min-height: 640px)'
   const WIDE_QUERY = '(min-width: 1100px)'
-  const STRETCH = [0.9, 0.6, 0.6, 0.6, 0.6]
+  const STRETCH = AREAS.map((a, i) => (i ? 0.4 : 0.9))
   const LAYOUT_W = 1000
   const LAYOUT_H = 650
   const MIN_SCALE = 0.6
@@ -240,7 +241,12 @@
     if (idx === lastIdx) return
     lastIdx = idx
     const id = AREAS[idx].id
-    if (state.area !== id || state.screen !== id) go(id)
+    goNo += 1
+    window.clearTimeout(restTimer)
+    if (state.area === id && state.screen === id) return
+    // An area not downloaded yet waits until the visitor stays on it, so scrolling past loads nothing.
+    if (screens[id]) go(id)
+    else restTimer = window.setTimeout(() => go(id), 180)
   }
 
   const settleStage = () => {
@@ -345,7 +351,7 @@
 
   const acctMenu = (close) => [
     h('button', { type: 'button', class: 'popm-item prof', 'aria-label': T('ac_profile'), data: { act: 'acct-profile' }, on: { click: () => { close(); toast('msg_profile') } } }, h('span', { class: 'avatar sm' }, 'D'), h('span', { class: 'grow' }, h('strong', null, data.cashier), h('small', null, T('admin')))),
-    h('button', { type: 'button', class: 'popm-item', data: { act: 'acct-settings' }, on: { click: () => goPage('ac_settings', null, close, '[data-act^="acct-"][aria-haspopup]') } }, ic('gear'), ' ', T('ac_settings')),
+    h('button', { type: 'button', class: 'popm-item', data: { act: 'acct-settings' }, on: { click: () => goPage('ac_settings', 'backup', close, '[data-act^="acct-"][aria-haspopup]') } }, ic('gear'), ' ', T('ac_settings')),
     h('button', { type: 'button', class: 'popm-item', data: { act: 'acct-receipt' }, on: { click: () => goPage('receipt_settings', 'receiptsettings', close, '[data-act^="acct-"][aria-haspopup]') } }, ic('receipt'), ' ', T('receipt_settings')),
     h('button', { type: 'button', class: 'popm-item tone-blue', data: { act: 'acct-update' }, on: { click: () => { close(); toast('msg_update') } } }, ic('rotate'), ' ', T('ac_update')),
     h('button', { type: 'button', class: 'popm-item tone-red', data: { act: 'acct-logout' }, on: { click: () => { close(); toast('msg_logout') } } }, ic('logout'), ' ', T('ac_logout'))]
@@ -459,8 +465,31 @@
     paintMarks()
   }
 
-  const go = (area, opts) => {
-    if (!opts || !opts.keepPlay) cancelPlay()
+  // Areas past the first load come as packs, downloaded when a visitor first opens one.
+  const PACKS = { shop: ['backup'] }
+  const loading = {}
+  let moreCss = null
+  let goNo = 0
+  let restTimer = 0
+  const tagIn = (parent, tag, props) => new Promise((resolve, reject) => {
+    const n = h(tag, Object.assign({ on: { load: resolve, error: () => { n.remove(); reject(new Error(tag)) } } }, props))
+    parent.append(n)
+  })
+  const need = (screen) => {
+    const pack = Object.keys(PACKS).find((k) => PACKS[k].includes(screen))
+    if (!loading[pack]) {
+      moreCss = moreCss || tagIn(document.head, 'link', { rel: 'stylesheet', href: 'demo-more.css' }).catch((e) => { moreCss = null; throw e })
+      const file = 'demo-' + pack + '.json'
+      const words = fetch(file).then((r) => { if (!r.ok) throw new Error(pack); return r.json() })
+      loading[pack] = Promise.all([words, moreCss])
+        .then(([d]) => { Object.assign(data.strings, d.strings); (data.packs || (data.packs = {}))[pack] = d.rows; return tagIn(document.body, 'script', { src: 'demo-' + pack + '.js' }) })
+        .then(() => { if (!screens[screen]) throw new Error(pack) })
+        .catch((e) => { loading[pack] = null; throw e })
+    }
+    return loading[pack]
+  }
+
+  const show = (area) => {
     const same = area === state.screen
     const extra = EXTRA.includes(area)
     if (!extra) state.area = AREA_OF[area] || area
@@ -477,6 +506,15 @@
         resolve()
       }, reduced() ? 0 : 110)
     })
+  }
+
+  // The old screen stays until the new one is here; only the newest choice is shown.
+  const go = (area, opts) => {
+    if (!opts || !opts.keepPlay) cancelPlay()
+    window.clearTimeout(restTimer)
+    const no = (goNo += 1)
+    if (screens[area]) return show(area)
+    return need(area).then(() => (no === goNo ? show(area) : undefined), () => { toast('load_failed') })
   }
 
   const bubbleFor = (target) => {
@@ -665,7 +703,8 @@
       if (state.screen === a) return
       const mine = token
       await go(a, { keepPlay: true })
-      if (mine !== token) throw new Error('cancel')
+      // A screen that did not download ends the play as a cancel does.
+      if (mine !== token || state.screen !== a) throw new Error('cancel')
       await sleep(250)
     },
     wait: (ms) => sleep(ms),
@@ -751,6 +790,10 @@
     count_match: async () => { await ops.go('count'); await ops.tap('[data-act=ctab-all]'); await ops.tap('[data-act=st-oat-soap]'); await ops.tap('[data-act=match-oat-soap]') },
     count_submit: async () => { await ops.go('count'); if (!ops.counted()) await fillCount(); await ops.tap('[data-act=submit]'); await ops.tap('[data-act=review-submit]') },
     count_waiting: async () => { await ops.go('count'); if (!Object.keys(state.count.waiting).length) { if (!ops.counted()) await fillCount(); await ops.tap('[data-act=submit]'); await ops.tap('[data-act=review-submit]') } await ops.tap('[data-act=ctab-wait]') },
+    backup_make: async () => { await ops.go('backup'); await ops.tap('[data-act=bk-export]'); await ops.tap('[data-act=bk-create]'); await ops.wait(1600) },
+    backup_check: async () => { await ops.go('backup'); await ops.tap('[data-act=bk-doctor]'); await ops.tap('[data-act=bk-run]'); await ops.wait(1000) },
+    backup_drive: async () => { await ops.go('backup'); await ops.tap('[data-act=bk-drive]'); if (!(state.backup && state.backup.drive)) await ops.tap('[data-act=bk-connect]'); await ops.tap('[data-act=bk-sync]') },
+    backup_restore: async () => { await ops.go('backup'); await ops.tap('[data-act=bk-restore]'); await ops.tap('[data-act=bk-restore-go]') },
     reports_range: async () => { await ops.go('reports'); await ops.tap('[data-act=range-week]'); await ops.tap('[data-act=show]'); await sleep(400); await ops.tap('[data-act=range-month30]'); await ops.tap('[data-act=show]') },
     reports_overview: async () => { await ops.go('reports'); await ops.tap('[data-act=range-today]'); await ops.tap('[data-act=show]'); await ops.tap('[data-act=view-overview]') },
     reports_receipts: async () => { await ops.go('reports'); await ops.tap('[data-act=view-receipts]') },
@@ -835,12 +878,14 @@
     el.headName.textContent = T('a_' + a.id)
     el.headLine.textContent = T('l_' + a.id)
     el.sideLine.textContent = T('l_' + a.id)
-    const tagKey = a.pro ? 'from_pro' : 'loyalty_pro'
-    el.headPill.hidden = !(a.pro || a.loy)
+    const tagKey = a.tag || (a.pro ? 'from_pro' : 'loyalty_pro')
+    const tagged = !!(a.tag || a.pro || a.loy)
+    el.headPill.hidden = !tagged
     el.headPill.setAttribute('title', T(tagKey))
     el.headPill.setAttribute('aria-label', T(tagKey))
     el.headPill.firstChild.textContent = T(tagKey)
-    el.pillRow.hidden = !(a.pro || a.loy)
+    el.headPill.lastChild.textContent = tagKey.endsWith('_max') ? 'Max' : 'Pro'
+    el.pillRow.hidden = !tagged
     el.pillRow.firstChild.textContent = T(tagKey)
     buildActs(a)
     el.headLine.setAttribute('data-clamp', '')
@@ -865,6 +910,9 @@
   const select = (area, opts) => {
     if (opts && opts.scroll && pinned()) jumpTo(areaIdx(area))
     if (area !== state.screen) return go(area)
+    // The screen already shown is chosen again: one still downloading is no longer wanted.
+    goNo += 1
+    window.clearTimeout(restTimer)
     return Promise.resolve()
   }
 

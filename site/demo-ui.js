@@ -130,7 +130,7 @@
     return box
   }
 
-  const TAB_ICON = { sales: 'cash', returns: 'rotate', expenses: 'handcoins', reports: 'barchart', customers: 'users', suppliers: 'building', delivery: 'truck', conflicts: 'tri', products: 'box', dashboard: 'dash' }
+  const TAB_ICON = { sales: 'cash', returns: 'rotate', expenses: 'handcoins', reports: 'barchart', customers: 'users', suppliers: 'building', delivery: 'truck', conflicts: 'tri', products: 'box', dashboard: 'dash', settings: 'gear', t_backup: 'save' }
 
   const topTabs = (ctx, keys, active, nav) => {
     const row = foldRow({ label: ctx.T('sections_label'), more: ctx.T('more_actions'), onText: ctx.T('fold_on'), act: 'top', current: active,

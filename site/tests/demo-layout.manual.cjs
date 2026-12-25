@@ -67,7 +67,13 @@ const STATES = [
   ['invoices-customer', ['iv-cust', '.popm [data-act^="iv-c-c"]']],
   ['dashboard', [['nav', 'dashboard']]],
   ['products', [['nav', 'products']]],
-  ['sales', [['nav', 'sales']]]
+  ['sales', [['nav', 'sales']]],
+  ['backup', [['area', 'backup']]],
+  ['backup-done', ['bk-create']],
+  ['backup-doctor', ['bk-doctor', 'bk-run']],
+  ['backup-drive', ['bk-drive', 'bk-connect', 'bk-sync']],
+  ['backup-restore', ['bk-restore', 'bk-restore-go']],
+  ['backup-overview', ['bk-overview']]
 ]
 
 // Rows that fold, and how to reach each from a fresh page.
@@ -85,13 +91,14 @@ const FOLDS = [
   ['view', [['area', 'reports']]],
   ['rs-tab', ['acct-top', 'acct-receipt']],
   ['dash', [['nav', 'dashboard']]],
-  ['iv-s', [['area', 'customers'], 'cu-invoices']]
+  ['iv-s', [['area', 'customers'], 'cu-invoices']],
+  ['bk', [['area', 'backup']]]
 ]
 
 // Guided plays whose list has to scroll first: the area and the play.
 // ALL_PLAYS=1 checks every guided play in demo.js.
 const RINGS = process.env.ALL_PLAYS === '1'
-  ? [...fs.readFileSync(path.join(SITE, 'demo.js'), 'utf8').matchAll(/\{ id: '([a-z]+)', icon: '[a-z]+',(?: (?:pro|loy): true,)? acts: \[([^\]]+)\]/g)]
+  ? [...fs.readFileSync(path.join(SITE, 'demo.js'), 'utf8').matchAll(/\{ id: '([a-z]+)', icon: '[a-z]+',(?: (?:pro|loy): true,| tag: '[a-z_]+',)? acts: \[([^\]]+)\]/g)]
       .flatMap((m) => m[2].split(',').map((s) => [m[1], s.replace(/['\s]/g, '')]))
   : [['till', 'find'], ['till', 'discount'], ['receipts', 'size'], ['count', 'match'], ['customers', 'open']]
 if (process.env.ALL_PLAYS === '1') {

@@ -1,0 +1,27 @@
+{
+ "rows": {},
+ "strings": {
+  "overview": { "en": "Overview", "km": "ទិដ្ឋភាពរួម", "src": "app:overview" },
+  "doctor": { "en": "Doctor", "km": "ពិនិត្យ", "src": "app:doctor" },
+  "export": { "en": "Export", "km": "នាំចេញ", "src": "app:export" },
+  "restore": { "en": "Restore", "km": "ស្ដារ", "src": "app:restore" },
+  "google_drive": { "en": "Google Drive", "km": "Google Drive", "src": "app:google_drive" },
+  "maintenance": { "en": "Maintenance", "km": "ថែទាំ", "src": "app:maintenance" },
+  "export_backup_btn": { "en": "Create full backup", "km": "បង្កើតបម្រុងទុកពេញលេញ", "src": "app:export_backup_btn" },
+  "run_deep_doctor": { "en": "Run storage test", "km": "រត់សាកល្បង storage", "src": "app:run_deep_doctor" },
+  "checking": { "en": "Checking...", "km": "កំពុងពិនិត្យ...", "src": "app:checking" },
+  "connected": { "en": "Connected", "km": "បានភ្ជាប់", "src": "app:connected" },
+  "not_connected": { "en": "Not connected", "km": "មិនទាន់ភ្ជាប់", "src": "app:not_connected" },
+  "last_sync": { "en": "Last sync", "km": "ការធ្វើសមកាលកម្មចុងក្រោយ", "src": "app:last_sync" },
+  "drive_sync_sync_now": { "en": "Sync now", "km": "ធ្វើសមកាលកម្មឥឡូវនេះ", "src": "app:drive_sync_sync_now" },
+  "drive_sync_connect": { "en": "Connect Google Drive", "km": "ភ្ជាប់ Google Drive", "src": "app:drive_sync_connect" },
+  "users": { "en": "Users", "km": "អ្នកប្រើប្រាស់", "src": "app:users" },
+  "settings": { "en": "Settings", "km": "ការកំណត់", "src": "app:settings" },
+  "bk_nightly": { "en": "A copy is made every night. The newest 7 days are kept.", "km": "ចម្លងទុករាល់យប់។ រក្សា ៧ ថ្ងៃចុងក្រោយ។", "src": "own" },
+  "bk_database": { "en": "Database", "km": "មូលដ្ឋានទិន្នន័យ", "src": "own" },
+  "bk_files": { "en": "File storage", "km": "កន្លែងទុកឯកសារ", "src": "own" },
+  "bk_copies": { "en": "Backup copies", "km": "ច្បាប់ចម្លងបម្រុង", "src": "own" },
+  "msg_restore": { "en": "In your shop the main admin enters a password first. Restore replaces the current data.", "km": "នៅក្នុងហាងរបស់អ្នក អ្នកគ្រប់គ្រងចម្បងត្រូវវាយពាក្យសម្ងាត់ជាមុន។ ការស្ដារជំនួសទិន្នន័យបច្ចុប្បន្ន។", "src": "own" },
+  "msg_drive": { "en": "In your shop, Google asks you to sign in first.", "km": "នៅក្នុងហាងរបស់អ្នក Google សុំឱ្យចូលគណនីជាមុន។", "src": "own" }
+ }
+}

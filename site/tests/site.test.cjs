@@ -226,9 +226,9 @@ for (const m of demoSrc.matchAll(/\bhint: '([a-z_]+)'/g)) demoKeys.add(m[1])
 for (const m of demoSrc.matchAll(/\[\s*'([a-z_]+)'\s*,\s*'(?:[a-z_]+|dash|pos|box|clip|cash|users|receipt|folder|null)'/g)) if (demoData.strings[m[1]]) demoKeys.add(m[1])
 const areaIds = []
 const acts = {}
-for (const m of demoSrc.matchAll(/\{ id: '([a-z]+)', icon: '[a-z]+',(?: (?:pro|loy): true,)? acts: \[([^\]]+)\]/g)) { areaIds.push(m[1]); acts[m[1]] = m[2].split(',').map((s) => s.replace(/['\s]/g, '')) }
+for (const m of demoSrc.matchAll(/\{ id: '([a-z]+)', icon: '[a-z]+',(?: (?:pro|loy): true,| tag: '[a-z_]+',)? acts: \[([^\]]+)\]/g)) { areaIds.push(m[1]); acts[m[1]] = m[2].split(',').map((s) => s.replace(/['\s]/g, '')) }
 areaIds.forEach((a) => { demoKeys.add('a_' + a); demoKeys.add('l_' + a); acts[a].forEach((x) => demoKeys.add('p_' + a + '_' + x)) })
-;['dashboard', 'pos', 'products', 'inventory', 'sales', 'contacts', 'receipt_settings', 'library', 'from_pro', 'loyalty_pro', 'hints', 'hints_toggle', 'rpt_overview', 'rpt_sales_list', 'rpt_payments', 'today', 'yesterday', 'last_7_days', 'last_30_days', 'this_month', 't_till', 't_receipts', 't_count', 't_reports', 't_customers'].forEach((k) => demoKeys.add(k))
+;['dashboard', 'pos', 'products', 'inventory', 'sales', 'contacts', 'receipt_settings', 'library', 'from_pro', 'loyalty_pro', 'hints', 'hints_toggle', 'rpt_overview', 'rpt_sales_list', 'rpt_payments', 'today', 'yesterday', 'last_7_days', 'last_30_days', 'this_month', 't_till', 't_receipts', 't_count', 't_reports', 't_customers', 't_backup'].forEach((k) => demoKeys.add(k))
 if (/T\('m_' \+/.test(demoSrc)) ['m_cash', 'm_card', 'm_khqr'].forEach((k) => demoKeys.add(k))
 ;['demo', 'overview'].forEach((k) => demoKeys.delete(k))
 Array.from(demoKeys).forEach((k) => { if (k.endsWith('_')) demoKeys.delete(k) })
@@ -238,15 +238,17 @@ demoKeys.forEach((k) => {
   if (!s) demoProblems.push('demo string missing ' + k)
   else if (!nonEmpty(s.en) || !nonEmpty(s.km) || !nonEmpty(s.src)) demoProblems.push('demo string ' + k + ' needs en, km and src')
 })
-Object.keys(demoData.strings).forEach((k) => { if (!demoKeys.has(k) && !demoSrc.includes("'" + k + "'") && !/^rpt_|^rc_|^h_|^mon_(1[0-2]|[1-9])$/.test(k)) demoProblems.push('demo string unused ' + k) })
+// A pack downloaded later uses some of these words too (a tag shown inside its screen).
+const packSrc = read(path.join(SITE, 'demo-shop.js'))
+Object.keys(demoData.strings).forEach((k) => { if (!demoKeys.has(k) && !(demoSrc + packSrc).includes("'" + k + "'") && !/^rpt_|^rc_|^h_|^mon_(1[0-2]|[1-9])$/.test(k)) demoProblems.push('demo string unused ' + k) })
 const manageSrc = read(path.join(SITE, 'demo-manage.js'))
 if (!/core\.histUndo\(st\.hist/.test(manageSrc) || !/core\.histRedo\(st\.hist/.test(manageSrc) || !/core\.histPush\(st\.hist/.test(manageSrc)) demoProblems.push('the customer screen must undo, redo and log through the core history stack')
 if (/\.undone|st\.log\b|st\.seq\b/.test(manageSrc) || !/hist: core\.histNew\(\)/.test(demoSrc)) demoProblems.push('the customer screen must not keep its own undo log')
-if (areaIds.length !== 5) demoProblems.push('demo needs 5 areas, found ' + areaIds.length)
+if (areaIds.join(',') !== 'till,receipts,count,reports,customers,backup') demoProblems.push('demo areas are ' + areaIds.join(','))
 if (!/id: 'count', icon: 'clip', pro: true/.test(demoSrc)) demoProblems.push('the stock count area must carry the From Pro tag')
 if (!/id: 'till', icon: 'pos', loy: true/.test(demoSrc) || !/id: 'customers', icon: 'users', loy: true/.test(demoSrc)) demoProblems.push('POS and Customers must carry the Loyalty: from Pro tag')
 if (!demoData.strings.loyalty_pro || !/Pro/.test(demoData.strings.loyalty_pro.en) || !/Pro/.test(demoData.strings.loyalty_pro.km)) demoProblems.push('loyalty_pro must name Pro in both languages')
-check('demo: every label key used exists in both languages with a source; five areas; stock count says From Pro', [...new Set(demoProblems)])
+check('demo: every label key used exists in both languages with a source; the areas in order; stock count says From Pro', [...new Set(demoProblems)])
 
 const labelProblems = []
 const words = {
@@ -441,7 +443,7 @@ everyPlanKeys.forEach((k) => {
 plans.every_plan.forEach((e) => {
   ;['en', 'km'].forEach((l) => NOT_IN_EVERY_PLAN[l].forEach((re) => { if (re.test(e.label[l])) everyPlanProblems.push(l + ' every_plan ' + e.key + ' mentions ' + re) }))
 })
-const everyDemoKeys = ['a_till', 'a_receipts', 'a_reports', 'a_customers', 'l_till', 'l_receipts', 'l_reports', 'l_customers']
+const everyDemoKeys = ['a_till', 'a_receipts', 'a_reports', 'a_customers', 'l_till', 'l_receipts', 'l_reports', 'l_customers', 'a_backup', 'l_backup']
 everyDemoKeys.forEach((k) => {
   ;['en', 'km'].forEach((l) => NOT_IN_EVERY_PLAN[l].forEach((re) => { if (re.test(demoData.strings[k][l])) everyPlanProblems.push(l + ' ' + k + ' mentions ' + re) }))
 })
@@ -533,7 +535,7 @@ htmlFiles.forEach((f) => {
   const needsEqual = !['404.html', 'privacy.html'].includes(rel(f))
   if ((needsEqual && !/\bdata-equal\b/.test(text)) || !/\bdata-one-row\b/.test(text)) systemProblems.push(rel(f) + ' needs data-equal and data-one-row marks')
 })
-const tabKeys = ['till', 'receipts', 'count', 'reports', 'customers']
+const tabKeys = ['till', 'receipts', 'count', 'reports', 'customers', 'backup']
 tabKeys.forEach((k) => {
   const s = demoData.strings['t_' + k]
   if (!s) systemProblems.push('missing tab label t_' + k)
@@ -673,7 +675,7 @@ else {
   const items = Array.from(navRow[1].matchAll(/\['([a-z_]+)', '([a-z]+)', (null|'[a-z]+')\]/g))
   if (items.length !== 13) navProblems.push('the demo sidebar should have the 13 items of the system')
   if (items.map((m) => m[1]).join(',') !== 'dashboard,notes,web_editor,promotions,pos,products,inventory,branches,sales,contacts,review,receipt_settings,library') navProblems.push('the demo sidebar order differs from the system')
-  const screensDefined = ['till', 'receipts', 'receiptsettings', 'count', 'reports', 'customers', 'dashboard', 'products', 'sales']
+  const screensDefined = ['till', 'receipts', 'receiptsettings', 'count', 'reports', 'customers', 'dashboard', 'products', 'sales', 'backup']
   items.forEach((m) => { if (m[3] !== 'null' && !screensDefined.includes(m[3].replace(/'/g, ''))) navProblems.push('sidebar item ' + m[1] + ' opens an unknown screen') })
   if (items.filter((m) => m[3] === 'null').length !== 6) navProblems.push('only the five parts without a demo screen and Library may answer with the toast')
 }
@@ -928,6 +930,16 @@ check('privacy page: at most 150 words, no hedge words, a date, in both language
     if (heightOf(selector) !== 'var(--app-field)') problems.push(selector + ' height is ' + (heightOf(selector) || 'not set') + ', not the one field height')
   }
   check('demo spacing: one scale (4, 8, 12, 16, 24) with listed exceptions, one field height', problems)
+}
+
+{
+  const run = require('node:child_process').spawnSync(process.execPath, [path.join(__dirname, 'demo-areas.test.cjs')], { encoding: 'utf8' })
+  const out = String(run.stdout || '')
+  const problems = out.split('\n').filter((l) => l.startsWith('FAIL'))
+  if (run.error) problems.push('could not run: ' + run.error.message)
+  if (run.status !== 0) problems.push('exit code ' + run.status + (run.stderr ? ' ' + String(run.stderr).trim().split('\n')[0] : ''))
+  if (!out.includes('demo areas checks passed')) problems.push('final line "demo areas checks passed" missing')
+  check('demo areas: a pack downloads on first opening, the old screen stays until then, and Backup works', problems)
 }
 if (failed) {
   console.log(failed + ' check group(s) failed')
