@@ -37,7 +37,7 @@ export const INVENTORY_CHECK_LOTS_OF_PRODUCTS_SQL = `SELECT pb.variant_product_i
 
 /** The same stocked batches in the TILL's order, oldest received first: what a count typed as one total is put on (lib/countSpread.ts). */
 export const stockedDatesTillOrderStatement = (branchId: number, productIds: number[]): { sql: string; params: Record<string, unknown> } => ({
-  sql: `SELECT pb.variant_product_id AS product_id, pb.id AS batch_id, pb.received_at AS received_at, pb.expiry_date AS expiry_date, bbs.quantity AS quantity
+  sql: `SELECT pb.variant_product_id AS product_id, pb.id AS batch_id, pb.received_at AS received_at, pb.expiry_date AS expiry_date, pb.synthetic AS synthetic, bbs.quantity AS quantity
   FROM json_each(@ids) p
   CROSS JOIN product_batches pb ON pb.variant_product_id = p.value
   CROSS JOIN branch_batch_stock bbs ON bbs.batch_id = pb.id AND bbs.branch_id = @branchId
@@ -73,18 +73,21 @@ export async function readInventoryCheckSetLine(db: D1Compat, user: PermissionUs
   const access = getInventoryCheckAccess(user), { productId, branchId, total } = input
   const answer = { productId, branchId, lots: [] as never[], set: null }
   if (!access.canView || !access.fields.stock || getActionTier(user, 'inventory', 'adjust') !== 'full') return answer
-  const newest = newestLotStatement(branchId, [productId], '', false)
-  const [stock, landing, stocked] = await db.batch([
+  const [stock, stocked] = await db.batch([
     { sql: `SELECT COALESCE(SUM(quantity),0) AS quantity FROM branch_stock WHERE product_id=@productId AND branch_id=@branchId`, params: { productId, branchId } },
-    { sql: `SELECT b.id AS batch_id, b.received_at AS received_at FROM (${newest.sql}) n JOIN product_batches b ON b.id=n.id`, params: newest.params },
     stockedDatesTillOrderStatement(branchId, [productId]),
   ])
   const now = finite((stock.results?.[0] as { quantity?: unknown } | undefined)?.quantity)
-  const dates = (stocked.results ?? []) as Array<{ batch_id: number; received_at: string | null; expiry_date: string | null; quantity: number }>
+  const dates = (stocked.results ?? []) as Array<{ batch_id: number; received_at: string | null; expiry_date: string | null; synthetic: number; quantity: number }>
   const { lines, uncovered } = spreadTotal(dates.map((date) => ({ batchId: Number(date.batch_id), quantity: Number(date.quantity) })), now, total)
   const spread = uncovered ? [] : lines.map((line) => { const date = dates.find((candidate) => Number(candidate.batch_id) === line.batchId)!
     return { batch_id: line.batchId, received_at: date.received_at ?? null, expiry_date: date.expiry_date || null, from: line.from, to: line.to } })
-  const last = (landing.results?.[0] ?? null) as { batch_id: number; received_at: string | null } | null
+  // The newest stocked date, in newestLotStatement's own order; that statement is run only when no date holds stock.
+  let last: { batch_id: number; received_at: string | null } | null = [...dates].sort((a, b) => Number(a.synthetic) - Number(b.synthetic) || String(b.received_at ?? '').localeCompare(String(a.received_at ?? '')) || Number(b.batch_id) - Number(a.batch_id))[0] ?? null
+  if (!dates.length) {
+    const newest = newestLotStatement(branchId, [productId], '', false)
+    last = await db.prepare(`SELECT b.id AS batch_id, b.received_at AS received_at FROM (${newest.sql}) n JOIN product_batches b ON b.id=n.id`).get<{ batch_id: number; received_at: string | null }>(newest.params) ?? null
+  }
   const chosen = spread.length === 1 ? spread[0] : access.fields.received && spread.length ? spread[0] : last
   if (uncovered || !chosen) return answer
   return { ...answer, set: { stock_now: now, batch_id: Number(chosen.batch_id), received_at: access.fields.received ? chosen.received_at ?? null : null, ...(access.fields.received && spread.length ? { spread } : {}) } }
