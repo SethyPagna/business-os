@@ -906,7 +906,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   // ic_lot_counts: counts typed per received date, and (Full stock adjust) a Set straight from the row. Both come from the answer's capabilities; with them absent nothing here exists.
   const lotCountsOn = fresh && data?.capabilities?.lotCounts === true
   // The switch went OFF under an open tab: counts typed per date cannot be sent, so they are dropped. The typed total is the person's own and stays.
-  const datesOrphaned = !!data && !lotCountsOn && Object.values(drafts).some(entry => Object.keys(entry.lots ?? {}).length > 0)
+  const datesOrphaned = fresh && !!data && !lotCountsOn && Object.values(drafts).some(entry => Object.keys(entry.lots ?? {}).length > 0)
   useEffect(() => {
     if (datesOrphaned) setDrafts(previous => Object.fromEntries(Object.entries(previous).map(([id, entry]) => [id, Object.keys(entry.lots ?? {}).length ? { ...entry, lots: undefined, checked: false } : entry])))
   }, [datesOrphaned])

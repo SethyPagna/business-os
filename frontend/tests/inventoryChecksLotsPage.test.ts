@@ -185,6 +185,23 @@ try {
     assert.ok(lists.length > before && lists.at(-1)!.get('checkState') === 'waiting', 'a tap on a status asks the list for it')
     await surface.unmount()
   }
+  // ---- review P1-2 (26 Dec): reading another list (a chip, a search, a page) keeps the typed dates, and Submit sends them ----
+  {
+    listAnswer = () => answerOf(); submissions.length = 0
+    const surface = await mount()
+    await openCount(surface, '12')
+    await surface.type(totalInput(surface), '7'); await surface.type(dateInput(surface, 7), '5'); await surface.type(dateInput(surface, 9), '2')
+    await closeCount(surface)
+    await surface.click(surface.button('Attention!', inside(surface, 'data-inventory-check-status-rail')))
+    await new Promise(resolve => setTimeout(resolve, 20))
+    await openCount(surface, '12')
+    assert.equal((dateInput(surface, 7) as unknown as { value: string }).value, '5', 'the typed date stands after another list was read')
+    await closeCount(surface)
+    await surface.type(surface.find(node => node.getAttribute('data-check-reason') !== null, 'reason'), 'One gone')
+    await surface.click(surface.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit')); await surface.click(exact(surface, 'Submit').at(-1)!); await new Promise(resolve => setTimeout(resolve, 20))
+    assert.deepEqual((submissions.at(-1)?.lines as Array<{ lots?: unknown }>)[0].lots, [{ batchId: 7, scope: 'lot', counted: 5, seen: 5 }, { batchId: 9, scope: 'lot', counted: 2, seen: 3 }])
+    await surface.unmount()
+  }
   // ---- the page reads nothing for batches: drawing the list asks for none; opening a row asks for that one product's, in one request ----
   {
     listAnswer = () => answerOf(); lotReads.length = 0
