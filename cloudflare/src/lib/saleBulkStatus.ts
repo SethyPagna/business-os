@@ -6,7 +6,7 @@ import type { SessionUser } from './auth';
 import { getActionTier, isAdminControlUser } from './permissions';
 import { D1_MAX_BOUND_PARAMS } from './sqlBinding';
 import { RETURN_STATUSES, SALE_STATE_SET_SQL, VALID_SALE_STATUSES, requestedSaleState, sameSaleState, saleStateParams, saleStatusWord } from './salesStatus';
-import { addImportedReturnedQuantities, allocateReturnedQuantities, guardSaleStatusTransition, heldQuantity, normalizeCancelReason, planSaleStockTransition, type TransitionItem, type StockStatement } from './saleTransitions';
+import { addImportedReturnedQuantities, allocateReturnedQuantities, guardSaleStatusTransition, heldQuantity, normalizeCancelReason, planSaleStockTransition, SKIP_STOCK_RETIRED, skipStockRefused, type TransitionItem, type StockStatement } from './saleTransitions';
 import { bumpVersions } from './cache';
 import { broadcast } from '../durable-objects/broadcastHub';
 import { actorSnapshot } from './actorSnapshot';
@@ -338,7 +338,7 @@ function memberStatements(member: Member, sign: number, user: SessionUser, stamp
     // A retired status in a saved snapshot is written in the two-status model; status_before_return is never written.
     const { state, statusBeforeCancel } = writableState(target);
     const columns = fields.filter(k => !STATE_FIELDS.includes(k) && Object.prototype.hasOwnProperty.call(target, k)).map(k => `${k}=@${k}`);
-    out.push({ sql: `UPDATE sales SET ${[SALE_STATE_SET_SQL, 'status_before_cancel=@status_before_cancel', ...columns].join(',')}, updated_at=@stamp${member.skipped ? ', stock_skipped=1, stock_skipped_at=COALESCE(stock_skipped_at,@stamp), stock_skipped_by_name=COALESCE(stock_skipped_by_name,@actor)' : ''} WHERE id=@id`, params: { ...target, ...saleStateParams(state), status_before_cancel: statusBeforeCancel, id: member.id, stamp, actor: actorSnapshot(user) } });
+    out.push({ sql: `UPDATE sales SET ${[SALE_STATE_SET_SQL, 'status_before_cancel=@status_before_cancel', ...columns].join(',')}, updated_at=@stamp WHERE id=@id`, params: { ...target, ...saleStateParams(state), status_before_cancel: statusBeforeCancel, id: member.id, stamp } });
     return out;
 }
 function auditStatement(user: SessionUser, operationId: string, direction: string, count: number): StockStatement {
@@ -442,6 +442,8 @@ export async function applySaleBulkStatus(env: Env, user: SessionUser, raw: Row,
         const targetState = beforeCancel && request.target_status !== 'cancelled' ? beforeCancel : requestedSaleState(current, request.target_status);
         const requestedPayment = beforeCancel && request.target_status === String(sale.status_before_cancel || 'completed') ? beforeCancel.saleStatus : requestedSaleState(beforeCancel ?? current, request.target_status).saleStatus;
         const changed = sourceMatched && !sameSaleState(current, targetState) && !(RETURN_STATUSES.has(request.target_status) && old === request.target_status);
+        if (changed && skipStockRefused(!!request.skip_stock, sale.stock_skipped))
+            throw new SaleBulkError(SKIP_STOCK_RETIRED.error, 400, { code: SKIP_STOCK_RETIRED.code, sale_ids: [expected.id] });
         if (sourceMatched) {
             guards.push(saleRevisionGuard(expected.id, Number(sale.write_revision)));
             guards.push(bulkAssertion(`${saleMovementFingerprint('@id')}=@fingerprint`, { id: expected.id, fingerprint: sale.movement_fingerprint }));
@@ -501,7 +503,7 @@ export async function applySaleBulkStatus(env: Env, user: SessionUser, raw: Row,
         const returned = allocateReturnedQuantities(own, itemReturned, productReturned);
         for (const item of own)
             item.allocations = allocations.filter(a => a.sale_item_id === item.id);
-        const skipped = (changed && !!request.skip_stock) || Number(sale.stock_skipped) === 1;
+        const skipped = Number(sale.stock_skipped) === 1;
         try {
             await redirectStockItems(db, resolver, own, {
                 moves: item => changed && !skipped && !!item.product_id && !!item.branch_id

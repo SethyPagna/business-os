@@ -7,8 +7,8 @@
 //      stamps d1_migrations, and the schema fingerprint equals a schema-only replay of
 //      the chain; it refuses anything that is not empty, a stale baseline, and any
 //      extra row; a failed run leaves the database empty
-//   3. baseline + stamp, then the real 0270-0336 and a dummy 0337 applied the way wrangler applies pending
-//      migrations, ends with the SAME schema as the full chain plus that 0337, and holds
+//   3. baseline + stamp, then the real 0270-0337 and a dummy 0338 applied the way wrangler applies pending
+//      migrations, ends with the SAME schema as the full chain plus that 0338, and holds
 //      zero rows in fees, organizations, user_aliases, customers, products and sales
 //   4. --remote only prints; the file imports nothing that can run a command or reach the
 //      network; --verify-schema-json accepts a matching export and rejects a tampered one
@@ -39,10 +39,10 @@ const built = base.buildBaseline()
 const baselineOnDisk = fs.readFileSync(base.baselinePath(), 'utf8')
 const BUSINESS_ZERO = ['fees', 'organizations', 'organization_groups', 'user_aliases', 'customers', 'products', 'sales', 'settings', 'audit_logs', 'loyalty_points_reset_log']
 
-// A conforming 0337 (the first file after today's last one): DDL only. The lint must accept it, or this proof proves nothing.
+// A conforming 0338 (the first file after today's last one): DDL only. The lint must accept it, or this proof proves nothing.
 const DUMMY_NEXT = {
-  name: '0337_client_probe.sql',
-  sql: 'CREATE TABLE client_probe_0337 (id INTEGER PRIMARY KEY AUTOINCREMENT, note TEXT);\nALTER TABLE products ADD COLUMN probe_0337 TEXT;\nCREATE INDEX idx_client_probe_0337 ON client_probe_0337 (note);\n',
+  name: '0338_client_probe.sql',
+  sql: 'CREATE TABLE client_probe_0338 (id INTEGER PRIMARY KEY AUTOINCREMENT, note TEXT);\nALTER TABLE products ADD COLUMN probe_0338 TEXT;\nCREATE INDEX idx_client_probe_0338 ON client_probe_0338 (note);\n',
 }
 
 // ---------------------------------------------------------------- 1. the baseline file
@@ -190,13 +190,13 @@ check('provision() asserts the schema: a baseline missing one index is refused a
   } finally { db.close() }
 })
 
-// ---------------------------------------------------------------- 3. baseline + stamp + 0270..0336 + 0337 == chain + 0337
+// ---------------------------------------------------------------- 3. baseline + stamp + 0270..0337 + 0338 == chain + 0338
 
-check('the dummy 0337 passes the client-neutral lint as a SCHEMA migration', () => {
+check('the dummy 0338 passes the client-neutral lint as a SCHEMA migration', () => {
   assert.deepEqual(lintMigration({ name: DUMMY_NEXT.name, sql: DUMMY_NEXT.sql, cls: 'SCHEMA' }), [])
 })
 
-check('baseline + stamp + the real 0270-0336 + 0337 ends with the same schema as the full chain + 0337, and no client rows', () => {
+check('baseline + stamp + the real 0270-0337 + 0338 ends with the same schema as the full chain + 0338, and no client rows', () => {
   const files = [...base.chainFiles().map((name) => ({ name, sql: fs.readFileSync(path.join(MIGRATIONS_DIR, name), 'utf8') })), DUMMY_NEXT]
 
   const viaChain = base.replayChain({ extra: [DUMMY_NEXT] })
@@ -207,13 +207,13 @@ check('baseline + stamp + the real 0270-0336 + 0337 ends with the same schema as
     const ran = base.applyPending(viaBaseline, files)
     assert.deepEqual(ran, [...base.chainFiles().filter((n) => Number(n.slice(0, 4)) > 269), DUMMY_NEXT.name], 'only 0270 and later are pending after the stamp')
 
-    assert.equal(base.fingerprint(base.readSchema(viaBaseline)), base.fingerprint(base.readSchema(viaChain)), 'schema differs from the full chain + 0337')
-    assert.ok(base.readSchema(viaBaseline).some((o) => o.name === 'client_probe_0337'))
+    assert.equal(base.fingerprint(base.readSchema(viaBaseline)), base.fingerprint(base.readSchema(viaChain)), 'schema differs from the full chain + 0338')
+    assert.ok(base.readSchema(viaBaseline).some((o) => o.name === 'client_probe_0338'))
     assert.deepEqual(viaBaseline.prepare('SELECT name FROM d1_migrations ORDER BY id').all().map((r) => r.name), files.map((f) => f.name))
     const census = base.rowCensus(viaBaseline)
     for (const table of BUSINESS_ZERO) assert.equal(census[table] || 0, 0, `${table} must hold zero rows`)
     for (const table of ['fees', 'organizations', 'user_aliases', 'customers', 'products', 'sales']) assert.equal(viaBaseline.prepare(`SELECT COUNT(*) n FROM ${table}`).get().n, 0)
-    assert.deepEqual(census, { d1_migrations: 258, inventory_population_token: 1, system_flags: 9 }, '3 seed constants + the 6 generic flags 0270+ writes (cost_zero_watermark, data_epoch, sales_daily_coverage, 0310 x2, 0323) and the count-population stamp')
+    assert.deepEqual(census, { d1_migrations: 259, inventory_population_token: 1, system_flags: 9 }, '3 seed constants + the 6 generic flags 0270+ writes (cost_zero_watermark, data_epoch, sales_daily_coverage, 0310 x2, 0323) and the count-population stamp')
 
     // The chain route, for contrast, is not empty (see test-migration-fresh-chain-rows-pure.cjs).
     assert.equal(viaChain.prepare('SELECT COUNT(*) n FROM organizations').get().n, 1)

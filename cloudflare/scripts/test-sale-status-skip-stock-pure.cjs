@@ -24,10 +24,10 @@ const productStockGuard = require('./harness/product_stock_guard.cjs')
 //   5. The dangerous sequel: a sale completed WITHOUT stock, then cancelled.
 //      Replaying the cancel normally would ADD units the system never took
 //      (invent stock); replaying it with the sticky skip moves nothing.
-//   6. Source locks on routes/sales.ts: the admin gate is isAdminControlUser
-//      and refuses rather than silently downgrading; the skip is persisted
-//      on the sale AND in the audit payload; it is re-read on every later
-//      transition; damaged lots are skipped with the rest.
+//   6. Source locks on routes/sales.ts: the admin gate is isAdminControlUser;
+//      a tick on an unmarked sale is refused; no status route writes the
+//      mark; the stored mark is re-read on every later transition and goes
+//      into the audit payload; damaged lots are skipped with the rest.
 //   7. Migration 0114 actually adds the columns the route writes.
 //
 // Run: node scripts/test-sale-status-skip-stock-pure.cjs
@@ -244,19 +244,18 @@ function snapshot(sqlite) {
   assert.match(src, /import \{[^}]*isAdminControlUser[^}]*\} from '\.\.\/lib\/permissions'/, 'the admin check is the existing isAdminControlUser, not a new role check')
 
   // Sticky, and threaded into BOTH stock paths (regular lines + damaged lots).
-  assert.match(handler, /const saleAlreadyStockSkipped = Number\(sale\.stock_skipped \|\| 0\) === 1/, 'the route re-reads the persisted flag')
-  assert.match(handler, /const skipStock = skipStockRequested \|\| saleAlreadyStockSkipped/, 'once skipped, always skipped')
+  assert.match(handler, /if \(skipStockRefused\(skipStockRequested, sale\.stock_skipped\)\) return c\.json\(SKIP_STOCK_RETIRED, 400\)/, 'a tick on an unmarked sale is refused')
+  assert.match(handler, /const skipStock = Number\(sale\.stock_skipped \|\| 0\) === 1/, 'only the stored mark skips stock')
   assert.match(handler, /skipStock,\s*\n\s*\}\)/, 'the flag is passed into planSaleStockTransition')
   assert.match(handler, /if \(skipStock\) \{\s*\n\s*skippedDamagedUnits \+= Math\.abs\(delta\)/, 'damaged-lot moves are skipped with the rest, not half-applied')
 
-  // Recorded, on the sale AND in the audit trail.
-  assert.match(handler, /updates\.push\(\s*\n?\s*'stock_skipped = 1'/, 'the sale is stamped stock_skipped = 1')
-  assert.match(handler, /stock_skipped_at = datetime\('now'\)/, 'when it was skipped is recorded')
-  assert.match(handler, /stock_skipped_by_name = @stock_skipped_by_name/, 'who skipped it is recorded')
+  // No route writes the mark; the audit trail still records a marked sale's unmoved units.
+  const bulk = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'saleBulkStatus.ts'), 'utf8')
+  assert.doesNotMatch(src + bulk, /stock_skipped\s*=\s*1\b|stock_skipped_at\s*=|stock_skipped_by_name\s*=/, 'no status route writes the mark')
   assert.match(handler, /stockSkipped: true/, 'the audit payload says stock was deliberately skipped')
   assert.match(handler, /stockSkippedUnits: totalSkippedUnits/, 'the audit payload records how many units were withheld')
-  assert.match(handler, /stockSkipSource: skipStockRequested \? 'requested' : 'sale_already_stock_skipped'/, 'the audit payload distinguishes a fresh request from an inherited skip')
-  console.log('PASS 6: route enforces admin server-side and records the skip on the sale + in the audit trail')
+  assert.match(handler, /stockSkipSource: 'sale_already_stock_skipped'/, 'the audit payload says the sale was already marked')
+  console.log('PASS 6: route enforces admin server-side, refuses the retired tick and never writes the mark')
 }
 
 // ---- 7. migration 0114 provides the columns the route writes -------------
