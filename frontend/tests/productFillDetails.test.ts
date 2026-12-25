@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { fillChoice, fillChunks, fillCounts, fillItems, fillSure } from '../src/utils/productFillDetails.ts'
+import { fillChoice, fillChunks, fillCounts, fillItems, fillSure, fillTyped } from '../src/utils/productFillDetails.ts'
 
 const read = (rel: string) => fs.readFileSync(new URL(`../src/${rel}`, import.meta.url), 'utf8')
 const en = JSON.parse(read('lang/en.json')) as Record<string, string>
@@ -59,13 +59,20 @@ await runTest('only ticked rows of that field are written, with their updated_at
   assert.deepEqual(fillChunks(Array.from({ length: 123 }, (_, i) => i)).map((part) => part.length), [50, 50, 23])
 })
 
+await runTest('typing: only a name from the list is ticked; unfinished text is never filled in', () => {
+  assert.deepEqual(fillTyped(['MAC', 'Velta'], 'mac '), { value: 'MAC', ticked: true })
+  assert.deepEqual(fillTyped(['MAC', 'Velta'], 'Vel'), { value: 'Vel', ticked: false })
+  assert.deepEqual(fillTyped(['MAC'], ''), { value: '', ticked: false })
+  assert.deepEqual(fillItems([rows[0]], 'brand', new Map([[rows[0].id, fillTyped(['Velta'], 'Vel')]])), [])
+})
+
 await runTest('the row shows the suggestion, the edge colour of how sure it is and no words for it on screen', async () => {
   const Card = await loadCard()
   const render = (index: number, canFill = true) => renderToStaticMarkup(React.createElement(Card, {
     row: rows[index], field: 'brand', options: ['Orrin', 'Velta'], canFill, onChange: () => {}, t: (key: string) => en[key],
   }))
   assert.match(render(0), /border-l-emerald-500/)
-  assert.match(render(0), /<option value="Velta" selected="">/)
+  assert.match(render(0), /<input[^>]*role="combobox"[^>]*value="Velta"/, 'the shared box that finds a brand by typing')
   assert.match(render(0), /checked=""/)
   assert.match(render(0), /class="sr-only">Name starts with it</)
   assert.match(render(1), /border-l-blue-500/)

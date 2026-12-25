@@ -5,7 +5,7 @@
 import type { getDb } from './db'
 import { buildAuditStatement } from './audit'
 import { ordinaryBusinessMaintenanceGuard } from './businessMaintenanceGuard'
-import { BLANK_CHARS_SQL, ProductConflictReplayError, type ConflictActor } from './productDataGaps'
+import { ProductConflictReplayError, type ConflictActor } from './productDataGaps'
 import { normalizeMultiValue } from './productWrites'
 import { compactSearchText } from './searchMatch'
 import { buildBrandLibraryMutationPlan } from './renameCascade'
