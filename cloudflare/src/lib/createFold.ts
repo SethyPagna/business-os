@@ -15,7 +15,7 @@ import { PRODUCT_DISCOUNT_PRICE_FIELDS } from './productDiscountGate'
 import { resolveMergedCostDetail, type MergedCostOutlier } from './productDetailRule'
 import { isRealBarcode, normalizeLeadingZeroBarcodeForCleanup } from './productIdentity'
 import { ProductCreateError, joinedFirstAttempt, requestIdUnusedStatement, isRequestIdUsedAbort } from './productWrites'
-import { completedStockMutationReceiptStatement, executeStockMutationBatch, withStockMutationReceipt, PRODUCT_ALREADY_SAVED, PRODUCT_SAVE_IN_FLIGHT, type StockMutationAtomicMark, type StockMutationOutcome } from './stockMutationReceipt'
+import { completedStockMutationReceiptStatement, executeStockMutationBatch, withStockMutationReceipt, PRODUCT_ALREADY_SAVED, PRODUCT_SAVE_IN_FLIGHT, PRODUCT_SAVE_UNKNOWN, type StockMutationAtomicMark, type StockMutationOutcome } from './stockMutationReceipt'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { executeStockTransaction } from './stockTransaction'
 
@@ -355,6 +355,7 @@ export async function foldCreateWithStockInResponse(
   // The receipt's own sentences are written for a stock line; a new product gets its own.
   if (answered.status === 409 && answered.body.code === 'idempotency_conflict') return { status: 409, body: { ...PRODUCT_ALREADY_SAVED } }
   if (answered.status === 409 && answered.body.code === PRODUCT_SAVE_IN_FLIGHT.code) return { status: 409, body: { ...PRODUCT_SAVE_IN_FLIGHT } }
+  if (answered.body.code === 'stock_request_outcome_unknown') return { status: answered.status, body: { ...PRODUCT_SAVE_UNKNOWN } }
   if (answered.status >= 200 && answered.status < 300) {
     // A replay of the CREATE this request first turned out to be names that product's id; otherwise it is the survivor.
     const item = await db.prepare('SELECT * FROM products WHERE id = @id').get({ id: Number(answered.body.id) || duplicate.id })

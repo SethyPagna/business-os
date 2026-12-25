@@ -566,7 +566,7 @@ async function mainBody() {
       await H.settle()
       const after = await ledger(H, e, body.client_request_id)
       t.eq('the fault really fired once', hits, 1)
-      t.ok('the first answer is the success or "outcome unknown", never a refusal', first.status === 200 || (first.body && first.body.code) === 'stock_request_outcome_unknown', { status: first.status, body: first.body })
+      t.eq('the first answer is "outcome unknown" in words for a product, not a stock line', [first.status, first.body && first.body.code, first.body && first.body.error], [503, 'product_create_outcome_unknown', 'The product may already be saved. Check Products before saving again.'])
       t.eq('the batch committed once', [mid.product - before.product, mid.branch - before.branch, mid.movements.length - before.movements.length], [7, 7, 1])
       t.eq('the retry answers from the receipt (200, replayed)', [retry.status, retry.body && retry.body.replayed], [200, true])
       t.eq('and moved nothing again', [after.product, after.branch, after.lotSum, after.movements.length, after.folds.length], [mid.product, mid.branch, mid.lotSum, mid.movements.length, mid.folds.length])
