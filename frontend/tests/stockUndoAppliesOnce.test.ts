@@ -85,18 +85,19 @@ const page = {
   user: { id: 1, name: 'Tester' },
 }
 
-function changeBranchPage() {
+function changeBranchPage(failingCall = 1) {
   const sentBodies: Array<Record<string, any>> = []
   let failure: Error | null = null
   const move = build(callbackSource('moveProductsToBranch'), {
     ...page,
     productApi: { transferStockBulk: async (body: Record<string, any>) => {
       sentBodies.push(body)
-      if (failure) { const error = failure; failure = null; throw error }
+      if (failure && sentBodies.length >= failingCall) { const error = failure; failure = null; throw error }
       return { success: true }
     } },
     pendingMovesRef: { current: new Map() },
     createClientRequestId,
+    tr: (_key: string, fallback: string) => fallback,
     // Products 1-3 sit at branch 1, product 4 at branch 3, product 5 nowhere.
     fetchProductsByIds: async (ids: number[]) => ids.map((id) => ({ id, branch_stock: id === 5 ? [] : [{ branch_id: id === 4 ? 3 : 1, quantity: 10 }] })),
   }) as (ids: number[], branchId: number) => Promise<any>
@@ -105,25 +106,25 @@ function changeBranchPage() {
 
 const reset = () => { sent.length = 0; clearAnswers = [] }
 
-function outOfStockPage(api: typeof productApi = productApi) {
-  const rows = [1, 2, 3].map((id) => ({ id, stock_quantity: 10, branch_stock: [{ branch_id: 1, quantity: 10 }] }))
-  const seen = { notices: [] as string[], selections: [] as number[][], refreshed: 0, pinned: new Map<number, any>() }
+function outOfStockPage(api: typeof productApi = productApi, ids: number[] = [1, 2, 3], kept = { current: new Map<string, string>() }) {
+  const rows = ids.map((id) => ({ id, stock_quantity: 10, branch_stock: [{ branch_id: 1, quantity: 10 }] }))
+  const seen = { notices: [] as string[], selections: [] as number[][], refreshed: 0, forgotten: 0, pinned: new Map<number, any>() }
   const press = build(handlerSource('handleBulkOutOfStock'), {
     ...page,
     productApi: api,
-    selectedVisibleIds: [1, 2, 3],
-    selectedVisibleCount: 3,
+    selectedVisibleIds: ids,
+    selectedVisibleCount: ids.length,
     bulkActionBusy: false,
     productsById: new Map(rows.map((row) => [row.id, row])),
     tr: (_key: string, fallback: string) => fallback,
     askToConfirm: async () => true,
     snapshotProductsByIds: () => JSON.parse(JSON.stringify(rows)),
     setBulkActionBusy: () => {},
-    pendingClearRef: { current: null },
+    pendingClearRef: kept,
     createClientRequestId,
     pinnedEditedProductsRef: { current: seen.pinned },
     setSelectedIds: (next: Set<number>) => { seen.selections.push([...next]) },
-    actionHistory: { refreshServerItems: async () => { seen.refreshed += 1 } },
+    actionHistory: { refreshServerItems: async () => { seen.refreshed += 1 }, forgetPageActions: () => { seen.forgotten += 1 } },
     notify: (message: string) => seen.notices.push(message),
   }) as () => Promise<void>
   return { press, seen }
@@ -195,6 +196,42 @@ try {
     const mixed = await move([1, 4, 5], 2)
     assert.deepEqual(sentBodies.slice(2).map((body) => body.fromBranchId), [1, 3])
     assert.deepEqual([mixed.done, mixed.skippedIds], [2, [5]])
+  })
+  await runTest('a page over 100 rows goes in parts; a refused part keeps the rest selected, and a repeat keeps its id', async () => {
+    const ids = Array.from({ length: 150 }, (_, i) => i + 1)
+    const bodies: Array<Record<string, any>> = []
+    let failAt = 2
+    const api = { ...productApi, clearStock: async (body: any) => {
+      bodies.push(body)
+      if (bodies.length === failAt) throw Object.assign(new Error('lost'), { status: 503 })
+      return { success: true, changed: body.products.length }
+    } } as typeof productApi
+    const kept = { current: new Map<string, string>() }
+    const first = outOfStockPage(api, ids, kept)
+    await first.press()
+    assert.deepEqual(bodies.map((body) => body.products.length), [100, 50])
+    assert.deepEqual(first.seen.selections, [ids.slice(100)])
+    assert.equal(first.seen.pinned.size, 100)
+    assert.deepEqual(first.seen.notices, ['100 product(s) done. 50 not done and still selected: lost'])
+    failAt = 0
+    await outOfStockPage(api, ids.slice(100), kept).press()
+    assert.equal(bodies[2].client_request_id, bodies[1].client_request_id)
+  })
+
+  await runTest('after a clear or a move the page forgets its own earlier Undo entries', async () => {
+    const { press, seen } = outOfStockPage()
+    await press()
+    assert.equal(seen.forgotten, 1)
+    assert.match(handlerSource('handleBulkChangeBranch'), /forgetPageActions\(\)/)
+    assert.match(products, /const load = useCallback\(async [^\n]*\{\n\s*pendingClearRef\.current\.clear\(\)\n\s*pendingMovesRef\.current\.clear\(\)/, 'a reload drops the kept ids')
+  })
+
+  await runTest('Change branch: 250 products go as parts of 200; a refused later part says what moved', async () => {
+    const { move, sentBodies, failNext } = changeBranchPage(2)
+    failNext(Object.assign(new Error('no'), { status: 409 }))
+    const result = await move(Array.from({ length: 250 }, (_, i) => 1000 + i), 2)
+    assert.deepEqual(sentBodies.map((body) => body.items.length), [200, 50])
+    assert.deepEqual([result.done, result.failedIds.length, result.groups], [200, 50, [{ fromBranchId: 1, moved: 200, left: 50, error: 'no' }]])
   })
 } finally {
   globalThis.fetch = originalFetch

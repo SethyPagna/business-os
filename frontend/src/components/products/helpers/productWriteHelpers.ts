@@ -2,8 +2,8 @@ import { editableMoneyValue, normalizeInternalMoney, normalizePriceValue } from 
 import { addMoney4 } from '../../../utils/moneyPrecision.ts'
 import { knownCost } from '../../../utils/costDisplay.ts'
 import { normalizeProductGallery } from './productGalleryHelpers.ts'
-import { createClientRequestId } from '../../../api/requestIds.ts'
-import { runConcurrentTasks } from '../../../utils/bulkOps.ts'
+import { branchRuleErrorKey } from '../../../api/branchRuleErrors.ts'
+import { stockFailureText } from '../../../utils/stockAdjustOutcome.ts'
 
 type StockAdjustmentType = 'add' | 'remove'
 
@@ -62,36 +62,6 @@ interface BranchStockAdjustment {
   quantity: number
 }
 
-interface ClearStockAdjustment {
-  branchId: number
-  quantity: number
-  unitCostUsd: unknown
-  unitCostKhr: unknown
-}
-
-interface ProductStockAdjustmentOptions {
-  productId?: unknown
-  productName?: unknown
-  type?: StockAdjustmentType | string
-  quantity?: unknown
-  branchId?: unknown
-  unitCostUsd?: unknown
-  unitCostKhr?: unknown
-  reason?: unknown
-  user?: UserRecord
-  /**
-   * N14-D. 'correction' marks a movement that restores a figure the ledger
-   * already held. Those are the only writes exempt from the supplier + cost a
-   * stock-in must carry, and the exemption is stated on the wire rather than
-   * inferred from a reason string, so routes/inventory.ts can record which it
-   * was. Since F2 (5 Oct 2026) no Products-page Undo sends one: a snapshot
-   * restore writes product fields only.
-   */
-  attribution?: 'receipt' | 'correction'
-  supplierId?: unknown
-  supplierName?: unknown
-}
-
 interface ProductBranchInitializePlan {
   action: 'initialize'
   branchId: number
@@ -104,22 +74,7 @@ interface ProductBranchTransferPlan {
   quantity: number
 }
 
-// A product with no stock anywhere is "moved" by adding it to the target branch at quantity 0, which is a POST /api/inventory/adjust.
-// The Worker answers that 403 without Adjust / receive stock, so a role without it gets this plan instead of a call that cannot succeed.
-interface ProductBranchSkipPlan {
-  action: 'skip'
-  reason: 'adjust_required'
-  branchId: number
-}
-
-type ProductBranchMovePlan = ProductBranchInitializePlan | ProductBranchTransferPlan | ProductBranchSkipPlan
-
-interface ProductTransferStockOptions {
-  productId?: unknown
-  productName?: unknown
-  reason?: unknown
-  user?: UserRecord
-}
+type ProductBranchMovePlan = ProductBranchInitializePlan | ProductBranchTransferPlan
 
 interface ProductBulkRunEntry {
   item?: unknown
@@ -311,107 +266,8 @@ export function buildProductBranchStockAdjustments(snapshot: ProductRecord = {},
     .filter((entry): entry is BranchStockAdjustment => entry !== null)
 }
 
-// REVERT-SET (owner, 6 Oct 2026: "Revert should fully revert, never leaves a
-// stock effect behind"). A History Undo/Redo of a stock action moves exactly
-// the quantities that action recorded -- never "back to the snapshot", which
-// re-added every unit sold in between (snapshot - current) and zeroed every
-// delivery received in between. These are the recorded effects and their
-// exact inverses; the Worker refuses a removal the branch can no longer cover.
-export type RecordedStockRemoval = { productId: number; branchId: number; quantity: number }
-export type RecordedStockTransfer = { productId: number; fromBranchId: number; toBranchId: number; quantity: number }
-
-/** The stock writes that undo (put back) or redo (take again) recorded removals. */
-export function recordedRemovalReplay(removals: readonly RecordedStockRemoval[], direction: 'undo' | 'redo') {
-  return removals
-    .filter((entry) => entry.productId > 0 && entry.branchId > 0 && entry.quantity > 0)
-    .map((entry) => ({ ...entry, type: direction === 'undo' ? 'add' as const : 'remove' as const }))
-}
-
-/** The transfers that undo (move back) or redo (move again) recorded transfers. */
-export function recordedTransferReplay(transfers: readonly RecordedStockTransfer[], direction: 'undo' | 'redo'): RecordedStockTransfer[] {
-  return transfers
-    .filter((entry) => entry.productId > 0 && entry.fromBranchId > 0 && entry.toBranchId > 0 && entry.quantity > 0)
-    .map((entry) => direction === 'undo'
-      ? { productId: entry.productId, fromBranchId: entry.toBranchId, toBranchId: entry.fromBranchId, quantity: entry.quantity }
-      : { ...entry })
-}
-
-const replayRounds = new WeakMap<object, { base: string; direction: 'undo' | 'redo'; round: number }>()
-
-// One request id per recorded line and round. Tapping Undo (or Redo) again after a half failure resends the same ids, so
-// the Worker answers the lines it already applied from its receipt instead of applying them twice. The round moves only
-// when the direction changes, so Undo -> Redo -> Undo writes each time.
-export async function sendRecordedReplay<TLine>(
-  record: object,
-  direction: 'undo' | 'redo',
-  lines: TLine[],
-  send: (line: TLine, clientRequestId: string) => Promise<unknown>,
-): Promise<void> {
-  const state = replayRounds.get(record) || { base: createClientRequestId('replay'), direction, round: 1 }
-  if (state.direction !== direction) {
-    state.direction = direction
-    state.round += 1
-  }
-  replayRounds.set(record, state)
-  const prefix = `${state.base}_${state.round}`
-  const run = await runConcurrentTasks(lines, (line: TLine, index: number) => send(line, `${prefix}_${index}`))
-  if (run.failures.length) throw (run.failures[0]?.error || new Error('Failed to replay the stock change'))
-}
-
-function clearStockUnitCost(cost: unknown, purchase: unknown): number | null {
-  return knownCost(cost !== undefined ? cost : purchase)
-}
-
-export function buildProductClearStockAdjustments(product: ProductRecord = {}): ClearStockAdjustment[] {
-  const unitCostUsd = clearStockUnitCost(product?.cost_price_usd, product?.purchase_price_usd)
-  const unitCostKhr = clearStockUnitCost(product?.cost_price_khr, product?.purchase_price_khr)
-  return (product?.branch_stock || [])
-    .map((entry): ClearStockAdjustment | null => {
-      const branchId = Number(entry?.branch_id || 0)
-      const quantity = toFiniteNumber(entry?.quantity, 0)
-      if (!Number.isFinite(branchId) || branchId <= 0 || quantity <= 0) return null
-      return {
-        branchId,
-        quantity,
-        unitCostUsd,
-        unitCostKhr,
-      }
-    })
-    .filter((entry): entry is ClearStockAdjustment => entry !== null)
-}
-
-export function buildProductStockAdjustmentPayload(product: ProductRecord = {}, options: ProductStockAdjustmentOptions = {}) {
-  const productId = Number(options.productId ?? product?.id ?? 0)
-  const branchId = Number(options.branchId ?? 0)
-  return {
-    productId,
-    productName: options.productName ?? product?.name ?? '',
-    type: options.type || 'add',
-    quantity: toFiniteNumber(options.quantity, 0),
-    branchId: Number.isFinite(branchId) && branchId > 0 ? branchId : null,
-    // N14-D: NOT `?? (product.purchase_price_usd || product.cost_price_usd || 0)`.
-    // That answered "what did this cost?" with the product's stored price, or
-    // with zero -- a receipt cost that looks entered and is guessed, and a zero
-    // that reads as "free goods" nobody declared. What the caller supplies is
-    // what goes on the wire; a stock-in that supplies nothing is refused by the
-    // gate, on both sides.
-    unitCostUsd: options.unitCostUsd,
-    unitCostKhr: options.unitCostKhr,
-    reason: options.reason || '',
-    userId: options.user?.id,
-    userName: options.user?.name,
-    supplierId: options.supplierId,
-    supplierName: options.supplierName,
-    attribution: options.attribution,
-  }
-}
-
-/**
- * What moving one product to a branch takes. Stock somewhere: a transfer (Branches: transfer). No stock anywhere: initialise the
- * target branch with a zero-quantity add, which needs Adjust / receive stock -- pass `canInitialize: false` for a role without it and
- * the row is planned as a skip, so the caller can leave it out and say so. Omitted means true (the plan every existing caller got).
- */
-export function buildProductBranchMovePlan(product: ProductRecord = {}, targetBranchId: unknown = 0, options: { canInitialize?: boolean } = {}): ProductBranchMovePlan | null {
+/** What moving one product to a branch takes: a transfer when it has stock somewhere else, 'initialize' when it has none anywhere (nothing to move). */
+export function buildProductBranchMovePlan(product: ProductRecord = {}, targetBranchId: unknown = 0): ProductBranchMovePlan | null {
   const toBranchId = Number(targetBranchId || 0)
   if (!Number.isFinite(toBranchId) || toBranchId <= 0) return null
 
@@ -423,7 +279,6 @@ export function buildProductBranchMovePlan(product: ProductRecord = {}, targetBr
     .find((entry) => Number.isFinite(entry.branchId) && entry.branchId > 0 && entry.quantity > 0)
 
   if (!currentBranch) {
-    if (options.canInitialize === false) return { action: 'skip', reason: 'adjust_required', branchId: toBranchId }
     return {
       action: 'initialize',
       branchId: toBranchId,
@@ -440,17 +295,24 @@ export function buildProductBranchMovePlan(product: ProductRecord = {}, targetBr
   }
 }
 
-export function buildProductTransferStockPayload(product: ProductRecord = {}, movePlan: Partial<ProductBranchTransferPlan> = {}, options: ProductTransferStockOptions = {}) {
-  return {
-    fromBranchId: toFiniteNumber(movePlan?.fromBranchId, 0),
-    toBranchId: toFiniteNumber(movePlan?.toBranchId, 0),
-    productId: Number(options.productId ?? product?.id ?? 0),
-    productName: options.productName ?? product?.name ?? '',
-    quantity: toFiniteNumber(movePlan?.quantity, 0),
-    note: options.reason || '',
-    userId: options.user?.id,
-    userName: options.user?.name,
+// A stock write's refusal in the screen's language: our own codes here, then the branch rules and the request codes.
+const STOCK_WRITE_REFUSALS: Record<string, readonly [key: string, fallback: string]> = {
+  stock_conflict: ['product_clear_stock_went_up', 'Stock of {name} went up. Nothing was changed. Check it and press again.'],
+  stock_changed: ['product_err_stock_changed', 'The stock changed while this was being saved. Nothing was changed; check it and press again.'],
+  stock_ledgers_differ: ['product_err_stock_ledgers_differ', 'The received dates of {name} hold more than the branch. Nothing was changed. Set its stock by a count first.'],
+  product_missing: ['product_err_missing', 'A selected product no longer exists. Nothing was changed. Refresh the list.'],
+  stock_clear_too_many: ['product_err_too_many', 'Choose at most {max} products at a time. Nothing was changed.'],
+  stock_clear_closed_branch: ['product_err_closed_branch', '{name} still has units at {branch}, which is switched off. Nothing was changed.'],
+}
+
+export function stockWriteRefusalText(error: unknown, tr: (key: string, fallback: string) => string): string {
+  const source = (error || {}) as { code?: string; message?: string; params?: Record<string, unknown> | null }
+  const own = STOCK_WRITE_REFUSALS[String(source.code || '')]
+  if (own && (source.params || !own[1].includes('{'))) {
+    return tr(own[0], own[1]).replace(/\{(\w+)\}/g, (_, name: string) => String(source.params?.[name] ?? ''))
   }
+  const branchKey = branchRuleErrorKey(error)
+  return branchKey ? tr(branchKey, String(source.message || '')) : stockFailureText(error, tr, tr('failed', 'Failed'))
 }
 
 export function summarizeProductBulkRun(run: ProductBulkRun = {}) {

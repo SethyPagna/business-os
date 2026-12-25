@@ -142,9 +142,9 @@ test('PRODUCTS: the selection toolbar draws only the actions whose grant the rol
 test('PRODUCTS: the bulk Branch move skips (and counts) the products with no stock, in the review and in the mover', () => {
   // There is nothing to move; the zero-quantity add the page once sent is refused by the Worker for every role.
   assert.equal(productsSource.split('buildProductBranchMovePlan(').length - 1, 2, 'the review and the mover each plan the move')
-  assert.ok(productsSource.includes("if (plan?.action === 'initialize' || plan?.action === 'skip') skippedCount += 1"), 'the review counts what it will skip')
+  assert.ok(productsSource.includes("if (plan?.action === 'initialize') skippedCount += 1"), 'the review counts what it will skip')
   assert.ok(productsSource.includes("...(skippedCount ? [{ label: tr('bulk_branch_skipped_label', 'Skipped (no stock)'), value: skippedCount }] : [])"), 'the review shows the skipped count')
-  assert.ok(productsSource.includes("else if (movePlan?.action === 'initialize' || movePlan?.action === 'skip') skippedIds.push(productId)"), 'the mover leaves a skipped row out of the stock calls')
+  assert.ok(productsSource.includes("else if (movePlan?.action === 'initialize') skippedIds.push(productId)"), 'the mover leaves a skipped row out of the stock calls')
   assert.ok(productsSource.includes("tr('bulk_branch_skipped_note',"), 'the result says how many were skipped, translated')
   assert.doesNotMatch(productsSource, /Initialize product branch stock/, 'no zero-quantity add')
   // Both packs carry both strings, not an English placeholder in km.

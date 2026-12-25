@@ -38,7 +38,6 @@ const helpers = writeHelpers as unknown as {
   editableCostText: (value: unknown) => string
   costInputToPayload: (raw: unknown) => number | null
   buildProductWritePayload: (snapshot: Record<string, unknown>, user?: Record<string, unknown>) => Record<string, unknown>
-  buildProductClearStockAdjustments: (product: Record<string, unknown>) => Array<Record<string, unknown>>
   buildProductBulkPriceAdjustments: (products: Array<Record<string, unknown>>, adjustment: Record<string, unknown>) => Array<{ id: number; updates: Record<string, unknown> }>
   buildProductBulkPricingUpdates: (form: Record<string, unknown>) => Record<string, unknown>
 }
@@ -198,16 +197,6 @@ await runTest('restore payload keeps NULL cost NULL and a recorded $0 as 0', () 
   assert.ok(!('cost_price_usd' in bare), 'no cost key means redacted, not an explicit clear')
 })
 
-await runTest('clearing stock does not value the removal at $0 when the cost is unknown', () => {
-  const [unknown] = helpers.buildProductClearStockAdjustments({ cost_price_usd: null, purchase_price_usd: 0, cost_price_khr: null, branch_stock: [{ branch_id: 1, quantity: 3 }] })
-  assert.equal(unknown.unitCostUsd, null)
-  assert.equal(unknown.unitCostKhr, null)
-  const [known] = helpers.buildProductClearStockAdjustments({ cost_price_usd: 2.5, purchase_price_usd: 0, branch_stock: [{ branch_id: 1, quantity: 3 }] })
-  assert.equal(known.unitCostUsd, 2.5)
-  const [free] = helpers.buildProductClearStockAdjustments({ cost_price_usd: 0, purchase_price_usd: 0, branch_stock: [{ branch_id: 1, quantity: 3 }] })
-  assert.equal(free.unitCostUsd, 0)
-})
-
 function productCallback(name: string, scope: Record<string, unknown>, file = 'components/products/Products.tsx'): (...args: any[]) => Promise<void> {
   const source = ts.createSourceFile('Products.tsx', read(file), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
   let body = ''
@@ -307,19 +296,6 @@ await runTest('actual Products bulk callbacks show catalog before/after and pin 
     assert.equal(body[own], 6)
     assert.equal(pinned.get(1)?.[own], 6, 'confirmed pinned row shows saved catalog cost')
   }
-})
-
-await runTest('clear-stock hints keep canonical NULL/zero ahead of a stale mirror and fall back only when absent', () => {
-  for (const cost of [null, 0, 4]) {
-    const [hint] = helpers.buildProductClearStockAdjustments({ cost_price_usd: cost, cost_price_khr: cost, purchase_price_usd: 9, purchase_price_khr: 99, branch_stock: [{ branch_id: 1, quantity: 2 }] })
-    assert.equal(hint.unitCostUsd, cost)
-    assert.equal(hint.unitCostKhr, cost)
-    assert.equal(hint.quantity, 2)
-    const payload = writeHelpers.buildProductStockAdjustmentPayload({}, { type: 'remove', quantity: hint.quantity, branchId: hint.branchId, unitCostUsd: hint.unitCostUsd, unitCostKhr: hint.unitCostKhr })
-    assert.equal(payload.unitCostUsd, cost, 'the raw stock payload retains the selected hint')
-  }
-  const [legacy] = helpers.buildProductClearStockAdjustments({ purchase_price_usd: 9, purchase_price_khr: 99, branch_stock: [{ branch_id: 1, quantity: 2 }] })
-  assert.deepEqual([legacy.unitCostUsd, legacy.unitCostKhr], [9, 99], 'mirror-only legacy input still falls back')
 })
 
 await runTest('bulk cost uses the catalog value when the purchase mirror is absent or stale', () => {

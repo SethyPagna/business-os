@@ -32,6 +32,8 @@ export const STOCK_REVERT_ERRORS: Record<string, readonly [key: string, fallback
 // (lib/stockSession.ts) -- the ledger Revert never does, so they stay out of
 // the map above, which mirrors stockRevert.ts's RevertRefusalCode exactly.
 export const STOCK_REPLAY_ONLY_ERRORS: Record<string, readonly [key: string, fallback: string]> = {
+  stock_clear_product_removed: ['product_err_undo_removed', 'A product of this change was removed since. Nothing was changed.'],
+  stock_clear_closed_branch: ['product_err_closed_branch', '{name} still has units at {branch}, which is switched off. Nothing was changed.'],
   revert_session_line_reverted: ['revert_err_session_line_reverted', 'A line of this stock-in session was reverted on its own in Stock Changes, so the session cannot be undone or redone as a whole. Revert that Revert first, or revert the other lines one by one. Nothing was changed.'],
 }
 

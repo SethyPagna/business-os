@@ -7,9 +7,6 @@ import {
   buildProductBulkInfoUpdates,
   buildProductBulkPricingUpdates,
   buildProductBulkUpdatePayload,
-  buildProductClearStockAdjustments,
-  buildProductStockAdjustmentPayload,
-  buildProductTransferStockPayload,
   buildProductWritePayload,
   getDefaultProductRestoreBranchId,
   getPreferredProductRestoreBranchId,
@@ -78,162 +75,6 @@ assert.equal(variantPayload.userName, 'Admin')
 // tests/productUndoNeverWritesStock.test.ts pins the replacement.
 
 assert.deepEqual(
-  buildProductClearStockAdjustments({
-    purchase_price_usd: 3,
-    cost_price_usd: 4,
-    purchase_price_khr: 12000,
-    branch_stock: [
-      { branch_id: 1, quantity: '5' },
-      { branch_id: 2, quantity: 0 },
-      { branch_id: 3, quantity: 'not-a-number' },
-      { branch_id: 'bad', quantity: 8 },
-    ],
-  }),
-  [
-    {
-      branchId: 1,
-      quantity: 5,
-      unitCostUsd: 4,
-      unitCostKhr: 12000,
-    },
-  ],
-  'clear-stock planning keeps canonical cost ahead of a purchase mirror and filters invalid stock rows',
-)
-
-assert.deepEqual(
-  buildProductClearStockAdjustments({
-    cost_price_usd: 4,
-    cost_price_khr: 16000,
-    branch_stock: [{ branch_id: 2, quantity: 6 }],
-  }),
-  [
-    {
-      branchId: 2,
-      quantity: 6,
-      unitCostUsd: 4,
-      unitCostKhr: 16000,
-    },
-  ],
-  'clear-stock planning falls back to cost price when purchase price is absent',
-)
-
-assert.deepEqual(
-  buildProductStockAdjustmentPayload(
-    {
-      id: 5,
-      name: 'Stocked Product',
-      purchase_price_usd: 3,
-      purchase_price_khr: 12000,
-      cost_price_usd: 4,
-      cost_price_khr: 16000,
-    },
-    {
-      type: 'add',
-      quantity: '8',
-      branchId: '2',
-      reason: 'Bulk add stock',
-      user: { id: 7, name: 'Owner' },
-    },
-  ),
-  {
-    productId: 5,
-    productName: 'Stocked Product',
-    type: 'add',
-    quantity: 8,
-    branchId: 2,
-    // N14-D. This used to read 3 / 12000 -- the product's stored purchase
-    // price, forwarded as though it were the cost of THIS delivery. A receipt
-    // states what was actually paid or it is refused server-side; a stored
-    // catalogue price is not evidence of either.
-    unitCostUsd: undefined,
-    unitCostKhr: undefined,
-    reason: 'Bulk add stock',
-    userId: 7,
-    userName: 'Owner',
-    supplierId: undefined,
-    supplierName: undefined,
-    attribution: undefined,
-  },
-  'stock adjustment payload forwards branch id, quantity and user attribution -- and invents no cost',
-)
-
-assert.deepEqual(
-  buildProductStockAdjustmentPayload(
-    {
-      id: 5,
-      name: 'Stocked Product',
-      cost_price_usd: 4,
-      cost_price_khr: 16000,
-    },
-    {
-      productId: '9',
-      type: 'remove',
-      quantity: 'bad',
-      branchId: 'bad',
-      unitCostUsd: 2,
-      unitCostKhr: 8200,
-      reason: 'Clear stock',
-      user: { id: 8, name: 'Admin' },
-    },
-  ),
-  {
-    productId: 9,
-    productName: 'Stocked Product',
-    type: 'remove',
-    quantity: 0,
-    branchId: null,
-    unitCostUsd: 2,
-    unitCostKhr: 8200,
-    reason: 'Clear stock',
-    userId: 8,
-    userName: 'Admin',
-    supplierId: undefined,
-    supplierName: undefined,
-    attribution: undefined,
-  },
-  'stock adjustment payload accepts explicit product id and unit-cost overrides',
-)
-
-assert.deepEqual(
-  buildProductStockAdjustmentPayload(
-    {
-      id: 4,
-      name: 'Current Product',
-      purchase_price_usd: 0,
-      purchase_price_khr: 0,
-      cost_price_usd: 2,
-      cost_price_khr: 8200,
-    },
-    {
-      productName: 'Snapshot Product',
-      type: 'add',
-      quantity: 0,
-      branchId: 6,
-      reason: 'Initialize branch',
-      user: { id: 9, name: 'Restorer' },
-    },
-  ),
-  {
-    productId: 4,
-    productName: 'Snapshot Product',
-    type: 'add',
-    quantity: 0,
-    branchId: 6,
-    // Same rule: cost_price_usd 2 is the catalogue's number, not this
-    // movement's, and no longer leaks onto the wire as one.
-    unitCostUsd: undefined,
-    unitCostKhr: undefined,
-    reason: 'Initialize branch',
-    userId: 9,
-    userName: 'Restorer',
-    supplierId: undefined,
-    supplierName: undefined,
-    attribution: undefined,
-  },
-  'stock adjustment payload supports snapshot name overrides and zero-quantity branch initialization',
-)
-
-assert.deepEqual(
   buildProductBranchMovePlan(
     { branch_stock: [{ branch_id: 1, quantity: 5 }] },
     2,
@@ -245,60 +86,6 @@ assert.deepEqual(
     quantity: 5,
   },
   'branch move planning transfers positive stock from a different branch',
-)
-
-assert.deepEqual(
-  buildProductTransferStockPayload(
-    { id: 7, name: 'Move Product' },
-    {
-      action: 'transfer',
-      fromBranchId: '1',
-      toBranchId: '2',
-      quantity: '5',
-    } as unknown as Parameters<typeof buildProductTransferStockPayload>[1],
-    {
-      reason: 'Bulk branch change',
-      user: { id: 11, name: 'Mover' },
-    },
-  ),
-  {
-    fromBranchId: 1,
-    toBranchId: 2,
-    productId: 7,
-    productName: 'Move Product',
-    quantity: 5,
-    note: 'Bulk branch change',
-    userId: 11,
-    userName: 'Mover',
-  },
-  'transfer stock payload uses the move plan, product identity, reason, and user attribution',
-)
-
-assert.deepEqual(
-  buildProductTransferStockPayload(
-    { id: 7, name: 'Move Product' },
-    {
-      fromBranchId: 'bad',
-      toBranchId: '',
-      quantity: 'bad',
-    } as unknown as Parameters<typeof buildProductTransferStockPayload>[1],
-    {
-      productId: '9',
-      productName: 'Override Product',
-      user: { id: 12, name: 'Admin' },
-    },
-  ),
-  {
-    fromBranchId: 0,
-    toBranchId: 0,
-    productId: 9,
-    productName: 'Override Product',
-    quantity: 0,
-    note: '',
-    userId: 12,
-    userName: 'Admin',
-  },
-  'transfer stock payload normalizes invalid plan values and accepts identity overrides',
 )
 
 assert.equal(
@@ -323,21 +110,6 @@ assert.deepEqual(
 )
 
 assert.equal(buildProductBranchMovePlan({}, 'bad'), null)
-
-// PERM-UI review E4: a product with no stock anywhere is "moved" by a zero-quantity add at the target branch, which is a
-// POST /api/inventory/adjust and answers 403 without Adjust / receive stock. A role without it plans a skip, not a call.
-{
-  const noStock = { branch_stock: [{ branch_id: 1, quantity: 0 }] }
-  assert.deepEqual(buildProductBranchMovePlan(noStock, 3, { canInitialize: false }), { action: 'skip', reason: 'adjust_required', branchId: 3 }, 'no stock anywhere + no Adjust: skip')
-  assert.deepEqual(buildProductBranchMovePlan(noStock, 3, { canInitialize: true }), { action: 'initialize', branchId: 3 }, 'no stock anywhere + Adjust: initialise')
-  assert.deepEqual(buildProductBranchMovePlan(noStock, 3), { action: 'initialize', branchId: 3 }, 'the option is absent for every existing caller: unchanged')
-  assert.deepEqual(buildProductBranchMovePlan({}, 3, { canInitialize: false }), { action: 'skip', reason: 'adjust_required', branchId: 3 }, 'a product with no branch rows at all')
-  // Stock somewhere is a transfer (Branches: transfer), whatever Adjust says; already at the target is still a no-op.
-  const stocked = { branch_stock: [{ branch_id: 1, quantity: 5 }] }
-  assert.deepEqual(buildProductBranchMovePlan(stocked, 2, { canInitialize: false }), { action: 'transfer', fromBranchId: 1, toBranchId: 2, quantity: 5 }, 'a transfer does not need Adjust')
-  assert.equal(buildProductBranchMovePlan(stocked, 1, { canInitialize: false }), null, 'already in the target branch')
-  assert.equal(buildProductBranchMovePlan(noStock, 'bad', { canInitialize: false }), null, 'no valid target: nothing to plan')
-}
 
 assert.deepEqual(
   summarizeProductBulkRun({

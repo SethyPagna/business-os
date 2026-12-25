@@ -437,7 +437,6 @@ type InventoryWriteModule = typeof import('../../api/inventoryWriteTransport.ts'
 type ProductImageUploadModule = typeof import('../../api/productImageUploadTransport.ts')
 
 type ProductApi = {
-  adjustStock: (payload: Record<string, unknown>) => Promise<ProductApiResponse | undefined>
   clearStock: (payload: Record<string, unknown>) => Promise<ProductApiResponse | undefined>
   createProduct: (payload: Record<string, unknown>, assertCurrent?: () => void) => Promise<ProductApiResponse | undefined>
   deleteProduct: (id: EntityId, reason?: string, expectedUpdatedAt?: string | null) => Promise<ProductApiResponse | undefined>
@@ -558,7 +557,6 @@ function captureProductWriteGuard(assertCurrent?: () => void): () => void {
 }
 
 const productApi: ProductApi = {
-  adjustStock: async (payload) => toProductApiResponse(await (await loadInventoryWriteModule()).adjustStock(payload)),
   clearStock: async (payload) => toProductApiResponse(await (await loadInventoryWriteModule()).clearStock(payload)),
   createProduct: async (payload, assertCurrent) => {
     const check = captureProductWriteGuard(assertCurrent)
@@ -1973,7 +1971,7 @@ function ProductsFullEditor() {
   // matching "stays until I search again" rather than "stays forever" or
   // "disappears on the very next silent refresh."
   const pinnedEditedProductsRef = useRef<Map<number, ProductRecord>>(new Map())
-  const pendingClearRef = useRef<{ key: string; id: string } | null>(null)
+  const pendingClearRef = useRef<Map<string, string>>(new Map())
   const pendingMovesRef = useRef<Map<string, string>>(new Map())
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   // The code of a scan whose exact match has not been revealed yet; typing clears it.
@@ -2042,6 +2040,8 @@ function ProductsFullEditor() {
   ), [])
 
   const load = useCallback(async (silent = false) => {
+    pendingClearRef.current.clear()
+    pendingMovesRef.current.clear()
     if (loadPromiseRef.current) {
       const currentPending = pendingLoadRef.current || { silent: true }
       currentPending.silent = currentPending.silent && silent
@@ -2914,48 +2914,69 @@ function ProductsFullEditor() {
     }))) return
     const snapshots = snapshotProductsByIds(selectedVisibleIds)
     const wanted = selectedVisibleIds.map((id) => ({ productId: Number(id), shown: Number(productsById.get(Number(id))?.stock_quantity) || 0 }))
-    // One id for one selection and its figures, kept until the server answers for certain: a second press after a
-    // lost answer is the same request, not a second removal.
-    const key = JSON.stringify(wanted)
-    const pending = pendingClearRef.current?.key === key ? pendingClearRef.current : { key, id: createClientRequestId('clear') }
-    pendingClearRef.current = pending
     setBulkActionBusy(true)
     try {
-      const result = await runProductStockMutation(
-        () => productApi.clearStock({ client_request_id: pending.id, reason: 'Bulk set out of stock', products: wanted }),
-        'Set products out of stock',
-      )
-      pendingClearRef.current = null
+      const { stockWriteRefusalText } = await loadProductWriteHelpers()
+      // The server takes 100 products at a time (a page of name groups can hold more). Each part is emptied whole or
+      // not at all, has its own History entry, and keeps its id until the server answers for certain.
+      let done = 0
+      let changed = 0
+      let replayed = false
+      let refusal = ''
+      let answered = true
+      for (let at = 0; at < wanted.length && !refusal; at += 100) {
+        const part = wanted.slice(at, at + 100)
+        const key = JSON.stringify(part)
+        const id = pendingClearRef.current.get(key) || createClientRequestId('clear')
+        pendingClearRef.current.set(key, id)
+        try {
+          const result = await runProductStockMutation(
+            () => productApi.clearStock({ client_request_id: id, reason: 'Bulk set out of stock', products: part }),
+            'Set products out of stock',
+          )
+          pendingClearRef.current.delete(key)
+          done += part.length
+          changed += Number(result?.changed) || 0
+          replayed = replayed || !!result?.replayed
+        } catch (error) {
+          const failure = error as { status?: number; code?: string }
+          const status = Number(failure?.status) || 0
+          answered = status >= 400 && status < 500 && failure.code !== 'stock_request_in_flight'
+          // A reload may have dropped the id while this request was out: an unknown outcome keeps it.
+          if (answered) pendingClearRef.current.delete(key)
+          else pendingClearRef.current.set(key, id)
+          refusal = stockWriteRefusalText(error, tr)
+        }
+      }
+      const doneIds = new Set(wanted.slice(0, done).map((entry) => entry.productId))
       // Pin before the reload: an active "In stock" filter would otherwise drop the rows at once.
       for (const snapshot of snapshots) {
-        if (!snapshot?.id) continue
+        if (!snapshot?.id || !doneIds.has(Number(snapshot.id))) continue
         const zeroedBranchStock = Array.isArray(snapshot.branch_stock)
           ? snapshot.branch_stock.map((entry) => ({ ...entry, quantity: 0 }))
           : snapshot.branch_stock
         pinnedEditedProductsRef.current.set(Number(snapshot.id), { ...snapshot, stock_quantity: 0, branch_stock: zeroedBranchStock } as ProductRecord)
       }
-      setSelectedIds(new Set())
-      await load(true)
-      const changed = Number(result?.changed) || 0
-      if (changed) await actionHistory.refreshServerItems()
+      if (done) setSelectedIds(new Set(wanted.slice(done).map((entry) => entry.productId)))
+      // No reload after an unknown outcome: it would drop the id a repeat needs.
+      if (answered) await load(true)
+      if (changed) {
+        // The page's own Undo must not reach past this to an earlier action.
+        actionHistory.forgetPageActions()
+        await actionHistory.refreshServerItems()
+      }
+      if (refusal) {
+        notify(done
+          ? tr('product_clear_partly_done', '{done} product(s) done. {left} not done and still selected: {error}', 'បានធ្វើ {done} ផលិតផល។ {left} មិនទាន់បានធ្វើ ហើយនៅតែជ្រើស៖ {error}')
+            .replace('{done}', String(done)).replace('{left}', String(wanted.length - done)).replace('{error}', refusal)
+          : refusal, 'warning')
+        return
+      }
       notify(
-        changed || result?.replayed
+        changed || replayed
           ? `${changed} product(s) set to out-of-stock`
           : tr('product_already_out_of_stock', 'Already out of stock.', 'អស់ស្តុករួចហើយ។'),
         'success',
-      )
-    } catch (error) {
-      const failure = error as { status?: number; code?: string; message?: string; params?: { name?: unknown } | null }
-      const status = Number(failure?.status) || 0
-      if (status >= 400 && status < 500 && failure.code !== 'stock_request_in_flight') {
-        pendingClearRef.current = null
-        await load(true)
-      }
-      notify(
-        failure?.code === 'stock_conflict' && failure.params?.name
-          ? tr('product_clear_stock_went_up', 'Stock of {name} went up. Nothing was changed. Check it and press again.', 'ស្តុករបស់ {name} បានកើនឡើង។ គ្មានអ្វីត្រូវបានផ្លាស់ប្ដូរទេ។ សូមពិនិត្យ រួចចុចម្ដងទៀត។').replace('{name}', String(failure.params.name))
-          : failure?.message || tr('failed', 'Failed', 'បរាជ័យ'),
-        'warning',
       )
     } finally {
       setBulkActionBusy(false)
@@ -2975,7 +2996,7 @@ function ProductsFullEditor() {
       const plan = buildProductBranchMovePlan(productsById.get(Number(id)) || {}, branchId)
       if (plan?.action === 'transfer') sourceBranchNames.add(String(branchesById.get(String(plan.fromBranchId))?.name || `#${plan.fromBranchId}`))
       // No stock anywhere: nothing to move, so the row is left out, not failed.
-      if (plan?.action === 'initialize' || plan?.action === 'skip') skippedCount += 1
+      if (plan?.action === 'initialize') skippedCount += 1
     }
     if (!(await askToConfirm({
       title: tr('bulk_change_branch', 'Change Branch'),
@@ -2993,25 +3014,37 @@ function ProductsFullEditor() {
       const failed = failedIds.length
       // A failed row and a skipped one both stay selected, so the person sees which products did not move.
       setSelectedIds(new Set([...failedIds, ...skippedIds]))
-      const moved = groups.filter((group) => !group.error)
+      const movedAny = groups.some((group) => group.moved)
+      // The page's own Undo must not reach past this to an earlier action.
+      if (movedAny) actionHistory.forgetPageActions()
       const sourceName = (id: number) => String(branchesById.get(String(id))?.name || `#${id}`)
       // With two source branches, or a refusal, say what moved and what did not, by branch.
       const movedMessage = groups.length > 1 || failed
-        ? groups.map((group) => (group.error
-          ? tr('product_branch_not_moved_from', '{count} product(s) not moved from {branch}: {error}', 'ផលិតផល {count} មិនបានផ្ទេរពី {branch}៖ {error}').replace('{error}', group.error)
-          : tr('product_branch_moved_from', '{count} product(s) moved from {branch}.', 'ផលិតផល {count} បានផ្ទេរពី {branch}។')
-        ).replace('{count}', String(group.count)).replace('{branch}', sourceName(group.fromBranchId))).join(' ')
-          || `${done} product(s) moved to "${branch.name}", ${failed} failed`
+        ? groups.flatMap((group) => [
+          group.moved ? tr('product_branch_moved_from', '{count} product(s) moved from {branch}.', 'ផលិតផល {count} បានផ្ទេរពី {branch}។')
+            .replace('{count}', String(group.moved)).replace('{branch}', sourceName(group.fromBranchId)) : '',
+          group.left ? tr('product_branch_not_moved_from', '{count} product(s) not moved from {branch}: {error}', 'ផលិតផល {count} មិនបានផ្ទេរពី {branch}៖ {error}')
+            .replace('{count}', String(group.left)).replace('{branch}', sourceName(group.fromBranchId)).replace('{error}', group.error) : '',
+        ]).filter(Boolean).join(' ') || `${done} product(s) moved to "${branch.name}", ${failed} failed`
         : `${done} product(s) branch updated to "${branch.name}"`
       const skippedMessage = skippedIds.length
-        ? tr('bulk_branch_skipped_note', '{count} product(s) with no stock were skipped -- adding them to a branch needs Adjust / receive stock.').replace('{count}', String(skippedIds.length))
+        ? tr('bulk_branch_skipped_note', '{count} product(s) with no stock were skipped.').replace('{count}', String(skippedIds.length))
         : ''
-      // The Undo of a transfer is the server's own entry, listed under Branches.
-      const undoHint = moved.length ? tr('product_undo_where_branch_history', 'Undo the stock transfer from Branches → History.', 'ត្រឡប់ការផ្ទេរស្តុកវិញពី សាខា → ប្រវត្តិ។') : ''
-      notify(
-        skippedMessage && !done && !failed ? skippedMessage : [movedMessage, skippedMessage, undoHint].filter(Boolean).join(' '),
-        failed || skippedIds.length ? 'warning' : 'success',
-      )
+      const summary = skippedMessage && !done && !failed ? skippedMessage : [movedMessage, skippedMessage].filter(Boolean).join(' ')
+      // The Undo of a transfer is the server's own entry, listed under Branches: say so, with the way there.
+      const where = tr('product_undo_where_branch_history', 'Undo the stock transfer from Branches → History.', 'ត្រឡប់ការផ្ទេរស្តុកវិញពី សាខា → ប្រវត្តិ។')
+      if (!movedAny || !can('branches', 'transfer')) {
+        notify([summary, movedAny ? where : ''].filter(Boolean).join(' '), failed || skippedIds.length ? 'warning' : 'success')
+        return
+      }
+      const go = await askToConfirm({
+        title: tr('bulk_change_branch', 'Change Branch'),
+        message: summary,
+        items: [{ label: tr('product_undo_where_label', 'Where', 'ទីកន្លែង'), value: where }],
+        confirmLabel: `${tr('branches', 'Branches')} →`,
+        cancelLabel: tr('back', 'Back'),
+      })
+      if (go) navigateTo('branches')
     } finally {
       setBulkActionBusy(false)
     }
@@ -4431,14 +4464,13 @@ function ProductsFullEditor() {
     setModal('form')
   }, [])
 
-  // Returns what it actually removed, per product and branch (REVERT-SET: the
-  // action's Undo/Redo replays exactly that, never "whatever is there now").
+  // One transfer per source branch: answers what moved and what did not, by branch.
   const moveProductsToBranch = useCallback(async (productIds: EntityId[] = [], branchId: unknown, reason = 'Bulk branch change') => {
     const numericBranchId = Number(branchId || 0)
     if (!productIds.length || !Number.isFinite(numericBranchId) || numericBranchId <= 0) {
-      return { done: 0, failedIds: [] as number[], skippedIds: [] as number[], groups: [] as Array<{ fromBranchId: number; count: number; error: string }> }
+      return { done: 0, failedIds: [] as number[], skippedIds: [] as number[], groups: [] as Array<{ fromBranchId: number; moved: number; left: number; error: string }> }
     }
-    const { buildProductBranchMovePlan } = await loadProductWriteHelpers()
+    const { buildProductBranchMovePlan, stockWriteRefusalText } = await loadProductWriteHelpers()
 
     const latestProducts = await fetchProductsByIds(productIds)
     const latestMap = new Map((latestProducts || []).map((product) => [Number(product?.id || 0), product]))
@@ -4452,7 +4484,7 @@ function ProductsFullEditor() {
       const movePlan = product ? buildProductBranchMovePlan(product, numericBranchId) : null
       if (!product) failedIds.push(productId)
       // No stock anywhere: there is nothing to move (the Worker refuses a zero-quantity add).
-      else if (movePlan?.action === 'initialize' || movePlan?.action === 'skip') skippedIds.push(productId)
+      else if (movePlan?.action === 'initialize') skippedIds.push(productId)
       else if (movePlan?.action === 'transfer') {
         const items = bySource.get(movePlan.fromBranchId) || []
         items.push({ productId, quantity: movePlan.quantity })
@@ -4460,30 +4492,43 @@ function ProductsFullEditor() {
       } else done += 1
     }
 
-    const groups: Array<{ fromBranchId: number; count: number; error: string }> = []
-    for (const [fromBranchId, items] of bySource) {
-      const body = { fromBranchId, toBranchId: numericBranchId, reason, items }
-      // The id is kept until the server answers for certain, so a repeat after a lost answer is the same transfer.
-      const key = JSON.stringify(body)
-      const id = pendingMovesRef.current.get(key) || createClientRequestId('transfer-bulk')
-      pendingMovesRef.current.set(key, id)
-      try {
-        await runProductStockMutation(() => productApi.transferStockBulk({ ...body, client_request_id: id }), 'Move product branch stock')
-        pendingMovesRef.current.delete(key)
-        done += items.length
-        groups.push({ fromBranchId, count: items.length, error: '' })
-      } catch (error) {
-        const failure = error as { status?: number; code?: string; message?: string }
-        const status = Number(failure?.status) || 0
-        if (status >= 400 && status < 500 && failure.code !== 'stock_request_in_flight') pendingMovesRef.current.delete(key)
-        failedIds.push(...items.map((item) => item.productId))
-        groups.push({ fromBranchId, count: items.length, error: failure?.message || 'Failed' })
+    const groups: Array<{ fromBranchId: number; moved: number; left: number; error: string }> = []
+    let answered = true
+    for (const [fromBranchId, all] of bySource) {
+      let moved = 0
+      let refusal = ''
+      // The server takes 200 products at a time.
+      for (let at = 0; at < all.length && !refusal; at += 200) {
+        const items = all.slice(at, at + 200)
+        const body = { fromBranchId, toBranchId: numericBranchId, reason, items }
+        // The id is kept until the server answers for certain, so a repeat after a lost answer is the same transfer.
+        const key = JSON.stringify(body)
+        const id = pendingMovesRef.current.get(key) || createClientRequestId('transfer-bulk')
+        pendingMovesRef.current.set(key, id)
+        try {
+          await runProductStockMutation(() => productApi.transferStockBulk({ ...body, client_request_id: id }), 'Move product branch stock')
+          pendingMovesRef.current.delete(key)
+          moved += items.length
+        } catch (error) {
+          const failure = error as { status?: number; code?: string }
+          const status = Number(failure?.status) || 0
+          if (status >= 400 && status < 500 && failure.code !== 'stock_request_in_flight') pendingMovesRef.current.delete(key)
+          else {
+            answered = false
+            pendingMovesRef.current.set(key, id)
+          }
+          refusal = stockWriteRefusalText(error, tr)
+        }
       }
+      done += moved
+      failedIds.push(...all.slice(moved).map((item) => item.productId))
+      groups.push({ fromBranchId, moved, left: all.length - moved, error: refusal })
     }
 
-    await load(true)
+    // No reload after an unknown outcome: it would drop the id a repeat needs.
+    if (answered) await load(true)
     return { done, failedIds, skippedIds, groups }
-  }, [fetchProductsByIds, load, runProductStockMutation])
+  }, [fetchProductsByIds, load, runProductStockMutation, tr])
 
   const runBulkProductUpdates = useCallback(async (updates: Record<string, unknown>) => {
     if (!selectedVisibleIds.length || bulkActionBusy) return
