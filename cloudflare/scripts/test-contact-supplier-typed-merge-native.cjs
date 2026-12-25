@@ -145,7 +145,7 @@ async function main() {
     await check('edit: a rename onto a same-name supplier keeps both notes', async () => {
       await seed(35, 'Aster Co', { notes: 'closed on Sunday\ncall first' })
       await seed(36, 'Aster Trading', { notes: 'pays in 30 days\ncall first' })
-      const r = await put(36, { name: 'Aster Co', notes: 'pays in 30 days\ncall first', company: '', email: '', updated_at: OLD })
+      const r = await put(36, { name: 'Aster Co', notes: 'pays in 30 days\ncall first', company: '', email: '', updated_at: OLD, __rename_cascade: 'carry' })
       assert.equal(r.status, 200, r.text.slice(0, 300))
       assert.equal((await row(35)).notes, 'closed on Sunday\ncall first\npays in 30 days')
     })
@@ -219,7 +219,7 @@ async function main() {
       assert.equal(r.status, 200, r.text.slice(0, 200))
       assert.equal(r.json.partial, true)
       const kept = await row(101)
-      assert.equal(kept.notes, 'kept')
+      assert.equal(kept.notes, 'kept\nmerged', 'the stored note moves with the merge; what this account typed does not')
       assert.equal(kept.company, 'Kept')
       assert.equal(kept.phone, '011 666 666')
       assert.ok(!String(kept.address).includes('777'))
