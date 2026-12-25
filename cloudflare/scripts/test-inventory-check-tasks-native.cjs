@@ -1082,7 +1082,19 @@ async function approveFlow(w) {
   w.as('admin'); const bad = await w.api('POST', `/tasks/${open}/approve`, { requestId: 'x' }); assert.equal(bad.status, 400); assert.equal(bad.json.code, 'inventory_check_request_id_required')
 }
 
-/** The own-count rule, both forms: a count that names the task, and a count made outside it that is the one in effect. A sole approver may approve their own count. */
+/** An administrator approves a task they counted while other approvers exist (owner, 25 Dec 2026), in both forms: a count that names the task, and a count made outside it. */
+async function adminOwnCount(w) {
+  const named = await waitingTask(w, { counter: 'admin', pickedBy: null })
+  assert.equal(await canApproveOn(w, named, 'admin'), true, 'the board offers Approve'); w.as('admin'); const shown = (await w.get(`/tasks/${named}`)).json
+  assert.deepEqual([shown.can_approve, shown.task.can_close], [true, true], 'the details offer Approve and Close')
+  const done = await approve(w, named, 'admin'); assert.equal(done.status, 200, JSON.stringify(done.json)); assert.equal(w.row('SELECT approved_by FROM inventory_check_sessions WHERE id=?', named).approved_by, w.app.users.admin.id)
+  const outside = (await w.issue([100, 101])).json.item.id
+  await sleep(4)
+  assert.equal((await w.count([100], { who: 'checker' })).status, 201); assert.equal((await w.count([101], { who: 'admin' })).status, 201); assert.equal(approvalOf(w, outside), 'waiting')
+  assert.equal(await canApproveOn(w, outside, 'admin'), true); assert.equal((await approve(w, outside, 'admin')).status, 200)
+}
+
+/** The own-count rule of an approver who is no administrator, both forms: a count that names the task, and a count made outside it that is the one in effect. A sole approver may approve their own count. */
 async function ownCount(w) {
   // form 1: the approver submitted a count naming the task
   const named = await waitingTask(w, { counter: 'approver' })
@@ -1268,7 +1280,11 @@ async function waitingHandClose(w) {
   const refused = await w.close(task, 'issuer'); assert.equal(refused.status, 409, JSON.stringify(refused.json)); assert.equal(refused.json.code, 'inventory_check_task_waiting')
   assert.equal(status(w, task), 'open'); assert.equal(approvalOf(w, task), 'waiting'); assert.equal(w.row('SELECT revision FROM inventory_check_sessions WHERE id=?', task).revision, before); assert.equal(w.rows('SELECT id FROM inventory_check_events WHERE session_id=?', task).length, events, 'a refusal writes nothing')
   const own = await waitingTask(w, { products: [102, 103], counter: 'admin', pickedBy: null })
-  const barred = await w.close(own, 'admin'); assert.equal(barred.status, 409, 'an approver who counted it is barred while another approver exists'); assert.equal(barred.json.code, 'inventory_check_task_waiting'); assert.equal(status(w, own), 'open')
+  assert.equal((await w.close(own, 'admin')).status, 200, 'an administrator may close a waiting task they counted'); assert.equal(status(w, own), 'closed')
+  const both = JSON.stringify({ ...COUNTER, inventory_check_approve: true, inventory_check_issue: true }), approver = w.app.users.approver
+  approver.permissions = both; approver.role_permissions = both; w.app.raw.prepare('UPDATE roles SET permissions=? WHERE id=?').run([both, approver.role_id ?? approver.id]); w.app.raw.prepare('UPDATE users SET permissions=? WHERE id=?').run([both, approver.id])
+  const theirs = await waitingTask(w, { products: [102, 103], counter: 'approver', pickedBy: null })
+  const barred = await w.close(theirs, 'approver'); assert.equal(barred.status, 409, 'an approver who is no administrator and counted it is barred while another approver exists'); assert.equal(barred.json.code, 'inventory_check_task_waiting'); assert.equal(status(w, theirs), 'open')
   const done = await w.close(task, 'admin'); assert.equal(done.status, 200, JSON.stringify(done.json))
   const row = w.row('SELECT * FROM inventory_check_sessions WHERE id=?', task)
   assert.equal(row.status, 'closed'); assert.equal(row.approval_state, null); assert.equal(row.waiting_at, null); assert.equal(row.approved_by, null); assert.equal(row.approved_at, null)
@@ -1386,7 +1402,7 @@ const SCENARIOS = {
   random: (w) => randomWorld(w, 20261118, 50),
   randomTwo: (w) => randomWorld(w, 20261119, 90),
   budget,
-  approveFlow, ownCount, takeBackWhileWaiting, boardViewOnly, closedPaging, taskDetails, sessionsTaskRows, numbersUnique, movedSince, racingIssues, waitingHandClose, completeness,
+  approveFlow, adminOwnCount, ownCount, takeBackWhileWaiting, boardViewOnly, closedPaging, taskDetails, sessionsTaskRows, numbersUnique, movedSince, racingIssues, waitingHandClose, completeness,
 }
 const WORLD = { issueFilterHeaderChildren: { summer: true }, issueFilterNothing: { summer: true }, issueFilters: { extraProducts: 310 }, budget: { extraProducts: 70 }, issueFilterFamilies: { families: 280 } }
 
@@ -1468,6 +1484,9 @@ async function main() {
     ['a task without the approve permission can be approved', edit('lib/inventoryCheckSessions.ts', "  if (!canApproveInventoryCountTasks(actor)) fail(403, 'inventory_check_approve_required')\n  const key = requestId(body.requestId), hash = await inventoryCheckDigest(JSON.stringify({ action: 'approve', task: taskId }))", "  const key = requestId(body.requestId), hash = await inventoryCheckDigest(JSON.stringify({ action: 'approve', task: taskId }))"), ['approveFlow']],
     ['the own-count rule is missing from the approve writer', edit('lib/inventoryCheckSessions.ts', "  if (!await mayApproveTaskNow(db, actor, taskId)) fail(403, 'inventory_check_self_approval')", ''), ['ownCount']],
     ['the own-count rule is missing from the board and the details', edit('routes/inventoryChecks.ts', 'if (counted.size && await anotherTaskApproverExists(db, { id: user.id, organization_id: user.organization_id ?? null })) return', 'if (false) return'), ['ownCount']],
+    ['an administrator is barred by the own-count rule in the writers', edit('lib/inventoryCheckSessions.ts', '  if (!ownCountBars(actor)) return true\n', ''), ['adminOwnCount', 'waitingHandClose']],
+    ['an administrator is barred by the own-count rule on the board', edit('routes/inventoryChecks.ts', 'if (!ownCountBars(user)) return new Set(waiting)\n', '\n'), ['adminOwnCount']],
+    ['nobody is barred by the own-count rule', edit('lib/inventoryCheckAccess.ts', '=> !isAdminControlUser(user)', '=> false'), ['ownCount', 'waitingHandClose']],
     ['the last count closes the task at once (waiting skipped)', edit('lib/inventoryCheckTasks.ts', "SET approval_state='waiting',waiting_at=@now,revision=revision+1,updated_at=@now", "SET status='closed',closed_at=@now,approval_state='waiting',waiting_at=@now,revision=revision+1,updated_at=@now"), ['approveFlow', 'random']],
     ['moved_since_count is always false', edit('lib/inventoryCheckTasks.ts', 'movedAfter || seen === null || Math.abs(seen - stockNow) > 1e-9', 'false'), ['movedSince']],
     ['moved_since_count ignores the movement ledger', edit('lib/inventoryCheckTasks.ts', 'movedAfter = Number(row.moved) === 1', 'movedAfter = false'), ['movedSince']],
