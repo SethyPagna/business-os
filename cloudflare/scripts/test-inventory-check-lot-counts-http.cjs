@@ -557,4 +557,80 @@ async function lotMain() {
   })
 }
 
-lotMain().then(() => { console.log(`PASS test-inventory-check-lot-counts-http: ${groups} groups`) }).catch(error => { console.error(error); process.exit(1) })
+// ---- a count is one total per product (owner A203): a line may carry the typed total AND its dates, which must add up to it -------------------------------------------------------
+async function totalMain() {
+  const on = () => setSwitch({ ic_simple: 'on', ic_fix_stock: 'on', ic_lot_counts: 'on' })
+  // 910001 holds 2 + 6 + 8 = 16 on three received dates.
+  const A = 910001, B = 920001, C = 930001
+  const shelf = () => {
+    reset(); twoLots(910001, B, 6); twoLots(910001, C, 8)
+    db.prepare('UPDATE branch_batch_stock SET quantity=2 WHERE batch_id=? AND branch_id=1').run(A)
+    db.prepare('UPDATE branch_stock SET quantity=16 WHERE product_id=910001 AND branch_id=1').run()
+    db.prepare('UPDATE products SET stock_quantity=16 WHERE id=910001').run()
+    on()
+  }
+  const dates = (a, b, c) => [lot(A, a, 2), lot(B, b, 6), lot(C, c, 8)]
+  const both = (total, lots, seen = 16) => lotLine(910001, lots, { countedQuantity: total, seenQuantity: seen })
+  const counted = () => lotLines().map(row => row.counted_quantity)
+  const refused = async (lines, status, code, over = {}) => {
+    const before = metadata(), stock = physical(), written = lotLines()
+    const response = await lotSubmit(lines, over)
+    assert.equal(response.status, status, JSON.stringify(response.body)); assert.equal(response.body.code, code, JSON.stringify(response.body))
+    assert.deepEqual(metadata(), before); assert.deepEqual(physical(), stock); assert.deepEqual(lotLines(), written)
+    return response.body
+  }
+
+  await check('total + dates that add up: stored as the total against the branch, one row per date; no statement more than dates alone', async () => {
+    shelf()
+    const alone = await lotSubmit([lotLine(910001, dates(1, 6, 8))])
+    assert.equal(alone.status, 201, 'dates only, as an open old page sends them')
+    const statements = alone.queries.length
+    shelf()
+    const stock = physical()
+    const response = await lotSubmit([both(15, dates(1, 6, 8))])
+    assert.equal(response.status, 201, JSON.stringify(response.body))
+    assert.deepEqual(itemOf(910001), { state: 'issue', counted_quantity: 15, baseline_quantity: 16, reason: itemOf(910001).reason })
+    assert.deepEqual(counted(), [1, 6, 8]); assert.deepEqual(physical(), stock)
+    assert.equal(response.queries.length, statements)
+  })
+
+  await check('dates that do not add up to the typed total: 400 naming the product, and nothing of the whole request is written', async () => {
+    shelf()
+    for (const lots of [dates(1, 6, 7), dates(2, 6, 8)]) {
+      const body = await refused([both(15, lots), line(910002, 5, { seenQuantity: 5 })], 400, 'inventory_check_dates_not_total')
+      assert.deepEqual(body.productIds, [910001])
+    }
+    await refused([both(15, [{ batchId: 0, scope: 'branch', counted: 15, seen: 16 }])], 400, 'inventory_check_invalid_request')
+    await refused([both(15, [lot(A, 15, 2)])], 409, 'inventory_check_lots_incomplete')
+    await refused([both(15, dates(1, 6, 8), 17)], 409, 'inventory_check_stock_changed')
+    await refused([lotLine(910001, dates(1, 6, 8), { countedQuantity: 15 })], 400, 'inventory_check_invalid_request')
+  })
+
+  await check('a matching total with other dates is a difference; decimals add up; a repeat writes once and another total under the same id is refused', async () => {
+    shelf()
+    const differs = await lotSubmit([both(16, dates(3, 5, 8))])
+    assert.equal(differs.status, 201, JSON.stringify(differs.body)); assert.equal(itemOf(910001).state, 'issue')
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM inventory_check_approvals WHERE status='pending'").get().n, 1)
+    const written = lotLines(), after = metadata()
+    const replay = await lotSubmit([both(16, dates(3, 5, 8))])
+    assert.equal(replay.status, 200); assert.equal(replay.body.created, false)
+    assert.deepEqual(lotLines(), written); assert.deepEqual(metadata(), after)
+    await refused([both(15, dates(2, 5, 8))], 409, 'inventory_check_request_reused')
+    reset(); twoLots(); on()
+    const small = await lotSubmit([lotLine(910001, [lot(910001, 0.1, 5), lot(920001, 0.2, 4)], { countedQuantity: 0.3, seenQuantity: 9 })])
+    assert.equal(small.status, 201, JSON.stringify(small.body)); assert.equal(itemOf(910001).counted_quantity, 0.3)
+  })
+
+  await check('a counter who sees no stock: the total and its dates, the same rule, seen read at the write', async () => {
+    shelf()
+    const blind = total => lotLine(910001, [lot(A, 1), lot(B, 6), lot(C, 8)], { countedQuantity: total })
+    const wrong = await lotSubmit([blind(14)], {}, BLIND)
+    assert.equal(wrong.status, 400); assert.equal(wrong.body.code, 'inventory_check_dates_not_total'); assert.deepEqual(lotLines(), [])
+    const right = await lotSubmit([blind(15)], {}, BLIND)
+    assert.equal(right.status, 201, JSON.stringify(right.body))
+    assert.equal(itemOf(910001).counted_quantity, 15); assert.equal(itemOf(910001).baseline_quantity, 16)
+    assert.deepEqual(lotLines().map(row => row.seen_source), ['write', 'write', 'write'])
+  })
+}
+
+lotMain().then(totalMain).then(() => { console.log(`PASS test-inventory-check-lot-counts-http: ${groups} groups`) }).catch(error => { console.error(error); process.exit(1) })
