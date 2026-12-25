@@ -1,15 +1,17 @@
 'use strict'
 // Change capture of the database move on local D1 (workerd), with the real Worker: two worlds from one seed (the
-// read-budget catalogue), one without capture and one with it.
-//  1. Every measured write route (scripts/read-budget/writes.cjs) answers the same with capture, and no row that changed
-//     is missing from _move_log. Only REFUSED_BY_DESIGN may answer with a refusal, so the others really write. The route
-//     part runs on the paid plan: the free one refuses the longer returns and stock sessions before they write.
-//  2. The 3-line sale save, many times, alternating: time, rows read, rows written. Under 20 ms slower.
-//  3. Single write shapes as SQL: same results, row numbers and errors; rows and time of each.
-//  4. The phases, apply_pass and unixepoch('now','subsec') on D1; removing leaves the schema as it was.
+// read-budget catalogue), one without capture and one with it. The whole takes longer than the release tests give one
+// file, so it runs as parts: this file is the part `shapes`, and each test-db-move-capture-<part>-native.cjs sets
+// MOVE_CAPTURE_PART and requires it. Every part installs capture and compares the schema text on D1.
+//  routes-a to routes-f: every measured write route (scripts/read-budget/writes.cjs), split by ROUTE_SETS, answers the
+//     same with capture, and no row that changed is missing from _move_log. Only REFUSED_BY_DESIGN may answer with a
+//     refusal, so the others really write. These run on the paid plan: the free one refuses the longer returns and
+//     stock sessions before they write.
+//  cost: the 3-line sale save, many times, alternating: time, rows read, rows written, under 20 ms slower. The 86-line
+//     sale cancel.
+//  shapes: single write shapes as SQL (same results, row numbers and errors; rows and time of each), the phases,
+//     apply_pass and unixepoch('now','subsec') on D1, and removing leaves the schema as it was.
 // MOVE_CAPTURE_MUTANT=no-replace|no-refusal breaks the module (this test must then fail).
-// MOVE_CAPTURE_PART=routes|cost|shapes runs only 1, only 2 (with the 86-line cancel) or only 3 and 4, each with install
-// and remove, for a shorter process. MOVE_CAPTURE_ONLY=<pattern> limits the routes.
 // CAPTURE_REPORT=<file> writes the measured tables as markdown.
 // Run: node scripts/test-db-move-capture-native.cjs
 const assert = require('node:assert/strict')
@@ -26,9 +28,16 @@ const MUTANTS = {
 const core = loadMoveCapture(MUTANTS[process.env.MOVE_CAPTURE_MUTANT] ?? [])
 const SALES = Number(process.env.MOVE_CAPTURE_SALES) || 30
 const CANCELS = 11
-const PART = process.env.MOVE_CAPTURE_PART
-assert.ok([undefined, 'routes', 'cost', 'shapes'].includes(PART), `MOVE_CAPTURE_PART ${PART}`)
-const runs = (part) => !PART || PART === part
+const ROUTE_SETS = {
+  'routes-a': /^w-(login|pay)|^w-sale-(delivery|1-|3-|10-|30-|not|cancel-3)/,
+  'routes-b': /^w-sale-86/,
+  'routes-c': /^w-return/,
+  'routes-d': /^w-stock/,
+  'routes-e': /^w-(transfer|shift|adjust|batch|fast)/,
+  'routes-f': /^w-(inventory|fee|delivery|customer|product|read|set|logout)/,
+}
+const PART = process.env.MOVE_CAPTURE_PART || 'shapes'
+assert.ok([...Object.keys(ROUTE_SETS), 'cost', 'shapes'].includes(PART), `MOVE_CAPTURE_PART ${PART}`)
 const REPS = 30
 /** Over the line limit, and a delete the shop must refuse. */
 const REFUSED_BY_DESIGN = ['w-stock-session-60-lines', 'w-delivery-contact-delete-refused']
@@ -44,8 +53,8 @@ async function capturedTables(db) {
   return core.planSchema(await master(db)).tables.filter((table) => !table.virtual && table.name !== 'quota_usage').map((table) => table.name)
 }
 
-async function snapshot(db, tables) {
-  const rows = new Map()
+/** Calls `visit` with a key (table:row number:column block) and a digest for every row. */
+async function eachRow(db, tables, visit) {
   for (const table of tables) {
     const columns = (await all(db, `PRAGMA table_info("${table}")`)).map((column) => column.name)
     // D1 returns at most 100 columns.
@@ -54,21 +63,32 @@ async function snapshot(db, tables) {
       for (let after = -1e15; ;) {
         const page = await all(db, `SELECT rowid AS r, ${select} FROM "${table}" WHERE rowid > ? ORDER BY rowid LIMIT 2000`, after)
         // A digest per row: two whole copies of the catalogue are more than a busy machine can give.
-        for (const { r, ...values } of page) rows.set(`${table}:${r}:${from}`, createHash('sha1').update(JSON.stringify(values)).digest('base64'))
+        for (const { r, ...values } of page) visit(`${table}:${r}:${from}`, createHash('sha1').update(JSON.stringify(values)).digest('base64'))
         if (page.length < 2000) break
         after = page.at(-1).r
       }
     }
   }
+}
+
+async function snapshot(db, tables) {
+  const rows = new Map()
+  await eachRow(db, tables, (key, digest) => rows.set(key, digest))
   return rows
 }
 
 const logged = async (db) => new Set((await all(db, 'SELECT DISTINCT tbl, rid FROM _move_log')).map((row) => `${row.tbl}:${row.rid}`))
 
+/** Empties `before` as it reads, so only one copy of the digests is held. */
 async function assertNoEscape(db, tables, before, label) {
-  const after = await snapshot(db, tables)
+  const changed = new Set()
+  const note = (key) => changed.add(key.slice(0, key.lastIndexOf(':')))
+  await eachRow(db, tables, (key, digest) => {
+    if (before.get(key) !== digest) note(key)
+    before.delete(key)
+  })
+  for (const key of before.keys()) note(key)
   const entries = await logged(db)
-  const changed = new Set([...before.keys(), ...after.keys()].filter((key) => before.get(key) !== after.get(key)).map((key) => key.slice(0, key.lastIndexOf(':'))))
   const missed = [...changed].filter((key) => !entries.has(key))
   assert.deepEqual(missed.slice(0, 20), [], `${label}: ${missed.length} rows changed without a log entry`)
   return changed.size
@@ -80,8 +100,8 @@ function steady(value) {
   if (value && typeof value === 'object') {
     return Object.fromEntries(Object.entries(value).filter(([key]) => !/(_at|At)$|token|receipt_?number|return_?number|shift_?code|duration|elapsed|server_time|timestamp|revision|etag|_ms$|now$/i.test(key)).map(([key, one]) => [key, steady(one)]))
   }
-  // Receipt and return numbers are the clock, also inside the search text.
-  return typeof value === 'string' ? value.replace(/\d{8}[- ]\d{6}/g, 'NUMBER').replace(/\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z?/g, 'TIME').replace(/\b\d{12,}\b/g, 'N').replace(/[0-9a-f]{8}-[0-9a-f-]{27}|\b[0-9a-f]{32,}\b/gi, 'ID') : value
+  // Receipt and return numbers are the clock, also inside the search text. Ids go first: a random one can end in 12 digits.
+  return typeof value === 'string' ? value.replace(/[0-9a-f]{8}-[0-9a-f-]{27}|\b[0-9a-f]{32,}\b/gi, 'ID').replace(/\d{8}[- ]\d{6}/g, 'NUMBER').replace(/\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z?/g, 'TIME').replace(/\b\d{12,}\b/g, 'N') : value
 }
 
 function firstDifference(a, b, at = '') {
@@ -110,12 +130,14 @@ async function routePass(world, shapes) {
 
 async function routes(plain, captured, tables) {
   const before = await snapshot(captured.db, tables)
-  const only = new RegExp(process.env.MOVE_CAPTURE_ONLY || '.')
   const every = writeShapes().filter((shape) => shape.variant === 'base')
+  // Together the parts run every route once.
+  for (const shape of every) assert.equal(Object.values(ROUTE_SETS).filter((set) => set.test(shape.id)).length, 1, `${shape.id} is in one route set`)
+  for (const part of Object.keys(ROUTE_SETS)) assert.ok(fs.existsSync(`${__dirname}/test-db-move-capture-${part}-native.cjs`), `${part} has its file`)
   // The seed's second branch is retired, which refuses a one-line transfer. A bulk transfer's preparation opens it, and
   // that shape, which runs next, retires it again.
   const openSecondBranch = every.find((shape) => shape.id === 'w-transfer-bulk-5-lines').prepare
-  const shapes = every.filter((shape) => only.test(shape.id)).map((shape) => (shape.id !== 'w-transfer-1-line' ? shape : {
+  const shapes = every.filter((shape) => ROUTE_SETS[PART].test(shape.id)).map((shape) => (shape.id !== 'w-transfer-1-line' ? shape : {
     ...shape,
     prepare: async (world) => {
       const row = await shape.prepare(world)
@@ -145,7 +167,7 @@ async function routes(plain, captured, tables) {
   assert.deepEqual(different, [], 'capture changed an answer')
   const refused = shapes.filter((shape) => !(left.get(shape.id).status < 300)).map((shape) => shape.id)
   assert.deepEqual(refused, shapes.filter((shape) => REFUSED_BY_DESIGN.includes(shape.id)).map((shape) => shape.id), 'a route was refused, so its write was not tried')
-  console.log(`PASS ${shapes.length} write routes answer the same (${shapes.length - refused.length} with a success status, ${refused.length} refused by design); ${changed} changed rows, all logged`)
+  console.log(`PASS ${PART}: ${shapes.length} of ${every.length} write routes answer the same (${shapes.length - refused.length} with a success status, ${refused.length} refused by design); ${changed} changed rows, all logged`)
 }
 
 async function sales(plain, captured) {
@@ -331,8 +353,28 @@ async function install(world) {
   return { driver, timed, groups }
 }
 
+async function removal({ driver, timed, groups, db, before }) {
+  groups.length = 0
+  let started = performance.now()
+  await core.removeCapture(timed)
+  out('')
+  out(`Remove: ${(performance.now() - started).toFixed(0)} ms, ${groups.length} groups, longest ${Math.max(...groups).toFixed(0)} ms.`)
+  assert.deepEqual(await master(db), before, 'removing leaves the schema byte-equal on D1')
+  console.log('PASS removed: schema byte-equal')
+  // A database that has left: the removal is refused, then goes in one transaction.
+  await core.installCapture(driver, { phase: 'left', gen: 2 })
+  await assert.rejects(core.removeCapture(driver), /move_remove_needs_confirm/)
+  groups.length = 0
+  started = performance.now()
+  await core.removeCapture(timed, { confirmPhase: 'left' })
+  out(`Remove in phase left: ${(performance.now() - started).toFixed(0)} ms, ${groups.length} transaction, ${Math.max(...groups).toFixed(0)} ms.`)
+  assert.equal(groups.length, 1)
+  assert.deepEqual(await master(db), before)
+  console.log('PASS removed in phase left, one transaction')
+}
+
 async function main() {
-  const tier = runs('routes') ? 'paid' : 'free'
+  const tier = PART in ROUTE_SETS ? 'paid' : 'free'
   const plain = await bootWorld({ tier, seedTier: 'free' })
   const captured = await bootWorld({ tier, seedTier: 'free' })
   try {
@@ -350,34 +392,18 @@ async function main() {
     out(`# Capture cost on local D1`)
     out('')
     out(`${tables.length} tables, ${triggers} triggers. Install: ${installMs.toFixed(0)} ms, ${groups.length} groups, longest ${Math.max(...groups).toFixed(0)} ms.`)
-    if (runs('routes')) await routes(plain, captured, tables)
-    if (runs('cost')) {
+    if (PART in ROUTE_SETS) await routes(plain, captured, tables)
+    if (PART === 'cost') {
       const slower = await sales(plain, captured)
       await cancels(plain, captured)
       assert.ok(slower < 20, `the 3-line sale is ${slower} ms slower with capture`)
       console.log('PASS 3-line sale under 20 ms slower on local D1')
     }
-    if (runs('shapes')) {
+    if (PART === 'shapes') {
       await shapes(plain, captured, tables)
       await phases(captured.db)
+      await removal({ driver, timed, groups, db: captured.db, before })
     }
-    groups.length = 0
-    started = performance.now()
-    await core.removeCapture(timed)
-    out('')
-    out(`Remove: ${(performance.now() - started).toFixed(0)} ms, ${groups.length} groups, longest ${Math.max(...groups).toFixed(0)} ms.`)
-    assert.deepEqual(await master(captured.db), before, 'removing leaves the schema byte-equal on D1')
-    console.log('PASS removed: schema byte-equal')
-    // A database that has left: the removal is refused, then goes in one transaction.
-    await core.installCapture(driver, { phase: 'left', gen: 2 })
-    await assert.rejects(core.removeCapture(driver), /move_remove_needs_confirm/)
-    groups.length = 0
-    started = performance.now()
-    await core.removeCapture(timed, { confirmPhase: 'left' })
-    out(`Remove in phase left: ${(performance.now() - started).toFixed(0)} ms, ${groups.length} transaction, ${Math.max(...groups).toFixed(0)} ms.`)
-    assert.equal(groups.length, 1)
-    assert.deepEqual(await master(captured.db), before)
-    console.log('PASS removed in phase left, one transaction')
     if (process.env.CAPTURE_REPORT) fs.writeFileSync(process.env.CAPTURE_REPORT, report.join('\n') + '\n')
   } finally {
     await plain.dispose()
