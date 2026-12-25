@@ -8,6 +8,7 @@
 import type { D1Compat } from './db'
 import { getInventoryCheckAccess } from './inventoryCheckAccess'
 import type { PermissionUser } from './permissions'
+import { TILL_LOT_ORDER_SQL } from './productBatches'
 
 export type InventoryCheckLot = { batchId: number; receivedAt: string | null; expiry: string | null; lotCode: string | null; batchNumber: number | null; quantity: number }
 export type InventoryCheckLotsAnswer = { productId: number; branchId: number; lots: InventoryCheckLot[]; /** More batches than one count may carry exist; only the first `limit` are listed. */ more?: true }
@@ -32,6 +33,16 @@ export const INVENTORY_CHECK_LOTS_OF_PRODUCTS_SQL = `SELECT pb.variant_product_i
   CROSS JOIN branch_batch_stock bbs ON bbs.batch_id = pb.id AND bbs.branch_id = @branchId
   WHERE pb.is_active = 1 AND bbs.quantity > 0
   ORDER BY pb.variant_product_id ASC, ${SHELF_ORDER_SQL}`
+
+/** The same stocked batches in the TILL's order, oldest received first: what a count typed as one total is put on (lib/countSpread.ts). */
+export const stockedDatesTillOrderStatement = (branchId: number, productIds: number[]): { sql: string; params: Record<string, unknown> } => ({
+  sql: `SELECT pb.variant_product_id AS product_id, pb.id AS batch_id, pb.received_at AS received_at, pb.expiry_date AS expiry_date, bbs.quantity AS quantity
+  FROM json_each(@ids) p
+  CROSS JOIN product_batches pb ON pb.variant_product_id = p.value
+  CROSS JOIN branch_batch_stock bbs ON bbs.batch_id = pb.id AND bbs.branch_id = @branchId
+  WHERE pb.is_active = 1 AND bbs.quantity > 0
+  ORDER BY pb.variant_product_id ASC, ${TILL_LOT_ORDER_SQL}`,
+  params: { branchId, ids: JSON.stringify(productIds) } })
 
 /**
  * True when the active received dates of a product cannot stand for its stock at the branch (@branchId): they do not add up to the branch quantity (units on no date, or dates above the branch;
