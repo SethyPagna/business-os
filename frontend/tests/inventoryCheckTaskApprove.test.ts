@@ -118,6 +118,31 @@ const withoutId = ({ client_request_id: _id, ...rest }: Sent) => rest
   const b = run({ differences: unit, setStock: async body => { sent.push(`a:${body.client_request_id}`); throw new Error('lost') } }); await b.result
   assert.equal(sent[2], sent[3], 'a retry after a failed Set reuses the id')
 }
+{ // the connection dropped during a Set: the same request is sent once more under the same id, and its answer is the true result
+  const ids: string[] = []
+  const { log, result } = run({ differences: [branchUnit(41, 'Soap', 5, 7)], setStock: async body => { ids.push(body.client_request_id); if (ids.length === 1) throw Object.assign(new TypeError('Failed to fetch'), { outcome: 'unknown' }); return {} } })
+  await result
+  assert.equal(ids.length, 2); assert.equal(ids[0], ids[1])
+  assert.equal(log.notes.at(-1), 'Stock set for 1 products')
+}
+// Still no answer, or an answer that cannot say: the result is unknown, never "not set".
+for (const second of [{ outcome: 'unknown' }, { code: 'stock_request_partially_applied', status: 409 }, {}]) {
+  const ids: string[] = []
+  const { log, result } = run({ differences: [branchUnit(42, 'Soap', 5, 7)], setStock: async body => { ids.push(body.client_request_id); throw Object.assign(new Error('x'), ids.length === 1 ? { outcome: 'unknown' } : second) } })
+  await result
+  assert.equal(ids.length, 2, 'sent once more, no further')
+  assert.equal(log.notes.at(-1), 'Stock set for 0 products. 1 result unknown.')
+  assert.equal(log.requests.at(-1)?.items?.[0].value, 'Result unknown. Check the stock before trying again.')
+  const next: string[] = []
+  await run({ differences: [branchUnit(42, 'Soap', 5, 7)], setStock: async body => { next.push(body.client_request_id); return {} } }).result
+  assert.equal(next[0], ids[0], 'the person trying again repeats the same request')
+}
+{ // the second send says the stock is another figure: nothing was written the first time either
+  let sends = 0
+  const { log, result } = run({ differences: [branchUnit(43, 'Soap', 5, 7)], setStock: async () => { sends += 1; throw Object.assign(new Error('x'), sends === 1 ? { outcome: 'unknown' } : { code: 'stock_conflict', status: 409 }) } })
+  await result
+  assert.equal(log.requests.at(-1)?.items?.[0].value, 'Stock changed: count again')
+}
 { // declined: the task stays approved and no stock request is sent
   const { log, result } = run({ confirms: [false] })
   assert.equal((await result).kind, 'done'); assert.equal(log.sets.length, 0); assert.equal(log.asks.length, 1); assert.deepEqual(log.notes, ['Task approved']); assert.equal(log.reads, 1, 'no re-read without a Set')

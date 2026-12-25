@@ -20,6 +20,8 @@ const fixture = String.raw`
   const t = key => pack[key] || key
   document.body.className = language === 'km' ? 'lang-km' : ''
   window.__adjusts = []
+  // net=once: the Set lands and the answer is lost the first time. net=down: it lands and no answer ever arrives.
+  const net = params.get('net')
   const db = window.__db = { a: 6, b: 10 }
   const row = (id, name, quantity, extra) => ({ id, name, unit: 'pcs', barcode: '885000' + (1000 + id), stock_quantity: quantity, branch_stock: [{ branch_id: 1, branch_name: 'Main', quantity }], ...extra })
   const items = () => {
@@ -40,6 +42,7 @@ const fixture = String.raw`
       window.__adjusts.push(body)
       const before = { lotQuantity: db.a, branchQuantity: db.a + db.b }
       db.a = body.quantity
+      if (net === 'down' || (net === 'once' && window.__adjusts.length === 1)) throw new TypeError('Failed to fetch')
       return respond({ productId: 12, branchId: 1, batchId: body.batchId, before, after: { lotQuantity: db.a, branchQuantity: db.a + db.b } })
     }
     if (p === '/api/inventory-checks/list' || p === '/api/inventory-checks/products') {
@@ -89,6 +92,20 @@ const coveredLines = (labels: string[]) => browser.evaluate<string[]>(`(() => {
 })()`)
 const pack = async (lang: string) => (await import(`../src/lang/${lang}.json`, { with: { type: 'json' } })).default as Record<string, string>
 
+/** A fresh page with 15 typed on the first date and the Set question open. */
+const openAsked = async (width: number, height: number, query: string) => {
+  await browser.open(width, query, q('[data-inventory-check-row="12"]'), height)
+  await browser.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
+  await tap(q('[data-inventory-check-row="12"] [data-check-action="status"]'))
+  await waitFor('count window', q('[data-popover-lot-count="7"]'))
+  await browser.evaluate(`(() => { const el = ${q('[data-popover-lot-count="7"]')}; el.focus(); el.select(); return true })()`)
+  await browser.send('Input.insertText', { text: '15' })
+  await browser.pause(200)
+  await tap(q('[data-popover-action="set-lot"]'))
+  await waitFor('the question', QUESTION)
+  await browser.pause(300)
+}
+
 await browser.run('PASS count window: the question asked from it is on top and tappable at 390 and 360 px, in both languages, rows 1 and 6', async () => {
   const failures: string[] = []
   for (const [width, height] of [[390, 844], [360, 740]]) for (const lang of ['en', 'km']) for (const pos of ['top', 'low']) {
@@ -135,6 +152,46 @@ await browser.run('PASS count window: the question asked from it is on top and t
       await browser.pause(600)
       assert.equal(await browser.evaluate('window.__adjusts.length'), 1, 'exactly one Set')
       assert.equal(await browser.evaluate('window.__db.a'), 15)
+      console.log(`ok ${tag}`)
+    } catch (error) {
+      failures.push(`${tag}: ${(error as Error).message.split('\n')[0]}`)
+    }
+  }
+  // A second fast tap on the question's Set does nothing: no detail opens, the count window is as it was.
+  for (const [width, height] of [[390, 844], [360, 740]]) for (const pos of ['top', 'low']) {
+    const tag = `double tap ${width} ${pos}`
+    try {
+      const words = await pack('en')
+      await openAsked(width, height, `lang=en&pos=${pos}`)
+      const confirm = await centre(button(words.inventory_check_set))
+      const touch = async () => { await browser.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [confirm] }); await browser.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await browser.pause(60) }
+      await touch()
+      // Whatever the second tap reaches is recorded: the row, or a button of the count window that came back under the finger.
+      await browser.evaluate(`(() => { window.__late = []; document.addEventListener('click', event => window.__late.push((event.target.closest('button,[data-inventory-check-row],[data-inventory-check-popover]') || event.target).outerHTML.slice(0, 90)), true); return true })()`)
+      await touch()
+      await browser.pause(900)
+      assert.equal(await browser.evaluate('window.__late.join(" | ")'), '', 'the second tap reaches nothing')
+      assert.equal(await browser.evaluate('window.__adjusts.length'), 1, 'one Set')
+      assert.equal(await browser.evaluate(SHOWN), true, 'the count window stays')
+      assert.equal(await browser.evaluate('document.querySelectorAll(\'[role="dialog"]\').length'), 1, 'nothing else opened')
+      console.log(`ok ${tag}`)
+    } catch (error) {
+      failures.push(`${tag}: ${(error as Error).message.split('\n')[0]}`)
+    }
+  }
+  // The connection drops during the row's Set: sent once more under the same id; with still no answer the page says the result is unknown.
+  for (const lang of ['en', 'km']) for (const net of ['once', 'down']) {
+    const tag = `net ${net} ${lang}`
+    try {
+      const words = await pack(lang)
+      await openAsked(390, 844, `lang=${lang}&pos=top&net=${net}`)
+      await tap(button(words.inventory_check_set))
+      await browser.pause(1500)
+      assert.equal(await browser.evaluate('window.__adjusts.length'), 2, 'sent once more')
+      assert.equal(await browser.evaluate('window.__adjusts[0].client_request_id === window.__adjusts[1].client_request_id'), true, 'under the same id')
+      const text = await browser.evaluate<string>('document.body.innerText')
+      assert.equal(text.includes(words.inventory_check_save_failed), false, 'never "not saved"')
+      assert.equal(text.includes(words.inventory_check_set_unknown || 'missing key'), net === 'down', 'the unknown sentence, only when there is still no answer')
       console.log(`ok ${tag}`)
     } catch (error) {
       failures.push(`${tag}: ${(error as Error).message.split('\n')[0]}`)

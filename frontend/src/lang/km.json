@@ -8045,6 +8045,8 @@
   "inventory_check_set_done": "បានកំណត់ស្តុក",
   "inventory_check_set_changed": "ស្តុកបានប្តូរ។ ឥឡូវ៖",
   "inventory_check_set_changed_hint": "ពិនិត្យ ហើយចុចកំណត់ម្តងទៀត។",
+  "inventory_check_set_unknown": "មិនទាន់ដឹងលទ្ធផល។ សូមពិនិត្យស្តុកមុនពេលសាកល្បងម្តងទៀត។",
+  "inventory_check_task_set_unknown": "{count} មិនទាន់ដឹងលទ្ធផល។",
   "inventory_check_start": "ចាប់ផ្តើម",
   "inventory_check_stock_unknown_hint": "មិនទាន់ដឹងស្តុកនៃផលិតផលនេះនៅពេលនេះទេ។",
   "inventory_check_stock_inconsistent_hint": "កំណត់ត្រាស្តុកនៃផលិតផលនេះមិនត្រូវគ្នា។ សូមពិនិត្យស្តុករបស់វាមុនរាប់។",

@@ -8045,6 +8045,8 @@
   "inventory_check_set_done": "Stock set",
   "inventory_check_set_changed": "Stock changed. Now:",
   "inventory_check_set_changed_hint": "Check it and press Set again.",
+  "inventory_check_set_unknown": "Result unknown. Check the stock before trying again.",
+  "inventory_check_task_set_unknown": "{count} result unknown.",
   "inventory_check_start": "Start",
   "inventory_check_stock_unknown_hint": "Stock is not known for this product right now.",
   "inventory_check_stock_inconsistent_hint": "Stock records for this product disagree. Check its stock before counting.",
