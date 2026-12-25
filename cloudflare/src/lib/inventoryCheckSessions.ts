@@ -849,7 +849,8 @@ export async function createInventoryCheckSubmission(db: D1Compat, principal: In
     const baseline = byId.get(line.productId), quantity = baseline?.quantity ?? null
     const matched = access.fields.stock && quantity !== null && Math.abs(quantity - line.counted) <= COUNT_EPSILON
     const state: 'done' | 'issue' = !access.fields.stock || matched ? 'done' : 'issue'
-    return { line, baseline, matched, state, reason: state === 'issue' ? line.note ?? DEFAULT_COUNT_NOTE : null }
+    // Without the stock field nobody is asked (that would tell them it differs). Their line is Done, and a Done line holds no reason (CHECK, migration 0259).
+    return { line, baseline, matched, state, reason: state === 'issue' ? line.note : null }
   })
   // The figure the counter saw is checked against the stock of now by the server, never trusted: a count that differs is measured from that stock, so a screen that is
   // out of date (or a made-up figure) is a recount. Only a viewer who sees stock has a screen to be out of date; for everyone else the figure means nothing and is ignored.
@@ -857,6 +858,11 @@ export async function createInventoryCheckSubmission(db: D1Compat, principal: In
     && !item.matched && Math.abs(item.baseline.quantity - item.line.seen) > COUNT_EPSILON
   const stale = resolved.filter(item => (item.line.checked && !item.matched) || staleScreen(item)).map(item => item.line.productId)
   if (stale.length) fail(409, 'inventory_check_stock_changed', { productIds: stale })
+  // Judged against the stock of now. A line the person saw as a match is a stale screen, not a missing reason.
+  const unexplained = resolved.filter(item => item.state === 'issue' && !item.line.note)
+  const movedSince = unexplained.filter(item => item.line.seen !== null && Math.abs(item.line.seen - item.line.counted) <= COUNT_EPSILON)
+  if (movedSince.length) fail(409, 'inventory_check_stock_changed', { productIds: movedSince.map(item => item.line.productId) })
+  if (unexplained.length) fail(400, 'inventory_check_reason_required', { productIds: unexplained.map(item => item.line.productId) })
   const now = new Date().toISOString(), id = crypto.randomUUID()
   const members = await Promise.all(resolved.map(async item => ({ product_id: item.line.productId, product: productById.get(item.line.productId), baseline: item.baseline,
     state: item.state, counted: item.line.counted, reason: item.reason,
@@ -1026,10 +1032,12 @@ export async function createInventoryCheckLotSubmission(db: D1Compat, principal:
     // Every typed date must equal what it showed: a shortage on one date and a surplus on another (sums equal) is still two wrong figures.
     const matched = seen !== null && Math.abs(seen - counted) <= COUNT_EPSILON && line.lots.every(lot => lot.seen !== null && Math.abs(lot.seen - lot.counted) <= COUNT_EPSILON)
     const state: 'done' | 'issue' = !sighted || matched ? 'done' : 'issue'
-    return { line, counted, seen, matched, state, reason: state === 'issue' ? line.note ?? DEFAULT_COUNT_NOTE : null }
+    return { line, counted, seen, matched, state, reason: state === 'issue' ? line.note : null }
   })
   const stale = resolved.filter(item => item.line.checked && !item.matched).map(item => item.line.productId)
   if (stale.length) fail(409, 'inventory_check_stock_changed', { productIds: stale })
+  const unexplained = resolved.filter(item => item.state === 'issue' && !item.line.note).map(item => item.line.productId)
+  if (unexplained.length) fail(400, 'inventory_check_reason_required', { productIds: unexplained })
   const now = new Date().toISOString(), id = crypto.randomUUID()
   const members = await Promise.all(resolved.map(async item => ({ product_id: item.line.productId, product: productById.get(item.line.productId), baseline: item.seen,
     state: item.state, counted: item.counted, reason: item.reason,

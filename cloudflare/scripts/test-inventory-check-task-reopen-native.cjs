@@ -5,6 +5,7 @@
 // the real writers (PATCH /sessions/:id, the lot Set, /api/action-history undo and redo); then every plant M1-M16 is applied to the source and must turn a scenario red.
 //
 // Run: node scripts/test-inventory-check-task-reopen-native.cjs
+const explained = require('./harness/explained-counts.cjs')
 const assert = require('node:assert/strict')
 const { buildWorld } = require('./harness/count-tasks-world.cjs')
 
@@ -42,7 +43,7 @@ function kit(sourceEdits = {}) {
     // a Differs count of a received-date product, its approval rejected, so the lot Set below can close it
     differs: async (product = 130) => {
       await sleep(4)
-      const s = await ic('emp1', 'POST', '/submissions', { branchId: 1, requestId: w.rid('sub'), lines: [{ productId: product, lots: [{ batchId: product * 10 + 1, scope: 'lot', counted: 2, seen: 3 }, { batchId: product * 10 + 2, scope: 'lot', counted: 7, seen: 7 }] }] })
+      const s = await ic('emp1', 'POST', '/submissions', explained({ branchId: 1, requestId: w.rid('sub'), lines: [{ productId: product, lots: [{ batchId: product * 10 + 1, scope: 'lot', counted: 2, seen: 3 }, { batchId: product * 10 + 2, scope: 'lot', counted: 7, seen: 7 }] }] }))
       assert.equal(s.status, 201, JSON.stringify(s.json))
       const rj = await ic('admin', 'POST', `/sessions/${s.json.item.id}/approval/lines`, { productId: product, action: 'reject', requestId: w.rid('rj') }); assert.equal(rj.status, 200, JSON.stringify(rj.json))
       return s.json.item.id
@@ -270,7 +271,7 @@ async function plainSetCycle(k) {
   await sleep(4)
   const earlier = await k.w.call('admin', 'POST', '/api/inventory/adjust', { productId: 110, branchId: 1, quantity: 1, type: 'remove', reason: 'damaged', client_request_id: 'inventory_remove_' + k.w.rid('e') }); assert.equal(earlier.status, 200, JSON.stringify(earlier.json)) // an earlier movement: the Set's count is keyed by ITS movement, not the oldest
   await sleep(4)
-  const s0 = await k.ic('emp1', 'POST', '/submissions', { branchId: 1, requestId: k.w.rid('sub'), lines: [{ productId: 105, countedQuantity: 8, seenQuantity: 10 }] }); assert.equal(s0.status, 201, JSON.stringify(s0.json))
+  const s0 = await k.ic('emp1', 'POST', '/submissions', explained({ branchId: 1, requestId: k.w.rid('sub'), lines: [{ productId: 105, countedQuantity: 8, seenQuantity: 10 }] })); assert.equal(s0.status, 201, JSON.stringify(s0.json))
   const rj = await k.ic('admin', 'POST', `/sessions/${s0.json.item.id}/approval/lines`, { productId: 105, action: 'reject', requestId: k.w.rid('rj') }); assert.equal(rj.status, 200, JSON.stringify(rj.json))
   const t = await k.issue([105]), late = await k.issue([106])
   await sleep(4)
@@ -311,7 +312,7 @@ async function r8aCrossOrgUndo(k) {
 /** M23: a replay of a plain Set (the remove path completes its receipt in the batch) answers issue_closed and closed_tasks again. */
 async function r8aPlainSetReplay(k) {
   await sleep(4)
-  const s0 = await k.ic('emp1', 'POST', '/submissions', { branchId: 1, requestId: k.w.rid('sub'), lines: [{ productId: 108, countedQuantity: 8, seenQuantity: 10 }] }); assert.equal(s0.status, 201, JSON.stringify(s0.json))
+  const s0 = await k.ic('emp1', 'POST', '/submissions', explained({ branchId: 1, requestId: k.w.rid('sub'), lines: [{ productId: 108, countedQuantity: 8, seenQuantity: 10 }] })); assert.equal(s0.status, 201, JSON.stringify(s0.json))
   const rj = await k.ic('admin', 'POST', '/sessions/' + s0.json.item.id + '/approval/lines', { productId: 108, action: 'reject', requestId: k.w.rid('rj') }); assert.equal(rj.status, 200, JSON.stringify(rj.json))
   const t = await k.issue([108]); await sleep(4)
   const body = { type: 'set', productId: 108, branchId: 1, quantity: 8, reason: 'Physical count', client_request_id: 'inventory_set_' + k.w.rid('p') }

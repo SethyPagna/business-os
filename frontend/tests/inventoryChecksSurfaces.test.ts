@@ -282,6 +282,7 @@ try {
     await counting.type(countOf(13), '7')
     assert.equal(submitButton().getAttribute('aria-disabled'), null, `${language}: Submit is live once every picked row has a count`)
     assert.equal(submitButton().getAttribute('title'), pack.inventory_check_submit)
+    for (const field of counting.findAll(node => node.getAttribute('data-check-reason') !== null)) await counting.type(field, 'Counted again')
     await counting.click(submitButton())
     const review = counting.find(node => node.tagName === 'DL', 'submit review').textContent
     assert.ok(review.includes(pack.products) && review.includes('2') && review.includes('Second') && review.includes(pack.inventory_check_differences + '1'), `${language}: the review shows 2 products, the branch and how many differ: ${review}`)

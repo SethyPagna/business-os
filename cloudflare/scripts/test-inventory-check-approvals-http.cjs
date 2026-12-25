@@ -6,6 +6,7 @@
 // scripts/read-budget/test-inventory-check-approvals-world.cjs on the real Worker).
 //
 // Run: node scripts/test-inventory-check-approvals-http.cjs
+const explained = require('./harness/explained-counts.cjs')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -150,7 +151,7 @@ async function send(route, method, url, body, actor = ADMIN) {
 }
 const products = (query = '', actor = ADMIN) => send(productsRoute, 'GET', `/${query ? `?${query}` : ''}`, undefined, actor)
 const sessions = (method, url, body, actor = ADMIN) => send(sessionsRoute, method, url, body, actor)
-const submit = (lines, over = {}, actor = COUNTER) => sessions('POST', '/submissions', { branchId: 1, requestId: 'submit-request-01', lines, ...over }, actor)
+const submit = (lines, over = {}, actor = COUNTER) => sessions('POST', '/submissions', explained({ branchId: 1, requestId: 'submit-request-01', lines, ...over }), actor)
 const decide = (id, body, actor = ADMIN) => sessions('POST', `/sessions/${id}/approval`, { requestId: 'approve-request-01', decision: 'approve', ...body }, actor)
 const stockRows = () => ['products', 'product_batches', 'branch_stock', 'branch_batch_stock', 'damaged_stock_lots', 'inventory_movements', 'audit_logs'].map(table => db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all().map(row => ({ ...row })))
 const approvalRow = () => ({ ...db.prepare('SELECT * FROM inventory_check_approvals').get() })

@@ -17,7 +17,7 @@ const askSet = (w, who, total) => ic(w, who, 'GET', `/lots?productId=${PRODUCT}&
 const post = (w, units) => w.call('admin', 'POST', '/api/inventory/adjust', page.rowSetBody(units, BRANCH, 'Inventory check', w.rid('inventory_set')))
 const submitAfter = async (w, draft, taskId) => {
   const lots = lotsRules.lotLines(draft.lots)
-  const answer = await ic(w, 'emp1', 'POST', '/submissions', { branchId: BRANCH, requestId: w.rid('sub'), ...(taskId ? { taskId } : {}), lines: [{ productId: PRODUCT, countedQuantity: Number(draft.count), seenQuantity: draft.seen, checked: false, ...(lots.length ? { lots } : {}) }] })
+  const answer = await ic(w, 'emp1', 'POST', '/submissions', { branchId: BRANCH, requestId: w.rid('sub'), ...(taskId ? { taskId } : {}), lines: [{ productId: PRODUCT, countedQuantity: Number(draft.count), seenQuantity: draft.seen, checked: false, ...(draft.note ? { note: draft.note } : {}), ...(lots.length ? { lots } : {}) }] })
   assert.equal(answer.status, 201, JSON.stringify(answer.json))
 }
 const afterSet = (w, draft) => page.draftAfterSet(draft, branchQty(w), new Map(dates(w).map((d) => [d.batchId, d.quantity])))
@@ -36,7 +36,7 @@ async function totalAlone(w, total) {
   assert.equal(dates(w).reduce((sum, d) => sum + d.quantity, 0), total, 'the dates hold the total')
   // Control: the draft as it was before the Set is refused, so the rebase is what lets the next Submit through.
   // (This harness's statements are synchronous, so the refusal's own re-read throws here and answers 503; the Worker answers 409 inventory_check_stock_changed.)
-  if (draft.seen !== branchQty(w)) await assert.rejects(submitAfter(w, draft, task), /stock_changed|inventory_check_unavailable/)
+  if (draft.seen !== branchQty(w)) await assert.rejects(submitAfter(w, { ...draft, note: 'Counted again' }, task), /stock_changed|inventory_check_unavailable/)
   await submitAfter(w, afterSet(w, draft), task)
   assert.equal(branchQty(w), total)
 }

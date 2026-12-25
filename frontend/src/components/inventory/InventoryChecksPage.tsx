@@ -373,6 +373,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   const lifecycleAttempt = useRef<{ action: 'close' | 'resume'; revision: number; requestId: string } | null>(null)
   // Products whose count by received date left a stocked date out, found by Submit before any request was sent (the rows say which dates).
   const [uncounted, setUncounted] = useState<ReadonlySet<string>>(() => new Set())
+  const [needReason, setNeedReason] = useState<ReadonlySet<string>>(new Set())
   // The owner's way to count: what has been picked and typed on the list, held here (in memory only) until it is submitted. Keyed by product id,
   // so it survives paging and filtering; the snapshot (name, stock seen) is what the review and the server's "marked checked" test read.
   // The counts typed are also kept on this device: one key per user, branch and task (or the plain list), frozen for this mount (an account or server switch leaves a draft with its owner).
@@ -924,6 +925,9 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   async function setFromRow(product: InventoryCheckProduct): Promise<boolean> {
     const id = Number(product.id), draft = drafts[String(id)]
     if (!wiredRaw.current || !current() || !directSetOn || inFlight.current || submitAttempt.current || !rowSetReady(product, draft)) return false
+    // The reason stands in the row, not in the window: without it the window closes onto the red field.
+    const reason = draft.note.trim()
+    if (!reason) { askReason([String(id)]); return true }
     inFlight.current = true; setBusy(true); setWriteError('')
     try {
       let units = rowSetDatedUnits(product, draft)
@@ -938,7 +942,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
       const confirmed = await askToConfirm(question)
       if (confirmed) swallowSecondTap()
       if (!confirmed || !current()) return false
-      const body = rowSetBody(units, Number(branchId), tr('inventory_check_fix_stock_reason', 'Inventory check'), fixStockRequestId(product.check_session_id, id) ?? createClientRequestId('inventory_set'))
+      const body = rowSetBody(units, Number(branchId), reason, fixStockRequestId(product.check_session_id, id) ?? createClientRequestId('inventory_set'))
       const send = () => adjustStock(body)
       let sent: unknown
       try { sent = await send() } catch (cause) { if (!isUnknownResult(cause)) throw cause; sent = await sendSetAgain(send) }
@@ -1025,6 +1029,15 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
       return next
     })
   }
+  // A count that differs has no reason yet: nothing is sent, the field turns red, and the first one comes into view.
+  function askReason(ids: readonly string[]) {
+    setNeedReason(new Set(ids))
+    setTimeout(() => {
+      const field = typeof document === 'undefined' ? null : ids.map(id => document.querySelector<HTMLInputElement>(`[data-inventory-check-row="${id}"] [data-check-reason]`)).find(Boolean)
+      field?.scrollIntoView?.({ block: 'center' }); field?.focus()
+    }, 50)
+  }
+  const reasonText = (ids: readonly string[]) => `${tr('inventory_check_reason_required', 'Enter why the count differs.')} ${t('products')}: ${ids.map(id => drafts[id]?.name).filter(Boolean).join(', ')}`
   const totalOnlyText = () => tr('inventory_check_error_total_only', 'Nothing was submitted. Count the marked products as one total. Other counts are kept.')
   async function submit() {
     if (!current() || !selecting || submitBlocked || inFlight.current || selectedIds.length === 0) return
@@ -1053,6 +1066,8 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
           return
         }
       }
+      const silent = access.fields.stock ? selectedIds.filter(id => countDiffers(drafts[id]) && !drafts[id].note.trim()) : []
+      if (silent.length) { askReason(silent); setWriteError(reasonText(silent)); return }
       const allLines: SubmissionLine[] = selectedIds.map(Number).sort((a, b) => a - b).map(productId => {
         const entry = drafts[String(productId)], count = parseCount(entry.count), note = entry.note.trim()
         const countedQuantity = count.kind === 'valid' ? count.value : 0
@@ -1123,7 +1138,12 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
         takeLots(incomplete)
       } else if (current() && !unknown && isStaleConflict(cause)) reloadAll()
       // The server names the products whose earlier count is being applied, that left a date out, or that must be one total (the refusal is the same whatever figure was typed): the person is told which, and the counts are kept.
-      const busy = ['inventory_check_count_in_progress', 'inventory_check_lots_incomplete', 'inventory_check_total_only'].includes(String((cause as { code?: unknown })?.code)) && Array.isArray((cause as { productIds?: unknown }).productIds)
+      // A count the server found different and unexplained: the rows are read again, so the field shows, and it is marked.
+      if (current() && (cause as { code?: unknown })?.code === 'inventory_check_reason_required' && Array.isArray((cause as { productIds?: unknown }).productIds)) {
+        askReason((cause as { productIds: unknown[] }).productIds.map(String))
+        reloadAll()
+      }
+      const busy = ['inventory_check_reason_required', 'inventory_check_count_in_progress', 'inventory_check_lots_incomplete', 'inventory_check_total_only'].includes(String((cause as { code?: unknown })?.code)) && Array.isArray((cause as { productIds?: unknown }).productIds)
         ? ((cause as { productIds: unknown[] }).productIds).map(id => draftsRef.current[String(id)]?.name).filter((name): name is string => typeof name === 'string' && name !== '') : []
       if (current()) setWriteError(refusal ? `${tr(refusal.key, refusal.fallback)}${busy.length ? ` ${t('products')}: ${busy.join(', ')}` : ''}${stale ? ` ${stale.changed.map(item => `${item.name}${item.receivedAt ? ` (${fmtDateOnly(item.receivedAt)})` : ''}: ${item.was ?? '—'} → ${item.now}`).join('; ')}` : ''}` : tr(unknown ? unknownSaveKey(cause) : 'inventory_check_save_failed', unknown ? 'Save result unknown. Check the session before retrying.' : 'Check not saved. Try again.'))
     } finally { inFlight.current = false; if (current()) setBusy(false) }
@@ -1237,7 +1257,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     ...(access.fields.price ? { priceText, promotionRules: data?.promotionRules, exchangeRate } : {}),
     // Cost only for a viewer canViewAcquisitionCosts allows (fields.cost); the Worker sends the cost keys to nobody else either.
     ...(access.fields.cost ? { costText: priceText, onOpenCost: setCostFor } : {}), focusRequest, onCountEntered: onCommitted, t, onOpenProduct: setDetail, ...draftHandlers, ...(sales ? { sales } : {}),
-    ...(lotCountsOn && branchId ? { lotCounts: true, loadLots, onSetCount: directSetOn ? setFromRow : undefined } : {}), questionOpen: confirmDialog !== null }
+    ...(lotCountsOn && branchId ? { lotCounts: true, loadLots, onSetCount: directSetOn ? setFromRow : undefined } : {}), questionOpen: confirmDialog !== null, needReason }
   const canCheckRows = fresh && canEdit && session?.status === 'open' && canWriteToServer && !lifecycleAttempt.current
   // One column header for the whole list, pinned with the controls: the rows below line up under it from 1024px.
   const sheetHeader = fresh && visibleProducts.length && section !== 'sessions' && !taskBoard

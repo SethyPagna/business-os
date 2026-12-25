@@ -559,7 +559,15 @@ try {
   assert.equal((inside(14, 'data-check-count') as unknown as { value: string }).value, '9', 'the figure typed is the stock the person saw')
   assert.equal(barAction('submit').getAttribute('aria-disabled'), null, 'every picked row has a count: Submit is ready')
   assert.equal(rowOf(12).querySelectorAll('[data-check-draft-note]').length, 0, 'a count that matches asks for no note')
-  await counting.type(counting.find(node => node.tagName === 'INPUT' && rowOf(13).contains(node) && node.getAttribute('aria-label') === 'Note (optional): Second product', 'note of 13'), 'Two missing')
+  const reasonOf13 = () => counting.find(node => node.tagName === 'INPUT' && rowOf(13).contains(node) && node.getAttribute('aria-label') === 'Reason: Second product', 'reason of 13')
+  assert.deepEqual([reasonOf13().getAttribute('placeholder'), reasonOf13().getAttribute('aria-required'), reasonOf13().getAttribute('aria-invalid')], ['Reason *', 'true', null], 'needed, and not red before anything')
+  const before13 = submissions.length
+  await counting.click(barAction('submit'))
+  assert.equal(reasonOf13().getAttribute('aria-invalid'), 'true', 'a differing row with no reason wears the red rectangle')
+  assert.ok(!counting.text().includes('Submit these counts?') && counting.text().includes('Enter why the count differs.'), 'no question and the sentence: ' + counting.text().slice(0, 300))
+  assert.equal(submissions.length, before13, 'nothing is sent')
+  await counting.type(reasonOf13(), 'Two missing')
+  assert.equal(reasonOf13().getAttribute('aria-invalid'), null)
   assert.equal(noWork(), 1, 'counts in progress register with the shared guard, so leaving the page asks first')
   const beforeGuard = window.location.hash
   await counting.click(counting.button('sessions'))
@@ -593,6 +601,7 @@ try {
 
   // an answer that never came: the same request is sent again, the same lines, and the rows stay as they were
   await counting.type(inside(12, 'data-check-count'), '6')
+  await counting.type(inside(12, 'data-check-reason'), 'Two short')
   submitFailure = 'unknown'
   await counting.click(barAction('submit')); await confirmInDialog(counting, 'Submit')
   assert.ok(counting.text().includes('Save result unknown'), 'an unconfirmed submit says so')
@@ -617,7 +626,7 @@ try {
   submitFailure = 'known'
   await counting.type(inside(14, 'data-check-count'), '9')
   await counting.click(barAction('submit')); await confirmInDialog(counting, 'Submit')
-  assert.ok(counting.text().includes('A note is too long'), 'a refusal is said in words')
+  assert.ok(counting.text().includes('A reason is too long'), 'a refusal is said in words')
   assert.equal(propsOf(inside(13, 'data-check-count')).readOnly, false, 'and the rows are editable again')
   // a product whose earlier count is being applied right now: said in words with the product named, and the counts are kept (nothing about them is stale)
   submitFailure = 'pending'
@@ -691,8 +700,8 @@ try {
   const answerOf = (applied: number, remaining: number, over: Partial<InventoryCheckApproval> = {}): InventoryCheckApprovalDecision =>
     ({ approval: { ...pendingApproval, status: remaining === 0 ? 'approved' : 'pending', applied: 2 - remaining, ...(remaining === 0 ? { decided_at: '2026-10-19T03:00:00Z', decided_by_name: 'boss' } : {}), ...over }, applied, remaining, done: remaining === 0 })
   const submittedItems: InventoryCheckSessionItem[] = [
-    { product_id: 12, state: 'issue', revision: 1, counted_quantity: 12, reason: 'Count differs from stock', baseline_quantity: 7, current_quantity: 7, current_stock: { recorded_damaged_quantity: 2 }, product_snapshot: { ...product, id: 12, name: 'Serum A' } },
-    { product_id: 13, state: 'issue', revision: 1, counted_quantity: 3, reason: 'Count differs from stock', baseline_quantity: 5, current_quantity: 5, product_snapshot: { ...product, id: 13, name: 'Cream B' } },
+    { product_id: 12, state: 'issue', revision: 1, counted_quantity: 12, reason: 'Broken box', baseline_quantity: 7, current_quantity: 7, current_stock: { recorded_damaged_quantity: 2 }, product_snapshot: { ...product, id: 12, name: 'Serum A' } },
+    { product_id: 13, state: 'issue', revision: 1, counted_quantity: 3, reason: 'Broken box', baseline_quantity: 5, current_quantity: 5, product_snapshot: { ...product, id: 13, name: 'Cream B' } },
     { product_id: 14, state: 'done', revision: 1, counted_quantity: 5, reason: null, baseline_quantity: 5, current_quantity: 5, product_snapshot: { ...product, id: 14, name: 'Soap C' } },
   ]
   const savedSession = selected

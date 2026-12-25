@@ -114,6 +114,8 @@ const cases: Array<[string, () => Promise<void>]> = [
     await s.type(input, '3')
     assert.deepEqual(calls.at(-1), ['count', 91, '3'], 'a blind viewer can still count')
     assert.equal(allInRow(s, 91, 'data-check-draft-note').length, 0, 'and is never asked about a difference it cannot see')
+    await s.render({ ...base, selecting: true, canViewStock: false, canViewCounts: false, products: [{ id: 91, name: 'Synthetic blind row', quantity: 4444, unit: 'pcs' } as InventoryCheckProduct], drafts: { 91: { selected: true, count: '3', checked: false, note: '' } } })
+    assert.equal(allInRow(s, 91, 'data-check-reason').length, 0, 'a count typed without seeing stock asks for no reason')
   }],
   ['nothing is ticked by default and there is no check box; a family header or an uncheckable product has no input and no status button', async () => {
     const s = await mount({ products: [listed[0], heading, locked] })
@@ -134,7 +136,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     await s.click(s.button('Listed ok', row(s, 501)))
     assert.deepEqual(calls.at(-1), ['open', 501], 'the product image or name opens its details')
   }],
-  ['the count input hints the stock it is compared with; a differing count turns amber, shows the difference and asks for an optional note', async () => {
+  ['the count input hints the stock it is compared with; a differing count turns amber, shows the difference and asks for a reason', async () => {
     const s = await mount({ drafts: { 501: { selected: true, count: '8', checked: true, note: '' }, 502: { selected: true, count: '3', checked: false, note: 'Shelf short' }, 503: { selected: false, count: '9', checked: false, note: '' } } })
     assert.equal(inRow(s, 501, 'data-check-count').getAttribute('placeholder'), '8', 'the placeholder is the stock now')
     assert.equal(allInRow(s, 501, 'data-check-draft-note').length, 0, 'a matching count needs no note')
@@ -147,6 +149,12 @@ const cases: Array<[string, () => Promise<void>]> = [
     await s.type(noteInput, 'Two missing')
     assert.deepEqual(calls.at(-1), ['note', 502, 'Two missing'])
     assert.equal(propsOf(noteInput).maxLength, 500, 'the note is limited to what the server keeps')
+    await s.render({ ...base, drafts: { 502: { selected: true, count: '3', checked: false, note: '' } } })
+    const reason = () => inRow(s, 502, 'data-check-reason')
+    assert.deepEqual([reason().getAttribute('placeholder'), reason().getAttribute('aria-required'), reason().getAttribute('aria-invalid')], ['Reason *', 'true', null], 'needed, not red before anything')
+    await s.render({ ...base, drafts: { 502: { selected: true, count: '3', checked: false, note: '' } }, needReason: new Set(['502']) })
+    assert.equal(reason().getAttribute('aria-invalid'), 'true'); assert.ok(reason().className.includes('!border-red-600'), 'a missing reason wears the red rectangle')
+    await s.render({ ...base, drafts: { 501: { selected: true, count: '8', checked: true, note: '' }, 502: { selected: true, count: '3', checked: false, note: 'Shelf short' } } })
     assert.equal(inRow(s, 501, 'data-check-status-kind').getAttribute('data-check-status-kind'), 'draft_ok', 'a typed count that matches stock wears the matching icon, not yet submitted')
     assert.equal(inRow(s, 502, 'data-check-status-kind').getAttribute('data-check-status-kind'), 'draft_issue', 'one that differs wears the red x')
   }],

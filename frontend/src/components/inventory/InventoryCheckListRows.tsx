@@ -21,6 +21,7 @@ import { computeExpiryStatus } from '../pos/posCore.ts'
 import { fmtDateOnly, fmtDateTime24 } from '../../utils/formatters.ts'
 import type { InventoryCheckId, InventoryCheckListMoment, InventoryCheckLotRow, InventoryCheckLotsAnswer, InventoryCheckProduct, InventoryCheckTranslator } from '../../types/inventoryChecks.ts'
 import type { PromotionRule } from '../../utils/promotionRules.ts'
+import { INVALID_INPUT_CLASS } from '../shared/fieldMarks.tsx'
 import { countCheck, countCheckText, countsByTotal, lotTotals, type LotDraft, type StockedDate } from './inventoryCheckLots.ts'
 import { DEFAULT_COUNT_NOTE, DRAFT_ICON_TONE, isDraftKind, momentOf, rowStatusKind, ROW_STATUS_WORDS, type RowStatusKind } from './inventoryCheckStatus.ts'
 import InventoryCheckCountPopover, { preloadLotEntries } from './InventoryCheckCountPopover.tsx'
@@ -167,6 +168,8 @@ export type InventoryCheckListRowsProps = {
   onClearLots?: (product: InventoryCheckProduct) => void
   /** Full stock adjusters: a Set button beside a typed batch count that differs from stock. Resolves the batch's quantity afterwards (set, or the figure found when stock had moved), null when nothing changed. */
   onSetCount?: (product: InventoryCheckProduct) => Promise<boolean>
+  /** Rows a Submit or a Set found without their reason. */
+  needReason?: ReadonlySet<string>
   /** A question from the page is open: an open count window steps out of sight (it would draw over the dialog) and comes back when the question is answered. */
   questionOpen?: boolean
   /** The optional sales columns that are on. Absent: none is drawn. */
@@ -200,7 +203,7 @@ function statusIconOf(kind: RowStatusKind): { Icon: typeof CircleDot; tone: stri
   }
 }
 
-function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sales, countable, copy, scanHit, onAdvance, selecting, locked = false, canViewStock, canViewCounts, priceText, promotionRules, exchangeRate = 4100, costText, onOpenCost, t, onOpenProduct, picks, onPick, changedHere, onCount, onNote, onConfirmMoved, onCountEntered, lotCounts = false, loadLots, onLotCount, onSetCount, onClear, onClearLots, questionOpen }: RowProps) {
+function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sales, countable, copy, scanHit, onAdvance, selecting, locked = false, canViewStock, canViewCounts, priceText, promotionRules, exchangeRate = 4100, costText, onOpenCost, t, onOpenProduct, picks, onPick, changedHere, onCount, onNote, onConfirmMoved, onCountEntered, lotCounts = false, loadLots, onLotCount, onSetCount, needReason, onClear, onClearLots, questionOpen }: RowProps) {
   const tr = makeTr(t)
   const id = String(product.id)
   const counting = selecting && countable
@@ -220,6 +223,10 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
   const datesDiffer = check?.kind === 'done' && check.datesDiffer
   const differs = difference !== null && (difference !== 0 || datesDiffer)
   const needTotal = check?.kind === 'no_total'
+  // A count that differs needs a reason. Without the stock field nothing differs for the page, so it shows no field and asks nothing.
+  const reasonShown = counting && selected && differs
+  const [reasonLeft, setReasonLeft] = useState(false)
+  const reasonMissing = reasonShown && !draft?.note.trim() && (reasonLeft || !!needReason?.has(id))
   const datesWords = countCheckText(tr, check)
   const moment = momentOf(product.check_status, product.check_approval)
   const waiting = moment === 'waiting'
@@ -375,11 +382,12 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
       </div>
     </div>
     {note ? <p className="mt-1 break-words text-xs leading-relaxed text-gray-600 lg:pl-12 dark:text-gray-300" data-check-note>{note}</p> : null}
-    {counting && selected && differs ? <label className="mt-1 flex min-w-0 items-center gap-2 text-xs text-amber-800 lg:pl-12 dark:text-amber-200" data-check-draft-note>
+    {reasonShown ? <label className="mt-1 flex min-w-0 items-center gap-2 text-xs text-amber-800 lg:pl-12 dark:text-amber-200" data-check-draft-note>
       {difference !== 0 ? <span data-check-difference className="shrink-0 font-semibold tabular-nums">{signedDelta(difference!)}</span> : null}
       {datesDiffer ? <span data-check-dates-differ className="shrink-0 font-semibold">{tr('inventory_check_dates_differ', 'Dates differ')}</span> : null}
-      <input type="text" value={draft?.note ?? ''} maxLength={500} readOnly={locked} placeholder={tr('inventory_check_note_placeholder', 'Note (optional)')} aria-label={`${tr('inventory_check_note_placeholder', 'Note (optional)')}: ${product.name}`}
-        className="h-11 min-w-0 flex-1 rounded-lg border border-gray-300 px-2 text-xs lg:h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-gray-600 dark:bg-gray-900" onChange={event => onNote(product, event.target.value)} />
+      <input data-check-reason type="text" value={draft?.note ?? ''} maxLength={500} readOnly={locked} placeholder={`${tr('inventory_check_reason', 'Reason')} *`} aria-label={`${tr('inventory_check_reason', 'Reason')}: ${product.name}`}
+        aria-required="true" aria-invalid={reasonMissing ? true : undefined} onBlur={() => setReasonLeft(true)}
+        className={`${reasonMissing ? INVALID_INPUT_CLASS : ''} h-11 min-w-0 flex-1 rounded-lg border border-gray-300 px-2 text-xs lg:h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-gray-600 dark:bg-gray-900`} onChange={event => onNote(product, event.target.value)} />
     </label> : null}
     {counting && selected && needTotal ? <p data-check-need-total className="mt-1 text-xs font-semibold leading-relaxed text-red-700 lg:pl-12 dark:text-red-300">{tr('inventory_check_popover_total', 'Total')} *</p> : null}
     {counting && selected && datesWords ? <p data-check-dates-left className="mt-1 text-xs font-semibold leading-relaxed text-red-700 lg:pl-12 dark:text-red-300">{datesWords}</p> : null}

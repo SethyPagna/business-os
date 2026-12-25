@@ -7,6 +7,7 @@
 // Mutants: every behaviour below is also replayed against a planted source edit of the engine (the MUTANTS table at the end; each edit must match once, and the scenarios it names must go red), so a
 // reviewer can see for themselves that each assertion can fail.
 // Run: node scripts/test-inventory-check-line-decisions-native.cjs
+const explained = require('./harness/explained-counts.cjs')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -24,7 +25,7 @@ const scenario = (name, run) => SCENARIOS.push([name, run])
 let counter = 0
 const rid = () => `line-request-${String(++counter).padStart(5, '0')}`
 const decide = (f, id, { __env, ...body }) => { planTier.__resetPlanTierCacheForTests(); return w.call(f, 'POST', `/api/inventory-checks/sessions/${id}/approval`, { requestId: rid(), ...body }, __env || {}) }
-const line = (f, id, body, env = {}) => { planTier.__resetPlanTierCacheForTests(); return w.call(f, 'POST', `/api/inventory-checks/sessions/${id}/approval/lines`, { requestId: rid(), ...body }, env) }
+const line = (f, id, body, env = {}) => { planTier.__resetPlanTierCacheForTests(); return w.call(f, 'POST', `/api/inventory-checks/sessions/${id}/approval/lines`, { requestId: rid(), ...(body.action === 'modify' ? { note: 'Checked again' } : {}), ...body }, env) }
 const decisionsOf = f => JSON.parse(f.raw.prepare('SELECT line_decisions_json AS j FROM inventory_check_approvals').get().j)
 const approvalRow = f => f.raw.prepare('SELECT status,decided_by,closed_json,applying_request_id,applied_json FROM inventory_check_approvals').get()
 const itemCounted = (f, productId) => ({ ...f.raw.prepare('SELECT counted_quantity AS c,baseline_quantity AS b FROM inventory_check_items WHERE product_id=?').get(productId) })
@@ -39,10 +40,10 @@ async function three() {
     INSERT INTO branch_batch_stock(batch_id,branch_id,quantity) VALUES(20,1,5),(30,1,5);
     UPDATE branch_batch_stock SET quantity=5 WHERE batch_id=10; UPDATE branch_batch_stock SET quantity=4 WHERE batch_id=11; UPDATE branch_stock SET quantity=9 WHERE product_id=1; UPDATE products SET stock_quantity=9 WHERE id=1`)
   f.raw.exec('UPDATE users SET is_active=0 WHERE id=8')
-  const made = await w.call(f, 'POST', '/api/inventory-checks/submissions', { branchId: 1, requestId: rid(), lines: [
+  const made = await w.call(f, 'POST', '/api/inventory-checks/submissions', explained({ branchId: 1, requestId: rid(), lines: [
     { productId: 1, lots: [{ batchId: 10, scope: 'lot', counted: 3, seen: 5 }, { batchId: 11, scope: 'lot', counted: 4, seen: 4 }] },
     { productId: 2, lots: [{ batchId: 20, scope: 'lot', counted: 3, seen: 5 }] },
-    { productId: 3, countedQuantity: 2, seenQuantity: 5 }] })
+    { productId: 3, countedQuantity: 2, seenQuantity: 5 }] }))
   assert.equal(made.status, 201, JSON.stringify(made.body))
   const id = f.raw.prepare('SELECT session_id FROM inventory_check_approvals').get().session_id
   assert.equal(f.raw.prepare('SELECT lines FROM inventory_check_approvals').get().lines, 3)
@@ -254,8 +255,8 @@ function define() {
     const { f, id } = await three()
     assert.equal((await line(f, id, { productId: 2, action: 'reject', note: 'Recount' })).status, 200)
     alerts.length = 0
-    const newer = await w.call(f, 'POST', '/api/inventory-checks/submissions', { branchId: 1, requestId: rid(), lines: [
-      { productId: 1, lots: [{ batchId: 10, scope: 'lot', counted: 5, seen: 5 }, { batchId: 11, scope: 'lot', counted: 4, seen: 4 }] }, { productId: 3, countedQuantity: 5, seenQuantity: 5 }] })
+    const newer = await w.call(f, 'POST', '/api/inventory-checks/submissions', explained({ branchId: 1, requestId: rid(), lines: [
+      { productId: 1, lots: [{ batchId: 10, scope: 'lot', counted: 5, seen: 5 }, { batchId: 11, scope: 'lot', counted: 4, seen: 4 }] }, { productId: 3, countedQuantity: 5, seenQuantity: 5 }] }))
     assert.equal(newer.status, 201, JSON.stringify(newer.body))
     const row = f.raw.prepare('SELECT status,decided_by,decided_by_name,decision_note,closed_json,superseded_json FROM inventory_check_approvals WHERE session_id=?').get(id)
     assert.deepEqual({ status: row.status, by: row.decided_by, note: row.decision_note }, { status: 'rejected', by: 7, note: null }, 'rejected by the approver who rejected the line, with no "replaced" note')
@@ -265,8 +266,8 @@ function define() {
     assert.equal(detail.body.approval.replaced, undefined, 'the page does not read it as replaced')
     // control: nobody rejected anything, every line replaced: the system ends it
     const control = await three()
-    await w.call(control.f, 'POST', '/api/inventory-checks/submissions', { branchId: 1, requestId: rid(), lines: [
-      { productId: 1, lots: [{ batchId: 10, scope: 'lot', counted: 5, seen: 5 }, { batchId: 11, scope: 'lot', counted: 4, seen: 4 }] }, { productId: 2, lots: [{ batchId: 20, scope: 'lot', counted: 5, seen: 5 }] }, { productId: 3, countedQuantity: 5, seenQuantity: 5 }] })
+    await w.call(control.f, 'POST', '/api/inventory-checks/submissions', explained({ branchId: 1, requestId: rid(), lines: [
+      { productId: 1, lots: [{ batchId: 10, scope: 'lot', counted: 5, seen: 5 }, { batchId: 11, scope: 'lot', counted: 4, seen: 4 }] }, { productId: 2, lots: [{ batchId: 20, scope: 'lot', counted: 5, seen: 5 }] }, { productId: 3, countedQuantity: 5, seenQuantity: 5 }] }))
     const system = control.f.raw.prepare('SELECT status,decided_by,decision_note FROM inventory_check_approvals WHERE session_id=?').get(control.id)
     assert.deepEqual({ ...system }, { status: 'rejected', decided_by: null, decision_note: 'Replaced by a newer count' })
     assert.deepEqual({ by: alerts.at(-1).by, reason: alerts.at(-1).reason, kind: alerts.at(-1).kind }, { by: undefined, reason: 'Replaced by a newer count', kind: 'rejected' }, 'the end of the system names nobody')
@@ -371,7 +372,7 @@ function define() {
       // a newer count of an open product replaces its line
       const { f: s, id: sid } = await three()
       assert.equal((await decide(s, sid, { decision: 'approve', productIds: [1] })).status, 200)
-      const newer = await w.call(s, 'POST', '/api/inventory-checks/submissions', { branchId: 1, requestId: rid(), lines: [{ productId: 3, countedQuantity: 4, seenQuantity: 5 }] })
+      const newer = await w.call(s, 'POST', '/api/inventory-checks/submissions', explained({ branchId: 1, requestId: rid(), lines: [{ productId: 3, countedQuantity: 4, seenQuantity: 5 }] }))
       assert.equal(newer.status, 201, JSON.stringify(newer.body))
       const replaced = await detail(s, sid)
       assert.ok(replaced.approval.superseded && replaced.approval.superseded['3'], 'line 3 is replaced')
