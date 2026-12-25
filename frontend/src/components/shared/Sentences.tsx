@@ -10,7 +10,8 @@ export default function Sentences({ text }: { text: ReactNode }) {
   if (parts.length < 2) return <>{text}</>
   return <span role="list" className="block min-w-0 text-left">
     {parts.map((part, index) => <span key={index} role="listitem" className="flex min-w-0 items-start gap-1">
-      <span className="shrink-0 tabular-nums">{index + 1}.</span><span className="min-w-0 break-words">{part}</span>
+      {/* The number is for the eye: a screen reader gets the order from the list and would otherwise read it twice. */}
+      <span aria-hidden="true" className="shrink-0 tabular-nums">{index + 1}.</span><span className="min-w-0 break-words">{part}</span>
     </span>)}
   </span>
 }

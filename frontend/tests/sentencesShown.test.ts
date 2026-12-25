@@ -16,6 +16,9 @@ const khmer = 'អ្នកបានរាប់កិច្ចការនេ�
   const surface = await harness.mount({ component: 'components/shared/Sentences.tsx', props: { text: two }, app, doubles: {} })
   assert.deepEqual(items(surface), numbered)
   assert.equal(surface.findAll(node => node.getAttribute('role') === 'list').length, 1)
+  // A screen reader gets the order from the list; a number it can also read would be said twice.
+  const numbers = surface.findAll(node => /^\d+\.$/.test(node.textContent ?? '') && node.tagName === 'SPAN')
+  assert.deepEqual(numbers.map(node => [node.textContent, node.getAttribute('aria-hidden')]), [['1.', 'true'], ['2.', 'true']])
   await surface.render({ text: khmer })
   assert.deepEqual(items(surface), ['1.អ្នកបានរាប់កិច្ចការនេះ។', '2.អ្នកផ្សេងត្រូវអនុម័ត។'])
   await surface.render({ text: 'Stock does not change.' })
