@@ -1,6 +1,7 @@
 /* The Shops page, on top of app.css. A phone: rows stack and long text breaks, so nothing scrolls sideways at 320px. */
 .top h1 { margin: 0 0 0.5rem; }
-.tabs { display: flex; gap: 0.5rem; margin-bottom: 0.5rem; overflow-x: auto; }
+/* The padding is room for the focus ring, which the scrolling would cut. */
+.tabs { display: flex; gap: 0.5rem; padding: 3px; margin: -3px -3px calc(0.5rem - 3px); overflow-x: auto; }
 .tabs button { flex: 1 0 auto; padding: 0 0.6rem; border-color: #888; font-size: 0.9rem; white-space: nowrap; }
 .tabs button[aria-current="true"] { border-color: #1d4ed8; background: #dbeafe; font-weight: 600; }
 .head, .more { display: none; }
@@ -25,11 +26,12 @@
 /* A lost result is said here, so it stays in view. */
 #message { position: sticky; bottom: 0; margin: 0; }
 
-/* A table from 768px; the facts that do not fit fold behind "...". */
+/* A table from 768px; the facts that do not fit fold into the menu of the row. */
 @media (min-width: 48rem) {
   main.list { max-width: none; padding: 0.5rem 1rem 1rem; }
   .top { display: flex; align-items: center; gap: 1rem; margin-bottom: 0.5rem; }
-  .top h1, .tabs { margin: 0; }
+  .top h1 { margin: 0; }
+  .tabs { margin: -3px; }
   .tabs button { flex: none; min-width: 7rem; }
   .head, .request { display: grid; column-gap: 0.75rem; align-items: center; padding: 0.25rem 0.5rem; }
   .request { min-height: 2.5rem; font-size: 0.875rem; }

@@ -16,9 +16,12 @@ button[type="submit"] { width: 100%; background: #1d4ed8; border-color: #1d4ed8;
 button.link { border: 0; padding: 0.5rem 0; text-decoration: underline; }
 main a, header a { display: inline-flex; align-items: center; min-width: 2.5rem; min-height: 2.5rem; }
 [aria-invalid="true"] { border-color: #b91c1c; box-shadow: 0 0 0 1px #b91c1c; }
+[aria-invalid="true"]:focus-visible { outline-color: #b91c1c; }
 .error { display: block; color: #111; background: #fecaca; padding: 0.3rem 0.5rem; border-radius: 4px; margin: -0.5rem 0 0.75rem; }
 /* Two or more sentences are a numbered row each. */
 ol.lines { margin: 0; padding-left: 1.25rem; }
+.title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 1rem; }
+.title h1, .title p { margin: 0 0 0.5rem; }
 .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; margin-top: 0.5rem; }
 code { font-size: 1.1rem; overflow-wrap: anywhere; }
 #message { color: #111; background: #fecaca; padding: 0.4rem 0.5rem; border-radius: 4px; }

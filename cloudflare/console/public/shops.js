@@ -19,7 +19,7 @@
       home: 'ទំព័រដើម', waiting_title: 'រង់ចាំ', decided_title: 'បានសម្រេច', shops_title: 'ហាង', plans: 'កញ្ចប់', more: 'មើលទៀត', none: 'គ្មានទេ។',
       address: 'អាសយដ្ឋាន', plan: 'កញ្ចប់', contact: 'ឈ្មោះ', phone: 'ទូរស័ព្ទ', day: 'ថ្ងៃ', code: 'លេខកូដ ៦ ខ្ទង់', note: 'កំណត់ចំណាំ',
       approve: 'យល់ព្រម', refuse: 'បដិសេធ', confirm: 'បញ្ជាក់', undo: 'មិនអាចត្រឡប់វិញបានទេ។',
-      shop: 'ហាង', state: 'ស្ថានភាព', erased: 'បានលុប', loading: 'កំពុងផ្ទុក...', more_menu: 'មើលទៀត',
+      shop: 'ហាង', state: 'ស្ថានភាព', erased: 'បានលុប', loading: 'កំពុងផ្ទុក...', more_menu: 'ព័ត៌មានបន្ថែម',
       approved: 'បានយល់ព្រម មិនទាន់បង្កើត', creating: 'កំពុងបង្កើត', live: 'កំពុងដំណើរការ', disabled: 'បានបិទ',
       address_taken: 'អាសយដ្ឋាននេះមានគេប្រើហើយ។', address_rule: 'អក្សរ a-z លេខ 0-9 ឬសញ្ញា - (មិនជាប់គ្នា) ពី ៣ ដល់ ៣០ តួ។ ផ្ដើមដោយអក្សរ មិនបញ្ចប់ដោយសញ្ញា -។', address_reserved: 'អាសយដ្ឋាននេះបានបម្រុងទុក។',
       code_wrong: 'លេខកូដមិនត្រឹមត្រូវ។', code_required: 'បញ្ចូលលេខកូដ។', changed: 'សំណើនេះបានផ្លាស់ប្តូរ។ សូមផ្ទុកឡើងវិញ។',
@@ -74,6 +74,8 @@
   const hold = (on) => {
     busy = on
     byId('lang').disabled = on
+    // In another tab the answer, or a refusal, would come unseen.
+    for (const name of TABS) byId(`tab-${name}`).disabled = on
     for (const [key, button] of drawn.pressed) button.disabled = closed(parseInt(key, 10))
   }
 
@@ -111,11 +113,11 @@
     value.append(make('span', 'suffix', '.khshop.workers.dev'))
     return fact('address', value)
   }
-  // "...": the facts a narrow table leaves out.
+  // The menu of a row: the facts a narrow table leaves out.
   function folded(name, facts) {
     const details = make('details', 'more')
     details.setAttribute('name', 'row')
-    const summary = make('summary', '', '...')
+    const summary = make('summary', '', '⋮')
     summary.setAttribute('aria-label', `${word('more_menu')}: ${name}`)
     const panel = make('div', 'panel')
     panel.append(...facts.filter(([, value]) => value).map(([key, value]) => fact(key, value)))
@@ -207,6 +209,13 @@
         : { revision: request.revision, note: sent.note }
       // Khmer digits are digits too.
       const digits = plainDigits(sent.code.replace(/\s/g, ''))
+      // The browser cannot send every sign in a header; that would look like a lost answer.
+      if (digits && !/^\d{6}$/.test(digits)) {
+        hold(false)
+        confirm.disabled = false
+        show('code', 'code_required')
+        return form.elements.code.focus()
+      }
       // No answer: the decision may have been stored, and the code may be spent.
       const result = await call(`/api/shop-requests/${request.id}/${kind}`, body, digits).catch(() => null)
       if (result && result.ok) {
@@ -292,7 +301,12 @@
       buttons.append(button)
     }
     row.append(buttons, folded(name, [['contact', request.contact_name], ['phone', request.phone], ['day', day(request.created_at)], ['reference', request.reference]]))
-    if (open && open.id === request.id && !lost.has(request.id)) row.append(drawn.form = decisionForm(request, open.kind))
+    if (open && open.id === request.id && !lost.has(request.id)) {
+      // A redraw keeps what was typed, never the code.
+      const typed = open.form?.controls
+      row.append(drawn.form = open.form = decisionForm(request, open.kind))
+      for (const name of ['address', 'plan', 'note']) if (typed?.[name]) open.form.controls[name].value = typed[name].value
+    }
     return row
   }
 

@@ -5,7 +5,7 @@ const plainDigits = (text) => text.replace(/[០-៩]/g, (digit) => String(digit
 // One sentence is plain text; two or more are a numbered row each. `before` and `after` are names and the
 // like: they are never split. The spaces stay between the rows, so the node reads as the whole text.
 function writeText(node, text, before = '', after = '') {
-  const sentences = String(text).split(/(?<=[.?!។]) /)
+  const sentences = String(text).replace(/([.?!។]) /g, '$1\n').split('\n')
   sentences[0] = before + sentences[0]
   sentences[sentences.length - 1] += after
   if (sentences.length < 2) {

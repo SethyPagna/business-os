@@ -242,6 +242,10 @@ check('a text of two sentences is a numbered row each; one sentence is plain tex
   assert.equal(plainDigits('១២៣ 45'), '123 45')
 })
 
+check('no script uses a look-behind, which older Safari cannot read', () => {
+  for (const name of ['app.js', 'shops.js', 'text.js']) assert.doesNotMatch(publicFile(name), /\(\?<[=!]/, name)
+})
+
 check('the rule stands once, in text.js, and every page loads it first', async () => {
   for (const name of ['app.js', 'shops.js']) assert.ok(!/17e0|<ol|'ol'|។ *[|)\]]/.test(publicFile(name)), name)
   for (const name of ['closed.html', 'home.html', 'plans.html', 'setup.html', 'shops.html', 'signin.html']) {
@@ -311,7 +315,7 @@ check('sign in: an empty box says "Empty.", a short code "Six digits.", and noth
   assert.deepEqual(page.calls, [])
   await page.press('use-recovery')
   await page.submit('signin', { username: 'owner', password: 'x', code: '' })
-  assert.deepEqual(['code', 'recoveryCode'].map(page.error), ['', 'ទទេ។'])
+  assert.deepEqual(['code', 'recoveryCode'].map(page.error), ['', 'សូមបំពេញ។'])
 })
 
 check('sign in takes Khmer digits in the code', async () => {
@@ -346,9 +350,30 @@ check('every needed box has a red star and aria-required, and no page says "opti
     for (const form of html.match(/<form[^>]*>/g)) assert.match(form, / novalidate/)
   }
   for (const name of ['closed.html', 'home.html', 'plans.html', 'setup.html', 'shops.html', 'signin.html', 'app.js', 'shops.js']) {
-    const words = publicFile(name).replace(/aria-required|\.required\b| required(?=[ >])/g, '')
-    assert.ok(!/\boptional\b|\brequired\b/i.test(words.replace(/code_required/g, '')), name)
+    // Only what a person reads: a page without its tags, a script without its own names.
+    const words = name.endsWith('.html') ? publicFile(name).replace(/<[^>]*>/g, ' ') : publicFile(name).replace(/aria-required|\.required\b|code_required/g, '')
+    assert.ok(!/\boptional\b|\brequired\b/i.test(words), name)
   }
+})
+
+check('a wrong box is red with the focus in it too; the menu sign is vertical; the draft note is one sentence beside the title', () => {
+  const css = publicFile('app.css')
+  assert.match(css, /\[aria-invalid="true"\]:focus-visible \{ outline-color: #b91c1c; \}/)
+  assert.match(publicFile('shops.js'), /make\('summary', '', '⋮'\)/)
+  const plans = publicFile('plans.html')
+  assert.match(plans, /<div class="title"><h1 data-t="plans_title">Plans<\/h1><p data-t="draft_note">[^<]*<\/p><\/div>/)
+  const notes = [...publicFile('app.js').matchAll(/draft_note: '([^']*)'/g)].map((m) => m[1])
+  assert.equal(notes.length, 2)
+  for (const note of notes) assert.equal(note.split(/(?<=[.?!។]) /).length, 1, note)
+  assert.ok(plans.includes(`>${notes[0]}</p>`), 'the page and its words say the same')
+})
+
+check('the header alone links to Shops and Plans, and names the product, not one page', () => {
+  const home = publicFile('home.html')
+  for (const page of ['/shops', '/plans']) assert.equal(home.split(`href="${page}"`).length, 2, page)
+  assert.doesNotMatch(publicFile('app.js'), /plans_link/, 'no word without a use')
+  for (const name of ['closed.html', 'setup.html', 'signin.html']) assert.match(publicFile(name), /<header><strong>FlexOS<\/strong>/, name)
+  for (const name of ['closed.html', 'home.html', 'setup.html', 'signin.html']) assert.match(publicFile(name), /<title>FlexOS<\/title>/, name)
 })
 
 run()

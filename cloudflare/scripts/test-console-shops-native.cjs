@@ -874,17 +874,89 @@ async function offWhileDeciding(options) {
   const confirm = () => form.all().find((node) => node.tag === 'button')
   holdList = true
   form.dispatch('submit')
-  const off = () => [page.ids.lang.disabled, ...buttons().map((node) => node.disabled)]
-  assert.deepEqual([off(), confirm().disabled], [[true, true, true, true, true], true])
+  const off = () => [...['lang', 'tab-waiting', 'tab-decided', 'tab-shops'].map((id) => page.ids[id].disabled), ...buttons().map((node) => node.disabled)]
+  assert.deepEqual([off(), confirm().disabled], [Array(8).fill(true), true])
   decision.release()
   await page.until(() => page.text('done') !== '')
-  assert.deepEqual(off(), [true, true, true])
+  assert.deepEqual(off(), Array(6).fill(true))
   reload.release()
   await page.settle()
-  assert.deepEqual([off(), sends], [[false, false, false], 1])
+  assert.deepEqual([off(), sends], [Array(6).fill(false), 1])
 }
 check('the page: while a decision runs and its list loads, nothing can send or redraw', offWhileDeciding)
 mutant('nothing is turned off while deciding', { page: ['hold(true)', 'hold(false)'] }, offWhileDeciding)
+mutant('the tabs stay on, so a refusal can come unseen', { page: ['byId(`tab-${name}`).disabled = on', 'void on'] }, offWhileDeciding)
+
+// The form can be drawn again while another tab is open: what was typed must not turn into the asked values.
+async function typedIsKept(options) {
+  const { t, code, page } = await onePage(options)
+  await page.press('Approve')
+  const box = (name) => page.form().elements[name]
+  box('address').value = 'agreed-mart'
+  box('plan').value = 'pro'
+  box('code').value = '123'
+  await page.tab('decided')
+  const form = page.form()
+  await page.language()
+  await page.language()
+  await page.tab('waiting')
+  assert.notEqual(page.form(), form, 'drawn again')
+  assert.deepEqual(['address', 'plan', 'code'].map((name) => box(name).value), ['agreed-mart', 'pro', ''])
+  await page.press('Approve')
+  await page.press('Approve')
+  assert.deepEqual([box('address').value, box('plan').value], ['sunrise-mart', 'basic'], 'a form opened anew holds what was asked')
+  await page.press('Refuse')
+  box('note').value = 'Asked by phone'
+  await page.language()
+  await page.language()
+  assert.equal(box('note').value, 'Asked by phone')
+  box('code').value = code()['X-Console-Code']
+  await page.submit()
+  assert.deepEqual([requests(t)[0].state, requests(t)[0].decision_note], ['refused', 'Asked by phone'])
+}
+check('the page: a redraw keeps the typed address, plan and note, never the code', typedIsKept)
+mutant('a redraw puts the asked values back', { page: ['if (typed?.[name])', 'if (false)'] }, typedIsKept)
+mutant('a redraw keeps the code', { page: ["['address', 'plan', 'note']", "['address', 'plan', 'note', 'code']"] }, typedIsKept)
+
+async function onlySixDigitsAreSent(options) {
+  let sends = 0
+  const { page } = await onePage(options, (method, url, answer) => {
+    if (url.endsWith('/approve')) sends += 1
+    return answer
+  })
+  await page.press('Approve')
+  const { code: box } = page.form().elements
+  for (const wrong of ['\uff11\uff12\uff13\uff14\uff15\uff16', '12345a', '12345']) {
+    box.value = wrong
+    await page.submit()
+    assert.deepEqual([sends, page.shown(), page.text('message'), page.ids.lang.disabled, page.focused() === box], [0, ['Enter the code.'], '', false, true], wrong)
+  }
+}
+check('the page: a code that is not six digits is not sent', onlySixDigitsAreSent)
+mutant('any code is sent', { page: ['digits && !/^\\d{6}$/.test(digits)', 'false'] }, onlySixDigitsAreSent)
+
+// The owner's rule: two sentences are two numbered rows, in the page message too.
+async function messageInRows(options) {
+  const { b } = await owner()
+  const page = await openShops(answering(b, (method, url, answer) => (url === '/api/shops' ? { status: 500, body: { code: 'server_error' } } : answer)), { edit: options.mutate?.page })
+  assert.deepEqual(page.ids.message.all().filter((node) => node.tag === 'li').map((node) => node.textContent), ['List not loaded.', 'Reload.'])
+}
+check('the page: a message of two sentences stands in two rows', messageInRows)
+mutant('the message is one line', { page: ["writeText(byId('message'), text, before)", "byId('message').textContent = before + text"] }, messageInRows)
+
+// One request waits and all of it is loaded; the server has more decided ones.
+async function moreOnlyWhereThereIsMore(options) {
+  const { t, b } = await owner()
+  const insert = insertRequest(t)
+  for (let i = 1; i <= 60; i += 1) insert.run(`k${i}`, `r${i}`, `page${i}`, `p${i}`, i === 60 ? 'requested' : 'refused')
+  t.db.prepare("UPDATE shop_requests SET decided_at = ? WHERE state = 'refused'").run(new Date().toISOString())
+  const page = await openShops(b, { edit: options.mutate?.page })
+  assert.equal(page.ids.more.hidden, true, 'Waiting has no more')
+  await page.tab('decided')
+  assert.equal(page.ids.more.hidden, false, 'Decided has more')
+}
+check('the page: "Show more" shows only in the tab that has more', moreOnlyWhereThereIsMore)
+mutant('Waiting offers more while all of it is loaded', { page: ["(tab === 'waiting' && allWaiting)", 'false'] }, moreOnlyWhereThereIsMore)
 
 // "Show more" still on its way: its late page must not replace the form that sent the code.
 async function lateMoreKeepsTheForm(options) {
@@ -983,7 +1055,7 @@ async function acceptedIsSaid(options) {
   page.form().elements.code.value = code()['X-Console-Code']
   await page.submit()
   assert.equal(page.text('done'), 'Refused: Marker Shop')
-  // The note's own column, not only its copy behind "...".
+  // The note's own column, not only its copy in the menu of the row.
   const note = page.ids.decided.children.flatMap((row) => row.children).find((cell) => cell.textContent === 'NoteNot now')
   assert.ok(note, 'the decided row shows the note')
 }
@@ -1081,13 +1153,21 @@ async function emptyFactsKeepColumns(options) {
   assert.equal(cells(bare).length, cells(full).length)
   assert.deepEqual(labels(bare).map((label, i) => label || labels(full)[i]), labels(full))
   assert.deepEqual(labels(full), ['strong', 'Address', 'Plan', 'Name', 'Phone', 'Day', 'Reference', 'div', 'details'])
-  const decided = (await b.get('/api/shops')).body
-  assert.equal(decided.requests.length, 2)
+  const wide = (row) => labels(row).filter((label, i) => cells(row)[i].className.includes('wide'))
+  assert.deepEqual(wide(full), ['Name', 'Phone', 'Day', 'Reference'], 'the cells that go into the menu below 1280px')
+  // Decided today: an old one would be erased by the opening.
+  t.db.prepare("UPDATE shop_requests SET state = 'refused', decided_at = ?, decision_note = 'No' WHERE id = 1").run(new Date().toISOString())
+  const later = await openShops(b, { edit: options.mutate?.page })
+  const [decided] = later.ids.decided.children
+  assert.deepEqual(labels(decided), ['strong', 'Address', 'Plan', 'Name', 'Phone', '', 'Reference', 'Note', 'details'])
+  assert.match(cells(decided)[5].textContent, /^Refused [0-9/]{10}$/)
+  assert.deepEqual(wide(decided), ['Name', 'Phone', 'Reference', 'Note'])
 }
 check('the page: a request without a name or phone keeps its other facts under the right columns', emptyFactsKeepColumns)
+mutant('the day stays in the narrow table', { page: ["fact('day', day(request.created_at), 'wide')", "fact('day', day(request.created_at))"] }, emptyFactsKeepColumns)
 mutant('a missing fact leaves no cell', { page: ["value ? fact(key, value, 'wide') : make('p', 'fact wide none')", "value ? fact(key, value, 'wide') : make('span')"] }, emptyFactsKeepColumns)
 
-check('the page: "..." holds the folded facts, and an erased row says so', async () => {
+check('the page: the menu of a row holds the folded facts, and an erased row says so', async () => {
   const { t, b, refuse } = await owner()
   await submit(t, request())
   assert.equal((await refuse(1, { note: 'Asked twice' })).status, 200)
@@ -1179,6 +1259,9 @@ check('the home page: Sign out works even when the first "still here" call fails
   const page = await openHome(answering(b, (method, url, answer) => (url.startsWith('/api/signout') ? offline() : answer)))
   await page.press('signout')
   assert.deepEqual([page.redirects, page.message()], [[], 'It did not work. Try again.'])
+  // Not even the first call is answered: a message, not a dead page.
+  const lost = await openHome(answering(b, (method, url, answer) => (url === '/api/me' ? offline() : answer)))
+  assert.deepEqual([lost.redirects, lost.message()], [[], 'It did not work. Try again.'])
 })
 
 run()

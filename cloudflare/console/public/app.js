@@ -13,7 +13,7 @@ const TEXT = {
     username_invalid: 'User name: 3 or more letters or numbers, no spaces.', password_too_short: 'The password is too short.',
     password_edge_whitespace: 'The password cannot start or end with a space.', password_too_long: 'The password is too long.',
     password_known_leaked: 'This password is too easy to guess. Choose another.', failed: 'It did not work. Try again.',
-    home: 'Home', plans_link: 'Edit plans', shops_link: 'Shops', plans_title: 'Plans', draft_note: 'Draft. Shops do not see it yet.',
+    home: 'Home', shops_link: 'Shops', plans_title: 'Plans', draft_note: 'Draft: shops do not see it yet.',
     from_plan: 'Starts from plan', limits_title: 'Limits', limits_note: 'Empty = no limit.', coming: 'Coming', partly: 'Partly',
     loading: 'Loading...', field_empty: 'Empty.', six_digits: 'Six digits.',
     only_tells: 'Warns only', fill_up: 'Fill from Basic upward.', in_every: 'In every plan',
@@ -35,9 +35,9 @@ const TEXT = {
     username_invalid: 'ឈ្មោះអ្នកប្រើ៖ អក្សរឡាតាំង ឬលេខ ៣ តួឡើងទៅ គ្មានដកឃ្លា។', password_too_short: 'ពាក្យសម្ងាត់ខ្លីពេក។',
     password_edge_whitespace: 'ពាក្យសម្ងាត់មិនអាចចាប់ផ្ដើម ឬបញ្ចប់ដោយដកឃ្លាទេ។', password_too_long: 'ពាក្យសម្ងាត់វែងពេក។',
     password_known_leaked: 'ពាក្យសម្ងាត់នេះងាយទាយពេក។ សូមជ្រើសពាក្យផ្សេង។', failed: 'មិនបានជោគជ័យ។ សូមសាកម្ដងទៀត។',
-    home: 'ទំព័រដើម', plans_link: 'កែកញ្ចប់', shops_link: 'ហាង', plans_title: 'កញ្ចប់', draft_note: 'សេចក្ដីព្រាង។ ហាងមិនទាន់ឃើញទេ។',
+    home: 'ទំព័រដើម', shops_link: 'ហាង', plans_title: 'កញ្ចប់', draft_note: 'សេចក្ដីព្រាង៖ ហាងមិនទាន់ឃើញទេ។',
     from_plan: 'ចាប់ពីកញ្ចប់', limits_title: 'ចំនួនកំណត់', limits_note: 'ទទេ = គ្មានកំណត់។', coming: 'ឆាប់ៗ', partly: 'មួយផ្នែក',
-    loading: 'កំពុងផ្ទុក...', field_empty: 'ទទេ។', six_digits: 'ត្រូវមាន ៦ ខ្ទង់។',
+    loading: 'កំពុងផ្ទុក...', field_empty: 'សូមបំពេញ។', six_digits: 'ត្រូវមាន ៦ ខ្ទង់។',
     only_tells: 'គ្រាន់តែព្រមាន', fill_up: 'បំពេញចាប់ពី Basic ឡើងទៅ។', in_every: 'មាននៅគ្រប់កញ្ចប់',
     setup_closed: 'ការរៀបចំបានបិទ។ សូមបង្កើតកូដរៀបចំថ្មីក្នុង Cloudflare។', saved: 'បានរក្សាទុក។', draft_changed: 'បានកែក្នុងផ្ទាំងផ្សេង។ បានផ្ទុកម្ដងទៀត។',
     change_refused: 'មិនអនុញ្ញាតឱ្យកែបែបនេះទេ។', limit_min: 'ត្រូវតែ ១ ឬច្រើនជាង។', limit_order: 'កញ្ចប់ខ្ពស់ជាង មិនអាចមានតិចជាងទេ។',
@@ -210,7 +210,7 @@ const pages = {
   },
 
   async home() {
-    const me = await call('/api/me')
+    const me = await call('/api/me').catch(() => ({}))
     if (me.status === 401) return location.replace('/signin')
     if (!me.ok) return say('failed')
     byId('who').textContent = me.json.username
